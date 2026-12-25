@@ -179,6 +179,14 @@ type Service interface {
 	// returns.
 	RowValue(scanned any) (any, error)
 
+	// RereadScanned returns the second query that recovers what the driver
+	// lost while scanning page from query, or nil when the page holds every
+	// value as the database does.
+	RereadScanned(query string, page ScannedPage) (*Reread, error)
+	// BindScanned returns the argument that compares equal to the stored value
+	// the driver scanned as value from a column of databaseType.
+	BindScanned(databaseType string, value any) (any, error)
+
 	// Seeds returns the engine's seed service, for an engine whose seed files
 	// do not run as split statements in one transaction
 	// (descriptor.Seeds.ByOwner), and nil for every other engine.

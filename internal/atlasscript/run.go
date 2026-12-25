@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/hashicorp/hcl/v2"
+
+	"ptah.run/internal/connector"
 )
 
 // Querier is the read half of a database connection.
@@ -34,6 +36,13 @@ type Result struct {
 	Elapsed time.Duration
 }
 
+// Driver answers what the target's driver did to a value it scanned, which
+// decides what a loop binds back. An engine's [connector.Service] is one.
+type Driver interface {
+	RereadScanned(query string, page connector.ScannedPage) (*connector.Reread, error)
+	BindScanned(databaseType string, value any) (any, error)
+}
+
 // RunOptions configures a run.
 type RunOptions struct {
 	// Report receives the per-step report. Nil discards it, which is --quiet.
@@ -54,6 +63,10 @@ type RunOptions struct {
 	// report says so, and an expect_rows assertion is refused rather than
 	// judged against the number. The caller knows its driver; a script cannot.
 	RowCountsUnreported bool
+	// Driver is the target's driver. A loop needs it to bind a page's values
+	// back as the database holds them; nil reads every value as scanned
+	// exactly.
+	Driver Driver
 }
 
 // RunQuery runs a query script and writes its rows.

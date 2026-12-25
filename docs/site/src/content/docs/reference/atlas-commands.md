@@ -150,10 +150,11 @@ A statement takes its values through `args`, one element per placeholder, in
 the order written. The SQL uses the driver's own placeholder: `?` on SQLite and
 the MySQL family, `$1` on the PostgreSQL family, and `$p1` on YDB.
 
-A constant binds as its own type. A whole number binds as a 64-bit integer, any
-other number as a float, a string as a string, and `true` or `false` as a
-boolean. An engine that types its parameters, such as YDB, refuses a number
-bound as text.
+A constant binds as its own type. A whole number binds as a 64-bit integer,
+signed or unsigned, any other number as a float, a string as a string, and
+`true` or `false` as a boolean. A constant that none of these holds exactly,
+such as `12345678901234567.0001`, is refused. An engine that types its
+parameters, such as YDB, refuses a number bound as text.
 
 What an element may read depends on where it is written:
 
@@ -166,6 +167,25 @@ What an element may read depends on where it is written:
 A list fills no placeholder by itself, so bind the page through `jsonencode`
 and read it in SQL, as SQLite's `json_each` does. `length` counts it. These are
 the only two functions an element may call.
+
+An element that only names a column, such as `cursor.id` or
+`iterator.keyset.batch[0].id`, binds the value the database returned, whatever
+type the column is declared as, so it compares equal to the row it was read
+from. To compare a column as text, select it as text.
+
+Any other element computes its value from the declared types. The loop stops
+before the body runs when such an element reads a value the computation would
+change:
+
+- text that is not in Unicode Normalization Form C, or bytes that are not UTF-8;
+- a number with more digits than an expression keeps, NaN, or an infinity;
+- a result that no integer or float holds exactly, computed from a decimal that
+  a float does not hold.
+
+On SQLite, a date or time column is bound as the text it stores. To do that,
+the loop reads a page with such a column a second time, so the iterator's query
+must be a single `SELECT`. On Oracle, a time value is bound as a `DATE` or a
+`TIMESTAMP` as its column is, and an interval is refused.
 
 ```hcl
 script "loop" "mark" {
