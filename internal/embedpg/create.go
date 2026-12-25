@@ -34,7 +34,7 @@ func EnsureTarget(ctx context.Context, db targetDatabase, spec embedgen.Spec) er
 	if err := requireVectorExtension(ctx, db); err != nil {
 		return err
 	}
-	reason, err := targetRefusal(ctx, db, spec, objects)
+	reason, err := targetRefusal(ctx, db, spec)
 	if err != nil {
 		return err
 	}

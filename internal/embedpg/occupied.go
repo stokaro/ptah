@@ -2,7 +2,9 @@ package embedpg
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -17,20 +19,37 @@ import (
 //
 // A relation Ptah would create is held to the ownership rule, and one the
 // application maintains to the rules of the columns that are already on it.
-func targetRefusal(
-	ctx context.Context, db queryRower, spec embedgen.Spec, objects embedgen.TargetObjects,
-) (string, error) {
-	table := qualify(spec.Target.Schema, spec.Target.Table)
-	if objects.OwnsTable {
-		return ownedTableRefusal(ctx, db, table, objects.TableComment)
+//
+// A plan is asked for before `prepare` would accept the specification, so a
+// specification that cannot describe its column yet, such as one with no
+// reported dimension, is checked too: only the vector column's type is left
+// unjudged.
+func targetRefusal(ctx context.Context, db queryRower, spec embedgen.Spec) (string, error) {
+	if strings.TrimSpace(spec.Target.Table) == "" || strings.TrimSpace(spec.Target.Column) == "" {
+		return "", nil
 	}
-	return existingColumnsRefusal(ctx, db, spec, objects, table)
+	table := qualify(spec.Target.Schema, spec.Target.Table)
+	if spec.Target.Layout.OwnsTable() {
+		return ownedTableRefusal(ctx, db, table, embedgen.TableComment(spec.Identity().Digest))
+	}
+	return existingColumnsRefusal(ctx, db, spec, table)
+}
+
+// vectorColumnType is the type the generation's vector column needs, or empty
+// when the specification cannot describe the column.
+func vectorColumnType(spec embedgen.Spec) string {
+	objects, err := spec.TargetObjects()
+	if err != nil {
+		return ""
+	}
+	return objects.Column.Type
 }
 
 // columnAdditions are the vector column and the bookkeeping columns beside it,
-// with the type a column of that name has to have to be used.
-func columnAdditions(spec embedgen.Spec, objects embedgen.TargetObjects) []struct{ name, kind string } {
-	additions := []struct{ name, kind string }{{spec.Target.Column, objects.Column.Type}}
+// with the type a column of that name has to have to be used. An empty type is
+// one nothing can state yet.
+func columnAdditions(spec embedgen.Spec) []struct{ name, kind string } {
+	additions := []struct{ name, kind string }{{spec.Target.Column, vectorColumnType(spec)}}
 	for _, suffix := range MetadataSuffixes() {
 		additions = append(additions, struct{ name, kind string }{spec.Target.Column + suffix, "text"})
 	}
@@ -46,12 +65,12 @@ func columnAdditions(spec embedgen.Spec, objects embedgen.TargetObjects) []struc
 // generation on every row it writes anything into, so a row holding a vector or
 // bookkeeping with no generation was written by somebody else.
 func existingColumnsRefusal(
-	ctx context.Context, db queryRower, spec embedgen.Spec, objects embedgen.TargetObjects, table string,
+	ctx context.Context, db queryRower, spec embedgen.Spec, table string,
 ) (string, error) {
 	column := spec.Target.Column
 	generationColumn := column + GenerationSuffix
 	present := make(map[string]bool)
-	for _, wanted := range columnAdditions(spec, objects) {
+	for _, wanted := range columnAdditions(spec) {
 		kind, found, err := columnType(ctx, db, table, wanted.name)
 		if err != nil {
 			return "", err
@@ -60,7 +79,7 @@ func existingColumnsRefusal(
 			continue
 		}
 		present[wanted.name] = true
-		if !strings.EqualFold(kind, wanted.kind) && !unboundedText(kind, wanted.kind) {
+		if wanted.kind != "" && !strings.EqualFold(kind, wanted.kind) && !unboundedText(kind, wanted.kind) {
 			return fmt.Sprintf("column %q on %s is %s and this generation needs %s: give this "+
 				"generation its own target.column", wanted.name, spec.Target.Table, kind, wanted.kind), nil
 		}
@@ -180,12 +199,24 @@ func otherGenerationRefusal(
 	case err != nil:
 		return "", fmt.Errorf("read the target generation: %w", err)
 	}
+	// Only a digest is Ptah's to name. A column of the application's own that
+	// happens to have this name holds its data, which a plan does not quote.
+	held := "a generation value Ptah did not record"
+	if isGenerationDigest(occupant) {
+		held = "generation " + embeddigest.Short(occupant)
+	}
 	return fmt.Sprintf(
-		"column %q on %s holds generation %s, and this run is generation %s: a generation "+
+		"column %q on %s holds %s, and this run is generation %s: a generation "+
 			"writes its own column so the previous one is still there to go back to. "+
 			"Give this one its own target.column in the specification",
-		spec.Target.Column, spec.Target.Table,
-		embeddigest.Short(occupant), spec.Identity().Short()), nil
+		spec.Target.Column, spec.Target.Table, held, spec.Identity().Short()), nil
+}
+
+// isGenerationDigest reports whether value is what Ptah records as a
+// generation: a hex SHA-256 ([embeddigest.Of]).
+func isGenerationDigest(value string) bool {
+	decoded, err := hex.DecodeString(value)
+	return err == nil && len(decoded) == sha256.Size
 }
 
 // ownedTableRefusal says why Ptah cannot adopt a relation it did not create for

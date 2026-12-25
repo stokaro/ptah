@@ -15,6 +15,9 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -183,6 +186,83 @@ func TestInferencePlanRefusesARelationItDidNotCreateE2E(t *testing.T) {
 
 	c.Assert(err, qt.IsNotNil, qt.Commentf("%s", planned))
 	c.Assert(planned, qt.Contains, `blocked: relation "public"."article_vectors" already exists and Ptah did not create it`)
+}
+
+// TestInferencePlanBlocksAnOccupiedColumnBeforeTheDimensionIsKnownE2E reads a
+// plan before the provider reported the model's dimension, which is when a
+// specification cannot describe its column yet. The plan is still printed, and
+// it still names the vectors the application keeps there.
+func TestInferencePlanBlocksAnOccupiedColumnBeforeTheDimensionIsKnownE2E(t *testing.T) {
+	dbURL := dbtarget.URL(t, dbtarget.TimescaleDB)
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	db, dbName := freshChunkableDatabase(c, ctx, dbURL, "ptah_no_dimension_occupied")
+	execOnArticles(c, ctx, db, []string{
+		`ALTER TABLE articles ADD COLUMN embedding vector(4)`,
+		`UPDATE articles SET embedding = '[9,9,9,9]'`,
+	})
+	spec := writeCLISpecWithoutDimension(c)
+
+	planned, err := runInferenceExpectingFailure(c, ctx, "plan", "--spec", spec, "--db-url", dbName)
+
+	c.Assert(err, qt.ErrorMatches, `the plan cannot run: .*`, qt.Commentf("%s", planned))
+	c.Assert(planned, qt.Contains, `blocked: column "embedding" on articles holds vectors with no recorded generation`)
+}
+
+// TestInferencePlanIsPrintedBeforeTheDimensionIsKnownE2E is the other side:
+// with nothing in the way, the same specification gets a plan and no error.
+func TestInferencePlanIsPrintedBeforeTheDimensionIsKnownE2E(t *testing.T) {
+	dbURL := dbtarget.URL(t, dbtarget.TimescaleDB)
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	_, dbName := freshChunkableDatabase(c, ctx, dbURL, "ptah_no_dimension")
+
+	planned := runInference(c, ctx, "plan", "--spec", writeCLISpecWithoutDimension(c), "--db-url", dbName)
+
+	c.Assert(planned, qt.Contains, "[prepare]")
+	c.Assert(planned, qt.Not(qt.Contains), "blocked:")
+}
+
+// TestInferencePlanDoesNotQuoteAGenerationColumnPtahDidNotWriteE2E refuses an
+// application column that happens to have the generation column's name without
+// printing what it holds: the plan is also what the inference_plan agent tool
+// answers with.
+func TestInferencePlanDoesNotQuoteAGenerationColumnPtahDidNotWriteE2E(t *testing.T) {
+	dbURL := dbtarget.URL(t, dbtarget.TimescaleDB)
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	db, dbName := freshChunkableDatabase(c, ctx, dbURL, "ptah_generation_name")
+	execOnArticles(c, ctx, db, []string{
+		`ALTER TABLE articles ADD COLUMN embedding_generation text`,
+		`UPDATE articles SET embedding_generation = 'tok-SECRET-4242'`,
+	})
+	spec := writeCLISpec(c, "http://127.0.0.1:9")
+
+	planned, err := runInferenceExpectingFailure(c, ctx, "plan", "--spec", spec, "--db-url", dbName)
+
+	c.Assert(err, qt.IsNotNil, qt.Commentf("%s", planned))
+	c.Assert(planned, qt.Contains,
+		`blocked: column "embedding" on articles holds a generation value Ptah did not record`)
+	c.Assert(planned, qt.Not(qt.Contains), "tok-SECRET")
+}
+
+// writeCLISpecWithoutDimension writes the lifecycle specification as it reads
+// before `provider test` has filled in the model's dimension.
+func writeCLISpecWithoutDimension(c *qt.C) string {
+	c.Helper()
+	document, err := os.ReadFile(writeCLISpec(c, "http://127.0.0.1:9"))
+	c.Assert(err, qt.IsNil)
+	stripped := strings.Replace(string(document), "  reported_dimension: 4\n", "", 1)
+	c.Assert(stripped, qt.Not(qt.Equals), string(document))
+	path := filepath.Join(c.TempDir(), "spec.yaml")
+	c.Assert(os.WriteFile(path, []byte(stripped), 0o600), qt.IsNil) // #nosec G703 -- the path is c.TempDir() plus a constant name
+	return path
 }
 
 // execOnArticles runs the statements in order.

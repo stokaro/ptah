@@ -205,11 +205,7 @@ func (b *Backend) Measure(
 		return embedbackend.Measurement{}, err
 	}
 	// The refusal `prepare` would give, so the plan names it first.
-	objects, err := spec.TargetObjects()
-	if err != nil {
-		return embedbackend.Measurement{}, err
-	}
-	reason, err := targetRefusal(ctx, b.db, spec, objects)
+	reason, err := targetRefusal(ctx, b.db, spec)
 	if err != nil {
 		return embedbackend.Measurement{}, err
 	}
