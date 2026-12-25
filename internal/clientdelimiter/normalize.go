@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/sqlbatch"
 )
 
 // Origins maps an offset in the text [Normalize] returned to the offset in the
@@ -67,6 +68,16 @@ type Rules struct {
 	// BracketIdentifiers reads [name] as one quoted name (SQL Server), so a
 	// quote inside the brackets opens no literal.
 	BracketIdentifiers bool
+	// BatchSeparator is the word that ends a batch alone on its line, such
+	// as GO, and TerminatorLine the text that ends a statement alone on its
+	// line, such as the "/" of SQL*Plus. Either ends the statement before it.
+	BatchSeparator string
+	TerminatorLine string
+	// KeepsSemicolon reports whether the last semicolon of script, which is
+	// read from the start of a statement, is a line of a compound body and so
+	// ends nothing. Set it where a line of a body may begin with a name, as a
+	// PL/SQL declaration does; nil means a semicolon ends a statement.
+	KeepsSemicolon func(script string) bool
 }
 
 // legacyRules is what a script with no dialect is read with: a backslash
@@ -86,7 +97,12 @@ func Normalize(input string) (string, Origins) {
 //
 // A directive is honored only where a statement could begin to be read: a line
 // inside a quoted literal, a dollar-quoted body or a block comment is text
-// that happens to look like one, and stays where it was written.
+// that happens to look like one, and stays where it was written. So does a
+// DELIMITER line inside an open statement, such as a column named delimiter:
+// as in the mysql client, the line is read only where nothing but white space
+// and comments stands after the last terminator, which under a delimiter a
+// directive declared is that delimiter and not a semicolon. The Atlas form is
+// a comment, so it is read wherever it stands outside a literal.
 func NormalizeFor(input string, rules Rules) (string, Origins) {
 	script := ReadFor(input, rules)
 	return script.Text, script.Origins
@@ -231,7 +247,7 @@ func rewriteStatements(input, delimiter string, allowCommentDelimiter bool, rule
 	var names nameScan
 	pieces := pieceScan{declared: rewrite, start: outputStart}
 	for pos := 0; pos < len(input); {
-		if directiveLineAt(input, pos) {
+		if pieces.directiveAt(input, pos, rules) {
 			pieces.end(script, &output, outputStart)
 			return region{text: output.String(), stop: pos}
 		}
@@ -250,7 +266,7 @@ func rewriteStatements(input, delimiter string, allowCommentDelimiter bool, rule
 		case rules.opensLineComment(input, pos) && (!rewrite || !strings.HasPrefix(input[pos:], delimiter)):
 			pos = writeUntilLineEnd(&output, input, pos)
 		case isQuotedAt(input, pos, rules):
-			pieces.holds = true
+			pieces.hold()
 			pos = writeQuoted(&output, input, pos, rules)
 		case rewrite && strings.HasPrefix(input[pos:], delimiter):
 			pieces.delimit(script, &output, outputStart, replacement)
@@ -258,12 +274,10 @@ func rewriteStatements(input, delimiter string, allowCommentDelimiter bool, rule
 			pos += len(delimiter)
 			script.Origins.add(outputStart+output.Len(), inputStart+pos)
 		case rules.DollarQuotes && input[pos] == '$':
-			pieces.holds = true
+			pieces.hold()
 			pos = writeDollarSign(&output, input, pos, inputStart, rules, tags, &names)
 		default:
-			pieces.byteAt(input, pos)
-			output.WriteByte(input[pos])
-			pos++
+			pos = pieces.write(&output, input, pos, rules)
 		}
 	}
 	pieces.end(script, &output, outputStart)
@@ -281,19 +295,75 @@ type pieceScan struct {
 	// holds reports that the statement holds something other than white space
 	// and comments, which is what makes it a statement.
 	holds bool
+	// open reports that something other than white space and comments stands
+	// after the last terminator: the declared delimiter, or a semicolon, a
+	// separator line or a terminator line under the default one.
+	open bool
+	// separated is the offset of the input past the last separator or
+	// terminator line.
+	separated int
+}
+
+// hold notes text of the statement, which leaves it open.
+func (p *pieceScan) hold() {
+	p.holds, p.open = true, true
+}
+
+// directiveAt reports whether the line at pos of input is a directive that is
+// read there: the Atlas form wherever it stands, the mysql client's only where
+// no statement is open.
+func (p *pieceScan) directiveAt(input string, pos int, rules Rules) bool {
+	form, ok := directiveLineAt(input, pos)
+	return ok && (form == Atlas || !p.openAt(input, pos, rules))
+}
+
+// openAt reports whether a statement is open where the line at pos of input
+// starts. A body keeps a semicolon under the default delimiter alone.
+func (p *pieceScan) openAt(input string, pos int, rules Rules) bool {
+	if p.open || p.declared || rules.KeepsSemicolon == nil {
+		return p.open
+	}
+	read := input[p.separated:pos]
+	return strings.Contains(read, ";") && rules.KeepsSemicolon(read)
+}
+
+// write copies what starts at pos of input, outside any literal or comment: a
+// batch separator or terminator line, which ends the statement, a use command,
+// or a byte of the statement. It returns the offset after what it copied.
+func (p *pieceScan) write(output *strings.Builder, input string, pos int, rules Rules) int {
+	if end, ok := rules.separatorLineAt(input, pos); ok {
+		output.WriteString(input[pos:end])
+		p.holds, p.open, p.separated = true, false, end
+		return end
+	}
+	if end, ok := useCommandAt(input, pos); ok && !p.open {
+		output.WriteString(input[pos:end])
+		p.holds = true
+		return end
+	}
+	p.byteAt(input, pos)
+	output.WriteByte(input[pos])
+	return pos + 1
 }
 
 // comment notes the block comment at pos of input: an executable comment, which
 // the server runs, makes the statement hold something.
 func (p *pieceScan) comment(input string, pos int) {
-	p.holds = p.holds || executableCommentAt(input, pos)
+	if executableCommentAt(input, pos) {
+		p.hold()
+	}
 }
 
 // byteAt notes the byte at pos of input, read outside any literal or comment.
 // A semicolon alone is no statement: the mysql client sends one, and the
 // server reports the query empty.
 func (p *pieceScan) byteAt(input string, pos int) {
-	p.holds = p.holds || !isSpaceByte(input[pos]) && input[pos] != ';'
+	switch {
+	case input[pos] == ';':
+		p.open = p.open && p.declared
+	case !isSpaceByte(input[pos]):
+		p.hold()
+	}
 }
 
 // delimit ends the statement at a delimiter, writing the semicolon the
@@ -306,8 +376,8 @@ func (p *pieceScan) delimit(script *Script, output *strings.Builder, outputStart
 }
 
 // end ends the statement at the end of the region, where the next directive
-// line starts or the script ends: the mysql client sends the text it holds
-// when it reads either.
+// line starts or the script ends: the mysql client sends the text it holds at
+// the end of a script, and an Atlas directive ends the statement above it.
 func (p *pieceScan) end(script *Script, output *strings.Builder, outputStart int) {
 	p.record(script, statementEnd(output, outputStart), outputStart+output.Len())
 }
@@ -328,7 +398,7 @@ func (p *pieceScan) record(script *Script, end, next int) {
 	if p.declared && p.holds {
 		script.pieces = append(script.pieces, Piece{Start: p.start, End: end, Next: next})
 	}
-	p.start, p.holds = next, false
+	p.start, p.holds, p.open = next, false, false
 }
 
 // executableCommentAt reports whether the block comment that opens at pos is
@@ -368,18 +438,66 @@ func writeQuoted(output *strings.Builder, input string, pos int, rules Rules) in
 	return writeQuotedSQL(output, input, pos, input[pos], rules)
 }
 
-// directiveLineAt reports whether the line that starts at pos is a directive.
-// A line starts at pos only where the text before it ends a line.
-func directiveLineAt(input string, pos int) bool {
+// directiveLineAt reports whether the line that starts at pos is a directive,
+// and returns its form. A line starts at pos only where the text before it
+// ends a line.
+func directiveLineAt(input string, pos int) (Form, bool) {
 	if pos != 0 && input[pos-1] != '\n' {
-		return false
+		return 0, false
 	}
 	lineEnd := len(input)
 	if nl := strings.IndexByte(input[pos:], '\n'); nl >= 0 {
 		lineEnd = pos + nl + 1
 	}
-	_, _, ok := Parse(input[pos:lineEnd])
-	return ok
+	_, form, ok := Parse(input[pos:lineEnd])
+	return form, ok
+}
+
+// separatorLineAt reports whether a batch separator or a terminator line
+// stands at pos, and returns the offset past it, a repeat count included.
+func (r Rules) separatorLineAt(input string, pos int) (int, bool) {
+	if sqlbatch.TerminatorLineAt(input, pos, r.TerminatorLine) {
+		return pos + len(r.TerminatorLine), true
+	}
+	end := pos + len(r.BatchSeparator)
+	if r.BatchSeparator == "" || end > len(input) || !strings.EqualFold(input[pos:end], r.BatchSeparator) {
+		return 0, false
+	}
+	if end < len(input) && isWordByte(input[end]) {
+		return 0, false
+	}
+	if _, ok := sqlbatch.SeparatorAt(input, pos, end); !ok {
+		return 0, false
+	}
+	return len(input) - len(strings.TrimLeft(input[end:], " \t0123456789")), true
+}
+
+// useCommandAt reports whether a use command, alone on its line with no
+// terminator, starts at pos, and returns the offset of the end of that line.
+// The mysql client reads it with none, so a DELIMITER line may follow it.
+func useCommandAt(input string, pos int) (int, bool) {
+	const keyword = "use"
+	rest := input[pos:]
+	if len(rest) <= len(keyword) || !strings.EqualFold(rest[:len(keyword)], keyword) || !isSpaceByte(rest[len(keyword)]) {
+		return 0, false
+	}
+	if strings.TrimSpace(input[strings.LastIndexByte(input[:pos], '\n')+1:pos]) != "" {
+		return 0, false
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	name := strings.TrimSpace(line[len(keyword):])
+	quoted := len(name) > 2 && name[0] == '`' && strings.IndexByte(name[1:], '`') == len(name)-2
+	return pos + len(line), quoted || isBareName(name)
+}
+
+// isBareName reports whether name is one name written without quotes.
+func isBareName(name string) bool {
+	for i := range len(name) {
+		if !isWordByte(name[i]) && name[i] != '$' {
+			return false
+		}
+	}
+	return name != ""
 }
 
 // opensLineComment reports whether a line comment other than "--" opens at pos.

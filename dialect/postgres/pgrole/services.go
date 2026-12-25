@@ -11,7 +11,6 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
-	"ptah.run/internal/sqlident"
 )
 
 // SettingsService converts, compares, plans, reverses and reports PostgreSQL
@@ -236,9 +235,10 @@ func (SettingsService) PlanFeatures(ctx context.Context, request featureplan.Req
 	return completed(ctx, result)
 }
 
-// RoleName is the name of the role subject identifies, without quotes.
+// RoleName is the name of the role subject identifies, as the server stores
+// it. A quote character in it is part of the name.
 func RoleName(subject objectidentity.ID) string {
-	return sqlident.UnquoteDoubleQuoted(subject.Name.Source)
+	return subject.Name.Source
 }
 
 // ReverseChanges returns, for each change, the change that restores what the

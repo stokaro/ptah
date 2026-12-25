@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
@@ -25,6 +27,7 @@ import (
 	"ptah.run/internal/chtype"
 	"ptah.run/internal/clientdelimiter"
 	"ptah.run/internal/collatedkey"
+	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/dumprestriction"
 	"ptah.run/internal/lexer"
@@ -59,6 +62,9 @@ type Parser struct {
 	// name; see [Parser.carrySessionMode].
 	session    sessionMode
 	savedModes map[string]sessionMode
+	// selectedInto are the tables a SELECT ... INTO creates; see
+	// [Parser.SelectedInto].
+	selectedInto []SelectInto
 	// statementStarts is where the statement each top-level node came from
 	// begins in the text; see [Parser.StatementStart].
 	statementStarts map[ast.Node]int
@@ -185,12 +191,21 @@ type Parser struct {
 	switchedAway     error
 	// oneDatabase is set by [WithOneDatabase]; see [Parser.databaseQualified].
 	oneDatabase bool
+	// singleBatch is set by [WithSingleBatch].
+	singleBatch bool
 
 	// owners are the owners whose syntax the parse reads; see [WithSQL].
 	owners sqlext.Set
 	// ownerClaims are the spans the owners' patterns claimed, read once the
 	// document is parsed; see [Parser.ParseContext].
 	ownerClaims []ownerClaim
+	// cutSpan refuses the first owner span that a semicolon or a batch
+	// separator ended inside a group, since an owner claims its span without a
+	// way to return an error.
+	cutSpan error
+	// openSpan refuses an owner span that ended inside a group and whose owner
+	// reads it first, after the document, in case the owner takes the text.
+	openSpan error
 	// droppedTables are shared table lifetime boundaries for the owners.
 	droppedTables []sqlext.DroppedTable
 	// declaredIndexes are the indexes owners' ALTER TABLE operations declare;
@@ -312,7 +327,7 @@ func (p *Parser) Parse() (*ast.StatementList, error) {
 // with this method or that one.
 func (p *Parser) CheckGrammar() error {
 	_, err := p.parseStatements()
-	return err
+	return cmp.Or(err, p.openSpan)
 }
 
 // parseStatements reads the document's statements, recording the spans the
@@ -381,7 +396,7 @@ func (p *Parser) parseStatements() (*ast.StatementList, error) {
 		}
 
 		start := p.current.Start
-		stmt, err := p.parseStatement()
+		stmt, err := p.readStatement()
 		if err != nil {
 			return nil, err
 		}
@@ -413,6 +428,16 @@ func (p *Parser) parseStatements() (*ast.StatementList, error) {
 	}
 
 	return statements, nil
+}
+
+// readStatement reads the statement at the cursor. An owner span cut at the end
+// of its statement is refused here, before anything read after it.
+func (p *Parser) readStatement() (ast.Node, error) {
+	statement, err := p.parseStatement()
+	if p.cutSpan != nil {
+		return nil, p.cutSpan
+	}
+	return statement, err
 }
 
 // parseStatement parses a single SQL statement based on the current token.
@@ -1403,15 +1428,45 @@ func (p *Parser) skipSpaceBeforeGuard() {
 }
 
 func (p *Parser) skipSchemaNeutralStatement() {
-	for !p.isAtEnd() {
-		if p.current.Type == lexer.TokenSemicolon {
-			p.advance()
-			return
-		}
-		if p.atBatchEnd() {
-			return
-		}
+	var into intoFinder
+	for !p.atStatementEnd() {
+		p.observeInto(&into)
 		p.advance()
+	}
+	if p.current.Type == lexer.TokenSemicolon {
+		p.advance()
+	}
+}
+
+// atStatementEnd reports whether the current token ends the statement being
+// read: the end of the input, a semicolon, the GO line that ends a batch, or,
+// on a dialect with batches, the word that opens the next statement. Every
+// reader that takes text up to the end of a statement asks it, so none of them
+// takes what follows as part of its own statement.
+func (p *Parser) atStatementEnd() bool {
+	return p.isAtEnd() || p.current.Type == lexer.TokenSemicolon || p.atBatchEnd() || p.atNextStatement()
+}
+
+// atNextStatement reports whether the current word opens another statement on a
+// dialect with batches, whose statements need no semicolon between them. Only
+// the words the reader acts on are listed: CREATE, ALTER, DROP, GRANT, REVOKE
+// and DENY are reserved in T-SQL, so none of them stands unquoted inside the
+// statement before. The name of a variable may be one of them, as in
+// SET @drop = 1, so a word after @ opens nothing. EXEC counts only where it
+// calls sp_addextendedproperty, since INSERT ... EXEC is one statement.
+func (p *Parser) atNextStatement() bool {
+	if !p.target.batches || p.current.Type != lexer.TokenIdentifier ||
+		p.previous.MatchOperatorValue(".") || p.previous.MatchOperatorValue("@") {
+		return false
+	}
+	switch strings.ToUpper(p.current.Value) {
+	case "CREATE", "ALTER", "DROP", "GRANT", "REVOKE", "DENY":
+		return true
+	case "EXEC", "EXECUTE":
+		words := p.upcomingWords(4)
+		return slices.ContainsFunc(words, func(word string) bool { return strings.EqualFold(word, "sp_addextendedproperty") })
+	default:
+		return false
 	}
 }
 
@@ -1558,35 +1613,16 @@ func (p *Parser) parseCreateRawRoutineStatement(start int) (ast.Node, error) {
 }
 
 func (p *Parser) collectParenthesizedBody(label string) (string, error) {
+	p.skipWhitespace()
+	open := p.current.Start
 	if err := p.expect(lexer.TokenOperator, "("); err != nil {
 		return "", fmt.Errorf("expected '(' for %s: %w", label, err)
 	}
-
-	var body strings.Builder
-	depth := 1
-	for depth > 0 && !p.isAtEnd() {
-		if err := p.checkTimeout(); err != nil {
-			return "", err
-		}
-
-		if p.current.Type == lexer.TokenOperator {
-			switch p.current.Value {
-			case "(":
-				depth++
-			case ")":
-				depth--
-				if depth == 0 {
-					p.advance()
-					return strings.TrimSpace(body.String()), nil
-				}
-			}
-		}
-
-		body.WriteString(p.current.Value)
-		p.advance()
+	tokens, err := p.readGroup(open, label)
+	if err != nil {
+		return "", err
 	}
-
-	return "", ptaherr.At(p.current.Start, fmt.Errorf("unterminated %s", label))
+	return strings.TrimSpace(tokenValues(tokens)), nil
 }
 
 func (p *Parser) parseFunctionClauses(function *ast.CreateFunctionNode) (bool, error) {
@@ -1709,20 +1745,19 @@ func (p *Parser) parseFunctionReturns(function *ast.CreateFunctionNode) error {
 	// and a clause keyword missing from the list was read as part of the type:
 	// RETURNS int COST 100 recorded a return type of "intCOST100".
 	var returns strings.Builder
-	depth := 0
+	var groups openGroups
 	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon {
-		switch {
-		case p.current.MatchOperatorValue("("):
-			depth++
-		case p.current.MatchOperatorValue(")"):
-			depth--
-		case depth == 0 && returns.Len() > 0 && p.current.Type == lexer.TokenIdentifier &&
-			p.functionClauseStart():
+		groups.see(p.current)
+		if groups.depth == 0 && returns.Len() > 0 && p.current.Type == lexer.TokenIdentifier &&
+			p.functionClauseStart() {
 			function.SetReturns(strings.TrimSpace(returns.String()))
 			return nil
 		}
 		returns.WriteString(p.current.Value)
 		p.advance()
+	}
+	if err := groups.unclosed("return type"); err != nil {
+		return err
 	}
 
 	function.SetReturns(strings.TrimSpace(returns.String()))
@@ -2580,8 +2615,7 @@ const (
 // matches the body the server reports, so every plan creates the view again.
 func (p *Parser) collectViewBody() (string, viewCheck) {
 	var tokens []lexer.Token
-	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon &&
-		(!p.target.batches || !p.isCurrentSQLServerGoBatchSeparator()) {
+	for !p.atStatementEnd() {
 		tokens = append(tokens, p.current)
 		p.advance()
 	}
@@ -2754,7 +2788,7 @@ func (p *Parser) parseViewColumnAliases() ([]string, error) {
 
 func (p *Parser) collectStatementBody() string {
 	var body strings.Builder
-	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon && !p.atBatchEnd() {
+	for !p.atStatementEnd() {
 		body.WriteString(p.current.Value)
 		p.advance()
 	}
@@ -2824,7 +2858,10 @@ func (p *Parser) parseCreateTableBeforeColumnList(table *ast.CreateTableNode) (b
 	if p.atPartitionOf() {
 		return true, p.parsePartitionOf(table)
 	}
-	if p.current.MatchIdentifierValue("AS") || p.current.MatchIdentifierValue("SELECT") {
+	if err := p.refuseLikeAsColumnName(); err != nil {
+		return false, err
+	}
+	if p.atTableQuery() {
 		if err := p.parseCreateTableSelectBody(table); err != nil {
 			return false, err
 		}
@@ -2835,7 +2872,7 @@ func (p *Parser) parseCreateTableBeforeColumnList(table *ast.CreateTableNode) (b
 			return false, err
 		}
 		p.skipWhitespace()
-		if p.current.MatchIdentifierValue("AS") || p.current.MatchIdentifierValue("SELECT") {
+		if p.atTableQuery() {
 			if err := p.parseCreateTableSelectBody(table); err != nil {
 				return false, err
 			}
@@ -3014,6 +3051,9 @@ func (p *Parser) parseCreateTableSuffix(table *ast.CreateTableNode) error {
 		if p.claimOwnerTableOption(table) {
 			continue
 		}
+		if p.atTableQuery() {
+			break
+		}
 		if p.current.MatchIdentifierValue("PARTITION") {
 			if err := p.parseTablePartitionExpression(table); err != nil {
 				return err
@@ -3032,7 +3072,7 @@ func (p *Parser) parseCreateTableSuffix(table *ast.CreateTableNode) error {
 		}
 	}
 	p.skipWhitespace()
-	if p.current.MatchIdentifierValue("AS") || p.current.MatchIdentifierValue("SELECT") {
+	if p.atTableQuery() {
 		if err := p.parseCreateTableSelectBody(table); err != nil {
 			return err
 		}
@@ -3059,14 +3099,26 @@ func (p *Parser) parseTablePartitionExpression(table *ast.CreateTableNode) error
 
 func (p *Parser) parseCreateTableSelectBody(table *ast.CreateTableNode) error {
 	p.skipWhitespace()
+	start := p.current.Start
+	// MySQL's IGNORE or REPLACE says what a duplicate row of the query does,
+	// and stays part of the text kept.
+	duplicates := p.current.MatchIdentifierValue("IGNORE") || p.current.MatchIdentifierValue("REPLACE")
+	if duplicates {
+		p.advance()
+		p.skipWhitespace()
+	}
 	if p.current.MatchIdentifierValue("AS") {
 		p.advance()
 		p.skipWhitespace()
 	}
-	if !p.current.MatchIdentifierValue("SELECT") {
+	if !p.atQuery() {
 		return ptaherr.At(p.current.Start, fmt.Errorf("expected SELECT in CREATE TABLE SELECT body, got %s", p.current.Type))
 	}
-	table.SetSelectBody(p.collectStatementBody())
+	body := p.collectStatementBody()
+	if duplicates {
+		body = p.rawStatementFragment(start, p.previous.End)
+	}
+	table.SetSelectBody(body)
 	return nil
 }
 
@@ -3412,27 +3464,9 @@ func (p *Parser) handleAs(column *ast.ColumnNode) error {
 	p.advance()
 	p.skipWhitespace()
 
-	// Parse the generation expression
-	if err := p.expect(lexer.TokenOperator, "("); err != nil {
-		return fmt.Errorf("expected '(' for generated expression: %w", err)
-	}
-
-	// Collect the expression until closing parenthesis
-	var expr strings.Builder
-	parenCount := 1
-	for parenCount > 0 && !p.isAtEnd() {
-		if p.current.Type == lexer.TokenOperator {
-			switch p.current.Value {
-			case "(":
-				parenCount++
-			case ")":
-				parenCount--
-			}
-		}
-		if parenCount > 0 {
-			expr.WriteString(p.current.Value)
-		}
-		p.advance()
+	expression, err := p.readGenerationExpression()
+	if err != nil {
+		return err
 	}
 
 	generatedKind := ""
@@ -3452,12 +3486,27 @@ func (p *Parser) handleAs(column *ast.ColumnNode) error {
 		generatedKind = "VIRTUAL"
 	}
 
-	generated, err := p.expressionOnPath(expr.String())
+	generated, err := p.expressionOnPath(expression)
 	if err != nil {
 		return ptaherr.At(p.current.Start, err)
 	}
 	column.SetGenerated(generated, generatedKind)
 	return nil
+}
+
+// readGenerationExpression reads the parenthesized expression of a generated
+// column, and returns it without its parentheses.
+func (p *Parser) readGenerationExpression() (string, error) {
+	p.skipWhitespace()
+	open := p.current.Start
+	if err := p.expect(lexer.TokenOperator, "("); err != nil {
+		return "", fmt.Errorf("expected '(' for generated expression: %w", err)
+	}
+	tokens, err := p.readGroup(open, "generation expression")
+	if err != nil {
+		return "", err
+	}
+	return tokenValues(tokens), nil
 }
 
 func (p *Parser) handleGenerated(column *ast.ColumnNode) error {
@@ -3489,27 +3538,9 @@ func (p *Parser) handleGenerated(column *ast.ColumnNode) error {
 		return p.handleGeneratedIdentity(column, "ALWAYS")
 	}
 
-	// Parse the generation expression
-	if err := p.expect(lexer.TokenOperator, "("); err != nil {
-		return fmt.Errorf("expected '(' for generated expression: %w", err)
-	}
-
-	// Collect the expression until closing parenthesis
-	var expr strings.Builder
-	parenCount := 1
-	for parenCount > 0 && !p.isAtEnd() {
-		if p.current.Type == lexer.TokenOperator {
-			switch p.current.Value {
-			case "(":
-				parenCount++
-			case ")":
-				parenCount--
-			}
-		}
-		if parenCount > 0 {
-			expr.WriteString(p.current.Value)
-		}
-		p.advance()
+	expression, err := p.readGenerationExpression()
+	if err != nil {
+		return err
 	}
 
 	// STORED and VIRTUAL both, the way handleAs above already reads them.
@@ -3531,7 +3562,7 @@ func (p *Parser) handleGenerated(column *ast.ColumnNode) error {
 		}
 	}
 
-	generated, err := p.expressionOnPath(expr.String())
+	generated, err := p.expressionOnPath(expression)
 	if err != nil {
 		return ptaherr.At(p.current.Start, err)
 	}
@@ -3544,25 +3575,36 @@ func (p *Parser) handleGeneratedIdentity(column *ast.ColumnNode, generation stri
 	if err := p.expect(lexer.TokenIdentifier, "IDENTITY"); err != nil {
 		return fmt.Errorf("expected IDENTITY after GENERATED AS: %w", err)
 	}
-	start, increment, options := p.parseGeneratedIdentityOptions()
-	column.SetIdentity(generation, start, increment)
-	column.SetIdentityOptions(options)
+	read, err := p.parseGeneratedIdentityOptions()
+	if err != nil {
+		return err
+	}
+	column.SetIdentity(generation, read.start, read.increment)
+	column.SetIdentityOptions(read.options)
 	return nil
 }
 
-func (p *Parser) parseGeneratedIdentityOptions() (start, increment, options string) {
+// generatedIdentity is what the parenthesized list after IDENTITY states:
+// START and INCREMENT, and the list as written.
+type generatedIdentity struct {
+	start, increment, options string
+}
+
+func (p *Parser) parseGeneratedIdentityOptions() (generatedIdentity, error) {
+	var read generatedIdentity
 	p.skipWhitespace()
 	if p.current.Type != lexer.TokenOperator || p.current.Value != "(" {
-		return "", "", ""
+		return read, nil
 	}
+	open := p.current.Start
 	optionsStart := p.current.End
 	p.advance()
-	for !p.isAtEnd() {
+	for !p.endsGroups() {
 		p.skipWhitespace()
 		if p.current.Type == lexer.TokenOperator && p.current.Value == ")" {
-			options = strings.TrimSpace(p.input[optionsStart:p.current.Start])
+			read.options = strings.TrimSpace(p.input[optionsStart:p.current.Start])
 			p.advance()
-			return start, increment, options
+			return read, nil
 		}
 		if p.current.Type != lexer.TokenIdentifier {
 			p.advance()
@@ -3571,14 +3613,14 @@ func (p *Parser) parseGeneratedIdentityOptions() (start, increment, options stri
 
 		switch strings.ToUpper(p.current.Value) {
 		case "START":
-			start = p.parseIdentityOptionValue("WITH")
+			read.start = p.parseIdentityOptionValue("WITH")
 		case "INCREMENT":
-			increment = p.parseIdentityOptionValue("BY")
+			read.increment = p.parseIdentityOptionValue("BY")
 		default:
 			p.advance()
 		}
 	}
-	return start, increment, strings.TrimSpace(p.input[optionsStart:])
+	return generatedIdentity{}, unterminatedGroup(open, "identity option list")
 }
 
 func (p *Parser) parseIdentityOptionValue(optionalKeyword string) string {
@@ -3588,7 +3630,7 @@ func (p *Parser) parseIdentityOptionValue(optionalKeyword string) string {
 		p.advance()
 		p.skipWhitespace()
 	}
-	if p.isAtEnd() || p.current.Type == lexer.TokenOperator && p.current.Value == ")" {
+	if p.endsGroups() || p.current.Type == lexer.TokenOperator && p.current.Value == ")" {
 		return ""
 	}
 	value := p.current.Value
@@ -3690,7 +3732,7 @@ func (p *Parser) parseColumnConstraintsAndAttributes(table *ast.CreateTableNode,
 
 		p.skipWhitespace()
 
-		if p.current.Type != lexer.TokenIdentifier || p.endsAddClause() {
+		if p.current.Type != lexer.TokenIdentifier || p.atStatementEnd() || p.endsAddClause() {
 			break
 		}
 
@@ -4159,6 +4201,9 @@ func (p *Parser) handlePrimaryKeyOrInlineTableConstraint(table *ast.CreateTableN
 // parseColumnDefinition parses a column definition.
 func (p *Parser) parseColumnDefinition(table *ast.CreateTableNode) (*ast.ColumnNode, error) {
 	p.skipWhitespace()
+	if err := p.refuseLikeAsColumnName(); err != nil {
+		return nil, err
+	}
 
 	// Get column name
 	columnName, err := p.expectIdentifier()
@@ -4215,7 +4260,7 @@ func (p *Parser) parseOptionalColumnType() (string, error) {
 	switch {
 	case p.current.Type == lexer.TokenIdentifier && isColumnConstraintStart(p.current.Value):
 		return "", nil
-	case p.current.Type == lexer.TokenSemicolon || p.current.MatchOperatorValue(",") || p.current.MatchOperatorValue(")"):
+	case p.atStatementEnd() || p.current.MatchOperatorValue(",") || p.current.MatchOperatorValue(")"):
 		return "", nil
 	default:
 		return p.parseColumnType()
@@ -4231,11 +4276,11 @@ func isColumnConstraintStart(value string) bool {
 	}
 }
 
-func (p *Parser) handleMultiWordType(typeName string) string {
+func (p *Parser) handleMultiWordType(typeName string) (string, error) {
 	// Handle multi-word types like DOUBLE PRECISION, CHARACTER VARYING, etc.
 	p.skipWhitespace()
 	if p.current.Type != lexer.TokenIdentifier {
-		return typeName
+		return typeName, nil
 	}
 
 	firstWord := strings.ToUpper(typeName)
@@ -4261,10 +4306,10 @@ func (p *Parser) handleMultiWordType(typeName string) string {
 		}
 		typeName = p.appendTimeZoneQualifier(typeName)
 	case "INTERVAL":
-		typeName = p.appendIntervalFields(typeName)
+		return p.appendIntervalFields(typeName)
 	}
 
-	return typeName
+	return typeName, nil
 }
 
 // appendNationalType consumes the words behind NATIONAL: `national character
@@ -4294,22 +4339,25 @@ var intervalFields = map[string]bool{"YEAR": true, "MONTH": true, "DAY": true, "
 // `interval day to second(3)`, which is how pg_dump writes a column that keeps them, and
 // Oracle's `INTERVAL DAY(2) TO SECOND(6)`. The fields are part of the type: a column of
 // `interval year to month` clears days and time of day from every value written to it.
-func (p *Parser) appendIntervalFields(typeName string) string {
+func (p *Parser) appendIntervalFields(typeName string) (string, error) {
 	if !intervalFields[strings.ToUpper(p.current.Value)] {
-		return typeName
+		return typeName, nil
 	}
 	typeName += " " + p.current.Value
 	p.advance()
-	typeName = p.collectTypeParameters(typeName)
+	typeName, err := p.collectTypeParameters(typeName)
+	if err != nil {
+		return "", err
+	}
 	p.skipWhitespace()
 	if !p.current.MatchIdentifierValue("TO") {
-		return typeName
+		return typeName, nil
 	}
 	typeName += " " + p.current.Value
 	p.advance()
 	p.skipWhitespace()
 	if !intervalFields[strings.ToUpper(p.current.Value)] {
-		return typeName
+		return typeName, nil
 	}
 	typeName += " " + p.current.Value
 	p.advance()
@@ -4424,10 +4472,14 @@ func (p *Parser) parseColumnType() (string, error) {
 	}
 
 	// Handle multi-word types like DOUBLE PRECISION, CHARACTER VARYING, etc.
-	typeName = p.handleMultiWordType(typeName)
+	if typeName, err = p.handleMultiWordType(typeName); err != nil {
+		return "", err
+	}
 
 	// Check for type parameters (e.g., VARCHAR(255), NUMERIC(10,2))
-	typeName = p.collectTypeParameters(typeName)
+	if typeName, err = p.collectTypeParameters(typeName); err != nil {
+		return "", err
+	}
 
 	typeName = p.handleTimeZoneBehindPrecision(typeName)
 
@@ -4439,35 +4491,31 @@ func (p *Parser) parseColumnType() (string, error) {
 
 // collectTypeParameters appends a parenthesized type modifier list, such as
 // the (255) of VARCHAR(255) or the (5,2) of NUMERIC(5,2), when one follows.
-func (p *Parser) collectTypeParameters(typeName string) string {
+func (p *Parser) collectTypeParameters(typeName string) (string, error) {
 	p.skipWhitespace()
 	if !p.current.MatchOperatorValue("(") {
-		return typeName
+		return typeName, nil
 	}
-	typeName += "("
+	open := p.current.Start
 	p.advance()
+	tokens, err := p.readGroup(open, "type parameter list")
+	if err != nil {
+		return "", err
+	}
 
-	// Collect everything inside parentheses
-	parenCount := 1
-	for parenCount > 0 && p.current.Type != lexer.TokenEOF {
-		switch {
-		case p.current.MatchOperatorValue("("):
-			parenCount++
-		case p.current.MatchOperatorValue(")"):
-			parenCount--
-		}
+	typeName += "("
+	for _, token := range tokens {
 		// The catalog of a server that stores a type of its own holds no
 		// comment, and a line comment would comment out what a rewrite of the
 		// type puts behind it. An engine that stores the text as written, as
 		// SQLite does, keeps the comment and reads the affinity from it.
-		if p.current.Type == lexer.TokenComment && !p.target.typesAsWritten {
+		if token.Type == lexer.TokenComment && !p.target.typesAsWritten {
 			typeName += " "
 		} else {
-			typeName += p.current.Value
+			typeName += token.Value
 		}
-		p.advance()
 	}
-	return typeName
+	return typeName + ")", nil
 }
 
 // parsePostgresCasts reads every `::type` suffix that follows a value, such as
@@ -4509,9 +4557,13 @@ func (p *Parser) parseCastType() (string, error) {
 	// A multi-word name is a built-in type, which is never schema-qualified or
 	// quoted, so only a bare word can start one.
 	if isBareWord(typeName) {
-		typeName = p.handleMultiWordType(typeName)
+		if typeName, err = p.handleMultiWordType(typeName); err != nil {
+			return "", err
+		}
 	}
-	typeName = p.collectTypeParameters(typeName)
+	if typeName, err = p.collectTypeParameters(typeName); err != nil {
+		return "", err
+	}
 	return p.appendArrayDimensions(typeName)
 }
 
@@ -4567,12 +4619,13 @@ func (p *Parser) parseArrayLiteral(value string) (*string, error) {
 	// Parse array literal
 	var arrayLiteral strings.Builder
 	arrayLiteral.WriteString(value + "[")
+	open := p.current.Start
 	p.advance()
 
 	// Collect array elements
 	for {
-		if p.current.Type == lexer.TokenEOF {
-			return result, ptaherr.At(p.current.Start, fmt.Errorf("unexpected end of input while parsing array"))
+		if p.endsGroups() {
+			return result, unterminatedGroup(open, "array literal in default")
 		}
 		if p.current.MatchOperatorValue("]") {
 			arrayLiteral.WriteString("]")
@@ -4594,14 +4647,14 @@ func (p *Parser) parseArrayLiteral(value string) (*string, error) {
 	return new(arrayLiteral.String() + casts), nil
 }
 
-func (p *Parser) handleFunctionCallOrKeyword() (*ast.DefaultValue, error) {
+func (p *Parser) handleFunctionCallOrKeyword() (result *ast.DefaultValue, uncalled string, err error) {
 	start := p.current.Start
 	value := p.current.Value
 	p.advance()
 
 	upperValue := strings.ToUpper(value)
 	if literal, ok := p.gluedLiteral(value, upperValue); ok {
-		return literal, nil
+		return literal, "", nil
 	}
 
 	// A function may be schema-qualified: pg_catalog.now(), public.nextval(...).
@@ -4609,17 +4662,18 @@ func (p *Parser) handleFunctionCallOrKeyword() (*ast.DefaultValue, error) {
 		p.advance()
 		part, err := p.expectIdentifier()
 		if err != nil {
-			return nil, fmt.Errorf("expected function name after '.' in default: %w", err)
+			return nil, "", fmt.Errorf("expected function name after '.' in default: %w", err)
 		}
 		value += "." + part
 	}
 
 	if err := p.refuseEmptyNiladicCall(value); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	// Check if it's a function call
 	if p.current.Type == lexer.TokenOperator && p.current.Value == "(" {
-		return p.parseDefaultFunctionCall(start)
+		call, err := p.parseDefaultFunctionCall(start)
+		return call, "", err
 	}
 
 	// NULL is SQL, not the string 'NULL'. Keep it on the expression side so
@@ -4627,31 +4681,32 @@ func (p *Parser) handleFunctionCallOrKeyword() (*ast.DefaultValue, error) {
 	if upperValue == "NULL" {
 		casts, err := p.parsePostgresCasts()
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		return &ast.DefaultValue{Expression: value + casts}, nil
+		return &ast.DefaultValue{Expression: value + casts}, "", nil
 	}
 	// A precision such as CURRENT_TIMESTAMP(3) was already read as a call.
 	if p.isNiladicCurrentTimeKeyword(upperValue) {
-		return &ast.DefaultValue{Expression: value}, nil
+		return &ast.DefaultValue{Expression: value}, "", nil
 	}
 	// Read as a value, Oracle's SYSDATE would render as the string 'SYSDATE'.
-	if slices.Contains(p.target.grammar.Columns.NiladicFunctions, upperValue) {
-		return &ast.DefaultValue{Expression: value}, nil
+	if p.isNiladicFunction(upperValue) {
+		return &ast.DefaultValue{Expression: value}, "", nil
 	}
 
 	// Handle MySQL/PostgreSQL functions that can be used without parentheses
 	if upperValue == "CURRENT_TIMESTAMP" || upperValue == "NOW" || upperValue == "CURRENT_DATE" || upperValue == "CURRENT_TIME" {
-		return &ast.DefaultValue{Expression: value + "()"}, nil
+		return &ast.DefaultValue{Expression: value + "()"}, "", nil
 	}
 
 	// Handle PostgreSQL-specific functions
 	if upperValue == "GEN_RANDOM_UUID" {
-		return &ast.DefaultValue{Expression: value + "()"}, nil
+		return &ast.DefaultValue{Expression: value + "()"}, "", nil
 	}
 
 	if upperValue == "ARRAY" {
-		return p.arrayConstructorDefault(start, value)
+		array, err := p.arrayConstructorDefault(start, value)
+		return array, "", err
 	}
 
 	// A name or a number with a cast after it, as in id::Int64 or 1::Int32,
@@ -4660,15 +4715,77 @@ func (p *Parser) handleFunctionCallOrKeyword() (*ast.DefaultValue, error) {
 	if p.target.grammar.Columns.WordCasts {
 		casts, err := p.parsePostgresCasts()
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		if casts != "" {
-			return &ast.DefaultValue{Expression: value + casts}, nil
+			return &ast.DefaultValue{Expression: value + casts}, "", nil
 		}
 	}
 
 	// Regular identifier/keyword
-	return &ast.DefaultValue{Value: value, ValueSet: true}, nil
+	result, uncalled = p.uncalledWord(value)
+	return result, uncalled, nil
+}
+
+// sqlNiladicFunctions are the functions the SQL standard calls without
+// parentheses, beside the current-time ones. A document read for no dialect,
+// or for one a provider serves, keeps each as an expression: no descriptor
+// says otherwise, and read as a value it would be written as a string.
+var sqlNiladicFunctions = []string{
+	"CURRENT_CATALOG", "CURRENT_ROLE", "CURRENT_SCHEMA", "CURRENT_USER", "SESSION_USER", "SYSTEM_USER", "USER",
+}
+
+// isNiladicFunction reports whether name, in upper case, is a function a
+// default calls without parentheses.
+func (p *Parser) isNiladicFunction(name string) bool {
+	if !p.target.known {
+		return slices.Contains(sqlNiladicFunctions, name)
+	}
+	return slices.Contains(p.target.grammar.Columns.NiladicFunctions, name)
+}
+
+// uncalledWord reads a word a default writes alone that is no keyword and no
+// function the dialect knows. It is an expression where the engine reads it as
+// a column or a function, and a value everywhere else. The second result is
+// the word, for [Parser.refuseBareWord], and empty where the token is a number,
+// a boolean or a parameter, which are no words.
+func (p *Parser) uncalledWord(value string) (*ast.DefaultValue, string) {
+	first, _ := utf8.DecodeRuneInString(value)
+	if !unicode.IsLetter(first) && first != '_' ||
+		strings.EqualFold(value, "TRUE") || strings.EqualFold(value, "FALSE") {
+		return &ast.DefaultValue{Value: value, ValueSet: true}, ""
+	}
+	if p.target.grammar.Columns.BareWordExpressions {
+		return &ast.DefaultValue{Expression: value}, ""
+	}
+	return &ast.DefaultValue{Value: value, ValueSet: true}, value
+}
+
+// refuseBareWord refuses a default that is the word alone, at start, where the
+// dialect's descriptor sets [descriptor.ColumnGrammar.BareWordRefusal]. Read
+// as a value, the word would be written as a string the author did not write,
+// as `DEFAULT nonsense` became 'nonsense'. Any other token after the word, as
+// in date '2024-01-01' or CASE WHEN, is left to the reading of the column,
+// which refuses it.
+func (p *Parser) refuseBareWord(word string, start int) error {
+	refusal := p.target.grammar.Columns.BareWordRefusal
+	if word == "" || refusal == "" || !p.atColumnEnd() {
+		return nil
+	}
+	// ON NULL is Oracle's clause before the default, not a word of its own.
+	if strings.EqualFold(word, "ON") && p.current.MatchIdentifierValue("NULL") {
+		return ptaherr.At(start, fmt.Errorf("%w: DEFAULT ON NULL", ptaherr.ErrUnsupportedFeature))
+	}
+	return ptaherr.At(start, fmt.Errorf(
+		"DEFAULT %s is a bare word, not a string: write DEFAULT '%s' for the string; %s", word, word, refusal))
+}
+
+// atColumnEnd reports whether the cursor is where a column definition may go
+// on after a complete default: the end of its statement, a comma or a closing
+// parenthesis, or a clause of the column.
+func (p *Parser) atColumnEnd() bool {
+	return p.atStatementEnd() ||
+		p.current.MatchOperatorValue(",") || p.current.MatchOperatorValue(")") || p.currentIsColumnPart()
 }
 
 // arrayConstructorDefault reads a default that opens with the word ARRAY,
@@ -4890,8 +5007,8 @@ func (p *Parser) parseDefaultFunctionCall(start int) (*ast.DefaultValue, error) 
 	depth := 0
 	for {
 		switch {
-		case p.isAtEnd():
-			return nil, ptaherr.At(open, fmt.Errorf("unterminated argument list in default"))
+		case p.endsGroups():
+			return nil, unterminatedGroup(open, "argument list in default")
 		case p.current.MatchOperatorValue("("):
 			depth++
 		case p.current.MatchOperatorValue(")"):
@@ -5031,14 +5148,16 @@ func (p *Parser) parseDefaultValueAsWritten() (*ast.DefaultValue, error) {
 	}
 
 	var value *ast.DefaultValue
+	var uncalled string
 	var err error
+	first := p.current
 	switch p.current.Type {
 	case lexer.TokenString:
 		// String literal
 		value, err = p.handleStringLiteral()
 	case lexer.TokenIdentifier:
 		// Could be a function call or keyword like NULL, TRUE, FALSE
-		value, err = p.handleFunctionCallOrKeyword()
+		value, uncalled, err = p.handleFunctionCallOrKeyword()
 	case lexer.TokenOperator:
 		// Could be a number (positive or negative) or just a number
 		value, err = p.handleNumber()
@@ -5048,7 +5167,70 @@ func (p *Parser) parseDefaultValueAsWritten() (*ast.DefaultValue, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.extendDefaultExpression(value, start)
+	extended, err := p.extendDefaultExpression(value, start)
+	if err != nil {
+		return nil, err
+	}
+	// An operator after a name makes it an operand, which the server reads.
+	if extended != value {
+		return extended, nil
+	}
+	return p.loneDefault(first, value, uncalled, start)
+}
+
+// loneDefault applies the dialect's rules for a name to value, a default that
+// holds no operator and opens with the token first at start. uncalled is the
+// bare word value holds, if it holds one.
+func (p *Parser) loneDefault(first lexer.Token, value *ast.DefaultValue, uncalled string, start int) (*ast.DefaultValue, error) {
+	if p.isQuotedName(first) {
+		return p.quotedNameDefault(first, value, start)
+	}
+	if err := p.refuseBareWord(uncalled, start); err != nil {
+		return nil, err
+	}
+	return value, nil
+}
+
+// isQuotedName reports whether token is a name in double quotes, backticks or
+// brackets. A double-quoted token is a string, not a name, where the dialect
+// reads it as MySQL does.
+func (p *Parser) isQuotedName(token lexer.Token) bool {
+	switch token.Type {
+	case lexer.TokenString:
+		return isDoubleQuotedIdentifierToken(token) && !p.target.mysqlStrings
+	case lexer.TokenIdentifier:
+		return strings.HasPrefix(token.Value, `"`) || strings.HasPrefix(token.Value, "`") ||
+			strings.HasPrefix(token.Value, "[")
+	default:
+		return false
+	}
+}
+
+// quotedNameDefault reads a default that opens with the quoted name at start
+// and holds no operator, where value is what was read from it: the name, or the
+// name with casts after it or parts qualifying it. SQLite reads the name alone
+// as a string, so `DEFAULT ""` is the empty string rather than two quotes.
+// MariaDB and ClickHouse read a column, and an engine that refuses a bare word
+// refuses the name too: kept as a value, `DEFAULT "new"` was written as the
+// string with its quotes.
+func (p *Parser) quotedNameDefault(name lexer.Token, value *ast.DefaultValue, start int) (*ast.DefaultValue, error) {
+	columns := p.target.grammar.Columns
+	// A token the name rules do not spell, such as one with no closing quote,
+	// is left to the reading of the column.
+	text, alone := defaultlit.QuotedName(name.Value)
+	switch {
+	case !alone || !value.ValueSet:
+		return value, nil
+	case columns.QuotedNameStrings && value.Value == name.Value:
+		return &ast.DefaultValue{Value: quotedStringConstant(text), ValueSet: true}, nil
+	case columns.BareWordExpressions:
+		return &ast.DefaultValue{Expression: value.Value}, nil
+	case columns.BareWordRefusal != "" && p.atColumnEnd():
+		return nil, ptaherr.At(start, fmt.Errorf("DEFAULT %s is a quoted name, not a string: write DEFAULT %s for the string; %s",
+			value.Value, quotedStringConstant(text), columns.BareWordRefusal))
+	default:
+		return value, nil
+	}
 }
 
 // parseParenthesizedDefault reads a default written as a parenthesized
@@ -5322,7 +5504,7 @@ func (p *Parser) parseSignedDefault(start int) (*ast.DefaultValue, error) {
 	case p.current.MatchOperatorValue("["):
 		operand, err = p.parseArrayDefault()
 	default:
-		operand, err = p.handleFunctionCallOrKeyword()
+		operand, _, err = p.handleFunctionCallOrKeyword()
 	}
 	if err != nil {
 		return nil, err
@@ -5531,7 +5713,7 @@ func (p *Parser) readDefaultOperands(read string) (string, error) {
 	groups := defaultGroups{}
 	space := false
 	forms := defaultForms{}
-	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon {
+	for !p.atStatementEnd() {
 		if p.endsDefaultExpression(&groups, operand) {
 			break
 		}
@@ -5566,6 +5748,9 @@ func (p *Parser) readDefaultOperands(read string) (string, error) {
 	if len(groups.cases) > 0 {
 		return "", ptaherr.At(groups.cases[0].start, fmt.Errorf("unterminated CASE expression in default: END does not follow it"))
 	}
+	if groups.brackets > 0 {
+		return "", unterminatedGroup(groups.open, "DEFAULT expression")
+	}
 	return strings.TrimSpace(expr.String()), nil
 }
 
@@ -5574,6 +5759,8 @@ func (p *Parser) readDefaultOperands(read string) (string, error) {
 type defaultGroups struct {
 	// brackets counts the parentheses and brackets open.
 	brackets int
+	// open is where the outermost of them opens.
+	open int
 	// cases holds each CASE expression whose END is still to come, the
 	// outermost first.
 	cases []openCase
@@ -5606,6 +5793,9 @@ func (p *Parser) endsDefaultExpression(groups *defaultGroups, operand bool) bool
 	if p.current.Type == lexer.TokenOperator {
 		switch p.current.Value {
 		case "(", "[":
+			if groups.brackets == 0 {
+				groups.open = p.current.Start
+			}
 			groups.brackets++
 		case ")", "]":
 			if groups.brackets == 0 {
@@ -5920,34 +6110,25 @@ func isDefaultBinaryOperator(token lexer.Token) bool {
 // parseCheckExpression parses a CHECK constraint expression.
 func (p *Parser) parseCheckExpression() (string, error) {
 	p.skipWhitespace()
+	open := p.current.Start
 
 	// Expect opening parenthesis
 	if err := p.expect(lexer.TokenOperator, "("); err != nil {
 		return "", fmt.Errorf("expected '(' for check expression: %w", err)
 	}
-
-	// Collect everything until closing parenthesis
-	var expr strings.Builder
-	parenCount := 1
-
-	for parenCount > 0 && !p.isAtEnd() {
-		if p.current.Type == lexer.TokenOperator {
-			switch p.current.Value {
-			case "(":
-				parenCount++
-			case ")":
-				parenCount--
-			}
-		}
-
-		// A line comment would comment out the closing parenthesis the
-		// renderer writes after the expression.
-		if parenCount > 0 && !p.current.IsLineComment() {
-			expr.WriteString(p.current.Value)
-		}
-		p.advance()
+	tokens, err := p.readGroup(open, "CHECK expression")
+	if err != nil {
+		return "", err
 	}
 
+	// A line comment would comment out the closing parenthesis the renderer
+	// writes after the expression.
+	var expr strings.Builder
+	for _, token := range tokens {
+		if !token.IsLineComment() {
+			expr.WriteString(token.Value)
+		}
+	}
 	return expr.String(), nil
 }
 
@@ -6879,7 +7060,10 @@ func (p *Parser) handleTableCheck(constraint *ast.ConstraintNode) error {
 // it: written back as `CHECK (v > 0 -- note)`, the comment would take the
 // closing parenthesis with it.
 func (p *Parser) parseBareCheckCondition() (string, error) {
-	tokens, start := p.captureTokens(p.endsBareCheck)
+	tokens, start, err := p.captureTokens(p.endsBareCheck, "CHECK condition")
+	if err != nil {
+		return "", err
+	}
 	if inner, ok := enclosedWhole(tokens); ok {
 		tokens = inner
 	}
@@ -7157,12 +7341,13 @@ func (p *Parser) handleTableEngine(table *ast.CreateTableNode) error {
 	}
 	p.skipWhitespace()
 	if p.current.MatchOperatorValue("(") && p.target.grammar.Statements.EngineArguments {
+		open := p.current.Start
 		p.advance()
-		arguments, _ := p.captureExpression(func() bool { return false })
-		if err := p.expect(lexer.TokenOperator, ")"); err != nil {
-			return fmt.Errorf("expected ')' after the arguments of ENGINE %s: %w", value, err)
+		tokens, err := p.readGroup(open, "argument list of ENGINE "+value)
+		if err != nil {
+			return err
 		}
-		if arguments != "" {
+		if arguments := lexer.SourceText(tokens); arguments != "" {
 			value += "(" + arguments + ")"
 		}
 	}
@@ -7464,7 +7649,10 @@ func (p *Parser) handleClickHouseRawClause(table *ast.CreateTableNode, option st
 // different table to ClickHouse, and a rebuilt string is where that difference
 // would come from.
 func (p *Parser) captureTableClause(table *ast.CreateTableNode, option string) error {
-	value, start := p.captureExpression(p.endsTableClause)
+	value, start, err := p.captureExpression(p.endsTableClause, clickHouseTableClauses[option]+" expression")
+	if err != nil {
+		return err
+	}
 	if value == "" {
 		return ptaherr.At(start, fmt.Errorf("expected an expression after %s", clickHouseTableClauses[option]))
 	}
@@ -7480,24 +7668,28 @@ func (p *Parser) captureTableClause(table *ast.CreateTableNode, option string) e
 // index, the end of the statement. Bracketed sub-expressions are stepped over,
 // because `ORDER BY (a, b)`, `TYPE set(100)` and `CHECK arr != [1, 2]` all
 // carry the stop tokens' company inside brackets that are part of the value.
+// A bracket the statement ends without closing is refused under label.
 //
 // The text ends at the expression's last token and holds no line comment; see
 // [lexer.SourceText]. Read with the comment, `ORDER BY id -- key` renders as a
 // sort key that comments out the rest of its statement.
-func (p *Parser) captureExpression(stop func() bool) (value string, start int) {
-	tokens, start := p.captureTokens(stop)
-	return lexer.SourceText(tokens), start
+func (p *Parser) captureExpression(stop func() bool, label string) (value string, start int, err error) {
+	tokens, start, err := p.captureTokens(stop, label)
+	return lexer.SourceText(tokens), start, err
 }
 
 // captureTokens returns the tokens of the expression starting at the current
 // token, white space and comments included, and the offset it started at, as
 // [Parser.captureExpression] reads them.
-func (p *Parser) captureTokens(stop func() bool) (tokens []lexer.Token, start int) {
+func (p *Parser) captureTokens(stop func() bool, label string) (tokens []lexer.Token, start int, err error) {
 	p.skipWhitespace()
 	start = p.current.Start
-	depth := 0
-	for p.current.Type != lexer.TokenEOF {
+	depth, open := 0, 0
+	for p.current.Type != lexer.TokenEOF && (depth == 0 || !p.endsGroups()) {
 		if opensGroup(p.current) {
+			if depth == 0 {
+				open = p.current.Start
+			}
 			depth++
 		}
 		if closesGroup(p.current) {
@@ -7514,7 +7706,10 @@ func (p *Parser) captureTokens(stop func() bool) (tokens []lexer.Token, start in
 		tokens = append(tokens, p.current)
 		p.advance()
 	}
-	return tokens, start
+	if depth > 0 {
+		return nil, start, unterminatedGroup(open, label)
+	}
+	return tokens, start, nil
 }
 
 // opensGroup reports a bracket that opens a group a captured expression steps
@@ -9002,19 +9197,17 @@ func (p *Parser) parseAlterColumnType(columnName string) (ast.AlterOperation, er
 	p.skipWhitespace()
 	start := p.current.Start
 	end := start
-	depth := 0
+	var groups openGroups
 	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon {
-		if depth == 0 && p.current.MatchOperatorValue(",") {
+		if groups.depth == 0 && p.current.MatchOperatorValue(",") {
 			break
 		}
-		switch {
-		case p.current.MatchOperatorValue("("):
-			depth++
-		case p.current.MatchOperatorValue(")"):
-			depth--
-		}
+		groups.see(p.current)
 		end = p.current.End
 		p.advance()
+	}
+	if err := groups.unclosed("USING expression"); err != nil {
+		return nil, err
 	}
 	operation.Using = strings.TrimSpace(p.input[start:end])
 	if operation.Using == "" {
@@ -9226,11 +9419,16 @@ func (p *Parser) parseCreateIndexCondition() (string, error) {
 	p.skipWhitespace()
 	start := p.current.Start
 	var tokens []lexer.Token
-	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon {
+	var groups openGroups
+	for !p.atStatementEnd() {
+		groups.see(p.current)
 		if p.current.Type != lexer.TokenWhitespace && p.current.Type != lexer.TokenComment {
 			tokens = append(tokens, p.current)
 		}
 		p.advance()
+	}
+	if err := groups.unclosed("WHERE condition"); err != nil {
+		return "", err
 	}
 	kept := len(tokens)
 	if p.target.grammar.Indexes.TrailingVisibility {
@@ -9364,6 +9562,8 @@ func (p *Parser) parseCreateIndexStorageParamValue() (string, error) {
 }
 
 func (p *Parser) parseCreateIndexColumns() ([]string, error) {
+	p.skipWhitespace()
+	open := p.current.Start
 	if err := p.expect(lexer.TokenOperator, "("); err != nil {
 		return nil, fmt.Errorf("expected '(' for index columns: %w", err)
 	}
@@ -9374,7 +9574,7 @@ func (p *Parser) parseCreateIndexColumns() ([]string, error) {
 	lastWasSpace := false
 
 columnList:
-	for !p.isAtEnd() {
+	for !p.endsGroups() {
 		if p.current.Type == lexer.TokenOperator {
 			switch p.current.Value {
 			case "(":
@@ -9404,8 +9604,8 @@ columnList:
 		p.advance()
 	}
 
-	if p.isAtEnd() {
-		return nil, fmt.Errorf("expected ')' for index columns before end of input")
+	if p.endsGroups() {
+		return nil, unterminatedGroup(open, "index column list")
 	}
 
 	columns = append(columns, strings.TrimSpace(column.String()))

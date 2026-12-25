@@ -20,7 +20,8 @@ import (
 
 // IndexDefinition writes every element a MySQL-family index can carry, in
 // the order SHOW CREATE TABLE prints them, with each engine's word for an
-// index the optimizer does not use.
+// index the optimizer does not use. A key part is one column name, so a dot
+// stays inside it: MySQL and MariaDB answer ERROR 1064 to a qualified part.
 func TestIndexDefinition(t *testing.T) {
 	full := mysqlast.Index{Name: "k`s", Unique: true, Type: "HASH", Comment: "it's",
 		Parts:        []mysqlast.IndexPart{{Column: "name", Prefix: "7", Descending: true}, {Expression: "lower(email)"}, {Column: "app.id"}},
@@ -31,9 +32,9 @@ func TestIndexDefinition(t *testing.T) {
 		want                     string
 	}{
 		{"every element", "mysql", "ON `t`", full,
-			"UNIQUE INDEX `k``s` ON `t` (`name` (7) DESC, (lower(email)), `app`.`id`) USING HASH KEY_BLOCK_SIZE=8 COMMENT 'it''s' INVISIBLE"},
+			"UNIQUE INDEX `k``s` ON `t` (`name` (7) DESC, (lower(email)), `app.id`) USING HASH KEY_BLOCK_SIZE=8 COMMENT 'it''s' INVISIBLE"},
 		{"MariaDB's word", "mariadb", "", full,
-			"UNIQUE INDEX `k``s` (`name` (7) DESC, (lower(email)), `app`.`id`) USING HASH KEY_BLOCK_SIZE=8 COMMENT 'it''s' IGNORED"},
+			"UNIQUE INDEX `k``s` (`name` (7) DESC, (lower(email)), `app.id`) USING HASH KEY_BLOCK_SIZE=8 COMMENT 'it''s' IGNORED"},
 		{"a FULLTEXT parser", "mysql", "", mysqlast.Index{Name: "ft", Type: "FULLTEXT", Parser: "ngram", Parts: []mysqlast.IndexPart{{Column: "body"}}},
 			"FULLTEXT INDEX `ft` (`body`) /*!50100 WITH PARSER `ngram` */"},
 		// A primary key is written as its constraint always was: no name,
