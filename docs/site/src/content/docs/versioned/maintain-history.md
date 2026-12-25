@@ -407,7 +407,7 @@ applied. `ptah migrations set` moves the whole revision boundary to an
 arbitrary version, in both directions, without executing any SQL: every
 migration through `--version` is recorded as applied (dirty rows are marked
 applied, missing rows are inserted), and revision rows above `--version` are
-removed.
+removed. The next `ptah migrations up` goes on after `--version`.
 
 ```bash
 ptah migrations set \
@@ -455,7 +455,9 @@ table, and `--dry-run` validates the inputs without changing anything.
 Rows that Ptah writes in Atlas revision mode preserve Atlas's filename
 description, empty successful error fields, checksum hash, and operator
 metadata. Missing rows created by this metadata-only operation store the write
-timestamp with zero duration; existing rows keep their timing metadata.
+timestamp with zero duration; existing rows keep their timing metadata. A row
+that a failed migration left keeps its counts and its error as well. Its type
+says that it was set by hand, and Ptah reads such a row as applied.
 
 When Ptah executes migration SQL, it instead stores the migration lifecycle
 start and full elapsed duration in nanoseconds. Atlas CE can read both forms,

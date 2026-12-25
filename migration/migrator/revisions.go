@@ -936,8 +936,13 @@ func (m *Migrator) deleteAtlasSetRevisionsAbove(
 	), args
 }
 
-func (m *Migrator) updateAtlasRevisionTypeSQL() string {
-	return fmt.Sprintf(`UPDATE %s SET type = ? WHERE version = ?`, m.qualifiedMigrationsTable())
+// setAtlasRevisionAppliedSQL marks one Atlas row applied by its type, which
+// [atlasRevisionState] reads, and keeps the progress and the error the attempt
+// before it recorded, as Atlas keeps them. The hash becomes that of the file
+// as it is now: an operator who corrected the file that failed declares the
+// corrected one applied, and the next run compares the two.
+func (m *Migrator) setAtlasRevisionAppliedSQL() string {
+	return fmt.Sprintf(`UPDATE %s SET type = ?, hash = ?, operator_version = ? WHERE version = ?`, m.qualifiedMigrationsTable())
 }
 
 // atlasMetadataRowPredicate excludes Atlas metadata revision rows from a query.
@@ -973,19 +978,32 @@ const (
 	atlasDownRevisionPredicate       = "COALESCE(operator_version, '') = '" + ptahDownOperatorVersion + "'"
 )
 
+// atlasManuallySetPredicate selects the Atlas rows whose type has the bit of
+// [AtlasRevisionTypeManuallySet]. It lists the values, because the engines
+// spell a bitwise test differently.
+var atlasManuallySetPredicate = fmt.Sprintf("type IN (%d, %d, %d, %d)",
+	AtlasRevisionTypeManuallySet,
+	AtlasRevisionTypeManuallySet|AtlasRevisionTypeBaseline,
+	AtlasRevisionTypeManuallySet|AtlasRevisionTypeApplied,
+	AtlasRevisionTypeManuallySet|AtlasRevisionTypeBaseline|AtlasRevisionTypeApplied,
+)
+
 // atlasDirtyRevisionPredicateFor selects the Atlas rows a run must not pass:
-// progress that does not add up, an unfinished body, a recorded error, or a
-// rollback Ptah began.
+// progress that does not add up, an unfinished body or a recorded error that
+// nobody declared applied, or a rollback Ptah began. It is [atlasRevisionState]
+// as the server evaluates it.
 func atlasDirtyRevisionPredicateFor(dialect string) string {
 	recorded, _ := atlasRevisionErrorTests(dialect)
-	return "(" + revisionProgressInvalidPredicate + " OR applied <> total OR " + recorded + " OR " + atlasDownRevisionPredicate + ")"
+	return "(" + revisionProgressInvalidPredicate + " OR (NOT (" + atlasManuallySetPredicate + ") AND (applied <> total OR " +
+		recorded + ")) OR " + atlasDownRevisionPredicate + ")"
 }
 
 // atlasAppliedRevisionPredicateFor selects the Atlas rows that record a
 // finished migration, the complement of atlasDirtyRevisionPredicateFor.
 func atlasAppliedRevisionPredicateFor(dialect string) string {
 	_, absent := atlasRevisionErrorTests(dialect)
-	return "NOT " + revisionProgressInvalidPredicate + " AND applied = total AND " + absent + " AND NOT (" + atlasDownRevisionPredicate + ")"
+	return "NOT " + revisionProgressInvalidPredicate + " AND (" + atlasManuallySetPredicate + " OR (applied = total AND " +
+		absent + ")) AND NOT (" + atlasDownRevisionPredicate + ")"
 }
 
 // atlasRevisionErrorTests answers whether an Atlas row's error column carries
@@ -1574,18 +1592,31 @@ func atlasRevisionDirection(operatorVersion string) MigrationDirection {
 	return MigrationDirectionUp
 }
 
+// atlasRevisionState reads the state of an Atlas row, which has no column for
+// one.
+//
+// A row whose type says that somebody set it is applied whatever its progress
+// and error say: `migrate set` records a declaration about the database, and
+// keeps the evidence of the attempt before it. Without that, the migration an
+// operator finished by hand and declared applied would be refused as dirty, or
+// resumed and run again.
+//
+// A completed up migration remains represented by its revision row, but a
+// completed down migration does not. A rollback Ptah began is dirty until the
+// revision is deleted, so a failed metadata write cannot make a reverted
+// migration look applied again.
 func atlasRevisionState(revision MigrationRevision) string {
-	if revision.Error != "" || revision.Applied != revision.Total {
+	down := revision.OperatorVersion == ptahDownOperatorVersion
+	switch {
+	case !down && revision.AtlasType&AtlasRevisionTypeManuallySet != 0:
+		return migrationStateApplied
+	case revision.Error != "" || revision.Applied != revision.Total:
 		return migrationStateFailed
-	}
-	// A completed up migration remains represented by its revision row, but a
-	// completed down migration does not. Keep Ptah-owned rollback rows dirty
-	// until the revision is deleted so a failed metadata write cannot make a
-	// reverted migration look applied again.
-	if revision.OperatorVersion == ptahDownOperatorVersion {
+	case down:
 		return migrationStatePending
+	default:
+		return migrationStateApplied
 	}
-	return migrationStateApplied
 }
 
 // RefuseDirtyRevision returns the refusal every run of this migrator issues
@@ -3674,7 +3705,7 @@ func (m *Migrator) writeAtlasSetRevisionRows(
 	revisions := newSetRevisionIndex(existing)
 
 	insertSQL := sqlutil.Rebind(m.conn.Info().Dialect, m.insertAtlasRevisionSQL())
-	updateTypeSQL := sqlutil.Rebind(m.conn.Info().Dialect, m.updateAtlasRevisionTypeSQL())
+	setAppliedSQL := sqlutil.Rebind(m.conn.Info().Dialect, m.setAtlasRevisionAppliedSQL())
 	for _, migration := range migrations {
 		revision, exists := revisions.find(migration)
 		if exists && revision.State == migrationStateApplied {
@@ -3684,11 +3715,13 @@ func (m *Migrator) writeAtlasSetRevisionRows(
 			revisionType := migration.manuallySetRevisionType()
 			if _, err := tx.ExecContext(
 				ctx,
-				updateTypeSQL,
+				setAppliedSQL,
 				revisionType.sqlArg(),
+				migrationRevisionHash(migration),
+				m.nullableText(setOperatorVersion(migration, revision.OperatorVersion)),
 				revision.RevisionVersion(),
 			); err != nil {
-				return fmt.Errorf("failed to update dirty Atlas revision %d type: %w", m.versionText(revision.Version), err)
+				return fmt.Errorf("failed to mark dirty Atlas revision %d applied: %w", m.versionText(revision.Version), err)
 			}
 			continue
 		}
@@ -3697,6 +3730,16 @@ func (m *Migrator) writeAtlasSetRevisionRows(
 		}
 	}
 	return nil
+}
+
+// setOperatorVersion returns the operator a set leaves on an existing Atlas
+// row that recorded one. It keeps the operator of an up attempt, and replaces
+// the marker of a rollback, which would keep the row dirty.
+func setOperatorVersion(migration *Migration, recorded string) string {
+	if atlasRevisionDirection(recorded) == MigrationDirectionDown {
+		return migration.atlasOperatorVersion()
+	}
+	return recorded
 }
 
 // writePtahSetRevisionRows is the ptah-layout counterpart of
@@ -3765,8 +3808,8 @@ func (m *Migrator) writePtahSetRevisionRows(
 }
 
 // setPtahRevisionAppliedSQL marks one ptah-layout revision row applied while
-// keeping its recorded error diagnostics, mirroring the Atlas layout's
-// applied|manually-set type update.
+// keeping its recorded error diagnostics, as [Migrator.setAtlasRevisionAppliedSQL]
+// does in the Atlas layout.
 func (m *Migrator) setPtahRevisionAppliedSQL() string {
 	return fmt.Sprintf(
 		`UPDATE %s SET state = ?, applied = total, checksum = ? WHERE version = ?`,

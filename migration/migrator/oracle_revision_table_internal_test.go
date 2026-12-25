@@ -171,15 +171,15 @@ func TestAtlasRevisionPredicates_OracleComparesTheErrorByLength(t *testing.T) {
 		{
 			name:        "oracle",
 			dialect:     platform.Oracle,
-			wantDirty:   "OR COALESCE(LENGTH(error), 0) > 0 OR",
-			wantApplied: "AND COALESCE(LENGTH(error), 0) = 0 AND",
+			wantDirty:   "OR COALESCE(LENGTH(error), 0) > 0)",
+			wantApplied: "AND COALESCE(LENGTH(error), 0) = 0)",
 			absent:      "COALESCE(error, '')",
 		},
 		{
 			name:        "postgres",
 			dialect:     platform.Postgres,
-			wantDirty:   "OR COALESCE(error, '') <> '' OR",
-			wantApplied: "AND COALESCE(error, '') = '' AND",
+			wantDirty:   "OR COALESCE(error, '') <> '')",
+			wantApplied: "AND COALESCE(error, '') = '')",
 			absent:      "LENGTH(error)",
 		},
 	}

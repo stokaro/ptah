@@ -183,7 +183,10 @@ func (m *Migrator) providerHistoryMetadata(record dbschema.HistoryRecord) bool {
 
 func (m *Migrator) providerRecordState(record dbschema.HistoryRecord) string {
 	if m.revisionTableFormat.isAtlas() {
-		return atlasRevisionState(MigrationRevision{Applied: record.Applied, Total: record.Total, Error: record.Error, OperatorVersion: record.OperatorVersion})
+		return atlasRevisionState(MigrationRevision{
+			AtlasType: AtlasRevisionType(record.AtlasType), Applied: record.Applied, Total: record.Total,
+			Error: record.Error, OperatorVersion: record.OperatorVersion,
+		})
 	}
 	return record.State
 }

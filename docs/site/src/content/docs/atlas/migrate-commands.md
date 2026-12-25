@@ -958,6 +958,11 @@ migration applied with `ptah-compat migrate set <version>`. When nothing of the
 file took effect, `ptah-compat migrate set <previous version>` removes its
 revision instead, and the next apply runs the file from its start.
 
+`migrate set <version>` settles a failed revision for `ptah-compat`: the next
+apply goes on after it. Atlas CE keeps the counts of the failed attempt in the
+row, as `ptah-compat` does, but its next apply resumes the revision at the
+statement that failed.
+
 The reading of a file's own transactions is the one the dev database replay
 uses, so `migrate lint`, `migrate validate` and `migrate diff` read each file
 the way apply runs it, where the replay admits the file: the replay refuses
