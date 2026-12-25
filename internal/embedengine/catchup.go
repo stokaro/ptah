@@ -227,9 +227,6 @@ func (e *Engine) embedRereadRows(
 	// itself, and the totals hold what those answers said. It under-reports a
 	// mixed page rather than saying anything false, and for the backfill's
 	// one-batch commits it is the same rule as before.
-	// The cursor belongs to the backfill's keyset and means nothing here:
-	// catch-up resumes from a transaction identity, not from a key.
-	outcome.Cursor = nil
 	return writes, outcome, nil
 }
 

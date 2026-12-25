@@ -309,7 +309,15 @@ func (e *Engine) advancePast(
 	})
 }
 
-// processPage embeds and commits one page, batch by batch.
+// processPage embeds one page request by request, and commits the source rows
+// each request completes.
+//
+// A batch is what one request holds, so the chunks of one source row can span
+// several. They are committed together, once the last of them is embedded. The
+// target decides per source row whether a write is new, and reads the second
+// part of a row as the work it already stored. So a row committed in parts
+// keeps the first part only, and the checkpoint of that commit would send a
+// resumed run past it.
 func (e *Engine) processPage(
 	ctx context.Context, run embedrun.Run, token int64, page Page,
 ) (embedrun.Run, error) {
@@ -321,13 +329,65 @@ func (e *Engine) processPage(
 	if err != nil {
 		return e.fail(ctx, run, token, "batching", err)
 	}
-	for _, batch := range batches {
-		run, err = e.commitBatch(ctx, run, token, batch)
+	var held []embedrun.TargetWrite
+	var spent embedrun.BatchOutcome
+	for index, batch := range batches {
+		writes, outcome, err := e.embed(ctx, batch)
+		if err != nil {
+			return e.fail(ctx, run, token, "provider", err)
+		}
+		held = append(held, writes...)
+		spent.PromptTokens += outcome.PromptTokens
+		spent.TotalTokens += outcome.TotalTokens
+		spent.UsageReported = spent.UsageReported || outcome.UsageReported
+
+		complete := len(held)
+		if index+1 < len(batches) {
+			complete = completeWrites(held, batches[index+1].Rows[0].Key)
+		}
+		if complete == 0 {
+			continue
+		}
+		run, err = e.commitProgress(ctx, run, token, held[:complete], commitOutcome(held[:complete], spent))
 		if err != nil {
 			return run, err
 		}
+		held, spent = held[complete:], embedrun.BatchOutcome{}
 	}
 	return run, nil
+}
+
+// completeWrites counts the leading writes whose source row holds no chunk in
+// the next request, which starts at the key next.
+func completeWrites(writes []embedrun.TargetWrite, next []string) int {
+	complete := len(writes)
+	for complete > 0 && slices.Equal(writes[complete-1].Key, next) {
+		complete--
+	}
+	return complete
+}
+
+// commitOutcome describes one commit of the backfill: the rows it writes, and
+// the tokens spent since the previous commit. The cursor is the key of its
+// last source row, which is stored whole.
+func commitOutcome(writes []embedrun.TargetWrite, spent embedrun.BatchOutcome) embedrun.BatchOutcome {
+	outcome := embedrun.BatchOutcome{
+		Cursor:           writes[len(writes)-1].Key,
+		RowsScanned:      int64(len(writes)),
+		PromptTokens:     spent.PromptTokens,
+		TotalTokens:      spent.TotalTokens,
+		UsageReported:    spent.UsageReported,
+		TargetCommitted:  true,
+		DeletesCommitted: true,
+	}
+	for _, write := range writes {
+		if write.Kind == embedrun.WriteSkip {
+			outcome.RowsSkipped++
+			continue
+		}
+		outcome.RowsEmbedded++
+	}
+	return outcome
 }
 
 // prepare canonicalizes a page's rows and hashes their inputs.
@@ -369,23 +429,12 @@ func versionAt(versions []string, index int) string {
 	return versions[index]
 }
 
-// commitBatch embeds one batch and commits it with its checkpoint.
+// commitProgress writes what the provider answered and the checkpoint that
+// records it, in that one transaction, and then says so in the trail.
 //
 // The order is the whole point of the package: embed, then write the vectors
 // and the checkpoint together, then record the event. A checkpoint that moved
 // first would leave a resumed run past rows nothing embedded.
-func (e *Engine) commitBatch(
-	ctx context.Context, run embedrun.Run, token int64, batch embedrun.Batch,
-) (embedrun.Run, error) {
-	writes, outcome, err := e.embed(ctx, batch)
-	if err != nil {
-		return e.fail(ctx, run, token, "provider", err)
-	}
-	return e.commitProgress(ctx, run, token, writes, outcome)
-}
-
-// commitProgress writes what a batch produced and the checkpoint that records
-// it, in that one transaction, and then says so in the trail.
 func (e *Engine) commitProgress(
 	ctx context.Context,
 	run embedrun.Run,
@@ -425,7 +474,9 @@ func (e *Engine) commitProgress(
 	return run, nil
 }
 
-// embed asks the provider for one batch and turns the answer into writes.
+// embed asks the provider for one batch and turns the answer into writes. The
+// outcome holds what the request embedded and spent; the caller decides what
+// one commit covers, and states its cursor.
 func (e *Engine) embed(
 	ctx context.Context, batch embedrun.Batch,
 ) ([]embedrun.TargetWrite, embedrun.BatchOutcome, error) {
@@ -463,15 +514,11 @@ func (e *Engine) embed(
 	}
 
 	outcome := embedrun.BatchOutcome{
-		Cursor:           batch.Rows[len(batch.Rows)-1].Key,
-		RowsScanned:      int64(len(batch.Rows)),
-		RowsEmbedded:     int64(embedded),
-		RowsSkipped:      int64(len(batch.Rows) - embedded),
-		PromptTokens:     int64(result.Usage.PromptTokens),
-		TotalTokens:      int64(result.Usage.TotalTokens),
-		UsageReported:    result.Usage.Reported,
-		TargetCommitted:  true,
-		DeletesCommitted: true,
+		RowsEmbedded:  int64(embedded),
+		RowsSkipped:   int64(len(batch.Rows) - embedded),
+		PromptTokens:  int64(result.Usage.PromptTokens),
+		TotalTokens:   int64(result.Usage.TotalTokens),
+		UsageReported: result.Usage.Reported,
 	}
 	return writes, outcome, nil
 }
