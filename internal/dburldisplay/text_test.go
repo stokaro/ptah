@@ -187,31 +187,3 @@ func TestFormatText_HidesEveryPartOfThePassword(t *testing.T) {
 		}
 	}
 }
-
-func TestFormatArgument(t *testing.T) {
-	tests := []struct {
-		name string
-		arg  string
-		want string
-	}{
-		{name: "a URL", arg: "postgres://bob:s3cr%et/p@ss word@db/app", want: "postgres://bob:***@db/app"},
-		{name: "a URL with a secret parameter", arg: "sqlite://l.db?password=s3cr+et", want: "sqlite://l.db?password=redacted"},
-		{name: "a URL whose host is missing", arg: "postgres://bob:s3cret", want: "postgres://bob:***"},
-		{name: "a DSN", arg: "bob:s3cr/et@tcp(db:3306)/app", want: "bob:***@tcp(db:3306)/app"},
-		{name: "a DSN with no network", arg: "bob:s3cret@db/app", want: "bob:***@db/app"},
-		{name: "a keyword/value string", arg: "host=db user=bob password=s3cret", want: "host=db user=bob password=redacted"},
-		{name: "a word", arg: "head", want: "head"},
-		{name: "a number", arg: "12", want: "12"},
-		{name: "a file", arg: "migrations/100%.sql?", want: "migrations/100%.sql?"},
-		{name: "a mail address", arg: "bob@example.com", want: "bob@example.com"},
-		{name: "a file URL", arg: "file://mig@2/a:b", want: "file://mig@2/a:b"},
-		{name: "a URL with no secret keeps its query", arg: "postgres://db/app?z=1&a=2", want: "postgres://db/app?z=1&a=2"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			c.Assert(dburldisplay.FormatArgument(test.arg), qt.Equals, test.want)
-			c.Assert(dburldisplay.FormatArguments([]string{"x", test.arg}), qt.DeepEquals, []string{"x", test.want})
-		})
-	}
-}

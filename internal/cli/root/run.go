@@ -2,6 +2,7 @@ package root
 
 import (
 	"context"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -48,6 +49,7 @@ type runStatus struct {
 // runContext is [RunContext] reporting whether the command owns the status.
 func runContext(ctx context.Context, cmd *cobra.Command, args ...string) runStatus {
 	ctx = dburldisplay.WithErrorRedaction(ctx)
+	dburldisplay.RecordErrorArguments(ctx, typedArguments(args))
 	report := rundiag.New(rundiag.Options{
 		Stream: cmd.ErrOrStderr(), Listing: cmdutil.DiagnosticsListing(cmd), Records: cliobs.JSONLog(),
 	})
@@ -59,4 +61,13 @@ func runContext(ctx context.Context, cmd *cobra.Command, args ...string) runStat
 		return runStatus{code: exitcode.Code(err, 2), owned: exitcode.IsOwned(err)}
 	}
 	return runStatus{}
+}
+
+// typedArguments are the arguments cobra reads for a run given args: its own
+// when there are some, and the process's when there are none.
+func typedArguments(args []string) []string {
+	if args == nil && len(os.Args) > 0 {
+		return os.Args[1:]
+	}
+	return args
 }

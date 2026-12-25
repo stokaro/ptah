@@ -89,3 +89,37 @@ func TestRecordedSecretRedaction(t *testing.T) {
 		})
 	}
 }
+
+// An address a person typed is hidden in a later error whichever way it was
+// given, and an argument that is none leaves the errors as they are.
+func TestRecordErrorArguments(t *testing.T) {
+	tests := []struct {
+		name string
+		arg  string
+		text string
+		want string
+	}{
+		{name: "a URL", arg: "postgres://bob:s3cr%et/p@ss word@db/app", text: `got "postgres://bob:s3cr%et/p@ss word@db/app"`, want: `got "postgres://bob:***@db/app"`},
+		{name: "a flag with its value", arg: "--url=postgres://bob:s3cr@et@db/app", text: "got postgres://bob:s3cr@et@db/app", want: "got postgres://bob:***@db/app"},
+		{name: "a shorthand with its value", arg: "-upostgres://bob:s3cr#et@db/app", text: "unknown shorthand flag: 'u' in -upostgres://bob:s3cr#et@db/app", want: "unknown shorthand flag: 'u' in -upostgres://bob:***@db/app"},
+		{name: "a DSN as a flag's value", arg: "--url=bob:s3cr/et@tcp(db)/app", text: "got bob:s3cr/et@tcp(db)/app", want: "got bob:***@tcp(db)/app"},
+		{name: "a URL without its scheme", arg: "bob:s3cret@db:5432/app", text: "got bob:s3cret@db:5432/app", want: "got bob:***@db:5432/app"},
+		{name: "an assignment", arg: "DATABASE_URL=postgres://bob:s3cret@db/app", text: "got DATABASE_URL=postgres://bob:s3cret@db/app", want: "got DATABASE_URL=postgres://bob:***@db/app"},
+		{name: "a keyword/value string", arg: "host=db user=bob password=s3cret", text: "got host=db user=bob password=s3cret", want: "got host=db user=bob password=***"},
+		{name: "an assignment of a word", arg: "key=backend", text: "no backend here", want: "no backend here"},
+		{name: "a digest", arg: "app:1.2.30@sha256:0123456789abcdef", text: "no 1.2.30 here", want: "no 1.2.30 here"},
+		{name: "an SSH address", arg: "git@github.com:acme/project.git@v1", text: "no acme/project.git here", want: "no acme/project.git here"},
+		{name: "a file URL", arg: "file://migrations@2/a:b", text: "no migrations@2/a:b", want: "no migrations@2/a:b"},
+		{name: "a flag alone", arg: "--url", text: "no --url", want: "no --url"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx := dburldisplay.WithErrorRedaction(t.Context())
+
+			dburldisplay.RecordErrorArguments(ctx, []string{"up", test.arg})
+
+			c.Assert(dburldisplay.RedactRecordedText(ctx, test.text), qt.Equals, test.want)
+		})
+	}
+}

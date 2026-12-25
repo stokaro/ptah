@@ -43,35 +43,6 @@ const sentenceEnd = ".,;:!?)]}>'\"`"
 // passwordSpaces is the most spaces [addressEnd] reads into a password.
 const passwordSpaces = 4
 
-// FormatArgument is value as a message quotes what a person typed: hidden as
-// [Format] hides it when it reads as an address with something to hide, and as
-// it was typed otherwise.
-func FormatArgument(value string) string {
-	_, _, hasScheme := cutScheme(value)
-	if hasScheme || driverNetwork.MatchString(value) || assignmentList.MatchString(value) || hasDriverCredentials(value) {
-		if len(Secrets(value)) > 0 {
-			return Format(value)
-		}
-	}
-	return value
-}
-
-// hasDriverCredentials reports text with no scheme that starts with a user
-// name, a ":" and an "@" after it, as a DSN with a host alone does.
-func hasDriverCredentials(value string) bool {
-	at := strings.LastIndex(value, "@")
-	return at > 0 && strings.Contains(value[:at], ":") && !namesAFile(value)
-}
-
-// FormatArguments is [FormatArgument] of each of values.
-func FormatArguments(values []string) []string {
-	shown := make([]string, len(values))
-	for i, value := range values {
-		shown[i] = FormatArgument(value)
-	}
-	return shown
-}
-
 // FormatText returns text with the password and the secret settings of each
 // address in it hidden, and every other character as it was. It is for text a
 // person or a program wrote around an address: a question, a log line, an

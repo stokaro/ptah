@@ -2,7 +2,9 @@ package dburldisplay
 
 import (
 	"context"
+	"regexp"
 	"slices"
+	"strings"
 	"sync"
 
 	"ptah.run/internal/secretmask"
@@ -56,6 +58,42 @@ func RecordErrorSecrets(ctx context.Context, secrets []string) {
 	addresses.mu.Lock()
 	addresses.secrets = append(addresses.secrets, secrets...)
 	addresses.mu.Unlock()
+}
+
+// hostDSN is a go-sql-driver DSN, or a URL typed without its scheme, whose host
+// follows the credentials: a user name, a ":", and the host after the last "@".
+var hostDSN = regexp.MustCompile(`^[^\s:@/]+:.+@[A-Za-z0-9.-]*(?::[0-9]+)?(?:/|$)`)
+
+// RecordErrorArguments records the addresses among the arguments a person typed
+// after a command's name, so an error that quotes an argument shows it as an
+// error about --db-url shows its value. A command knows the address it opens,
+// and an argument it refuses before that, such as a URL given without its flag,
+// is quoted by whichever part of the program refused it.
+//
+// An address is a URL with a scheme, a go-sql-driver DSN or a keyword/value
+// string that names a password beside a host, a database or a user, alone, as
+// the value of a flag, or after a "=". Any other argument records nothing.
+func RecordErrorArguments(ctx context.Context, args []string) {
+	for _, arg := range args {
+		RecordErrorAddress(ctx, argumentAddress(arg))
+	}
+}
+
+// argumentAddress is the address with a secret that arg holds, or "".
+func argumentAddress(arg string) string {
+	scheme := addressScheme.FindStringIndex(arg)
+	switch {
+	case scheme != nil && (scheme[0] == 0 || arg[scheme[0]-1] == '=' || strings.HasPrefix(arg, "-")):
+		arg = arg[scheme[0]:]
+	case strings.HasPrefix(arg, "-"):
+		_, arg, _ = strings.Cut(arg, "=")
+	}
+	isAddress := scheme != nil || driverNetwork.MatchString(arg) || hostDSN.MatchString(arg) ||
+		passwordSetting.MatchString(arg) && addressSetting.MatchString(arg)
+	if !isAddress || len(Secrets(arg)) == 0 {
+		return ""
+	}
+	return arg
 }
 
 // RedactRecordedError removes every secret from the addresses opened under
