@@ -1547,7 +1547,11 @@ func (m *Migrator) scanAtlasRevisionRow(row rowScanner) (MigrationRevision, erro
 	if revision.Dirty && revision.Applied > 0 {
 		parsedPartialHashes, err := parseAtlasPartialHashes(partialHashes)
 		if err != nil {
-			return MigrationRevision{}, fmt.Errorf("failed to decode Atlas revision %s partial_hashes: %w", version, err)
+			return MigrationRevision{}, fmt.Errorf(
+				"failed to decode Atlas revision %s partial_hashes: %w; set partial_hashes of this version in %s to the text 'null', "+
+					"and a run with --allow-dirty resumes the migration if its file did not change",
+				version, err, m.qualifiedMigrationsTable(),
+			)
 		}
 		revision.partialHashes = parsedPartialHashes
 	}
@@ -1985,6 +1989,11 @@ func (m *Migrator) verifyCommittedPrefix(
 	return nil
 }
 
+// noPartialHashes is why a row without partial_hashes proves nothing about a
+// file that changed. [recordedHashesLimit] is the length it names.
+const noPartialHashes = "the row has no partial_hashes for this direction, so the migration resumes only with an unchanged file; " +
+	"a row of another tool has none, and neither has one whose list was over 128 KiB on an engine that limits the length of a query"
+
 func verifyAtlasCommittedPrefix(
 	revision MigrationRevision,
 	migration *Migration,
@@ -1996,7 +2005,7 @@ func verifyAtlasCommittedPrefix(
 		if direction == MigrationDirectionUp && revision.Checksum != "" && revisionChecksumMatches(normalizeAtlasRevisionHash(revision.Checksum), migration) {
 			return nil
 		}
-		return committedPrefixVerificationError(revision, operation, "the legacy Atlas revision has no partial_hashes for this direction")
+		return committedPrefixVerificationError(revision, operation, noPartialHashes)
 	}
 	if len(revision.partialHashes) != revision.Applied {
 		return committedPrefixVerificationError(revision, operation, fmt.Sprintf(

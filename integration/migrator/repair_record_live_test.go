@@ -3,6 +3,7 @@
 package migrator_test
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -91,6 +92,29 @@ func TestRepairMigrationRewritesTheRowInPlaceLive(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A row whose partial_hashes nothing reads, such as the hexadecimal digits of
+// the list, stops every command that reads the history. The error names a way
+// out: with the JSON null in its place the unchanged file resumes after the
+// statements that ran.
+func TestUnreadablePartialHashesNameAWayOutLive(t *testing.T) {
+	c := qt.New(t)
+	r := newRepeatableEngineTarget(c, t, repeatableOracle)
+	r.exec(c, "CREATE TABLE ledger (amount INTEGER PRIMARY KEY)")
+	mig := r.migrator(c, repairRecordMigrations).WithRevisionTableFormat(migrator.RevisionTableFormatAtlas)
+	c.Assert(mig.MigrateUp(c.Context()), qt.IsNotNil)
+	table := mig.MigrationsTableIdentifier()
+	r.exec(c, "UPDATE "+table+" SET partial_hashes = '5B2268313A2B22'", "CREATE TABLE gate (id INTEGER PRIMARY KEY)")
+	retry := migrator.MigrateUpOptions{AllowDirty: true}
+
+	c.Assert(mig.MigrateUpWithOptions(c.Context(), retry), qt.ErrorMatches,
+		`(?s).*invalid Atlas partial_hashes: .*; set partial_hashes of this version in `+regexp.QuoteMeta(table)+` to the text 'null', .*`)
+	r.exec(c, "UPDATE "+table+" SET partial_hashes = 'null'")
+
+	c.Assert(mig.MigrateUpWithOptions(c.Context(), retry), qt.IsNil)
+	c.Assert(r.recordedRows(c, migrator.RevisionTableFormatAtlas), qt.DeepEquals, []recordedRow{{Applied: 3, Total: 3}})
+	c.Assert(r.ledgerTotal(c), qt.Equals, int64(30))
 }
 
 // A forced repair may resume a migration the revision table has no row for.
