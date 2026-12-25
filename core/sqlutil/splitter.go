@@ -485,8 +485,7 @@ type delimiterStep struct {
 	// semicolon and it. It belongs to no statement.
 	delimiter bool
 	// begins reports that a delimited statement begins at the token, so the
-	// statement read before it ends there, as the mysql client sends what it
-	// holds when it reads a directive.
+	// statement read before it ends there, as at an Atlas directive.
 	begins bool
 }
 

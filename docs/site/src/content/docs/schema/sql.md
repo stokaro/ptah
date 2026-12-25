@@ -85,6 +85,16 @@ not represent them.
 
 See [PostgreSQL defaults](../../databases/postgresql/#how-a-declaration-is-compared-with-what-the-server-stored).
 
+A `DELIMITER` line changes what ends a statement, as in the `mysql` client, in
+a schema file and in a migration alike. It is read only between statements: at
+the start of the file, or after the terminator of the statement before it, with
+nothing but white space and comments in between. Inside an open statement, a
+line that starts with `delimiter` is part of that statement, so a column named
+`delimiter` on a line of its own, or the `DELIMITER ','` option of a `COPY`,
+stays where it is. A `GO` line on SQL Server and a `/` line on Oracle end the
+statement before them too. Under a declared delimiter, a semicolon does not:
+write the delimiter before the next `DELIMITER` line.
+
 ## Render it
 
 ```bash
