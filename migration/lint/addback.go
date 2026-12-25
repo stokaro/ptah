@@ -885,13 +885,11 @@ func closingParen(text string) int {
 // adds checked or unchecked, and the choice holds for every one after it.
 func addedConstraints(stmt *Statement) []constraintRef {
 	var adds []constraintRef
-	unchecked, listing := false, false
-	for _, start := range lintkit.ClauseStarts(stmt.Words) {
+	starts := lintkit.ClauseStarts(stmt.Words)
+	unchecked := addsUnchecked(stmt.Words[:starts[0]])
+	listing := false
+	for _, start := range starts {
 		at := start
-		if lintkit.HasWordPrefix(stmt.Words[at:], "WITH", "CHECK") || lintkit.HasWordPrefix(stmt.Words[at:], "WITH", "NOCHECK") {
-			unchecked = stmt.Words[at+1] == "NOCHECK"
-			at += 2
-		}
 		// SQL Server adds several constraints in one clause, ADD CONSTRAINT
 		// a ..., CONSTRAINT b ...; every one is added as the WITH says.
 		switch {
@@ -918,6 +916,12 @@ func addedConstraints(stmt *Statement) []constraintRef {
 		}
 	}
 	return adds
+}
+
+// addsUnchecked reports whether the words before an ALTER TABLE's first clause
+// end in WITH NOCHECK.
+func addsUnchecked(head []string) bool {
+	return len(head) >= 2 && slices.Equal(head[len(head)-2:], []string{"WITH", "NOCHECK"})
 }
 
 // addedDefinition reads the kind and the definition of the constraint whose

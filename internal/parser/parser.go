@@ -7820,21 +7820,27 @@ func (p *Parser) parseDropStatement() (ast.Node, error) {
 	}
 
 	target := strings.ToUpper(p.current.Value)
-	switch target {
-	case "TABLE":
+	switch {
+	case p.atTableKeyword():
 		return p.parseDropTable()
-	case "INDEX":
+	case target == "INDEX":
 		return p.parseDropIndex()
 	default:
 		return p.parseDropObject(target)
 	}
 }
 
-func (p *Parser) parseDropTable() (*ast.DropTableNode, error) {
-	if err := p.expect(lexer.TokenIdentifier, "TABLE"); err != nil {
-		return nil, err
-	}
+// atTableKeyword reports whether the current word is TABLE, or TABLES where
+// DROP and RENAME take it as another spelling
+// ([descriptor.StatementForms.PluralTables]).
+func (p *Parser) atTableKeyword() bool {
+	return p.current.MatchIdentifierValue("TABLE") ||
+		(p.current.MatchIdentifierValue("TABLES") && (!p.target.known || p.target.grammar.Forms.PluralTables))
+}
 
+// parseDropTable reads DROP TABLE, with the cursor on its TABLE.
+func (p *Parser) parseDropTable() (*ast.DropTableNode, error) {
+	p.advance()
 	p.skipWhitespace()
 
 	ifExists := false

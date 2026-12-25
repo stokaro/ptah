@@ -142,7 +142,8 @@ func SkipIfExists(w []string, j int) int {
 }
 
 // ClauseStarts returns the word indices where the clauses of an ALTER TABLE
-// statement begin: the first word after the table reference and each word
+// statement begin: the first word after the table reference and the options an
+// engine takes there ([descriptor.Lint.AlterTableOptions]), and each word
 // after a top-level comma. Commas inside parentheses (type parameters,
 // expressions) do not start a clause. Anchoring scans to clause heads keeps
 // clause keywords (DROP, MODIFY, RENAME, ...) from being confused with
@@ -167,6 +168,7 @@ func ClauseStarts(w []string) []int {
 		if j < len(w) && w[j] == "*" {
 			j++ // postgres: name * (include descendant tables)
 		}
+		j = skipAlterTableOptions(w, j)
 	}
 	starts := []int{j}
 	depth := 0

@@ -686,6 +686,9 @@ type StatementForms struct {
 	// RenameTable reports that RENAME TABLE a TO b, with further pairs after a
 	// comma, renames a table, as ALTER TABLE a RENAME TO b does.
 	RenameTable bool `json:"rename_table,omitempty"`
+	// PluralTables reports that DROP TABLES and RENAME TABLES are other
+	// spellings of DROP TABLE and RENAME TABLE, whatever they name.
+	PluralTables bool `json:"plural_tables,omitempty"`
 	// OwnerTo states the kinds of object whose owner `ALTER <kind> <name>
 	// OWNER TO <role>` changes, each one of [OwnerKinds]. A kind that is not
 	// listed is refused. The parser reads the statement to its end, and

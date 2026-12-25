@@ -55,10 +55,13 @@ type Statement struct {
 	Canonical string `json:"canonical"`
 	// Words is the token sequence rules scan: comments and whitespace
 	// dropped, bare words uppercased, punctuation as entries of its own,
-	// string literals and quoted identifiers verbatim as single entries.
+	// string literals and quoted identifiers verbatim as single entries. A
+	// splitter gives a statement its dialect spells in more than one way the
+	// words of the shared spelling, so that a rule reads one: DROP TABLE for
+	// MySQL's DROP TABLES.
 	Words []string `json:"words"`
 	// SourceWords is Words before the uppercasing, as the author spelled
-	// each token.
+	// each token. It has the length of Words, entry for entry.
 	SourceWords []string `json:"source_words"`
 	// Routine is the routine the statement defines, nil when it defines none
 	// or the splitter cannot parse one.

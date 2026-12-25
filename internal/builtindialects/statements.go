@@ -112,7 +112,10 @@ func mysqlOperations(lock string) []string {
 // GRANT reads the words of [mysqlPrivilegeKeywords] as privileges.
 func mysqlStatementForms() descriptor.StatementForms {
 	return descriptor.StatementForms{
-		RenameTable:         true,
+		RenameTable: true,
+		// Measured on MySQL 8.4 and MariaDB 11.8: DROP TABLES, DROP TEMPORARY
+		// TABLES and RENAME TABLES run as their singular forms do.
+		PluralTables:        true,
 		MultiWordPrivileges: mysqlMultiWordPrivileges(),
 		PrivilegeKeywords:   mysqlPrivilegeKeywords(),
 		// Measured on MySQL 26.10 and MariaDB 12.3: GRANT SELECT ON t TO

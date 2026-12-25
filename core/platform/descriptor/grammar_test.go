@@ -93,6 +93,7 @@ func TestNewRegistry_Grammar_HappyPath(t *testing.T) {
 			Operations:       []string{"TRUNCATE [TABLE] <names>"},
 			UnreadStatements: []string{"REPLACE"},
 			RenameTable:      true,
+			PluralTables:     true,
 			OwnerTo:          []string{descriptor.OwnerKindSchema, descriptor.OwnerKindView},
 			ManagedOwners:    []string{descriptor.OwnerKindView},
 		},

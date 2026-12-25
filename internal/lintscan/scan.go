@@ -41,6 +41,8 @@ type Mode struct {
 	scripts descriptor.Scripts
 	// transactSQL selects the shared T-SQL reader for statement boundaries.
 	transactSQL bool
+	// spellings are the words that spell a statement another way.
+	spellings spellings
 }
 
 // ForDialect maps a lint target dialect to the way its text is read: by the
@@ -67,6 +69,9 @@ type Mode struct {
 //   - bracketed names — a square bracket opens an array subscript on
 //     PostgreSQL.
 //
+// It also takes every spelling of a statement any dialect has
+// ([spellings]), so MySQL's DROP TABLES is a DROP TABLE.
+//
 // "--" always opens a comment in the hybrid, where MySQL needs white space
 // after it. An apostrophe in the text of a comment written without the space
 // would otherwise open a string. That rule, like the ones above, needs an
@@ -86,7 +91,12 @@ func ForDialect(dialect string) Mode {
 			NonASCIINames:              true,
 		}
 	}
+	spelled := spellingsByDialect.Get(dialect)
+	if hybrid {
+		spelled = everySpelling.Get()
+	}
 	return Mode{
+		spellings:          spelled,
 		dialect:            dialect,
 		lexical:            lexical,
 		executableComments: hybrid || lexical.ExecutableComments != lexer.ExecutableCommentsNone,

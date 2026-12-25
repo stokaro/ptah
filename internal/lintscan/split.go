@@ -265,7 +265,7 @@ func closesBeforeOpening(toks []lintToken) bool {
 // toks in the forms rules read. Its place in the file is the caller's to add.
 func statement(text string, toks []lintToken, mode Mode) lintext.Statement {
 	runs := executed(toks)
-	words := wordsOf(toks)
+	words := mode.spellings.shared(wordsOf(toks))
 	stmt := lintext.Statement{SQL: text, Runs: runs, Canonical: canonical(toks), Words: words.upper, SourceWords: words.source}
 	if runs == "" {
 		runs = text

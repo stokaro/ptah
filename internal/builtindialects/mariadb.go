@@ -136,6 +136,11 @@ func mariaDB() descriptor.Dialect {
 			OnlineMeasured:   true,
 			TypeRestatements: "mytype",
 			AtlasAnalyzer:    "MY",
+			// Measured on MariaDB 11.8: ALTER ONLINE TABLE, ALTER IGNORE
+			// TABLE, ALTER ONLINE IGNORE TABLE, and WAIT 10 or NOWAIT after
+			// the table each run the DROP COLUMN that follows.
+			AlterTableWords:   []string{"ONLINE", "IGNORE"},
+			AlterTableOptions: []string{"WAIT ?", "NOWAIT"},
 		},
 
 		// How a schema file's names are read, and how unnamed indexes and CHECKs are named.
