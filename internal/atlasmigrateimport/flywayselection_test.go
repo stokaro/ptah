@@ -323,6 +323,11 @@ func TestLoadFSFlywayConsumesExactlyTheCoveredSet(t *testing.T) {
 	}, {
 		name:  "a baseline, survivors and a repeatable together",
 		files: []string{"B2__base.sql", "R__r.sql", "V3__c.sql"},
+	}, {
+		name: "the version of the baseline with a zero behind it, in front of the baseline",
+		// atlas.sum leaves the file out, and so does Flyway: 2.0 and 2 are one
+		// version to it.
+		files: []string{"1dir/V2.0__x.sql", "B2__base.sql"},
 	}}
 
 	for _, tt := range tests {
