@@ -72,10 +72,11 @@ func (p *Parser) observeIntoWord(finder *intoFinder, token lexer.Token) {
 	switch strings.ToUpper(token.Value) {
 	case "SELECT":
 		finder.selecting = true
-	case "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "UPSERT":
-		// The same words name columns in a select list, and REPLACE and
-		// UPDATE are functions.
-		if next := p.peekSignificantToken(); !finder.inSelectList() && !next.MatchOperatorValue("(") {
+	case "INSERT", "UPDATE", "DELETE", "MERGE":
+		// Only a dialect with batches lets one of these, reserved there, start
+		// the next statement with no semicolon after a SELECT. Elsewhere the
+		// word names a column or its alias, as in `SELECT a update INTO d`.
+		if p.target.batches {
 			finder.selecting = false
 		}
 	case "INTO":
@@ -87,13 +88,6 @@ func (p *Parser) observeIntoWord(finder *intoFinder, token lexer.Token) {
 			p.selectedInto = append(p.selectedInto, target)
 		}
 	}
-}
-
-// inSelectList reports whether the token before the current one asks for an
-// item of a select list.
-func (f *intoFinder) inSelectList() bool {
-	return f.before.MatchIdentifierValue("SELECT") || f.before.MatchOperatorValue(",") ||
-		slices.ContainsFunc([]string{"AS", "DISTINCT", "ALL"}, f.before.MatchIdentifierValue)
 }
 
 // intoTarget reads what follows the INTO at the cursor, and reports whether it
@@ -128,10 +122,15 @@ func (p *Parser) intoTarget() (SelectInto, bool) {
 
 // atTableQuery reports whether the cursor opens the query a CREATE TABLE takes
 // columns from: AS or SELECT, and on the MySQL family the forms it reads
-// without AS, a parenthesized query among them.
+// without AS, a parenthesized query among them. On a dialect with batches no
+// statement takes a query without AS, so a SELECT there opens the next one,
+// which needs no semicolon before it.
 func (p *Parser) atTableQuery() bool {
-	if p.current.MatchIdentifierValue("AS") || p.current.MatchIdentifierValue("SELECT") {
+	if p.current.MatchIdentifierValue("AS") {
 		return true
+	}
+	if p.current.MatchIdentifierValue("SELECT") {
+		return !p.target.batches
 	}
 	if p.target.family != platform.MySQL {
 		return false

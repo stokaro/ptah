@@ -115,6 +115,9 @@ func TestRead_SQLServerStatementWithoutSemicolon_HappyPath(t *testing.T) {
 		{name: "view before a table", sql: "CREATE VIEW v AS SELECT a FROM t", next: "CREATE TABLE u (a int)"},
 		{name: "sequence before a table", sql: "CREATE SEQUENCE s", next: "CREATE TABLE u (a int)"},
 		{name: "role before a table", sql: "CREATE ROLE r", next: "CREATE TABLE u (a int)"},
+		{name: "table before a SELECT", sql: "CREATE TABLE u (a int)", next: "SELECT a FROM u"},
+		{name: "table with options before a SELECT", sql: "CREATE TABLE u (a int) WITH (DATA_COMPRESSION = PAGE)", next: "SELECT 'created'"},
+		{name: "table before a SELECT into a temporary table", sql: "CREATE TABLE u (a int)", next: "SELECT a INTO #x FROM u"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
