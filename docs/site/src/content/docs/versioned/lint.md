@@ -438,6 +438,28 @@ error: error running migrations: pending migrations contain destructive statemen
 Use `--allow-destructive` only after the plan has been reviewed and the
 rollback path is understood.
 
+The two points read a statement with the same code. The gate cuts a file into
+statements where `ptah migrations up` cuts it, and what the safety rating of a
+plan calls destructive, the gate refuses in a migration file:
+
+- a dropped, replaced or truncated table, a dropped column or partition, and a
+  cleared column;
+- a `DELETE` whose condition does not limit the rows, a `MERGE` with a `DELETE`
+  arm, and MariaDB's `ALTER IGNORE TABLE` with a new key;
+- a dropped object of any kind but an index and a temporary object;
+- a dropped constraint or `NOT NULL`, and row-level security turned off.
+
+A `DROP VIEW` is not refused where the same file creates the view again: the
+file changes the view, as a `CREATE OR REPLACE VIEW` does. `DROP VIEW ...
+CASCADE` is refused, since it also drops what depends on the view. So is a
+`DROP TRIGGER` before a `CREATE TRIGGER`: a row written between the two
+statements misses the trigger. A `DELETE`, a `CLEAR COLUMN` or a dropped
+partition of a table the same file creates is not refused.
+
+A statement that only starts other code shows nothing to refuse. A `CALL`, a
+`SELECT` of a function and SQL Server's `EXEC` of a procedure or a variable
+pass the gate, whatever the code they start does.
+
 `ptah migrations up` always loads and validates the conventional
 `<migrations-dir>/.ptah-lint.yaml`; when the apply-time gate is active, it
 blocks on error-severity data-safety findings, and on error-severity

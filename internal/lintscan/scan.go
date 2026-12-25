@@ -10,9 +10,11 @@
 package lintscan
 
 import (
+	"slices"
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
@@ -103,6 +105,28 @@ func ForDialect(dialect string) Mode {
 		scripts:            described.Scripts,
 		transactSQL:        sqlserverbatch.Reads(dialect),
 	}
+}
+
+// LiteralBackslashes returns the mode of a session that reads a backslash in a
+// string as the character: a MySQL or MariaDB session whose sql_mode names
+// NO_BACKSLASH_ESCAPES. ok is false for a dialect without such a session.
+func (m Mode) LiteralBackslashes() (mode Mode, ok bool) {
+	caps := capability.ForDialect(m.dialect)
+	if !caps.Established(capability.NoBackslashEscapes) {
+		return m, false
+	}
+	m.lexical = dialectlexer.ForSession(m.dialect, caps.With(capability.NoBackslashEscapes, true))
+	return m, true
+}
+
+// ReadsAsOne reports whether sql is one statement in the mode and closes every
+// quote it opens. Text a session's splitter cut is one in the mode of that
+// session.
+func (m Mode) ReadsAsOne(sql string) bool {
+	return len(Split(sql, m)) == 1 && !slices.ContainsFunc(scanSQL(sql, m), func(tok lintToken) bool {
+		quoted := tok.kind == tokString || tok.kind == tokQuotedIdent
+		return quoted && strings.Count(tok.text, tok.text[:1])%2 != 0
+	})
 }
 
 // separates reports whether tok is the mode's batch separator standing alone

@@ -2283,7 +2283,8 @@ same view a warning, as it rates a `CREATE OR REPLACE VIEW`: the server stops
 the drop if anything the plan does not rebuild reads the view. It rates a `DROP
 VIEW ... CASCADE`, which the plan writes only where it relies on it, and every
 `DROP MATERIALIZED VIEW` destructive although the plan creates the object again,
-so `--check-destructive` refuses those plans.
+so `--check-destructive` refuses those plans, and `ptah migrations up` refuses
+the migration file until you rerun it with `--allow-destructive`.
 
 ## Materialized view refresh
 

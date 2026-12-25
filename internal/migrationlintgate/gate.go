@@ -66,7 +66,7 @@ var disabledRules = []string{
 	"rewrite/drop-primary-key", "locking/add-fulltext-index", "locking/add-spatial-index", "rewrite/convert-charset",
 	"rewrite/replace-primary-key", "rewrite/change-engine", "rewrite/change-partitioning",
 	"locking/add-auto-increment-column", "rewrite/modify-generated-column", "locking/enforce-check",
-	"destructive/drop-system-versioning", "rewrite/set-not-null",
+	"rewrite/set-not-null",
 }
 
 // DisabledRules returns the rule names this gate disables, in the order it

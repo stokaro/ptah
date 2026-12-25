@@ -240,11 +240,14 @@ func TestAnalyzeFS_DS107CoversEveryObjectItClaims(t *testing.T) {
 		{name: "role", sql: "DROP ROLE reporting;\n", wantRule: []string{"destructive/drop-object"}},
 		{name: "policy", sql: "DROP POLICY p ON users;\n", wantRule: []string{"destructive/drop-object"}},
 		{name: "schema", sql: "DROP SCHEMA staging;\n", wantRule: []string{"destructive/drop-object"}},
-		{
-			// Not asked for by the issue, and measured as silent rather than
-			// assumed: whether a view joins the list is a decision.
-			name: "view, which the rule does not claim", sql: "DROP VIEW v;\n", wantRule: nil,
-		},
+		{name: "view", sql: "DROP VIEW v;\n", wantRule: []string{"destructive/drop-object"}},
+		{name: "view the file creates again", sql: "DROP VIEW v;\nCREATE VIEW v AS SELECT 1 AS n;\n", wantRule: nil},
+		{name: "view the file creates again after CASCADE", sql: "DROP VIEW v CASCADE;\nCREATE VIEW v AS SELECT 1 AS n;\n",
+			wantRule: []string{"destructive/drop-object"}},
+		{name: "another view created after the drop", sql: "DROP VIEW v;\nCREATE VIEW w AS SELECT 1 AS n;\n",
+			wantRule: []string{"destructive/drop-object"}},
+		{name: "materialized view the file creates again", sql: "DROP MATERIALIZED VIEW v;\nCREATE MATERIALIZED VIEW v AS SELECT 1 AS n;\n",
+			wantRule: []string{"destructive/drop-object"}},
 	}
 
 	for _, row := range rows {

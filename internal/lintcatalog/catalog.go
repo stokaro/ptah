@@ -181,7 +181,23 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary: "a partitioning change rewrites every row and accepts no ALGORITHM or LOCK clause to soften it",
 	},
 	"destructive/drop-partition": {
-		Summary: "dropping or truncating a partition deletes every row it holds, and no rollback restores them",
+		Summary: "dropping or truncating a partition deletes every row it holds, and no rollback restores them; " +
+			"on ClickHouse also DROP PART, DROP DETACHED PARTITION and REPLACE PARTITION. " +
+			"A table the same file creates is not reported",
+		YDB:     YDBNoSuchStatement,
+		YDBNote: "YQL drops no partition by name",
+	},
+	"destructive/delete-rows": {
+		Summary: "a DELETE with no WHERE clause, or with one true for every row, removes every row it reaches, also inside a WITH clause " +
+			"and in ClickHouse's ALTER TABLE ... DELETE; a MERGE with a DELETE arm removes the rows the arm matches, and " +
+			"MariaDB's ALTER IGNORE TABLE removes each row that repeats a new key. A table the same file creates is not reported",
+		YDB:     YDBApplies,
+		YDBNote: "`DELETE FROM` without `WHERE`",
+	},
+	"destructive/clear-column": {
+		Summary: "ClickHouse's CLEAR COLUMN sets every value of a column back to its default, in the table or in one partition, and no rollback restores them",
+		YDB:     YDBNoSuchStatement,
+		YDBNote: "YQL has no `CLEAR COLUMN`",
 	},
 	"rewrite/reorganize-partition": {
 		Summary: "reorganizing or coalescing partitions copies their rows and blocks writes; a row no new partition takes fails the statement",
@@ -257,15 +273,15 @@ var migrationRuleMeta = map[string]ruleMeta{
 	},
 	"destructive/drop-object": {
 		// Broader than Atlas DS101, which is the schema drop alone: this rule
-		// also fires on DROP TYPE, EXTENSION, FUNCTION, PROCEDURE, TRIGGER,
-		// ROLE, and POLICY, and on YDB on DROP USER, DROP GROUP, DROP TOPIC,
-		// DROP TRANSFER, DROP ASYNC REPLICATION ... CASCADE and DROP
-		// COORDINATION NODE, and on SQL Server on DROP PARTITION FUNCTION,
-		// DROP PARTITION SCHEME and ALTER DATABASE ... REMOVE FILE or REMOVE
-		// FILEGROUP, so the rule is ours even though it covers the Atlas one.
-		Summary: "dropping a schema, type, extension, routine, trigger, role, policy, SQL Server storage object " +
-			"or listed YDB object removes behavior or data; " +
-			"an IF EXISTS drop of a type or trigger the dev database shows absent is not reported",
+		// also fires on a DROP of every other object but a table, an index,
+		// statistics and a temporary object, on DROP ATTRIBUTE and DROP IDENTITY,
+		// on YDB on DROP ASYNC REPLICATION ... CASCADE and the drops its owner
+		// reports, and on SQL Server on ALTER DATABASE ... REMOVE FILE or
+		// REMOVE FILEGROUP, so the rule is ours even though it covers the Atlas
+		// one.
+		Summary: "dropping any object but a table, an index or a temporary object, such as a schema, type, view, sequence, " +
+			"trigger or role, removes behavior or data, as do DROP OWNED, DROP IDENTITY and DROP ATTRIBUTE; not reported for " +
+			"a view the same file creates again or an IF EXISTS drop of an object the dev database shows absent",
 		YDB: YDBApplies,
 		YDBNote: "Drops YDB users, groups, topics, transfers, replication replica tables with CASCADE, " +
 			"coordination nodes and streaming queries. Topic positions, streaming checkpoints and " +

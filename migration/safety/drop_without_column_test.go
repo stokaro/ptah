@@ -29,6 +29,11 @@ func TestAssessSQL_DropWithoutColumnDropsTheColumn(t *testing.T) {
 		{target: platform.MySQL, statement: "alter table users drop legacy"},
 		{target: platform.MySQL, statement: "ALTER TABLE users ADD INDEX by_name (name), DROP legacy"},
 		{target: platform.MariaDB, statement: "ALTER TABLE users DROP IF EXISTS legacy"},
+		{target: platform.Postgres, statement: `ALTER TABLE "sessions" DROP TTL`},
+		{target: platform.Postgres, statement: "ALTER TABLE sessions DROP period, DROP index CASCADE"},
+		{target: platform.Postgres, statement: "ALTER TABLE users DROP ſtatistics"},
+		{target: platform.Oracle, statement: "ALTER TABLE users DROP (legacy, older)"},
+		{target: platform.Oracle, statement: "ALTER TABLE users SET UNUSED (legacy)"},
 		{target: "", statement: "ALTER TABLE users DROP legacy"},
 	}
 	for _, test := range tests {
@@ -43,9 +48,9 @@ func TestAssessSQL_DropWithoutColumnDropsTheColumn(t *testing.T) {
 
 // A DROP that names another kind of object is judged as that object: a constraint's
 // drop removes a data protection, a default's or an identity's changes what an insert
-// that leaves the column out does, and an index's or a key's drop inside ALTER TABLE is
-// safe by its words. A DROP inside a string or a comment is no DROP at all, and a name
-// that only Unicode case mapping turns into a keyword is still a name.
+// that leaves the column out does, a partition's removes its rows, and an index's or a
+// key's drop inside ALTER TABLE is safe by its words. A DROP inside a string or a
+// comment is no DROP at all.
 func TestAssessSQL_DropOfAnotherObjectIsNoColumnDrop(t *testing.T) {
 	tests := []struct {
 		target    string
@@ -61,15 +66,15 @@ func TestAssessSQL_DropOfAnotherObjectIsNoColumnDrop(t *testing.T) {
 		{target: platform.MySQL, statement: "ALTER TABLE users DROP KEY by_name", severity: safety.Safe, reason: safeReason},
 		{target: platform.MySQL, statement: "ALTER TABLE users DROP PRIMARY KEY", severity: safety.Safe, reason: safeReason},
 		{target: platform.MySQL, statement: "ALTER TABLE users DROP FOREIGN KEY fk_team", severity: safety.Safe, reason: safeReason},
-		{target: platform.MySQL, statement: "ALTER TABLE users DROP PARTITION p0", severity: safety.Safe, reason: safeReason},
+		{target: platform.MySQL, statement: "ALTER TABLE users DROP PARTITION p0", severity: safety.Destructive,
+			reason: "dropping, truncating or replacing a partition removes every row it holds"},
+		{target: platform.Oracle, statement: "ALTER TABLE users DROP UNUSED COLUMNS", severity: safety.Safe, reason: safeReason},
 		{target: platform.MySQL, statement: "ALTER TABLE users ALTER COLUMN age DROP DEFAULT", severity: safety.Warning, reason: dropDefaultReason},
 		{target: platform.Postgres, statement: "ALTER TABLE users ALTER COLUMN age DROP EXPRESSION", severity: safety.Safe, reason: safeReason},
-		{target: platform.Postgres, statement: `ALTER TABLE "sessions" DROP TTL`, severity: safety.Safe, reason: safeReason},
 		{target: platform.Postgres, statement: "ALTER TABLE users ALTER COLUMN id DROP IDENTITY IF EXISTS", severity: safety.Destructive, reason: dropIdentityReason},
 		{target: platform.Postgres, statement: "ALTER TABLE users ADD CONSTRAINT c CHECK (note <> 'a drop b c')", severity: safety.Safe,
 			reason: safeReason},
 		{target: platform.Postgres, statement: "ALTER TABLE users -- drop legacy\n  ADD COLUMN fresh int", severity: safety.Safe, reason: safeReason},
-		{target: platform.Postgres, statement: "ALTER TABLE users DROP ſtatistics", severity: safety.Destructive, reason: dropColumnReason},
 	}
 	for _, test := range tests {
 		t.Run(test.target+"/"+test.statement, func(t *testing.T) {

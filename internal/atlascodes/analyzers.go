@@ -245,8 +245,12 @@ func NamesFor(code string) []string {
 var analyzerRules = map[string][]string{
 	AnalyzerDestructive: {"data-dependent/alter-column-type",
 		"dependency/drop-column-in-use",
+		"destructive/clear-column",
+		"destructive/delete-rows",
 		"destructive/drop-column",
 		"destructive/drop-object",
+		"destructive/drop-partition",
+		"destructive/drop-system-versioning",
 		"destructive/drop-table",
 		"destructive/remove-enum-value",
 		"destructive/truncate-table",

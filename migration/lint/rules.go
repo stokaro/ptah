@@ -7,8 +7,10 @@ import (
 	"strings"
 
 	"ptah.run/core/lintext"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/schemaext"
 	"ptah.run/internal/lintkit"
 	"ptah.run/internal/lintnames"
 	"ptah.run/internal/sqlserverexec"
@@ -228,6 +230,9 @@ func dataSafetyRules() []Rule {
 		statementNotParsedRule(),
 		immutableRoutineReadsTheClockRule(),
 		tableTruncatedRule(),
+		rowsRemovedRule(),
+		columnClearedRule(),
+		partitionDroppedRule(),
 		rlsDisabledRule(),
 		rlsForceRemovedRule(),
 	}
@@ -249,13 +254,9 @@ func constraintDeletionRules() []Rule {
 // place because the named and unnamed message forms must not drift apart.
 const tableDroppedAdvice = "take a verified backup first and consider a rename-and-retire window instead"
 
-// tableDroppedRule reports destructive/drop-table on a DROP TABLE and, on MariaDB, on a
-// CREATE OR REPLACE TABLE. The replace form drops the named table and
-// recreates it empty -- measured on MariaDB 12.3.3, a table holding rows
-// holds none once its CREATE OR REPLACE TABLE runs -- so it destroys existing
-// data exactly as DROP TABLE does, under a name that never mentions DROP. The
-// TEMPORARY form is excluded by [replacedTableRef]: it replaces only a
-// session-local table, so it destroys nothing that outlives the session.
+// tableDroppedRule reports destructive/drop-table on a DROP TABLE and on a statement that
+// replaces a table ([lintkit.ReplacesTable]), which drops the named table and
+// creates it empty, under a name that never mentions DROP.
 func tableDroppedRule() Rule {
 	return Rule{
 		Name:     "destructive/drop-table",
@@ -296,7 +297,7 @@ func tableDroppedRule() Rule {
 					if ref.Normalized != "" && lintkit.RefersToCreated(created, ref.Normalized) {
 						continue
 					}
-					findings = append(findings, tableReplacedFinding(file.Path, stmt.Line, i, ref))
+					findings = append(findings, tableReplacedFinding(file.Path, stmt, ref))
 					continue
 				}
 				if !lintkit.HasWordPrefix(stmt.Words, "DROP", "TABLE") {
@@ -457,32 +458,30 @@ func tableDroppedFindings(filePath string, line, statementIndex int, tables []li
 	return findings
 }
 
-// replacedTableRef reads the table a non-temporary CREATE OR REPLACE TABLE
-// statement replaces. isReplace is false for any other statement, including
-// the TEMPORARY form (CREATE OR REPLACE TEMPORARY TABLE), which is a different
-// four-word prefix and so never matches here: it replaces only a table local to
-// the session, and destroys no row that outlives it.
+// replacedTableRef reads the table a statement replaces
+// ([lintkit.ReplacesTable]). isReplace is false for any other statement.
 //
 // A true isReplace with a zero tableReference means the target could not be
 // parsed to the end. That is reported as an unnamed finding rather than
 // treated as safe, the same fail-closed contract [droppedTablesNotCreated]
 // documents for DROP TABLE.
 func replacedTableRef(w, sourceWords []string) (ref lintkit.TableReference, isReplace bool) {
-	if !lintkit.HasWordPrefix(w, "CREATE", "OR", "REPLACE", "TABLE") {
+	at, isReplace := lintkit.ReplacesTable(w)
+	if !isReplace {
 		return lintkit.TableReference{}, false
 	}
-	ref, _ = lintkit.TableRefAt(w, sourceWords, 4)
+	ref, _ = lintkit.TableRefAt(w, sourceWords, at)
 	return ref, true
 }
 
-// tableReplacedFinding reports the table a CREATE OR REPLACE TABLE statement
+// tableReplacedFinding reports the table a statement replaces and so
 // destroys, in [tableDroppedRule]'s destructive/drop-table.
-func tableReplacedFinding(filePath string, line, statementIndex int, table lintkit.TableReference) Finding {
-	message := "CREATE OR REPLACE TABLE permanently deletes the table and every row in it; " + tableDroppedAdvice
+func tableReplacedFinding(filePath string, stmt *Statement, table lintkit.TableReference) Finding {
+	verb := replacingVerb(stmt.Words)
+	message := verb + " permanently deletes the table and every row in it; " + tableDroppedAdvice
 	var subjects []Subject
 	if table.Name != "" {
-		message = fmt.Sprintf("CREATE OR REPLACE TABLE permanently deletes table %s and every row in it; %s",
-			table.Name, tableDroppedAdvice)
+		message = fmt.Sprintf("%s permanently deletes table %s and every row in it; %s", verb, table.Name, tableDroppedAdvice)
 		subjects = []Subject{{Kind: SubjectTable, Name: table.Name}}
 	}
 	return Finding{
@@ -490,9 +489,9 @@ func tableReplacedFinding(filePath string, line, statementIndex int, table lintk
 		Title:    "table dropped",
 		Severity: SeverityError,
 		File:     filePath,
-		Line:     line,
+		Line:     stmt.Line,
 		Message:  message,
-		Context:  statementFindingContext(statementIndex, subjects...),
+		Context:  statementFindingContext(stmt.Index, subjects...),
 	}
 }
 
@@ -801,7 +800,7 @@ func notNullDroppedRule() Rule {
 		Title:    "not-null constraint dropped",
 		Severity: SeverityError,
 		CheckStatement: func(stmt *Statement) (bool, string) {
-			if !lintkit.IsAlterTable(stmt.Words) || !scanDropNotNull(stmt.Words) {
+			if !lintkit.DropsNotNull(stmt.Words) {
 				return false, ""
 			}
 			return true, "DROP NOT NULL removes a column-level data protection; verify nullable values are accepted by every deployed reader and writer first"
@@ -873,29 +872,25 @@ func namedConstraintDropStatements(file *File) []int {
 		// SQL Server drops a constraint the server named by a lookup of its
 		// name, which no word of the statement spells as DROP CONSTRAINT.
 		_, generated := sqlserverexec.ReadGeneratedDrop(file.Statements[i].SQL)
-		if generated || lintkit.IsAlterTable(w) && dropsNamedConstraint(file.dialect, w) {
+		if generated || dropsNamedConstraint(file.dialect, w) {
 			drops = append(drops, i)
 		}
 	}
 	return drops
 }
 
-// dropsNamedConstraint reports an ALTER TABLE w that drops a constraint by
-// name: with DROP CONSTRAINT, or on SQL Server with any constraint item of a
-// DROP list, `DROP x` and `DROP COLUMN a, CONSTRAINT ck` among them
-// ([dropListItems]).
+// dropsNamedConstraint reports a statement w that drops a constraint by name:
+// an ALTER TABLE with DROP CONSTRAINT, or on SQL Server with any constraint
+// item of a DROP list, `DROP x` and `DROP COLUMN a, CONSTRAINT ck` among them,
+// and an ALTER DOMAIN with DROP CONSTRAINT.
 func dropsNamedConstraint(dialect string, w []string) bool {
-	if lintOf(dialect).DropListKinds {
-		return len(dropListConstraints(w)) > 0
-	}
-	return scanDropNamedConstraint(w)
+	return len(constraintDropNames(dialect, w)) > 0 || lintkit.DropsDomainConstraint(w)
 }
 
 // droppedConstraints lists the constraints the clauses of stmt drop: DROP
 // CONSTRAINT, DROP FOREIGN KEY and DROP CHECK by name, and DROP PRIMARY KEY.
 // A drop whose name cannot be read is listed without one, which nothing adds
-// back. On SQL Server they are the constraint items of the DROP lists
-// ([dropListItems]).
+// back. On SQL Server they are the constraint items of the DROP lists.
 //
 // SQL Server drops several constraints in one clause, DROP CONSTRAINT a, b or
 // DROP CONSTRAINT a, CONSTRAINT b, so a clause after a DROP CONSTRAINT that
@@ -906,8 +901,8 @@ func dropsNamedConstraint(dialect string, w []string) bool {
 func droppedConstraints(dialect string, stmt *Statement) []constraintRef {
 	var drops []constraintRef
 	if lintOf(dialect).DropListKinds {
-		for _, item := range dropListConstraints(stmt.Words) {
-			name, _, _ := lintkit.IdentifierAt(stmt.Words, stmt.sourceWords, item.at)
+		for _, at := range constraintDropNames(dialect, stmt.Words) {
+			name, _, _ := lintkit.IdentifierAt(stmt.Words, stmt.sourceWords, at)
 			drops = append(drops, constraintRef{name: name.Normalized})
 		}
 		return drops
@@ -985,18 +980,12 @@ func droppedConstraintSubjects(file *File, stmt *Statement) []Subject {
 
 // constraintDropNames are the indexes of the names the ALTER TABLE w drops a
 // constraint by: after DROP CONSTRAINT, or on SQL Server the constraint items
-// of its DROP lists ([dropListItems]).
+// of its DROP lists.
 func constraintDropNames(dialect string, w []string) []int {
 	var names []int
-	if lintOf(dialect).DropListKinds {
-		for _, item := range dropListConstraints(w) {
-			names = append(names, item.at)
-		}
-		return names
-	}
-	for _, start := range lintkit.ClauseStarts(w) {
-		if lintkit.HasWordPrefix(w[start:], "DROP", "CONSTRAINT") {
-			names = append(names, lintkit.SkipIfExists(w, start+2))
+	for _, drop := range lintkit.TableDrops(dialect, w) {
+		if drop.Kind == lintkit.DropsConstraint {
+			names = append(names, drop.At)
 		}
 	}
 	return names
@@ -1140,7 +1129,7 @@ func enumValueRemovedRule() Rule {
 		Title:    "enum value removed",
 		Severity: SeverityError,
 		CheckStatement: func(stmt *Statement) (bool, string) {
-			if !scanEnumValueRemoval(stmt.Words) {
+			if !lintkit.RemovesEnumValue(stmt.Words) {
 				return false, ""
 			}
 			return true, "removing an enum value can invalidate existing rows; backfill rows away from the value before changing the enum"
@@ -1333,7 +1322,7 @@ func databaseObjectDroppedRule() Rule {
 			var findings []Finding
 			for i := range file.Statements {
 				stmt := &file.Statements[i]
-				if !dropsDatabaseObject(stmt) || skipsStatement(file, i) {
+				if !dropsDatabaseObject(file.dialect, stmt) || skipsStatement(file, i) || createdAgain(file, i) {
 					continue
 				}
 				findings = append(findings, Finding{
@@ -1352,10 +1341,51 @@ func databaseObjectDroppedRule() Rule {
 }
 
 // dropsDatabaseObject reports a statement destructive/drop-object reports: a drop of an object
-// whose loss removes behavior, principals or data.
-func dropsDatabaseObject(stmt *Statement) bool {
-	return scanDestructiveObjectDrop(stmt.Words) || stmt.hasEffect(lintext.FactStatefulDrop) || scanPrincipalDrop(stmt.Words, stmt.Target) ||
-		scanStorageRemoval(stmt.Words)
+// whose loss removes behavior, principals or data ([lintkit.LostObject]). A
+// drop that loses state only one engine's objects hold -- a YDB topic's
+// messages, say -- is that engine's owner's to recognize, and comes as a
+// [lintext.FactStatefulDrop] effect. An owner that judged a statement to
+// change behavior alone is taken at its word, as the safety rating takes it.
+func dropsDatabaseObject(dialect string, stmt *Statement) bool {
+	return lintkit.LostObject(dialect, stmt.Words) != "" && !changesBehaviorAlone(stmt) ||
+		stmt.hasEffect(lintext.FactStatefulDrop) || scanPrincipalDrop(stmt.Words, stmt.Target) ||
+		losesPart(stmt.Words)
+}
+
+// losesPart reports a statement that keeps an object and removes a part of it
+// that no DROP of its own names: an attribute of a composite type, the sequence
+// of an identity column, or a file of a database.
+func losesPart(w []string) bool {
+	return lintkit.DropsAttribute(w) || lintkit.DropsIdentity(w) || lintkit.RemovesStorage(w)
+}
+
+// changesBehaviorAlone reports a statement its dialect's owner judged to have
+// an effect that is not destructive.
+func changesBehaviorAlone(stmt *Statement) bool {
+	return slices.ContainsFunc(stmt.effects, func(effect lintext.Effect) bool {
+		return effect.Fact == lintext.FactSafetyEffect && effect.Impact != schemaext.Destructive
+	})
+}
+
+// createdAgain reports a DROP of a view that a later statement of the file
+// creates again. The file changes the view and does not remove it, so the drop
+// is reported no more than a CREATE OR REPLACE VIEW is. With CASCADE it is
+// reported: that also drops what depends on the view, and nothing brings it
+// back. So is a trigger the file creates again: a row written between the two
+// statements misses what the trigger does, and no later statement makes it up.
+func createdAgain(file *File, index int) bool {
+	dropped, ok := lintkit.DefinedObjectOf(file.Statements[index].Words)
+	return ok && dropped.Kind == "VIEW" && !dropped.Cascade && slices.ContainsFunc(file.Statements[index+1:], func(stmt Statement) bool {
+		created, ok := lintkit.DefinedObjectOf(stmt.Words)
+		return ok && dropped.CreatedAgainBy(created)
+	})
+}
+
+// dropsSchema reports a DROP SCHEMA, or a DROP DATABASE on an engine where a
+// schema is a database and the two are one statement.
+func dropsSchema(dialect string, w []string) bool {
+	described, _ := platform.Lookup(dialect)
+	return lintkit.HasWordPrefix(w, "DROP", "SCHEMA") || described.SchemaIsDatabase && lintkit.HasWordPrefix(w, "DROP", "DATABASE")
 }
 
 // objectDropBaselineSubjects are the statements destructive/drop-object reads the starting state
@@ -1364,13 +1394,13 @@ func dropsDatabaseObject(stmt *Statement) bool {
 func objectDropBaselineSubjects(file *File) []int {
 	var subjects []int
 	for _, change := range file.changed {
-		if dropsDatabaseObject(&file.Statements[change.StatementIndex]) && stateMayDecide(file, change) {
+		if dropsDatabaseObject(file.dialect, &file.Statements[change.StatementIndex]) && stateMayDecide(file, change) {
 			subjects = append(subjects, change.StatementIndex)
 		}
 	}
 	if file.IsUp {
 		for i := range file.Statements {
-			if lintkit.HasWordPrefix(file.Statements[i].Words, "DROP", "SCHEMA") {
+			if dropsSchema(file.dialect, file.Statements[i].Words) {
 				subjects = append(subjects, i)
 			}
 		}
@@ -1379,14 +1409,14 @@ func objectDropBaselineSubjects(file *File) []int {
 	return slices.Compact(subjects)
 }
 
-// droppedSchemaSubjects names the schemas a DROP SCHEMA statement drops, each
+// droppedSchemaSubjects names the schemas a statement drops ([dropsSchema]), each
 // followed by the tables the starting state shows it holding, less the tables
 // an earlier statement of the file drops. It names nothing for any other
 // statement. A state nobody read, or one that names no schema, lists no table,
 // so a schema reads as holding none there.
 func droppedSchemaSubjects(file *File, stmt *Statement) []Subject {
 	w := stmt.Words
-	if !lintkit.HasWordPrefix(w, "DROP", "SCHEMA") {
+	if !dropsSchema(file.dialect, w) {
 		return nil
 	}
 	dropped := tablesDroppedBefore(file, stmt.Index)
@@ -1454,7 +1484,7 @@ func rlsDisabledRule() Rule {
 		Title:    "row-level security disabled",
 		Severity: SeverityError,
 		CheckStatement: func(stmt *Statement) (bool, string) {
-			if !lintkit.IsAlterTable(stmt.Words) || !lintkit.HasWordSeq(stmt.Words, "DISABLE", "ROW", "LEVEL", "SECURITY") {
+			if !lintkit.DisablesRowSecurity(stmt.Words) {
 				return false, ""
 			}
 			return true, "DISABLE ROW LEVEL SECURITY removes an access-control protection; verify replacement authorization before applying"
@@ -1473,7 +1503,7 @@ func rlsForceRemovedRule() Rule {
 		Title:    "row-level security no longer forced",
 		Severity: SeverityError,
 		CheckStatement: func(stmt *Statement) (bool, string) {
-			if !lintkit.IsAlterTable(stmt.Words) || !lintkit.HasWordSeq(stmt.Words, "NO", "FORCE", "ROW", "LEVEL", "SECURITY") {
+			if !lintkit.UnforcesRowSecurity(stmt.Words) {
 				return false, ""
 			}
 			return true, "NO FORCE ROW LEVEL SECURITY exempts the table owner from every policy on the table; verify the owner is not a role the policies must hold before applying"
@@ -1901,74 +1931,21 @@ func rebuildNotNullFindings(file *File) []Finding {
 	return findings
 }
 
-// dropTargets are the keywords that can follow ALTER TABLE ... DROP when the
-// clause drops something other than a column: constraints, the key family,
-// partitioning, system versioning. A column with one of these names must be
-// quoted to be valid SQL, and quoted identifiers keep their quotes in Words,
-// so real columns never collide with this set.
-var dropTargets = map[string]bool{
-	"CONSTRAINT":   true,
-	"INDEX":        true,
-	"KEY":          true,
-	"FOREIGN":      true,
-	"PRIMARY":      true,
-	"UNIQUE":       true,
-	"CHECK":        true,
-	"PARTITION":    true,
-	"PARTITIONING": true,
-	"SYSTEM":       true,
-}
-
-// droppedChangefeed reports YDB's `DROP CHANGEFEED name` at j, the word after
-// DROP: CHANGEFEED and the changefeed's name after it. A column named
-// changefeed that PostgreSQL or the MySQL family drops without the COLUMN
-// keyword has no name after it, only the clause's end, a comma or CASCADE or
-// RESTRICT, so it stays a column drop. YQL drops a column only with the
-// keyword.
-func droppedChangefeed(w []string, j int) bool {
-	if w[j] != "CHANGEFEED" || j+1 >= len(w) || w[j+1] == "CASCADE" || w[j+1] == "RESTRICT" {
-		return false
-	}
-	return lintkit.IdentLike(w[j+1])
-}
-
 // droppedColumnSubjects returns the columns an ALTER TABLE statement drops.
-// The COLUMN keyword is optional in PostgreSQL and the MySQL family, so a
-// clause-head DROP followed by an identifier counts unless the identifier is
-// a known non-column DROP target (DROP CONSTRAINT, DROP PRIMARY KEY, ...).
 func droppedColumnSubjects(dialect string, w, sourceWords []string) []Subject {
-	table := lintkit.AlterTableReference(w, sourceWords)
+	return tableDropSubjects(dialect, w, sourceWords, lintkit.DropsColumn)
+}
+
+// tableDropSubjects returns a column subject for each of the drops of kind an
+// ALTER TABLE statement holds ([lintkit.TableDrops]).
+func tableDropSubjects(dialect string, w, sourceWords []string, kind lintkit.TableDropKind) []Subject {
 	var subjects []Subject
-	if lintOf(dialect).DropListKinds {
-		for _, item := range dropListItems(w) {
-			if item.column {
-				subjects = append(subjects, Subject{Kind: SubjectColumn, Name: lintkit.SourceWordAt(w, sourceWords, item.at), Parent: table.Name})
-			}
-		}
-		return subjects
-	}
-	for _, i := range lintkit.ClauseStarts(w) {
-		if i >= len(w) || w[i] != "DROP" {
-			continue
-		}
-		j := i + 1
-		explicit := false
-		if j < len(w) && w[j] == "COLUMN" {
-			explicit = true
-			j++
-		}
-		j = lintkit.SkipIfExists(w, j)
-		if j >= len(w) {
-			continue
-		}
-		if !explicit && (dropTargets[w[j]] || droppedChangefeed(w, j)) {
-			continue
-		}
-		if lintkit.IdentLike(w[j]) {
+	for _, drop := range lintkit.TableDrops(dialect, w) {
+		if drop.Kind == kind {
 			subjects = append(subjects, Subject{
 				Kind:   SubjectColumn,
-				Name:   lintkit.SourceWordAt(w, sourceWords, j),
-				Parent: table.Name,
+				Name:   lintkit.SourceWordAt(w, sourceWords, drop.At),
+				Parent: lintkit.AlterTableReference(w, sourceWords).Name,
 			})
 		}
 	}
@@ -2003,28 +1980,6 @@ func scanAlterColumnType(w []string) bool {
 	return false
 }
 
-// scanDropNotNull reports whether an ALTER TABLE statement removes a column's
-// NOT NULL attribute via ALTER [COLUMN] name DROP NOT NULL.
-func scanDropNotNull(w []string) bool {
-	for _, i := range lintkit.ClauseStarts(w) {
-		if i >= len(w) || w[i] != "ALTER" {
-			continue
-		}
-		j := i + 1
-		if j < len(w) && w[j] == "COLUMN" {
-			j++
-		}
-		j = lintkit.SkipIfExists(w, j)
-		if j >= len(w) || !lintkit.IdentLike(w[j]) {
-			continue
-		}
-		if lintkit.HasWordPrefix(w[j+1:], "DROP", "NOT", "NULL") {
-			return true
-		}
-	}
-	return false
-}
-
 // scanDropForeignKey reports whether an ALTER TABLE statement drops a foreign
 // key via the MySQL-family DROP FOREIGN KEY form. The ANSI DROP CONSTRAINT
 // <name> form does not encode the constraint type, so it is not matched here.
@@ -2033,67 +1988,6 @@ func scanDropForeignKey(w []string) bool { return lintkit.ScanDropClause(w, "DRO
 // scanDropCheck reports whether an ALTER TABLE statement drops a check
 // constraint via the DROP CHECK form.
 func scanDropCheck(w []string) bool { return lintkit.ScanDropClause(w, "DROP", "CHECK") }
-
-// scanDropNamedConstraint reports whether an ALTER TABLE statement drops a
-// constraint by name via the ANSI DROP CONSTRAINT <name> form, whose constraint
-// type is not recoverable from the SQL. This is the untyped fallback (integrity/drop-untyped-constraint);
-// the typed forms above are reported by the CD family.
-func scanDropNamedConstraint(w []string) bool { return lintkit.ScanDropClause(w, "DROP", "CONSTRAINT") }
-
-// scanEnumValueRemoval reports whether a statement removes an enum value.
-//
-// Both forms are anchored on the statement they belong to, which is the whole
-// point. Unanchored, the scan walked every word a statement carried -- and a
-// routine body is words. `CREATE FUNCTION f() ... BEGIN ATOMIC DELETE FROM
-// pg_enum; END` reported destructive/remove-enum-value at error severity, against the one family the
-// apply gate refuses on, for a migration that creates a function and removes no
-// enum value. The `$$`-quoted spelling of the same body did not, because a
-// dollar-quoted body is one token: the rule's answer depended on how the author
-// quoted a body it had no business reading (stokaro/ptah#2358).
-//
-// The tree already pins the principle this restores: a DROP TABLE inside a
-// procedure body runs when somebody calls the procedure and never at migration
-// time (migration/lint/compound_routine_body_test.go). destructive/drop-table and data-dependent/alter-column-type were
-// anchored and held it; this scan was the one that was not.
-func scanEnumValueRemoval(w []string) bool {
-	if lintkit.HasWordPrefix(w, "DELETE", "FROM", "PG_ENUM") {
-		return true
-	}
-	// DROP VALUE is a clause of ALTER TYPE, so it is read only there.
-	return lintkit.HasWordPrefix(w, "ALTER", "TYPE") && lintkit.HasWordSeq(w, "DROP", "VALUE")
-}
-
-// scanDestructiveObjectDrop reports a DROP of an object kind every dialect
-// that has it spells alike. A drop that loses state only one engine's objects
-// hold -- a YDB topic's messages, say -- is that engine's owner's to
-// recognize, and reaches destructive/drop-object as a [lintext.FactStatefulDrop] effect.
-func scanDestructiveObjectDrop(w []string) bool {
-	if len(w) < 2 || w[0] != "DROP" {
-		return false
-	}
-	switch w[1] {
-	// PROCEDURE and TRIGGER are here for the reason FUNCTION is: dropping one
-	// removes behavior a caller depends on, and this is the family that decides
-	// whether an apply proceeds (stokaro/ptah#2358).
-	case "TYPE", "EXTENSION", "FUNCTION", "PROCEDURE", "TRIGGER", "ROLE", "POLICY", "SCHEMA":
-		return true
-	case "PARTITION":
-		// A SQL Server partition function or scheme. A table or an index
-		// built on one stops the drop, and dropping one a migration later
-		// needs removes the layout its rows are spread by.
-		return len(w) > 2 && (w[2] == "FUNCTION" || w[2] == "SCHEME")
-	default:
-		return false
-	}
-}
-
-// scanStorageRemoval reports ALTER DATABASE ... REMOVE FILE and REMOVE
-// FILEGROUP, which give a database's storage back: SQL Server spells a file
-// and a filegroup as clauses of the database rather than as objects a DROP
-// names.
-func scanStorageRemoval(w []string) bool {
-	return len(w) > 4 && w[0] == "ALTER" && w[1] == "DATABASE" && w[3] == "REMOVE" && (w[4] == "FILE" || w[4] == "FILEGROUP")
-}
 
 // scanPrincipalDrop reports DROP USER and DROP GROUP on a target whose
 // principals are users and groups ([capability.GroupPrincipals]), which is

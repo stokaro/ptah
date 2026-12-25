@@ -1850,6 +1850,7 @@ var lintAnalyzerRules = map[string][]string{
 		"destructive/drop-table", "destructive/drop-column", "dependency/drop-column-in-use",
 		"data-dependent/alter-column-type", "integrity/drop-not-null", "integrity/drop-untyped-constraint",
 		"destructive/remove-enum-value", "destructive/drop-object", "destructive/truncate-table",
+		"destructive/delete-rows", "destructive/clear-column", "destructive/drop-partition", "destructive/drop-system-versioning",
 		"security/disable-row-level-security", "security/no-force-row-level-security",
 	},
 	"nestedtx":     {"transaction/explicit-transaction"},

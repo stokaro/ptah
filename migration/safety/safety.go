@@ -32,6 +32,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/htmlstyle"
+	"ptah.run/internal/lintkit"
 	"ptah.run/internal/lintscan"
 	"ptah.run/internal/notnullfill"
 	"ptah.run/internal/sqlserverbatch"
@@ -307,7 +308,7 @@ func AssessRenderedWithCapabilities(
 			assessment.NodeType = nodeAssessment.NodeType
 			assessment.Subject = renderedSubject(node, nodeAssessment.Subject, statement, target)
 			ownedText := raw && judged != nil
-			if !ownedText && (placement != ast.NoExtension || len(rendered[i]) == 1 || isTypeChangeSQL(statement)) {
+			if !ownedText && (placement != ast.NoExtension || len(rendered[i]) == 1 || isTypeChangeSQL(statement, target)) {
 				raiseAssessment(&assessment, nodeAssessment)
 			}
 			if restoresOwner(node) {
@@ -375,8 +376,8 @@ func assessmentUnits(
 	}
 	filled := make(map[ast.Node]bool, len(candidates))
 	for i, node := range candidates {
-		filled[node] = slices.ContainsFunc(sqlutil.SplitSQLStatementsForDialect(fragments[i], target), func(statement string) bool {
-			return hasWordPrefix(rawWords(sqlutil.StripCommentsForDialect(statement, target)), "UPDATE")
+		filled[node] = slices.ContainsFunc(lintscan.Split(fragments[i], lintscan.ForDialect(target)), func(statement lintext.Statement) bool {
+			return lintkit.HasWordPrefix(statement.Words, "UPDATE")
 		})
 	}
 	units := make([]ast.Node, 0, len(nodes))
@@ -429,17 +430,18 @@ func operationFillsNullRows(operation ast.AlterOperation) bool {
 // modification, which is how it is told from the other statements here;
 // [notnullfill.FillsNullRows] decided that the operation writes it.
 func judgeNullFillPair(assessment *StatementAssessment, statement, target string) {
-	words := rawWords(sqlutil.StripCommentsForDialect(statement, target))
-	switch {
-	case hasWordPrefix(words, "UPDATE"):
-		assessment.Severity = Warning
-		assessment.Reason = "UPDATE rewrites the column's NULL rows with its declared default before SET NOT NULL"
-	case hasWordSequence(words, "SET", "NOT", "NULL"):
-		assessment.Severity = Safe
-		assessment.Reason = "SET NOT NULL follows the UPDATE that fills the column's NULL rows"
-	case addsNotNullConstraint(words):
-		assessment.Severity = Safe
-		assessment.Reason = "ADD CONSTRAINT ... NOT NULL follows the UPDATE that fills the column's NULL rows"
+	for _, scanned := range lintscan.Split(statement, lintscan.ForDialect(target)) {
+		switch {
+		case lintkit.HasWordPrefix(scanned.Words, "UPDATE"):
+			assessment.Severity = Warning
+			assessment.Reason = "UPDATE rewrites the column's NULL rows with its declared default before SET NOT NULL"
+		case setsNotNull(scanned.Words):
+			assessment.Severity = Safe
+			assessment.Reason = "SET NOT NULL follows the UPDATE that fills the column's NULL rows"
+		case addsNotNullConstraint(scanned.Words):
+			assessment.Severity = Safe
+			assessment.Reason = "ADD CONSTRAINT ... NOT NULL follows the UPDATE that fills the column's NULL rows"
+		}
 	}
 }
 
@@ -538,48 +540,58 @@ func assessStatement(statement, target string, known nodeKnowledge, pieces []sta
 	return assessment
 }
 
-// assessText classifies sql, the text of one statement on target, by its
-// words with its comments set aside (see [assessRawSQL]), so a comment does
-// not hide the words a statement starts with.
+// assessText classifies sql, the text of one statement on target, by the words
+// of each statement the server runs from it, as migration lint and the apply
+// gate read them (ptah.run/internal/lintscan). A comment is no word, and a
+// string, a quoted name and a routine's body are one word each or the words of
+// the statement that holds them, so what they spell is not taken for a
+// statement. Where the text is several statements the most severe decides.
 //
 // T-SQL needs no separator between two statements, and a block, an IF or a
 // WHILE runs the statements written in it, so the words a T-SQL statement
 // starts with need not be what it runs: `CREATE TABLE a (id int) TRUNCATE
-// TABLE x` is two statements, and `IF ... BEGIN DELETE FROM x END` deletes.
-// On a target whose text is T-SQL (sqlserverbatch.Reads), sql is cut where
-// the migrator cuts it ([sqlutil.SplitSQLStatementsForDialect]), and each
-// statement the server runs from each piece, as sqlserverbatch.Leaves walks
-// them, is classified by its words; the most severe decides. A piece whose
-// statement boundaries the reader cannot find is destructive, since what it
-// runs is not established.
+// TABLE x` is two statements, and `IF ... BEGIN DELETE FROM x END` deletes. A
+// piece whose statement boundaries the reader cannot find is destructive, since
+// what it runs is not established.
 func assessText(sql, target string, assessment StatementAssessment, known nodeKnowledge) StatementAssessment {
-	if !sqlserverbatch.Reads(target) {
-		return assessRawSQL(sqlutil.StripCommentsForDialect(sql, target), assessment, known)
+	pieces := []string{sql}
+	mode := lintscan.ForDialect(target)
+	readsTransactSQL := sqlserverbatch.Reads(target)
+	if readsTransactSQL {
+		pieces = sqlutil.SplitSQLStatementsForDialect(sql, target)
 	}
-	for _, piece := range sqlutil.SplitSQLStatementsForDialect(sql, target) {
+	for _, piece := range pieces {
 		// The renderer's batch that changes a default is an EXEC of text the
-		// rating reads by its parts, and the walk below would read that
-		// text's own statements instead.
-		if judged, ok := assessSQLServerDefaultBatch(
-			sqlutil.StripCommentsForDialect(piece, target),
-			StatementAssessment{Severity: Safe, Reason: safeReason},
-			known,
-		); ok {
+		// rating reads by its parts, and the scanner would read that text's
+		// own statements instead.
+		if judged, ok := assessSQLServerDefaultBatch(sqlutil.StripCommentsForDialect(piece, target), known); ok {
 			raiseAssessment(&assessment, judged)
 			continue
 		}
-		statements, err := sqlserverbatch.Read(piece)
-		if err != nil {
-			raiseAssessment(&assessment, StatementAssessment{Severity: Destructive, Reason: unreadableReason(err)})
-			continue
+		if readsTransactSQL {
+			if _, err := sqlserverbatch.Read(piece); err != nil {
+				raiseAssessment(&assessment, StatementAssessment{Severity: Destructive, Reason: unreadableReason(err)})
+				continue
+			}
 		}
-		for _, statement := range sqlserverbatch.Leaves(statements) {
-			raiseAssessment(&assessment, assessRawSQL(
-				sqlutil.StripCommentsForDialect(statement, target),
-				StatementAssessment{Severity: Safe, Reason: safeReason},
-				known,
-			))
+		raiseAssessment(&assessment, assessStatements(piece, target, mode, known))
+		// The text does not say which sql_mode the session that runs it has.
+		// Under NO_BACKSLASH_ESCAPES the string in `COMMENT = 'x\', DROP COLUMN
+		// a` ends at its second quote. A caller passes one statement at a time,
+		// so a reading that finds several is not the session's.
+		if session, ok := mode.LiteralBackslashes(); ok && strings.Contains(piece, `\`) && session.ReadsAsOne(piece) {
+			raiseAssessment(&assessment, assessStatements(piece, target, session, known))
 		}
+	}
+	return assessment
+}
+
+// assessStatements is the most severe verdict on the statements sql holds as
+// mode, a mode of target, reads it.
+func assessStatements(sql, target string, mode lintscan.Mode, known nodeKnowledge) StatementAssessment {
+	assessment := StatementAssessment{Severity: Safe, Reason: safeReason}
+	for _, statement := range lintscan.Split(sql, mode) {
+		raiseAssessment(&assessment, assessWords(&statement, target, known))
 	}
 	return assessment
 }
@@ -874,7 +886,7 @@ func assessNode(node ast.Node) StatementAssessment {
 		return assessAlterType(n, assessment)
 	case *ast.RawSQLNode:
 		assessment.Statement = n.SQL
-		return assessRawSQL(n.SQL, assessment, nodeKnowledge{})
+		return assessText(n.SQL, "", assessment, nodeKnowledge{})
 	}
 	return assessment
 }
@@ -884,24 +896,24 @@ func assessNode(node ast.Node) StatementAssessment {
 func destructiveDrop(node ast.Node) (reason string, dropped bool) {
 	switch n := node.(type) {
 	case *ast.DropTableNode:
-		return "DROP TABLE removes the table and all rows", true
+		return dropTableReason, true
 	case *ast.DropFunctionNode:
 		if n.IsProcedure() {
-			return dropProcedureReason, true
+			return lintkit.LostProcedure, true
 		}
-		return dropFunctionReason, true
+		return lintkit.LostFunction, true
 	case *ast.DropRoleNode:
-		return "DROP ROLE removes an existing database principal", true
+		return lintkit.LostRole, true
 	case *ast.DropPolicyNode:
-		return "DROP POLICY removes an access-control protection", true
+		return lintkit.LostPolicy, true
 	case *ast.DropSequenceNode:
-		return dropSequenceReason, true
+		return lintkit.LostSequence, true
 	case *ast.DropViewNode:
-		return dropViewReason, true
+		return lintkit.LostView, true
 	case *ast.DropMaterializedViewNode:
-		return dropMaterializedViewReason, true
+		return lintkit.LostMaterializedView, true
 	case *ast.DropTriggerNode:
-		return dropTriggerReason, true
+		return lintkit.LostTrigger, true
 	default:
 		return "", false
 	}
@@ -1124,47 +1136,18 @@ type nodeKnowledge struct {
 	settlesCollation bool
 }
 
-// assessRawSQL classifies one statement by its words, which every dialect
-// shares; a statement only its owner recognizes is the owner's to judge (see
-// [AssessSQL]). known is what the node that rendered it establishes. The
-// batch with which the SQL Server renderer changes a default is the exception
-// ([assessSQLServerDefaultBatch]).
-func assessRawSQL(sql string, assessment StatementAssessment, known nodeKnowledge) StatementAssessment {
-	if judged, ok := assessSQLServerDefaultBatch(sql, assessment, known); ok {
-		return judged
+// assessWords classifies one statement by its words. What it removes is read by
+// the readers migration lint and the apply gate use
+// (ptah.run/internal/lintkit), so a statement one of them reports is not one
+// another passes over. A statement only its owner recognizes is the owner's to
+// judge (see [AssessSQL]). known is what the node that rendered it establishes.
+func assessWords(statement *lintext.Statement, target string, known nodeKnowledge) StatementAssessment {
+	words := statement.Words
+	if reason := removalReason(statement, target); reason != "" {
+		return StatementAssessment{Severity: Destructive, Reason: reason}
 	}
-	words := rawWords(sql)
-	statements := lintscan.Split(sql, lintscan.ForDialect(""))
-
-	if reason, found := destructivePrefixReason(words); found {
-		assessment.Severity = Destructive
-		assessment.Reason = reason
-		return assessment
-	}
-	if reason, found := removesRowsReason(statements); found {
-		assessment.Severity = Destructive
-		assessment.Reason = reason
-		return assessment
-	}
+	assessment := StatementAssessment{Severity: Safe, Reason: safeReason}
 	switch {
-	case hasWordSequence(words, "DISABLE", "ROW", "LEVEL", "SECURITY"):
-		assessment.Severity = Destructive
-		assessment.Reason = "DISABLE ROW LEVEL SECURITY removes an access-control protection"
-	case hasWordSequence(words, "NO", "FORCE", "ROW", "LEVEL", "SECURITY"):
-		assessment.Severity = Destructive
-		assessment.Reason = noForceReason
-	case hasWordSequence(words, "DROP", "COLUMN"), dropsColumnWithoutKeyword(sql):
-		assessment.Severity = Destructive
-		assessment.Reason = "DROP COLUMN removes existing column data"
-	case hasWordSequence(words, "DROP", "CONSTRAINT"):
-		assessment.Severity = Destructive
-		assessment.Reason = "DROP CONSTRAINT removes an existing data protection"
-	case hasWordSequence(words, "DROP", "NOT", "NULL"):
-		assessment.Severity = Destructive
-		assessment.Reason = "DROP NOT NULL removes an existing data protection"
-	case hasWordSequence(words, "DROP", "VALUE"), hasWordSequence(words, "DELETE", "FROM", "PG_ENUM"):
-		assessment.Severity = Destructive
-		assessment.Reason = "removing an enum value can invalidate existing rows"
 	case replacesInPlace(words) != "":
 		kind := replacesInPlace(words)
 		assessment.Severity = modifiedSeverity(replaceableKinds[kind])
@@ -1172,180 +1155,142 @@ func assessRawSQL(sql string, assessment StatementAssessment, known nodeKnowledg
 	case accessChangeReason(words) != "":
 		assessment.Severity = Warning
 		assessment.Reason = accessChangeReason(words)
-	case hasWordSequence(words, "RENAME", "COLUMN"), hasWordSequence(words, "RENAME", "TO"):
+	case renames(words):
 		assessment.Severity = Warning
 		assessment.Reason = "rename can break deployed readers and writers"
-	case hasWordSequence(words, "SET", "NOT", "NULL"):
+	case setsNotNull(words):
 		assessment.Severity = Warning
 		assessment.Reason = "SET NOT NULL can fail when existing rows contain NULL"
 	case addsNotNullConstraint(words):
 		assessment.Severity = Warning
 		assessment.Reason = "ADD CONSTRAINT ... NOT NULL can fail when existing rows contain NULL"
-	case !known.keepsNullability && restatesNotNull(sql):
+	case !known.keepsNullability && restatedNotNullReason(words) != "":
 		assessment.Severity = Warning
-		assessment.Reason, _ = restatedNotNullReason(sql)
-	case hasWordPrefix(words, "CREATE", "UNIQUE", "INDEX"):
+		assessment.Reason = restatedNotNullReason(words)
+	case lintkit.HasWordPrefix(words, "CREATE", "UNIQUE", "INDEX"):
 		assessment.Severity = Warning
 		assessment.Reason = "CREATE UNIQUE INDEX can fail on existing duplicate values"
 	// Last, so a statement it rates would be safe without it, and a node's
 	// verdict on the collation can take its place ([Fold]).
-	case collationReason(sql, known) != "":
+	case collationReason(words, known) != "":
 		assessment.Severity = Warning
-		assessment.Reason = collationReason(sql, known)
+		assessment.Reason = collationReason(words, known)
 	}
-	for _, statement := range statements {
-		raiseAssessment(&assessment, nextInsertVerdict(statement.Words))
-	}
+	raiseAssessment(&assessment, nextInsertVerdict(words))
 	return assessment
 }
 
-// removesRowsReason returns why a statement that removes rows no condition
-// selects is destructive: a DELETE with no WHERE clause of its own, and a
-// MERGE with a DELETE arm. Each is read by the scanner's words, so a comment
-// neither hides the statement nor stands for its WHERE clause, and a WITH
-// clause in front of it is set aside after its queries are read the same
-// way, since a query a WITH clause defines may itself be a DELETE.
-func removesRowsReason(statements []lintext.Statement) (string, bool) {
-	for _, statement := range statements {
-		if reason, found := removesRows(statement.Words); found {
-			return reason, true
-		}
+// removalReason is why a statement that takes away data, an object or a
+// protection is destructive, and empty for one that takes none away.
+func removalReason(statement *lintext.Statement, target string) string {
+	words := statement.Words
+	// A lookup of a constraint's name drops a constraint the server named, and
+	// no word of it spells DROP CONSTRAINT.
+	if _, generated := sqlserverexec.ReadGeneratedDrop(statement.SQL); generated {
+		return tableDropReasons[lintkit.DropsConstraint]
 	}
-	return "", false
-}
-
-// removesRows is [removesRowsReason] for the words of one statement or of one
-// query a WITH clause defines. A WHERE counts only outside every parenthesis
-// and bracket: one inside a subquery selects that subquery's rows, and
-// [where] is a name.
-func removesRows(words []string) (string, bool) {
-	for _, query := range withQueries(words) {
-		if reason, found := removesRows(query); found {
-			return reason, true
-		}
+	if lintkit.HasWordPrefix(words, "TRUNCATE") {
+		return "TRUNCATE removes all rows from a table"
 	}
-	words = afterWithClause(words)
+	if lintkit.HasWordPrefix(words, "DROP", "TABLE") {
+		return dropTableReason
+	}
+	if _, replaces := lintkit.ReplacesTable(words); replaces {
+		return replaceTableReason
+	}
+	if lost := lintkit.LostObject(target, words); lost != "" {
+		return lost
+	}
+	if removal := lintkit.RemovedRows(words, statement.Canonical); removal != lintkit.NoRemoval {
+		return removedRowsReasons[removal]
+	}
 	switch {
-	case hasWordPrefix(words, "DELETE") && !hasTopLevelWord(words, "WHERE"):
-		return deleteWithoutWhereReason, true
-	case hasWordPrefix(words, "MERGE") && hasTopLevelWord(words, "DELETE"):
-		return mergeDeleteReason, true
+	case lintkit.DisablesRowSecurity(words):
+		return "DISABLE ROW LEVEL SECURITY removes an access-control protection"
+	case lintkit.UnforcesRowSecurity(words):
+		return noForceReason
 	}
-	return "", false
+	if drops := lintkit.TableDrops(target, words); len(drops) > 0 {
+		return tableDropReasons[drops[0].Kind]
+	}
+	switch {
+	case lintkit.DropsDomainConstraint(words):
+		return tableDropReasons[lintkit.DropsConstraint]
+	case lintkit.DropsNotNull(words):
+		return "DROP NOT NULL removes an existing data protection"
+	case lintkit.RemovesEnumValue(words):
+		return "removing an enum value can invalidate existing rows"
+	case lintkit.DropsAttribute(words):
+		return "DROP ATTRIBUTE removes the attribute's value from every row that holds one of the type"
+	case lintkit.DropsIdentity(words):
+		return dropIdentityReason
+	case lintkit.RemovesStorage(words):
+		return "removing a file or a filegroup gives back storage the database holds"
+	default:
+		return ""
+	}
 }
 
-// hasTopLevelWord reports whether word is one of words outside every
-// parenthesis and every bracket.
-func hasTopLevelWord(words []string, word string) bool {
-	depth := 0
-	for _, w := range words {
-		switch w {
-		case "(", "[":
-			depth++
-		case ")", "]":
-			depth--
-		default:
-			if depth == 0 && w == word {
-				return true
-			}
-		}
-	}
-	return false
+// removedRowsReasons are why a statement that removes rows no condition of its
+// own selects is destructive, by the way it does. A DELETE whose WHERE clause
+// can keep a row is left to the reading of its words, which finds nothing in
+// it: the DELETE of a row the declaration does not hold carries the data
+// stage's verdict instead, which only the plan knows.
+var removedRowsReasons = map[lintkit.RowRemoval]string{
+	lintkit.DeletesEveryRow: "DELETE without a WHERE clause removes every row it reaches, every row of its table in the plain form",
+	lintkit.MergeDeletes: "MERGE with a DELETE arm removes the target rows the arm matches, " +
+		"every row the source does not hold under WHEN NOT MATCHED BY SOURCE",
+	lintkit.DeletesDuplicates: "ALTER IGNORE TABLE deletes each row whose new key another row already holds",
 }
 
-// withQueries returns the words of each query the WITH clause that words
-// start with defines: what stands in the parentheses after AS, or after AS
-// MATERIALIZED and AS NOT MATERIALIZED. Words that do not start with WITH
-// define none.
-func withQueries(words []string) [][]string {
-	if !hasWordPrefix(words, "WITH") {
-		return nil
-	}
-	var queries [][]string
-	depth, start := 0, -1
-	for i, word := range words {
-		switch word {
-		case "(":
-			if depth == 0 && i > 0 && (words[i-1] == "AS" || words[i-1] == "MATERIALIZED") {
-				start = i + 1
-			}
-			depth++
-		case ")":
-			depth--
-			if depth != 0 {
-				continue
-			}
-			if start >= 0 {
-				queries = append(queries, words[start:i])
-				start = -1
-			}
-			if i+1 < len(words) && words[i+1] != "," && words[i+1] != "AS" {
-				return queries
-			}
-		}
-	}
-	return queries
+// tableDropReasons are why a clause of an ALTER TABLE that takes something away
+// is destructive.
+var tableDropReasons = map[lintkit.TableDropKind]string{
+	lintkit.DropsColumn:     "DROP COLUMN removes existing column data",
+	lintkit.ClearsColumn:    "CLEAR COLUMN removes every value the column holds",
+	lintkit.DropsConstraint: "DROP CONSTRAINT removes an existing data protection",
+	lintkit.DropsPartition:  "dropping, truncating or replacing a partition removes every row it holds",
+	lintkit.DropsHistory:    "DROP SYSTEM VERSIONING removes every old version of the table's rows",
+	lintkit.DropsRows:       removedRowsReasons[lintkit.DeletesEveryRow],
 }
 
-// afterWithClause returns the scanner's words of a statement without the WITH
-// clause it starts with: WITH, then each common table expression through the
-// parenthesis that closes its query, separated by commas. A parenthesis
-// followed by AS closes a list of column names, not the query. Words that do
-// not start with WITH are returned as they are.
-func afterWithClause(words []string) []string {
-	if !hasWordPrefix(words, "WITH") {
-		return words
-	}
-	depth := 0
-	for i, word := range words {
-		switch word {
-		case "(":
-			depth++
-		case ")":
-			depth--
-			if depth == 0 && i+1 < len(words) && words[i+1] != "," && words[i+1] != "AS" {
-				return words[i+1:]
-			}
-		}
-	}
-	return nil
+// renames reports a statement that gives an object or a column another name:
+// an ALTER with a RENAME COLUMN or a RENAME TO, and the RENAME TABLE of MySQL
+// and ClickHouse.
+func renames(words []string) bool {
+	return lintkit.HasWordPrefix(words, "RENAME") || lintkit.HasWordPrefix(words, "ALTER") &&
+		(lintkit.HasWordSeq(words, "RENAME", "COLUMN") || lintkit.HasWordSeq(words, "RENAME", "TO"))
+}
+
+// setsNotNull reports an ALTER that sets a column or a domain NOT NULL.
+func setsNotNull(words []string) bool {
+	return lintkit.HasWordPrefix(words, "ALTER") && lintkit.HasWordSeq(words, "SET", "NOT", "NULL")
 }
 
 // collationReason is the reason a statement that sets a collation is rated a
 // warning, and empty for one that sets none: a column's collation, unless the
 // node that rendered the statement settles it, or the table's default
 // collation.
-func collationReason(sql string, known nodeKnowledge) string {
+func collationReason(words []string, known nodeKnowledge) string {
 	switch {
-	case !known.settlesCollation && setsColumnCollation(sql):
+	case !known.settlesCollation && setsColumnCollation(words):
 		return setsCollationReason
-	case setsTableCollation(sql):
+	case setsTableCollation(words):
 		return tableCollationReason
 	default:
 		return ""
 	}
 }
 
-// setsTableCollation reports whether statement changes the default collation
+// setsTableCollation reports whether a statement changes the default collation
 // of a MySQL or MariaDB table: an ALTER TABLE with a clause of table options
 // that names a COLLATE, CHARSET or CHARACTER SET option, which also selects
 // the character set's default collation. The clause may stand alone or beside
 // clauses that change columns, as in the statement a plan writes for a table
 // and the columns that take its default:
-// `ALTER TABLE t COLLATE utf8mb4_bin, MODIFY COLUMN n varchar(20)`. An option
-// may be written `COLLATE x` or `COLLATE=x`. The clauses are read as
-// [alterTableClauses] splits them, so the word inside a string literal, such
-// as a table comment, is not an option.
-func setsTableCollation(statement string) bool {
-	for i, clause := range alterTableClauses(statement) {
-		if i == 0 && len(clause) > 0 {
-			clause = clause[1:]
-		}
-		if namesCollationOption(clause) {
-			return true
-		}
-	}
-	return false
+// `ALTER TABLE t COLLATE utf8mb4_bin, MODIFY COLUMN n varchar(20)`.
+func setsTableCollation(words []string) bool {
+	return slices.ContainsFunc(alterTableClauses(words), namesCollationOption)
 }
 
 // namesCollationOption reports whether clause is a clause of table options
@@ -1353,37 +1298,24 @@ func setsTableCollation(statement string) bool {
 // modifies, changes, retypes or converts a column is not one: its COLLATE or
 // CHARACTER SET is the column's.
 func namesCollationOption(clause []string) bool {
-	option := false
-	for j, word := range clause {
-		if slices.Contains([]string{"ADD", "ALTER", "MODIFY", "CHANGE", "TYPE", "CONVERT"}, word) {
-			return false
-		}
-		if isTableOptionWord(word, "COLLATE") || isTableOptionWord(word, "CHARSET") ||
-			word == "CHARACTER" && j+1 < len(clause) && isTableOptionWord(clause[j+1], "SET") {
-			option = true
-		}
+	if slices.ContainsFunc(clause, func(word string) bool {
+		return slices.Contains([]string{"ADD", "ALTER", "MODIFY", "CHANGE", "TYPE", "CONVERT"}, word)
+	}) {
+		return false
 	}
-	return option
-}
-
-// isTableOptionWord reports whether word is the table option name, alone or
-// joined to its value by `=`.
-func isTableOptionWord(word, name string) bool {
-	return word == name || strings.HasPrefix(word, name+"=")
+	return slices.Contains(clause, "COLLATE") || slices.Contains(clause, "CHARSET") || lintkit.HasWordSeq(clause, "CHARACTER", "SET")
 }
 
 // setsColumnCollation reports whether statement writes the collation of a
 // column that exists: a clause that restates or retypes a column with a
 // COLLATE, which is PostgreSQL's ALTER [COLUMN] ... TYPE ... COLLATE and
 // MySQL's MODIFY or CHANGE with a COLLATE, or MySQL's CONVERT TO CHARACTER SET,
-// which gives every character column of the table a collation. The clauses are
-// read as [alterTableClauses] splits them, so a COLLATE inside a string
-// literal, such as a COMMENT or a DEFAULT, or a quoted identifier is not one. A
+// which gives every character column of the table a collation. A
 // COLLATE in a CREATE TABLE, in a new column or in a table's default options
 // changes no column that holds rows.
-func setsColumnCollation(statement string) bool {
-	for _, clause := range alterTableClauses(statement) {
-		if hasWordSequence(clause, "CONVERT", "TO") {
+func setsColumnCollation(words []string) bool {
+	for _, clause := range alterTableClauses(words) {
+		if lintkit.HasWordSeq(clause, "CONVERT", "TO") {
 			return true
 		}
 		if !slices.Contains(clause, "COLLATE") {
@@ -1438,13 +1370,13 @@ func keepsCollation(node ast.Node) bool {
 // It is empty for any other statement.
 func accessChangeReason(words []string) string {
 	switch {
-	case hasWordPrefix(words, "REVOKE"):
+	case lintkit.HasWordPrefix(words, "REVOKE"):
 		return revokeReason
-	case hasWordPrefix(words, "DENY"):
+	case lintkit.HasWordPrefix(words, "DENY"):
 		return denyReason
-	case hasWordPrefix(words, "ALTER") && hasWordSequence(words, "OWNER", "TO"):
+	case lintkit.HasWordPrefix(words, "ALTER") && lintkit.HasWordSeq(words, "OWNER", "TO"):
 		return ownerReason
-	case hasWordPrefix(words, "ALTER", "GROUP") && hasWordSequence(words, "DROP", "USER"):
+	case lintkit.HasWordPrefix(words, "ALTER", "GROUP") && lintkit.HasWordSeq(words, "DROP", "USER"):
 		return revokeMembershipReason
 	}
 	return ""
@@ -1499,60 +1431,17 @@ func givesOwnerAway(node ast.Node) bool {
 // body, where they say nothing about what it does.
 func nextInsertVerdict(words []string) StatementAssessment {
 	switch {
-	case !hasWordPrefix(words, "ALTER"):
+	case !lintkit.HasWordPrefix(words, "ALTER"):
 		return StatementAssessment{}
-	case hasWordSequence(words, "DROP", "IDENTITY"):
-		return StatementAssessment{Severity: Destructive, Reason: dropIdentityReason}
-	case hasWordSequence(words, "DROP", "DEFAULT"):
+	case lintkit.HasWordSeq(words, "DROP", "DEFAULT"):
 		return StatementAssessment{Severity: Warning, Reason: dropDefaultReason}
-	case hasWordSequence(words, "SET", "GENERATED", "ALWAYS"), hasWordSequence(words, "ADD", "GENERATED", "ALWAYS"):
+	case lintkit.HasWordSeq(words, "SET", "GENERATED", "ALWAYS"), lintkit.HasWordSeq(words, "ADD", "GENERATED", "ALWAYS"):
 		return StatementAssessment{Severity: Warning, Reason: generatedAlwaysReason}
-	case hasWordSequence(words, "SET", "GENERATED", "BY", "DEFAULT"):
+	case lintkit.HasWordSeq(words, "SET", "GENERATED", "BY", "DEFAULT"):
 		return StatementAssessment{Severity: Warning, Reason: generatedByDefaultReason}
 	default:
 		return StatementAssessment{}
 	}
-}
-
-// notColumnDrops are the words that follow an ALTER TABLE's DROP when it
-// drops something other than a column, in a dialect Ptah reads: an index, a
-// key, a constraint, a partition or a projection, a YDB changefeed, a Spanner
-// row deletion policy (`DROP ROW DELETION POLICY`, and `DROP TTL` in its
-// PostgreSQL dialect), Oracle's unused columns, MariaDB's system versioning,
-// and the property an ALTER COLUMN clause drops, such as its default. The
-// list holds for every dialect, so a column named by one of these words and
-// dropped without COLUMN is read as the other object.
-var notColumnDrops = []string{
-	"CHANGEFEED", "CHECK", "COLUMN", "CONSTRAINT", "DEFAULT", "DETACHED", "EXPRESSION", "FAMILY",
-	"FOREIGN", "HIDDEN", "IDENTITY", "INDEX", "KEY", "MASKED", "NOT", "PART", "PARTITION", "PERIOD",
-	"PERSISTED", "PRIMARY", "PROJECTION", "ROW", "ROWGUIDCOL", "SPARSE", "STATISTICS", "SUBPARTITION",
-	"SYSTEM", "TTL", "UNIQUE", "UNUSED",
-}
-
-// dropsColumnWithoutKeyword reports whether an ALTER TABLE statement drops a
-// column without the COLUMN keyword, which PostgreSQL, CockroachDB, MySQL,
-// MariaDB and SQLite take as `DROP name` and `DROP IF EXISTS name`, and Oracle
-// as `DROP (name, ...)`. Any word but those of [notColumnDrops] after DROP is
-// the column's name. On SQL Server the same spelling drops the constraint it
-// names, which is destructive as well.
-//
-// The statement is read as lint reads one with no dialect, so a DROP inside a
-// string literal or a comment is not a DROP, and keywords are compared in
-// ASCII alone: a column named with a letter that only uppercases to ASCII,
-// such as U+017F, is no keyword.
-func dropsColumnWithoutKeyword(sql string) bool {
-	for _, statement := range lintscan.Split(sql, lintscan.ForDialect("")) {
-		words := statement.SourceWords
-		if len(words) < 2 || asciiUpper(words[0]) != "ALTER" || asciiUpper(words[1]) != "TABLE" {
-			continue
-		}
-		for i := 2; i+1 < len(words); i++ {
-			if asciiUpper(words[i]) == "DROP" && !slices.Contains(notColumnDrops, asciiUpper(words[i+1])) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // assessSQLServerDefaultBatch assesses sql, and reports whether it is the
@@ -1570,33 +1459,16 @@ func dropsColumnWithoutKeyword(sql string) bool {
 // everywhere else, and a replaced one as the statements that add the new
 // default: the expression is text the server reads as SQL, so a statement
 // written into it is read as it would be on its own.
-func assessSQLServerDefaultBatch(sql string, assessment StatementAssessment, known nodeKnowledge) (StatementAssessment, bool) {
+func assessSQLServerDefaultBatch(sql string, known nodeKnowledge) (StatementAssessment, bool) {
 	if _, drops := sqlserverexec.ReadDefaultDrop(sql); drops {
-		assessment.Severity = Warning
-		assessment.Reason = dropDefaultReason
-		return assessment, true
+		return StatementAssessment{Severity: Warning, Reason: dropDefaultReason}, true
 	}
 	replace, replaces := sqlserverexec.ReadDefaultReplace(sql)
 	if !replaces {
-		return assessment, false
+		return StatementAssessment{}, false
 	}
 	add := sqlserverexec.AddDefault(replace.Table, replace.Column, replace.Name, replace.Expression)
-	for _, statement := range lintscan.Split(add, lintscan.ForDialect("")) {
-		raiseAssessment(&assessment, assessRawSQL(statement.SQL, StatementAssessment{Severity: Safe, Reason: safeReason}, known))
-	}
-	return assessment, true
-}
-
-// asciiUpper upper-cases the ASCII letters of word and leaves every other
-// rune as it is, so a keyword comparison cannot match a name that only
-// Unicode case mapping turns into the keyword.
-func asciiUpper(word string) string {
-	return strings.Map(func(r rune) rune {
-		if 'a' <= r && r <= 'z' {
-			return r - ('a' - 'A')
-		}
-		return r
-	}, word)
+	return assessText(add, platform.SQLServer, StatementAssessment{Severity: Safe, Reason: safeReason}, known), true
 }
 
 // Fold raises target to source: the severity and its reason only rise, and
@@ -1635,12 +1507,13 @@ func raiseAssessment(target *StatementAssessment, source StatementAssessment) {
 // folded into when a node renders several. A restatement carries whatever
 // the operation changes, so its words alone under-report it: SQL Server's
 // ALTER COLUMN [c] INT NULL reads safe and may drop a NOT NULL.
-func isTypeChangeSQL(statement string) bool {
-	words := rawWords(statement)
-	return hasWordSequence(words, "ALTER", "COLUMN") && hasWordSequence(words, "TYPE") ||
-		hasWordSequence(words, "MODIFY", "COLUMN") ||
-		hasWordSequence(words, "CHANGE", "COLUMN") ||
-		restatesColumn(statement)
+func isTypeChangeSQL(statement, target string) bool {
+	return slices.ContainsFunc(lintscan.Split(statement, lintscan.ForDialect(target)), func(scanned lintext.Statement) bool {
+		return slices.ContainsFunc(alterTableClauses(scanned.Words), func(clause []string) bool {
+			keyword, _ := columnRestatement(clause)
+			return keyword != "" || lintkit.HasWordPrefix(clause, "ALTER", "COLUMN") && slices.Contains(clause, "TYPE")
+		})
+	})
 }
 
 func add(findings *[]Finding, category string, count int, severity Severity) {
@@ -1760,52 +1633,18 @@ func sameType(left, right string) bool {
 	return typechange.Same(left, right)
 }
 
-func rawWords(sql string) []string {
-	replacer := strings.NewReplacer("(", " ", ")", " ", ",", " ", ";", " ", "\n", " ", "\t", " ")
-	clean := replacer.Replace(strings.ToUpper(sql))
-	return strings.Fields(clean)
-}
-
 // addsNotNullConstraint reports whether words hold the spelling of SET NOT NULL that
 // names the constraint, `ADD CONSTRAINT name NOT NULL column`, or its unnamed
 // form. It fails on a NULL row as SET NOT NULL does, measured on PostgreSQL 18.6.
 func addsNotNullConstraint(words []string) bool {
+	if !lintkit.IsAlterTable(words) {
+		return false
+	}
 	for i := range words {
-		if hasWordPrefix(words[i:], "ADD", "NOT", "NULL") {
+		if lintkit.HasWordPrefix(words[i:], "ADD", "NOT", "NULL") {
 			return true
 		}
-		if hasWordPrefix(words[i:], "ADD", "CONSTRAINT") && i+3 < len(words) && hasWordPrefix(words[i+3:], "NOT", "NULL") {
-			return true
-		}
-	}
-	return false
-}
-
-func hasWordPrefix(words []string, prefix ...string) bool {
-	if len(words) < len(prefix) {
-		return false
-	}
-	for i, word := range prefix {
-		if words[i] != word {
-			return false
-		}
-	}
-	return true
-}
-
-func hasWordSequence(words []string, sequence ...string) bool {
-	if len(sequence) == 0 || len(words) < len(sequence) {
-		return false
-	}
-	for i := 0; i <= len(words)-len(sequence); i++ {
-		matched := true
-		for j, word := range sequence {
-			if words[i+j] != word {
-				matched = false
-				break
-			}
-		}
-		if matched {
+		if lintkit.HasWordPrefix(words[i:], "ADD", "CONSTRAINT") && i+3 < len(words) && lintkit.HasWordPrefix(words[i+3:], "NOT", "NULL") {
 			return true
 		}
 	}
@@ -1815,91 +1654,23 @@ func hasWordSequence(words []string, sequence ...string) bool {
 // replaceTableReason is why replacing a table is destructive.
 const replaceTableReason = "CREATE OR REPLACE TABLE drops the existing table and all its rows"
 
-// deleteWithoutWhereReason is why a DELETE with no WHERE clause is
-// destructive: no condition selects the rows it removes, so in its plain form
-// it removes every row of its table, as TRUNCATE does. A DELETE with a WHERE
-// clause is left to the reading of its words, which finds nothing in it: the
-// DELETE of a row the declaration no longer holds carries the data stage's
-// verdict instead, which only the plan knows.
-const deleteWithoutWhereReason = "DELETE without a WHERE clause removes every row it reaches, every row of its table in the plain form"
-
-// mergeDeleteReason is why a MERGE with a DELETE arm is destructive: the arm,
-// THEN DELETE or the DELETE WHERE an Oracle UPDATE arm carries, removes every
-// target row it matches, and under WHEN NOT MATCHED BY SOURCE every target row
-// the source does not hold.
-const mergeDeleteReason = "MERGE with a DELETE arm removes the target rows the arm matches, " +
-	"every row the source does not hold under WHEN NOT MATCHED BY SOURCE"
-
-// destructivePrefixes are the statements whose leading words alone make them
-// destructive, each with the reason it reports, in the order
-// [destructivePrefixReason] tries them.
-//
-// The two replace forms are MariaDB's and ClickHouse's CREATE OR REPLACE TABLE
-// and ClickHouse's REPLACE TABLE. Each drops the table it names and creates an
-// empty one: measured on MariaDB 11.8.9 and 12.3.3 and on ClickHouse 26.9.3, a
-// table holding two rows holds none after any of them. MySQL and PostgreSQL
-// refuse both forms as a syntax error, so reading the words the same way on
-// every dialect costs nothing. Without them the statement reads as a CREATE
-// TABLE and is reported Safe, and an edited plan that swaps a CREATE TABLE for
-// one keeps its destructive=false marker.
-//
-// CREATE OR REPLACE TEMPORARY TABLE is left out. It replaces only a temporary
-// table of the session: measured on MariaDB 12.3.3, over a table holding two
-// rows it leaves both rows there once the temporary table is dropped.
-var destructivePrefixes = []struct {
-	words  []string
-	reason string
-}{
-	{words: []string{"DROP", "TABLE"}, reason: "DROP TABLE removes the table and all rows"},
-	{words: []string{"DROP", "DATABASE"}, reason: "DROP DATABASE removes the database and every object in it"},
-	{words: []string{"DROP", "SCHEMA"}, reason: "DROP SCHEMA removes the schema and every object in it"},
-	{words: []string{"CREATE", "OR", "REPLACE", "TABLE"}, reason: replaceTableReason},
-	{words: []string{"REPLACE", "TABLE"}, reason: replaceTableReason},
-	{words: []string{"DROP", "TYPE"}, reason: "DROP TYPE removes an existing database type"},
-	{words: []string{"DROP", "EXTENSION"}, reason: "DROP EXTENSION removes database objects owned by the extension"},
-	{words: []string{"DROP", "FUNCTION"}, reason: dropFunctionReason},
-	{words: []string{"DROP", "PROCEDURE"}, reason: dropProcedureReason},
-	{words: []string{"DROP", "ROLE"}, reason: "DROP ROLE removes an existing database principal"},
-	{words: []string{"DROP", "POLICY"}, reason: "DROP POLICY removes an access-control protection"},
-	{words: []string{"DROP", "SEQUENCE"}, reason: dropSequenceReason},
-	{words: []string{"DROP", "VIEW"}, reason: dropViewReason},
-	{words: []string{"DROP", "MATERIALIZED", "VIEW"}, reason: dropMaterializedViewReason},
-	{words: []string{"DROP", "TRIGGER"}, reason: dropTriggerReason},
-	{words: []string{"TRUNCATE"}, reason: "TRUNCATE removes all rows from a table"},
-}
-
-// destructivePrefixReason returns the reason of the first [destructivePrefixes]
-// entry the statement's words start with.
-func destructivePrefixReason(words []string) (string, bool) {
-	for _, prefix := range destructivePrefixes {
-		if hasWordPrefix(words, prefix.words...) {
-			return prefix.reason, true
-		}
-	}
-	return "", false
-}
+// dropTableReason is why dropping a table is destructive.
+const dropTableReason = "DROP TABLE removes the table and all rows"
 
 // noForceReason is why NO FORCE ROW LEVEL SECURITY is destructive, in the
 // words both the AST and the SQL-text classifiers report.
 const noForceReason = "NO FORCE ROW LEVEL SECURITY exempts the table owner from its policies"
 
-// The reasons for the removals the drift report counts, in the words both the
-// AST and the SQL-text classifiers report. A sequence, a view, a materialized
-// view and a trigger hold what no declaration gives back, so dropping one is
-// destructive, as [ClassifySchemaDiff] rates the removal, unless the plan
-// creates the view or the trigger again (see [replacements]); a privilege and
-// a membership hold nothing stored, so taking one away is a warning.
+// The reasons for a change of who may reach an object, in the words both the AST
+// and the SQL-text classifiers report. A privilege and a membership hold
+// nothing stored, so taking one away is a warning, where dropping an object
+// ([lintkit.LostObject]) is destructive, as [ClassifySchemaDiff] rates the
+// removal, unless the plan creates the object again (see [replacements]).
 const (
-	dropFunctionReason         = "DROP FUNCTION removes executable database behavior"
-	dropProcedureReason        = "DROP PROCEDURE removes executable database behavior, and every caller of the procedure fails"
-	dropSequenceReason         = "DROP SEQUENCE removes the sequence and its position; one created again can hand out a key a row already holds"
-	dropViewReason             = "DROP VIEW removes a definition the plan cannot restore, and every query that reads the view fails"
-	dropMaterializedViewReason = "DROP MATERIALIZED VIEW removes the view and the rows it holds"
-	dropTriggerReason          = "DROP TRIGGER removes executable behavior from every write to its table"
-	revokeReason               = "REVOKE takes away access a role may rely on"
-	denyReason                 = "DENY withholds a privilege from the grantee and every member of it, whatever grant gives it"
-	revokeMembershipReason     = "removing a member from a role takes away the privileges it held through the role"
-	ownerReason                = "OWNER TO gives the object to another role: the role that owned it loses an owner's privileges, " +
+	revokeReason           = "REVOKE takes away access a role may rely on"
+	denyReason             = "DENY withholds a privilege from the grantee and every member of it, whatever grant gives it"
+	revokeMembershipReason = "removing a member from a role takes away the privileges it held through the role"
+	ownerReason            = "OWNER TO gives the object to another role: the role that owned it loses an owner's privileges, " +
 		"and a view then reads its tables with the new owner's privileges"
 	restoreOwnerReason = "OWNER TO gives the view the plan creates again back to the role that owned it before the drop, " +
 		"which the declaration does not name: the view reads its tables with that role's privileges, as it did before"

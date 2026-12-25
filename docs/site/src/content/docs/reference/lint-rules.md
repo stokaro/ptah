@@ -459,7 +459,7 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 | `data-dependent` | 5 | the statement succeeds, fails or changes values depending on the rows the table already holds |
 | `dependency` | 4 | the statement drops or renames something another object still uses |
 | `design` | 3 | a schema choice that applies cleanly and costs later, in row padding, table bloat or rows with no key to address them by; silencing it hides advice, never a statement that fails or blocks |
-| `destructive` | 10 | the statement deletes rows, values, objects or history for good |
+| `destructive` | 12 | the statement deletes rows, values, objects or history for good |
 | `file-form` | 4 | the migration file or its directory does not have the form the run reads |
 | `integrity` | 5 | the statement removes a constraint or a NOT NULL the database enforces on the data |
 | `locking` | 17 | the statement holds a lock that blocks reads or writes while it runs |
@@ -474,9 +474,9 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 
 ## Migration lint rules
 
-129 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `correctness/syntax-error`, `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
+131 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `correctness/syntax-error`, `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
 
-Neither apply gate reports even that much, so a rule listed below is not by itself a check that stands between an apply and a database. `ptah migrations up` disables 60 advisory rules (migration-file form, backward compatibility, and the locking and rewrite rules of PostgreSQL, MySQL and MariaDB) and refuses only on blocking findings of `destructive/drop-table`, `destructive/drop-column`, `dependency/drop-column-in-use`, `data-dependent/alter-column-type`, `integrity/drop-not-null`, `integrity/drop-untyped-constraint`, `destructive/remove-enum-value`, `destructive/drop-object`, `destructive/truncate-table`, `security/disable-row-level-security` and `security/no-force-row-level-security`, unless the policy's `gate` section names more rules or categories.
+Neither apply gate reports even that much, so a rule listed below is not by itself a check that stands between an apply and a database. `ptah migrations up` disables 59 advisory rules (migration-file form, backward compatibility, and the locking and rewrite rules of PostgreSQL, MySQL and MariaDB) and refuses only on blocking findings of `destructive/drop-table`, `destructive/drop-column`, `dependency/drop-column-in-use`, `data-dependent/alter-column-type`, `integrity/drop-not-null`, `integrity/drop-untyped-constraint`, `destructive/remove-enum-value`, `destructive/drop-object`, `destructive/truncate-table`, `destructive/delete-rows`, `destructive/clear-column`, `destructive/drop-partition`, `destructive/drop-system-versioning`, `security/disable-row-level-security` and `security/no-force-row-level-security`, unless the policy's `gate` section names more rules or categories.
 
 `ptah-compat schema apply` runs only the rules an `atlas.hcl` `lint` block names, which means a project without such a block gets no lint pass there at all. The tables are grouped by the dialects each rule applies to, which is why they carry no dialect column.
 
@@ -499,8 +499,11 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `data-dependent/alter-column-type` | a column type change can truncate or reject existing values and may rewrite the table under a lock; a clause that restates the column's current type, as the dev database records it, is not reported | both | — |
 | `data-dependent/rebuild-index-as-unique` | an index dropped and rebuilt as unique fails on the first duplicate and leaves the table without it | both | `MF102` |
 | `dependency/drop-column-in-use` | a column a view or routine still reads is dropped, and the finding names what breaks; a view dropped or rebuilt with a plain projection before the column drop is left out; a view whose definition and dependency records could not be read is named as one the rule cannot judge | both | — |
+| `destructive/clear-column` | ClickHouse's CLEAR COLUMN sets every value of a column back to its default, in the table or in one partition, and no rollback restores them | both | — |
+| `destructive/delete-rows` | a DELETE with no WHERE clause, or with one true for every row, removes every row it reaches, also inside a WITH clause and in ClickHouse's ALTER TABLE ... DELETE; a MERGE with a DELETE arm removes the rows the arm matches, and MariaDB's ALTER IGNORE TABLE removes each row that repeats a new key. A table the same file creates is not reported | both | — |
 | `destructive/drop-column` | DROP COLUMN destroys the column and every value stored in it; an IF EXISTS drop of a column the dev database shows absent is not reported | both | `DS103` |
-| `destructive/drop-object` | dropping a schema, type, extension, routine, trigger, role, policy, SQL Server storage object or listed YDB object removes behavior or data; an IF EXISTS drop of a type or trigger the dev database shows absent is not reported | both | `DS101` |
+| `destructive/drop-object` | dropping any object but a table, an index or a temporary object, such as a schema, type, view, sequence, trigger or role, removes behavior or data, as do DROP OWNED, DROP IDENTITY and DROP ATTRIBUTE; not reported for a view the same file creates again or an IF EXISTS drop of an object the dev database shows absent | both | `DS101` |
+| `destructive/drop-partition` | dropping or truncating a partition deletes every row it holds, and no rollback restores them; on ClickHouse also DROP PART, DROP DETACHED PARTITION and REPLACE PARTITION. A table the same file creates is not reported | both | — |
 | `destructive/drop-table` | DROP TABLE, and on MariaDB CREATE OR REPLACE TABLE, destroys the table and its rows. On the compatibility surface a rename reports here, retiring the old name without moving the rows. The native surface skips the drop that ends a table rebuild, whose copy keeps every row | both | `DS102` |
 | `destructive/remove-enum-value` | removing an enum value can invalidate rows that still hold it | both | — |
 | `destructive/truncate-table` | TRUNCATE deletes every row in the table | both | — |
@@ -554,7 +557,6 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 | Rule | Meaning | Surface | Atlas check |
 | --- | --- | --- | --- |
-| `destructive/drop-partition` | dropping or truncating a partition deletes every row it holds, and no rollback restores them | both | — |
 | `locking/add-auto-increment-column` | adding an AUTO_INCREMENT column rebuilds the table in place and still blocks writes | both | `MY141` |
 | `locking/add-fulltext-index` | adding a FULLTEXT index can rebuild the table and block writes | both | `MY134` |
 | `locking/add-spatial-index` | adding a SPATIAL index can rebuild the table and block writes | both | `MY135` |
@@ -745,8 +747,11 @@ A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every
 | `data-dependent/alter-column-type` | no such statement in YQL | YQL changes no column type; `ALTER COLUMN ... TYPE` is a syntax error |
 | `data-dependent/rebuild-index-as-unique` | applies | `DROP INDEX` then `ADD INDEX ... UNIQUE`, where the target adds one; `capability/unique-index-on-existing-table` replaces it where it does not |
 | `dependency/drop-column-in-use` | needs a dev database | what reads a column comes from a dev database replay |
+| `destructive/clear-column` | no such statement in YQL | YQL has no `CLEAR COLUMN` |
+| `destructive/delete-rows` | applies | `DELETE FROM` without `WHERE` |
 | `destructive/drop-column` | applies | `ALTER TABLE ... DROP COLUMN` |
 | `destructive/drop-object` | applies | Drops YDB users, groups, topics, transfers, replication replica tables with CASCADE, coordination nodes and streaming queries. Topic positions, streaming checkpoints and coordination resources are lost with their objects |
+| `destructive/drop-partition` | no such statement in YQL | YQL drops no partition by name |
 | `destructive/drop-table` | applies | `DROP TABLE` |
 | `destructive/remove-enum-value` | no such statement in YQL | YDB has no enum type |
 | `destructive/truncate-table` | applies | `TRUNCATE TABLE`, on lines with `truncate_table` |
@@ -795,7 +800,7 @@ A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every
 
 ## Default severities
 
-41 rules report at error severity by default:
+43 rules report at error severity by default:
 
 - `capability/missing`
 - `capability/unique-index-on-existing-table`
@@ -808,6 +813,8 @@ A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every
 - `dependency/drop-indexed-column`
 - `dependency/drop-table-read-by-view`
 - `dependency/rename-table-with-changefeed`
+- `destructive/clear-column`
+- `destructive/delete-rows`
 - `destructive/drop-backup-collection`
 - `destructive/drop-column`
 - `destructive/drop-default-resource-pool`

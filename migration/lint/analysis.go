@@ -1085,9 +1085,10 @@ type splitOutcome struct {
 }
 
 // hybridFacts are the facts a run that names no target asks the owners about
-// over the dialect-blind split: the ones such a run reported before the owners
-// recognized them, so it reports what it did.
-var hybridFacts = []lintext.Fact{lintext.FactStatefulDrop}
+// over the dialect-blind split: the drops that lose state only an owner's
+// objects hold, and the statements an owner judges to lose nothing, which keep
+// destructive/drop-object from reporting them.
+var hybridFacts = []lintext.Fact{lintext.FactStatefulDrop, lintext.FactSafetyEffect}
 
 // splitFiles splits the SQL of every file that holds statements in one
 // call: by the run's target's owner where the run names a target, and by the
