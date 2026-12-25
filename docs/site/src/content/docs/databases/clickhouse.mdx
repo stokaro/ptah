@@ -1634,6 +1634,31 @@ difference.
   integer type gets wider keeps its values, and so does a change of
   `max_dynamic_paths` or `max_dynamic_types`.
 
+### Portable timestamp and integer types
+
+A portable timestamp is written as a `DateTime64` with the precision it
+declares:
+
+| Portable type | ClickHouse type |
+| --- | --- |
+| `TIMESTAMP`, `DATETIME`, `TIMESTAMP WITHOUT TIME ZONE` | `DateTime64(3)` |
+| `TIMESTAMPTZ`, `TIMESTAMP WITH TIME ZONE` | `DateTime64(3, 'UTC')` |
+| `TIMESTAMP(n)`, `DATETIME(n)`, `TIMESTAMP(n) WITHOUT TIME ZONE` | `DateTime64(n)` |
+| `TIMESTAMPTZ(n)`, `TIMESTAMP(n) WITH TIME ZONE` | `DateTime64(n, 'UTC')` |
+
+`n` runs from 0 to 9. Another precision, `WITH LOCAL TIME ZONE`, and an array
+such as `TIMESTAMP(6)[]` are refused rather than written as a different type.
+To name another type, use `platform.clickhouse.type`. A ClickHouse name spelled
+the way ClickHouse spells it, such as `DateTime64(6)`, is written as it stands.
+
+The text after a type's parameter list is part of the type. A display width
+keeps its sign, so `BIGINT(20) UNSIGNED` is `UInt64`. `ZEROFILL` and an array of
+a sized type, such as `VARCHAR(10)[]`, are refused.
+
+Earlier releases wrote three digits whatever the declaration said, so a table
+they created for `TIMESTAMP(6)` holds a `DateTime64(3)` column. The next plan
+widens it with `MODIFY COLUMN`.
+
 ### Nested columns
 
 ClickHouse stores a `Nested` column as one array column for each element, so
