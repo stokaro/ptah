@@ -23,6 +23,13 @@ setting the adapter did not select, a top-level `ptah.yaml` `url` among them.
 An explicit
 `--config` path must exist; the conventional `./ptah.yaml` remains optional.
 
+A relative path that `ptah.yaml` declares, such as `migration.dir`,
+`migration.pg_dump_to` or `external_schema.working_dir`, resolves against the
+process working directory, not the directory that holds the file, so a
+`--config` file in another directory reads the same paths as `./ptah.yaml`. A
+relative path that `atlas.hcl` declares resolves against the directory that
+holds `atlas.hcl`; see [Atlas Project Config](atlas_project_config.md).
+
 ## Named environments
 
 Use `env` blocks to name reusable database targets:
@@ -102,6 +109,7 @@ env:
 | `dev` | Disposable dev/shadow database URL for `migrations generate`, rollback verification in `migrations down` and the `migrations validate` replay; replay resets this database, and rollback verification requires a different live database/catalog realm from `url` |
 | `schemas` | Default schemas to introspect when the command supports schema scoping |
 | `exclude` | Selectors of objects the comparison verbs leave out; `--exclude` adds to the list (see [Excluded objects](#excluded-objects)) |
+| `ignore_extensions` | PostgreSQL extensions the comparison verbs neither create nor drop, on top of `plpgsql`; `--ignore-extension` replaces the list for one run (see [extension ignore](postgresql_extension_ignore.md)) |
 | `external_schema.program` | External schema command as an explicit argument list; the first item is the executable |
 | `external_schema.format` | Command stdout format: `sql` (default), `hcl`, or `yaml` |
 | `external_schema.working_dir` | Working directory for the external schema command |
@@ -133,7 +141,7 @@ env:
 | `online_ddl.fallback` | Routing fallback policy: `error` or `plain` |
 | `migration.log` | Keep the append-only record of migration operations (default true; the Atlas-compatible revision format keeps none) |
 | `schema_apply.log` | Keep `ptah_schema_apply_log`, the record of each `schema apply` that sent a statement (default true; the Atlas-compatible `schema apply` keeps none) |
-| `diff.skip` | Destructive change kinds the planner omits from generated migrations (`drop_table`, `drop_column`, `drop_index`, `drop_enum`) |
+| `diff.skip` | Destructive change kinds the planner omits from generated migrations (`drop_table`, `drop_column`, `drop_index`, `drop_enum`, `drop_schema`) |
 | `diff.concurrent_index` | Emit `CREATE INDEX CONCURRENTLY` for newly added indexes (PostgreSQL, capability-gated) |
 | `diff.concurrent_index_drop` | Emit `DROP INDEX CONCURRENTLY` for standalone index removals (PostgreSQL, capability-gated) |
 | `diff.online_alter` | Ask the server to apply the plan without blocking writes (MySQL/MariaDB `ALGORITHM`/`LOCK`, PostgreSQL `NOT VALID`; capability-gated) |
@@ -218,6 +226,19 @@ Verbs that compare nothing do not apply the list, among them `schema render`,
 and `migrations down` without `--check-drift` or `--plan`. `project inspect`
 and `project adopt` print it.
 
+## Included objects
+
+The selected `atlas.hcl` environment's `include` names the objects the env
+manages, in the grammar `--include` takes. `ptah.yaml` has no such key.
+
+The list is the default for `--include` on `schema apply`, `schema diff`,
+`schema inspect`, `schema compare`, `schema drift`, `migrations generate` and
+`migrations plan`, and it narrows `schema serve`, `migrations drift` and
+`migrations up --check-drift`, which have no flag. A flag, or `PTAH_INCLUDE`,
+replaces the list rather than adding to it, since a selection that grew would
+manage more than the file names. `schema plan`, `schema apply --plan` and
+`migrations down --plan` have no include filter and refuse an env that sets one.
+
 ## External desired schema
 
 Use `external_schema` when an ORM, framework, or generator owns the desired
@@ -280,7 +301,7 @@ concurrent_index { ... } }` policy.
 
 ```yaml
 diff:
-  skip: [drop_table, drop_column, drop_index, drop_enum]
+  skip: [drop_table, drop_column, drop_index, drop_enum, drop_schema]
   concurrent_index: true
   concurrent_index_drop: true
 ```
@@ -293,7 +314,17 @@ for example:
 -- SKIP: DROP TABLE of legacy_events omitted by diff policy (skip: drop_table)
 ```
 
-Supported kinds: `drop_table`, `drop_column`, `drop_index`, `drop_enum`.
+Supported kinds: `drop_table`, `drop_column`, `drop_index`, `drop_enum`,
+`drop_schema`.
+
+Skipping `drop_schema` keeps every schema, and every MySQL or MariaDB database,
+a plan would drop, with everything in it. A MySQL or MariaDB URL that names no
+database compares the whole server, so a database the desired schema leaves out
+is otherwise dropped. A foreign key a kept database holds into a table the plan
+still drops is dropped with that table, since the server refuses to drop a
+referenced table. Skipping `drop_table` also keeps a database that holds a table,
+since dropping it would drop the table.
+
 Skipping `drop_index` also preserves the retained index's comment. A replacement
 that drops and recreates an index still runs, including its comment changes.
 
@@ -388,7 +419,11 @@ treated as absent. This includes an empty string, zero, `false`, or an empty
 list when the field accepts that type. Thus `atlas.hcl` wins over `ptah.yaml`,
 while environment variables and explicit CLI flags still win. `exclude` is the
 exception to the order above: `--exclude` and `PTAH_EXCLUDE` add to the
-project list rather than replace it.
+project list rather than replace it. An
+`atlas.hcl` `migration` block also selects the `atlas` directory format and
+revision table layout without writing either, so `migration.format` and
+`migration.revision_format` in `ptah.yaml` replace those two defaults.
+
 After project sources are merged, a command applies its built-in default only
 when a field is absent. An explicitly present empty or zero value instead
 reaches the command's normal validation. Fields that do not accept empty values

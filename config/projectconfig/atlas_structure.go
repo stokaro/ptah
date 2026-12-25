@@ -81,7 +81,7 @@ func (p atlasParser) checkBlockArityAndUniqueness(
 func atlasEnvBodyStructure() atlasBodyStructure {
 	return atlasBodyStructure{
 		// "exporter" names the output template --export selects (stokaro/ptah#1620).
-		attributes:             []string{"dev", "exclude", "exporter", "for_each", "name", "schemas", "src", "url"},
+		attributes:             []string{"dev", "exclude", "exporter", "for_each", "include", "name", "schemas", "src", "url"},
 		allowUnknownAttributes: true,
 		allowUnknownBlocks:     true,
 		blocks: map[string]atlasBlockStructure{
@@ -602,30 +602,6 @@ var atlasDecodedLeafAttributes = map[string]map[string]atlasLeafValueKind{
 	// `env "local"` block and the binary reads it.
 	atlasTopLevelScope: {
 		"env": atlasLeafBlockOnly,
-	},
-	// `include` is the env-level counterpart of `exclude`, decoded into the same
-	// kind of []string field. Ptah does not implement it, so it reaches the
-	// tolerance path and the name stays reported as having no effect; only the
-	// value is checked.
-	//
-	//	env { include = null }               -> 0
-	//	env { include = [] }                 -> 0
-	//	env { include = ["a", "b"] }         -> 0
-	//	env { include = toset(["a", "b"]) }  -> 0
-	//	env { include = {} }                 -> 1  }
-	//	env { include = { q = "v" } }        -> 1  } schemahcl: field is of type
-	//	env { include = "public.t1" }        -> 1  } slice but attr "include" is
-	//	env { include = 17 }                 -> 1  } type: <that type>
-	//	env { include = true }               -> 1  }
-	//	env { include = [1, 2] }             -> 1  }
-	//	env { include = [1, "a"] }           -> 1  }
-	//	env { frobnicate9 = { q = "v" } }    -> 0  (control, same block)
-	//
-	// Scope controls, all 0 on that binary: `include` at the top level, inside
-	// `migration`, inside `schema` and inside `lint`. `env` is the one scope
-	// that decodes it.
-	"env": {
-		"include": atlasLeafStringList,
 	},
 	// `drop_column` and `drop_index` are NOT here, for the reason the
 	// `baseline` note below gives: [atlasParser.parseDiffSkip] decodes both, so

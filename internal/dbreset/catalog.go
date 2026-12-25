@@ -53,6 +53,10 @@ type CleanupObject struct {
 	Implicit bool
 	// Statement drops the object. Empty leaves the plan to render one.
 	Statement string
+	// ReferencedSchema is the database a foreign key of a whole server's
+	// cleanup references, which is not the one the key is in. Empty for every
+	// other object.
+	ReferencedSchema string
 }
 
 // ViewDepth is how many views one view reads through, or, where the catalog

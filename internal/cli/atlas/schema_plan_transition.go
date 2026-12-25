@@ -115,6 +115,11 @@ func resolveAtlasSchemaPlanTransitionConfig(
 		return in, policy, err
 	}
 	if loaded {
+		// The plan verbs compare a state with a target and have no include
+		// filter to apply.
+		if err := dbcli.RefuseProjectInclude(projectCfg, verb); err != nil {
+			return in, policy, err
+		}
 		databaseURL := projectCfg.StringValue(projectconfig.StringDatabaseURL)
 		if !cmd.Flags().Changed(atlasFromFlagName) && databaseURL.Present {
 			in.fromURLs = []string{databaseURL.Value}
@@ -131,10 +136,7 @@ func resolveAtlasSchemaPlanTransitionConfig(
 		if err != nil {
 			return in, policy, err
 		}
-		policy, err = atlasDiffPolicy(projectCfg)
-		if err != nil {
-			return in, policy, err
-		}
+		policy = atlasschema.ProjectDiffPolicy(projectCfg)
 	}
 	// Schema plan resolves local schema files only (LocalFilesOnly), so an env
 	// whose desired state is a program's output or a composition cannot feed

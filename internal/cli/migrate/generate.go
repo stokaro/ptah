@@ -162,6 +162,7 @@ and a unit the provider cannot write stops the run with its reason.`,
 	flags.StringArray(generateExcludeFlag, nil, "Schema objects to exclude from the generated migration (Atlas-style selectors)")
 	flags.StringArray(generateIncludeFlag, nil,
 		"Schema objects the generated migration may change, applied after --exclude; it neither creates nor drops anything else (Atlas-style selectors)")
+	dbcli.RefuseEmptyListEnv(flags, dbcli.IgnoreExtensionFlagName, dbcli.OmittedIgnoreExtension)
 	dbcli.RefuseEmptyListEnv(flags, generateExcludeFlag, dbcli.OmittedExclude)
 	dbcli.RefuseEmptyListEnv(flags, generateIncludeFlag, dbcli.OmittedInclude)
 	dbcli.RegisterExternalSchemaOptInFlag(flags)
@@ -188,8 +189,12 @@ type comparisonScope struct {
 	// excludeSources records where the run read each exclude selector, so a
 	// selector that matched nothing is reported under its own source.
 	excludeSources atlasfilter.ExcludeSources
-	// include holds the flag's positive selection, applied after exclude.
+	// include holds the positive selection, applied after exclude: the flag's,
+	// or else the env's.
 	include []string
+	// includeSource names the project list behind include when the env supplied
+	// it, and is empty when --include did.
+	includeSource string
 }
 
 // selectIn hands the selectors the scope holds to the generation.
@@ -229,10 +234,17 @@ func generateComparisonScope(
 	if err != nil {
 		return comparisonScope{}, err
 	}
+	include, includeSource, err := dbcli.EffectiveInclude(cmd, generateIncludeFlag, include, projectCfg, selections)
+	if err != nil {
+		return comparisonScope{}, err
+	}
 	if err := atlasfilter.ValidateIncludeSelectors(include, selections); err != nil {
 		return comparisonScope{}, fmt.Errorf("invalid --%s: %w", generateIncludeFlag, err)
 	}
-	return comparisonScope{ignoreExtensions: ignoreExtensions, exclude: exclude, excludeSources: excludeSources, include: include}, nil
+	return comparisonScope{
+		ignoreExtensions: ignoreExtensions, exclude: exclude, excludeSources: excludeSources,
+		include: include, includeSource: includeSource,
+	}, nil
 }
 
 // shadowFlags reads the shadow database URL and the engine of the revision
@@ -712,7 +724,10 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	}
 
 	dbURL = dbcli.EffectiveString(cmd, generateDBURLFlag, dbURL, projectCfg.StringValue(projectconfig.StringDatabaseURL))
-	migrationsDir = dbcli.EffectiveString(cmd, generateMigrationsDirFlag, migrationsDir, projectCfg.StringValue(projectconfig.StringMigrationDir))
+	migrationsDir, err = dbcli.EffectiveMigrationDir(cmd, generateMigrationsDirFlag, migrationsDir, projectCfg)
+	if err != nil {
+		return err
+	}
 	shadowDB = dbcli.EffectiveString(cmd, generateShadowDBFlag, shadowDB, projectCfg.StringValue(projectconfig.StringDevURL))
 	revisionTables, err := revisionTables(cmd, projectCfg)
 	if err != nil {
@@ -737,6 +752,9 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	// The labeled diff blocks apply once the planner knows the dialect; see
+	// [atlasschema.WithProjectDiffPolicy].
+	cmd.SetContext(atlasschema.WithProjectDiffPolicy(cmd.Context(), atlasschema.ProjectDiffPolicy(projectCfg)))
 	connectTimeoutValue, err := cmd.Flags().GetString(dbcli.ConnectTimeoutFlagName)
 	if err != nil {
 		return err
@@ -902,7 +920,7 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	} else {
 		files, err = generateAgainstTarget(cmd.Context(), generateOpts, targetURL, connectTimeout, loadDesired, loadShadowDesired)
 	}
-	return outcome.report(cmd, targetURL, name, files, err)
+	return outcome.report(cmd, targetURL, name, files, dbcli.NameEmptySelection(err, scope.includeSource))
 }
 
 func generateMigrationName(cmd *cobra.Command) (string, error) {
