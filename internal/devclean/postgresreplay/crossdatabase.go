@@ -88,10 +88,18 @@ func statementObjectNames(tokens []lexer.Token) []objectName {
 }
 
 // ddlObjectNames returns the names a CREATE, an ALTER or a DROP acts on: the
-// objects it names, every one of a DROP's list, and the table an index or a
-// trigger is on. A database, a role and the other objects of the server are
-// read by [isGlobalPostgresDDL].
+// objects it names, every one of a DROP's list, and the table an index, a
+// trigger, a policy or a statistics object is on. A database, a role and the
+// other objects of the server are read by [isGlobalPostgresDDL].
 func ddlObjectNames(tokens []lexer.Token) []objectName {
+	switch {
+	case wordAt(tokens, 1) == "POLICY":
+		return tableAfterOn(tokens, 2)
+	case wordAt(tokens, 1) == "STATISTICS":
+		return statisticsNames(tokens)
+	case replay.TokenSequenceAt(tokens, 1, "DEFAULT", "PRIVILEGES"):
+		return defaultPrivilegeSchemas(tokens)
+	}
 	kindIndex := replay.StatementObjectKindIndex(tokens)
 	if kindIndex == replay.MutationTargetNotFound {
 		return nil
@@ -112,6 +120,40 @@ func ddlObjectNames(tokens []lexer.Token) []objectName {
 		names = append(names, tableAfterOn(tokens, kindIndex+1)...)
 	}
 	return names
+}
+
+// statisticsNames returns the statistics objects a CREATE, ALTER or DROP
+// STATISTICS names, and the tables a CREATE reads them from after a FROM
+// outside parentheses.
+func statisticsNames(tokens []lexer.Token) []objectName {
+	var names []objectName
+	if at := afterIfNotExists(tokens, 2); wordAt(tokens, at) != "ON" {
+		names = namesAt(tokens, at, objectNames)
+	}
+	depth := 0
+	for index := 2; index < len(tokens); index++ {
+		switch {
+		case tokens[index].MatchOperatorValue("("):
+			depth++
+		case tokens[index].MatchOperatorValue(")"):
+			depth--
+		case depth == 0 && wordAt(tokens, index) == "FROM":
+			names = append(names, namesAt(tokens, index+1, objectNames)...)
+		}
+	}
+	return names
+}
+
+// defaultPrivilegeSchemas returns the schemas ALTER DEFAULT PRIVILEGES names
+// after IN SCHEMA. The roles it names after FOR ROLE are not objects of a
+// database.
+func defaultPrivilegeSchemas(tokens []lexer.Token) []objectName {
+	for index := 1; index+1 < len(tokens); index++ {
+		if wordAt(tokens, index) == "IN" && wordAt(tokens, index+1) == "SCHEMA" {
+			return namesAt(tokens, index+2, schemaNames)
+		}
+	}
+	return nil
 }
 
 // namesAfterKind reads the kind of object at index of `COMMENT ON kind name`

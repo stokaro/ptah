@@ -48,6 +48,23 @@ var crossDatabaseReplays = []struct {
 	},
 	{name: "a DROP TABLES", migration: "DROP TABLES {other}.t;\n", refused: `cross-database target "{other}.t"`},
 	{
+		name: "a write through a view behind a definer named table",
+		migration: "CREATE DEFINER=`table`@`%` SQL SECURITY INVOKER VIEW v AS SELECT id FROM {other}.t;\n" +
+			"INSERT INTO v VALUES (2);\n",
+		refused: `view "v" over cross-database table "{other}.t"`,
+	},
+	{
+		name: "a write through a view behind a definer on a dotted host",
+		migration: "CREATE OR REPLACE ALGORITHM = MERGE DEFINER = app@db1.eu.internal.example SQL SECURITY INVOKER " +
+			"VIEW v AS SELECT id FROM {other}.t;\nINSERT INTO v VALUES (2);\n",
+		refused: `view "v" over cross-database table "{other}.t"`,
+	},
+	{
+		name:      "a table named only renamed into another database",
+		migration: "CREATE TABLE only (id int PRIMARY KEY);\nALTER TABLE only RENAME {other}.moved;\n",
+		refused:   `cross-database target "{other}.moved"`,
+	},
+	{
 		name: "a DELETE past an index hint",
 		migration: "CREATE TABLE t (id int PRIMARY KEY);\nINSERT INTO t VALUES (1);\n" +
 			"DELETE x FROM t USE INDEX FOR ORDER BY (PRIMARY), {other}.t AS x WHERE t.id = x.id;\n",

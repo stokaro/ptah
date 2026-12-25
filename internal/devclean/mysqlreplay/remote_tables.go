@@ -16,6 +16,7 @@ func remoteTableOperation(tokens []lexer.Token, reading mysqlstored.Server) stri
 	if !isKeyword(replay.TokenAt(tokens, 0), "CREATE", "ALTER") {
 		return ""
 	}
+	tokens = namesToReplay(tokens)
 	kind := replay.StatementObjectKindIndex(tokens)
 	if !isKeyword(replay.TokenAt(tokens, kind), "TABLE") {
 		return ""

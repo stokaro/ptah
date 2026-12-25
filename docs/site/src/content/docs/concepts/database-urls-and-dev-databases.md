@@ -362,6 +362,14 @@ provider runs the cases in a dev realm in that database.
 
 ### Statement forms that fail closed
 
+The guard reads the kind of object a `CREATE`, `ALTER` or `DROP` acts on where
+the statement puts it, after modifiers such as `OR REPLACE` or `TEMPORARY` and
+a view's `ALGORITHM`, `DEFINER` and `SQL SECURITY` clauses. A name or an
+expression is never read as the kind, so `CREATE POLICY p ON "user"`, a column
+named `role` and a definer named `user` do not make a statement one about a
+user or a role. A quoted word is a name, never a keyword, and so are `only`
+and `concurrently` on MySQL and MariaDB.
+
 Replay rejects SQL sublanguages and storage mechanisms whose effects cannot be
 proven to stay inside the disposable realm:
 
@@ -838,7 +846,9 @@ replay.
 
 A direct write to a protected namespace is refused in every spelling the guard
 reads: with the schema written, bare, quoted, Unicode-escaped, or behind the
-dev database's own name, as in `ptah_dev.pg_catalog.pg_authid`. A write the
+dev database's own name, as in `ptah_dev.pg_catalog.pg_authid`. So is an
+`ALTER ... SET SCHEMA` that moves an object into one, which the server allows a
+superuser and no cleanup undoes. A write the
 server carries through another object is refused where the guard can read the
 object:
 
@@ -906,7 +916,8 @@ adds collations to is an argument the guard cannot read.
 
 On CockroachDB a statement can name a table of another database of the same
 server, as `other.public.t` or as `other.t`. Such a name is refused unless the
-run trusts its SQL. A name of two parts counts as another database's when its
+run trusts its SQL, wherever the statement writes it: as the object it creates,
+alters or drops, or as the table of an index, a trigger, a policy or statistics. A name of two parts counts as another database's when its
 first part is neither the dev database nor one of its schemas. PostgreSQL and
 YugabyteDB refuse a reference to another database themselves.
 

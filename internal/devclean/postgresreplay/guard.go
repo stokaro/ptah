@@ -183,6 +183,7 @@ func (p protection) protectedPostgresMutationNamespace(tokens []lexer.Token) str
 		if replay.TokenSequenceAt(tokens, 1, "DEFAULT", "PRIVILEGES") {
 			return p.protectedPostgresSchemaClause(tokens)
 		}
+		return p.protectedNewSchema(tokens)
 	case "COPY":
 		return p.copyTargetNamespace(tokens)
 	case "COMMENT", "SECURITY":
@@ -310,6 +311,27 @@ func (p protection) protectedNamespaceFromMutationTarget(
 		replay.NormalizedIdentifier(tokens[kindIndex]) == "SCHEMA" &&
 		p.isProtectedPostgresNamespace(target[0]) {
 		return target[0]
+	}
+	return ""
+}
+
+// protectedNewSchema returns the namespace the server owns that an ALTER moves
+// its object into with SET SCHEMA, or "". PostgreSQL lets a superuser move a
+// table, a view, a type and the rest into pg_catalog or information_schema,
+// and the cleanup empties neither.
+func (p protection) protectedNewSchema(tokens []lexer.Token) string {
+	depth := 0
+	for index := 1; index+1 < len(tokens); index++ {
+		switch {
+		case tokens[index].MatchOperatorValue("("):
+			depth++
+		case tokens[index].MatchOperatorValue(")"):
+			depth--
+		case depth == 0 && wordAt(tokens, index) == "SET" && wordAt(tokens, index+1) == "SCHEMA":
+			if parts, _ := foldedNameAt(tokens, index+2); len(parts) > 0 && p.isProtectedPostgresNamespace(parts[len(parts)-1]) {
+				return parts[len(parts)-1]
+			}
+		}
 	}
 	return ""
 }

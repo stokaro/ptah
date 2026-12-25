@@ -178,12 +178,6 @@ func isGlobalPostgresDDL(tokens []lexer.Token) bool {
 	if !replay.IsDDLAction(tokens) {
 		return false
 	}
-	// ALTER DEFAULT PRIVILEGES FOR ROLE names a role without altering it: the
-	// statement sets pg_default_acl rows of this database, which the realm
-	// cleanup revokes or resets. Read for its object kind, it is ALTER ROLE.
-	if replay.TokenSequenceAt(tokens, 0, "ALTER", "DEFAULT", "PRIVILEGES") {
-		return false
-	}
 	kindIndex := replay.StatementObjectKindIndex(tokens)
 	if kindIndex == replay.MutationTargetNotFound {
 		return false

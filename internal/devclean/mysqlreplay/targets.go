@@ -17,6 +17,24 @@ import (
 // another database. Each spelling below was measured on MySQL 8.4.13 or
 // MariaDB 11.8.9, or both, writing a table of another database.
 
+// postgresNameModifiers are the words the readers of [replay] skip before a
+// name, as PostgreSQL writes them, and MySQL and MariaDB read as names.
+var postgresNameModifiers = []string{"ONLY", "CONCURRENTLY"}
+
+// namesToReplay is tokens as the readers of [replay] take them for MySQL: each
+// of [postgresNameModifiers] is quoted, so it stays the name it is. Measured
+// on MySQL 8.4, `ALTER TABLE only RENAME other.t` moves the table only into
+// the database other, and `CREATE TABLE only LIKE other.t` reads other.t.
+func namesToReplay(tokens []lexer.Token) []lexer.Token {
+	quoted := slices.Clone(tokens)
+	for index, token := range quoted {
+		if isKeyword(token, postgresNameModifiers...) {
+			quoted[index].Value = "`" + token.Value + "`"
+		}
+	}
+	return quoted
+}
+
 // isKeyword reports whether token is an unquoted word among words, in either
 // case. A quoted name is never a keyword, so `into`.t names a database.
 func isKeyword(token lexer.Token, words ...string) bool {
@@ -352,6 +370,7 @@ func mysqlViewTables(tokens []lexer.Token) ([]string, [][]string) {
 	if !isKeyword(replay.TokenAt(tokens, 0), "CREATE", "ALTER") {
 		return nil, nil
 	}
+	tokens = namesToReplay(tokens)
 	kindIndex := replay.StatementObjectKindIndex(tokens)
 	if kindIndex == replay.MutationTargetNotFound || !isKeyword(tokens[kindIndex], "VIEW") {
 		return nil, nil

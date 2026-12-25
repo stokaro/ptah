@@ -176,6 +176,7 @@ func rejectMySQLCrossDatabaseTargets(dialect, database string, targets [][]strin
 }
 
 func mysqlMutationTargets(tokens []lexer.Token) [][]string {
+	tokens = namesToReplay(tokens)
 	switch replay.NormalizedIdentifier(tokens[0]) {
 	case "RENAME":
 		return mysqlRenameTargets(tokens)
@@ -231,16 +232,11 @@ func mysqlMutationTargets(tokens []lexer.Token) [][]string {
 
 func mysqlUpdateTargets(tokens []lexer.Token) [][]string {
 	index := 1
-	for index < len(tokens) {
-		switch replay.NormalizedIdentifier(tokens[index]) {
-		case "LOW_PRIORITY", "IGNORE", "ONLY":
-			index++
-		default:
-			targets, _ := mysqlTableReferenceTargets(tokens, index, "SET")
-			return targets
-		}
+	for index < len(tokens) && isKeyword(tokens[index], "LOW_PRIORITY", "IGNORE") {
+		index++
 	}
-	return nil
+	targets, _ := mysqlTableReferenceTargets(tokens, index, "SET")
+	return targets
 }
 
 // mysqlTableReferenceTargets reads the tables of the references that begin at

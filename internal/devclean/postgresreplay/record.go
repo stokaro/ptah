@@ -465,19 +465,20 @@ func createModifiers(tokens []lexer.Token, index int) (int, lifetime) {
 	}
 }
 
-// afterIfNotExists skips IF NOT EXISTS and IF EXISTS at index.
+// afterIfNotExists skips IF NOT EXISTS and IF EXISTS at index. An IF that no
+// EXISTS follows is the name of the object, as a table may be called if.
 func afterIfNotExists(tokens []lexer.Token, index int) int {
 	if wordAt(tokens, index) != "IF" {
 		return index
 	}
-	index++
-	if wordAt(tokens, index) == "NOT" {
-		index++
+	next := index + 1
+	if wordAt(tokens, next) == "NOT" {
+		next++
 	}
-	if wordAt(tokens, index) == "EXISTS" {
-		index++
+	if wordAt(tokens, next) != "EXISTS" {
+		return index
 	}
-	return index
+	return next + 1
 }
 
 func (g *relationGraph) applyCreate(p protection, tokens []lexer.Token) {

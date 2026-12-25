@@ -61,6 +61,26 @@ func asciiUpper(s string) string {
 	return string(upper)
 }
 
+// Keyword returns the token at index as an unquoted word with its ASCII
+// letters in upper case, or "" for any other token: a quoted identifier or a
+// string is a name, never a keyword.
+func Keyword(tokens []lexer.Token, index int) string {
+	token := TokenAt(tokens, index)
+	if token.Type != lexer.TokenIdentifier || quotedName(token.Value) {
+		return ""
+	}
+	return asciiUpper(token.Value)
+}
+
+// quotedName reports an identifier token written with quotes: backticks,
+// brackets, double quotes or typographic ones.
+func quotedName(value string) bool {
+	if _, quoted := typographicName(value); quoted {
+		return true
+	}
+	return value != "" && (value[0] == '`' || value[0] == '[' || value[0] == '"')
+}
+
 // MutationTargetNotFound is the index the token searches return when what
 // they look for is absent.
 const MutationTargetNotFound = -1
@@ -80,17 +100,14 @@ func IsDDLAction(tokens []lexer.Token) bool {
 }
 
 // UsesTemporaryObject reports whether a DDL statement names a TEMP or
-// TEMPORARY object.
+// TEMPORARY object: whether one of those words stands before the kind
+// ([statementKindPosition]). A definer or a name spelled temp does not count.
 func UsesTemporaryObject(tokens []lexer.Token) bool {
 	if !IsDDLAction(tokens) {
 		return false
 	}
-	kindIndex := StatementObjectKindIndex(tokens)
-	if kindIndex == MutationTargetNotFound {
-		return false
-	}
-	return ContainsIdentifier(tokens[1:kindIndex], "TEMP") ||
-		ContainsIdentifier(tokens[1:kindIndex], "TEMPORARY")
+	_, temporary := statementKindPosition(tokens)
+	return temporary
 }
 
 // TopLevelValueAfterKeyword returns the word after keyword at the statement's
@@ -233,7 +250,7 @@ func targetAfterKeywordWithModifiers(
 	start int,
 	modifiers ...string,
 ) [][]string {
-	index := FindIdentifier(tokens, keyword, start)
+	index := FindKeyword(tokens, keyword, start)
 	if index == MutationTargetNotFound {
 		return nil
 	}
@@ -263,16 +280,137 @@ func ddlMutationTargets(tokens []lexer.Token) [][]string {
 }
 
 // StatementObjectKindIndex returns the index of the word naming the kind of
-// object a statement acts on, such as TABLE or VIEW, among its first 16
-// tokens, or [MutationTargetNotFound].
+// object a statement acts on, such as TABLE or VIEW, where the grammar puts it
+// ([statementKindPosition]), or [MutationTargetNotFound] when no kind stands
+// there. No word further along is read as the kind, however early in the
+// statement it comes: a name such as "user", or a column named role, is not
+// one, and `CREATE POLICY p ON docs USING (role = 'x')` names no kind.
 func StatementObjectKindIndex(tokens []lexer.Token) int {
-	limit := min(len(tokens), 16)
-	for index := 1; index < limit; index++ {
-		if isStatementObjectKind(NormalizedIdentifier(tokens[index])) {
-			return index
-		}
+	index, _ := statementKindPosition(tokens)
+	if isStatementObjectKind(Keyword(tokens, index)) {
+		return index
 	}
 	return MutationTargetNotFound
+}
+
+// statementKindPosition returns the index at which the grammar puts the kind of
+// object of a statement: after the verb and the words that may stand between,
+// which are the modifiers of each engine, such as OR REPLACE, TEMPORARY or
+// UNLOGGED, and the ALGORITHM, DEFINER and SQL SECURITY clauses of a view or a
+// stored object. temporary reports TEMP or TEMPORARY among the modifiers.
+//
+// Some statements put the kind elsewhere: SHOW CREATE names it after CREATE,
+// CockroachDB's ALTER PARTITION name OF names it after OF, and SQL Server's
+// ALTER AUTHORIZATION ON names the class of the object in front of `::`.
+func statementKindPosition(tokens []lexer.Token) (index int, temporary bool) {
+	index = 1
+	switch {
+	case Keyword(tokens, 0) == "SHOW" && Keyword(tokens, 1) == "CREATE":
+		index = 2
+	case Keyword(tokens, 0) != "ALTER":
+	case Keyword(tokens, 1) == "PARTITION" && Keyword(tokens, 3) == "OF":
+		index = 4
+	case Keyword(tokens, 1) == "AUTHORIZATION" && Keyword(tokens, 2) == "ON" && namesAClass(tokens, 3):
+		index = 3
+	}
+	for next := skipBeforeKind(tokens, index); next != index; next = skipBeforeKind(tokens, index) {
+		temporary = temporary || Keyword(tokens, index) == "TEMP" || Keyword(tokens, index) == "TEMPORARY"
+		index = next
+	}
+	return index, temporary
+}
+
+// skipBeforeKind returns the index after the modifier or clause at index that
+// may stand before the kind of object, or index when neither begins there.
+func skipBeforeKind(tokens []lexer.Token, index int) int {
+	word, following := Keyword(tokens, index), Keyword(tokens, index+1)
+	switch {
+	case isKindModifier(word, following):
+		return index + 1
+	case word == "OR" && (following == "REPLACE" || following == "ALTER"):
+		return index + 2
+	case word == "ALGORITHM" && isOperator(tokens, index+1, "="):
+		return index + 3
+	case word == "DEFINER" && isOperator(tokens, index+1, "="):
+		return accountEnd(tokens, index+2)
+	case word == "SQL" && following == "SECURITY":
+		return index + 3
+	}
+	return index
+}
+
+// isKindModifier reports a word that stands between a verb and the kind of
+// object, given the word after it.
+func isKindModifier(word, following string) bool {
+	switch word {
+	case "TEMP", "TEMPORARY", "GLOBAL", "LOCAL", "UNLOGGED", "RECURSIVE", "TRUSTED", "PROCEDURAL",
+		"ONLINE", "OFFLINE", "IGNORE", "INVERTED", "VECTOR", "JSON",
+		"CLUSTERED", "COLUMNSTORE", "PRIMARY", "XML", "SELECTIVE":
+		return true
+	case "CONSTRAINT":
+		return following == "TRIGGER"
+	case "AGGREGATE":
+		return following == "FUNCTION"
+	}
+	return false
+}
+
+// namesAClass reports `class::` at index, in one to four words, as ALTER
+// AUTHORIZATION writes `ON DATABASE::name` or `ON SERVER ROLE::name`.
+func namesAClass(tokens []lexer.Token, index int) bool {
+	for at := index + 1; at <= index+4; at++ {
+		if isOperator(tokens, at, ":") && isOperator(tokens, at+1, ":") {
+			return true
+		}
+		if Keyword(tokens, at-1) == "" {
+			return false
+		}
+	}
+	return false
+}
+
+// accountEnd returns the index after the account of a DEFINER clause that
+// begins at index: a name or a string, with or without empty parentheses, and
+// an @ and the host where they follow. A host that is not quoted is the bytes
+// directly after the @ that MySQL and MariaDB read as a host name, which the
+// lexer splits at each dot, so `db1.eu.example` is one host.
+func accountEnd(tokens []lexer.Token, index int) int {
+	index++
+	if isOperator(tokens, index, "(") && isOperator(tokens, index+1, ")") {
+		index += 2
+	}
+	if !isOperator(tokens, index, "@") {
+		return index
+	}
+	end := TokenAt(tokens, index).End
+	index++
+	if next := TokenAt(tokens, index); next.Start == end && (next.Type == lexer.TokenString || quotedName(next.Value)) {
+		return index + 1
+	}
+	for index < len(tokens) && tokens[index].Start == end && isHostName(tokens[index].Value) {
+		end = tokens[index].End
+		index++
+	}
+	return index
+}
+
+// isHostName reports a token made of the bytes of an unquoted host name:
+// ASCII letters and digits, '.', '_', '$' and every byte outside ASCII.
+func isHostName(value string) bool {
+	for index := range len(value) {
+		b := value[index]
+		if (b < 'a' || b > 'z') && (b < 'A' || b > 'Z') && (b < '0' || b > '9') &&
+			b != '.' && b != '_' && b != '$' && b < 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// isOperator reports the operator op at index.
+func isOperator(tokens []lexer.Token, index int, op string) bool {
+	token := TokenAt(tokens, index)
+	return token.MatchOperatorValue(op)
 }
 
 func isStatementObjectKind(value string) bool {
@@ -292,73 +430,86 @@ func isStatementObjectKind(value string) bool {
 }
 
 // ObjectNameIndex returns the index of the object name that follows the kind
-// at kindIndex, past the rest of a multi-word kind and IF NOT EXISTS.
+// at kindIndex, past the rest of a multi-word kind and IF NOT EXISTS. Only
+// unquoted words are read as either, since a quoted word is the name.
 func ObjectNameIndex(tokens []lexer.Token, kindIndex int) int {
 	index := kindIndex + 1
-	switch NormalizedIdentifier(tokens[kindIndex]) {
+	switch Keyword(tokens, kindIndex) {
 	case "ACCESS":
-		index = skipSequence(tokens, index, "METHOD")
-	case "AVAILABILITY":
-		index = skipSequence(tokens, index, "GROUP")
+		index = skipWord(tokens, index, "METHOD")
+	case "AVAILABILITY", "LOGFILE", "RESOURCE":
+		index = skipWord(tokens, index, "GROUP")
 	case "EVENT":
-		index = skipSequence(tokens, index, "TRIGGER")
+		index = skipWord(tokens, index, "TRIGGER")
 	case "EXTERNAL":
-		index = skipSequence(tokens, index, "TABLE")
+		index = skipWord(tokens, index, "TABLE")
 	case "FOREIGN":
-		index = skipSequence(tokens, index, "TABLE", "DATA", "WRAPPER")
+		if Keyword(tokens, index) == "DATA" {
+			index = skipWord(tokens, index+1, "WRAPPER")
+		} else {
+			index = skipWord(tokens, index, "TABLE")
+		}
 	case "FULLTEXT", "UNIQUE", "CLUSTERED", "NONCLUSTERED":
-		index = skipSequence(tokens, index, "INDEX")
+		index = skipWord(tokens, index, "INDEX")
 	case "LIVE", "MATERIALIZED", "WINDOW":
-		index = skipSequence(tokens, index, "VIEW")
-	case "LOGFILE":
-		index = skipSequence(tokens, index, "GROUP")
+		index = skipWord(tokens, index, "VIEW")
 	case "NAMED":
-		index = skipSequence(tokens, index, "COLLECTION")
-	case "RESOURCE":
-		index = skipSequence(tokens, index, "GROUP")
+		index = skipWord(tokens, index, "COLLECTION")
 	case "ROW":
-		index = skipSequence(tokens, index, "POLICY")
+		index = skipWord(tokens, index, "POLICY")
 	case "SERVER":
-		index = skipSequence(tokens, index, "ROLE", "AUDIT")
+		index = skipWord(tokens, skipWord(tokens, index, "ROLE"), "AUDIT")
 	case "SETTINGS":
-		index = skipSequence(tokens, index, "PROFILE")
+		index = skipWord(tokens, index, "PROFILE")
 	case "SPATIAL":
-		if TokenSequenceAt(tokens, index, "INDEX") {
+		if Keyword(tokens, index) == "INDEX" {
 			index++
 		} else {
-			index = skipSequence(tokens, index, "REFERENCE", "SYSTEM")
+			index = skipWord(tokens, skipWord(tokens, index, "REFERENCE"), "SYSTEM")
 		}
 	case "TEXT":
-		index = skipSequence(tokens, index, "SEARCH")
+		index = skipWord(tokens, index, "SEARCH")
 	case "UNDO":
-		index = skipSequence(tokens, index, "TABLESPACE")
+		index = skipWord(tokens, index, "TABLESPACE")
 	}
 	return SkipNameModifiers(tokens, index)
 }
 
-func skipSequence(tokens []lexer.Token, index int, alternatives ...string) int {
-	for index < len(tokens) && containsString(alternatives, NormalizedIdentifier(tokens[index])) {
-		index++
+// skipWord returns the index after the unquoted word at index, or index when
+// another token stands there.
+func skipWord(tokens []lexer.Token, index int, word string) int {
+	if Keyword(tokens, index) == word {
+		return index + 1
 	}
 	return index
 }
 
 // SkipNameModifiers returns the index of the first token from index on that is
-// not IF, NOT, EXISTS, ONLY or CONCURRENTLY.
+// not a word the grammar writes before a name: IF EXISTS, IF NOT EXISTS, ONLY
+// and CONCURRENTLY. A quoted word is a name, and so are `if` without EXISTS
+// after it, and ONLY or CONCURRENTLY with no name after it.
 func SkipNameModifiers(tokens []lexer.Token, index int) int {
-	for index < len(tokens) {
-		switch NormalizedIdentifier(tokens[index]) {
-		case "IF", "NOT", "EXISTS", "ONLY", "CONCURRENTLY":
+	for {
+		switch Keyword(tokens, index) {
+		case "IF":
+			next := skipWord(tokens, index+1, "NOT")
+			if Keyword(tokens, next) != "EXISTS" {
+				return index
+			}
+			index = next + 1
+		case "ONLY", "CONCURRENTLY":
+			if NormalizedIdentifier(TokenAt(tokens, index+1)) == "" {
+				return index
+			}
 			index++
 		default:
 			return index
 		}
 	}
-	return index
 }
 
 func targetAfterKeyword(tokens []lexer.Token, keyword string, start int) [][]string {
-	index := FindIdentifier(tokens, keyword, start)
+	index := FindKeyword(tokens, keyword, start)
 	if index == MutationTargetNotFound {
 		return nil
 	}
@@ -366,7 +517,7 @@ func targetAfterKeyword(tokens []lexer.Token, keyword string, start int) [][]str
 }
 
 func targetAfterModifiers(tokens []lexer.Token, index int, modifiers ...string) [][]string {
-	for index < len(tokens) && containsString(modifiers, NormalizedIdentifier(tokens[index])) {
+	for index < len(tokens) && slices.Contains(modifiers, Keyword(tokens, index)) {
 		index++
 	}
 	return qualifiedTargetAt(tokens, index)
@@ -477,19 +628,16 @@ func ContainsTokenSequence(tokens []lexer.Token, values ...string) bool {
 	return false
 }
 
-// FindIdentifier returns the index of the first token from start on that reads
-// as value, or [MutationTargetNotFound].
-func FindIdentifier(tokens []lexer.Token, value string, start int) int {
+// FindKeyword returns the index of the first unquoted word from start on that
+// reads as value, or [MutationTargetNotFound]. A name quoted as "on" or `into`
+// is not the word.
+func FindKeyword(tokens []lexer.Token, value string, start int) int {
 	for index := max(start, 0); index < len(tokens); index++ {
-		if NormalizedIdentifier(tokens[index]) == value {
+		if Keyword(tokens, index) == value {
 			return index
 		}
 	}
 	return MutationTargetNotFound
-}
-
-func containsString(values []string, target string) bool {
-	return slices.Contains(values, target)
 }
 
 // DescribeStatementObject names what a statement does in a refusal: its first
