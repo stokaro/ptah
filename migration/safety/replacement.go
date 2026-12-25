@@ -101,6 +101,13 @@ func dropsInPlan(statements []string, target string) []planDrops {
 		}
 		decided[at][drop] = verdict
 	}
+	// So the plan decides neither where it leaves one of them undecided: in
+	// `DROP VIEW v; CREATE VIEW v ...; DROP VIEW v` the last one loses the view.
+	for i := range plan {
+		if _, ok := dropVerdict(objects, i); !ok {
+			delete(decided[plan[i].index], plan[i].statement.Canonical)
+		}
+	}
 	return decided
 }
 

@@ -243,6 +243,45 @@ func TestAssessSQL_RatesEachReplacementPerEngine(t *testing.T) {
 			want:       []verdict{{safety.Destructive, dropViewReason}},
 		},
 		{
+			name: "a view one block drops and another may create", dialect: "postgres",
+			statements: []string{
+				`DO $$ BEGIN IF EXISTS (SELECT 1 FROM users) THEN DROP VIEW "user_emails"; END IF; END $$`,
+				`DO $$ BEGIN IF EXISTS (SELECT 1 FROM users) THEN CREATE VIEW "user_emails" AS SELECT 1; END IF; END $$`,
+			},
+			want: []verdict{{safety.Destructive, dropViewReason}, safe},
+		},
+		{
+			name: "a view one IF drops and another may create", dialect: "sqlserver",
+			statements: []string{
+				"IF EXISTS (SELECT 1 FROM dbo.users) DROP VIEW dbo.user_emails",
+				"IF EXISTS (SELECT 1 FROM dbo.users) EXEC('CREATE VIEW dbo.user_emails AS SELECT 1 AS a')",
+			},
+			want: []verdict{{safety.Destructive, dropViewReason}, safe},
+		},
+		{
+			name: "a view one branch of a block drops and creates", dialect: "postgres",
+			statements: []string{`DO $$ BEGIN IF EXISTS (SELECT 1 FROM users) THEN DROP VIEW "user_emails"; CREATE VIEW "user_emails" AS SELECT 1; END IF; END $$`},
+			want:       []verdict{{safety.Warning, replacedViewReason}},
+		},
+		{
+			name: "a view a block drops, creates and drops", dialect: "postgres",
+			statements: []string{`DO $$ BEGIN DROP VIEW "user_emails"; CREATE VIEW "user_emails" AS SELECT 1; DROP VIEW "user_emails"; END $$`},
+			want:       []verdict{{safety.Destructive, dropViewReason}},
+		},
+		{
+			name: "a view a block creates and drops, then replaces", dialect: "postgres",
+			statements: []string{
+				`DO $$ BEGIN CREATE VIEW "user_emails" AS SELECT 1; DROP VIEW "user_emails"; CREATE VIEW "user_emails" AS SELECT 2; ` +
+					`DROP VIEW "user_emails"; CREATE VIEW "user_emails" AS SELECT 3; END $$`,
+			},
+			want: []verdict{safe},
+		},
+		{
+			name: "a unique index", dialect: "postgres",
+			statements: []string{`CREATE UNIQUE INDEX "users_email" ON "users" ("email")`},
+			want:       []verdict{{safety.Warning, "CREATE UNIQUE INDEX can fail on existing duplicate values"}},
+		},
+		{
 			name: "a view dropped twice", dialect: "postgres",
 			statements: []string{`DROP VIEW "user_emails"`, `DROP VIEW IF EXISTS "user_emails"`},
 			want:       []verdict{{safety.Destructive, dropViewReason}, {safety.Destructive, dropViewReason}},
