@@ -1420,15 +1420,41 @@ func (p *Parser) skipSpaceBeforeGuard() {
 }
 
 func (p *Parser) skipSchemaNeutralStatement() {
-	for !p.isAtEnd() {
-		if p.current.Type == lexer.TokenSemicolon {
-			p.advance()
-			return
-		}
-		if p.atBatchEnd() {
-			return
-		}
+	for !p.atStatementEnd() {
 		p.advance()
+	}
+	if p.current.Type == lexer.TokenSemicolon {
+		p.advance()
+	}
+}
+
+// atStatementEnd reports whether the current token ends the statement being
+// read: the end of the input, a semicolon, the GO line that ends a batch, or,
+// on a dialect with batches, the word that opens the next statement. Every
+// reader that takes text up to the end of a statement asks it, so none of them
+// takes what follows as part of its own statement.
+func (p *Parser) atStatementEnd() bool {
+	return p.isAtEnd() || p.current.Type == lexer.TokenSemicolon || p.atBatchEnd() || p.atNextStatement()
+}
+
+// atNextStatement reports whether the current word opens another statement on a
+// dialect with batches, whose statements need no semicolon between them. Only
+// the words the reader acts on are listed: CREATE, ALTER, DROP, GRANT, REVOKE
+// and DENY are reserved in T-SQL, so none of them stands unquoted inside the
+// statement before. EXEC counts only where it calls sp_addextendedproperty,
+// since INSERT ... EXEC is one statement.
+func (p *Parser) atNextStatement() bool {
+	if !p.target.batches || p.current.Type != lexer.TokenIdentifier || p.previous.MatchOperatorValue(".") {
+		return false
+	}
+	switch strings.ToUpper(p.current.Value) {
+	case "CREATE", "ALTER", "DROP", "GRANT", "REVOKE", "DENY":
+		return true
+	case "EXEC", "EXECUTE":
+		words := p.upcomingWords(4)
+		return slices.ContainsFunc(words, func(word string) bool { return strings.EqualFold(word, "sp_addextendedproperty") })
+	default:
+		return false
 	}
 }
 
@@ -2577,8 +2603,7 @@ const (
 // matches the body the server reports, so every plan creates the view again.
 func (p *Parser) collectViewBody() (string, viewCheck) {
 	var tokens []lexer.Token
-	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon &&
-		(!p.target.batches || !p.isCurrentSQLServerGoBatchSeparator()) {
+	for !p.atStatementEnd() {
 		tokens = append(tokens, p.current)
 		p.advance()
 	}
@@ -2751,7 +2776,7 @@ func (p *Parser) parseViewColumnAliases() ([]string, error) {
 
 func (p *Parser) collectStatementBody() string {
 	var body strings.Builder
-	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon && !p.atBatchEnd() {
+	for !p.atStatementEnd() {
 		body.WriteString(p.current.Value)
 		p.advance()
 	}
@@ -3680,7 +3705,7 @@ func (p *Parser) parseColumnConstraintsAndAttributes(table *ast.CreateTableNode,
 
 		p.skipWhitespace()
 
-		if p.current.Type != lexer.TokenIdentifier || p.endsAddClause() {
+		if p.current.Type != lexer.TokenIdentifier || p.atStatementEnd() || p.endsAddClause() {
 			break
 		}
 
@@ -4208,7 +4233,7 @@ func (p *Parser) parseOptionalColumnType() (string, error) {
 	switch {
 	case p.current.Type == lexer.TokenIdentifier && isColumnConstraintStart(p.current.Value):
 		return "", nil
-	case p.current.Type == lexer.TokenSemicolon || p.current.MatchOperatorValue(",") || p.current.MatchOperatorValue(")"):
+	case p.atStatementEnd() || p.current.MatchOperatorValue(",") || p.current.MatchOperatorValue(")"):
 		return "", nil
 	default:
 		return p.parseColumnType()
@@ -5532,7 +5557,7 @@ func (p *Parser) readDefaultOperands(read string) (string, error) {
 	groups := defaultGroups{}
 	space := false
 	forms := defaultForms{}
-	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon {
+	for !p.atStatementEnd() {
 		if p.endsDefaultExpression(&groups, operand) {
 			break
 		}
@@ -9239,7 +9264,7 @@ func (p *Parser) parseCreateIndexCondition() (string, error) {
 	start := p.current.Start
 	var tokens []lexer.Token
 	var groups openGroups
-	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon {
+	for !p.atStatementEnd() {
 		groups.see(p.current)
 		if p.current.Type != lexer.TokenWhitespace && p.current.Type != lexer.TokenComment {
 			tokens = append(tokens, p.current)

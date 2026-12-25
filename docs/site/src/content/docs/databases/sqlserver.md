@@ -1933,7 +1933,9 @@ Ptah reads `GO` wherever it reads a SQL Server script: the migrator, the
 schema-file parser and `ptah migrations lint` each end a statement at a `GO`
 line. An optional repeat count and a comment may follow it on the line. The
 `GO` line belongs to no statement, so a `-- ptah:nolint` directive goes after
-it, directly above the statement it suppresses.
+it, directly above the statement it suppresses. A schema file needs no
+semicolon before the line; see
+[Where a SQL Server statement ends](../../schema/sql/#where-a-sql-server-statement-ends).
 
 Inside a batch, the migrator cuts a script at the semicolon after a statement,
 and never inside a statement, which it finds where SQL Server does. A

@@ -939,7 +939,7 @@ nothing, and `CREATE DATABASE` declares nothing, so a script that creates a
 database and then selects it reads. Names are compared without regard to case.
 Write the objects of each database in a file of its own. A statement the
 reader steps over, such as `SET ANSI_NULLS ON`, ends at the `GO` line of its
-batch.
+batch; see [Where a SQL Server statement ends](#where-a-sql-server-statement-ends).
 
 A SQL Server table, view, index or trigger name may carry its database, as
 `app.dbo.t` and `app..t` do, the second in the default schema. The database
@@ -954,6 +954,16 @@ database changes nothing, and an object a `USE` places in another database is
 refused when the plan is made, as an object written `other.t` is. On MySQL and
 MariaDB, `USE` selects the database of the names after it; see
 [MySQL](../../databases/mysql/).
+
+## Where a SQL Server statement ends
+
+T-SQL needs no semicolon between statements. A statement in a SQL Server
+schema file ends at a semicolon or at a `GO` line. A statement Ptah steps over,
+a filtered index condition, a column default and a view body also end where the
+next `CREATE`, `ALTER`, `DROP`, `GRANT`, `REVOKE` or `DENY` statement or
+`sp_addextendedproperty` call begins, so `SET NOCOUNT ON` followed by
+`CREATE TABLE` on the next line declares the table. A procedure, function or
+trigger body runs to the end of its batch, as the server reads it.
 
 ## API export metadata
 
