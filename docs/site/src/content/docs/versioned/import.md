@@ -121,7 +121,7 @@ assert it explicitly (`golang-migrate`, `goose`, `flyway`, `liquibase`,
 | --- | --- |
 | golang-migrate | `NNN_name.up.sql` / `.down.sql` pairs. A file's own `BEGIN` and `COMMIT` are copied as written; set `migration.runner: golang-migrate` in `ptah.yaml` so on PostgreSQL `migrations up`, `migrations down` and `migrations repair` run a file's as golang-migrate does and `migrations lint` does not report them as `transaction/explicit-transaction`. |
 | Goose | Annotated single files (`-- +goose Up` / `-- +goose Down`); `-- +goose NO TRANSACTION` becomes `-- +ptah no_transaction` on both imported directions, and a variable in an `ENVSUB` section is refused. |
-| Flyway | Including dotted versions, undo `U__` scripts, and repeatable `R__` scripts; `--repeatables` chooses what a repeatable becomes. |
+| Flyway | Including dotted versions, undo `U__` scripts, and repeatable `R__` scripts; `--repeatables` chooses what a repeatable becomes. A `${name}` placeholder is refused; `--flyway-no-placeholders` keeps the text for a project that sets `placeholderReplacement` to `false`. |
 | Liquibase | Formatted-SQL changelogs (`--changeset` / `--rollback`), and XML, YAML or JSON changesets that carry SQL. Typed changes such as `createTable` convert with `--dialect`; a changeset carrying a selector, or a change type Ptah does not convert, is refused by name. |
 | dbmate | Annotated single files (`-- migrate:up` / `-- migrate:down`); a directive keeps its options out of the SQL, and `transaction:false` on one direction becomes `-- +ptah no_transaction` on that direction alone. |
 

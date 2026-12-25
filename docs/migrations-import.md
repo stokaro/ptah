@@ -27,6 +27,7 @@ ptah migrations import \
 | `--allow-partial` | Import and write `ptah.sum` even though some source files were not converted. |
 | `--repeatables` | What a source repeatable migration becomes: `once` (default), a one-time migration ordered after the versioned ones, or `on-change`, a Ptah repeatable migration `R__<identity>.sql` that `ptah migrations up` runs again whenever its content changes. |
 | `--dialect` | Target dialect Liquibase typed changes such as `createTable` are rendered for. Refused for any other source tool. See [Typed changes](#typed-changes). |
+| `--flyway-no-placeholders` | Import `${name}` in a Flyway migration as plain text. For a project that sets `placeholderReplacement` to `false`. Flyway sources only. |
 | `--server-version` | Release line of that dialect's server, such as `17` or `10.11.6-MariaDB`, so the rendering follows what that release accepts. Requires `--dialect`. |
 
 The source tool is auto-detected; pass `--from` to be explicit or to disambiguate.
@@ -37,7 +38,7 @@ The source tool is auto-detected; pass `--from` to be explicit or to disambiguat
 | --- | --- | --- |
 | golang-migrate | **Supported** | `<version>_<name>.up.sql` / `.down.sql`; integer or timestamp versions. |
 | Goose | **Supported** | Single-file `<version>_<name>.sql` split by `-- +goose Up` / `-- +goose Down`. SQL only; Go-based migrations are rejected. See [Goose specifics](#goose-specifics). |
-| Flyway | **Supported** | Versioned `V<version>__<desc>.sql` (dotted versions such as `V2.1` are supported), undo `U<version>__<desc>.sql` (paired to its versioned migration by version and imported as the down), and repeatable `R__<desc>.sql` (see `--repeatables`). |
+| Flyway | **Supported** | Versioned `V<version>__<desc>.sql` (dotted versions such as `V2.1` are supported), undo `U<version>__<desc>.sql` (paired to its versioned migration by version and imported as the down), and repeatable `R__<desc>.sql` (see `--repeatables`). A file with a `${name}` placeholder is refused. |
 | Liquibase | **Supported** | All four serializations: formatted SQL, XML, YAML and JSON. See [Liquibase specifics](#liquibase-specifics). |
 
 ## Behavior
@@ -65,6 +66,12 @@ The source tool is auto-detected; pass `--from` to be explicit or to disambiguat
   as a Ptah repeatable migration, `R__<identity>.sql`, which `ptah migrations up`
   runs again whenever its content changes. On an engine that does not run
   repeatable migrations, `up` refuses the directory.
+- **Flyway placeholders.** Flyway replaces `${name}` with a value from its
+  configuration before it runs a file. The file does not hold that value, so the
+  import refuses it, naming the file and each placeholder. A placeholder in a
+  comment counts, as it does in Flyway. Write in the value that ran. If the
+  project sets `placeholderReplacement` to `false`, pass
+  `--flyway-no-placeholders`, and the text imports as it is.
 - **Liquibase specifics.** All four serializations are read, and a changelog
   construct that cannot become a migration file is refused by name. See
   [Liquibase specifics](#liquibase-specifics) below.
@@ -74,6 +81,10 @@ The source tool is auto-detected; pass `--from` to be explicit or to disambiguat
 - **No clobbering.** The import refuses to overwrite an existing migration file
   in the output directory — point `--migrations-dir` at an empty or new
   directory.
+- **A changed target is refused.** The import writes `ptah.sum` over the whole
+  output directory. If the directory has a `ptah.sum` and its files do not match
+  it, the import names the files and writes nothing. A new `ptah.sum` would
+  otherwise hide the change.
 - **Integrity.** After writing, `ptah.sum` is refreshed, so
   `ptah migrations validate` passes against the imported directory immediately.
 - **Every source file is accounted for.** See
@@ -81,10 +92,6 @@ The source tool is auto-detected; pass `--from` to be explicit or to disambiguat
 
 ## What the import declines
 
-- **A changed target is refused.** The import writes `ptah.sum` over the whole
-  output directory. If the directory has a `ptah.sum` and its files do not match
-  it, the import names the files and writes nothing. A new `ptah.sum` would
-  otherwise hide the change.
 Every file under `--source-dir` is either converted into a Ptah migration or
 named on stderr with the reason it was not:
 

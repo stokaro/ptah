@@ -41,7 +41,16 @@ var (
 // file-name prefix (V = up, U = undo/down) rather than in-file markers, matches
 // an undo to its versioned migration by version, and supports dotted versions
 // (V2.1) and repeatable (R__) migrations that Ptah has no native counterpart for.
-type flywayParser struct{}
+type flywayParser struct {
+	// placeholdersOff says that the project turns Flyway's placeholder
+	// replacement off, so `${name}` in a file is the text the database got.
+	placeholdersOff bool
+}
+
+func (p flywayParser) withoutPlaceholders() Parser {
+	p.placeholdersOff = true
+	return p
+}
 
 func (flywayParser) Name() string { return "flyway" }
 
@@ -116,7 +125,7 @@ func (p flywayParser) parse(fsys fs.FS) (*ParseResult, error) {
 				return nil, fmt.Errorf("duplicate flyway version %s (%q and %q)", canonical, first, fileName)
 			}
 			seenVersion[canonical] = filePath
-			up, err := readFlywaySQL(fsys, filePath)
+			up, err := p.readSQL(fsys, filePath)
 			if err != nil {
 				return nil, err
 			}
@@ -139,7 +148,7 @@ func (p flywayParser) parse(fsys fs.FS) (*ParseResult, error) {
 				return nil, fmt.Errorf("duplicate flyway undo version %s (%q and %q)", canonical, first, fileName)
 			}
 			seenUndo[canonical] = filePath
-			down, err := readFlywaySQL(fsys, filePath)
+			down, err := p.readSQL(fsys, filePath)
 			if err != nil {
 				return nil, err
 			}
@@ -147,7 +156,7 @@ func (p flywayParser) parse(fsys fs.FS) (*ParseResult, error) {
 			undoByVersion[canonical] = down
 		case flywayRepeatableRE.MatchString(fileName):
 			match := flywayRepeatableRE.FindStringSubmatch(fileName)
-			up, err := readFlywaySQL(fsys, filePath)
+			up, err := p.readSQL(fsys, filePath)
 			if err != nil {
 				return nil, err
 			}
@@ -242,10 +251,11 @@ func buildFlywayVersioned(versioned []flywayVersioned, undoByVersion map[string]
 	return migrations
 }
 
-// readFlywaySQL reads a Flyway migration file and fails on empty content: a
-// Flyway migration is plain SQL (no in-file section markers), so an empty file
-// is never a valid migration.
-func readFlywaySQL(fsys fs.FS, name string) (string, error) {
+// readSQL reads a Flyway migration file and fails on empty content: a Flyway
+// migration is plain SQL (no in-file section markers), so an empty file is never
+// a valid migration. A placeholder is refused too, because Flyway sent the
+// database the value of the placeholder and the file does not hold it.
+func (p flywayParser) readSQL(fsys fs.FS, name string) (string, error) {
 	content, err := fs.ReadFile(fsys, name)
 	if err != nil {
 		return "", fmt.Errorf("read %q: %w", name, err)
@@ -254,7 +264,37 @@ func readFlywaySQL(fsys fs.FS, name string) (string, error) {
 	if sql == "" {
 		return "", fmt.Errorf("flyway migration %q is empty", name)
 	}
+	if placeholders := flywayPlaceholders(sql); len(placeholders) > 0 && !p.placeholdersOff {
+		return "", fmt.Errorf("flyway migration %q uses the placeholder %s; Flyway replaces it with a value from its "+
+			"configuration, and the file does not hold that value -- write in the value that ran, or pass "+
+			"--flyway-no-placeholders if the project sets placeholderReplacement to false",
+			name, strings.Join(placeholders, ", "))
+	}
 	return sql, nil
+}
+
+// flywayPlaceholders returns each distinct placeholder in sql, in the order of
+// first use. A placeholder starts at `${` and ends at the next brace, whatever
+// the text around it is: Flyway replaces placeholders before it splits the file
+// into statements, so one in a string or in a comment counts. Measured with
+// Flyway 13.15.0: a migration whose only `${region}` stands in a comment fails
+// without a value for it, and so do `${}` and a `${` that nothing closes.
+func flywayPlaceholders(sql string) []string {
+	var placeholders []string
+	for {
+		_, rest, found := strings.Cut(sql, "${")
+		if !found {
+			return placeholders
+		}
+		placeholder := "${"
+		if name, after, closed := strings.Cut(rest, "}"); closed {
+			placeholder, rest = "${"+name+"}", after
+		}
+		if !slices.Contains(placeholders, placeholder) {
+			placeholders = append(placeholders, placeholder)
+		}
+		sql = rest
+	}
 }
 
 // parseFlywayVersion splits a Flyway version ("2.1.3" or "2_1_3") into numeric

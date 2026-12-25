@@ -982,6 +982,7 @@ Read the columns as follows.
 | `--allow-partial` | `bool` | `false` | `PTAH_ALLOW_PARTIAL` | — |
 | `--dialect` | `string` | — | `PTAH_DIALECT` | — |
 | `--dry-run` | `bool` | `false` | `PTAH_DRY_RUN` | — |
+| `--flyway-no-placeholders` | `bool` | `false` | `PTAH_FLYWAY_NO_PLACEHOLDERS` | — |
 | `--from` | `string` | — | `PTAH_FROM` | — |
 | `--liquibase-dbms` | `string` | — | `PTAH_LIQUIBASE_DBMS` | — |
 | `--migrations-dir` | `string` | `./migrations` | `PTAH_MIGRATIONS_DIR` | — |
