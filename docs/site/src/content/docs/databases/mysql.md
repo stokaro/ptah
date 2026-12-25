@@ -256,6 +256,9 @@ SQL:
   (`ERROR 1068`). A new table holds its `PRIMARY KEY` constraint inside its
   `CREATE TABLE`, because both engines refuse an `AUTO_INCREMENT` column that
   no key of the same statement covers (`ERROR 1075`).
+  A column added to a table takes a `PRIMARY KEY` clause over it in the same
+  statement, with the clause's index method, comment and settings:
+  `ALTER TABLE t ADD COLUMN b int NOT NULL, ADD PRIMARY KEY (b)`.
 - A `KEY` or a `UNIQUE` constraint that is the key of an `AUTO_INCREMENT` column
   shares a statement with the column for the same reason. The column has to come
   first in it, so `PRIMARY KEY (id, seq)` is no key for `seq`. A new table holds

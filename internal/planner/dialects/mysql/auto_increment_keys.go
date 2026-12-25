@@ -260,7 +260,7 @@ func (p *Planner) holdAutoIncrementKeys(
 				continue
 			}
 			held, kept := p.droppedWithRemoval(diff, keys, table, field.Name, ahead)
-			if !keys.stopsFirst(diff, table, field.Name, held, kept) {
+			if kept && !keys.stopsFirst(diff, table, field.Name, held) {
 				keys.lose(table.TableName, field.Name, held)
 				continue
 			}
@@ -360,14 +360,14 @@ func narrowest(keys []currentKey) []currentKey {
 	return []currentKey{slices.MinFunc(keys, func(a, b currentKey) int { return cmp.Compare(len(a.columns), len(b.columns)) })}
 }
 
-// stopsFirst reports an AUTO_INCREMENT column table drops that cannot keep its AUTO_INCREMENT
-// until then: it has no key left by that time, another column of the table takes the counter,
-// or one of the keys its statement drops lists a column the plan changes earlier. MySQL answers
+// stopsFirst reports an AUTO_INCREMENT column table drops that has a key until then and still
+// cannot keep its AUTO_INCREMENT that long: another column of the table takes the counter, or
+// one of the keys its statement drops lists a column the plan changes earlier. MySQL answers
 // 1170 to `MODIFY COLUMN w TEXT` under a key over w, and MariaDB answers 1072 to the drop of a
 // column under a key over several. A column that no primary key change holds back drops ahead
 // of the others its key lists instead; see [autoIncrementKeys.columnRemovals].
-func (k autoIncrementKeys) stopsFirst(diff *difftypes.SchemaDiff, table *difftypes.TableDiff, column string, held []currentKey, kept bool) bool {
-	if !kept || gainsCounter(table) {
+func (k autoIncrementKeys) stopsFirst(diff *difftypes.SchemaDiff, table *difftypes.TableDiff, column string, held []currentKey) bool {
+	if gainsCounter(table) {
 		return true
 	}
 	waits := slices.ContainsFunc(k.primaryKeyRemovals(diff, table.TableName), func(info difftypes.ConstraintRemovalInfo) bool {

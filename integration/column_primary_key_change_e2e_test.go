@@ -140,6 +140,57 @@ func TestCompatMigrateDiffColumnKeyE2E_AnAutoIncrementColumnBecomesTheKey(t *tes
 	}
 }
 
+// addedKeyColumnCases are tables that gain a column and a PRIMARY KEY clause over it.
+var addedKeyColumnCases = []struct {
+	name   string
+	first  string
+	second string
+	before string
+}{
+	{
+		name:   "the table has no key",
+		first:  "CREATE TABLE t (a int NOT NULL);\n",
+		second: "CREATE TABLE t (a int NOT NULL, b int NOT NULL, PRIMARY KEY (b));\n",
+	},
+	{
+		name:   "the key moves to the new column",
+		first:  "CREATE TABLE t (a int NOT NULL, PRIMARY KEY (a));\n",
+		second: "CREATE TABLE t (a int NOT NULL, b int NOT NULL, PRIMARY KEY (b));\n",
+		before: "a",
+	},
+	{
+		name:   "the new column takes the place of the key's",
+		first:  "CREATE TABLE t (a int NOT NULL, k int NOT NULL, PRIMARY KEY (k));\n",
+		second: "CREATE TABLE t (a int NOT NULL, b int NOT NULL, PRIMARY KEY (b));\n",
+		before: "k",
+	},
+}
+
+// TestCompatMigrateDiffColumnKeyE2E_AnAddedColumnIsTheKey holds the file to one primary key.
+// A column added with PRIMARY KEY and the key's own ADD PRIMARY KEY are two, and the server
+// refuses the second, MySQL and MariaDB with 1068. The last schema is asked for twice and has
+// to write nothing the second time.
+func TestCompatMigrateDiffColumnKeyE2E_AnAddedColumnIsTheKey(t *testing.T) {
+	for _, engine := range columnKeyEngines {
+		for _, test := range addedKeyColumnCases {
+			t.Run(engine.name+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+
+				pairs := readMigrationPairs(c, diffEngineSteps(c, "", engine.target(c), []string{test.first, test.second, test.second}))
+				target := engine.target(c)
+
+				c.Assert(pairs, qt.HasLen, 2)
+				applyEngineFile(c, target, engine.dialect, pairs[0].Up)
+				applyEngineFile(c, target, engine.dialect, pairs[1].Up)
+				c.Assert(heldColumns(c, target, engine.keyOf), qt.Equals, "b", qt.Commentf("%s", pairs[1].Up))
+				applyEngineFile(c, target, engine.dialect, pairs[1].Down)
+				c.Assert(heldColumns(c, target, engine.keyOf), qt.Equals, test.before, qt.Commentf("%s", pairs[1].Down))
+				applyEngineFile(c, target, engine.dialect, pairs[1].Up)
+			})
+		}
+	}
+}
+
 // TestCompatMigrateDiffColumnKeyE2E_AColumnBecomesTheKeyOnSQLServer holds the file
 // to a key on a column SQL Server would refuse it on while it is nullable. The rollback
 // names the key on a database the dev database is not, so the name has to be the file's

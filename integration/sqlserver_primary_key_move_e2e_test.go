@@ -38,6 +38,13 @@ var sqlServerKeyChangeCases = []struct {
 		after:  "PK:id,PK:k,UQ:u",
 	},
 	{
+		name:   "a named key moves to a new column",
+		first:  "CREATE TABLE t (id int NOT NULL, u int UNIQUE, CONSTRAINT t_pk PRIMARY KEY (id));\n",
+		second: "CREATE TABLE t (id int NOT NULL, k int NOT NULL, u int UNIQUE, CONSTRAINT t_new PRIMARY KEY (k));\n",
+		before: "PK:id,UQ:u",
+		after:  "PK:k,UQ:u",
+	},
+	{
 		name:   "a named constraint joins a table with a key",
 		first:  "CREATE TABLE t (id int PRIMARY KEY, a int);\n",
 		second: "CREATE TABLE t (id int PRIMARY KEY, a int, CONSTRAINT x UNIQUE (a));\n",

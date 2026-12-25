@@ -401,9 +401,8 @@ func (p *Planner) createForeignKeyAlterStatement(tableName, constraintName strin
 
 func (p *Planner) addNewTableColumns(
 	result []ast.Node,
+	diff *difftypes.SchemaDiff,
 	tableDiff *difftypes.TableDiff,
-	declared []schemamodel.Table,
-	vocabulary difftypes.UserTypeVocabulary,
 	semantics identifier.Semantics,
 	keys autoIncrementKeys,
 	taken *takeoverLedger,
@@ -413,7 +412,7 @@ func (p *Planner) addNewTableColumns(
 	// its own: a diff naming `app.users` against a schema that declares
 	// `reporting.users` must write no DDL, because the statement would apply
 	// cleanly to a relation nobody declared.
-	if findGeneratedTable(declared, tableDiff.TableName, semantics) == nil {
+	if findGeneratedTable(diff.DeclaredTables, tableDiff.TableName, semantics) == nil {
 		return result
 	}
 	// A key over several columns the plan adds reads them all, so the statement holding it
@@ -433,7 +432,11 @@ func (p *Planner) addNewTableColumns(
 		targetField := &column
 
 		{
-			columnNode := modelast.FromField(*targetField, vocabulary.Enums, p.targetDialect())
+			primaryKey, keyed := primaryKeyOfAddedColumn(diff, tableDiff.TableName, *targetField, semantics)
+			if keyed {
+				targetField.Primary, targetField.Nullable = false, false
+			}
+			columnNode := modelast.FromField(*targetField, diff.DeclaredUserTypes.Enums, p.targetDialect())
 			if columnNode.Comment != "" && !p.columnCommentRidesWithTheColumn() {
 				comments = append(comments, &ast.AlterTableNode{
 					Name:       tableDiff.TableName,
@@ -466,8 +469,18 @@ func (p *Planner) addNewTableColumns(
 				}
 			}
 
+			if keyed && p.isMySQLFamily() {
+				operations = slices.Concat(operations, taken.drops(primaryKey.Replaces), []ast.AlterOperation{
+					&ast.AddConstraintOperation{Constraint: p.primaryKeyAdditionNode(diff, primaryKey)},
+				})
+			}
+
 			if together {
 				joined = append(joined, operations...)
+				continue
+			}
+			if keyed && p.isMySQLFamily() {
+				result = append(result, oneStatement(tableDiff.TableName, operations...))
 				continue
 			}
 
@@ -1353,6 +1366,42 @@ func primaryKeyWrittenWithItsColumn(diff *difftypes.SchemaDiff, table, column st
 	return difftypes.ConstraintAdditionInfo{}
 }
 
+// primaryKeyOfAddedColumn answers the primary key addition of diff over column alone, where
+// table gains column as its primary key. The addition carries what the column does not: the
+// name SQL Server and Oracle keep, the access method, the settings and the comment. So the
+// column is added without PRIMARY KEY, and only the addition writes the key; the servers
+// refuse a second one, MySQL and MariaDB with 1068.
+//
+// The MySQL family writes both in one statement ([Planner.writesKeyWithAddedColumn]), since an
+// AUTO_INCREMENT column has to be a key from the start.
+func primaryKeyOfAddedColumn(
+	diff *difftypes.SchemaDiff,
+	table string,
+	column schemamodel.Field,
+	semantics identifier.Semantics,
+) (difftypes.ConstraintAdditionInfo, bool) {
+	at := slices.IndexFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
+		return column.Primary && add.Type == "PRIMARY KEY" && add.RenamedFrom == "" &&
+			len(add.Columns) == 1 && add.Columns[0] == column.Name && objectlookup.Same(add.TableName, table, semantics)
+	})
+	if at < 0 {
+		return difftypes.ConstraintAdditionInfo{}, false
+	}
+	return diff.ConstraintsAdded[at], true
+}
+
+// writesKeyWithAddedColumn reports a primary key addition the ADD COLUMN of its one column
+// has already written; see [primaryKeyOfAddedColumn].
+func (p *Planner) writesKeyWithAddedColumn(diff *difftypes.SchemaDiff, add difftypes.ConstraintAdditionInfo, semantics identifier.Semantics) bool {
+	return p.isMySQLFamily() && slices.ContainsFunc(diff.TablesModified, func(table difftypes.TableDiff) bool {
+		return objectlookup.Same(table.TableName, add.TableName, semantics) &&
+			slices.ContainsFunc(table.ColumnsAdded, func(column schemamodel.Field) bool {
+				written, ok := primaryKeyOfAddedColumn(diff, table.TableName, column, semantics)
+				return ok && written.Identity == add.Identity
+			})
+	})
+}
+
 func (p *Planner) removeColumns(
 	result []ast.Node,
 	tableDiff *difftypes.TableDiff,
@@ -1627,7 +1676,7 @@ func (p *Planner) changeColumns(
 			return result, err
 		}
 	}
-	result = p.addNewTableColumns(result, table, diff.DeclaredTables, diff.DeclaredUserTypes, semantics, keys, taken)
+	result = p.addNewTableColumns(result, diff, table, semantics, keys, taken)
 	return p.modifyExistingColumns(result, diff, &changed, semantics, holders, taken, keys)
 }
 
@@ -3618,10 +3667,10 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 		if add.Type != "PRIMARY KEY" || add.TableName == "" || len(add.Columns) == 0 {
 			continue
 		}
-		// The CREATE TABLE holds it (see [isPrimaryKeyConstraint]), or the column's
-		// MODIFY does.
+		// The CREATE TABLE holds it (see [isPrimaryKeyConstraint]), or the column's own
+		// statement does.
 		if objectlookup.Contains(created, add.TableName, state.semantics) ||
-			keyWrittenWithItsColumn(diff, add, state.semantics) {
+			keyWrittenWithItsColumn(diff, add, state.semantics) || p.writesKeyWithAddedColumn(diff, add, state.semantics) {
 			state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
 			continue
 		}
@@ -3644,22 +3693,9 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 			state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
 			continue
 		}
-		// The deferral rides with the key: Oracle, which this planner also
-		// serves, defers a key (stokaro/ptah#3824). So does the access method,
-		// which MariaDB keeps (stokaro/ptah#3853), and so do the settings
-		// owners keep on the key, which the MySQL family writes in its
-		// definition.
-		primaryKey := ast.NewPrimaryKeyConstraint(add.Columns...)
-		if primaryKeyNames.Get(p.targetDialect()) == "" {
-			// SQL Server and Oracle keep the name, and a later file and the
-			// rollback have to name it. MySQL and MariaDB name every key PRIMARY.
-			primaryKey.Name = add.Name
-		}
-		primaryKey.Deferrable, primaryKey.Initially = add.Deferrable, add.Initially
-		primaryKey.UsingMethod = add.UsingMethod
-		primaryKey.Facets = p.primaryKeyFacetsForAddition(add, diff)
-		primaryKey.Comment = add.Comment
-		alter := withTakeovers(add.TableName, state.taken.drops(add.Replaces), &ast.AddConstraintOperation{Constraint: primaryKey})
+		alter := withTakeovers(add.TableName, state.taken.drops(add.Replaces), &ast.AddConstraintOperation{
+			Constraint: p.primaryKeyAdditionNode(diff, add),
+		})
 		if info, modified := state.removalByTableName[add.Identity]; modified {
 			result = p.dropReplacedPrimaryKey(result, alter, info, state)
 		}
@@ -3671,6 +3707,24 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 		state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
 	}
 	return result
+}
+
+// primaryKeyAdditionNode is the primary key add describes, with everything it carries. The
+// deferral rides with the key: Oracle, which this planner also serves, defers a key
+// (stokaro/ptah#3824). So does the access method, which MariaDB keeps (stokaro/ptah#3853), and
+// so do the settings owners keep on the key, which the MySQL family writes in its definition.
+func (p *Planner) primaryKeyAdditionNode(diff *difftypes.SchemaDiff, add difftypes.ConstraintAdditionInfo) *ast.ConstraintNode {
+	primaryKey := ast.NewPrimaryKeyConstraint(add.Columns...)
+	if primaryKeyNames.Get(p.targetDialect()) == "" {
+		// SQL Server and Oracle keep the name, and a later file and the
+		// rollback have to name it. MySQL and MariaDB name every key PRIMARY.
+		primaryKey.Name = add.Name
+	}
+	primaryKey.Deferrable, primaryKey.Initially = add.Deferrable, add.Initially
+	primaryKey.UsingMethod = add.UsingMethod
+	primaryKey.Facets = p.primaryKeyFacetsForAddition(add, diff)
+	primaryKey.Comment = add.Comment
+	return primaryKey
 }
 
 // addNamedConstraintsByKind refuses an addition the record-driven passes could

@@ -115,7 +115,7 @@ func (p *Planner) replacesKeyInOneStatement(diff *difftypes.SchemaDiff, add diff
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	return add.Type == "PRIMARY KEY" && add.TableName != "" && len(add.Columns) > 0 && add.RenamedFrom == "" &&
 		!objectlookup.Contains(diff.TablesAdded.Names(), add.TableName, semantics) &&
-		!keyWrittenWithItsColumn(diff, add, semantics)
+		!keyWrittenWithItsColumn(diff, add, semantics) && !p.writesKeyWithAddedColumn(diff, add, semantics)
 }
 
 // additionOf answers the addition of the primary key key removes, which a replacement

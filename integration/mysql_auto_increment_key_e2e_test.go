@@ -258,5 +258,19 @@ func TestCompatMigrateDiffE2E_AnAutoIncrementColumnBesideItsNeighbors(t *testing
 			rows: "SELECT CAST(k AS CHAR) FROM t",
 			to:   "CREATE TABLE t (k int PRIMARY KEY, b int NOT NULL AUTO_INCREMENT, UNIQUE KEY u (b));\n",
 		},
+		{
+			name: "an added column replacing the AUTO_INCREMENT primary key column",
+			from: "CREATE TABLE t (id int NOT NULL AUTO_INCREMENT, k int, PRIMARY KEY (id));\n",
+			seed: "INSERT INTO t (k) VALUES (1), (2);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (order_id int NOT NULL AUTO_INCREMENT, k int, PRIMARY KEY (order_id));\n",
+		},
+		{
+			name: "the primary key and AUTO_INCREMENT moving to an added column",
+			from: "CREATE TABLE t (id int NOT NULL AUTO_INCREMENT, k int, PRIMARY KEY (id));\n",
+			seed: "INSERT INTO t (k) VALUES (1), (2);\n",
+			rows: "SELECT CAST(k AS CHAR) FROM t",
+			to:   "CREATE TABLE t (id int NOT NULL, order_id int NOT NULL AUTO_INCREMENT, k int, PRIMARY KEY (order_id));\n",
+		},
 	})
 }
