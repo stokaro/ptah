@@ -179,20 +179,33 @@ func TestSerialSequenceTypeE2E_DeclaredByAnotherDatabase(t *testing.T) {
 }
 
 // TestSerialSequenceTypeE2E_ExcludedSequence excludes the sequence by name. The column stays in
-// the run and the sequence does not, so it keeps its type whatever the column does.
+// the run and the sequence does not, so it keeps its type whatever the column does, and stays
+// where the column stops drawing from it.
 func TestSerialSequenceTypeE2E_ExcludedSequence(t *testing.T) {
 	tests := []struct {
-		name  string
-		setup string
+		name   string
+		setup  string
+		column string
+		want   string
 	}{
-		{name: "left behind", setup: "CREATE TABLE t (id serial PRIMARY KEY, n text); ALTER TABLE t ALTER COLUMN id TYPE bigint;"},
-		{name: "SERIAL to BIGSERIAL", setup: "CREATE TABLE t (id serial PRIMARY KEY, n text);"},
+		{
+			name: "left behind", setup: "CREATE TABLE t (id serial PRIMARY KEY, n text); ALTER TABLE t ALTER COLUMN id TYPE bigint;",
+			column: "bigserial", want: "bigint over integer to 2147483647 at none",
+		},
+		{
+			name: "SERIAL to BIGSERIAL", setup: "CREATE TABLE t (id serial PRIMARY KEY, n text);",
+			column: "bigserial", want: "bigint over integer to 2147483647 at none",
+		},
+		{
+			name: "SERIAL to a plain integer", setup: "CREATE TABLE t (id serial PRIMARY KEY, n text);",
+			column: "integer", want: "integer over integer to 2147483647 at none",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			database := serialSequenceDatabase(c, test.setup)
-			schema := serialSequenceSchema(c, "CREATE TABLE t (id bigserial PRIMARY KEY, n text);")
+			schema := serialSequenceSchema(c, "CREATE TABLE t (id "+test.column+" PRIMARY KEY, n text);")
 			apply := []string{
 				"schema", "apply", "--db-url", database, "--schema-file", schema, "--exclude", "public.t_id_seq[type=sequence]", "--auto-approve",
 			}
@@ -200,7 +213,7 @@ func TestSerialSequenceTypeE2E_ExcludedSequence(t *testing.T) {
 			_, diagnostics, err := runPtahSplitStreams(c.Context(), apply)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", diagnostics))
-			c.Assert(catalogReadBack(c, database, []string{serialSequenceRead}), qt.DeepEquals, [][]string{{"bigint over integer to 2147483647 at none"}})
+			c.Assert(catalogReadBack(c, database, []string{serialSequenceRead}), qt.DeepEquals, [][]string{{test.want}})
 			again, diagnostics, err := runPtahSplitStreams(c.Context(), apply)
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", diagnostics))
 			c.Assert(again, qt.Equals, "Schema is synced, no changes to be made.\n")

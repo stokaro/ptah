@@ -294,6 +294,32 @@ func TestSerialSequenceType_ALeavingSequenceKeepsItsType(t *testing.T) {
 	}
 }
 
+// TestSerialSequenceType_AnExcludedSequenceStays declares a serial column as a plain integer. The
+// plan drops the sequence with the default, unless a selector takes the sequence out of the run.
+func TestSerialSequenceType_AnExcludedSequenceStays(t *testing.T) {
+	const dropDefault = `ALTER TABLE "public"."t" ALTER COLUMN "id" DROP DEFAULT`
+	tests := []struct {
+		name string
+		held catalog.Column
+		want []string
+	}{
+		{
+			name: "in the run", held: serialColumn("integer", "int4", ""),
+			want: []string{dropDefault, `DROP SEQUENCE "public"."t_id_seq"`},
+		},
+		{name: "excluded", held: excluded(serialColumn("integer", "int4", "")), want: []string{dropDefault}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			diff := serialDiff(c, platform.Postgres, "public", schemamodel.Field{Type: "integer"}, test.held)
+
+			c.Assert(serialPlan(c, platform.Postgres, diff), qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // TestSerialSequenceType_AnAnnotatedPlanDescribesEachStatement plans the sequence alone in the
 // style that says what each statement does. The column has no statement, so nothing describes one.
 func TestSerialSequenceType_AnAnnotatedPlanDescribesEachStatement(t *testing.T) {

@@ -1059,8 +1059,9 @@ type Column struct {
 	OwnedSequenceType string `json:"owned_sequence_type,omitempty"`
 	// OwnedSequenceExcluded reports that an exclude selector names
 	// [Column.OwnedSequence] itself, with the column still described. A
-	// comparison then leaves the sequence's type alone, whatever the column
-	// changes to. It is a fact about the selection, never serialized.
+	// comparison then leaves the sequence alone, whatever the column changes
+	// to: it neither changes its type nor drops it. It is a fact about the
+	// selection, never serialized.
 	OwnedSequenceExcluded bool `json:"-"`
 
 	// DefaultSequenceSchema and DefaultSequence name the sequence the

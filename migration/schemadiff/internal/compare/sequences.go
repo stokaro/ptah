@@ -240,6 +240,8 @@ func sequenceOwnedBy(sequence catalog.Sequence, table catalog.Table, column stri
 // column over finds it when a name holds a dot. Where dialect compares the type of
 // such a sequence, it carries that type, so a rollback builds the sequence it takes
 // away rather than a bigint one.
+//
+// A sequence an exclude selector names stays, and the column only stops drawing from it.
 func ColumnSequencesLeaving(database *catalog.Database, diff *difftypes.SchemaDiff, dialect string, semantics identifier.Semantics) {
 	if database == nil {
 		return
@@ -264,7 +266,8 @@ func ColumnSequencesLeaving(database *catalog.Database, diff *difftypes.SchemaDi
 		for _, columnDiff := range tableDiff.ColumnsModified {
 			for _, column := range table.Columns {
 				if semantics.ColumnIdentityKey(column.Name) == semantics.ColumnIdentityKey(columnDiff.ColumnName) &&
-					column.OwnedSequence != "" && column.IsAutoIncrement && defaultLeaves(columnDiff) && !declared(table.Schema, column.OwnedSequence) {
+					column.OwnedSequence != "" && !column.OwnedSequenceExcluded && column.IsAutoIncrement &&
+					defaultLeaves(columnDiff) && !declared(table.Schema, column.OwnedSequence) {
 					diff.SequencesRemoved = append(diff.SequencesRemoved, schemamodel.Sequence{
 						Name: column.OwnedSequence, Schema: table.Schema, OwnedBy: tableref.Column("", table.Name, column.Name),
 						AsType: sequenceType(column),

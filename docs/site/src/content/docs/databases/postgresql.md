@@ -1353,7 +1353,8 @@ the column. CockroachDB and YugabyteDB plan nothing for the type of a sequence.
 Where the desired schema is another database, a `SERIAL` column asks for a sequence of
 its own type, whatever type the sequence of that database was left with. A sequence
 that `--exclude` names, as in `--exclude 'public.t_id_seq[type=sequence]'`, keeps its
-type while the column changes.
+type while the column changes. It also stays where the column becomes a plain `integer`
+or `bigint`. The column then only loses its default.
 
 A `numeric` column that declares no precision holds any number. So `numeric` declared
 `numeric(10,2)` is a change rated as a narrowing, and `numeric(10,2)` declared `numeric`
