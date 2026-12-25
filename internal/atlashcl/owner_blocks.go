@@ -223,17 +223,19 @@ func (p *parser) referencedSchemaAndName(block *hclsyntax.Block) (schema, name s
 		// A written `schema = ""` conflicts with a schema label too, as the
 		// extension block always read it, where objectSchemaAndName ignores
 		// an empty attribute.
-		if written && schema != block.Labels[0] {
+		labeled := p.schemaNames.of(block.Labels[0])
+		if written && schema != labeled {
 			return "", "", p.blockError(block, "%s %q schema label conflicts with schema attribute %q", block.Type, block.Labels[1], schema)
 		}
-		return block.Labels[0], block.Labels[1], nil
+		return labeled, block.Labels[1], nil
 	default:
 		return "", "", p.blockError(block, "%s block requires one or two name labels", block.Type)
 	}
 }
 
 // schemaReference reads an attribute that names one schema: a string, a
-// string template it evaluates, `schema.<name>` or `schema["<name>"]`. A
+// string template it evaluates, `schema.<label>` or `schema["<label>"]`, which
+// names the schema the block of that label declares. A
 // schema is named by one label, so a qualified reference, a reference to
 // another type, and any other expression are refused.
 func (p *parser) schemaReference(block *hclsyntax.Block, attr *hclsyntax.Attribute) (string, error) {
@@ -246,8 +248,8 @@ func (p *parser) schemaReference(block *hclsyntax.Block, attr *hclsyntax.Attribu
 	}
 	if traversal, diags := hcl.AbsTraversalForExpr(attr.Expr); !diags.HasErrors() && len(traversal) == 2 &&
 		traversal.RootName() == "schema" {
-		if name, ok := traversalPart(traversal[1]); ok {
-			return name, nil
+		if label, ok := traversalPart(traversal[1]); ok {
+			return p.schemaNames.of(label), nil
 		}
 	}
 	return "", p.blockError(block, "%s attribute %q must be a string template or exact schema reference", block.Type, attr.Name)
@@ -409,7 +411,7 @@ func (p *parser) ownerValues(block *hclsyntax.Block, shape hclext.Shape, name st
 			// The reference this package reads anywhere, so a policy's
 			// `on` reads as a trigger's does; one to another type of
 			// object reads as none.
-			text := objectRefName(p.optionalRawExpr(block.Body.Attributes[attribute.Name]), attribute.Refers)
+			text := p.objectRefName(p.optionalRawExpr(block.Body.Attributes[attribute.Name]), attribute.Refers)
 			if text == "" {
 				return nil, nil, p.blockError(block, "%s %q requires %s", block.Type, name, attribute.Name)
 			}
@@ -569,7 +571,7 @@ func (p *parser) referenceElement(expr hclsyntax.Expression, refers string) (hcl
 	if len(parts) == 1 {
 		return hclext.Reference{Kind: refers, Name: parts[0]}, "", true
 	}
-	return hclext.Reference{Kind: refers, Schema: parts[0], Name: parts[1]}, "", true
+	return hclext.Reference{Kind: refers, Schema: p.schemaNames.of(parts[0]), Name: parts[1]}, "", true
 }
 
 // stringReference reads an expression that evaluates to a string in ctx as

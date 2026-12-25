@@ -215,6 +215,13 @@ type Options struct {
 	// is merged: a `hypertable` block and its table may sit in different
 	// files. Unexported for the reason collect is.
 	deferTableSettings func(atlashcl.TableSetting)
+
+	// schemaNames are the names the `schema` blocks of every HCL file one
+	// source, or several sources of one variable scope, declare, nil before
+	// they are read. A table of one file may name a schema block of another,
+	// and each file is parsed on its own. Unexported for the reason collect
+	// is.
+	schemaNames *atlashcl.SchemaNames
 }
 
 // schemaBlockCollector accumulates the top-level `schema` blocks of one load.
@@ -697,6 +704,7 @@ func parseSchemaFile(ctx context.Context, resolved string, opts Options) (*schem
 			RecordIgnored:      ignoredNameReporter(ctx, opts.ReportIgnored),
 			RecordSchemaBlock:  opts.recordSchemaBlock(),
 			DeferTableSettings: opts.deferTableSettings,
+			SchemaNames:        opts.declaredSchemaNames(),
 			Vars:               opts.Vars,
 			VarValues:          opts.VarValues,
 			CoverageVocabulary: opts.CoverageVocabulary,
@@ -763,6 +771,10 @@ func loadSchemaDir(ctx context.Context, dir string, opts Options) (*schemamodel.
 		return script.read(ctx, opts)
 	}
 
+	opts, err = opts.withSchemaNames(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
 	merged := &schemamodel.Database{}
 	document := sqlschema.NewDocument(merged)
 	var settings []atlashcl.TableSetting
@@ -955,6 +967,16 @@ func LoadSources(ctx context.Context, sources []Source, opts Options) (*schemamo
 		if readsAsLoad(opts) {
 			return loadSourcesAsLoad(ctx, sources, opts)
 		}
+		var shared []string
+		for i, source := range sources {
+			if !source.VarsScoped {
+				shared = append(shared, paths[i])
+			}
+		}
+		opts, err := opts.withSchemaNames(ctx, shared...)
+		if err != nil {
+			return nil, err
+		}
 		merged := &schemamodel.Database{}
 		document := sqlschema.NewDocument(merged)
 		for _, source := range sources {
@@ -1007,6 +1029,70 @@ func loadSourceInto(ctx context.Context, source Source, opts Options, merged *sc
 	return schemamerge.Append(merged, db)
 }
 
+// withSchemaNames returns opts carrying the names the `schema` blocks of every
+// HCL file of paths declare, a directory standing for its files. Names read
+// already are kept: they cover the files this call reads.
+func (o Options) withSchemaNames(ctx context.Context, paths ...string) (Options, error) {
+	if o.schemaNames != nil {
+		return o, nil
+	}
+	names := &atlashcl.SchemaNames{}
+	for _, path := range hclFiles(paths) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			// The load reads the file again and reports why it cannot.
+			continue
+		}
+		read, err := atlashcl.ReadSchemaNames(ctx, data, path, atlashcl.Options{Vars: o.Vars, VarValues: o.VarValues})
+		if err != nil {
+			// So does a file whose variables or schema blocks do not read: its
+			// own parse evaluates them first and refuses the file.
+			continue
+		}
+		if err := names.Merge(read); err != nil {
+			return Options{}, err
+		}
+	}
+	o.schemaNames = names
+	return o, nil
+}
+
+// declaredSchemaNames is what [Options.withSchemaNames] read, empty for a load
+// of one file, whose parse reads its own.
+func (o Options) declaredSchemaNames() atlashcl.SchemaNames {
+	if o.schemaNames == nil {
+		return atlashcl.SchemaNames{}
+	}
+	return *o.schemaNames
+}
+
+// hclFiles is the HCL files among paths, a directory standing for the files
+// the load reads from it. A path the load refuses gives none, and the load
+// says why.
+func hclFiles(paths []string) []string {
+	var files []string
+	for _, path := range paths {
+		resolved, isDir, err := statSchemaPath(path)
+		if err != nil {
+			continue
+		}
+		if !isDir {
+			if strings.EqualFold(filepath.Ext(resolved), dirHCLExtension) {
+				files = append(files, resolved)
+			}
+			continue
+		}
+		names, format, err := schemaDirFiles(resolved)
+		if err != nil || format != schemaDirFormatHCL {
+			continue
+		}
+		for _, name := range names {
+			files = append(files, filepath.Join(resolved, name))
+		}
+	}
+	return files
+}
+
 // apply narrows opts to this source's variable scope. An unscoped source keeps
 // the load-wide values untouched, which is what every caller that never met a
 // data source gets.
@@ -1016,6 +1102,9 @@ func (s Source) apply(opts Options) Options {
 	}
 	opts.Vars = nil
 	opts.VarValues = s.VarValues
+	// The names may come from the variables, so they are read again with this
+	// source's own.
+	opts.schemaNames = nil
 	return opts
 }
 

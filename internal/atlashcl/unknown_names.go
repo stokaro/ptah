@@ -50,11 +50,12 @@ type IgnoredName struct {
 
 // SchemaBlock is one top-level `schema` block a document declared.
 //
-// It carries the label and the position rather than a count, because the caller
+// It carries the name and the position rather than a count, because the caller
 // that refuses a document has to name the blocks it counted: "more than one
 // schema" with no positions leaves an operator grepping a generated file.
 type SchemaBlock struct {
-	// Name is the block's single label.
+	// Name is the schema the block declares: its `name` attribute, and its
+	// label without one. See [SchemaNames].
 	Name string
 	// Filename and Line locate the block.
 	Filename string
@@ -247,14 +248,14 @@ func (p *parser) droppedSchemaRoot() (cty.Value, bool) {
 //
 // A block with anything other than one label is skipped rather than refused
 // here; parseSchema still reports it when the walk arrives.
-func declaredSchemaBlocks(body *hclsyntax.Body) []SchemaBlock {
+func (p *parser) declaredSchemaBlocks(body *hclsyntax.Body) []SchemaBlock {
 	blocks := make([]SchemaBlock, 0)
 	for _, block := range body.Blocks {
 		if block.Type != droppedSchemaNamespace || len(block.Labels) != 1 {
 			continue
 		}
 		blocks = append(blocks, SchemaBlock{
-			Name:     block.Labels[0],
+			Name:     p.schemaNames.of(block.Labels[0]),
 			Filename: block.TypeRange.Filename,
 			Line:     block.TypeRange.Start.Line,
 		})
@@ -262,14 +263,16 @@ func declaredSchemaBlocks(body *hclsyntax.Body) []SchemaBlock {
 	return blocks
 }
 
-// schemaBlockNames projects [declaredSchemaBlocks] onto the labels the dropped
-// body scope binds.
-func schemaBlockNames(blocks []SchemaBlock) []string {
-	names := make([]string, 0, len(blocks))
-	for _, block := range blocks {
-		names = append(names, block.Name)
+// schemaBlockLabels collects the labels of the file's top-level `schema`
+// blocks, which are the names the dropped body scope binds.
+func schemaBlockLabels(body *hclsyntax.Body) []string {
+	labels := make([]string, 0)
+	for _, block := range body.Blocks {
+		if block.Type == droppedSchemaNamespace && len(block.Labels) == 1 {
+			labels = append(labels, block.Labels[0])
+		}
 	}
-	return names
+	return labels
 }
 
 // tolerateUnknownBlock accepts a block name this parser does not model.
