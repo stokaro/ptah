@@ -2806,13 +2806,25 @@ func (p *parser) typeReferenceName(raw string) (string, bool) {
 		return "", false
 	}
 	// A type named with its schema names that schema's block.
-	if schema, typeName, qualified := strings.Cut(name, "."); qualified {
-		name = typeName
-		if schema = p.unqualified(p.schemaName(schema)); schema != "" {
-			name = schema + "." + typeName
-		}
+	if label, typeName, qualified := strings.Cut(name, "."); qualified {
+		name = p.qualifiedTypeName(label, typeName)
 	}
 	return name, true
+}
+
+// qualifiedTypeName is the type typeName of the schema a reference names by
+// label, as it is written into SQL. The name a `schema` block gives in place
+// of its label is quoted where a bare one would read back as another name, or
+// as none: `Acme-1.mood` does not parse, and `Acme.mood` names schema acme.
+func (p *parser) qualifiedTypeName(label, typeName string) string {
+	switch schema := p.unqualified(p.schemaName(label)); schema {
+	case "":
+		return typeName
+	case label:
+		return schema + "." + typeName
+	default:
+		return tableref.CanonicalExact(schema, typeName)
+	}
 }
 
 // columnTypeName returns the column's type and whether it was written with

@@ -216,6 +216,34 @@ table "users" {
 	}
 }
 
+// TestSchemaBlockNameInATypeReference_HappyPath holds the schema of a type
+// reference to the name its block gives, quoted where a bare one would not
+// parse or would name another schema.
+func TestSchemaBlockNameInATypeReference_HappyPath(t *testing.T) {
+	tests := []struct {
+		name   string
+		tenant string
+		want   string
+	}{
+		{name: "a bare name", tenant: "acme_2", want: "acme_2.mood"},
+		{name: "a hyphen", tenant: "acme-1", want: `"acme-1".mood`},
+		{name: "upper case", tenant: "Acme", want: `"Acme".mood`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			db, err := atlashcl.ParseWithOptions(t.Context(), []byte(tenantDocument), "schema.hcl", atlashcl.Options{
+				HCL:       builtintest.Runtime().HCL(),
+				VarValues: map[string]string{"tenant": test.tenant},
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Check(fieldNamed(db, "m").Type, qt.Equals, test.want)
+		})
+	}
+}
+
 // TestSchemaBlockNameInAnOwnerBlock_HappyPath covers the schema references an
 // owner's block reads itself.
 func TestSchemaBlockNameInAnOwnerBlock_HappyPath(t *testing.T) {
