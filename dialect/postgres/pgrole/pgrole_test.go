@@ -359,3 +359,10 @@ func TestSettingsService_PlanFeatures_HappyPath(t *testing.T) {
 	c.Assert(result.Changes, qt.HasLen, 1)
 	c.Assert(result.Changes[0].Steps, qt.DeepEquals, []plangraph.StepID{steps[0].ID})
 }
+
+// A role stored as "reader" keeps its quotes, so its settings are changed and
+// not those of reader.
+func TestRoleName_KeepsQuotes(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(pgrole.RoleName(roleSubject(`"reader"`)), qt.Equals, `"reader"`)
+}

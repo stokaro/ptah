@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/sqlserverexec"
 	"ptah.run/internal/sqlservername"
 	"ptah.run/internal/sqlservertype"
+	"ptah.run/internal/tableref"
 	"ptah.run/internal/triggerdef"
 )
 
@@ -795,7 +796,7 @@ func sequenceIdentifier(name, schema string) string {
 	if schema == "" || strings.Contains(name, ".") {
 		return escapeQualifiedIdentifier(name)
 	}
-	return escapeQualifiedIdentifier(schema + "." + name)
+	return escapeQualifiedIdentifier(tableref.Canonical(schema, name))
 }
 
 // sequenceGuardCondition is the existence guard's condition on the schema
@@ -1004,7 +1005,7 @@ func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
 	}
 	r.w.WriteLinef("%s %s ON %s %s %s",
 		create,
-		escapeQualifiedIdentifier(node.Name),
+		triggerIdentifier(node.Name),
 		escapeQualifiedIdentifier(node.Table),
 		event,
 		terminateStatement(body),
@@ -1020,9 +1021,19 @@ func (r *Renderer) renderDropTrigger(node *ast.DropTriggerNode) error {
 	if node.IfExists {
 		parts = append(parts, "IF EXISTS")
 	}
-	parts = append(parts, escapeQualifiedIdentifier(node.Name))
+	parts = append(parts, triggerIdentifier(node.Name))
 	r.w.WriteLinef("%s;", strings.Join(parts, " "))
 	return nil
+}
+
+// triggerIdentifier writes a trigger's name, which may carry the schema of its
+// table as `dbo.Audit` does. A name that carries none is one stored name, so a
+// quote or bracket around it is part of it.
+func triggerIdentifier(name string) string {
+	if ref, ok := tableref.Parse(name); ok && ref.Qualified {
+		return sqlserverexec.QuoteQualifiedName([]string{ref.Schema, ref.Name})
+	}
+	return escapeIdentifier(name)
 }
 
 // renderCreateRole renders a T-SQL CREATE ROLE, and refuses a declaration
@@ -1371,7 +1382,7 @@ func splitTSQLPrivileges(privileges []string) (supported, unsupported []string) 
 // does not -- a wrong target either way.
 func grantTargetIdentifier(objectType, objectName string) string {
 	if strings.EqualFold(strings.TrimSpace(objectType), grantObjectTypeSchema) {
-		return "SCHEMA::" + escapeIdentifier(unquoteIdentifier(objectName))
+		return "SCHEMA::" + escapeIdentifier(objectName)
 	}
 	return escapeQualifiedIdentifier(objectName)
 }
@@ -1791,7 +1802,7 @@ func renderReferentialActions(ref *ast.ForeignKeyRef) string {
 func renderIndexParts(parts []ast.IndexPart) []string {
 	rendered := make([]string, 0, len(parts))
 	for _, part := range parts {
-		spec := escapeQualifiedIdentifier(part.Reference())
+		spec := escapeIdentifier(part.Name)
 		if part.Expr != "" {
 			spec = part.Expr
 		}
@@ -1859,8 +1870,10 @@ func escapeStringLiteral(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
+// escapeIdentifier brackets one stored name. A bracket or quote character the
+// name holds is part of the name and is never removed.
 func escapeIdentifier(identifier string) string {
-	return sqlserverexec.QuoteName(unquoteIdentifier(identifier))
+	return sqlserverexec.QuoteName(identifier)
 }
 
 func escapeQualifiedIdentifier(identifier string) string {

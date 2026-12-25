@@ -135,7 +135,7 @@ func ObjectNames(desired *schemamodel.Database, dialect string) []string {
 	}
 	for _, trigger := range desired.Triggers {
 		names = appendQualifiedIdentifier(names, trigger.Table)
-		names = appendQualifiedIdentifier(names, trigger.Name)
+		names = appendTriggerName(names, trigger.Name)
 	}
 	for _, constraint := range DeclaredConstraints(desired, dialect) {
 		names = append(names, constraint.Name)
@@ -144,6 +144,17 @@ func ObjectNames(desired *schemamodel.Database, dialect string) []string {
 		names = appendQualifiedIdentifier(names, FeatureName(ref))
 	}
 	return names
+}
+
+// appendTriggerName adds a trigger's name, and the schema it carries as
+// `dbo.Audit` does. A name that carries none is added as written, so a quote it
+// holds stays part of it: the server is asked about `"audit"` itself, which is
+// another trigger than audit (stokaro/ptah#7752).
+func appendTriggerName(names []string, name string) []string {
+	if ref, ok := tableref.Parse(name); ok && ref.Qualified {
+		return append(names, ref.Schema, ref.Name)
+	}
+	return append(names, name)
 }
 
 func targetIdentifierNames(

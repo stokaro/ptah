@@ -17,11 +17,12 @@ import (
 	"ptah.run/internal/tableref"
 )
 
-// QuoteIdentifier writes one identifier in backticks, doubling a backtick
-// inside it. An identifier already quoted in backticks, double quotes or
-// brackets is unquoted first, so a quoted spelling is not quoted twice.
+// QuoteIdentifier writes one stored name in backticks, doubling a backtick
+// inside it. The name is written as it is: a backtick, double quote or bracket
+// around it is part of the name, so a column stored as `"email"` is not the
+// column email.
 func QuoteIdentifier(identifier string) string {
-	return quote(unquote(identifier))
+	return quote(identifier)
 }
 
 // QuoteQualifiedIdentifier writes a name that may be schema-qualified, such as
@@ -108,21 +109,6 @@ func quote(identifier string) string {
 	return "`" + strings.ReplaceAll(identifier, "`", "``") + "`"
 }
 
-func unquote(identifier string) string {
-	if len(identifier) < 2 {
-		return identifier
-	}
-	switch {
-	case identifier[0] == '`' && identifier[len(identifier)-1] == '`':
-		return strings.ReplaceAll(identifier[1:len(identifier)-1], "``", "`")
-	case identifier[0] == '"' && identifier[len(identifier)-1] == '"':
-		return strings.ReplaceAll(identifier[1:len(identifier)-1], `""`, `"`)
-	case identifier[0] == '[' && identifier[len(identifier)-1] == ']':
-		return strings.ReplaceAll(identifier[1:len(identifier)-1], "]]", "]")
-	}
-	return identifier
-}
-
 // IndexDefinition is index from its kind to its options, as CREATE INDEX and
 // ALTER TABLE ... ADD INDEX both write it on dialect for a session with caps,
 // one token group per element; the comment is quoted by [QuoteString].
@@ -140,11 +126,8 @@ func IndexDefinition(dialect string, caps capability.Capabilities, index mysqlas
 	if prefix := mysqlindex.KindOf(index.Type).Prefix(); prefix != "" {
 		parts = append(parts, prefix)
 	}
-	// A primary key's column parts are quoted as the plain names they are,
-	// as its constraint always wrote them.
-	quoteColumn := QuoteQualifiedIdentifier
 	if index.Primary {
-		parts, quoteColumn = append(parts, "PRIMARY", "KEY"), QuoteIdentifier
+		parts = append(parts, "PRIMARY", "KEY")
 	} else {
 		parts = append(parts, "INDEX", QuoteIdentifier(index.Name))
 	}
@@ -153,7 +136,7 @@ func IndexDefinition(dialect string, caps capability.Capabilities, index mysqlas
 	}
 	keys := make([]string, 0, len(index.Parts))
 	for _, part := range index.Parts {
-		keys = append(keys, keyPart(part, quoteColumn))
+		keys = append(keys, keyPart(part))
 	}
 	columns := "(" + strings.Join(keys, ", ") + ")"
 	if index.Parser != "" {
@@ -202,7 +185,7 @@ func ValidateIndexParts(dialect string, index mysqlast.Index) error {
 	return nil
 }
 
-func keyPart(part mysqlast.IndexPart, quoteColumn func(string) string) string {
+func keyPart(part mysqlast.IndexPart) string {
 	if part.Expression != "" {
 		spec := "(" + part.Expression + ")"
 		if part.Descending {
@@ -210,7 +193,7 @@ func keyPart(part mysqlast.IndexPart, quoteColumn func(string) string) string {
 		}
 		return spec
 	}
-	spec := quoteColumn(part.Column)
+	spec := QuoteIdentifier(part.Column)
 	if part.Prefix != "" {
 		spec += " (" + part.Prefix + ")"
 	}

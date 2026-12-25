@@ -175,9 +175,8 @@ func withComment(comment, statement string) []string {
 	return []string{sqlutil.LineComment(strings.Join(strings.Fields(comment), " ")), statement}
 }
 
-// qualifiedIdentifier quotes each part separately, so a dot inside a name
-// stays part of that name. A part that arrives double-quoted is not quoted
-// twice.
+// qualifiedIdentifier quotes each stored name separately, so a dot inside a
+// name stays part of that name, and so does a quote character.
 func qualifiedIdentifier(schema, name string) string {
 	if strings.TrimSpace(schema) == "" {
 		return quotePart(name)
@@ -186,5 +185,5 @@ func qualifiedIdentifier(schema, name string) string {
 }
 
 func quotePart(part string) string {
-	return sqlident.Quote(platform.Postgres, sqlident.UnquoteDoubleQuoted(part))
+	return sqlident.Quote(platform.Postgres, part)
 }

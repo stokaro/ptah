@@ -382,7 +382,10 @@ func removedTableName(schema, name, dialect string) string {
 		schema = ""
 	}
 	schema = sqlident.CatalogName(dialect, schema)
-	if !spelledQuoted(schema) && !spelledQuoted(name) {
+	// Only a target with an unquoted fold spells a name with its quotes. On
+	// every other target the quotes are part of the stored name, so it is
+	// quoted like any other name that holds a quote (stokaro/ptah#7752).
+	if identifier.ForDialect(dialect).UnquotedFold == "" || !spelledQuoted(schema) && !spelledQuoted(name) {
 		return catalog.QualifyTableName(schema, name)
 	}
 	part := func(value string) string {

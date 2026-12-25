@@ -51,3 +51,27 @@ func TestObjectNames_FeatureObjectsThatHoldAName(t *testing.T) {
 		})
 	}
 }
+
+// A trigger name is asked about as written, so a quote it holds stays part of
+// it, and a schema it carries is asked about on its own. Read as a quoted
+// spelling, "audit" was asked about as audit, and the plan refused the trigger
+// and its namesake as one catalog identity (stokaro/ptah#7752).
+func TestObjectNames_TriggerNamesKeepTheirQuotes(t *testing.T) {
+	tests := []struct {
+		name    string
+		trigger string
+		want    []string
+	}{
+		{name: "a name holding quotes", trigger: `"audit"`, want: []string{"t", `"audit"`}},
+		{name: "a name holding brackets", trigger: "[audit]", want: []string{"t", "[audit]"}},
+		{name: "a name with a schema", trigger: "dbo.audit", want: []string{"t", "dbo", "audit"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := &schemamodel.Database{Triggers: []schemamodel.Trigger{{Name: test.trigger, Table: "t"}}}
+
+			c.Assert(identifiervalidation.ObjectNames(desired, "sqlserver"), qt.DeepEquals, test.want)
+		})
+	}
+}
