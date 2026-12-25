@@ -281,7 +281,7 @@ func compareWithDatabaseInfoReportingUndecidedAdditions(
 	// first describes the databases (stokaro/ptah#3789).
 	merged.ServerSchemas = merged.ServerSchemas || info.WholeServer
 	if merged.ServerSchemas && comparesServerDatabases(info.Dialect) {
-		if err := compare.RequireServerDatabases(desired); err != nil {
+		if err := schemaprep.RequireServerDatabases(desired); err != nil {
 			return nil, Diagnostics{}, err
 		}
 	}

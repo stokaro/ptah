@@ -871,6 +871,11 @@ func diffResolvedStates(
 	if scope.ForeignKeyIndexes, err = scopeForeignKeyIndexes(opts.Runtime, dialect); err != nil {
 		return comparedDiff{}, err
 	}
+	if fromState.WholeServer {
+		if err := requireServerDatabases(toState.Schema, scope); err != nil {
+			return comparedDiff{}, err
+		}
+	}
 	fromSide, toSide := scopeDiffStates(ctx, fromState, toState, scope, dialect, opts.Runtime)
 	if fromSide.err != nil {
 		return comparedDiff{}, fromSide.err

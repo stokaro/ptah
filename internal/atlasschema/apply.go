@@ -1059,6 +1059,11 @@ func projectLiveStates(
 		return scopedApplyStates{}, err
 	}
 	scope, desired = selection.scope, selection.desired
+	if target.Info.WholeServer {
+		if err := requireServerDatabases(desired, scope); err != nil {
+			return scopedApplyStates{}, err
+		}
+	}
 	scope.LiveKeys = atlasfilter.KeysOf(current)
 	scope.Bindings, err = scopeBindings(ctx, runtime, dialect, selection.identifiers, scope, databaseSide(current), generatedSide(desired))
 	if err != nil {
@@ -1075,6 +1080,21 @@ func projectLiveStates(
 		return scopedApplyStates{}, scoped.desiredErr
 	}
 	return scoped, nil
+}
+
+// requireServerDatabases is [schemaprep.RequireServerDatabases] for the desired
+// state of a whole server that a positive selection is about to narrow. A
+// selection keeps the objects of the databases it names and drops one that
+// names no database without a word, so the refusal the comparison gives comes
+// too late: with --schemas app, a file that forgets the database of table t is
+// planned as the drop of app.t. An object the exclusion leaves out is not asked
+// about.
+func requireServerDatabases(desired *schemamodel.Database, scope atlasfilter.Scope) error {
+	kept, _, err := atlasfilter.ExcludeGeneratedScopeReport(desired, scope)
+	if err != nil {
+		return err
+	}
+	return schemaprep.RequireServerDatabases(kept)
 }
 
 func scopeApplyStates(
@@ -1125,7 +1145,7 @@ func pairApplySchemas(
 	if current == nil || desired == nil || projectedCurrent == nil || projectedDesired == nil {
 		return
 	}
-	// A desired schema declares a database through a table as well as
+	// A desired schema declares a database through an object in it as well as
 	// through a schema block, as the comparison reads it.
 	currentKept, desiredKept := catalogSchemaNames(projectedCurrent), modelSchemaNames(schemaprep.ServerDatabases(projectedDesired))
 	projectedCurrent.Schemas = atlasfilter.PairSchemas(current.Schemas, projectedCurrent.Schemas, desiredKept, catalogSchemaName)

@@ -1312,10 +1312,14 @@ ptah-compat schema apply --url "mysql://root:pass@localhost:3306/" \
   --to file://schema.hcl --schema app --schema audit
 ```
 
-A database that a declared table is in counts as declared, with or without a
-`schema` block of its own. A table that names no database is refused, because
-the server has no database to create it in; the community binary refuses an
-HCL table without a schema too. Applied a second time, the plan is empty. The
+A database that any declared object is in counts as declared, with or without a
+`schema` block of its own: a table, a view, a function, a procedure, a trigger,
+declared rows or, on MariaDB, a sequence. So `CREATE VIEW reports.v AS SELECT 1`
+declares `reports`. A grant declares no database. A table, view, function,
+procedure or sequence that names no database is refused, also where `--schema`
+or `--include` selects databases, because the server has no database to create it
+in; the community binary refuses an HCL table without a schema too. Applied a
+second time, the plan is empty. The
 community binary v1.3.0 plans the table collation and the foreign key index a
 second time, measured on MySQL 8.4.11 and MariaDB 11.8.9.
 
