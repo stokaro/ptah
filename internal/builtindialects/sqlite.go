@@ -64,7 +64,7 @@ func sqlite() descriptor.Dialect {
 			OffsetOnlyLimit:  "-1",
 			Upsert:           descriptor.UpsertOnConflict,
 		},
-		Scripts: descriptor.Scripts{ClientDelimiters: true},
+		Scripts: descriptor.Scripts{ClientDelimiters: true, Bodies: descriptor.BodiesTriggerBlock},
 
 		// Migrations: what the migrator reads.
 		DDLTransactions: "transactional",

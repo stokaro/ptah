@@ -54,6 +54,29 @@ func TestAnalyze_RefusesAStatementBesideTextOnlyItsEngineReads(t *testing.T) {
 	}
 }
 
+// TestAnalyze_RefusesAStatementAfterANameSpelledBegin ends a CREATE where the
+// server ends it, so the DROP TABLE after it is a statement of its own.
+func TestAnalyze_RefusesAStatementAfterANameSpelledBegin(t *testing.T) {
+	for _, test := range []struct{ name, dialect, sql string }{
+		{"a parameter on PostgreSQL", "postgres",
+			"CREATE FUNCTION overlaps_now(begin timestamptz, finish timestamptz) RETURNS boolean LANGUAGE sql AS $$ SELECT now() BETWEEN $1 AND $2 $$;\nDROP TABLE users;"},
+		{"a parameter on CockroachDB", "cockroachdb",
+			"CREATE FUNCTION overlaps_now(begin timestamptz, finish timestamptz) RETURNS boolean LANGUAGE sql AS $$ SELECT now() BETWEEN $1 AND $2 $$;\nDROP TABLE users;"},
+		{"a trigger's column on PostgreSQL", "postgres",
+			"CREATE TRIGGER t AFTER UPDATE OF begin ON bookings FOR EACH ROW EXECUTE FUNCTION tf(); DROP TABLE users;"},
+		{"a trigger's column on SQLite", "sqlite",
+			"CREATE TRIGGER t2 AFTER UPDATE OF begin ON shifts BEGIN SELECT 1; END; DROP TABLE users;"},
+		{"a lambda's parameter on ClickHouse", "clickhouse",
+			"CREATE FUNCTION dur AS (begin, finish) -> dateDiff('second', begin, finish); DROP TABLE users;"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(codesIn(gatePass(t, pendingDirectory(test.sql), test.dialect)),
+				qt.DeepEquals, []string{"destructive/drop-table"})
+		})
+	}
+}
+
 // TestAnalyze_PassesTextTheServerDoesNotRun is the control: the same words in
 // a comment, a string, a quoted name or a stored body destroy nothing.
 func TestAnalyze_PassesTextTheServerDoesNotRun(t *testing.T) {
@@ -63,6 +86,8 @@ func TestAnalyze_PassesTextTheServerDoesNotRun(t *testing.T) {
 		{"a line comment on MySQL", "mysql", "SELECT 1; -- DROP TABLE users;\nSELECT 2;"},
 		{"a bracketed name on SQLite", "sqlite", "CREATE TABLE notes ([a; DROP TABLE users;] TEXT);"},
 		{"a string on MySQL", "mysql", "INSERT INTO notes VALUES ('it\\'s; DROP TABLE users;');"},
+		{"a trigger's body on SQLite", "sqlite", "CREATE TRIGGER t AFTER INSERT ON shifts BEGIN SELECT NEW.end; DELETE FROM users; END;"},
+		{"a standard body on PostgreSQL", "postgres", "CREATE PROCEDURE p(begin int) LANGUAGE sql BEGIN ATOMIC DELETE FROM users; DELETE FROM logs; END;"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

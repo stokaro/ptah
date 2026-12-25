@@ -90,14 +90,18 @@ func TestDescriptors_LexicalFactsAgreeWithTheSwitchesTheyReplace(t *testing.T) {
 	}
 }
 
-// TestDescriptors_BodiesAgreeWithTheSwitchTheyReplace pins Scripts.Bodies
-// against the switch of internal/sqlcompound, which read a T-SQL body on SQL
-// Server, a PL/SQL body on Oracle and YQL's bodies on YDB, and the
-// dialect-blind BEGIN ... END everywhere else.
-func TestDescriptors_BodiesAgreeWithTheSwitchTheyReplace(t *testing.T) {
+// TestDescriptors_Bodies pins the grammar internal/sqlcompound reads each
+// built-in dialect's bodies by. MySQL and MariaDB state none: their routine
+// grammar says that a body is one compound statement.
+func TestDescriptors_Bodies(t *testing.T) {
 	want := map[string]descriptor.Bodies{
-		platform.SQLServer: descriptor.BodiesTransactSQL,
-		platform.Oracle:    descriptor.BodiesPLSQL,
+		platform.Postgres:    descriptor.BodiesSQLStandard,
+		platform.YugabyteDB:  descriptor.BodiesSQLStandard,
+		platform.CockroachDB: descriptor.BodiesSQLStandard,
+		platform.SQLite:      descriptor.BodiesTriggerBlock,
+		platform.ClickHouse:  descriptor.BodiesNone,
+		platform.SQLServer:   descriptor.BodiesTransactSQL,
+		platform.Oracle:      descriptor.BodiesPLSQL,
 	}
 	for _, dialect := range builtindialects.Descriptors() {
 		t.Run(dialect.Name, func(t *testing.T) {
