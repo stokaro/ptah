@@ -1429,6 +1429,19 @@ mentions is never planned for removal. An `atlas.hcl` environment's `schemas`
 attribute restricts the universe the same way, and `--schema` outranks all of
 them.
 
+Where `--to` is a database too, and each URL reads one schema, the two are
+compared as one schema, whatever their names. The plan writes the name of the
+schema `--url` reads, and it never names the other one:
+
+```bash
+ptah-compat schema apply --url "$TARGET_URL&search_path=a" --to "$SOURCE_URL&search_path=b"
+```
+
+This brings schema `a` of the target to what schema `b` of the source holds. A
+schema `b` in the target is outside the run. `schema diff` compares two such
+URLs the same way, and so does `migrate diff`, whose current side is the schema
+the dev URL reads.
+
 Use `--tx-mode=file`, the default, to execute the generated plan in one
 transaction, or `--tx-mode=none` to execute statements without transaction
 wrapping. Those are the two values Atlas accepts here, spelled exactly; any

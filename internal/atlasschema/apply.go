@@ -1359,6 +1359,10 @@ func loadDesiredApplySchema(
 	if err := refuseServerScopeMismatch(connectionSide(conn.Info()), stateSide(state)); err != nil {
 		return nil, err
 	}
+	state, err = PlaceInCurrentScope(conn.Info(), state)
+	if err != nil {
+		return nil, err
+	}
 	if !state.Environment.IsZero() {
 		held, err := targetEnvironment(ctx, conn)
 		if err != nil {

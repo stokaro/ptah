@@ -3,6 +3,7 @@ package pgextension
 import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/schemaext"
 )
 
 // PlacementSchema is the schema the declaration installs the extension into,
@@ -13,6 +14,17 @@ func (v *DesiredExtension) PlacementSchema(objectidentity.ID) string {
 		return ""
 	}
 	return v.Schema
+}
+
+// WithInstallationSchema returns a copy of the declaration that installs the
+// extension into schema; see [schemaext.PlacedInstallation].
+func (v *DesiredExtension) WithInstallationSchema(schema string) schemaext.Value {
+	if v == nil {
+		return (*DesiredExtension)(nil)
+	}
+	placed := v.Copy()
+	placed.Schema = schema
+	return placed
 }
 
 // ProvidedCapabilities returns caps with what the extension subject names

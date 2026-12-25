@@ -36,6 +36,19 @@ type SchemaPlacement interface {
 	PlacementSchema(subject objectidentity.ID) string
 }
 
+// PlacedInstallation is a [SchemaPlacement] whose value states the schema
+// itself, because its object belongs to the whole database and its identity
+// names no schema, as an extension's installation schema does. A host that
+// pairs the contents of one schema with the contents of another places the
+// object in the schema it writes to.
+type PlacedInstallation interface {
+	Value
+	SchemaPlacement
+	// WithInstallationSchema returns an independent copy of the value
+	// installed in schema.
+	WithInstallationSchema(schema string) Value
+}
+
 // SchemaInstallation is an observed feature value of an object that belongs
 // to the whole database while the database installed it into one schema, as
 // PostgreSQL installs an extension. A host whose work is confined to one

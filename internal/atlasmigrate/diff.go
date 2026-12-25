@@ -668,6 +668,12 @@ func resolveDesiredState(
 	if err := atlasschema.RefuseServerScopeMismatch(conn.Info(), state); err != nil {
 		return atlassource.State{}, err
 	}
+	// The directory replays in the one schema a dev URL selects, and the
+	// migration is written for that schema's contents alone.
+	state, err = atlasschema.PlaceInCurrentScope(conn.Info(), state)
+	if err != nil {
+		return atlassource.State{}, fmt.Errorf("load --to schema: %w", err)
+	}
 	// generateDiff replays the migration directory on this connection next,
 	// and the replay resets it first. A --to database the URL comparison above
 	// could not match is compared live now, after it was read and before the
