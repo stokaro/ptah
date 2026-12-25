@@ -145,8 +145,8 @@ func CreatesTemporaryTable(dialect string, w []string, name TableName) bool {
 		return name.temporary
 	}
 	head := w[:table]
-	return (slices.Contains(head, "TEMP") || slices.Contains(head, "TEMPORARY")) &&
-		!(slices.Contains(head, "GLOBAL") && nameReadings.Get(dialect).temporary.globalPersists)
+	persists := slices.Contains(head, "GLOBAL") && nameReadings.Get(dialect).temporary.globalPersists
+	return !persists && (slices.Contains(head, "TEMP") || slices.Contains(head, "TEMPORARY"))
 }
 
 // IsZero reports the name of no table.

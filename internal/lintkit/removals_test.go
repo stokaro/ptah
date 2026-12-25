@@ -35,7 +35,15 @@ func TestRowsRemoved_HappyPath(t *testing.T) {
 		{"mysql", "DELETE FROM u, o USING users AS u JOIN orders o", []string{"delete USERS", "delete ORDERS"}},
 		{"sqlserver", "DELETE TOP (10) PERCENT FROM users", []string{"delete USERS"}},
 		{"sqlserver", "DELETE TOP (10) users", []string{"delete USERS"}},
+		{"sqlserver", "DELETE TOP 10 FROM users", []string{"delete USERS"}},
 		{"sqlserver", "DELETE u FROM dbo.users u", []string{"delete DBO.USERS"}},
+		{"mysql", "DELETE u FROM orders o, users u", []string{"delete USERS"}},
+		{"mysql", "DELETE o FROM users u USE INDEX (i), orders o", []string{"delete ORDERS"}},
+		{"sqlserver", "DELETE x FROM users u JOIN orders o ON o.id IN (SELECT x.id FROM old x) JOIN kept x ON 1 = 1", []string{"delete KEPT"}},
+		{"sqlserver", "DELETE o OUTPUT deleted.id, deleted.n o FROM orders o", []string{"delete ORDERS"}},
+		{"sqlserver", "DELETE a FROM users u CROSS APPLY (SELECT * FROM audit) a", []string{"delete "}},
+		{"sqlserver", "DELETE a FROM users u CROSS APPLY dbo.f(u.id) a", []string{"delete "}},
+		{"oracle", "DELETE FROM (SELECT * FROM users)", []string{"delete "}},
 		{"sqlserver", "DELETE users OUTPUT deleted.id", []string{"delete USERS"}},
 		{"clickhouse", "DELETE FROM users WHERE 1 SETTINGS mutations_sync = 1", []string{"delete USERS"}},
 
@@ -49,6 +57,10 @@ func TestRowsRemoved_HappyPath(t *testing.T) {
 			[]string{"merge USERS"}},
 		{"sqlserver", "WITH chosen AS (SELECT * FROM users) DELETE FROM chosen", []string{"delete USERS"}},
 		{"sqlserver", "WITH a AS (SELECT * FROM users), b AS (SELECT * FROM a) DELETE b", []string{"delete USERS"}},
+		{"sqlserver", "WITH chosen (id) AS (SELECT id FROM users) DELETE FROM chosen", []string{"delete USERS"}},
+		{"sqlserver", "WITH oldest AS (SELECT TOP 5 * FROM users ORDER BY id, n) DELETE oldest", []string{"delete USERS"}},
+		{"clickhouse", "WITH (SELECT 1) AS one DELETE FROM users", []string{"delete USERS"}},
+		{"sqlserver", "WITH users AS (SELECT * FROM users WHERE id > 5) DELETE users", []string{"delete USERS"}},
 		{"sqlserver", "WITH both AS (SELECT * FROM users u JOIN orders o ON 1 = 1) DELETE both", []string{"delete "}},
 
 		{"postgres", "MERGE INTO ONLY users t USING s ON true WHEN MATCHED THEN DELETE", []string{"merge USERS"}},
@@ -69,16 +81,24 @@ func TestRowsRemoved_HappyPath(t *testing.T) {
 func TestRowsRemoved_TakesNothing(t *testing.T) {
 	for _, test := range []struct{ dialect, sql string }{
 		{"postgres", "DELETE FROM users WHERE id = 1"},
+		{"sqlserver", "DELETE TOP (5) FROM users WHERE id = 1"},
+		{"postgres", "SELECT a, b delete FROM users"},
+		{"postgres", "EXPLAIN WITH gone AS (DELETE FROM users RETURNING id) SELECT * FROM gone"},
+		{"postgres", "CREATE RULE r AS ON UPDATE TO t DO INSTEAD WITH gone AS (DELETE FROM users RETURNING id) SELECT * FROM gone"},
 		{"postgres", "DELETE FROM users WHERE (true) AND (id = 1)"},
 		{"postgres", "DELETE FROM users WHERE id IN (SELECT id FROM old WHERE true)"},
 		{"postgres", "WITH gone AS (DELETE FROM users WHERE id = 1 RETURNING id) SELECT * FROM gone"},
 		{"postgres", "SELECT coalesce(delete, 1) FROM users"},
+		{"postgres", "SELECT 1, (delete) FROM users"},
 		{"postgres", "INSERT INTO users (delete, output) VALUES (1, 2)"},
 		{"postgres", "EXPLAIN (DELETE FROM users)"},
 		{"postgres", "CREATE RULE r AS ON INSERT TO users DO ALSO (DELETE FROM orders)"},
 		{"postgres", "CREATE TABLE t (delete int)"},
 		{"postgres", "MERGE INTO users t USING s ON true WHEN MATCHED THEN DO NOTHING"},
+		{"postgres", "MERGE INTO users t USING s ON true WHEN MATCHED AND delete THEN UPDATE SET a = 1"},
+		{"postgres", "MERGE INTO users t USING (SELECT CASE WHEN a THEN delete END AS n FROM s) s ON true WHEN MATCHED THEN UPDATE SET a = 1"},
 		{"oracle", "MERGE INTO users t USING s ON (t.id = s.id) WHEN MATCHED THEN UPDATE SET t.delete = 1 WHERE t.id = 2"},
+		{"oracle", "MERGE INTO users t USING s ON (t.id = s.id) WHEN MATCHED THEN UPDATE SET t.n = s.delete WHERE t.id = 2"},
 		{"sqlserver", "MERGE users AS t USING s ON t.id = [delete] WHEN MATCHED THEN UPDATE SET a = 1"},
 		{"mariadb", "ALTER TABLE users ADD UNIQUE (email)"},
 		{"mariadb", "ALTER IGNORE TABLE users ADD COLUMN n int"},
@@ -111,6 +131,8 @@ func TestTableDrops_HappyPath(t *testing.T) {
 		{"postgres", "ALTER TABLE t DROP a, DROP CONSTRAINT IF EXISTS ck", []string{"column: A", "constraint: CK"}},
 		{"postgres", "ALTER TABLE t DROP period, DROP index CASCADE", []string{"column: PERIOD", "column: INDEX"}},
 		{"postgres", "ALTER TABLE t DROP ttl", []string{"column: TTL"}},
+		{"", "ALTER TABLE t DROP ttl", []string{"column: TTL"}},
+		{"acme", "ALTER TABLE t DROP index", []string{"column: INDEX"}},
 		{"mysql", "ALTER TABLE t DROP PARTITION p0", []string{"partition: P0"}},
 		{"mysql", "ALTER TABLE t TRUNCATE PARTITION p0", []string{"partition: P0"}},
 		{"mysql", "ALTER TABLE t EXCHANGE PARTITION p0 WITH TABLE u", []string{"moved rows: EXCHANGE"}},
@@ -146,6 +168,8 @@ func TestTableDrops_TakesNothing(t *testing.T) {
 		{"oracle", "ALTER TABLE t DROP UNUSED COLUMNS"},
 		{"clickhouse", "ALTER TABLE t DELETE WHERE id = 1"},
 		{"clickhouse", "ALTER TABLE t MOVE PARTITION 1 TO DISK 'd'"},
+		{"acme", "ALTER TABLE t DROP ttl"},
+		{"clickhouse", "ALTER TABLE t ATTACH PARTITION 1 FROM u"},
 		{"clickhouse", "ALTER TABLE t MOVE"},
 		{"clickhouse", "ALTER TABLE t REPLACE PARTITION 1"},
 		{"sqlserver", "ALTER TABLE t DROP PERIOD FOR SYSTEM_TIME"},
@@ -185,6 +209,7 @@ func protectionsLost(dialect, sql string) []string {
 	for name, taken := range map[string]bool{
 		"not null": lintkit.DropsNotNull(words), "domain constraint": lintkit.DropsDomainConstraint(words), "identity": lintkit.DropsIdentity(words),
 		"storage": lintkit.RemovesStorage(words), "enum value": lintkit.RemovesEnumValue(words), "attribute": lintkit.DropsAttribute(words),
+		"row security": lintkit.DisablesRowSecurity(words), "forced row security": lintkit.UnforcesRowSecurity(words),
 	} {
 		if taken {
 			lost = append(lost, name)
@@ -206,6 +231,8 @@ func TestProtections_HappyPath(t *testing.T) {
 		{"postgres", "ALTER TYPE e DROP VALUE 'a'", "enum value"},
 		{"postgres", "DELETE FROM pg_enum WHERE enumlabel = 'a'", "enum value"},
 		{"postgres", "ALTER TYPE t DROP ATTRIBUTE a", "attribute"},
+		{"postgres", "ALTER TABLE t DISABLE ROW LEVEL SECURITY", "row security"},
+		{"postgres", "ALTER TABLE t NO FORCE ROW LEVEL SECURITY", "forced row security"},
 	} {
 		t.Run(test.sql, func(t *testing.T) {
 			c := qt.New(t)
@@ -225,6 +252,11 @@ func TestProtections_KeepsThem(t *testing.T) {
 		{"postgres", "ALTER DOMAIN (d) DROP NOT NULL"},
 		{"postgres", "ALTER DOMAIN d ADD CONSTRAINT ck CHECK (value > 0)"},
 		{"postgres", "ALTER TABLE t DROP identity"},
+		{"postgres", "ALTER TABLE t DROP value"},
+		{"postgres", "ALTER VIEW v ALTER COLUMN a DROP NOT NULL"},
+		{"postgres", "ALTER VIEW v ALTER COLUMN a DROP IDENTITY"},
+		{"postgres", "ALTER VIEW v DISABLE ROW LEVEL SECURITY"},
+		{"postgres", "ALTER VIEW v NO FORCE ROW LEVEL SECURITY"},
 		{"sqlserver", "ALTER DATABASE d MODIFY FILE f"},
 		{"sqlserver", "ALTER DATABASE d REMOVE LOG f"},
 		{"sqlserver", "ALTER SERVER ROLE REMOVE FILE f"},
@@ -258,12 +290,36 @@ func TestLostObject(t *testing.T) {
 		{"clickhouse", "DETACH VIEW PERMANENTLY", ""},
 		{"postgres", "DROP VIEW", ""},
 		{"postgres", `DROP "view" v`, ""},
+		{"sqlserver", "DROP [view] v", ""},
 		{"postgres", "DROP (view) v", ""},
 		{"acme", "DROP THING t", ""},
 	} {
 		t.Run(test.sql, func(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(lintkit.LostObject(test.dialect, written(test.dialect, test.sql)[0].Words), qt.Equals, test.want)
+		})
+	}
+}
+
+// Only a DETACH with PERMANENTLY takes the object away for good.
+func TestDetachedForGood(t *testing.T) {
+	for _, test := range []struct {
+		sql, kind, name string
+		want            bool
+	}{
+		{"DETACH TABLE t PERMANENTLY", "TABLE", "T", true},
+		{"DETACH TABLE IF EXISTS app.t ON CLUSTER c PERMANENTLY SYNC", "TABLE", "APP", true},
+		{"DETACH DICTIONARY d PERMANENTLY", "DICTIONARY", "D", true},
+		{"DETACH TABLE IF EXISTS app.t SYNC", "", "DETACH", false},
+		{"ALTER TABLE t DETACH PARTITION permanently", "", "ALTER", false},
+	} {
+		t.Run(test.sql, func(t *testing.T) {
+			c := qt.New(t)
+			words := written("clickhouse", test.sql)[0].Words
+			kind, at, ok := lintkit.DetachedForGood(words)
+			c.Assert(ok, qt.Equals, test.want)
+			c.Assert(kind, qt.Equals, test.kind)
+			c.Assert(words[at], qt.Equals, test.name)
 		})
 	}
 }

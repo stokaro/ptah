@@ -13,6 +13,7 @@
 package safety
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -265,29 +266,16 @@ func AssessRenderedWithCapabilities(
 	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
 		return nil, err
 	}
-	target := platform.NormalizeDialect(dialect)
-	if target == "" {
-		target = dialect
-	}
+	target := cmp.Or(platform.NormalizeDialect(dialect), dialect)
 	units, err := assessmentUnits(ctx, runtime, nodes, target, caps)
 	if err != nil {
 		return nil, err
 	}
-	result, err := renderer.Render(ctx, runtime, renderer.Request{Target: target, Capabilities: caps, Nodes: units, Form: renderer.FormText})
+	rendered, err := renderUnits(ctx, runtime, dialect, renderer.Request{Target: target, Capabilities: caps, Nodes: units, Form: renderer.FormText})
 	if err != nil {
 		return nil, err
 	}
-	_, err = result.SQLFragments()
-	if err != nil {
-		return nil, err
-	}
-	rendered := make([][]string, len(units))
-	var all []string
-	for i := range units {
-		statements := renderedFragmentStatements(result, i, dialect)
-		rendered[i] = statements
-		all = append(all, statements...)
-	}
+	all := slices.Concat(rendered...)
 	judgments, err := judgeStatements(ctx, runtime, target, all)
 	if err != nil {
 		return nil, err
@@ -333,6 +321,22 @@ func AssessRenderedWithCapabilities(
 		return nil, err
 	}
 	return assessments, nil
+}
+
+// renderUnits returns the statements each node of request renders.
+func renderUnits(ctx context.Context, runtime RenderingRuntime, dialect string, request renderer.Request) ([][]string, error) {
+	result, err := renderer.Render(ctx, runtime, request)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := result.SQLFragments(); err != nil {
+		return nil, err
+	}
+	rendered := make([][]string, len(request.Nodes))
+	for i := range request.Nodes {
+		rendered[i] = renderedFragmentStatements(result, i, dialect)
+	}
+	return rendered, nil
 }
 
 // renderedSubject names one rendered statement of a node. Raw SQL is named by

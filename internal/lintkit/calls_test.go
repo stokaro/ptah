@@ -22,6 +22,7 @@ func TestCallsUnknownFunction_HappyPath(t *testing.T) {
 		{"sqlserver", "UPDATE t SET n = [f](n)"},
 		{"postgres", "UPDATE t SET n = app.length(n)"},
 		{"postgres", "UPDATE t SET n = db.pg_catalog.length(n)"},
+		{"postgres", "UPDATE t SET n = pg_catalog.app.length(n)"},
 		{"postgres", "SELECT 1 FROM t JOIN u ON f(u.n)"},
 		{"postgres", "ALTER TABLE t ALTER COLUMN n TYPE text USING f(n)"},
 	} {
@@ -36,7 +37,7 @@ func TestCallsUnknownFunction_HappyPath(t *testing.T) {
 // list belongs to is no call, and a built-in does what its name says.
 func TestCallsUnknownFunction_OrdinaryStatement(t *testing.T) {
 	for _, test := range []struct{ dialect, sql string }{
-		{"postgres", "UPDATE t SET n = (n) + (1)"},
+		{"postgres", "UPDATE t SET n = (n) + (1) || (2) | (3) ^ (4)"},
 		{"postgres", "INSERT INTO t VALUES (1), (2)"},
 		{"sqlserver", "SELECT TOP 5 (n) FROM t"},
 		{"sqlserver", "SELECT TOP 9 (n) FROM t"},
@@ -81,6 +82,27 @@ func TestRunsUnread(t *testing.T) {
 		t.Run(test.sql, func(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(lintkit.RunsUnread(written(test.dialect, test.sql)[0].Words), qt.Equals, test.want)
+		})
+	}
+}
+
+// CreatesIndex reads the kind of index between CREATE and INDEX.
+func TestCreatesIndex(t *testing.T) {
+	for _, test := range []struct {
+		dialect, sql string
+		want         bool
+	}{
+		{"postgres", "CREATE INDEX i ON t (n)", true},
+		{"sqlserver", "CREATE UNIQUE NONCLUSTERED INDEX i ON t (n)", true},
+		{"mysql", "CREATE FULLTEXT INDEX i ON t (n)", true},
+		{"oracle", "CREATE BITMAP INDEX i ON t (n)", true},
+		{"mysql", "DROP INDEX i ON t", false},
+		{"postgres", "CREATE TABLE t (index int)", false},
+		{"postgres", "CREATE", false},
+	} {
+		t.Run(test.sql, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(lintkit.CreatesIndex(written(test.dialect, test.sql)[0].Words), qt.Equals, test.want)
 		})
 	}
 }

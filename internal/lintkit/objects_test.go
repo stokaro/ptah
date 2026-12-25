@@ -26,8 +26,14 @@ func TestObjectsOf_CreatedAgain(t *testing.T) {
 		{"a routine that is an aggregate", "postgres", "DROP ROUTINE f(int); CREATE AGGREGATE f(int) (SFUNC = int4pl, STYPE = int)"},
 		{"MariaDB's aggregate function", "mariadb",
 			"DROP FUNCTION f; CREATE AGGREGATE FUNCTION f(x INT) RETURNS INT BEGIN DECLARE CONTINUE HANDLER FOR NOT FOUND RETURN 1; END"},
+		{"a definer named temp", "mysql", "DROP VIEW v; CREATE DEFINER=temp@localhost VIEW v AS SELECT 1"},
+		{"a view named function", "postgres", "DROP VIEW function; CREATE VIEW function AS SELECT 1"},
+		{"a view dropped twice", "postgres", "DROP VIEW IF EXISTS v; DROP VIEW IF EXISTS v; CREATE VIEW v AS SELECT 1"},
+		{"a function beside a procedure", "mysql", "DROP FUNCTION f; DROP PROCEDURE f; CREATE FUNCTION f() RETURNS INT RETURN 1"},
 		{"a definer before the kind", "mysql", "DROP VIEW v; CREATE ALGORITHM=MERGE DEFINER=`a`@`%` SQL SECURITY INVOKER VIEW v AS SELECT 1"},
 		{"behind RESTRICT", "postgres", "DROP VIEW v RESTRICT; CREATE VIEW v AS SELECT 1"},
+		{"a trigger behind RESTRICT", "postgres",
+			"DROP TRIGGER t ON users RESTRICT; CREATE TRIGGER t AFTER INSERT ON users EXECUTE FUNCTION f()"},
 		{"on a cluster", "clickhouse", "DROP VIEW v ON CLUSTER c SYNC; CREATE VIEW v ON CLUSTER c AS SELECT 1"},
 		{"a drop that names no table", "sqlserver", "DROP TRIGGER t; CREATE TRIGGER t ON users AFTER INSERT AS SELECT 1"},
 		{"two overloads", "postgres", "DROP FUNCTION f(int); DROP FUNCTION f(text); " +
@@ -46,6 +52,8 @@ func TestObjectsOf_CreatedAgain(t *testing.T) {
 func TestObjectsOf_CreatedBefore(t *testing.T) {
 	for _, test := range []struct{ name, dialect, sql string }{
 		{"a view", "postgres", "CREATE VIEW v AS SELECT 1; DROP VIEW v"},
+		{"a view by its schema", "postgres", "CREATE VIEW v AS SELECT 1; DROP VIEW public.v"},
+		{"a sequence", "sqlserver", "CREATE SEQUENCE dbo.s; DROP SEQUENCE dbo.s"},
 		{"a function with its arguments", "postgres", "CREATE FUNCTION f(int) RETURNS int LANGUAGE sql AS 'SELECT 1'; DROP FUNCTION f(int)"},
 		{"a function without them", "postgres", "CREATE FUNCTION f(int) RETURNS int LANGUAGE sql AS 'SELECT 1'; DROP FUNCTION f"},
 		{"a temporary view by its name", "postgres", "CREATE TEMPORARY VIEW v AS SELECT 1; DROP VIEW v"},
@@ -71,6 +79,10 @@ func TestObjectsOf_Lost(t *testing.T) {
 		{"a view named like a trigger", "sqlserver", "DROP VIEW v; CREATE TRIGGER v ON users AFTER INSERT AS SELECT 1", 0},
 		{"a function named like a view with TO", "clickhouse", "DROP FUNCTION mv; CREATE MATERIALIZED VIEW mv TO t AS SELECT 1", 0},
 		{"a materialized view without a query", "clickhouse", "DROP VIEW mv; CREATE MATERIALIZED VIEW mv", 0},
+		{"a view that is altered", "mysql", "DROP VIEW v; ALTER VIEW v AS SELECT 1", 0},
+		{"a column named like a kind", "postgres", "DROP TYPE mood; CREATE TEMP TABLE t (type mood)", 0},
+		{"a materialized view with rows", "clickhouse", "DROP MATERIALIZED VIEW mv; CREATE MATERIALIZED VIEW mv TO t AS SELECT 1", 0},
+		{"a sequence and its position", "postgres", "DROP SEQUENCE s; CREATE SEQUENCE s", 0},
 		{"a temporary view", "postgres", "DROP VIEW v; CREATE TEMPORARY VIEW v AS SELECT 1", 0},
 		{"a trigger of two tables", "postgres", "DROP TRIGGER t ON users, orders; CREATE TRIGGER t AFTER INSERT ON users EXECUTE FUNCTION f()", 0},
 		{"a trigger of no table", "postgres", "DROP TRIGGER t ON; CREATE TRIGGER t AFTER INSERT ON users EXECUTE FUNCTION f()", 0},
@@ -80,11 +92,15 @@ func TestObjectsOf_Lost(t *testing.T) {
 		{"a CREATE without a kind", "postgres", "DROP VIEW v; CREATE OR REPLACE", 0},
 		{"one of two views", "postgres", "DROP VIEW v, w; CREATE VIEW v AS SELECT 1", 0},
 
+		{"a view in another case on MySQL", "mysql", "DROP VIEW v; CREATE VIEW V AS SELECT 1", 0},
+		{"a quoted routine in another case", "postgres", `DROP FUNCTION "F"(); CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1'`, 0},
+		{"a user named like a mapping", "postgres", "CREATE USER MAPPING FOR a SERVER s; DROP USER mapping", 1},
 		{"another overload", "postgres", "CREATE FUNCTION f(int) RETURNS int LANGUAGE sql AS 'SELECT 1'; DROP FUNCTION f(text)", 1},
 		{"a view of the schema under a temporary one", "postgres", "CREATE TEMP VIEW v AS SELECT 1; DROP VIEW public.v", 1},
-		{"a view that a branch may have made", "sqlserver", "IF @a = 1 EXEC('CREATE VIEW dbo.v AS SELECT 1');\nDROP VIEW dbo.v", 1},
+		{"a sequence that a branch may have made", "sqlserver", "IF @a = 1 CREATE SEQUENCE dbo.s;\nDROP SEQUENCE dbo.s", 2},
 		{"a view that existed before", "postgres", "CREATE VIEW IF NOT EXISTS v AS SELECT 1; DROP VIEW v", 1},
 		{"a type and its columns", "postgres", "DROP TYPE mood CASCADE; CREATE TYPE mood AS ENUM ('sad')", 0},
+		{"a view brought back and dropped again", "postgres", "DROP VIEW v; CREATE VIEW v AS SELECT 1; DROP VIEW v", 2},
 		{"a view dropped again", "postgres", "CREATE VIEW v AS SELECT 1; DROP VIEW v; DROP VIEW v", 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -99,20 +115,32 @@ func TestObjectsOf_Lost(t *testing.T) {
 func TestObjects_MayDropStoredRows(t *testing.T) {
 	for _, test := range []struct {
 		name, dialect, sql string
+		index              int
+		kept               lintkit.Kept
 		want               bool
 	}{
-		{"a view on ClickHouse", "clickhouse", "DROP VIEW v; CREATE VIEW v AS SELECT 1", true},
-		{"a view on PostgreSQL", "postgres", "DROP VIEW v; CREATE VIEW v AS SELECT 1", false},
-		{"a dictionary on ClickHouse", "clickhouse", "DROP DICTIONARY v; CREATE DICTIONARY v (id UInt64) PRIMARY KEY id", false},
+		{"a view on ClickHouse", "clickhouse", "DROP VIEW v; CREATE VIEW v AS SELECT 1", 0, lintkit.CreatedAgain, true},
+		{"a view the file made", "clickhouse", "CREATE VIEW v AS SELECT 1; DROP VIEW v", 1, lintkit.CreatedBefore, false},
+		{"a view on PostgreSQL", "postgres", "DROP VIEW v; CREATE VIEW v AS SELECT 1", 0, lintkit.CreatedAgain, false},
+		{"a dictionary on ClickHouse", "clickhouse", "DROP DICTIONARY v; CREATE DICTIONARY v (id UInt64) PRIMARY KEY id", 0, lintkit.CreatedAgain, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			statements := written(test.dialect, test.sql)
 			objects := lintkit.ObjectsOf(test.dialect, []lintkit.ObjectStatement{{Statement: &statements[0]}, {Statement: &statements[1]}})
-			c.Assert(objects.Kept(0), qt.Equals, lintkit.CreatedAgain)
-			c.Assert(objects.MayDropStoredRows(0), qt.Equals, test.want)
+			c.Assert(objects.Kept(test.index), qt.Equals, test.kept)
+			c.Assert(objects.MayDropStoredRows(test.index), qt.Equals, test.want)
 		})
 	}
+}
+
+// A statement whose words are known in part may name another object, so it
+// brings nothing back.
+func TestObjectsOf_APartlyReadStatement(t *testing.T) {
+	c := qt.New(t)
+	statements := written("sqlserver", "DROP VIEW v; CREATE VIEW v AS SELECT 1")
+	objects := lintkit.ObjectsOf("sqlserver", []lintkit.ObjectStatement{{Statement: &statements[0]}, {Statement: &statements[1], Partial: true}})
+	c.Assert(objects.Kept(0), qt.Equals, lintkit.NotKept)
 }
 
 // NamePart takes a bare word and a quoted name, and no other token. Each bare

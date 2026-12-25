@@ -215,7 +215,7 @@ func (r objectReader) create() (objectCreate, bool) {
 	if !HasWordPrefix(r.w, "CREATE") {
 		return objectCreate{}, false
 	}
-	at, defining := 1, false
+	at, defining, temporary := 1, false, false
 	kind, known := objectKindAt(r.w, at)
 	for ; !known; kind, known = objectKindAt(r.w, at) {
 		if at >= len(r.w) || !defining && !slices.Contains(createOptions, r.w[at]) &&
@@ -223,6 +223,7 @@ func (r objectReader) create() (objectCreate, bool) {
 			return objectCreate{}, false
 		}
 		defining = defining || !slices.Contains(createOptions, r.w[at])
+		temporary = temporary || !defining && strings.HasPrefix(r.w[at], "TEMP")
 		at++
 	}
 	replaces := HasWordPrefix(r.w, "CREATE", "OR")
@@ -241,8 +242,7 @@ func (r objectReader) create() (objectCreate, bool) {
 		kind:      kind,
 		object:    namedObject{kind: kind.name(), parts: r.names.ofKind(kind, parts)},
 		surelyNew: !replaces && named == at,
-		temporary: r.names.temporaryName(parts) ||
-			slices.ContainsFunc(r.w[1:at], func(word string) bool { return word == "TEMP" || word == "TEMPORARY" }),
+		temporary: temporary || r.names.temporaryName(parts),
 	}
 	next = r.arguments(&created.object, next)
 	if kind.onTable {

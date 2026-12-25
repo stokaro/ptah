@@ -322,7 +322,7 @@ func exchangedTables(w, sourceWords []string) (a, b lintkit.TableReference, ok b
 // table that was not read, which is not a safe one.
 func lostTables(file *File, index int) (tables []lintkit.TableReference, loses bool) {
 	stmt := &file.Statements[index]
-	complete := true
+	var complete bool
 	if kind, at, detached := lintkit.DetachedForGood(stmt.Words); detached && kind == "TABLE" {
 		table, _ := lintkit.TableRefAt(stmt.Words, stmt.sourceWords, at)
 		tables, complete = []lintkit.TableReference{table}, table.Normalized != ""

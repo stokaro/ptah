@@ -128,7 +128,7 @@ func (p *parser) block(index int) (Statement, int, error) {
 		}
 		block := p.span(Block, index, after-1)
 		block.Head, block.Arms = "", []int{0, len(statements)}
-		block.Statements = append(statements, catch.Statements...)
+		block.Statements = slices.Concat(statements, catch.Statements)
 		return block, after, nil
 	}
 	if next < len(p.tokens) && p.tokens[next].Type == lexer.TokenSemicolon {

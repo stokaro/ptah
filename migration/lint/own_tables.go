@@ -18,6 +18,10 @@ import (
 type ownTables struct {
 	// spans are the stretches of the file, by the last part of the name.
 	spans map[string][]ownSpan
+	// swaps are the renames that are a step of a rebuild: the copy such a one
+	// moves into place holds the rows of the table the rebuild drops, so it is
+	// not the file's own.
+	swaps map[int]bool
 }
 
 // ownSpan is a stretch of a file in which name means a table the file made:
@@ -119,22 +123,19 @@ func (s *ownSpan) reachedBy(name lintkit.TableName) bool {
 
 // ownTablesOf reads the statements of file in order.
 func ownTablesOf(file *File) *ownTables {
-	tables := &ownTables{spans: make(map[string][]ownSpan)}
-	rebuilds := fileRebuilds(file)
+	tables := &ownTables{spans: make(map[string][]ownSpan), swaps: fileRebuilds(file).Renames}
 	for i := range file.Statements {
 		stmt := &file.Statements[i]
 		if len(stmt.Words) == 0 {
 			continue
 		}
-		tables.read(file, i, rebuilds.Renames[i])
+		tables.read(file, i)
 	}
 	return tables
 }
 
-// read follows what the statement at index does to the names of tables. swaps
-// marks a rename that is a step of a rebuild: the copy it moves into place
-// holds the rows of the table the rebuild drops, so it is not the file's own.
-func (t *ownTables) read(file *File, index int, swaps bool) {
+// read follows what the statement at index does to the names of tables.
+func (t *ownTables) read(file *File, index int) {
 	stmt := &file.Statements[index]
 	w := stmt.Words
 	if stmt.partial {
@@ -155,7 +156,7 @@ func (t *ownTables) read(file *File, index int, swaps bool) {
 	case "DROP":
 		t.drop(file, index)
 	case "RENAME", "ALTER", "EXEC", "EXECUTE", "SP_RENAME":
-		t.move(file, index, swaps)
+		t.move(file, index)
 	case "EXCHANGE":
 		if a, b, ok := exchangedTables(w, stmt.sourceWords); ok {
 			t.exchange(file, index, a, b)
@@ -262,7 +263,7 @@ type tableMove struct{ from, to lintkit.TableName }
 
 // move follows each table the statement at index renames or moves to another
 // schema, in the order the statement writes them.
-func (t *ownTables) move(file *File, index int, swaps bool) {
+func (t *ownTables) move(file *File, index int) {
 	stmt := &file.Statements[index]
 	moves, read := tableMoves(file.dialect, stmt)
 	if !read {
@@ -278,7 +279,7 @@ func (t *ownTables) move(file *File, index int, swaps bool) {
 		}
 		t.end(index, move.from)
 		t.end(index, move.to)
-		if owned && !swaps {
+		if owned && !t.swaps[index] {
 			t.open(ownSpan{name: move.to, temporary: temporary, after: index, makers: makers})
 		}
 	}
@@ -463,8 +464,7 @@ func transferredTable(dialect string, w, source []string) ([]tableMove, bool) {
 	schema, _ := lintkit.TableRefAt(w, source, 2)
 	at := slices.Index(w, "TRANSFER") + 1
 	if colons := slices.Index(w[at:], ":"); colons >= 0 {
-		for at += colons; at < len(w) && w[at] == ":"; at++ {
-		}
+		at = skipWords(w, at+colons, ":")
 	}
 	table, _ := lintkit.TableRefAt(w, source, at)
 	if schema.Normalized == "" || table.Normalized == "" {

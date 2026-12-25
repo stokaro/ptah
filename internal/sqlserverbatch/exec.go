@@ -132,20 +132,7 @@ func readExec(statement string) (execution, bool) {
 		return execution{}, false
 	}
 	if p.op(1, "(") {
-		exec, next, ok := p.execText(2, lead)
-		if !ok {
-			return execution{}, false
-		}
-		// Arguments for the text's parameter markers may follow it.
-		if p.op(next, ",") {
-			next = p.closingParenthesis(1)
-		}
-		if next < 0 || !p.op(next, ")") {
-			return execution{}, false
-		}
-		remote, ok := p.execOptions(next+1, end)
-		exec.remote = remote
-		return exec, ok
+		return p.execParenthesized(lead, end)
 	}
 	first := 1
 	// The status of the procedure may be stored: EXEC @rc = sp_executesql ...
@@ -163,6 +150,23 @@ func readExec(statement string) (execution, bool) {
 	// The argument of a procedure is one value, never a concatenation.
 	exec, next, ok := p.execText(first, lead)
 	return exec, ok && (next == end || p.op(next, ",")) && next <= first+2
+}
+
+// execParenthesized reads the EXEC ( text ) whose words end at end.
+func (p *parser) execParenthesized(lead, end int) (execution, bool) {
+	exec, next, ok := p.execText(2, lead)
+	if !ok {
+		return execution{}, false
+	}
+	// Arguments for the text's parameter markers may follow it.
+	if p.op(next, ",") {
+		next = p.closingParenthesis(1)
+	}
+	if next < 0 || !p.op(next, ")") {
+		return execution{}, false
+	}
+	exec.remote, ok = p.execOptions(next+1, end)
+	return exec, ok
 }
 
 // execOptions reads what may stand between the parenthesis that closes the

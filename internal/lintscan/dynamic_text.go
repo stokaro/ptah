@@ -93,7 +93,8 @@ func (r *blockReader) operandText(start, end int) (text string, known bool) {
 // literalText is the text of the string literal at the token at index.
 func (r *blockReader) literalText(index int) (string, bool) {
 	token := r.tokens[index]
-	if token.kind != tokString && !(r.doubleQuoted && token.kind == tokQuotedIdent && strings.HasPrefix(token.text, `"`)) {
+	quoted := r.doubleQuoted && token.kind == tokQuotedIdent && strings.HasPrefix(token.text, `"`)
+	if token.kind != tokString && !quoted {
 		return unknownPart, false
 	}
 	if value, ok := lexer.StringValue(token.text, r.mode.lexical); ok {

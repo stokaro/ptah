@@ -239,7 +239,7 @@ func (q query) tableAt(at int) (listedTable, int) {
 		at++
 	}
 	var item listedTable
-	next := at
+	var next int
 	if at < len(q.w) && q.w[at] == "(" {
 		next = min(closingParenthesis(q.w, at)+1, len(q.w))
 	} else {

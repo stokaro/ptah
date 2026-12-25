@@ -31,9 +31,11 @@ func TestTableName_Same(t *testing.T) {
 		{"mysql", "`users`", "users", true},
 		{"sqlserver", "[Users]", "users", true},
 		{"sqlserver", "db..users", "db.dbo.users", true},
+		{"sqlserver", "db.dbo.users", "db..users", true},
 		{"sqlserver", "[dbo].[users]", `"dbo"."users"`, true},
 		{"", "Users", "users", true},
 		{"postgres", "users", "", false},
+		{"postgres", "", "", false},
 		{"postgres", "", "users", false},
 	} {
 		t.Run(test.dialect+" "+test.a+" and "+test.b, func(t *testing.T) {
@@ -58,6 +60,7 @@ func TestTableName_Temporary(t *testing.T) {
 		{"", "pg_temp.t", true},
 
 		{"sqlserver", "dbo.t", false},
+		{"mysql", "app..t", false},
 		{"sqlserver", "tempdb.t", false},
 		{"sqlserver", "app.dbo.t", false},
 		{"postgres", "pg_temp", false},
@@ -70,6 +73,37 @@ func TestTableName_Temporary(t *testing.T) {
 			c.Assert(tableName(test.dialect, test.name).Temporary(), qt.Equals, test.want)
 		})
 	}
+}
+
+// A dot inside the quotes of a name is part of it.
+func TestTableName_Parts(t *testing.T) {
+	for _, test := range []struct {
+		dialect, name, last string
+		qualified           bool
+	}{
+		{"postgres", "app.users", "users", true},
+		{"postgres", `app."a.b"`, "a.b", true},
+		{"postgres", `"a.b"`, "a.b", false},
+		{"mysql", "`a.b`", "a.b", false},
+		{"sqlserver", "[a.b]", "a.b", false},
+	} {
+		t.Run(test.dialect+" "+test.name, func(t *testing.T) {
+			c := qt.New(t)
+			name := tableName(test.dialect, test.name)
+			c.Assert(name.Last(), qt.Equals, test.last)
+			c.Assert(name.Qualified(), qt.Equals, test.qualified)
+		})
+	}
+}
+
+// InSchema puts a table where ALTER TABLE ... SET SCHEMA does.
+func TestTableName_InSchema(t *testing.T) {
+	c := qt.New(t)
+	moved := tableName("postgres", "app.users").InSchema(tableName("postgres", "audit"))
+	c.Assert(moved.Same(tableName("postgres", "audit.users")), qt.IsTrue)
+	c.Assert(moved.Same(tableName("postgres", "app.users")), qt.IsFalse)
+	c.Assert(moved.InSchema(lintkit.TableName{}).IsZero(), qt.IsTrue)
+	c.Assert(lintkit.TableName{}.InSchema(moved).IsZero(), qt.IsTrue)
 }
 
 // Renamed keeps the schema of the table where the new name writes none.
@@ -104,6 +138,7 @@ func TestCreatesTemporaryTable(t *testing.T) {
 		{"postgres", "CREATE GLOBAL TEMPORARY TABLE t (a int)", true},
 		{"sqlserver", "CREATE TABLE #t (a int)", true},
 		{"oracle", "CREATE GLOBAL TEMPORARY TABLE t (a int)", false},
+		{"oracle", "CREATE PRIVATE TEMPORARY TABLE ora$ptt_t (a int)", true},
 		{"postgres", "CREATE TABLE t (temporary int)", false},
 		{"postgres", "CREATE TEMP VIEW t AS SELECT 1", false},
 	} {

@@ -492,15 +492,7 @@ func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedD
 		return nil, false
 	}
 	key := scope.tableKey(table)
-	namedDrops := make(map[string]bool)
-	for i := range file.Statements {
-		stmt := &file.Statements[i]
-		if lintkit.IsAlterTable(stmt.Words) && scope.tableKey(lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized) == key {
-			for _, named := range droppedConstraints(file.dialect, stmt) {
-				namedDrops[named.name] = true
-			}
-		}
-	}
+	namedDrops := namesDroppedOn(file, scope, key)
 	adds := slices.DeleteFunc(laterAdds(file, -1, scope, table), func(later laterAdd) bool {
 		return later.add.name != "" && namedDrops[later.add.name]
 	})
@@ -527,6 +519,21 @@ func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedD
 		}
 	}
 	return nil, false
+}
+
+// namesDroppedOn are the names of the constraints the statements of file
+// drop on the table whose key in scope is key.
+func namesDroppedOn(file *File, scope addBackScope, key string) map[string]bool {
+	named := make(map[string]bool)
+	for i := range file.Statements {
+		stmt := &file.Statements[i]
+		if lintkit.IsAlterTable(stmt.Words) && scope.tableKey(lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized) == key {
+			for _, drop := range droppedConstraints(file.dialect, stmt) {
+				named[drop.name] = true
+			}
+		}
+	}
+	return named
 }
 
 // sameGeneratedKind reports whether two generated drops find constraints of
