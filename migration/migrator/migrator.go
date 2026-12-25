@@ -3960,9 +3960,10 @@ func (m *Migrator) applyUpMigrationNoTransactionOnSession(
 	executionConn := m.noTransactionConnection()
 	// Pre-migration checks already ran in runPreMigrationChecks, before this
 	// migration had any revision row.
-	executionCtx := m.withRecordedStatementProgress(ctx, migration, startedAt, MigrationDirectionUp)
+	ledger := m.newStatementLedger(migration, startedAt, MigrationDirectionUp)
+	executionCtx := m.withRecordedStatementProgress(ctx, ledger, migration, startedAt, MigrationDirectionUp)
 	executionCtx = m.withPostgresIndexObservation(executionCtx, executionConn)
-	if err := migration.executeUp(executionCtx, executionConn, migrationExecutionNoTransaction); err != nil {
+	if err := ledger.close(ctx, migration.executeUp(executionCtx, executionConn, migrationExecutionNoTransaction)); err != nil {
 		failure := m.failMigrationWithDirtyStateWithMode(
 			ctx,
 			migration,
@@ -4219,9 +4220,10 @@ func (m *Migrator) rollbackMigrationNoTransactionOnSession(
 ) error {
 	executionConn := m.noTransactionConnection()
 	m.startPostgresIndexObservation()
-	executionCtx := m.withRecordedStatementProgress(ctx, migration, startedAt, MigrationDirectionDown)
+	ledger := m.newStatementLedger(migration, startedAt, MigrationDirectionDown)
+	executionCtx := m.withRecordedStatementProgress(ctx, ledger, migration, startedAt, MigrationDirectionDown)
 	executionCtx = m.withPostgresIndexObservation(executionCtx, executionConn)
-	if err := migration.executeDown(executionCtx, executionConn, migrationExecutionNoTransaction); err != nil {
+	if err := ledger.close(ctx, migration.executeDown(executionCtx, executionConn, migrationExecutionNoTransaction)); err != nil {
 		failure := m.failRollbackWithDirtyStateWithMode(
 			ctx,
 			migration,

@@ -2942,8 +2942,21 @@ func (e *markedStatementError) Error() string { return e.err.Error() }
 
 func (e *markedStatementError) Unwrap() error { return e.err }
 
+// durableRevisionWriteContext returns the context of a write that records what
+// a run did. It outlives the run: a run that is canceled still records what it
+// did, and gets revisionWriteTimeout for that. While the run goes on the write
+// has no deadline of its own, because a server that is slow to take one record
+// is no reason to stop a migration between two statements.
 func durableRevisionWriteContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), revisionWriteTimeout)
+	durable, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		timer := time.AfterFunc(revisionWriteTimeout, cancel)
+		context.AfterFunc(durable, func() { timer.Stop() })
+	})
+	return durable, func() {
+		stop()
+		cancel()
+	}
 }
 
 // Baseline records provider migrations as already applied without executing
@@ -4253,12 +4266,29 @@ func (m *Migrator) resumeStatementsOnSession(
 	migration *Migration,
 	statements []string,
 	resumeFrom int,
+	ran int,
+	direction MigrationDirection,
+) error {
+	if err := m.restoreSessionPrefix(ctx, migration, direction, resumeFrom, ran, ownTransactionRun{}); err != nil {
+		return err
+	}
+	startedAt := time.Now()
+	ledger := m.newStatementLedger(migration, startedAt, direction)
+	return ledger.close(ctx, m.runResumedStatements(ctx, ledger, migration, statements, resumeFrom, startedAt, direction))
+}
+
+// runResumedStatements runs statements from resumeFrom on and records each in
+// ledger.
+func (m *Migrator) runResumedStatements(
+	ctx context.Context,
+	ledger *statementLedger,
+	migration *Migration,
+	statements []string,
+	resumeFrom int,
+	startedAt time.Time,
 	direction MigrationDirection,
 ) error {
 	executionConn := m.noTransactionConnection()
-	if err := m.restoreNoTransactionSessionPrefix(ctx, migration, direction, resumeFrom); err != nil {
-		return err
-	}
 	operation := "migration"
 	if direction == MigrationDirectionDown {
 		operation = "rollback"
@@ -4273,18 +4303,21 @@ func (m *Migrator) resumeStatementsOnSession(
 			return err
 		}
 		if !m.conn.Writer().IsDryRun() && m.grammar().commitsWithCheckpoint(migration.body(direction), event.Index) {
+			if err := ledger.settle(ctx); err != nil {
+				return fmt.Errorf("failed to record resumed %s %d: %w", operation, m.versionText(migration.Version), err)
+			}
 			if err := m.commitDataQuery(ctx, migration, startedAt, event, direction); err != nil {
 				return m.failResumedMigrationDirection(ctx, migration, startedAt, err, event, direction)
 			}
 			continue
 		}
-		if err := m.markMigrationStatementInFlight(ctx, migration, startedAt, event, direction); err != nil {
+		if err := ledger.before(ctx, event); err != nil {
 			return fmt.Errorf("failed to record resumed %s %d at statement %d: %w", operation, m.versionText(migration.Version), event.Index, err)
 		}
 		if err := m.executeResumedStatement(ctx, executionConn, migration, direction, event); err != nil {
 			return m.failResumedMigrationDirection(ctx, migration, startedAt, markedResumeFailure(ctx, executionConn, event.Statement, err), event, direction)
 		}
-		if err := m.checkpointMigrationRevision(ctx, migration, startedAt, event, direction); err != nil {
+		if err := ledger.after(ctx, event); err != nil {
 			return fmt.Errorf("failed to record resumed %s %d at statement %d: %w", operation, m.versionText(migration.Version), event.Index, err)
 		}
 		if migration.nativeFormat != "" {

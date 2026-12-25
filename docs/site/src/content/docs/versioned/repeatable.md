@@ -100,12 +100,12 @@ says `-- +ptah no_transaction` or the run uses `--tx-mode none`. Under
 `--tx-mode all` the transaction around the versioned migrations commits first,
 and each repeatable migration then runs in its own.
 
-That holds on an engine that rolls schema changes back as a unit: PostgreSQL,
+That holds where the engine rolls schema changes back as a unit: PostgreSQL,
 SQLite, SQL Server, and CockroachDB 24 and older. MySQL, MariaDB, Oracle and
 CockroachDB from 25 commit the open transaction before a schema statement, and
 YugabyteDB keeps schema changes through a rollback, so a transaction there
 would not undo a failed body, and ClickHouse has no transactions. On those
-engines every repeatable migration runs without a transaction, and its record
+engines each one runs without a transaction, and its record
 says `no_transaction=true`. Oracle commits each schema statement as it runs, so
 a failed body there leaves every statement that ran before the failing one. A
 body that changes data only gets no transaction either, so write it to converge
@@ -125,21 +125,19 @@ CockroachDB has no session advisory lock and Ptah takes none on ClickHouse, so
 run one migrator at a time against those two engines.
 
 Without the lock, the record still decides which of two runners executes a
-changed repeatable migration, on every engine but ClickHouse. The record keeps
-the ID of the run that last attempted each file. A runner claims the row before
-the body runs by writing its own ID over the one it read, which matches only
-while the row still holds that ID; a new file is claimed by inserting its row.
-The loser refuses before any statement of the body, with
+changed repeatable migration, on every engine but ClickHouse. A runner claims
+the row before the body runs by writing its own run ID over the one it read; a
+new file is claimed by inserting its row. The loser refuses before any statement
+of the body, with
 `another run changed the repeatable migration's record after this run read it`.
 
-A run with `--allow-dirty` can claim the row of a run still at work. That run
-then fails with the same error. In a transaction its body is rolled back, and
+A run with `--allow-dirty` can claim the row of a run still at work, which then
+fails with the same error. In a transaction its body is rolled back, and
 the row stays as the other run wrote it.
 
-Without a transaction its body stays, mixed with what the other run did, so no
-digest says what the database holds. The run then clears the applied digest of
-the row. Status shows the file as `changed`, and the next `ptah migrations up`
-applies it again. What else the other run recorded stays in the row.
+Without a transaction its body stays, mixed with what the other run did. The run
+then clears the applied digest of the row and leaves the rest of it. Status shows
+the file as `changed`, and the next `ptah migrations up` applies it again.
 
 ### On ClickHouse
 
@@ -168,11 +166,9 @@ gives the limit and the setting. A backslash, a single quote or a NUL byte in
 the file counts twice, because it is escaped. To run a larger file, raise
 `max_query_size` for the migration user, in its settings profile.
 
-The run reads `max_query_size` from `system.settings` before anything runs,
-so the migration user must be able to read that table. On a server whose
-access control requires a grant for system tables, give the migration user
-`SELECT` on `system.settings`; without it, every run with a pending repeatable
-migration fails before it starts.
+The run reads `max_query_size` from `system.settings` before anything runs.
+Where the server requires a grant for system tables, give the migration user
+`SELECT` on `system.settings`; without it, such a run fails before it starts.
 
 ### Through a provider
 
@@ -186,9 +182,9 @@ lost claim without a transaction the row reads `failed`, and the next run needs
 `--allow-dirty`.
 
 The body runs in a transaction when the provider establishes transactional DDL
-for the session, and the row that records the content commits with it. Under
-`--tx-mode none`, under `-- +ptah no_transaction`, or without transactional
-DDL, the body runs without one and its record says `no_transaction=true`.
+for the session, and the row that records the content commits with it.
+Otherwise, and under `--tx-mode none` or `-- +ptah no_transaction`, its record
+says `no_transaction=true`.
 
 The record keeps at most 2 MiB (2097152 bytes) of a file; a longer file is
 refused before anything runs, with an error that names the file, its length
@@ -277,7 +273,7 @@ or `""` for an identity with no record. The dry run's `planned_repeatables`
 carries it on every entry, so the approval copies it unchanged. Under the lock
 the run refuses when the record holds another digest, so an approval of a
 change holds only over the digest it showed. Without the field the record is
-not compared; `null` is refused as ambiguous.
+not compared; `null` is refused.
 
 ## The record table
 
@@ -294,12 +290,11 @@ The record stores each repeatable file verbatim, in the clear, with no size
 limit, and keeps the row after the file is deleted until `ptah migrations
 repair --repeatable` removes it. `ptah migrations up --check-drift` reads the
 body to replay it. Anyone who can read the record can read every repeatable
-migration that applied, so a repeatable file must not hold secrets.
+migration that applied, so keep secrets out of it.
 
-The first run that has repeatable work creates the table, before its first
-versioned migration runs, so a database that refuses the table, for example for
-a missing `CREATE` privilege, refuses it before anything changed. A status or a
-dry run never creates it. Three refusals come before anything runs, on a dry run
+The first run that has repeatable work creates the table before its first
+versioned migration runs, so a missing `CREATE` privilege is refused before
+anything changed. A status or a dry run never creates it. Three refusals come before anything runs, on a dry run
 as on an apply: a migrations table name that leaves the record over the
 engine's identifier limit (63 bytes on PostgreSQL), a record table that another
 role owns, which is refused before it is read, as the revision table is, and,
@@ -311,10 +306,9 @@ Schema comparisons and generation leave the table out, as they leave out the
 revision table.
 
 The record says what ran, not what the database holds now. A view dropped by
-hand, outside a migration, leaves its row `applied`, and the next run does
-nothing for it. To run the file again, remove its row, and the next up run
-executes it as new. The file is still in the directory, so the removal takes
-`--force`:
+hand leaves its row `applied`, and the next run does nothing for it. To run the
+file again, remove its row. The file is still in the directory, so the removal
+takes `--force`:
 
 ```bash
 ptah migrations repair --db-url "$DATABASE_URL" --migrations-dir ./migrations --repeatable account_names --force

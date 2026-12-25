@@ -301,6 +301,9 @@ type statementProgressRecorder func(context.Context, StatementEvent) error
 type statementProgressHooks struct {
 	before statementProgressRecorder
 	after  statementProgressRecorder
+	// settle, when set, writes the progress that after put off; see
+	// [statementLedger].
+	settle func(ctx context.Context) error
 	// commit, when set, runs a statement it claims and records its progress
 	// in one transaction, in place of before, the execution and after; see
 	// [Migrator.withRecordedStatementProgress].
@@ -330,7 +333,20 @@ func commitStatement(ctx context.Context, event StatementEvent) (bool, error) {
 	if hooks.commit.run == nil || !hooks.commit.claims(event) {
 		return false, nil
 	}
+	if err := settleStatementProgress(ctx); err != nil {
+		return true, err
+	}
 	return true, hooks.commit.run(ctx, event)
+}
+
+// settleStatementProgress makes the record count every statement that ran,
+// before something that relies on it.
+func settleStatementProgress(ctx context.Context) error {
+	hooks, _ := ctx.Value(statementProgressRecorderContextKey{}).(statementProgressHooks)
+	if hooks.settle == nil {
+		return nil
+	}
+	return hooks.settle(ctx)
 }
 
 type statementProgressRecorderContextKey struct{}
@@ -1612,10 +1628,13 @@ func migrationFileStatementError(err error, event StatementEvent) error {
 }
 
 // observeMigrationFileStatement reports a statement that ran to observer, when
-// there is one.
+// there is one, after the record counts it.
 func observeMigrationFileStatement(ctx context.Context, observer StatementObserver, event StatementEvent) error {
 	if observer == nil {
 		return nil
+	}
+	if err := settleStatementProgress(ctx); err != nil {
+		return err
 	}
 	if err := observer.ObserveStatement(ctx, event); err != nil {
 		return &StatementObservationError{

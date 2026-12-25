@@ -409,24 +409,19 @@ func (m *Migrator) effectiveTxMode(mode MigrationTxMode) MigrationTxMode {
 }
 
 // withRecordedStatementProgress installs what records a body's progress while
-// it runs outside a transaction: a mark before each statement, a checkpoint
-// after it, and on a target with units the committer that runs a unit that
-// changes data only together with its checkpoint in one transaction.
+// it runs outside a transaction: ledger, and on a target with units the
+// committer that runs a unit that changes data only together with its
+// checkpoint in one transaction.
 func (m *Migrator) withRecordedStatementProgress(
 	ctx context.Context,
+	ledger *statementLedger,
 	migration *Migration,
 	startedAt time.Time,
 	direction MigrationDirection,
 ) context.Context {
-	ctx = withStatementProgressRecorder(
-		ctx,
-		func(ctx context.Context, event StatementEvent) error {
-			return m.markMigrationStatementInFlight(ctx, migration, startedAt, event, direction)
-		},
-		func(ctx context.Context, event StatementEvent) error {
-			return m.checkpointMigrationRevision(ctx, migration, startedAt, event, direction)
-		},
-	)
+	ctx = context.WithValue(ctx, statementProgressRecorderContextKey{}, statementProgressHooks{
+		before: ledger.before, after: ledger.after, settle: ledger.settle,
+	})
 	grammar := m.grammar()
 	if !grammar.hasUnits() || m.conn.Writer().IsDryRun() {
 		return ctx

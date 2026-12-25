@@ -270,27 +270,24 @@ change their columns during a run.
 
 An interruption during a `no_transaction` statement is more ambiguous. Before
 each SQL-backed statement, Ptah durably records the last known completed
-statement and marks the next statement's outcome as unknown. After success, it
-advances the progress count and clears the marker. A process exit, context
-cancellation, or deadline while `ExecContext` is in flight preserves that
-marker instead of replacing it with an ordinary failure. A server error that
+statement and marks the next statement's outcome as unknown. A process exit,
+context cancellation, or deadline while `ExecContext` is in flight preserves
+that marker instead of replacing it with an ordinary failure. A server error that
 [does not say whether the statement took effect](../apply/#failure-modes)
 is recorded in its place, and the outcome stays unknown.
 
-If the process exits between those writes, the statement may or may not have
-committed. Inspect the database before changing the revision row. Ptah rejects
-`--resume-from` while the unknown-outcome marker is present because automatic
-replay could duplicate committed SQL. Use `repair --force` without
-`--resume-from` only after you have reconciled the schema by hand.
+If the process exits between two of those writes, the statement may or may not
+have committed. Inspect the database before you change the revision row. Ptah refuses
+`--resume-from` without `--force` while the unknown-outcome marker is present,
+because a replay could repeat committed SQL.
 
 Fix the migration file (it is unapplied, so `edit` applies), re-hash, and
 repair. On a `direction=up` row, `--resume-from` executes the remaining up
 statements — here starting at the second — before marking the migration
 applied. Before any resume skips committed statements, Ptah verifies their
 source prefix. Editing the unapplied suffix is allowed; changing or losing the
-recorded prefix metadata fails closed. Resumed SQL uses the same in-flight
-marker and per-statement durable checkpoint protocol as the original
-`no_transaction` run, so a second failure records its absolute progress instead
+recorded prefix metadata fails closed. Resumed SQL marks and counts each
+statement as the original `no_transaction` run does, so a second failure records its absolute progress instead
 of replaying statements that already committed.
 
 The resumed SQL runs on one fresh pinned database session. Ptah replays
