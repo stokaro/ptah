@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -48,7 +49,7 @@ func newEvalContext(
 	varValues map[string]string,
 	printLine func(string),
 ) (*hcl.EvalContext, error) {
-	overrides, err := parseVarOverrides(vars)
+	overrides, err := ParseVarOverrides(vars)
 	if err != nil {
 		return nil, err
 	}
@@ -68,52 +69,51 @@ func newEvalContext(
 	return bindLocals(ctx, body)
 }
 
-// parseVarOverrides turns --var values into the override map.
+// varOverrideRule says how an override is read, for a refusal of one.
+const varOverrideRule = `an override is a CSV record of name=value fields, so a field that holds a comma or a double quote has to be quoted: "name=a,b"`
+
+// varOverrideName is the start of an override that names its variable.
+var varOverrideName = regexp.MustCompile(`^"?([A-Za-z_][A-Za-z0-9_-]*)=`)
+
+// ParseVarOverrides decodes the overrides of --var and PTAH_VAR into values. It
+// is the one grammar for them: a schema file, a project file and a `.test.hcl`
+// file read their variables through it.
 //
 // One occurrence carries comma-separated assignments, matching the pinned Atlas
 // community binary: `--var a=1,b=2` sets both. Repeating the flag for one
 // name collects a list, which then fails the variable's declared scalar type the
 // way that binary fails it ("variable \"v\": string required").
-// ParseVarOverrides decodes the `--var` grammar into values.
 //
-// Exported because it is the one grammar for that flag, and a second reader of
-// it would agree on the day it was written and stop agreeing the next time the
-// spelling grows. migration/dbtest supplies `.test.hcl` variables through it
-// (stokaro/ptah#3119).
+// A refusal names the variable or the position of the field, and never the
+// text: a variable can hold a password, a comma in it starts a new field, and
+// nothing here knows which variables a file declares sensitive.
 func ParseVarOverrides(vars []string) (map[string]cty.Value, error) {
-	return parseVarOverrides(vars)
-}
-
-func parseVarOverrides(vars []string) (map[string]cty.Value, error) {
 	overrides := make(map[string]cty.Value)
-	for _, raw := range vars {
-		values, err := csv.NewReader(strings.NewReader(raw)).Read()
+	for idx, raw := range vars {
+		fields, err := csv.NewReader(strings.NewReader(raw)).Read()
 		if err != nil {
-			return nil, fmt.Errorf("parse --var %q: %w", raw, err)
-		}
-		for _, assignment := range values {
-			if err := applyVarOverride(overrides, assignment); err != nil {
-				return nil, err
+			which := fmt.Sprintf("variable override %d", idx+1)
+			if name := varOverrideName.FindStringSubmatch(raw); name != nil {
+				which = fmt.Sprintf("the override of variable %q", name[1])
 			}
+			return nil, fmt.Errorf("parse %s: %w; %s", which, err, varOverrideRule)
+		}
+		for field, assignment := range fields {
+			name, text, ok := strings.Cut(assignment, "=")
+			if !ok {
+				return nil, fmt.Errorf("field %d of variable override %d is not name=value; %s", field+1, idx+1, varOverrideRule)
+			}
+			if strings.TrimSpace(name) == "" {
+				return nil, fmt.Errorf("field %d of variable override %d has an empty name; %s", field+1, idx+1, varOverrideRule)
+			}
+			value := cty.StringVal(text)
+			if existing, found := overrides[name]; found {
+				value = appendVarValue(existing, value)
+			}
+			overrides[name] = value
 		}
 	}
 	return overrides, nil
-}
-
-func applyVarOverride(overrides map[string]cty.Value, assignment string) error {
-	name, text, ok := strings.Cut(assignment, "=")
-	if !ok {
-		return fmt.Errorf("--var must use name=value, got %q", assignment)
-	}
-	if strings.TrimSpace(name) == "" {
-		return fmt.Errorf("--var %q has an empty name", assignment)
-	}
-	value := cty.StringVal(text)
-	if existing, found := overrides[name]; found {
-		value = appendVarValue(existing, value)
-	}
-	overrides[name] = value
-	return nil
 }
 
 func appendVarValue(existing, value cty.Value) cty.Value {

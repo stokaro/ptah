@@ -347,8 +347,12 @@ discovered as `./atlas.hcl` and selected with `--env`.
 
 Every native command that accepts `--env` also accepts `--var name=value`, which
 supplies a value for an `atlas.hcl` `variable` block that declares no default.
-The flag is repeatable, and repeating one name builds a `list(string)`. This is
-the flag the evaluator names when a variable cannot be resolved:
+The flag is repeatable, and repeating one name builds a `list(string)`. Each
+value is a CSV record of `name=value` fields, so a field that holds a comma or a
+double quote needs CSV quoting: `--var '"password=a,b"'`. A value Ptah cannot
+read is refused by the variable's name or the position of the field. The text
+itself is not repeated, because it can hold a password. This is the flag the
+evaluator names when a variable cannot be resolved:
 
 ```text
 $ ptah schema compare --env local --schema-file schema.sql

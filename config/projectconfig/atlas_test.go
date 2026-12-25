@@ -773,13 +773,37 @@ env "local" {
 	c.Assert(cfg.SchemaSources, qt.DeepEquals, []string{"file://a.hcl", "file://b.hcl"})
 }
 
+// The refusal of an override says which one and by what rule, and holds no part
+// of the text, which can be a password or the rest of one after a comma.
 func TestParseAtlasProjectConfigRejectsMalformedVariableOverride(t *testing.T) {
-	c := qt.New(t)
+	const rule = `an override is a CSV record of name=value fields, so a field that holds a comma or a double quote has to be quoted: "name=a,b"`
+	tests := []struct {
+		name string
+		vars []string
+		want string
+	}{
+		{name: "no value", vars: []string{"Zq7K"}, want: `field 1 of variable override 1 is not name=value; ` + rule},
+		{name: "a comma in the value", vars: []string{"stage=dev", "login=Zq7K,k9L%m@/x y"}, want: `field 2 of variable override 2 is not name=value; ` + rule},
+		{name: "a double quote in the value", vars: []string{`login=Zq7K"k9L%m`}, want: `parse the override of variable "login": parse error on line 1, column 11: bare " in non-quoted-field; ` + rule},
+		{name: "a quoted field that does not end", vars: []string{`"login=Zq7K,k9L`}, want: `parse the override of variable "login": .*; ` + rule},
+		{name: "a double quote before the name ends", vars: []string{`Zq7K"k9L=`}, want: `parse variable override 1: .*; ` + rule},
+		{name: "no name", vars: []string{"=Zq7Kk9L"}, want: `field 1 of variable override 1 has an empty name; ` + rule},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
 
-	_, err := projectconfig.ParseAtlasWithOptions([]byte(`variable "schema" {}
-`), "atlas.hcl", projectconfig.AtlasLoadOptions{Vars: []string{"schema"}})
+			_, err := projectconfig.ParseAtlasWithOptions([]byte(`variable "login" {
+  type      = string
+  sensitive = true
+}
+`), "atlas.hcl", projectconfig.AtlasLoadOptions{Vars: test.vars})
 
-	c.Assert(err, qt.ErrorMatches, `atlas variable overrides must use name=value, got "schema"`)
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(err.Error(), qt.Not(qt.Contains), "Zq7K")
+			c.Assert(err.Error(), qt.Not(qt.Contains), "k9L")
+		})
+	}
 }
 
 // typedVariableConsumerHCL routes each typed variable into a config field that
