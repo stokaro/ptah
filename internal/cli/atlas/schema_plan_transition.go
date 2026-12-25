@@ -115,6 +115,11 @@ func resolveAtlasSchemaPlanTransitionConfig(
 		return in, policy, err
 	}
 	if loaded {
+		// The plan verbs compare a state with a target and have no include
+		// filter to apply.
+		if err := dbcli.RefuseProjectInclude(projectCfg, verb); err != nil {
+			return in, policy, err
+		}
 		databaseURL := projectCfg.StringValue(projectconfig.StringDatabaseURL)
 		if !cmd.Flags().Changed(atlasFromFlagName) && databaseURL.Present {
 			in.fromURLs = []string{databaseURL.Value}

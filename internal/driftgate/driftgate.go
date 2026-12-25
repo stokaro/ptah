@@ -296,7 +296,7 @@ func Reconcile(ctx context.Context, runtime *engine.Runtime, info catalog.Server
 func (c *Check) scope(unmatched *[]string) func(
 	context.Context, *catalog.Database, *schemamodel.Database,
 ) (*catalog.Database, *schemamodel.Database, error) {
-	if len(c.opts.Selection.Exclude) == 0 {
+	if len(c.opts.Selection.Include) == 0 && len(c.opts.Selection.Exclude) == 0 {
 		return nil
 	}
 	info := c.opts.Conn.Info()

@@ -88,6 +88,7 @@ The supported attributes map to Ptah settings as follows:
 | `env.src` | `ptah-compat schema apply --to` default |
 | `env.schema.src` | `ptah-compat schema apply --to`, `ptah-compat schema diff --to`, or `ptah-compat migrate diff --to` default |
 | `env.schema.mode.<object>` | Atlas-style exclusion defaults for supported object kinds on the `ptah-compat` schema verbs; the native verbs do not read it |
+| `env.include` | `--include` default on the commands that take it; the `ptah-compat migrate diff` selection; the drift checks. See below |
 | `env.exclude` | `ptah-compat schema inspect --exclude`, `ptah-compat schema apply --exclude`, or `ptah-compat schema diff --exclude` default; the `ptah-compat migrate diff` exclusion (in full compatibility mode, `PTAH_ATLAS_MIGRATE_DIFF_EXCLUDE` replaces it); also read by `ptah-compat migrate down --plan` and the native verbs ([Excluded objects](project_config.md#excluded-objects)) |
 | `migration.baseline` | `ptah-compat migrate apply --baseline` default; the flag still wins when passed |
 | `migration.dir` | `--migrations-dir` or `--dir` default |
@@ -213,9 +214,22 @@ community binary does with it too. `ptah-compat schema apply --env <name>` uses
 it as the default resource exclusion filter unless an explicit `--exclude` flag
 is provided.
 
-`env.include` is the sibling name the community binary decodes into the same
-kind of list field. Ptah has no include filter behind it, so the name is reported
-as having no effect and only its value is checked.
+`env.include` names the objects the env manages, in the grammar of `--include`.
+It is the default for `--include` on the commands that take the flag
+(`schema apply`, `schema diff`, `schema inspect` and `schema clean` on
+`ptah-compat`, and the native verbs that register it), and a flag, or
+`PTAH_INCLUDE`, replaces the list. `migrate diff` reads it too, where
+`PTAH_ATLAS_MIGRATE_DIFF_INCLUDE` replaces it, and so do the drift checks. An
+object the list does not select is neither compared, created nor dropped. A
+selection that matches nothing on either side is refused, and so is a child
+selector such as `users[type=column]`, each naming the project file. An empty or
+`null` list selects everything and is reported as having no effect. A run that
+compares schemas and has no include filter refuses the env before it plans:
+`schema plan`, `schema apply --plan` and `migrations down --plan`.
+
+The community binary decodes the same list, copies it into `--include` on the
+commands that have the flag, and its `schema apply` refuses that flag (read in
+`cmd/atlas/internal/cmdapi`, not run). Strict mode refuses `env.include`.
 
 `env.schema.mode` accepts `funcs`, `objects`, `permissions`, `roles`, `tables`,
 `triggers`, `types`, and `views` booleans. Ptah maps disabled values to the
@@ -887,17 +901,19 @@ commands document their own project-config support. The separate `ptah-compat`
 binary exposes the same Atlas-compatible command tree at process root for
 drop-in script migration.
 
-`ptah-compat schema inspect` reads `env.url`, `env.dev`, `env.exclude`,
-`env.schema.mode`, and `format.schema.inspect`.
+`ptah-compat schema inspect` reads `env.url`, `env.dev`, `env.include`,
+`env.exclude`, `env.schema.mode`, and `format.schema.inspect`.
 
 `ptah-compat schema apply` reads `env.url`, `env.src`, `env.schema.src`,
-`env.dev`, `env.exclude`, `env.schema.mode`, `format.schema.apply`, and
-supported `diff` policy.
+`env.dev`, `env.include`, `env.exclude`, `env.schema.mode`,
+`format.schema.apply`, and supported `diff` policy.
 
-`ptah-compat schema diff` reads `env.schema.src`, `env.dev`, `env.exclude`,
-`env.schema.mode`, `format.schema.diff`, and supported `diff` policy.
+`ptah-compat schema diff` reads `env.schema.src`, `env.dev`, `env.include`,
+`env.exclude`, `env.schema.mode`, `format.schema.diff`, and supported `diff`
+policy.
 
-`ptah-compat schema clean` reads `env.url` and `format.schema.clean`.
+`ptah-compat schema clean` reads `env.url`, `env.include`, `env.exclude`,
+`env.schema.mode` and `format.schema.clean`.
 
 `ptah-compat migrate apply` reads `env.url`, `migration`, and
 `format.migrate.apply`.
@@ -1010,7 +1026,6 @@ atlas.hcl "drop_column" at atlas.hcl:5 must be a bool
 | --- | --- | --- |
 | `diff.skip` and `env.diff.skip` | `add_schema`, `modify_schema`, `add_table`, `modify_table`, `add_column`, `modify_column`, `drop_column`, `add_index`, `modify_index`, `drop_index`, `add_foreign_key`, `modify_foreign_key`, `drop_foreign_key` | a bool |
 | `lint` and `env.lint` | `review` | a string |
-| `env` | `include` | a list of strings |
 | `env.migration` | `exclude` | a list of strings |
 | top level | `env` written as an attribute | a block; only `null` is accepted as a value |
 
@@ -1024,13 +1039,13 @@ the community binary does not decode inside `skip`, so any value is accepted for
 them.
 
 A list-valued name takes a tuple, a list or a set of strings, so
-`include = toset(["a", "b"])` is accepted. A null *element* inside one is not,
-which is the one place `null` stops being accepted here — the community binary
+`exclude = toset(["a", "b"])` under `migration` is accepted. A null *element*
+inside one is not, which is the one place `null` stops being accepted here — the community binary
 answers `null value is not allowed` for `["public.t1", null]`, and it makes no
 difference whether the list was written literally or came from a
 `variable "tables" { type = list(string) }`. One bare string is not a
 one-element list here, and an object is refused even when it is empty —
-`include = {}` is an error where `repo = {}` is not, which is the shape that
+`migration { exclude = {} }` is an error where `repo = {}` is not, which is the shape that
 separates a list-valued name from a struct-valued one.
 
 The top-level `env` row is the same distinction taken one step further. Atlas CE
@@ -1040,13 +1055,15 @@ rule above. The `env` block spelling is untouched.
 
 `env.migration.baseline` is no longer one of them. It is a supported name now:
 `migrate apply` reads it as the config spelling of `--baseline`, and the flag
-still wins when it is passed. `env.include` and `env.migration.exclude` are
-still type-checked and not acted on — neither has a Ptah setting behind it, and
-`env.exclude` is the separate, supported name.
+still wins when it is passed. `env.migration.exclude` is still type-checked and
+not acted on — it has no Ptah setting behind it, and `env.exclude` is the
+separate, supported name. `env.include` is supported, and its value is checked
+as a list or set of strings.
 
 The scope matters throughout. A `baseline` written at `env` level, inside `lint`,
 or in a top-level `migration` block is not decoded by the community binary, and
-neither is an `include` outside `env` or an `exclude` outside `env.migration`, so
+neither is an `include` outside `env` or an `exclude` outside `env.migration` or
+`env`, so
 any value is accepted in those places. This rule has the same selection boundary
 and the same reading order as the block rule above, so `drop_column = var.flag`
 resolves normally.

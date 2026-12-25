@@ -122,6 +122,7 @@ env "local" {
 | `env.schema.src` | Default desired schema source for `schema apply`, `schema diff`, and `migrate diff`. |
 | `env.schema.mode.<object>` | Default object-kind exclusions for supported schema object kinds. |
 | `env.schema.mode "clickhouse"` | `policies = false` leaves the ClickHouse row policies out before their catalog is read. |
+| `env.include` | Default `--include` selection: the objects the env manages. See [`env.include`](#envinclude). |
 | `env.exclude` | Default Atlas-style resource exclusion filters. |
 | `env.schemas` | Restricts the schema universe that compatible `schema inspect`, `schema apply`, `schema diff`, `schema plan`, `migrate diff`, `migrate checkpoint`, and `schema test` operate over. |
 | `migration.baseline` | Migration version `migrate apply` marks applied before running the pending ones; the config spelling of its `--baseline` flag, which still wins when passed. |
@@ -292,6 +293,39 @@ directory does not hold fails with
 `baseline = ""` are both read as "no baseline", which leaves every migration
 pending. A value that is not a string is refused with
 `atlas.hcl "baseline" at atlas.hcl:5 must be a string`.
+
+### `env.include`
+
+`include` names the objects the environment manages, in the grammar of
+`--include`:
+
+```hcl
+env "local" {
+  url     = getenv("DATABASE_URL")
+  include = ["users", "orders"]
+}
+```
+
+It is the default for `--include` on the commands that take the flag, and a flag,
+or `PTAH_INCLUDE`, replaces the list:
+
+| Command | With `env.include` |
+| --- | --- |
+| `ptah-compat schema apply`, `diff`, `inspect` and `clean` | the default for `--include` |
+| `ptah` `schema apply`, `diff`, `inspect`, `compare`, `drift`, and `migrations generate` and `plan` | the default for `--include` |
+| `ptah-compat migrate diff` | the selection; `PTAH_ATLAS_MIGRATE_DIFF_INCLUDE` replaces it |
+| `migrate apply` drift check, `migrations up --check-drift`, `migrations drift`, `schema serve` | narrows the comparison |
+| `schema plan`, `schema apply --plan`, `migrations down --plan` | refused before anything is planned |
+
+An object the list does not select is not compared, created or dropped. A
+selection that matches nothing on either side, and a child selector such as
+`users[type=column]`, are refused with the project file named. An empty or `null`
+list selects everything and is reported as having no effect.
+
+The community binary decodes the same list and copies it into `--include` on the
+commands that have the flag, and its `schema apply` refuses the flag (read in
+`cmd/atlas/internal/cmdapi`, not run).
+`PTAH_ATLAS_STRICT_COMPAT=1` refuses `env.include`.
 
 ### `env.schemas`
 
@@ -1786,7 +1820,6 @@ Error: atlas.hcl "drop_column" at atlas.hcl:5 must be a bool
 | --- | --- | --- |
 | `diff.skip` and `env.diff.skip` | `add_schema`, `modify_schema`, `add_table`, `modify_table`, `add_column`, `modify_column`, `add_index`, `modify_index`, `add_foreign_key`, `modify_foreign_key`, `drop_foreign_key` | a bool |
 | `lint` and `env.lint` | `review` | a string |
-| `env` | `include` | a list of strings |
 | `env.migration` | `exclude` | a list of strings |
 | top level | `env` written as an attribute | a block; only `null` is accepted as a value |
 
@@ -1798,13 +1831,14 @@ This is a value rule too, with the same selection boundary and the same reading
 order as the block rule above, so `drop_column = var.flag` resolves normally.
 
 A list-valued name takes a tuple, a list or a set of strings, so
-`include = toset(["a", "b"])` is accepted. A null *element* inside one is not,
+`exclude = toset(["a", "b"])` under `migration` is accepted. A null *element*
+inside one is not,
 which is the one place `null` stops being accepted here — the community binary
 answers `null value is not allowed` for `["public.t1", null]`, and it makes no
 difference whether the list was written literally or came from a
 `variable "tables" { type = list(string) }`. One bare string is not a
 one-element list, and an object is refused even when it is empty —
-`include = {}` fails where `repo = {}` succeeds. That empty object is the shape that separates a
+`migration { exclude = {} }` fails where `repo = {}` succeeds. That empty object is the shape that separates a
 list-valued name from a struct-valued one, and the top-level `env` row takes it
 one step further: Atlas CE fills that field from `env` blocks and decodes no
 value spelling for it at all, so `env = {}` is refused as well. The `env` block
@@ -1813,9 +1847,10 @@ spelling is untouched.
 `env.migration.baseline` is no longer one of them. It is a supported name now:
 `migrate apply` reads it as the config spelling of `--baseline`, and the flag
 still wins when it is passed. See
-[`migration.baseline`](#migrationbaseline). `env.include` and
-`env.migration.exclude` are still type-checked and not acted on — neither has a
-Ptah setting behind it, and `env.exclude` is the separate, supported name.
+[`migration.baseline`](#migrationbaseline). `env.migration.exclude` is still
+type-checked and not acted on — it has no Ptah setting behind it, and
+`env.exclude` is the separate, supported name. [`env.include`](#envinclude) is
+supported, and takes a list or a set of strings.
 
 The scope matters throughout — a `baseline` written at `env` level, inside
 `lint`, or in a top-level `migration` block is not decoded by the community

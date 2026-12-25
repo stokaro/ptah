@@ -188,8 +188,12 @@ type comparisonScope struct {
 	// excludeSources records where the run read each exclude selector, so a
 	// selector that matched nothing is reported under its own source.
 	excludeSources atlasfilter.ExcludeSources
-	// include holds the flag's positive selection, applied after exclude.
+	// include holds the positive selection, applied after exclude: the flag's,
+	// or else the env's.
 	include []string
+	// includeSource names the project list behind include when the env supplied
+	// it, and is empty when --include did.
+	includeSource string
 }
 
 // selectIn hands the selectors the scope holds to the generation.
@@ -229,10 +233,17 @@ func generateComparisonScope(
 	if err != nil {
 		return comparisonScope{}, err
 	}
+	include, includeSource, err := dbcli.EffectiveInclude(cmd, generateIncludeFlag, include, projectCfg, selections)
+	if err != nil {
+		return comparisonScope{}, err
+	}
 	if err := atlasfilter.ValidateIncludeSelectors(include, selections); err != nil {
 		return comparisonScope{}, fmt.Errorf("invalid --%s: %w", generateIncludeFlag, err)
 	}
-	return comparisonScope{ignoreExtensions: ignoreExtensions, exclude: exclude, excludeSources: excludeSources, include: include}, nil
+	return comparisonScope{
+		ignoreExtensions: ignoreExtensions, exclude: exclude, excludeSources: excludeSources,
+		include: include, includeSource: includeSource,
+	}, nil
 }
 
 // shadowFlags reads the shadow database URL and the engine of the revision
@@ -902,7 +913,7 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	} else {
 		files, err = generateAgainstTarget(cmd.Context(), generateOpts, targetURL, connectTimeout, loadDesired, loadShadowDesired)
 	}
-	return outcome.report(cmd, targetURL, name, files, err)
+	return outcome.report(cmd, targetURL, name, files, dbcli.NameEmptySelection(err, scope.includeSource))
 }
 
 func generateMigrationName(cmd *cobra.Command) (string, error) {

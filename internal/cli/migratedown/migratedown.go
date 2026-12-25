@@ -314,6 +314,10 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 	// project excludes alone, as `schema apply` does; one that runs the down
 	// files runs what they say, and has no exclusion to apply.
 	if opts.plan {
+		// A derived rollback has no include filter to apply.
+		if err := dbcli.RefuseProjectInclude(projectCfg, "ptah migrations down --"+planFlag); err != nil {
+			return opts, err
+		}
 		opts.planExclude, opts.planExcludeSources, err = dbcli.EffectiveExclude(cmd, "", nil, projectCfg, opts.featureRuntime.Selections())
 		if err != nil {
 			return opts, err

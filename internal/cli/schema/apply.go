@@ -66,21 +66,24 @@ const (
 )
 
 type schemaApplyOptions struct {
-	runtime         engine.SchemaRuntime
-	dbURL           string
-	rootDirs        []string
-	schemaFiles     []string
-	toURLs          []string
-	devURL          string
-	dryRun          bool
-	autoApprove     bool
-	edit            bool
-	txMode          string
-	lockTimeout     string
-	schemas         string
-	include         []string
-	exclude         []string
-	excludeSources  atlasfilter.ExcludeSources
+	runtime        engine.SchemaRuntime
+	dbURL          string
+	rootDirs       []string
+	schemaFiles    []string
+	toURLs         []string
+	devURL         string
+	dryRun         bool
+	autoApprove    bool
+	edit           bool
+	txMode         string
+	lockTimeout    string
+	schemas        string
+	include        []string
+	exclude        []string
+	excludeSources atlasfilter.ExcludeSources
+	// includeSource names the project list behind include when the env supplied
+	// it, and is empty when --include did.
+	includeSource   string
 	protectedTables []string
 	planPath        string
 	requireApproval bool
@@ -561,6 +564,10 @@ func applySchema(
 		}
 	}
 	if strings.TrimSpace(opts.planPath) != "" {
+		// A plan file records no include filter, so the env's cannot limit it.
+		if err := dbcli.RefuseProjectInclude(projectCfg, "ptah schema apply --"+applyPlanFlag); err != nil {
+			return "", err
+		}
 		return applySchemaPlanFile(cmd, opts, lockSession, run)
 	}
 	// Resolved as `schema compare` resolves it, so a project that names its
@@ -581,6 +588,10 @@ func applySchema(
 	// After the --plan branch above, which runs under the selection the plan
 	// file recorded when `schema plan` computed it.
 	opts.exclude, opts.excludeSources, err = dbcli.EffectiveExclude(cmd, applyExcludeFlag, opts.exclude, projectCfg, opts.runtime.Selections())
+	if err != nil {
+		return "", err
+	}
+	opts.include, opts.includeSource, err = dbcli.EffectiveInclude(cmd, applyIncludeFlag, opts.include, projectCfg, opts.runtime.Selections())
 	if err != nil {
 		return "", err
 	}
@@ -731,6 +742,7 @@ func runSchemaApplyOnLockedSession(
 		ExcludeSources:      opts.excludeSources,
 		Schemas:             opts.schemaList,
 		Include:             opts.include,
+		IncludeSource:       opts.includeSource,
 		Policy:              policy,
 		ProtectedTables:     opts.protectedTables,
 		TxMode:              txMode,

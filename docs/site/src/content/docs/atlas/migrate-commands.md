@@ -1440,9 +1440,9 @@ ptah-compat migrate diff add_tasks_view \
 ```
 
 Selectors that select nothing on either side are refused, because an empty
-comparison would write nothing and read as synced. Atlas has no `include`
-list in `atlas.hcl` for this command, so the variable is the only spelling,
-and strict mode refuses it.
+comparison would write nothing and read as synced. The selected env's
+[`include`](../project-config/#envinclude) list is the default, and a variable
+that names a selector replaces it. Strict mode refuses both.
 
 The dev URL decides how a selector is counted, as the URL does on `schema
 apply`. A PostgreSQL dev URL without `search_path` describes the whole realm,

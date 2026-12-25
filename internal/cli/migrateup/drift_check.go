@@ -77,7 +77,14 @@ func prepareDriftCheck(
 	if err != nil {
 		return nil, func() {}, err
 	}
-	selection := atlasschema.LiveSelection{Exclude: exclude, ExcludeSources: sources, Diagnostics: cmd.ErrOrStderr()}
+	include, includeSource, err := dbcli.EffectiveInclude(cmd, "", nil, projectCfg, runtime.Selections())
+	if err != nil {
+		return nil, func() {}, err
+	}
+	selection := atlasschema.LiveSelection{
+		Include: include, IncludeSource: includeSource,
+		Exclude: exclude, ExcludeSources: sources, Diagnostics: cmd.ErrOrStderr(),
+	}
 	// Before the migration lock, so the lock is not held while a container
 	// starts.
 	shadowURL, release, err := dbcli.ResolveShadowDB(ctx, opts.shadowDB)

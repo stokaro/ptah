@@ -237,6 +237,10 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 	if err != nil {
 		return atlasschema.PlanEvidence{}, err
 	}
+	// A plan file records no include filter, so the plan cannot honor the env's.
+	if err := dbcli.RefuseProjectInclude(projectCfg, "ptah schema plan"); err != nil {
+		return atlasschema.PlanEvidence{}, err
+	}
 	// Resolved as `schema apply` resolves it; the plan file records the
 	// result.
 	schemas, err := dbcli.EffectiveSchemas(cmd, opts.schemas, projectCfg.SchemasValue(), opts.dbURL)

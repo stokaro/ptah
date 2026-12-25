@@ -41,6 +41,9 @@ type atlasSchemaDiffOptions struct {
 	// excludeSources names the project file for the exclude selectors the
 	// env supplied; see [effectiveAtlasExclude].
 	excludeSources atlasfilter.ExcludeSources
+	// includeSource names the project list behind include when the env supplied
+	// it, and is empty when --include did; see [effectiveAtlasInclude].
+	includeSource string
 }
 
 func newAtlasSchemaDiffCommand(policy atlascompatpolicy.Policy) *cobra.Command {
@@ -169,6 +172,7 @@ func runAtlasSchemaDiff(cmd *cobra.Command, opts atlasSchemaDiffOptions) error {
 			projectCfg.StringValue(projectconfig.StringDevURL),
 		)
 		opts.exclude, opts.excludeSources = effectiveAtlasExclude(cmd, opts.exclude, projectCfg)
+		opts.include, opts.includeSource = effectiveAtlasInclude(cmd, opts.include, projectCfg)
 		schemas, err := effectiveAtlasSchemas(cmd, opts.schemas, projectCfg)
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
@@ -256,6 +260,7 @@ func runAtlasSchemaDiff(cmd *cobra.Command, opts atlasSchemaDiffOptions) error {
 		ExcludeSources:   opts.excludeSources,
 		Schemas:          opts.schemas,
 		Include:          opts.include,
+		IncludeSource:    opts.includeSource,
 		Policy:           policy,
 		ProjectEnv:       projectEnv,
 		Diagnostics:      cmd.ErrOrStderr(),
@@ -338,7 +343,7 @@ func validateAtlasSchemaDiffOptions(
 	// Malformed or unsupported --include selectors fail before any database
 	// is contacted.
 	if err := atlasfilter.ValidateIncludeSelectors(opts.include, selections); err != nil {
-		return err
+		return atlasIncludeError(opts.includeSource, err)
 	}
 	// Classification rejects unsupported schemes and source conflicts, and a
 	// side that needs a dev database is refused without one, before any

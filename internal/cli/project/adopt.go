@@ -305,6 +305,7 @@ func carriedConstructs(config projectconfig.Config) []Construct {
 		{name: "schema sources", value: strings.Join(config.SchemaSources, ", ")},
 		{name: "schemas", value: strings.Join(config.Schemas, ", ")},
 		{name: "exclude", value: strings.Join(config.Exclude, ", ")},
+		{name: "include", value: strings.Join(config.Include, ", ")},
 		{name: "exporter", value: config.ExporterName},
 	}
 	constructs := make([]Construct, 0, len(settings)+1)

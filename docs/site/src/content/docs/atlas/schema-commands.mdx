@@ -1399,7 +1399,7 @@ there. A later file that only `ALTER`s what an earlier file created declares
 nothing and neither refuses nor contributes.
 
 With `--env`, Ptah can read `env.url`, `env.src`, `env.schema.src`, `env.dev`,
-`env.exclude`, `env.schema.mode`, `format.schema.apply`, and supported `diff`
+`env.include`, `env.exclude`, `env.schema.mode`, `format.schema.apply`, and supported `diff`
 policy from the selected `atlas.hcl` environment, including local variable
 defaults, locals, `getenv`, `file`, `fileset`, `format`, `jsondecode`,
 `jsonencode`, and
@@ -2072,8 +2072,8 @@ required `--dev-url` dev database, or one `env://<attribute>` reference (`src`,
 
 All URLs of one flag must be one source kind. The SQL dialect is pinned by
 `--dev-url` first, then by `--from` and `--to` database URLs. With `--env`,
-Ptah can read `env.schema.src`, `env.dev`, `env.exclude`, `env.schema.mode`,
-`format.schema.diff`, and supported `diff` policy from `atlas.hcl`.
+Ptah can read `env.schema.src`, `env.dev`, `env.include`, `env.exclude`,
+`env.schema.mode`, `format.schema.diff`, and supported `diff` policy from `atlas.hcl`.
 
 A side that is a schema file, a schema directory or a migration directory needs
 `--dev-url`, as on Atlas, and without one the diff is refused before any

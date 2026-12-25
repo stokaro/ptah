@@ -218,6 +218,19 @@ Verbs that compare nothing do not apply the list, among them `schema render`,
 and `migrations down` without `--check-drift` or `--plan`. `project inspect`
 and `project adopt` print it.
 
+## Included objects
+
+The selected `atlas.hcl` environment's `include` names the objects the env
+manages, in the grammar `--include` takes. `ptah.yaml` has no such key.
+
+The list is the default for `--include` on `schema apply`, `schema diff`,
+`schema inspect`, `schema compare`, `schema drift`, `migrations generate` and
+`migrations plan`, and it narrows `schema serve`, `migrations drift` and
+`migrations up --check-drift`, which have no flag. A flag, or `PTAH_INCLUDE`,
+replaces the list rather than adding to it, since a selection that grew would
+manage more than the file names. `schema plan`, `schema apply --plan` and
+`migrations down --plan` have no include filter and refuse an env that sets one.
+
 ## External desired schema
 
 Use `external_schema` when an ORM, framework, or generator owns the desired

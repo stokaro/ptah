@@ -137,6 +137,7 @@ func runAtlasSchemaClean(
 		return cmdutil.Fail(cmd, err)
 	}
 	var excludeSources atlasfilter.ExcludeSources
+	includeSource := ""
 	if loaded {
 		opts.url = dbcli.EffectiveString(
 			cmd,
@@ -152,6 +153,9 @@ func runAtlasSchemaClean(
 		// an operator who excluded a table from their schema workflow would
 		// still watch this command drop it.
 		opts.exclude, excludeSources = effectiveAtlasExclude(cmd, opts.exclude, projectCfg)
+		// The env's include limits the destructive verb to the objects the env
+		// manages, as it limits the others.
+		opts.include, includeSource = effectiveAtlasInclude(cmd, opts.include, projectCfg)
 	}
 	if policy.IsStrictCE() && formatOutput {
 		return failAtlasStrictCompatGate(cmd, "ptah-compat schema clean --format")
@@ -167,7 +171,7 @@ func runAtlasSchemaClean(
 	// Selector syntax is checked before the database is contacted, so a
 	// malformed pattern cannot half-clean a database on its way to failing.
 	if err := atlasfilter.ValidateResourceIncludeSelectors(opts.include, opts.runtime.Selections()); err != nil {
-		return cmdutil.Fail(cmd, err)
+		return cmdutil.Fail(cmd, atlasIncludeError(includeSource, err))
 	}
 	if err := atlasfilter.ValidateExcludeSelectors(opts.exclude, opts.runtime.Selections()); err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -209,6 +213,7 @@ func runAtlasSchemaClean(
 		var unmatched []string
 		plan, unmatched, err = scopeAtlasSchemaCleanPlan(plan, atlasfilter.Scope{
 			Include:               opts.include,
+			IncludeSource:         includeSource,
 			Exclude:               opts.exclude,
 			DefaultSchema:         conn.Info().Schema,
 			RealmRelativePatterns: atlasschema.ConnectionIsRealmScoped(conn.Info()),

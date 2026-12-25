@@ -981,12 +981,13 @@ its `*.t1` output keeps `primary_key { columns = [column.id] }` on a table whose
 `id` column the same output omits. The Atlas-side rows are the recorded
 transcripts, so behavior beyond those inputs is not established here.
 
-There is no `atlas.hcl` spelling of this selector. Atlas documents `exclude` but
-no `include` attribute on the `env` block; the community binary accepts
-`include = [...]` there only because it accepts any unknown env attribute. A run
-with `not_a_real = [...]` is likewise accepted and prints the full schema. Ptah
-accepts `env.include` under the same unknown-name rule, leaves it without
-effect, and writes a location-aware warning to standard error.
+The project spelling is `env.include`. The community binary's env struct declares
+the field and copies it into `--include` on the commands that register the flag
+(read in `cmd/atlas/internal/cmdapi`, not run), so its `schema apply` refuses the
+env while its `schema inspect`, which has no flag, ignores the list. Ptah honors
+it on every command that takes `--include`, refuses it on the runs that cannot,
+and refuses it everywhere under `PTAH_ATLAS_STRICT_COMPAT=1`. See
+[`env.include`](../project-config/#envinclude).
 
 **Tracking.** [`stokaro/ptah#933`](https://github.com/stokaro/ptah/issues/933)
 

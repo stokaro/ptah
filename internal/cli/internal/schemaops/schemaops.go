@@ -63,7 +63,10 @@ type CompareOptions struct {
 	// selectors `schema diff` takes. See [atlasschema.LiveSelection], which says
 	// how Schemas joins them.
 	Include []string
-	Exclude []string
+	// IncludeSource names where Include was written; see
+	// [atlasfilter.Scope.IncludeSource].
+	IncludeSource string
+	Exclude       []string
 	// ExcludeSources names where the run read each Exclude selector, for the
 	// warning about one that matched nothing; see
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
@@ -178,6 +181,7 @@ func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 	selection := atlasschema.LiveSelection{
 		Schemas:        opts.Schemas,
 		Include:        opts.Include,
+		IncludeSource:  opts.IncludeSource,
 		Exclude:        opts.Exclude,
 		ExcludeSources: opts.ExcludeSources,
 		Diagnostics:    opts.Diagnostics,

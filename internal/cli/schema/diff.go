@@ -180,6 +180,10 @@ func runSchemaDiff(cmd *cobra.Command, opts schemaDiffOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	include, includeSource, err := dbcli.EffectiveInclude(cmd, diffIncludeFlag, opts.include, projectCfg, runtime.Selections())
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	connectTimeout, err := dbcli.ParseConnectTimeout(
 		dbcli.EffectiveString(
 			cmd,
@@ -206,7 +210,8 @@ func runSchemaDiff(cmd *cobra.Command, opts schemaDiffOptions) error {
 		Exclude:             exclude,
 		ExcludeSources:      excludeSources,
 		Schemas:             schemas,
-		Include:             opts.include,
+		Include:             include,
+		IncludeSource:       includeSource,
 		Policy:              policy,
 		ConnectTimeout:      connectTimeout,
 		Diagnostics:         cmd.ErrOrStderr(),

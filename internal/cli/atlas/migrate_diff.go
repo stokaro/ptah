@@ -49,11 +49,14 @@ type atlasMigrateDiffOptions struct {
 	schemas     []string
 	exclude     []string
 	include     []string
-	lockTimeout time.Duration
-	dryRun      bool
-	qualifier   string
-	edit        bool
-	policy      atlascompatpolicy.Policy
+	// includeSource names where include was written, for the refusal of one of
+	// its selectors and of a selection that selects nothing.
+	includeSource string
+	lockTimeout   time.Duration
+	dryRun        bool
+	qualifier     string
+	edit          bool
+	policy        atlascompatpolicy.Policy
 }
 
 type atlasMigrateDiffRunner func(
@@ -171,6 +174,7 @@ func runAtlasMigrateDiff(
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	opts.includeSource = atlasMigrateDiffIncludeEnvVar
 	requests, err := resolveAtlasPlanningRequests()
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -387,7 +391,7 @@ func runAtlasMigrateDiff(
 		Schemas:                   opts.schemas,
 		Exclude:                   opts.exclude,
 		Include:                   opts.include,
-		IncludeSource:             atlasMigrateDiffIncludeEnvVar,
+		IncludeSource:             opts.includeSource,
 		LockTimeout:               lockTimeout,
 		Policy:                    policy,
 		Qualifier:                 qualifier,
@@ -485,6 +489,7 @@ func applyAtlasMigrateDiffProjectConfig(
 	}
 	opts.schemas = schemas
 	opts.exclude = atlasMigrateDiffExclude(opts.exclude, projectCfg)
+	opts.include, opts.includeSource = atlasMigrateDiffInclude(opts.include, projectCfg)
 	formatValue := projectCfg.StringValue(projectconfig.StringFormatMigrateDiff)
 	opts.format = dbcli.EffectiveString(cmd, "format", opts.format, formatValue)
 	policy, err := atlasDiffPolicy(projectCfg)

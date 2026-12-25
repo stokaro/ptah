@@ -131,15 +131,21 @@ func runSchemaServe(cmd *cobra.Command, opts schemaServeOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	include, includeSource, err := dbcli.EffectiveInclude(cmd, "", nil, projectCfg, runtime.Selections())
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	handler, err := schemaserve.Handler(cmd.Context(), schemaserve.Options{
-		Runtime:     runtime,
-		DatabaseURL: dbURL,
-		RootDirs:    opts.rootDirs,
-		SchemaFiles: opts.schemaFiles,
-		Schemas:     schemas,
-		Exclude:     exclude,
-		Title:       opts.title,
-		Refresh:     opts.refresh,
+		Runtime:       runtime,
+		DatabaseURL:   dbURL,
+		RootDirs:      opts.rootDirs,
+		SchemaFiles:   opts.schemaFiles,
+		Schemas:       schemas,
+		Include:       include,
+		IncludeSource: includeSource,
+		Exclude:       exclude,
+		Title:         opts.title,
+		Refresh:       opts.refresh,
 	})
 	if err != nil {
 		return cmdutil.Fail(cmd, err)

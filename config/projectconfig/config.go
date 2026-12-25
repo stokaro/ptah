@@ -107,6 +107,13 @@ type Config struct {
 	// diagnostic about a selector in the list uses it to point at the file
 	// that holds it.
 	ExcludeOrigin string
+	// Include lists the include selectors of the selected atlas.hcl env, the
+	// default of --include: the comparison verbs keep the objects it selects on
+	// both sides, and an --include value replaces it. Empty selects everything.
+	Include []string
+	// IncludeOrigin names the config file that supplied Include, as
+	// ExcludeOrigin does for Exclude.
+	IncludeOrigin string
 	// PreApplyDrift is the drift check the selected atlas.hcl env declares
 	// with `check "migrate_apply" { drift {} }`, or nil when it declares none.
 	// `migrate apply` and `ptah migrations up` run it before any pending
@@ -307,6 +314,7 @@ const (
 	fieldSchemaSources             configField = "schema.sources"
 	fieldSchemas                   configField = "database.schemas"
 	fieldExclude                   configField = "database.exclude"
+	fieldInclude                   configField = "database.include"
 	fieldIgnoredExtensions         configField = "database.ignore_extensions"
 	fieldMigrationDir              configField = "migration.dir"
 	fieldMigrationFormat           configField = "migration.format"
@@ -1254,6 +1262,16 @@ func Merge(base, override Config) Config {
 	// the run applies.
 	if override.presence.has(fieldExclude) || len(override.Exclude) > 0 {
 		result.ExcludeOrigin = override.ExcludeOrigin
+	}
+	result.Include = mergeStringSliceValue(
+		base.Include,
+		override.Include,
+		fieldInclude,
+		override.presence,
+		&result.presence,
+	)
+	if override.presence.has(fieldInclude) || len(override.Include) > 0 {
+		result.IncludeOrigin = override.IncludeOrigin
 	}
 	if override.PreApplyDrift != nil {
 		drift := *override.PreApplyDrift

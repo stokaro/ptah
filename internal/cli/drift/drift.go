@@ -264,6 +264,10 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 	if err != nil {
 		return fail(cmd, opts.format, err)
 	}
+	include, includeSource, err := dbcli.EffectiveInclude(cmd, "include", opts.include, projectCfg, runtime.Selections())
+	if err != nil {
+		return fail(cmd, opts.format, err)
+	}
 	result, err := schemaops.Compare(cmd.Context(), schemaops.CompareOptions{
 		Runtime:         runtime,
 		RootDirs:        opts.rootDirs,
@@ -275,7 +279,8 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 		ConnectTimeout:  connectTimeout,
 		IgnoredTables:   ignoredTables,
 		Schemas:         schemas,
-		Include:         opts.include,
+		Include:         include,
+		IncludeSource:   includeSource,
 		Exclude:         exclude,
 		ExcludeSources:  excludeSources,
 		Diagnostics:     cmd.ErrOrStderr(),

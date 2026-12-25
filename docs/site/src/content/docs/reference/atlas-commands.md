@@ -1002,8 +1002,9 @@ the objects its selectors select on both sides of the diff, with the meaning
 `schema apply --include` gives them, after the exclusion. The migration neither
 creates nor drops anything else, and a selected table keeps the children the
 exclusion leaves it. A malformed selector, and selectors that select nothing,
-are refused with an error that names the variable. An empty value selects
-everything. Strict Community
+are refused with an error that names the variable. The selected env's `include`
+list is the default, and an empty value leaves it in place, or selects everything
+where the env sets none. Strict Community
 Edition mode refuses the variable, even when it is empty.
 
 Strict mode applies the env's `exclude` list deliberately. Measured on SQLite
@@ -1080,7 +1081,7 @@ each session selected.
 | `--format` | Renders generated SQL over `.Changes` with the `sql` helper, as Atlas does. The default is Atlas's `{{ sql . }}`, each statement on one line; `{{ sql . "  " }}` puts the columns of a new table two spaces in. `.MarshalSQL` and the shared helpers need `PTAH_ATLAS_TEMPLATE_EXTENSIONS=1`. |
 | `--schema`/`-s` | Narrows the current and desired schemas used for comparison and output. |
 | `--edit` | Opens the generated migrations in `$VISUAL`/`$EDITOR` before `atlas.sum` is finalized. |
-| `--env` | Reads `env.schema.src`, `env.dev`, `migration.dir`, `env.exclude`, `env.schema.mode`, `format.migrate.diff`, and supported `diff` policy from `atlas.hcl`. |
+| `--env` | Reads `env.schema.src`, `env.dev`, `migration.dir`, `env.include`, `env.exclude`, `env.schema.mode`, `format.migrate.diff`, and supported `diff` policy from `atlas.hcl`. |
 
 `--schema` narrows comparison only: migration replay and cleanup still own the
 complete [dev database realm](../../concepts/database-urls-and-dev-databases/).
@@ -1493,7 +1494,7 @@ the target database is contacted.
 | `--exclude` | Filters matching resources out of both sides of the comparison before planning, as do disabled `schema.mode` values. |
 | `--edit` | Opens the planned SQL in `$VISUAL`/`$EDITOR` before approval; the edited SQL is what gets applied. |
 | `--file`/`-f` | Atlas's hidden alias, accepted for local HCL or SQL paths. |
-| `--env` | Reads `env.url`, `env.src`, `env.schema.src`, `env.dev`, `env.exclude`, `env.schema.mode`, `format.schema.apply`, and supported `diff` policy from `atlas.hcl`. |
+| `--env` | Reads `env.url`, `env.src`, `env.schema.src`, `env.dev`, `env.include`, `env.exclude`, `env.schema.mode`, `format.schema.apply`, and supported `diff` policy from `atlas.hcl`. |
 
 `--dry-run` and `--auto-approve` contradict each other — one asks for the plan
 and no execution, the other for execution with no prompt — and the pair is
@@ -2050,7 +2051,7 @@ without one, as the native twin does.
 | `--format` | Atlas-style templates over `.From`, `.To`, `.Changes` and `.MarshalSQL`, with `sql` alone, as in Atlas. `PTAH_ATLAS_TEMPLATE_EXTENSIONS=1` adds each change's statement and the shared helpers. |
 | `--exclude` | Filters resources out of both sides before diffing, as do disabled `schema.mode` values. |
 | `--schema`/`-s`, `--include` | Positively scope both sides, with the same selection semantics as `schema apply`. |
-| `--env` | Reads `env.schema.src`, `env.dev`, `env.exclude`, `env.schema.mode`, `format.schema.diff`, and supported `diff` policy from `atlas.hcl`. |
+| `--env` | Reads `env.schema.src`, `env.dev`, `env.include`, `env.exclude`, `env.schema.mode`, `format.schema.diff`, and supported `diff` policy from `atlas.hcl`. |
 
 Selection order matches `schema apply`: schema universe for schema-owned
 resources, include selection, exclusion last, and cross-scope dependency

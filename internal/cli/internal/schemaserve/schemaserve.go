@@ -58,6 +58,12 @@ type Options struct {
 	SchemaFiles []string
 	// Schemas limits the read to named schemas.
 	Schemas []string
+	// Include keeps on both sides of every comparison only the objects its
+	// selectors name, as `ptah schema diff --include` does. Empty keeps all.
+	Include []string
+	// IncludeSource names where Include was written, for the refusal of a
+	// selection that selects nothing.
+	IncludeSource string
 	// Exclude leaves the objects its selectors name out of both sides of every
 	// comparison, as `ptah schema diff --exclude` does. A selector that
 	// matches nothing writes no warning, since the page is regenerated on
@@ -187,6 +193,8 @@ func (s *server) observe(ctx context.Context) observation {
 		SchemaFiles:    s.opts.SchemaFiles,
 		DatabaseURL:    s.opts.DatabaseURL,
 		Schemas:        s.opts.Schemas,
+		Include:        s.opts.Include,
+		IncludeSource:  s.opts.IncludeSource,
 		Exclude:        s.opts.Exclude,
 		ConnectTimeout: s.opts.ConnectTimeout,
 	})
