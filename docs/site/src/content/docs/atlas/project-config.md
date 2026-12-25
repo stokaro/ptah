@@ -154,7 +154,7 @@ env "local" {
 | `check "migrate_apply".drift.on_error` | Whether `migrate apply` stops on drift (`FAIL`, the default) or reports it and applies (`CONTINUE`). |
 | `check "migrate_apply".drift.exclude` | Resource exclusion filters for the drift check; they replace `env.exclude` for it. |
 
-### `diff "<dialect>"`
+### Labeled `diff` blocks
 
 Native `ptah schema apply`, `schema plan`, `schema diff` and
 `migrations generate` read labeled blocks as `ptah-compat` does, with the same

@@ -121,7 +121,7 @@ The supported attributes map to Ptah settings as follows:
 | `diff.skip.drop_schema` | Keeps every MySQL or MariaDB database a whole-server plan would drop, with everything in it |
 | `diff.concurrent_index.create` | PostgreSQL concurrent index creation where the command can execute without a surrounding transaction |
 | `diff.concurrent_index.drop` | PostgreSQL concurrent index removal for standalone index drops, capability-gated |
-| `diff "<dialect>"` | At the top level or in an env, whose `skip` replaces the top-level ones. `allow_recreate = true` lets a ClickHouse plan create a table again, keeping its rows, as `PTAH_ALLOW_TABLE_REBUILD=1` does. Nested `skip` and `concurrent_index` apply to that dialect and refuse another dialect's plan they would change. Native `ptah` plans read the block the same way. Strict compatibility refuses the block |
+| `diff "<dialect>"` | At the top level or in an env, whose `skip` replaces the top-level ones. `allow_recreate = true` lets a ClickHouse plan create a table again, keeping its rows. Nested `skip` and `concurrent_index` apply to that dialect and refuse another dialect's plan they would change. Native `ptah` reads the block too. Strict compatibility refuses it |
 | `env.migration.repo.name` | Accepted and type-checked; no local behavior, matching the community binary |
 | `env.migration.repo.url` | The storage an `atlas://` migration directory resolves against: an `oci://` namespace or an `s3://`, `gs://` or `azureblob://` bucket. Refused beside `PTAH_ATLAS_REGISTRY`; strict compatibility leaves it unread |
 | `env.migration.repo.backup` | Storage roots read, in order, when `url` is unavailable. Strict compatibility leaves it unread |
@@ -222,8 +222,9 @@ It is the default for `--include` on the commands that take the flag
 `ptah-compat`, and the native verbs that register it), and a flag, or
 `PTAH_INCLUDE`, replaces the list. `migrate diff` reads it too, where
 `PTAH_ATLAS_MIGRATE_DIFF_INCLUDE` replaces it, and so do the drift checks. An
-object the list does not select is neither compared, created nor dropped. A
-selection that matches nothing on either side is refused, and so is a child
+object the list does not select is neither compared, created nor dropped.
+
+A selection that matches nothing on either side is refused, and so is a child
 selector such as `users[type=column]`, each naming the project file. So is a
 list whose entries are all empty, such as `[var.tables]` with nothing filling the
 variable. An empty or `null` list selects everything and is reported as having no
@@ -254,10 +255,13 @@ sets `schemas = false`, as the Atlas documentation's roles env does, or
 Where `objects` is `false` and all five kinds are off, the grants and the schemas
 are left out too. `objects = false` without `roles = true` leaves out only what
 it names, so tables stay managed. Roles
-follow `roles` alone. `schemas = false` beside `tables`, `views`, `funcs`, `types`
+follow `roles` alone.
+
+`schemas = false` beside `tables`, `views`, `funcs`, `types`
 or `triggers` set to `true` is refused, since Ptah cannot leave a schema out and
 manage what is in it. A setting that names a kind the database holds nothing of
 is not an unmatched `exclude` selector, so it is never refused or warned about.
+
 `sensitive = DENY` is accepted as a no-op because Ptah does not emit
 sensitive values through the supported local workflows. `sensitive = ALLOW` is
 also accepted as a no-op, matching Atlas CE's project-config decoding. Both

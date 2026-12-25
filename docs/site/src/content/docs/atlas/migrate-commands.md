@@ -1516,15 +1516,17 @@ When `--dev-url` limits the run to one schema (a PostgreSQL-family URL with
 `search_path` naming one schema, a MySQL-family URL naming a database, or any
 SQLite URL) and `--qualifier` names none, the files name the objects of that
 schema without it, as the community binary writes them, so they apply in
-whatever schema the target connection is in. An HCL desired state is planned
+whatever schema the target connection is in. An HCL desired schema is planned
 as a SQL one is: `table "users" { schema = schema.public }` becomes `"users"`,
 column types and foreign-key targets included, in both directions. On MySQL,
 MariaDB and SQLite, an HCL file whose only schema has another name is read as
-the connected one, unless `--schema` selects it. A statement about the schema
+the connected one, unless `--schema` selects it.
+
+A statement about the schema
 itself, such as a grant on it or its comment, still names it, and so does an
 extension's installation schema. A dev URL without `search_path` keeps the
 qualified names, and so does a database on `--to` whose URL names no schema.
-A SQL or YAML file of the same desired state that writes a schema on a name,
+A SQL or YAML file of the same desired schema that writes a schema on a name,
 such as `app.users`, keeps it, and then the HCL names keep theirs too, so that
 the two still meet.
 

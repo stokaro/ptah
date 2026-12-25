@@ -825,6 +825,7 @@ the history reverts every applied migration. The amount is read the way
 refused in the same words, with `revert` in place of `apply`. It forwards as
 the native `--limit`. An amount beside `--to-version` or `--to-tag` is refused,
 and so is a `--to-version` or `--to-tag` that is empty, since it names no stop.
+
 The native `--limit` typed here is refused, and the native `PTAH_TARGET` and
 `PTAH_LIMIT` are not read: `PTAH_TO_VERSION` names the version on this surface.
 Nor are the native `PTAH_DB_URL`, `PTAH_SHADOW_DB`, `PTAH_MIGRATIONS_DIR` and

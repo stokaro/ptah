@@ -319,7 +319,7 @@ Supported kinds: `drop_table`, `drop_column`, `drop_index`, `drop_enum`,
 
 Skipping `drop_schema` keeps every schema, and every MySQL or MariaDB database,
 a plan would drop, with everything in it. A MySQL or MariaDB URL that names no
-database compares the whole server, so a database the desired state leaves out
+database compares the whole server, so a database the desired schema leaves out
 is otherwise dropped. A foreign key a kept database holds into a table the plan
 still drops is dropped with that table, since the server refuses to drop a
 referenced table. Skipping `drop_table` also keeps a database that holds a table,
@@ -423,6 +423,7 @@ project list rather than replace it. An
 `atlas.hcl` `migration` block also selects the `atlas` directory format and
 revision table layout without writing either, so `migration.format` and
 `migration.revision_format` in `ptah.yaml` replace those two defaults.
+
 After project sources are merged, a command applies its built-in default only
 when a field is absent. An explicitly present empty or zero value instead
 reaches the command's normal validation. Fields that do not accept empty values

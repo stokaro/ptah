@@ -582,7 +582,7 @@ The `diff` block shapes what `ptah migrations generate` writes and what
 `ptah schema apply`, `schema plan` and `schema diff` plan. An `atlas.hcl`
 `diff "<dialect>"` block applies to the plans for its dialect on the same
 commands, and one for another dialect that would change the plan is refused; see
-[`diff "<dialect>"`](../../atlas/project-config/#diff-dialect). `diff.skip` lists
+[`diff "<dialect>"`](../../atlas/project-config/#labeled-diff-blocks). `diff.skip` lists
 destructive change kinds (`drop_table`, `drop_column`, `drop_index`,
 `drop_enum`, `drop_schema`) to omit. `drop_schema` keeps every MySQL or MariaDB
 database a [whole-server](../../atlas/schema-commands/#a-whole-mysql-or-mariadb-server)
