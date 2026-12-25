@@ -1,85 +1,128 @@
 package safety
 
 import (
+	"slices"
 	"strings"
 
+	"ptah.run/core/lintext"
 	"ptah.run/internal/lintkit"
 	"ptah.run/internal/lintscan"
 )
 
-// replaceableKinds are the objects a plan may drop and create again to change
-// them ([lintkit.DefinedKinds]), each with the drift category its change is
-// counted under. On PostgreSQL a view's grants go with the drop, which narrows
-// access, a warning as well.
+// replaceableKinds are the objects a CREATE OR REPLACE changes in place, each
+// with the drift category the change is counted under. On PostgreSQL a view's
+// grants go with the drop, which narrows access, a warning as well.
 var replaceableKinds = map[string]string{
 	"VIEW":    "views_modified",
 	"TRIGGER": "triggers_modified",
 }
 
-// definedObject reads the view or the trigger a statement drops or creates
-// ([lintkit.DefinedObjectOf]). Any other statement, and text that holds several,
-// is judged by its words alone.
-func definedObject(statement, target string) (lintkit.DefinedObject, bool) {
-	split := lintscan.Split(statement, lintscan.ForDialect(target))
-	if len(split) != 1 {
-		return lintkit.DefinedObject{}, false
-	}
-	return lintkit.DefinedObjectOf(split[0].Words)
+// planDrops are the verdicts on the drops of one statement of a plan that the
+// other statements of the plan decide ([lintkit.Objects]), by the display form
+// of the drop.
+type planDrops map[string]StatementAssessment
+
+// planStatement is one statement the server runs from the statement of the plan
+// at index.
+type planStatement struct {
+	index     int
+	statement lintext.Statement
+	partial   bool
 }
 
-// replacement is the verdict on a statement that drops an object the same
-// plan creates again.
-type replacement struct {
-	severity Severity
-	reason   string
-}
-
-// replacements returns, for each statement, the verdict on a drop of an object
-// a later statement of the same plan creates again with the same kind and
-// name, on the same table for a trigger whose drop names one, and nil for
-// every other statement.
-//
-// Without CASCADE the drop is half of a replacement: the plan changes the
-// object, and the drop is rated as the drift report rates the change, under
-// the kind's modified category. With CASCADE it stays destructive: it also
-// drops every object that depends on the dropped one, and creating that one
-// again brings none of them back.
-func replacements(statements []string, target string) []*replacement {
-	objects := make([]lintkit.DefinedObject, len(statements))
-	read := make([]bool, len(statements))
-	for i, statement := range statements {
-		objects[i], read[i] = definedObject(statement, target)
-	}
-	verdicts := make([]*replacement, len(statements))
-	for i := range statements {
-		if !read[i] || !objects[i].Drop {
-			continue
+// planStatements are the statements the server runs from statements, in order,
+// those a DO block or another carrier runs behind it.
+func planStatements(statements []string, target string) []planStatement {
+	mode := lintscan.ForDialect(target)
+	var plan []planStatement
+	branches := 0
+	number := func(host []lintext.Branch) []lintext.Branch {
+		numbered := slices.Clone(host)
+		for i := range numbered {
+			numbered[i].ID += branches
 		}
-		for j := i + 1; j < len(statements); j++ {
-			if read[j] && objects[i].CreatedAgainBy(objects[j]) {
-				verdicts[i] = replacementVerdict(objects[i])
-				break
+		return numbered
+	}
+	for index, text := range statements {
+		split := lintscan.Split(text, mode)
+		highest := branches
+		for i := range split {
+			split[i].Branches = number(split[i].Branches)
+			for _, branch := range split[i].Branches {
+				highest = max(highest, branch.ID)
 			}
 		}
+		for _, statement := range split {
+			plan = append(plan, planStatement{index: index, statement: statement})
+			carried, ok := mode.Carries(statement)
+			if !ok {
+				continue
+			}
+			var placed []lintscan.CarriedStatement
+			placed, highest = carried.Within(statement.Branches, highest)
+			for _, inner := range placed {
+				plan = append(plan, planStatement{index: index, statement: inner.Statement, partial: inner.Partial})
+			}
+		}
+		branches = highest
 	}
-	return verdicts
+	return plan
 }
 
-// replacementVerdict is the verdict on a drop the plan follows with a create
-// of the same object.
-func replacementVerdict(dropped lintkit.DefinedObject) *replacement {
-	kind := dropped.Kind
-	noun := strings.ToLower(kind)
-	if dropped.Cascade {
-		return &replacement{
-			severity: Destructive,
-			reason: "DROP " + kind + " with CASCADE also drops every object that depends on the " + noun +
-				", and creating the " + noun + " again does not bring them back",
-		}
+// dropsInPlan returns, for each statement, the drops the plan decides: those of
+// an object a later statement creates again, or an earlier one created, as
+// migration lint and the apply gate read them ([lintkit.ObjectsOf]).
+//
+// Without CASCADE the drop is half of a replacement: the plan changes the
+// object, and the drop is a warning, as the drift report counts the change.
+// With CASCADE it stays destructive: it also drops every object that depends on
+// the dropped one, and creating that one again brings none of them back.
+func dropsInPlan(statements []string, target string) []planDrops {
+	plan := planStatements(statements, target)
+	read := make([]lintkit.ObjectStatement, 0, len(plan))
+	for i := range plan {
+		read = append(read, lintkit.ObjectStatement{Statement: &plan[i].statement, Partial: plan[i].partial})
 	}
-	return &replacement{
-		severity: modifiedSeverity(replaceableKinds[kind]),
-		reason:   "DROP " + kind + " is followed by CREATE " + kind + " of the same " + noun + ": the plan replaces the " + noun + " rather than removing it",
+	objects := lintkit.ObjectsOf(target, read)
+	decided := make([]planDrops, len(statements))
+	for i := range plan {
+		verdict, ok := dropVerdict(objects, i)
+		if !ok {
+			continue
+		}
+		at, drop := plan[i].index, plan[i].statement.Canonical
+		if decided[at] == nil {
+			decided[at] = make(planDrops)
+		}
+		// Two drops written alike in one statement are rated by the worse.
+		if other, twice := decided[at][drop]; twice && severityOutranks(other.Severity, verdict.Severity) {
+			continue
+		}
+		decided[at][drop] = verdict
+	}
+	return decided
+}
+
+// dropVerdict is the verdict on the statement at index of the plan objects
+// reads, and false where the plan does not decide it.
+func dropVerdict(objects lintkit.Objects, index int) (StatementAssessment, bool) {
+	kind := objects.Kind(index)
+	noun := strings.ToLower(kind)
+	switch {
+	case objects.Cascades(index):
+		return StatementAssessment{
+			Severity: Destructive,
+			Reason:   "DROP " + kind + " with CASCADE also drops every object that depends on the " + noun + ", and nothing in the plan brings them back",
+		}, true
+	case objects.Kept(index) == lintkit.CreatedAgain:
+		return StatementAssessment{
+			Severity: Warning,
+			Reason:   "DROP " + kind + " is followed by CREATE " + kind + " of the same " + noun + ": the plan replaces the " + noun + " rather than removing it",
+		}, true
+	case objects.Kept(index) == lintkit.CreatedBefore:
+		return StatementAssessment{Severity: Safe, Reason: safeReason}, true
+	default:
+		return StatementAssessment{}, false
 	}
 }
 
@@ -92,18 +135,6 @@ func modifiedSeverity(category string) Severity {
 		}
 	}
 	return Destructive
-}
-
-// applyReplacements gives each statement the plan drops and creates again the
-// verdict [replacements] reaches, where the statement's words decided its
-// verdict: a statement an owner judged keeps the owner's verdict.
-func applyReplacements(assessments []StatementAssessment, statements []string, target string, ownWords []bool) {
-	for i, verdict := range replacements(statements, target) {
-		if verdict == nil || !ownWords[i] {
-			continue
-		}
-		assessments[i].Severity, assessments[i].Reason = verdict.severity, verdict.reason
-	}
 }
 
 // replacesInPlace returns the kind a CREATE OR REPLACE or CREATE OR ALTER of a

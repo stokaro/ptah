@@ -153,6 +153,10 @@ type Rule struct {
 	// does not get it is reported by [Analysis.UnmetInputs] instead of quietly
 	// finding less (stokaro/ptah#1632).
 	Input RuleInput
+	// wholeFile marks a rule that reads the text of the file or the form of its
+	// top-level statements, and so nothing of what a carrier runs
+	// ([fileFindings]).
+	wholeFile bool
 	// BaselineSubjects returns the indexes of the statements in this file whose
 	// analysis would say more with the schema state its version starts from.
 	//

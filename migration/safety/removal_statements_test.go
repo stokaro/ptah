@@ -31,7 +31,7 @@ const (
 	revokeMembershipReason     = "removing a member from a role takes away the privileges it held through the role"
 	replacedViewReason         = "DROP VIEW is followed by CREATE VIEW of the same view: the plan replaces the view rather than removing it"
 	replacedTriggerReason      = "DROP TRIGGER is followed by CREATE TRIGGER of the same trigger: the plan replaces the trigger rather than removing it"
-	cascadedViewReason         = "DROP VIEW with CASCADE also drops every object that depends on the view, and creating the view again does not bring them back"
+	cascadedViewReason         = "DROP VIEW with CASCADE also drops every object that depends on the view, and nothing in the plan brings them back"
 	replacedViewInPlaceReason  = "CREATE OR REPLACE VIEW changes the view in place, and what every query that reads it gets"
 	replacedTriggerInPlace     = "CREATE OR REPLACE TRIGGER changes the trigger in place, and what every write to its table does"
 )
@@ -194,7 +194,7 @@ func TestAssessSQL_RatesEachRemovalPerEngine(t *testing.T) {
 // object or another table, and a drop of a sequence or a materialized view,
 // which loses its position or its rows whatever follows.
 func TestAssessSQL_RatesEachReplacementPerEngine(t *testing.T) {
-	safe := verdict{safety.Safe, "does not remove data or tighten constraints"}
+	safe := verdict{safety.Safe, "nothing Ptah reads in the statement removes data or tightens a constraint"}
 	tests := []struct {
 		name       string
 		dialect    string
@@ -250,6 +250,11 @@ func TestAssessSQL_RatesEachReplacementPerEngine(t *testing.T) {
 		{
 			name: "a view created before it is dropped", dialect: "postgres",
 			statements: []string{`CREATE VIEW "user_emails" AS SELECT email FROM users`, `DROP VIEW "user_emails"`},
+			want:       []verdict{safe, safe},
+		},
+		{
+			name: "a view another view of the same name in another schema is created before", dialect: "postgres",
+			statements: []string{`CREATE VIEW audit.user_emails AS SELECT email FROM users`, `DROP VIEW public.user_emails`},
 			want:       []verdict{safe, {safety.Destructive, dropViewReason}},
 		},
 		{
@@ -271,6 +276,11 @@ func TestAssessSQL_RatesEachReplacementPerEngine(t *testing.T) {
 		{
 			name: "a view created again under a name spelled otherwise", dialect: "postgres",
 			statements: []string{`DROP VIEW user_emails`, `CREATE VIEW "user_emails" AS SELECT email FROM users`},
+			want:       []verdict{{safety.Warning, "DROP VIEW is followed by CREATE VIEW of the same view: the plan replaces the view rather than removing it"}, safe},
+		},
+		{
+			name: "a view created again under a quoted name of another case", dialect: "postgres",
+			statements: []string{`DROP VIEW User_Emails`, `CREATE VIEW "User_Emails" AS SELECT email FROM users`},
 			want:       []verdict{{safety.Destructive, dropViewReason}, safe},
 		},
 		{

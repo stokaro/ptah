@@ -260,7 +260,7 @@ func replaceTxPreflightPlanStatements(c *qt.C, planPath string, statements ...st
 		replaced = append(replaced, map[string]string{
 			"sql":      statement,
 			"severity": "safe",
-			"reason":   "does not remove data or tighten constraints",
+			"reason":   "nothing Ptah reads in the statement removes data or tightens a constraint",
 		})
 	}
 	document["statements"] = replaced

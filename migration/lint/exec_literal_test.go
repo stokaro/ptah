@@ -94,17 +94,33 @@ func TestLintFS_RatesWhatAnInsertExecRuns(t *testing.T) {
 }
 
 // TestLintFS_KeepsTheTextAnExecComputesUnread reports an EXEC of a variable, of
-// a concatenation or of a procedure as a statement the parser could not read,
-// since the text does not show what it runs, also where an INSERT stores the
-// rows it returns.
+// a computed text or of a procedure as a statement that was not read, since the
+// text does not show what it runs, also where an INSERT stores the rows it
+// returns.
 func TestLintFS_KeepsTheTextAnExecComputesUnread(t *testing.T) {
+	for _, test := range []struct{ sql, want string }{
+		{sql: "EXEC(@sql);\n", want: "coverage/routine-body 1_routine.sql:1"},
+		{sql: "EXEC(N'SELECT 1 ' + @tail);\n", want: "coverage/routine-body 1_routine.sql:1"},
+		{sql: "INSERT INTO dbo.log (v) EXEC(@sql);\n", want: "coverage/routine-body 1_routine.sql:1"},
+		{sql: "INSERT INTO dbo.log (v) EXEC dbo.p;\n", want: "coverage/unparsed-statement 1_routine.sql:1"},
+	} {
+		t.Run(test.sql, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlServerRules(c, test.sql), qt.DeepEquals, []string{test.want})
+		})
+	}
+}
+
+// TestLintFS_ReadsTheKnownPartOfAComputedExec reports a drop the literals of a
+// concatenation spell, though the text the server gets is computed.
+func TestLintFS_ReadsTheKnownPartOfAComputedExec(t *testing.T) {
 	for _, sql := range []string{
-		"EXEC(@sql);\n", "EXEC(N'DROP TABLE dbo.x' + N'');\n",
-		"INSERT INTO dbo.log (v) EXEC(@sql);\n", "INSERT INTO dbo.log (v) EXEC(N'DROP TABLE dbo.x' + N'');\n", "INSERT INTO dbo.log (v) EXEC dbo.p;\n",
+		"EXEC(N'DROP TABLE dbo.x' + N'');\n", "EXEC(N'DROP ' + N'TABLE dbo.x');\n",
+		"INSERT INTO dbo.log (v) EXEC(N'DROP TABLE dbo.x' + N'');\n",
 	} {
 		t.Run(sql, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlServerRules(c, sql), qt.DeepEquals, []string{"coverage/unparsed-statement 1_routine.sql:1"})
+			c.Assert(sqlServerRules(c, sql), qt.DeepEquals, []string{"destructive/drop-table 1_routine.sql:1", "rollout/drop-table 1_routine.sql:1"})
 		})
 	}
 }

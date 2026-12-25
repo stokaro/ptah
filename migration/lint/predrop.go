@@ -1,6 +1,7 @@
 package lint
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -16,10 +17,10 @@ import (
 // by the rule that speaks for the data and the rule that speaks for the
 // deployed code, so the two cannot disagree on which drops count.
 
-// ifExistsTableDrops are the indexes of the DROP TABLE IF EXISTS statements of
-// an up file that the file's starting state may show to drop nothing: those
-// naming a table [mayBeAbsent] holds open. For the rest the answer does not
-// depend on the state, so a run without one is not missing anything there.
+// ifExistsTableDrops are the indexes of the DROP TABLE statements of an up file
+// that the file's starting state may show to drop nothing: those naming a
+// table [mayBeAbsent] holds open. For the rest the answer does not depend on
+// the state, so a run without one is not missing anything there.
 func ifExistsTableDrops(file *File) []int {
 	if !file.IsUp {
 		return nil
@@ -27,10 +28,10 @@ func ifExistsTableDrops(file *File) []int {
 	var drops []int
 	for i := range file.Statements {
 		stmt := &file.Statements[i]
-		if !dropsTableIfExists(stmt.Words) {
+		if !mayDropNoTable(stmt) {
 			continue
 		}
-		tables, _ := lintkit.DroppedTablesNotCreated(stmt.Words, stmt.sourceWords, nil)
+		tables, _ := lintkit.DroppedTables(stmt.Words, stmt.sourceWords)
 		if slices.ContainsFunc(tables, func(table lintkit.TableReference) bool {
 			return mayBeAbsent(file, i, table.Normalized)
 		}) {
@@ -40,9 +41,18 @@ func ifExistsTableDrops(file *File) []int {
 	return drops
 }
 
-// dropsTableIfExists reports a DROP TABLE IF EXISTS statement.
-func dropsTableIfExists(w []string) bool {
-	return lintkit.HasWordPrefix(w, "DROP", "TABLE", "IF", "EXISTS")
+// mayDropNoTable reports a DROP TABLE that runs where the table is not there:
+// one written IF EXISTS, and one the server may not run ([Statement.conditional]).
+func mayDropNoTable(stmt *Statement) bool {
+	return lintkit.HasWordPrefix(stmt.Words, "DROP", "TABLE") &&
+		(lintkit.HasWordPrefix(stmt.Words, "DROP", "TABLE", "IF", "EXISTS") || stmt.conditional())
+}
+
+// mayChangeNothing reports a change the server skips, or never comes to, where
+// the object it drops is not there or the one it creates is: one written IF
+// EXISTS or IF NOT EXISTS, and one in a statement the server may not run.
+func mayChangeNothing(file *File, change countedChange) bool {
+	return change.guarded || file.Statements[change.StatementIndex].conditional()
 }
 
 // withoutAbsentTables returns the tables the DROP TABLE at index drops that
@@ -140,16 +150,16 @@ func dropsNonEnumType(file *File, change countedChange) bool {
 // have touched the object ([unseenBefore]).
 func stateMayDecide(file *File, change countedChange) bool {
 	index, ref := change.StatementIndex, lintkit.NormalizeReference(change.Object)
-	w := file.Statements[index].Words
+	stmt := &file.Statements[index]
 	switch change.on {
 	case kindTable:
 		return mayBeAbsent(file, index, ref) ||
-			lintkit.CreatesTableIfNotExists(w) && lintkit.CreatedTableRef(w) == ref && unseenBefore(file, index, ref)
+			mayCreateNothing(stmt) && lintkit.CreatedTableRef(stmt.Words) == ref && unseenBefore(file, index, ref)
 	case kindIndex, kindColumn:
-		return change.guarded && unseenWithTable(file, index, ref, change.parent)
+		return mayChangeNothing(file, change) && unseenWithTable(file, index, ref, change.parent)
 	default:
 		kind, ok := change.on.baselineKind()
-		if !ok || !change.guarded || !listsObjects(file.dialect, kind) {
+		if !ok || !mayChangeNothing(file, change) || !listsObjects(file.dialect, kind) {
 			return false
 		}
 		switch change.Kind {
@@ -168,16 +178,22 @@ func stateMayDecide(file *File, change countedChange) bool {
 // skips ([changesNothing]), so the statement changes nothing at all.
 func skipsStatement(file *File, index int) bool {
 	skipped := false
-	for _, change := range file.changed {
-		if change.StatementIndex != index {
-			continue
-		}
+	for _, change := range changesOf(file, index) {
 		if !changesNothing(file, change) {
 			return false
 		}
 		skipped = true
 	}
 	return skipped
+}
+
+// changesOf are the changes the statement at index makes. file.changed is in
+// the order of the statements.
+func changesOf(file *File, index int) []countedChange {
+	byStatement := func(change countedChange, at int) int { return cmp.Compare(change.StatementIndex, at) }
+	start, _ := slices.BinarySearchFunc(file.changed, index, byStatement)
+	end, _ := slices.BinarySearchFunc(file.changed, index+1, byStatement)
+	return file.changed[start:end]
 }
 
 // skipsAbsentObject reports an IF EXISTS drop of a type, a view, a
@@ -188,7 +204,7 @@ func skipsStatement(file *File, index int) bool {
 // table, as PostgreSQL writes it, is looked for on that table.
 func skipsAbsentObject(file *File, change countedChange, ref string) bool {
 	kind, ok := change.on.baselineKind()
-	if !ok || change.Kind != SchemaChangeDrop || !change.guarded ||
+	if !ok || change.Kind != SchemaChangeDrop || !mayChangeNothing(file, change) ||
 		!unseenWithTable(file, change.StatementIndex, ref, change.parent) {
 		return false
 	}
@@ -205,7 +221,7 @@ func skipsAbsentObject(file *File, change countedChange, ref string) bool {
 // ([unseenBefore]): the starting state holds the type as an enum that already
 // has the label.
 func skipsEnumLabel(file *File, change countedChange, ref string) bool {
-	if change.Kind != SchemaChangeModify || !change.guarded || !unseenBefore(file, change.StatementIndex, ref) {
+	if change.Kind != SchemaChangeModify || !mayChangeNothing(file, change) || !unseenBefore(file, change.StatementIndex, ref) {
 		return false
 	}
 	stmt := &file.Statements[change.StatementIndex]
@@ -228,7 +244,7 @@ func skipsEnumLabel(file *File, change countedChange, ref string) bool {
 // MySQL's DROP INDEX ... ON does, one that table does not hold. A creation
 // skips an index its table already holds under that name.
 func skipsIndex(file *File, change countedChange, ref string) bool {
-	if !change.guarded || !unseenWithTable(file, change.StatementIndex, ref, change.parent) {
+	if !mayChangeNothing(file, change) || !unseenWithTable(file, change.StatementIndex, ref, change.parent) {
 		return false
 	}
 	name := lastComponent(ref)
@@ -262,7 +278,7 @@ func skipsIndex(file *File, change countedChange, ref string) bool {
 // have, with nothing before it in the file that names the column or the table
 // ([unseenBefore]).
 func skipsColumn(file *File, change countedChange, ref string) bool {
-	if !change.guarded || !unseenWithTable(file, change.StatementIndex, ref, change.parent) {
+	if !mayChangeNothing(file, change) || !unseenWithTable(file, change.StatementIndex, ref, change.parent) {
 		return false
 	}
 	table, ok := stateRef(file, change.parent)
@@ -337,11 +353,12 @@ func runReference(file *File, ref string) string {
 }
 
 // skipsPresentTable reports whether the statement at index is a CREATE TABLE
-// IF NOT EXISTS of the table ref names that the starting state holds, with
-// nothing before it in the file that can have moved the name ([unseenBefore]).
+// that may create nothing ([mayCreateNothing]), of the table ref names that the
+// starting state holds, with nothing before it in the file that can have moved
+// the name ([unseenBefore]).
 func skipsPresentTable(file *File, index int, ref string) bool {
-	w := file.Statements[index].Words
-	if !lintkit.CreatesTableIfNotExists(w) || lintkit.CreatedTableRef(w) != ref || !unseenBefore(file, index, ref) {
+	stmt := &file.Statements[index]
+	if !mayCreateNothing(stmt) || lintkit.CreatedTableRef(stmt.Words) != ref || !unseenBefore(file, index, ref) {
 		return false
 	}
 	lookup, ok := stateRef(file, ref)
@@ -358,10 +375,11 @@ func skipsAbsentTable(file *File, index int, ref string) bool {
 	return ok && mayBeAbsent(file, index, ref) && file.baseline.LacksTable(lookup)
 }
 
-// mayBeAbsent reports whether the statement at index is a DROP TABLE IF EXISTS
-// whose table only the starting state can show to be absent ([unseenBefore]).
+// mayBeAbsent reports whether the statement at index is a DROP TABLE that may
+// drop nothing ([mayDropNoTable]) and whose table only the starting state can
+// show to be absent ([unseenBefore]).
 func mayBeAbsent(file *File, index int, ref string) bool {
-	return dropsTableIfExists(file.Statements[index].Words) && unseenBefore(file, index, ref)
+	return mayDropNoTable(&file.Statements[index]) && unseenBefore(file, index, ref)
 }
 
 // unseenBefore reports whether nothing before the statement at index can have
@@ -377,38 +395,35 @@ func unseenBefore(file *File, index int, ref string) bool {
 // unseenBeforeExcept is [unseenBefore] with the statements transparent names
 // read as plain, for a caller that knows what they change.
 func unseenBeforeExcept(file *File, index int, ref string, transparent map[int]bool) bool {
-	return !opaqueBeforeExcept(file, index, transparent) && !namedBefore(file, index, lastComponent(ref))
+	names := namesOf(file)
+	return !names.opaqueBefore(index, transparent) && !names.namedBefore(index, lastComponent(ref))
 }
 
-// newTable returns the folded reference of the table the statement at index
-// brings into being, or "": the rules that exempt what a migration created
-// read this one answer. A plain CREATE TABLE does. A CREATE TABLE IF NOT EXISTS,
-// and one the server may skip ([mayCreateNothing]), may find the table there
-// already, holding rows, so it counts only where the
-// starting state was read and holds no such table, and nothing before it can
-// have given the name one ([unseenBefore]), which is what the community binary
-// sees when it replays the file. Without the state it does not count, and
-// [ifNotExistsCreates] names the rules that would have read it.
-func newTable(file *File, index int) string {
+// createsAbsentTable reports whether the statement at index creates a table
+// the starting state shows to be absent, with nothing before it that can have
+// given the name one ([unseenBefore]). Whether or not the server runs the
+// CREATE TABLE, or skips it under IF NOT EXISTS, no table of the name then
+// holds rows from before the file, which is what the community binary sees when
+// it replays the file. Without the state [ifNotExistsCreates] names the rules
+// that would have read it.
+func createsAbsentTable(file *File, index int) bool {
 	ref := lintkit.CreatedTableRef(file.Statements[index].Words)
 	if ref == "" || !mayCreateNothing(&file.Statements[index]) {
-		return ref
+		return false
 	}
-	if lookup, ok := stateRef(file, ref); ok && unseenBefore(file, index, ref) && file.baseline.LacksTable(lookup) {
-		return ref
-	}
-	return ""
+	lookup, ok := stateRef(file, ref)
+	return ok && unseenBefore(file, index, ref) && file.baseline.LacksTable(lookup)
 }
 
 // mayCreateNothing reports a CREATE TABLE that can leave a table the database
 // already holds under its name: one with IF NOT EXISTS, and one the server may
 // skip, as in SQL Server's `IF OBJECT_ID('t') IS NULL CREATE TABLE t (...)`.
 func mayCreateNothing(create *Statement) bool {
-	return len(create.branches) > 0 || lintkit.CreatesTableIfNotExists(create.Words)
+	return !create.partial && (len(create.branches) > 0 || lintkit.CreatesTableIfNotExists(create.Words))
 }
 
 // ifNotExistsCreates are the CREATE TABLE IF NOT EXISTS statements of an up file
-// whose newness only the starting state decides ([newTable]) and whose table a
+// whose newness only the starting state decides ([createsAbsentTable]) and whose table a
 // later statement names, so a rule that exempts the file's own tables may
 // answer differently with the state than without it.
 func ifNotExistsCreates(file *File) []int {
@@ -418,22 +433,12 @@ func ifNotExistsCreates(file *File) []int {
 	var creates []int
 	for i := range file.Statements {
 		ref := lintkit.CreatedTableRef(file.Statements[i].Words)
-		if ref == "" || !mayCreateNothing(&file.Statements[i]) || !unseenBefore(file, i, ref) || !namedAfter(file, i, lastComponent(ref)) {
+		if ref == "" || !mayCreateNothing(&file.Statements[i]) || !unseenBefore(file, i, ref) || !namesOf(file).namedAfter(i, lastComponent(ref)) {
 			continue
 		}
 		creates = append(creates, i)
 	}
 	return creates
-}
-
-// namedAfter reports whether a statement after index carries name as a word.
-func namedAfter(file *File, index int, name string) bool {
-	for i := index + 1; i < len(file.Statements); i++ {
-		if slices.ContainsFunc(file.Statements[i].Words, func(word string) bool { return lintkit.NormalizeIdent(word) == name }) {
-			return true
-		}
-	}
-	return false
 }
 
 // unionSubjects is the sorted statement indexes any of sources names, once
@@ -445,53 +450,6 @@ func unionSubjects(file *File, sources ...func(*File) []int) []int {
 	}
 	slices.Sort(subjects)
 	return slices.Compact(subjects)
-}
-
-// plainStatements are the leading words of statements whose effect on which
-// tables exist their own words show.
-var plainStatements = []string{"CREATE", "ALTER", "DROP", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "COMMENT", "GRANT", "REVOKE"}
-
-// opaqueBeforeExcept reports whether a statement before index, other than
-// those transparent names, starts with a word outside [plainStatements], or is
-// one of them that may change tables it does not name ([hidesItsEffect]).
-func opaqueBeforeExcept(file *File, index int, transparent map[int]bool) bool {
-	for i := range index {
-		if transparent[i] {
-			continue
-		}
-		words := file.Statements[i].Words
-		if len(words) == 0 || !slices.Contains(plainStatements, words[0]) || hidesItsEffect(words) {
-			return true
-		}
-	}
-	return false
-}
-
-// hidesItsEffect reports a statement that leads with a plain word yet may
-// drop or move a table, an index or a column without naming it: a DROP or an
-// ALTER of a schema, of a database or of everything a role owns, and any
-// statement that cascades, since a cascade drops what depends on the object
-// it names, a column of a dropped type among it.
-func hidesItsEffect(words []string) bool {
-	if len(words) > 1 && (words[0] == "DROP" || words[0] == "ALTER") {
-		switch strings.ToUpper(words[1]) {
-		case "SCHEMA", "DATABASE", "OWNED":
-			return true
-		}
-	}
-	return slices.ContainsFunc(words, func(word string) bool { return strings.EqualFold(word, "CASCADE") })
-}
-
-// namedBefore reports whether a statement before index carries name as a word.
-func namedBefore(file *File, index int, name string) bool {
-	for i := range index {
-		for _, word := range file.Statements[i].Words {
-			if lintkit.NormalizeIdent(word) == name {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // lastComponent is a folded reference without its qualifiers.
@@ -528,52 +486,48 @@ func tableDropBaselineSubjects(file *File) []int {
 //
 // A column added with IF NOT EXISTS may have been there already, so it is not
 // one. A statement that renames, a RENAME or a MySQL CHANGE clause, may give a
-// table or a column a name that held data before, so the tables it names stop
-// counting as the file's own.
+// column a name that held data before, so the columns added to the tables it
+// names stop counting as the file's own.
 func newColumnDrops(file *File) map[int]map[string]bool {
 	drops := make(map[int]map[string]bool)
 	if !file.IsUp {
 		return drops
 	}
-	created := make(map[string]bool)
 	regenerated := regeneratedColumns(file)
 	// added holds, for each folded column name, the tables an earlier ADD
-	// gave it to.
-	added := make(map[string]map[string]bool)
+	// gave it to, each with the statement that did.
+	added := make(map[string]map[string]int)
 	for i := range file.Statements {
 		stmt := &file.Statements[i]
-		if ref := newTable(file, i); ref != "" {
-			created[ref] = true
-			continue
-		}
 		if renames(stmt.Words) {
-			forgetNamedTables(stmt.Words, created, added)
+			forgetNamedTables(stmt.Words, added)
+		}
+		if stmt.partial || !lintkit.IsAlterTable(stmt.Words) {
 			continue
 		}
-		if !lintkit.IsAlterTable(stmt.Words) {
+		table := lintkit.AlterTableReference(stmt.Words, stmt.sourceWords)
+		if table.Normalized == "" {
 			continue
 		}
-		owner := lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized
-		if owner == "" {
-			continue
-		}
-		absent := absentColumnDrops(file, i)
+		absent, ownTable := absentColumnDrops(file, i), file.ownsTable(i, table)
 		for _, subject := range droppedColumnSubjects(file.dialect, stmt.Words, stmt.sourceWords) {
 			column := lintkit.NormalizeIdent(subject.Name)
-			if absent[column] || regenerated[i][column] ||
-				lintkit.RefersToCreated(created, owner) || lintkit.RefersToCreated(added[column], owner) {
+			if ownTable || absent[column] || regenerated[i][column] || addedEarlier(file, i, added[column], table.Normalized) {
 				if drops[i] == nil {
 					drops[i] = make(map[string]bool)
 				}
 				drops[i][column] = true
 			}
-			delete(added[column], owner)
+			delete(added[column], table.Normalized)
+		}
+		if renames(stmt.Words) {
+			continue
 		}
 		for _, column := range addedColumns(stmt.Words) {
 			if added[column] == nil {
-				added[column] = make(map[string]bool)
+				added[column] = make(map[string]int)
 			}
-			added[column][owner] = true
+			added[column][table.Normalized] = i
 		}
 	}
 	return drops
@@ -646,12 +600,9 @@ func regeneratedDropStatements(file *File) []int {
 
 // generatedAtStart reports whether the starting state shows column of the
 // table owner as a generated column, with nothing before the statement at
-// index that may have changed either: one that names either, or one whose
-// effect its words do not show, other than a read-only SELECT.
+// index that may have changed either ([unseenBefore]).
 func generatedAtStart(file *File, index int, owner, column string) bool {
-	readOnly := readOnlySelects(file, index)
-	if opaqueBeforeExcept(file, index, readOnly) || changesNameBefore(file, index, column, readOnly) ||
-		changesNameBefore(file, index, lastComponent(owner), readOnly) {
+	if !unseenBefore(file, index, owner) || !unseenBefore(file, index, column) {
 		return false
 	}
 	if file.baseline.Unread() {
@@ -668,69 +619,9 @@ func generatedAtStart(file *File, index int, owner, column string) bool {
 	return ok && held.Generated
 }
 
-// changesNameBefore reports whether a statement before index, other than the
-// read-only ones, names name.
-func changesNameBefore(file *File, index int, name string, readOnly map[int]bool) bool {
-	for i := range index {
-		if readOnly[i] {
-			continue
-		}
-		for _, word := range file.Statements[i].Words {
-			if lintkit.NormalizeIdent(word) == name {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// readOnlySelects returns the statements before index that read and change
-// nothing: a SELECT with no INTO whose every call is to a function in
-// [readOnlyCalls]. The guard a plan writes ahead of a generated column
-// rebuild is one, and names the column only inside string literals. Any other
-// SELECT may call a function that changes the table out of sight, so it stays
-// opaque.
-func readOnlySelects(file *File, index int) map[int]bool {
-	selects := make(map[int]bool)
-	for i := range index {
-		words := file.Statements[i].Words
-		if len(words) > 0 && words[0] == "SELECT" && !slices.Contains(words, "INTO") && callsOnlyReadOnly(words) {
-			selects[i] = true
-		}
-	}
-	return selects
-}
-
-// readOnlyCalls are the words a read-only SELECT may put in front of an
-// opening parenthesis: the keywords that open a subquery or a list, and the
-// built-in functions that only read.
-var readOnlyCalls = map[string]bool{
-	"select": true, "from": true, "where": true, "and": true, "or": true, "not": true, "in": true,
-	"any": true, "all": true, "exists": true, "as": true, "on": true, "having": true, "coalesce": true,
-	"count": true, "string_agg": true, "pg_describe_object": true, "to_regclass": true, "unnest": true,
-	"to_jsonb": true, "quote_ident": true,
-}
-
-// callsOnlyReadOnly reports whether every identifier in w that an opening
-// parenthesis follows is in [readOnlyCalls], called by its bare name or as a
-// member of pg_catalog. A name qualified by any other schema may be a
-// function of the same name that changes the table.
-func callsOnlyReadOnly(w []string) bool {
-	for i := 0; i+1 < len(w); i++ {
-		if w[i+1] != "(" || !lintkit.IdentLike(w[i]) {
-			continue
-		}
-		qualified := i >= 2 && w[i-1] == "."
-		if !readOnlyCalls[strings.ToLower(w[i])] || qualified && !strings.EqualFold(w[i-2], "pg_catalog") {
-			return false
-		}
-	}
-	return true
-}
-
 // addsGeneratedColumnFrom reports whether the statement at index, or on any
 // profile but the Atlas one a later statement, adds column to the table owner
-// as a generated column.
+// as a generated column wherever the statement at index runs.
 func addsGeneratedColumnFrom(file *File, index int, owner, column string) bool {
 	last := len(file.Statements)
 	if file.compatibility == CompatibilityProfileAtlas {
@@ -738,7 +629,8 @@ func addsGeneratedColumnFrom(file *File, index int, owner, column string) bool {
 	}
 	for j := index; j < last; j++ {
 		stmt := &file.Statements[j]
-		if !lintkit.IsAlterTable(stmt.Words) || lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized != owner {
+		if stmt.partial || !stmt.runsWith(&file.Statements[index]) ||
+			!lintkit.IsAlterTable(stmt.Words) || lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized != owner {
 			continue
 		}
 		for _, k := range lintkit.ClauseStarts(stmt.Words) {
@@ -767,9 +659,8 @@ func generatedExpressionClause(w []string) bool {
 // ([skipsColumn]).
 func absentColumnDrops(file *File, index int) map[string]bool {
 	absent := make(map[string]bool)
-	for _, change := range file.changed {
-		if change.StatementIndex == index && change.on == kindColumn && change.Kind == SchemaChangeDrop &&
-			changesNothing(file, change) {
+	for _, change := range changesOf(file, index) {
+		if change.on == kindColumn && change.Kind == SchemaChangeDrop && changesNothing(file, change) {
 			absent[lintkit.NormalizeReference(change.Object)] = true
 		}
 	}
@@ -804,17 +695,12 @@ func renames(w []string) bool {
 	return slices.Contains(w, "RENAME") || slices.Contains(w, "CHANGE")
 }
 
-// forgetNamedTables stops counting as the file's own every table a renaming
-// statement names.
-func forgetNamedTables(w []string, created map[string]bool, added map[string]map[string]bool) {
+// forgetNamedTables stops counting as the file's own every column added to a
+// table a renaming statement names.
+func forgetNamedTables(w []string, added map[string]map[string]int) {
 	named := make(map[string]bool, len(w))
 	for _, word := range w {
 		named[lintkit.NormalizeIdent(word)] = true
-	}
-	for ref := range created {
-		if named[lastComponent(ref)] {
-			delete(created, ref)
-		}
 	}
 	for _, tables := range added {
 		for ref := range tables {
@@ -823,6 +709,18 @@ func forgetNamedTables(w []string, created map[string]bool, added map[string]map
 			}
 		}
 	}
+}
+
+// addedEarlier reports whether a statement that runs wherever the one at index
+// does added a column to the folded reference table. tables holds, for that
+// column, the tables it was added to and the statements that did.
+func addedEarlier(file *File, index int, tables map[string]int, table string) bool {
+	for ref, at := range tables {
+		if lintkit.RefersToCreated(map[string]bool{ref: true}, table) && file.Statements[at].runsWith(&file.Statements[index]) {
+			return true
+		}
+	}
+	return false
 }
 
 // addedColumns returns the folded names of the columns an ALTER TABLE adds,

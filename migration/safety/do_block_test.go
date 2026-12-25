@@ -14,7 +14,7 @@ import (
 // statements the server runs from its body. Of text the block builds when it
 // runs only what its literals say it removes counts.
 func TestAssessSQL_RatesEveryStatementADOBlockRuns(t *testing.T) {
-	const safe = "does not remove data or tighten constraints"
+	const safe = "nothing Ptah reads in the statement removes data or tightens a constraint"
 	for _, test := range []struct {
 		name      string
 		statement string
@@ -27,9 +27,9 @@ func TestAssessSQL_RatesEveryStatementADOBlockRuns(t *testing.T) {
 		{name: "DROP TABLE of a built name", statement: "DO $$ BEGIN EXECUTE 'DROP TABLE ' || quote_ident(name); END $$", severity: safety.Destructive, reason: dropTableReason},
 		{name: "SET NOT NULL", statement: "DO $$ BEGIN ALTER TABLE users ALTER COLUMN email SET NOT NULL; END $$", severity: safety.Warning, reason: "SET NOT NULL can fail when existing rows contain NULL"},
 
-		{name: "SET NOT NULL of a built name", statement: "DO $$ BEGIN EXECUTE format('ALTER TABLE %I ALTER COLUMN email SET NOT NULL', name); END $$", severity: safety.Safe, reason: safe},
+		{name: "SET NOT NULL of a built name", statement: "DO $$ BEGIN EXECUTE format('ALTER TABLE %I ALTER COLUMN email SET NOT NULL', name); END $$", severity: safety.Warning, reason: dynamicSQLReason},
 		{name: "a drop in a comment and a message", statement: "DO $$ BEGIN -- DROP TABLE users;\nRAISE NOTICE 'DROP TABLE users'; END $$", severity: safety.Safe, reason: safe},
-		{name: "another language", statement: "DO LANGUAGE plpython3u $$plpy.execute('DROP TABLE users')$$", severity: safety.Safe, reason: safe},
+		{name: "another language", statement: "DO LANGUAGE plpython3u $$plpy.execute('DROP TABLE users')$$", severity: safety.Warning, reason: "the effect of the statement is unknown: it is written in plpython3u"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

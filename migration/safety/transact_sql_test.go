@@ -13,6 +13,7 @@ import (
 const (
 	dropTableReason          = "DROP TABLE removes the table and all rows"
 	truncateReason           = "TRUNCATE removes all rows from a table"
+	dynamicSQLReason         = "the effect of the statement is unknown: it runs SQL it builds when it runs"
 	deleteWithoutWhereReason = "DELETE without a WHERE clause removes every row it reaches, every row of its table in the plain form"
 	mergeDeleteReason        = "MERGE with a DELETE arm removes the target rows the arm matches, " +
 		"every row the source does not hold under WHEN NOT MATCHED BY SOURCE"
@@ -41,8 +42,9 @@ func TestAssessSQL_SQLServerJudgesEveryStatementTheServerRuns(t *testing.T) {
 		{name: "sp_executesql of a literal", statement: "EXEC sp_executesql N'DELETE FROM dbo.x', N'@p int', @p = 1", severity: safety.Destructive, reason: deleteWithoutWhereReason},
 		{name: "sp_executesql of a named literal", statement: "IF 1 = 1 EXEC sys.sp_executesql @stmt = N'DROP TABLE dbo.x'", severity: safety.Destructive, reason: dropTableReason},
 		{name: "an EXEC of a literal an EXEC holds", statement: "EXEC(N'EXEC(N''DROP TABLE dbo.x'')')", severity: safety.Destructive, reason: dropTableReason},
-		{name: "an EXEC of a variable, which is not read", statement: "DECLARE @s nvarchar(100) = N'DROP TABLE dbo.x'; EXEC(@s)", severity: safety.Safe, reason: safeReason},
-		{name: "an EXEC of a concatenation, which is not read", statement: "EXEC(N'DROP' + N' TABLE dbo.x')", severity: safety.Safe, reason: safeReason},
+		{name: "an EXEC of a variable, which is not read", statement: "DECLARE @s nvarchar(100) = N'DROP TABLE dbo.x'; EXEC(@s)", severity: safety.Warning, reason: dynamicSQLReason},
+		{name: "an EXEC of a concatenation of literals", statement: "EXEC(N'DROP' + N' TABLE dbo.x')", severity: safety.Destructive, reason: dropTableReason},
+		{name: "an EXEC of a concatenation with a variable", statement: "EXEC(N'SELECT * FROM ' + @t)", severity: safety.Warning, reason: dynamicSQLReason},
 		{name: "a nested block", statement: "BEGIN SELECT 1; BEGIN TRUNCATE TABLE dbo.x; END; END", severity: safety.Destructive, reason: truncateReason},
 		{name: "a CATCH block", statement: "BEGIN TRY SELECT 1; END TRY BEGIN CATCH DROP TABLE dbo.x; END CATCH", severity: safety.Destructive, reason: dropTableReason},
 		{name: "an IF", statement: "IF OBJECT_ID(N'dbo.x') IS NOT NULL TRUNCATE TABLE dbo.x", severity: safety.Destructive, reason: truncateReason},

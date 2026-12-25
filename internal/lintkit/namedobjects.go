@@ -1,0 +1,288 @@
+package lintkit
+
+import (
+	"cmp"
+	"slices"
+	"strings"
+
+	"ptah.run/core/lintext"
+)
+
+// objectKind is a kind of object whose DROP and CREATE the reader matches by
+// name.
+type objectKind struct {
+	// words are the kind as a statement writes it.
+	words []string
+	// stores says that the object holds something its definition does not
+	// spell: rows, a position, or what other objects have of it. Created again
+	// it is an empty one.
+	stores bool
+	// onTable says that the name is the table's, which ON introduces in a DROP.
+	onTable bool
+	// createdOn is the word that introduces the table in a CREATE, where it is
+	// not ON: a rule names its event behind that word.
+	createdOn string
+	// overloads says that two objects of the kind may share a name and differ
+	// in their arguments.
+	overloads bool
+}
+
+// objectKinds are the kinds [Objects] matches. A schema, a database and any
+// other container is none of them, since a DROP takes what others put in it,
+// and neither is a kind that is not listed.
+var objectKinds = []objectKind{
+	{words: []string{"MATERIALIZED", "VIEW"}, stores: true},
+	{words: []string{"VIEW"}},
+	{words: []string{"PUBLIC", "SYNONYM"}},
+	{words: []string{"SYNONYM"}},
+	{words: []string{"FUNCTION"}, overloads: true},
+	{words: []string{"PROCEDURE"}, overloads: true},
+	{words: []string{"ROUTINE"}, overloads: true},
+	{words: []string{"AGGREGATE"}, overloads: true},
+	{words: []string{"EVENT", "TRIGGER"}},
+	{words: []string{"TRIGGER"}, onTable: true},
+	{words: []string{"RULE"}, onTable: true, createdOn: "TO"},
+	{words: []string{"ROW", "POLICY"}, onTable: true},
+	{words: []string{"SECURITY", "POLICY"}},
+	{words: []string{"POLICY"}, onTable: true},
+	{words: []string{"PUBLICATION"}},
+	{words: []string{"EVENT"}},
+	{words: []string{"TEXT", "SEARCH", "CONFIGURATION"}},
+	{words: []string{"DICTIONARY"}},
+	{words: []string{"SEQUENCE"}, stores: true},
+	{words: []string{"TYPE"}, stores: true},
+	{words: []string{"DOMAIN"}, stores: true},
+	{words: []string{"ROLE"}, stores: true},
+	{words: []string{"USER"}, stores: true},
+}
+
+// name is the kind's name in a statement, such as MATERIALIZED VIEW.
+func (k objectKind) name() string { return strings.Join(k.words, " ") }
+
+// objectKindAt returns the kind w[at:] starts with.
+func objectKindAt(w []string, at int) (objectKind, bool) {
+	index := slices.IndexFunc(objectKinds, func(kind objectKind) bool { return HasWordPrefix(w[min(at, len(w)):], kind.words...) })
+	if index < 0 || HasWordPrefix(w[at:], "USER", "MAPPING") {
+		return objectKind{}, false
+	}
+	return objectKinds[index], true
+}
+
+// namedObject is an object one statement drops or creates.
+type namedObject struct {
+	kind string
+	// parts are the parts of the name, the object's own last, each folded as
+	// the dialect folds it.
+	parts []string
+	// table is the name of the table the statement puts the object on, where it
+	// names one.
+	table []string
+	// arguments are the words of the argument list behind the name, and
+	// hasArguments says that there is one.
+	arguments    string
+	hasArguments bool
+	// temporary says that the name places the object in the session.
+	temporary bool
+}
+
+// objectDrop is a DROP of one or more objects of one kind.
+type objectDrop struct {
+	kind    objectKind
+	objects []namedObject
+	cascade bool
+}
+
+// objectCreate is a CREATE of one object.
+type objectCreate struct {
+	kind   objectKind
+	object namedObject
+	// surelyNew says that the statement fails where the object exists: it has
+	// neither OR REPLACE nor IF NOT EXISTS.
+	surelyNew bool
+	// temporary says that the object is the session's own, so it is no object
+	// of a schema whatever its name.
+	temporary bool
+}
+
+// ofKind folds the last of parts, the name of an object of kind, where the
+// dialect compares the names of that kind without their case.
+func (r nameReading) ofKind(kind objectKind, parts []string) []string {
+	if r.routinesIgnoreCase && kind.overloads {
+		parts[len(parts)-1] = strings.ToLower(parts[len(parts)-1])
+	}
+	return parts
+}
+
+// objectReader reads the names in one statement.
+type objectReader struct {
+	w, source []string
+	names     nameReading
+}
+
+func newObjectReader(dialect string, statement *lintext.Statement) objectReader {
+	reader := objectReader{w: statement.Words, source: statement.SourceWords, names: nameReadings.Get(dialect)}
+	if len(reader.source) != len(reader.w) {
+		reader.source = reader.w
+	}
+	return reader
+}
+
+// name reads `part[.part]...` at at and returns the index past it. A part is a
+// quoted name or a bare one; anything else is not read, so a name is never
+// matched by an approximation of it.
+func (r objectReader) name(at int) (parts []string, next int, ok bool) {
+	for at < len(r.w) && NamePart(r.w[at]) {
+		parts = append(parts, r.names.fold(r.source[at]))
+		at++
+		if at == len(r.w) || r.w[at] != "." {
+			return parts, at, true
+		}
+		at++
+	}
+	return nil, at, false
+}
+
+// arguments reads the parenthesized list at at into object.
+func (r objectReader) arguments(object *namedObject, at int) (next int) {
+	if at >= len(r.w) || r.w[at] != "(" {
+		return at
+	}
+	closing := closingParenthesis(r.w, at)
+	object.arguments, object.hasArguments = strings.Join(r.w[at+1:closing], " "), true
+	return min(closing+1, len(r.w))
+}
+
+// drop reads `DROP <kind> [IF EXISTS] <name> [(arguments)] [, ...] [ON
+// <table>] [CASCADE]`. It reports false for any other statement, and for one it
+// cannot read whole.
+func (r objectReader) drop() (objectDrop, bool) {
+	if !HasWordPrefix(r.w, "DROP") {
+		return objectDrop{}, false
+	}
+	kind, known := objectKindAt(r.w, 1)
+	if !known {
+		return objectDrop{}, false
+	}
+	dropped := objectDrop{kind: kind}
+	at := SkipIfExists(r.w, 1+len(kind.words))
+	for {
+		parts, next, ok := r.name(at)
+		if !ok {
+			return objectDrop{}, false
+		}
+		object := namedObject{kind: kind.name(), parts: r.names.ofKind(kind, parts), temporary: r.names.temporaryName(parts)}
+		at = r.arguments(&object, next)
+		dropped.objects = append(dropped.objects, object)
+		if at >= len(r.w) || r.w[at] != "," {
+			break
+		}
+		at++
+	}
+	if kind.onTable && HasWordPrefix(r.w[at:], "ON") {
+		table, next, ok := r.name(at + 1)
+		if !ok || next < len(r.w) && r.w[next] == "," {
+			return objectDrop{}, false
+		}
+		for i := range dropped.objects {
+			dropped.objects[i].table = table
+		}
+	}
+	dropped.cascade = slices.Contains(r.w[at:], "CASCADE")
+	return dropped, at >= len(r.w) || slices.Contains(afterDropped, r.w[at])
+}
+
+// afterDropped are the words that may follow the names of a DROP.
+var afterDropped = []string{"ON", "CASCADE", "RESTRICT", "SYNC", "NO", "FORCE"}
+
+// createOptions are the words that may stand between CREATE and the kind of
+// the object.
+var createOptions = []string{
+	"OR", "REPLACE", "ALTER", "TEMP", "TEMPORARY", "RECURSIVE", "CONSTRAINT", "FORCE", "NO", "NOFORCE", "EDITIONABLE",
+	"NONEDITIONABLE", "EDITIONING",
+}
+
+// create reads a CREATE of one object. A definer, an algorithm and SQL SECURITY
+// may stand before the kind on MySQL and MariaDB.
+func (r objectReader) create() (objectCreate, bool) {
+	if !HasWordPrefix(r.w, "CREATE") {
+		return objectCreate{}, false
+	}
+	at, defining := 1, false
+	kind, known := objectKindAt(r.w, at)
+	for ; !known; kind, known = objectKindAt(r.w, at) {
+		if at >= len(r.w) || !defining && !slices.Contains(createOptions, r.w[at]) &&
+			!slices.Contains([]string{"ALGORITHM", "DEFINER", "SQL"}, r.w[at]) {
+			return objectCreate{}, false
+		}
+		defining = defining || !slices.Contains(createOptions, r.w[at])
+		at++
+	}
+	replaces := HasWordPrefix(r.w, "CREATE", "OR")
+	at += len(kind.words)
+	if kind.name() == "AGGREGATE" && HasWordPrefix(r.w[at:], "FUNCTION") {
+		// MariaDB's CREATE AGGREGATE FUNCTION makes what DROP FUNCTION drops.
+		kind, _ = objectKindAt(r.w, at)
+		at++
+	}
+	named := SkipIfNotExists(r.w, at)
+	parts, next, ok := r.name(named)
+	if !ok {
+		return objectCreate{}, false
+	}
+	created := objectCreate{
+		kind:      kind,
+		object:    namedObject{kind: kind.name(), parts: r.names.ofKind(kind, parts)},
+		surelyNew: !replaces && named == at,
+		temporary: r.names.temporaryName(parts) ||
+			slices.ContainsFunc(r.w[1:at], func(word string) bool { return word == "TEMP" || word == "TEMPORARY" }),
+	}
+	next = r.arguments(&created.object, next)
+	if kind.onTable {
+		if on := slices.Index(r.w[next:], cmp.Or(kind.createdOn, "ON")); on >= 0 {
+			created.object.table, _, _ = r.name(next + on + 1)
+		}
+	}
+	if kind.name() == "MATERIALIZED VIEW" {
+		// ClickHouse's materialized view with TO writes its rows to a table of
+		// its own name, which a DROP of the view leaves.
+		query := slices.Index(r.w[next:], "AS")
+		created.kind.stores = query < 0 || !slices.Contains(r.w[next:next+query], "TO")
+	}
+	return created, true
+}
+
+// drops reports whether this object of a DROP may be the one of a CREATE: one
+// name, where a part only one side writes counts as equal, on one table where
+// both name it. A DROP ROUTINE names a function, a procedure or an aggregate,
+// and ClickHouse's DROP VIEW a materialized view too.
+func (o namedObject) drops(created namedObject) bool {
+	oneKind := o.kind == created.kind ||
+		o.kind == "ROUTINE" && slices.Contains([]string{"FUNCTION", "PROCEDURE", "AGGREGATE"}, created.kind) ||
+		o.kind == "VIEW" && created.kind == "MATERIALIZED VIEW"
+	return oneKind && sameName(o.parts, created.parts) &&
+		(o.table == nil || created.table == nil || sameName(o.table, created.table))
+}
+
+// NamePart reports whether word is one part of a name as the scanner reports
+// it.
+func NamePart(word string) bool {
+	if len(word) >= 2 {
+		switch opening, closing := word[0], word[len(word)-1]; {
+		case (opening == '"' || opening == '`') && closing == opening, opening == '[' && closing == ']':
+			return true
+		}
+	}
+	for i, r := range word {
+		switch {
+		case r == '_', 'A' <= r && r <= 'Z', 'a' <= r && r <= 'z', r > 0x7f:
+		case i > 0 && ('0' <= r && r <= '9' || r == '$'):
+		default:
+			return false
+		}
+	}
+	return word != "" && !slices.Contains(endsName, word)
+}
+
+// endsName are the words that end a name in the statements read here rather
+// than being one.
+var endsName = []string{"ON", "AS", "CASCADE", "RESTRICT", "BEFORE", "AFTER", "INSTEAD", "FOR"}

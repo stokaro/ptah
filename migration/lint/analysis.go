@@ -219,8 +219,13 @@ type Statement struct {
 	// unparsed is why the parser could not read a statement [Options.Unparsed]
 	// covers, and empty otherwise.
 	unparsed string
-	// block is what a DO block runs, nil for any other statement.
-	block *doBlock
+	// carrier is what the statement runs beside its own words, nil for one that
+	// runs nothing else.
+	carrier *carrier
+	// carried marks a statement a carrier runs, and partial one of whose words
+	// only a part is known, since the carrier builds it when it runs.
+	carried bool
+	partial bool
 	// branches are [lintext.Statement.Branches].
 	branches []lintext.Branch
 }
@@ -404,6 +409,12 @@ type File struct {
 	// judged are the facts the run's split judged for every statement: for
 	// those, a statement's effects are the whole answer.
 	judged []lintext.Fact
+	// expanded is the file with the statements its carriers run placed behind
+	// them, nil where no statement carries another ([File.analyzed]).
+	expanded *expansion
+	// names and own are read on first use: see [namesOf] and [File.ownsTable].
+	names *fileNames
+	own   *ownTables
 }
 
 // VersionSelection selects migration versions while preserving the difference
@@ -791,8 +802,7 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 			continue
 		}
 		file := cloneFile(files[i])
-		findings = append(findings, scope.keepFindings(file.scopeExcluded, runRules(&file, opts, rules))...)
-		findings = append(findings, blockFindings(&file, opts, rules, scope)...)
+		findings = append(findings, fileFindings(&file, opts, rules, scope)...)
 	}
 	sort.SliceStable(findings, func(i, j int) bool {
 		if findings[i].File != findings[j].File {
@@ -804,17 +814,18 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 		return findings[i].Rule < findings[j].Rule
 	})
 
-	requests, requestVersions := extensionRequests(files, opts, rules)
+	analyzed := analyzedFiles(files)
+	requests, requestVersions := extensionRequests(analyzed, opts, rules)
 	return Analysis{
 		files:            files,
 		findings:         cloneFindings(findings),
 		snapshot:         snapshot,
-		baselineVersions: baselineVersions(files, opts, rules),
+		baselineVersions: baselineVersions(analyzed, opts, rules),
 		extensions:       requests,
 		extensionAt:      requestVersions,
-		addBackAt:        addBackVersions(files),
-		addedBack:        addedBack(files),
-		unmetInputs:      unmetInputs(files, opts, rules),
+		addBackAt:        addBackVersions(analyzed),
+		addedBack:        addedBack(analyzed),
+		unmetInputs:      unmetInputs(analyzed, opts, rules),
 		unjudged:         unjudgedStatements(files, split),
 		target:           target,
 	}, nil
@@ -1180,6 +1191,7 @@ func attachStatements(
 	directive := func(comment string) ([]noLintTarget, error) {
 		return parseNoLintDirective(comment, compatibility, known, opts.AtlasSelectors)
 	}
+	mode := lintscan.ForDialect(target.Dialect)
 	opening := openingFile(files)
 	next := 0
 	for i := range files {
@@ -1188,6 +1200,7 @@ func attachStatements(
 			continue
 		}
 		file.judged = split.judged
+		branches := highestBranch(split.files[next])
 		for index, statement := range split.files[next] {
 			statement.Line += file.lineOffset
 			file.contract = append(file.contract, statement)
@@ -1196,7 +1209,7 @@ func attachStatements(
 				return fmt.Errorf("%s: %w", file.Path, err)
 			}
 			attached.unparsed = unparsedReason(file, attached.SQL, dialect, unparsed)
-			attached.block, err = readDoBlock(statement, attached, directive)
+			attached.carrier, branches, err = readCarrier(mode, statement, attached, branches, directive)
 			if err != nil {
 				return fmt.Errorf("%s: %w", file.Path, err)
 			}
@@ -1204,10 +1217,16 @@ func attachStatements(
 		}
 		next++
 		file.reviewed = scope
-		if file.IsUp {
-			changes := fileSchemaChanges(file, dialect, scope, compatibility, opts.ChangeCount, i == opening)
-			file.Changes, file.scopeExcluded = changes.counted, changes.excluded
-			file.stateDecided, file.changed = changes.decided, changes.all
+		file.expanded = expandedFile(file)
+		if !file.IsUp {
+			continue
+		}
+		analyzed := file.analyzed()
+		changes := fileSchemaChanges(analyzed, dialect, scope, compatibility, opts.ChangeCount, i == opening)
+		analyzed.Changes, analyzed.scopeExcluded = changes.counted, changes.excluded
+		analyzed.stateDecided, analyzed.changed = changes.decided, changes.all
+		if file.expanded != nil {
+			file.expanded.changesOfHosts(file, changes)
 		}
 	}
 	return nil

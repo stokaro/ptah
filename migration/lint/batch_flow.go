@@ -19,10 +19,11 @@ const batchControlFlowTitle = "RETURN or GOTO acts on one statement of the batch
 // batchFlowRules is [ruleBatchControlFlow].
 func batchFlowRules() []Rule {
 	return []Rule{{
-		Name:     ruleBatchControlFlow,
-		Title:    batchControlFlowTitle,
-		Severity: SeverityWarning,
-		Dialects: transactSQLDialects(),
+		Name:      ruleBatchControlFlow,
+		wholeFile: true,
+		Title:     batchControlFlowTitle,
+		Severity:  SeverityWarning,
+		Dialects:  transactSQLDialects(),
 		// The rule reads the batches and the pieces the migrator sends,
 		// which the scanner's statements do not show: the scanner cuts a
 		// BEGIN ... END block at the semicolons inside it, where the

@@ -24,31 +24,92 @@ const (
 	DeletesDuplicates RowRemoval = "duplicates"
 )
 
-// RemovedRows reports how a statement removes rows no condition of its own
-// selects. It reads the queries of a WITH clause too, since one of them may
-// itself be a DELETE. w and canonical are the statement's words and its display
-// form ([ptah.run/core/lintext.Statement]).
-func RemovedRows(w []string, canonical string) RowRemoval {
-	if deletesDuplicates(w, canonical) {
-		return DeletesDuplicates
-	}
-	return removedRows(w)
+// RemovedRows is one table a statement removes rows from that no condition of
+// its own selects.
+type RemovedRows struct {
+	How RowRemoval
+	// Table is the table that loses the rows, read through the alias or the
+	// common table expression the statement names it by. It is empty where the
+	// statement does not show which table that is.
+	Table TableReference
 }
 
-func removedRows(w []string) RowRemoval {
-	for _, query := range withQueries(w) {
-		if removal := removedRows(query); removal != NoRemoval {
-			return removal
+// RowsRemoved lists the tables a statement removes rows from that no condition
+// of its own selects. It reads the queries a statement holds too, since one in
+// a WITH clause, in a FROM list or behind COPY may itself be a DELETE or a
+// MERGE. w, sourceWords and canonical are the statement's words and its display
+// form ([ptah.run/core/lintext.Statement]).
+func RowsRemoved(w, sourceWords []string, canonical string) []RemovedRows {
+	if deletesDuplicates(w, canonical) {
+		return []RemovedRows{{How: DeletesDuplicates, Table: AlterTableReference(w, sourceWords)}}
+	}
+	if !slices.Contains(w, "DELETE") {
+		return nil
+	}
+	whole := query{w: w, source: sourceWords}
+	if len(sourceWords) != len(w) {
+		whole.source = w
+	}
+	defined, rest := whole.commonTables(nil)
+	removed := rest.removedRows(defined)
+	if !holdsQueries(w) {
+		return removed
+	}
+	for i := range w {
+		if w[i] != "(" || i > 0 && !queryFollows(w[i-1]) {
+			continue
+		}
+		defined, rest := whole.slice(i+1, closingParenthesis(w, i)).commonTables(defined)
+		if rest.returnsRows() {
+			removed = append(removed, rest.removedRows(defined)...)
 		}
 	}
-	w = afterWithClause(w)
-	switch {
-	case HasWordPrefix(w, "DELETE") && !hasCondition(w):
-		return DeletesEveryRow
-	case HasWordPrefix(w, "MERGE") && topLevelWord(w, "DELETE") >= 0:
-		return MergeDeletes
+	return removed
+}
+
+// holdsQueries reports a statement whose parentheses may hold a DELETE or a
+// MERGE the server runs with it. A routine, a trigger, a rule and a plain
+// EXPLAIN hold text that does not run with them.
+func holdsQueries(w []string) bool {
+	if len(w) == 0 {
+		return false
+	}
+	switch w[0] {
+	case "WITH", "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "COPY", "VALUES", "(":
+		return true
+	case "CREATE":
+		_, replaces := ReplacesTable(w)
+		return replaces || CreatedTableRef(w) != ""
 	default:
-		return NoRemoval
+		return false
+	}
+}
+
+// queryFollows reports a word after which a parenthesis opens a query rather
+// than a list of columns or arguments. A column may be called delete.
+func queryFollows(word string) bool {
+	switch word {
+	case "AS", "MATERIALIZED", "COPY", "FROM", "JOIN", "APPLY", "USING", "(", ",":
+		return true
+	default:
+		return false
+	}
+}
+
+// removedRows reads one DELETE or MERGE. defined holds the queries of the
+// common table expressions it can name.
+func (q query) removedRows(defined map[string]query) []RemovedRows {
+	switch {
+	case HasWordPrefix(q.w, "DELETE") && !hasCondition(q.w):
+		var removed []RemovedRows
+		for _, target := range q.deleteTargets() {
+			removed = append(removed, RemovedRows{How: DeletesEveryRow, Table: q.resolve(target, defined)})
+		}
+		return removed
+	case HasWordPrefix(q.w, "MERGE") && q.hasDeleteArm():
+		return []RemovedRows{{How: MergeDeletes, Table: definedTable(q.mergeTarget(), defined)}}
+	default:
+		return nil
 	}
 }
 
@@ -64,24 +125,6 @@ func deletesDuplicates(w []string, canonical string) bool {
 	return slices.Contains(strings.Fields(head), "IGNORE") && AnyAlterClause(w, func(clause []string) bool {
 		return !HasWordPrefix(clause, "DROP") && (slices.Contains(clause, "UNIQUE") || HasWordSeq(clause, "PRIMARY", "KEY"))
 	})
-}
-
-// DeletedTable is the one table a plain DELETE names, and an empty reference
-// for a DELETE that joins others, or names several, and for any other
-// statement.
-func DeletedTable(w, sourceWords []string) TableReference {
-	if !HasWordPrefix(w, "DELETE") {
-		return TableReference{}
-	}
-	at := 1
-	for at < len(w) && (w[at] == "FROM" || w[at] == "ONLY") {
-		at++
-	}
-	ref, next := TableRefAt(w, sourceWords, at)
-	if next < len(w) && w[next] != "WHERE" && w[next] != "RETURNING" {
-		return TableReference{}
-	}
-	return ref
 }
 
 // alwaysTrue are the conditions that select every row, each as its words.
@@ -146,62 +189,4 @@ func topLevelWord(w []string, word string) int {
 		}
 	}
 	return -1
-}
-
-// withQueries returns the words of each query the WITH clause that w starts
-// with defines: what stands in the parentheses after AS, or after AS
-// MATERIALIZED and AS NOT MATERIALIZED. Words that do not start with WITH
-// define none.
-func withQueries(w []string) [][]string {
-	if !HasWordPrefix(w, "WITH") {
-		return nil
-	}
-	var queries [][]string
-	depth, start := 0, -1
-	for i, word := range w {
-		switch word {
-		case "(":
-			if depth == 0 && i > 0 && (w[i-1] == "AS" || w[i-1] == "MATERIALIZED") {
-				start = i + 1
-			}
-			depth++
-		case ")":
-			depth--
-			if depth != 0 {
-				continue
-			}
-			if start >= 0 {
-				queries = append(queries, w[start:i])
-				start = -1
-			}
-			if i+1 < len(w) && w[i+1] != "," && w[i+1] != "AS" {
-				return queries
-			}
-		}
-	}
-	return queries
-}
-
-// afterWithClause returns w without the WITH clause it starts with: WITH, then
-// each common table expression through the parenthesis that closes its query,
-// separated by commas. A parenthesis followed by AS closes a list of column
-// names, not the query. Words that do not start with WITH are returned as they
-// are.
-func afterWithClause(w []string) []string {
-	if !HasWordPrefix(w, "WITH") {
-		return w
-	}
-	depth := 0
-	for i, word := range w {
-		switch word {
-		case "(":
-			depth++
-		case ")":
-			depth--
-			if depth == 0 && i+1 < len(w) && w[i+1] != "," && w[i+1] != "AS" {
-				return w[i+1:]
-			}
-		}
-	}
-	return nil
 }

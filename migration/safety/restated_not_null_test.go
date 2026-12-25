@@ -22,7 +22,7 @@ const (
 	modifyNotNull      = "MODIFY or CHANGE ... NOT NULL fails when a row holds NULL; outside strict SQL mode MySQL and MariaDB rewrite the NULL to the type's zero value instead"
 	alterColumnNotNull = "ALTER COLUMN ... NOT NULL fails when a row holds NULL"
 	novalidateNotNull  = "NOT NULL ENABLE NOVALIDATE keeps the NULL rows the table holds and refuses new ones"
-	safeReason         = "does not remove data or tighten constraints"
+	safeReason         = "nothing Ptah reads in the statement removes data or tightens a constraint"
 )
 
 // A statement that restates a column NOT NULL is a warning in each dialect's
@@ -31,7 +31,7 @@ const (
 // mode, and both rewrite the NULL to 0 or the empty string without it; SQL
 // Server 2022 answers Msg 515; Oracle 23.26 answers ORA-02296 for every form
 // but NOVALIDATE, which keeps the NULL. Read by its words alone, each of these
-// reported "does not remove data or tighten constraints" (stokaro/ptah#3669).
+// reported "nothing Ptah reads in the statement removes data or tightens a constraint" (stokaro/ptah#3669).
 func TestAssessSQL_RestatedNotNull(t *testing.T) {
 	tests := []struct {
 		name       string

@@ -47,10 +47,10 @@ type renamedName struct {
 	introduced string
 	// parent is the owning table of a renamed column, source-spelled.
 	parent string
-	// owner is the normalized reference of the table whose creation earlier in
-	// the same file exempts this rename. For a column rename that is the table
+	// owner is the table whose creation earlier in the same file exempts this
+	// rename. For a column rename that is the table
 	// the column belongs to; for a table rename, the table itself.
-	owner string
+	owner lintkit.TableReference
 }
 
 // renamedNames returns the logical names a statement retires by renaming them.
@@ -95,7 +95,7 @@ func renamedTableList(w, sourceWords []string) []renamedName {
 		names = append(names, renamedName{
 			kind:  SubjectTable,
 			name:  source.Name,
-			owner: source.Normalized,
+			owner: source,
 		})
 		if afterTarget < len(w) && w[afterTarget] == "," {
 			j = afterTarget + 1
@@ -108,7 +108,7 @@ func renamedTableList(w, sourceWords []string) []renamedName {
 // alterRenamedNames reads the RENAME clauses of an ALTER TABLE statement.
 func alterRenamedNames(w, sourceWords []string) []renamedName {
 	table := lintkit.AlterTableReference(w, sourceWords)
-	renamedTable := renamedName{kind: SubjectTable, name: table.Name, owner: table.Normalized}
+	renamedTable := renamedName{kind: SubjectTable, name: table.Name, owner: table}
 	var names []renamedName
 	for _, i := range lintkit.ClauseStarts(w) {
 		if i >= len(w) || w[i] != "RENAME" || i+1 >= len(w) {
@@ -139,7 +139,7 @@ func alterRenamedNames(w, sourceWords []string) []renamedName {
 				normalized: identifier.Normalized,
 				introduced: introduced.Name,
 				parent:     table.Name,
-				owner:      table.Normalized,
+				owner:      table,
 			})
 			continue
 		}
@@ -181,13 +181,8 @@ func fileRenames(file *File) []statementRename {
 	}
 	rebuilds := fileRebuilds(file)
 	var renames []statementRename
-	created := make(map[string]bool)
 	for i := range file.Statements {
 		stmt := &file.Statements[i]
-		if ref := newTable(file, i); ref != "" {
-			created[ref] = true
-			continue
-		}
 		if rebuilds.Renames[i] {
 			// A table rebuild moves the old table aside and its copy into
 			// place, so the name is back when the file ends.
@@ -195,7 +190,7 @@ func fileRenames(file *File) []statementRename {
 		}
 		var kept []renamedName
 		for _, name := range renamedNames(stmt.Words, stmt.sourceWords) {
-			if lintkit.RefersToCreated(created, name.owner) {
+			if file.ownsTable(i, name.owner) {
 				continue
 			}
 			kept = append(kept, name)

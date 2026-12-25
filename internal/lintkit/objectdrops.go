@@ -1,10 +1,5 @@
 package lintkit
 
-import (
-	"slices"
-	"strings"
-)
-
 // What a DROP of an object takes away, for the kinds a plan renders from a node
 // as well as from text.
 const (
@@ -40,8 +35,13 @@ var lostObjects = []struct {
 	{[]string{"TRIGGER"}, LostTrigger},
 }
 
-// lostObject is what a DROP of a kind [lostObjects] does not list takes away.
-const lostObject = "DROP removes a database object, with what it holds or does"
+const (
+	// lostObject is what a DROP of a kind [lostObjects] does not list takes
+	// away.
+	lostObject = "DROP removes a database object, with what it holds or does"
+	// lostDetached is what a [DetachedForGood] takes away.
+	lostDetached = "DETACH ... PERMANENTLY takes the object away from the server until an ATTACH names it"
+)
 
 // LostObject says what the DROP w takes away, and is empty for a DROP that
 // loses nothing and for any other statement. Migration lint, the apply gate and
@@ -60,6 +60,9 @@ const lostObject = "DROP removes a database object, with what it holds or does"
 // Neither is an object that shares out the capacity of the server, a WORKLOAD
 // or a RESOURCE: it holds no data, and a query without it gives the same rows.
 func LostObject(dialect string, w []string) string {
+	if kind, _, detached := DetachedForGood(w); detached && kind != "TABLE" {
+		return lostDetached
+	}
 	if len(w) < 3 || w[0] != "DROP" || !bareWord(w[1]) || keepsNothing(w[1:]) {
 		return ""
 	}
@@ -91,159 +94,6 @@ func bareWord(word string) bool {
 	return word != "" && ('A' <= word[0] && word[0] <= 'Z')
 }
 
-// DefinedObject is what one statement does to an object that is its definition
-// and holds nothing else: a view or a trigger. Created again, either one is the
-// object the drop removed.
-type DefinedObject struct {
-	// Kind is VIEW or TRIGGER.
-	Kind string
-	// Name is the object's name as the statement writes it, bare words in
-	// upper case.
-	Name string
-	// Table is the table a trigger hangs on, when the statement names it. A
-	// drop that names none is matched by the trigger's name alone, which is
-	// how MySQL and SQLite identify one.
-	Table string
-	// Drop is true for a DROP and false for a CREATE.
-	Drop bool
-	// Cascade is true for a DROP that cascades.
-	Cascade bool
-}
-
-// DefinedKinds returns the kinds a [DefinedObject] may have.
-//
-// A sequence's position and a materialized view's rows are lost by a drop
-// whatever follows it, so neither is one, and a routine is not either: its
-// identity is its input signature, which the words of a DROP FUNCTION and a
-// CREATE FUNCTION do not spell alike, and the drop takes the routine's grants
-// with it.
-func DefinedKinds() []string {
-	return []string{"VIEW", "TRIGGER"}
-}
-
-// DefinedObjectOf reads the view or the trigger the statement w drops or
-// creates. It reports false for any other statement, for one that names several
-// objects, and for a name it cannot read exactly.
-func DefinedObjectOf(w []string) (DefinedObject, bool) {
-	if len(w) < 3 {
-		return DefinedObject{}, false
-	}
-	switch w[0] {
-	case "DROP":
-		return droppedDefinition(w[1:])
-	case "CREATE":
-		return createdDefinition(w[1:])
-	default:
-		return DefinedObject{}, false
-	}
-}
-
-// CreatedAgainBy reports whether later creates the object this statement
-// drops.
-func (o DefinedObject) CreatedAgainBy(later DefinedObject) bool {
-	return o.Drop && !later.Drop && o.Kind == later.Kind && o.Name == later.Name &&
-		(o.Table == "" || o.Table == later.Table)
-}
-
-// droppedDefinition reads `<kind> [IF EXISTS] <name> [ON <table>]` and the
-// CASCADE after it.
-func droppedDefinition(w []string) (DefinedObject, bool) {
-	kind := w[0]
-	if !slices.Contains(DefinedKinds(), kind) {
-		return DefinedObject{}, false
-	}
-	name, rest, read := qualifiedName(w[SkipIfExists(w, 1):])
-	if !read || (len(rest) > 0 && rest[0] == ",") {
-		return DefinedObject{}, false
-	}
-	object := DefinedObject{Kind: kind, Name: name, Drop: true}
-	if kind == "TRIGGER" && len(rest) > 0 && rest[0] == "ON" {
-		table, after, readTable := qualifiedName(rest[1:])
-		if !readTable {
-			return DefinedObject{}, false
-		}
-		object.Table, rest = table, after
-	}
-	object.Cascade = slices.Contains(rest, "CASCADE")
-	return object, true
-}
-
-// createdDefinition reads the object a CREATE names: the first of
-// [DefinedKinds] among its leading words, which may carry OR REPLACE, a
-// temporary marker or MySQL's view and trigger options before it, then `[IF
-// NOT EXISTS] <name>`, and for a trigger the table after its first ON. A
-// materialized view and an event trigger are other kinds.
-func createdDefinition(w []string) (DefinedObject, bool) {
-	at := slices.IndexFunc(w, func(word string) bool {
-		return word == "AS" || slices.Contains(DefinedKinds(), word)
-	})
-	if at < 0 || w[at] == "AS" || (at > 0 && (w[at-1] == "MATERIALIZED" || w[at-1] == "EVENT")) {
-		return DefinedObject{}, false
-	}
-	kind, rest := w[at], w[at+1:]
-	if HasWordPrefix(rest, "IF", "NOT", "EXISTS") {
-		rest = rest[3:]
-	}
-	name, rest, read := qualifiedName(rest)
-	if !read {
-		return DefinedObject{}, false
-	}
-	object := DefinedObject{Kind: kind, Name: name}
-	if kind == "TRIGGER" {
-		on := slices.Index(rest, "ON")
-		if on < 0 {
-			return DefinedObject{}, false
-		}
-		table, _, readTable := qualifiedName(rest[on+1:])
-		if !readTable {
-			return DefinedObject{}, false
-		}
-		object.Table = table
-	}
-	return object, true
-}
-
-// qualifiedName reads `part[.part]...` and returns it with the words after it.
-// A part is a quoted name, kept with its quotes, or a bare one, which the
-// scanner upper-cases; anything else is not read, so a name is never matched by
-// an approximation of it.
-func qualifiedName(w []string) (string, []string, bool) {
-	var parts []string
-	for len(w) > 0 && NamePart(w[0]) {
-		parts = append(parts, w[0])
-		w = w[1:]
-		if len(w) == 0 || w[0] != "." {
-			return strings.Join(parts, "."), w, true
-		}
-		w = w[1:]
-	}
-	return "", nil, false
-}
-
-// NamePart reports whether word is one part of a name as the scanner reports
-// it.
-func NamePart(word string) bool {
-	if len(word) >= 2 {
-		switch opening, closing := word[0], word[len(word)-1]; {
-		case (opening == '"' || opening == '`') && closing == opening, opening == '[' && closing == ']':
-			return true
-		}
-	}
-	for i, r := range word {
-		switch {
-		case r == '_', 'A' <= r && r <= 'Z', 'a' <= r && r <= 'z':
-		case i > 0 && ('0' <= r && r <= '9' || r == '$'):
-		default:
-			return false
-		}
-	}
-	return word != "" && !slices.Contains(endsName, word)
-}
-
-// endsName are the words that end a name in the statements read here rather
-// than being one.
-var endsName = []string{"ON", "AS", "CASCADE", "RESTRICT", "BEFORE", "AFTER", "INSTEAD", "FOR"}
-
 // ReplacesTable reports a CREATE OR REPLACE TABLE, which MariaDB and
 // ClickHouse take, and ClickHouse's REPLACE TABLE. Each drops the table it
 // names and creates an empty one: measured on MariaDB 11.8.9 and 12.3.3 and on
@@ -272,4 +122,16 @@ func DropsAttribute(w []string) bool {
 	return HasWordPrefix(w, "ALTER", "TYPE") && AnyAlterClause(w, func(clause []string) bool {
 		return HasWordPrefix(clause, "DROP", "ATTRIBUTE")
 	})
+}
+
+// DetachedForGood reports ClickHouse's DETACH ... PERMANENTLY, which takes an
+// object away until an ATTACH names it, a restart included: measured on
+// ClickHouse 26.12, no query finds a table after it. Without PERMANENTLY the
+// server attaches the object again when it starts. kind is the word after
+// DETACH, and the object's name follows at at.
+func DetachedForGood(w []string) (kind string, at int, ok bool) {
+	if len(w) < 4 || w[0] != "DETACH" || topLevelWord(w, "PERMANENTLY") < 3 {
+		return "", 0, false
+	}
+	return w[1], SkipIfExists(w, 2), true
 }

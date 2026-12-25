@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"ptah.run/core/lintext"
-	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemaext"
@@ -226,6 +225,7 @@ func dataSafetyRules() []Rule {
 		constraintDroppedRule(),
 		enumValueRemovedRule(),
 		databaseObjectDroppedRule(),
+		viewMayStoreRowsRule(),
 		routineBodyNotAnalyzedRule(),
 		statementNotParsedRule(),
 		immutableRoutineReadsTheClockRule(),
@@ -279,36 +279,20 @@ func tableDroppedRule() Rule {
 			}
 			rebuilds := fileRebuilds(file)
 			var findings []Finding
-			created := make(map[string]bool)
 			for i := range file.Statements {
 				stmt := &file.Statements[i]
-				if ref := newTable(file, i); ref != "" {
-					created[ref] = true
-					continue
-				}
 				if rebuilds.Drops[i] {
 					continue
 				}
-				if a, b, ok := exchangedTables(stmt.Words, stmt.sourceWords); ok {
-					exchangeCreated(created, a, b)
-					continue
-				}
 				if ref, isReplace := replacedTableRef(stmt.Words, stmt.sourceWords); isReplace {
-					if ref.Normalized != "" && lintkit.RefersToCreated(created, ref.Normalized) {
-						continue
+					if !file.ownsTable(i, ref) && !lintkit.CreatesTemporaryTable(file.dialect, stmt.Words, lintkit.TableNameOf(file.dialect, ref)) {
+						findings = append(findings, tableReplacedFinding(file.Path, stmt, ref))
 					}
-					findings = append(findings, tableReplacedFinding(file.Path, stmt, ref))
 					continue
 				}
-				if !lintkit.HasWordPrefix(stmt.Words, "DROP", "TABLE") {
-					continue
+				if tables, loses := lostTables(file, i); loses {
+					findings = append(findings, tableDroppedFindings(file.Path, stmt, tables)...)
 				}
-				unsafeTables, complete := lintkit.DroppedTablesNotCreated(stmt.Words, stmt.sourceWords, created)
-				unsafeTables = withoutAbsentTables(file, i, unsafeTables)
-				if complete && len(unsafeTables) == 0 {
-					continue
-				}
-				findings = append(findings, tableDroppedFindings(file.Path, stmt.Line, i, unsafeTables)...)
 			}
 			return append(findings, tableRenamedFindings(file)...)
 		},
@@ -317,40 +301,41 @@ func tableDroppedRule() Rule {
 
 // exchangedTables reads ClickHouse's EXCHANGE TABLES a AND b, which swaps the
 // names of two tables in one step.
-func exchangedTables(w, sourceWords []string) (a, b string, ok bool) {
+func exchangedTables(w, sourceWords []string) (a, b lintkit.TableReference, ok bool) {
 	if !lintkit.HasWordPrefix(w, "EXCHANGE", "TABLES") {
-		return "", "", false
+		return a, b, false
 	}
 	first, next := lintkit.TableRefAt(w, sourceWords, 2)
 	if first.Normalized == "" || next >= len(w) || w[next] != "AND" {
-		return "", "", false
+		return a, b, false
 	}
 	second, _ := lintkit.TableRefAt(w, sourceWords, next+1)
-	if second.Normalized == "" {
-		return "", "", false
-	}
-	return first.Normalized, second.Normalized, true
+	return first, second, second.Normalized != ""
 }
 
-// exchangeCreated swaps whether the file created the tables named a and b, as
-// EXCHANGE TABLES swaps the tables the names hold. A ClickHouse rebuild creates
-// its copy, fills it and swaps it in, so the DROP TABLE that ends it names the
-// old table and its rows: without the swap that drop reads as the drop of a
-// table the file created, which loses nothing, and the rule stays silent.
-func exchangeCreated(created map[string]bool, a, b string) {
-	createdA, createdB := lintkit.RefersToCreated(created, a), lintkit.RefersToCreated(created, b)
-	for name := range created {
-		named := map[string]bool{name: true}
-		if lintkit.RefersToCreated(named, a) || lintkit.RefersToCreated(named, b) {
-			delete(created, name)
-		}
+// lostTables are the tables the statement at index takes away with rows from
+// before the file ran: those of a DROP TABLE, and the one of ClickHouse's
+// DETACH TABLE ... PERMANENTLY. A table the file itself made holds none
+// ([File.ownsTable]), and one the starting state shows to be absent is not
+// there ([withoutAbsentTables]). loses is false for a statement that takes away
+// no such table. Where it is true and tables is empty, the statement names a
+// table that was not read, which is not a safe one.
+func lostTables(file *File, index int) (tables []lintkit.TableReference, loses bool) {
+	stmt := &file.Statements[index]
+	complete := true
+	if kind, at, detached := lintkit.DetachedForGood(stmt.Words); detached && kind == "TABLE" {
+		table, _ := lintkit.TableRefAt(stmt.Words, stmt.sourceWords, at)
+		tables, complete = []lintkit.TableReference{table}, table.Normalized != ""
+	} else if lintkit.HasWordPrefix(stmt.Words, "DROP", "TABLE") {
+		tables, complete = lintkit.DroppedTables(stmt.Words, stmt.sourceWords)
+	} else {
+		return nil, false
 	}
-	if createdB {
-		created[a] = true
-	}
-	if createdA {
-		created[b] = true
-	}
+	tables = slices.DeleteFunc(tables, func(table lintkit.TableReference) bool {
+		return table.Normalized == "" || file.ownsTable(index, table)
+	})
+	tables = withoutAbsentTables(file, index, tables)
+	return tables, !complete || len(tables) > 0
 }
 
 // tableRenamedFindings reports the table names a file retires by renaming them,
@@ -431,27 +416,31 @@ func orderedDropTargets(tables []lintkit.TableReference) []lintkit.TableReferenc
 	return ordered
 }
 
-func tableDroppedFindings(filePath string, line, statementIndex int, tables []lintkit.TableReference) []Finding {
+func tableDroppedFindings(filePath string, stmt *Statement, tables []lintkit.TableReference) []Finding {
 	finding := func(message string, subjects ...Subject) Finding {
 		return Finding{
 			Rule:     "destructive/drop-table",
 			Title:    "table dropped",
 			Severity: SeverityError,
 			File:     filePath,
-			Line:     line,
+			Line:     stmt.Line,
 			Message:  message,
-			Context:  statementFindingContext(statementIndex, subjects...),
+			Context:  statementFindingContext(stmt.Index, subjects...),
 		}
 	}
+	loss := "DROP TABLE permanently deletes %s and every row in it; "
+	if _, _, detached := lintkit.DetachedForGood(stmt.Words); detached {
+		loss = "DETACH TABLE ... PERMANENTLY takes %s and its rows away from the server until an ATTACH TABLE names it; "
+	}
 	if len(tables) == 0 {
-		return []Finding{finding("DROP TABLE permanently deletes the table and every row in it; " + tableDroppedAdvice)}
+		return []Finding{finding(fmt.Sprintf(loss, "the table") + tableDroppedAdvice)}
 	}
 
 	ordered := orderedDropTargets(tables)
 	findings := make([]Finding, 0, len(ordered))
 	for _, table := range ordered {
 		findings = append(findings, finding(
-			fmt.Sprintf("DROP TABLE permanently deletes table %s and every row in it; %s", table.Name, tableDroppedAdvice),
+			fmt.Sprintf(loss, "table "+table.Name)+tableDroppedAdvice,
 			Subject{Kind: SubjectTable, Name: table.Name},
 		))
 	}
@@ -526,7 +515,7 @@ func columnDroppedRule() Rule {
 		Title:    "column dropped",
 		Severity: SeverityError,
 		// The starting state shows a CREATE TABLE IF NOT EXISTS of a table
-		// that is new, whose columns hold nothing yet ([newTable]), and a DROP
+		// that is new, whose columns hold nothing yet ([createsAbsentTable]), and a DROP
 		// COLUMN IF EXISTS of a column that is not there ([skipsColumn]).
 		Input:            InputBaselineRefinement,
 		BaselineSubjects: columnDropBaselineSubjects,
@@ -577,7 +566,7 @@ func rebuildColumnLossFindings(file *File) []Finding {
 			continue
 		}
 		drop := &file.Statements[index]
-		tables, _ := lintkit.DroppedTablesNotCreated(drop.Words, drop.sourceWords, nil)
+		tables, _ := lintkit.DroppedTables(drop.Words, drop.sourceWords)
 		if len(tables) != 1 {
 			continue
 		}
@@ -1270,14 +1259,22 @@ func firstNonDeterministicCall(bodyWords []string) (string, bool) {
 	return "", false
 }
 
+// carrierNoun names a statement that runs others, as a message calls it.
+func carrierNoun(stmt *Statement) string {
+	if firstWordIs(stmt, "DO") {
+		return "DO block"
+	}
+	return "statement"
+}
+
 func routineBodyNotAnalyzedRule() Rule {
 	return Rule{
 		Name:     "coverage/routine-body",
 		Title:    "routine body not analyzed",
 		Severity: SeverityInfo,
 		CheckStatement: func(stmt *Statement) (bool, string) {
-			if stmt.block != nil && stmt.block.unread != "" {
-				return true, "this DO block " + stmt.block.unread + ", and the server runs it with the migration" +
+			if stmt.carrier != nil && stmt.carrier.unread != "" {
+				return true, "this " + carrierNoun(stmt) + " " + stmt.carrier.unread + ", and the server runs it with the migration" +
 					"; that part is not analyzed, so a clean result here says nothing about what it does"
 			}
 			kind, ok := lintkit.RoutineDefinitionKind(stmt.Words)
@@ -1300,7 +1297,9 @@ func statementNotParsedRule() Rule {
 		Title:    "statement not parsed",
 		Severity: SeverityInfo,
 		CheckStatement: func(stmt *Statement) (bool, string) {
-			if stmt.unparsed == "" {
+			// What a carrier runs is read from its own text, and
+			// coverage/routine-body reports the part that is not.
+			if stmt.unparsed == "" || stmt.carrier != nil {
 				return false, ""
 			}
 			return true, "the SQL parser could not read this statement (" + stmt.unparsed +
@@ -1324,9 +1323,10 @@ func databaseObjectDroppedRule() Rule {
 				return nil
 			}
 			var findings []Finding
+			objects := objectsOf(file)
 			for i := range file.Statements {
 				stmt := &file.Statements[i]
-				if !dropsDatabaseObject(file.dialect, stmt) || skipsStatement(file, i) || createdAgain(file, i) {
+				if !dropsDatabaseObject(file.dialect, stmt) || skipsStatement(file, i) || objects.Kept(i) != lintkit.NotKept {
 					continue
 				}
 				findings = append(findings, Finding{
@@ -1337,6 +1337,41 @@ func databaseObjectDroppedRule() Rule {
 					Line:     stmt.Line,
 					Message:  "dropping a database object removes existing schema behavior, principals or data; verify all dependent code and data paths are retired first",
 					Context:  statementFindingContext(i, droppedSchemaSubjects(file, stmt)...),
+				})
+			}
+			return findings
+		},
+	}
+}
+
+// viewMayStoreRowsRule reports a view that a file drops and creates again where
+// DROP VIEW also drops a materialized view with the rows it holds, as
+// ClickHouse's does ([lintkit.Objects.MayDropStoredRows]).
+func viewMayStoreRowsRule() Rule {
+	const name, title = "coverage/view-storage", "dropped view may store rows"
+	return Rule{
+		Name:     name,
+		Title:    title,
+		Severity: SeverityInfo,
+		CheckFile: func(file *File) []Finding {
+			if !file.IsUp {
+				return nil
+			}
+			var findings []Finding
+			objects := objectsOf(file)
+			for i := range file.Statements {
+				if !objects.MayDropStoredRows(i) || skipsStatement(file, i) {
+					continue
+				}
+				findings = append(findings, Finding{
+					Rule:     name,
+					Title:    title,
+					Severity: SeverityInfo,
+					File:     file.Path,
+					Line:     file.Statements[i].Line,
+					Message: "the file creates this view again, and nothing here says whether it is a materialized view; " +
+						"one that stores its own rows loses them with this DROP VIEW, so look at its definition before the migration runs",
+					Context: statementFindingContext(i),
 				})
 			}
 			return findings
@@ -1371,25 +1406,20 @@ func changesBehaviorAlone(stmt *Statement) bool {
 	})
 }
 
-// createdAgain reports a DROP of a view that a later statement of the file
-// creates again. The file changes the view and does not remove it, so the drop
-// is reported no more than a CREATE OR REPLACE VIEW is. With CASCADE it is
-// reported: that also drops what depends on the view, and nothing brings it
-// back. So is a trigger the file creates again: a row written between the two
-// statements misses what the trigger does, and no later statement makes it up.
-func createdAgain(file *File, index int) bool {
-	dropped, ok := lintkit.DefinedObjectOf(file.Statements[index].Words)
-	return ok && dropped.Kind == "VIEW" && !dropped.Cascade && slices.ContainsFunc(file.Statements[index+1:], func(stmt Statement) bool {
-		created, ok := lintkit.DefinedObjectOf(stmt.Words)
-		return ok && stmt.runsWith(&file.Statements[index]) && dropped.CreatedAgainBy(created)
-	})
+// objectsOf says which drops of file take away nothing from before it ran.
+func objectsOf(file *File) lintkit.Objects {
+	statements := make([]lintkit.ObjectStatement, 0, len(file.contract))
+	for i := range file.contract {
+		statements = append(statements, lintkit.ObjectStatement{Statement: &file.contract[i], Partial: file.Statements[i].partial})
+	}
+	return lintkit.ObjectsOf(file.dialect, statements)
 }
 
 // dropsSchema reports a DROP SCHEMA, or a DROP DATABASE on an engine where a
 // schema is a database and the two are one statement.
 func dropsSchema(dialect string, w []string) bool {
-	described, _ := platform.Lookup(dialect)
-	return lintkit.HasWordPrefix(w, "DROP", "SCHEMA") || described.SchemaIsDatabase && lintkit.HasWordPrefix(w, "DROP", "DATABASE")
+	return lintkit.HasWordPrefix(w, "DROP", "SCHEMA") ||
+		lintkit.HasWordPrefix(w, "DROP", "DATABASE") && describedDialects.Get(dialect).schemaIsDatabase
 }
 
 // objectDropBaselineSubjects are the statements destructive/drop-object reads the starting state
@@ -1469,17 +1499,53 @@ func tablesDroppedBefore(file *File, index int) []string {
 }
 
 func tableTruncatedRule() Rule {
+	const name, title = "destructive/truncate-table", "table truncated"
 	return Rule{
-		Name:     "destructive/truncate-table",
-		Title:    "table truncated",
+		Name:     name,
+		Title:    title,
 		Severity: SeverityError,
-		CheckStatement: func(stmt *Statement) (bool, string) {
-			if !lintkit.HasWordPrefix(stmt.Words, "TRUNCATE") {
-				return false, ""
-			}
-			return true, "TRUNCATE deletes all rows from the table; take a verified backup first and require an explicit destructive apply"
+		CheckFile: func(file *File) []Finding {
+			return existingTableFindings(file, name, title, func(stmt *Statement) rowLoss {
+				if !lintkit.HasWordPrefix(stmt.Words, "TRUNCATE") {
+					return rowLoss{}
+				}
+				return rowLoss{
+					text: "TRUNCATE deletes all rows from the table; take a verified backup first and require an explicit destructive apply",
+					from: truncatedTables(stmt),
+				}
+			})
 		},
 	}
+}
+
+// truncatedTables are the tables a TRUNCATE names. An empty reference among
+// them is what it empties beside those: with CASCADE every table that
+// references one of them, and a table that was not read.
+func truncatedTables(stmt *Statement) []lintkit.TableReference {
+	w := stmt.Words
+	at := 1
+	if at < len(w) && w[at] == "TABLE" {
+		at++
+	}
+	var tables []lintkit.TableReference
+	for at = lintkit.SkipIfExists(w, at); ; at++ {
+		if at < len(w) && w[at] == "ONLY" {
+			at++
+		}
+		table, next := lintkit.TableRefAt(w, stmt.sourceWords, at)
+		tables = append(tables, table)
+		if next < len(w) && w[next] == "*" {
+			next++
+		}
+		if table.Normalized == "" || next >= len(w) || w[next] != "," {
+			break
+		}
+		at = next
+	}
+	if cascades(w) {
+		tables = append(tables, lintkit.TableReference{})
+	}
+	return tables
 }
 
 func rlsDisabledRule() Rule {
@@ -1548,13 +1614,8 @@ func notNullWithoutDefaultFindings(file *File) []Finding {
 		return nil
 	}
 	var findings []Finding
-	created := make(map[string]bool)
 	for i := range file.Statements {
 		stmt := &file.Statements[i]
-		if ref := newTable(file, i); ref != "" {
-			created[ref] = true
-			continue
-		}
 		if !lintkit.IsAlterTable(stmt.Words) {
 			continue
 		}
@@ -1562,7 +1623,7 @@ func notNullWithoutDefaultFindings(file *File) []Finding {
 		if len(subjects) == 0 {
 			continue
 		}
-		if lintkit.RefersToCreated(created, lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized) {
+		if file.ownsTable(i, lintkit.AlterTableReference(stmt.Words, stmt.sourceWords)) {
 			continue
 		}
 		findings = append(findings, notNullWithoutDefaultFindingsFor(file.Path, stmt.Line, i, subjects)...)
@@ -1633,7 +1694,7 @@ func renamedColumnAddSubject(file *File, name renamedName) (Subject, bool) {
 	if name.introduced == "" || name.normalized == "" {
 		return Subject{}, false
 	}
-	column, ok := file.baseline.Column(name.owner, name.normalized)
+	column, ok := file.baseline.Column(name.owner.Normalized, name.normalized)
 	if !ok || !column.NotNull || column.HasDefault {
 		return Subject{}, false
 	}
@@ -1682,9 +1743,10 @@ func migrationFormRules() []Rule {
 			// MF101P, MF102P: Ptah's own rules inside the Atlas MF family, so
 			// the suffix the identifier convention asks for; the bare codes
 			// are the Atlas checks unique.go reports (stokaro/ptah#2942).
-			Name:     "file-form/missing-down",
-			Title:    "missing down migration",
-			Severity: SeverityWarning,
+			Name:      "file-form/missing-down",
+			Title:     "missing down migration",
+			Severity:  SeverityWarning,
+			wholeFile: true,
 			CheckFile: func(file *File) []Finding {
 				// A repeatable migration has no down file: a rollback refuses a
 				// database that recorded one.
@@ -1701,9 +1763,10 @@ func migrationFormRules() []Rule {
 			},
 		},
 		{
-			Name:     "file-form/empty-migration",
-			Title:    "empty migration",
-			Severity: SeverityWarning,
+			Name:      "file-form/empty-migration",
+			Title:     "empty migration",
+			Severity:  SeverityWarning,
+			wholeFile: true,
 			CheckFile: func(file *File) []Finding {
 				if !file.IsUp || len(file.Statements) > 0 {
 					return nil
@@ -1718,9 +1781,10 @@ func migrationFormRules() []Rule {
 			},
 		},
 		{
-			Name:     "file-form/refused-file",
-			Title:    "file a run refuses the directory for",
-			Severity: SeverityError,
+			Name:      "file-form/refused-file",
+			Title:     "file a run refuses the directory for",
+			Severity:  SeverityError,
+			wholeFile: true,
 			CheckFile: func(file *File) []Finding {
 				if file.RunRefusal == "" {
 					return nil
@@ -1735,9 +1799,10 @@ func migrationFormRules() []Rule {
 			},
 		},
 		{
-			Name:     "file-form/file-name",
-			Title:    "non-conventional file name",
-			Severity: SeverityWarning,
+			Name:      "file-form/file-name",
+			Title:     "non-conventional file name",
+			Severity:  SeverityWarning,
+			wholeFile: true,
 			CheckFile: func(file *File) []Finding {
 				// file-form/refused-file reports a file a run refuses the directory for.
 				if file.WellFormedName || file.RunRefusal != "" {
@@ -1772,7 +1837,7 @@ func compatibilityRules() []Rule {
 			Title:    "rename breaks deployed code",
 			Severity: SeverityWarning,
 			// The starting state shows a CREATE TABLE IF NOT EXISTS of a
-			// table that is new, which no deployed client read ([newTable]).
+			// table that is new, which no deployed client read ([createsAbsentTable]).
 			Input:            InputBaselineRefinement,
 			BaselineSubjects: ifNotExistsCreates,
 			// File-level so the same-file-created exemption in [fileRenames]
@@ -1906,7 +1971,7 @@ func rebuildNotNullFindings(file *File) []Finding {
 	var findings []Finding
 	for _, copied := range notNullRebuildCopies(file) {
 		drop := &file.Statements[copied.drop]
-		tables, _ := lintkit.DroppedTablesNotCreated(drop.Words, drop.sourceWords, nil)
+		tables, _ := lintkit.DroppedTables(drop.Words, drop.sourceWords)
 		if len(tables) != 1 {
 			continue
 		}

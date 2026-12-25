@@ -286,10 +286,16 @@ var migrationRuleMeta = map[string]ruleMeta{
 			"coordination resources are lost with their objects",
 	},
 	"coverage/routine-body": {
-		Summary: "the migration defines a routine whose body is not analyzed, or runs a `DO` block that builds its SQL or is not " +
-			"written in PL/pgSQL, so a clean result says nothing about what that code does",
+		Summary: "the migration defines a routine whose body is not analyzed, or runs a block or another statement that builds its SQL " +
+			"or is not written in a language Ptah reads, so a clean result says nothing about what that code does",
 		YDB:     YDBNoSuchStatement,
 		YDBNote: "YQL stores no routine",
+	},
+	"coverage/view-storage": {
+		Summary: "the migration drops a view and creates it again on an engine whose `DROP VIEW` also drops a materialized view, " +
+			"so the text does not say whether stored rows go with it",
+		YDB:     YDBNoSuchStatement,
+		YDBNote: "YQL has no materialized view",
 	},
 	"coverage/unparsed-statement": {
 		Summary: "the SQL parser could not read a statement and no server ran it, so a clean result says nothing about it",

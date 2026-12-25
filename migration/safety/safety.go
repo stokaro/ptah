@@ -291,8 +291,8 @@ func AssessRenderedWithCapabilities(
 	if err != nil {
 		return nil, err
 	}
+	decided := dropsInPlan(all, target)
 	var assessments []StatementAssessment
-	ownWords := make([]bool, 0, len(all))
 	for i, node := range units {
 		nodeAssessment := assessNode(node)
 		placement := ast.PlacementOf(node)
@@ -304,11 +304,18 @@ func AssessRenderedWithCapabilities(
 		_, raw := node.(*ast.RawSQLNode)
 		for _, statement := range rendered[i] {
 			judged := judgments[len(assessments)]
+			known.drops = nil
+			if judged == nil && placement == ast.NoExtension {
+				known.drops = decided[len(assessments)]
+			}
 			assessment := assessStatement(statement, target, known, judged)
 			assessment.NodeType = nodeAssessment.NodeType
 			assessment.Subject = renderedSubject(node, nodeAssessment.Subject, statement, target)
 			ownedText := raw && judged != nil
-			if !ownedText && (placement != ast.NoExtension || len(rendered[i]) == 1 || isTypeChangeSQL(statement, target)) {
+			_, dropped := destructiveDrop(node)
+			// The node of a drop knows nothing of the plan around it.
+			settled := dropped && len(known.drops) > 0
+			if !ownedText && !settled && (placement != ast.NoExtension || len(rendered[i]) == 1 || isTypeChangeSQL(statement, target)) {
 				raiseAssessment(&assessment, nodeAssessment)
 			}
 			if restoresOwner(node) {
@@ -319,10 +326,8 @@ func AssessRenderedWithCapabilities(
 			}
 			assessment.Index = len(assessments) + 1
 			assessments = append(assessments, assessment)
-			ownWords = append(ownWords, judged == nil && placement == ast.NoExtension)
 		}
 	}
-	applyReplacements(assessments, all, target, ownWords)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -495,16 +500,18 @@ func AssessSQL(ctx context.Context, runtime Runtime, target string, statements [
 	if err != nil {
 		return nil, err
 	}
+	decided := dropsInPlan(statements, target)
 	assessments := make([]StatementAssessment, 0, len(statements))
-	ownWords := make([]bool, 0, len(statements))
 	for i, statement := range statements {
-		assessment := assessStatement(statement, target, nodeKnowledge{}, judgments[i])
+		var known nodeKnowledge
+		if judgments[i] == nil {
+			known.drops = decided[i]
+		}
+		assessment := assessStatement(statement, target, known, judgments[i])
 		assessment.Subject = statementSubject(statement, target)
 		assessment.Index = i + 1
 		assessments = append(assessments, assessment)
-		ownWords = append(ownWords, judgments[i] == nil)
 	}
-	applyReplacements(assessments, statements, target, ownWords)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -587,14 +594,18 @@ func assessText(sql, target string, assessment StatementAssessment, known nodeKn
 }
 
 // assessStatements is the most severe verdict on the statements sql holds as
-// mode, a mode of target, reads it, and on the statements its DO blocks run.
+// mode, a mode of target, reads it, and on the statements those carry, such as
+// the ones a DO block runs. What a statement runs that its text does not show
+// makes its effect unknown, which is a warning and never safe.
 func assessStatements(sql, target string, mode lintscan.Mode, known nodeKnowledge) StatementAssessment {
 	assessment := StatementAssessment{Severity: Safe, Reason: safeReason}
 	for _, statement := range lintscan.Split(sql, mode) {
 		raiseAssessment(&assessment, assessWords(&statement, target, known))
-		block, _ := mode.Carries(statement)
-		for _, inner := range block.Statements {
-			judged := assessWords(&inner.Statement, target, nodeKnowledge{})
+		carried, _ := mode.Carries(statement)
+		raiseAssessment(&assessment, unknownEffect(&statement, carried))
+		for _, inner := range carried.Statements {
+			judged := assessWords(&inner.Statement, target, nodeKnowledge{drops: known.drops})
+			raiseAssessment(&assessment, unknownEffect(&inner.Statement, lintscan.Carried{}))
 			// The part of a built statement that is not known can hold what
 			// makes it safe, so only what its known words remove counts.
 			if inner.Partial && judged.Severity != Destructive {
@@ -604,6 +615,25 @@ func assessStatements(sql, target string, mode lintscan.Mode, known nodeKnowledg
 		}
 	}
 	return assessment
+}
+
+// unknownEffect is the verdict on what a statement runs that its text does not
+// show: SQL a block builds when it runs, a body in a language that is not read,
+// a procedure, a prepared statement, or a function a block calls. It is safe
+// with no reason for a statement whose text shows all it does.
+func unknownEffect(statement *lintext.Statement, carried lintscan.Carried) StatementAssessment {
+	unread := carried.Unread
+	switch {
+	case unread != "":
+	case lintkit.CallsUnknownFunction(carried.Expressions):
+		unread = "calls a function, whose body is not read"
+	default:
+		unread = lintkit.RunsUnread(statement.Words)
+	}
+	if unread == "" {
+		return StatementAssessment{Severity: Safe}
+	}
+	return StatementAssessment{Severity: Warning, Reason: "the effect of the statement is unknown: it " + unread}
 }
 
 // unreadableReason is why T-SQL whose statement boundaries
@@ -618,8 +648,10 @@ func unreadableReason(err error) string {
 		"), so what it runs is not established"
 }
 
-// safeReason is the reason of a statement nothing marks as risky.
-const safeReason = "does not remove data or tighten constraints"
+// safeReason is the reason of a statement nothing marks as risky. It says what
+// was read and claims nothing about the effect: a SELECT may call a function
+// that removes data.
+const safeReason = "nothing Ptah reads in the statement removes data or tightens a constraint"
 
 // collationChangeReason is why a change of a column's collation alone is a
 // warning. A unique key rebuilt under the new collation can find duplicates:
@@ -835,7 +867,7 @@ func assessNode(node ast.Node) StatementAssessment {
 		NodeType: fmt.Sprintf("%T", node),
 		Subject:  nodeSubject(node),
 		Severity: Safe,
-		Reason:   "does not remove data or tighten constraints",
+		Reason:   safeReason,
 	}
 	if reason, dropped := destructiveDrop(node); dropped {
 		assessment.Severity, assessment.Reason = Destructive, reason
@@ -997,7 +1029,7 @@ func classifyAlterOperation(op ast.AlterOperation) (Severity, string) {
 	case *ast.SetTableCollationOperation:
 		return Warning, tableCollationReason
 	default:
-		return Safe, "does not remove data or tighten constraints"
+		return Safe, safeReason
 	}
 }
 
@@ -1115,7 +1147,7 @@ func classifyAlterColumn(op *ast.AlterColumnOperation) (Severity, string) {
 	case op.Action == ast.AlterColumnAddIdentity && strings.EqualFold(strings.TrimSpace(op.IdentityGeneration), "ALWAYS"):
 		return Warning, generatedAlwaysReason
 	default:
-		return Safe, "does not remove data or tighten constraints"
+		return Safe, safeReason
 	}
 }
 
@@ -1132,14 +1164,17 @@ func classifyTypeOperation(op ast.TypeOperation) (Severity, string) {
 	}
 }
 
-// nodeKnowledge is what the node that rendered a statement establishes and the
-// statement's words cannot say. The zero value is a statement no node
-// rendered.
+// nodeKnowledge is what the node that rendered a statement, or the plan around
+// it, establishes and the statement's words cannot say. The zero value is a
+// statement alone that no node rendered.
 type nodeKnowledge struct {
 	// keepsNullability says the statement comes from a column modification
 	// that states its changes and leaves nullability alone, so a NOT NULL it
 	// restates is the column's existing constraint and not a new one.
 	keepsNullability bool
+	// drops are the drops of the statement the plan around it decides
+	// ([dropsInPlan]).
+	drops planDrops
 	// settlesCollation says every column modification of the node states
 	// whether the column's collation changes, so the node's own verdict rates
 	// a COLLATE the statement writes, and the words do not.
@@ -1153,6 +1188,9 @@ type nodeKnowledge struct {
 // judge (see [AssessSQL]). known is what the node that rendered it establishes.
 func assessWords(statement *lintext.Statement, target string, known nodeKnowledge) StatementAssessment {
 	words := statement.Words
+	if decided, ok := known.drops[statement.Canonical]; ok {
+		return decided
+	}
 	if reason := removalReason(statement, target); reason != "" {
 		return StatementAssessment{Severity: Destructive, Reason: reason}
 	}
@@ -1211,8 +1249,11 @@ func removalReason(statement *lintext.Statement, target string) string {
 	if lost := lintkit.LostObject(target, words); lost != "" {
 		return lost
 	}
-	if removal := lintkit.RemovedRows(words, statement.Canonical); removal != lintkit.NoRemoval {
-		return removedRowsReasons[removal]
+	if _, _, detached := lintkit.DetachedForGood(words); detached {
+		return detachTableReason
+	}
+	if removed := lintkit.RowsRemoved(words, statement.SourceWords, statement.Canonical); len(removed) > 0 {
+		return removedRowsReasons[removed[0].How]
 	}
 	switch {
 	case lintkit.DisablesRowSecurity(words):
@@ -1262,6 +1303,7 @@ var tableDropReasons = map[lintkit.TableDropKind]string{
 	lintkit.DropsPartition:  "dropping, truncating or replacing a partition removes every row it holds",
 	lintkit.DropsHistory:    "DROP SYSTEM VERSIONING removes every old version of the table's rows",
 	lintkit.DropsRows:       removedRowsReasons[lintkit.DeletesEveryRow],
+	lintkit.MovesRows:       "the clause hands the rows of the table or of a partition to another table, and this one no longer holds them",
 }
 
 // renames reports a statement that gives an object or a column another name:
@@ -1666,6 +1708,10 @@ const replaceTableReason = "CREATE OR REPLACE TABLE drops the existing table and
 
 // dropTableReason is why dropping a table is destructive.
 const dropTableReason = "DROP TABLE removes the table and all rows"
+
+// detachTableReason is why ClickHouse's DETACH TABLE ... PERMANENTLY is
+// destructive.
+const detachTableReason = "DETACH TABLE ... PERMANENTLY takes the table and its rows away until an ATTACH TABLE names it"
 
 // noForceReason is why NO FORCE ROW LEVEL SECURITY is destructive, in the
 // words both the AST and the SQL-text classifiers report.

@@ -3,6 +3,7 @@ package lintkit
 import (
 	"slices"
 
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/descriptortable"
 )
@@ -27,6 +28,10 @@ const (
 	// DropsRows is the rows ClickHouse's ALTER TABLE ... DELETE removes with
 	// a condition that is true for each.
 	DropsRows TableDropKind = "rows"
+	// MovesRows is rows another table takes, in the whole table or in one
+	// partition: SQL Server's SWITCH TO, ClickHouse's MOVE PARTITION TO TABLE
+	// and the EXCHANGE PARTITION of MySQL and Oracle.
+	MovesRows TableDropKind = "moved rows"
 )
 
 // TableDrop is one object a clause of an ALTER TABLE takes away.
@@ -44,10 +49,20 @@ type dropReading struct {
 	described bool
 	// listKinds is [descriptor.Lint.DropListKinds].
 	listKinds bool
+	// viewsHoldRows reports a dialect whose DROP VIEW drops a materialized view
+	// too.
+	viewsHoldRows bool
 }
 
 var dropReadings = descriptortable.New(func(described descriptor.Dialect) dropReading {
-	return dropReading{described: described.Name != "", listKinds: described.Lint.DropListKinds}
+	hasForm := slices.ContainsFunc(described.Grammar.Forms.Drops, func(drop descriptor.Drop) bool {
+		return drop.Kind == descriptor.DropKindMaterializedView
+	})
+	return dropReading{
+		described:     described.Name != "",
+		listKinds:     described.Lint.DropListKinds,
+		viewsHoldRows: !hasForm && capability.ForDialect(described.Name).Has(capability.MaterializedViews),
+	}
 })
 
 // TableDrops lists what the clauses of the ALTER TABLE w take away, in the
@@ -64,7 +79,7 @@ func TableDrops(dialect string, w []string) []TableDrop {
 	}
 	reading := dropReadings.Get(dialect)
 	if reading.listKinds {
-		return dropListItems(w)
+		return append(dropListItems(w), movedRows(w)...)
 	}
 	unnamedTTL := !reading.described && dialect != ""
 	var drops []TableDrop
@@ -90,7 +105,40 @@ func TableDrops(dialect string, w []string) []TableDrop {
 			drops = append(drops, TableDrop{Kind: DropsRows, At: start})
 		}
 	}
-	return drops
+	return append(drops, movedRows(w)...)
+}
+
+// movedRows lists the clauses of the ALTER TABLE w that hand rows to another
+// table. Measured on SQL Server 2022: after `ALTER TABLE users SWITCH TO z`
+// users holds no row, and dropping z then drops the rows.
+func movedRows(w []string) []TableDrop {
+	var moved []TableDrop
+	for _, start := range ClauseStarts(w) {
+		clause := w[start:ClauseEnd(w, start)]
+		if HasWordPrefix(clause, "SWITCH") && slices.Contains(clause, "TO") ||
+			HasWordPrefix(clause, "MOVE") && len(clause) > 1 && partitionWords[clause[1]] && HasWordSeq(clause, "TO", "TABLE") ||
+			HasWordPrefix(clause, "EXCHANGE") && len(clause) > 1 && partitionWords[clause[1]] {
+			moved = append(moved, TableDrop{Kind: MovesRows, At: start})
+		}
+	}
+	return moved
+}
+
+// ExchangedTable is the table the clause at of the ALTER TABLE w exchanges a
+// partition with, and an empty reference for any other clause. Each of the two
+// tables loses the rows the other one takes.
+func ExchangedTable(w, sourceWords []string, at int) TableReference {
+	clause := w[at:ClauseEnd(w, at)]
+	with := slices.Index(clause, "WITH")
+	if !HasWordPrefix(clause, "EXCHANGE") || with < 0 {
+		return TableReference{}
+	}
+	with++
+	if HasWordPrefix(clause[with:], "TABLE") {
+		with++
+	}
+	ref, _ := TableRefAt(w, sourceWords, at+with)
+	return ref
 }
 
 // partitionWords are the words that name a partition or a part of one after
@@ -147,7 +195,7 @@ func dropClause(w []string, at int, unnamedTTL bool) []TableDrop {
 // endsClause reports whether no name can follow at index at of w: the
 // statement or the clause ends there, or CASCADE or RESTRICT stands there.
 func endsClause(w []string, at int) bool {
-	return at >= len(w) || w[at] == "," || w[at] == ";" || w[at] == "CASCADE" || w[at] == "RESTRICT"
+	return at >= len(w) || slices.Contains([]string{",", ")", ";", "CASCADE", "RESTRICT"}, w[at])
 }
 
 // namedColumns are the columns named from index at of w: one, or each of the
