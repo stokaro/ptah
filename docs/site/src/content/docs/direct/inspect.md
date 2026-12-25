@@ -155,6 +155,12 @@ table whose schema-qualified name sorts second in byte order then takes a
 numbered name, the struct `Docs2` in `<schema>_docs2.go`, so each table keeps
 its own columns and its own file.
 
+A file name also takes a number when the plain one would hide the file. Ptah
+and the Go toolchain skip a file that ends in `_test.go`, and Go compiles a file
+that ends in an operating system or an architecture, such as `_linux.go`, for
+that target only. The SQLite table `load_test` is therefore written to
+`load_test2.go`. The struct and the table keep their names.
+
 Introspection is step one of bringing a database under Ptah management.
 [Adopt an existing database](../../start/adopt-an-existing-database/) continues
 from here: it verifies the round trip with a drift check, generates the initial

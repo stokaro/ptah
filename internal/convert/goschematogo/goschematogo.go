@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"go/build"
 	"go/format"
 	"go/token"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -21,6 +23,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemaproperties"
 	"ptah.run/internal/dialectscope"
+	"ptah.run/internal/goannotationsource"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/uniquename"
 	"ptah.run/internal/viewcheck"
@@ -305,7 +308,9 @@ func (ctx *renderContext) renderPerTableFiles() ([]File, error) {
 	// spelling would keep them apart. Written under one name, the second file
 	// replaces the first and a table disappears from the output with no error
 	// (stokaro/ptah#3647). Each table claims its file name by the rule
-	// [uniquename.Next] holds, in the sorted order the tables are written in.
+	// [uniquename.Next] holds, in the sorted order the tables are written in. A
+	// name that would hide the file counts as taken, so load_test is written to
+	// load_test2.go; see [readEverywhere].
 	taken := make(map[string]bool, len(files)+len(ctx.db.Tables))
 	for _, file := range files {
 		taken[strings.TrimSuffix(file.Name, ".go")] = true
@@ -318,7 +323,9 @@ func (ctx *renderContext) renderPerTableFiles() ([]File, error) {
 		if err != nil {
 			return nil, err
 		}
-		name := uniquename.Next(fileBaseForTable(table), func(name string) bool { return taken[name] })
+		name := uniquename.Next(fileBaseForTable(table), func(name string) bool {
+			return taken[name] || !readEverywhere(name+".go")
+		})
 		taken[name] = true
 		files = append(files, File{Name: name + ".go", Data: data})
 	}
@@ -1020,6 +1027,27 @@ func constraintOwner(constraint schemamodel.Constraint) string {
 		return constraint.StructName
 	}
 	return exportedIdentifier(constraint.Table)
+}
+
+// readEverywhere reports whether a Go file called name is a source Ptah reads
+// annotations from and one the Go toolchain compiles for every target. A name
+// ending in _test.go is neither: the annotation reader skips the file, so its
+// table is missing from the desired schema and the next apply drops the table.
+// A name ending in a GOOS or a GOARCH, such as build_linux.go, compiles for
+// that target only.
+//
+// Each rule is asked of its owner. The toolchain matches a name against the
+// target a [build.Context] holds. The one here holds no target, so it matches
+// only a name that limits none.
+func readEverywhere(name string) bool {
+	if !goannotationsource.IsSource(name) {
+		return false
+	}
+	noTarget := build.Context{OpenFile: func(string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("package p\n")), nil
+	}}
+	matched, err := noTarget.MatchFile("", name)
+	return err == nil && matched
 }
 
 // fileBaseForTable derives the name, without the .go extension, of the file a
