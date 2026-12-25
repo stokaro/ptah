@@ -328,12 +328,17 @@ func (p *pieceScan) openAt(input string, pos int, rules Rules) bool {
 }
 
 // write copies what starts at pos of input, outside any literal or comment: a
-// batch separator or terminator line, which ends the statement, or a byte of
-// it. It returns the offset after what it copied.
+// batch separator or terminator line, which ends the statement, a use command,
+// or a byte of the statement. It returns the offset after what it copied.
 func (p *pieceScan) write(output *strings.Builder, input string, pos int, rules Rules) int {
 	if end, ok := rules.separatorLineAt(input, pos); ok {
 		output.WriteString(input[pos:end])
 		p.holds, p.open, p.separated = true, false, end
+		return end
+	}
+	if end, ok := useCommandAt(input, pos); ok && !p.open {
+		output.WriteString(input[pos:end])
+		p.holds = true
 		return end
 	}
 	p.byteAt(input, pos)
@@ -465,6 +470,34 @@ func (r Rules) separatorLineAt(input string, pos int) (int, bool) {
 		return 0, false
 	}
 	return len(input) - len(strings.TrimLeft(input[end:], " \t0123456789")), true
+}
+
+// useCommandAt reports whether a use command, alone on its line with no
+// terminator, starts at pos, and returns the offset of the end of that line.
+// The mysql client reads it with none, so a DELIMITER line may follow it.
+func useCommandAt(input string, pos int) (int, bool) {
+	const keyword = "use"
+	rest := input[pos:]
+	if len(rest) <= len(keyword) || !strings.EqualFold(rest[:len(keyword)], keyword) || !isSpaceByte(rest[len(keyword)]) {
+		return 0, false
+	}
+	if strings.TrimSpace(input[strings.LastIndexByte(input[:pos], '\n')+1:pos]) != "" {
+		return 0, false
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	name := strings.TrimSpace(line[len(keyword):])
+	quoted := len(name) > 2 && name[0] == '`' && strings.IndexByte(name[1:], '`') == len(name)-2
+	return pos + len(line), quoted || isBareName(name)
+}
+
+// isBareName reports whether name is one name written without quotes.
+func isBareName(name string) bool {
+	for i := range len(name) {
+		if !isWordByte(name[i]) && name[i] != '$' {
+			return false
+		}
+	}
+	return name != ""
 }
 
 // opensLineComment reports whether a line comment other than "--" opens at pos.

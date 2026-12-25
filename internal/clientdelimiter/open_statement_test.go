@@ -40,6 +40,16 @@ func TestNormalizeFor_DelimiterLineInsideAStatement_HappyPath(t *testing.T) {
 			script:  "COPY cc FROM PROGRAM 'printf 1,x'\nDELIMITER ',';\n",
 		},
 		{
+			name:    "an index hint on a line of its own",
+			dialect: "mysql",
+			script:  "SELECT a FROM t\nuse index\ndelimiter x\n",
+		},
+		{
+			name:    "a use command with more on its line",
+			dialect: "mysql",
+			script:  "use shop SELECT 1\nDELIMITER //\n",
+		},
+		{
 			name:    "an open statement at the start of a script",
 			dialect: "mysql",
 			script:  "SELECT 1 AS\ndelimiter x\n",
@@ -120,6 +130,18 @@ func TestNormalizeFor_DelimiterLineBetweenStatements_HappyPath(t *testing.T) {
 			dialect: "mysql",
 			script:  "DELIMITER //\nCREATE PROCEDURE p() BEGIN SELECT 1; END;\n//\nDELIMITER ;\nSELECT 2;\n",
 			want:    "CREATE PROCEDURE p() BEGIN SELECT 1; END;\n\nSELECT 2;\n",
+		},
+		{
+			name:    "after a use command with no terminator",
+			dialect: "mysql",
+			script:  "use shop\nDELIMITER //\nSELECT 2//\n",
+			want:    "use shop\nSELECT 2;\n",
+		},
+		{
+			name:    "after a quoted use command under a declared delimiter",
+			dialect: "mariadb",
+			script:  "DELIMITER //\n  USE `the shop`\nDELIMITER ;\nSELECT 2;\n",
+			want:    "  USE `the shop`\nSELECT 2;\n",
 		},
 		{
 			name:    "after a batch separator",
