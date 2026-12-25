@@ -290,3 +290,96 @@ func TestHexString(t *testing.T) {
 		})
 	}
 }
+
+func TestQuotedName_HappyPath(t *testing.T) {
+	tests := []struct{ name, spelled, want string }{
+		{name: "double quotes", spelled: `"new"`, want: "new"},
+		{name: "empty double quotes", spelled: `""`, want: ""},
+		{name: "a doubled double quote", spelled: `"a""b"`, want: `a"b`},
+		{name: "backticks", spelled: "`a b`", want: "a b"},
+		{name: "a doubled backtick", spelled: "`a``b`", want: "a`b"},
+		{name: "brackets", spelled: "[a b]", want: "a b"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, ok := defaultlit.QuotedName(test.spelled)
+
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+func TestQuotedName_FailurePath(t *testing.T) {
+	tests := []struct{ name, spelled string }{
+		{name: "a bare word", spelled: "new"},
+		{name: "a literal", spelled: "'new'"},
+		{name: "one quote", spelled: `"`},
+		{name: "two names and an operator", spelled: `"a" || "b"`},
+		{name: "a name with a cast", spelled: `"a"::text`},
+		{name: "two bracketed names", spelled: "[a].[b]"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, ok := defaultlit.QuotedName(test.spelled)
+
+			c.Assert(ok, qt.IsFalse)
+			c.Assert(got, qt.Equals, "")
+		})
+	}
+}
+
+// Each value is what SQLite 3.55 keeps for a default it reads as a string
+// (stokaro/ptah#7733).
+func TestSQLiteString_HappyPath(t *testing.T) {
+	tests := []struct{ name, value, want string }{
+		{name: "empty double quotes", value: `""`, want: `''`},
+		{name: "a double-quoted word", value: `"new"`, want: `'new'`},
+		{name: "a single quote inside", value: `"it's"`, want: `'it''s'`},
+		{name: "a doubled double quote", value: `"a""b"`, want: `'a"b'`},
+		{name: "a double-quoted keyword", value: `"NULL"`, want: `'NULL'`},
+		{name: "backticks", value: "`new`", want: `'new'`},
+		{name: "brackets", value: "[new]", want: `'new'`},
+		{name: "a bare word", value: "current_user", want: `'current_user'`},
+		{name: "a bare word outside ASCII", value: "caf\u00e9", want: "'caf\u00e9'"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, ok := defaultlit.SQLiteString(test.value)
+
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+func TestSQLiteString_FailurePath(t *testing.T) {
+	tests := []struct{ name, value string }{
+		{name: "nothing", value: ""},
+		{name: "NULL", value: "null"},
+		{name: "TRUE", value: "TRUE"},
+		{name: "CURRENT_TIMESTAMP", value: "current_timestamp"},
+		{name: "a literal", value: "'x'"},
+		{name: "a number", value: "1"},
+		{name: "a blob", value: "x'41'"},
+		{name: "a call", value: "datetime('now')"},
+		{name: "an operation", value: "1 + 2"},
+		{name: "a concatenation of names", value: `"a" || "b"`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, ok := defaultlit.SQLiteString(test.value)
+
+			c.Assert(ok, qt.IsFalse)
+			c.Assert(got, qt.Equals, "")
+		})
+	}
+}

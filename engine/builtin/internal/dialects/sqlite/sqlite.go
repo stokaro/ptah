@@ -302,9 +302,12 @@ func (r *Renderer) renderDropIndex(node *ast.DropIndexNode) error {
 // it whole would emit "app.idx" as a single identifier and name an index nobody
 // created. See [ast.DropIndexNode.Name].
 func sqliteDropIndexTarget(indexName, tableName string) string {
+	if tableName == "" {
+		return escapeQualifiedIdentifier(indexName)
+	}
 	tableParts := splitQualifiedIdentifier(tableName)
 	if len(tableParts) < 2 {
-		return escapeQualifiedIdentifier(indexName)
+		return escapeIdentifier(indexName)
 	}
 	schema := strings.Join(tableParts[:len(tableParts)-1], ".")
 	return escapeQualifiedIdentifier(schema) + "." + escapeIdentifier(indexName)
@@ -313,11 +316,11 @@ func sqliteDropIndexTarget(indexName, tableName string) string {
 func sqliteIndexTarget(indexName, tableName string) (renderedIndexName, renderedTableName string) {
 	tableParts := splitQualifiedIdentifier(tableName)
 	if len(tableParts) < 2 {
-		return escapeIdentifier(indexName), escapeIdentifier(tableName)
+		return escapeIdentifier(indexName), escapeQualifiedIdentifier(tableName)
 	}
 	schema := strings.Join(tableParts[:len(tableParts)-1], ".")
 	return escapeQualifiedIdentifier(schema) + "." + escapeIdentifier(indexName),
-		escapeIdentifier(tableParts[len(tableParts)-1])
+		escapeQualifiedIdentifier(tableParts[len(tableParts)-1])
 }
 
 func (r *Renderer) renderUpsert(_ *ast.UpsertNode) error {
@@ -916,7 +919,7 @@ func renderReferentialActions(ref *ast.ForeignKeyRef) string {
 func renderIndexParts(parts []ast.IndexPart) []string {
 	rendered := make([]string, 0, len(parts))
 	for _, part := range parts {
-		spec := escapeQualifiedIdentifier(part.Reference())
+		spec := escapeIdentifier(part.Name)
 		if part.Expr != "" {
 			spec = part.Expr
 		}
@@ -928,16 +931,18 @@ func renderIndexParts(parts []ast.IndexPart) []string {
 	return rendered
 }
 
+// escapeIdentifier quotes one stored name. A quote character the name holds is
+// part of the name and is doubled, never removed.
 func escapeIdentifier(identifier string) string {
-	unquoted := unquoteIdentifier(identifier)
-	escaped := strings.ReplaceAll(unquoted, `"`, `""`)
-	return `"` + escaped + `"`
+	return `"` + strings.ReplaceAll(identifier, `"`, `""`) + `"`
 }
 
+// escapeQualifiedIdentifier quotes each part of a qualified reference, whose
+// parts keep the quotes that delimit them.
 func escapeQualifiedIdentifier(identifier string) string {
 	parts := splitQualifiedIdentifier(identifier)
 	for i, part := range parts {
-		parts[i] = escapeIdentifier(part)
+		parts[i] = escapeIdentifier(unquoteIdentifier(part))
 	}
 	return strings.Join(parts, ".")
 }

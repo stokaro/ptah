@@ -20,7 +20,7 @@ import (
 func TestExclusionSQL_PreservesDefinition(t *testing.T) {
 	c := qt.New(t)
 	value := &pgtable.DesiredExclusion{Exclusion: pgtable.Exclusion{UsingMethod: "gist", Elements: "room WITH =, during WITH &&", WhereCondition: "active", Deferrable: true, Initially: "deferred"}}
-	clause, err := pgtablerender.ExclusionSQL(`"No.Overlap"`, value)
+	clause, err := pgtablerender.ExclusionSQL("No.Overlap", value)
 	c.Assert(err, qt.IsNil)
 	c.Assert(clause, qt.Equals, `CONSTRAINT "No.Overlap" EXCLUDE USING gist (room WITH =, during WITH &&) WHERE (active) DEFERRABLE INITIALLY DEFERRED`)
 	anonymous, err := pgtablerender.ExclusionSQL("", value)
@@ -81,4 +81,15 @@ func TestExclusionRendering_UnsupportedTarget(t *testing.T) {
 			c.Assert(statements, qt.IsNil)
 		})
 	}
+}
+
+// A constraint stored as "ex" keeps its quotes, so a plan names it and not ex.
+func TestExclusionSQL_NameHoldingQuotes(t *testing.T) {
+	c := qt.New(t)
+	value := &pgtable.DesiredExclusion{Exclusion: pgtable.Exclusion{UsingMethod: "gist", Elements: "room WITH ="}}
+
+	clause, err := pgtablerender.ExclusionSQL(`"ex"`, value)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(clause, qt.Equals, `CONSTRAINT """ex""" EXCLUDE USING gist (room WITH =)`)
 }

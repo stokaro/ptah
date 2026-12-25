@@ -185,6 +185,13 @@ func TestLiquibaseTyped_RendersEachChangeType_HappyPath(t *testing.T) {
 			wantDown: `ALTER TABLE "t" DROP COLUMN "flag";`,
 		},
 		{
+			name:     "names written with their quotes",
+			dialect:  "postgres",
+			changes:  `<addColumn tableName="t"><column name="&quot;Group&quot;" type="int"/></addColumn>`,
+			wantUp:   `ALTER TABLE "t" ADD COLUMN "Group" int;`,
+			wantDown: `ALTER TABLE "t" DROP COLUMN "Group";`,
+		},
+		{
 			name:    "dropColumn naming two columns",
 			dialect: "postgres",
 			changes: `<dropColumn tableName="t"><column name="a"/><column name="b"/></dropColumn>`,

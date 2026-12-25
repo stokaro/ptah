@@ -1,8 +1,6 @@
 package mssql
 
 import (
-	"strings"
-
 	"ptah.run/core/ast"
 	"ptah.run/internal/sqlserverexec"
 	"ptah.run/internal/sqlservertype"
@@ -24,7 +22,7 @@ import (
 // happened to give it. A default the schema names is added under that name.
 func (r *Renderer) writeAlterColumn(table string, op *ast.AlterColumnOperation) error {
 	parts := nameParts(table)
-	column := unquoteIdentifier(strings.TrimSpace(op.ColumnName))
+	column := op.ColumnName
 	switch op.Action {
 	case ast.AlterColumnDropDefault:
 		r.w.WriteLine(sqlserverexec.DefaultConstraintBatch(parts, column, ""))

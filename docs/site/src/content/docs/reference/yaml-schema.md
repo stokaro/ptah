@@ -300,6 +300,15 @@ extension or a default privilege, follows the same rule: `'" a"'` names the
 schema ` a`, and a bare `" a"` is refused with
 `schema name " a" begins or ends with white space, which a bare name loses`.
 
+### Names with quote characters
+
+A column, index, constraint, trigger or policy name is the name the database
+stores. A double quote, backtick or bracket around it is part of the name:
+`name: '"email"'` under `columns` declares a column named `"email"`, quotes
+included, which is not the column `email`. Ptah quotes each name once when it
+writes SQL, so the statement names exactly that column. Write `email` for the
+column `email`.
+
 ### Names with dots
 
 A table's schema, or its database on ClickHouse, goes in its `schema` key. A table

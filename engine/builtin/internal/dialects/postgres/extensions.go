@@ -8,7 +8,6 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
-	"ptah.run/internal/sqlident"
 )
 
 // Owners is what a target's feature owners contribute to rendering it: the
@@ -165,7 +164,7 @@ func (r *Renderer) lowerRoleFacets(node *ast.CreateRoleNode) ([]ast.ExtensionPay
 	var payloads []ast.ExtensionPayload
 	if r.owners.LowerRoleFacets != nil {
 		var err error
-		if payloads, rest, err = r.owners.LowerRoleFacets(sqlident.UnquoteDoubleQuoted(node.Name), node.Facets); err != nil {
+		if payloads, rest, err = r.owners.LowerRoleFacets(node.Name, node.Facets); err != nil {
 			return nil, err
 		}
 	}

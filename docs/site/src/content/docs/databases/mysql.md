@@ -3011,6 +3011,13 @@ migration sends a procedure or a function whose body is written without
 and so it sends an event's `DO BEGIN ... END` body, in `CREATE EVENT` and in
 `ALTER EVENT`, and a MariaDB `CREATE AGGREGATE FUNCTION`.
 
+A `DELIMITER` line is read only between statements, as the clients read it:
+at the start of the script, or after the terminator of the statement before it,
+with nothing but white space and comments in between. Inside an open statement,
+a line that starts with `delimiter`, such as a column named `delimiter`, is
+part of that statement. Under a declared delimiter a semicolon does not end it,
+so write the delimiter before the next `DELIMITER` line.
+
 After a `DELIMITER` line, such as `DELIMITER //`, the delimiter it declares
 ends the statement wherever it stands, as it does in the `mysql` and `mariadb`
 clients. A body Ptah would read as still open, such as an `IF` that no

@@ -32,8 +32,11 @@ import (
 	"errors"
 	"fmt"
 
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/descriptortable"
+	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/lexer"
 )
 
 // Reads reports whether the text of dialect is T-SQL, the language [Read]
@@ -165,4 +168,21 @@ func Read(text string) ([]Statement, error) {
 		return nil, p.unreadable(next, "an END that closes no BEGIN")
 	}
 	return statements, nil
+}
+
+// OpensBatch reports whether text starts with a statement SQL Server takes
+// only as the first of its batch, so no routine body holds it: CREATE, ALTER
+// or CREATE OR ALTER of a procedure, function, trigger or view, or CREATE
+// SCHEMA (Msg 111).
+func OpensBatch(text string) bool {
+	// The words that tell are the first four: CREATE OR ALTER PROCEDURE.
+	const words = 4
+	p := &parser{text: text}
+	lex := lexer.NewLexerWithOptions(text, dialectlexer.Options(platform.SQLServer))
+	for tok := lex.NextToken(); tok.Type != lexer.TokenEOF && len(p.tokens) < words; tok = lex.NextToken() {
+		if tok.Type != lexer.TokenWhitespace && tok.Type != lexer.TokenComment {
+			p.tokens = append(p.tokens, tok)
+		}
+	}
+	return p.module(0) || p.is(0, "CREATE", "SCHEMA")
 }
