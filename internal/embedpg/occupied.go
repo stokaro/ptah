@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 
+	"ptah.run/internal/embedbackend"
 	"ptah.run/internal/embeddigest"
 	"ptah.run/internal/embedgen"
 )
@@ -176,7 +177,7 @@ func foreignValueRefusal(
 	case errors.Is(err, sql.ErrNoRows):
 		return "", nil
 	case err != nil:
-		return "", fmt.Errorf("read what %s already holds: %w", table, err)
+		return "", fmt.Errorf("read what %s already holds: %w", table, targetRowError(spec, err))
 	}
 	for index, filled := range holds {
 		if filled {
@@ -184,6 +185,13 @@ func foreignValueRefusal(
 		}
 	}
 	return "", nil
+}
+
+// targetRowError marks err as a failed read of the target's rows: a row
+// security policy or a foreign table can fail it with a value from a row in the
+// server's message (stokaro/ptah#7658).
+func targetRowError(spec embedgen.Spec, err error) error {
+	return &embedbackend.RowReadError{Table: spec.Target.Table, Err: err}
 }
 
 // foreignValue words the refusal for a column holding what Ptah did not write.
@@ -221,7 +229,7 @@ func otherGenerationRefusal(
 	case errors.Is(err, sql.ErrNoRows):
 		return "", nil
 	case err != nil:
-		return "", fmt.Errorf("read the target generation: %w", err)
+		return "", fmt.Errorf("read the target generation: %w", targetRowError(spec, err))
 	}
 	// Only a digest is Ptah's to name. A column of the application's own that
 	// happens to have this name holds its data, which a plan does not quote.

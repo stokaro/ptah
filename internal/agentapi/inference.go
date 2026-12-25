@@ -53,7 +53,7 @@ type InferenceStatusResponse struct {
 // It reads and writes nothing, and it runs no SQL from the specification: a
 // repository or a model can write that file, and database.inspect permits no
 // SQL of theirs. A filtered source is therefore reported uncounted, and a
-// failed row count carries the database's error code without its message,
+// failed read of rows carries the database's error code without its message,
 // which can quote a row (stokaro/ptah#7658).
 //
 // It is the only inference operation on this surface besides the status read.
@@ -133,14 +133,14 @@ func withoutRowContent(ctx context.Context, err error) error {
 		return err
 	}
 	if ctx.Err() != nil {
-		return fmt.Errorf("count the rows of %s: %w", read.Table, ctx.Err())
+		return fmt.Errorf("read the rows of %s: %w", read.Table, ctx.Err())
 	}
 	code := "no error code"
 	var coded interface{ SQLState() string }
 	if errors.As(read.Err, &coded) {
 		code = "SQLSTATE " + coded.SQLState()
 	}
-	return fmt.Errorf("count the rows of %s: the read failed (%s); `ptah inference plan` shows the database's message",
+	return fmt.Errorf("read the rows of %s: the read failed (%s); `ptah inference plan` shows the database's message",
 		read.Table, code)
 }
 

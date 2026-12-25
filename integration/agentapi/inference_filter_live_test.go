@@ -13,6 +13,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,12 +120,79 @@ func TestMCPInferencePlan_FailedCountQuotesNoRowLive(t *testing.T) {
 			result := fixture.plan(c, "source_view", "")
 
 			c.Assert(result.IsError, qt.IsTrue, qt.Commentf("%s", toolText(c, result)))
-			c.Assert(toolText(c, result), qt.Contains, "count the rows of source_view: the read failed")
+			c.Assert(toolText(c, result), qt.Contains, "read the rows of source_view: the read failed")
 			c.Assert(toolText(c, result), qt.Contains, row.wantCode)
 			c.Assert(toolText(c, result), qt.Not(qt.Contains), agentTokenSecret)
 			c.Assert(fixture.userCount(c), qt.Equals, 1)
 		})
 	}
+}
+
+// targetRow is one column the plan reads on the target table. %[1]s is the
+// schema of the fixture.
+type targetRow struct {
+	name      string
+	statement string
+}
+
+// TestMCPInferencePlan_FailedTargetReadQuotesNoRowLive plans as a role whose
+// row security policy on the target fails with a value from the row. The plan
+// reads the target for values Ptah did not write, and the answer carries the
+// error code and no row value.
+func TestMCPInferencePlan_FailedTargetReadQuotesNoRowLive(t *testing.T) {
+	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
+
+	rows := []targetRow{
+		{
+			name:      "a bookkeeping column the application fills",
+			statement: `ALTER TABLE %[1]s.users ADD COLUMN embedding_state text DEFAULT 'x'`,
+		},
+		{
+			name:      "a generation column the application fills",
+			statement: `ALTER TABLE %[1]s.users ADD COLUMN embedding_generation text DEFAULT 'x'`,
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			fixture := newAgentFilterFixture(c, dbURL)
+			fixture.exec(c, fmt.Sprintf(row.statement, fixture.schema))
+			reader := fixture.asPolicedReader(c)
+
+			result := reader.planTarget(c, "docs", "", "users")
+
+			c.Assert(result.IsError, qt.IsTrue, qt.Commentf("%s", toolText(c, result)))
+			c.Assert(toolText(c, result), qt.Contains, "read the rows of users: the read failed (SQLSTATE 22P02)")
+			c.Assert(toolText(c, result), qt.Not(qt.Contains), agentTokenSecret)
+		})
+	}
+}
+
+// asPolicedReader is the fixture as a new role that may only read, under a
+// policy on users that casts the secret to a number.
+func (f agentFilterFixture) asPolicedReader(c *qt.C) agentFilterFixture {
+	c.Helper()
+	role := f.schema + "_reader"
+	for _, statement := range []string{
+		`CREATE ROLE %[2]s LOGIN PASSWORD 'reader'`,
+		`GRANT USAGE ON SCHEMA %[1]s TO %[2]s`,
+		`GRANT SELECT ON %[1]s.docs, %[1]s.users TO %[2]s`,
+		`ALTER TABLE %[1]s.users ENABLE ROW LEVEL SECURITY`,
+		`CREATE POLICY quoting ON %[1]s.users USING (api_token::int > 0)`,
+	} {
+		f.exec(c, fmt.Sprintf(statement, f.schema, role))
+	}
+	c.Cleanup(func() {
+		_, err := f.db.ExecContext(context.Background(), "DROP OWNED BY "+role)
+		c.Check(err, qt.IsNil)
+		_, err = f.db.ExecContext(context.Background(), "DROP ROLE "+role)
+		c.Check(err, qt.IsNil)
+	})
+	parsed, err := url.Parse(f.dbURL)
+	c.Assert(err, qt.IsNil)
+	parsed.User = url.UserPassword(role, "reader")
+	f.dbURL = parsed.String()
+	return f
 }
 
 // agentFilterFixture is a schema of its own with a source table of two rows, a
@@ -177,6 +245,12 @@ func (f agentFilterFixture) userCount(c *qt.C) int {
 // through an MCP client.
 func (f agentFilterFixture) plan(c *qt.C, source, filter string) *mcp.CallToolResult {
 	c.Helper()
+	return f.planTarget(c, source, filter, "docs")
+}
+
+// planTarget is plan with the generation's columns on the table target.
+func (f agentFilterFixture) planTarget(c *qt.C, source, filter, target string) *mcp.CallToolResult {
+	c.Helper()
 	root := c.TempDir()
 	specPath := filepath.Join(root, "spec.yaml")
 	document := fmt.Sprintf(`
@@ -205,13 +279,13 @@ model:
   normalization: none
 target:
   schema: %[1]s
-  table: docs
+  table: %[4]s
   column: embedding
   representation: vector
   metric: cosine
 consistency:
   mode: outbox
-`, f.schema, source, filter)
+`, f.schema, source, filter, target)
 	c.Assert(os.WriteFile(specPath, []byte(document), 0o600), qt.IsNil)
 
 	server, err := mcpserver.New(mcpserver.Config{Version: "test", Session: liveInferenceSession(c, f.dbURL, root)})

@@ -104,7 +104,7 @@ type Backend interface {
 	) (Retirement, error)
 
 	// Measure answers what a plan reports about the database. A failed read of
-	// source rows is a [RowReadError].
+	// source or target rows is a [RowReadError].
 	Measure(ctx context.Context, spec embedgen.Spec, options MeasureOptions) (Measurement, error)
 }
 
@@ -117,11 +117,11 @@ type MeasureOptions struct {
 	RunFilter bool
 }
 
-// RowReadError is a failed read of source rows. The server's message can quote
-// a value from a row, so a caller that may not return row content reports the
+// RowReadError is a failed read of rows. The server's message can quote a
+// value from a row, so a caller that may not return row content reports the
 // table and the error code alone.
 type RowReadError struct {
-	// Table is the source table the read was of, as the specification names it.
+	// Table is the table the read was of, as the specification names it.
 	Table string
 	// Err is what the database answered.
 	Err error

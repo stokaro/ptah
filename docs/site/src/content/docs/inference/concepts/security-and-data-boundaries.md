@@ -96,8 +96,9 @@ run it: the rows of a filtered source are reported as not counted. `ptah
 inference plan` runs the filter, because the operator chose the file. On
 PostgreSQL both count in a read-only transaction, so a filter, a view or a
 function that writes is refused by the server. When
-the count fails, the agent surface reports the database's error code without its
-message, which can quote a value from a row.
+the count fails, or the check of the columns already on the target does, the
+agent surface reports the database's error code without its message, which can
+quote a value from a row.
 
 There is deliberately no tool that prepares, backfills, cuts over, rolls back, or
 retires. An agent explaining why a cutover is blocked is a different thing from
