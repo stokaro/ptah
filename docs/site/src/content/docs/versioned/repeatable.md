@@ -55,8 +55,8 @@ A repeatable migration has no down file and takes no `-- +ptah check`
 directive. It does take `-- +ptah no_transaction` and the timeout directives a
 versioned up file takes.
 
-**Write the body so that it can run again.** The second run executes the whole
-file against a database where the first run already happened, so use
+**Write the body so that it can run again.** A later run executes the whole
+file where an earlier one already did, so use
 `CREATE OR REPLACE VIEW`, `CREATE OR REPLACE FUNCTION`, or a `DROP ... IF
 EXISTS` before the `CREATE`:
 
@@ -127,20 +127,14 @@ run one migrator at a time against those two engines.
 Without the lock, the record still decides which of two runners executes a
 changed repeatable migration, on every engine but ClickHouse. The record keeps
 the ID of the run that last attempted each file. A runner claims the row before
-the body runs by writing its own ID over the one it read, a write that matches
-only while the row still holds that ID; a new file is claimed by inserting its
-row, and the record's key refuses a second insert. When a claim does not
-succeed cleanly, the runner reads the row back, and another run's ID means it
-lost. The loser refuses with
-`another run changed the repeatable migration's record after this run read it`
-before any statement of the body.
+the body runs by writing its own ID over the one it read, which matches only
+while the row still holds that ID; a new file is claimed by inserting its row.
+The loser refuses before any statement of the body, with
+`another run changed the repeatable migration's record after this run read it`.
 
-A run can also lose its row while the body runs: another run with
-`--allow-dirty` claims a row that says `running`. A completion or a failure is
-written only while the row still names the run that writes it, on every engine.
-A run that lost the row leaves it as the other run wrote it, and fails with the
-same error. Its body is rolled back when it ran in a transaction, and stays in
-the database when it ran without one.
+A run with `--allow-dirty` can claim the row of a run still at work. That run
+then leaves the row alone and fails with the same error. Its body stays when it
+ran without a transaction.
 
 ### On ClickHouse
 
@@ -413,7 +407,7 @@ script. Each refusal below comes before anything changes:
   is replayed. The check exits with status 2 and the run applies nothing when
   an attempt that ran outside a transaction did not finish, or when the record
   keeps no body that hashes to the digest it applied. Run without
-  `--check-drift` to apply the change.
+  `--check-drift` to apply it.
 - **A runner that opens its own transactions.** Under
   `migration.runner: golang-migrate` a repeatable migration would run in a
   transaction Ptah opens, so the run is refused.
