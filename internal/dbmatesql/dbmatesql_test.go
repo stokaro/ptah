@@ -117,6 +117,36 @@ func TestSplit_FailurePath(t *testing.T) {
 			wantErr: `line 3: dbmate has no directive "--migrate:rollback", .*`,
 		},
 		{
+			name:    "a semicolon after a down directive with a blank",
+			content: up + "-- migrate: down;\nDROP TABLE a;\n",
+			wantErr: `line 3: dbmate has no directive "-- migrate: down;", .*`,
+		},
+		{
+			name:    "a semicolon that stands alone after a down directive with a blank",
+			content: up + "-- migrate: down ;\nDROP TABLE a;\n",
+			wantErr: `line 3: dbmate has no directive "-- migrate: down ;", .*`,
+		},
+		{
+			name:    "a misspelled down directive with a blank",
+			content: up + "-- migrate: dwon\r\nDROP TABLE a;\n",
+			wantErr: `line 3: dbmate has no directive "-- migrate: dwon", .*`,
+		},
+		{
+			name:    "a misspelled down directive with a blank and an option",
+			content: up + "-- migrate: dwon transaction:false\nDROP TABLE a;\n",
+			wantErr: `line 3: dbmate has no directive "-- migrate: dwon transaction:false", .*`,
+		},
+		{
+			name:    "a directive of another name with a blank",
+			content: up + "-- migrate: rollback\nDROP TABLE a;\n",
+			wantErr: `line 3: dbmate has no directive "-- migrate: rollback", .*`,
+		},
+		{
+			name:    "a blank in front of the colon",
+			content: up + "-- migrate :down;\nDROP TABLE a;\n",
+			wantErr: `line 3: dbmate has no directive "-- migrate :down;", .*`,
+		},
+		{
 			name:    "a misspelled down directive of the second pair",
 			content: up + "-- migrate:down\nDROP TABLE a;\n-- migrate:up\nCREATE TABLE b (id int);\n-- migrate:dwon\nDROP TABLE b;\n",
 			wantErr: `line 7: dbmate has no directive "-- migrate:dwon", .*`,
