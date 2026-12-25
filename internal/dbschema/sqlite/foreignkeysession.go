@@ -36,13 +36,22 @@ type foreignKeySession struct {
 	// after, and a failure between the two would otherwise leave it on for the
 	// next user of the connection.
 	legacyAlter int
+	// schema is the one whose foreign keys are checked, and before is what the
+	// check found when the transaction began. A row that had no parent then is
+	// not this transaction's.
+	schema string
+	before foreignKeyViolations
+	// enforced follows the foreign-key pragmas the transaction ran. It is the
+	// setting SQLite would hold at this point outside a transaction; see
+	// [foreignKeySession.watch].
+	enforced bool
 	// ctx belongs to the call that opened the session. Commit and Rollback
 	// carry no context of their own, and the verification and the restore both
 	// have to run somewhere.
 	ctx context.Context
 }
 
-// verify reports the inbound references the rebuild left unresolved.
+// verify refuses the transaction when it left rows without their parent.
 //
 // The pinned community binary emits no such check: its plan disables
 // enforcement, rebuilds, and re-enables, and a rebuild that dropped a
@@ -50,35 +59,77 @@ type foreignKeySession struct {
 // PRAGMA foreign_key_check while the transaction can still be rolled back is
 // the difference between "the rebuild ran" and "the rebuild ran and every
 // reference still resolves". AGENTS.md: matching is the floor.
+//
+// A row violates the key when no row of the referenced table matches it, which
+// says nothing about whether that table exists: a carried key over rows the
+// declaration never constrained reports its rows the same way.
 func (s *foreignKeySession) verify(tx *sql.Tx) error {
 	if s == nil {
 		return nil
 	}
 	// Asked through the transaction, not through its connection: the rebuild
 	// is not committed yet, and only the transaction that wrote it can see it.
-	rows, err := tx.QueryContext(s.ctx, "PRAGMA foreign_key_check")
-	if err != nil {
-		return fmt.Errorf("sqlite: check foreign keys after rebuild: %w", err)
-	}
-	defer func() {
-		if closeErr := rows.Close(); closeErr != nil {
-			slog.Warn("sqlite: close foreign-key check", "error", closeErr)
-		}
-	}()
-
-	violations, err := collectForeignKeyViolations(rows)
+	after, err := readForeignKeyViolations(s.ctx, tx, s.schema, "")
 	if err != nil {
 		return err
 	}
-	if len(violations) == 0 {
-		return nil
+	if violations := after.since(s.before); len(violations) > 0 {
+		return fmt.Errorf("sqlite: the transaction leaves rows that violate a foreign key: %s", strings.Join(violations, ", "))
 	}
-	return fmt.Errorf(
-		"sqlite: rebuild leaves rows that violate a foreign key: %s; "+
-			"foreign keys are off for the whole transaction, so no ON DELETE or ON UPDATE action ran in it: "+
-			"put a statement that needs one in a migration of its own",
-		strings.Join(violations, ", "),
-	)
+	return nil
+}
+
+// endFile forgets the foreign-key pragmas of the file that just ended.
+func (s *foreignKeySession) endFile() {
+	if s != nil {
+		s.enforced = s.enabled
+	}
+}
+
+// watch prepares for statement and returns the check to run after it, or nil
+// when it needs none.
+//
+// Enforcement is off for the whole transaction, also for the statements that
+// stand outside the pragma pair. Outside a transaction SQLite would enforce
+// foreign keys there: a parent row that goes or changes its key takes the rows
+// that reference it along, or is refused. Without that, renumbering a parent
+// in two steps leaves its children with the old number, which another parent
+// has by the end, and no check before the commit can see it. So such a
+// statement is checked on its own.
+func (s *foreignKeySession) watch(ctx context.Context, tx *sql.Tx, statement string) (func() error, error) {
+	if s == nil {
+		return nil, nil
+	}
+	if enabled, ok := sqliteforeignkeys.Setting(statement); ok {
+		s.enforced = enabled
+		return nil, nil
+	}
+	write, ok := sqliteforeignkeys.ReadRowWrite(statement)
+	if !ok || !s.enforced {
+		return nil, nil
+	}
+	parent, watched, err := referencedWrite(ctx, tx, s.schema, write)
+	if err != nil || !watched {
+		return nil, err
+	}
+	before, err := readForeignKeyViolations(ctx, tx, s.schema, parent)
+	if err != nil {
+		return nil, err
+	}
+	return func() error {
+		after, err := readForeignKeyViolations(ctx, tx, s.schema, parent)
+		if err != nil {
+			return err
+		}
+		if violations := after.since(before); len(violations) > 0 {
+			return fmt.Errorf(
+				"sqlite: the statement leaves rows that violate a foreign key: %s; "+
+					"PRAGMA foreign_keys = off in the same transaction turns foreign keys off for every statement of it, "+
+					"so no ON DELETE or ON UPDATE action runs: run the statement in a transaction without the pragma\nSQL: %s",
+				strings.Join(violations, ", "), statement)
+		}
+		return nil
+	}, nil
 }
 
 // restore puts enforcement back the way it was found. It runs on a context
@@ -115,45 +166,6 @@ func (s *foreignKeySession) restore() {
 	}
 }
 
-// collectForeignKeyViolations renders what PRAGMA foreign_key_check reported,
-// one line per referencing table and referenced table with the number of rows
-// that violate the key between them, in the order the check reported them.
-// Its columns are the referencing table, the referencing rowid, the referenced
-// table, and the index of the failing foreign key on the referencing table.
-//
-// A row violates the key when no row of the referenced table matches it, which
-// says nothing about whether that table exists: a carried key over rows the
-// declaration never constrained reports its rows the same way.
-func collectForeignKeyViolations(rows *sql.Rows) ([]string, error) {
-	type pair struct{ child, parent string }
-	var order []pair
-	counts := make(map[pair]int)
-	for rows.Next() {
-		var (
-			child    sql.NullString
-			rowID    sql.NullInt64
-			parent   sql.NullString
-			keyIndex sql.NullInt64
-		)
-		if err := rows.Scan(&child, &rowID, &parent, &keyIndex); err != nil {
-			return nil, fmt.Errorf("sqlite: read foreign-key check row: %w", err)
-		}
-		key := pair{child: child.String, parent: parent.String}
-		if counts[key] == 0 {
-			order = append(order, key)
-		}
-		counts[key]++
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("sqlite: read foreign-key check: %w", err)
-	}
-	violations := make([]string, 0, len(order))
-	for _, key := range order {
-		violations = append(violations, fmt.Sprintf("%d row(s) of %s violate the foreign key to %s", counts[key], key.child, key.parent))
-	}
-	return violations, nil
-}
-
 // BeginTransactionWithoutForeignKeys begins a transaction with foreign-key
 // enforcement disabled on its connection, for a plan that rebuilds a table.
 //
@@ -163,10 +175,10 @@ func collectForeignKeyViolations(rows *sql.Rows) ([]string, error) {
 // measured on SQLite 3.51, `FOREIGN KEY constraint failed` -- so SQLite's own
 // documented procedure disables enforcement around the sequence.
 //
-// Before the commit, PRAGMA foreign_key_check has to pass. Enforcement, and
-// the legacy_alter_table setting a rebuild may turn on around its rename, are
-// put back the way they were found whether the transaction commits or rolls
-// back.
+// Before the commit, PRAGMA foreign_key_check must find no violation that was
+// not there when the transaction began. Enforcement, and the legacy_alter_table
+// setting a rebuild may turn on around its rename, are put back the way they
+// were found whether the transaction commits or rolls back.
 func (w *Writer) BeginTransactionWithoutForeignKeys(ctx context.Context) (catalog.SchemaTransaction, error) {
 	if w.dryRun {
 		slog.Info("[DRY RUN] Would begin transaction with foreign keys disabled")
@@ -203,7 +215,16 @@ func (w *Writer) beginWithoutForeignKeys(ctx context.Context) (*transactionWrite
 		)
 	}
 
-	session := &foreignKeySession{conn: conn, release: release, enabled: enabled, legacyAlter: legacyAlter, ctx: ctx}
+	session := &foreignKeySession{
+		conn: conn, release: release, enabled: enabled, enforced: enabled,
+		legacyAlter: legacyAlter, schema: w.cleanupSchema(), ctx: ctx,
+	}
+	// Read before the transaction begins, so it does not start as a reader that
+	// SQLite may refuse to let write.
+	if session.before, err = readForeignKeyViolations(ctx, conn, session.schema, ""); err != nil {
+		session.restore()
+		return nil, err
+	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		session.restore()

@@ -146,9 +146,10 @@ starts with `PRAGMA foreign_keys = off;` and ends with
 `PRAGMA foreign_keys = on;`, and outside a transaction those two statements do
 what they say. SQLite ignores the pragma inside a transaction, so Ptah suspends
 enforcement on its connection instead, runs the transaction, and runs
-`PRAGMA foreign_key_check` before it commits. An unresolved reference refuses
-the transaction and rolls it back. Declared rows in the same plan go inside the
-pair, ahead of the enabling pragma.
+`PRAGMA foreign_key_check` before it commits. A row that the transaction left
+without its parent refuses the transaction and rolls it back. A row that had no
+parent before the transaction does not. Declared rows in the same plan go inside
+the pair, ahead of the enabling pragma.
 
 `ptah schema apply`, `ptah migrations up`, `ptah seed` and their `ptah-compat`
 counterparts do this for every transaction that holds a statement turning
@@ -156,9 +157,12 @@ counterparts do this for every transaction that holds a statement turning
 backfill, and in any spelling SQLite accepts, such as
 `PRAGMA main.foreign_keys('off')`. Foreign keys are then off for the whole
 transaction, for the statements outside the pair too, so no `ON DELETE` or
-`ON UPDATE` action runs in it. A file that deletes a parent row and rebuilds a
-table is refused when a child row is left behind. Put such a delete in a
-migration of its own, or delete the child rows in the same file.
+`ON UPDATE` action runs in it. Outside the pair, Ptah therefore checks each
+statement that deletes a parent row or changes its key, and refuses the
+transaction at the first one that leaves a child row without its parent. Run
+such a statement in a separate migration, where the action runs, or delete the
+child rows ahead of it. `ptah migrations up --tx-mode all` runs all pending files
+in one transaction, so there a separate file does not help.
 
 In a Go program, a transaction from `SchemaWriter().BeginTransaction` does the
 same when the pragma is its first statement, as it is in a generated plan. A

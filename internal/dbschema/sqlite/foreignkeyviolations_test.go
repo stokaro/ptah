@@ -1,0 +1,227 @@
+package sqlite_test
+
+import (
+	"database/sql"
+	"regexp"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/dbschema/sqlite"
+)
+
+// seedReferencedKeys creates a parent with two referenced keys, a child that
+// follows both, and a table whose trigger deletes a parent row.
+func seedReferencedKeys(t *testing.T, db *sql.DB) {
+	t.Helper()
+	execSQL(t, db, `CREATE TABLE parent (id INTEGER PRIMARY KEY, u TEXT UNIQUE, a TEXT)`)
+	execSQL(t, db, `CREATE TABLE child (
+		id INTEGER PRIMARY KEY,
+		parent_id INTEGER REFERENCES parent ON DELETE CASCADE ON UPDATE CASCADE,
+		parent_u TEXT REFERENCES parent(u) ON DELETE CASCADE ON UPDATE CASCADE
+	)`)
+	execSQL(t, db, `CREATE TABLE removed (id INTEGER)`)
+	execSQL(t, db, `CREATE TRIGGER remove_parent AFTER INSERT ON removed BEGIN DELETE FROM parent WHERE id = NEW.id; END`)
+	execSQL(t, db, `INSERT INTO parent VALUES (1, 'x', ''), (2, 'y', '')`)
+	execSQL(t, db, `INSERT INTO child VALUES (1, 1, 'x'), (2, 2, 'y')`)
+}
+
+const (
+	childKeys    = `SELECT group_concat(id || ':' || parent_id || ':' || parent_u) FROM (SELECT * FROM child ORDER BY id)`
+	seededKeys   = "1:1:x,2:2:y"
+	pragmaOff    = `PRAGMA foreign_keys = off`
+	pragmaOn     = `PRAGMA foreign_keys = on`
+	parentCount  = `SELECT count(*) FROM parent`
+	violationsIn = `SELECT count(*) FROM pragma_foreign_key_check`
+)
+
+// TestTransactionRefusesAStatementThatLeavesItsChildren_FailurePath runs one
+// statement ahead of the pragma pair. Outside a transaction SQLite would take
+// the child rows along, or refuse the statement. Here no action runs, so the
+// statement itself is refused.
+func TestTransactionRefusesAStatementThatLeavesItsChildren_FailurePath(t *testing.T) {
+	for _, statement := range []string{
+		`UPDATE parent SET id = 9 WHERE id = 1`,
+		`UPDATE parent SET rowid = 9 WHERE id = 1`,
+		`UPDATE "main"."Parent" SET a = '', "U" = 'z' WHERE id = 1`,
+		`INSERT INTO parent VALUES (1, 'q', '') ON CONFLICT (id) DO UPDATE SET id = 9`,
+		`DELETE FROM parent WHERE id = 1`,
+		`REPLACE INTO parent VALUES (3, 'x', '')`,
+		`INSERT OR REPLACE INTO parent VALUES (3, 'x', '')`,
+		`UPDATE OR REPLACE parent SET u = 'x' WHERE id = 2`,
+		`WITH gone (id) AS (SELECT 1) DELETE FROM parent WHERE id IN (SELECT id FROM gone)`,
+		`INSERT INTO removed VALUES (1)`,
+		`DROP TABLE parent`,
+	} {
+		t.Run(statement, func(t *testing.T) {
+			c := qt.New(t)
+			db := openRebuildDB(t)
+			seedReferencedKeys(t, db)
+			tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+
+			err := executeAll(t, tx, []string{statement, pragmaOff, pragmaOn})
+
+			c.Assert(err, qt.ErrorMatches, `(?s)sqlite: the statement leaves rows that violate a foreign key: .* of child violate the foreign key to parent.*`+
+				`run the statement in a transaction without the pragma\nSQL: `+regexp.QuoteMeta(statement))
+			c.Assert(tx.Rollback(), qt.IsNil)
+			c.Assert(scalar(t, db, childKeys), qt.Equals, seededKeys)
+			c.Assert(scalar(t, db, parentCount), qt.Equals, "2")
+		})
+	}
+}
+
+// TestTransactionRefusesToExchangeParentKeys_FailurePath renumbers two parents
+// so that every child row has a parent again at the end, the wrong one. Only a
+// check after the first statement can see it.
+func TestTransactionRefusesToExchangeParentKeys_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	db := openRebuildDB(t)
+	seedReferencedKeys(t, db)
+	tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+
+	err := executeAll(t, tx, []string{
+		`UPDATE parent SET id = 100 WHERE id = 1`, `UPDATE parent SET id = 1 WHERE id = 2`, `UPDATE parent SET id = 2 WHERE id = 100`,
+		pragmaOff, pragmaOn,
+	})
+
+	c.Assert(err, qt.ErrorMatches, `(?s).*1 row\(s\) of child violate the foreign key to parent;.*SQL: UPDATE parent SET id = 100 WHERE id = 1`)
+}
+
+// TestTransactionTakesAStatementThatKeepsTheKeys_HappyPath runs statements
+// that change no referenced key, or change one where the author turned foreign
+// keys off, and commits them.
+func TestTransactionTakesAStatementThatKeepsTheKeys_HappyPath(t *testing.T) {
+	tests := []struct {
+		name       string
+		statements []string
+		want       string
+	}{
+		{
+			name: "no referenced key changes", want: seededKeys,
+			statements: []string{
+				`UPDATE parent SET a = 'id'`, `INSERT INTO parent VALUES (3, 'z', '')`, `UPDATE parent SET id = id`,
+				`REPLACE INTO parent VALUES (1, 'x', 'new')`, `DELETE FROM parent WHERE id = 3`, pragmaOff, pragmaOn,
+			},
+		},
+		{
+			name: "the child rows go first", want: "2:2:y",
+			statements: []string{`DELETE FROM child WHERE id = 1`, `DELETE FROM parent WHERE id = 1`, pragmaOff, pragmaOn},
+		},
+		{
+			name: "inside the pair, with the child rows updated by hand", want: "1:9:x,2:2:y",
+			statements: []string{
+				pragmaOff, `UPDATE parent SET id = 9 WHERE id = 1`, `UPDATE child SET parent_id = 9 WHERE parent_id = 1`, pragmaOn,
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := openRebuildDB(t)
+			seedReferencedKeys(t, db)
+			tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+
+			c.Assert(executeAll(t, tx, test.statements), qt.IsNil)
+			c.Assert(tx.Commit(), qt.IsNil)
+
+			c.Assert(scalar(t, db, childKeys), qt.Equals, test.want)
+			c.Assert(scalar(t, db, violationsIn), qt.Equals, "0")
+		})
+	}
+}
+
+// TestTransactionLeavesAConnectionWithoutForeignKeysAlone runs on a connection
+// that never enforced foreign keys. A statement outside the pair does there
+// what it does in SQLite, and the check before the commit stays.
+func TestTransactionLeavesAConnectionWithoutForeignKeysAlone(t *testing.T) {
+	c := qt.New(t)
+	db := openRebuildDB(t)
+	db.SetMaxOpenConns(1)
+	seedReferencedKeys(t, db)
+	execSQL(t, db, pragmaOff)
+	tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+
+	c.Assert(executeAll(t, tx, []string{
+		`UPDATE parent SET id = 9 WHERE id = 1`, `UPDATE child SET parent_id = 9 WHERE parent_id = 1`, pragmaOff, pragmaOn,
+	}), qt.IsNil)
+	c.Assert(tx.Commit(), qt.IsNil)
+
+	c.Assert(scalar(t, db, childKeys), qt.Equals, "1:9:x,2:2:y")
+}
+
+// orphanedTables hold a row without its parent before the transaction begins:
+// tables with and without a rowid alias, one that takes the name rowid for a
+// column, one without a rowid, and one whose foreign key SQLite cannot check.
+var orphanedTables = []string{
+	`CREATE TABLE plain (parent_id INT REFERENCES parent(id)); INSERT INTO plain VALUES (1), (77), (77)`,
+	`CREATE TABLE named ("rowid" TEXT, parent_id INT REFERENCES parent(id)); INSERT INTO named VALUES ('a', 1), ('b', 77)`,
+	`CREATE TABLE keyed (id INT PRIMARY KEY, parent_id INT REFERENCES parent(id)) WITHOUT ROWID; INSERT INTO keyed VALUES (1, 1), (2, 77)`,
+	`CREATE TABLE missing (gone_id INT REFERENCES gone(id)); INSERT INTO missing VALUES (1)`,
+	`CREATE TABLE unchecked (parent_a TEXT REFERENCES parent(a)); INSERT INTO unchecked VALUES ('none')`,
+}
+
+func seedOrphans(t *testing.T, db *sql.DB) {
+	t.Helper()
+	seedReferencedKeys(t, db)
+	execSQL(t, db, pragmaOff)
+	for _, table := range orphanedTables {
+		execSQL(t, db, table)
+	}
+	execSQL(t, db, pragmaOn)
+}
+
+// TestTransactionKeepsRowsThatHadNoParent_HappyPath rebuilds the parent and a
+// referencing table in a database that already held rows without a parent. The
+// rebuild gives those rows other rowids, and they are still the same rows.
+func TestTransactionKeepsRowsThatHadNoParent_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	db := openRebuildDB(t)
+	db.SetMaxOpenConns(1)
+	seedOrphans(t, db)
+	tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+
+	c.Assert(executeAll(t, tx, []string{
+		pragmaOff, `DROP TRIGGER remove_parent`,
+		`CREATE TABLE new_parent (id INTEGER PRIMARY KEY, u TEXT UNIQUE, a TEXT NOT NULL)`,
+		`INSERT INTO new_parent SELECT * FROM parent`, `DROP TABLE parent`, `ALTER TABLE new_parent RENAME TO parent`,
+		`CREATE TABLE new_plain (parent_id INT NOT NULL REFERENCES parent(id))`,
+		`INSERT INTO new_plain SELECT parent_id FROM plain ORDER BY rowid DESC`, `DROP TABLE plain`, `ALTER TABLE new_plain RENAME TO plain`,
+		pragmaOn,
+	}), qt.IsNil)
+	c.Assert(tx.Commit(), qt.IsNil)
+
+	c.Assert(scalar(t, db, `SELECT group_concat(parent_id) FROM plain`), qt.Equals, "77,77,1")
+	c.Assert(scalar(t, db, childKeys), qt.Equals, seededKeys)
+}
+
+// TestTransactionRefusesOneMoreRowWithoutItsParent_FailurePath adds one such
+// row to each table that already has them, or a foreign key no row can satisfy.
+func TestTransactionRefusesOneMoreRowWithoutItsParent_FailurePath(t *testing.T) {
+	tests := []struct {
+		statement string
+		want      string
+	}{
+		{statement: `INSERT INTO plain VALUES (77)`, want: `1 row\(s\) of plain violate the foreign key to parent`},
+		{statement: `UPDATE plain SET parent_id = 78 WHERE parent_id = 77`, want: `2 row\(s\) of plain violate the foreign key to parent`},
+		{statement: `INSERT INTO named VALUES ('c', 78)`, want: `1 row\(s\) of named violate the foreign key to parent`},
+		{statement: `INSERT INTO keyed VALUES (3, 78)`, want: `1 row\(s\) of keyed violate the foreign key to parent`},
+		{
+			statement: `CREATE TABLE late (parent_a TEXT REFERENCES parent(a)); INSERT INTO late VALUES ('none')`,
+			want:      `.*foreign key mismatch - "late" referencing "parent".*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.statement, func(t *testing.T) {
+			c := qt.New(t)
+			db := openRebuildDB(t)
+			db.SetMaxOpenConns(1)
+			seedOrphans(t, db)
+			tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+			c.Assert(executeAll(t, tx, []string{pragmaOff, test.statement, pragmaOn}), qt.IsNil)
+
+			err := tx.Commit()
+
+			c.Assert(err, qt.ErrorMatches, `sqlite: the transaction leaves rows that violate a foreign key: `+test.want)
+		})
+	}
+}

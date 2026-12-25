@@ -59,7 +59,8 @@ The SQLite renderer and planner support:
   the SQLite page of the documentation site. A transaction that holds a
   `PRAGMA foreign_keys = off`, anywhere and in any spelling, runs with foreign
   keys off on its connection and is checked with `PRAGMA foreign_key_check`
-  before it commits.
+  before it commits. A row it leaves without its parent refuses it. A row that
+  had none before does not.
 - Views without `WITH CHECK OPTION`.
 - Row-level triggers; SQLite does not support statement-level triggers.
 

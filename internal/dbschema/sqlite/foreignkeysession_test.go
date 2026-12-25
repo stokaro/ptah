@@ -15,14 +15,16 @@ import (
 )
 
 // rebuildStatements is the create-copy-drop-rename sequence SQLite's own ALTER
-// TABLE procedure prescribes, which is what the planner emits between the
-// foreign-key pragmas.
+// TABLE procedure prescribes, between the foreign-key pragmas the planner
+// emits around it.
 func rebuildStatements(copyPredicate string) []string {
 	return []string{
+		`PRAGMA foreign_keys = off`,
 		`CREATE TABLE "__rebuild_t" ("id" INTEGER PRIMARY KEY, "a" TEXT NOT NULL)`,
 		`INSERT INTO "__rebuild_t" ("id", "a") SELECT "id", "a" FROM "t"` + copyPredicate,
 		`DROP TABLE "t"`,
 		`ALTER TABLE "__rebuild_t" RENAME TO "t"`,
+		`PRAGMA foreign_keys = on`,
 	}
 }
 
@@ -136,7 +138,7 @@ func TestRebuildTransactionRefusesToOrphanARow(t *testing.T) {
 
 	err := tx.Commit()
 	c.Assert(err, qt.IsNotNil)
-	c.Assert(err.Error(), qt.Contains, "sqlite: rebuild leaves rows that violate a foreign key: 1 row(s) of c violate the foreign key to t")
+	c.Assert(err.Error(), qt.Contains, "sqlite: the transaction leaves rows that violate a foreign key: 1 row(s) of c violate the foreign key to t")
 
 	// The refusal rolled the rebuild back rather than leaving it half-applied.
 	c.Assert(scalar(t, db, `SELECT count(*) FROM t`), qt.Equals, "1")

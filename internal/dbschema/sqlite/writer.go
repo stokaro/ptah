@@ -180,8 +180,15 @@ func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args
 	if err := w.rename.before(ctx, w.tx, sqlExpr); err != nil {
 		return err
 	}
+	check, err := w.session.watch(ctx, w.tx, sqlExpr)
+	if err != nil {
+		return err
+	}
 	if _, err := w.tx.ExecContext(ctx, sqlExpr, args...); err != nil {
 		return fmt.Errorf("sqlite: SQL execution failed: %w\nSQL: %s", err, sqlExpr)
+	}
+	if check != nil {
+		return check()
 	}
 	return nil
 }
@@ -189,7 +196,9 @@ func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args
 // ResetSessionSettings gives the connection the legacy_alter_table value it
 // held before a statement of this transaction changed it. A migration run that
 // applies several files in one transaction calls it after each file, so one
-// file cannot change how the next one renames.
+// file cannot change how the next one renames. A file that turned foreign keys
+// off and left them so ends there as well, as it does in a transaction of its
+// own.
 func (w *transactionWriter) ResetSessionSettings(ctx context.Context) error {
 	if w.dryRun {
 		return nil
@@ -199,6 +208,7 @@ func (w *transactionWriter) ResetSessionSettings(ctx context.Context) error {
 	if w.tx == nil {
 		return fmt.Errorf("transaction is closed")
 	}
+	w.session.endFile()
 	return w.rename.reset(ctx, w.tx)
 }
 
@@ -480,7 +490,9 @@ func (w *Writer) CleanupReferences(ctx context.Context, q dbreset.Querier, dropp
 // containsName reports whether names holds name, compared as SQLite compares
 // table names, without regard to the case of ASCII letters.
 func containsName(names []string, name string) bool {
-	return slices.ContainsFunc(names, func(candidate string) bool { return strings.EqualFold(candidate, name) })
+	return slices.ContainsFunc(names, func(candidate string) bool {
+		return sqliteNames.TableIdentityKey(candidate) == sqliteNames.TableIdentityKey(name)
+	})
 }
 
 func inspectDatabaseRealm(ctx context.Context, conn *sql.Conn) error {
