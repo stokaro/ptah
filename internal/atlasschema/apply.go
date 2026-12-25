@@ -998,7 +998,7 @@ func selectApplyStates(
 	// the plan out. Refusing is the safe answer there; the opt-in named in the
 	// message restores the permissive one. Callers that only compute a plan
 	// say so instead.
-	unmatched := atlasfilter.UnmatchedAcrossStates(currentReports.Exclude, desiredReports.Exclude)
+	unmatched := opts.ExcludeSources.Reportable(atlasfilter.UnmatchedAcrossStates(currentReports.Exclude, desiredReports.Exclude))
 	stored := atlasfilter.StoredSpellings(currentReports.Exclude, desiredReports.Exclude)
 	if opts.UnmatchedExclude != nil {
 		opts.UnmatchedExclude(opts.ExcludeSources.Ordered(unmatched))

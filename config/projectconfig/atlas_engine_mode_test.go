@@ -38,7 +38,7 @@ func TestParseAtlas_EngineMode_HappyPath(t *testing.T) {
 		{
 			name:    "beside the unlabeled block",
 			body:    "    mode {\n      views = false\n    }\n    mode \"clickhouse\" {\n      policies = false\n    }\n",
-			exclude: []string{"*[type=view|materialized_view]", "*[type=row_policy]"},
+			exclude: []string{"*[type=view|materialized_view|continuous_aggregate]", "*[type=row_policy]"},
 		},
 		{
 			name:    "an engine kind Ptah does not model",

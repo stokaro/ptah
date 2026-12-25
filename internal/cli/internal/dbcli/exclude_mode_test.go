@@ -41,6 +41,10 @@ func TestEffectiveExclude_SchemaMode(t *testing.T) {
 	got, sources, err := dbcli.EffectiveExclude(nil, "exclude", []string{"tmp_*"}, cfg, builtintest.Runtime().Selections())
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(got, qt.DeepEquals, []string{"audit_log", "*[type=view|materialized_view]", "*[type=row_policy]", "tmp_*"})
-	c.Assert(sources["*[type=row_policy]"], qt.Equals, "atlas.hcl")
+	c.Assert(got, qt.DeepEquals, []string{
+		"audit_log", "*[type=view|materialized_view|continuous_aggregate]", "*[type=row_policy]", "tmp_*",
+	})
+	c.Assert(sources["audit_log"], qt.Equals, "atlas.hcl")
+	// The env's list and the flag can each name nothing; a mode setting cannot.
+	c.Assert(sources.Reportable(got), qt.DeepEquals, []string{"audit_log", "tmp_*"})
 }

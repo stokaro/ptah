@@ -1621,8 +1621,9 @@ including `[type=...]` selectors. Ptah applies the filter to both the current
 live schema and the desired local schema files before planning, so excluded
 objects are ignored rather than dropped.
 
-Disabled `schema.mode` values are mapped to the same resource-exclusion system
-for object kinds represented in Ptah's schema IR. `diff.skip.drop_table`,
+Disabled `schema.mode` values are mapped to the same resource-exclusion system;
+see [`env.schema.mode`](../project-config/#envschemamode) for what each leaves
+out. `diff.skip.drop_table`,
 `drop_column` and `drop_index` remove those drops from the plan, which opens
 with a `-- SKIP: ...` comment for each; see
 [`diff.skip`](../project-config/#diffskip). For non-dry-run PostgreSQL

@@ -162,8 +162,9 @@ func (s LiveSelection) applyCounted(
 		return nil, nil, err
 	}
 	unmatched := atlasfilter.ExcludeReport{
-		Unmatched: atlasfilter.UnmatchedAcrossStates(scoped.currentReports.Exclude, scoped.desiredReports.Exclude),
-		Stored:    atlasfilter.StoredSpellings(scoped.currentReports.Exclude, scoped.desiredReports.Exclude),
+		Unmatched: s.ExcludeSources.Reportable(
+			atlasfilter.UnmatchedAcrossStates(scoped.currentReports.Exclude, scoped.desiredReports.Exclude)),
+		Stored: atlasfilter.StoredSpellings(scoped.currentReports.Exclude, scoped.desiredReports.Exclude),
 	}
 	if s.Unmatched != nil {
 		s.Unmatched(unmatched)

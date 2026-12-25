@@ -1361,7 +1361,7 @@ func (p atlasParser) parseSchemaMode(block *hclsyntax.Block, cfg *Config) error 
 	}
 	for attrName, attr := range block.Body.Attributes {
 		switch attrName {
-		case "funcs", "objects", "permissions", "roles", "sensitive", "tables", "triggers", "types", "views":
+		case "funcs", "objects", "permissions", "roles", "schemas", "sensitive", "tables", "triggers", "types", "views":
 		default:
 			if err := p.tolerateUnknownAttr("env.schema.mode", attrName, attr); err != nil {
 				return err
@@ -1381,6 +1381,8 @@ func (p atlasParser) parseSchemaMode(block *hclsyntax.Block, cfg *Config) error 
 			cfg.Schema.Mode.Permissions = value
 		case "roles":
 			cfg.Schema.Mode.Roles = value
+		case "schemas":
+			cfg.Schema.Mode.Schemas = value
 		case "tables":
 			cfg.Schema.Mode.Tables = value
 		case "triggers":
@@ -1400,12 +1402,38 @@ func (p atlasParser) parseSchemaMode(block *hclsyntax.Block, cfg *Config) error 
 	if len(block.Body.Blocks) > 0 {
 		return unsupportedBlock(block.Body.Blocks[0])
 	}
+	return refuseContentsBesideNoSchemas(block, cfg.Schema.Mode)
+}
+
+// refuseContentsBesideNoSchemas refuses `schemas = false` beside a true
+// attribute for something a schema holds: a schema leaves with its contents, so
+// Ptah cannot leave schemas out and manage what is in them.
+func refuseContentsBesideNoSchemas(block *hclsyntax.Block, mode SchemaModeConfig) error {
+	if !mode.Schemas.disabled() {
+		return nil
+	}
+	for _, attribute := range []struct {
+		name  string
+		value ConfigBool
+	}{
+		{name: "tables", value: mode.Tables},
+		{name: "views", value: mode.Views},
+		{name: "funcs", value: mode.Funcs},
+		{name: "types", value: mode.Types},
+		{name: "triggers", value: mode.Triggers},
+	} {
+		if attribute.value.Set && attribute.value.Value {
+			return fmt.Errorf("atlas.hcl env.schema.mode at %s:%d sets schemas = false and %s = true: Ptah leaves a schema "+
+				"out with everything in it, so it cannot manage %s without schemas; remove one of the two",
+				block.TypeRange.Filename, block.TypeRange.Start.Line, attribute.name, attribute.name)
+		}
+	}
 	return nil
 }
 
 // sharedModeAttributes are the attributes of the unlabeled mode block that Ptah
 // carries out, which an engine's block names too.
-var sharedModeAttributes = []string{"funcs", "objects", "permissions", "roles", "tables", "triggers", "types", "views"}
+var sharedModeAttributes = []string{"funcs", "objects", "permissions", "roles", "schemas", "tables", "triggers", "types", "views"}
 
 // engineModeAttributes are the attribute names
 // [atlasParser.parseEngineSchemaMode] decides about itself, for one engine or

@@ -32,7 +32,8 @@ import (
 // The sources name a project selector by the file that lists it, as the run
 // spelled it, and a flag value by the PTAH_* variable that set it or by the
 // flag with its dashes, so a diagnostic about a selector that matched nothing
-// points where the operator wrote it.
+// points where the operator wrote it. A selector a schema.mode setting stands
+// for is marked as that setting's, and no run reports it.
 //
 // The project list is validated here, under selections, so a malformed
 // selector in it is refused naming the file that holds it rather than a flag
@@ -47,7 +48,8 @@ func EffectiveExclude(
 	selections selectext.Set,
 ) ([]string, atlasfilter.ExcludeSources, error) {
 	sources := atlasfilter.ExcludeSources{}
-	project := slices.Concat(config.Exclude, config.Schema.Mode.ExcludePatterns())
+	mode := config.Schema.Mode.ExcludePatterns()
+	project := slices.Concat(config.Exclude, mode)
 	if !slices.ContainsFunc(project, atlasfilter.NamesSelector) {
 		sources.Add(flagSource(cmd, flagName), flagValues...)
 		return flagValues, sources, nil
@@ -55,7 +57,8 @@ func EffectiveExclude(
 	if err := atlasfilter.ValidateExcludeSelectors(project, selections); err != nil {
 		return nil, nil, fmt.Errorf("invalid exclude in %s: %w", excludeSource(config), err)
 	}
-	sources.Add(excludeSource(config), project...)
+	sources.AddSchemaMode(mode, slices.Concat(config.Exclude, flagValues))
+	sources.Add(excludeSource(config), config.Exclude...)
 	sources.Add(flagSource(cmd, flagName), flagValues...)
 	combined := make([]string, 0, len(project)+len(flagValues))
 	for _, value := range slices.Concat(project, flagValues) {

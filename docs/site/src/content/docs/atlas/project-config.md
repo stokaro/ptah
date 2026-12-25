@@ -120,7 +120,7 @@ env "local" {
 | `env.dev` | Default disposable replay database URL. Rollback verification resets it and requires it to identify a different database from `env.url`. |
 | `env.src` | Default desired schema source for `schema apply`. |
 | `env.schema.src` | Default desired schema source for `schema apply`, `schema diff`, and `migrate diff`. |
-| `env.schema.mode.<object>` | Default object-kind exclusions for supported schema object kinds. |
+| `env.schema.mode.<object>` | Leaves the object kinds a `false` value turns off out of every comparison. See [`env.schema.mode`](#envschemamode). |
 | `env.schema.mode "clickhouse"` | `policies = false` leaves the ClickHouse row policies out before their catalog is read. |
 | `env.include` | Default `--include` selection: the objects the env manages. See [`env.include`](#envinclude). |
 | `env.exclude` | Default Atlas-style resource exclusion filters. |
@@ -537,6 +537,45 @@ expanded value can be a supported local file, database URL, or declared
 external schema program. `env://url` and `env://dev` resolve the corresponding
 database URL; `env://migration.dir` resolves the configured local migration
 directory. Nested `env://` references fail explicitly.
+
+### `env.schema.mode`
+
+A disabled value leaves its objects out of both sides of every comparison, on
+`ptah-compat` and on the native comparison verbs, so they are neither created,
+changed nor dropped:
+
+| Setting | Leaves out |
+| --- | --- |
+| `tables`, `views`, `funcs`, `triggers`, `roles`, `permissions = false` | the tables; views, materialized views and continuous aggregates; functions and procedures; triggers; roles; grants |
+| `types = false` | enums, domains, composite types and ranges |
+| `objects = false` | sequences, extensions, synonyms, publications, ClickHouse workload entities, SQL Server extended properties and storage objects; and every other setting's objects and the grants the file does not set to `true` |
+| `schemas = false` | the schemas with everything in them |
+
+So an env that manages roles alone needs only `objects = false`, and the Atlas
+documentation's env, which sets `schemas = false` too, is read the same way:
+
+```hcl
+env "roles" {
+  url = getenv("DATABASE_URL")
+  schema {
+    src = "file://roles.hcl"
+    mode {
+      schemas = false
+      objects = false
+      roles   = true
+    }
+  }
+}
+```
+
+Ptah reads `objects = false` as turning off the other kinds too, unless the block
+sets them to `true`, which is stricter than a reading that takes it for
+sequences and extensions alone: it never drops an object the env does not
+declare. Roles follow `roles` alone. `schemas = false` beside `tables`, `views`,
+`funcs`, `types` or `triggers` set to `true` is refused, since Ptah cannot leave a
+schema out and manage what is in it. A setting that names a kind the database
+holds nothing of is never refused or warned about as a selector that matched
+nothing.
 
 ## Pre-apply drift check
 

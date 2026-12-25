@@ -488,6 +488,38 @@ func (s ExcludeSources) Add(source string, values ...string) {
 	}
 }
 
+// schemaModeSource marks a selector that a disabled atlas.hcl schema.mode
+// setting stands for.
+const schemaModeSource = "schema.mode"
+
+// AddSchemaMode maps each of patterns, the selectors a disabled schema.mode
+// setting stands for, to that setting, so [ExcludeSources.Reportable] leaves it
+// out. A selector written holds too is the user's and keeps its own source.
+func (s ExcludeSources) AddSchemaMode(patterns, written []string) {
+	typed := make(ExcludeSources)
+	typed.Add("", written...)
+	for _, pattern := range patterns {
+		if _, ok := typed[pattern]; !ok {
+			s.Add(schemaModeSource, pattern)
+		}
+	}
+}
+
+// Reportable returns selectors, those that matched nothing, without the ones a
+// schema.mode setting stands for. Such a selector names a whole kind rather than
+// an object, so a database holding none of that kind is not a selection that
+// failed: there is nothing of the kind to protect. It returns nil when none is
+// left.
+func (s ExcludeSources) Reportable(selectors []string) []string {
+	var reportable []string
+	for _, selector := range selectors {
+		if s[selector] != schemaModeSource {
+			reportable = append(reportable, selector)
+		}
+	}
+	return reportable
+}
+
 // Ordered returns selectors in the order a message about them names them:
 // grouped by the source s maps each one to, the groups in the order each
 // source first appears among selectors, and each group in the order of
