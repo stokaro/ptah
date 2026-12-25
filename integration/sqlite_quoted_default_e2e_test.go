@@ -56,6 +56,17 @@ func TestApplySQLiteQuotedDefaultE2E(t *testing.T) {
 			want:   []string{`''`},
 		},
 		{
+			name:   "a boolean default that stores a string is left alone",
+			held:   []string{`CREATE TABLE t(a INT, b BOOLEAN DEFAULT "false")`},
+			schema: `CREATE TABLE t(a INT, b BOOLEAN DEFAULT "false");`,
+			want:   []string{`'false'`},
+		},
+		{
+			name:   "a new table with a boolean default that stores a string",
+			schema: `CREATE TABLE t(a INT, b BOOLEAN DEFAULT 'true');`,
+			want:   []string{`'true'`},
+		},
+		{
 			name:   "a default that stores two quotes is corrected",
 			held:   []string{`CREATE TABLE t(a INT, b TEXT NOT NULL DEFAULT '""')`},
 			schema: `CREATE TABLE t(a INT, b TEXT NOT NULL DEFAULT '');`,

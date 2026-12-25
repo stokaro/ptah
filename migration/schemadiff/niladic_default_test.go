@@ -13,10 +13,10 @@ import (
 	"ptah.run/migration/schemadiff"
 )
 
-// compareNiladicDefault compares a SQL schema declaring column with a database
+// compareDeclaredDefault compares a SQL schema declaring column with a database
 // whose catalog reports reported as the column's default, and returns the
 // number of modified tables.
-func compareNiladicDefault(c *qt.C, dialect, column, reported string) int {
+func compareDeclaredDefault(c *qt.C, dialect, column, reported string) int {
 	c.Helper()
 	runtime := builtintest.Runtime()
 	declared, _, err := sqlschema.ReadWith(c.Context(), []byte("CREATE TABLE t ("+column+");"), dialect, nil,
@@ -60,7 +60,7 @@ func TestCompareNiladicDefault_StoredSpelling(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			modified := compareNiladicDefault(c, test.dialect, test.column, test.reported)
+			modified := compareDeclaredDefault(c, test.dialect, test.column, test.reported)
 
 			c.Assert(modified, qt.Equals, 0)
 		})
@@ -82,7 +82,7 @@ func TestCompareNiladicDefault_Changed(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			modified := compareNiladicDefault(c, test.dialect, test.column, test.reported)
+			modified := compareDeclaredDefault(c, test.dialect, test.column, test.reported)
 
 			c.Assert(modified, qt.Equals, 1)
 		})

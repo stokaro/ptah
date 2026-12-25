@@ -1121,7 +1121,7 @@ func columnDefaultChange(
 	// declared 'x' as `'x'::text`, and PostgreSQL stores `DEFAULT 0` on a
 	// bigint column as 0 and `DEFAULT (0::bigint)` as '0'::bigint. The reading
 	// below decides those, and it keeps every cast that can change the value.
-	sameDefault := spelled && spelling.Default == strings.TrimSpace(dbDefault)
+	sameDefault := spelled && spelling.Default == strings.TrimSpace(dbDefault) || storedAsDeclared(genCol, dbDefault, dialect)
 	if !skipImplicitSequenceDefault && !sameDefault {
 		// Both sides are normalized under the DESIRED type, not each under its
 		// own. A default's meaning depends on the column's type -- `0` is
@@ -1149,6 +1149,17 @@ func columnDefaultChange(
 	}
 
 	return "", ""
+}
+
+// storedAsDeclared reports whether a column of a dialect with type affinity
+// holds the declared literal as it is written. The renderer writes a quoted
+// literal unchanged, so a BOOLEAN column declared DEFAULT 'false' holds the
+// string 'false', which renderedDefaultForDialect reads as 0 and would plan on
+// every run. SQLite stores DEFAULT "false" as that string too, and the reader
+// reports it as 'false' (stokaro/ptah#7733).
+func storedAsDeclared(genCol schemamodel.Field, dbDefault, dialect string) bool {
+	return comparisonOf(dialect).TypeAffinity && strings.HasPrefix(genCol.Default, "'") &&
+		genCol.Default == strings.TrimSpace(dbDefault)
 }
 
 // sameColumnDefault reports whether the declared default, genDefault as the
