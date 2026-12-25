@@ -782,7 +782,10 @@ directory whose files run under their positions, `planned`, `applied` and
 
 `error.message` is the message written for a person, and it quotes what the
 database said. That can include a row of data, such as the key in a
-duplicate-key error, and the statement itself. A caller that must not publish
+duplicate-key error, and the statement itself. The password of every database
+address the command opened is replaced by `***`, in this message, in the
+`error` and `error_stmt` of `status.dirty_revision`, and in the log, as it is on
+standard error. A caller that must not publish
 data reads `error.kind` and `failure` instead, which carry no text. `error.kind`
 says why the run could not open the target database, as
 [Why a command failed](../../reference/exit-codes/#why-a-command-failed)

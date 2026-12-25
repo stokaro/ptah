@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/reporttext"
 	"ptah.run/internal/driftgate"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/migration/migrator"
@@ -166,7 +167,7 @@ func reportDriftCheck(cmd *cobra.Command, emit cliobs.Emitter, drift *driftgate.
 	case check.Outcome == migrator.DriftDrifted:
 		driftgate.WriteReport(cmd.ErrOrStderr(), *check, drift.OnDrift())
 	case drift.OnDrift() == driftgate.Continue:
-		driftgate.WriteUnavailable(cmd.ErrOrStderr(), *check)
+		driftgate.WriteUnavailable(cmd.ErrOrStderr(), *reporttext.DriftCheck(cmd.Context(), check))
 	}
 }
 

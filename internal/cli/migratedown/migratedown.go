@@ -169,10 +169,10 @@ before running down migrations in production.`,
 				ServerDetails: migraterun.NewServerDetails(cmd.Context(), opts.serverDetails),
 			}
 			if err := opts.replay.Attach(cmd); err != nil {
-				return document.FailBeforeRun(err, opts.dryRun)
+				return document.FailBeforeRun(cmd.Context(), err, opts.dryRun)
 			}
 			if err := migrateDownCommand(cmd, &opts, document); err != nil {
-				return document.FailBeforeRun(err, opts.dryRun)
+				return document.FailBeforeRun(cmd.Context(), err, opts.dryRun)
 			}
 			// The work is finite and it is done, so an interrupt arriving
 			// between here and the process exit stopped nothing. See
@@ -754,7 +754,7 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 		return runErr
 	})
 	if report != nil {
-		return report(err)
+		return report(cmd.Context(), err)
 	}
 	if err != nil || confirmed == nil {
 		return err
@@ -787,7 +787,7 @@ func confirmAndRollBack(cmd *cobra.Command, run rollbackRun) error {
 	if report == nil {
 		return err
 	}
-	return report(err)
+	return report(cmd.Context(), err)
 }
 
 // recheckConfirmed reads the applied migrations again and refuses with a
@@ -917,7 +917,7 @@ type rollbackRun struct {
 // runErr is the outcome of the run and of the lock together, because a lock
 // lost or not released fails a run whose statements all committed, and a report
 // written while the lock was held could not say so.
-type downReport func(runErr error) error
+type downReport func(ctx context.Context, runErr error) error
 
 // runRollback rolls back and reads the history it left, under the migration
 // lock the caller holds. Its error is the rollback's, and the caller passes the
@@ -971,7 +971,7 @@ type rollbackReport struct {
 }
 
 // finish is the rollback's [downReport].
-func (rr *rollbackReport) finish(runErr error) error {
+func (rr *rollbackReport) finish(ctx context.Context, runErr error) error {
 	r := rr.run
 	opts, emit := r.opts, r.emit
 	// Last on every path from here, so it follows any line that says success.
@@ -979,7 +979,7 @@ func (rr *rollbackReport) finish(runErr error) error {
 	if !opts.jsonOutput {
 		defer emitLostLogEntries(emit, r.migrator)
 	}
-	if err := r.document.Write(migrator.RunEvidence{
+	if err := r.document.Write(ctx, migrator.RunEvidence{
 		Plan: rr.plan, After: rr.finalStatus, Err: runErr, DryRun: opts.dryRun,
 	}); err != nil {
 		return errors.Join(runErr, err)
@@ -1353,13 +1353,13 @@ func finishDownAtOrBelowTarget(ctx context.Context, in downNoopInputs) (downRepo
 		!in.migrator.AppliesOverMissingMigration(err) {
 		return nil, err
 	}
-	return func(runErr error) error {
+	return func(ctx context.Context, runErr error) error {
 		if runErr != nil {
 			return runErr
 		}
 		observeNoopDown(in.runtime, in.migrator, in.dialect, in.status.CurrentVersion, in.targetVersion)
 		in.emit.Printf("✅ Database is already at or below target version %s!\n", in.migrator.VersionLabel(in.targetVersion))
-		return in.document.Write(migrator.RunEvidence{Plan: &migrator.MigrationPlan{}, After: in.status, DryRun: in.dryRun})
+		return in.document.Write(ctx, migrator.RunEvidence{Plan: &migrator.MigrationPlan{}, After: in.status, DryRun: in.dryRun})
 	}, nil
 }
 
@@ -1448,7 +1448,7 @@ func startObservability(cmd *cobra.Command, opts *options) (*cliobs.Runtime, err
 	if opts.logFormat == "json" {
 		logWriter = cmd.OutOrStdout()
 	}
-	runtime, err := cliobs.Start(context.Background(), cliobs.Options{
+	runtime, err := cliobs.Start(context.WithoutCancel(cmd.Context()), cliobs.Options{
 		Command:     "migrations.down",
 		LogFormat:   opts.logFormat,
 		LogLevel:    opts.logLevel,

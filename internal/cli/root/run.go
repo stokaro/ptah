@@ -50,6 +50,8 @@ type runStatus struct {
 func runContext(ctx context.Context, cmd *cobra.Command, args ...string) runStatus {
 	ctx = dburldisplay.WithErrorRedaction(ctx)
 	dburldisplay.RecordErrorArguments(ctx, typedArguments(args))
+	restoreLogger := cliobs.RedactDefaultLogger(ctx)
+	defer restoreLogger()
 	report := rundiag.New(rundiag.Options{
 		Stream: cmd.ErrOrStderr(), Listing: cmdutil.DiagnosticsListing(cmd), Records: cliobs.JSONLog(),
 	})

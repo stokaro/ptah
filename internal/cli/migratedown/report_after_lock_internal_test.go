@@ -92,7 +92,7 @@ func TestDownReportAfterTheLock_HappyPath(t *testing.T) {
 		c := qt.New(t)
 		f := newReportFixture(c)
 
-		err := f.rollbackReport()(nil)
+		err := f.rollbackReport()(t.Context(), nil)
 
 		c.Assert(err, qt.IsNil)
 		c.Assert(f.text.String(), qt.Contains, "Migration rollback completed successfully!")
@@ -103,7 +103,7 @@ func TestDownReportAfterTheLock_HappyPath(t *testing.T) {
 		c := qt.New(t)
 		f := newReportFixture(c)
 
-		err := f.noopReport(c)(nil)
+		err := f.noopReport(c)(t.Context(), nil)
 
 		c.Assert(err, qt.IsNil)
 		c.Assert(f.text.String(), qt.Contains, "Database is already at or below target version 1!")
@@ -116,7 +116,7 @@ func TestDownReportAfterTheLock_FailurePath(t *testing.T) {
 		c := qt.New(t)
 		f := newReportFixture(c)
 
-		err := f.rollbackReport()(errLockReleaseFailed)
+		err := f.rollbackReport()(t.Context(), errLockReleaseFailed)
 
 		c.Assert(err, qt.ErrorIs, errLockReleaseFailed)
 		c.Assert(f.text.String(), qt.Not(qt.Contains), "completed successfully")
@@ -129,7 +129,7 @@ func TestDownReportAfterTheLock_FailurePath(t *testing.T) {
 		c := qt.New(t)
 		f := newReportFixture(c)
 
-		err := f.noopReport(c)(errLockReleaseFailed)
+		err := f.noopReport(c)(t.Context(), errLockReleaseFailed)
 
 		c.Assert(err, qt.ErrorIs, errLockReleaseFailed)
 		c.Assert(f.text.String(), qt.Equals, "")

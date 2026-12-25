@@ -24,6 +24,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/migrationsource"
+	"ptah.run/internal/cli/internal/reporttext"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/keyedversions"
@@ -88,7 +89,7 @@ migrations or for debugging migration issues.`,
 			if err == nil {
 				return nil
 			}
-			if writeErr := document.writeFailure(err); writeErr != nil {
+			if writeErr := document.writeFailure(cmd.Context(), err); writeErr != nil {
 				return errors.Join(err, writeErr)
 			}
 			return err
@@ -144,12 +145,12 @@ func (d *statusDocument) writeStatus(mig *migrator.Migrator, status *migrator.Mi
 // writeFailure writes the failure document for err, unless the run already
 // wrote its document or was not asked for one. A run that connected before it
 // failed names the server's dialect in it.
-func (d *statusDocument) writeFailure(err error) error {
+func (d *statusDocument) writeFailure(ctx context.Context, err error) error {
 	if !d.enabled || d.written {
 		return nil
 	}
 	d.written = true
-	failure := NewFailureDocument(err)
+	failure := NewFailureDocument(dburldisplay.RedactRecordedError(ctx, err))
 	failure.Dialect = d.dialect
 	encoder := json.NewEncoder(d.out)
 	encoder.SetIndent("", "  ")
@@ -260,7 +261,7 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 	if opts.logFormat == "json" && !opts.jsonOutput {
 		logWriter = cmd.OutOrStdout()
 	}
-	runtime, err := cliobs.Start(context.Background(), cliobs.Options{
+	runtime, err := cliobs.Start(context.WithoutCancel(cmd.Context()), cliobs.Options{
 		Command:     "migrations.status",
 		LogFormat:   opts.logFormat,
 		LogLevel:    opts.logLevel,
@@ -391,6 +392,8 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 	if err != nil {
 		return fmt.Errorf("error getting migration status: %w", err)
 	}
+	// A dirty row quotes the statement it stopped at and the server's answer.
+	status = reporttext.Status(cmd.Context(), status)
 
 	if opts.jsonOutput {
 		if err := document.writeStatus(mig, status); err != nil {
