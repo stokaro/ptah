@@ -439,9 +439,10 @@ func unknownUnitHint(dirty Revision) string {
 	)
 }
 
-// unknownStatementOutcomeHint names what ends a revision whose statement was
-// interrupted before its outcome could be recorded. One statement may have
-// committed and the rest of that body did not run, so no verb finishes it on
+// unknownStatementOutcomeHint names what ends a revision whose statement has an
+// unknown outcome: the run was interrupted, or the server's error left it open.
+// The revision's error, printed above the hint, says which. One statement may
+// have committed and the rest of that body did not run, so no verb finishes it on
 // its own: the operator reconciles the database and then records the result.
 // Which record that is depends on the direction, because a repair that signs a
 // migration off is the wrong answer for a rollback that was reverting it.
@@ -449,9 +450,8 @@ func unknownStatementOutcomeHint(dirty Revision) string {
 	revision := dirty.Revision
 	if revision.Direction == migrator.MigrationDirectionDown {
 		return fmt.Sprintf(
-			"The rollback was interrupted while down statement %d of %d was executing, so whether "+
-				"it committed was never recorded, and nothing after it ran. Inspect the database, "+
-				"then run %s to record the migration "+
+			"Whether down statement %d of %d took effect is unknown, and nothing after it ran. "+
+				"Inspect the database, then run %s to record the migration "+
 				"applied if you restored what the rollback reverted, or %s "+
 				"(version 0 where this is the oldest migration in the "+
 				"directory) if you finished the rollback by hand.",
@@ -462,9 +462,8 @@ func unknownStatementOutcomeHint(dirty Revision) string {
 		)
 	}
 	return fmt.Sprintf(
-		"The run was interrupted while statement %d of %d was executing, so whether it committed "+
-			"was never recorded, and nothing after it ran. Inspect the database and apply what is "+
-			"missing, then run %s to record the migration "+
+		"Whether statement %d of %d took effect is unknown, and nothing after it ran. "+
+			"Inspect the database and apply what is missing, then run %s to record the migration "+
 			"applied -- rerunning it could repeat the statement that committed.",
 		revision.Applied+1,
 		revision.Total,

@@ -194,7 +194,7 @@ func rollbackRepairNeedsDirectionError(
 	}
 	if inFlightOutcomeUnknown(revision.Error) {
 		return fmt.Errorf(
-			"migration %d stopped while rolling back and the outcome of %q is unknown after an interruption; "+
+			"migration %d stopped while rolling back and the outcome of %q is unknown; "+
 				"inspect the database, then rerun with "+endings,
 			migration.versionText(),
 			revision.ErrorStatement,

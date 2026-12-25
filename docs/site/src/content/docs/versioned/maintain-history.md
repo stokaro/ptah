@@ -271,7 +271,9 @@ each SQL-backed statement, Ptah durably records the last known completed
 statement and marks the next statement's outcome as unknown. After success, it
 advances the progress count and clears the marker. A process exit, context
 cancellation, or deadline while `ExecContext` is in flight preserves that
-marker instead of replacing it with an ordinary failure.
+marker instead of replacing it with an ordinary failure. A server error that
+[does not say whether the statement took effect](../apply/#failure-modes)
+is recorded in its place, and the outcome stays unknown.
 
 If the process exits between those writes, the statement may or may not have
 committed. Inspect the database before changing the revision row. Ptah rejects

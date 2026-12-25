@@ -52,8 +52,8 @@ func TestDirtyRevisionRefusalNamesAnAcceptedRepair_FailurePath(t *testing.T) {
 				"error = 'statement execution outcome is unknown after process interruption' WHERE version = 1",
 			body:      twoStatements,
 			reconcile: "SELECT 1",
-			want: "migration 1 cannot resume automatically: the outcome of statement 1 is unknown after an " +
-				"interrupted run; inspect the database, then use " + forced,
+			want: "migration 1 cannot resume automatically: the outcome of statement 1 is unknown; inspect the database, " +
+				"then use " + forced,
 			status: forced,
 		},
 		{

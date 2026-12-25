@@ -33,8 +33,8 @@ func TestMigrateUpAllowDirty_NamesWhoRunsTheRepair(t *testing.T) {
 			surface: clisurface.Compat,
 			failure: "statement execution outcome is unknown after process interruption",
 			applied: 1,
-			want: `(?s).*migration 2 cannot resume automatically: the outcome of statement 2 is unknown after an ` +
-				`interrupted run; inspect the database, then use 'ptah migrations repair --version 2 --force'` +
+			want: `(?s).*migration 2 cannot resume automatically: the outcome of statement 2 is unknown; inspect the database, ` +
+				`then use 'ptah migrations repair --version 2 --force'` +
 				compatRepairNote + `$`,
 		},
 		{
@@ -42,8 +42,8 @@ func TestMigrateUpAllowDirty_NamesWhoRunsTheRepair(t *testing.T) {
 			surface: clisurface.Native,
 			failure: "statement execution outcome is unknown after process interruption",
 			applied: 1,
-			want: `(?s).*migration 2 cannot resume automatically: the outcome of statement 2 is unknown after an ` +
-				`interrupted run; inspect the database, then use 'ptah migrations repair --version 2 --force'$`,
+			want: `(?s).*migration 2 cannot resume automatically: the outcome of statement 2 is unknown; inspect the database, ` +
+				`then use 'ptah migrations repair --version 2 --force'$`,
 		},
 		{
 			name:    "a rollback that left statements, ptah-compat",
@@ -156,7 +156,7 @@ func TestMigrateUpOwnTransactions_UnknownOutcome_NamesWhoRunsTheRepair(t *testin
 		migrator.MigrateUpOptions{AllowDirty: true})
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*migration 2 cannot resume automatically: the outcome of statement 2 is `+
-		`unknown after an interrupted run; inspect the database: if it took effect, nothing is left to run; if it `+
+		`unknown; inspect the database: if it took effect, nothing is left to run; if it `+
 		`did not, run statements 2 to 2 by hand; then record the migration applied with `+
 		`'ptah migrations repair --version 2 --force'`+compatRepairNote+`$`)
 }

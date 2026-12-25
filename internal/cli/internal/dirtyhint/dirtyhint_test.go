@@ -79,8 +79,7 @@ func TestRecovery(t *testing.T) {
 				Total:   3,
 				Error:   "the provider cannot tell whether the unit took effect: the server stopped answering",
 			},
-			want: "The run was interrupted while statement 1 of 3 was executing, so whether it " +
-				"committed was never recorded, and nothing after it ran. Inspect the database and " +
+			want: "Whether statement 1 of 3 took effect is unknown, and nothing after it ran. Inspect the database and " +
 				"apply what is missing, then run 'ptah migrations repair --version 2 --force' to record " +
 				"the migration applied -- rerunning it could repeat the statement that committed.",
 		},
@@ -93,8 +92,7 @@ func TestRecovery(t *testing.T) {
 				Total:   3,
 				Error:   "statement execution outcome is unknown after process interruption",
 			},
-			want: "The run was interrupted while statement 1 of 3 was executing, so whether it " +
-				"committed was never recorded, and nothing after it ran. Inspect the database and " +
+			want: "Whether statement 1 of 3 took effect is unknown, and nothing after it ran. Inspect the database and " +
 				"apply what is missing, then run 'ptah migrations repair --version 2 --force' to record " +
 				"the migration applied -- rerunning it could repeat the statement that committed.",
 		},
@@ -138,8 +136,7 @@ func TestRecovery(t *testing.T) {
 				Direction: migrator.MigrationDirectionDown,
 				Error:     "statement execution outcome is unknown after process interruption",
 			},
-			want: "The rollback was interrupted while down statement 1 of 3 was executing, so " +
-				"whether it committed was never recorded, and nothing after it ran. Inspect the " +
+			want: "Whether down statement 1 of 3 took effect is unknown, and nothing after it ran. Inspect the " +
 				"database, then run 'ptah migrations repair --version 2 --force' to record the " +
 				"migration applied if you restored what the rollback reverted, or 'ptah migrations " +
 				"set --version <previous>' (version 0 where this is the oldest migration in the " +
@@ -154,8 +151,7 @@ func TestRecovery(t *testing.T) {
 				Total:   3,
 				Error:   "statement execution outcome is unknown after process interruption",
 			},
-			want: "The run was interrupted while statement 3 of 3 was executing, so whether it " +
-				"committed was never recorded, and nothing after it ran. Inspect the database and " +
+			want: "Whether statement 3 of 3 took effect is unknown, and nothing after it ran. Inspect the database and " +
 				"apply what is missing, then run 'ptah migrations repair --version 2 --force' to record " +
 				"the migration applied -- rerunning it could repeat the statement that committed.",
 		},
@@ -341,8 +337,7 @@ func TestRecovery(t *testing.T) {
 				Total:   3,
 				Error:   "statement execution outcome is unknown after process interruption",
 			},
-			want: "The run was interrupted while statement 2 of 3 was executing, so whether it committed " +
-				"was never recorded, and nothing after it ran. Inspect the database and apply what is " +
+			want: "Whether statement 2 of 3 took effect is unknown, and nothing after it ran. Inspect the database and apply what is " +
 				"missing, then run 'ptah migrations repair --version 2 --force --runner golang-migrate' to " +
 				"record the migration applied -- rerunning it could repeat the statement that committed.",
 		},

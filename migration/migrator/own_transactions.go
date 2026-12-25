@@ -632,8 +632,8 @@ func (e *endOfQueryCommitError) Error() string { return e.err.Error() }
 
 func (e *endOfQueryCommitError) Unwrap() error { return e.err }
 
-// unknownOutcomeError refuses to resume a migration whose interrupted run left
-// the outcome of statement, a 1-based index, unknown.
+// unknownOutcomeError refuses to resume a migration whose last run left the
+// outcome of statement, a 1-based index, unknown.
 type unknownOutcomeError struct {
 	// version is the revision's version as [MigrationRevision.VersionLabel]
 	// names it.
@@ -649,7 +649,7 @@ type unknownOutcomeError struct {
 
 func (e *unknownOutcomeError) Error() string {
 	return fmt.Sprintf(
-		"migration %s cannot resume automatically: the outcome of statement %d is unknown after an interrupted run; "+
+		"migration %s cannot resume automatically: the outcome of statement %d is unknown; "+
 			"inspect the database, then use %s%s",
 		e.version, e.statement, repaircommand.Reconciled(e.version, e.runner, e.selection), e.surface.RepairNote())
 }
@@ -702,8 +702,8 @@ func (r ownTransactionRun) describeUnknownOutcome(err error, migration *Migratio
 	closing, inside := r.transactions.Closing(first)
 	if opened, _ := r.transactions.Opening(first); !inside || opened != first {
 		return fmt.Errorf(
-			"migration %s cannot resume automatically: the outcome of statement %d is unknown after an interrupted "+
-				"run; inspect the database: if it took effect, %s; if it did not, %s; then record the migration applied "+
+			"migration %s cannot resume automatically: the outcome of statement %d is unknown; "+
+				"inspect the database: if it took effect, %s; if it did not, %s; then record the migration applied "+
 				"with %s",
 			unknown.version, unknown.statement, rest(unknown.statement+1), rest(unknown.statement), record)
 	}
@@ -714,7 +714,7 @@ func (r ownTransactionRun) describeUnknownOutcome(err error, migration *Migratio
 	last := min(closing+1, total)
 	return fmt.Errorf(
 		"migration %s cannot resume automatically: statements %d to %d commit together, and whether %s took effect "+
-			"is unknown after an interrupted run; inspect the database: if they committed, %s; if they did not, %s; "+
+			"is unknown; inspect the database: if they committed, %s; if they did not, %s; "+
 			"then record the migration applied with %s",
 		unknown.version, first+1, last, commit, rest(last+1), rest(first+1), record)
 }

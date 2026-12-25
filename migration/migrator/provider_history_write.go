@@ -179,27 +179,6 @@ func (m *Migrator) beginProviderRollback(ctx context.Context, migration *Migrati
 	})
 }
 
-// recordProviderUnknownReason writes the provider's reason for a unit of
-// unknown outcome over the in-flight mark the row kept, so the row says why
-// the outcome is unknown and stays a row of unknown outcome. A failure that
-// carries no reason, and a row of a revision table, keep the mark as it is:
-// only a provider gives a reason, and it gives it through its history.
-func (m *Migrator) recordProviderUnknownReason(ctx context.Context, migration *Migration, failure error) error {
-	unit, ok := errors.AsType[*dbschema.UnitExecutionError](failure)
-	if !ok || strings.TrimSpace(unit.Reason) == "" {
-		return nil
-	}
-	recordCtx, cancelRecord := durableRevisionWriteContext(ctx)
-	defer cancelRecord()
-	_, err := m.editProviderRevision(recordCtx, m.conn, migration, func(record *dbschema.HistoryRecord) error {
-		if record.Error == unknownStatementOutcomeError {
-			record.Error = providerUnknownOutcomePrefix + revisiontext.ValidUTF8(strings.TrimSpace(unit.Reason))
-		}
-		return nil
-	})
-	return err
-}
-
 func (m *Migrator) failProviderRevision(ctx context.Context, failed failedRevision, applied int, txMode MigrationTxMode) (bool, error) {
 	store, err := m.conn.HistoryStore()
 	if err != nil || store == nil {

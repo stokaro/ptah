@@ -1567,6 +1567,17 @@ arrives after the statement was sent, and on YDB a transport error: the server
 may have applied the statement and lost the way to say so. A refusal the server
 sent is an answer, and is recorded as an ordinary failure.
 
+Some errors a server sends are no answer to that question. After one of these
+the outcome is unknown too, and the row keeps the server's error:
+
+| Engine | Errors that leave the outcome unknown |
+| --- | --- |
+| PostgreSQL protocol | SQLSTATE `40003` ("result is ambiguous" on CockroachDB), `08007`, `57P02` and `XXA00`, and any other error of class `08` that ends the session, as PgBouncer sends when its server connection dies |
+| MySQL, MariaDB | `1053`, `1105`, `1180`, `1181`, `1598`, `1927`, and `2006`, `2013` and `2055` from a proxy |
+| SQL Server | An error of severity 20 or more, which ends the session |
+| ClickHouse | `159`, `209`, `210`, `319`, `341`, `394` and `999` |
+| Oracle | `ORA-00028`, `ORA-01089`, `ORA-01092`, `ORA-02050`, `ORA-02053`, `ORA-02054`, `ORA-03113`, `ORA-03135`, `ORA-12537` and `ORA-25405` |
+
 Inspect the database before repair. Both `repair --resume-from` and `up
 --allow-dirty` refuse the row while this marker is present, because the SQL may
 already have committed and neither verb can tell. The refusal holds when the

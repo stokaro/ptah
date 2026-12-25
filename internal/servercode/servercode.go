@@ -25,6 +25,7 @@ import (
 type numberedError interface {
 	error
 	SQLErrorNumber() int32
+	SQLErrorClass() uint8
 }
 
 // Read returns the SQLSTATE and the error number a server answered with.
@@ -54,6 +55,78 @@ func Read(err error) (sqlState string, errorNumber int) {
 		return "", int(serverErr.Code)
 	}
 	return "", oracleErrorNumber(err)
+}
+
+// OutcomeOpen reports whether a server answered a statement with an error that
+// does not say whether the statement took effect. An error a server sends is
+// a refusal otherwise, and a caller may run the statement again after it; after
+// one of these it may not.
+//
+//   - The PostgreSQL protocol: SQLSTATE 40003 (statement_completion_unknown),
+//     which CockroachDB sends as "result is ambiguous"; 08007
+//     (transaction_resolution_unknown); 57P02 (crash_shutdown), which ends a
+//     session at any point, the commit included; CockroachDB's XXA00, a
+//     transaction that committed with a schema change that did not finish; and
+//     class 08 (connection exception) where it ends the session, as PgBouncer
+//     reports with 08P01 that its own server connection died. An error of
+//     class 08 that keeps the session, such as a wrong parameter count, is a
+//     refusal, and so is 57P01 (admin_shutdown): a session ended that way
+//     rolls its statement back.
+//   - MySQL and MariaDB: 1053 (the server shuts down), 1105 (unknown error),
+//     1180 and 1181 (the COMMIT or the ROLLBACK failed), 1598 (the binary log
+//     failed, where the storage engine and the log are reconciled after a
+//     restart), 1927 (the connection was killed), and 2006, 2013 and 2055, the
+//     client library's lost connections, which a proxy forwards.
+//   - SQL Server: a severity of 20 or more, which ends the session, such as
+//     596 after a KILL. A batch keeps what it committed before.
+//   - ClickHouse, which has no transaction to take a statement back: 159
+//     (TIMEOUT_EXCEEDED), 209 (SOCKET_TIMEOUT), 210 (NETWORK_ERROR), 319
+//     (UNKNOWN_STATUS_OF_INSERT), 341 (UNFINISHED), 394 (QUERY_WAS_CANCELLED)
+//     and 999 (KEEPER_EXCEPTION).
+//   - Oracle: 28 (the session was killed), 1089 and 1092 (the instance
+//     stopped), 2050, 2053 and 2054 (a distributed transaction in doubt), 3113,
+//     3135 and 12537 (the connection broke), and 25405 (transaction status
+//     unknown).
+//
+// It is false for an error no server answered, such as a lost connection the
+// client noticed, and for an engine whose errors it does not read.
+func OutcomeOpen(err error) bool {
+	if serverErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return postgresOutcomeOpen(serverErr)
+	}
+	if serverErr, ok := errors.AsType[*mysqldriver.MySQLError](err); ok {
+		switch serverErr.Number {
+		case 1053, 1105, 1180, 1181, 1598, 1927, 2006, 2013, 2055:
+			return true
+		}
+		return false
+	}
+	if serverErr, ok := errors.AsType[numberedError](err); ok {
+		return serverErr.SQLErrorClass() >= 20
+	}
+	if serverErr, ok := errors.AsType[*clickhousedriver.Exception](err); ok {
+		switch serverErr.Code {
+		case 159, 209, 210, 319, 341, 394, 999:
+			return true
+		}
+		return false
+	}
+	switch oracleErrorNumber(err) {
+	case 28, 1089, 1092, 2050, 2053, 2054, 3113, 3135, 12537, 25405:
+		return true
+	}
+	return false
+}
+
+func postgresOutcomeOpen(serverErr *pgconn.PgError) bool {
+	switch serverErr.Code {
+	case "40003", "08007", "57P02", "XXA00":
+		return true
+	}
+	// The severity a server localizes has a second field that it does not,
+	// which a pooler may leave out.
+	fatal := serverErr.SeverityUnlocalized == "FATAL" || serverErr.Severity == "FATAL"
+	return fatal && strings.HasPrefix(serverErr.Code, "08")
 }
 
 // UniqueViolation reports whether a server refused a statement because a row

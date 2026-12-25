@@ -49,6 +49,11 @@ const (
 	// follows it. It replaces the in-flight mark and says the same thing,
 	// with the provider's reason.
 	providerUnknownOutcomePrefix = "the provider cannot tell whether the unit took effect: "
+	// serverUnknownOutcomePrefix begins the error of a row whose statement the
+	// server answered with an error that does not say whether the statement
+	// took effect; the server's error follows it. It replaces the in-flight
+	// mark as providerUnknownOutcomePrefix does.
+	serverUnknownOutcomePrefix = "the server's error does not say whether the statement took effect: "
 )
 
 // MigrationRevision records one row from the migration metadata table.
@@ -144,7 +149,8 @@ func (r MigrationRevision) RevisionVersion() string {
 
 // StatementOutcomeUnknown reports whether the row cannot say how far the
 // migration got: the run was interrupted while a statement was executing, so
-// whether that statement committed was never recorded, or the rollback of the
+// whether that statement committed was never recorded; the server answered the
+// statement with an error that leaves its outcome open; or the rollback of the
 // migration's transaction left some statements in place and undid others, as
 // [MigrationRevision.RollbackLeftUnknown] reports.
 //
@@ -156,7 +162,7 @@ func (r MigrationRevision) StatementOutcomeUnknown() bool {
 	return unknownOutcomeRecorded(r.Error)
 }
 
-// RollbackLeftUnknown reports the second cause [MigrationRevision.StatementOutcomeUnknown]
+// RollbackLeftUnknown reports the last cause [MigrationRevision.StatementOutcomeUnknown]
 // names: a schema statement of the migration stayed after its transaction rolled
 // back, and a statement ahead of it did not, so no count of leading statements
 // describes what the database holds.
@@ -172,10 +178,12 @@ func unknownOutcomeRecorded(recorded string) bool {
 
 // inFlightOutcomeUnknown reports whether a row's error says one statement or
 // unit was in flight and nobody knows whether it took effect: the mark the
-// migrator writes before it runs one, or the provider's reason that replaced
-// the mark when the provider answered with an unknown outcome.
+// migrator writes before it runs one, or the reason of the provider or of the
+// server that replaced the mark when the answer left the outcome unknown.
 func inFlightOutcomeUnknown(recorded string) bool {
-	return recorded == unknownStatementOutcomeError || strings.HasPrefix(recorded, providerUnknownOutcomePrefix)
+	return recorded == unknownStatementOutcomeError ||
+		strings.HasPrefix(recorded, providerUnknownOutcomePrefix) ||
+		strings.HasPrefix(recorded, serverUnknownOutcomePrefix)
 }
 
 // DirtyMigrationError reports that a previous migration run left a dirty row.
@@ -2673,7 +2681,7 @@ func (m *Migrator) failMigrationRevisionWithMode(
 	// so replacing that marker with an ordinary failure would make the next retry
 	// replay SQL whose outcome is unknowable.
 	if preservesUnknownStatementOutcome(ctx, failure, txMode) {
-		return m.recordProviderUnknownReason(ctx, migration, failure)
+		return m.recordUnknownOutcomeReason(ctx, migration, failure)
 	}
 	recordCtx, cancelRecord := durableRevisionWriteContext(ctx)
 	defer cancelRecord()
