@@ -132,3 +132,32 @@ func TestRead_SQLServerStatementWithoutSemicolon_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// A variable may be named by a word that opens a statement. Read as the next
+// statement, the word after the @ made a schema file of a stepped-over
+// statement unreadable (stokaro/ptah#7675).
+func TestRead_SQLServerVariableNamedByStatementWord_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		sql  string
+	}{
+		{name: "SET of @drop", sql: "SET @drop = 1"},
+		{name: "SET of @create", sql: "SET @create = 1"},
+		{name: "SELECT into @grant", sql: "SELECT @grant = COUNT(*) FROM t"},
+		{name: "a filter on @alter", sql: "UPDATE t SET b = 1 WHERE b = @alter"},
+		{name: "SET of @revoke and @deny", sql: "SET @revoke = 1\nSET @deny = 2"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			const after = "CREATE TABLE u (a int)\nGO\n"
+
+			want, _, err := readWithOwners([]byte(sqlServerStatementPrelude+after), "sqlserver")
+			c.Assert(err, qt.IsNil)
+			got, _, err := readWithOwners([]byte(sqlServerStatementPrelude+test.sql+"\nGO\n"+after), "sqlserver")
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, sameSchema, want)
+		})
+	}
+}

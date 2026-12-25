@@ -1451,10 +1451,12 @@ func (p *Parser) atStatementEnd() bool {
 // dialect with batches, whose statements need no semicolon between them. Only
 // the words the reader acts on are listed: CREATE, ALTER, DROP, GRANT, REVOKE
 // and DENY are reserved in T-SQL, so none of them stands unquoted inside the
-// statement before. EXEC counts only where it calls sp_addextendedproperty,
-// since INSERT ... EXEC is one statement.
+// statement before. The name of a variable may be one of them, as in
+// SET @drop = 1, so a word after @ opens nothing. EXEC counts only where it
+// calls sp_addextendedproperty, since INSERT ... EXEC is one statement.
 func (p *Parser) atNextStatement() bool {
-	if !p.target.batches || p.current.Type != lexer.TokenIdentifier || p.previous.MatchOperatorValue(".") {
+	if !p.target.batches || p.current.Type != lexer.TokenIdentifier ||
+		p.previous.MatchOperatorValue(".") || p.previous.MatchOperatorValue("@") {
 		return false
 	}
 	switch strings.ToUpper(p.current.Value) {
