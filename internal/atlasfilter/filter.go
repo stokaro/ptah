@@ -175,6 +175,14 @@ func (p resourcePattern) leavesKindOut() bool {
 	return name != "" && strings.Trim(name, "*") == ""
 }
 
+// leavesEverySchemaOut reports whether this exclusion takes every schema by
+// its type, as `*[type=schema]` does, and with the schemas every object that
+// is in one. An untyped `*` names each object itself.
+func (p resourcePattern) leavesEverySchemaOut() bool {
+	_, schemas := p.types["schema"]
+	return schemas && p.leavesKindOut() && strings.Trim(p.glob, "*") == ""
+}
+
 // newDatabaseExclusion is the state that applies filters to a database read
 // from target.
 func newDatabaseExclusion(filters []resourcePattern, patternScope, defaultSchema string, words vocabulary, target databaseTarget) *exclusionState {
@@ -1083,6 +1091,9 @@ type exclusionState struct {
 	// object kept behind an excluded schema would still be planned for a DROP
 	// the selector was written to prevent.
 	excludedSchemas map[string]struct{}
+	// everySchemaExcluded records that a selector left every schema out; see
+	// [resourcePattern.leavesEverySchemaOut].
+	everySchemaExcluded bool
 	// excludedSequences mirrors excludedTables for sequences, so a grant on a
 	// sequence a selector removed leaves with it instead of naming an object
 	// the filtered schema no longer holds.
@@ -1147,6 +1158,7 @@ func newExclusionState(patterns []resourcePattern, defaultSchema string, words v
 		excludedTables:         make(map[tableIdentity]struct{}),
 		excludedColumns:        make(map[columnIdentity]struct{}),
 		excludedSchemas:        make(map[string]struct{}),
+		everySchemaExcluded:    slices.ContainsFunc(patterns, resourcePattern.leavesEverySchemaOut),
 		excludedSequences:      make(map[tableIdentity]struct{}),
 		removedGeneratedTables: make(map[string]schemamodel.Table),
 		columnless:             make(map[tableIdentity]struct{}),
@@ -2549,7 +2561,15 @@ func (s *exclusionState) excludeSchema(name string) {
 // schemaExcluded reports whether the schema owning an object left. An object
 // with no schema of its own lives in the default schema, so it is the same
 // object the schema-qualified spelling names and it leaves with that schema.
+//
+// Where a selector left every schema out, the answer is yes for a schema the
+// state does not list and for an object that names none: a read of one MySQL
+// database or of a SQLite file lists no schema, and a declared table can be in
+// a schema no block declares.
 func (s *exclusionState) schemaExcluded(schema string) bool {
+	if s.everySchemaExcluded {
+		return true
+	}
 	name := s.effectiveSchema(schema)
 	if name == "" {
 		return false
@@ -2559,6 +2579,9 @@ func (s *exclusionState) schemaExcluded(schema string) bool {
 }
 
 func (s *exclusionState) extensionSchemaExcluded(schema string) bool {
+	if s.everySchemaExcluded {
+		return true
+	}
 	name := s.effectiveExtensionSchema(schema)
 	if name == "" {
 		return false

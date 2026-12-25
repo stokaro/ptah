@@ -329,7 +329,7 @@ func resourceExcluded(patterns []resourcePattern, resource Resource, defaultSche
 	}
 	objectNames := qualifiedNameCandidates(schema, resource.Name)
 	for _, pattern := range patterns {
-		if schema != "" && pattern.matches("schema", schema) {
+		if pattern.leavesEverySchemaOut() || schema != "" && pattern.matches("schema", schema) {
 			return true
 		}
 		for _, resourceType := range resource.Types {
@@ -482,6 +482,26 @@ func (s ExcludeSources) Add(source string, values ...string) {
 			s[selector] = source
 		}
 	}
+}
+
+// impliedSource is the source of a selector a project setting stands for.
+const impliedSource = "env.schema.mode"
+
+// Imply maps each of values, the selectors a disabled `schema.mode` setting
+// stands for, to that setting. A selector the operator wrote as well keeps the
+// source [ExcludeSources.Add] mapped it to.
+func (s ExcludeSources) Imply(values ...string) {
+	s.Add(impliedSource, values...)
+}
+
+// Written returns the selectors of unmatched that the operator wrote. A
+// setting such as `types = false` leaves a kind out wherever the project
+// reaches, and a target that holds no object of the kind says nothing about
+// it, so the selector it stands for is neither warned about nor refused.
+func (s ExcludeSources) Written(unmatched []string) []string {
+	return slices.DeleteFunc(slices.Clone(unmatched), func(selector string) bool {
+		return s[selector] == impliedSource
+	})
 }
 
 // Ordered returns selectors in the order a message about them names them:

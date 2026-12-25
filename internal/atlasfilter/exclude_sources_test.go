@@ -156,3 +156,20 @@ func TestExcludeSources_Ordered(t *testing.T) {
 		})
 	}
 }
+
+// TestExcludeSources_Written leaves the selectors a project setting stands for
+// out of a report of unmatched ones, and keeps one the operator wrote as well,
+// with the source it came from.
+func TestExcludeSources_Written(t *testing.T) {
+	c := qt.New(t)
+	sources := atlasfilter.ExcludeSources{}
+	sources.Add("atlas.hcl", "*[type=role]")
+	sources.Imply("*[type=enum]", "*[type=role]")
+	unmatched := []string{"*[type=enum]", "nosuch", "*[type=role]"}
+
+	got := sources.Written(unmatched)
+
+	c.Assert(got, qt.DeepEquals, []string{"nosuch", "*[type=role]"})
+	c.Assert(unmatched, qt.DeepEquals, []string{"*[type=enum]", "nosuch", "*[type=role]"})
+	c.Assert(sources["*[type=role]"], qt.Equals, "atlas.hcl")
+}

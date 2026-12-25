@@ -26,7 +26,7 @@ func (s *exclusionState) excludeSchemaWideFeatures(objects schemaext.Objects, co
 				excluded = true
 			}
 		}
-		if _, excludedSchema := s.excludedSchemas[scope.Schema]; scope.Schema != "" && excludedSchema {
+		if scope.Schema != "" && s.schemaExcluded(scope.Schema) {
 			excluded = true
 		}
 		if held[scope.Subject.Key()] && excluded {

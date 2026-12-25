@@ -143,6 +143,7 @@ func resolveUnmatchedCleanPolicy() (unmatchedCleanPolicy, error) {
 // handle refuses unmatched, the selectors as written, naming where the run
 // read each, or warns about them on diagnostics under the opt-out.
 func (p unmatchedCleanPolicy) handle(diagnostics io.Writer, unmatched []string, sources atlasfilter.ExcludeSources) error {
+	unmatched = sources.Written(unmatched)
 	if len(unmatched) == 0 {
 		return nil
 	}

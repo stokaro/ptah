@@ -173,7 +173,7 @@ func (e Exclusion) Observed(db *catalog.Database, naming Naming) (*catalog.Datab
 // [UnmatchedAcrossStates]. The warning names the source sources records for
 // each selector.
 func ReportUnmatched(w io.Writer, sources ExcludeSources, reports ...ExcludeReport) {
-	selectors := UnmatchedAcrossStates(reports...)
+	selectors := sources.Written(UnmatchedAcrossStates(reports...))
 	if w == nil || len(selectors) == 0 {
 		return
 	}

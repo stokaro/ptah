@@ -745,16 +745,35 @@ type SchemaRepoConfig struct {
 	Storage *RepoStorage
 }
 
-// SchemaModeConfig holds Atlas env.schema.mode settings.
+// SchemaModeConfig holds Atlas env.schema.mode settings. A false value leaves
+// a kind of object out of every comparison the env's commands make, and
+// [SchemaModeConfig.ExcludePatterns] says which kinds each one covers. A true
+// or absent value asks for what Ptah does without the setting, which is to
+// manage the kind.
 type SchemaModeConfig struct {
-	Funcs       ConfigBool
-	Objects     ConfigBool
+	// Funcs covers functions and procedures.
+	Funcs ConfigBool
+	// Objects covers the engine-specific kinds that no other setting names,
+	// such as extensions, sequences and publications. Tables, views, types,
+	// functions and triggers are not among them.
+	Objects ConfigBool
+	// Permissions covers grants and default privileges.
 	Permissions ConfigBool
-	Roles       ConfigBool
-	Tables      ConfigBool
-	Triggers    ConfigBool
-	Types       ConfigBool
-	Views       ConfigBool
+	// Roles covers roles and users.
+	Roles ConfigBool
+	// Schemas covers schemas, on MySQL and MariaDB databases, and everything
+	// in them, whatever the other settings say: what is left are the objects
+	// of the whole database or server, such as roles.
+	Schemas ConfigBool
+	// Tables covers tables with everything that belongs to one.
+	Tables ConfigBool
+	// Triggers covers the triggers of tables and of views.
+	Triggers ConfigBool
+	// Types covers enums, domains, composite types, range types and the other
+	// types a schema holds, such as an alias type of SQL Server.
+	Types ConfigBool
+	// Views covers views, materialized views and continuous aggregates.
+	Views ConfigBool
 	// Engines are the settings of the labeled `mode "<engine>"` blocks that
 	// Ptah carries out, in the order the file writes them: the attributes the
 	// engine's descriptor lists in its Atlas.ModeExclusions. A block applies
@@ -1119,23 +1138,38 @@ type DiffConcurrentIndexConfig struct {
 }
 
 // ExcludePatterns returns Atlas-style exclude filters for explicitly disabled
-// schema.mode resources.
+// schema.mode resources, and none for a setting that is true or absent.
+//
+// Every kind a selector can name is under one setting, except the kinds that
+// belong to a table and leave with it. A kind under no setting would be
+// compared in an env that turned every setting off, and one the desired schema
+// does not declare would be dropped.
 func (m SchemaModeConfig) ExcludePatterns() []string {
-	patterns := make([]string, 0, 8)
+	patterns := make([]string, 0, 9)
+	patterns = appendDisabledMode(patterns, m.Schemas, "*[type=schema]")
 	patterns = appendDisabledMode(patterns, m.Tables, "*[type=table]")
-	patterns = appendDisabledMode(patterns, m.Views, "*[type=view|materialized_view]")
+	patterns = appendDisabledMode(patterns, m.Views, "*[type=view|materialized_view|continuous_aggregate]")
 	patterns = appendDisabledMode(patterns, m.Triggers, "*[type=trigger]")
 	patterns = appendDisabledMode(patterns, m.Funcs, "*[type=function]")
-	patterns = appendDisabledMode(patterns, m.Types, "*[type=enum]")
+	patterns = appendDisabledMode(patterns, m.Types, "*[type=enum|domain|composite_type|range|type]")
 	patterns = appendDisabledMode(patterns, m.Roles, "*[type=role]")
-	patterns = appendDisabledMode(patterns, m.Permissions, "*[type=grant]")
-	patterns = appendDisabledMode(patterns, m.Objects, "*[type=extension]")
+	patterns = appendDisabledMode(patterns, m.Permissions, "*[type=grant|default_privilege]")
+	patterns = appendDisabledMode(patterns, m.Objects, "*[type="+strings.Join(modeObjectTypes, "|")+"]")
 	for _, setting := range m.Engines {
 		if exclude, found := engineModeExclusion(setting.Dialect, setting.Attribute); found {
 			patterns = appendDisabledMode(patterns, setting.Value, exclude)
 		}
 	}
 	return patterns
+}
+
+// modeObjectTypes are the selector types `objects = false` leaves out: the
+// kinds that are not common to every engine and that no other setting names.
+// The last six are kinds only a cleanup drops, since no schema declares one.
+var modeObjectTypes = []string{
+	"extension", "sequence", "publication", "synonym", "extended_property",
+	"filegroup", "partition_function", "partition_scheme", "workload_entity",
+	"collation", "dictionary", "event", "operator", "operator_class", "operator_family",
 }
 
 // engineModeExclusion returns the exclude selector a false attribute of a
@@ -1446,6 +1480,7 @@ func mergeSchema(
 	result.Mode.Objects = mergeBool(result.Mode.Objects, override.Mode.Objects)
 	result.Mode.Permissions = mergeBool(result.Mode.Permissions, override.Mode.Permissions)
 	result.Mode.Roles = mergeBool(result.Mode.Roles, override.Mode.Roles)
+	result.Mode.Schemas = mergeBool(result.Mode.Schemas, override.Mode.Schemas)
 	result.Mode.Tables = mergeBool(result.Mode.Tables, override.Mode.Tables)
 	result.Mode.Triggers = mergeBool(result.Mode.Triggers, override.Mode.Triggers)
 	result.Mode.Types = mergeBool(result.Mode.Types, override.Mode.Types)
