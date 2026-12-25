@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/schemamerge"
+	"ptah.run/internal/sourceerr"
 	"ptah.run/internal/sqlschema"
 )
 
@@ -161,7 +162,7 @@ func walkSQLImports(
 
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("read SQL schema file: %w", err)
+		return sourceerr.Unreadable(fmt.Errorf("read SQL schema file: %w", err))
 	}
 	imports, err := sqlImportPaths(data)
 	if err != nil {
@@ -178,12 +179,12 @@ func walkSQLImports(
 		info, err := os.Stat(resolved)
 		if err != nil {
 			if os.IsNotExist(err) {
-				return fmt.Errorf("%s %q: schema file does not exist: %s", sqlImportMarker, value, resolved)
+				return sourceerr.Unreadable(fmt.Errorf("%s %q: schema file does not exist: %s", sqlImportMarker, value, resolved))
 			}
-			return fmt.Errorf("%s %q: %w", sqlImportMarker, value, err)
+			return sourceerr.Unreadable(fmt.Errorf("%s %q: %w", sqlImportMarker, value, err))
 		}
 		if info.IsDir() {
-			return isDirectoryError(resolved)
+			return sourceerr.Unreadable(isDirectoryError(resolved))
 		}
 		if !strings.EqualFold(filepath.Ext(resolved), dirSQLExtension) {
 			return fmt.Errorf(
@@ -216,7 +217,7 @@ func loadSQLFileTree(ctx context.Context, resolved string, opts Options) (*schem
 	}
 	data, err := os.ReadFile(resolved)
 	if err != nil {
-		return nil, fmt.Errorf("read SQL schema file: %w", err)
+		return nil, sourceerr.Unreadable(fmt.Errorf("read SQL schema file: %w", err))
 	}
 	imports, err := sqlImportPaths(data)
 	if err != nil {

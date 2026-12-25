@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/url"
 	"os"
@@ -37,6 +38,7 @@ import (
 	"ptah.run/internal/schemamerge"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/sourceerr"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/valuecontext"
 )
@@ -447,7 +449,7 @@ func loadSchemaDirEntry(ctx context.Context,
 		return nil, nil, err
 	}
 	if isDir {
-		return nil, nil, isDirectoryError(resolved)
+		return nil, nil, sourceerr.Unreadable(isDirectoryError(resolved))
 	}
 	if strings.EqualFold(filepath.Ext(resolved), dirSQLExtension) {
 		db, statements, err := loadSQLFileWithStatements(ctx, resolved, opts, earlier)
@@ -476,14 +478,14 @@ func loadSchemaDirEntry(ctx context.Context,
 func statSchemaPath(path string) (resolved string, isDir bool, err error) {
 	resolved, err = pathguard.ResolveCLIPath(path)
 	if err != nil {
-		return "", false, fmt.Errorf("resolve schema file path: %w", err)
+		return "", false, sourceerr.Unreadable(fmt.Errorf("resolve schema file path: %w", err))
 	}
 	info, err := os.Stat(resolved)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", false, fmt.Errorf("schema file does not exist: %s", resolved)
+			return "", false, sourceerr.Unreadable(fmt.Errorf("schema file does not exist: %s", resolved))
 		}
-		return "", false, fmt.Errorf("stat schema file: %w", err)
+		return "", false, sourceerr.Unreadable(fmt.Errorf("stat schema file: %w", err))
 	}
 	return resolved, info.IsDir(), nil
 }
@@ -639,7 +641,7 @@ func dbmlCannotExpress() []coverage.Kind {
 func loadDBMLFile(ctx context.Context, resolved string, opts Options) (*schemamodel.Database, error) {
 	contents, err := os.ReadFile(resolved)
 	if err != nil {
-		return nil, fmt.Errorf("read schema file %s: %w", resolved, err)
+		return nil, sourceerr.Unreadable(fmt.Errorf("read schema file %s: %w", resolved, err))
 	}
 	return dbmlparse.Parse(string(contents), dbmlparse.Options{
 		File:         resolved,
@@ -689,9 +691,11 @@ func unsupportedByFormat(vocabulary coverage.Vocabulary, kinds ...coverage.Kind)
 }
 
 func parseSchemaFile(ctx context.Context, resolved string, opts Options) (*schemamodel.Database, error) {
+	var database *schemamodel.Database
+	var err error
 	switch strings.ToLower(filepath.Ext(resolved)) {
 	case ".hcl":
-		return atlashcl.ParseFileWithOptions(ctx, resolved, atlashcl.Options{
+		database, err = atlashcl.ParseFileWithOptions(ctx, resolved, atlashcl.Options{
 			Dialect:            opts.Dialect,
 			IgnoreUnknownNames: opts.IgnoreUnknownHCLNames,
 			RecordIgnored:      ignoredNameReporter(ctx, opts.ReportIgnored),
@@ -703,14 +707,22 @@ func parseSchemaFile(ctx context.Context, resolved string, opts Options) (*schem
 			HCL:                opts.HCL,
 		})
 	case ".yaml", ".yml":
-		return yamlschema.ParseFile(ctx, opts.YAML, resolved)
+		database, err = yamlschema.ParseFile(ctx, opts.YAML, resolved)
 	case ".sql":
-		return loadSQLFileTree(ctx, resolved, opts)
+		database, err = loadSQLFileTree(ctx, resolved, opts)
 	case ".dbml":
-		return loadDBMLFile(ctx, resolved, opts)
+		database, err = loadDBMLFile(ctx, resolved, opts)
 	default:
 		return nil, fmt.Errorf("unsupported schema file extension %q: only .yaml, .yml, .hcl, .sql, and .dbml are supported", filepath.Ext(resolved))
 	}
+	if err != nil {
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			return nil, sourceerr.Unreadable(err)
+		}
+		return nil, err
+	}
+	return database, nil
 }
 
 // dirSQLExtension and dirHCLExtension are the two mutually exclusive formats a
@@ -847,7 +859,7 @@ type schemaDirListing struct {
 func listSchemaDir(dir string) (schemaDirListing, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return schemaDirListing{}, fmt.Errorf("read schema directory: %w", err)
+		return schemaDirListing{}, sourceerr.Unreadable(fmt.Errorf("read schema directory: %w", err))
 	}
 	var listing schemaDirListing
 	for _, entry := range entries {
@@ -1068,7 +1080,7 @@ func loadSQLFileWithStatements(ctx context.Context,
 ) (*schemamodel.Database, *ast.StatementList, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read SQL schema file: %w", err)
+		return nil, nil, sourceerr.Unreadable(fmt.Errorf("read SQL schema file: %w", err))
 	}
 	return readSQLFile(ctx, path, data, opts, earlier)
 }

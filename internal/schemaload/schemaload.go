@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,6 +35,7 @@ import (
 	"ptah.run/internal/schemaartifact"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemaroot"
+	"ptah.run/internal/sourceerr"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/valuecontext"
 	"ptah.run/sourceformats"
@@ -318,7 +320,7 @@ func (o Options) loadCompositeContext(
 			o.logf("Scanning directory: %s", absPath)
 			goDB, err := goschema.ParseDirRaw(o.annotations(), absPath)
 			if err != nil {
-				return nil, fmt.Errorf("error parsing packages: %w", err)
+				return nil, unreadablePathError(fmt.Errorf("error parsing packages: %w", err))
 			}
 			// Preserve each root as one source so Merge can distinguish an
 			// internal cross-file duplicate from a cross-source conflict.
@@ -464,9 +466,19 @@ func (o Options) loadGoRoots(rootDirs []string) (*schemamodel.Database, error) {
 
 	result, err := goschema.ParseDirs(o.annotations(), absRoots...)
 	if err != nil {
-		return nil, fmt.Errorf("error parsing packages: %w", err)
+		return nil, unreadablePathError(fmt.Errorf("error parsing packages: %w", err))
 	}
 	return result, nil
+}
+
+// unreadablePathError marks err as a source that was never read when its
+// cause is a filesystem error, leaving a parse or annotation refusal alone.
+func unreadablePathError(err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return sourceerr.Unreadable(err)
+	}
+	return err
 }
 
 // ReadManagedRows resolves every declared row file while the working copy that
@@ -538,8 +550,11 @@ func resolveRootDirs(rootDirs []string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("error resolving path: %w", err)
 		}
-		if _, err := os.Stat(absPath); os.IsNotExist(err) {
-			return nil, fmt.Errorf("directory does not exist: %s", absPath)
+		if _, err := os.Stat(absPath); err != nil {
+			if os.IsNotExist(err) {
+				return nil, sourceerr.Unreadable(fmt.Errorf("directory does not exist: %s", absPath))
+			}
+			return nil, sourceerr.Unreadable(fmt.Errorf("stat root directory: %w", err))
 		}
 		absRoots = append(absRoots, absPath)
 	}

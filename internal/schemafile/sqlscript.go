@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlext"
 	"ptah.run/internal/schemamerge"
+	"ptah.run/internal/sourceerr"
 	"ptah.run/internal/sqlschema"
 )
 
@@ -77,11 +78,11 @@ func (s *sqlScript) addDir(dir string, names []string) error {
 			return err
 		}
 		if isDir {
-			return isDirectoryError(resolved)
+			return sourceerr.Unreadable(isDirectoryError(resolved))
 		}
 		data, err := os.ReadFile(resolved)
 		if err != nil {
-			return fmt.Errorf("read SQL schema file: %w", err)
+			return sourceerr.Unreadable(fmt.Errorf("read SQL schema file: %w", err))
 		}
 		s.files = append(s.files, sqlext.SourceFile{Path: resolved, Text: string(data)})
 	}
