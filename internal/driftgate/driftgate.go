@@ -296,7 +296,8 @@ func Reconcile(ctx context.Context, runtime *engine.Runtime, info catalog.Server
 // `schema diff --exclude` does, and warns about a selector that matched
 // nothing on either side. It stores those selectors in unmatched, in the order
 // the warning names them, and still hands the report to the selection's own
-// [atlasschema.LiveSelection.Unmatched].
+// [atlasschema.LiveSelection.Unmatched]. An Include that cannot narrow the
+// comparison is left out of it; see [compareEveryObject].
 func (c *Check) scope(unmatched *[]string) func(
 	context.Context, *catalog.Database, *schemamodel.Database,
 ) (*catalog.Database, *schemamodel.Database, error) {
@@ -314,8 +315,41 @@ func (c *Check) scope(unmatched *[]string) func(
 		}
 	}
 	return func(ctx context.Context, target *catalog.Database, replayed *schemamodel.Database) (*catalog.Database, *schemamodel.Database, error) {
-		return selection.Apply(ctx, c.opts.Runtime, info, target, replayed)
+		current, desired, err := selection.Apply(ctx, c.opts.Runtime, info, target, replayed)
+		if len(selection.Include) == 0 || err == nil {
+			return current, desired, err
+		}
+		every, err := compareEveryObject(selection, err)
+		if err != nil {
+			return nil, nil, err
+		}
+		return every.Apply(ctx, c.opts.Runtime, info, target, replayed)
 	}
+}
+
+// compareEveryObject answers the failure err of a selection with an Include.
+// Where the include selects nothing on either side, as before the migration
+// that creates what it names, or leaves out an object a selected one depends
+// on, it returns the selection without it and says so on the diagnostics
+// stream. Refusing the check would hold back every pending migration over a
+// list that says what the schema commands manage. Any other failure is
+// returned as it is.
+func compareEveryObject(selection atlasschema.LiveSelection, err error) (atlasschema.LiveSelection, error) {
+	var empty *atlasfilter.EmptySelectionError
+	var crossing *atlasfilter.CrossScopeError
+	nothing := errors.As(err, &empty)
+	if !nothing && !errors.As(err, &crossing) {
+		return selection, err
+	}
+	if selection.Diagnostics != nil {
+		_, _ = fmt.Fprintf(selection.Diagnostics, "Warning: the drift check compared every object: %v\n", err)
+	}
+	selection.Include, selection.IncludeSource = nil, ""
+	if nothing {
+		// The exclusions that matched nothing were reported with the include.
+		selection.Diagnostics = nil
+	}
+	return selection, nil
 }
 
 func findings(mismatches []shadow.Mismatch) []migrator.DriftFinding {

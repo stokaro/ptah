@@ -343,6 +343,11 @@ selection that matches nothing on either side, a child selector such as
 file named. An empty or `null` list selects everything and is reported as having
 no effect.
 
+The drift checks of `migrate apply`, `migrations up` and `migrations drift`
+do not refuse a list they cannot narrow by. Where it matches nothing on either
+side, as before the migration that creates what it names, or leaves out an
+object a selected one depends on, the check warns and compares every object.
+
 The community binary decodes the same list and copies it into `--include` on the
 commands that have the flag, and its `schema apply` refuses the flag (read in
 `cmd/atlas/internal/cmdapi`, not run).

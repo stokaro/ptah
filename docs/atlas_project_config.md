@@ -232,6 +232,10 @@ effect. A run that
 compares schemas and has no include filter refuses the env before it plans:
 `schema plan`, `schema apply --plan` and `migrations down --plan`.
 
+A drift check does not refuse a list it cannot narrow by: where the list matches
+nothing on either side, or leaves out an object a selected one depends on, the
+check warns and compares every object.
+
 The community binary decodes the same list, copies it into `--include` on the
 commands that have the flag, and its `schema apply` refuses that flag (read in
 `cmd/atlas/internal/cmdapi`, not run). Strict mode refuses `env.include`.
