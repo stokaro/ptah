@@ -450,6 +450,29 @@ func baselineDependentsOf(ctx context.Context, schema *catalog.Database, version
 			Dependent: read.ByRoutine, Kind: routineKind(read.Kind),
 		})
 	}
+	// A routine whose body is one SELECT (a LANGUAGE sql function, or a T-SQL
+	// procedure of that shape) reads its columns as edges, not as procedural
+	// reads. PostgreSQL does not refuse the drop of such a column, so the
+	// routine breaks at its next call and the rule has to name it here. One
+	// SELECT can read a column in several output columns, and each is one
+	// edge; the routine is named once per column it reads.
+	type routineColumn struct {
+		routine, kind, table, column string
+	}
+	namedRoutines := make(map[routineColumn]bool, len(routines.Edges))
+	for _, edge := range routines.Edges {
+		key := routineColumn{routine: edge.ToRoutine, kind: edge.Kind, table: edge.FromTable, column: edge.FromColumn}
+		if namedRoutines[key] {
+			continue
+		}
+		namedRoutines[key] = true
+		tableSchema, table := readTable(edge.FromTable)
+		dependents = append(dependents, lintext.BaselineDependent{
+			Version: version, Schema: tableSchema,
+			Table: table, Column: edge.FromColumn,
+			Dependent: edge.ToRoutine, Kind: routineKind(edge.Kind),
+		})
+	}
 	return dependents, nil
 }
 
