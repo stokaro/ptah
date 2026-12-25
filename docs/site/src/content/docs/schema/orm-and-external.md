@@ -68,7 +68,11 @@ ptah schema render --schema-cmd "./scripts/export-schema" --dialect postgres
   Windows — so descendants are cleaned up on cancellation, timeout, and after
   a successful parent exit.
 - **Errors**: if the program exits non-zero, its stderr is surfaced in the
-  error as a bounded, secret-redacted, terminal-safe tail. Stdout is bounded,
+  error as a bounded, secret-redacted, terminal-safe tail. Ptah redacts the
+  password of every address in the environment and the arguments, and the value
+  of each variable and option whose name names a secret: a name that holds
+  `password`, `key`, `token`, `secret` or `credential`, or that ends in `pass`,
+  such as `DB_PASS` and `ENCRYPTION_KEY`. Stdout is bounded,
   and empty or whitespace-only output is rejected so a broken provider cannot
   be interpreted as an intentionally empty desired schema.
 

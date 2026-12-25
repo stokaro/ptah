@@ -165,6 +165,36 @@ func TestSanitize_KeepsTheWorkingDirectory(t *testing.T) {
 	c.Assert(got, qt.Equals, text)
 }
 
+// A variable, an option and a parameter name a secret by one rule. A flag's
+// value, and the word after an operand, are text.
+func TestSanitize_ReadsTheNameOfASecret(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		env  []string
+		args []string
+		want string
+	}{
+		{name: "a key of a service", text: "using m0del%value", env: []string{"MODEL_API_KEY=m0del%value"}, want: "using redacted"},
+		{name: "a name that ends in PASS", text: "using hunter@2#x", env: []string{"DB_PASS=hunter@2#x"}, want: "using redacted"},
+		{name: "a name that ends in KEY", text: "using enc/value", env: []string{"ENCRYPTION_KEY=enc/value"}, want: "using redacted"},
+		{name: "an option", text: "using enc/value", args: []string{"loader", "--encryption-key", "enc/value"}, want: "using redacted"},
+		{name: "an option with its value", text: "using enc/value", args: []string{"loader", "--db-pass=enc/value"}, want: "using redacted"},
+		{name: "a flag", text: "it is true that false starts happen", env: []string{"USE_KEYCHAIN=true"}, args: []string{"--print-token=false"}, want: "it is true that false starts happen"},
+		{name: "an operand", text: "no table orders", args: []string{"./keys/loader.sh", "orders"}, want: "no table orders"},
+		{name: "another variable", text: "no table orders", env: []string{"TABLE=orders", "MODE=table"}, want: "no table orders"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := secretdisplay.Sanitize(test.text, test.env, test.args)
+
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
 func TestSanitize_EscapesTerminalControls(t *testing.T) {
 	c := qt.New(t)
 

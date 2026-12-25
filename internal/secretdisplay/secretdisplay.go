@@ -95,19 +95,21 @@ func secretValues(env, args, known []string) []string {
 		if !ok {
 			continue
 		}
-		if isSensitiveKey(key) {
+		if isSensitiveKey(key, value) {
 			addSecret(values, value)
 		}
 		addURLSecrets(values, value)
 	}
 	for idx, arg := range args {
 		key, value, hasValue := option(arg)
-		if isSensitiveKey(key) {
-			if hasValue {
-				addSecret(values, value)
-			} else if idx+1 < len(args) {
-				addSecret(values, args[idx+1])
-			}
+		// A word with no dash and no "=" is an operand, and a path such as
+		// keys/loader.sh says nothing about the word after it.
+		if !hasValue && strings.HasPrefix(arg, "-") && idx+1 < len(args) {
+			value = args[idx+1]
+			hasValue = true
+		}
+		if hasValue && isSensitiveKey(key, value) {
+			addSecret(values, value)
 		}
 		addURLSecrets(values, arg)
 	}
@@ -164,45 +166,16 @@ func option(arg string) (key, value string, hasValue bool) {
 	return strings.Cut(arg, "=")
 }
 
-// isSensitiveKey reports whether an environment variable or an option names
-// a secret. A word of the name counts when it is one of the secret words, or
-// ends in one that names nothing else when it ends a longer word, as
-// PGPASSWORD ends in "password". PWD and OLDPWD name the working directories
-// the shell keeps, and "pwd" ends no longer word for that reason: taken for a
-// secret, the working directory would be taken out of every path a program
-// writes.
-func isSensitiveKey(key string) bool {
+// isSensitiveKey reports whether an environment variable or an option names a
+// secret in value, by [secretmask.IsSecretParameter]: the rule that hides a
+// setting of an address hides a variable a loader reads it from. PWD and OLDPWD
+// name the working directories the shell keeps: taken for a secret, the working
+// directory would be taken out of every path a program writes.
+func isSensitiveKey(key, value string) bool {
 	if strings.EqualFold(key, "PWD") || strings.EqualFold(key, "OLDPWD") {
 		return false
 	}
-	parts := strings.FieldsFunc(strings.ToLower(key), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
-	for _, part := range parts {
-		switch part {
-		case "credential", "credentials", "passwd", "password", "pwd", "secret", "token":
-			return true
-		}
-		if slices.ContainsFunc([]string{"passwd", "password", "secret", "token"}, func(word string) bool { return strings.HasSuffix(part, word) }) {
-			return true
-		}
-	}
-	switch strings.Join(parts, "") {
-	case "accesskey",
-		"apikey",
-		"awsaccesskeyid",
-		"awssecretaccesskey",
-		"awssessiontoken",
-		"clientsecret",
-		"idtoken",
-		"privatekey",
-		"refreshtoken",
-		"sslkey",
-		"sslpassword":
-		return true
-	default:
-		return false
-	}
+	return secretmask.IsSecretParameter(key, value)
 }
 
 func addURLSecrets(values map[string]struct{}, raw string) {
@@ -255,11 +228,11 @@ func addQuerySecrets(values map[string]struct{}, raw string) {
 		if err != nil {
 			continue
 		}
-		if !isSensitiveKey(key) {
+		value, err := url.QueryUnescape(rawValue)
+		if !isSensitiveKey(key, value) {
 			continue
 		}
 		addSecret(values, rawValue)
-		value, err := url.QueryUnescape(rawValue)
 		if err == nil {
 			addSecret(values, value)
 		}
