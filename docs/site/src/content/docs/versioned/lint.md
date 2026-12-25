@@ -366,6 +366,9 @@ For [SQL Server control flow](../../databases/sqlserver/#scripts-and-batches),
 put the directive directly above the statement inside the block. A directive
 above the condition or the block opener does not suppress the nested statements.
 
+A directive above a PostgreSQL `DO` block covers every statement in it, and one
+inside the body covers the next statement.
+
 `-- atlas:nolint` is Atlas's directive. `ptah-compat migrate lint` reads it,
 with Atlas's codes and analyzer names (`destructive`, `data_depend`,
 `concurrent_index`, `incompatible`, `nestedtx`), and so does the whole-file
@@ -449,16 +452,20 @@ plan calls destructive, the gate refuses in a migration file:
 - a dropped object of any kind but an index and a temporary object;
 - a dropped constraint or `NOT NULL`, and row-level security turned off.
 
-A `DROP VIEW` is not refused where the same file creates the view again: the
-file changes the view, as a `CREATE OR REPLACE VIEW` does. `DROP VIEW ...
-CASCADE` is refused, since it also drops what depends on the view. So is a
-`DROP TRIGGER` before a `CREATE TRIGGER`: a row written between the two
-statements misses the trigger. A `DELETE`, a `CLEAR COLUMN` or a dropped
-partition of a table the same file creates is not refused.
+A `DROP VIEW` without `CASCADE` is not refused where the same file creates the
+view again. A `DROP TRIGGER` before a `CREATE TRIGGER` is: a row written between
+the two misses the trigger. A `DELETE`, a `CLEAR COLUMN` or a dropped partition
+of a table the same file creates is not refused.
 
-A statement that only starts other code shows nothing to refuse. A `CALL`, a
-`SELECT` of a function and SQL Server's `EXEC` of a procedure or a variable
-pass the gate, whatever the code they start does.
+Both points read the PL/pgSQL of a PostgreSQL `DO` block. A `DROP TABLE` in a
+branch, a loop or the text of an `EXECUTE` is refused, whether or not its
+condition holds when the block runs. In text the block builds, such as
+`EXECUTE format('DROP TABLE %I', name)`, only the literal words are read, and
+`coverage/routine-body` says so, as it does for a block in another language.
+The PostgreSQL locking and rewrite rules do not read a `DO` block.
+
+A `CALL`, a `SELECT` of a function and SQL Server's `EXEC` of a procedure or a
+variable pass the gate, whatever they start.
 
 `ptah migrations up` always loads and validates the conventional
 `<migrations-dir>/.ptah-lint.yaml`; when the apply-time gate is active, it

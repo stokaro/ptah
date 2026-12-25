@@ -14,7 +14,7 @@ import (
 // hide a statement whose boundary requires no delimiter.
 func splitTransactSQL(sql string, mode Mode) []lintext.Statement {
 	tokens := batchEnds(sql, scanSQL(sql, mode), mode)
-	locations := transactSQLLocations(tokens)
+	locations := codeLocations(tokens)
 	start := 0
 	if strings.HasPrefix(sql, "\uFEFF") {
 		start = len("\uFEFF")
@@ -34,7 +34,7 @@ func splitTransactSQL(sql string, mode Mode) []lintext.Statement {
 // them. A semicolon after a routine's outer END closes its piece, so the next
 // statement is executable even without GO. A routine body within one piece
 // stays stored text.
-func transactSQLBatch(sql string, offset int, mode Mode, locations map[int]transactSQLLocation) []lintext.Statement {
+func transactSQLBatch(sql string, offset int, mode Mode, locations map[int]codeLocation) []lintext.Statement {
 	pieces, ok := transactSQLPieces(sql, offset, mode, locations)
 	if !ok {
 		return transactSQLFallback(sql, offset, mode, locations)
@@ -50,7 +50,7 @@ func transactSQLBatch(sql string, offset int, mode Mode, locations map[int]trans
 // Text is verbatim except for a client delimiter's synthetic final semicolon,
 // which belongs to no source range. An unprojectable rewrite keeps the
 // delimiter-based analysis rather than losing any input.
-func transactSQLPieces(sql string, offset int, mode Mode, locations map[int]transactSQLLocation) ([]transactSQLRange, bool) {
+func transactSQLPieces(sql string, offset int, mode Mode, locations map[int]codeLocation) ([]transactSQLRange, bool) {
 	var pieces []transactSQLRange
 	after := 0
 	for _, piece := range sqlutil.SplitSourceStatements(sql, mode.dialect) {
@@ -70,7 +70,7 @@ func transactSQLPieces(sql string, offset int, mode Mode, locations map[int]tran
 
 // transactSQLPieceStart matches only at a code token, never in a preceding
 // comment or quoted value that happens to contain the same SQL text.
-func transactSQLPieceStart(sql, text string, after, offset int, locations map[int]transactSQLLocation) int {
+func transactSQLPieceStart(sql, text string, after, offset int, locations map[int]codeLocation) int {
 	for start := after; start < len(sql); start++ {
 		matched := strings.Index(sql[start:], text)
 		if matched < 0 {
@@ -86,7 +86,7 @@ func transactSQLPieceStart(sql, text string, after, offset int, locations map[in
 
 // transactSQLPiece maps the reader's ranges back to the file. An unreadable
 // piece keeps its parse diagnostics through the delimiter-based analysis.
-func transactSQLPiece(sql string, offset int, mode Mode, locations map[int]transactSQLLocation) []lintext.Statement {
+func transactSQLPiece(sql string, offset int, mode Mode, locations map[int]codeLocation) []lintext.Statement {
 	parsed, err := sqlserverbatch.Read(sql)
 	if err != nil {
 		return transactSQLFallback(sql, offset, mode, locations)
@@ -112,13 +112,13 @@ func transactSQLPiece(sql string, offset int, mode Mode, locations map[int]trans
 
 // transactSQLStatement renders text, which the server runs for the source
 // range from start to end.
-func transactSQLStatement(text string, start, end int, location transactSQLLocation, mode Mode) lintext.Statement {
+func transactSQLStatement(text string, start, end int, location codeLocation, mode Mode) lintext.Statement {
 	stmt := statement(text, scanSQL(text, mode), mode)
 	stmt.Start, stmt.End, stmt.Line, stmt.Comments = start, end, location.line, location.comments
 	return stmt
 }
 
-func transactSQLFallback(sql string, offset int, mode Mode, locations map[int]transactSQLLocation) []lintext.Statement {
+func transactSQLFallback(sql string, offset int, mode Mode, locations map[int]codeLocation) []lintext.Statement {
 	statements := splitSemicolons(sql, mode)
 	for i := range statements {
 		stmt := &statements[i]
@@ -246,16 +246,16 @@ func lookupBatch(sql string) bool {
 	return ok
 }
 
-type transactSQLLocation struct {
+type codeLocation struct {
 	line     int
 	comments []string
 }
 
-// transactSQLLocations attaches comments before ranges are flattened. A code
+// codeLocations attaches comments before ranges are flattened. A code
 // token, a blank line or GO detaches pending comments; a comment on the line
 // of the preceding code is not the next statement's suppression directive.
-func transactSQLLocations(tokens []lintToken) map[int]transactSQLLocation {
-	locations := make(map[int]transactSQLLocation)
+func codeLocations(tokens []lintToken) map[int]codeLocation {
+	locations := make(map[int]codeLocation)
 	var pending []string
 	lastCodeLine := 0
 	for _, token := range tokens {
@@ -272,7 +272,7 @@ func transactSQLLocations(tokens []lintToken) map[int]transactSQLLocation {
 			pending = nil
 			lastCodeLine = token.line
 		default:
-			locations[token.start] = transactSQLLocation{line: token.line, comments: pending}
+			locations[token.start] = codeLocation{line: token.line, comments: pending}
 			pending = nil
 			lastCodeLine = token.line + strings.Count(token.text, "\n")
 		}

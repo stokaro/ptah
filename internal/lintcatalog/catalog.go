@@ -286,7 +286,8 @@ var migrationRuleMeta = map[string]ruleMeta{
 			"coordination resources are lost with their objects",
 	},
 	"coverage/routine-body": {
-		Summary: "the migration defines a routine whose body is not analyzed, so a clean result says nothing about what the body does",
+		Summary: "the migration defines a routine whose body is not analyzed, or runs a `DO` block that builds its SQL or is not " +
+			"written in PL/pgSQL, so a clean result says nothing about what that code does",
 		YDB:     YDBNoSuchStatement,
 		YDBNote: "YQL stores no routine",
 	},

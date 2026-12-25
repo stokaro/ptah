@@ -587,11 +587,21 @@ func assessText(sql, target string, assessment StatementAssessment, known nodeKn
 }
 
 // assessStatements is the most severe verdict on the statements sql holds as
-// mode, a mode of target, reads it.
+// mode, a mode of target, reads it, and on the statements its DO blocks run.
 func assessStatements(sql, target string, mode lintscan.Mode, known nodeKnowledge) StatementAssessment {
 	assessment := StatementAssessment{Severity: Safe, Reason: safeReason}
 	for _, statement := range lintscan.Split(sql, mode) {
 		raiseAssessment(&assessment, assessWords(&statement, target, known))
+		block, _ := mode.DoBlock(statement)
+		for _, inner := range block.Statements {
+			judged := assessWords(&inner.Statement, target, nodeKnowledge{})
+			// The part of a built statement that is not known can hold what
+			// makes it safe, so only what its known words remove counts.
+			if inner.Partial && judged.Severity != Destructive {
+				continue
+			}
+			raiseAssessment(&assessment, judged)
+		}
 	}
 	return assessment
 }

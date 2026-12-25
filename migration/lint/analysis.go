@@ -219,6 +219,8 @@ type Statement struct {
 	// unparsed is why the parser could not read a statement [Options.Unparsed]
 	// covers, and empty otherwise.
 	unparsed string
+	// block is what a DO block runs, nil for any other statement.
+	block *doBlock
 }
 
 // hasEffect reports whether the statement's owner reported fact about it.
@@ -783,6 +785,7 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 		}
 		file := cloneFile(files[i])
 		findings = append(findings, scope.keepFindings(file.scopeExcluded, runRules(&file, opts, rules))...)
+		findings = append(findings, blockFindings(&file, opts, rules, scope)...)
 	}
 	sort.SliceStable(findings, func(i, j int) bool {
 		if findings[i].File != findings[j].File {
@@ -1167,6 +1170,9 @@ func attachStatements(
 	scope schemaScope,
 ) error {
 	dialect, compatibility, unparsed := opts.Dialect, opts.Compatibility, opts.Unparsed
+	directive := func(comment string) ([]noLintTarget, error) {
+		return parseNoLintDirective(comment, compatibility, known, opts.AtlasSelectors)
+	}
 	opening := openingFile(files)
 	next := 0
 	for i := range files {
@@ -1178,36 +1184,16 @@ func attachStatements(
 		for index, statement := range split.files[next] {
 			statement.Line += file.lineOffset
 			file.contract = append(file.contract, statement)
-			var suppressed []noLintTarget
-			for _, comment := range statement.Comments {
-				rules, err := parseNoLintDirective(comment, compatibility, known, opts.AtlasSelectors)
-				if err != nil {
-					return fmt.Errorf("%s: the comment above line %d: %w", file.Path, statement.Line, err)
-				}
-				suppressed = append(suppressed, rules...)
+			attached, err := hostStatement(statement, index, target, directive)
+			if err != nil {
+				return fmt.Errorf("%s: %w", file.Path, err)
 			}
-			var routine *RoutineDefinition
-			if statement.Routine != nil {
-				routine = &RoutineDefinition{BodyWords: slices.Clone(statement.Routine.BodyWords)}
+			attached.unparsed = unparsedReason(file, attached.SQL, dialect, unparsed)
+			attached.block, err = readDoBlock(statement, attached, directive)
+			if err != nil {
+				return fmt.Errorf("%s: %w", file.Path, err)
 			}
-			text := statement.SQL
-			if statement.Runs != "" {
-				text = statement.Runs
-			}
-			file.Statements = append(file.Statements, Statement{
-				Target:          target,
-				Index:           index,
-				Span:            SourceSpan{Start: statement.Start, End: statement.End},
-				SQL:             text,
-				Canonical:       statement.Canonical,
-				Words:           statement.Words,
-				Routine:         routine,
-				Line:            statement.Line,
-				sourceWords:     statement.SourceWords,
-				effects:         statement.Effects,
-				suppressedRules: suppressed,
-				unparsed:        unparsedReason(file, text, dialect, unparsed),
-			})
+			file.Statements = append(file.Statements, attached)
 		}
 		next++
 		file.reviewed = scope
@@ -1218,6 +1204,45 @@ func attachStatements(
 		}
 	}
 	return nil
+}
+
+// hostStatement is statement, at index in its file, in the form a rule reads.
+// directive reads one comment above it.
+func hostStatement(
+	statement lintext.Statement,
+	index int,
+	target Target,
+	directive func(comment string) ([]noLintTarget, error),
+) (Statement, error) {
+	var suppressed []noLintTarget
+	for _, comment := range statement.Comments {
+		rules, err := directive(comment)
+		if err != nil {
+			return Statement{}, fmt.Errorf("the comment above line %d: %w", statement.Line, err)
+		}
+		suppressed = append(suppressed, rules...)
+	}
+	var routine *RoutineDefinition
+	if statement.Routine != nil {
+		routine = &RoutineDefinition{BodyWords: slices.Clone(statement.Routine.BodyWords)}
+	}
+	text := statement.SQL
+	if statement.Runs != "" {
+		text = statement.Runs
+	}
+	return Statement{
+		Target:          target,
+		Index:           index,
+		Span:            SourceSpan{Start: statement.Start, End: statement.End},
+		SQL:             text,
+		Canonical:       statement.Canonical,
+		Words:           statement.Words,
+		Routine:         routine,
+		Line:            statement.Line,
+		sourceWords:     statement.SourceWords,
+		effects:         statement.Effects,
+		suppressedRules: suppressed,
+	}, nil
 }
 
 // unparsedReason returns why the parser could not read a statement in scope, and

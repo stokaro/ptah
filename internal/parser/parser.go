@@ -486,7 +486,7 @@ func (p *Parser) parseOtherStatement(keyword string) (ast.Node, error) {
 func (p *Parser) parseDoStatement() (ast.Node, error) {
 	start := p.current.Start
 	p.advance()
-	sql, err := p.collectRawStatement(start, "DO statement")
+	sql, err := p.collectDoStatement(start)
 	if err != nil {
 		return nil, err
 	}
@@ -504,19 +504,27 @@ func (p *Parser) parseDoStatement() (ast.Node, error) {
 	return block, nil
 }
 
-func (p *Parser) collectRawStatement(statementStart int, label string) (string, error) {
+// collectDoStatement returns the text of the DO statement that begins at start,
+// up to its semicolon or the end of the input. A statement whose last literal
+// is missing its closing quote does not end there.
+func (p *Parser) collectDoStatement(start int) (string, error) {
 	for !p.isAtEnd() {
 		if err := p.checkTimeout(); err != nil {
 			return "", err
 		}
 		if p.current.Type == lexer.TokenSemicolon {
-			sql := p.rawStatement(statementStart)
+			sql := p.rawStatement(start)
 			p.advance()
 			return sql, nil
 		}
 		p.advance()
 	}
-	return "", ptaherr.At(p.current.Start, fmt.Errorf("unterminated %s", label))
+	if p.previous.Type == lexer.TokenString {
+		if _, closed := lexer.StringValue(p.previous.Value, lexerOptions(p.dialect)); !closed {
+			return "", ptaherr.At(p.current.Start, fmt.Errorf("unterminated DO statement"))
+		}
+	}
+	return p.rawStatement(start), nil
 }
 
 // parseCreateStatement parses CREATE statements (TABLE, INDEX, TYPE).

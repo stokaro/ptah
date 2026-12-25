@@ -508,7 +508,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `complexity/parameter-count` | a routine declares more parameters than the configured limit, and the routine is new or declares more than before | both | — |
 | `complexity/statement-count` | a routine body holds more statements than the configured limit, and the routine is new or longer than before | both | — |
 | `correctness/immutable-calls-volatile` | a routine declared immutable calls something whose result changes between two calls with the same arguments | both | — |
-| `coverage/routine-body` | the migration defines a routine whose body is not analyzed, so a clean result says nothing about what the body does | both | — |
+| `coverage/routine-body` | the migration defines a routine whose body is not analyzed, or runs a `DO` block that builds its SQL or is not written in PL/pgSQL, so a clean result says nothing about what that code does | both | — |
 | `coverage/unmeasured-routine` | a routine body the complexity limits could not measure, such as one in a language Ptah does not split or one holding a statement it could not split | both | — |
 | `coverage/unparsed-statement` | the SQL parser could not read a statement and no server ran it, so a clean result says nothing about it | both | — |
 | `data-dependent/add-not-null-column` | adding a NOT NULL column without a default fails or blocks on a populated table | both | `MF103` |

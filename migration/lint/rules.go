@@ -1276,6 +1276,10 @@ func routineBodyNotAnalyzedRule() Rule {
 		Title:    "routine body not analyzed",
 		Severity: SeverityInfo,
 		CheckStatement: func(stmt *Statement) (bool, string) {
+			if stmt.block != nil && stmt.block.unread != "" {
+				return true, "this DO block " + stmt.block.unread + ", and the server runs it with the migration" +
+					"; that part is not analyzed, so a clean result here says nothing about what it does"
+			}
 			kind, ok := lintkit.RoutineDefinitionKind(stmt.Words)
 			if !ok {
 				return false, ""

@@ -43,6 +43,9 @@ func TestAnalyze_RefusesWhatTheSafetyRatingCallsDestructive(t *testing.T) {
 		{"REPLACE TABLE", "clickhouse", "REPLACE TABLE users (id Int32) ENGINE = MergeTree ORDER BY id", table},
 		{"DROP TABLE in the literal of an INSERT's EXEC", "sqlserver", "INSERT INTO dbo.log (v) EXEC ('DROP TABLE dbo.users; SELECT 1')", table},
 		{"DROP TABLE in the sp_executesql of an INSERT", "sqlserver", "INSERT INTO dbo.log (v) EXEC sp_executesql N'DROP TABLE dbo.users; SELECT 1'", table},
+		{"DROP TABLE in a DO block", "postgres", "DO $$ BEGIN IF true THEN DROP TABLE users; END IF; END $$", table},
+		{"DROP TABLE in the EXECUTE of a DO block", "cockroachdb", "DO $$ BEGIN EXECUTE 'DROP TABLE users'; END $$", table},
+		{"DROP TABLE a DO block builds", "yugabytedb", "DO $$ BEGIN EXECUTE format('DROP TABLE %I', 'users'); END $$", table},
 		{"TRUNCATE", "postgres", "TRUNCATE users", truncate},
 		{"TRUNCATE with a joined quoted name", "postgres", `TRUNCATE"users"`, truncate},
 
@@ -134,6 +137,8 @@ func TestAnalyze_PassesWhatTheSafetyRatingDoesNot(t *testing.T) {
 		{"a drop in a default", "mysql", "ALTER TABLE users ALTER COLUMN note SET DEFAULT 'DROP COLUMN email'"},
 		{"a drop in a quoted name", "postgres", `ALTER TABLE users ADD COLUMN "drop column email" text`},
 		{"a drop in a dollar-quoted body", "postgres", "CREATE FUNCTION purge() RETURNS void LANGUAGE plpgsql AS $$ BEGIN DROP TABLE users; END $$"},
+		{"a drop in a message of a DO block", "postgres", "DO $$ BEGIN /* DROP TABLE users; */ RAISE NOTICE 'DROP TABLE users'; END $$"},
+		{"a built statement of a DO block", "postgres", "DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET search_path TO app', current_database()); END $$"},
 		{"a drop in an atomic body", "postgres", "CREATE FUNCTION purge() RETURNS void LANGUAGE sql BEGIN ATOMIC DELETE FROM users; END"},
 		{"a drop in a procedure", "mysql", "CREATE PROCEDURE purge() BEGIN ALTER TABLE users DROP COLUMN email; DELETE FROM users; END"},
 		{"a drop in a trigger", "sqlite", "CREATE TRIGGER t AFTER DELETE ON users BEGIN DELETE FROM sessions; END"},
