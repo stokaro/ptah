@@ -1956,6 +1956,9 @@ batch (`Msg 111`), so each starts a piece of its own, which ends here:
 - a view, and the elements of `CREATE SCHEMA`, at the first semicolon after
   them.
 
+An `ALTER` of a procedure, function or trigger states a whole body, so its
+piece ends where the `CREATE`'s does.
+
 What follows runs as a batch of its own. `sqlcmd` sends it in the same batch,
 where the server refuses it (`Msg 156`) or stores it in the body.
 

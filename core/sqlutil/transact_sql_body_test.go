@@ -12,7 +12,7 @@ import (
 // the end of its batch, whatever blocks it holds, so no statement of it is
 // sent on its own. A body that opens with a block ends at the semicolon after
 // its END, whatever its header writes, and no body holds a statement that must
-// open its batch.
+// open its batch. ALTER states a body as CREATE does.
 func TestSplitSQLStatementsForDialect_SQLServerRoutineBody(t *testing.T) {
 	const (
 		trigger = "CREATE TRIGGER trg ON t AFTER UPDATE AS\nIF @@ROWCOUNT = 0\nBEGIN\n  RETURN;\nEND\n" +
@@ -36,6 +36,26 @@ func TestSplitSQLStatementsForDialect_SQLServerRoutineBody(t *testing.T) {
 				"CREATE PROCEDURE q AS SET NOCOUNT ON; IF 1 = 1 BEGIN SELECT 1; END",
 				"CREATE TRIGGER trg ON t AFTER INSERT AS SET NOCOUNT ON;",
 			},
+		},
+		{
+			name:   "an altered procedure",
+			script: "ALTER PROCEDURE p AS\nSET NOCOUNT ON;\nDELETE FROM t;\nGO\nSELECT 3;\n",
+			want:   []string{"ALTER PROCEDURE p AS\nSET NOCOUNT ON;\nDELETE FROM t;", "SELECT 3"},
+		},
+		{
+			name:   "an altered trigger that opens with a block",
+			script: "ALTER TRIGGER trg ON t AFTER INSERT AS\nBEGIN\n  SELECT 1;\n  SELECT 2;\nEND;\nSELECT 3;\n",
+			want:   []string{"ALTER TRIGGER trg ON t AFTER INSERT AS\nBEGIN\n  SELECT 1;\n  SELECT 2;\nEND", "SELECT 3"},
+		},
+		{
+			name:   "an altered function",
+			script: "ALTER FUNCTION f() RETURNS int AS\nBEGIN\n  DECLARE @x int = 1;\n  RETURN @x;\nEND;\n",
+			want:   []string{"ALTER FUNCTION f() RETURNS int AS\nBEGIN\n  DECLARE @x int = 1;\n  RETURN @x;\nEND"},
+		},
+		{
+			name:   "an altered table",
+			script: "ALTER TABLE t ADD c int;\nSELECT 1 AS x;\n",
+			want:   []string{"ALTER TABLE t ADD c int", "SELECT 1 AS x"},
 		},
 		{
 			name:   "a block after EXECUTE AS in the header",

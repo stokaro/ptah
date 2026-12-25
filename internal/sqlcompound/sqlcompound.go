@@ -345,6 +345,12 @@ func (s *State) observeStatementStart(value string) bool {
 		s.altering = true
 		return true
 	}
+	// T-SQL's ALTER of a routine or a trigger states a whole body, as its
+	// CREATE does.
+	if s.transactSQL() && value == "ALTER" {
+		s.createPrefix = createPrefixCreate
+		return true
+	}
 	return false
 }
 

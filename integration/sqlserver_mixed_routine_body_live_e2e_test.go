@@ -74,3 +74,34 @@ func TestSQLServerKeepsTheWholeBodyOfARoutineLiveE2E(t *testing.T) {
 		})
 	}
 }
+
+// TestSQLServerKeepsTheBodyOfAnAlteredRoutineLiveE2E alters a procedure in a
+// migration: the statements after the first semicolon of its body are stored
+// with it and do not run while the migration applies.
+func TestSQLServerKeepsTheBodyOfAnAlteredRoutineLiveE2E(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	databaseURL, db := newSQLServerMigrationDatabase(c, ctx, dbtarget.URL(t, dbtarget.SQLServer), "")
+	dir := writeDelimiterMigration(c, "CREATE TABLE dbo.kept (id INT);\n"+
+		"GO\n"+
+		"INSERT INTO dbo.kept VALUES (1);\n"+
+		"GO\n"+
+		"CREATE PROCEDURE dbo.empty_kept AS SELECT 1;\n"+
+		"GO\n"+
+		"ALTER PROCEDURE dbo.empty_kept AS\n"+
+		"SET NOCOUNT ON;\n"+
+		"DELETE FROM dbo.kept;\n"+
+		"GO\n")
+
+	out, err := runPtahNativeWithError("migrations", "up", "--db-url", databaseURL, "--migrations-dir", dir)
+
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	var rows int
+	c.Assert(db.QueryRowContext(ctx, "SELECT COUNT(*) FROM dbo.kept").Scan(&rows), qt.IsNil)
+	c.Assert(rows, qt.Equals, 1)
+	_, err = db.ExecContext(ctx, "EXEC dbo.empty_kept")
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.QueryRowContext(ctx, "SELECT COUNT(*) FROM dbo.kept").Scan(&rows), qt.IsNil)
+	c.Assert(rows, qt.Equals, 0)
+}
