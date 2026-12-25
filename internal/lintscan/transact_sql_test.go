@@ -62,12 +62,28 @@ func TestSplit_TransactSQLStatements(t *testing.T) {
 			},
 		},
 		{
-			name: "an INSERT retains its EXEC source",
+			name: "an INSERT and the EXEC whose rows it stores",
 			sql:  "BEGIN INSERT INTO dbo.audit EXEC dbo.read_audit; DROP TABLE dbo.users; END;",
 			want: []splitStatement{
-				{SQL: "INSERT INTO dbo.audit EXEC dbo.read_audit", Line: 1},
+				{SQL: "INSERT INTO dbo.audit", Line: 1},
+				{SQL: "EXEC dbo.read_audit", Line: 1},
 				{SQL: "DROP TABLE dbo.users", Line: 1},
 			},
+		},
+		{
+			name: "the statements the literal of an INSERT's EXEC runs",
+			sql:  "-- reviewed\nINSERT INTO dbo.log (v)\nEXEC ('DROP TABLE dbo.a;\nSELECT 1');\nSELECT 2;",
+			want: []splitStatement{
+				{SQL: "INSERT INTO dbo.log (v)", Line: 2, Comments: []string{"-- reviewed"}},
+				{SQL: "DROP TABLE dbo.a", Line: 3, Comments: []string{"-- reviewed"}},
+				{SQL: "SELECT 1", Line: 4, Comments: []string{"-- reviewed"}},
+				{SQL: "SELECT 2", Line: 5},
+			},
+		},
+		{
+			name: "an INSERT of a value that spells an EXEC",
+			sql:  "INSERT INTO dbo.log (v) VALUES ('EXEC (''DROP TABLE dbo.a'')');",
+			want: []splitStatement{{SQL: "INSERT INTO dbo.log (v) VALUES ('EXEC (''DROP TABLE dbo.a'')')", Line: 1}},
 		},
 		{
 			name: "a schema and its inline elements",
@@ -295,4 +311,23 @@ func TestSplit_TransactSQLExecLiteralRuns(t *testing.T) {
 		lintext.SplitRequest{Sources: []lintext.Source{{Name: "1.up.sql", SQL: sql}}},
 		lintext.SplitResult{Files: [][]lintext.Statement{statements}},
 	), qt.IsNil)
+}
+
+// An INSERT that stores the rows of an EXEC is read with its source, since the
+// words before the EXEC are no statement. Its range ends before the EXEC,
+// because what the EXEC runs follows as statements with ranges of their own.
+func TestSplit_InsertExecIsReadWithItsSource(t *testing.T) {
+	c := qt.New(t)
+	const insert = "INSERT INTO dbo.log (v) EXEC ('DROP TABLE dbo.a; SELECT ''x''')"
+
+	statements := lintscan.Split(insert+";", lintscan.ForDialect("sqlserver"))
+
+	c.Assert(statements, qt.HasLen, 3)
+	c.Assert(statements[0].SQL, qt.Equals, "INSERT INTO dbo.log (v)")
+	c.Assert(statements[0].Runs, qt.Equals, insert)
+	c.Assert(statements[0].Words, qt.Contains, "EXEC")
+	c.Assert(statements[1].SQL, qt.Equals, "DROP TABLE dbo.a")
+	c.Assert(statements[1].Runs, qt.Equals, "")
+	c.Assert(statements[2].SQL, qt.Equals, "SELECT ''x''")
+	c.Assert(statements[2].Runs, qt.Equals, "SELECT 'x'")
 }

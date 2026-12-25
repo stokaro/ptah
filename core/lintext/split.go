@@ -44,9 +44,10 @@ type Statement struct {
 	SQL string `json:"sql"`
 	// Runs is the text the server runs for the statement when it is not SQL:
 	// a statement a SQL Server EXEC runs from a string literal, with each
-	// quote the literal doubles read as one, and a statement with a MySQL
-	// executable comment in it, with the comment's two markers read as white
-	// space. It is empty when the server runs SQL as written. Canonical,
+	// quote the literal doubles read as one, an INSERT that stores the rows of
+	// an EXEC, whose SQL ends before the EXEC because what the EXEC runs is a
+	// statement of its own, and a statement with a MySQL executable comment in
+	// it, with the comment's two markers read as white space. It is empty when the server runs SQL as written. Canonical,
 	// Words, SourceWords and Routine are read from the text the server runs.
 	Runs string `json:"runs,omitempty"`
 	// Canonical is the display form: comments removed, every whitespace run

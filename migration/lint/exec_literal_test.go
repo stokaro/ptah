@@ -68,11 +68,40 @@ func TestLintFS_RatesADropAnExecLiteralRuns(t *testing.T) {
 	})
 }
 
-// TestLintFS_KeepsTheTextAnExecComputesUnread reports an EXEC of a variable or
-// of a concatenation as a statement the parser could not read, since the text
-// it runs exists only when it runs.
+// TestLintFS_RatesWhatAnInsertExecRuns reports what the literal of an INSERT's
+// EXEC runs as the bare EXEC reports it, beside the INSERT, which stores rows
+// and reports nothing. A directive above the INSERT covers both. Measured on
+// SQL Server 2022, the first row drops the table and stores one row.
+func TestLintFS_RatesWhatAnInsertExecRuns(t *testing.T) {
+	dropped := []string{"destructive/drop-table 1_routine.sql:2", "rollout/drop-table 1_routine.sql:2"}
+	for _, test := range []struct {
+		name string
+		sql  string
+		want []string
+	}{
+		{name: "EXEC of a literal", sql: "SELECT 1;\nINSERT INTO dbo.log (v) EXEC ('DROP TABLE dbo.x; SELECT 1');\n", want: dropped},
+		{name: "sp_executesql", sql: "SELECT 1;\nINSERT INTO dbo.log (v) EXEC sp_executesql N'DROP TABLE dbo.x; SELECT 1';\n", want: dropped},
+		{name: "a literal that selects", sql: "INSERT INTO dbo.log (v) EXEC ('SELECT 1');\n", want: make([]string, 0)},
+		{name: "a value that spells the EXEC", sql: "INSERT INTO dbo.log (v) VALUES ('EXEC (''DROP TABLE dbo.x'')');\n", want: make([]string, 0)},
+		{name: "a directive above the INSERT", want: make([]string, 0),
+			sql: "-- ptah:nolint destructive/drop-table rollout/drop-table\nINSERT INTO dbo.log (v) EXEC ('DROP TABLE dbo.x; SELECT 1');\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlServerRules(c, test.sql), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestLintFS_KeepsTheTextAnExecComputesUnread reports an EXEC of a variable, of
+// a concatenation or of a procedure as a statement the parser could not read,
+// since the text does not show what it runs, also where an INSERT stores the
+// rows it returns.
 func TestLintFS_KeepsTheTextAnExecComputesUnread(t *testing.T) {
-	for _, sql := range []string{"EXEC(@sql);\n", "EXEC(N'DROP TABLE dbo.x' + N'');\n"} {
+	for _, sql := range []string{
+		"EXEC(@sql);\n", "EXEC(N'DROP TABLE dbo.x' + N'');\n",
+		"INSERT INTO dbo.log (v) EXEC(@sql);\n", "INSERT INTO dbo.log (v) EXEC(N'DROP TABLE dbo.x' + N'');\n", "INSERT INTO dbo.log (v) EXEC dbo.p;\n",
+	} {
 		t.Run(sql, func(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(sqlServerRules(c, sql), qt.DeepEquals, []string{"coverage/unparsed-statement 1_routine.sql:1"})

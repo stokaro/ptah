@@ -93,21 +93,17 @@ func transactSQLPiece(sql string, offset int, mode Mode, locations map[int]trans
 	}
 	var statements []lintext.Statement
 	for _, span := range transactSQLRanges(parsed) {
-		start, end := offset+span.start, offset+span.end
-		if !span.literal {
-			location := locations[start]
-			statements = append(statements, transactSQLStatement(sql[span.start:span.end], start, end, location, mode))
-			continue
-		}
-		// A statement an EXEC's literal holds has no token of its own: the
-		// literal is one. It takes the line it stands on and the comments
-		// above the EXEC, so a directive above the EXEC covers it.
+		// A statement takes the line it stands on, counted from its anchor,
+		// since a statement an EXEC's literal holds has no token of its own: the
+		// literal is one. It takes the comments above the anchor, so a directive
+		// above an EXEC, or above the INSERT that stores its rows, covers what
+		// the EXEC runs.
 		location := locations[offset+span.anchor]
 		location.line += strings.Count(sql[span.anchor:span.start], "\n")
-		stmt := transactSQLStatement(span.text, start, end, location, mode)
-		stmt.SQL = sql[span.start:span.end]
-		if stmt.SQL != span.text {
-			stmt.Runs = span.text
+		source := sql[span.start:span.end]
+		stmt := transactSQLStatement(span.runs(sql), offset+span.start, offset+span.end, location, mode)
+		if stmt.SQL != source {
+			stmt.Runs, stmt.SQL = stmt.SQL, source
 		}
 		statements = append(statements, stmt)
 	}
@@ -136,19 +132,30 @@ func transactSQLFallback(sql string, offset int, mode Mode, locations map[int]tr
 
 type transactSQLRange struct {
 	start, end int
-	// literal marks a statement the literal of an EXEC holds
-	// (sqlserverbatch.ExecLiteral). text is then what the server runs, which
-	// differs from the source range where the literal doubles a quote, and
-	// anchor is where the EXEC starts.
-	literal bool
-	text    string
-	anchor  int
+	// text is what the server runs where it is not the source range: a
+	// statement the literal of an EXEC holds (sqlserverbatch.ExecLiteral),
+	// where the literal doubles a quote, and an INSERT that stores the rows of
+	// an EXEC, whose range ends before the EXEC. Empty is the source range.
+	text string
+	// anchor is where the statement the file writes starts, whose comments the
+	// range takes: the range's own start, the EXEC of a literal, or the INSERT
+	// that stores the rows of an EXEC.
+	anchor int
+}
+
+// runs is what the server runs for the range of sql.
+func (r transactSQLRange) runs(sql string) string {
+	if r.text != "" {
+		return r.text
+	}
+	return sql[r.start:r.end]
 }
 
 // transactSQLRanges keeps a condition or schema header separate from its
 // statements. The parser can report an unread condition, and a directive
-// above a header belongs only to that header. INSERT ... EXEC stays whole:
-// its prefix is not a complete INSERT. A Module stores its body rather than
+// above a header belongs only to that header. An INSERT that stores the rows of
+// an EXEC is read whole, since its prefix is not a complete INSERT, and what the
+// EXEC runs follows it as statements of their own. A Module stores its body rather than
 // executing it. An EXEC of one string literal stands for the statements the
 // literal holds, as the migrator and the safety rating read it
 // (sqlserverbatch.Leaves); an EXEC of a variable or a concatenation, and a
@@ -160,7 +167,7 @@ func transactSQLRanges(statements []sqlserverbatch.Statement) []transactSQLRange
 		case sqlserverbatch.Block:
 			spans = append(spans, transactSQLRanges(stmt.Statements)...)
 		case sqlserverbatch.If, sqlserverbatch.While, sqlserverbatch.Schema:
-			spans = append(spans, transactSQLRange{start: stmt.Start, end: stmt.Start + len(strings.TrimSuffix(stmt.Head, ";"))})
+			spans = append(spans, transactSQLRange{start: stmt.Start, end: stmt.Start + len(strings.TrimSuffix(stmt.Head, ";")), anchor: stmt.Start})
 			spans = append(spans, transactSQLRanges(stmt.Statements)...)
 		default:
 			if inner, ok := execRanges(stmt); ok {
@@ -171,7 +178,18 @@ func transactSQLRanges(statements []sqlserverbatch.Statement) []transactSQLRange
 			if stmt.Kind != sqlserverbatch.Module && strings.HasSuffix(stmt.SQL, ";") {
 				end--
 			}
-			spans = append(spans, transactSQLRange{start: stmt.Start, end: end})
+			if len(stmt.Statements) == 0 {
+				spans = append(spans, transactSQLRange{start: stmt.Start, end: end, anchor: stmt.Start})
+				continue
+			}
+			head := strings.TrimRight(stmt.SQL[:stmt.Statements[0].Start-stmt.Start], " \t\r\n")
+			spans = append(spans, transactSQLRange{
+				start: stmt.Start, end: stmt.Start + len(head), text: strings.TrimSuffix(stmt.SQL, ";"), anchor: stmt.Start,
+			})
+			for _, span := range transactSQLRanges(stmt.Statements) {
+				span.anchor = stmt.Start
+				spans = append(spans, span)
+			}
 		}
 	}
 	return spans
@@ -203,16 +221,11 @@ func execRanges(stmt sqlserverbatch.Statement) ([]transactSQLRange, bool) {
 	}
 	var spans []transactSQLRange
 	for _, span := range transactSQLRanges(inner) {
-		text := span.text
-		if !span.literal {
-			text = literal.Text[span.start:span.end]
-		}
 		spans = append(spans, transactSQLRange{
-			start:   stmt.Start + literal.Offset(span.start),
-			end:     stmt.Start + literal.Offset(span.end),
-			literal: true,
-			text:    text,
-			anchor:  stmt.Start,
+			start:  stmt.Start + literal.Offset(span.start),
+			end:    stmt.Start + literal.Offset(span.end),
+			text:   span.runs(literal.Text),
+			anchor: stmt.Start,
 		})
 	}
 	return spans, true

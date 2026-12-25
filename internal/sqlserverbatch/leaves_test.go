@@ -30,6 +30,10 @@ func TestLeaves(t *testing.T) {
 		{name: "sp_executesql in a block", text: "BEGIN EXEC sp_executesql N'ROLLBACK', N'@p int', @p = 1; END", want: []string{"ROLLBACK"}},
 		{name: "an EXEC of a literal the reader cannot read", text: "EXEC('BEGIN COMMIT')", want: []string{"BEGIN COMMIT"}},
 		{name: "an EXEC of a variable", text: "EXEC(@sql)", want: []string{"EXEC(@sql)"}},
+		{name: "an INSERT of the rows a literal returns", text: "INSERT INTO dbo.log (v) EXEC ('DROP TABLE dbo.x; SELECT 1');",
+			want: []string{"INSERT INTO dbo.log (v) EXEC ('DROP TABLE dbo.x; SELECT 1')", "DROP TABLE dbo.x", "SELECT 1"}},
+		{name: "an INSERT of the rows a procedure returns", text: "INSERT INTO dbo.log (v) EXEC dbo.p",
+			want: []string{"INSERT INTO dbo.log (v) EXEC dbo.p", "EXEC dbo.p"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -55,6 +59,9 @@ func TestRunsSeveral_HappyPath(t *testing.T) {
 		{name: "a procedure named with no EXEC", text: "dbo.seed"},
 		{name: "an EXEC of a variable", text: "EXEC(@sql)"},
 		{name: "an EXEC of a literal that holds two statements", text: "EXEC(N'INSERT INTO dbo.log VALUES (1); INSERT INTO dbo.log VALUES (2)')"},
+		{name: "an INSERT of a literal that writes", text: "INSERT INTO dbo.log (v) EXEC ('INSERT INTO dbo.users VALUES (1); SELECT 1')"},
+		{name: "an INSERT of a literal that selects into a table", text: "INSERT INTO dbo.log (v) EXEC ('SELECT id INTO dbo.copy FROM dbo.users')"},
+		{name: "an INSERT of a procedure", text: "INSERT INTO dbo.log (v) EXEC dbo.p"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -77,6 +84,7 @@ func TestRunsSeveral_FailurePath(t *testing.T) {
 		{name: "an IF of one INSERT", text: "IF OBJECT_ID(N'dbo.log') IS NOT NULL INSERT INTO dbo.log VALUES (N'a');"},
 		{name: "a block of one INSERT and a variable", text: "BEGIN DECLARE @m nvarchar(10) = N'a'; INSERT INTO dbo.log VALUES (@m); PRINT @m; END;"},
 		{name: "an EXEC of a literal that holds one statement", text: "EXEC(N'CREATE SCHEMA [s]')"},
+		{name: "an INSERT of a literal that selects", text: "INSERT INTO dbo.log (v) EXEC ('DECLARE @n int = 1; SELECT id FROM dbo.users WHERE id = @n')"},
 		{name: "a procedure the text defines", text: "CREATE PROCEDURE dbo.p AS BEGIN INSERT INTO dbo.log VALUES (1); INSERT INTO dbo.log VALUES (2); END"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
