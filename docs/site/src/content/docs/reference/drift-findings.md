@@ -87,10 +87,13 @@ engines that have it and fail when the two ratings differ:
 - `ptah migrations plan --check-destructive` refuses a plan that drops a
   sequence, a view, a materialized view or a trigger, and rates a `REVOKE` a
   warning.
-- A drop of a view or a trigger that the same plan creates again, under the
-  same name and for a trigger on the same table, replaces the object rather
-  than removing it. It is a warning, as `views_modified` and
-  `triggers_modified` are, and so is a `CREATE OR REPLACE` of either.
+- A drop of an object that stores nothing of its own, such as a view, a trigger,
+  a routine or a policy, replaces the object where the same plan creates it
+  again under the same name, and for a trigger or a policy on the same table. It
+  is a warning, as `views_modified` and `triggers_modified` are, and so is a
+  `CREATE OR REPLACE`.
+  [A drop that loses nothing](../lint-rules/#a-drop-that-loses-nothing) lists the
+  kinds.
 - A drop with `CASCADE` stays destructive even when the object is created
   again: `CASCADE` also drops every object that depends on it, and creating it
   again does not bring them back. A PostgreSQL plan writes `CASCADE` only where

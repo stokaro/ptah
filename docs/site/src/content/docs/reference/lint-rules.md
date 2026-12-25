@@ -419,7 +419,7 @@ the same way, for a team that applies it with golang-migrate.
 a `WITH` clause, and as ClickHouse's `ALTER TABLE ... DELETE`. A `MERGE` with a
 `DELETE` arm removes the rows the arm matches, so it is reported with any
 condition. MariaDB's `ALTER IGNORE TABLE` with a new key removes each row that
-repeats the key. A table the same file creates is not reported.
+repeats the key.
 
 `destructive/drop-object` reports a `DROP` of a schema, type, view, sequence,
 trigger, routine, role, policy, extension and every other object an engine has.
@@ -427,8 +427,55 @@ A dropped table and a dropped constraint have rules of their own. A dropped
 index, dropped statistics, a dropped temporary object, a dropped ClickHouse or
 SQL Server workload or resource, and these drops are not reported:
 
-- a `DROP VIEW` without `CASCADE`, where the same file creates the view again;
+- a drop that loses nothing, as the next section reads it;
 - an `IF EXISTS` drop of an object the dev database shows absent.
+
+### A drop that loses nothing
+
+The gate of `ptah migrations up`, `ptah migrations lint` and the rating of a plan
+read two kinds of drop as harmless.
+
+**An object that stores nothing of its own, and that the same file creates
+again.** This holds for a view, a synonym, a function, a procedure, an aggregate,
+a trigger, a rule, a policy, a publication, an event, an event trigger, a type, a
+domain, a text search configuration, a dictionary, and a ClickHouse materialized
+view with `TO`. A server refuses to drop a type that a column uses. The names are compared as the engine folds them, and a schema may be
+missing on one side. Every name of a list has to be created again. A `CREATE`
+in a branch that may not run does not count.
+
+**An object that the same file created before the drop.** For a table this holds
+for a `DELETE`, a `TRUNCATE` and a dropped column or partition as well. The file
+is read with its renames, so a table that took the name of the created one is not
+exempt. A temporary table, SQL Server's `#t` and a table variable are never
+reported.
+
+These drops stay destructive although the file creates the object again:
+
+| Drop | What the new object starts without |
+| --- | --- |
+| A sequence | Its position. |
+| A materialized view with its own storage | Its rows, until it is filled again. |
+| A type that the file renamed first, as Ptah replaces an enum that loses a value | The values that only the old type has. |
+| A role or a user | Its members, its grants and its password. |
+| A schema or a database | Everything in it. |
+| An extension, a server or a foreign table | What depends on it and its options. |
+| Any object with `CASCADE`, or with `FORCE` on Oracle | The objects that depend on it. |
+
+`ptah migrations generate --check-destructive` and the prompt of `ptah schema
+apply` call more changes destructive than `up` refuses. They compare two schemas,
+and a migration file states only the new definition:
+
+| Planned change | Why `up` runs it |
+| --- | --- |
+| A column with a narrower type, another character set or, on MySQL, MariaDB and SQL Server, no `NOT NULL` any more | The statement writes the new column in full, not what the old one was. |
+| A row-level security policy that shows more rows, or whose rows are not established | The statement writes the new policy. |
+| A new `TTL` on ClickHouse | The statement does not say which rows are past their time. |
+| A changed or dropped foreign key or primary key on MySQL and MariaDB | `DROP FOREIGN KEY` and `DROP PRIMARY KEY` say which protection goes, and lint reports each as an error of the `integrity` category. Name that category under `gate` in `.ptah-lint.yaml`, and `up` refuses them too. |
+| A changed or dropped `UNIQUE` constraint on MySQL and MariaDB | `DROP INDEX` does not say that the index guards a constraint. |
+| A SQLite table rebuild | The file copies every row before it drops the old table, and the gate reads the copy. |
+
+`DROP CONSTRAINT` does not say what the constraint guards, so `up` refuses it on
+every engine.
 
 ### A statement the parser could not read
 
@@ -473,7 +520,7 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 | `capability` | 4 | the target server version lacks a capability the statement needs |
 | `complexity` | 4 | a routine body measures above a limit the project configured: its control flow, nesting, statements or parameters |
 | `correctness` | 4 | the statement is wrong as written: malformed, naming a column the schema does not declare, or declaring a property its body breaks |
-| `coverage` | 7 | something the linter did not read, so a clean result does not mean it was checked |
+| `coverage` | 8 | something the linter did not read, so a clean result does not mean it was checked |
 | `data-dependent` | 5 | the statement succeeds, fails or changes values depending on the rows the table already holds |
 | `dependency` | 4 | the statement drops or renames something another object still uses |
 | `design` | 3 | a schema choice that applies cleanly and costs later, in row padding, table bloat or rows with no key to address them by; silencing it hides advice, never a statement that fails or blocks |
@@ -492,7 +539,7 @@ Every rule has a Ptah name, `category/name`, and no numeric code. A selector in 
 
 ## Migration lint rules
 
-131 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `correctness/syntax-error`, `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
+132 rules, registered in `migration/lint`. `ptah migrations lint` reports the whole registry, and `ptah-compat migrate lint` reports all of it but `correctness/syntax-error`, `coverage/unassessed-extension`, `file-form/refused-file`, `naming/identifier-collision`, `naming/identifier-too-long`, `rollout/rename`, `security/vulnerable-extension` and `side-effect/batch-control-flow`, which only native `ptah` emits.
 
 Neither apply gate reports even that much, so a rule listed below is not by itself a check that stands between an apply and a database. `ptah migrations up` disables 59 advisory rules (migration-file form, backward compatibility, and the locking and rewrite rules of PostgreSQL, MySQL and MariaDB) and refuses only on blocking findings of `destructive/drop-table`, `destructive/drop-column`, `dependency/drop-column-in-use`, `data-dependent/alter-column-type`, `integrity/drop-not-null`, `integrity/drop-untyped-constraint`, `destructive/remove-enum-value`, `destructive/drop-object`, `destructive/truncate-table`, `destructive/delete-rows`, `destructive/clear-column`, `destructive/drop-partition`, `destructive/drop-system-versioning`, `security/disable-row-level-security` and `security/no-force-row-level-security`, unless the policy's `gate` section names more rules or categories.
 
@@ -509,9 +556,10 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `complexity/parameter-count` | a routine declares more parameters than the configured limit, and the routine is new or declares more than before | both | — |
 | `complexity/statement-count` | a routine body holds more statements than the configured limit, and the routine is new or longer than before | both | — |
 | `correctness/immutable-calls-volatile` | a routine declared immutable calls something whose result changes between two calls with the same arguments | both | — |
-| `coverage/routine-body` | the migration defines a routine whose body is not analyzed, or runs a `DO` block that builds its SQL or is not written in PL/pgSQL, so a clean result says nothing about what that code does | both | — |
+| `coverage/routine-body` | the migration defines a routine whose body is not analyzed, or runs a block or another statement that builds its SQL or is not written in a language Ptah reads, so a clean result says nothing about what that code does | both | — |
 | `coverage/unmeasured-routine` | a routine body the complexity limits could not measure, such as one in a language Ptah does not split or one holding a statement it could not split | both | — |
 | `coverage/unparsed-statement` | the SQL parser could not read a statement and no server ran it, so a clean result says nothing about it | both | — |
+| `coverage/view-storage` | the migration drops a view and creates it again on an engine whose `DROP VIEW` also drops a materialized view, so the text does not say whether stored rows go with it | both | — |
 | `data-dependent/add-not-null-column` | adding a NOT NULL column without a default fails or blocks on a populated table | both | `MF103` |
 | `data-dependent/add-unique-index` | a unique index built over existing rows fails on the first duplicate, and a failed CONCURRENTLY build leaves an invalid index behind | both | `MF101` |
 | `data-dependent/alter-column-type` | a column type change can truncate or reject existing values and may rewrite the table under a lock; a clause that restates the column's current type, as the dev database records it, is not reported | both | — |
@@ -760,6 +808,7 @@ A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every
 | `coverage/routine-body` | no such statement in YQL | YQL stores no routine |
 | `coverage/unmeasured-routine` | no such statement in YQL | YQL stores no routine |
 | `coverage/unparsed-statement` | read by the provider | the rule is about Ptah's SQL parser, and YQL is read by its provider |
+| `coverage/view-storage` | no such statement in YQL | YQL has no materialized view |
 | `data-dependent/add-not-null-column` | replaced | `ydb/add-column-form`, since YDB refuses a NOT NULL column without a default even on an empty table |
 | `data-dependent/add-unique-index` | applies | `ADD INDEX ... UNIQUE` where the target adds one to an existing table; `capability/unique-index-on-existing-table` replaces it where it does not |
 | `data-dependent/alter-column-type` | no such statement in YQL | YQL changes no column type; `ALTER COLUMN ... TYPE` is a syntax error |
@@ -864,7 +913,7 @@ A YDB run reads migrations as YQL. The `YD` family above is YDB's own, and every
 - `transaction/scheme-and-data-in-one-query`
 - `ydb/add-column-form`
 
-The other 98 default to warning or info. A committed `.ptah-lint.yaml` replaces either, per rule or per category. `ptah sql lint` reads the `rules:` severities the same file sets for `capability/missing`, `correctness/index-on-undeclared-column`, `correctness/syntax-error`, `coverage/dynamic-sql`, `coverage/unanalyzed-statements`, `coverage/unsupported-statement`, `design/no-primary-key`, `naming/identifier-collision`, `naming/identifier-too-long` and `side-effect/batch-control-flow`, so the severities above are the defaults. `--disable` refuses a selector covering `correctness/syntax-error` or `coverage/unsupported-statement`: those report that the file could not be analyzed, and a run that analyzed nothing must not report clean.
+The other 99 default to warning or info. A committed `.ptah-lint.yaml` replaces either, per rule or per category. `ptah sql lint` reads the `rules:` severities the same file sets for `capability/missing`, `correctness/index-on-undeclared-column`, `correctness/syntax-error`, `coverage/dynamic-sql`, `coverage/unanalyzed-statements`, `coverage/unsupported-statement`, `design/no-primary-key`, `naming/identifier-collision`, `naming/identifier-too-long` and `side-effect/batch-control-flow`, so the severities above are the defaults. `--disable` refuses a selector covering `correctness/syntax-error` or `coverage/unsupported-statement`: those report that the file could not be analyzed, and a run that analyzed nothing must not report clean.
 
 ## Atlas check codes
 

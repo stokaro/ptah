@@ -440,31 +440,36 @@ error: error running migrations: pending migrations contain destructive statemen
 
 Use `--allow-destructive` only after you reviewed the plan and know the way back.
 
-The two points read a statement with the same code. The gate cuts a file into
-statements where `ptah migrations up` cuts it, and what the safety rating of a
-plan calls destructive, the gate refuses in a migration file:
+Both points read a statement with the same code. `ptah migrations up` refuses:
 
 - a dropped, replaced or truncated table, a dropped column or partition, and a
   cleared column;
 - a `DELETE` whose condition does not limit the rows, a `MERGE` with a `DELETE`
   arm, and MariaDB's `ALTER IGNORE TABLE` with a new key;
 - a dropped object of any kind but an index, a temporary object and a workload;
-- a dropped constraint or `NOT NULL`, and row-level security turned off.
+- `DROP CONSTRAINT`, `DROP NOT NULL`, and row-level security turned off.
 
-A `DROP VIEW` without `CASCADE` is not refused where the same file creates the
-view again. A `DROP TRIGGER` before a `CREATE TRIGGER` is: a row written between
-the two misses the trigger. A `DELETE`, a `CLEAR COLUMN` or a dropped partition
-of a table the same file creates is not refused.
+`up` runs a drop that loses nothing: of a table the file created, and of a
+view, a routine or a trigger the file creates again.
+[A drop that loses nothing](../../reference/lint-rules/#a-drop-that-loses-nothing)
+lists the kinds, the drops that stay refused, and the planned changes that only
+`--check-destructive` refuses.
 
-Both points read the PL/pgSQL of a PostgreSQL `DO` block. A `DROP TABLE` in a
-branch, a loop or the text of an `EXECUTE` is refused, whether or not its
-condition holds when the block runs. In text the block builds, such as
-`EXECUTE format('DROP TABLE %I', name)`, only the literal words are read, and
-`coverage/routine-body` says so, as it does for a block in another language.
-The PostgreSQL locking and rewrite rules do not read a `DO` block.
+What a statement runs beside its own words counts: the body of a PostgreSQL
+`DO` block, an Oracle anonymous block or a MariaDB block outside a routine, a
+prepared text, an `EXPLAIN ANALYZE`. A `DROP TABLE` in a branch is refused
+whatever its condition.
 
-A `CALL`, a `SELECT` of a function and SQL Server's `EXEC` of a procedure or a
-variable pass the gate, whatever they start.
+`up` runs these statements, since neither point can read them:
+
+- a `CALL`, an `EXEC` or a `SELECT` of a routine, whose body is not read, and a
+  `DO` block in a language other than PL/pgSQL;
+- SQL built when it runs: of `EXECUTE format('DROP TABLE %I', name)` the literal
+  words count, of `EXEC(@sql)` nothing does;
+- a ClickHouse `DROP VIEW` before a `CREATE VIEW`, where the view may be a
+  materialized one with its own rows.
+
+Lint reports the last two as `coverage/routine-body` and `coverage/view-storage`.
 
 `ptah migrations up` always loads and validates the conventional
 `<migrations-dir>/.ptah-lint.yaml`; when the apply-time gate is active, it
