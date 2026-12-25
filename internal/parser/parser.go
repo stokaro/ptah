@@ -4456,9 +4456,11 @@ func (p *Parser) collectTypeParameters(typeName string) string {
 		case p.current.MatchOperatorValue(")"):
 			parenCount--
 		}
-		// No catalog reports a comment, and a line comment would comment out
-		// what a rewrite of the type puts behind it.
-		if p.current.Type == lexer.TokenComment {
+		// The catalog of a server that stores a type of its own holds no
+		// comment, and a line comment would comment out what a rewrite of the
+		// type puts behind it. An engine that stores the text as written, as
+		// SQLite does, keeps the comment and reads the affinity from it.
+		if p.current.Type == lexer.TokenComment && !p.target.typesAsWritten {
 			typeName += " "
 		} else {
 			typeName += p.current.Value

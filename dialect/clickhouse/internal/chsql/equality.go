@@ -71,8 +71,7 @@ func SameExpression(a, b string) bool { return slices.Equal(expressionTokens(a),
 // 26.12, the server refuses a key that holds `n.v` in backticks, n.v without
 // them and n.v with each part in backticks as duplicate expressions.
 func SameKey(a, b string) bool {
-	a, b = joinedNames(a), joinedNames(b)
-	if slices.Equal(keyTokens(a), keyTokens(b)) {
+	if slices.Equal(keyTokens(joinedNames(a)), keyTokens(joinedNames(b))) {
 		return true
 	}
 	left, right := keyItems(a), keyItems(b)

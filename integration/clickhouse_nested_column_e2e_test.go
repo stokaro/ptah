@@ -99,6 +99,46 @@ func TestApplyClickHouseNestedColumnE2E(t *testing.T) {
 	}
 }
 
+// TestApplyClickHouseExcludedNestedColumnE2E leaves a Nested column out of an
+// apply whose file declares it with other elements, declares it as an array, or
+// does not have it. The database holds the column in parts with rows in them, and
+// each run keeps the parts, their index and the rows. An exclusion that took
+// out the declared column alone would drop both parts.
+func TestApplyClickHouseExcludedNestedColumnE2E(t *testing.T) {
+	c := qt.New(t)
+	for _, server := range nestedServers(c) {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := createdDevDialectDatabase(c, server.url, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			file := filepath.Join(c.TempDir(), "schema.sql")
+			apply := func(columns string, flags ...string) {
+				c.Helper()
+				schema := "CREATE TABLE events (id UInt64" + columns + ") ENGINE = MergeTree ORDER BY id;\n"
+				c.Assert(os.WriteFile(file, []byte(schema), 0o600), qt.IsNil)
+				applied := runPtahIn(c, append([]string{"schema", "apply", "--db-url", database, "--schema-file", file, "--auto-approve"}, flags...)...)
+				c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			}
+			apply(", tags Nested(name String, value UInt8), INDEX by_name tags.name TYPE bloom_filter GRANULARITY 1")
+			_, err := connectDevDialect(c, database).ExecContext(c.Context(), "INSERT INTO events VALUES (1, ['a'], [2])")
+			c.Assert(err, qt.IsNil)
+
+			apply(", tags Nested(name String, value UInt16, extra String), k1 UInt8", "--exclude", "events.tags")
+			apply(", `tags.name` Array(String), k1 UInt8, k2 UInt8", "--exclude", "events.tags")
+			apply(", k1 UInt8, k2 UInt8, k3 UInt8", "--exclude", "events.tags")
+
+			c.Assert(catalogReadBack(c, database, []string{
+				nestedColumnsRead,
+				"SELECT toString((tags.name, tags.value)) FROM events",
+				"SELECT name FROM system.data_skipping_indices WHERE database = currentDatabase() AND table = 'events'",
+			}), qt.DeepEquals, [][]string{
+				{"id UInt64", "k1 UInt8", "k2 UInt8", "k3 UInt8", "tags.name Array(String)", "tags.value Array(UInt8)"},
+				{"(['a'],[2])"},
+				{"by_name"},
+			})
+		})
+	}
+}
+
 // TestApplyClickHouseNestedColumnKeptWholeE2E applies a Nested column in a
 // session with flatten_nested = 0, which keeps it as one column. The comparison
 // reads the shape the table holds, so it plans nothing in this session and in

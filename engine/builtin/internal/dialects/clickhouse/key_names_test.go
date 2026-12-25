@@ -453,3 +453,17 @@ func TestRender_AQuotedNotRendersWhereTheTargetKeepsIt(t *testing.T) {
 		})
 	}
 }
+
+// Each part of a dotted name may have its own quotes: `n`.`v` and n.v name one
+// column, so the primary key is a prefix of the sorting key.
+func TestCreateTable_ADottedKeyNameInOtherQuotesIsAPrefix(t *testing.T) {
+	c := qt.New(t)
+	tbl := ast.NewCreateTable("t").
+		AddColumn(ast.NewColumn("id", "BIGINT").SetNotNull()).
+		AddColumn(ast.NewColumn("n", "Nested(v UInt8)").SetNotNull())
+	tbl.SetOption("ENGINE", "MergeTree")
+	tbl.SetOption("ORDER_BY", "(n.v, id)")
+	tbl.SetOption("PRIMARY_KEY", "`n`.`v`")
+
+	c.Assert(render(t, tbl), qt.Contains, "ORDER BY (n.v, id) PRIMARY KEY (`n`.`v`)")
+}

@@ -192,3 +192,50 @@ func TestProjectTableCreations_StatesNullabilityWithAnExcludedFacet(t *testing.T
 	c.Assert(projected.Tables[0].ColumnNullability, qt.DeepEquals, map[string]bool{"d": false})
 	c.Assert(prepared.Tables[0].ColumnNullability, qt.DeepEquals, map[string]bool{"d": false})
 }
+
+// tupleKeyDeclaration sorts a table by an element of the Tuple column t, named
+// or given by its position.
+func tupleKeyDeclaration(element string) schemacapture.TableDeclaration {
+	declaration := keyNullabilityDeclaration("")
+	declaration.Table.Facets = must.Must(schemaext.NewFacets(&chschema.DesiredTable{
+		Engine:  chschema.Setting{State: chschema.Explicit, Value: "MergeTree"},
+		OrderBy: chschema.Setting{State: chschema.Explicit, Value: "(id, " + element + ")"},
+	}))
+	declaration.Fields = append(declaration.Fields, schemamodel.Field{Name: "t", Type: "Tuple(x String)"})
+	return declaration
+}
+
+// The server marks no column for a key over a Tuple element given by its name.
+// Both sides of a comparison say so: the declared one and the one a file stands
+// for, or a file would differ from itself.
+func TestKeyOverATupleElement(t *testing.T) {
+	for _, test := range []struct {
+		name, element string
+		inKey         bool
+		columns       []string
+	}{
+		{name: "by its name", element: "t.x", columns: []string{"id"}},
+		{name: "by its position", element: "t.1", inKey: true, columns: []string{"id", "t"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			subject := objectidentity.NewBuilder(identifier.ForDialect("clickhouse")).TableParts("", "events")
+			declaration := tupleKeyDeclaration(test.element)
+
+			prepared, err := (chprepare.Service{}).PrepareTables(t.Context(), schemapreparation.Request{Target: "clickhouse", Tables: []schemapreparation.Table{{
+				Subject: subject, Desired: declaration, CurrentKnowledge: schemaext.Knowledge{State: schemaext.Absent},
+			}}})
+			c.Assert(err, qt.IsNil)
+			created, err := (chprepare.Service{}).ProjectTableCreations(t.Context(), schemaprojection.TableCreationRequest{
+				Target: "clickhouse", Identifiers: identifier.ForDialect("clickhouse"),
+				Tables: []schemaprojection.TableCreationInput{{Subject: subject, Declaration: declaration}},
+			})
+			c.Assert(err, qt.IsNil)
+
+			fields := prepared.Tables[0].Desired.Fields
+			c.Assert(fields[len(fields)-1].Name, qt.Equals, "t")
+			c.Assert(fields[len(fields)-1].Primary, qt.Equals, test.inKey)
+			c.Assert(created.Tables[0].ColumnPrimaryKeys, qt.DeepEquals, test.columns)
+		})
+	}
+}

@@ -1661,8 +1661,12 @@ The rows keep their pairs, and the new array gets an empty value for each of the
 - A key, an index and a `CHECK` name an element as `tags.name`, with or without
   backticks.
 - A session with `flatten_nested = 0` keeps the column whole. Ptah reads which of
-  the two forms the table has, so a table created that way converges too, and an
-  added element is planned as `MODIFY COLUMN` on the whole column.
+  the two forms the table has, so a table created that way converges too. An
+  added element is then planned as `MODIFY COLUMN` on the whole column. When the
+  table has rows, that change needs `--allow-value-rounding`.
+- `--exclude events.tags` leaves out every array of the column, also where the file
+  declares the arrays. A pattern that matches only one array, such as
+  `events.*name`, needs a file that declares the arrays.
 - Only a column whose own type is `Nested` is stored in parts. A `Nested` inside an
   `Array`, a `Tuple` or another `Nested` stays one value.
 

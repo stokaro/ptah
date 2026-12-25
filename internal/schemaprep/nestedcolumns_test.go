@@ -63,7 +63,8 @@ func TestNestedColumnsApart_ExpandsEmbeddedFields(t *testing.T) {
 		EmbeddedFields: []schemamodel.EmbeddedField{{StructName: "Event", Mode: "inline", EmbeddedTypeName: "Tagged"}},
 	}
 
-	apart := schemaprep.NestedColumnsApart(desired, platform.ClickHouse, nil)
+	heldOf := map[string][]string{"Event": {"tags.name"}}
+	apart := schemaprep.NestedColumnsApart(desired, platform.ClickHouse, func(field schemamodel.Field) []string { return heldOf[field.StructName] })
 
 	owned := slices.DeleteFunc(
 		schemamodel.ProcessEmbeddedFields(apart.EmbeddedFields, apart.Fields),
@@ -129,6 +130,29 @@ func TestNestedColumnsApart_OnePartCarriesTheCheck(t *testing.T) {
 			c.Assert(checked[0].Name, qt.Equals, test.wantPart)
 			c.Assert(checked[0].CheckName, qt.Equals, test.wantName)
 			c.Assert(checked[0].CheckNameDerived, qt.Equals, test.wantDerived)
+		})
+	}
+}
+
+// A part is named after the column that holds it, and an index reports its key
+// in quotes.
+func TestNestedColumnHolders(t *testing.T) {
+	tests := []struct {
+		name, column, dialect string
+		want                  []string
+	}{
+		{name: "a part", column: "tags.name", dialect: platform.ClickHouse, want: []string{"tags"}},
+		{name: "a part of a column with a dot", column: "a.tags.name", dialect: platform.ClickHouse, want: []string{"a", "a.tags"}},
+		{name: "a part in quotes", column: "`tags.a b`", dialect: platform.ClickHouse, want: []string{"tags", "tags.a b"}},
+		{name: "a column of its own", column: "tags", dialect: platform.ClickHouse},
+		{name: "an expression", column: "lower(`tags`)", dialect: platform.ClickHouse},
+		{name: "another engine", column: "tags.name", dialect: platform.Postgres},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(schemaprep.NestedColumnHolders(test.column, test.dialect), qt.DeepEquals, test.want)
 		})
 	}
 }

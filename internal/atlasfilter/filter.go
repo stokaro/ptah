@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/featureselect"
 	"ptah.run/internal/indexbacking"
 	"ptah.run/internal/mysqlname"
+	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableref"
 )
@@ -1209,6 +1210,19 @@ func (s *exclusionState) childNameCandidates(schema, table, child string) []stri
 	return tableChildNameCandidates(s.effectiveSchema(schema), table, child)
 }
 
+// columnNameCandidates are the names a selector can name a column by: its own,
+// and the name of the Nested column a server may hold it as a part of. A
+// declared ClickHouse column n is the columns n.a and n.b of the database, so a
+// selector of n has to leave both out: an exclusion that left out only the
+// declared column would plan to drop the parts with the values they hold.
+func (s *exclusionState) columnNameCandidates(schema, table, column string) []string {
+	candidates := s.childNameCandidates(schema, table, column)
+	for _, holder := range schemaprep.NestedColumnHolders(column, s.dialect) {
+		candidates = append(candidates, s.childNameCandidates(schema, table, holder)...)
+	}
+	return candidates
+}
+
 // filterSchemas subtracts the schemas an exclude selector names.
 //
 // Schemas were the last collection this package cloned and never offered to
@@ -1298,14 +1312,14 @@ func (s *exclusionState) filterTables(tables []catalog.Table) []catalog.Table {
 // no keep decision changes.
 func (s *exclusionState) noteColumnSelectors(table catalog.Table) {
 	for _, column := range table.Columns {
-		s.matches("column", s.childNameCandidates(table.Schema, table.Name, column.Name)...)
+		s.matches("column", s.columnNameCandidates(table.Schema, table.Name, column.Name)...)
 	}
 }
 
 func (s *exclusionState) filterColumns(table catalog.Table, columns []catalog.Column) []catalog.Column {
 	result := make([]catalog.Column, 0, len(columns))
 	for _, column := range columns {
-		columnNames := s.childNameCandidates(table.Schema, table.Name, column.Name)
+		columnNames := s.columnNameCandidates(table.Schema, table.Name, column.Name)
 		if s.matches("column", columnNames...) {
 			s.excludeColumn(table.Schema, table.Name, column.Name)
 			continue
@@ -1933,6 +1947,9 @@ func (s *exclusionState) filterGeneratedFields(
 		table, ok := tables[field.StructName]
 		if !ok {
 			s.noteGeneratedChild("column", field.StructName, "", field.Name)
+			for _, holder := range schemaprep.NestedColumnHolders(field.Name, s.dialect) {
+				s.noteGeneratedChild("column", field.StructName, "", holder)
+			}
 			continue
 		}
 		if s.generatedFieldExcluded(table, field.Name) {
@@ -2587,19 +2604,21 @@ func (s *exclusionState) excludeColumn(schema, table, column string) {
 
 func (s *exclusionState) anyColumnExcluded(schema, table string, columns []string) bool {
 	for _, column := range columns {
-		key, ok := columnIdentityKey(schema, table, column)
-		if !ok {
-			continue
-		}
-		if _, excluded := s.excludedColumns[key]; excluded {
-			return true
+		for _, name := range append(schemaprep.NestedColumnHolders(column, s.dialect), column) {
+			key, ok := columnIdentityKey(schema, table, name)
+			if !ok {
+				continue
+			}
+			if _, excluded := s.excludedColumns[key]; excluded {
+				return true
+			}
 		}
 	}
 	return false
 }
 
 func (s *exclusionState) generatedFieldExcluded(table schemamodel.Table, column string) bool {
-	return s.matches("column", s.childNameCandidates(table.Schema, table.Name, column)...)
+	return s.matches("column", s.columnNameCandidates(table.Schema, table.Name, column)...)
 }
 
 func (s *exclusionState) generatedColumnExcluded(table schemamodel.Table, column string) bool {

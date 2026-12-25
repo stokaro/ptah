@@ -2,8 +2,10 @@ package schemaprep
 
 import (
 	"slices"
+	"strings"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chtype"
 )
 
@@ -135,6 +137,30 @@ func NestedPartNames(column, typ, dialect string) []string {
 		parts = append(parts, NestedColumnName(column, element.Name))
 	}
 	return parts
+}
+
+// NestedColumnHolders returns the names a Nested column can have that a server of
+// dialect stores a part of under the name column, the shortest first: a for
+// a.b, and a and a.b for a.b.c. A catalog reports the key of an index over one
+// part as an expression, `a.b` in quotes, so a quoted name is read first, and
+// the name it spells ends the answer. It returns nil for a bare name without a
+// dot and for a dialect that splits no such column.
+func NestedColumnHolders(column, dialect string) []string {
+	if !describe(dialect).splitsNestedColumns {
+		return nil
+	}
+	if strings.HasPrefix(column, "`") {
+		if name, single := chcolumn.UnquoteIdentifier(column); single {
+			return append(NestedColumnHolders(name, dialect), name)
+		}
+	}
+	var holders []string
+	for i, char := range column {
+		if char == '.' && i > 0 {
+			holders = append(holders, column[:i])
+		}
+	}
+	return holders
 }
 
 // NestedColumnName is the name of the column a server stores for an element of

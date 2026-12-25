@@ -86,6 +86,11 @@ func TestClickHouseNestedColumn(t *testing.T) {
 			held: whole, want: []string{"ALTER TABLE `events` MODIFY COLUMN `tags` Nested(name String, value UInt32, extra String)"},
 		},
 		{
+			name: "a column held whole beside one named like a part", tags: schemamodel.Field{Type: pairs},
+			held: slices.Concat(whole, []catalog.Column{nestedPart("tags.extra", "Array(String)")}),
+			want: []string{"ALTER TABLE `events` DROP COLUMN `tags.extra`"},
+		},
+		{
 			name: "a column the table lacks", tags: schemamodel.Field{Type: pairs},
 			want: []string{"ALTER TABLE `events` ADD COLUMN `tags` Nested(name String, value UInt32)"},
 		},
@@ -105,4 +110,26 @@ func TestClickHouseNestedColumn(t *testing.T) {
 			c.Assert(desired.Fields[1].Name, qt.Equals, "tags")
 		})
 	}
+}
+
+// Tables of one name in two databases each keep the shape they have.
+func TestClickHouseNestedColumn_ReadsTheTableOfItsDatabase(t *testing.T) {
+	c := qt.New(t)
+	runtime := must.Must(builtin.New())
+	const pairs = "Nested(name String, value UInt32)"
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{Schema: "a", Name: "events", StructName: "A"}, {Schema: "b", Name: "events", StructName: "B"}},
+		Fields: []schemamodel.Field{
+			{Name: "id", StructName: "A", Type: "UInt64", Primary: true}, {Name: "tags", StructName: "A", Type: pairs},
+			{Name: "id", StructName: "B", Type: "UInt64", Primary: true}, {Name: "tags", StructName: "B", Type: pairs},
+		},
+	}
+	held := nestedDatabase(c, []catalog.Column{nestedPart("tags.name", "Array(String)"), nestedPart("tags.value", "Array(UInt32)")})
+	held.Tables = append(held.Tables, nestedDatabase(c, []catalog.Column{nestedPart("tags", pairs)}).Tables...)
+	held.Tables[0].Schema, held.Tables[1].Schema = "a", "b"
+
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, held, "clickhouse", runtime)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.TablesModified, qt.HasLen, 0)
 }

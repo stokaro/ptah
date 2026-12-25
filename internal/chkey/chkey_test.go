@@ -52,6 +52,7 @@ func TestPrimaryKeyColumns_HappyPath(t *testing.T) {
 		{name: "a subscript of a part", overrides: map[string]string{"order_by": "tags.name[n]"}, want: map[string]bool{"tags.name": true, "n": true}},
 		{name: "a tuple element by its name", overrides: map[string]string{"order_by": "(t.n, lower(t.ts))"}, want: make(map[string]bool)},
 		{name: "a tuple element by its position", overrides: map[string]string{"order_by": "t.1"}, want: map[string]bool{"t": true}},
+		{name: "a part in quotes of a column kept whole", overrides: map[string]string{"order_by": "`n.count`"}, want: make(map[string]bool)},
 		{name: "a name that is no column", overrides: map[string]string{"order_by": "tuple()"}, want: make(map[string]bool)},
 	}
 	for _, test := range tests {
@@ -100,6 +101,8 @@ func TestReferencedColumns_HappyPath(t *testing.T) {
 		{name: "a tuple element", clause: "(t.x, id)", want: map[string]bool{"t": true, "id": true}},
 		{name: "a part of a Nested column", clause: "arraySum(tags.value)", want: map[string]bool{"tags.value": true}},
 		{name: "a Nested column kept whole", clause: "arraySum(tags.count)", want: map[string]bool{"tags": true}},
+		{name: "a part of a Nested column kept whole, in quotes", clause: "arraySum(`tags.count`)", want: map[string]bool{"tags": true}},
+		{name: "a name no column begins", clause: "`n.count`", want: make(map[string]bool)},
 		{name: "an empty clause", want: make(map[string]bool)},
 	}
 	for _, test := range tests {

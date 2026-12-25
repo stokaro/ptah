@@ -276,8 +276,8 @@ func refuseUndeclaredKeyColumns(request featureplan.Request, captured capturedIn
 	builder := objectidentity.NewBuilder(request.Identifiers)
 	table := captured.table.Subject
 	declared := make(map[objectidentity.Key]bool, len(captured.table.Desired.Fields))
-	for _, field := range captured.table.Desired.Fields {
-		declared[builder.ColumnParts(table.Schema.Source, table.Name.Source, field.Name).Key()] = true
+	for _, column := range schemaprep.ReadableColumns(captured.table.Desired.Fields, platform.ClickHouse) {
+		declared[builder.ColumnParts(table.Schema.Source, table.Name.Source, column).Key()] = true
 	}
 	for _, column := range chkey.PlainColumnReferences(expression) {
 		if !declared[builder.ColumnParts(table.Schema.Source, table.Name.Source, column).Key()] {

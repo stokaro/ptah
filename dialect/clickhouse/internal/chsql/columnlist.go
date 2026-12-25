@@ -53,29 +53,15 @@ func primaryKeyAt(element string) func(int) bool {
 func sameColumnList(declared, held string) bool {
 	wantColumns, wantOthers := listElements(declared)
 	haveColumns, haveOthers := listElements(held)
-	want, have := readListColumns(wantColumns), readListColumns(haveColumns)
-	return slices.EqualFunc(partsBeside(want, have), partsBeside(have, want), sameColumn) &&
+	return slices.EqualFunc(readListColumns(wantColumns), readListColumns(haveColumns), sameColumn) &&
 		slices.EqualFunc(wantOthers, haveOthers, sameOtherElement)
 }
 
-// partsBeside returns columns with each Nested column that other has no column
-// of the same name for replaced by its parts.
-func partsBeside(columns, other []listColumn) []listColumn {
-	var result []listColumn
-	for _, column := range columns {
-		if slices.ContainsFunc(other, func(beside listColumn) bool { return beside.name == column.name }) {
-			result = append(result, column)
-			continue
-		}
-		result = append(result, column.parts()...)
-	}
-	return result
-}
-
+// readListColumns reads the columns of a list, a Nested column as its parts.
 func readListColumns(elements []string) []listColumn {
-	columns := make([]listColumn, len(elements))
-	for i, element := range elements {
-		columns[i] = readListColumn(element)
+	columns := make([]listColumn, 0, len(elements))
+	for _, element := range elements {
+		columns = append(columns, readListColumn(element).parts()...)
 	}
 	return columns
 }

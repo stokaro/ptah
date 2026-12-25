@@ -10,7 +10,7 @@ import (
 	"ptah.run/internal/parser"
 )
 
-// A comment inside a type is no part of it: no catalog reports one, and a line
+// A comment inside a type is no part of it: ClickHouse reports none, and a line
 // comment kept in the text would comment out the rest of a statement that
 // writes the type on one line.
 func TestParseColumnType_LeavesCommentsOut(t *testing.T) {
@@ -36,4 +36,19 @@ func TestParseColumnType_LeavesCommentsOut(t *testing.T) {
 			c.Assert(statements.Statements[0].(*ast.CreateTableNode).Columns[0].Type, qt.Equals, test.want)
 		})
 	}
+}
+
+// SQLite stores the text of a type as written and reads the affinity of the
+// column from it, also from a comment, so the comment stays.
+func TestParseColumnType_KeepsACommentTheEngineStores(t *testing.T) {
+	c := qt.New(t)
+
+	statements, err := parser.NewParser(
+		"CREATE TABLE t (a DECIMAL(10 /* digits before the point */, 2))",
+		parser.WithDialect(platform.SQLite),
+	).Parse()
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements.Statements, qt.HasLen, 1)
+	c.Assert(statements.Statements[0].(*ast.CreateTableNode).Columns[0].Type, qt.Equals, "DECIMAL(10 /* digits before the point */, 2)")
 }

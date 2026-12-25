@@ -53,20 +53,47 @@ func PrimaryKeyColumns(table schemamodel.Table, columns []string) (map[string]bo
 // [ReferencedColumns] holds t.
 func KeyColumns(clause string, columns []string) map[string]bool {
 	known := knownColumns(columns)
-	return namedColumns(columnTokens(clause, known), known, readsNamedPart)
+	return namedColumns(columnTokens(clause, known), exactColumn(known), readsNamedPart)
 }
 
 // ReferencedColumns identifies declared columns used by a key expression.
 // An empty clause has no columns; it does not imply an inherited key.
+//
+// A name in one pair of quotes that no column has, `n.b`, reads the column n
+// where there is one: the server stores a Nested column n in such parts.
 func ReferencedColumns(clause string, columns []string) map[string]bool {
 	known := knownColumns(columns)
-	return namedColumns(columnTokens(clause, known), known, func([]lexer.Token, int) bool { return false })
+	return namedColumns(columnTokens(clause, known), columnOrHolder(known), func([]lexer.Token, int) bool { return false })
 }
 
-// namedColumns returns the columns of known that tokens name, without a
-// function name, the part of a column written after a dot, and each name skip
-// leaves out.
-func namedColumns(tokens []lexer.Token, known map[string]string, skip func(tokens []lexer.Token, i int) bool) map[string]bool {
+// exactColumn finds the column of known that has the name.
+func exactColumn(known map[string]string) func(name string) (string, bool) {
+	return func(name string) (string, bool) {
+		column, found := known[name]
+		return column, found
+	}
+}
+
+// columnOrHolder finds the column of known that has the name, or else the one
+// with the longest name that ends at a dot of it.
+func columnOrHolder(known map[string]string) func(name string) (string, bool) {
+	return func(name string) (string, bool) {
+		column, found := known[name]
+		for end := strings.LastIndex(name, "."); !found && end > 0; end = strings.LastIndex(name[:end], ".") {
+			column, found = known[name[:end]]
+		}
+		return column, found
+	}
+}
+
+// namedColumns returns the columns that tokens name, as column finds them by
+// name, without a function name, the part of a column written after a dot, and
+// each name skip leaves out.
+func namedColumns(
+	tokens []lexer.Token,
+	column func(name string) (string, bool),
+	skip func(tokens []lexer.Token, i int) bool,
+) map[string]bool {
 	used := make(map[string]bool)
 	for i, token := range tokens {
 		if !isIdentifier(token) || i > 0 && tokens[i-1].MatchOperatorValue(".") {
@@ -75,7 +102,7 @@ func namedColumns(tokens []lexer.Token, known map[string]string, skip func(token
 		if i+1 < len(tokens) && tokens[i+1].MatchOperatorValue("(") || skip(tokens, i) {
 			continue
 		}
-		if name, found := known[unquote(token.Value)]; found {
+		if name, found := column(unquote(token.Value)); found {
 			used[name] = true
 		}
 	}
@@ -107,9 +134,10 @@ func columnTokens(clause string, known map[string]string) []lexer.Token {
 	for i := 0; i < len(tokens); i++ {
 		token, last := tokens[i], i
 		if isIdentifier(token) {
-			name := unquote(token.Value)
+			parts := []string{unquote(token.Value)}
 			for end := i + 2; end < len(tokens) && tokens[end-1].MatchOperatorValue(".") && isIdentifier(tokens[end]); end += 2 {
-				name += "." + unquote(tokens[end].Value)
+				parts = append(parts, unquote(tokens[end].Value))
+				name := strings.Join(parts, ".")
 				if _, found := known[name]; found {
 					token.Type, token.Value, token.End, last = lexer.TokenIdentifier, name, tokens[end].End, end
 				}
@@ -119,6 +147,25 @@ func columnTokens(clause string, known map[string]string) []lexer.Token {
 		i = last
 	}
 	return joined
+}
+
+// DottedName returns the name that expression spells in more than one part,
+// n.v for `n`.`v`, and false for any other expression.
+func DottedName(expression string) (string, bool) {
+	tokens := significantTokens(expression)
+	if len(tokens) < 3 || len(tokens)%2 == 0 {
+		return "", false
+	}
+	var parts []string
+	for i, token := range tokens {
+		switch {
+		case i%2 == 1 && !token.MatchOperatorValue("."), i%2 == 0 && !isIdentifier(token):
+			return "", false
+		case i%2 == 0:
+			parts = append(parts, unquote(token.Value))
+		}
+	}
+	return strings.Join(parts, "."), true
 }
 
 // significantTokens lexes clause as ClickHouse SQL, without whitespace and

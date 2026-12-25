@@ -291,6 +291,7 @@ func TestIndexSettingsPlanWritesTheDeclaredExpression(t *testing.T) {
 		{name: "a tuple key the catalog reports as a list", captured: []string{"a, b"}, parts: []schemamodel.IndexPart{{Expr: "a, b"}}, want: "(a, b)"},
 		{name: "a tuple key declared as fields", captured: []string{"a, b"}, fields: []string{"a", "b"}, want: "(`a`, `b`)"},
 		{name: "a changed column", captured: []string{"a"}, fields: []string{"b"}, want: "`b`"},
+		{name: "a part of a Nested column", captured: []string{"a"}, fields: []string{"n.v"}, want: "`n.v`"},
 		{name: "an expression part", captured: []string{"lower(payload)"}, parts: []schemamodel.IndexPart{{Expr: "upper(payload)"}}, want: "upper(payload)"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -298,7 +299,8 @@ func TestIndexSettingsPlanWritesTheDeclaredExpression(t *testing.T) {
 			request := indexRequest(c)
 			request.CommonSteps = nil
 			request.Tables[0].Desired.Fields = append(request.Tables[0].Desired.Fields,
-				schemamodel.Field{StructName: "Event", Name: "a", Type: "String"}, schemamodel.Field{StructName: "Event", Name: "b", Type: "String"})
+				schemamodel.Field{StructName: "Event", Name: "a", Type: "String"}, schemamodel.Field{StructName: "Event", Name: "b", Type: "String"},
+				schemamodel.Field{StructName: "Event", Name: "n", Type: "Nested(v UInt8)"})
 			request.Tables[0].Current.Indexes[0].Columns, request.Tables[0].Current.Indexes[0].Parts = test.captured, reportedKey(test.captured...)
 			request.Tables[0].Desired.Indexes[0].Fields = test.fields
 			request.Tables[0].Desired.Indexes[0].Parts = test.parts
