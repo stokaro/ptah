@@ -46,6 +46,9 @@ var (
 	qualifiedCollations = descriptortable.New(func(described descriptor.Dialect) bool {
 		return described.Grammar.Columns.QualifiedCollations
 	})
+	niladicFunctions = descriptortable.New(func(described descriptor.Dialect) []string {
+		return described.Grammar.Columns.NiladicFunctions
+	})
 	sequencePseudocolumns = descriptortable.New(func(described descriptor.Dialect) []string {
 		return described.Grammar.Columns.SequencePseudocolumns
 	})

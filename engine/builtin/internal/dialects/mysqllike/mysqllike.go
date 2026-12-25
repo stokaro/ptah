@@ -220,6 +220,8 @@ func isMySQLTemporalDefaultExpression(columnType, value string) bool {
 
 // escapeIdentifier and escapeQualifiedIdentifier quote as the MySQL owner's
 // index writer does, so the two cannot spell one name differently.
+// escapeIdentifierList is for column names; a list of tables, whose names may
+// be qualified, takes escapeQualifiedIdentifierList.
 func escapeIdentifier(identifier string) string {
 	return mysqlrender.QuoteIdentifier(identifier)
 }
@@ -229,6 +231,14 @@ func escapeQualifiedIdentifier(identifier string) string {
 }
 
 func escapeIdentifierList(identifiers []string) []string {
+	escaped := make([]string, len(identifiers))
+	for i, identifier := range identifiers {
+		escaped[i] = escapeIdentifier(identifier)
+	}
+	return escaped
+}
+
+func escapeQualifiedIdentifierList(identifiers []string) []string {
 	escaped := make([]string, len(identifiers))
 	for i, identifier := range identifiers {
 		escaped[i] = escapeQualifiedIdentifier(identifier)
@@ -733,7 +743,7 @@ func (r *Renderer) renderDropTable(node *ast.DropTableNode) error {
 		parts = append(parts, "IF EXISTS")
 	}
 
-	parts = append(parts, strings.Join(escapeIdentifierList(node.TableNames()), ", "))
+	parts = append(parts, strings.Join(escapeQualifiedIdentifierList(node.TableNames()), ", "))
 
 	// MariaDB doesn't support CASCADE for DROP TABLE like PostgreSQL
 	// Ignore the Cascade flag for MariaDB

@@ -10,6 +10,8 @@ package chtype
 
 import (
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -52,7 +54,8 @@ var directTypeMap = map[string]string{
 //
 // The matcher is intentionally narrow: it splits the type on '(' so a
 // `VARCHAR(255)` still maps to `String`, but anything that doesn't look like a
-// known SQL type is passed through untouched.
+// known SQL type is passed through untouched. What follows the parameter list
+// is part of the type, so it is read too and never dropped.
 func Map(t string) (Mapping, error) {
 	upper := strings.ToUpper(strings.TrimSpace(t))
 	if upper == "" {
@@ -72,24 +75,24 @@ func Map(t string) (Mapping, error) {
 		return Mapping{Type: strings.TrimSpace(t)}, nil
 	}
 
+	suffix := afterParameters(params)
 	if direct, ok := directTypeMap[base]; ok {
-		return Mapping{Type: direct}, nil
+		return mapDirect(upper, direct, suffix)
 	}
 
 	switch base {
 	case "SERIAL", "BIGSERIAL", "SMALLSERIAL":
 		return Mapping{}, fmt.Errorf("clickhouse: %s has no auto-increment equivalent; use UUID/Int64 + an explicit value or use a ReplacingMergeTree pattern", upper)
 	case "NUMERIC", "DECIMAL":
+		if suffix != "" {
+			return Mapping{}, unmapped(upper)
+		}
 		if params == "" {
 			return Mapping{Type: "Decimal(38, 10)"}, nil
 		}
 		return Mapping{Type: "Decimal" + params}, nil
-	case "TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE":
-		// Pin TZ-aware columns to UTC so the round-trip with a TZ-naive
-		// DateTime64 doesn't silently drop time-zone information.
-		return Mapping{Type: "DateTime64(3, 'UTC')"}, nil
-	case "TIMESTAMP", "DATETIME", "TIMESTAMP WITHOUT TIME ZONE":
-		return Mapping{Type: "DateTime64(3)"}, nil
+	case "TIMESTAMP", "TIMESTAMPTZ", "DATETIME", "TIMESTAMP WITH TIME ZONE", "TIMESTAMP WITHOUT TIME ZONE":
+		return mapTimestamp(upper)
 	case "TIME":
 		// 24.10 stores a column declared TIME as Int64, and has no type for a
 		// time of day; surface this rather than silently pick something lossy.
@@ -113,6 +116,70 @@ func Map(t string) (Mapping, error) {
 	// don't look like a CH-native composite type so users see when an unknown
 	// spelling has been forwarded as-is.
 	return Mapping{Type: t, Unrecognized: !looksNative(t)}, nil
+}
+
+// timestampName reads a portable timestamp: the name, an optional precision and
+// an optional time zone clause.
+var timestampName = regexp.MustCompile(
+	`^(TIMESTAMPTZ|TIMESTAMP|DATETIME)(\s*\([^()]*\))?(?:\s+(WITH|WITHOUT)\s+TIME\s+ZONE)?$`)
+
+// mapTimestamp writes a portable timestamp as a DateTime64 with the declared
+// number of fractional-second digits, or three where none is declared. A type
+// with a time zone is pinned to UTC, so that reading it back against a zoneless
+// DateTime64 does not lose the fact that it has one.
+func mapTimestamp(upper string) (Mapping, error) {
+	parts := timestampName.FindStringSubmatch(upper)
+	if parts == nil || parts[1] == "TIMESTAMPTZ" && parts[3] == "WITHOUT" {
+		return Mapping{}, unmapped(upper)
+	}
+	digits := uint64(3)
+	if parts[2] != "" {
+		declared := strings.TrimSpace(strings.Trim(strings.TrimSpace(parts[2]), "()"))
+		parsed, err := strconv.ParseUint(declared, 10, 8)
+		if err != nil || parsed > maxTimeDigits {
+			return Mapping{}, fmt.Errorf("clickhouse: %s: DateTime64 holds a precision from 0 to %d digits; "+
+				"declare one of those, or name the type to use in platform.clickhouse.type", upper, maxTimeDigits)
+		}
+		digits = parsed
+	}
+	if parts[1] == "TIMESTAMPTZ" || parts[3] == "WITH" {
+		return Mapping{Type: fmt.Sprintf("DateTime64(%d, 'UTC')", digits)}, nil
+	}
+	return Mapping{Type: fmt.Sprintf("DateTime64(%d)", digits)}, nil
+}
+
+// maxTimeDigits is the finest precision DateTime64 holds, nanoseconds.
+const maxTimeDigits = 9
+
+// afterParameters returns what follows the parameter list in params, the part
+// of a type that starts at its first parenthesis.
+func afterParameters(params string) string {
+	if params == "" {
+		return ""
+	}
+	return strings.TrimSpace(params[strings.LastIndex(params, ")")+1:])
+}
+
+// mapDirect applies the lookup table's answer to a type that may carry text
+// after its parameter list. A string is String whatever follows, unless that
+// makes it an array. An integer takes the SIGNED and UNSIGNED that ClickHouse
+// reads too. Anything else says something the table's type does not.
+func mapDirect(upper, direct, suffix string) (Mapping, error) {
+	integer := strings.HasPrefix(direct, "Int")
+	switch {
+	case suffix == "", direct == "String" && !strings.HasPrefix(suffix, "[") && !strings.HasPrefix(suffix, "ARRAY"):
+		return Mapping{Type: direct}, nil
+	case integer && suffix == "SIGNED":
+		return Mapping{Type: direct}, nil
+	case integer && suffix == "UNSIGNED":
+		return Mapping{Type: "U" + direct}, nil
+	}
+	return Mapping{}, unmapped(upper)
+}
+
+// unmapped refuses a portable type the map cannot write without changing it.
+func unmapped(upper string) error {
+	return fmt.Errorf("clickhouse: %s has no ClickHouse mapping; name the type to use in platform.clickhouse.type", upper)
 }
 
 // looksNative is a heuristic that recognizes common ClickHouse-native type

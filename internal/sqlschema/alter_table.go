@@ -74,6 +74,10 @@ type alterStatement struct {
 	// laterDrops are the constraint names the operations after the current
 	// one drop. See [refuseCheckNameDroppedLater].
 	laterDrops []string
+	// laterColumns are the names the operations after the current one add or
+	// rename columns to, which a key of the statement may name; see
+	// [alterTarget.keyColumns].
+	laterColumns []string
 	// clause is the index a MySQL `ADD FOREIGN KEY name (columns)` clause
 	// names, which the parser hands over as an operation of its own just
 	// before the key's, until that key takes it.
@@ -92,6 +96,23 @@ func newAlterStatement(target alterTarget, operations []ast.AlterOperation) *alt
 	statement.nextCheck = mysqlname.NextCheckNumber(target.table.Name, held)
 	statement.checkNames = slices.Concat(held, addedCheckNames(operations, target.sourcePlatform))
 	return statement
+}
+
+// laterColumnNames lists the names operations add columns under or rename
+// columns to, as the read records them.
+func laterColumnNames(operations []ast.AlterOperation, sourcePlatform string) []string {
+	var names []string
+	for _, operation := range operations {
+		switch typed := operation.(type) {
+		case *ast.AddColumnOperation:
+			if typed.Column != nil {
+				names = append(names, normalizeSQLIdentifier(sourcePlatform, typed.Column.Name))
+			}
+		case *ast.RenameColumnOperation:
+			names = append(names, normalizeSQLIdentifier(sourcePlatform, typed.NewName))
+		}
+	}
+	return names
 }
 
 // foreignKeyNames is every foreign key name the table holds: its table-level
@@ -232,6 +253,13 @@ func applyAlterColumn(target alterTarget, operation *ast.AlterColumnOperation) e
 			target.written, operation.ColumnName)
 	}
 	switch operation.Action {
+	case ast.AlterColumnSetType, ast.AlterColumnSetDefault, ast.AlterColumnDropDefault, ast.AlterColumnDropNotNull:
+		// Each of these changes what a serial type builds, not the type.
+		if err := target.expandSerialColumn(field, operation); err != nil {
+			return err
+		}
+	}
+	switch operation.Action {
 	case ast.AlterColumnSetDefault:
 		field.Default, field.DefaultSet, field.DefaultExpr = "", false, ""
 		if operation.Default != nil && operation.Default.HasLiteral() {
@@ -252,7 +280,7 @@ func applyAlterColumn(target alterTarget, operation *ast.AlterColumnOperation) e
 		field.Nullable = true
 		field.NotNullConstraintName = ""
 	case ast.AlterColumnSetType:
-		field.Type = operation.Type
+		return applySetType(target, field, operation)
 	case ast.AlterColumnAddIdentity:
 		return applyAddIdentity(target, field, operation)
 	default:
@@ -414,6 +442,7 @@ func applyDropColumn(target alterTarget, operation *ast.DropColumnOperation) err
 			target.written, operation.ColumnName, reference)
 	}
 	name := field.Name
+	delete(target.document.serialSequences, serialColumn{table: target.structName, column: name})
 	for _, database := range target.databases {
 		database.Sequences = slices.DeleteFunc(database.Sequences, func(sequence schemamodel.Sequence) bool {
 			return target.ownsSequence(sequence, field)
@@ -461,6 +490,7 @@ func applyRenameColumn(target alterTarget, operation *ast.RenameColumnOperation)
 			target.written, operation.OldName, reference)
 	}
 	oldName, newName := field.Name, normalizeSQLIdentifier(target.sourcePlatform, operation.NewName)
+	target.keepSerialSequence(field, newName)
 	var owned []*schemamodel.Sequence
 	for _, database := range target.databases {
 		for i := range database.Sequences {
@@ -483,6 +513,8 @@ func applyRenameColumn(target alterTarget, operation *ast.RenameColumnOperation)
 			target.table.PrimaryKeyParts[i].Name = newName
 		}
 	}
+	// A key an earlier operation of the statement added under the new name.
+	field.Primary = field.Primary || slices.Equal(target.table.PrimaryKey, []string{newName})
 	return nil
 }
 

@@ -317,6 +317,17 @@ func postgres() descriptor.Dialect {
 				StoredStringDefaults: true,
 				ArrayConstructors:    true,
 				QualifiedCollations:  true,
+				// Measured on PostgreSQL 16.16: each of these is a default
+				// written bare, stored and printed in upper case. SYSTEM_USER
+				// is new in PostgreSQL 16; an older server answers a column
+				// reference error. Every other word but TRUE, FALSE, NULL and
+				// the current-time keywords is one too.
+				NiladicFunctions: []string{
+					"CURRENT_CATALOG", "CURRENT_ROLE", "CURRENT_SCHEMA", "CURRENT_USER", "SESSION_USER",
+					"SYSTEM_USER", "USER",
+				},
+				BareWordRefusal: "PostgreSQL reads it as a column reference and answers cannot use column " +
+					"reference in DEFAULT expression",
 				DefaultPredicates: descriptor.DefaultPredicates{
 					Refusal: "PostgreSQL 18 reads a comparison, a shift and IS [NOT] DISTINCT FROM in a default written " +
 						"without parentheses, and answers a syntax error to every other IS test, to AND, OR and NOT, and to " +

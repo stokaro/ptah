@@ -41,6 +41,11 @@ func (c routineCursor) DefinerFallback(start int) (ast.Node, error) {
 }
 func (c routineCursor) BatchSeparator() bool     { return c.parser.isCurrentSQLServerGoBatchSeparator() }
 func (c routineCursor) Delimited(start int) bool { return c.parser.atDeclaredDelimiter(start) }
+func (c routineCursor) SingleBatch() bool        { return c.parser.singleBatch }
+func (c routineCursor) Terminated(start int) bool {
+	_, ok := c.parser.script.Statement(start)
+	return ok
+}
 func (c routineCursor) ClaimOptions(node *ast.RoutineNode, spans []routineext.OptionSpan, offset int) {
 	c.parser.claimOwnerRoutineOptions(node, spans, offset)
 }

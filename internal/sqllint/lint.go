@@ -566,7 +566,8 @@ func extensionStatementLabel(source, dialect string) string {
 }
 
 func parserOptions(opts Options, caps capability.Capabilities) []parser.Option {
-	parseOpts := []parser.Option{parser.WithSQL(opts.SQL)}
+	// Every text parsed here is one statement the splitter cut.
+	parseOpts := []parser.Option{parser.WithSQL(opts.SQL), parser.WithSingleBatch()}
 	if opts.Dialect != "" {
 		parseOpts = append(parseOpts, parser.WithDialect(opts.Dialect))
 	}

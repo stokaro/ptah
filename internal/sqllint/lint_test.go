@@ -205,6 +205,25 @@ END`,
 	c.Assert(findings[0].Message, qt.Contains, "CREATE PROCEDURE")
 }
 
+// A procedure whose body creates a table after a block is one statement, not a
+// body whose end cannot be told.
+func TestLintSource_SQLServerProcedureCreatingATableParses(t *testing.T) {
+	c := qt.New(t)
+
+	findings, err := LintSource(t.Context(), Source{
+		Name: "proc.sql",
+		SQL: `CREATE PROCEDURE [dbo].[init] AS
+IF 1 = 1 BEGIN SELECT 1 END
+CREATE TABLE staging (id int PRIMARY KEY);
+GO`,
+	}, Options{SQL: builtintest.Runtime().SQL(), Bodies: builtintest.Runtime(), Dialect: platform.SQLServer})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(findings, qt.HasLen, 1)
+	c.Assert(findings[0].Rule, qt.Equals, RuleUnsupportedStatement)
+	c.Assert(findings[0].Message, qt.Contains, "CREATE PROCEDURE")
+}
+
 func TestLintSource_UnsupportedStatementDoesNotMaskLaterDDL(t *testing.T) {
 	c := qt.New(t)
 

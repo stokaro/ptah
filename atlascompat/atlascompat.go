@@ -20,6 +20,7 @@ import (
 	"ptah.run/core/schemaprojection"
 	"ptah.run/core/schemaproperties"
 	"ptah.run/core/sqlext"
+	"ptah.run/internal/astspelling"
 	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/builtinlowering"
 	"ptah.run/internal/convert/dbschematogo"
@@ -109,6 +110,12 @@ type ParseSQLOptions struct {
 
 // ParseSQL parses SQL DDL into Ptah AST statements.
 //
+// A single name, such as a column, constraint, index or role, is returned as
+// the name it spells: `"Order"` is Order, since a renderer writes a name as it
+// stands. A table reference, or another name that may carry a schema, keeps
+// the quotes written, which the renderers read. A parse for a target that
+// folds unquoted names, such as Oracle, keeps every spelling.
+//
 // Input holding no DDL — empty text, or only whitespace, comments, and
 // semicolons — returns an empty StatementList and a nil error. Statements
 // that do not describe schema, such as DML and transaction control, are
@@ -128,7 +135,12 @@ func ParseSQL(sql string, opts ParseSQLOptions) (*ast.StatementList, error) {
 		parserOpts = append(parserOpts, parser.WithTimeout(opts.Timeout))
 	}
 	parserOpts = append(parserOpts, parser.WithSQL(opts.SQL))
-	return sqlsyntax.Parse(sql, opts.Dialect, parserOpts...)
+	list, err := sqlsyntax.Parse(sql, opts.Dialect, parserOpts...)
+	if err != nil {
+		return nil, err
+	}
+	astspelling.Decode(opts.Dialect, list)
+	return list, nil
 }
 
 // SchemaToAST converts Ptah's Go schema IR into SQL AST statements for the
