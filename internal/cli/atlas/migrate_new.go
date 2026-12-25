@@ -127,11 +127,11 @@ func atlasMigrateNewVerb() atlasVerb {
 			// Declared on the Atlas flag rather than on the native one: the
 			// native command is also reachable as `ptah migrations create`,
 			// where no Atlas default is owed, and atlas.hcl `migration.dir`
-			// and PTAH_MIGRATIONS_DIR both still win because
-			// atlasargs.withDefaultArgs only fills an absent flag.
-			atlasargs.NativeLocalDirDefault(
+			// still wins because atlasargs.withDefaultArgs only fills an absent
+			// flag.
+			atlasAdapterOnlyFlag(atlasargs.NativeLocalDirDefault(
 				"dir", "", "Migration directory", "migrations-dir", atlasDefaultMigrationDirURL,
-			),
+			)),
 			atlasMigrateDirFormatFlag("dir-format"),
 			atlasargs.NativeBool("edit", "", "Edit the created migration files", "edit"),
 		},

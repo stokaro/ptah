@@ -122,7 +122,10 @@ type DiffOptions struct {
 	// Include restricts both comparison sides to resources matched by
 	// Atlas-style include selectors.
 	Include []string
-	Policy  DiffPolicy
+	// IncludeSource names where Include was written; see
+	// [atlasfilter.Scope.IncludeSource].
+	IncludeSource string
+	Policy        DiffPolicy
 	// ProjectEnv expands env:// desired-state references in FromURLs and
 	// ToURLs.
 	ProjectEnv atlassource.ProjectEnv
@@ -853,6 +856,7 @@ func diffResolvedStates(
 	scope := atlasfilter.Scope{
 		Schemas:       prepared.schemas,
 		Include:       opts.Include,
+		IncludeSource: opts.IncludeSource,
 		Exclude:       slices.Concat(opts.Exclude, opts.ImplicitExclude),
 		DefaultSchema: defaultSchema,
 		Selections:    opts.Runtime.Selections(),
@@ -951,7 +955,9 @@ func diffResolvedStates(
 	if unvalidated != "" {
 		compared.UnvalidatedTarget = unvalidated
 	}
-	if err := reportDiffNotes(ctx, opts.Diagnostics, undecided, compared); err != nil {
+	// A database the diff policy keeps has no drop for the selection to block.
+	planned, _ := ApplyDiffPolicy(compared, opts.Policy, dialect)
+	if err := reportDiffNotes(ctx, opts.Diagnostics, undecided, planned); err != nil {
 		return comparedDiff{}, err
 	}
 	if compareOpts.ReplayedCurrent {

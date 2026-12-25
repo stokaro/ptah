@@ -66,9 +66,9 @@ and `migrate down` refuses a run with no directory at all —
 nobody named is a destructive guess.
 
 The default is a default, not a fallback. Every layer that names a directory
-outranks it — `--dir`, `PTAH_DIR`, `PTAH_MIGRATIONS_DIR`, and `atlas.hcl`
-`migration.dir` — and a `--dir` naming a directory that is not there fails
-rather than quietly reading `./migrations`:
+outranks it — `--dir`, `PTAH_DIR`, and `atlas.hcl` `migration.dir` — and a
+`--dir` naming a directory that is not there fails rather than quietly reading
+`./migrations`:
 
 ```bash
 ptah-compat migrate apply --url "$DATABASE_URL" --dir file://migrtions
@@ -84,6 +84,17 @@ The writing verbs create the directory they are pointed at, including missing
 parents: `ptah-compat migrate new add_users --dir file://db/migrations` creates
 `db` and `db/migrations`. A path component that already exists and is not a
 directory is still refused, and nothing is written.
+
+### Native environment variables
+
+No `ptah-compat migrate` verb reads the native `PTAH_MIGRATIONS_DIR`,
+`PTAH_SHADOW_DB` or `PTAH_MIGRATION_LOCK_TIMEOUT`. A directory comes from
+`--dir`, `PTAH_DIR` or `atlas.hcl`, and a dev database from `--dev-url`,
+`PTAH_DEV_URL` or `atlas.hcl`. A database comes from `--url`, `PTAH_URL` or
+`atlas.hcl`, so `migrate down --env prod` rolls back the database `prod` names
+while `PTAH_DB_URL` is exported for the native commands, as `migrate apply` and
+`migrate status` do. `migrate edit`, `migrate rebase` and `migrate rm` register
+no `--url`, so they read `PTAH_DB_URL` for their applied-version check.
 
 ## Worked example: an Atlas-format directory
 
@@ -1600,9 +1611,9 @@ ptah-compat migrate diff add_tasks_view \
 ```
 
 Selectors that select nothing on either side are refused, because an empty
-comparison would write nothing and read as synced. Atlas has no `include`
-list in `atlas.hcl` for this command, so the variable is the only spelling,
-and strict mode refuses it.
+comparison would write nothing and read as synced. The selected env's
+[`include`](../project-config/#envinclude) list is the default, and a variable
+that names a selector replaces it. Strict mode refuses both.
 
 The dev URL decides how a selector is counted, as the URL does on `schema
 apply`. A PostgreSQL dev URL without `search_path` describes the whole realm,
@@ -3085,9 +3096,9 @@ the flag.
 
 A directory named by `atlas.hcl` `migration.dir` still accepts a bare path and
 remains looser than Atlas, as tracked in
-[#1186](https://github.com/stokaro/ptah/issues/1186). `PTAH_MIGRATIONS_DIR`,
-which is the native `--migrations-dir` under its environment name, still takes a
-plain path.
+[#1186](https://github.com/stokaro/ptah/issues/1186). The native
+`PTAH_MIGRATIONS_DIR` is not read here; see
+[Native environment variables](#native-environment-variables).
 
 ### A migration name cannot contain a path separator
 

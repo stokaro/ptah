@@ -247,21 +247,6 @@ func TestCompatMigrateWrite_SpellingsTheCommunityBinaryAcceptsStillWrite(t *test
 			},
 		},
 		{
-			// PTAH_MIGRATIONS_DIR is the NATIVE --migrations-dir under the
-			// environment prefix cmdadapter installs on the forwarded target. It
-			// takes a plain path and the community binary has no spelling for it
-			// at all, so a rule read off that binary must not reach it.
-			name: "PTAH_MIGRATIONS_DIR carries a bare path",
-			spell: func(root string) atlasWriteInvocation {
-				dir := filepath.Join(root, "mig")
-				return atlasWriteInvocation{
-					env:  map[string]string{"PTAH_MIGRATIONS_DIR": dir},
-					args: []string{"migrate", "new", "demo"},
-					dir:  dir,
-				}
-			},
-		},
-		{
 			name: "atlas.hcl names the directory as a file:// URL",
 			spell: func(root string) atlasWriteInvocation {
 				return atlasWriteInvocation{

@@ -82,9 +82,22 @@ func RefuseEmptyEnv(flags *pflag.FlagSet, name string, rule envbinding.EmptyRule
 	return envbinding.RefuseEmpty(flag, rule)
 }
 
+// ReadEnvWhole makes the variable of a repeatable flag one value rather than a
+// list, for a flag whose value holds commas; see [envbinding.ReadWhole].
+func ReadEnvWhole(flags *pflag.FlagSet, name string) error {
+	flag := flags.Lookup(name)
+	if flag == nil {
+		return fmt.Errorf("flag %q does not exist", name)
+	}
+	envbinding.ReadWhole(flag)
+	return nil
+}
+
 // InstallEnvBinding installs Ptah's environment variable binding on the command
 // tree. Environment variables follow PTAH_<FLAG_NAME>, with '-' and '.'
-// normalized to '_'. Explicit CLI flags still win over environment values.
+// normalized to '_'. The variable of a repeatable flag is a comma-separated
+// list unless the flag's values hold commas; see [envbinding.List]. Explicit
+// CLI flags still win over environment values.
 func InstallEnvBinding(prefix string, root *cobra.Command) {
 	visited := make(map[*pflag.Flag]bool)
 	annotateEnvRecursive(prefix, visited, root)
@@ -205,9 +218,33 @@ func applyEnv(prefix string, visited map[*pflag.Flag]bool, flags *pflag.FlagSet)
 			markEnvEmpty(flag, envName, value)
 			return
 		}
+		if envbinding.List(flag) {
+			applyErr = setEnvList(flags, flag, envName, value)
+			return
+		}
 		applyErr = setEnvValue(flags, flag, envName, value)
 	})
 	return applyErr
+}
+
+// setEnvList sets the repeatable flag once for each value the list variable
+// envName holds in value, as [envbinding.SplitList] reads it. A list that
+// holds none, such as `,`, is read as unset, like the empty value.
+func setEnvList(flags *pflag.FlagSet, flag *pflag.Flag, envName, value string) error {
+	values, err := envbinding.SplitList(envName, value)
+	if err != nil {
+		return err
+	}
+	if len(values) == 0 {
+		markEnvEmpty(flag, envName, value)
+		return nil
+	}
+	for _, one := range values {
+		if err := setEnvValue(flags, flag, envName, one); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // typedNotDefault reports whether the named flag was typed on the command line

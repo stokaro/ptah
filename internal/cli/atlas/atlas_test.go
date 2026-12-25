@@ -18,13 +18,10 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/config/projectconfig"
-	"ptah.run/core/planext"
 	"ptah.run/core/selectext"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasfilter"
-	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/schemaclean"
@@ -2638,87 +2635,6 @@ func TestCompatCommand_SchemaDiffAcceptsConcurrentIndexDropPolicy(t *testing.T) 
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(out.String(), qt.Not(qt.Contains), "not supported yet")
-}
-
-// TestAtlasDiffPolicy_CarriesConcurrentIndexDrop is the unit-level half: the
-// decoded config must reach the planning policy, not just avoid an error.
-// Reverting the wiring prints "values are not equal: true != false" for the
-// ConcurrentIndexDrop field.
-func TestAtlasDiffPolicy_CarriesConcurrentIndexDrop(t *testing.T) {
-	tests := []struct {
-		name   string
-		config func() projectconfig.Config
-		want   atlasschema.DiffPolicy
-	}{
-		{
-			name: "drop requested",
-			config: func() projectconfig.Config {
-				var cfg projectconfig.Config
-				cfg.Diff.ConcurrentIndex.Drop = projectconfig.ConfigBool{Value: true, Set: true}
-				return cfg
-			},
-			want: atlasschema.DiffPolicy{ConcurrentIndexDrop: true},
-		},
-		{
-			name: "drop explicitly declined",
-			config: func() projectconfig.Config {
-				var cfg projectconfig.Config
-				cfg.Diff.ConcurrentIndex.Drop = projectconfig.ConfigBool{Value: false, Set: true}
-				return cfg
-			},
-			want: atlasschema.DiffPolicy{},
-		},
-		{
-			name:   "drop unset",
-			config: func() projectconfig.Config { return projectconfig.Config{} },
-			want:   atlasschema.DiffPolicy{},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := qt.New(t)
-
-			got, err := atlasDiffPolicy(tt.config())
-
-			c.Assert(err, qt.IsNil)
-			c.Assert(got, qt.DeepEquals, tt.want)
-		})
-	}
-}
-
-// The values each labeled diff block sets reach the planning policy by the name
-// the project file gives them and by where it writes them, and a value a block
-// does not set is absent, so a plan reads the unlabeled block's in its place.
-func TestAtlasDiffPolicy_CarriesTheLabeledPolicy(t *testing.T) {
-	c := qt.New(t)
-	var cfg projectconfig.Config
-	cfg.Diff.Skip.DropColumn = projectconfig.ConfigBool{Value: true, Set: true}
-	cfg.Diff.Dialects = map[string]projectconfig.DialectDiffConfig{
-		"sqlite": {
-			TopLevel: projectconfig.DialectDiffValues{Skip: projectconfig.DiffSkipConfig{DropTable: projectconfig.ConfigBool{Value: true, Set: true}}},
-			Env: projectconfig.DialectDiffValues{
-				Skip:            projectconfig.DiffSkipConfig{DropIndex: projectconfig.ConfigBool{Set: true}},
-				ConcurrentIndex: projectconfig.DiffConcurrentIndexConfig{Create: projectconfig.ConfigBool{Value: true, Set: true}},
-			},
-			Blocks: []string{"concurrent_index", "skip"},
-		},
-	}
-
-	got, err := atlasDiffPolicy(cfg)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(got, qt.DeepEquals, atlasschema.DiffPolicy{
-		SkipChangeKinds: []planext.ChangeKind{planext.DropColumn},
-		Dialects: map[string]atlasschema.DialectDiffPolicy{
-			"sqlite": {
-				TopLevel: atlasschema.DiffSettings{atlasschema.SkipSetting(planext.DropTable): true},
-				Env: atlasschema.DiffSettings{
-					atlasschema.SkipSetting(planext.DropIndex): false, atlasschema.ConcurrentIndexCreateSetting: true,
-				},
-			},
-		},
-	})
 }
 
 func TestCompatCommand_SchemaDiffRejectsInvalidFormatBeforeLoadingFiles(t *testing.T) {

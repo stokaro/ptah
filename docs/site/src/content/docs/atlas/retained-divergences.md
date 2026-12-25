@@ -153,6 +153,7 @@ own measurement conditions.
 | [A Liquibase rollback written by `migrate diff`](#a-liquibase-rollback-written-by-migrate-diff) | writes `--rollback <SQL>`, which Liquibase runs | writes `--rollback: <SQL>`, which Liquibase reads as a comment |
 | [A database outside a one-database URL](#a-database-outside-a-one-database-url) | refuses a document that declares another database, or puts an object in one | reads a SQL file that creates the other database first as synced, and drops what it puts there |
 | [A dev database holding an object the reset drops](#a-dev-database-holding-an-object-the-reset-drops) | refuses it and names the object | accepts it, then keeps or drops the object depending on the engine and the `search_path` |
+| [`schema clean` applies the env schema list](#schema-clean-applies-the-env-schema-list) | drops nothing outside the env's `schemas`, and refuses a URL that selects a schema the list leaves out | does not read the list on this verb |
 | [A whole server cleaned without an opt-in](#a-whole-server-cleaned-without-an-opt-in) | refuses `schema clean` on a MySQL or MariaDB URL naming no database unless `PTAH_ALLOW_SERVER_CLEAN=1`, and lists the databases | drops every user database at exit `0` |
 | [A dev server that is the `--to` side, or beside one database](#a-dev-server-that-is-the---to-side-or-beside-one-database) | refuses both on `migrate diff` before the replay | replays onto a `--to` server that holds no database, and diffs one database against a server |
 | [A SQL file naming a database beside a dev database](#a-sql-file-naming-a-database-beside-a-dev-database) | creates a file naming one database inside the dev database, and refuses one naming two before running it | runs the file as written on the dev connection and creates its tables in the databases it names, the target included |
@@ -879,9 +880,10 @@ confining `file()` the gate goes red and this divergence can be retired.
 
 **Type.** Deliberate divergence
 
-**Current boundary.** `ptah-compat` reads the `skip` and `concurrent_index`
-blocks of a `diff "<dialect>"` block for a plan for the dialect the label names,
-over the values of the unlabeled `diff` block, and applies both blocks. A plan
+**Current boundary.** `ptah-compat`, and native `ptah` where it reads
+`atlas.hcl`, read the `skip` and `concurrent_index` blocks of a
+`diff "<dialect>"` block for a plan for the dialect the label names, over the
+values of the unlabeled `diff` block, and apply both blocks. A plan
 for another dialect does not read the block. It is refused before anything is
 applied when a value in the block would change it: no nearer block sets the
 value, the value differs from the one the plan follows, and the plan holds a
@@ -985,12 +987,13 @@ its `*.t1` output keeps `primary_key { columns = [column.id] }` on a table whose
 `id` column the same output omits. The Atlas-side rows are the recorded
 transcripts, so behavior beyond those inputs is not established here.
 
-There is no `atlas.hcl` spelling of this selector. Atlas documents `exclude` but
-no `include` attribute on the `env` block; the community binary accepts
-`include = [...]` there only because it accepts any unknown env attribute. A run
-with `not_a_real = [...]` is likewise accepted and prints the full schema. Ptah
-accepts `env.include` under the same unknown-name rule, leaves it without
-effect, and writes a location-aware warning to standard error.
+The project spelling is `env.include`. The community binary's env struct declares
+the field and copies it into `--include` on the commands that register the flag
+(read in `cmd/atlas/internal/cmdapi`, not run), so its `schema apply` refuses the
+env while its `schema inspect`, which has no flag, ignores the list. Ptah honors
+it on every command that takes `--include`, refuses it on the runs that cannot,
+and refuses it everywhere under `PTAH_ATLAS_STRICT_COMPAT=1`. See
+[`env.include`](../project-config/#envinclude).
 
 **Tracking.** [`stokaro/ptah#933`](https://github.com/stokaro/ptah/issues/933)
 
@@ -1549,6 +1552,25 @@ exits `0`, never the reverse.
 **Tracking.** [`stokaro/ptah#3808`](https://github.com/stokaro/ptah/issues/3808),
 [`stokaro/ptah#3851`](https://github.com/stokaro/ptah/issues/3851)
 
+## `schema clean` applies the env schema list
+
+**Type.** Deliberate divergence
+
+**Current boundary.** An env's `schemas` list limits every `ptah-compat` schema
+verb, `schema clean` included. When the URL selects a schema the list leaves
+out, the run is refused and nothing is dropped. On a whole MySQL or MariaDB
+server the listed databases alone are dropped, and a foreign key that another
+database keeps into a listed one is refused. The community `schema clean` has
+no `--schema` flag and does not read the list (read from
+`cmd/atlas/internal/cmdapi/schema.go` at `ac90f89`), so it drops what the URL
+selects. It does not read `exclude` on this verb either, and Ptah applies both:
+a selection every other schema verb honors must reach the destructive one.
+
+The divergence is stricter, not looser: `ptah-compat` exits `1` where the binary
+exits `0`, never the reverse, so strict mode keeps it.
+
+**Tracking.** [`stokaro/ptah#8403`](https://github.com/stokaro/ptah/issues/8403)
+
 ## A whole server cleaned without an opt-in
 
 **Type.** Deliberate divergence
@@ -1559,7 +1581,7 @@ database. It refuses that, dry run included, unless `PTAH_ALLOW_SERVER_CLEAN=1`
 is set, and the refusal lists the databases in the form a dry run prints them:
 
 ```text
-Error: refusing to clean a whole MySQL or MariaDB server without PTAH_ALLOW_SERVER_CLEAN=1: the URL names no database, and the cleanup would drop every user database on the server:
+Error: refusing to clean a whole MySQL or MariaDB server without PTAH_ALLOW_SERVER_CLEAN=1: the URL names no database, and the cleanup would drop these databases of the server:
 - DROP DATABASE `app`
 - DROP DATABASE `audit`
 Set PTAH_ALLOW_SERVER_CLEAN=1 to clean the server, or name a database in the URL to clean that database alone
