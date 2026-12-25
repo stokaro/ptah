@@ -35,6 +35,10 @@ func TestClassifySet_EnvMigrationDirLayout_HappyPath(t *testing.T) {
 		want   atlasmigrateimport.Format
 	}{
 		{name: "no format", dir: "file://migrations", want: atlasmigrateimport.FormatAtlas},
+		// ptah.yaml's own values name no layout of this reader; the source
+		// carries them for a command that reads no directory to name.
+		{name: "ptah.yaml's ptah", dir: "file://migrations", format: "ptah", want: "ptah"},
+		{name: "ptah.yaml's auto", dir: "file://migrations", format: "auto", want: "auto"},
 		{name: "migration.format", dir: "file://migrations", format: "goose", want: atlasmigrateimport.FormatGoose},
 		{name: "the URL query", dir: "file://migrations?format=dbmate", want: atlasmigrateimport.FormatDBMate},
 		{name: "the URL query over migration.format", dir: "file://migrations?format=flyway", format: "goose", want: atlasmigrateimport.FormatFlyway},

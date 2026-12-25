@@ -32,7 +32,15 @@ func nativeLayout(format atlasmigrateimport.Format) bool {
 
 // envDirFormat is the layout of the env's migration directory: the `format`
 // query of migration.dir where it writes one, and migration.format otherwise.
+//
+// ptah.yaml writes migration.format as `ptah` or `auto`, which name no layout
+// this reader has. They are carried on the source, which a replay refuses, so
+// a command that reads no migration directory, as `--schema-file` does not,
+// can still answer for what the env names.
 func envDirFormat(configured string, query url.Values) (atlasmigrateimport.Format, error) {
+	if len(query) == 0 && (configured == "ptah" || configured == "auto") {
+		return atlasmigrateimport.Format(configured), nil
+	}
 	value, setting := configured, "atlas.hcl migration.format"
 	for key := range query {
 		if key != atlasmigrateimport.DirFormatQueryKey {
