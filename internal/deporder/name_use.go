@@ -23,7 +23,7 @@ type NameUse struct {
 	// a sequence: after FROM, JOIN, INTO, UPDATE, TABLE, ONLY, ON, USING,
 	// REFERENCES, SEQUENCE, VIEW, SETOF, RETURNS, the EXISTS of IF [NOT]
 	// EXISTS, PARTITION OF or ATTACH and DETACH PARTITION, after the parentheses a
-	// FROM, a JOIN or INHERITS opens, further along the list a FROM, USING,
+	// FROM, a JOIN, INHERITS or ONLY opens, further along the list a FROM, USING,
 	// TRUNCATE or LOCK opens, or in front of `%ROWTYPE`.
 	Relation bool
 }
@@ -82,7 +82,7 @@ func standsForRelation(body string, masks sqlMasks, start int) bool {
 			opener = previousCode(body, masks, opener.at)
 		}
 		switch opener.word {
-		case "from", "join", "inherits":
+		case "from", "join", "inherits", "only":
 			return true
 		}
 		return false
@@ -141,8 +141,10 @@ func routineKeyword(word string) bool {
 
 // continuesRelationList reports whether the comma at offset comma of body
 // continues a list of relations: `FROM a x, b`, `TRUNCATE a, b`, `INHERITS
-// (a, b)`. It reads back to what opened the list, past every name, alias and
-// parenthesized group, and stops at the first word that opens anything else.
+// (a, b)`. It reads back to what opened the list, past every name, alias,
+// parenthesized group and join condition, and stops at the first word that
+// opens anything else. A join condition's ON, AND, OR and NOT do not stop the
+// scan: `FROM a JOIN b ON a.id = b.id, c` reads back to FROM.
 func continuesRelationList(body string, masks sqlMasks, comma int) bool {
 	depth := 0
 	for at := comma; ; {
@@ -178,12 +180,14 @@ func listOpener(word string) bool {
 }
 
 // clauseWord reports whether word opens something other than a list of
-// relations, so a comma after it separates columns, values or conditions.
+// relations, so a comma after it separates columns, values or conditions. ON,
+// AND, OR and NOT are not here: they also stand inside a join condition, which
+// a list of relations may follow.
 func clauseWord(word string) bool {
 	switch word {
 	case "select", "where", "group", "order", "by", "having", "limit", "offset", "set", "values",
-		"returning", "on", "window", "into", "union", "except", "intersect", "with", "when", "then",
-		"else", "case", "and", "or", "not", "create", "alter", "drop", "grant", "revoke", "insert",
+		"returning", "window", "into", "union", "except", "intersect", "with", "when", "then",
+		"else", "case", "create", "alter", "drop", "grant", "revoke", "insert",
 		"update", "delete", "policy", "to", "begin", "end", "return", "perform", "check", "default":
 		return true
 	default:

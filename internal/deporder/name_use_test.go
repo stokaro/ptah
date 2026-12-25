@@ -217,6 +217,47 @@ func TestCodeNameUses_ReadsTheDialectsDollarTags(t *testing.T) {
 	}
 }
 
+// TestCodeNameUses_RelationAfterJoinAndOnly pins the relations a FROM list
+// reads back to past a join condition, and the relation in parentheses after
+// ONLY. The join condition's ON, AND, OR and NOT do not end the list, so the
+// comma after the condition still belongs to FROM.
+func TestCodeNameUses_RelationAfterJoinAndOnly(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want []deporder.NameUse
+	}{
+		{
+			name: "a table after a join condition",
+			body: `SELECT a.id, c.n FROM a JOIN b ON a.id = b.id, c`,
+			want: []deporder.NameUse{
+				name("select"), name("a", "id"), name("c", "n"), name("from"), relation("a"), name("join"),
+				relation("b"), name("on"), relation("a", "id"), name("b", "id"), relation("c"),
+			},
+		},
+		{
+			name: "a table after a join condition with AND, OR and NOT",
+			body: `SELECT 1 FROM a JOIN b ON a.id = b.id AND NOT b.x OR a.y, c`,
+			want: []deporder.NameUse{
+				name("select"), name("from"), relation("a"), name("join"), relation("b"), name("on"),
+				relation("a", "id"), name("b", "id"), name("and"), name("not"), name("b", "x"), name("or"),
+				name("a", "y"), relation("c"),
+			},
+		},
+		{
+			name: "a table in parentheses after ONLY",
+			body: `SELECT 1 FROM ONLY (a)`,
+			want: []deporder.NameUse{name("select"), name("from"), relationCall("only"), relation("a")},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(deporder.CodeNameUses(test.body, "postgres"), qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // lexerReadsAString reports whether the migrator's lexer for dialect reads the
 // byte at offset of text as part of a string.
 func lexerReadsAString(text, dialect string, offset int) bool {
