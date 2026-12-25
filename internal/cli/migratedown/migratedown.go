@@ -283,7 +283,11 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 		return dbcli.EffectiveString(cmd, flagName, flagValue, projectCfg.StringValue(field))
 	}
 	opts.dbURL = effectiveString(dbURLFlag, opts.dbURL, projectconfig.StringDatabaseURL)
-	opts.migrationsDir = effectiveString(migrationsFlag, opts.migrationsDir, projectconfig.StringMigrationDir)
+	migrationsDir, err := dbcli.EffectiveMigrationDir(cmd, migrationsFlag, opts.migrationsDir, projectCfg)
+	if err != nil {
+		return opts, err
+	}
+	opts.migrationsDir = migrationsDir
 	opts.shadowDB = effectiveString(shadowDBFlag, opts.shadowDB, projectconfig.StringDevURL)
 	// Only a run with a shadow database replays SQL: the verification of the
 	// down files, and the rollback --plan derives.

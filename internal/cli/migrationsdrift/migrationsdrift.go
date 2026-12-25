@@ -191,12 +191,16 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 }
 
 // resolveProjectOptions merges the project config under the flags.
-func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectconfig.Config) options {
+func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectconfig.Config) (options, error) {
 	effective := func(flagName, flagValue string, field projectconfig.StringField) string {
 		return dbcli.EffectiveString(cmd, flagName, flagValue, projectCfg.StringValue(field))
 	}
 	opts.dbURL = effective(dbURLFlag, opts.dbURL, projectconfig.StringDatabaseURL)
-	opts.migrationsDir = effective(migrationsFlag, opts.migrationsDir, projectconfig.StringMigrationDir)
+	migrationsDir, err := dbcli.EffectiveMigrationDir(cmd, migrationsFlag, opts.migrationsDir, projectCfg)
+	if err != nil {
+		return opts, err
+	}
+	opts.migrationsDir = migrationsDir
 	opts.shadowDB = effective(shadowDBFlag, opts.shadowDB, projectconfig.StringDevURL)
 	opts.dirFormat = effective(dirFormatFlag, opts.dirFormat, projectconfig.StringMigrationFormat)
 	opts.atlasEnv = effective(atlasEnvFlag, opts.atlasEnv, projectconfig.StringEnvName)
@@ -206,7 +210,7 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 	opts.connectTimeout = effective(dbcli.ConnectTimeoutFlagName, opts.connectTimeout, projectconfig.StringMigrationConnectTimeout)
 	opts.migrationLockTimeout = effective(migrationLockTimeoutFlag, opts.migrationLockTimeout, projectconfig.StringMigrationMigrationLockTimeout)
 	opts.migrationLockName = effective(migratelock.NameFlag, opts.migrationLockName, projectconfig.StringMigrationMigrationLockName)
-	return opts
+	return opts, nil
 }
 
 // settings are the resolved values the run is made with, parsed before the
@@ -413,8 +417,11 @@ type targetResult struct {
 // made no comparison.
 func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (targetResult, error) {
 	cmd := r.cmd
-	opts := resolveProjectOptions(cmd, r.raw, projectCfg)
 	var result targetResult
+	opts, err := resolveProjectOptions(cmd, r.raw, projectCfg)
+	if err != nil {
+		return result, err
+	}
 	set, err := parseSettings(cmd, opts, projectCfg)
 	if err != nil {
 		return result, err
@@ -617,9 +624,11 @@ func (r driftRun) targets(configs []projectconfig.Config, out *report, diagnosti
 	}
 	for _, projectCfg := range configs {
 		ctx := dbcli.WithProjectMigrationDirectory(r.cmd.Context(), projectCfg)
+		databaseURL := dbcli.EffectiveString(
+			r.cmd, dbURLFlag, r.raw.dbURL, projectCfg.StringValue(projectconfig.StringDatabaseURL))
 		entry := Target{
 			Instance: projectCfg.EnvInstance,
-			URL:      dburldisplay.Format(resolveProjectOptions(r.cmd, r.raw, projectCfg).dbURL),
+			URL:      dburldisplay.Format(databaseURL),
 		}
 		diagnostics.begin(targetHeading(document.Env, entry.Instance, entry.URL))
 		result, err := r.target(ctx, projectCfg)

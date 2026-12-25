@@ -144,7 +144,8 @@ directories, a migration directory, one directly connectable database URL, or
 a value the `hcl_schema`, `external_schema`, `composite_schema` or
 `remote_schema` data source mints. Plain local schema paths and relative
 `file://` schema URLs declared in `atlas.hcl` resolve relative to the directory
-containing that `atlas.hcl` file, not the process working directory.
+containing that `atlas.hcl` file, not the process working directory. Native
+`ptah` applies the same rule to a file `--config` names elsewhere.
 
 Explicit CLI `--to` and `--from` values keep CLI semantics and resolve
 relative to the process working directory unless they are absolute.
@@ -159,7 +160,8 @@ local migration directory. Nested `env://` references fail explicitly.
 
 `migration.dir` values resolve from the directory containing `atlas.hcl` and
 must remain inside that project root after symbolic-link resolution. This rule
-also applies to absolute values declared in the project file. Apply, down,
+also applies to absolute values declared in the project file, and to native
+`ptah` as to `ptah-compat`. Apply, down,
 status, lint, set, and native repair commands open the resolved directory
 through the project handle and capture an immutable snapshot before database
 work. Relative CLI `--dir` paths remain rooted at the process working

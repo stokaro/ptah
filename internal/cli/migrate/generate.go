@@ -723,7 +723,10 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	}
 
 	dbURL = dbcli.EffectiveString(cmd, generateDBURLFlag, dbURL, projectCfg.StringValue(projectconfig.StringDatabaseURL))
-	migrationsDir = dbcli.EffectiveString(cmd, generateMigrationsDirFlag, migrationsDir, projectCfg.StringValue(projectconfig.StringMigrationDir))
+	migrationsDir, err = dbcli.EffectiveMigrationDir(cmd, generateMigrationsDirFlag, migrationsDir, projectCfg)
+	if err != nil {
+		return err
+	}
 	shadowDB = dbcli.EffectiveString(cmd, generateShadowDBFlag, shadowDB, projectCfg.StringValue(projectconfig.StringDevURL))
 	revisionTables, err := revisionTables(cmd, projectCfg)
 	if err != nil {

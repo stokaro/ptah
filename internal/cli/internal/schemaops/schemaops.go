@@ -29,7 +29,6 @@ import (
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemaload"
-	"ptah.run/internal/schemaroot"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemavalidate"
 	"ptah.run/internal/sqlitevirtual"
@@ -347,7 +346,7 @@ func compareManagedData(
 	}
 	summary, err := datamigrate.Inspect(ctx, conn, datamigrate.Options{
 		Desired:  desired,
-		RowRoots: schemaroot.Of(opts.RootDirs),
+		RowRoots: opts.ProjectEnv.RowFileRoots(opts.RootDirs, opts.SchemaFiles),
 		Live:     live,
 		Data:     data,
 	})

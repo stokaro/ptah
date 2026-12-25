@@ -252,7 +252,10 @@ func resolveRunSettings(cmd *cobra.Command, src *source) error {
 	if err != nil {
 		return err
 	}
-	src.dir = dbcli.EffectiveString(cmd, dirFlag, src.dir, projectCfg.StringValue(projectconfig.StringMigrationDir))
+	src.dir, err = dbcli.EffectiveMigrationDir(cmd, dirFlag, src.dir, projectCfg)
+	if err != nil {
+		return err
+	}
 	src.dirFormat = dbcli.EffectiveString(cmd, dirFormatFlag, src.dirFormat, projectCfg.StringValue(projectconfig.StringMigrationFormat))
 	src.devURL = dbcli.EffectiveString(cmd, devURLFlag, src.devURL, projectCfg.StringValue(projectconfig.StringDevURL))
 	if err := src.replay.RequireDatabase(devURLFlag, src.devURL); err != nil {

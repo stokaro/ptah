@@ -57,6 +57,7 @@ import (
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/schemafile"
+	"ptah.run/internal/schemaroot"
 	"ptah.run/internal/urlname"
 )
 
@@ -163,6 +164,21 @@ type ProjectEnv struct {
 	// contacted, and the run asks the same policy again where the program
 	// starts. The zero value refuses.
 	Programs execpolicy.Policy
+}
+
+// RowFileRoots bounds the row files a desired state may make a command read, as
+// [schemaroot.Of] does for rootDirs, and adds BaseDir where a schema file is an
+// env:// reference: the rows beside the project's own schema are part of the
+// project, as ptah-compat reads them.
+func (e ProjectEnv) RowFileRoots(rootDirs, schemaFiles []string) []string {
+	roots := schemaroot.Of(rootDirs)
+	named := slices.ContainsFunc(schemaFiles, func(file string) bool {
+		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(file)), "env://")
+	})
+	if !e.Loaded || !named {
+		return roots
+	}
+	return append(roots, schemaroot.Of([]string{e.BaseDir})...)
 }
 
 // SuppliedSource reports whether this run took rawURL for flag from the

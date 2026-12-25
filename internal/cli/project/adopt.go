@@ -12,6 +12,7 @@ import (
 
 	"ptah.run/config/projectconfig"
 	"ptah.run/internal/adoptpreflight"
+	"ptah.run/internal/atlasprojectpath"
 	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
@@ -150,8 +151,11 @@ func runAdopt(cmd *cobra.Command, opts adoptOptions) error {
 		return cmdutil.Fail(cmd, fmt.Errorf("unsupported --format %q: use text or json", opts.format))
 	}
 
+	// The record lets the preflight read the migration directory atlas.hcl
+	// declares from the directory that holds it.
+	loadCtx, record := atlasprojectpath.WithLoadRecord(cmd.Context())
 	config, err := projectconfig.Load(projectconfig.LoadOptions{
-		Context:   cmd.Context(),
+		Context:   loadCtx,
 		PtahPath:  opts.ptahPath,
 		AtlasPath: opts.atlasPath,
 		EnvName:   opts.envName,
@@ -172,7 +176,7 @@ func runAdopt(cmd *cobra.Command, opts adoptOptions) error {
 
 	report := adoptionReportFor(config)
 	if opts.preflight {
-		database, err := runDatabasePreflight(cmd.Context(), config)
+		database, err := runDatabasePreflight(cmd.Context(), config, record)
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
 		}

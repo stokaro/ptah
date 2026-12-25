@@ -356,22 +356,26 @@ error: atlas.hcl variable "dburl" requires a default or --var dburl=value
 $ ptah schema compare --env local --schema-file schema.sql --var dburl=sqlite://app.db
 ```
 
-`env://` references resolve on the `ptah-compat` `--to` and `--from` flags. The
-native `--schema-file` does not resolve them and says so, naming `env://` and,
-for an attribute outside `src`, `schema.src`, `url`, `dev`, `migration`, and
-`migration.dir`, naming the attribute.
+`env://` references resolve on the `ptah-compat` `--to` and `--from` flags, and
+`env://src` and `env://schema.src` on the native `--schema-file`. The native flag
+refuses an attribute that names a database or a migration directory and names
+the attribute.
 
-For Atlas-compatible commands, plain local schema paths, relative `file://`
-schema URLs, and relative `migration.dir` values declared in `atlas.hcl` resolve
-relative to the directory containing that `atlas.hcl` file. Explicit CLI path
-flags such as `--to`, `--from`, and `--dir` keep CLI semantics and resolve
+Plain local schema paths, relative `file://` schema URLs, and relative
+`migration.dir` values declared in `atlas.hcl` resolve relative to the directory
+containing that `atlas.hcl` file, for native `ptah` and `ptah-compat` alike,
+including a file `--config` names from another directory. Relative paths that
+`ptah.yaml` declares, such as `migration.dir`, `migration.pg_dump_to` or
+`external_schema.working_dir`, resolve against the process working directory,
+not the directory that holds `ptah.yaml`. Explicit CLI path flags such as
+`--to`, `--from`, `--dir` and `--migrations-dir` keep CLI semantics and resolve
 relative to the process working directory unless they are absolute.
 
-A project-configured `migration.dir`, whether relative or absolute, must remain
-inside the directory containing `atlas.hcl` after symbolic-link resolution.
-Parent traversal that resolves outside, an absolute outside path, and a
-symbolic-link escape fail as `outside allowed root`. An explicit CLI `--dir` is
-operator-owned and retains the CLI path behavior above.
+A `migration.dir` that `atlas.hcl` declares, whether relative or absolute, must
+remain inside the directory containing `atlas.hcl` after symbolic-link
+resolution. Parent traversal that resolves outside, an absolute outside path,
+and a symbolic-link escape fail as `outside allowed root`. A directory given on
+the command line is operator-owned and retains the CLI path behavior above.
 
 ## Two files, one project model
 

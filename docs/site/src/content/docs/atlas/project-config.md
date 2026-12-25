@@ -1492,7 +1492,7 @@ When an `atlas.hcl` `migration` block is present, Ptah defaults
 `migration.dir` values declared in `atlas.hcl` resolve relative to the directory
 containing that `atlas.hcl` file and must remain inside that project root after
 symbolic-link resolution. The same confinement applies when the project file
-uses an absolute value.
+uses an absolute value. This holds for native `ptah` and `ptah-compat`.
 
 Explicit CLI `--dir` values keep CLI semantics and resolve relative to the
 process working directory unless they are absolute. Apply, down, status, lint,
@@ -1649,6 +1649,14 @@ Naming one replaces discovery rather than adding to it: `./atlas.hcl` is not
 also read, so an env defined in both files resolves from the one named. A
 `./ptah.yaml` is still read underneath for what the Atlas file leaves unset,
 which is the precedence discovery already had.
+
+A relative path the named file declares resolves against the directory that
+holds it, not the working directory, for `env://src` schema sources and
+`migration.dir` alike, as on `ptah-compat`. A `migration.dir` outside that
+directory is refused with `outside allowed root`. Row files a `data` block of
+those schema sources names may be read from that directory too. Paths typed on
+the command line, and paths `ptah.yaml` declares, resolve against the working
+directory.
 
 Before this, an Atlas project config that was not `./atlas.hcl` could be reached
 from `ptah-compat` and not from `ptah` — backwards for a project moving from the

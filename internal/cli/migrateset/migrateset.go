@@ -106,12 +106,10 @@ func runMigrateSet(cmd *cobra.Command, opts options) error {
 		opts.dbURL,
 		projectCfg.StringValue(projectconfig.StringDatabaseURL),
 	)
-	opts.migrationsDir = dbcli.EffectiveString(
-		cmd,
-		migrationsFlag,
-		opts.migrationsDir,
-		projectCfg.StringValue(projectconfig.StringMigrationDir),
-	)
+	opts.migrationsDir, err = dbcli.EffectiveMigrationDir(cmd, migrationsFlag, opts.migrationsDir, projectCfg)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	opts.dirFormat = dbcli.EffectiveString(
 		cmd,
 		dirFormatFlag,

@@ -24,7 +24,6 @@ import (
 	"ptah.run/internal/cli/internal/valuerounding"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/schemaload"
-	"ptah.run/internal/schemaroot"
 	"ptah.run/internal/sqlitevirtual"
 )
 
@@ -308,7 +307,7 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 	var unmatched []string
 	plan, undecided, err := atlasschema.PreparePlanFileReportingUndecided(cmd.Context(), conn, atlasschema.PlanFileOptions{
 		Runtime:          runtime,
-		ProjectRoots:     schemaroot.Of(opts.rootDirs),
+		ProjectRoots:     schemaSourceEnv.RowFileRoots(opts.rootDirs, opts.schemaFiles),
 		Name:             opts.name,
 		DevURL:           opts.devURL,
 		SkipUnusedDevURL: !dbcli.ChecksUnusedDevURL(cmd, planDevURLFlag),

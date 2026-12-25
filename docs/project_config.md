@@ -23,6 +23,13 @@ setting the adapter did not select, a top-level `ptah.yaml` `url` among them.
 An explicit
 `--config` path must exist; the conventional `./ptah.yaml` remains optional.
 
+A relative path that `ptah.yaml` declares, such as `migration.dir`,
+`migration.pg_dump_to` or `external_schema.working_dir`, resolves against the
+process working directory, not the directory that holds the file, so a
+`--config` file in another directory reads the same paths as `./ptah.yaml`. A
+relative path that `atlas.hcl` declares resolves against the directory that
+holds `atlas.hcl`; see [Atlas Project Config](atlas_project_config.md).
+
 ## Named environments
 
 Use `env` blocks to name reusable database targets:

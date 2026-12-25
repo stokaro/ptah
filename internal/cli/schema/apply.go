@@ -38,7 +38,6 @@ import (
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemaload"
-	"ptah.run/internal/schemaroot"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/migration/migrator"
@@ -106,6 +105,8 @@ type schemaApplyOptions struct {
 	// replay is what the replay guard is asked for the SQL the run loads,
 	// replays and rehearses on the dev database.
 	replay dbcli.ReplayFlags
+	// rowRoots bounds the row files the desired schema may make this run read.
+	rowRoots []string
 	// desiredFor loads the desired schema from --root-dir and --schema-file
 	// again, bound to another database; see
 	// [atlasschema.ApplyRuntimeOptions.DesiredFor].
@@ -535,6 +536,7 @@ func applySchema(
 	if err != nil {
 		return "", err
 	}
+	opts.rowRoots = schemaSourceEnv.RowFileRoots(opts.rootDirs, opts.schemaFiles)
 	opts.dbURL = dbcli.EffectiveString(
 		cmd,
 		applyDBURLFlag,
@@ -731,7 +733,7 @@ func runSchemaApplyOnLockedSession(
 	}
 	plan, err := atlasschema.PrepareApply(ctx, conn, atlasschema.ApplyRuntimeOptions{
 		Runtime:             opts.runtime,
-		ProjectRoots:        schemaroot.Of(opts.rootDirs),
+		ProjectRoots:        opts.rowRoots,
 		DevURL:              opts.devURL,
 		Names:               dbcli.URLNames(cmd, applyDBURLFlag, applyDevURLFlag, opts.devURL),
 		DevServerDisposable: opts.devServerDisposable,
