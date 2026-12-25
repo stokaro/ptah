@@ -9,9 +9,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/dbschema"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -40,12 +42,27 @@ func viewDefiner(c *qt.C, adminURL, database string) string {
 		// 26.12 keeps a user that a view still names, and the databases of the
 		// test go after this account does.
 		ctx := context.WithoutCancel(c.Context())
-		_, viewsErr := admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+database+" SYNC")
+		viewsErr := dropDatabaseBetweenRefreshes(ctx, admin, database)
 		_, userErr := admin.ExecContext(ctx, "DROP USER IF EXISTS "+name)
 		c.Check(viewsErr, qt.IsNil)
 		c.Check(userErr, qt.IsNil)
 	})
 	return name
+}
+
+// dropDatabaseBetweenRefreshes drops a ClickHouse database that may hold a
+// refreshable view. The server refuses the drop with code 219 and says to try
+// again where a refresh creates its table meanwhile.
+func dropDatabaseBetweenRefreshes(ctx context.Context, admin *dbschema.DatabaseConnection, database string) error {
+	var err error
+	for range 50 {
+		_, err = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+database+" SYNC")
+		if err == nil || !strings.Contains(err.Error(), "code: 219,") {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return err
 }
 
 // securedDatabase creates a database on engine that holds statements, with

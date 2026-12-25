@@ -50,6 +50,26 @@ func TestNormalizeFor_DelimiterLineInsideAStatement_HappyPath(t *testing.T) {
 			script:  "use shop SELECT 1\nDELIMITER //\n",
 		},
 		{
+			name:    "a use command with a statement behind its comment",
+			dialect: "mysql",
+			script:  "use shop /* c */ SELECT 1\nDELIMITER //\n",
+		},
+		{
+			name:    "a use command with an executable comment",
+			dialect: "mysql",
+			script:  "use shop /*!40101 x */\nDELIMITER //\n",
+		},
+		{
+			name:    "a use command with a semicolon in its comment",
+			dialect: "mysql",
+			script:  "use shop -- a; b\nDELIMITER //\n",
+		},
+		{
+			name:    "a use command with two dashes that open no comment",
+			dialect: "mysql",
+			script:  "use shop --b\nDELIMITER //\n",
+		},
+		{
 			name:    "an open statement at the start of a script",
 			dialect: "mysql",
 			script:  "SELECT 1 AS\ndelimiter x\n",
@@ -136,6 +156,30 @@ func TestNormalizeFor_DelimiterLineBetweenStatements_HappyPath(t *testing.T) {
 			dialect: "mysql",
 			script:  "use shop\nDELIMITER //\nSELECT 2//\n",
 			want:    "use shop\nSELECT 2;\n",
+		},
+		{
+			name:    "after a use command with a comment to the end of the line",
+			dialect: "mysql",
+			script:  "USE shop -- the database\r\nDELIMITER //\nSELECT 2//\n",
+			want:    "USE shop -- the database\r\nSELECT 2;\n",
+		},
+		{
+			name:    "after a use command with an empty comment",
+			dialect: "mysql",
+			script:  "use shop --\nDELIMITER //\nSELECT 2//\n",
+			want:    "use shop --\nSELECT 2;\n",
+		},
+		{
+			name:    "after a use command with a hash comment",
+			dialect: "mariadb",
+			script:  "use shop # the database\nDELIMITER //\nSELECT 2//\n",
+			want:    "use shop # the database\nSELECT 2;\n",
+		},
+		{
+			name:    "after a quoted use command with a block comment",
+			dialect: "mysql",
+			script:  "use `the shop` /* the database */\nDELIMITER //\nSELECT 2//\n",
+			want:    "use `the shop` /* the database */\nSELECT 2;\n",
 		},
 		{
 			name:    "after a quoted use command under a declared delimiter",

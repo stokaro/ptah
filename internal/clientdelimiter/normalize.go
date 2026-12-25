@@ -4,6 +4,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/sqlbatch"
@@ -336,7 +337,7 @@ func (p *pieceScan) write(output *strings.Builder, input string, pos int, rules 
 		p.holds, p.open, p.separated = true, false, end
 		return end
 	}
-	if end, ok := useCommandAt(input, pos); ok && !p.open {
+	if end, ok := rules.useCommandAt(input, pos); ok && !p.open {
 		output.WriteString(input[pos:end])
 		p.holds = true
 		return end
@@ -472,10 +473,11 @@ func (r Rules) separatorLineAt(input string, pos int) (int, bool) {
 	return len(input) - len(strings.TrimLeft(input[end:], " \t0123456789")), true
 }
 
-// useCommandAt reports whether a use command, alone on its line with no
-// terminator, starts at pos, and returns the offset of the end of that line.
-// The mysql client reads it with none, so a DELIMITER line may follow it.
-func useCommandAt(input string, pos int) (int, bool) {
+// useCommandAt reports whether a use command starts at pos with no terminator,
+// alone on its line but for a comment, and returns the offset of the end of
+// that line. The mysql client reads it with none, so a DELIMITER line may
+// follow it.
+func (r Rules) useCommandAt(input string, pos int) (int, bool) {
 	const keyword = "use"
 	rest := input[pos:]
 	if len(rest) <= len(keyword) || !strings.EqualFold(rest[:len(keyword)], keyword) || !isSpaceByte(rest[len(keyword)]) {
@@ -485,19 +487,51 @@ func useCommandAt(input string, pos int) (int, bool) {
 		return 0, false
 	}
 	line, _, _ := strings.Cut(rest, "\n")
-	name := strings.TrimSpace(line[len(keyword):])
-	quoted := len(name) > 2 && name[0] == '`' && strings.IndexByte(name[1:], '`') == len(name)-2
-	return pos + len(line), quoted || isBareName(name)
+	name := strings.TrimLeftFunc(line[len(keyword):], unicode.IsSpace)
+	tail := name[useNameLength(name):]
+	if len(tail) == len(name) || tail != "" && !isSpaceByte(tail[0]) {
+		return 0, false
+	}
+	end := pos + len(line)
+	tail = strings.TrimLeftFunc(tail, unicode.IsSpace)
+	return end, tail == "" || r.trailingCommentAt(input, end-len(tail), end)
 }
 
-// isBareName reports whether name is one name written without quotes.
-func isBareName(name string) bool {
-	for i := range len(name) {
-		if !isWordByte(name[i]) && name[i] != '$' {
-			return false
+// useNameLength returns the length of the name, bare or in backquotes, that
+// text starts with, or 0.
+func useNameLength(text string) int {
+	if strings.HasPrefix(text, "`") {
+		// The offset of the closing backquote behind the opening one.
+		if end := strings.IndexByte(text[1:], '`'); end > 0 {
+			return end + 2
+		}
+		return 0
+	}
+	for i := range len(text) {
+		if !isWordByte(text[i]) && text[i] != '$' {
+			return i
 		}
 	}
-	return name != ""
+	return len(text)
+}
+
+// trailingCommentAt reports whether input[pos:end], the rest of a line, is one
+// comment. A comment that holds a semicolon ends the statement for the mysql
+// client, which then sends the line to the server instead of reading it.
+func (r Rules) trailingCommentAt(input string, pos, end int) bool {
+	text := strings.TrimSpace(input[pos:end])
+	switch {
+	case strings.Contains(text, ";"):
+		return false
+	case strings.HasPrefix(text, "--"):
+		return len(text) == 2 || isSpaceByte(text[2])
+	case strings.HasPrefix(text, "/*!"), strings.HasPrefix(text, "/*M!"):
+		return false
+	case strings.HasPrefix(text, "/*"):
+		return strings.Index(text[2:], "*/") == len(text)-4
+	default:
+		return r.opensLineComment(input, pos)
+	}
 }
 
 // opensLineComment reports whether a line comment other than "--" opens at pos.
