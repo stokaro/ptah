@@ -565,6 +565,15 @@ external schema program. `env://url` and `env://dev` resolve the corresponding
 database URL; `env://migration.dir` resolves the configured local migration
 directory. Nested `env://` references fail explicitly.
 
+`env://migration.dir` reads that directory in the layout the `?format=` query
+of `migration.dir` or else `migration.format` declares, as `migrate apply`
+does: `atlas`, `golang-migrate`, `goose`, `flyway`, `liquibase` or `dbmate`.
+Its `atlas.sum` is verified over the files the layout covers, and the files are
+converted to the Atlas layout before they are replayed on the dev database, so
+only their up halves run. A layout or a file Ptah cannot read is refused by
+name before anything is planned. A `file://` directory given directly takes the
+`?format=` query too, such as `--to "file://migrations?format=goose"`.
+
 ### `env.schema.mode`
 
 A disabled value leaves its objects out of both sides of every comparison, on

@@ -2073,7 +2073,9 @@ connectable database URL whose live schema is introspected, one migration
 directory (a `file://` directory containing `atlas.sum`) replayed on the
 required `--dev-url` dev database, or one `env://<attribute>` reference (`src`,
 `schema.src`, `url`, `dev`, `migration.dir`) resolved through the evaluated
-`atlas.hcl` env.
+`atlas.hcl` env. A migration directory laid out as another tool writes it is
+named with a `?format=` query, or by the env's
+[`migration.format`](../project-config/) for `env://migration.dir`.
 
 All URLs of one flag must be one source kind. The SQL dialect is pinned by
 `--dev-url` first, then by `--from` and `--to` database URLs. With `--env`,

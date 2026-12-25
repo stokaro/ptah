@@ -384,7 +384,8 @@ func inspectOnDev(
 	// Load and verify the source before the dev database is touched, so bad
 	// sources fail without a destructive reset.
 	var desired *schemamodel.Database
-	var migrationSnapshot fs.FS
+	var replayFS fs.FS
+	var replayOptions []migrationreplay.SnapshotOption
 	switch set.Kind {
 	case atlassource.KindLocalFile, atlassource.KindExternalSchema, atlassource.KindRemoteSchema, atlassource.KindCompositeSchema:
 		desired, err = loadInspectDeclaration(ctx, set, opts, devURL, dialect)
@@ -392,10 +393,7 @@ func inspectOnDev(
 			return InspectResult{}, err
 		}
 	case atlassource.KindMigrationDir:
-		migrationSnapshot, err = prepareInspectMigrationSnapshot(
-			set.Sources[0].Path,
-			opts.ValidateMigrationSource,
-		)
+		replayFS, replayOptions, err = set.MigrationReplaySource(opts.ValidateMigrationSource)
 		if err != nil {
 			return InspectResult{}, err
 		}
@@ -451,7 +449,7 @@ func inspectOnDev(
 		err := migrationreplay.WithReplayedSnapshot(
 			ctx,
 			devConn,
-			migrationSnapshot,
+			replayFS,
 			migrationfile.DirFormatAtlas,
 			func(replayConn *dbschema.DatabaseConnection, baseline devclean.Baseline) error {
 				schema, validatedOpts, err := readValidatedInspectDevSchema(ctx, replayConn, inspectDevReadOptions{
@@ -469,6 +467,7 @@ func inspectOnDev(
 				rendered, err = renderInspectStartingPoint(ctx, schema, nil, replayConn.Info(), baseline, validatedOpts)
 				return err
 			},
+			replayOptions...,
 		)
 		if err != nil {
 			return InspectResult{}, fmt.Errorf("--url %q: %w", set.Sources[0].Raw, err)
@@ -629,22 +628,6 @@ func validateInspectDesiredSchema(desired *schemamodel.Database, validate func(*
 		return nil
 	}
 	return validate(desired)
-}
-
-func prepareInspectMigrationSnapshot(
-	dir string,
-	validate func(fs.FS) error,
-) (fs.FS, error) {
-	snapshot, err := atlassource.CaptureVerifiedMigrationDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	if validate != nil {
-		if err := validate(snapshot); err != nil {
-			return nil, err
-		}
-	}
-	return snapshot, nil
 }
 
 func withMaterializedDevSchema(

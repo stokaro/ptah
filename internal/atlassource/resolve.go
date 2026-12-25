@@ -723,17 +723,9 @@ func (s Set) resolveMigrationDir(ctx context.Context, opts ResolveOptions, finis
 	}
 	defer releaseDev()
 	devURL = strings.TrimSpace(resolved)
-	snapshot := s.migrationSnapshot
-	if snapshot == nil {
-		snapshot, err = s.captureMigrationSource()
-		if err != nil {
-			return err
-		}
-		if opts.ValidateMigrationSource != nil {
-			if err := opts.ValidateMigrationSource(snapshot); err != nil {
-				return err
-			}
-		}
+	replayFS, replayOptions, err := s.MigrationReplaySource(opts.ValidateMigrationSource)
+	if err != nil {
+		return err
 	}
 
 	// A dev URL naming no MySQL-family database is a whole dev server, which
@@ -756,7 +748,7 @@ func (s Set) resolveMigrationDir(ctx context.Context, opts ResolveOptions, finis
 	if err := replay(
 		ctx,
 		conn,
-		snapshot,
+		replayFS,
 		migrationfile.DirFormatAtlas,
 		func(replayConn *dbschema.DatabaseConnection, baseline devclean.Baseline) error {
 			state, err := s.DevState(ctx, replayConn, opts)
@@ -771,7 +763,7 @@ func (s Set) resolveMigrationDir(ctx context.Context, opts ResolveOptions, finis
 			finishErr = finish(state, replayConn)
 			return nil
 		},
-		migrationreplay.LockTimeout(opts.DevLockTimeout),
+		append(replayOptions, migrationreplay.LockTimeout(opts.DevLockTimeout))...,
 	); err != nil {
 		return errors.Join(finishErr, fmt.Errorf("%s %q: %w", s.Flag, source.Raw, err))
 	}
