@@ -38,7 +38,7 @@ func TestSchemaCleanScopeCarriesAnExplicitSchemaSequenceWithItsDefaultSchemaTabl
 		Selections:    ownerSelections(),
 		Include:       []string{"users[type=table]"},
 		DefaultSchema: "app",
-	}, "postgres")
+	}, nil, "postgres")
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Objects, qt.DeepEquals, []schemaclean.Object{
@@ -63,7 +63,7 @@ func TestSchemaCleanScopeRefusesAnExplicitSchemaSequenceWithoutItsDefaultSchemaT
 		Selections:    ownerSelections(),
 		Include:       []string{"users_id_seq[type=sequence]"},
 		DefaultSchema: "app",
-	}, "postgres")
+	}, nil, "postgres")
 
 	c.Assert(err, qt.ErrorMatches,
 		`owned sequence "app\.users_id_seq" cannot be selected independently; select its owning table "app\.users"`)
@@ -77,10 +77,28 @@ func TestSchemaCleanScopeRefusesExcludingAnExplicitSchemaSequenceFromItsDefaultS
 		Selections:    ownerSelections(),
 		Exclude:       []string{"users_id_seq[type=sequence]"},
 		DefaultSchema: "app",
-	}, "postgres")
+	}, nil, "postgres")
 
 	c.Assert(err, qt.ErrorMatches,
 		`owned sequence "app\.users_id_seq" cannot be excluded while its owning table "app\.users" is selected; exclude the table instead`)
+}
+
+// A schema.mode setting that leaves sequences out leaves the sequence a serial
+// column created with its table, which the cleanup drops, rather than refusing
+// the run over an exclusion nobody wrote.
+func TestSchemaCleanScopeLeavesAnOwnedSequenceWithItsTableUnderSchemaMode(t *testing.T) {
+	c := qt.New(t)
+	sources := atlasfilter.ExcludeSources{}
+	sources.AddSchemaMode([]string{"*[type=sequence]"}, nil)
+
+	got, _, err := scopeAtlasSchemaCleanPlan(schemaCleanDefaultSchemaOwnershipPlan(), atlasfilter.Scope{
+		Selections:    ownerSelections(),
+		Exclude:       []string{"*[type=sequence]"},
+		DefaultSchema: "app",
+	}, sources, "postgres")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.Objects, qt.DeepEquals, schemaCleanDefaultSchemaOwnershipPlan().Objects)
 }
 
 // clickHouseStoragePlan is a ClickHouse cleanup plan of a materialized view,
@@ -127,7 +145,7 @@ func TestSchemaCleanScopeCarriesAViewStorageWithItsView(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, _, err := scopeAtlasSchemaCleanPlan(clickHouseStoragePlan(), test.scope, "clickhouse")
+			got, _, err := scopeAtlasSchemaCleanPlan(clickHouseStoragePlan(), test.scope, nil, "clickhouse")
 
 			c.Assert(err, qt.IsNil)
 			names := make([]string, 0, len(got.Objects))
@@ -161,7 +179,7 @@ func TestSchemaCleanScopeRefusesAViewStorageApartFromItsView(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, _, err := scopeAtlasSchemaCleanPlan(clickHouseStoragePlan(), test.scope, "clickhouse")
+			got, _, err := scopeAtlasSchemaCleanPlan(clickHouseStoragePlan(), test.scope, nil, "clickhouse")
 
 			c.Assert(err, qt.ErrorMatches, test.want)
 			c.Assert(got.Objects, qt.IsNil)
@@ -182,7 +200,7 @@ func TestSchemaCleanScopeUsesRestrictForASelectedPostgresTable(t *testing.T) {
 		Selections:    ownerSelections(),
 		Include:       []string{"users[type=table]"},
 		DefaultSchema: "app",
-	}, "postgres")
+	}, nil, "postgres")
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Objects, qt.DeepEquals, []schemaclean.Object{
