@@ -318,11 +318,25 @@ as it stands.
   time or timestamp, which stays a literal. Another value is an expression and
   is written without quotes: `defaultValueDate="now()"` becomes
   `DEFAULT now()`.
+- A number in another spelling is written in decimal: `0x10` becomes `16`, and
+  `1_000` becomes `1000`.
+- A time without seconds gets `:00`.
 - A value that is neither, such as `01/02/2024` or `1,000`, is refused.
-- A `defaultValueDate` with a time zone is refused, because Liquibase converts
-  it to the zone of the machine it runs on.
-- `defaultValue` is text. The exceptions are Liquibase's: `NULL` on any column,
-  and a function call such as `now()` on a numeric, timestamp or UUID column.
+- A `defaultValueDate` with a time zone keeps its offset on a timestamp type
+  with a time zone: `timestamptz` on the PostgreSQL family, `datetimeoffset` on
+  SQL Server, `timestamp with time zone` on Oracle. On any other column it is
+  refused, because Liquibase converts the value to the zone of the machine it
+  runs on.
+- `CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP` is written on MySQL and
+  MariaDB, and refused elsewhere. Liquibase leaves the `ON UPDATE` out for a
+  database without it, so the column would stop following changes of its row.
+- `defaultValueBoolean` is `1` or `0` on a number and on a bit column.
+- `defaultValue` is text, with the quotes and the blanks at its ends that the
+  changelog has. The exceptions are Liquibase's: `NULL` on any column, a
+  function call such as `now()` on a numeric, timestamp or UUID column, the
+  outer quotes of a value on a large text column such as `clob`, and the words
+  for the current time on a timestamp column of SQLite (`CURRENT_TIMESTAMP`) and
+  Oracle (`SYSDATE` and `SYSTIMESTAMP` too).
 
 #### References to properties
 

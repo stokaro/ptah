@@ -43,6 +43,14 @@ func TestMSSQL_AlterColumnDefault_HappyPath(t *testing.T) {
 			want: dropDefault + " ALTER TABLE [dbo].[users] ADD DEFAULT ''active'' FOR [status];';\n",
 		},
 		{
+			name:  "SET DEFAULT a literal with blanks at its ends",
+			table: "dbo.users",
+			operation: &ast.AlterColumnOperation{
+				ColumnName: "status", Action: ast.AlterColumnSetDefault, Default: &ast.DefaultValue{Value: " active ", ValueSet: true},
+			},
+			want: dropDefault + " ALTER TABLE [dbo].[users] ADD DEFAULT '' active '' FOR [status];';\n",
+		},
+		{
 			name:  "SET DEFAULT an expression",
 			table: "dbo.users",
 			operation: &ast.AlterColumnOperation{

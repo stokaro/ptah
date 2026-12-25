@@ -251,6 +251,129 @@ func TestLiquibaseDateDefaultImport_OracleReadsTheLiteral(t *testing.T) {
 	c.Assert(moment, qt.Equals, "2024-01-02 03:04:05")
 }
 
+// TestLiquibaseDefaultImport_ServerStoresTheValue inserts a row that names no
+// value and reads each default back. The statement Ptah writes may be accepted and
+// still hold another value: without the quotes the text of a changelog has around
+// it, without the blanks at its ends, or under the session's zone.
+func TestLiquibaseDefaultImport_ServerStoresTheValue(t *testing.T) {
+	// The columns every engine below reads the same way.
+	const shared = `<column name="quoted" type="varchar(20)" defaultValue="'a\b'"/>
+      <column name="blanks" type="varchar(20)" defaultValue=" a "/>
+      <column name="n" type="int" defaultValueNumeric="0x1F"/>
+      <column name="big" type="decimal(12,1)" defaultValueNumeric="1_000_000"/>
+      <column name="flag" type="smallint" defaultValueBoolean="true"/>`
+	tests := []struct {
+		name    string
+		engine  dbtarget.Engine
+		dialect string
+		drop    string
+		columns string
+		// read are the expressions read back as text, after quoted and blanks.
+		read string
+		want []string
+	}{
+		{
+			name: "postgres", engine: dbtarget.PostgreSQL, dialect: "postgres", drop: dropTableIfExists,
+			columns: `<column name="at" type="timestamptz" defaultValueDate="2024-01-02T03:04+02:00"/>
+				<column name="one_bit" type="bit" defaultValueBoolean="true"/>`,
+			read: `n::text, floor(big)::text, flag::text, to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), one_bit::text`,
+			want: []string{"31", "1000000", "1", "2024-01-02 01:04", "1"},
+		},
+		{
+			name: "cockroachdb", engine: dbtarget.CockroachDB, dialect: "cockroachdb", drop: dropTableIfExists,
+			columns: `<column name="at" type="timestamptz" defaultValueDate="2024-01-02T03:04:05Z"/>`,
+			read:    `n::text, floor(big)::int::text, flag::text, to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI')`,
+			want:    []string{"31", "1000000", "1", "2024-01-02 03:04"},
+		},
+		{
+			name: "mysql", engine: dbtarget.MySQL, dialect: "mysql", drop: dropTableIfExists,
+			columns: `<column name="flag1" type="tinyint(1)" defaultValueBoolean="false"/>
+				<column name="at" type="datetime" defaultValueDate="2024-01-02T03:04"/>`,
+			read: `CAST(n AS CHAR), CAST(FLOOR(big) AS CHAR), CAST(flag AS CHAR), CAST(flag1 AS CHAR), DATE_FORMAT(at, '%Y-%m-%d %H:%i')`,
+			want: []string{"31", "1000000", "1", "0", "2024-01-02 03:04"},
+		},
+		{
+			name: "mariadb", engine: dbtarget.MariaDB, dialect: "mariadb", drop: dropTableIfExists,
+			columns: `<column name="u" type="uuid" defaultValue="d290f1ee-6c54-4b01-90e6-d701748f0851"/>
+				<column name="made" type="uuid" defaultValue="uuid()"/>`,
+			read: `CAST(n AS CHAR), CAST(FLOOR(big) AS CHAR), CAST(flag AS CHAR), CAST(u AS CHAR), CAST(LENGTH(CAST(made AS CHAR)) AS CHAR)`,
+			want: []string{"31", "1000000", "1", "d290f1ee-6c54-4b01-90e6-d701748f0851", "36"},
+		},
+		{
+			name: "sqlserver", engine: dbtarget.SQLServer, dialect: "sqlserver", drop: dropTableIfExists,
+			columns: `<column name="flag1" type="tinyint(1)" defaultValueBoolean="true"/>
+				<column name="at" type="timestamp with time zone" defaultValueDate="2024-01-02T03:04+02:00"/>`,
+			read: `CAST(n AS varchar(20)), CAST(CAST(big AS int) AS varchar(20)), CAST(flag AS varchar(20)), CAST(flag1 AS varchar(20)),
+				CONVERT(varchar(16), SWITCHOFFSET(at, '+00:00'), 120)`,
+			want: []string{"31", "1000000", "1", "1", "2024-01-02 01:04"},
+		},
+		{
+			name: "oracle", engine: dbtarget.Oracle, dialect: "oracle", drop: dropOracleTable,
+			columns: `<column name="wide" type="bigint unsigned" defaultValueNumeric="18446744073709551615"/>
+				<column name="at" type="timestamp with time zone" defaultValueDate="2024-01-02T03:04+02:00"/>
+				<column name="made" type="timestamp" defaultValue="SYSTIMESTAMP"/>`,
+			read: `TO_CHAR(n), TO_CHAR(big), TO_CHAR(flag), TO_CHAR(wide), TO_CHAR(SYS_EXTRACT_UTC(at), 'YYYY-MM-DD HH24:MI'),
+				CASE WHEN made > DATE '2024-01-02' THEN 'now' END`,
+			want: []string{"31", "1000000", "1", "18446744073709551615", "2024-01-02 01:04", "now"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			conn := connectForLiquibaseTypes(c, test.engine, test.drop, "lq_defaults")
+
+			importLiquibaseChanges(c, conn, test.dialect, `<createTable tableName="lq_defaults">
+      <column name="k" type="int"><constraints primaryKey="true"/></column>`+shared+test.columns+`</createTable>`)
+
+			_, err := conn.ExecContext(c.Context(), "INSERT INTO lq_defaults (k) VALUES (1)")
+			c.Assert(err, qt.IsNil)
+			got := make([]string, 2+len(test.want))
+			targets := make([]any, len(got))
+			for i := range got {
+				targets[i] = &got[i]
+			}
+			c.Assert(conn.QueryRowContext(c.Context(), "SELECT quoted, blanks, "+test.read+" FROM lq_defaults").Scan(targets...), qt.IsNil)
+			c.Assert(got, qt.DeepEquals, slices.Concat([]string{`'a\b'`, " a "}, test.want))
+		})
+	}
+}
+
+// TestLiquibaseDefaultImport_ServerChangesTheTime updates a row whose changelog
+// gives the column a time that follows each change. In parentheses the server
+// refuses the clause.
+func TestLiquibaseDefaultImport_ServerChangesTheTime(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "mysql", engine: dbtarget.MySQL},
+		{name: "mariadb", engine: dbtarget.MariaDB},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			conn := connectForLiquibaseTypes(c, test.engine, dropTableIfExists, "lq_defaults")
+
+			importLiquibaseChanges(c, conn, test.name, `<createTable tableName="lq_defaults">
+      <column name="k" type="int"><constraints primaryKey="true"/></column>
+      <column name="n" type="int"/>
+      <column name="changed" type="datetime" defaultValueDate="CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP"/>
+      <column name="exact" type="timestamp(3)" defaultValueComputed="CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)"/>
+    </createTable>`)
+
+			_, err := conn.ExecContext(c.Context(),
+				"INSERT INTO lq_defaults (k, n, changed, exact) VALUES (1, 1, '2001-01-01', '2001-01-01')")
+			c.Assert(err, qt.IsNil)
+			_, err = conn.ExecContext(c.Context(), "UPDATE lq_defaults SET n = 2")
+			c.Assert(err, qt.IsNil)
+			var followed int
+			c.Assert(conn.QueryRowContext(c.Context(),
+				"SELECT count(*) FROM lq_defaults WHERE changed > '2001-01-01' AND exact > '2001-01-01'").Scan(&followed), qt.IsNil)
+			c.Assert(followed, qt.Equals, 1)
+		})
+	}
+}
+
 // TestLiquibaseRenameTableImport_KeepsTheDatabase renames a table of a database
 // the session does not use. A bare new name moves the table into the session's
 // database on both servers.

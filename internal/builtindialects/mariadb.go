@@ -223,6 +223,7 @@ func mariaDB() descriptor.Dialect {
 			RowFormatProperty:    true,
 			ConstraintComments:   true,
 			PortableTypes:        mariadbPortableTypes(),
+			DefaultOnUpdate:      true,
 		},
 
 		// Lexing: what internal/dialectlexer and the body scanner of

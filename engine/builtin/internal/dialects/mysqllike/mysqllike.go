@@ -168,6 +168,9 @@ func mysqlDefaultNeedsLiteralQuotes(columnType, value string) bool {
 		return true
 	case strings.Contains(normalizedType, "date"), strings.Contains(normalizedType, "time"), strings.Contains(normalizedType, "year"):
 		return true
+	case normalizedType == "uuid", normalizedType == "inet4", normalizedType == "inet6":
+		// MariaDB's own types. A call such as uuid() is the function.
+		return !strings.HasSuffix(value, ")")
 	default:
 		return false
 	}
@@ -198,13 +201,25 @@ func isMySQLNullDefault(value string) bool {
 	return strings.EqualFold(strings.TrimSpace(value), "NULL")
 }
 
+// isMySQLTemporalDefaultExpression reports a function for the current time as the
+// default of a column that holds a date or a time. The server also takes the ON
+// UPDATE clause of the column after the function, and answers ERROR 1064 to the
+// clause inside parentheses.
 func isMySQLTemporalDefaultExpression(columnType, value string) bool {
 	normalizedType := strings.ToLower(strings.TrimSpace(columnType))
 	if !strings.Contains(normalizedType, "date") && !strings.Contains(normalizedType, "time") && !strings.Contains(normalizedType, "year") {
 		return false
 	}
 
-	normalizedValue := strings.ToUpper(strings.TrimSpace(value))
+	normalizedValue := strings.Join(strings.Fields(strings.ToUpper(value)), " ")
+	if current, update, found := strings.Cut(normalizedValue, " ON UPDATE "); found {
+		return isMySQLCurrentTime(current) && isMySQLCurrentTime(update)
+	}
+	return isMySQLCurrentTime(normalizedValue)
+}
+
+// isMySQLCurrentTime reports a function for the current date or time, in capitals.
+func isMySQLCurrentTime(normalizedValue string) bool {
 	normalizedValue = strings.TrimSuffix(normalizedValue, "()")
 	switch normalizedValue {
 	case "CURRENT_TIMESTAMP", "CURRENT_DATE", "CURRENT_TIME", "LOCALTIME", "LOCALTIMESTAMP", "NOW":

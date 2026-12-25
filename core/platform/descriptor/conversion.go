@@ -85,4 +85,12 @@ type Conversion struct {
 	// states nothing about any name, and an import then writes each one as
 	// the source does.
 	PortableTypes map[string]string `json:"portable_types,omitempty"`
+	// CurrentTimeWords are the words a migration tool writes as a function in
+	// the default of a timestamp column, such as CURRENT_TIMESTAMP, in capitals.
+	// An import takes any other word there for the text of the default.
+	CurrentTimeWords []string `json:"current_time_words,omitempty"`
+	// DefaultOnUpdate reports that a column default may carry an ON UPDATE
+	// clause, the time the engine writes into a row that changes. An import
+	// refuses a default with the clause where the engine has none.
+	DefaultOnUpdate bool `json:"default_on_update,omitempty"`
 }

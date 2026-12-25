@@ -80,6 +80,7 @@ func oracle() descriptor.Dialect {
 		Conversion: descriptor.Conversion{
 			SequenceGrantsByName: true,
 			PortableTypes:        oraclePortableTypes(),
+			CurrentTimeWords:     []string{"CURRENT_TIMESTAMP", "SYSDATE", "SYSTIMESTAMP"},
 		},
 		// Roles stays the zero value: Oracle has no DROP OWNED BY, and DROP
 		// ROLE takes no IF EXISTS, answering ORA-01919 for an absent role

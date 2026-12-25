@@ -245,6 +245,7 @@ func mysql() descriptor.Dialect {
 			RowFormatProperty:    true,
 			ConstraintComments:   true,
 			PortableTypes:        mysqlPortableTypes(),
+			DefaultOnUpdate:      true,
 		},
 
 		// Lexing: what internal/dialectlexer and the body scanner of
