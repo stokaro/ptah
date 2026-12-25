@@ -169,9 +169,15 @@ and read it in SQL, as SQLite's `json_each` does. `length` counts it. These are
 the only two functions an element may call.
 
 An element that only names a column, such as `cursor.id` or
-`iterator.keyset.batch[0].id`, binds the value the database returned, whatever
-type the column is declared as, so it compares equal to the row it was read
-from. To compare a column as text, select it as text.
+`iterator.keyset.batch[0].id`, binds the value the database returned, so it
+compares equal to the row it was read from. A number or a boolean in a column
+declared `string` binds as its text, so that it also fits a text column. It
+stays a number on SQLite and on an engine a provider serves, and for a MySQL or
+MariaDB `BIT`.
+
+Each page is read in a transaction of its own, which commits only when the page
+can be bound. An iterator query that writes, such as `DELETE ... RETURNING`,
+runs once per page, and a page that stops the loop keeps its rows.
 
 Any other element computes its value from the declared types. The loop stops
 before the body runs when such an element reads a value the computation would
@@ -183,9 +189,11 @@ change:
   a float does not hold.
 
 On SQLite, a date or time column is bound as the text it stores. To do that,
-the loop reads a page with such a column a second time, so the iterator's query
-must be a single `SELECT`. On Oracle, a time value is bound as a `DATE` or a
-`TIMESTAMP` as its column is, and an interval is refused.
+the loop reads a page with such a column a second time. A query it cannot read
+twice, such as one that writes or holds more than one statement, has to select
+the column with `CAST(... AS TEXT)` to bind it. On Oracle, a time value is
+bound as a `DATE` or a `TIMESTAMP` as its column is, and an interval is
+refused.
 
 ```hcl
 script "loop" "mark" {

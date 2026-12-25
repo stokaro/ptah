@@ -232,6 +232,158 @@ func scriptLoopTable(c *qt.C, databaseURL string, test scriptLoopKeyCase) (strin
 	return table, conn
 }
 
+// TestCompatScriptLoopBindsADeclaredStringForATextColumnE2E passes an integer
+// key declared string to a string column. The key is beyond 2^53, where MySQL
+// also takes the next number for equal when it compares the two as floats. The column is compared as text on
+// every engine: a numeric argument would fail on PostgreSQL and ClickHouse, and
+// would also match 05 on MySQL, MariaDB, SQL Server and Oracle.
+func TestCompatScriptLoopBindsADeclaredStringForATextColumnE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+		// integer is the type of the key, text the type of the string column,
+		// and table what follows the column list.
+		integer string
+		text    string
+		table   string
+		// placeholder is the first placeholder as the engine spells it.
+		placeholder string
+		first       string
+	}{
+		{name: "postgres", engine: dbtarget.PostgreSQL, integer: "bigint", text: "text", placeholder: "$1", first: "LIMIT 1"},
+		{name: "mysql", engine: dbtarget.MySQL, integer: "BIGINT", text: "VARCHAR(30)", placeholder: "?", first: "LIMIT 1"},
+		{name: "mariadb", engine: dbtarget.MariaDB, integer: "BIGINT", text: "VARCHAR(30)", placeholder: "?", first: "LIMIT 1"},
+		{
+			name: "clickhouse", engine: dbtarget.ClickHouse, integer: "Int64", text: "String", table: "ENGINE = MergeTree ORDER BY k",
+			placeholder: "?", first: "LIMIT 1",
+		},
+		{
+			name: "sqlserver", engine: dbtarget.SQLServer, integer: "bigint", text: "varchar(30)", placeholder: "@p1",
+			first: "OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY",
+		},
+		{name: "oracle", engine: dbtarget.Oracle, integer: "NUMBER(38)", text: "VARCHAR2(30)", placeholder: ":1", first: "FETCH FIRST 1 ROWS ONLY"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			databaseURL := dbtarget.URL(c, test.engine)
+			keys, conn := scriptLoopTable(c, databaseURL, scriptLoopKeyCase{
+				name: "keys_" + test.name, column: test.integer, table: test.table, values: []string{"1712345678901234567"},
+			})
+			refs, _ := scriptLoopTable(c, databaseURL, scriptLoopKeyCase{
+				name: "refs_" + test.name, column: test.text, table: test.table,
+				values: []string{"'1712345678901234567'", "'01712345678901234567'", "'1712345678901234568'"},
+			})
+			script := filepath.Join(c.TempDir(), "refs.hcl")
+			c.Assert(os.WriteFile(script, fmt.Appendf(nil, `script "loop" "refs" {
+  iterator "keyset" {
+    cursor { k = string }
+    init { sql = "SELECT k FROM %[1]s ORDER BY k %[2]s" }
+    next {
+      sql  = "SELECT k FROM %[1]s WHERE k > %[3]s ORDER BY k %[2]s"
+      args = [cursor.k]
+    }
+  }
+  do {
+    exec "remove" {
+      sql  = "DELETE FROM %[4]s WHERE k = %[3]s"
+      args = [iterator.keyset.cursor.k]
+    }
+  }
+}
+`, keys, test.first, test.placeholder, refs), 0o600), qt.IsNil)
+
+			out, err := runCompatVerb("script", "loop", "--url", databaseURL, "--file", script)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			var first, last string
+			var kept int
+			c.Assert(conn.QueryRowContext(c.Context(), "SELECT min(k), max(k), count(*) FROM "+refs).
+				Scan(&first, &last, &kept), qt.IsNil)
+			c.Assert([]any{first, last, kept}, qt.DeepEquals,
+				[]any{"01712345678901234567", "1712345678901234568", 2}, qt.Commentf("%s", out))
+		})
+	}
+}
+
+// TestCompatScriptLoopRunsAWritingIteratorOnceE2E walks a queue with an
+// iterator query that removes each page as it reads it. The query runs once per
+// page: reading it a second time, for a value the driver does not return as
+// stored, would remove a page the body never sees.
+func TestCompatScriptLoopRunsAWritingIteratorOnceE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+		// column is the type of the column that rides along with the key, and
+		// value a literal of it.
+		column string
+		value  string
+		first  string
+		next   string
+		record string
+	}{
+		{
+			name: "mariadb_float", engine: dbtarget.MariaDB, column: "FLOAT", value: "1.2345678",
+			first:  "DELETE FROM %s ORDER BY k LIMIT 2 RETURNING k, v",
+			next:   "DELETE FROM %s WHERE k > ? ORDER BY k LIMIT 2 RETURNING k, v",
+			record: "INSERT INTO %s VALUES (?)",
+		},
+		{
+			name: "postgres_timestamptz", engine: dbtarget.PostgreSQL, column: "timestamptz", value: "now()",
+			first: "WITH page AS (DELETE FROM %[1]s WHERE k IN (SELECT k FROM %[1]s ORDER BY k LIMIT 2) " +
+				"RETURNING k, v) SELECT k, v FROM page ORDER BY k",
+			next: "WITH page AS (DELETE FROM %[1]s WHERE k IN (SELECT k FROM %[1]s WHERE k > $1 ORDER BY k LIMIT 2) " +
+				"RETURNING k, v) SELECT k, v FROM page ORDER BY k",
+			record: "INSERT INTO %s VALUES ($1)",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			databaseURL := dbtarget.URL(c, test.engine)
+			queue, conn := scriptLoopTable(c, databaseURL, scriptLoopKeyCase{
+				name: "queue_" + test.name, column: "int, v " + test.column,
+				values: []string{"1, " + test.value, "2, " + test.value, "3, " + test.value},
+			})
+			done, _ := scriptLoopTable(c, databaseURL, scriptLoopKeyCase{
+				name: "done_" + test.name, column: "varchar(20)",
+			})
+			script := filepath.Join(c.TempDir(), "claim.hcl")
+			c.Assert(os.WriteFile(script, fmt.Appendf(nil, `script "loop" "claim" {
+  iterator "keyset" {
+    cursor { k = int }
+    batch {
+      k = int
+      v = string
+    }
+    init { sql = %q }
+    next {
+      sql  = %q
+      args = [cursor.k]
+    }
+  }
+  do {
+    exec "record" {
+      sql  = %q
+      args = [jsonencode(iterator.keyset.batch[*].k)]
+    }
+  }
+}
+`, fmt.Sprintf(test.first, queue), fmt.Sprintf(test.next, queue), fmt.Sprintf(test.record, done)),
+				0o600), qt.IsNil)
+
+			out, err := runCompatVerb("script", "loop", "--url", databaseURL, "--file", script)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			var first, last string
+			var pages int
+			c.Assert(conn.QueryRowContext(c.Context(), "SELECT min(k), max(k), count(*) FROM "+done).
+				Scan(&first, &last, &pages), qt.IsNil)
+			c.Assert([]any{first, last, pages}, qt.DeepEquals, []any{"[1,2]", "[3]", 2}, qt.Commentf("%s", out))
+		})
+	}
+}
+
 // TestCompatScriptLoopPurgesOnlySelectedDatesE2E is the reproduction from
 // stokaro/ptah#8402 through ptah-compat. The iterator selects the three rows
 // before 03:30. Bound as RFC 3339 text, the cursor sorted after every row of the

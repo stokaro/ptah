@@ -1,5 +1,7 @@
 package connector
 
+import "strconv"
+
 // ScannedPage is the rows of one query as the driver scanned them.
 type ScannedPage struct {
 	// Names holds each column's name as the result set reports it.
@@ -13,18 +15,40 @@ type ScannedPage struct {
 // Reread is a second query about a page whose values the driver did not scan as
 // the database holds them.
 type Reread struct {
-	// Query takes the arguments the first query took.
+	// Query takes the arguments the first query took. A first query that
+	// cannot be read twice, such as one that writes, makes Query fail, and the
+	// first page is kept.
 	Query string
-	// Prepared runs Query through a prepared statement, which some drivers
-	// read over another protocol.
-	Prepared bool
 	// Apply returns the page to read, from the first page and from what Query
 	// returned.
-	Apply func(first, second ScannedPage) (ScannedPage, error)
+	Apply func(first, second ScannedPage) ScannedPage
 }
 
+// PreparesPages returns false: a plain query reads every value.
+func (Base) PreparesPages() bool { return false }
+
 // RereadScanned returns nil: the driver scans a row as the database holds it.
-func (Base) RereadScanned(string, ScannedPage) (*Reread, error) { return nil, nil }
+func (Base) RereadScanned(string, ScannedPage) *Reread { return nil }
+
+// BindText returns value: a number compares as itself.
+func (Base) BindText(_ string, value any) any { return value }
+
+// ScalarText returns a number or a boolean that [Service.BindScanned] returned
+// as its text, and any other value as it is.
+func ScalarText(value any) any {
+	switch typed := value.(type) {
+	case int64:
+		return strconv.FormatInt(typed, 10)
+	case uint64:
+		return strconv.FormatUint(typed, 10)
+	case float64:
+		return strconv.FormatFloat(typed, 'g', -1, 64)
+	case bool:
+		return strconv.FormatBool(typed)
+	default:
+		return value
+	}
+}
 
 // BindScanned returns value in the width every driver takes: a signed integer
 // as int64, an unsigned one as uint64 and a float32 as float64. Every other

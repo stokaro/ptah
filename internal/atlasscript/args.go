@@ -504,11 +504,18 @@ func cellValue(databaseType string, scanned any, column Column, driver Driver) (
 	case int64, uint64:
 		source = read.bound
 	}
+	// A column declared string still fits a text column where it can.
+	if column.Type == "string" && read.refusal == nil {
+		read.bound = driver.BindText(databaseType, read.bound)
+	}
 	value, inexact, err := ctyValueOf(source, column)
 	if err != nil {
 		return cty.NilVal, err
 	}
 	read.inexact = inexact
+	if read.refusal != nil && read.inexact == "" {
+		read.inexact = "the driver does not report its stored value"
+	}
 	if value.Type() == cty.Number && value.IsKnown() && !value.IsNull() {
 		_, err := goNumber(value.AsBigFloat())
 		read.wide = err != nil

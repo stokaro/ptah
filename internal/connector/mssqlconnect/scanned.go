@@ -3,7 +3,13 @@ package mssqlconnect
 import (
 	"strings"
 	"time"
+
+	"ptah.run/internal/connector"
 )
+
+// BindText gives a number as its text, since a string column compared with a
+// numeric argument is converted to a number.
+func (Service) BindText(_ string, value any) any { return connector.ScalarText(value) }
 
 // BindScanned binds a time as its RFC 3339 text. go-mssqldb binds a time.Time
 // as datetimeoffset, which a datetime column does not equal and a time column

@@ -39,8 +39,10 @@ type Result struct {
 // Driver answers what the target's driver did to a value it scanned, which
 // decides what a loop binds back. An engine's [connector.Service] is one.
 type Driver interface {
-	RereadScanned(query string, page connector.ScannedPage) (*connector.Reread, error)
+	PreparesPages() bool
+	RereadScanned(query string, page connector.ScannedPage) *connector.Reread
 	BindScanned(databaseType string, value any) (any, error)
+	BindText(databaseType string, value any) any
 }
 
 // RunOptions configures a run.

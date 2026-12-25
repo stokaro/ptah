@@ -3,7 +3,14 @@ package clickhouseconnect
 import (
 	"strings"
 	"time"
+
+	"ptah.run/internal/connector"
 )
+
+// BindText gives a number as its text. A String column has no common type with
+// a numeric argument, and ClickHouse converts the text to a numeric column's
+// type.
+func (Service) BindText(_ string, value any) any { return connector.ScalarText(value) }
 
 // BindScanned binds a DateTime or DateTime64 value as its RFC 3339 text.
 // clickhouse-go writes a time.Time argument to the second, so a DateTime64

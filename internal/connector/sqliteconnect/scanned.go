@@ -21,14 +21,15 @@ const storedTextMark = "t"
 // column as a time, and writing that time back gives another spelling, which
 // SQLite compares as text. The second query selects every column as an
 // expression, which has no declared type, so the drivers hand it over as
-// stored.
-func (Service) RereadScanned(query string, page connector.ScannedPage) (*connector.Reread, error) {
+// stored. It reads the query as a common table expression, which holds no
+// statement that writes, so such a query is never run twice.
+func (Service) RereadScanned(query string, page connector.ScannedPage) *connector.Reread {
 	if !slices.ContainsFunc(page.Rows, holdsTime) {
-		return nil, nil
+		return nil
 	}
 	statements := sqlutil.SplitStatementsForDialect(platform.SQLite, query)
 	if len(statements) != 1 {
-		return nil, errors.New("the query holds more than one statement, so the stored text of its date columns cannot be read")
+		return nil
 	}
 	names := make([]string, len(page.Types))
 	selected := make([]string, len(page.Types))
@@ -41,7 +42,17 @@ func (Service) RereadScanned(query string, page connector.ScannedPage) (*connect
 		Query: fmt.Sprintf("WITH ptah_stored_page(%s) AS (\n%s\n) SELECT %s FROM ptah_stored_page",
 			strings.Join(names, ", "), statements[0], strings.Join(selected, ", ")),
 		Apply: storedPage,
-	}, nil
+	}
+}
+
+// BindScanned refuses a time. RereadScanned replaces each one with its stored
+// text, so one left over is of a query that cannot be read again.
+func (s Service) BindScanned(databaseType string, value any) (any, error) {
+	if _, ok := value.(time.Time); ok {
+		return nil, errors.New("the driver reads it as a time, and its stored text cannot be read back " +
+			"from this query: select it with CAST(... AS TEXT)")
+	}
+	return s.Base.BindScanned(databaseType, value)
 }
 
 func holdsTime(row []any) bool {
@@ -52,7 +63,7 @@ func holdsTime(row []any) bool {
 }
 
 // storedPage removes the mark from each stored text of the second read.
-func storedPage(first, second connector.ScannedPage) (connector.ScannedPage, error) {
+func storedPage(first, second connector.ScannedPage) connector.ScannedPage {
 	rows := make([][]any, len(second.Rows))
 	for index, row := range second.Rows {
 		rows[index] = make([]any, len(row))
@@ -64,5 +75,5 @@ func storedPage(first, second connector.ScannedPage) (connector.ScannedPage, err
 		}
 	}
 	first.Rows = rows
-	return first, nil
+	return first
 }

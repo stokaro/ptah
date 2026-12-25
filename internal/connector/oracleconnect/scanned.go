@@ -34,15 +34,16 @@ var dumpTypes = map[int]string{
 
 // RereadScanned asks the server for the type of each column that scanned as a
 // time. go-ora names no column type, and it binds a time.Time as a DATE, which
-// drops the fraction of a TIMESTAMP.
-func (Service) RereadScanned(query string, page connector.ScannedPage) (*connector.Reread, error) {
+// drops the fraction of a TIMESTAMP. A query that cannot be read as a subquery
+// leaves its times without a type, and [Service.BindScanned] refuses them.
+func (Service) RereadScanned(query string, page connector.ScannedPage) *connector.Reread {
 	positions := timePositions(page)
 	if len(positions) == 0 {
-		return nil, nil
+		return nil
 	}
 	statements := sqlutil.SplitStatementsForDialect(platform.Oracle, query)
 	if len(statements) != 1 {
-		return nil, errors.New("the query holds more than one statement, so the types of its date columns cannot be read")
+		return nil
 	}
 	selected := make([]string, len(positions))
 	for index, position := range positions {
@@ -50,15 +51,19 @@ func (Service) RereadScanned(query string, page connector.ScannedPage) (*connect
 	}
 	return &connector.Reread{
 		Query: fmt.Sprintf("SELECT %s FROM (\n%s\n)", strings.Join(selected, ", "), statements[0]),
-		Apply: func(first, second connector.ScannedPage) (connector.ScannedPage, error) {
+		Apply: func(first, second connector.ScannedPage) connector.ScannedPage {
 			first.Types = slices.Clone(first.Types)
 			for index, position := range positions {
 				first.Types[position] = dumpType(second.Rows, index)
 			}
-			return first, nil
+			return first
 		},
-	}, nil
+	}
 }
+
+// BindText gives a number as its text, since a string column compared with a
+// numeric argument is converted to a number.
+func (Service) BindText(_ string, value any) any { return connector.ScalarText(value) }
 
 // timePositions lists the columns that hold a time in any row of the page.
 func timePositions(page connector.ScannedPage) []int {

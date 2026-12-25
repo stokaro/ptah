@@ -3,36 +3,17 @@ package mysqlconnect
 import (
 	"encoding/binary"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
 	"ptah.run/internal/connector"
 )
 
-// RereadScanned reads a page through a prepared statement when it holds a
-// FLOAT. The text protocol, which go-sql-driver uses for a query without
-// arguments, sends a FLOAT with six significant digits, and the number read
-// from them equals no stored value. The binary protocol sends the value.
-func (Service) RereadScanned(query string, page connector.ScannedPage) (*connector.Reread, error) {
-	if !slices.ContainsFunc(page.Rows, holdsFloat32) {
-		return nil, nil
-	}
-	return &connector.Reread{
-		Query:    query,
-		Prepared: true,
-		Apply: func(_, second connector.ScannedPage) (connector.ScannedPage, error) {
-			return second, nil
-		},
-	}, nil
-}
-
-func holdsFloat32(row []any) bool {
-	return slices.ContainsFunc(row, func(value any) bool {
-		_, ok := value.(float32)
-		return ok
-	})
-}
+// PreparesPages reports true. The text protocol, which go-sql-driver uses for a
+// query without arguments, sends a FLOAT with six significant digits, and the
+// number read from them equals no stored value. A prepared statement is read
+// over the binary protocol, which sends the value.
+func (Service) PreparesPages() bool { return true }
 
 // BindScanned reads the bytes the driver scans for most columns by the column's
 // type. A binary column keeps them. Text, exact numbers and dates are bound as
@@ -59,4 +40,15 @@ func (s Service) BindScanned(databaseType string, value any) (any, error) {
 	default:
 		return string(raw), nil
 	}
+}
+
+// BindText gives a number as its text. A string column compared with a numeric
+// argument is converted to a number, so 05 and 5.0 would equal 5, while an
+// integer column compared with a string still compares exactly. A BIT stays a
+// number, since a string compared with one is read as bytes.
+func (Service) BindText(databaseType string, value any) any {
+	if strings.EqualFold(databaseType, "BIT") {
+		return value
+	}
+	return connector.ScalarText(value)
 }

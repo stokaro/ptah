@@ -76,33 +76,18 @@ func RunLoop(ctx context.Context, db Transactor, script Script, opts RunOptions)
 				script.Name, outcome.Batches)
 		}
 
-		page, err := nextBatch(ctx, db, script, driver, cursor, outcome.Batches)
+		read, err := readBatch(ctx, db, script, opts, driver, cursor, outcome.Batches)
 		if err != nil {
 			return outcome, err
 		}
-		if len(page.Rows) == 0 {
+		if read.rows == 0 {
 			break
 		}
 		outcome.Batches++
-		outcome.Rows += len(page.Rows)
-		reportf(opts.Report, "-- batch %d | %d rows\n", outcome.Batches, len(page.Rows))
+		outcome.Rows += read.rows
+		cursor = read.cursor
 
-		// The cursor is the last row of this page: the do body reads it as
-		// iterator.keyset.cursor, and the next query reads it as cursor.
-		cursor, err = rowValue(script.Iterator.Cursor, page, page.Rows[len(page.Rows)-1], driver)
-		if err != nil {
-			return outcome, fmt.Errorf("loop %q iterator cursor: %w", script.Name, err)
-		}
-		batch, err := pageValue(script.Iterator, page, driver)
-		if err != nil {
-			return outcome, fmt.Errorf("loop %q iterator batch: %w", script.Name, err)
-		}
-		evaluation := bodyContext(cursor, batch, cty.NumberIntVal(int64(outcome.Batches-1)))
-		if err := checkExact(script, cursor, evaluation); err != nil {
-			return outcome, fmt.Errorf("loop %q batch %d: %w", script.Name, outcome.Batches, err)
-		}
-
-		steps, err := runBatch(ctx, db, script, opts, now, evaluation)
+		steps, err := runBatch(ctx, db, script, opts, now, read.evaluation)
 		if err != nil {
 			return outcome, fmt.Errorf("loop %q batch %d: %w", script.Name, outcome.Batches, err)
 		}
@@ -115,27 +100,74 @@ func RunLoop(ctx context.Context, db Transactor, script Script, opts RunOptions)
 	return outcome, nil
 }
 
-// nextBatch runs init for the first batch and next for the rest.
+// batch is one page the iterator read, as the do body and the next query read
+// it.
+type batch struct {
+	rows       int
+	cursor     cty.Value
+	evaluation *hcl.EvalContext
+}
+
+// readBatch reads the page after cursor, the one at index, which counts from 0.
+//
+// It reads in a transaction of its own and commits only once the page can be
+// carried exactly. An iterator query can write, as DELETE ... RETURNING does,
+// and a page that stops the loop then keeps its rows.
+func readBatch(
+	ctx context.Context, db Transactor, script Script, opts RunOptions, driver Driver, cursor cty.Value, index int,
+) (batch, error) {
+	var none batch
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return none, fmt.Errorf("loop %q iterator: open transaction: %w", script.Name, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	page, err := nextPage(ctx, tx, script, driver, cursor, index)
+	if err != nil {
+		return none, err
+	}
+	read := batch{rows: len(page.Rows)}
+	if read.rows > 0 {
+		reportf(opts.Report, "-- batch %d | %d rows\n", index+1, read.rows)
+		// The cursor is the last row of this page: the do body reads it as
+		// iterator.keyset.cursor, and the next query reads it as cursor.
+		read.cursor, err = rowValue(script.Iterator.Cursor, page, page.Rows[len(page.Rows)-1], driver)
+		if err != nil {
+			return none, fmt.Errorf("loop %q iterator cursor: %w", script.Name, err)
+		}
+		values, err := pageValue(script.Iterator, page, driver)
+		if err != nil {
+			return none, fmt.Errorf("loop %q iterator batch: %w", script.Name, err)
+		}
+		read.evaluation = bodyContext(read.cursor, values, cty.NumberIntVal(int64(index)))
+		if err := checkExact(script, read.cursor, read.evaluation); err != nil {
+			return none, fmt.Errorf("loop %q batch %d: %w", script.Name, index+1, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return none, fmt.Errorf("loop %q iterator: commit: %w", script.Name, err)
+	}
+	return read, nil
+}
+
+// nextPage runs init for the first page and next for the rest.
 //
 // The next query's args are evaluated against the cursor of the page before,
 // and bind in the order written. Binding the cursor row itself would position
 // its columns by declaration order, so `args = [cursor.b, cursor.a]` on a
 // cursor declared `a, b` would bind a and b the wrong way round.
-func nextBatch(
-	ctx context.Context, db Transactor, script Script, driver Driver, cursor cty.Value, batches int,
+func nextPage(
+	ctx context.Context, tx *sql.Tx, script Script, driver Driver, cursor cty.Value, index int,
 ) (connector.ScannedPage, error) {
 	var none connector.ScannedPage
-	querier, ok := db.(Querier)
-	if !ok {
-		return none, fmt.Errorf("loop %q: the target cannot run the iterator's queries", script.Name)
-	}
 	at := func(err error) error {
 		return fmt.Errorf("loop %q iterator (%s:%d): %w",
 			script.Name, script.Iterator.Range.Filename, script.Iterator.Range.Start.Line, err)
 	}
 
 	query, exprs, evaluation := script.Iterator.InitSQL, script.Iterator.InitArgs, constantContext()
-	if batches > 0 {
+	if index > 0 {
 		query, exprs, evaluation = script.Iterator.NextSQL, script.Iterator.NextArgs, nextContext(cursor)
 	}
 	args, err := bindArgs(exprs, evaluation)
@@ -143,26 +175,25 @@ func nextBatch(
 		return none, at(err)
 	}
 
-	read, err := queryPage(ctx, querier, query, args)
+	run := queryPage
+	if driver.PreparesPages() {
+		run = preparedPage
+	}
+	read, err := run(ctx, tx, query, args)
 	if err != nil {
 		return none, at(err)
 	}
-	reread, err := driver.RereadScanned(query, read)
-	if err != nil {
-		return none, at(err)
-	}
+	reread := driver.RereadScanned(query, read)
 	if reread == nil {
 		return read, nil
 	}
-	second, err := runReread(ctx, db, querier, reread, args)
+	// A query that cannot be read twice keeps its first page, and binding a
+	// value the driver changed stops the loop.
+	second, err := run(ctx, tx, reread.Query, args)
 	if err != nil {
-		return none, at(fmt.Errorf("read the stored values: %w", err))
+		return read, nil
 	}
-	read, err = reread.Apply(read, second)
-	if err != nil {
-		return none, at(err)
-	}
-	return read, nil
+	return reread.Apply(read, second), nil
 }
 
 // nextContext is what the iterator's next query reads.
@@ -173,25 +204,9 @@ func nextContext(cursor cty.Value) *hcl.EvalContext {
 	}
 }
 
-// runReread runs the second query of a page. A prepared one runs in a
-// transaction of its own, which only reads.
-func runReread(
-	ctx context.Context, db Transactor, querier Querier, reread *connector.Reread, args []any,
-) (connector.ScannedPage, error) {
-	if !reread.Prepared {
-		return queryPage(ctx, querier, reread.Query, args)
-	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return connector.ScannedPage{}, fmt.Errorf("open transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	statement, err := tx.PrepareContext(ctx, reread.Query)
-	if err != nil {
-		return connector.ScannedPage{}, err
-	}
-	defer func() { _ = statement.Close() }()
-	rows, err := statement.QueryContext(ctx, args...)
+// queryPage runs one page query and reads its rows.
+func queryPage(ctx context.Context, tx *sql.Tx, query string, args []any) (connector.ScannedPage, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return connector.ScannedPage{}, err
 	}
@@ -199,9 +214,14 @@ func runReread(
 	return scanPage(rows)
 }
 
-// queryPage runs one page query and reads its rows.
-func queryPage(ctx context.Context, querier Querier, query string, args []any) (connector.ScannedPage, error) {
-	rows, err := querier.QueryContext(ctx, query, args...)
+// preparedPage is queryPage through a prepared statement.
+func preparedPage(ctx context.Context, tx *sql.Tx, query string, args []any) (connector.ScannedPage, error) {
+	statement, err := tx.PrepareContext(ctx, query)
+	if err != nil {
+		return connector.ScannedPage{}, err
+	}
+	defer func() { _ = statement.Close() }()
+	rows, err := statement.QueryContext(ctx, args...)
 	if err != nil {
 		return connector.ScannedPage{}, err
 	}
