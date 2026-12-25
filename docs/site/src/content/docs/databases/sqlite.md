@@ -161,7 +161,9 @@ transaction, for the statements outside the pair too, so no `ON DELETE` or
 statement that deletes a parent row or changes its key, directly or through a
 trigger. It refuses the transaction at the first statement that leaves a child
 row with the old key, also where another parent row has taken that key, as after
-`UPDATE parent SET id = id - 1`. Run such a statement in a separate migration,
+`UPDATE parent SET id = id - 1`.
+
+Run such a statement in a separate migration,
 where the action runs, or change the child rows ahead of it. `ptah migrations up
 --tx-mode all` runs all pending files in one transaction, so there a separate
 file does not help.

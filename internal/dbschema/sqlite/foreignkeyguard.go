@@ -85,13 +85,7 @@ func (g *foreignKeyGuard) before(ctx context.Context, tx *sql.Tx, schema, statem
 		g.catalog = declared
 	}
 	replaces := write.Replaces || g.catalog.replaces
-	tables := []string{write.Table}
-	if g.catalog.triggered[sqliteNames.TableIdentityKey(write.Table)] {
-		tables = tables[:0]
-		for _, key := range g.catalog.keys {
-			tables = append(tables, key.parent)
-		}
-	} else if write.Adds && !replaces {
+	if write.Adds && !replaces && !g.catalog.triggered[sqliteNames.TableIdentityKey(write.Table)] {
 		return nil
 	}
 	if replaces && !g.replacing {
@@ -100,7 +94,7 @@ func (g *foreignKeyGuard) before(ctx context.Context, tx *sql.Tx, schema, statem
 		}
 		g.replacing = true
 	}
-	for _, table := range tables {
+	for _, table := range g.catalog.writable(write.Table) {
 		if err := g.install(ctx, tx, table); err != nil {
 			return fmt.Errorf("sqlite: watch the keys of %s: %w", table, err)
 		}
@@ -185,7 +179,7 @@ func (g *foreignKeyGuard) definition(key guardedKey) []string {
 func (f *foreignKeyCatalog) conflict(table string) string {
 	keys := f.unique[sqliteNames.TableIdentityKey(table)]
 	return each(len(keys), " OR ", func(number int) string {
-		columns := keys[number].columns
+		columns := keys[number]
 		if len(columns) == 0 {
 			return "1"
 		}

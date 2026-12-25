@@ -41,29 +41,25 @@ type foreignKeyCatalog struct {
 	schema string
 	keys   []foreignKey
 	// unique holds the unique keys of each referenced table.
-	unique map[string][]uniqueKey
+	// A part of a key that is an expression is left out.
+	unique map[string][][]keyColumn
 	// triggered holds the tables and views that have a trigger, which can
 	// write to any other table.
 	triggered map[string]bool
+	// triggers holds the definitions of the triggers, in lower case.
+	triggers string
 	// replaces reports that a table or a trigger names REPLACE, so a statement
 	// that does not can still delete the rows it conflicts with.
 	replaces bool
 }
 
-// uniqueKey is a unique key by its columns, each with the collation the key
-// compares it by. A part that is an expression is left out.
-type uniqueKey struct {
-	columns []keyColumn
-	// referable reports a key that a foreign key can reference: over all rows
-	// and without an expression.
-	referable bool
-}
-
+// keyColumn is a column of a unique key, with the collation the key compares
+// it by.
 type keyColumn struct{ name, collation string }
 
 // readForeignKeyCatalog reads the foreign keys of schema.
 func readForeignKeyCatalog(ctx context.Context, q dbreset.Querier, schema string) (*foreignKeyCatalog, error) {
-	read := &foreignKeyCatalog{schema: schema, unique: make(map[string][]uniqueKey), triggered: make(map[string]bool)}
+	read := &foreignKeyCatalog{schema: schema, unique: make(map[string][][]keyColumn), triggered: make(map[string]bool)}
 	if err := read.readKeys(ctx, q); err != nil {
 		return nil, fmt.Errorf("sqlite: list foreign keys: %w", err)
 	}
@@ -74,13 +70,8 @@ func readForeignKeyCatalog(ctx context.Context, q dbreset.Querier, schema string
 	}
 	// #nosec G202 -- the schema is an identifier quoted by sqlident.
 	from := sqlident.Quote(platform.SQLite, schema) + `.sqlite_schema`
-	triggered, err := queryStrings(ctx, q, `SELECT DISTINCT tbl_name FROM `+from+` WHERE type = 'trigger'
-		UNION SELECT tbl_name FROM temp.sqlite_schema WHERE type = 'trigger'`)
-	if err != nil {
+	if err := read.readTriggers(ctx, q, from); err != nil {
 		return nil, fmt.Errorf("sqlite: list triggers: %w", err)
-	}
-	for _, table := range triggered {
-		read.triggered[sqliteNames.TableIdentityKey(table)] = true
 	}
 	replacing, err := queryStrings(ctx, q, `SELECT name FROM `+from+` WHERE type IN ('table', 'trigger') AND sql LIKE '%replace%' LIMIT 1`)
 	if err != nil {
@@ -88,6 +79,43 @@ func readForeignKeyCatalog(ctx context.Context, q dbreset.Querier, schema string
 	}
 	read.replaces = len(replacing) > 0
 	return read, nil
+}
+
+func (f *foreignKeyCatalog) readTriggers(ctx context.Context, q dbreset.Querier, from string) error {
+	rows, err := q.QueryContext(ctx, `SELECT tbl_name, sql FROM `+from+` WHERE type = 'trigger'
+		UNION ALL SELECT tbl_name, sql FROM temp.sqlite_schema WHERE type = 'trigger'`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var definitions strings.Builder
+	for rows.Next() {
+		var table, definition string
+		if err := rows.Scan(&table, &definition); err != nil {
+			return err
+		}
+		f.triggered[sqliteNames.TableIdentityKey(table)] = true
+		definitions.WriteString(definition + "\n")
+	}
+	f.triggers = strings.ToLower(definitions.String())
+	return rows.Err()
+}
+
+// writable returns the referenced tables that a statement on table can write
+// to. Where table has a trigger, those are all that any trigger names, because
+// one trigger can fire another. A quote inside a name can be written in more
+// than one way, so a table with one always counts as named.
+func (f *foreignKeyCatalog) writable(table string) []string {
+	tables := []string{table}
+	if !f.triggered[sqliteNames.TableIdentityKey(table)] {
+		return tables
+	}
+	for _, key := range f.keys {
+		if strings.Contains(f.triggers, strings.ToLower(key.parent)) || strings.ContainsAny(key.parent, "\"'`") {
+			tables = append(tables, key.parent)
+		}
+	}
+	return tables
 }
 
 func (f *foreignKeyCatalog) readKeys(ctx context.Context, q dbreset.Querier) error {
@@ -145,55 +173,51 @@ func (f *foreignKeyCatalog) resolve(ctx context.Context, q dbreset.Querier, key 
 	return nil
 }
 
-func (f *foreignKeyCatalog) readUniqueKeys(ctx context.Context, q dbreset.Querier, table string, primary []string) ([]uniqueKey, error) {
-	rows, err := q.QueryContext(ctx, `SELECT i.name, i.partial, x.name, x.coll
+func (f *foreignKeyCatalog) readUniqueKeys(ctx context.Context, q dbreset.Querier, table string, primary []string) ([][]keyColumn, error) {
+	rows, err := q.QueryContext(ctx, `SELECT i.name, x.name, x.coll
 		FROM pragma_index_list(?, ?) AS i JOIN pragma_index_xinfo(i.name, ?) AS x
 		WHERE i."unique" AND x."key" ORDER BY i.seq, x.seqno`, table, f.schema, f.schema)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var keys []uniqueKey
+	var keys [][]keyColumn
 	last := ""
 	for rows.Next() {
 		var index, collation string
-		var partial bool
 		var column sql.NullString
-		if err := rows.Scan(&index, &partial, &column, &collation); err != nil {
+		if err := rows.Scan(&index, &column, &collation); err != nil {
 			return nil, err
 		}
 		if len(keys) == 0 || index != last {
-			keys = append(keys, uniqueKey{referable: !partial})
+			keys = append(keys, nil)
 			last = index
 		}
-		key := &keys[len(keys)-1]
-		if !column.Valid {
-			key.referable = false
-			continue
+		if column.Valid {
+			keys[len(keys)-1] = append(keys[len(keys)-1], keyColumn{name: column.String, collation: collation})
 		}
-		key.columns = append(key.columns, keyColumn{name: column.String, collation: collation})
 	}
 	if len(primary) == 1 {
 		// An INTEGER PRIMARY KEY is the rowid and has no index.
-		keys = append(keys, uniqueKey{referable: true, columns: []keyColumn{{name: primary[0], collation: "BINARY"}}})
+		keys = append(keys, []keyColumn{{name: primary[0], collation: "BINARY"}})
 	}
 	return keys, rows.Err()
 }
 
 // referencedCollations returns the collations by which a unique key over
 // exactly columns compares them, or nothing when no such key exists.
-func referencedCollations(keys []uniqueKey, columns []string) []string {
+func referencedCollations(keys [][]keyColumn, columns []string) []string {
 	for _, key := range keys {
-		if !key.referable || len(key.columns) != len(columns) {
+		if len(key) != len(columns) {
 			continue
 		}
 		collations := make([]string, 0, len(columns))
 		for _, column := range columns {
-			index := slices.IndexFunc(key.columns, func(part keyColumn) bool {
+			index := slices.IndexFunc(key, func(part keyColumn) bool {
 				return sqliteNames.TableIdentityKey(part.name) == sqliteNames.TableIdentityKey(column)
 			})
 			if index >= 0 {
-				collations = append(collations, key.columns[index].collation)
+				collations = append(collations, key[index].collation)
 			}
 		}
 		if len(collations) == len(columns) {

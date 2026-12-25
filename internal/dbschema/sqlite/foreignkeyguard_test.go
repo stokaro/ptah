@@ -2,9 +2,7 @@ package sqlite_test
 
 import (
 	"context"
-	"fmt"
 	"regexp"
-	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -303,23 +301,43 @@ func TestGuardLeavesTheSchemaAlone(t *testing.T) {
 	c.Assert(scalar(t, db, guardObjects), qt.Equals, "0")
 }
 
-// TestTransactionWatchesManyKeys changes a table whose trigger can reach every
-// referenced table, more of them than one compound SELECT takes.
-func TestTransactionWatchesManyKeys(t *testing.T) {
-	c := qt.New(t)
-	db := openRebuildDB(t)
-	var schema strings.Builder
-	for number := range 600 {
-		fmt.Fprintf(&schema, "CREATE TABLE p%[1]d (id INTEGER PRIMARY KEY); CREATE TABLE c%[1]d (p_id INT REFERENCES p%[1]d);", number)
+// TestTransactionFollowsTriggers_FailurePath removes a parent row through
+// triggers: one that fires another, and ones that write the name of the parent
+// in another case and with a quote inside.
+func TestTransactionFollowsTriggers_FailurePath(t *testing.T) {
+	tests := []struct{ name, schema string }{
+		{
+			name: "a trigger that fires another",
+			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE middle (id INT);
+				CREATE TRIGGER t1 AFTER INSERT ON source BEGIN INSERT INTO middle VALUES (NEW.id); END;
+				CREATE TRIGGER t2 AFTER INSERT ON middle BEGIN DELETE FROM p WHERE id = NEW.id; END;
+				CREATE TABLE c (p_id INT REFERENCES p); INSERT INTO p VALUES (1), (2)`,
+		},
+		{
+			name: "a name in another case",
+			schema: `CREATE TABLE Parent (id INTEGER PRIMARY KEY);
+				CREATE TRIGGER t1 AFTER INSERT ON source BEGIN DELETE FROM pARENT WHERE id = NEW.id; END;
+				CREATE TABLE c (p_id INT REFERENCES PARENT); INSERT INTO parent VALUES (1), (2)`,
+		},
+		{
+			name: "a name with a quote",
+			schema: `CREATE TABLE "p""q" (id INTEGER PRIMARY KEY);
+				CREATE TRIGGER t1 AFTER INSERT ON source BEGIN DELETE FROM "p""q" WHERE id = NEW.id; END;
+				CREATE TABLE c (p_id INT REFERENCES "p""q"); INSERT INTO "p""q" VALUES (1), (2)`,
+		},
 	}
-	schema.WriteString(`INSERT INTO p599 VALUES (1); INSERT INTO c599 VALUES (1); CREATE TABLE source (id INT);
-		CREATE TRIGGER t AFTER INSERT ON source BEGIN DELETE FROM p599 WHERE id = NEW.id; END`)
-	execSQL(t, db, schema.String())
-	tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := openRebuildDB(t)
+			execSQL(t, db, `CREATE TABLE source (id INT); `+test.schema+`; INSERT INTO c VALUES (1)`)
+			tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
 
-	err := executeAll(t, tx, []string{`INSERT INTO source VALUES (5)`, `INSERT INTO source VALUES (1)`})
+			err := executeAll(t, tx, []string{`INSERT INTO source VALUES (2)`, `INSERT INTO source VALUES (1)`})
 
-	c.Assert(err, qt.ErrorMatches, `(?s).*: 1 row\(s\) of c599 reference p599;.*SQL: INSERT INTO source VALUES \(1\)`)
+			c.Assert(err, qt.ErrorMatches, `(?s).*: 1 row\(s\) of c reference .*SQL: INSERT INTO source VALUES \(1\)`)
+		})
+	}
 }
 
 // TestTransactionFollowsATemporaryTrigger_FailurePath deletes a parent through
