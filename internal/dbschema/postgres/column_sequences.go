@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/tableref"
 )
@@ -19,8 +20,11 @@ import (
 // v26.4.1 records no such link. A sequence is linked to the column that owns
 // it with deptype 'a' (OWNED BY, or a serial column's) or 'i' (an identity
 // column's), on all three.
+//
+// The type of an owned sequence is the last column, read by the expression
+// that replaces %s; see [Reader.ownedSequenceTypeExpr].
 const columnSequencesQuery = `
-		SELECT 'draws', c.relname, a.attname, sn.nspname, s.relname
+		SELECT 'draws', c.relname, a.attname, sn.nspname, s.relname, ''
 		FROM pg_attrdef ad
 		JOIN pg_class c ON c.oid = ad.adrelid
 		JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -33,7 +37,7 @@ const columnSequencesQuery = `
 		JOIN pg_namespace sn ON sn.oid = s.relnamespace
 		WHERE n.nspname = $1
 		UNION ALL
-		SELECT 'owns', c.relname, a.attname, sn.nspname, s.relname
+		SELECT 'owns', c.relname, a.attname, sn.nspname, s.relname, %s
 		FROM pg_depend d
 		JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S'
 		JOIN pg_namespace sn ON sn.oid = s.relnamespace
@@ -44,6 +48,16 @@ const columnSequencesQuery = `
 			AND d.refclassid = 'pg_class'::regclass
 			AND d.deptype IN ('a', 'i')
 			AND n.nspname = $1`
+
+// ownedSequenceTypeExpr reads the integer type of the sequence s, on a target
+// whose serial column can hold a sequence of another type than its own
+// ([descriptor.Comparison.SerialSequenceType]), and is empty elsewhere.
+func (r *Reader) ownedSequenceTypeExpr() string {
+	if described, _ := platform.Lookup(r.dialect); !described.Comparison.SerialSequenceType {
+		return "''"
+	}
+	return "COALESCE((SELECT format_type(q.seqtypid, NULL) FROM pg_sequence q WHERE q.seqrelid = s.oid), '')"
+}
 
 // columnKey names a column of a table in the schema a read describes.
 type columnKey struct {
@@ -57,9 +71,11 @@ type sequenceRef struct {
 }
 
 // columnSequenceLinks are the links [columnSequencesQuery] reads, by column:
-// the sequences its default draws from, and the ones it owns.
+// the sequences its default draws from, and the ones it owns. types is the
+// integer type of each owned sequence, empty where the target's is not read.
 type columnSequenceLinks struct {
 	draws, owns map[columnKey][]sequenceRef
+	types       map[sequenceRef]string
 }
 
 // readColumnSequences settles which sequence each column of columnsByTable,
@@ -112,6 +128,7 @@ func (r *Reader) readColumnSequences(
 				column.OwnedSequence = ""
 				column.IsAutoIncrement = false
 			}
+			column.OwnedSequenceType = differingSequenceType(*column, links.types[sequenceRef{schema: schemaName, name: column.OwnedSequence}])
 			if column.ColumnDefault == nil {
 				continue
 			}
@@ -128,22 +145,25 @@ func (r *Reader) readColumnSequences(
 
 // queryColumnSequences runs [columnSequencesQuery] for schemaName.
 func (r *Reader) queryColumnSequences(ctx context.Context, schemaName string) (columnSequenceLinks, error) {
-	links := columnSequenceLinks{draws: make(map[columnKey][]sequenceRef), owns: make(map[columnKey][]sequenceRef)}
-	rows, err := r.db.QueryContext(ctx, columnSequencesQuery, schemaName)
+	links := columnSequenceLinks{
+		draws: make(map[columnKey][]sequenceRef), owns: make(map[columnKey][]sequenceRef), types: make(map[sequenceRef]string),
+	}
+	rows, err := r.db.QueryContext(ctx, fmt.Sprintf(columnSequencesQuery, r.ownedSequenceTypeExpr()), schemaName)
 	if err != nil {
 		return links, fmt.Errorf("failed to query the sequences columns own and draw from: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var kind string
+		var kind, sequenceType string
 		var key columnKey
 		var sequence sequenceRef
-		if err := rows.Scan(&kind, &key.table, &key.column, &sequence.schema, &sequence.name); err != nil {
+		if err := rows.Scan(&kind, &key.table, &key.column, &sequence.schema, &sequence.name, &sequenceType); err != nil {
 			return links, fmt.Errorf("failed to scan a sequence a column owns or draws from: %w", err)
 		}
 		byColumn := links.draws
 		if kind == "owns" {
 			byColumn = links.owns
+			links.types[sequence] = sequenceType
 		}
 		byColumn[key] = append(byColumn[key], sequence)
 	}
@@ -151,6 +171,16 @@ func (r *Reader) queryColumnSequences(ctx context.Context, schemaName string) (c
 		return links, fmt.Errorf("failed to iterate the sequences columns own and draw from: %w", err)
 	}
 	return links, nil
+}
+
+// differingSequenceType is sequenceType, the type of the sequence column owns,
+// where a serial column's differs from the column's own, and empty otherwise;
+// see [catalog.Column.OwnedSequenceType].
+func differingSequenceType(column catalog.Column, sequenceType string) string {
+	if column.IdentityGeneration != "" || strings.EqualFold(sequenceType, column.DataType) {
+		return ""
+	}
+	return sequenceType
 }
 
 // defaultSequence is the one sequence a default draws from: the one linked

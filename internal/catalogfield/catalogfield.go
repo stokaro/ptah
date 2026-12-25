@@ -107,6 +107,7 @@ func Field(column catalog.Column, opts Options) schemamodel.Field {
 		IdentityStart:         column.IdentityStart,
 		IdentityIncrement:     column.IdentityIncrement,
 		IdentityOptions:       column.IdentityOptions,
+		OwnedSequenceType:     column.OwnedSequenceType,
 	}
 	if column.GeneratedExpression != nil {
 		field.GeneratedExpression = *column.GeneratedExpression

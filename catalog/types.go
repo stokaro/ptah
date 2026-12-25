@@ -1046,6 +1046,17 @@ type Column struct {
 	// description carries on its own. The PostgreSQL-family readers fill it;
 	// other readers leave it empty.
 	OwnedSequence string `json:"owned_sequence,omitempty"`
+	// OwnedSequenceType is the integer type of a serial column's
+	// [Column.OwnedSequence] where it is not the column's own type, and it
+	// bounds the values the sequence gives. PostgreSQL's ALTER COLUMN TYPE
+	// changes the column and leaves the sequence: a serial column changed to
+	// bigint draws from an integer sequence, which ends at 2147483647.
+	//
+	// Empty where the sequence has the column's type, as a serial type builds
+	// it, for an identity column, whose sequence the server changes with the
+	// column, and for a reader that does not report the type. The PostgreSQL
+	// reader reports it; other readers leave it empty.
+	OwnedSequenceType string `json:"owned_sequence_type,omitempty"`
 
 	// DefaultSequenceSchema and DefaultSequence name the sequence the
 	// column's default draws from, as the catalog links the two rather than

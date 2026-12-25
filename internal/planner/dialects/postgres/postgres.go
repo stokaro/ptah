@@ -968,6 +968,8 @@ func (p *Planner) modifyExistingTableColumns(
 		// them, it would be the last fragment of a plan that ends on a column
 		// change, describing nothing below it.
 		result = append(result, modifyColumnComment(tableDiff.TableName, colDiff))
+		narrowed, widened := ownedSequenceTypeChange(tableDiff.TableName, colDiff)
+		result = append(result, narrowed...)
 
 		if changed.Any() {
 			columnNode, _ := columnNodeFor(colDiff, vocabulary)
@@ -990,11 +992,39 @@ func (p *Planner) modifyExistingTableColumns(
 				}},
 			})
 		}
+		result = append(result, widened...)
 		if node := addedColumnUnique(tableDiff, colDiff); node != nil {
 			result = append(result, node)
 		}
 	}
 	return result, comments
+}
+
+// ownedSequenceTypeChange changes the type of the sequence a serial column owns, which
+// ALTER COLUMN TYPE leaves as it was: narrowed goes ahead of the column's own change
+// and widened after it, so the sequence never gives a value the column cannot hold.
+//
+// Measured on PostgreSQL 18, the server takes the two statements in either order, and
+// ALTER SEQUENCE ... AS keeps a bound somebody gave the sequence and moves one that is
+// the old type's own. It refuses a narrower type where the sequence stands above the
+// type's limit (`RESTART value (3000000000) cannot be greater than MAXVALUE
+// (2147483647)`) or holds a bound the type cannot (`MAXVALUE (40000) is out of range
+// for sequence data type smallint`). Ahead of the column's change, that refusal comes
+// before the table is rewritten.
+func ownedSequenceTypeChange(table string, colDiff difftypes.ColumnDiff) (narrowed, widened []ast.Node) {
+	before, after := columnchange.SequenceType(colDiff)
+	if after == "" || colDiff.OwnedSequence == "" {
+		return nil, nil
+	}
+	node := ast.NewAlterSequence(colDiff.OwnedSequence).SetAs(after)
+	if ref, ok := tableref.Parse(table); ok && ref.Schema != "" {
+		node.SetSchema(ref.Schema)
+	}
+	widths := []string{"smallint", "integer", "bigint"}
+	if slices.Index(widths, after) < slices.Index(widths, before) {
+		return []ast.Node{node}, nil
+	}
+	return nil, []ast.Node{node}
 }
 
 // sequenceGivingWayToIdentity names the removed sequence a column owns where the plan

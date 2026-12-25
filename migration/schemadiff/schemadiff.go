@@ -276,7 +276,7 @@ func compareReportingUndecidedAdditions(
 
 	// Compare PostgreSQL standalone sequences (PostgreSQL-specific feature)
 	compare.SequencesWithRules(desired, database, diff, cov, opts.Dialect, identifierSemantics, rules)
-	compare.ColumnSequencesLeaving(database, diff, identifierSemantics)
+	compare.ColumnSequencesLeaving(database, diff, opts.Dialect, identifierSemantics)
 	compare.ColumnSequencesArriving(database, diff, identifierSemantics)
 	compare.OwnedDefaultSequences(database, diff, identifierSemantics)
 

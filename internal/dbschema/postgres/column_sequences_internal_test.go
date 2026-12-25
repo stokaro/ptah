@@ -82,10 +82,11 @@ func TestDefaultSequence_FailurePath(t *testing.T) {
 }
 
 // columnSequenceRows answers columnSequencesQuery with rows, each a kind
-// ('draws' or 'owns'), a table, a column, and the sequence's schema and name.
+// ('draws' or 'owns'), a table, a column, the sequence's schema and name, and the
+// type of an owned one.
 func columnSequenceRows(rows ...[]driver.Value) dbtest.QueryHandler {
 	return func(string, []driver.NamedValue) (dbtest.QueryResult, error) {
-		return dbtest.QueryResult{Columns: []string{"kind", "table_name", "column_name", "sequence_schema", "sequence_name"}, Rows: rows}, nil
+		return dbtest.QueryResult{Columns: []string{"kind", "table_name", "column_name", "sequence_schema", "sequence_name", "sequence_type"}, Rows: rows}, nil
 	}
 }
 
@@ -110,9 +111,9 @@ var borrowedSequenceReported = map[columnKey]string{
 func TestReadColumnSequences_ClearsAnOwnerTheCatalogDoesNotLink(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.Open(t, columnSequenceRows(
-		[]driver.Value{"owns", "t_owner", "id", "public", "t_owner_id_seq"},
-		[]driver.Value{"draws", "t_owner", "id", "public", "t_owner_id_seq"},
-		[]driver.Value{"draws", "t_borrow", "id", "public", "t_owner_id_seq"},
+		[]driver.Value{"owns", "t_owner", "id", "public", "t_owner_id_seq", ""},
+		[]driver.Value{"draws", "t_owner", "id", "public", "t_owner_id_seq", ""},
+		[]driver.Value{"draws", "t_borrow", "id", "public", "t_owner_id_seq", ""},
 	))
 	reader := &Reader{db: db.SQL, dialect: platform.Postgres, schema: "public", caps: capability.Postgres18()}
 	columns := borrowedSequenceColumns()
@@ -134,7 +135,7 @@ func TestReadColumnSequences_ClearsAnOwnerTheCatalogDoesNotLink(t *testing.T) {
 func TestReadColumnSequences_FallsBackToTheReportedSequence(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.Open(t, columnSequenceRows(
-		[]driver.Value{"owns", "t_owner", "id", "app", "t_owner_id_seq"},
+		[]driver.Value{"owns", "t_owner", "id", "app", "t_owner_id_seq", ""},
 	))
 	reader := &Reader{db: db.SQL, dialect: platform.CockroachDB, schema: "public", caps: capability.CockroachDB26()}
 	columns := map[string][]catalog.Column{
@@ -153,8 +154,8 @@ func TestReadColumnSequences_FallsBackToTheReportedSequence(t *testing.T) {
 func TestReadColumnSequences_LeavesADefaultOfTwoSequencesUnnamed(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.Open(t, columnSequenceRows(
-		[]driver.Value{"draws", "t_mix", "id", "public", "a_seq"},
-		[]driver.Value{"draws", "t_mix", "id", "public", "b_seq"},
+		[]driver.Value{"draws", "t_mix", "id", "public", "a_seq", ""},
+		[]driver.Value{"draws", "t_mix", "id", "public", "b_seq", ""},
 	))
 	reader := &Reader{db: db.SQL, dialect: platform.Postgres, schema: "public", caps: capability.Postgres18()}
 	columns := map[string][]catalog.Column{
@@ -184,4 +185,71 @@ func TestReadColumnSequences_KeepsTheOwnerWithoutCatalogLinks(t *testing.T) {
 	c.Assert(columns["t_borrow"][0].IsAutoIncrement, qt.IsTrue)
 	c.Assert(columns["t_borrow"][0].DefaultSequence, qt.Equals, "t_owner_id_seq")
 	c.Assert(db.QueryCount(), qt.Equals, 0)
+}
+
+// A serial column whose sequence has another type than its own names that type,
+// and one whose sequence has the column's own type names none. The server keeps
+// the sequence of an identity column at the column's type, so nothing is named
+// there either.
+func TestReadColumnSequences_NamesADifferingSequenceType(t *testing.T) {
+	tests := []struct {
+		name         string
+		column       catalog.Column
+		sequenceType string
+		want         string
+	}{
+		{name: "a bigint column over an integer sequence", column: catalog.Column{DataType: "bigint"}, sequenceType: "integer", want: "integer"},
+		{name: "an integer column over a bigint sequence", column: catalog.Column{DataType: "integer"}, sequenceType: "bigint", want: "bigint"},
+		{name: "one type for both", column: catalog.Column{DataType: "bigint"}, sequenceType: "bigint"},
+		{name: "an identity column", column: catalog.Column{DataType: "bigint", IdentityGeneration: "ALWAYS"}, sequenceType: "integer"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := dbtest.Open(t, columnSequenceRows([]driver.Value{"owns", "t", "id", "public", "t_id_seq", test.sequenceType}))
+			reader := &Reader{db: db.SQL, dialect: platform.Postgres, schema: "public", caps: capability.Postgres18()}
+			test.column.Name, test.column.OwnedSequence = "id", "t_id_seq"
+			columns := map[string][]catalog.Column{"t": {test.column}}
+
+			reported := map[columnKey]string{{table: "t", column: "id"}: "public.t_id_seq"}
+
+			c.Assert(reader.readColumnSequences(t.Context(), "public", columns, reported), qt.IsNil)
+
+			c.Assert(columns["t"][0].OwnedSequence, qt.Equals, "t_id_seq")
+			c.Assert(columns["t"][0].OwnedSequenceType, qt.Equals, test.want)
+		})
+	}
+}
+
+// Only a dialect whose descriptor says so has the sequence's type read.
+func TestOwnedSequenceTypeExpr(t *testing.T) {
+	tests := []struct {
+		dialect string
+		want    string
+	}{
+		{dialect: platform.Postgres, want: "COALESCE((SELECT format_type(q.seqtypid, NULL) FROM pg_sequence q WHERE q.seqrelid = s.oid), '')"},
+		{dialect: platform.CockroachDB, want: "''"},
+		{dialect: platform.YugabyteDB, want: "''"},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert((&Reader{dialect: test.dialect}).ownedSequenceTypeExpr(), qt.Equals, test.want)
+		})
+	}
+}
+
+// A sequence described on its own leaves its column with no owned sequence, and
+// so with no type for one.
+func TestKeepColumnSequencesOnly_ClearsTheSequenceType(t *testing.T) {
+	c := qt.New(t)
+	tables := []catalog.Table{{
+		Name: "t", Schema: "public",
+		Columns: []catalog.Column{{Name: "id", OwnedSequence: "t_id_seq", OwnedSequenceType: "integer", IsAutoIncrement: true}},
+	}}
+
+	keepColumnSequencesOnly(tables, []catalog.Sequence{{Name: "t_id_seq", Schema: "public"}})
+
+	c.Assert(tables[0].Columns[0], qt.DeepEquals, catalog.Column{Name: "id"})
 }

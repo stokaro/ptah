@@ -1315,6 +1315,28 @@ generated `BY DEFAULT` compare equal: each draws from a sequence and takes a val
 an insert names. An identity generated `ALWAYS` refuses that value, so against a
 `SERIAL` column the plan replaces one with the other, in both directions.
 
+The sequence of a `SERIAL` column has a type of its own, and `ALTER COLUMN ... TYPE`
+does not change it. A column changed from `integer` to `bigint` that way still stops
+at 2147483647. So the comparison reads the type of the sequence too, and a change
+between `SMALLSERIAL`, `SERIAL` and `BIGSERIAL` changes both:
+
+```sql
+ALTER TABLE "public"."t" ALTER COLUMN "id" TYPE bigint;
+ALTER SEQUENCE "public"."t_id_seq" AS bigint;
+```
+
+A narrower type goes to the sequence first. The rollback changes both back. Where the
+column is `bigint` already and its sequence is not, the plan holds only the `ALTER
+SEQUENCE`. The statement names the sequence as the database holds it, also after a
+rename of the table or of the sequence.
+
+A `MAXVALUE` you gave the sequence stays as it is, so raise it yourself if the wider
+column needs it. A `MAXVALUE` that is the limit of the old type moves to the limit of
+the new one. PostgreSQL refuses a narrower type when the sequence already stands above
+its limit, or has a `MAXVALUE` above it, and the migration stops before it changes the
+table. An identity column needs no such statement: PostgreSQL changes its sequence with
+the column. CockroachDB and YugabyteDB plan nothing for the type of a sequence.
+
 A plan rates these by what an insert does next, and no row is lost by any of them.
 `DROP IDENTITY` is destructive, because the server drops the sequence with it, as
 `DROP SEQUENCE` is. That holds where the plan replaces the identity with a `SERIAL`

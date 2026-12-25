@@ -79,13 +79,13 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-587 fields are reachable from the desired schema, and each one carries
+588 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
 | `ddl` | 480 | reaches rendered SQL on at least one target |
-| `comparison` | 40 | read when two schemas are compared, and written into no statement |
+| `comparison` | 41 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 16 | computed from other fields rather than authored |
 | `source` | 21 | identifies the source text the declaration was read from |
@@ -257,7 +257,7 @@ migration nobody asked for.
 
 ### Compared fields the round trip cannot ask about
 
-29, besides the ones only a recorded loss hides.
+30, besides the ones only a recorded loss hides.
 
 | Field | Why |
 | --- | --- |
@@ -279,6 +279,7 @@ migration nobody asked for.
 | `pgpublication.Member.RowFilter` | only a declaration kept from a read carries one, and a plan that would write one is refused, so no census fixture declares it |
 | `schemamodel.Database.Facets` | declared only by the census's unknown-facet fixture, which every target refuses |
 | `schemamodel.Enum.Facets` | declared only by the census's unknown-facet fixture, which every target refuses |
+| `schemamodel.Field.OwnedSequenceType` | no declaration writes it: only a schema converted from a read of PostgreSQL carries it, where the sequence a serial column owns has another type than the column |
 | `schemamodel.Field.UniqueExpr` | every target refuses it: uniqueness over an expression is not implemented |
 | `schemamodel.Schema.Facets` | declared only by the census's unknown-facet fixture, which every target refuses |
 | `schemamodel.Sequence.Facets` | declared only by the census's unknown-facet fixture, which every target refuses |
@@ -652,6 +653,7 @@ migration nobody asked for.
 | `schemamodel.Field.OnDelete` | `ddl` | — |
 | `schemamodel.Field.OnUpdate` | `ddl` | — |
 | `schemamodel.Field.Overrides` | `ddl` | — |
+| `schemamodel.Field.OwnedSequenceType` | `comparison` | the type a read found a serial column's sequence to have, compared with the declared one; a created column gets a sequence of its own type |
 | `schemamodel.Field.Primary` | `ddl` | — |
 | `schemamodel.Field.StructName` | `ddl` | — |
 | `schemamodel.Field.Type` | `ddl` | — |

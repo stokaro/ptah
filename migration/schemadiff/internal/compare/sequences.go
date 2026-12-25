@@ -17,6 +17,7 @@ import (
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/objectlookup"
+	"ptah.run/internal/pgtypealias"
 	"ptah.run/internal/tableref"
 )
 
@@ -236,10 +237,18 @@ func sequenceOwnedBy(sequence catalog.Sequence, table catalog.Table, column stri
 // out read as the default schema: a dump writes `public.t_id_seq`, and the reader
 // reports a table of the default schema with no schema. The removed sequence names
 // its column as [tableref.Column] writes an owner, so the identity that takes the
-// column over finds it when a name holds a dot.
-func ColumnSequencesLeaving(database *catalog.Database, diff *difftypes.SchemaDiff, semantics identifier.Semantics) {
+// column over finds it when a name holds a dot. Where dialect compares the type of
+// such a sequence, it carries that type, so a rollback builds the sequence it takes
+// away rather than a bigint one.
+func ColumnSequencesLeaving(database *catalog.Database, diff *difftypes.SchemaDiff, dialect string, semantics identifier.Semantics) {
 	if database == nil {
 		return
+	}
+	sequenceType := func(column catalog.Column) string {
+		if !comparisonOf(dialect).SerialSequenceType {
+			return ""
+		}
+		return cmp.Or(column.OwnedSequenceType, integerSequenceType(column.DataType))
 	}
 	declared := func(schema, name string) bool {
 		owned := newObjectIdentity(objectidentity.KindSequence, schema, name, semantics)
@@ -258,6 +267,7 @@ func ColumnSequencesLeaving(database *catalog.Database, diff *difftypes.SchemaDi
 					column.OwnedSequence != "" && column.IsAutoIncrement && defaultLeaves(columnDiff) && !declared(table.Schema, column.OwnedSequence) {
 					diff.SequencesRemoved = append(diff.SequencesRemoved, schemamodel.Sequence{
 						Name: column.OwnedSequence, Schema: table.Schema, OwnedBy: tableref.Column("", table.Name, column.Name),
+						AsType: sequenceType(column),
 					})
 				}
 			}
@@ -316,15 +326,24 @@ func ColumnSequencesArriving(database *catalog.Database, diff *difftypes.SchemaD
 }
 
 // serialSequenceType is the type of the sequence a column of the serial type declared
-// draws from.
+// draws from, and bigint, a sequence's own default, for a type that names no integer.
 func serialSequenceType(declared string) string {
-	switch strings.ToUpper(strings.TrimSpace(declared)) {
-	case "SMALLSERIAL", "SERIAL2":
-		return "smallint"
-	case "SERIAL", "SERIAL4", "AUTO_INCREMENT":
+	return cmp.Or(integerSequenceType(declared), "bigint")
+}
+
+// integerSequenceType is the type of the sequence PostgreSQL builds for a column of
+// columnType, a serial type or the integer type it stores: smallint, integer or
+// bigint, the three types a sequence has. It is empty for any other type.
+func integerSequenceType(columnType string) string {
+	switch canonical := pgtypealias.Canonical(columnType); canonical {
+	case "smallint", "integer", "bigint":
+		return canonical
+	case "auto_increment":
 		return "integer"
-	default:
+	case "bigint auto_increment":
 		return "bigint"
+	default:
+		return ""
 	}
 }
 
