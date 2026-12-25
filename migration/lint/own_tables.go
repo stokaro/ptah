@@ -365,8 +365,6 @@ func tableMoves(dialect string, stmt *Statement) ([]tableMove, bool) {
 	switch {
 	case lintkit.ContainsWord(w, "SP_RENAME"):
 		return procedureRename(dialect, w)
-	case w[0] == "EXEC" || w[0] == "EXECUTE":
-		return nil, true
 	case lintkit.HasWordPrefix(w, "RENAME", "TABLE"):
 		return renamedPairs(dialect, w, source, 2)
 	case w[0] == "RENAME":
@@ -412,20 +410,18 @@ func alteredTableMoves(dialect string, stmt *Statement) ([]tableMove, bool) {
 	for _, at := range lintkit.ClauseStarts(w) {
 		clause := w[at:lintkit.ClauseEnd(w, at)]
 		switch {
-		case lintkit.HasWordPrefix(clause, "SET", "SCHEMA") && len(clause) > 2:
+		case lintkit.HasWordPrefix(clause, "SET", "SCHEMA"):
 			schema, _ := lintkit.TableRefAt(w, source, at+2)
 			moves = append(moves, tableMove{from: table, to: table.InSchema(lintkit.TableNameOf(dialect, schema))})
 			continue
 		case !lintkit.HasWordPrefix(clause, "RENAME") || len(clause) < 2:
-			continue
-		case slices.Contains([]string{"INDEX", "KEY", "CONSTRAINT", "COLUMN", "PARTITION"}, clause[1]):
 			continue
 		}
 		target := at + 1
 		if clause[1] == "TO" || clause[1] == "AS" {
 			target++
 		} else if len(clause) > 3 {
-			// RENAME a TO b renames a column.
+			// RENAME a TO b renames a column, and RENAME INDEX a TO b an index.
 			continue
 		}
 		to, _ := lintkit.TableRefAt(w, source, target)
