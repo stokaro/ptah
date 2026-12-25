@@ -131,6 +131,21 @@ func TestProviderList_ReportsWhereEachProfileCameFrom(t *testing.T) {
 	c.Assert(out, qt.Contains, "* is the default")
 }
 
+// net/http sends the user info of an endpoint as Basic authentication, so a
+// gateway's password can stand in base_url.
+func TestProviderList_AnEndpointHasNoPassword(t *testing.T) {
+	c := qt.New(t)
+	home := configHome(c, profileFor("https://app:s3cr%25et%2Fp%40ss@gateway.example:8443/v1"))
+
+	for _, format := range []string{"text", "json"} {
+		out, err := execute(c, home, "provider", "list", "--format", format)
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(out, qt.Contains, "https://app:***@gateway.example:8443/v1")
+		c.Assert(out, qt.Not(qt.Contains), "s3cr")
+	}
+}
+
 func TestProviderList_SaysWhatToDoWhenNothingIsConfigured(t *testing.T) {
 	// The first thing an operator sees. A bare "no profiles" would leave them
 	// to find the documentation; naming the variables they may already have
