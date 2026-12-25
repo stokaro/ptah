@@ -420,9 +420,6 @@ func (p protection) protectedPostgresMutationListNamespace(tokens []lexer.Token)
 		if replay.TokenSequenceAt(tokens, index, "TABLE") {
 			index++
 		}
-		if replay.TokenSequenceAt(tokens, index, "ONLY") {
-			index++
-		}
 		return p.protectedPostgresObjectListNamespace(
 			tokens,
 			index,
@@ -604,6 +601,10 @@ func (p protection) protectedPostgresNamespaceAfterKeyword(
 	if index == replay.MutationTargetNotFound {
 		return ""
 	}
+	// CREATE STATISTICS may write ONLY before the table it reads after FROM.
+	if wordAt(tokens, index+1) == "ONLY" {
+		index++
+	}
 	return targetAt(tokens, index+1)
 }
 
@@ -688,7 +689,9 @@ func (p protection) protectedPostgresObjectListNamespace(
 			expectTarget = true
 			continue
 		}
-		if !expectTarget {
+		// Each item of a list of relations may begin with ONLY, which is a
+		// reserved word and so never the item itself.
+		if !expectTarget || wordAt(tokens, index) == "ONLY" {
 			continue
 		}
 		if namespace := targetAt(tokens, index); namespace != "" {

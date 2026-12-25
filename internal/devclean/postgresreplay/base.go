@@ -102,6 +102,38 @@ func quotedIdentifier(token lexer.Token) bool {
 	return token.Type == lexer.TokenString && strings.HasPrefix(token.Value, `"`)
 }
 
+// readerTokens returns tokens, lexed from stmt, as the guard's readers take
+// them: each U&"..." identifier decoded ([decodedUnicodeIdentifiers]) and each
+// ONLY (name) written as ONLY name ([unparenthesizedOnly]). It reports false
+// where [decodedUnicodeIdentifiers] does.
+func readerTokens(stmt string, tokens []lexer.Token) ([]lexer.Token, bool) {
+	decoded, ok := decodedUnicodeIdentifiers(stmt, tokens)
+	return unparenthesizedOnly(decoded), ok
+}
+
+// unparenthesizedOnly returns tokens with each ONLY (name) written as ONLY
+// name. PostgreSQL's grammar takes either spelling wherever it takes ONLY
+// before a relation, and they mean the same, so the guard's readers are given
+// one of them. A reader of `ONLY name` alone takes ONLY itself for the
+// relation of `DELETE FROM ONLY (pg_catalog.t)`, or finds none. ONLY is a
+// reserved word, so no name or call is spelled like it.
+func unparenthesizedOnly(tokens []lexer.Token) []lexer.Token {
+	read := make([]lexer.Token, 0, len(tokens))
+	for index := 0; index < len(tokens); index++ {
+		read = append(read, tokens[index])
+		if wordAt(tokens, index) != "ONLY" || index+1 >= len(tokens) || !tokens[index+1].MatchOperatorValue("(") {
+			continue
+		}
+		parts, next := foldedNameAt(tokens, index+2)
+		if len(parts) == 0 || next >= len(tokens) || !tokens[next].MatchOperatorValue(")") {
+			continue
+		}
+		read = append(read, tokens[index+2:next]...)
+		index = next
+	}
+	return read
+}
+
 // decodedUnicodeIdentifiers returns tokens with each U&"..." identifier read
 // as the quoted identifier it spells, its UESCAPE clause included. The lexer
 // reads one as the word U, an operator and a string it does not decode, so

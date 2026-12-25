@@ -81,7 +81,7 @@ func (p protection) textRefusal(text string, scope replay.Scope) error {
 		return replay.Refuse(p.dialect, "SQL text nested too deeply to read")
 	}
 	for _, statement := range textStatements(text) {
-		tokens, ok := decodedUnicodeIdentifiers(text, statement)
+		tokens, ok := readerTokens(text, statement)
 		if !ok {
 			return replay.Refuse(p.dialect, `a U&"..." identifier whose escapes the guard cannot decode`)
 		}

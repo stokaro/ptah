@@ -47,7 +47,7 @@ type guard struct {
 // under [replay.Scope.TrustedSQL] one that would mislead the run or its
 // cleanup; see [postgresUnconfinedOperation].
 func (g guard) Validate(stmt string, scope replay.Scope) error {
-	tokens, ok := decodedUnicodeIdentifiers(stmt, replay.Tokens(stmt, lexerOptions()))
+	tokens, ok := readerTokens(stmt, replay.Tokens(stmt, lexerOptions()))
 	if !ok {
 		return replay.Refuse(g.dialect, `a U&"..." identifier whose escapes the guard cannot decode`)
 	}
