@@ -35,6 +35,9 @@ type atlasSchemaInspectOptions struct {
 	// excludeSources names the project file for the exclude selectors the
 	// env supplied; see [effectiveAtlasExclude].
 	excludeSources atlasfilter.ExcludeSources
+	// includeSource names the project list behind include when the env supplied
+	// it, and is empty when --include did; see [effectiveAtlasInclude].
+	includeSource string
 }
 
 func newAtlasSchemaInspectCommand(policy atlascompatpolicy.Policy) *cobra.Command {
@@ -199,6 +202,10 @@ func runAtlasSchemaInspect(cmd *cobra.Command, opts atlasSchemaInspectOptions) e
 			projectCfg.StringValue(projectconfig.StringDevURL),
 		)
 		opts.exclude, opts.excludeSources = effectiveAtlasExclude(cmd, opts.exclude, projectCfg)
+		opts.include, opts.includeSource, err = effectiveAtlasInclude(cmd, opts.include, projectCfg)
+		if err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
 		schemas, err := effectiveAtlasSchemas(cmd, opts.schemas, projectCfg)
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
@@ -248,12 +255,20 @@ func runAtlasSchemaInspect(cmd *cobra.Command, opts atlasSchemaInspectOptions) e
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	// A selector of the env's list is refused naming the project file, before
+	// the source is read.
+	if opts.includeSource != "" {
+		if err := atlasfilter.ValidateIncludeSelectors(opts.include, runtime.Selections()); err != nil {
+			return cmdutil.Fail(cmd, atlasIncludeError(opts.includeSource, err))
+		}
+	}
 	rendered, err := atlasschema.InspectSource(cmd.Context(), atlasschema.InspectSourceOptions{
 		Runtime:        runtime,
 		URLs:           []string{opts.url},
 		DevURL:         opts.devURL,
 		Schemas:        opts.schemas,
 		Include:        opts.include,
+		IncludeSource:  opts.includeSource,
 		Exclude:        opts.exclude,
 		ExcludeSources: opts.excludeSources,
 		Format:         opts.format,

@@ -166,8 +166,10 @@ error: refusing to seed protected environment "prod" without --allow-prod
 ```
 
 The command exits with code 2 (see [Exit codes](../../reference/exit-codes/)).
-Adjust the protected set with repeatable `--protected-env` flags, and add
-repeatable `--protected-table` flags to require `--allow-prod` whenever a named
+Adjust the protected set with repeatable `--protected-env` flags, or give
+`PTAH_PROTECTED_ENV` the names separated by commas, and add
+repeatable `--protected-table` flags, or a comma-separated
+`PTAH_PROTECTED_TABLE`, to require `--allow-prod` whenever a named
 table exists in the target, whatever the seed files write. An entry names the
 table alone or qualified by the connection's schema, such as `public.accounts`,
 and matches either spelling case-insensitively. A part may be quoted as SQL

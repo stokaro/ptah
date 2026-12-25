@@ -122,3 +122,36 @@ func TestCompareOptionsIgnoringExtensions_CarriesTheBase(t *testing.T) {
 	c.Assert(got.IgnoredExtensions, qt.DeepEquals, []string{"plpgsql", "pg_trgm"})
 	c.Assert(base.IgnoredExtensions, qt.DeepEquals, []string{"plpgsql"})
 }
+
+// A command with no --ignore-extension flag, such as `migrations drift`, takes
+// the list from the project config alone.
+func TestEffectiveIgnoredExtensions_HappyPath(t *testing.T) {
+	t.Run("a command without the flag", func(t *testing.T) {
+		c := qt.New(t)
+
+		got, err := dbcli.EffectiveIgnoredExtensions(&cobra.Command{Use: "drift"}, configIgnoring("pg_trgm"))
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(got, qt.DeepEquals, []string{"plpgsql", "pg_trgm"})
+	})
+
+	t.Run("a command with the flag given", func(t *testing.T) {
+		c := qt.New(t)
+		cmd, _ := ignoreExtensionCommand(c, "--ignore-extension", "hstore")
+
+		got, err := dbcli.EffectiveIgnoredExtensions(cmd, configIgnoring("pg_trgm"))
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(got, qt.DeepEquals, []string{"plpgsql", "hstore"})
+	})
+
+	t.Run("a command with the flag not given", func(t *testing.T) {
+		c := qt.New(t)
+		cmd, _ := ignoreExtensionCommand(c)
+
+		got, err := dbcli.EffectiveIgnoredExtensions(cmd, configIgnoring("pg_trgm"))
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(got, qt.DeepEquals, []string{"plpgsql", "pg_trgm"})
+	})
+}

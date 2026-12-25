@@ -333,14 +333,9 @@ func TestCompatMigrateWrite_AcceptedDirectoriesStillWrite(t *testing.T) {
 // hole a gate placed on the Atlas-facing arguments alone would leave.
 //
 // `migrate new` forwards into `ptah migrations create`, whose directory flag is
-// --migrations-dir, and cmdadapter installs PTAH_<FLAG> binding on every
-// forwarded target. So PTAH_DIR and PTAH_MIGRATIONS_DIR both name this verb's
-// directory, and only the first reaches atlasargs.Map. Reverting the native
-// environment layer in resolveAtlasMigrateSourceDir prints, on the
-// PTAH_MIGRATIONS_DIR row alone, `got nil error but want non-nil` and a
-// fingerprint carrying the demo migration and a fresh atlas.sum -- exactly the
-// #1086 defect, reachable through an environment variable while --dir looks
-// gated.
+// --migrations-dir. PTAH_DIR names this verb's directory and atlasargs.Map folds
+// it into --dir, so the gate reads it there; the native PTAH_MIGRATIONS_DIR is
+// not read at all (stokaro/ptah#8412).
 //
 // The hashed rows are the controls: they must keep writing, so the fix cannot
 // be "refuse whenever the environment names the directory".
@@ -354,17 +349,6 @@ func TestCompatMigrateNew_GatesTheDirectoryTheForwardedCommandWillWrite(t *testi
 		// hashed selects the control half of the pair.
 		hashed bool
 	}{
-		{
-			name:     "native spelling unhashed",
-			envName:  "PTAH_MIGRATIONS_DIR",
-			envValue: func(dir string) string { return dir },
-		},
-		{
-			name:     "native spelling hashed",
-			envName:  "PTAH_MIGRATIONS_DIR",
-			envValue: func(dir string) string { return dir },
-			hashed:   true,
-		},
 		{
 			name:     "atlas spelling unhashed",
 			envName:  "PTAH_DIR",

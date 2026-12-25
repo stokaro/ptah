@@ -26,7 +26,7 @@ import (
 // while the same run with the guard's opt-in set exited 0 and wrote no
 // migration file at all.
 //
-// drop_enum is deliberately not forwarded; the census in
+// drop_enum and drop_schema are deliberately not forwarded; the census in
 // internal/sqlitevirtual is what holds that decision in place.
 func TestCompareOptionsWithDiffPolicyForwardsEverySkipTheGuardReads(t *testing.T) {
 	tests := []struct {

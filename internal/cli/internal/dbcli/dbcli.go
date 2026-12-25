@@ -97,6 +97,8 @@ const (
 	OmittedInclude = "include every object"
 	// OmittedProtectedTable is what leaving --protected-table out does.
 	OmittedProtectedTable = "protect no table"
+	// OmittedIgnoreExtension is what leaving --ignore-extension out does.
+	OmittedIgnoreExtension = "ignore only the project file's and the default extensions"
 )
 
 // RefuseEmptyListEnv makes the variable of the list flag name refuse a value

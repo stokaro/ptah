@@ -183,7 +183,7 @@ Local schema files, migration directories, and `env://` references are inspected
 planned SQL, and applies after interactive confirmation or explicit
 `--auto-approve`. It also:
 
-- can take defaults from evaluated local `atlas.hcl` env expressions including `env.url`, `env.src`, `env.schema.src`, `env.dev`, `env.exclude`, `env.schema.mode`, `format.schema.apply`, and supported `diff` policy
+- can take defaults from evaluated local `atlas.hcl` env expressions including `env.url`, `env.src`, `env.schema.src`, `env.dev`, `env.include`, `env.exclude`, `env.schema.mode`, `format.schema.apply`, and supported `diff` policy
 - supports `--dry-run`
 - supports Atlas transaction modes `file`, `all`, and `none` for the generated plan
 - supports `--exclude` and disabled `schema.mode` resource filters for the local-file comparison
@@ -211,7 +211,7 @@ a synced schema.
 
 **Implementation status.** Documented. `ptah schema diff` is the native path and `ptah-compat schema diff` the Atlas spelling. Both sides of the comparison accept a database URL, a desired-schema file, a replayed migration directory or an `env://` reference, and the output is the ordered SQL that reconciles them.
 
-`ptah-compat schema diff` supports local `file://` schema-file diffs for `.hcl`, `.yaml`, `.yml`, and `.sql` sources, Atlas-style SQL/custom output formatting with `--format`, `sql`, and `.MarshalSQL` over Atlas's template members, `--exclude` and disabled `schema.mode` resource filters over the local inputs, and evaluated `atlas.hcl` defaults for `env.schema.src`, `env.dev`, `env.exclude`, `env.schema.mode`, `format.schema.diff`, and supported `diff` policy.
+`ptah-compat schema diff` supports local `file://` schema-file diffs for `.hcl`, `.yaml`, `.yml`, and `.sql` sources, Atlas-style SQL/custom output formatting with `--format`, `sql`, and `.MarshalSQL` over Atlas's template members, `--exclude` and disabled `schema.mode` resource filters over the local inputs, and evaluated `atlas.hcl` defaults for `env.schema.src`, `env.dev`, `env.include`, `env.exclude`, `env.schema.mode`, `format.schema.diff`, and supported `diff` policy.
 
 `--from` and `--to` also accept one directly connectable database URL, one migration directory replayed on the required `--dev-url` dev database, or one `env://` reference resolved through the evaluated `atlas.hcl` env, with the dialect pinned by `--dev-url` first and then by database URLs.
 
@@ -258,7 +258,7 @@ outside the supported compatibility subset.
 
 **Ptah documentation.** [Configuration](../../reference/configuration/), site [Atlas project config reference](../project-config/)
 
-**Implementation status.** Partial. The parser reads the env, schema, migration, lint, format and diff blocks the compatibility surface acts on. `diff.skip` acts on `drop_table`, `drop_column` and `drop_index` in every command that reads it, accepts `drop_schema` with nothing to omit, and type-checks the other eleven CE names without acting on them. Variable `validation` blocks and `object(...)` type constraints are refused by name.
+**Implementation status.** Partial. The parser reads the env, schema, migration, lint, format and diff blocks the compatibility surface acts on. `diff.skip` acts on `drop_table`, `drop_column`, `drop_index` and `drop_schema` in every command that reads it, and type-checks the other eleven CE names without acting on them. Variable `validation` blocks and `object(...)` type constraints are refused by name.
 
 Ptah reads a documented subset into project config IR, including local env
 settings, `schema.src`, `schema.mode`, output formats, supported diff and lint
@@ -357,7 +357,7 @@ registry-approved down planning stays out of scope.
 
 **Ptah documentation.** [Generate migrations](../../versioned/generate/), [Atlas migrate commands](../migrate-commands/), [Feature matrix](../feature-matrix/)
 
-**Implementation status.** Partial. Native Ptah generates migrations from schema differences, and `ptah-compat migrate diff` reads a `docker://` dev database and the `atlas.hcl` `diff.concurrent_index` policy. It honors `diff.skip` for `drop_table`, `drop_column` and `drop_index` and reports the rest of the fifteen CE names as having no effect.
+**Implementation status.** Partial. Native Ptah generates migrations from schema differences, and `ptah-compat migrate diff` reads a `docker://` dev database and the `atlas.hcl` `diff.concurrent_index` policy. It honors `diff.skip` for `drop_table`, `drop_column`, `drop_index` and `drop_schema` and reports the rest of the fifteen CE names as having no effect.
 
 `ptah-compat migrate diff` now validates an existing `atlas.sum`, replays a
 local Atlas migration directory on a directly connectable dev database, and

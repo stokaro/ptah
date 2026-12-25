@@ -39,6 +39,8 @@ the default `false`. An empty value remains unset, except for a
 [variables that name the migration history](#variables-that-name-the-migration-history)
 and the
 [variables that choose a lock, an engine or an env](#variables-that-choose-a-lock-an-engine-or-an-env).
+The variable of a repeatable flag holds
+[a list](#variables-that-hold-a-list).
 
 `exclude` is the one key the table does not order: `--exclude` and
 `PTAH_EXCLUDE` add to the project list rather than replace it, as
@@ -77,6 +79,29 @@ is the variable the versioned commands read, and bound here, a value exported
 for `ptah migrations up --json` would turn every plan preview and apply
 transcript in that environment into a JSON document. A caller that parses the
 document types the flag.
+
+## Variables that hold a list
+
+The variable of a repeatable flag holds the flag's values as one line separated
+by commas. `PTAH_PROTECTED_ENV=prod,staging` protects both environments, as
+`--protected-env prod --protected-env staging` does. White space around a value
+is dropped, a blank value is left out, and a variable that holds no value is read
+as unset where the flag does not refuse it.
+
+A value that holds a comma is double-quoted: `"a,b",c` is `a,b` and `c`. The
+quotes of a table name stay part of it, and a comma inside them does not end the
+value, so `public."a,b",users` is two entries. A value that does not close its
+quotes, and a list written over several lines, are refused.
+
+The variable of a flag whose value can hold a comma is one value, and holds no
+list: `PTAH_VAR`, `PTAH_ATLAS_PROJECT_VAR`, the paths and URLs of
+`PTAH_ROOT_DIR`, `PTAH_SCHEMA_FILE`, `PTAH_FILE`, `PTAH_FROM`, `PTAH_TO`,
+`PTAH_URL`, `PTAH_DB_URL` and `PTAH_BACKUP`, the free text of
+`PTAH_ACCEPT_FINDING` and `PTAH_DIRECTIVE`, and `PTAH_IGNORE` on
+`ptah schema drift`, where one scope lists its names with commas. A flag that
+splits each value it is given at commas, such as `--root-dir` on
+`ptah schema serve`, splits its variable the same way. A flag given on the
+command line still replaces the variable.
 
 ## Schema-selecting variables
 
@@ -118,8 +143,8 @@ blank fields.
 
 | Command | Variables | Leaving the flag out |
 | --- | --- | --- |
-| `ptah schema apply` | `PTAH_EXCLUDE`, `PTAH_INCLUDE`, `PTAH_PROTECTED_TABLE` | Excludes nothing, includes every object, protects no table |
-| `ptah migrations generate` | `PTAH_EXCLUDE`, `PTAH_INCLUDE` | Excludes nothing, includes every object |
+| `ptah schema apply` | `PTAH_EXCLUDE`, `PTAH_INCLUDE`, `PTAH_PROTECTED_TABLE`, `PTAH_IGNORE_EXTENSION` | Excludes nothing, includes every object, protects no table, ignores only the project file's and the default extensions |
+| `ptah migrations generate` | `PTAH_EXCLUDE`, `PTAH_INCLUDE`, `PTAH_IGNORE_EXTENSION` | Excludes nothing, includes every object, ignores only the project file's and the default extensions |
 | `ptah migrations data`, `ptah seed` | `PTAH_PROTECTED_TABLE` | Protects no table |
 | `ptah migrations up` | `PTAH_LIMIT`, `PTAH_TO_VERSION` | Applies every pending migration |
 | `ptah migrations down` | `PTAH_TARGET`, `PTAH_LIMIT`, `PTAH_TO_TAG` | Leaves the stop to the other flags; with none, the run is refused |
@@ -356,22 +381,26 @@ error: atlas.hcl variable "dburl" requires a default or --var dburl=value
 $ ptah schema compare --env local --schema-file schema.sql --var dburl=sqlite://app.db
 ```
 
-`env://` references resolve on the `ptah-compat` `--to` and `--from` flags. The
-native `--schema-file` does not resolve them and says so, naming `env://` and,
-for an attribute outside `src`, `schema.src`, `url`, `dev`, `migration`, and
-`migration.dir`, naming the attribute.
+`env://` references resolve on the `ptah-compat` `--to` and `--from` flags, and
+`env://src` and `env://schema.src` on the native `--schema-file`. The native flag
+refuses an attribute that names a database or a migration directory and names
+the attribute.
 
-For Atlas-compatible commands, plain local schema paths, relative `file://`
-schema URLs, and relative `migration.dir` values declared in `atlas.hcl` resolve
-relative to the directory containing that `atlas.hcl` file. Explicit CLI path
-flags such as `--to`, `--from`, and `--dir` keep CLI semantics and resolve
+Plain local schema paths, relative `file://` schema URLs, and relative
+`migration.dir` values declared in `atlas.hcl` resolve relative to the directory
+containing that `atlas.hcl` file, for native `ptah` and `ptah-compat` alike,
+including a file `--config` names from another directory. Relative paths that
+`ptah.yaml` declares, such as `migration.dir`, `migration.pg_dump_to` or
+`external_schema.working_dir`, resolve against the process working directory,
+not the directory that holds `ptah.yaml`. Explicit CLI path flags such as
+`--to`, `--from`, `--dir` and `--migrations-dir` keep CLI semantics and resolve
 relative to the process working directory unless they are absolute.
 
-A project-configured `migration.dir`, whether relative or absolute, must remain
-inside the directory containing `atlas.hcl` after symbolic-link resolution.
-Parent traversal that resolves outside, an absolute outside path, and a
-symbolic-link escape fail as `outside allowed root`. An explicit CLI `--dir` is
-operator-owned and retains the CLI path behavior above.
+A `migration.dir` that `atlas.hcl` declares, whether relative or absolute, must
+remain inside the directory containing `atlas.hcl` after symbolic-link
+resolution. Parent traversal that resolves outside, an absolute outside path,
+and a symbolic-link escape fail as `outside allowed root`. A directory given on
+the command line is operator-owned and retains the CLI path behavior above.
 
 ## Two files, one project model
 
@@ -538,20 +567,27 @@ the shadow rehearsal that `migrations down` performs before touching its target.
 | Setting area | Example keys |
 | --- | --- |
 | Database target | `url`, `src`, `schema.src`, `dev`, `schemas`, `exclude` |
+| Ignored PostgreSQL extensions | `ignore_extensions`; see [an extension the schema does not describe](../../direct/compare-and-drift/#an-extension-the-schema-does-not-describe) |
 | External desired schema | `external_schema.program`, `external_schema.format`, `external_schema.working_dir`, `external_schema.env` |
 | Migration directory and revisions | `migration.dir`, `migration.format`, `migration.runner`, `migration.revisions_table`, `migration.revision_format` |
 | Safety and operations | `migration.pre_up_hook`, `migration.pg_dump_to`, `migration.webhook`, `migration.exec_order`, `migration.tx_mode` |
 | Run records | `migration.log`, `schema_apply.log`; see [the migration log](../../versioned/migration-log/) and [the schema apply log](../../direct/apply-log/) |
 | Lint defaults and policy | `lint.dialect`, `lint.disabled-rules`, `lint.latest`, `lint.git.base`, `lint.destructive.error`, `lint.concurrent_index.error`, `lint.naming` |
 | Online DDL | `online_ddl.tool`, `online_ddl.threshold_rows`, `online_ddl.args`, `online_ddl.fallback` |
-| Diff policy | `diff.skip: [drop_table, drop_column, drop_index, drop_enum]`, `diff.concurrent_index`, `diff.concurrent_index_drop`, `diff.online_alter` |
+| Diff policy | `diff.skip: [drop_table, drop_column, drop_index, drop_enum, drop_schema]`, `diff.concurrent_index`, `diff.concurrent_index_drop`, `diff.online_alter` |
 | Atlas-compatible output | `format.schema.inspect`, `format.schema.apply`, `format.schema.clean`, `format.schema.diff`, `format.migrate.apply`, `format.migrate.diff`, `format.migrate.lint`, `format.migrate.status` |
-| Atlas-compatible diff policy | `diff.skip.drop_table`, `diff.skip.drop_column`, `diff.skip.drop_index`, `diff.concurrent_index.create`, `diff.concurrent_index.drop` |
+| Atlas-compatible diff policy | `diff.skip.drop_table`, `diff.skip.drop_column`, `diff.skip.drop_index`, `diff.skip.drop_schema`, `diff.concurrent_index.create`, `diff.concurrent_index.drop` |
 
 The `diff` block shapes what `ptah migrations generate` writes and what
-`ptah schema apply`, `schema plan` and `schema diff` plan. `diff.skip` lists
+`ptah schema apply`, `schema plan` and `schema diff` plan. An `atlas.hcl`
+`diff "<dialect>"` block applies to the plans for its dialect on the same
+commands, and one for another dialect that would change the plan is refused; see
+[`diff "<dialect>"`](../../atlas/project-config/#labeled-diff-blocks). `diff.skip` lists
 destructive change kinds (`drop_table`, `drop_column`, `drop_index`,
-`drop_enum`) to omit. The generated migration, or the plan, opens with one
+`drop_enum`, `drop_schema`) to omit. `drop_schema` keeps every MySQL or MariaDB
+database a [whole-server](../../atlas/schema-commands/#a-whole-mysql-or-mariadb-server)
+plan would drop, with everything in it, and `drop_table` keeps each one that
+holds a table. The generated migration, or the plan, opens with one
 `-- SKIP: ...` comment for each change it left out:
 
 ```sql
