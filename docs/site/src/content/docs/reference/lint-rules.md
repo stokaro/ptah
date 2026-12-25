@@ -277,8 +277,9 @@ one the statement is reported as any other and the notice above names the
 rules. They also need the name to be untouched before the statement: an
 earlier statement that names the table may have created it or renamed another
 table to it, and a statement whose effect its words do not show, such as a
-`DO` block, a `CALL`, a prepared statement or a `SET` of the search path, may
-have done either out of sight. After either, the statement is reported too.
+`CALL`, a prepared statement, a `DO` block that builds its SQL or a `SET` of the
+search path, may have done either out of sight. After either, the statement is
+reported too.
 
 ### Extensions a migration installs
 
@@ -439,9 +440,10 @@ read two kinds of drop as harmless.
 again.** This holds for a view, a synonym, a function, a procedure, an aggregate,
 a trigger, a rule, a policy, a publication, an event, an event trigger, a type, a
 domain, a text search configuration, a dictionary, and a ClickHouse materialized
-view with `TO`. A server refuses to drop a type that a column uses. The names are compared as the engine folds them, and a schema may be
-missing on one side. Every name of a list has to be created again. A `CREATE`
-in a branch that may not run does not count.
+view with `TO`. A type is among them because a server
+refuses to drop one that a column uses. The names are compared as the engine
+folds them, and a schema may be missing on one side. Every name of a list has to
+be created again. A `CREATE` in a branch that may not run does not count.
 
 **An object that the same file created before the drop.** For a table this holds
 for a `DELETE`, a `TRUNCATE` and a dropped column or partition as well. The file

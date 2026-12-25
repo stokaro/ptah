@@ -630,8 +630,10 @@ error: the generated migration holds destructive statements, and --check-destruc
 Review the plan, then rerun with `--allow-destructive` to accept it. Use the
 [structured plan report](#send-the-plan-verdict-to-ci) for CI decisions, or
 the generated sibling report when an audit artifact must stay with the
-migration pair. The apply-time gate on `ptah migrations up` is separate — see
-[Lint and gate unsafe SQL](../lint/).
+migration pair. The apply-time gate on `ptah migrations up` reads the file and
+not the two schemas, so it passes some changes that the plan calls destructive;
+[A drop that loses nothing](../../reference/lint-rules/#a-drop-that-loses-nothing)
+lists them. See [Lint and gate unsafe SQL](../lint/).
 
 **Conflicting sources stop generation.** When two schema sources disagree
 about the same database object, Ptah fails with a
