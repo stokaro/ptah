@@ -188,9 +188,8 @@ var migrationRuleMeta = map[string]ruleMeta{
 		YDBNote: "YQL drops no partition by name",
 	},
 	"destructive/delete-rows": {
-		Summary: "a DELETE with no WHERE clause, or with one true for every row, removes every row it reaches, also inside a WITH clause " +
-			"and in ClickHouse's ALTER TABLE ... DELETE; a MERGE with a DELETE arm removes the rows the arm matches, and " +
-			"MariaDB's ALTER IGNORE TABLE removes each row that repeats a new key. A table the same file creates is not reported",
+		Summary: "a DELETE with no WHERE clause, or with one true for every row, removes every row it reaches; " +
+			"a MERGE with a DELETE arm, and MariaDB's ALTER IGNORE TABLE with a new key, remove rows too",
 		YDB:     YDBApplies,
 		YDBNote: "`DELETE FROM` without `WHERE`",
 	},
@@ -279,9 +278,8 @@ var migrationRuleMeta = map[string]ruleMeta{
 		// reports, and on SQL Server on ALTER DATABASE ... REMOVE FILE or
 		// REMOVE FILEGROUP, so the rule is ours even though it covers the Atlas
 		// one.
-		Summary: "dropping any object but a table, an index or a temporary object, such as a schema, type, view, sequence, " +
-			"trigger or role, removes behavior or data, as do DROP OWNED, DROP IDENTITY and DROP ATTRIBUTE; not reported for " +
-			"a view the same file creates again or an IF EXISTS drop of an object the dev database shows absent",
+		Summary: "dropping any object but a table, an index or a temporary object removes behavior or data, " +
+			"as do DROP OWNED, DROP IDENTITY and DROP ATTRIBUTE",
 		YDB: YDBApplies,
 		YDBNote: "Drops YDB users, groups, topics, transfers, replication replica tables with CASCADE, " +
 			"coordination nodes and streaming queries. Topic positions, streaming checkpoints and " +

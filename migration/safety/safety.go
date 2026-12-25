@@ -564,7 +564,7 @@ func assessText(sql, target string, assessment StatementAssessment, known nodeKn
 		// The renderer's batch that changes a default is an EXEC of text the
 		// rating reads by its parts, and the scanner would read that text's
 		// own statements instead.
-		if judged, ok := assessSQLServerDefaultBatch(sqlutil.StripCommentsForDialect(piece, target), known); ok {
+		if judged, ok := assessSQLServerDefaultBatch(sqlutil.StripCommentsForDialect(piece, target), target, known); ok {
 			raiseAssessment(&assessment, judged)
 			continue
 		}
@@ -1444,7 +1444,7 @@ func nextInsertVerdict(words []string) StatementAssessment {
 	}
 }
 
-// assessSQLServerDefaultBatch assesses sql, and reports whether it is the
+// assessSQLServerDefaultBatch assesses sql, a piece of target, and reports whether it is the
 // batch the SQL Server renderer writes to drop or replace a column's default.
 // It is read here rather than by its owner. A default is a constraint the
 // server named, so the batch reads the name from sys.default_constraints and
@@ -1459,7 +1459,7 @@ func nextInsertVerdict(words []string) StatementAssessment {
 // everywhere else, and a replaced one as the statements that add the new
 // default: the expression is text the server reads as SQL, so a statement
 // written into it is read as it would be on its own.
-func assessSQLServerDefaultBatch(sql string, known nodeKnowledge) (StatementAssessment, bool) {
+func assessSQLServerDefaultBatch(sql, target string, known nodeKnowledge) (StatementAssessment, bool) {
 	if _, drops := sqlserverexec.ReadDefaultDrop(sql); drops {
 		return StatementAssessment{Severity: Warning, Reason: dropDefaultReason}, true
 	}
@@ -1468,7 +1468,7 @@ func assessSQLServerDefaultBatch(sql string, known nodeKnowledge) (StatementAsse
 		return StatementAssessment{}, false
 	}
 	add := sqlserverexec.AddDefault(replace.Table, replace.Column, replace.Name, replace.Expression)
-	return assessText(add, platform.SQLServer, StatementAssessment{Severity: Safe, Reason: safeReason}, known), true
+	return assessText(add, target, StatementAssessment{Severity: Safe, Reason: safeReason}, known), true
 }
 
 // Fold raises target to source: the severity and its reason only rise, and

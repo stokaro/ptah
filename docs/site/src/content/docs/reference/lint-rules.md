@@ -412,6 +412,23 @@ file.
 golang-migrate` in `ptah.yaml`, judges a directory in Ptah's or Atlas's layout
 the same way, for a team that applies it with golang-migrate.
 
+### What the rules for rows and objects report
+
+`destructive/delete-rows` reads a `DELETE` wherever a statement holds one: inside
+a `WITH` clause, and as ClickHouse's `ALTER TABLE ... DELETE`. A `MERGE` with a
+`DELETE` arm removes the rows the arm matches, so it is reported with any
+condition. MariaDB's `ALTER IGNORE TABLE` with a new key removes each row that
+repeats the key. A table the same file creates is not reported.
+
+`destructive/drop-object` reports a `DROP` of a schema, type, view, sequence,
+trigger, routine, role, policy, extension and every other object an engine has.
+A dropped table and a dropped constraint have rules of their own. A dropped
+index, dropped statistics, a dropped temporary object and these drops are not
+reported:
+
+- a `DROP VIEW` without `CASCADE`, where the same file creates the view again;
+- an `IF EXISTS` drop of an object the dev database shows absent.
+
 ### A statement the parser could not read
 
 `coverage/unparsed-statement` reports a statement the SQL parser could not read and no server ran. Past a
@@ -500,9 +517,9 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `data-dependent/rebuild-index-as-unique` | an index dropped and rebuilt as unique fails on the first duplicate and leaves the table without it | both | `MF102` |
 | `dependency/drop-column-in-use` | a column a view or routine still reads is dropped, and the finding names what breaks; a view dropped or rebuilt with a plain projection before the column drop is left out; a view whose definition and dependency records could not be read is named as one the rule cannot judge | both | — |
 | `destructive/clear-column` | ClickHouse's CLEAR COLUMN sets every value of a column back to its default, in the table or in one partition, and no rollback restores them | both | — |
-| `destructive/delete-rows` | a DELETE with no WHERE clause, or with one true for every row, removes every row it reaches, also inside a WITH clause and in ClickHouse's ALTER TABLE ... DELETE; a MERGE with a DELETE arm removes the rows the arm matches, and MariaDB's ALTER IGNORE TABLE removes each row that repeats a new key. A table the same file creates is not reported | both | — |
+| `destructive/delete-rows` | a DELETE with no WHERE clause, or with one true for every row, removes every row it reaches; a MERGE with a DELETE arm, and MariaDB's ALTER IGNORE TABLE with a new key, remove rows too | both | — |
 | `destructive/drop-column` | DROP COLUMN destroys the column and every value stored in it; an IF EXISTS drop of a column the dev database shows absent is not reported | both | `DS103` |
-| `destructive/drop-object` | dropping any object but a table, an index or a temporary object, such as a schema, type, view, sequence, trigger or role, removes behavior or data, as do DROP OWNED, DROP IDENTITY and DROP ATTRIBUTE; not reported for a view the same file creates again or an IF EXISTS drop of an object the dev database shows absent | both | `DS101` |
+| `destructive/drop-object` | dropping any object but a table, an index or a temporary object removes behavior or data, as do DROP OWNED, DROP IDENTITY and DROP ATTRIBUTE | both | `DS101` |
 | `destructive/drop-partition` | dropping or truncating a partition deletes every row it holds, and no rollback restores them; on ClickHouse also DROP PART, DROP DETACHED PARTITION and REPLACE PARTITION. A table the same file creates is not reported | both | — |
 | `destructive/drop-table` | DROP TABLE, and on MariaDB CREATE OR REPLACE TABLE, destroys the table and its rows. On the compatibility surface a rename reports here, retiring the old name without moving the rows. The native surface skips the drop that ends a table rebuild, whose copy keeps every row | both | `DS102` |
 | `destructive/remove-enum-value` | removing an enum value can invalidate rows that still hold it | both | — |
