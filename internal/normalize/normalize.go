@@ -322,8 +322,7 @@ func DefaultValue(defaultValue, typeName string) string {
 		return ""
 	}
 
-	// Remove surrounding quotes for comparison (both single and double quotes)
-	cleanValue = strings.Trim(cleanValue, "'\"")
+	cleanValue = withoutSurroundingQuotes(cleanValue)
 
 	// For boolean types, normalize database-specific representations
 	if typeName == "boolean" {
@@ -342,6 +341,17 @@ func DefaultValue(defaultValue, typeName string) string {
 
 	// Return cleaned value for all other types
 	return cleanValue
+}
+
+// withoutSurroundingQuotes removes the quotes around a default for comparison.
+// A single-quoted literal loses its own pair alone, since a quote inside it is
+// part of the string: the literal of two double quotes is not the empty one.
+// Any other value loses the quotes of either kind at its ends.
+func withoutSurroundingQuotes(value string) string {
+	if len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'' {
+		return value[1 : len(value)-1]
+	}
+	return strings.Trim(value, "'\"")
 }
 
 func normalizeTemporalDefaultExpression(defaultValue, typeName string) string {

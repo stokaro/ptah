@@ -314,11 +314,7 @@ func grantScope(objectType, objectName string) string {
 	if kind == "SCHEMA" || kind == "DATABASE" {
 		return escapeIdentifier(objectName) + ".*"
 	}
-	parts := strings.Split(objectName, ".")
-	for i, part := range parts {
-		parts[i] = escapeIdentifier(part)
-	}
-	return strings.Join(parts, ".")
+	return escapeQualifiedIdentifier(objectName)
 }
 
 // roleAttributeError refuses a declared attribute a MySQL-family role cannot

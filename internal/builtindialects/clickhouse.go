@@ -388,7 +388,10 @@ func clickHouse() descriptor.Dialect {
 		// the ENGINE clause.
 		Grammar: descriptor.Grammar{
 			Constraints: descriptor.ConstraintGrammar{BareCheck: true},
+			// ClickHouse 26.12 takes LIKE as a column name, in CREATE TABLE
+			// and in ADD COLUMN.
 			Columns: descriptor.ColumnGrammar{
+				LikeNamesColumn:       true,
 				TypeArgumentsAreTypes: true, StoredStringDefaults: true, StoredStringEscapes: true, ArrayDefaults: true, ElementAccess: true,
 				CaseDefaults: true, IntervalDefaults: true, WordCasts: true,
 				UnreadClauses: []string{"SETTINGS", "STATISTICS"},
@@ -402,6 +405,9 @@ func clickHouse() descriptor.Dialect {
 					Logical: true, Between: true, In: true, Like: true,
 				},
 				ComputedKinds: clickHouseComputedKinds(),
+				// Measured on ClickHouse 26.12: DEFAULT b reads the column b,
+				// and DEFAULT current_user calls currentUser().
+				BareWordExpressions: true,
 			},
 			AlterTable: descriptor.AlterTableGrammar{Modify: descriptor.ModifyOther},
 			// Measured on ClickHouse 26.11: after USE other, CREATE VIEW t

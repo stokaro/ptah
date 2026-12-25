@@ -54,7 +54,7 @@ func ExclusionSQL(name string, value *pgtable.DesiredExclusion) (string, error) 
 	}
 	result := "EXCLUDE USING " + value.UsingMethod + " (" + value.Elements + ")"
 	if name != "" {
-		result = "CONSTRAINT " + sqlident.Quote(platform.Postgres, sqlident.UnquoteDoubleQuoted(name)) + " " + result
+		result = "CONSTRAINT " + sqlident.Quote(platform.Postgres, name) + " " + result
 	}
 	if value.WhereCondition != "" {
 		result += " WHERE (" + value.WhereCondition + ")"
@@ -70,7 +70,7 @@ func ExclusionSQL(name string, value *pgtable.DesiredExclusion) (string, error) 
 
 func renderExclusion(ctx renderer.ExtensionContext, op *pgtable.AlterExclusion) ([]string, error) {
 	table := sqlident.QuotePostgresQualified(ctx.Parent.Name)
-	name := sqlident.Quote(platform.Postgres, sqlident.UnquoteDoubleQuoted(op.Name))
+	name := sqlident.Quote(platform.Postgres, op.Name)
 	var statements []string
 	if !op.Change.CommentOnly {
 		if op.Change.Before != nil {

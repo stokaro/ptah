@@ -3,6 +3,7 @@ package sqlschema
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -234,6 +235,9 @@ func removeTable(target alterTarget) {
 		})
 	}
 	target.keys.forgetTable(target.qualified)
+	maps.DeleteFunc(target.document.serialSequences, func(column serialColumn, _ string) bool {
+		return column.table == target.structName
+	})
 	for _, database := range target.databases {
 		database.Tables = slices.DeleteFunc(database.Tables, func(table schemamodel.Table) bool {
 			return table.StructName == target.structName

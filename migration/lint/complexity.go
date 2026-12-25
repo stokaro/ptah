@@ -310,7 +310,7 @@ func readBodies(ctx context.Context, reader routineBodyReader, dialect string, b
 
 // parseRoutineHeader reads the routine sql defines with dialect's grammar.
 func parseRoutineHeader(sql, dialect string) (routineHeader, bool) {
-	list, err := parser.NewParser(sql, parser.WithDialect(dialect)).Parse()
+	list, err := parser.NewParser(sql, parser.WithDialect(dialect), parser.WithSingleBatch()).Parse()
 	if err != nil || list == nil {
 		return routineHeader{}, false
 	}

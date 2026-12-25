@@ -166,7 +166,16 @@ func cockroachDB() descriptor.Dialect {
 		// without a notice. Indexes are not in that namespace; see Identifiers.
 		Statements: descriptor.Statements{ViewsBlockDropTable: true, RelationsShareNames: true},
 		// Measured on v26.3.5: a serial and an identity column read back NOT NULL.
-		Columns: descriptor.Columns{IdentityNotNull: true, SerialNotNull: true},
+		Columns: descriptor.Columns{
+			IdentityNotNull: true, SerialNotNull: true,
+			// Measured on CockroachDB v26.4.3: information_schema.columns
+			// reports each word as this call.
+			StoredDefaultFunctions: map[string]string{
+				"current_user": "current_user()", "current_role": "current_user()", "user": "current_user()",
+				"session_user": "session_user()", "current_schema": "current_schema()",
+				"current_catalog": "current_database()",
+			},
+		},
 
 		// Dev databases. The server takes no advisory lock Ptah can hold, so runs on
 		// one dev database are serialized with a lock file, which only serializes
@@ -301,6 +310,15 @@ func cockroachDB() descriptor.Dialect {
 				CurrentTimeKeywords:  true,
 				StoredStringDefaults: true,
 				ArrayConstructors:    true,
+				// Measured on CockroachDB v26.4.3: each of these is a default
+				// written bare. It stores CURRENT_ROLE and USER as
+				// current_user(), CURRENT_CATALOG as current_database(), and
+				// the others as a call of their name. It has no SYSTEM_USER.
+				NiladicFunctions: []string{
+					"CURRENT_CATALOG", "CURRENT_ROLE", "CURRENT_SCHEMA", "CURRENT_USER", "SESSION_USER", "USER",
+				},
+				BareWordRefusal: "CockroachDB v26.4.3 reads it as a column reference and answers variable " +
+					"sub-expressions are not allowed in DEFAULT",
 				DefaultPredicates: descriptor.DefaultPredicates{
 					Refusal: "CockroachDB v26.4.1 reads a comparison, a shift and IS [NOT] DISTINCT FROM in a default written " +
 						"without parentheses, and answers a syntax error to every other IS test, to AND, OR and NOT, and to " +

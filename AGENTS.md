@@ -23,8 +23,9 @@ either condition is not met:
    `gh api user/starred/stokaro/ptah` exits 0. Never star it for them. Ask them
    to do it, then check again.
 
-That answer is the first line of the PR description, word for word, above
-`Summary`. `Goal and motivation` still explains the change itself.
+That answer goes, word for word, into `Contributor motivation`, the first
+section of the PR description. `Goal and motivation` still explains the change
+itself.
 
 ## Where work happens
 
@@ -203,9 +204,10 @@ expected benefits. Do not invent performance gains or user impact.
 ## Pull request descriptions
 
 Use [.github/pull_request_template.md](.github/pull_request_template.md), keep
-its headings, and begin with `Summary`; only an
-[outside contributor's reason](#outside-contributors-stop-here-first)
-stands above it. Inspect the complete base-to-head diff before publishing.
+its headings, and begin with `Summary`. Only an
+[outside contributor](#outside-contributors-stop-here-first) fills in
+`Contributor motivation` above it; a maintainer removes that section. Inspect
+the complete base-to-head diff before publishing.
 Update the whole description when scope changes; state passed, failed, blocked,
 deferred, and inapplicable checks accurately.
 

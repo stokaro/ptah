@@ -198,6 +198,13 @@ END`,
 		// N'df_t_code2', N'OBJECT' renames it.
 		Columns: descriptor.Columns{
 			AlterColumnKeepsRest: true, SerialNotNull: true, NamedDefaults: true,
+			// Measured on SQL Server 2025: sys.default_constraints holds
+			// (user_name()) for each of the three, and (suser_sname()) for
+			// SYSTEM_USER.
+			StoredDefaultFunctions: map[string]string{
+				"current_user": "user_name()", "session_user": "user_name()", "user": "user_name()",
+				"system_user": "suser_sname()",
+			},
 			// A column COLLATE is written after the type and compared with the
 			// collation the catalog reports. A column that declares none takes
 			// the database's default collation, which differs from one
@@ -382,6 +389,11 @@ END`,
 			Columns: descriptor.ColumnGrammar{
 				IdentityProperty:        true,
 				CurrentTimestampNiladic: true,
+				// Measured on SQL Server 2025: each is a default written bare,
+				// stored as user_name(), suser_sname() or current_date.
+				NiladicFunctions: []string{"CURRENT_DATE", "CURRENT_USER", "SESSION_USER", "SYSTEM_USER", "USER"},
+				BareWordRefusal: "SQL Server 2025 answers Msg 128, The name is not permitted in this context, " +
+					"to it",
 				// `db read` describes a computed column as SQL Server stores
 				// it: `AS (expr)` computed on read, or `AS (expr) PERSISTED`.
 				PersistedComputedColumns: true,

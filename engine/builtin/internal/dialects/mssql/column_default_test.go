@@ -1,6 +1,7 @@
 package mssql_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -69,12 +70,15 @@ func TestMSSQL_AlterColumnDefault_HappyPath(t *testing.T) {
 			want: dropDefault + " ALTER TABLE [dbo].[users] ADD CONSTRAINT [df_users_status] DEFAULT getdate() FOR [status];';\n",
 		},
 		{
-			// A quoted name is the same column: the catalog is asked for its
-			// name, and the statement writes it quoted once.
-			name:      "a bracketed column name",
-			table:     "dbo.users",
-			operation: &ast.AlterColumnOperation{ColumnName: "[status]", Action: ast.AlterColumnDropDefault},
-			want:      dropDefault + "';\n",
+			// A bracket the stored name holds is part of it, so [status] is not
+			// the column status (stokaro/ptah#7752).
+			name:  "a column name holding brackets",
+			table: "dbo.users",
+			operation: &ast.AlterColumnOperation{
+				ColumnName: "[status]", Action: ast.AlterColumnSetDefault, Default: &ast.DefaultValue{Expression: "1"},
+			},
+			want: strings.Replace(dropDefault, "N''status''", "N''[status]''", 1) +
+				" ALTER TABLE [dbo].[users] ADD DEFAULT 1 FOR [[status]]];';\n",
 		},
 		{
 			// Each level of quoting doubles the quote once more: the table's

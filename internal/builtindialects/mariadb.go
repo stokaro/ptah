@@ -174,6 +174,11 @@ func mariaDB() descriptor.Dialect {
 			// Measured on MariaDB 12.3: DEFAULT (upper('abc')) and
 			// DEFAULT (ucase('abc')) are both reported as ucase('abc').
 			FunctionAliases: map[string]string{"ucase": "upper", "lcase": "lower"},
+			// Measured on MariaDB 11.8: the server stores each word as this call.
+			StoredDefaultFunctions: map[string]string{
+				"current_user": "current_user()", "current_role": "current_role()", "localtime": "curtime()",
+				"utc_date": "utc_date()", "utc_time": "utc_time()", "utc_timestamp": "utc_timestamp()",
+			},
 		},
 
 		// Dev databases. MariaDB has no server UUID; its host name, port and data
@@ -268,6 +273,9 @@ func mariaDB() descriptor.Dialect {
 					"second; write it at table level",
 				Constraint:              descriptor.ColumnConstraint{Define: descriptor.ConstraintKindReferences},
 				ModifyRefusesReferences: true,
+				// Measured on MariaDB 11.8: DEFAULT b reads the column b, and
+				// DEFAULT current_user is stored as current_user().
+				BareWordExpressions: true,
 			},
 			Constraints: descriptor.ConstraintGrammar{
 				Match: descriptor.Match{

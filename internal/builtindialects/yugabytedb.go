@@ -256,6 +256,13 @@ func yugabyteDB() descriptor.Dialect {
 				CurrentTimeKeywords:  true,
 				StoredStringDefaults: true,
 				ArrayConstructors:    true,
+				// Measured on YugabyteDB 2026.1.2: each of these is a default
+				// written bare, as on PostgreSQL 15. It has no SYSTEM_USER.
+				NiladicFunctions: []string{
+					"CURRENT_CATALOG", "CURRENT_ROLE", "CURRENT_SCHEMA", "CURRENT_USER", "SESSION_USER", "USER",
+				},
+				BareWordRefusal: "YugabyteDB reads it as a column reference and answers cannot use column " +
+					"reference in DEFAULT expression",
 				DefaultPredicates: descriptor.DefaultPredicates{
 					Refusal: "YugabyteDB 2026.1.2 reads a comparison, a shift and IS [NOT] DISTINCT FROM in a default written " +
 						"without parentheses, and answers a syntax error to every other IS test, to AND, OR and NOT, and to " +

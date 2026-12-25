@@ -109,6 +109,7 @@ func (s *storedNames) clone() *storedNames {
 	copied.cut = slices.Clone(s.cut)
 	copied.collided = slices.Clone(s.collided)
 	copied.skipped = maps.Clone(s.skipped)
+	copied.serials = maps.Clone(s.serials)
 	copied.derived = nil
 	return &copied
 }

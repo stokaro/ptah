@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/renderer"
+	"ptah.run/internal/astspelling"
 	"ptah.run/internal/liquibaserun"
 )
 
@@ -813,6 +814,9 @@ func (c *liquibaseConverter) addForeignKeyConstraint(change liquibaseChange) (li
 // render writes one node for the target, refusing a render that left out
 // something the node declared.
 func (c *liquibaseConverter) render(node ast.Node) (string, error) {
+	// A changelog may write a name with its quotes, such as "Order", and each
+	// node is built for one render.
+	astspelling.Decode(c.dialect, node)
 	result, err := renderer.Render(c.ctx, c.rendering, renderer.Request{Target: c.dialect, Capabilities: c.caps, Nodes: []ast.Node{node}})
 	if err != nil {
 		return "", err

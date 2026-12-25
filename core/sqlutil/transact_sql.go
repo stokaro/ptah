@@ -194,7 +194,9 @@ func semicolonCuts(text string, start, end int, options lexer.Options) []transac
 
 // compoundCuts returns the cuts the compound-body reader makes in
 // text[start:end], at most limit of them when limit is positive: one after each
-// semicolon outside the body of a routine (see [sqlcompound.State]).
+// semicolon outside the body of a routine (see [sqlcompound.State]). A body that
+// runs on past its blocks still ends before a statement that must open its
+// batch, which the server takes in no body.
 func compoundCuts(text string, start, end int, dialect string, options lexer.Options, limit int) []transactSQLCut {
 	var cuts []transactSQLCut
 	state := sqlcompound.New(dialect)
@@ -204,7 +206,8 @@ func compoundCuts(text string, start, end int, dialect string, options lexer.Opt
 			observeToken(&state, token)
 			continue
 		}
-		if state.KeepSemicolonInsideStatement() {
+		if state.KeepSemicolonInsideStatement() &&
+			(!state.RunsPastBlocks() || !sqlserverbatch.OpensBatch(text[start+token.End:end])) {
 			continue
 		}
 		cuts = append(cuts, transactSQLCut{end: start + token.End, semicolon: start + token.Start})

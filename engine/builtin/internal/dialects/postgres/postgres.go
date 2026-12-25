@@ -132,13 +132,17 @@ func (r *Renderer) qualifiedIndexTarget(table, name string) string {
 	if r.dialect == platform.CockroachDB && table != "" {
 		return r.escapeQualifiedIdentifier(table) + "@" + r.escapeIdentifier(name)
 	}
+	if table == "" {
+		// Only a statement read from SQL names no table, and then the index
+		// name is the only place a qualifier can be: `DROP INDEX app.idx` puts
+		// one there. Escaping it whole would emit "app.idx" as a single
+		// identifier and name an index nobody created. See
+		// [ast.DropIndexNode.Name].
+		return r.escapeQualifiedIdentifier(name)
+	}
 	tableParts := sqlident.SplitQualified(table)
 	if len(tableParts) < 2 {
-		// No table namespace to borrow, so the index name is the only place a
-		// qualifier can be, and `DROP INDEX app.idx` puts one there. Escaping
-		// it whole would emit "app.idx" as a single identifier and name an
-		// index nobody created. See [ast.DropIndexNode.Name].
-		return r.escapeQualifiedIdentifier(name)
+		return r.escapeIdentifier(name)
 	}
 	schemaParts := tableParts[:len(tableParts)-1]
 	return r.escapeQualifiedIdentifier(strings.Join(schemaParts, ".")) + "." + r.escapeIdentifier(name)
@@ -571,9 +575,10 @@ func (r *Renderer) renderTypedDefaultLiteral(columnType, value string) string {
 	return defaultlit.Typed(columnType, value, r.escapeValue)
 }
 
-// escapeIdentifier safely escapes SQL identifiers (table/column names) for PostgreSQL
+// escapeIdentifier quotes one stored name. A quote character the name holds is
+// part of the name and is doubled, never removed (stokaro/ptah#7752).
 func (r *Renderer) escapeIdentifier(identifier string) string {
-	return sqlident.Quote(r.dialect, sqlident.UnquoteDoubleQuoted(identifier))
+	return sqlident.Quote(r.dialect, identifier)
 }
 
 // escapeQualifiedIdentifier is [sqlident.QuotePostgresQualified], which an
@@ -3989,12 +3994,14 @@ func (r *Renderer) renderRevokeRoleMembership(node *ast.RevokeRoleMembershipNode
 // name by them; the types are written as the declaration or the catalog
 // spelled them, which PostgreSQL reads back either way.
 func (r *Renderer) grantTarget(objectType, objectName, arguments string) string {
-	target := r.escapeQualifiedIdentifier(objectName)
 	switch strings.ToUpper(objectType) {
+	case "SCHEMA":
+		// A schema is one stored name: a dot or a quote in it is part of it.
+		return r.escapeIdentifier(objectName)
 	case "FUNCTION", "PROCEDURE", "ROUTINE":
-		return target + "(" + strings.TrimSpace(arguments) + ")"
+		return r.escapeQualifiedIdentifier(objectName) + "(" + strings.TrimSpace(arguments) + ")"
 	default:
-		return target
+		return r.escapeQualifiedIdentifier(objectName)
 	}
 }
 
