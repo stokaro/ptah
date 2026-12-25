@@ -198,6 +198,43 @@ because an attribute nothing reads is an attribute dropped. A declaration the
 target cannot carry, such as `autoIncrement` on ClickHouse, refuses the
 conversion for the same reason.
 
+Where a schema is a database, as on MySQL, MariaDB and ClickHouse,
+`renameTable` with a `schemaName` writes the new name with that schema too. A
+bare name would move the table into the database the session uses.
+
+#### Column types
+
+A type may be a name from Liquibase's own vocabulary, such as `clob`,
+`datetime`, `number` or `java.sql.Types.TIMESTAMP_WITH_TIMEZONE`. Liquibase
+writes such a name as the type the database has, and so does the import:
+`clob` becomes `text` on PostgreSQL and `longtext` on MySQL. The types are the
+ones Liquibase 5.0.4 writes, except where the database reads the declared name
+as it stands.
+
+- `serial`, `bigserial`, `smallserial` and `int identity` become an integer
+  column with `autoIncrement`.
+- A name the database has no type for is refused with the column and the type:
+  `mediumint` on PostgreSQL, `xml` on CockroachDB, `bit(8)` on SQL Server.
+  `unsigned` is refused where the database has no unsigned types.
+- A type the database takes only with a length, such as `varchar` on MySQL, is
+  refused without one.
+- Any other name is copied as it is written, because it may be a type of your
+  own.
+
+#### Column defaults
+
+- `defaultValueNumeric` and `defaultValueDate` hold a number or an ISO date,
+  time or timestamp, which stays a literal. Another value is an expression and
+  is written without quotes: `defaultValueDate="now()"` becomes
+  `DEFAULT now()`.
+- A value that is neither, such as `01/02/2024` or `1,000`, is refused.
+- A `defaultValueDate` with a time zone is refused, because Liquibase converts
+  it to the zone of the machine it runs on.
+- `defaultValue` is text. The exceptions are Liquibase's: `NULL` on any column,
+  and a function call such as `now()` on a numeric, timestamp or UUID column.
+
+#### References to properties
+
 A property reference such as `${schema}` is refused wherever Liquibase fills
 one in: in formatted-SQL changesets and rollbacks, in every value of an XML,
 YAML or JSON changeset, and in a `sqlFile`'s content. Liquibase takes the value

@@ -222,6 +222,7 @@ func mariaDB() descriptor.Dialect {
 			SerialForeignKeyType: "INT",
 			RowFormatProperty:    true,
 			ConstraintComments:   true,
+			PortableTypes:        mariadbPortableTypes(),
 		},
 
 		// Lexing: what internal/dialectlexer and the body scanner of

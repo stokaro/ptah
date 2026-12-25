@@ -274,6 +274,11 @@ other change type, and any attribute a converted change sets that Ptah does not
 read, is refused by name. Rewrite such a changeset as a `sql` change in
 Liquibase first, where `liquibase update-sql` shows the SQL it would have run.
 
+A column type from Liquibase's vocabulary, such as `clob` or `datetime`, becomes
+the type your database has. A name it has no type for is refused with the column
+and the type. A `defaultValueDate` such as `now()` stays an expression, so the
+server evaluates it for every row.
+
 ### A changeset carrying a selector is refused too
 
 The changeset below carries SQL, so the rule above stops short of deciding it.

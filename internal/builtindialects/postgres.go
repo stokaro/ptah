@@ -279,6 +279,7 @@ func postgres() descriptor.Dialect {
 			AutoIncrementIdentity:     true,
 			DefaultSchemaUsage:        true,
 			DefaultSchemaComment:      "standard public schema",
+			PortableTypes:             postgresFamilyPortableTypes(),
 		},
 
 		// Lexing and reach: what internal/dialectlexer and internal/sqlreach

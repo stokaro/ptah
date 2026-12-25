@@ -154,7 +154,7 @@ func TestLiquibaseTyped_RendersEachChangeType_HappyPath(t *testing.T) {
 				`</createTable>`,
 			wantUp: `CREATE TABLE "t" (
   "a" int NOT NULL,
-  "b" VARCHAR(10) NOT NULL,
+  "b" varchar(10) NOT NULL,
   "u_id" bigint,
   "ts" timestamp DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "t_pk" PRIMARY KEY ("a", "b"),

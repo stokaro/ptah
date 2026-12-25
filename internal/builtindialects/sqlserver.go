@@ -271,7 +271,10 @@ END`,
 		// the server makes up, PK__rich__3213E83F2B3A1E5C, which differs
 		// from one database to the next. A description that names neither
 		// creates the key as rich_pkey.
-		Conversion: descriptor.Conversion{PrimaryKeyNames: true},
+		Conversion: descriptor.Conversion{
+			PrimaryKeyNames: true,
+			PortableTypes:   sqlserverPortableTypes(),
+		},
 		// Comparison: what comparing a declaration with a catalog reads.
 		// A UNIQUE constraint and a unique index are separate objects, so
 		// neither backs the other.

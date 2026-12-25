@@ -76,4 +76,13 @@ type Conversion struct {
 	// names every extension any of them installs: one a line does not install
 	// is never planned away either way.
 	ServerExtensions []string `json:"server_extensions,omitempty"`
+	// PortableTypes is the engine's type for each name a migration tool
+	// offers for any database, such as Liquibase's `clob` or `datetime`. The
+	// keys are [PortableTypeNames], and a value may hold one placeholder for
+	// the source's arguments, such as [PortableTypeArguments]; a value
+	// without one leaves the arguments out. An import refuses a name the map
+	// does not state, because the engine has no type for it. An empty map
+	// states nothing about any name, and an import then writes each one as
+	// the source does.
+	PortableTypes map[string]string `json:"portable_types,omitempty"`
 }

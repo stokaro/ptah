@@ -77,7 +77,10 @@ func oracle() descriptor.Dialect {
 		// GRANT names a sequence as it names a table, with no object kind,
 		// and ALL_TAB_PRIVS reports the grant on an object of type SEQUENCE,
 		// measured on 23.26.3.
-		Conversion: descriptor.Conversion{SequenceGrantsByName: true},
+		Conversion: descriptor.Conversion{
+			SequenceGrantsByName: true,
+			PortableTypes:        oraclePortableTypes(),
+		},
 		// Roles stays the zero value: Oracle has no DROP OWNED BY, and DROP
 		// ROLE takes no IF EXISTS, answering ORA-01919 for an absent role
 		// (measured on 23.26.2.0.0).

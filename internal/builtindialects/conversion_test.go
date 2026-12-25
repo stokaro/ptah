@@ -20,6 +20,8 @@ import (
 // policies and identity imports; and YDB's database-root paths and index
 // methods. The rows are keyed by the constants those switches compared with,
 // so a descriptor that drifts from the switch it replaced fails here by name.
+// No switch preceded PortableTypes, and
+// TestDescriptors_PortableTypesLeaveOutWhatTheEngineLacks reads them.
 func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 	// The PostgreSQL family and Oracle name a sequence in GRANT as they name
 	// a table, measured on PostgreSQL 19, CockroachDB v26.4.1, YugabyteDB
@@ -75,7 +77,9 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 			c := qt.New(t)
 			expected, found := want[dialect.Name]
 			c.Assert(found, qt.IsTrue)
-			c.Assert(dialect.Conversion, qt.DeepEquals, expected)
+			conversion := dialect.Conversion
+			conversion.PortableTypes = nil
+			c.Assert(conversion, qt.DeepEquals, expected)
 		})
 	}
 }

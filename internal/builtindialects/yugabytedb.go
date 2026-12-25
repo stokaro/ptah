@@ -231,6 +231,7 @@ func yugabyteDB() descriptor.Dialect {
 			// EXTENSION answers "cannot drop extension ... because other
 			// objects depend on it" (stokaro/ptah#3687, stokaro/ptah#3693).
 			ServerExtensions: []string{"pg_stat_statements", "postgres_fdw"},
+			PortableTypes:    postgresFamilyPortableTypes(),
 		},
 
 		// Lexing and reach: what internal/dialectlexer and internal/sqlreach
