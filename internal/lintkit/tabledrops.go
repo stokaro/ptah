@@ -20,6 +20,9 @@ const (
 	// DropsConstraint is a constraint DROP CONSTRAINT names, or that an item
 	// of a SQL Server DROP list does.
 	DropsConstraint TableDropKind = "constraint"
+	// DropsKey is a foreign key, a primary key or a CHECK that a clause of its
+	// own drops: DROP FOREIGN KEY, DROP PRIMARY KEY and DROP CHECK.
+	DropsKey TableDropKind = "key"
 	// DropsPartition is a partition's rows, whether the partition stays, as
 	// after TRUNCATE PARTITION, or goes with them.
 	DropsPartition TableDropKind = "partition"
@@ -148,12 +151,11 @@ var partitionWords = map[string]bool{
 }
 
 // otherDrops are the words that follow DROP in an ALTER TABLE where the clause
-// takes away nothing a [TableDrop] lists: a key or a CHECK, an index, a
-// projection or statistics, a changefeed, a column family, a row deletion
-// policy, the period of a system-versioned table, and the space of Oracle's
-// unused columns.
+// takes away nothing a [TableDrop] lists: an index, a projection or
+// statistics, a changefeed, a column family, a row deletion policy, the period
+// of a system-versioned table, and the space of Oracle's unused columns.
 var otherDrops = []string{
-	"CHANGEFEED", "CHECK", "COLUMNS", "FAMILY", "FOREIGN", "INDEX", "KEY", "PARTITIONING", "PERIOD", "PRIMARY",
+	"CHANGEFEED", "COLUMNS", "FAMILY", "FOREIGN", "INDEX", "KEY", "PARTITIONING", "PERIOD", "PRIMARY",
 	"PROJECTION", "ROW", "STATISTICS", "TTL", "UNIQUE", "UNUSED",
 }
 
@@ -185,6 +187,8 @@ func dropClause(w []string, at int, unnamedTTL bool) []TableDrop {
 		return []TableDrop{{Kind: DropsPartition, At: SkipIfExists(w, at+1)}}
 	case word == "SYSTEM":
 		return []TableDrop{{Kind: DropsHistory, At: at + 1}}
+	case word == "CHECK", HasWordPrefix(w[at:], "FOREIGN", "KEY"), HasWordPrefix(w[at:], "PRIMARY", "KEY"):
+		return []TableDrop{{Kind: DropsKey, At: at}}
 	case slices.Contains(otherDrops, word):
 		return nil
 	default:

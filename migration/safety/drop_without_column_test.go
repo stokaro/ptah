@@ -12,6 +12,10 @@ import (
 // dropColumnReason is the reason a dropped column is destructive.
 const dropColumnReason = "DROP COLUMN removes existing column data"
 
+// dropKeyReason is the reason a key or a CHECK that a clause of its own drops
+// is destructive.
+const dropKeyReason = "the clause drops a foreign key, a primary key or a CHECK, an existing data protection"
+
 // PostgreSQL and MySQL both drop a column when ALTER TABLE writes DROP with no
 // COLUMN keyword, so the statement is as destructive as the one that writes
 // it: read as safe, a hand-edited plan that drops a column would pass the
@@ -46,10 +50,10 @@ func TestAssessSQL_DropWithoutColumnDropsTheColumn(t *testing.T) {
 	}
 }
 
-// A DROP that names another kind of object is judged as that object: a constraint's
-// drop removes a data protection, a default's or an identity's changes what an insert
-// that leaves the column out does, a partition's removes its rows, and an index's or a
-// key's drop inside ALTER TABLE is safe by its words. A DROP inside a string or a
+// A DROP that names another kind of object is judged as that object: a constraint's,
+// a primary key's, a foreign key's and a CHECK's removes a data protection, a default's
+// or an identity's changes what an insert that leaves the column out does, a partition's
+// removes its rows, and an index's drop inside ALTER TABLE is safe by its words. A DROP inside a string or a
 // comment is no DROP at all.
 func TestAssessSQL_DropOfAnotherObjectIsNoColumnDrop(t *testing.T) {
 	tests := []struct {
@@ -64,8 +68,9 @@ func TestAssessSQL_DropOfAnotherObjectIsNoColumnDrop(t *testing.T) {
 			severity: safety.Destructive, reason: "DROP CONSTRAINT removes an existing data protection"},
 		{target: platform.MySQL, statement: "ALTER TABLE users DROP INDEX by_name", severity: safety.Safe, reason: safeReason},
 		{target: platform.MySQL, statement: "ALTER TABLE users DROP KEY by_name", severity: safety.Safe, reason: safeReason},
-		{target: platform.MySQL, statement: "ALTER TABLE users DROP PRIMARY KEY", severity: safety.Safe, reason: safeReason},
-		{target: platform.MySQL, statement: "ALTER TABLE users DROP FOREIGN KEY fk_team", severity: safety.Safe, reason: safeReason},
+		{target: platform.MySQL, statement: "ALTER TABLE users DROP PRIMARY KEY", severity: safety.Destructive, reason: dropKeyReason},
+		{target: platform.MySQL, statement: "ALTER TABLE users DROP FOREIGN KEY fk_team", severity: safety.Destructive, reason: dropKeyReason},
+		{target: platform.MySQL, statement: "ALTER TABLE users DROP CHECK ck_age", severity: safety.Destructive, reason: dropKeyReason},
 		{target: platform.MySQL, statement: "ALTER TABLE users DROP PARTITION p0", severity: safety.Destructive,
 			reason: "dropping, truncating or replacing a partition removes every row it holds"},
 		{target: platform.Oracle, statement: "ALTER TABLE users DROP UNUSED COLUMNS", severity: safety.Safe, reason: safeReason},

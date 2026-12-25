@@ -1300,6 +1300,7 @@ var tableDropReasons = map[lintkit.TableDropKind]string{
 	lintkit.DropsColumn:     "DROP COLUMN removes existing column data",
 	lintkit.ClearsColumn:    "CLEAR COLUMN removes every value the column holds",
 	lintkit.DropsConstraint: "DROP CONSTRAINT removes an existing data protection",
+	lintkit.DropsKey:        "the clause drops a foreign key, a primary key or a CHECK, an existing data protection",
 	lintkit.DropsPartition:  "dropping, truncating or replacing a partition removes every row it holds",
 	lintkit.DropsHistory:    "DROP SYSTEM VERSIONING removes every old version of the table's rows",
 	lintkit.DropsRows:       removedRowsReasons[lintkit.DeletesEveryRow],

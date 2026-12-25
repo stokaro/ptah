@@ -110,6 +110,12 @@ func TestAnalyze_PassesWhatAStatementOnlyMentions(t *testing.T) {
 		{"a full-text index", "sqlserver", "DROP FULLTEXT INDEX ON dbo.users"},
 		{"a column named switch", "sqlserver", "ALTER TABLE dbo.users ADD switch INT"},
 		{"a string of an EXEC", "sqlserver", "EXEC('PRINT ''DROP ' + 'TABLE users''')"},
+		{"a CALL", "postgres", "CALL archive_users()"},
+		{"a CALL on MySQL", "mysql", "CALL archive_users(1)"},
+		{"an EXEC of a procedure", "sqlserver", "EXEC dbo.archive_users @id = 1"},
+		{"an EXEC of a text that is not known", "sqlserver", "EXEC(@sql)"},
+		{"a DO block of a text that is not known", "postgres", "DO $$ DECLARE s text := (SELECT q FROM jobs); BEGIN EXECUTE s; END $$"},
+		{"a DO block that calls a function", "postgres", "DO $$ BEGIN PERFORM archive_users(); END $$"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
