@@ -15,6 +15,7 @@ import (
 
 	"ptah.run/internal/liquibaserun"
 	"ptah.run/internal/sqlscript"
+	"ptah.run/internal/sqlserverbatch"
 )
 
 // Liquibase serializes one changeset model four ways: formatted SQL, XML, YAML
@@ -381,6 +382,13 @@ func liquibaseConvertChangeset(
 		return SourceMigration{}, err
 	}
 
+	if err := converter.openModule(name, changes, up); err != nil {
+		return SourceMigration{}, err
+	}
+	if err := converter.openModule(name, rollback, down); err != nil {
+		return SourceMigration{}, err
+	}
+
 	upSQL := converter.join(up)
 	if upSQL == "" {
 		return SourceMigration{}, fmt.Errorf("liquibase changeset %s in %q has no SQL", name, converter.file)
@@ -501,6 +509,28 @@ func (c *liquibaseConverter) join(changes []liquibaseConverted) string {
 		parts = append(parts, sqlscript.Terminated(c.dialect, change.up))
 	}
 	return strings.Join(parts, "\n")
+}
+
+// openModule refuses changes without a dialect when one that has another after it
+// ends inside a T-SQL trigger or routine. Only a batch separator ends such a body,
+// and the changelog does not say that its database has one, so the next change
+// would become part of the body. converted holds what each of changes became.
+func (c *liquibaseConverter) openModule(name string, changes []liquibaseChange, converted []liquibaseConverted) error {
+	if c.dialect != "" {
+		return nil
+	}
+	last := len(converted) - 1
+	for last >= 0 && strings.TrimSpace(converted[last].up) == "" {
+		last--
+	}
+	for index := range max(last, 0) {
+		if sqlserverbatch.EndsInModule(converted[index].up) {
+			return fmt.Errorf("liquibase changeset %s in %q: %s ends inside a trigger or a routine that runs to the end of its batch, "+
+				"so the next change would become part of its body; pass --dialect, and Ptah writes the separator the target needs",
+				name, c.file, changes[index].display)
+		}
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------- XML

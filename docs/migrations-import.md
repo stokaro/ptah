@@ -353,6 +353,7 @@ and is wrong, which is worse than an import that did not happen.
 | `failOnError="false"`, `runOrder`, `runWith` other than `jdbc`, `runWithSpoolFile`, `objectQuotingStrategy` other than `LEGACY`, `endDelimiter` other than `;` | Each changes how Liquibase runs the changeset in a way a migration has no form for: it records a failed changeset as run, moves it in the order, runs it through a native client, quotes typed changes' names differently, or ends statements with a delimiter Ptah does not know. The message names the attribute and what it changes. |
 | A changeset attribute Ptah does not read | Liquibase may read it, so importing without it could change what runs. Remove it, or import the changeset by hand. |
 | A typed change without `--dialect` | It has no SQL until a database is chosen. Pass `--dialect`, or rewrite the changeset as a `sql` change. |
+| A SQL Server trigger or routine in a `sql` change, another change after it, and no `--dialect` | Only `GO` ends its body, so the next change would become part of it. Pass `--dialect sqlserver`, and the import writes the `GO`. |
 | Any other change type (`loadData`, `customChange`, …) | It is not SQL text and Ptah does not render it. Rewrite the changeset as a `sql` change, or import it by hand. |
 
 The same attributes are refused in formatted SQL, where they follow `author:id`

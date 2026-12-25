@@ -209,6 +209,11 @@ changeset attribute a migration has no form for, such as `failOnError="false"`.
 The message names the changeset, the file and the construct.
 [Migrate from Liquibase](../../migrate-from/liquibase/) works through both.
 
+A changelog for SQL Server needs `--dialect sqlserver` even when it holds SQL
+alone, if a change follows one that ends in a trigger or a procedure. Only `GO`
+ends such a body, and the import writes it for the dialect that has it. Without
+the flag the changeset is refused.
+
 Some Liquibase constructs do convert, each leaving the history as Liquibase ran
 it:
 
