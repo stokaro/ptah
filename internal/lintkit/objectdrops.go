@@ -57,6 +57,8 @@ const lostObject = "DROP removes a database object, with what it holds or does"
 // the tables a migration creates and rebuilds, and the kinds that hold nothing
 // a statement cannot build again: an index and statistics are built from the
 // rows, and a temporary object and a prepared statement end with their session.
+// Neither is an object that shares out the capacity of the server, a WORKLOAD
+// or a RESOURCE: it holds no data, and a query without it gives the same rows.
 func LostObject(dialect string, w []string) string {
 	if len(w) < 3 || w[0] != "DROP" || !bareWord(w[1]) || keepsNothing(w[1:]) {
 		return ""
@@ -76,7 +78,7 @@ func LostObject(dialect string, w []string) string {
 // whose loss [LostObject] does not report.
 func keepsNothing(kind []string) bool {
 	switch kind[0] {
-	case "TABLE", "INDEX", "STATISTICS", "TEMP", "TEMPORARY", "PREPARE":
+	case "TABLE", "INDEX", "STATISTICS", "TEMP", "TEMPORARY", "PREPARE", "WORKLOAD", "RESOURCE":
 		return true
 	default:
 		// A word before INDEX says which kind of index: SEARCH, VECTOR.

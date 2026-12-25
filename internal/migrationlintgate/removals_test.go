@@ -150,6 +150,8 @@ func TestAnalyze_PassesWhatTheSafetyRatingDoesNot(t *testing.T) {
 		{"a drop in a trigger", "sqlite", "CREATE TRIGGER t AFTER DELETE ON users BEGIN DELETE FROM sessions; END"},
 		{"DROP INDEX", "postgres", "DROP INDEX CONCURRENTLY idx"},
 		{"DROP STATISTICS", "postgres", "DROP STATISTICS stx"},
+		{"DROP WORKLOAD", "clickhouse", "DROP WORKLOAD nightly"},
+		{"DROP RESOURCE GROUP", "mysql", "DROP RESOURCE GROUP batch"},
 		{"a dropped index of a table", "mysql", "ALTER TABLE users DROP INDEX idx"},
 		{"a dropped projection", "clickhouse", "ALTER TABLE events DROP PROJECTION by_day"},
 		{"dropped column statistics", "clickhouse", "ALTER TABLE events DROP STATISTICS payload"},

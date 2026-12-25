@@ -424,8 +424,8 @@ repeats the key. A table the same file creates is not reported.
 `destructive/drop-object` reports a `DROP` of a schema, type, view, sequence,
 trigger, routine, role, policy, extension and every other object an engine has.
 A dropped table and a dropped constraint have rules of their own. A dropped
-index, dropped statistics, a dropped temporary object and these drops are not
-reported:
+index, dropped statistics, a dropped temporary object, a dropped ClickHouse or
+SQL Server workload or resource, and these drops are not reported:
 
 - a `DROP VIEW` without `CASCADE`, where the same file creates the view again;
 - an `IF EXISTS` drop of an object the dev database shows absent.

@@ -438,8 +438,7 @@ error: error running migrations: pending migrations contain destructive statemen
 - 0000000003_drop_users.up.sql:1 destructive/drop-table error: DROP TABLE permanently deletes table users and every row in it; take a verified backup first and consider a rename-and-retire window instead
 ```
 
-Use `--allow-destructive` only after the plan has been reviewed and the
-rollback path is understood.
+Use `--allow-destructive` only after you reviewed the plan and know the way back.
 
 The two points read a statement with the same code. The gate cuts a file into
 statements where `ptah migrations up` cuts it, and what the safety rating of a
@@ -449,7 +448,7 @@ plan calls destructive, the gate refuses in a migration file:
   cleared column;
 - a `DELETE` whose condition does not limit the rows, a `MERGE` with a `DELETE`
   arm, and MariaDB's `ALTER IGNORE TABLE` with a new key;
-- a dropped object of any kind but an index and a temporary object;
+- a dropped object of any kind but an index, a temporary object and a workload;
 - a dropped constraint or `NOT NULL`, and row-level security turned off.
 
 A `DROP VIEW` without `CASCADE` is not refused where the same file creates the

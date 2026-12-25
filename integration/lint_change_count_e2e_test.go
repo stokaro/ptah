@@ -263,6 +263,10 @@ var postgresChangeCountRows = []struct {
 	community      string
 	communityTotal string
 	full           string
+	// fullExit is the exit code of the default surface, which reports the drop
+	// of a sequence as destructive/drop-object. Strict mode and the community
+	// binary have no check for it.
+	fullExit int
 }{
 	{
 		name:      "IF EXISTS drop of an absent index",
@@ -328,7 +332,7 @@ var postgresChangeCountRows = []struct {
 			"1_base.sql": "CREATE SEQUENCE s;\nCREATE TABLE t (id int DEFAULT nextval('s'));\n",
 			"2_head.sql": "DROP SEQUENCE s CASCADE;\n",
 		},
-		community: "-- 1 schema change", communityTotal: "1", full: "-- 2 schema changes",
+		community: "-- 1 schema change", communityTotal: "1", full: "-- 2 schema changes", fullExit: 1,
 	},
 	{
 		name: "a cascade of a sequence two tables' defaults name",
@@ -336,7 +340,7 @@ var postgresChangeCountRows = []struct {
 			"1_base.sql": "CREATE SEQUENCE s;\nCREATE TABLE t1 (id int DEFAULT nextval('s'));\nCREATE TABLE t2 (id int DEFAULT nextval('s'));\n",
 			"2_head.sql": "DROP SEQUENCE s CASCADE;\n",
 		},
-		community: "-- 2 schema changes", communityTotal: "2", full: "-- 3 schema changes",
+		community: "-- 2 schema changes", communityTotal: "2", full: "-- 3 schema changes", fullExit: 1,
 	},
 	{
 		name: "control: a cascade of a sequence no default names",
@@ -344,7 +348,7 @@ var postgresChangeCountRows = []struct {
 			"1_base.sql": "CREATE SEQUENCE s;\nCREATE TABLE t (id int);\n",
 			"2_head.sql": "DROP SEQUENCE s CASCADE;\n",
 		},
-		community: "", communityTotal: "0", full: "-- 1 schema change",
+		community: "", communityTotal: "0", full: "-- 1 schema change", fullExit: 1,
 	},
 	{
 		name: "a cascade of a serial column's sequence",
@@ -352,7 +356,7 @@ var postgresChangeCountRows = []struct {
 			"1_base.sql": "CREATE TABLE t (id serial);\n",
 			"2_head.sql": "DROP SEQUENCE t_id_seq CASCADE;\n",
 		},
-		community: "-- 1 schema change", communityTotal: "1", full: "-- 2 schema changes",
+		community: "-- 1 schema change", communityTotal: "1", full: "-- 2 schema changes", fullExit: 1,
 	},
 	{
 		name: "a qualified cascade of a sequence one table's default names",
@@ -360,7 +364,7 @@ var postgresChangeCountRows = []struct {
 			"1_base.sql": "CREATE SEQUENCE s;\nCREATE TABLE t (id int DEFAULT nextval('s'));\n",
 			"2_head.sql": "DROP SEQUENCE public.s CASCADE;\n",
 		},
-		community: "-- 1 schema change", communityTotal: "1", full: "-- 2 schema changes",
+		community: "-- 1 schema change", communityTotal: "1", full: "-- 2 schema changes", fullExit: 1,
 	},
 	{
 		name: "a cascade of a sequence outside the reviewed schema",
@@ -377,7 +381,7 @@ var postgresChangeCountRows = []struct {
 				"CREATE TABLE t (a int DEFAULT nextval('s1'), b int DEFAULT nextval('s2'));\n",
 			"2_head.sql": "DROP SEQUENCE s1 CASCADE;\nDROP SEQUENCE s2 CASCADE;\n",
 		},
-		community: "-- 2 schema changes", communityTotal: "2", full: "-- 4 schema changes",
+		community: "-- 2 schema changes", communityTotal: "2", full: "-- 4 schema changes", fullExit: 1,
 	},
 }
 
@@ -424,7 +428,7 @@ func TestCompatMigrateLintChangeCountPostgresE2E(t *testing.T) {
 			c.Assert(strictText.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", strictText.Stdout, strictText.Stderr))
 			c.Assert(summaryCount(strictText.Stdout), qt.Equals, test.community, qt.Commentf("stdout:\n%s", strictText.Stdout))
 			c.Assert(strictTotal.Stdout, qt.Equals, test.communityTotal)
-			c.Assert(fullText.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", fullText.Stdout, fullText.Stderr))
+			c.Assert(fullText.ExitCode, qt.Equals, test.fullExit, qt.Commentf("stdout:\n%s\nstderr:\n%s", fullText.Stdout, fullText.Stderr))
 			c.Assert(summaryCount(fullText.Stdout), qt.Equals, test.full, qt.Commentf("stdout:\n%s", fullText.Stdout))
 		})
 	}
