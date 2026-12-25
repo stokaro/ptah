@@ -12,6 +12,10 @@ import (
 	"ptah.run/internal/sqlreach"
 )
 
+// nameGrammar is what PostgreSQL, and the engines that take its grammar, write
+// before the name of an object; the readers of [replay] read with it.
+var nameGrammar = replay.NameGrammar{Only: true, Concurrently: true}
+
 // validatePostgresReplayStatement refuses a statement whose effects scope
 // cannot confine ([protection.refuseReplayStatement]).
 func validatePostgresReplayStatement(dialect string, names sessionNames, tokens []lexer.Token, scope replay.Scope) error {
@@ -171,7 +175,7 @@ func (p protection) protectedPostgresMutationNamespace(tokens []lexer.Token) str
 	}
 	class := mutationTargetClass(tokens)
 	writes := writesRows(tokens)
-	for _, target := range replay.MutationTargets(tokens) {
+	for _, target := range nameGrammar.MutationTargets(tokens) {
 		var namespace string
 		if writes {
 			namespace = p.writeTargetNamespace(target)
@@ -247,9 +251,9 @@ func (p protection) protectedPostgresSelectIntoNamespace(tokens []lexer.Token) s
 }
 
 // mutationTargetClass returns the class of the existing objects
-// [replay.MutationTargets] reads off a statement: the table a DML statement
-// writes, the object of the kind an ALTER or DROP names, and the table a
-// CREATE INDEX indexes. It is "" for a statement whose targets are no object
+// [replay.NameGrammar.MutationTargets] reads off a statement: the table a DML
+// statement writes, the object of the kind an ALTER or DROP names, and the
+// table a CREATE INDEX indexes. It is "" for a statement whose targets are no object
 // of a namespace, a trigger's name among them, and for every other CREATE:
 // its target is the object it creates, which no lookup finds, and
 // [protection.createdTargetNamespace] reads it.
@@ -287,8 +291,9 @@ func createsIndex(tokens []lexer.Token) bool {
 // creates its object in when the object's name is written without a schema,
 // as [protection.createdNameAt] answers, or "". A name written with a schema
 // is read by [protection.protectedNamespaceFromMutationTarget]. The kinds read
-// here are the ones [replay.MutationTargets] finds the created name of; the
-// others are read by [protection.protectedPostgresNamedSpecialDDLNamespace].
+// here are the ones [replay.NameGrammar.MutationTargets] finds the created name
+// of; the others are read by
+// [protection.protectedPostgresNamedSpecialDDLNamespace].
 func (p protection) createdTargetNamespace(tokens []lexer.Token) string {
 	if replay.NormalizedIdentifier(tokens[0]) != "CREATE" || createsIndex(tokens) {
 		return ""
@@ -300,7 +305,7 @@ func (p protection) createdTargetNamespace(tokens []lexer.Token) string {
 	if _, ok := objectKindClass(tokens, kindIndex); !ok {
 		return ""
 	}
-	for _, target := range replay.MutationTargets(tokens) {
+	for _, target := range nameGrammar.MutationTargets(tokens) {
 		if len(target) != 1 {
 			continue
 		}
@@ -406,7 +411,7 @@ func (p protection) protectedPostgresMutationListNamespace(tokens []lexer.Token)
 		}
 		return p.protectedPostgresObjectListNamespace(
 			tokens,
-			replay.ObjectNameIndex(tokens, kindIndex),
+			nameGrammar.ObjectNameIndex(tokens, kindIndex),
 			"",
 			targetAt,
 		)
@@ -487,7 +492,7 @@ func (p protection) protectedPostgresSpecialDDLNamespace(tokens []lexer.Token) s
 		if replay.NormalizedIdentifier(tokens[0]) != "ALTER" {
 			return ""
 		}
-		return p.protectedNameAt(classRelation)(tokens, replay.ObjectNameIndex(tokens, kindIndex))
+		return p.protectedNameAt(classRelation)(tokens, nameGrammar.ObjectNameIndex(tokens, kindIndex))
 	case "EXTENSION":
 		return p.protectedPostgresNamespaceAfterKeyword(
 			tokens,
@@ -548,7 +553,7 @@ func (p protection) protectedPostgresNamedSpecialDDLNamespace(
 			replay.TokenSequenceAt(tokens, nameIndex, "FAMILY")) {
 		nameIndex++
 	}
-	nameIndex = replay.SkipNameModifiers(tokens, nameIndex)
+	nameIndex = nameGrammar.SkipNameModifiers(tokens, nameIndex)
 	class, _ := objectKindClass(tokens, kindIndex)
 	nameAt := p.protectedNameAt(class)
 	if replay.NormalizedIdentifier(tokens[0]) == "CREATE" {
@@ -579,10 +584,10 @@ func (p protection) protectedPostgresReindexNamespace(tokens []lexer.Token) stri
 		case "DATABASE", "SYSTEM":
 			return ""
 		case "INDEX", "TABLE":
-			targetIndex := replay.SkipNameModifiers(tokens, index+1)
+			targetIndex := nameGrammar.SkipNameModifiers(tokens, index+1)
 			return p.protectedNameAt(classRelation)(tokens, targetIndex)
 		case "SCHEMA":
-			targetIndex := replay.SkipNameModifiers(tokens, index+1)
+			targetIndex := nameGrammar.SkipNameModifiers(tokens, index+1)
 			return p.protectedPostgresNamespaceObjectAt(tokens, targetIndex)
 		}
 	}

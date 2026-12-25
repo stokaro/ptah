@@ -81,7 +81,7 @@ func (p protection) keptPublication(tokens []lexer.Token) string {
 		return ""
 	}
 	kind := replay.StatementObjectKindIndex(tokens)
-	for index := replay.ObjectNameIndex(tokens, kind); index < len(tokens); index++ {
+	for index := nameGrammar.ObjectNameIndex(tokens, kind); index < len(tokens); index++ {
 		token := tokens[index]
 		if token.Type != lexer.TokenIdentifier && !quotedIdentifier(token) {
 			continue

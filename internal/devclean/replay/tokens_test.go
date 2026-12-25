@@ -86,10 +86,14 @@ func TestStatementObjectKindIndex_FailurePath(t *testing.T) {
 	}
 }
 
+// postgresNames is the grammar of an engine that writes ONLY and CONCURRENTLY.
+var postgresNames = replay.NameGrammar{Only: true, Concurrently: true}
+
 // The object name follows the kind, whatever the name spells.
 func TestObjectNameIndex_HappyPath(t *testing.T) {
 	tests := []struct {
 		dialect   string
+		grammar   replay.NameGrammar
 		statement string
 		want      []string
 	}{
@@ -98,23 +102,25 @@ func TestObjectNameIndex_HappyPath(t *testing.T) {
 		{dialect: platform.Postgres, statement: `CREATE TABLE "only" (id int)`, want: []string{"only"}},
 		{dialect: platform.Postgres, statement: `CREATE MATERIALIZED VIEW "view" AS SELECT 1`, want: []string{"view"}},
 		{dialect: platform.Postgres, statement: `CREATE FOREIGN TABLE data (id int) SERVER s`, want: []string{"data"}},
-		{dialect: platform.Postgres, statement: `DROP INDEX CONCURRENTLY IF EXISTS app.i`, want: []string{"app", "i"}},
-		{dialect: platform.Postgres, statement: `ALTER TABLE IF EXISTS ONLY app.t ADD c int`, want: []string{"app", "t"}},
+		{dialect: platform.Postgres, grammar: postgresNames, statement: `DROP INDEX CONCURRENTLY IF EXISTS app.i`, want: []string{"app", "i"}},
+		{dialect: platform.Postgres, grammar: postgresNames, statement: `ALTER TABLE IF EXISTS ONLY app.t ADD c int`, want: []string{"app", "t"}},
+		{dialect: platform.ClickHouse, statement: `CREATE TABLE only AS app.t`, want: []string{"only"}},
+		{dialect: platform.ClickHouse, statement: `CREATE MATERIALIZED VIEW IF NOT EXISTS concurrently TO app.t AS SELECT 1`, want: []string{"concurrently"}},
 	}
 
 	for _, test := range tests {
 		t.Run(test.dialect+"/"+test.statement, func(t *testing.T) {
 			c := qt.New(t)
 			tokens := replay.Tokens(test.statement, dialectlexer.Options(test.dialect))
-			got, _ := replay.QualifiedIdentifierAt(tokens, nameIndexOf(tokens))
+			got, _ := replay.QualifiedIdentifierAt(tokens, nameIndexOf(test.grammar, tokens))
 			c.Assert(got, qt.DeepEquals, test.want)
 		})
 	}
 }
 
-// nameIndexOf is the index of the object name of tokens.
-func nameIndexOf(tokens []lexer.Token) int {
-	return replay.ObjectNameIndex(tokens, replay.StatementObjectKindIndex(tokens))
+// nameIndexOf is the index of the object name of tokens, as grammar reads it.
+func nameIndexOf(grammar replay.NameGrammar, tokens []lexer.Token) int {
+	return grammar.ObjectNameIndex(tokens, replay.StatementObjectKindIndex(tokens))
 }
 
 // MERGE is not reserved in MySQL or PostgreSQL, so a common table expression
@@ -205,6 +211,42 @@ func TestMutationTargets_ReadsPastAQuotedKeyword(t *testing.T) {
 			c := qt.New(t)
 
 			targets := replay.MutationTargets(replay.Tokens(test.statement, lexer.Options{}))
+
+			c.Assert(targets, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// ONLY and CONCURRENTLY stand before a name in the grammar that has them, and
+// are the name in one that does not.
+func TestMutationTargets_ReadsAModifierOnlyWhereTheGrammarHasIt(t *testing.T) {
+	only, concurrently, app := [][]string{{"only"}}, [][]string{{"concurrently"}}, [][]string{{"app", "t"}}
+	tests := []struct {
+		name      string
+		grammar   replay.NameGrammar
+		statement string
+		want      [][]string
+	}{
+		{name: "create", statement: "CREATE TABLE only (id Int32)", want: only},
+		{name: "alter", statement: "ALTER TABLE only ADD c Int32", want: only},
+		{name: "drop", statement: "DROP VIEW concurrently SYNC", want: concurrently},
+		{name: "index on a table", statement: "CREATE INDEX i ON concurrently (a)", want: concurrently},
+		{name: "insert", statement: "INSERT INTO only SELECT 1", want: only},
+		{name: "update", statement: "UPDATE only SET a = 1", want: only},
+		{name: "delete", statement: "DELETE FROM only WHERE 1", want: only},
+		{name: "truncate", statement: "TRUNCATE only", want: only},
+		{name: "optimize", statement: "OPTIMIZE TABLE only FINAL", want: only},
+		{name: "alter only a table", grammar: postgresNames, statement: "ALTER TABLE ONLY app.t ADD c int", want: app},
+		{name: "update only", grammar: postgresNames, statement: "UPDATE ONLY app.t SET a = 1", want: app},
+		{name: "delete only", grammar: postgresNames, statement: "DELETE FROM ONLY app.t", want: app},
+		{name: "truncate only", grammar: postgresNames, statement: "TRUNCATE TABLE ONLY app.t", want: app},
+		{name: "index built concurrently", grammar: postgresNames, statement: "CREATE INDEX CONCURRENTLY i ON ONLY app.t (a)", want: app},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			targets := test.grammar.MutationTargets(replay.Tokens(test.statement, lexer.Options{}))
 
 			c.Assert(targets, qt.DeepEquals, test.want)
 		})

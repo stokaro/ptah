@@ -127,7 +127,7 @@ func (p protection) embeddedWriteNamespace(tokens []lexer.Token) string {
 	for index := range tokens {
 		switch replay.NormalizedIdentifier(tokens[index]) {
 		case "DELETE", "INSERT", "MERGE", "TRUNCATE", "UPDATE":
-			for _, target := range replay.MutationTargets(tokens[index:]) {
+			for _, target := range nameGrammar.MutationTargets(tokens[index:]) {
 				if namespace := p.writeTargetNamespace(target); namespace != "" {
 					return namespace
 				}

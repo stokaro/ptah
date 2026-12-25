@@ -259,37 +259,71 @@ func isDMLStatementToken(token lexer.Token) bool {
 	}
 }
 
+// NameGrammar says which words an engine's grammar writes before the name of
+// an object besides IF [NOT] EXISTS. The words differ between engines, and one
+// that an engine does not have is a name to it, so the guard of an engine that
+// has any states them. The zero value has none; the package's
+// [ObjectNameIndex] and [MutationTargets] read with it.
+type NameGrammar struct {
+	// Only is the ONLY written before the name of a table, to leave its
+	// children out.
+	Only bool
+	// Concurrently is the CONCURRENTLY written before the name of an index or
+	// of a view being refreshed.
+	Concurrently bool
+}
+
+// modifier reports an upper-case word that g writes before a name.
+func (g NameGrammar) modifier(word string) bool {
+	return g.Only && word == "ONLY" || g.Concurrently && word == "CONCURRENTLY"
+}
+
+// tableModifiers are the words g writes before the table of an UPDATE or a
+// TRUNCATE.
+func (g NameGrammar) tableModifiers() []string {
+	if g.Only {
+		return []string{"ONLY"}
+	}
+	return nil
+}
+
+// MutationTargets is [NameGrammar.MutationTargets] for an engine that writes
+// no word of [NameGrammar] before a name.
+func MutationTargets(tokens []lexer.Token) [][]string {
+	return NameGrammar{}.MutationTargets(tokens)
+}
+
 // MutationTargets returns the qualified names a statement writes to, each as
 // its parts: the target of an INSERT, UPDATE, DELETE or TRUNCATE, the object a
 // DDL statement creates, alters or drops, and the table it is on.
-func MutationTargets(tokens []lexer.Token) [][]string {
+func (g NameGrammar) MutationTargets(tokens []lexer.Token) [][]string {
 	if len(tokens) == 0 {
 		return nil
 	}
 	first := NormalizedIdentifier(tokens[0])
 	switch first {
 	case "INSERT", "REPLACE", "MERGE":
-		return targetAfterKeywordWithModifiers(tokens, "INTO", 1, "TABLE")
+		return g.targetAfterKeywordWithModifiers(tokens, "INTO", 1, "TABLE")
 	case "UPDATE":
-		return targetAfterModifiers(tokens, 1, "LOW_PRIORITY", "IGNORE", "ONLY")
+		return targetAfterModifiers(tokens, 1, g.tableModifiers()...)
 	case "DELETE":
-		return targetAfterKeyword(tokens, "FROM", 1)
+		return g.targetAfterKeyword(tokens, "FROM", 1)
 	case "TRUNCATE":
-		return targetAfterModifiers(tokens, 1, "TABLE", "ONLY")
+		return targetAfterModifiers(tokens, 1, append(g.tableModifiers(), "TABLE")...)
 	case "OPTIMIZE", "ANALYZE", "REPAIR":
-		return targetAfterKeyword(tokens, "TABLE", 1)
+		return g.targetAfterKeyword(tokens, "TABLE", 1)
 	case "CREATE", "ALTER", "DROP":
-		return ddlMutationTargets(tokens)
+		return g.ddlMutationTargets(tokens)
 	case "RENAME":
-		return targetAfterKeyword(tokens, "TABLE", 1)
+		return g.targetAfterKeyword(tokens, "TABLE", 1)
 	case "COMMENT":
-		return targetAfterKeyword(tokens, "ON", 1)
+		return g.targetAfterKeyword(tokens, "ON", 1)
 	default:
 		return nil
 	}
 }
 
-func targetAfterKeywordWithModifiers(
+func (g NameGrammar) targetAfterKeywordWithModifiers(
 	tokens []lexer.Token,
 	keyword string,
 	start int,
@@ -299,10 +333,10 @@ func targetAfterKeywordWithModifiers(
 	if index == MutationTargetNotFound {
 		return nil
 	}
-	return targetAfterModifiers(tokens, SkipNameModifiers(tokens, index+1), modifiers...)
+	return targetAfterModifiers(tokens, g.SkipNameModifiers(tokens, index+1), modifiers...)
 }
 
-func ddlMutationTargets(tokens []lexer.Token) [][]string {
+func (g NameGrammar) ddlMutationTargets(tokens []lexer.Token) [][]string {
 	kindIndex := StatementObjectKindIndex(tokens)
 	if kindIndex == MutationTargetNotFound {
 		return nil
@@ -313,13 +347,13 @@ func ddlMutationTargets(tokens []lexer.Token) [][]string {
 		TokenSequenceAt(tokens, kindIndex, "SPATIAL", "INDEX") ||
 		TokenSequenceAt(tokens, kindIndex, "CLUSTERED", "INDEX") ||
 		TokenSequenceAt(tokens, kindIndex, "NONCLUSTERED", "INDEX") {
-		return targetAfterKeyword(tokens, "ON", kindIndex+1)
+		return g.targetAfterKeyword(tokens, "ON", kindIndex+1)
 	}
 
-	nameIndex := ObjectNameIndex(tokens, kindIndex)
+	nameIndex := g.ObjectNameIndex(tokens, kindIndex)
 	targets := qualifiedTargetAt(tokens, nameIndex)
 	if kind == "TRIGGER" {
-		targets = append(targets, targetAfterKeyword(tokens, "ON", nameIndex)...)
+		targets = append(targets, g.targetAfterKeyword(tokens, "ON", nameIndex)...)
 	}
 	return targets
 }
@@ -481,10 +515,17 @@ func isStatementObjectKind(value string) bool {
 	}
 }
 
-// ObjectNameIndex returns the index of the object name that follows the kind
-// at kindIndex, past the rest of a multi-word kind and IF NOT EXISTS. Only
-// unquoted words are read as either, since a quoted word is the name.
+// ObjectNameIndex is [NameGrammar.ObjectNameIndex] for an engine that writes
+// no word of [NameGrammar] before a name.
 func ObjectNameIndex(tokens []lexer.Token, kindIndex int) int {
+	return NameGrammar{}.ObjectNameIndex(tokens, kindIndex)
+}
+
+// ObjectNameIndex returns the index of the object name that follows the kind
+// at kindIndex, past the rest of a multi-word kind and the words
+// [NameGrammar.SkipNameModifiers] reads past. Only unquoted words are read as
+// either, since a quoted word is the name.
+func (g NameGrammar) ObjectNameIndex(tokens []lexer.Token, kindIndex int) int {
 	index := kindIndex + 1
 	switch Keyword(tokens, kindIndex) {
 	case "ACCESS":
@@ -524,7 +565,7 @@ func ObjectNameIndex(tokens []lexer.Token, kindIndex int) int {
 	case "UNDO":
 		index = skipWord(tokens, index, "TABLESPACE")
 	}
-	return SkipNameModifiers(tokens, index)
+	return g.SkipNameModifiers(tokens, index)
 }
 
 // skipWord returns the index after the unquoted word at index, or index when
@@ -537,22 +578,19 @@ func skipWord(tokens []lexer.Token, index int, word string) int {
 }
 
 // SkipNameModifiers returns the index of the first token from index on that is
-// not a word the grammar writes before a name: IF EXISTS, IF NOT EXISTS, ONLY
-// and CONCURRENTLY. A quoted word is a name, and so are `if` without EXISTS
-// after it, and ONLY or CONCURRENTLY with no name after it.
-func SkipNameModifiers(tokens []lexer.Token, index int) int {
+// not a word the grammar writes before a name: IF EXISTS, IF NOT EXISTS and the
+// words of g. A quoted word is a name, and so are `if` without EXISTS after it,
+// and a word of g with no name after it.
+func (g NameGrammar) SkipNameModifiers(tokens []lexer.Token, index int) int {
 	for {
-		switch Keyword(tokens, index) {
-		case "IF":
+		switch word := Keyword(tokens, index); {
+		case word == "IF":
 			next := skipWord(tokens, index+1, "NOT")
 			if Keyword(tokens, next) != "EXISTS" {
 				return index
 			}
 			index = next + 1
-		case "ONLY", "CONCURRENTLY":
-			if NormalizedIdentifier(TokenAt(tokens, index+1)) == "" {
-				return index
-			}
+		case g.modifier(word) && NormalizedIdentifier(TokenAt(tokens, index+1)) != "":
 			index++
 		default:
 			return index
@@ -560,12 +598,12 @@ func SkipNameModifiers(tokens []lexer.Token, index int) int {
 	}
 }
 
-func targetAfterKeyword(tokens []lexer.Token, keyword string, start int) [][]string {
+func (g NameGrammar) targetAfterKeyword(tokens []lexer.Token, keyword string, start int) [][]string {
 	index := FindKeyword(tokens, keyword, start)
 	if index == MutationTargetNotFound {
 		return nil
 	}
-	return qualifiedTargetAt(tokens, SkipNameModifiers(tokens, index+1))
+	return qualifiedTargetAt(tokens, g.SkipNameModifiers(tokens, index+1))
 }
 
 func targetAfterModifiers(tokens []lexer.Token, index int, modifiers ...string) [][]string {

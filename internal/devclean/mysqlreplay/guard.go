@@ -180,7 +180,6 @@ func rejectMySQLCrossDatabaseTargets(dialect, database string, targets [][]strin
 // mysqlMutationTargets reads the names a statement writes to, each as its
 // parts. tokens are significant tokens of stmt, without a leading WITH.
 func mysqlMutationTargets(stmt string, tokens []lexer.Token) [][]string {
-	tokens = namesToReplay(tokens)
 	switch replay.NormalizedIdentifier(tokens[0]) {
 	case "RENAME":
 		return mysqlRenameTargets(tokens)

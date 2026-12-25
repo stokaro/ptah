@@ -3928,3 +3928,111 @@ func TestCheckpointShadowReplaysTheConfinedFormsE2E(t *testing.T) {
 		})
 	}
 }
+
+// ONLY and CONCURRENTLY are names to ClickHouse. A replay that read them as
+// modifiers took the word after one for the name, so it accepted a view called
+// only that writes into another database and a table called concurrently that
+// takes another database's columns. It refuses both, on either line, and the
+// shadow and the victim are as they were.
+func TestCheckpointShadowRefusesAReachFromAnObjectNamedLikeAModifierE2E(t *testing.T) {
+	histories := []struct {
+		name    string
+		history []string
+		wantErr string
+	}{
+		{
+			name: "a view called only that writes into it",
+			history: []string{
+				"CREATE MATERIALIZED VIEW only TO VICTIM.prod AS SELECT x FROM local_t",
+				"INSERT INTO local_t VALUES (99)",
+			},
+			wantErr: `(?s).*clickhouse migration replay rejects cross-database target "\S+\.prod" because .*`,
+		},
+		{
+			name:    "a table called concurrently that takes its columns",
+			history: []string{"CREATE TABLE concurrently AS VICTIM.prod ENGINE = Memory"},
+			wantErr: `(?s).*clickhouse migration replay rejects \S+\.prod outside the dev database because .*`,
+		},
+	}
+	type row struct {
+		name    string
+		engine  dbtarget.Engine
+		history []string
+		wantErr string
+	}
+	var tests []row
+	for _, history := range histories {
+		tests = append(tests,
+			row{name: "26.12 " + history.name, engine: dbtarget.ClickHouse, history: history.history, wantErr: history.wantErr},
+			row{name: "24.10 " + history.name, engine: dbtarget.ClickHouse2410, history: history.history, wantErr: history.wantErr},
+		)
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			victim := victimDatabase(c, adminURL)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{"CREATE TABLE local_t (x Int32) ENGINE = MergeTree ORDER BY x"},
+				replacedArgs(strings.NewReplacer("VICTIM", databaseNameOf(c, victim)), test.history),
+			})
+
+			got := runPtahIn(c, "migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Matches, test.wantErr)
+			c.Assert(catalogReadBack(c, victim, []string{victimRows, heldTables}), qt.DeepEquals,
+				[][]string{{"2"}, {"prod MergeTree"}})
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}
+
+// Tables called only and concurrently replay on either line. The server prints
+// an ALTER TABLE with its action in parentheses, so a guard that read the word
+// after the name as the name refused the statement as read otherwise.
+func TestCheckpointShadowReplaysTablesNamedLikeAModifierE2E(t *testing.T) {
+	tests := []struct {
+		name   string
+		engine dbtarget.Engine
+	}{
+		{name: "26.12", engine: dbtarget.ClickHouse},
+		{name: "24.10", engine: dbtarget.ClickHouse2410},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			adminURL := dbtarget.URL(c, test.engine)
+			shadow := createdDevDialectDatabase(c, adminURL, "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			dir := writeStepDirectory(c, [][]string{
+				{
+					"CREATE TABLE only (x Int32) ENGINE = MergeTree ORDER BY x",
+					"CREATE TABLE concurrently (x Int32) ENGINE = MergeTree ORDER BY x",
+				},
+				{
+					"ALTER TABLE only ADD COLUMN added_to_only Int32",
+					"ALTER TABLE concurrently ADD COLUMN added_to_concurrently Int32",
+					"CREATE MATERIALIZED VIEW copied TO only AS SELECT x FROM concurrently",
+				},
+			})
+
+			got := runPtahIn(c, "migrations", "checkpoint",
+				"--migrations-dir", dir,
+				"--shadow-db", shadow,
+				"--dry-run",
+			)
+
+			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+			c.Assert(got.Stdout, qt.Contains, "added_to_only")
+			c.Assert(got.Stdout, qt.Contains, "added_to_concurrently")
+			c.Assert(catalogReadBack(c, shadow, []string{heldTables}), qt.DeepEquals, [][]string{{}})
+		})
+	}
+}

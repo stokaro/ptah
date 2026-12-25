@@ -108,7 +108,7 @@ func ddlObjectNames(tokens []lexer.Token) []objectName {
 	if kind == "DATABASE" || kind == "ROLE" || kind == "USER" {
 		return nil
 	}
-	index := afterIfNotExists(tokens, replay.ObjectNameIndex(tokens, kindIndex))
+	index := afterIfNotExists(tokens, nameGrammar.ObjectNameIndex(tokens, kindIndex))
 	if wordAt(tokens, index) == "CONCURRENTLY" {
 		index = afterIfNotExists(tokens, index+1)
 	}

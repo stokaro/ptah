@@ -207,3 +207,74 @@ func TestSessionGuardValidate_FailurePathServerReadsOtherTargets(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches,
 		`.* the server reads the targets \["a" "c"\] where the guard reads \["a" "b"\]; write the names it drops, .*`)
 }
+
+// ONLY and CONCURRENTLY are PostgreSQL's words and names to ClickHouse: 26.12
+// creates a view or a table called either. Read as modifiers, they made the
+// word after them the name, so the guard looked past the TO of the view and
+// the AS or the engine of the table, and past the UUID a statement names.
+func TestGuardValidate_FailurePathObjectNamedLikeAModifier(t *testing.T) {
+	const (
+		written = `clickhouse migration replay rejects cross-database target "production.t" .*`
+		read    = `clickhouse migration replay rejects production.t outside the dev database .*`
+	)
+	tests := []struct {
+		name      string
+		statement string
+		wantErr   string
+	}{
+		{name: "view called only", statement: "CREATE MATERIALIZED VIEW only TO production.t AS SELECT 1", wantErr: written},
+		{name: "view called concurrently", statement: "CREATE MATERIALIZED VIEW concurrently TO production.t AS SELECT 1", wantErr: written},
+		{name: "replaced view", statement: "CREATE OR REPLACE MATERIALIZED VIEW only TO production.t AS SELECT 1", wantErr: written},
+		{name: "view if not exists", statement: "CREATE MATERIALIZED VIEW IF NOT EXISTS only TO production.t AS SELECT 1", wantErr: written},
+		{name: "window view", statement: "CREATE WINDOW VIEW only TO production.t AS SELECT 1", wantErr: written},
+		{name: "live view", statement: "CREATE LIVE VIEW concurrently TO production.t AS SELECT 1", wantErr: written},
+		{name: "table as another", statement: "CREATE TABLE only AS production.t ENGINE = Memory", wantErr: read},
+		{name: "replaced table as another", statement: "REPLACE TABLE concurrently AS production.t ENGINE = Memory", wantErr: read},
+		{
+			name:      "view called only with a URL engine and a column called to",
+			statement: "CREATE MATERIALIZED VIEW only ENGINE = URL('http://127.0.0.1:9/x', CSV) AS SELECT 1 AS to",
+			wantErr:   `clickhouse migration replay rejects URL table engine .*`,
+		},
+		{
+			name: "table called only that names its UUID",
+			statement: "CREATE TABLE only UUID '11111111-2222-3333-4444-555555555555' (id UInt64) " +
+				"ENGINE = ReplicatedMergeTree ORDER BY id",
+			wantErr: `clickhouse migration replay rejects REPLICATEDMERGETREE table engine because the statement names the UUID .*`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			err := clickHouseGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev"})
+
+			c.Assert(err, qt.ErrorIs, replay.ErrRefused)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+		})
+	}
+}
+
+// A view or a table called only or concurrently that stays in the dev database
+// replays.
+func TestGuardValidate_HappyPathObjectNamedLikeAModifier(t *testing.T) {
+	tests := []struct {
+		name      string
+		statement string
+	}{
+		{name: "table with an engine before its query", statement: "CREATE TABLE only ENGINE = Memory AS SELECT 1"},
+		{name: "table with no column list", statement: "CREATE TABLE concurrently ENGINE = Memory AS SELECT 1"},
+		{name: "table as one of the dev database", statement: "CREATE TABLE only AS ptah_dev.t ENGINE = Memory"},
+		{name: "view into the dev database", statement: "CREATE MATERIALIZED VIEW only TO ptah_dev.t AS SELECT 1"},
+		{name: "view into a table called only", statement: "CREATE MATERIALIZED VIEW concurrently TO only AS SELECT 1"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := clickHouseGuard(c).Validate(test.statement, replay.Scope{Database: "ptah_dev"})
+
+			c.Assert(err, qt.IsNil)
+		})
+	}
+}
