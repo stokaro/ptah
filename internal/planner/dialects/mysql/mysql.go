@@ -469,17 +469,16 @@ func (p *Planner) addNewTableColumns(
 				}
 			}
 
-			if keyed && p.isMySQLFamily() {
-				operations = slices.Concat(operations, taken.drops(primaryKey.Replaces), []ast.AlterOperation{
-					&ast.AddConstraintOperation{Constraint: p.primaryKeyAdditionNode(diff, primaryKey)},
-				})
+			keyed = keyed && p.writesKeyWithAddedColumn(diff, primaryKey, semantics)
+			if keyed {
+				operations = append(operations, &ast.AddConstraintOperation{Constraint: p.primaryKeyAdditionNode(diff, primaryKey)})
 			}
 
 			if together {
 				joined = append(joined, operations...)
 				continue
 			}
-			if keyed && p.isMySQLFamily() {
+			if keyed {
 				result = append(result, oneStatement(tableDiff.TableName, operations...))
 				continue
 			}
@@ -1366,14 +1365,11 @@ func primaryKeyWrittenWithItsColumn(diff *difftypes.SchemaDiff, table, column st
 	return difftypes.ConstraintAdditionInfo{}
 }
 
-// primaryKeyOfAddedColumn answers the primary key addition of diff over column alone, where
-// table gains column as its primary key. The addition carries what the column does not: the
-// name SQL Server and Oracle keep, the access method, the settings and the comment. So the
-// column is added without PRIMARY KEY, and only the addition writes the key; the servers
-// refuse a second one, MySQL and MariaDB with 1068.
-//
-// The MySQL family writes both in one statement ([Planner.writesKeyWithAddedColumn]), since an
-// AUTO_INCREMENT column has to be a key from the start.
+// primaryKeyOfAddedColumn answers the primary key diff adds to table, where column, which table
+// gains, is in it. The addition carries what the column does not: the other columns, the name
+// SQL Server and Oracle keep, the access method, the settings and the comment. So the column
+// is added without PRIMARY KEY, and only the addition writes the key; the servers refuse a
+// second one, MySQL and MariaDB with 1068.
 func primaryKeyOfAddedColumn(
 	diff *difftypes.SchemaDiff,
 	table string,
@@ -1381,8 +1377,7 @@ func primaryKeyOfAddedColumn(
 	semantics identifier.Semantics,
 ) (difftypes.ConstraintAdditionInfo, bool) {
 	at := slices.IndexFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
-		return column.Primary && add.Type == "PRIMARY KEY" && add.RenamedFrom == "" &&
-			len(add.Columns) == 1 && add.Columns[0] == column.Name && objectlookup.Same(add.TableName, table, semantics)
+		return column.Primary && add.Type == "PRIMARY KEY" && objectlookup.Same(add.TableName, table, semantics)
 	})
 	if at < 0 {
 		return difftypes.ConstraintAdditionInfo{}, false
@@ -1391,14 +1386,12 @@ func primaryKeyOfAddedColumn(
 }
 
 // writesKeyWithAddedColumn reports a primary key addition the ADD COLUMN of its one column
-// has already written; see [primaryKeyOfAddedColumn].
+// writes. The MySQL family writes both in one statement, since an AUTO_INCREMENT column has to
+// be a key from the start. A key over more columns waits for all of them.
 func (p *Planner) writesKeyWithAddedColumn(diff *difftypes.SchemaDiff, add difftypes.ConstraintAdditionInfo, semantics identifier.Semantics) bool {
-	return p.isMySQLFamily() && slices.ContainsFunc(diff.TablesModified, func(table difftypes.TableDiff) bool {
+	return p.isMySQLFamily() && len(add.Columns) == 1 && slices.ContainsFunc(diff.TablesModified, func(table difftypes.TableDiff) bool {
 		return objectlookup.Same(table.TableName, add.TableName, semantics) &&
-			slices.ContainsFunc(table.ColumnsAdded, func(column schemamodel.Field) bool {
-				written, ok := primaryKeyOfAddedColumn(diff, table.TableName, column, semantics)
-				return ok && written.Identity == add.Identity
-			})
+			slices.ContainsFunc(table.ColumnsAdded, func(column schemamodel.Field) bool { return column.Primary })
 	})
 }
 
