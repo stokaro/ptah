@@ -14,8 +14,9 @@ type objectKind struct {
 	// words are the kind as a statement writes it.
 	words []string
 	// stores says that the object holds something its definition does not
-	// spell: rows, a position, or what other objects have of it. Created again
-	// it is an empty one.
+	// spell: rows, a position, or members. Created again it is an empty one. A
+	// type stores nothing, since a server refuses to drop one that a column
+	// uses, unless the statement says CASCADE or FORCE.
 	stores bool
 	// onTable says that the name is the table's, which ON introduces in a DROP.
 	onTable bool
@@ -50,8 +51,8 @@ var objectKinds = []objectKind{
 	{words: []string{"TEXT", "SEARCH", "CONFIGURATION"}},
 	{words: []string{"DICTIONARY"}},
 	{words: []string{"SEQUENCE"}, stores: true},
-	{words: []string{"TYPE"}, stores: true},
-	{words: []string{"DOMAIN"}, stores: true},
+	{words: []string{"TYPE"}},
+	{words: []string{"DOMAIN"}},
 	{words: []string{"ROLE"}, stores: true},
 	{words: []string{"USER"}, stores: true},
 }
@@ -89,7 +90,10 @@ type namedObject struct {
 type objectDrop struct {
 	kind    objectKind
 	objects []namedObject
-	cascade bool
+	// reach is the word with which the drop takes the objects that depend on the
+	// named ones: CASCADE, or Oracle's FORCE, which marks the columns of a type
+	// unused. It is empty where the server refuses the drop for them.
+	reach string
 }
 
 // objectCreate is a CREATE of one object.
@@ -187,7 +191,11 @@ func (r objectReader) drop() (objectDrop, bool) {
 			dropped.objects[i].table = table
 		}
 	}
-	dropped.cascade = slices.Contains(r.w[at:], "CASCADE")
+	for _, word := range []string{"CASCADE", "FORCE"} {
+		if slices.Contains(r.w[at:], word) {
+			dropped.reach = word
+		}
+	}
 	return dropped, at >= len(r.w) || slices.Contains(afterDropped, r.w[at])
 }
 

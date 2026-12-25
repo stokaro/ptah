@@ -75,8 +75,9 @@ func planStatements(statements []string, target string) []planStatement {
 //
 // Without CASCADE the drop is half of a replacement: the plan changes the
 // object, and the drop is a warning, as the drift report counts the change.
-// With CASCADE it stays destructive: it also drops every object that depends on
-// the dropped one, and creating that one again brings none of them back.
+// With CASCADE, or with FORCE on Oracle, it stays destructive: it also drops
+// every object that depends on the dropped one, and creating that one again
+// brings none of them back.
 func dropsInPlan(statements []string, target string) []planDrops {
 	plan := planStatements(statements, target)
 	read := make([]lintkit.ObjectStatement, 0, len(plan))
@@ -109,10 +110,11 @@ func dropVerdict(objects lintkit.Objects, index int) (StatementAssessment, bool)
 	kind := objects.Kind(index)
 	noun := strings.ToLower(kind)
 	switch {
-	case objects.Cascades(index):
+	case objects.Reach(index) != "":
 		return StatementAssessment{
 			Severity: Destructive,
-			Reason:   "DROP " + kind + " with CASCADE also drops every object that depends on the " + noun + ", and nothing in the plan brings them back",
+			Reason: "DROP " + kind + " with " + objects.Reach(index) + " also drops every object that depends on the " + noun +
+				", and nothing in the plan brings them back",
 		}, true
 	case objects.Kept(index) == lintkit.CreatedAgain:
 		return StatementAssessment{

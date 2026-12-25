@@ -33,25 +33,26 @@ const (
 //
 // An object that stores nothing of its own is the object it was once a later
 // statement creates it again: a view, a synonym, a routine, an aggregate, a
-// trigger, a rule, a policy, a publication, an event, an event trigger, a text
-// search configuration, a dictionary, and a ClickHouse materialized view that
-// writes to a table of another name. Every name of a DROP has to be created
-// again. A sequence and a materialized view with rows of its own are not among
-// them, since a new one starts empty.
+// trigger, a rule, a policy, a publication, an event, an event trigger, a type,
+// a domain, a text search configuration, a dictionary, and a ClickHouse
+// materialized view that writes to a table of another name. Every name of a DROP
+// has to be created again. A sequence and a materialized view with rows of its
+// own are not among them, since a new one starts empty.
 //
-// An object of any of these kinds, a sequence, a materialized view, a type, a
-// domain, a role or a user that an earlier statement created holds nothing
-// from before.
+// An object of any of these kinds, a sequence, a materialized view, a role or a
+// user that an earlier statement created holds nothing from before.
 //
-// With CASCADE a DROP is never kept: it also takes what depends on the object,
-// such as an old column the file gave a type it created, and nothing brings
-// that back.
+// With CASCADE, or with FORCE on Oracle, a DROP is never kept: it also takes what
+// depends on the object, such as an old column the file gave a type it created,
+// and nothing brings that back.
 type Objects struct {
 	kept map[int]Kept
-	// kinds are the kinds of the objects the kept and the cascading DROPs name.
+	// kinds are the kinds of the objects that the DROPs in kept and in reaching
+	// name.
 	kinds map[int]string
-	// cascading holds the DROPs that only their CASCADE keeps from being kept.
-	cascading map[int]bool
+	// reaching holds the DROPs that only one word keeps from being kept; see
+	// [Objects.Reach].
+	reaching map[int]string
 	// unclear holds the kept DROPs of ClickHouse views; see
 	// [Objects.MayDropStoredRows].
 	unclear map[int]bool
@@ -65,9 +66,9 @@ func ObjectsOf(dialect string, statements []ObjectStatement) Objects {
 		created:    make(map[string][]madeObject),
 		pending:    make(map[string]*pendingDrops),
 		lost:       make(map[int]bool),
-		cascades:   make(map[int]bool),
+		reaches:    make(map[int]string),
 		read: Objects{
-			kept: make(map[int]Kept), kinds: make(map[int]string), cascading: make(map[int]bool), unclear: make(map[int]bool),
+			kept: make(map[int]Kept), kinds: make(map[int]string), reaching: make(map[int]string), unclear: make(map[int]bool),
 		},
 	}
 	for i, statement := range statements {
@@ -92,12 +93,14 @@ func ObjectsOf(dialect string, statements []ObjectStatement) Objects {
 // Kept says whether the statement at index is a DROP that takes nothing away.
 func (o Objects) Kept(index int) Kept { return o.kept[index] }
 
-// Cascades reports a DROP that only its CASCADE keeps from being kept.
-func (o Objects) Cascades(index int) bool { return o.cascading[index] }
+// Reach is the word of a DROP, CASCADE or FORCE, that alone keeps it from being
+// kept: with it the statement also takes the objects that depend on the named
+// ones. It is empty for every other statement.
+func (o Objects) Reach(index int) string { return o.reaching[index] }
 
 // Kind is the kind of the objects the statement at index drops, as the
 // statement writes it, such as MATERIALIZED VIEW. It is set where
-// [Objects.Kept] or [Objects.Cascades] is.
+// [Objects.Kept] or [Objects.Reach] is.
 func (o Objects) Kind(index int) string { return o.kinds[index] }
 
 // MayDropStoredRows reports a kept DROP VIEW on an engine where the statement
@@ -114,11 +117,12 @@ type objectsReader struct {
 	// pending are the DROPs no later statement has made up for yet, by the last
 	// part of their object's name.
 	pending map[string]*pendingDrops
-	// lost are the statements with an object nothing brings back, and cascades
-	// those with CASCADE.
-	lost     map[int]bool
-	cascades map[int]bool
-	read     Objects
+	// lost are the statements with an object nothing brings back, and reaches
+	// the words with which a DROP takes the objects that depend on the named
+	// ones.
+	lost    map[int]bool
+	reaches map[int]string
+	read    Objects
 }
 
 // madeObject is an object the statement at index created.
@@ -147,7 +151,7 @@ func lastPart(object namedObject) string { return object.parts[len(object.parts)
 
 // drop reads the DROP at index.
 func (r *objectsReader) drop(index int, dropped objectDrop) {
-	r.cascades[index] = dropped.cascade
+	r.reaches[index] = dropped.reach
 	r.read.kept[index], r.read.kinds[index] = CreatedBefore, dropped.kind.name()
 	for _, object := range dropped.objects {
 		name := lastPart(object)
@@ -232,10 +236,10 @@ func (r *objectsReader) finish() {
 	for index := range r.lost {
 		delete(r.read.kept, index)
 	}
-	for index, cascades := range r.cascades {
-		if _, kept := r.read.kept[index]; kept && cascades {
+	for index, reach := range r.reaches {
+		if _, kept := r.read.kept[index]; kept && reach != "" {
 			delete(r.read.kept, index)
-			r.read.cascading[index] = true
+			r.read.reaching[index] = reach
 		}
 	}
 }

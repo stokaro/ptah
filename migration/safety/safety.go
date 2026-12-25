@@ -250,10 +250,11 @@ func AssessRendered(ctx context.Context, runtime RenderingRuntime, nodes []ast.N
 // the reason of an owner given back rather than the reason of a change of
 // owner its words read as; see [RestoredOwnerReason].
 //
-// The plan's statements are read together once each is classified: a drop of
-// a view or a trigger that a later statement creates again is judged as
-// [AssessSQL] judges it, over the node's verdict, unless an owner judged the
-// statement or wrote it.
+// The plan's statements are read together once each is classified: a drop that
+// a later statement makes good is judged as [AssessSQL] judges it, over the
+// verdict of the node that drops the object. Where an owner judged the
+// statement, that judgment stands, and an owner operation's own verdict is
+// folded into the drop as into every statement it renders.
 func AssessRenderedWithCapabilities(
 	ctx context.Context,
 	runtime RenderingRuntime,
@@ -305,7 +306,7 @@ func AssessRenderedWithCapabilities(
 		for _, statement := range rendered[i] {
 			judged := judgments[len(assessments)]
 			known.drops = nil
-			if judged == nil && placement == ast.NoExtension {
+			if judged == nil && placement != ast.MixedExtension {
 				known.drops = decided[len(assessments)]
 			}
 			assessment := assessStatement(statement, target, known, judged)
