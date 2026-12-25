@@ -141,7 +141,7 @@ env:
 | `online_ddl.fallback` | Routing fallback policy: `error` or `plain` |
 | `migration.log` | Keep the append-only record of migration operations (default true; the Atlas-compatible revision format keeps none) |
 | `schema_apply.log` | Keep `ptah_schema_apply_log`, the record of each `schema apply` that sent a statement (default true; the Atlas-compatible `schema apply` keeps none) |
-| `diff.skip` | Destructive change kinds the planner omits from generated migrations (`drop_table`, `drop_column`, `drop_index`, `drop_enum`) |
+| `diff.skip` | Destructive change kinds the planner omits from generated migrations (`drop_table`, `drop_column`, `drop_index`, `drop_enum`, `drop_schema`) |
 | `diff.concurrent_index` | Emit `CREATE INDEX CONCURRENTLY` for newly added indexes (PostgreSQL, capability-gated) |
 | `diff.concurrent_index_drop` | Emit `DROP INDEX CONCURRENTLY` for standalone index removals (PostgreSQL, capability-gated) |
 | `diff.online_alter` | Ask the server to apply the plan without blocking writes (MySQL/MariaDB `ALGORITHM`/`LOCK`, PostgreSQL `NOT VALID`; capability-gated) |
@@ -301,7 +301,7 @@ concurrent_index { ... } }` policy.
 
 ```yaml
 diff:
-  skip: [drop_table, drop_column, drop_index, drop_enum]
+  skip: [drop_table, drop_column, drop_index, drop_enum, drop_schema]
   concurrent_index: true
   concurrent_index_drop: true
 ```
@@ -314,7 +314,17 @@ for example:
 -- SKIP: DROP TABLE of legacy_events omitted by diff policy (skip: drop_table)
 ```
 
-Supported kinds: `drop_table`, `drop_column`, `drop_index`, `drop_enum`.
+Supported kinds: `drop_table`, `drop_column`, `drop_index`, `drop_enum`,
+`drop_schema`.
+
+Skipping `drop_schema` keeps every schema, and every MySQL or MariaDB database,
+a plan would drop, with everything in it. A MySQL or MariaDB URL that names no
+database compares the whole server, so a database the desired state leaves out
+is otherwise dropped. A foreign key a kept database holds into a table the plan
+still drops is dropped with that table, since the server refuses to drop a
+referenced table. Skipping `drop_table` also keeps a database that holds a table,
+since dropping it would drop the table.
+
 Skipping `drop_index` also preserves the retained index's comment. A replacement
 that drops and recreates an index still runs, including its comment changes.
 

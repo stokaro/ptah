@@ -4,8 +4,8 @@
 // A project can list destructive change kinds to skip (for example
 // drop_table) so the planner omits exactly those statements instead of
 // tripping the coarse all-or-nothing destructive gate. Apply filters a schema
-// diff so skipped change kinds — and, for a skipped table drop, the dependent
-// object removals that a kept table must retain — are dropped from the plan,
+// diff so skipped change kinds — and, for a skipped table or schema drop, the
+// removals that a kept table or schema must retain — are dropped from the plan,
 // and reports what was omitted so callers can surface a clearly-marked comment
 // in the generated migration. Apply resolves index replacements without a
 // dialect, which means conservative exact-match rules for a diff carrying no
@@ -19,6 +19,7 @@
 package diffpolicy
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -34,7 +35,7 @@ import (
 
 // AllChangeKinds returns every skippable change kind in declaration order.
 func AllChangeKinds() []planext.ChangeKind {
-	return []planext.ChangeKind{planext.DropTable, planext.DropColumn, planext.DropIndex, planext.DropEnum}
+	return []planext.ChangeKind{planext.DropTable, planext.DropColumn, planext.DropIndex, planext.DropEnum, planext.DropSchema}
 }
 
 // ParseChangeKind validates raw and returns the matching planext.ChangeKind. Matching
@@ -85,18 +86,21 @@ func (s SkipSet) Empty() bool {
 // SkippedChange records one change omitted by the policy so a caller can emit a
 // clearly-marked comment in its place.
 type SkippedChange struct {
-	// Kind is the change kind that caused the omission.
+	// Kind is the change kind omitted.
 	Kind planext.ChangeKind
 	// Object is a human-readable identity of the omitted object, e.g. a table,
-	// column, index, or enum name.
+	// column, index, enum, or schema name.
 	Object string
+	// Cause is the skipped kind that keeps the object where that is not Kind: a
+	// schema that holds a table drop_table keeps. It is empty otherwise.
+	Cause planext.ChangeKind
 }
 
 // Comment returns the human-readable text describing this omission, without any
 // SQL comment prefix. It is the single source of truth for the wording both the
 // planner and the generator emit.
 func (c SkippedChange) Comment() string {
-	return fmt.Sprintf("SKIP: %s of %s omitted by diff policy (skip: %s)", ddl(c.Kind), c.Object, c.Kind)
+	return fmt.Sprintf("SKIP: %s of %s omitted by diff policy (skip: %s)", ddl(c.Kind), c.Object, cmp.Or(c.Cause, c.Kind))
 }
 
 // ddl returns the DDL keyword phrase a change kind omits, for comment text.
@@ -110,6 +114,8 @@ func ddl(k planext.ChangeKind) string {
 		return "DROP INDEX"
 	case planext.DropEnum:
 		return "DROP TYPE"
+	case planext.DropSchema:
+		return "DROP SCHEMA"
 	default:
 		return strings.ToUpper(string(k))
 	}
@@ -121,10 +127,20 @@ func ddl(k planext.ChangeKind) string {
 // constraints, triggers, RLS policies and enablement, and table-level grants)
 // that a kept table must retain, so the plan stays internally consistent; those
 // pruned dependents are not reported individually — the skipped table drop is
-// the one record for the group. A table whose only changes were skipped column
-// drops is left out of TablesModified, so the copy's
-// [difftypes.SchemaDiff.HasChanges] answers for what is left. diff is not
-// mutated. A nil diff or empty skip set returns the input unchanged with no
+// the one record for the group. A schema that holds a kept table is not dropped
+// either, and is recorded as a skipped schema drop whose Cause is
+// [planext.DropTable].
+//
+// A skipped schema drop keeps the schema with everything in it: its tables,
+// views, routines, triggers, sequences and grants leave the diff with it, in
+// one record. A foreign key from a kept schema to a table the plan still drops
+// leaves the diff only if that table is kept too, since the server refuses to
+// drop a referenced table. The contents of a schema whose drop the comparison
+// blocked ([difftypes.SchemaDiff.RemovalsBlocked]) are kept the same way.
+//
+// A table whose only changes were skipped column drops is left out of
+// TablesModified, so the copy's [difftypes.SchemaDiff.HasChanges] answers for
+// what is left. diff is not mutated. A nil diff or empty skip set returns the input unchanged with no
 // skipped changes.
 func Apply(diff *difftypes.SchemaDiff, skip SkipSet) (*difftypes.SchemaDiff, []SkippedChange) {
 	return apply(diff, skip, "")
@@ -163,11 +179,17 @@ func apply(
 	}
 	var skipped []SkippedChange
 
+	// First, so the tables of a kept schema are reported with it rather than
+	// one by one.
+	if skip.Has(planext.DropSchema) {
+		filtered, skipped = skipSchemaRemovals(filtered, skip, dialect, skipped)
+	}
 	if skip.Has(planext.DropTable) {
 		skipped = append(skipped, changesForNames(planext.DropTable, filtered.TablesRemoved.Names())...)
 		removedTables := filtered.TablesRemoved.Names()
 		filtered.TablesRemoved = nil
 		filtered = dropTableDependents(filtered, removedTables)
+		filtered.SchemasRemoved, skipped = keepSchemasHoldingTables(filtered, removedTables, dialect, skipped)
 	}
 	if skip.Has(planext.DropColumn) {
 		filtered.TablesModified, skipped = skipColumnRemovals(filtered.TablesModified, skipped, filtered.EffectiveIdentifierSemantics(dialect))

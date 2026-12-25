@@ -43,6 +43,7 @@ func diffSettings(values projectconfig.DialectDiffValues) DiffSettings {
 		SkipSetting(planext.DropColumn): values.Skip.DropColumn,
 		SkipSetting(planext.DropIndex):  values.Skip.DropIndex,
 		SkipSetting(planext.DropEnum):   values.Skip.DropEnum,
+		SkipSetting(planext.DropSchema): values.Skip.DropSchema,
 		ConcurrentIndexCreateSetting:    values.ConcurrentIndex.Create,
 		ConcurrentIndexDropSetting:      values.ConcurrentIndex.Drop,
 	} {

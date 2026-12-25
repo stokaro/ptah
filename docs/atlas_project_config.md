@@ -118,7 +118,7 @@ The supported attributes map to Ptah settings as follows:
 | `diff.skip.drop_table` | Drop-table suppression for local schema diff/apply planning |
 | `diff.skip.drop_column` | Column-drop suppression for local schema diff/apply planning |
 | `diff.skip.drop_index` | Standalone index-drop suppression for local schema diff/apply planning |
-| `diff.skip.drop_schema` | Accepted and type-checked; Ptah's planner emits no schema drop for it to suppress |
+| `diff.skip.drop_schema` | Keeps every MySQL or MariaDB database a whole-server plan would drop, with everything in it |
 | `diff.concurrent_index.create` | PostgreSQL concurrent index creation where the command can execute without a surrounding transaction |
 | `diff.concurrent_index.drop` | PostgreSQL concurrent index removal for standalone index drops, capability-gated |
 | `diff "<dialect>"` | At the top level or in an env, whose `skip` replaces the top-level ones. `allow_recreate = true` lets a ClickHouse plan create a table again, keeping its rows, as `PTAH_ALLOW_TABLE_REBUILD=1` does. Nested `skip` and `concurrent_index` apply to that dialect and refuse another dialect's plan they would change. Native `ptah` plans read the block the same way. Strict compatibility refuses the block |
@@ -296,17 +296,17 @@ there: `format { migrate { apply = { k = "v" } } }` fails with
 `schema diff`, `schema plan` and `migrate diff` plans and also removes index or
 constraint drops owned by those dropped tables. `drop_column` and `drop_index`
 behave the same way for column and standalone index removals, through the filter
-`ptah migrations generate` applies for `ptah.yaml`. Those three are the names Ptah's own diff policy models. The rest of the Atlas
-set is type-checked and reported as having no effect, because a policy Ptah
-cannot apply has to be visible rather than silently accepted.
+`ptah migrations generate` applies for `ptah.yaml`. `drop_schema` keeps every
+MySQL or MariaDB database a whole-server plan would drop, with everything in it.
+`drop_table` also keeps a database that holds a table, which is stricter than
+the community binary. Those four are the names Ptah's own diff policy models.
+The rest of the Atlas set is type-checked and reported as having no effect,
+because a policy Ptah cannot apply has to be visible rather than silently
+accepted.
 
-`diff.skip.drop_schema` is accepted and type-checked but
-changes no plan: Ptah's schema diff has no removed-schema list and no code path
-renders `DROP SCHEMA`, so the suppression has nothing to omit. Because the
-setting only ever removes a statement, honoring it vacuously can never make Ptah
-emit a schema drop Atlas would have withheld. A non-boolean value is refused,
-matching the community binary, which reports `value of attr "drop_schema" cannot
-be read as bool` even on commands that never plan a diff.
+A non-boolean `drop_schema` value is refused, matching the community binary,
+which reports `value of attr "drop_schema" cannot be read as bool` even on
+commands that never plan a diff.
 
 `diff.concurrent_index.create = true` maps to PostgreSQL concurrent index
 creation in schema diff planning. For non-dry-run PostgreSQL `schema apply`

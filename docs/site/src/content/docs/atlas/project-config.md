@@ -147,6 +147,7 @@ env "local" {
 | `diff.skip.drop_table` | Omits table drops from `schema apply`, `schema diff`, `schema plan` and `migrate diff`. |
 | `diff.skip.drop_column` | Omits column drops from the same commands. |
 | `diff.skip.drop_index` | Omits standalone index drops and their comment cleanup from the same commands. |
+| `diff.skip.drop_schema` | Keeps every MySQL or MariaDB database the same commands would drop, with everything in it. |
 | `diff.concurrent_index.create` | Requests PostgreSQL concurrent index creation where transaction mode allows it. |
 | `diff.concurrent_index.drop` | Requests PostgreSQL `DROP INDEX CONCURRENTLY` for standalone index removals. |
 | `diff "<dialect>"` | A top-level block, or one in an env, for the dialect its label names. `allow_recreate = true` lets a ClickHouse plan create a table again, and keep its rows, where the server has no `ALTER TABLE` for the change; see [Creating a table again](../../databases/clickhouse/#creating-a-table-again). Its `skip` and `concurrent_index` apply to a plan for that dialect, as the section below says. |
@@ -268,9 +269,9 @@ by value, the env's over the top level's.
 
 ### `diff.skip`
 
-`drop_table`, `drop_column` and `drop_index` go through the filter
-`ptah migrations generate` applies for `diff.skip` in `ptah.yaml`, so both
-binaries omit the same changes. Measured on SQLite, the pinned community binary
+`drop_table`, `drop_column`, `drop_index` and `drop_schema` go through the
+filter `ptah migrations generate` applies for `diff.skip` in `ptah.yaml`, so
+both binaries omit the same changes. Measured on SQLite, the pinned community binary
 v1.3.0 plans `ALTER TABLE t ADD COLUMN c` and nothing else for a table
 `t(id, a, b)` with an index on `a`, a desired `t(id, a, c)`, and
 `drop_column = true` and `drop_index = true`; `ptah-compat` plans the same
@@ -286,6 +287,17 @@ omissions on standard error only. And a skipped column stays in its table's
 declaration: on SQLite, where a type change rebuilds the table, the community
 binary rebuilds `t` without the column `drop_column = true` keeps, and Ptah
 rebuilds it with the column and its rows.
+
+On a [whole MySQL or MariaDB
+server](../schema-commands/#a-whole-mysql-or-mariadb-server) a database the
+desired schema does not declare is dropped. `drop_schema = true` keeps it with
+everything in it: its tables, views, routines, triggers, sequences and grants.
+A foreign key it holds into a table the plan still drops is dropped with that
+table, since the server refuses to drop a referenced table. `drop_table = true`
+also keeps a database that holds a table, because dropping the database drops
+the table; this is stricter than the community binary, which skips no schema
+drop for `drop_table`. A database that holds no table is still dropped then,
+and so are the other objects of a kept one, as in a declared database.
 
 ### `migration.baseline`
 

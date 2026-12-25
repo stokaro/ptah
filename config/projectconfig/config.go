@@ -1002,23 +1002,10 @@ type DiffSkipConfig struct {
 	DropColumn ConfigBool
 	DropIndex  ConfigBool
 	DropEnum   ConfigBool
-	// DropSchema mirrors Atlas diff.skip.drop_schema. It is decoded and
-	// type-checked because the pinned community binary decodes it eagerly --
-	// `drop_schema = "x"` is refused with `value of attr "drop_schema" cannot be
-	// read as bool` even on `schema inspect`.
-	//
-	// It has no entry in SkipChangeKinds because Ptah's planner has no
-	// schema-removal change kind to omit: core/difftypes.SchemaDiff
-	// carries no removed-schema list and no code path renders DROP SCHEMA into a
-	// plan. Measured on the community binary, `schema apply --dry-run` against a
-	// realm URL holding a schema the desired state omits prints
-	// `DROP SCHEMA "extra" CASCADE;` by default and `Schema is synced, no changes
-	// to be made` with drop_schema = true; Ptah prints the synced line either way,
-	// so honoring the suppression costs nothing and can never make Ptah emit a
-	// drop the community binary would have withheld. Cleanup is unaffected on
-	// both sides: `schema clean` on the community binary drops every schema with
-	// the setting on -- measured -- and no Ptah code path reads this field at
-	// all.
+	// DropSchema mirrors Atlas diff.skip.drop_schema: a plan keeps every
+	// schema, and every MySQL or MariaDB database, it would drop, with
+	// everything in it. Cleanup is unaffected: `schema clean` drops every
+	// schema with the setting on, as the community binary does.
 	DropSchema ConfigBool
 }
 
@@ -1038,6 +1025,9 @@ func (c DiffConfig) SkipChangeKinds() []planext.ChangeKind {
 	}
 	if c.Skip.DropEnum.Value {
 		kinds = append(kinds, planext.DropEnum)
+	}
+	if c.Skip.DropSchema.Value {
+		kinds = append(kinds, planext.DropSchema)
 	}
 	return kinds
 }

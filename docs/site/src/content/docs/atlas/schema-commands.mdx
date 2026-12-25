@@ -1295,6 +1295,9 @@ them:
   schema records with `ptah:not-described schema` is left alone. One that
   holds an object the selection leaves out is not dropped: `schema apply`
   refuses the run and names the object, and `schema diff` prints a warning.
+  [`diff.skip.drop_schema`](../project-config/#diffskip) keeps every such
+  database with everything in it, and `drop_table` keeps each one that holds a
+  table.
 - The server's own databases, such as `mysql` and `sys`, are never planned.
 
 `--schema` limits the run to the databases it names. Use it to apply a file
@@ -1623,17 +1626,17 @@ objects are ignored rather than dropped.
 
 Disabled `schema.mode` values are mapped to the same resource-exclusion system;
 see [`env.schema.mode`](../project-config/#envschemamode) for what each leaves
-out. `diff.skip.drop_table`,
-`drop_column` and `drop_index` remove those drops from the plan, which opens
-with a `-- SKIP: ...` comment for each; see
+out. `diff.skip.drop_table`, `drop_column`, `drop_index` and `drop_schema`
+remove those drops from the plan, which opens with a `-- SKIP: ...` comment for
+each; see
 [`diff.skip`](../project-config/#diffskip). For non-dry-run PostgreSQL
 `schema apply` plans that actually emit a `CONCURRENTLY` index statement,
 `--tx-mode none` is required: `diff.concurrent_index.create = true` for
 `CREATE [UNIQUE] INDEX CONCURRENTLY`, and `diff.concurrent_index.drop = true`
 for `DROP INDEX CONCURRENTLY`. PostgreSQL rejects either inside a transaction
-block. `diff.skip.drop_schema` is
-accepted and type-checked, but changes no plan: Ptah's schema diff has no
-removed-schema list, so there is no `DROP SCHEMA` for the suppression to omit.
+block. `diff.skip.drop_schema` keeps every database a
+[whole MySQL or MariaDB server](#a-whole-mysql-or-mariadb-server) comparison
+would drop, with everything in it.
 
 ### How a column type is compared
 

@@ -1388,17 +1388,17 @@ func TestValidatePlannedRollbackRefusesADestructiveRollback(t *testing.T) {
 // nothing required the vocabulary to be enumerated. So it is enumerated here:
 // every member of [diffpolicy.AllChangeKinds] is either carried by a
 // [sqlitevirtual.Policy] field or listed as one this gate reads no field of,
-// and a fifth kind fails this test until somebody decides which it is.
+// and a new kind fails this test until somebody decides which it is.
 //
 // The second half is what makes the first half more than bookkeeping: for each
 // carried kind, the same diff is refused with the zero policy and admitted with
 // the field set, so a Policy field that is declared and never consulted cannot
 // pass the census.
 func TestDiffPolicySkipKindsAreClassified(t *testing.T) {
-	// drop_enum is the deliberate omission: SQLite has no enum type, nothing in
-	// a SQLite comparison populates EnumsRemoved, and this gate reads no enum
-	// field at all.
-	unread := []planext.ChangeKind{planext.DropEnum}
+	// drop_enum and drop_schema are the deliberate omissions: SQLite has no
+	// enum type and no schema a plan drops, nothing in a SQLite comparison
+	// populates EnumsRemoved or SchemasRemoved, and this gate reads neither.
+	unread := []planext.ChangeKind{planext.DropEnum, planext.DropSchema}
 
 	tests := []struct {
 		name   string

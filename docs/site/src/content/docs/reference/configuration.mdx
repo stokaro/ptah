@@ -549,9 +549,9 @@ the shadow rehearsal that `migrations down` performs before touching its target.
 | Run records | `migration.log`, `schema_apply.log`; see [the migration log](../../versioned/migration-log/) and [the schema apply log](../../direct/apply-log/) |
 | Lint defaults and policy | `lint.dialect`, `lint.disabled-rules`, `lint.latest`, `lint.git.base`, `lint.destructive.error`, `lint.concurrent_index.error`, `lint.naming` |
 | Online DDL | `online_ddl.tool`, `online_ddl.threshold_rows`, `online_ddl.args`, `online_ddl.fallback` |
-| Diff policy | `diff.skip: [drop_table, drop_column, drop_index, drop_enum]`, `diff.concurrent_index`, `diff.concurrent_index_drop`, `diff.online_alter` |
+| Diff policy | `diff.skip: [drop_table, drop_column, drop_index, drop_enum, drop_schema]`, `diff.concurrent_index`, `diff.concurrent_index_drop`, `diff.online_alter` |
 | Atlas-compatible output | `format.schema.inspect`, `format.schema.apply`, `format.schema.clean`, `format.schema.diff`, `format.migrate.apply`, `format.migrate.diff`, `format.migrate.lint`, `format.migrate.status` |
-| Atlas-compatible diff policy | `diff.skip.drop_table`, `diff.skip.drop_column`, `diff.skip.drop_index`, `diff.concurrent_index.create`, `diff.concurrent_index.drop` |
+| Atlas-compatible diff policy | `diff.skip.drop_table`, `diff.skip.drop_column`, `diff.skip.drop_index`, `diff.skip.drop_schema`, `diff.concurrent_index.create`, `diff.concurrent_index.drop` |
 
 The `diff` block shapes what `ptah migrations generate` writes and what
 `ptah schema apply`, `schema plan` and `schema diff` plan. An `atlas.hcl`
@@ -559,7 +559,10 @@ The `diff` block shapes what `ptah migrations generate` writes and what
 commands, and one for another dialect that would change the plan is refused; see
 [`diff "<dialect>"`](../../atlas/project-config/#diff-dialect). `diff.skip` lists
 destructive change kinds (`drop_table`, `drop_column`, `drop_index`,
-`drop_enum`) to omit. The generated migration, or the plan, opens with one
+`drop_enum`, `drop_schema`) to omit. `drop_schema` keeps every MySQL or MariaDB
+database a [whole-server](../../atlas/schema-commands/#a-whole-mysql-or-mariadb-server)
+plan would drop, with everything in it, and `drop_table` keeps each one that
+holds a table. The generated migration, or the plan, opens with one
 `-- SKIP: ...` comment for each change it left out:
 
 ```sql
