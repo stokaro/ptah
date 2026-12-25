@@ -37,25 +37,22 @@ const mixedBodySchema = "CREATE TABLE dbo.orders (id INT PRIMARY KEY, n INT);\n"
 	"INSERT INTO dbo.orders (id, n) VALUES (@id, 0);\n" +
 	"GO\n"
 
+// mixedBodyVerb is one command that applies mixedBodySchema, as the arguments
+// it takes for a database.
+type mixedBodyVerb struct {
+	name  string
+	apply func(c *qt.C, databaseURL string) []string
+}
+
 // TestSQLServerKeepsTheWholeBodyOfARoutineLiveE2E applies mixedBodySchema
 // through `schema apply` and through `migrations up`, then calls the
 // procedure: the server holds each body whole, so the procedure inserts the
 // row and the trigger it fires sets n.
 func TestSQLServerKeepsTheWholeBodyOfARoutineLiveE2E(t *testing.T) {
 	dbURL := dbtarget.URL(t, dbtarget.SQLServer)
-	for _, test := range []struct {
-		name  string
-		apply func(c *qt.C, databaseURL string) []string
-	}{
-		{name: "schema apply", apply: func(c *qt.C, databaseURL string) []string {
-			schema := filepath.Join(c.TempDir(), "schema.sql")
-			c.Assert(os.WriteFile(schema, []byte(mixedBodySchema), 0o600), qt.IsNil)
-			return []string{"schema", "apply", "--db-url", databaseURL, "--schema-file", schema, "--auto-approve"}
-		}},
-		{name: "migrations up", apply: func(c *qt.C, databaseURL string) []string {
-			return []string{"migrations", "up", "--db-url", databaseURL,
-				"--migrations-dir", writeDelimiterMigration(c, mixedBodySchema)}
-		}},
+	for _, test := range []mixedBodyVerb{
+		{name: "schema apply", apply: schemaApplyMixedBodyArgs},
+		{name: "migrations up", apply: migrationsUpMixedBodyArgs},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -73,6 +70,23 @@ func TestSQLServerKeepsTheWholeBodyOfARoutineLiveE2E(t *testing.T) {
 			c.Assert(n, qt.Equals, 1)
 		})
 	}
+}
+
+// schemaApplyMixedBodyArgs are the arguments that apply mixedBodySchema as a
+// schema file.
+func schemaApplyMixedBodyArgs(c *qt.C, databaseURL string) []string {
+	c.Helper()
+	schema := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(schema, []byte(mixedBodySchema), 0o600), qt.IsNil)
+	return []string{"schema", "apply", "--db-url", databaseURL, "--schema-file", schema, "--auto-approve"}
+}
+
+// migrationsUpMixedBodyArgs are the arguments that apply mixedBodySchema as a
+// migration.
+func migrationsUpMixedBodyArgs(c *qt.C, databaseURL string) []string {
+	c.Helper()
+	return []string{"migrations", "up", "--db-url", databaseURL,
+		"--migrations-dir", writeDelimiterMigration(c, mixedBodySchema)}
 }
 
 // TestSQLServerKeepsTheBodyOfAnAlteredRoutineLiveE2E alters a procedure in a

@@ -8,19 +8,23 @@ import (
 	qt "github.com/frankban/quicktest"
 )
 
+// unterminatedGroupCase is one engine's schema file, whole and with a closing
+// parenthesis missing, and the position the refusal names.
+type unterminatedGroupCase struct {
+	name    string
+	target  func(c *qt.C) string
+	correct string
+	broken  string
+	wantAt  string
+}
+
 // TestSchemaApplyRefusesAnUnterminatedGroupE2E builds a database from a schema
 // file, then applies the file again with one closing parenthesis missing from
 // an ALTER TABLE. The file is refused, and the table declared after the typo
 // keeps its row. Read on to the end of the file, the group holds that table's
 // declaration, and the plan drops it (stokaro/ptah#7651).
 func TestSchemaApplyRefusesAnUnterminatedGroupE2E(t *testing.T) {
-	tests := []struct {
-		name    string
-		target  func(c *qt.C) string
-		correct string
-		broken  string
-		wantAt  string
-	}{
+	tests := []unterminatedGroupCase{
 		{
 			name:    "sqlite type",
 			target:  sqliteScratchURL,
@@ -29,11 +33,8 @@ func TestSchemaApplyRefusesAnUnterminatedGroupE2E(t *testing.T) {
 			wantAt:  "schema.sql:2:35: ",
 		},
 		{
-			name: "postgresql generated column",
-			target: func(c *qt.C) string {
-				target, _ := scratchReplayDatabase(c)
-				return target
-			},
+			name:    "postgresql generated column",
+			target:  replayScratchURL,
 			correct: "CREATE TABLE t (a int);\nALTER TABLE t ADD COLUMN x int GENERATED ALWAYS AS (a+1) STORED;\nCREATE TABLE u (id int);\n",
 			broken:  "CREATE TABLE t (a int);\nALTER TABLE t ADD COLUMN x int GENERATED ALWAYS AS (a+1;\nCREATE TABLE u (id int);\n",
 			wantAt:  "schema.sql:2:52: ",
@@ -58,4 +59,11 @@ func TestSchemaApplyRefusesAnUnterminatedGroupE2E(t *testing.T) {
 			c.Assert(heldColumns(c, target, "SELECT count(*) FROM u"), qt.Equals, "1")
 		})
 	}
+}
+
+// replayScratchURL returns the URL of a PostgreSQL database of the test's own.
+func replayScratchURL(c *qt.C) string {
+	c.Helper()
+	target, _ := scratchReplayDatabase(c)
+	return target
 }

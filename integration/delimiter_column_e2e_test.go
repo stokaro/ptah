@@ -23,21 +23,22 @@ const importConfigSchema = "CREATE TABLE import_config (\n" +
 	");\n" +
 	"CREATE TABLE after_it (id integer PRIMARY KEY);\n"
 
+// delimiterColumnEngine is one engine the column is kept on, with a database
+// of the test's own on it.
+type delimiterColumnEngine struct {
+	name string
+	url  func(c *qt.C) string
+}
+
 // TestSchemaApplyKeepsAColumnNamedDelimiterE2E builds a database from
 // importConfigSchema, stores a row, and applies the same file: nothing is
 // planned, and the column keeps its value.
 func TestSchemaApplyKeepsAColumnNamedDelimiterE2E(t *testing.T) {
-	engines := []struct {
-		name string
-		url  func(c *qt.C) string
-	}{
-		{name: "postgresql", url: func(c *qt.C) string {
-			target, _ := scratchReplayDatabase(c)
-			return target
-		}},
+	engines := []delimiterColumnEngine{
+		{name: "postgresql", url: replayScratchURL},
 		{name: "sqlite", url: sqliteScratchURL},
-		{name: "mysql", url: func(c *qt.C) string { return mysqlFamilyScratchURL(c, dbtarget.MySQLAdmin, "delimcol") }},
-		{name: "mariadb", url: func(c *qt.C) string { return mysqlFamilyScratchURL(c, dbtarget.MariaDBAdmin, "delimcol") }},
+		{name: "mysql", url: mysqlDelimiterColumnURL},
+		{name: "mariadb", url: mariadbDelimiterColumnURL},
 	}
 	for _, engine := range engines {
 		t.Run(engine.name, func(t *testing.T) {
@@ -170,4 +171,14 @@ func TestMigrationsUpSendsAPLSQLBodyWithADelimiterVariableE2E(t *testing.T) {
 	var got string
 	c.Assert(database.conn.QueryRowContext(c.Context(), "SELECT s FROM seps").Scan(&got), qt.IsNil)
 	c.Assert(got, qt.Equals, ";")
+}
+
+func mysqlDelimiterColumnURL(c *qt.C) string {
+	c.Helper()
+	return mysqlFamilyScratchURL(c, dbtarget.MySQLAdmin, "delimcol")
+}
+
+func mariadbDelimiterColumnURL(c *qt.C) string {
+	c.Helper()
+	return mysqlFamilyScratchURL(c, dbtarget.MariaDBAdmin, "delimcol")
 }
