@@ -46,16 +46,20 @@ func statementAfterFor(tokens []lexer.Token) (int, bool) {
 }
 
 // InName reports whether the token at at is part of a name rather than a word
-// of the statement: it follows a dot, as order does in s.order, or it follows
-// @ directly, as in the variable @order. Measured on MySQL 8.4.13 and MariaDB
-// 11.8.10, both take a reserved word in either place, so a reader that takes
-// one for a keyword ends a clause the server goes on with.
+// of the statement: it follows a dot directly, as order does in s.order, or it
+// follows @ directly, as in the variable @order. Measured on MySQL 8.4.13 and
+// MariaDB 11.8.10, both take a reserved word in either place, so a reader that
+// takes one for a keyword ends a clause the server goes on with.
+//
+// A space after the dot or the @ makes the word a keyword again: both servers
+// refuse s. order, and an account host may end in a dot, so in GRANT PROXY ON
+// u@localhost. TO v the word TO is the statement's.
 func InName(tokens []lexer.Token, at int) bool {
 	if at <= 0 || at >= len(tokens) {
 		return false
 	}
 	before := tokens[at-1]
-	return before.MatchOperatorValue(".") || before.MatchOperatorValue("@") && before.End == tokens[at].Start
+	return (before.MatchOperatorValue(".") || before.MatchOperatorValue("@")) && before.End == tokens[at].Start
 }
 
 // analyzedStatement is the statement an ANALYZE runs, after an optional

@@ -181,9 +181,9 @@ func CommaSeparatedQualifiedTargets(
 // LeadingCTEExecutableTokens returns the statement a leading WITH clause
 // introduces, from its SELECT, INSERT, UPDATE, DELETE or MERGE on, or tokens
 // as they are when there is none. MERGE is not reserved in MySQL or
-// PostgreSQL, so a common table expression or a column can be named merge: a
-// word after a comma, or after a word of PostgreSQL's SEARCH and CYCLE
-// clauses, is a name and begins no statement.
+// PostgreSQL, so a common table expression can be named merge: a word after a
+// comma is its name and begins no statement. The column names of a SEARCH or
+// CYCLE clause are read past with the clause; see [recursionClausesEnd].
 func LeadingCTEExecutableTokens(tokens []lexer.Token) []lexer.Token {
 	if len(tokens) == 0 || !tokens[0].MatchIdentifierValue("WITH") {
 		return tokens
@@ -197,19 +197,53 @@ func LeadingCTEExecutableTokens(tokens []lexer.Token) []lexer.Token {
 		case tokens[index].MatchOperatorValue(")"):
 			depth = max(depth-1, 0)
 			closedDefinition = depth == 0
-		case depth == 0 && closedDefinition && isDMLStatementToken(tokens[index]) && !precedesName(tokens[index-1]):
+		case depth != 0 || !closedDefinition:
+		case tokens[index-1].MatchOperatorValue(")") && recursionClausesEnd(tokens, index) > index:
+			index = recursionClausesEnd(tokens, index) - 1
+		case isDMLStatementToken(tokens[index]) && !tokens[index-1].MatchOperatorValue(","):
 			return tokens[index:]
 		}
 	}
 	return tokens
 }
 
-// precedesName reports a token that only a name can follow: the comma before
-// the next common table expression, or a word of SEARCH ... BY col SET col and
-// CYCLE col SET col USING col.
-func precedesName(token lexer.Token) bool {
-	return token.MatchOperatorValue(",") || token.MatchIdentifierValue("BY") || token.MatchIdentifierValue("SET") ||
-		token.MatchIdentifierValue("CYCLE") || token.MatchIdentifierValue("USING")
+// recursionClausesEnd returns the index after the SEARCH and CYCLE clauses of
+// a recursive common table expression that begin at index, or index when
+// neither begins there. A column of theirs can be spelled like the first word
+// of a statement or like a word of the clauses, such as merge, set or cycle,
+// so each clause is read by its shape:
+//
+//	SEARCH {BREADTH | DEPTH} FIRST BY column [, ...] SET column
+//	CYCLE column [, ...] SET column [TO value DEFAULT value] USING column
+//	CYCLE column [, ...] RESTRICT
+//
+// The last form is MariaDB's, the others PostgreSQL's.
+func recursionClausesEnd(tokens []lexer.Token, index int) int {
+	if Keyword(tokens, index) == "SEARCH" {
+		index = columnListEnd(tokens, index+4) + 2
+	}
+	if Keyword(tokens, index) != "CYCLE" {
+		return index
+	}
+	index = columnListEnd(tokens, index+1)
+	if Keyword(tokens, index) == "RESTRICT" {
+		return index + 1
+	}
+	// Past SET column: the values of TO and DEFAULT are constants.
+	index += 2
+	for index < len(tokens) && Keyword(tokens, index) != "USING" {
+		index++
+	}
+	return index + 2
+}
+
+// columnListEnd returns the index after the comma-separated names that begin at
+// index.
+func columnListEnd(tokens []lexer.Token, index int) int {
+	for index+1 < len(tokens) && tokens[index+1].MatchOperatorValue(",") {
+		index += 2
+	}
+	return index + 1
 }
 
 func isDMLStatementToken(token lexer.Token) bool {

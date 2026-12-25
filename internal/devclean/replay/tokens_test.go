@@ -118,8 +118,9 @@ func nameIndexOf(tokens []lexer.Token) int {
 }
 
 // MERGE is not reserved in MySQL or PostgreSQL, so a common table expression
-// or a column of SEARCH and CYCLE can be named merge. The word after a comma
-// or after those clauses' words is a name, never the statement.
+// or a column of SEARCH and CYCLE can be named merge. A column of those
+// clauses can also be named like one of their words; PostgreSQL 16.16 takes
+// set, by and cycle. The word after such a column begins the statement.
 func TestLeadingCTEExecutableTokens_ReadsTheStatementPastAName(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -134,6 +135,46 @@ func TestLeadingCTEExecutableTokens_ReadsTheStatementPastAName(t *testing.T) {
 			name:      "a CYCLE column named merge",
 			statement: "WITH RECURSIVE a (id) AS (SELECT 1) CYCLE id SET merge USING path SELECT * FROM a",
 			want:      "SELECT",
+		},
+		{
+			name:      "a CYCLE path column named cycle",
+			statement: "WITH RECURSIVE a (id) AS (SELECT 1) CYCLE id SET seen USING cycle SELECT * INTO other.t FROM a",
+			want:      "SELECT",
+		},
+		{
+			name:      "a CYCLE with values and a list of columns",
+			statement: "WITH RECURSIVE a (id, set) AS (SELECT 1, 2) CYCLE id, set SET merge TO 'y' DEFAULT 'n' USING by DELETE FROM a",
+			want:      "DELETE",
+		},
+		{
+			name:      "a SEARCH column named set",
+			statement: "WITH RECURSIVE a (id) AS (SELECT 1) SEARCH DEPTH FIRST BY id SET set SELECT * INTO other.t FROM a",
+			want:      "SELECT",
+		},
+		{
+			name:      "a SEARCH before a CYCLE",
+			statement: "WITH RECURSIVE a (id) AS (SELECT 1) SEARCH BREADTH FIRST BY by SET merge CYCLE id SET cycle USING set SELECT * FROM a",
+			want:      "SELECT",
+		},
+		{
+			name:      "a MariaDB CYCLE with RESTRICT",
+			statement: "WITH RECURSIVE a (id) AS (SELECT 1) CYCLE id RESTRICT SELECT * FROM a",
+			want:      "SELECT",
+		},
+		{
+			name:      "an expression named search",
+			statement: "WITH a AS (SELECT 1), search AS (SELECT 2) DELETE FROM t",
+			want:      "DELETE",
+		},
+		{
+			name:      "a clause cut short",
+			statement: "WITH a AS (SELECT 1) SEARCH DEPTH",
+			want:      "WITH",
+		},
+		{
+			name:      "a CYCLE without its USING",
+			statement: "WITH a AS (SELECT 1) CYCLE id SET seen",
+			want:      "WITH",
 		},
 	}
 	for _, test := range tests {

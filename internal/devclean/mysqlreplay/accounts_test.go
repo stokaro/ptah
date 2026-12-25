@@ -166,6 +166,10 @@ var connectingAccountStatements = []struct {
 	{name: "GRANT on a table named to", statement: "GRANT SELECT ON ptah_dev.to TO 'dev'@'%' IDENTIFIED BY 'x'", operation: "GRANT" + reaches},
 	{name: "REVOKE on a table named from", statement: "REVOKE SELECT ON ptah_dev.from FROM 'dev'@'%'", operation: "REVOKE" + reaches},
 	{name: "DROP USER after a variable named for", statement: "SET STATEMENT max_statement_time=@for FOR DROP USER 'dev'@'%'", operation: "DROP USER" + reaches},
+	// An unquoted host ends in a dot where one is written, and the word after
+	// the space is the statement's. MariaDB 11.8.10 sets the grantee's
+	// password with this GRANT.
+	{name: "GRANT PROXY past a host ending in a dot", statement: "GRANT PROXY ON a@localhost. TO 'dev'@'%' IDENTIFIED BY 'x'", operation: "GRANT" + reaches},
 }
 
 // TestGuard_ConnectingAccount_FailurePath pins the rule: a statement that

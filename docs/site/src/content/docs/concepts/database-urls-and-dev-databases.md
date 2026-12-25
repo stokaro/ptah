@@ -439,9 +439,9 @@ proven to stay inside the disposable realm:
   `MERGE` table's `UNION`; a view over one of its tables; and a call of one of
   its functions or an advance of one of its sequences. A derived table is read
   and never written, so the tables of its query are not checked:
-  `UPDATE t JOIN (SELECT ... FROM u) AS s ...` replays. A reserved word after a
-  dot or after `@`, as in the column `o.order` or the variable `@limit`, is a
-  name and ends no clause. The guard reads these forms. It does not prove that
+  `UPDATE t JOIN (SELECT ... FROM u) AS s ...` replays. A reserved word
+  directly after a dot or `@`, as in the column `o.order` or the variable
+  `@limit`, is a name and ends no clause. The guard reads these forms. It does not prove that
   no other spelling reaches another database.
 - MySQL and MariaDB statements that act on the whole server are refused in
   every realm and under trust: `SHUTDOWN`, `RESTART`, `KILL`, `BINLOG`, `PURGE`
