@@ -70,7 +70,10 @@ type InspectOptions struct {
 	// schema apply and diff. Empty keeps every inspected resource, and the
 	// exclusion-only path is then byte-for-byte unchanged.
 	Include []string
-	Exclude []string
+	// IncludeSource names where Include was written; see
+	// [atlasfilter.Scope.IncludeSource].
+	IncludeSource string
+	Exclude       []string
 	// ExcludeSources names where the run read each Exclude selector, for the
 	// diagnostic about one that matched nothing; see
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
@@ -519,6 +522,7 @@ func scopeInspectSchema(
 ) (*catalog.Database, atlasfilter.ExcludeReport, error) {
 	scope := atlasfilter.Scope{
 		Include:               opts.Include,
+		IncludeSource:         opts.IncludeSource,
 		Exclude:               opts.Exclude,
 		DefaultSchema:         info.Schema,
 		RealmRelativePatterns: ConnectionIsRealmScoped(info),

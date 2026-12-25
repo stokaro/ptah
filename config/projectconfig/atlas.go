@@ -302,6 +302,9 @@ func ParseAtlasFSCollectionWithOptions(
 		if configs[i].presence.has(fieldExclude) {
 			configs[i].ExcludeOrigin = filename
 		}
+		if configs[i].presence.has(fieldInclude) {
+			configs[i].IncludeOrigin = filename
+		}
 	}
 	return configs, nil
 }
@@ -1493,6 +1496,32 @@ func (p atlasParser) parseEngineSchemaMode(block *hclsyntax.Block, cfg *Config) 
 	return nil
 }
 
+// parseEnvInclude reads `env.include`, the default of --include. The pinned
+// community binary decodes it into a list of strings, as it does `exclude`, and
+// takes a set of strings too. A null or empty list selects everything, so it is
+// reported as having no effect.
+func (p atlasParser) parseEnvInclude(attr *hclsyntax.Attribute, cfg *Config) error {
+	value, diags := attr.Expr.Value(p.ctx)
+	if diags.HasErrors() {
+		return p.evaluationFailed("include", attr, diags)
+	}
+	if !value.IsNull() && !atlasStringListValue(value) {
+		return wrongValueType("include", attr, "a list of strings")
+	}
+	if value.IsNull() || value.LengthInt() == 0 {
+		p.noteIgnored("attribute", "include", ignoredConstructPath("env", "include"), attr.NameRange, value)
+		return nil
+	}
+	values := make([]string, 0, value.LengthInt())
+	for it := value.ElementIterator(); it.Next(); {
+		_, item := it.Element()
+		values = append(values, item.AsString())
+	}
+	cfg.Include = values
+	cfg.presence.mark(fieldInclude)
+	return nil
+}
+
 func (p atlasParser) parseEnvAttr(attrName string, attr *hclsyntax.Attribute, cfg *Config) error {
 	switch attrName {
 	case "for_each", "name":
@@ -1530,6 +1559,8 @@ func (p atlasParser) parseEnvAttr(attrName string, attr *hclsyntax.Attribute, cf
 		}
 		cfg.Exclude = values
 		cfg.presence.mark(fieldExclude)
+	case "include":
+		return p.parseEnvInclude(attr, cfg)
 	case "schemas":
 		// The type check runs before the opt-out is consulted, and returns
 		// before it: the pinned binary refuses `schemas = "one"` with
@@ -1563,14 +1594,6 @@ func (p atlasParser) parseMigration(block *hclsyntax.Block, cfg *Config) error {
 		return unsupportedBlock(block)
 	}
 	migration := cfg.Migration
-	if migration.Format == "" {
-		migration.Format = "atlas"
-	}
-	cfg.presence.mark(fieldMigrationFormat)
-	if migration.RevisionFormat == "" {
-		migration.RevisionFormat = "atlas"
-	}
-	cfg.presence.mark(fieldMigrationRevisionFormat)
 
 	// The blocks first: `dir` resolves an atlas:// reference against the
 	// storage the repo block declares.
@@ -1581,6 +1604,17 @@ func (p atlasParser) parseMigration(block *hclsyntax.Block, cfg *Config) error {
 		if err := p.parseMigrationAttr(attrName, attr, &migration, cfg); err != nil {
 			return err
 		}
+	}
+	// A migration block implies the Atlas layouts. Neither is a value the file
+	// wrote, so each is recorded as a default, which a value ptah.yaml writes
+	// replaces; see [Merge]. revision_format has no atlas.hcl spelling at all.
+	if !cfg.presence.has(fieldMigrationFormat) && migration.Format == "" {
+		migration.Format = "atlas"
+		cfg.presence.mark(fieldDefaultMigrationFormat)
+	}
+	if !cfg.presence.has(fieldMigrationRevisionFormat) && migration.RevisionFormat == "" {
+		migration.RevisionFormat = "atlas"
+		cfg.presence.mark(fieldDefaultMigrationRevisionFormat)
 	}
 	cfg.Migration = migration
 	return nil
@@ -2929,6 +2963,11 @@ func (p atlasParser) resolveExternalSchemaMarkers(cfg *Config) error {
 	}
 	for _, value := range cfg.Exclude {
 		if err := rejectExternalSchemaMarker(value, "env exclude"); err != nil {
+			return err
+		}
+	}
+	for _, value := range cfg.Include {
+		if err := rejectExternalSchemaMarker(value, "env include"); err != nil {
 			return err
 		}
 	}

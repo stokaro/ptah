@@ -408,8 +408,9 @@ policy makes one kind of object convertible into another.
 `drop_column` and `drop_index` are read the same way by the unregistered-module
 guard below: a removed column is what makes SQLite rebuild a table, and a
 removed index is a `DROP INDEX` against a table Ptah cannot classify, so a
-project that skips either one is not refused for it. `drop_enum` is not read at
-all, because SQLite has no enum type.
+project that skips either one is not refused for it. `drop_enum` and
+`drop_schema` are not read at all, because SQLite has no enum type and no schema
+a plan drops.
 
 ## Virtual table limitations
 

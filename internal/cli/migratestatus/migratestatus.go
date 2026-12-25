@@ -214,12 +214,10 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 		dbURL,
 		projectCfg.StringValue(projectconfig.StringDatabaseURL),
 	)
-	migrationsDir = dbcli.EffectiveString(
-		cmd,
-		migrationsFlag,
-		migrationsDir,
-		projectCfg.StringValue(projectconfig.StringMigrationDir),
-	)
+	migrationsDir, err = dbcli.EffectiveMigrationDir(cmd, migrationsFlag, migrationsDir, projectCfg)
+	if err != nil {
+		return err
+	}
 	dirFormatValue = dbcli.EffectiveString(
 		cmd,
 		dirFormatFlag,

@@ -192,12 +192,16 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 }
 
 // resolveProjectOptions merges the project config under the flags.
-func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectconfig.Config) options {
+func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectconfig.Config) (options, error) {
 	effective := func(flagName, flagValue string, field projectconfig.StringField) string {
 		return dbcli.EffectiveString(cmd, flagName, flagValue, projectCfg.StringValue(field))
 	}
 	opts.dbURL = effective(dbURLFlag, opts.dbURL, projectconfig.StringDatabaseURL)
-	opts.migrationsDir = effective(migrationsFlag, opts.migrationsDir, projectconfig.StringMigrationDir)
+	migrationsDir, err := dbcli.EffectiveMigrationDir(cmd, migrationsFlag, opts.migrationsDir, projectCfg)
+	if err != nil {
+		return opts, err
+	}
+	opts.migrationsDir = migrationsDir
 	opts.shadowDB = effective(shadowDBFlag, opts.shadowDB, projectconfig.StringDevURL)
 	opts.dirFormat = effective(dirFormatFlag, opts.dirFormat, projectconfig.StringMigrationFormat)
 	opts.atlasEnv = effective(atlasEnvFlag, opts.atlasEnv, projectconfig.StringEnvName)
@@ -207,7 +211,7 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 	opts.connectTimeout = effective(dbcli.ConnectTimeoutFlagName, opts.connectTimeout, projectconfig.StringMigrationConnectTimeout)
 	opts.migrationLockTimeout = effective(migrationLockTimeoutFlag, opts.migrationLockTimeout, projectconfig.StringMigrationMigrationLockTimeout)
 	opts.migrationLockName = effective(migratelock.NameFlag, opts.migrationLockName, projectconfig.StringMigrationMigrationLockName)
-	return opts
+	return opts, nil
 }
 
 // settings are the resolved values the run is made with, parsed before the
@@ -414,8 +418,11 @@ type targetResult struct {
 // made no comparison.
 func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (targetResult, error) {
 	cmd := r.cmd
-	opts := resolveProjectOptions(cmd, r.raw, projectCfg)
 	var result targetResult
+	opts, err := resolveProjectOptions(cmd, r.raw, projectCfg)
+	if err != nil {
+		return result, err
+	}
 	set, err := parseSettings(cmd, opts, projectCfg)
 	if err != nil {
 		return result, err
@@ -445,6 +452,11 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 	// The exclusions `migrations up --check-drift` makes, an atlas.hcl drift
 	// block's included, so the report and the check leave out the same objects.
 	exclude, excludeSources, err := dbcli.EffectiveDriftExclude(cmd, excludeFlag, opts.exclude, projectCfg, runtime.Selections())
+	if err != nil {
+		return result, err
+	}
+	// The extensions of ignore_extensions, as the check leaves them alone.
+	ignored, err := dbcli.EffectiveIgnoredExtensions(cmd, projectCfg)
 	if err != nil {
 		return result, err
 	}
@@ -487,7 +499,14 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 		WithObserver(r.observability.Observer())
 
 	metadataTables := revisiontable.Configured(string(set.revisionFormat), opts.migrationsTable)
-	selection := atlasschema.LiveSelection{Exclude: exclude, ExcludeSources: excludeSources, Diagnostics: cmd.ErrOrStderr()}
+	include, includeSource, err := dbcli.EffectiveInclude(cmd, "", nil, projectCfg, runtime.Selections())
+	if err != nil {
+		return result, err
+	}
+	selection := atlasschema.LiveSelection{
+		Include: include, IncludeSource: includeSource,
+		Exclude: exclude, ExcludeSources: excludeSources, Diagnostics: cmd.ErrOrStderr(),
+	}
 	// Over the targets of an env the run warns once, after the last target,
 	// for the selectors no target matched.
 	if r.unmatched != nil {
@@ -495,16 +514,17 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 		selection.Unmatched = r.unmatched.record(excludeSources)
 	}
 	check := driftgate.New(driftgate.Options{
-		ShadowURL:        shadowURL,
-		Selection:        selection,
-		ConnectTimeout:   set.connectTimeout,
-		Runtime:          runtime,
-		Conn:             conn,
-		History:          mig,
-		MetadataTables:   metadataTables,
-		OnDrift:          driftgate.Continue,
-		Trust:            dbcli.ShadowReplayTrust(cmd.Context()),
-		MigrationsEngine: opts.migrationsEngine,
+		ShadowURL:         shadowURL,
+		Selection:         selection,
+		ConnectTimeout:    set.connectTimeout,
+		Runtime:           runtime,
+		Conn:              conn,
+		History:           mig,
+		MetadataTables:    metadataTables,
+		IgnoredExtensions: ignored,
+		OnDrift:           driftgate.Continue,
+		Trust:             dbcli.ShadowReplayTrust(cmd.Context()),
+		MigrationsEngine:  opts.migrationsEngine,
 	})
 
 	var (
@@ -612,9 +632,11 @@ func (r driftRun) targets(configs []projectconfig.Config, out *report, diagnosti
 	}
 	for _, projectCfg := range configs {
 		ctx := dbcli.WithProjectMigrationDirectory(r.cmd.Context(), projectCfg)
+		databaseURL := dbcli.EffectiveString(
+			r.cmd, dbURLFlag, r.raw.dbURL, projectCfg.StringValue(projectconfig.StringDatabaseURL))
 		entry := Target{
 			Instance: projectCfg.EnvInstance,
-			URL:      dburldisplay.Format(resolveProjectOptions(r.cmd, r.raw, projectCfg).dbURL),
+			URL:      dburldisplay.Format(databaseURL),
 		}
 		diagnostics.begin(targetHeading(document.Env, entry.Instance, entry.URL))
 		result, err := r.target(ctx, projectCfg)

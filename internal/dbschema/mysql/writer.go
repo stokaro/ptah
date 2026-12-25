@@ -686,7 +686,8 @@ func serverCrossDatabaseForeignKeys(ctx context.Context, conn *sql.Conn) ([][3]s
 	var keys [][3]string
 	for rows.Next() {
 		var key [3]string
-		if err := rows.Scan(&key[0], &key[1], &key[2]); err != nil {
+		var referenced string
+		if err := rows.Scan(&key[0], &key[1], &key[2], &referenced); err != nil {
 			return nil, fmt.Errorf("scan a foreign key between databases: %w", err)
 		}
 		keys = append(keys, key)

@@ -39,7 +39,6 @@ import (
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemaload"
-	"ptah.run/internal/schemaroot"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/migration/migrator"
@@ -67,21 +66,24 @@ const (
 )
 
 type schemaApplyOptions struct {
-	runtime         engine.SchemaRuntime
-	dbURL           string
-	rootDirs        []string
-	schemaFiles     []string
-	toURLs          []string
-	devURL          string
-	dryRun          bool
-	autoApprove     bool
-	edit            bool
-	txMode          string
-	lockTimeout     string
-	schemas         string
-	include         []string
-	exclude         []string
-	excludeSources  atlasfilter.ExcludeSources
+	runtime        engine.SchemaRuntime
+	dbURL          string
+	rootDirs       []string
+	schemaFiles    []string
+	toURLs         []string
+	devURL         string
+	dryRun         bool
+	autoApprove    bool
+	edit           bool
+	txMode         string
+	lockTimeout    string
+	schemas        string
+	include        []string
+	exclude        []string
+	excludeSources atlasfilter.ExcludeSources
+	// includeSource names the project list behind include when the env supplied
+	// it, and is empty when --include did.
+	includeSource   string
 	protectedTables []string
 	planPath        string
 	requireApproval bool
@@ -104,6 +106,8 @@ type schemaApplyOptions struct {
 	// replay is what the replay guard is asked for the SQL the run loads,
 	// replays and rehearses on the dev database.
 	replay dbcli.ReplayFlags
+	// rowRoots bounds the row files the desired schema may make this run read.
+	rowRoots []string
 	// desiredFor loads the desired schema from --root-dir and --schema-file
 	// again, bound to another database; see
 	// [atlasschema.ApplyRuntimeOptions.DesiredFor].
@@ -212,9 +216,11 @@ plan is computed, so pass it to "ptah schema plan", which refuses to save a
 plan that would change a fenced table. --schemas, or schemas in ptah.yaml,
 and --include positively select what both comparison sides see; --exclude
 subtracts from the result, together with exclude in ptah.yaml or atlas.hcl,
-which the flag adds to and never replaces. An --include selection that matches neither the target nor the desired
-schema refuses the apply rather than reporting a synced schema for work that
-did not happen.
+which the flag adds to and never replaces. An extension --ignore-extension or
+ignore_extensions in ptah.yaml names is neither created nor dropped. An
+--include selection that matches neither the target nor the desired schema
+refuses the apply rather than reporting a synced schema for work that did not
+happen.
 
 An apply that sends a statement records itself in the ptah_schema_apply_log
 table of the target: a started entry just before the first statement leaves,
@@ -266,9 +272,12 @@ cannot be combined with --edit.`,
 	flags.StringArrayVar(&opts.protectedTables, applyProtectedTableFlag, nil,
 		"Declared row set this apply refuses to change, by table or schema.table; repeat to add more. There is no override. "+
 			"Refused with --plan: fence the plan with \"ptah schema plan --protected-table\" instead")
+	// The values are read by name in nativeDiffPolicy.
+	dbcli.RegisterIgnoreExtensionFlag(flags, new([]string))
 	dbcli.RefuseEmptyListEnv(flags, applyIncludeFlag, dbcli.OmittedInclude)
 	dbcli.RefuseEmptyListEnv(flags, applyExcludeFlag, dbcli.OmittedExclude)
 	dbcli.RefuseEmptyListEnv(flags, applyProtectedTableFlag, dbcli.OmittedProtectedTable)
+	dbcli.RefuseEmptyListEnv(flags, dbcli.IgnoreExtensionFlagName, dbcli.OmittedIgnoreExtension)
 	flags.StringVar(&opts.planPath, applyPlanFlag, "", "Pre-approved plan file saved by `ptah schema plan`; executed after fingerprint verification")
 	flags.BoolVar(&opts.requireApproval, applyRequireApprovalFlag, false,
 		"Refuse to execute a --plan that does not carry a verified approval")
@@ -308,10 +317,10 @@ cannot be combined with --edit.`,
 	return cmd
 }
 
-// nativeDiffPolicy maps the native project diff policy, and the command's
-// --allow-table-rebuild, --recreate-moved-tables, --rotate-secret,
-// --skip-check-scan and --allow-value-rounding, onto the shared schema-apply
-// planning policy.
+// nativeDiffPolicy maps the native project diff policy and ignored extensions,
+// and the command's --allow-table-rebuild, --recreate-moved-tables,
+// --rotate-secret, --skip-check-scan, --allow-value-rounding and
+// --ignore-extension, onto the shared schema-apply planning policy.
 func nativeDiffPolicy(cmd *cobra.Command, cfg projectconfig.Config) (atlasschema.DiffPolicy, error) {
 	rebuild, err := tablerebuild.Requested(cmd)
 	if err != nil {
@@ -333,19 +342,19 @@ func nativeDiffPolicy(cmd *cobra.Command, cfg projectconfig.Config) (atlasschema
 	if err != nil {
 		return atlasschema.DiffPolicy{}, err
 	}
-	return atlasschema.DiffPolicy{
-		SkipChangeKinds:               cfg.Diff.SkipChangeKinds(),
-		ConcurrentIndexCreate:         cfg.Diff.ConcurrentIndexCreate(),
-		ConcurrentIndexDrop:           cfg.Diff.ConcurrentIndexDrop(),
-		ConcurrentIndexCreateDisabled: cfg.Diff.ConcurrentIndexCreateDisabled(),
-		OnlineAlter:                   cfg.Diff.OnlineAlterRequested(),
-		AllowTableRebuild:             rebuild,
-		RecreateMovedTables:           recreateMoved,
-		SkipCheckScan:                 skipCheckScan,
-		AllowValueRounding:            allowValueRounding,
-		ValueRoundingRequest:          valuerounding.Request,
-		RotateSecrets:                 rotations,
-	}, nil
+	ignored, err := dbcli.EffectiveIgnoredExtensions(cmd, cfg)
+	if err != nil {
+		return atlasschema.DiffPolicy{}, err
+	}
+	policy := atlasschema.ProjectDiffPolicy(cfg)
+	policy.IgnoredExtensions = ignored
+	policy.AllowTableRebuild = rebuild
+	policy.RecreateMovedTables = recreateMoved
+	policy.SkipCheckScan = skipCheckScan
+	policy.AllowValueRounding = allowValueRounding
+	policy.ValueRoundingRequest = valuerounding.Request
+	policy.RotateSecrets = rotations
+	return policy, nil
 }
 
 func runSchemaApply(cmd *cobra.Command, opts schemaApplyOptions) error {
@@ -533,6 +542,7 @@ func applySchema(
 	if err != nil {
 		return "", err
 	}
+	opts.rowRoots = schemaSourceEnv.RowFileRoots(opts.rootDirs, opts.schemaFiles)
 	opts.dbURL = dbcli.EffectiveString(
 		cmd,
 		applyDBURLFlag,
@@ -562,6 +572,10 @@ func applySchema(
 		}
 	}
 	if strings.TrimSpace(opts.planPath) != "" {
+		// A plan file records no include filter, so the env's cannot limit it.
+		if err := dbcli.RefuseProjectInclude(projectCfg, "ptah schema apply --"+applyPlanFlag); err != nil {
+			return "", err
+		}
 		return applySchemaPlanFile(cmd, opts, lockSession, run)
 	}
 	// Resolved as `schema compare` resolves it, so a project that names its
@@ -582,6 +596,10 @@ func applySchema(
 	// After the --plan branch above, which runs under the selection the plan
 	// file recorded when `schema plan` computed it.
 	opts.exclude, opts.excludeSources, err = dbcli.EffectiveExclude(cmd, applyExcludeFlag, opts.exclude, projectCfg, opts.runtime.Selections())
+	if err != nil {
+		return "", err
+	}
+	opts.include, opts.includeSource, err = dbcli.EffectiveInclude(cmd, applyIncludeFlag, opts.include, projectCfg, opts.runtime.Selections())
 	if err != nil {
 		return "", err
 	}
@@ -721,7 +739,7 @@ func runSchemaApplyOnLockedSession(
 	}
 	plan, err := atlasschema.PrepareApply(ctx, conn, atlasschema.ApplyRuntimeOptions{
 		Runtime:             opts.runtime,
-		ProjectRoots:        schemaroot.Of(opts.rootDirs),
+		ProjectRoots:        opts.rowRoots,
 		DevURL:              opts.devURL,
 		Names:               dbcli.URLNames(cmd, applyDBURLFlag, applyDevURLFlag, opts.devURL),
 		DevServerDisposable: opts.devServerDisposable,
@@ -732,6 +750,7 @@ func runSchemaApplyOnLockedSession(
 		ExcludeSources:      opts.excludeSources,
 		Schemas:             opts.schemaList,
 		Include:             opts.include,
+		IncludeSource:       opts.includeSource,
 		Policy:              policy,
 		ProtectedTables:     opts.protectedTables,
 		TxMode:              txMode,
@@ -1020,6 +1039,8 @@ func validateSchemaApplyPlanOptions(cmd *cobra.Command) error {
 		{applySchemaFileFlag, "the plan file already fixes the desired schema"},
 		{applyDevURLFlag, "the plan is already computed; there is nothing to re-plan on a dev database"},
 		{applyExcludeFlag, "the plan file records the exclude patterns it was computed with"},
+		{dbcli.IgnoreExtensionFlagName, "the plan file already fixes the planned statements; " +
+			"pass --ignore-extension to `ptah schema plan`"},
 		{applyEditFlag, "a pre-approved plan must execute exactly as reviewed; recompute the plan with `ptah schema plan` instead"},
 		{dbcli.SchemasFlagName, "the plan file records the schemas it was computed at; pass --schemas to `ptah schema plan`"},
 		{applyIncludeFlag, "the plan file already fixes the planned schema objects"},

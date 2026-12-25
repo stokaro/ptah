@@ -497,8 +497,9 @@ func atlasMigrateForwardVerbs() []atlasVerb {
 				dbcli.TrustReplaySQLFlagName, dbcli.RetainClickHouseProfileFlagName, dbcli.MigrationsEngineFlagName,
 			},
 			flags: []atlasargs.Flag{
-				atlasargs.NativeLocalDir("dir", "", "Migration directory", "migrations-dir"),
-				atlasargs.NativeString("dev-url", "", "URL of the dev database the directory is replayed into", "shadow-db"),
+				atlasAdapterOnlyFlag(atlasargs.NativeLocalDir("dir", "", "Migration directory", "migrations-dir")),
+				atlasAdapterOnlyFlag(atlasargs.NativeString(
+					"dev-url", "", "URL of the dev database the directory is replayed into", "shadow-db")),
 				// Checkpoint writes both conventions: `atlas` emits the single
 				// up-only file whose first line is `-- atlas:checkpoint` plus
 				// atlas.sum, `ptah` emits the reversible `.checkpoint.` pair
@@ -517,12 +518,12 @@ func atlasMigrateForwardVerbs() []atlasVerb {
 				// one feature across five verbs and lands as its own change.
 				atlasCheckpointSchemaFlag(),
 				atlasargs.String("qualifier", "", "Qualify tables with a custom qualifier when working on a single schema"),
-				atlasargs.NativeString(
+				atlasAdapterOnlyFlag(atlasargs.NativeString(
 					"lock-timeout",
 					"",
 					"How long to wait for the dev database's migration lock during the replay",
 					"migration-lock-timeout",
-				),
+				)),
 				atlasargs.Bool("edit", "", "Edit the generated checkpoint file(s)"),
 			},
 		},
@@ -916,7 +917,7 @@ func atlasMigrateTestVerb() atlasVerb {
 		displayUse:         "test [flags] [paths]",
 		short:              "Run declarative migration tests against a dev database",
 		native:             "migrations test",
-		factory:            migrationstest.NewMigrationsTestCommand,
+		factory:            atlasTestCaseDirOffTarget(migrationstest.NewMigrationsTestCommand),
 		positionals:        []atlasPositionalArg{{name: "paths", nativeName: "dir"}},
 		positionalOptional: true,
 		// The compatibility surface enables profiling through PTAH_ATLAS_TEST_PROFILE.
@@ -939,6 +940,14 @@ func atlasMigrateTestVerb() atlasVerb {
 	}
 }
 
+// atlasTestCaseDirOffTarget returns factory with the environment binding
+// disabled on the native --dir, which names the test-case directory there. On
+// this surface PTAH_DIR names the migration directory, and the test-case
+// directory is the positional argument.
+func atlasTestCaseDirOffTarget(factory func() *cobra.Command) func() *cobra.Command {
+	return atlasEnvOffTarget(factory, "dir")
+}
+
 // atlasTestDevURLFlag registers the --dev-url that `migrate test` and
 // `schema test` run their cases against.
 //
@@ -954,7 +963,10 @@ func atlasMigrateTestVerb() atlasVerb {
 // untouched, so a dialect Ptah does not support still reports itself at the
 // connector.
 func atlasTestDevURLFlag() atlasargs.Flag {
-	return atlasargs.NativeString("dev-url", "", "Dev database URL the test cases run against", "db-url")
+	// The native runners bind no variable to --db-url, so PTAH_DB_URL is not a
+	// second spelling of this flag: an env's dev stands beside it.
+	return atlasAdapterOnlyFlag(
+		atlasargs.NativeString("dev-url", "", "Dev database URL the test cases run against", "db-url"))
 }
 
 // atlasTestReportFlag registers the report format both test verbs forward to
@@ -1009,7 +1021,7 @@ func atlasMigrationsDirFlag() atlasargs.Flag {
 		"file://migrations",
 	)
 	flag.MapValue = atlasargs.LocalDirValue
-	return flag
+	return atlasAdapterOnlyFlag(flag)
 }
 
 // atlasMigrateEditVerb forwards `atlas migrate edit` to the native
@@ -1246,6 +1258,11 @@ func atlasMigrateVersionValue(value string) (string, error) {
 // verb because this is the only one that decides a native flag's whole value
 // and can decide it to be empty; a verb that grows the same shape needs the
 // same opt-out, and for the same reason.
+//
+// The native --schema-file and --source-db-url name the desired schema too, and
+// this surface spells neither: -u does. Left bound, PTAH_SCHEMA_FILE and
+// PTAH_SOURCE_DB_URL replaced or contradicted the env's schema
+// (stokaro/ptah#8412).
 func atlasSchemaTestNativeCommand() *cobra.Command {
 	// A SQL schema file means SQL Server's own types here, as it does for
 	// `schema apply` on this surface: the community binary runs the file on
@@ -1260,8 +1277,10 @@ func atlasSchemaTestNativeCommand() *cobra.Command {
 	cmd := schema.NewSchemaTestCommandWith(schema.TestCommandConfig{
 		SQLTypeNames: sqlschema.EngineTypeNames, ResetDevDatabase: true, SourceTakesEveryKind: true,
 	})
-	if err := cmdflags.DisableEnvBinding(cmd.Flags(), atlasVarFlagName); err != nil {
-		panic(err)
+	for _, name := range []string{atlasVarFlagName, "schema-file", "source-db-url"} {
+		if err := cmdflags.DisableEnvBinding(cmd.Flags(), name); err != nil {
+			panic(err)
+		}
 	}
 	return cmd
 }
@@ -1272,7 +1291,7 @@ func atlasSchemaTestVerb() atlasVerb {
 		displayUse:         "test [flags] [paths]",
 		short:              "Run declarative schema tests against a dev database",
 		native:             "schema test",
-		factory:            atlasSchemaTestNativeCommand,
+		factory:            atlasTestCaseDirOffTarget(atlasSchemaTestNativeCommand),
 		positionals:        []atlasPositionalArg{{name: "paths", nativeName: "dir"}},
 		positionalOptional: true,
 		// The compatibility surface enables profiling through PTAH_ATLAS_TEST_PROFILE.
@@ -1309,7 +1328,9 @@ func atlasSchemaTestSourceFlag() atlasargs.Flag {
 		"root-dir",
 	)
 	flag.MapValue = atlasSchemaTestSourceValue
-	return flag
+	// PTAH_ROOT_DIR is the native verb's variable; left bound, it replaced the
+	// desired schema the env names.
+	return atlasAdapterOnlyFlag(flag)
 }
 
 // atlasSchemaTestSourceValue maps one desired-state source URL.
@@ -1460,7 +1481,8 @@ func newAtlasAdapterCommand(group string, verb atlasVerb) *cobra.Command {
 			atlasAdapterUse(verb),
 			verb.short,
 			verb.native,
-			atlasPrefixOffTarget(atlasNativeHistoryOffTarget(atlasNativeEnvTarget(verb.factory, verb.flags)), verb.prefixArgs),
+			atlasPrefixOffTarget(atlasNativeHistoryOffTarget(atlasMarkedEnvOffTarget(
+				atlasNativeEnvTarget(verb.factory, verb.flags), verb.flags)), verb.prefixArgs),
 			mapper,
 			verb.prefixArgs...,
 		)
@@ -1521,6 +1543,53 @@ func atlasNativeEnvTarget(factory func() *cobra.Command, flags []atlasargs.Flag)
 		return target
 	}
 }
+
+// atlasAdapterOnlyFlag marks flag as the only source of the native flag it
+// forwards to: the forwarded target reads no PTAH_* variable of the native name.
+// The adapter's own PTAH_* variable, atlas.hcl and the command line decide it.
+//
+// It is for the flags that say which database or directory a run works on. A
+// variable left bound on the target replaced what atlas.hcl named:
+// PTAH_DB_URL the env's url on `migrate down`, PTAH_SHADOW_DB its dev database
+// on `migrate down` and `migrate checkpoint`, and PTAH_MIGRATIONS_DIR its
+// directory on most `migrate` verbs, while `migrate apply` and `migrate status`
+// read none of them (stokaro/ptah#8412).
+func atlasAdapterOnlyFlag(flag atlasargs.Flag) atlasargs.Flag {
+	flag.TargetEnvDisabled = true
+	return flag
+}
+
+// atlasMarkedEnvOffTarget returns factory with the environment binding disabled
+// on the native flag of every flag marked [atlasargs.Flag.TargetEnvDisabled].
+func atlasMarkedEnvOffTarget(factory func() *cobra.Command, flags []atlasargs.Flag) func() *cobra.Command {
+	var names []string
+	for _, flag := range flags {
+		if flag.TargetEnvDisabled {
+			names = append(names, cmp.Or(flag.NativeName, flag.Name))
+		}
+	}
+	return atlasEnvOffTarget(factory, names...)
+}
+
+// atlasEnvOffTarget returns factory with the environment binding disabled on
+// each of the named flags of the target.
+func atlasEnvOffTarget(factory func() *cobra.Command, names ...string) func() *cobra.Command {
+	return func() *cobra.Command {
+		target := factory()
+		for _, name := range names {
+			if err := cmdflags.DisableEnvBinding(target.Flags(), name); err != nil {
+				panic(err)
+			}
+		}
+		return target
+	}
+}
+
+// atlasStrictNativeAliases are the native database and directory flags whose
+// PTAH_* variables strict mode refuses although no forwarded run reads them: a
+// job that exported one for the native commands learns that this surface does
+// not take it.
+var atlasStrictNativeAliases = []string{"db-url", "shadow-db", "migrations-dir", "migration-lock-timeout"}
 
 // atlasNativeHistoryFlags are the native flags that say where the history of
 // applied migrations is: the revision table, its schema and its layout.
@@ -1682,8 +1751,10 @@ func registerAtlasFlags(cmd *cobra.Command, flags []atlasargs.Flag) {
 		// and unless the adapter reads the variable itself, as it does for a
 		// flag marked NativeEnv, nothing on the command does. Recorded, the
 		// variable would be refused under strict mode on every command of the
-		// tree, though no run reads it.
-		if flag.NativeName != "" && (flag.NativeEnv || !flag.TargetEnvDisabled) {
+		// tree, though no run reads it. The database and directory variables
+		// are recorded anyway, so strict mode goes on refusing them.
+		if flag.NativeName != "" && (flag.NativeEnv || !flag.TargetEnvDisabled ||
+			slices.Contains(atlasStrictNativeAliases, flag.NativeName)) {
 			if err := cmdflags.AddForwardedEnvBinding(
 				cmd.Flags(),
 				flag.Name,
