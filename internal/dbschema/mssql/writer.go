@@ -162,6 +162,21 @@ func (w *transactionWriter) ExecContext(ctx context.Context, sqlExpr string, arg
 	return result, nil
 }
 
+// ScanRow reads one row in the transaction into dest, so a caller that writes
+// there can read back what it wrote. A query that finds no row returns
+// [sql.ErrNoRows], and so does a dry run, which opened no transaction.
+func (w *transactionWriter) ScanRow(ctx context.Context, dest []any, query string, args ...any) error {
+	if w.dryRun {
+		return sql.ErrNoRows
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.tx == nil {
+		return fmt.Errorf("transaction is closed")
+	}
+	return w.tx.QueryRowContext(ctx, query, args...).Scan(dest...)
+}
+
 func (w *transactionWriter) Commit() error {
 	if w.dryRun {
 		slog.Info("[DRY RUN] Would commit transaction")

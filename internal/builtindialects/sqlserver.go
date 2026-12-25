@@ -613,9 +613,12 @@ END`,
 			"actor_origin":  "NVARCHAR(64) NULL",
 			"repeatable":    "NVARCHAR(255) NULL",
 		},
-		FirstRow: "top",
-		RowLock:  "table-hint",
-		Update:   updateRevision,
+		// SET NOCOUNT ON, in a migration file or through the server option
+		// user options, makes every write report zero rows.
+		CountedWritePrefix: "SET NOCOUNT OFF; ",
+		FirstRow:           "top",
+		RowLock:            "table-hint",
+		Update:             updateRevision,
 		Respell:  respellRevision(),
 		UpsertTag: "MERGE {table} AS target USING (SELECT ? AS tag, ? AS version, ? AS recorded_at) AS source" +
 			" ON target.tag = source.tag" +

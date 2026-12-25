@@ -2145,7 +2145,9 @@ type revisionGuard struct {
 // unless the client sets clientFoundRows, and Ptah's connector does not. There a
 // rewrite that matched the row and wrote the values it already had, as a retry
 // within the second the row was written can, counts zero, and refusing it
-// would stop a retry no other run raced.
+// would stop a retry no other run raced. That read says nothing about a rewrite
+// that changed a column the guard names, so the count itself has to be true:
+// the write starts with the engine's CountedWritePrefix.
 func (m *Migrator) claimRevisionRestart(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -2154,7 +2156,8 @@ func (m *Migrator) claimRevisionRestart(
 	args []any,
 	guard revisionGuard,
 ) error {
-	result, err := m.rewriteRevisionRow(ctx, conn, migration, query+guard.terms, append(slices.Clone(args), guard.args...))
+	result, err := m.rewriteRevisionRow(ctx, conn, migration,
+		m.revisionTable().CountedWritePrefix+query+guard.terms, append(slices.Clone(args), guard.args...))
 	if err != nil {
 		return err
 	}

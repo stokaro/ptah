@@ -11,6 +11,7 @@ import (
 
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
+	"ptah.run/internal/repaircommand"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlident"
 )
@@ -306,9 +307,10 @@ func (m *Migrator) readRepeatableBody(ctx context.Context, identity string) ([]b
 // ErrRepeatableClaimLost is returned when another run claimed a repeatable
 // migration's row after this run read the record. A run that finds out when it
 // claims the row stops before any statement of the body. A run that finds out
-// when it records the outcome leaves the row as the other run wrote it: a body
-// that ran in a transaction is rolled back, and one that ran without a
-// transaction stays in the database.
+// when it records the outcome does not record it. A body that ran in a
+// transaction is rolled back, and the row stays as the other run wrote it. A
+// body that ran without a transaction stays in the database, so the row loses
+// its applied digest and the next up run applies the file again.
 var ErrRepeatableClaimLost = errors.New("another run changed the repeatable migration's record after this run read it")
 
 // errRepeatableRowUnmatched is a claim's UPDATE that matched no row: another
@@ -397,7 +399,7 @@ func (m *Migrator) writeRepeatableAttempt(ctx context.Context, attempt repeatabl
 // the claim holds. Another run's ID means the claim is lost. When the read
 // fails or finds no row, the write's own error stands.
 func (m *Migrator) settleRepeatableClaim(ctx context.Context, identity string, claimErr error) error {
-	holder, found, err := m.repeatableRowRunID(ctx, identity)
+	holder, found, err := m.repeatableRowRunID(ctx, m.conn, identity)
 	if err != nil || !found {
 		return claimErr
 	}
@@ -410,19 +412,48 @@ func (m *Migrator) settleRepeatableClaim(ctx context.Context, identity string, c
 	return fmt.Errorf("%w: run %q holds the row: %w", ErrRepeatableClaimLost, holder, claimErr)
 }
 
-// repeatableRowRunID reads the run ID of the record's row for identity, and
-// whether there is one.
-func (m *Migrator) repeatableRowRunID(ctx context.Context, identity string) (string, bool, error) {
+// scanRepeatableRowOn reads one row of the record on conn into dest: in the
+// body's transaction when conn is bound to one, and on the run's connection
+// otherwise. A transaction that cannot read a row returns an error. The
+// connection must not answer for it: it reads outside the transaction, where
+// the row the transaction wrote cannot be seen, or where SQL Server and SQLite
+// make the read wait for the transaction that waits for it.
+func (m *Migrator) scanRepeatableRowOn(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	dest []any,
+	query string,
+	args ...any,
+) error {
+	query = sqlutil.Rebind(m.connectionDialect(), query)
+	if conn == m.conn {
+		return conn.QueryRowContext(ctx, query, args...).Scan(dest...)
+	}
+	transaction, ok := conn.Writer().(interface {
+		ScanRow(ctx context.Context, dest []any, query string, args ...any) error
+	})
+	if !ok {
+		return errors.New("the transaction reads no row back")
+	}
+	return transaction.ScanRow(ctx, dest, query, args...)
+}
+
+// repeatableRowRunID reads the run ID of the record's row for identity on
+// conn, and whether there is one.
+func (m *Migrator) repeatableRowRunID(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	identity string,
+) (string, bool, error) {
 	if store, err := m.conn.RepeatableStore(); err != nil || store != nil {
 		if err != nil {
 			return "", false, err
 		}
 		return m.providerRepeatableRunID(ctx, store, identity)
 	}
-	query := sqlutil.Rebind(m.connectionDialect(),
-		"SELECT run_id FROM "+m.repeatableTable()+" WHERE "+m.repeatableIdentity()+" = ?")
 	var runID sql.NullString
-	err := m.conn.QueryRowContext(ctx, query, identity).Scan(&runID)
+	err := m.scanRepeatableRowOn(ctx, conn, []any{&runID},
+		"SELECT run_id FROM "+m.repeatableTable()+" WHERE "+m.repeatableIdentity()+" = ?", identity)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -460,11 +491,11 @@ func (m *Migrator) completeRepeatableOn(
 // outcome that comes after another run's claim changes nothing, and the error
 // then wraps [ErrRepeatableClaimLost].
 //
-// On the run's own connection a write that is not known to have matched is
-// settled by the run ID read back: MySQL counts the rows an UPDATE changed
-// rather than the rows it matched, and ClickHouse counts none. Inside the
-// body's transaction the count decides alone. A read there goes to the pool on
-// SQL Server and SQLite, where it waits for the transaction that waits for it.
+// A count of rows only ever confirms the write. A write that is not known to
+// have matched is settled by the run ID, read back on conn: SQL Server reports
+// zero rows for every write under SET NOCOUNT ON, which the body can set and a
+// server default can switch on, MySQL counts the rows an UPDATE changed rather
+// than the rows it matched, and ClickHouse counts none.
 func (m *Migrator) writeRepeatableOutcome(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -475,58 +506,32 @@ func (m *Migrator) writeRepeatableOutcome(
 	if err != nil {
 		return err
 	}
-	inTransaction := conn != m.conn
-	if m.countsRepeatableRows(conn) {
-		written, err := result.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("count the written row: %w", err)
-		}
-		if written > 0 {
-			return nil
-		}
-		if inTransaction {
-			return errRepeatableRowNotOurs
-		}
-	}
-	if inTransaction {
+	if written, err := result.RowsAffected(); err == nil && written > 0 && !m.revisionTable().UncountedUpdates {
 		return nil
 	}
-	return m.settleRepeatableOutcome(ctx, identity)
+	return m.settleRepeatableOutcome(ctx, conn, identity)
 }
 
-// countsRepeatableRows reports whether the result of a statement on conn
-// carries the driver's own count of rows. It does on the run's connection, and
-// in a transaction whose executor returns results. A transaction that only
-// executes answers zero for every statement; see
-// [dbschema.DatabaseConnection.ExecContext].
-func (m *Migrator) countsRepeatableRows(conn *dbschema.DatabaseConnection) bool {
-	if m.revisionTable().UncountedUpdates {
-		return false
-	}
-	if conn == m.conn {
-		return true
-	}
-	_, counts := conn.Writer().(interface {
-		ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-	})
-	return counts
-}
-
-// settleRepeatableOutcome decides an outcome whose write is not known to have
-// matched a row. It matched one when a row of the identity names this run. The
-// read asks for that row rather than for the identity's holder: ClickHouse has
-// no unique key, so two runs that claimed one new file left a row each.
-func (m *Migrator) settleRepeatableOutcome(ctx context.Context, identity string) error {
-	query := sqlutil.Rebind(m.connectionDialect(),
-		"SELECT COUNT(*) FROM "+m.repeatableTable()+" WHERE "+m.repeatableIdentity()+" = ?"+repeatableOwned)
+// settleRepeatableOutcome decides an outcome written on conn that is not known
+// to have matched a row. It matched one when a row of the identity names this
+// run. The read asks for that row rather than for the identity's holder:
+// ClickHouse has no unique key, so two runs that claimed one new file left a
+// row each.
+func (m *Migrator) settleRepeatableOutcome(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	identity string,
+) error {
 	var own int64
-	if err := m.conn.QueryRowContext(ctx, query, identity, m.migrationLogRunID).Scan(&own); err != nil {
+	if err := m.scanRepeatableRowOn(ctx, conn, []any{&own},
+		"SELECT COUNT(*) FROM "+m.repeatableTable()+" WHERE "+m.repeatableIdentity()+" = ?"+repeatableOwned,
+		identity, m.migrationLogRunID); err != nil {
 		return fmt.Errorf("read back the row of repeatable migration %s: %w", identity, err)
 	}
 	if own > 0 {
 		return nil
 	}
-	holder, found, err := m.repeatableRowRunID(ctx, identity)
+	holder, found, err := m.repeatableRowRunID(ctx, conn, identity)
 	if err != nil || !found {
 		return errRepeatableRowNotOurs
 	}
@@ -627,6 +632,73 @@ func inlinedStatementLength(query string, args []any) int {
 // inlinedLiteralLength is the length of value as a quoted, escaped literal.
 func inlinedLiteralLength(value string) int {
 	return len(value) + 2 + strings.Count(value, `\`) + strings.Count(value, "'") + strings.Count(value, "\x00")
+}
+
+// errRepeatableOverlapped is what a provider's record says of an identity
+// that two runs attempted at the same time.
+var errRepeatableOverlapped = errors.New("two runs attempted this repeatable migration at the same time, at least one of " +
+	"them without a transaction, so nothing says which content the database holds")
+
+// disownRepeatable ends an attempt that ran without a transaction and lost its
+// claim, and returns failure with what happens next. What the body did stays,
+// and the other run's statements ran before, between or after its own. So the
+// digest that run recorded, or is about to record, does not say what the
+// database holds, and a record that kept it would answer the next up run with
+// nothing to do.
+//
+// The row loses the applied digest, and keeps the rest of what the other run
+// wrote. A file whose record names no applied content reads as changed, so the
+// next up run applies it. A repeatable migration is written to run again.
+//
+// A row that is still running belongs to a run that can be at work. This run
+// takes that row over, so the other run finds the claim lost in its turn. Its
+// completion would otherwise put a digest back.
+func (m *Migrator) disownRepeatable(ctx context.Context, attempt repeatableAttempt, failure error) error {
+	durable, cancel := durableRevisionWriteContext(ctx)
+	defer cancel()
+	identity := attempt.repeatable.identity
+	next, err := m.dropRepeatableDigest(durable, attempt)
+	if err != nil {
+		return fmt.Errorf("%w; the body ran without a transaction, so what it did stays, and the record of %s can name "+
+			"content the database no longer holds (%w): run %s, then run up again", failure, identity, err,
+			repaircommand.RepeatableRestart(identity, m.repeatableRecoverySelection()))
+	}
+	return fmt.Errorf("%w; the body ran without a transaction, so what it did stays, and %s", failure, next)
+}
+
+// dropRepeatableDigest makes the record of the attempt's identity name no
+// applied content, and returns what the next up run does with it.
+//
+// run_id is assigned before state: MySQL evaluates the assignments of an
+// UPDATE in order, and the first one asks for the state as it was.
+//
+// A provider's store has no write that removes a digest. There this run claims
+// the row again and records the overlap as its failure, which the next run
+// retries under --allow-dirty.
+func (m *Migrator) dropRepeatableDigest(ctx context.Context, attempt repeatableAttempt) (string, error) {
+	const applies = "the next up run applies the file again"
+	identity := attempt.repeatable.identity
+	store, err := m.conn.RepeatableStore()
+	if err != nil {
+		return "", err
+	}
+	if store != nil {
+		holder, found, err := m.providerRepeatableRunID(ctx, store, identity)
+		if err != nil || !found {
+			return applies, err
+		}
+		attempt.recorded, attempt.read = true, repeatableRow{runID: holder}
+		if err := m.claimProviderRepeatable(ctx, store, attempt); err != nil {
+			return "", err
+		}
+		return "the next up run with --allow-dirty applies the file again",
+			m.failProviderRepeatable(ctx, store, attempt.repeatable, errRepeatableOverlapped)
+	}
+	query := sqlutil.Rebind(m.connectionDialect(), m.repeatableUpdate("checksum = '', "+
+		"run_id = CASE WHEN state = ? THEN ? ELSE run_id END, state = CASE WHEN state = ? THEN ? ELSE state END", ""))
+	_, err = m.conn.ExecContext(ctx, query,
+		RepeatableStateRunning, m.migrationLogRunID, RepeatableStateRunning, RepeatableStateApplied, identity)
+	return applies, err
 }
 
 // failRepeatable records that the attempt's body failed. It runs on a context

@@ -133,8 +133,13 @@ The loser refuses before any statement of the body, with
 `another run changed the repeatable migration's record after this run read it`.
 
 A run with `--allow-dirty` can claim the row of a run still at work. That run
-then leaves the row alone and fails with the same error. Its body stays when it
-ran without a transaction.
+then fails with the same error. In a transaction its body is rolled back, and
+the row stays as the other run wrote it.
+
+Without a transaction its body stays, mixed with what the other run did, so no
+digest says what the database holds. The run then clears the applied digest of
+the row. Status shows the file as `changed`, and the next `ptah migrations up`
+applies it again. What else the other run recorded stays in the row.
 
 ### On ClickHouse
 
@@ -176,7 +181,9 @@ when the provider lists `sessions.repeatable-record` for that engine. The
 provider stores the record, and Ptah decides what each row means, as on a
 built-in engine: which file runs, the claim, a retry and a repair. A claim
 with an unknown outcome, such as after a dropped connection, is settled by
-reading the row back.
+reading the row back. The contract has no write that clears a digest, so after a
+lost claim without a transaction the row reads `failed`, and the next run needs
+`--allow-dirty`.
 
 The body runs in a transaction when the provider establishes transactional DDL
 for the session, and the row that records the content commits with it. Under

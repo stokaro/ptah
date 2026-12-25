@@ -210,6 +210,21 @@ func (w *transactionWriter) settingContext() (context.Context, context.CancelFun
 	return context.WithTimeout(base, sessionRestoreTimeout)
 }
 
+// ScanRow reads one row in the transaction into dest, so a caller that writes
+// there can read back what it wrote. A query that finds no row returns
+// [sql.ErrNoRows], and so does a dry run, which opened no transaction.
+func (w *transactionWriter) ScanRow(ctx context.Context, dest []any, query string, args ...any) error {
+	if w.dryRun {
+		return sql.ErrNoRows
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.tx == nil {
+		return fmt.Errorf("transaction is closed")
+	}
+	return w.tx.QueryRowContext(ctx, query, args...).Scan(dest...)
+}
+
 // Commit commits the transaction.
 func (w *transactionWriter) Commit() error {
 	if w.dryRun {

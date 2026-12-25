@@ -532,6 +532,9 @@ func (m *Migrator) applyRepeatable(ctx context.Context, attempt repeatableAttemp
 		err = m.applyRepeatableWithoutTransaction(ctx, repeatable)
 	}
 	if err != nil {
+		if !attempt.transactional && errors.Is(err, ErrRepeatableClaimLost) {
+			err = m.disownRepeatable(ctx, attempt, err)
+		}
 		m.logRepeatableFailure(ctx, repeatable, err)
 		return err
 	}
@@ -630,7 +633,8 @@ func (m *Migrator) applyRepeatableWithoutTransaction(ctx context.Context, repeat
 // repeatableFailed records a failed body and returns its error. When the
 // failure cannot be recorded, the row keeps the running state its attempt
 // wrote, which blocks the next run as a failure would. A run that lost its
-// claim records nothing: the row describes the other run's attempt.
+// claim does not record its failure: the row describes the other run's
+// attempt, and [Migrator.disownRepeatable] ends this one.
 func (m *Migrator) repeatableFailed(
 	ctx context.Context,
 	repeatable *repeatableMigration,

@@ -169,6 +169,13 @@ func RepeatableRepair(identity string, selection Selection) string {
 	return repeatableRepair(shellWord(identity), "", selection)
 }
 
+// RepeatableRestart is [RepeatableRepair] for a file that is still in the
+// directory, which the repair removes the row of only when forced. The next up
+// run then executes the file as new.
+func RepeatableRestart(identity string, selection Selection) string {
+	return repeatableRepair(shellWord(identity), " --force", selection)
+}
+
 // RepeatableRepairTemplate is [RepeatableRepair] with the placeholder
 // <identity> where the identity goes, for a hint that names several records no
 // file carries.

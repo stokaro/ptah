@@ -319,9 +319,10 @@ func TestProviderRepeatables_StopsWhenAnotherRunWinsTheClaim(t *testing.T) {
 	c.Assert(owner.record.rows["user_names"].RunID, qt.Equals, "other-run")
 }
 
-// An outcome that comes after another run's claim leaves that run's row, and
-// the run says that it lost the claim.
-func TestProviderRepeatables_LeavesTheRowOfAnotherRun(t *testing.T) {
+// An outcome that comes after another run's claim is not recorded. The body ran
+// without a transaction, so the record says that two runs overlapped, and the
+// next run that may retry applies the file.
+func TestProviderRepeatables_RecordsThatTwoRunsOverlapped(t *testing.T) {
 	tests := []struct {
 		name   string
 		failOn string
@@ -339,10 +340,14 @@ func TestProviderRepeatables_LeavesTheRowOfAnotherRun(t *testing.T) {
 			err := providerRepeatableMigrator(c, owner, providerRepeatableDirectory).MigrateUp(c.Context())
 
 			c.Assert(err, qt.ErrorIs, migrator.ErrRepeatableClaimLost)
-			c.Assert(err, qt.ErrorMatches, `(?s).*run "other-run" holds the row.*`)
+			c.Assert(err, qt.ErrorMatches, `(?s).*run "other-run" holds the row.*the next up run with --allow-dirty applies the file again`)
 			row := owner.record.rows["user_names"]
-			c.Assert(row.RunID, qt.Equals, "other-run")
-			c.Assert(row.State, qt.Equals, dbschema.RepeatableRunning)
+			c.Assert(row.State, qt.Equals, dbschema.RepeatableFailed)
+			c.Assert(row.Error, qt.Matches, "two runs attempted this repeatable migration at the same time.*")
+			owner.stealOn, owner.failOn = "", ""
+			c.Assert(providerRepeatableMigrator(c, owner, providerRepeatableDirectory).
+				MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true}), qt.IsNil)
+			c.Assert(owner.record.rows["user_names"].State, qt.Equals, dbschema.RepeatableApplied)
 		})
 	}
 }
