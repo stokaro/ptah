@@ -780,7 +780,7 @@ func (p *FSMigrationProvider) loadAtlasUp(parts *atlasParts, migrationFile migra
 		return fmt.Errorf("failed to load Atlas migration %s: %w", migrationFile.Path, err)
 	}
 
-	// Atlas marks checkpoints with a first-line `-- atlas:checkpoint` file
+	// Atlas marks checkpoints with an `-- atlas:checkpoint` file
 	// directive rather than Ptah's `.checkpoint.` file-name marker. Detect it
 	// here — before the migration body is wired up — so the migrator applies
 	// the same bootstrap-or-skip semantics to externally produced Atlas

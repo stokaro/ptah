@@ -382,10 +382,14 @@ Atlas registers, so an unflagged Atlas pipeline gets an Atlas-format checkpoint
 back. The native command keeps `ptah` as its default. Pass `--dir-format ptah`
 on compat, or `--dir-format atlas` natively, to select the other convention.
 
-Ptah reads Atlas-format checkpoints: a migration whose first line is
-the `-- atlas:checkpoint` file directive (as written by Atlas's own
+Ptah reads Atlas-format checkpoints: a migration with the
+`-- atlas:checkpoint` file directive (as written by Atlas's own
 `migrate checkpoint`) gets the same semantics from both
 `ptah-compat migrate apply` and `ptah migrations up` — a fresh database
 bootstraps from the latest checkpoint, and a database that already applied
 pre-checkpoint history skips the checkpoint silently, matching measured Atlas
 behavior.
+
+The directive may sit on any line of the comment block that starts on line 1,
+so another directive or a comment may stand above it. A blank line ends the
+block, and a directive below it has no effect.

@@ -6036,8 +6036,9 @@ single-file checkpoint convention (and refreshes `atlas.sum`), where
 `WriteCheckpointFilesWithOptions` writes the reversible Ptah pair (and
 refreshes `ptah.sum`). `AtlasCheckpointArtifact` renders the same file name
 and contents without touching the filesystem, so previews cannot drift from
-what is written; the `-- atlas:checkpoint` directive it emits is only honored
-on the file's first line. `ResolveAtlasCheckpointVersion` supplies the
+what is written; the `-- atlas:checkpoint` directive it emits is honored on any
+line of the unbroken comment block that starts on the file's first line.
+`ResolveAtlasCheckpointVersion` supplies the
 timestamp version, bumped past any newer migration already in the directory.
 
 `CheckpointWriteOptions.AuthorizedMigrationsFS` binds publication to the

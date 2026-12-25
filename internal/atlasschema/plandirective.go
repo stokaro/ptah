@@ -48,9 +48,8 @@ const (
 //
 // It is short, and the shortness is deliberate. A directive Ptah writes but
 // does not act on is worse than one it refuses: the plan file would carry an
-// instruction the reviewer reads as binding and the run ignores, which is the
-// defect `-- atlas:checkpoint` still has in the migration reader
-// (stokaro/ptah#954). A key joins this list when something honors it.
+// instruction the reviewer reads as binding and the run ignores. A key joins
+// this list when something honors it.
 var SupportedPlanDirectives = []string{
 	planTxModeDirectiveKey + " none",
 	planTxModeDirectiveKey + " file",

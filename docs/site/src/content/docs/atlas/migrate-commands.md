@@ -473,10 +473,16 @@ official Atlas:
 Both refusals exit `1` with output identical to `ptah-compat migrate validate`
 on that directory, no migration runs, and the target database is never created.
 
-Migrations whose first line is the `-- atlas:checkpoint` directive get
+Migrations that carry the `-- atlas:checkpoint` directive get
 measured Atlas checkpoint semantics — a fresh database applies only the
 latest checkpoint plus later migrations, and a database that already applied
 pre-checkpoint history skips the checkpoint silently.
+
+The directive may sit on any line of the comment block that starts on line 1,
+as on Atlas CE. That binary ignores it when the SQL follows the block with no
+blank line between them, and runs the file as an ordinary migration on top of
+the history it replaces. `ptah-compat` reads the file as a checkpoint in that
+shape too.
 
 ### A statement the database refuses
 

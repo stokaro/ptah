@@ -501,8 +501,8 @@ func atlasMigrateForwardVerbs() []atlasVerb {
 				// Checkpoint writes both conventions: `atlas` emits the single
 				// up-only file whose first line is `-- atlas:checkpoint` plus
 				// atlas.sum, `ptah` emits the reversible `.checkpoint.` pair
-				// plus ptah.sum. The READ side has honored the directive since
-				// #954, so an Atlas checkpoint Ptah writes bootstraps and skips
+				// plus ptah.sum. The migration reader honors the directive, so
+				// an Atlas checkpoint Ptah writes bootstraps and skips
 				// identically under Atlas and under Ptah. Every other Atlas
 				// directory format is still rejected loudly (see
 				// docs/site/src/content/docs/reference/atlas-commands.md).
