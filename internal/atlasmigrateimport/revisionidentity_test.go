@@ -83,7 +83,7 @@ func TestLoadedSourceChecksums_HappyPath(t *testing.T) {
 		name:   "a directory without a sum",
 		format: atlasmigrateimport.FormatGoose,
 		files:  map[string]string{"1_a.sql": "-- +goose Up\nSELECT 1;\n"},
-		want:   map[string]string{},
+		want:   make(map[string]string),
 	}}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -130,7 +130,7 @@ func TestLoadedRevisionSources_HappyPath(t *testing.T) {
 		format: atlasmigrateimport.FormatGolangMigrate,
 		file:   "1_a.up.sql",
 		data:   "SELECT 1;\n",
-		want:   map[int64]string{},
+		want:   make(map[int64]string),
 	}}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

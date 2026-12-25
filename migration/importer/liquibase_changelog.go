@@ -708,7 +708,7 @@ func liquibaseDocumentChangeSets(name string, document any) ([]liquibaseChangeSe
 	var changesets []liquibaseChangeSet
 	for index, entry := range entries {
 		if entry == nil {
-			continue // `-` with nothing after it, which holds no changeset.
+			continue // A null in JSON, which holds no changeset. YAML's `-` arrives as no entry.
 		}
 		key, value, ok := liquibaseSingleKey(entry)
 		if !ok {

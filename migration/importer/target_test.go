@@ -1,12 +1,12 @@
 package importer_test
 
 import (
-	"bytes"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -113,10 +113,9 @@ func TestImport_TargetThatDoesNotMatchItsSum_FailurePath(t *testing.T) {
 func TestImport_TargetWithASumInCRLF_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	out := writeTarget(c, oldPair())
-	sum := filepath.Join(out, "ptah.sum")
-	content, err := os.ReadFile(sum)
-	c.Assert(err, qt.IsNil)
-	c.Assert(os.WriteFile(sum, bytes.ReplaceAll(content, []byte("\n"), []byte("\r\n")), 0o600), qt.IsNil)
+	sum := strings.ReplaceAll(readTarget(c, out)["ptah.sum"], "\n", "\r\n")
+	c.Assert(sum, qt.Contains, "\r\n")
+	c.Assert(os.WriteFile(filepath.Join(out, "ptah.sum"), []byte(sum), 0o600), qt.IsNil)
 
 	result, err := importer.Import(c.Context(), laterSource(), nil, out, importer.Options{})
 

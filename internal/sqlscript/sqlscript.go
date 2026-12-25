@@ -132,7 +132,7 @@ func StatementEnd(dialect, statement string) string {
 // known: the separator and terminator lines of every engine then count, since a
 // semicolon beside a `GO` or a `/` would make the line something else.
 func Terminated(dialect, text string) string {
-	if CommentOnly(text) || lastStatementEnd(dialect, text) != endOpen {
+	if lastStatementEnd(dialect, text) != endOpen {
 		return text
 	}
 	body := strings.TrimRight(text, " \t\r\n")

@@ -70,15 +70,21 @@ func TestLiquibaseDocumentEntries_FailurePath(t *testing.T) {
 // TestLiquibaseDocumentEntries_HappyPath reads the changesets around an entry
 // with nothing in it, as Liquibase 5.0.4 does.
 func TestLiquibaseDocumentEntries_HappyPath(t *testing.T) {
-	c := qt.New(t)
-
-	migrations := parseLiquibaseChangelogFile(c, "c.yaml",
-		"databaseChangeLog:\n  - changeSet: {id: 1, author: a, changes: [{sql: SELECT 1;}]}\n  -\n"+
-			"  - changeSet: {id: 2, author: a, changes: [{sql: SELECT 2;}]}\n")
-
-	c.Assert(migrations, qt.HasLen, 2)
-	c.Assert(migrations[0].Name, qt.Equals, "a_1")
-	c.Assert(migrations[1].Name, qt.Equals, "a_2")
+	tests := []struct{ file, content string }{
+		{"c.yaml", "databaseChangeLog:\n  - changeSet: {id: 1, author: a, changes: [{sql: SELECT 1;}]}\n  -\n" +
+			"  - changeSet: {id: 2, author: a, changes: [{sql: SELECT 2;}]}\n"},
+		{"c.json", `{"databaseChangeLog": [{"changeSet": {"id": 1, "author": "a", "changes": [{"sql": "SELECT 1;"}]}}, null, ` +
+			`{"changeSet": {"id": 2, "author": "a", "changes": [{"sql": "SELECT 2;"}]}}]}`},
+	}
+	for _, test := range tests {
+		t.Run(test.file, func(t *testing.T) {
+			c := qt.New(t)
+			migrations := parseLiquibaseChangelogFile(c, test.file, test.content)
+			c.Assert(migrations, qt.HasLen, 2)
+			c.Assert(migrations[0].Name, qt.Equals, "a_1")
+			c.Assert(migrations[1].Name, qt.Equals, "a_2")
+		})
+	}
 }
 
 // TestLiquibaseDocument_SecondDocument_FailurePath refuses the changelog as
