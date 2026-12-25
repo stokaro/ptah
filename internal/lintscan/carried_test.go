@@ -457,6 +457,15 @@ func TestSplit_NumbersTheBranchesOfTransactSQL(t *testing.T) {
 			runsWith: [][2]int{{1, 2}, {1, 3}, {1, 4}, {1, 5}, {2, 3}, {4, 5}}},
 		{name: "a GOTO back", sql: "BEGIN again: SELECT 1; SELECT 2; IF 1 = 1 GOTO again; END",
 			runsWith: [][2]int{{1, 2}, {1, 3}, {1, 4}, {1, 5}, {2, 3}, {2, 4}, {2, 5}, {3, 4}, {3, 5}, {4, 5}}},
+		// The statements are the head of the WHILE, the head of the IF, the
+		// BREAK, SELECT 1 and SELECT 2.
+		{name: "a BREAK in an IF", sql: "BEGIN WHILE 1 = 1 BEGIN IF 1 = 1 BREAK; SELECT 1; END; SELECT 2; END",
+			runsWith: [][2]int{{1, 2}, {1, 3}, {1, 4}, {1, 5}, {2, 3}, {2, 4}}},
+		{name: "a RETURN in a WHILE", sql: "BEGIN WHILE 1 = 1 RETURN; SELECT 1; END; SELECT 2;",
+			runsWith: [][2]int{{1, 2}, {1, 3}, {1, 4}}},
+		{name: "a BREAK in a WHILE", sql: "BEGIN WHILE 1 = 1 BREAK; SELECT 1; END; SELECT 2;",
+			runsWith: [][2]int{{1, 2}, {1, 3}, {1, 4}, {3, 4}}},
+		{name: "a label nothing jumps to", sql: "BEGIN SELECT 1; last: SELECT 2; END", runsWith: [][2]int{{1, 2}, {1, 3}, {2, 3}}},
 		{name: "a RETURN in another piece", sql: "BEGIN IF 1 = 1 RETURN; SELECT 1; END; SELECT 2;", runsWith: [][2]int{{1, 2}, {1, 3}, {1, 4}}},
 		{name: "the text of an EXEC", sql: "EXEC('IF 1 = 1 SELECT 1; SELECT 2'); SELECT 3;", runsWith: [][2]int{{1, 2}, {1, 3}, {1, 4}, {3, 4}}},
 	} {

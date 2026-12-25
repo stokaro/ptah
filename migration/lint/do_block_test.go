@@ -120,6 +120,31 @@ func TestLintFS_ReportsNothingForADOBlockThatTakesNothingAway(t *testing.T) {
 	}
 }
 
+// TestAnalyzeFS_NumbersTheStatementsAroundADOBlock keeps the index of each
+// statement of the file: a finding on a statement of a block names the block,
+// and neither a finding nor a change behind the block counts the statements in
+// it. What a block changes is no change of the file's own statements.
+func TestAnalyzeFS_NumbersTheStatementsAroundADOBlock(t *testing.T) {
+	c := qt.New(t)
+	analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), routineFS(
+		"DO $$ BEGIN DROP TABLE users; DROP TABLE audit.users; END $$;\nCREATE TABLE a (id int);\nDROP TABLE orders;\nDROP TABLE audit.orders;",
+	), lint.Options{DirFormat: migrationfile.DirFormatAtlas, Dialect: "postgres", SchemaScope: "public"})
+	c.Assert(err, qt.IsNil)
+	reported := make([]string, 0)
+	for _, finding := range analysis.Findings() {
+		reported = append(reported, finding.Rule+" "+strconv.Itoa(finding.Context.StatementIndex))
+	}
+	changed := make([]int, 0)
+	for _, change := range analysis.Files()[0].Changes {
+		changed = append(changed, change.StatementIndex)
+	}
+
+	c.Assert(reported, qt.DeepEquals, []string{
+		"destructive/drop-table 0", "rollout/drop-table 0", "destructive/drop-table 2", "rollout/drop-table 2",
+	})
+	c.Assert(changed, qt.DeepEquals, []int{1, 2})
+}
+
 // TestLintFS_ADOBlockClearsNoLaterFinding: a block may skip the CREATE it
 // holds, so a later drop of the same table is still a drop of a table the
 // migration found.

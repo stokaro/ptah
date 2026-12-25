@@ -35,6 +35,7 @@ func TestAnalyze_RefusesWhatAStatementRunsBesideItsOwnWords(t *testing.T) {
 		{"PREPARE FROM a literal", "mysql", "PREPARE x FROM 'DROP TABLE users';\nEXECUTE x", table},
 		{"PREPARE FROM a double-quoted literal", "mariadb", `PREPARE x FROM "TRUNCATE users"`, truncate},
 		{"EXECUTE IMMEDIATE", "mariadb", "EXECUTE IMMEDIATE 'DROP TABLE users'", table},
+		{"EXECUTE IMMEDIATE of a double-quoted literal", "mariadb", `EXECUTE IMMEDIATE "DROP TABLE users"`, table},
 		{"EXECUTE IMMEDIATE of a concatenation", "mariadb", "EXECUTE IMMEDIATE CONCAT('DROP TABLE ', @name)", table},
 		{"SET STATEMENT", "mariadb", "SET STATEMENT max_statement_time=1 FOR DROP TABLE users", table},
 		{"ANALYZE", "mariadb", "ANALYZE DELETE FROM users", rows},
