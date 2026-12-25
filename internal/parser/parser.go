@@ -188,6 +188,8 @@ type Parser struct {
 	switchedAway     error
 	// oneDatabase is set by [WithOneDatabase]; see [Parser.databaseQualified].
 	oneDatabase bool
+	// singleBatch is set by [WithSingleBatch].
+	singleBatch bool
 
 	// owners are the owners whose syntax the parse reads; see [WithSQL].
 	owners sqlext.Set

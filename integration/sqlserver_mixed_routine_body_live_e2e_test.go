@@ -1,0 +1,76 @@
+//go:build integration
+
+package integration_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+	_ "github.com/microsoft/go-mssqldb" // registers the sqlserver driver for database/sql
+
+	"ptah.run/internal/dbtarget"
+)
+
+// mixedBodySchema declares a trigger and a procedure whose bodies open with
+// another statement than a block and go on past the END of one. SQL Server
+// stores the whole batch as the body of each.
+const mixedBodySchema = "CREATE TABLE dbo.orders (id INT PRIMARY KEY, n INT);\n" +
+	"GO\n" +
+	"CREATE TRIGGER dbo.orders_touch ON dbo.orders AFTER INSERT AS\n" +
+	"IF @@ROWCOUNT = 0\n" +
+	"BEGIN\n" +
+	"  RETURN;\n" +
+	"END\n" +
+	"UPDATE dbo.orders SET n = 1 WHERE id IN (SELECT id FROM inserted);\n" +
+	"GO\n" +
+	"CREATE PROCEDURE dbo.add_order @id INT AS\n" +
+	"SET NOCOUNT ON;\n" +
+	"IF @id IS NULL\n" +
+	"BEGIN\n" +
+	"  SET @id = 0;\n" +
+	"END\n" +
+	"DELETE FROM dbo.orders WHERE id = @id;\n" +
+	"INSERT INTO dbo.orders (id, n) VALUES (@id, 0);\n" +
+	"GO\n"
+
+// TestSQLServerKeepsTheWholeBodyOfARoutineLiveE2E applies mixedBodySchema
+// through `schema apply` and through `migrations up`, then calls the
+// procedure: the server holds each body whole, so the procedure inserts the
+// row and the trigger it fires sets n.
+func TestSQLServerKeepsTheWholeBodyOfARoutineLiveE2E(t *testing.T) {
+	dbURL := dbtarget.URL(t, dbtarget.SQLServer)
+	for _, test := range []struct {
+		name  string
+		apply func(c *qt.C, databaseURL string) []string
+	}{
+		{name: "schema apply", apply: func(c *qt.C, databaseURL string) []string {
+			schema := filepath.Join(c.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(schema, []byte(mixedBodySchema), 0o600), qt.IsNil)
+			return []string{"schema", "apply", "--db-url", databaseURL, "--schema-file", schema, "--auto-approve"}
+		}},
+		{name: "migrations up", apply: func(c *qt.C, databaseURL string) []string {
+			return []string{"migrations", "up", "--db-url", databaseURL,
+				"--migrations-dir", writeDelimiterMigration(c, mixedBodySchema)}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+			defer cancel()
+			databaseURL, db := newSQLServerMigrationDatabase(c, ctx, dbURL, "")
+
+			out, err := runPtahNativeWithError(test.apply(c, databaseURL)...)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			_, err = db.ExecContext(ctx, "EXEC dbo.add_order @id = 7")
+			c.Assert(err, qt.IsNil)
+			var n int
+			c.Assert(db.QueryRowContext(ctx, "SELECT n FROM dbo.orders WHERE id = 7").Scan(&n), qt.IsNil)
+			c.Assert(n, qt.Equals, 1)
+		})
+	}
+}

@@ -144,10 +144,11 @@ UPDATE t SET a = a WHERE 1 = 0;
 GO
 ```
 
-The body runs to the end of its batch: to `GO`, to the `END` that closes a
-`BEGIN ... END` body, or to the end of the file. `FOR` is read as `AFTER`, and
-`CREATE OR ALTER TRIGGER` replaces a trigger. A header clause that Ptah does
-not model is refused by name. See
+The body runs to the end of its batch, to `GO` or to the end of the file,
+whatever `BEGIN ... END` blocks it holds. A body that is one block also ends at
+its `END` where the next object follows without `GO`. `FOR` is read as
+`AFTER`, and `CREATE OR ALTER TRIGGER` replaces a trigger. A header clause that
+Ptah does not model is refused by name. See
 [SQL Server triggers](../../databases/sqlserver/#triggers).
 
 ## A schema on a trigger's name
