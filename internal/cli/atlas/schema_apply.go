@@ -101,11 +101,15 @@ type atlasSchemaApplyOptions struct {
 	includeSource string
 }
 
-// takeProjectSelection fills the run's exclude and include selectors from the
-// selected env, where the command line leaves them to it.
-func (o *atlasSchemaApplyOptions) takeProjectSelection(cmd *cobra.Command, cfg projectconfig.Config) {
+// takeProjectSelection fills the run's exclude, include and schema selections
+// from the selected env, where the command line leaves them to it.
+func (o *atlasSchemaApplyOptions) takeProjectSelection(cmd *cobra.Command, cfg projectconfig.Config) (err error) {
 	o.exclude, o.excludeSources = effectiveAtlasExclude(cmd, o.exclude, cfg)
-	o.include, o.includeSource = effectiveAtlasInclude(cmd, o.include, cfg)
+	if o.include, o.includeSource, err = effectiveAtlasInclude(cmd, o.include, cfg); err != nil {
+		return err
+	}
+	o.schemas, err = effectiveAtlasSchemas(cmd, o.schemas, cfg)
+	return err
 }
 
 type atlasSchemaApplyDisplayError struct {
@@ -512,12 +516,9 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 			projectCfg.StringValue(projectconfig.StringDevURL),
 		)
 		opts.toURLs = effectiveStringArray(cmd, "to", opts.toURLs, projectCfg.SchemaSources)
-		opts.takeProjectSelection(cmd, projectCfg)
-		schemas, err := effectiveAtlasSchemas(cmd, opts.schemas, projectCfg)
-		if err != nil {
+		if err := opts.takeProjectSelection(cmd, projectCfg); err != nil {
 			return cmdutil.Fail(cmd, err)
 		}
-		opts.schemas = schemas
 		formatValue := projectCfg.StringValue(projectconfig.StringFormatSchemaApply)
 		opts.format = dbcli.EffectiveString(cmd, "format", opts.format, formatValue)
 		formatOutput = formatOutput || formatValue.Present

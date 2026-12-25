@@ -24,8 +24,8 @@ import (
 // widen it.
 //
 // The project list is validated here, under selections, so a malformed selector
-// is refused naming the file that holds it. The name is empty when flagValues
-// are returned.
+// is refused naming the file that holds it, and so is a list that names nothing;
+// see [CheckProjectInclude]. The name is empty when flagValues are returned.
 func EffectiveInclude(
 	cmd *cobra.Command,
 	flagName string,
@@ -37,10 +37,25 @@ func EffectiveInclude(
 		return flagValues, "", nil
 	}
 	source := IncludeSource(config)
+	if err := CheckProjectInclude(config); err != nil {
+		return nil, "", err
+	}
 	if err := atlasfilter.ValidateIncludeSelectors(config.Include, selections); err != nil {
 		return nil, "", fmt.Errorf("invalid %s: %w", source, err)
 	}
 	return slices.Clone(config.Include), source, nil
+}
+
+// CheckProjectInclude refuses an env `include` whose entries are all empty. Such
+// a list comes from a variable nothing filled, and read as no selection, as
+// `--include ""` is, it would widen the run to every object, drops included.
+// A null or empty list is not one: it is no selection at all.
+func CheckProjectInclude(config projectconfig.Config) error {
+	if len(config.Include) == 0 || slices.ContainsFunc(config.Include, atlasfilter.NamesSelector) {
+		return nil
+	}
+	return fmt.Errorf("invalid %s: every entry is empty, so the list names no object; "+
+		"remove include to manage every object", IncludeSource(config))
 }
 
 // RefuseProjectInclude refuses, for a run that cannot limit what it compares to

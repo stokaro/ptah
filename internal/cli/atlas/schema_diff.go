@@ -172,7 +172,10 @@ func runAtlasSchemaDiff(cmd *cobra.Command, opts atlasSchemaDiffOptions) error {
 			projectCfg.StringValue(projectconfig.StringDevURL),
 		)
 		opts.exclude, opts.excludeSources = effectiveAtlasExclude(cmd, opts.exclude, projectCfg)
-		opts.include, opts.includeSource = effectiveAtlasInclude(cmd, opts.include, projectCfg)
+		opts.include, opts.includeSource, err = effectiveAtlasInclude(cmd, opts.include, projectCfg)
+		if err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
 		schemas, err := effectiveAtlasSchemas(cmd, opts.schemas, projectCfg)
 		if err != nil {
 			return cmdutil.Fail(cmd, err)

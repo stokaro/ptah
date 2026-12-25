@@ -318,9 +318,11 @@ or `PTAH_INCLUDE`, replaces the list:
 | `schema plan`, `schema apply --plan`, `migrations down --plan` | refused before anything is planned |
 
 An object the list does not select is not compared, created or dropped. A
-selection that matches nothing on either side, and a child selector such as
-`users[type=column]`, are refused with the project file named. An empty or `null`
-list selects everything and is reported as having no effect.
+selection that matches nothing on either side, a child selector such as
+`users[type=column]`, and a list whose entries are all empty, such as
+`[var.tables]` with nothing filling the variable, are refused with the project
+file named. An empty or `null` list selects everything and is reported as having
+no effect.
 
 The community binary decodes the same list and copies it into `--include` on the
 commands that have the flag, and its `schema apply` refuses the flag (read in

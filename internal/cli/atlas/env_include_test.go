@@ -25,6 +25,24 @@ const envIncludeProject = `env "local" {
 const envIncludeSchema = `CREATE TABLE users (id integer NOT NULL PRIMARY KEY, age integer NULL);
 `
 
+// envIncludeNamingNothing is the env of a list built from a variable nothing
+// filled, and envIncludeNamesNothing the refusal of it.
+const (
+	envIncludeNamingNothing = `variable "tables" {
+  type    = string
+  default = ""
+}
+
+env "local" {
+  url     = "sqlite://t.db"
+  dev     = "sqlite://dev?mode=memory"
+  src     = "file://schema.sql"
+  include = [var.tables, " , "]
+}
+`
+	envIncludeNamesNothing = `invalid atlas\.hcl env include: every entry is empty, so the list names no object; .*`
+)
+
 // envIncludeFixture writes the project and seeds its database, then makes the
 // directory the working one.
 func envIncludeFixture(t *testing.T, project string) string {
@@ -164,12 +182,44 @@ func TestAtlasSchema_EnvInclude_FailurePath(t *testing.T) {
 			args: []string{"schema", "apply", "--env", "local", "--auto-approve"},
 			want: `invalid atlas\.hcl env include: unsupported Atlas include selector .*`,
 		},
+		{
+			name:    "a list naming nothing on apply",
+			project: envIncludeNamingNothing,
+			args:    []string{"schema", "apply", "--env", "local", "--auto-approve"},
+			want:    envIncludeNamesNothing,
+		},
+		{
+			name:    "a list naming nothing on clean",
+			project: envIncludeNamingNothing,
+			args:    []string{"schema", "clean", "--env", "local", "--auto-approve"},
+			want:    envIncludeNamesNothing,
+		},
+		{
+			name:    "a list naming nothing on diff",
+			project: envIncludeNamingNothing,
+			args:    []string{"schema", "diff", "--env", "local", "--from", "sqlite://t.db"},
+			want:    envIncludeNamesNothing,
+		},
+		{
+			name:    "a list naming nothing on inspect",
+			project: envIncludeNamingNothing,
+			args:    []string{"schema", "inspect", "--env", "local"},
+			want:    envIncludeNamesNothing,
+		},
+		{
+			name:    "a list naming nothing on migrate diff",
+			project: envIncludeNamingNothing,
+			args: []string{"migrate", "diff", "next", "--env", "local", "--dir", "file://migrations",
+				"--to", "file://schema.sql"},
+			want: envIncludeNamesNothing,
+		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			envbooltest.Unset(atlascompatpolicy.StrictCompatEnvVar)(t)
+			envbooltest.Unset(migrateDiffIncludeVar)(t)
 			dir := envIncludeFixture(t, test.project)
 
 			stdout, _, err := atlastest.RunCompat(test.args...)

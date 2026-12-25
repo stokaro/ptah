@@ -1708,12 +1708,16 @@ func effectiveAtlasExclude(
 // effectiveAtlasInclude resolves a command's positive selection: its --include
 // values where the command line, or PTAH_INCLUDE, gave the flag a value, and
 // the selected env's `include` otherwise, with the name a refusal gives the
-// env's list. The name is empty for the flag's values.
-func effectiveAtlasInclude(cmd *cobra.Command, flagValues []string, cfg projectconfig.Config) ([]string, string) {
+// env's list. The name is empty for the flag's values. An env list that names
+// nothing is refused; see [dbcli.CheckProjectInclude].
+func effectiveAtlasInclude(cmd *cobra.Command, flagValues []string, cfg projectconfig.Config) ([]string, string, error) {
 	if !projectListStandsIn(cmd, "include", cfg.Include) {
-		return flagValues, ""
+		return flagValues, "", nil
 	}
-	return slices.Clone(cfg.Include), dbcli.IncludeSource(cfg)
+	if err := dbcli.CheckProjectInclude(cfg); err != nil {
+		return nil, "", err
+	}
+	return slices.Clone(cfg.Include), dbcli.IncludeSource(cfg), nil
 }
 
 // atlasIncludeError names the env's include list, as source spells it, in the

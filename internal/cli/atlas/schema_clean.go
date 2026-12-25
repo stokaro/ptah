@@ -155,7 +155,10 @@ func runAtlasSchemaClean(
 		opts.exclude, excludeSources = effectiveAtlasExclude(cmd, opts.exclude, projectCfg)
 		// The env's include limits the destructive verb to the objects the env
 		// manages, as it limits the others.
-		opts.include, includeSource = effectiveAtlasInclude(cmd, opts.include, projectCfg)
+		opts.include, includeSource, err = effectiveAtlasInclude(cmd, opts.include, projectCfg)
+		if err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
 	}
 	if policy.IsStrictCE() && formatOutput {
 		return failAtlasStrictCompatGate(cmd, "ptah-compat schema clean --format")

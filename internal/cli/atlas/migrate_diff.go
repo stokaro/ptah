@@ -489,6 +489,11 @@ func applyAtlasMigrateDiffProjectConfig(
 	}
 	opts.schemas = schemas
 	opts.exclude = atlasMigrateDiffExclude(opts.exclude, projectCfg)
+	if len(opts.include) == 0 {
+		if err := dbcli.CheckProjectInclude(projectCfg); err != nil {
+			return false, atlasschema.DiffPolicy{}, err
+		}
+	}
 	opts.include, opts.includeSource = atlasMigrateDiffInclude(opts.include, projectCfg)
 	formatValue := projectCfg.StringValue(projectconfig.StringFormatMigrateDiff)
 	opts.format = dbcli.EffectiveString(cmd, "format", opts.format, formatValue)

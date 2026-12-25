@@ -222,8 +222,10 @@ It is the default for `--include` on the commands that take the flag
 `PTAH_ATLAS_MIGRATE_DIFF_INCLUDE` replaces it, and so do the drift checks. An
 object the list does not select is neither compared, created nor dropped. A
 selection that matches nothing on either side is refused, and so is a child
-selector such as `users[type=column]`, each naming the project file. An empty or
-`null` list selects everything and is reported as having no effect. A run that
+selector such as `users[type=column]`, each naming the project file. So is a
+list whose entries are all empty, such as `[var.tables]` with nothing filling the
+variable. An empty or `null` list selects everything and is reported as having no
+effect. A run that
 compares schemas and has no include filter refuses the env before it plans:
 `schema plan`, `schema apply --plan` and `migrations down --plan`.
 
