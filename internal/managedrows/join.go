@@ -40,9 +40,11 @@ func NewSet(declaration schemamodel.ManagedData, rows []map[string]any) Set {
 // find one table in live; see [LiveTable]. A name that states no schema is the
 // table the server finds for it on the search path of names, or else one in the
 // default schema. A table of that name in a schema outside the path is not the
-// declared one, also when it is the only one there is yet. Declarations of one table that state different key columns are
-// an error naming both sources, because a row cannot be matched on two keys. A
-// row two of them declare is [Compare]'s to refuse.
+// declared one, also when it is the only one there is yet.
+//
+// Declarations of one table that state different key columns are an error naming
+// both sources, because a row cannot be matched on two keys. A row two of them
+// declare is [Compare]'s to refuse.
 func Join(sets []Set, live *catalog.Database, names identifier.Semantics) ([]Set, error) {
 	joined := make([]Set, 0, len(sets))
 	index := make(map[[2]string]int, len(sets))

@@ -158,11 +158,18 @@ backfill, and in any spelling SQLite accepts, such as
 `PRAGMA main.foreign_keys('off')`. Foreign keys are then off for the whole
 transaction, for the statements outside the pair too, so no `ON DELETE` or
 `ON UPDATE` action runs in it. Outside the pair, Ptah therefore checks each
-statement that deletes a parent row or changes its key, and refuses the
-transaction at the first one that leaves a child row without its parent. Run
-such a statement in a separate migration, where the action runs, or delete the
-child rows ahead of it. `ptah migrations up --tx-mode all` runs all pending files
-in one transaction, so there a separate file does not help.
+statement that deletes a parent row or changes its key, directly or through a
+trigger. It refuses the transaction at the first statement that leaves a child
+row with the old key, also where another parent row has taken that key, as after
+`UPDATE parent SET id = id - 1`. Run such a statement in a separate migration,
+where the action runs, or change the child rows ahead of it. `ptah migrations up
+--tx-mode all` runs all pending files in one transaction, so there a separate
+file does not help.
+
+A `DROP TABLE` outside the pair is refused while rows of another table reference
+the dropped one. Outside a transaction, SQLite deletes those rows or refuses the
+drop. Put the whole rebuild between the pragmas, or delete the child rows first
+to remove the table.
 
 In a Go program, a transaction from `SchemaWriter().BeginTransaction` does the
 same when the pragma is its first statement, as it is in a generated plan. A

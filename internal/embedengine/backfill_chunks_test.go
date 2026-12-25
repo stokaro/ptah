@@ -1,12 +1,15 @@
 package embedengine_test
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/embedengine"
 	"ptah.run/internal/embedgen"
 	"ptah.run/internal/embedrun"
 	"ptah.run/internal/embedstore"
@@ -171,4 +174,67 @@ func TestBackfill_CountsTheTokensOfAnUnfinishedRow(t *testing.T) {
 	c.Assert(stored.Progress.RowsEmbedded, qt.Equals, int64(4))
 	c.Assert(stored.Progress.ProviderPromptTokens, qt.Equals, int64(6))
 	c.Assert(stored.Progress.ProviderUsageBatches, qt.Equals, int64(2))
+}
+
+// TestBackfill_CountsTheTokensOfARefusedCommit keeps the tokens of the three
+// requests whose vectors the target did not take.
+func TestBackfill_CountsTheTokensOfARefusedCommit(t *testing.T) {
+	c := qt.New(t)
+	h := chunkedHarness(c, 2)
+	h.provider.reportsUsageOn = []int{1, 2, 3, 4, 5}
+	h.target.failOn = 2
+
+	_, _, err := h.engine.Backfill(t.Context(), "run-1")
+
+	c.Assert(err, qt.ErrorMatches, `target: .*`)
+	stored, err := h.store.Run(t.Context(), "run-1")
+	c.Assert(err, qt.IsNil)
+	c.Assert(stored.Cursor, qt.DeepEquals, []string{"2"})
+	c.Assert(stored.Progress.RowsEmbedded, qt.Equals, int64(4))
+	c.Assert(stored.Progress.ProviderPromptTokens, qt.Equals, int64(9))
+}
+
+// TestBackfill_CountsTheTokensOfAnInterruptedRow interrupts the run at the
+// second request of the third row. The run is not failed, and the tokens of the
+// first request are counted, unless another worker holds the run by then.
+func TestBackfill_CountsTheTokensOfAnInterruptedRow(t *testing.T) {
+	tests := []struct {
+		name       string
+		takeovers  int
+		wantTokens int64
+	}{
+		{name: "this worker holds the run", wantTokens: 6},
+		{name: "another worker took the run over", takeovers: 1, wantTokens: 4},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			h := chunkedHarness(c, 2)
+			h.provider.reportsUsageOn = []int{1, 2, 3}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			nothing := func() {}
+			interrupt := func() {
+				for range test.takeovers {
+					_, _, err := h.store.ClaimRun(t.Context(), "run-1", "worker-b", time.Now().Add(time.Hour))
+					c.Check(err, qt.IsNil)
+				}
+				cancel()
+			}
+			requests := []func(){nothing, nothing, nothing, interrupt}
+			h.provider.beforeEmbed = func() {
+				requests[0]()
+				requests = requests[1:]
+			}
+
+			_, _, err := h.engine.Backfill(ctx, "run-1")
+
+			c.Assert(err, qt.ErrorIs, embedengine.ErrAborted)
+			stored, err := h.store.Run(t.Context(), "run-1")
+			c.Assert(err, qt.IsNil)
+			c.Assert(stored.Status, qt.Equals, embedrun.StatusRunning)
+			c.Assert(stored.Cursor, qt.DeepEquals, []string{"2"})
+			c.Assert(stored.Progress.ProviderPromptTokens, qt.Equals, test.wantTokens)
+		})
+	}
 }

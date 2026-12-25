@@ -180,15 +180,16 @@ func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args
 	if err := w.rename.before(ctx, w.tx, sqlExpr); err != nil {
 		return err
 	}
-	check, err := w.session.watch(ctx, w.tx, sqlExpr)
-	if err != nil {
-		return err
-	}
-	if _, err := w.tx.ExecContext(ctx, sqlExpr, args...); err != nil {
-		return fmt.Errorf("sqlite: SQL execution failed: %w\nSQL: %s", err, sqlExpr)
-	}
-	if check != nil {
-		return check()
+	for _, statement := range w.session.statements(sqlExpr, args) {
+		err := w.session.execute(ctx, w.tx, statement, func() error {
+			if _, err := w.tx.ExecContext(ctx, statement, args...); err != nil {
+				return fmt.Errorf("sqlite: SQL execution failed: %w\nSQL: %s", err, statement)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -208,7 +209,9 @@ func (w *transactionWriter) ResetSessionSettings(ctx context.Context) error {
 	if w.tx == nil {
 		return fmt.Errorf("transaction is closed")
 	}
-	w.session.endFile()
+	if err := w.session.endFile(ctx, w.tx); err != nil {
+		return err
+	}
 	return w.rename.reset(ctx, w.tx)
 }
 

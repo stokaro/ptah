@@ -22,19 +22,19 @@ func TestCompute_ADesiredKeyDeclaredTwice_FailurePath(t *testing.T) {
 			name:    "one column",
 			keys:    []string{"code"},
 			desired: []datadiff.Row{{"code": "a", "name": "A"}, {"code": "b"}, {"code": "a", "name": "other"}},
-			wantErr: `datadiff: desired rows 1 and 3 both declare the key code=a`,
+			wantErr: `datadiff: two desired rows declare the key code=a`,
 		},
 		{
 			name:    "the same row twice",
 			keys:    []string{"code"},
 			desired: []datadiff.Row{{"code": "a"}, {"code": "a"}},
-			wantErr: `datadiff: desired rows 1 and 2 both declare the key code=a`,
+			wantErr: `datadiff: two desired rows declare the key code=a`,
 		},
 		{
 			name:    "a composite key",
 			keys:    []string{"tenant", "code"},
 			desired: []datadiff.Row{{"tenant": 1, "code": "a"}, {"tenant": 2, "code": "a"}, {"tenant": 2, "code": "a"}},
-			wantErr: `datadiff: desired rows 2 and 3 both declare the key tenant=2, code=a`,
+			wantErr: `datadiff: two desired rows declare the key tenant=2, code=a`,
 		},
 	}
 	for _, test := range tests {

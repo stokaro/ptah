@@ -51,7 +51,6 @@ func TestTransactionRefusesAStatementThatLeavesItsChildren_FailurePath(t *testin
 		`UPDATE OR REPLACE parent SET u = 'x' WHERE id = 2`,
 		`WITH gone (id) AS (SELECT 1) DELETE FROM parent WHERE id IN (SELECT id FROM gone)`,
 		`INSERT INTO removed VALUES (1)`,
-		`DROP TABLE parent`,
 	} {
 		t.Run(statement, func(t *testing.T) {
 			c := qt.New(t)
@@ -61,7 +60,7 @@ func TestTransactionRefusesAStatementThatLeavesItsChildren_FailurePath(t *testin
 
 			err := executeAll(t, tx, []string{statement, pragmaOff, pragmaOn})
 
-			c.Assert(err, qt.ErrorMatches, `(?s)sqlite: the statement leaves rows that violate a foreign key: .* of child violate the foreign key to parent.*`+
+			c.Assert(err, qt.ErrorMatches, `(?s)sqlite: the statement removes or changes a key that other rows still hold: [12] row\(s\) of child reference parent; .*`+
 				`run the statement in a transaction without the pragma\nSQL: `+regexp.QuoteMeta(statement))
 			c.Assert(tx.Rollback(), qt.IsNil)
 			c.Assert(scalar(t, db, childKeys), qt.Equals, seededKeys)
@@ -84,7 +83,7 @@ func TestTransactionRefusesToExchangeParentKeys_FailurePath(t *testing.T) {
 		pragmaOff, pragmaOn,
 	})
 
-	c.Assert(err, qt.ErrorMatches, `(?s).*1 row\(s\) of child violate the foreign key to parent;.*SQL: UPDATE parent SET id = 100 WHERE id = 1`)
+	c.Assert(err, qt.ErrorMatches, `(?s).*1 row\(s\) of child reference parent;.*SQL: UPDATE parent SET id = 100 WHERE id = 1`)
 }
 
 // TestTransactionTakesAStatementThatKeepsTheKeys_HappyPath runs statements
@@ -222,6 +221,64 @@ func TestTransactionRefusesOneMoreRowWithoutItsParent_FailurePath(t *testing.T) 
 			err := tx.Commit()
 
 			c.Assert(err, qt.ErrorMatches, `sqlite: the transaction leaves rows that violate a foreign key: `+test.want)
+		})
+	}
+}
+
+// TestTransactionKeepsRowsThatHadNoParent_Renamed renames what identifies the
+// foreign key of such rows on one side of it, or changes the type their key is
+// stored in.
+func TestTransactionKeepsRowsThatHadNoParent_Renamed(t *testing.T) {
+	for name, statements := range map[string][]string{
+		"column": {`ALTER TABLE plain RENAME COLUMN parent_id TO owner_id`},
+		"table":  {`ALTER TABLE plain RENAME TO simple`},
+		"both":   {`ALTER TABLE plain RENAME COLUMN parent_id TO owner_id`, `ALTER TABLE plain RENAME TO simple`},
+		"parent": {`ALTER TABLE parent RENAME TO owner`},
+		"type": {
+			pragmaOff, `CREATE TABLE new_plain (parent_id TEXT REFERENCES parent(id))`, `INSERT INTO new_plain SELECT * FROM plain`,
+			`DROP TABLE plain`, `ALTER TABLE new_plain RENAME TO plain`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			db := openRebuildDB(t)
+			db.SetMaxOpenConns(1)
+			seedOrphans(t, db)
+			tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+
+			c.Assert(executeAll(t, tx, append(statements, pragmaOff, pragmaOn)), qt.IsNil)
+
+			c.Assert(tx.Commit(), qt.IsNil)
+		})
+	}
+}
+
+// TestTransactionRefusesToTradeRowsWithoutAParent_FailurePath removes the rows
+// that had no parent and loses the parent of others, so that their number
+// stays the same. One table has no rowid, and the columns of another take
+// every name of it.
+func TestTransactionRefusesToTradeRowsWithoutAParent_FailurePath(t *testing.T) {
+	for _, table := range []string{
+		`CREATE TABLE link (parent_id INT PRIMARY KEY REFERENCES parent(id)) WITHOUT ROWID`,
+		`CREATE TABLE link (parent_id INT REFERENCES parent(id), rowid, _rowid_, oid)`,
+	} {
+		t.Run(table, func(t *testing.T) {
+			c := qt.New(t)
+			db := openRebuildDB(t)
+			db.SetMaxOpenConns(1)
+			seedReferencedKeys(t, db)
+			execSQL(t, db, pragmaOff)
+			execSQL(t, db, table+`; INSERT INTO link (parent_id) VALUES (1), (77)`)
+			execSQL(t, db, pragmaOn)
+			tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+			c.Assert(executeAll(t, tx, []string{
+				pragmaOff, `DELETE FROM link WHERE parent_id = 77`, `DELETE FROM parent WHERE id = 1`, `DELETE FROM child WHERE id = 1`, pragmaOn,
+			}), qt.IsNil)
+
+			err := tx.Commit()
+
+			c.Assert(err, qt.ErrorMatches,
+				`sqlite: the transaction leaves rows that violate a foreign key: 1 row\(s\) of link violate the foreign key to parent`)
 		})
 	}
 }

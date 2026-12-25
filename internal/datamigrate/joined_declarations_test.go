@@ -95,7 +95,7 @@ func TestGenerate_TwoDeclarationsOfOneTable_FailurePath(t *testing.T) {
 		second    string
 		wantErr   string
 	}{
-		{name: "one row in both", secondKey: "code", second: "- {code: a, name: other}\n", wantErr: `(?s).*a\.yaml, b\.yaml: datadiff: desired rows 1 and 2 both declare the key code=a`},
+		{name: "one row in both", secondKey: "code", second: "- {code: a, name: other}\n", wantErr: `(?s).*a\.yaml, b\.yaml: datadiff: two desired rows declare the key code=a`},
 		{name: "different keys", secondKey: "name", second: "- {code: b, name: B}\n", wantErr: `(?s).*a\.yaml.*b\.yaml.*`},
 	}
 	for _, test := range tests {

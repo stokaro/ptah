@@ -98,6 +98,7 @@ var sqlitePragmaRefused = []struct {
 	{name: "a deleted parent ahead of the pair", body: "DELETE FROM parent WHERE id = 1;\n" + sqlitePragmaFiles[0].body},
 	{name: "a deleted parent behind the pair", body: sqlitePragmaFiles[0].body + "DELETE FROM parent WHERE id = 1;\n"},
 	// Every child has a parent again at the end, and it is the wrong one.
+	{name: "keys that move by one", body: "UPDATE parent SET id = id - 1;\n" + sqlitePragmaFiles[0].body},
 	{name: "two parents that exchange their keys", body: "UPDATE parent SET id = 100 WHERE id = 1;\nUPDATE parent SET id = 1 WHERE id = 2;\n" +
 		"UPDATE parent SET id = 2 WHERE id = 100;\n" + sqlitePragmaFiles[0].body},
 }
@@ -123,7 +124,7 @@ func TestSQLiteMigrationKeepsReferencingRows_FailurePathE2E(t *testing.T) {
 
 					c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
 					db := openSQLitePragmaDatabase(c, path)
-					c.Assert(run.Stderr, qt.Contains, "1 row(s) of child violate the foreign key to parent")
+					c.Assert(run.Stderr, qt.Contains, "row(s) of child reference parent")
 					c.Assert(run.Stderr, qt.Contains, "run the statement in a transaction without the pragma")
 					c.Assert(readSQLiteCount(c, db, "SELECT count(*) FROM parent"), qt.Equals, 2)
 					c.Assert(readSQLiteCount(c, db, "SELECT count(*) FROM child WHERE parent_id = id"), qt.Equals, 2)
@@ -199,7 +200,7 @@ func TestSQLiteEditedPlanKeepsReferencingRows_FailurePathE2E(t *testing.T) {
 	run, db := applyEditedSQLitePlan(c, "DELETE FROM parent WHERE id = 1;")
 
 	c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
-	c.Assert(run.Stderr, qt.Contains, "1 row(s) of child violate the foreign key to parent")
+	c.Assert(run.Stderr, qt.Contains, "1 row(s) of child reference parent")
 	c.Assert(readSQLiteCount(c, db, "SELECT count(*) FROM parent"), qt.Equals, 2)
 	c.Assert(readSQLiteCount(c, db, "SELECT count(*) FROM child WHERE parent_id = id"), qt.Equals, 2)
 }

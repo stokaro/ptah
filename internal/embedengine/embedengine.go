@@ -456,7 +456,8 @@ func (e *Engine) commitProgress(
 		// The vectors and the checkpoint were one transaction, so neither
 		// landed. The in-memory run has already advanced past them, which is
 		// why the store's copy is what gets reloaded rather than trusted here.
-		return e.fail(ctx, run, token, "target", err)
+		// The tokens are spent all the same.
+		return e.failAfter(ctx, run, token, "target", err, outcome)
 	}
 	// The transaction this records has already committed, so the event is
 	// written on a context neither the caller's cancellation nor its deadline
@@ -548,8 +549,9 @@ func (e *Engine) fail(
 }
 
 // failAfter is [Engine.fail] for a run that spent tokens since its last
-// checkpoint: chunks embedded for a source row whose other chunks failed are
-// not stored, and what the provider counted for them is.
+// checkpoint. The chunks embedded with them are not stored, because another
+// chunk of their source row failed or the commit did. What the provider counted
+// for them is.
 func (e *Engine) failAfter(
 	ctx context.Context, run embedrun.Run, token int64, class string, cause error, spent embedrun.BatchOutcome,
 ) (embedrun.Run, error) {
@@ -567,7 +569,7 @@ func (e *Engine) failAfter(
 	// `http.Client.Timeout` and surfaces as a deadline on the request alone. A
 	// request that timed out is a provider problem and must keep saying so.
 	if interrupted := ctx.Err(); interrupted != nil {
-		return e.reload(context.WithoutCancel(ctx), run.ID, errors.Join(ErrAborted, interrupted))
+		return e.abort(context.WithoutCancel(ctx), run.ID, token, errors.Join(ErrAborted, interrupted), spent)
 	}
 
 	// Everything below records what happened, on a context the caller's
@@ -610,6 +612,24 @@ func (e *Engine) failAfter(
 		return stored, errors.Join(cause, err)
 	}
 	return stored, fmt.Errorf("%s: %w", class, cause)
+}
+
+// abort stops a run that was interrupted. The run stays at its last checkpoint,
+// and the tokens spent since then are counted. Where another worker has taken
+// the run over, its counters are left alone.
+func (e *Engine) abort(
+	ctx context.Context, runID string, token int64, cause error, spent embedrun.BatchOutcome,
+) (embedrun.Run, error) {
+	stored, cause := e.reload(ctx, runID, cause)
+	if !spent.UsageReported || stored.Fence(token) != nil {
+		return stored, cause
+	}
+	stored.AddUsage(spent)
+	stored.UpdatedAt = e.now()
+	if err := e.Store.SaveRun(ctx, stored); err != nil {
+		return stored, errors.Join(cause, fmt.Errorf("count the tokens spent: %w", err))
+	}
+	return stored, cause
 }
 
 // reload returns what the store holds, with the reason the loop stopped.

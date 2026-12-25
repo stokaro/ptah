@@ -178,14 +178,18 @@ func truthy(value string) bool {
 }
 
 // unquote returns name without the quotes SQLite accepts around a name or a
-// value.
+// value. A quote written twice inside them stands for one; a name in brackets
+// has no such form.
 func unquote(name string) string {
 	if len(name) < 2 {
 		return name
 	}
+	inner := name[1 : len(name)-1]
 	switch name[0] {
-	case '\'', '"', '`', '[':
-		return name[1 : len(name)-1]
+	case '\'', '"', '`':
+		return strings.ReplaceAll(inner, name[:1]+name[:1], name[:1])
+	case '[':
+		return inner
 	}
 	return name
 }

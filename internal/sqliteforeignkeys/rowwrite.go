@@ -10,13 +10,12 @@ import (
 type RowWrite struct {
 	// Table is the written table, without quotes and without its schema.
 	Table string
-	// Removes reports that the statement can take a row away: a DELETE, a write
-	// that replaces the row it conflicts with, or a DROP TABLE, which deletes
-	// the rows first.
-	Removes bool
-	// Assigned holds every word of the statement's SET clause, without quotes:
-	// the assigned columns, and whatever the values name.
-	Assigned []string
+	// Adds reports a statement that only adds rows: an INSERT that neither
+	// replaces the row it conflicts with nor updates it.
+	Adds bool
+	// Replaces reports OR REPLACE, or REPLACE itself, which deletes the rows
+	// the new one conflicts with.
+	Replaces bool
 }
 
 // Setting reports the value statement gives the foreign_keys setting, and
@@ -26,15 +25,12 @@ func Setting(statement string) (enabled, ok bool) {
 }
 
 // ReadRowWrite reads the INSERT, UPDATE, DELETE or REPLACE that statement is,
-// with or without a WITH clause ahead of it, or the DROP TABLE, and answers
-// false for any other statement.
+// with or without a WITH clause ahead of it, and answers false for any other
+// statement.
 func ReadRowWrite(statement string) (RowWrite, bool) {
 	tokens := significantTokens(statement)
 	if len(tokens) == 0 {
 		return RowWrite{}, false
-	}
-	if strings.EqualFold(tokens[0], "drop") {
-		return readDropTable(tokens)
 	}
 	if strings.EqualFold(tokens[0], "with") {
 		start := indexAtTopLevel(tokens, "insert", "update", "delete", "replace", "select", "values")
@@ -47,46 +43,44 @@ func ReadRowWrite(statement string) (RowWrite, bool) {
 	if !slices.Contains([]string{"insert", "update", "delete", "replace"}, verb) {
 		return RowWrite{}, false
 	}
-	write := RowWrite{Removes: verb == "delete" || verb == "replace"}
+	write := RowWrite{Replaces: verb == "replace"}
 	rest := tokens[1:]
-	if len(rest) > 2 && strings.EqualFold(rest[0], "or") {
-		write.Removes = write.Removes || strings.EqualFold(rest[1], "replace")
+	if len(rest) > 1 && strings.EqualFold(rest[0], "or") {
+		write.Replaces = write.Replaces || strings.EqualFold(rest[1], "replace")
 		rest = rest[2:]
 	}
+	write.Adds = verb == "insert" && !write.Replaces && indexAtTopLevel(rest, "set") < 0
 	if verb != "update" && len(rest) > 0 {
 		rest = rest[1:] // INTO or FROM
-	}
-	if len(rest) > 2 && rest[1] == "." {
-		rest = rest[2:]
 	}
 	if len(rest) == 0 {
 		return RowWrite{}, false
 	}
-	write.Table = unquote(rest[0])
-	if set := indexAtTopLevel(rest, "set"); set >= 0 {
-		assigned := rest[set+1:]
-		if end := indexAtTopLevel(assigned, "where", "from", "returning", "order", "limit"); end >= 0 {
-			assigned = assigned[:end]
-		}
-		for _, token := range assigned {
-			write.Assigned = append(write.Assigned, unquote(token))
-		}
-	}
+	write.Table = readTableName(rest)
 	return write, true
 }
 
-func readDropTable(tokens []string) (RowWrite, bool) {
-	if len(tokens) < 3 || !strings.EqualFold(tokens[1], "table") {
-		return RowWrite{}, false
+// ReadDropTable reads the table a DROP TABLE names, and answers false for any
+// other statement.
+func ReadDropTable(statement string) (table string, ok bool) {
+	tokens := significantTokens(statement)
+	if len(tokens) < 3 || !strings.EqualFold(tokens[0], "drop") || !strings.EqualFold(tokens[1], "table") {
+		return "", false
 	}
 	name := tokens[2:]
 	if len(name) > 2 && strings.EqualFold(name[0], "if") && strings.EqualFold(name[1], "exists") {
 		name = name[2:]
 	}
-	if len(name) > 2 && name[1] == "." {
-		name = name[2:]
+	return readTableName(name), true
+}
+
+// readTableName reads the name that starts at the first of tokens, without
+// its schema and its quotes.
+func readTableName(tokens []string) string {
+	if len(tokens) > 2 && tokens[1] == "." {
+		return unquote(tokens[2])
 	}
-	return RowWrite{Table: unquote(name[0]), Removes: true}, true
+	return unquote(tokens[0])
 }
 
 // indexAtTopLevel returns the position of the first of words in tokens that
