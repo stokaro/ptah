@@ -404,8 +404,9 @@ END;`,
 // Every text column Ptah can write as an empty string is nullable, because
 // Oracle stores ” as NULL: a NOT NULL description would refuse a migration
 // that has none, and the migrator reads the NULL back as ”. The revision text
-// is a CLOB, which refuses COALESCE with ” (ORA-00932), and partial_hashes is
-// a CLOB that takes the JSON document as bytes (stokaro/ptah#3298).
+// is a CLOB, which refuses COALESCE with ” (ORA-00932). partial_hashes is a
+// CLOB as well, so its JSON document is bound as text: a CLOB takes bytes and
+// stores their hexadecimal digits, which no reader decodes.
 //
 // Oracle 21 has no IF NOT EXISTS, so each CREATE TABLE runs inside a PL/SQL
 // block that ignores ORA-00955, "name is already used by an existing object";
@@ -555,6 +556,7 @@ END;`,
 		},
 		FirstRow:          "fetch",
 		EmptyStringIsNull: true,
+		JSONAsText:        true,
 		Update:            updateRevision,
 		Respell:           respellRevision(),
 		UpsertTag: `MERGE INTO {table} target
