@@ -86,6 +86,20 @@ type Options struct {
 	// is refused.
 	SchemaNames SchemaNames
 
+	// RunSchema, where set, is the one schema the run is limited to. The
+	// document's objects in it are named without it, as a SQL schema file
+	// names them, so the statements written for them apply in whatever schema
+	// the connection is in. The schema block keeps the name, and so does a
+	// reference to the schema itself, such as a grant on it, or an
+	// extension's installation schema.
+	RunSchema string
+
+	// RunSchemaName is the name the documents of the load give the run's
+	// schema where that differs from RunSchema, such as an HCL schema named
+	// for one database and planned against another. Every reference to it is
+	// read as RunSchema.
+	RunSchemaName string
+
 	// Vars supplies values for the file's `variable` blocks, spelled the way
 	// `--var` spells them: one entry per flag occurrence, each entry a
 	// comma-separated list of name=value assignments.
@@ -195,6 +209,8 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 		refContext:      columnRefContext(body),
 		declaredSchemas: schemaBlockNames(schemaBlocks),
 		loadSchemaNames: opts.SchemaNames,
+		runSchema:       opts.RunSchema,
+		runSchemaName:   opts.RunSchemaName,
 		vocabulary:      opts.CoverageVocabulary,
 		owners:          opts.HCL.ForDialect(cmp.Or(opts.Dialect, opts.HCL.Dialect())),
 		dialect:         cmp.Or(opts.Dialect, opts.HCL.Dialect()),
@@ -435,6 +451,10 @@ type parser struct {
 	loadSchemaNames SchemaNames
 	// schemaRefErr is the first reference the load answers two ways.
 	schemaRefErr error
+	// runSchema and runSchemaName are [Options.RunSchema] and
+	// [Options.RunSchemaName].
+	runSchema     string
+	runSchemaName string
 	// pendingForeignRefs holds the foreign key targets that can only be read
 	// once every table block is known; see [parser.resolveDocumentTableRefs].
 	pendingForeignRefs []pendingForeignRef
@@ -602,6 +622,7 @@ func (p *parser) parseSchema(block *hclsyntax.Block) error {
 	}
 	// Two blocks of one label naming two schemas leave every reference to the
 	// label meaning either.
+	name = p.aliased(name)
 	if first := p.schemaName(block.Labels[0]); first != name {
 		return p.blockError(block, "schema %q names %q here and %q in an earlier block of the same label",
 			block.Labels[0], name, first)
@@ -635,7 +656,7 @@ func (p *parser) enumLabels(block *hclsyntax.Block) (tableLabels, error) {
 	}
 	switch len(block.Labels) {
 	case 1:
-		return tableLabels{schema: schemaAttr, name: block.Labels[0]}, nil
+		return tableLabels{schema: p.unqualified(schemaAttr), name: block.Labels[0]}, nil
 	case 2:
 		schema, agreed := p.labelSchema(block.Labels[0], schemaAttr)
 		if !agreed {
@@ -645,7 +666,7 @@ func (p *parser) enumLabels(block *hclsyntax.Block) (tableLabels, error) {
 				block.Labels[1], schemaAttr,
 			)
 		}
-		return tableLabels{schema: schema, name: block.Labels[1]}, nil
+		return tableLabels{schema: p.unqualified(schema), name: block.Labels[1]}, nil
 	default:
 		return tableLabels{}, p.blockError(block, "enum block requires one or two labels")
 	}
@@ -795,13 +816,13 @@ func (p *parser) tableLabels(block *hclsyntax.Block) (tableLabels, error) {
 	}
 	switch len(block.Labels) {
 	case 1:
-		return tableLabels{schema: schemaAttr, name: block.Labels[0]}, nil
+		return tableLabels{schema: p.unqualified(schemaAttr), name: block.Labels[0]}, nil
 	case 2:
 		schema, agreed := p.labelSchema(block.Labels[0], schemaAttr)
 		if !agreed {
 			return tableLabels{}, p.blockError(block, "table %q schema label conflicts with schema attribute %q", block.Labels[1], schemaAttr)
 		}
-		return tableLabels{schema: schema, name: block.Labels[1]}, nil
+		return tableLabels{schema: p.unqualified(schema), name: block.Labels[1]}, nil
 	default:
 		return tableLabels{}, p.blockError(block, "table block requires one or two labels")
 	}
@@ -2465,7 +2486,7 @@ func (p *parser) checkTableQualifier(block *hclsyntax.Block, labels tableLabels)
 	if strings.TrimSpace(qualifier) == "" {
 		return p.blockError(block, "table %q qualifier names nothing", labels.name)
 	}
-	if qualifier == labels.schema || p.schemaName(qualifier) == labels.schema {
+	if qualifier == labels.schema || p.unqualified(p.schemaName(qualifier)) == labels.schema {
 		return nil
 	}
 	return p.blockError(block,
@@ -2786,7 +2807,10 @@ func (p *parser) typeReferenceName(raw string) (string, bool) {
 	}
 	// A type named with its schema names that schema's block.
 	if schema, typeName, qualified := strings.Cut(name, "."); qualified {
-		name = p.schemaName(schema) + "." + typeName
+		name = typeName
+		if schema = p.unqualified(p.schemaName(schema)); schema != "" {
+			name = schema + "." + typeName
+		}
 	}
 	return name, true
 }

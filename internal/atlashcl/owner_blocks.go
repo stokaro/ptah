@@ -74,7 +74,7 @@ func (p *parser) claimOwnerBlock(block *hclsyntax.Block, shape hclext.Shape) err
 	if err != nil {
 		return err
 	}
-	if _, written := block.Body.Attributes["schema"]; written && listsSchemaReference(shape) {
+	if _, written := block.Body.Attributes["schema"]; written && listsSchemaReference(shape) && schema != "" {
 		// The naming read the reference already, and an attribute is
 		// evaluated once: a print() call in it prints once.
 		values["schema"] = hclext.Value{Kind: hclext.Ref, Reference: &hclext.Reference{Kind: "schema", Name: schema}}
@@ -173,17 +173,21 @@ func (p *parser) ownerName(block *hclsyntax.Block, shape hclext.Shape) (schema, 
 		return "", name, err
 	}
 	if listsSchemaReference(shape) {
-		return p.referencedSchemaAndName(block)
+		schema, name, err = p.referencedSchemaAndName(block)
+	} else {
+		schema, name, err = p.declaredSchemaAndName(block, block.Type)
+		if ref, ok := tableref.Parse(name); err == nil && ok && ref.Qualified &&
+			naming == hclext.SchemaAndQualifiedName && strings.TrimSpace(schema) == "" {
+			schema, name = ref.Schema, ref.Name
+		}
 	}
-	schema, name, err = p.objectSchemaAndName(block, block.Type)
-	if err != nil {
-		return "", "", err
+	// A type is named without the run's schema as the columns that use it are;
+	// see [Options.RunSchema]. Another object keeps the schema, which may be
+	// where it is installed.
+	if shape.Block.DeclaresType {
+		schema = p.unqualified(schema)
 	}
-	if ref, ok := tableref.Parse(name); ok && ref.Qualified && naming == hclext.SchemaAndQualifiedName &&
-		strings.TrimSpace(schema) == "" {
-		schema, name = ref.Schema, ref.Name
-	}
-	return schema, name, nil
+	return schema, name, err
 }
 
 // readsSchema reports whether a naming reads a `schema` attribute of its own.
@@ -574,7 +578,7 @@ func (p *parser) referenceElement(expr hclsyntax.Expression, refers string) (hcl
 		}
 		return hclext.Reference{Kind: refers, Name: name}, "", true
 	}
-	return hclext.Reference{Kind: refers, Schema: p.schemaName(parts[0]), Name: parts[1]}, "", true
+	return hclext.Reference{Kind: refers, Schema: p.unqualified(p.schemaName(parts[0])), Name: parts[1]}, "", true
 }
 
 // stringReference reads an expression that evaluates to a string in ctx as
@@ -674,7 +678,7 @@ func (p *parser) addOwnerDeclarations(declarations []hclext.Declaration) error {
 			return err
 		}
 		if declaration.TableSetting != nil {
-			p.tableSettings = append(p.tableSettings, TableSetting{Schema: claim.match.Claim.Schema, Table: claim.match.Claim.Name,
+			p.tableSettings = append(p.tableSettings, TableSetting{Schema: p.unqualified(claim.match.Claim.Schema), Table: claim.match.Claim.Name,
 				Block: claim.block.Type, Position: claim.block.TypeRange.String(), Value: declaration.TableSetting,
 				Dialect: declaration.TableSettingDialect})
 		}

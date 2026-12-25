@@ -37,6 +37,16 @@ const schemaNameAttr = "name"
 // without a `name` attribute takes its label.
 type SchemaNames map[string][]string
 
+// Distinct lists every name the blocks give, each once, sorted.
+func (n SchemaNames) Distinct() []string {
+	var names []string
+	for _, declared := range n {
+		names = append(names, declared...)
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
 // Add records that a block labeled label names name.
 func (n SchemaNames) Add(label, name string) {
 	if !slices.Contains(n[label], name) {
@@ -124,10 +134,34 @@ func (p *parser) schemaBlockName(block *hclsyntax.Block) (string, error) {
 	return value.AsString(), nil
 }
 
+// aliased is a schema name as the run reads it: the run's schema where the
+// documents give it another name; see [Options.RunSchemaName].
+func (p *parser) aliased(name string) string {
+	if p.runSchemaName != "" && name == p.runSchemaName {
+		return p.runSchema
+	}
+	return name
+}
+
+// unqualified is the schema an object of schema is named with: none for the
+// run's one schema; see [Options.RunSchema].
+func (p *parser) unqualified(schema string) string {
+	if p.runSchema != "" && schema == p.runSchema {
+		return ""
+	}
+	return schema
+}
+
 // schemaName is the name of the schema a reference to the block labeled label
-// names. The document's own block decides, and otherwise the blocks the other
-// documents of the load declare. A label no block declares is the name itself.
+// names, as the run reads it. The document's own block decides, and otherwise
+// the blocks the other documents of the load declare. A label no block
+// declares is the name itself.
 func (p *parser) schemaName(label string) string {
+	return p.aliased(p.documentSchemaName(label))
+}
+
+// documentSchemaName is [parser.schemaName] as the documents write it.
+func (p *parser) documentSchemaName(label string) string {
 	if names := p.ownSchemaNames[label]; len(names) > 0 {
 		return names[0]
 	}
@@ -174,7 +208,7 @@ func (p *parser) writtenSchemaName(block *hclsyntax.Block, written string) (stri
 		names = p.loadSchemaNames[written]
 	}
 	if len(names) == 0 || p.declaresSchemaName(written) {
-		return written, nil
+		return p.aliased(written), nil
 	}
 	return "", p.blockError(block,
 		"schema %q is the label of a schema block named %q; write schema = schema.%s to refer to it",
@@ -195,7 +229,7 @@ func (p *parser) refSchema(kind, ref string) string {
 			return tableref.Canonical("", name)
 		}
 	case kind != schemaBlockType && parsed.Qualified:
-		if schema := p.schemaName(parsed.Schema); schema != parsed.Schema {
+		if schema := p.unqualified(p.schemaName(parsed.Schema)); schema != parsed.Schema {
 			return tableref.Canonical(schema, parsed.Name)
 		}
 	}

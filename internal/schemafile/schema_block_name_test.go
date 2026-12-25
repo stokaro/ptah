@@ -101,3 +101,49 @@ func qualifiedTableNames(db *schemamodel.Database) []string {
 	}
 	return names
 }
+
+// A load limited to one schema reads the HCL objects in it without the
+// schema's name, and an engine whose schemas are databases reads the
+// document's only schema as that one (stokaro/ptah#8411).
+func TestUnqualifiedRunSchema_HappyPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		dialect string
+		scope   string
+		schema  string
+		options schemafile.Options
+		want    []string
+	}{
+		{name: "the schema the URL names", dialect: "postgres", scope: "public", schema: "public", want: []string{"users"}},
+		{name: "a database named otherwise", dialect: "mariadb", scope: "dev", schema: "app", want: []string{"users"}},
+		{name: "the one namespace named otherwise", dialect: "sqlite", scope: "main", schema: "app", want: []string{"users"}},
+		{
+			name: "a --schema run keeps the document's names", dialect: "mariadb", scope: "dev", schema: "app",
+			options: schemafile.Options{RequestedSchemas: []string{"app"}}, want: []string{"app.users"},
+		},
+		{name: "a run limited to nothing", dialect: "postgres", scope: "", schema: "public", want: []string{"public.users"}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			file := filepath.Join(t.TempDir(), "schema.hcl")
+			c.Assert(os.WriteFile(file, []byte(`schema "`+test.schema+`" {}
+table "users" {
+  schema = schema.`+test.schema+`
+  column "id" { type = int }
+}
+`), 0o600), qt.IsNil)
+			options := test.options
+			options.HCL = hclext.None()
+			options.Dialect = test.dialect
+			options.SchemaScope = test.scope
+			options.UnqualifiedRunSchema = true
+
+			db, err := schemafile.LoadSources(t.Context(), []schemafile.Source{{URL: file}}, options)
+
+			c.Assert(err, qt.IsNil)
+			c.Check(qualifiedTableNames(db), qt.DeepEquals, test.want)
+		})
+	}
+}

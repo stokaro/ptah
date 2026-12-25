@@ -355,3 +355,152 @@ func fieldNamed(db *schemamodel.Database, name string) schemamodel.Field {
 	}
 	return schemamodel.Field{}
 }
+
+// runSchemaDocument declares one of each object a schema qualifies, and the
+// references a plan writes (stokaro/ptah#8411).
+const runSchemaDocument = `schema "public" {
+  comment = "standard public schema"
+}
+enum "mood" {
+  schema = schema.public
+  values = ["a", "b"]
+}
+domain "posint" {
+  schema = schema.public
+  type   = int
+}
+table "users" {
+  schema = schema.public
+  column "id" { type = int }
+  column "m" { type = enum.public.mood }
+  primary_key { columns = [column.id] }
+}
+table "pets" {
+  column "owner" { type = int }
+  schema = schema.public
+  foreign_key "fk_owner" {
+    columns     = [column.owner]
+    ref_columns = [table.public.users.column.id]
+  }
+}
+sequence "s" {
+  schema   = schema.public
+  owned_by = table.public.users.column.id
+}
+view "v" {
+  schema     = schema.public
+  as         = "SELECT 1"
+  depends_on = [table.public.users]
+}
+function "f" {
+  schema = schema.public
+  lang   = PLpgSQL
+  return = trigger
+  as     = "BEGIN RETURN NEW; END;"
+}
+trigger "t" {
+  on = table.public.users
+  after { insert = true }
+  execute { function = function.public.f }
+}
+role "reader" {}
+permission {
+  to         = role.reader
+  for        = schema.public
+  privileges = ["USAGE"]
+}
+permission {
+  to         = role.reader
+  for        = table.public.users
+  privileges = ["SELECT"]
+}
+`
+
+func TestRunSchemaNamesObjectsWithoutIt_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	db, err := atlashcl.ParseWithOptions(t.Context(), []byte(runSchemaDocument), "schema.hcl", atlashcl.Options{
+		HCL:       builtintest.Runtime().HCL(),
+		Dialect:   "postgres",
+		RunSchema: "public",
+	})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Schemas, qt.HasLen, 1)
+	c.Check(db.Schemas[0].Name, qt.Equals, "public")
+	c.Check(tableNames(db), qt.ContentEquals, []string{"users", "pets"})
+	c.Assert(db.Enums, qt.HasLen, 1)
+	c.Check(db.Enums[0].Schema, qt.Equals, "")
+	c.Check(fieldNamed(db, "m").Type, qt.Equals, "mood")
+	c.Check(fieldNamed(db, "owner").Foreign, qt.Equals, "users(id)")
+	refs := db.FeatureObjects.Refs()
+	c.Assert(refs, qt.HasLen, 1)
+	c.Check(refs[0].Schema.Authored(), qt.Equals, "")
+	c.Assert(db.Sequences, qt.HasLen, 1)
+	c.Check(db.Sequences[0].Schema, qt.Equals, "")
+	c.Check(db.Sequences[0].OwnedBy, qt.Equals, "users.id")
+	c.Assert(db.Views, qt.HasLen, 1)
+	c.Check(db.Views[0].Name, qt.Equals, "v")
+	c.Check(db.Views[0].DependsOn, qt.DeepEquals, []string{"users"})
+	c.Assert(db.Functions, qt.HasLen, 1)
+	c.Check(db.Functions[0].Name, qt.Equals, "f")
+	c.Assert(db.Triggers, qt.HasLen, 1)
+	c.Check(db.Triggers[0].Table, qt.Equals, "users")
+	c.Check(db.Triggers[0].ExecuteFunction, qt.Equals, "f")
+	c.Assert(db.Grants, qt.HasLen, 2)
+	c.Check(db.Grants[0].OnSchema, qt.Equals, "public")
+	c.Check(db.Grants[1].OnTable, qt.Equals, "users")
+}
+
+// A document's schema named otherwise is read as the run's one, and another
+// schema keeps its name.
+func TestRunSchemaName_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	db, err := atlashcl.ParseWithOptions(t.Context(), []byte(`schema "app" {}
+schema "audit" {}
+table "users" {
+  schema = schema.app
+  column "id" { type = int }
+}
+table "log" {
+  schema = schema.audit
+  column "id" { type = int }
+}
+role "reader" {}
+permission {
+  to         = role.reader
+  for        = schema.app
+  privileges = ["SELECT"]
+}
+`), "schema.hcl", atlashcl.Options{HCL: builtintest.Runtime().HCL(), RunSchema: "dev", RunSchemaName: "app"})
+
+	c.Assert(err, qt.IsNil)
+	c.Check(tableNames(db), qt.ContentEquals, []string{"users", "audit.log"})
+	c.Assert(db.Schemas, qt.HasLen, 2)
+	c.Check(db.Schemas[0].Name, qt.Equals, "dev")
+	c.Assert(db.Grants, qt.HasLen, 1)
+	c.Check(db.Grants[0].OnSchema, qt.Equals, "dev")
+}
+
+// A setting a block of its own gives a table follows the table out of the
+// run's schema, and attaches to it.
+func TestRunSchemaTableSetting_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	db, err := atlashcl.ParseWithOptions(t.Context(), []byte(`schema "public" {}
+table "metrics" {
+  schema = schema.public
+  column "at" { type = timestamptz }
+}
+hypertable "metrics" {
+  schema = schema.public
+  column = "at"
+}
+`), "schema.hcl", atlashcl.Options{HCL: builtintest.Runtime().HCL(), Dialect: "timescaledb", RunSchema: "public"})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Tables, qt.HasLen, 1)
+	c.Check(db.Tables[0].Schema, qt.Equals, "")
+	c.Check(db.Tables[0].Facets.Len(), qt.Equals, 1)
+}

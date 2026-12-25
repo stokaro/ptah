@@ -2090,6 +2090,12 @@ without a dev database, as native `ptah schema diff` does; see
 [Extension environment
 variables](../../reference/extension-variables/#ptah_atlas_diff_without_dev_url).
 
+A `--dev-url` limited to one schema also limits the names the plan writes:
+the objects of that schema are named without it, an HCL file's included, as
+for [`migrate diff`](../migrate-commands/#generate-a-migration-with-migrate-diff).
+That holds where every database side is limited to the same schema; a side
+whose URL names none or another keeps the schema names.
+
 The dev URL selects the dialect and hosts migration-directory replays. When
 `--to` is a database or a migration directory and `--from` is a schema file or
 directory, the `--from` side is also created on the dev database and read back,

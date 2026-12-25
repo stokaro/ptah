@@ -1551,7 +1551,16 @@ func (p *parser) functionArgType(attr *hclsyntax.Attribute) string {
 	return p.optionalRawExpr(attr)
 }
 
+// objectSchemaAndName reads the schema and name of an object block, its schema
+// left out where it is the run's one; see [Options.RunSchema].
 func (p *parser) objectSchemaAndName(block *hclsyntax.Block, blockType string) (schema, name string, err error) {
+	schema, name, err = p.declaredSchemaAndName(block, blockType)
+	return p.unqualified(schema), name, err
+}
+
+// declaredSchemaAndName reads the schema a block's labels or `schema`
+// attribute name, and the object's name.
+func (p *parser) declaredSchemaAndName(block *hclsyntax.Block, blockType string) (schema, name string, err error) {
 	schemaAttr, err := p.schemaAttrName(block)
 	if err != nil {
 		return "", "", err

@@ -51,9 +51,17 @@ sequence "b_seq" {
 }
 `
 
-// undecidedSequencesWarning is the warning a run writes for both sequences.
+// undecidedSequencesWarning is the warning a run writes for both sequences,
+// each named as the run's documents name it.
 const undecidedSequencesWarning = `warning: 2 objects get no planned change because the comparison could not decide them:` +
 	` sequence "public.a_seq", sequence "public.b_seq" (--from records ` + "`ptah:not-described sequence`" +
+	`); PTAH_LOG_LEVEL=debug lists them`
+
+// undecidedBareSequencesWarning is the warning of ptah-compat, which on a dev
+// URL limited to one schema names that schema's objects without it
+// (stokaro/ptah#8411).
+const undecidedBareSequencesWarning = `warning: 2 objects get no planned change because the comparison could not decide them:` +
+	` sequence "a_seq", sequence "b_seq" (--from records ` + "`ptah:not-described sequence`" +
 	`); PTAH_LOG_LEVEL=debug lists them`
 
 // undecidedDiffArgs writes both documents to a directory and returns the
@@ -75,14 +83,22 @@ func undecidedDiffArgs(c *qt.C) []string {
 // TestSchemaDiffNamesEveryUndecidedObjectInOneWarningE2E holds both binaries
 // to one warning line naming both sequences.
 func TestSchemaDiffNamesEveryUndecidedObjectInOneWarningE2E(t *testing.T) {
-	for _, target := range []clirun.Target{clirun.Ptah, clirun.Compat} {
-		t.Run(filepath.Base(string(target)), func(t *testing.T) {
+	tests := []struct {
+		target  clirun.Target
+		warning string
+	}{
+		{target: clirun.Ptah, warning: undecidedSequencesWarning},
+		{target: clirun.Compat, warning: undecidedBareSequencesWarning},
+	}
+
+	for _, test := range tests {
+		t.Run(filepath.Base(string(test.target)), func(t *testing.T) {
 			c := qt.New(t)
 
-			got := clirun.Run(c, target, clirun.Options{Dir: c.TempDir()}, undecidedDiffArgs(c)...)
+			got := clirun.Run(c, test.target, clirun.Options{Dir: c.TempDir()}, undecidedDiffArgs(c)...)
 
 			c.Assert(got.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", got.Stderr))
-			c.Assert(got.Stderr, qt.Equals, undecidedSequencesWarning+"\n")
+			c.Assert(got.Stderr, qt.Equals, test.warning+"\n")
 			c.Assert(got.Stdout, qt.Equals, "Schemas are synced, no changes to be made.\n")
 		})
 	}

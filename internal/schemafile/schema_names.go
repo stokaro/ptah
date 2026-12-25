@@ -5,8 +5,32 @@ import (
 	"path/filepath"
 	"strings"
 
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/atlashcl"
 )
+
+// runSchema is the schema the HCL documents of a load are read without, and the
+// name they give it where that differs; see [Options.UnqualifiedRunSchema].
+//
+// On an engine whose schemas are databases, or with one namespace, a document's
+// only schema is the one database the run reaches whatever it is named, as the
+// pinned Atlas community binary reads it. A run narrowed by --schema, or a
+// composite part that names its schema, keeps the document's names.
+func (o Options) runSchema() (schema, written string) {
+	if !o.UnqualifiedRunSchema || o.SchemaScope == "" {
+		return "", ""
+	}
+	described, _ := platform.Lookup(o.Dialect)
+	if described.Schemas.Selection == descriptor.SchemaSelectionSearchPath ||
+		o.KeepSchemaNames || len(o.RequestedSchemas) > 0 {
+		return o.SchemaScope, ""
+	}
+	if names := o.SchemaNames.Distinct(); len(names) == 1 && names[0] != o.SchemaScope {
+		return o.SchemaScope, names[0]
+	}
+	return o.SchemaScope, ""
+}
 
 // DeclaredSchemaNames reads the names the `schema` blocks of the HCL documents
 // among sources give their labels, so that a reference in one document reaches

@@ -636,12 +636,15 @@ func resolveDesiredState(
 		DialectFromServer: true,
 		// A --to database naming no database is read as the whole server, to
 		// match a dev server; against a dev database it is refused below.
-		ServerScope:        true,
-		DevURL:             devURL,
-		SchemaScope:        schemaScope,
-		SchemaScopeFlag:    schemaScopeFlag,
-		RequestedSchemas:   opts.Schemas,
-		UnrequestedSchemas: opts.UnrequestedSchemas,
+		ServerScope:     true,
+		DevURL:          devURL,
+		SchemaScope:     schemaScope,
+		SchemaScopeFlag: schemaScopeFlag,
+		// The migration files apply to whatever schema the connection is in,
+		// unless --qualifier names one.
+		UnqualifiedRunSchema: opts.Qualifier.IsZero(),
+		RequestedSchemas:     opts.Schemas,
+		UnrequestedSchemas:   opts.UnrequestedSchemas,
 		// A --to database, or a source replayed on the dev database, refuses
 		// the views its read holds no definition of as it becomes the desired
 		// schema; one the run leaves out is not the run's to refuse.

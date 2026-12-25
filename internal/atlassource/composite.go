@@ -118,8 +118,19 @@ func (s Set) resolveCompositeSchema(ctx context.Context, opts ResolveOptions) (S
 	parts := make([]*schemamodel.Database, 0, len(source.Composite))
 	for _, part := range source.Composite {
 		partSet := Set{Flag: s.Flag, Kind: part.Source.Kind, Sources: []Source{part.Source}}
+		partOpts := opts
+		// A labeled part is checked against its label, which a name read as
+		// the run's schema would not answer.
+		partOpts.keepSchemaNames = part.Schema != ""
+		// A pushed artifact names its schema, so the parts beside one keep
+		// theirs too.
+		if slices.ContainsFunc(source.Composite, func(other CompositePart) bool {
+			return other.Source.Kind == KindRemoteSchema
+		}) {
+			partOpts.UnqualifiedRunSchema = false
+		}
 		var loaded *schemamodel.Database
-		err := partSet.resolve(ctx, opts, func(state State, _ *dbschema.DatabaseConnection) error {
+		err := partSet.resolve(ctx, partOpts, func(state State, _ *dbschema.DatabaseConnection) error {
 			if err := valuecontext.BindSource(ctx, opts.Runtime, opts.Dialect, opts.DatabaseURL, state.Schema); err != nil {
 				return err
 			}

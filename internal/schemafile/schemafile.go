@@ -208,6 +208,18 @@ type Options struct {
 	// the names of all of them to each load.
 	SchemaNames atlashcl.SchemaNames
 
+	// UnqualifiedRunSchema names the objects an HCL document declares in the
+	// schema SchemaScope limits the run to without it, as a SQL schema file
+	// names them, so that statements written for them apply in whatever schema
+	// the connection is in; see [atlashcl.Options.RunSchema]. The
+	// Atlas-compatible diffs set it, where no --qualifier names a schema.
+	UnqualifiedRunSchema bool
+
+	// KeepSchemaNames stops an HCL schema named differently from SchemaScope
+	// from being read as it, for a load that checks the names a document
+	// writes, such as a labeled composite part.
+	KeepSchemaNames bool
+
 	// collect gathers the top-level `schema` blocks of every HCL file one load
 	// reached, so the [Options.SchemaScope] gate counts the whole desired state
 	// -- a directory of HCL files, or several --to files -- rather than one file
@@ -700,7 +712,10 @@ func unsupportedByFormat(vocabulary coverage.Vocabulary, kinds ...coverage.Kind)
 func parseSchemaFile(ctx context.Context, resolved string, opts Options) (*schemamodel.Database, error) {
 	switch strings.ToLower(filepath.Ext(resolved)) {
 	case ".hcl":
+		runSchema, runSchemaName := opts.runSchema()
 		return atlashcl.ParseFileWithOptions(ctx, resolved, atlashcl.Options{
+			RunSchema:          runSchema,
+			RunSchemaName:      runSchemaName,
 			Dialect:            opts.Dialect,
 			IgnoreUnknownNames: opts.IgnoreUnknownHCLNames,
 			RecordIgnored:      ignoredNameReporter(ctx, opts.ReportIgnored),

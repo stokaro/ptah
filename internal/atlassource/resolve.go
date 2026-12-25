@@ -192,6 +192,13 @@ type ResolveOptions struct {
 	// Vars supplies values for the `variable` blocks of an HCL schema file, as
 	// `--var` spells them. See [ptah.run/internal/schemafile.Options].
 	Vars []string
+	// UnqualifiedRunSchema names the objects a local HCL schema declares in
+	// the schema SchemaScope limits the run to without it; see
+	// [ptah.run/internal/schemafile.Options.UnqualifiedRunSchema].
+	UnqualifiedRunSchema bool
+	// keepSchemaNames is [schemafile.Options.KeepSchemaNames] for a labeled
+	// composite part.
+	keepSchemaNames bool
 	// ValidateSchema applies a caller-selected policy after any source kind is
 	// fully materialized and before the resolved state is returned. Nil accepts
 	// every schema. The callback is interface-neutral: compatibility adapters
@@ -449,6 +456,8 @@ func (s Set) resolve(ctx context.Context, opts ResolveOptions, finish HoldFunc) 
 			ReportIgnored:         opts.ReportIgnored,
 			SchemaScope:           opts.SchemaScope,
 			SchemaScopeFlag:       opts.SchemaScopeFlag,
+			UnqualifiedRunSchema:  opts.UnqualifiedRunSchema,
+			KeepSchemaNames:       opts.keepSchemaNames,
 			RequestedSchemas:      opts.RequestedSchemas,
 			UnrequestedSchemas:    opts.UnrequestedSchemas,
 			Vars:                  opts.Vars,
