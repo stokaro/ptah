@@ -32,17 +32,33 @@ type sessionEffects struct{}
 // out of the server, and the shared words read them as SQLite's.
 var stateless = []string{
 	"RENAME", "EXCHANGE", "OPTIMIZE", "SYSTEM", "ATTACH", "DETACH", "KILL", "UNDROP", "BACKUP", "RESTORE",
-	"CHECK", "SELECT", "WITH",
+	"CHECK", "SELECT", "WITH", "EXPLAIN", "DESCRIBE", "DESC", "SHOW", "EXISTS",
 }
 
 // SessionEffect reads the statements whose first word only ClickHouse has or
-// reads its own way.
+// reads its own way. EXECUTE AS on its own changes the user of the session, and
+// before a statement the user of that statement alone.
 func (sessionEffects) SessionEffect(_ string, tokens []lexer.Token) migratorext.SessionEffect {
-	if slices.ContainsFunc(stateless, tokens[0].MatchIdentifierValue) {
+	statement := withoutImpersonation(tokens)
+	switch impersonates := len(statement) < len(tokens); {
+	case len(statement) == 0:
+		return migratorext.SessionEffectOnly
+	case slices.ContainsFunc(stateless, statement[0].MatchIdentifierValue):
 		return migratorext.SessionEffectNone
+	case !impersonates:
+		return migratorext.SessionEffectShared
+	case slices.ContainsFunc(changes, statement[0].MatchIdentifierValue) &&
+		!slices.ContainsFunc(statement, func(token lexer.Token) bool { return token.MatchIdentifierValue("TEMPORARY") }):
+		return migratorext.SessionEffectNone
+	default:
+		return migratorext.SessionEffectMixed
 	}
-	return migratorext.SessionEffectShared
 }
+
+// changes are the first words of the statements that change the database and
+// leave nothing in the session. The shared words read them where they start the
+// text, which they do not after EXECUTE AS.
+var changes = []string{"INSERT", "CREATE", "ALTER", "DROP", "TRUNCATE", "DELETE", "UPDATE", "GRANT", "REVOKE"}
 
 type catalog struct{}
 

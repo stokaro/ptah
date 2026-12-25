@@ -1585,13 +1585,21 @@ A ClickHouse `INSERT` that failed can leave rows behind, because the server
 writes them in blocks and runs the views over the table after each block. Ptah
 records a failed statement only where the error proves that no row was written:
 the text has a syntax error, the table does not exist, or, for a MergeTree or
-Memory table with no view over it, the server refused a name in the statement or
-a value of a `VALUES` list. After any other error of an `INSERT` the outcome is
-unknown.
+Memory table with no view over it, the server refused the query before it ran
+it, or a value that stands in the text. After any other error of an `INSERT` the
+outcome is unknown. The same rule holds for these ClickHouse statements:
 
-Inspect the database before repair. Both `repair --resume-from` and `up
---allow-dirty` refuse the row while this marker is present, because the SQL may
-already have committed and neither verb can tell. The refusal holds when the
+- an `ALTER TABLE` that attaches a partition of another table, or updates rows,
+  beside another command: the server can run one command before it refuses the
+  next one;
+- a `CREATE TABLE ... AS SELECT`, a `CLONE AS` and a materialized view with
+  `POPULATE`, when the table is there after the failure. With `IF NOT EXISTS` a
+  second run would skip the statement and leave the table without its rows.
+
+Inspect the database before repair. `up --allow-dirty` refuses the row while
+this marker is present, because the SQL may already have committed, and
+`repair --resume-from` needs `--force` beside it; see
+[Repair a dirty revision state](../maintain-history/#repair-a-dirty-revision-state). The refusal holds when the
 marker sits on the first statement, where the row records no completed
 statement at all: zero says no checkpoint was written, not that nothing ran.
 

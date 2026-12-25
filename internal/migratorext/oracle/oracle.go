@@ -46,7 +46,9 @@ type sessionEffects struct{}
 
 // stateless are the first words of Oracle's own statements that leave nothing
 // in the session.
-var stateless = []string{"RENAME", "PURGE", "AUDIT", "NOAUDIT", "FLASHBACK", "ASSOCIATE", "DISASSOCIATE"}
+var stateless = []string{
+	"RENAME", "PURGE", "AUDIT", "NOAUDIT", "FLASHBACK", "ASSOCIATE", "DISASSOCIATE", "SELECT", "WITH", "EXPLAIN",
+}
 
 // blockSessionState matches, anywhere in a block's text and the literals it
 // runs included, what sets session state that a COMMIT does not take back. A

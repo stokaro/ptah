@@ -9,6 +9,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/dbtarget"
 	"ptah.run/migration/migrator"
 )
 
@@ -94,12 +95,23 @@ func TestMigrateUpRetriesARefusedInsertLive(t *testing.T) {
 		{name: "a syntax error", insert: "INSERT INTO ledger SELECT 1 FROM FROM"},
 		{name: "a broken constraint in a list of values", insert: "INSERT INTO ledger VALUES (1), (2), (11)"},
 		{name: "a value of another type", insert: "INSERT INTO ledger VALUES (1), (2), ('x')"},
+		{name: "a value of another type after a format", insert: `INSERT INTO ledger FORMAT JSONEachRow {"amount": "x"}`},
+		{name: "a constant of another type", insert: "INSERT INTO ledger SELECT 'x'"},
+		{name: "a constant with no conversion", insert: "INSERT INTO ledger SELECT [1]"},
+		{name: "an unknown element of an enum", insert: "INSERT INTO kinds SELECT 'nosuch'"},
+		{name: "arguments of another type", insert: "INSERT INTO ledger SELECT plus('a', 1)"},
+		{name: "an aggregate in an aggregate", insert: "INSERT INTO ledger SELECT sum(sum(number)) FROM numbers(3)"},
+		{name: "a missing type", insert: "INSERT INTO ledger SELECT CAST(1 AS NoType)"},
+		{name: "a wrong argument", insert: "INSERT INTO ledger SELECT dateDiff('nounit', now(), now())"},
+		{name: "a subquery of several rows", insert: "INSERT INTO ledger SELECT (SELECT number FROM numbers(3))"},
+		{name: "a condition of another type", insert: "INSERT INTO ledger SELECT 1 WHERE 'a'"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			r := newRepeatableEngineTarget(c, t, repeatableClickHouse)
 			r.exec(c, clickHouseLedger)
+			r.exec(c, "CREATE TABLE kinds (kind Enum8('a' = 1)) ENGINE = MergeTree ORDER BY tuple()")
 			mig := r.migrator(c, fstest.MapFS{
 				"0000000001_rows.up.sql":   {Data: []byte("CREATE TABLE first (id Int32) ENGINE = Memory;\n" + test.insert + ";\n")},
 				"0000000001_rows.down.sql": {Data: []byte("DROP TABLE first;\n")},
@@ -116,6 +128,168 @@ func TestMigrateUpRetriesARefusedInsertLive(t *testing.T) {
 			c.Assert(revisions[0].Applied, qt.Equals, 1)
 			c.Assert(mig.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true}), qt.ErrorMatches,
 				`(?s)failed to apply migration 1: failed to execute migration SQL: .*`)
+		})
+	}
+}
+
+// ClickHouse statements other than an INSERT keep a part of their work too, on
+// both ends of the supported release lines.
+func TestMigrateUpKeepsAPartlyRunClickHouseStatementUnknownLive(t *testing.T) {
+	old := repeatableClickHouse
+	old.name, old.admin = "clickhouse 24.10", dbtarget.ClickHouse2410
+	inRows := " SETTINGS max_block_size = 1, min_insert_block_size_rows = 1, min_insert_block_size_bytes = 1, max_threads = 1"
+	partitions := []string{
+		"CREATE TABLE source (part Int32, amount Int32) ENGINE = MergeTree PARTITION BY part ORDER BY tuple()",
+		"INSERT INTO source SELECT number, 1 FROM numbers(3)",
+		"CREATE TABLE ledger AS source",
+	}
+	tests := []struct {
+		name      string
+		engine    repeatableEngine
+		before    []string
+		statement string
+		// amount is what the ledger holds after the failure.
+		amount string
+	}{
+		{
+			name: "two partitions, the second of a missing table", engine: repeatableClickHouse, before: partitions,
+			statement: "ALTER TABLE ledger ATTACH PARTITION 1 FROM source, ATTACH PARTITION 2 FROM missing", amount: "1",
+		},
+		{
+			name: "two partitions, the second of a missing table", engine: old, before: partitions,
+			statement: "ALTER TABLE ledger ATTACH PARTITION 1 FROM source, ATTACH PARTITION 2 FROM missing", amount: "1",
+		},
+		{
+			name: "an INSERT as another user", engine: repeatableClickHouse, before: []string{clickHouseLedger},
+			statement: "EXECUTE AS ptah_user INSERT INTO ledger SELECT 1 + throwIf(number = 3) FROM numbers(5)" + inRows,
+			amount:    "1|2|3",
+		},
+		{
+			name: "a table that is filled", engine: old,
+			statement: "CREATE TABLE IF NOT EXISTS ledger ENGINE = MergeTree ORDER BY tuple() AS " +
+				"SELECT 1 + throwIf(number = 3) AS amount FROM numbers(5)" + inRows,
+			amount: "1|2|3",
+		},
+		{
+			name: "a table that is filled with a column too many", engine: old,
+			statement: "CREATE TABLE IF NOT EXISTS ledger (amount Int32) ENGINE = MergeTree ORDER BY tuple() AS SELECT 1, 2",
+			amount:    "0",
+		},
+		{
+			name: "a view that is populated", engine: old, before: partitions[:2],
+			statement: "CREATE MATERIALIZED VIEW IF NOT EXISTS ledger ENGINE = MergeTree ORDER BY tuple() POPULATE AS " +
+				"SELECT amount + throwIf(part = 2) AS amount FROM source" + inRows,
+			amount: "0|1|2",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.engine.name+"/"+test.name, func(t *testing.T) {
+			c := qt.New(t)
+			r := newRepeatableEngineTarget(c, t, test.engine)
+			for _, statement := range test.before {
+				r.exec(c, statement)
+			}
+			mig := r.migrator(c, fstest.MapFS{
+				"0000000001_rows.up.sql":   {Data: []byte("CREATE TABLE first (id Int32) ENGINE = Memory;\n" + test.statement + ";\n")},
+				"0000000001_rows.down.sql": {Data: []byte("DROP TABLE first;\n")},
+			})
+
+			c.Assert(mig.MigrateUp(c.Context()), qt.IsNotNil)
+
+			const total = "SELECT toInt64(sum(amount)) FROM ledger"
+			kept := r.count(c, total)
+			c.Assert(strconv.Itoa(kept), qt.Matches, test.amount)
+			revisions, err := mig.GetRevisions(c.Context())
+			c.Assert(err, qt.IsNil)
+			c.Assert(revisions, qt.HasLen, 1)
+			c.Assert(revisions[0].StatementOutcomeUnknown(), qt.IsTrue)
+			c.Assert(mig.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true}), qt.ErrorMatches,
+				`(?s).*cannot resume automatically: the outcome of statement 2 is unknown; .*`)
+			c.Assert(r.count(c, total), qt.Equals, kept)
+		})
+	}
+}
+
+// A statement of the same kinds that left nothing runs again after the file is
+// corrected.
+func TestMigrateUpRetriesARefusedClickHouseStatementLive(t *testing.T) {
+	old := repeatableClickHouse
+	old.name, old.admin = "clickhouse 24.10", dbtarget.ClickHouse2410
+	tests := []struct {
+		name      string
+		engine    repeatableEngine
+		statement string
+	}{
+		{name: "one partition of a missing table", engine: repeatableClickHouse, statement: "ALTER TABLE ledger ATTACH PARTITION 1 FROM missing"},
+		{name: "every partition of a table of another structure", engine: repeatableClickHouse, statement: "ALTER TABLE ledger ATTACH PARTITION ALL FROM other"},
+		{name: "an INSERT of a missing column as another user", engine: repeatableClickHouse, statement: "EXECUTE AS ptah_user INSERT INTO ledger SELECT nosuch"},
+		{name: "an INSERT from a missing file", engine: old, statement: "INSERT INTO ledger SELECT 1, v FROM file('no_such.csv', 'CSV', 'v Int32')"},
+		{name: "a table filled from a missing column", engine: old, statement: "CREATE TABLE IF NOT EXISTS made ENGINE = MergeTree ORDER BY tuple() AS SELECT nosuch FROM ledger"},
+		{name: "a table that the server takes away", engine: repeatableClickHouse, statement: "CREATE TABLE IF NOT EXISTS made ENGINE = MergeTree ORDER BY tuple() AS SELECT throwIf(number = 3) AS amount FROM numbers(5)"},
+	}
+	for _, test := range tests {
+		t.Run(test.engine.name+"/"+test.name, func(t *testing.T) {
+			c := qt.New(t)
+			r := newRepeatableEngineTarget(c, t, test.engine)
+			r.exec(c, "CREATE TABLE ledger (part Int32, amount Int32) ENGINE = MergeTree PARTITION BY part ORDER BY tuple()")
+			r.exec(c, "CREATE TABLE other (part Int32, name String) ENGINE = MergeTree PARTITION BY part ORDER BY tuple()")
+			files := func(second string) fstest.MapFS {
+				return fstest.MapFS{
+					"0000000001_rows.up.sql":   {Data: []byte("CREATE TABLE first (id Int32) ENGINE = Memory;\n" + second + ";\n")},
+					"0000000001_rows.down.sql": {Data: []byte("DROP TABLE first;\n")},
+				}
+			}
+			c.Assert(r.migrator(c, files(test.statement)).MigrateUp(c.Context()), qt.IsNotNil)
+
+			err := r.migrator(c, files("INSERT INTO ledger VALUES (1, 1)")).
+				MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(r.count(c, "SELECT toInt64(count()) FROM ledger"), qt.Equals, 1)
+		})
+	}
+}
+
+// The operator who checked the database can resume after an unknown outcome in
+// both directions: at the statement that left nothing, or after the one that
+// did its work.
+func TestRepairResumesAnUnknownClickHouseOutcomeWithForceLive(t *testing.T) {
+	const insert = "INSERT INTO ledger SELECT toInt32(number) FROM numbers(12) " +
+		"SETTINGS max_block_size = 1, min_insert_block_size_rows = 1, min_insert_block_size_bytes = 1, max_threads = 1"
+	tests := []struct {
+		name       string
+		resumeFrom int
+		want       int
+	}{
+		{name: "the statement left nothing", resumeFrom: 2, want: 1},
+		{name: "the statement did its work", resumeFrom: 3, want: 0},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			r := newRepeatableEngineTarget(c, t, repeatableClickHouse)
+			r.exec(c, clickHouseLedger)
+			files := func(second string) fstest.MapFS {
+				return fstest.MapFS{
+					"0000000001_rows.up.sql": {Data: []byte("CREATE TABLE first (id Int32) ENGINE = Memory;\n" + second +
+						";\nCREATE TABLE last (id Int32) ENGINE = Memory;\n")},
+					"0000000001_rows.down.sql": {Data: []byte("DROP TABLE first;\n")},
+				}
+			}
+			c.Assert(r.migrator(c, files(insert)).MigrateUp(c.Context()), qt.IsNotNil)
+			r.exec(c, "TRUNCATE TABLE ledger")
+			corrected := r.migrator(c, files("INSERT INTO ledger SELECT 1"))
+			c.Assert(corrected.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: test.resumeFrom}),
+				qt.ErrorMatches, `(?s).*unknown outcome for statement 2 of 3, .*--force --resume-from 2 .*--force --resume-from 3 .*`)
+
+			err := corrected.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: test.resumeFrom, Force: true})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(r.count(c, "SELECT toInt64(count()) FROM ledger"), qt.Equals, test.want)
+			c.Assert(r.count(c, "SELECT toInt64(count()) FROM last"), qt.Equals, 0)
+			revisions, err := corrected.GetRevisions(c.Context())
+			c.Assert(err, qt.IsNil)
+			c.Assert(revisions[0].State, qt.Equals, "applied")
 		})
 	}
 }
