@@ -5,6 +5,7 @@ package migrateup_test
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,9 +42,9 @@ type removal struct {
 // refuseThenAllow runs a removal without --allow-destructive, which changes
 // nothing, and with it, which removes what the row says. The second run shows
 // that the server does run the statement the first run refused.
-func refuseThenAllow(c *qt.C, url string, row removal) {
+func refuseThenAllow(c *qt.C, dbURL string, row removal) {
 	c.Helper()
-	conn, err := dbschema.ConnectToDatabase(c.Context(), url)
+	conn, err := dbschema.ConnectToDatabase(c.Context(), dbURL)
 	c.Assert(err, qt.IsNil)
 	table := fmt.Sprintf("removal_%d", time.Now().UnixNano())
 	revisions := table + "_rev"
@@ -68,7 +69,7 @@ func refuseThenAllow(c *qt.C, url string, row removal) {
 	dir := c.TempDir()
 	writeLintGateMigration(c, dir, "0000000001_step.up.sql", named(row.up))
 	writeLintGateMigration(c, dir, "0000000001_step.down.sql", "SELECT 1;\n")
-	args := append([]string{"migrations", "up", "--db-url", url, "--migrations-dir", dir, "--migrations-table", revisions}, row.args...)
+	args := append([]string{"migrations", "up", "--db-url", dbURL, "--migrations-dir", dir, "--migrations-table", revisions}, row.args...)
 
 	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, args...)
 
@@ -81,6 +82,17 @@ func refuseThenAllow(c *qt.C, url string, row removal) {
 
 	c.Assert(allowed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", allowed.Stdout, allowed.Stderr))
 	c.Assert(held(), qt.Equals, 0)
+}
+
+// withQuery is dbURL with one more parameter.
+func withQuery(c *qt.C, dbURL, name, value string) string {
+	c.Helper()
+	parsed, err := url.Parse(dbURL)
+	c.Assert(err, qt.IsNil)
+	query := parsed.Query()
+	query.Set(name, value)
+	parsed.RawQuery = query.Encode()
+	return parsed.String()
 }
 
 // filled creates the table with two rows, in SQL every engine here but
@@ -112,6 +124,26 @@ func TestMigrateUp_RefusesARemovalOnPostgreSQL(t *testing.T) {
 			leftovers: []string{"DROP FUNCTION {table}_f"}},
 		{name: "after a comment a carriage return ends", setup: filled, held: countTables, before: 1, finding: "1 destructive/drop-table",
 			up: "-- note\rDROP TABLE {table};"},
+		{name: "a DO block with an option of its compiler", setup: filled, held: countTables, before: 1, finding: "2 destructive/drop-table",
+			up: "DO $$ #variable_conflict use_column\nBEGIN DROP TABLE {table}; END $$;"},
+		{name: "a DELETE that EXPLAIN runs", setup: filled, held: countRows, before: 2, finding: "1 destructive/delete-rows",
+			up: "EXPLAIN ANALYZE DELETE FROM {table};"},
+		{name: "a DELETE whose rows COPY writes", setup: filled, held: countRows, before: 2, finding: "1 destructive/delete-rows",
+			up: "COPY (DELETE FROM {table} RETURNING *) TO '/dev/null';"},
+		{name: "a DELETE whose rows a new table keeps", setup: filled, held: countRows, before: 2, finding: "1 destructive/delete-rows",
+			up:        "CREATE TABLE {table}_kept AS WITH d AS (DELETE FROM {table} RETURNING *) SELECT * FROM d;",
+			leftovers: []string{"DROP TABLE {table}_kept"}},
+		{name: "a prepared DELETE", setup: filled, held: countRows, before: 2, finding: "1 destructive/delete-rows",
+			up: "PREPARE {table}_p AS DELETE FROM {table};\nEXECUTE {table}_p;\nDEALLOCATE {table}_p;"},
+		{name: "the rows of an old table that took a new name", setup: filled, before: 1, finding: "4 destructive/drop-table",
+			held: "SELECT count(*) FROM information_schema.columns WHERE column_name = 'note' AND table_name LIKE '{table}%'",
+			up: "CREATE TABLE {table}_n (id INT);\nALTER TABLE {table} RENAME TO {table}_o; ALTER TABLE {table}_n RENAME TO {table};\n" +
+				"ALTER TABLE {table}_o RENAME TO {table}_n;\nDROP TABLE {table}_n;",
+			leftovers: []string{"DROP TABLE {table}_n"}},
+		{name: "the value of a sequence made again", held: "SELECT last_value - 1 FROM {table}_s", before: 7, finding: "1 destructive/drop-object",
+			setup:     []string{"CREATE SEQUENCE {table}_s", "SELECT setval('{table}_s', 8)"},
+			up:        "DROP SEQUENCE {table}_s;\nCREATE SEQUENCE {table}_s;",
+			leftovers: []string{"DROP SEQUENCE {table}_s"}},
 		{name: "the attribute of a type", held: "SELECT count(*) FROM information_schema.attributes WHERE udt_name = '{table}_t' AND attribute_name = 'zip'",
 			setup: []string{"CREATE TYPE {table}_t AS (city text, zip text)"}, before: 1, finding: "1 destructive/drop-object",
 			up: "ALTER TYPE {table}_t DROP ATTRIBUTE zip;", leftovers: []string{"DROP TYPE {table}_t"}},
@@ -124,8 +156,8 @@ func TestMigrateUp_RefusesARemovalOnPostgreSQL(t *testing.T) {
 }
 
 // TestMigrateUp_RefusesARemovalOnMySQL covers the forms of MySQL: the plural
-// DROP TABLES, a partition, an operator that looks like a comment, and an
-// executable comment that closes inside the statement.
+// DROP TABLES, a partition, an operator that looks like a comment, an
+// executable comment that closes inside the statement, and a prepared text.
 func TestMigrateUp_RefusesARemovalOnMySQL(t *testing.T) {
 	for _, row := range []removal{
 		{name: "DROP TABLES", setup: filled, held: countTables, before: 1, finding: "1 destructive/drop-table", up: "DROP TABLES {table};"},
@@ -133,6 +165,8 @@ func TestMigrateUp_RefusesARemovalOnMySQL(t *testing.T) {
 			up: "UPDATE {table} SET id = id--1; DROP TABLE {table};"},
 		{name: "an executable comment", setup: filled, held: countTables, before: 1, finding: "1 destructive/drop-table",
 			up: "/*!50000 DROP */ TABLE {table};", args: []string{"--tx-mode", "none"}},
+		{name: "a prepared text", setup: filled, held: countTables, before: 1, finding: "1 destructive/drop-table",
+			up: "PREPARE x FROM 'DROP TABLE {table}';\nEXECUTE x;\nDEALLOCATE PREPARE x;", args: []string{"--tx-mode", "none"}},
 		{name: "a partition", held: countRows, before: 2, finding: "1 destructive/drop-partition",
 			setup: []string{
 				"CREATE TABLE {table} (id INT) PARTITION BY RANGE (id) (PARTITION p0 VALUES LESS THAN (10), PARTITION p1 VALUES LESS THAN (20))",
@@ -153,6 +187,18 @@ func TestMigrateUp_RefusesARemovalOnMySQL(t *testing.T) {
 	}
 }
 
+// TestMigrateUp_RefusesARemovalOfALiteralBackslashSession runs a statement in a
+// session with NO_BACKSLASH_ESCAPES, where the string ends at the quote behind
+// the backslash and the server drops the column. In another session the same
+// text is one open string.
+func TestMigrateUp_RefusesARemovalOfALiteralBackslashSession(t *testing.T) {
+	c := qt.New(t)
+	refuseThenAllow(c, withQuery(c, dbtarget.URL(c, dbtarget.MySQL), "sql_mode", "'NO_BACKSLASH_ESCAPES,STRICT_TRANS_TABLES'"), removal{
+		setup: filled, held: countNotes, before: 1, finding: "1 destructive/drop-column",
+		up: `ALTER TABLE {table} COMMENT = 'x\', DROP COLUMN note;`, args: []string{"--tx-mode", "none"},
+	})
+}
+
 // TestMigrateUp_RefusesARemovalOnMariaDB covers the words MariaDB takes between
 // ALTER TABLE and what the statement drops, and the forms MySQL has no
 // statement for.
@@ -162,6 +208,16 @@ func TestMigrateUp_RefusesARemovalOnMariaDB(t *testing.T) {
 			up: "ALTER TABLE {table} WAIT 5 DROP COLUMN note;"},
 		{name: "a column after ONLINE", setup: filled, held: countNotes, before: 1, finding: "1 destructive/drop-column",
 			up: "ALTER ONLINE TABLE {table} DROP COLUMN note;"},
+		{name: "a text that runs at once", setup: filled, held: countTables, before: 1, finding: "1 destructive/drop-table",
+			up: "EXECUTE IMMEDIATE 'DROP TABLE {table}';", args: []string{"--tx-mode", "none"}},
+		{name: "behind the settings of one statement", setup: filled, held: countTables, before: 1, finding: "1 destructive/drop-table",
+			up: "SET STATEMENT max_statement_time=60 FOR DROP TABLE {table};", args: []string{"--tx-mode", "none"}},
+		{name: "a DELETE that ANALYZE runs", setup: filled, held: countRows, before: 2, finding: "1 destructive/delete-rows",
+			up: "ANALYZE DELETE FROM {table};"},
+		{name: "a block outside a routine", setup: filled, held: countRows, before: 2, finding: "3 destructive/delete-rows",
+			up: "BEGIN NOT ATOMIC\nDECLARE n INT DEFAULT 0;\nDELETE FROM {table};\nEND;"},
+		{name: "a branch outside a routine", setup: filled, held: countTables, before: 1, finding: "2 destructive/drop-table",
+			up: "IF (SELECT count(*) FROM {table}) > 0 THEN\nDROP TABLE {table};\nEND IF;", args: []string{"--tx-mode", "none"}},
 		{name: "rows that repeat a new key", before: 1, finding: "1 destructive/delete-rows",
 			setup: []string{"CREATE TABLE {table} (id INT, note VARCHAR(20))", "INSERT INTO {table} VALUES (1, 'a'), (1, 'b')"},
 			held:  "SELECT count(*) - 1 FROM {table}", up: "ALTER IGNORE TABLE {table} ADD UNIQUE KEY one (id);"},
@@ -191,6 +247,14 @@ func TestMigrateUp_RefusesARemovalOnClickHouse(t *testing.T) {
 			up: "ALTER TABLE {table} CLEAR COLUMN note SETTINGS mutations_sync = 2;"},
 		{name: "every row", setup: setup, held: countRows, before: 2, finding: "1 destructive/delete-rows",
 			up: "ALTER TABLE {table} DELETE WHERE 1 SETTINGS mutations_sync = 2;"},
+		{name: "a column named in parentheses", setup: setup, before: 1, finding: "1 destructive/drop-column",
+			held: "SELECT count(*) FROM system.columns WHERE table = '{table}' AND name = 'note'",
+			up:   "ALTER TABLE {table} (DROP COLUMN note);"},
+		{name: "a table detached for good", setup: setup, held: countTables, before: 1, finding: "1 destructive/drop-table",
+			up: "DETACH TABLE {table} PERMANENTLY;", leftovers: []string{"ATTACH TABLE {table}"}},
+		{name: "a table dropped beside another statement", setup: setup, held: countTables, before: 1, finding: "1 destructive/drop-table",
+			up:        "CREATE TABLE {table}_new (id Int8) ENGINE = Log PARALLEL WITH DROP TABLE {table};",
+			leftovers: []string{"DROP TABLE {table}_new"}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -199,28 +263,42 @@ func TestMigrateUp_RefusesARemovalOnClickHouse(t *testing.T) {
 	}
 }
 
-// TestMigrateUp_RefusesARemovalOnSQLServer covers a DROP TABLE in the literal
-// whose rows an INSERT stores.
+// TestMigrateUp_RefusesARemovalOnSQLServer covers a removal in the text of an
+// EXEC, one whose rows an INSERT stores, and a table whose rows another one
+// takes.
 func TestMigrateUp_RefusesARemovalOnSQLServer(t *testing.T) {
-	c := qt.New(t)
-	refuseThenAllow(c, dbtarget.URL(c, dbtarget.SQLServer), removal{
-		setup:     append([]string{"CREATE TABLE {table}_stored (v INT)"}, filled...),
-		up:        "INSERT INTO {table}_stored (v) EXEC ('DROP TABLE {table}; SELECT 1');",
-		finding:   "1 destructive/drop-table",
-		held:      countTables,
-		before:    1,
-		leftovers: []string{"DROP TABLE {table}_stored"},
-	})
+	stored := append([]string{"CREATE TABLE {table}_stored (v INT)"}, filled...)
+	leftovers := []string{"DROP TABLE {table}_stored"}
+	for _, row := range []removal{
+		{name: "the literal whose rows an INSERT stores", setup: stored, held: countTables, before: 1, finding: "1 destructive/drop-table",
+			up: "INSERT INTO {table}_stored (v) EXEC ('DROP TABLE {table}; SELECT 1');", leftovers: leftovers},
+		{name: "literals an EXEC joins", setup: filled, held: countTables, before: 1, finding: "1 destructive/drop-table",
+			up: "EXEC('DROP ' + 'TABLE {table}');"},
+		{name: "a literal run as another user", setup: filled, held: countTables, before: 1, finding: "1 destructive/drop-table",
+			up: "EXEC('DROP TABLE {table}') AS USER = 'dbo';"},
+		{name: "a DELETE whose OUTPUT an INSERT stores", setup: stored, held: countRows, before: 2, finding: "1 destructive/delete-rows",
+			up: "INSERT INTO {table}_stored SELECT id FROM (DELETE FROM {table} OUTPUT deleted.id) d;", leftovers: leftovers},
+		{name: "a table switched to another", held: countRows, before: 2, finding: "1 destructive/drop-partition",
+			setup: append([]string{"CREATE TABLE {table}_stored (id INT, note VARCHAR(20))"}, filled...),
+			up:    "ALTER TABLE {table} SWITCH TO {table}_stored;", leftovers: leftovers},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			refuseThenAllow(c, dbtarget.URL(c, dbtarget.SQLServer), row)
+		})
+	}
 }
 
 // TestMigrateUp_RefusesARemovalOnOracle covers the column forms that name no
-// COLUMN.
+// COLUMN, and the text an anonymous block runs.
 func TestMigrateUp_RefusesARemovalOnOracle(t *testing.T) {
 	const held = "SELECT count(*) FROM user_tab_columns WHERE table_name = upper('{table}') AND column_name IN ('A', 'B')"
 	setup := []string{"CREATE TABLE {table} (id NUMBER, a NUMBER, b NUMBER)"}
 	for _, row := range []removal{
 		{name: "a list of columns", setup: setup, held: held, before: 2, finding: "1 destructive/drop-column", up: "ALTER TABLE {table} DROP (a, b);"},
 		{name: "columns set unused", setup: setup, held: held, before: 2, finding: "1 destructive/drop-column", up: "ALTER TABLE {table} SET UNUSED (a, b);"},
+		{name: "a text an anonymous block runs", setup: setup, held: held, before: 2, finding: "2 destructive/drop-table",
+			up: "BEGIN\nEXECUTE IMMEDIATE 'DROP TABLE {table}';\nEND;\n/"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
