@@ -75,3 +75,13 @@ func TestObjectNames_TriggerNamesKeepTheirQuotes(t *testing.T) {
 		})
 	}
 }
+
+// A sequence's stored name is asked about as it stands. Read without its
+// brackets, [s] was never asked about, and SQL Server plans beside a sequence s
+// refused both as one object.
+func TestObjectNames_SequenceNamesKeepTheirQuotes(t *testing.T) {
+	c := qt.New(t)
+	desired := &schemamodel.Database{Sequences: []schemamodel.Sequence{{Schema: "dbo", Name: "[s]"}, {Name: "app.s"}}}
+
+	c.Assert(identifiervalidation.ObjectNames(desired, "sqlserver"), qt.DeepEquals, []string{"dbo", "[s]", "app", "s"})
+}

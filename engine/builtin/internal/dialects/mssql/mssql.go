@@ -86,14 +86,14 @@ func (r *Renderer) renderCreateSchema(node *ast.CreateSchemaNode) error {
 		return nil
 	}
 	if !node.IfNotExists {
-		r.w.WriteLinef("CREATE SCHEMA %s;", escapeQualifiedIdentifier(node.Name))
+		r.w.WriteLinef("CREATE SCHEMA %s;", escapeIdentifier(node.Name))
 		if node.Comment != "" {
 			r.w.WriteLinef("EXEC sp_addextendedproperty %s;", schemaCommentArguments(node.Name, node.Comment))
 		}
 		return nil
 	}
 	r.w.WriteLinef("IF SCHEMA_ID(%s) IS NULL", escapeStringLiteral(node.Name))
-	r.w.WriteLinef("    EXEC(%s);", escapeStringLiteral("CREATE SCHEMA "+escapeQualifiedIdentifier(node.Name)))
+	r.w.WriteLinef("    EXEC(%s);", escapeStringLiteral("CREATE SCHEMA "+escapeIdentifier(node.Name)))
 	if node.Comment != "" {
 		// A schema this statement finds keeps its comment, which adding a
 		// property would refuse; the comparison plans a change to it.
@@ -350,8 +350,8 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 			// so there is no arm where the clause becomes the right emission
 			// (stokaro/ptah#916).
 			r.w.WriteLine(sqlserverexec.Rename{
-				Name:    append(nameParts(node.Name), unquoteIdentifier(op.OldName)),
-				NewName: unquoteIdentifier(op.NewName),
+				Name:    append(nameParts(node.Name), op.OldName),
+				NewName: op.NewName,
 				Type:    sqlserverexec.RenameColumn,
 			}.Statement())
 		case *ast.RenameConstraintOperation:
@@ -360,8 +360,8 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 			// EXEC sp_rename N'[dbo].[rich_pkey]', N'rich_pk', N'OBJECT'
 			// renames a primary key and the index that backs it.
 			r.w.WriteLine(sqlserverexec.Rename{
-				Name:    append(schemaParts(node.Name), unquoteIdentifier(op.From)),
-				NewName: unquoteIdentifier(op.To),
+				Name:    append(schemaParts(node.Name), op.From),
+				NewName: op.To,
 				Type:    sqlserverexec.RenameObject,
 			}.Statement())
 		case *ast.RenameTableOperation:
@@ -370,7 +370,7 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 			// a type shares the table's name. Measured on SQL Server 2025.
 			r.w.WriteLine(sqlserverexec.Rename{
 				Name:    nameParts(node.Name),
-				NewName: unquoteIdentifier(op.NewName),
+				NewName: op.NewName,
 				Type:    sqlserverexec.RenameObject,
 			}.Statement())
 		case *ast.SetCommentOperation:
@@ -793,8 +793,11 @@ func (r *Renderer) renderDropSequence(node *ast.DropSequenceNode) error {
 
 // sequenceIdentifier renders a sequence's escaped, schema-qualified name.
 func sequenceIdentifier(name, schema string) string {
-	if schema == "" || strings.Contains(name, ".") {
+	switch {
+	case strings.Contains(name, "."):
 		return escapeQualifiedIdentifier(name)
+	case schema == "":
+		return escapeIdentifier(name)
 	}
 	return escapeQualifiedIdentifier(tableref.Canonical(schema, name))
 }
@@ -810,7 +813,7 @@ func sequenceIdentifier(name, schema string) string {
 // twice, and for a name that carries app it would look for app.s in dbo.
 func sequenceGuardCondition(name, schema string) string {
 	if strings.Contains(name, ".") {
-		parts := splitQualifiedIdentifier(name)
+		parts := nameParts(name)
 		schema, name = "", parts[len(parts)-1]
 		if len(parts) > 1 {
 			schema = parts[len(parts)-2]
@@ -820,7 +823,7 @@ func sequenceGuardCondition(name, schema string) string {
 	if strings.TrimSpace(schema) != "" {
 		condition = "sc.name = " + escapeStringLiteral(sequenceSchemaOrDefault(schema))
 	}
-	return condition + " AND sq.name = " + escapeStringLiteral(unquoteIdentifier(name))
+	return condition + " AND sq.name = " + escapeStringLiteral(name)
 }
 
 // sequenceSchemaOrDefault names the schema an unqualified sequence lands in,
@@ -834,10 +837,7 @@ func sequenceSchemaOrDefault(schema string) string {
 	if strings.TrimSpace(schema) == "" {
 		return defaultSchema
 	}
-	if unquoted := unquoteIdentifier(schema); unquoted != "" {
-		return unquoted
-	}
-	return defaultSchema
+	return schema
 }
 
 // sequenceOptions renders the option clauses in the order the engine accepts.
@@ -1066,7 +1066,7 @@ func (r *Renderer) renderCreateRole(node *ast.CreateRoleNode) error {
 	// render looks like it kept the text and the database has none of it. Only
 	// the PostgreSQL family has COMMENT ON ROLE.
 	r.sink.RecordLostComment(renderdiag.RoleKind, node.Name, node.Comment)
-	r.w.WriteLinef("CREATE ROLE %s;", escapeIdentifier(unquoteIdentifier(node.Name)))
+	r.w.WriteLinef("CREATE ROLE %s;", escapeIdentifier(node.Name))
 	return nil
 }
 
@@ -1109,7 +1109,7 @@ func (r *Renderer) renderDropRole(node *ast.DropRoleNode) error {
 	if node.IfExists {
 		parts = append(parts, "IF EXISTS")
 	}
-	parts = append(parts, escapeIdentifier(unquoteIdentifier(node.Name)))
+	parts = append(parts, escapeIdentifier(node.Name))
 	r.w.WriteLinef("%s;", strings.Join(parts, " "))
 	return nil
 }
@@ -1238,11 +1238,10 @@ func (r *Renderer) renderRevokePrivilege(node *ast.RevokePrivilegeNode) error {
 // [PUBLIC] on a case-sensitive database reaches a role of that name, or
 // nothing (Msg 15151).
 func granteeIdentifier(role string) string {
-	name := unquoteIdentifier(role)
-	if name == "PUBLIC" {
+	if role == "PUBLIC" {
 		return "[public]"
 	}
-	return escapeIdentifier(name)
+	return escapeIdentifier(role)
 }
 
 // renderDenyPrivilege renders a T-SQL DENY.
@@ -2005,7 +2004,7 @@ const commentPropertyName = "MS_Description"
 // not about the desired one.
 func (r *Renderer) writeSetComment(table string, op *ast.SetCommentOperation) error {
 	schemaName, tableName, bare := commentTarget(table)
-	columnName := unquoteIdentifier(strings.TrimSpace(op.Column))
+	columnName := op.Column
 	if strings.TrimSpace(columnName) == "" {
 		columnName = ""
 	}
@@ -2059,7 +2058,7 @@ func commentTarget(table string) (schemaName, tableName string, bare bool) {
 	if len(parts) < 2 {
 		return "", last, true
 	}
-	return sequenceSchemaOrDefault(parts[len(parts)-2]), last, false
+	return sequenceSchemaOrDefault(unquoteIdentifier(parts[len(parts)-2])), last, false
 }
 
 // recordLostOperatorClasses names every operator class the index declares.

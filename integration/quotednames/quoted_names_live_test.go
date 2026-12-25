@@ -120,6 +120,7 @@ func engineSchemas() []engineSchema {
 				"CREATE TABLE orders (id int PRIMARY KEY, user_id int, CONSTRAINT fk FOREIGN KEY (user_id) REFERENCES users (id))",
 				"CREATE INDEX idx ON users (email)",
 				"CREATE TRIGGER t1 ON users AFTER INSERT AS SELECT 1",
+				"CREATE SEQUENCE dbo.seq;",
 			},
 			namesakes: []string{
 				`ALTER TABLE users ADD CONSTRAINT ["qty_ck"] CHECK (qty > 1)`,
@@ -129,6 +130,7 @@ func engineSchemas() []engineSchema {
 				`CREATE TABLE ["orders"] (id int PRIMARY KEY)`,
 				`CREATE TABLE [[users]]] (id int PRIMARY KEY)`,
 				`CREATE TABLE ["o"] ([[c]]] int PRIMARY KEY, c int)`,
+				`CREATE SEQUENCE dbo.[[seq]]]`,
 			},
 		},
 	}
@@ -224,6 +226,9 @@ func storedNames(c *qt.C, ctx context.Context, conn *dbschema.DatabaseConnection
 	for _, trigger := range read.Triggers {
 		names = append(names, "trigger "+trigger.Table+"."+trigger.Name)
 	}
+	for _, sequence := range read.Sequences {
+		names = append(names, "sequence "+sequence.Schema+"."+sequence.Name)
+	}
 	objects, err := read.FeatureObjects.All()
 	c.Assert(err, qt.IsNil)
 	for _, object := range objects {
@@ -308,4 +313,24 @@ func TestCopyingNamesakes_HappyPath(t *testing.T) {
 			c.Assert(plan(c, ctx, target, options), qt.HasLen, 0)
 		})
 	}
+}
+
+// A new default for the column stored as [a] alters that column, and the
+// column a keeps its own. Named without its brackets, the statement replaced
+// the default of a.
+func TestChangingASQLServerNamesakesDefault_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	conn := build(c, ctx, serverDatabase(dbtarget.SQLServer)(c),
+		[]string{"CREATE TABLE t (id int PRIMARY KEY, a int DEFAULT 1, [[a]]] int DEFAULT 2)"})
+	desired := desiredFile(c, ctx, conn, "CREATE TABLE t (id int PRIMARY KEY, a int DEFAULT 1, [[a]]] int DEFAULT 5);\n")
+
+	apply(c, ctx, conn, plan(c, ctx, conn, desired))
+
+	var plain, bracketed int
+	c.Assert(conn.QueryRowContext(ctx, "INSERT INTO t (id) OUTPUT inserted.a, inserted.[[a]]] VALUES (1)").
+		Scan(&plain, &bracketed), qt.IsNil)
+	c.Assert([]int{plain, bracketed}, qt.DeepEquals, []int{1, 5})
+	c.Assert(plan(c, ctx, conn, desired), qt.HasLen, 0)
 }
