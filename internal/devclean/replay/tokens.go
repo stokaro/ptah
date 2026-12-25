@@ -333,6 +333,9 @@ func skipBeforeKind(tokens []lexer.Token, index int) int {
 		return index + 3
 	case word == "DEFINER" && isOperator(tokens, index+1, "="):
 		return accountEnd(tokens, index+2)
+	case word == "DEFINER":
+		// ClickHouse takes the clause without the =.
+		return accountEnd(tokens, index+1)
 	case word == "SQL" && following == "SECURITY":
 		return index + 3
 	}
@@ -344,9 +347,13 @@ func skipBeforeKind(tokens []lexer.Token, index int) int {
 func isKindModifier(word, following string) bool {
 	switch word {
 	case "TEMP", "TEMPORARY", "GLOBAL", "LOCAL", "UNLOGGED", "RECURSIVE", "TRUSTED", "PROCEDURAL",
-		"ONLINE", "OFFLINE", "IGNORE", "INVERTED", "VECTOR", "JSON",
+		"ONLINE", "OFFLINE", "IGNORE", "INVERTED", "VECTOR", "JSON", "HYPOTHETICAL",
 		"CLUSTERED", "COLUMNSTORE", "PRIMARY", "XML", "SELECTIVE":
 		return true
+	case "LOGICALLY":
+		return following == "REPLICATED"
+	case "REPLICATED":
+		return following == "TABLE"
 	case "CONSTRAINT":
 		return following == "TRIGGER"
 	case "AGGREGATE":

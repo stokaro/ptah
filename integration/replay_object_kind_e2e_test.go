@@ -67,3 +67,21 @@ func TestReplayObjectKindE2E_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// TestReplayObjectKindE2E_ClickHouseDefinerHappyPath replays views whose
+// DEFINER clause is written without =, which ClickHouse takes, so the kind of
+// object stands after it.
+func TestReplayObjectKindE2E_ClickHouseDefinerHappyPath(t *testing.T) {
+	c := qt.New(t)
+	shadow := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouse), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	dir := writeStepDirectory(c, [][]string{{
+		"CREATE TABLE t (x Int32) ENGINE = MergeTree ORDER BY x",
+		"CREATE DEFINER CURRENT_USER VIEW v AS SELECT x FROM t",
+		"CREATE DEFINER CURRENT_USER SQL SECURITY NONE MATERIALIZED VIEW mv ENGINE = MergeTree ORDER BY x " +
+			"AS SELECT x FROM t",
+	}})
+
+	got := runPtahIn(c, "migrations", "checkpoint", "--migrations-dir", dir, "--shadow-db", shadow, "--dry-run")
+
+	c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
+}

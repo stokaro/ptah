@@ -46,6 +46,10 @@ func TestStatementObjectKindIndex_HappyPath(t *testing.T) {
 		{dialect: platform.SQLServer, statement: `ALTER AUTHORIZATION ON AVAILABILITY GROUP::g TO u`, want: "AVAILABILITY"},
 		{dialect: platform.ClickHouse, statement: `SHOW CREATE TEMPORARY TABLE t`, want: "TABLE"},
 		{dialect: platform.ClickHouse, statement: `CREATE DEFINER = someone SQL SECURITY NONE MATERIALIZED VIEW v AS SELECT 1`, want: "MATERIALIZED"},
+		{dialect: platform.ClickHouse, statement: `CREATE DEFINER CURRENT_USER VIEW v AS SELECT 1`, want: "VIEW"},
+		{dialect: platform.ClickHouse, statement: `CREATE DEFINER someone SQL SECURITY NONE MATERIALIZED VIEW v AS SELECT 1`, want: "MATERIALIZED"},
+		{dialect: platform.ClickHouse, statement: `CREATE HYPOTHETICAL INDEX i ON t (x) TYPE minmax`, want: "INDEX"},
+		{dialect: platform.CockroachDB, statement: `CREATE LOGICALLY REPLICATED TABLE t FROM TABLE s ON 'x'`, want: "TABLE"},
 	}
 
 	for _, test := range tests {

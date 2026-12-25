@@ -57,6 +57,7 @@ func TestReplayGuardObjectKind_HappyPath(t *testing.T) {
 
 		{name: "clickhouse definer named table", dialect: platform.ClickHouse, statement: "CREATE DEFINER = `table` VIEW v AS SELECT 1"},
 		{name: "clickhouse definer named user", dialect: platform.ClickHouse, statement: "CREATE DEFINER = user SQL SECURITY DEFINER VIEW v AS SELECT 1"},
+		{name: "clickhouse definer without the equals sign", dialect: platform.ClickHouse, statement: "CREATE DEFINER user VIEW v AS SELECT 1"},
 	}
 
 	for _, test := range tests {
@@ -203,6 +204,24 @@ func TestReplayGuardObjectKind_FailurePath(t *testing.T) {
 			wantErr:   reachRefusal("sqlserver", "CREATE AGGREGATE"),
 		},
 		{name: "clickhouse user", dialect: platform.ClickHouse, statement: `CREATE USER app`, wantErr: reachRefusal("clickhouse", "CREATE USER")},
+		{
+			name:      "clickhouse view into another database behind a definer without the equals sign",
+			dialect:   platform.ClickHouse,
+			statement: `CREATE DEFINER CURRENT_USER MATERIALIZED VIEW mv TO other1.t AS SELECT 1`,
+			wantErr:   reachRefusal("clickhouse", `cross-database target "other1.t"`),
+		},
+		{
+			name:      "clickhouse hypothetical index on another database",
+			dialect:   platform.ClickHouse,
+			statement: `CREATE HYPOTHETICAL INDEX i ON other1.t (x) TYPE minmax`,
+			wantErr:   reachRefusal("clickhouse", `cross-database target "other1.t"`),
+		},
+		{
+			name:      "cockroach replicated table in the catalog",
+			dialect:   platform.CockroachDB,
+			statement: `CREATE LOGICALLY REPLICATED TABLE pg_catalog.t FROM TABLE s ON 'x'`,
+			wantErr:   reachRefusal("cockroachdb", `protected namespace "pg_catalog" mutation`),
+		},
 	}
 
 	for _, test := range tests {
