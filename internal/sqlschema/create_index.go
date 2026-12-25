@@ -46,6 +46,13 @@ func appendIndex(database *schemamodel.Database, document *Document, node *ast.I
 	databases := declaringDatabases(database, document.base)
 	if holder, found := indexHolder(databases, index, sourcePlatform); found {
 		index.TableName = holder.qualified
+		if holder.table != nil {
+			statement := "CREATE UNIQUE INDEX " + node.Name + " ON " + node.Table
+			columns := keyableColumns(databases, *holder.table)
+			if err := resolveIndexColumns(statement, sourcePlatform, &index, columns); err != nil {
+				return err
+			}
+		}
 	} else if other, held := relationElsewhere(databases, index.TableName, sourcePlatform); held {
 		return undeclared(fmt.Errorf("%w: CREATE INDEX %s ON %s names a relation its schema does not declare; %s is in another schema",
 			ErrUnmodeledStatement, node.Name, node.Table, other))

@@ -955,7 +955,14 @@ func appendCreateTable(
 	for _, column := range node.Columns {
 		fieldSchema := fieldFromColumn(column, tableSchema.StructName, sourcePlatform)
 		database.Fields = append(database.Fields, fieldSchema)
+		document.declareSerialSequence(tableSchema.StructName, fieldSchema.Name, column)
 	}
+	statement := "CREATE TABLE " + node.Name
+	_, columns := tableColumns([]*schemamodel.Database{database}, tableSchema.StructName)
+	if err := resolvePrimaryKeyColumns(statement, sourcePlatform, &database.Tables[len(database.Tables)-1], columns); err != nil {
+		return err
+	}
+	tableSchema = database.Tables[len(database.Tables)-1]
 	// A single-column table-level PRIMARY KEY (col) renders inline on the
 	// column, matching how it is expressed as an inline primary key and how
 	// the HCL loader treats it; a composite key stays on Table.PrimaryKey and
@@ -969,6 +976,9 @@ func appendCreateTable(
 	// the naming pass below.
 	constraintsStart := len(database.Constraints)
 	order := declaredOrder(database, document, node, tableSchema, sourcePlatform)
+	if err := resolveElementColumns(statement, sourcePlatform, database, order, columns); err != nil {
+		return err
+	}
 	places := constraintPlaces(order, constraintsStart, len(database.Constraints)-constraintsStart)
 	fieldPlaces := createdFieldPlaces(node)
 	owned := foldOwnedConstraints(node, sourcePlatform)
@@ -1145,6 +1155,7 @@ func appendAlterTable(
 			return undeclaredTableError(node.Name, describeAlterOperation(op))
 		}
 		statement.laterDrops = droppedConstraintNames(node.Operations[i+1:], sourcePlatform)
+		statement.laterColumns = laterColumnNames(node.Operations[i+1:], sourcePlatform)
 		target.statement = statement
 		target.keys = &document.keys
 		target.document = document
@@ -1238,6 +1249,10 @@ func applyAddIndex(database *schemamodel.Database, target alterTarget, typed *as
 	index := ToIndex(typed.Index, sourcePlatform)
 	index.StructName = target.structName
 	index.TableName = target.qualified
+	statement := "ALTER TABLE " + target.written + " ADD"
+	if err := resolveIndexColumns(statement, sourcePlatform, &index, target.keyColumns()); err != nil {
+		return err
+	}
 	if target.document.foreignKeyIndex(typed.Index) {
 		// The key the clause belongs to is the next operation, and the
 		// index is its own; see [alterTarget.buildKeyIndex].
@@ -1267,6 +1282,10 @@ func applyAddConstraint(database *schemamodel.Database, target alterTarget, oper
 	constraintSchema, ok := ToConstraint(operation.Constraint, target.structName, target.qualified, target.sourcePlatform)
 	if !ok {
 		return nil
+	}
+	statement := "ALTER TABLE " + target.written + " ADD"
+	if err := resolveConstraintColumns(statement, target.sourcePlatform, &constraintSchema, target.keyColumns()); err != nil {
+		return err
 	}
 	return addTableConstraint(database, target, constraintSchema)
 }
@@ -1409,6 +1428,9 @@ func applyAlterTableAddColumn(
 		nameAddedReferencedColumnCheck(&field.CheckName, field.Check, target, append(names, field.Name))
 	}
 	foldAddedColumnKey(&field, structName, sourcePlatform)
+	target.document.declareSerialSequence(structName, field.Name, operation.Column)
+	// A key an earlier operation of the statement added over this column.
+	field.Primary = field.Primary || slices.Equal(target.table.PrimaryKey, []string{field.Name})
 	if key, numbered := numberedAddedColumnKey(field, target); numbered {
 		field.Unique = false
 		database.Constraints = append(database.Constraints, key)
@@ -1483,6 +1505,10 @@ func applyAlterTablePrimaryKey(target alterTarget, constraint *ast.ConstraintNod
 	target.table.PrimaryKeyMethod = mysqlindex.Method(constraint.UsingMethod)
 	target.table.PrimaryKeyComment = constraint.Comment
 	target.table.PrimaryKeyFacets = constraint.Facets
+	statement := "ALTER TABLE " + target.written + " ADD"
+	if err := resolvePrimaryKeyColumns(statement, sourcePlatform, target.table, target.keyColumns()); err != nil {
+		return err
+	}
 	for _, database := range target.databases {
 		markPrimaryFields(database.Fields, target.structName, target.table.PrimaryKey)
 	}

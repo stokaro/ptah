@@ -96,6 +96,10 @@ space-separated `key="value"` attributes.
   A bare name that begins or ends with white space fails parsing with
   `<attribute> " a" begins or ends with white space, which a bare name loses:
   write it as one quoted identifier, " a", or remove the space`.
+- The name of a column, index, constraint, trigger or policy is the name the
+  database stores. A quote or bracket in it is part of the name, so
+  `name="\"email\""` declares a column named `"email"`, quotes included, which
+  is not the column `email`. Ptah quotes each name once when it writes SQL.
 - The Required column records what the parser rejects. An attribute the
   renderer needs for valid SQL (such as `name` on a table) can still be
   omitted at parse time; the rendered SQL is then invalid. `ptah schema

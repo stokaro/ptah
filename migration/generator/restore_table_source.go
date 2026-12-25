@@ -84,7 +84,7 @@ func capturedRemovalParents(removals difftypes.TableRemovals, dialect string, se
 			return nil, fmt.Errorf("%w: table removal %q has no captured observation", ptaherr.ErrInvalidSchemaDiff, removal.Name)
 		}
 		parent := tableidentity.Subject(removal.Current.Table.Schema, removal.Current.Table.Name, dialect, semantics)
-		if builder.Table(removal.Name).Key() != parent.Key() {
+		if tableidentity.Named(builder, removal.Name).Key() != parent.Key() {
 			return nil, fmt.Errorf("%w: table removal %q disagrees with its captured identity", ptaherr.ErrInvalidSchemaDiff, removal.Name)
 		}
 		if _, duplicate := parents[parent.Key()]; duplicate {

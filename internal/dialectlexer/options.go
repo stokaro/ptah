@@ -16,6 +16,7 @@ import (
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/lexerext"
 	"ptah.run/internal/lexerext/builtin"
+	"ptah.run/internal/sqlcompound"
 )
 
 // Options returns the lexer behavior for dialect-sensitive SQL tokenization:
@@ -179,24 +180,23 @@ func ClientDelimiters(sql, dialect string, caps capability.Capabilities) clientd
 // client delimiter directives; see [ClientDelimiters].
 func readsClientDelimiters(dialect string) bool {
 	if facts := scriptsByDialect.Get(dialect); facts.described {
-		return facts.clientDelimiters
+		return facts.scripts.ClientDelimiters
 	}
 	return lexerext.Provided(dialect) == nil
 }
 
 // scriptsByDialect holds what each descriptor states about its dialect's
-// client delimiters. A script is read once per split, and copying the whole
-// descriptor through platform.Lookup costs as much as splitting a short one.
+// scripts. A script is read once per split, and copying the whole descriptor
+// through platform.Lookup costs as much as splitting a short one.
 var scriptsByDialect = descriptortable.New(func(described descriptor.Dialect) describedScripts {
-	return describedScripts{described: described.Name != "", clientDelimiters: described.Scripts.ClientDelimiters}
+	return describedScripts{described: described.Name != "", scripts: described.Scripts}
 })
 
 // describedScripts is what [scriptsByDialect] holds for one dialect: whether
-// the process registry describes it, and whether its scripts carry client
-// delimiter directives.
+// the process registry describes it, and what it states about scripts.
 type describedScripts struct {
-	described        bool
-	clientDelimiters bool
+	described bool
+	scripts   descriptor.Scripts
 }
 
 // ClientDelimiterRules is how a script written for dialect spells its
@@ -214,7 +214,8 @@ func ClientDelimiterRules(dialect string, caps capability.Capabilities) (rules c
 		return clientdelimiter.Rules{}, false
 	}
 	options := ForSession(dialect, caps)
-	return clientdelimiter.Rules{
+	scripts := scriptsByDialect.Get(dialect).scripts
+	rules = clientdelimiter.Rules{
 		BackslashEscapes:     options.BackslashEscapes,
 		EscapeStrings:        options.PostgreSQLEscapeStrings,
 		DollarQuotes:         !options.DollarNames,
@@ -223,5 +224,47 @@ func ClientDelimiterRules(dialect string, caps capability.Capabilities) (rules c
 		BracketIdentifiers:   options.BracketIdentifiers,
 		DollarTags:           options.DollarTags,
 		DollarParameters:     options.DollarParameters,
-	}, true
+		BatchSeparator:       scripts.BatchSeparator,
+		TerminatorLine:       scripts.TerminatorLine,
+	}
+	// PL/SQL is the grammar whose body lines begin with a name, so a line of
+	// one may read like a directive after a semicolon.
+	if scripts.Bodies == descriptor.BodiesPLSQL {
+		rules.KeepsSemicolon = keepsSemicolon(dialect, options)
+	}
+	return rules, true
+}
+
+// keepsSemicolon reports, for a script of dialect read from the start of a
+// statement, whether its last semicolon is a line of a compound body, as the
+// statement splitter of core/sqlutil reads it.
+func keepsSemicolon(dialect string, options lexer.Options) func(string) bool {
+	return func(script string) bool {
+		state := sqlcompound.New(dialect)
+		lexr := lexer.NewLexerWithOptions(script, options)
+		kept := false
+		for token := lexr.NextToken(); token.Type != lexer.TokenEOF; token = lexr.NextToken() {
+			if token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment {
+				continue
+			}
+			// Inline code, such as an MLE function's, is no SQL.
+			if end, ok := state.InlineBody(script, token.Start); ok {
+				lexr = lexr.Range(end, len(script))
+				continue
+			}
+			switch token.Type {
+			case lexer.TokenIdentifier:
+				state.Word(token.Value)
+			case lexer.TokenOperator:
+				state.Symbol(token.Value)
+			case lexer.TokenString:
+				state.Literal()
+			case lexer.TokenSemicolon:
+				if kept = state.KeepSemicolonInsideStatement(); !kept {
+					state.Reset()
+				}
+			}
+		}
+		return kept || state.Unterminated()
+	}
 }

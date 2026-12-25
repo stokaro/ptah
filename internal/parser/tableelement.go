@@ -8,6 +8,20 @@ import (
 	"ptah.run/core/ptaherr"
 )
 
+// refuseLikeAsColumnName refuses an unquoted LIKE where a table or a column
+// name may follow, on a dialect that reserves the word. There it opens the
+// clause that copies another table's columns, which this parser does not read.
+// Read as a name, `CREATE TABLE a (LIKE b)` is a table with one column called
+// like of type b, and the plan built from it drops every column the table has
+// (stokaro/ptah#7650).
+func (p *Parser) refuseLikeAsColumnName() error {
+	if p.target.grammar.Columns.LikeNamesColumn || !p.current.MatchIdentifierValue("LIKE") {
+		return nil
+	}
+	return ptaherr.At(p.current.Start, fmt.Errorf("%w: LIKE, which copies the columns of another table: "+
+		"write the columns out, or quote the name of a column called like", ptaherr.ErrUnsupportedFeature))
+}
+
 // refuseTableElementTypo reports a table element that reads as a column and
 // describes an index.
 //

@@ -56,6 +56,15 @@ func WithOneDatabase() Option {
 	}
 }
 
+// WithSingleBatch states that the text is one statement, or one batch, as a
+// splitter or a linter cut it, so a routine in it runs to the end of the text
+// rather than to where a schema file's next object would begin.
+func WithSingleBatch() Option {
+	return func(p *Parser) {
+		p.singleBatch = true
+	}
+}
+
 // WithTimeout sets the maximum time a Parse call may spend before returning a
 // timeout error. Non-positive values keep the parser's default timeout.
 func WithTimeout(timeout time.Duration) Option {

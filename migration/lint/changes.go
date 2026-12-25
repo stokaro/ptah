@@ -177,7 +177,7 @@ func statementSchemaChanges(file *File, stmt Statement, dialect string, scope sc
 // the one parse of a statement this package makes, so the schema change count and
 // the report of a statement nothing read answer alike about the same text.
 func parseStatement(file *File, sql, dialect string) (*ast.StatementList, error) {
-	list, err := sqlsyntax.Parse(sql, dialect, parser.WithSQL(file.owners))
+	list, err := sqlsyntax.Parse(sql, dialect, parser.WithSQL(file.owners), parser.WithSingleBatch())
 	if err != nil || list == nil || len(list.Statements) < 2 {
 		return list, err
 	}

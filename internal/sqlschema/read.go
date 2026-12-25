@@ -236,6 +236,9 @@ func convert(
 	if err := refuseTemporaryObjects(statements, parsed, dialect); err != nil {
 		return schemamodel.Database{}, nil, locatedRefusal(parsed, err)
 	}
+	if err := refuseSelectInto(parsed, dialect); err != nil {
+		return schemamodel.Database{}, nil, locatedRefusal(parsed, err)
+	}
 	if err := takeEngineTypeNames(statements, parsed, dialect, opts.TypeNames); err != nil {
 		return schemamodel.Database{}, nil, locatedRefusal(parsed, err)
 	}
@@ -308,6 +311,7 @@ func convertStatements(
 	if err := document.settleAttachedPartitions(&database); err != nil {
 		return schemamodel.Database{}, err
 	}
+	resolveReferencedColumns(declaringDatabases(&database, document.base), dialect)
 	document.foldColumnSequences(&database, dialect)
 	if err := resolveSequenceGrants(&database, document.base, dialect); err != nil {
 		return schemamodel.Database{}, err
