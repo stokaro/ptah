@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/revisiontext"
 	"ptah.run/internal/sqlident"
 )
 
@@ -304,13 +305,20 @@ func (m *Migrator) readRepeatableBody(ctx context.Context, identity string) ([]b
 }
 
 // ErrRepeatableClaimLost is returned when another run claimed a repeatable
-// migration's row after this run read the record. The run that loses the
-// claim stops before any statement of the body.
+// migration's row after this run read the record. A run that finds out when it
+// claims the row stops before any statement of the body. A run that finds out
+// when it records the outcome leaves the row as the other run wrote it: a body
+// that ran in a transaction is rolled back, and one that ran without a
+// transaction stays in the database.
 var ErrRepeatableClaimLost = errors.New("another run changed the repeatable migration's record after this run read it")
 
 // errRepeatableRowUnmatched is a claim's UPDATE that matched no row: another
 // run's claim replaced the run this run read, or the row is gone.
 var errRepeatableRowUnmatched = fmt.Errorf("%w: no row names the run this run read", ErrRepeatableClaimLost)
+
+// errRepeatableRowNotOurs is an outcome that found no row naming this run:
+// another run claimed the row while the body ran, or the row is gone.
+var errRepeatableRowNotOurs = fmt.Errorf("%w: no row names this run", ErrRepeatableClaimLost)
 
 // markRepeatableAttempt claims the identity for this run and records that an
 // attempt is about to run, before any statement of its body does. It commits
@@ -366,7 +374,7 @@ func (m *Migrator) writeRepeatableAttempt(ctx context.Context, attempt repeatabl
 	if m.revisionTable().UncountedUpdates {
 		return executeSQLOn(ctx, m.conn, sqlutil.Rebind(dialect, m.repeatableUpdate(assignments, "")), args...)
 	}
-	query := m.repeatableUpdate(assignments, " AND run_id = ?")
+	query := m.repeatableUpdate(assignments, repeatableOwned)
 	result, err := m.conn.ExecContext(ctx, sqlutil.Rebind(dialect, query), append(args, attempt.read.runID)...)
 	if err != nil {
 		return err
@@ -430,6 +438,9 @@ func (m *Migrator) repeatableRowRunID(ctx context.Context, identity string) (str
 // record and the work commit together or not at all. A record whose last
 // transactional attempt is unfinished therefore describes the content that
 // applied before it.
+//
+// The row is written only while it still names this run. When another run
+// claimed it while the body ran, the error wraps [ErrRepeatableClaimLost].
 func (m *Migrator) completeRepeatableOn(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -442,8 +453,90 @@ func (m *Migrator) completeRepeatableOn(
 		return m.completeProviderRepeatable(ctx, store, repeatable)
 	}
 	query, args := m.repeatableCompletion(repeatable)
-	return executeSQLOn(ctx, conn, sqlutil.Rebind(m.connectionDialect(), query), args...)
+	return m.writeRepeatableOutcome(ctx, conn, repeatable.identity, query, args)
 }
+
+// writeRepeatableOutcome runs query, the outcome of the attempt this run
+// claimed, on conn. query matches the row only while it names this run, so an
+// outcome that comes after another run's claim changes nothing, and the error
+// then wraps [ErrRepeatableClaimLost].
+//
+// On the run's own connection a write that is not known to have matched is
+// settled by the run ID read back: MySQL counts the rows an UPDATE changed
+// rather than the rows it matched, and ClickHouse counts none. Inside the
+// body's transaction the count decides alone. A read there goes to the pool on
+// SQL Server and SQLite, where it waits for the transaction that waits for it.
+func (m *Migrator) writeRepeatableOutcome(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	identity, query string,
+	args []any,
+) error {
+	result, err := conn.ExecContext(ctx, sqlutil.Rebind(m.connectionDialect(), query), args...)
+	if err != nil {
+		return err
+	}
+	inTransaction := conn != m.conn
+	if m.countsRepeatableRows(conn) {
+		written, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("count the written row: %w", err)
+		}
+		if written > 0 {
+			return nil
+		}
+		if inTransaction {
+			return errRepeatableRowNotOurs
+		}
+	}
+	if inTransaction {
+		return nil
+	}
+	return m.settleRepeatableOutcome(ctx, identity)
+}
+
+// countsRepeatableRows reports whether the result of a statement on conn
+// carries the driver's own count of rows. It does on the run's connection, and
+// in a transaction whose executor returns results. A transaction that only
+// executes answers zero for every statement; see
+// [dbschema.DatabaseConnection.ExecContext].
+func (m *Migrator) countsRepeatableRows(conn *dbschema.DatabaseConnection) bool {
+	if m.revisionTable().UncountedUpdates {
+		return false
+	}
+	if conn == m.conn {
+		return true
+	}
+	_, counts := conn.Writer().(interface {
+		ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	})
+	return counts
+}
+
+// settleRepeatableOutcome decides an outcome whose write is not known to have
+// matched a row. It matched one when a row of the identity names this run. The
+// read asks for that row rather than for the identity's holder: ClickHouse has
+// no unique key, so two runs that claimed one new file left a row each.
+func (m *Migrator) settleRepeatableOutcome(ctx context.Context, identity string) error {
+	query := sqlutil.Rebind(m.connectionDialect(),
+		"SELECT COUNT(*) FROM "+m.repeatableTable()+" WHERE "+m.repeatableIdentity()+" = ?"+repeatableOwned)
+	var own int64
+	if err := m.conn.QueryRowContext(ctx, query, identity, m.migrationLogRunID).Scan(&own); err != nil {
+		return fmt.Errorf("read back the row of repeatable migration %s: %w", identity, err)
+	}
+	if own > 0 {
+		return nil
+	}
+	holder, found, err := m.repeatableRowRunID(ctx, identity)
+	if err != nil || !found {
+		return errRepeatableRowNotOurs
+	}
+	return fmt.Errorf("%w: run %q holds the row", ErrRepeatableClaimLost, holder)
+}
+
+// repeatableOwned is the condition that keeps an outcome to the row this run
+// claimed. Its argument is the run's ID.
+const repeatableOwned = " AND run_id = ?"
 
 // repeatableCompletion is the statement that records the attempt's content
 // as applied, and the values it binds.
@@ -451,7 +544,7 @@ func (m *Migrator) repeatableCompletion(repeatable *repeatableMigration) (string
 	assignments := "state = ?, checksum = ?, body = ?, applied_at = ?, error = NULL"
 	args := []any{
 		RepeatableStateApplied, repeatable.checksum, repeatable.body, nativeRevisionTimestamp(time.Now()),
-		repeatable.identity,
+		repeatable.identity, m.migrationLogRunID,
 	}
 	// An empty file is a kept body. Where a bound empty value is stored as
 	// NULL, which reads as no body, the engine's own expression stores it.
@@ -459,7 +552,7 @@ func (m *Migrator) repeatableCompletion(repeatable *repeatableMigration) (string
 		assignments = "state = ?, checksum = ?, body = " + empty + ", applied_at = ?, error = NULL"
 		args = slices.Delete(args, 2, 3)
 	}
-	return m.repeatableUpdate(assignments, ""), args
+	return m.repeatableUpdate(assignments, repeatableOwned), args
 }
 
 // refuseRepeatablesOverQuerySize refuses, before anything runs, a repeatable
@@ -540,6 +633,14 @@ func inlinedLiteralLength(value string) int {
 // failRepeatable records that the attempt's body failed. It runs on a context
 // of its own, detached from the one the body ran under, because a body stopped
 // by a deadline or an interrupt arrives here with that context already done.
+//
+// The error text quotes the body, which holds whatever bytes its author wrote,
+// so it is stored the way the revision table stores one: a column with a
+// character set refuses bytes outside it, and the row would stay running over
+// a failure whose cause is known.
+//
+// The row is written only while it still names this run. When another run
+// claimed it while the body ran, the error wraps [ErrRepeatableClaimLost].
 func (m *Migrator) failRepeatable(ctx context.Context, repeatable *repeatableMigration, failure error) error {
 	durable, cancel := durableRevisionWriteContext(ctx)
 	defer cancel()
@@ -549,7 +650,9 @@ func (m *Migrator) failRepeatable(ctx context.Context, repeatable *repeatableMig
 		}
 		return m.failProviderRepeatable(durable, store, repeatable, failure)
 	}
-	query := m.repeatableUpdate("state = ?, error = ?", "")
-	return executeSQLOn(durable, m.conn, sqlutil.Rebind(m.connectionDialect(), query),
-		RepeatableStateFailed, failure.Error(), repeatable.identity)
+	query := m.repeatableUpdate("state = ?, error = ?", repeatableOwned)
+	return m.writeRepeatableOutcome(durable, m.conn, repeatable.identity, query, []any{
+		RepeatableStateFailed, revisiontext.ValidUTF8(strings.TrimSpace(failure.Error())), repeatable.identity,
+		m.migrationLogRunID,
+	})
 }

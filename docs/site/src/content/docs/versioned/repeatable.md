@@ -135,6 +135,13 @@ lost. The loser refuses with
 `another run changed the repeatable migration's record after this run read it`
 before any statement of the body.
 
+A run can also lose its row while the body runs: another run with
+`--allow-dirty` claims a row that says `running`. A completion or a failure is
+written only while the row still names the run that writes it, on every engine.
+A run that lost the row leaves it as the other run wrote it, and fails with the
+same error. Its body is rolled back when it ran in a transaction, and stays in
+the database when it ran without one.
+
 ### On ClickHouse
 
 Nothing decides between two runs on ClickHouse. An `ALTER TABLE ... UPDATE`

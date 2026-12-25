@@ -156,22 +156,31 @@ func (w *Writer) BeginTransaction(ctx context.Context) (catalog.SchemaTransactio
 
 // ExecuteSQL executes SQL against the transaction.
 func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
+	_, err := w.ExecContext(ctx, sqlExpr, args...)
+	return err
+}
+
+// ExecContext is ExecuteSQL that also returns the driver's result, so a caller
+// that writes inside the transaction can count the rows its statement matched.
+// A dry run counts zero.
+func (w *transactionWriter) ExecContext(ctx context.Context, sqlExpr string, args ...any) (sql.Result, error) {
 	if w.dryRun {
 		slog.Info("[DRY RUN] Would execute SQL", "sql", sqlExpr, "args", args)
-		return nil
+		return driver.RowsAffected(0), nil
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.tx == nil {
-		return fmt.Errorf("transaction is closed")
+		return nil, fmt.Errorf("transaction is closed")
 	}
 	if err := w.rename.before(ctx, w.tx, sqlExpr); err != nil {
-		return err
+		return nil, err
 	}
-	if _, err := w.tx.ExecContext(ctx, sqlExpr, args...); err != nil {
-		return fmt.Errorf("sqlite: SQL execution failed: %w\nSQL: %s", err, sqlExpr)
+	result, err := w.tx.ExecContext(ctx, sqlExpr, args...)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: SQL execution failed: %w\nSQL: %s", err, sqlExpr)
 	}
-	return nil
+	return result, nil
 }
 
 // ResetSessionSettings gives the connection the legacy_alter_table value it

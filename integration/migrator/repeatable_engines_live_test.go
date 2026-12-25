@@ -301,12 +301,16 @@ func withSessionVariable(c *qt.C, rawURL, name, value string) string {
 
 // migrator opens a migrator that loads the repeatable migrations of fsys, on a
 // connection of its own so a held lock is another session's.
-func (r *repeatableEngineTarget) migrator(c *qt.C, fsys fstest.MapFS) *migrator.Migrator {
+func (r *repeatableEngineTarget) migrator(
+	c *qt.C,
+	fsys fstest.MapFS,
+	options ...migrator.FSProviderOption,
+) *migrator.Migrator {
 	c.Helper()
 	conn, err := dbschema.ConnectToDatabase(context.Background(), r.url)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
-	mig, err := migrator.NewFSMigrator(conn, fsys, migrator.WithRepeatableMigrations())
+	mig, err := migrator.NewFSMigrator(conn, fsys, append(options, migrator.WithRepeatableMigrations())...)
 	c.Assert(err, qt.IsNil)
 	return mig
 }
