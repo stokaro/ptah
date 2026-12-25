@@ -1518,7 +1518,9 @@ func stageRootedFile(
 // "In every case" is measured, not assumed. A directory holding one
 // future-dated `29991231235959_future.sql` still gets today's stamp from that
 // binary -- a version that sorts BEFORE the migration already there. It does
-// not bump past its neighbours and it does not refuse, so neither does this.
+// not bump past its neighbours and it does not refuse, so neither does this. In a
+// directory of another tool, [atlasmigrateimport.NextVersions] replaces a stamp
+// that would not run last.
 //
 // The fallback is unreachable in practice: Format produces fourteen digits,
 // which fits an int64 until the year 922337. It exists so a clock that somehow
