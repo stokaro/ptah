@@ -2,6 +2,8 @@ package atlasmigrateimport
 
 import (
 	"strings"
+
+	"ptah.run/internal/goosesql"
 )
 
 // SourceLines maps each line of the entry's converted SQL to the line of its
@@ -9,7 +11,9 @@ import (
 // converted line i+1. It is nil for an entry with no source file.
 //
 // A conversion keeps the lines it reads in source order and changes nothing
-// inside them but the whitespace around the whole body. It drops lines -- blank
+// inside them but the whitespace around the whole body, the semicolon it ends a
+// Goose block with, and the dollar signs a Goose ENVSUB section escapes
+// ([readFrom]). It drops lines -- blank
 // separators, section and changeset directives, the down section -- and it may
 // write some, such as the Atlas transaction directive that stands for a source
 // directive and the blank line after it. So each converted line with text is
@@ -34,7 +38,7 @@ func (e Entry) SourceLines() []int {
 			continue
 		}
 		for j := next; j < len(source); j++ {
-			if strings.TrimSpace(source[j]) == want {
+			if readFrom(want, strings.TrimSpace(source[j])) {
 				lines[i] = j + 1
 				next = j + 1
 				break
@@ -68,6 +72,15 @@ func (e Entry) SourceLines() []int {
 		following = lines[i]
 	}
 	return lines
+}
+
+// readFrom reports whether the trimmed converted line is what the conversion
+// makes of the trimmed source line.
+func readFrom(converted, source string) bool {
+	if substituted, err := goosesql.Substitute(source); err == nil && substituted != source {
+		return converted == source || converted == substituted || converted == substituted+";"
+	}
+	return converted == source || converted == source+";"
 }
 
 // followingMatch is the source line of the first matched converted line after

@@ -90,15 +90,6 @@ func TestLoadFSDirectiveSectionParsing_HappyPath(t *testing.T) {
 			wantBody: "-- +goose Frobnicate\n" + widgets,
 		},
 		{
-			// "Up, Down, Up" is a file the community binary accepts, and it
-			// executes only the first up section.
-			name:   "goose body stops at the first Down even when another Up follows",
-			format: atlasmigrateimport.FormatGoose,
-			file: "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n" +
-				"-- +goose Down\nDROP TABLE a;\n-- +goose Up\nCREATE TABLE b (id INTEGER PRIMARY KEY);\n",
-			wantBody: "CREATE TABLE a (id INTEGER PRIMARY KEY);\n",
-		},
-		{
 			// A directive name runs to the first space, so trailing text is
 			// tolerated and this IS the Up directive.
 			name:     "goose treats trailing text after the directive name as part of the directive",
@@ -166,6 +157,51 @@ func TestLoadFSDirectiveSectionParsing_HappyPath(t *testing.T) {
 			format:   atlasmigrateimport.FormatGoose,
 			file:     "-- +goose up to date\n" + widgets,
 			wantBody: "-- +goose up to date\n" + widgets,
+		},
+		{
+			// The annotations are the only boundary a block needs in Goose. The
+			// community binary writes the semicolon as well.
+			name:   "goose ends each statement block",
+			format: atlasmigrateimport.FormatGoose,
+			file: "-- +goose Up\n-- +goose StatementBegin\nCREATE TABLE a (id INTEGER PRIMARY KEY)\n-- +goose StatementEnd\n" +
+				"-- +goose StatementBegin\nCREATE TABLE b (id INTEGER PRIMARY KEY)\n-- +goose StatementEnd\n" +
+				"-- +goose Down\n-- +goose StatementBegin\nDROP TABLE a\n-- +goose StatementEnd\n",
+			wantBody: "CREATE TABLE a (id INTEGER PRIMARY KEY);\nCREATE TABLE b (id INTEGER PRIMARY KEY);\n",
+		},
+		{
+			name:     "goose reads NO TRANSACTION in any letter case",
+			format:   atlasmigrateimport.FormatGoose,
+			file:     "--+goose no transaction\n-- +goose Up\n" + widgets,
+			wantBody: "-- atlas:txmode none\n\n" + widgets,
+		},
+		{
+			// Only a rollback section below could hold a reference here, and an
+			// up-only conversion does not carry it.
+			name:   "goose keeps a reference outside ENVSUB",
+			format: atlasmigrateimport.FormatGoose,
+			file: "-- +goose Up\nINSERT INTO a VALUES ('${region}');\n" +
+				"-- +goose Down\n-- +goose ENVSUB ON\nDELETE FROM a WHERE region = '${region}';\n",
+			wantBody: "INSERT INTO a VALUES ('${region}');\n",
+		},
+		{
+			name:     "dbmate directives without a blank after the dashes",
+			format:   atlasmigrateimport.FormatDBMate,
+			file:     "--migrate:up\n" + widgets + "--migrate:down\nDROP TABLE widgets;\n",
+			wantBody: widgets,
+		},
+		{
+			name:     "dbmate keeps a comment that starts with migrate:",
+			format:   atlasmigrateimport.FormatDBMate,
+			file:     "-- migrate:up\n-- migrate: the widgets\n" + widgets + "-- migrate:down\nDROP TABLE widgets;\n",
+			wantBody: "-- migrate: the widgets\n" + widgets,
+		},
+		{
+			// The community binary leaves the second pair out.
+			name:   "dbmate runs both up sections",
+			format: atlasmigrateimport.FormatDBMate,
+			file: "-- migrate:up\nCREATE TABLE a (id INTEGER PRIMARY KEY)\n-- migrate:down\nDROP TABLE a;\n" +
+				"-- migrate:up\nCREATE TABLE b (id INTEGER PRIMARY KEY);\n-- migrate:down\nDROP TABLE b;\n",
+			wantBody: "CREATE TABLE a (id INTEGER PRIMARY KEY);\nCREATE TABLE b (id INTEGER PRIMARY KEY);\n",
 		},
 		{
 			// An empty up SECTION is legitimate and is recorded, exactly as the
@@ -268,6 +304,50 @@ func TestLoadFSDirectiveSectionParsing_FailurePath(t *testing.T) {
 			format:  atlasmigrateimport.FormatGoose,
 			file:    "-- +goose up\n" + widgets,
 			wantErr: `(?s)migration file 1_init\.sql line 1: "-- \+goose up" is not a goose directive .*Write "-- \+goose Up" instead`,
+		},
+		{
+			// Goose has no blank to ask for after the dashes. The community
+			// binary reads a comment and runs the rollback.
+			name:    "goose refuses a Down without a blank after the dashes",
+			format:  atlasmigrateimport.FormatGoose,
+			file:    "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n--+goose Down\nDROP TABLE a;\n",
+			wantErr: `(?s)migration file 1_init\.sql line 3: "--\+goose Down" is not a goose directive .*Write "-- \+goose Down" instead`,
+		},
+		{
+			name:    "goose refuses a misspelled Down in an open section",
+			format:  atlasmigrateimport.FormatGoose,
+			file:    "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- +goose Dwon\nDROP TABLE a;\n",
+			wantErr: `migration file 1_init\.sql line 3: Goose has no annotation "-- \+goose Dwon"; .*`,
+		},
+		{
+			// The community binary runs the first up section and leaves the
+			// second out, with exit 0.
+			name:   "goose refuses an Up after a Down",
+			format: atlasmigrateimport.FormatGoose,
+			file: "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n" +
+				"-- +goose Down\nDROP TABLE a;\n-- +goose Up\nCREATE TABLE b (id INTEGER PRIMARY KEY);\n",
+			wantErr: `migration file 1_init\.sql line 5: unexpected "-- \+goose Up" directive because the up section of the file already ended`,
+		},
+		{
+			name:    "goose refuses a variable in an ENVSUB section",
+			format:  atlasmigrateimport.FormatGoose,
+			file:    "-- +goose Up\n-- +goose ENVSUB ON\nINSERT INTO a VALUES ('${region}');\n",
+			wantErr: `migration file 1_init\.sql line 3: Goose replaces \$\{region\} with a value from the environment, .*`,
+		},
+		{
+			// dbmate starts the down section here. The community binary runs
+			// the rollback, with exit 0.
+			name:    "dbmate refuses a directive in upper case",
+			format:  atlasmigrateimport.FormatDBMate,
+			file:    "-- migrate:up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- MIGRATE:DOWN\nDROP TABLE a;\n",
+			wantErr: `migration file 1_init\.sql line 3: dbmate reads "-- MIGRATE:DOWN" as a comment, .*`,
+		},
+		{
+			// The community binary leaves the statement out, with exit 0.
+			name:    "dbmate refuses SQL above the first directive",
+			format:  atlasmigrateimport.FormatDBMate,
+			file:    widgets + "-- migrate:up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n",
+			wantErr: `migration file 1_init\.sql line 2: SQL stands above the first "-- migrate:up", .*`,
 		},
 		{
 			// Measured: the community binary exits 0, records revision 1 with

@@ -3,10 +3,12 @@ package importer_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/migration/importer"
 )
@@ -159,64 +161,156 @@ $$ LANGUAGE plpgsql;`
 	c.Assert(string(down), qt.Equals, "-- +ptah no_transaction\nDROP FUNCTION f();\n")
 }
 
-func TestGooseParseNoTransactionRequiresExactMarker(t *testing.T) {
+// TestGooseImport_SplitsAtTheAnnotationsOfGoose_HappyPath gives each line to
+// the direction Goose runs it in, and ends each StatementBegin block as a
+// statement of its own.
+func TestGooseImport_SplitsAtTheAnnotationsOfGoose_HappyPath(t *testing.T) {
+	const noTransaction = "-- +ptah no_transaction\n"
 	tests := []struct {
-		name          string
-		marker        string
-		noTransaction bool
-		wantSQL       string
+		name     string
+		source   string
+		wantUp   string
+		wantDown string
 	}{
 		{
-			name:          "exact",
-			marker:        "-- +goose NO TRANSACTION",
-			noTransaction: true,
-			wantSQL:       "SELECT 0;\nSELECT 1;",
+			name:     "no blank after the dashes",
+			source:   "--+goose Up\nCREATE TABLE t (id int);\n--+goose Down\nDROP TABLE t;\n",
+			wantUp:   "CREATE TABLE t (id int);\n",
+			wantDown: "DROP TABLE t;\n",
 		},
 		{
-			name:          "exact CRLF line",
-			marker:        "-- +goose NO TRANSACTION\r",
-			noTransaction: true,
-			wantSQL:       "SELECT 0;\nSELECT 1;",
+			name:     "another letter case and Windows line ends",
+			source:   "-- +goose up\r\nCREATE TABLE t (id int);\r\n-- +goose DOWN\r\nDROP TABLE t;\r\n",
+			wantUp:   "CREATE TABLE t (id int);\n",
+			wantDown: "DROP TABLE t;\n",
 		},
 		{
-			name:    "lowercase",
-			marker:  "-- +goose no transaction",
-			wantSQL: "SELECT 0;\n-- +goose no transaction\nSELECT 1;",
+			name:     "NO TRANSACTION in lower case",
+			source:   "-- +goose Up\nCREATE TABLE t (id int);\n-- +goose no transaction \n-- +goose Down\nDROP TABLE t;\n",
+			wantUp:   noTransaction + "CREATE TABLE t (id int);\n",
+			wantDown: noTransaction + "DROP TABLE t;\n",
 		},
 		{
-			name:    "space after prefix",
-			marker:  "-- +goose  NO TRANSACTION",
-			wantSQL: "SELECT 0;\n-- +goose  NO TRANSACTION\nSELECT 1;",
+			name:     "a comment above Up",
+			source:   "/* Adds t. */\n-- By hand.\n-- +goose Up\nCREATE TABLE t (id int);\n-- +goose Down\nDROP TABLE t;\n",
+			wantUp:   "CREATE TABLE t (id int);\n",
+			wantDown: "DROP TABLE t;\n",
 		},
 		{
-			name:    "space between words",
-			marker:  "-- +goose NO  TRANSACTION",
-			wantSQL: "SELECT 0;\n-- +goose NO  TRANSACTION\nSELECT 1;",
+			name: "blocks without a final semicolon",
+			source: "-- +goose Up\n-- +goose StatementBegin\nCREATE TABLE a (id int)\n-- +goose StatementEnd\n" +
+				"-- +goose StatementBegin\nCREATE TABLE b (id int) -- the second;\n-- +goose StatementEnd\nCREATE TABLE d (id int);\n" +
+				"-- +goose Down\n-- +goose StatementBegin\nDROP TABLE a\n-- +goose StatementEnd\nDROP TABLE b;\n",
+			wantUp:   "CREATE TABLE a (id int);\nCREATE TABLE b (id int) -- the second;\n;\nCREATE TABLE d (id int);\n",
+			wantDown: "DROP TABLE a;\nDROP TABLE b;\n",
 		},
 		{
-			name:    "leading space",
-			marker:  " -- +goose NO TRANSACTION",
-			wantSQL: "SELECT 0;\n -- +goose NO TRANSACTION\nSELECT 1;",
-		},
-		{
-			name:    "trailing space",
-			marker:  "-- +goose NO TRANSACTION ",
-			wantSQL: "SELECT 0;\n-- +goose NO TRANSACTION \nSELECT 1;",
+			name: "a reference outside ENVSUB",
+			source: "-- +goose Up\nINSERT INTO t VALUES ('${region}');\n-- +goose ENVSUB ON\nINSERT INTO t VALUES ('5 $', '\\${region}', '$$');\n" +
+				"-- +goose ENVSUB OFF\nINSERT INTO t VALUES ('$region', '$$');\n-- +goose Down\nDELETE FROM t;\n",
+			wantUp:   "INSERT INTO t VALUES ('${region}');\nINSERT INTO t VALUES ('5 $', '${region}', '$');\nINSERT INTO t VALUES ('$region', '$$');\n",
+			wantDown: "DELETE FROM t;\n",
 		},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			parser, err := importer.ParserByName("goose")
+			out := t.TempDir()
+			_, err := importer.Import(c.Context(), fstest.MapFS{"1_t.sql": {Data: []byte(test.source)}},
+				must.Must(importer.ParserByName("goose")), out, importer.Options{})
 			c.Assert(err, qt.IsNil)
+			up, err := os.ReadFile(filepath.Join(out, "0000000001_t.up.sql"))
+			c.Assert(err, qt.IsNil)
+			c.Assert(strings.ReplaceAll(string(up), "\r", ""), qt.Equals, test.wantUp)
+			down, err := os.ReadFile(filepath.Join(out, "0000000001_t.down.sql"))
+			c.Assert(err, qt.IsNil)
+			c.Assert(strings.ReplaceAll(string(down), "\r", ""), qt.Equals, test.wantDown)
+		})
+	}
+}
 
-			sql := "-- +goose Up\nSELECT 0;\n" + tt.marker + "\nSELECT 1;\n"
-			migrations, err := parseMigrations(t, parser, fstest.MapFS{"1_marker.sql": {Data: []byte(sql)}})
-			c.Assert(err, qt.IsNil)
-			c.Assert(migrations, qt.HasLen, 1)
-			c.Assert(migrations[0].UpNoTransaction, qt.Equals, tt.noTransaction)
-			c.Assert(migrations[0].DownNoTransaction, qt.Equals, tt.noTransaction)
-			c.Assert(migrations[0].UpSQL, qt.Equals, tt.wantSQL)
+func TestGooseImport_SplitsAtTheAnnotationsOfGoose_FailurePath(t *testing.T) {
+	const up = "-- +goose Up\nCREATE TABLE t (id int);\n"
+	tests := []struct {
+		name    string
+		source  string
+		wantErr string
+	}{
+		{
+			name:    "a word after Down",
+			source:  up + "-- +goose Down extra\nDROP TABLE t;\n",
+			wantErr: `goose migration "1_t.sql" line 3: Goose has no annotation "-- \+goose Down extra"; .*`,
+		},
+		{
+			name:    "a misspelled Down",
+			source:  up + "-- +goose Dwon\nDROP TABLE t;\n",
+			wantErr: `goose migration "1_t.sql" line 3: Goose has no annotation "-- \+goose Dwon"; .*`,
+		},
+		{
+			name:    "a misspelled Up",
+			source:  "-- +goose Upp\nCREATE TABLE t (id int);\n",
+			wantErr: `goose migration "1_t.sql" line 1: Goose has no annotation "-- \+goose Upp"; .*`,
+		},
+		{
+			name:    "an indented Down",
+			source:  up + "  -- +goose Down\nDROP TABLE t;\n",
+			wantErr: `goose migration "1_t.sql" line 3: Goose refuses the annotation "-- \+goose Down", because it is indented`,
+		},
+		{
+			name:    "NO TRANSACTION with two blanks",
+			source:  up + "-- +goose NO  TRANSACTION\n",
+			wantErr: `goose migration "1_t.sql" line 3: Goose has no annotation "-- \+goose NO  TRANSACTION"; .*`,
+		},
+		{
+			name:    "SQL above Up",
+			source:  "CREATE TABLE a (id int);\n" + up,
+			wantErr: `goose migration "1_t.sql" line 2: SQL stands above -- \+goose Up, .*`,
+		},
+		{
+			name:    "two Up sections",
+			source:  up + "-- +goose Up\nCREATE TABLE a (id int);\n",
+			wantErr: `goose migration "1_t.sql" line 3: a Goose migration has one -- \+goose Up`,
+		},
+		{
+			name:    "Down without Up",
+			source:  "-- +goose Down\nDROP TABLE t;\n" + up,
+			wantErr: `goose migration "1_t.sql" line 1: -- \+goose Down does not follow .*`,
+		},
+		{
+			name:    "a block above Up",
+			source:  "-- +goose StatementBegin\nSELECT 1;\n-- +goose StatementEnd\n" + up,
+			wantErr: `goose migration "1_t.sql" line 1: -- \+goose StatementBegin stands above -- \+goose Up`,
+		},
+		{
+			name:    "a block that does not end",
+			source:  "-- +goose Up\n-- +goose StatementBegin\nSELECT 1;\n-- +goose Down\nSELECT 2;\n",
+			wantErr: `goose migration "1_t.sql" has a -- \+goose StatementBegin without a -- \+goose StatementEnd`,
+		},
+		{
+			name:    "an end without a block",
+			source:  up + "-- +goose StatementEnd\n",
+			wantErr: `goose migration "1_t.sql" line 3: -- \+goose StatementEnd has no -- \+goose StatementBegin above it`,
+		},
+		{
+			name:    "a variable in an ENVSUB section",
+			source:  "-- +goose ENVSUB ON\n-- +goose Up\nINSERT INTO t VALUES ('${region}');\n",
+			wantErr: `goose migration "1_t.sql" line 3: Goose replaces \$\{region\} with a value from the environment, .*`,
+		},
+		{
+			name: "a variable in a block of an ENVSUB section",
+			source: "-- +goose Up\n-- +goose StatementBegin\n-- +goose ENVSUB ON\nSELECT\n-- $REGION\n1;\n" +
+				"-- +goose StatementEnd\n",
+			wantErr: `goose migration "1_t.sql" line 5: Goose replaces \$REGION with a value from the environment, .*`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			out := t.TempDir()
+			_, err := importer.Import(c.Context(), fstest.MapFS{"1_t.sql": {Data: []byte(test.source)}},
+				must.Must(importer.ParserByName("goose")), out, importer.Options{})
+			c.Assert(err, qt.ErrorMatches, `parse goose source: `+test.wantErr)
+			c.Assert(must.Must(os.ReadDir(out)), qt.HasLen, 0)
 		})
 	}
 }

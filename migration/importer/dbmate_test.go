@@ -8,6 +8,7 @@ import (
 	"testing/fstest"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/migration/importer"
 )
@@ -18,7 +19,7 @@ func dbmateFS() fstest.MapFS {
 			"-- migrate:up transaction:false\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n\n-- migrate:down\nDROP TABLE users;\n",
 		)},
 		"20240102120000_create_orders.sql": {Data: []byte(
-			"-- MIGRATE:UP\nCREATE TABLE orders (id INTEGER PRIMARY KEY);\n",
+			"--migrate:up\nCREATE TABLE orders (id INTEGER PRIMARY KEY);\n",
 		)},
 		"README.md": {Data: []byte("# migrations\n")},
 	}
@@ -42,7 +43,8 @@ func TestDbmateParserDetectAndParse(t *testing.T) {
 	c.Assert(migrations[0].UpSQL, qt.Equals, "CREATE TABLE users (id INTEGER PRIMARY KEY);")
 	c.Assert(migrations[0].DownSQL, qt.Equals, "DROP TABLE users;")
 
-	// A case-insensitive up directive and a missing down section are valid.
+	// A directive without a blank after the dashes and a missing down section are
+	// valid.
 	c.Assert(migrations[1].UpSQL, qt.Equals, "CREATE TABLE orders (id INTEGER PRIMARY KEY);")
 	c.Assert(migrations[1].DownSQL, qt.Equals, "")
 }
@@ -57,6 +59,130 @@ func TestDbmateParserRejectsEmptyUpSection(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	_, err = parseMigrations(t, parser, fsys)
 	c.Assert(err, qt.ErrorMatches, `dbmate migration "1_empty.sql" has an empty up section`)
+}
+
+// TestDbmateImport_SplitsAtTheDirectivesOfDbmate_HappyPath gives each line to
+// the direction dbmate runs it in. A directive read as a comment puts the
+// rollback at the end of the up file, and a comment read as a directive drops
+// the SQL under it.
+func TestDbmateImport_SplitsAtTheDirectivesOfDbmate_HappyPath(t *testing.T) {
+	const note = "-- No rollback was provided by the source migration.\n"
+	tests := []struct {
+		name     string
+		source   string
+		wantUp   string
+		wantDown string
+	}{
+		{
+			name:     "no blank after the dashes",
+			source:   "--migrate:up\nCREATE TABLE t (id int);\n\n--migrate:down\nDROP TABLE t;\n",
+			wantUp:   "CREATE TABLE t (id int);\n",
+			wantDown: "DROP TABLE t;\n",
+		},
+		{
+			name:     "several blanks after the dashes",
+			source:   "-- \t migrate:up\nCREATE TABLE t (id int);\n--  migrate:down\nDROP TABLE t;\n",
+			wantUp:   "CREATE TABLE t (id int);\n",
+			wantDown: "DROP TABLE t;\n",
+		},
+		{
+			name:     "a word after the directive",
+			source:   "-- migrate:up\nCREATE TABLE t (id int);\n-- migrate:down extra\nDROP TABLE t;\n",
+			wantUp:   "CREATE TABLE t (id int);\n",
+			wantDown: "DROP TABLE t;\n",
+		},
+		{
+			name: "a comment that starts with migrate:",
+			source: "-- migrate:up\nCREATE TABLE b (id int);\n-- migrate: copy the rows\nINSERT INTO b SELECT id FROM a;\n" +
+				"-- migrate:down\nDROP TABLE b;\n",
+			wantUp:   "CREATE TABLE b (id int);\n-- migrate: copy the rows\nINSERT INTO b SELECT id FROM a;\n",
+			wantDown: "DROP TABLE b;\n",
+		},
+		{
+			name:     "a comment above the first directive",
+			source:   "-- Adds t.\n\n-- migrate:up\nCREATE TABLE t (id int);\n",
+			wantUp:   "CREATE TABLE t (id int);\n",
+			wantDown: note,
+		},
+		{
+			name:     "a byte order mark",
+			source:   "\ufeff-- migrate:up\nCREATE TABLE t (id int);\n",
+			wantUp:   "CREATE TABLE t (id int);\n",
+			wantDown: note,
+		},
+		{
+			// dbmate rolls the last pair back first.
+			name: "two pairs of sections",
+			source: "-- migrate:up\nCREATE TABLE a (id int)\n-- migrate:down\nDROP TABLE a\n" +
+				"-- migrate:up\nCREATE TABLE b (id int);\n-- migrate:down\nDROP TABLE b\n",
+			wantUp:   "CREATE TABLE a (id int);\n\nCREATE TABLE b (id int);\n",
+			wantDown: "DROP TABLE b;\n\nDROP TABLE a\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			out := t.TempDir()
+			_, err := importer.Import(c.Context(), fstest.MapFS{"1_t.sql": {Data: []byte(test.source)}},
+				must.Must(importer.ParserByName("dbmate")), out, importer.Options{})
+			c.Assert(err, qt.IsNil)
+			up, err := os.ReadFile(filepath.Join(out, "0000000001_t.up.sql"))
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(up), qt.Equals, test.wantUp)
+			down, err := os.ReadFile(filepath.Join(out, "0000000001_t.down.sql"))
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(down), qt.Equals, test.wantDown)
+		})
+	}
+}
+
+func TestDbmateImport_SplitsAtTheDirectivesOfDbmate_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		source  string
+		wantErr string
+	}{
+		{
+			name:    "SQL above the first directive",
+			source:  "CREATE TABLE a (id int);\n-- migrate:up\nCREATE TABLE t (id int);\n",
+			wantErr: `dbmate migration "1_t.sql" line 2: SQL stands above the first "-- migrate:up", and dbmate refuses such a file`,
+		},
+		{
+			name:    "a directive in upper case",
+			source:  "-- migrate:up\nCREATE TABLE t (id int);\n-- MIGRATE:DOWN\nDROP TABLE t;\n",
+			wantErr: `dbmate migration "1_t.sql" line 3: dbmate reads "-- MIGRATE:DOWN" as a comment, .*; write "-- migrate:down"`,
+		},
+		{
+			name:    "an indented directive with an option",
+			source:  "-- migrate:up\nCREATE TABLE t (id int);\n  -- migrate:down transaction:false\nDROP TABLE t;\n",
+			wantErr: `dbmate migration "1_t.sql" line 3: dbmate reads "-- migrate:down transaction:false" as a comment, .*`,
+		},
+		{
+			name:    "a blank before the direction",
+			source:  "-- migrate:up\nCREATE TABLE t (id int);\n-- migrate: down\nDROP TABLE t;\n",
+			wantErr: `dbmate migration "1_t.sql" line 3: dbmate reads "-- migrate: down" as a comment, .*`,
+		},
+		{
+			name:    "the down section first",
+			source:  "-- migrate:down\nDROP TABLE t;\n-- migrate:up\nCREATE TABLE t (id int);\n",
+			wantErr: `dbmate migration "1_t.sql" line 1: "-- migrate:down" does not follow "-- migrate:up", and dbmate refuses such a file`,
+		},
+		{
+			name:    "two up sections in a row",
+			source:  "-- migrate:up\nCREATE TABLE a (id int);\n-- migrate:up\nCREATE TABLE b (id int);\n-- migrate:down\nDROP TABLE b;\n",
+			wantErr: `dbmate migration "1_t.sql" line 3: "-- migrate:up" does not follow "-- migrate:down", and dbmate refuses such a file`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			out := t.TempDir()
+			_, err := importer.Import(c.Context(), fstest.MapFS{"1_t.sql": {Data: []byte(test.source)}},
+				must.Must(importer.ParserByName("dbmate")), out, importer.Options{})
+			c.Assert(err, qt.ErrorMatches, `parse dbmate source: `+test.wantErr)
+			c.Assert(must.Must(os.ReadDir(out)), qt.HasLen, 0)
+		})
+	}
 }
 
 func TestDbmateParserIgnoresFilesWithoutUpDirective(t *testing.T) {

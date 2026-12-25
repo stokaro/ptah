@@ -36,7 +36,7 @@ The source tool is auto-detected; pass `--from` to be explicit or to disambiguat
 | Tool | Status | Notes |
 | --- | --- | --- |
 | golang-migrate | **Supported** | `<version>_<name>.up.sql` / `.down.sql`; integer or timestamp versions. |
-| Goose | **Supported** | Single-file `<version>_<name>.sql` split by `-- +goose Up` / `-- +goose Down` (SQL only; `StatementBegin/End` directives are stripped, the exact line `-- +goose NO TRANSACTION` becomes `-- +ptah no_transaction` on both output directions, and Go-based migrations are rejected). |
+| Goose | **Supported** | Single-file `<version>_<name>.sql` split by `-- +goose Up` / `-- +goose Down`. SQL only; Go-based migrations are rejected. See [Goose specifics](#goose-specifics). |
 | Flyway | **Supported** | Versioned `V<version>__<desc>.sql` (dotted versions such as `V2.1` are supported), undo `U<version>__<desc>.sql` (paired to its versioned migration by version and imported as the down), and repeatable `R__<desc>.sql` (see `--repeatables`). |
 | Liquibase | **Supported** | All four serializations: formatted SQL, XML, YAML and JSON. See [Liquibase specifics](#liquibase-specifics). |
 
@@ -68,6 +68,9 @@ The source tool is auto-detected; pass `--from` to be explicit or to disambiguat
 - **Liquibase specifics.** All four serializations are read, and a changelog
   construct that cannot become a migration file is refused by name. See
   [Liquibase specifics](#liquibase-specifics) below.
+- **Goose and dbmate specifics.** A marker line is read as the source tool reads
+  it, and a file the source tool refuses is refused. See
+  [Goose specifics](#goose-specifics) and [dbmate specifics](#dbmate-specifics).
 - **No clobbering.** The import refuses to overwrite an existing migration file
   in the output directory — point `--migrations-dir` at an empty or new
   directory.
@@ -131,6 +134,43 @@ nothing downstream could then establish that SQL had been lost.
 Pass `--allow-partial` to accept the declined set and import the rest; the
 declined files are still named. A declined file that cannot carry migration SQL
 (a `README`, a `.gitkeep`) is reported but does not block the import.
+
+## Goose specifics
+
+A line is an annotation where Goose reads one: a line that starts with `--` and
+holds `+goose`, in any letter case, with or without a blank after the dashes.
+`--+goose Down` and `-- +goose down` start the down section.
+
+- `StatementBegin` and `StatementEnd` are left out. The block between them is one
+  statement, so a semicolon is added at its end where the block has none.
+- `NO TRANSACTION` becomes `-- +ptah no_transaction` in both directions.
+- Between `ENVSUB ON` and `ENVSUB OFF`, Goose replaces `$NAME` and `${NAME}` with
+  a value from the environment. The file does not hold that value, so a reference
+  there is refused with the file, the line and the name. Write the value that ran
+  in its place. `$$` and `\$` stand for one dollar sign, and the import writes
+  it. Outside such a section `${NAME}` is plain text and stays.
+
+The import refuses what Goose refuses, with the file and the line: an annotation
+Goose does not have, such as `-- +goose Dwon` or `-- +goose Down extra`, an
+indented annotation, a second `Up`, a block that does not end, and SQL above the
+first `Up`. A comment above the first `Up` is left out. Inside a block, a section
+marker is text of the statement and changes no section.
+
+## dbmate specifics
+
+dbmate has two directives, `-- migrate:up` and `-- migrate:down`, with any run of
+blanks or none after the dashes. Any other line is text of its section, so
+`-- migrate: copy the rows` is a comment.
+
+- `transaction:false` on a directive becomes `-- +ptah no_transaction` in that
+  direction alone.
+- A file with several pairs of sections becomes one migration. Its up sections
+  run in file order, and its down sections in reverse, as dbmate runs them.
+- SQL above the first `-- migrate:up` is refused, and so are up and down sections
+  that do not take turns. dbmate refuses both.
+- A directive in capitals, or one with a blank in front, is refused with its
+  line. dbmate reads it as a comment and runs the lines under it with the section
+  above.
 
 ## Liquibase specifics
 

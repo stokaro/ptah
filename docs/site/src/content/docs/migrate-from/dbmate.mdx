@@ -174,6 +174,17 @@ behind.
 Options the importer does not recognize are dropped from the SQL, as dbmate's
 own directives are, and are not guessed at.
 
+### A line that is not a directive
+
+dbmate has two directives, `-- migrate:up` and `-- migrate:down`. Blanks after
+the dashes are optional, so `--migrate:down` starts the down section. Any other
+line belongs to its section: `-- migrate: copy the rows` is a comment.
+
+The import refuses `-- MIGRATE:DOWN` and an indented directive, with the file and
+the line. dbmate reads such a line as a comment, so the rollback under it runs at
+the end of the up migration. SQL above the first `-- migrate:up` is refused too,
+as dbmate refuses it.
+
 ## Apply the result
 
 ### Validate the sealed directory

@@ -77,6 +77,21 @@ func TestEntrySourceLines(t *testing.T) {
 			wantSource: []int{3, 3, 3, 5, 6},
 		},
 		{
+			name:   "goose blocks without a semicolon",
+			format: atlasmigrateimport.FormatGoose, file: "2_b.sql",
+			source: "-- +goose Up\n-- +goose StatementBegin\nDROP TABLE a\n-- +goose StatementEnd\n" +
+				"-- +goose StatementBegin\nDROP TABLE b -- the second\n-- +goose StatementEnd\nDROP TABLE d;\n",
+			wantName: "2_b.sql", wantData: "DROP TABLE a;\nDROP TABLE b -- the second\n;\nDROP TABLE d;\n",
+			wantSource: []int{3, 6, 8, 8},
+		},
+		{
+			name:   "a goose ENVSUB section",
+			format: atlasmigrateimport.FormatGoose, file: "2_b.sql",
+			source:   "-- +goose Up\n-- +goose ENVSUB ON\nSELECT '$$1';\n-- +goose ENVSUB OFF\nSELECT '$$2';\n",
+			wantName: "2_b.sql",
+			wantData: "-- +goose ENVSUB ON\nSELECT '$1';\n-- +goose ENVSUB OFF\nSELECT '$$2';\n", wantSource: []int{2, 3, 4, 5},
+		},
+		{
 			name:   "a dbmate up section",
 			format: atlasmigrateimport.FormatDBMate, file: "2_b.sql",
 			source:   "-- migrate:up\n\n-- note\nDROP TABLE t;\n-- migrate:down\n",

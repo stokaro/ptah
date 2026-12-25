@@ -30,13 +30,16 @@ import (
 	"strings"
 
 	"ptah.run/atlascompat"
+	"ptah.run/internal/dbmatesql"
 	"ptah.run/internal/fileurl"
 	"ptah.run/internal/fsnapshot"
+	"ptah.run/internal/goosesql"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/liquibaserun"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/sqlscript"
 	"ptah.run/migration/importer"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
@@ -441,28 +444,30 @@ func fileCarriesDroppedRollback(fsys fs.FS, name string, format Format) (bool, e
 // empty loses nothing on conversion, and reporting it would teach an operator to
 // ignore the report.
 func sourceBodyCarriesRollback(body string, format Format) bool {
+	switch format {
+	case FormatGoose:
+		return gooseBodyCarriesRollback(body)
+	case FormatDBMate:
+		// A file Split refuses is one the conversion refuses as well.
+		sections, _ := dbmatesql.Split(body)
+		return slices.ContainsFunc(sections, func(section dbmatesql.Section) bool {
+			return section.Direction == dbmatesql.Down && strings.TrimSpace(section.SQL) != ""
+		})
+	default:
+		return false
+	}
+}
+
+func gooseBodyCarriesRollback(body string) bool {
 	inRollback := false
 	for line := range strings.SplitSeq(body, "\n") {
-		switch format {
-		case FormatGoose:
-			if pragma, ok := goosePragmaOf(line); ok {
-				switch pragma {
-				case goosePragmaDown:
-					inRollback = true
-				case goosePragmaUp:
-					inRollback = false
-				}
-				continue
-			}
-		case FormatDBMate:
-			if directive, ok := dbmateDirective(line); ok {
-				inRollback = directive == "down"
-				continue
-			}
-		default:
-			return false
-		}
-		if inRollback && strings.TrimSpace(line) != "" {
+		pragma, ok := goosePragmaOf(line)
+		switch {
+		case pragma == goosePragmaDown:
+			inRollback = true
+		case pragma == goosePragmaUp:
+			inRollback = false
+		case !ok && inRollback && strings.TrimSpace(line) != "":
 			return true
 		}
 	}
@@ -1947,10 +1952,9 @@ func readRawImportSQLFile(fsys fs.FS, name string) ([]byte, error) {
 // measured on the community binary v1.3.0, both "-- +goose NO TRANSACTION" and
 // the meaningless "-- +goose Frobnicate" survive into the SQL it executes,
 // whether they sit above the Up directive or inside the up section. gooseUpSQL
-// separately translates the exact whole-file NO TRANSACTION directive into an
-// Atlas txmode header while preserving the Goose line in that body, so direct
-// apply honors the source execution semantics rather than treating it as only a
-// comment.
+// separately translates the whole-file NO TRANSACTION directive into an Atlas
+// txmode header, so direct apply honors the source execution semantics rather
+// than treating it as only a comment.
 type goosePragma string
 
 const (
@@ -2040,7 +2044,14 @@ func goosePragmaOf(line string) (goosePragma, bool) {
 // because it cannot change sections, and "-- +goose up to date" stays a comment
 // because it reads as prose rather than a mistyped directive. Refusing those
 // would reject files the community binary runs safely, for no benefit.
+//
+// A line Goose itself reads as one of the four is a near miss too, such as
+// "--+goose Down" with no blank after the dashes. Goose splits the file there,
+// and the community binary runs the rollback under it.
 func gooseNearMissPragma(line string) (goosePragma, bool) {
+	if annotation, err := goosesql.AnnotationOf(line); err == nil && slices.Contains(goosePragmas, goosePragma(annotation)) {
+		return goosePragma(annotation), true
+	}
 	rest, ok := gooseDirectiveRemainderFold(strings.TrimSpace(line))
 	if !ok {
 		return "", false
@@ -2061,8 +2072,7 @@ func gooseNearMissPragma(line string) (goosePragma, bool) {
 // directions. Its accept/reject set was measured on v1.3.0 and is reproduced
 // here:
 //
-//   - Up is rejected while already inside an up section (a second Up), but
-//     accepted after a Down — "Up, Down, Up" is a file the community binary runs.
+//   - Up is rejected while already inside an up section (a second Up).
 //   - Down is rejected before any Up has opened a section, but accepted after
 //     another Down.
 //   - StatementBegin is rejected outside a section; an unterminated block is fine.
@@ -2073,11 +2083,21 @@ func gooseNearMissPragma(line string) (goosePragma, bool) {
 // Each of those rejections is a file a line filter accepts and executes, so
 // this is where the never-looser half of the parity rule is paid.
 //
+// A block is one statement, and its annotations are the only boundary Goose
+// needs, so a block whose SQL ends in no semicolon takes one at StatementEnd.
+// The community binary ends it there as well.
+//
+// These refusals are stricter than the community binary, which exits 0. An Up
+// after a Down opens a second up section there, whose SQL it leaves out without
+// a word; Goose refuses the file.
+// An annotation Goose does not have, inside an open section, may be a mistyped
+// Down: "-- +goose Dwon" makes the community binary run the rollback. And a
+// variable in an ENVSUB section is a value the file does not hold, so the
+// community binary runs the reference as literal text.
+//
 // The up body runs from the FILE START through the first Down, minus the
 // directive lines themselves. Starting at the file start is what stops SQL
-// written above the Up directive from being silently dropped; stopping at the
-// first Down is the community binary's own reading, so the second up section of
-// an "Up, Down, Up" file is not executed.
+// written above the Up directive from being silently dropped.
 //
 // A file carrying no section directive at all is NOT an error: its whole body is
 // the migration, byte for byte. That is #981. Such a file has no rollback section
@@ -2085,93 +2105,134 @@ func gooseNearMissPragma(line string) (goosePragma, bool) {
 // directive set does not apply to a file that simply has none, and the community
 // binary executes it, records it honestly, and drops nothing.
 func gooseUpSQL(name string, data []byte) ([]byte, error) {
-	var body []string
-	bodyTarget := &body
-	section := gooseSectionNone
-	inStatement := false
-	transactionMode := gooseTransactionModeDefault
-
+	reader := gooseUpReader{}
 	for i, line := range strings.Split(string(data), "\n") {
-		lineNo := i + 1
-		lineTransactionMode := gooseTransactionModeOfLine(line)
-		transactionMode = max(transactionMode, lineTransactionMode)
-		if lineTransactionMode == gooseTransactionModeNone {
-			continue
-		}
-		pragma, ok := goosePragmaOf(line)
-		if !ok {
-			if err := appendGooseBodyLine(name, lineNo, line, bodyTarget); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		if inStatement {
-			// A StatementBegin block ends only at StatementEnd. Any other
-			// directive inside one is an error, not body text.
-			if pragma != goosePragmaStatementEnd {
-				return nil, gooseUnexpectedPragma(name, lineNo, pragma, "it appears inside a \"-- +goose StatementBegin\" block")
-			}
-			inStatement = false
-			continue
-		}
-		switch pragma {
-		case goosePragmaUp:
-			if section == gooseSectionUp {
-				return nil, gooseUnexpectedPragma(name, lineNo, pragma, "an up section is already open")
-			}
-			section = gooseSectionUp
-		case goosePragmaDown:
-			if section == gooseSectionNone {
-				return nil, gooseUnexpectedPragma(name, lineNo, pragma, "no up section has been opened yet")
-			}
-			section = gooseSectionDown
-			bodyTarget = nil
-		case goosePragmaStatementBegin:
-			if section == gooseSectionNone {
-				return nil, gooseUnexpectedPragma(name, lineNo, pragma, "no up section has been opened yet")
-			}
-			inStatement = true
-		case goosePragmaStatementEnd:
-			return nil, gooseUnexpectedPragma(name, lineNo, pragma, "no \"-- +goose StatementBegin\" block is open")
+		if err := reader.read(line); err != nil {
+			return nil, fmt.Errorf("migration file %s line %d: %w", name, i+1, err)
 		}
 	}
 
-	var converted []byte
-	if section == gooseSectionNone {
+	converted := normalizeSQL([]byte(strings.Join(reader.body, "\n")))
+	if reader.section == gooseSectionNone && reader.transactionMode == gooseTransactionModeDefault && !reader.substituted {
 		// No section directive appeared anywhere: the file IS the migration.
 		// Reached only when nothing errored above, and Down, StatementBegin and
 		// StatementEnd all error while the section is None, so this really does
 		// mean "carries no goose directives" rather than "carries a broken set".
-		if transactionMode == gooseTransactionModeNone {
-			converted = normalizeSQL([]byte(strings.Join(body, "\n")))
-		} else {
-			converted = trimSQL(data)
-		}
-	} else {
-		converted = normalizeSQL([]byte(strings.Join(body, "\n")))
+		converted = trimSQL(data)
 	}
-	return applyGooseTransactionMode(converted, transactionMode), nil
+	return applyGooseTransactionMode(converted, reader.transactionMode), nil
 }
 
-func appendGooseBodyLine(name string, lineNo int, line string, body *[]string) error {
-	if near, isNear := gooseNearMissPragma(line); isNear {
-		return fmt.Errorf(
-			"migration file %s line %d: %q is not a goose directive because directive names are case- and space-sensitive; "+
-				"as written it is an ordinary comment and the SQL below it would be executed as part of the up migration. Write %q instead",
-			name, lineNo, strings.TrimSpace(line), goosePragmaPrefix+string(near),
-		)
+// gooseUpReader is the state of [gooseUpSQL] between two lines.
+type gooseUpReader struct {
+	// body holds the lines of the up migration. A down section adds none.
+	body    []string
+	section gooseSection
+	// inStatement reports an open StatementBegin block, which starts at
+	// statementStart in body.
+	inStatement    bool
+	statementStart int
+	// envsub reports an open ENVSUB section, and substituted that a line of one
+	// differs from the file.
+	envsub          bool
+	substituted     bool
+	transactionMode gooseTransactionMode
+}
+
+func (r *gooseUpReader) read(line string) error {
+	if gooseTransactionModeOfLine(line) == gooseTransactionModeNone {
+		r.transactionMode = gooseTransactionModeNone
+		return nil
 	}
-	if body != nil {
-		*body = append(*body, line)
+	pragma, ok := goosePragmaOf(line)
+	switch {
+	case !ok:
+		return r.readText(line)
+	case r.inStatement:
+		return r.endStatement(pragma)
+	default:
+		return r.changeSection(pragma)
+	}
+}
+
+func (r *gooseUpReader) changeSection(pragma goosePragma) error {
+	switch pragma {
+	case goosePragmaUp:
+		if r.section == gooseSectionUp {
+			return gooseUnexpectedPragma(pragma, "an up section is already open")
+		}
+		if r.section == gooseSectionDown {
+			return gooseUnexpectedPragma(pragma, "the up section of the file already ended")
+		}
+		r.section = gooseSectionUp
+	case goosePragmaDown:
+		if r.section == gooseSectionNone {
+			return gooseUnexpectedPragma(pragma, "no up section has been opened yet")
+		}
+		r.section = gooseSectionDown
+	case goosePragmaStatementBegin:
+		if r.section == gooseSectionNone {
+			return gooseUnexpectedPragma(pragma, "no up section has been opened yet")
+		}
+		r.inStatement = true
+		r.statementStart = len(r.body)
+	case goosePragmaStatementEnd:
+		return gooseUnexpectedPragma(pragma, "no \"-- +goose StatementBegin\" block is open")
 	}
 	return nil
 }
 
-func gooseTransactionModeOfLine(line string) gooseTransactionMode {
-	if strings.TrimSpace(line) != gooseNoTransactionDirective {
-		return gooseTransactionModeDefault
+// endStatement reads a directive inside a StatementBegin block. The block ends
+// only at StatementEnd, and any other directive inside one is an error, not body
+// text.
+func (r *gooseUpReader) endStatement(pragma goosePragma) error {
+	if pragma != goosePragmaStatementEnd {
+		return gooseUnexpectedPragma(pragma, "it appears inside a \"-- +goose StatementBegin\" block")
 	}
-	return gooseTransactionModeNone
+	r.inStatement = false
+	statement := strings.Join(r.body[r.statementStart:], "\n")
+	if closed := sqlscript.Terminated("", statement); closed != statement {
+		r.body = append(r.body[:r.statementStart], closed)
+	}
+	return nil
+}
+
+// readText reads a line that carries no section directive.
+func (r *gooseUpReader) readText(line string) error {
+	if near, isNear := gooseNearMissPragma(line); isNear {
+		return fmt.Errorf(
+			"%q is not a goose directive because directive names are case- and space-sensitive; "+
+				"as written it is an ordinary comment and the SQL below it would be executed as part of the up migration. Write %q instead",
+			strings.TrimSpace(line), goosePragmaPrefix+string(near),
+		)
+	}
+	if r.section == gooseSectionDown {
+		return nil
+	}
+	annotation, err := goosesql.AnnotationOf(line)
+	switch {
+	case err != nil && r.section == gooseSectionUp && !r.inStatement:
+		return err
+	case annotation == goosesql.EnvsubOn, annotation == goosesql.EnvsubOff:
+		r.envsub = annotation == goosesql.EnvsubOn
+	case r.envsub && (r.inStatement || !strings.HasPrefix(strings.TrimSpace(line), "--")):
+		substituted, err := goosesql.Substitute(line)
+		if err != nil {
+			return err
+		}
+		r.substituted = r.substituted || substituted != line
+		line = substituted
+	}
+	r.body = append(r.body, line)
+	return nil
+}
+
+func gooseTransactionModeOfLine(line string) gooseTransactionMode {
+	annotation, _ := goosesql.AnnotationOf(line)
+	if annotation == goosesql.NoTransaction || strings.TrimSpace(line) == gooseNoTransactionDirective {
+		return gooseTransactionModeNone
+	}
+	return gooseTransactionModeDefault
 }
 
 func applyGooseTransactionMode(data []byte, mode gooseTransactionMode) []byte {
@@ -2191,20 +2252,30 @@ func addAtlasNoTransactionDirective(data []byte) []byte {
 // gooseUnexpectedPragma reports a directive that cannot appear where it does.
 // The community binary refuses each of these too; naming the line and the reason
 // is the only difference.
-func gooseUnexpectedPragma(name string, line int, pragma goosePragma, reason string) error {
-	return fmt.Errorf(
-		"migration file %s line %d: unexpected %q directive because %s",
-		name, line, goosePragmaPrefix+string(pragma), reason,
-	)
+func gooseUnexpectedPragma(pragma goosePragma, reason string) error {
+	return fmt.Errorf("unexpected %q directive because %s", goosePragmaPrefix+string(pragma), reason)
 }
 
-// dbmateUpSQL extracts the up section of a dbmate migration. Directive lines are
-// matched whole and dropped entirely, so trailing options such as
-// "-- migrate:up transaction:false" never leak into the executable SQL.
+// dbmateUpSQL extracts the up SQL of a dbmate migration. A directive line is no
+// part of it, options included. An up section with the option transaction:false
+// carries it on as the Atlas txmode header, because a statement such as CREATE
+// INDEX CONCURRENTLY cannot run in a transaction.
 //
-// A file with no "-- migrate:up" directive is refused. This is a DELIBERATE
-// DIVERGENCE and it is the mirror image of the goose decision above: there,
-// matching the community binary was right; here, matching it would be wrong.
+// [dbmatesql.Split] reads the directives as dbmate does. The community binary
+// does not, and each difference is a DELIBERATE DIVERGENCE. Measured on v1.4.0,
+// all with exit 0:
+//
+//   - "--migrate:down" and "-- migrate:down extra" open no section there, so the
+//     rollback runs at the end of the up migration;
+//   - "-- migrate:up transaction:false" opens none either, so the migration is
+//     recorded with 0 statements;
+//   - SQL above the first directive, and a second up section, are left out.
+//
+// Ptah splits the file where dbmate does, and refuses a file dbmate refuses.
+//
+// A file with no "-- migrate:up" directive is refused too. This is the mirror
+// image of the goose decision above: there, matching the community binary was
+// right; here, matching it would be wrong.
 //
 // Measured on v1.3.0, a dbmate file that carries no "-- migrate:up":
 //
@@ -2225,46 +2296,34 @@ func gooseUnexpectedPragma(name string, line int, pragma goosePragma, reason str
 // its section empty is a different, legitimate thing that IS converted (to an
 // empty migration, exactly as the community binary records it).
 func dbmateUpSQL(name string, data []byte) ([]byte, error) {
-	var out []string
-	inUp := false
-	foundUp := false
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if directive, ok := dbmateDirective(line); ok {
-			inUp = directive == "up"
-			if inUp {
-				foundUp = true
-			}
-			continue
-		}
-		if inUp {
-			out = append(out, line)
-		}
+	sections, err := dbmatesql.Split(string(data))
+	if err != nil {
+		return nil, fmt.Errorf("migration file %s %w", name, err)
 	}
-	if !foundUp {
+	if len(sections) == 0 {
 		return nil, fmt.Errorf(
 			"migration file %s carries no %q directive, so none of its SQL would be executed; "+
 				"Ptah refuses rather than recording an empty migration that can never be re-run",
 			name, "-- migrate:up",
 		)
 	}
-	return normalizeSQL([]byte(strings.Join(out, "\n"))), nil
-}
-
-// dbmateDirective reports whether line is a dbmate "-- migrate:<name>" directive
-// and returns the lowercased directive name. Any options after the name (such as
-// "transaction:false") are part of the directive line, not executable SQL.
-func dbmateDirective(line string) (string, bool) {
-	trimmed := strings.TrimSpace(line)
-	const prefix = "-- migrate:"
-	if !strings.HasPrefix(strings.ToLower(trimmed), prefix) {
-		return "", false
+	var ups []string
+	noTransaction := false
+	for _, section := range sections {
+		if section.Direction != dbmatesql.Up {
+			continue
+		}
+		if len(ups) > 0 {
+			ups[len(ups)-1] = sqlscript.Terminated("", ups[len(ups)-1])
+		}
+		ups = append(ups, section.SQL)
+		noTransaction = noTransaction || section.NoTransaction
 	}
-	rest := strings.TrimSpace(trimmed[len(prefix):])
-	name := rest
-	if idx := strings.IndexAny(rest, " \t"); idx >= 0 {
-		name = rest[:idx]
+	converted := normalizeSQL([]byte(strings.Join(ups, "\n")))
+	if noTransaction {
+		return addAtlasNoTransactionDirective(converted), nil
 	}
-	return strings.ToLower(name), true
+	return converted, nil
 }
 
 // liquibaseSQL keeps a Liquibase formatted-SQL body, dropping the header and

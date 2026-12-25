@@ -5,8 +5,12 @@ import (
 	"fmt"
 	"io/fs"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+
+	"ptah.run/internal/dbmatesql"
+	"ptah.run/internal/sqlscript"
 )
 
 // dbmateFileRE matches a dbmate migration name: <version>_<name>.sql.
@@ -14,9 +18,8 @@ var dbmateFileRE = regexp.MustCompile(`^(\d+)_(.+)\.sql$`)
 
 // dbmateParser imports dbmate SQL migrations. A dbmate migration is a single
 // <version>_<name>.sql file whose up and down statements are separated by
-// `-- migrate:up` and `-- migrate:down` directive lines. Directive options such
-// as `transaction:false` are part of the directive line, not SQL, and are
-// dropped from the imported output.
+// `-- migrate:up` and `-- migrate:down` directive lines, which
+// [dbmatesql.Split] reads as dbmate does.
 type dbmateParser struct{}
 
 func (dbmateParser) Name() string { return "dbmate" }
@@ -38,7 +41,7 @@ func (dbmateParser) Detect(fsys fs.FS) bool {
 		if err != nil {
 			continue
 		}
-		if dbmateHasUpDirective(string(content)) {
+		if dbmatesql.HasUp(string(content)) {
 			return true
 		}
 	}
@@ -69,7 +72,11 @@ func (p dbmateParser) parse(fsys fs.FS) (*ParseResult, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read %q: %w", entry.Name(), err)
 		}
-		if !dbmateHasUpDirective(string(content)) {
+		sections, err := readDbmateFile(entry.Name(), string(content))
+		if err != nil {
+			return nil, err
+		}
+		if !sections.found {
 			// The name is a dbmate migration's and the content is not, which is
 			// far more likely a migration missing its directive than a file
 			// that was never one.
@@ -81,7 +88,6 @@ func (p dbmateParser) parse(fsys fs.FS) (*ParseResult, error) {
 			return nil, fmt.Errorf("invalid dbmate version in %q: %w", entry.Name(), err)
 		}
 		result.consume(entry.Name())
-		sections := splitDbmateSQL(string(content))
 		if strings.TrimSpace(sections.up) == "" {
 			return nil, fmt.Errorf("dbmate migration %q has an empty up section", entry.Name())
 		}
@@ -106,99 +112,62 @@ func (p dbmateParser) parse(fsys fs.FS) (*ParseResult, error) {
 	return result, nil
 }
 
-// dbmateSections is one dbmate file read apart: the SQL of each direction and
+// dbmateDirections is one dbmate file read apart: the SQL of each direction and
 // whether that direction asked not to run inside a transaction. The four
 // values travel together because the flag is meaningless without the SQL it
 // applies to.
-type dbmateSections struct {
+type dbmateDirections struct {
+	// found reports that the file has a directive at all.
+	found             bool
 	up                string
 	down              string
 	upNoTransaction   bool
 	downNoTransaction bool
 }
 
-// splitDbmateSQL splits a dbmate migration file into its up and down SQL, and
-// reports for each direction whether it asked not to run inside a transaction.
+// readDbmateFile reads a dbmate migration file as one up and one down script.
 //
-// Directive lines are matched whole and dropped entirely, so trailing options
-// such as "-- migrate:up transaction:false" never leak into the executable
-// SQL. Dropping the option from the SQL is right, and dropping what it meant
-// is the part worth guarding: `transaction:false` is how a dbmate author says
-// a statement cannot run inside a transaction, which is what CREATE INDEX
-// CONCURRENTLY and its relatives require. Without the flag this returns, a
-// converted migration runs inside a transaction and fails on a server that
-// refuses it there.
+// A directive line is no part of the SQL, options included. What
+// `transaction:false` says is carried in the result: it is how a dbmate author
+// says a statement cannot run inside a transaction, which is what CREATE INDEX
+// CONCURRENTLY and its relatives require.
 //
-// Content before the first directive and content under directives other than
-// up/down is ignored.
-func splitDbmateSQL(content string) dbmateSections {
-	var sections dbmateSections
-	var upBuilder, downBuilder strings.Builder
-	section := ""
-	for line := range strings.SplitSeq(content, "\n") {
-		if name, options, ok := dbmateDirective(line); ok {
-			section = name
-			switch {
-			case name == "up" && dbmateDisablesTransaction(options):
-				sections.upNoTransaction = true
-			case name == "down" && dbmateDisablesTransaction(options):
-				sections.downNoTransaction = true
-			}
-			continue
-		}
-		switch section {
-		case "up":
-			upBuilder.WriteString(line)
-			upBuilder.WriteByte('\n')
-		case "down":
-			downBuilder.WriteString(line)
-			downBuilder.WriteByte('\n')
+// dbmate runs the up sections of a file with several in file order, and rolls
+// them back last section first.
+func readDbmateFile(file, content string) (dbmateDirections, error) {
+	sections, err := dbmatesql.Split(content)
+	if err != nil {
+		return dbmateDirections{}, fmt.Errorf("dbmate migration %q %w", file, err)
+	}
+	read := dbmateDirections{found: len(sections) > 0}
+	var ups, downs []string
+	for _, section := range sections {
+		switch section.Direction {
+		case dbmatesql.Up:
+			ups = append(ups, section.SQL)
+			read.upNoTransaction = read.upNoTransaction || section.NoTransaction
+		case dbmatesql.Down:
+			downs = append(downs, section.SQL)
+			read.downNoTransaction = read.downNoTransaction || section.NoTransaction
 		}
 	}
-	sections.up = strings.TrimSpace(upBuilder.String())
-	sections.down = strings.TrimSpace(downBuilder.String())
-	return sections
+	slices.Reverse(downs)
+	read.up, read.down = joinSourceSections(ups), joinSourceSections(downs)
+	return read, nil
 }
 
-// dbmateDisablesTransaction reports whether a directive's options carry
-// dbmate's transaction:false. The options are whitespace-separated key:value
-// pairs; only this one has a destination in Ptah's format today, and an option
-// nobody recognizes is left alone rather than guessed at.
-func dbmateDisablesTransaction(options string) bool {
-	for field := range strings.FieldsSeq(strings.ToLower(options)) {
-		if field == "transaction:false" {
-			return true
+// joinSourceSections writes SQL texts the source tool ran one by one into one
+// script. Each text that has another after it is closed, so its last statement
+// does not take the next text in.
+func joinSourceSections(sections []string) string {
+	var written []string
+	for _, section := range sections {
+		if text := strings.TrimSpace(section); text != "" {
+			written = append(written, text)
 		}
 	}
-	return false
-}
-
-// dbmateHasUpDirective reports whether content contains a `-- migrate:up`
-// directive, marking the file as a dbmate migration.
-func dbmateHasUpDirective(content string) bool {
-	for line := range strings.SplitSeq(content, "\n") {
-		if name, _, ok := dbmateDirective(line); ok && name == "up" {
-			return true
-		}
+	for index := range max(len(written)-1, 0) {
+		written[index] = sqlscript.Terminated("", written[index])
 	}
-	return false
-}
-
-// dbmateDirective reports whether line is a dbmate "-- migrate:<name>"
-// directive and returns the lowercased directive name with the options that
-// followed it. Any options after the name (such as "transaction:false") are
-// part of the directive line, not executable SQL, and the caller decides what
-// they mean.
-func dbmateDirective(line string) (name, options string, ok bool) {
-	trimmed := strings.TrimSpace(line)
-	const prefix = "-- migrate:"
-	if !strings.HasPrefix(strings.ToLower(trimmed), prefix) {
-		return "", "", false
-	}
-	rest := strings.TrimSpace(trimmed[len(prefix):])
-	name = rest
-	if idx := strings.IndexAny(rest, " \t"); idx >= 0 {
-		name, options = rest[:idx], strings.TrimSpace(rest[idx:])
-	}
-	return strings.ToLower(name), options, true
+	return strings.Join(written, "\n\n")
 }

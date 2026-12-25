@@ -94,6 +94,43 @@ func gooseDirectiveRows() []gooseDirectiveRow {
 			assertDB:  gooseDirectiveNoTables("a"),
 		},
 		{
+			// The community binary runs "DROP TABLE a;" on this row and on the
+			// next one, with exit 0.
+			name:      "Down without a blank after the dashes is refused",
+			format:    "goose",
+			file:      "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n--+goose Down\nDROP TABLE a;\n",
+			assertErr: gooseDirectiveRefused(),
+			assertDB:  gooseDirectiveNoTables("a"),
+		},
+		{
+			name:      "a misspelled Down is refused",
+			format:    "goose",
+			file:      "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- +goose Dwon\nDROP TABLE a;\n",
+			assertErr: gooseDirectiveRefused(),
+			assertDB:  gooseDirectiveNoTables("a"),
+		},
+		{
+			name:   "statement blocks without a semicolon are statements of their own",
+			format: "goose",
+			file: "-- +goose Up\n-- +goose StatementBegin\nCREATE TABLE a (id INTEGER PRIMARY KEY)\n-- +goose StatementEnd\n" +
+				"-- +goose StatementBegin\nCREATE TABLE b (id INTEGER PRIMARY KEY)\n-- +goose StatementEnd\n",
+			assertErr: gooseDirectiveAccepted(),
+			assertDB: func(c *qt.C, dbPath string) {
+				c.Assert(atlastest.SqliteTableCount(c, dbPath, "a"), qt.Equals, 1)
+				c.Assert(atlastest.SqliteTableCount(c, dbPath, "b"), qt.Equals, 1)
+			},
+		},
+		{
+			// The community binary runs the rollback, with exit 0.
+			name:      "dbmate down without a blank after the dashes ends the up section",
+			format:    "dbmate",
+			file:      "--migrate:up\n" + widgets + "--migrate:down\nDROP TABLE widgets;\n",
+			assertErr: gooseDirectiveAccepted(),
+			assertDB: func(c *qt.C, dbPath string) {
+				c.Assert(atlastest.SqliteTableCount(c, dbPath, "widgets"), qt.Equals, 1)
+			},
+		},
+		{
 			// Never-looser: exiting 0 here creates widgets.
 			name:      "Down before Up is refused",
 			format:    "goose",

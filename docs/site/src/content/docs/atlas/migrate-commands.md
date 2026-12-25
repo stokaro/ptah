@@ -1110,7 +1110,7 @@ single repeatable remains a no-op, matching the pinned community binary.
 
 Several inputs still fail before Ptah opens the target database rather than guess
 at semantics: unknown formats; goose files whose directives are out of order;
-dbmate files missing their up directive; and two source files that resolve to the
+dbmate files that dbmate refuses; and two source files that resolve to the
 same identity. A single Flyway repeatable migration is converted and executed
 with Atlas CE's exact empty revision identity; its reserved numeric slot is only
 its ordering key. Two repeatables would share that empty identity, so Ptah
@@ -1125,14 +1125,17 @@ Goose directives are parsed as a state machine, not filtered line by line, and
 the accepted set matches Atlas. Directive names are case- and space-sensitive
 exactly as Atlas matches them: `-- +goose Up` is a directive, `-- +goose up`,
 `-- +goose  Up` and `-- +Goose Up` are not. A name may carry trailing text
-(`-- +goose Up extra` is still `Up`). Lines Atlas does not recognize as
-section directives stay in the migration body and are executed with it. The
-exact whole-file `-- +goose NO TRANSACTION` line becomes Atlas
+(`-- +goose Up extra` is still `Up`). An unknown annotation above the `Up`
+directive stays in the migration body as a comment. The whole-file
+`-- +goose NO TRANSACTION` line, in any letter case Goose accepts, becomes Atlas
 transaction-mode metadata in Ptah's converted view, so a direct `migrate apply`
-runs that source migration outside a transaction. Ptah consumes the exact
+runs that source migration outside a transaction. Ptah consumes the
 annotation as metadata even inside `StatementBegin`; it does not leak into the
-SQL body. Near-matches and unrecognized annotation-like lines inside a statement
+SQL body. Unrecognized annotation-like lines inside a statement
 block remain literal SQL; recognized section-changing directives still refuse.
+
+A block between `StatementBegin` and `StatementEnd` is one statement. Where its
+SQL ends in no semicolon, Ptah adds one, as Atlas does.
 
 A goose file that contains **no** section directive at all is executed in full:
 the whole file is the migration. Such a file has no rollback section that could
@@ -1149,19 +1152,49 @@ statements rather than being skipped.
 
 ### Deliberate divergences
 
-Four behaviors differ from Atlas on purpose. All four are cases where matching
+The behaviors below differ from Atlas on purpose. In each of them matching
 would mean reproducing a defect, so Ptah is stricter — never looser — than Atlas.
 
 #### A Goose directive with the wrong case
 
-`-- +goose down` instead of `-- +goose Down`.
+`-- +goose down` instead of `-- +goose Down`, or `--+goose Down` with no blank
+after the dashes.
 
-Atlas exits 0. The typo is not recognized, so the line folds into the body as a
-comment and the rollback SQL under it executes — the migration is created,
+Atlas exits 0. The spelling is not recognized, so the line folds into the body as
+a comment and the rollback SQL under it executes — the migration is created,
 dropped, and recorded as successful.
 
 Ptah refuses, naming the line and the correct spelling. A case error in a
 directive must not silently roll back a migration.
+
+An annotation Goose does not have, such as `-- +goose Dwon`, has the same effect
+in Atlas when it stands inside the up section. Ptah refuses it there, with the
+line.
+
+#### A second up section in a Goose file
+
+Atlas exits 0 on a file with `Up`, `Down` and `Up` again, runs the first up
+section and leaves out the second. Goose refuses the file, and so does Ptah.
+
+#### A variable in a Goose `ENVSUB` section
+
+Between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`, Goose replaces
+`${NAME}` with a value from the environment. Atlas runs the reference as literal
+text and exits 0. Ptah refuses the file, naming the line and the reference.
+
+#### A dbmate directive Atlas does not read
+
+Atlas reads `-- migrate:up` and `-- migrate:down` only in that exact form and
+with nothing behind them. It exits 0 on every row below. Ptah splits a file where
+dbmate splits it, and refuses a file dbmate refuses.
+
+| Input | Atlas | Ptah |
+| --- | --- | --- |
+| `--migrate:down`, `-- migrate:down extra` | Runs the rollback at the end of the up migration. | Starts the down section, as dbmate does. |
+| `-- migrate:up transaction:false` | Records the migration with 0 statements. | Runs the up section outside a transaction. |
+| `-- MIGRATE:DOWN`, an indented directive | Runs the rollback at the end of the up migration. | Refuses the file, naming the line. |
+| SQL above the first directive | Leaves the SQL out. | Refuses the file, naming the line. |
+| A second pair of up and down sections | Leaves the pair out. | Runs both up sections, in file order. |
 
 #### A dbmate file with no `-- migrate:up`
 
