@@ -1332,10 +1332,14 @@ ALTER TABLE "public"."t" ALTER COLUMN "id" TYPE bigint;
 ALTER SEQUENCE "public"."t_id_seq" AS bigint;
 ```
 
-A narrower type goes to the sequence first. The rollback changes both back. Where the
-column is `bigint` already and its sequence is not, the plan holds only the `ALTER
-SEQUENCE`. The statement names the sequence as the database holds it, also after a
-rename of the table or of the sequence.
+A wider type goes to the sequence after all column changes of the table, and a narrower
+one ahead of them. The rollback changes both back. Where the column is `bigint` already
+and its sequence is not, the plan holds only the `ALTER SEQUENCE`. The statement names the
+sequence as the database holds it, also after a rename of the table or of the sequence.
+
+A sequence with a wider type than its column is no difference while the column keeps its
+type. `CREATE SEQUENCE` makes a `bigint` sequence unless you give it a type, and it can
+own an `integer` column.
 
 A `MAXVALUE` you gave the sequence stays as it is, so raise it yourself if the wider
 column needs it. A `MAXVALUE` that is the limit of the old type moves to the limit of

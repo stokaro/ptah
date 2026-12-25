@@ -1610,6 +1610,7 @@ func appendTableComment(result []ast.Node, tableDiff difftypes.TableDiff) []ast.
 func (p *Planner) modifyExistingTables(
 	result []ast.Node,
 	diff *difftypes.SchemaDiff,
+	released keyrelease.Releases,
 	holders columnKeyHolders,
 	taken *takeoverLedger,
 	keys autoIncrementKeys,
@@ -1627,7 +1628,8 @@ func (p *Planner) modifyExistingTables(
 		inPlace := appendTableComment(nil, tableDiff)
 
 		// Add new columns and modify existing ones
-		inPlace, err := p.changeColumns(inPlace, diff, &tableDiff, semantics, holders, taken, keys)
+		now, _ := p.behindTheirKeys(diff, tableDiff, keys, released)
+		inPlace, err := p.changeColumns(inPlace, diff, &now, semantics, holders, taken, keys)
 		if err != nil {
 			return result, nil, err
 		}
@@ -1662,15 +1664,49 @@ func (p *Planner) changeColumns(
 ) ([]ast.Node, error) {
 	changed := *table
 	if p.isMySQLFamily() {
+		var err error
+		if table, err = p.holdStart(diff, table, semantics, holders, taken, keys); err != nil {
+			return result, err
+		}
 		first := *table
 		first.ColumnsModified, changed.ColumnsModified = keys.columnChanges(table)
-		var err error
 		if result, err = p.modifyExistingColumns(result, diff, &first, semantics, holders, taken, keys); err != nil {
 			return result, err
 		}
 	}
 	result = p.addNewTableColumns(result, diff, table, semantics, keys, taken)
 	return p.modifyExistingColumns(result, diff, &changed, semantics, holders, taken, keys)
+}
+
+// holdStart answers table without the AUTO_INCREMENT a column gets with the primary key of a
+// later statement, and records the statement that sets it in keys; see
+// [Planner.startsWithPrimaryKey].
+func (p *Planner) holdStart(
+	diff *difftypes.SchemaDiff,
+	table *difftypes.TableDiff,
+	semantics identifier.Semantics,
+	holders columnKeyHolders,
+	taken *takeoverLedger,
+	keys autoIncrementKeys,
+) (*difftypes.TableDiff, error) {
+	at := slices.IndexFunc(table.ColumnsModified, func(column difftypes.ColumnDiff) bool {
+		return p.startsWithPrimaryKey(diff, keys, table, column)
+	})
+	if at < 0 {
+		return table, nil
+	}
+	others, start := splitStart(table.ColumnsModified[at])
+	held := *table
+	held.ColumnsModified = slices.Clone(table.ColumnsModified)
+	held.ColumnsModified[at] = others
+	if len(others.Changes) == 0 {
+		held.ColumnsModified = slices.Delete(held.ColumnsModified, at, at+1)
+	}
+	waiting := *table
+	waiting.ColumnsModified = []difftypes.ColumnDiff{start}
+	nodes, err := p.modifyExistingColumns(nil, diff, &waiting, semantics, holders, taken, keys)
+	keys.starts[keys.tableKey(table.TableName)] = nodes
+	return &held, err
 }
 
 // affectedForeignKey identifies a foreign key that a MySQL/MariaDB column
@@ -3037,7 +3073,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// 4b. A column the removed primary key of its table lists is dropped in the
 	// statement that drops the key; see [keyColumnDrops].
 	keyColumns := p.keyColumnDropsOf(diff, released, autoIncrement, taken)
-	result, columnDrops, err := p.modifyExistingTables(result, diff, holders, taken, autoIncrement, keyColumns)
+	result, columnDrops, err := p.modifyExistingTables(result, diff, released, holders, taken, autoIncrement, keyColumns)
 	if err != nil {
 		return nil, err
 	}
@@ -3157,6 +3193,11 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 
 	// 6.7. Remove indexes after constraints so FK-backed indexes can be dropped.
 	result = p.removeIndexes(result, diff, released.IndexSet(), taken, autoIncrement)
+
+	// 6.8. Change the columns that no key can hold once they have changed.
+	if result, err = p.changeColumnsBehindTheirKeys(result, diff, released, holders, taken, autoIncrement); err != nil {
+		return nil, err
+	}
 
 	// 7. Remove tables (dangerous!)
 	windows.Removal = len(result)
@@ -3466,7 +3507,7 @@ func (p *Planner) addNewConstraints(
 	state.diff = diff
 	state.releasedIndexes = releasedIndexes
 	state.taken = taken
-	state.keyColumns = keyColumns
+	state.keyColumns, state.autoIncrement = keyColumns, autoIncrement
 
 	// A foreign key whose column also changes type was already dropped before
 	// the column modifications (issue #694, step 4). Seeding those (table, name)
@@ -3554,7 +3595,9 @@ type constraintPlanState struct {
 	// from.
 	taken *takeoverLedger
 	// keyColumns is the column drops a statement replacing a primary key holds.
-	keyColumns         keyColumnDrops
+	keyColumns keyColumnDrops
+	// autoIncrement is the keys and the column changes that share a statement.
+	autoIncrement      autoIncrementKeys
 	semantics          identifier.Semantics
 	removedNames       map[string]struct{}
 	removalByTableName map[constraintHostKey]difftypes.ConstraintRemovalInfo
@@ -3696,6 +3739,7 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 			alter.OneStatement = slices.Clone(alter.Operations)
 		}
 		warnings := state.keyColumns.withKeyReplacement(add.TableName, alter)
+		result = append(result, state.autoIncrement.withStart(add.TableName, alter)...)
 		result = append(append(result, alter), warnings...)
 		state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
 	}

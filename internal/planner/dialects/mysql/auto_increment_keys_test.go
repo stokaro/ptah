@@ -520,6 +520,123 @@ func TestAUniqueKeyOfAnAutoIncrementColumn_HappyPath(t *testing.T) {
 	}
 }
 
+// TestAnAutoIncrementColumnUnderAPrimaryKeyOfItsOwnStatement_HappyPath is a column that becomes
+// AUTO_INCREMENT with no key but the primary key the plan replaces. Both servers answer 1075 to
+// the MODIFY COLUMN on its own, so it goes into the statement that replaces the key. What else
+// changes in the column keeps its place with the other columns.
+func TestAnAutoIncrementColumnUnderAPrimaryKeyOfItsOwnStatement_HappyPath(t *testing.T) {
+	starts := counterChange("false -> true", autoIncrementColumn())
+	widens := counterChange("false -> true", schemamodel.Field{Name: "id", Type: "bigint", AutoInc: true, Nullable: true})
+	widens.Changes["type"] = "int -> bigint"
+	other := schemamodel.Field{Name: "w", Type: "int"}
+	moved := difftypes.ConstraintRemovals{removedKey("PRIMARY KEY", "PRIMARY", "v")}
+	tests := []struct {
+		name string
+		diff *difftypes.SchemaDiff
+		want []string
+	}{
+		{
+			name: "a key over the column, beside an index that lists it second",
+			diff: &difftypes.SchemaDiff{
+				TablesModified:     []difftypes.TableDiff{{TableName: "t", ColumnsModified: []difftypes.ColumnDiff{starts}, Current: heldKey("PRIMARY", true, "v")}},
+				ConstraintsAdded:   difftypes.ConstraintAdditions{primaryKeyOver("id")},
+				ConstraintsRemoved: moved,
+				IndexesAdded:       difftypes.IndexChanges{{Index: schemamodel.Index{Name: "x1", Fields: []string{"v", "id"}}, TableName: "t"}},
+				DeclaredTables:     []schemamodel.Table{{Name: "t"}},
+			},
+			want: []string{
+				"CREATE INDEX `x1` ON `t` (`v`, `id`);",
+				"ALTER TABLE `t` DROP PRIMARY KEY, MODIFY COLUMN `id` int NOT NULL AUTO_INCREMENT, ADD PRIMARY KEY (`id`);",
+			},
+		},
+		{
+			name: "a key over several columns",
+			diff: &difftypes.SchemaDiff{
+				TablesModified:     []difftypes.TableDiff{{TableName: "t", ColumnsModified: []difftypes.ColumnDiff{starts}, Current: heldKey("PRIMARY", true, "v")}},
+				ConstraintsAdded:   difftypes.ConstraintAdditions{primaryKeyOver("id", "v")},
+				ConstraintsRemoved: moved,
+			},
+			want: []string{"ALTER TABLE `t` DROP PRIMARY KEY, MODIFY COLUMN `id` int NOT NULL AUTO_INCREMENT, ADD PRIMARY KEY (`id`, `v`);"},
+		},
+		{
+			name: "a table that has no key",
+			diff: &difftypes.SchemaDiff{
+				TablesModified:   []difftypes.TableDiff{{TableName: "t", ColumnsModified: []difftypes.ColumnDiff{starts}}},
+				ConstraintsAdded: difftypes.ConstraintAdditions{primaryKeyOver("id", "v")},
+			},
+			want: []string{"ALTER TABLE `t` MODIFY COLUMN `id` int NOT NULL AUTO_INCREMENT, ADD PRIMARY KEY (`id`, `v`);"},
+		},
+		{
+			name: "a column that changes its type too, and a column of the old key that goes",
+			diff: &difftypes.SchemaDiff{
+				TablesModified: []difftypes.TableDiff{{
+					TableName: "t", ColumnsModified: []difftypes.ColumnDiff{widens}, ColumnsRemoved: difftypes.ColumnChanges{other}, Current: heldKey("PRIMARY", true, "w"),
+				}},
+				ConstraintsAdded:   difftypes.ConstraintAdditions{primaryKeyOver("id", "v")},
+				ConstraintsRemoved: difftypes.ConstraintRemovals{removedKey("PRIMARY KEY", "PRIMARY", "w")},
+			},
+			want: []string{
+				"ALTER TABLE `t` MODIFY COLUMN `id` bigint;",
+				"ALTER TABLE `t` DROP PRIMARY KEY, DROP COLUMN `w`, MODIFY COLUMN `id` bigint NOT NULL AUTO_INCREMENT, ADD PRIMARY KEY (`id`, `v`);",
+			},
+		},
+		{
+			name: "a primary key that lists the column second, beside a UNIQUE over it",
+			diff: &difftypes.SchemaDiff{
+				TablesModified:     []difftypes.TableDiff{{TableName: "t", ColumnsModified: []difftypes.ColumnDiff{starts}, Current: heldKey("PRIMARY", true, "v")}},
+				ConstraintsAdded:   difftypes.ConstraintAdditions{primaryKeyOver("v", "id"), uniqueOver("id")},
+				ConstraintsRemoved: moved,
+			},
+			want: []string{
+				"ALTER TABLE `t` MODIFY COLUMN `id` int NOT NULL AUTO_INCREMENT, ADD CONSTRAINT `sq` UNIQUE (`id`);",
+				"ALTER TABLE `t` DROP PRIMARY KEY, ADD PRIMARY KEY (`v`, `id`);",
+			},
+		},
+		{
+			name: "a primary key that lists the column second and is its only key",
+			diff: &difftypes.SchemaDiff{
+				TablesModified:     []difftypes.TableDiff{{TableName: "t", ColumnsModified: []difftypes.ColumnDiff{starts}, Current: heldKey("PRIMARY", true, "v")}},
+				ConstraintsAdded:   difftypes.ConstraintAdditions{primaryKeyOver("v", "id")},
+				ConstraintsRemoved: moved,
+			},
+			want: []string{
+				"ALTER TABLE `t` MODIFY COLUMN `id` int NOT NULL AUTO_INCREMENT;",
+				"ALTER TABLE `t` DROP PRIMARY KEY, ADD PRIMARY KEY (`v`, `id`);",
+			},
+		},
+		{
+			name: "a primary key that starts with the column, beside a UNIQUE over it",
+			diff: &difftypes.SchemaDiff{
+				TablesModified:     []difftypes.TableDiff{{TableName: "t", ColumnsModified: []difftypes.ColumnDiff{starts}, Current: heldKey("PRIMARY", true, "v")}},
+				ConstraintsAdded:   difftypes.ConstraintAdditions{primaryKeyOver("id", "v"), uniqueOver("id")},
+				ConstraintsRemoved: moved,
+			},
+			want: []string{
+				"ALTER TABLE `t` MODIFY COLUMN `id` int NOT NULL AUTO_INCREMENT, ADD CONSTRAINT `sq` UNIQUE (`id`);",
+				"ALTER TABLE `t` DROP PRIMARY KEY, ADD PRIMARY KEY (`id`, `v`);",
+			},
+		},
+		{
+			name: "a primary key that starts with the column, beside a plain index the table keeps",
+			diff: &difftypes.SchemaDiff{
+				TablesModified:   []difftypes.TableDiff{{TableName: "t", ColumnsModified: []difftypes.ColumnDiff{starts}, Current: heldKey("t_id", false, "id")}},
+				ConstraintsAdded: difftypes.ConstraintAdditions{primaryKeyOver("id", "v")},
+			},
+			want: []string{
+				"ALTER TABLE `t` MODIFY COLUMN `id` int NOT NULL AUTO_INCREMENT;",
+				"ALTER TABLE `t` ADD PRIMARY KEY (`id`, `v`);",
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(planStatements(c, test.diff), qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // widthChange is the change of t.w to the type given.
 func widthChange(to string) difftypes.ColumnDiff {
 	return difftypes.ColumnDiff{
@@ -691,8 +808,8 @@ func TestAUniqueKeyOverAColumnThatChangesOrGoes_HappyPath(t *testing.T) {
 			},
 			want: []string{
 				"ALTER TABLE `t` DROP INDEX `sq`, MODIFY COLUMN `id` int NOT NULL;",
-				"ALTER TABLE `t` MODIFY COLUMN `w` text;",
 				"ALTER TABLE `t` DROP COLUMN `id`;",
+				"ALTER TABLE `t` MODIFY COLUMN `w` text;",
 			},
 		},
 		{
@@ -706,8 +823,8 @@ func TestAUniqueKeyOverAColumnThatChangesOrGoes_HappyPath(t *testing.T) {
 			},
 			want: []string{
 				"ALTER TABLE `t` DROP INDEX `sq`, MODIFY COLUMN `id` int NOT NULL;",
-				"ALTER TABLE `t` MODIFY COLUMN `w` text;",
 				"ALTER TABLE `t` DROP COLUMN `x`;",
+				"ALTER TABLE `t` MODIFY COLUMN `w` text;",
 			},
 		},
 	}

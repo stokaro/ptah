@@ -74,6 +74,10 @@ type step struct {
 	node      ast.Node
 	operation ast.AlterOperation
 	access    access
+	// whole is the statement of the planner the operation cannot leave: the server takes
+	// its operations only together. MySQL answers 1075 to the drop of the key of an
+	// AUTO_INCREMENT column that leaves the column for a later statement.
+	whole *ast.AlterTableNode
 	// at is the step's place in the planner's order, and after the steps that have to
 	// stay ahead of it.
 	at    int
@@ -182,7 +186,7 @@ func (how arrangement) arrangeRun(run []*step) []ast.Node {
 	}
 	linkSteps(run)
 	how.places(run)
-	order := linearize(run, func(s *step) []*step { return s.after })
+	order := linearizeUnits(run)
 	if how.absorbs {
 		order = absorbForeignKeys(order)
 	}
@@ -263,6 +267,53 @@ func linkSteps(run []*step) {
 			writers[resource] = append(writers[resource], current)
 		}
 	}
+}
+
+// unitsOf splits a run into what moves as one: a step, or the operations of a statement
+// that hold only together, which stand side by side in the order the planner gives.
+func unitsOf(run []*step) [][]*step {
+	var units [][]*step
+	for at, s := range run {
+		if at > 0 && s.whole != nil && s.whole == run[at-1].whole {
+			units[len(units)-1] = append(units[len(units)-1], s)
+			continue
+		}
+		units = append(units, []*step{s})
+	}
+	return units
+}
+
+// linearizeUnits orders the steps of a run by their places, each unit of [unitsOf] as one
+// step: it follows what any of its steps depends on, and it goes to the first place one of
+// them wants. In the planner's order the units stand apart, so no two wait for each other.
+func linearizeUnits(run []*step) []*step {
+	units := unitsOf(run)
+	steps := make([]*step, 0, len(units))
+	members := make(map[*step][]*step, len(units))
+	unitOf := make(map[*step]*step, len(run))
+	for _, unit := range units {
+		first := *slices.MinFunc(unit, comparePlaces)
+		steps = append(steps, &first)
+		members[&first] = unit
+		for _, s := range unit {
+			unitOf[s] = &first
+		}
+	}
+	order := linearize(steps, func(unit *step) []*step {
+		ahead := make(map[*step]bool)
+		for _, s := range members[unit] {
+			for _, earlier := range s.after {
+				ahead[unitOf[earlier]] = true
+			}
+		}
+		delete(ahead, unit)
+		return slices.Collect(maps.Keys(ahead))
+	})
+	out := make([]*step, 0, len(run))
+	for _, unit := range order {
+		out = append(out, members[unit]...)
+	}
+	return out
 }
 
 // linearize orders steps so that each follows what before names for it, taking the
@@ -691,13 +742,19 @@ func (how arrangement) statements(order []*step) []ast.Node {
 			continue
 		}
 		end := at + 1
-		for end < len(order) && how.together(order[at:end], order[end]) {
+		for end < len(order) && how.joins(order[at:end], order[end:]) {
 			end++
 		}
 		out = append(out, how.alterStatements(order[at:end])...)
 		at = end
 	}
 	return out
+}
+
+// joins reports that the first step of rest goes into the statement of group. A unit of
+// [unitsOf] joins with all of its steps or starts a statement of its own.
+func (how arrangement) joins(group, rest []*step) bool {
+	return !slices.ContainsFunc(unitsOf(rest)[0], func(next *step) bool { return !how.together(group, next) })
 }
 
 func (how arrangement) together(group []*step, next *step) bool {

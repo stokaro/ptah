@@ -5,6 +5,7 @@ package integration_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -249,4 +250,56 @@ func TestSerialSequenceTypeE2E_FailurePath(t *testing.T) {
 			c.Assert(catalogReadBack(c, database, []string{serialSequenceRead}), qt.DeepEquals, [][]string{{test.held}})
 		})
 	}
+}
+
+// TestSerialSequenceTypeE2E_AWiderSequenceStays applies SERIAL to an integer column that draws
+// from a sequence of its own making. CREATE SEQUENCE makes a bigint one, and the server refuses
+// to narrow one with a higher MAXVALUE, so a plan for it would fail on every run.
+func TestSerialSequenceTypeE2E_AWiderSequenceStays(t *testing.T) {
+	tests := []struct {
+		name     string
+		sequence string
+		held     string
+	}{
+		{name: "the default of CREATE SEQUENCE", sequence: "", held: "integer over bigint to 9223372036854775807 at none"},
+		{name: "a MAXVALUE past the column's type", sequence: " MAXVALUE 9000000000", held: "integer over bigint to 9000000000 at none"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := serialSequenceDatabase(c, "CREATE SEQUENCE t_id_seq"+test.sequence+";"+
+				"CREATE TABLE t (id int NOT NULL DEFAULT nextval('t_id_seq') PRIMARY KEY, n text); ALTER SEQUENCE t_id_seq OWNED BY t.id;")
+			schema := serialSequenceSchema(c, "CREATE TABLE t (id serial PRIMARY KEY, n text);")
+
+			applied, diagnostics, err := runPtahSplitStreams(c.Context(), []string{
+				"schema", "apply", "--db-url", database, "--schema-file", schema, "--auto-approve",
+			})
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", diagnostics))
+			c.Assert(applied, qt.Equals, "Schema is synced, no changes to be made.\n")
+			c.Assert(catalogReadBack(c, database, []string{serialSequenceRead}), qt.DeepEquals, [][]string{{test.held}})
+		})
+	}
+}
+
+// TestCompatMigrateDiffE2E_ASerialColumnBesideAnother widens a serial column and the one beside
+// it. The file changes the table in one statement, as the server rewrites the table for each.
+func TestCompatMigrateDiffE2E_ASerialColumnBesideAnother(t *testing.T) {
+	c := qt.New(t)
+	dev := postgresScratchDevURL(c, "ptah_serial_dev")
+	pairs := readMigrationPairs(c, diffEngineSteps(c, "", dev, []string{
+		"CREATE TABLE t (id serial PRIMARY KEY, k int);\n", "CREATE TABLE t (id bigserial PRIMARY KEY, k bigint);\n",
+	}))
+	c.Assert(pairs, qt.HasLen, 2)
+
+	database := serialSequenceDatabase(c, pairs[0].Up)
+	applyEngineFile(c, database, "postgres", pairs[1].Up)
+
+	c.Assert(strings.Count(pairs[1].Up, "ALTER TABLE"), qt.Equals, 1, qt.Commentf("%s", pairs[1].Up))
+	c.Assert(strings.Count(pairs[1].Down, "ALTER TABLE"), qt.Equals, 1, qt.Commentf("%s", pairs[1].Down))
+	c.Assert(catalogReadBack(c, database, []string{serialSequenceRead}), qt.DeepEquals, [][]string{{"bigint over bigint to 9223372036854775807 at none"}})
+
+	applyEngineFile(c, database, "postgres", pairs[1].Down)
+
+	c.Assert(catalogReadBack(c, database, []string{serialSequenceRead}), qt.DeepEquals, [][]string{{"integer over integer to 2147483647 at none"}})
 }

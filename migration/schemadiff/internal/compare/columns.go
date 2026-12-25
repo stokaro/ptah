@@ -36,6 +36,7 @@ import (
 	"ptah.run/internal/oracletype"
 	"ptah.run/internal/pgcollation"
 	"ptah.run/internal/pgname"
+	"ptah.run/internal/pgtypealias"
 	"ptah.run/internal/precedence"
 	"ptah.run/internal/roundingrules"
 	"ptah.run/internal/schemaprep"
@@ -2848,6 +2849,11 @@ func applyColumnSequence(colDiff *difftypes.ColumnDiff, genCol schemamodel.Field
 // so a type a source database left behind is not written onto it. Only where both
 // columns hold a sequence of the same other type is there no change, so a database
 // compares equal to itself.
+//
+// A sequence wider than a column that keeps its type is no change either. It takes
+// nothing from the column, which refuses a value it cannot hold whatever the sequence
+// gives. A sequence somebody created with CREATE SEQUENCE is a bigint one over any column,
+// and one with a MAXVALUE past the column's type refuses the narrower type.
 func applyOwnedSequenceType(colDiff *difftypes.ColumnDiff, genCol schemamodel.Field, dbCol catalog.Column, dialect string) {
 	if !comparisonOf(dialect).SerialSequenceType || dbCol.OwnedSequence == "" || dbCol.OwnedSequenceExcluded ||
 		canonicalIdentity(dbCol.IdentityGeneration) != "" ||
@@ -2860,6 +2866,10 @@ func applyOwnedSequenceType(colDiff *difftypes.ColumnDiff, genCol schemamodel.Fi
 	held := cmp.Or(dbCol.OwnedSequenceType, integerSequenceType(dbCol.DataType))
 	declared := integerSequenceType(genCol.Type)
 	if held == "" || declared == "" || held == declared {
+		return
+	}
+	keepsColumnType := integerSequenceType(dbCol.DataType) == declared
+	if keepsColumnType && !pgtypealias.IntegerWidens(held, declared) {
 		return
 	}
 	colDiff.Changes["sequence_type"] = held + " -> " + declared

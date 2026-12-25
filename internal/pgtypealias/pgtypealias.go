@@ -5,7 +5,10 @@
 // what counts as the same type.
 package pgtypealias
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // aliases maps accepted type spellings to the canonical form format_type
 // emits.
@@ -51,6 +54,14 @@ func Canonical(spelling string) string {
 		base = canonical
 	}
 	return base + params
+}
+
+// IntegerWidens reports that the integer type after holds more than the integer type before.
+// Both are canonical spellings.
+func IntegerWidens(before, after string) bool {
+	widths := []string{"smallint", "integer", "bigint"}
+	at := slices.Index(widths, before)
+	return at >= 0 && at < slices.Index(widths, after)
 }
 
 // Alias returns the spelling format_type emits for a bare type name written as

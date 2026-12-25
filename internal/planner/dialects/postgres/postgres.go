@@ -919,6 +919,8 @@ func (p *Planner) modifyExistingTableColumns(
 	vocabulary difftypes.UserTypeVocabulary,
 	removedSequences []schemamodel.Sequence,
 ) (_, comments []ast.Node) {
+	columns := len(result)
+	var narrowed, widened []ast.Node
 	for _, colDiff := range tableDiff.ColumnsModified {
 		// A comment is not part of ALTER TABLE on PostgreSQL, so it is a
 		// statement of its own beside the column's other changes. A column
@@ -967,9 +969,20 @@ func (p *Planner) modifyExistingTableColumns(
 		// The comment goes before the statements it describes. Written after
 		// them, it would be the last fragment of a plan that ends on a column
 		// change, describing nothing below it.
-		result = append(result, modifyColumnComment(tableDiff.TableName, colDiff))
-		narrowed, widened := ownedSequenceTypeChange(tableDiff.TableName, colDiff)
-		result = append(result, narrowed...)
+		described := modifyColumnComment(tableDiff.TableName, colDiff)
+		sequence, widens := ownedSequenceTypeChange(tableDiff.TableName, colDiff)
+		sequenceOnly := sequence != nil && len(colDiff.Changes) == 1
+		switch {
+		case sequence == nil:
+		case widens:
+			widened = append(widened, describedBy(described, sequence, sequenceOnly)...)
+		default:
+			narrowed = append(narrowed, describedBy(described, sequence, sequenceOnly)...)
+		}
+		if sequenceOnly {
+			continue
+		}
+		result = append(result, described)
 
 		if changed.Any() {
 			columnNode, _ := columnNodeFor(colDiff, vocabulary)
@@ -992,17 +1005,18 @@ func (p *Planner) modifyExistingTableColumns(
 				}},
 			})
 		}
-		result = append(result, widened...)
 		if node := addedColumnUnique(tableDiff, colDiff); node != nil {
 			result = append(result, node)
 		}
 	}
-	return result, comments
+	return slices.Concat(result[:columns], narrowed, result[columns:], widened), comments
 }
 
 // ownedSequenceTypeChange changes the type of the sequence a serial column owns, which
-// ALTER COLUMN TYPE leaves as it was: narrowed goes ahead of the column's own change
-// and widened after it, so the sequence never gives a value the column cannot hold.
+// ALTER COLUMN TYPE leaves as it was, and is nil where the sequence keeps its type. One that
+// widens goes after the column changes of the table and any other ahead of them, so the
+// sequence never gives a value the column cannot hold. Neither goes between two of them:
+// where a plan joins the changes of a table into one ALTER TABLE, each half would rewrite it.
 //
 // Measured on PostgreSQL 18, the server takes the two statements in either order, and
 // ALTER SEQUENCE ... AS keeps a bound somebody gave the sequence and moves one that is
@@ -1011,20 +1025,24 @@ func (p *Planner) modifyExistingTableColumns(
 // (2147483647)`) or holds a bound the type cannot (`MAXVALUE (40000) is out of range
 // for sequence data type smallint`). Ahead of the column's change, that refusal comes
 // before the table is rewritten.
-func ownedSequenceTypeChange(table string, colDiff difftypes.ColumnDiff) (narrowed, widened []ast.Node) {
+func ownedSequenceTypeChange(table string, colDiff difftypes.ColumnDiff) (change ast.Node, widens bool) {
 	before, after := columnchange.SequenceType(colDiff)
 	if after == "" || colDiff.OwnedSequence == "" {
-		return nil, nil
+		return nil, false
 	}
 	node := ast.NewAlterSequence(colDiff.OwnedSequence).SetAs(after)
 	if ref, ok := tableref.Parse(table); ok && ref.Schema != "" {
 		node.SetSchema(ref.Schema)
 	}
-	widths := []string{"smallint", "integer", "bigint"}
-	if slices.Index(widths, after) < slices.Index(widths, before) {
-		return []ast.Node{node}, nil
+	return node, pgtypealias.IntegerWidens(before, after)
+}
+
+// describedBy is statement behind its comment where the comment describes nothing else.
+func describedBy(comment, statement ast.Node, alone bool) []ast.Node {
+	if alone {
+		return []ast.Node{comment, statement}
 	}
-	return nil, []ast.Node{node}
+	return []ast.Node{statement}
 }
 
 // sequenceGivingWayToIdentity names the removed sequence a column owns where the plan

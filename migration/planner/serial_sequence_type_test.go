@@ -1,6 +1,7 @@
 package planner_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -172,6 +173,10 @@ func TestSerialSequenceType_NothingToChange(t *testing.T) {
 			declared: schemamodel.Field{Type: "BIGSERIAL", OwnedSequenceType: "integer"}, held: serialColumn("bigint", "int8", ""),
 		},
 		{
+			name: "a sequence wider than its column, as CREATE SEQUENCE makes it", dialect: platform.Postgres,
+			declared: schemamodel.Field{Type: "SERIAL"}, held: serialColumn("integer", "int4", "bigint"),
+		},
+		{
 			name: "a sequence left behind that an exclude selector names", dialect: platform.Postgres,
 			declared: schemamodel.Field{Type: "BIGSERIAL"}, held: excluded(serialColumn("bigint", "int8", "integer")),
 		},
@@ -199,6 +204,49 @@ func TestSerialSequenceType_NothingToChange(t *testing.T) {
 
 			c.Assert(diff.SequencesRemoved, qt.HasLen, 0)
 			c.Assert(serialPlan(c, test.dialect, diff), qt.HasLen, 0)
+		})
+	}
+}
+
+// TestSerialSequenceType_BesideOtherColumns changes a serial column between two others. The
+// changes of the table stay together, since a plan that joins them into one ALTER TABLE has the
+// server rewrite the table once, and a rewrite of a large table takes long.
+func TestSerialSequenceType_BesideOtherColumns(t *testing.T) {
+	widerColumn := func(name string) difftypes.ColumnDiff {
+		return difftypes.ColumnDiff{
+			ColumnName: name, Changes: map[string]string{"type": "integer -> bigint"},
+			Desired: schemamodel.Field{Name: name, Type: "bigint", Nullable: true},
+		}
+	}
+	const a = `ALTER TABLE "t" ALTER COLUMN "a" TYPE bigint`
+	const z = `ALTER TABLE "t" ALTER COLUMN "z" TYPE bigint`
+	tests := []struct {
+		name     string
+		declared string
+		held     catalog.Column
+		want     []string
+	}{
+		{
+			name: "wider", declared: "BIGSERIAL", held: serialColumn("integer", "int4", ""),
+			want: []string{a, `ALTER TABLE "t" ALTER COLUMN "id" TYPE bigint`, z, `ALTER SEQUENCE "t_id_seq" AS bigint`},
+		},
+		{
+			name: "narrower", declared: "SERIAL", held: serialColumn("bigint", "int8", ""),
+			want: []string{`ALTER SEQUENCE "t_id_seq" AS integer`, a, `ALTER TABLE "t" ALTER COLUMN "id" TYPE integer`, z},
+		},
+		{
+			name: "only the sequence", declared: "BIGSERIAL", held: serialColumn("bigint", "int8", "integer"),
+			want: []string{a, z, `ALTER SEQUENCE "t_id_seq" AS bigint`},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			diff := serialDiff(c, platform.Postgres, "", schemamodel.Field{Type: test.declared}, test.held)
+			table := &diff.TablesModified[0]
+			table.ColumnsModified = slices.Concat([]difftypes.ColumnDiff{widerColumn("a")}, table.ColumnsModified, []difftypes.ColumnDiff{widerColumn("z")})
+
+			c.Assert(serialPlan(c, platform.Postgres, diff), qt.DeepEquals, test.want)
 		})
 	}
 }
@@ -244,4 +292,19 @@ func TestSerialSequenceType_ALeavingSequenceKeepsItsType(t *testing.T) {
 			c.Assert(diff.SequencesRemoved[0].AsType, qt.Equals, test.want)
 		})
 	}
+}
+
+// TestSerialSequenceType_AnAnnotatedPlanDescribesEachStatement plans the sequence alone in the
+// style that says what each statement does. The column has no statement, so nothing describes one.
+func TestSerialSequenceType_AnAnnotatedPlanDescribesEachStatement(t *testing.T) {
+	c := qt.New(t)
+	diff := serialDiff(c, platform.Postgres, "public", schemamodel.Field{Type: "BIGSERIAL"}, serialColumn("bigint", "int8", "integer"))
+
+	statements, err := planner.GenerateSchemaDiffSQLStatementsWithOptions(c.Context(), must.Must(builtin.New()), diff, platform.Postgres,
+		planext.Options{Capabilities: capability.ForDialect(platform.Postgres), Statements: planext.StatementStyleAnnotated})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(statements, qt.DeepEquals, []string{"-- Add/modify columns for table: public.t\n" +
+		"-- Modify column public.t.id: sequence_type: integer -> bigint\n" +
+		`ALTER SEQUENCE "public"."t_id_seq" AS bigint`})
 }

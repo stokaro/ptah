@@ -112,24 +112,35 @@ func (i forwardIndex) places(how arrangement) func(run []*step) {
 // rollback plans them the other way round. A rollback adds what it restores ahead of what
 // it drops, and forward ran the two the other way: it freed the name, then took it. Forward
 // read backwards frees it in turn, so the server takes the name only once it is free. A step
-// moves only over steps it shares nothing else with.
+// moves only over steps it shares nothing else with, and the steps of one unit move together;
+// see [unitsOf].
 func (i forwardIndex) namesFreedFirst(how arrangement) func(run []*step) []*step {
 	return func(run []*step) []*step {
-		out := slices.Clone(run)
+		out := unitsOf(run)
 		for at := len(out) - 2; at >= 0; at-- {
 			takes := out[at]
-			frees := slices.IndexFunc(out[at+1:], func(later *step) bool { return i.freesANameFor(how, later, takes) })
+			frees := slices.IndexFunc(out[at+1:], func(later []*step) bool {
+				return anyPair(later, takes, func(frees, takes *step) bool { return i.freesANameFor(how, frees, takes) })
+			})
 			if frees < 0 {
 				continue
 			}
 			over := out[at+1 : at+1+frees+1]
-			if !slices.ContainsFunc(over, func(later *step) bool { return takes.access.conflictsBesidesNames(later.access) }) {
+			if !slices.ContainsFunc(over, func(later []*step) bool {
+				return anyPair(takes, later, func(a, b *step) bool { return a.access.conflictsBesidesNames(b.access) })
+			}) {
 				moved := append(slices.Clone(over), takes)
 				copy(out[at:], moved)
 			}
 		}
-		return out
+		return slices.Concat(out...)
 	}
+}
+
+func anyPair(as, bs []*step, holds func(a, b *step) bool) bool {
+	return slices.ContainsFunc(as, func(a *step) bool {
+		return slices.ContainsFunc(bs, func(b *step) bool { return holds(a, b) })
+	})
 }
 
 // freesANameFor reports two steps that share a name and that undo steps of forward in

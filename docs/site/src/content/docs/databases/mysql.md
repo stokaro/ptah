@@ -257,8 +257,7 @@ SQL:
   `CREATE TABLE`, because both engines refuse an `AUTO_INCREMENT` column that
   no key of the same statement covers (`ERROR 1075`).
   A column added to a table takes a `PRIMARY KEY` clause over it in the same
-  statement, with the clause's index method, comment and settings:
-  `ALTER TABLE t ADD COLUMN b int NOT NULL, ADD PRIMARY KEY (b)`.
+  statement: `ALTER TABLE t ADD COLUMN b int NOT NULL, ADD PRIMARY KEY (b)`.
 - A `KEY` or a `UNIQUE` constraint that is the key of an `AUTO_INCREMENT` column
   shares a statement with the column for the same reason. The column has to come
   first in it, so `PRIMARY KEY (id, seq)` is no key for `seq`. A new table holds
@@ -273,6 +272,13 @@ SQL:
   them shares the statement and the others follow. A column that has a key already,
   such as the primary key, starts counting alone, and each added key keeps a statement
   of its own after the column changes.
+
+  Where the only key of the column is the primary key that the plan replaces, the column
+  starts counting in the statement that replaces it:
+
+  ```sql
+  ALTER TABLE `t` DROP PRIMARY KEY, MODIFY COLUMN `seq` int NOT NULL AUTO_INCREMENT, ADD PRIMARY KEY (`seq`, `id`);
+  ```
 
   A column that goes or stops counting keeps a key until that statement. The statement
   drops the last key with the column, and the plan drops the other keys before or after
@@ -289,6 +295,17 @@ SQL:
 
   A table has one `AUTO_INCREMENT` column. When another column takes it over, the old
   one gives it up first.
+- A column that becomes `TEXT`, `BLOB` or `JSON` changes after the plan drops the keys
+  over it, because no key holds a whole column of these types (`ERROR 1170`, and
+  `ERROR 3152` for `JSON` on MySQL):
+
+  ```sql
+  DROP INDEX `x1` ON `t`;
+  ALTER TABLE `t` MODIFY COLUMN `w` text;
+  ```
+
+  Where the plan also adds a key over the column, the column changes first, because the
+  new key can need the new type.
 - `KEY_BLOCK_SIZE [=] n` on a secondary, unique or primary index is retained
   by MariaDB. MySQL retains it only on a table with `ROW_FORMAT=COMPRESSED`.
   Ptah reads the hint from `SHOW CREATE TABLE` and compares it where the

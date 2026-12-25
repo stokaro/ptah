@@ -3,6 +3,7 @@ package mysql
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -39,6 +40,10 @@ type autoIncrementKeys struct {
 	// steps that would otherwise write them. A UNIQUE constraint is an index of its name on
 	// both servers, so one reference names either.
 	added, dropped map[difftypes.IndexRef]struct{}
+	// starts is, for each table whose column becomes AUTO_INCREMENT under the primary key the
+	// plan gives the table, the statement that makes it so, behind its comment. The statement
+	// that replaces the key takes it over; see [autoIncrementKeys.startsWithPrimaryKey].
+	starts map[string][]ast.Node
 }
 
 // gainedKey is one key an AUTO_INCREMENT column takes: a plain index or a UNIQUE constraint
@@ -81,6 +86,7 @@ func (p *Planner) autoIncrementKeysOf(diff *difftypes.SchemaDiff) autoIncrementK
 		lost:      make(map[string][]currentKey),
 		added:     make(map[difftypes.IndexRef]struct{}),
 		dropped:   make(map[difftypes.IndexRef]struct{}),
+		starts:    make(map[string][]ast.Node),
 	}
 	if !p.isMySQLFamily() {
 		return keys
@@ -183,13 +189,18 @@ func (k autoIncrementKeys) removals(diff *difftypes.SchemaDiff, table string) []
 // keysOver answers the keys of table that start with column: the ones the comparison read, and
 // the ones diff removes, whose removal says what they list.
 func (k autoIncrementKeys) keysOver(diff *difftypes.SchemaDiff, table *difftypes.TableDiff, column string) []currentKey {
-	var over []currentKey
+	return slices.DeleteFunc(k.keysOf(diff, table), func(key currentKey) bool { return !k.startsWith(key.columns, column) })
+}
+
+// keysOf answers the keys and the indexes of table; see [autoIncrementKeys.keysOver].
+func (k autoIncrementKeys) keysOf(diff *difftypes.SchemaDiff, table *difftypes.TableDiff) []currentKey {
+	var keys []currentKey
 	add := func(key currentKey) {
 		key.ref.TableName = table.TableName
-		if k.startsWith(key.columns, column) && !slices.ContainsFunc(over, func(known currentKey) bool {
+		if !slices.ContainsFunc(keys, func(known currentKey) bool {
 			return known.primary && key.primary || !known.primary && !key.primary && k.sameKeyName(known.ref.Name, key.ref.Name)
 		}) {
-			over = append(over, key)
+			keys = append(keys, key)
 		}
 	}
 	for i := range table.Current.Indexes {
@@ -211,22 +222,23 @@ func (k autoIncrementKeys) keysOver(diff *difftypes.SchemaDiff, table *difftypes
 			add(currentKey{ref: difftypes.IndexRef{Name: info.Name}, columns: info.Columns, primary: isPrimaryKeyKind(info.Type)})
 		}
 	}
-	return over
+	return keys
 }
 
 // keepsAKey reports a column that starts a key of table the plan does not remove. MODIFY
 // COLUMN can make it AUTO_INCREMENT as it is.
 func (k autoIncrementKeys) keepsAKey(diff *difftypes.SchemaDiff, table *difftypes.TableDiff, column string) bool {
 	return slices.ContainsFunc(k.keysOver(diff, table, column), func(key currentKey) bool {
-		switch {
-		case key.partly:
-			return false
-		case key.primary:
-			return !removesPrimaryKeyOf(diff, table.TableName, k.semantics)
-		default:
-			return len(k.removalsNamed(diff, table.TableName, key.ref.Name)) == 0
-		}
+		return !key.partly && !k.leaves(diff, table, key)
 	})
+}
+
+// leaves reports a key of table that diff removes, also where it adds one under the name.
+func (k autoIncrementKeys) leaves(diff *difftypes.SchemaDiff, table *difftypes.TableDiff, key currentKey) bool {
+	if key.primary {
+		return removesPrimaryKeyOf(diff, table.TableName, k.semantics)
+	}
+	return len(k.removalsNamed(diff, table.TableName, key.ref.Name)) > 0
 }
 
 // holdAutoIncrementKeys records in keys what the statements that take an AUTO_INCREMENT column
@@ -507,6 +519,49 @@ func (k autoIncrementKeys) addedKeyLists(table *difftypes.TableDiff, column stri
 	return slices.ContainsFunc(table.ColumnsAdded, func(field schemamodel.Field) bool {
 		return k.lists(k.gained[k.key(table.TableName, field.Name)].columns, column)
 	})
+}
+
+// startsWithPrimaryKey reports a column of table that becomes AUTO_INCREMENT and has no key
+// but the primary key the plan gives the table, in a statement of its own after the column
+// changes: `PRIMARY KEY (seq, id)`, or a key over seq alone that the declaration writes beside
+// the columns. MODIFY COLUMN answers 1075 ahead of that statement, so it goes into it,
+// `DROP PRIMARY KEY, MODIFY COLUMN seq ... AUTO_INCREMENT, ADD PRIMARY KEY (seq, id)`.
+func (p *Planner) startsWithPrimaryKey(diff *difftypes.SchemaDiff, keys autoIncrementKeys, table *difftypes.TableDiff, column difftypes.ColumnDiff) bool {
+	if _, gained := keys.gained[keys.key(table.TableName, column.ColumnName)]; gained || !startsCounting(column) || keys.keepsAKey(diff, table, column.ColumnName) {
+		return false
+	}
+	return slices.ContainsFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
+		return keys.tableKey(add.TableName) == keys.tableKey(table.TableName) && keys.startsWith(add.Columns, column.ColumnName) &&
+			p.replacesKeyInOneStatement(diff, add)
+	})
+}
+
+// splitStart splits the change of a column that [Planner.startsWithPrimaryKey] finds into what
+// the plan changes with the other columns and the AUTO_INCREMENT that waits for the key.
+func splitStart(column difftypes.ColumnDiff) (others, start difftypes.ColumnDiff) {
+	others, start = column, column
+	others.Changes = maps.Clone(column.Changes)
+	delete(others.Changes, "auto_increment")
+	others.Desired.AutoInc = false
+	start.Changes = map[string]string{"auto_increment": column.Changes["auto_increment"]}
+	start.Desired.Nullable = false
+	return others, start
+}
+
+// withStart puts into alter, the statement that gives table its primary key, the change that
+// makes the first column of the key AUTO_INCREMENT, ahead of the addition alter ends with. It
+// answers the comment that goes before the statement.
+func (k autoIncrementKeys) withStart(table string, alter *ast.AlterTableNode) []ast.Node {
+	start := k.starts[k.tableKey(table)]
+	if len(start) == 0 {
+		return nil
+	}
+	last := len(start) - 1
+	modify := start[last].(*ast.AlterTableNode)
+	addition := len(alter.Operations) - 1
+	alter.Operations = slices.Insert(alter.Operations, addition, modify.Operations...)
+	alter.OneStatement = slices.Clone(alter.Operations)
+	return start[:last]
 }
 
 func (k autoIncrementKeys) sameKeyName(a, b string) bool {

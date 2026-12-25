@@ -76,3 +76,23 @@ func TestBuiltin(t *testing.T) {
 		})
 	}
 }
+
+func TestIntegerWidens(t *testing.T) {
+	tests := []struct {
+		name          string
+		before, after string
+		want          bool
+	}{
+		{name: "smallint to integer", before: "smallint", after: "integer", want: true},
+		{name: "integer to bigint", before: "integer", after: "bigint", want: true},
+		{name: "the same type", before: "integer", after: "integer", want: false},
+		{name: "bigint to integer", before: "bigint", after: "integer", want: false},
+		{name: "a type that is no integer", before: "text", after: "bigint", want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(pgtypealias.IntegerWidens(test.before, test.after), qt.Equals, test.want)
+		})
+	}
+}

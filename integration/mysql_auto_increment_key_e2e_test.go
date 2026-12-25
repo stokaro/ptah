@@ -3,6 +3,8 @@
 package integration_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -273,4 +275,116 @@ func TestCompatMigrateDiffE2E_AnAutoIncrementColumnBesideItsNeighbors(t *testing
 			to:   "CREATE TABLE t (id int NOT NULL, order_id int NOT NULL AUTO_INCREMENT, k int, PRIMARY KEY (order_id));\n",
 		},
 	})
+}
+
+// TestCompatMigrateDiffE2E_AnAutoIncrementColumnSharesItsStatement is a change whose index the
+// file format moves toward the statement of the column and its key. Both servers answer 1075
+// where the index goes between the two.
+func TestCompatMigrateDiffE2E_AnAutoIncrementColumnSharesItsStatement(t *testing.T) {
+	autoIncrementKeyBothWays(t, []autoIncrementKeyCase{
+		{
+			name: "the key of an added column takes the name of a plain index",
+			from: "CREATE TABLE t (k int NOT NULL, n int NOT NULL, PRIMARY KEY (n), KEY u2 (k));\n",
+			seed: "INSERT INTO t VALUES (1, 1), (2, 2);\n",
+			rows: "SELECT CONCAT(k, ':', n) FROM t",
+			to:   "CREATE TABLE t (k int NOT NULL, n int NOT NULL, id int NOT NULL AUTO_INCREMENT, PRIMARY KEY (n), UNIQUE KEY u2 (id));\n",
+		},
+		{
+			name: "the counter and the primary key move to a column that an index lists second",
+			from: "CREATE TABLE t (id int NOT NULL AUTO_INCREMENT, seq int NOT NULL, w int NOT NULL, n int NOT NULL, PRIMARY KEY (w), KEY x1 (id));\n",
+			seed: "INSERT INTO t VALUES (1, 5, 1, 1), (2, 6, 2, 2);\n",
+			rows: "SELECT CONCAT_WS(':', id, seq, w, n) FROM t",
+			to:   "CREATE TABLE t (id int NOT NULL, seq int NOT NULL AUTO_INCREMENT, w int NOT NULL, n int NOT NULL, PRIMARY KEY (seq), KEY x1 (n, seq));\n",
+		},
+		{
+			name: "a counter comes back under a key over a column that becomes TEXT",
+			from: "CREATE TABLE t (id int, seq int NOT NULL AUTO_INCREMENT, w text NOT NULL, PRIMARY KEY (seq));\n",
+			seed: "INSERT INTO t VALUES (3, 1, '7'), (4, 2, '8');\n",
+			rows: "SELECT CONCAT_WS(':', id, seq, w) FROM t",
+			to:   "CREATE TABLE t (id int NOT NULL, seq int, w int NOT NULL, KEY x1 (id, seq, w));\n",
+		},
+		{
+			name: "a column becomes a counter under a primary key over two columns",
+			from: "CREATE TABLE t (id int NOT NULL, seq int NOT NULL, PRIMARY KEY (id));\n",
+			seed: "INSERT INTO t VALUES (1, 5), (2, 6);\n",
+			rows: "SELECT CONCAT(id, ':', seq) FROM t",
+			to:   "CREATE TABLE t (id int NOT NULL, seq int NOT NULL AUTO_INCREMENT, PRIMARY KEY (seq, id));\n",
+		},
+	})
+}
+
+// TestSchemaApplyE2E_AColumnAndTheKeyOverIt_HappyPath applies the changes of a column that the
+// server takes only in the statement of a key, or only behind it, and back. A column that becomes
+// AUTO_INCREMENT under the primary key the plan replaces answers 1075 ahead of it. One that
+// becomes TEXT answers 1170 while a key holds it, and JSON answers 3152 on MySQL.
+func TestSchemaApplyE2E_AColumnAndTheKeyOverIt_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		from string
+		to   string
+	}{
+		{
+			name: "a primary key over the counter, beside an index that lists it second",
+			from: "CREATE TABLE t (id int NOT NULL AUTO_INCREMENT, seq int NOT NULL, w int NOT NULL, n int NOT NULL, PRIMARY KEY (w), KEY x1 (id));",
+			to:   "CREATE TABLE t (id int NOT NULL, seq int NOT NULL AUTO_INCREMENT, w int NOT NULL, n int NOT NULL, PRIMARY KEY (seq), KEY x1 (n, seq));",
+		},
+		{
+			name: "a primary key over two columns, and the counter gets wider",
+			from: "CREATE TABLE t (id int NOT NULL, seq int, PRIMARY KEY (id));",
+			to:   "CREATE TABLE t (id int NOT NULL, seq bigint NOT NULL AUTO_INCREMENT, PRIMARY KEY (seq, id));",
+		},
+		{
+			name: "a column of the old primary key goes",
+			from: "CREATE TABLE t (id int NOT NULL, seq int NOT NULL, old int NOT NULL, PRIMARY KEY (old, id));",
+			to:   "CREATE TABLE t (id int NOT NULL, seq int NOT NULL AUTO_INCREMENT, PRIMARY KEY (seq, id));",
+		},
+		{
+			name: "a column becomes TEXT and its index goes",
+			from: "CREATE TABLE t (id int NOT NULL, w varchar(20), PRIMARY KEY (id), KEY x1 (w));",
+			to:   "CREATE TABLE t (id int NOT NULL, w text, PRIMARY KEY (id));",
+		},
+		{
+			name: "a column becomes JSON and its UNIQUE key goes",
+			from: "CREATE TABLE t (id int NOT NULL, w varchar(20), PRIMARY KEY (id), UNIQUE KEY u1 (w));",
+			to:   "CREATE TABLE t (id int NOT NULL, w json, PRIMARY KEY (id));",
+		},
+		{
+			name: "a column becomes TEXT and another column takes its primary key",
+			from: "CREATE TABLE t (id int NOT NULL, w varchar(20) NOT NULL, PRIMARY KEY (w), KEY x1 (id, w));",
+			to:   "CREATE TABLE t (id int NOT NULL AUTO_INCREMENT, w text NOT NULL, PRIMARY KEY (id));",
+		},
+	}
+	for _, engine := range catalogOrderEngines[2:] {
+		for _, test := range tests {
+			t.Run(engine.name+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				target, declared := engine.target(c), engine.target(c)
+				reads := append([]string{mysqlKeyRead}, engine.reads...)
+				schemas := c.TempDir()
+				apply := func(database, schema string) (string, string, error) {
+					path := filepath.Join(schemas, "schema.sql")
+					c.Assert(os.WriteFile(path, []byte(schema), 0o600), qt.IsNil)
+					return runPtahSplitStreams(c.Context(), []string{
+						"schema", "apply", "--db-url", database, "--schema-file", path, "--auto-approve", "--allow-value-rounding",
+					})
+				}
+				_, diagnostics, err := apply(declared, test.to)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", diagnostics))
+				_, diagnostics, err = apply(target, test.from)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", diagnostics))
+				before := catalogReadBack(c, target, reads)
+
+				_, diagnostics, err = apply(target, test.to)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", diagnostics))
+				c.Assert(catalogReadBack(c, target, reads), qt.DeepEquals, catalogReadBack(c, declared, reads))
+				again, diagnostics, err := apply(target, test.to)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", diagnostics))
+				c.Assert(again, qt.Equals, "Schema is synced, no changes to be made.\n")
+
+				_, diagnostics, err = apply(target, test.from)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", diagnostics))
+				c.Assert(catalogReadBack(c, target, reads), qt.DeepEquals, before)
+			})
+		}
+	}
 }
