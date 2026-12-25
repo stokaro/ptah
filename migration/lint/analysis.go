@@ -221,8 +221,13 @@ type Statement struct {
 	unparsed string
 	// block is what a DO block runs, nil for any other statement.
 	block *doBlock
-	// conditional is [lintext.Statement.Conditional].
-	conditional bool
+	// branches are [lintext.Statement.Branches].
+	branches []lintext.Branch
+}
+
+// runsWith is [lintext.Statement.RunsWith] of the two statements.
+func (s *Statement) runsWith(other *Statement) bool {
+	return lintext.Statement{Branches: s.branches}.RunsWith(lintext.Statement{Branches: other.branches})
 }
 
 // hasEffect reports whether the statement's owner reported fact about it.
@@ -1243,7 +1248,7 @@ func hostStatement(
 		Line:            statement.Line,
 		sourceWords:     statement.SourceWords,
 		effects:         statement.Effects,
-		conditional:     statement.Conditional,
+		branches:        statement.Branches,
 		suppressedRules: suppressed,
 	}, nil
 }

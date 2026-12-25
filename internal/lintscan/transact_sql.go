@@ -20,28 +20,33 @@ func splitTransactSQL(sql string, mode Mode) []lintext.Statement {
 		start = len("\uFEFF")
 	}
 	var statements []lintext.Statement
+	reader := &rangeReader{}
 	for _, token := range tokens {
 		if token.kind != tokBatchEnd {
 			continue
 		}
-		statements = append(statements, transactSQLBatch(sql[start:token.start], start, mode, locations)...)
+		statements = append(statements, reader.batch(sql[start:token.start], start, mode, locations)...)
 		start = token.end
 	}
-	return append(statements, transactSQLBatch(sql[start:], start, mode, locations)...)
+	return append(statements, reader.batch(sql[start:], start, mode, locations)...)
 }
 
-// transactSQLBatch reads the pieces the migrator sends before looking inside
+// rangeReader reads the statements of one text out of what [sqlserverbatch]
+// finds in it, and numbers the branches they stand in.
+type rangeReader struct{ branches branchIDs }
+
+// batch reads the pieces the migrator sends before looking inside
 // them. A semicolon after a routine's outer END closes its piece, so the next
 // statement is executable even without GO. A routine body within one piece
 // stays stored text.
-func transactSQLBatch(sql string, offset int, mode Mode, locations map[int]codeLocation) []lintext.Statement {
+func (r *rangeReader) batch(sql string, offset int, mode Mode, locations map[int]codeLocation) []lintext.Statement {
 	pieces, ok := transactSQLPieces(sql, offset, mode, locations)
 	if !ok {
 		return transactSQLFallback(sql, offset, mode, locations)
 	}
 	var statements []lintext.Statement
 	for _, piece := range pieces {
-		statements = append(statements, transactSQLPiece(sql[piece.start:piece.end], offset+piece.start, mode, locations)...)
+		statements = append(statements, r.piece(sql[piece.start:piece.end], offset+piece.start, mode, locations)...)
 	}
 	return statements
 }
@@ -84,15 +89,16 @@ func transactSQLPieceStart(sql, text string, after, offset int, locations map[in
 	return -1
 }
 
-// transactSQLPiece maps the reader's ranges back to the file. An unreadable
+// piece maps the reader's ranges back to the file. An unreadable
 // piece keeps its parse diagnostics through the delimiter-based analysis.
-func transactSQLPiece(sql string, offset int, mode Mode, locations map[int]codeLocation) []lintext.Statement {
+func (r *rangeReader) piece(sql string, offset int, mode Mode, locations map[int]codeLocation) []lintext.Statement {
 	parsed, err := sqlserverbatch.Read(sql)
 	if err != nil {
 		return transactSQLFallback(sql, offset, mode, locations)
 	}
 	var statements []lintext.Statement
-	for _, span := range transactSQLRanges(parsed) {
+	spans, _ := r.ranges(parsed)
+	for _, span := range spans {
 		// A statement takes the line it stands on, counted from its anchor,
 		// since a statement an EXEC's literal holds has no token of its own: the
 		// literal is one. It takes the comments above the anchor, so a directive
@@ -105,7 +111,7 @@ func transactSQLPiece(sql string, offset int, mode Mode, locations map[int]codeL
 		if stmt.SQL != source {
 			stmt.Runs, stmt.SQL = stmt.SQL, source
 		}
-		stmt.Conditional = span.conditional
+		stmt.Branches = span.branches
 		statements = append(statements, stmt)
 	}
 	return statements
@@ -142,9 +148,8 @@ type transactSQLRange struct {
 	// range takes: the range's own start, the EXEC of a literal, or the INSERT
 	// that stores the rows of an EXEC.
 	anchor int
-	// conditional marks a statement the server may skip
-	// ([sqlserverbatch.Statement.SkipsSome]).
-	conditional bool
+	// branches are [lintext.Statement.Branches].
+	branches []lintext.Branch
 }
 
 // runs is what the server runs for the range of sql.
@@ -155,62 +160,130 @@ func (r transactSQLRange) runs(sql string) string {
 	return sql[r.start:r.end]
 }
 
-// transactSQLRanges keeps a condition or schema header separate from its
-// statements. The parser can report an unread condition, and a directive
-// above a header belongs only to that header. An INSERT that stores the rows of
-// an EXEC is read whole, since its prefix is not a complete INSERT, and what the
-// EXEC runs follows it as statements of their own. A Module stores its body rather than
-// executing it. An EXEC of one string literal stands for the statements the
-// literal holds, as the migrator and the safety rating read it
-// (sqlserverbatch.Leaves); an EXEC of a variable or a concatenation, and a
-// literal the reader cannot read, stay one statement.
-func transactSQLRanges(statements []sqlserverbatch.Statement) []transactSQLRange {
+// ranges lists the statements the server runs from statements, and says how
+// they may leave the text.
+//
+// It keeps a condition or schema header separate from its statements. The
+// parser can report an unread condition, and a directive above a header belongs
+// only to that header. An INSERT that stores the rows of an EXEC is read whole,
+// since its prefix is not a complete INSERT, and what the EXEC runs follows it
+// as statements of their own. A Module stores its body rather than executing
+// it. An EXEC of string literals stands for the statements the literals hold,
+// as the migrator and the safety rating read it (sqlserverbatch.Leaves); an
+// EXEC of a variable, and a text the reader cannot read, stay one statement.
+//
+// What stands after a statement that may leave the text runs only where it did
+// not, so it is a branch of its own, with a step for each such statement.
+func (r *rangeReader) ranges(statements []sqlserverbatch.Statement) ([]transactSQLRange, leaving) {
 	var spans []transactSQLRange
+	left, rest := stays, lintext.Branch{}
 	for _, stmt := range statements {
-		switch stmt.Kind {
-		case sqlserverbatch.Block:
-			spans = append(spans, heldRanges(stmt)...)
-		case sqlserverbatch.If, sqlserverbatch.While, sqlserverbatch.Schema:
-			spans = append(spans, transactSQLRange{start: stmt.Start, end: stmt.Start + len(strings.TrimSuffix(stmt.Head, ";")), anchor: stmt.Start})
-			spans = append(spans, heldRanges(stmt)...)
-		default:
-			if inner, ok := execRanges(stmt); ok {
-				spans = append(spans, inner...)
-				continue
-			}
-			end := stmt.End
-			if stmt.Kind != sqlserverbatch.Module && strings.HasSuffix(stmt.SQL, ";") {
-				end--
-			}
-			if len(stmt.Statements) == 0 {
-				spans = append(spans, transactSQLRange{start: stmt.Start, end: end, anchor: stmt.Start})
-				continue
-			}
-			head := strings.TrimRight(stmt.SQL[:stmt.Statements[0].Start-stmt.Start], " \t\r\n")
-			spans = append(spans, transactSQLRange{
-				start: stmt.Start, end: stmt.Start + len(head), text: strings.TrimSuffix(stmt.SQL, ";"), anchor: stmt.Start,
-			})
-			for _, span := range transactSQLRanges(stmt.Statements) {
-				span.anchor = stmt.Start
-				spans = append(spans, span)
-			}
+		read, leaves := r.statement(stmt)
+		if rest.Step > 0 {
+			inBranch(read, rest)
+		}
+		spans = append(spans, read...)
+		if leaves == stays {
+			continue
+		}
+		if rest.Step == 0 {
+			rest.ID = r.branches.next()
+		}
+		rest.Step++
+		left = max(left, leaves)
+	}
+	return spans, left
+}
+
+// inBranch puts spans in branch.
+func inBranch(spans []transactSQLRange, branch lintext.Branch) {
+	for i := range spans {
+		spans[i].branches = append([]lintext.Branch{branch}, spans[i].branches...)
+	}
+}
+
+// statement is [rangeReader.ranges] for one statement.
+func (r *rangeReader) statement(stmt sqlserverbatch.Statement) ([]transactSQLRange, leaving) {
+	whole := transactSQLRange{start: stmt.Start, end: stmt.End, anchor: stmt.Start}
+	switch stmt.Kind {
+	case sqlserverbatch.Block:
+		return r.held(stmt)
+	case sqlserverbatch.If, sqlserverbatch.While, sqlserverbatch.Schema:
+		whole.end = stmt.Start + len(strings.TrimSuffix(stmt.Head, ";"))
+		held, leaves := r.held(stmt)
+		if stmt.Kind == sqlserverbatch.While && leaves == leavesLoop {
+			leaves = stays
+		}
+		return append([]transactSQLRange{whole}, held...), leaves
+	}
+	if inner, ok := r.execRanges(stmt); ok {
+		return inner, stays
+	}
+	if stmt.Kind != sqlserverbatch.Module && strings.HasSuffix(stmt.SQL, ";") {
+		whole.end--
+	}
+	if len(stmt.Statements) == 0 {
+		return []transactSQLRange{whole}, leavesOf(stmt.SQL)
+	}
+	whole.end = stmt.Start + len(strings.TrimRight(stmt.SQL[:stmt.Statements[0].Start-stmt.Start], " \t\r\n"))
+	whole.text = strings.TrimSuffix(stmt.SQL, ";")
+	inner, _ := r.ranges(stmt.Statements)
+	for i := range inner {
+		inner[i].anchor = stmt.Start
+	}
+	return append([]transactSQLRange{whole}, inner...), stays
+}
+
+// leavesOf says how sql, a statement that holds no other, may leave the text.
+func leavesOf(sql string) leaving {
+	word := sql
+	if end := strings.IndexFunc(sql, func(r rune) bool { return r < 'A' || r > 'Z' && r < 'a' || r > 'z' }); end >= 0 {
+		word = sql[:end]
+	}
+	switch strings.ToUpper(word) {
+	case "BREAK", "CONTINUE":
+		return leavesLoop
+	case "RETURN", "GOTO":
+		return leavesAll
+	default:
+		return stays
+	}
+}
+
+// held are the statements stmt holds. Each of its arms is a branch, and a TRY
+// or CATCH block, unlike the statement of an IF, may also stop at any of its
+// statements.
+func (r *rangeReader) held(stmt sqlserverbatch.Statement) ([]transactSQLRange, leaving) {
+	if len(stmt.Arms) == 0 {
+		return r.ranges(stmt.Statements)
+	}
+	var spans []transactSQLRange
+	left := stays
+	for arm, first := range stmt.Arms {
+		end := len(stmt.Statements)
+		if arm+1 < len(stmt.Arms) {
+			end = stmt.Arms[arm+1]
+		}
+		branch := lintext.Branch{ID: r.branches.next()}
+		if stmt.Kind != sqlserverbatch.Block {
+			read, leaves := r.ranges(stmt.Statements[first:end])
+			inBranch(read, branch)
+			spans, left = append(spans, read...), max(left, leaves)
+			continue
+		}
+		for _, inner := range stmt.Statements[first:end] {
+			read, leaves := r.statement(inner)
+			branch.Step++
+			inBranch(read, branch)
+			spans, left = append(spans, read...), max(left, leaves)
 		}
 	}
-	return spans
+	return spans, left
 }
 
-// heldRanges are the ranges of the statements stmt holds.
-func heldRanges(stmt sqlserverbatch.Statement) []transactSQLRange {
-	spans := transactSQLRanges(stmt.Statements)
-	for i := range spans {
-		spans[i].conditional = spans[i].conditional || stmt.SkipsSome
-	}
-	return spans
-}
-
-// execRanges returns the ranges of the statements an EXEC of one string
-// literal runs, mapped from the literal's text onto the file. ok is false for
-// any other statement and for a literal that holds nothing the reader reads.
+// execRanges returns the ranges of the statements an EXEC of string literals
+// runs, mapped from the text they spell onto the file. ok is false for any
+// other statement and for a text that holds nothing the reader reads.
 //
 // The lookup batches Ptah writes stay whole too: the drop of a constraint
 // the server named ([sqlserverexec.GeneratedDrop]), the enable or disable of
@@ -220,7 +293,7 @@ func heldRanges(stmt sqlserverbatch.Statement) []transactSQLRange {
 // the name it finds, and none of those statements says what the whole
 // statement does; the lint rules read each back by its shape, among them the
 // rule that lets a constraint's add-back follow one.
-func execRanges(stmt sqlserverbatch.Statement) ([]transactSQLRange, bool) {
+func (r *rangeReader) execRanges(stmt sqlserverbatch.Statement) ([]transactSQLRange, bool) {
 	if stmt.Kind != sqlserverbatch.Simple || lookupBatch(stmt.SQL) {
 		return nil, false
 	}
@@ -228,18 +301,20 @@ func execRanges(stmt sqlserverbatch.Statement) ([]transactSQLRange, bool) {
 	if !ok {
 		return nil, false
 	}
-	inner, err := sqlserverbatch.Read(literal.Text)
-	if err != nil || len(inner) == 0 {
+	statements, err := sqlserverbatch.Read(literal.Text)
+	if err != nil || len(statements) == 0 {
 		return nil, false
 	}
-	var spans []transactSQLRange
-	for _, span := range transactSQLRanges(inner) {
+	inner, _ := r.ranges(statements)
+	spans := make([]transactSQLRange, 0, len(inner))
+	for _, span := range inner {
+		start, end := literal.Range(span.start, span.end)
 		spans = append(spans, transactSQLRange{
-			start:       stmt.Start + literal.Offset(span.start),
-			end:         stmt.Start + literal.Offset(span.end),
-			text:        span.runs(literal.Text),
-			anchor:      stmt.Start,
-			conditional: span.conditional,
+			start:    stmt.Start + start,
+			end:      stmt.Start + end,
+			text:     span.runs(literal.Text),
+			anchor:   stmt.Start,
+			branches: span.branches,
 		})
 	}
 	return spans, true

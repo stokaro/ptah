@@ -25,7 +25,7 @@ func doBlock(c *qt.C, dialect, sql string) ([]blockLine, string) {
 	mode := lintscan.ForDialect(dialect)
 	statements := lintscan.Split(sql, mode)
 	c.Assert(statements, qt.HasLen, 1)
-	block, ok := mode.DoBlock(statements[0])
+	block, ok := mode.Carries(statements[0])
 	c.Assert(ok, qt.IsTrue)
 	lines := make([]blockLine, 0, len(block.Statements))
 	for _, stmt := range block.Statements {
@@ -73,6 +73,9 @@ func TestDoBlock_ReadsTheStatementsOfTheBody(t *testing.T) {
 				{SQL: "DROP TABLE users", Line: 1},
 			}},
 
+		{name: "an option of the block", body: "#variable_conflict use_column\nBEGIN DROP TABLE users; END", want: drop(2)},
+		{name: "an option on the line of the quote", body: " #print_strict_params on\n DECLARE n int; BEGIN DROP TABLE users; END", want: drop(2)},
+		{name: "an operator with a number sign", body: "BEGIN n := a # b; IF a #> b THEN DROP TABLE users; END IF; END", want: drop(1)},
 		{name: "an assignment", body: "BEGIN drop := 1; truncate = 2; r.x := 3; a[1] := 4; END", want: make([]blockLine, 0)},
 		{name: "a message", body: "BEGIN RAISE NOTICE 'DROP TABLE users'; ASSERT a, 'DROP TABLE users'; END", want: make([]blockLine, 0)},
 		{name: "a comment", body: "BEGIN -- DROP TABLE users;\n /* DROP TABLE users; */ NULL; END", want: make([]blockLine, 0)},
@@ -143,6 +146,13 @@ func TestDoBlock_ReadsWhatExecuteRuns(t *testing.T) {
 			want: []blockLine{{SQL: "DROP TABLE _ CASCADE", Line: 1, Partial: true}}, unread: dynamic},
 		{name: "a format", text: "format('ALTER TABLE %I.%2$I DROP COLUMN %s DEFAULT %L -- 100%%', a, b, c, d)",
 			want: []blockLine{{SQL: "ALTER TABLE _._ DROP COLUMN _ DEFAULT '_'", Line: 1, Partial: true}}, unread: dynamic},
+		{name: "a format of literals", text: "format('ALTER TABLE %2$I.%1$I DROP COLUMN %s DEFAULT %L -- 100%%', 'T', 'app', 'c')",
+			want: []blockLine{{SQL: `ALTER TABLE app."T" DROP COLUMN app DEFAULT 'c'`, Line: 1}}},
+		{name: "a format whose width is an argument", text: "format('DROP TABLE %*s', 5, 'users')",
+			want: []blockLine{{SQL: "DROP TABLE _", Line: 1, Partial: true}}, unread: dynamic},
+		{name: "a quoted literal", text: "'DROP TABLE ' || quote_ident('Users') || ' -- ' || quote_literal('it''s')",
+			want: []blockLine{{SQL: `DROP TABLE "Users"`, Line: 1}}},
+		{name: "concat", text: "concat('DROP TABLE ', 'us', 'ers')", want: []blockLine{{SQL: "DROP TABLE users", Line: 1}}},
 		{name: "a cast", text: "(x)::text || ' TABLE'", want: []blockLine{{SQL: "_ TABLE", Line: 1, Partial: true}}, unread: dynamic},
 		{name: "a variable", text: "statement", want: make([]blockLine, 0), unread: dynamic},
 		{name: "a function", text: "build('DROP TABLE users')", want: make([]blockLine, 0), unread: dynamic},
@@ -187,7 +197,7 @@ func TestDoBlock_KeepsTheCommentsAboveAStatement(t *testing.T) {
 	statements := lintscan.Split("DO $$ BEGIN\n-- first\nDROP TABLE a;\n-- second\nEXECUTE '-- third\nDROP TABLE b';\nDROP TABLE c;\nEND $$", mode)
 	c.Assert(statements, qt.HasLen, 1)
 
-	block, ok := mode.DoBlock(statements[0])
+	block, ok := mode.Carries(statements[0])
 
 	c.Assert(ok, qt.IsTrue)
 	c.Assert(block.Statements, qt.HasLen, 3)
@@ -210,10 +220,10 @@ func TestDoBlock_FailurePath(t *testing.T) {
 			statements := lintscan.Split(test.sql, mode)
 			c.Assert(statements, qt.HasLen, 1)
 
-			block, ok := mode.DoBlock(statements[0])
+			block, ok := mode.Carries(statements[0])
 
 			c.Assert(ok, qt.IsFalse)
-			c.Assert(block, qt.DeepEquals, lintscan.Block{})
+			c.Assert(block, qt.DeepEquals, lintscan.Carried{})
 		})
 	}
 }
@@ -231,7 +241,7 @@ func FuzzDoBlock(f *testing.F) {
 		mode := lintscan.ForDialect(platform.Postgres)
 		quoted := "'" + strings.ReplaceAll(body, "'", "''") + "'"
 
-		block, _ := mode.DoBlock(lintext.Statement{SQL: "DO " + quoted, Words: []string{"DO", quoted}})
+		block, _ := mode.Carries(lintext.Statement{SQL: "DO " + quoted, Words: []string{"DO", quoted}})
 
 		c.Assert(len(block.Statements) <= len(body), qt.IsTrue)
 	})

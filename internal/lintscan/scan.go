@@ -46,8 +46,11 @@ type Mode struct {
 	// spellings are the words that spell a statement another way.
 	spellings spellings
 	// doLanguage is the language of a DO block that names none, and empty for a
-	// dialect without DO blocks ([Mode.DoBlock]).
+	// dialect without DO blocks ([Mode.Carries]).
 	doLanguage string
+	// carriers are the dialect's statements that run another they hold
+	// ([descriptor.StatementForms.Carriers]).
+	carriers []string
 }
 
 // ForDialect maps a lint target dialect to the way its text is read: by the
@@ -75,8 +78,8 @@ type Mode struct {
 //     PostgreSQL.
 //
 // It also takes every spelling of a statement any dialect has
-// ([spellings]), so MySQL's DROP TABLES is a DROP TABLE, and reads a DO block
-// ([Mode.DoBlock]).
+// ([spellings]), so MySQL's DROP TABLES is a DROP TABLE, and reads what a
+// statement of any of them runs beside its own words ([Mode.Carries]).
 //
 // "--" always opens a comment in the hybrid, where MySQL needs white space
 // after it. An apostrophe in the text of a comment written without the space
@@ -98,12 +101,14 @@ func ForDialect(dialect string) Mode {
 		}
 	}
 	spelled, doLanguage := spellingsByDialect.Get(dialect), described.Grammar.Routines.DefaultDoBlockLanguage
+	carriers := described.Grammar.Forms.Carriers
 	if hybrid {
-		spelled, doLanguage = everySpelling.Get(), descriptor.DoBlocksPLpgSQL
+		spelled, doLanguage, carriers = everySpelling.Get(), descriptor.DoBlocksPLpgSQL, descriptor.Carriers()
 	}
 	return Mode{
 		spellings:          spelled,
 		doLanguage:         doLanguage,
+		carriers:           carriers,
 		dialect:            dialect,
 		lexical:            lexical,
 		executableComments: hybrid || lexical.ExecutableComments != lexer.ExecutableCommentsNone,

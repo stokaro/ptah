@@ -35,7 +35,7 @@ func readDoBlock(
 	attached Statement,
 	directive func(comment string) ([]noLintTarget, error),
 ) (*doBlock, error) {
-	read, ok := lintscan.ForDialect(attached.Target.Dialect).DoBlock(statement)
+	read, ok := lintscan.ForDialect(attached.Target.Dialect).Carries(statement)
 	if !ok {
 		return nil, nil
 	}

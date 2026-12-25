@@ -592,7 +592,7 @@ func assessStatements(sql, target string, mode lintscan.Mode, known nodeKnowledg
 	assessment := StatementAssessment{Severity: Safe, Reason: safeReason}
 	for _, statement := range lintscan.Split(sql, mode) {
 		raiseAssessment(&assessment, assessWords(&statement, target, known))
-		block, _ := mode.DoBlock(statement)
+		block, _ := mode.Carries(statement)
 		for _, inner := range block.Statements {
 			judged := assessWords(&inner.Statement, target, nodeKnowledge{})
 			// The part of a built statement that is not known can hold what

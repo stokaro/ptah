@@ -404,7 +404,7 @@ func newTable(file *File, index int) string {
 // already holds under its name: one with IF NOT EXISTS, and one the server may
 // skip, as in SQL Server's `IF OBJECT_ID('t') IS NULL CREATE TABLE t (...)`.
 func mayCreateNothing(create *Statement) bool {
-	return create.conditional || lintkit.CreatesTableIfNotExists(create.Words)
+	return len(create.branches) > 0 || lintkit.CreatesTableIfNotExists(create.Words)
 }
 
 // ifNotExistsCreates are the CREATE TABLE IF NOT EXISTS statements of an up file

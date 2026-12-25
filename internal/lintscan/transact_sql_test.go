@@ -130,11 +130,19 @@ func TestSplit_TransactSQLStatements(t *testing.T) {
 			},
 		},
 		{
-			name: "an EXEC of a variable, of a concatenation and of an unreadable literal",
-			sql:  "EXEC(@sql);\nEXEC(N'SELECT 1' + N'');\nEXEC(N'END');",
+			name: "the statements an EXEC of joined literals runs",
+			sql:  "EXEC(N'DROP ' +\n'TABLE dbo.a; DROP TABLE dbo.b') AS USER = 'x'",
+			want: []splitStatement{
+				{SQL: "DROP ' +\n'TABLE dbo.a", Line: 1},
+				{SQL: "DROP TABLE dbo.b", Line: 2},
+			},
+		},
+		{
+			name: "an EXEC of a variable, of a literal and a variable, and of an unreadable literal",
+			sql:  "EXEC(@sql);\nEXEC(N'SELECT 1' + @tail);\nEXEC(N'END');",
 			want: []splitStatement{
 				{SQL: "EXEC(@sql)", Line: 1},
-				{SQL: "EXEC(N'SELECT 1' + N'')", Line: 2},
+				{SQL: "EXEC(N'SELECT 1' + @tail)", Line: 2},
 				{SQL: "EXEC(N'END')", Line: 3},
 			},
 		},
@@ -276,7 +284,7 @@ func TestSplit_TransactSQLSourceForms(t *testing.T) {
 	c.Assert(statements[2], qt.DeepEquals, lintext.Statement{
 		Start: start, End: start + len(text), Line: 7, SQL: text, Canonical: "DROP TABLE [Users]",
 		Words: []string{"DROP", "TABLE", "[Users]"}, SourceWords: []string{"drop", "table", "[Users]"},
-		Conditional: true, Comments: []string{"-- reviewed"},
+		Branches: []lintext.Branch{{ID: 1}}, Comments: []string{"-- reviewed"},
 	})
 }
 
