@@ -217,7 +217,9 @@ would run inside a transaction and fail on an engine that refuses it there.
 
 Goose stops at an annotation it does not have, such as `-- +goose Dwon`, and so
 does the import, with the file and the line. SQL above `-- +goose Up` is refused
-too, because it belongs to no section.
+too, because it belongs to no section. So is a section marker inside a
+`StatementBegin` block, because the `StatementEnd` above it is missing or
+misspelled.
 
 ### A variable needs its value
 

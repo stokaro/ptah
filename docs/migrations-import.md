@@ -76,8 +76,9 @@ The source tool is auto-detected; pass `--from` to be explicit or to disambiguat
   construct that cannot become a migration file is refused by name. See
   [Liquibase specifics](#liquibase-specifics) below.
 - **Goose and dbmate specifics.** A marker line is read as the source tool reads
-  it, and a file the source tool refuses is refused. See
-  [Goose specifics](#goose-specifics) and [dbmate specifics](#dbmate-specifics).
+  it. A file whose markers do not say which direction a statement belongs to is
+  refused. See [Goose specifics](#goose-specifics) and
+  [dbmate specifics](#dbmate-specifics).
 - **No clobbering.** The import refuses to overwrite an existing migration file
   in the output directory — point `--migrations-dir` at an empty or new
   directory.
@@ -161,11 +162,23 @@ holds `+goose`, in any letter case, with or without a blank after the dashes.
   in its place. `$$` and `\$` stand for one dollar sign, and the import writes
   it. Outside such a section `${NAME}` is plain text and stays.
 
-The import refuses what Goose refuses, with the file and the line: an annotation
-Goose does not have, such as `-- +goose Dwon` or `-- +goose Down extra`, an
-indented annotation, a second `Up`, a block that does not end, and SQL above the
-first `Up`. A comment above the first `Up` is left out. Inside a block, a section
-marker is text of the statement and changes no section.
+The import refuses these files, as Goose does, and names the file and the line:
+
+- an annotation Goose does not have, such as `-- +goose Dwon` or
+  `-- +goose Down extra`, and an indented annotation;
+- a second `Up` or a second `Down`, and SQL above the `Up`;
+- a block that does not end, and a section marker inside a block. The
+  `StatementEnd` above the marker is missing or misspelled there;
+- a file that starts with a byte order mark, which hides its first line from
+  Goose.
+
+An annotation with the prefix in another letter case, such as `-- +Goose Down`,
+is refused as well. Goose reads it as a comment and runs the lines under it with
+the section above.
+
+A comment above the `Up` is left out. Inside a block, a line that only resembles
+an annotation, such as an indented one in a function body, is text of the
+statement.
 
 ## dbmate specifics
 
@@ -182,6 +195,11 @@ blanks or none after the dashes. Any other line is text of its section, so
 - A directive in capitals, or one with a blank in front, is refused with its
   line. dbmate reads it as a comment and runs the lines under it with the section
   above.
+- A file that ends in an up section imports without a rollback, although dbmate
+  refuses it. If a line of that section has the form of a directive and is none,
+  such as `-- migrate:down;`, `-- migrate:dwon` or `-- migrate:rollback`, the
+  import refuses the file with that line, because the lines under it may be the
+  rollback.
 
 ## Liquibase specifics
 

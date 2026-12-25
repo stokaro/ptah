@@ -1,11 +1,12 @@
-// Package goosesql reads the lines of a Goose SQL migration that Goose acts on
-// itself: its `-- +goose` annotations, and the variables it fills in between
-// ENVSUB ON and ENVSUB OFF.
+// Package goosesql reads a Goose SQL migration: its `-- +goose` annotations, the
+// SQL of each direction, and the variables Goose fills in between ENVSUB ON and
+// ENVSUB OFF.
 //
-// The native importer and the Atlas-compatible reader both take the answer from
+// The native importer and the Atlas-compatible reader both take a file apart
 // here. An annotation one of them read as an ordinary comment would leave the
 // lines under it in the section above, and a rollback would run at the end of
-// the migration it reverts.
+// the migration it reverts. Where the Atlas reading has a rule of its own, it is
+// one of the [Options].
 package goosesql
 
 import (
@@ -43,22 +44,52 @@ var annotations = []Annotation{Up, Down, StatementBegin, StatementEnd, NoTransac
 // the Down annotation. A comment line that holds the prefix and is no annotation
 // stops Goose, and so does an indented one. AnnotationOf returns an error for
 // both, because what stands under such a line has no section anybody ran.
+//
+// It also returns an error for an annotation with the prefix in another letter
+// case, such as `-- +Goose Down`. Goose reads that line as a comment and runs the
+// lines under it with the section above, and its author meant the opposite.
 func AnnotationOf(line string) (Annotation, error) {
 	trimmed := strings.TrimSpace(line)
-	if !strings.HasPrefix(trimmed, "--") || !strings.Contains(trimmed, prefix) {
+	if !strings.HasPrefix(trimmed, "--") {
 		return None, nil
+	}
+	text := strings.ReplaceAll(trimmed, "--", "")
+	if !strings.Contains(trimmed, prefix) {
+		return None, checkPrefixCase(trimmed, text)
 	}
 	if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
 		return None, fmt.Errorf("Goose refuses the annotation %q, because it is indented", trimmed)
 	}
-	name := strings.TrimSpace(strings.Replace(strings.ReplaceAll(trimmed, "--", ""), prefix, "", 1))
-	for _, annotation := range annotations {
-		if strings.EqualFold(name, string(annotation)) {
-			return annotation, nil
-		}
+	if annotation := named(strings.Replace(text, prefix, "", 1)); annotation != None {
+		return annotation, nil
 	}
 	return None, fmt.Errorf("Goose has no annotation %q; it has Up, Down, StatementBegin, StatementEnd, "+
 		"NO TRANSACTION, ENVSUB ON and ENVSUB OFF", trimmed)
+}
+
+// named is the annotation text names, in any letter case.
+func named(text string) Annotation {
+	for _, annotation := range annotations {
+		if strings.EqualFold(strings.TrimSpace(text), string(annotation)) {
+			return annotation
+		}
+	}
+	return None
+}
+
+// checkPrefixCase refuses a comment line that is an annotation but for the
+// letter case of the prefix. text is the line without its dashes.
+func checkPrefixCase(line, text string) error {
+	text = strings.TrimSpace(text)
+	if len(text) < len(prefix) || !strings.EqualFold(text[:len(prefix)], prefix) {
+		return nil
+	}
+	annotation := named(text[len(prefix):])
+	if annotation == None {
+		return nil
+	}
+	return fmt.Errorf("Goose reads %q as a comment, because it takes %s in lower case only; write %q",
+		line, prefix, "-- "+prefix+" "+string(annotation))
 }
 
 // Substitute returns a line of an ENVSUB section as Goose runs it, for a line

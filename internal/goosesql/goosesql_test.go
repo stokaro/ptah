@@ -32,7 +32,8 @@ func TestAnnotationOf_HappyPath(t *testing.T) {
 		{line: "-- +goose envsub off", want: goosesql.EnvsubOff},
 		{line: "", want: goosesql.None},
 		{line: "-- a comment", want: goosesql.None},
-		{line: "-- +Goose Down", want: goosesql.None},
+		{line: "-- see the +Goose docs", want: goosesql.None},
+		{line: "-- +Goose is the tool", want: goosesql.None},
 		{line: "SELECT '-- +goose Down';", want: goosesql.None},
 		{line: "SELECT 1; -- +goose Down", want: goosesql.None},
 		{line: "# +goose Down", want: goosesql.None},
@@ -60,6 +61,7 @@ func TestAnnotationOf_FailurePath(t *testing.T) {
 		{line: "-- +goose +goose Up", wantErr: `Goose has no annotation "-- \+goose \+goose Up"; .*`},
 		{line: " -- +goose Down", wantErr: `Goose refuses the annotation "-- \+goose Down", because it is indented`},
 		{line: "\t-- +goose Down", wantErr: `Goose refuses the annotation "-- \+goose Down", because it is indented`},
+		{line: "--+GOOSE DOWN", wantErr: `Goose reads "--\+GOOSE DOWN" as a comment, .* write "-- \+goose Down"`},
 	}
 	for _, test := range tests {
 		t.Run(test.line, func(t *testing.T) {
@@ -101,6 +103,8 @@ func TestSubstitute_FailurePath(t *testing.T) {
 		{line: "SELECT '$REGION_1';", wantErr: `Goose replaces \$REGION_1 with a value from the environment, .*`},
 		{line: "SELECT '${region:-eu}';", wantErr: `Goose replaces \$\{region:-eu\} with a value from the environment, .*`},
 		{line: "SELECT '${region", wantErr: `Goose replaces \$\{region with a value from the environment, .*`},
+		// Two backslashes stand for themselves, so the dollar sign after them is not escaped.
+		{line: `SELECT '\\${region}';`, wantErr: `Goose replaces \$\{region\} with a value from the environment, .*`},
 	}
 	for _, test := range tests {
 		t.Run(test.line, func(t *testing.T) {

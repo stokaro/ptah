@@ -1124,18 +1124,21 @@ panic. See
 
 ### Goose directive parsing
 
-Goose directives are parsed as a state machine, not filtered line by line, and
-the accepted set matches Atlas. Directive names are case- and space-sensitive
-exactly as Atlas matches them: `-- +goose Up` is a directive, `-- +goose up`,
-`-- +goose  Up` and `-- +Goose Up` are not. A name may carry trailing text
-(`-- +goose Up extra` is still `Up`). An unknown annotation above the `Up`
-directive stays in the migration body as a comment. The whole-file
-`-- +goose NO TRANSACTION` line, in any letter case Goose accepts, becomes Atlas
-transaction-mode metadata in Ptah's converted view, so a direct `migrate apply`
-runs that source migration outside a transaction. Ptah consumes the
-annotation as metadata even inside `StatementBegin`; it does not leak into the
-SQL body. Unrecognized annotation-like lines inside a statement
-block remain literal SQL; recognized section-changing directives still refuse.
+Goose directives are parsed as a state machine, not filtered line by line. A
+line is a directive where Goose reads one: in any letter case, with any run of
+blanks or none after the dashes, so `-- +goose Up`, `-- +goose up` and
+`--+goose  Up` all open the up section. `ptah migrations import` reads a file by
+the same rules.
+
+A line that only resembles a directive, such as `-- +goose Frobnicate` or
+`-- +goose Up extra`, stays in the migration body as a comment at the top of a
+file. Below the `Up` or the first statement it is refused, because it may be a
+mistyped `Down`. Inside a statement block it is literal SQL.
+
+The whole-file `-- +goose NO TRANSACTION` line becomes Atlas transaction-mode
+metadata in Ptah's converted view, so a direct `migrate apply` runs that source
+migration outside a transaction. Ptah consumes the annotation as metadata even
+inside `StatementBegin`; it does not leak into the SQL body.
 
 A block between `StatementBegin` and `StatementEnd` is one statement. Where its
 SQL ends in no semicolon, Ptah adds one, as Atlas does.
@@ -1156,23 +1159,32 @@ statements rather than being skipped.
 ### Deliberate divergences
 
 The behaviors below differ from Atlas on purpose. In each of them matching
-would mean reproducing a defect, so Ptah is stricter — never looser — than Atlas.
+would mean reproducing a defect.
 
-#### A Goose directive with the wrong case
+#### A Goose directive in another spelling
 
 `-- +goose down` instead of `-- +goose Down`, or `--+goose Down` with no blank
 after the dashes.
 
 Atlas exits 0. The spelling is not recognized, so the line folds into the body as
 a comment and the rollback SQL under it executes — the migration is created,
-dropped, and recorded as successful.
+dropped, and recorded as successful. Where the `Up` has such a spelling and a
+`Down` follows, Atlas refuses the file.
 
-Ptah refuses, naming the line and the correct spelling. A case error in a
-directive must not silently roll back a migration.
+Goose runs both files, and so does Ptah.
 
-An annotation Goose does not have, such as `-- +goose Dwon`, has the same effect
-in Atlas when it stands inside the up section. Ptah refuses it there, with the
-line.
+An annotation Goose does not have, such as `-- +goose Dwon` or
+`-- +goose Down extra`, has the same effect in Atlas when it stands inside the up
+section. So has an indented `Down`, and one with the prefix `+Goose`. Ptah
+refuses them there, with the line.
+
+#### A misspelled dbmate directive
+
+`-- migrate:down;` or `-- migrate:dwon` in a file with no `-- migrate:down`.
+
+Atlas exits 0 and runs the rollback under the line as part of the up migration.
+dbmate refuses a file with no down section. Ptah refuses the file and names the
+line. An up section with no such line runs: nothing in it is lost.
 
 #### A second up section in a Goose file
 

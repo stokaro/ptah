@@ -345,8 +345,9 @@ the native commands, on the target's server or on another one.
 Matching the pinned Atlas CE binary is the floor, not the ceiling. Where its
 behavior is a defect — it silently discards something the author wrote, corrupts
 recorded state, or fails for a reason unrelated to the user's intent — Ptah does
-not reproduce it. Every entry below is stricter than Atlas CE, never looser, so
-none of them can make `ptah-compat` accept input Atlas CE rejects.
+not reproduce it. The entries below are stricter than Atlas CE, with one
+exception: a Goose file whose `Up` is written `-- +goose up` or `--+goose Up` runs
+as it does in Goose, where Atlas CE refuses it if a `Down` follows.
 
 Measured against the pinned Atlas CE v1.3.0 binary on SQLite targets. Each
 reproduces on `migrate apply`, `migrate validate` and `migrate import`, under
@@ -355,13 +356,14 @@ spelling.
 
 | Input | Atlas CE v1.3.0 | Ptah | Why not matched |
 | --- | --- | --- | --- |
-| Goose near-miss section directive, for example `-- +goose down` for `Down` | Exits 0. The misspelled name is not recognized, so it folds into the migration body as a comment and the rollback SQL beneath it executes: the table is created, then dropped, and the migration is recorded as successfully applied. | Refused, naming the offending line and the correct spelling. | A case error in a directive silently rolling back the migration it belongs to is a data-loss defect, not a semantic choice. A section directive Goose itself reads, such as `--+goose Down`, counts as a near miss. |
-| Goose annotation Goose does not have, inside the up section, for example `-- +goose Dwon` | Exits 0 and runs the rollback SQL beneath it. | Refused, naming the line. | The line may be a mistyped `Down`, and Goose refuses the file. Above the `Up` directive `-- +goose Frobnicate` and prose such as `-- +goose up to date` pass through as comments, exactly as Atlas CE treats them. |
+| Goose marker in another letter case or without a blank after the dashes, for example `-- +goose down` or `--+goose Down` | Reads the line as a comment. A `Down` exits 0 and runs the rollback beneath it: the table is created, then dropped, and the migration is recorded as successfully applied. An `Up` with a `Down` below it is refused. | Starts the section, as Goose does. | Losing the migration to the letter case of a marker is a data-loss defect. Goose runs the file, so its author made no mistake that a refusal would report. |
+| Goose annotation Goose does not have, below the `Up` or below the first statement, for example `-- +goose Dwon` or `-- +goose Down extra`, and an indented one or one with the prefix `+Goose` | Exits 0 and runs the rollback beneath it. | Refused, naming the line. | The line may be a mistyped `Down`. Goose refuses the file too, except for the prefix, which it reads as a comment. At the top of the file `-- +goose Frobnicate` and prose such as `-- +goose up to date` pass through as comments, exactly as Atlas CE treats them. |
 | Goose `Up` after a `Down` | Exits 0, runs the first up section and leaves out the second. | Refused, naming the line. | Authored SQL is left out without a message. Goose refuses the file. |
 | Goose variable between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF` | Exits 0 and runs `${NAME}` as literal text. | Refused, naming the line and the reference. | Goose fills the value in from the environment, so the file does not hold what ran. |
 | dbmate `--migrate:down`, or `-- migrate:down` with a word behind it | Exits 0 and runs the rollback at the end of the up migration. | Starts the down section, as dbmate does. | The rollback of a migration must not run as part of it. |
 | dbmate `-- migrate:up transaction:false` | Exits 0 and records the revision with 0 statements. | Runs the up section outside a transaction. | The authored SQL never runs, and the migration is marked done. |
 | dbmate `-- MIGRATE:DOWN`, an indented directive, or SQL above the first directive | Exits 0, and runs the rollback as part of the up migration or leaves the SQL out. | Refused, naming the line. | dbmate refuses SQL above the first directive, and reads the other two as comments, which their author did not mean. |
+| dbmate file with an up section, no down section, and a line such as `-- migrate:down;`, `-- migrate:dwon` or `-- migrate:rollback` | Exits 0 and runs the rollback at the end of the up migration. | Refused, naming the line. | The line may be the missing directive, and dbmate refuses a file without a down section. An up section with no such line runs: nothing in it is lost. |
 | dbmate file with two pairs of up and down sections | Exits 0 and leaves out the second pair. | Runs both up sections, in file order. | Authored SQL is left out without a message. |
 | dbmate migration with no `-- migrate:up` directive | Exits 0. `migrate apply` records the revision with 0 of 0 statements and creates nothing, so the migration is permanently marked done and no later apply will run it. `migrate import` writes a **zero-byte** file over the authored SQL and hashes the empty file into `atlas.sum` as if it were the migration. | Refused, stating that the file carries no `-- migrate:up` so none of its SQL would execute. | Discarding authored SQL and corrupting recorded state in one behavior. A file that *has* the directive with an empty section is a different, legitimate input and is converted and recorded normally. |
 

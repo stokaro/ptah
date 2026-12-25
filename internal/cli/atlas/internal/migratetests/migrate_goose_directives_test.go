@@ -83,24 +83,26 @@ func gooseDirectiveRows() []gooseDirectiveRow {
 			assertDB:  gooseDirectiveNoTables("widgets"),
 		},
 		{
-			// Deliberate divergence. The community binary does not recognize the
-			// typo, folds it into the body and executes "DROP TABLE a;" — the
-			// table is created and then dropped, and the migration is recorded
-			// as successful.
-			name:      "lowercase down near miss is refused",
+			// Deliberate divergence. The community binary reads this marker as
+			// a comment and executes "DROP TABLE a;" — the table is created and
+			// then dropped, and the migration is recorded as successful. It does
+			// the same on the next two rows.
+			name:      "a lowercase down starts the down section",
 			format:    "goose",
-			file:      "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- +goose down\nDROP TABLE a;\n",
-			assertErr: gooseDirectiveRefused(),
-			assertDB:  gooseDirectiveNoTables("a"),
+			file:      "-- +goose UP\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- +goose down\nDROP TABLE a;\n",
+			assertErr: gooseDirectiveAccepted(),
+			assertDB: func(c *qt.C, dbPath string) {
+				c.Assert(atlastest.SqliteTableCount(c, dbPath, "a"), qt.Equals, 1)
+			},
 		},
 		{
-			// The community binary runs "DROP TABLE a;" on this row and on the
-			// next one, with exit 0.
-			name:      "Down without a blank after the dashes is refused",
+			name:      "Down without a blank after the dashes starts the down section",
 			format:    "goose",
 			file:      "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n--+goose Down\nDROP TABLE a;\n",
-			assertErr: gooseDirectiveRefused(),
-			assertDB:  gooseDirectiveNoTables("a"),
+			assertErr: gooseDirectiveAccepted(),
+			assertDB: func(c *qt.C, dbPath string) {
+				c.Assert(atlastest.SqliteTableCount(c, dbPath, "a"), qt.Equals, 1)
+			},
 		},
 		{
 			name:      "a misspelled Down is refused",
@@ -129,6 +131,14 @@ func gooseDirectiveRows() []gooseDirectiveRow {
 			assertDB: func(c *qt.C, dbPath string) {
 				c.Assert(atlastest.SqliteTableCount(c, dbPath, "widgets"), qt.Equals, 1)
 			},
+		},
+		{
+			// The community binary runs the rollback, with exit 0.
+			name:      "a misspelled dbmate down directive is refused",
+			format:    "dbmate",
+			file:      "-- migrate:up\n" + widgets + "-- migrate:rollback\nDROP TABLE widgets;\n",
+			assertErr: gooseDirectiveRefused(),
+			assertDB:  gooseDirectiveNoTables("widgets"),
 		},
 		{
 			// Never-looser: exiting 0 here creates widgets.

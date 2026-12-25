@@ -89,7 +89,7 @@ func TestEntrySourceLines(t *testing.T) {
 			format: atlasmigrateimport.FormatGoose, file: "2_b.sql",
 			source:   "-- +goose Up\n-- +goose ENVSUB ON\nSELECT '$$1';\n-- +goose ENVSUB OFF\nSELECT '$$2';\n",
 			wantName: "2_b.sql",
-			wantData: "-- +goose ENVSUB ON\nSELECT '$1';\n-- +goose ENVSUB OFF\nSELECT '$$2';\n", wantSource: []int{2, 3, 4, 5},
+			wantData: "SELECT '$1';\nSELECT '$$2';\n", wantSource: []int{3, 5},
 		},
 		{
 			name:   "a dbmate up section",

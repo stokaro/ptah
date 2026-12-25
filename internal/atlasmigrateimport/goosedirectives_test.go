@@ -90,12 +90,13 @@ func TestLoadFSDirectiveSectionParsing_HappyPath(t *testing.T) {
 			wantBody: "-- +goose Frobnicate\n" + widgets,
 		},
 		{
-			// A directive name runs to the first space, so trailing text is
-			// tolerated and this IS the Up directive.
-			name:     "goose treats trailing text after the directive name as part of the directive",
+			// Goose has no such annotation, and neither has the community
+			// binary, which refuses the file where a Down follows. With no
+			// other marker the whole file is the migration on both.
+			name:     "goose keeps an Up with words after it as a comment",
 			format:   atlasmigrateimport.FormatGoose,
 			file:     "-- +goose Up extra\n" + widgets,
-			wantBody: widgets,
+			wantBody: "-- +goose Up extra\n" + widgets,
 		},
 		{
 			// The separator is any run of whitespace, not one literal space.
@@ -150,9 +151,44 @@ func TestLoadFSDirectiveSectionParsing_HappyPath(t *testing.T) {
 			wantBody: "CREATE TABLE a (id INTEGER PRIMARY KEY);\n",
 		},
 		{
-			// Scoping proof for the near-miss guard: prose that merely starts
-			// with a directive-looking token stays a comment, because refusing it
-			// would reject files the community binary runs safely.
+			// The community binary reads the marker as a comment, runs "DROP
+			// TABLE a;" and exits 0.
+			name:     "goose reads a lowercase down",
+			format:   atlasmigrateimport.FormatGoose,
+			file:     "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- +goose down\nDROP TABLE a;\n",
+			wantBody: "CREATE TABLE a (id INTEGER PRIMARY KEY);\n",
+		},
+		{
+			name:     "goose reads UP and a Down without a blank after the dashes",
+			format:   atlasmigrateimport.FormatGoose,
+			file:     "-- +goose UP\n" + widgets + "--+goose Down\nDROP TABLE widgets;\n",
+			wantBody: widgets,
+		},
+		{
+			// The community binary leaves the down section unread as well.
+			name:   "goose leaves the markers of the down section unread",
+			format: atlasmigrateimport.FormatGoose,
+			file: "-- +goose Up\n" + widgets + "-- +goose Down\nDROP TABLE widgets;\n-- +goose StatementEnd\n-- +goose Down\n" +
+				"-- +goose StatementBegin\n-- +goose Frobnicate\nSELECT 1;\n",
+			wantBody: widgets,
+		},
+		{
+			name:     "goose takes a block without an end",
+			format:   atlasmigrateimport.FormatGoose,
+			file:     "-- +goose Up\n-- +goose StatementBegin\n" + widgets,
+			wantBody: widgets,
+		},
+		{
+			// The file has no section, and its text is not the text that runs.
+			name:     "goose replaces the escape of an ENVSUB section without an Up",
+			format:   atlasmigrateimport.FormatGoose,
+			file:     "-- +goose ENVSUB ON\nINSERT INTO a VALUES ('$$');\n",
+			wantBody: "INSERT INTO a VALUES ('$');\n",
+		},
+		{
+			// Above Up no section is open, so prose that starts with a
+			// directive-looking token changes nothing, and the community binary
+			// runs the file.
 			name:     "goose leaves prose after +goose alone",
 			format:   atlasmigrateimport.FormatGoose,
 			file:     "-- +goose up to date\n" + widgets,
@@ -204,6 +240,13 @@ func TestLoadFSDirectiveSectionParsing_HappyPath(t *testing.T) {
 			wantBody: "CREATE TABLE a (id INTEGER PRIMARY KEY);\nCREATE TABLE b (id INTEGER PRIMARY KEY);\n",
 		},
 		{
+			name:   "dbmate transaction:false on the first of two up sections",
+			format: atlasmigrateimport.FormatDBMate,
+			file: "-- migrate:up transaction:false\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- migrate:down\nDROP TABLE a;\n" +
+				"-- migrate:up\nCREATE TABLE b (id INTEGER PRIMARY KEY);\n-- migrate:down\nDROP TABLE b;\n",
+			wantBody: "-- atlas:txmode none\n\nCREATE TABLE a (id INTEGER PRIMARY KEY);\nCREATE TABLE b (id INTEGER PRIMARY KEY);\n",
+		},
+		{
 			// An empty up SECTION is legitimate and is recorded, exactly as the
 			// community binary records it. A dbmate file with no up directive at
 			// all is refused instead; see the failure-path test.
@@ -237,9 +280,9 @@ func TestLoadFSDirectiveSectionParsing_HappyPath(t *testing.T) {
 //   - out-of-order directives, where the community binary ALSO refuses.
 //     Accepting and executing these violates the never-looser half of the
 //     parity rule, on the same function #981 asked to change.
-//   - near-miss spellings and a dbmate file with no up directive, where the
+//   - misspelled directives and a dbmate file with no up directive, where the
 //     community binary exits 0. Those are deliberate divergences; see the doc
-//     comments on gooseNearMissPragma and dbmateUpSQL for what it does instead.
+//     comments on gooseUpSQL and dbmateUpSQL for what it does instead.
 //
 // The files these same parsers convert are in
 // TestLoadFSDirectiveSectionParsing_HappyPath, which is what keeps a refusal
@@ -258,25 +301,25 @@ func TestLoadFSDirectiveSectionParsing_FailurePath(t *testing.T) {
 			name:    "goose refuses Down before any Up",
 			format:  atlasmigrateimport.FormatGoose,
 			file:    "-- +goose Down\nDROP TABLE widgets;\n-- +goose Up\n" + widgets,
-			wantErr: `migration file 1_init\.sql line 1: unexpected "-- \+goose Down" directive because no up section has been opened yet`,
+			wantErr: `migration file 1_init\.sql line 1: -- \+goose Down stands above -- \+goose Up`,
 		},
 		{
 			name:    "goose refuses a second Up",
 			format:  atlasmigrateimport.FormatGoose,
 			file:    "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- +goose Up\nCREATE TABLE b (id INTEGER PRIMARY KEY);\n",
-			wantErr: `migration file 1_init\.sql line 3: unexpected "-- \+goose Up" directive because an up section is already open`,
+			wantErr: `migration file 1_init\.sql line 3: a Goose migration has one -- \+goose Up`,
 		},
 		{
 			name:    "goose refuses StatementEnd with no StatementBegin",
 			format:  atlasmigrateimport.FormatGoose,
 			file:    "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- +goose StatementEnd\n",
-			wantErr: `migration file 1_init\.sql line 3: unexpected "-- \+goose StatementEnd" directive because no "-- \+goose StatementBegin" block is open`,
+			wantErr: `migration file 1_init\.sql line 3: -- \+goose StatementEnd has no -- \+goose StatementBegin above it`,
 		},
 		{
 			name:    "goose refuses StatementBegin outside a section",
 			format:  atlasmigrateimport.FormatGoose,
 			file:    "-- +goose StatementBegin\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- +goose StatementEnd\n",
-			wantErr: `migration file 1_init\.sql line 1: unexpected "-- \+goose StatementBegin" directive because no up section has been opened yet`,
+			wantErr: `migration file 1_init\.sql line 1: -- \+goose StatementBegin stands above -- \+goose Up`,
 		},
 		{
 			// Directives are parsed inside StatementBegin blocks, not passed
@@ -285,33 +328,48 @@ func TestLoadFSDirectiveSectionParsing_FailurePath(t *testing.T) {
 			format: atlasmigrateimport.FormatGoose,
 			file: "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n" +
 				"-- +goose StatementBegin\n-- +goose Up\nSELECT 1;\n-- +goose StatementEnd\n",
-			wantErr: `migration file 1_init\.sql line 4: unexpected "-- \+goose Up" directive because it appears inside a "-- \+goose StatementBegin" block`,
+			wantErr: `migration file 1_init\.sql line 4: -- \+goose Up stands inside the -- \+goose StatementBegin block of line 3; .*`,
+		},
+		{
+			name:    "goose refuses a Down below an Up with words after it",
+			format:  atlasmigrateimport.FormatGoose,
+			file:    "-- +goose Up extra\n" + widgets + "-- +goose Down\nDROP TABLE widgets;\n",
+			wantErr: `migration file 1_init\.sql line 3: -- \+goose Down stands above -- \+goose Up`,
+		},
+		{
+			name:    "goose refuses a Down below an indented Up",
+			format:  atlasmigrateimport.FormatGoose,
+			file:    "  -- +goose Up\n" + widgets + "-- +goose Down\nDROP TABLE widgets;\n",
+			wantErr: `migration file 1_init\.sql line 3: -- \+goose Down stands above -- \+goose Up`,
+		},
+		{
+			name:    "goose refuses an Up that a byte order mark hides",
+			format:  atlasmigrateimport.FormatGoose,
+			file:    "\ufeff-- +goose Up\n" + widgets + "-- +goose Down\nDROP TABLE widgets;\n",
+			wantErr: `migration file 1_init\.sql line 1: the file starts with a byte order mark, .*`,
 		},
 
 		// --- deliberate divergences: the community binary exits 0 on these ---
 		{
-			// Measured: the community binary folds this typo into the body and
-			// executes "DROP TABLE a;", so the table is created and then dropped
-			// and the migration is recorded as successful. A case error in a
-			// directive must not silently roll back a migration.
-			name:    "goose refuses a lowercase down as a near miss",
+			// Goose and the community binary read a comment and run "DROP TABLE
+			// a;" as part of the up migration.
+			name:    "goose refuses a Down behind a prefix in another letter case",
 			format:  atlasmigrateimport.FormatGoose,
-			file:    "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- +goose down\nDROP TABLE a;\n",
-			wantErr: `(?s)migration file 1_init\.sql line 3: "-- \+goose down" is not a goose directive .*Write "-- \+goose Down" instead`,
+			file:    "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- +Goose Down\nDROP TABLE a;\n",
+			wantErr: `migration file 1_init\.sql line 3: Goose reads "-- \+Goose Down" as a comment, .*`,
 		},
 		{
-			name:    "goose refuses a lowercase up as a near miss",
+			// The community binary runs "DROP TABLE a;" on this row and the next.
+			name:    "goose refuses an indented Down",
 			format:  atlasmigrateimport.FormatGoose,
-			file:    "-- +goose up\n" + widgets,
-			wantErr: `(?s)migration file 1_init\.sql line 1: "-- \+goose up" is not a goose directive .*Write "-- \+goose Up" instead`,
+			file:    "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n  -- +goose Down\nDROP TABLE a;\n",
+			wantErr: `migration file 1_init\.sql line 3: Goose refuses the annotation "-- \+goose Down", because it is indented`,
 		},
 		{
-			// Goose has no blank to ask for after the dashes. The community
-			// binary reads a comment and runs the rollback.
-			name:    "goose refuses a Down without a blank after the dashes",
+			name:    "goose refuses a Down with words after it",
 			format:  atlasmigrateimport.FormatGoose,
-			file:    "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n--+goose Down\nDROP TABLE a;\n",
-			wantErr: `(?s)migration file 1_init\.sql line 3: "--\+goose Down" is not a goose directive .*Write "-- \+goose Down" instead`,
+			file:    "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- +goose Down extra\nDROP TABLE a;\n",
+			wantErr: `migration file 1_init\.sql line 3: Goose has no annotation "-- \+goose Down extra"; .*`,
 		},
 		{
 			name:    "goose refuses a misspelled Down in an open section",
@@ -326,7 +384,7 @@ func TestLoadFSDirectiveSectionParsing_FailurePath(t *testing.T) {
 			format: atlasmigrateimport.FormatGoose,
 			file: "-- +goose Up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n" +
 				"-- +goose Down\nDROP TABLE a;\n-- +goose Up\nCREATE TABLE b (id INTEGER PRIMARY KEY);\n",
-			wantErr: `migration file 1_init\.sql line 5: unexpected "-- \+goose Up" directive because the up section of the file already ended`,
+			wantErr: `migration file 1_init\.sql line 5: a Goose migration has one -- \+goose Up`,
 		},
 		{
 			name:    "goose refuses a variable in an ENVSUB section",
@@ -341,6 +399,13 @@ func TestLoadFSDirectiveSectionParsing_FailurePath(t *testing.T) {
 			format:  atlasmigrateimport.FormatDBMate,
 			file:    "-- migrate:up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- MIGRATE:DOWN\nDROP TABLE a;\n",
 			wantErr: `migration file 1_init\.sql line 3: dbmate reads "-- MIGRATE:DOWN" as a comment, .*`,
+		},
+		{
+			// The community binary runs the rollback, with exit 0.
+			name:    "dbmate refuses a misspelled down directive",
+			format:  atlasmigrateimport.FormatDBMate,
+			file:    "-- migrate:up\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n-- migrate:down;\nDROP TABLE a;\n",
+			wantErr: `migration file 1_init\.sql line 3: dbmate has no directive "-- migrate:down;", .*`,
 		},
 		{
 			// The community binary leaves the statement out, with exit 0.

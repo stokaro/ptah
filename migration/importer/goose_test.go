@@ -205,6 +205,15 @@ func TestGooseImport_SplitsAtTheAnnotationsOfGoose_HappyPath(t *testing.T) {
 			wantDown: "DROP TABLE a;\nDROP TABLE b;\n",
 		},
 		{
+			// Goose drops a comment between statements before it looks for a
+			// reference, and reads one inside a statement.
+			name: "a reference in a comment of an ENVSUB section",
+			source: "-- +goose Up\n-- +goose ENVSUB ON\n-- Rows of ${region}.\nCREATE TABLE t (id int);\n" +
+				"-- +goose Down\nDROP TABLE t;\n",
+			wantUp:   "-- Rows of ${region}.\nCREATE TABLE t (id int);\n",
+			wantDown: "DROP TABLE t;\n",
+		},
+		{
 			name: "a reference outside ENVSUB",
 			source: "-- +goose Up\nINSERT INTO t VALUES ('${region}');\n-- +goose ENVSUB ON\nINSERT INTO t VALUES ('5 $', '\\${region}', '$$');\n" +
 				"-- +goose ENVSUB OFF\nINSERT INTO t VALUES ('$region', '$$');\n-- +goose Down\nDELETE FROM t;\n",
@@ -274,7 +283,7 @@ func TestGooseImport_SplitsAtTheAnnotationsOfGoose_FailurePath(t *testing.T) {
 		{
 			name:    "Down without Up",
 			source:  "-- +goose Down\nDROP TABLE t;\n" + up,
-			wantErr: `goose migration "1_t.sql" line 1: -- \+goose Down does not follow .*`,
+			wantErr: `goose migration "1_t.sql" line 1: -- \+goose Down stands above -- \+goose Up`,
 		},
 		{
 			name:    "a block above Up",
@@ -283,8 +292,40 @@ func TestGooseImport_SplitsAtTheAnnotationsOfGoose_FailurePath(t *testing.T) {
 		},
 		{
 			name:    "a block that does not end",
-			source:  "-- +goose Up\n-- +goose StatementBegin\nSELECT 1;\n-- +goose Down\nSELECT 2;\n",
-			wantErr: `goose migration "1_t.sql" has a -- \+goose StatementBegin without a -- \+goose StatementEnd`,
+			source:  "-- +goose Up\n-- +goose StatementBegin\nSELECT 1;\n",
+			wantErr: `goose migration "1_t.sql" line 2: -- \+goose StatementBegin has no -- \+goose StatementEnd below it`,
+		},
+		{
+			// The block would swallow the rollback up to the next StatementEnd.
+			name: "a misspelled end of a block",
+			source: "-- +goose Up\n-- +goose StatementBegin\nCREATE TABLE t (id int);\n-- +goose StatementEdn\n" +
+				"-- +goose Down\n-- +goose StatementBegin\nDROP TABLE t;\n-- +goose StatementEnd\n",
+			wantErr: `goose migration "1_t.sql" line 5: -- \+goose Down stands inside the -- \+goose StatementBegin block of line 2; .*`,
+		},
+		{
+			name:    "two Down sections",
+			source:  up + "-- +goose Down\nDROP TABLE t;\n-- +goose Down\nDROP TABLE a;\n",
+			wantErr: `goose migration "1_t.sql" line 5: a Goose migration has one -- \+goose Down`,
+		},
+		{
+			name:    "a Down behind a prefix in another letter case",
+			source:  up + "-- +GOOSE DOWN\nDROP TABLE t;\n",
+			wantErr: `goose migration "1_t.sql" line 3: Goose reads "-- \+GOOSE DOWN" as a comment, .*`,
+		},
+		{
+			name:    "a byte order mark in front of Up",
+			source:  "\ufeff" + up,
+			wantErr: `goose migration "1_t.sql" line 1: the file starts with a byte order mark, .*`,
+		},
+		{
+			name:    "a byte order mark in front of a comment",
+			source:  "\ufeff-- By hand.\n" + up,
+			wantErr: `goose migration "1_t.sql" line 1: the file starts with a byte order mark, .*`,
+		},
+		{
+			name:    "an annotation and no Up",
+			source:  "-- +goose NO TRANSACTION\nCREATE TABLE t (id int);\n",
+			wantErr: `goose migration "1_t.sql" has no -- \+goose Up, .*`,
 		},
 		{
 			name:    "an end without a block",
