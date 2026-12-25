@@ -93,6 +93,11 @@ func downFileSQL(migration SourceMigration) string {
 // retry-blocking half-result. With opts.DryRun it returns the planned file names
 // and writes nothing. It refuses to overwrite an existing target file.
 //
+// An outDir that has a ptah.sum must match it. Emit writes ptah.sum again over
+// the whole directory, so a file changed since the last hash would come out
+// verified; the refusal names that file, and nothing is written. A directory
+// without a ptah.sum has nothing to match.
+//
 // A non-dry-run Emit also refuses a partial import: when declined holds files
 // that carry SQL ([BlockingDeclines]) and opts.AllowPartial is false, it returns
 // a *[PartialImportError] before creating or writing anything, so ptah.sum is
@@ -166,13 +171,8 @@ func Emit(outDir string, migrations []SourceMigration, declined []DeclinedFile, 
 		return nil, &PartialImportError{Declined: blocking}
 	}
 
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return nil, fmt.Errorf("create output directory: %w", err)
-	}
-	for _, file := range planned {
-		if _, err := os.Stat(filepath.Join(outDir, file.name)); err == nil {
-			return nil, fmt.Errorf("refusing to overwrite existing migration file %q in %s", file.name, outDir)
-		}
+	if err := prepareTarget(outDir, planned); err != nil {
+		return nil, err
 	}
 	written := make([]string, 0, len(planned))
 	for _, file := range planned {
@@ -194,6 +194,37 @@ func Emit(outDir string, migrations []SourceMigration, declined []DeclinedFile, 
 	}
 	result.SumFile = sumName
 	return result, nil
+}
+
+// prepareTarget creates outDir where it does not exist, and refuses one that
+// cannot take planned.
+func prepareTarget(outDir string, planned []plannedFile) error {
+	if err := verifyTarget(outDir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return fmt.Errorf("create output directory: %w", err)
+	}
+	for _, file := range planned {
+		if _, err := os.Stat(filepath.Join(outDir, file.name)); err == nil {
+			return fmt.Errorf("refusing to overwrite existing migration file %q in %s", file.name, outDir)
+		}
+	}
+	return nil
+}
+
+// verifyTarget refuses an output directory whose files do not match its
+// ptah.sum. A directory that does not exist or has no ptah.sum passes.
+func verifyTarget(outDir string) error {
+	result, hashed, err := migratesum.VerifyHashed(os.DirFS(outDir), migrationfile.DirFormatPtah)
+	if err != nil {
+		return fmt.Errorf("verify output directory %s: %w", outDir, err)
+	}
+	if hashed && !result.OK() {
+		return fmt.Errorf("refusing to import into %s, because writing ptah.sum again would hide this:\n%s",
+			outDir, result.Describe())
+	}
+	return nil
 }
 
 // importsRepeatablesOnChange reads [Options.Repeatables], refusing a value it

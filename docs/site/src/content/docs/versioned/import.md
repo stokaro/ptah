@@ -89,6 +89,10 @@ ptah migrations validate --dir ./migrations
 OK: migrations directory matches ptah.sum
 ```
 
+An output directory that already has a `ptah.sum` must match it. If a migration
+there changed after it was hashed, the import names the file and writes nothing,
+because a new `ptah.sum` would hide the change.
+
 A source migration with no rollback gets a placeholder down file, so the
 directory satisfies [the down-file contract](../rollback/):
 

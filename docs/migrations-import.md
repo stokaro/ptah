@@ -81,6 +81,10 @@ The source tool is auto-detected; pass `--from` to be explicit or to disambiguat
 
 ## What the import declines
 
+- **A changed target is refused.** The import writes `ptah.sum` over the whole
+  output directory. If the directory has a `ptah.sum` and its files do not match
+  it, the import names the files and writes nothing. A new `ptah.sum` would
+  otherwise hide the change.
 Every file under `--source-dir` is either converted into a Ptah migration or
 named on stderr with the reason it was not:
 
