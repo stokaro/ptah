@@ -737,10 +737,17 @@ func resolveAtlasDownFormatTag(
 const atlasMigrateDownLimitFlag = "limit"
 
 // atlasMigrateDownTarget is the native rollback `migrate down` forwards to,
-// with PTAH_LIMIT, PTAH_TARGET and PTAH_MIGRATION_LOCK_NAME unbound. The
-// adapter decides where every forwarded run stops, from the amount argument,
-// --to-version and its PTAH_TO_VERSION, --to-tag, or the documented default,
-// and forwards that stop typed. A variable the target read itself would be a
+// with the variables of [atlasMigrateDownUnboundFlags] unbound. The adapter
+// decides which database, dev database and directory a run works on, from
+// --url, --dev-url, --dir, their PTAH_* variables and atlas.hcl, as `migrate
+// apply` and `migrate status` do. PTAH_DB_URL, PTAH_SHADOW_DB,
+// PTAH_MIGRATIONS_DIR and PTAH_MIGRATION_LOCK_TIMEOUT belong to the native
+// command: read here, they rolled back another database than the env's
+// (stokaro/ptah#8412). The --format path reads none of them.
+//
+// The adapter also decides where every forwarded run stops, from the amount
+// argument, --to-version and its PTAH_TO_VERSION, --to-tag, or the documented
+// default, and forwards that stop typed. A variable the target read itself would be a
 // second decision: a malformed PTAH_LIMIT would refuse a run the adapter had
 // settled, and a PTAH_TARGET the --format path does not read would make the
 // two paths stop at different versions. The variables that say where the
@@ -766,7 +773,10 @@ func atlasMigrateDownTarget() *cobra.Command {
 // [atlasMigrateDownTarget] disables. The adapter flags that forward to them
 // carry [atlasargs.Flag.TargetEnvDisabled] from the same list, so the tree
 // does not record a variable the target never reads as one that reaches it.
-var atlasMigrateDownUnboundFlags = []string{atlasMigrateDownLimitFlag, "target", migratelock.NameFlag}
+var atlasMigrateDownUnboundFlags = []string{
+	atlasMigrateDownLimitFlag, "target", migratelock.NameFlag,
+	"db-url", "shadow-db", "migrations-dir", "migration-lock-timeout",
+}
 
 // atlasMigrateDownAmount maps the amount argument to the native --limit. No
 // argument forwards nothing, and [atlasMigrateDownStop] decides the default.

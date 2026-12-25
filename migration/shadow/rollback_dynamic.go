@@ -325,6 +325,10 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 		// role. Without this the rollback revokes every such grant, a YDB
 		// database root's grants to its built-in groups among them.
 		ToReplaysMigrations: true,
+		// What a command leaves alone, such as an extension a bootstrap step
+		// creates and no migration declares; see
+		// [atlasschema.WithIgnoredExtensions].
+		Policy: atlasschema.DiffPolicy{IgnoredExtensions: atlasschema.IgnoredExtensions(ctx)},
 	})
 	if err != nil {
 		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: compare the schemas: %w", err)

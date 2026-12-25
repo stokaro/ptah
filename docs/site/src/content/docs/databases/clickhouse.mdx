@@ -1829,7 +1829,9 @@ on the one invocation, with `--allow-table-rebuild` on `ptah schema apply`,
 `schema plan`, `schema diff` and `migrations generate`. Without it the plan is
 refused, and the refusal names the flag. The flag reads no environment variable
 and `ptah.yaml` has no key for it, so a shell profile or a CI job cannot leave it
-on for every later plan.
+on for every later plan. A project that wants the rebuild on every plan says so
+in `atlas.hcl`, which these commands read too: see
+[`diff "<dialect>"`](../../atlas/project-config/#labeled-diff-blocks).
 
 With the flag, the plan creates the new table under another name,
 `ptah_rebuild_<table>` in the table's database, copies the rows into it, and swaps

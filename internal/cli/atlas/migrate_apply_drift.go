@@ -81,6 +81,10 @@ func prepareAtlasApplyDrift(
 	if err != nil {
 		return nil, func() {}, err
 	}
+	include, includeSource, err := dbcli.EffectiveInclude(cmd, "", nil, config, runtime.Selections())
+	if err != nil {
+		return nil, func() {}, err
+	}
 	shadowURL, release, err := dbcli.ResolveShadowDB(ctx, devURL)
 	if err != nil {
 		return nil, func() {}, err
@@ -93,6 +97,7 @@ func prepareAtlasApplyDrift(
 	return driftgate.New(driftgate.Options{
 		ShadowURL: shadowURL,
 		Selection: atlasschema.LiveSelection{
+			Include: include, IncludeSource: includeSource,
 			Exclude: exclude, ExcludeSources: sources, Diagnostics: cmd.ErrOrStderr(),
 		},
 		Runtime:            runtime,

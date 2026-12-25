@@ -436,6 +436,15 @@ func (p Policy) ValidateProjectConfig(config projectconfig.Config) error {
 			ignored.Line,
 		)
 	}
+	// The pinned community binary copies env.include into --include and then
+	// refuses to run schema apply with that filter, so strict mode refuses the
+	// attribute on every verb rather than honor it.
+	if len(config.Include) > 0 {
+		return fmt.Errorf(
+			"Atlas Community Edition strict compatibility refuses the env include in %s",
+			cmp.Or(config.IncludeOrigin, "the project config"),
+		)
+	}
 	if drift := config.PreApplyDrift; drift != nil {
 		return fmt.Errorf(
 			"Atlas Community Edition strict compatibility refuses %s: "+

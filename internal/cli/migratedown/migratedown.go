@@ -283,7 +283,11 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 		return dbcli.EffectiveString(cmd, flagName, flagValue, projectCfg.StringValue(field))
 	}
 	opts.dbURL = effectiveString(dbURLFlag, opts.dbURL, projectconfig.StringDatabaseURL)
-	opts.migrationsDir = effectiveString(migrationsFlag, opts.migrationsDir, projectconfig.StringMigrationDir)
+	migrationsDir, err := dbcli.EffectiveMigrationDir(cmd, migrationsFlag, opts.migrationsDir, projectCfg)
+	if err != nil {
+		return opts, err
+	}
+	opts.migrationsDir = migrationsDir
 	opts.shadowDB = effectiveString(shadowDBFlag, opts.shadowDB, projectconfig.StringDevURL)
 	// Only a run with a shadow database replays SQL: the verification of the
 	// down files, and the rollback --plan derives.
@@ -314,6 +318,10 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 	// project excludes alone, as `schema apply` does; one that runs the down
 	// files runs what they say, and has no exclusion to apply.
 	if opts.plan {
+		// A derived rollback has no include filter to apply.
+		if err := dbcli.RefuseProjectInclude(projectCfg, "ptah migrations down --"+planFlag); err != nil {
+			return opts, err
+		}
 		opts.planExclude, opts.planExcludeSources, err = dbcli.EffectiveExclude(cmd, "", nil, projectCfg, opts.featureRuntime.Selections())
 		if err != nil {
 			return opts, err
@@ -733,7 +741,7 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 			migrationsTable: migrationsTable, providerOptions: settings.providerOptions,
 			revisionFormat: revisionFormat,
 		}
-		derived, err := planRollback(cmd, resolvedOpts, newDynamicRollback(resolvedOpts, opts, conn, inputs), emit)
+		derived, err := planRollback(cmd, projectCfg, resolvedOpts, newDynamicRollback(resolvedOpts, opts, conn, inputs), emit)
 		if err != nil {
 			return err
 		}
@@ -1601,6 +1609,8 @@ func downOnlineDDLInterceptor(
 // dynamicRollback carries what a --plan rollback needs.
 type dynamicRollback struct {
 	runtime engine.SchemaRuntime
+	// ignoredExtensions are the extensions the derived plan leaves alone.
+	ignoredExtensions []string
 	// migrationsEngine is the storage engine of the revision table the dev
 	// database's replay writes.
 	migrationsEngine string
@@ -1649,10 +1659,23 @@ type dynamicRollback struct {
 // run that applies the down files. It runs before the prompt, as `schema
 // apply` plans before it asks: the operator approves the statements that run,
 // and a plan the run refuses is refused before anyone is asked to approve it.
-func planRollback(cmd *cobra.Command, resolved options, r dynamicRollback, emit cliobs.Emitter) (shadow.DynamicRollbackPlan, error) {
+func planRollback(
+	cmd *cobra.Command,
+	projectCfg projectconfig.Config,
+	resolved options,
+	r dynamicRollback,
+	emit cliobs.Emitter,
+) (shadow.DynamicRollbackPlan, error) {
 	if !resolved.plan {
 		return shadow.DynamicRollbackPlan{}, nil
 	}
+	// A derived rollback plans no change for the extensions ignore_extensions
+	// names.
+	ignored, err := dbcli.EffectiveIgnoredExtensions(cmd, projectCfg)
+	if err != nil {
+		return shadow.DynamicRollbackPlan{}, err
+	}
+	r.ignoredExtensions = ignored
 	return deriveRollback(cmd, r, emit)
 }
 
@@ -1674,7 +1697,8 @@ func deriveRollback(cmd *cobra.Command, r dynamicRollback, emit cliobs.Emitter) 
 	}
 	defer releaseDev()
 
-	plan, err := shadow.PlanDynamicRollback(cmd.Context(), shadow.DynamicRollbackOptions{
+	ctx := atlasschema.WithIgnoredExtensions(cmd.Context(), r.ignoredExtensions)
+	plan, err := shadow.PlanDynamicRollback(ctx, shadow.DynamicRollbackOptions{
 		Runtime:          r.runtime,
 		TargetConnection: r.conn,
 		DevDatabaseURL:   devURL,

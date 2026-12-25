@@ -92,8 +92,8 @@ producing or executing a plan. Default mode performs no supplemental
 strict-policy inventory.
 
 Strict process startup also rejects both Atlas-facing `PTAH_*` flag bindings
-and native aliases consumed after forwarding, such as
-`PTAH_MIGRATIONS_DIR`. Ordinary environment variables used by `getenv` in
+and native aliases of forwarded flags, such as
+`PTAH_MIGRATIONS_DIR`, whether or not a run reads them. Ordinary environment variables used by `getenv` in
 `atlas.hcl` remain available.
 
 A required companion change in the separate conformance harness

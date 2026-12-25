@@ -24,6 +24,7 @@ func TestParseChangeKind(t *testing.T) {
 		{name: "drop_column", input: "drop_column", want: planext.DropColumn},
 		{name: "drop_index", input: "drop_index", want: planext.DropIndex},
 		{name: "drop_enum", input: "drop_enum", want: planext.DropEnum},
+		{name: "drop_schema", input: "drop_schema", want: planext.DropSchema},
 		{name: "uppercase and spaces", input: "  DROP_TABLE ", want: planext.DropTable},
 		{name: "unknown", input: "drop_universe", wantErr: true},
 		{name: "empty", input: "", wantErr: true},

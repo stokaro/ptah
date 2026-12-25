@@ -1,6 +1,7 @@
 package dbcli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	"ptah.run/config/projectconfig"
 	"ptah.run/core/schemasource"
+	"ptah.run/internal/atlasprojectpath"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/migrationsource"
@@ -65,6 +67,17 @@ type projectConfigContextKey struct{}
 
 type projectConfigContextValue struct {
 	configs []projectconfig.Config
+}
+
+type projectPathsContextKey struct{}
+
+// projectPaths is where the relative paths of the atlas.hcl a command loaded
+// resolve.
+type projectPaths struct {
+	// atlasDir is the directory of the atlas.hcl the load named.
+	atlasDir string
+	// migrationDirs records the migration.dir values that file declared.
+	migrationDirs *atlasprojectpath.LoadRecord
 }
 
 // WithProjectConfig returns a context carrying an immutable project-config
@@ -210,8 +223,10 @@ func splitExplicitConfigPath(path string) (ptahPath, atlasPath string) {
 //
 // It binds the migration directory the config names to cmd's context, as
 // [WithProjectMigrationDirectory] does, so a caller reads cmd.Context() after
-// the load. An env that expands to several instances is refused; a command
-// that runs once per instance loads them with [LoadProjectConfigs].
+// the load. It records there where the relative paths of an atlas.hcl resolve,
+// which [EffectiveMigrationDir] and [SchemaSourceProjectEnv] read. An env that
+// expands to several instances is refused; a command that runs once per
+// instance loads them with [LoadProjectConfigs].
 func LoadProjectConfig(cmd *cobra.Command, ptahConfigPath string) (projectconfig.Config, error) {
 	if configs, ok := projectConfigsFromContext(cmd.Context()); ok {
 		if len(configs) != 1 {
@@ -226,6 +241,8 @@ func LoadProjectConfig(cmd *cobra.Command, ptahConfigPath string) (projectconfig
 	if err != nil {
 		return projectconfig.Config{}, err
 	}
+	var record *atlasprojectpath.LoadRecord
+	opts.Context, record = atlasprojectpath.WithLoadRecord(opts.Context)
 	config, err := projectconfig.Load(opts)
 	if err != nil {
 		return projectconfig.Config{}, err
@@ -236,6 +253,7 @@ func LoadProjectConfig(cmd *cobra.Command, ptahConfigPath string) (projectconfig
 	if err := ReportIgnoredAtlasConstructs(cmd.Context(), cmd.ErrOrStderr(), config); err != nil {
 		return projectconfig.Config{}, err
 	}
+	bindProjectPaths(cmd, opts.AtlasPath, record)
 	cmd.SetContext(WithProjectMigrationDirectory(cmd.Context(), config))
 	return config, nil
 }
@@ -264,6 +282,8 @@ func LoadProjectConfigs(cmd *cobra.Command, ptahConfigPath string) ([]projectcon
 	if err != nil {
 		return nil, err
 	}
+	var record *atlasprojectpath.LoadRecord
+	opts.Context, record = atlasprojectpath.WithLoadRecord(opts.Context)
 	configs, err := projectconfig.LoadCollection(opts)
 	if err != nil {
 		return nil, err
@@ -278,7 +298,51 @@ func LoadProjectConfigs(cmd *cobra.Command, ptahConfigPath string) ([]projectcon
 	if err := ReportIgnoredAtlasConstructs(cmd.Context(), cmd.ErrOrStderr(), configs[0]); err != nil {
 		return nil, err
 	}
+	bindProjectPaths(cmd, opts.AtlasPath, record)
 	return configs, nil
+}
+
+// bindProjectPaths records on cmd's context where the relative paths of the
+// atlas.hcl at atlasPath resolve; an empty atlasPath is ./atlas.hcl.
+func bindProjectPaths(cmd *cobra.Command, atlasPath string, record *atlasprojectpath.LoadRecord) {
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cmd.SetContext(context.WithValue(ctx, projectPathsContextKey{}, projectPaths{
+		atlasDir:      filepath.Dir(cmp.Or(atlasPath, projectconfig.AtlasFileName)),
+		migrationDirs: record,
+	}))
+}
+
+func projectPathsFromContext(ctx context.Context) projectPaths {
+	if ctx == nil {
+		return projectPaths{}
+	}
+	paths, _ := ctx.Value(projectPathsContextKey{}).(projectPaths)
+	return paths
+}
+
+// EffectiveMigrationDir is the migration directory a command reads: the
+// flagName value when the flag or its variable set it, else the project's
+// migration.dir. A directory atlas.hcl declares resolves against the directory
+// that holds that file, as on ptah-compat, and one outside it is refused. A
+// directory ptah.yaml or the command line gives keeps the working directory.
+func EffectiveMigrationDir(
+	cmd *cobra.Command,
+	flagName,
+	flagValue string,
+	config projectconfig.Config,
+) (string, error) {
+	configured := config.StringValue(projectconfig.StringMigrationDir)
+	if flagChanged(cmd, flagName) || !configured.Present {
+		return flagValue, nil
+	}
+	dir, err := projectPathsFromContext(cmd.Context()).migrationDirs.MigrationDir(configured.Value)
+	if err != nil {
+		return "", fmt.Errorf("%s migration.dir: %w", projectconfig.AtlasFileName, err)
+	}
+	return dir, nil
 }
 
 // projectLoadOptions reads the project files and the env a command names off
@@ -585,8 +649,9 @@ func flagChanged(cmd *cobra.Command, name string) bool {
 // source is expanded through, or the zero value when the run selected none.
 //
 // A native command reaches the same atlas.hcl the adapter does: the config is
-// discovered under its default name when no path was forwarded, so `--env`
-// selects a real environment either way. What the two sides did not share was a
+// the one --config names, or is discovered under its default name, so `--env`
+// selects a real environment either way. Its relative schema sources resolve
+// against the directory that holds it. What the two sides did not share was a
 // route from that environment to a desired-state source, which is why
 // --schema-file refused every `env://` reference while --to accepted it
 // (stokaro/ptah#1760).
@@ -605,17 +670,20 @@ func SchemaSourceProjectEnv(
 	if strings.TrimSpace(envName) == "" {
 		return atlassource.ProjectEnv{}, nil
 	}
-	atlasPath, err := stringFlag(cmd, AtlasProjectConfigFlagName)
-	if err != nil {
-		return atlassource.ProjectEnv{}, err
-	}
-	if strings.TrimSpace(atlasPath) == "" {
-		atlasPath = projectconfig.AtlasFileName
+	baseDir := projectPathsFromContext(cmd.Context()).atlasDir
+	if baseDir == "" {
+		// A run handed its configuration loads no file here, and the adapter's
+		// flag names the atlas.hcl.
+		atlasPath, err := stringFlag(cmd, AtlasProjectConfigFlagName)
+		if err != nil {
+			return atlassource.ProjectEnv{}, err
+		}
+		baseDir = filepath.Dir(cmp.Or(strings.TrimSpace(atlasPath), projectconfig.AtlasFileName))
 	}
 	return atlassource.ProjectEnv{
 		Loaded:   true,
 		Config:   config,
-		BaseDir:  filepath.Dir(atlasPath),
+		BaseDir:  baseDir,
 		Programs: execpolicy.From(cmd.Context()),
 	}, nil
 }

@@ -60,6 +60,21 @@ func CompareOptionsIgnoringExtensions(
 	return opts
 }
 
+// EffectiveIgnoredExtensions returns every extension a command's comparison
+// leaves alone: the defaults plus the --ignore-extension values, where the
+// command registers that flag and it was given, and otherwise the project
+// config's list.
+func EffectiveIgnoredExtensions(cmd *cobra.Command, cfg projectconfig.Config) ([]string, error) {
+	var flagValue []string
+	if cmd.Flags().Lookup(IgnoreExtensionFlagName) != nil {
+		var err error
+		if flagValue, err = cmd.Flags().GetStringArray(IgnoreExtensionFlagName); err != nil {
+			return nil, err
+		}
+	}
+	return CompareOptionsIgnoringExtensions(cmd, flagValue, cfg, nil).IgnoredExtensions, nil
+}
+
 // effectiveIgnoredExtensions resolves the requested list the way every other
 // setting with both a flag and a config key is resolved: an explicit flag
 // first, then a present config value, then nothing.
