@@ -20,6 +20,9 @@ var (
 	switchEndpoints = []string{"postgres", "cockroachdb", "yugabytedb", "sqlserver", "clickhouse"}
 	switchDatabases = []string{"sqlite"}
 	switchRename    = []string{"sqlserver"}
+	// The engines whose driver lets a query parameter name the database over
+	// the path, so their URLs are renamed by a service of their own.
+	queryRename = []string{"postgres", "cockroachdb", "yugabytedb", "clickhouse"}
 )
 
 func TestLookup_ServesTheArmsOfTheSwitchesItReplaces(t *testing.T) {
@@ -32,7 +35,7 @@ func TestLookup_ServesTheArmsOfTheSwitchesItReplaces(t *testing.T) {
 
 			c.Assert(services.Endpoints != nil, qt.Equals, slices.Contains(switchEndpoints, dialect))
 			c.Assert(services.Databases != nil, qt.Equals, slices.Contains(switchDatabases, dialect))
-			c.Assert(services.Rename != nil, qt.Equals, slices.Contains(switchRename, dialect))
+			c.Assert(services.Rename != nil, qt.Equals, slices.Contains(slices.Concat(switchRename, queryRename), dialect))
 		})
 	}
 }

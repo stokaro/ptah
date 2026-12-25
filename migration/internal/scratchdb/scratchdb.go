@@ -175,6 +175,9 @@ func provisionServerDatabase(ctx context.Context, baseURL string) (*Scratch, err
 	}
 
 	scratchURL, err := atlasurl.WithDatabaseName(baseURL, name)
+	if err == nil {
+		err = confirmDatabase(ctx, scratchURL, name)
+	}
 	if err != nil {
 		return nil, errors.Join(
 			fmt.Errorf("address the scratch database %q: %w", name, err),
@@ -182,6 +185,28 @@ func provisionServerDatabase(ctx context.Context, baseURL string) (*Scratch, err
 		)
 	}
 	return &Scratch{url: scratchURL, dropFrom: baseURL, name: name}, nil
+}
+
+// confirmDatabase refuses a URL whose session is not in the database name. A
+// case run there would write to a database the caller keeps: a URL may name
+// its database where the rename does not reach, and a proxy may route a name
+// elsewhere.
+func confirmDatabase(ctx context.Context, scratchURL, name string) error {
+	connection, err := dbschema.ConnectToDatabase(ctx, scratchURL)
+	if err != nil {
+		return fmt.Errorf("connect to it: %w", err)
+	}
+	defer connection.Close()
+
+	described, _ := platform.Lookup(platform.NormalizeDialect(connection.Info().Dialect))
+	var connected string
+	if err := connection.QueryRowContext(ctx, described.DevRealm.Query).Scan(&connected); err != nil {
+		return fmt.Errorf("read the database the session is in: %w", err)
+	}
+	if connected != name {
+		return fmt.Errorf("the URL made for it connects to database %q, so a case would run there", connected)
+	}
+	return nil
 }
 
 // dropDatabase removes the database name through the server baseURL names.
