@@ -6,7 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 )
 
-// TestAnalyze_PassesARemovalFromATheFilesOwnTable removes rows from a table the
+// TestAnalyze_PassesARemovalFromTheFilesOwnTable removes rows from a table the
 // file created, or drops it: nothing the table holds was there before the file
 // ran, whichever way the statement names it.
 func TestAnalyze_PassesARemovalFromTheFilesOwnTable(t *testing.T) {

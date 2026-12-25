@@ -15,7 +15,12 @@ import (
 
 // statements splits sql the way the bundled PostgreSQL owner does.
 func statements(sql string) []lintext.Statement {
-	return lintscan.Split(sql, lintscan.ForDialect("postgres"))
+	return written("postgres", sql)
+}
+
+// written splits sql the way the owner of dialect does.
+func written(dialect, sql string) []lintext.Statement {
+	return lintscan.Split(sql, lintscan.ForDialect(dialect))
 }
 
 // wordRule reports a statement holding word, as a text rule of code.

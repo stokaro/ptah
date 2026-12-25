@@ -44,6 +44,8 @@ func TestLintFS_JudgesAStatementOfADOBlock(t *testing.T) {
 		{"a TRUNCATE in a handler", "\n\nTRUNCATE users;", "DO $$ BEGIN NULL;\nEXCEPTION WHEN others THEN\nTRUNCATE users; END $$;"},
 		{"the literal of an EXECUTE", "\nDROP TABLE users;", "DO $$ BEGIN\nEXECUTE 'DROP TABLE users'; END $$;"},
 		{"a column type", "\nALTER TABLE users ALTER COLUMN id TYPE bigint;", "DO $$ BEGIN\nALTER TABLE users ALTER COLUMN id TYPE bigint; END $$;"},
+		{"a block behind other statements", "\n\n\n\nDROP TABLE users;", "SELECT 1;\n\nDO $$\nBEGIN\nDROP TABLE users;\nEND $$;"},
+		{"a literal of an EXECUTE behind other statements", "\n\n\nDROP TABLE users;", "SELECT 1;\nSELECT 2;\nDO $$ BEGIN\nEXECUTE 'DROP TABLE users'; END $$;"},
 		{"a drop of a table the file created", "CREATE TABLE scratch (id int);\nDROP TABLE scratch;", "CREATE TABLE scratch (id int);\nDO $$ BEGIN DROP TABLE scratch; END $$;"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
