@@ -9,10 +9,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/dbschema"
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/servercode"
 )
 
 // storedSecurity reads what each view of the URL's database says between its
@@ -40,12 +43,27 @@ func viewDefiner(c *qt.C, adminURL, database string) string {
 		// 26.12 keeps a user that a view still names, and the databases of the
 		// test go after this account does.
 		ctx := context.WithoutCancel(c.Context())
-		_, viewsErr := admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+database+" SYNC")
+		viewsErr := dropRefreshedDatabase(ctx, admin, database)
 		_, userErr := admin.ExecContext(ctx, "DROP USER IF EXISTS "+name)
 		c.Check(viewsErr, qt.IsNil)
 		c.Check(userErr, qt.IsNil)
 	})
 	return name
+}
+
+// dropRefreshedDatabase drops a ClickHouse database that may hold a refreshable
+// view. A refresh creates a table, and a drop that meets it answers error 219
+// ("New table appeared in database being dropped") and asks for another try.
+func dropRefreshedDatabase(ctx context.Context, admin *dbschema.DatabaseConnection, database string) error {
+	var err error
+	for range 20 {
+		_, err = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+database+" SYNC")
+		if _, code := servercode.Read(err); code != 219 {
+			return err
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return err
 }
 
 // securedDatabase creates a database on engine that holds statements, with
