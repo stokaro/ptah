@@ -178,9 +178,13 @@ func TestCheckWritable_FailurePath(t *testing.T) {
 		{name: "a code point HFS+ ignores", path: ".g\u200cit/config", want: `.*writes below \.git.*`},
 		{name: "the agent policy", path: ".ptah/agent-policy", want: `.*writes below \.ptah.*`},
 		{name: "the short name of .ptah", path: "PTAH~1/agent-policy", want: `.*writes below \.ptah.*`},
-		{name: "a new file beside ptah.sum", path: "db/migrations/0002_drop.up.sql", want: `.*beside ptah.sum, so it is in a migration directory.*`},
-		{name: "a migration", path: "db/migrations/0001_init.up.sql", want: `.*beside ptah.sum, so it is in a migration directory.*`},
-		{name: "a migration beside atlas.sum", path: "legacy/20240101000000_init.sql", want: `.*beside atlas.sum, so it is in a migration directory.*`},
+		{name: "a new SQL file beside ptah.sum", path: "db/migrations/notes.sql", want: `.*migration directory that holds db/migrations/ptah.sum.*`},
+		{name: "a migration of another format", path: "db/migrations/0000000002_drop.up.cql", want: `.*migration directory that holds db/migrations/ptah.sum.*`},
+		{name: "a migration", path: "db/migrations/0001_init.up.sql", want: `.*migration directory that holds db/migrations/ptah.sum.*`},
+		{name: "a migration beside atlas.sum", path: "legacy/20240101000000_init.sql", want: `.*migration directory that holds legacy/atlas.sum.*`},
+		// ptah applies the migrations of a directory's subdirectories too.
+		{name: "a migration in a new subdirectory", path: "db/migrations/more/0000000002_drop.up.sql", want: `.*migration directory that holds db/migrations/ptah.sum.*`},
+		{name: "a repeatable migration below ptah.sum", path: "db/migrations/tests/R__users.sql", want: `.*migration directory that holds db/migrations/ptah.sum.*`},
 		{name: "through a link to the git directory", path: "gitlink/hooks/post-checkout", want: `.*goes through "gitlink", which is not a directory.*`},
 		{name: "through a link to the migrations", path: "migrationlink/0002.up.sql", want: `.*goes through "migrationlink", which is not a directory.*`},
 		{name: "through a file", path: "db/schema.sql/x", want: `.*goes through "db/schema.sql", which is not a directory.*`},
@@ -200,6 +204,29 @@ func TestCheckWritable_FailurePath(t *testing.T) {
 	}
 }
 
+// A class directory can itself be a subdirectory of a migration directory that
+// no flag names.
+func TestCheckWritable_FailurePath_BelowAMigrationDirectory(t *testing.T) {
+	c := qt.New(t)
+	root := layout(c, map[string]string{
+		"db/migrations/ptah.sum":         "h1:x\n",
+		"db/migrations/schema/users.sql": "CREATE TABLE users (id int);\n",
+	}, nil)
+	workspace, err := agentworkspace.Open(agentworkspace.Config{
+		Root:    root,
+		Classes: classes(map[agentpolicy.ArtifactClass]string{agentpolicy.ClassSchema: "db/migrations/schema"}),
+	})
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { c.Check(workspace.Close(), qt.IsNil) })
+	scope, err := workspace.Scope(agentpolicy.ClassSchema)
+	c.Assert(err, qt.IsNil)
+
+	err = scope.CheckWritable("0000000002_drop.up.sql")
+
+	c.Assert(err, qt.ErrorMatches, `.*migration directory that holds db/migrations/ptah.sum.*`)
+	c.Assert(err, qt.ErrorIs, agentworkspace.ErrUnsafePath)
+}
+
 func TestCheckWritable_HappyPath(t *testing.T) {
 	tests := []struct {
 		name string
@@ -207,6 +234,12 @@ func TestCheckWritable_HappyPath(t *testing.T) {
 	}{
 		{name: "a schema file", path: "db/schema.sql"},
 		{name: "a new file in a new directory", path: "db/views/active.sql"},
+		// An Atlas directory is read at its top level only.
+		{name: "a file below atlas.sum", path: "legacy/views/20240101000000_active.sql"},
+		// Below ptah.sum only a file named as a migration is one, and a test
+		// document is none, beside the migrations either.
+		{name: "a test document below ptah.sum", path: "db/migrations/tests/users.yaml"},
+		{name: "a test document beside ptah.sum", path: "db/migrations/users.test.yaml"},
 		{name: "a git ignore file", path: ".gitignore"},
 		{name: "a workflow", path: ".github/workflows/ci.yml"},
 		{name: "a name that ends like a reserved one", path: "db/users.git"},

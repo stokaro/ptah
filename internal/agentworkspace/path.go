@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode"
 
+	"ptah.run/internal/migratesum"
 	"ptah.run/internal/pathguard"
 )
 
@@ -31,7 +32,7 @@ var reservedWindowsNames = []string{
 var reservedDirectories = []string{".git", ".ptah"}
 
 // integrityFileNames are the names of a migration directory's integrity file.
-var integrityFileNames = []string{"ptah.sum", "atlas.sum"}
+var integrityFileNames = []string{migratesum.FileName, migratesum.AtlasFileName}
 
 // ignorableRunes are the code points HFS+ drops from a name before it looks it
 // up, so a name holding one opens the file without it.

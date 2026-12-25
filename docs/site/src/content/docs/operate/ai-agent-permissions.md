@@ -62,9 +62,12 @@ Some files no class writes:
   them;
 - `ptah.sum` and `atlas.sum`. Ptah rewrites the integrity file after a
   migration patch;
-- for `schema` and `tests`, any file in a directory that holds `ptah.sum` or
-  `atlas.sum`, because it is a migration directory even when
-  `--migrations-dir` does not name it.
+- for `schema` and `tests`, a SQL file or a file named as a migration in a
+  directory that holds `ptah.sum` or `atlas.sum`, because it is a migration
+  directory even when `--migrations-dir` does not name it. Ptah also applies
+  the migrations in the subdirectories of a `ptah.sum` directory, so a file
+  named as one, such as `0000000002_drop.up.sql` or `R__views.sql`, cannot be
+  written there either. Test documents kept beside migrations stay writable.
 
 A patch also cannot write through a symbolic link to a directory.
 

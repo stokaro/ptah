@@ -54,7 +54,9 @@ import (
 
 	"ptah.run/internal/agentdiag"
 	"ptah.run/internal/agentpolicy"
+	"ptah.run/internal/migratesum"
 	"ptah.run/internal/pathguard"
+	"ptah.run/migration/migrationfile"
 )
 
 // Limits on what one scope will read or one patch will write.
@@ -150,6 +152,10 @@ type Scope struct {
 	class    agentpolicy.ArtifactClass
 	dir      *pathguard.OpenedDirectory
 	writable bool
+	// root is the workspace's handle, and within the path of dir below it, so
+	// that a check can read the directories above dir.
+	root   *pathguard.OpenedDirectory
+	within string
 }
 
 // Open resolves the configuration into handles, refusing anything that does not
@@ -199,33 +205,36 @@ func (w *Workspace) openScope(class agentpolicy.ArtifactClass, cfg ClassConfig) 
 	if err != nil {
 		return nil, fmt.Errorf("open %s directory %q: %w", class, cfg.Dir, err)
 	}
-	if err := refuseReservedDirectory(w.root.Path(), dir.Path()); err != nil {
+	within, err := pathWithinRoot(w.root.Path(), dir.Path())
+	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open %s directory %q: %w", class, cfg.Dir, err), dir.Close())
 	}
-	return &Scope{class: class, dir: dir, writable: cfg.Writable}, nil
+	return &Scope{class: class, dir: dir, writable: cfg.Writable, root: w.root, within: within}, nil
 }
 
-// refuseReservedDirectory refuses a class directory that is a reserved
-// directory of the root, or lies below one.
-func refuseReservedDirectory(root, dir string) error {
+// pathWithinRoot returns the slash path of the class directory dir below root,
+// with symbolic links resolved. It refuses a reserved directory of the root and
+// one that lies below it.
+func pathWithinRoot(root, dir string) (string, error) {
 	resolvedRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return err
+		return "", err
 	}
 	resolvedDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return err
+		return "", err
 	}
 	relative, err := filepath.Rel(resolvedRoot, resolvedDir)
 	if err != nil {
-		return err
+		return "", err
 	}
-	for segment := range strings.SplitSeq(filepath.ToSlash(relative), "/") {
+	within := filepath.ToSlash(relative)
+	for segment := range strings.SplitSeq(within, "/") {
 		if reserved, ok := reservedDirectory(segment); ok {
-			return fmt.Errorf("it is inside %s, which no artifact class writes: %w", reserved, ErrUnsafePath)
+			return "", fmt.Errorf("it is inside %s, which no artifact class writes: %w", reserved, ErrUnsafePath)
 		}
 	}
-	return nil
+	return within, nil
 }
 
 // refuseOverlaps refuses two classes whose directories are one, or one inside
@@ -531,8 +540,8 @@ func (s *Scope) ResolvePath(relative string) (string, error) {
 //
 // It refuses a path below .git or .ptah, one through anything but real
 // directories, since a symbolic link can lead into those or into another
-// class, and, for every class but migrations, one in a directory that holds a
-// migration integrity file.
+// class, and, for every class but migrations, a file of a migration directory;
+// see [Scope.refuseMigrationFile].
 func (s *Scope) CheckWritable(clean string) error {
 	segments := strings.Split(clean, "/")
 	for _, segment := range segments {
@@ -545,7 +554,7 @@ func (s *Scope) CheckWritable(clean string) error {
 		parent := strings.Join(segments[:depth], "/")
 		info, err := s.dir.Lstat(parent)
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+			break
 		}
 		if err != nil {
 			return err
@@ -558,27 +567,45 @@ func (s *Scope) CheckWritable(clean string) error {
 	if s.class == agentpolicy.ClassMigrations {
 		return nil
 	}
-	return s.refuseMigrationDirectory(clean)
+	return s.refuseMigrationFile(clean)
 }
 
-// refuseMigrationDirectory refuses a path whose directory holds a migration
-// integrity file: its files are migrations, which only that class writes,
-// whether or not the session names their directory.
-func (s *Scope) refuseMigrationDirectory(clean string) error {
-	entries, err := fs.ReadDir(s.dir.FS(), path.Dir(clean))
-	if errors.Is(err, fs.ErrNotExist) {
+// refuseMigrationFile refuses a migration file, which only the migrations
+// class writes, whether or not the session names its directory.
+//
+// A directory that holds an integrity file is a migration directory, and its
+// SQL files and files named as migrations are refused. A Ptah directory also
+// applies the migrations of its subdirectories, so below one that holds
+// ptah.sum a file named as a migration is refused too. The directories are read
+// up to the workspace root, since the class's own directory can be one of those
+// subdirectories. Other files, such as the test documents kept beside
+// migrations, are not migrations.
+func (s *Scope) refuseMigrationFile(clean string) error {
+	target := path.Join(s.within, clean)
+	name := path.Base(target)
+	named := migrationfile.IsMigrationCandidate(name) ||
+		strings.HasPrefix(name, migrationfile.RepeatableFilePrefix)
+	script := strings.EqualFold(path.Ext(name), ".sql")
+	if !named && !script {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if name, ok := IntegrityFileName(entry.Name()); ok {
-			return fmt.Errorf("path %q is beside %s, so it is in a migration directory, "+
-				"which only the migrations artifact writes: %w", clean, name, ErrUnsafePath)
+	for dir := path.Dir(target); ; dir = path.Dir(dir) {
+		entries, err := fs.ReadDir(s.root.FS(), dir)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		own := dir == path.Dir(target)
+		for _, entry := range entries {
+			sum, ok := IntegrityFileName(entry.Name())
+			if ok && (own || named && sum == migratesum.FileName) {
+				return fmt.Errorf("path %q is a file of the migration directory that holds %s, "+
+					"which only the migrations artifact writes: %w", clean, path.Join(dir, sum), ErrUnsafePath)
+			}
+		}
+		if dir == "." {
+			return nil
 		}
 	}
-	return nil
 }
 
 // Parent returns the directory handle a name's parent lives in, opening
