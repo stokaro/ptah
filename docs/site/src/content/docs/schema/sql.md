@@ -1388,6 +1388,20 @@ CREATE TABLE "pets" (
   ```text
   schema.sql:1:42: unexpected NO after a table element: expected ',' or ')'
   ```
+- A `LIKE` clause, which copies the columns of another table, is refused.
+  PostgreSQL writes it in the column list, `CREATE TABLE a (LIKE b)`, and MySQL
+  and MariaDB take `CREATE TABLE a LIKE b` as well. Write the columns out in
+  the file:
+
+  ```text
+  schema.sql:2:17: unsupported feature: LIKE, which copies the columns of
+  another table: write the columns out, or quote the name of a column called like
+  ```
+
+  An unquoted `LIKE` is refused wherever a column definition starts, `ADD` and
+  `MODIFY` included, because the server reserves the word. Quote the name of a
+  column called like. SQLite and ClickHouse do not reserve it, so there
+  `CREATE TABLE a (LIKE b)` declares a column named `LIKE` of type `b`.
 - An index on a view is refused where the server indexes no view: SQLite,
   PostgreSQL, YugabyteDB, CockroachDB, MySQL, MariaDB and Oracle. SQL Server
   indexes a view only when it is declared `WITH SCHEMABINDING`, so an index on

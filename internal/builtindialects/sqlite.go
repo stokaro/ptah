@@ -199,6 +199,9 @@ func sqlite() descriptor.Dialect {
 			// DEFAULT clause, so the parser keeps the keyword as written.
 			Columns: descriptor.ColumnGrammar{
 				CurrentTimeKeywords: true,
+				// SQLite 3.55 reads `CREATE TABLE a (LIKE b)` as a column
+				// named LIKE of type b.
+				LikeNamesColumn: true,
 				DefaultOperatorRefusal: "SQLite 3.54 takes an expression default only in parentheses and answers " +
 					"a syntax error at an operator outside them",
 			},

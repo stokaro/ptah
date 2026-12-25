@@ -141,6 +141,12 @@ type ColumnGrammar struct {
 	// column whose type arguments all name columns of its table is refused as
 	// an index or constraint whose keyword is misspelled.
 	TypeArgumentsAreTypes bool `json:"type_arguments_are_types,omitempty"`
+	// LikeNamesColumn reports that LIKE is not reserved, so an unquoted LIKE
+	// where a column name is read names a column, as SQLite and ClickHouse
+	// read it. Without it the word is refused there: the engine reserves it,
+	// and `LIKE b` in a column list copies the columns of the table b, which
+	// the parser does not read.
+	LikeNamesColumn bool `json:"like_names_column,omitempty"`
 	// StoredStringDefaults reports that a string default is read as the one
 	// spelling the server stores whichever constant the file wrote, so that
 	// `$$x$$` and `E'x'` are the default 'x'. Without it a string default is

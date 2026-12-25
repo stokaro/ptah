@@ -5988,6 +5988,11 @@ the construct it refuses.
 (seed, increment) pair, makes a column an identity column, as T-SQL writes it.
 SQL Server states it.
 
+`Grammar.Columns.LikeNamesColumn` says that LIKE is not reserved, so an
+unquoted LIKE where a column name is read names a column. SQLite and ClickHouse
+state it. On every other target the parser refuses the word there, because it
+copies another table's columns or is a syntax error.
+
 `core/dataext` is the contract for what an engine does with data that its
 descriptor cannot state:
 

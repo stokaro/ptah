@@ -2824,6 +2824,9 @@ func (p *Parser) parseCreateTableBeforeColumnList(table *ast.CreateTableNode) (b
 	if p.atPartitionOf() {
 		return true, p.parsePartitionOf(table)
 	}
+	if err := p.refuseLikeAsColumnName(); err != nil {
+		return false, err
+	}
 	if p.current.MatchIdentifierValue("AS") || p.current.MatchIdentifierValue("SELECT") {
 		if err := p.parseCreateTableSelectBody(table); err != nil {
 			return false, err
@@ -4159,6 +4162,9 @@ func (p *Parser) handlePrimaryKeyOrInlineTableConstraint(table *ast.CreateTableN
 // parseColumnDefinition parses a column definition.
 func (p *Parser) parseColumnDefinition(table *ast.CreateTableNode) (*ast.ColumnNode, error) {
 	p.skipWhitespace()
+	if err := p.refuseLikeAsColumnName(); err != nil {
+		return nil, err
+	}
 
 	// Get column name
 	columnName, err := p.expectIdentifier()
