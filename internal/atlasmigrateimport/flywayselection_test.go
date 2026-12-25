@@ -484,7 +484,7 @@ func TestLoadFSFlywayAtlasVersions(t *testing.T) {
 		// 122412 is below the versioned band start, which is what makes the
 		// baseline execute first without depending on the files beside it.
 		files: []string{"B2__base.sql", "V3__c.sql"},
-		want:  []string{"122412_base.sql", "4611686018427551119_c.sql"},
+		want:  []string{"0000000000000122412_base.sql", "4611686018427551119_c.sql"},
 	}, {
 		name:  "a repeatable lands on the reserved top slot",
 		files: []string{"V1__a.sql", "R__r.sql"},
@@ -535,7 +535,7 @@ func TestLoadFSFlywayBaselineDoesNotShiftSurvivorVersions(t *testing.T) {
 		flywaySource("Bx__a.sql", "Vy__b.sql", "Vz__c.sql"), "migrations", atlasmigrateimport.FormatFlyway)
 	c.Assert(err, qt.IsNil)
 	c.Assert(entryNames(withBaseline), qt.DeepEquals, []string{
-		"40804_a.sql",
+		"0000000000000040804_a.sql",
 		"4611686018427428707_b.sql",
 		"4611686018427428708_c.sql",
 	})
@@ -694,25 +694,18 @@ func TestLoadFSFlywayTieBudgetExhausted_KnownDivergence(t *testing.T) {
 		"Vendors.sql", "Vacuum.sql", "Validation.sql", "Version.sql", "V1__init.sql")), qt.HasLen, 5)
 }
 
-// TestLoadFSFlywayDescriptionEndingInDown_KnownDivergence pins a refusal that
-// predates this change and that flywayRefusalClasses structurally cannot see.
-//
-// A Flyway description may end in ".down". The converted name then ends in
-// ".down.sql", which Ptah's Atlas migrator reads as the DOWN half of a pair with
-// no up half, so registration fails — after LoadFS has already succeeded, which
-// is why the fuzz's refusal enumeration never observes it. Atlas CE applies both
-// files. Measured on master and on this build: both refuse, identically.
-func TestLoadFSFlywayDescriptionEndingInDown_KnownDivergence(t *testing.T) {
+// A Flyway description may end in ".down". A converted name that ended in
+// ".down.sql" would be the rollback of a migration with no up half to the
+// migrator, which refuses the directory. Atlas CE applies both files.
+func TestLoadFSFlywayDescriptionEndingInDownIsAMigration(t *testing.T) {
 	c := qt.New(t)
 
 	loaded, err := atlasmigrateimport.LoadFS(
 		flywaySource("V1__a.down.sql", "V10__c.sql"), "migrations", atlasmigrateimport.FormatFlyway)
 
-	// Conversion itself succeeds; the converted name is what the migrator later
-	// rejects, so the divergence lives one layer below this package.
 	c.Assert(err, qt.IsNil)
 	c.Assert(entryNames(loaded), qt.DeepEquals, []string{
-		"4611686018427469511_a.down.sql",
+		"4611686018427469511_a_down.sql",
 		"4611686018427836747_c.sql",
 	})
 }

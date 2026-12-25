@@ -365,6 +365,19 @@ spelling.
 | dbmate file with two pairs of up and down sections | Exits 0 and leaves out the second pair. | Runs both up sections, in file order. | Authored SQL is left out without a message. |
 | dbmate migration with no `-- migrate:up` directive | Exits 0. `migrate apply` records the revision with 0 of 0 statements and creates nothing, so the migration is permanently marked done and no later apply will run it. `migrate import` writes a **zero-byte** file over the authored SQL and hashes the empty file into `atlas.sum` as if it were the migration. | Refused, stating that the file carries no `-- migrate:up` so none of its SQL would execute. | Discarding authored SQL and corrupting recorded state in one behavior. A file that *has* the directive with an empty section is a different, legitimate input and is converted and recorded normally. |
 
+The rows below concern the names of the files. They reproduce on SQLite with the
+pinned Atlas CE v1.3.0 binary and with v1.4.0:
+
+| Input | Atlas CE | Ptah | Why not matched |
+| --- | --- | --- | --- |
+| `seed.sql` beside `1_init.sql` in a Goose, dbmate or Liquibase directory, or `2.up.sql` in a golang-migrate directory | Exits 0 and records the file under the version `seed` or `2.up`. | `migrate apply`, `status`, `lint` and `import` refuse the directory and name the file. | Goose, dbmate and golang-migrate do not run the file, and Ptah has no number to order it by. A file named by its version alone, such as `20240101120000.sql`, runs on both. |
+| `2_b.up.sql` and `10_c.up.sql` in a golang-migrate or Goose directory, applied in place to a new database | Exits 0 and runs 10 before 2. | Refused, naming both files. | golang-migrate and Goose run 2 before 10. Every command exits 0 and the schema differs from the one the source tool builds. |
+| `migrate import` of `V1__a.sql` and `V2__b.sql`, then `migrate new` | Writes `1_a.sql` and `2_b.sql`. The later file, `2026..._later.sql`, sorts in front of `2_b.sql`: a database with both refuses it as added out of order, and a new database runs it second. | Writes `01_a.sql` and `02_b.sql`, and names the new versions on stderr. The later file runs last on both databases. | A directory that cannot take its next migration is not an import of the source. Versions that already sort in order, such as `000001` and `000002`, are kept as they are on both. |
+
+The import has the same defect in Atlas CE for `1`, `2` and `10`, for the Flyway
+versions `1.9` and `1.10`, and for a Flyway repeatable, which it writes as
+`3R_views.sql` and runs before `3_third.sql`.
+
 Not every difference is deliberate. Goose files carrying no directives at all are
 matched rather than refused, because there Atlas CE is right: it executes the
 file's bytes verbatim, drops nothing, and records the revision honestly. See
@@ -683,7 +696,7 @@ Liquibase formatted-SQL changelogs:
 
 | source | Atlas CE v1.3.0 import | Ptah import |
 | --- | --- | --- |
-| `changelog.sql`, two changesets | writes one unnumbered `changelog.sql` | writes `1_<author>_<id>.sql` and `2_<author>_<id>.sql` |
+| `changelog.sql`, two changesets | writes one unnumbered `changelog.sql` | writes `01_<author>_<id>.sql` and `02_<author>_<id>.sql` |
 | `1_numbered.sql` plus `changelog.sql` | writes both source names | converts both files into one globally numbered changeset stream |
 
 The output-shape divergence is deliberate. Atlas CE's unnumbered output applies
@@ -695,13 +708,13 @@ The compatibility adapter reuses Ptah's public Liquibase formatted-SQL parser.
 If any covered top-level SQL file has a conventional, unnumbered name, every
 covered SQL file must be valid formatted SQL. Files are ordered lexically,
 changesets keep appearance order within each file, and the complete set receives
-global versions `1..N`. File-name versions are left-padded to the digit width of
-`N` — `01` through `11` for an 11-changeset stream — so `atlas.sum` lexical
-order remains execution order. Atlas CE v1.3.0 validated and applied that
-11-file shape in order. A malformed or headerless member fails the whole import
-before destination creation, so the mixed layout cannot partially import. A
-directory containing only numbered SQL names keeps the established one-file
-conversion.
+global versions `1..N`. File-name versions are padded with zeros so that
+`atlas.sum` lexical order remains execution order, and so that a migration added
+later sorts behind them: `01` through `11` for an 11-changeset stream. Atlas CE
+v1.3.0 validated and applied that 11-file shape in order. A malformed or
+headerless member fails the whole import before destination creation, so the
+mixed layout cannot partially import. A directory containing only numbered SQL
+names keeps the established one-file conversion.
 
 Liquibase XML, YAML and JSON changelogs are read as well, as of
 stokaro/ptah#1629; re-measured 2026-09-19 on a single-changeset XML changelog,

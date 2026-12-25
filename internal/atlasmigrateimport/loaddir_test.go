@@ -167,7 +167,8 @@ CREATE TABLE first_table (id int);
 
 	_, err := atlasmigrateimport.LoadFS(source, "migrations", atlasmigrateimport.FormatLiquibase)
 
-	c.Assert(err, qt.ErrorMatches, `no importable migration files found in migrations for format "liquibase"`)
+	c.Assert(err, qt.ErrorMatches, `cannot read changelog\.sql in migrations for format "liquibase": a migration file is `+
+		"named <number>_<name>\\.sql, .*, or convert the directory with `migrate import`, which reads each changeset")
 }
 
 func TestLoadDir_FailurePath(t *testing.T) {

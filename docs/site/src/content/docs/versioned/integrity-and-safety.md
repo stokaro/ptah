@@ -551,10 +551,11 @@ from status, version math, and mutation. The compatibility status report
 selects Current by the same textual token rule as the pinned binary while
 execution keeps its separate numeric high-water mark.
 
-`migrate import` deliberately keeps its fixed-width numeric output filenames.
-Those names preserve the safe order Ptah computed, whereas Atlas CE's imported
-token filenames can order `1.5`, `10`, and `2` lexically. Import naming is a
-separate artifact-safety contract from direct revision identity.
+`migrate import` keeps a source version where the file names then sort in the
+order Flyway runs them, and pads or renumbers it where they do not. Atlas CE
+keeps the token in every case, so its imported directory runs `1.10` before
+`1.9`, and `10` before `2`. See
+[Versions of the imported files](../../atlas/migrate-commands/#versions-of-the-imported-files).
 
 Cross-tool application can still fail closed on a checksum mismatch because
 the two implementations may encode the same migration digest differently.

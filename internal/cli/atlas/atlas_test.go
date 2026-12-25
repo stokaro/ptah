@@ -5073,19 +5073,18 @@ func TestCompatCommand_MigrateImportConvertsFlywayDirectory(t *testing.T) {
 	// The source keeps a rollback the Atlas single-file layout cannot hold,
 	// so the import names the file it left it in (stokaro/ptah#3116).
 	c.Assert(out.String(), qt.Contains, "was not imported")
-	// The surviving baseline B1 lands in the low band and V2 in the versioned
-	// band, so the baseline executes first whatever its own version. A silent
-	// import reports itself through the destination directory, so the names are
-	// asserted on disk rather than in a progress listing.
-	_, statErr := os.Stat(filepath.Join(target, "81608_baseline.sql"))
+	// The surviving baseline B1 runs before V2. A silent import reports itself
+	// through the destination directory, so the names are asserted on disk rather
+	// than in a progress listing.
+	_, statErr := os.Stat(filepath.Join(target, "01_baseline.sql"))
 	c.Assert(statErr, qt.IsNil)
-	_, statErr = os.Stat(filepath.Join(target, "4611686018427510315_add_posts.sql"))
+	_, statErr = os.Stat(filepath.Join(target, "02_add_posts.sql"))
 	c.Assert(statErr, qt.IsNil)
 	_, statErr = os.Stat(filepath.Join(target, "atlas.sum"))
 	c.Assert(statErr, qt.IsNil)
-	c.Assert(readAtlasTestFile(c, target, "81608_baseline.sql"), qt.Equals, "CREATE TABLE baseline (id int);\n")
-	c.Assert(readAtlasTestFile(c, target, "4611686018427510315_add_posts.sql"), qt.Equals, "CREATE TABLE posts (id int);\n")
-	c.Assert(readAtlasTestFile(c, target, "atlas.sum"), qt.Contains, "4611686018427510315_add_posts.sql h1:")
+	c.Assert(readAtlasTestFile(c, target, "01_baseline.sql"), qt.Equals, "CREATE TABLE baseline (id int);\n")
+	c.Assert(readAtlasTestFile(c, target, "02_add_posts.sql"), qt.Equals, "CREATE TABLE posts (id int);\n")
+	c.Assert(readAtlasTestFile(c, target, "atlas.sum"), qt.Contains, "02_add_posts.sql h1:")
 }
 
 func TestNewCompatCommand_MigrateImportResolvesAtRoot(t *testing.T) {

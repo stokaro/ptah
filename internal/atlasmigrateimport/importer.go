@@ -26,8 +26,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
+	"time"
 
 	"ptah.run/atlascompat"
 	"ptah.run/internal/dbmatesql"
@@ -62,6 +62,10 @@ type Options struct {
 	FromURL   string
 	ToURL     string
 	DirFormat string
+	// Now is the time of the import, which decides the file names: every name
+	// sorts before the version a new migration gets at that time. The zero
+	// value reads the clock when the import writes.
+	Now time.Time
 }
 
 // Result describes the files written by Import.
@@ -82,6 +86,9 @@ type Result struct {
 	// `ignore` is true. Liquibase never runs or records such a changeset, so
 	// leaving it out keeps the history; the caller still names each one.
 	SkippedChangesets []importer.SkippedChangeset
+	// RenumberedVersions names each source version the import wrote with another
+	// spelling, in the order the migrations run.
+	RenumberedVersions []RenumberedVersion
 }
 
 type localDirURL struct {
@@ -134,6 +141,9 @@ type Loaded struct {
 	// DroppedRollbacks are the rollbacks the entries do not carry. Only the
 	// import reports them, so only it fills this.
 	DroppedRollbacks []DroppedRollback
+	// RenumberedVersions are the source versions the entries spell in another
+	// way. Only the import names files anew, so only it fills this.
+	RenumberedVersions []RenumberedVersion
 }
 
 // RenamedSources maps the name of each converted entry to the file it was
@@ -223,12 +233,16 @@ const (
 )
 
 var (
-	golangMigrateFileRe = regexp.MustCompile(`^([0-9]+)_(.+)\.(up|down)\.sql$`)
-	golangMigrateLikeRe = regexp.MustCompile(`^[0-9]+_.+\.(up|down)\.sql$`)
+	// golangMigrateFileRe takes the names golang-migrate runs, whose description
+	// may be empty: 3_.up.sql is version 3, and 3.up.sql is not a migration.
+	golangMigrateFileRe = regexp.MustCompile(`^([0-9]+)_(.*)\.(up|down)\.sql$`)
 	gooseGoFileRe       = regexp.MustCompile(`^[0-9]+_.+\.go$`)
 	liquibaseRootRe     = regexp.MustCompile(`(?m)<databaseChangeLog|"databaseChangeLog"|^\s*databaseChangeLog\s*:`)
-	numberedSQLFileRe   = regexp.MustCompile(`^[0-9]+_.+\.sql$`)
-	unsafeNameRe        = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
+	// numberedSQLFileRe takes a version with or without a description:
+	// 20240101120000.sql is a migration to dbmate, and to the community binary in
+	// every layout.
+	numberedSQLFileRe = regexp.MustCompile(`^([0-9]+)(?:_(.*))?\.sql$`)
+	unsafeNameRe      = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
 )
 
 var liquibaseChangelogExtensions = map[string]bool{
@@ -263,6 +277,8 @@ type CapturedImport struct {
 	// Source is the captured source directory: every file the format's Atlas
 	// integrity file covers, plus everything the converter reads.
 	Source fsnapshot.Snapshot
+	// now is [Options.Now].
+	now time.Time
 }
 
 // Import converts a local source migration directory to Atlas single-file
@@ -329,6 +345,7 @@ func CaptureImport(opts Options) (*CapturedImport, error) {
 		FromDir: from.Dir,
 		ToDir:   to.Dir,
 		Source:  snapshot,
+		now:     opts.Now,
 	}, nil
 }
 
@@ -344,7 +361,11 @@ func (c *CapturedImport) Write(ctx context.Context) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	loaded, err := loadCapturedForImport(ctx, c.Source, c.FromDir, c.Format)
+	now := c.now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	loaded, err := loadCapturedForImport(ctx, c.Source, c.FromDir, c.Format, now)
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +400,11 @@ func (c *CapturedImport) Write(ctx context.Context) (*Result, error) {
 		return nil, fmt.Errorf("atlas.sum contains %d entries, want %d", len(sum.Entries), len(entries))
 	}
 	return &Result{
-		Files: files, SumFile: sumFile, DroppedRollbacks: loaded.DroppedRollbacks, SkippedChangesets: loaded.Skipped,
+		Files:              files,
+		SumFile:            sumFile,
+		DroppedRollbacks:   loaded.DroppedRollbacks,
+		SkippedChangesets:  loaded.Skipped,
+		RenumberedVersions: loaded.RenumberedVersions,
 	}, nil
 }
 
@@ -514,25 +539,78 @@ func liquibaseSplitRollbacks(migrations []importer.SourceMigration) []DroppedRol
 	return dropped
 }
 
-// loadCapturedForImport adds the one format adapter that belongs only to the
-// persisted Atlas output. A conventional Liquibase SQL name carries no numeric
-// migration version, so every covered SQL file must be parsed as formatted SQL
-// and each changeset assigned a global version. Direct foreign-format apply
-// continues through loadCaptured and preserves its per-file behavior.
-func loadCapturedForImport(ctx context.Context, snapshot fsnapshot.Snapshot, dir string, format Format) (*Loaded, error) {
-	if format != FormatLiquibase {
-		loaded, err := loadCaptured(snapshot, dir, format)
-		if err != nil {
-			return nil, err
-		}
-		// The SOURCE snapshot, not loaded.FS(): that one holds the converted
-		// Atlas entries, which by construction carry no rollback at all.
-		loaded.DroppedRollbacks, err = droppedRollbackFiles(snapshot, format)
-		if err != nil {
-			return nil, err
-		}
-		return loaded, nil
+// loadCapturedForImport reads the source as an import does, and names the result
+// with [nameImported]. A direct apply keeps the names [LoadFS] gives.
+//
+// It also adds the one format adapter that belongs only to the persisted Atlas
+// output. A conventional Liquibase SQL name carries no numeric migration version,
+// so every covered SQL file must be parsed as formatted SQL and each changeset
+// assigned a version in changelog order. Direct foreign-format apply continues
+// through loadCaptured and preserves its per-file behavior.
+func loadCapturedForImport(
+	ctx context.Context,
+	snapshot fsnapshot.Snapshot,
+	dir string,
+	format Format,
+	now time.Time,
+) (*Loaded, error) {
+	read, err := readForImport(ctx, snapshot, dir, format)
+	if err != nil {
+		return nil, err
 	}
+	entries, renumbered, err := nameImported(read.migrations, now)
+	if err != nil {
+		return nil, err
+	}
+	return &Loaded{
+		Format: format, Dir: dir, Entries: entries,
+		Skipped: read.skipped, DroppedRollbacks: read.dropped, RenumberedVersions: renumbered,
+	}, nil
+}
+
+// importReading is what the import reading of a source directory produced.
+type importReading struct {
+	migrations []importedMigration
+	skipped    []importer.SkippedChangeset
+	dropped    []DroppedRollback
+}
+
+func readForImport(ctx context.Context, snapshot fsnapshot.Snapshot, dir string, format Format) (importReading, error) {
+	if format == FormatLiquibase {
+		return readLiquibaseForImport(ctx, snapshot, dir)
+	}
+	var read importReading
+	var err error
+	if format == FormatFlyway {
+		read.migrations, err = flywayImported(snapshot)
+	} else {
+		read.migrations, err = importedFiles(snapshot, dir, format)
+	}
+	if err != nil {
+		return importReading{}, err
+	}
+	if len(read.migrations) == 0 {
+		return importReading{}, noImportableMigrations(dir, format)
+	}
+	// The SOURCE snapshot, not the converted entries: those are up-only, so they
+	// carry no rollback at all.
+	read.dropped, err = droppedRollbackFiles(snapshot, format)
+	if err != nil {
+		return importReading{}, err
+	}
+	return read, nil
+}
+
+// importedFiles is the migrations of a layout with one migration per file.
+func importedFiles(snapshot fsnapshot.Snapshot, dir string, format Format) ([]importedMigration, error) {
+	loaded, err := loadCaptured(snapshot, dir, format)
+	if err != nil {
+		return nil, err
+	}
+	return importedFromEntries(loaded.Entries, format), nil
+}
+
+func readLiquibaseForImport(ctx context.Context, snapshot fsnapshot.Snapshot, dir string) (importReading, error) {
 	// Serialized changelogs are converted HERE rather than in loadCaptured,
 	// which is also the direct-apply reading and deliberately keeps one entry
 	// per file. A changelog carries no version in its file name, so only the
@@ -544,117 +622,86 @@ func loadCapturedForImport(ctx context.Context, snapshot fsnapshot.Snapshot, dir
 	// would otherwise fall through to the direct reading and be refused.
 	changelogs, err := snapshotLiquibaseChangelogNames(snapshot)
 	if err != nil {
-		return nil, err
+		return importReading{}, err
 	}
 	if len(changelogs) > 0 {
-		read, err := loadLiquibaseChangelogEntries(ctx, snapshot, changelogs)
-		if err != nil {
-			return nil, err
-		}
-		if err := checkDuplicateConvertedVersions(read.entries); err != nil {
-			return nil, err
-		}
-		return read.loaded(format, dir), nil
+		return readLiquibaseChangelogs(ctx, snapshot, changelogs)
 	}
-	covered, err := SumFileNames(snapshot, format)
+	covered, err := SumFileNames(snapshot, FormatLiquibase)
 	if err != nil {
-		return nil, err
+		return importReading{}, err
 	}
 	if !slices.ContainsFunc(covered, func(name string) bool {
 		return !numberedSQLFileRe.MatchString(name)
 	}) {
-		loaded, err := loadCaptured(snapshot, dir, format)
+		migrations, err := importedFiles(snapshot, dir, FormatLiquibase)
 		if err != nil {
-			return nil, err
+			return importReading{}, err
 		}
-		loaded.DroppedRollbacks, err = liquibaseNumberedRollbacks(snapshot, covered)
+		dropped, err := liquibaseNumberedRollbacks(snapshot, covered)
 		if err != nil {
-			return nil, err
+			return importReading{}, err
 		}
-		return loaded, nil
+		return importReading{migrations: migrations, dropped: dropped}, nil
 	}
-	read, err := loadConventionalLiquibaseImportEntries(ctx, snapshot, covered)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkDuplicateConvertedVersions(read.entries); err != nil {
-		return nil, err
-	}
-	return read.loaded(format, dir), nil
+	return readConventionalLiquibase(ctx, snapshot, covered)
 }
 
-// liquibaseImport is what the import reading of a Liquibase directory that
-// splits changesets produced.
-type liquibaseImport struct {
-	entries []Entry
-	skipped []importer.SkippedChangeset
-	dropped []DroppedRollback
+func noImportableMigrations(dir string, format Format) error {
+	return fmt.Errorf("no importable migration files found in %s for format %q", dir, format)
 }
 
-// loaded is the reading as a Loaded directory.
-func (r liquibaseImport) loaded(format Format, dir string) *Loaded {
-	return &Loaded{Format: format, Dir: dir, Entries: r.entries, Skipped: r.skipped, DroppedRollbacks: r.dropped}
-}
-
-func loadConventionalLiquibaseImportEntries(
+func readConventionalLiquibase(
 	ctx context.Context,
 	snapshot fsnapshot.Snapshot,
 	covered []string,
-) (liquibaseImport, error) {
+) (importReading, error) {
 	// A directory holding a serialized changelog never reaches this path: it is
-	// taken by the changelog branch of loadCapturedForImport, which refuses a
+	// taken by the changelog branch of readLiquibaseForImport, which refuses a
 	// directory mixing the two shapes rather than reading half of it.
 	parser, err := importer.ParserByName(string(FormatLiquibase))
 	if err != nil {
-		return liquibaseImport{}, err
+		return importReading{}, err
 	}
 
-	type changeset struct {
-		identity string
-		data     []byte
-	}
-	changesets := make([]changeset, 0, len(covered))
-	var skipped []importer.SkippedChangeset
-	var dropped []DroppedRollback
+	var read importReading
 	for _, name := range covered {
 		singleFile, err := fsnapshot.CaptureMatching(snapshot, func(candidate string, _ fs.DirEntry) bool {
 			return candidate == name
 		})
 		if err != nil {
-			return liquibaseImport{}, fmt.Errorf("isolate liquibase source file %s: %w", name, err)
+			return importReading{}, fmt.Errorf("isolate liquibase source file %s: %w", name, err)
 		}
 		parsed, err := parser.Parse(ctx, singleFile)
 		if err != nil {
-			return liquibaseImport{}, fmt.Errorf("parse liquibase source file %s: %w", name, err)
+			return importReading{}, fmt.Errorf("parse liquibase source file %s: %w", name, err)
 		}
-		skipped = append(skipped, parsed.Skipped...)
-		dropped = append(dropped, liquibaseSplitRollbacks(parsed.Migrations)...)
-		for _, migration := range parsed.Migrations {
-			identity := sanitizeName(migration.Name)
-			if identity == "" {
-				return liquibaseImport{}, fmt.Errorf("liquibase changeset identity %q in %s cannot be represented in an Atlas migration file name", migration.Name, name)
-			}
-			changesets = append(changesets, changeset{
-				identity: identity,
-				data:     liquibaseMigrationSQL(migration),
-			})
+		if err := read.addChangesets(parsed, name); err != nil {
+			return importReading{}, err
 		}
 	}
+	return read, nil
+}
 
-	// atlas.sum orders entries lexically, and Ptah executes a hashed Atlas
-	// directory in that order. Pad every version to the width of the final
-	// version so 10 never sorts before 2. Atlas CE accepts the resulting
-	// leading-zero versions and executes 01..11 in that order.
-	width := len(strconv.Itoa(len(changesets)))
-	entries := make([]Entry, 0, len(changesets))
-	for index, changeset := range changesets {
-		entries = append(entries, Entry{
-			Name: fmt.Sprintf("%0*d_%s.sql", width, index+1, changeset.identity),
-			Data: changeset.data,
+// addChangesets adds the changesets of parsed, which was read from source. A
+// changeset has no version: its identity becomes the description, and
+// [nameImported] numbers it.
+func (r *importReading) addChangesets(parsed *importer.ParseResult, source string) error {
+	r.skipped = append(r.skipped, parsed.Skipped...)
+	r.dropped = append(r.dropped, liquibaseSplitRollbacks(parsed.Migrations)...)
+	for _, migration := range parsed.Migrations {
+		identity := sanitizeName(migration.Name)
+		if identity == "" {
+			return fmt.Errorf(
+				"liquibase changeset identity %q in %s cannot be represented in an Atlas migration file name",
+				migration.Name, source,
+			)
+		}
+		r.migrations = append(r.migrations, importedMigration{
+			description: identity, data: liquibaseMigrationSQL(migration),
 		})
 	}
-	sortEntries(entries)
-	return liquibaseImport{entries: entries, skipped: skipped, dropped: dropped}, nil
+	return nil
 }
 
 // liquibaseMigrationSQL is the Atlas file body for one Liquibase changeset: its
@@ -704,14 +751,15 @@ func captureDir(dir string, format Format) (fsnapshot.Snapshot, error) {
 }
 
 // loadCaptured converts an already-captured source snapshot, refusing a source
-// that yields no importable migration.
+// that yields no importable migration. It takes a source whose file names do not
+// sort in the order of its versions, because the import names the files anew.
 func loadCaptured(snapshot fsnapshot.Snapshot, dir string, format Format) (*Loaded, error) {
-	loaded, err := LoadFS(snapshot, dir, format)
+	loaded, err := convertFS(snapshot, dir, format)
 	if err != nil {
 		return nil, err
 	}
 	if len(loaded.Entries) == 0 {
-		return nil, fmt.Errorf("no importable migration files found in %s for format %q", dir, format)
+		return nil, noImportableMigrations(dir, format)
 	}
 	return loaded, nil
 }
@@ -815,19 +863,32 @@ func sourceExtensionIncluded(format Format, extension string) bool {
 // atlas.sum, all six rows measured (stokaro/ptah#980).
 //
 // "Nothing to convert" is keyed on the COVERED SET being empty, not on the
-// converted entries being empty, and the difference is the whole point. The two
-// are not the same predicate: a Goose directory holding only `foo.sql` has a
-// covered set of exactly that file — the community binary applies it, as version
-// "foo" — while Ptah's converter produces no entry for it. Keying on the entries
-// would report "nothing to execute" and exit 0 for that directory, replacing a
-// loud refusal with a silent no-op that skips a migration the source tool runs.
-// Measured: on that directory the community binary creates the table and Ptah
-// must not claim there was nothing to do. So a covered set that is non-empty
-// keeps the refusal below.
+// converted entries being empty. A Goose directory holding `1_a.sql` and
+// `foo.sql` has a covered set of both files: the community binary applies the
+// second one as version "foo", while Ptah has no version to run it under. Leaving
+// it out would let apply exit 0 and status report OK for a directory with a
+// migration nobody ran, so a covered file that does not convert refuses the whole
+// directory by name.
+//
+// A converted directory runs in file-name order, so LoadFS also refuses a
+// golang-migrate or Goose directory whose names do not sort in the order those
+// tools run them.
 //
 // [LoadDir], which feeds the import (write) path, refuses an empty result
 // outright: importing nothing would write an empty target and report success.
 func LoadFS(fsys fs.FS, display string, format Format) (*Loaded, error) {
+	loaded, err := convertFS(fsys, display, format)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkNameOrderIsVersionOrder(loaded.Entries, display, format); err != nil {
+		return nil, err
+	}
+	return loaded, nil
+}
+
+// convertFS is [LoadFS] without the check of the order.
+func convertFS(fsys fs.FS, display string, format Format) (*Loaded, error) {
 	if fsys == nil {
 		return nil, fmt.Errorf("source migration filesystem is required")
 	}
@@ -835,14 +896,8 @@ func LoadFS(fsys fs.FS, display string, format Format) (*Loaded, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(entries) == 0 {
-		covered, err := SumFileNames(fsys, format)
-		if err != nil {
-			return nil, err
-		}
-		if len(covered) > 0 {
-			return nil, fmt.Errorf("no importable migration files found in %s for format %q", display, format)
-		}
+	if err := checkEveryCoveredFileConverts(fsys, display, format, entries); err != nil {
+		return nil, err
 	}
 	// External formats convert each source file to a single up-only Atlas
 	// migration whose version is the leading number of the file name. Distinct
@@ -857,6 +912,52 @@ func LoadFS(fsys fs.FS, display string, format Format) (*Loaded, error) {
 		}
 	}
 	return &Loaded{Format: format, Dir: display, Entries: entries}, nil
+}
+
+// checkEveryCoveredFileConverts refuses a directory with a file atlas.sum covers
+// and entries do not hold.
+func checkEveryCoveredFileConverts(fsys fs.FS, display string, format Format, entries []Entry) error {
+	covered, err := SumFileNames(fsys, format)
+	if err != nil {
+		return err
+	}
+	converted := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		converted[entry.Source] = struct{}{}
+	}
+	left := slices.DeleteFunc(covered, func(name string) bool {
+		_, ok := converted[name]
+		return ok
+	})
+	if len(left) == 0 {
+		return nil
+	}
+	pattern, remedy := "<number>_<name>.sql", "rename it"
+	switch format {
+	case FormatGolangMigrate:
+		pattern = "<number>_<name>.up.sql"
+	case FormatLiquibase:
+		remedy = "rename it, or convert the directory with `migrate import`, which reads each changeset"
+	}
+	return fmt.Errorf("cannot read %s in %s for format %q: a migration file is named %s, and atlas.sum covers this one, "+
+		"so it is not left out; %s", strings.Join(left, ", "), display, format, pattern, remedy)
+}
+
+// checkNameOrderIsVersionOrder refuses entries that would run in another order
+// than the source tool runs them. golang-migrate and Goose read a version as a
+// number, and 10_c.sql sorts in front of 2_b.sql.
+func checkNameOrderIsVersionOrder(entries []Entry, display string, format Format) error {
+	ordered := importedFromEntries(entries, format)
+	for i, migration := range ordered {
+		if migration.source == entries[i].Source {
+			continue
+		}
+		return fmt.Errorf("cannot run %s in the order of its versions: %s runs %s before %s, and a directory runs here in "+
+			"file-name order, which puts %s first; give every version the same number of digits, or convert the "+
+			"directory with `migrate import`, which does so",
+			display, format, migration.source, entries[i].Source, entries[i].Source)
+	}
+	return nil
 }
 
 func checkDuplicateConvertedVersions(entries []Entry) error {
@@ -1043,39 +1144,24 @@ func snapshotLiquibaseChangelogNames(fsys fs.FS) ([]string, error) {
 	return liquibaseChangelogNames(fsys, files), nil
 }
 
-// loadLiquibaseChangelogEntries reads XML, YAML and JSON changelogs through the
-// shared parser, which converts the changesets it can, refuses the constructs it
-// cannot by name, and refuses a directory mixing changelogs with formatted SQL
+// readLiquibaseChangelogs reads XML, YAML and JSON changelogs through the shared
+// parser, which converts the changesets it can, refuses the constructs it cannot
+// by name, and refuses a directory mixing changelogs with formatted SQL
 // (stokaro/ptah#1629).
-func loadLiquibaseChangelogEntries(ctx context.Context, fsys fs.FS, changelogs []string) (liquibaseImport, error) {
+func readLiquibaseChangelogs(ctx context.Context, fsys fs.FS, changelogs []string) (importReading, error) {
 	parser, err := importer.ParserByName(string(FormatLiquibase))
 	if err != nil {
-		return liquibaseImport{}, err
+		return importReading{}, err
 	}
 	parsed, err := parser.Parse(ctx, fsys)
 	if err != nil {
-		return liquibaseImport{}, err
+		return importReading{}, err
 	}
-	migrations := parsed.Migrations
-	// The same padding the conventional path applies, and for the same measured
-	// reason: atlas.sum orders entries lexically, so 10 would sort before 2
-	// without it.
-	width := len(strconv.Itoa(len(migrations)))
-	entries := make([]Entry, 0, len(migrations))
-	for index, migration := range migrations {
-		identity := sanitizeName(migration.Name)
-		if identity == "" {
-			return liquibaseImport{}, fmt.Errorf(
-				"liquibase changeset identity %q in %s cannot be represented in an Atlas migration file name",
-				migration.Name, strings.Join(changelogs, ", "))
-		}
-		entries = append(entries, Entry{
-			Name: fmt.Sprintf("%0*d_%s.sql", width, index+1, identity),
-			Data: liquibaseMigrationSQL(migration),
-		})
+	var read importReading
+	if err := read.addChangesets(parsed, strings.Join(changelogs, ", ")); err != nil {
+		return importReading{}, err
 	}
-	sortEntries(entries)
-	return liquibaseImport{entries: entries, skipped: parsed.Skipped, dropped: liquibaseSplitRollbacks(migrations)}, nil
+	return read, nil
 }
 
 func rejectUnsupportedLiquibaseChangelogs(fsys fs.FS, files []fs.DirEntry) error {
@@ -1127,9 +1213,6 @@ func loadGolangMigrateEntries(fsys fs.FS, files []fs.DirEntry) ([]Entry, error) 
 			continue
 		}
 		if match == nil {
-			if strings.HasSuffix(file.Name(), ".sql") && golangMigrateLikeRe.MatchString(file.Name()) {
-				return nil, fmt.Errorf("unsupported golang-migrate migration file name %s", file.Name())
-			}
 			continue
 		}
 		if match[3] != "up" {
@@ -1140,7 +1223,7 @@ func loadGolangMigrateEntries(fsys fs.FS, files []fs.DirEntry) ([]Entry, error) 
 			return nil, err
 		}
 		entries = append(entries, Entry{
-			Name:       match[1] + "_" + match[2] + ".sql",
+			Name:       atlasEntryName(match[1], match[2]),
 			Data:       normalizeSQL(raw),
 			Source:     file.Name(),
 			SourceData: raw,
@@ -1176,7 +1259,8 @@ func loadDirectiveSectionEntries(
 ) ([]Entry, error) {
 	var entries []Entry
 	for _, file := range files {
-		if file.IsDir() || !numberedSQLFileRe.MatchString(file.Name()) {
+		match := numberedSQLFileRe.FindStringSubmatch(file.Name())
+		if file.IsDir() || match == nil {
 			continue
 		}
 		data, err := readRawImportSQLFile(fsys, file.Name())
@@ -1187,7 +1271,9 @@ func loadDirectiveSectionEntries(
 		if err != nil {
 			return nil, err
 		}
-		entries = append(entries, Entry{Name: file.Name(), Data: up, Source: file.Name(), SourceData: data})
+		entries = append(entries, Entry{
+			Name: atlasEntryName(match[1], match[2]), Data: up, Source: file.Name(), SourceData: data,
+		})
 	}
 	sortEntries(entries)
 	return entries, nil
@@ -1844,15 +1930,13 @@ func flywaySquashedSourceVersions(names []string, covered []flywaySumFile) map[i
 	return recorded
 }
 
-// flywayEntryName renders the converted Atlas single-file name. A Flyway file
-// need not carry a description at all — V1.sql and Video.sql are both ordinary
-// migrations to Atlas CE — so the name degrades to the bare version rather than
-// growing a trailing separator with nothing after it.
+// flywayEntryName is the converted name of a file of a directly applied
+// directory. The migrator runs an Atlas directory in file-name order, and version
+// is a number, so the name holds it with as many digits as the largest one has.
+// Without the zeros a baseline, whose number is small, sorts by its first digit:
+// B1.5 is 84032, and 84032_base.sql runs after 4611686018427510315_n.sql.
 func flywayEntryName(version int64, description string) string {
-	if name := sanitizeName(description); name != "" {
-		return fmt.Sprintf("%d_%s.sql", version, name)
-	}
-	return fmt.Sprintf("%d.sql", version)
+	return atlasEntryName(fmt.Sprintf("%019d", version), sanitizeName(description))
 }
 
 // flywayAtlasVersion projects one covered Flyway file onto the int64 Atlas

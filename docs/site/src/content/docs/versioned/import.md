@@ -167,10 +167,10 @@ back, where that directory is still the source of truth. `ptah migrations
 repair` is not the route — it edits recorded state, and nothing has gone wrong.
 [Migrate from Flyway](../../migrate-from/flyway/) runs the whole sequence.
 
-The Atlas-compatible `migrate import` verb of the `ptah-compat` binary places a
-converted repeatable on a reserved version slot above every versioned migration
-instead, because an Atlas directory takes each migration's version from the
-file name.
+The Atlas-compatible `migrate import` verb of the `ptah-compat` binary gives a
+converted repeatable the number after the last versioned migration, because an
+Atlas directory takes each migration's version from the file name. It runs once,
+like the default here.
 
 ## After the import
 

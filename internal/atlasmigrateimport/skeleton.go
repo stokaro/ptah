@@ -142,22 +142,13 @@ const (
 	//
 	// The community binary accepts an omitted name and writes the version
 	// alone: `migrate new --dir-format golang-migrate` produces
-	// `20260806071553.up.sql`. Ptah refuses instead, because it cannot read that
-	// file back. Measured on 2026-08-06 over a directory holding exactly the
-	// nameless file each layout's own `migrate new` writes, hashed by the
-	// community binary and applied by both:
-	//
-	//	golang-migrate  CE 0, version "20260806071553.up"  ptah 1, "no importable migration files found"
-	//	goose           CE 0, version "20260806071553"     ptah 1, "no importable migration files found"
-	//	liquibase       CE 0, version "20260806071553"     ptah 1, "no importable migration files found"
-	//	dbmate          CE 0, version "20260806071553"     ptah 1, "no importable migration files found"
-	//	flyway          CE 0, version "20260806071553"     ptah 0, version 5438407949371077319
-	//
-	// Writing the file would therefore hand the operator a directory that this
-	// binary's own `migrate apply` refuses on four layouts out of five, and
-	// records under a different version on the fifth. Refusing to create it is
-	// exit 1 where the community binary exits 0 — the strict direction — and it
-	// is the direction to take while the readers disagree.
+	// `20260806071553.up.sql`. Ptah refuses instead, because the source tool need
+	// not run that file. golang-migrate reads a version only in front of an
+	// underscore and passes over the file, the community binary records it under
+	// the version "20260806071553.up", and Ptah refuses the directory. Goose has
+	// no version to read in a name without an underscore either. Refusing to
+	// create the file is exit 1 where the community binary exits 0 — the strict
+	// direction.
 	ErrSkeletonNameRequired = skeletonNameError("migration name is required")
 	// ErrSkeletonNameNotAnElement reports that the migration name is not usable
 	// as a single file-name element.

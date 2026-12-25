@@ -111,8 +111,27 @@ func runAtlasMigrateImport(
 	}
 	reportDroppedRollbacks(cmd, result.DroppedRollbacks)
 	reportSkippedChangesets(cmd, result.SkippedChangesets)
+	reportRenumberedVersions(cmd, result.RenumberedVersions)
 
 	return nil
+}
+
+// reportRenumberedVersions names each version the import spells in another way
+// than the source file does.
+//
+// An Atlas directory runs in file-name order, so the import changes a version
+// whose name would sort in the wrong place. A command takes the version as the
+// imported file spells it: `migrate apply --baseline 2` refuses a directory that
+// holds 02_second.sql, as the community binary does. So the operator has to learn
+// the new spelling. It goes to stderr, like the dropped rollbacks.
+func reportRenumberedVersions(cmd *cobra.Command, renumbered []atlasmigrateimport.RenumberedVersion) {
+	if len(renumbered) == 0 {
+		return
+	}
+	fmt.Fprintln(cmd.ErrOrStderr(), "warning: Atlas runs files in name order, so these versions have a new spelling:")
+	for _, version := range renumbered {
+		fmt.Fprintf(cmd.ErrOrStderr(), "  %s: %s is now %s\n", version.Path, version.From, version.To)
+	}
 }
 
 // reportSkippedChangesets names the Liquibase changesets the import left out

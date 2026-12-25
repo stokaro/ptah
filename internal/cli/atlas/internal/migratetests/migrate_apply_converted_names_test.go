@@ -41,15 +41,12 @@ func TestMigrateApplyNamesConvertedFilesAsTheDirectoryHoldsThem(t *testing.T) {
 			name:   "golang-migrate",
 			format: "golang-migrate",
 			files: map[string]string{
-				"1_a.up.sql":          "CREATE TABLE a (id int);\n",
-				"1_a.down.sql":        "DROP TABLE a;\n",
-				"000002_b_c.up.sql":   "CREATE TABLE b (id int);\n",
-				"000002_b_c.down.sql": "DROP TABLE b;\n",
+				"000001_a_b.up.sql":   "CREATE TABLE a (id int);\n",
+				"000001_a_b.down.sql": "DROP TABLE a;\n",
+				"000002_c.up.sql":     "CREATE TABLE b (id int);\n",
+				"000002_c.down.sql":   "DROP TABLE b;\n",
 			},
-			// The directory orders files by name, so 000002_b_c sorts before
-			// 1_a and is the one file the amount applies, on the pinned
-			// binary too.
-			want: "000002_b_c.up.sql |000002_b_c.up.sql ",
+			want: "000001_a_b.up.sql |000001_a_b.up.sql ",
 		},
 		{
 			name:   "goose",
