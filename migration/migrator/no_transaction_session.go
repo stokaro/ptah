@@ -320,41 +320,35 @@ func runsOthers(statement sqlserverbatch.Statement) bool {
 
 // failedStatementRunsSeveral reports whether statement, the 1-based statement
 // of body that a run with no transaction around it failed in, can have
-// committed part of its work first: on T-SQL a statement may run several
-// (sqlserverbatch.RunsSeveral), and the server commits each before the next
-// runs. Running such a statement again repeats what committed, as resuming
-// after it skips what did not, so neither is chosen for the operator. Text the
-// reader cannot read counts as such a statement, since what it runs is not
-// established. On every other dialect a statement is one, and runs whole or
-// not at all.
+// committed part of its work first (txcontrol.CommitsPart), as a T-SQL block or
+// a CALL can. Running such a statement again repeats what committed, as
+// resuming after it skips what did not, so neither is chosen for the operator.
+// An engine with query units runs a unit whole or not at all.
 func (m *Migrator) failedStatementRunsSeveral(body string, statement int) bool {
-	if !sqlserverbatch.Reads(m.connectionDialect()) {
+	if m.grammar().hasUnits() {
 		return false
 	}
-	return statementRunsSeveral(splitSQLStatementsForConnection(m.noTransactionConnection(), body), statement)
+	return statementRunsSeveral(
+		splitSQLStatementsForConnection(m.noTransactionConnection(), body), statement, m.connectionDialect())
 }
 
 // statementRunsSeveral is [Migrator.failedStatementRunsSeveral] for the
-// T-SQL statements of a body as the migrator sends them.
-func statementRunsSeveral(statements []string, statement int) bool {
-	if statement < 1 || statement > len(statements) {
-		return false
-	}
-	read, err := sqlserverbatch.Read(statements[statement-1])
-	return err != nil || sqlserverbatch.RunsSeveral(read)
+// statements of a body as the migrator sends them.
+func statementRunsSeveral(statements []string, statement int, dialect string) bool {
+	return statement >= 1 && statement <= len(statements) && txcontrol.CommitsPart(statements[statement-1], dialect)
 }
 
 // RevisionFailedStatementRunsSeveral reports whether the dirty revision
 // stopped in a statement that may have committed part of its work: the
 // statement after the ones it records applied, in a body no transaction
-// wraps, runs several statements on SQL Server, such as a BEGIN ... END block
-// or two statements with no semicolon between them. Some of them may have
-// committed before the one that failed, so `ptah migrations up --allow-dirty`
-// refuses to run the statement again, and a resume from it can repeat what
-// committed. It is false for a clean revision, for one whose statement
-// outcome is unknown ([MigrationRevision.StatementOutcomeUnknown]), for one
-// whose file is missing or now holds another statement count, and on every
-// dialect but SQL Server.
+// wraps, runs several statements, such as a BEGIN ... END block on SQL Server,
+// a CALL on MySQL, MariaDB, PostgreSQL and Oracle, or an Oracle block that runs
+// a schema statement. Some of them may have committed before the one that
+// failed, so `ptah migrations up --allow-dirty` refuses to run the statement
+// again, and a resume from it can repeat what committed. It is false for a
+// clean revision, for one whose statement outcome is unknown
+// ([MigrationRevision.StatementOutcomeUnknown]), and for one whose file is
+// missing or now holds another statement count.
 func (m *Migrator) RevisionFailedStatementRunsSeveral(revision MigrationRevision) bool {
 	if !revision.Dirty || revision.Error == "" || revision.StatementOutcomeUnknown() || revision.Applied >= revision.Total {
 		return false

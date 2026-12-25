@@ -2871,8 +2871,9 @@ func preservesUnknownStatementOutcome(ctx context.Context, failure error, txMode
 // markedStatementError is the failure of a statement the migrator marked in
 // flight before running it outside a transaction. outcomeUnknown records that
 // the failure was the connection's rather than the server's answer (see
-// [execoutcome.Unknown]), so the statement may have been applied: the mark
-// stays, and a resume refuses to run the statement again on a guess. A server
+// [execoutcome.Unknown]), or that the statement may have kept part of its rows
+// ([migratorext.PartialWrites]), so the statement may have been applied: the
+// mark stays, and a resume refuses to run the statement again on a guess. A server
 // that refused the statement answered, and its failure replaces the mark. The
 // message is the failure's own; the revision's mark says the rest.
 //

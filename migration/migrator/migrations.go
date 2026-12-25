@@ -422,23 +422,38 @@ func recordStatementProgressBefore(ctx context.Context, event StatementEvent) er
 // recordStatementProgressBefore, when that recorded a mark: only a marked
 // statement has an outcome a failure can leave unknown. A canceled run is
 // judged by preservesUnknownStatementOutcome from the context.
-func markedStatementFailure(ctx context.Context, err error) error {
+func markedStatementFailure(ctx context.Context, conn *dbschema.DatabaseConnection, statement string, err error) error {
 	hooks, _ := ctx.Value(statementProgressRecorderContextKey{}).(statementProgressHooks)
-	if hooks.before == nil || ctx.Err() != nil {
+	if hooks.before == nil {
 		return err
 	}
-	return &markedStatementError{err: err, outcomeUnknown: execoutcome.Unknown(err)}
+	return markedResumeFailure(ctx, conn, statement, err)
 }
 
 // markedResumeFailure wraps the failure of a statement a resume marked in
 // flight before it ran it, as markedStatementFailure wraps one a run marked. A
 // failure that leaves the statement's outcome unknown keeps the mark, so no
 // later run reads the statement as one that failed and runs it again.
-func markedResumeFailure(ctx context.Context, err error) error {
+func markedResumeFailure(ctx context.Context, conn *dbschema.DatabaseConnection, statement string, err error) error {
 	if ctx.Err() != nil {
 		return err
 	}
-	return &markedStatementError{err: err, outcomeUnknown: execoutcome.Unknown(err)}
+	return &markedStatementError{
+		err:            err,
+		outcomeUnknown: execoutcome.Unknown(err) || mayHaveKeptRows(ctx, conn, statement, err),
+	}
+}
+
+// mayHaveKeptRows reports whether statement, which ran on conn outside a
+// transaction and failed, may have left rows behind, by the rules of the
+// engine.
+func mayHaveKeptRows(ctx context.Context, conn *dbschema.DatabaseConnection, statement string, err error) bool {
+	writes := servicesFor(conn).PartialWrites
+	if writes == nil {
+		return false
+	}
+	tokens := significantSQLTokens(statement, databaseConnectionDialect(conn))
+	return len(tokens) > 0 && writes.MayHaveKeptRows(ctx, conn, tokens, len(statement), err)
 }
 
 func recordStatementProgressAfter(ctx context.Context, event StatementEvent) error {
@@ -1416,7 +1431,7 @@ func executeSQLStatements(ctx context.Context, conn *dbschema.DatabaseConnection
 		}
 		if err := executeSQLOn(ctx, conn, stmt); err != nil {
 			return sentStatementError(
-				fmt.Errorf("failed to execute SQL statement: %w", markedStatementFailure(ctx, explainFailedIndexBuild(ctx, conn, stmt, err))),
+				fmt.Errorf("failed to execute SQL statement: %w", markedStatementFailure(ctx, conn, stmt, explainFailedIndexBuild(ctx, conn, stmt, err))),
 				stmt,
 				i+1,
 				len(statements),
@@ -1574,12 +1589,12 @@ func runMigrationFileStatement(
 	if hooks.interceptor != nil {
 		handled, err = hooks.interceptor.ExecuteStatement(ctx, conn, event.Statement, interceptorDirectives)
 		if err != nil {
-			return migrationFileStatementError(markedStatementFailure(ctx, err), event)
+			return migrationFileStatementError(markedStatementFailure(ctx, conn, event.Statement, err), event)
 		}
 	}
 	if !handled {
 		if err := executeSQLOn(ctx, conn, event.Statement); err != nil {
-			return migrationFileStatementError(markedStatementFailure(ctx, explainFailedIndexBuild(ctx, conn, event.Statement, err)), event)
+			return migrationFileStatementError(markedStatementFailure(ctx, conn, event.Statement, explainFailedIndexBuild(ctx, conn, event.Statement, err)), event)
 		}
 	}
 	if err := recordAndObserveExecutedStatement(ctx, event); err != nil {

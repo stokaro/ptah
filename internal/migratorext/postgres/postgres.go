@@ -71,10 +71,12 @@ func YugabyteDB() migratorext.Services {
 // existing schema answers the same about the database.
 func Family() migratorext.Services {
 	return migratorext.Services{
-		Catalog:                    catalog{},
-		VersionColumn:              catalog{},
-		Owners:                     catalog{},
-		Timeouts:                   timeouts{},
+		Catalog:       catalog{},
+		VersionColumn: catalog{},
+		Owners:        catalog{},
+		Timeouts:      timeouts{},
+		// A procedure called outside a transaction may hold a COMMIT.
+		ProcedureCommits:           true,
 		ReadOnlyChecks:             true,
 		CreateChecksPrivilegeFirst: true,
 	}

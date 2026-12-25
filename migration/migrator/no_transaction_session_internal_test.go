@@ -286,7 +286,7 @@ func TestStatementRunsSeveral(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(statementRunsSeveral(body, test.statement), qt.Equals, test.want)
+			c.Assert(statementRunsSeveral(body, test.statement, "sqlserver"), qt.Equals, test.want)
 		})
 	}
 }

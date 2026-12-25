@@ -1,7 +1,8 @@
 // Package clickhouse gives migration/migrator what ClickHouse does
 // differently from what its descriptor states: the catalog queries about the
-// migrator's own tables, which ClickHouse answers from its system tables, and
-// what its own statements leave in a session.
+// migrator's own tables, which ClickHouse answers from its system tables, what
+// its own statements leave in a session, and which failed statements may have
+// kept rows.
 package clickhouse
 
 import (
@@ -20,6 +21,7 @@ func Services() migratorext.Services {
 		Dialects:       []string{platform.ClickHouse},
 		Catalog:        catalog{},
 		SessionEffects: sessionEffects{},
+		PartialWrites:  partialWrites{},
 	}
 }
 

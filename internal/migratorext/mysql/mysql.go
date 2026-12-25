@@ -22,10 +22,12 @@ import (
 // MySQL returns MySQL's services.
 func MySQL() migratorext.Services {
 	return migratorext.Services{
-		Dialects:          []string{platform.MySQL},
-		Catalog:           catalog{},
-		VersionColumn:     catalog{},
-		Timeouts:          timeouts{statementVariable: "max_execution_time", statementValue: millis},
+		Dialects:      []string{platform.MySQL},
+		Catalog:       catalog{},
+		VersionColumn: catalog{},
+		Timeouts:      timeouts{statementVariable: "max_execution_time", statementValue: millis},
+		// With autocommit on, each statement of the procedure commits.
+		ProcedureCommits:  true,
 		ReadOnlyChecks:    true,
 		AutocommitControl: true,
 		// See [migratorext.Services.AlterRunsNoUserCode].
@@ -44,10 +46,12 @@ func MySQL() migratorext.Services {
 // MariaDB returns MariaDB's services.
 func MariaDB() migratorext.Services {
 	return migratorext.Services{
-		Dialects:          []string{platform.MariaDB},
-		Catalog:           catalog{},
-		VersionColumn:     catalog{},
-		Timeouts:          timeouts{statementVariable: "max_statement_time", statementValue: seconds},
+		Dialects:      []string{platform.MariaDB},
+		Catalog:       catalog{},
+		VersionColumn: catalog{},
+		Timeouts:      timeouts{statementVariable: "max_statement_time", statementValue: seconds},
+		// With autocommit on, each statement of the procedure commits.
+		ProcedureCommits:  true,
 		ReadOnlyChecks:    true,
 		AutocommitControl: true,
 		// See [migratorext.Services.AlterRunsNoUserCode].

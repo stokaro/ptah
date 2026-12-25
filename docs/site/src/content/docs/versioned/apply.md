@@ -1581,6 +1581,14 @@ the outcome is unknown too, and the row keeps the server's error:
 | ClickHouse | `159`, `209`, `210`, `319`, `341`, `394` and `999` |
 | Oracle | `ORA-00028`, `ORA-01089`, `ORA-01092`, `ORA-02050`, `ORA-02053`, `ORA-02054`, `ORA-03113`, `ORA-03135`, `ORA-12537` and `ORA-25405` |
 
+A ClickHouse `INSERT` that failed can leave rows behind, because the server
+writes them in blocks and runs the views over the table after each block. Ptah
+records a failed statement only where the error proves that no row was written:
+the text has a syntax error, the table does not exist, or, for a MergeTree or
+Memory table with no view over it, the server refused a name in the statement or
+a value of a `VALUES` list. After any other error of an `INSERT` the outcome is
+unknown.
+
 Inspect the database before repair. Both `repair --resume-from` and `up
 --allow-dirty` refuse the row while this marker is present, because the SQL may
 already have committed and neither verb can tell. The refusal holds when the

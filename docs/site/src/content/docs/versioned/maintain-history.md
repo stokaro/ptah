@@ -210,13 +210,12 @@ YugabyteDB that kept a schema statement and undid the data ahead of it reads the
 same way, because no count describes what stayed; see
 [What a failed migration leaves](../../databases/distributed/#what-a-failed-migration-leaves).
 
-On SQL Server one statement of a migration can run several: a
-`BEGIN ... END` block, a `TRY` block with its `CATCH` block, an `EXEC` of a
-procedure, or two statements with no semicolon between them. Under
-`-- atlas:txmode none` the server commits each of them as it runs, so a
-migration that fails inside such a statement leaves the ones before the
-failure committed, and a rerun would repeat them. `ptah migrations up
---allow-dirty` refuses to run that statement again, and the hint names it:
+One statement of a migration can run several: a `CALL` or an `EXEC` of a
+procedure, a `BEGIN ... END` or `TRY` block on SQL Server, two T-SQL statements
+with no semicolon between them, or an Oracle block that runs a schema statement.
+Outside a transaction the server can commit some of them before one fails, and a
+rerun would repeat those. `ptah migrations up --allow-dirty` refuses to run that
+statement again, and the hint names it:
 finish what it left undone by hand, then run the
 `ptah migrations repair --resume-from` the hint names to run the rest, or
 record the migration with `--force` where the statement was the last one.

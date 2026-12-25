@@ -216,6 +216,13 @@ type Services struct {
 	// every statement by the words all engines share, which refuse a resume
 	// after a statement they do not know.
 	SessionEffects SessionEffects
+	// PartialWrites judges a failed statement that ran outside a transaction.
+	// Nil is an engine where a statement that failed left nothing, unless it
+	// runs several.
+	PartialWrites PartialWrites
+	// ProcedureCommits reports that a stored procedure called outside a
+	// transaction can commit part of what it does and then fail.
+	ProcedureCommits bool
 	// ReadOnlyChecks reports that the server enforces a read-only session,
 	// so a check runs in one and a statement past the static rules is still
 	// refused by something other than Ptah.
