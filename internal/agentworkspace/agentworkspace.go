@@ -22,6 +22,13 @@
 //
 // # Digests
 //
+// # Why no class reaches another's files
+//
+// A grant names a class, so a file two classes reach is written under the
+// weaker grant of the two. [Open] refuses directories that are one, or one
+// inside the other, and [Scope.CheckWritable] refuses the files no class
+// writes.
+//
 // A [Scope] answers a content address for everything it holds:
 // `sha256:<hex>` over a canonical manifest of every entry and its own hash.
 // That is what a patch binds to, what an approval refers to, and what makes a
@@ -39,7 +46,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -80,6 +89,18 @@ var (
 	// regular file: a directory, a symbolic link, a device.
 	ErrNotRegularFile = agentdiag.Sentinel(agentdiag.CodeNotRegularFile, "not a regular file")
 )
+
+// OverlapError reports two artifact classes whose directories are one, or one
+// inside the other.
+type OverlapError struct {
+	// Outer holds Inner's directory, or is the same directory.
+	Outer, Inner agentpolicy.ArtifactClass
+}
+
+func (e *OverlapError) Error() string {
+	return fmt.Sprintf("the %s artifact directory holds the %s artifact directory, "+
+		"so a grant to write one would write the other's files", e.Outer, e.Inner)
+}
 
 // ClassConfig points one artifact class at one directory.
 //
@@ -132,7 +153,8 @@ type Scope struct {
 }
 
 // Open resolves the configuration into handles, refusing anything that does not
-// resolve inside the root.
+// resolve inside the root, a directory below one no class writes, and
+// directories that overlap, with an [*OverlapError].
 //
 // Every failure here is a configuration error the operator can act on, and none
 // of them is recoverable at call time: a workspace that opened with a class
@@ -162,6 +184,9 @@ func Open(cfg Config) (*Workspace, error) {
 		}
 		workspace.scopes[class] = scope
 	}
+	if err := workspace.refuseOverlaps(); err != nil {
+		return nil, errors.Join(err, workspace.Close())
+	}
 	return workspace, nil
 }
 
@@ -174,7 +199,86 @@ func (w *Workspace) openScope(class agentpolicy.ArtifactClass, cfg ClassConfig) 
 	if err != nil {
 		return nil, fmt.Errorf("open %s directory %q: %w", class, cfg.Dir, err)
 	}
+	if err := refuseReservedDirectory(w.root.Path(), dir.Path()); err != nil {
+		return nil, errors.Join(fmt.Errorf("open %s directory %q: %w", class, cfg.Dir, err), dir.Close())
+	}
 	return &Scope{class: class, dir: dir, writable: cfg.Writable}, nil
+}
+
+// refuseReservedDirectory refuses a class directory that is a reserved
+// directory of the root, or lies below one.
+func refuseReservedDirectory(root, dir string) error {
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	resolvedDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	relative, err := filepath.Rel(resolvedRoot, resolvedDir)
+	if err != nil {
+		return err
+	}
+	for segment := range strings.SplitSeq(filepath.ToSlash(relative), "/") {
+		if reserved, ok := reservedDirectory(segment); ok {
+			return fmt.Errorf("it is inside %s, which no artifact class writes: %w", reserved, ErrUnsafePath)
+		}
+	}
+	return nil
+}
+
+// refuseOverlaps refuses two classes whose directories are one, or one inside
+// the other.
+func (w *Workspace) refuseOverlaps() error {
+	classes := w.Classes()
+	for _, outer := range classes {
+		for _, inner := range classes {
+			if outer == inner {
+				continue
+			}
+			holds, err := w.holds(w.scopes[outer], w.scopes[inner])
+			if err != nil {
+				return fmt.Errorf("compare the %s and %s directories: %w", outer, inner, err)
+			}
+			if holds {
+				return &OverlapError{Outer: outer, Inner: inner}
+			}
+		}
+	}
+	return nil
+}
+
+// holds reports whether inner is outer's directory or lies below it. It
+// compares the directories themselves, so a symbolic link or a
+// case-insensitive file system does not hide one inside the other.
+func (w *Workspace) holds(outer, inner *Scope) (bool, error) {
+	target, err := outer.dir.Stat(".")
+	if err != nil {
+		return false, err
+	}
+	root, err := w.root.Stat(".")
+	if err != nil {
+		return false, err
+	}
+	current, err := filepath.EvalSymlinks(inner.dir.Path())
+	if err != nil {
+		return false, err
+	}
+	for {
+		info, err := os.Stat(current)
+		if err != nil {
+			return false, err
+		}
+		if os.SameFile(target, info) {
+			return true, nil
+		}
+		parent := filepath.Dir(current)
+		if os.SameFile(root, info) || parent == current {
+			return false, nil
+		}
+		current = parent
+	}
 }
 
 // Close releases every handle. Releasing twice is a no-op, so a deferred Close
@@ -420,6 +524,61 @@ func (s *Scope) Stat(relative string) (fs.FileInfo, error) {
 // will act on.
 func (s *Scope) ResolvePath(relative string) (string, error) {
 	return validateRelativePath(relative)
+}
+
+// CheckWritable refuses a path no class writes through this scope. clean is a
+// path [Scope.ResolvePath] returned.
+//
+// It refuses a path below .git or .ptah, one through anything but real
+// directories, since a symbolic link can lead into those or into another
+// class, and, for every class but migrations, one in a directory that holds a
+// migration integrity file.
+func (s *Scope) CheckWritable(clean string) error {
+	segments := strings.Split(clean, "/")
+	for _, segment := range segments {
+		if reserved, ok := reservedDirectory(segment); ok {
+			return fmt.Errorf("path %q writes below %s, which no artifact class writes: %w",
+				clean, reserved, ErrUnsafePath)
+		}
+	}
+	for depth := 1; depth < len(segments); depth++ {
+		parent := strings.Join(segments[:depth], "/")
+		info, err := s.dir.Lstat(parent)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("path %q goes through %q, which is not a directory: %w",
+				clean, parent, ErrUnsafePath)
+		}
+	}
+	if s.class == agentpolicy.ClassMigrations {
+		return nil
+	}
+	return s.refuseMigrationDirectory(clean)
+}
+
+// refuseMigrationDirectory refuses a path whose directory holds a migration
+// integrity file: its files are migrations, which only that class writes,
+// whether or not the session names their directory.
+func (s *Scope) refuseMigrationDirectory(clean string) error {
+	entries, err := fs.ReadDir(s.dir.FS(), path.Dir(clean))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if name, ok := IntegrityFileName(entry.Name()); ok {
+			return fmt.Errorf("path %q is beside %s, so it is in a migration directory, "+
+				"which only the migrations artifact writes: %w", clean, name, ErrUnsafePath)
+		}
+	}
+	return nil
 }
 
 // Parent returns the directory handle a name's parent lives in, opening

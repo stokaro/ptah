@@ -51,6 +51,23 @@ ptah mcp --workspace . --migrations-dir ./migrations --dialect postgres \
 requires its directory flag. A class you do not name cannot be written,
 regardless of the model's request.
 
+Give each class a directory of its own. `ptah mcp` and `ptah assist` do not
+start when two artifact directories are the same or one is inside the other,
+such as `--schema-dir db` with `--migrations-dir db/migrations`, and the error
+names both flags. A grant for one would otherwise write the other's files.
+
+Some files no class writes:
+
+- anything below `.git` or `.ptah`, and no artifact directory can be inside
+  them;
+- `ptah.sum` and `atlas.sum`. Ptah rewrites the integrity file after a
+  migration patch;
+- for `schema` and `tests`, any file in a directory that holds `ptah.sum` or
+  `atlas.sum`, because it is a migration directory even when
+  `--migrations-dir` does not name it.
+
+A patch also cannot write through a symbolic link to a directory.
+
 ## Configure database inspection
 
 The operator supplies the connection and class; the model never supplies or

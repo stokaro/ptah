@@ -156,7 +156,7 @@ func build(cmd *cobra.Command, opts *Options, openRecorder auditOpener) (*agenta
 		Dialect: dialect,
 	})
 	if err != nil {
-		return nil, noop, err
+		return nil, noop, nameOverlappingFlags(opts, err)
 	}
 	closeWorkspace := func() { _ = workspace.Close() }
 
@@ -330,6 +330,23 @@ func resolveClasses(opts *Options) (map[agentpolicy.ArtifactClass]agentworkspace
 		}
 	}
 	return classes, nil
+}
+
+// nameOverlappingFlags names the two directory flags whose directories
+// overlap, and returns any other error unchanged.
+func nameOverlappingFlags(opts *Options, err error) error {
+	var overlap *agentworkspace.OverlapError
+	if !errors.As(err, &overlap) {
+		return err
+	}
+	flags := map[agentpolicy.ArtifactClass]struct{ name, dir string }{
+		agentpolicy.ClassMigrations: {MigrationsDirFlag, opts.MigrationsDir},
+		agentpolicy.ClassSchema:     {SchemaDirFlag, opts.SchemaDir},
+		agentpolicy.ClassTests:      {TestsDirFlag, opts.TestsDir},
+	}
+	outer, inner := flags[overlap.Outer], flags[overlap.Inner]
+	return fmt.Errorf("--%s %q and --%s %q overlap: %w; give each a directory outside the other",
+		outer.name, outer.dir, inner.name, inner.dir, err)
 }
 
 // writableClasses parses --allow-write, refusing a class this build does not

@@ -5,6 +5,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"unicode"
 
 	"ptah.run/internal/pathguard"
 )
@@ -22,6 +23,69 @@ var reservedWindowsNames = []string{
 	"CON", "PRN", "AUX", "NUL",
 	"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
 	"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+}
+
+// reservedDirectories are the directories no artifact class writes: Git runs
+// the commands its configuration names, and .ptah holds the agent policy, the
+// approval keys and the audit record.
+var reservedDirectories = []string{".git", ".ptah"}
+
+// integrityFileNames are the names of a migration directory's integrity file.
+var integrityFileNames = []string{"ptah.sum", "atlas.sum"}
+
+// ignorableRunes are the code points HFS+ drops from a name before it looks it
+// up, so a name holding one opens the file without it.
+var ignorableRunes = &unicode.RangeTable{R16: []unicode.Range16{
+	{Lo: 0x200c, Hi: 0x200f, Stride: 1},
+	{Lo: 0x202a, Hi: 0x202e, Stride: 1},
+	{Lo: 0x206a, Hi: 0x206f, Stride: 1},
+	{Lo: 0xfeff, Hi: 0xfeff, Stride: 1},
+}}
+
+// openedName is the name a file system may open for segment: without the code
+// points HFS+ ignores, without an NTFS stream suffix and trailing dots and
+// spaces, in lower case.
+func openedName(segment string) string {
+	name := strings.Map(func(char rune) rune {
+		if unicode.Is(ignorableRunes, char) {
+			return -1
+		}
+		return char
+	}, segment)
+	name, _, _ = strings.Cut(name, ":")
+	return FoldKey(strings.TrimRight(name, ". "))
+}
+
+// reservedDirectory reports the reserved directory segment names, including
+// the short name NTFS gives it, such as GIT~1.
+func reservedDirectory(segment string) (string, bool) {
+	name := openedName(segment)
+	for _, reserved := range reservedDirectories {
+		short, number, isShort := strings.Cut(name, "~")
+		if name == reserved || isShort && short == strings.TrimPrefix(reserved, ".") && isDigits(number) {
+			return reserved, true
+		}
+	}
+	return "", false
+}
+
+func isDigits(text string) bool {
+	return text != "" && strings.Trim(text, "0123456789") == ""
+}
+
+// IntegrityFileName reports the migration integrity file segment names, however
+// a file system would spell it.
+func IntegrityFileName(segment string) (string, bool) {
+	name := openedName(segment)
+	if slices.Contains(integrityFileNames, name) {
+		return name, true
+	}
+	return "", false
+}
+
+// IntegrityFileNames lists the names of a migration directory's integrity file.
+func IntegrityFileNames() []string {
+	return slices.Clone(integrityFileNames)
 }
 
 // maxSegmentBytes is the longest single path component. 255 is the limit almost

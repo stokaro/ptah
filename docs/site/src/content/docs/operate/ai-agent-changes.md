@@ -85,7 +85,9 @@ Ptah runs gates before and after the write:
 | `schema` | schema loads, validates, and renders for the configured dialect |
 | `tests` | every declarative test file parses |
 
-Migration patches cannot write `ptah.sum`; Ptah refreshes it after the patch.
+No patch can write `ptah.sum` or `atlas.sum`; Ptah refreshes the integrity file
+after a migration patch.
+
 The apply response reports baseline and verification results plus diagnostics
 introduced or resolved by this patch.
 
