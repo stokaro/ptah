@@ -158,7 +158,7 @@ CREATE TRIGGER v_ins INSTEAD OF INSERT ON v BEGIN INSERT INTO users (id, email) 
 `
 	dir := c.TempDir()
 	path := filepath.Join(dir, "live.db")
-	execSQLite(c, path, schema)
+	sqliteExec(c, path, schema)
 	file := filepath.Join(dir, "schema.sql")
 	c.Assert(os.WriteFile(file, []byte(schema), 0o600), qt.IsNil)
 
@@ -167,7 +167,7 @@ CREATE TRIGGER v_ins INSTEAD OF INSERT ON v BEGIN INSERT INTO users (id, email) 
 
 	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 	c.Assert(applied.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
-	execSQLite(c, path, "INSERT INTO v (id, email) VALUES (7, 'x')")
+	sqliteExec(c, path, "INSERT INTO v (id, email) VALUES (7, 'x')")
 	c.Assert(countIn(c, "sqlite://"+filepath.ToSlash(path), "SELECT count(*) FROM users WHERE id = 7"), qt.Equals, 1)
 }
 
