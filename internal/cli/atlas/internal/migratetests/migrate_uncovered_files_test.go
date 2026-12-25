@@ -18,9 +18,9 @@ type uncoveredFileRow struct {
 }
 
 // uncoveredFileRows are directories with a file the source tool runs and atlas.sum
-// does not cover. The Flyway rows were measured with Flyway 13.15.0 on H2, the
-// Liquibase row with Liquibase 5.0.4, and golang-migrate takes any extension in its
-// file name pattern.
+// does not cover. The Flyway rows were measured with Flyway 13.15.0, the Liquibase
+// row with Liquibase 5.0.4, and golang-migrate takes any extension in its file name
+// pattern.
 func uncoveredFileRows() []uncoveredFileRow {
 	const (
 		a         = "CREATE TABLE a (id int);\n"
@@ -46,7 +46,7 @@ func uncoveredFileRows() []uncoveredFileRow {
 	}, {
 		name: "Flyway, a version the baseline precedes as a number alone", format: "flyway",
 		files: map[string]string{"B2__a.sql": a, "V10__b.sql": b},
-		want:  `Flyway runs it after the baseline B2__a\.sql, .*give both versions the same number of digits`,
+		want:  `Flyway runs it, and atlas\.sum leaves it out behind the baseline B2__a\.sql, .*give both versions the same number of digits`,
 	}, {
 		name: "Liquibase, extension in capitals", format: "liquibase",
 		files: map[string]string{"1_a.sql": liquibase + "1\n" + a, "2_b.SQL": "\n" + liquibase + "2\n" + b},

@@ -13,9 +13,8 @@ import (
 )
 
 // atlas.sum covers a file by its name, and the tool that owns the layout has a rule
-// of its own. This file holds what the two leave between them: a file the tool runs
-// and atlas.sum does not cover refuses the directory, and an import names each other
-// SQL file it leaves behind.
+// of its own. This file compares the two: a directory where they select other files is
+// refused, and an import names each other SQL file it leaves behind.
 
 // flywayMigrationNameRe takes the names Flyway runs. It reads the extension in any
 // case and the prefix as it is spelled, measured with Flyway 13.15.0.
@@ -25,17 +24,51 @@ var flywayMigrationNameRe = regexp.MustCompile(`^(?:[VB][0-9]+(?:[._][0-9]+)*|R)
 // of formatted SQL. Liquibase 5.0.4 reads such a file under .SQL too.
 var liquibaseFormattedRe = regexp.MustCompile(`(?i)^\s*--\s*liquibase formatted sql`)
 
+// sourceFiles are the files of a source directory as the tool that owns it and
+// atlas.sum select them. Flyway and Atlas start from one baseline and leave out the
+// versions it holds, but Flyway compares versions as numbers and Atlas as text, so
+// behind B2 Atlas leaves out V10. Measured with Flyway 13.15.0.
+type sourceFiles struct {
+	fsys   fs.FS
+	format Format
+	// names are all files in walk order, and covered the ones atlas.sum covers.
+	names, covered []string
+	// baseline is the file Flyway starts a new database from, nil without one.
+	baseline *flywaySumFile
+}
+
+func readSourceFiles(fsys fs.FS, format Format) (sourceFiles, error) {
+	covered, err := SumFileNames(fsys, format)
+	if err != nil {
+		return sourceFiles{}, err
+	}
+	names, err := sourceTreeNames(fsys, format)
+	if err != nil {
+		return sourceFiles{}, err
+	}
+	files := sourceFiles{fsys: fsys, format: format, names: names, covered: covered}
+	if format == FormatFlyway {
+		// Of two baselines with one version, which Flyway refuses, the covered one
+		// comes first here.
+		files.baseline = flywayFirstBaseline(slices.Concat(covered, names))
+	}
+	return files, nil
+}
+
 // checkToolRunsNoUncoveredFile refuses a directory with a file the source tool runs
 // and atlas.sum does not cover. Such a file has no checksum and no place in the
 // order, so it does not run here, and leaving it out would report a complete run.
 // The community binary leaves it out and exits 0.
 func checkToolRunsNoUncoveredFile(fsys fs.FS, display string, format Format) error {
-	names, covered, err := uncoveredNames(fsys, format)
+	files, err := readSourceFiles(fsys, format)
 	if err != nil {
 		return err
 	}
-	for _, name := range names {
-		reason, err := whyToolRuns(fsys, format, name, covered)
+	for _, name := range files.names {
+		if slices.Contains(files.covered, name) {
+			continue
+		}
+		reason, err := files.whyToolRuns(name)
 		if err != nil {
 			return err
 		}
@@ -46,42 +79,24 @@ func checkToolRunsNoUncoveredFile(fsys fs.FS, display string, format Format) err
 	return nil
 }
 
-// uncoveredNames returns the files of fsys that atlas.sum does not cover, in walk
-// order, and the ones it does.
-func uncoveredNames(fsys fs.FS, format Format) (names, covered []string, err error) {
-	covered, err = SumFileNames(fsys, format)
-	if err != nil {
-		return nil, nil, err
-	}
-	names, err = sourceTreeNames(fsys, format)
-	if err != nil {
-		return nil, nil, err
-	}
-	names = slices.DeleteFunc(names, func(name string) bool { return slices.Contains(covered, name) })
-	return names, covered, nil
-}
-
 // renameUncovered ends the reason for a file whose extension keeps it out of
 // atlas.sum.
 const renameUncovered = "; rename the file, or move it out of the directory"
 
 // whyToolRuns says why the source tool runs the uncovered file name, and what to do
 // about it. It returns "" for a file the tool does not run.
-func whyToolRuns(fsys fs.FS, format Format, name string, covered []string) (string, error) {
-	switch format {
-	case FormatGolangMigrate:
+func (f sourceFiles) whyToolRuns(name string) (string, error) {
+	switch {
+	case f.format == FormatFlyway:
+		return f.whyFlywayRuns(name), nil
+	case f.format == FormatGolangMigrate:
 		match := golangMigrateFileRe.FindStringSubmatch(name)
 		if match != nil && match[3] == "up" {
 			return "golang-migrate runs it as version " + match[1] + " whatever stands behind .up, and " +
 				"atlas.sum covers <number>_<name>.up.sql alone" + renameUncovered, nil
 		}
-	case FormatFlyway:
-		return whyFlywayRuns(name, covered), nil
-	case FormatLiquibase:
-		if !hasSQLExtension(name) {
-			return "", nil
-		}
-		data, err := readRawImportSQLFile(fsys, name)
+	case f.format == FormatLiquibase && hasSQLExtension(name):
+		data, err := readRawImportSQLFile(f.fsys, name)
 		if err != nil {
 			return "", err
 		}
@@ -92,31 +107,84 @@ func whyToolRuns(fsys fs.FS, format Format, name string, covered []string) (stri
 	return "", nil
 }
 
-func whyFlywayRuns(name string, covered []string) string {
-	base := path.Base(name)
-	if flywayfile.CallbackRunsOnMigrate(base) {
+func (f sourceFiles) whyFlywayRuns(name string) string {
+	if flywayfile.CallbackRunsOnMigrate(path.Base(name)) {
 		return "Flyway runs this callback around its migrations, and Ptah runs no callback; " +
 			"put its SQL into a migration, or move the file out of the directory"
 	}
-	if !flywayMigrationNameRe.MatchString(base) {
+	file, ok := parseFlywayMigration(name)
+	switch {
+	case !ok || !f.flywayRuns(file):
 		return ""
-	}
-	file, ok := parseFlywaySumFile(name)
-	if !ok {
+	case path.Ext(name) != ".sql":
 		return "Flyway runs it, and atlas.sum covers .sql alone" + renameUncovered
+	case file.kind == flywaySumBaseline:
+		return fmt.Sprintf("Flyway starts from it, its highest baseline, and atlas.sum covers %s in its place%s",
+			f.covered[0], comparedAsText)
+	default:
+		// Nothing but a baseline takes a versioned .sql file out of atlas.sum.
+		baseline, _ := parseFlywaySumFile(f.covered[0])
+		return fmt.Sprintf("Flyway runs it, and atlas.sum leaves it out behind the baseline %s%s",
+			f.covered[0], whyAtlasDiffers(file, baseline))
 	}
-	if file.kind != flywaySumVersioned || len(covered) == 0 {
-		return ""
+}
+
+const comparedAsText = ", because it compares the versions as text; give both versions the same number of digits"
+
+// whyAtlasDiffers ends the reason for a file that Atlas and Flyway put on different
+// sides of baseline, with what to do. Where the two are in different directories,
+// Atlas can compare a path with a version.
+func whyAtlasDiffers(file, baseline flywaySumFile) string {
+	if (file.version > baseline.version) != (compareFlywayNumbers(file, baseline) > 0) {
+		return comparedAsText
 	}
-	// Atlas compares the versions as text, so B2 leaves out V10. A baseline is the
-	// first file of the covered set, and there is at most one.
-	baseline, ok := parseFlywaySumFile(covered[0])
-	if !ok || baseline.kind != flywaySumBaseline ||
-		compareFlywaySumVersions(file.components, baseline.components) <= 0 {
-		return ""
+	return ", because it compares the path of one with the version of the other; put both files into one directory"
+}
+
+// flywayRuns reports whether Flyway runs file on a new database.
+func (f sourceFiles) flywayRuns(file flywaySumFile) bool {
+	switch {
+	case file.kind == flywaySumRepeatable || f.baseline == nil:
+		return true
+	case file.kind == flywaySumBaseline:
+		return file.name == f.baseline.name
+	default:
+		return compareFlywayNumbers(file, *f.baseline) > 0
 	}
-	return fmt.Sprintf("Flyway runs it after the baseline %s, and atlas.sum leaves it out, because it compares the two "+
-		"versions as text; give both versions the same number of digits", covered[0])
+}
+
+// flywayFirstBaseline returns the baseline with the highest version, which is where
+// Flyway starts a new database.
+func flywayFirstBaseline(names []string) *flywaySumFile {
+	var highest *flywaySumFile
+	for _, name := range names {
+		file, ok := parseFlywayMigration(name)
+		if ok && file.kind == flywaySumBaseline && (highest == nil || compareFlywayNumbers(file, *highest) > 0) {
+			highest = &file
+		}
+	}
+	return highest
+}
+
+// parseFlywayMigration parses a file that Flyway takes for a migration.
+func parseFlywayMigration(name string) (flywaySumFile, bool) {
+	if !flywayMigrationNameRe.MatchString(path.Base(name)) {
+		return flywaySumFile{}, false
+	}
+	file, ok := parseFlywaySumFile(strings.TrimSuffix(name, path.Ext(name)) + ".sql")
+	file.name = name
+	return file, ok
+}
+
+// compareFlywayNumbers compares two versions as Flyway does, for which 2 and 2.0 are
+// one version. [compareFlywaySumVersions] is the order of atlas.sum.
+func compareFlywayNumbers(a, b flywaySumFile) int {
+	length := max(len(a.components), len(b.components))
+	return compareFlywaySumVersions(padFlywayVersion(a.components, length), padFlywayVersion(b.components, length))
+}
+
+func padFlywayVersion(components []int64, length int) []int64 {
+	return append(slices.Clone(components), make([]int64, length-len(components))...)
 }
 
 // LeftOutFile is one SQL file of the source directory that an import does not carry
@@ -133,16 +201,16 @@ type LeftOutFile struct {
 // rollback, in walk order. The source tool runs none of them on a new database:
 // [checkToolRunsNoUncoveredFile] refuses the directory otherwise.
 func leftOutFiles(fsys fs.FS, format Format) ([]LeftOutFile, error) {
-	names, covered, err := uncoveredNames(fsys, format)
+	files, err := readSourceFiles(fsys, format)
 	if err != nil {
 		return nil, err
 	}
 	var left []LeftOutFile
-	for _, name := range names {
-		if !hasSQLExtension(name) {
+	for _, name := range files.names {
+		if !hasSQLExtension(name) || slices.Contains(files.covered, name) {
 			continue
 		}
-		if reason := whyLeftOut(format, name, covered); reason != "" {
+		if reason := whyLeftOut(format, name, files.covered); reason != "" {
 			left = append(left, LeftOutFile{Path: name, Reason: reason})
 		}
 	}

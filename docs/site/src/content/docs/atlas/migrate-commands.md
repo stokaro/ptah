@@ -1277,11 +1277,29 @@ and `migrate validate` write and check the same `atlas.sum` as Atlas.
 | `2_b.up.pgsql`, `2_b.up.SQL` | golang-migrate runs it as version 2: it takes any extension. |
 | `V2__b.SQL`, `R__views.SQL` | Flyway reads the extension in any letter case. |
 | `beforeMigrate.sql`, `afterMigrate__log.sql` | Flyway runs the callback around the migrations. |
-| `V10__c.sql` beside the baseline `B2__base.sql` | Flyway runs version 10 after the baseline. Atlas compares the two as text, where `10` sorts in front of `2`. |
 | `changelog.SQL` that starts with `--liquibase formatted sql` | Liquibase runs its changesets. |
 
 Rename the file, or move it out of the directory. Put the SQL of a callback into a
 migration.
+
+#### A Flyway baseline beside versions of another width
+
+On a new database Flyway starts from the highest baseline and runs the versions
+above it. It compares versions as numbers. Atlas compares them as text, where `10`
+sorts in front of `2`, so it leaves out a file that Flyway runs:
+
+| Directory | Flyway runs | Atlas runs |
+| --- | --- | --- |
+| `B2__base.sql`, `V10__c.sql` | 2, 10 | 2 |
+| `B6__a.sql`, `B11__b.sql` | 11 | 6 |
+
+Ptah refuses such a directory on `migrate apply`, `status`, `lint` and `import`, and
+names the file and the baseline. Give the versions the same number of digits, such
+as `B02` and `V10`.
+
+The opposite case runs as in Atlas: `V2__b.sql` beside `B10__base.sql` is in
+`atlas.sum`, so it runs after the baseline. Flyway leaves it out, because the baseline
+holds it. Move the versions that a baseline replaces out of the directory.
 
 #### The script configuration of a Flyway migration
 

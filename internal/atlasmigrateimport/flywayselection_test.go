@@ -338,8 +338,8 @@ func TestLoadFSFlywayConsumesExactlyTheCoveredSet(t *testing.T) {
 }
 
 // TestLoadFSFlyway_FileOutsideTheCoveredSet_FailurePath holds the files that Flyway
-// runs and the covered set lacks. Neither side of that set can take the file: it has
-// no checksum, and leaving it out reports a complete run.
+// 13.15.0 runs and the covered set lacks. Neither side of that set can take the file:
+// it has no checksum, and leaving it out reports a complete run.
 func TestLoadFSFlyway_FileOutsideTheCoveredSet_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -356,14 +356,22 @@ func TestLoadFSFlyway_FileOutsideTheCoveredSet_FailurePath(t *testing.T) {
 		name:    "a version that is above the baseline as a number alone",
 		files:   []string{"B2__base.sql", "V10__x.sql", "V3__y.sql"},
 		covered: []string{"B2__base.sql", "V3__y.sql"},
-		wantErr: `cannot run V10__x\.sql in migrations for format "flyway": Flyway runs it after the baseline B2__base\.sql, .*`,
+		wantErr: `cannot run V10__x\.sql in migrations for format "flyway": Flyway runs it, and atlas\.sum leaves it out ` +
+			`behind the baseline B2__base\.sql, because it compares the versions as text; give both versions the same number of digits`,
+	}, {
+		name:    "a higher baseline",
+		files:   []string{"B11__b.sql", "B6__a.sql", "V10__c.sql", "V12__d.sql", "V7__e.sql"},
+		covered: []string{"B6__a.sql", "V7__e.sql"},
+		wantErr: `cannot run B11__b\.sql in migrations for format "flyway": Flyway starts from it, its highest baseline, and ` +
+			`atlas\.sum covers B6__a\.sql in its place, because it compares the versions as text; .*`,
 	}, {
 		// A baseline below the top level also takes out files in a directory
 		// whose name sorts in front of its version.
 		name:    "a version in front of a nested baseline",
 		files:   []string{"4dir/V9__x.sql", "B5__base.sql"},
 		covered: []string{"B5__base.sql"},
-		wantErr: `cannot run 4dir/V9__x\.sql in migrations for format "flyway": Flyway runs it after the baseline B5__base\.sql, .*`,
+		wantErr: `cannot run 4dir/V9__x\.sql in migrations for format "flyway": Flyway runs it, and atlas\.sum leaves it out ` +
+			`behind the baseline B5__base\.sql, because it compares the path of one with the version of the other; put both files into one directory`,
 	}}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

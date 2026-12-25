@@ -61,6 +61,10 @@ func TestNextVersions_HappyPath(t *testing.T) {
 		files: []string{"3001_a.sql", "3099_b.sql"},
 		count: 1, want: []string{"3100"},
 	}, {
+		name: "a version that is larger than the time and sorts in front of it", format: atlasmigrateimport.FormatGoose,
+		files: []string{"10000000000000000_a.sql"},
+		count: 1, want: []string{"10000000000000001"},
+	}, {
 		name: "Liquibase", format: atlasmigrateimport.FormatLiquibase,
 		files: []string{"5_a.sql"},
 		count: 1, want: []string{"6"},
