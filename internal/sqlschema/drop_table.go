@@ -235,7 +235,7 @@ func removeTable(target alterTarget) {
 		})
 	}
 	target.keys.forgetTable(target.qualified)
-	maps.DeleteFunc(target.document.renamedSerials, func(column serialColumn, _ string) bool {
+	maps.DeleteFunc(target.document.serialSequences, func(column serialColumn, _ string) bool {
 		return column.table == target.structName
 	})
 	for _, database := range target.databases {

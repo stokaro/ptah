@@ -133,8 +133,10 @@ type storedNames struct {
 	// stores exactly; see [sharedNameKey].
 	sameName func(string) string
 	// serials is the sequence the server builds for each serial column, which
-	// it numbers where a relation holds the plain name.
-	serials map[serialColumn]string
+	// it numbers where a relation holds the plain name. It is keyed by the
+	// column's declaration, since a later statement may declare another column
+	// under the same name.
+	serials map[*ast.ColumnNode]string
 }
 
 type storedEntry struct {
@@ -181,7 +183,7 @@ func newStoredNames(sourcePlatform string, folding catalog.NameFolding) *storedN
 		spaces:         make(map[string]map[string]storedEntry),
 		skipped:        make(map[ast.Node]bool),
 		sharedOnly:     !cutsNames(sourcePlatform),
-		serials:        make(map[serialColumn]string),
+		serials:        make(map[*ast.ColumnNode]string),
 	}
 	if names.sharedOnly {
 		names.sameName = sharedNameKey(sourcePlatform, folding)
@@ -1120,16 +1122,9 @@ func (s *storedNames) claimColumnSequence(table relation, column *ast.ColumnNode
 		name := pgname.Constraint(table.stored, []string{stored}, "seq", s.taken(relationSpace, table.schema))
 		s.claimDerived(relationSpace, table.schema, "sequence", name, owned)
 		if isSerialType(column.Type) {
-			s.serials[serialColumn{table: table.tableKey(), column: stored}] = name
+			s.serials[column] = name
 		}
 	}
-}
-
-// serialSequence is the name of the sequence built for the serial column of the
-// table in schema, or "" for a column this read did not declare.
-func (s *storedNames) serialSequence(schema, table, column string) string {
-	key := relation{schema: s.nameKey(cmp.Or(schema, s.defaultSchema)), stored: s.nameKey(table)}.tableKey()
-	return s.serials[serialColumn{table: key, column: storedIdentifier(s.sourcePlatform, column)}]
 }
 
 // identitySequenceName reads the SEQUENCE NAME an identity column's options

@@ -243,27 +243,44 @@ func (t alterTarget) expandSerialColumn(field *schemamodel.Field, operation *ast
 // the one it was declared with, numbered where a relation held the plain name,
 // and kept when the column is renamed.
 func (t alterTarget) serialSequenceName(field *schemamodel.Field) string {
-	if name, ok := t.document.renamedSerials[serialColumn{table: t.structName, column: field.Name}]; ok {
+	if name, ok := t.document.serialSequences[serialColumn{table: t.structName, column: field.Name}]; ok {
 		return name
-	}
-	if t.document.names != nil {
-		if name := t.document.names.serialSequence(t.table.Schema, t.table.Name, field.Name); name != "" {
-			return name
-		}
 	}
 	return pgname.Sequence(t.table.Name, field.Name)
 }
 
-// keepSerialSequence records the sequence of a serial column under the name the
-// column is renamed to.
+// keepSerialSequence moves the sequence of a serial column to the name the
+// column is renamed to, and leaves none under the old name.
 func (t alterTarget) keepSerialSequence(field *schemamodel.Field, newName string) {
-	if !isSerialType(field.Type) {
+	old := serialColumn{table: t.structName, column: field.Name}
+	name := ""
+	if isSerialType(field.Type) {
+		name = t.serialSequenceName(field)
+	}
+	delete(t.document.serialSequences, old)
+	t.document.setSerialSequence(serialColumn{table: t.structName, column: newName}, name)
+}
+
+// declareSerialSequence records the sequence of the column a statement
+// declares, which the pass over the file's names numbered as the server does.
+func (d *Document) declareSerialSequence(table, column string, declaration *ast.ColumnNode) {
+	key := serialColumn{table: table, column: column}
+	delete(d.serialSequences, key)
+	if d.names != nil {
+		d.setSerialSequence(key, d.names.serials[declaration])
+	}
+}
+
+// setSerialSequence records name as the sequence of the column, and nothing for
+// an empty name.
+func (d *Document) setSerialSequence(column serialColumn, name string) {
+	if name == "" {
 		return
 	}
-	if t.document.renamedSerials == nil {
-		t.document.renamedSerials = make(map[serialColumn]string)
+	if d.serialSequences == nil {
+		d.serialSequences = make(map[serialColumn]string)
 	}
-	t.document.renamedSerials[serialColumn{table: t.structName, column: newName}] = t.serialSequenceName(field)
+	d.serialSequences[column] = name
 }
 
 // nextvalDefault is the default that draws from the sequence name in schema.

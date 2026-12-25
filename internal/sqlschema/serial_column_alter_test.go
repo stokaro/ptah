@@ -119,6 +119,30 @@ func TestRead_AlterColumnOfASerialColumn_HappyPath(t *testing.T) {
 			want:    []string{`k bigint NOT NULL default="" ` + drawn, "sequence t_id_seq integer OWNED BY t.k"},
 		},
 		{
+			// The server numbers the new column's sequence, since the renamed
+			// column still holds the plain name.
+			name:    "a column added under a renamed column's old name",
+			dialect: platform.Postgres,
+			sql: "CREATE TABLE t (id serial);\nALTER TABLE t RENAME COLUMN id TO k;\nALTER TABLE t ADD COLUMN id serial;\n" +
+				"ALTER TABLE t ALTER COLUMN id TYPE bigint;\nALTER TABLE t ALTER COLUMN k TYPE bigint;",
+			want: []string{
+				`k bigint NOT NULL default="" ` + drawn,
+				"sequence t_id_seq1 integer OWNED BY t.id",
+				"sequence t_id_seq integer OWNED BY t.k",
+			},
+		},
+		{
+			name:    "a column added under a name two renames left",
+			dialect: platform.Postgres,
+			sql: "CREATE TABLE t (id serial);\nALTER TABLE t RENAME COLUMN id TO k;\nALTER TABLE t RENAME COLUMN k TO m;\n" +
+				"ALTER TABLE t ADD COLUMN k serial;\nALTER TABLE t ALTER COLUMN k TYPE bigint;\nALTER TABLE t ALTER COLUMN m TYPE bigint;",
+			want: []string{
+				`m bigint NOT NULL default="" ` + drawn,
+				"sequence t_k_seq integer OWNED BY t.k",
+				"sequence t_id_seq integer OWNED BY t.m",
+			},
+		},
+		{
 			name:    "a column added again after a rename takes its own sequence",
 			dialect: platform.Postgres,
 			sql: "CREATE TABLE t (id serial);\nALTER TABLE t RENAME COLUMN id TO k;\nALTER TABLE t DROP COLUMN k;\n" +

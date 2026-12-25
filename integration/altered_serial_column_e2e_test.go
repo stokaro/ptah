@@ -67,6 +67,11 @@ var alteredSerialSchemas = []struct{ name, sql string }{
 		sql:  "CREATE TABLE t (id serial, a int);\nALTER TABLE t RENAME COLUMN id TO k;\nALTER TABLE t ALTER COLUMN k TYPE bigint;\n",
 	},
 	{
+		name: "a column added under a renamed column's old name",
+		sql: "CREATE TABLE t (id serial, a int);\nALTER TABLE t RENAME COLUMN id TO k;\nALTER TABLE t ADD COLUMN id serial;\n" +
+			"ALTER TABLE t ALTER COLUMN id TYPE bigint;\nALTER TABLE t ALTER COLUMN k TYPE bigint;\n",
+	},
+	{
 		name: "a column ADD COLUMN adds",
 		sql:  "CREATE TABLE t (a int);\nALTER TABLE t ADD COLUMN id smallserial;\nALTER TABLE t ALTER COLUMN id TYPE integer;\n",
 	},

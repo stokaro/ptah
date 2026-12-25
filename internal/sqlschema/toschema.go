@@ -955,6 +955,7 @@ func appendCreateTable(
 	for _, column := range node.Columns {
 		fieldSchema := fieldFromColumn(column, tableSchema.StructName, sourcePlatform)
 		database.Fields = append(database.Fields, fieldSchema)
+		document.declareSerialSequence(tableSchema.StructName, fieldSchema.Name, column)
 	}
 	statement := "CREATE TABLE " + node.Name
 	_, columns := tableColumns([]*schemamodel.Database{database}, tableSchema.StructName)
@@ -1427,6 +1428,7 @@ func applyAlterTableAddColumn(
 		nameAddedReferencedColumnCheck(&field.CheckName, field.Check, target, append(names, field.Name))
 	}
 	foldAddedColumnKey(&field, structName, sourcePlatform)
+	target.document.declareSerialSequence(structName, field.Name, operation.Column)
 	// A key an earlier operation of the statement added over this column.
 	field.Primary = field.Primary || slices.Equal(target.table.PrimaryKey, []string{field.Name})
 	if key, numbered := numberedAddedColumnKey(field, target); numbered {

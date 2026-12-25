@@ -435,7 +435,7 @@ func applyDropColumn(target alterTarget, operation *ast.DropColumnOperation) err
 			target.written, operation.ColumnName, reference)
 	}
 	name := field.Name
-	delete(target.document.renamedSerials, serialColumn{table: target.structName, column: name})
+	delete(target.document.serialSequences, serialColumn{table: target.structName, column: name})
 	for _, database := range target.databases {
 		database.Sequences = slices.DeleteFunc(database.Sequences, func(sequence schemamodel.Sequence) bool {
 			return target.ownsSequence(sequence, field)
