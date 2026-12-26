@@ -231,6 +231,38 @@ func TestTransactionTakesWhatSQLiteTakes_HappyPath(t *testing.T) {
 			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p); INSERT INTO c VALUES (1)`,
 		},
 		{
+			name: "a database that is not there", statement: `DROP TABLE IF EXISTS absent.p`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p); INSERT INTO c VALUES (1)`,
+		},
+		{
+			name: "temporary tables with a foreign key and no change that needs it",
+			statement: `CREATE TEMP TABLE tp (id INTEGER PRIMARY KEY, n INT); CREATE TEMP TABLE tc (tp_id INT REFERENCES tp, n INT);
+				INSERT INTO tp VALUES (1, 1); UPDATE tp SET n = 2; UPDATE tc SET n = 2; DELETE FROM tc; ALTER TABLE tc RENAME TO tc2; DROP TABLE tc2; DROP TABLE tp`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p); INSERT INTO c VALUES (1)`,
+		},
+		{
+			name:      "a trigger of the table with the name of a temporary one",
+			statement: `CREATE TEMP TABLE source (id INTEGER PRIMARY KEY); REPLACE INTO temp.source VALUES (1); REPLACE INTO source VALUES (1); DROP TABLE temp.source`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p ON DELETE CASCADE); INSERT INTO c VALUES (1);
+				CREATE TABLE source (id INT); CREATE TRIGGER t AFTER INSERT ON source BEGIN UPDATE p SET u = 'b' WHERE id = 2; END`,
+		},
+		{
+			name: "a temporary trigger that changes no child row", statement: `DELETE FROM p WHERE id = 3`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p ON DELETE CASCADE); INSERT INTO c VALUES (1); CREATE TABLE log (id INT);
+				CREATE TEMP TRIGGER t AFTER DELETE ON main.p BEGIN INSERT INTO log VALUES (OLD.id); UPDATE p SET u = 'z' WHERE id = 2; END`,
+		},
+		{
+			name: "a temporary trigger that adds a child row and changes a temporary table", statement: `DELETE FROM p WHERE id = 3`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p ON DELETE CASCADE); INSERT INTO c VALUES (1); CREATE TABLE source (id INT);
+				CREATE TRIGGER s AFTER INSERT ON source BEGIN INSERT INTO c VALUES (NEW.id); END; CREATE TEMP TABLE c (p_id INT);
+				CREATE TEMP TRIGGER t AFTER DELETE ON main.p BEGIN DELETE FROM c; INSERT INTO source VALUES (2); END`,
+		},
+		{
+			name: "a temporary trigger that changes child rows with no change of the key", statement: `UPDATE p SET u = 'z' WHERE id = 1`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p ON UPDATE CASCADE); INSERT INTO c VALUES (1);
+				CREATE TEMP TRIGGER t AFTER UPDATE ON main.p BEGIN UPDATE c SET p_id = 2; END`,
+		},
+		{
 			name: "temporary tables without a foreign key", statement: `CREATE TEMP TABLE kept AS SELECT id FROM p; DELETE FROM kept WHERE id = 1; DROP TABLE kept`,
 			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p); INSERT INTO c VALUES (1)`,
 		},
@@ -487,21 +519,27 @@ func TestTransactionRefusesAChildWithoutTheParentTable_FailurePath(t *testing.T)
 // TestTransactionRefusesTablesOfAnotherSchema_FailurePath changes tables with a
 // foreign key that only this connection has, where nothing runs its action.
 func TestTransactionRefusesTablesOfAnotherSchema_FailurePath(t *testing.T) {
-	const attach = `ATTACH ':memory:' AS other; CREATE TABLE other.op (id INTEGER PRIMARY KEY); CREATE TABLE other.oc (op_id INT REFERENCES op ON DELETE CASCADE)`
+	const attach = `ATTACH ':memory:' AS other; CREATE TABLE other.op (id INTEGER PRIMARY KEY);
+		CREATE TABLE other.oc (op_id INT REFERENCES op ON DELETE CASCADE); CREATE TABLE other.feed (id INT);
+		CREATE TRIGGER other.ot AFTER INSERT ON feed BEGIN DELETE FROM op WHERE id = NEW.id; END;`
 	tests := []struct{ name, setup, statement, wantErr string }{
 		{name: "the parent", statement: `DELETE FROM tp WHERE id = 1`, wantErr: `sqlite: the statement changes "temp"\."tp", and the foreign key of tc that references tp is not checked: `},
 		{name: "the child", statement: `INSERT INTO tc VALUES (7)`, wantErr: `sqlite: the statement changes "temp"\."tc", and `},
 		{name: "through a trigger", statement: `INSERT INTO source VALUES (1)`, wantErr: `sqlite: the statement changes "temp"\."tp", and `},
-		{name: "a dropped parent", statement: `DROP TABLE temp.tp`, wantErr: `sqlite: the statement changes "temp"\."tp", and `},
+		{name: "a replaced parent", statement: `UPDATE OR REPLACE tp SET n = 1`, wantErr: `sqlite: the statement changes "temp"\."tp", and `},
+		{name: "a parent that a new one replaces", statement: `INSERT INTO tp VALUES (9, 1)`, wantErr: `sqlite: the statement changes "temp"\."tp", and `},
+		{name: "a dropped parent", statement: `DROP TABLE temp.tp`, wantErr: `sqlite: the statement drops a table that other rows reference: 2 row\(s\) of tc reference tp; `},
 		{name: "an attached database", setup: attach, statement: `DELETE FROM other.op`, wantErr: `sqlite: the statement changes "other"\."op", and `},
+		{name: "an attached database without its name", setup: attach, statement: `DELETE FROM op`, wantErr: `sqlite: the statement changes "other"\."op", and `},
+		{name: "a trigger of an attached database", setup: attach, statement: `INSERT INTO other.feed VALUES (1)`, wantErr: `sqlite: the statement changes "other"\."op", and `},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			db := openRebuildDB(t)
 			db.SetMaxOpenConns(1)
-			execSQL(t, db, `CREATE TABLE source (id INT); CREATE TEMP TABLE tp (id INTEGER PRIMARY KEY);
-				CREATE TEMP TABLE tc (tp_id INT REFERENCES tp ON DELETE CASCADE); INSERT INTO tp VALUES (1), (2); INSERT INTO tc VALUES (1), (2);
+			execSQL(t, db, `CREATE TABLE source (id INT); CREATE TEMP TABLE tp (id INTEGER PRIMARY KEY, n INT UNIQUE ON CONFLICT REPLACE);
+				CREATE TEMP TABLE tc (tp_id INT REFERENCES tp ON DELETE CASCADE); INSERT INTO tp (id) VALUES (1), (2); INSERT INTO tc VALUES (1), (2);
 				CREATE TEMP TRIGGER t AFTER INSERT ON main.source BEGIN DELETE FROM tp WHERE id = NEW.id; END; `+test.setup)
 			tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
 
@@ -892,6 +930,48 @@ func TestTransactionFollowsATemporaryTrigger_FailurePath(t *testing.T) {
 	err := executeAll(t, tx, []string{`INSERT INTO source VALUES (1)`})
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*: 2 row\(s\) of child reference parent;.*SQL: INSERT INTO source VALUES \(1\)`)
+}
+
+// TestTransactionRefusesATemporaryTriggerOfTheParent_FailurePath changes the
+// child rows in a temporary trigger of the parent. SQLite runs it ahead of
+// every trigger of the schema, and behind the action of the foreign key.
+func TestTransactionRefusesATemporaryTriggerOfTheParent_FailurePath(t *testing.T) {
+	tests := []struct{ name, trigger, statement string }{
+		{name: "of a DELETE", trigger: `AFTER DELETE ON main.parent BEGIN UPDATE child SET parent_id = 2 WHERE parent_id = OLD.id; END`, statement: `DELETE FROM parent WHERE id = 1`},
+		{name: "of an UPDATE", trigger: `AFTER UPDATE ON main.parent BEGIN DELETE FROM child; END`, statement: `UPDATE parent SET id = 9 WHERE id = 1`},
+		{name: "through another trigger", trigger: `AFTER DELETE ON main.parent BEGIN INSERT INTO source VALUES (1); END`, statement: `DELETE FROM parent WHERE id = 1`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := openRebuildDB(t)
+			db.SetMaxOpenConns(1)
+			seedReferencedKeys(t, db)
+			execSQL(t, db, `CREATE TABLE source (id INTEGER); CREATE TRIGGER s AFTER INSERT ON source BEGIN DELETE FROM child; END`)
+			tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+
+			err := executeAll(t, tx, []string{`CREATE TRIGGER temp.t ` + test.trigger, test.statement, `DROP TRIGGER temp.t`, pragmaOff, pragmaOn})
+
+			c.Assert(err, qt.ErrorMatches, `sqlite: a temporary trigger of parent changes the rows of child that reference it before Ptah can look at them: `+
+				`drop the trigger first, or run the statement in a transaction without PRAGMA foreign_keys = off\nSQL: `+regexp.QuoteMeta(test.statement))
+		})
+	}
+}
+
+// TestTransactionTakesANeighborOfAKeyWithoutAnIndex_HappyPath changes one of two
+// foreign keys between the same tables while the other one has no index.
+func TestTransactionTakesANeighborOfAKeyWithoutAnIndex_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	db := openRebuildDB(t)
+	execSQL(t, db, `CREATE TABLE p (id INTEGER PRIMARY KEY, code TEXT); CREATE UNIQUE INDEX pc ON p (code); INSERT INTO p VALUES (1, 'a'), (2, 'b');
+		CREATE TABLE c (p_id INT REFERENCES p (id), code TEXT REFERENCES p (code)); INSERT INTO c VALUES (1, 'a')`)
+	tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+
+	err := executeAll(t, tx, []string{`DROP INDEX pc`, `UPDATE c SET p_id = 2`, `CREATE UNIQUE INDEX pc ON p (code)`, pragmaOff, pragmaOn})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(tx.Commit(), qt.IsNil)
+	c.Assert(scalar(t, db, `SELECT p_id || code FROM c`), qt.Equals, "2a")
 }
 
 // TestTransactionFollowsATriggerPastATemporaryTable_FailurePath deletes a parent

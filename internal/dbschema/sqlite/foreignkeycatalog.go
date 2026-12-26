@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -62,18 +63,33 @@ type foreignKeyCatalog struct {
 	// conflicting holds the columns of each referenced table on which two rows
 	// can conflict, and [anyColumn] where an index does not name them.
 	conflicting map[string][]string
-	// triggers holds the triggers of a table or a view.
-	triggers map[string][]sqliteforeignkeys.Trigger
+	// triggers holds the triggers of the tables and views with a name, in any
+	// schema.
+	triggers map[string][]tableTrigger
 	// replacing holds the tables with a key that is declared ON CONFLICT
 	// REPLACE.
 	replacing map[string]bool
 	// generated holds the generated columns of each table that is an end of a
 	// foreign key. An UPDATE changes them without naming them.
 	generated map[string][]string
-	// temporary holds the temporary tables and views. A statement that names no
-	// schema means them first.
-	temporary map[string]bool
+	// schemas names the databases of the connection, in the order SQLite looks a
+	// table up that a statement names without a schema. homes holds the first of
+	// them that has a table or a view of that name.
+	schemas []string
+	homes   map[string]string
 }
+
+// temporarySchema holds the temporary objects of the connection.
+const temporarySchema = "temp"
+
+// tableTrigger is a trigger and the schema that holds it.
+type tableTrigger struct {
+	schema string
+	sqliteforeignkeys.Trigger
+}
+
+// temporary reports a trigger that can stand on a table of any schema.
+func (t tableTrigger) temporary() bool { return t.schema == temporarySchema }
 
 // anyColumn stands for columns that are not known by name.
 const anyColumn = ""
@@ -86,8 +102,8 @@ type keyColumn struct{ name, collation string }
 func readForeignKeyCatalog(ctx context.Context, q dbreset.Querier, schema string) (*foreignKeyCatalog, error) {
 	read := &foreignKeyCatalog{
 		schema: schema, unique: make(map[string][][]keyColumn), conflicting: make(map[string][]string),
-		triggers: make(map[string][]sqliteforeignkeys.Trigger), replacing: make(map[string]bool),
-		generated: make(map[string][]string), temporary: make(map[string]bool),
+		triggers: make(map[string][]tableTrigger), replacing: make(map[string]bool),
+		generated: make(map[string][]string), homes: make(map[string]string),
 	}
 	if err := read.readKeys(ctx, q); err != nil {
 		return nil, fmt.Errorf("sqlite: list foreign keys: %w", err)
@@ -103,13 +119,6 @@ func readForeignKeyCatalog(ctx context.Context, q dbreset.Querier, schema string
 	if err := read.readDefinitions(ctx, q); err != nil {
 		return nil, fmt.Errorf("sqlite: read the definitions of tables and triggers: %w", err)
 	}
-	temporary, err := queryStrings(ctx, q, `SELECT name FROM temp.sqlite_schema WHERE type IN ('table', 'view')`)
-	if err != nil {
-		return nil, fmt.Errorf("sqlite: list temporary tables: %w", err)
-	}
-	for _, name := range temporary {
-		read.temporary[sqliteNames.TableIdentityKey(name)] = true
-	}
 	return read, nil
 }
 
@@ -118,13 +127,20 @@ func readForeignKeyCatalog(ctx context.Context, q dbreset.Querier, schema string
 // of an attached database. It returns "" for a table of the catalog. No foreign
 // key references a table of another schema.
 func (f *foreignKeyCatalog) elsewhere(schema, table string) string {
-	switch {
-	case schema == "" && f.temporary[sqliteNames.TableIdentityKey(table)]:
-		return "temp"
-	case sqliteNames.TableIdentityKey(schema) == sqliteNames.TableIdentityKey(f.schema):
+	if schema == "" {
+		schema = f.homes[sqliteNames.TableIdentityKey(table)]
+	}
+	if sqliteNames.TableIdentityKey(schema) == sqliteNames.TableIdentityKey(f.schema) {
 		return ""
 	}
 	return schema
+}
+
+// hasSchema reports whether the connection has a database of that name.
+func (f *foreignKeyCatalog) hasSchema(name string) bool {
+	return slices.ContainsFunc(f.schemas, func(schema string) bool {
+		return sqliteNames.TableIdentityKey(schema) == sqliteNames.TableIdentityKey(name)
+	})
 }
 
 // readMismatches marks the foreign keys that SQLite cannot compare for a reason
@@ -141,6 +157,12 @@ func (f *foreignKeyCatalog) readMismatches(ctx context.Context, q dbreset.Querie
 		err := compile(ctx, q, "PRAGMA "+quoted(f.schema)+".foreign_key_check("+quoted(key.child)+")")
 		switch {
 		case err == nil:
+			refused[key.child] = ""
+		case slices.ContainsFunc(f.keys, func(known foreignKey) bool {
+			return known.mismatched && strings.Contains(err.Error(), known.mismatch())
+		}):
+			// The key is known, and says nothing about another one between the
+			// two tables.
 			refused[key.child] = ""
 		case strings.Contains(err.Error(), "foreign key mismatch"):
 			refused[key.child] = err.Error()
@@ -169,35 +191,62 @@ func compile(ctx context.Context, q dbreset.Querier, statement string) error {
 	return rows.Err()
 }
 
-// readDefinitions reads what only the definitions of tables and triggers tell.
+// readDefinitions reads what only the definitions of tables and triggers tell,
+// in every schema of the connection, in the order SQLite looks a name up.
 func (f *foreignKeyCatalog) readDefinitions(ctx context.Context, q dbreset.Querier) error {
+	attached, err := queryStrings(ctx, q, `SELECT name FROM pragma_database_list WHERE name <> 'temp' ORDER BY seq`)
+	if err != nil {
+		return err
+	}
+	f.schemas = append([]string{temporarySchema}, attached...)
+	for _, schema := range f.schemas {
+		if err := f.readSchemaDefinitions(ctx, q, schema); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *foreignKeyCatalog) readSchemaDefinitions(ctx context.Context, q dbreset.Querier, schema string) error {
 	// #nosec G202 -- the schema is an identifier quoted by sqlident.
-	rows, err := q.QueryContext(ctx, `SELECT type, tbl_name, sql, '' FROM temp.sqlite_schema WHERE type = 'trigger'
-		UNION ALL SELECT type, tbl_name, sql, ? FROM `+sqlident.Quote(platform.SQLite, f.schema)+`.sqlite_schema
-			WHERE type = 'trigger' OR type = 'table' AND lower(sql) GLOB '*conflict*replace*'`, f.schema)
+	rows, err := q.QueryContext(ctx, `SELECT type, tbl_name,
+			CASE WHEN type = 'trigger' OR lower(sql) GLOB '*conflict*replace*' THEN sql ELSE '' END
+		FROM `+quoted(schema)+`.sqlite_schema WHERE type IN ('table', 'view', 'trigger')`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var kind, table, definition, schema string
-		if err := rows.Scan(&kind, &table, &definition, &schema); err != nil {
+		var kind, table, definition string
+		if err := rows.Scan(&kind, &table, &definition); err != nil {
 			return err
 		}
 		identity := sqliteNames.TableIdentityKey(table)
-		if kind == "table" {
-			f.replacing[identity] = sqliteforeignkeys.ReplacesRows(definition)
+		if kind == "trigger" {
+			f.triggers[identity] = append(f.triggers[identity], readTableTrigger(schema, definition))
 			continue
 		}
-		trigger := sqliteforeignkeys.ReadTrigger(definition)
-		for index := range trigger.Writes {
-			// The statements of a trigger name no schema. They mean the one of
-			// the trigger, and in a temporary trigger what any statement means.
-			trigger.Writes[index].Schema = schema
+		if _, known := f.homes[identity]; !known {
+			f.homes[identity] = schema
 		}
-		f.triggers[identity] = append(f.triggers[identity], trigger)
+		if schema == f.schema && definition != "" {
+			f.replacing[identity] = sqliteforeignkeys.ReplacesRows(definition)
+		}
 	}
 	return rows.Err()
+}
+
+// readTableTrigger reads a trigger of schema. Its statements name no schema.
+// They mean the one of the trigger, and in a temporary trigger what any
+// statement means.
+func readTableTrigger(schema, definition string) tableTrigger {
+	trigger := tableTrigger{schema: schema, Trigger: sqliteforeignkeys.ReadTrigger(definition)}
+	for index := range trigger.Writes {
+		if !trigger.temporary() {
+			trigger.Writes[index].Schema = schema
+		}
+	}
+	return trigger
 }
 
 // writes returns everything that a statement which does write can do to rows,
@@ -211,7 +260,7 @@ func (f *foreignKeyCatalog) writes(write sqliteforeignkeys.RowWrite) []sqlitefor
 		// The clause of a table deletes rows too, but no trigger takes it over.
 		firing.Replaces = firing.Replaces || f.replacing[firing.Table] && !firing.Deletes
 		for _, trigger := range f.triggers[firing.Table] {
-			if !trigger.FiredBy(firing) {
+			if !trigger.FiredBy(firing) || !f.stands(trigger, firing) {
 				continue
 			}
 			for _, fired := range trigger.Writes {
@@ -224,6 +273,41 @@ func (f *foreignKeyCatalog) writes(write sqliteforeignkeys.RowWrite) []sqlitefor
 		}
 	}
 	return reached
+}
+
+// stands reports whether trigger stands on the table that write changes, and
+// not on one of the same name in another schema. For a temporary trigger only
+// its definition would tell, so it counts for each of them.
+func (f *foreignKeyCatalog) stands(trigger tableTrigger, write sqliteforeignkeys.RowWrite) bool {
+	home := cmp.Or(f.elsewhere(write.Schema, write.Table), f.schema)
+	return trigger.temporary() || sqliteNames.TableIdentityKey(trigger.schema) == sqliteNames.TableIdentityKey(home)
+}
+
+// hidden returns a foreign key whose child rows a temporary trigger changes
+// after write changed the parent. SQLite runs temporary triggers ahead of the
+// ones of the [foreignKeyGuard], which then counts the rows too late.
+func (f *foreignKeyCatalog) hidden(write sqliteforeignkeys.RowWrite) (foreignKey, bool) {
+	var changed []string
+	for _, trigger := range f.triggers[write.Table] {
+		if !trigger.temporary() || !trigger.FiredBy(write) {
+			continue
+		}
+		for _, fired := range trigger.Writes {
+			for _, reached := range f.writes(fired) {
+				if !reached.Adds() && f.elsewhere(reached.Schema, reached.Table) == "" {
+					changed = append(changed, reached.Table)
+				}
+			}
+		}
+	}
+	references := f.referencing(write.Table)
+	index := slices.IndexFunc(references, func(key foreignKey) bool {
+		return !write.Adds() && f.changes(write, key.to) && slices.Contains(changed, sqliteNames.TableIdentityKey(key.child))
+	})
+	if index < 0 {
+		return foreignKey{}, false
+	}
+	return references[index], true
 }
 
 // replaces reports whether write can delete a row of its table that conflicts

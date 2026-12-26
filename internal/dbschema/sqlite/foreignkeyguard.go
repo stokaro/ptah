@@ -106,10 +106,17 @@ func (g *foreignKeyGuard) before(ctx context.Context, tx *sql.Tx, schema, statem
 	g.deletesOnly = write.Deletes && len(reached) == 1
 	for _, written := range reached {
 		if other := g.catalog.elsewhere(written.Schema, written.Table); other != "" {
-			if err := refuseElsewhere(ctx, tx, other, written.Table, statement); err != nil {
+			if !g.catalog.hasSchema(other) {
+				continue
+			}
+			if err := refuseElsewhere(ctx, tx, other, written, statement); err != nil {
 				return err
 			}
 			continue
+		}
+		if key, ok := g.catalog.hidden(written); ok {
+			return fmt.Errorf("sqlite: a temporary trigger of %s changes the rows of %s that reference it before Ptah can look at them: "+
+				"drop the trigger first, or run the statement in a transaction without PRAGMA foreign_keys = off\nSQL: %s", key.parent, key.child, statement)
 		}
 		if key, ok := g.catalog.uncheckable(written); ok {
 			return fmt.Errorf("sqlite: %s\nSQL: %s", key.problem(), statement)
@@ -363,22 +370,30 @@ func refuseTableChange(ctx context.Context, tx *sql.Tx, schema, statement string
 		return err
 	}
 	if other := declared.elsewhere(dropped, table); other != "" {
-		return refuseElsewhere(ctx, tx, other, table, statement)
+		if !declared.hasSchema(other) {
+			return nil
+		}
+		if declared, err = readForeignKeyCatalog(ctx, tx, other); err != nil {
+			return err
+		}
 	}
 	return refuse(ctx, tx, declared, table, statement)
 }
 
 // refuseElsewhere refuses a statement that changes a table of another schema
-// than the guarded one, a temporary table for example, when the table is an end
-// of a foreign key. Nothing would run its actions or check it.
-func refuseElsewhere(ctx context.Context, tx *sql.Tx, schema, table, statement string) error {
+// than the guarded one, a temporary table for example, in a way that a foreign
+// key has to see. Nothing would run its action or check it.
+func refuseElsewhere(ctx context.Context, tx *sql.Tx, schema string, write sqliteforeignkeys.RowWrite, statement string) error {
 	declared, err := readForeignKeyCatalog(ctx, tx, schema)
 	if err != nil {
 		return err
 	}
 	index := slices.IndexFunc(declared.keys, func(key foreignKey) bool {
-		identity := sqliteNames.TableIdentityKey(table)
-		return sqliteNames.TableIdentityKey(key.child) == identity || sqliteNames.TableIdentityKey(key.parent) == identity
+		parent := sqliteNames.TableIdentityKey(key.parent) == write.Table &&
+			(declared.changes(write, key.named) || declared.replaces(write))
+		child := sqliteNames.TableIdentityKey(key.child) == write.Table && !write.Deletes &&
+			(write.Inserts || declared.changes(write, key.from))
+		return parent || child
 	})
 	if index < 0 {
 		return nil
@@ -387,7 +402,7 @@ func refuseElsewhere(ctx context.Context, tx *sql.Tx, schema, table, statement s
 		"sqlite: the statement changes %s, and the foreign key of %s that references %s is not checked: "+
 			"PRAGMA foreign_keys = off in the same transaction turns foreign keys off for every statement of it, "+
 			"and Ptah checks the tables of one schema: run the statement in a transaction without the pragma\nSQL: %s",
-		declared.table(table), declared.keys[index].child, declared.keys[index].parent, statement)
+		declared.table(write.Table), declared.keys[index].child, declared.keys[index].parent, statement)
 }
 
 // refuseReferencedDrop refuses a DROP TABLE of a table whose rows other tables
