@@ -101,6 +101,12 @@ var sqlitePragmaRefused = []struct {
 	{name: "keys that move by one", body: "UPDATE parent SET id = id - 1;\n" + sqlitePragmaFiles[0].body},
 	{name: "two parents that exchange their keys", body: "UPDATE parent SET id = 100 WHERE id = 1;\nUPDATE parent SET id = 1 WHERE id = 2;\n" +
 		"UPDATE parent SET id = 2 WHERE id = 100;\n" + sqlitePragmaFiles[0].body},
+	// The trigger runs behind the action in SQLite, which leaves it nothing.
+	{name: "a trigger that moves the child rows away", body: "CREATE TRIGGER away AFTER DELETE ON parent BEGIN\n" +
+		"  UPDATE child SET parent_id = 2 WHERE parent_id = OLD.id;\nEND;\nDELETE FROM parent WHERE id = 1;\n" + sqlitePragmaFiles[0].body},
+	// Two files that are joined keep the mark of the second one.
+	{name: "a byte order mark ahead of the statement", body: "CREATE TABLE extra (id INTEGER);\n\ufeffUPDATE parent SET id = id - 1;\n" +
+		sqlitePragmaFiles[0].body},
 	{name: "a parent that replaces another one", body: "UPDATE OR REPLACE parent SET id = 1 WHERE id = 2;\n" + sqlitePragmaFiles[0].body},
 }
 

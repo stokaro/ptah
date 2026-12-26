@@ -8,16 +8,51 @@ import (
 // RowWrite is what a statement does to the rows of one table, as far as the
 // foreign keys that reference the table are concerned.
 type RowWrite struct {
-	// Table is the written table, without quotes and without its schema.
-	Table string
-	// Adds reports a statement that only adds rows: an INSERT that neither
-	// replaces the row it conflicts with nor updates it.
-	Adds bool
+	// Schema and Table name the written table, without quotes. Schema is empty
+	// where the statement names none.
+	Schema, Table string
+	// Inserts reports an INSERT or a REPLACE.
+	Inserts bool
 	// Deletes reports a DELETE, which conflicts with no row.
 	Deletes bool
 	// Replaces reports OR REPLACE, or REPLACE itself, which deletes the rows
 	// the new one conflicts with.
 	Replaces bool
+	// Sets holds the columns that an UPDATE, or the DO UPDATE of an INSERT,
+	// gives a value, without quotes.
+	Sets []string
+}
+
+// Adds reports a statement that only adds rows: an INSERT that neither replaces
+// the row it conflicts with nor updates it.
+func (w RowWrite) Adds() bool {
+	return w.Inserts && !w.Replaces && len(w.Sets) == 0
+}
+
+// Equal reports whether w and other do the same.
+func (w RowWrite) Equal(other RowWrite) bool {
+	return w.Schema == other.Schema && w.Table == other.Table && w.Inserts == other.Inserts &&
+		w.Deletes == other.Deletes && w.Replaces == other.Replaces && slices.Equal(w.Sets, other.Sets)
+}
+
+// Trigger is what a CREATE TRIGGER statement declares.
+type Trigger struct {
+	event string
+	// Writes holds what the statements of its body do to the rows of tables.
+	Writes []RowWrite
+}
+
+// FiredBy reports whether write, on the table of the trigger, can fire it. The
+// row that REPLACE deletes fires a trigger only under PRAGMA
+// recursive_triggers, and is counted always.
+func (t Trigger) FiredBy(write RowWrite) bool {
+	switch t.event {
+	case "insert":
+		return write.Inserts
+	case "delete":
+		return write.Deletes || write.Replaces
+	}
+	return len(write.Sets) > 0
 }
 
 // Setting reports the value statement gives the foreign_keys setting, and
@@ -33,30 +68,34 @@ func ReadRowWrite(statement string) (RowWrite, bool) {
 	return readRowWrite(significantTokens(statement))
 }
 
-// ReadTriggerWrites reads what the statements between BEGIN and END of a
-// CREATE TRIGGER statement do to the rows of tables.
-func ReadTriggerWrites(definition string) []RowWrite {
+// ReadTrigger reads the CREATE TRIGGER statement definition.
+func ReadTrigger(definition string) Trigger {
 	tokens := significantTokens(definition)
 	// The name of the trigger, its columns and its table stand ahead of the
 	// body, and each of them can be the word BEGIN.
 	table := indexAtTopLevel(tokens, "on")
-	if table < 0 || table+2 > len(tokens) {
-		return nil
+	if table < 1 || table+2 > len(tokens) {
+		return Trigger{}
 	}
 	body := tokens[table+2:]
+	// So can a column in the condition, as in WHEN NEW.begin > 1.
 	start := indexAtTopLevel(body, "begin")
+	for start > 0 && body[start-1] == "." {
+		body = body[start+1:]
+		start = indexAtTopLevel(body, "begin")
+	}
 	if start < 0 {
-		return nil
+		return Trigger{}
 	}
 	body = body[start+1:]
-	var writes []RowWrite
+	read := Trigger{event: strings.ToLower(tokens[table-1])}
 	for end := slices.Index(body, ";"); end >= 0; end = slices.Index(body, ";") {
 		if write, ok := readRowWrite(body[:end]); ok {
-			writes = append(writes, write)
+			read.Writes = append(read.Writes, write)
 		}
 		body = body[end+1:]
 	}
-	return writes
+	return read
 }
 
 // ReplacesRows reports whether the CREATE TABLE statement definition gives a
@@ -89,43 +128,85 @@ func readRowWrite(tokens []string) (RowWrite, bool) {
 	if !slices.Contains([]string{"insert", "update", "delete", "replace"}, verb) {
 		return RowWrite{}, false
 	}
-	write := RowWrite{Replaces: verb == "replace", Deletes: verb == "delete"}
+	write := RowWrite{Inserts: verb == "insert" || verb == "replace", Replaces: verb == "replace", Deletes: verb == "delete"}
 	rest := tokens[1:]
 	if len(rest) > 1 && strings.EqualFold(rest[0], "or") {
 		write.Replaces = write.Replaces || strings.EqualFold(rest[1], "replace")
 		rest = rest[2:]
 	}
-	write.Adds = verb == "insert" && !write.Replaces && indexAtTopLevel(rest, "set") < 0
+	write.Sets = setColumns(rest)
 	if verb != "update" && len(rest) > 0 {
 		rest = rest[1:] // INTO or FROM
 	}
 	if len(rest) == 0 {
 		return RowWrite{}, false
 	}
-	write.Table = readTableName(rest)
+	write.Schema, write.Table = readTableName(rest)
 	return write, true
 }
 
+// setColumns returns the columns that the SET clauses of a statement give a
+// value. Behind SET each comma outside parentheses can start an assignment, and
+// only an equals sign behind the name, or behind a list of names, makes it one.
+func setColumns(tokens []string) []string {
+	var columns []string
+	depth, set := 0, false
+	for index, token := range tokens {
+		switch token {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		}
+		if depth != 0 || !strings.EqualFold(token, "set") && (!set || token != ",") {
+			continue
+		}
+		set = true
+		columns = append(columns, assignedColumns(tokens[index+1:])...)
+	}
+	return columns
+}
+
+// assignedColumns returns the columns of the assignment that starts at the
+// first of tokens, or nothing when none does.
+func assignedColumns(tokens []string) []string {
+	end := 1
+	if len(tokens) > 0 && tokens[0] == "(" {
+		end = slices.Index(tokens, ")") + 1
+	}
+	if end == 0 || end >= len(tokens) || tokens[end] != "=" {
+		return nil
+	}
+	var columns []string
+	for _, token := range tokens[:end] {
+		if token != "(" && token != ")" && token != "," {
+			columns = append(columns, unquote(token))
+		}
+	}
+	return columns
+}
+
 // ReadDropTable reads the table a DROP TABLE names, and answers false for any
-// other statement.
-func ReadDropTable(statement string) (table string, ok bool) {
+// other statement. The schema is empty where the statement names none.
+func ReadDropTable(statement string) (schema, table string, ok bool) {
 	tokens := significantTokens(statement)
 	if len(tokens) < 3 || !startsWith(tokens, "drop", "table") {
-		return "", false
+		return "", "", false
 	}
 	name := tokens[2:]
 	if len(name) > 2 && startsWith(name, "if", "exists") {
 		name = name[2:]
 	}
-	return readTableName(name), true
+	schema, table = readTableName(name)
+	return schema, table, true
 }
 
 // ReadTableRename reads the table an ALTER TABLE renames, and answers false for
-// any other statement.
-func ReadTableRename(statement string) (table string, ok bool) {
+// any other statement. The schema is empty where the statement names none.
+func ReadTableRename(statement string) (schema, table string, ok bool) {
 	tokens := significantTokens(statement)
 	if !startsWith(tokens, "alter", "table") || len(tokens) < 3 {
-		return "", false
+		return "", "", false
 	}
 	name := tokens[2:]
 	change := name[1:]
@@ -133,9 +214,10 @@ func ReadTableRename(statement string) (table string, ok bool) {
 		change = name[3:]
 	}
 	if !startsWith(change, "rename", "to") {
-		return "", false
+		return "", "", false
 	}
-	return readTableName(name), true
+	schema, table = readTableName(name)
+	return schema, table, true
 }
 
 // statementAfterWith returns the position of the statement that follows the
@@ -166,12 +248,12 @@ func startsWith(tokens []string, words ...string) bool {
 }
 
 // readTableName reads the name that starts at the first of tokens, without
-// its schema and its quotes.
-func readTableName(tokens []string) string {
+// quotes.
+func readTableName(tokens []string) (schema, table string) {
 	if len(tokens) > 2 && tokens[1] == "." {
-		return unquote(tokens[2])
+		return unquote(tokens[0]), unquote(tokens[2])
 	}
-	return unquote(tokens[0])
+	return "", unquote(tokens[0])
 }
 
 // indexAtTopLevel returns the position of the first of words in tokens that

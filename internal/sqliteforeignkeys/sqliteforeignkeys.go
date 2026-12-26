@@ -102,13 +102,17 @@ func parse(stmt string) (enabled, ok bool) {
 	return readSetting(significantTokens(stmt))
 }
 
+// byteOrderMark is whitespace to SQLite wherever a token can start. It gets
+// between two statements when files that start with it are joined.
+const byteOrderMark = "\ufeff"
+
 // significantTokens returns the tokens of sqlText as SQLite reads them,
 // without whitespace and comments.
 func significantTokens(sqlText string) []string {
 	var tokens []string
 	scanner := lexer.NewLexerWithOptions(sqlText, dialectlexer.Options(platform.SQLite))
 	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
+		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment && token.Value != byteOrderMark {
 			tokens = append(tokens, token.Value)
 		}
 	}

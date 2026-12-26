@@ -49,6 +49,9 @@ type foreignKeySession struct {
 	// [foreignKeySession.execute].
 	enforced bool
 	guard    foreignKeyGuard
+	// refused is the refusal of a statement that ran. Its changes are part of
+	// the transaction, which can only be rolled back then.
+	refused error
 	// ctx belongs to the call that opened the session. Commit and Rollback
 	// carry no context of their own, and the verification and the restore both
 	// have to run somewhere.
@@ -70,6 +73,9 @@ type foreignKeySession struct {
 func (s *foreignKeySession) verify(tx *sql.Tx) error {
 	if s == nil {
 		return nil
+	}
+	if s.refused != nil {
+		return fmt.Errorf("sqlite: the transaction holds the changes of a refused statement: %w", s.refused)
 	}
 	// Asked through the transaction, not through its connection: the rebuild
 	// is not committed yet, and only the transaction that wrote it can see it.
@@ -137,7 +143,8 @@ func (s *foreignKeySession) execute(ctx context.Context, tx *sql.Tx, statement s
 	if err := run(); err != nil {
 		return err
 	}
-	return s.guard.after(ctx, tx, statement)
+	s.refused = errors.Join(s.refused, s.guard.after(ctx, tx, statement))
+	return s.refused
 }
 
 // restore puts enforcement back the way it was found. It runs on a context

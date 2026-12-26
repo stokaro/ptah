@@ -28,6 +28,9 @@ type foreignKey struct {
 	// no key to compare with: the parent is missing, or has no unique key over
 	// those columns.
 	from, to []string
+	// named holds the columns of parent that the declaration names, also where
+	// to is empty.
+	named []string
 	// collations holds the collation of each column of to.
 	collations []string
 	// deletes and updates report an ON DELETE and an ON UPDATE action that
@@ -35,8 +38,11 @@ type foreignKey struct {
 	// NO ACTION does neither: it asks at the end of the statement whether the
 	// child row has a parent.
 	deletes, updates bool
-	// deferred reports a key that is DEFERRABLE INITIALLY DEFERRED. Without an
-	// action it asks for the parent when the transaction commits.
+	// restricts reports ON DELETE RESTRICT, an action that only refuses.
+	restricts bool
+	// deferred reports a key that is DEFERRABLE INITIALLY DEFERRED, or any key
+	// under PRAGMA defer_foreign_keys. Without an action it asks for the parent
+	// when the transaction commits.
 	deferred bool
 	// mismatched reports a key that names columns which are no key of the
 	// parent. SQLite refuses to compare it, and every write to the child.
@@ -50,12 +56,21 @@ type foreignKeyCatalog struct {
 	// unique holds the keys of each referenced table that a foreign key can
 	// reference.
 	unique map[string][][]keyColumn
-	// triggers holds what the triggers of a table or a view write.
-	triggers map[string][]sqliteforeignkeys.RowWrite
+	// conflicting holds the columns of each referenced table on which two rows
+	// can conflict, and [anyColumn] where an index does not name them.
+	conflicting map[string][]string
+	// triggers holds the triggers of a table or a view.
+	triggers map[string][]sqliteforeignkeys.Trigger
 	// replacing holds the tables with a key that is declared ON CONFLICT
 	// REPLACE.
 	replacing map[string]bool
+	// temporary holds the temporary tables and views without a trigger. A
+	// statement that names no schema means them first.
+	temporary map[string]bool
 }
+
+// anyColumn stands for columns that are not known by name.
+const anyColumn = ""
 
 // keyColumn is a column of a unique key, with the collation the key compares
 // it by.
@@ -64,8 +79,8 @@ type keyColumn struct{ name, collation string }
 // readForeignKeyCatalog reads the foreign keys of schema.
 func readForeignKeyCatalog(ctx context.Context, q dbreset.Querier, schema string) (*foreignKeyCatalog, error) {
 	read := &foreignKeyCatalog{
-		schema: schema, unique: make(map[string][][]keyColumn),
-		triggers: make(map[string][]sqliteforeignkeys.RowWrite), replacing: make(map[string]bool),
+		schema: schema, unique: make(map[string][][]keyColumn), conflicting: make(map[string][]string),
+		triggers: make(map[string][]sqliteforeignkeys.Trigger), replacing: make(map[string]bool), temporary: make(map[string]bool),
 	}
 	if err := read.readKeys(ctx, q); err != nil {
 		return nil, fmt.Errorf("sqlite: list foreign keys: %w", err)
@@ -78,7 +93,28 @@ func readForeignKeyCatalog(ctx context.Context, q dbreset.Querier, schema string
 	if err := read.readDefinitions(ctx, q); err != nil {
 		return nil, fmt.Errorf("sqlite: read the definitions of tables and triggers: %w", err)
 	}
+	temporary, err := queryStrings(ctx, q, `SELECT name FROM temp.sqlite_schema AS t WHERE type IN ('table', 'view')
+		AND NOT EXISTS (SELECT 1 FROM temp.sqlite_schema WHERE type = 'trigger' AND tbl_name = t.name COLLATE NOCASE)`)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: list temporary tables: %w", err)
+	}
+	for _, name := range temporary {
+		read.temporary[sqliteNames.TableIdentityKey(name)] = true
+	}
 	return read, nil
+}
+
+// elsewhere reports whether a statement that names schema and table means a
+// table outside the schema of the catalog, which no foreign key of it
+// references: a temporary one, or one of an attached database.
+func (f *foreignKeyCatalog) elsewhere(schema, table string) bool {
+	switch sqliteNames.TableIdentityKey(schema) {
+	case "", "temp":
+		return f.temporary[sqliteNames.TableIdentityKey(table)]
+	case sqliteNames.TableIdentityKey(f.schema):
+		return false
+	}
+	return true
 }
 
 // readDefinitions reads what only the definitions of tables and triggers tell.
@@ -101,7 +137,7 @@ func (f *foreignKeyCatalog) readDefinitions(ctx context.Context, q dbreset.Queri
 			f.replacing[identity] = sqliteforeignkeys.ReplacesRows(definition)
 			continue
 		}
-		f.triggers[identity] = append(f.triggers[identity], sqliteforeignkeys.ReadTriggerWrites(definition)...)
+		f.triggers[identity] = append(f.triggers[identity], sqliteforeignkeys.ReadTrigger(definition))
 	}
 	return rows.Err()
 }
@@ -113,27 +149,75 @@ func (f *foreignKeyCatalog) writes(write sqliteforeignkeys.RowWrite) []sqlitefor
 	write.Table = sqliteNames.TableIdentityKey(write.Table)
 	reached := []sqliteforeignkeys.RowWrite{write}
 	for index := 0; index < len(reached); index++ {
-		for _, fired := range f.triggers[reached[index].Table] {
-			fired.Table = sqliteNames.TableIdentityKey(fired.Table)
-			if reached[index].Replaces && !fired.Deletes {
-				fired.Replaces, fired.Adds = true, false
+		for _, trigger := range f.triggers[reached[index].Table] {
+			if !trigger.FiredBy(reached[index]) {
+				continue
 			}
-			if !slices.Contains(reached, fired) {
-				reached = append(reached, fired)
+			for _, fired := range trigger.Writes {
+				fired.Table = sqliteNames.TableIdentityKey(fired.Table)
+				fired.Replaces = fired.Replaces || reached[index].Replaces && !fired.Deletes
+				if !slices.ContainsFunc(reached, fired.Equal) {
+					reached = append(reached, fired)
+				}
 			}
 		}
 	}
 	return reached
 }
 
+// replaces reports whether write can delete a row of its table that conflicts
+// with a new one. An UPDATE of columns that no unique key holds conflicts with
+// no row.
+func (f *foreignKeyCatalog) replaces(write sqliteforeignkeys.RowWrite) bool {
+	if write.Deletes || !write.Replaces && !f.replacing[write.Table] {
+		return false
+	}
+	conflicting := f.conflicting[write.Table]
+	return write.Inserts || slices.Contains(conflicting, anyColumn) || changes(write, conflicting)
+}
+
+// mismatched returns a foreign key that SQLite cannot compare and has to for
+// write.
+func (f *foreignKeyCatalog) mismatched(write sqliteforeignkeys.RowWrite) (foreignKey, bool) {
+	index := slices.IndexFunc(f.keys, func(key foreignKey) bool {
+		parent := sqliteNames.TableIdentityKey(key.parent) == write.Table && !write.Adds() && changes(write, key.named)
+		child := sqliteNames.TableIdentityKey(key.child) == write.Table && (write.Inserts || changes(write, key.from))
+		return key.mismatched && (parent || child)
+	})
+	if index < 0 {
+		return foreignKey{}, false
+	}
+	return f.keys[index], true
+}
+
+// changes reports whether write removes the values of columns or gives one of
+// them another value. The names of the rowid stand for any column, because an
+// INTEGER PRIMARY KEY is the rowid.
+func changes(write sqliteforeignkeys.RowWrite, columns []string) bool {
+	return write.Deletes || write.Replaces && write.Inserts || slices.ContainsFunc(write.Sets, func(set string) bool {
+		identity := sqliteNames.TableIdentityKey(set)
+		return slices.Contains([]string{"rowid", "oid", "_rowid_"}, identity) ||
+			slices.ContainsFunc(columns, func(column string) bool { return sqliteNames.TableIdentityKey(column) == identity })
+	})
+}
+
 func (f *foreignKeyCatalog) readKeys(ctx context.Context, q dbreset.Querier) error {
+	// Under this pragma SQLite asks for every parent at the commit, and takes
+	// RESTRICT for NO ACTION.
+	waits, err := queryStrings(ctx, q, "PRAGMA defer_foreign_keys")
+	if err != nil {
+		return err
+	}
+	deferred := slices.Contains(waits, "1")
 	// #nosec G202 -- the schema is an identifier quoted by sqlident.
 	rows, err := q.QueryContext(ctx, `SELECT m.name, fk.id, fk."table", fk."from", coalesce(fk."to", ''),
-			fk.on_delete <> 'NO ACTION', fk.on_update <> 'NO ACTION', m.sql
+			fk.on_delete <> 'NO ACTION' AND NOT (fk.on_delete = 'RESTRICT' AND ?),
+			fk.on_update <> 'NO ACTION' AND NOT (fk.on_update = 'RESTRICT' AND ?),
+			fk.on_delete = 'RESTRICT', m.sql
 		FROM `+sqlident.Quote(platform.SQLite, f.schema)+`.sqlite_schema AS m
 		JOIN pragma_foreign_key_list(m.name, ?) AS fk
 		WHERE m.type = 'table'
-		ORDER BY m.name, fk.id, fk.seq`, f.schema)
+		ORDER BY m.name, fk.id, fk.seq`, deferred, deferred, f.schema)
 	if err != nil {
 		return err
 	}
@@ -142,7 +226,8 @@ func (f *foreignKeyCatalog) readKeys(ctx context.Context, q dbreset.Querier) err
 	for rows.Next() {
 		var key foreignKey
 		var from, to, definition string
-		if err := rows.Scan(&key.child, &key.index, &key.parent, &from, &to, &key.deletes, &key.updates, &definition); err != nil {
+		if err := rows.Scan(&key.child, &key.index, &key.parent, &from, &to,
+			&key.deletes, &key.updates, &key.restricts, &definition); err != nil {
 			return err
 		}
 		if _, known := details[key.child]; !known {
@@ -161,7 +246,7 @@ func (f *foreignKeyCatalog) readKeys(ctx context.Context, q dbreset.Querier) err
 		signature := foreignKeySignature{
 			columns: strings.Join(key.from, ","), foreignTable: key.parent, foreignColumns: strings.Join(key.to, ","),
 		}
-		f.keys[index].deferred = details[key.child][signature.folded()].initially == "DEFERRED"
+		f.keys[index].deferred = deferred || details[key.child][signature.folded()].initially == "DEFERRED"
 	}
 	return rows.Err()
 }
@@ -182,6 +267,7 @@ func (f *foreignKeyCatalog) resolve(ctx context.Context, q dbreset.Querier, key 
 	if len(key.to) == 0 {
 		key.to = primary
 	}
+	key.named = key.to
 	if len(key.to) == len(key.from) {
 		key.collations = referencedCollations(f.unique[parent], key.to)
 	}
@@ -195,34 +281,44 @@ func (f *foreignKeyCatalog) resolve(ctx context.Context, q dbreset.Querier, key 
 }
 
 // readUniqueKeys reads the keys of table that a foreign key can reference. An
-// index over an expression or over a part of the rows is none.
+// index over an expression or over a part of the rows is none, but two rows can
+// conflict on it.
 func (f *foreignKeyCatalog) readUniqueKeys(ctx context.Context, q dbreset.Querier, table string, primary []string) ([][]keyColumn, error) {
-	rows, err := q.QueryContext(ctx, `SELECT i.name, x.name, x.coll
+	rows, err := q.QueryContext(ctx, `SELECT i.name, i.partial, x.name, x.coll
 		FROM pragma_index_list(?, ?) AS i JOIN pragma_index_xinfo(i.name, ?) AS x
-		WHERE i."unique" AND NOT i.partial AND x."key" ORDER BY i.seq, x.seqno`, table, f.schema, f.schema)
+		WHERE i."unique" AND x."key" ORDER BY i.seq, x.seqno`, table, f.schema, f.schema)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var keys [][]keyColumn
+	conflicting := slices.Clone(primary)
 	last := ""
 	for rows.Next() {
 		var index, collation string
+		var partial bool
 		var column sql.NullString
-		if err := rows.Scan(&index, &column, &collation); err != nil {
+		if err := rows.Scan(&index, &partial, &column, &collation); err != nil {
 			return nil, err
 		}
+		if partial {
+			// Its condition can name any column.
+			conflicting = append(conflicting, anyColumn)
+			continue
+		}
+		// An expression has no name, and no foreign key names it either.
+		conflicting = append(conflicting, column.String)
 		if len(keys) == 0 || index != last {
 			keys = append(keys, nil)
 			last = index
 		}
-		// An expression has no name, and no foreign key names it either.
 		keys[len(keys)-1] = append(keys[len(keys)-1], keyColumn{name: column.String, collation: collation})
 	}
 	if len(primary) == 1 {
 		// An INTEGER PRIMARY KEY is the rowid and has no index.
 		keys = append(keys, []keyColumn{{name: primary[0], collation: "BINARY"}})
 	}
+	f.conflicting[sqliteNames.TableIdentityKey(table)] = conflicting
 	return keys, rows.Err()
 }
 

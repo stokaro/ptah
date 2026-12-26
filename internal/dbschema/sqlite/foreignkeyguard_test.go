@@ -39,6 +39,11 @@ func TestTransactionRefusesToMoveRowsToAnotherParent_FailurePath(t *testing.T) {
 				INSERT INTO p VALUES ('2'), ('3'); INSERT INTO c VALUES (2)`,
 		},
 		{
+			name: "text key that only resembles the number of the child", statement: `DELETE FROM p WHERE code = '02'`,
+			schema: `CREATE TABLE p (code TEXT PRIMARY KEY); CREATE TABLE c (p_code INT REFERENCES p` + both + `);
+				INSERT INTO p VALUES ('2'), ('02'); INSERT INTO c VALUES (2)`,
+		},
+		{
 			name: "key without regard to case", statement: `UPDATE p SET code = CASE code WHEN 'a' THEN 'z' ELSE 'a' END`,
 			schema: `CREATE TABLE p (code TEXT COLLATE NOCASE PRIMARY KEY); CREATE TABLE c (p_code TEXT REFERENCES p` + both + `);
 				INSERT INTO p VALUES ('a'), ('b'); INSERT INTO c VALUES ('A')`,
@@ -197,6 +202,45 @@ func TestTransactionTakesWhatSQLiteTakes_HappyPath(t *testing.T) {
 			schema: parents + `CREATE TABLE c (p_u TEXT REFERENCES p (u) ON UPDATE CASCADE); INSERT INTO c VALUES (NULL), ('a')`,
 		},
 		{
+			name:      "a key that is used again before another one changes",
+			statement: `UPDATE p SET id = 9 WHERE id = 3; UPDATE p SET id = 3 WHERE id = 2; INSERT INTO c VALUES (3); UPDATE p SET id = 10 WHERE id = 9`,
+			schema:    parents + `CREATE TABLE c (p_id INT REFERENCES p ON DELETE CASCADE ON UPDATE CASCADE)`,
+		},
+		{
+			name: "a trigger removes the rows ahead of the action", statement: `DELETE FROM p WHERE id = 1`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p ON DELETE RESTRICT); INSERT INTO c VALUES (1), (2);
+				CREATE TRIGGER t BEFORE DELETE ON p BEGIN DELETE FROM c WHERE p_id = OLD.id; END`,
+		},
+		{
+			name: "whole table that references itself and has a trigger for another statement", statement: `DELETE FROM p`,
+			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, up INT REFERENCES p ON DELETE CASCADE, n INT);
+				CREATE TRIGGER t AFTER UPDATE ON p BEGIN UPDATE p SET n = 1 WHERE id = NEW.id; END;
+				CREATE TABLE c (p_id INT REFERENCES p); INSERT INTO p VALUES (1, NULL, 0), (2, 1, 0), (3, 2, 0)`,
+		},
+		{
+			name: "RESTRICT under PRAGMA defer_foreign_keys",
+			statement: `PRAGMA defer_foreign_keys = on; UPDATE p SET id = 5 WHERE id = 1; UPDATE c SET p_id = 5 WHERE p_id = 1;
+				DELETE FROM p WHERE id = 2; INSERT INTO p VALUES (2, 'again')`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p ON DELETE RESTRICT ON UPDATE RESTRICT); INSERT INTO c VALUES (1), (2)`,
+		},
+		{
+			name: "REPLACE that fires a trigger which changes no key", statement: `INSERT OR REPLACE INTO c (rowid, p_id) VALUES (1, 2)`,
+			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT UNIQUE, n INT DEFAULT 0); INSERT INTO p (id, u) VALUES (1, 'a'), (2, 'b');
+				CREATE TABLE c (p_id INT REFERENCES p ON DELETE CASCADE); INSERT INTO c VALUES (1);
+				CREATE TRIGGER t AFTER INSERT ON c BEGIN UPDATE p SET (n) = (n + 1) WHERE id = NEW.p_id; END`,
+		},
+		{
+			name: "a temporary table with the name of the parent",
+			statement: `CREATE TEMP TABLE p (id INTEGER PRIMARY KEY); REPLACE INTO temp.p VALUES (1); DELETE FROM p; DROP TABLE temp.p;
+				CREATE TEMP TABLE p (id INTEGER PRIMARY KEY); DROP TABLE p; UPDATE main.p SET id = 9 WHERE id = 3`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p ON DELETE CASCADE); INSERT INTO c VALUES (1)`,
+		},
+		{
+			name: "a parent without its index and no change of the key", statement: `DROP INDEX pu; UPDATE p SET n = 'x'; INSERT INTO p VALUES (3, 'c', 'z'); CREATE UNIQUE INDEX pu ON p (u)`,
+			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT, n TEXT); CREATE UNIQUE INDEX pu ON p (u); INSERT INTO p VALUES (1, 'a', 'y'), (2, 'b', 'y');
+				CREATE TABLE c (p_u TEXT REFERENCES p (u) ON UPDATE CASCADE); INSERT INTO c VALUES ('a')`,
+		},
+		{
 			name: "a new parent", statement: `INSERT INTO p VALUES (4, 'd') ON CONFLICT DO NOTHING`,
 			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p ON DELETE CASCADE); INSERT INTO c VALUES (1)`,
 		},
@@ -220,6 +264,148 @@ func TestTransactionTakesWhatSQLiteTakes_HappyPath(t *testing.T) {
 			c.Assert(scalar(t, db, guardObjects), qt.Equals, "0")
 		})
 	}
+}
+
+// TestTransactionRefusesWhatATriggerHides_FailurePath removes or changes a key
+// whose rows an action reaches in SQLite before something else in the same
+// statement deletes or moves them. At the end of the statement no row holds the
+// key, and the rows differ from the ones SQLite leaves.
+func TestTransactionRefusesWhatATriggerHides_FailurePath(t *testing.T) {
+	tests := []struct{ name, reference, trigger, statement string }{
+		{
+			name: "a trigger deletes rows that SQLite keeps with NULL", reference: `ON DELETE SET NULL`, statement: `DELETE FROM p WHERE id = 1`,
+			trigger: `AFTER DELETE ON p BEGIN DELETE FROM c WHERE p_id = OLD.id; END`,
+		},
+		{
+			name: "a trigger keeps rows that SQLite deletes", reference: `ON DELETE CASCADE`, statement: `DELETE FROM p WHERE id = 1`,
+			trigger: `AFTER DELETE ON p BEGIN UPDATE c SET p_id = 2 WHERE p_id = OLD.id; END`,
+		},
+		{
+			name: "a trigger deletes rows that SQLite moves", reference: `ON UPDATE CASCADE`, statement: `UPDATE p SET id = 9 WHERE id = 1`,
+			trigger: `AFTER UPDATE ON p BEGIN DELETE FROM c WHERE p_id = OLD.id; END`,
+		},
+		{
+			name: "a trigger deletes rows for which SQLite refuses", reference: `ON DELETE RESTRICT`, statement: `DELETE FROM p WHERE id = 1`,
+			trigger: `AFTER DELETE ON p BEGIN DELETE FROM c WHERE p_id = OLD.id; END`,
+		},
+		{
+			name: "a trigger of a later row", reference: `ON DELETE SET NULL`, statement: `DELETE FROM p WHERE id < 3`,
+			trigger: `BEFORE DELETE ON p BEGIN DELETE FROM c WHERE p_id < OLD.id; END`,
+		},
+		{
+			name: "the next statement of a trigger", reference: `ON DELETE SET NULL`, statement: `INSERT INTO source (id) VALUES (1)`,
+			trigger: `AFTER INSERT ON source BEGIN DELETE FROM p WHERE id = NEW.id; DELETE FROM c WHERE p_id = NEW.id; END`,
+		},
+		{
+			name: "the statement that fires the trigger", reference: `ON DELETE CASCADE`, statement: `UPDATE c SET p_id = 3`,
+			trigger: `BEFORE UPDATE ON c WHEN OLD.p_id = 1 BEGIN DELETE FROM p WHERE id = 1; END`,
+		},
+		{
+			name: "a column with the name begin", reference: `ON DELETE SET NULL`, statement: `UPDATE source SET begin = 1`,
+			trigger: `AFTER UPDATE ON source WHEN NEW.begin = 1 BEGIN DELETE FROM p WHERE id = NEW.begin; DELETE FROM c WHERE p_id = NEW.begin; END`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := openRebuildDB(t)
+			execSQL(t, db, `CREATE TABLE p (id INTEGER PRIMARY KEY); INSERT INTO p VALUES (1), (2), (3);
+				CREATE TABLE source (id INT, begin INT); INSERT INTO source VALUES (7, NULL);
+				CREATE TABLE c (p_id INT REFERENCES p `+test.reference+`); INSERT INTO c VALUES (1);
+				CREATE TRIGGER t `+test.trigger)
+			tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+
+			err := executeAll(t, tx, []string{test.statement, pragmaOff, pragmaOn})
+
+			c.Assert(err, qt.ErrorMatches, `(?s)sqlite: the statement removes or changes a key that other rows still hold: 1 row\(s\) of c reference p; .*SQL: `+
+				regexp.QuoteMeta(test.statement))
+			c.Assert(tx.Rollback(), qt.IsNil)
+			c.Assert(scalar(t, db, `SELECT group_concat(p_id) FROM c`), qt.Equals, "1")
+			c.Assert(scalar(t, db, guardObjects), qt.Equals, "0")
+		})
+	}
+}
+
+// TestTransactionRefusesARestrictedRowOfTheSameTable_FailurePath deletes a
+// parent and its child row with one statement, which RESTRICT does not allow.
+func TestTransactionRefusesARestrictedRowOfTheSameTable_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	db := openRebuildDB(t)
+	execSQL(t, db, `CREATE TABLE p (id INTEGER PRIMARY KEY, up INT REFERENCES p ON DELETE RESTRICT); INSERT INTO p VALUES (1, NULL), (2, 1)`)
+	tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+
+	err := executeAll(t, tx, []string{`DELETE FROM p`, pragmaOff, pragmaOn})
+
+	c.Assert(err, qt.ErrorMatches, `(?s)sqlite: the statement removes or changes a key .*: 1 row\(s\) of p reference p; .*`)
+}
+
+// TestTransactionRefusesAKeyWithoutAnIndex_FailurePath writes the tables of a
+// foreign key while the unique index over the referenced column is gone. The
+// index is back at the commit, so the check there sees nothing wrong.
+func TestTransactionRefusesAKeyWithoutAnIndex_FailurePath(t *testing.T) {
+	for _, statement := range []string{
+		`UPDATE p SET n = 'x', (code) = (SELECT CASE code WHEN 'a' THEN 'b' ELSE 'a' END)`,
+		`DELETE FROM p WHERE id = 1`,
+		`REPLACE INTO p VALUES (1, 'c', 'y')`,
+		`INSERT INTO p VALUES (1, 'c', 'y') ON CONFLICT (id) DO UPDATE SET n = excluded.n, code = excluded.code`,
+		`INSERT INTO c VALUES ('b')`,
+		`UPDATE c SET p_code = 'b'`,
+		`INSERT INTO source VALUES (1)`,
+	} {
+		t.Run(statement, func(t *testing.T) {
+			c := qt.New(t)
+			db := openRebuildDB(t)
+			execSQL(t, db, `CREATE TABLE p (id INTEGER PRIMARY KEY, code TEXT, n TEXT); CREATE UNIQUE INDEX pc ON p (code);
+				INSERT INTO p VALUES (1, 'a', 'y'), (2, 'b', 'y');
+				CREATE TABLE c (p_code TEXT REFERENCES p (code) ON UPDATE CASCADE); INSERT INTO c VALUES ('a');
+				CREATE TABLE source (id INT); CREATE TRIGGER t AFTER INSERT ON source BEGIN DELETE FROM p WHERE id = NEW.id; END`)
+			tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+
+			err := executeAll(t, tx, []string{`DROP INDEX pc`, statement, `CREATE UNIQUE INDEX pc ON p (code)`, pragmaOff, pragmaOn})
+
+			c.Assert(err, qt.ErrorMatches, `sqlite: foreign key mismatch - "c" referencing "p": `+
+				`create the unique key over the columns that the foreign key references first\nSQL: `+regexp.QuoteMeta(statement))
+		})
+	}
+}
+
+// TestRefusedStatementKeepsTheTransactionFromCommitting commits after a
+// statement was refused. The statement ran, so its changes are in the
+// transaction, where SQLite would have undone them.
+func TestRefusedStatementKeepsTheTransactionFromCommitting(t *testing.T) {
+	c := qt.New(t)
+	db := openRebuildDB(t)
+	execSQL(t, db, `CREATE TABLE p (id INTEGER PRIMARY KEY); INSERT INTO p VALUES (2), (3);
+		CREATE TABLE c (p_id INT REFERENCES p ON UPDATE CASCADE); INSERT INTO c VALUES (2)`)
+	tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+	refused := executeAll(t, tx, []string{`UPDATE p SET id = id - 1`})
+	c.Assert(refused, qt.ErrorMatches, `(?s)sqlite: the statement removes or changes a key .*`)
+
+	err := tx.Commit()
+
+	c.Assert(err, qt.ErrorMatches, `(?s)sqlite: the transaction holds the changes of a refused statement: sqlite: the statement removes .*`)
+	c.Assert(tx.Rollback(), qt.IsNil)
+	c.Assert(scalar(t, db, `SELECT group_concat(id) FROM p`), qt.Equals, "2,3")
+}
+
+// TestGuardKeepsTheCountOfChanges reads what SQLite counts for the statement
+// before, which every statement of the guard could replace.
+func TestGuardKeepsTheCountOfChanges(t *testing.T) {
+	c := qt.New(t)
+	db := openRebuildDB(t)
+	execSQL(t, db, `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT UNIQUE); INSERT INTO p VALUES (1, 'a'), (2, 'b'), (3, 'c');
+		CREATE TABLE c (p_u TEXT REFERENCES p (u)); INSERT INTO c VALUES ('a'); CREATE TABLE log (n INT, id INTEGER PRIMARY KEY)`)
+	tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+
+	c.Assert(executeAll(t, tx, []string{
+		`UPDATE p SET u = CASE id WHEN 3 THEN 'z' ELSE u END`, `INSERT INTO log (n) SELECT changes()`,
+		`DELETE FROM p WHERE id > 1`, `CREATE TABLE seen AS SELECT changes() AS n`,
+		`INSERT INTO log (n) SELECT last_insert_rowid()`, pragmaOff, pragmaOn,
+	}), qt.IsNil)
+	c.Assert(tx.Commit(), qt.IsNil)
+
+	c.Assert(scalar(t, db, `SELECT group_concat(n) FROM (SELECT n FROM log ORDER BY id)`), qt.Equals, "3,1")
+	c.Assert(scalar(t, db, `SELECT n FROM seen`), qt.Equals, "2")
 }
 
 // TestTransactionRefusesAReplacedParent_FailurePath deletes a parent through
