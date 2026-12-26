@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewbody"
@@ -617,6 +618,12 @@ func (r *Renderer) renderDropType(node *ast.DropTypeNode) error {
 	return unsupportedFeaturef("DROP TYPE %s: user types are not rendered for Oracle", node.Name)
 }
 
+// sequenceIdentifier is the name of a sequence with the schema it is declared
+// in. A node holds the two apart, so a dot in the name is a character of it.
+func sequenceIdentifier(schema, name string) string {
+	return escapeQualifiedIdentifier(schemamodel.QualifyTableName(schema, name))
+}
+
 func (r *Renderer) renderCreateSequence(node *ast.CreateSequenceNode) error {
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)
@@ -629,7 +636,7 @@ func (r *Renderer) renderCreateSequence(node *ast.CreateSequenceNode) error {
 	if err != nil {
 		return err
 	}
-	parts := append([]string{create, escapeQualifiedIdentifier(node.Name)}, options...)
+	parts := append([]string{create, sequenceIdentifier(node.Schema, node.Name)}, options...)
 	r.w.WriteLinef("%s;", strings.Join(parts, " "))
 	return nil
 }
@@ -652,7 +659,7 @@ func (r *Renderer) renderAlterSequence(node *ast.AlterSequenceNode) error {
 	if len(options) == 0 {
 		return nil
 	}
-	r.w.WriteLinef("ALTER SEQUENCE %s %s;", escapeQualifiedIdentifier(node.Name), strings.Join(options, " "))
+	r.w.WriteLinef("ALTER SEQUENCE %s %s;", sequenceIdentifier(node.Schema, node.Name), strings.Join(options, " "))
 	return nil
 }
 
@@ -664,7 +671,7 @@ func (r *Renderer) renderDropSequence(node *ast.DropSequenceNode) error {
 	if node.IfExists {
 		guard = r.dropGuard()
 	}
-	r.w.WriteLinef("DROP SEQUENCE%s %s;", guard, escapeQualifiedIdentifier(node.Name))
+	r.w.WriteLinef("DROP SEQUENCE%s %s;", guard, sequenceIdentifier(node.Schema, node.Name))
 	return nil
 }
 
