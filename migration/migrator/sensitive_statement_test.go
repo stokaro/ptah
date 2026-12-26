@@ -247,19 +247,34 @@ func TestMigrateUp_ReadsTheMarksOfAFileOnce(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			small := allocatedByARun(c, test.head, 500)
-			large := allocatedByARun(c, test.head, 2000)
+			small := allocatedByARun(c, "", test.head, 500)
+			large := allocatedByARun(c, "", test.head, 2000)
 
 			c.Assert(float64(large)/float64(small) < 6, qt.IsTrue, qt.Commentf("500 statements allocate %d bytes and 2000 allocate %d", small, large))
 		})
 	}
 }
 
+// Outside a transaction the revision row holds each statement while it runs. The
+// digest of what ran before it is read from the file each time, so the memory
+// of such a run grows faster than the file. A run that read the marks again for
+// each statement would allocate as much once more for a file that has one.
+func TestMigrateUp_ReadsTheMarksOfAFileOnceOutsideATransaction(t *testing.T) {
+	c := qt.New(t)
+	const directive = "-- +ptah no_transaction\n"
+
+	plain := allocatedByARun(c, directive, "-- sensitive\nINSERT INTO VAULT VALUES ('s3cr%et/p@ss word', 0);\n", 150)
+	marked := allocatedByARun(c, directive, "-- atlas:sensitive\nINSERT INTO VAULT VALUES ('s3cr%et/p@ss word', 0);\n", 150)
+
+	c.Assert(float64(marked)/float64(plain) < 1.15, qt.IsTrue, qt.Commentf("the file allocates %d bytes without a mark and %d with one", plain, marked))
+}
+
 // allocatedByARun returns the bytes that applying a file of count statements
-// allocates.
-func allocatedByARun(c *qt.C, head string, count int) uint64 {
+// allocates. The file starts with directive, and head stands before the
+// statements.
+func allocatedByARun(c *qt.C, directive, head string, count int) uint64 {
 	c.Helper()
-	body := "CREATE TABLE VAULT (WORD TEXT, N INTEGER);\n" + head +
+	body := directive + "CREATE TABLE VAULT (WORD TEXT, N INTEGER);\n" + head +
 		strings.Repeat("INSERT INTO VAULT VALUES ('"+strings.Repeat("A WORD OF THE FILE ", 20)+"', 1);\n", count)
 	directory := fstest.MapFS{"1_vault.up.sql": {Data: []byte(body)}, "1_vault.down.sql": {Data: []byte("DROP TABLE VAULT;\n")}}
 	mig, err := migrator.NewFSMigrator(memoryConnection(c), directory)

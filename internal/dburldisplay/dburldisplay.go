@@ -372,6 +372,9 @@ func (h *hiddenText) format(dbURL string) string {
 
 	parsedURL, err := url.Parse(dbURL)
 	if err != nil || misreadCredentials(parsedURL) {
+		if givesNoPassword(dbURL) {
+			return prefix + h.urlQuery(rest, urlValuedParameter(scheme))
+		}
 		return prefix + h.unparsedCredentials(scheme, rest)
 	}
 	parsedURL.RawQuery = h.rawQuery(parsedURL.RawQuery, urlValuedParameter(parsedURL.Scheme))
@@ -488,7 +491,7 @@ func (h *hiddenText) unparsedCredentials(scheme, rest string) string {
 // read. A "#" or a "%" that starts no escape has no place in a host, a port or a
 // database someone wrote out, so it says the "@" was in the password and nothing
 // ended it, and the text goes whole.
-func (h *hiddenText) afterCredentials(text string, urlValued func(key string) bool) string {
+func (h *hiddenText) afterCredentials(text string, urlValued func(key, value string) bool) string {
 	address, _, _ := strings.Cut(text, "?")
 	if _, err := url.PathUnescape(address); err != nil || strings.Contains(address, "#") {
 		h.hidePassword(text)
@@ -547,7 +550,7 @@ func isNumber(text string) bool {
 // [user[:password]@][net[(addr)]]/dbname[?params], and the secret parameters of
 // its query. The password runs from the first ":" to the "@"
 // [driverCredentialsEnd] finds.
-func (h *hiddenText) driverDSN(dsn string, urlValued func(key string) bool) string {
+func (h *hiddenText) driverDSN(dsn string, urlValued func(key, value string) bool) string {
 	at := driverCredentialsEnd(dsn)
 	if at < 0 {
 		return h.urlQuery(dsn, urlValued)
@@ -702,7 +705,7 @@ func formatURLWithRedactedUserinfo(parsedURL *url.URL) string {
 
 // urlQuery redacts the query of text that is not parsed as a URL: what follows
 // its first "?", up to a "#".
-func (h *hiddenText) urlQuery(text string, urlValued func(key string) bool) string {
+func (h *hiddenText) urlQuery(text string, urlValued func(key, value string) bool) string {
 	prefix, rawQuery, ok := strings.Cut(text, "?")
 	if !ok {
 		return text
@@ -727,7 +730,7 @@ func (h *hiddenText) urlQuery(text string, urlValued func(key string) bool) stri
 // rawQuery redacts a query, with the secrets of [secretmask.IsSecretParameter]
 // and the user info of the parameters urlValued names. A query that does not parse is
 // left out whole, since nothing says what it holds.
-func (h *hiddenText) rawQuery(rawQuery string, urlValued func(key string) bool) string {
+func (h *hiddenText) rawQuery(rawQuery string, urlValued func(key, value string) bool) string {
 	if rawQuery == "" {
 		return ""
 	}
@@ -749,7 +752,7 @@ func (h *hiddenText) rawQuery(rawQuery string, urlValued func(key string) bool) 
 					h.hide(secret)
 				}
 				values[idx] = shown
-			case urlValued(key):
+			case urlValued(key, value):
 				values[idx] = h.userInfo(value)
 			}
 		}
@@ -789,7 +792,10 @@ func serverOptions(value string) (shown string, hidden []string) {
 // one that may hold a URL: a YDB URL names the cluster's monitoring endpoint
 // that way, and a command prints the URL before the provider parses it. The
 // display may hide more than the parser reads, never less.
-func urlValuedParameter(scheme string) func(key string) bool {
+func urlValuedParameter(scheme string) func(key, value string) bool {
+	if namesNoDatabase(scheme) {
+		return addressParameter
+	}
 	described, found := platform.Lookup(scheme)
 	if !found {
 		return everyParameter
@@ -797,7 +803,7 @@ func urlValuedParameter(scheme string) func(key string) bool {
 	if len(described.URLValuedParameters) == 0 {
 		return noURLValuedParameter
 	}
-	return func(key string) bool {
+	return func(key, _ string) bool {
 		return slices.ContainsFunc(described.URLValuedParameters, func(parameter string) bool {
 			return strings.EqualFold(key, parameter)
 		})
@@ -806,11 +812,16 @@ func urlValuedParameter(scheme string) func(key string) bool {
 
 // noURLValuedParameter is the answer for a scheme whose parameters hold no
 // URL.
-func noURLValuedParameter(string) bool { return false }
+func noURLValuedParameter(_, _ string) bool { return false }
 
 // everyParameter is the answer for a scheme whose parameters this package does
 // not know.
-func everyParameter(string) bool { return true }
+func everyParameter(_, _ string) bool { return true }
+
+// addressParameter is the answer for the address of an artifact or a web page: a
+// parameter holds a URL when its value starts as one. `contact=me@corp.com`
+// holds none.
+func addressParameter(_, value string) bool { return strings.Contains(value, "://") }
 
 // userInfo hides the user info of a URL held in a parameter, the user name
 // included: the endpoint takes no credential of its own, so none of it is needed

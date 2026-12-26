@@ -48,6 +48,35 @@ func TestStart_TheLogHidesThePasswordOfAnAddress(t *testing.T) {
 	}
 }
 
+// A record without a secret is written as a program without the redaction writes
+// it, so a statement without arguments keeps its null in a JSON log.
+func TestStart_TheLogKeepsAListWithoutASecret(t *testing.T) {
+	tests := []struct {
+		name string
+		args []any
+		want string
+	}{
+		{name: "none", want: `"args":null`},
+		{name: "empty", args: make([]any, 0), want: `"args":[]`},
+		{name: "values", args: []any{"a", 1, nil}, want: `"args":["a",1,null]`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx := dburldisplay.WithErrorRedaction(t.Context())
+			dburldisplay.RecordErrorAddress(ctx, "postgres://bob:s3cr%25et@db/shop")
+			var out bytes.Buffer
+			runtime, err := cliobs.Start(ctx, cliobs.Options{Command: "test", LogFormat: "json", LogWriter: &out})
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(func() { c.Check(runtime.Shutdown(t.Context()), qt.IsNil) })
+
+			runtime.Logger().Info("would run", "args", test.args)
+
+			c.Assert(out.String(), qt.Contains, test.want)
+		})
+	}
+}
+
 // A statement that a dry run shows is what its reader decides by, so it keeps a
 // name that equals the password of the address.
 func TestStart_TheLogKeepsAPlannedStatement(t *testing.T) {
