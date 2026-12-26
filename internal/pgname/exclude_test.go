@@ -79,3 +79,54 @@ func TestExclude(t *testing.T) {
 		})
 	}
 }
+
+// TestExclude_NamesTheOutermostConstruct names an EXCLUDE over one element.
+// Every row is the name PostgreSQL 16.16 gave the element in CREATE TABLE t,
+// read back from pg_constraint. An operator has no name, whatever the names of
+// its operands are, and a cast, a COLLATE, a subscript, an ARRAY or a CASE names
+// the expression only where it is all of it.
+func TestExclude_NamesTheOutermostConstruct(t *testing.T) {
+	tests := []struct{ element, want string }{
+		{element: "(a::text || name)", want: "expr"},
+		{element: "(name || a::text)", want: "expr"},
+		{element: "(a::int4 + 1)", want: "expr"},
+		{element: "(a::text = '1')", want: "expr"},
+		{element: `(name COLLATE "C" || 'x')`, want: "expr"},
+		{element: "(arr[1] + 1)", want: "expr"},
+		{element: "(ARRAY[a] || b)", want: "expr"},
+		{element: "(CASE WHEN a>0 THEN 1 ELSE 2 END + 1)", want: "expr"},
+		{element: "(-a::int)", want: "expr"},
+		{element: "(NOT (a > 1))", want: "expr"},
+		{element: "(a IS NULL)", want: "expr"},
+		{element: "(a IN (1,2))", want: "expr"},
+		{element: "(name LIKE 'x%')", want: "expr"},
+		{element: "(a BETWEEN 1 AND 2)", want: "expr"},
+		{element: "(a OPERATOR(pg_catalog.+) 1)", want: "expr"},
+		{element: "(coalesce(a, 1) + 1)", want: "expr"},
+		{element: "trim(name)", want: "btrim"},
+		{element: "trim(both from name)", want: "btrim"},
+		{element: "trim('x' from name)", want: "btrim"},
+		{element: "trim(leading from name)", want: "ltrim"},
+		{element: "trim(trailing from name)", want: "rtrim"},
+		{element: "(trim(name)::varchar)", want: "btrim"},
+		{element: "(ts AT TIME ZONE 'UTC')", want: "timezone"},
+		{element: `("at")`, want: "at"},
+		{element: `(a::text COLLATE "C")`, want: "a"},
+		{element: "((a + 1)::text)", want: "text"},
+		{element: `((a + 1)::text COLLATE "C")`, want: "text"},
+		{element: "(CASE WHEN a>0 THEN 1 ELSE 2 END::text)", want: "text"},
+		{element: `(CASE WHEN a::int > 0 THEN name COLLATE "C" ELSE 'x' END)`, want: "case"},
+		{element: "((ARRAY[a, b])[1])", want: "array"},
+		{element: "((arr)[1])", want: "arr"},
+		{element: "(name::varchar(10))", want: "name"},
+		{element: "((name || 'x')::varchar(10))", want: "varchar"},
+		{element: "(extract(year from ts))", want: "extract"},
+		{element: "(position('a' in name))", want: "position"},
+	}
+	for _, test := range tests {
+		t.Run(test.element, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(pgname.Exclude("t", test.element+" WITH =", nil), qt.Equals, "t_"+test.want+"_excl")
+		})
+	}
+}

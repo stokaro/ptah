@@ -633,6 +633,9 @@ func appendIndexDifferences(
 			// is counted as the removal and the addition.
 			appendIndexAddition(diff, generatedEntry)
 			appendIndexRemoval(diff, databaseEntry)
+			if databaseEntry.index.Invalid {
+				diff.InvalidIndexesReplaced = append(diff.InvalidIndexesReplaced, databaseEntry.ref)
+			}
 			appendIndexCommentChange(diff, comparison, databaseEntry.ref, "", generatedEntry.index.Comment, databaseEntry.index.Comment)
 		case generatedEntry.index.Invisible != databaseEntry.index.Invisible:
 			diff.Matched.Indexes++
@@ -649,6 +652,9 @@ func appendIndexDifferences(
 			appendKeptIndexCommentChange(diff, comparison, databaseEntry.ref, generatedEntry.index.Comment, databaseEntry.index.Comment)
 		}
 	}
+	slices.SortFunc(diff.InvalidIndexesReplaced, func(a, b difftypes.IndexRef) int {
+		return cmp.Or(strings.Compare(a.TableName, b.TableName), strings.Compare(a.Name, b.Name))
+	})
 	slices.SortFunc(diff.IndexVisibilityChanged, func(a, b difftypes.IndexVisibilityChange) int {
 		return cmp.Or(strings.Compare(a.TableName, b.TableName), strings.Compare(a.Name, b.Name))
 	})
@@ -880,6 +886,12 @@ func indexReplacementRequired(
 	resolved config.IndexExpression,
 	rules schemacomparison.Rules,
 ) bool {
+	// The server does not use an invalid index, and a unique one may hold
+	// duplicates, so it satisfies no declaration whatever its definition says.
+	// A rename would keep it as it is, so it is never one either.
+	if database.index.Invalid {
+		return true
+	}
 	// An index whose name the catalog spells otherwise than the declaration is
 	// rebuilt under the declared spelling, on a target that rebuilds it.
 	if comparisonOf(dialect).RespelledIndexReplaced && desired.ref.Name != database.ref.Name {
@@ -1040,29 +1052,33 @@ func namedKeyPartsContradict(
 	return false
 }
 
-// generatedIndexWithResolvedExpression replaces the declared expression with
-// the one the server printed back, and leaves everything else alone.
+// generatedIndexWithResolvedExpression replaces each declared expression with
+// the one the server printed back for it, and leaves everything else alone.
 //
 // An index over plain columns has no expression to replace, and a declaration
 // the server refused leaves the textual comparison in charge -- which is every
-// offline path.
+// offline path. So does an answer for another number of expressions, which
+// says nothing about which key it is for.
 func generatedIndexWithResolvedExpression(
 	desired schemamodel.Index,
 	resolved config.IndexExpression,
 ) schemamodel.Index {
-	if !resolved.Resolved || strings.TrimSpace(resolved.Expression) == "" {
+	if !resolved.Resolved || len(resolved.Expressions) == 0 {
 		return desired
 	}
 	parts := make([]schemamodel.IndexPart, 0, len(desired.Parts))
-	replaced := false
+	next := 0
 	for _, part := range desired.Parts {
-		if !replaced && strings.TrimSpace(part.Expr) != "" {
-			part.Expr = resolved.Expression
-			replaced = true
+		if strings.TrimSpace(part.Expr) != "" {
+			if next == len(resolved.Expressions) {
+				return desired
+			}
+			part.Expr = resolved.Expressions[next]
+			next++
 		}
 		parts = append(parts, part)
 	}
-	if !replaced {
+	if next != len(resolved.Expressions) {
 		return desired
 	}
 	desired.Parts = parts
@@ -1072,17 +1088,13 @@ func generatedIndexWithResolvedExpression(
 // indexKeyTarget splits what a key indexes into its column slot and its
 // expression slot, filling exactly one. That is the distinction #1246
 // established: an index on lower(name) and an index on a column literally
-// named "lower(name)" are different indexes. An expression is normalized the
+// named "lower(name)" are different indexes. An expression is compared the
 // way a check-constraint expression is, so spacing and keyword case do not
 // make a new index; a column goes through the dialect's identifier semantics.
-func indexKeyTarget(
-	name, expr string,
-	quoting normalize.Quoting,
-	semantics identifier.Semantics,
-) (column, expression string) {
+func indexKeyTarget(name, expr string, semantics identifier.Semantics) (column, expression string) {
 	trimmedExpr := strings.TrimSpace(expr)
 	if trimmedExpr != "" {
-		return "", normalizeCheckExpression(trimmedExpr, quoting)
+		return "", trimmedExpr
 	}
 	return semantics.ColumnIdentityKey(name), ""
 }
@@ -1142,9 +1154,10 @@ func ruledIndexKeysChanged(
 	}
 	for position, generatedPart := range generatedParts {
 		databasePart := databaseParts[position]
-		generatedColumn, generatedExpr := indexKeyTarget(generatedPart.Name, generatedPart.Expr, quoting, semantics)
-		databaseColumn, databaseExpr := indexKeyTarget(databasePart.Name, databasePart.Expr, quoting, semantics)
-		if generatedColumn != databaseColumn || generatedExpr != databaseExpr || generatedPart.Desc != databasePart.Desc {
+		generatedColumn, generatedExpr := indexKeyTarget(generatedPart.Name, generatedPart.Expr, semantics)
+		databaseColumn, databaseExpr := indexKeyTarget(databasePart.Name, databasePart.Expr, semantics)
+		if generatedColumn != databaseColumn || !sameCheckExpressions(generatedExpr, databaseExpr, quoting) ||
+			generatedPart.Desc != databasePart.Desc {
 			return true
 		}
 	}
@@ -1180,19 +1193,14 @@ func indexPredicateChanged(desired, database string, quoting normalize.Quoting, 
 	if checkExpressionHasUnsupportedRewrite(desired, database) {
 		return false
 	}
-	return normalizePredicate(desired, quoting, predicates) != normalizePredicate(database, quoting, predicates)
-}
-
-// normalizePredicate reduces an index predicate to a spelling-insensitive
-// comparison key. A target whose catalog decorates the predicate it stores
-// removes the decorations first, through predicates, its rule, so
-// user-authored predicates converge with introspected ones instead of
-// planning a replacement on every run.
-func normalizePredicate(value string, quoting normalize.Quoting, predicates schemacomparison.IndexPredicates) string {
+	// A target whose catalog decorates the predicate it stores removes the
+	// decorations first, through predicates, its rule, so user-authored
+	// predicates converge with introspected ones instead of planning a
+	// replacement on every run.
 	if predicates != nil {
-		value = predicates.Spelling(value)
+		desired, database = predicates.Spelling(desired), predicates.Spelling(database)
 	}
-	return normalizeCheckExpression(value, quoting)
+	return !sameCheckExpressions(desired, database, quoting)
 }
 
 // IndexRenames returns the renames [IndexesWithSemantics] plans for desired

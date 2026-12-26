@@ -80,3 +80,47 @@ func indexSemantics() identifier.Semantics {
 func indexKey(name string) string {
 	return exprkey.Index(indexSemantics(), "public.t", name)
 }
+
+// TestIndexes_EachExpressionKeyIsComparedInTheServersSpelling compares an index
+// over two expressions with the spelling the server gave each of them. Over
+// varchar columns PostgreSQL stores lower(a) as lower(a::text), so a second key
+// compared as written differs on every run, and one the declaration changed has
+// to differ still.
+func TestIndexes_EachExpressionKeyIsComparedInTheServersSpelling(t *testing.T) {
+	declared := func(second string) *schemamodel.Database {
+		return &schemamodel.Database{
+			Tables: []schemamodel.Table{{StructName: "T", Name: "t"}},
+			Indexes: []schemamodel.Index{{StructName: "T", Name: "idx", Parts: []schemamodel.IndexPart{
+				{Expr: "lower(a)"}, {Name: "id"}, {Expr: second},
+			}}},
+		}
+	}
+	held := &catalog.Database{
+		Tables: []catalog.Table{{Name: "t", Schema: "public"}},
+		Indexes: []catalog.Index{{Name: "idx", TableName: "t", Schema: "public", Parts: []catalog.IndexPart{
+			{Expr: "lower(a::text)"}, {Name: "id"}, {Expr: "lower(b::text)"},
+		}}},
+	}
+	tests := []struct {
+		name     string
+		second   string
+		resolved []string
+		want     []string
+	}{
+		{name: "unchanged", second: "lower(b)", resolved: []string{"lower(a::text)", "lower(b::text)"}, want: make([]string, 0)},
+		{name: "a changed second expression", second: "upper(b)", resolved: []string{"lower(a::text)", "upper(b::text)"}, want: []string{"idx"}},
+		{name: "an answer for one key alone", second: "lower(b)", resolved: []string{"lower(a::text)"}, want: []string{"idx"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			diff := &difftypes.SchemaDiff{}
+
+			compare.IndexesWithSemantics(declared(test.second), held, diff, platform.Postgres, indexSemantics(),
+				map[string]config.IndexExpression{indexKey("idx"): {Expressions: test.resolved, Resolved: true}},
+				capability.Postgres17(), builtinRules(c, platform.Postgres), nil)
+
+			c.Assert(indexNames(diff.IndexAdditions()), qt.DeepEquals, test.want)
+		})
+	}
+}

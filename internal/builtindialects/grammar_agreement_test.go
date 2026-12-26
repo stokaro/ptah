@@ -95,8 +95,9 @@ import (
 // internal/parser/indexed_view_test.go what ViewAttributes and Clustered read,
 // internal/parser/trigger_if_not_exists_test.go what TriggerIfNotExists selects,
 // internal/parser/scoped_temporary_test.go what PersistentGlobalTemporaryTables
-// selects, internal/parser/database_names_test.go what DatabaseNames reads, and
-// internal/parser/like_element_test.go what LikeNamesColumn reads.
+// selects, internal/parser/database_names_test.go what DatabaseNames reads,
+// internal/parser/like_element_test.go what LikeNamesColumn reads, and
+// internal/indexkey/indexkey_test.go what KeyClauses and KeySharding read.
 var noOldSwitch = cmp.Options{
 	cmpopts.IgnoreFields(descriptor.Grammar{}, "Forms"),
 	cmpopts.IgnoreFields(descriptor.ColumnGrammar{}, "EmptyCallFunctions", "EmptyCallRefusal",
@@ -104,7 +105,7 @@ var noOldSwitch = cmp.Options{
 		"RelativeTimeLiterals", "ArrayDefaults", "ArrayConstructors", "ElementAccess",
 		"CaseDefaults", "IntervalDefaults", "WordCasts", "UnreadClauses", "GroupedTupleRefusal", "LikeNamesColumn",
 		"BareWordRefusal", "BareWordExpressions", "QuotedNameStrings"),
-	cmpopts.IgnoreFields(descriptor.IndexGrammar{}, "Storing", "Nonclustered", "Clustered"),
+	cmpopts.IgnoreFields(descriptor.IndexGrammar{}, "Storing", "Nonclustered", "Clustered", "KeyClauses", "KeySharding"),
 	cmpopts.IgnoreFields(descriptor.ConstraintGrammar{}, "TableNotNull", "BareCheck"),
 	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache", "EngineArguments",
 		"GrantOptionPrivilege", "UseSwitchesDatabase", "SearchPath", "ViewIfNotExists", "ViewAttributes",

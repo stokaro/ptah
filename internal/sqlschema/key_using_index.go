@@ -117,7 +117,7 @@ func refuseKeyIndex(index schemamodel.Index, primary bool) error {
 		switch {
 		case part.Expr != "":
 			return fmt.Errorf("index %q contains expressions", index.Name)
-		case part.Desc || part.NullsOrder != "":
+		case part.Desc || part.NullsOrder != "" || part.Collation != "" || part.Sharding != "":
 			return fmt.Errorf("index %q column number %d does not have default sorting behavior", index.Name, i+1)
 		case part.Operator != "":
 			return fmt.Errorf("index %q names operator class %s for column number %d, and a key is built with "+

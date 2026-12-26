@@ -23,6 +23,7 @@ import (
 	"ptah.run/internal/definer"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/fsnapshot"
+	"ptah.run/internal/invalidindex"
 	"ptah.run/internal/migrationstate"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
@@ -611,6 +612,7 @@ func compareForPlan(
 	}
 	definer.WarnUnnamedViews(opts.Diagnostics, diff, conn.Info().Dialect)
 	atlasschema.ReportUnmanagedFeatures(opts.Diagnostics, diff.UnmanagedFeatures)
+	invalidindex.ReportReplaced(opts.Diagnostics, diff.InvalidIndexesReplaced)
 	atlasschema.ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
 	return diff, undecided, nil
 }

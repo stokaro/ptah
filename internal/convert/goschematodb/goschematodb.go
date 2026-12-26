@@ -577,6 +577,8 @@ func toDBIndexParts(parts []schemamodel.IndexPart, fields []string, indexOperato
 			Operator:   operator,
 			Prefix:     part.Prefix,
 			Desc:       part.Desc,
+			Collation:  part.Collation,
+			Sharding:   part.Sharding,
 			NullsOrder: part.NullsOrder,
 		}
 	}

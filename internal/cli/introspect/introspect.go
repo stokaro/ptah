@@ -2,13 +2,16 @@
 package introspect
 
 import (
+	"cmp"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/dialect/postgres/pgtable"
@@ -20,7 +23,9 @@ import (
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/convert/goschematogo"
+	"ptah.run/internal/invalidindex"
 	"ptah.run/internal/pathguard"
+	"ptah.run/internal/pgindexstorage"
 )
 
 const (
@@ -143,6 +148,8 @@ func run(cmd *cobra.Command, opts options) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	invalidindex.ReportDescribed(cmd.ErrOrStderr(), dbSchema)
+	goSchema = withoutIndexClauses(goSchema, conn.Info().Dialect, cmd.ErrOrStderr())
 	files, err := goschematogo.Render(cmd.Context(), goSchema, goschematogo.Options{
 		Annotations:     runtime.Annotations(),
 		Runtime:         runtime,
@@ -189,6 +196,51 @@ func withPartitionsAsTables(db *schemamodel.Database, w io.Writer) (*schemamodel
 			table.QualifiedName(), member.Parent)
 	}
 	return &result, nil
+}
+
+// withoutIndexClauses leaves out what a Go annotation has no attribute for in an
+// index of the PostgreSQL family, and names it on w: the collation of a key,
+// the HASH or ASC of a YugabyteDB key, and a storage parameter such as
+// fillfactor. An index read from the annotations says that its source cannot
+// state them ([schemamodel.IndexUnstated]), so a comparison with this database
+// leaves the index as it is, and an index a new database is given has none of
+// them. pages_per_range is one the comparison holds every source to, so an
+// index with it is refused where the files are written.
+func withoutIndexClauses(db *schemamodel.Database, dialect string, w io.Writer) *schemamodel.Database {
+	described, _ := platform.Lookup(dialect)
+	if !described.Grammar.Indexes.KeyClauses {
+		return db
+	}
+	result := *db
+	result.Indexes = slices.Clone(db.Indexes)
+	for i, index := range result.Indexes {
+		index = index.Clone()
+		var left []string
+		for position, part := range index.Parts {
+			key := cmp.Or(part.Name, part.Expr)
+			if part.Collation != "" {
+				left = append(left, "the collation "+part.Collation+" of the key "+key)
+			}
+			if part.Sharding != "" && !part.Desc {
+				left = append(left, "the "+part.Sharding+" sharding of the key "+key)
+			}
+			index.Parts[position].Collation, index.Parts[position].Sharding = "", ""
+		}
+		for _, name := range slices.Sorted(maps.Keys(index.StorageParams)) {
+			if !pgindexstorage.HasCompatibleSlot(name) {
+				left = append(left, "the storage parameter "+name)
+				delete(index.StorageParams, name)
+			}
+		}
+		result.Indexes[i] = index
+		if len(left) == 0 {
+			continue
+		}
+		fmt.Fprintf(w, "note: index %q has %s, which Go annotations cannot declare, so the models leave it out;"+
+			" a comparison with this database leaves the index as it is, and a new database gets it without;"+
+			" ptah db read writes its CREATE INDEX statement\n", index.Name, strings.Join(left, ", "))
+	}
+	return &result
 }
 
 func validateOptions(opts options) error {

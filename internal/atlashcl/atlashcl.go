@@ -1114,7 +1114,7 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 	if err := p.rejectUnsupportedIndexAttrs(block); err != nil {
 		return schemamodel.Index{}, err
 	}
-	storageParams, err := p.parseIndexStorageParams(block)
+	storageParams, unstated, err := p.parseIndexStorage(block)
 	if err != nil {
 		return schemamodel.Index{}, err
 	}
@@ -1155,9 +1155,25 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 		Comment:        p.optionalString(block.Body.Attributes["comment"]),
 		IncludeColumns: include,
 		StorageParams:  storageParams,
+		Unstated:       unstated,
 		Overrides:      atlasProperties(overrides, indexProperties, map[string]string{"parser": parserName}),
 		TableName:      tableName,
 	}, nil
+}
+
+// parseIndexStorage reads the storage parameters of an index block, and names
+// the clauses the block has no attribute for. Where
+// PTAH_POSTGRES_INDEX_STORAGE_PARAMS is on, a document states every storage
+// parameter in storage_params, and one it leaves out is one the index has not.
+func (p *parser) parseIndexStorage(block *hclsyntax.Block) (map[string]string, schemamodel.IndexUnstated, error) {
+	unstated := schemamodel.UnstatedIndexClauses()
+	params, err := p.parseIndexStorageParams(block)
+	if err != nil {
+		return nil, unstated, err
+	}
+	carriesStorage, err := pgindexstorage.CarryAll()
+	unstated.StorageParams = !carriesStorage
+	return params, unstated, err
 }
 
 func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Block) (schemamodel.Constraint, error) {
@@ -1219,6 +1235,10 @@ func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Bloc
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
+	deferrable, initially, err := p.parseDeferral(block, "constraint")
+	if err != nil {
+		return schemamodel.Constraint{}, err
+	}
 	constraint := schemamodel.Constraint{
 		StructName:      table.StructName,
 		Name:            block.Labels[0],
@@ -1237,6 +1257,8 @@ func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Bloc
 		WithoutOverlaps: withoutOverlaps,
 		Period:          period,
 		Disabled:        disabled,
+		Deferrable:      deferrable,
+		Initially:       initially,
 	}
 	if err := temporalkeys.CheckConstraint(constraint); err != nil {
 		return schemamodel.Constraint{}, p.blockError(block, "%v", err)
@@ -1418,20 +1440,10 @@ func (p *parser) parseIndexStorageParams(block *hclsyntax.Block) (map[string]str
 	// `storage_params` is Ptah's own attribute, for the parameters an
 	// Atlas-compatible document has no slot for. Reading it needs the same
 	// switch that writes it, and the document is REFUSED rather than read
-	// without one.
-	//
-	// Reading it unconditionally was the first attempt and it is worse than it
-	// looks: the reader does not record these parameters with the switch off,
-	// so the desired model would carry `m` and `fillfactor` while the live one
-	// did not, the comparator would see two different maps, and every such
-	// index would be dropped and recreated on every apply -- forever, and
-	// immediately after a successful rebuild. Measured on PostgreSQL 17 with
-	// pgvector 0.8.6: three indexes, three DROP/CREATE pairs, on a database
-	// that had just been applied to.
-	//
-	// Failing closed with the variable named is the honest answer: the document
-	// says something Ptah is configured not to carry, and silently carrying
-	// half of it is what produces the loop (stokaro/ptah#2183).
+	// without one: with the switch off a document's silence about a parameter
+	// leaves a live one alone ([schemamodel.IndexUnstated]), so a parameter
+	// taken out of storage_params would stay on the server without a word
+	// (stokaro/ptah#2183).
 	if attr := block.Body.Attributes["storage_params"]; attr != nil {
 		carryEverything, err := pgindexstorage.CarryAll()
 		if err != nil {
@@ -1439,8 +1451,8 @@ func (p *parser) parseIndexStorageParams(block *hclsyntax.Block) (map[string]str
 		}
 		if !carryEverything {
 			return nil, p.blockError(block,
-				"index sets storage_params, which needs %s=true; without it the parameters would be "+
-					"declared and not read back, and the index would be dropped and recreated on every apply",
+				"index sets storage_params, which needs %s=true; without it a document states no storage "+
+					"parameter but page_per_range, and one taken out of storage_params would stay on the index",
 				pgindexstorage.EnvVar)
 		}
 		extra, err := p.indexStorageParamsMap(block, attr)
@@ -1792,7 +1804,7 @@ func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error)
 	if err := p.rejectUnsupportedForeignKeyAttrs(block); err != nil {
 		return foreignKeySpec{}, err
 	}
-	deferrable, initially, err := p.parseForeignKeyDeferral(block)
+	deferrable, initially, err := p.parseDeferral(block, "foreign_key")
 	if err != nil {
 		return foreignKeySpec{}, err
 	}
@@ -1864,16 +1876,17 @@ func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error)
 	return spec, nil
 }
 
-// parseForeignKeyDeferral reads the two attributes that decide when a foreign
-// key is checked.
+// parseDeferral reads the two attributes that decide when a foreign_key or a
+// constraint block's constraint is checked. kind is the block, as an error
+// names it.
 //
 // `initially` implies `deferrable`, because INITIALLY DEFERRED on a constraint
 // that is not deferrable is not a thing an engine accepts, and a file writing
 // only the timing plainly means the check to be deferrable. The reverse is not
 // implied: `deferrable = true` alone is legal and means the check CAN be
 // deferred while still running immediately by default.
-func (p *parser) parseForeignKeyDeferral(block *hclsyntax.Block) (deferrable bool, initially string, err error) {
-	deferrable, err = p.boolAttr(block, "deferrable", "foreign_key", false)
+func (p *parser) parseDeferral(block *hclsyntax.Block, kind string) (deferrable bool, initially string, err error) {
+	deferrable, err = p.boolAttr(block, "deferrable", kind, false)
 	if err != nil {
 		return false, "", err
 	}
@@ -1882,7 +1895,7 @@ func (p *parser) parseForeignKeyDeferral(block *hclsyntax.Block) (deferrable boo
 	case "", "deferred", "immediate":
 	default:
 		return false, "", p.blockError(block,
-			"foreign_key %q initially %q is neither deferred nor immediate", block.Labels[0], initially)
+			"%s %q initially %q is neither deferred nor immediate", kind, block.Labels[0], initially)
 	}
 	if initially != "" {
 		deferrable = true
@@ -2284,6 +2297,8 @@ func (p *parser) rejectUnsupportedConstraintAttrs(block *hclsyntax.Block) error 
 		"on_update":        true,
 		"comment":          true,
 		"disabled":         true,
+		"deferrable":       true,
+		"initially":        true,
 	}, "constraint")
 }
 

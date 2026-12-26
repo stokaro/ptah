@@ -1693,13 +1693,14 @@ Look at the database before you use `--allow-dirty`:
   and CockroachDB and ClickHouse have no lock. With `--allow-dirty`, a second run
   can then execute the whole file beside the first.
 
-**A concurrent index build failed on PostgreSQL** (exit `2`). The invalid index
+**A concurrent index build failed on PostgreSQL or YugabyteDB** (exit `2`). The invalid index
 left behind keeps the name. The build `generate` writes has no `IF NOT EXISTS`,
 so `up --allow-dirty` stops at it with `relation "idx_members_email" already
 exists` (SQLSTATE `42P07`). Drop the index so the statement can build it, then
 run the migration again, or rebuild it with `REINDEX INDEX CONCURRENTLY` and
 record the migration with `migrations repair --force`. `up` cannot run past a
-rebuilt index, which still holds the name.
+rebuilt index, which still holds the name. YugabyteDB has no `REINDEX`: drop the
+index there with `DROP INDEX`.
 
 A build written with `IF NOT EXISTS` skips the name rather than retrying it and
 reports no error. Ptah refuses to run the migration while an index such a
@@ -1715,9 +1716,9 @@ about. An invalid *unique* index enforces nothing, so without the refusal the
 run would exit `0`, report the database up to date, and keep accepting duplicate
 rows. Rebuild the index with the `REINDEX` the message names, or drop it so the
 name is free and the statement builds it, then run again. Only indexes named by
-`CREATE INDEX ... IF NOT EXISTS` are checked, and only on PostgreSQL; ordinary
-creates retain PostgreSQL's normal error semantics and may be renamed or removed
-by later statements. Other dialects have no concurrent index build to leave
+`CREATE INDEX ... IF NOT EXISTS` are checked, and only on PostgreSQL and
+YugabyteDB; ordinary creates retain the server's normal error semantics and may
+be renamed or removed by later statements. Other dialects have no concurrent index build to leave
 half-finished.
 
 The check opens a database session of its own and closes it when it ends; a

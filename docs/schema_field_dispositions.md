@@ -79,16 +79,16 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-588 fields are reachable from the desired schema, and each one carries
+594 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 480 | reaches rendered SQL on at least one target |
+| `ddl` | 482 | reaches rendered SQL on at least one target |
 | `comparison` | 41 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 16 | computed from other fields rather than authored |
-| `source` | 21 | identifies the source text the declaration was read from |
+| `source` | 25 | identifies the source text the declaration was read from |
 | `export` | 13 | what a generated document carries, or reports that it cannot |
 | `data` | 11 | reference or seed rows, which are not DDL |
 
@@ -173,7 +173,7 @@ migration nobody asked for.
 
 ### Compared fields that do not reach a plan by design
 
-77 exemptions, each with the reason it is right.
+79 exemptions, each with the reason it is right.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -239,6 +239,8 @@ migration nobody asked for.
 | `pgpublication.DesiredPublication.Owner` | `postgres` | from-catalog | the owner a read reports is an observation, never a declaration, so the converted-back declaration leaves the owner unmanaged and a change of it plans nothing |
 | `schemamodel.Index.Operator` | `cockroachdb` | both | CockroachDB reports no operator class: on v26.3.2 pg_index.indclass is 0 for every key and pg_opclass is empty, also for an index built with gin_trgm_ops |
 | `schemamodel.Index.StorageParams` | `cockroachdb` | both | CockroachDB accepts WITH (fillfactor = 70) on CREATE INDEX and stores nothing: pg_class.reloptions stays empty on v26.3.2 |
+| `schemamodel.IndexPart.Collation` | `cockroachdb` | both | no source declares one for CockroachDB: its descriptor states neither KeyClauses nor KeySharding, so a COLLATE stays in the text of an expression, and HASH and ASC on a key are not read |
+| `schemamodel.IndexPart.Sharding` | `cockroachdb` | both | no source declares one for CockroachDB: its descriptor states neither KeyClauses nor KeySharding, so a COLLATE stays in the text of an expression, and HASH and ASC on a key are not read |
 | `schemamodel.IndexPart.NullsOrder` | `cockroachdb` | both | CockroachDB has no NULLS FIRST or NULLS LAST in an index key (v26.3.2 answers `unimplemented: this syntax`) and orders NULLs by the key's direction, which the comparison reads |
 | `schemamodel.IndexPart.Operator` | `cockroachdb` | both | CockroachDB reports no operator class: on v26.3.2 pg_index.indclass is 0 for every key and pg_opclass is empty, also for an index built with gin_trgm_ops |
 | `schemamodel.Index.StorageParams` | `yugabytedb` | both | YugabyteDB 2026.1.2 refuses every index storage parameter Ptah writes: fillfactor and deduplicate_items are unrecognized, ybgin does not support fastupdate, and BRIN, which pages_per_range belongs to, is not supported |
@@ -712,12 +714,18 @@ migration nobody asked for.
 | `schemamodel.Index.TableName` | `ddl` | — |
 | `schemamodel.Index.Type` | `ddl` | — |
 | `schemamodel.Index.Unique` | `ddl` | — |
+| `schemamodel.Index.Unstated` | `source` | what the source of the index has no place for; the comparison reads it to leave a live index as it is where the source is silent |
+| `schemamodel.IndexPart.Collation` | `ddl` | — |
 | `schemamodel.IndexPart.Desc` | `ddl` | — |
 | `schemamodel.IndexPart.Expr` | `ddl` | — |
 | `schemamodel.IndexPart.Name` | `ddl` | — |
 | `schemamodel.IndexPart.NullsOrder` | `ddl` | — |
 | `schemamodel.IndexPart.Operator` | `ddl` | — |
 | `schemamodel.IndexPart.Prefix` | `ddl` | — |
+| `schemamodel.IndexPart.Sharding` | `ddl` | — |
+| `schemamodel.IndexUnstated.Collations` | `source` | part of Index.Unstated |
+| `schemamodel.IndexUnstated.Sharding` | `source` | part of Index.Unstated |
+| `schemamodel.IndexUnstated.StorageParams` | `source` | part of Index.Unstated |
 | `schemamodel.ManagedData.File` | `data` | part of the reference-row declaration; `ptah seed` reads it and no renderer does |
 | `schemamodel.ManagedData.Keys` | `data` | part of the reference-row declaration; `ptah seed` reads it and no renderer does |
 | `schemamodel.ManagedData.Rows` | `data` | the declared rows themselves, read from File; the schema artifact carries these because it cannot carry the working copy File names |

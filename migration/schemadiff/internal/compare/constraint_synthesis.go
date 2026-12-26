@@ -204,18 +204,27 @@ func synthesizeTablePrimaryKeyConstraints(
 	return synthesized
 }
 
-// liveKeyOutgrowsTheColumnFlag reports whether the live table's primary key
-// defers its check or is a WITHOUT OVERLAPS key, neither of which the column's
-// flag can spell. A column's own primary key is compared as a flag on the
-// column, and the flag can neither defer nor exclude overlaps; against such a
-// live key it is compared as the table's key instead, so the difference is
-// planned (stokaro/ptah#3824, stokaro/ptah#6330). [fieldLevelConstraints.has]
-// answers from the deferral on the other side. A WITHOUT OVERLAPS key is kept
-// by [collectDatabaseConstraints] instead, because the key synthesized here
-// takes the live key's name.
+// keyOutgrowsTheColumnFlag reports whether constraint, a live PRIMARY KEY or
+// UNIQUE, states something the flag on a column cannot: a deferred check,
+// WITHOUT OVERLAPS, an INCLUDE payload, or NULLS NOT DISTINCT. A column's own
+// key is compared as that flag, so such a key is never the column's own. It is
+// compared as a constraint instead, and the difference is planned.
+//
+// Both sides of the comparison ask here. Where the live side alone set the key
+// apart, the declared key would be added beside it; where the declared side
+// alone did, the live key would stay as it is and read as synced.
+func keyOutgrowsTheColumnFlag(constraint catalog.Constraint) bool {
+	return constraint.Deferrable || constraint.WithoutOverlaps || len(constraint.IncludeColumns) > 0 ||
+		(constraint.NullsDistinct != nil && !*constraint.NullsDistinct)
+}
+
+// liveKeyOutgrowsTheColumnFlag reports whether [keyOutgrowsTheColumnFlag]
+// answers yes for the live table's primary key. A column's own primary key is
+// then compared as the table's key. [fieldLevelConstraints.has] asks the same
+// about the live constraint.
 func liveKeyOutgrowsTheColumnFlag(database *catalog.Database, identity tableIdentity, semantics identifier.Semantics) bool {
 	for _, constraint := range database.Constraints {
-		if constraint.Type == "PRIMARY KEY" && (constraint.Deferrable || constraint.WithoutOverlaps) &&
+		if constraint.Type == "PRIMARY KEY" && keyOutgrowsTheColumnFlag(constraint) &&
 			newQualifiedTableIdentity(constraint.QualifiedTableName(), semantics) == identity {
 			return true
 		}

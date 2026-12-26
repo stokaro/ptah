@@ -1230,8 +1230,8 @@ func resolveIndexExpressions(
 
 	probes := make([]dbexprprobe.IndexExpressionProbe, 0, len(desired.Indexes))
 	for position, index := range desired.Indexes {
-		expression, parts := declaredIndexExpression(index)
-		if expression == "" && strings.TrimSpace(index.Condition) == "" {
+		expressions, parts := declaredIndexExpressions(index)
+		if len(expressions) == 0 && strings.TrimSpace(index.Condition) == "" {
 			continue
 		}
 		key := exprkey.Index(semantics, owners[position], index.Name)
@@ -1243,14 +1243,14 @@ func resolveIndexExpressions(
 			continue
 		}
 		probes = append(probes, dbexprprobe.IndexExpressionProbe{
-			Key:        key,
-			Table:      live.name,
-			Schema:     cmp.Or(live.schema, conn.Info().Schema),
-			Columns:    live.columns,
-			Expression: expression,
-			Parts:      parts,
-			Predicate:  index.Condition,
-			Object:     fmt.Sprintf("index %s on %s", index.Name, owners[position]),
+			Key:         key,
+			Table:       live.name,
+			Schema:      cmp.Or(live.schema, conn.Info().Schema),
+			Columns:     live.columns,
+			Expressions: expressions,
+			Parts:       parts,
+			Predicate:   index.Condition,
+			Object:      fmt.Sprintf("index %s on %s", index.Name, owners[position]),
 		})
 	}
 	if len(probes) == 0 {
@@ -1264,25 +1264,32 @@ func resolveIndexExpressions(
 	return indexes, nil
 }
 
-// declaredIndexExpression separates an index over an EXPRESSION from one over
+// declaredIndexExpressions separates an index over an EXPRESSION from one over
 // plain columns, which is what decides how the probe writes its CREATE INDEX.
+// It returns every key that is an expression: the server respells each one, and
+// a second lower(b) compared as written with the stored lower(b::text) rebuilds
+// the index on every run.
 //
 // Parts is preferred over Fields where it is filled, for the reason
 // [ptah.run/core/schemamodel.Index] gives: the two spellings duplicate each
 // other and only Parts distinguishes an expression from a column.
-func declaredIndexExpression(index schemamodel.Index) (expression string, parts []string) {
+func declaredIndexExpressions(index schemamodel.Index) (expressions, parts []string) {
 	for _, part := range index.Parts {
 		if strings.TrimSpace(part.Expr) != "" {
-			return part.Expr, nil
+			expressions = append(expressions, part.Expr)
+			continue
 		}
 		if strings.TrimSpace(part.Name) != "" {
 			parts = append(parts, part.Name)
 		}
 	}
+	if len(expressions) > 0 {
+		return expressions, nil
+	}
 	if len(parts) == 0 {
 		parts = index.Fields
 	}
-	return "", parts
+	return nil, parts
 }
 
 // liveProbeTable is one live table in the shape a probe needs: its name as

@@ -1203,3 +1203,9 @@ v0.47.1 ptah.run/migration/migrator
 # owed.
 v0.47.1 ptah.run/dialect/timescaledb/tsast
 v0.47.1 ptah.run/dialect/timescaledb/tsdiff
+
+# config.IndexExpression answers every expression key of an index, in
+# Expressions, where Expression held the first alone and an index over two
+# expressions was built again on every apply (stokaro/ptah#7701). The slice
+# also makes it not comparable with ==. Pre-v1, so no compatibility is owed.
+v0.47.1 ptah.run/config

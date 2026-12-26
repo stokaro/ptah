@@ -112,7 +112,7 @@ func TestResolveIndexExpressions_UncontainedTextIsNotProbed(t *testing.T) {
 			ctx, stream := warnedRun()
 
 			got, err := dbexprprobe.ResolveIndexExpressions(ctx, textOnlySession{dialect: platform.Postgres}, []dbexprprobe.IndexExpressionProbe{{
-				Key: "k", Table: "t", Columns: liveColumns, Expression: test.expression, Predicate: test.predicate, Object: "index idx_amount on t",
+				Key: "k", Table: "t", Columns: liveColumns, Expressions: []string{test.expression}, Predicate: test.predicate, Object: "index idx_amount on t",
 			}})
 
 			c.Assert(err, qt.IsNil)

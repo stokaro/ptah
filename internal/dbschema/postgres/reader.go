@@ -26,9 +26,10 @@ import (
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/aclitem"
+	"ptah.run/internal/indexkey"
 	"ptah.run/internal/pgcatalogview"
+	"ptah.run/internal/pgcollation"
 	"ptah.run/internal/pgdefaultacl"
-	"ptah.run/internal/pgindexstorage"
 	"ptah.run/internal/pgreservedrole"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
@@ -1891,6 +1892,8 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			-- Which keys are CockroachDB's hidden shard column; see
 			-- indexKeyHiddenExpr.
 			` + r.indexKeyHiddenExpr() + ` as index_key_hidden,
+			-- The collation of each key; see indexKeyCollationsExpr.
+			` + r.indexKeyCollationsExpr() + ` as index_key_collations,
 			-- INCLUDE payload columns are the keys past indnkeyatts. They are
 			-- absent from indclass and indoption, which cover key columns
 			-- only, so they are read separately rather than filtered out of
@@ -1916,9 +1919,7 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			-- PostgreSQL 17.10, CREATE INDEX ... USING brin (ts)
 			-- WITH (pages_per_range = 32) stores {pages_per_range=32}, and an
 			-- index rebuilt without it summarizes 128 pages per range instead of
-			-- 32 -- a different index that psql accepts at exit 0. Only the
-			-- parameters the whole model can carry back out again are kept; see
-			-- postgresIndexStorageParams. See #1242.
+			-- 32 -- a different index that psql accepts at exit 0. See #1242.
 			COALESCE(array_to_json(i.reloptions)::text, '[]') as index_storage_params,
 			-- The extensions this index resolves to, from the resolved operator
 			-- class OIDs and the access method OID rather than from either
@@ -1938,6 +1939,10 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			` + r.indexPredicateExpr() + `,
 			ix.indisprimary,
 			ix.indisunique,
+			-- The index of a partitioned table is relkind 'I', and the server
+			-- keeps it invalid until every partition has a copy attached.
+			-- Only an index of relkind 'i' is left invalid by a failed build.
+			NOT ix.indisvalid AND i.relkind = 'i' as index_invalid,
 			-- Whether this index is a partition's copy of an index on its
 			-- partitioned parent. PostgreSQL records the attachment in
 			-- pg_inherits over index relations, the same currentCatalog that records
@@ -1954,7 +1959,8 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			-- addressable and leaves the one that is not.
 			EXISTS (
 				SELECT 1 FROM pg_inherits inh WHERE inh.inhrelid = i.oid
-			) as partition_attached
+			) as partition_attached,
+			` + r.indexHashesFirstKeyExpr() + ` as index_hashes_first_key
 		FROM pg_index ix
 		JOIN pg_class i ON i.oid = ix.indexrelid
 		JOIN pg_class t ON t.oid = ix.indrelid
@@ -1975,10 +1981,10 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 		var row postgresIndexRow
 		err := rows.Scan(
 			&row.schemaName, &row.tableName, &row.indexName, &row.indexDef,
-			&row.keyTexts, &row.keyAttnums, &row.keyOpclasses, &row.keyOptions, &row.keyHidden,
+			&row.keyTexts, &row.keyAttnums, &row.keyOpclasses, &row.keyOptions, &row.keyHidden, &row.keyCollations,
 			&row.includeColumns, &row.method, &row.storageParams, &row.requiredExtensions,
 			&row.comment,
-			&row.predicate, &row.isPrimary, &row.isUnique, &row.partitionAttached,
+			&row.predicate, &row.isPrimary, &row.isUnique, &row.isInvalid, &row.partitionAttached, &row.hashesFirstKey,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan index: %w", err)
@@ -1997,6 +2003,19 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 	}
 
 	return indexes, nil
+}
+
+// indexHashesFirstKeyExpr answers whether YugabyteDB builds the first key of an
+// index on the row's table as a hash key where a statement names no direction.
+// Measured on 2026.1.2: it does, unless the table is colocated or in a
+// tablegroup, or yb_use_hash_splitting_by_default is off. No other engine has
+// hash keys.
+func (r *Reader) indexHashesFirstKeyExpr() string {
+	if r.dialect != platform.YugabyteDB {
+		return `false`
+	}
+	return `(COALESCE(current_setting('yb_use_hash_splitting_by_default', true), 'on') <> 'off'
+				AND NOT COALESCE((SELECT properties.is_colocated FROM yb_table_properties(t.oid) properties), false))`
 }
 
 // postgresIndexRow is one row of the index introspection query. Each field
@@ -2019,6 +2038,9 @@ type postgresIndexRow struct {
 	// keyHidden is the JSON array of per-key hidden-column flags, or an empty
 	// array on a target without hidden columns. See indexKeyHiddenExpr.
 	keyHidden string
+	// keyCollations is the JSON array of per-key collations, or an empty array
+	// on a target whose keys name none. See indexKeyCollationsExpr.
+	keyCollations string
 	// includeColumns is the JSON array of INCLUDE payload column texts.
 	includeColumns string
 	// method is pg_am.amname.
@@ -2034,9 +2056,16 @@ type postgresIndexRow struct {
 	predicate string
 	isPrimary bool
 	isUnique  bool
+	// isInvalid is a false pg_index.indisvalid on an index that is not the
+	// parent of a partitioned table's.
+	isInvalid bool
 	// partitionAttached is the pg_inherits attachment of this index relation
 	// to an index on the partitioned parent.
 	partitionAttached bool
+	// hashesFirstKey reports that the server builds the first key of an index
+	// on this table as a hash key where a statement says nothing; see
+	// indexHashesFirstKeyExpr.
+	hashesFirstKey bool
 }
 
 // catalogOnlyAccessMethods maps the access-method names a PostgreSQL-wire server
@@ -2093,6 +2122,7 @@ func accessMethodSpelling(dialect, amname string) string {
 // buildPostgresIndex maps one introspection row onto the dialect-neutral index
 // model. It does not set Schema, which needs the reader's output-schema policy.
 func buildPostgresIndex(dialect string, row postgresIndexRow) (catalog.Index, error) {
+	printed := indexkey.ReadDefinition(row.indexDef, dialect)
 	index := catalog.Index{
 		Name:              row.indexName,
 		TableName:         row.tableName,
@@ -2101,12 +2131,13 @@ func buildPostgresIndex(dialect string, row postgresIndexRow) (catalog.Index, er
 		Comment:           row.comment,
 		IsUnique:          row.isUnique,
 		IsPrimary:         row.isPrimary,
+		Invalid:           row.isInvalid,
 		Method:            accessMethodSpelling(dialect, row.method),
-		NullsDistinct:     postgresNullsDistinctFromDefinition(row.indexDef),
+		NullsDistinct:     printed.NullsDistinct,
 		PartitionAttached: row.partitionAttached,
 	}
 
-	columns, err := parsePostgresIndexColumns(row.keyTexts, row.indexDef)
+	columns, err := parsePostgresIndexColumns(row.keyTexts, row.indexDef, dialect)
 	if err != nil {
 		return catalog.Index{}, fmt.Errorf("failed to parse index columns for %s: %w", row.indexName, err)
 	}
@@ -2138,6 +2169,12 @@ func buildPostgresIndex(dialect string, row postgresIndexRow) (catalog.Index, er
 		return catalog.Index{}, fmt.Errorf("failed to parse index key options for %s: %w", row.indexName, err)
 	}
 
+	collations, err := decodePostgresKeyList[postgresKeyCollation](row.keyCollations, len(index.Parts))
+	if err != nil {
+		return catalog.Index{}, fmt.Errorf("failed to parse index key collations for %s: %w", row.indexName, err)
+	}
+	applyPrintedIndexKeys(index.Parts, printed.Keys, dialect, collations, row.hashesFirstKey)
+
 	index.StorageParams, err = postgresIndexStorageParams(row.storageParams)
 	if err != nil {
 		return catalog.Index{}, fmt.Errorf("failed to parse index storage parameters for %s: %w", row.indexName, err)
@@ -2166,20 +2203,10 @@ func postgresIndexStorageParams(value string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Which parameters are recorded is decided by the weakest surface they have
-	// to survive, not by what the currentCatalog holds; [pgindexstorage] carries that
-	// rule and the switch that widens it (stokaro/ptah#2183).
-	carryEverything, err := pgindexstorage.CarryAll()
-	if err != nil {
-		return nil, err
-	}
 	params := make(map[string]string)
 	for _, entry := range entries {
 		name, paramValue, found := strings.Cut(entry, "=")
 		if !found {
-			continue
-		}
-		if !pgindexstorage.Records(name, carryEverything) {
 			continue
 		}
 		params[name] = paramValue
@@ -2278,6 +2305,84 @@ func applyPostgresIndexOpclasses(parts []catalog.IndexPart, opclassesJSON string
 	return parts, nil
 }
 
+// indexKeyCollationsExpr projects the collation of each key, which
+// pg_index.indcollation holds, for a target whose keys name one. A key of a
+// type without a collation has none.
+func (r *Reader) indexKeyCollationsExpr() string {
+	described, _ := platform.Lookup(r.dialect)
+	if !described.Grammar.Indexes.KeyClauses {
+		return `'[]'`
+	}
+	return `COALESCE((
+				SELECT json_agg(
+					json_build_object('schema', COALESCE(collns.nspname::text, ''), 'name', COALESCE(coll.collname::text, ''))
+					ORDER BY keys.ordinality
+				)::text
+				FROM unnest(ix.indcollation) WITH ORDINALITY AS keys(colloid, ordinality)
+				LEFT JOIN pg_collation coll ON coll.oid = keys.colloid
+				LEFT JOIN pg_namespace collns ON collns.oid = coll.collnamespace
+				WHERE keys.ordinality <= ix.indnkeyatts
+			), '[]')`
+}
+
+// postgresKeyCollation is the collation of one index key as the catalog holds
+// it. Both are empty for a key of a type without one.
+type postgresKeyCollation struct {
+	Schema string `json:"schema"`
+	Name   string `json:"name"`
+}
+
+// model is the spelling the schema model holds: the name alone for a collation
+// PostgreSQL ships.
+func (c postgresKeyCollation) model() string {
+	name := pgcollation.Name{Schema: c.Schema, Name: c.Name}
+	if c.Schema == "pg_catalog" {
+		name.Schema = ""
+	}
+	return name.Model()
+}
+
+// applyPrintedIndexKeys attaches what pg_get_indexdef alone says about each key
+// of the index: whether the key's collation is the one of its column or
+// expression, which it then does not print, and no catalog column holds the
+// collation of an expression; the schema of an operator class the search path
+// does not reach; and on YugabyteDB whether the key is hashed. hashesFirst
+// reports that the server hashes the first key where a statement says nothing.
+//
+// The keys are read by the reader of a schema file, so a file that holds the
+// printed text gives the same keys. A definition that does not read as the keys
+// the catalog lists adds nothing.
+func applyPrintedIndexKeys(
+	parts []catalog.IndexPart, printed []string, dialect string, collations []postgresKeyCollation, hashesFirst bool,
+) {
+	var keys []indexkey.Key
+	for _, element := range printed {
+		read, _, ok := indexkey.Read(element, dialect)
+		if !ok {
+			return
+		}
+		keys = append(keys, read...)
+	}
+	if len(keys) != len(parts) {
+		return
+	}
+	for position := range parts {
+		part, key := &parts[position], keys[position]
+		if collations != nil && collations[position].Name != "" {
+			part.Collation, part.CollationImplied = collations[position].model(), key.Collation == ""
+			if part.CollationImplied && part.Collation == "default" {
+				part.Collation, part.CollationImplied = "", false
+			}
+		}
+		if part.Operator != "" && strings.ContainsAny(key.Operator, `."`) {
+			part.Operator = key.Operator
+		}
+		part.Sharding = key.Sharding
+		part.ShardingImplied = key.Sharding != "" &&
+			(key.Sharding == catalog.IndexShardingHash) == (position == 0 && hashesFirst)
+	}
+}
+
 // PostgreSQL's per-key index option bits, from pg_index.indoption.
 const (
 	postgresIndexOptionDesc       = 1
@@ -2349,9 +2454,9 @@ func decodePostgresKeyList[T any](value string, keyCount int) ([]T, error) {
 	return decoded, nil
 }
 
-func parsePostgresIndexColumns(value, indexDef string) ([]string, error) {
+func parsePostgresIndexColumns(value, indexDef, dialect string) ([]string, error) {
 	if strings.TrimSpace(value) == "" || strings.TrimSpace(value) == "[]" {
-		return extractPostgresIndexColumns(indexDef), nil
+		return indexkey.ReadDefinition(indexDef, dialect).Keys, nil
 	}
 	var columns []string
 	if err := json.Unmarshal([]byte(value), &columns); err != nil {
@@ -2391,37 +2496,6 @@ func parsePostgresIndexParts(columns []string, attnumsJSON string) ([]catalog.In
 		parts[position] = catalog.IndexPart{Name: key}
 	}
 	return parts, nil
-}
-
-func extractPostgresIndexColumns(indexDef string) []string {
-	start := strings.Index(indexDef, "(")
-	if start == -1 {
-		return nil
-	}
-	depth := 0
-	for i := start; i < len(indexDef); i++ {
-		switch indexDef[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return splitPostgresIndexColumns(indexDef[start+1 : i])
-			}
-		}
-	}
-	return nil
-}
-
-func splitPostgresIndexColumns(value string) []string {
-	if strings.TrimSpace(value) == "" {
-		return nil
-	}
-	columns := strings.Split(value, ",")
-	for i, col := range columns {
-		columns[i] = strings.TrimSpace(col)
-	}
-	return columns
 }
 
 // readConstraints reads the constraints represented by the common model.
@@ -2645,8 +2719,9 @@ func (r *Reader) readBasicConstraintsForSchema(ctx context.Context, schemaName s
 		if checkClause != "" {
 			constraint.CheckClause = &checkClause
 		}
-		constraint.NullsDistinct = postgresNullsDistinctFromDefinition(constraintDefinition)
-		constraint.IncludeColumns = postgresIncludeColumnsFromDefinition(constraintDefinition)
+		printed := indexkey.ReadDefinition(constraintDefinition, r.dialect)
+		constraint.NullsDistinct = printed.NullsDistinct
+		constraint.IncludeColumns = printed.Include
 		constraint.HashShardBuckets = hashShardBuckets(r.dialect, constraintDefinition)
 		constraint.NotEnforced = postgresNotEnforcedFromDefinition(constraintDefinition)
 		constraint.WithoutOverlaps, constraint.Period = postgresTemporalFromDefinition(constraint.Type, constraintDefinition)
@@ -2695,12 +2770,7 @@ func cockroachUniqueIndexOnly(dialect, constraintType, definition string) bool {
 	if !strings.HasPrefix(strings.ToUpper(trimmed), "UNIQUE") {
 		return false
 	}
-	keys := strings.TrimSpace(trimmed[len("UNIQUE"):])
-	end := closingParenthesis(keys)
-	if !strings.HasPrefix(keys, "(") || end < 0 {
-		return false
-	}
-	for _, key := range splitPostgresIndexColumns(keys[1:end]) {
+	for _, key := range indexkey.ReadDefinition(trimmed, dialect).Keys {
 		if strings.HasSuffix(strings.ToUpper(strings.TrimSpace(key)), " DESC") {
 			return true
 		}
@@ -2722,43 +2792,6 @@ func cockroachUniqueIndexOnly(dialect, constraintType, definition string) bool {
 // cannot come from text the user wrote.
 func postgresNotValidFromDefinition(definition string) bool {
 	return strings.HasSuffix(strings.TrimSpace(definition), " NOT VALID")
-}
-
-func postgresNullsDistinctFromDefinition(definition string) *bool {
-	upper := strings.ToUpper(definition)
-	if strings.Contains(upper, "NULLS NOT DISTINCT") {
-		return new(false)
-	}
-	if strings.Contains(upper, "NULLS DISTINCT") {
-		return new(true)
-	}
-	return nil
-}
-
-func postgresIncludeColumnsFromDefinition(definition string) []string {
-	upper := strings.ToUpper(definition)
-	index := strings.Index(upper, "INCLUDE")
-	if index < 0 {
-		return nil
-	}
-	remaining := definition[index+len("INCLUDE"):]
-	remaining = strings.TrimSpace(remaining)
-	if !strings.HasPrefix(remaining, "(") {
-		return nil
-	}
-	depth := 0
-	for i := range remaining {
-		switch remaining[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return unquotePostgresIdentifiers(splitPostgresIndexColumns(remaining[1:i]))
-			}
-		}
-	}
-	return nil
 }
 
 // closingParenthesis returns the index of the parenthesis that closes the one
@@ -2852,21 +2885,6 @@ func closingParenthesis(text string) int {
 		}
 	}
 	return -1
-}
-
-func unquotePostgresIdentifiers(identifiers []string) []string {
-	for i, name := range identifiers {
-		identifiers[i] = unquotePostgresIdentifier(name)
-	}
-	return identifiers
-}
-
-func unquotePostgresIdentifier(name string) string {
-	trimmed := strings.TrimSpace(name)
-	if len(trimmed) < 2 || trimmed[0] != '"' || trimmed[len(trimmed)-1] != '"' {
-		return trimmed
-	}
-	return strings.ReplaceAll(trimmed[1:len(trimmed)-1], `""`, `"`)
 }
 
 // installedExtension is one row of pg_extension, as the extension owner

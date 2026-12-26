@@ -131,3 +131,59 @@ func writeYugabyteIndexSchema(c *qt.C, name, content string) string {
 	c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
 	return path
 }
+
+// TestYugabyteDBIndexShardingE2E applies an index whose key says how it splits
+// the index, reads the kind of key the server built, and applies the file
+// again, which finds nothing to do. A file that says ASC over an index the
+// server hashed, or says nothing over an index somebody ordered, is a
+// difference: a hash key serves no range predicate and no ordered read.
+func TestYugabyteDBIndexShardingE2E(t *testing.T) {
+	const definition = "SELECT pg_get_indexdef('t_i'::regclass)"
+	for _, test := range []struct{ name, from, to, want string }{
+		{name: "ASC", from: "CREATE INDEX t_i ON t (b);", to: "CREATE INDEX t_i ON t (b ASC);",
+			want: "CREATE INDEX t_i ON public.t USING lsm (b ASC)"},
+		{name: "HASH", from: "CREATE INDEX t_i ON t (b ASC);", to: "CREATE INDEX t_i ON t (b HASH);",
+			want: "CREATE INDEX t_i ON public.t USING lsm (b HASH)"},
+		{name: "nothing", from: "CREATE INDEX t_i ON t (b ASC);", to: "CREATE INDEX t_i ON t (b);",
+			want: "CREATE INDEX t_i ON public.t USING lsm (b HASH)"},
+		{name: "a hash of two keys", from: "CREATE INDEX t_i ON t (b, id);", to: "CREATE INDEX t_i ON t ((b, id) HASH, a DESC);",
+			want: "CREATE INDEX t_i ON public.t USING lsm ((b, id) HASH, a DESC)"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dbURL := newYugabyteIndexDatabase(c, c.Context())
+			execPostgresFamilySQL(c, c.Context(), dbURL, yugabyteIndexTable+test.from)
+			schema := writeYugabyteIndexSchema(c, "schema.sql", yugabyteIndexTable+test.to+"\n")
+
+			applied := runPtahIn(c, "schema", "apply", "--schema-file", schema, "--db-url", dbURL, "--auto-approve")
+			again := runPtahIn(c, "schema", "apply", "--schema-file", schema, "--db-url", dbURL, "--dry-run")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(includeChildFixture{database: dbURL}.read(c, definition), qt.Equals, test.want)
+			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
+		})
+	}
+}
+
+// TestYugabyteDBInspectedIndexesDescribeTheirDatabaseE2E inspects a database
+// with a hash, a range and a grouped hash index, and applies each document to
+// it. SQL says how each index is split, and HCL cannot, and neither plans a
+// change.
+func TestYugabyteDBInspectedIndexesDescribeTheirDatabaseE2E(t *testing.T) {
+	for _, format := range []string{"sql", "hcl"} {
+		t.Run(format, func(t *testing.T) {
+			c := qt.New(t)
+			dbURL := newYugabyteIndexDatabase(c, c.Context())
+			execPostgresFamilySQL(c, c.Context(), dbURL, yugabyteIndexTable+
+				"CREATE INDEX hashed ON t (b);\nCREATE INDEX ranged ON t (b ASC, a);\nCREATE INDEX grouped ON t ((a, b) HASH, id);\n"+
+				"CREATE INDEX collated ON t (a COLLATE \"C\" ASC);\n")
+
+			inspected := runPtahIn(c, "schema", "inspect", "--db-url", dbURL, "--format", format)
+			schema := writeYugabyteIndexSchema(c, "schema."+format, inspected.Stdout)
+			again := runPtahIn(c, "schema", "apply", "--schema-file", schema, "--db-url", dbURL, "--dry-run")
+
+			c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
+			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
+		})
+	}
+}

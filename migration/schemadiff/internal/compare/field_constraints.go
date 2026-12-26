@@ -103,13 +103,10 @@ func (f fieldLevelConstraints) has(dbConstraint catalog.Constraint) bool {
 		// database constraint must stay in the comparison to match/add correctly
 		// (#708).
 		//
-		// A deferrable key is never the column's own: the column spelling has
-		// no deferral, so the key is compared as the table's
-		// (liveKeyOutgrowsTheColumnFlag). A WITHOUT OVERLAPS key needs no test
-		// here: against one, liveKeyOutgrowsTheColumnFlag synthesizes the
-		// table's key from the columns' flags under the live key's name, and
-		// collectDatabaseConstraints keeps a PRIMARY KEY the desired state
-		// declares under that name whatever this answers.
+		// A key that states more than the column's flag can is never the
+		// column's own ([keyOutgrowsTheColumnFlag]): it is compared as the
+		// table's, which [liveKeyOutgrowsTheColumnFlag] synthesizes from the
+		// flag.
 		//
 		// A key the declaration also states as a PRIMARY KEY constraint is the
 		// constraint's, which the comparison pairs with this one. Excused as
@@ -120,7 +117,7 @@ func (f fieldLevelConstraints) has(dbConstraint catalog.Constraint) bool {
 		// run.
 		column := getConstraintColumn(dbConstraint)
 		key := newTableMemberKey(dbConstraint.QualifiedTableName(), column, semantics)
-		if field, exists := fieldMap[key]; exists && field.Primary && !dbConstraint.Deferrable {
+		if field, exists := fieldMap[key]; exists && field.Primary && !keyOutgrowsTheColumnFlag(dbConstraint) {
 			pkKey := newQualifiedTableIdentity(dbConstraint.QualifiedTableName(), semantics)
 			if _, synthesized := tablePKColumns[pkKey][column]; !synthesized &&
 				!declaresPrimaryKeyConstraint(desired, pkKey, semantics) {

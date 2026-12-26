@@ -745,12 +745,25 @@ type IndexPart struct {
 	Prefix string
 	// Desc indicates DESC ordering for this index part.
 	Desc bool
+	// Collation is the collation this part orders by on PostgreSQL and
+	// YugabyteDB, spelled as [ptah.run/core/schemamodel.IndexPart.Collation]
+	// says. Empty writes no COLLATE.
+	Collation string
+	// Sharding is [IndexShardingHash] or [IndexShardingRange] where a
+	// YugabyteDB part names one, and empty where the server decides.
+	Sharding string
 	// NullsOrder carries an explicit NULLS ordering: "FIRST", "LAST", or
 	// empty when the part uses the direction's default. PostgreSQL's defaults
 	// are NULLS LAST for ASC and NULLS FIRST for DESC, so an empty value
 	// renders no clause and reproduces the index either way.
 	NullsOrder string
 }
+
+// The values of IndexPart.Sharding.
+const (
+	IndexShardingHash  = "HASH"
+	IndexShardingRange = "RANGE"
+)
 
 // Index NULLS ordering spellings for IndexPart.NullsOrder.
 const (
