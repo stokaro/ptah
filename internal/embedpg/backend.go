@@ -181,7 +181,9 @@ func (b *Backend) RetireGeneration(
 
 // Measure answers what a plan reports: the relations, the row count, the
 // extension and its index methods, and whether this index can be built.
-func (b *Backend) Measure(ctx context.Context, spec embedgen.Spec) (embedbackend.Measurement, error) {
+func (b *Backend) Measure(
+	ctx context.Context, spec embedgen.Spec, options embedbackend.MeasureOptions,
+) (embedbackend.Measurement, error) {
 	var measured embedbackend.Measurement
 	var err error
 	if measured.TargetColumnExists, err = ColumnExists(ctx, b.db, spec.Target.Table, spec.Target.Column); err != nil {
@@ -193,7 +195,7 @@ func (b *Backend) Measure(ctx context.Context, spec embedgen.Spec) (embedbackend
 	if measured.TargetTableExists, err = TargetTableExists(ctx, b.db, spec); err != nil {
 		return embedbackend.Measurement{}, err
 	}
-	if measured.Rows, err = CountRows(ctx, b.db, spec); err != nil {
+	if measured.Rows, err = CountRows(ctx, b.db, spec, options); err != nil {
 		return embedbackend.Measurement{}, err
 	}
 	if measured.Capabilities, err = VectorCapabilities(ctx, b.db); err != nil {
@@ -202,7 +204,28 @@ func (b *Backend) Measure(ctx context.Context, spec embedgen.Spec) (embedbackend
 	if measured.IndexBuildable, err = VectorIndexBuildable(ctx, b.db, spec); err != nil {
 		return embedbackend.Measurement{}, err
 	}
+	// The refusal `prepare` would give, so the plan names it first.
+	reason, err := readTargetRefusal(ctx, b.db, spec)
+	if err != nil {
+		return embedbackend.Measurement{}, err
+	}
+	if reason != "" {
+		measured.Refusals = append(measured.Refusals, reason)
+	}
 	return measured, nil
+}
+
+// readTargetRefusal is [targetRefusal] for a caller that only reads. A plan is
+// asked for by callers that may not write, such as the inference_plan agent
+// tool, and reading rows can run a row security policy, so the server is told
+// to refuse a write.
+func readTargetRefusal(ctx context.Context, db *sql.DB, spec embedgen.Spec) (string, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return "", fmt.Errorf("check the target: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	return targetRefusal(ctx, tx, spec)
 }
 
 // prunableOutbox is an [Outbox] whose prune runs through the store, which owns

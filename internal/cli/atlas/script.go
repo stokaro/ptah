@@ -12,7 +12,9 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasscript"
+	"ptah.run/internal/builtinconnectors"
 	"ptah.run/internal/cli/internal/cmdutil"
+	"ptah.run/internal/connector"
 )
 
 type scriptOptions struct {
@@ -119,6 +121,7 @@ func runAtlasScript(cmd *cobra.Command, kind atlasscript.Kind, opts *scriptOptio
 	runOpts := atlasscript.RunOptions{
 		Out:                 cmd.OutOrStdout(),
 		RowCountsUnreported: rowCountsUnreported(conn.Info().Dialect),
+		Driver:              scriptDriver(conn.Info().Dialect),
 	}
 	if !opts.quiet {
 		runOpts.Report = cmd.ErrOrStderr()
@@ -138,6 +141,16 @@ func runAtlasScript(cmd *cobra.Command, kind atlasscript.Kind, opts *scriptOptio
 func rowCountsUnreported(dialect string) bool {
 	described, _ := platform.Lookup(dialect)
 	return described.Scripts.RowCountsUnmeasured
+}
+
+// scriptDriver is what the connector of dialect knows about the values its
+// driver scans. An engine only an executable provider serves has no connector,
+// and its statement handle hands every value over as the provider reports it.
+func scriptDriver(dialect string) atlasscript.Driver {
+	if service, ok := builtinconnectors.Registry().Lookup(platform.NormalizeDialect(dialect)); ok {
+		return service
+	}
+	return connector.Base{}
 }
 
 // runSelectedScript dispatches on the kind the block declared.

@@ -362,6 +362,14 @@ provider runs the cases in a dev realm in that database.
 
 ### Statement forms that fail closed
 
+The guard reads the kind of object a `CREATE`, `ALTER` or `DROP` acts on where
+the statement puts it, after modifiers such as `OR REPLACE` or `TEMPORARY` and
+a view's `ALGORITHM`, `DEFINER` and `SQL SECURITY` clauses. A name or an
+expression is never read as the kind, so `CREATE POLICY p ON "user"`, a column
+named `role` and a definer named `user` do not make a statement one about a
+user or a role. A quoted word is a name, never a keyword, and so are `only`
+and `concurrently` on MySQL and MariaDB.
+
 Replay rejects SQL sublanguages and storage mechanisms whose effects cannot be
 proven to stay inside the disposable realm:
 
@@ -418,17 +426,23 @@ proven to stay inside the disposable realm:
 - In a MySQL or MariaDB dev database the operator named, a write to another
   database is refused where the guard reads the other database's name in the
   statement: a statement that creates, changes, drops or truncates one of its
-  tables, `DROP TABLES` and `RENAME TABLES` included; an `INSERT` or `REPLACE`
-  with or without `INTO`; every table the references of an `UPDATE` or a
-  `DELETE` name, after an index hint, a MariaDB `FOR SYSTEM_TIME` clause, a
-  `STRAIGHT_JOIN` or a MySQL alias named `returning`; table maintenance; an
-  `ALTER TABLE` that renames a table into it, exchanges a partition with it,
-  converts a partition into one of its tables or one of its tables into a
-  partition, or points a `MERGE` table at it; a `CREATE TABLE ... LIKE` of one
-  of its tables, which copies a `MERGE` table's `UNION`; a view over one of its
-  tables; and a call of one of its functions or an advance of one of its
-  sequences. The guard reads these forms. It does not prove that no other
-  spelling reaches another database.
+  tables, `DROP TABLES`, `RENAME TABLES` and a MariaDB `DROP SEQUENCE` of a
+  list included; an `INSERT` or `REPLACE` with or without `INTO`; every table
+  the references of an `UPDATE` or a `DELETE` name, after an index hint, a
+  MariaDB `FOR SYSTEM_TIME` clause, a `STRAIGHT_JOIN` or a MySQL alias named
+  `returning`, inside a join in parentheses or an ODBC escape such as
+  `{ OJ ... }`, and after a common table expression named `merge`; table
+  maintenance; an `ALTER TABLE` that renames a table into it, with or without
+  `TO`, `AS` or `=`, exchanges a partition with it, converts a partition into
+  one of its tables or one of its tables into a partition, or points a `MERGE`
+  table at it; a `CREATE TABLE ... LIKE` of one of its tables, which copies a
+  `MERGE` table's `UNION`; a view over one of its tables; and a call of one of
+  its functions or an advance of one of its sequences. A derived table is read
+  and never written, so the tables of its query are not checked:
+  `UPDATE t JOIN (SELECT ... FROM u) AS s ...` replays. A reserved word
+  directly after a dot or `@`, as in the column `o.order` or the variable
+  `@limit`, is a name and ends no clause. The guard reads these forms. It does not prove that
+  no other spelling reaches another database.
 - MySQL and MariaDB statements that act on the whole server are refused in
   every realm and under trust: `SHUTDOWN`, `RESTART`, `KILL`, `BINLOG`, `PURGE`
   and the other replication statements, `CLONE`, `LOCK INSTANCE`, and
@@ -838,7 +852,9 @@ replay.
 
 A direct write to a protected namespace is refused in every spelling the guard
 reads: with the schema written, bare, quoted, Unicode-escaped, or behind the
-dev database's own name, as in `ptah_dev.pg_catalog.pg_authid`. A write the
+dev database's own name, as in `ptah_dev.pg_catalog.pg_authid`. So is an
+`ALTER ... SET SCHEMA` that moves an object into one, which the server allows a
+superuser and no cleanup undoes. A write the
 server carries through another object is refused where the guard can read the
 object:
 
@@ -866,6 +882,8 @@ object:
   `pg_terminate_backend` or `set_config`, a replication function, a large
   object function, `pg_import_system_collations`, a session advisory lock, and,
   unless the run trusts its SQL, a server file function or a dblink function.
+  So is a [function that runs SQL text](#functions-that-run-sql-text), unless
+  the run trusts its SQL or owns the server.
   `set_config` is refused there whatever it would set, because the server
   passes it arguments the statement does not spell out.
 
@@ -906,7 +924,8 @@ adds collations to is an argument the guard cannot read.
 
 On CockroachDB a statement can name a table of another database of the same
 server, as `other.public.t` or as `other.t`. Such a name is refused unless the
-run trusts its SQL. A name of two parts counts as another database's when its
+run trusts its SQL, wherever the statement writes it: as the object it creates,
+alters or drops, or as the table of an index, a trigger, a policy or statistics. A name of two parts counts as another database's when its
 first part is neither the dev database nor one of its schemas. PostgreSQL and
 YugabyteDB refuse a reference to another database themselves.
 
@@ -924,6 +943,26 @@ The rejection happens while Ptah validates the whole migration, before its
 first statement executes. Realm-local removals Ptah can classify without
 reading a routine body, such as `DROP FUNCTION`, `DROP FOREIGN TABLE`,
 `DROP SYNONYM` and `DROP EXTERNAL TABLE`, stay allowed.
+
+#### Functions that run SQL text
+
+Some functions run SQL they are handed as text: `query_to_xml`,
+`query_to_xmlschema`, `query_to_xml_and_xmlschema`, `ts_stat`, `ts_rewrite`
+with a query argument, the `crosstab`, `crosstab2`, `crosstab3`, `crosstab4`
+and `connectby` functions of the tablefunc extension, and `xpath_table` of the
+xml2 extension. Where the text is a string constant, with or without a cast such
+as the `::text` that `pg_dump` writes, the guard judges each statement of it as
+it judges a statement of the history, under the same trust. So
+`query_to_xml('select dblink_exec(...)', ...)` is refused as the direct call
+is, and a `set_config` of `search_path` inside the text stays refused under
+trust too. The refusal names the function that runs the SQL. `connectby` and
+`xpath_table` build a query from several arguments, which the guard puts
+together the same way.
+
+A text the guard cannot read, such as one built with `format()` or `||` or read
+from a column, is refused unless the run trusts its SQL or owns the server, as
+a `DO` block is. Write the query as a string constant to replay it without
+trust.
 
 ### A server Ptah provisions
 
@@ -946,7 +985,9 @@ reaches past the dev database:
   run claimed it and the extension update, because that server outlives the
   run and its reset keeps them. Replay does
   not read a `DO` block or a routine body; outside one, any other
-  `ALTER EXTENSION` stays refused. A
+  `ALTER EXTENSION` stays refused. Both kinds of server also accept a
+  [function that runs SQL text](#functions-that-run-sql-text) whose text the
+  guard cannot read. A
   [rehearsal](#the-baseline-a-rehearsal-writes) allows a schema's own comment
   and privileges where its reset returns them.
 - MySQL and MariaDB routines, triggers, `CALL`, `GRANT`, `REVOKE`, `CREATE`
@@ -1107,8 +1148,9 @@ accepts:
   `BACKUP`, `RESTORE`, `BULK INSERT`, the functions that read a file on the
   server or a remote source, and `ADD SIGNATURE` and `ADD COUNTER SIGNATURE`;
 - on ClickHouse, SQL functions, databases, users, roles, row policies, named
-  collections, `GRANT`, `REVOKE`, `ON CLUSTER`, writes to another database or
-  through a table function, any table engine, dictionary sources, a table
+  collections, `GRANT`, `REVOKE`, `ON CLUSTER`, a statement the replay does not
+  know, writes to another database or through a table function, any table
+  engine, dictionary sources, a table
   setting that defines a disk or names a Keeper path, a query setting whose
   type on the server is not a number, a boolean or a span of time, the query
   cache turned on, `INSERT` rows that begin with the word `SETTINGS`, a space
@@ -1130,13 +1172,14 @@ replication change; and a MySQL executable comment, which hides SQL from the
 guard. SQLite keeps
 `ATTACH`, `load_extension` and a pragma that changes state refused.
 
-On ClickHouse, a query parameter, set or used, stays refused under trust, and
-so do a statement the server reads otherwise than the guard, a
-`SET dialect` to a language other than `clickhouse`, and
-`allow_settings_after_format_in_insert` or `implicit_select` turned on: the
-guard cannot say where such a statement acts. A `SET` that changes what the guard's own reads
-of the session return, or the format the server reads a statement's rows in,
-and a setting whose value is a map, stay refused too.
+On ClickHouse, `KILL` and `MOVE`, which act on the whole server, stay refused
+under trust. So do a query parameter, set or used, a statement the server
+reads otherwise than the guard, a `SET dialect` to a language other than
+`clickhouse`, and `allow_settings_after_format_in_insert` or
+`implicit_select` turned on: the guard cannot say where such a statement acts.
+A `SET` that changes what the guard's own reads of the session return, or the
+format the server reads a statement's rows in, and a setting whose value is a
+map, stay refused too.
 
 A session whose URL or settings profile changes a setting from the server's
 default stays refused as well, unless the setting only bounds or reports the

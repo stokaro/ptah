@@ -137,6 +137,18 @@ func TestReplayGuardPostgresFamily_FailurePath(t *testing.T) {
 			wantErr:   `postgres migration replay rejects protected namespace "pg_catalog" mutation .*`,
 		},
 		{
+			name: "select into protected namespace past a CYCLE column named cycle",
+			statement: `WITH RECURSIVE source (id) AS (SELECT 1) CYCLE id SET seen USING cycle ` +
+				`SELECT id INTO information_schema.ptah_leak FROM source`,
+			wantErr: `postgres migration replay rejects protected namespace "information_schema" mutation .*`,
+		},
+		{
+			name: "select into protected namespace past a SEARCH column named set",
+			statement: `WITH RECURSIVE source (id) AS (SELECT 1) SEARCH DEPTH FIRST BY id SET set ` +
+				`SELECT id INTO information_schema.ptah_leak FROM source`,
+			wantErr: `postgres migration replay rejects protected namespace "information_schema" mutation .*`,
+		},
+		{
 			name:      "drop second aggregate in protected namespace",
 			statement: `DROP AGGREGATE app.keep(integer), pg_catalog.ptah_leak(integer)`,
 			wantErr:   `postgres migration replay rejects protected namespace "pg_catalog" mutation .*`,

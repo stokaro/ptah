@@ -101,9 +101,17 @@ func (t *Target) Commit(ctx context.Context, writes []embedrun.TargetWrite, run 
 	// there rather than against what this worker believes. embedrun.ResolveWrite
 	// is the decision. Without this call the write path renders an
 	// unconditional UPDATE and every write wins.
-	existing, err := t.existingWrites(ctx, transaction, writes)
+	existing, unrecorded, err := t.existingWrites(ctx, transaction, writes)
 	if err != nil {
 		return err
+	}
+	// Ptah records the generation with every vector it writes, so somebody else
+	// wrote one that has none, after the column was prepared, and the backfill
+	// would replace it (stokaro/ptah#8921). Catch-up does not ask: it follows
+	// writes to a generation already filled.
+	if len(unrecorded) > 0 && !run.Reached(embedrun.PhaseBackfilled) {
+		column := t.spec.Target.Column
+		return fmt.Errorf("row %v: %s", unrecorded[0], foreignValue(column, column, t.spec.Target.Table))
 	}
 	for _, set := range setsByKey(writes) {
 		// The strategy's own ordering. Reading a rendered timestamp as an
@@ -231,13 +239,15 @@ func (t *Target) removeSurplus(
 //
 // A row whose generation column is NULL has never been written, and is absent
 // from the answer -- ResolveWrite reads a nil as "nothing here yet", which is
-// the same thing said once instead of twice.
+// the same thing said once instead of twice. The keys of such rows that hold a
+// vector are answered apart, because nobody recorded what it is.
 func (t *Target) existingWrites(
 	ctx context.Context, transaction *sql.Tx, writes []embedrun.TargetWrite,
-) (map[string]*embedrun.TargetWrite, error) {
+) (map[string]*embedrun.TargetWrite, [][]string, error) {
 	held := make(map[string]*embedrun.TargetWrite, len(writes))
+	var unrecorded [][]string
 	if len(writes) == 0 {
-		return held, nil
+		return held, unrecorded, nil
 	}
 	column := t.spec.Target.Column
 	keys := t.spec.Source.KeyFields
@@ -260,6 +270,7 @@ func (t *Target) existingWrites(
 	for _, suffix := range MetadataSuffixes() {
 		selected = append(selected, quoteIdentifier(column+suffix))
 	}
+	selected = append(selected, quoteIdentifier(column)+" IS NOT NULL")
 	casted := make([]string, 0, len(keys))
 	for _, key := range keys {
 		casted = append(casted, quoteIdentifier(key)+"::text")
@@ -281,22 +292,26 @@ func (t *Target) existingWrites(
 
 	rows, err := transaction.QueryContext(ctx, query, arguments...)
 	if err != nil {
-		return nil, fmt.Errorf("read the target rows: %w", err)
+		return nil, nil, fmt.Errorf("read the target rows: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
 		key := make([]string, len(keys))
 		var generation, inputHash, version, state sql.NullString
-		destinations := make([]any, 0, len(keys)+4)
+		var holdsVector bool
+		destinations := make([]any, 0, len(keys)+5)
 		for index := range key {
 			destinations = append(destinations, &key[index])
 		}
-		destinations = append(destinations, &generation, &inputHash, &version, &state)
+		destinations = append(destinations, &generation, &inputHash, &version, &state, &holdsVector)
 		if err := rows.Scan(destinations...); err != nil {
-			return nil, fmt.Errorf("read the target rows: %w", err)
+			return nil, nil, fmt.Errorf("read the target rows: %w", err)
 		}
 		if !generation.Valid {
+			if holdsVector {
+				unrecorded = append(unrecorded, key)
+			}
 			continue
 		}
 		held[writeKey(key)] = &embedrun.TargetWrite{
@@ -305,9 +320,9 @@ func (t *Target) existingWrites(
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read the target rows: %w", err)
+		return nil, nil, fmt.Errorf("read the target rows: %w", err)
 	}
-	return held, nil
+	return held, unrecorded, nil
 }
 
 // writeKey renders a composite key as one map key.

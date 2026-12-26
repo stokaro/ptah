@@ -206,6 +206,14 @@ func TestGuard_CrossDatabaseName_FailurePath(t *testing.T) {
 		{nil, `COMMENT ON TABLE other.t IS 'x'`, "other.t"},
 		{nil, `GRANT SELECT ON TABLE other.public.t TO app_reader`, "other.public.t"},
 		{[]string{`CREATE SCHEMA s`, `DROP SCHEMA s CASCADE`}, `CREATE TABLE s.t (id int)`, "s.t"},
+		{nil, `CREATE POLICY p ON other.public.t USING (id = 1)`, "other.public.t"},
+		{nil, `CREATE POLICY p ON other.public.t USING (role = 'x')`, "other.public.t"},
+		{nil, `ALTER POLICY p ON other.public.t USING (id = 1)`, "other.public.t"},
+		{nil, `DROP POLICY IF EXISTS p ON other.public.t`, "other.public.t"},
+		{nil, `CREATE STATISTICS st ON id, extract(epoch FROM at) FROM other.public.t`, "other.public.t"},
+		{nil, `ALTER DEFAULT PRIVILEGES IN SCHEMA other.public GRANT SELECT ON TABLES TO app_reader`, "other.public"},
+		{nil, `ALTER DEFAULT PRIVILEGES FOR ROLE r IN SCHEMA other.public GRANT SELECT ON TABLES TO app_reader`, "other.public"},
+		{nil, `ALTER PARTITION p OF TABLE other.public.t CONFIGURE ZONE USING num_replicas = 3`, "other.public.t"},
 	}
 	for _, test := range tests {
 		t.Run(test.statement, func(t *testing.T) {
@@ -234,6 +242,9 @@ func TestGuard_CrossDatabaseName_HappyPath(t *testing.T) {
 		{"cockroachdb", []string{`COMMENT ON COLUMN app.t.id IS 'x'`}, databaseScope},
 		{"cockroachdb", []string{`CREATE SCHEMA s`, `CREATE TABLE s.t (id int)`, `INSERT INTO s.t VALUES (1)`}, databaseScope},
 		{"cockroachdb", []string{`INSERT INTO app.t SELECT id FROM other.public.t`}, databaseScope},
+		{"cockroachdb", []string{`CREATE POLICY p ON app.t USING (role = 'x')`}, databaseScope},
+		{"cockroachdb", []string{`CREATE STATISTICS st ON role FROM app.t`}, databaseScope},
+		{"cockroachdb", []string{`ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO app_reader`}, databaseScope},
 		{"cockroachdb", []string{`INSERT INTO other.t VALUES (1)`}, trustedScope},
 		{"postgres", []string{`INSERT INTO other.t VALUES (1)`}, databaseScope},
 	}
