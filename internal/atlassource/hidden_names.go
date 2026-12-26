@@ -67,9 +67,7 @@ func (o ResolveOptions) namesUsed(ctx context.Context, conn *dbschema.DatabaseCo
 	}
 	planned := searchednames.Selection{
 		Defines: definitionsKept(read, scope),
-		Creates: func(object searchednames.Object) bool {
-			return slices.Contains(createdTypes, object.Type) && keeps(scope, object.Type, object.Schema, object.Name)
-		},
+		Creates: func(object searchednames.Object) bool { return creates(scope, object) },
 	}
 	if read.namesThere != nil {
 		read.namesThere = read.namesThere.Using(uses, planned)
@@ -81,9 +79,10 @@ func (o ResolveOptions) namesUsed(ctx context.Context, conn *dbschema.DatabaseCo
 }
 
 // definitionsKept reports whether the selection scope keeps a definition of read.
-// One that a pattern leaves out changes nothing on the target. A part of a table
-// is left out where read describes it and the patterns take it out. Where they
-// cannot be applied, the comparison reports that, and the part is kept here.
+// One that a pattern leaves out changes nothing on the target, and neither does a
+// part that read does not describe, such as the index a server makes on a
+// partition. Where the patterns cannot be applied, the comparison reports that,
+// and each part is kept here.
 func definitionsKept(read *sourceRead, scope atlasfilter.Scope) func(searchednames.Definition) bool {
 	left := sync.OnceValue(func() *catalog.Database {
 		excluded, _, err := atlasfilter.ExcludeDatabaseScopeReport(read.schema, scope)
@@ -93,10 +92,7 @@ func definitionsKept(read *sourceRead, scope atlasfilter.Scope) func(searchednam
 		return excluded
 	})
 	return func(by searchednames.Definition) bool {
-		if !keeps(scope, by.Type, by.Schema, by.Name) {
-			return false
-		}
-		return by.Part == "" || !holdsPart(read.schema, read.info.Schema, by) || holdsPart(left(), read.info.Schema, by)
+		return keeps(scope, by.Type, by.Schema, by.Name) && (by.Part == "" || holdsPart(left(), read.info.Schema, by))
 	}
 }
 
@@ -106,39 +102,59 @@ var createdTypes = []string{
 	"table", "view", "materialized_view", "sequence", "enum", "domain", "composite_type", "range", "function", "procedure",
 }
 
-// keeps reports whether the selection scope keeps an object.
+// creates reports whether a plan for scope creates object where the target lacks
+// it. What belongs to an extension comes with it, and a selection of other
+// objects leaves the extension in the plan. So does one of a table with an enum
+// the table needs.
+func creates(scope atlasfilter.Scope, object searchednames.Object) bool {
+	if object.Extension != "" {
+		scope.Schemas, scope.Include = nil, nil
+		return keeps(scope, "extension", "", object.Extension)
+	}
+	if object.Type == "enum" {
+		scope.Include = nil
+	}
+	return slices.Contains(createdTypes, object.Type) && keeps(scope, object.Type, object.Schema, object.Name)
+}
+
+// keeps reports whether the selection scope keeps an object. A selector reads a
+// procedure as a function.
 func keeps(scope atlasfilter.Scope, kind, schema, name string) bool {
-	kept, err := atlasfilter.ScopeResources([]atlasfilter.Resource{{Types: []string{kind}, Schema: schema, Name: name}}, scope)
+	kinds := []string{kind}
+	if kind == "procedure" {
+		kinds = append(kinds, "function")
+	}
+	kept, err := atlasfilter.ScopeResources([]atlasfilter.Resource{{Types: kinds, Schema: schema, Name: name}}, scope)
 	return err == nil && kept[0]
 }
 
 // holdsPart reports whether database holds part, an index, a constraint, a
-// trigger, a policy or a column. defaultSchema is the schema of a table it holds
-// without one.
+// trigger, a policy or a column. The index of a constraint is held as the
+// constraint. defaultSchema is the schema of a table it holds without one.
 func holdsPart(database *catalog.Database, defaultSchema string, part searchednames.Definition) bool {
 	is := func(schema, table, name string) bool {
 		return cmp.Or(schema, defaultSchema) == part.Schema && table == part.Name && name == part.PartName
 	}
-	switch part.Part {
-	case "index":
-		return slices.ContainsFunc(database.Indexes, func(held catalog.Index) bool { return is(held.Schema, held.TableName, held.Name) })
-	case "constraint":
-		return slices.ContainsFunc(database.Constraints, func(held catalog.Constraint) bool { return is(held.Schema, held.TableName, held.Name) })
-	case "trigger":
-		return slices.ContainsFunc(database.Triggers, func(held catalog.Trigger) bool { return is(held.Schema, held.Table, held.Name) })
-	case "policy":
-		features, err := database.FeatureObjects.All()
-		return err == nil && slices.ContainsFunc(features, func(held schemaext.Object) bool {
-			schema := held.Ref.Schema.Source
-			if held.Ref.Schema.Defaulted {
-				schema = ""
-			}
-			return !held.Ref.Parent.Empty() && is(schema, held.Ref.Parent.Source, held.Ref.Name.Source)
+	if part.Part == "column" {
+		return slices.ContainsFunc(database.Tables, func(held catalog.Table) bool {
+			return slices.ContainsFunc(held.Columns, func(column catalog.Column) bool { return is(held.Schema, held.Name, column.Name) })
 		})
 	}
-	return slices.ContainsFunc(database.Tables, func(held catalog.Table) bool {
-		return slices.ContainsFunc(held.Columns, func(column catalog.Column) bool { return is(held.Schema, held.Name, column.Name) })
-	})
+	if part.Part == "trigger" {
+		return slices.ContainsFunc(database.Triggers, func(held catalog.Trigger) bool { return is(held.Schema, held.Table, held.Name) })
+	}
+	features, err := database.FeatureObjects.All()
+	if err == nil && slices.ContainsFunc(features, func(held schemaext.Object) bool {
+		schema := held.Ref.Schema.Source
+		if held.Ref.Schema.Defaulted {
+			schema = ""
+		}
+		return !held.Ref.Parent.Empty() && is(schema, held.Ref.Parent.Source, held.Ref.Name.Source)
+	}) {
+		return true
+	}
+	return slices.ContainsFunc(database.Indexes, func(held catalog.Index) bool { return is(held.Schema, held.TableName, held.Name) }) ||
+		slices.ContainsFunc(database.Constraints, func(held catalog.Constraint) bool { return is(held.Schema, held.TableName, held.Name) })
 }
 
 // RefuseHiddenNames refuses a comparison of two databases where the text of a

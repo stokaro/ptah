@@ -199,6 +199,13 @@ func TestSchemaApplyRefusesANameTheTargetHidesE2E(t *testing.T) {
 			use: "CREATE VIEW b.v AS SELECT public.g('k'::text) AS g;", namesake: "CREATE FUNCTION a.g(text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT ''a''';"},
 		{by: `view "b"."v"`, kind: "operator", name: "===", shared: "CREATE FUNCTION public.same(int, int) RETURNS bool LANGUAGE sql IMMUTABLE AS 'SELECT $1 = $2'; CREATE OPERATOR public.=== (LEFTARG = int, RIGHTARG = int, FUNCTION = public.same);",
 			use: "CREATE VIEW b.v AS SELECT 1 OPERATOR(public.===) 2 AS same;", namesake: "CREATE OPERATOR a.=== (LEFTARG = int, RIGHTARG = int, FUNCTION = public.same);"},
+		{by: `index "mv_g" of materialized view "b"."mv"`, kind: "function", name: "g", shared: textFunction,
+			use: "CREATE TABLE b.t (v text); CREATE MATERIALIZED VIEW b.mv AS SELECT v FROM b.t; CREATE INDEX mv_g ON b.mv (public.g(v));", namesake: hidingFunction},
+		{by: `constraint "ck" of table "b"."t"`, kind: "function", name: "g", shared: textFunction, use: "CREATE TABLE b.t (v text, CONSTRAINT ck CHECK (public.g(v) <> 'z'));", namesake: hidingFunction},
+		{by: `index "ex" of table "b"."t"`, kind: "function", name: "g", shared: textFunction, use: "CREATE TABLE b.t (v text, CONSTRAINT ex EXCLUDE ((public.g(v)) WITH =));", namesake: hidingFunction},
+		{by: `policy "po" of table "b"."t"`, kind: "function", name: "g", shared: textFunction, use: "CREATE TABLE b.t (v text); CREATE POLICY po ON b.t USING (public.g(v) = 'k');", namesake: hidingFunction},
+		{by: `trigger "tr" of table "b"."t"`, kind: "function", name: "g", shared: textFunction + "CREATE FUNCTION public.stamp() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';",
+			use: "CREATE TABLE b.t (v text); CREATE TRIGGER tr BEFORE UPDATE ON b.t FOR EACH ROW WHEN (public.g(NEW.v) = 'k') EXECUTE FUNCTION public.stamp();", namesake: hidingFunction},
 		{by: `index "t_v" of table "b"."t"`, kind: "text search configuration", name: "cfg", shared: "CREATE TEXT SEARCH CONFIGURATION public.cfg (COPY = simple);",
 			use: "CREATE TABLE b.t (v text); CREATE INDEX t_v ON b.t USING gin (to_tsvector('public.cfg', v));", namesake: "CREATE TEXT SEARCH CONFIGURATION a.cfg (COPY = english);"},
 	} {
@@ -226,13 +233,26 @@ func TestSchemaApplyRefusesANameTheTargetHidesE2E(t *testing.T) {
 	}
 }
 
+// textFunction is a function of public, and hidingFunction one of a that a call
+// finds first on the path a,public.
+const (
+	textFunction   = "CREATE FUNCTION public.g(text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT $1'; "
+	hidingFunction = "CREATE FUNCTION a.g(text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT ''a''';"
+)
+
 // TestSchemaApplyRefusesANameItDoesNotCreateE2E applies b, whose definition uses
 // an object of a that the target lacks and the run does not create: a is no
 // schema of the run, or Ptah creates no object of that kind. The target has a
 // namesake in public, which the text would name there.
 func TestSchemaApplyRefusesANameItDoesNotCreateE2E(t *testing.T) {
 	const aggregate = "CREATE AGGREGATE %.agg(int) (SFUNC = int4pl, STYPE = int);"
-	for _, lacks := range []struct{ name, schemas, shared, source, used string }{
+	for _, lacks := range []struct {
+		name, schemas, shared, source, used string
+		flags                               []string
+	}{
+		{name: "a function of an extension the run leaves out", schemas: "a,b", used: "digest", flags: []string{"--exclude", "*[type=extension]"},
+			shared: "CREATE FUNCTION public.digest(text, text) RETURNS bytea LANGUAGE sql IMMUTABLE AS 'SELECT NULL::bytea';",
+			source: "CREATE EXTENSION pgcrypto SCHEMA a; CREATE VIEW b.v AS SELECT a.digest('k'::text, 'md5'::text) AS d;"},
 		{name: "a schema outside the run", schemas: "b", used: "sq", shared: "CREATE SEQUENCE public.sq;", source: "CREATE SEQUENCE a.sq; ALTER TABLE b.t ALTER id SET DEFAULT nextval('a.sq');"},
 		{name: "a text search configuration beside a table of its name", schemas: "a,b", used: "cfg", shared: "CREATE TEXT SEARCH CONFIGURATION public.cfg (COPY = simple);",
 			source: "CREATE TEXT SEARCH CONFIGURATION a.cfg (COPY = simple); CREATE TABLE a.cfg (id int); CREATE INDEX t_x ON b.t (to_tsvector('a.cfg', id::text));"},
@@ -246,8 +266,10 @@ func TestSchemaApplyRefusesANameItDoesNotCreateE2E(t *testing.T) {
 			declaredSchemaExec(c, target, schemas)
 			declaredSchemaExec(c, source, schemas+lacks.source)
 
-			applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply",
-				"--db-url", planE2ESearchPath(c, target, "a,public"), "--to", source, "--schemas", lacks.schemas, "--auto-approve")
+			args := append([]string{"schema", "apply", "--db-url", planE2ESearchPath(c, target, "a,public"), "--to", source,
+				"--schemas", lacks.schemas, "--auto-approve"}, lacks.flags...)
+
+			applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, args...)
 
 			c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, historyComment(applied))
 			c.Assert(applied.Stderr, qt.Contains, `"a"."`+lacks.used+`" in the source and would use the `, historyComment(applied))
@@ -276,6 +298,14 @@ func TestSchemaApplyAllowsANamesakeNothingUsesE2E(t *testing.T) {
 			flags: []string{"--schemas", "b"}, wanted: synced},
 		{name: "a view an exclusion leaves out", target: hiddenJobs, source: usedJobs, flags: []string{"--schemas", "b", "--exclude", "b.v", "--exclude", "b.t.*[type=policy|index|check|trigger]"}, wanted: addedColumn},
 		{name: "views and parts left out by type", target: hiddenJobs, source: usedJobs, flags: []string{"--schemas", "b", "--exclude", "*[type=view]", "--exclude", "*.*[type=policy|index|check|trigger]"}, wanted: addedColumn},
+		{name: "a procedure left out with the functions", target: "CREATE TYPE a.k AS ENUM ('x'); CREATE TYPE public.k AS ENUM ('x'); CREATE TABLE b.t (id int);",
+			source: "CREATE TYPE public.k AS ENUM ('x'); CREATE TABLE b.t (id int, n text); CREATE PROCEDURE b.pr(x public.k) LANGUAGE sql AS 'SELECT 1';",
+			flags:  []string{"--schemas", "b", "--exclude", "*[type=function]"}, wanted: addedColumn},
+		{name: "an index the server makes on a partition", target: hidingFunction + textFunction + partitioned + "CREATE TABLE b.t (id int);",
+			source: textFunction + partitioned + "CREATE INDEX pi ON b.pt (public.g(n)); CREATE TABLE b.t (id int, n text);",
+			flags:  []string{"--schemas", "b", "--exclude", "b.pt.pi"}, wanted: addedColumn},
+		{name: "a table whose own columns its parts use", target: strings.ReplaceAll(ownColumns, "%", "a") + strings.ReplaceAll(ownColumns, "%", "b"),
+			source: strings.ReplaceAll(ownColumns, "%", "b"), flags: []string{"--schemas", "b"}, wanted: synced},
 		{name: "a table a foreign key names", target: "CREATE TABLE a.jobs (id int PRIMARY KEY); " + jobReference, source: jobReference, flags: []string{"--schemas", "b,public"}, wanted: synced},
 	} {
 		t.Run(holds.name, func(t *testing.T) {
@@ -283,7 +313,7 @@ func TestSchemaApplyAllowsANamesakeNothingUsesE2E(t *testing.T) {
 			target, source := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
 			declaredSchemaExec(c, target, schemas+holds.target)
 			declaredSchemaExec(c, source, schemas+holds.source)
-			args := append([]string{"schema", "apply", "--db-url", planE2ESearchPath(c, target, "a,public"), "--to", source, "--dry-run"}, holds.flags...)
+			args := append([]string{"schema", "apply", "--db-url", planE2ESearchPath(c, target, "a,b,public"), "--to", source, "--dry-run"}, holds.flags...)
 
 			applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, args...)
 
@@ -313,6 +343,14 @@ CREATE TRIGGER tr BEFORE UPDATE ON b.t FOR EACH ROW WHEN (public.norm(NEW.id) > 
 	hiddenJobs  = `CREATE TABLE public.jobs (id int); CREATE TABLE a.jobs (id int); CREATE FUNCTION a.norm(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT 0'; CREATE TABLE b.t (id int);`
 	addedColumn = `ALTER TABLE "b"."t" ADD COLUMN "n" text`
 )
+
+// ownColumns is a table of the schema % whose generated column, check, index
+// and policy read its other columns.
+const ownColumns = `CREATE TABLE %.own (id int, n int GENERATED ALWAYS AS (id + 1) STORED, CONSTRAINT own_ck CHECK (id > 0)); CREATE INDEX own_ix ON %.own ((id + 2));
+CREATE POLICY own_po ON %.own USING (id > 1); `
+
+// partitioned is a table of b with one partition.
+const partitioned = `CREATE TABLE b.pt (id int, n text) PARTITION BY RANGE (id); CREATE TABLE b.pt1 PARTITION OF b.pt FOR VALUES FROM (0) TO (9); `
 
 // textFormat is a function of public and a view of b that calls it.
 const textFormat = `CREATE FUNCTION public.fmt(text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT $1'; CREATE VIEW b.v AS SELECT public.fmt('k'::text) AS k;`

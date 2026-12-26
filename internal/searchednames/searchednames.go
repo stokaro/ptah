@@ -90,8 +90,8 @@ type Object struct {
 	arguments []argument
 	optional  int
 	variadic  bool
-	// extension is the extension the object belongs to, or empty.
-	extension string
+	// Extension is the extension the object belongs to, or empty.
+	Extension string
 }
 
 // String is the object as a message names it.
@@ -245,7 +245,7 @@ type scannedObject struct {
 // columns are the places of objectColumns.
 func (s *scannedObject) columns() []any {
 	return []any{&s.object.Kind, &s.object.Type, &s.object.Schema, &s.object.Name,
-		&s.arguments, &s.object.optional, &s.object.variadic, &s.object.extension}
+		&s.arguments, &s.object.optional, &s.object.variadic, &s.object.Extension}
 }
 
 // read returns the object the columns hold.
@@ -302,7 +302,7 @@ func (n *Names) otherOn(target *Names, used Object) (Object, bool) {
 		return object.Schema == used.Schema && object.sameArguments(used)
 	}) || n.planned.Creates(used)
 	for _, object := range target.held[key] {
-		if object.Schema == used.Schema || object.extension != "" && object.extension == used.extension {
+		if object.Schema == used.Schema || object.Extension != "" && object.Extension == used.Extension {
 			continue
 		}
 		if object.sameArguments(used) {

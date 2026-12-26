@@ -65,14 +65,17 @@ FROM object o
 // leaves out the function a trigger runs, a foreign key, a partition and a child
 // table, whose tables and functions a plan names with their schema. It leaves out
 // an aggregate, an operator and a rule too, which no plan creates, and what
-// belongs to an extension or to a range type. A constraint, a trigger and a policy
-// name the columns of their own table without it.
+// belongs to an extension or to a range type. A partition is no definition of the
+// columns, indexes, checks and triggers it has from its parent. A generated
+// column, a constraint, a trigger and a policy name the columns of their own table
+// without the table.
 //
 // PostgreSQL 14 and earlier record what a generated column uses as an automatic
 // dependency of the column.
 const usedQuery = objects + `, definition AS (
 	SELECT 'pg_catalog.pg_class'::regclass::oid AS catalog, c.oid AS oid, c.relnamespace AS namespace,
-		CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized_view' WHEN 'c' THEN 'composite_type' WHEN 'f' THEN 'foreign_table' ELSE 'table' END AS type,
+		CASE COALESCE(t.relkind, c.relkind) WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized_view' WHEN 'c' THEN 'composite_type'
+			WHEN 'f' THEN 'foreign_table' ELSE 'table' END AS type,
 		COALESCE(t.relname, c.relname)::text AS name,
 		CASE WHEN i.indrelid IS NULL THEN '' ELSE 'index' END AS part, CASE WHEN i.indrelid IS NULL THEN '' ELSE c.relname::text END AS part_name, 0 AS runs, 0 AS own
 	FROM pg_catalog.pg_class c LEFT JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid LEFT JOIN pg_catalog.pg_class t ON t.oid = i.indrelid
@@ -87,10 +90,11 @@ const usedQuery = objects + `, definition AS (
 	SELECT 'pg_catalog.pg_constraint'::regclass::oid, k.oid, k.connamespace, CASE WHEN c.oid IS NULL THEN 'domain' ELSE 'table' END,
 		COALESCE(c.relname, t.typname)::text, CASE WHEN c.oid IS NULL THEN '' ELSE 'constraint' END, CASE WHEN c.oid IS NULL THEN '' ELSE k.conname::text END, 0, k.conrelid::bigint
 	FROM pg_catalog.pg_constraint k LEFT JOIN pg_catalog.pg_class c ON c.oid = k.conrelid LEFT JOIN pg_catalog.pg_type t ON t.oid = k.contypid
-	WHERE k.contype <> 'f'
+	WHERE k.contype <> 'f' AND (k.conislocal OR k.coninhcount = 0)
 	UNION ALL
-	SELECT 'pg_catalog.pg_attrdef'::regclass::oid, d.oid, c.relnamespace, 'table', c.relname::text, 'column', a.attname::text, 0, 0
+	SELECT 'pg_catalog.pg_attrdef'::regclass::oid, d.oid, c.relnamespace, 'table', c.relname::text, 'column', a.attname::text, 0, d.adrelid::bigint
 	FROM pg_catalog.pg_attrdef d JOIN pg_catalog.pg_class c ON c.oid = d.adrelid JOIN pg_catalog.pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+	WHERE NOT c.relispartition
 	UNION ALL
 	SELECT 'pg_catalog.pg_rewrite'::regclass::oid, r.oid, c.relnamespace, CASE c.relkind WHEN 'm' THEN 'materialized_view' ELSE 'view' END, c.relname::text, '', '', 0, 0
 	FROM pg_catalog.pg_rewrite r JOIN pg_catalog.pg_class c ON c.oid = r.ev_class WHERE c.relkind IN ('v', 'm') AND r.rulename = '_RETURN'
@@ -109,12 +113,13 @@ const usedQuery = objects + `, definition AS (
 	JOIN pg_catalog.pg_namespace n ON n.oid = definition.namespace
 	LEFT JOIN pg_catalog.pg_attribute a ON d.classid = 'pg_catalog.pg_class'::regclass AND definition.type = 'table' AND definition.part = ''
 		AND a.attrelid = d.objid AND a.attnum = d.objsubid AND d.objsubid <> 0
+	LEFT JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
 	LEFT JOIN pg_catalog.pg_type t ON d.refclassid = 'pg_catalog.pg_type'::regclass AND t.oid = d.refobjid AND t.typcategory = 'A' AND t.typelem <> 0
-	WHERE (d.deptype = 'n' OR d.deptype = 'a' AND a.attname IS NOT NULL)
+	WHERE (d.deptype = 'n' OR d.deptype = 'a' AND a.attname IS NOT NULL) AND NOT COALESCE(c.relispartition, false)
 	AND NOT (d.classid = 'pg_catalog.pg_class'::regclass AND d.refclassid = 'pg_catalog.pg_class'::regclass)
 	AND NOT (d.refclassid = 'pg_catalog.pg_proc'::regclass AND d.refobjid::bigint = definition.runs)
 	AND NOT (d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid::bigint = definition.own)
-	AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend m WHERE m.classid = d.classid AND m.objid = d.objid AND m.deptype = 'e')
+	AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend m WHERE m.classid = d.classid AND m.objid = d.objid AND m.deptype IN ('e', 'P', 'S', 'I'))
 )
 SELECT DISTINCT u.type, u.schema, u.name, u.part, u.part_name, ` + objectColumns + `
 FROM uses u JOIN object o ON o.catalog = u.catalog AND o.oid = u.oid
