@@ -94,13 +94,20 @@ func declaredPlanningIndex(source schemamodel.Index) (*protocol.DeclaredIndex, e
 	if err := onlyFields(
 		source, "Facets", "StructName", "Name", "Fields", "Parts", "Unique", "Comment", "Invisible", "NullsDistinct", "Type", "Condition", "Concurrently",
 		"Operator", "IncludeColumns", "StorageParams", "TableName", "Requires",
+		// Comparison metadata that stays in the host: which clauses of a
+		// PostgreSQL index the source has no place for.
+		"Unstated",
 	); err != nil {
+		return nil, err
+	}
+	parts, err := declaredPlanningIndexParts(source.Parts)
+	if err != nil {
 		return nil, err
 	}
 	return &protocol.DeclaredIndex{
 		Name:              source.Name,
 		Fields:            slices.Clone(source.Fields),
-		Parts:             declaredPlanningIndexParts(source.Parts),
+		Parts:             parts,
 		Unique:            source.Unique,
 		Comment:           source.Comment,
 		Invisible:         source.Invisible,

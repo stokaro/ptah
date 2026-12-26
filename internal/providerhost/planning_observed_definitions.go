@@ -62,13 +62,17 @@ func observedPlanningIndex(source catalog.Index) (*protocol.ObservedIndex, error
 	); err != nil {
 		return nil, err
 	}
+	parts, err := observedPlanningIndexParts(source.Parts)
+	if err != nil {
+		return nil, err
+	}
 	return &protocol.ObservedIndex{
 		ManagedBy:          optionalPlanningIdentity(source.ManagedBy),
 		Name:               source.Name,
 		TableName:          source.TableName,
 		Schema:             source.Schema,
 		Columns:            slices.Clone(source.Columns),
-		Parts:              observedPlanningIndexParts(source.Parts),
+		Parts:              parts,
 		Unique:             source.IsUnique,
 		Primary:            source.IsPrimary,
 		Definition:         source.Definition,
