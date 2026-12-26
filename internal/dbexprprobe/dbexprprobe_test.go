@@ -85,7 +85,7 @@ func TestResolversAnswerNilForADialectThatStoresWhatItWasGiven(t *testing.T) {
 	c.Assert(checks, qt.IsNil)
 
 	indexes, err := dbexprprobe.ResolveIndexExpressions(ctx, conn,
-		[]dbexprprobe.IndexExpressionProbe{{Key: "t_idx", Expression: "lower(code)",
+		[]dbexprprobe.IndexExpressionProbe{{Key: "t_idx", Expressions: []string{"lower(code)"},
 			Columns: []dbexprprobe.CheckProbeColumn{{Name: "code", Type: "text"}}}})
 	c.Assert(err, qt.IsNil)
 	c.Assert(indexes, qt.IsNil)

@@ -1052,29 +1052,33 @@ func namedKeyPartsContradict(
 	return false
 }
 
-// generatedIndexWithResolvedExpression replaces the declared expression with
-// the one the server printed back, and leaves everything else alone.
+// generatedIndexWithResolvedExpression replaces each declared expression with
+// the one the server printed back for it, and leaves everything else alone.
 //
 // An index over plain columns has no expression to replace, and a declaration
 // the server refused leaves the textual comparison in charge -- which is every
-// offline path.
+// offline path. So does an answer for another number of expressions, which
+// says nothing about which key it is for.
 func generatedIndexWithResolvedExpression(
 	desired schemamodel.Index,
 	resolved config.IndexExpression,
 ) schemamodel.Index {
-	if !resolved.Resolved || strings.TrimSpace(resolved.Expression) == "" {
+	if !resolved.Resolved || len(resolved.Expressions) == 0 {
 		return desired
 	}
 	parts := make([]schemamodel.IndexPart, 0, len(desired.Parts))
-	replaced := false
+	next := 0
 	for _, part := range desired.Parts {
-		if !replaced && strings.TrimSpace(part.Expr) != "" {
-			part.Expr = resolved.Expression
-			replaced = true
+		if strings.TrimSpace(part.Expr) != "" {
+			if next == len(resolved.Expressions) {
+				return desired
+			}
+			part.Expr = resolved.Expressions[next]
+			next++
 		}
 		parts = append(parts, part)
 	}
-	if !replaced {
+	if next != len(resolved.Expressions) {
 		return desired
 	}
 	desired.Parts = parts

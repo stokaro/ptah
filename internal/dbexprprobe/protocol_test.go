@@ -94,7 +94,7 @@ func TestProbes_PrepareEveryStatementThatCarriesDeclaredText(t *testing.T) {
 		}},
 		{name: "index", statements: 1, probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ResolveIndexExpressions(ctx, session, []dbexprprobe.IndexExpressionProbe{{
-				Key: "k", Table: "t", Columns: columns, Expression: "lower(amount)", Predicate: "amount <> '" + marker + "'"}})
+				Key: "k", Table: "t", Columns: columns, Expressions: []string{"lower(amount)"}, Predicate: "amount <> '" + marker + "'"}})
 		}},
 		{name: "trigger", statements: 1, probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ResolveTriggerConditions(ctx, session, []dbexprprobe.TriggerConditionProbe{{
@@ -160,11 +160,11 @@ func TestProbes_WriteALineBreakAfterTheDeclaredText(t *testing.T) {
 		}},
 		{name: "index expression", probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ResolveIndexExpressions(ctx, session, []dbexprprobe.IndexExpressionProbe{{
-				Key: "k", Table: "t", Columns: columns, Expression: declared}})
+				Key: "k", Table: "t", Columns: columns, Expressions: []string{declared}}})
 		}},
 		{name: "index predicate", probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ResolveIndexExpressions(ctx, session, []dbexprprobe.IndexExpressionProbe{{
-				Key: "k", Table: "t", Columns: columns, Expression: "lower(amount)", Predicate: declared}})
+				Key: "k", Table: "t", Columns: columns, Expressions: []string{"lower(amount)"}, Predicate: declared}})
 		}},
 		{name: "trigger", probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ResolveTriggerConditions(ctx, session, []dbexprprobe.TriggerConditionProbe{{
