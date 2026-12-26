@@ -206,7 +206,8 @@ func TestScopeGenerated_ABareNameOfTwoSchemasNamesNeither(t *testing.T) {
 
 // TestScopeGenerated_EveryChildFollowsItsOwnNamesake excludes one of two
 // tables of one name, once by its schema and once by the default one, and
-// holds each kind of child to the table it names.
+// holds each kind of child to the table it names. A child may write the default
+// schema its table is declared without.
 func TestScopeGenerated_EveryChildFollowsItsOwnNamesake(t *testing.T) {
 	declared := func() *schemamodel.Database {
 		db := namesakes(
@@ -224,6 +225,7 @@ func TestScopeGenerated_EveryChildFollowsItsOwnNamesake(t *testing.T) {
 		}
 		db.Triggers = []schemamodel.Trigger{
 			{Name: "public_trigger", Table: "users", Timing: "AFTER", Event: "INSERT"}, {Name: "audit_trigger", Table: "audit.users", Timing: "AFTER", Event: "INSERT"},
+			{Name: "public_full_trigger", Table: "public.users", Timing: "AFTER", Event: "INSERT"},
 		}
 		return db
 	}
@@ -238,11 +240,11 @@ func TestScopeGenerated_EveryChildFollowsItsOwnNamesake(t *testing.T) {
 		},
 		{
 			name: "exclude the table of the other schema", scope: atlasfilter.Scope{Exclude: []string{"audit.users", "audit.audit_seq"}},
-			want: []string{"public_check", "public_policy", "public_seq", "public_index", "public_trigger"},
+			want: []string{"public_check", "public_policy", "public_seq", "public_index", "public_trigger", "public_full_trigger"},
 		},
 		{
 			name: "select the default schema", scope: atlasfilter.Scope{Schemas: []string{"public"}},
-			want: []string{"public_check", "public_policy", "public_seq", "public_index", "public_trigger"},
+			want: []string{"public_check", "public_policy", "public_seq", "public_index", "public_trigger", "public_full_trigger"},
 		},
 		{
 			name: "select the other schema", scope: atlasfilter.Scope{Schemas: []string{"audit"}},
