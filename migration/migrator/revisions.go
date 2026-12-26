@@ -30,6 +30,7 @@ import (
 	"ptah.run/internal/repaircommand"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/revisiontext"
+	"ptah.run/internal/sensitivesql"
 	"ptah.run/internal/servercode"
 )
 
@@ -2466,6 +2467,7 @@ func (m *Migrator) markMigrationStatementInFlightOn(
 		return err
 	}
 	query := sqlutil.Rebind(m.conn.Info().Dialect, m.failMigrationSQL())
+	event.Statement = m.shownStatement(migration.body(direction).Text, event.Statement)
 	statement := revisiontext.ValidUTF8(event.Statement)
 	if m.revisionTableFormat.isAtlas() {
 		return executeSQLOn(
@@ -2672,7 +2674,7 @@ func (m *Migrator) failedRevisionStatement(failed failedRevision, applied int) (
 			failed.total,
 			time.Since(failed.startedAt).Nanoseconds(),
 			failed.errorText(atlasFailureError),
-			atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement),
+			m.shownStatement(failed.body.Text, atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement)),
 			m.atlasDirtyPartialHashes(failed.body, failed.direction, applied, failed.total),
 			atlasOperatorVersionForMigration(failed.migration, failed.direction),
 			failed.migration.RevisionVersion(),
@@ -4056,7 +4058,10 @@ func (m *Migrator) resumeMigrationDirectionOnSession(
 	if err != nil {
 		return err
 	}
-	if err := m.resumeStatementsOnSession(boundedCtx, migration, statements, resumeFrom, direction); err != nil {
+	resume := func(ctx context.Context) error {
+		return m.resumeStatementsOnSession(ctx, migration, statements, resumeFrom, direction)
+	}
+	if err := hidingSensitive(boundedCtx, m.connectionDialect(), migration.body(direction).Text, resume); err != nil {
 		return m.restoreTimeoutsAfterFailure(ctx, migration.Version, restoreTimeouts, err)
 	}
 	return m.restoreTimeouts(ctx, migration.Version, restoreTimeouts)
@@ -4143,11 +4148,13 @@ func (m *Migrator) failResumedMigrationDirection(
 	event StatementEvent,
 	direction MigrationDirection,
 ) error {
-	execErr := sentStatementError(fmt.Errorf("failed to execute SQL statement: %w", failure), event.Statement, event.Index, event.Total)
+	marks := sensitivesql.Of(migration.body(direction).Text, m.connectionDialect())
+	execErr := sentStatementError(fmt.Errorf("failed to execute SQL statement: %w", marks.Error(failure)), event.Statement, event.Index, event.Total)
 	if migration.nativeFormat != "" {
 		execErr = sentStatementError(fmt.Errorf("failed to execute migration unit: %w", failure), event.Statement, event.Index, event.Total)
 		execErr.unit = true
 	}
+	execErr.hide(marks)
 	if direction == MigrationDirectionDown {
 		return m.failRollbackWithDirtyStateWithMode(
 			ctx,

@@ -1,5 +1,7 @@
 package migrator
 
+import "ptah.run/internal/sensitivesql"
+
 // WithStatementValidator returns a copy of the migrator that validates every
 // statement of every SQL body a run executes with validator, whatever loaded
 // the migration: a filesystem provider, [CreateMigrationFromSQL], or an
@@ -48,8 +50,9 @@ func (m *Migrator) refuseWhatTheValidatorRefuses(
 		// transaction control the validator may name as the body's.
 		validator = statementsOnly{validator}
 	}
-	statements := splitSQLStatementsForConnection(m.conn, migrationSQLForDirection(migration, direction))
-	return validateMigrationStatements(migrationSourceName(migration, direction), statements, validator)
+	sql := migrationSQLForDirection(migration, direction)
+	refusal := validateMigrationStatements(migrationSourceName(migration, direction), splitSQLStatementsForConnection(m.conn, sql), validator)
+	return hideSensitive(refusal, sensitivesql.Of(sql, m.connectionDialect()))
 }
 
 // statementsOnly is a [StatementValidator] read statement by statement: it

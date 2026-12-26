@@ -163,7 +163,7 @@ func (m *Migrator) checkpointProviderRevision(ctx context.Context, conn *dbschem
 func (m *Migrator) markProviderStatementInFlight(ctx context.Context, conn *dbschema.DatabaseConnection, migration *Migration, startedAt time.Time, event StatementEvent, direction MigrationDirection) (bool, error) {
 	return m.editProviderRevision(ctx, conn, migration, func(record *dbschema.HistoryRecord) error {
 		m.providerRevisionProgress(record, migration, startedAt, event.Index-1, event.Total, direction)
-		record.Error, record.ErrorStatement = unknownStatementOutcomeError, revisiontext.ValidUTF8(event.Statement)
+		record.Error, record.ErrorStatement = unknownStatementOutcomeError, revisiontext.ValidUTF8(m.shownStatement(migration.body(direction).Text, event.Statement))
 		return nil
 	})
 }
@@ -237,7 +237,7 @@ func (m *Migrator) failProviderRevision(ctx context.Context, failed failedRevisi
 		record.ErrorStatement = revisiontext.ValidUTF8(failed.statement)
 		if m.revisionTableFormat.isAtlas() {
 			record.Error = atlasFailureError(failed.failure)
-			record.ErrorStatement = atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement)
+			record.ErrorStatement = m.shownStatement(failed.body.Text, atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement))
 		}
 		return nil
 	})

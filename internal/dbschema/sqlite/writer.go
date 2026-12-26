@@ -14,6 +14,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/internal/dbreset"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sessiontx"
 	"ptah.run/internal/sqlident"
@@ -107,7 +108,7 @@ func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) er
 // is installed as its active executor.
 func (w *Writer) ExecContext(ctx context.Context, sqlExpr string, args ...any) (sql.Result, error) {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", sqlExpr, "args", args)
+		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.RedactRecordedText(ctx, sqlExpr), "args", args)
 		return nil, nil
 	}
 	if w.db == nil && w.conn == nil {
@@ -157,7 +158,7 @@ func (w *Writer) BeginTransaction(ctx context.Context) (catalog.SchemaTransactio
 // ExecuteSQL executes SQL against the transaction.
 func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", sqlExpr, "args", args)
+		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.RedactRecordedText(ctx, sqlExpr), "args", args)
 		return nil
 	}
 	w.mu.Lock()

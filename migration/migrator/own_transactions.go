@@ -14,6 +14,7 @@ import (
 	"ptah.run/internal/filetx"
 	"ptah.run/internal/migratorext/builtin"
 	"ptah.run/internal/repaircommand"
+	"ptah.run/internal/sensitivesql"
 	"ptah.run/internal/txrequire"
 	"ptah.run/migration/migrationfile"
 )
@@ -214,6 +215,7 @@ func (m *Migration) readOwnTransactions(
 		failure.Statement = strings.TrimSpace(statements[structure.Index])
 		failure.StatementIndex = structure.Index + 1
 	}
+	failure.hide(sensitivesql.Of(migrationSQLForDirection(m, direction), databaseConnectionDialect(conn)))
 	return filetx.Blocks{}, nil, failure
 }
 
@@ -599,7 +601,7 @@ func (m *Migrator) commitOneQueryEnd(
 	failed := func(phase string, err error) error {
 		return &endOfQueryCommitError{phase: phase, total: total, err: &MigrationExecutionError{
 			Err:            fmt.Errorf("failed to commit statements %d to %d at the end of the file: %w", start+1, total, err),
-			Statement:      first,
+			Statement:      m.shownStatement(migration.body(direction).Text, first),
 			StatementIndex: start + 1,
 			Total:          total,
 		}}

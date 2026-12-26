@@ -12,13 +12,14 @@ import (
 
 type errorRedactionKey struct{}
 
-// errorAddresses holds the addresses a command opened and the secrets it
-// learned. A mutex protects the lists because a command may open several
-// databases concurrently.
+// errorAddresses holds the addresses a command opened, the secrets it learned
+// and the rules that hide a text of their own. A mutex protects the lists
+// because a command may open several databases concurrently.
 type errorAddresses struct {
 	mu      sync.Mutex
 	urls    []string
 	secrets []string
+	rules   []func(string) string
 }
 
 // WithErrorRedaction gives one command a private set of database addresses to
@@ -58,6 +59,23 @@ func RecordErrorSecrets(ctx context.Context, secrets []string) {
 	addresses.mu.Lock()
 	addresses.secrets = append(addresses.secrets, secrets...)
 	addresses.mu.Unlock()
+}
+
+// RecordErrorRule adds hide to what [RedactRecordedText] does to a text, for a
+// secret that stands in a text of its own, such as a statement, and that the
+// owner of that text hides. It returns the context to use from here on, which
+// is ctx itself unless ctx records nothing yet: a caller of the library then
+// gets a set of its own, for the text written below it.
+func RecordErrorRule(ctx context.Context, hide func(string) string) context.Context {
+	addresses, ok := ctx.Value(errorRedactionKey{}).(*errorAddresses)
+	if !ok {
+		ctx = WithErrorRedaction(ctx)
+		addresses, _ = ctx.Value(errorRedactionKey{}).(*errorAddresses)
+	}
+	addresses.mu.Lock()
+	addresses.rules = append(addresses.rules, hide)
+	addresses.mu.Unlock()
+	return ctx
 }
 
 // hostDSN is a go-sql-driver DSN, or a URL typed without its scheme, whose host
@@ -126,7 +144,11 @@ func RedactRecordedText(ctx context.Context, text string) string {
 	addresses.mu.Lock()
 	urls := slices.Clone(addresses.urls)
 	secrets := slices.Clone(addresses.secrets)
+	rules := slices.Clone(addresses.rules)
 	addresses.mu.Unlock()
+	for _, hide := range rules {
+		text = hide(text)
+	}
 	var pieces, users []string
 	for _, dbURL := range urls {
 		_, hidden := Layout(dbURL)

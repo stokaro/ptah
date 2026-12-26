@@ -1,6 +1,7 @@
 package sqlutil
 
 import (
+	"regexp"
 	"strings"
 
 	"ptah.run/core/platform/capability"
@@ -29,6 +30,29 @@ type SourceStatement struct {
 	// read as, which the script does not hold. It is false for a semicolon the
 	// script wrote, and for a statement the input ended.
 	ClientDelimited bool
+	// Sensitive reports whether the script marks the statement with a
+	// `-- atlas:sensitive` comment, which says that it holds a secret and that no
+	// text about it may show its values. The comment stands anywhere between the
+	// statement before and the end of this one. One in the comments that open the
+	// script, with an empty line after it, marks every statement, as the other
+	// directives of that place are the whole script's. Text is not changed.
+	Sensitive bool
+}
+
+// sensitiveComment matches the comment that marks a statement. A comment that
+// a dialect reads as something else, such as `--atlas:sensitive` on MySQL,
+// matches too: the statement is refused, and its text stays hidden.
+var sensitiveComment = regexp.MustCompile(`(?i)(?:--|#|/\*)[ \t]*atlas:sensitive(?:[\s*]|$)`)
+
+// emptyLine matches the end of a line and an empty one after it.
+var emptyLine = regexp.MustCompile(`\n[ \t\r]*\n`)
+
+// marksScript reports whether sql opens with a comment that marks every
+// statement of it.
+func marksScript(sql string, options lexer.Options) bool {
+	opening := strings.TrimSuffix(sql, trimLeadingSQLTrivia(sql, options))
+	marked := sensitiveComment.FindStringIndex(opening)
+	return marked != nil && emptyLine.MatchString(opening[marked[1]-1:])
 }
 
 // SplitSourceStatements returns each statement's source text.
@@ -51,6 +75,16 @@ type SourceStatement struct {
 // discards do not come back. A SQL Server piece that a statement opening its
 // batch ends, with no semicolon before it, is not Terminated.
 func SplitSourceStatements(sql, dialect string) []SourceStatement {
+	statements := splitSourceStatements(sql, dialect)
+	if marksScript(sql, dialectlexer.Options(dialect)) {
+		for index := range statements {
+			statements[index].Sensitive = true
+		}
+	}
+	return statements
+}
+
+func splitSourceStatements(sql, dialect string) []SourceStatement {
 	if strings.TrimSpace(sql) == "" {
 		return nil
 	}
@@ -182,6 +216,7 @@ func standsForClientDelimiter(sql string, origins clientdelimiter.Origins, offse
 // bytes between the last token of the body and the terminator are part of what
 // was written.
 func appendSourceStatement(statements []SourceStatement, raw SourceStatement, options lexer.Options) []SourceStatement {
+	raw.Sensitive = sensitiveComment.MatchString(raw.Text)
 	raw.Text = trimLeadingSQLTrivia(raw.Text, options)
 	// A terminated statement whose body is empty -- a stray `;`, or one
 	// following nothing but a comment -- is trivia too, so the terminator alone
