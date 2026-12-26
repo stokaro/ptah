@@ -73,6 +73,11 @@ func routineCreation(diff *difftypes.SchemaDiff, rebuild viewRebuild) (deporder.
 		created.Types = append(created.Types, schemamodel.QualifyTableName(defined.ID.Schema.Authored(), defined.ID.Name.Source))
 	}
 	created.Types = append(created.Types, diff.EnumsAdded.Names()...)
+	for _, enumDiff := range diff.EnumsModified {
+		if enumDiff.Rebuilds() {
+			created.Types = append(created.Types, enumDiff.EnumName)
+		}
+	}
 	created.Relations = append(created.Relations, diff.TablesAdded.Names()...)
 	created.Relations = append(created.Relations, diff.ViewsAdded.Names()...)
 	created.Relations = append(created.Relations, diff.MaterializedViewsAdded.Names()...)

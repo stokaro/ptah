@@ -159,7 +159,7 @@ func reverseSchemaDiffWithPrior(
 		// Reverse enum operations
 		EnumsAdded:    diff.EnumsRemoved, // Enums to remove become enums to add
 		EnumsRemoved:  diff.EnumsAdded,   // Enums to add become enums to remove
-		EnumsModified: reverseEnumDiffs(diff.EnumsModified, prior),
+		EnumsModified: reverseEnumDiffs(diff.EnumsModified),
 
 		// An object the target skipped in the forward direction is skipped
 		// in the rollback too, and its down file says so the same way.

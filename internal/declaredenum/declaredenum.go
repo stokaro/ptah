@@ -29,12 +29,13 @@ func Of(enums []schemamodel.Enum) Enums {
 }
 
 // Declaration is the declaration of an enum described as schema and name. A
-// SQL schema file leaves the schema in the name, as in app.mood.
+// SQL schema file leaves the schema in the name, as in app.mood, and quotes a
+// name that holds a dot of its own.
 func Declaration(schema, name string) pgtypename.Declaration {
 	if strings.TrimSpace(schema) != "" {
 		return pgtypename.Declaration{Schema: schema, Name: name}
 	}
-	if ref, ok := tableref.Parse(name); ok && ref.Qualified {
+	if ref, ok := tableref.Parse(name); ok {
 		return pgtypename.Declaration{Schema: ref.Schema, Name: ref.Name}
 	}
 	return pgtypename.Declaration{Name: strings.TrimSpace(name)}

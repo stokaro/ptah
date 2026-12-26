@@ -1892,6 +1892,48 @@ DETAIL:  default value for column s of table t depends on type status
 The default is set again whenever the old type is not one of PostgreSQL's own,
 which covers a composite or range type too.
 
+## Changing the values of an enum
+
+PostgreSQL compares an enum by the order of its values: with `info` ahead of
+`error`, `WHERE severity > 'info'` finds the errors. Ptah compares that order,
+and gives the type the order the schema file declares.
+
+A new value is added at its place with `ALTER TYPE ... ADD VALUE`:
+
+```sql
+ALTER TYPE "public"."severity" ADD VALUE 'debug' BEFORE 'info';
+ALTER TYPE "public"."severity" ADD VALUE 'warning' AFTER 'info';
+```
+
+PostgreSQL has no statement that removes a value or moves one. For either
+change Ptah renames the type, creates it again as declared, converts every
+column that has it, and drops the old type at the end of the plan:
+
+```sql
+ALTER TYPE "public"."severity" RENAME TO "severity__ptah_old";
+CREATE TYPE "public"."severity" AS ENUM ('info', 'error');
+ALTER TABLE "public"."events" ALTER COLUMN "level" TYPE public.severity USING "level"::text::public.severity;
+DROP TYPE "public"."severity__ptah_old";
+```
+
+- The columns converted are the ones the database holds, arrays of the enum
+  among them. A column that the same plan drops, or gives another type, is not
+  converted.
+- What reads a converted column leaves before the conversion and comes back
+  after it: a view, a materialized view, a generated column, an index with the
+  column in its predicate or in an expression, and a `CHECK` constraint.
+- `ALTER COLUMN ... TYPE` writes the table again and locks it. A row that holds
+  a removed value fails the conversion with `invalid input value for enum`, and
+  the transaction rolls back. Change those rows first.
+- Ptah refuses the plan while a domain, a composite type, a range type, a
+  routine or a foreign key uses the enum, and names each one. PostgreSQL has no
+  statement that gives them the new type. Take the enum out of each of them in a
+  migration of its own first.
+
+The down file of a migration that adds a value takes the value out again the
+same way. Where one of the objects above uses the enum, the down file leaves the
+value in the type and says so in a comment.
+
 ## Changing a materialized view
 
 PostgreSQL has no in-place change for a materialized view, so a changed body is
@@ -3540,7 +3582,7 @@ gate. Reconciliation is deliberately conservative:
   carries can block it; when the change is what moves the reference, the create
   order and the drop order are not mirror images. Both orders come out of the
   same plan.
-- Extension-owned domains, composites and ranges are omitted from the schema.
+- Extension-owned enums, domains, composites and ranges are omitted from the schema.
   `CREATE EXTENSION` creates them. Declaring them independently causes a
   duplicate-object error. Ptah reads ownership from `pg_depend`; a similar name
   does not make a user type part of an extension. Extension-owned functions

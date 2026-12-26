@@ -267,10 +267,13 @@ func (p *Planner) addNewEnums(result []ast.Node, diff *difftypes.SchemaDiff) []a
 	return result
 }
 
+// modifyExistingEnums adds the values an enum gains, each at its place in the
+// declared order, and creates again the enum that loses a value or changes the
+// order of its values; see [withEnumConversions].
 func (p *Planner) modifyExistingEnums(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	for _, enumDiff := range diff.EnumsModified {
-		if len(enumDiff.ValuesRemoved) > 0 {
+		if enumDiff.Rebuilds() {
 			declared, rebuilt := enumRebuild(diff.DeclaredUserTypes, enumDiff, semantics)
 			if !rebuilt {
 				result = append(result, ast.NewComment(fmt.Sprintf(
@@ -280,11 +283,7 @@ func (p *Planner) modifyExistingEnums(result []ast.Node, diff *difftypes.SchemaD
 				)))
 				continue
 			}
-			result = append(result, ast.NewRawSQL(postgresEnumValueRemovalSQL(
-				enumDiff.EnumName,
-				declared.Values,
-				enumDiff.Usages,
-			)))
+			result = rebuildEnum(result, enumDiff.EnumName, declared.Values)
 			// The enum the rebuild creates is a new type, and the comment
 			// stayed on the old one it dropped.
 			if declared.Comment != "" {
@@ -294,18 +293,51 @@ func (p *Planner) modifyExistingEnums(result []ast.Node, diff *difftypes.SchemaD
 		}
 
 		astNode := ast.NewAlterType(enumDiff.EnumName)
-		for _, value := range enumDiff.ValuesAdded {
-			addEnumAst := ast.NewAddEnumValueOperation(value)
-			astNode.AddOperation(addEnumAst)
+		for _, addition := range enumValueAdditions(enumDiff) {
+			astNode.AddOperation(addition)
 		}
 		result = append(result, astNode)
 	}
 	return result
 }
 
-// enumRebuild answers with the declaration an enum is rebuilt from. PostgreSQL
-// has no statement that removes a value, so an enum that loses one is renamed,
-// created again from the declaration, and the old type dropped.
+// enumValueAdditions adds the values of enumDiff one after the other, each
+// where the declaration has it: ahead of the first value the type holds, after
+// the value declared ahead of it, or at the end, which needs no place. A value
+// added just before is a value the type holds, so several new values next to
+// each other keep their order.
+func enumValueAdditions(enumDiff difftypes.EnumDiff) []*ast.AddEnumValueOperation {
+	additions := make([]*ast.AddEnumValueOperation, 0, len(enumDiff.ValuesAdded))
+	if len(enumDiff.DeclaredValues) == 0 {
+		for _, value := range enumDiff.ValuesAdded {
+			additions = append(additions, ast.NewAddEnumValueOperation(value))
+		}
+		return additions
+	}
+	held := slices.Clone(enumDiff.HeldValues)
+	for i, value := range enumDiff.DeclaredValues {
+		if slices.Contains(held, value) {
+			continue
+		}
+		addition, at := ast.NewAddEnumValueOperation(value), len(held)
+		switch {
+		case i == 0 && len(held) > 0:
+			addition.SetBefore(held[0])
+			at = 0
+		case i > 0:
+			at = slices.Index(held, enumDiff.DeclaredValues[i-1]) + 1
+			if at < len(held) {
+				addition.SetAfter(enumDiff.DeclaredValues[i-1])
+			}
+		}
+		held = slices.Insert(held, at, value)
+		additions = append(additions, addition)
+	}
+	return additions
+}
+
+// enumRebuild answers with the declaration an enum is created again from, for
+// an enum that loses a value or changes the order of its values.
 //
 // It is the one answer to whether an enum is rebuilt. modifyExistingEnums
 // writes the rebuild from it, and changeObjectComments reads it to know that
@@ -319,55 +351,11 @@ func enumRebuild(
 	enumDiff difftypes.EnumDiff,
 	semantics identifier.Semantics,
 ) (*schemamodel.Enum, bool) {
-	if len(enumDiff.ValuesRemoved) == 0 {
+	if !enumDiff.Rebuilds() {
 		return nil, false
 	}
 	enum := objectlookup.Qualified(vocabulary.Enums, enumDiff.EnumName, semantics)
 	return enum, enum != nil
-}
-
-func postgresEnumValueRemovalSQL(enumName string, values []string, usages []difftypes.EnumColumnUsage) string {
-	oldName := postgresTemporaryEnumName(enumName)
-	enumIdent := quotePostgresIdentifierPath(enumName)
-	oldIdent := quotePostgresIdentifierPath(oldName)
-
-	var sql strings.Builder
-	for _, usage := range usages {
-		if usage.DefaultSet || usage.Default != "" || usage.DefaultExpr != "" {
-			fmt.Fprintf(&sql, "ALTER TABLE %s ALTER COLUMN %s DROP DEFAULT;\n",
-				quotePostgresIdentifierPath(usage.Table),
-				quotePostgresIdentifier(usage.Column),
-			)
-		}
-	}
-	fmt.Fprintf(&sql, "ALTER TYPE %s RENAME TO %s;\n", enumIdent, quotePostgresIdentifier(postgresBaseName(oldName)))
-	fmt.Fprintf(&sql, "CREATE TYPE %s AS ENUM (%s);\n", enumIdent, postgresEnumValueList(values))
-	for _, usage := range usages {
-		fmt.Fprintf(&sql, "ALTER TABLE %s ALTER COLUMN %s TYPE %s USING %s::text::%s;\n",
-			quotePostgresIdentifierPath(usage.Table),
-			quotePostgresIdentifier(usage.Column),
-			enumIdent,
-			quotePostgresIdentifier(usage.Column),
-			enumIdent,
-		)
-		if defaultSQL, ok := postgresDefaultSQL(usage); ok {
-			fmt.Fprintf(&sql, "ALTER TABLE %s ALTER COLUMN %s SET DEFAULT %s;\n",
-				quotePostgresIdentifierPath(usage.Table),
-				quotePostgresIdentifier(usage.Column),
-				defaultSQL,
-			)
-		}
-	}
-	fmt.Fprintf(&sql, "DROP TYPE %s;", oldIdent)
-	return sql.String()
-}
-
-func postgresTemporaryEnumName(enumName string) string {
-	ref, ok := tableref.Parse(enumName)
-	if !ok {
-		return enumName + "__ptah_old"
-	}
-	return tableref.Canonical(ref.Schema, ref.Name+"__ptah_old")
 }
 
 func postgresBaseName(name string) string {
@@ -384,23 +372,6 @@ func postgresEnumValueList(values []string) string {
 		quoted = append(quoted, quotePostgresLiteral(value))
 	}
 	return strings.Join(quoted, ", ")
-}
-
-func postgresDefaultSQL(usage difftypes.EnumColumnUsage) (string, bool) {
-	if usage.DefaultExpr != "" {
-		return usage.DefaultExpr, true
-	}
-	if usage.DefaultSet || usage.Default != "" {
-		return postgresDefaultLiteral(usage.Default), true
-	}
-	return "", false
-}
-
-func postgresDefaultLiteral(value string) string {
-	if strings.HasPrefix(value, "'") && strings.HasSuffix(value, "'") {
-		return value
-	}
-	return quotePostgresLiteral(value)
 }
 
 func quotePostgresLiteral(value string) string {
@@ -2075,6 +2046,13 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 		return nil, err
 	}
 
+	// The columns of an enum that is created again change their type as any
+	// other column does, so every step below sees them; see
+	// [withEnumConversions].
+	if diff, err = withEnumConversions(diff, semantics); err != nil {
+		return nil, err
+	}
+
 	// The generated columns a type change of a column they read takes out of
 	// their table and puts back; see [generatedRebuild]. Their own column
 	// changes leave the diff: the rebuild adds each one as declared.
@@ -2103,6 +2081,7 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// Hand-built diffs may lack identities. Resolve them before either the
 	// early dependency releases or the later replacement pairing uses them.
 	constraintscope.Normalize(diff, semantics)
+	enumReaders := planEnumReleases(diff, generatedRebuilds, semantics)
 	earlyConstraints, lateConstraints := p.constraintsAroundColumnRemoval(diff, semantics)
 	earlyForeignKeys := diff
 	if lateConstraints != nil {
@@ -2138,7 +2117,7 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// 2. Add the routines whose definitions name nothing this plan creates.
 	// They go first because a domain CHECK, a column DEFAULT, a policy or a
 	// trigger may call them. A routine that names a type or a relation this plan
-	// creates waits for it, at step 4b or among the view-likes at step 6.6; see
+	// creates waits for it, at step 4 or among the view-likes at step 6.6; see
 	// deporder.PlaceRoutines.
 	placements, err := p.routinePlacements(diff, rebuild)
 	if err != nil {
@@ -2157,6 +2136,11 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// 3. Add new enums (PostgreSQL requires enum types to exist before tables use them)
 	result = p.addNewEnums(result, diff)
 
+	// 3b. Change the enums both sides hold, ahead of whatever the plan builds on
+	// them: a table, a column, a type or a routine created before an enum is
+	// created again would name the old type.
+	result = p.modifyExistingEnums(result, diff)
+
 	// 3c. Feature operations of the type phase that create a type, change one
 	// in place or rebuild one join the plan here: after the enums and the
 	// routines that name no type the plan creates, which a type may name, and
@@ -2164,10 +2148,7 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// columns may. Their pure drops join it at step 15.
 	types := &featurehost.TypeWindows{Creation: featurehost.Span{Start: len(result), End: len(result)}}
 
-	// 4. Modify existing enums
-	result = p.modifyExistingEnums(result, diff)
-
-	// 4b. The routines whose signatures name a type created above, before the
+	// 4. The routines whose signatures name a type created above, before the
 	// tables whose defaults may call them.
 	result = p.addNewFunctions(result, diff, placements, deporder.RoutineAfterTypes)
 	result = p.modifyExistingFunctions(result, diff, placements, deporder.RoutineAfterTypes)
@@ -2179,12 +2160,13 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// before the column changes below add that key. ADD CONSTRAINT c_x_key
 	// otherwise answers that the name exists, and ADD COLUMN x int UNIQUE names
 	// the key c_x_key1. Steps 11 and 12.5 skip what this drops.
-	released := p.keysDroppedAhead(diff)
+	released := p.keysDroppedAhead(diff).With(enumReaders.removed)
 	// Removed foreign keys must release referenced keys before any column or
 	// constraint replacement. The same identity set suppresses later re-drops,
 	// including the drop half of a foreign-key replacement.
 	result, foreignKeysReleased := p.releaseRemovedForeignKeys(result, diff)
 	result = p.releaseKeyNames(result, diff, released)
+	result = releaseEnumReaders(result, enumReaders)
 	// Whatever went ahead is not dropped again where a replacement is added.
 	droppedAhead := maps.Clone(foreignKeysReleased)
 	maps.Copy(droppedAhead, released.ConstraintSet())
@@ -2225,6 +2207,7 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// 6.1. The generated columns 5e dropped come back, with the indexes,
 	// CHECK constraints and comments the drop took.
 	result = restoreRebuiltGeneratedColumns(result, generatedRebuilds, diff.DeclaredUserTypes)
+	result = restoreEnumReaders(result, enumReaders)
 	result = p.restoreKeptSequenceOwners(result, diff)
 
 	// 6.5. Add foreign key constraints for newly added columns (must be done after all columns exist)
@@ -2393,8 +2376,10 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 		result = p.removeRoles(result, diff)
 	}
 
-	// 16. Remove enums after domains that may use them.
+	// 16. Remove enums after domains that may use them, and the old type of an
+	// enum created again at step 3b.
 	result = p.removeEnums(result, diff)
+	result = dropReplacedEnums(result, diff, semantics)
 
 	prerequisites.Removal = len(result)
 	windows.Prerequisites = prerequisites

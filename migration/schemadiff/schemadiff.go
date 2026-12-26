@@ -261,6 +261,7 @@ func compareReportingUndecidedAdditions(
 	// `schema = schema.public` and the reader's blanked schema read as two
 	// different types (stokaro/ptah#1276).
 	compare.EnumsWithSemantics(desired, database, diff, identifierSemantics)
+	compare.EnumConversions(desired, database, diff, opts.Dialect, identifierSemantics)
 
 	// Compare database index definitions
 	compare.IndexesWithSemantics(

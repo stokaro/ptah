@@ -54,6 +54,10 @@ var nestedCoverageExempt = map[string]string{
 	// read only for such a CHECK. A rollback adds the CHECK back unnamed, so
 	// the server names it again, or under the name the server gave it before,
 	// and asks no holder either way.
+	// A rollback converts the columns of an enum as type changes of their
+	// tables, which withRollbackConversions merges into the forward diff before
+	// anything of it is reversed.
+	"EnumDiff.Conversions": "the converted columns reach a rollback as type changes of their tables",
 	"TableDiff.CheckNameHolders": "a rollback adds no CHECK under a name another constraint can hold",
 	// The twins a removal's lookup also finds are counted where the
 	// comparison reads the database. A rollback's removal drops the
