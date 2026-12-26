@@ -1,0 +1,159 @@
+package migrator_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"testing"
+	"testing/fstest"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/migration/migrator"
+)
+
+// sensitiveBody is a migration whose second statement is marked
+// `-- atlas:sensitive` and has the check value n.
+func sensitiveBody(n int) string {
+	return fmt.Sprintf("-- +ptah no_transaction\nCREATE TABLE vault (word TEXT, n INTEGER CHECK (n > 0));\n"+
+		"-- atlas:sensitive\nINSERT INTO vault VALUES ('s3cr%%et/p@ss word', %d);\n", n)
+}
+
+// sensitiveHistory holds the migration as a program builds it in code.
+func sensitiveHistory(n int) *migrator.RegisteredMigrationProvider {
+	return migrator.NewRegisteredMigrationProvider(migrator.CreateMigrationFromSQL(1, "vault", sensitiveBody(n), "DROP TABLE vault;"))
+}
+
+// sensitiveDirectory holds the migration as a file.
+func sensitiveDirectory(n int) fstest.MapFS {
+	return fstest.MapFS{"1_vault.up.sql": {Data: []byte(sensitiveBody(n))}, "1_vault.down.sql": {Data: []byte("DROP TABLE vault;\n")}}
+}
+
+const (
+	sensitiveSent  = "INSERT INTO vault VALUES ('s3cr%et/p@ss word', 1)"
+	sensitiveShown = "INSERT INTO vault VALUES (***)"
+)
+
+// quotingObserver fails on the marked statement and quotes it, as an audit
+// that cannot store it does.
+type quotingObserver struct{}
+
+func (quotingObserver) ObserveStatement(_ context.Context, event migrator.StatementEvent) error {
+	if event.Statement != sensitiveSent {
+		return nil
+	}
+	return fmt.Errorf("audit refused %s", event.Statement)
+}
+
+// A program that calls the migrator gets the statement as it is shown, whoever
+// quotes it in the error of a run.
+func TestMigrateUp_AnErrorHidesASensitiveStatement(t *testing.T) {
+	tests := []struct {
+		name    string
+		n       int
+		options []migrator.FSProviderOption
+		want    string
+	}{
+		{name: "the engine refuses it", n: 0, want: "CHECK constraint failed: n "},
+		{
+			name: "an observer quotes it", n: 1,
+			options: []migrator.FSProviderOption{migrator.WithStatementObserver(quotingObserver{})},
+			want:    "audit refused " + sensitiveShown,
+		},
+		{
+			name: "a validator quotes it", n: 1,
+			options: []migrator.FSProviderOption{migrator.WithStatementValidator(quotingValidator())},
+			want:    "policy refused " + sensitiveShown,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			mig, err := migrator.NewFSMigrator(sqliteConnection(c, "sensitive.db"), sensitiveDirectory(test.n), test.options...)
+			c.Assert(err, qt.IsNil)
+
+			err = mig.MigrateUp(c.Context())
+
+			assertShown(c, err, test.want)
+		})
+	}
+}
+
+// A validator installed on the migrator reads a migration that code built too.
+func TestMigrateUp_AValidatorOfTheRunHidesASensitiveStatement(t *testing.T) {
+	c := qt.New(t)
+	mig := migrator.NewMigrator(sqliteConnection(c, "sensitive.db"), sensitiveHistory(1)).WithStatementValidator(quotingValidator())
+
+	err := mig.MigrateUp(c.Context())
+
+	assertShown(c, err, "policy refused "+sensitiveShown)
+}
+
+func quotingValidator() *statementValidatorRecorder {
+	return &statementValidatorRecorder{reject: sensitiveSent, err: errors.New("policy refused " + sensitiveSent)}
+}
+
+// assertShown asserts that err says want and shows the statement without its
+// values.
+func assertShown(c *qt.C, err error, want string) {
+	c.Helper()
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(err.Error(), qt.Contains, want)
+	c.Assert(err.Error(), qt.Contains, sensitiveShown)
+	c.Assert(err.Error(), qt.Not(qt.Contains), "s3cr")
+}
+
+// The writer logs the statements of a dry run, and hides the values of a marked
+// one also for a program whose context records nothing to hide.
+func TestMigrateUp_ADryRunLogsASensitiveStatementWithoutItsValues(t *testing.T) {
+	c := qt.New(t)
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	c.Cleanup(func() { slog.SetDefault(previous) })
+	conn := sqliteConnection(c, "sensitive.db")
+
+	conn.SchemaWriter().SetDryRun(true)
+
+	err := migrator.NewMigrator(conn, sensitiveHistory(1)).MigrateUp(c.Context())
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(logged.String(), qt.Contains, sensitiveShown)
+	c.Assert(logged.String(), qt.Not(qt.Contains), "s3cr")
+}
+
+// A repair that resumes at the marked statement replaces the row of the failed
+// run, and the new row shows the statement as the old one did.
+func TestRepairMigration_AResumedFailureRecordsASensitiveStatementWithoutItsValues(t *testing.T) {
+	c := qt.New(t)
+	conn := sqliteConnection(c, "sensitive.db")
+	mig := migrator.NewMigrator(conn, sensitiveHistory(0))
+	c.Assert(mig.MigrateUp(c.Context()), qt.IsNotNil)
+	_, err := conn.ExecContext(c.Context(), "UPDATE schema_migrations SET error = NULL, error_stmt = NULL")
+	c.Assert(err, qt.IsNil)
+
+	err = mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 2})
+
+	c.Assert(err, qt.ErrorMatches, `(?s).*CHECK constraint failed: n .*`)
+	c.Assert(err.Error(), qt.Not(qt.Contains), "s3cr")
+	var failure, statement string
+	c.Assert(conn.QueryRowContext(c.Context(), "SELECT error, error_stmt FROM schema_migrations WHERE version = 1").Scan(&failure, &statement), qt.IsNil)
+	c.Assert(failure, qt.Contains, "CHECK constraint failed: n ")
+	c.Assert(failure, qt.Not(qt.Contains), "s3cr")
+	c.Assert(statement, qt.Equals, sensitiveShown)
+}
+
+// A program that places the position a server answered needs the statement as it
+// was sent, so the cause of a failure keeps it beside the error that hides it.
+func TestFailureCauseOf_KeepsASensitiveStatementAsItWasSent(t *testing.T) {
+	c := qt.New(t)
+	err := migrator.NewMigrator(sqliteConnection(c, "sensitive.db"), sensitiveHistory(0)).MigrateUp(c.Context())
+
+	cause, found := migrator.FailureCauseOf(err)
+
+	c.Assert(found, qt.IsTrue)
+	c.Assert(cause.Statement, qt.Equals, "INSERT INTO vault VALUES ('s3cr%et/p@ss word', 0)")
+	c.Assert(cause.Err.Error(), qt.Not(qt.Contains), "s3cr")
+}

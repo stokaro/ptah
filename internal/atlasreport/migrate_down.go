@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"time"
 
-	"ptah.run/internal/sensitivesql"
 	"ptah.run/migration/migrator"
 )
 
@@ -165,10 +164,7 @@ func atlasMigrateDownRevertedFiles(
 	}
 	if migration := migrations[failedVersion]; migration != nil {
 		statements := atlasMigrateApplySplitStatements(migration.DownSQL, dialect)
-		marks := sensitivesql.Of(migration.DownSQL, dialect)
-		for _, statement := range revertedStatementsBeforeError(statements, execErr.StatementIndex) {
-			failedFile.Applied = append(failedFile.Applied, marks.Statement(statement))
-		}
+		failedFile.Applied = revertedStatementsBeforeError(statements, execErr.StatementIndex)
 	}
 	failedFile.Error = &atlasMigrateApplyStatementError{
 		Stmt: execErr.Statement,

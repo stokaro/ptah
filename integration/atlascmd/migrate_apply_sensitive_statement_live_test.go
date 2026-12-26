@@ -43,19 +43,19 @@ var sensitiveReports = map[string][]string{
 }
 
 func TestMigrateApplySensitiveStatementPostgreSQLLive(t *testing.T) {
-	tests := []struct{ name, password, statement, shown, answer string }{
+	tests := []struct{ name, secret, statement, shown, answer string }{
 		{
-			name: "the token it stopped at", password: "s3cr%et/p@ss word",
+			name: "the token it stopped at", secret: "s3cr%et/p@ss word",
 			statement: `ALTER ROLE "api_user" SET PASSWORD 's3cr%et/p@ss word'`, shown: `ALTER ROLE "api_user" SET PASSWORD ***;`,
 			answer: `ERROR: syntax error at or near "'***'" (SQLSTATE 42601)`,
 		},
 		{
-			name: "the value alone", password: "Hunter2Sup3r",
+			name: "the value alone", secret: "Hunter2Sup3r",
 			statement: `INSERT INTO before_role VALUES ('Hunter2Sup3r')`, shown: "INSERT INTO before_role VALUES (***);",
 			answer: `ERROR: invalid input syntax for type integer: "***" (SQLSTATE 22P02)`,
 		},
 		{
-			name: "a role that does not exist", password: "x9",
+			name: "a role that does not exist", secret: "x9",
 			statement: `ALTER ROLE "ptah_no_such_role" PASSWORD 'x9'`, shown: `ALTER ROLE "ptah_no_such_role" PASSWORD ***;`,
 			answer: `ERROR: role "ptah_no_such_role" does not exist (SQLSTATE 42704)`,
 		},
@@ -73,9 +73,9 @@ func TestMigrateApplySensitiveStatementPostgreSQLLive(t *testing.T) {
 
 				c.Assert(err, qt.IsNotNil)
 				c.Assert(err.Error(), qt.Contains, test.answer)
-				c.Assert(err.Error(), qt.Not(qt.Contains), test.password)
+				c.Assert(err.Error(), qt.Not(qt.Contains), test.secret)
 				c.Assert(out, qt.Contains, test.shown)
-				c.Assert(out, qt.Not(qt.Contains), test.password)
+				c.Assert(out, qt.Not(qt.Contains), test.secret)
 				var failure, statement string
 				c.Assert(db.QueryRowContext(c.Context(),
 					"SELECT error, error_stmt FROM atlas_schema_revisions.atlas_schema_revisions WHERE version = '20240901000000'",
@@ -89,7 +89,7 @@ func TestMigrateApplySensitiveStatementPostgreSQLLive(t *testing.T) {
 
 func TestMigrateApplySensitiveStatementMySQLLive(t *testing.T) {
 	// Longer than what MySQL quotes of a statement, so the server cuts it.
-	password := "s3cr%et/p@ss word" + strings.Repeat("-Zq7", 25)
+	secret := "s3cr%et/p@ss word" + strings.Repeat("-Zq7", 25)
 	for report, flags := range sensitiveReports {
 		t.Run(report, func(t *testing.T) {
 			c := qt.New(t)
@@ -101,7 +101,7 @@ func TestMigrateApplySensitiveStatementMySQLLive(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Cleanup(func() { c.Check(db.Close(), qt.IsNil) })
 
-			out, err := applySensitive(c, dbURL, "CREATE USER 'ptah8415'@'%' IDENTIFIED BI '"+password+"'", flags...)
+			out, err := applySensitive(c, dbURL, "CREATE USER 'ptah8415'@'%' IDENTIFIED BI '"+secret+"'", flags...)
 
 			c.Assert(err, qt.ErrorMatches, `(?s).*Error 1064 \(42000\): You have an error in your SQL syntax; .* near 'BI .*`)
 			c.Assert(out, qt.Contains, "CREATE USER 'ptah8415'@'%' IDENTIFIED BI ***")
