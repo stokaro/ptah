@@ -257,9 +257,11 @@ because Ptah cannot tell whether the code wrote after that. The code needs no
 - an interrupted run, such as Ctrl-C, while an `EXEC` runs.
 
 Ptah also looks for the mark after each `EXEC` that succeeds, so a procedure that
-finished with the transaction still open does not count. It does not look where a
-later statement of the file reads `@@ROWCOUNT` or `@@ERROR`, because the question
-would change both, and there the `EXEC` counts.
+finished with the transaction still open does not count. The question changes
+`@@ROWCOUNT` and `@@ERROR`. Ptah does not ask where a later statement of the file
+reads one of them, and there the `EXEC` counts. Between two `EXEC` in a row it
+does not ask either, because the second procedure can read them. The question
+after the second one covers both.
 
 `direction` says which body left the row dirty, and repair follows it. Every
 example on this page is `direction=up`; for `direction=down` see

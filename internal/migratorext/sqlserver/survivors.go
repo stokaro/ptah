@@ -61,8 +61,13 @@ func (transactionMark) State(ctx context.Context, tx migratorext.Queryer, mark s
 
 // AskAfter is true for a statement that runs other code. Every query sets
 // @@ROWCOUNT and @@ERROR, so the question is left out where a later statement of
-// the file reads one of them.
+// the file reads one of them. The next statement can also read them in a body
+// the file does not show, so a statement that runs other code itself is not
+// asked about in advance: the question after it covers both.
 func (transactionMark) AskAfter(statement string, later []string) bool {
+	if len(later) > 0 && sqlserverbatch.RunsOtherCode(later[0]) {
+		return false
+	}
 	return sqlserverbatch.RunsOtherCode(statement) && !slices.ContainsFunc(later, sqlserverbatch.ReadsLastResult)
 }
 

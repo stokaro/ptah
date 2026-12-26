@@ -4,6 +4,7 @@ package migrator_test
 
 import (
 	"os"
+	"slices"
 	"testing"
 	"testing/fstest"
 
@@ -281,6 +282,40 @@ func TestMigrateUpKeepsTheRowCountOfACallLive(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(r.ledgerTotal(c), qt.Equals, int64(11))
+}
+
+// A procedure can check the row count of the call before it, and the file does
+// not show that read. The right count passes, and a wrong one stops the file.
+func TestMigrateUpKeepsTheRowCountForTheNextCallLive(t *testing.T) {
+	fixture := append(slices.Clone(procedureFixture["sqlserver"]),
+		"CREATE PROCEDURE two_rows AS INSERT INTO ledger VALUES (4), (7)",
+		"CREATE PROCEDURE assert_rows @n INTEGER AS IF @@ROWCOUNT <> @n THROW 50001, 'another count', 1",
+	)
+	calls := func(count string) fstest.MapFS {
+		return oneStatementMigration("EXEC two_rows;\nGO\n", "EXEC assert_rows "+count+";\nGO\n")
+	}
+
+	t.Run("the count of the call", func(t *testing.T) {
+		c := qt.New(t)
+		r := newRepeatableEngineTarget(c, t, repeatableSQLServer)
+		r.exec(c, fixture...)
+
+		err := r.migrator(c, calls("2")).MigrateUp(c.Context())
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(r.ledgerTotal(c), qt.Equals, int64(11))
+	})
+
+	t.Run("another count", func(t *testing.T) {
+		c := qt.New(t)
+		r := newRepeatableEngineTarget(c, t, repeatableSQLServer)
+		r.exec(c, fixture...)
+
+		err := r.migrator(c, calls("1")).MigrateUp(c.Context())
+
+		c.Assert(err, qt.ErrorMatches, `(?s).*another count.*`)
+		c.Assert(r.ledgerTotal(c), qt.Equals, int64(0))
+	})
 }
 
 // A setting that stops the session from running statements holds for the files

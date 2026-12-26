@@ -533,6 +533,9 @@ func TestSQLServerTransactionMark_AskAfter(t *testing.T) {
 		{name: "computed text", statement: "EXEC sp_executesql N'DECLARE @s NVARCHAR(9) = N''x''; EXEC (@s);'", want: true},
 		{name: "a plain statement", statement: "INSERT INTO t VALUES (1)"},
 		{name: "a rename", statement: "EXEC sp_rename 't', 'u'"},
+		{name: "a call before another call", statement: "EXEC p", later: []string{"EXEC q", "INSERT INTO t VALUES (1)"}},
+		{name: "a call before a call further on", statement: "EXEC p", later: []string{"INSERT INTO t VALUES (1)", "EXEC q"}, want: true},
+		{name: "a call before a rename", statement: "EXEC p", later: []string{"EXEC sp_rename 't', 'u'"}, want: true},
 		{name: "a later read of the row count", statement: "EXEC p", later: []string{"DECLARE @n INT", "IF @@rowcount = 0 THROW 50001, 'no', 1"}},
 		{name: "a later read of the error", statement: "EXEC p", later: []string{"IF @@ERROR <> 0 ROLLBACK"}},
 		{
