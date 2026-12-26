@@ -151,9 +151,6 @@ func TestGeneratedReplacement_TheComparisonKnowsMoreE2E(t *testing.T) {
 		{name: "MySQL: a foreign key with another action", url: mysqlGuardScratch(dbtarget.MySQLAdmin),
 			before: fmt.Sprintf(linked, ", CONSTRAINT fk FOREIGN KEY (u) REFERENCES users (id)"),
 			after:  fmt.Sprintf(linked, ", CONSTRAINT fk FOREIGN KEY (u) REFERENCES users (id) ON DELETE CASCADE")},
-		{name: "MySQL: a primary key over two columns", url: mysqlGuardScratch(dbtarget.MySQLAdmin),
-			before: "CREATE TABLE t (a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (a));\n",
-			after:  "CREATE TABLE t (a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (a, b));\n"},
 		{name: "SQLite: a table built again for a foreign key", url: sqliteScratchURL,
 			before: fmt.Sprintf(linked, ""), after: fmt.Sprintf(linked, " REFERENCES users (id)")},
 	} {
@@ -162,4 +159,17 @@ func TestGeneratedReplacement_TheComparisonKnowsMoreE2E(t *testing.T) {
 			c.Assert(answersOn(c, change), qt.Equals, answers{generate: 2, up: 0, prompt: true})
 		})
 	}
+}
+
+// TestGeneratedReplacement_AKeyPutBackE2E changes the columns of a primary key.
+// One ALTER TABLE drops the key and adds it back, so no row is ever without a
+// key and `schema apply` does not rate the plan destructive. The comparison of
+// --check-destructive reads the columns.
+func TestGeneratedReplacement_AKeyPutBackE2E(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(answersOn(c, generatedChange{
+		url:    mysqlGuardScratch(dbtarget.MySQLAdmin),
+		before: "CREATE TABLE t (a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (a));\n",
+		after:  "CREATE TABLE t (a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (a, b));\n",
+	}), qt.Equals, answers{generate: 2, up: 0, prompt: false})
 }

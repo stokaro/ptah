@@ -484,7 +484,7 @@ and a migration file states only the new definition:
 | A column with a narrower type, another character set or, on MySQL, MariaDB and SQL Server, no `NOT NULL` any more | The statement writes the new column in full, not what the old one was. |
 | A row-level security policy that shows more rows, or whose rows are not established | The statement writes the new policy. |
 | A new `TTL` on ClickHouse | The statement does not say which rows are past their time. |
-| A changed or dropped foreign key or primary key on MySQL and MariaDB | `DROP FOREIGN KEY` and `DROP PRIMARY KEY` say which protection goes, and lint reports each as an error of the `integrity` category. Name that category under `gate` in `.ptah-lint.yaml`, and `up` refuses them too. |
+| A changed or dropped foreign key or primary key on MySQL and MariaDB. The prompt leaves out a primary key that one `ALTER TABLE` drops and adds back. | `DROP FOREIGN KEY` and `DROP PRIMARY KEY` say which protection goes, and lint reports each as an error of the `integrity` category. Name that category under `gate` in `.ptah-lint.yaml`, and `up` refuses them too. |
 | A changed or dropped `UNIQUE` constraint on MySQL and MariaDB | `DROP INDEX` does not say that the index guards a constraint. |
 | A SQLite table rebuild | The file copies every row before it drops the old table, and the gate reads the copy. |
 
