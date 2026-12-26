@@ -175,7 +175,7 @@ func (m Mode) executed(text string) (Carried, bool) {
 		return Carried{Unread: unreadLinkedServer}, true
 	}
 	carried := Carried{Unread: unreadDynamicSQL}
-	if strings.Trim(known, unknownPart) == "" {
+	if UnknownName(known) {
 		return carried, true
 	}
 	for _, stmt := range splitTransactSQL(known, m) {

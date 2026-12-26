@@ -10,6 +10,10 @@ import (
 // unknownPart stands for a part of a statement that only the run knows.
 const unknownPart = "_"
 
+// UnknownName reports the name of an object that a statement with parts only
+// the run knows ([CarriedStatement.Partial]) spells no character of.
+func UnknownName(name string) bool { return strings.Trim(name, unknownPart) == "" }
+
 // dynamic reads the text a statement runs, which stands behind the token at
 // start and before the one at end. The text is SQL, not the language of the
 // block, and may hold several statements. The clauses after the text, such as
@@ -30,7 +34,7 @@ func (r *blockReader) dynamic(start, end int) {
 	if !whole {
 		r.unread(unreadDynamicSQL)
 	}
-	if strings.Trim(text, unknownPart) != "" {
+	if !UnknownName(text) {
 		r.add(start, Split(text, r.mode), !whole)
 	}
 }

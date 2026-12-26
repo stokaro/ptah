@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/lintkit"
 	"ptah.run/internal/lintnames"
+	"ptah.run/internal/lintscan"
 	"ptah.run/internal/sqlserverexec"
 	"ptah.run/internal/tableref"
 )
@@ -332,7 +333,9 @@ func lostTables(file *File, index int) (tables []lintkit.TableReference, loses b
 		return nil, false
 	}
 	tables = slices.DeleteFunc(tables, func(table lintkit.TableReference) bool {
-		return table.Normalized == "" || file.ownsTable(index, table)
+		unread := table.Normalized == "" || stmt.partial && lintscan.UnknownName(lintkit.TableNameOf(file.dialect, table).Last())
+		complete = complete && !unread
+		return unread || file.ownsTable(index, table)
 	})
 	tables = withoutAbsentTables(file, index, tables)
 	return tables, !complete || len(tables) > 0
@@ -432,7 +435,10 @@ func tableDroppedFindings(filePath string, stmt *Statement, tables []lintkit.Tab
 	if _, _, detached := lintkit.DetachedForGood(stmt.Words); detached {
 		loss = "DETACH TABLE ... PERMANENTLY takes %s and its rows away from the server until an ATTACH TABLE names it; "
 	}
-	if len(tables) == 0 {
+	switch {
+	case len(tables) == 0 && stmt.partial:
+		return []Finding{finding(fmt.Sprintf(loss, "a table whose name is built at run time") + tableDroppedAdvice)}
+	case len(tables) == 0:
 		return []Finding{finding(fmt.Sprintf(loss, "the table") + tableDroppedAdvice)}
 	}
 

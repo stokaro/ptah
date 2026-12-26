@@ -1,6 +1,8 @@
 package lint_test
 
 import (
+	"fmt"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -96,6 +98,36 @@ func TestLintFS_SaysWhatOfADOBlockItDoesNotRead(t *testing.T) {
 
 			c.Assert(rulesByLine(findings), qt.DeepEquals, test.want)
 			c.Assert(findings[0].Message, qt.Equals, test.message)
+		})
+	}
+}
+
+// TestLintFS_NamesATableABlockDrops names the table where the text spells it,
+// and says where the block builds the name, with no table in the finding.
+func TestLintFS_NamesATableABlockDrops(t *testing.T) {
+	const loses = "DROP TABLE permanently deletes %s and every row in it; " +
+		"take a verified backup first and consider a rename-and-retire window instead"
+	subject := func(name string) []lint.Subject { return []lint.Subject{{Kind: lint.SubjectTable, Name: name}} }
+	for _, test := range []struct {
+		name, sql, table string
+		subjects         []lint.Subject
+	}{
+		{name: "a joined name", sql: "DO $$ BEGIN EXECUTE 'DROP TABLE ' || quote_ident(r.tablename); END $$;",
+			table: "a table whose name is built at run time"},
+		{name: "a formatted name", sql: "DO $$ BEGIN EXECUTE format('DROP TABLE IF EXISTS %I.%I', s, t); END $$;",
+			table: "a table whose name is built at run time"},
+		{name: "a name of a schema that is built", sql: "DO $$ BEGIN EXECUTE format('DROP TABLE %I.users', s); END $$;",
+			table: "table _.users", subjects: subject("_.users")},
+		{name: "a table named by an underscore", sql: "DO $$ BEGIN DROP TABLE _; END $$;", table: "table _", subjects: subject("_")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dropped := slices.DeleteFunc(postgresFindings(c, test.sql), func(finding lint.Finding) bool {
+				return finding.Rule != "destructive/drop-table"
+			})
+			c.Assert(dropped, qt.HasLen, 1)
+			c.Assert(dropped[0].Message, qt.Equals, fmt.Sprintf(loses, test.table))
+			c.Assert(dropped[0].Context.Subjects, qt.DeepEquals, test.subjects)
 		})
 	}
 }
