@@ -114,6 +114,12 @@ func TestResolve_EnvMigrationDirLayout_HappyPath(t *testing.T) {
 // records for its layout.
 func TestResolve_EnvMigrationDirLayout_FailurePath(t *testing.T) {
 	goose := map[string]string{"1_a.sql": "-- +goose Up\nCREATE TABLE a (id int);\n"}
+	gooseFiles := map[string]string{
+		"1_a.sql": "-- +goose Up\nCREATE TABLE a (id int);\n-- +goose Down\nDROP TABLE a;\n",
+	}
+	dbmateFiles := map[string]string{
+		"1_a.sql": "-- migrate:up\nCREATE TABLE a (id int);\n-- migrate:down\nDROP TABLE a;\n",
+	}
 	tests := []struct {
 		name      string
 		hashedAs  atlasmigrateimport.Format
@@ -162,6 +168,55 @@ func TestResolve_EnvMigrationDirLayout_FailurePath(t *testing.T) {
 			migration: projectconfig.MigrationConfig{Dir: "file://migrations", Format: "dbmate"},
 			want:      `read migration directory as dbmate: migration file 1_a\.sql carries no "-- migrate:up" directive.*`,
 		},
+		{
+			name: "goose files without a layout", hashedAs: atlasmigrateimport.FormatGoose, files: gooseFiles,
+			migration: projectconfig.MigrationConfig{Dir: "file://migrations"},
+			want: `migration file 1_a\.sql in "file://migrations" has the "-- \+goose Up" marker of goose, and the atlas layout ` +
+				`runs the rollback in such a file with the migration; an empty desired state would drop every table, so set ` +
+				`migration\.format to goose and name the directory as env://migration\.dir`,
+		},
+		{
+			name: "goose files as liquibase", hashedAs: atlasmigrateimport.FormatGoose, files: gooseFiles,
+			migration: projectconfig.MigrationConfig{Dir: "file://migrations", Format: "liquibase"},
+			want:      `migration file 1_a\.sql in .* marker of goose, and the liquibase layout runs .* set migration\.format to goose .*`,
+		},
+		{
+			name: "dbmate files without a layout", hashedAs: atlasmigrateimport.FormatDBMate, files: dbmateFiles,
+			migration: projectconfig.MigrationConfig{Dir: "file://migrations"},
+			want: `migration file 1_a\.sql in "file://migrations" has the "-- migrate:up" marker of dbmate, and the atlas layout ` +
+				`runs .* set migration\.format to dbmate .*`,
+		},
+		{
+			name: "dbmate files as goose", hashedAs: atlasmigrateimport.FormatDBMate, files: dbmateFiles,
+			migration: projectconfig.MigrationConfig{Dir: "file://migrations", Format: "goose"},
+			want:      `migration file 1_a\.sql in .* marker of dbmate, and the goose layout runs .* set migration\.format to dbmate .*`,
+		},
+		{
+			name: "a goose file among the files of flyway", hashedAs: atlasmigrateimport.FormatFlyway,
+			files: map[string]string{
+				"V1__a.sql": "CREATE TABLE a (id int);\n",
+				"V2__b.sql": "-- +goose Up\nCREATE TABLE b (id int);\n-- +goose Down\nDROP TABLE b;\n",
+			},
+			migration: projectconfig.MigrationConfig{Dir: "file://migrations", Format: "flyway"},
+			want:      `migration file V2__b\.sql in .* marker of goose, and the flyway layout runs .*`,
+		},
+		{
+			name: "a goose file with the suffix of golang-migrate", hashedAs: atlasmigrateimport.FormatGolangMigrate,
+			files: map[string]string{
+				"1_a.up.sql": "-- +goose Up\nCREATE TABLE a (id int);\n-- +goose Down\nDROP TABLE a;\n",
+			},
+			migration: projectconfig.MigrationConfig{Dir: "file://migrations", Format: "golang-migrate"},
+			want:      `migration file 1_a\.up\.sql in .* marker of goose, and the golang-migrate layout runs .*`,
+		},
+		{
+			name: "a liquibase rollback that ends its comment early", hashedAs: atlasmigrateimport.FormatLiquibase,
+			files: map[string]string{
+				"1_a.sql": "-- liquibase formatted sql\n--changeset ann:1\nCREATE TABLE a (id int);\n" +
+					"/* liquibase rollback\n/* undo */ DROP TABLE a;\n-- done */\n",
+			},
+			migration: projectconfig.MigrationConfig{Dir: "file://migrations"},
+			want:      `migration file 1_a\.sql in .* has the "/\* liquibase rollback" marker of liquibase, .* to liquibase .*`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -179,6 +234,49 @@ func TestResolve_EnvMigrationDirLayout_FailurePath(t *testing.T) {
 
 			c.Assert(err, qt.ErrorMatches, test.want)
 			c.Assert(state.Schema, qt.IsNil)
+		})
+	}
+}
+
+// TestResolve_EnvMigrationDirCommentsOfAnotherLayout_HappyPath accepts Atlas
+// files with comments that resemble the markers of another tool, or are markers
+// of one that change nothing in the file.
+func TestResolve_EnvMigrationDirCommentsOfAnotherLayout_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "prose about goose", body: "-- +goose is gone, and so is its Down part\nCREATE TABLE a (id int);\n"},
+		{name: "prose about dbmate", body: "-- migrate: up to the table a\nCREATE TABLE a (id int);\n"},
+		{name: "a marker inside a text", body: "CREATE TABLE a (id int DEFAULT '-- migrate:up');\n"},
+		{name: "the header of liquibase", body: "-- liquibase formatted sql\nCREATE TABLE a (id int);\n"},
+		{
+			name: "a rollback line of liquibase",
+			body: "--liquibase formatted sql\n--changeset ann:1\nCREATE TABLE a (id int);\n--rollback DROP TABLE a;\n",
+		},
+		{
+			name: "a rollback block of liquibase",
+			body: "--liquibase formatted sql\n--changeset ann:1\nCREATE TABLE a (id int);\n" +
+				"/* liquibase rollback\nDROP TABLE a;\n*/\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			baseDir := layoutProject(c, atlasmigrateimport.FormatAtlas, map[string]string{"1_a.sql": test.body})
+			set, err := atlassource.ClassifySet("--to", []string{"env://migration.dir"},
+				layoutEnv(baseDir, projectconfig.MigrationConfig{Dir: "file://migrations"}), nil)
+			c.Assert(err, qt.IsNil)
+
+			state, err := set.Resolve(t.Context(), atlassource.ResolveOptions{
+				Runtime: sourceRuntime(c),
+				Dialect: "sqlite",
+				DevURL:  "sqlite://" + filepath.Join(c.TempDir(), "dev.db"),
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(state.Schema.Tables, qt.HasLen, 1)
+			c.Assert(state.Schema.Tables[0].Name, qt.Equals, "a")
 		})
 	}
 }

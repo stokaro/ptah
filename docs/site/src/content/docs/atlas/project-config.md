@@ -578,6 +578,14 @@ so is a directory with SQL files of which the layout reads none, such as Atlas
 files declared as `golang-migrate`. A directory without SQL files is an empty
 schema.
 
+A file with the markers of another tool is refused as well: `-- +goose Up` of
+Goose, `-- migrate:up` of dbmate, or a `/* liquibase rollback` block that ends
+its comment early. To any other layout these markers are comments, so the
+rollback in the file would run with the migration, and the desired schema would
+be empty. The message names the file and the layout to declare. A Goose or
+dbmate directory in a project that sets no `migration.format` is the common
+case, because the default is the Atlas layout.
+
 ## Pre-apply drift check
 
 When the selected env declares a drift check, `migrate apply` compares the

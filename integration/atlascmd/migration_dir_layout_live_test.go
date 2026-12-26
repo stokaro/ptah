@@ -107,6 +107,51 @@ func TestSchemaApplyRefusesAMigrationDirItsLayoutDoesNotRead(t *testing.T) {
 	}
 }
 
+// TestSchemaApplyRefusesAMigrationDirOfAnotherLayout declares a layout that
+// reads the files of another tool and takes the markers of that tool for
+// comments. Each migration then runs and is undone, and the empty schema would
+// drop the table and its row.
+func TestSchemaApplyRefusesAMigrationDirOfAnotherLayout(t *testing.T) {
+	c := qt.New(t)
+	postgres := dbtarget.URL(c, dbtarget.PostgreSQL)
+	goose := map[string]string{
+		"1_a.sql": "-- +goose Up\nCREATE TABLE a (id integer);\n-- +goose Down\nDROP TABLE a;\n",
+	}
+	dbmate := map[string]string{
+		"1_a.sql": "-- migrate:up\nCREATE TABLE a (id integer);\n-- migrate:down\nDROP TABLE a;\n",
+	}
+	tests := []struct {
+		name   string
+		format string
+		files  map[string]string
+		owner  string
+	}{
+		{name: "goose files as atlas", format: "atlas", files: goose, owner: "goose"},
+		{name: "goose files as liquibase", format: "liquibase", files: goose, owner: "goose"},
+		{name: "dbmate files as atlas", format: "atlas", files: dbmate, owner: "dbmate"},
+		{name: "dbmate files as goose", format: "goose", files: dbmate, owner: "dbmate"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			url := newCleanGateDatabase(c, postgres, []string{"CREATE TABLE a (id integer)", "INSERT INTO a VALUES (1)"})
+			dev := newCleanGateDatabase(c, postgres, nil)
+			project := writeLayoutProject(c, url, dev, test.format, test.files)
+			command := compatCommand()
+			command.SetOut(io.Discard)
+			command.SetErr(io.Discard)
+			command.SetArgs([]string{"schema", "apply", "--to", "env://migration.dir", "--auto-approve",
+				"--env", "local", "--config", "file://" + filepath.ToSlash(project)})
+
+			err := command.ExecuteContext(c.Context())
+
+			c.Assert(err, qt.ErrorMatches, `.*migration file 1_a\.sql in .* marker of `+test.owner+`, and the `+test.format+
+				` layout runs .* set migration\.format to `+test.owner+` .*`)
+			c.Assert(namedSchemaCount(c, url, "SELECT count(*) FROM a"), qt.Equals, 1)
+		})
+	}
+}
+
 // writeLayoutProject writes a project whose migration directory holds files in
 // format, and returns the path of its atlas.hcl.
 func writeLayoutProject(c *qt.C, url, dev, format string, files map[string]string) string {
