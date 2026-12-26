@@ -68,11 +68,6 @@ func (f *foreignKeyCatalog) violatedKeys(ctx context.Context, q dbreset.Querier,
 	keys := slices.DeleteFunc(slices.Clone(f.keys), func(key foreignKey) bool { return key.child != child })
 	violated, err := queryStrings(ctx, q, `SELECT DISTINCT fkid FROM pragma_foreign_key_check(?, ?)`, child, f.schema)
 	if err != nil && strings.Contains(err.Error(), "foreign key mismatch") {
-		for index := range keys {
-			// An index that compares by another collation than its column is no
-			// key for a foreign key, and only this error tells.
-			keys[index].mismatched = keys[index].mismatched || strings.Contains(err.Error(), keys[index].mismatch())
-		}
 		return keys, nil
 	}
 	return slices.DeleteFunc(keys, func(key foreignKey) bool { return !slices.Contains(violated, fmt.Sprint(key.index)) }), err
@@ -81,6 +76,14 @@ func (f *foreignKeyCatalog) violatedKeys(ctx context.Context, q dbreset.Querier,
 // mismatch is the error SQLite answers for a mismatched key.
 func (k foreignKey) mismatch() string {
 	return "foreign key mismatch - " + quoted(k.child) + " referencing " + quoted(k.parent)
+}
+
+// problem says why SQLite cannot check k, and what to do about it.
+func (k foreignKey) problem() string {
+	if k.missing {
+		return "no such table: " + k.parent + ", which a foreign key of " + k.child + " references: create it first"
+	}
+	return k.mismatch() + ": create the unique key over the columns that the foreign key references first"
 }
 
 // readViolatingRows counts the rows that violate key by the key they store,

@@ -47,6 +47,9 @@ type foreignKey struct {
 	// mismatched reports a key that names columns which are no key of the
 	// parent. SQLite refuses to compare it, and every write to the child.
 	mismatched bool
+	// missing reports a key whose parent table does not exist. SQLite refuses
+	// every write to the child.
+	missing bool
 }
 
 // foreignKeyCatalog is what a schema declares about foreign keys.
@@ -64,8 +67,11 @@ type foreignKeyCatalog struct {
 	// replacing holds the tables with a key that is declared ON CONFLICT
 	// REPLACE.
 	replacing map[string]bool
-	// temporary holds the temporary tables and views without a trigger. A
-	// statement that names no schema means them first.
+	// generated holds the generated columns of each table that is an end of a
+	// foreign key. An UPDATE changes them without naming them.
+	generated map[string][]string
+	// temporary holds the temporary tables and views. A statement that names no
+	// schema means them first.
 	temporary map[string]bool
 }
 
@@ -80,7 +86,8 @@ type keyColumn struct{ name, collation string }
 func readForeignKeyCatalog(ctx context.Context, q dbreset.Querier, schema string) (*foreignKeyCatalog, error) {
 	read := &foreignKeyCatalog{
 		schema: schema, unique: make(map[string][][]keyColumn), conflicting: make(map[string][]string),
-		triggers: make(map[string][]sqliteforeignkeys.Trigger), replacing: make(map[string]bool), temporary: make(map[string]bool),
+		triggers: make(map[string][]sqliteforeignkeys.Trigger), replacing: make(map[string]bool),
+		generated: make(map[string][]string), temporary: make(map[string]bool),
 	}
 	if err := read.readKeys(ctx, q); err != nil {
 		return nil, fmt.Errorf("sqlite: list foreign keys: %w", err)
@@ -90,11 +97,13 @@ func readForeignKeyCatalog(ctx context.Context, q dbreset.Querier, schema string
 			return nil, fmt.Errorf("sqlite: read the key that %s references: %w", read.keys[index].child, err)
 		}
 	}
+	if err := read.readMismatches(ctx, q); err != nil {
+		return nil, fmt.Errorf("sqlite: check the declared foreign keys: %w", err)
+	}
 	if err := read.readDefinitions(ctx, q); err != nil {
 		return nil, fmt.Errorf("sqlite: read the definitions of tables and triggers: %w", err)
 	}
-	temporary, err := queryStrings(ctx, q, `SELECT name FROM temp.sqlite_schema AS t WHERE type IN ('table', 'view')
-		AND NOT EXISTS (SELECT 1 FROM temp.sqlite_schema WHERE type = 'trigger' AND tbl_name = t.name COLLATE NOCASE)`)
+	temporary, err := queryStrings(ctx, q, `SELECT name FROM temp.sqlite_schema WHERE type IN ('table', 'view')`)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: list temporary tables: %w", err)
 	}
@@ -104,32 +113,75 @@ func readForeignKeyCatalog(ctx context.Context, q dbreset.Querier, schema string
 	return read, nil
 }
 
-// elsewhere reports whether a statement that names schema and table means a
-// table outside the schema of the catalog, which no foreign key of it
-// references: a temporary one, or one of an attached database.
-func (f *foreignKeyCatalog) elsewhere(schema, table string) bool {
-	switch sqliteNames.TableIdentityKey(schema) {
-	case "", "temp":
-		return f.temporary[sqliteNames.TableIdentityKey(table)]
-	case sqliteNames.TableIdentityKey(f.schema):
-		return false
+// elsewhere returns the schema of a table outside the schema of the catalog
+// that a statement means which names schema and table: a temporary one, or one
+// of an attached database. It returns "" for a table of the catalog. No foreign
+// key references a table of another schema.
+func (f *foreignKeyCatalog) elsewhere(schema, table string) string {
+	switch {
+	case schema == "" && f.temporary[sqliteNames.TableIdentityKey(table)]:
+		return "temp"
+	case sqliteNames.TableIdentityKey(schema) == sqliteNames.TableIdentityKey(f.schema):
+		return ""
 	}
-	return true
+	return schema
 }
 
-// readDefinitions reads what only the definitions of tables and triggers tell.
-func (f *foreignKeyCatalog) readDefinitions(ctx context.Context, q dbreset.Querier) error {
-	// #nosec G202 -- the schema is an identifier quoted by sqlident.
-	rows, err := q.QueryContext(ctx, `SELECT type, tbl_name, sql FROM `+sqlident.Quote(platform.SQLite, f.schema)+`.sqlite_schema
-			WHERE type = 'trigger' OR type = 'table' AND sql LIKE '%conflict%replace%'
-		UNION ALL SELECT type, tbl_name, sql FROM temp.sqlite_schema WHERE type = 'trigger'`)
+// readMismatches marks the foreign keys that SQLite cannot compare for a reason
+// no pragma tells: an index that compares by another collation than its column
+// is no key for them. SQLite refuses to compile the check of such a table, and
+// EXPLAIN compiles it without reading a row. The error names the two tables, so
+// it stands for each foreign key between them.
+func (f *foreignKeyCatalog) readMismatches(ctx context.Context, q dbreset.Querier) error {
+	refused := make(map[string]string)
+	for _, key := range f.keys {
+		if _, compiled := refused[key.child]; compiled {
+			continue
+		}
+		err := compile(ctx, q, "PRAGMA "+quoted(f.schema)+".foreign_key_check("+quoted(key.child)+")")
+		switch {
+		case err == nil:
+			refused[key.child] = ""
+		case strings.Contains(err.Error(), "foreign key mismatch"):
+			refused[key.child] = err.Error()
+		default:
+			return err
+		}
+	}
+	for index, key := range f.keys {
+		if strings.Contains(refused[key.child], key.mismatch()) {
+			f.keys[index].mismatched, f.keys[index].to = true, nil
+		}
+	}
+	return nil
+}
+
+// compile returns the error SQLite answers when it compiles statement, which
+// does not run.
+func compile(ctx context.Context, q dbreset.Querier, statement string) error {
+	rows, err := q.QueryContext(ctx, "EXPLAIN "+statement)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var kind, table, definition string
-		if err := rows.Scan(&kind, &table, &definition); err != nil {
+	}
+	return rows.Err()
+}
+
+// readDefinitions reads what only the definitions of tables and triggers tell.
+func (f *foreignKeyCatalog) readDefinitions(ctx context.Context, q dbreset.Querier) error {
+	// #nosec G202 -- the schema is an identifier quoted by sqlident.
+	rows, err := q.QueryContext(ctx, `SELECT type, tbl_name, sql, '' FROM temp.sqlite_schema WHERE type = 'trigger'
+		UNION ALL SELECT type, tbl_name, sql, ? FROM `+sqlident.Quote(platform.SQLite, f.schema)+`.sqlite_schema
+			WHERE type = 'trigger' OR type = 'table' AND lower(sql) GLOB '*conflict*replace*'`, f.schema)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kind, table, definition, schema string
+		if err := rows.Scan(&kind, &table, &definition, &schema); err != nil {
 			return err
 		}
 		identity := sqliteNames.TableIdentityKey(table)
@@ -137,7 +189,13 @@ func (f *foreignKeyCatalog) readDefinitions(ctx context.Context, q dbreset.Queri
 			f.replacing[identity] = sqliteforeignkeys.ReplacesRows(definition)
 			continue
 		}
-		f.triggers[identity] = append(f.triggers[identity], sqliteforeignkeys.ReadTrigger(definition))
+		trigger := sqliteforeignkeys.ReadTrigger(definition)
+		for index := range trigger.Writes {
+			// The statements of a trigger name no schema. They mean the one of
+			// the trigger, and in a temporary trigger what any statement means.
+			trigger.Writes[index].Schema = schema
+		}
+		f.triggers[identity] = append(f.triggers[identity], trigger)
 	}
 	return rows.Err()
 }
@@ -149,8 +207,11 @@ func (f *foreignKeyCatalog) writes(write sqliteforeignkeys.RowWrite) []sqlitefor
 	write.Table = sqliteNames.TableIdentityKey(write.Table)
 	reached := []sqliteforeignkeys.RowWrite{write}
 	for index := 0; index < len(reached); index++ {
-		for _, trigger := range f.triggers[reached[index].Table] {
-			if !trigger.FiredBy(reached[index]) {
+		firing := reached[index]
+		// The clause of a table deletes rows too, but no trigger takes it over.
+		firing.Replaces = firing.Replaces || f.replacing[firing.Table] && !firing.Deletes
+		for _, trigger := range f.triggers[firing.Table] {
+			if !trigger.FiredBy(firing) {
 				continue
 			}
 			for _, fired := range trigger.Writes {
@@ -173,16 +234,16 @@ func (f *foreignKeyCatalog) replaces(write sqliteforeignkeys.RowWrite) bool {
 		return false
 	}
 	conflicting := f.conflicting[write.Table]
-	return write.Inserts || slices.Contains(conflicting, anyColumn) || changes(write, conflicting)
+	return write.Inserts || slices.Contains(conflicting, anyColumn) || f.changes(write, conflicting)
 }
 
-// mismatched returns a foreign key that SQLite cannot compare and has to for
+// uncheckable returns a foreign key that SQLite cannot check and has to for
 // write.
-func (f *foreignKeyCatalog) mismatched(write sqliteforeignkeys.RowWrite) (foreignKey, bool) {
+func (f *foreignKeyCatalog) uncheckable(write sqliteforeignkeys.RowWrite) (foreignKey, bool) {
 	index := slices.IndexFunc(f.keys, func(key foreignKey) bool {
-		parent := sqliteNames.TableIdentityKey(key.parent) == write.Table && !write.Adds() && changes(write, key.named)
-		child := sqliteNames.TableIdentityKey(key.child) == write.Table && (write.Inserts || changes(write, key.from))
-		return key.mismatched && (parent || child)
+		parent := sqliteNames.TableIdentityKey(key.parent) == write.Table && !write.Adds() && f.changes(write, key.named)
+		child := sqliteNames.TableIdentityKey(key.child) == write.Table && (write.Inserts || f.changes(write, key.from))
+		return key.mismatched && (parent || child) || key.missing && child
 	})
 	if index < 0 {
 		return foreignKey{}, false
@@ -192,10 +253,17 @@ func (f *foreignKeyCatalog) mismatched(write sqliteforeignkeys.RowWrite) (foreig
 
 // changes reports whether write removes the values of columns or gives one of
 // them another value. The names of the rowid stand for any column, because an
-// INTEGER PRIMARY KEY is the rowid.
-func changes(write sqliteforeignkeys.RowWrite, columns []string) bool {
-	return write.Deletes || write.Replaces && write.Inserts || slices.ContainsFunc(write.Sets, func(set string) bool {
-		identity := sqliteNames.TableIdentityKey(set)
+// INTEGER PRIMARY KEY is the rowid, and a generated column can depend on any.
+func (f *foreignKeyCatalog) changes(write sqliteforeignkeys.RowWrite, columns []string) bool {
+	if write.Deletes || write.Replaces && write.Inserts {
+		return true
+	}
+	if len(write.Sets) == 0 {
+		return false
+	}
+	set := slices.Concat(write.Sets, f.generated[write.Table])
+	return slices.ContainsFunc(set, func(name string) bool {
+		identity := sqliteNames.TableIdentityKey(name)
 		return slices.Contains([]string{"rowid", "oid", "_rowid_"}, identity) ||
 			slices.ContainsFunc(columns, func(column string) bool { return sqliteNames.TableIdentityKey(column) == identity })
 	})
@@ -259,6 +327,16 @@ func (f *foreignKeyCatalog) resolve(ctx context.Context, q dbreset.Querier, key 
 	if err != nil {
 		return err
 	}
+	for _, table := range []string{key.parent, key.child} {
+		identity := sqliteNames.TableIdentityKey(table)
+		if _, known := f.generated[identity]; known {
+			continue
+		}
+		f.generated[identity], err = queryStrings(ctx, q, `SELECT name FROM pragma_table_xinfo(?, ?) WHERE hidden IN (2, 3)`, table, f.schema)
+		if err != nil {
+			return err
+		}
+	}
 	if _, known := f.unique[parent]; !known {
 		if f.unique[parent], err = f.readUniqueKeys(ctx, q, key.parent, primary); err != nil {
 			return err
@@ -276,7 +354,7 @@ func (f *foreignKeyCatalog) resolve(ctx context.Context, q dbreset.Querier, key 
 	}
 	key.to = nil
 	columns, err := queryStrings(ctx, q, `SELECT name FROM pragma_table_xinfo(?, ?) LIMIT 1`, key.parent, f.schema)
-	key.mismatched = len(columns) > 0
+	key.mismatched, key.missing = len(columns) > 0, len(columns) == 0
 	return err
 }
 

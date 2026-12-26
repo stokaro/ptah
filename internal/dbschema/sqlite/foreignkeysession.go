@@ -140,10 +140,12 @@ func (s *foreignKeySession) execute(ctx context.Context, tx *sql.Tx, statement s
 	if err := s.guard.before(ctx, tx, s.schema, statement); err != nil {
 		return err
 	}
-	if err := run(); err != nil {
+	err := run()
+	// A statement with OR FAIL keeps the rows it wrote before it failed.
+	s.refused = errors.Join(s.refused, s.guard.after(ctx, tx, statement))
+	if err != nil {
 		return err
 	}
-	s.refused = errors.Join(s.refused, s.guard.after(ctx, tx, statement))
 	return s.refused
 }
 

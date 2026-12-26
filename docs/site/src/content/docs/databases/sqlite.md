@@ -166,7 +166,8 @@ answer with an action or an error:
   is refused when a child row holds the old key at the moment the action would
   run. This holds where another parent row takes that key, as after
   `UPDATE parent SET id = id - 1`, and where an `AFTER` trigger of the parent
-  deletes or changes the child row.
+  deletes or changes the child row. A `DELETE` can remove a row together with
+  the rows of the same table that reference it, except with `RESTRICT`.
 - Without an action, the child row only needs some parent at the end of the
   statement, as in SQLite. A key that is `DEFERRABLE INITIALLY DEFERRED`, or any
   key after `PRAGMA defer_foreign_keys = on`, needs it before the commit.
@@ -178,8 +179,9 @@ its parent, which SQLite allows only for a deferred key.
 `REPLACE` and `OR REPLACE` delete the rows that conflict with the new one, and
 SQLite does not report which. Outside the pair, Ptah refuses them for a table
 while a row references it through a foreign key with an `ON DELETE` action. This
-holds for a new row without a conflict too, and for each `INSERT` and `UPDATE`
-of a table with a key declared `ON CONFLICT REPLACE`. SQLite applies `REPLACE`
+holds for a new row without a conflict too, and for an `UPDATE` that changes a
+column of a unique key. A table with a key declared `ON CONFLICT REPLACE` needs
+no `REPLACE` in the statement. SQLite applies `REPLACE`
 to what the triggers of the statement write as well, so
 `REPLACE INTO child` is refused where a trigger of `child` updates a unique
 column of the parent. Write `ON CONFLICT DO UPDATE` instead, which keeps the row.
@@ -188,7 +190,12 @@ without its parent.
 
 While the unique index that a foreign key references is dropped, a statement
 that writes the child, or removes or changes the key of the parent, is refused
-with `foreign key mismatch`, as in SQLite. Create the index first.
+with `foreign key mismatch`, as in SQLite. Create the index first. A write to a
+child whose parent table does not exist is refused too.
+
+Ptah checks the tables of the connected schema. Outside the pair, a statement
+that changes a temporary table or a table of an attached database is refused
+when that table is the parent or the child of a foreign key.
 
 Run a refused statement in a separate migration,
 where the action runs, or change the child rows ahead of it. `ptah migrations up
@@ -204,9 +211,9 @@ old name.
 
 In a Go program, a transaction from `SchemaWriter().BeginTransaction` does the
 same when the pragma is its first statement, as it is in a generated plan. A
-later pragma is refused, because the transaction can no longer honor it. After a
-refused statement the transaction can only be rolled back, because the changes of
-that statement are part of it.
+later pragma is refused, because the transaction can no longer honor it. Where a
+statement ran before it was refused, its changes are part of the transaction, so
+the transaction can only be rolled back.
 
 SQLite checks every view and trigger when a table is renamed, and the rename
 fails while one names a table that does not exist. The rebuild drops the old
