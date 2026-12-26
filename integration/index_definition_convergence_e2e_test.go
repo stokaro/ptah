@@ -42,6 +42,17 @@ var convergentIndexes = []struct{ name, schema string }{
 			`CREATE INDEX with_schema ON t (a COLLATE pg_catalog."C");` + "\n",
 	},
 	{
+		name: "a key in parentheses",
+		schema: "CREATE TABLE t (id int PRIMARY KEY, a text, b varchar(20), n int);\n" +
+			`CREATE INDEX of_call ON t ((lower(a) COLLATE "C"));` + "\n" +
+			`CREATE INDEX of_cast ON t ((n::text COLLATE "C"), ((b)::text COLLATE "C"));` + "\n" +
+			`CREATE UNIQUE INDEX of_two ON t ((lower(b) COLLATE pg_catalog."C"), (upper(b) COLLATE "POSIX"));` + "\n" +
+			`CREATE INDEX of_column ON t ((a COLLATE "C"), ((n)) DESC, (t.b));` + "\n" +
+			`CREATE INDEX of_expression ON t (((a || 'x') COLLATE "C") DESC);` + "\n" +
+			`CREATE INDEX of_operand ON t ((a || b COLLATE "C"));` + "\n" +
+			"CREATE UNIQUE INDEX of_constant ON t ((true));\n",
+	},
+	{
 		name: "storage parameters",
 		schema: "CREATE TABLE t (a int, b text, c tsvector);\n" +
 			"CREATE INDEX filled ON t (a) WITH (deduplicate_items = off, fillfactor = 70);\n" +

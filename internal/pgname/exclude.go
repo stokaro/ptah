@@ -234,6 +234,16 @@ func isNormalized(expression tokenList, positions []int) bool {
 		})
 }
 
+// SingleOperand reports whether expression is one operand: a column, a value,
+// a call, a CASE, an expression in parentheses, or one of them under a cast or
+// a subscript. A clause that binds closer than an operator, such as COLLATE,
+// then applies to the whole of it where it stands behind it.
+func SingleOperand(expression string) bool {
+	tokens := significantTokens(expression)
+	outside := topLevelPositions(tokens)
+	return len(tokens) > 0 && !hasOperator(tokens, outside) && !hasTimeZone(tokens, outside)
+}
+
 // hasTimeZone reports whether AT TIME ZONE or AT LOCAL stands at one of the
 // positions.
 func hasTimeZone(expression tokenList, positions []int) bool {

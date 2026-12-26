@@ -3579,6 +3579,9 @@ CREATE INDEX people_fold ON people (lower(first_name), lower(last_name)) WITH (f
 - A key that names no collation takes the one of its column, and matches a key
   that names that same collation. A name without a schema matches a collation
   of that name in any schema.
+- Parentheses do not make a key an expression: `((name COLLATE "C"))` is the
+  column under that collation, and a `COLLATE` over a whole expression is the
+  collation of the key. The server stores them that way.
 - An operator class outside the connection's search path is written with its
   schema, so an inspected index of an extension in a schema of its own builds
   in another database. A class named without a schema matches the class of that
