@@ -147,12 +147,39 @@ func TestMigrateUp_RefusesARemovalOnPostgreSQL(t *testing.T) {
 		{name: "the attribute of a type", held: "SELECT count(*) FROM information_schema.attributes WHERE udt_name = '{table}_t' AND attribute_name = 'zip'",
 			setup: []string{"CREATE TYPE {table}_t AS (city text, zip text)"}, before: 1, finding: "1 destructive/drop-object",
 			up: "ALTER TYPE {table}_t DROP ATTRIBUTE zip;", leftovers: []string{"DROP TYPE {table}_t"}},
+		{name: "a table beside one of another schema", held: countRows, before: 2, finding: "2 destructive/truncate-table",
+			setup:     append([]string{"CREATE SCHEMA {table}_s"}, filled...),
+			up:        "CREATE TABLE {table}_s.{table} (id INT);\nTRUNCATE {table};",
+			leftovers: []string{"DROP SCHEMA {table}_s CASCADE"}},
+		{name: "a table swapped through another schema", held: countRows, before: 2, finding: "4 destructive/drop-table",
+			setup: append([]string{"CREATE SCHEMA {table}_s"}, filled...),
+			up: "CREATE TABLE {table}_new (LIKE {table});\nALTER TABLE {table} SET SCHEMA {table}_s;\n" +
+				"ALTER TABLE {table}_new RENAME TO {table};\nDROP TABLE {table}_s.{table};",
+			leftovers: []string{"DROP SCHEMA {table}_s CASCADE"}},
+		{name: "a function beside one of another schema", before: 1, finding: "1 destructive/drop-object",
+			setup:     []string{"CREATE SCHEMA {table}_s", "CREATE FUNCTION {table}_f() RETURNS int LANGUAGE sql AS 'SELECT 1'"},
+			held:      "SELECT count(*) FROM pg_proc WHERE proname = '{table}_f' AND pronamespace = 'public'::regnamespace",
+			up:        "DROP FUNCTION {table}_f();\nCREATE FUNCTION {table}_s.{table}_f() RETURNS int LANGUAGE sql AS 'SELECT 1';",
+			leftovers: []string{"DROP SCHEMA {table}_s CASCADE", "DROP FUNCTION {table}_f()"}},
+		{name: "a child of a new table", setup: filled, held: countRows, before: 2, finding: "3 destructive/truncate-table",
+			up:        "CREATE TABLE {table}_p (id INT, note VARCHAR(20));\nALTER TABLE {table} INHERIT {table}_p;\nTRUNCATE {table}_p;",
+			leftovers: []string{"DROP TABLE {table}_p CASCADE"}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 			refuseThenAllow(c, dbtarget.URL(c, dbtarget.PostgreSQL), row)
 		})
 	}
+}
+
+// besideAnotherDatabase creates a table in another database of a MySQL or
+// MariaDB server and empties the one of the same name in the session's. The
+// account of the tests may create a database of that name.
+var besideAnotherDatabase = removal{
+	name: "a table beside one of another database", held: countRows, before: 2, finding: "2 destructive/truncate-table",
+	setup: append([]string{"CREATE DATABASE ptah_rt_{table}"}, filled...),
+	up:    "CREATE TABLE ptah_rt_{table}.{table} (id INT);\nTRUNCATE TABLE {table};",
+	args:  []string{"--tx-mode", "none"}, leftovers: []string{"DROP DATABASE ptah_rt_{table}"},
 }
 
 // TestMigrateUp_RefusesARemovalOnMySQL covers the forms of MySQL: the plural
@@ -179,6 +206,16 @@ func TestMigrateUp_RefusesARemovalOnMySQL(t *testing.T) {
 				"INSERT INTO {table} VALUES (1), (2)",
 			},
 			up: "ALTER TABLE {table} TRUNCATE PARTITION p0;"},
+		besideAnotherDatabase,
+		{name: "a table swapped through another database", held: countRows, before: 2, finding: "2 destructive/drop-table",
+			setup: append([]string{"CREATE DATABASE ptah_rt_{table}"}, filled...),
+			up: "CREATE TABLE {table}_new (id INT, note VARCHAR(20)); RENAME TABLE {table} TO ptah_rt_{table}.{table}, {table}_new TO {table};\n" +
+				"DROP TABLE ptah_rt_{table}.{table};",
+			args: []string{"--tx-mode", "none"}, leftovers: []string{"DROP DATABASE ptah_rt_{table}"}},
+		{name: "a table of a MERGE table", held: countRows, before: 2, finding: "2 destructive/delete-rows",
+			setup: []string{"CREATE TABLE {table} (id INT) ENGINE=MyISAM", "INSERT INTO {table} VALUES (1), (2)"},
+			up:    "CREATE TABLE {table}_m (id INT) ENGINE=MERGE UNION=({table});\nDELETE FROM {table}_m;",
+			args:  []string{"--tx-mode", "none"}, leftovers: []string{"DROP TABLE {table}_m"}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -225,6 +262,7 @@ func TestMigrateUp_RefusesARemovalOnMariaDB(t *testing.T) {
 			setup: []string{"CREATE TABLE {table} (id INT) WITH SYSTEM VERSIONING", "INSERT INTO {table} VALUES (1)", "UPDATE {table} SET id = 2"},
 			held:  countTables + " AND table_type = 'SYSTEM VERSIONED'",
 			up:    "ALTER TABLE {table} DROP SYSTEM VERSIONING;"},
+		besideAnotherDatabase,
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -255,6 +293,10 @@ func TestMigrateUp_RefusesARemovalOnClickHouse(t *testing.T) {
 		{name: "a table dropped beside another statement", setup: setup, held: countTables, before: 1, finding: "1 destructive/drop-table",
 			up:        "CREATE TABLE {table}_new (id Int8) ENGINE = Log PARALLEL WITH DROP TABLE {table};",
 			leftovers: []string{"DROP TABLE {table}_new"}},
+		{name: "a table beside one of another database", held: countRows, before: 2, finding: "2 destructive/truncate-table",
+			setup:     append([]string{"CREATE DATABASE {table}_other"}, setup...),
+			up:        "CREATE TABLE {table}_other.{table} (id Int32) ENGINE = MergeTree ORDER BY id;\nTRUNCATE TABLE {table};",
+			leftovers: []string{"DROP DATABASE {table}_other"}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -283,6 +325,10 @@ func TestMigrateUp_RefusesARemovalOnSQLServer(t *testing.T) {
 		{name: "a table switched to another", held: countRows, before: 2, finding: "1 destructive/drop-partition",
 			setup: append([]string{"CREATE TABLE {table}_stored (id INT, note VARCHAR(20))"}, filled...),
 			up:    "ALTER TABLE {table} SWITCH TO {table}_stored;", leftovers: leftovers},
+		{name: "a table a SELECT copies to another schema", held: countRows, before: 2, finding: "2 destructive/truncate-table",
+			setup:     append([]string{"CREATE SCHEMA {table}_s"}, filled...),
+			up:        "SELECT * INTO {table}_s.{table} FROM {table};\nTRUNCATE TABLE {table};",
+			leftovers: []string{"DROP TABLE {table}_s.{table}", "DROP SCHEMA {table}_s"}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
