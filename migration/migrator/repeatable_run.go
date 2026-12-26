@@ -360,17 +360,22 @@ func (m *Migrator) refuseBoundedRepeatables(
 
 // refuseRepeatablesWhatFilesRefuse asks every selected repeatable migration,
 // before anything runs, what the versioned path asks of a file before it
-// marks anything: a check directive, which a repeatable migration does not
-// take, a directive or statement the installed hooks or the run's validator
-// refuse, and a statement that cannot run inside the transaction the file
-// would run in.
+// marks anything: a body whose split holds other statements than its author
+// wrote, a check directive, which a repeatable migration does not take, a
+// directive or statement the installed hooks or the run's validator refuse,
+// and a statement that cannot run inside the transaction the file would run
+// in.
 func (m *Migrator) refuseRepeatablesWhatFilesRefuse(state *repeatableState, work []RepeatableWork) error {
+	grammar := m.grammar()
 	for _, item := range work {
 		repeatable := state.repeatable(item.Identity)
 		if repeatable.migration.ownTransactions {
 			return fmt.Errorf(
 				"repeatable migration %s runs in a transaction Ptah opens, and this directory is run by a runner that "+
 					"opens its own", repeatable.path)
+		}
+		if err := grammar.refuseMisread(repeatable.migration.body(MigrationDirectionUp)); err != nil {
+			return fmt.Errorf("repeatable migration %s: %w", repeatable.path, err)
 		}
 		groups, err := m.migrationCheckGroups(repeatable.migration, MigrationDirectionUp)
 		if err != nil {

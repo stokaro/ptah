@@ -161,3 +161,37 @@ func TestSplitSourceStatements_ACommentThatHoldsACommentIsNoStatement(t *testing
 		})
 	}
 }
+
+// A piece that a declared delimiter ends is marked as client-delimited, and one
+// that ends at the END of a routine has no terminator.
+func TestSplitSourceStatements_SQLServerRoutineEnd(t *testing.T) {
+	tests := []struct {
+		name string
+		sql  string
+		want []sqlutil.SourceStatement
+	}{
+		{
+			name: "a declared delimiter",
+			sql:  "DELIMITER $$\nCREATE PROCEDURE p AS SET NOCOUNT ON; SELECT 1$$\nCREATE TABLE t (id int)$$\n",
+			want: []sqlutil.SourceStatement{
+				{Text: "CREATE PROCEDURE p AS SET NOCOUNT ON; SELECT 1;", Terminated: true, ClientDelimited: true},
+				{Text: "CREATE TABLE t (id int);", Terminated: true, ClientDelimited: true},
+			},
+		},
+		{
+			name: "the END of the body",
+			sql:  "CREATE PROCEDURE p AS BEGIN SELECT 1; END\nCREATE TABLE t (id int);\n",
+			want: []sqlutil.SourceStatement{
+				{Text: "CREATE PROCEDURE p AS BEGIN SELECT 1; END"},
+				{Text: "CREATE TABLE t (id int);", Terminated: true},
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(sqlutil.SplitSourceStatements(test.sql, "sqlserver"), qt.DeepEquals, test.want)
+		})
+	}
+}

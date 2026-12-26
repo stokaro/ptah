@@ -44,4 +44,7 @@ const (
 	// would not remove it: the server refuses to drop the table while it
 	// exists, and the run does not drop what it leaves out.
 	SelectionBindingLeftOut SelectionCause = "binding-left-out"
+	// SelectionMigrationHistory is a table that records the applied
+	// migrations. No selector names it: a comparison leaves it out itself.
+	SelectionMigrationHistory SelectionCause = "migration-history"
 )

@@ -107,14 +107,18 @@ func TestMigrationsUpKeepsAColumnNamedDelimiterE2E(t *testing.T) {
 
 // TestMigrationsUpReadsADelimiterLineAfterAUseCommandE2E applies a mysql
 // client script whose use command has no terminator, as the client takes it,
-// ahead of the DELIMITER line that declares the procedure's terminator.
+// ahead of the DELIMITER line that declares the procedure's terminator. The
+// client takes a comment behind the command too.
 func TestMigrationsUpReadsADelimiterLineAfterAUseCommandE2E(t *testing.T) {
 	engines := []struct {
-		name  string
-		admin dbtarget.Engine
+		name    string
+		admin   dbtarget.Engine
+		comment string
 	}{
 		{name: "mysql", admin: dbtarget.MySQLAdmin},
+		{name: "mysql with a comment", admin: dbtarget.MySQLAdmin, comment: " -- the database"},
 		{name: "mariadb", admin: dbtarget.MariaDBAdmin},
+		{name: "mariadb with a comment", admin: dbtarget.MariaDBAdmin, comment: " # the database"},
 	}
 	for _, engine := range engines {
 		t.Run(engine.name, func(t *testing.T) {
@@ -122,7 +126,7 @@ func TestMigrationsUpReadsADelimiterLineAfterAUseCommandE2E(t *testing.T) {
 			scratch := newMySQLFamilyScratch(c, engine.admin)
 			name, _ := scratch.database(c, "delimuse")
 			database := replaceMySQLDatabaseName(c, scratch.adminURL, name)
-			dir := writeDelimiterMigration(c, "use "+name+"\n"+
+			dir := writeDelimiterMigration(c, "use "+name+engine.comment+"\n"+
 				"DELIMITER //\n"+
 				"CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND //\n"+
 				"DELIMITER ;\n")

@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"slices"
-	"strings"
 	"time"
 
 	"ptah.run/catalog"
@@ -18,6 +16,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/devcollation"
 	"ptah.run/internal/devlock"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rollbacklimit"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/migration/internal/shadowdb"
@@ -62,9 +61,14 @@ type DynamicRollbackOptions struct {
 	RevisionTableFormat migrator.RevisionTableFormat
 	// ConnectTimeout bounds the dev database connection attempt.
 	ConnectTimeout time.Duration
-	// RevisionsTable names the revision table this run was configured with, so
-	// a non-default one is excluded from the comparison alongside the defaults.
+	// RevisionsTable names the revision table this run was configured with. The
+	// plan leaves it alone, with the tables Ptah keeps beside it and the ones
+	// under the default names.
 	RevisionsTable string
+	// RevisionsSchema names the schema this run was configured to keep that
+	// table in. Empty is the target connection's own schema. A table with the
+	// same name in another schema is compared like any other.
+	RevisionsSchema string
 	// Exclude names objects the comparison leaves out of both the live
 	// database and the replayed target state, in the selector grammar of
 	// `ptah schema diff --exclude`, so the plan neither drops nor creates them.
@@ -313,8 +317,12 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 		ToHeld:   devConn,
 		// Both sides are databases, so no third database is needed to
 		// materialize either one.
-		Exclude:                opts.Exclude,
-		ImplicitExclude:        migrationMetadataExclusions(opts.RevisionsTable),
+		Exclude: opts.Exclude,
+		// The two sides record migrations in different tables: the target in
+		// the ones this run configured, the dev database in the default ones.
+		// Compared, the target's tables read as tables the rollback drops, and
+		// the record of every applied migration goes with them.
+		HistoryTables:          revisiontable.ConfiguredIn(string(opts.RevisionTableFormat), opts.RevisionsSchema, opts.RevisionsTable),
 		ExcludeSources:         opts.ExcludeSources,
 		RefuseUnmatchedExclude: opts.RefuseUnmatchedExclude,
 		Diagnostics:            opts.Diagnostics,
@@ -413,35 +421,6 @@ func openDistinctDevDatabase(
 		return nil, fmt.Errorf("dynamic rollback planning failed: %w", err)
 	}
 	return devConn, nil
-}
-
-// migrationMetadataExclusions keeps Ptah's own bookkeeping out of the
-// comparison.
-//
-// This is not tidiness, it is the difference between a rollback and a
-// catastrophe. The two sides record migrations under different table names --
-// the live database uses whichever revision layout it was written with, while
-// the dev replay writes the layout this run configured -- so a table one side
-// has and the other does not looks exactly like a table the rollback should
-// drop. Measured before this existed: rolling back through the Atlas-compatible
-// surface derived `DROP TABLE IF EXISTS "atlas_schema_revisions"`, applied it,
-// and reported success, having destroyed the record of everything that had ever
-// been applied.
-//
-// Both default layouts and the tag namespace are named, plus whatever this run
-// configured, because the plan is computed against what the live database
-// happens to carry rather than against what this invocation expected to find.
-func migrationMetadataExclusions(configuredTable string) []string {
-	exclusions := []string{
-		"schema_migrations",
-		"atlas_schema_revisions",
-		"ptah_migration_tags",
-	}
-	if trimmed := strings.TrimSpace(configuredTable); trimmed != "" &&
-		!slices.Contains(exclusions, trimmed) {
-		exclusions = append(exclusions, trimmed)
-	}
-	return exclusions
 }
 
 // replayBoundary returns the version to replay the directory of mig up to for

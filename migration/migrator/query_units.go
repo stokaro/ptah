@@ -224,18 +224,35 @@ func (g bodyGrammar) refuse(body migrationsplit.Body) error {
 	return sqlutil.VerifyUnitsTerminated(body.Text, g.dialect)
 }
 
-// refuseCommentedOut returns why a run must not start sqlText: a body that
-// ends inside a block comment, or one with a line comment that holds a
-// carriage return no line feed follows ([sqlutil.VerifyCommentsEnd]). Either
-// makes statements comment text the server never runs, which the split would
-// drop and the run record as applied. Both lint commands report the same
-// bodies. A provider that splits migration bodies reads the comments of its
-// engine itself.
-func (g bodyGrammar) refuseCommentedOut(body migrationsplit.Body) error {
+// refuseMisread returns why a run must not start body: a text whose split
+// holds other statements than the ones its author wrote. That is a body with
+// statements inside a comment, which the split would drop and the run record
+// as applied ([sqlutil.VerifyCommentsEnd]); both lint commands report the same
+// bodies. It is also a routine that leaves its end untold; see
+// [bodyGrammar.refuseAmbiguousRoutine]. A provider that splits migration bodies
+// reads the text of its engine itself.
+func (g bodyGrammar) refuseMisread(body migrationsplit.Body) error {
 	if g.units != nil || body.Format != "" {
 		return nil
 	}
-	return sqlutil.VerifyCommentsEnd(body.Text, g.dialect)
+	if err := sqlutil.VerifyCommentsEnd(body.Text, g.dialect); err != nil {
+		return err
+	}
+	return g.refuseAmbiguousRoutine(body)
+}
+
+// refuseAmbiguousRoutine returns why a run must not start body: a SQL Server
+// procedure or trigger that leaves untold where its body ends
+// ([sqlutil.VerifyRoutineBodiesEnd]). The server takes the declaration after it
+// into the body, so the run would create the routine, record the migration as
+// applied and leave the declared object out. Every runner of a body asks, the
+// replay on a dev database included, where the object would go missing from
+// the state the next diff is planned from.
+func (g bodyGrammar) refuseAmbiguousRoutine(body migrationsplit.Body) error {
+	if g.units != nil || body.Format != "" {
+		return nil
+	}
+	return sqlutil.VerifyRoutineBodiesEnd(body.Text, g.dialect)
 }
 
 // commitsWithCheckpoint reports whether the unit at index, counted from one,
@@ -274,7 +291,7 @@ func (m *Migrator) refuseUnsplittableMigrations(ctx context.Context, migrations 
 	}
 	grammar := m.grammar()
 	for _, migration := range migrations {
-		if err := grammar.refuseCommentedOut(migration.body(direction)); err != nil {
+		if err := grammar.refuseMisread(migration.body(direction)); err != nil {
 			return fmt.Errorf("migration %d cannot run %s on %s: %s: %w", m.versionText(migration.Version), direction,
 				m.connectionDialect(), migrationSourceName(migration, direction), err)
 		}

@@ -366,12 +366,14 @@ generated file never drops them. Ptah's own `schema_migrations`,
 `schema_migrations_log`, the `ptah_migration_tags` table that `migrations
 tag` records in and the `ptah_schema_apply_log` table that `schema apply`
 records in are left out on every dialect, by every command that reads a
-database. A revision table under
-another name, or in the Atlas format, is left out when `generate` and
+database. The Atlas table, `atlas_schema_revisions`, is left out too, unless the
+desired schema declares it. A revision table under
+another name is left out when `generate` and
 `migrations plan` get the same `--migrations-table` and `--revision-format` that
 `migrations up` uses, or read them from `migration.revisions_table` and
 `migration.revision_format` in `ptah.yaml`. Without them, such a table is compared as an ordinary table and the
-plan drops it.
+plan drops it. The [schema commands](../../direct/apply/#migration-history-tables)
+follow the same rule and read the names from `ptah.yaml` alone.
 
 Pass `--report json` to publish a machine-readable safety artifact with each
 generated pair. `generate` writes

@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
+	"ptah.run/core/selectext"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasschema"
@@ -23,13 +24,20 @@ import (
 // leaves out only what the dialect's reader leaves out by default, and
 // selects everything.
 type Request struct {
+	// Selections is the selector vocabulary of the run's owners, which the
+	// feature objects of a history table leave by; see
+	// [atlasfilter.NewHistoryTables].
+	Selections selectext.Set
 	// Schemas are the schemas the caller asked to read. Empty lets the URL
 	// decide, together with every schema the desired schema names; see
 	// [schemascope.ComparisonReadNames].
 	Schemas []string
-	// RevisionTables names the migrator's bookkeeping tables, which the
-	// current state leaves out so a plan never drops the record of the
-	// migrations already applied; see [revisiontable.Without].
+	// RevisionTables names the migrator's bookkeeping tables beside the Atlas
+	// revision table. The current state leaves out each one the desired schema
+	// does not declare, so a plan never drops the record of the migrations
+	// already applied; see [atlasfilter.HistoryTables]. The names count in
+	// every schema: `migrations generate` takes the table's name and not its
+	// schema.
 	RevisionTables []string
 	// Environment names the extensions and publications the database held
 	// before a replay built the current state from a migration directory. The
@@ -114,7 +122,13 @@ func Read(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schem
 		return States{}, fmt.Errorf("error reading database schema: %w", err)
 	}
 	current = devclean.WithoutKept(current, request.Environment, devclean.DeclaredEnvironment(desired))
-	current = revisiontable.WithoutOn(current, request.RevisionTables, info)
+	// Found before the selection narrows either side, and left out after it, so
+	// a selector that names a history table still names a table the run read.
+	history := atlasfilter.NewHistoryTables(request.Selections, info, revisiontable.Tables{Names: request.RevisionTables})
+	historyTables, err := history.In(current, declared)
+	if err != nil {
+		return States{}, fmt.Errorf("find the migration history tables: %w", err)
+	}
 	target := schemascope.Target{Info: info, Names: conn}
 	// A selector meets one spelling of a name the target reads as one on both
 	// sides, the spelling the read found; see [schemascope.Pairing].
@@ -137,6 +151,10 @@ func Read(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schem
 		return States{}, fmt.Errorf("apply exclude selectors to the database schema: %w", err)
 	}
 	atlasfilter.ReportUnmatched(request.Diagnostics, request.ExcludeSources, desiredReport, currentReport)
+	current, err = history.Observed(current, historyTables)
+	if err != nil {
+		return States{}, fmt.Errorf("leave out the migration history tables: %w", err)
+	}
 	current = portablegrants.Relative(current)
 	current, desired, err = request.Inclusion.Apply(ctx, target, naming, current, desired)
 	if err != nil {

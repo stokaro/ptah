@@ -139,7 +139,11 @@ func SplitSQLStatements(sql string) []string {
 // PROCEDURE, FUNCTION, TRIGGER and VIEW, and CREATE SCHEMA, start a piece, since
 // each must open its batch. The body of a procedure, function or trigger ends
 // at the first semicolon after the END that closes its BEGIN ... END body; a
-// body without BEGIN runs to the end of its batch. A view, and the elements of
+// body that opens with anything else runs to the end of its batch, or to a
+// statement that must open one. A procedure or a trigger whose body is one
+// block ends at the END with no semicolon too, where the next statement
+// declares an object and no GO line follows. [VerifyRoutineBodiesEnd] reports a
+// script that leaves the end of a body untold. A view, and the elements of
 // CREATE SCHEMA, end at the first semicolon after them. The text after the
 // piece is cut as a batch of its own. A batch whose statement boundaries Ptah
 // cannot read is cut at each semicolon outside a routine body.
@@ -231,26 +235,35 @@ var ErrUnterminatedComment = errors.New("the script ends inside a block comment"
 // return no line feed follows; see [VerifyLineCommentEnds].
 var ErrCarriageReturnInLineComment = errors.New("a line comment holds a carriage return that no line feed follows")
 
-// PositionError is the error [VerifyCommentsTerminated] and
-// [VerifyLineCommentEnds] return: the sentinel that says what is wrong, which
-// it matches with [errors.Is], and the line and column where it begins, each
-// counted from 1 as internal/sourcepos counts them.
+// ErrAmbiguousRoutineBody reports a SQL Server script that leaves untold where
+// the body of a routine ends; see [VerifyRoutineBodiesEnd].
+var ErrAmbiguousRoutineBody = sqlserverbatch.ErrAmbiguousBody
+
+// PositionError is the error [VerifyCommentsTerminated],
+// [VerifyLineCommentEnds] and [VerifyRoutineBodiesEnd] return: the sentinel
+// that says what is wrong, which it matches with [errors.Is], and the line and
+// column where it stands, each counted from 1 as internal/sourcepos counts
+// them.
 type PositionError struct {
-	// Err is [ErrUnterminatedComment] or [ErrCarriageReturnInLineComment].
+	// Err is [ErrUnterminatedComment], [ErrCarriageReturnInLineComment] or
+	// [ErrAmbiguousRoutineBody].
 	Err error
-	// Line and Column locate the start of the open comment, or the carriage
-	// return.
+	// Line and Column locate the start of the open comment, the carriage
+	// return, or the declaration that may or may not be part of the body.
 	Line, Column int
 	// remedy says how the script reads and how to change it.
 	remedy string
 }
 
 func (e *PositionError) Error() string {
-	at := " at"
-	if errors.Is(e.Err, ErrUnterminatedComment) {
-		at = " that begins at"
+	switch {
+	case errors.Is(e.Err, ErrAmbiguousRoutineBody):
+		return fmt.Sprintf("line %d, column %d: %v: %s", e.Line, e.Column, e.Err, e.remedy)
+	case errors.Is(e.Err, ErrUnterminatedComment):
+		return fmt.Sprintf("%v that begins at line %d, column %d: %s", e.Err, e.Line, e.Column, e.remedy)
+	default:
+		return fmt.Sprintf("%v at line %d, column %d: %s", e.Err, e.Line, e.Column, e.remedy)
 	}
-	return fmt.Sprintf("%v%s line %d, column %d: %s", e.Err, at, e.Line, e.Column, e.remedy)
 }
 
 // Unwrap returns the sentinel e reports.
@@ -351,6 +364,49 @@ func VerifyCommentsEnd(sql, dialect string) error {
 	return VerifyLineCommentEnds(sql, dialect)
 }
 
+// VerifyRoutineBodiesEnd returns a [*PositionError] wrapping
+// [ErrAmbiguousRoutineBody] when sql, cut as [SplitSQLStatementsForDialect]
+// cuts it for dialect, leaves untold where the body of a procedure or a trigger
+// ends, for a dialect whose descriptor names Transact-SQL bodies, such as SQL
+// Server. The server reads a body to the end of its batch, so in
+//
+//	CREATE PROCEDURE p AS SET NOCOUNT ON; IF 1 = 1 BEGIN SELECT 1; END;
+//	CREATE TABLE t (id int);
+//
+// the CREATE TABLE is part of the body: sent as written, the script creates p,
+// reports success and creates no table. A caller that runs a script refuses it
+// before the first statement instead. The error names the line and column of
+// the declaration, and says to write GO where the body ends: a GO before the
+// declaration makes it a statement of its own, and one after it part of the
+// body.
+//
+// The rule is the one a SQL schema file is read by. A CREATE, a GRANT, a DENY,
+// a REVOKE, an ALTER of a table, schema, sequence, role, authorization or
+// security policy, and an sp_addextendedproperty call are declarations, and one
+// is refused in any statement after the first of a body, also inside a block of
+// that statement. VerifyRoutineBodiesEnd returns nil where a GO line or a
+// delimiter the script declared ends the batch after the declaration, for a
+// declaration of a temporary table, for one in the first statement of a body,
+// such as the block that is the whole body or an IF with its ELSE, and for one
+// right after a body that is one block, which ends at its END.
+func VerifyRoutineBodiesEnd(sql, dialect string) error {
+	dialect = lexicalDialect(dialect)
+	if !sqlserverbatch.Reads(dialect) {
+		return nil
+	}
+	if ambiguous := splitTransactSQL(sql, dialect, capability.Capabilities{}).ambiguous; ambiguous != nil {
+		return ambiguous
+	}
+	return nil
+}
+
+// ambiguousRoutineBody is ambiguous, whose offset is in the text sql was
+// rewritten into, at its place in sql.
+func ambiguousRoutineBody(sql string, origins clientdelimiter.Origins, ambiguous *sqlserverbatch.AmbiguousBodyError) *PositionError {
+	line, column := sourcepos.Locate(sql, origins.Of(ambiguous.Offset))
+	return &PositionError{Err: ErrAmbiguousRoutineBody, Line: line, Column: column, remedy: ambiguous.Remedy()}
+}
+
 // cutSQLStatements is [splitSQLStatements], and also returns the text of a
 // PL/SQL unit the script ends inside, or "" when it ends inside none.
 func cutSQLStatements(sql, dialect string, caps capability.Capabilities) ([]string, string) {
@@ -358,8 +414,7 @@ func cutSQLStatements(sql, dialect string, caps capability.Capabilities) ([]stri
 		return make([]string, 0), ""
 	}
 	if sqlserverbatch.Reads(dialect) {
-		statements, _ := splitTransactSQL(sql, dialect, caps)
-		return statements, ""
+		return splitTransactSQL(sql, dialect, caps).sent, ""
 	}
 
 	script := clientDelimitersFor(sql, dialect, caps)

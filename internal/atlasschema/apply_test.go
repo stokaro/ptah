@@ -10,6 +10,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
@@ -379,7 +380,7 @@ func TestApplyStatements_DropsCommentOnlyStatements(t *testing.T) {
 func TestFormatMigrationSQL_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
-	sqlText := atlasschema.FormatMigrationSQL([]string{
+	sqlText := atlasschema.FormatMigrationSQL(platform.SQLite, []string{
 		"CREATE TABLE users (id INTEGER PRIMARY KEY);",
 		" ",
 		"CREATE INDEX users_id_idx ON users (id)",
@@ -391,4 +392,20 @@ func TestFormatMigrationSQL_HappyPath(t *testing.T) {
 	c.Assert(sqlText, qt.Equals, "CREATE TABLE users (id INTEGER PRIMARY KEY);\n"+
 		"CREATE INDEX users_id_idx ON users (id);\n"+
 		"-- NOTE: a planner note with nothing after it\n")
+}
+
+// A SQL Server script ends the batch of each statement with GO, and none after
+// a note, which has nothing to run.
+func TestFormatMigrationSQL_SQLServer(t *testing.T) {
+	c := qt.New(t)
+
+	sqlText := atlasschema.FormatMigrationSQL(platform.SQLServer, []string{
+		"CREATE PROCEDURE p AS SET NOCOUNT ON; SELECT 1;",
+		"-- NOTE: a planner note",
+		"CREATE TABLE t (id int)",
+	})
+
+	c.Assert(sqlText, qt.Equals, "CREATE PROCEDURE p AS SET NOCOUNT ON; SELECT 1;\nGO\n"+
+		"-- NOTE: a planner note\n"+
+		"CREATE TABLE t (id int);\nGO\n")
 }

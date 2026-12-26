@@ -38,6 +38,7 @@ import (
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/reservedstorage"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rolegraph"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/schemafile"
@@ -253,6 +254,8 @@ type PlanFileOptions struct {
 	// diagnostic about one that matched nothing; see
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
+	// HistoryTables is [ApplyOptions.HistoryTables].
+	HistoryTables revisiontable.Tables
 	// UnmatchedExclude receives the Exclude selectors that matched nothing on
 	// either side; see [ApplyOptions.UnmatchedExclude]. A plan that refuses
 	// after the selection has called it already.
@@ -401,6 +404,7 @@ func PreparePlanFileReportingUndecided(
 		ToSources:        opts.ToSources,
 		Exclude:          opts.Exclude,
 		ExcludeSources:   opts.ExcludeSources,
+		HistoryTables:    opts.HistoryTables,
 		UnmatchedExclude: opts.UnmatchedExclude,
 		Schemas:          opts.Schemas,
 		Policy:           opts.Policy,
@@ -575,7 +579,9 @@ func classifyComputedUnits(
 // verification read has no reason to name, such as one the plan creates on a
 // realm-scoped URL; and computeApplyPlan subtracts the exclusion through a
 // different path from the one the verifier takes. A plan whose read was the
-// connection's own default has neither difference, so its planning read stands.
+// connection's own default has neither difference, so its planning read stands,
+// unless the plan left a migration history table out of it: the verification
+// reads that table, since a plan file does not say which tables were left out.
 func planSourceSchema(ctx context.Context,
 	conn *dbschema.DatabaseConnection,
 	computation applyComputation,
@@ -583,7 +589,7 @@ func planSourceSchema(ctx context.Context,
 	exclude []string,
 	runtime selectext.Runtime,
 ) (*catalog.Database, error) {
-	if computation.readScope == nil {
+	if computation.readScope == nil && len(computation.historyLeftOut) == 0 {
 		return computation.current, nil
 	}
 	return planTargetState(ctx, conn, scope, exclude, runtime)
@@ -819,7 +825,10 @@ func splitPlanStatements(sqlText, dialect string, caps capability.Capabilities) 
 // error judging them returns no plan.
 //
 // The text is cut as the default sql_mode reads it, which is the mode a saved
-// plan is written for; see [ApplyOptions.forLater].
+// plan is written for; see [ApplyOptions.forLater]. SQL Server text that leaves
+// untold where a routine's body ends is refused
+// ([sqlutil.VerifyRoutineBodiesEnd]): saved as cut, the routine would hold the
+// statement after it.
 func (p PlanFile) WithStatementsFromSQL(ctx context.Context, runtime safety.Runtime, sqlText string) (PlanFile, error) {
 	return p.withStatementsFromSQL(ctx, runtime, sqlText, capability.Capabilities{})
 }
@@ -830,6 +839,9 @@ func (p PlanFile) WithStatementsFromSQL(ctx context.Context, runtime safety.Runt
 func (p PlanFile) withStatementsFromSQL(ctx context.Context, runtime safety.Runtime, sqlText string, caps capability.Capabilities) (PlanFile, error) {
 	if p.HasInputReferences() {
 		return PlanFile{}, fmt.Errorf("edited SQL with approved execution inputs needs a new provider plan")
+	}
+	if err := sqlutil.VerifyRoutineBodiesEnd(sqlText, p.Dialect); err != nil {
+		return PlanFile{}, fmt.Errorf("edited SQL: %w", err)
 	}
 	// The editor's text is authoritative, including any notes it retained.
 	// Keeping positional notes too would duplicate them or attach them to
@@ -985,7 +997,7 @@ func (p PlanFile) HasChanges() bool {
 // statement, because that is where they were written and where every reader
 // that honors one looks; see plandirective.go.
 func (p PlanFile) SQL() string {
-	return annotatedSQL(p.StatementSQL(), p.Annotations)
+	return annotatedSQL(p.Dialect, p.StatementSQL(), p.Annotations)
 }
 
 // NamedSQL is [PlanFile.SQL] with the comment that names each statement's change
@@ -995,7 +1007,7 @@ func (p PlanFile) NamedSQL() string {
 	for _, statement := range p.Statements {
 		named = append(named, atlasreport.NameStatement(statement.Change, statement.SQL, statement.ExplainingLines))
 	}
-	return annotatedSQL(named, p.Annotations)
+	return annotatedSQL(p.Dialect, named, p.Annotations)
 }
 
 // WithDirectiveHeader returns a copy of the plan whose first statement carries
@@ -1012,7 +1024,7 @@ func (p PlanFile) WithDirectiveHeader(ctx context.Context, runtime safety.Runtim
 		return p, nil
 	}
 	annotations := slices.Clone(p.Annotations)
-	updated, err := p.WithStatementsFromSQL(ctx, runtime, header+FormatMigrationSQL(p.StatementSQL()))
+	updated, err := p.WithStatementsFromSQL(ctx, runtime, header+FormatMigrationSQL(p.Dialect, p.StatementSQL()))
 	if err != nil {
 		return PlanFile{}, err
 	}

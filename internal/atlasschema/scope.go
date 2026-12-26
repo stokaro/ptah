@@ -18,6 +18,7 @@ import (
 	"ptah.run/core/selectext"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/featureselect"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
@@ -42,6 +43,11 @@ type LiveSelection struct {
 	// diagnostic about one that matched nothing; see
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
+	// HistoryTables names the migration history tables the run knows of beside
+	// the Atlas one, as [revisiontable.ConfiguredIn] lists them. The live side is
+	// compared without the ones the desired state does not declare; see
+	// [atlasfilter.HistoryTables].
+	HistoryTables revisiontable.Tables
 	// Diagnostics receives the warning for an Exclude selector that matched
 	// nothing on either side. Nil writes no warning.
 	Diagnostics io.Writer
@@ -90,6 +96,9 @@ func (s LiveSelection) ReadContext(ctx context.Context, selections selectext.Set
 // nothing on either side return the [atlasfilter.EmptySelectionError], because a
 // comparison of nothing would report a synced database. A selected object that
 // depends on an unselected one returns the [atlasfilter.CrossScopeError].
+//
+// The migration history tables of the live side leave after the selection; see
+// [LiveSelection.HistoryTables].
 func (s LiveSelection) Apply(
 	ctx context.Context,
 	runtime selectext.Runtime,
@@ -101,11 +110,24 @@ func (s LiveSelection) Apply(
 	if err != nil {
 		return nil, nil, err
 	}
-	return s.applyCounted(ctx, runtime, countedOn{
+	history := atlasfilter.NewHistoryTables(runtime.Selections(), info, s.HistoryTables)
+	historyTables, err := history.In(current, desired)
+	if err != nil {
+		return nil, nil, err
+	}
+	current, desired, err = s.applyCounted(ctx, runtime, countedOn{
 		dialect: info.Dialect,
 		naming:  atlasfilter.ConnectionNaming(info),
 		target:  schemascope.Target{Info: info, Names: s.Names},
 	}, current, desired)
+	if err != nil {
+		return nil, nil, err
+	}
+	current, err = history.Observed(current, historyTables)
+	if err != nil {
+		return nil, nil, err
+	}
+	return current, desired, nil
 }
 
 // emptyRule is what a projection answers when the Include selectors select
@@ -429,28 +451,6 @@ func besideUnmatched(err error) []error {
 		return besideUnmatched(wrapped.Unwrap())
 	}
 	return nil
-}
-
-// implicitOnly returns the selectors of implicit that exclude does not write,
-// split the way the parser splits them. A selector both carry is the user's:
-// the scope holds it once, and it is reported or refused like any other.
-func implicitOnly(exclude, implicit []string) []string {
-	written := make(atlasfilter.ExcludeSources)
-	written.Add("", exclude...)
-	return slices.DeleteFunc(slices.Clone(implicit), func(selector string) bool {
-		_, ok := written[selector]
-		return ok
-	})
-}
-
-// writtenSelectors leaves out of unmatched each selector of implicit, which
-// [implicitOnly] has already cleared of the ones the user wrote. A caller adds
-// those for its own bookkeeping, such as the names of the revision tables, and
-// one that names nothing says nothing about a selector the user wrote.
-func writtenSelectors(unmatched, implicit []string) []string {
-	return slices.DeleteFunc(unmatched, func(selector string) bool {
-		return slices.Contains(implicit, selector)
-	})
 }
 
 // described returns the descriptor of the dialect a spelling selects, and the

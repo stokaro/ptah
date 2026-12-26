@@ -307,6 +307,10 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 	if err != nil {
 		return atlasschema.PlanEvidence{}, err
 	}
+	historyTables, err := dbcli.HistoryTables(projectCfg)
+	if err != nil {
+		return atlasschema.PlanEvidence{}, err
+	}
 	// The selectors that matched nothing are reported on a refusal too, which
 	// can come after the selection was applied.
 	var unmatched []string
@@ -321,6 +325,7 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (at
 		Desired:          desired,
 		Exclude:          opts.exclude,
 		ExcludeSources:   opts.excludeSources,
+		HistoryTables:    historyTables,
 		UnmatchedExclude: func(selectors []string) { unmatched = selectors },
 		Schemas:          schemas,
 		Policy:           policy,

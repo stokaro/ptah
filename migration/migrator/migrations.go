@@ -1417,6 +1417,18 @@ func CreateMigrationFromSQL(version int64, description, upSQL, downSQL string) *
 	return migration
 }
 
+// refuseSQL returns why conn must not start sql, before its first statement. A
+// run asks the same of every pending migration before it starts
+// ([Migrator.refuseUnsplittableMigrations]); a replay on a dev database has
+// only this check.
+func refuseSQL(conn *dbschema.DatabaseConnection, sql string) error {
+	grammar, body := grammarFor(conn), migrationsplit.SQL(sql)
+	if err := grammar.refuse(body); err != nil {
+		return err
+	}
+	return grammar.refuseAmbiguousRoutine(body)
+}
+
 // executeSQLStatements splits SQL into individual statements and executes them
 func executeSQLStatements(ctx context.Context, conn *dbschema.DatabaseConnection, sql string) error {
 	return hidingSensitive(ctx, databaseConnectionDialect(conn), sql, func(ctx context.Context, _ sensitivesql.Marks) error {
@@ -1425,7 +1437,7 @@ func executeSQLStatements(ctx context.Context, conn *dbschema.DatabaseConnection
 }
 
 func executeEachSQLStatement(ctx context.Context, conn *dbschema.DatabaseConnection, sql string) error {
-	if err := grammarFor(conn).refuse(migrationsplit.SQL(sql)); err != nil {
+	if err := refuseSQL(conn, sql); err != nil {
 		return err
 	}
 	statements := splitSQLStatementsForConnection(conn, sql)
@@ -1526,7 +1538,7 @@ func executeMigrationFileStatements(
 		return err
 	}
 
-	if err := grammarFor(conn).refuse(migrationsplit.SQL(sql)); err != nil {
+	if err := refuseSQL(conn, sql); err != nil {
 		return fmt.Errorf("%s: %w", filename, err)
 	}
 	statements := splitSQLStatementsForConnection(conn, sql)
