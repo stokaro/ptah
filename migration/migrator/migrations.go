@@ -894,6 +894,7 @@ type Migration struct {
 	downTxModeErr     error
 	upSourcePath      string
 	downSourcePath    string
+	checkpointComment checkpointComment
 	upSQLFunc         sqlMigrationFunc
 	downSQLFunc       sqlMigrationFunc
 	upInterceptor     StatementInterceptor

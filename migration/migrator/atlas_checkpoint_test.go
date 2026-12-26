@@ -1,8 +1,11 @@
 package migrator_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -280,6 +283,44 @@ func TestAtlasCheckpointDirective_TxtarSectionContentIsNotAConflict(t *testing.T
 			migrations := provider.Migrations()
 			c.Assert(migrations, qt.HasLen, 1)
 			c.Assert(migrations[0].IsCheckpoint, qt.IsFalse)
+		})
+	}
+}
+
+// TestAtlasCheckpointComment_Warns runs a file whose comment begins with the
+// directive and is not one. The run replays the history the author may have
+// meant to skip, so it says which line it read as a comment.
+func TestAtlasCheckpointComment_Warns(t *testing.T) {
+	const warning = "A line that begins with the checkpoint directive was read as a comment, so the file is not a checkpoint"
+	tests := []struct {
+		name, header, want string
+		warnings           int
+	}{
+		{
+			name: "more words after a tag", header: "-- atlas:checkpoint v1 squash of 2025\n", warnings: 1,
+			want: `file=20260801100335_checkpoint.sql line=1 text="-- atlas:checkpoint v1 squash of 2025"`,
+		},
+		{
+			name: "a tag with a colon, below a comment", header: "-- squashed\n-- atlas:checkpoint v1:2025\n", warnings: 1,
+			want: `line=2 text="-- atlas:checkpoint v1:2025"`,
+		},
+		{name: "the directive", header: "-- atlas:checkpoint v1\n"},
+		{name: "a sentence below the directive", header: "-- atlas:checkpoint\n-- atlas:checkpoint marks this file\n"},
+		{name: "a comment that mentions the directive", header: "-- see atlas:checkpoint in the docs\n"},
+		{name: "below a blank line", header: "-- squashed\n\n-- atlas:checkpoint v1 squash of 2025\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var log bytes.Buffer
+			m := newAtlasFormatMigrator(c, newAtlasCheckpointConn(c), atlasCheckpointFS(c, map[string]string{
+				"20260801100335_checkpoint.sql": test.header + "\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+			})).WithLogger(slog.New(slog.NewTextHandler(&log, nil)))
+
+			c.Assert(m.MigrateUp(context.Background()), qt.IsNil)
+
+			c.Assert(strings.Count(log.String(), warning), qt.Equals, test.warnings, qt.Commentf("%s", log.String()))
+			c.Assert(log.String(), qt.Contains, test.want)
 		})
 	}
 }

@@ -78,6 +78,33 @@ func atlasCheckpointFromSQL(path, sql string) (bool, error) {
 	return checkpoint, nil
 }
 
+// checkpointComment is a line of a file's leading comment block that begins with
+// the checkpoint directive and is not one, because more than a tag follows it.
+// The zero value is a file without such a line.
+type checkpointComment struct {
+	line int
+	text string
+}
+
+// checkpointCommentFromSQL returns the first such line of sql. The author may
+// have meant it as the directive, and nothing in the run's result says that the
+// history the file replaces is replayed ahead of it.
+func checkpointCommentFromSQL(sql string) checkpointComment {
+	number := 0
+	for line := range strings.Lines(sql) {
+		number++
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "--") {
+			break
+		}
+		words := strings.Fields(strings.TrimPrefix(trimmed, "--"))
+		if len(words) > 0 && words[0] == atlasCheckpointKey && !isAtlasCheckpointDirectiveLine(trimmed) {
+			return checkpointComment{line: number, text: trimmed}
+		}
+	}
+	return checkpointComment{}
+}
+
 // isTxtarSectionLine reports whether a trimmed comment line opens a section of
 // a txtar archive. What follows it is the section's content, which holds no
 // directive of the file.

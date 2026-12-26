@@ -814,6 +814,9 @@ func (p *FSMigrationProvider) loadAtlasUp(parts *atlasParts, migrationFile migra
 		return err
 	}
 	parts.migration.IsCheckpoint = isCheckpoint
+	if !isCheckpoint {
+		parts.migration.checkpointComment = checkpointCommentFromSQL(sql)
+	}
 
 	if isAtlasDirectionalMigrationFile(migrationFile) {
 		up, err := migrationFuncFromSQLContentWithMetadata(migrationFile.Path, sql, p.hooks)

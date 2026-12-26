@@ -3093,7 +3093,8 @@ func (m *Migrator) applyUpMigrations(ctx context.Context, migrations []*Migratio
 }
 
 // reportMisplacedDirectives warns about every directive line the run recognized
-// and did not honor because of where it sits.
+// and did not honor because of where it sits, and about a line that begins with
+// the checkpoint directive and was read as a comment.
 //
 // It runs once per direction per run, on the execution path, so a dry run
 // reports the same finding a real apply would -- the operator who is about to
@@ -3106,6 +3107,16 @@ func (m *Migrator) reportMisplacedDirectives(migrations []*Migration, direction 
 		source, sourcePath := migration.UpSQL, migration.upSourcePath
 		if direction == MigrationDirectionDown {
 			source, sourcePath = migration.DownSQL, migration.downSourcePath
+		}
+		if comment := migration.checkpointComment; direction == MigrationDirectionUp && comment.line > 0 {
+			m.logger.Warn(
+				"A line that begins with the checkpoint directive was read as a comment, so the file is not a checkpoint",
+				"version", m.logVersion(migration.Version),
+				"file", migrationTxModeSourceName(sourcePath, migration.Description),
+				"line", comment.line,
+				"text", comment.text,
+				"remedy", "if the file is a checkpoint, write nothing or one word after "+atlasCheckpointDirective,
+			)
 		}
 		for _, misplaced := range migrationfile.MisplacedDirectives(source, dialect) {
 			if misplaced.Err != nil {
