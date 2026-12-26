@@ -49,8 +49,9 @@ func readPhysical(c *qt.C, table, index []driver.Value) *catalog.Database {
 
 // TestReader_PhysicalAttributes_HappyPath reads the attributes a table and an
 // index hold where they differ from the defaults, and nothing where they equal
-// them or where the catalog lists NULL, as it does for a partitioned or an
-// index-organized table.
+// them or where the object keeps them elsewhere: the catalog lists NULL for a
+// partitioned table, and 0 for an index-organized table and a vector index.
+// Read as values, the zeros stop the read of the whole account.
 func TestReader_PhysicalAttributes_HappyPath(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -74,6 +75,11 @@ func TestReader_PhysicalAttributes_HappyPath(t *testing.T) {
 		{
 			name:  "NULL",
 			table: []driver.Value{nil, nil}, index: []driver.Value{nil, nil},
+			wantTable: oraclephysical.Attributes{PctFree: 10, IniTrans: 1}, wantIndex: oraclephysical.Attributes{PctFree: 10, IniTrans: 2},
+		},
+		{
+			name:  "the zeros of an index-organized table and a vector index",
+			table: []driver.Value{int64(0), int64(0)}, index: []driver.Value{int64(0), int64(0)},
 			wantTable: oraclephysical.Attributes{PctFree: 10, IniTrans: 1}, wantIndex: oraclephysical.Attributes{PctFree: 10, IniTrans: 2},
 		},
 	}
