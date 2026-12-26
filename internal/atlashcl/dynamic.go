@@ -124,7 +124,7 @@ func (p *parser) dynamicLabels(block, content *hclsyntax.Block) ([]string, error
 		if element.Type() != cty.String || element.IsNull() {
 			return nil, fmt.Errorf("dynamic labels at %s must be a known list of strings", attr.SrcRange.String())
 		}
-		labels = append(labels, element.AsString())
+		labels = append(labels, textOf(element))
 	}
 	return labels, nil
 }

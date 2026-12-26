@@ -98,6 +98,15 @@ func (v *ObservedDomain) DefinedType(ref objectidentity.ID) schemaext.DefinedTyp
 	return definedType(ref, v.BaseType)
 }
 
+// WithReferences returns an independent copy of the declaration with its base
+// type replaced by respell's answer for it. The default and the CHECK are
+// expressions and stay as written.
+func (v *DesiredDomain) WithReferences(respell func(string) string) schemaext.Value {
+	copied := v.Copy()
+	copied.BaseType = respell(copied.BaseType)
+	return copied
+}
+
 // Clone returns an independent declaration. A nil receiver remains typed nil.
 func (v *DesiredDomain) Clone() schemaext.Value { return v.Copy() }
 

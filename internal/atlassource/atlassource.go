@@ -34,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,6 +46,7 @@ import (
 	"ptah.run/core/schemasource"
 	"ptah.run/dbschema"
 	"ptah.run/internal/artifactstore"
+	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/atlasprojectpath"
 	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/atlasurl"
@@ -126,6 +128,10 @@ type Source struct {
 	// such a project answer "only local file:// migration directories are
 	// supported" for a reference it was entitled to write (stokaro/ptah#1215).
 	FileSystem fs.FS
+	// Layout is the migration tool whose layout the files of a migration
+	// directory follow, as the project declares it. The zero value is the
+	// Atlas layout.
+	Layout atlasmigrateimport.Format
 	// Command is the resolved external schema program for external-schema
 	// sources; zero for every other kind. Its dialect hint is filled during
 	// resolution.
@@ -221,6 +227,10 @@ type Set struct {
 	// a command validate before unrelated database or lock work and then replay
 	// those exact bytes instead of reopening the pathname.
 	migrationSnapshot fs.FS
+	// files are the schema file sources of a set that is one part of a
+	// composite schema, holding the names of the other parts' `schema` blocks;
+	// see [compositeFiles]. Nil reads Sources.
+	files []schemafile.Source
 	// held is the connection the caller holds that the database source is
 	// read on; see [Set.ReadOn]. Nil opens the source from its URL.
 	held *dbschema.DatabaseConnection
@@ -269,25 +279,36 @@ func (s Set) PrepareMigrationSource(validate func(fs.FS) error) (Set, error) {
 	if s.Kind != KindMigrationDir || validate == nil {
 		return s, nil
 	}
-	snapshot, err := s.captureMigrationSource()
+	snapshot, err := s.CaptureMigrationSource(validate)
 	if err != nil {
-		return Set{}, err
-	}
-	if err := validate(snapshot); err != nil {
 		return Set{}, err
 	}
 	s.migrationSnapshot = snapshot
 	return s, nil
 }
 
-// captureMigrationSource captures the set's migration directory, whichever way
-// it arrived: a local path, or a filesystem the project loader registered.
-func (s Set) captureMigrationSource() (fs.FS, error) {
+// CaptureMigrationSource returns the migrations of a set that holds one
+// migration directory, as one stable snapshot in the Atlas layout, after
+// validate has accepted it. A nil validate accepts every snapshot.
+//
+// The directory is read whichever way it arrived, a local path or a filesystem
+// the project loader registered, and in the layout the project declares for it.
+func (s Set) CaptureMigrationSource(validate func(fs.FS) error) (fs.FS, error) {
 	source := s.Sources[0]
-	if source.FileSystem != nil {
-		return CaptureVerifiedMigrationFS(source.FileSystem)
+	fsys := source.FileSystem
+	if fsys == nil {
+		fsys = os.DirFS(source.Path)
 	}
-	return CaptureVerifiedMigrationDir(source.Path)
+	snapshot, err := CaptureVerifiedMigrationFS(fsys, source.Raw, source.Layout)
+	if err != nil {
+		return nil, err
+	}
+	if validate != nil {
+		if err := validate(snapshot); err != nil {
+			return nil, err
+		}
+	}
+	return snapshot, nil
 }
 
 // ValidateLocalSchemaSources applies validate to every local schema source in
@@ -1015,11 +1036,35 @@ func expandEnvMigrationDir(env ProjectEnv) ([]Source, error) {
 			Raw:        registered.Path,
 			Kind:       KindMigrationDir,
 			FileSystem: registered.FileSystem,
+			Layout:     atlasmigrateimport.Format(env.Config.Migration.Format),
 		}}, nil
 	}
-	path, err := atlasprojectpath.LocalDir(value, env.BaseDir)
+	path, query, err := atlasprojectpath.LocalDirWithQuery(value, env.BaseDir)
 	if err != nil {
 		return nil, fmt.Errorf("atlas.hcl migration.dir: %w", err)
 	}
-	return []Source{{Raw: value, Kind: KindMigrationDir, Path: path}}, nil
+	layout, err := migrationDirLayout(env.Config.Migration.Format, query)
+	if err != nil {
+		return nil, fmt.Errorf("atlas.hcl migration.dir: %w", err)
+	}
+	return []Source{{Raw: value, Kind: KindMigrationDir, Path: path, Layout: layout}}, nil
+}
+
+// migrationDirLayout is the layout a project states for its local migration
+// directory: configured is `migration.format`, and a `format` in the URL of
+// the directory comes before it, also when it is empty. It is the choice
+// `migrate apply` makes for the same project, so one directory does not hold
+// two sets of migrations. The capture of the directory refuses a layout that
+// no reader has.
+func migrationDirLayout(configured string, query url.Values) (atlasmigrateimport.Format, error) {
+	const layoutKey = "format"
+	for key := range query {
+		if key != layoutKey {
+			return "", fmt.Errorf("migration directory URL query parameter %q is not supported yet", key)
+		}
+	}
+	if query.Has(layoutKey) {
+		configured = query.Get(layoutKey)
+	}
+	return atlasmigrateimport.Format(configured), nil
 }

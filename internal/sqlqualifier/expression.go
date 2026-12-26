@@ -23,6 +23,14 @@ import (
 // schema. A string literal, a part after a dot and a part no dot follows are
 // kept, and an empty schema keeps the whole expression.
 func Expression(expression, dialect, schema string) string {
+	return ExpressionExcept(expression, dialect, schema, func(string) bool { return false })
+}
+
+// ExpressionExcept is [Expression] for text that names data types, such as a
+// column type or the parameters of a routine. A reference keeps schema when
+// keep answers true for the name after it, given as expression writes it: one
+// that means a built-in type on its own.
+func ExpressionExcept(expression, dialect, schema string, keep func(name string) bool) string {
 	if schema == "" {
 		return expression
 	}
@@ -39,7 +47,7 @@ func Expression(expression, dialect, schema string) string {
 		if i > 0 && tokens[i-1].MatchOperatorValue(".") {
 			continue
 		}
-		if storedPart(semantics, tokens[i]) == schema {
+		if storedPart(semantics, tokens[i]) == schema && !keep(tokens[i+2].Value) {
 			heads = append(heads, i)
 		}
 	}

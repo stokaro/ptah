@@ -86,6 +86,17 @@ func TestColumns_DomainColumnHappyPath(t *testing.T) {
 			}(),
 		},
 		{
+			// format_type quotes a name that needs it, and a dot inside the
+			// quotes is part of the name.
+			name:    "a domain with a dot in its name",
+			genType: `"positive.v"`,
+			dbCol: func() catalog.Column {
+				column := domainColumn()
+				column.FormattedType, column.DomainName, column.DomainSchema = `"positive.v"`, "positive.v", "public"
+				return column
+			}(),
+		},
+		{
 			// The desired side comes from HCL, where an author may have written
 			// the domain in any case. Domain names are identifiers, and
 			// PostgreSQL folds an unquoted one to lower case.

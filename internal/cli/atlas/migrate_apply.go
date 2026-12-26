@@ -31,6 +31,7 @@ import (
 	"ptah.run/internal/cli/internal/migratelock"
 	"ptah.run/internal/cli/internal/migraterun"
 	"ptah.run/internal/envbool"
+	"ptah.run/internal/fsnapshot"
 	"ptah.run/migration/migrator"
 )
 
@@ -272,6 +273,22 @@ func atlasMigrateApplyFlagSource(cmd *cobra.Command, name string) atlasMigrateAp
 	return 0
 }
 
+// convertAtlasApplySource returns the migrations that an apply of captured runs.
+func convertAtlasApplySource(
+	captured fsnapshot.Snapshot,
+	display string,
+	format atlasmigrateimport.Format,
+) (atlasmigrate.ConvertedApplySource, error) {
+	converted, err := atlasmigrate.ConvertApplySource(captured, display, format)
+	if err != nil {
+		return atlasmigrate.ConvertedApplySource{}, err
+	}
+	if err := atlasmigrate.RefuseForeignRollbacks(converted.FS, converted.Renamed, format); err != nil {
+		return atlasmigrate.ConvertedApplySource{}, err
+	}
+	return converted, nil
+}
+
 func runAtlasMigrateApplyTarget(
 	cmd *cobra.Command,
 	policy atlascompatpolicy.Policy,
@@ -386,7 +403,7 @@ func runAtlasMigrateApplyTarget(
 		return formatOutput, err
 	}
 
-	converted, err := atlasmigrate.ConvertApplySource(captured, dir, resolvedDirFormat)
+	converted, err := convertAtlasApplySource(captured, dir, resolvedDirFormat)
 	if err != nil {
 		return formatOutput, fmt.Errorf("atlas migrate apply --dir: %w", err)
 	}

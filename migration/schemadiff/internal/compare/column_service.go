@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemapreparation"
 	"ptah.run/internal/columnsemantics"
+	"ptah.run/internal/tableref"
 	"ptah.run/migration/internal/generatedschema"
 )
 
@@ -170,7 +171,13 @@ func commonColumnTypeChange(desired schemamodel.Field, current catalog.Column, c
 		}
 		return fmt.Sprintf("%s -> %s", currentType, strings.TrimSpace(desired.Type)), true
 	}
-	if sameQualifiedTypeName(desired.Type, currentType, current.UDTSchema, target) {
+	reported := currentType
+	if current.UDTSchema != "" && current.FormattedType == "" && reported == strings.TrimSpace(current.UDTName) {
+		// A catalog that reports the type's schema apart reports its name
+		// alone, so a dot in that name is part of it.
+		reported = tableref.Canonical("", reported)
+	}
+	if sameQualifiedTypeName(desired.Type, reported, current.UDTSchema, target) {
 		return "", true
 	}
 	return "", false

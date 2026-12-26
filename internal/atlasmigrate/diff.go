@@ -14,7 +14,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
-	"ptah.run/core/lintext"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
@@ -312,16 +311,6 @@ func GenerateDiff(
 	})
 }
 
-// diffReplayOptions are how a diff over a directory in format replays it. A
-// golang-migrate directory replays the way a migrate apply of it runs, because
-// its runner opens no transaction around a file.
-func diffReplayOptions(format atlasmigrateimport.Format) []migrationreplay.SnapshotOption {
-	if format.TransactionOwner() == lintext.TransactionOwnerFile {
-		return []migrationreplay.SnapshotOption{migrationreplay.OwnTransactions()}
-	}
-	return nil
-}
-
 func generateDiff(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -365,7 +354,7 @@ func generateDiff(
 	defer func() {
 		err = settle(err)
 	}()
-	desiredState, err := resolveDesiredState(ctx, conn, opts)
+	desiredState, shared, err := resolveDesiredState(ctx, conn, opts)
 	if err != nil {
 		return DiffResult{}, err
 	}
@@ -391,6 +380,7 @@ func generateDiff(
 	devNaming := atlasfilter.ConnectionNaming(info)
 	desiredNaming := devNaming
 	desiredNaming.DefaultSchema = cmp.Or(desiredState.DefaultSchema, devNaming.DefaultSchema)
+	schemas = shared.requested(schemas)
 	desiredState.Schema, err = schemaprep.PrepareConstraintTables(desiredState.Schema, desiredNaming.DefaultSchema)
 	if err != nil {
 		return DiffResult{}, err
@@ -404,13 +394,13 @@ func generateDiff(
 	if err != nil {
 		return DiffResult{}, err
 	}
-	desired, err := filterDiffDesired(ctx, desiredState.Schema, opts.Runtime.Selections(), schemas, exclusion, desiredNaming)
-	if err != nil {
-		return DiffResult{}, err
-	}
 	selection := comparisonSelection{
 		exclusion: exclusion, inclusion: prepared.inclusion, info: info,
-		declared: desiredState.Schema, desiredNaming: desiredNaming,
+		declared: desiredState.Schema, desiredNaming: desiredNaming, shared: shared,
+	}
+	desired, err := selection.filterDesired(ctx, desiredState.Schema, opts.Runtime.Selections(), schemas)
+	if err != nil {
+		return DiffResult{}, err
 	}
 	planned, err := replayedDiffPlanner{
 		conn:      conn,
@@ -497,13 +487,14 @@ func (o DiffOptions) dirFormat() atlasmigrateimport.Format {
 func diffReplaySource(snapshot fsnapshot.Snapshot, opts DiffOptions) (fs.FS, error) {
 	format := opts.dirFormat()
 	if ReadsNativeAtlasDir(format) {
-		return snapshot, nil
+		return snapshot, RefuseForeignRollbacks(snapshot, nil, format)
 	}
 	loaded, err := atlasmigrateimport.LoadFS(snapshot, opts.Dir, format)
 	if err != nil {
 		return nil, fmt.Errorf("read migration directory as %s: %w", format, err)
 	}
-	return loaded.FS(), nil
+	migrations := loaded.FS()
+	return migrations, RefuseForeignRollbacks(migrations, loaded.RenamedSources(), format)
 }
 
 // openVerifiedMigrationDir binds the migration directory once and returns it
@@ -617,13 +608,13 @@ func resolveDesiredState(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
 	opts DiffOptions,
-) (atlassource.State, error) {
+) (atlassource.State, sharedSchema, error) {
 	devURL := conn.Info().URL
 	if err := opts.Desired.EnsureDevDatabase(devURL); err != nil {
-		return atlassource.State{}, err
+		return atlassource.State{}, sharedSchema{}, err
 	}
 	if err := opts.Desired.EnsureDevIsolation(ctx, devURL); err != nil {
-		return atlassource.State{}, err
+		return atlassource.State{}, sharedSchema{}, err
 	}
 	// `migrate diff` has no target URL, so --dev-url is the only URL that can
 	// limit the run to one schema.
@@ -660,28 +651,28 @@ func resolveDesiredState(
 		ValidateLocalSchemaSource: opts.ValidateLocalSchemaSource,
 	})
 	if err != nil {
-		return atlassource.State{}, fmt.Errorf("load --to schema: %w", err)
+		return atlassource.State{}, sharedSchema{}, fmt.Errorf("load --to schema: %w", err)
 	}
 	// The directory replays on the dev database as it is: a whole server on a
 	// dev server and one database on a dev database. A --to database of the
 	// other scope would be compared with the replay as if the scopes were one.
 	if err := atlasschema.RefuseServerScopeMismatch(conn.Info(), state); err != nil {
-		return atlassource.State{}, err
+		return atlassource.State{}, sharedSchema{}, err
 	}
 	// The replay records its history in a table the replayed state leaves out,
 	// so a --to database has to leave out its own.
 	state, err = state.WithoutHistoryTables(opts.Runtime.Selections(), conn.Info().Dialect)
 	if err != nil {
-		return atlassource.State{}, err
+		return atlassource.State{}, sharedSchema{}, err
 	}
 	// generateDiff replays the migration directory on this connection next,
 	// and the replay resets it first. A --to database the URL comparison above
 	// could not match is compared live now, after it was read and before the
 	// reset.
 	if err := devlock.EnsureDistinct(ctx, conn, opts.Desired.DevProtected()...); err != nil {
-		return atlassource.State{}, err
+		return atlassource.State{}, sharedSchema{}, err
 	}
-	return state, nil
+	return withoutDevSchema(state, schemaScope, conn.Info().Dialect)
 }
 
 // planDiffFileContents plans the migration AST, applies the typed qualifier,
@@ -888,12 +879,12 @@ func compareReplayedState(
 	if err != nil {
 		return replayedComparison{}, err
 	}
-	replayed, _, err = selection.exclusion.Observed(replayed, naming)
-	if err != nil {
-		return replayedComparison{}, err
-	}
 	if readNamesTheDevDatabase(replayConn.Info().Dialect) {
 		devqualifier.Remove(replayed, replayConn.Info().Dialect, defaultSchema, readNames)
+	}
+	replayed, err = selection.shared.excludeObserved(selection.exclusion, replayed, naming)
+	if err != nil {
+		return replayedComparison{}, err
 	}
 	// The extensions and publications the dev database held before the
 	// replay are its environment, not something the directory built; see
@@ -914,7 +905,7 @@ func compareReplayedState(
 	}
 	// An include pattern counts as an exclude one does; see
 	// [comparisonSelection].
-	replayed, desired, err = selection.inclusion.Apply(ctx, schemascope.Target{Info: replayConn.Info(), Names: replayConn}, naming, replayed, desired)
+	replayed, desired, err = selection.shared.include(ctx, selection.inclusion, schemascope.Target{Info: replayConn.Info(), Names: replayConn}, naming, replayed, desired)
 	if err != nil {
 		return replayedComparison{}, err
 	}
@@ -956,13 +947,15 @@ func compareReplayedState(
 //
 // declared is the desired state before --schema and the exclusion narrowed
 // it, and desiredNaming the count they narrowed it by; see
-// [comparisonSelection.desiredAgainst].
+// [comparisonSelection.desiredAgainst]. shared is the schema that has a second
+// name, which a selector may use.
 type comparisonSelection struct {
 	exclusion     atlasfilter.Exclusion
 	inclusion     atlasschema.Inclusion
 	info          catalog.ServerInfo
 	declared      *schemamodel.Database
 	desiredNaming atlasfilter.Naming
+	shared        sharedSchema
 }
 
 // desiredAgainst is the desired state the comparison with replayed selects
@@ -980,6 +973,9 @@ type comparisonSelection struct {
 // Sales.t against a directory that creates sales.t leaves the declared table
 // out, keeps the replayed one, and writes DROP TABLE and DROP DATABASE into the
 // new file (stokaro/ptah#6785).
+//
+// An exclusion narrows the declaration again too, with what only the replay
+// says: the name of each primary key, and the schema of each extension.
 func (s comparisonSelection) desiredAgainst(
 	ctx context.Context,
 	replayConn *dbschema.DatabaseConnection,
@@ -995,37 +991,35 @@ func (s comparisonSelection) desiredAgainst(
 	if err != nil {
 		return nil, err
 	}
-	if pairing.Exact() {
+	if pairing.Exact() && !s.exclusion.Excludes() {
 		return desired, nil
 	}
+	s.desiredNaming.LiveKeys = atlasfilter.KeysOf(replayed)
 	scope, declared, err := pairing.Selection(schemas, s.declared, replayed)
 	if err != nil {
 		return nil, err
 	}
-	selected, err := filterDiffDesired(ctx, declared, selections, scope, s.exclusion, s.desiredNaming)
+	selected, err := s.filterDesired(ctx, declared, selections, scope)
 	if err != nil {
 		return nil, err
 	}
 	return atlasschema.PlaceUnqualifiedNames(replayConn.Info(), selected)
 }
 
-// filterDiffDesired scopes the desired state to schemas and leaves out what
-// exclusion names, counting its patterns as naming says. naming.DefaultSchema
-// owns the objects the state leaves unqualified.
-func filterDiffDesired(
+// filterDesired scopes the desired state to schemas and leaves out what the
+// exclusion names, counting its patterns as desiredNaming says. Its
+// DefaultSchema owns the objects the state leaves unqualified.
+func (s comparisonSelection) filterDesired(
 	ctx context.Context,
 	desired *schemamodel.Database,
 	selections selectext.Set,
 	schemas []string,
-	exclusion atlasfilter.Exclusion,
-	naming atlasfilter.Naming,
 ) (*schemamodel.Database, error) {
-	filtered, err := schemascope.FilterGeneratedWithDefaultSchema(ctx, selections, desired, schemas, naming.DefaultSchema)
+	filtered, err := schemascope.FilterGeneratedWithDefaultSchema(ctx, selections, desired, schemas, s.desiredNaming.DefaultSchema)
 	if err != nil {
 		return nil, err
 	}
-	filtered, _, err = exclusion.Desired(filtered, naming)
-	return filtered, err
+	return s.shared.excludeDesired(s.exclusion, filtered, s.desiredNaming)
 }
 
 // readReplayedSchema reads the state the migration directory replayed, which

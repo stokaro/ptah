@@ -2250,8 +2250,8 @@ func desiredColumnDomainIdentity(
 	if identity.name == "" {
 		return identity, false
 	}
-	spelling := strings.TrimSpace(genType[strings.LastIndexByte(genType, '.')+1:])
-	if (identity.schema == "" || identity.schema == "pg_catalog") && schemaprep.NamesBuiltInType(target, spelling) {
+	_, spelling := cutTypeQualifier(genType)
+	if (identity.schema == "" || identity.schema == "pg_catalog") && schemaprep.NamesBuiltInType(target, strings.TrimSpace(spelling)) {
 		identity.schema = "pg_catalog"
 		return identity, false
 	}
@@ -2283,11 +2283,27 @@ func domainIdentitiesMatch(dbDomain, desiredDomain domainIdentity) bool {
 // splitQualifiedTypeName splits schema.name and drops the quotes PostgreSQL
 // writes around an identifier that needs them.
 func splitQualifiedTypeName(name string) (schema, bare string) {
-	if dot := strings.LastIndex(name, "."); dot >= 0 {
-		schema = unquoteIdentifier(name[:dot])
-		name = name[dot+1:]
+	schema, bare = cutTypeQualifier(name)
+	return unquoteIdentifier(schema), unquoteIdentifier(bare)
+}
+
+// cutTypeQualifier cuts a type name at the dot after its schema, and leaves the
+// quotes of both parts. A dot inside quotes belongs to the part it is in: a
+// type named "dom.v" has no schema.
+func cutTypeQualifier(name string) (schema, bare string) {
+	quoted, dot := false, -1
+	for i := range len(name) {
+		switch {
+		case name[i] == '"':
+			quoted = !quoted
+		case name[i] == '.' && !quoted:
+			dot = i
+		}
 	}
-	return schema, unquoteIdentifier(name)
+	if dot < 0 {
+		return "", name
+	}
+	return name[:dot], name[dot+1:]
 }
 
 func unquoteIdentifier(name string) string {

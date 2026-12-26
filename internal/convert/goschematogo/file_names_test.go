@@ -53,6 +53,62 @@ func TestRender_PerTableFileNames_HappyPath(t *testing.T) {
 			},
 			want: []string{"schema_objects.go", "schema_objects2.go"},
 		},
+		{
+			name: "a table whose file the annotation reader would skip",
+			database: schemamodel.Database{
+				Tables: []schemamodel.Table{{Name: "load_test", StructName: "LoadTest"}},
+				Fields: []schemamodel.Field{{StructName: "LoadTest", Name: "id", Type: "integer", FieldName: "ID"}},
+			},
+			want: []string{"load_test2.go"},
+		},
+		{
+			name: "a table that already has the changed name",
+			database: schemamodel.Database{
+				Tables: []schemamodel.Table{
+					{Name: "load_test", StructName: "LoadTest"},
+					{Name: "load_test2", StructName: "LoadTest2"},
+				},
+				Fields: []schemamodel.Field{
+					{StructName: "LoadTest", Name: "id", Type: "integer", FieldName: "ID"},
+					{StructName: "LoadTest2", Name: "id", Type: "integer", FieldName: "ID"},
+				},
+			},
+			want: []string{"load_test2.go", "load_test22.go"},
+		},
+		{
+			name: "tables whose files would compile for one target only",
+			database: schemamodel.Database{
+				Tables: []schemamodel.Table{
+					{Name: "build_linux", StructName: "BuildLinux"},
+					{Name: "sizes_arm64", StructName: "SizesArm64"},
+					{Name: "x_windows_amd64", StructName: "XWindowsAmd64"},
+				},
+				Fields: []schemamodel.Field{
+					{StructName: "BuildLinux", Name: "id", Type: "integer", FieldName: "ID"},
+					{StructName: "SizesArm64", Name: "id", Type: "integer", FieldName: "ID"},
+					{StructName: "XWindowsAmd64", Name: "id", Type: "integer", FieldName: "ID"},
+				},
+			},
+			want: []string{"build_linux2.go", "sizes_arm642.go", "x_windows_amd642.go"},
+		},
+		{
+			name: "tables whose names only resemble a limited file",
+			database: schemamodel.Database{
+				Tables: []schemamodel.Table{
+					{Name: "linux", StructName: "Linux"},
+					{Name: "linux_hosts", StructName: "LinuxHosts"},
+					{Name: "test", StructName: "Test"},
+					{Name: "tests_unix", StructName: "TestsUnix"},
+				},
+				Fields: []schemamodel.Field{
+					{StructName: "Linux", Name: "id", Type: "integer", FieldName: "ID"},
+					{StructName: "LinuxHosts", Name: "id", Type: "integer", FieldName: "ID"},
+					{StructName: "Test", Name: "id", Type: "integer", FieldName: "ID"},
+					{StructName: "TestsUnix", Name: "id", Type: "integer", FieldName: "ID"},
+				},
+			},
+			want: []string{"linux.go", "linux_hosts.go", "test.go", "tests_unix.go"},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -1,6 +1,7 @@
 package atlasmigrate
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
@@ -172,6 +173,20 @@ func ConvertApplySource(
 	return ConvertedApplySource{
 		FS: converted, Renamed: loaded.RenamedSources(), Entries: loaded.Entries, Identity: identity,
 	}, nil
+}
+
+// RefuseForeignRollbacks refuses migrations, the files that a command is about
+// to run, when one of them undoes itself; see
+// [atlasmigrateimport.CheckForeignRollbacks]. The community binary runs both
+// parts and records the migration as applied, so a Goose file without its
+// layout can drop a table that was there before.
+func RefuseForeignRollbacks(migrations fs.FS, renamed map[string]string, format atlasmigrateimport.Format) error {
+	err := atlasmigrateimport.CheckForeignRollbacks(migrations, renamed, format)
+	if foreign, ok := errors.AsType[*atlasmigrateimport.ForeignRollbackError](err); ok {
+		return fmt.Errorf("%w; add ?format=%s to the directory URL, or set migration.format to %s in the project file",
+			foreign, foreign.Tool, foreign.Tool)
+	}
+	return err
 }
 
 // ReadsNativeAtlasDir reports whether format selects a native Atlas directory

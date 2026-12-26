@@ -113,6 +113,12 @@ type Naming struct {
 	LiveKeys LiveKeys
 	// NameFolding is [Scope.NameFolding] for a caller that holds no Scope.
 	NameFolding catalog.NameFolding
+	// EverySchema reports that the connection names no schema, for a caller
+	// that counts a pattern from DefaultSchema all the same. No schema is
+	// bound then, and a pattern names a schema as it names an object.
+	EverySchema bool
+	// OtherNames are further names of the schema DefaultSchema names.
+	OtherNames []string
 }
 
 // ConnectionNaming is the Naming of a state read over the connection info
@@ -127,6 +133,16 @@ func ConnectionNaming(info catalog.ServerInfo) Naming {
 		Dialect:       info.Dialect,
 		NameFolding:   info.NameFolding,
 	}
+}
+
+// NativeNaming is [ConnectionNaming] for the native migration commands, which
+// count a pattern from the connection's schema on every URL. The realm-relative
+// count is the Atlas contract `ptah-compat` takes from a URL that names no
+// schema.
+func NativeNaming(info catalog.ServerInfo) Naming {
+	naming := ConnectionNaming(info)
+	naming.RealmRelative, naming.EverySchema = false, naming.RealmRelative
+	return naming
 }
 
 // patternScope is the schema a pattern's parts are counted against: nothing
@@ -145,7 +161,7 @@ func (e Exclusion) Desired(db *schemamodel.Database, naming Naming) (*schemamode
 		return db, ExcludeReport{}, nil
 	}
 	return excludeGenerated(e.selections, db, e.patterns, naming.DefaultSchema,
-		generatedTarget{patternScope: naming.patternScope(), dialect: naming.Dialect, nameFolding: naming.NameFolding}, naming.LiveKeys, featureselect.Bindings{})
+		generatedTarget{patternScope: naming.patternScope(), dialect: naming.Dialect, nameFolding: naming.NameFolding, bound: naming.boundSchema()}, naming.LiveKeys, featureselect.Bindings{})
 }
 
 // Observed returns a copy of db without the objects the selectors name, as
@@ -154,7 +170,7 @@ func (e Exclusion) Observed(db *catalog.Database, naming Naming) (*catalog.Datab
 	if !e.Excludes() {
 		return db, ExcludeReport{}, nil
 	}
-	target := databaseTarget{dialect: naming.Dialect, nameFolding: naming.NameFolding}
+	target := databaseTarget{dialect: naming.Dialect, nameFolding: naming.NameFolding, bound: naming.boundSchema()}
 	if e.comparison != nil && naming.Dialect != "" {
 		rules, err := e.comparison.ComparisonRules(naming.Dialect)
 		if err != nil {
