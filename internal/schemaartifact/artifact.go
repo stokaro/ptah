@@ -24,6 +24,7 @@ import (
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/pathguard"
+	"ptah.run/internal/sourceerr"
 )
 
 const (
@@ -280,7 +281,9 @@ func Pull(ctx context.Context, client *ociartifact.Client, reference string, voc
 	}
 	pulled, err := client.Pull(ctx, reference, pullOptions())
 	if err != nil {
-		return Artifact{}, err
+		// A fetch failure means the source was never read. A refusal from
+		// validatePulled below is about the fetched content instead.
+		return Artifact{}, sourceerr.Unreadable(err)
 	}
 	return validatePulled(ctx, pulled, vocabulary, hcl)
 }

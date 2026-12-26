@@ -1,6 +1,8 @@
 package schema_test
 
 import (
+	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -94,15 +96,102 @@ func TestSchemaValidateSingleProblemReadsAsOne(t *testing.T) {
 	c.Assert(out, qt.Not(qt.Contains), "1 structural problems")
 }
 
-// TestSchemaValidateReportsAnUnreadableSourceRatherThanPassing is the control
-// for the loader: a source that cannot be read is not a clean schema.
-func TestSchemaValidateReportsAnUnreadableSourceRatherThanPassing(t *testing.T) {
+// TestSchemaValidateMissingSourceExitsTwo is the control for the loader: a
+// source that cannot be read is a failure to perform validation, not a schema
+// finding, and it is reported once however many dialects were named.
+func TestSchemaValidateMissingSourceExitsTwo(t *testing.T) {
 	c := qt.New(t)
 
-	out, code := validateExitCode(c, "--schema-file", "/nonexistent/schema.sql", "--dialect", "postgres")
+	out, code := validateExitCode(c, "--schema-file", "/nonexistent/schema.sql",
+		"--dialect", "postgres", "--dialect", "mysql")
+
+	c.Assert(code, qt.Equals, 2)
+	c.Assert(out, qt.Contains, "error: error parsing schema file: schema file does not exist:")
+	c.Assert(out, qt.Not(qt.Contains), "structural problem")
+	c.Assert(strings.Count(out, "error:"), qt.Equals, 1)
+}
+
+// TestSchemaValidateMissingRootDirExitsTwo holds the same contract for a Go
+// entity root: a directory that does not exist is a failure to run the check.
+func TestSchemaValidateMissingRootDirExitsTwo(t *testing.T) {
+	c := qt.New(t)
+	absent := filepath.Join(t.TempDir(), "absentdir")
+
+	out, code := validateExitCode(c, "--root-dir", absent, "--dialect", "postgres")
+
+	c.Assert(code, qt.Equals, 2)
+	c.Assert(out, qt.Contains, "error: directory does not exist:")
+	c.Assert(out, qt.Not(qt.Contains), "structural problem")
+}
+
+// TestSchemaValidateMissingPathBeforeExtensionCheckExitsTwo holds the ordering
+// in the loader: a path that does not exist is reported as a missing source
+// before the extension is judged, so a missing directory and a missing file
+// with an unknown extension both exit 2.
+func TestSchemaValidateMissingPathBeforeExtensionCheckExitsTwo(t *testing.T) {
+	rows := []struct {
+		name string
+		file string
+	}{
+		{name: "missing directory", file: "absentdir"},
+		{name: "missing unsupported extension", file: "absent.txt"},
+	}
+
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			absent := filepath.Join(t.TempDir(), row.file)
+
+			out, code := validateExitCode(c, "--schema-file", absent, "--dialect", "postgres")
+
+			c.Assert(code, qt.Equals, 2)
+			c.Assert(out, qt.Contains, "error: error parsing schema file: schema file does not exist:")
+			c.Assert(out, qt.Not(qt.Contains), "unsupported schema file extension")
+			c.Assert(out, qt.Not(qt.Contains), "structural problem")
+		})
+	}
+}
+
+// TestSchemaValidateMissingImportedFileExitsTwo holds the SQL import half: a
+// file named by an `atlas:import` directive that does not exist was never
+// read, so the run exits 2 rather than reporting a schema finding.
+func TestSchemaValidateMissingImportedFileExitsTwo(t *testing.T) {
+	c := qt.New(t)
+	path := writeSchemaSQLFile(c, t.TempDir(), "main.sql", "-- atlas:import ./gone.sql\n")
+
+	out, code := validateExitCode(c, "--schema-file", path, "--dialect", "postgres")
+
+	c.Assert(code, qt.Equals, 2)
+	c.Assert(out, qt.Contains, `atlas:import "./gone.sql": schema file does not exist:`)
+	c.Assert(out, qt.Not(qt.Contains), "structural problem")
+}
+
+// TestSchemaValidateUnparseableSourceStaysAFinding holds the other half: a source
+// that was read and refused by its parser is a finding about the schema, so the
+// run reports it and exits 1.
+func TestSchemaValidateUnparseableSourceStaysAFinding(t *testing.T) {
+	c := qt.New(t)
+	path := writeSchemaSQLFile(c, t.TempDir(), "broken.sql", "CREATE TABLE (\n")
+
+	out, code := validateExitCode(c, "--schema-file", path, "--dialect", "postgres")
 
 	c.Assert(code, qt.Equals, 1)
 	c.Assert(out, qt.Contains, "postgres: source:")
+	c.Assert(out, qt.Contains, "1 structural problem")
+}
+
+// TestSchemaValidateUnreachableArtifactExitsTwo holds the artifact half: an OCI
+// schema artifact that cannot be fetched ends the run as an error, not as a
+// structural problem. Port 1 refuses the connection immediately.
+func TestSchemaValidateUnreachableArtifactExitsTwo(t *testing.T) {
+	c := qt.New(t)
+
+	out, code := validateExitCode(c, "--schema-file", "oci://127.0.0.1:1/x:y",
+		"--dialect", "postgres", "--plain-http")
+
+	c.Assert(code, qt.Equals, 2)
+	c.Assert(out, qt.Contains, "error: resolve schema artifact:")
+	c.Assert(out, qt.Not(qt.Contains), "structural problem")
 }
 
 // TestSchemaValidateAcceptsAFunctionalIndex is the fixture the package-level

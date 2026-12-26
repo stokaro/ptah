@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/schemafile"
+	"ptah.run/internal/sourceerr"
 )
 
 // writeImportTree writes one file of an import fixture, creating the
@@ -212,4 +213,20 @@ func TestLoadPathRefusesAnUnusableImport_FailurePath(t *testing.T) {
 			c.Assert(db, qt.IsNil)
 		})
 	}
+}
+
+// TestLoadPathMarksAMissingImportedFileUnreadable pins the branch that keeps
+// "the import was never read" apart from "the import was read and refused": a
+// missing file behind an `atlas:import` directive is marked unreadable, so
+// `schema validate` ends the run with exit 2 instead of reporting a schema
+// finding.
+func TestLoadPathMarksAMissingImportedFileUnreadable(t *testing.T) {
+	c := qt.New(t)
+	main := writeImportTree(c, c.TempDir(), "main.sql", "-- atlas:import ./gone.sql\n")
+
+	db, err := schemafile.LoadPath(t.Context(), main, schemafile.Options{YAML: builtintest.Runtime().YAML(), SQL: builtintest.Runtime().SQL(), HCL: builtintest.Runtime().HCL()})
+
+	c.Assert(sourceerr.IsUnreadable(err), qt.IsTrue)
+	c.Assert(err, qt.ErrorMatches, `(?s).*atlas:import "\./gone\.sql": schema file does not exist.*`)
+	c.Assert(db, qt.IsNil)
 }

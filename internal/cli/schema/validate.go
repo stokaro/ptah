@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemavalidate"
 	"ptah.run/internal/servertarget"
+	"ptah.run/internal/sourceerr"
 	"ptah.run/internal/sqlschema"
 )
 
@@ -163,6 +164,15 @@ func runSchemaValidate(cmd *cobra.Command, opts schemaValidateOptions) error {
 		if err != nil {
 			if cmd.Context().Err() != nil {
 				return cmdutil.Fail(cmd, cmd.Context().Err())
+			}
+			// A source that was never read -- a missing or unreadable path, or
+			// an artifact that could not be fetched -- is a failure to perform
+			// validation (exit 2), not a finding about the schema. Returning
+			// here reports it once whatever the number of targets. A source
+			// that was read and refused by its parser stays a finding below:
+			// it can parse for one dialect and fail for another.
+			if sourceerr.IsUnreadable(err) {
+				return cmdutil.Fail(cmd, err)
 			}
 			problems = append(problems, schemavalidate.Problem{
 				Dialect: dialect,
