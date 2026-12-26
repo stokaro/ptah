@@ -1234,6 +1234,10 @@ func (r *renderer) renderPtahConstraint(slot ownerSlot, constraint schemamodel.C
 	}
 	r.stringAttr(2, "on_delete", constraint.OnDelete)
 	r.stringAttr(2, "on_update", constraint.OnUpdate)
+	if constraint.Deferrable {
+		r.rawAttr(2, "deferrable", "true")
+	}
+	r.stringAttr(2, "initially", constraint.Initially)
 	r.stringAttr(2, "comment", constraint.Comment)
 	if constraint.Disabled {
 		r.rawAttr(2, "disabled", "true")

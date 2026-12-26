@@ -1202,6 +1202,10 @@ func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Bloc
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
+	deferrable, initially, err := p.parseDeferral(block, "constraint")
+	if err != nil {
+		return schemamodel.Constraint{}, err
+	}
 	constraint := schemamodel.Constraint{
 		StructName:      table.StructName,
 		Name:            block.Labels[0],
@@ -1220,6 +1224,8 @@ func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Bloc
 		WithoutOverlaps: withoutOverlaps,
 		Period:          period,
 		Disabled:        disabled,
+		Deferrable:      deferrable,
+		Initially:       initially,
 	}
 	if err := temporalkeys.CheckConstraint(constraint); err != nil {
 		return schemamodel.Constraint{}, p.blockError(block, "%v", err)
@@ -1774,7 +1780,7 @@ func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error)
 	if err := p.rejectUnsupportedForeignKeyAttrs(block); err != nil {
 		return foreignKeySpec{}, err
 	}
-	deferrable, initially, err := p.parseForeignKeyDeferral(block)
+	deferrable, initially, err := p.parseDeferral(block, "foreign_key")
 	if err != nil {
 		return foreignKeySpec{}, err
 	}
@@ -1846,16 +1852,17 @@ func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error)
 	return spec, nil
 }
 
-// parseForeignKeyDeferral reads the two attributes that decide when a foreign
-// key is checked.
+// parseDeferral reads the two attributes that decide when a foreign_key or a
+// constraint block's constraint is checked. kind is the block, as an error
+// names it.
 //
 // `initially` implies `deferrable`, because INITIALLY DEFERRED on a constraint
 // that is not deferrable is not a thing an engine accepts, and a file writing
 // only the timing plainly means the check to be deferrable. The reverse is not
 // implied: `deferrable = true` alone is legal and means the check CAN be
 // deferred while still running immediately by default.
-func (p *parser) parseForeignKeyDeferral(block *hclsyntax.Block) (deferrable bool, initially string, err error) {
-	deferrable, err = p.boolAttr(block, "deferrable", "foreign_key", false)
+func (p *parser) parseDeferral(block *hclsyntax.Block, kind string) (deferrable bool, initially string, err error) {
+	deferrable, err = p.boolAttr(block, "deferrable", kind, false)
 	if err != nil {
 		return false, "", err
 	}
@@ -1864,7 +1871,7 @@ func (p *parser) parseForeignKeyDeferral(block *hclsyntax.Block) (deferrable boo
 	case "", "deferred", "immediate":
 	default:
 		return false, "", p.blockError(block,
-			"foreign_key %q initially %q is neither deferred nor immediate", block.Labels[0], initially)
+			"%s %q initially %q is neither deferred nor immediate", kind, block.Labels[0], initially)
 	}
 	if initially != "" {
 		deferrable = true
@@ -2265,6 +2272,8 @@ func (p *parser) rejectUnsupportedConstraintAttrs(block *hclsyntax.Block) error 
 		"on_update":        true,
 		"comment":          true,
 		"disabled":         true,
+		"deferrable":       true,
+		"initially":        true,
 	}, "constraint")
 }
 

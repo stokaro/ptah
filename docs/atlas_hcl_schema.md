@@ -79,8 +79,10 @@ current schema IR:
   `granularity` in a nested `platform "clickhouse"` block, and the Ptah `ops`
   parity extension preserves the Go annotation operator class
 - Ptah `constraint` blocks when complete annotation metadata cannot fit the
-  Atlas-native `check`, `unique`, `primary_key`, or `foreign_key` shape; on
-  PostgreSQL one also reads and writes `without_overlaps` and `period`
+  Atlas-native `check`, `unique`, `primary_key`, or `foreign_key` shape, such
+  as a multi-column foreign key with a comment; one reads and writes
+  `deferrable` and `initially` as a `foreign_key` block does, and on
+  PostgreSQL also `without_overlaps` and `period`
 - Ptah `exclude` blocks within a table for PostgreSQL exclusion constraints,
   with `name`, `using`, `elements` and optional `condition`, `deferrable`,
   `initially`, `comment` and `requires`
