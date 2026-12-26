@@ -839,9 +839,14 @@ document, the server details, the revision row and the
 part of it, so the values are taken out of its answer too. The names in front of
 the first value stay readable.
 
-A value is a string, a number, an argument of a call, or what a `PASSWORD` or
-`IDENTIFIED BY` clause gives, in double quotes or without quotes too. When Ptah
-finds no such value, it shows only the first words of the statement:
+A string, a number and an argument of a call are values. So is a word in double
+quotes or without quotes that one of these gives:
+
+- a `PASSWORD` clause, or an `IDENTIFIED` clause with `BY`, `AS` or `USING`;
+- an option whose name holds `password`, `secret`, `token` or `key`, with an `=`
+  or in an `OPTIONS` list, such as `SECRET = ...`.
+
+When Ptah finds no value, it shows only the first words of the statement:
 
 ```text illustration
 GRANT ***
@@ -852,6 +857,8 @@ GRANT ***
 - In the comments that open the file, with an empty line after them, it marks
   every statement of the file.
 - A statement without the comment is shown in full.
+- A secret without quotes in any other place is shown when the statement has a
+  value elsewhere. Write a secret as a string.
 - The migration file still holds the value. A project file can fill it in from
   the environment through a
   [template directory](../../atlas/project-config/#template-directory-data-source).
