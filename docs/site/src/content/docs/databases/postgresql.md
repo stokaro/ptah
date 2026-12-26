@@ -3977,9 +3977,17 @@ so a table declared as `Readings` would otherwise not be found.
 A table that already exists and becomes a hypertable gets the same call after
 the statements that create or change its columns.
 
-`chunk_interval` is optional and is kept in the server's own spelling, because
-that is what `timescaledb_information.dimensions` reports back: an omitted one
-takes TimescaleDB's default, which is 7 days for a `timestamptz` column.
+`chunk_interval` is optional and takes an interval in PostgreSQL's input form,
+such as `1 hour`, `90 minutes`, `1 week` or `1 month`, or in the short form
+`1h` or `7d`. The server reports the same interval in its own form, such as
+`01:00:00`, `7 days` or `30 days`, and `timescaledb_information.dimensions`
+returns that form. Ptah compares the two as intervals, not as text, so an equal
+interval in either form is not a change: `1 hour` matches `01:00:00`, and
+`1 week` matches `7 days`. TimescaleDB counts a month as 30 days and a year as
+360 days, so `1 month` matches `30 days`. A different interval is still a
+change. A spelling Ptah cannot read as an interval, such as an ISO 8601 duration
+like `PT1H`, is compared as text. An omitted interval takes TimescaleDB's
+default, which is 7 days for a `timestamptz` column, and is never compared.
 
 **`create_default_indexes => FALSE` is not a preference.** The call creates an
 index on the dimension unless told not to, and nothing declared it — measured on
