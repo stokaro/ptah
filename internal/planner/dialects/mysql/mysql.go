@@ -325,8 +325,7 @@ func (p *Planner) addSelfReferencingForeignKeys(
 		if parsed != nil {
 			fkRef := astForeignKeyReference(parsed)
 			fkRef.Table = tablelookup.WrittenReference(declaredTables, table, fkRef.Table, scope)
-			fkRef.OnDelete = selfRefFK.OnDelete
-			fkRef.OnUpdate = selfRefFK.OnUpdate
+			modelast.WithSelfReferenceClauses(fkRef, selfRefFK)
 			result = append(result, p.createForeignKeyAlterStatement(table.QualifiedName(), selfReferencingForeignKeyName(table.Name, selfRefFK), []string{selfRefFK.FieldName}, fkRef))
 		}
 	}
@@ -2274,12 +2273,15 @@ func declaredForeignKeys(diff *difftypes.SchemaDiff) []affectedForeignKey {
 			// constraint by writing into it, so a shared one would be renamed
 			// under every key that followed.
 			ref: &ast.ForeignKeyRef{
-				Table:    declared.ForeignTable,
-				Column:   declared.ForeignColumn,
-				Columns:  declared.ForeignColumns,
-				OnDelete: declared.OnDelete,
-				OnUpdate: declared.OnUpdate,
-				Match:    declared.Match,
+				Table:       declared.ForeignTable,
+				Column:      declared.ForeignColumn,
+				Columns:     declared.ForeignColumns,
+				OnDelete:    declared.OnDelete,
+				OnUpdate:    declared.OnUpdate,
+				Match:       declared.Match,
+				Deferrable:  declared.Deferrable,
+				Initially:   declared.Initially,
+				NotEnforced: declared.NotEnforced,
 			},
 		})
 	}

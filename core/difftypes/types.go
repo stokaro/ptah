@@ -3410,8 +3410,15 @@ type ForeignKeyDeclaration struct {
 	OnDelete string
 	OnUpdate string
 	// Match is the MATCH type, empty for MATCH SIMPLE. A key rebuilt around
-	// a change to one of its columns keeps it (stokaro/ptah#3853).
+	// a change to one of its columns keeps it (stokaro/ptah#3853), and keeps
+	// its deferral and its enforcement with it.
 	Match string
+	// Deferrable and Initially are the deferral of the key's check, as
+	// [schemamodel.Constraint] holds them.
+	Deferrable bool
+	Initially  string
+	// NotEnforced reports a key the server keeps and does not check.
+	NotEnforced bool
 }
 
 // ForeignKeyDeclarationsOf enumerates every foreign key db declares, from all
@@ -3475,6 +3482,9 @@ func appendFieldForeignKeys(
 			OnDelete:       field.OnDelete,
 			OnUpdate:       field.OnUpdate,
 			Match:          field.ForeignKeyMatch,
+			Deferrable:     field.Deferrable,
+			Initially:      field.Initially,
+			NotEnforced:    field.ForeignKeyNotEnforced,
 		})
 	}
 	return declarations
@@ -3513,6 +3523,10 @@ func appendSelfReferencingForeignKeys(
 				ForeignColumns: append([]string(nil), reference.Columns...),
 				OnDelete:       foreignKey.OnDelete,
 				OnUpdate:       foreignKey.OnUpdate,
+				Match:          foreignKey.Match,
+				Deferrable:     foreignKey.Deferrable,
+				Initially:      foreignKey.Initially,
+				NotEnforced:    foreignKey.NotEnforced,
 			})
 		}
 	}
@@ -3534,6 +3548,9 @@ func appendTableForeignKeys(declarations []ForeignKeyDeclaration, db *schemamode
 			OnDelete:       constraint.OnDelete,
 			OnUpdate:       constraint.OnUpdate,
 			Match:          constraint.Match,
+			Deferrable:     constraint.Deferrable,
+			Initially:      constraint.Initially,
+			NotEnforced:    constraint.NotEnforced,
 		})
 	}
 	return declarations

@@ -2073,4 +2073,12 @@ type SelfReferencingFK struct {
 	ForeignKeyName string // Name of the foreign key constraint (e.g., "fk_users_parent")
 	OnDelete       string // ON DELETE action (CASCADE, SET NULL, RESTRICT, NO ACTION)
 	OnUpdate       string // ON UPDATE action (CASCADE, SET NULL, RESTRICT, NO ACTION)
+
+	// Match, Deferrable, Initially and NotEnforced are the clauses the field
+	// declares for its key, as [Field.ForeignKeyMatch], [Field.Deferrable],
+	// [Field.Initially] and [Field.ForeignKeyNotEnforced] hold them.
+	Match       string
+	Deferrable  bool
+	Initially   string
+	NotEnforced bool
 }
