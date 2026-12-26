@@ -707,6 +707,7 @@ func computeApplyPlan(
 		Include:               opts.Include,
 		IncludeSource:         opts.IncludeSource,
 		Exclude:               opts.Exclude,
+		ExcludeSources:        opts.ExcludeSources,
 		DefaultSchema:         conn.Info().Schema,
 		RealmRelativePatterns: ConnectionIsRealmScoped(conn.Info()),
 		Selections:            opts.Runtime.Selections(),

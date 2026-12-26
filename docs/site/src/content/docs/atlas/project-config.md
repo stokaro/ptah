@@ -501,10 +501,16 @@ subtract afterward. See
 A `false` value in `env.schema.mode` leaves the kinds of object the setting
 covers out of both sides of every comparison the env's commands make. Nothing
 is planned for them: a declared one is not created, and one the database holds
-is not dropped. `schema clean` keeps them, and `schema inspect` does not
-describe them. `true`, or no value, is what Ptah does without the setting,
-which is to manage the kind. The native verbs that read the env apply the same
-settings.
+is not dropped. `schema inspect` does not describe them. `true`, or no value, is
+what Ptah does without the setting, which is to manage the kind. The native
+verbs that read the env apply the same settings.
+
+`schema clean` drops none of them on its own. An object that lives on another
+one goes with it, because the server drops the two together: under
+`triggers = false`, a dropped table takes its triggers, and under
+`objects = false` it takes the sequences its columns own. A cleanup that would
+drop an object that a kept one depends on, such as a table under a view with
+`views = false`, is refused.
 
 | Setting | What `false` leaves out |
 | --- | --- |

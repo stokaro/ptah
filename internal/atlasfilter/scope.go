@@ -51,6 +51,14 @@ type Scope struct {
 	// Exclude subtracts Atlas-style exclude patterns from the positive
 	// selection.
 	Exclude []string
+	// ExcludeSources names where the run read each Exclude selector. A
+	// selector a project setting stands for leaves its objects out as a
+	// written one does, and no kept object is refused for depending on what it
+	// leaves out: `types = false` beside `--include orders` keeps the change of
+	// a table that uses a domain, where an operator who wrote an exclusion of
+	// that domain is told that the table needs it. Nil reads every selector as
+	// written.
+	ExcludeSources ExcludeSources
 	// Bindings are the tables each standalone feature object binds, captured
 	// from both comparison sides with [featureselect.CaptureBindings]. An
 	// object binding tables is kept when the scope selects every one of them,
@@ -498,12 +506,14 @@ func (s ExcludeSources) Imply(values ...string) {
 	s.Add(impliedSource, values...)
 }
 
-// Written returns the selectors of unmatched that the operator wrote. A
+// Written returns the selectors of selectors that the operator wrote. A
 // setting such as `types = false` leaves a kind out wherever the project
 // reaches, and a target that holds no object of the kind says nothing about
-// it, so the selector it stands for is neither warned about nor refused.
-func (s ExcludeSources) Written(unmatched []string) []string {
-	return slices.DeleteFunc(slices.Clone(unmatched), func(selector string) bool {
+// it, so the selector it stands for is neither warned about nor refused where
+// it matched nothing, and no kept object is refused for needing what it leaves
+// out ([Scope.ExcludeSources]).
+func (s ExcludeSources) Written(selectors []string) []string {
+	return slices.DeleteFunc(slices.Clone(selectors), func(selector string) bool {
 		return s[selector] == impliedSource
 	})
 }
@@ -735,15 +745,22 @@ func ScopeGeneratedSelectionReport(
 	return scopeReport(db, scope, ExcludeGeneratedScopeReport, project, validateGeneratedScope, nil)
 }
 
+// scopedStates are the steps of one projection, for its validation: the state
+// before it, the positive selection of it, that selection without what a
+// written exclusion leaves out, and the final result, without what a project
+// setting leaves out as well (see [Scope.ExcludeSources]).
+type scopedStates[T any] struct {
+	original, projected, written, final *T
+}
+
 // scopeReport is the composition order both projections follow, with the three
 // state-specific steps supplied by the caller: exclude the state, project the
 // positive selection onto it, and validate the result for cross-scope
 // dependencies. The two states share every decision in between, so they share
 // one body.
 //
-// validate receives the state, its projection before the exclusion and the
-// final result, so it can tell a table the exclusion left out from one the
-// positive selection did not pick. held lists the database and relation names
+// validate receives the [scopedStates], so it can tell a table the exclusion
+// left out from one the positive selection did not pick. held lists the database and relation names
 // a state holds, which a folded selector is refused for meeting two of
 // ([refuseFoldedNamesakes]); nil asks nothing, as for a generated state, whose
 // two spellings of one name the comparison refuses before any selection.
@@ -752,7 +769,7 @@ func scopeReport[T any](
 	scope Scope,
 	exclude func(*T, Scope) (*T, ExcludeReport, error),
 	project func(*scopeSelection, *T) (*T, error),
-	validate func(original, projected, final *T, selection *scopeSelection) error,
+	validate func(states scopedStates[T], selection *scopeSelection) error,
 	held func(*T) []heldName,
 ) (*T, ScopeReports, error) {
 	if !scope.Positive() {
@@ -788,7 +805,16 @@ func scopeReport[T any](
 	if err != nil {
 		return nil, ScopeReports{}, err
 	}
-	if err := validate(db, projected, final, selection); err != nil {
+	written := final
+	if patterns := scope.ExcludeSources.Written(scope.Exclude); len(patterns) < len(scope.Exclude) {
+		narrowed := scope
+		narrowed.Exclude = patterns
+		if written, _, err = exclude(projected, narrowed); err != nil {
+			return nil, ScopeReports{}, err
+		}
+	}
+	states := scopedStates[T]{original: db, projected: projected, written: written, final: final}
+	if err := validate(states, selection); err != nil {
 		return nil, ScopeReports{}, err
 	}
 	return final, ScopeReports{

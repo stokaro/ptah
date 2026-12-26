@@ -524,6 +524,7 @@ func scopeInspectSchema(
 		Include:               opts.Include,
 		IncludeSource:         opts.IncludeSource,
 		Exclude:               opts.Exclude,
+		ExcludeSources:        opts.ExcludeSources,
 		DefaultSchema:         info.Schema,
 		RealmRelativePatterns: ConnectionIsRealmScoped(info),
 		Dialect:               info.Dialect,

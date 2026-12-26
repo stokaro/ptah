@@ -39,7 +39,11 @@ func (d scopeDiagnostics) err() error {
 // `--schemas` and without it. Diagnosed, the key a first apply created was
 // refused on the next run, which reads it back from the database
 // (stokaro/ptah#6851).
-func validateGeneratedScope(original, projected, final *schemamodel.Database, selection *scopeSelection) error {
+//
+// A function, a relation in a body, or a type that a project setting leaves
+// out is not diagnosed either; see [Scope.ExcludeSources].
+func validateGeneratedScope(states scopedStates[schemamodel.Database], selection *scopeSelection) error {
+	original, projected, written, final := states.original, states.projected, states.written, states.final
 	diagnostics := make(scopeDiagnostics)
 	keptByStruct := generatedTableByStruct(final.Tables)
 
@@ -48,9 +52,9 @@ func validateGeneratedScope(original, projected, final *schemamodel.Database, se
 		projected: newGeneratedRelations(projected, selection.names),
 		final:     newGeneratedRelations(final, selection.names),
 	}, diagnostics)
-	validateGeneratedFunctions(original, final, diagnostics)
-	validateGeneratedBodies(original, final, diagnostics)
-	validateGeneratedTypes(original, final, selection, diagnostics)
+	validateGeneratedFunctions(original, written, final, diagnostics)
+	validateGeneratedBodies(original, written, final, diagnostics)
+	validateGeneratedTypes(original, written, final, selection, diagnostics)
 	return diagnostics.err()
 }
 
@@ -110,9 +114,9 @@ func reportGeneratedTableDependency(
 	}
 }
 
-func validateGeneratedFunctions(original, final *schemamodel.Database, diagnostics scopeDiagnostics) {
-	keptFunctions := make(map[string]struct{}, len(final.Functions))
-	for _, function := range final.Functions {
+func validateGeneratedFunctions(original, written, final *schemamodel.Database, diagnostics scopeDiagnostics) {
+	keptFunctions := make(map[string]struct{}, len(written.Functions))
+	for _, function := range written.Functions {
 		keptFunctions[function.Name] = struct{}{}
 	}
 	originalFunctions := make(map[string]struct{}, len(original.Functions))
@@ -134,8 +138,8 @@ func validateGeneratedFunctions(original, final *schemamodel.Database, diagnosti
 // validateGeneratedBodies checks view, materialized view, and trigger bodies
 // of the selection for references to relations the selection dropped. Bodies
 // are free SQL, so the check is a conservative identifier scan.
-func validateGeneratedBodies(original, final *schemamodel.Database, diagnostics scopeDiagnostics) {
-	dropped := droppedGeneratedRelations(original, final)
+func validateGeneratedBodies(original, written, final *schemamodel.Database, diagnostics scopeDiagnostics) {
+	dropped := droppedGeneratedRelations(original, written)
 	for _, view := range final.Views {
 		reportBodyReferences("view", view.Name, view.Body, dropped, diagnostics)
 	}
@@ -150,16 +154,16 @@ func validateGeneratedBodies(original, final *schemamodel.Database, diagnostics 
 // droppedGeneratedRelations maps display names of tables, views, and
 // materialized views that the selection dropped, keyed by the bare name the
 // identifier scan looks for.
-func droppedGeneratedRelations(original, final *schemamodel.Database) map[string]string {
+func droppedGeneratedRelations(original, written *schemamodel.Database) map[string]string {
 	kept := make(map[string]struct{})
-	for _, table := range final.Tables {
+	for _, table := range written.Tables {
 		kept[table.Name] = struct{}{}
 	}
-	for _, view := range final.Views {
+	for _, view := range written.Views {
 		_, name := splitQualified(view.Name)
 		kept[name] = struct{}{}
 	}
-	for _, view := range final.MaterializedViews {
+	for _, view := range written.MaterializedViews {
 		_, name := splitQualified(view.Name)
 		kept[name] = struct{}{}
 	}
@@ -199,7 +203,7 @@ func reportBodyReferences(
 // validateGeneratedTypes refuses projections whose kept columns use a type
 // object (enum, domain, composite type, range) that the selection dropped.
 func validateGeneratedTypes(
-	original, final *schemamodel.Database,
+	original, written, final *schemamodel.Database,
 	selection *scopeSelection,
 	diagnostics scopeDiagnostics,
 ) {
@@ -212,11 +216,11 @@ func validateGeneratedTypes(
 	}
 	for _, enum := range original.Enums {
 		schema, name := enumIdentity(enum.Schema, enum.Name)
-		if !generatedEnumKept(final.Enums, schema, name) {
+		if !generatedEnumKept(written.Enums, schema, name) {
 			report("enum", schema, name)
 		}
 	}
-	reportDroppedOwnerTypes(original.FeatureObjects, final.FeatureObjects, report)
+	reportDroppedOwnerTypes(original.FeatureObjects, written.FeatureObjects, report)
 }
 
 func generatedEnumKept(enums []schemamodel.Enum, schema, name string) bool {
@@ -232,9 +236,10 @@ func generatedEnumKept(enums []schemamodel.Enum, schema, name string) bool {
 // validateDatabaseScope refuses projections where a selected introspected
 // table has a foreign key to a table the positive selection dropped, or where
 // kept columns use a type object the selection dropped. A key into a table the
-// exclusion alone left out is kept out of scope, as [validateGeneratedScope]
-// says.
-func validateDatabaseScope(original, projected, final *catalog.Database, selection *scopeSelection) error {
+// exclusion alone left out is kept out of scope, and so is a type a project
+// setting leaves out, as [validateGeneratedScope] says.
+func validateDatabaseScope(states scopedStates[catalog.Database], selection *scopeSelection) error {
+	original, projected, final := states.original, states.projected, states.final
 	diagnostics := make(scopeDiagnostics)
 	kept := make(map[tableIdentity]struct{}, len(final.Tables))
 	for _, table := range final.Tables {
@@ -269,14 +274,14 @@ func validateDatabaseScope(original, projected, final *catalog.Database, selecti
 				ownerName, foreignName, foreignName)
 		}
 	}
-	validateDatabaseTypes(original, final, selection, diagnostics)
+	validateDatabaseTypes(original, states.written, final, selection, diagnostics)
 	return diagnostics.err()
 }
 
 // validateDatabaseTypes refuses projections whose kept columns reference an
 // introspected type object the selection dropped.
 func validateDatabaseTypes(
-	original, final *catalog.Database,
+	original, written, final *catalog.Database,
 	selection *scopeSelection,
 	diagnostics scopeDiagnostics,
 ) {
@@ -288,14 +293,14 @@ func validateDatabaseTypes(
 		}
 	}
 	for _, enum := range original.Enums {
-		if !databaseEnumKept(final.Enums, enum.Schema, enum.Name) {
+		if !databaseEnumKept(written.Enums, enum.Schema, enum.Name) {
 			report("enum", enum.Schema, enum.Name)
 		}
 	}
 	// The kinds validateGeneratedTypes asks about. A type the selection
 	// dropped while a kept column still uses it described a table the
 	// description cannot create.
-	reportDroppedOwnerTypes(original.FeatureObjects, final.FeatureObjects, report)
+	reportDroppedOwnerTypes(original.FeatureObjects, written.FeatureObjects, report)
 }
 
 func databaseEnumKept(enums []catalog.Enum, schema, name string) bool {

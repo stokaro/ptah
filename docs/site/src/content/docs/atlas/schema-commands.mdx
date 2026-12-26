@@ -2374,7 +2374,9 @@ Whether a failed scoped plan undoes its earlier drops depends on the server:
 An implicit sequence is not independently selectable: including it without its
 owning table, or excluding it while the table remains selected, is refused
 before cleanup mutates the database. Select or exclude the owning table so the
-child sequence rides with the same decision.
+child sequence rides with the same decision. `objects = false` in an env's
+`schema.mode` is no such exclusion: the sequence goes with its table, and a
+sequence no table owns stays.
 
 An `--exclude` selector that names no object the plan drops by name is refused
 before anything is dropped, a dry run included, as `schema apply` refuses one:

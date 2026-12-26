@@ -866,14 +866,15 @@ func diffResolvedStates(
 
 	defaultSchema, realmRelative := diffPatternScope(dialect, fromState, toState)
 	scope := atlasfilter.Scope{
-		Schemas:       prepared.schemas,
-		Include:       opts.Include,
-		IncludeSource: opts.IncludeSource,
-		Exclude:       slices.Concat(opts.Exclude, opts.ImplicitExclude),
-		DefaultSchema: defaultSchema,
-		Selections:    opts.Runtime.Selections(),
-		Dialect:       dialect,
-		NameFolding:   diffNameFolding(fromState, toState),
+		Schemas:        prepared.schemas,
+		Include:        opts.Include,
+		IncludeSource:  opts.IncludeSource,
+		Exclude:        slices.Concat(opts.Exclude, opts.ImplicitExclude),
+		ExcludeSources: opts.ExcludeSources,
+		DefaultSchema:  defaultSchema,
+		Selections:     opts.Runtime.Selections(),
+		Dialect:        dialect,
+		NameFolding:    diffNameFolding(fromState, toState),
 	}
 	scope.RealmRelativePatterns = realmRelative
 	scope.Bindings, err = scopeBindings(ctx, opts.Runtime, dialect, prepared.identifiers, scope, generatedSide(fromState.Schema), databaseSide(fromState.DB),

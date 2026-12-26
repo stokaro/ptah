@@ -83,6 +83,68 @@ func TestSchemaCleanScopeRefusesExcludingAnExplicitSchemaSequenceFromItsDefaultS
 		`owned sequence "app\.users_id_seq" cannot be excluded while its owning table "app\.users" is selected; exclude the table instead`)
 }
 
+// `objects = false` of a schema mode leaves out every sequence, and the
+// selector it stands for names an owned one with the others. The database
+// drops that sequence with its table, so a cleanup of the table takes it, and
+// a sequence no table owns stays. Nobody wrote the exclusion, so nothing asks
+// for the owned sequence to be kept.
+func TestSchemaCleanScopeTakesAnOwnedSequenceAModeSettingLeavesOut(t *testing.T) {
+	c := qt.New(t)
+	const everySequence = "*[type=sequence]"
+	plan := schemaCleanDefaultSchemaOwnershipPlan()
+	plan = plan.WithObjects(append(plan.Objects, schemaclean.Object{Type: schemaclean.ObjectTypeSequence, Schema: "app", Name: "free"}), "postgres")
+	implied := atlasfilter.ExcludeSources{}
+	implied.Imply(everySequence)
+
+	got, _, err := scopeAtlasSchemaCleanPlan(plan, atlasfilter.Scope{
+		Selections: ownerSelections(), Exclude: []string{everySequence}, ExcludeSources: implied, DefaultSchema: "app",
+	}, "postgres")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(cleanedNames(got), qt.DeepEquals, []string{"users_id_seq", "users"})
+}
+
+// An implied exclusion of the owned sequences does not make a written one of
+// the same sequence harmless: the written one asks for the sequence to be kept.
+func TestSchemaCleanScopeRefusesAWrittenExclusionBesideAModeSetting(t *testing.T) {
+	c := qt.New(t)
+	implied := atlasfilter.ExcludeSources{}
+	implied.Imply("*[type=sequence]")
+
+	_, _, err := scopeAtlasSchemaCleanPlan(schemaCleanDefaultSchemaOwnershipPlan(), atlasfilter.Scope{
+		Selections:     ownerSelections(),
+		Exclude:        []string{"users_id_seq[type=sequence]", "*[type=sequence]"},
+		ExcludeSources: implied,
+		DefaultSchema:  "app",
+	}, "postgres")
+
+	c.Assert(err, qt.ErrorMatches,
+		`owned sequence "app\.users_id_seq" cannot be excluded while its owning table "app\.users" is selected; exclude the table instead`)
+}
+
+// A table the mode leaves out keeps its owned sequence with it.
+func TestSchemaCleanScopeKeepsAnOwnedSequenceWithATableAModeSettingLeavesOut(t *testing.T) {
+	c := qt.New(t)
+	implied := atlasfilter.ExcludeSources{}
+	implied.Imply("*[type=table]")
+
+	got, _, err := scopeAtlasSchemaCleanPlan(schemaCleanDefaultSchemaOwnershipPlan(), atlasfilter.Scope{
+		Selections: ownerSelections(), Exclude: []string{"*[type=table]"}, ExcludeSources: implied, DefaultSchema: "app",
+	}, "postgres")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(cleanedNames(got), qt.HasLen, 0)
+}
+
+// cleanedNames is the name of each object a cleanup plan drops.
+func cleanedNames(plan schemaclean.Plan) []string {
+	names := make([]string, 0, len(plan.Objects))
+	for _, object := range plan.Objects {
+		names = append(names, object.Name)
+	}
+	return names
+}
+
 // clickHouseStoragePlan is a ClickHouse cleanup plan of a materialized view,
 // the storage table it owns, and a table the view reads.
 func clickHouseStoragePlan() schemaclean.Plan {

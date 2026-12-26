@@ -146,6 +146,7 @@ func (s LiveSelection) applyCounted(
 		Include:               s.Include,
 		IncludeSource:         s.IncludeSource,
 		Exclude:               s.Exclude,
+		ExcludeSources:        s.ExcludeSources,
 		DefaultSchema:         naming.DefaultSchema,
 		RealmRelativePatterns: naming.RealmRelative,
 		Selections:            runtime.Selections(),

@@ -134,6 +134,40 @@ func TestSchemaApplyUnderAnEnvThatTurnsKindsOffE2E(t *testing.T) {
 	}
 }
 
+// TestSchemaCleanTakesOwnedSequencesAModeLeavesOutE2E cleans tables with a
+// serial column, an identity column and an OWNED BY sequence under `objects =
+// false`, which leaves every sequence out. PostgreSQL drops an owned sequence
+// with its table, so the tables go with theirs, and the sequence no table owns
+// stays. An exclusion of the sequences the env writes is refused.
+func TestSchemaCleanTakesOwnedSequencesAModeLeavesOutE2E(t *testing.T) {
+	const owned = `CREATE TABLE a (id serial PRIMARY KEY); CREATE TABLE b (id int GENERATED ALWAYS AS IDENTITY);
+CREATE SEQUENCE os; CREATE TABLE c (id int DEFAULT nextval('os')); ALTER SEQUENCE os OWNED BY c.id; CREATE SEQUENCE free;`
+	const readBack = "SELECT string_agg(relname, ',' ORDER BY relname) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'S')"
+	t.Run("by the mode", func(t *testing.T) {
+		c := qt.New(t)
+		database := declaredSchemaTarget(c, dbtarget.PostgreSQL)
+		declaredSchemaExec(c, database, owned)
+		dir := schemaModeProject(c, database, "objects = false", "")
+
+		cleaned := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir}, "schema", "clean", "--env", "e", "--auto-approve")
+
+		c.Assert(cleaned.ExitCode, qt.Equals, 0, historyComment(cleaned))
+		c.Assert(readScopeValue(c, database, readBack), qt.Equals, "free")
+	})
+	t.Run("by a written exclusion", func(t *testing.T) {
+		c := qt.New(t)
+		database := declaredSchemaTarget(c, dbtarget.PostgreSQL)
+		declaredSchemaExec(c, database, owned)
+		dir := schemaModeProject(c, database, "objects = false", "")
+
+		cleaned := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir}, "schema", "clean", "--env", "e", "--exclude", "*[type=sequence]", "--auto-approve")
+
+		c.Assert(cleaned.ExitCode, qt.Not(qt.Equals), 0, historyComment(cleaned))
+		c.Assert(cleaned.Stderr, qt.Contains, "cannot be excluded while its owning table")
+		c.Assert(readScopeValue(c, database, readBack), qt.Equals, "a,a_id_seq,b,b_id_seq,c,free,os")
+	})
+}
+
 // TestSchemaCleanUnderAnEnvThatTurnsKindsOffE2E cleans the same database: a
 // cleanup drops every object its selection keeps, and an env that turns the
 // kinds off keeps none, the ones no schema declares among them.
@@ -197,6 +231,55 @@ table "keep" {
 			c.Assert(applied.Stdout, qt.Not(qt.Contains), "DROP")
 			c.Assert(readScopeValue(c, database, schemaModeReadBack), qt.Equals, "citext cp dm en keep pb rg sq rows=1")
 			c.Assert(readScopeValue(c, database, "SELECT string_agg(column_name, ',' ORDER BY ordinal_position) FROM information_schema.columns WHERE table_name = 'keep'"), qt.Equals, "id,note")
+		})
+	}
+}
+
+// TestSchemaApplyOfOneTableWithoutItsTypesE2E adds a column to a table whose
+// other columns are of a domain, a composite type and an enum, under an env
+// that does not manage types and with that table selected, by the flag and by
+// the env. The table is changed, its types stay, and the table the selection
+// leaves out is neither created nor dropped. An exclusion the run writes takes
+// a type away from the selected table, and is refused.
+func TestSchemaApplyOfOneTableWithoutItsTypesE2E(t *testing.T) {
+	const types = "CREATE DOMAIN dm AS int; CREATE TYPE cp AS (a int); CREATE TYPE en AS ENUM ('a');\n"
+	const held = types + "CREATE TABLE td (id int, d dm, c cp, e en); CREATE TABLE other (id int);"
+	const desired = types + "CREATE TABLE td (id int, d dm, c cp, e en, n text);\nCREATE TABLE more (id int);\n"
+	const readBack = `SELECT (SELECT string_agg(relname, ',' ORDER BY relname) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r')
+|| ' ' || (SELECT string_agg(column_name, ',' ORDER BY ordinal_position) FROM information_schema.columns WHERE table_name = 'td')
+|| ' ' || (SELECT string_agg(typname, ',' ORDER BY typname) FROM pg_type WHERE typname IN ('dm', 'cp', 'en'))`
+	runs := []struct {
+		name    string
+		program clirun.Target
+		include string
+		args    []string
+		want    int
+		held    string
+	}{
+		{name: "ptah", program: clirun.Ptah, args: []string{"--config", "atlas.hcl", "--schema-file", "desired.sql", "--include", "td"}, held: "other,td id,d,c,e,n cp,dm,en"},
+		{name: "ptah-compat", program: clirun.Compat, args: []string{"--include", "td"}, held: "other,td id,d,c,e,n cp,dm,en"},
+		{name: "ptah-compat with the include of the env", program: clirun.Compat, include: `include = ["td"]`, held: "other,td id,d,c,e,n cp,dm,en"},
+		{
+			name: "ptah with an exclusion of its own", program: clirun.Ptah, want: 1, held: "other,td id,d,c,e cp,dm,en",
+			args: []string{"--config", "atlas.hcl", "--schema-file", "desired.sql", "--include", "td", "--exclude", "*[type=domain]"},
+		},
+	}
+	for _, run := range runs {
+		t.Run(run.name, func(t *testing.T) {
+			c := qt.New(t)
+			database, dev := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
+			declaredSchemaExec(c, database, held)
+			dir := c.TempDir()
+			c.Assert(os.WriteFile(filepath.Join(dir, "desired.sql"), []byte(desired), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile(filepath.Join(dir, "atlas.hcl"), fmt.Appendf(nil,
+				"env \"e\" {\n  url = %q\n  dev = %q\n  %s\n  schema {\n    src = \"file://desired.sql\"\n    mode {\n      types = false\n    }\n  }\n}\n",
+				database, dev, run.include), 0o600), qt.IsNil)
+
+			applied := clirun.Run(c, run.program, clirun.Options{Dir: dir},
+				append([]string{"schema", "apply", "--env", "e", "--auto-approve"}, run.args...)...)
+
+			c.Assert(applied.ExitCode, qt.Equals, run.want, historyComment(applied))
+			c.Assert(readScopeValue(c, database, readBack), qt.Equals, run.held)
 		})
 	}
 }
