@@ -72,6 +72,114 @@ func TestRead_HappyPath(t *testing.T) {
 	}
 }
 
+// Each row is an error after which the statement may have taken effect, by the
+// meaning its engine gives the code.
+func TestOutcomeOpen_HappyPath(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "CockroachDB's result is ambiguous", err: &pgconn.PgError{Severity: "ERROR", Code: "40003"}},
+		{name: "a transaction resolution the server does not know", err: &pgconn.PgError{Code: "08007"}},
+		{name: "a server that crashed", err: &pgconn.PgError{Code: "57P02"}},
+		{name: "CockroachDB's commit without its schema change", err: &pgconn.PgError{Code: "XXA00"}},
+		{name: "a pooler lost its server connection", err: &pgconn.PgError{Severity: "FATAL", Code: "08P01"}},
+		{
+			name: "a connection failure under a localized severity",
+			err:  &pgconn.PgError{Severity: "FATALE", SeverityUnlocalized: "FATAL", Code: "08006"},
+		},
+		{name: "MySQL shuts down", err: &mysqldriver.MySQLError{Number: 1053}},
+		{name: "MySQL's unknown error", err: &mysqldriver.MySQLError{Number: 1105}},
+		{name: "MySQL failed at the commit", err: &mysqldriver.MySQLError{Number: 1180}},
+		{name: "MySQL failed at the rollback", err: &mysqldriver.MySQLError{Number: 1181}},
+		{name: "MySQL failed at the binary log", err: &mysqldriver.MySQLError{Number: 1598}},
+		{name: "MariaDB's killed connection", err: &mysqldriver.MySQLError{Number: 1927}},
+		{name: "a proxy that found the server gone", err: &mysqldriver.MySQLError{Number: 2006}},
+		{name: "a proxy that lost the server", err: &mysqldriver.MySQLError{Number: 2013}},
+		{name: "a proxy that lost the server while reading", err: &mysqldriver.MySQLError{Number: 2055}},
+		{name: "SQL Server's killed session", err: mssql.Error{Number: 596, Class: 21}},
+		{name: "SQL Server's lowest fatal severity", err: mssql.Error{Number: 21, Class: 20}},
+		{name: "ClickHouse's timeout", err: &clickhousedriver.Exception{Code: 159}},
+		{name: "ClickHouse's socket timeout", err: &clickhousedriver.Exception{Code: 209}},
+		{name: "ClickHouse's network error", err: &clickhousedriver.Exception{Code: 210}},
+		{name: "ClickHouse's insert of unknown status", err: &clickhousedriver.Exception{Code: 319}},
+		{name: "ClickHouse's unfinished mutation", err: &clickhousedriver.Exception{Code: 341}},
+		{name: "ClickHouse's canceled query", err: &clickhousedriver.Exception{Code: 394}},
+		{name: "ClickHouse's keeper error", err: &clickhousedriver.Exception{Code: 999}},
+		{
+			name: "an answer found through the wrapping a writer adds",
+			err:  fmt.Errorf("SQL execution failed: %w\nSQL: INSERT", &clickhousedriver.Exception{Code: 159}),
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(servercode.OutcomeOpen(test.err), qt.IsTrue)
+		})
+	}
+}
+
+// Each row is a refusal, or an error no server answered. A number means what
+// the engine that sent it says: MySQL's 159 is not ClickHouse's timeout, and
+// ClickHouse's 28 is not Oracle's killed session.
+func TestOutcomeOpen_FailurePath(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "no error"},
+		{name: "an error no server wrote", err: errors.New("40003: connection lost")},
+		{name: "PostgreSQL's duplicate table", err: &pgconn.PgError{Severity: "ERROR", Code: "42P07"}},
+		{name: "PostgreSQL's serialization failure", err: &pgconn.PgError{Severity: "ERROR", Code: "40001"}},
+		{name: "a session an administrator ended", err: &pgconn.PgError{Severity: "FATAL", Code: "57P01"}},
+		{name: "a protocol violation that keeps the session", err: &pgconn.PgError{Severity: "ERROR", Code: "08P01"}},
+		{name: "a MySQL refusal", err: &mysqldriver.MySQLError{Number: 1064}},
+		{name: "MySQL's error 159", err: &mysqldriver.MySQLError{Number: 159}},
+		{name: "a SQL Server refusal", err: mssql.Error{Number: 2714, Class: 16}},
+		{name: "SQL Server out of resources", err: mssql.Error{Number: 1105, Class: 17}},
+		{name: "a ClickHouse refusal", err: &clickhousedriver.Exception{Code: 57}},
+		{name: "ClickHouse's error 28", err: &clickhousedriver.Exception{Code: 28}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(servercode.OutcomeOpen(test.err), qt.IsFalse)
+		})
+	}
+}
+
+// A revision row keeps the text of an error alone, as the engine's driver
+// writes it and a writer wraps it.
+func TestWrittenOutcomeOpen(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "CockroachDB's result is ambiguous", err: &pgconn.PgError{Severity: "ERROR", Code: "40003"}, want: true},
+		{name: "a server that crashed", err: &pgconn.PgError{Severity: "FATAL", Code: "57P02"}, want: true},
+		{name: "a pooler lost its server connection", err: &pgconn.PgError{Severity: "FATAL", Message: "server conn crashed?", Code: "08P01"}, want: true},
+		{name: "a protocol violation that keeps the session", err: &pgconn.PgError{Severity: "ERROR", Code: "08P01"}},
+		{name: "a PostgreSQL refusal", err: &pgconn.PgError{Severity: "ERROR", Code: "42P07"}},
+		{name: "MySQL shuts down", err: &mysqldriver.MySQLError{Number: 1053, SQLState: [5]byte{'0', '8', 'S', '0', '1'}}, want: true},
+		{name: "MySQL's unknown error without a SQLSTATE", err: &mysqldriver.MySQLError{Number: 1105}, want: true},
+		{name: "a MySQL refusal", err: &mysqldriver.MySQLError{Number: 1064}},
+		{name: "ClickHouse's canceled query", err: &clickhousedriver.Exception{Code: 394, Message: "Query was cancelled"}, want: true},
+		{name: "a ClickHouse refusal", err: &clickhousedriver.Exception{Code: 57}},
+		{name: "MySQL's error 394", err: &mysqldriver.MySQLError{Number: 394}},
+		{name: "SQL Server's killed session, whose text has no number", err: mssql.Error{Number: 596, Class: 21, Message: "Cannot continue"}},
+		{name: "Oracle's killed session", err: errors.New("ORA-00028: your session has been killed"), want: true},
+		{name: "an Oracle refusal", err: errors.New("ORA-00955: name is already used by an existing object")},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			text := fmt.Errorf("SQL execution failed: %w\nSQL: INSERT", test.err).Error()
+			c.Assert(servercode.WrittenOutcomeOpen(text), qt.Equals, test.want)
+		})
+	}
+}
+
 // Only the refusal of a duplicate key is a unique violation. A deadlock, a
 // refused privilege and a lost connection keep their own meaning, and a
 // number means what the engine that sent it says: ClickHouse's code 1 is not

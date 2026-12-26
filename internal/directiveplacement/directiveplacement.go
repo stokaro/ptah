@@ -112,12 +112,10 @@ func EveryLineComment() map[string]bool {
 	return answers
 }
 
-// OnlyTheFirstLine is the `-- atlas:checkpoint` rule: nothing may precede it,
-// not even a comment. Leading whitespace on that line is accepted, because the
-// directive is compared against the trimmed first line.
-func OnlyTheFirstLine() map[string]bool {
-	answers := Everywhere(false)
-	answers["first line"] = true
+// InsideLeadingComments is the `-- atlas:checkpoint` rule: the block
+// [InsideAtlasHeaderBlock] describes, whose lines may be indented.
+func InsideLeadingComments() map[string]bool {
+	answers := InsideAtlasHeaderBlock()
 	answers["indented"] = true
 	return answers
 }

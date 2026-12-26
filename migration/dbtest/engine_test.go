@@ -172,6 +172,28 @@ func TestRunMigrationTest_MigrateToLatest(t *testing.T) {
 	c.Assert(report.Cases[0].Steps, qt.HasLen, 4)
 }
 
+// A step that names a version no migration carries fails, and applies none of
+// the migrations below it.
+func TestRunMigrationTest_MigrateToAnUnknownVersion_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	migrationsDir := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(migrationsDir, "0000000001_widgets.up.sql"),
+		[]byte("CREATE TABLE widgets (id INTEGER PRIMARY KEY);"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(migrationsDir, "0000000001_widgets.down.sql"),
+		[]byte("DROP TABLE widgets;"), 0o600), qt.IsNil)
+
+	report, err := dbtest.RunMigrationTest(t.Context(), dbtest.Options{Runtime: selectedRuntime(c),
+		Cases:         []dbtest.Case{{Name: "typo", Steps: []dbtest.Step{{Name: "migrate", MigrateTo: "99"}}}},
+		MigrationsDir: migrationsDir,
+		DirFormat:     migrationfile.DirFormatPtah,
+	})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failed(), qt.IsTrue)
+	c.Assert(report.Cases[0].Steps[0].Detail, qt.Equals,
+		"migrate to 99 failed: target version 99 was not found in the migration provider")
+}
+
 func TestRunMigrationTest_MigrateToUsesProvidedSnapshotInsteadOfPath(t *testing.T) {
 	c := qt.New(t)
 	reopenedDir := t.TempDir()

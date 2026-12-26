@@ -1,8 +1,11 @@
 package migrator_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -106,7 +109,7 @@ func TestAtlasCheckpointDirective_Detection_HappyPath(t *testing.T) {
 			sql:  "-- atlas:checkpoint   \nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
 		},
 		{
-			name: "directive with trailing arguments",
+			name: "directive with a tag",
 			sql:  "-- atlas:checkpoint v2\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
 		},
 		{
@@ -120,6 +123,33 @@ func TestAtlasCheckpointDirective_Detection_HappyPath(t *testing.T) {
 			// directories trip the sum gate before this matters.
 			name: "directive with leading whitespace",
 			sql:  "  -- atlas:checkpoint\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+		},
+		{
+			name: "directive below another directive",
+			sql:  "-- atlas:txmode none\n-- atlas:checkpoint\n\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+		},
+		{
+			name: "directive below a comment",
+			sql:  "-- squashed 2024\n-- atlas:checkpoint\n\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+		},
+		{
+			name: "directive between comments",
+			sql:  "-- squashed 2024\n-- atlas:checkpoint\n-- by ops\n\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+		},
+		{
+			// The community binary reads no directive from a comment block that
+			// runs into the statement. Dropping it here would replay the
+			// history the checkpoint replaces.
+			name: "directive below a comment, statement directly below",
+			sql:  "-- squashed 2024\n-- atlas:checkpoint\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+		},
+		{
+			name: "directive below a comment with CRLF line endings",
+			sql:  "-- squashed 2024\r\n-- atlas:checkpoint\r\n\r\nCREATE TABLE users (id INTEGER PRIMARY KEY);\r\n",
+		},
+		{
+			name: "directive without a space after the comment opener",
+			sql:  "--atlas:checkpoint\n\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
 		},
 	}
 
@@ -144,8 +174,20 @@ func TestAtlasCheckpointDirective_NotACheckpoint(t *testing.T) {
 		sql  string
 	}{
 		{
-			name: "directive on line two after a comment is not a checkpoint",
-			sql:  "-- ordinary comment\n-- atlas:checkpoint\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+			name: "directive below a blank line in the header is not a checkpoint",
+			sql:  "-- ordinary comment\n\n-- atlas:checkpoint\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+		},
+		{
+			name: "a comment that mentions the directive is not a checkpoint",
+			sql:  "-- see atlas:checkpoint\n\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+		},
+		{
+			name: "a sentence that begins with the directive is not a checkpoint",
+			sql:  "-- To squash the history add\n-- atlas:checkpoint to the first line of the file.\n\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+		},
+		{
+			name: "a sentence of one more word is not a checkpoint",
+			sql:  "-- atlas:checkpoint below.\n\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
 		},
 		{
 			name: "directive on line two after a blank line is not a checkpoint",
@@ -193,6 +235,10 @@ func TestAtlasCheckpointDirective_TxtarConflict_FailurePath(t *testing.T) {
 			name: "blank line between conflicting directives",
 			sql:  "-- atlas:checkpoint\n\n-- atlas:txtar\n\n-- migration.sql --\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
 		},
+		{
+			name: "comment between conflicting directives",
+			sql:  "-- atlas:txtar\n-- squashed 2024\n-- atlas:checkpoint\n\n-- migration.sql --\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+		},
 	}
 
 	for _, test := range tests {
@@ -209,21 +255,74 @@ func TestAtlasCheckpointDirective_TxtarConflict_FailurePath(t *testing.T) {
 	}
 }
 
+// A `-- atlas:checkpoint` line inside a txtar section is section content, not a
+// leading directive: the file loads as an ordinary txtar migration.
 func TestAtlasCheckpointDirective_TxtarSectionContentIsNotAConflict(t *testing.T) {
-	c := qt.New(t)
+	tests := []struct {
+		name string
+		sql  string
+	}{
+		{
+			name: "blank line above the section",
+			sql:  "-- atlas:txtar\n\n-- migration.sql --\n-- atlas:checkpoint\nCREATE TABLE widgets (id INTEGER PRIMARY KEY);\n",
+		},
+		{
+			name: "section directly below the directive",
+			sql:  "-- atlas:txtar\n-- migration.sql --\n-- atlas:checkpoint\nCREATE TABLE widgets (id INTEGER PRIMARY KEY);\n",
+		},
+	}
 
-	// A `-- atlas:checkpoint` line inside a txtar section is section content,
-	// not a leading directive: the file loads as an ordinary txtar migration.
-	fsys := atlasCheckpointFS(c, map[string]string{
-		"20260801100335_widgets.sql": "-- atlas:txtar\n\n-- migration.sql --\n-- atlas:checkpoint\nCREATE TABLE widgets (id INTEGER PRIMARY KEY);\n",
-	})
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			fsys := atlasCheckpointFS(c, map[string]string{"20260801100335_widgets.sql": test.sql})
 
-	provider, err := migrator.NewFSMigrationProvider(fsys, migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas))
+			provider, err := migrator.NewFSMigrationProvider(fsys, migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas))
 
-	c.Assert(err, qt.IsNil)
-	migrations := provider.Migrations()
-	c.Assert(migrations, qt.HasLen, 1)
-	c.Assert(migrations[0].IsCheckpoint, qt.IsFalse)
+			c.Assert(err, qt.IsNil)
+			migrations := provider.Migrations()
+			c.Assert(migrations, qt.HasLen, 1)
+			c.Assert(migrations[0].IsCheckpoint, qt.IsFalse)
+		})
+	}
+}
+
+// TestAtlasCheckpointComment_Warns runs a file whose comment begins with the
+// directive and is not one. The run replays the history the author may have
+// meant to skip, so it says which line it read as a comment.
+func TestAtlasCheckpointComment_Warns(t *testing.T) {
+	const warning = "A line that begins with the checkpoint directive was read as a comment, so the file is not a checkpoint"
+	tests := []struct {
+		name, header, want string
+		warnings           int
+	}{
+		{
+			name: "more words after a tag", header: "-- atlas:checkpoint v1 squash of 2025\n", warnings: 1,
+			want: `file=20260801100335_checkpoint.sql line=1 text="-- atlas:checkpoint v1 squash of 2025"`,
+		},
+		{
+			name: "a tag with a colon, below a comment", header: "-- squashed\n-- atlas:checkpoint v1:2025\n", warnings: 1,
+			want: `line=2 text="-- atlas:checkpoint v1:2025"`,
+		},
+		{name: "the directive", header: "-- atlas:checkpoint v1\n"},
+		{name: "a sentence below the directive", header: "-- atlas:checkpoint\n-- atlas:checkpoint marks this file\n"},
+		{name: "a comment that mentions the directive", header: "-- see atlas:checkpoint in the docs\n"},
+		{name: "below a blank line", header: "-- squashed\n\n-- atlas:checkpoint v1 squash of 2025\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var log bytes.Buffer
+			m := newAtlasFormatMigrator(c, newAtlasCheckpointConn(c), atlasCheckpointFS(c, map[string]string{
+				"20260801100335_checkpoint.sql": test.header + "\nCREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+			})).WithLogger(slog.New(slog.NewTextHandler(&log, nil)))
+
+			c.Assert(m.MigrateUp(context.Background()), qt.IsNil)
+
+			c.Assert(strings.Count(log.String(), warning), qt.Equals, test.warnings, qt.Commentf("%s", log.String()))
+			c.Assert(log.String(), qt.Contains, test.want)
+		})
+	}
 }
 
 func TestAtlasCheckpoint_FreshDatabaseAppliesOnlyCheckpointAndLater(t *testing.T) {

@@ -46,3 +46,34 @@ func TestUniqueViolation_Oracle(t *testing.T) {
 		})
 	}
 }
+
+// Oracle ends a session, loses an instance and leaves a distributed
+// transaction in doubt under these numbers. A refused statement and a deadlock
+// are answers.
+func TestOutcomeOpen_Oracle(t *testing.T) {
+	tests := []struct {
+		code int
+		want bool
+	}{
+		{code: 28, want: true},
+		{code: 1089, want: true},
+		{code: 1092, want: true},
+		{code: 2050, want: true},
+		{code: 2053, want: true},
+		{code: 2054, want: true},
+		{code: 3113, want: true},
+		{code: 3135, want: true},
+		{code: 12537, want: true},
+		{code: 25405, want: true},
+		{code: 955},
+		{code: 60},
+		{code: 159},
+	}
+	for _, test := range tests {
+		t.Run(fmt.Sprintf("ORA-%05d", test.code), func(t *testing.T) {
+			c := qt.New(t)
+			err := fmt.Errorf("oracle: %w", &network.OracleError{ErrCode: test.code})
+			c.Assert(servercode.OutcomeOpen(err), qt.Equals, test.want)
+		})
+	}
+}

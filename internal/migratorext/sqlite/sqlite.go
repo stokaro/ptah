@@ -17,6 +17,7 @@ func Services() migratorext.Services {
 	return migratorext.Services{
 		Dialects: []string{platform.SQLite},
 		Catalog:  catalog{},
+		Refusals: refusals{},
 		// In-memory SQLite has one physical connection, so using the pool for
 		// checkpoints while that connection is pinned would deadlock.
 		PinnedMetadata: true,

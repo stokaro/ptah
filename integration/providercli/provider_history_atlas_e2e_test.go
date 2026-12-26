@@ -148,7 +148,9 @@ func TestProviderAtlasHistoryComparisonIncludesExternalSQLChanges(t *testing.T) 
 	snapshot, err := store.Read(c.Context(), atlasHistoryTable())
 	c.Assert(err, qt.IsNil)
 	before := snapshot.Records[0]
-	_, err = sql.ExecContext(c.Context(), "UPDATE main._atlas_revisions SET error = ? WHERE version = ?", "external diagnostic", "1")
+	// A recorded error is a failure only on a row that nobody set by hand.
+	_, err = sql.ExecContext(c.Context(), "UPDATE main._atlas_revisions SET error = ?, type = ? WHERE version = ?",
+		"external diagnostic", uint32(migrator.AtlasRevisionTypeApplied), "1")
 	c.Assert(err, qt.IsNil)
 	c.Assert(store.CompareAndSwap(c.Context(), atlasHistoryTable(), &before, nil), qt.ErrorIs, provider.ErrExecution)
 	snapshot, err = store.Read(c.Context(), atlasHistoryTable())
@@ -161,6 +163,8 @@ func TestProviderAtlasHistoryComparisonIncludesExternalSQLChanges(t *testing.T) 
 	c.Assert(store.CompareAndSwap(c.Context(), atlasHistoryTable(), &snapshot.Records[0], nil), qt.IsNil)
 }
 
+// A set declares a failed migration applied and keeps what the failure
+// recorded. The hash becomes that of the file as it is now.
 func TestProviderAtlasHistorySetPreservesDirtyStoredFacts(t *testing.T) {
 	c := qt.New(t)
 	host, _ := yamlProviderCommand(c, "history-transactions")
@@ -185,12 +189,28 @@ WHERE version = '1'`)
 	c.Assert(err, qt.IsNil)
 	expected := before.Records[0]
 	expected.AtlasType = uint32(migrator.AtlasRevisionTypeApplied | migrator.AtlasRevisionTypeManuallySet)
+	expected.Checksum = freshAtlasHistoryChecksum(c, host)
 	c.Assert(after.Records, qt.DeepEquals, []dbschema.HistoryRecord{expected})
 	rows, err := atlasHistoryRunner(sql).GetRevisions(c.Context())
 	c.Assert(err, qt.IsNil)
 	c.Assert(rows, qt.HasLen, 1)
-	c.Assert(rows[0].Dirty, qt.IsTrue)
+	c.Assert(rows[0].Dirty, qt.IsFalse)
 	c.Assert(rows[0].Error, qt.Equals, "recorded failure")
+}
+
+// freshAtlasHistoryChecksum is the hash that a set of version 1 records in an
+// empty database.
+func freshAtlasHistoryChecksum(c *qt.C, host *providerhost.Host) string {
+	c.Helper()
+	conn, _, _ := atlasHistoryConnections(c, host)
+	_, err := atlasHistoryRunner(conn).SetRevision(c.Context(), 1)
+	c.Assert(err, qt.IsNil)
+	store, err := conn.HistoryStore()
+	c.Assert(err, qt.IsNil)
+	snapshot, err := store.Read(c.Context(), atlasHistoryTable())
+	c.Assert(err, qt.IsNil)
+	c.Assert(snapshot.Records, qt.HasLen, 1)
+	return snapshot.Records[0].Checksum
 }
 
 func TestProviderAtlasHistorySetPreservesUncertainCommit(t *testing.T) {

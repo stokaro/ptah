@@ -32,6 +32,10 @@ func TestDirtyRevisionRefusalNamesAnAcceptedRepair_FailurePath(t *testing.T) {
 		threeStatements = "-- +ptah no_transaction\nCREATE TABLE t1 (id int);\nCREATE TABLE t2 (id int);\n" +
 			"CREATE TABLE t3 (id int);\n"
 		forced = "'ptah migrations repair --version 1 --force'"
+		again  = "'ptah migrations repair --version 1 --resume-from 1 --force'"
+		left   = "migration 1 cannot resume automatically: the rollback of its transaction may have left some " +
+			"statements in place; inspect the database, then use " + again + " to run the migration again if nothing " +
+			"of it stayed, or " + forced + " once you have finished it yourself"
 	)
 	tests := []struct {
 		name string
@@ -52,19 +56,27 @@ func TestDirtyRevisionRefusalNamesAnAcceptedRepair_FailurePath(t *testing.T) {
 				"error = 'statement execution outcome is unknown after process interruption' WHERE version = 1",
 			body:      twoStatements,
 			reconcile: "SELECT 1",
-			want: "migration 1 cannot resume automatically: the outcome of statement 1 is unknown after an " +
-				"interrupted run; inspect the database, then use " + forced,
-			status: forced,
+			want: "migration 1 cannot resume automatically: the outcome of statement 1 is unknown; inspect the database: " +
+				"if it kept nothing of statement 1, use " + again + " to run the statement again",
+			status: again,
 		},
 		{
-			name: "rollback left statements in place",
+			name: "rollback may have left statements in place",
+			row: "UPDATE schema_migrations SET error = 'the rollback of the migration''s transaction may have left " +
+				"some statements in place' WHERE version = 1",
+			body:      twoStatements,
+			reconcile: "SELECT 1",
+			want:      left,
+			status:    again,
+		},
+		{
+			name: "rollback left statements in place, as v0.47.1 records it",
 			row: "UPDATE schema_migrations SET error = 'the rollback of the migration''s transaction left some " +
 				"statements in place and undid others' WHERE version = 1",
 			body:      twoStatements,
 			reconcile: "SELECT 1",
-			want: "migration 1 cannot resume automatically: the rollback of its transaction left some " +
-				"statements in place and undid others; inspect the database, then use " + forced,
-			status: forced,
+			want:      left,
+			status:    again,
 		},
 		{
 			name:      "statement count changed",

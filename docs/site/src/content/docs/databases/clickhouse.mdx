@@ -3877,6 +3877,11 @@ array is required, fails closed during status or retry. Ptah does not rewrite
 the column automatically; alter it to `Nullable(String)` or recreate the table
 before recovering such a dirty row.
 
+ClickHouse limits the length of a query, and the driver writes the values of a
+row into it. So Ptah records no `partial_hashes` when the list is longer than
+128 KiB, which is about 2600 statements that ran before the failure. Such a row
+resumes only while the migration file is the one that failed.
+
 Setting a revision directly (`SetAtlasRevision`) is still unsupported on
 ClickHouse, because revision history cannot be updated atomically there.
 

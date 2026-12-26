@@ -38,6 +38,19 @@ const Hint = "keep the credentials in a ClickHouse named collection on the serve
 // password, is not reported. sql is the text of a ClickHouse table engine or
 // query: another engine may have a function of the same name.
 func Find(sql string) string {
+	return find(sql, func([]lexer.Token, int) bool { return true })
+}
+
+// findTableFunction is [Find] for the calls that stand where a query names a
+// table: after FROM, JOIN or IN.
+func findTableFunction(sql string) string {
+	return find(sql, func(tokens []lexer.Token, index int) bool {
+		return index > 0 && slices.ContainsFunc([]string{"FROM", "JOIN", "IN"}, tokens[index-1].MatchIdentifierValue)
+	})
+}
+
+// find reads the calls of sql that counts accepts, and its settings.
+func find(sql string, counts func(tokens []lexer.Token, index int) bool) string {
 	tokens := chengine.Tokens(sql)
 	// depth counts the parentheses open in a list of settings, and is -1 outside
 	// of one.
@@ -50,7 +63,7 @@ func Find(sql string) string {
 			}
 		}
 		name, ok := identifier(token)
-		if !ok || !next(tokens, index, "(") {
+		if !ok || !next(tokens, index, "(") || !counts(tokens, index) {
 			continue
 		}
 		position, known := secretArguments[strings.ToLower(name)]

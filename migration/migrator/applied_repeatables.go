@@ -18,8 +18,9 @@ import (
 // describes the content that applied before it, or none. A file with no
 // record never ran and is left out. Where nothing says what the database
 // holds, the answer is an [UnreplayableHistoryError]: an attempt outside a
-// transaction that did not finish, and a record that keeps no body for the
-// content it applied.
+// transaction that did not finish, a record that names no applied content
+// because two runs attempted the file at the same time, and a record that
+// keeps no body for the content it applied.
 func (m *Migrator) appliedRepeatables(ctx context.Context) ([]AppliedRepeatable, error) {
 	state, err := m.readRepeatableState(ctx)
 	if err != nil {
@@ -78,6 +79,11 @@ func (s *repeatableState) appliedContent(
 			Reason: UnreplayableDirty, Repeatable: record.Identity,
 			Detail: fmt.Sprintf("its last attempt is %s and ran outside a transaction, "+
 				"so what it left in the database is unknown", record.State),
+		}
+	case record.AppliedChecksum == "":
+		return nil, &UnreplayableHistoryError{
+			Reason: UnreplayableDirty, Repeatable: record.Identity,
+			Detail: "two runs attempted it at the same time, so nothing says which content the database holds",
 		}
 	case record.Orphaned:
 		return s.recordedContent(record, recorded, UnreplayableMissingFile,

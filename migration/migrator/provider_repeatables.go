@@ -92,10 +92,20 @@ func (m *Migrator) providerRepeatableRunID(ctx context.Context, store dbschema.R
 // store conn returns: bound to the body's transaction when the body ran in
 // one, so the record and the work commit together.
 func (m *Migrator) completeProviderRepeatable(ctx context.Context, store dbschema.RepeatableStore, repeatable *repeatableMigration) error {
-	return store.Complete(ctx, m.providerRepeatableTable(), dbschema.RepeatableCompletion{
+	return repeatableOutcomeError(store.Complete(ctx, m.providerRepeatableTable(), dbschema.RepeatableCompletion{
 		Identity: repeatable.identity, RunID: m.migrationLogRunID, Checksum: repeatable.checksum,
 		Body: repeatable.body, AppliedAt: time.Now().UTC(),
-	})
+	}))
+}
+
+// repeatableOutcomeError is err, the answer to a completion or a failure the
+// provider was asked to store. A conflict means the row does not name this
+// run, which the SQL path reports as [ErrRepeatableClaimLost].
+func repeatableOutcomeError(err error) error {
+	if _, conflict := errors.AsType[*dbschema.RepeatableConflictError](err); conflict {
+		return fmt.Errorf("%w: %w", errRepeatableRowNotOurs, err)
+	}
+	return err
 }
 
 // failProviderRepeatable records that the attempt's body failed. The provider
@@ -106,9 +116,9 @@ func (m *Migrator) failProviderRepeatable(
 	repeatable *repeatableMigration,
 	failure error,
 ) error {
-	return store.Fail(ctx, m.providerRepeatableTable(), dbschema.RepeatableFailure{
+	return repeatableOutcomeError(store.Fail(ctx, m.providerRepeatableTable(), dbschema.RepeatableFailure{
 		Identity: repeatable.identity, RunID: m.migrationLogRunID, Error: failure.Error(),
-	})
+	}))
 }
 
 // refuseRepeatablesOverBodyLimit refuses, before anything runs, a repeatable

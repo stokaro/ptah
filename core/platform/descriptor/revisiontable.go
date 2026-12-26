@@ -125,6 +125,12 @@ type RevisionTable struct {
 	// attempt is then not a claim: the row is updated by its key, and two
 	// runs that read the same record both run the body.
 	UncountedUpdates bool `json:"uncounted_updates,omitempty"`
+	// CountedWritePrefix is the SQL before a write whose row count decides
+	// something, on an engine where a setting of the session or the server can
+	// hide the count, such as "SET NOCOUNT OFF; " on SQL Server. A migration
+	// file changes the session that its record is written on, and a server
+	// default applies to every session. Empty means that nothing hides a count.
+	CountedWritePrefix string `json:"counted_write_prefix,omitempty"`
 	// QuerySizeLimit reads, as one integer, the longest statement text in
 	// bytes that the server parses. It is set where the driver writes bound
 	// values into the statement text, as clickhouse-go does, so the

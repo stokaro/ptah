@@ -23,7 +23,6 @@ func TestDescriptorReaders_CopyNothing(t *testing.T) {
 	}{
 		{name: "revision table", read: func(dialect string) { revisionTableFor(dialect) }},
 		{name: "default schema", read: func(dialect string) { defaultSchemaFor(dialect) }},
-		{name: "atomic index creation", read: func(dialect string) { atomicIndexCreations.Get(dialect) }},
 	}
 	for _, reader := range readers {
 		for _, dialect := range append(platform.DialectSpellings(), "", "nonesuch") {

@@ -881,6 +881,22 @@ func TestFormat_KeepsAUserASecretPathNames(t *testing.T) {
 }
 
 // A parameter that holds no secret keeps its value.
+// The address of an artifact, a page or an image ends its authority at the first
+// "/", so an "@" and a ":" behind that are no credentials.
+func TestFormat_KeepsTheAddressOfWhatIsNoDatabase(t *testing.T) {
+	const image = "docker+postgres://localhost:5009/ns/image:tag@sha256:0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f/dev"
+	addresses := []string{
+		image, image + "?search_path=public", "docker://localhost:5009/ns/image:17@1/dev", "https://localhost:5009/a@b/schema.sql",
+		"https://host/schema.sql?contact=me@corp.com",
+	}
+	for _, address := range addresses {
+		t.Run(address, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(strings.ReplaceAll(dburldisplay.Format(address), "%40", "@"), qt.Equals, address)
+		})
+	}
+}
+
 func TestFormat_KeepsAParameterThatIsNoSecret(t *testing.T) {
 	tests := []struct {
 		name    string

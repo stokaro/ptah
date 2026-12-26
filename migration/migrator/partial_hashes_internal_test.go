@@ -116,11 +116,41 @@ func TestAtlasPartialHashValues(t *testing.T) {
 			t.Parallel()
 			c := qt.New(t)
 
-			got, ok := atlasPartialHashValues(migrationsplit.SQL(test.sql), grammarForDialect("sqlite"), test.applied, test.total)
+			chain := new(bodyHashes).chain(migrationsplit.SQL(test.sql), grammarForDialect("sqlite"))
+			got, ok := atlasPartialHashValues(firstHashes(chain, test.applied), test.total)
 
 			c.Assert(ok, qt.Equals, test.wantOK)
 			c.Assert(got, qt.DeepEquals, test.want)
 		})
+	}
+}
+
+// The digests kept for one body are not those of another, or of the same text
+// under a grammar that splits it another way.
+func TestBodyHashes_KeepsOneBody(t *testing.T) {
+	c := qt.New(t)
+	kept := new(bodyHashes)
+	first, second := migrationsplit.SQL("SELECT 1;\nSELECT 2;\n"), migrationsplit.SQL("SELECT 1;\nSELECT 3;\n")
+	batches := migrationsplit.SQL("SELECT 1\nGO\nSELECT 2\n")
+	sqlite, sqlserver := grammarForDialect("sqlite"), grammarForDialect("sqlserver")
+	var none *bodyHashes
+
+	for _, ask := range []struct {
+		body    migrationsplit.Body
+		grammar bodyGrammar
+		count   int
+	}{
+		{body: first, grammar: sqlite, count: 2},
+		{body: first, grammar: sqlite, count: 2},
+		{body: second, grammar: sqlite, count: 2},
+		{body: first, grammar: sqlite, count: 2},
+		{body: batches, grammar: sqlite, count: 1},
+		{body: batches, grammar: sqlserver, count: 2},
+	} {
+		got := kept.chain(ask.body, ask.grammar)
+
+		c.Assert(got, qt.HasLen, ask.count)
+		c.Assert(got, qt.DeepEquals, none.chain(ask.body, ask.grammar))
 	}
 }
 

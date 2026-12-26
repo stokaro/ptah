@@ -89,7 +89,7 @@ type File struct {
 	// newest checkpoint instead of replaying pre-checkpoint history; an
 	// already-migrated database ignores it. The Ptah marker is spelled
 	// NNNNNNNNNN_description.checkpoint.(up|down).sql and is recognized here
-	// at name-parse time. Atlas-format checkpoints instead carry a first-line
+	// at name-parse time. Atlas-format checkpoints instead carry an
 	// `-- atlas:checkpoint` file directive, which name parsing cannot see;
 	// the migrator's FSMigrationProvider detects it from file content when
 	// loading, so this

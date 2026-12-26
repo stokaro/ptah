@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -138,19 +139,43 @@ func (w *Writer) BeginTransaction(ctx context.Context) (catalog.SchemaTransactio
 }
 
 func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
+	_, err := w.ExecContext(ctx, sqlExpr, args...)
+	return err
+}
+
+// ExecContext is ExecuteSQL that also returns the driver's result, so a caller
+// that writes inside the transaction can count the rows its statement matched.
+// A dry run counts zero.
+func (w *transactionWriter) ExecContext(ctx context.Context, sqlExpr string, args ...any) (sql.Result, error) {
 	if w.dryRun {
 		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
-		return nil
+		return driver.RowsAffected(0), nil
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.tx == nil {
+		return nil, fmt.Errorf("transaction is closed")
+	}
+	result, err := w.tx.ExecContext(ctx, sqlExpr, args...)
+	if err != nil {
+		return nil, fmt.Errorf("sqlserver: SQL execution failed: %w\nSQL: %s", err, sqlExpr)
+	}
+	return result, nil
+}
+
+// ScanRow reads one row in the transaction into dest, so a caller that writes
+// there can read back what it wrote. A query that finds no row returns
+// [sql.ErrNoRows], and so does a dry run, which opened no transaction.
+func (w *transactionWriter) ScanRow(ctx context.Context, dest []any, query string, args ...any) error {
+	if w.dryRun {
+		return sql.ErrNoRows
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.tx == nil {
 		return fmt.Errorf("transaction is closed")
 	}
-	if _, err := w.tx.ExecContext(ctx, sqlExpr, args...); err != nil {
-		return fmt.Errorf("sqlserver: SQL execution failed: %w\nSQL: %s", err, sqlExpr)
-	}
-	return nil
+	return w.tx.QueryRowContext(ctx, query, args...).Scan(dest...)
 }
 
 func (w *transactionWriter) Commit() error {

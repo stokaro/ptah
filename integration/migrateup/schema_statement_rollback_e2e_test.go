@@ -186,8 +186,8 @@ func TestFailedMigrationReportsWhatStayedE2E_FailurePath(t *testing.T) {
 				dbtarget.PostgreSQL:  {outcome: migrator.RunOutcomeFailed, total: 2, created: -1},
 				dbtarget.CockroachDB: {outcome: migrator.RunOutcomePartial, applied: 1, total: 2, created: -1, seeded: 1},
 				dbtarget.YugabyteDB:  {outcome: migrator.RunOutcomeFailed, total: 2, created: -1},
-				dbtarget.MySQL:       {outcome: migrator.RunOutcomeUnknown, applied: 1, total: 2, created: -1, seeded: 1},
-				dbtarget.MariaDB:     {outcome: migrator.RunOutcomeUnknown, applied: 1, total: 2, created: -1, seeded: 1},
+				dbtarget.MySQL:       {outcome: migrator.RunOutcomePartial, applied: 1, total: 2, created: -1, seeded: 1},
+				dbtarget.MariaDB:     {outcome: migrator.RunOutcomePartial, applied: 1, total: 2, created: -1, seeded: 1},
 			},
 		},
 		{
@@ -372,12 +372,12 @@ func TestRollbackThatLeavesNoCountIsEndedByHandE2E_FailurePath(t *testing.T) {
 		"migrations", "repair", "--db-url", target.url, "--migrations-dir", dir, "--version", "1", "--force")
 
 	c.Assert(retried.Outcome, qt.Equals, migrator.RunOutcomeUnknown)
-	c.Assert(retried.Error.Message, qt.Matches, `(?s).*left some statements in place and undid others; inspect the database.*`)
+	c.Assert(retried.Error.Message, qt.Matches, `(?s).*may have left some statements in place; inspect the database.*`)
 	c.Assert(resumed.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", resumed.Stdout, resumed.Stderr))
 	c.Assert(resumed.Stderr, qt.Contains, "omit --resume-from")
 	c.Assert(target.rowsIn(c, "absent"), qt.Equals, 0)
 	c.Assert(plainRepair.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", plainRepair.Stdout, plainRepair.Stderr))
-	c.Assert(plainRepair.Stderr, qt.Contains, "unknown statement outcome")
+	c.Assert(plainRepair.Stderr, qt.Contains, "may have left some statements in place")
 	c.Assert(repaired.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", repaired.Stdout, repaired.Stderr))
 	c.Assert(repaired.Stdout, qt.Contains, "no migration SQL ran")
 	c.Assert(target.dirtyRow(c, dir), qt.IsNil)

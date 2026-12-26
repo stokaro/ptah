@@ -102,7 +102,7 @@ func TestProviderAtlasHistoryRepairRefusesUnknownResume(t *testing.T) {
 	_, err := sql.ExecContext(c.Context(), `UPDATE main._atlas_revisions SET applied = 0, error = ?`, "statement execution outcome is unknown after process interruption")
 	c.Assert(err, qt.IsNil)
 	before := readAtlasHistory(c, conn)
-	c.Assert(runner.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 1, Force: true}), qt.ErrorMatches, ".*unknown statement outcome.*")
+	c.Assert(runner.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 1}), qt.ErrorMatches, ".*unknown outcome for statement 1 of 2.*")
 	c.Assert(readAtlasHistory(c, conn), qt.DeepEquals, before)
 	c.Assert(providerTablePresent(c, sql, "repair_first"), qt.IsFalse)
 	c.Assert(sql.Writer().ExecuteSQL(c.Context(), repairFirstSQL+"\n"+repairSecondSQL), qt.IsNil)
@@ -197,7 +197,7 @@ func TestProviderAtlasHistoryRepairAfterProcessDeath(t *testing.T) {
 	fresh := connectTransactionAddress(c, freshHost, address.String())
 	runner := atlasRepairRunner(fresh)
 	before := readAtlasHistory(c, fresh)
-	c.Assert(runner.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 1, Force: true}), qt.ErrorMatches, ".*unknown statement outcome.*")
+	c.Assert(runner.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 1}), qt.ErrorMatches, ".*unknown outcome for statement 1 of 2.*")
 	c.Assert(readAtlasHistory(c, fresh), qt.DeepEquals, before)
 	c.Assert(providerTablePresent(c, sql, "repair_second"), qt.IsFalse)
 	// The operator establishes the missing schema before repairing metadata.

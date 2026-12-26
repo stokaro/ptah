@@ -204,7 +204,7 @@ var sqlServerPartlyCommittedScripts = []struct {
 
 // sqlServerPartlyCommittedRefusal is the part of the retry's refusal that
 // names the statement.
-const sqlServerPartlyCommittedRefusal = "cannot resume automatically: statement 2 runs several statements outside a transaction"
+const sqlServerPartlyCommittedRefusal = "cannot resume automatically: statement 2 can commit part of its work before it fails"
 
 // TestMigrationsUpRefusesToRerunAPartlyCommittedSQLServerStatementLiveE2E fails
 // each script through `ptah migrations up`, creates the missing table, and
@@ -234,7 +234,8 @@ func TestMigrationsUpRefusesToRerunAPartlyCommittedSQLServerStatementLiveE2E(t *
 			c.Assert(rows, qt.Equals, "a")
 			c.Assert(sqlServerRevisionCounts(c, ctx, db, "schema_migrations"), qt.Equals, "1/3")
 			status, _ := runPtahNativeWithError("migrations", "status", "--db-url", databaseURL, "--migrations-dir", dir)
-			c.Assert(status, qt.Contains, "This migration failed in statement 2 of 3, which runs several statements outside a transaction")
+			c.Assert(status, qt.Contains, "This migration failed in statement 2 of 3, which can commit part of its work before it fails")
+			c.Assert(status, qt.Contains, "'ptah migrations repair --version 1 --resume-from 2")
 			c.Assert(status, qt.Contains, "'ptah migrations repair --version 1 --resume-from 3")
 		})
 	}

@@ -424,6 +424,27 @@ func sourceText(text string) string {
 	return lexer.SourceText(tokens)
 }
 
+// engines are the table engines of 24.10 and 26.12, as system.table_engines
+// lists them on both lines.
+var engines = strings.Fields(`
+AggregatingMergeTree Alias ArrowFlight AzureBlobStorage AzureQueue BigQuery Buffer COSN CoalescingMergeTree
+CollapsingMergeTree DeltaLake DeltaLakeAzure DeltaLakeLocal DeltaLakeS3 Dictionary Distributed Elasticsearch
+EmbeddedRocksDB Executable ExecutablePool ExternalDistributed File FileLog FuzzJSON FuzzQuery GCS GenerateRandom
+GraphiteMergeTree HDFS Hive Hudi Iceberg IcebergAzure IcebergHDFS IcebergLocal IcebergS3 JDBC Join Kafka KeeperMap
+LiveView Log Loop MSSQL MaterializedPostgreSQL MaterializedView Memory Merge MergeTree MongoDB MySQL NATS Null ODBC OSS
+Obfuscate Oracle Paimon PaimonAzure PaimonHDFS PaimonLocal PaimonS3 PostgreSQL Pulsar QueryRunner RabbitMQ Redis Remote
+RemoteSecure ReplacingMergeTree ReplicatedAggregatingMergeTree ReplicatedCoalescingMergeTree
+ReplicatedCollapsingMergeTree ReplicatedGraphiteMergeTree ReplicatedMergeTree ReplicatedReplacingMergeTree
+ReplicatedSummingMergeTree ReplicatedVersionedCollapsingMergeTree S3 S3Queue SQLite Set StripeLog SummingMergeTree
+TimeSeries TinyLog URL VersionedCollapsingMergeTree View WindowView YTsaurus
+`)
+
+// IsEngine reports the name of a table engine of ClickHouse, in any letter case.
+// Memory, Merge and S3 are engines of MySQL or MariaDB as well.
+func IsEngine(name string) bool {
+	return slices.ContainsFunc(engines, func(engine string) bool { return strings.EqualFold(engine, name) })
+}
+
 // Tokens lexes ClickHouse SQL, dropping the tokens that carry no structure.
 //
 // The options are ClickHouse's: it doubles a quote to escape it inside a

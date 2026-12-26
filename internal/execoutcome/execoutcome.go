@@ -5,7 +5,8 @@
 // only from the server's answer. A refusal is an answer: the statement was not
 // applied. A connection that breaks after the statement was sent is not: the
 // server may have applied it and lost the way to say so, as a migration's
-// CREATE TABLE does when the network fails while the server runs it. The
+// CREATE TABLE does when the network fails while the server runs it. Some
+// errors a server sends say as little, such as "result is ambiguous". The
 // migrator keeps such a statement marked as one whose outcome is unknown, so a
 // resume does not run it a second time on a guess.
 package execoutcome
@@ -20,19 +21,22 @@ import (
 	"github.com/go-sql-driver/mysql"
 
 	"ptah.run/core/ptaherr"
+	"ptah.run/internal/servercode"
 )
 
 // Unknown reports whether a statement that failed with err may have been
-// applied: a native adapter reported uncertainty, or the connection failed
-// before the server's answer reached the client. It answers false for a server's
-// answer, an error that says the statement was never sent, and an error it does
-// not recognize as uncertainty.
+// applied: a native adapter reported uncertainty, the server answered with an
+// error that leaves it open, or the connection failed before the server's answer
+// reached the client. It answers false for a refusal, an error that says the
+// statement was never sent, and an error it does not recognize as uncertainty.
 //
 // What it recognizes:
 //
 //   - an explicit [ptaherr.ErrOutcomeUnknown] from a native execution
 //     adapter, including an uncertain result wrapping a transport error, as
 //     an executable provider's session reports one;
+//   - a server's error that [servercode.OutcomeOpen] names, by its engine and
+//     its code;
 //   - driver.ErrBadConn otherwise means the statement was not sent: drivers
 //     return it only then, and database/sql retries on it;
 //   - a connection that ended mid-statement (io.EOF, io.ErrUnexpectedEOF,
@@ -45,7 +49,7 @@ func Unknown(err error) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, ptaherr.ErrOutcomeUnknown) {
+	if errors.Is(err, ptaherr.ErrOutcomeUnknown) || servercode.OutcomeOpen(err) {
 		return true
 	}
 	if errors.Is(err, driver.ErrBadConn) {

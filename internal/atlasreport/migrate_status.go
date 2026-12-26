@@ -177,6 +177,11 @@ func applyMigrateStatusPartial(
 	partial := dirty
 	if partial == nil {
 		partial = &revisions[len(revisions)-1]
+		// A row that `migrate set` declared applied keeps the counts and the
+		// error of the attempt before it, which nobody has to act on.
+		if partial.AtlasType&migrator.AtlasRevisionTypeManuallySet != 0 {
+			return
+		}
 	}
 	if partial.Error == "" && partial.Applied >= partial.Total {
 		return

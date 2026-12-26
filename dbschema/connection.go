@@ -409,6 +409,10 @@ type DatabaseConnection struct {
 	// state that only applies per physical connection — see
 	// WithUntrustedSQLSession — needs it.
 	session *sql.Conn
+	// sessionRunner sends statements to session, through the transaction that
+	// is open on it when there is one. It stays the same on a copy that
+	// [DatabaseConnection.WithExecutor] gives another runner.
+	sessionRunner *sqlrunner.Conn
 	// storedValues is the window [DatabaseConnection.WithStoredValuesKept]
 	// runs the session it gives its callback through, and nil on any other
 	// connection.
@@ -868,6 +872,7 @@ func (dc *DatabaseConnection) WithSession(
 	scoped.executor = nil
 	scoped.pinned = true
 	scoped.session = session
+	scoped.sessionRunner = runner
 	if dc.writer != nil && dc.writer.IsDryRun() {
 		scoped.writer.SetDryRun(true)
 	}

@@ -41,19 +41,21 @@ func (m *Migrator) repairRolledBackMigration(
 		return m.repairRolledBackMigrationWithoutResume(ctx, migration, revision, opts, own)
 	}
 	return m.withNoTransactionSession(ctx, func(scoped *Migrator) error {
-		if err := refuseUnknownStatementOutcomeResume(migration, revision, opts.ResumeFrom); err != nil {
+		total := scoped.migrationStatementCount(migration.body(MigrationDirectionDown))
+		flags := rollbackRepairFlags("--force ", *revision, ownTransactionRun{}, total)
+		if err := refuseUnknownStatementOutcomeResume(migration, revision, opts, flags); err != nil {
 			return err
 		}
 		if err := refuseRollbackResumeOverChangedFile(
-			*revision, scoped.migrationStatementCount(migration.body(MigrationDirectionDown)), scoped.repairRunner(*revision),
-			scoped.recoverySelection(),
+			*revision, total, scoped.repairRunner(*revision), scoped.recoverySelection(),
 		); err != nil {
 			return err
 		}
-		if err := scoped.verifyCommittedPrefix(*revision, migration, MigrationDirectionDown, "resume the rollback"); err != nil {
+		err := scoped.verifyCommittedPrefix(*revision, migration, MigrationDirectionDown, "resume the rollback")
+		if err := settleUnprovenPrefix(err, opts, flags); err != nil {
 			return err
 		}
-		if err := scoped.resumeRollback(ctx, migration, opts.ResumeFrom); err != nil {
+		if err := scoped.resumeRollback(ctx, migration, revision, opts.ResumeFrom); err != nil {
 			return err
 		}
 		if err := scoped.refuseRollbackCompletionOverUnsafeIndex(ctx, migration); err != nil {
@@ -102,12 +104,15 @@ func (m *Migrator) repairRolledBackMigrationWithoutResume(
 	own ownTransactionRun,
 ) error {
 	if revision.Applied == revision.Total {
-		return m.finalizeCompletedRollback(ctx, migration, revision, own)
+		return m.finalizeCompletedRollback(ctx, migration, revision, opts, own)
 	}
-	if !opts.Force && rollbackChangedSchema(revision) {
+	if !opts.Force && m.rollbackChangedSchema(revision) {
+		total := m.migrationStatementCount(migration.body(MigrationDirectionDown))
+		if m.RevisionMayHaveCommittedPart(*revision) {
+			return partlyCommittedRollbackError(migration, revision, own, total)
+		}
 		return rollbackRepairNeedsDirectionError(
-			migration, revision, own, m.migrationStatementCount(migration.body(MigrationDirectionDown)), m.repairRunner(*revision),
-			m.recoverySelection(),
+			migration, revision, own, total, m.repairRunner(*revision), m.recoverySelection(),
 		)
 	}
 	if err := m.refuseRepairOverUnsafeIndex(ctx, migration); err != nil {
@@ -126,9 +131,11 @@ func (m *Migrator) finalizeCompletedRollback(
 	ctx context.Context,
 	migration *Migration,
 	revision *MigrationRevision,
+	opts RepairMigrationOptions,
 	own ownTransactionRun,
 ) error {
-	if err := m.verifyCommittedPrefix(*revision, migration, MigrationDirectionDown, "finalize the rollback"); err != nil {
+	err := m.verifyCommittedPrefix(*revision, migration, MigrationDirectionDown, "finalize the rollback")
+	if err := settleUnprovenPrefix(err, opts, completedFlags); err != nil {
 		return err
 	}
 	if !m.needsPostgresIndexPostcheck(migration, MigrationDirectionDown) {
@@ -140,6 +147,7 @@ func (m *Migrator) finalizeCompletedRollback(
 			migration,
 			MigrationDirectionDown,
 			revision.Total+1,
+			revision.Total,
 			own,
 		); err != nil {
 			return err
@@ -152,10 +160,43 @@ func (m *Migrator) finalizeCompletedRollback(
 }
 
 // rollbackChangedSchema reports whether the rollback can have changed the
-// schema before it stopped: either a down statement committed, or one was in
-// flight when the process died and whether it committed is unknown.
-func rollbackChangedSchema(revision *MigrationRevision) bool {
-	return revision.Applied > 0 || revision.StatementOutcomeUnknown()
+// schema before it stopped: a down statement committed, one was in flight when
+// the process died and whether it committed is unknown, or the one that failed
+// may have committed a part of its work.
+func (m *Migrator) rollbackChangedSchema(revision *MigrationRevision) bool {
+	return revision.Applied > 0 || revision.StatementOutcomeUnknown() || m.RevisionMayHaveCommittedPart(*revision)
+}
+
+// rollbackEndings are the ways to end a stopped rollback that need no resume.
+const rollbackEndings = "--force to record it applied if the schema it reverted was restored, " +
+	"or run \"ptah migrations set --version <previous>\" if the rollback was finished by hand " +
+	"(version 0 where this is the oldest migration in the directory)"
+
+// partlyCommittedRollbackError refuses to guess how a rollback should end whose
+// failed statement may have committed part of its work.
+func partlyCommittedRollbackError(migration *Migration, revision *MigrationRevision, own ownTransactionRun, total int) error {
+	if revision.LacksFailureNote() {
+		return fmt.Errorf(
+			"migration %d stopped while rolling back in a statement that can commit part of its work before it fails, and the "+
+				"revision does not say what the database kept; inspect the database, then rerun with %s",
+			migration.versionText(), rollbackRepairFlags("", *revision, own, total))
+	}
+	return fmt.Errorf(
+		"migration %d stopped while rolling back in down statement %d of %d, which can commit part of its work before it "+
+			"fails; inspect the database, then rerun with %s",
+		migration.versionText(), revision.Applied+1, revision.Total, rollbackRepairFlags("", *revision, own, total))
+}
+
+// rollbackRepairFlags words what ends a rollback that stopped in a statement of
+// which the row does not say what it left. force is the flag a resume needs
+// beside its own. A resume is offered only for a body that can be resumed: a
+// down file that opens its own transactions cannot, and neither can one that
+// holds another number of statements now (total) than the rollback recorded.
+func rollbackRepairFlags(force string, revision MigrationRevision, own ownTransactionRun, total int) string {
+	if !own.blocks.Empty() || revision.Applied > 0 && revision.Total != total {
+		return rollbackEndings
+	}
+	return resumeFlags(force, revision, total) + ", with " + rollbackEndings
 }
 
 // rollbackRepairNeedsDirectionError renders the refusal to guess how a
@@ -173,31 +214,29 @@ func rollbackRepairNeedsDirectionError(
 	runner repaircommand.Runner,
 	selection repaircommand.Selection,
 ) error {
-	const endings = "--force to record it applied if the schema it reverted was restored, " +
-		"or run \"ptah migrations set --version <previous>\" if the rollback was finished by hand " +
-		"(version 0 where this is the oldest migration in the directory)"
 	if revision.RollbackLeftUnknown() {
 		return fmt.Errorf(
-			"migration %d stopped while rolling back and the rollback of its transaction left some statements in place "+
-				"and undid others; inspect the database, then rerun with "+endings,
+			"migration %d stopped while rolling back and the rollback of its transaction may have left some statements in "+
+				"place; inspect the database, then rerun with --force --resume-from 1 to run the down migration again if "+
+				"nothing of it stayed, or with "+rollbackEndings,
 			migration.versionText(),
 		)
 	}
 	if resumesUnknownUnit(migration, revision) {
 		return fmt.Errorf(
 			"migration %d stopped while rolling back, and whether down unit %d took effect is unknown; rerun with "+
-				"--resume-from %d to have the provider check the unit again and finish the rollback, or with "+endings,
+				"--resume-from %d to have the provider check the unit again and finish the rollback, or with "+rollbackEndings,
 			migration.versionText(),
 			revision.Applied+1,
 			revision.Applied+1,
 		)
 	}
-	if inFlightOutcomeUnknown(revision.Error) {
+	if revision.StatementOutcomeUnknown() {
 		return fmt.Errorf(
-			"migration %d stopped while rolling back and the outcome of %q is unknown after an interruption; "+
-				"inspect the database, then rerun with "+endings,
+			"migration %d stopped while rolling back and the outcome of %q is unknown; inspect the database, then rerun with %s",
 			migration.versionText(),
 			revision.ErrorStatement,
+			rollbackRepairFlags("--force ", *revision, own, total),
 		)
 	}
 	if !own.blocks.Empty() {
@@ -211,7 +250,7 @@ func rollbackRepairNeedsDirectionError(
 	return fmt.Errorf(
 		"migration %d stopped while rolling back: %d of %d down statements committed; "+
 			"rerun with --resume-from %d to run the remaining down statements and remove the revision, with "+
-			endings,
+			rollbackEndings,
 		migration.versionText(),
 		revision.Applied,
 		revision.Total,
@@ -224,8 +263,13 @@ func rollbackRepairNeedsDirectionError(
 // the original non-transactional rollback did. A statement that fails leaves
 // the revision pointing at the new failure, so the operator can fix it and
 // resume again from a later statement.
-func (m *Migrator) resumeRollback(ctx context.Context, migration *Migration, resumeFrom int) error {
-	return m.resumeMigrationDirectionOnSession(ctx, migration, resumeFrom, MigrationDirectionDown)
+func (m *Migrator) resumeRollback(
+	ctx context.Context,
+	migration *Migration,
+	revision *MigrationRevision,
+	resumeFrom int,
+) error {
+	return m.resumeMigrationDirectionOnSession(ctx, migration, revision, resumeFrom, MigrationDirectionDown)
 }
 
 // deleteRolledBackRevision removes the revision of a migration whose rollback

@@ -1,6 +1,7 @@
 package migrator
 
 import (
+	"cmp"
 	"context"
 	"errors"
 
@@ -56,6 +57,10 @@ func (e *MigrationExecutionError) hide(marks sensitivesql.Marks) {
 	}
 	e.Err = marks.Error(e.Err)
 }
+
+// sentText is the failed statement as the server got it, which decides what the
+// failure left in the database. It is not for a text about the run.
+func (e *MigrationExecutionError) sentText() string { return cmp.Or(e.written, e.Statement) }
 
 // shownStatement is statement of body as the row of a failed run holds it. It
 // reads the whole body, so what shows each statement of one keeps its marks.

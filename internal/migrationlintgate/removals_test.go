@@ -50,6 +50,8 @@ func TestAnalyze_RefusesWhatTheSafetyRatingCallsDestructive(t *testing.T) {
 			"DROP VIEW dbo.v;\nIF 1 = 0 EXEC ('CREATE VIEW dbo.v AS SELECT 1 AS a')", object},
 		{"DROP TABLE in the sp_executesql of an INSERT", "sqlserver", "INSERT INTO dbo.log (v) EXEC sp_executesql N'DROP TABLE dbo.users; SELECT 1'", table},
 		{"DROP TABLE in the sp_executesql of a server", "sqlserver", "EXEC srv.app.sys.sp_executesql N'DROP TABLE dbo.users'", table},
+		{"DROP TABLE in an sp_executesql with @statement", "sqlserver", "EXEC dbo.sp_executesql @statement = N'DROP TABLE dbo.users'", table},
+		{"DROP TABLE in an sp_executesql behind dots with no EXEC", "sqlserver", "..sp_executesql N'DROP TABLE dbo.users'", table},
 		{"DROP TABLE in an sp_executesql with no EXEC", "sqlserver", "sp_executesql N'DROP TABLE dbo.users'", table},
 		{"DROP TABLE in an sp_executesql in double quotes", "sqlserver", `EXEC "sp_executesql" N'DROP TABLE dbo.users'`, table},
 		{"DROP TABLE in a DO block", "postgres", "DO $$ BEGIN IF true THEN DROP TABLE users; END IF; END $$", table},

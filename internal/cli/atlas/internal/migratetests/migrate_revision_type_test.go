@@ -176,7 +176,10 @@ func TestMigrateSet_PreservesDirtyAtlasRevisionAndCombinesType(t *testing.T) {
 		"--dir", "file://"+fixture.migrationsDir,
 		"--format", "{{ (index .Applied 1).Type }}|{{ (index .Applied 1).Error }}|{{ .Current }}|{{ .Next }}|{{ .Status }}",
 	)
-	c.Assert(status, qt.Equals, "applied + manually set|broken|20260719010000|20260719010000|PENDING")
+	// The community binary reports the version as next and PENDING here, and
+	// resumes it on the next apply. A set declares the version applied, so
+	// ptah-compat reads it as applied.
+	c.Assert(status, qt.Equals, "applied + manually set|broken|20260719010000|Already at latest version|OK")
 }
 
 func TestMigrateSet_ReplacesDirtyBaselineType(t *testing.T) {
