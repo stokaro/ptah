@@ -12,9 +12,11 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/sqlite/sqlitetable"
 	"ptah.run/internal/collatedkey"
+	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlident"
@@ -472,7 +474,12 @@ func (r *Reader) readColumnsByTable(ctx context.Context, skipped []string) (map[
 			}
 		}
 		if defaultVal.Valid {
+			// SQLite keeps a default such as "new" as written and reads it as
+			// the string 'new', so the column reports the string.
 			value := defaultVal.String
+			if literal, ok := defaultlit.SQLiteString(value); ok {
+				value = literal
+			}
 			column.ColumnDefault = &value
 		}
 		columnsByTable[tableName] = append(columnsByTable[tableName], column)
@@ -641,7 +648,7 @@ func (r *Reader) buildIndexesForTable(
 		}
 		indexes = append(indexes, index)
 		if entry.origin == "u" {
-			if uniqueDef, ok := uniqueDefsByColumns[strings.Join(columns, ",")]; ok && uniqueDef.name != "" {
+			if uniqueDef, ok := uniqueDefsByColumns[uniqueColumnsKey(columns)]; ok && uniqueDef.name != "" {
 				constraintName = uniqueDef.name
 			}
 			constraints = append(constraints, catalog.Constraint{
@@ -660,9 +667,15 @@ func (r *Reader) buildIndexesForTable(
 func uniqueDefinitionsByColumns(definitions []uniqueDefinition) map[string]uniqueDefinition {
 	out := make(map[string]uniqueDefinition, len(definitions))
 	for _, definition := range definitions {
-		out[strings.Join(definition.columns, ",")] = definition
+		out[uniqueColumnsKey(definition.columns)] = definition
 	}
 	return out
+}
+
+// uniqueColumnsKey keys a UNIQUE by its columns, folded as SQLite compares
+// them: the DDL may write them in another case than the catalog reports.
+func uniqueColumnsKey(columns []string) string {
+	return identifier.ComparisonASCIIInsensitive.IdentityKey(strings.Join(columns, ","))
 }
 
 type sqliteIndexColumns struct {
@@ -1042,7 +1055,7 @@ func applyForeignKeyDetail(
 		columns:        strings.Join(constraint.ColumnNames, ","),
 		foreignTable:   *constraint.ForeignTable,
 		foreignColumns: strings.Join(constraint.ForeignColumns, ","),
-	}]
+	}.folded()]
 	if !found {
 		return
 	}
@@ -1520,6 +1533,17 @@ type foreignKeySignature struct {
 	foreignColumns string
 }
 
+// folded is the signature with its names folded as SQLite compares them, so
+// that `FOREIGN KEY (X)` in the DDL finds the key the catalog reports over x.
+func (s foreignKeySignature) folded() foreignKeySignature {
+	fold := identifier.ComparisonASCIIInsensitive.IdentityKey
+	return foreignKeySignature{
+		columns:        fold(s.columns),
+		foreignTable:   fold(s.foreignTable),
+		foreignColumns: fold(s.foreignColumns),
+	}
+}
+
 // foreignKeyDetail is what one foreign key's own DDL says that the catalog does
 // not. The name has always been here; the deferral is here for the same reason
 // (stokaro/ptah#2202).
@@ -1540,7 +1564,7 @@ func extractForeignKeyDetails(ddl string) map[foreignKeySignature]foreignKeyDeta
 	for _, part := range splitTopLevelComma(tableBody(ddl)) {
 		deferrable, initially := foreignKeyDeferral(part)
 		if name, signature, ok := inlineForeignKey(part); ok {
-			out[signature] = foreignKeyDetail{name: name, deferrable: deferrable, initially: initially}
+			out[signature.folded()] = foreignKeyDetail{name: name, deferrable: deferrable, initially: initially}
 			continue
 		}
 		name, rest := optionalConstraintName(part)
@@ -1557,7 +1581,7 @@ func extractForeignKeyDetails(ddl string) map[foreignKeySignature]foreignKeyDeta
 			columns:        strings.Join(columns, ","),
 			foreignTable:   table,
 			foreignColumns: strings.Join(foreignColumns, ","),
-		}] = foreignKeyDetail{name: name, deferrable: deferrable, initially: initially}
+		}.folded()] = foreignKeyDetail{name: name, deferrable: deferrable, initially: initially}
 	}
 	return out
 }

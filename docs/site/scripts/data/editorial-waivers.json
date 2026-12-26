@@ -90,6 +90,12 @@
     "reason": "The generated first-level index and filter lead to one measured status section for every Atlas-compatible command."
   },
   {
+    "route": "/reference/configuration/",
+    "check": "page-length",
+    "target": "page",
+    "reason": "The configuration reference keeps variable grammar, precedence and project-file settings on one page, so a variable is read beside the setting it overrides."
+  },
+  {
     "route": "/reference/command-flags/",
     "check": "page-length",
     "target": "page",

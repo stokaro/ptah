@@ -107,6 +107,13 @@ type Config struct {
 	// diagnostic about a selector in the list uses it to point at the file
 	// that holds it.
 	ExcludeOrigin string
+	// Include lists the include selectors of the selected atlas.hcl env, the
+	// default of --include: the comparison verbs keep the objects it selects on
+	// both sides, and an --include value replaces it. Empty selects everything.
+	Include []string
+	// IncludeOrigin names the config file that supplied Include, as
+	// ExcludeOrigin does for Exclude.
+	IncludeOrigin string
 	// PreApplyDrift is the drift check the selected atlas.hcl env declares
 	// with `check "migrate_apply" { drift {} }`, or nil when it declares none.
 	// `migrate apply` and `ptah migrations up` run it before any pending
@@ -307,6 +314,7 @@ const (
 	fieldSchemaSources             configField = "schema.sources"
 	fieldSchemas                   configField = "database.schemas"
 	fieldExclude                   configField = "database.exclude"
+	fieldInclude                   configField = "database.include"
 	fieldIgnoredExtensions         configField = "database.ignore_extensions"
 	fieldMigrationDir              configField = "migration.dir"
 	fieldMigrationFormat           configField = "migration.format"
@@ -355,9 +363,14 @@ const (
 	// writes a diff block, and a skip block inside one, labeled or not. Only
 	// the env parser marks them, and only [Merge] reads them, from the
 	// override; see [DiffConfig.replacedBy].
-	fieldDiffBlock            configField = "diff"
-	fieldDiffSkip             configField = "diff.skip"
-	lintRuleConfigFieldPrefix             = "lint.rules."
+	fieldDiffBlock configField = "diff"
+	fieldDiffSkip  configField = "diff.skip"
+	// The two below record a migration layout a project file filled in without
+	// writing it, which a written value from the other file replaces. See
+	// [Merge].
+	fieldDefaultMigrationFormat         configField = "default:migration.format"
+	fieldDefaultMigrationRevisionFormat configField = "default:migration.revision_format"
+	lintRuleConfigFieldPrefix                       = "lint.rules."
 )
 
 type configPresence map[configField]struct{}
@@ -1005,23 +1018,10 @@ type DiffSkipConfig struct {
 	DropColumn ConfigBool
 	DropIndex  ConfigBool
 	DropEnum   ConfigBool
-	// DropSchema mirrors Atlas diff.skip.drop_schema. It is decoded and
-	// type-checked because the pinned community binary decodes it eagerly --
-	// `drop_schema = "x"` is refused with `value of attr "drop_schema" cannot be
-	// read as bool` even on `schema inspect`.
-	//
-	// It has no entry in SkipChangeKinds because Ptah's planner has no
-	// schema-removal change kind to omit: core/difftypes.SchemaDiff
-	// carries no removed-schema list and no code path renders DROP SCHEMA into a
-	// plan. Measured on the community binary, `schema apply --dry-run` against a
-	// realm URL holding a schema the desired state omits prints
-	// `DROP SCHEMA "extra" CASCADE;` by default and `Schema is synced, no changes
-	// to be made` with drop_schema = true; Ptah prints the synced line either way,
-	// so honoring the suppression costs nothing and can never make Ptah emit a
-	// drop the community binary would have withheld. Cleanup is unaffected on
-	// both sides: `schema clean` on the community binary drops every schema with
-	// the setting on -- measured -- and no Ptah code path reads this field at
-	// all.
+	// DropSchema mirrors Atlas diff.skip.drop_schema: a plan keeps every
+	// schema, and every MySQL or MariaDB database, it would drop, with
+	// everything in it. Cleanup is unaffected: `schema clean` drops every
+	// schema with the setting on, as the community binary does.
 	DropSchema ConfigBool
 }
 
@@ -1041,6 +1041,9 @@ func (c DiffConfig) SkipChangeKinds() []planext.ChangeKind {
 	}
 	if c.Skip.DropEnum.Value {
 		kinds = append(kinds, planext.DropEnum)
+	}
+	if c.Skip.DropSchema.Value {
+		kinds = append(kinds, planext.DropSchema)
 	}
 	return kinds
 }
@@ -1198,7 +1201,9 @@ func appendDisabledMode(patterns []string, option ConfigBool, pattern string) []
 // Merge returns base overridden by explicitly present loader values and
 // non-zero programmatic values from override. A value the override's loader
 // marked present wins even when it is empty; a programmatic value with no
-// loader metadata wins only when it is non-zero.
+// loader metadata wins only when it is non-zero. The migration format and
+// revision format an atlas.hcl migration block implies are neither: a value
+// base names replaces them.
 //
 // Diagnostic metadata survives the merge: the result's IgnoredConstructs and
 // DeclaredEnvs keep the entries of both inputs rather than letting the
@@ -1289,6 +1294,16 @@ func Merge(base, override Config) Config {
 	if override.presence.has(fieldExclude) || len(override.Exclude) > 0 {
 		result.ExcludeOrigin = override.ExcludeOrigin
 	}
+	result.Include = mergeStringSliceValue(
+		base.Include,
+		override.Include,
+		fieldInclude,
+		override.presence,
+		&result.presence,
+	)
+	if override.presence.has(fieldInclude) || len(override.Include) > 0 {
+		result.IncludeOrigin = override.IncludeOrigin
+	}
 	if override.PreApplyDrift != nil {
 		drift := *override.PreApplyDrift
 		drift.Exclude = slices.Clone(drift.Exclude)
@@ -1342,6 +1357,32 @@ func mergeStringValue(
 	}
 	resultPresence.mark(field)
 	return override
+}
+
+// mergeDefaultedStringValue merges a value a project file may fill in without
+// writing it, which defaulted records. A written override replaces the base, as
+// [mergeStringValue] does; a default one stands in only where the base names no
+// value of its own. An empty value names none, so the default replaces it.
+func mergeDefaultedStringValue(
+	base,
+	override string,
+	field,
+	defaulted configField,
+	overridePresence configPresence,
+	resultPresence *configPresence,
+) string {
+	if overridePresence.has(defaulted) {
+		if base != "" && !resultPresence.has(defaulted) {
+			return base
+		}
+		resultPresence.unmark(field)
+		resultPresence.mark(defaulted)
+		return override
+	}
+	if overridePresence.has(field) || override != "" {
+		resultPresence.unmark(defaulted)
+	}
+	return mergeStringValue(base, override, field, overridePresence, resultPresence)
 }
 
 func mergeStringSliceValue(
@@ -1522,10 +1563,11 @@ func mergeMigration(
 		result.Repo = override.Repo
 	}
 	result.Dir = mergeStringValue(base.Dir, override.Dir, fieldMigrationDir, overridePresence, resultPresence)
-	result.Format = mergeStringValue(
+	result.Format = mergeDefaultedStringValue(
 		base.Format,
 		override.Format,
 		fieldMigrationFormat,
+		fieldDefaultMigrationFormat,
 		overridePresence,
 		resultPresence,
 	)
@@ -1557,10 +1599,11 @@ func mergeMigration(
 		overridePresence,
 		resultPresence,
 	)
-	result.RevisionFormat = mergeStringValue(
+	result.RevisionFormat = mergeDefaultedStringValue(
 		base.RevisionFormat,
 		override.RevisionFormat,
 		fieldMigrationRevisionFormat,
+		fieldDefaultMigrationRevisionFormat,
 		overridePresence,
 		resultPresence,
 	)

@@ -333,12 +333,10 @@ func prepareReportOptions(
 	projectCfg projectconfig.Config,
 	sourceOpts sourceOptions,
 ) (migrationlintreport.Options, *migrationsource.OCI, error) {
-	effectiveDir := dbcli.EffectiveString(
-		cmd,
-		"dir",
-		opts.Dir,
-		projectCfg.StringValue(projectconfig.StringMigrationDir),
-	)
+	effectiveDir, err := dbcli.EffectiveMigrationDir(cmd, "dir", opts.Dir, projectCfg)
+	if err != nil {
+		return migrationlintreport.Options{}, nil, err
+	}
 	trimmedDir := strings.TrimSpace(effectiveDir)
 	isOCI := ociartifact.IsArtifactRef(trimmedDir)
 	if sourceOpts.attach && !strings.HasPrefix(trimmedDir, ociartifact.Scheme) {
@@ -351,6 +349,9 @@ func prepareReportOptions(
 		return migrationlintreport.Options{}, nil, errors.New("--attach requires an OCI migration source")
 	}
 	if !isOCI {
+		// Resolved here, against the atlas.hcl that declares it, so the report
+		// preparation does not read the project's value again.
+		opts.Dir, opts.Changed.Dir = effectiveDir, true
 		prepared, err := migrationlintreport.PrepareSourceOptions(cmd.Context(), opts, projectCfg)
 		if err != nil {
 			return migrationlintreport.Options{}, nil, err

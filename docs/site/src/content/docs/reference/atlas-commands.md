@@ -136,7 +136,8 @@ declares more than one of that kind. Strict mode removes the group.
 `ptah-compat security scan` runs the
 [server vulnerability scan](../../operate/vulnerability-scan/#from-ptah-compat)
 against each `-u`/`--url`, and reads an `atlas.hcl` environment's `url` under
-`--env`. The group is hidden and off by default: until
+`--env`. The env's `url` outranks the native `PTAH_DB_URL`, which names the
+database only when no flag, `PTAH_URL` or env does. The group is hidden and off by default: until
 [`PTAH_ATLAS_SECURITY_SCAN=1`](../extension-variables/#ptah_atlas_security_scan)
 is set, every spelling of `security` is the unknown command the community CLI
 reports, `help security` prints the root's help, and shell completion offers
@@ -776,7 +777,7 @@ created too: `--dir file://db/migrations` creates `db` and `db/migrations`. A
 path component that exists and is not a directory is still refused, and nothing
 is written. See
 [The `--dir` default](../../atlas/migrate-commands/#the---dir-default) for how
-the default ranks against `PTAH_DIR`, `PTAH_MIGRATIONS_DIR` and `atlas.hcl`.
+the default ranks against `PTAH_DIR` and `atlas.hcl`.
 
 ### `ptah-compat migrate set [version]`
 
@@ -824,8 +825,16 @@ the history reverts every applied migration. The amount is read the way
 refused in the same words, with `revert` in place of `apply`. It forwards as
 the native `--limit`. An amount beside `--to-version` or `--to-tag` is refused,
 and so is a `--to-version` or `--to-tag` that is empty, since it names no stop.
+
 The native `--limit` typed here is refused, and the native `PTAH_TARGET` and
 `PTAH_LIMIT` are not read: `PTAH_TO_VERSION` names the version on this surface.
+Nor are the native `PTAH_DB_URL`, `PTAH_SHADOW_DB`, `PTAH_MIGRATIONS_DIR` and
+`PTAH_MIGRATION_LOCK_TIMEOUT`. The database, dev database and directory come
+from `--url`, `--dev-url`, `--dir`, their `PTAH_URL`, `PTAH_DEV_URL` and
+`PTAH_DIR` variables, and `atlas.hcl`, as on `migrate apply` and `migrate
+status`, with and without `--format`. See
+[Native environment variables](../../atlas/migrate-commands/#native-environment-variables)
+for the other `migrate` verbs.
 The community binary has no `migrate down`, so the documentation is the
 reference for this behavior.
 
@@ -1002,8 +1011,9 @@ the objects its selectors select on both sides of the diff, with the meaning
 `schema apply --include` gives them, after the exclusion. The migration neither
 creates nor drops anything else, and a selected table keeps the children the
 exclusion leaves it. A malformed selector, and selectors that select nothing,
-are refused with an error that names the variable. An empty value selects
-everything. Strict Community
+are refused with an error that names the variable. The selected env's `include`
+list is the default, and an empty value leaves it in place, or selects everything
+where the env sets none. Strict Community
 Edition mode refuses the variable, even when it is empty.
 
 Strict mode applies the env's `exclude` list deliberately. Measured on SQLite
@@ -1080,7 +1090,7 @@ each session selected.
 | `--format` | Renders generated SQL over `.Changes` with the `sql` helper, as Atlas does. The default is Atlas's `{{ sql . }}`, each statement on one line; `{{ sql . "  " }}` puts the columns of a new table two spaces in. `.MarshalSQL` and the shared helpers need `PTAH_ATLAS_TEMPLATE_EXTENSIONS=1`. |
 | `--schema`/`-s` | Narrows the current and desired schemas used for comparison and output. |
 | `--edit` | Opens the generated migrations in `$VISUAL`/`$EDITOR` before `atlas.sum` is finalized. |
-| `--env` | Reads `env.schema.src`, `env.dev`, `migration.dir`, `env.exclude`, `env.schema.mode`, `format.migrate.diff`, and supported `diff` policy from `atlas.hcl`. |
+| `--env` | Reads `env.schema.src`, `env.dev`, `migration.dir`, `env.include`, `env.exclude`, `env.schema.mode`, `format.migrate.diff`, and supported `diff` policy from `atlas.hcl`. |
 
 `--schema` narrows comparison only: migration replay and cleanup still own the
 complete [dev database realm](../../concepts/database-urls-and-dev-databases/).
@@ -1276,6 +1286,9 @@ Forwards to `ptah migrations test`.
 | `--run` | The native case-name filter. |
 | `--revisions-schema` | The native `--migrations-schema`: the schema a `migrate_to` step records revisions in. |
 | Positional path (optional) | The directory of Ptah-native YAML test cases, default `./tests`. |
+
+`PTAH_DIR` names the migration directory, as on the other `migrate` verbs. The
+positional path alone names the test-case directory.
 
 Exit codes match the native runner: 0 when all cases pass, 1 on test failure.
 
@@ -1493,7 +1506,7 @@ the target database is contacted.
 | `--exclude` | Filters matching resources out of both sides of the comparison before planning, as do disabled `schema.mode` values. |
 | `--edit` | Opens the planned SQL in `$VISUAL`/`$EDITOR` before approval; the edited SQL is what gets applied. |
 | `--file`/`-f` | Atlas's hidden alias, accepted for local HCL or SQL paths. |
-| `--env` | Reads `env.url`, `env.src`, `env.schema.src`, `env.dev`, `env.exclude`, `env.schema.mode`, `format.schema.apply`, and supported `diff` policy from `atlas.hcl`. |
+| `--env` | Reads `env.url`, `env.src`, `env.schema.src`, `env.dev`, `env.include`, `env.exclude`, `env.schema.mode`, `format.schema.apply`, and supported `diff` policy from `atlas.hcl`. |
 
 `--dry-run` and `--auto-approve` contradict each other — one asks for the plan
 and no execution, the other for execution with no prompt — and the pair is
@@ -2050,7 +2063,7 @@ without one, as the native twin does.
 | `--format` | Atlas-style templates over `.From`, `.To`, `.Changes` and `.MarshalSQL`, with `sql` alone, as in Atlas. `PTAH_ATLAS_TEMPLATE_EXTENSIONS=1` adds each change's statement and the shared helpers. |
 | `--exclude` | Filters resources out of both sides before diffing, as do disabled `schema.mode` values. |
 | `--schema`/`-s`, `--include` | Positively scope both sides, with the same selection semantics as `schema apply`. |
-| `--env` | Reads `env.schema.src`, `env.dev`, `env.exclude`, `env.schema.mode`, `format.schema.diff`, and supported `diff` policy from `atlas.hcl`. |
+| `--env` | Reads `env.schema.src`, `env.dev`, `env.include`, `env.exclude`, `env.schema.mode`, `format.schema.diff`, and supported `diff` policy from `atlas.hcl`. |
 
 Selection order matches `schema apply`: schema universe for schema-owned
 resources, include selection, exclusion last, and cross-scope dependency
@@ -2081,7 +2094,7 @@ runtime.
 | `--include` | Full mode only. Keeps objects matched by Atlas resource selectors; dependent cleanup rows such as foreign keys and implicit sequences ride with their table. An owned sequence cannot be selected without its table. |
 | `--exclude` | Full mode only. Subtracts objects matched by Atlas resource selectors. Every independently writer-owned object kind remains selectable; an owned sequence cannot be preserved while its table is selected for removal. |
 | `--format` | Renders Atlas-style templates over the cleanup plan. |
-| `--env` | Reads `env.url` and `format.schema.clean` from `atlas.hcl`. |
+| `--env` | Reads `url`, `format.schema.clean`, `exclude`, `schema.mode` and `schemas` from the env in `atlas.hcl`. The cleanup drops nothing outside `schemas`: a URL selecting a schema the list leaves out is refused, and on a whole MySQL or MariaDB server only the listed databases are dropped. |
 
 The plan reports the object kinds the target dialect's cleanup really destroys,
 so a `--dry-run` or `--format` report is not narrower than the apply:
@@ -2171,9 +2184,13 @@ Forwards to `ptah schema test`.
 | Positional path (optional) | The directory of Ptah-native YAML test cases. |
 
 With `--env`, `schema.src` supplies the desired schema URL and `dev` the dev
-database. A source from `data.hcl_schema` keeps that source's variable scope,
-including an empty scope that excludes run-wide values. Exit codes match the
-native runner: 0 when all cases pass, 1 on test failure.
+database. The native `PTAH_ROOT_DIR`, `PTAH_SCHEMA_FILE`, `PTAH_SOURCE_DB_URL`
+and `PTAH_DB_URL` are not read, with or without `--env`: name the desired schema
+with `-u`, `PTAH_URL` or `atlas.hcl`. The positional path alone names the
+test-case directory: `PTAH_DIR` is the migration directory on this surface. A
+source from `data.hcl_schema` keeps that source's variable scope, including an
+empty scope that excludes run-wide values.
+Exit codes match the native runner: 0 when all cases pass, 1 on test failure.
 
 Atlas keeps `schema test` in its Pro build, so this is a free Ptah capability
 rather than an Atlas CE stub.

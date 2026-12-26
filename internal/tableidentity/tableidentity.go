@@ -7,6 +7,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/descriptortable"
+	"ptah.run/internal/tableref"
 )
 
 // verbatimTableNames holds each descriptor's Comparison.VerbatimTableNames.
@@ -24,4 +25,17 @@ func Subject(schema, name, dialect string, semantics identifier.Semantics) objec
 		return objectidentity.NewBuilder(semantics).TableParts(schema, name)
 	}
 	return objectidentity.NewBuilder(semantics).TablePartsVerbatim(schema, name)
+}
+
+// Named is the identity of the table name spells. name is a reference as
+// [tableref.Canonical] writes it, which quotes a part holding a dot or a quote,
+// so its parts are read before they are keyed. A target with an unquoted fold
+// spells a name with its quotes, and keys the name as written.
+func Named(builder objectidentity.Builder, name string) objectidentity.ID {
+	if builder.Semantics().UnquotedFold == "" {
+		if ref, ok := tableref.Parse(name); ok {
+			return builder.TableParts(ref.Schema, ref.Name)
+		}
+	}
+	return builder.Table(name)
 }

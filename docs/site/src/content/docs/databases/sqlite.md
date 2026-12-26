@@ -205,6 +205,23 @@ a read reports without parentheses, is written in them. A number, a quoted
 string, a blob, `NULL`, `TRUE`, `FALSE` and the current-time keywords are
 written bare.
 
+## A default in double quotes
+
+SQLite reads a quoted name or a bare word in a default as a string:
+`DEFAULT ""` stores the empty string, and `DEFAULT "new"`, `DEFAULT [new]` and
+`DEFAULT new` store `new`. Ptah reads each the same way, from a SQL schema file
+and from the database, and writes it single-quoted, so a rebuild keeps the
+value the database stored. A default that does store quote characters, as
+`DEFAULT '""'` does, stays different from `DEFAULT ''`. A database whose
+default already stores the two quotes is changed back by a schema file that
+declares the empty string, and the rows written meanwhile keep the quotes until
+they are updated.
+
+A schema file that an earlier Ptah version exported from a database with a
+double-quoted default holds the quotes, as `DEFAULT '"new"'` in SQL and
+`default = "\"new\""` in HCL do. Applying that file now writes the quotes into
+the stored string, so export the database again before you apply it.
+
 ## What a rebuild still refuses
 
 A rebuild is planned automatically wherever it can be. These are the cases it
@@ -391,8 +408,9 @@ policy makes one kind of object convertible into another.
 `drop_column` and `drop_index` are read the same way by the unregistered-module
 guard below: a removed column is what makes SQLite rebuild a table, and a
 removed index is a `DROP INDEX` against a table Ptah cannot classify, so a
-project that skips either one is not refused for it. `drop_enum` is not read at
-all, because SQLite has no enum type.
+project that skips either one is not refused for it. `drop_enum` and
+`drop_schema` are not read at all, because SQLite has no enum type and no schema
+a plan drops.
 
 ## Virtual table limitations
 

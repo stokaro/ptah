@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/pgeffects"
 	"ptah.run/internal/planner/featurehost"
+	"ptah.run/internal/tableidentity"
 )
 
 // commonOwner is the contribution owner of the PostgreSQL family's own steps.
@@ -80,7 +81,7 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 		if len(table.FeatureChanges) == 0 || target == platform.CockroachDB {
 			continue
 		}
-		subject := builder.Table(table.TableName)
+		subject := tableidentity.Named(builder, table.TableName)
 		if table.Desired.HasTable() {
 			subject = builder.TableParts(table.Desired.Table.Schema, table.Desired.Table.Name)
 		}
@@ -169,7 +170,7 @@ func (p *Planner) planTableFeatures(ctx context.Context, runtime featureplan.Run
 		if len(table.FeatureChanges) == 0 || target != platform.CockroachDB {
 			continue
 		}
-		subject := builder.Table(table.TableName)
+		subject := tableidentity.Named(builder, table.TableName)
 		request.Tables = append(request.Tables, featureplan.Table{Subject: subject, Desired: table.Desired, Current: table.Current})
 		request.Changes = append(request.Changes, table.FeatureChanges...)
 		names[subject.Key()] = table.TableName
@@ -179,7 +180,7 @@ func (p *Planner) planTableFeatures(ctx context.Context, runtime featureplan.Run
 	// asking would make every table drop depend on a parent planning service
 	// the target may not register.
 	for _, removal := range diff.TablesRemoved {
-		table := featureplan.Table{Subject: builder.Table(removal.Name), Action: featureplan.DropTable, Current: removal.Current}
+		table := featureplan.Table{Subject: tableidentity.Named(builder, removal.Name), Action: featureplan.DropTable, Current: removal.Current}
 		kinds, err := table.CapturedKinds()
 		if err != nil {
 			return tableFeatures{}, err

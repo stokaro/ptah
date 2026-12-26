@@ -228,9 +228,10 @@ func checkDestructiveAllowed(opts GenerateMigrationOptions, assessments []safety
 // fields the rebuild predicate reads, and `drop_index` empties the standalone
 // index removals the guard counts the owning table for; forwarding one of the
 // three left the other two refusing plans this function had already emptied.
-// planext.DropEnum is the one kind deliberately not forwarded: SQLite has no
-// enum type and the guard reads no enum field, and the census in
-// internal/sqlitevirtual fails if a new kind appears unclassified.
+// planext.DropEnum and planext.DropSchema are deliberately not forwarded:
+// SQLite has no enum type and no schema a plan drops, the guard reads neither,
+// and the census in internal/sqlitevirtual fails if a new kind appears
+// unclassified.
 func compareOptionsWithDiffPolicy(
 	opts *config.CompareOptions,
 	policy DiffPolicy,

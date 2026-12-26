@@ -66,14 +66,14 @@ func TestMySQL_AlterTable_RenameTable(t *testing.T) {
 func TestMySQL_CreateNamespaceStatements(t *testing.T) {
 	c := qt.New(t)
 	out := renderMySQL(t,
-		&ast.CreateSchemaNode{Name: "`bc_test`", IfNotExists: true},
+		&ast.CreateSchemaNode{Name: "bc_test", IfNotExists: true},
 		&ast.CreateSchemaNode{
-			Name:        "`tenant`",
+			Name:        "tenant",
 			IfNotExists: true,
 			Charset:     "utf8mb4",
 			Collate:     "utf8mb4_0900_ai_ci",
 		},
-		&ast.CreateDatabaseNode{Name: "`atlantis`"},
+		&ast.CreateDatabaseNode{Name: "atlantis"},
 	)
 
 	c.Assert(out, qt.Contains, "CREATE SCHEMA IF NOT EXISTS `bc_test`;")

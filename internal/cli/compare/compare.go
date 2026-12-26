@@ -182,9 +182,14 @@ func compareCommand(cmd *cobra.Command, opts *options) error {
 	if err != nil {
 		return err
 	}
+	include, includeSource, err := dbcli.EffectiveInclude(cmd, includeFlag, opts.include, projectCfg, runtime.Selections())
+	if err != nil {
+		return err
+	}
 	selection := atlasschema.LiveSelection{
 		Schemas:        requested,
-		Include:        opts.include,
+		Include:        include,
+		IncludeSource:  includeSource,
 		Exclude:        exclude,
 		ExcludeSources: excludeSources,
 		Diagnostics:    cmd.ErrOrStderr(),

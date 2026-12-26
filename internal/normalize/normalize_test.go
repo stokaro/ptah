@@ -176,6 +176,10 @@ func TestDefaultValue(t *testing.T) {
 		{"double quotes", "\"world\"", "varchar", "world"},
 		{"single quotes with spaces", "' hello world '", "varchar", " hello world "},
 		{"double quotes with spaces", "\" test value \"", "varchar", " test value "},
+		// A single-quoted literal loses its own quotes alone (stokaro/ptah#7733).
+		{"a literal of two double quotes", "'\"\"'", "varchar", "\"\""},
+		{"a literal of a quoted word", "'\"new\"'", "varchar", "\"new\""},
+		{"an empty literal", "''", "varchar", ""},
 		{"no quotes", "plain_value", "varchar", "plain_value"},
 
 		// Boolean normalization for boolean types

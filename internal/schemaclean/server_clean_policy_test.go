@@ -32,7 +32,7 @@ func TestServerCleanPolicy_FailurePath(t *testing.T) {
 
 	c.Assert(err, qt.ErrorIs, schemaclean.ErrServerCleanRefused)
 	c.Assert(err, qt.ErrorMatches, "refusing to clean a whole MySQL or MariaDB server without PTAH_ALLOW_SERVER_CLEAN=1: "+
-		"the URL names no database, and the cleanup would drop every user database on the server:\n"+
+		"the URL names no database, and the cleanup would drop these databases of the server:\n"+
 		"- DROP DATABASE `r1`\n- DROP DATABASE `r4`\n"+
 		"Set PTAH_ALLOW_SERVER_CLEAN=1 to clean the server, or name a database in the URL to clean that database alone")
 }

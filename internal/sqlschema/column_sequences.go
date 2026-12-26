@@ -13,6 +13,8 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/autoincrement"
 	"ptah.run/internal/pgname"
+	"ptah.run/internal/pgtypealias"
+	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableref"
 )
 
@@ -189,6 +191,149 @@ func applyAddIdentity(target alterTarget, field *schemamodel.Field, operation *a
 		field.Nullable = false
 	}
 	return nil
+}
+
+// serialColumn is a column a serial type builds, by table and column.
+type serialColumn struct{ table, column string }
+
+// expandSerialColumn rewrites a serial column into what its serial type builds,
+// so that an ALTER COLUMN action changes that, as the server does. A serial
+// type is shorthand, and nothing of it is left once the column exists:
+// PostgreSQL and YugabyteDB build an integer column NOT NULL with a nextval
+// default over a sequence the column owns, and CockroachDB an INT8 column NOT
+// NULL with the unique_rowid() default. Measured on PostgreSQL 16.16 and
+// CockroachDB 26.4.3, ALTER COLUMN TYPE keeps the default, and on PostgreSQL
+// the sequence keeps its own type; DROP DEFAULT leaves the sequence owned by
+// the column. [Document.foldColumnSequences] folds the column back where the
+// statements leave it as the serial type builds it.
+//
+// A read with no dialect does not say which of the two the column is, so it
+// refuses the statement. Another dialect's serial type is left as it is.
+func (t alterTarget) expandSerialColumn(field *schemamodel.Field, operation *ast.AlterColumnOperation) error {
+	if !isSerialType(field.Type) {
+		return nil
+	}
+	facts := factsOf(t.sourcePlatform)
+	switch {
+	case t.sourcePlatform == "":
+		return fmt.Errorf("%w: ALTER TABLE %s ALTER COLUMN %s changes a %s column, and what the column keeps "+
+			"depends on the database", ErrUnmodeledStatement, t.written, operation.ColumnName, field.Type)
+	case facts.serialDefault != "":
+		field.Type = "int8"
+		field.DefaultExpr = facts.serialDefault
+	case facts.ownedSequences:
+		integer := pgtypealias.Canonical(field.Type)
+		name := t.serialSequenceName(field)
+		t.databases[0].Sequences = append(t.databases[0].Sequences, schemamodel.Sequence{
+			Schema:  t.table.Schema,
+			Name:    name,
+			AsType:  integer,
+			OwnedBy: ownerReference(t.table.Name, field.Name),
+		})
+		field.Type = integer
+		field.DefaultExpr = nextvalDefault(t.sourcePlatform, t.table.Schema, name)
+	default:
+		return nil
+	}
+	field.Nullable = false
+	return nil
+}
+
+// serialSequenceName is the name of the sequence built for the serial column:
+// the one it was declared with, numbered where a relation held the plain name,
+// and kept when the column is renamed.
+func (t alterTarget) serialSequenceName(field *schemamodel.Field) string {
+	if name, ok := t.document.serialSequences[serialColumn{table: t.structName, column: field.Name}]; ok {
+		return name
+	}
+	return pgname.Sequence(t.table.Name, field.Name)
+}
+
+// keepSerialSequence moves the sequence of a serial column to the name the
+// column is renamed to, and leaves none under the old name.
+func (t alterTarget) keepSerialSequence(field *schemamodel.Field, newName string) {
+	old := serialColumn{table: t.structName, column: field.Name}
+	name := ""
+	if isSerialType(field.Type) {
+		name = t.serialSequenceName(field)
+	}
+	delete(t.document.serialSequences, old)
+	t.document.setSerialSequence(serialColumn{table: t.structName, column: newName}, name)
+}
+
+// declareSerialSequence records the sequence of the column a statement
+// declares, which the pass over the file's names numbered as the server does.
+func (d *Document) declareSerialSequence(table, column string, declaration *ast.ColumnNode) {
+	key := serialColumn{table: table, column: column}
+	delete(d.serialSequences, key)
+	if d.names != nil {
+		d.setSerialSequence(key, d.names.serials[declaration])
+	}
+}
+
+// setSerialSequence records name as the sequence of the column, and nothing for
+// an empty name.
+func (d *Document) setSerialSequence(column serialColumn, name string) {
+	if name == "" {
+		return
+	}
+	if d.serialSequences == nil {
+		d.serialSequences = make(map[serialColumn]string)
+	}
+	d.serialSequences[column] = name
+}
+
+// nextvalDefault is the default that draws from the sequence name in schema.
+func nextvalDefault(sourcePlatform, schema, name string) string {
+	reference := regclassPart(sourcePlatform, name)
+	if schema != "" {
+		reference = regclassPart(sourcePlatform, schema) + "." + reference
+	}
+	return "nextval('" + strings.ReplaceAll(reference, "'", "''") + "'::regclass)"
+}
+
+// regclassPart writes one part of a name inside a regclass constant: bare where
+// the server reads it back unchanged, and double-quoted otherwise.
+func regclassPart(sourcePlatform, name string) string {
+	if name == strings.ToLower(name) && sqlident.BareOrQuoted(sourcePlatform, name) == name {
+		return name
+	}
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+// applySetType changes a column's type. A serial type is a shorthand CREATE
+// TABLE and ADD COLUMN read, not a type: PostgreSQL 16.16 answers `type
+// "serial" does not exist` to it. CockroachDB 26.4.3 reads it in ALTER COLUMN
+// as the integer type alone, with no default: serial and bigserial as INT8,
+// serial4 as INT4 and smallserial as INT2.
+func applySetType(target alterTarget, field *schemamodel.Field, operation *ast.AlterColumnOperation) error {
+	columnType := operation.Type
+	if isSerialType(columnType) {
+		facts := factsOf(target.sourcePlatform)
+		switch {
+		case facts.serialDefault != "":
+			columnType = cockroachSerialInteger(columnType)
+		case facts.ownedSequences || target.sourcePlatform == "":
+			return fmt.Errorf("ALTER TABLE %s ALTER COLUMN %s TYPE %s: a column cannot change to a serial type; "+
+				"change it to the integer type, and declare the sequence and the default",
+				target.written, operation.ColumnName, operation.Type)
+		}
+	}
+	field.Type = columnType
+	return nil
+}
+
+// cockroachSerialInteger is the integer type CockroachDB gives a serial type
+// named in ALTER COLUMN TYPE.
+func cockroachSerialInteger(serial string) string {
+	switch strings.ToLower(strings.TrimSpace(serial)) {
+	case "serial4":
+		return "int4"
+	case "smallserial", "serial2":
+		return "int2"
+	default:
+		return "int8"
+	}
 }
 
 // integerTypeOf is the integer type a column type names, smallint, integer

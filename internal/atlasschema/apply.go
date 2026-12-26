@@ -92,7 +92,10 @@ type ApplyOptions struct {
 	// Include restricts both comparison sides to resources matched by
 	// Atlas-style include selectors.
 	Include []string
-	Policy  DiffPolicy
+	// IncludeSource names where Include was written; see
+	// [atlasfilter.Scope.IncludeSource].
+	IncludeSource string
+	Policy        DiffPolicy
 	// ProtectedTables fences declared row sets off from this plan: a plan that
 	// would change one is refused rather than rated, and there is no override
 	// on this path. See [protectedtable] for which entry fences which table,
@@ -292,7 +295,10 @@ type ApplyRuntimeOptions struct {
 	// Include restricts both comparison sides to resources matched by
 	// Atlas-style include selectors.
 	Include []string
-	Policy  DiffPolicy
+	// IncludeSource names where Include was written; see
+	// [atlasfilter.Scope.IncludeSource].
+	IncludeSource string
+	Policy        DiffPolicy
 	// ProtectedTables fences declared row sets off from this apply; see
 	// [ApplyOptions.ProtectedTables].
 	ProtectedTables []string
@@ -699,6 +705,7 @@ func computeApplyPlan(
 	scope := atlasfilter.Scope{
 		Schemas:               opts.Schemas,
 		Include:               opts.Include,
+		IncludeSource:         opts.IncludeSource,
 		Exclude:               opts.Exclude,
 		DefaultSchema:         conn.Info().Schema,
 		RealmRelativePatterns: ConnectionIsRealmScoped(conn.Info()),
@@ -762,7 +769,9 @@ func computeApplyPlan(
 	// A plan without a drop the selection blocked would not converge, and one
 	// with it would remove what the selection keeps; native `schema apply`,
 	// `schema plan` and the compatibility `schema apply` all plan here.
-	if err := schemaremoval.RefuseBlocked(compared); err != nil {
+	// A database the diff policy keeps has no drop for the selection to block.
+	planned, _ := ApplyDiffPolicy(compared, opts.Policy, info.Dialect)
+	if err := schemaremoval.RefuseBlocked(planned); err != nil {
 		return applyComputation{}, fmt.Errorf("compare database schema: %w", err)
 	}
 	computation.rehearsed = rehearsedState(current, compared)
@@ -1539,6 +1548,7 @@ func PrepareApply(
 		ExcludeSources:            opts.ExcludeSources,
 		Schemas:                   opts.Schemas,
 		Include:                   opts.Include,
+		IncludeSource:             opts.IncludeSource,
 		Policy:                    opts.Policy,
 		ProtectedTables:           opts.ProtectedTables,
 		DevURL:                    opts.DevURL,

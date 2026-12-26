@@ -231,21 +231,19 @@ func TestCompatMigrateDirDefaults(t *testing.T) {
 			},
 		},
 		{
-			// PTAH_MIGRATIONS_DIR is the native flag's own environment twin,
-			// the layer atlasargs.withDefaultArgs consults before it fills
-			// in a default. It has no counterpart on the pinned binary, so the
-			// rule it protects is Ptah's own: adding an Atlas default must not
-			// take a capability away (AGENTS.md, third part).
-			name: "new PTAH_MIGRATIONS_DIR outranks the default",
+			// PTAH_MIGRATIONS_DIR is the native flag's variable, which no
+			// `ptah-compat migrate` verb reads; PTAH_DIR is this surface's
+			// (stokaro/ptah#8412).
+			name: "new does not read PTAH_MIGRATIONS_DIR",
 			setup: func(c *qt.C, root string) {
-				c.Assert(os.MkdirAll(filepath.Join(root, "migrations"), 0o755), qt.IsNil)
+				c.Assert(os.MkdirAll(filepath.Join(root, "mydir"), 0o755), qt.IsNil)
 				c.Setenv("PTAH_MIGRATIONS_DIR", filepath.Join(root, "mydir"))
 			},
 			args: []string{"migrate", "new", "addcol"},
 			assert: func(c *qt.C, root string, err error, output string) {
 				c.Assert(err, qt.IsNil, qt.Commentf("%s", output))
-				atlastest.AssertOneMigrationNamed(c, filepath.Join(root, "mydir"), "*_addcol.sql")
-				atlastest.AssertDirEmpty(c, filepath.Join(root, "migrations"))
+				atlastest.AssertOneMigrationNamed(c, filepath.Join(root, "migrations"), "*_addcol.sql")
+				atlastest.AssertDirEmpty(c, filepath.Join(root, "mydir"))
 			},
 		},
 	}

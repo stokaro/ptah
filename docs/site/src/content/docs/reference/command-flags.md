@@ -46,7 +46,9 @@ Read the columns as follows.
   nothing a script exports can approve a `ptah` run. That is a rule about the
   native surface rather than about the spelling — the compatibility
   surface's `ptah-compat schema plan` verbs do bind one — so read the row
-  rather than the flag name.
+  rather than the flag name. The variable of a repeatable flag is a
+  comma-separated list, except where a value can hold a comma; see
+  [Variables that hold a list](../configuration/#variables-that-hold-a-list).
 - **Notes** carries `hidden` for a flag `--help` does not list and still
   parses, and `inherited by subcommands` for one declared on a group.
 
@@ -1699,6 +1701,7 @@ Read the columns as follows.
 | `--edit` | `bool` | `false` | `PTAH_EDIT` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
+| `--ignore-extension` | `stringArray` | `[]` | `PTAH_IGNORE_EXTENSION` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
 | `--json` | `bool` | `false` | — | — |
 | `--lock-timeout` | `string` | — | `PTAH_LOCK_TIMEOUT` | — |
@@ -1783,6 +1786,7 @@ Read the columns as follows.
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
 | `--format` | `string` | `sql` | `PTAH_FORMAT` | — |
 | `--from` | `stringArray` | `[]` | `PTAH_FROM` | — |
+| `--ignore-extension` | `stringArray` | `[]` | `PTAH_IGNORE_EXTENSION` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
@@ -1944,6 +1948,7 @@ Read the columns as follows.
 | `--dry-run` | `bool` | `false` | `PTAH_DRY_RUN` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
+| `--ignore-extension` | `stringArray` | `[]` | `PTAH_IGNORE_EXTENSION` | — |
 | `--json` | `bool` | `false` | — | — |
 | `--name` | `string` | — | `PTAH_NAME` | — |
 | `--output` | `string` | — | `PTAH_OUTPUT` | — |

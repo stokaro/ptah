@@ -44,6 +44,10 @@ type Scope struct {
 	// resource carries all extensions as non-removing support; an extension-only
 	// selection remains authoritative for selected extension identities.
 	Include []string
+	// IncludeSource names where Include was written, for the refusal of a
+	// selection that selects nothing; see [EmptySelectionError.Source]. Empty
+	// names --include.
+	IncludeSource string
 	// Exclude subtracts Atlas-style exclude patterns from the positive
 	// selection.
 	Exclude []string
@@ -869,7 +873,7 @@ func (s *scopeSelection) emptySelectionError(scope Scope) error {
 	if len(s.selectors) == 0 || s.matched {
 		return nil
 	}
-	return &EmptySelectionError{Selectors: includeSelectorSpellings(scope.Include)}
+	return &EmptySelectionError{Selectors: includeSelectorSpellings(scope.Include), Source: scope.IncludeSource}
 }
 
 func newScopeSelection(scope Scope, selectors []resourcePattern) *scopeSelection {

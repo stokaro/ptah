@@ -70,8 +70,9 @@ of its comparison in full compatibility mode, where no Atlas edition has an
 `--exclude` flag on that command. It is refused by presence and by name too.
 The selected env's `exclude` list selects the same objects and stays available
 in strict mode. `PTAH_ATLAS_MIGRATE_DIFF_INCLUDE`, the positive selection for
-the same command, is refused the same way; no Atlas spelling selects those
-objects there.
+the same command, is refused the same way. The env's `include` list is refused
+too: the community binary copies it into `--include` and refuses to apply a
+schema with it.
 
 An engine no Atlas edition has a driver for is refused in the pinned binary's
 own words: a URL with `sql/sqlclient: unknown driver "<scheme>"`, and a

@@ -1147,3 +1147,48 @@ func TestClickHouseTableRebuild_CompatSurface(t *testing.T) {
 		})
 	}
 }
+
+// Native `ptah schema apply` and `ptah migrations generate` read the same block
+// (stokaro/ptah#7758): the env's `allow_recreate = true` asks for the rebuild
+// without --allow-table-rebuild, and a project without the block is refused.
+func TestClickHouseTableRebuild_NativeProjectFile(t *testing.T) {
+	const declaration = "CREATE TABLE `t` (`id` UInt64, `name` String, `ver` UInt32, `d` Date) ENGINE = ReplacingMergeTree ORDER BY id;\n"
+	const block = "  diff \"clickhouse\" {\n    allow_recreate = true\n  }\n"
+	const refused = "Ptah creates the table again and keeps its rows when asked with --allow-table-rebuild"
+	tests := []struct {
+		name       string
+		envBody    string
+		args       []string
+		wantExit   int
+		wantStderr string
+		wantEngine string
+	}{
+		{name: "apply with the block", envBody: block, args: []string{"schema", "apply", "--auto-approve"},
+			wantEngine: "ReplacingMergeTree"},
+		{name: "apply without it", args: []string{"schema", "apply", "--auto-approve"}, wantExit: 2,
+			wantStderr: refused, wantEngine: "MergeTree"},
+		{name: "generate with the block", envBody: block,
+			args: []string{"migrations", "generate", "--migrations-dir", "migrations"}, wantEngine: "MergeTree"},
+		{name: "generate without it", args: []string{"migrations", "generate", "--migrations-dir", "migrations"},
+			wantExit: 2, wantStderr: refused, wantEngine: "MergeTree"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			url, conn := rebuildScratch(c)
+			rebuildExec(c, conn, rebuildCreate, rebuildFixtureRows)
+			dir := c.TempDir()
+			c.Assert(os.WriteFile(filepath.Join(dir, "schema.sql"), []byte(declaration), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile(filepath.Join(dir, "atlas.hcl"),
+				[]byte("env \"local\" {\n  url = \""+url+"\"\n"+test.envBody+"}\n"), 0o600), qt.IsNil)
+
+			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: environmentWithoutPtahVariables()},
+				append(test.args, "--env", "local", "--schema-file", "schema.sql")...)
+
+			c.Assert(got.ExitCode, qt.Equals, test.wantExit, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
+			c.Assert(got.Stderr, qt.Contains, test.wantStderr)
+			c.Assert(rebuildDefinition(c, conn)[0], qt.Equals, test.wantEngine)
+			c.Assert(rebuildRows(c, conn, "name"), qt.DeepEquals, rebuildFixtureRowsRead)
+		})
+	}
+}

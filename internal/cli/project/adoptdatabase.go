@@ -10,6 +10,7 @@ import (
 	"ptah.run/config/projectconfig"
 	"ptah.run/dbschema"
 	"ptah.run/internal/adoptpreflight"
+	"ptah.run/internal/atlasprojectpath"
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/migrationsource"
 	"ptah.run/migration/migrationfile"
@@ -35,7 +36,11 @@ const databaseAdoptionAdvisory = "not inspected; --preflight reads the revision 
 // against a database the project does not point at would answer about the
 // wrong history, and the project file is where the answer to "which database"
 // already lives.
-func runDatabasePreflight(ctx context.Context, config projectconfig.Config) (*adoptpreflight.Report, error) {
+func runDatabasePreflight(
+	ctx context.Context,
+	config projectconfig.Config,
+	record *atlasprojectpath.LoadRecord,
+) (*adoptpreflight.Report, error) {
 	databaseURL := strings.TrimSpace(config.DatabaseURL)
 	if databaseURL == "" {
 		return nil, fmt.Errorf(
@@ -53,7 +58,11 @@ func runDatabasePreflight(ctx context.Context, config projectconfig.Config) (*ad
 	// database at all. A directory that IS named and cannot be read is an
 	// error, because that is a configuration the operator can fix and a
 	// silently empty one would make every file-comparing dimension pass.
-	migrationsFS, dirFormat, err := resolveMigrations(ctx, config.Migration.Dir, dirFormat)
+	dir, err := record.MigrationDir(config.Migration.Dir)
+	if err != nil {
+		return nil, fmt.Errorf("%s migration.dir: %w", projectconfig.AtlasFileName, err)
+	}
+	migrationsFS, dirFormat, err := resolveMigrations(ctx, dir, dirFormat)
 	if err != nil {
 		return nil, err
 	}

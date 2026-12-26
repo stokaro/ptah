@@ -487,6 +487,7 @@ func (d yamlDiff) diffConfig() (DiffConfig, error) {
 			DropColumn: ConfigBool{Set: true},
 			DropIndex:  ConfigBool{Set: true},
 			DropEnum:   ConfigBool{Set: true},
+			DropSchema: ConfigBool{Set: true},
 		}
 		for _, raw := range *d.Skip {
 			kind, err := diffpolicy.ParseChangeKind(raw)
@@ -519,5 +520,7 @@ func setDiffSkipKind(skip *DiffSkipConfig, kind planext.ChangeKind) {
 		skip.DropIndex = enabled
 	case planext.DropEnum:
 		skip.DropEnum = enabled
+	case planext.DropSchema:
+		skip.DropSchema = enabled
 	}
 }

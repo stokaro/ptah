@@ -260,3 +260,48 @@ func TestSchemaTestEnvSrcNamingSeveralSourcesIsRefused(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `.*names 2 desired-state sources, and this flag forwards one.*`)
 }
+
+// TestSchemaTestEnvIgnoresNativeLocationVariables is the rule for `schema test`:
+// with --env, the desired schema, the dev database and the test cases are the
+// ones this surface names, whatever the native verb's variables say
+// (stokaro/ptah#8412). PTAH_DIR names the migration directory here, and the
+// native --dir bound to it names the test-case directory.
+func TestSchemaTestEnvIgnoresNativeLocationVariables(t *testing.T) {
+	tests := []struct {
+		name     string
+		variable string
+		value    string
+	}{
+		{name: "the native desired schema", variable: "PTAH_ROOT_DIR", value: "elsewhere"},
+		{name: "the native schema file", variable: "PTAH_SCHEMA_FILE", value: "elsewhere.sql"},
+		{name: "the native source database", variable: "PTAH_SOURCE_DB_URL", value: "sqlite://elsewhere.db"},
+		{name: "the native database", variable: "PTAH_DB_URL", value: "sqlite://elsewhere.db"},
+		{name: "the migration directory", variable: "PTAH_DIR", value: "file://migrations"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			baseDir := writeSchemaTestEnvProject(c)
+			c.Chdir(baseDir)
+			dev := filepath.Join(baseDir, "envdev.db")
+			c.Assert(os.WriteFile(filepath.Join(baseDir, "atlas.hcl"), []byte(`env "dev" {
+  src = "file://desired.sql"
+  dev = "sqlite://`+filepath.ToSlash(dev)+`"
+}
+`), 0o600), qt.IsNil)
+			c.Setenv(test.variable, test.value)
+			cmd := atlas.NewCompatCommand("atlas")
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs([]string{"schema", "test", "--env", "dev"})
+
+			err := cmd.Execute()
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out.String()))
+			c.Assert(out.String(), qt.Contains, "1 cases, 1 passed, 0 failed")
+			_, statErr := os.Stat(dev)
+			c.Assert(statErr, qt.IsNil)
+		})
+	}
+}
