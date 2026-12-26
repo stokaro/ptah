@@ -1,6 +1,7 @@
 package declaredenum
 
 import (
+	"slices"
 	"strings"
 
 	"ptah.run/catalog"
@@ -34,21 +35,31 @@ func Used(enums []schemamodel.Enum, db *schemamodel.Database) []bool {
 	return used
 }
 
-// UsedByCatalog is [Used] for the enums of a read.
+// UsedByCatalog is [Used] for the enums of a read. A column names its type by
+// the schema and the name the catalog holds. A read leaves out the schema of an
+// enum in the connection's own schema, so a type whose schema no enum of its
+// name states is that enum. A column that states no schema names every enum of
+// its name.
 func UsedByCatalog(enums []catalog.Enum, db *catalog.Database) []bool {
 	declared := make(pgtypename.Declared, len(enums))
 	for i, enum := range enums {
 		declared[i] = Declaration(enum.Schema, enum.Name)
 	}
-	bare := make(map[string]bool)
+	named, anywhere := make(map[pgtypename.Declaration]bool), make(map[string]bool)
 	for _, table := range db.Tables {
 		for _, column := range table.Columns {
-			if name, ok := ColumnTypeName(column); ok {
-				bare[name] = true
+			name, ok := ColumnTypeName(column)
+			if !ok {
+				continue
 			}
+			held := pgtypename.Declaration{Schema: column.UDTSchema, Name: name}
+			if !slices.Contains(declared, held) {
+				held.Schema = ""
+			}
+			named[held] = true
+			anywhere[name] = anywhere[name] || column.UDTSchema == ""
 		}
 	}
-	named := make(map[pgtypename.Declaration]bool)
 	spellings := routineTypes(db.Functions, func(f catalog.Function) (string, string) { return f.Parameters, f.Returns })
 	for _, spelling := range append(spellings, definitionTypes(db.FeatureObjects)...) {
 		if found, ok := declared.Find(pgtypename.Spelling{Text: spelling, SQL: true}); ok {
@@ -57,7 +68,7 @@ func UsedByCatalog(enums []catalog.Enum, db *catalog.Database) []bool {
 	}
 	used := make([]bool, len(enums))
 	for i, declaration := range declared {
-		used[i] = bare[declaration.Name] || named[declaration]
+		used[i] = named[declaration] || anywhere[declaration.Name]
 	}
 	return used
 }

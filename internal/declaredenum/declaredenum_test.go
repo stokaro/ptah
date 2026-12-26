@@ -137,3 +137,30 @@ func TestUsedByCatalog(t *testing.T) {
 
 	c.Assert(declaredenum.UsedByCatalog(enums, database), qt.DeepEquals, []bool{true, true, true, true, false})
 }
+
+// TestUsedByCatalog_TellsNamesakesApart pins which of two enums of one name a
+// read column has. The read leaves out the schema of the connection's own.
+func TestUsedByCatalog_TellsNamesakesApart(t *testing.T) {
+	tests := []struct {
+		name         string
+		enums        []catalog.Enum
+		columnSchema string
+		want         []bool
+	}{
+		{name: "both named with their schemas", enums: []catalog.Enum{{Schema: "a", Name: "mood"}, {Schema: "b", Name: "mood"}}, columnSchema: "b", want: []bool{false, true}},
+		{name: "the connection's own enum", enums: []catalog.Enum{{Schema: "a", Name: "mood"}, {Name: "mood"}}, columnSchema: "b", want: []bool{false, true}},
+		{name: "beside the connection's own enum", enums: []catalog.Enum{{Schema: "a", Name: "mood"}, {Name: "mood"}}, columnSchema: "a", want: []bool{true, false}},
+		{name: "an enum no read schema holds", enums: []catalog.Enum{{Schema: "a", Name: "mood"}}, columnSchema: "b", want: []bool{false}},
+		{name: "a column that states no schema", enums: []catalog.Enum{{Schema: "a", Name: "mood"}}, want: []bool{true}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := &catalog.Database{Tables: []catalog.Table{{Name: "t", Columns: []catalog.Column{
+				{Name: "m", DataType: "USER-DEFINED", UDTName: "mood", UDTSchema: test.columnSchema},
+			}}}}
+
+			c.Assert(declaredenum.UsedByCatalog(test.enums, database), qt.DeepEquals, test.want)
+		})
+	}
+}
