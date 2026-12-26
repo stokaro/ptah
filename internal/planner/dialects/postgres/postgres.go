@@ -2091,6 +2091,12 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 		earlyForeignKeys = &withoutTableChanges
 	}
 
+	// A row that holds a value an enum loses stops the plan ahead of every
+	// change.
+	for _, guard := range removedValueGuards(diff, semantics) {
+		result = append(result, ast.NewRawSQL(guard))
+	}
+
 	// 0. Create the schemas this migration adds objects to, before anything is
 	// created in them. Every phase below can name a schema, so this cannot sit
 	// inside one of them.

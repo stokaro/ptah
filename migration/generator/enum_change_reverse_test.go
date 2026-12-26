@@ -43,7 +43,10 @@ func TestPlanBidirectionalSchemaDiff_TakesAnAddedEnumValueOut(t *testing.T) {
 	forward, rollback := planEnumBothWays(c, desired, current)
 
 	c.Assert(statementLines(forward), qt.DeepEquals, []string{`ALTER TYPE "level" ADD VALUE 'c'`, `ALTER TABLE "t" ADD COLUMN "added" level`})
-	c.Assert(statementLines(rollback), qt.DeepEquals, strings.Split(`ALTER TYPE "level" RENAME TO "level__ptah_old"
+	guard, rest, _ := strings.Cut(rollback, ";\n")
+	c.Assert(guard, qt.Contains, `'column l of table t (rows: ' || count(*)::text || ')' AS holder FROM "t" WHERE "l"::text IN ('c') HAVING count(*) > 0`)
+	c.Assert(guard, qt.Contains, `FROM "t" WHERE "many"::text[] && ARRAY['c'] HAVING count(*) > 0`)
+	c.Assert(statementLines(rest), qt.DeepEquals, strings.Split(`ALTER TYPE "level" RENAME TO "level__ptah_old"
 CREATE TYPE "level" AS ENUM ('a', 'b')
 ALTER TABLE "t" ALTER COLUMN "l" TYPE level USING "l"::text::level
 ALTER TABLE "t" ALTER COLUMN "many" TYPE level[] USING "many"::text[]::level[]

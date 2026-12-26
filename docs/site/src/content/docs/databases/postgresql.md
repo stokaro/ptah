@@ -1922,9 +1922,10 @@ DROP TYPE "public"."severity__ptah_old";
 - What reads a converted column leaves before the conversion and comes back
   after it: a view, a materialized view, a generated column, an index with the
   column in its predicate or in an expression, and a `CHECK` constraint.
-- `ALTER COLUMN ... TYPE` writes the table again and locks it. A row that holds
-  a removed value fails the conversion with `invalid input value for enum`, and
-  the transaction rolls back. Change those rows first.
+- `ALTER COLUMN ... TYPE` writes the table again and locks it.
+- A plan that removes a value starts with a query for the rows that hold it. If
+  there is one, the query fails with the names of the columns, and nothing has
+  changed yet. Change those rows first.
 - Ptah refuses the plan while a domain, a composite type, a range type, a
   routine or a foreign key uses the enum, and names each one. PostgreSQL has no
   statement that gives them the new type. Take the enum out of each of them in a

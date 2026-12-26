@@ -192,18 +192,58 @@ func convertedColumns(diff *difftypes.SchemaDiff, tableDiff difftypes.TableDiff,
 		}
 	}
 	var names []string
-	for _, column := range tableDiff.ColumnsModified {
-		before, after, retyped := strings.Cut(column.Changes["type"], " -> ")
-		if !retyped {
-			continue
-		}
-		held, isHeld := rebuilt.Find(pgtypename.Spelling{Text: before})
-		declared, isDeclared := rebuilt.Find(pgtypename.Spelling{Text: after})
-		if isHeld && isDeclared && held == declared {
-			names = append(names, column.ColumnName)
-		}
+	for _, column := range columnsStayingWith(tableDiff, rebuilt) {
+		names = append(names, column.ColumnName)
 	}
 	return names
+}
+
+// columnsStayingWith are the changed columns of tableDiff whose type is one of
+// types before the change and after it.
+func columnsStayingWith(tableDiff difftypes.TableDiff, types pgtypename.Declared) []difftypes.ColumnDiff {
+	return slices.DeleteFunc(slices.Clone(tableDiff.ColumnsModified), func(column difftypes.ColumnDiff) bool {
+		before, after, _ := strings.Cut(column.Changes["type"], " -> ")
+		held, isHeld := types.Find(pgtypename.Spelling{Text: before})
+		declared, isDeclared := types.Find(pgtypename.Spelling{Text: after})
+		return !isHeld || !isDeclared || held != declared
+	})
+}
+
+// removedValueGuards are the statements that refuse a plan while a row holds a
+// value an enum loses. The conversion of the column refuses the row as well, but
+// by then the type is renamed and created again, and YugabyteDB, CockroachDB and
+// a run without a transaction keep what ran before.
+//
+// Each guard is a query that returns no row where it finds nothing, as the one of
+// a generated column rebuild; see [generatedRebuild.guard].
+func removedValueGuards(diff *difftypes.SchemaDiff, semantics identifier.Semantics) []string {
+	var guards []string
+	for _, enumDiff := range diff.EnumsModified {
+		if _, rebuilt := enumRebuild(diff.DeclaredUserTypes, enumDiff, semantics); !rebuilt || len(enumDiff.ValuesRemoved) == 0 {
+			continue
+		}
+		ref, _ := tableref.Parse(enumDiff.EnumName)
+		enum := pgtypename.Declared{{Schema: ref.Schema, Name: ref.Name}}
+		removed := postgresEnumValueList(enumDiff.ValuesRemoved)
+		var holders []string
+		for _, tableDiff := range diff.TablesModified {
+			for _, column := range columnsStayingWith(tableDiff, enum) {
+				name := quotePostgresIdentifier(column.ColumnName)
+				holds := name + "::text IN (" + removed + ")"
+				if held, _, _ := strings.Cut(column.Changes["type"], " -> "); strings.HasSuffix(held, "]") {
+					holds = name + "::text[] && ARRAY[" + removed + "]"
+				}
+				holders = append(holders, fmt.Sprintf("    SELECT %s || count(*)::text || ')' AS holder FROM %s WHERE %s HAVING count(*) > 0",
+					quotePostgresLiteral("column "+column.ColumnName+" of table "+tableDiff.TableName+" (rows: "), quotePostgresIdentifierPath(tableDiff.TableName), holds))
+			}
+		}
+		if len(holders) > 0 {
+			subject := quotePostgresLiteral("refusing to take " + removed + " out of enum " + enumDiff.EnumName + " while rows hold it: ")
+			guards = append(guards, fmt.Sprintf("SELECT (%s || string_agg(holder, ', ' ORDER BY holder))::integer\nFROM (\n%s\n) holders\nHAVING count(*) > 0",
+				subject, strings.Join(holders, "\n    UNION ALL\n")))
+		}
+	}
+	return guards
 }
 
 // comparesColumn reports whether index has one of columns in an expression key

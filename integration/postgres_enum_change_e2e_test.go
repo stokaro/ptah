@@ -159,6 +159,30 @@ func TestSchemaApplyRefusesAnEnumItCannotConvertE2E_FailurePath(t *testing.T) {
 	}
 }
 
+// TestSchemaApplyLooksForRowsOfARemovedValueE2E_FailurePath removes a value rows
+// hold, in every transaction mode. Without a transaction around the plan a
+// conversion that fails leaves the type renamed and other columns converted, so
+// the rows are looked for ahead of the first change.
+func TestSchemaApplyLooksForRowsOfARemovedValueE2E_FailurePath(t *testing.T) {
+	for _, mode := range []string{"all", "file", "none"} {
+		t.Run(mode, func(t *testing.T) {
+			c := qt.New(t)
+			tables := "CREATE TABLE a (s st NOT NULL DEFAULT 'a'); CREATE TABLE t (id int PRIMARY KEY, s st, many st[]);"
+			target := databaseBuiltFrom(c, heldEnum+tables+"INSERT INTO t VALUES (1, 'c', '{a}'), (2, 'c', '{b,c}'), (3, 'a', NULL);")
+			held := readStrings(c, target, enumTableQuery)
+
+			run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply", "--db-url", target,
+				"--schema-file", writeSchemaSQL(c, declaredEnum+tables+"CREATE TABLE added (id int);"), "--auto-approve", "--tx-mode", mode)
+
+			c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(run.Stderr, qt.Contains, "refusing to take 'c' out of enum public.st while rows hold it: column many of table public.t (rows: 1), column s of table public.t (rows: 2)")
+			c.Assert(readStrings(c, target, enumValuesQuery), qt.DeepEquals, []string{"st a,b,c"})
+			c.Assert(readStrings(c, target, enumTableQuery), qt.DeepEquals, held)
+			c.Assert(readStrings(c, target, "SELECT relname FROM pg_class WHERE relname = 'added'"), qt.HasLen, 0)
+		})
+	}
+}
+
 // TestSchemaApplyKeepsTheOrderOfEnumValuesE2E pins that the type holds its
 // values in the declared order. PostgreSQL compares an enum by that order, so a
 // value in another place changes what `s >= 'error'` reads.
