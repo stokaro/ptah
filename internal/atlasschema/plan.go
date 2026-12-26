@@ -1299,6 +1299,9 @@ func SchemaFingerprint(ctx context.Context, schema *catalog.Database, runtime sc
 // serializes the owners of an excluded role. Left out, a plan made while one
 // role owned the view would give it to that role after another took it over.
 //
+// The rest of what such a plan puts back is counted for the same reason, where
+// the plan drops a view or a routine: see [heldStateSource].
+//
 // The reserved names are left out because the apply creates one of them
 // before it verifies the plan: an executable provider's lock holds an object
 // of its own, such as YDB's coordination node, and the first apply on a
@@ -1336,6 +1339,13 @@ func planSourceFingerprint(ctx context.Context,
 	fingerprint, err := SchemaFingerprint(ctx, &scoped, runtime)
 	if err != nil {
 		return "", err
+	}
+	held, err := heldStateSource(unreserved, bodies)
+	if err != nil {
+		return "", err
+	}
+	if held != "" {
+		fingerprint = digest.FromString(fingerprint + "\nheld on dropped objects\n" + held).String()
 	}
 	// A database default can change while every existing column retains its
 	// stored collation. The plan still depends on that default when its DDL
