@@ -28,7 +28,10 @@ import (
 // still uses. A change orders its statements this way: the domains it
 // creates, then the object types it creates, then the object types it
 // replaces, each kind by qualified name; and in the removal window the domains
-// it drops, then the object types.
+// it drops, then the object types. A type another one names comes first in
+// the first window and last in the second: Oracle stores a type INVALID while
+// a type it names is missing, and refuses a DROP TYPE and a CREATE OR REPLACE
+// TYPE with ORA-02303 while another type depends on it.
 //
 // An object type whose attributes changed is replaced in place by CREATE OR
 // REPLACE TYPE, which Oracle refuses while a column uses the type.
@@ -70,11 +73,11 @@ func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request
 		return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{{Problem: problem, Change: new(refused.index)}}}, nil
 	}
 	var creation, removal sequence
-	for _, change := range slices.Concat(byName(changes, DomainKind, isCreation), byName(changes, ObjectTypeKind, isCreation),
-		byName(changes, ObjectTypeKind, isReplacement)) {
+	for _, change := range createOrder(slices.Concat(byName(changes, DomainKind, isCreation), byName(changes, ObjectTypeKind, isCreation),
+		byName(changes, ObjectTypeKind, isReplacement)), request.Types.Desired) {
 		creation.add(change, change.step(plangraph.Create))
 	}
-	for _, change := range slices.Concat(byName(changes, DomainKind, isRemoval), byName(changes, ObjectTypeKind, isRemoval)) {
+	for _, change := range dropOrder(slices.Concat(byName(changes, DomainKind, isRemoval), byName(changes, ObjectTypeKind, isRemoval)), request.Types.Current) {
 		removal.add(change, change.step(plangraph.Drop))
 	}
 	result := featureplan.Result{Complete: true, Changes: make([]featureplan.ChangePlan, len(changes))}
@@ -149,8 +152,9 @@ type planned struct {
 	// statement is the change's creation or replacement, nil for a drop and
 	// for a domain change, which the plan refuses.
 	statement ast.ExtensionPayload
-	// declared names the type spellings the declaration names.
-	declared []string
+	// references names the type spellings the definition names: the declared
+	// one, or for a drop the one the database holds.
+	references []string
 	// steps names the change's operations in plan order.
 	steps []plangraph.StepID
 }
@@ -171,7 +175,10 @@ func plannedChange(index int, record schemaext.ChangeRecord) (*planned, error) {
 		matching, change.before, change.after = DomainKind, value.Before != nil, value.After != nil
 		change.differs = value.Differs
 		if value.After != nil && value.Before == nil {
-			change.statement, change.declared = CreateDomainOf(record.Subject, value.After), []string{value.After.BaseType}
+			change.statement, change.references = CreateDomainOf(record.Subject, value.After), []string{value.After.BaseType}
+		}
+		if value.After == nil && value.Before != nil {
+			change.references = []string{value.Before.BaseType}
 		}
 	case *ObjectTypeChange:
 		if err := value.Validate(); err != nil {
@@ -180,7 +187,9 @@ func plannedChange(index int, record schemaext.ChangeRecord) (*planned, error) {
 		matching, change.before, change.after = ObjectTypeKind, value.Before != nil, value.After != nil
 		if value.After != nil {
 			change.statement = ReplaceObjectTypeOf(record.Subject, value.After, value.Before != nil)
-			change.declared = attributeTypes(value.After.Attributes)
+			change.references = attributeTypes(value.After.Attributes)
+		} else if value.Before != nil {
+			change.references = attributeTypes(value.Before.Attributes)
 		}
 	default:
 		return nil, fmt.Errorf("%w: unexpected Oracle user type change %T", schemaext.ErrInvalidValue, record.Value)
@@ -342,15 +351,28 @@ func byName(changes []*planned, kind schemaext.Kind, keep func(*planned) bool) [
 // createOrder orders creations so a type another one names comes first, by
 // the declarations, and keeps the given order otherwise.
 func createOrder(creations []*planned, definitions []schemaext.DefinedType) []*planned {
-	types := make([]deporder.UserType, 0, len(creations))
-	byName := make(map[string][]*planned, len(creations))
-	for _, change := range creations {
+	return inOrder(creations, definitions, deporder.UserTypesForCreate)
+}
+
+// dropOrder orders drops so a type that names another one goes first, by the
+// definitions the database holds, and keeps the given order otherwise.
+func dropOrder(removals []*planned, definitions []schemaext.DefinedType) []*planned {
+	return inOrder(removals, definitions, deporder.UserTypesForDrop)
+}
+
+// inOrder orders changes as sort orders their types. definitions are every
+// type of the schema, so one that no change touches still carries the
+// dependency between two that change.
+func inOrder(changes []*planned, definitions []schemaext.DefinedType, sort func([]deporder.UserType) []string) []*planned {
+	types := make([]deporder.UserType, 0, len(changes))
+	byName := make(map[string][]*planned, len(changes))
+	for _, change := range changes {
 		name := TargetOf(change.subject).QualifiedName()
-		types = append(types, deporder.UserType{Name: name, References: change.declared})
+		types = append(types, deporder.UserType{Name: name, References: change.references})
 		byName[name] = append(byName[name], change)
 	}
-	ordered := make([]*planned, 0, len(creations))
-	for _, name := range deporder.UserTypesForCreate(typeorder.Vocabulary(types, definitions)) {
+	ordered := make([]*planned, 0, len(changes))
+	for _, name := range sort(typeorder.Vocabulary(types, definitions)) {
 		ordered = append(ordered, byName[name]...)
 		delete(byName, name)
 	}

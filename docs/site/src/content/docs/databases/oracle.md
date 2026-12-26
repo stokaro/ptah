@@ -315,7 +315,8 @@ an Oracle database without a `dialect` attribute, since the document is
 written for Oracle.
 
 A plan creates the domains, then the object types, each by name, with a type
-another one names first, before the tables, and drops them after the tables.
+another one names first, before the tables, and drops them after the tables,
+each before the types it names.
 A declared comment is written as a SQL comment line before the creation:
 Oracle stores no comment on a domain or an object type.
 
