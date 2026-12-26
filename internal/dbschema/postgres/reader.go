@@ -228,9 +228,11 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 // object, the current schema's included. [readscope.FullyQualified] asks for
 // the same names on a connection scoped to one schema too, and so does a read
 // that covers the dialect's default schema beside the current one
-// ([Reader.readsDefaultBesideCurrent]).
+// ([Reader.readsDefaultBesideCurrent]), unless ctx carries
+// [readscope.UnqualifiedCurrent].
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
-	if (r.realm && readscope.IsQualified(ctx) || readscope.IsFullyQualified(ctx) || r.readsDefaultBesideCurrent()) && !r.qualified {
+	ambiguous := r.readsDefaultBesideCurrent() && !readscope.IsUnqualifiedCurrent(ctx)
+	if (r.realm && readscope.IsQualified(ctx) || readscope.IsFullyQualified(ctx) || ambiguous) && !r.qualified {
 		return r.qualifiedReader().readSchema(ctx)
 	}
 	return r.readSchema(ctx)

@@ -52,6 +52,7 @@ import (
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/searchednames"
 	"ptah.run/internal/sourcereaders"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/urlname"
@@ -163,11 +164,15 @@ type ResolveOptions struct {
 	// its server, and nil where a source is compared with no such read. The
 	// statements of the plan run there, or are written for it. A database
 	// source read at RequestedSchemas on an engine that resolves names along a
-	// search path is read for that connection: an object of its default schema
-	// pairs with the one the current side holds, and each name in a definition
-	// has its schema, so that it names on the target the object it names in the
-	// source; see [dbschema.DatabaseConnection.ReadSchemaNamedAs].
+	// search path is read as that connection resolves them, so that an object
+	// both sides hold has one text on both, and the text names on the target
+	// the object it names in the source; see
+	// [dbschema.DatabaseConnection.ReadSchemaNamedAs].
 	CurrentServer *catalog.ServerInfo
+	// CurrentPath reads the search path the session of CurrentServer searches. It
+	// is asked only where such a source is read. A nil function, and an empty
+	// path, leave the path to what CurrentServer says of it.
+	CurrentPath func(context.Context) ([]string, error)
 	// ConnectTimeout bounds opening a database-backed source and reading its
 	// initial connection metadata. A zero value leaves the caller's context
 	// deadline unchanged.
@@ -303,10 +308,19 @@ type State struct {
 	// source's: a comparison leaves it out with [State.WithoutStartingPoint].
 	EnvironmentState *catalog.Database
 	// Server is what the connection the state was read on says of its server,
-	// and nil for a state no database read produced. Its default schema is the
-	// one of an object the read reports without a schema, which is the current
-	// side's where the read was made for [ResolveOptions.CurrentServer].
+	// and nil for a state no database read produced. Its default schema and
+	// search path are those the names of the read are written for, which are
+	// the current side's where the read was made as [ResolveOptions.CurrentServer]
+	// resolves names.
 	Server *catalog.ServerInfo
+	// Names is what the session the state was read on finds along its search
+	// path. It is nil on an engine that searches none.
+	Names *searchednames.Names
+	// NamesThere is what the database of the state holds along the search path of
+	// [ResolveOptions.CurrentServer], where the read was made as that server
+	// resolves names, and nil otherwise. The caller compares it with what that
+	// server finds; see [RefuseHiddenNames].
+	NamesThere *searchednames.Names
 	// Address is the connection address of the database the state was read
 	// from, a dev realm's own when it was read in one, and empty for a state
 	// no database read produced. An executable provider binds every value it
@@ -679,8 +693,15 @@ func (s Set) resolveDatabase(ctx context.Context, opts ResolveOptions, finish Ho
 	if err != nil {
 		return fmt.Errorf("convert %s database schema: %w", s.Flag, err)
 	}
+	searched, err := NamesSearchedBy(ctx, conn)
+	searched = opts.withCreatedNames(searched, read.names)
+	if err != nil {
+		return fmt.Errorf("read %s database schema: %w", s.Flag, err)
+	}
 	return finish(State{
 		Kind:                s.Kind,
+		Names:               searched,
+		NamesThere:          read.namesThere,
 		Schema:              desired,
 		DB:                  schema,
 		DefaultSchema:       read.info.Schema,
@@ -879,8 +900,15 @@ func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, op
 	if err != nil {
 		return State{}, fmt.Errorf("convert dev database schema: %w", err)
 	}
+	searched, err := NamesSearchedBy(ctx, conn)
+	searched = opts.withCreatedNames(searched, read.names)
+	if err != nil {
+		return State{}, fmt.Errorf("read dev database schema: %w", err)
+	}
 	return State{
 		Kind:               s.Kind,
+		Names:              searched,
+		NamesThere:         read.namesThere,
 		Schema:             desired,
 		DB:                 schema,
 		DefaultSchema:      read.info.Schema,
@@ -899,6 +927,8 @@ type sourceRead struct {
 	// them.
 	names     []string
 	requested bool
+	// namesThere is [State.NamesThere].
+	namesThere *searchednames.Names
 	// info is what the read says of the server, with the default schema and
 	// the search path the names of the read are written for.
 	info catalog.ServerInfo
@@ -932,8 +962,8 @@ func (r sourceRead) realmScoped() bool {
 // and it is what finds that a selected view reads a table of a schema the run
 // does not name.
 //
-// Where the run names schemas, a read that covers them is made for
-// o.CurrentServer; see [ResolveOptions.readInOwnSchemas].
+// Where the run names schemas, a read that covers them is made as
+// o.CurrentServer resolves names; see [ResolveOptions.readInOwnSchemas].
 func (o ResolveOptions) readSource(ctx context.Context, conn *dbschema.DatabaseConnection) (sourceRead, error) {
 	info := conn.Info()
 	names, err := schemascope.ReadNames(ctx, info, o.Schemas, conn)
@@ -978,47 +1008,126 @@ func (o ResolveOptions) readSource(ctx context.Context, conn *dbschema.DatabaseC
 	return at, nil
 }
 
+// NamesSearchedBy reads what the session of conn finds along its search path,
+// and returns nil where [SearchedPath] says of none.
+func NamesSearchedBy(ctx context.Context, conn *dbschema.DatabaseConnection) (*searchednames.Names, error) {
+	searched, err := SearchedPath(ctx, conn)
+	if err != nil || len(searched) == 0 {
+		return nil, err
+	}
+	return searchednames.On(ctx, conn, searched)
+}
+
+// SearchedPath reads the search path of the session of conn. It is empty on an
+// engine that searches none, and on a server that did not say what it searches
+// when the connection was opened.
+func SearchedPath(ctx context.Context, conn *dbschema.DatabaseConnection) ([]string, error) {
+	info := conn.Info()
+	if !schemaselection.SelectsThroughSearchPath(info.Dialect) || len(info.IdentifierSemantics.SearchPath) == 0 {
+		return nil, nil
+	}
+	return searchednames.PathOf(ctx, conn)
+}
+
 // readInOwnSchemas reads the schemas names on conn, for a run that names the
 // schemas it compares.
 //
 // Each object is then compared with the one of its schema in the current side,
-// and its definition runs in the session of the current side, which may find
-// another object by a name written without a schema. So the read names the
-// schema of every object a definition refers to; see
-// [dbschema.DatabaseConnection.ReadSchemaNamedAs]. The current side keeps the
-// texts its own session prints, and the comparison asks that session how it
-// writes the ones read here.
+// whose server may resolve an unqualified name in other schemas: a URL that
+// pins search_path to b prints the default nextval('b.sq') of b.t as
+// nextval('sq'), and one that pins a prints it whole. Compared as each session
+// prints it, the default of two equal databases differs, and the plan writes
+// nextval('sq') to a session that reads it as a.sq. The read is made as
+// o.CurrentServer resolves names instead, and is refused where the connection
+// cannot read them so.
 //
-// A connection that cannot be read so is refused, unless its session looks for
-// names where the one of o.CurrentServer does. Its texts then mean on the
-// target what they mean here, except where the target holds a namesake the
-// source lacks.
+// Where the two sessions search the same schemas already, the read is made as
+// the connection stands: each side prints one text for one object then.
 func (o ResolveOptions) readInOwnSchemas(ctx context.Context, conn *dbschema.DatabaseConnection, names []string) (sourceRead, error) {
 	info := conn.Info()
-	if o.CurrentServer != nil && schemaselection.SelectsThroughSearchPath(info.Dialect) {
-		schema, named, err := conn.ReadSchemaNamedAs(ctx, *o.CurrentServer, names)
-		if !errors.Is(err, dbschema.ErrNamesNotMoved) {
-			return sourceRead{schema: schema, names: names, requested: true, info: named}, err
-		}
-		if o.resolvesNamesApart(info) {
-			return sourceRead{}, fmt.Errorf("it is read with search_path %s and compared with a database read with %s, "+
-				"so a name written without a schema could mean two objects; give both URLs the same search_path: %w",
-				searchPathText(info), searchPathText(*o.CurrentServer), err)
-		}
+	current, apart, err := o.resolvesNamesApart(ctx, conn)
+	if err != nil {
+		return sourceRead{}, err
 	}
-	schema, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, names)
-	return sourceRead{schema: schema, names: names, requested: true, info: info}, err
+	if !apart {
+		schema, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, names)
+		return sourceRead{schema: schema, names: names, requested: true, info: info}, err
+	}
+	schema, named, err := conn.ReadSchemaNamedAs(ctx, current, names)
+	if errors.Is(err, dbschema.ErrNamesNotMoved) {
+		return sourceRead{}, fmt.Errorf("it is read with search_path %s and compared with a database read with %s, "+
+			"so a name written without a schema could mean two objects; give both URLs the same search_path: %w",
+			searchPathText(info), searchPathText(current), err)
+	}
+	if err != nil {
+		return sourceRead{}, err
+	}
+	there, err := searchednames.On(ctx, conn, current.IdentifierSemantics.SearchPath)
+	there = o.withCreatedNames(there, names)
+	return sourceRead{schema: schema, names: names, requested: true, info: named, namesThere: there}, err
 }
 
-// resolvesNamesApart reports whether the session info describes and the one of
+// resolvesNamesApart reports whether the session of conn and the one of
 // o.CurrentServer print the name of one object in two ways: they resolve an
-// unqualified name along two search paths, or one describes every schema of
-// its database and names the schema of each object.
-func (o ResolveOptions) resolvesNamesApart(info catalog.ServerInfo) bool {
+// unqualified name along two search paths, or one describes every schema of its
+// database and names the schema of each object. It returns o.CurrentServer with
+// the search path its session searches.
+func (o ResolveOptions) resolvesNamesApart(ctx context.Context, conn *dbschema.DatabaseConnection) (catalog.ServerInfo, bool, error) {
+	info := conn.Info()
+	if o.CurrentServer == nil || !schemaselection.SelectsThroughSearchPath(info.Dialect) {
+		return catalog.ServerInfo{}, false, nil
+	}
 	current := *o.CurrentServer
-	return info.Schema != current.Schema ||
-		!slices.Equal(info.IdentifierSemantics.SearchPath, current.IdentifierSemantics.SearchPath) ||
+	if o.CurrentPath != nil {
+		searched, err := o.CurrentPath(ctx)
+		if err != nil {
+			return catalog.ServerInfo{}, false, err
+		}
+		if len(searched) > 0 {
+			current.IdentifierSemantics = current.IdentifierSemantics.Clone()
+			current.IdentifierSemantics.SearchPath = searched
+		}
+	}
+	own, err := SearchedPath(ctx, conn)
+	if err != nil {
+		return catalog.ServerInfo{}, false, err
+	}
+	apart := info.Schema != current.Schema ||
+		!slices.Equal(own, current.IdentifierSemantics.SearchPath) ||
 		schemaselection.Realm(info.Dialect, info.URL, info.Schema) != schemaselection.Realm(current.Dialect, current.URL, current.Schema)
+	return current, apart, nil
+}
+
+// withCreatedNames is names of a source read at schemas, with what a plan creates
+// of them. A run that selects objects can leave out one that another names, so
+// nothing is said to be created there.
+func (o ResolveOptions) withCreatedNames(names *searchednames.Names, schemas []string) *searchednames.Names {
+	if names == nil || len(o.Include) > 0 || len(o.Exclude) > 0 {
+		return names
+	}
+	return names.CreatedIn(schemas)
+}
+
+// RefuseHiddenNames refuses a comparison of two databases that find one name in
+// two schemas along the search path both were read with. source is the desired
+// state's, and target is that of the database its definitions run on. A
+// definition of the source names the object without a schema then, and the plan
+// would bind it to the other one: nextval('sq'), printed for public.sq, draws
+// from a.sq where the target has one before it on the path. Nil on either side,
+// which is a source read as its own session prints it, refuses nothing.
+func RefuseHiddenNames(source, target *searchednames.Names) error {
+	if source == nil || target == nil {
+		return nil
+	}
+	conflict, found := source.Conflict(target)
+	if !found {
+		return nil
+	}
+	return fmt.Errorf("with search_path %s, the %s %s is the one of schema %s in the source and of schema %s in the target, "+
+		"so a definition of the source that names it would mean another object there; "+
+		"give the URL of the target a search_path of one schema",
+		strconv.Quote(strings.Join(target.Path(), ",")), conflict.Kind, strconv.Quote(conflict.Name),
+		strconv.Quote(conflict.Source), strconv.Quote(conflict.Target))
 }
 
 // searchPathText is the search path of the session info describes, as an error

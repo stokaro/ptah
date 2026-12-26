@@ -1410,6 +1410,9 @@ func loadDesiredApplySchema(
 		UnrequestedSchemas:  opts.UnrequestedSchemas,
 		CurrentSchema:       OneCurrentSchema(conn.Info()),
 		CurrentServer:       new(conn.Info()),
+		CurrentPath: func(ctx context.Context) ([]string, error) {
+			return atlassource.SearchedPath(ctx, conn)
+		},
 		// A --to database, or a directory replayed on the dev database,
 		// refuses the views its read holds no definition of as it becomes the
 		// desired schema; one the run leaves out is not the run's to refuse.
@@ -1430,6 +1433,15 @@ func loadDesiredApplySchema(
 	}
 	if err := refuseServerScopeMismatch(connectionSide(conn.Info()), stateSide(state)); err != nil {
 		return loadedDesired{}, err
+	}
+	if state.NamesThere != nil {
+		held, err := atlassource.NamesSearchedBy(ctx, conn)
+		if err != nil {
+			return loadedDesired{}, err
+		}
+		if err := atlassource.RefuseHiddenNames(state.NamesThere, held); err != nil {
+			return loadedDesired{}, fmt.Errorf("load --to schema: %w", err)
+		}
 	}
 	state, err = PlaceInCurrentScope(conn.Info(), state)
 	if err != nil {

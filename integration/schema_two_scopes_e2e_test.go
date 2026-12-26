@@ -234,12 +234,16 @@ COALESCE(obj_description('a'::regnamespace, 'pg_namespace'), 'none'), COALESCE(o
 // their absence in a closes public.
 func TestSchemaApplyBetweenPublicAndAnotherSchemaE2E(t *testing.T) {
 	for _, binary := range twoScopesPrograms {
-		for _, scopes := range []struct{ target, source string }{{target: "a", source: "public"}, {target: "public", source: "a"}} {
-			t.Run(binary.name+"/target "+scopes.target, func(t *testing.T) {
+		for _, scopes := range []struct{ name, target, source, elsewhere string }{
+			{name: "a", target: "a", source: "public"},
+			{name: "public", target: "public", source: "a"},
+			{name: "public and an extension the source has in x", target: "public", source: "a", elsewhere: "CREATE SCHEMA x; ALTER EXTENSION hstore SET SCHEMA x;"},
+		} {
+			t.Run(binary.name+"/target "+scopes.name, func(t *testing.T) {
 				c := qt.New(t)
 				target, source := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
 				declaredSchemaExec(c, target, createdPublic)
-				declaredSchemaExec(c, source, createdPublic)
+				declaredSchemaExec(c, source, createdPublic+scopes.elsewhere)
 				targetURL, sourceURL := planE2ESearchPath(c, target, scopes.target), planE2ESearchPath(c, source, scopes.source)
 
 				applied := clirun.Run(c, binary.program, clirun.Options{Dir: c.TempDir()}, "schema", "apply",

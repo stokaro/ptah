@@ -1,6 +1,7 @@
 package atlasschema
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -139,10 +140,14 @@ func WithCurrentPlacement(
 	for _, object := range objects {
 		schema := installed[object.Ref.Key()]
 		renamer, ok := object.Value.(schemaext.SchemaRenamer)
-		if !ok || schema == "" || schema == scope {
+		declared := scope
+		if placement, places := object.Value.(schemaext.SchemaPlacement); places {
+			declared = cmp.Or(placement.PlacementSchema(object.Ref), scope)
+		}
+		if !ok || schema == "" || schema == declared {
 			continue
 		}
-		object.Ref, object.Value = renamer.WithSchemaRenamed(object.Ref, scope, schema)
+		object.Ref, object.Value = renamer.WithSchemaRenamed(object.Ref, declared, schema)
 		if kept.FeatureObjects, err = kept.FeatureObjects.Replace(object); err != nil {
 			return nil, fmt.Errorf("keep %s in schema %q: %w", object.Ref.Path(), schema, err)
 		}

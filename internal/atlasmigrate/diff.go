@@ -416,6 +416,7 @@ func generateDiff(
 		// A desired state read from a server, or replayed there from a
 		// directory, holds the server's CHECK spelling already.
 		probeChecks: desiredState.Kind != atlassource.KindDatabase && desiredState.Kind != atlassource.KindMigrationDir,
+		sourceNames: desiredState.NamesThere,
 	}.planWithDevCheckSpellings(ctx)
 	if err != nil {
 		return DiffResult{}, err
@@ -639,6 +640,9 @@ func resolveDesiredState(
 		RequestedSchemasOnly: true,
 		CurrentSchema:        atlasschema.OneCurrentSchema(conn.Info()),
 		CurrentServer:        new(conn.Info()),
+		CurrentPath: func(ctx context.Context) ([]string, error) {
+			return atlassource.SearchedPath(ctx, conn)
+		},
 		// A --to database, or a source replayed on the dev database, refuses
 		// the views its read holds no definition of as it becomes the desired
 		// schema; one the run leaves out is not the run's to refuse.

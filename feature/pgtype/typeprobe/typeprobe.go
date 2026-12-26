@@ -1,9 +1,8 @@
 // Package typeprobe asks a connected PostgreSQL server to spell the CHECK and
-// default of declared domains, and the types and functions declared user types
-// name, for the owner of package pgtype, so a comparison holds the server's
-// spelling on both sides. Every probe runs inside a rolled-back transaction of
-// the session it is given, a domain's on a domain in the session's temporary
-// schema; nothing it creates survives the call.
+// default of declared domains for the owner of package pgtype, so a
+// comparison holds the server's spelling on both sides. Every probe runs
+// inside a rolled-back transaction of the session it is given, on a domain in
+// the session's temporary schema; nothing it creates survives the call.
 package typeprobe
 
 import (
@@ -20,15 +19,8 @@ import (
 	"ptah.run/internal/sqlident"
 )
 
-// Service attaches the server's spelling of each declared type the database
+// Service attaches the server's spelling of each declared domain the database
 // also holds. Its zero value is ready for concurrent use.
-//
-// The catalog writes the name of a type without its schema where the session's
-// search path finds it, and a declaration may write either form. So a name a
-// declared domain, composite or range writes with a schema, where the held type
-// has another text, is asked for, and takes the held text where the session
-// writes it so: the two are one type. Compared as written, an unchanged
-// composite is dropped and created again with every column that uses it.
 //
 // PostgreSQL stores a domain's CHECK and default as parse trees and prints
 // them back from the tree: parentheses appear, literals gain casts, and `IN`
@@ -74,26 +66,12 @@ func (Service) NormalizeObjects(ctx context.Context, request schemaext.Normaliza
 		return schemaext.NormalizationResult{}, err
 	}
 	result := schemaext.NormalizationResult{Complete: true, Desired: request.Desired}
-	if len(probes) > 0 {
-		if result.Desired, err = withExpressions(ctx, request, result.Desired, probes, asked); err != nil {
-			return schemaext.NormalizationResult{}, err
-		}
+	if len(probes) == 0 {
+		return result, nil
 	}
-	if result.Desired, err = withHeldNames(ctx, request, result.Desired); err != nil {
-		return schemaext.NormalizationResult{}, err
-	}
-	return result, ctx.Err()
-}
-
-// withExpressions returns desired with Normalized attached to each of probes the
-// server answered asked for.
-func withExpressions(
-	ctx context.Context, request schemaext.NormalizationRequest, desired schemaext.ObjectState,
-	probes []probe, asked []dbexprprobe.DomainExpressionProbe,
-) (schemaext.ObjectState, error) {
 	answers, err := dbexprprobe.ProbeDomainExpressions(ctx, request.Session, request.Target, asked)
 	if err != nil {
-		return schemaext.ObjectState{}, err
+		return schemaext.NormalizationResult{}, err
 	}
 	for i, probe := range probes {
 		answer, found := answers[asked[i].Key]
@@ -107,12 +85,12 @@ func withExpressions(
 		if pgtype.ValidateDesiredDomain(value) != nil {
 			continue
 		}
-		desired.Objects, err = desired.Objects.Replace(schemaext.Object{Ref: probe.object.Ref, Value: value})
+		result.Desired.Objects, err = result.Desired.Objects.Replace(schemaext.Object{Ref: probe.object.Ref, Value: value})
 		if err != nil {
-			return schemaext.ObjectState{}, err
+			return schemaext.NormalizationResult{}, err
 		}
 	}
-	return desired, nil
+	return result, ctx.Err()
 }
 
 // heldProbes selects the declared domains the database holds, by identity,
@@ -133,15 +111,12 @@ func heldProbes(request schemaext.NormalizationRequest) ([]probe, []dbexprprobe.
 		asked  []dbexprprobe.DomainExpressionProbe
 	)
 	for _, object := range objects {
-		if err := pgtype.ValidateRef(object.Ref); err != nil {
-			return nil, nil, err
-		}
 		value, ok := object.Value.(*pgtype.DesiredDomain)
 		if !ok {
-			if object.Ref.Kind == objectidentity.Kind(pgtype.DomainKind) {
-				return nil, nil, fmt.Errorf("%w: unexpected domain declaration %T", schemaext.ErrInvalidValue, object.Value)
-			}
-			continue
+			return nil, nil, fmt.Errorf("%w: unexpected domain declaration %T", schemaext.ErrInvalidValue, object.Value)
+		}
+		if err := pgtype.ValidateRef(object.Ref); err != nil {
+			return nil, nil, err
 		}
 		defaultSQL := value.DefaultExpr
 		if defaultSQL == "" && value.Default != "" {

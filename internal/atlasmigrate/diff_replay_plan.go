@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/schemamode"
+	"ptah.run/internal/searchednames"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -35,6 +36,9 @@ type replayedDiffPlanner struct {
 	// probeChecks is whether the desired state is a declaration whose CHECKs
 	// the dev database may spell differently; see [atlascheckform].
 	probeChecks bool
+	// sourceNames is [atlassource.State.NamesThere] of the desired state. The
+	// replayed directory is the database its definitions run on.
+	sourceNames *searchednames.Names
 }
 
 // replayedDiffPlan is what one replay planned: the files, or that the
@@ -99,6 +103,9 @@ func (p replayedDiffPlanner) plan(
 		p.source,
 		migrationfile.DirFormatAtlas,
 		func(replayConn *dbschema.DatabaseConnection, baseline devclean.Baseline) error {
+			if err := p.refuseHiddenNames(ctx, replayConn); err != nil {
+				return err
+			}
 			// Placed against the connection the comparison runs on, so a name the
 			// desired schema writes without a schema means the schema it is
 			// compared in, and the file names it; see
@@ -155,6 +162,19 @@ func (p replayedDiffPlanner) plan(
 		return replayedDiffPlan{}, err
 	}
 	return planned, nil
+}
+
+// refuseHiddenNames refuses a desired state with a name that the replayed
+// directory finds in another schema; see [atlassource.RefuseHiddenNames].
+func (p replayedDiffPlanner) refuseHiddenNames(ctx context.Context, replayed *dbschema.DatabaseConnection) error {
+	if p.sourceNames == nil {
+		return nil
+	}
+	target, err := searchednames.On(ctx, replayed, p.sourceNames.Path())
+	if err != nil {
+		return err
+	}
+	return atlassource.RefuseHiddenNames(p.sourceNames, target)
 }
 
 // reportHeld copies what a replay reported into diag, which may be nil.

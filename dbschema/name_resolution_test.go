@@ -47,8 +47,8 @@ func TestResolveNamesAs_FailurePath(t *testing.T) {
 	})
 }
 
-// TestReadSchemaNamedAs_FailurePath covers the connections a read cannot tell
-// where to look for a name. A caller matches the sentinel and
+// TestReadSchemaNamedAs_FailurePath covers the connections whose names a read
+// cannot resolve as another session does. A caller matches the sentinel and
 // asks for one search path in both URLs. The PostgreSQL read is driven by the
 // schema apply engine tests under integration/.
 func TestReadSchemaNamedAs_FailurePath(t *testing.T) {
@@ -63,7 +63,7 @@ func TestReadSchemaNamedAs_FailurePath(t *testing.T) {
 		read, info, err := conn.ReadSchemaNamedAs(context.Background(), like, []string{"main"})
 
 		c.Assert(err, qt.ErrorIs, dbschema.ErrNamesNotMoved)
-		c.Assert(err, qt.ErrorMatches, `the connection cannot name each object it reads with its schema: dialect "sqlite" does not resolve names along a search path`)
+		c.Assert(err, qt.ErrorMatches, `the connection cannot read its names as another session resolves them: dialect "sqlite" does not resolve names along a search path`)
 		c.Assert(read, qt.IsNil)
 		c.Assert(info, qt.DeepEquals, catalog.ServerInfo{})
 	})

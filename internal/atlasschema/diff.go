@@ -1848,6 +1848,13 @@ func resolveDiffSources(
 			return atlassource.State{}, atlassource.State{}, err
 		}
 	}
+	// One side at most was read as the server of the other resolves names.
+	if err := errors.Join(
+		atlassource.RefuseHiddenNames(toState.NamesThere, fromState.Names),
+		atlassource.RefuseHiddenNames(toState.Names, fromState.NamesThere),
+	); err != nil {
+		return atlassource.State{}, atlassource.State{}, err
+	}
 	return fromState, toState, nil
 }
 
@@ -1858,6 +1865,9 @@ func resolveDiffSources(
 // server was read for leaves opts as it is.
 func comparedWith(opts atlassource.ResolveOptions, first atlassource.State) atlassource.ResolveOptions {
 	opts.CurrentServer = first.Server
+	if first.Names != nil {
+		opts.CurrentPath = func(context.Context) ([]string, error) { return first.Names.Path(), nil }
+	}
 	return opts
 }
 

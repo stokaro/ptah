@@ -182,48 +182,118 @@ CREATE TABLE public.items (id int); INSERT INTO public.items VALUES (99);
 CREATE TABLE b.t (id int DEFAULT nextval('public.sq'), m public.mood, CONSTRAINT ck CHECK (m <> 'p'::public.mood));
 CREATE VIEW b.v AS SELECT id FROM public.items;
 `
-	// hiddenBy is a namesake in a, which a session on a,public finds first.
-	hiddenBy = `CREATE SEQUENCE a.sq START 1000; CREATE TYPE a.mood AS ENUM ('x', 'a');
-CREATE TABLE a.items (id int); INSERT INTO a.items VALUES (1);
-`
-	hiddenReadBack = `SELECT concat_ws(' | ',
-(SELECT pg_get_expr(adbin, adrelid) FROM pg_attrdef WHERE adrelid = 'b.t'::regclass),
-(SELECT string_agg(format_type(atttypid, atttypmod), ' ' ORDER BY attrelid::regclass::text, attnum) FROM pg_attribute WHERE attrelid IN ('b.t'::regclass, 'b.pair'::regclass) AND attnum > 0),
-(SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck'), pg_get_viewdef('b.v'::regclass))`
 )
 
-// TestSchemaApplyNamesWhatANamesakeOfTheTargetHidesE2E compares b with a target
-// whose schema a holds a namesake of each object of public that b names. The
-// source has none, so a session of the source on a,public prints the names of
-// public without a schema, and in a session of the target on a,public the same
-// texts are the names of a. The first run is over equal schemas b, and the
-// second one creates its objects.
-func TestSchemaApplyNamesWhatANamesakeOfTheTargetHidesE2E(t *testing.T) {
-	const want = `nextval('public.sq'::regclass) | public.mood integer public.mood | CHECK ((m <> 'p'::public.mood)) |  SELECT id
-   FROM public.items;`
-	for _, held := range []struct{ name, objects, applied string }{
-		{name: "a target that holds them", objects: hidden + hiddenUsers + hiddenBy, applied: "Schema is synced, no changes to be made"},
-		{name: "a target without them", objects: hidden + hiddenBy, applied: "Schema apply completed successfully"},
+// TestSchemaApplyRefusesANameTheTargetHidesE2E compares b with a target whose
+// schema a holds a namesake of an object of public that b names. The source has
+// none, so read on the path a,public it prints the name of public without a
+// schema, and in the session of the target the same text is the name of a. The
+// run is refused before it writes anything.
+func TestSchemaApplyRefusesANameTheTargetHidesE2E(t *testing.T) {
+	for _, namesake := range []struct{ kind, name, create string }{
+		{kind: "relation", name: "sq", create: "CREATE SEQUENCE a.sq START 1000;"},
+		{kind: "type", name: "mood", create: "CREATE TYPE a.mood AS ENUM ('x', 'a');"},
+		{kind: "relation", name: "items", create: "CREATE TABLE a.items (id int);"},
 	} {
 		for _, pin := range []string{"a", "b", "public"} {
-			t.Run(held.name+"/source pinned to "+pin, func(t *testing.T) {
+			t.Run(namesake.name+"/source pinned to "+pin, func(t *testing.T) {
 				c := qt.New(t)
 				target, source := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
-				declaredSchemaExec(c, target, held.objects)
+				declaredSchemaExec(c, target, hidden+namesake.create)
 				declaredSchemaExec(c, source, hidden+hiddenUsers)
-				targetURL, sourceURL := planE2ESearchPath(c, target, "a,public"), planE2ESearchPath(c, source, pin)
 
 				applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply",
-					"--db-url", targetURL, "--to", sourceURL, "--schemas", "b", "--auto-approve")
-				compared := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "diff",
-					"--from", targetURL, "--to", sourceURL, "--schemas", "b")
+					"--db-url", planE2ESearchPath(c, target, "a,public"), "--to", planE2ESearchPath(c, source, pin), "--schemas", "b", "--auto-approve")
 
-				c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
-				c.Assert(applied.Stdout, qt.Contains, held.applied, historyComment(applied))
-				c.Assert(readScopeValue(c, planE2ESearchPath(c, target, "pg_catalog"), hiddenReadBack), qt.Equals, want)
-				c.Assert(compared.Stdout, qt.Equals, "Schemas are synced, no changes to be made.\n", historyComment(compared))
+				c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, historyComment(applied))
+				c.Assert(applied.Stderr, qt.Contains, `with search_path "a,public", the `+namesake.kind+` "`+namesake.name+
+					`" is the one of schema "public" in the source and of schema "a" in the target`, historyComment(applied))
+				c.Assert(readScopeValue(c, target, "SELECT count(*)::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'b'"), qt.Equals, "0")
 			})
 		}
+	}
+}
+
+// TestMigrateDiffRefusesANameTheDirectoryHidesE2E is the refusal of
+// [TestSchemaApplyRefusesANameTheTargetHidesE2E] for a migration directory,
+// which holds the namesake only once it is replayed on the dev database.
+func TestMigrateDiffRefusesANameTheDirectoryHidesE2E(t *testing.T) {
+	c := qt.New(t)
+	source, dev := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
+	declaredSchemaExec(c, source, hidden+hiddenUsers)
+	dir := c.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, "20260101000000_init.sql"), []byte("CREATE SCHEMA a;\nCREATE SEQUENCE public.sq;\nCREATE SEQUENCE a.sq;\n"), 0o600), qt.IsNil)
+	dirURL := "file://" + filepath.ToSlash(dir)
+	hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir}, "migrate", "hash", "--dir", dirURL)
+	c.Assert(hashed.ExitCode, qt.Equals, 0, historyComment(hashed))
+
+	diffed := clirun.Run(c, clirun.Compat, trustedReplay(c), "migrate", "diff", "name", "--dir", dirURL,
+		"--dev-url", planE2ESearchPath(c, dev, "a,public"), "--to", source, "--schema", "b")
+
+	c.Assert(diffed.ExitCode, qt.Not(qt.Equals), 0, historyComment(diffed))
+	c.Assert(diffed.Stderr, qt.Contains, `the relation "sq" is the one of schema "public" in the source and of schema "a" in the target`, historyComment(diffed))
+	written, err := filepath.Glob(filepath.Join(dir, "*.sql"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(written, qt.HasLen, 1)
+}
+
+// TestSchemaApplyCreatesANamesakeOfPublicE2E applies a schema with a table and a
+// sequence whose names public has too, to a target that lacks them. The plan
+// creates them before what names them, and the search path of the target finds
+// them before those of public, so nothing is refused.
+func TestSchemaApplyCreatesANamesakeOfPublicE2E(t *testing.T) {
+	c := qt.New(t)
+	target, source := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
+	declaredSchemaExec(c, target, hidden)
+	declaredSchemaExec(c, source, hidden+`CREATE SEQUENCE a.sq START 7; CREATE TABLE a.items (id int DEFAULT nextval('a.sq'));
+CREATE VIEW a.v AS SELECT id FROM a.items;`)
+	targetURL := planE2ESearchPath(c, target, "a,public")
+
+	applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply",
+		"--db-url", targetURL, "--to", source, "--schemas", "a", "--auto-approve")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+	c.Assert(readScopeValue(c, planE2ESearchPath(c, target, "pg_catalog"),
+		"SELECT concat_ws(' | ', (SELECT pg_get_expr(adbin, adrelid) FROM pg_attrdef WHERE adrelid = 'a.items'::regclass), pg_get_viewdef('a.v'::regclass))"),
+		qt.Equals, "nextval('a.sq'::regclass) |  SELECT id\n   FROM a.items;")
+}
+
+// TestSchemaApplyOfEqualPathsReadsBothSidesAlikeE2E compares two equal databases
+// whose URLs search the same schemas. They hold what one session prints with a
+// schema and another one without: a function by the name of a built-in one, a
+// type of an extension outside the path, an index on a materialized view that
+// calls a function, and rights on a function whose argument has a type of b.
+func TestSchemaApplyOfEqualPathsReadsBothSidesAlikeE2E(t *testing.T) {
+	const objects = `CREATE SCHEMA b; CREATE SCHEMA ext; CREATE EXTENSION citext SCHEMA ext;
+CREATE FUNCTION public.concat(int, int) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT $1::text';
+CREATE FUNCTION b.lower(text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT $1';
+CREATE FUNCTION b.g(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT $1';
+CREATE TYPE b.mood AS ENUM ('x');
+CREATE FUNCTION b.f(b.mood) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT 1';
+REVOKE EXECUTE ON FUNCTION b.f(b.mood) FROM PUBLIC;
+CREATE TABLE b.t (id int PRIMARY KEY, n text, e ext.citext, u text GENERATED ALWAYS AS (pg_catalog.lower(n)) STORED,
+CONSTRAINT ck CHECK (e <> 'q'::ext.citext), CONSTRAINT cl CHECK (b.lower(n) = 'b'));
+CREATE INDEX t_e ON b.t (e) WHERE e <> 'z'::ext.citext;
+CREATE VIEW b.v AS SELECT public.concat(id, id) AS own, pg_catalog.concat(id, id) AS builtin FROM b.t;
+CREATE MATERIALIZED VIEW b.mv AS SELECT id FROM b.t;
+CREATE INDEX mv_g ON b.mv (b.g(id));`
+	for _, pin := range []string{"b", "public", "b,public", "public,b"} {
+		t.Run(pin, func(t *testing.T) {
+			c := qt.New(t)
+			target, source := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
+			declaredSchemaExec(c, target, objects)
+			declaredSchemaExec(c, source, objects)
+
+			pinned := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply",
+				"--db-url", planE2ESearchPath(c, target, pin), "--to", planE2ESearchPath(c, source, pin), "--schemas", "b,public", "--auto-approve")
+			unpinned := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply",
+				"--db-url", target, "--to", source, "--schemas", "b,public", "--auto-approve")
+
+			c.Assert(pinned.ExitCode, qt.Equals, 0, historyComment(pinned))
+			c.Assert(pinned.Stdout, qt.Contains, "Schema is synced, no changes to be made", historyComment(pinned))
+			c.Assert(unpinned.ExitCode, qt.Equals, 0, historyComment(unpinned))
+			c.Assert(unpinned.Stdout, qt.Contains, "Schema is synced, no changes to be made", historyComment(unpinned))
+		})
 	}
 }
 

@@ -301,9 +301,12 @@ func TestWithCurrentPlacement(t *testing.T) {
 	extension := func(name, schema string) schemaext.Object {
 		return must.Must(pgextension.DesiredObject(pgextension.Ref(name), pgextension.DesiredExtension{Schema: schema}))
 	}
-	desired := &schemamodel.Database{FeatureObjects: must.Must(schemaext.NewObjects(extension("hstore", "public"), extension("citext", "public")))}
+	installed := func(name string) schemaext.Object {
+		return must.Must(pgextension.ObservedObject(pgextension.Ref(name), pgextension.ObservedExtension{Schema: "ext", Version: "1.8"}))
+	}
+	desired := &schemamodel.Database{FeatureObjects: must.Must(schemaext.NewObjects(extension("hstore", "public"), extension("ltree", "third"), extension("citext", "public")))}
 	current := &catalog.Database{
-		FeatureObjects: must.Must(schemaext.NewObjects(must.Must(pgextension.ObservedObject(pgextension.Ref("hstore"), pgextension.ObservedExtension{Schema: "ext", Version: "1.8"})))),
+		FeatureObjects: must.Must(schemaext.NewObjects(installed("hstore"), installed("ltree"))),
 		Grants: []catalog.Grant{
 			{Role: "PUBLIC", ObjectType: "SCHEMA", ObjectName: "public", Privilege: "USAGE"},
 			{Role: "app", ObjectType: "SCHEMA", ObjectName: "public", Privilege: "USAGE"},
@@ -316,7 +319,7 @@ func TestWithCurrentPlacement(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(must.Must(got.FeatureObjects.All()), qt.DeepEquals,
-		must.Must(must.Must(schemaext.NewObjects(extension("hstore", "ext"), extension("citext", "public"))).All()))
+		must.Must(must.Must(schemaext.NewObjects(extension("hstore", "ext"), extension("ltree", "ext"), extension("citext", "public"))).All()))
 	c.Assert(got.Grants, qt.DeepEquals, []schemamodel.Grant{{Role: "PUBLIC", OnSchema: "public", Privileges: []string{"USAGE"}}})
 	c.Assert(kept, qt.Equals, desired)
 }
