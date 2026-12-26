@@ -1072,6 +1072,11 @@ func classifyModifyColumn(op *ast.ModifyColumnOperation) (Severity, string) {
 	if op.HasChanged && op.Changed.Default && !op.Changed.Type && !op.Changed.Nullability {
 		return classifyDefaultChange(op.Column)
 	}
+	// A lossless character set change keeps every value, so the collation it
+	// carries is the only risk left.
+	if losslessCharsetChange(op.PreviousCharset, op.Charset) {
+		return Warning, collationChangeReason
+	}
 	if op.HasChanged && op.Changed == (ast.ColumnProperties{Collation: true}) {
 		return Warning, collationChangeReason
 	}
@@ -1084,7 +1089,7 @@ func lostByModification(op *ast.ModifyColumnOperation) string {
 	if op.RemovesCheckProtection {
 		return "MODIFY COLUMN removes an existing CHECK protection"
 	}
-	if op.PreviousCharset != "" && op.Charset != "" {
+	if op.PreviousCharset != "" && op.Charset != "" && !losslessCharsetChange(op.PreviousCharset, op.Charset) {
 		return fmt.Sprintf("the column's character set changes from %s to %s: the server converts every value, "+
 			"and the statement fails on a character %s cannot hold, or loses it where the session is not strict",
 			op.PreviousCharset, op.Charset, op.Charset)
@@ -1635,15 +1640,33 @@ func narrowedTypes(columns []difftypes.ColumnDiff) int {
 }
 
 // convertedCharsets counts the columns whose character set changes with
-// their collation.
+// their collation, except a lossless change that [losslessCharsetChange]
+// exempts. Such a column is still one of the columns modified.
 func convertedCharsets(columns []difftypes.ColumnDiff) int {
 	converted := 0
 	for _, column := range columns {
-		if column.CharsetChange != nil {
+		if column.CharsetChange != nil && !losslessCharsetChange(column.CharsetChange.Current, column.CharsetChange.Desired) {
 			converted++
 		}
 	}
 	return converted
+}
+
+// losslessCharsetChange reports whether a column's change from one character
+// set to another keeps every value it holds: each character the source set
+// holds, the target set holds too, in bytes as well as characters. Only the
+// pairs listed here qualify. latin1 is not one of them, because its characters
+// take up to two bytes in utf8mb4, so a TEXT column can outgrow its type. An
+// unknown pair is not lossless.
+func losslessCharsetChange(from, to string) bool {
+	from, to = strings.ToLower(from), strings.ToLower(to)
+	switch from {
+	case "ascii":
+		return to == "utf8mb3" || to == "utf8mb4"
+	case "utf8mb3":
+		return to == "utf8mb4"
+	}
+	return false
 }
 
 // removedIdentities counts the columns that lose an identity and take none, whose

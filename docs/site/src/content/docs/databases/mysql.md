@@ -1168,7 +1168,14 @@ the change and adds it back, as it does after a failed change of type.
 A change of a column's character set converts every value the column holds,
 and is rated destructive: a character the new character set cannot hold fails
 the statement with Error 1366, or is lost where the session is not strict.
-`ptah schema drift` reports it as `column_charsets_converted`. The table's
+`ptah schema drift` reports it as `column_charsets_converted`. The exception is
+a change that keeps every character and every byte of the value: `utf8mb3` to
+`utf8mb4`, and `ascii` to `utf8mb3` or `utf8mb4`. Ptah rates those a warning,
+because the only risk left is the collation the change carries, which can
+rebuild an index or fail on a unique key under the new collation. A change
+from `latin1` to `utf8mb4` stays destructive, since its characters take up to
+two bytes in `utf8mb4` and a `TEXT` value can outgrow its type. A pair Ptah
+does not list is destructive too. The table's
 change and the column resets are one statement, so a value that fails the
 conversion leaves the table's default and its columns as they were.
 
