@@ -84,15 +84,15 @@ func refuseThenAllow(c *qt.C, dbURL string, row removal) {
 	c.Assert(held(), qt.Equals, 0)
 }
 
-// withQuery is dbURL with one more parameter.
+// withQuery is dbURL with one more parameter. The address may name its host as
+// tcp(host:port), which url.Parse refuses, so only the query is parsed.
 func withQuery(c *qt.C, dbURL, name, value string) string {
 	c.Helper()
-	parsed, err := url.Parse(dbURL)
+	address, rawQuery, _ := strings.Cut(dbURL, "?")
+	query, err := url.ParseQuery(rawQuery)
 	c.Assert(err, qt.IsNil)
-	query := parsed.Query()
 	query.Set(name, value)
-	parsed.RawQuery = query.Encode()
-	return parsed.String()
+	return address + "?" + query.Encode()
 }
 
 // filled creates the table with two rows, in SQL every engine here but

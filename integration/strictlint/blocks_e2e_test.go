@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,7 +64,8 @@ func lintStrict(c *qt.C, devURL, first string, row blockRow) {
 }
 
 // devDatabase creates a database for one row and returns its URL, so that what a
-// failed run leaves behind reaches no other row.
+// failed run leaves behind reaches no other row. The account of engine may
+// create one.
 func devDatabase(c *qt.C, engine dbtarget.Engine, driver string) string {
 	c.Helper()
 	admin, err := sql.Open(driver, dbtarget.DriverDSN(c, engine))
@@ -79,10 +79,13 @@ func devDatabase(c *qt.C, engine dbtarget.Engine, driver string) string {
 		c.Check(dropErr, qt.IsNil)
 		c.Check(admin.Close(), qt.IsNil)
 	})
-	devURL, err := url.Parse(dbtarget.URL(c, engine))
-	c.Assert(err, qt.IsNil)
-	devURL.Path = "/" + name
-	return devURL.String()
+	// The address may name its host as tcp(host:port), which url.Parse refuses.
+	address, query, hasQuery := strings.Cut(dbtarget.URL(c, engine), "?")
+	devURL := address[:strings.LastIndex(address, "/")+1] + name
+	if hasQuery {
+		devURL += "?" + query
+	}
+	return devURL
 }
 
 // TestStrictLint_JudgesABlockByItsChange_PostgreSQL lints statements that run
@@ -148,7 +151,7 @@ func TestStrictLint_JudgesAPreparedTextByItsChange_MySQL(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
-			lintStrict(c, devDatabase(c, dbtarget.MySQL, "mysql"), first, row)
+			lintStrict(c, devDatabase(c, dbtarget.MySQLAdmin, "mysql"), first, row)
 		})
 	}
 }
