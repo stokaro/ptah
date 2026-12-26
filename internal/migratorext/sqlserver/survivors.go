@@ -2,6 +2,7 @@ package sqlserver
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -33,18 +34,36 @@ SELECT CURRENT_TRANSACTION_ID();`
 
 func (transactionMark) Place(ctx context.Context, tx migratorext.Queryer) (string, error) {
 	var id int64
-	if err := tx.QueryRowContext(ctx, placeMark).Scan(&id); err != nil {
+	err := tx.QueryRowContext(ctx, placeMark).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("mark the transaction of the migration: the session returns no rows, "+
+			"for example after SET NOEXEC ON in an earlier file: %w", err)
+	}
+	if err != nil {
 		return "", fmt.Errorf("mark the transaction of the migration: %w", err)
 	}
 	return strconv.FormatInt(id, 10), nil
 }
 
-// Holds is false once the transaction ended, because the driver then refuses a
-// query until the rollback.
-func (transactionMark) Holds(ctx context.Context, tx migratorext.Queryer, mark string) bool {
+// State reads the ID of the transaction the session is in. Once the server ended
+// the transaction, the driver refuses a query until the rollback.
+func (transactionMark) State(ctx context.Context, tx migratorext.Queryer, mark string) migratorext.MarkState {
 	var id int64
-	err := tx.QueryRowContext(ctx, "SELECT CURRENT_TRANSACTION_ID()").Scan(&id)
-	return err == nil && strconv.FormatInt(id, 10) == mark
+	switch err := tx.QueryRowContext(ctx, "SELECT CURRENT_TRANSACTION_ID()").Scan(&id); {
+	case err != nil:
+		return migratorext.MarkUnread
+	case strconv.FormatInt(id, 10) == mark:
+		return migratorext.MarkHeld
+	default:
+		return migratorext.MarkReplaced
+	}
+}
+
+// AskAfter is true for a statement that runs other code. Every query sets
+// @@ROWCOUNT and @@ERROR, so the question is left out where a later statement of
+// the file reads one of them.
+func (transactionMark) AskAfter(statement string, later []string) bool {
+	return sqlserverbatch.RunsOtherCode(statement) && !slices.ContainsFunc(later, sqlserverbatch.ReadsLastResult)
 }
 
 const readMark = `IF OBJECT_ID(N'tempdb..#ptah_transaction') IS NULL SELECT 0
@@ -75,23 +94,26 @@ const (
 //
 // Once a procedure or a trigger ran COMMIT, or ran ROLLBACK and wrote after it,
 // some of its rows stay and the rollback reports no error. The row of the mark
-// proves a COMMIT. Nothing proves that code wrote after its own ROLLBACK, so
-// what such code left is not known either.
+// proves a COMMIT, and a session in another transaction proves that such code
+// began it. Nothing proves that code wrote after its own ROLLBACK, so what such
+// code left is not known either.
 func (survivors) Kept(ctx context.Context, _ migratorext.Queryer, evidence migratorext.RollbackEvidence) (kept int, known bool) {
-	if evidence.MarkHolds {
+	switch {
+	case evidence.MarkState == migratorext.MarkHeld:
 		return 0, true
-	}
-	if evidence.SessionKnown && evidence.Mark != "" && committed(ctx, evidence.Session, evidence.Mark) {
+	case evidence.MarkState == migratorext.MarkReplaced,
+		evidence.Mark != "" && committed(ctx, evidence.Session, evidence.Mark):
 		return 0, false
+	default:
+		return 0, !otherCodeRan(evidence)
 	}
-	return 0, !otherCodeRan(evidence)
 }
 
-// otherCodeRan reports whether a statement of the body ran code of the database,
-// or an answer comes from such code. An error names the procedure or the trigger
-// that raised it.
+// otherCodeRan reports whether a statement of the body ran code of the database
+// that can have ended the transaction, or an answer comes from such code. An
+// error names the procedure or the trigger that raised it.
 func otherCodeRan(evidence migratorext.RollbackEvidence) bool {
-	statements := slices.Concat(evidence.Ran, evidence.Unanswered)
+	statements := slices.Concat(evidence.Ran[min(evidence.Held, len(evidence.Ran)):], evidence.Unanswered)
 	if evidence.Refused != "" {
 		statements = append(statements, evidence.Refused)
 	}

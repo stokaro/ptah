@@ -3309,7 +3309,7 @@ func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, mig
 		key := migration.RevisionVersion()
 		startedAt[key] = time.Now()
 		plan := plans[key]
-		migrationCtx := withMigrationResume(ctx, plan.resumeFrom)
+		migrationCtx := m.withTransactionWatch(withMigrationResume(ctx, plan.resumeFrom), transaction, migration.UpSQL)
 		if err := m.applyUpMigrationInBatch(migrationCtx, txConn, tx, migration, startedAt[key]); err != nil {
 			evidence := m.batchRollbackEvidence(migrationCtx, transaction, migrations[:index], plans, migration, err, bodyStopped)
 			err = migrationFailureAfterRollback(migration.Version, err, tx.Rollback(), tx)

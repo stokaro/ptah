@@ -78,6 +78,18 @@ func RunsOtherCode(text string) bool {
 	})
 }
 
+// ReadsLastResult reports whether text, one batch, can read what the statement
+// before it left in @@ROWCOUNT or @@ERROR, which outlive the batch. CREATE and
+// ALTER of a module store the read and do not run it.
+func ReadsLastResult(text string) bool {
+	upper := strings.ToUpper(text)
+	if !strings.Contains(upper, "@@ROWCOUNT") && !strings.Contains(upper, "ROWCOUNT_BIG") && !strings.Contains(upper, "@@ERROR") {
+		return false
+	}
+	statements, err := Read(text)
+	return err != nil || len(statements) != 1 || statements[0].Kind != Module
+}
+
 // Describes reports the name of a system procedure that renames an object or
 // writes what the catalog says about one, in the transaction around it.
 func Describes(name []string) bool {

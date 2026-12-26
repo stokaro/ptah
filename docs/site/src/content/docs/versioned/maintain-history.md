@@ -245,8 +245,21 @@ the first statement that the row does not count.
 **On SQL Server a procedure or a trigger can end the transaction of the file.**
 What it committed, or wrote after its own `ROLLBACK`, stays when the file fails.
 Ptah puts a mark into the transaction and looks for it after a failure. Where
-such code ended the transaction, the outcome of the file is unknown, also when
-the procedure only rolled back and passed the error on.
+the transaction ended while such code ran, the outcome of the file is unknown,
+because Ptah cannot tell whether the code wrote after that. The code needs no
+`COMMIT` or `ROLLBACK` for this. These failures count too:
+
+- an error in a trigger, or in a procedure that runs `SET XACT_ABORT ON`, unless
+  `RAISERROR` raised it;
+- a value that a procedure or a trigger cannot convert (error 245);
+- a procedure that only rolled back and passed the error on;
+- a value that cannot be converted, in a batch with a `CATCH` block;
+- an interrupted run, such as Ctrl-C, while an `EXEC` runs.
+
+Ptah also looks for the mark after each `EXEC` that succeeds, so a procedure that
+finished with the transaction still open does not count. It does not look where a
+later statement of the file reads `@@ROWCOUNT` or `@@ERROR`, because the question
+would change both, and there the `EXEC` counts.
 
 `direction` says which body left the row dirty, and repair follows it. Every
 example on this page is `direction=up`; for `direction=down` see

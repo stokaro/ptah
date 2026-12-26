@@ -494,6 +494,7 @@ func recordAndObserveExecutedStatement(ctx context.Context, event StatementEvent
 	if err := recordStatementProgressAfter(ctx, event); err != nil {
 		return err
 	}
+	watchTransaction(ctx, event)
 	return observeExecutedStatement(ctx, event)
 }
 

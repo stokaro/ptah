@@ -405,7 +405,7 @@ func TestSQLServerRollbackSurvivors(t *testing.T) {
 			name:  "the transaction was open until the rollback",
 			known: true,
 			evidence: migratorext.RollbackEvidence{
-				MarkHolds: true, Refused: "EXEC p", Failure: tsqlError(mssql.Error{Number: 547, ProcName: "p", LineNo: 3}),
+				MarkState: migratorext.MarkHeld, Refused: "EXEC p", Failure: tsqlError(mssql.Error{Number: 547, ProcName: "p", LineNo: 3}),
 			},
 		},
 		{
@@ -413,6 +413,26 @@ func TestSQLServerRollbackSurvivors(t *testing.T) {
 			evidence: migratorext.RollbackEvidence{
 				Ran:     []string{"INSERT INTO t VALUES (1)", "EXEC sp_rename 't', 'u'", "CREATE PROCEDURE p AS BEGIN COMMIT; THROW; END"},
 				Refused: "INSERT INTO u VALUES ('x')", Failure: conversion,
+			},
+		},
+		{
+			name: "a procedure ended nothing", known: true,
+			evidence: migratorext.RollbackEvidence{
+				Ran: []string{"INSERT INTO t VALUES (1)", "EXEC p", "INSERT INTO t VALUES (2)"}, Held: 2,
+				Refused: "INSERT INTO u VALUES ('x')", Failure: conversion,
+			},
+		},
+		{
+			name: "a second procedure was there to go on",
+			evidence: migratorext.RollbackEvidence{
+				Ran: []string{"EXEC p", "EXEC q"}, Held: 1, Refused: "INSERT INTO u VALUES ('x')", Failure: conversion,
+			},
+		},
+		{
+			name: "the session is in another transaction",
+			evidence: migratorext.RollbackEvidence{
+				MarkState: migratorext.MarkReplaced, Ran: []string{"INSERT INTO t VALUES (1)"},
+				Refused: "INSERT INTO missing VALUES (1)", Failure: tsqlError(mssql.Error{Number: 208, LineNo: 1}),
 			},
 		},
 		{
@@ -451,7 +471,7 @@ func TestSQLServerRollbackSurvivors(t *testing.T) {
 			db := dbtest.OpenOneConnection(c, func(string, []driver.NamedValue) (dbtest.QueryResult, error) {
 				return dbtest.QueryResult{Columns: []string{"rows"}, Rows: [][]driver.Value{{test.committedRows}}}, nil
 			})
-			test.evidence.Mark, test.evidence.SessionKnown, test.evidence.Session = "7", true, session{db.SQL}
+			test.evidence.Mark, test.evidence.Session = "7", session{db.SQL}
 
 			kept, known := builtin.Lookup("sqlserver").RollbackSurvivors.Kept(c.Context(), nil, test.evidence)
 
@@ -466,8 +486,9 @@ func TestSQLServerRollbackSurvivors(t *testing.T) {
 func TestSQLServerTransactionMark(t *testing.T) {
 	c := qt.New(t)
 	id := int64(7)
+	var refusal error
 	db := dbtest.OpenOneConnection(c, func(string, []driver.NamedValue) (dbtest.QueryResult, error) {
-		return dbtest.QueryResult{Columns: []string{"id"}, Rows: [][]driver.Value{{id}}}, nil
+		return dbtest.QueryResult{Columns: []string{"id"}, Rows: [][]driver.Value{{id}}}, refusal
 	})
 	marks := builtin.Lookup("sqlserver").TransactionMark
 
@@ -475,9 +496,56 @@ func TestSQLServerTransactionMark(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(mark, qt.Equals, "7")
-	c.Assert(marks.Holds(c.Context(), session{db.SQL}, mark), qt.IsTrue)
+	c.Assert(marks.State(c.Context(), session{db.SQL}, mark), qt.Equals, migratorext.MarkHeld)
 	id = 8
-	c.Assert(marks.Holds(c.Context(), session{db.SQL}, mark), qt.IsFalse)
+	c.Assert(marks.State(c.Context(), session{db.SQL}, mark), qt.Equals, migratorext.MarkReplaced)
+	refusal = errors.New("server does not have an active transaction")
+	c.Assert(marks.State(c.Context(), session{db.SQL}, mark), qt.Equals, migratorext.MarkUnread)
+}
+
+// A session that runs no statement answers the mark with no row, and the error
+// says which setting does that.
+func TestSQLServerTransactionMark_ASessionWithoutRows(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.OpenOneConnection(c, func(string, []driver.NamedValue) (dbtest.QueryResult, error) {
+		return dbtest.QueryResult{Columns: []string{"id"}}, nil
+	})
+
+	mark, err := builtin.Lookup("sqlserver").TransactionMark.Place(c.Context(), session{db.SQL})
+
+	c.Assert(mark, qt.Equals, "")
+	c.Assert(err, qt.ErrorIs, sql.ErrNoRows)
+	c.Assert(err, qt.ErrorMatches, `mark the transaction of the migration: the session returns no rows, for example after SET NOEXEC ON .*`)
+}
+
+// The question about the transaction is a query of its own, so it follows only a
+// statement that can end the transaction, and never one whose row count or error
+// the file still reads.
+func TestSQLServerTransactionMark_AskAfter(t *testing.T) {
+	tests := []struct {
+		name      string
+		statement string
+		later     []string
+		want      bool
+	}{
+		{name: "a call", statement: "EXEC p", later: []string{"INSERT INTO t VALUES (1)"}, want: true},
+		{name: "the last call", statement: "EXEC p", want: true},
+		{name: "computed text", statement: "EXEC sp_executesql N'DECLARE @s NVARCHAR(9) = N''x''; EXEC (@s);'", want: true},
+		{name: "a plain statement", statement: "INSERT INTO t VALUES (1)"},
+		{name: "a rename", statement: "EXEC sp_rename 't', 'u'"},
+		{name: "a later read of the row count", statement: "EXEC p", later: []string{"DECLARE @n INT", "IF @@rowcount = 0 THROW 50001, 'no', 1"}},
+		{name: "a later read of the error", statement: "EXEC p", later: []string{"IF @@ERROR <> 0 ROLLBACK"}},
+		{
+			name: "a later procedure that reads its own row count", statement: "EXEC p", want: true,
+			later: []string{"CREATE PROCEDURE q AS BEGIN DELETE FROM t; RETURN @@ROWCOUNT; END"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(builtin.Lookup("sqlserver").TransactionMark.AskAfter(test.statement, test.later), qt.Equals, test.want)
+		})
+	}
 }
 
 // A caller that has the failure alone learns whether the rollback undid the

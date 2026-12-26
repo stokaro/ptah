@@ -110,6 +110,30 @@ func TestChangesNothing_FailurePath(t *testing.T) {
 	}
 }
 
+// TestReadsLastResult finds the batches that depend on the statement before them.
+func TestReadsLastResult(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want bool
+	}{
+		{name: "the row count", text: "IF @@ROWCOUNT = 0 THROW 50001, 'no', 1", want: true},
+		{name: "the row count in lower case", text: "select @@rowcount", want: true},
+		{name: "the big row count", text: "SELECT ROWCOUNT_BIG()", want: true},
+		{name: "the error", text: "IF @@ERROR <> 0 RETURN", want: true},
+		{name: "text to execute", text: "EXEC(N'IF @@ROWCOUNT = 0 RETURN')", want: true},
+		{name: "text the reader cannot read", text: "SELECT @@ROWCOUNT, 'open", want: true},
+		{name: "a procedure that is stored", text: "CREATE PROCEDURE p AS BEGIN DELETE FROM t; RETURN @@ROWCOUNT; END"},
+		{name: "neither", text: "INSERT INTO t VALUES (1)"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlserverbatch.ReadsLastResult(test.text), qt.Equals, test.want)
+		})
+	}
+}
+
 // TestRunsOtherCode separates a batch that stops where the server ends its
 // transaction from one that has code to go on with.
 func TestRunsOtherCode(t *testing.T) {

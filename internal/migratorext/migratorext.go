@@ -123,12 +123,17 @@ type RollbackEvidence struct {
 	// for, in order. A statement the server refused is not among them, and a
 	// statement an earlier attempt committed is not either.
 	Ran []string
+	// Held counts the leading statements of Ran after which the session was
+	// still in the marked transaction, so none of them ended it. It is zero on
+	// an engine without a [TransactionMark].
+	Held int
 	// Unanswered are the statements that may have run with no answer reaching
 	// the migrator: the one in flight when the connection broke or the context
 	// ended, or every statement of the body when the failure names none.
 	Unanswered []string
-	// SessionKnown reports that the body ran on a pinned session the driver can
-	// be asked about.
+	// SessionKnown reports that the body ran on a pinned session the driver was
+	// asked about. It is false on an engine with a [TransactionMark], which says
+	// more, and for a session that was lost.
 	SessionKnown bool
 	// OutsideTransaction reports that the server said the session held no
 	// transaction, and means nothing unless SessionKnown is true.
@@ -143,22 +148,39 @@ type RollbackEvidence struct {
 	// Mark is what [TransactionMark] left in the transaction, and empty on an
 	// engine without one.
 	Mark string
-	// MarkHolds reports that the session was still in the marked transaction
-	// right before the rollback.
-	MarkHolds bool
-	// Session is the session the body ran on, for a mark that says something
-	// after the rollback. It means nothing unless SessionKnown is true.
+	// MarkState is what the session said of the marked transaction right before
+	// the rollback.
+	MarkState MarkState
+	// Session is the connection the transaction was opened on, for a mark that
+	// says something after the rollback.
 	Session Queryer
 }
+
+// MarkState is what a session says of the transaction [TransactionMark] marked.
+type MarkState uint8
+
+const (
+	// MarkUnread means the session did not answer, which is what it does once
+	// the server ended the transaction.
+	MarkUnread MarkState = iota
+	// MarkHeld means the session is in the marked transaction.
+	MarkHeld
+	// MarkReplaced means the session is in another transaction. Only code that
+	// ended the marked one and began this one leaves it so.
+	MarkReplaced
+)
 
 // TransactionMark tells the transaction the migrator opened for a body from one
 // that a statement of the body opened after it ended the first.
 type TransactionMark interface {
 	// Place leaves a mark in the transaction that tx runs in, and returns it.
 	Place(ctx context.Context, tx Queryer) (mark string, err error)
-	// Holds reports whether tx still runs in the transaction of mark. It is
-	// false for a session that cannot answer.
-	Holds(ctx context.Context, tx Queryer, mark string) bool
+	// State asks the session of tx about the transaction of mark.
+	State(ctx context.Context, tx Queryer, mark string) MarkState
+	// AskAfter reports whether to ask State right after statement ran: the
+	// statement can end the transaction around it, and later, the statements the
+	// file still runs, read nothing the question changes.
+	AskAfter(statement string, later []string) bool
 }
 
 // RollbackSurvivors reads what stays of a migration body after its transaction

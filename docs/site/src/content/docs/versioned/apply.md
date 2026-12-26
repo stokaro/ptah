@@ -1619,6 +1619,10 @@ Look at the database before you use `--allow-dirty`:
   an `OR FAIL` that the statement itself carries.
 - A function that commits can be called inside an expression of an Oracle PL/SQL
   block. Ptah recognizes a routine only where its call is a statement.
+- On SQL Server, a trigger can roll the transaction of the file back, write a
+  row and begin another transaction, all without an error. When a later
+  statement fails in a way that ends that transaction too, the server says
+  nothing about the trigger, and its row stays.
 - A run that is still at work can leave the same row as a run that stopped. The
   migration lock keeps the two apart only between runs with the same lock name,
   and CockroachDB and ClickHouse have no lock. With `--allow-dirty`, a second run
