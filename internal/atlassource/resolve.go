@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -917,6 +918,10 @@ func LayoutReplayOptions(layout atlasmigrateimport.Format) []migrationreplay.Sna
 // statements in one file are the up statements alone. An empty layout is the
 // Atlas one, and its files are returned as they are.
 //
+// A directory with no file in it holds no migrations, and neither does one that
+// holds a README alone. A directory whose SQL files the layout reads none of is
+// refused; see [refuseUnreadMigrations].
+//
 // fsys may read lazily: a `migration.dir` naming a registry reference is
 // fetched by the first read this capture performs (stokaro/ptah#1215).
 func CaptureVerifiedMigrationFS(fsys fs.FS, display string, layout atlasmigrateimport.Format) (fs.FS, error) {
@@ -928,6 +933,9 @@ func CaptureVerifiedMigrationFS(fsys fs.FS, display string, layout atlasmigratei
 	if err := verifyMigrationFS(snapshot, layout); err != nil {
 		return nil, err
 	}
+	if err := refuseUnreadMigrations(fsys, snapshot, display, layout); err != nil {
+		return nil, err
+	}
 	if layout == atlasmigrateimport.FormatAtlas {
 		return snapshot, nil
 	}
@@ -936,6 +944,48 @@ func CaptureVerifiedMigrationFS(fsys fs.FS, display string, layout atlasmigratei
 		return nil, fmt.Errorf("read migration directory as %s: %w", layout, err)
 	}
 	return loaded.FS(), nil
+}
+
+// refuseUnreadMigrations refuses a directory that holds SQL files when layout
+// reads none of them. snapshot is what was captured of directory. The replay of such a directory builds an empty
+// schema, and as the desired state of an apply that schema drops every table of
+// the target. A directory of Atlas files declared as golang-migrate is one, since
+// that layout reads *.up.sql files alone, and so is a directory whose files sit
+// in a subdirectory, which Flyway alone reads.
+//
+// Files a layout leaves out beside the ones it reads are its own rule, and are
+// accepted, as the tool of that layout accepts them.
+func refuseUnreadMigrations(directory, snapshot fs.FS, display string, layout atlasmigrateimport.Format) error {
+	read, err := atlasmigrateimport.SumFileNames(snapshot, layout)
+	if err != nil || len(read) > 0 {
+		return err
+	}
+	unread, err := sqlFiles(directory)
+	if err != nil || len(unread) == 0 {
+		return err
+	}
+	return fmt.Errorf(
+		"migration directory %q holds SQL files, and the %s layout reads none of them: %s; "+
+			"an empty desired state would drop every table, so state the layout the directory has as migration.format",
+		display, layout, strings.Join(unread, ", "))
+}
+
+// sqlFiles is the path of each SQL file under fsys, in lexical order.
+func sqlFiles(fsys fs.FS) ([]string, error) {
+	var names []string
+	err := fs.WalkDir(fsys, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() && strings.EqualFold(path.Ext(name), ".sql") {
+			names = append(names, name)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list migration directory: %w", err)
+	}
+	return names, nil
 }
 
 func verifyMigrationFS(fsys fs.FS, layout atlasmigrateimport.Format) error {

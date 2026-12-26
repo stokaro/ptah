@@ -573,7 +573,10 @@ Nested `env://` references fail explicitly.
 `env://migration.dir` reads the directory in the layout the env declares, by
 `migration.format` or by `?format=` in the directory URL, as `migrate apply`
 does. A Goose or dbmate file then gives its up statements, and `atlas.sum` is
-checked against the files that layout covers. An unknown layout is refused.
+checked against the files that layout covers. An unknown layout is refused, and
+so is a directory with SQL files of which the layout reads none, such as Atlas
+files declared as `golang-migrate`. A directory without SQL files is an empty
+schema.
 
 ## Pre-apply drift check
 

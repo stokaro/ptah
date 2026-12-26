@@ -157,8 +157,8 @@ sources through the typed desired-schema resolver, so the expanded value can be
 a supported local file or database URL. `env://url` and `env://dev` resolve the
 corresponding database URL; `env://migration.dir` resolves the configured
 migration directory and reads it in the layout that `migration.format`, or
-`?format=` in the directory URL, declares. Nested `env://` references fail
-explicitly.
+`?format=` in the directory URL, declares. A directory with SQL files of which
+that layout reads none is refused. Nested `env://` references fail explicitly.
 
 `migration.dir` values resolve from the directory containing `atlas.hcl` and
 must remain inside that project root after symbolic-link resolution. This rule

@@ -50,6 +50,7 @@ func layoutProject(c *qt.C, format atlasmigrateimport.Format, files map[string]s
 	dir := filepath.Join(baseDir, "migrations")
 	c.Assert(os.Mkdir(dir, 0o755), qt.IsNil)
 	for name, body := range files {
+		c.Assert(os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755), qt.IsNil)
 		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600), qt.IsNil)
 	}
 	names, err := atlasmigrateimport.SumFileNames(os.DirFS(dir), format)
@@ -131,6 +132,31 @@ func TestResolve_EnvMigrationDirLayout_FailurePath(t *testing.T) {
 			want:      `(?s)migration directory checksum verification failed:.*removed \(still in atlas\.sum\): 1_a\.sql`,
 		},
 		{
+			name: "golang-migrate over the files of another layout", hashedAs: atlasmigrateimport.FormatGolangMigrate,
+			files:     map[string]string{"1_a.sql": "CREATE TABLE a (id int);\n", "old/0_b.sql": "CREATE TABLE b (id int);\n"},
+			migration: projectconfig.MigrationConfig{Dir: "file://migrations", Format: "golang-migrate"},
+			want: `migration directory "file://migrations" holds SQL files, and the golang-migrate layout reads none of them: ` +
+				`1_a\.sql, old/0_b\.sql; an empty desired state would drop every table, so state the layout the directory has as migration\.format`,
+		},
+		{
+			name: "flyway over golang-migrate files", hashedAs: atlasmigrateimport.FormatFlyway,
+			files:     map[string]string{"1_a.up.sql": "CREATE TABLE a (id int);\n", "1_a.down.sql": "DROP TABLE a;\n"},
+			migration: projectconfig.MigrationConfig{Dir: "file://migrations", Format: "flyway"},
+			want:      `migration directory .* the flyway layout reads none of them: 1_a\.down\.sql, 1_a\.up\.sql; .*`,
+		},
+		{
+			name: "flyway over undo files alone", hashedAs: atlasmigrateimport.FormatFlyway,
+			files:     map[string]string{"U1__a.sql": "DROP TABLE a;\n"},
+			migration: projectconfig.MigrationConfig{Dir: "file://migrations", Format: "flyway"},
+			want:      `migration directory .* the flyway layout reads none of them: U1__a\.sql; .*`,
+		},
+		{
+			name: "the Atlas layout over files in a subdirectory", hashedAs: atlasmigrateimport.FormatAtlas,
+			files:     map[string]string{"old/1_a.sql": "CREATE TABLE a (id int);\n"},
+			migration: projectconfig.MigrationConfig{Dir: "file://migrations"},
+			want:      `migration directory .* the atlas layout reads none of them: old/1_a\.sql; .*`,
+		},
+		{
 			name: "a file without the directive of its layout", hashedAs: atlasmigrateimport.FormatDBMate,
 			files:     map[string]string{"1_a.sql": "CREATE TABLE a (id int);\n"},
 			migration: projectconfig.MigrationConfig{Dir: "file://migrations", Format: "dbmate"},
@@ -169,4 +195,29 @@ func TestClassifySet_EnvMigrationDirQuery_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches,
 		`--to "env://migration.dir": atlas.hcl migration.dir: migration directory URL query parameter "revision" is not supported yet`)
 	c.Assert(set.Sources, qt.IsNil)
+}
+
+// TestResolve_EnvMigrationDirWithoutMigrations accepts a directory that holds
+// no SQL file: a project starts with one, and its state is empty.
+func TestResolve_EnvMigrationDirWithoutMigrations(t *testing.T) {
+	for _, layout := range layoutDirs {
+		for name, files := range map[string]map[string]string{"empty": nil, "a README alone": {"README.md": "Migrations.\n"}} {
+			t.Run(string(layout.format)+" "+name, func(t *testing.T) {
+				c := qt.New(t)
+				baseDir := layoutProject(c, layout.format, files)
+				set, err := atlassource.ClassifySet("--to", []string{"env://migration.dir"},
+					layoutEnv(baseDir, projectconfig.MigrationConfig{Dir: "file://migrations", Format: string(layout.format)}), nil)
+				c.Assert(err, qt.IsNil)
+
+				state, err := set.Resolve(t.Context(), atlassource.ResolveOptions{
+					Runtime: sourceRuntime(c),
+					Dialect: "sqlite",
+					DevURL:  "sqlite://" + filepath.Join(c.TempDir(), "dev.db"),
+				})
+
+				c.Assert(err, qt.IsNil)
+				c.Assert(state.Schema.Tables, qt.HasLen, 0)
+			})
+		}
+	}
 }

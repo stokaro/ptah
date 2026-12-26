@@ -4,8 +4,10 @@ package atlas_test
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"testing"
 
@@ -63,6 +65,44 @@ func TestSchemaApplyReadsTheMigrationDirInItsDeclaredLayout(t *testing.T) {
 
 			c.Assert(namedSchemaCount(c, url, "SELECT count(*) FROM a"), qt.Equals, 1)
 			c.Assert(inspected, qt.Contains, `table "a"`)
+		})
+	}
+}
+
+// TestSchemaApplyRefusesAMigrationDirItsLayoutDoesNotRead declares a layout
+// that reads none of the files the directory holds. Read as an empty desired
+// state, the directory would drop the table and its row.
+func TestSchemaApplyRefusesAMigrationDirItsLayoutDoesNotRead(t *testing.T) {
+	c := qt.New(t)
+	postgres := dbtarget.URL(c, dbtarget.PostgreSQL)
+	tests := []struct {
+		name   string
+		format string
+		files  map[string]string
+		unread string
+	}{
+		{name: "Atlas files as golang-migrate", format: "golang-migrate",
+			files: map[string]string{"1_a.sql": "CREATE TABLE a (id integer);\n"}, unread: "1_a.sql"},
+		{name: "golang-migrate files as flyway", format: "flyway",
+			files:  map[string]string{"1_a.up.sql": "CREATE TABLE a (id integer);\n", "1_a.down.sql": "DROP TABLE a;\n"},
+			unread: "1_a.down.sql, 1_a.up.sql"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			url := newCleanGateDatabase(c, postgres, []string{"CREATE TABLE a (id integer)", "INSERT INTO a VALUES (1)"})
+			dev := newCleanGateDatabase(c, postgres, nil)
+			project := writeLayoutProject(c, url, dev, test.format, test.files)
+			command := compatCommand()
+			command.SetOut(io.Discard)
+			command.SetErr(io.Discard)
+			command.SetArgs([]string{"schema", "apply", "--to", "env://migration.dir", "--auto-approve",
+				"--env", "local", "--config", "file://" + filepath.ToSlash(project)})
+
+			err := command.ExecuteContext(c.Context())
+
+			c.Assert(err, qt.ErrorMatches, `.*the `+test.format+` layout reads none of them: `+regexp.QuoteMeta(test.unread)+`; .*`)
+			c.Assert(namedSchemaCount(c, url, "SELECT count(*) FROM a"), qt.Equals, 1)
 		})
 	}
 }
