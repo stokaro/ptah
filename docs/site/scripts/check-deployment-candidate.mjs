@@ -11,6 +11,8 @@ import { EDGE, isRelease, isVersionFolder } from './lib/doc-versions.mjs';
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = join(scriptDir, '..', '..', '..');
 const fullCommit = /^[0-9a-f]{40}$/;
+// The deploy job fetches it right before it runs this script.
+const masterRef = 'refs/remotes/origin/master';
 
 function requiredCommit(value, label) {
   if (typeof value !== 'string' || !fullCommit.test(value)) {
@@ -135,12 +137,16 @@ export function commitWithTree(history, tree) {
   return undefined;
 }
 
-// Where the deployed commit stands in the candidate's history. A rewrite of
+// Where the deployed commit stands in the history of master. A rewrite of
 // master that changes only commit messages gives a commit another id and keeps
 // its tree, so the site can serve a commit that master does not hold. The
-// commit of the candidate's history with the same tree then stands for it: the
-// site was built from the same files. Without one the deployed commit is
-// returned as it is, and the divergence is refused.
+// newest commit of master with the same tree then stands for it: the site was
+// built from the same files. Without one the deployed commit is returned as it
+// is, and the divergence is refused.
+//
+// The search reads master and not the candidate's history. After a revert two
+// commits have the same files, and an older candidate holds only the first of
+// them, so it would look newer than the site.
 function deployedPosition(deployedCommit, candidateCommit) {
   if (spawnSync('git', ['cat-file', '-e', `${deployedCommit}^{commit}`], { cwd: repositoryRoot }).status !== 0) {
     // A clone holds no commit that every branch has left behind. GitHub still
@@ -151,7 +157,7 @@ function deployedPosition(deployedCommit, candidateCommit) {
     return deployedCommit;
   }
   const tree = git(['rev-parse', `${deployedCommit}^{tree}`]);
-  const standIn = commitWithTree(git(['log', '--format=%H %T', candidateCommit]), tree);
+  const standIn = commitWithTree(git(['log', '--format=%H %T', masterRef]), tree);
   if (standIn === undefined) return deployedCommit;
   console.log(`deployment candidate: deployed ${deployedCommit} has the files of ${standIn}, which stands for it`);
   return standIn;
