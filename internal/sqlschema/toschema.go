@@ -514,6 +514,9 @@ func toSchemaIndexParts(parts []ast.IndexPart, sourcePlatform string) []schemamo
 			Operator: part.Operator,
 			Prefix:   part.Prefix,
 			Desc:     part.Desc,
+			// The two clauses below are part of the key as Desc is.
+			Collation: part.Collation,
+			Sharding:  part.Sharding,
 			// NullsOrder is the other half of a sort direction and travels with
 			// it. Dropping it here made an index key read out of SQL differ from
 			// the same key read out of the catalog on a property neither side

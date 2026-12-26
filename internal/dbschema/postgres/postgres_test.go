@@ -12,6 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/sqlrunner"
@@ -60,88 +61,7 @@ func TestNewPostgreSQLReaderWithCapabilities(t *testing.T) {
 	c.Assert(reader.caps.Has(capability.XMLType), qt.IsFalse)
 }
 
-func TestPostgresNullsDistinctFromDefinition(t *testing.T) {
-	tests := []struct {
-		name        string
-		definition  string
-		expected    bool
-		expectedSet bool
-	}{
-		{
-			name:        "nulls not distinct",
-			definition:  `CREATE UNIQUE INDEX users_c_key ON public.users USING btree (c) NULLS NOT DISTINCT`,
-			expected:    false,
-			expectedSet: true,
-		},
-		{
-			name:        "nulls distinct",
-			definition:  `CREATE UNIQUE INDEX users_c_key ON public.users USING btree (c) NULLS DISTINCT`,
-			expected:    true,
-			expectedSet: true,
-		},
-		{
-			name:       "absent",
-			definition: `CREATE UNIQUE INDEX users_c_key ON public.users USING btree (c)`,
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			actual := postgresNullsDistinctFromDefinition(test.definition)
-			if !test.expectedSet {
-				c.Assert(actual, qt.IsNil)
-				return
-			}
-			c.Assert(actual, qt.IsNotNil)
-			c.Assert(*actual, qt.Equals, test.expected)
-		})
-	}
-}
-
-func TestPostgresIncludeColumnsFromDefinition(t *testing.T) {
-	tests := []struct {
-		name       string
-		definition string
-		expected   []string
-	}{
-		{
-			name:       "unique constraint include",
-			definition: `UNIQUE (email) INCLUDE (updated_at, deleted_at)`,
-			expected:   []string{"updated_at", "deleted_at"},
-		},
-		{
-			name:       "unique nulls distinct with include",
-			definition: `UNIQUE NULLS NOT DISTINCT (email) INCLUDE (updated_at)`,
-			expected:   []string{"updated_at"},
-		},
-		{
-			name:       "quoted include",
-			definition: `UNIQUE ("email") INCLUDE ("updated_at")`,
-			expected:   []string{"updated_at"},
-		},
-		{
-			name:       "escaped quote",
-			definition: `UNIQUE ("email") INCLUDE ("updated""at")`,
-			expected:   []string{`updated"at`},
-		},
-		{
-			name:       "absent",
-			definition: `UNIQUE (email)`,
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			c.Assert(postgresIncludeColumnsFromDefinition(test.definition), qt.DeepEquals, test.expected)
-		})
-	}
-}
-
-// The definitions below are what pg_get_constraintdef printed on PostgreSQL
-// 18.6 for the keys in stokaro/ptah#3562, plus the shapes a quoted name can
-// take.
-
-func TestExtractPostgresIndexColumns(t *testing.T) {
+func TestParsePostgresIndexColumnsReadsTheDefinitionWithoutKeyTexts(t *testing.T) {
 	tests := []struct {
 		name       string
 		definition string
@@ -172,7 +92,9 @@ func TestExtractPostgresIndexColumns(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(extractPostgresIndexColumns(test.definition), qt.DeepEquals, test.expected)
+			columns, err := parsePostgresIndexColumns("[]", test.definition, platform.Postgres)
+			c.Assert(err, qt.IsNil)
+			c.Assert(columns, qt.DeepEquals, test.expected)
 		})
 	}
 }
@@ -180,7 +102,7 @@ func TestExtractPostgresIndexColumns(t *testing.T) {
 func TestParsePostgresIndexColumnsJSONPreservesExpressionCommas(t *testing.T) {
 	c := qt.New(t)
 
-	columns, err := parsePostgresIndexColumns(`["concat(first_name, last_name)","tenant_id"]`, "")
+	columns, err := parsePostgresIndexColumns(`["concat(first_name, last_name)","tenant_id"]`, "", platform.Postgres)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(columns, qt.DeepEquals, []string{"concat(first_name, last_name)", "tenant_id"})

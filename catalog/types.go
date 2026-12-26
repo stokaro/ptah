@@ -1115,8 +1115,30 @@ type IndexPart struct {
 	//
 	// A parameterised class is carried even when it is the type's default,
 	// because the class name is the only place its parameters can hang.
+	//
+	// A class in a schema the connection's search path does not reach is
+	// written with that schema, `extensions.gin_trgm_ops`: the bare name names
+	// no class there.
 	Operator string `json:"operator,omitempty"`
-	Desc     bool   `json:"desc,omitempty"`
+	// Collation is the collation this key orders by, where it is not the
+	// default of the database: the name as the catalog holds it, such as C,
+	// or the schema and the name, each in double quotes, for one outside
+	// pg_catalog. Read from pg_index.indcollation on PostgreSQL and YugabyteDB.
+	Collation string `json:"collation,omitempty"`
+	// CollationImplied reports that Collation is the one of the key's column
+	// or expression, which the key takes without naming it. A key under the
+	// default collation of the database reports neither.
+	CollationImplied bool `json:"collation_implied,omitempty"`
+	Desc             bool `json:"desc,omitempty"`
+	// Sharding is how YugabyteDB splits the index by this key:
+	// [IndexShardingHash] or [IndexShardingRange]. A hash key serves an
+	// equality and no range or order. Empty on every other engine.
+	Sharding string `json:"sharding,omitempty"`
+	// ShardingImplied reports that the server gives the key this sharding
+	// where a declaration states none: a hash on the first key, unless the
+	// table is colocated or the server's default says otherwise, and a range on
+	// the others.
+	ShardingImplied bool `json:"sharding_implied,omitempty"`
 	// NullsOrder is an explicit NULLS ordering for this key: "FIRST", "LAST",
 	// or empty when the key uses the direction's default. PostgreSQL defaults
 	// to NULLS LAST for ASC and NULLS FIRST for DESC, so only the deviating
@@ -1130,6 +1152,12 @@ type IndexPart struct {
 	// that cannot be applied (stokaro/ptah#2112).
 	Prefix string `json:"prefix,omitempty"`
 }
+
+// The values of IndexPart.Sharding.
+const (
+	IndexShardingHash  = "HASH"
+	IndexShardingRange = "RANGE"
+)
 
 // Index NULLS ordering spellings for IndexPart.NullsOrder.
 const (
@@ -1211,12 +1239,10 @@ type Index struct {
 	// StorageParams carries the index's WITH (...) storage parameters, keyed by
 	// parameter name with the value as the server spells it.
 	//
-	// A reader records only the parameters the rest of the model can carry back
-	// out again. A parameter recorded here but dropped by one of the surfaces
-	// the model passes through would make every such index differ from its own
-	// inspected document forever, and the rebuild that difference plans would
-	// drop the parameter it was meant to protect. See #1242 and
-	// docs/conformance.md for the ones a PostgreSQL reader deliberately omits.
+	// A PostgreSQL reader records every parameter the server holds. A document
+	// that has no place for one leaves it out and says so
+	// ([ptah.run/core/schemamodel.IndexUnstated]), so a comparison does not
+	// take the silence for a request to drop the parameter.
 	StorageParams map[string]string `json:"storage_params,omitempty"`
 
 	// Requires names the objects this index cannot be built without, under a

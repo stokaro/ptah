@@ -2599,6 +2599,8 @@ func IndexParts(parts []schemamodel.IndexPart) []ast.IndexPart {
 			Operator:   part.Operator,
 			Prefix:     part.Prefix,
 			Desc:       part.Desc,
+			Collation:  part.Collation,
+			Sharding:   part.Sharding,
 			NullsOrder: part.NullsOrder,
 		})
 	}

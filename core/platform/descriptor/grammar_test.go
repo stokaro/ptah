@@ -73,6 +73,8 @@ func TestNewRegistry_Grammar_HappyPath(t *testing.T) {
 			DropNamesTable:     true,
 			Storing:            true,
 			Nonclustered:       true,
+			KeyClauses:         true,
+			KeySharding:        true,
 		},
 		AlterTable: descriptor.AlterTableGrammar{
 			AddIndex:              true,

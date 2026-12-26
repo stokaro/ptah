@@ -516,6 +516,14 @@ type IndexGrammar struct {
 	// t`, and a table that names a schema too is refused. Without it a schema
 	// on an index's name is refused.
 	NameSchema bool `json:"name_schema,omitempty"`
+	// KeyClauses reports that a key may name a collation of its own and an
+	// operator class, each with a schema, as PostgreSQL writes them:
+	// `a COLLATE "C" extensions.gin_trgm_ops`.
+	KeyClauses bool `json:"key_clauses,omitempty"`
+	// KeySharding reports that a key may say HASH where a direction stands, and
+	// that a key saying neither is not the same key as one saying ASC, as
+	// YugabyteDB builds the first key as a hash unless told otherwise.
+	KeySharding bool `json:"key_sharding,omitempty"`
 }
 
 const (

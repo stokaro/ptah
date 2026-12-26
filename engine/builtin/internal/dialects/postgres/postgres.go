@@ -1356,9 +1356,9 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	}
 
 	// Add columns with optional operator class
-	var columnSpecs []string
-	for _, part := range node.EffectiveParts() {
-		columnSpecs = append(columnSpecs, r.renderIndexKey(part, node.Operator))
+	columnSpecs, err := r.renderIndexKeys(node)
+	if err != nil {
+		return err
 	}
 	parts = append(parts, fmt.Sprintf("(%s)", strings.Join(columnSpecs, ", ")))
 
@@ -1403,19 +1403,67 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	return nil
 }
 
+// renderIndexKeys renders the key list of CREATE INDEX.
+//
+// YugabyteDB hashes several leading columns together, `(a, b) HASH`, and has no
+// other place for a hash: a key after an ordered one, or a hashed expression
+// beside another hashed key, is refused.
+func (r *Renderer) renderIndexKeys(node *ast.IndexNode) ([]string, error) {
+	parts := node.EffectiveParts()
+	hashed := 0
+	for position, part := range parts {
+		if part.Sharding == ast.IndexShardingHash {
+			hashed = position + 1
+		}
+	}
+	specs := make([]string, 0, len(parts))
+	if hashed > 1 {
+		names := make([]string, 0, hashed)
+		for _, part := range parts[:hashed] {
+			ordered := part.Desc || part.Sharding == ast.IndexShardingRange || part.NullsOrder != ""
+			if ordered || part.Expr != "" || part.Operator != "" || part.Collation != "" {
+				return nil, fmt.Errorf("index %s: YugabyteDB hashes the first keys of an index together, "+
+					"as plain columns with no direction, operator class or collation of their own", node.Name)
+			}
+			names = append(names, r.escapeIdentifier(part.Name))
+		}
+		specs = append(specs, "("+strings.Join(names, ", ")+") HASH")
+		parts = parts[hashed:]
+	}
+	for _, part := range parts {
+		key, err := r.renderIndexKey(part, node.Operator)
+		if err != nil {
+			return nil, fmt.Errorf("index %s: %w", node.Name, err)
+		}
+		specs = append(specs, key)
+	}
+	return specs, nil
+}
+
 // renderIndexKey renders one key of CREATE INDEX: what it indexes, its
-// operator class, or the index's where it has none, its direction and its
-// NULLS ordering.
-func (r *Renderer) renderIndexKey(part ast.IndexPart, indexOperator string) string {
+// collation, its operator class, or the index's where it has none, its
+// direction and its NULLS ordering.
+func (r *Renderer) renderIndexKey(part ast.IndexPart, indexOperator string) (string, error) {
 	key := r.renderIndexPart(part)
+	if part.Collation != "" {
+		collation, err := pgcollation.Read(part.Collation)
+		if err != nil {
+			return "", err
+		}
+		key += " COLLATE " + collation.SQL()
+	}
 	if part.Operator != "" {
 		key = fmt.Sprintf("%s %s", key, part.Operator)
 	} else if indexOperator != "" {
 		key = fmt.Sprintf("%s %s", key, indexOperator)
 	}
-	if part.Desc {
+	switch {
+	case part.Desc:
 		key += " DESC"
-	} else if r.dialect == platform.YugabyteDB && part.NullsOrder != "" {
+	case part.Sharding == ast.IndexShardingHash:
+		// The server ignores a NULLS ordering on a hash key.
+		return key + " HASH", nil
+	case part.Sharding == ast.IndexShardingRange, r.dialect == platform.YugabyteDB && part.NullsOrder != "":
 		// YugabyteDB builds a key that names no direction as a HASH key when
 		// it comes first, and a HASH key has no NULLS ordering: 2026.1.2
 		// answers `(b NULLS FIRST)` with "nulls sort ordering option is
@@ -1423,7 +1471,7 @@ func (r *Renderer) renderIndexKey(part ast.IndexPart, indexOperator string) stri
 		// keeps the ordering the key declares.
 		key += " ASC"
 	}
-	return key + renderIndexPartNullsOrder(part)
+	return key + renderIndexPartNullsOrder(part), nil
 }
 
 // renderIndexPartNullsOrder renders the NULLS clause for one index part.

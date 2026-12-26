@@ -3557,6 +3557,37 @@ gate. Reconciliation is deliberately conservative:
   along with their indexes, constraints, triggers and policies. The server refuses
   to drop them while the extension stands. Grants on them are still compared.
 
+## Index definitions
+
+An index is compared by its whole definition: its uniqueness, access method,
+keys, `INCLUDE` columns, predicate and storage parameters. PostgreSQL alters
+none of them in place, so a difference is planned as `DROP INDEX` and `CREATE
+INDEX`.
+
+A key is its column or expression with its collation, operator class, direction
+and `NULLS` order. A SQL file may write all of them, each name with its schema:
+
+```sql
+CREATE INDEX people_name ON people (name COLLATE "C" text_pattern_ops DESC NULLS LAST);
+CREATE INDEX people_search ON people USING gin (name extensions.gin_trgm_ops);
+CREATE INDEX people_fold ON people (lower(first_name), lower(last_name)) WITH (fillfactor = 70);
+```
+
+- An expression is compared in the server's own spelling. Over a `varchar`
+  column `lower(name)` is stored as `lower((name)::text)`, and each key of the
+  index is asked about.
+- A key that names no collation takes the one of its column, and matches a key
+  that names that same collation. A name without a schema matches a collation
+  of that name in any schema.
+- An operator class outside the connection's search path is written with its
+  schema, so an inspected index of an extension in a schema of its own builds
+  in another database. A class named without a schema matches the class of that
+  name in any schema.
+- Every storage parameter is read and compared. Go annotations, YAML, DBML and
+  HCL have no place for one other than `pages_per_range`, and none for a key's
+  collation. They leave a live index as it is, and an inspection to HCL names
+  what it leaves out.
+
 ## Unique indexes and access methods
 
 Of PostgreSQL's built-in access methods, only `btree` builds a unique index.

@@ -126,6 +126,8 @@ const (
 		"VALIDATE CONSTRAINT"
 	exemptCockroachNullsOrder = "CockroachDB has no NULLS FIRST or NULLS LAST in an index key (v26.3.2 answers " +
 		"`unimplemented: this syntax`) and orders NULLs by the key's direction, which the comparison reads"
+	exemptCockroachKeyClauses = "no source declares one for CockroachDB: its descriptor states neither KeyClauses nor KeySharding, " +
+		"so a COLLATE stays in the text of an expression, and HASH and ASC on a key are not read"
 	exemptCockroachOperatorClass = "CockroachDB reports no operator class: on v26.3.2 pg_index.indclass is 0 for every " +
 		"key and pg_opclass is empty, also for an index built with gin_trgm_ops"
 	exemptCockroachIndexStorage = "CockroachDB accepts WITH (fillfactor = 70) on CREATE INDEX and stores nothing: " +
@@ -494,6 +496,7 @@ var roundTripExemptions = []Unreached{
 	{Field: "pgpublication.DesiredPublication.Owner", Dialects: []string{"postgres"}, Directions: []Direction{FromCatalog}, Reason: exemptObservedOwner},
 	{Field: "schemamodel.Index.Operator", Dialects: []string{"cockroachdb"}, Directions: nil, Reason: exemptCockroachOperatorClass},
 	{Field: "schemamodel.Index.StorageParams", Dialects: []string{"cockroachdb"}, Directions: nil, Reason: exemptCockroachIndexStorage},
+	{Field: "schemamodel.IndexPart.Collation", Dialects: []string{"cockroachdb"}, Directions: nil, Reason: exemptCockroachKeyClauses},
 	{Field: "schemamodel.IndexPart.NullsOrder", Dialects: []string{"cockroachdb"}, Directions: nil, Reason: exemptCockroachNullsOrder},
 	{Field: "schemamodel.IndexPart.Operator", Dialects: []string{"cockroachdb"}, Directions: nil, Reason: exemptCockroachOperatorClass},
 	{Field: "schemamodel.Index.StorageParams", Dialects: []string{"yugabytedb"}, Directions: nil, Reason: exemptYugabyteIndexStorage},

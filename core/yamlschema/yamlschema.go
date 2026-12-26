@@ -1008,6 +1008,7 @@ func buildIndex(owners yamlext.Set, key, structName string, spec indexSpec) (sch
 		TableName:      string(spec.TableName),
 		Overrides:      mergePlatform(spec.Platform, nil),
 		StorageParams:  options,
+		Unstated:       schemamodel.UnstatedIndexClauses(),
 	}, nil
 }
 

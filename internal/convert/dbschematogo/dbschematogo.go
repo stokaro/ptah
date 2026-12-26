@@ -458,6 +458,14 @@ func convertIndexParts(parts []catalog.IndexPart) []schemamodel.IndexPart {
 			Desc:       part.Desc,
 			NullsOrder: part.NullsOrder,
 		}
+		// What the server gives the key anyway stays unstated, as a file that
+		// leaves it out does.
+		if !part.CollationImplied {
+			converted[position].Collation = part.Collation
+		}
+		if !part.ShardingImplied {
+			converted[position].Sharding = part.Sharding
+		}
 	}
 	return converted
 }

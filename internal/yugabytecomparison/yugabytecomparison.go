@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/indexkey"
 )
 
 // Rules returns YugabyteDB's comparison rules.
@@ -33,97 +34,16 @@ func Rules() schemacomparison.Rules {
 type Indexes struct{}
 
 // OptionsEqual reports whether a YugabyteDB index has the access method, and
-// each key the operator class and NULLS ordering, declared for it.
+// each key the operator class, NULLS ordering, collation and sharding, declared
+// for it. YugabyteDB orders NULLs as PostgreSQL does.
 func (Indexes) OptionsEqual(desired schemamodel.Index, current catalog.Index) bool {
-	if accessMethod(desired.Type) != accessMethod(current.Method) {
-		return false
-	}
-	desiredKeys := declaredKeys(desired)
-	currentKeys := reportedKeys(current)
-	if len(desiredKeys) != len(currentKeys) {
-		// A different number of keys is the shared comparison's to report.
-		return true
-	}
-	for position, key := range desiredKeys {
-		if key != currentKeys[position] {
-			return false
-		}
-	}
-	return true
+	return accessMethod(desired.Type) == accessMethod(current.Method) && indexkey.SameKeys(desired, current)
 }
 
 // RenameCarries reports that a YugabyteDB index keeps every facet through a
 // rename: ALTER INDEX ... RENAME TO changes the name and nothing else.
 func (Indexes) RenameCarries(schemaext.Kind) bool {
 	return true
-}
-
-// keyOptions is the operator class and the NULLS ordering of one key, in the
-// form the two sides are compared in.
-type keyOptions struct {
-	operator   string
-	nullsFirst bool
-}
-
-// declaredKeys reduces the keys of a declared index. A key takes the
-// operator class the renderer writes for it: its own, or the index's where it
-// has none.
-func declaredKeys(index schemamodel.Index) []keyOptions {
-	parts := index.Parts
-	if len(parts) == 0 {
-		parts = make([]schemamodel.IndexPart, len(index.Fields))
-		for position, field := range index.Fields {
-			parts[position] = schemamodel.IndexPart{Name: field}
-		}
-	}
-	keys := make([]keyOptions, len(parts))
-	for position, part := range parts {
-		operator := part.Operator
-		if strings.TrimSpace(operator) == "" {
-			operator = index.Operator
-		}
-		keys[position] = keyOptions{
-			operator:   strings.ToLower(strings.TrimSpace(operator)),
-			nullsFirst: nullsFirst(part.NullsOrder, part.Desc),
-		}
-	}
-	return keys
-}
-
-// reportedKeys reduces the keys of an index the server reports. A reader that
-// reported columns alone reported no option for any of them.
-func reportedKeys(index catalog.Index) []keyOptions {
-	if len(index.Parts) == 0 {
-		keys := make([]keyOptions, len(index.Columns))
-		for position := range keys {
-			keys[position] = keyOptions{nullsFirst: nullsFirst("", false)}
-		}
-		return keys
-	}
-	keys := make([]keyOptions, len(index.Parts))
-	for position, part := range index.Parts {
-		keys[position] = keyOptions{
-			operator:   strings.ToLower(strings.TrimSpace(part.Operator)),
-			nullsFirst: nullsFirst(part.NullsOrder, part.Desc),
-		}
-	}
-	return keys
-}
-
-// nullsFirst resolves a key's NULLS ordering to the one the server applies.
-// YugabyteDB orders NULLs as PostgreSQL does: last in an ascending key and
-// first in a descending one, unless the key says otherwise. The reader records
-// only an ordering against that default, so an omitted ordering and an
-// explicit spelling of the default are one key.
-func nullsFirst(order string, desc bool) bool {
-	switch strings.ToUpper(strings.TrimSpace(order)) {
-	case catalog.NullsOrderFirst:
-		return true
-	case catalog.NullsOrderLast:
-		return false
-	default:
-		return desc
-	}
 }
 
 // accessMethod reduces an access method to the name YugabyteDB builds it

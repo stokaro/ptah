@@ -101,7 +101,7 @@ for the message and the flag it names.
 | `column` | Type, nullability, defaults, generated/identity metadata, comments, checks, and Ptah `enum`, `platform`, `api_name`, `openapi_name`, `graphql_name`, `proto_name`, `api_type`, and `api_expose` extensions. A ClickHouse column accepts `codec` and `ttl`; see [column codecs and column TTLs](../../databases/clickhouse/#column-codecs-and-column-ttls). |
 | `primary_key` | `columns`; PostgreSQL also supports `include` and `without_overlaps` (with an optional `type = GIST`), and MySQL and MariaDB support `type = HASH`. A label names the key, as `primary_key "items_pk"`. Ptah refuses a label other than `PRIMARY` on MySQL and MariaDB, and every label on ClickHouse, because the server cannot give the key that name. |
 | `index` | `columns`, `on { column = ... }`, `on { expr = ... }`, `desc`, `on { nulls_first = ... }` or `on { nulls_last = ... }`, `unique`, `type`, `where`, `comment`, PostgreSQL include/storage options, and Ptah `platform` blocks for provider-owned source properties, such as a ClickHouse data-skipping index's `type` and `granularity`. |
-| `constraint` | Ptah block used when annotation metadata cannot fit the Atlas-native constraint blocks, such as the comment of a multi-column foreign key, and for `EXCLUDE` constraints. It takes `deferrable` and `initially` as `foreign_key` does. `using` is refused on a `UNIQUE`, `CHECK` or `FOREIGN KEY` constraint. On PostgreSQL it also takes `without_overlaps` on a `PRIMARY KEY` or `UNIQUE` constraint and `period` on a `FOREIGN KEY`. |
+| `constraint` | Ptah block used when annotation metadata cannot fit the Atlas-native constraint blocks, and for `EXCLUDE` constraints; see [the `constraint` block](#the-constraint-block). |
 | `unique` | `columns`; PostgreSQL also supports `include`, `nulls_distinct` and `without_overlaps` (with an optional `type = GIST`). |
 | `foreign_key` | `columns` and table-qualified `ref_columns`, plus optional `on_delete`, `on_update`, `deferrable`, `initially`, `period` and `disabled`. A `period` key takes no action but `NO_ACTION`. |
 | `check` | `expr`, plus optional `disabled`. |
@@ -167,6 +167,29 @@ and limit semantics.
 
 The header belongs to HCL sources. Renaming the document to `.sql` does not
 convert it; SQL source loading refuses this metadata instead of discarding it.
+
+### The `constraint` block
+
+An inspection writes a constraint as this Ptah block where the Atlas-native one
+has no room for a part of it, such as the comment of a multi-column foreign key.
+`type` names the kind, and the columns are strings:
+
+```hcl
+constraint "orders_customer_fk" {
+  type            = "FOREIGN KEY"
+  columns         = ["tenant_id", "customer_id"]
+  foreign_table   = "customers"
+  foreign_columns = ["tenant_id", "id"]
+  deferrable      = true
+  initially       = "deferred"
+  comment         = "checked at commit"
+}
+```
+
+It takes `deferrable` and `initially` as `foreign_key` does. `using` is refused
+on a `UNIQUE`, `CHECK` or `FOREIGN KEY` constraint. On PostgreSQL it also takes
+`without_overlaps` on a `PRIMARY KEY` or `UNIQUE` constraint and `period` on a
+`FOREIGN KEY`.
 
 ## Default privileges
 

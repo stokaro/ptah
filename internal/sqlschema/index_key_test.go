@@ -149,8 +149,8 @@ func TestToIndex_KeySuffixes(t *testing.T) {
 // TestToIndex_CollatedKeyHasOneSpelling reads a SQLite column under a COLLATE
 // of its own into the spelling the SQLite reader gives the key, so a document
 // and a database compare equal however the document quotes, spaces or comments
-// it. On PostgreSQL a quoted name and a bare one can name two columns, so the
-// text stays as written there.
+// it. PostgreSQL and YugabyteDB keep the column and each clause of the key in a
+// place of its own.
 func TestToIndex_CollatedKeyHasOneSpelling(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -189,11 +189,23 @@ func TestToIndex_CollatedKeyHasOneSpelling(t *testing.T) {
 			fields:  []string{`"my code" COLLATE NOCASE`},
 		},
 		{
-			name:    "a PostgreSQL key keeps its text",
+			name:    "a PostgreSQL key is its column and a collation",
 			dialect: platform.Postgres,
-			sql:     `CREATE INDEX i ON t ("Code" COLLATE "C");`,
-			parts:   []schemamodel.IndexPart{{Expr: `"Code" COLLATE "C"`}},
-			fields:  []string{`"Code" COLLATE "C"`},
+			sql:     `CREATE INDEX i ON t ("Code" COLLATE "C" DESC, lower(v) COLLATE app."Mixed");`,
+			parts: []schemamodel.IndexPart{
+				{Name: "Code", Collation: "C", Desc: true}, {Expr: "lower(v)", Collation: `"app"."Mixed"`},
+			},
+			fields: []string{"Code", "lower(v)"},
+		},
+		{
+			name:    "YugabyteDB keys that say how they split the index",
+			dialect: platform.YugabyteDB,
+			sql:     `CREATE INDEX i ON t ((a, b) HASH, c ASC, d);`,
+			parts: []schemamodel.IndexPart{
+				{Name: "a", Sharding: schemamodel.IndexShardingHash}, {Name: "b", Sharding: schemamodel.IndexShardingHash},
+				{Name: "c", Sharding: schemamodel.IndexShardingRange}, {Name: "d"},
+			},
+			fields: []string{"a", "b", "c", "d"},
 		},
 	}
 	for _, tt := range tests {

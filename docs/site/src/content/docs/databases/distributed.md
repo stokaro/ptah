@@ -104,9 +104,19 @@ anything is read, and is never inspected or planned as PostgreSQL.
   it.
   Its storage parameters are not compared, because YugabyteDB refuses every
   one Ptah writes for an index.
-  An ascending key with a NULLS ordering is written with `ASC`: without a
-  direction, YugabyteDB builds a leading key as a hash key and ignores the
-  ordering.
+  YugabyteDB hashes the first key of an index that names no direction, and a
+  hash key serves no range predicate and no ordered read. In a SQL file a key
+  may say `ASC`, `DESC` or `HASH`, and several leading columns may share one
+  hash: `((a, b) HASH, c)`. Ptah writes the word, reads how the server split the
+  index, and rebuilds an index that is split another way. A key that says
+  nothing matches what the server builds by itself: a hash, or a range in a
+  colocated table or where `yb_use_hash_splitting_by_default` is off. Go
+  annotations, YAML and HCL have no place for the word, so they leave a live
+  index as it is.
+  On a column of a primary key, `ASC` or `DESC` on the first column is refused:
+  Ptah reads the word on a key of `CREATE INDEX` alone.
+  An ascending key with a NULLS ordering is written with `ASC`: YugabyteDB
+  ignores the ordering on a hash key.
   A column of a serial type or one declared `GENERATED ... AS IDENTITY` is
   `NOT NULL` whether or not the file says so, as the server builds it.
   YugabyteDB 2026.1 answers `syntax error at or near "VIRTUAL"`, so a

@@ -1101,6 +1101,14 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 	if err != nil {
 		return schemamodel.Index{}, err
 	}
+	unstated := schemamodel.UnstatedIndexClauses()
+	// With the switch on, a document states every storage parameter in
+	// storage_params, and one it leaves out is one the index has not.
+	carriesStorage, err := pgindexstorage.CarryAll()
+	if err != nil {
+		return schemamodel.Index{}, err
+	}
+	unstated.StorageParams = !carriesStorage
 	indexType := p.optionalString(block.Body.Attributes["type"])
 	operator, err := p.stringAttr(block, "ops", "index")
 	if err != nil {
@@ -1138,6 +1146,7 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 		Comment:        p.optionalString(block.Body.Attributes["comment"]),
 		IncludeColumns: include,
 		StorageParams:  storageParams,
+		Unstated:       unstated,
 		Overrides:      atlasProperties(overrides, indexProperties, map[string]string{"parser": parserName}),
 		TableName:      tableName,
 	}, nil
@@ -1407,20 +1416,10 @@ func (p *parser) parseIndexStorageParams(block *hclsyntax.Block) (map[string]str
 	// `storage_params` is Ptah's own attribute, for the parameters an
 	// Atlas-compatible document has no slot for. Reading it needs the same
 	// switch that writes it, and the document is REFUSED rather than read
-	// without one.
-	//
-	// Reading it unconditionally was the first attempt and it is worse than it
-	// looks: the reader does not record these parameters with the switch off,
-	// so the desired model would carry `m` and `fillfactor` while the live one
-	// did not, the comparator would see two different maps, and every such
-	// index would be dropped and recreated on every apply -- forever, and
-	// immediately after a successful rebuild. Measured on PostgreSQL 17 with
-	// pgvector 0.8.6: three indexes, three DROP/CREATE pairs, on a database
-	// that had just been applied to.
-	//
-	// Failing closed with the variable named is the honest answer: the document
-	// says something Ptah is configured not to carry, and silently carrying
-	// half of it is what produces the loop (stokaro/ptah#2183).
+	// without one: with the switch off a document's silence about a parameter
+	// leaves a live one alone ([schemamodel.IndexUnstated]), so a parameter
+	// taken out of storage_params would stay on the server without a word
+	// (stokaro/ptah#2183).
 	if attr := block.Body.Attributes["storage_params"]; attr != nil {
 		carryEverything, err := pgindexstorage.CarryAll()
 		if err != nil {
@@ -1428,8 +1427,8 @@ func (p *parser) parseIndexStorageParams(block *hclsyntax.Block) (map[string]str
 		}
 		if !carryEverything {
 			return nil, p.blockError(block,
-				"index sets storage_params, which needs %s=true; without it the parameters would be "+
-					"declared and not read back, and the index would be dropped and recreated on every apply",
+				"index sets storage_params, which needs %s=true; without it a document states no storage "+
+					"parameter but page_per_range, and one taken out of storage_params would stay on the index",
 				pgindexstorage.EnvVar)
 		}
 		extra, err := p.indexStorageParamsMap(block, attr)

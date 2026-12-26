@@ -80,6 +80,30 @@ func TestIndexes_OptionsEqual(t *testing.T) {
 			want:     false,
 		},
 		{
+			name:     "a storage parameter a SQL file leaves out",
+			declared: schemamodel.Index{Fields: []string{"a"}},
+			reported: catalog.Index{Columns: []string{"a"}, StorageParams: map[string]string{"fillfactor": "70"}},
+			want:     false,
+		},
+		{
+			name:     "a storage parameter the source has no place for",
+			declared: schemamodel.Index{Fields: []string{"a"}, Unstated: schemamodel.UnstatedIndexClauses()},
+			reported: catalog.Index{Columns: []string{"a"}, StorageParams: map[string]string{"fillfactor": "70"}},
+			want:     true,
+		},
+		{
+			name:     "a storage parameter every source has a place for",
+			declared: schemamodel.Index{Type: "brin", Fields: []string{"a"}, Unstated: schemamodel.UnstatedIndexClauses()},
+			reported: catalog.Index{Method: "brin", Columns: []string{"a"}, StorageParams: map[string]string{"pages_per_range": "32"}},
+			want:     false,
+		},
+		{
+			name:     "a collation of a key",
+			declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Name: "a", Collation: "C"}}},
+			reported: catalog.Index{Parts: []catalog.IndexPart{{Name: "a"}}},
+			want:     false,
+		},
+		{
 			name:     "another number of keys is the shared comparison's",
 			declared: schemamodel.Index{Fields: []string{"a", "b"}},
 			reported: catalog.Index{Columns: []string{"a"}},

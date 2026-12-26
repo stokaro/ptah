@@ -1377,6 +1377,7 @@ func (r *renderer) renderIndex(slot ownerSlot, index schemamodel.Index) {
 		r.rawAttr(2, "page_per_range", pages)
 	}
 	r.renderIndexStorageParams(index)
+	r.reportKeyClauseLosses(index)
 	r.renderPlatformOverrides(2, index.Overrides)
 	if len(index.Parts) > 0 && !simpleIndexParts(index.Parts) {
 		for _, part := range index.Parts {
@@ -1592,6 +1593,34 @@ func (r *renderer) renderIndexPartNullsOrder(order string) {
 		r.rawAttr(3, "nulls_first", "true")
 	case schemamodel.NullsOrderLast:
 		r.rawAttr(3, "nulls_last", "true")
+	}
+}
+
+// reportKeyClauseLosses names the clauses of an index's keys the document has no
+// attribute for. The pinned community binary writes such a key as its column and
+// says nothing. An index read back from the document says that its source cannot
+// state them, so an apply to the same database leaves the index alone, and a
+// copy built from the document orders by another collation or, on YugabyteDB,
+// hashes the key.
+func (r *renderer) reportKeyClauseLosses(index schemamodel.Index) {
+	path := IndexDiagnosticPath(cmp.Or(index.TableName, index.StructName), index.Name)
+	for _, part := range index.Parts {
+		key := cmp.Or(part.Name, part.Expr)
+		if part.Collation != "" {
+			r.warn(path, fmt.Sprintf("the key %s orders by the collation %s, which HCL schema output cannot represent; "+
+				"an index built from this HCL orders by the collation of the column", key, part.Collation))
+		}
+		switch part.Sharding {
+		case schemamodel.IndexShardingRange:
+			// DESC is written, and says the same.
+			if !part.Desc {
+				r.warn(path, fmt.Sprintf("the key %s is ordered by ASC, which HCL schema output cannot represent; "+
+					"YugabyteDB hashes the first key of an index built from this HCL", key))
+			}
+		case schemamodel.IndexShardingHash:
+			r.warn(path, fmt.Sprintf("the key %s is a HASH key, which HCL schema output cannot represent; "+
+				"YugabyteDB orders by it in an index built from this HCL", key))
+		}
 	}
 }
 
@@ -1891,10 +1920,6 @@ func (r *renderer) renderIndexStorageParams(index schemamodel.Index) {
 	slices.Sort(extra)
 
 	if !r.carryStorageParams {
-		// The reader does not record these unless the switch is on, so reaching
-		// here with the switch off means the declaration carried them -- from a
-		// Go annotation or a SQL file, where they have always been expressible.
-		// Dropping them without a word is the failure this issue is about.
 		r.warn("indexes."+index.Name, fmt.Sprintf(
 			"index storage parameter(s) %s have no attribute in an Atlas-compatible document and are omitted; "+
 				"set %s=true to write them as Ptah attributes",
