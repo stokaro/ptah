@@ -3956,12 +3956,32 @@ The create runs after `create_hypertable`, because the extension checks: over an
 ordinary table, `WITH (timescaledb.continuous)` answers
 `invalid continuous aggregate view`.
 
+An aggregate can read another one, such as a daily rollup over an hourly
+aggregate. The plan creates an aggregate after the ones its body names, and
+drops it before them, whatever the names sort as. The server refuses to drop an
+aggregate that another one reads, so a plan that would drop it while the reader
+exists is refused and names the reader.
+
+#### A changed option is set in place
+
+A change of `materialized_only` alone keeps the aggregate and its data. The
+option only decides whether a query on the aggregate also reads the raw rows
+since the last refresh:
+
+```sql
+ALTER MATERIALIZED VIEW "public"."readings_hourly" SET (timescaledb.materialized_only = false);
+```
+
+The rollback is the same statement with the old value.
+
 #### A changed body is a drop and a create
 
 There is no `CREATE OR REPLACE MATERIALIZED VIEW` — measured, it is
-`syntax error at or near "MATERIALIZED"` — so a changed declaration is planned
-as a `DROP MATERIALIZED VIEW` followed by the create, in that order. **The drop
-discards the materialization**, and the aggregate starts empty again.
+`syntax error at or near "MATERIALIZED"` — so a changed body is planned as a
+`DROP MATERIALIZED VIEW` followed by the create, in that order. **The drop
+discards the materialization**, and the aggregate starts empty again. A refresh
+fills it from the raw rows, so it cannot restore a period whose rows a retention
+policy has removed.
 
 #### The body is compared through the server
 

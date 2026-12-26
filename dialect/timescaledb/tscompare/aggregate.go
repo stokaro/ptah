@@ -14,6 +14,8 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/timescaledb/tsdiff"
 	"ptah.run/dialect/timescaledb/tsschema"
+	"ptah.run/internal/deporder"
+	"ptah.run/internal/tableref"
 )
 
 // AggregateService compares continuous aggregates by schema and name. Its zero
@@ -81,6 +83,7 @@ func (AggregateService) CompareObjects(ctx context.Context, request schemaext.Ob
 			adopted = append(adopted, *record)
 		}
 	}
+	nameReaders(request.Identifiers, pairs, result.Changes)
 	result.Desired.Coverage, err = aggregateCoverage(request, adopted)
 	if err != nil {
 		return schemaext.ObjectComparisonResult{}, err
@@ -89,6 +92,24 @@ func (AggregateService) CompareObjects(ctx context.Context, request schemaext.Ob
 		return schemaext.ObjectComparisonResult{}, err
 	}
 	return result, nil
+}
+
+// nameReaders records on each change that drops an aggregate the other
+// aggregates the read found that read it; see
+// [tsdiff.ContinuousAggregate.ReadBy].
+func nameReaders(semantics identifier.Semantics, pairs []aggregatePair, changes []schemaext.ChangeRecord) {
+	for _, record := range changes {
+		change, ok := record.Value.(*tsdiff.ContinuousAggregate)
+		if !ok || change.Before == nil || change.SetsOption() {
+			continue
+		}
+		name := tableref.Canonical(tsschema.AuthoredSchema(record.Subject), record.Subject.Name.Source)
+		for _, pair := range pairs {
+			if pair.current != nil && pair.current != change.Before && deporder.ReferencesRelation(pair.current.Definition, name, semantics) {
+				change.ReadBy = append(change.ReadBy, tsschema.QualifiedName(pair.currentRef))
+			}
+		}
+	}
 }
 
 func compareAggregate(request schemaext.ObjectComparisonRequest, pair aggregatePair, result *schemaext.ObjectComparisonResult) (*schemaext.SubjectCoverage, error) {
@@ -157,10 +178,7 @@ func SameAggregate(declared *tsschema.DesiredContinuousAggregate, observed *tssc
 	if declared.MaterializedOnly != nil && (observed.MaterializedOnly == nil || *declared.MaterializedOnly != *observed.MaterializedOnly) {
 		return false
 	}
-	if declared.Normalized == nil {
-		return true
-	}
-	return tsschema.FoldBody(declared.Normalized.Body) == tsschema.FoldBody(observed.Definition)
+	return tsschema.SameBody(declared, observed)
 }
 
 // refuseRelationNames refuses a declared table, view or materialized view

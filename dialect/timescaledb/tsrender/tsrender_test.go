@@ -134,6 +134,20 @@ func TestRegistry_AggregateWritesWhatTheExtensionOwns(t *testing.T) {
 			change: tsdiff.ContinuousAggregate{Before: stored, After: &tsschema.DesiredContinuousAggregate{Body: "SELECT 1"}},
 			want:   "DROP MATERIALIZED VIEW IF EXISTS \"hourly\";\nCREATE MATERIALIZED VIEW \"hourly\" WITH (timescaledb.continuous) AS\nSELECT 1\nWITH NO DATA\n;",
 		},
+		{
+			name:   "the option alone is set in place",
+			schema: "metrics",
+			change: tsdiff.ContinuousAggregate{Before: stored, After: &tsschema.DesiredContinuousAggregate{Body: "select 0", MaterializedOnly: new(false),
+				Normalized: &tsschema.NormalizedBody{Body: "SELECT 0;"}}},
+			want: "ALTER MATERIALIZED VIEW \"metrics\".\"hourly\" SET (timescaledb.materialized_only = false);",
+		},
+		{
+			name: "the option and the body together are a replacement",
+			change: tsdiff.ContinuousAggregate{Before: stored, After: &tsschema.DesiredContinuousAggregate{Body: "SELECT 1", MaterializedOnly: new(false),
+				Normalized: &tsschema.NormalizedBody{Body: "SELECT 1"}}},
+			want: "DROP MATERIALIZED VIEW IF EXISTS \"hourly\";\nCREATE MATERIALIZED VIEW \"hourly\" " +
+				"WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS\nSELECT 1\nWITH NO DATA\n;",
+		},
 	}
 
 	for _, test := range tests {
