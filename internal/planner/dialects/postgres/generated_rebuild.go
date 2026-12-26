@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -14,6 +13,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/deporder"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/tableref"
 )
@@ -61,7 +61,7 @@ type generatedRebuild struct {
 	// the expression reads.
 	reads []string
 	// indexes are the indexes on the column the rebuild restates.
-	indexes []catalog.Index
+	indexes []restatedIndex
 	// checks are the CHECK constraints on the column the rebuild restates.
 	checks []catalog.Constraint
 }
@@ -143,10 +143,16 @@ func planGeneratedRebuild(
 		if !indexReadsColumn(index, column.Name, semantics) || index.IsPrimary || keys[index.Name] {
 			continue
 		}
-		if definition, ok := restatedIndexDefinition(index.Definition, tableDiff.TableName); ok {
-			index.Definition = definition
-			rebuild.indexes = append(rebuild.indexes, index)
+		if restated, ok := restateIndex(tableDiff.Current, index, tableDiff.TableName); ok {
+			rebuild.indexes = append(rebuild.indexes, restated)
 		}
+	}
+	if alone := enumrebuild.PartitionReaders(tableDiff.Current, func(index catalog.Index) bool {
+		return indexReadsColumn(index, column.Name, semantics)
+	}, []string{column.Name}); len(alone) > 0 {
+		return generatedRebuild{}, fmt.Errorf(
+			"%w: refusing to rebuild generated column %s.%s around the type change of %s: dropping it would take %s, which the plan does not restate",
+			ptaherr.ErrUnsupportedFeature, tableDiff.TableName, column.Name, strings.Join(reads, ", "), strings.Join(alone, ", "))
 	}
 	for _, constraint := range tableDiff.Current.Constraints {
 		if restatableCheck(constraint) && deporder.ReferencesIdentifier(*constraint.CheckClause, column.Name) {
@@ -154,29 +160,6 @@ func planGeneratedRebuild(
 		}
 	}
 	return rebuild, nil
-}
-
-// indexDefinitionTable splits the text pg_get_indexdef returns around the
-// table it names: CREATE [UNIQUE] INDEX name ON [ONLY] table USING ...
-var indexDefinitionTable = regexp.MustCompile(
-	`(?s)^(CREATE (?:UNIQUE )?INDEX (?:"(?:[^"]|"")*"|[^\s"]+) ON (?:ONLY )?)` +
-		`((?:(?:"(?:[^"]|"")*"|[^\s".]+)\.)?(?:"(?:[^"]|"")*"|[^\s".]+))` +
-		`( USING .*)$`,
-)
-
-// restatedIndexDefinition is definition, the index as pg_get_indexdef writes
-// it, naming its table the way the rest of the plan does. The server names
-// the table with the schema it was read in; a plan written for a schema-bound
-// target names it without one, and replaying the definition as read would
-// create the index in the schema of the database the plan was made from. A
-// definition of another shape is not restated, and the guard refuses the
-// rebuild naming the index instead.
-func restatedIndexDefinition(definition, table string) (string, bool) {
-	parts := indexDefinitionTable.FindStringSubmatch(definition)
-	if parts == nil {
-		return "", false
-	}
-	return parts[1] + quotePostgresIdentifierPath(table) + parts[3], true
 }
 
 // retypedColumnNames names the columns of the table whose type or collation
@@ -288,15 +271,12 @@ func restoreRebuiltGeneratedColumns(result []ast.Node, rebuilds []generatedRebui
 	restated := make(map[string]bool)
 	for _, rebuild := range rebuilds {
 		for _, index := range rebuild.indexes {
-			name := qualifiedIndexName(rebuild.table, index)
-			if restated["index "+name] {
+			if restated["index "+index.name()] {
 				continue
 			}
-			restated["index "+name] = true
-			result = append(result, ast.NewRawSQL(index.Definition))
-			if index.Comment != "" {
-				result = append(result, ast.NewRawSQL(fmt.Sprintf("COMMENT ON INDEX %s IS %s",
-					quotePostgresIdentifierPath(name), quotePostgresLiteral(index.Comment))))
+			restated["index "+index.name()] = true
+			for _, statement := range index.statements() {
+				result = append(result, ast.NewRawSQL(statement))
 			}
 		}
 		for _, check := range rebuild.checks {
@@ -304,11 +284,8 @@ func restoreRebuiltGeneratedColumns(result []ast.Node, rebuilds []generatedRebui
 				continue
 			}
 			restated["check "+rebuild.table+" "+check.Name] = true
-			result = append(result, ast.NewRawSQL(fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s CHECK (%s)",
-				quotePostgresIdentifierPath(rebuild.table), quotePostgresIdentifier(check.Name), *check.CheckClause)))
-			if check.Comment != "" {
-				result = append(result, ast.NewRawSQL(fmt.Sprintf("COMMENT ON CONSTRAINT %s ON %s IS %s",
-					quotePostgresIdentifier(check.Name), quotePostgresIdentifierPath(rebuild.table), quotePostgresLiteral(check.Comment))))
+			for _, statement := range restatedCheck(rebuild.table, check) {
+				result = append(result, ast.NewRawSQL(statement))
 			}
 		}
 	}
@@ -358,7 +335,7 @@ func (r generatedRebuild) guard() string {
 	column := quotePostgresLiteral(r.column.Name)
 	indexes := make([]string, 0, len(r.indexes))
 	for _, index := range r.indexes {
-		indexes = append(indexes, "to_regclass("+quotePostgresLiteral(quotePostgresIdentifierPath(qualifiedIndexName(r.table, index)))+")")
+		indexes = append(indexes, "to_regclass("+quotePostgresLiteral(quotePostgresIdentifierPath(index.name()))+")")
 	}
 	checks := make([]string, 0, len(r.checks))
 	for _, check := range r.checks {

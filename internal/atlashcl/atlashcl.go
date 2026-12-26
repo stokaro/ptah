@@ -2788,6 +2788,9 @@ func (p *parser) typeReferenceName(expr hclsyntax.Expression) (string, bool) {
 	if ref.Schema != "" {
 		ref.Schema = p.schemaOf(ref.Schema)
 	}
+	if !p.postgresTypeNames() {
+		return tableref.Canonical(ref.Schema, ref.Name), true
+	}
 	if ref.Schema == "" && pgtypename.BuiltIn(ref.String()) {
 		// Kept apart from the built-in type of that name, which a column names
 		// without quotes, for [parser.nameEnumsOfBuiltInNames].
@@ -2796,11 +2799,22 @@ func (p *parser) typeReferenceName(expr hclsyntax.Expression) (string, bool) {
 	return ref.String(), true
 }
 
+// postgresTypeNames reports whether the document's target reads a type name as
+// PostgreSQL does. A document read for no target yet is read for that one.
+func (p *parser) postgresTypeNames() bool {
+	return p.dialect == "" || schemaprep.HasPostgresTypeNames(p.dialect)
+}
+
 // nameEnumsOfBuiltInNames names the schema of each column's enum that has the
 // name of a built-in type, as `enum.money` has. PostgreSQL reads "money"
 // without a schema as its own type, so the enum is reached by its schema
-// alone, which the enum's block states.
+// alone, which the enum's block states. An engine that has no enum types of
+// their own writes the values into the column, and finds them by the name the
+// reference has.
 func (p *parser) nameEnumsOfBuiltInNames() {
+	if !p.postgresTypeNames() {
+		return
+	}
 	for i := range p.db.Fields {
 		field := &p.db.Fields[i]
 		ref, ok := pgtypename.Parse(field.Type)

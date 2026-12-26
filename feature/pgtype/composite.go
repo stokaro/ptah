@@ -211,14 +211,18 @@ func SameAttribute(declared, held Attribute, defaultSchema string) bool {
 		SameCollation(declared.Collate, held.Collate, inherited)
 }
 
-// SameCollation reports whether a declared COLLATE clause is what the catalog
-// holds: held, the clause a read reports, empty where the object takes the
+// SameCollation reports whether the catalog holds what a declared COLLATE clause
+// states: held, the clause a read reports, empty where the object takes the
 // collation of its type. inherited is that collation, empty for the database's
 // default. A clause that names it states what the type gives anyway, and the
-// catalog does not record it.
+// catalog does not record it. A declaration without the clause states nothing,
+// and any collation agrees with it.
 func SameCollation(declared, held, inherited string) bool {
-	if declared == "" || held == "" {
-		return declared == held || held == "" && collationName(declared) == cmp.Or(inherited, "default")
+	if declared == "" {
+		return true
+	}
+	if held == "" {
+		return collationName(declared) == cmp.Or(inherited, "default")
 	}
 	want, err := pgcollation.Read(declared)
 	if err != nil {

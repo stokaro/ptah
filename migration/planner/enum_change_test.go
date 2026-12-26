@@ -16,20 +16,38 @@ import (
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
 
 // enumPlan compares a declaration with a database and returns the statements of
-// the plan, one a line, without its comments.
+// the plan, without its comments.
 func enumPlan(c *qt.C, desired *schemamodel.Database, current *catalog.Database) ([]string, error) {
 	c.Helper()
 	runtime := must.Must(builtin.New())
 	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, runtime)
 	c.Assert(err, qt.IsNil)
 	sql, err := planner.GenerateSchemaDiffSQL(c.Context(), runtime, diff, platform.Postgres)
-	statements := strings.Split(strings.TrimSpace(sql), "\n")
-	return slices.DeleteFunc(statements, func(line string) bool { return line == "" || strings.HasPrefix(line, "--") }), err
+	lines := slices.DeleteFunc(strings.Split(sql, "\n"), func(line string) bool { return line == "" || strings.HasPrefix(line, "--") })
+	statements := strings.SplitAfter(strings.Join(lines, "\n"), ";")
+	for i := range statements {
+		statements[i] = strings.TrimSpace(statements[i])
+	}
+	return slices.DeleteFunc(statements, func(statement string) bool { return statement == "" }), err
+}
+
+// guardLevel is the statement ahead of a plan that takes the value c out of the
+// enum: it fails with the text it builds where a row holds the value.
+func guardLevel(enum string, holders ...string) string {
+	return "SELECT ('refusing to take ''c'' out of enum " + enum + " while rows hold it: ' || string_agg(holder, ', ' ORDER BY holder))::integer\nFROM (\n    " +
+		strings.Join(holders, "\n    UNION ALL\n    ") + "\n) holders\nHAVING count(*) > 0;"
+}
+
+// guardColumn looks for the value in a column of a table.
+func guardColumn(table, column string) string {
+	return `SELECT 'column ` + column + ` of table ` + table + ` (rows: ' || count(*)::text || ')' AS holder FROM "` + strings.ReplaceAll(table, ".", `"."`) + `"` +
+		` WHERE "` + column + `"::text IN ('c') HAVING count(*) > 0`
 }
 
 // heldLevel is a table of a database whose column has the enum level, beside
@@ -51,6 +69,13 @@ func declaredLevel(values []string, more ...schemamodel.Field) *schemamodel.Data
 			{StructName: "T", Name: "l", Type: "level", Nullable: true},
 		}, more...),
 	}
+}
+
+// levelIndex is a unique partial index over the enum level, as the catalog holds
+// it on a partitioned table, on a partition, or as a copy.
+func levelIndex(table, name, comment string, attached bool) catalog.Index {
+	return catalog.Index{Name: name, TableName: table, Columns: []string{"id"}, IsUnique: true, Method: "btree", Condition: "(l = 'a'::level)", Comment: comment, PartitionAttached: attached,
+		Definition: "CREATE UNIQUE INDEX " + pgtypename.Spell("", name) + " ON ONLY public." + table + " USING btree (id) WHERE (l = 'a'::level)"}
 }
 
 const (
@@ -106,6 +131,14 @@ func TestGenerateSchemaDiffSQL_RebuildsAnEnumAroundWhatUsesIt_HappyPath(t *testi
 	partitioned := declaredLevel([]string{"a", "b"})
 	partitioned.Tables = append(partitioned.Tables, schemamodel.Table{StructName: "T1", Name: "t1", Facets: must.Must(schemaext.NewFacets(
 		&pgtable.DesiredPartitionMember{PartitionMember: pgtable.PartitionMember{Parent: "t", Bound: "FOR VALUES IN (1)"}}))})
+	deeper := heldLevel("t1a")
+	deeper.Facets = must.Must(schemaext.NewFacets(&pgtable.ObservedPartitionMember{Parent: "t1", Bound: "FOR VALUES IN (1)"}))
+	indexed := declaredLevel([]string{"a", "b"})
+	indexed.Tables = append(slices.Clone(partitioned.Tables), schemamodel.Table{StructName: "T1a", Name: "t1a", Facets: must.Must(schemaext.NewFacets(
+		&pgtable.DesiredPartitionMember{PartitionMember: pgtable.PartitionMember{Parent: "t1", Bound: "FOR VALUES IN (1)"}}))})
+	indexed.Indexes = []schemamodel.Index{
+		{StructName: "T", Name: "l_open", Fields: []string{"id"}, Unique: true, Condition: "(l = 'a'::level)"}, {StructName: "T1", Name: "t1_alone", Fields: []string{"id"}},
+	}
 	tests := []struct {
 		name    string
 		desired *schemamodel.Database
@@ -117,40 +150,63 @@ func TestGenerateSchemaDiffSQL_RebuildsAnEnumAroundWhatUsesIt_HappyPath(t *testi
 			want:    []string{renameLevel, createLevel, convertLevel, dropLevel}},
 		{name: "a column the plan adds has the new type", desired: declaredLevel([]string{"a", "b"}, level("n")),
 			current: &catalog.Database{Tables: []catalog.Table{heldLevel("t")}},
-			want:    []string{renameLevel, createLevel, `ALTER TABLE "t" ADD COLUMN "n" level;`, convertLevel, dropLevel}},
+			want:    []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, `ALTER TABLE "t" ADD COLUMN "n" level;`, convertLevel, dropLevel}},
 		{name: "a column the plan drops is dropped before the old type", desired: declaredLevel([]string{"a", "b"}),
 			current: &catalog.Database{Tables: []catalog.Table{heldLevel("t", held("gone", "level"))}},
-			want:    []string{renameLevel, createLevel, convertLevel, `ALTER TABLE "t" DROP COLUMN "gone" CASCADE;`, dropLevel}},
+			want:    []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, convertLevel, `ALTER TABLE "t" DROP COLUMN "gone" CASCADE;`, dropLevel}},
 		{name: "a column the plan retypes is converted once", desired: declaredLevel([]string{"a", "b"},
 			schemamodel.Field{StructName: "T", Name: "r", Type: "TEXT", Nullable: true}),
 			current: &catalog.Database{Tables: []catalog.Table{heldLevel("t", held("r", "level"))}},
-			want:    []string{renameLevel, createLevel, convertLevel, `ALTER TABLE "t" ALTER COLUMN "r" TYPE TEXT;`, dropLevel}},
+			want:    []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, convertLevel, `ALTER TABLE "t" ALTER COLUMN "r" TYPE TEXT;`, dropLevel}},
 		{name: "a table the plan drops is not converted", desired: declaredLevel([]string{"a", "b"}),
 			current: &catalog.Database{Tables: []catalog.Table{heldLevel("gone"), heldLevel("t")}},
-			want:    []string{renameLevel, createLevel, convertLevel, `DROP TABLE IF EXISTS "gone" CASCADE;`, dropLevel}},
+			want:    []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, convertLevel, `DROP TABLE IF EXISTS "gone" CASCADE;`, dropLevel}},
 		{name: "a check that stays leaves and comes back", desired: &schemamodel.Database{
 			Enums: declaredLevel([]string{"a", "b"}).Enums, Tables: declaredLevel(nil).Tables, Fields: declaredLevel(nil).Fields,
 			Constraints: []schemamodel.Constraint{{StructName: "T", Name: "ck", Type: "CHECK", Table: "t", CheckExpression: notB}},
 		}, current: &catalog.Database{Tables: []catalog.Table{heldLevel("t")},
 			Constraints: []catalog.Constraint{{Name: "ck", TableName: "t", Type: "CHECK", CheckClause: &notB}}},
-			want: []string{renameLevel, createLevel, `ALTER TABLE "t" DROP CONSTRAINT "ck";`, convertLevel,
+			want: []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, `ALTER TABLE "t" DROP CONSTRAINT "ck";`, convertLevel,
 				`ALTER TABLE "t" ADD CONSTRAINT "ck" CHECK ((l <> 'b'::level));`, dropLevel}},
+		{name: "a check comes back with the clauses the server writes", desired: &schemamodel.Database{
+			Enums: declaredLevel([]string{"a", "b"}).Enums, Tables: declaredLevel(nil).Tables, Fields: declaredLevel(nil).Fields,
+			Constraints: []schemamodel.Constraint{{StructName: "T", Name: "ck", Type: "CHECK", Table: "t", CheckExpression: notB, NotValid: true}},
+		}, current: &catalog.Database{Tables: []catalog.Table{heldLevel("t")},
+			Constraints: []catalog.Constraint{{Name: "ck", TableName: "t", Type: "CHECK", CheckClause: &notB, NotValid: true, Definition: "CHECK (" + notB + ") NO INHERIT NOT VALID"}}},
+			want: []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, `ALTER TABLE "t" DROP CONSTRAINT "ck";`, convertLevel,
+				`ALTER TABLE "t" ADD CONSTRAINT "ck" CHECK ((l <> 'b'::level)) NO INHERIT NOT VALID;`, dropLevel}},
+		{name: "a check that is not valid, from a reader that writes no definition", desired: &schemamodel.Database{
+			Enums: declaredLevel([]string{"a", "b"}).Enums, Tables: declaredLevel(nil).Tables, Fields: declaredLevel(nil).Fields,
+			Constraints: []schemamodel.Constraint{{StructName: "T", Name: "ck", Type: "CHECK", Table: "t", CheckExpression: notB, NotValid: true}},
+		}, current: &catalog.Database{Tables: []catalog.Table{heldLevel("t")},
+			Constraints: []catalog.Constraint{{Name: "ck", TableName: "t", Type: "CHECK", CheckClause: &notB, NotValid: true}}},
+			want: []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, `ALTER TABLE "t" DROP CONSTRAINT "ck";`, convertLevel,
+				`ALTER TABLE "t" ADD CONSTRAINT "ck" CHECK ((l <> 'b'::level)) NOT VALID;`, dropLevel}},
 		{name: "a check that changes comes back as declared", desired: &schemamodel.Database{
 			Enums: declaredLevel([]string{"a", "b"}).Enums, Tables: declaredLevel(nil).Tables, Fields: declaredLevel(nil).Fields,
 			Constraints: []schemamodel.Constraint{{StructName: "T", Name: "ck", Type: "CHECK", Table: "t", CheckExpression: notB}},
 		}, current: &catalog.Database{Tables: []catalog.Table{heldLevel("t")},
 			Constraints: []catalog.Constraint{{Name: "ck", TableName: "t", Type: "CHECK", CheckClause: &notC}}},
-			want: []string{renameLevel, createLevel, `ALTER TABLE "t" DROP CONSTRAINT IF EXISTS "ck";`, convertLevel,
+			want: []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, `ALTER TABLE "t" DROP CONSTRAINT IF EXISTS "ck";`, convertLevel,
 				`ALTER TABLE "t" ADD CONSTRAINT "ck" CHECK ((l <> 'b'::level));`, dropLevel}},
 		{name: "an array and a value in the default", desired: declaredLevel([]string{"a", "b"},
 			schemamodel.Field{StructName: "T", Name: "many", Type: "level[]", Nullable: true, DefaultExpr: "'{a}'"}),
 			current: &catalog.Database{Tables: []catalog.Table{heldLevel("t", catalog.Column{Name: "many", DataType: "ARRAY", UDTName: "_level", ColumnType: "level[]",
 				IsNullable: "YES", ColumnDefault: new("'{a}'::level[]"), OrdinalPosition: 3})}},
-			want: []string{renameLevel, createLevel, convertLevel, `ALTER TABLE "t" ALTER COLUMN "many" DROP DEFAULT;`,
+			want: []string{guardLevel("level", guardColumn("t", "l"), strings.Replace(guardColumn("t", "many"), `::text IN ('c')`, `::text[] && ARRAY['c']`, 1)), renameLevel, createLevel, convertLevel, `ALTER TABLE "t" ALTER COLUMN "many" DROP DEFAULT;`,
 				`ALTER TABLE "t" ALTER COLUMN "many" TYPE level[] USING "many"::text[]::level[];`, `ALTER TABLE "t" ALTER COLUMN "many" SET DEFAULT '{a}';`, dropLevel}},
 		{name: "a partition is converted with its parent", desired: partitioned,
 			current: &catalog.Database{Tables: []catalog.Table{heldLevel("t"), partition}},
-			want:    []string{renameLevel, createLevel, convertLevel, dropLevel}},
+			want:    []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, convertLevel, dropLevel}},
+		{name: "an index of a partitioned table comes back with its copies", desired: indexed,
+			current: &catalog.Database{Tables: []catalog.Table{heldLevel("t"), partition, deeper}, Indexes: []catalog.Index{
+				levelIndex("t", "l_open", "", false), levelIndex("t1", "own name", "one", true), levelIndex("t1a", "t1a_id_idx", "", true),
+				{Name: "t1_alone", TableName: "t1", Columns: []string{"id"}, Definition: "CREATE INDEX t1_alone ON public.t1 USING btree (id)", Method: "btree"},
+			}},
+			want: []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, `DROP INDEX "l_open";`, convertLevel,
+				`CREATE UNIQUE INDEX t1a_id_idx ON "t1a" USING btree (id) WHERE (l = 'a'::level);`,
+				`CREATE UNIQUE INDEX "own name" ON "t1" USING btree (id) WHERE (l = 'a'::level);`, `COMMENT ON INDEX "own name" IS 'one';`,
+				`CREATE UNIQUE INDEX l_open ON "t" USING btree (id) WHERE (l = 'a'::level);`, dropLevel}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -197,6 +253,70 @@ func TestGenerateSchemaDiffSQL_RefusesAnEnumItCannotConvert_FailurePath(t *testi
 			c.Assert(got, qt.HasLen, 0)
 		})
 	}
+}
+
+// namesakeLevels are the enum x.level, which loses a value, and the enum level of
+// the default schema, which a routine, a domain and a composite type name in the
+// spelling given.
+func namesakeLevels(spelling string) (desired *schemamodel.Database, current *catalog.Database) {
+	desired = &schemamodel.Database{
+		Schemas:   []schemamodel.Schema{{Name: "x"}},
+		Enums:     []schemamodel.Enum{{Schema: "x", Name: "level", Values: []string{"a", "b"}}, {Schema: "public", Name: "level", Values: []string{"q"}}},
+		Tables:    []schemamodel.Table{{StructName: "T", Schema: "x", Name: "t"}},
+		Fields:    []schemamodel.Field{{StructName: "T", Name: "l", Type: "x.level", Nullable: true}},
+		Functions: []schemamodel.Function{{Name: "f", Parameters: "v " + spelling, Returns: "integer", Language: "sql", Body: "SELECT 1"}},
+		FeatureObjects: must.Must(schemaext.NewObjects(
+			schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "d"), Value: &pgtype.DesiredDomain{BaseType: spelling}},
+			schemaext.Object{Ref: pgtype.Ref(pgtype.CompositeKind, "", "c"), Value: &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "v", Type: spelling}}}},
+		)),
+	}
+	table := heldLevel("t")
+	table.Schema, table.Columns = "x", table.Columns[1:]
+	table.Columns[0].UDTSchema = "x"
+	current = &catalog.Database{
+		Schemas:   []catalog.Schema{{Name: "x"}},
+		Enums:     []catalog.Enum{{Schema: "x", Name: "level", Values: []string{"a", "b", "c"}}, {Name: "level", Values: []string{"q"}}},
+		Tables:    []catalog.Table{table},
+		Functions: []catalog.Function{{Name: "f", Parameters: "v " + spelling, Returns: "integer", Language: "sql", Body: "SELECT 1", Volatility: "VOLATILE", Security: "INVOKER", Kind: "FUNCTION"}},
+		FeatureObjects: must.Must(schemaext.NewObjects(
+			schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "d"), Value: &pgtype.ObservedDomain{BaseType: spelling}},
+			schemaext.Object{Ref: pgtype.Ref(pgtype.CompositeKind, "", "c"), Value: &pgtype.ObservedComposite{Attributes: []pgtype.Attribute{{Name: "v", Type: spelling}}}},
+		)),
+	}
+	return desired, current
+}
+
+// TestGenerateSchemaDiffSQL_RebuildsAnEnumBesideItsNamesake_HappyPath pins that
+// a use of another schema's enum of the same name stops no rebuild.
+func TestGenerateSchemaDiffSQL_RebuildsAnEnumBesideItsNamesake_HappyPath(t *testing.T) {
+	for _, spelling := range []string{"level", "public.level", "level[]"} {
+		t.Run(spelling, func(t *testing.T) {
+			c := qt.New(t)
+			desired, current := namesakeLevels(spelling)
+
+			got, err := enumPlan(c, desired, current)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, []string{
+				guardLevel("x.level", guardColumn("x.t", "l")), `ALTER TYPE "x"."level" RENAME TO "level__ptah_old";`, `CREATE TYPE "x"."level" AS ENUM ('a', 'b');`,
+				`ALTER TABLE "x"."t" ALTER COLUMN "l" TYPE x.level USING "l"::text::x.level;`, `DROP TYPE "x"."level__ptah_old";`,
+			})
+		})
+	}
+}
+
+// TestGenerateSchemaDiffSQL_RefusesAnEnumNamedWithItsSchema_FailurePath is the
+// control of the test above: each of the three names the enum that is created
+// again.
+func TestGenerateSchemaDiffSQL_RefusesAnEnumNamedWithItsSchema_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	desired, current := namesakeLevels("x.level")
+
+	got, err := enumPlan(c, desired, current)
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, `(?s).*enum x\.level loses 'c'.*: composite type c, domain d, function f; .*`)
+	c.Assert(got, qt.HasLen, 0)
 }
 
 // TestGenerateSchemaDiffSQL_RefusesAnEnumARoutineOrAKeyUses_FailurePath pins the
@@ -251,7 +371,7 @@ func TestGenerateSchemaDiffSQL_KeepsTheOldEnumsNameWithinTheLimit(t *testing.T) 
 	got, err := enumPlan(c, desired, current)
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(got[0], qt.Equals, `ALTER TYPE "`+name+`" RENAME TO "`+strings.Repeat("é", 26)+`__ptah_old";`)
+	c.Assert(got[1], qt.Equals, `ALTER TYPE "`+name+`" RENAME TO "`+strings.Repeat("é", 26)+`__ptah_old";`)
 	c.Assert(got[len(got)-1], qt.Equals, `DROP TYPE "`+strings.Repeat("é", 26)+`__ptah_old";`)
 }
 

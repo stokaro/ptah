@@ -1,6 +1,9 @@
 package pgtypename
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Declaration is a type a schema declares, by the names the catalog holds it
 // under once it is created. Schema is empty where the declaration names none.
@@ -34,7 +37,8 @@ type Spelling struct {
 //
 // A name without a schema that several schemas declare names the one declared
 // without a schema, which is the schema the connection resolves the name to.
-// Among several schemas nothing says which is meant.
+// Among several schemas nothing says which is meant. A name with a schema that
+// no declaration has is the one declared without a schema as well.
 func (d Declared) Find(spelling Spelling) (Declaration, bool) {
 	if BuiltIn(spelling.Text) {
 		return Declaration{}, false
@@ -51,10 +55,11 @@ func (d Declared) Find(spelling Spelling) (Declaration, bool) {
 	if ref.Schema == "" {
 		return d.byName(ref.Name)
 	}
-	for _, declaration := range d {
-		if declaration.Name == ref.Name && (declaration.Schema == ref.Schema || declaration.Schema == "") {
-			return declaration, true
-		}
+	if exact := (Declaration{Schema: ref.Schema, Name: ref.Name}); slices.Contains(d, exact) {
+		return exact, true
+	}
+	if unplaced := (Declaration{Name: ref.Name}); slices.Contains(d, unplaced) {
+		return unplaced, true
 	}
 	return Declaration{}, false
 }
@@ -75,6 +80,18 @@ func (d Declared) Resolve(spelling Spelling) (Ref, bool) {
 		ref.Schema = found.Schema
 	}
 	return ref, true
+}
+
+// FromSQL is text, a type only SQL wrote, for a place that does not say so. It
+// is text itself, unless a declaration is called that to the letter: Mood is
+// the type mood in SQL, and reads as a type declared as "Mood" without the
+// [Spelling.SQL] mark, so it becomes mood there.
+func (d Declared) FromSQL(text string) string {
+	name := withoutArray(text)
+	if slices.ContainsFunc(d, func(declaration Declaration) bool { return declaration.Name == name }) {
+		return folded(text)
+	}
+	return text
 }
 
 // byName is the one declaration called name, or the one of them that names no

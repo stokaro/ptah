@@ -362,6 +362,7 @@ func reverseSchemaDiffWithPrior(
 	reversed.CurrentRoutinePrivileges = diff.CurrentRoutinePrivileges
 	// The same database's owners, as the forward change leaves them.
 	reversed.CurrentOwners = ownersAfter(diff, semantics)
+	reversed.RebuiltTypeColumns = slices.Clone(diff.RebuiltTypeColumns)
 	reversed.DeclaredViewLikes = withReversedOwners(reversed.DeclaredViewLikes,
 		reversed.ViewsModified, reversed.MaterializedViewsModified, semantics)
 	return reversed

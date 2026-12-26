@@ -103,7 +103,7 @@ the declared set cannot say one thing here and another in a workflow file.
 | `sqlserver` | 15.0 (SQL Server 2019) | certified | `SQLServer2022` | yes |
 | `oracle` | 23 | certified | `Oracle23` | yes |
 | `oracle` | 19 (Oracle 19c) | certified | `Oracle19` | yes |
-| `cockroachdb` | 26.4 | certified | `CockroachDB263` | yes |
+| `cockroachdb` | 26.4 | certified | `CockroachDB264` | yes |
 | `cockroachdb` | 26.3 | certified | `CockroachDB263` | yes |
 | `cockroachdb` | 26.2 | certified | `CockroachDB26` | yes |
 | `cockroachdb` | 25.4 | certified | `CockroachDB25` | yes |

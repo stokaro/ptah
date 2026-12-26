@@ -10,9 +10,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/internal/catalogfield"
-	"ptah.run/internal/deporder"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/planner/keyrelease"
@@ -36,16 +34,20 @@ import (
 
 // withEnumConversions is diff with the columns of the enums it rebuilds
 // converted, and an error where something else keeps the old type in use.
-func withEnumConversions(diff *difftypes.SchemaDiff, semantics identifier.Semantics) (*difftypes.SchemaDiff, error) {
+func withEnumConversions(diff *difftypes.SchemaDiff, target enumrebuild.Target) (*difftypes.SchemaDiff, error) {
 	for _, enum := range diff.EnumsModified {
 		if !enum.Rebuilds() {
 			continue
 		}
-		if blockers := enumrebuild.Blockers(diff, enum, semantics); len(blockers) > 0 {
-			return nil, fmt.Errorf("%w: %s", ptaherr.ErrUnsupportedFeature, enumrebuild.Refusal(enum, blockers))
+		blockers, err := enumrebuild.Blockers(diff, enum, target)
+		if err != nil {
+			return nil, err
+		}
+		if len(blockers) > 0 {
+			return nil, enumrebuild.Refused(enum, blockers)
 		}
 	}
-	return enumrebuild.WithConversions(diff, difftypes.EnumDiff.Rebuilds, semantics), nil
+	return enumrebuild.WithConversions(diff, difftypes.EnumDiff.Rebuilds, target.Semantics), nil
 }
 
 // rebuildEnum renames the enum out of the way and creates it as declared.
@@ -72,6 +74,33 @@ func dropReplacedEnums(result []ast.Node, diff *difftypes.SchemaDiff, semantics 
 		}
 	}
 	return result
+}
+
+// addressHeldRoutines gives each statement of nodes that drops a routine the
+// signature the routine has once the enums of diff are renamed. nodes are the
+// statements behind the rename: DROP FUNCTION f(st) finds no function there
+// that was created with the type now called st__ptah_old.
+func addressHeldRoutines(nodes []ast.Node, diff *difftypes.SchemaDiff, semantics identifier.Semantics) {
+	for _, enumDiff := range diff.EnumsModified {
+		if _, rebuilt := enumRebuild(diff.DeclaredUserTypes, enumDiff, semantics); !rebuilt {
+			continue
+		}
+		old := postgresBaseName(postgresTemporaryEnumName(enumDiff.EnumName))
+		for _, node := range nodes {
+			drop, ok := node.(*ast.DropFunctionNode)
+			if !ok {
+				continue
+			}
+			if drop.Parameters != nil {
+				drop.Parameters = new(enumrebuild.Renamed(*drop.Parameters, enumDiff, old, semantics))
+			}
+			for i, other := range drop.Others {
+				if other.Parameters != nil {
+					drop.Others[i].Parameters = new(enumrebuild.Renamed(*other.Parameters, enumDiff, old, semantics))
+				}
+			}
+		}
+	}
 }
 
 // postgresTemporaryEnumName is the name the old type of an enum has while its
@@ -102,7 +131,7 @@ type enumReleases struct {
 
 type releasedReaders struct {
 	table   string
-	indexes []catalog.Index
+	indexes []restatedIndex
 	checks  []catalog.Constraint
 }
 
@@ -123,9 +152,8 @@ func planEnumReleases(diff *difftypes.SchemaDiff, generated []generatedRebuild, 
 			}
 			if ref, removed := removedIndex(diff, tableDiff.TableName, index.Name, semantics); removed {
 				releases.removed.Indexes = append(releases.removed.Indexes, ref)
-			} else if definition, ok := restatedIndexDefinition(index.Definition, tableDiff.TableName); ok {
-				index.Definition = definition
-				released.indexes = append(released.indexes, index)
+			} else if restated, ok := restateIndex(tableDiff.Current, index, tableDiff.TableName); ok {
+				released.indexes = append(released.indexes, restated)
 			}
 		}
 		for _, check := range checksComparing(tableDiff, converted) {
@@ -154,7 +182,7 @@ func restatedReaders(table string, generated []generatedRebuild) map[string]bool
 			continue
 		}
 		for _, index := range rebuild.indexes {
-			restated[index.Name] = true
+			restated[index.index.Name] = true
 		}
 		for _, check := range rebuild.checks {
 			restated[check.Name] = true
@@ -169,7 +197,7 @@ func restatedReaders(table string, generated []generatedRebuild) map[string]bool
 func indexesComparing(table difftypes.TableDiff, columns []string) []catalog.Index {
 	keys := constraintBackedIndexNames(table.Current.Constraints)
 	return slices.DeleteFunc(slices.Clone(table.Current.Indexes), func(index catalog.Index) bool {
-		return index.IsPrimary || keys[index.Name] || !comparesColumn(index, columns)
+		return index.IsPrimary || keys[index.Name] || !enumrebuild.ComparesColumn(index, columns)
 	})
 }
 
@@ -178,7 +206,7 @@ func indexesComparing(table difftypes.TableDiff, columns []string) []catalog.Ind
 func checksComparing(table difftypes.TableDiff, columns []string) []catalog.Constraint {
 	return slices.DeleteFunc(slices.Clone(table.Current.Constraints), func(check catalog.Constraint) bool {
 		return check.Type != "CHECK" || check.CheckClause == nil || check.Inherited || catalogfield.IsNotNullRow(check) ||
-			!readsAnyColumn(*check.CheckClause, columns)
+			!enumrebuild.ReadsColumn(*check.CheckClause, columns)
 	})
 }
 
@@ -193,29 +221,58 @@ func convertedColumns(diff *difftypes.SchemaDiff, tableDiff difftypes.TableDiff,
 		}
 	}
 	var names []string
-	for _, column := range tableDiff.ColumnsModified {
-		before, after, retyped := strings.Cut(column.Changes["type"], " -> ")
-		if !retyped {
-			continue
-		}
-		held, isHeld := rebuilt.Find(pgtypename.Spelling{Text: before})
-		declared, isDeclared := rebuilt.Find(pgtypename.Spelling{Text: after})
-		if isHeld && isDeclared && held == declared {
-			names = append(names, column.ColumnName)
-		}
+	for _, column := range columnsStayingWith(tableDiff, rebuilt) {
+		names = append(names, column.ColumnName)
 	}
 	return names
 }
 
-// comparesColumn reports whether index has one of columns in an expression key
-// or in its predicate.
-func comparesColumn(index catalog.Index, columns []string) bool {
-	return readsAnyColumn(index.Condition, columns) ||
-		slices.ContainsFunc(index.Parts, func(part catalog.IndexPart) bool { return readsAnyColumn(part.Expr, columns) })
+// columnsStayingWith are the changed columns of tableDiff whose type is one of
+// types before the change and after it.
+func columnsStayingWith(tableDiff difftypes.TableDiff, types pgtypename.Declared) []difftypes.ColumnDiff {
+	return slices.DeleteFunc(slices.Clone(tableDiff.ColumnsModified), func(column difftypes.ColumnDiff) bool {
+		before, after, _ := strings.Cut(column.Changes["type"], " -> ")
+		held, isHeld := types.Find(pgtypename.Spelling{Text: before})
+		declared, isDeclared := types.Find(pgtypename.Spelling{Text: after})
+		return !isHeld || !isDeclared || held != declared
+	})
 }
 
-func readsAnyColumn(expression string, columns []string) bool {
-	return expression != "" && slices.ContainsFunc(columns, func(column string) bool { return deporder.ReferencesIdentifier(expression, column) })
+// removedValueGuards are the statements that refuse a plan while a row holds a
+// value an enum loses. The conversion of the column refuses the row as well, but
+// by then the type is renamed and created again, and YugabyteDB, CockroachDB and
+// a run without a transaction keep what ran before.
+//
+// Each guard is a query that returns no row where it finds nothing, as the one of
+// a generated column rebuild; see [generatedRebuild.guard].
+func removedValueGuards(diff *difftypes.SchemaDiff, semantics identifier.Semantics) []string {
+	var guards []string
+	for _, enumDiff := range diff.EnumsModified {
+		if _, rebuilt := enumRebuild(diff.DeclaredUserTypes, enumDiff, semantics); !rebuilt || len(enumDiff.ValuesRemoved) == 0 {
+			continue
+		}
+		ref, _ := tableref.Parse(enumDiff.EnumName)
+		enum := pgtypename.Declared{{Schema: ref.Schema, Name: ref.Name}}
+		removed := postgresEnumValueList(enumDiff.ValuesRemoved)
+		var holders []string
+		for _, tableDiff := range diff.TablesModified {
+			for _, column := range columnsStayingWith(tableDiff, enum) {
+				name := quotePostgresIdentifier(column.ColumnName)
+				holds := name + "::text IN (" + removed + ")"
+				if held, _, _ := strings.Cut(column.Changes["type"], " -> "); strings.HasSuffix(held, "]") {
+					holds = name + "::text[] && ARRAY[" + removed + "]"
+				}
+				holders = append(holders, fmt.Sprintf("    SELECT %s || count(*)::text || ')' AS holder FROM %s WHERE %s HAVING count(*) > 0",
+					quotePostgresLiteral("column "+column.ColumnName+" of table "+tableDiff.TableName+" (rows: "), quotePostgresIdentifierPath(tableDiff.TableName), holds))
+			}
+		}
+		if len(holders) > 0 {
+			subject := quotePostgresLiteral("refusing to take " + removed + " out of enum " + enumDiff.EnumName + " while rows hold it: ")
+			guards = append(guards, fmt.Sprintf("SELECT (%s || string_agg(holder, ', ' ORDER BY holder))::integer\nFROM (\n%s\n) holders\nHAVING count(*) > 0",
+				subject, strings.Join(holders, "\n    UNION ALL\n")))
+		}
+	}
+	return guards
 }
 
 func removedIndex(diff *difftypes.SchemaDiff, table, name string, semantics identifier.Semantics) (difftypes.IndexRef, bool) {
@@ -243,7 +300,7 @@ func removedConstraint(diff *difftypes.SchemaDiff, table, name string, semantics
 func releaseEnumReaders(result []ast.Node, releases enumReleases) []ast.Node {
 	for _, released := range releases.restored {
 		for _, index := range released.indexes {
-			result = append(result, ast.NewDropIndex(qualifiedIndexName(released.table, index)))
+			result = append(result, ast.NewDropIndex(index.name()))
 		}
 		for _, check := range released.checks {
 			result = append(result, &ast.AlterTableNode{Name: released.table, Operations: []ast.AlterOperation{
@@ -267,27 +324,11 @@ func restoreEnumReaders(result []ast.Node, releases enumReleases) []ast.Node {
 func (r enumReleases) restatements() []string {
 	var statements []string
 	for _, released := range r.restored {
-		table := quotePostgresIdentifierPath(released.table)
 		for _, index := range released.indexes {
-			statements = append(statements, index.Definition)
-			if index.Comment != "" {
-				statements = append(statements, fmt.Sprintf("COMMENT ON INDEX %s IS %s",
-					quotePostgresIdentifierPath(qualifiedIndexName(released.table, index)), quotePostgresLiteral(index.Comment)))
-			}
+			statements = append(statements, index.statements()...)
 		}
 		for _, check := range released.checks {
-			state := ""
-			if check.NotEnforced {
-				state = " NOT ENFORCED"
-			} else if check.NotValid {
-				state = " NOT VALID"
-			}
-			statements = append(statements, fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s CHECK (%s)%s",
-				table, quotePostgresIdentifier(check.Name), *check.CheckClause, state))
-			if check.Comment != "" {
-				statements = append(statements, fmt.Sprintf("COMMENT ON CONSTRAINT %s ON %s IS %s",
-					quotePostgresIdentifier(check.Name), table, quotePostgresLiteral(check.Comment)))
-			}
+			statements = append(statements, restatedCheck(released.table, check)...)
 		}
 	}
 	return statements

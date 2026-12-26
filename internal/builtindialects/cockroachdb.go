@@ -61,7 +61,7 @@ func cockroachDB() descriptor.Dialect {
 					{Min: "25", Preset: "CockroachDB25"},
 					{Min: capabilityline.CockroachDB26, Preset: "CockroachDB26"},
 					{Min: capabilityline.CockroachDB263, Preset: "CockroachDB263"},
-					{Min: capabilityline.CockroachDB264, Preset: "CockroachDB263"},
+					{Min: capabilityline.CockroachDB264, Preset: "CockroachDB264"},
 				},
 				Attribution: "measured-lines",
 				Measured:    capabilityline.CockroachDBMeasured(),

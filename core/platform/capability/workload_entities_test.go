@@ -42,6 +42,7 @@ func TestWorkloadEntities_PresetValues(t *testing.T) {
 		"CockroachDB25":  false,
 		"CockroachDB26":  false,
 		"CockroachDB263": false,
+		"CockroachDB264": false,
 		"YugabyteDB24":   false,
 		"YugabyteDB25":   false,
 		"SQLite324":      false,

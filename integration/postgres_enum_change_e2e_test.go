@@ -15,7 +15,7 @@ import (
 // enumValuesQuery is every enum with its values in the order the type holds
 // them, the type left over from an unfinished change among them.
 const enumValuesQuery = `SELECT t.typname || ' ' || string_agg(e.enumlabel, ',' ORDER BY e.enumsortorder)
-	FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid GROUP BY t.typname ORDER BY 1`
+	FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid GROUP BY t.oid, t.typname ORDER BY 1`
 
 // enumTableQuery is every column of the table t with its type. A migration run
 // keeps its history in tables of the same schema.
@@ -103,6 +103,22 @@ func TestSchemaApplyConvertsWhatUsesAnEnumThatLosesAValueE2E(t *testing.T) {
 			held:  "CREATE TABLE t (id int PRIMARY KEY, s st, CONSTRAINT ck CHECK (s <> 'c'));",
 			want:  "CREATE TABLE t (id int PRIMARY KEY, s st, CONSTRAINT ck CHECK (s <> 'b'));",
 			query: "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck'", fact: []string{"CHECK ((s <> 'b'::st))"}},
+		{name: "a check no child inherits and one that is not valid",
+			held: "CREATE TABLE t (id int PRIMARY KEY, s st); INSERT INTO t VALUES (1, 'a'); ALTER TABLE t ADD CONSTRAINT own CHECK (s <> 'b') NO INHERIT; " +
+				"ALTER TABLE t ADD CONSTRAINT late CHECK (s <> 'a') NOT VALID;",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st, CONSTRAINT own CHECK (s <> 'b')); ALTER TABLE t ADD CONSTRAINT late CHECK (s <> 'a') NOT VALID;",
+			query: "SELECT conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 't'::regclass AND contype = 'c' ORDER BY 1",
+			fact:  []string{"late CHECK ((s <> 'a'::st)) NOT VALID", "own CHECK ((s <> 'b'::st)) NO INHERIT"}},
+		{name: "a routine the plan drops, beside an overload it keeps",
+			held: "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION f(x st) RETURNS int LANGUAGE sql AS 'SELECT 1'; CREATE PROCEDURE p(x st[]) LANGUAGE sql AS 'SELECT 1'; " +
+				"CREATE FUNCTION f(x text) RETURNS int LANGUAGE sql AS 'SELECT 1';",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION f(x text) RETURNS int LANGUAGE sql AS 'SELECT 1';",
+			query: "SELECT oid::regprocedure::text FROM pg_proc WHERE pronamespace = 'public'::regnamespace", fact: []string{"f(text)"}},
+		{name: "an owner and privileges of its own",
+			held:  "CREATE TABLE t (id int PRIMARY KEY, s st); REVOKE USAGE ON TYPE st FROM PUBLIC; GRANT USAGE ON TYPE st TO pg_monitor WITH GRANT OPTION; ALTER TYPE st OWNER TO pg_read_all_data;",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st);",
+			query: "SELECT pg_get_userbyid(typowner) || ' ' || typacl::text FROM pg_type WHERE typname = 'st'",
+			fact:  []string{"pg_read_all_data {pg_read_all_data=U/pg_read_all_data,pg_monitor=U*/pg_read_all_data}"}},
 		{name: "a new routine",
 			held:  "CREATE TABLE t (id int PRIMARY KEY, s st);",
 			want:  "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION f(x st) RETURNS st LANGUAGE sql AS 'SELECT x';",
@@ -142,6 +158,18 @@ func TestSchemaApplyRefusesAnEnumItCannotConvertE2E_FailurePath(t *testing.T) {
 		{name: "a routine", objects: "CREATE FUNCTION f(x st) RETURNS int LANGUAGE sql AS 'SELECT 1';", want: "function public.f"},
 		{name: "a foreign key", objects: "CREATE TABLE p (s st PRIMARY KEY); CREATE TABLE t (id int PRIMARY KEY, s st REFERENCES p (s));",
 			want: "foreign key t_s_fkey of table public.t"},
+		{name: "a policy", objects: "CREATE TABLE t (id int PRIMARY KEY, s st); ALTER TABLE t ENABLE ROW LEVEL SECURITY; CREATE POLICY seen ON t USING (s = 'a');",
+			want: "policy seen of table public.t"},
+		{name: "a trigger on the column", objects: "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION tf() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN new; END'; " +
+			"CREATE TRIGGER tr AFTER UPDATE OF s ON t FOR EACH ROW EXECUTE FUNCTION tf();", want: "trigger tr of table public.t"},
+		{name: "a partition key", objects: "CREATE TABLE t (id int, s st) PARTITION BY LIST (s); CREATE TABLE t1 PARTITION OF t FOR VALUES IN ('a');",
+			want: "the partition key of table public.t"},
+		{name: "an exclusion constraint", objects: "CREATE TABLE t (id int PRIMARY KEY, s st, CONSTRAINT apart EXCLUDE USING btree (id WITH =) WHERE (s = 'a'));",
+			want: "exclusion constraint apart of table public.t"},
+		{name: "an index of one partition", objects: "CREATE TABLE t (id int, s st) PARTITION BY LIST (id); CREATE TABLE t1 PARTITION OF t FOR VALUES IN (1); CREATE INDEX alone ON t1 (id) WHERE s = 'a';",
+			want: "index alone of partition public.t1"},
+		{name: "a generated column", objects: "CREATE TABLE t (id int PRIMARY KEY, g st GENERATED ALWAYS AS (CASE WHEN id > 0 THEN 'a'::st ELSE 'b'::st END) STORED);",
+			want: "generated column g of table public.t"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -157,6 +185,66 @@ func TestSchemaApplyRefusesAnEnumItCannotConvertE2E_FailurePath(t *testing.T) {
 			c.Assert(readStrings(c, target, enumValuesQuery), qt.DeepEquals, []string{"st a,b,c"})
 		})
 	}
+}
+
+// TestSchemaApplyLooksForRowsOfARemovedValueE2E_FailurePath removes a value rows
+// hold, in every transaction mode. Without a transaction around the plan a
+// conversion that fails leaves the type renamed and other columns converted, so
+// the rows are looked for ahead of the first change.
+func TestSchemaApplyLooksForRowsOfARemovedValueE2E_FailurePath(t *testing.T) {
+	for _, mode := range []string{"all", "file", "none"} {
+		t.Run(mode, func(t *testing.T) {
+			c := qt.New(t)
+			tables := "CREATE TABLE a (s st NOT NULL DEFAULT 'a'); CREATE TABLE t (id int PRIMARY KEY, s st, many st[]);"
+			target := databaseBuiltFrom(c, heldEnum+tables+"INSERT INTO t VALUES (1, 'c', '{a}'), (2, 'c', '{b,c}'), (3, 'a', NULL);")
+			held := readStrings(c, target, enumTableQuery)
+
+			run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply", "--db-url", target,
+				"--schema-file", writeSchemaSQL(c, declaredEnum+tables+"CREATE TABLE added (id int);"), "--auto-approve", "--tx-mode", mode)
+
+			c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(run.Stderr, qt.Contains, "refusing to take 'c' out of enum public.st while rows hold it: column many of table public.t (rows: 1), column s of table public.t (rows: 2)")
+			c.Assert(readStrings(c, target, enumValuesQuery), qt.DeepEquals, []string{"st a,b,c"})
+			c.Assert(readStrings(c, target, enumTableQuery), qt.DeepEquals, held)
+			c.Assert(readStrings(c, target, "SELECT relname FROM pg_class WHERE relname = 'added'"), qt.HasLen, 0)
+		})
+	}
+}
+
+// TestSchemaCompareShowsARefusedEnumChangeE2E compares a database whose enum has
+// another order, which a domain keeps from changing, and holds a table without a
+// declared column. The plan that would run is refused; a report shows both
+// differences, and what stops the first one.
+func TestSchemaCompareShowsARefusedEnumChangeE2E(t *testing.T) {
+	const objects = "CREATE DOMAIN d AS st; CREATE TABLE t (id int PRIMARY KEY, s st, e d"
+	target := func(c *qt.C) (database, schema string) {
+		return databaseBuiltFrom(c, "CREATE TYPE st AS ENUM ('a','b');"+objects+");"), writeSchemaSQL(c, "CREATE TYPE st AS ENUM ('b','a');"+objects+", added int);")
+	}
+	const refusal = "enum public.st changes the order of its values from ('a', 'b') to ('b', 'a'), so the plan creates the type again"
+
+	t.Run("schema compare", func(t *testing.T) {
+		c := qt.New(t)
+		database, schema := target(c)
+		out := runPtahNative(c, "schema", "compare", "--db-url", database, "--schema-file", schema)
+		c.Assert(out, qt.Contains, "enums_modified (1): public.st")
+		c.Assert(out, qt.Contains, `ADD COLUMN "added" int`)
+		c.Assert(out, qt.Contains, "Not planned (1):\n  "+refusal)
+	})
+	t.Run("schema diff", func(t *testing.T) {
+		c := qt.New(t)
+		database, schema := target(c)
+		out := runPtahNative(c, "schema", "diff", "--from", database, "--to", "file://"+filepath.ToSlash(schema))
+		c.Assert(out, qt.Contains, `ADD COLUMN "added" int`)
+		c.Assert(out, qt.Contains, "-- NOT PLANNED: "+refusal)
+	})
+	t.Run("schema apply", func(t *testing.T) {
+		c := qt.New(t)
+		database, schema := target(c)
+		out, err := runPtahNativeOutcome("schema", "apply", "--db-url", database, "--schema-file", schema, "--auto-approve")
+		c.Assert(err, qt.ErrorMatches, "(?s).*domain public.d; .* --exclude 'public.st\\[type=enum\\]'.*", qt.Commentf("%s", out))
+		runPtahNative(c, "schema", "apply", "--db-url", database, "--schema-file", schema, "--auto-approve", "--exclude", "public.st[type=enum]")
+		c.Assert(readStrings(c, database, enumTableQuery), qt.DeepEquals, []string{"added integer", "e d", "id integer", "s st"})
+	})
 }
 
 // TestSchemaApplyKeepsTheOrderOfEnumValuesE2E pins that the type holds its
@@ -191,7 +279,8 @@ func TestSchemaApplyKeepsTheOrderOfEnumValuesE2E(t *testing.T) {
 
 // TestMigrationsGenerateEnumChangeRunsBothWaysE2E generates a migration that
 // changes an enum, applies it and rolls it back, and reads the enums and the
-// table back each time.
+// table back each time. It then runs again: a value the rollback leaves in the
+// type is no reason for the second run to fail.
 //
 // A plan that adds a value beside another change writes the addition to a file
 // of its own, whose rollback runs last. That rollback takes the value out again,
@@ -225,6 +314,13 @@ func TestMigrationsGenerateEnumChangeRunsBothWaysE2E(t *testing.T) {
 			want:       "CREATE TYPE st AS ENUM ('b','a','c'); CREATE TABLE t (id int PRIMARY KEY, s st);",
 			after:      []string{"st b,a,c"},
 			rolledBack: []string{"st a,b"}},
+		{name: "a value added to an enum whose namesake a routine and a domain use",
+			held: "CREATE SCHEMA x; CREATE TYPE x.st AS ENUM ('a','b'); CREATE TYPE st AS ENUM ('q'); CREATE DOMAIN d AS st; " +
+				"CREATE TABLE x.k (s x.st); CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION f(v st) RETURNS int LANGUAGE sql AS 'SELECT 1';",
+			want: "CREATE SCHEMA x; CREATE TYPE x.st AS ENUM ('a','b','c'); CREATE TYPE st AS ENUM ('q'); CREATE DOMAIN d AS st; " +
+				"CREATE TABLE x.k (s x.st); CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION f(v st) RETURNS int LANGUAGE sql AS 'SELECT 1';",
+			after:      []string{"st a,b,c", "st q"},
+			rolledBack: []string{"st a,b", "st q"}},
 		{name: "a value added to an enum a domain is built from",
 			held:       "CREATE TYPE st AS ENUM ('a','b'); CREATE DOMAIN d AS st; CREATE TABLE t (id int PRIMARY KEY, s d);",
 			want:       "CREATE TYPE st AS ENUM ('a','b','c'); CREATE DOMAIN d AS st; CREATE TABLE t (id int PRIMARY KEY, s d);",
@@ -246,6 +342,8 @@ func TestMigrationsGenerateEnumChangeRunsBothWaysE2E(t *testing.T) {
 
 			c.Assert(readStrings(c, target, enumValuesQuery), qt.DeepEquals, test.rolledBack)
 			c.Assert(readStrings(c, target, enumTableQuery), qt.DeepEquals, held)
+			runPtahNative(c, "migrations", "up", "--db-url", target, "--migrations-dir", dir, "--allow-destructive")
+			c.Assert(readStrings(c, target, enumValuesQuery), qt.DeepEquals, test.after)
 		})
 	}
 }

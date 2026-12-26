@@ -5,7 +5,9 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/platform"
 	"ptah.run/internal/atlashcl"
+	"ptah.run/internal/builtintest"
 )
 
 // A column type written with Atlas's sql() escape hatch reduces to its SQL text
@@ -158,6 +160,45 @@ table "t" {
 			c.Assert(db.Fields, qt.HasLen, 1)
 			c.Assert(db.Fields[0].Type, qt.Equals, test.wantType)
 			c.Assert(db.Fields[0].TypeRawSQL, qt.Equals, test.wantRawSQL)
+		})
+	}
+}
+
+// TestParse_EnumNamedAsABuiltInType pins how a column names an enum that is
+// called as a built-in type of PostgreSQL. That server reads the bare name as
+// its own type, so the reference takes the enum's schema there. An engine that
+// writes the values into the column finds the enum by the name alone.
+func TestParse_EnumNamedAsABuiltInType(t *testing.T) {
+	const document = `
+schema "app" {}
+enum "interval" {
+  schema = schema.app
+  values = ["month", "year"]
+}
+table "plans" {
+  schema = schema.app
+  column "billing" { type = enum.interval }
+}
+`
+	tests := []struct {
+		dialect, want string
+	}{
+		{dialect: platform.Postgres, want: `app."interval"`},
+		{dialect: platform.CockroachDB, want: `app."interval"`},
+		{dialect: platform.YugabyteDB, want: `app."interval"`},
+		{dialect: platform.MySQL, want: "interval"},
+		{dialect: platform.MariaDB, want: "interval"},
+		{dialect: platform.SQLite, want: "interval"},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect, func(t *testing.T) {
+			c := qt.New(t)
+
+			database, err := atlashcl.ParseWithOptions(t.Context(), []byte(document), "schema.hcl", atlashcl.Options{HCL: builtintest.Runtime().HCL(), Dialect: test.dialect})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(database.Fields, qt.HasLen, 1)
+			c.Assert(database.Fields[0].Type, qt.Equals, test.want)
 		})
 	}
 }

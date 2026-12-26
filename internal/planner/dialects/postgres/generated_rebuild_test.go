@@ -159,6 +159,34 @@ COMMENT ON CONSTRAINT "prices_search_present" ON "public"."prices" IS 'present';
 `)
 }
 
+// The index of a partitioned table is written with ON ONLY by the server, and an
+// index created that way is invalid and has no copy on a partition. The rebuild
+// creates the copies first, each under its own name, and lets the index of the
+// table take them over. A copy of an index the rebuild does not touch, and an
+// index of one partition alone, are left alone.
+func TestPlanner_GeneratedColumnRebuildOfAPartitionedTable_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	index := func(table, name string, column string, attached bool) catalog.Index {
+		return catalog.Index{Name: name, TableName: table, Schema: "public", Columns: []string{column}, Method: "gin", PartitionAttached: attached,
+			Definition: "CREATE INDEX " + name + " ON ONLY public." + table + " USING gin (" + column + ")"}
+	}
+	diff := pricesRetype([]catalog.Index{index("prices", "prices_search", "search_vector", false), index("prices", "prices_nickname", "nickname", false)},
+		nil, []string{"id", "nickname", "search_vector"}, nil)
+	diff.TablesModified[0].Current.PartitionIndexes = []catalog.Index{
+		index("prices_2026_01", "january", "search_vector", true), index("prices_2026", "prices_2026_search", "search_vector", true),
+		index("prices_2026", "prices_2026_nickname", "nickname", true), index("prices_2026", "alone", "nickname", false),
+	}
+
+	sql, err := planPrices(c, platform.Postgres, diff)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(slices.DeleteFunc(statementsOf(sql), func(statement string) bool { return !strings.Contains(statement, "CREATE INDEX") }), qt.DeepEquals, []string{
+		`CREATE INDEX january ON "public"."prices_2026_01" USING gin (search_vector);`,
+		`CREATE INDEX prices_2026_search ON "public"."prices_2026" USING gin (search_vector);`,
+		`CREATE INDEX prices_search ON "public"."prices" USING gin (search_vector);`,
+	})
+}
+
 // labelsRetype is a diff that changes public.labels.nickname from varchar(40)
 // to varchar(100). The table holds two stored generated columns that read
 // nickname, a NOT NULL and b, an index on (a, b) and a CHECK that a <> b.

@@ -78,6 +78,16 @@ type TableObservation struct {
 	Triggers        []catalog.Trigger
 	OwnedObjects    schemaext.Objects
 	FeatureCoverage schemaext.Coverage
+	// PartitionIndexes are the indexes of the table's partitions, at every
+	// level, the ones of a partition after the ones of its own partitions. A
+	// copy of an index of the table is marked PartitionAttached, and leaves
+	// with it: a plan that creates such an index again reads the copies here to
+	// give them their names back.
+	PartitionIndexes []catalog.Index
+	// PartitionConstraints are the constraints of the table's partitions, in the
+	// order of PartitionIndexes. One a partition has from its parent is marked
+	// Inherited.
+	PartitionConstraints []catalog.Constraint
 	// Grants are the privileges the read found granted on the table itself,
 	// as catalog.Database.Grants holds them: one row for each column of a
 	// column privilege. A plan that replaces the table reads them to give the
@@ -104,14 +114,10 @@ func (o TableObservation) HasTable() bool { return o.Table.Name != "" }
 // OwnedObjects and FeatureCoverage already retain immutable value ownership.
 func (o TableObservation) Clone() TableObservation {
 	o.Table = o.Table.Clone()
-	o.Indexes = slices.Clone(o.Indexes)
-	for i := range o.Indexes {
-		o.Indexes[i] = o.Indexes[i].Clone()
-	}
-	o.Constraints = slices.Clone(o.Constraints)
-	for i := range o.Constraints {
-		o.Constraints[i] = o.Constraints[i].Clone()
-	}
+	o.Indexes = cloneValues(o.Indexes, catalog.Index.Clone)
+	o.Constraints = cloneValues(o.Constraints, catalog.Constraint.Clone)
+	o.PartitionIndexes = cloneValues(o.PartitionIndexes, catalog.Index.Clone)
+	o.PartitionConstraints = cloneValues(o.PartitionConstraints, catalog.Constraint.Clone)
 	o.Triggers = slices.Clone(o.Triggers)
 	for i := range o.Triggers {
 		o.Triggers[i] = o.Triggers[i].Clone()
