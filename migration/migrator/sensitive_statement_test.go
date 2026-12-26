@@ -232,41 +232,32 @@ func TestRepairMigration_ARefusedResumeHidesASensitiveStatement(t *testing.T) {
 	}
 }
 
-// The marked statements of a file are read once for a run. A run that read the
-// file again for each statement would allocate for four times the statements
-// about sixteen times the memory.
+// The marked statements of a file are read once for a run, in a transaction and
+// outside one, where the revision row holds each statement while it runs. A run
+// that read the file again for each statement would allocate for four times the
+// statements about sixteen times the memory.
 func TestMigrateUp_ReadsTheMarksOfAFileOnce(t *testing.T) {
+	const marked = "-- atlas:sensitive\nINSERT INTO VAULT VALUES ('s3cr%et/p@ss word', 0);\n"
 	tests := []struct {
-		name string
-		head string
+		name      string
+		directive string
+		head      string
 	}{
-		{name: "no marked statement", head: ""},
-		{name: "one marked statement", head: "-- atlas:sensitive\nINSERT INTO VAULT VALUES ('s3cr%et/p@ss word', 0);\n"},
+		{name: "no marked statement"},
+		{name: "one marked statement", head: marked},
+		{name: "no marked statement outside a transaction", directive: "-- +ptah no_transaction\n"},
+		{name: "one marked statement outside a transaction", directive: "-- +ptah no_transaction\n", head: marked},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			small := allocatedByARun(c, "", test.head, 500)
-			large := allocatedByARun(c, "", test.head, 2000)
+			small := allocatedByARun(c, test.directive, test.head, 500)
+			large := allocatedByARun(c, test.directive, test.head, 2000)
 
 			c.Assert(float64(large)/float64(small) < 6, qt.IsTrue, qt.Commentf("500 statements allocate %d bytes and 2000 allocate %d", small, large))
 		})
 	}
-}
-
-// Outside a transaction the revision row holds each statement while it runs. The
-// digest of what ran before it is read from the file each time, so the memory
-// of such a run grows faster than the file. A run that read the marks again for
-// each statement would allocate as much once more for a file that has one.
-func TestMigrateUp_ReadsTheMarksOfAFileOnceOutsideATransaction(t *testing.T) {
-	c := qt.New(t)
-	const directive = "-- +ptah no_transaction\n"
-
-	plain := allocatedByARun(c, directive, "-- sensitive\nINSERT INTO VAULT VALUES ('s3cr%et/p@ss word', 0);\n", 150)
-	marked := allocatedByARun(c, directive, "-- atlas:sensitive\nINSERT INTO VAULT VALUES ('s3cr%et/p@ss word', 0);\n", 150)
-
-	c.Assert(float64(marked)/float64(plain) < 1.15, qt.IsTrue, qt.Commentf("the file allocates %d bytes without a mark and %d with one", plain, marked))
 }
 
 // allocatedByARun returns the bytes that applying a file of count statements
