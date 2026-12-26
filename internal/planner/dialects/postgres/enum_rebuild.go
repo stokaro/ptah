@@ -102,7 +102,7 @@ type enumReleases struct {
 
 type releasedReaders struct {
 	table   string
-	indexes []catalog.Index
+	indexes []restatedIndex
 	checks  []catalog.Constraint
 }
 
@@ -123,9 +123,8 @@ func planEnumReleases(diff *difftypes.SchemaDiff, generated []generatedRebuild, 
 			}
 			if ref, removed := removedIndex(diff, tableDiff.TableName, index.Name, semantics); removed {
 				releases.removed.Indexes = append(releases.removed.Indexes, ref)
-			} else if definition, ok := restatedIndexDefinition(index.Definition, tableDiff.TableName); ok {
-				index.Definition = definition
-				released.indexes = append(released.indexes, index)
+			} else if restated, ok := restateIndex(tableDiff.Current, index, tableDiff.TableName); ok {
+				released.indexes = append(released.indexes, restated)
 			}
 		}
 		for _, check := range checksComparing(tableDiff, converted) {
@@ -154,7 +153,7 @@ func restatedReaders(table string, generated []generatedRebuild) map[string]bool
 			continue
 		}
 		for _, index := range rebuild.indexes {
-			restated[index.Name] = true
+			restated[index.index.Name] = true
 		}
 		for _, check := range rebuild.checks {
 			restated[check.Name] = true
@@ -243,7 +242,7 @@ func removedConstraint(diff *difftypes.SchemaDiff, table, name string, semantics
 func releaseEnumReaders(result []ast.Node, releases enumReleases) []ast.Node {
 	for _, released := range releases.restored {
 		for _, index := range released.indexes {
-			result = append(result, ast.NewDropIndex(qualifiedIndexName(released.table, index)))
+			result = append(result, ast.NewDropIndex(index.name()))
 		}
 		for _, check := range released.checks {
 			result = append(result, &ast.AlterTableNode{Name: released.table, Operations: []ast.AlterOperation{
@@ -269,11 +268,7 @@ func (r enumReleases) restatements() []string {
 	for _, released := range r.restored {
 		table := quotePostgresIdentifierPath(released.table)
 		for _, index := range released.indexes {
-			statements = append(statements, index.Definition)
-			if index.Comment != "" {
-				statements = append(statements, fmt.Sprintf("COMMENT ON INDEX %s IS %s",
-					quotePostgresIdentifierPath(qualifiedIndexName(released.table, index)), quotePostgresLiteral(index.Comment)))
-			}
+			statements = append(statements, index.statements()...)
 		}
 		for _, check := range released.checks {
 			state := ""

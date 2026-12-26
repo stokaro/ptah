@@ -16,6 +16,7 @@ import (
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -51,6 +52,13 @@ func declaredLevel(values []string, more ...schemamodel.Field) *schemamodel.Data
 			{StructName: "T", Name: "l", Type: "level", Nullable: true},
 		}, more...),
 	}
+}
+
+// levelIndex is a unique partial index over the enum level, as the catalog holds
+// it on a partitioned table, on a partition, or as a copy.
+func levelIndex(table, name, comment string, attached bool) catalog.Index {
+	return catalog.Index{Name: name, TableName: table, Columns: []string{"id"}, IsUnique: true, Method: "btree", Condition: "(l = 'a'::level)", Comment: comment, PartitionAttached: attached,
+		Definition: "CREATE UNIQUE INDEX " + pgtypename.Spell("", name) + " ON ONLY public." + table + " USING btree (id) WHERE (l = 'a'::level)"}
 }
 
 const (
@@ -106,6 +114,14 @@ func TestGenerateSchemaDiffSQL_RebuildsAnEnumAroundWhatUsesIt_HappyPath(t *testi
 	partitioned := declaredLevel([]string{"a", "b"})
 	partitioned.Tables = append(partitioned.Tables, schemamodel.Table{StructName: "T1", Name: "t1", Facets: must.Must(schemaext.NewFacets(
 		&pgtable.DesiredPartitionMember{PartitionMember: pgtable.PartitionMember{Parent: "t", Bound: "FOR VALUES IN (1)"}}))})
+	deeper := heldLevel("t1a")
+	deeper.Facets = must.Must(schemaext.NewFacets(&pgtable.ObservedPartitionMember{Parent: "t1", Bound: "FOR VALUES IN (1)"}))
+	indexed := declaredLevel([]string{"a", "b"})
+	indexed.Tables = append(slices.Clone(partitioned.Tables), schemamodel.Table{StructName: "T1a", Name: "t1a", Facets: must.Must(schemaext.NewFacets(
+		&pgtable.DesiredPartitionMember{PartitionMember: pgtable.PartitionMember{Parent: "t1", Bound: "FOR VALUES IN (1)"}}))})
+	indexed.Indexes = []schemamodel.Index{
+		{StructName: "T", Name: "l_open", Fields: []string{"id"}, Unique: true, Condition: "(l = 'a'::level)"}, {StructName: "T1", Name: "t1_alone", Fields: []string{"id"}},
+	}
 	tests := []struct {
 		name    string
 		desired *schemamodel.Database
@@ -151,6 +167,15 @@ func TestGenerateSchemaDiffSQL_RebuildsAnEnumAroundWhatUsesIt_HappyPath(t *testi
 		{name: "a partition is converted with its parent", desired: partitioned,
 			current: &catalog.Database{Tables: []catalog.Table{heldLevel("t"), partition}},
 			want:    []string{renameLevel, createLevel, convertLevel, dropLevel}},
+		{name: "an index of a partitioned table comes back with its copies", desired: indexed,
+			current: &catalog.Database{Tables: []catalog.Table{heldLevel("t"), partition, deeper}, Indexes: []catalog.Index{
+				levelIndex("t", "l_open", "", false), levelIndex("t1", "own name", "one", true), levelIndex("t1a", "t1a_id_idx", "", true),
+				{Name: "t1_alone", TableName: "t1", Columns: []string{"id"}, Definition: "CREATE INDEX t1_alone ON public.t1 USING btree (id)", Method: "btree"},
+			}},
+			want: []string{renameLevel, createLevel, `DROP INDEX "l_open";`, convertLevel,
+				`CREATE UNIQUE INDEX t1a_id_idx ON "t1a" USING btree (id) WHERE (l = 'a'::level);`,
+				`CREATE UNIQUE INDEX "own name" ON "t1" USING btree (id) WHERE (l = 'a'::level);`, `COMMENT ON INDEX "own name" IS 'one';`,
+				`CREATE UNIQUE INDEX l_open ON "t" USING btree (id) WHERE (l = 'a'::level);`, dropLevel}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
