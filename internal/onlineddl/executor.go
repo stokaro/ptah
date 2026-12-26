@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/dataext"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/dburldisplay"
 )
 
 // DirectiveTool is the per-migration directive key selecting the online-DDL
@@ -206,12 +207,21 @@ func (e *Executor) executeStatement(ctx context.Context, conn Conn, stmt string,
 		dsn.Database = target.Schema
 	}
 
+	if route.tool == ToolPTOSC && dsn.TLS != atlasurl.MySQLTLSOptional {
+		if route.fallback == FallbackError {
+			return false, fmt.Errorf("cannot build %s invocation: %w", binary, errPTOSCTakesNoTLS)
+		}
+		e.logger.Warn("online-DDL tool takes no TLS settings and the database URL demands TLS; falling back to a plain ALTER TABLE",
+			"tool", route.tool, "table", target.Table)
+		return false, nil
+	}
+
 	if e.dryRun {
 		if err := validateToolInvocation(route.tool, dsn, target); err != nil {
 			return false, fmt.Errorf("cannot build %s invocation: %w", binary, err)
 		}
 		e.logger.Info("DRY RUN: would run online-DDL tool",
-			"tool", binary, "table", target.Table, "alter", target.Clause)
+			"tool", binary, "table", target.Table, "alter", dburldisplay.PlannedStatement(ctx, target.Clause))
 		return true, nil
 	}
 
@@ -401,17 +411,17 @@ func buildPTOSCArgs(dsn DSN, target AlterTarget, extra []string) (toolInvocation
 
 // errPTOSCTakesNoTLS refuses pt-online-schema-change for a URL that demands
 // TLS: its DSN has no part for it, so the tool would send the credentials and
-// the rows to a server nothing verified, or over a connection in plaintext.
+// the rows to a server nothing verified, or over a connection in plaintext. A
+// plain ALTER TABLE runs on Ptah's own connection, which follows the URL, so
+// fallback=plain lets that take the statement.
 var errPTOSCTakesNoTLS = errors.New("the database URL demands TLS, with ssl-ca or tls, and Ptah has no TLS setting to give " +
 	"pt-online-schema-change, so the tool could connect without verifying the server or without encryption; " +
-	"use gh-ost, which takes the TLS settings of the URL, or run this migration without an online-DDL route")
+	"use gh-ost, which takes the TLS settings of the URL, or let Ptah run a plain ALTER TABLE on its own connection with " +
+	DirectiveFallback + "=" + FallbackPlain)
 
 func validateToolInvocation(tool string, dsn DSN, target AlterTarget) error {
 	if tool != ToolPTOSC {
 		return nil
-	}
-	if dsn.TLS != atlasurl.MySQLTLSOptional {
-		return errPTOSCTakesNoTLS
 	}
 	return validatePTOSCFields(dsn, target)
 }

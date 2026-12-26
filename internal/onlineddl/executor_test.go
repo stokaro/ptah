@@ -274,6 +274,37 @@ func TestExecuteStatement_PTOSCRefusesAnAddressThatDemandsTLS(t *testing.T) {
 	}
 }
 
+// The plain ALTER TABLE runs on Ptah's own connection, which follows the TLS of
+// the address, so a policy that allows it takes the statement over.
+func TestExecuteStatement_PTOSCFallsBackWhereTheAddressDemandsTLS(t *testing.T) {
+	directive := map[string]string{DirectiveTool: ToolPTOSC, DirectiveFallback: FallbackPlain}
+	tests := []struct {
+		name       string
+		config     Config
+		directives map[string]string
+		dryRun     bool
+	}{
+		{name: "the directive", directives: directive},
+		{name: "the directive in a dry run", directives: directive, dryRun: true},
+		{name: "the configuration", config: Config{Fallback: FallbackPlain}, directives: map[string]string{DirectiveTool: ToolPTOSC}},
+		{name: "a table over the threshold", config: Config{Tool: ToolPTOSC, ThresholdRows: 10}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var ran []invocation
+			e := testExecutor(test.config, &ran, nil, 100, nil).WithDryRun(test.dryRun)
+			conn := fakeConn{info: catalog.ServerInfo{Dialect: "mysql", URL: "mysql://app@db.internal/shop?ssl-ca=/etc/mysql/ca.pem"}}
+
+			handled, err := e.executeStatement(context.Background(), conn, "ALTER TABLE users ADD COLUMN bio TEXT", test.directives)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(handled, qt.IsFalse)
+			c.Assert(ran, qt.HasLen, 0)
+		})
+	}
+}
+
 func TestExecuteStatement_PTOSCRejectsCommaInIdentifier(t *testing.T) {
 	c := qt.New(t)
 

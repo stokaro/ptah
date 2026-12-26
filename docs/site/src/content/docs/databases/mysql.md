@@ -1388,7 +1388,8 @@ system, and `mysqldump` verifies it only against a file it is given. Name that
 file in the URL to use the hook, for example
 `ssl-ca=/etc/ssl/certs/ca-certificates.crt`. The MariaDB program has no option
 that refuses an unencrypted connection without verifying the server, and Ptah has
-no TLS setting to give pt-online-schema-change.
+no TLS setting to give pt-online-schema-change. With `online_ddl_fallback=plain`,
+a plain `ALTER TABLE` runs on Ptah's own connection in place of that tool.
 
 The MariaDB program of 11.8 does not compare the certificate's host name when the
 URL names a loopback address, such as `127.0.0.1`. The certificate still has to be
