@@ -200,6 +200,7 @@ func TestNoTransactionResumeAction_ReadsWhatATransactSQLStatementRuns(t *testing
 		{name: "a variable set on its own", statement: "SET @m = N'b'", want: noTransactionPrefixDurable},
 		{name: "a PRINT in a CATCH block", statement: "BEGIN TRY INSERT INTO dbo.t VALUES (1); END TRY BEGIN CATCH PRINT ERROR_MESSAGE(); END CATCH", want: noTransactionPrefixDurable},
 		{name: "an EXEC of a literal that inserts", statement: "EXEC(N'INSERT INTO dbo.t VALUES (1)')", want: noTransactionPrefixDurable},
+		{name: "sp_executesql with no EXEC of a literal that sets a session option", statement: "sp_executesql N'SET NOCOUNT ON'", want: noTransactionPrefixReject},
 		{name: "an EXEC of a literal that sets a session option", statement: "EXEC sp_executesql N'SET NOCOUNT ON'", want: noTransactionPrefixReject},
 		{name: "an EXEC of a variable", statement: "EXEC(@sql)", want: noTransactionPrefixReject},
 	}

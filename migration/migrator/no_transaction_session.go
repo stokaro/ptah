@@ -360,7 +360,7 @@ func runsOthers(statement sqlserverbatch.Statement) bool {
 	switch statement.Kind {
 	case sqlserverbatch.Block, sqlserverbatch.If, sqlserverbatch.While:
 		return true
-	case sqlserverbatch.Simple:
+	case sqlserverbatch.Simple, sqlserverbatch.Call:
 		_, reads := sqlserverbatch.ExecText(statement.SQL)
 		return reads
 	default:

@@ -26,6 +26,8 @@ func TestExecText_HappyPath(t *testing.T) {
 		{name: "a literal another user runs", statement: "EXEC('DROP TABLE x') AS USER = 'app'", want: "DROP TABLE x"},
 		{name: "a literal with arguments", statement: "EXEC('SELECT ?', 1)", want: "SELECT ?"},
 		{name: "a qualified sp_executesql with @stmt", statement: "EXEC master.sys.sp_executesql @stmt = N'DROP TABLE dbo.x'", want: "DROP TABLE dbo.x"},
+		{name: "sp_executesql with @statement", statement: "EXEC sp_executesql @statement = N'COMMIT'", want: "COMMIT"},
+		{name: "sp_executesql with a name of its own and parameters", statement: "EXEC sp_executesql @x = N'SELECT @a', @params = N'@a int', @a = 1", want: "SELECT @a"},
 		{name: "sp_executesql in double quotes", statement: `EXEC "sys"."sp_executesql" N'COMMIT'`, want: "COMMIT"},
 		{name: "sp_executesql with no EXEC", statement: "sp_executesql N'COMMIT'", want: "COMMIT"},
 		{name: "a qualified sp_executesql with no EXEC", statement: "app..sp_executesql @stmt = N'COMMIT';", want: "COMMIT"},

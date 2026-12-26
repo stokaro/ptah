@@ -167,7 +167,9 @@ func readExec(statement string) (execution, bool) {
 		return execution{}, false
 	}
 	first = name
-	if first < end && strings.EqualFold(p.tokens[first].Value, "@stmt") && p.op(first+1, "=") {
+	// The server takes the first argument for the text whatever name it has:
+	// @stmt, @statement or any other.
+	if first < end && p.variable(first) && p.op(first+1, "=") {
 		first += 2
 	}
 	// The argument of a procedure is one value, never a concatenation.
