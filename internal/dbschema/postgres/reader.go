@@ -1934,6 +1934,10 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			` + r.indexPredicateExpr() + `,
 			ix.indisprimary,
 			ix.indisunique,
+			-- The index of a partitioned table is relkind 'I', and the server
+			-- keeps it invalid until every partition has a copy attached.
+			-- Only an index of relkind 'i' is left invalid by a failed build.
+			NOT ix.indisvalid AND i.relkind = 'i' as index_invalid,
 			-- Whether this index is a partition's copy of an index on its
 			-- partitioned parent. PostgreSQL records the attachment in
 			-- pg_inherits over index relations, the same currentCatalog that records
@@ -1974,7 +1978,7 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			&row.keyTexts, &row.keyAttnums, &row.keyOpclasses, &row.keyOptions, &row.keyHidden,
 			&row.includeColumns, &row.method, &row.storageParams, &row.requiredExtensions,
 			&row.comment,
-			&row.predicate, &row.isPrimary, &row.isUnique, &row.partitionAttached,
+			&row.predicate, &row.isPrimary, &row.isUnique, &row.isInvalid, &row.partitionAttached,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan index: %w", err)
@@ -2030,6 +2034,9 @@ type postgresIndexRow struct {
 	predicate string
 	isPrimary bool
 	isUnique  bool
+	// isInvalid is a false pg_index.indisvalid on an index that is not the
+	// parent of a partitioned table's.
+	isInvalid bool
 	// partitionAttached is the pg_inherits attachment of this index relation
 	// to an index on the partitioned parent.
 	partitionAttached bool
@@ -2097,6 +2104,7 @@ func buildPostgresIndex(dialect string, row postgresIndexRow) (catalog.Index, er
 		Comment:           row.comment,
 		IsUnique:          row.isUnique,
 		IsPrimary:         row.isPrimary,
+		Invalid:           row.isInvalid,
 		Method:            accessMethodSpelling(dialect, row.method),
 		NullsDistinct:     postgresNullsDistinctFromDefinition(row.indexDef),
 		PartitionAttached: row.partitionAttached,

@@ -1446,6 +1446,14 @@ type SchemaDiff struct {
 	// UnmanagedOwnerPrivileges it is not on the wire.
 	UnmanagedRoleMemberships []RoleMembershipRef `json:"-"`
 
+	// InvalidIndexesReplaced names each index in IndexesAdded and
+	// IndexesRemoved that the plan builds again because the server does not use
+	// the one it holds ([catalog.Index.Invalid]). It is a diagnostic beside
+	// those changes, so a report can say why an index whose definition did not
+	// change is rebuilt, and [SchemaDiff.HasChanges] does not count it. Like
+	// UnmanagedOwnerPrivileges it is not on the wire.
+	InvalidIndexesReplaced []IndexRef `json:"-"`
+
 	// UnmanagedDenies is every SQL Server DENY the database holds on what the
 	// target schema describes and does not declare, where the comparison
 	// leaves it in place: only a target that holds every grant takes one away

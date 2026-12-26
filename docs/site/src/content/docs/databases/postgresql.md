@@ -3653,6 +3653,25 @@ number in either case. A table that does not exist in the database yet is a
 separate case and stays transactional — the migration creates it, so it starts
 empty.
 
+### An index a failed build left invalid
+
+A `CREATE INDEX CONCURRENTLY` that fails leaves its index behind with
+`pg_index.indisvalid` false. PostgreSQL does not use such an index, and a unique
+one may let duplicates in, so it does not satisfy its declaration. `schema
+compare` and `schema drift` report it, and `schema apply` drops it and builds
+it again. Each prints why:
+
+```text
+warning: index public.t.ua is invalid, so it does not satisfy its declaration and is dropped and built again: a concurrent build of it failed, or is still running in another session; let a running build finish before you apply
+```
+
+`schema inspect` and `db read` print a warning beside the definition, which
+reads as the definition of a working index. The index of a partitioned table
+stays invalid until every partition has its copy attached, and is not reported.
+
+If the rebuild of a unique index fails on duplicate rows, remove them first and
+apply again.
+
 ### Partitioned parents
 
 PostgreSQL has no concurrent index statement for a declaratively partitioned

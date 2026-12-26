@@ -104,6 +104,10 @@ type pgIndexCatalog struct {
 	predicate    string
 	isPrimary    bool
 	isUnique     bool
+	// isInvalid is a false pg_index.indisvalid, and partitionedParent is
+	// relkind 'I', the index of a partitioned table.
+	isInvalid         bool
+	partitionedParent bool
 	// partitionAttached is whether pg_inherits records this index relation as
 	// attached to an index on a partitioned parent.
 	partitionAttached bool
@@ -403,6 +407,21 @@ func partitionAttachedCatalog() pgIndexCatalog {
 	return currentCatalog
 }
 
+// invalidCatalog is the index a failed CREATE INDEX CONCURRENTLY leaves behind.
+func invalidCatalog() pgIndexCatalog {
+	currentCatalog := plainCatalog()
+	currentCatalog.isInvalid = true
+	return currentCatalog
+}
+
+// unattachedParentCatalog is the index of a partitioned table before each
+// partition has its copy attached, which PostgreSQL reports as invalid too.
+func unattachedParentCatalog() pgIndexCatalog {
+	currentCatalog := invalidCatalog()
+	currentCatalog.partitionedParent = true
+	return currentCatalog
+}
+
 // sortOrderCatalog builds a one-key fixture with the given pg_index.indoption
 // bitmask. The four values were read off PostgreSQL 17.10: (a DESC) reports 3,
 // (c DESC NULLS LAST) reports 1, (b NULLS FIRST) reports 2, plain ascending
@@ -463,10 +482,27 @@ func serveIndexQuery(currentCatalog pgIndexCatalog, query string) (dbtest.QueryR
 	if err != nil {
 		return dbtest.QueryResult{}, err
 	}
-	columns = append(columns, "predicate", "indisprimary", "indisunique", "partition_attached")
-	values = append(values, currentCatalog.predicate, currentCatalog.isPrimary, currentCatalog.isUnique, attached)
+	invalid, err := answerIndexInvalid(query, currentCatalog)
+	if err != nil {
+		return dbtest.QueryResult{}, err
+	}
+	columns = append(columns, "predicate", "indisprimary", "indisunique", "index_invalid", "partition_attached")
+	values = append(values, currentCatalog.predicate, currentCatalog.isPrimary, currentCatalog.isUnique, invalid, attached)
 
 	return dbtest.QueryResult{Columns: columns, Rows: [][]driver.Value{values}}, nil
+}
+
+// answerIndexInvalid answers the index_invalid projection the way a server
+// would. A projection that does not read indisvalid finds no index invalid, and
+// one that does not read relkind finds the index of a partitioned table
+// invalid as well, which the server keeps so until every partition has a copy.
+func answerIndexInvalid(query string, currentCatalog pgIndexCatalog) (driver.Value, error) {
+	projection, ok := selectListItem(query, "index_invalid", "FROM pg_index")
+	if !ok {
+		return nil, fmt.Errorf("query has no projection aliased %q:\n%s", "index_invalid", query)
+	}
+	excluded := currentCatalog.partitionedParent && strings.Contains(projection, "i.relkind = 'i'")
+	return currentCatalog.isInvalid && strings.Contains(projection, "NOT ix.indisvalid") && !excluded, nil
 }
 
 // answerPartitionAttached answers the partition_attached projection the way a
@@ -1180,6 +1216,30 @@ func TestReadIndexesForSchema_ReportsPartitionAttachment(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(index.PartitionAttached, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestReadIndexesForSchema_ReportsAnInvalidIndex covers the index a failed
+// concurrent build leaves behind, and the two indexes that are not one.
+func TestReadIndexesForSchema_ReportsAnInvalidIndex(t *testing.T) {
+	tests := []struct {
+		name           string
+		currentCatalog func() pgIndexCatalog
+		want           bool
+	}{
+		{name: "a failed build", currentCatalog: invalidCatalog, want: true},
+		{name: "the index of a partitioned table with a copy missing", currentCatalog: unattachedParentCatalog},
+		{name: "an index the server uses", currentCatalog: plainCatalog},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			index, err := readIndexThroughFakeServer(t, test.currentCatalog())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(index.Invalid, qt.Equals, test.want)
 		})
 	}
 }

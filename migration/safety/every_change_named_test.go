@@ -25,6 +25,7 @@ var notChanges = map[string]string{
 	"ConnectedAccount":             "a planner input off the wire: the account the read of the current database ran as",
 	"UnmanagedOwnerPrivileges":     "owner privileges the desired state does not manage, a diagnostic a report names beside its result",
 	"UnmanagedRoleMemberships":     "memberships whose member states no member_of, a diagnostic a report names beside its result",
+	"InvalidIndexesReplaced":       "why indexes in indexes_added and indexes_removed are rebuilt, a diagnostic a report names beside its result",
 	"UnmanagedDenies":              "SQL Server DENY rows the plan keeps, a diagnostic a report names beside its result",
 	"UnmanagedFeatures":            "owned objects of a kind the schema declares none of, a diagnostic a report names beside its result",
 	"UnvalidatedTarget":            "the target whose engine offers no schema validation service, a diagnostic a report names beside its result",

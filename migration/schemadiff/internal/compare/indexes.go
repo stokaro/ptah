@@ -633,6 +633,9 @@ func appendIndexDifferences(
 			// is counted as the removal and the addition.
 			appendIndexAddition(diff, generatedEntry)
 			appendIndexRemoval(diff, databaseEntry)
+			if databaseEntry.index.Invalid {
+				diff.InvalidIndexesReplaced = append(diff.InvalidIndexesReplaced, databaseEntry.ref)
+			}
 			appendIndexCommentChange(diff, comparison, databaseEntry.ref, "", generatedEntry.index.Comment, databaseEntry.index.Comment)
 		case generatedEntry.index.Invisible != databaseEntry.index.Invisible:
 			diff.Matched.Indexes++
@@ -649,6 +652,9 @@ func appendIndexDifferences(
 			appendKeptIndexCommentChange(diff, comparison, databaseEntry.ref, generatedEntry.index.Comment, databaseEntry.index.Comment)
 		}
 	}
+	slices.SortFunc(diff.InvalidIndexesReplaced, func(a, b difftypes.IndexRef) int {
+		return cmp.Or(strings.Compare(a.TableName, b.TableName), strings.Compare(a.Name, b.Name))
+	})
 	slices.SortFunc(diff.IndexVisibilityChanged, func(a, b difftypes.IndexVisibilityChange) int {
 		return cmp.Or(strings.Compare(a.TableName, b.TableName), strings.Compare(a.Name, b.Name))
 	})
@@ -880,6 +886,12 @@ func indexReplacementRequired(
 	resolved config.IndexExpression,
 	rules schemacomparison.Rules,
 ) bool {
+	// The server does not use an invalid index, and a unique one may hold
+	// duplicates, so it satisfies no declaration whatever its definition says.
+	// A rename would keep it as it is, so it is never one either.
+	if database.index.Invalid {
+		return true
+	}
 	// An index whose name the catalog spells otherwise than the declaration is
 	// rebuilt under the declared spelling, on a target that rebuilds it.
 	if comparisonOf(dialect).RespelledIndexReplaced && desired.ref.Name != database.ref.Name {

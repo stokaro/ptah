@@ -43,6 +43,7 @@ import (
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/devlock"
 	"ptah.run/internal/devreach"
+	"ptah.run/internal/invalidindex"
 	"ptah.run/internal/offlinenames"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/pgsystemschema"
@@ -975,6 +976,7 @@ func diffResolvedStates(
 	// A feature object --from holds that --to does not manage gets no
 	// statement either, and is named for the same reason.
 	ReportUnmanagedFeatures(opts.Diagnostics, compared.UnmanagedFeatures)
+	invalidindex.ReportReplaced(opts.Diagnostics, compared.InvalidIndexesReplaced)
 	ReportUnvalidated(opts.Diagnostics, compared.UnvalidatedTarget)
 	diff, err := reviewedDiff(opts, dialect, compared, fromSide.database, virtualPolicy, capabilities, fromState, toState)
 	if err != nil {

@@ -91,6 +91,10 @@ anything is read, and is never inspected or planned as PostgreSQL.
   remains excluded because that server line rejects it. A generated concurrent
   create therefore rolls back with ordinary `DROP INDEX`; only the forward
   migration requires no-transaction execution.
+  A build that fails leaves an invalid index, which holds the name and enforces
+  nothing, with `CONCURRENTLY` and without it. `migrations up` and `migrations
+  repair` refuse to record a migration over one, and `schema apply` drops it
+  and builds the index again. The server has no `REINDEX`.
   An index is compared by its uniqueness, its keys (column or expression,
   direction, NULLS ordering and operator class), its `INCLUDE` columns and its
   access method, and a change rebuilds it. YugabyteDB builds `btree` and

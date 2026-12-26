@@ -1273,6 +1273,15 @@ type Index struct {
 	// relations) set this; everything else leaves it false.
 	PartitionAttached bool `json:"partition_attached,omitempty"`
 
+	// Invalid reports an index the server keeps and does not use:
+	// pg_index.indisvalid false, which a CREATE INDEX CONCURRENTLY leaves behind
+	// when it fails and sets while it runs. Queries pass over such an index, and
+	// a unique one may accept duplicates, so a comparison plans a declared one
+	// for a rebuild. The index of a partitioned table is not reported here: the
+	// server keeps it invalid until every partition has a copy attached, which
+	// is no failed build.
+	Invalid bool `json:"invalid,omitempty"`
+
 	// HashShardBuckets is the bucket count of a CockroachDB index built USING
 	// HASH, and 0 for every other index. See [Constraint.HashShardBuckets] for
 	// what the description carries instead of the sharding.
