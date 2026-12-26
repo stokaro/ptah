@@ -571,6 +571,9 @@ or reports a drop from the env:
 - `schema clean`, on a dry run too. A cleanup has no desired schema, so it is
   refused for each object it would drop that the block does not decide about.
 
+A drop that the `skip` policy of the env leaves out is not refused, since no plan
+makes it. `schema compare` and the drift checks still report the difference.
+
 A kind a setting leaves out may have no object on a target the env reaches.
 Ptah goes on without a word there, unlike for an `exclude` selector you wrote
 that matches nothing, which `schema apply` and `schema clean` refuse.
