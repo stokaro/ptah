@@ -34,6 +34,10 @@ var accountTableStatements = []struct {
 	{name: "joined in a multi-table UPDATE", statement: "UPDATE ptah_dev.t JOIN mysql.user AS u ON u.User = t.name SET u.account_locked = 'Y'", operation: `write to account table "mysql.user"`},
 	{name: "inside SET STATEMENT", statement: "SET STATEMENT max_statement_time = 1 FOR DELETE FROM mysql.user", operation: `write to account table "mysql.user"`},
 	{name: "view over one", statement: "CREATE VIEW ptah_dev.accounts AS SELECT * FROM mysql.user", operation: `view "ptah_dev.accounts" over account table "mysql.user"`},
+	{name: "view of a definer named event over one", statement: "CREATE DEFINER=event@localhost VIEW ptah_dev.accounts AS SELECT * FROM mysql.user", operation: `view "ptah_dev.accounts" over account table "mysql.user"`},
+	{name: "past a derived table with WHERE", statement: "DELETE x FROM (SELECT id FROM ptah_dev.t WHERE id = 1) s JOIN mysql.user x ON x.User = s.id", operation: `write to account table "mysql.user"`},
+	{name: "through an ODBC escape", statement: "DELETE x FROM { OJ mysql.user AS x }", operation: `write to account table "mysql.user"`},
+	{name: "after a CTE named merge", statement: "WITH a AS (SELECT 1), merge AS (SELECT 2) UPDATE mysql.user AS u SET u.account_locked = 'Y'", operation: `write to account table "mysql.user"`},
 
 	// A server whose lower_case_table_names is set lowercases a name by its
 	// Unicode simple mapping, so a dotted capital I (U+0130) is i.

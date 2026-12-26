@@ -34,7 +34,7 @@ not the rest of the sentence.
 | `capability_denied` | Policy refuses the operation. | Call `describe_session`; grant only the named capability if appropriate. |
 | `approval_unavailable` | Policy says `ask`, but the client cannot prompt. | Grant the specific capability outright or use a client that can ask. |
 | `approval_refused` | A person declined the operation. | Do not retry as a wider operation. |
-| `unsafe_path` | The path is absolute, outside scope, ambiguous, or contains a scheme. | Choose a local path inside a configured root. |
+| `unsafe_path` | The path is absolute, outside scope, ambiguous, contains a scheme, or is one no class writes. | Choose a local path inside a configured root that the class [may write](../ai-agent-permissions/#choose-artifact-access). |
 | `schema_source_unreadable` | The source is absent or invalid. | Check the path and parse the source with the native schema tools. |
 | `render_failed` | The schema cannot render for the requested dialect. | Fix the declaration or choose the intended dialect/version. |
 | `database_unreachable` | Ptah could not open the configured target. | Check the operator-supplied URL and server availability. |

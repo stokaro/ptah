@@ -169,7 +169,7 @@ func (s sessionAccount) operation(stmt string, tokens []lexer.Token, reading mys
 	if operation := remoteTableOperation(tokens, reading); operation != "" {
 		return operation
 	}
-	return accountTableOperation(tokens, database)
+	return accountTableOperation(stmt, tokens, database)
 }
 
 // accountStatementOperation is [sessionAccount.operation] for a statement
@@ -323,7 +323,7 @@ func nextListItem(tokens []lexer.Token, at int, stops []string) int {
 			depth = max(depth-1, 0)
 		case depth == 0 && tokens[at].MatchOperatorValue(","):
 			return at + 1
-		case depth == 0 && isKeyword(tokens[at], stops...):
+		case depth == 0 && isClauseWord(tokens, at, stops...):
 			return -1
 		}
 	}
@@ -331,7 +331,7 @@ func nextListItem(tokens []lexer.Token, at int, stops []string) int {
 }
 
 // topLevelKeyword returns the index of the first unquoted word at or after
-// at, outside parentheses, and -1 where there is none.
+// at, outside parentheses and no part of a name, and -1 where there is none.
 func topLevelKeyword(tokens []lexer.Token, at int, word string) int {
 	depth := 0
 	for ; at < len(tokens); at++ {
@@ -340,7 +340,7 @@ func topLevelKeyword(tokens []lexer.Token, at int, word string) int {
 			depth++
 		case tokens[at].MatchOperatorValue(")"):
 			depth = max(depth-1, 0)
-		case depth == 0 && isKeyword(tokens[at], word):
+		case depth == 0 && isClauseWord(tokens, at, word):
 			return at
 		}
 	}

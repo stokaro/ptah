@@ -81,7 +81,7 @@ func (p protection) keptPublication(tokens []lexer.Token) string {
 		return ""
 	}
 	kind := replay.StatementObjectKindIndex(tokens)
-	for index := replay.ObjectNameIndex(tokens, kind); index < len(tokens); index++ {
+	for index := nameGrammar.ObjectNameIndex(tokens, kind); index < len(tokens); index++ {
 		token := tokens[index]
 		if token.Type != lexer.TokenIdentifier && !quotedIdentifier(token) {
 			continue
@@ -100,6 +100,38 @@ func (p protection) keptPublication(tokens []lexer.Token) string {
 // as a string token.
 func quotedIdentifier(token lexer.Token) bool {
 	return token.Type == lexer.TokenString && strings.HasPrefix(token.Value, `"`)
+}
+
+// readerTokens returns tokens, lexed from stmt, as the guard's readers take
+// them: each U&"..." identifier decoded ([decodedUnicodeIdentifiers]) and each
+// ONLY (name) written as ONLY name ([unparenthesizedOnly]). It reports false
+// where [decodedUnicodeIdentifiers] does.
+func readerTokens(stmt string, tokens []lexer.Token) ([]lexer.Token, bool) {
+	decoded, ok := decodedUnicodeIdentifiers(stmt, tokens)
+	return unparenthesizedOnly(decoded), ok
+}
+
+// unparenthesizedOnly returns tokens with each ONLY (name) written as ONLY
+// name. PostgreSQL's grammar takes either spelling wherever it takes ONLY
+// before a relation, and they mean the same, so the guard's readers are given
+// one of them. A reader of `ONLY name` alone takes ONLY itself for the
+// relation of `DELETE FROM ONLY (pg_catalog.t)`, or finds none. ONLY is a
+// reserved word, so no name or call is spelled like it.
+func unparenthesizedOnly(tokens []lexer.Token) []lexer.Token {
+	read := make([]lexer.Token, 0, len(tokens))
+	for index := 0; index < len(tokens); index++ {
+		read = append(read, tokens[index])
+		if wordAt(tokens, index) != "ONLY" || index+1 >= len(tokens) || !tokens[index+1].MatchOperatorValue("(") {
+			continue
+		}
+		parts, next := foldedNameAt(tokens, index+2)
+		if len(parts) == 0 || next >= len(tokens) || !tokens[next].MatchOperatorValue(")") {
+			continue
+		}
+		read = append(read, tokens[index+2:next]...)
+		index = next
+	}
+	return read
 }
 
 // decodedUnicodeIdentifiers returns tokens with each U&"..." identifier read
@@ -176,12 +208,6 @@ func storedName(token lexer.Token) string {
 
 func isGlobalPostgresDDL(tokens []lexer.Token) bool {
 	if !replay.IsDDLAction(tokens) {
-		return false
-	}
-	// ALTER DEFAULT PRIVILEGES FOR ROLE names a role without altering it: the
-	// statement sets pg_default_acl rows of this database, which the realm
-	// cleanup revokes or resets. Read for its object kind, it is ALTER ROLE.
-	if replay.TokenSequenceAt(tokens, 0, "ALTER", "DEFAULT", "PRIVILEGES") {
 		return false
 	}
 	kindIndex := replay.StatementObjectKindIndex(tokens)

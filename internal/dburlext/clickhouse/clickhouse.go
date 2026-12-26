@@ -16,10 +16,21 @@ import (
 
 // Services returns ClickHouse's services.
 func Services() dburlext.Services {
-	return dburlext.Services{Dialects: []string{platform.ClickHouse}, Endpoints: endpoints{}}
+	return dburlext.Services{Dialects: []string{platform.ClickHouse}, Endpoints: endpoints{}, Rename: renamer{}}
 }
 
 type endpoints struct{}
+
+type renamer struct{}
+
+// Rename puts the database in the path and removes the database query
+// parameter, which clickhouse-go lets override the path.
+func (renamer) Rename(parsed *url.URL, name string) (string, error) {
+	changed := *parsed
+	changed.Path, changed.RawPath, changed.Opaque = "/"+name, "", ""
+	changed.RawQuery = dburlext.WithoutQueryParameters(changed.RawQuery, "database")
+	return changed.String(), nil
+}
 
 // Select reads the URL under the dialect's name, the scheme clickhouse-go
 // reads. A URL that lists no address selects the host and port it names.

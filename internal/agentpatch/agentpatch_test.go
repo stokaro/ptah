@@ -377,6 +377,63 @@ func TestPlanPatch_RefusesTheIntegrityFile(t *testing.T) {
 	c.Assert(plan, qt.IsNil)
 }
 
+// No class writes a migration integrity file, at any depth or spelling.
+func TestPlanPatch_RefusesAnIntegrityFileOfAnyClass(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+	}{
+		{name: "ptah.sum", path: "ptah.sum"},
+		{name: "atlas.sum", path: "atlas.sum"},
+		{name: "one level down", path: "migrations/ptah.sum"},
+		{name: "another case", path: "PTAH.SUM"},
+		{name: "a code point HFS+ ignores", path: "ptah\u200c.sum"},
+		{name: "a stream name", path: "ptah.sum::$DATA"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			scope := scopeWith(c, map[string]string{"users.sql": "CREATE TABLE users (id BIGINT);\n"})
+
+			plan, err := agentpatch.PlanPatch(scope, agentpatch.Patch{
+				Class:   agentpolicy.ClassSchema,
+				Changes: []agentpatch.Change{{Path: test.path, Operation: agentpatch.Create, Content: "forged\n"}},
+			})
+
+			c.Assert(err, qt.ErrorMatches, `invalid patch: .* is a migration integrity file, which no artifact class writes`)
+			c.Assert(plan, qt.IsNil)
+		})
+	}
+}
+
+// The reproduction from stokaro/ptah#7659 at the repository root: a schema
+// patch may not change the git configuration.
+func TestPlanPatch_RefusesTheGitConfiguration(t *testing.T) {
+	c := qt.New(t)
+	root := c.TempDir()
+	c.Assert(os.MkdirAll(filepath.Join(root, ".git"), 0o755), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(root, ".git", "config"), []byte("[core]\n"), 0o600), qt.IsNil)
+	workspace, err := agentworkspace.Open(agentworkspace.Config{
+		Root:    root,
+		Classes: map[agentpolicy.ArtifactClass]agentworkspace.ClassConfig{agentpolicy.ClassSchema: {Dir: ".", Writable: true}},
+		Dialect: "postgres",
+	})
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { c.Check(workspace.Close(), qt.IsNil) })
+	scope, err := workspace.Scope(agentpolicy.ClassSchema)
+	c.Assert(err, qt.IsNil)
+
+	plan, err := agentpatch.PlanPatch(scope, agentpatch.Patch{
+		Class: agentpolicy.ClassSchema,
+		Changes: []agentpatch.Change{{
+			Path: ".git/config", Operation: agentpatch.Update, Content: "[core]\n\tfsmonitor = \"id\"\n",
+		}},
+	})
+
+	c.Assert(err, qt.ErrorIs, agentworkspace.ErrUnsafePath)
+	c.Assert(plan, qt.IsNil)
+}
+
 func TestPatchID_IsTheEffectAndNotTheDescription(t *testing.T) {
 	// An approval binds to the patch id, so rewording a description must not
 	// mint a new identity and must not change an approved one.

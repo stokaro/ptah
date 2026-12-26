@@ -661,7 +661,7 @@ Eight reading tools, each forwarding to the operation that already owns the work
 | `schema_lineage` | which base columns feed each view column |
 | `search_docs` | what Ptah's own documentation says about a question, with the document and heading it came from |
 | `read_database` | the schema a live database currently holds |
-| `inference_plan` | what changing an embedding model would do, what blocks it, and what text would leave the database |
+| `inference_plan` | what changing an embedding model would do, what blocks it, and what text would leave the database; runs no SQL from the specification |
 | `inference_status` | how far a generation run has got, and why a cutover is blocked |
 
 Three of Ptah's own reading verbs are absent — `schema inspect`, `schema diff`
