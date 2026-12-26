@@ -538,12 +538,24 @@ func keepReferencedGeneratedEnums(enums []schemamodel.Enum, fields []schemamodel
 	// produces.
 	referenced := make(map[string]struct{})
 	for _, field := range fields {
-		referenced[field.Type] = struct{}{}
+		referenced[EnumReference(field.Type)] = struct{}{}
 	}
 	return keep(enums, func(enum schemamodel.Enum) bool {
 		_, ok := referenced[enum.Name]
 		return ok
 	})
+}
+
+// EnumReference is the name by which columnType names an enum, without the
+// schema a type written as b.mood carries. An enum is kept or left out by this
+// name, as [databaseEnumRef] gives it for a column read from a database, so an
+// enum of another schema with that name is kept beside the one that is meant.
+func EnumReference(columnType string) string {
+	ref, ok := tableref.Parse(columnType)
+	if !ok || !ref.Qualified {
+		return columnType
+	}
+	return ref.Name
 }
 
 func keepReferencedDatabaseEnums(enums []catalog.Enum, tables []catalog.Table) []catalog.Enum {

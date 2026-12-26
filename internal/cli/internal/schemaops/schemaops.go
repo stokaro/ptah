@@ -395,7 +395,7 @@ func FilterGeneratedTables(db *schemamodel.Database, ignoredTables []string) *sc
 			// intersects it with the declared enum names, so a type that names
 			// something else never matches. Enum identity is the declaration,
 			// not an "enum_" name prefix (stokaro/ptah#931 item 1).
-			ignoredEnumRefs[field.Type] = struct{}{}
+			ignoredEnumRefs[schemascope.EnumReference(field.Type)] = struct{}{}
 		}
 		return !ignore
 	})
@@ -566,7 +566,7 @@ func keepGeneratedEnums(enums []schemamodel.Enum, fields []schemamodel.Field, ig
 	// table still referenced (stokaro/ptah#931 item 1).
 	referenced := make(map[string]struct{})
 	for _, field := range fields {
-		referenced[field.Type] = struct{}{}
+		referenced[schemascope.EnumReference(field.Type)] = struct{}{}
 	}
 	return keep(enums, func(enum schemamodel.Enum) bool {
 		if _, stillReferenced := referenced[enum.Name]; stillReferenced {

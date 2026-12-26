@@ -60,6 +60,33 @@ func TestFilterGeneratedWithDefaultSchema_KeepsAnEnumWhateverItIsCalled(t *testi
 	}
 }
 
+// A column can name the schema of its type, as one read from a database does
+// beside a type of the same name in another schema. The name after the schema
+// is the enum's.
+func TestFilterGeneratedWithDefaultSchema_KeepsAnEnumAColumnNamesWithItsSchema(t *testing.T) {
+	tests := []struct {
+		name       string
+		enumSchema string
+	}{
+		{name: "an enum of the default schema"},
+		{name: "an enum that names the schema", enumSchema: "public"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := scopedEnumSchema("status_kind")
+			db.Enums[0].Schema = test.enumSchema
+			db.Fields[1].Type = "public.status_kind"
+
+			got, err := schemascope.FilterGeneratedWithDefaultSchema(t.Context(), selectext.None(), db, []string{"public"}, "public")
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got.Enums, qt.HasLen, 1)
+			c.Assert(got.Enums[0].Name, qt.Equals, "status_kind")
+		})
+	}
+}
+
 // TestFilterGeneratedWithDefaultSchema_DropsAnUnreferencedEnum is the inverse
 // control. Without it, "keep every enum" would satisfy the test above while
 // undoing the scoping this function exists to perform.
