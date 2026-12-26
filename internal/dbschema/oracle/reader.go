@@ -35,8 +35,10 @@ import (
 	"ptah.run/internal/oraclecollation"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/sqlrunner"
+	"ptah.run/internal/viewcheck"
 )
 
 // Reader reads schema information from Oracle databases.
@@ -1056,11 +1058,48 @@ FROM all_views v
 WHERE v.owner = :1
 ORDER BY v.view_name`
 
+// namedCheckOptionQuery reads the names an author gave the check option of a
+// view, WITH CHECK OPTION CONSTRAINT name. ALL_VIEWS keeps the option in the
+// text and leaves the name out.
+const namedCheckOptionQuery = `
+SELECT v.table_name, v.constraint_name
+FROM all_constraints v
+WHERE v.owner = :1 AND v.constraint_type = 'V' AND v.generated = 'USER NAME'`
+
+// readNamedCheckOptions maps each view whose check option has a name of the
+// author's to that name.
+func (r *Reader) readNamedCheckOptions(ctx context.Context) (map[string]string, error) {
+	rows, err := r.db.QueryContext(ctx, namedCheckOptionQuery, r.schema)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	names := make(map[string]string)
+	for rows.Next() {
+		var view, name string
+		if err := rows.Scan(&view, &name); err != nil {
+			return nil, err
+		}
+		names[view] = name
+	}
+	return names, rows.Err()
+}
+
 // readViews reads the views the connected schema owns, each named without the
 // schema, as [Reader.ReadSchemaContext] names every object of the account. The
 // body is the text the author wrote, and a relation it qualifies keeps its
 // schema.
+//
+// The text keeps the check option, which the model holds apart from the query.
+// Left in the body, a view declared with the option differs from the one it
+// created on every run. An option with a name of its own stays in the body,
+// name included, as the SQL parser leaves it there: the model has no place for
+// the name.
 func (r *Reader) readViews(ctx context.Context) ([]catalog.View, error) {
+	named, err := r.readNamedCheckOptions(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := r.db.QueryContext(ctx, viewQuery, r.schema)
 	if err != nil {
 		return nil, err
@@ -1075,6 +1114,13 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, error) {
 			return nil, err
 		}
 		view.Body = strings.TrimSpace(body.String)
+		query, withCheck, _ := viewcheck.Split(view.Body, platform.Oracle)
+		switch name := named[view.Name]; {
+		case withCheck && name != "":
+			view.Body += " CONSTRAINT " + sqlident.ModelIdent(platform.Oracle, sqlident.CatalogName(platform.Oracle, name))
+		case withCheck:
+			view.Body, view.CheckOption = query, "CASCADED"
+		}
 		views = append(views, view)
 	}
 	return views, rows.Err()

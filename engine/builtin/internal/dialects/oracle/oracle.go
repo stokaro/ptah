@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
+	"ptah.run/engine/builtin/internal/dialects/internal/viewbody"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
 	"ptah.run/internal/oraclephysical"
 	"ptah.run/internal/renderdiag"
@@ -697,10 +698,7 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 		create = "CREATE OR REPLACE VIEW"
 	}
 	r.w.WriteLinef("%s %s AS", create, escapeQualifiedIdentifier(node.Name))
-	r.w.WriteLine(strings.TrimSpace(node.Body))
-	if node.WithCheck {
-		r.w.WriteLine("WITH CHECK OPTION")
-	}
+	r.w.WriteLine(viewbody.Text(node.Body, node, DialectName))
 	r.w.WriteLine(";")
 	return nil
 }

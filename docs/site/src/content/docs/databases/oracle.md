@@ -626,6 +626,15 @@ Oracle checks a view's query when it creates the view, so Ptah creates each
 view after the views it reads and refuses views that read one another. The
 [MySQL page](../mysql/#views-that-read-other-views) says what counts as a read.
 
+## Views with a check option
+
+`WITH CHECK OPTION` at the end of a view's query, or `with_check: true` in YAML,
+makes Oracle refuse a row written through the view that the view does not show.
+Oracle keeps the clause in the text of the view, and Ptah reads it back as the
+view's check option, so a second plan is empty. A name given to the option,
+`WITH CHECK OPTION CONSTRAINT name`, is not in that text: Ptah reads it from
+`ALL_CONSTRAINTS` and keeps it. `WITH READ ONLY` is kept as part of the query.
+
 ## Unique keys
 
 A column gains its `UNIQUE` with `MODIFY (a ... UNIQUE)` and loses it with

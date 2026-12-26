@@ -7,6 +7,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/catalog"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/dbschema/oracle"
 )
@@ -53,4 +54,38 @@ func TestReader_ReadsALongTextWhole(t *testing.T) {
 		}
 	}
 	c.Assert(checks, qt.DeepEquals, map[string]string{"T2_CK": condition})
+}
+
+// TestReader_SplitsTheCheckOptionFromAView reads the check option Oracle keeps
+// in the text of a view as the view's own, so the view compares equal to the
+// declaration that created it. WITH READ ONLY has no place of its own in the
+// model and stays in the body, and so does an option whose constraint the
+// author named: the text leaves the name out, and the catalog keeps it.
+func TestReader_SplitsTheCheckOptionFromAView(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(c, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+		result, err := accountCatalog(query, args)
+		switch folded := strings.ToLower(query); {
+		case strings.Contains(folded, "from all_views"):
+			result.Rows = [][]driver.Value{
+				{"V", "SELECT id FROM t WHERE id > 0\nWITH CHECK OPTION"},
+				{"W", "SELECT id FROM t WITH READ ONLY"},
+				{"X", "SELECT id FROM t WITH CHECK OPTION"},
+				{"Y", "SELECT id FROM t WITH CHECK OPTION"},
+			}
+		case strings.Contains(folded, "v.constraint_type = 'v'"):
+			return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "CONSTRAINT_NAME"}, Rows: [][]driver.Value{{"X", "X_CK"}, {"Y", "yCk"}}}, nil
+		}
+		return result, err
+	})
+
+	read, err := oracle.NewOracleReader(db.SQL, "APP").ReadSchemaContext(c.Context())
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(read.Views, qt.DeepEquals, []catalog.View{
+		{Name: "V", Body: "SELECT id FROM t WHERE id > 0", CheckOption: "CASCADED"},
+		{Name: "W", Body: "SELECT id FROM t WITH READ ONLY"},
+		{Name: "X", Body: "SELECT id FROM t WITH CHECK OPTION CONSTRAINT X_CK"},
+		{Name: "Y", Body: `SELECT id FROM t WITH CHECK OPTION CONSTRAINT "yCk"`},
+	})
 }

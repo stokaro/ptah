@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
+	"ptah.run/engine/builtin/internal/dialects/internal/viewbody"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
 	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/mssqlplacement"
@@ -937,10 +938,7 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 		create = "CREATE OR ALTER VIEW"
 	}
 	r.w.WriteLinef("%s %s%s AS", create, escapeQualifiedIdentifier(node.Name), viewAttributeClause(node.Attributes))
-	r.w.WriteLine(strings.TrimSpace(node.Body))
-	if node.WithCheck {
-		r.w.WriteLine("WITH CHECK OPTION")
-	}
+	r.w.WriteLine(viewbody.Text(node.Body, node, DialectName))
 	r.w.WriteLine(";")
 	return nil
 }

@@ -19,6 +19,7 @@ import (
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
 	"ptah.run/engine/builtin/internal/dialects/internal/nodedispatch"
+	"ptah.run/engine/builtin/internal/dialects/internal/viewbody"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
 	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/notnullfill"
@@ -3288,20 +3289,7 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 	}
 	target := r.escapeQualifiedIdentifier(node.Name)
 	r.w.WriteLinef("%s %s%s AS", create, target, options)
-	body := strings.TrimSpace(node.Body)
-	if node.WithCheck {
-		// The check option is part of the statement the body ends, so a
-		// body that keeps its closing semicolon, as pg_get_viewdef writes
-		// it, would leave the clause a statement of its own.
-		body = strings.TrimSpace(strings.TrimSuffix(body, ";"))
-	}
-	r.w.WriteLine(body)
-	switch {
-	case node.WithCheck && node.LocalCheck:
-		r.w.WriteLine("WITH LOCAL CHECK OPTION")
-	case node.WithCheck:
-		r.w.WriteLine("WITH CHECK OPTION")
-	}
+	r.w.WriteLine(viewbody.Text(node.Body, node, r.dialect))
 	r.w.WriteLine(";")
 	r.writeCreatedObjectComment(ast.CommentedView, target, node.Name, node.Comment)
 	return r.writeOwner(objectowner.View, node.Name, node.Owner)

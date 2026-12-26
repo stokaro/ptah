@@ -676,23 +676,10 @@ func escapeStringLiteral(s string) string {
 // name the comparison spelled that way (sqlident.CatalogName): a table created
 // as "orders" is stored as orders, which no bare spelling reaches. It stays
 // quoted, so a DROP names that table rather than ORDERS, which is a different
-// table or none at all (stokaro/ptah#6243). A quoted name that is its own fold,
-// such as "ORDERS", is written bare.
-//
-// Such a name may arrive quoted twice, `"""orders"""`, when a qualified name
-// was built with tableref.Canonical, which quotes a part holding a quote so
-// that it parses back. Oracle refuses a double quote inside a name, so a name
-// that is still quoted once its quotes are removed is that spelling, and it is
-// read as `"orders"`.
+// table or none at all (stokaro/ptah#6243). [sqlident.ModelIdent] holds the
+// rule, which the other writers of Oracle names read too.
 func escapeIdentifier(identifier string) string {
-	name := unquoteIdentifier(identifier)
-	for name != identifier && quotedOnce(name) {
-		identifier, name = name, unquoteIdentifier(name)
-	}
-	if name != identifier && sqlident.CatalogName(platform.Oracle, name) != name {
-		return sqlident.Quote(platform.Oracle, name)
-	}
-	return sqlident.Ident(platform.Oracle, name)
+	return sqlident.ModelIdent(platform.Oracle, identifier)
 }
 
 // quotedOnce reports whether name is a double-quoted identifier.
