@@ -239,14 +239,20 @@ func countConstraint(counts map[string]int, constraint schemamodel.Constraint) {
 	}
 }
 
-// inlineUniqueColumn leaves a single-column key in the compact spelling its
-// generated name permits. A captured clustering facet keeps the key an
-// explicit constraint in SQL and HCL. DBML cannot write that layout, and
-// rendering it as an Indexes entry would also change the constraint into a
-// standalone index.
+// inlineUniqueColumn names the column that carries a single-column key in the
+// compact spelling, where the name of the key is the one that spelling gives.
+//
+// It is asked for a key that holds a part DBML cannot write: a captured
+// clustering layout, or an INCLUDE list. SQL and HCL state such a key as a
+// constraint. An Indexes entry would turn it into a standalone index, and an
+// apply of the document to its own database would replace the key. A column's
+// key says nothing about either part, so the live key stays.
 func inlineUniqueColumn(table schemamodel.Table, constraint schemamodel.Constraint) string {
 	layout, _ := mssqlkey.Layout(constraint.Facets)
-	if layout == "" || !constraint.Facets.Without(mssqlkey.Kind).IsZero() ||
+	if layout == "" && len(constraint.IncludeColumns) == 0 {
+		return ""
+	}
+	if !constraint.Facets.Without(mssqlkey.Kind).IsZero() ||
 		len(constraint.Columns) != 1 || constraint.Deferrable || constraint.NullsDistinct != nil {
 		return ""
 	}
