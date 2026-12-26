@@ -153,7 +153,13 @@ derive the same Go name and file name: PostgreSQL keeps `"Docs"` and `docs`
 apart, and both derive the struct `Docs` and the file `<schema>_docs.go`. The
 table whose schema-qualified name sorts second in byte order then takes a
 numbered name, the struct `Docs2` in `<schema>_docs2.go`, so each table keeps
-its own columns and its own file.
+its own columns and its own file. The same holds for `foo_a` and `foo.a`, and
+for a table and an enum that derive one Go name.
+
+A name that holds a dot is written as one quoted identifier. The table
+`x_linux.v2` becomes `name="\"x_linux.v2\""`, because a bare dot separates a
+schema from a name. An enum of another schema carries the schema in its name,
+such as `name="app.mood"`.
 
 A file name also takes a number when the plain one would hide the file. Ptah
 and the Go toolchain skip a file that ends in `_test.go`, and Go compiles a file

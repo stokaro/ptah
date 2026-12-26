@@ -44,8 +44,9 @@ INSERT INTO x_windows_amd64 (id, note) VALUES (1, 'x_windows_amd64');`)
 	c.Assert(notesOf(c, dbPath), qt.DeepEquals, []string{"build_linux", "load_test", "load_test2", "x_windows_amd64"})
 }
 
-// runNative runs the native command tree and requires it to succeed.
-func runNative(c *qt.C, args ...string) {
+// runNative runs the native command tree, requires it to succeed and returns
+// its output.
+func runNative(c *qt.C, args ...string) string {
 	c.Helper()
 	cmd := root.NewRootCommand()
 	var out bytes.Buffer
@@ -53,6 +54,7 @@ func runNative(c *qt.C, args ...string) {
 	cmd.SetErr(&out)
 	cmd.SetArgs(args)
 	c.Assert(cmd.ExecuteContext(c.Context()), qt.IsNil, qt.Commentf("%v:\n%s", args, out.String()))
+	return out.String()
 }
 
 // notesOf returns the note every table of the fixture holds, in order.

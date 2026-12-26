@@ -40,6 +40,9 @@ func TestQualifiedTypeName_NamesTheReportedType(t *testing.T) {
 		{name: "quoted parts", declared: `"s"."mood"`, reported: "s.mood"},
 		{name: "an array", declared: `"s_types".mood[]`, reported: "s_types.mood[]"},
 		{name: "unquoted case folds", declared: "S.Mood", reported: "mood", reportedSchema: "s"},
+		{name: "a dot in the name", declared: `"mood.v"`, reported: "mood.v", reportedSchema: "s"},
+		{name: "a dot in the name, qualified", declared: `"s"."mood.v"`, reported: "mood.v", reportedSchema: "s"},
+		{name: "an array of a type with a dot in its name", declared: `"mood.v"[]`, reported: `"mood.v"[]`, reportedSchema: "s"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -62,6 +65,7 @@ func TestQualifiedTypeName_ADifferentTypeStillPlans(t *testing.T) {
 		{name: "a schema nothing reports", declared: "a.mood", reported: "mood"},
 		{name: "another name", declared: "s.mood", reported: "s.feeling"},
 		{name: "an array against its element", declared: "s.mood[]", reported: "s.mood"},
+		{name: "a quoted dot against a schema", declared: `"mood.v"`, reported: "v", reportedSchema: "mood"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -40,6 +40,11 @@ func TestRefuseOutsideDatabase_FailurePath(t *testing.T) {
 			wantErr: `view "other.v" is in database "other", .*`,
 		},
 		{
+			name:    "a view with a dot in its name",
+			desired: schemamodel.Database{Views: []schemamodel.View{{Name: `other."v.x"`}}},
+			wantErr: `view "other.\\"v.x\\"" is in database "other", .*`,
+		},
+		{
 			name:    "a routine",
 			desired: schemamodel.Database{Functions: []schemamodel.Function{{Name: "other.f"}}},
 			wantErr: `routine "other.f" is in database "other", .*`,
@@ -166,6 +171,14 @@ func TestRefuseOutsideDatabase_HappyPath(t *testing.T) {
 					{Role: "r", Privileges: []string{"SELECT"}, OnDatabase: true},
 				},
 				RevokedGrants: []schemamodel.Grant{{Role: "r", Privileges: []string{"INSERT"}, OnTable: "app.t"}},
+			}},
+		{name: "names that hold a dot", dialect: platform.MySQL, limit: "app",
+			desired: schemamodel.Database{
+				Tables:    []schemamodel.Table{{Name: "t.x"}},
+				Views:     []schemamodel.View{{Name: `"v.x"`}},
+				Functions: []schemamodel.Function{{Name: `"f.x"`}, {Name: `app."g.x"`}},
+				Triggers:  []schemamodel.Trigger{{Name: "tr.x", Table: `"t.x"`}},
+				Grants:    []schemamodel.Grant{{Role: "r", Privileges: []string{"SELECT"}, OnTable: `"t.x"`}},
 			}},
 		{name: "a grant on another database over a whole server", dialect: platform.MySQL, limit: "",
 			desired: schemamodel.Database{Grants: []schemamodel.Grant{{Role: "r", Privileges: []string{"SELECT"}, OnSchema: "other"}}}},
