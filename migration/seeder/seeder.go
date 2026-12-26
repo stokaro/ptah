@@ -262,7 +262,9 @@ func ValidateOptions(opts Options) error {
 // together with the row that records it, run again when YDB aborts it for a
 // conflicting transaction, and a file holding a statement YDB runs only
 // outside a transaction -- a scheme statement, or BATCH UPDATE and BATCH
-// DELETE -- is refused before it runs. A connection whose owner runs seed
+// DELETE -- is refused before it runs. So is a SQL Server file that leaves
+// untold where the body of a procedure or a trigger ends; see
+// [sqlutil.VerifyRoutineBodiesEnd]. A connection whose owner runs seed
 // files itself (dbschema.DatabaseConnection.Seeds), an executable provider's
 // session, runs each file through that service, which keeps its own ledger
 // and creates it, so Apply creates no tracker table there. A seed already
@@ -346,6 +348,12 @@ func applySeed(ctx context.Context, conn *dbschema.DatabaseConnection, fsys fs.F
 		return applySeedByOwner(ctx, conn, dataext.Seed{
 			Path: seed.Path, Filename: seed.Filename, Checksum: seed.Checksum, Text: string(data), Env: opts.Env,
 		}, opts)
+	}
+	// A SQL Server file that leaves untold where a routine's body ends would
+	// have the statement after the routine stored in the body, and the seed
+	// recorded.
+	if err := sqlutil.VerifyRoutineBodiesEnd(string(data), conn.Info().Dialect); err != nil {
+		return fmt.Errorf("apply seed %s: %w", seed.Filename, err)
 	}
 	// Split with the connection's dialect so a semicolon inside a backslash-
 	// escaped string literal (valid on MySQL/MariaDB/ClickHouse) is not

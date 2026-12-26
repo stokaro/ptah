@@ -117,7 +117,7 @@ env:
 | `migration.dir` | Default migrations directory |
 | `migration.format` | Migration directory format: `auto`, `ptah`, or `atlas` |
 | `migration.revisions_schema` | Migration metadata schema |
-| `migration.revisions_table` | Migration metadata table |
+| `migration.revisions_table` | Migration metadata table; the commands that compare a schema with a database leave it out of the comparison |
 | `migration.revision_format` | Revision table layout: `ptah` or `atlas` |
 | `migration.lock_timeout` | Default per-migration lock timeout; on MySQL and MariaDB it bounds row-lock and metadata-lock waits; refused on YDB, where no statement waits for a lock |
 | `migration.statement_timeout` | Default per-migration statement timeout; on YDB the provider puts it as a deadline on each query of the migration |

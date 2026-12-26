@@ -153,13 +153,6 @@ func TestRead_KeyColumnsInAnotherCase_HappyPath(t *testing.T) {
 			want:    []string{"t UNIQUE [v] include [id]", "t primary [id] key [id]"},
 		},
 		{
-			// A ClickHouse sorting key lists expressions, kept as written.
-			name:    "a ClickHouse key over an expression",
-			dialect: platform.ClickHouse,
-			sql:     "CREATE TABLE t (d Date, id UInt64, PRIMARY KEY (id, toYYYYMM(d))) ENGINE = MergeTree;",
-			want:    []string{"t primary [] key [id toYYYYMM]"},
-		},
-		{
 			name:    "a MySQL unique key over an expression",
 			dialect: platform.MySQL,
 			sql:     "CREATE TABLE t (id int, v text, UNIQUE KEY u ((lower(v)), ID));",
@@ -178,6 +171,41 @@ func TestRead_KeyColumnsInAnotherCase_HappyPath(t *testing.T) {
 			database := readModel(c, test.dialect, test.sql)
 
 			c.Assert(keyShape(database), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// A ClickHouse key lists expressions. It sorts the table where the statement
+// has no ORDER BY, and is the PRIMARY KEY clause beside one.
+func TestRead_ClickHouseKeyOverAnExpression_HappyPath(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		sql  string
+		want map[string]string
+	}{
+		{
+			name: "with no ORDER BY",
+			sql:  "CREATE TABLE t (d Date, id UInt64, PRIMARY KEY (id, toYYYYMM(d))) ENGINE = MergeTree;",
+			want: map[string]string{"engine": "MergeTree", "order_by": "(id, toYYYYMM(d))"},
+		},
+		{
+			name: "beside an ORDER BY",
+			sql:  "CREATE TABLE t (d Date, id UInt64, PRIMARY KEY (toYYYYMM(d))) ENGINE = MergeTree ORDER BY (toYYYYMM(d), id);",
+			want: map[string]string{"engine": "MergeTree", "order_by": "(toYYYYMM(d), id)", "primary_key": "(toYYYYMM(d))"},
+		},
+		{
+			name: "over quoted names",
+			sql:  "CREATE TABLE t (`the day` Date, `the id` UInt64, PRIMARY KEY (`the id`, toYYYYMM(`the day`))) ENGINE = MergeTree;",
+			want: map[string]string{"engine": "MergeTree", "order_by": "(`the id`, toYYYYMM(`the day`))"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			database := readModel(c, platform.ClickHouse, test.sql)
+
+			c.Assert(database.Tables[0].Overrides[platform.ClickHouse], qt.DeepEquals, test.want)
+			c.Assert(keyShape(database), qt.HasLen, 0)
 		})
 	}
 }

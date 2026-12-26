@@ -71,7 +71,7 @@ func RefuseUnsupported(target string, caps capability.Capabilities, value *pgpub
 func renderOperation(_ renderer.ExtensionContext, value *pgpublication.Operation) ([]string, error) {
 	name := quote(value.Name)
 	switch value.Action {
-	case pgpublication.Drop:
+	case pgpublication.Drop, pgpublication.DropForRebuild:
 		if value.IfExists {
 			return []string{"DROP PUBLICATION IF EXISTS " + name + ";"}, nil
 		}

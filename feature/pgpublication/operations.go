@@ -20,6 +20,10 @@ const (
 	// Drop renders DROP PUBLICATION, with IF EXISTS where the operation names
 	// it.
 	Drop Action = "drop"
+	// DropForRebuild renders the DROP PUBLICATION of a publication that the
+	// next operation creates again, which is how a publication takes another
+	// membership form.
+	DropForRebuild Action = "drop-for-rebuild"
 	// AddMembers renders ALTER PUBLICATION ... ADD with the operation's
 	// tables and schemas.
 	AddMembers Action = "add-members"
@@ -127,7 +131,7 @@ func (v *Operation) validateAction() error {
 	switch v.Action {
 	case Create:
 		return nil
-	case Drop:
+	case Drop, DropForRebuild:
 		if members || options {
 			return fmt.Errorf("%w: a publication drop names its publication and nothing else", schemaext.ErrInvalidValue)
 		}
@@ -169,6 +173,9 @@ func (v *Operation) Effect() schemaext.Effect {
 		return schemaext.Effect{Impact: schemaext.Additive, Reason: "creates a publication; no consumer reads it until a subscription does"}
 	case Drop:
 		return schemaext.Effect{Impact: schemaext.Destructive, Reason: "DROP PUBLICATION stops logical replication to every subscriber that reads the publication"}
+	case DropForRebuild:
+		return schemaext.Effect{Impact: schemaext.Behavioral,
+			Reason: "drops the publication, which the plan creates again in another membership form; its subscribers miss the changes made in between"}
 	case AddMembers:
 		return schemaext.Effect{Impact: schemaext.Behavioral, Reason: "publishes more tables to the publication's subscribers"}
 	case DropMembers:
@@ -187,7 +194,7 @@ func (v *Operation) SchemaChange() ast.ExtensionChange {
 	switch v.Action {
 	case Create:
 		return ast.ExtensionChange{Action: ast.ExtensionAdd, Name: v.Name}
-	case Drop:
+	case Drop, DropForRebuild:
 		return ast.ExtensionChange{Action: ast.ExtensionDrop, Name: v.Name}
 	default:
 		return ast.ExtensionChange{Action: ast.ExtensionModify, Name: v.Name}
@@ -209,7 +216,7 @@ func OperationCodecs() []schemaext.Codec {
 		Definition: json.RawMessage(`{"type":"object","required":["name","action","all_tables","tables","schemas","publish",` +
 			`"via_partition_root","generated_columns","owner","if_exists"],"additionalProperties":false,"properties":{` +
 			`"name":{"type":"string","minLength":1},` +
-			`"action":{"enum":["create","drop","add-members","drop-members","set-members","set-options","set-owner"]},"all_tables":{"type":"boolean"},` +
+			`"action":{"enum":["create","drop","drop-for-rebuild","add-members","drop-members","set-members","set-options","set-owner"]},"all_tables":{"type":"boolean"},` +
 			`"tables":{"anyOf":[{"type":"null"},{"type":"array","items":` + operationMemberDefinition + `}]},` +
 			`"schemas":{"anyOf":[{"type":"null"},{"type":"array","items":{"type":"string","minLength":1}}]},` +
 			`"publish":{"anyOf":[{"type":"null"},` + publishDefinition + `]},"via_partition_root":{"type":"boolean"},` +

@@ -225,7 +225,14 @@ func TestIfExistsDrop_NamesItsInputOnlyWhereTheStateDecides(t *testing.T) {
 			want: []string{"destructive/drop-table", "rollout/drop-table"},
 		},
 		{name: "a table the file created", second: "CREATE TABLE t (a int);\nDROP TABLE IF EXISTS t;\n", want: nil},
-		{name: "after a DO block", second: "DO $$ BEGIN NULL; END $$;\nDROP TABLE IF EXISTS missing;\n", want: nil},
+		{
+			name: "after a DO block that was read", second: "DO $$ BEGIN NULL; END $$;\nDROP TABLE IF EXISTS missing;\n",
+			want: []string{"destructive/drop-table", "rollout/drop-table"},
+		},
+		{
+			name: "after a DO block that builds its SQL", second: "DO $$ BEGIN EXECUTE (SELECT body FROM todo); END $$;\nDROP TABLE IF EXISTS missing;\n",
+			want: nil,
+		},
 		{
 			name: "a CREATE TABLE IF NOT EXISTS of a table the file drops", second: "CREATE TABLE IF NOT EXISTS t (a int);\nDROP TABLE t;\n",
 			want: []string{"destructive/drop-table", "rollout/drop-table"},

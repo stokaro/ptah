@@ -98,7 +98,7 @@ func clickHouse() descriptor.Dialect {
 				"with the materialized _block_number column, which a statement cannot declare; use " +
 				"ALTER TABLE … UPDATE, or enable enable_block_number_column on the table",
 		},
-		Scripts:    descriptor.Scripts{ClientDelimiters: true},
+		Scripts:    descriptor.Scripts{ClientDelimiters: true, Bodies: descriptor.BodiesNone},
 		Statements: descriptor.Statements{DropTableReachesViews: true},
 
 		// Migrations: what the migrator reads.
@@ -158,14 +158,12 @@ func clickHouse() descriptor.Dialect {
 		// Lint: what migration lint reads.
 		Lint: descriptor.Lint{
 			Analyzed: true,
-			// Lint reads comments, strings and names as the migrator splits
-			// them: nested block comments, line comments that end at a line
-			// feed, typographic quotes and heredocs.
-			Scanner: "lexer",
 			NotNullConsequence: "ClickHouse runs the change as a mutation that fails on the first NULL (CANNOT_INSERT_NULL_IN_ORDINARY_COLUMN) and " +
 				"stays unfinished while the column is already declared non-Nullable, so every read of the table fails with the same " +
 				"error until the mutation is killed and the column modified back to Nullable; a DEFAULT in the clause does not rescue the NULL",
 			NotNullByType: true,
+			// The change runs on every server of the cluster.
+			AlterTableOptions: []string{"ON CLUSTER ?"},
 		},
 
 		// Dev databases. The server takes no advisory lock Ptah can hold, so runs on

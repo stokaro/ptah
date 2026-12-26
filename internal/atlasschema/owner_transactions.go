@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
+	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/internal/planeffect"
 	"ptah.run/internal/rolepassword"
@@ -56,6 +57,8 @@ func checkOwnerTransactionsOpening(requirements [][]plangraph.Transaction, mode 
 // PreflightExecution checks the prepared operation requirements before rehearsal
 // or confirmation. Changed SQL needs a fresh owner assessment when the original
 // plan carries owner requirements; retaining its old facts would judge other SQL.
+// Changed SQL Server text that leaves untold where a routine's body ends is
+// refused too, since the server would take the statement after it into the body.
 func (p ApplyRuntimePlan) PreflightExecution(sqlText string) error {
 	original, err := p.SQL()
 	if err != nil {
@@ -66,6 +69,11 @@ func (p ApplyRuntimePlan) PreflightExecution(sqlText string) error {
 	}
 	if sqlText != original && p.HasInputReferences() {
 		return fmt.Errorf("%w: edited SQL with approved execution inputs needs a new provider plan", ptaherr.ErrUnsupportedFeature)
+	}
+	if sqlText != original {
+		if err := sqlutil.VerifyRoutineBodiesEnd(sqlText, p.plan.target); err != nil {
+			return fmt.Errorf("edited SQL: %w", err)
+		}
 	}
 	if err := checkOwnerTransactions(p.plan.transactions, p.txMode, p.conn); err != nil {
 		return err

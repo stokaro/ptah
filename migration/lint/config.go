@@ -385,6 +385,10 @@ var DefaultGateRules = []string{
 	"destructive/remove-enum-value",
 	"destructive/drop-object",
 	"destructive/truncate-table",
+	"destructive/delete-rows",
+	"destructive/clear-column",
+	"destructive/drop-partition",
+	"destructive/drop-system-versioning",
 	"security/disable-row-level-security",
 	"security/no-force-row-level-security",
 }

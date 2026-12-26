@@ -76,7 +76,7 @@ func resolveKeyColumns(statement, key, sourcePlatform string, columns, declared 
 // resolvePrimaryKeyColumns resolves the columns of table's primary key and of
 // its INCLUDE list. An expression in the key list, such as `lower(v)`, is not a
 // column and is refused, except where the key is made of expressions, as on
-// ClickHouse; such a key is kept as written.
+// ClickHouse; see [declareKeyExpressions].
 func resolvePrimaryKeyColumns(statement, sourcePlatform string, table *schemamodel.Table, declared []string) error {
 	for _, part := range table.PrimaryKeyParts {
 		// A MySQL prefix length is a number; anything else is a call.
@@ -84,6 +84,7 @@ func resolvePrimaryKeyColumns(statement, sourcePlatform string, table *schemamod
 			continue
 		}
 		if factsOf(sourcePlatform).keyExpressions {
+			declareKeyExpressions(sourcePlatform, table)
 			return nil
 		}
 		return fmt.Errorf("%s: PRIMARY KEY lists %s(%s), which is not a column", statement, part.Name, part.Prefix)
@@ -102,6 +103,46 @@ func resolvePrimaryKeyColumns(statement, sourcePlatform string, table *schemamod
 		table.PrimaryKeyParts[i].Name = name[0]
 	}
 	return nil
+}
+
+// declareKeyExpressions moves a primary key that lists an expression from the
+// key columns of table, which hold names only, to the clause that holds
+// expressions: PRIMARY KEY where the table states a sorting key, and ORDER BY
+// where it states none, since ClickHouse sorts such a table by its primary key.
+func declareKeyExpressions(sourcePlatform string, table *schemamodel.Table) {
+	parts := make([]string, 0, len(table.PrimaryKeyParts))
+	for _, part := range table.PrimaryKeyParts {
+		text := keyExpressionName(part.Name)
+		if part.Prefix != "" {
+			// The parser keeps the argument as the file quotes it.
+			text += "(" + part.Prefix + ")"
+		}
+		parts = append(parts, text)
+	}
+	if table.Overrides == nil {
+		table.Overrides = make(map[string]map[string]string)
+	}
+	if table.Overrides[sourcePlatform] == nil {
+		table.Overrides[sourcePlatform] = make(map[string]string)
+	}
+	clause := "order_by"
+	if table.Overrides[sourcePlatform][clause] != "" {
+		clause = "primary_key"
+	}
+	table.Overrides[sourcePlatform][clause] = "(" + strings.Join(parts, ", ") + ")"
+	table.PrimaryKey, table.PrimaryKeyParts = nil, nil
+}
+
+// keyExpressionName writes the name of a column or a function inside a key
+// expression, in backquotes unless it is a plain word.
+func keyExpressionName(name string) string {
+	special := func(r rune) bool {
+		return r != '_' && (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z')
+	}
+	if name != "" && (name[0] < '0' || name[0] > '9') && !strings.ContainsFunc(name, special) {
+		return name
+	}
+	return "`" + strings.ReplaceAll(strings.ReplaceAll(name, `\`, `\\`), "`", "\\`") + "`"
 }
 
 // resolveConstraintColumns resolves the columns a UNIQUE or FOREIGN KEY

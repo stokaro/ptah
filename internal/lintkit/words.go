@@ -80,6 +80,25 @@ func IsCreateIndex(w []string) bool {
 	return j < len(w) && w[j] == "INDEX"
 }
 
+// CreatesIndex reports a CREATE INDEX w, with any of the words that may stand
+// between CREATE and INDEX: UNIQUE, CLUSTERED, NONCLUSTERED, FULLTEXT,
+// SPATIAL or BITMAP.
+func CreatesIndex(w []string) bool {
+	if !HasWordPrefix(w, "CREATE") {
+		return false
+	}
+	for _, word := range w[1:] {
+		switch word {
+		case "INDEX":
+			return true
+		case "UNIQUE", "CLUSTERED", "NONCLUSTERED", "FULLTEXT", "SPATIAL", "BITMAP":
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 // HasWordPrefix reports whether the word sequence starts with the given words.
 func HasWordPrefix(w []string, prefix ...string) bool {
 	if len(w) < len(prefix) {
@@ -142,11 +161,16 @@ func SkipIfExists(w []string, j int) int {
 }
 
 // ClauseStarts returns the word indices where the clauses of an ALTER TABLE
-// statement begin: the first word after the table reference and each word
+// statement begin: the first word after the table reference and the options an
+// engine takes there ([descriptor.Lint.AlterTableOptions]), and each word
 // after a top-level comma. Commas inside parentheses (type parameters,
 // expressions) do not start a clause. Anchoring scans to clause heads keeps
 // clause keywords (DROP, MODIFY, RENAME, ...) from being confused with
 // column names appearing mid-clause, e.g. ADD COLUMN modify TEXT.
+//
+// ClickHouse also takes a clause in parentheses of its own, as in `ALTER TABLE
+// t (ADD COLUMN a Int8), (DROP COLUMN b)`. Such a clause starts at the word
+// after its parenthesis.
 func ClauseStarts(w []string) []int {
 	j := 2
 	// PostgreSQL grammar: ALTER TABLE [ IF EXISTS ] [ ONLY ] name [ * ].
@@ -167,8 +191,9 @@ func ClauseStarts(w []string) []int {
 		if j < len(w) && w[j] == "*" {
 			j++ // postgres: name * (include descendant tables)
 		}
+		j = skipAlterTableOptions(w, j)
 	}
-	starts := []int{j}
+	starts := []int{pastOpening(w, j)}
 	depth := 0
 	for k := j; k < len(w); k++ {
 		switch w[k] {
@@ -180,11 +205,19 @@ func ClauseStarts(w []string) []int {
 			}
 		case ",":
 			if depth == 0 {
-				starts = append(starts, k+1)
+				starts = append(starts, pastOpening(w, k+1))
 			}
 		}
 	}
 	return starts
+}
+
+// pastOpening returns the index after a parenthesis at w[at], or at.
+func pastOpening(w []string, at int) int {
+	if at < len(w) && w[at] == "(" {
+		return at + 1
+	}
+	return at
 }
 
 // ScanDropClause reports whether any clause of an ALTER TABLE statement begins
@@ -259,7 +292,9 @@ func SkipIfNotExists(w []string, j int) int {
 }
 
 // ClauseEnd returns the position of the comma that ends the clause starting
-// at start, outside parentheses, or the end of the words.
+// at start, or of the parenthesis that closes around it, and the end of the
+// words where neither follows. Commas inside the clause's own parentheses end
+// nothing.
 func ClauseEnd(w []string, start int) int {
 	depth := 0
 	for i := start; i < len(w); i++ {
@@ -267,9 +302,10 @@ func ClauseEnd(w []string, start int) int {
 		case "(":
 			depth++
 		case ")":
-			if depth > 0 {
-				depth--
+			if depth == 0 {
+				return i
 			}
+			depth--
 		case ",":
 			if depth == 0 {
 				return i
@@ -402,7 +438,7 @@ func createdTableAt(w, sourceWords []string) (TableReference, int) {
 // TableRefAt reads a possibly schema-qualified table reference at w[j] and
 // returns separate display and comparison forms plus the index past its end.
 func TableRefAt(w, sourceWords []string, j int) (TableReference, int) {
-	identifier, next, ok := IdentifierAt(w, sourceWords, j)
+	identifier, next, ok := tablePartAt(w, sourceWords, j)
 	if !ok {
 		return TableReference{}, j
 	}
@@ -410,7 +446,12 @@ func TableRefAt(w, sourceWords []string, j int) (TableReference, int) {
 	normalizedParts := []string{identifier.Normalized}
 	j = next
 	for j < len(w) && w[j] == "." {
-		identifier, next, ok = IdentifierAt(w, sourceWords, j+1)
+		// SQL Server's `db..t` leaves the schema out.
+		if HasWordPrefix(w[j:], ".", ".") {
+			displayParts, normalizedParts = append(displayParts, ""), append(normalizedParts, "")
+			j++
+		}
+		identifier, next, ok = tablePartAt(w, sourceWords, j+1)
 		if !ok {
 			break
 		}
@@ -422,6 +463,19 @@ func TableRefAt(w, sourceWords []string, j int) (TableReference, int) {
 		Name:       strings.Join(displayParts, "."),
 		Normalized: strings.Join(normalizedParts, "."),
 	}, j
+}
+
+// tablePartAt is [IdentifierAt] for one part of a table's name, which may also
+// be SQL Server's temporary table #t or ##t, or its table variable @t.
+func tablePartAt(w, sourceWords []string, index int) (TableReference, int, bool) {
+	switch {
+	case index < len(w) && len(w[index]) > 1 && w[index][0] == '#':
+		return TableReference{Name: SourceWordAt(w, sourceWords, index), Normalized: w[index]}, index + 1, true
+	case index+1 < len(w) && w[index] == "@" && IdentLike(w[index+1]):
+		return TableReference{Name: "@" + SourceWordAt(w, sourceWords, index+1), Normalized: "@" + w[index+1]}, index + 2, true
+	default:
+		return IdentifierAt(w, sourceWords, index)
+	}
 }
 
 // IdentifierAt reads one identifier at index: a bare or quoted word, or a
@@ -613,13 +667,14 @@ func ParseTypeParams(words []string, j int) ([]int, int, bool) {
 
 // ClauseEndFrom is the end of the clause a word index sits in.
 func ClauseEndFrom(w []string, index int) int {
-	end := len(w)
+	in := 0
 	for _, start := range ClauseStarts(w) {
 		if start > index {
-			end = min(end, start-1)
+			break
 		}
+		in = start
 	}
-	return end
+	return ClauseEnd(w, in)
 }
 
 // ScanModifyChange reports whether an ALTER TABLE statement rewrites a column
@@ -697,15 +752,11 @@ func ColumnConstraintWord(word string) bool {
 	}
 }
 
-// DroppedTablesNotCreated returns tables that were not created earlier in the
-// same file and whether every target was parsed. An incomplete parse must remain
-// destructive because treating an unknown target as safe would be fail-open.
-func DroppedTablesNotCreated(
-	w,
-	sourceWords []string,
-	created map[string]bool,
-) ([]TableReference, bool) {
-	var unsafe []TableReference
+// DroppedTables returns the tables a DROP TABLE names and whether every one was
+// read. A drop with a name that was not read stays destructive: an unknown
+// table is not a safe one.
+func DroppedTables(w, sourceWords []string) ([]TableReference, bool) {
+	var tables []TableReference
 	j := SkipIfExists(w, 2)
 	for {
 		if j < len(w) && w[j] == "ONLY" {
@@ -713,18 +764,15 @@ func DroppedTablesNotCreated(
 		}
 		ref, next := TableRefAt(w, sourceWords, j)
 		if ref.Normalized == "" {
-			return unsafe, false
+			return tables, false
 		}
-		if !RefersToCreated(created, ref.Normalized) {
-			unsafe = append(unsafe, ref)
-		}
+		tables = append(tables, ref)
 		if next < len(w) && w[next] == "*" {
 			next++
 		}
-		if next < len(w) && w[next] == "," {
-			j = next + 1
-			continue
+		if next >= len(w) || w[next] != "," {
+			return tables, true
 		}
-		return unsafe, true
+		j = next + 1
 	}
 }

@@ -5,8 +5,10 @@ import (
 	"slices"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/lintext"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/lintscan"
 )
 
 // An owner operation's verdict belongs to the statements that operation
@@ -170,13 +172,21 @@ func ColumnVerdicts(nodes []ast.Node, statementNodes []int, statements []string)
 		}
 		verdict, established := columnVerdict(nodes[index])
 		switch {
-		case established && (rendered[index] == 1 || isTypeChangeSQL(statements[i])):
+		case established && (rendered[index] == 1 || isTypeChangeSQL(statements[i], "")):
 			verdicts[i] = verdict
-		case keepsCollation(nodes[index]) && setsColumnCollation(statements[i]):
+		case keepsCollation(nodes[index]) && restatesCollation(statements[i]):
 			verdicts[i] = StatementAssessment{Severity: Safe, Reason: keptCollationReason}
 		}
 	}
 	return verdicts, nil
+}
+
+// restatesCollation reports whether rendered SQL writes the collation of a
+// column that exists.
+func restatesCollation(sql string) bool {
+	return slices.ContainsFunc(lintscan.Split(sql, lintscan.ForDialect("")), func(statement lintext.Statement) bool {
+		return setsColumnCollation(statement.Words)
+	})
 }
 
 // columnVerdict is what [ColumnVerdicts] takes from one node: the strongest of what its

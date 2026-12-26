@@ -292,7 +292,7 @@ func TestAssessRendered_EachIsolatedOperationKeepsItsOwnVerdict(t *testing.T) {
 	c.Assert(assessments, qt.HasLen, 4)
 	wantSeverity := []safety.Severity{safety.Destructive, safety.Safe, safety.Warning, safety.Destructive}
 	wantAccess := []schemaext.Access{"", schemaext.AccessUnchanged, schemaext.AccessNarrows, schemaext.AccessWidens}
-	wantReason := []string{"DROP TABLE removes the table and all rows", "does not remove data or tighten constraints",
+	wantReason := []string{"DROP TABLE removes the table and all rows", "nothing Ptah reads in the statement removes data or tightens a constraint",
 		"can narrow access: a restrictive policy hides rows", "can widen access: a permissive policy admits more rows"}
 	for i, assessment := range assessments {
 		c.Assert(assessment.Severity, qt.Equals, wantSeverity[i], qt.Commentf("%s", assessment.Statement))

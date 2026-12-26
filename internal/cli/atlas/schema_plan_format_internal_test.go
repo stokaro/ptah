@@ -20,7 +20,7 @@ func TestRenderAtlasSchemaPlanFormat_ExposesTheAccessAssessment(t *testing.T) {
 	plan := atlasschema.PlanFile{Name: "p", Dialect: "postgres", Statements: []atlasschema.PlanStatement{
 		{SQL: "CREATE POLICY p ON t USING (true)", Severity: safety.Destructive, Reason: "can widen access: admits every row",
 			Access: schemaext.AccessWidens, AccessReason: "admits every row"},
-		{SQL: "CREATE TABLE t (id integer)", Severity: safety.Safe, Reason: "does not remove data or tighten constraints"},
+		{SQL: "CREATE TABLE t (id integer)", Severity: safety.Safe, Reason: "nothing Ptah reads in the statement removes data or tightens a constraint"},
 	}}
 
 	rendered, err := renderAtlasSchemaPlanFormat(`{{ range .Changes }}{{ .Severity }}|{{ .Access }}|{{ .AccessReason }};{{ end }}`, plan)

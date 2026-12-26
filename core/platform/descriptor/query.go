@@ -102,7 +102,8 @@ type Scripts struct {
 	ClientDelimiters bool `json:"client_delimiters,omitempty"`
 	// Bodies is the grammar of the constructs whose body holds statements of
 	// its own, so a semicolon inside one ends no statement of the script:
-	// [BodiesTransactSQL], [BodiesPLSQL] or [BodiesYQL]. Empty reads the
+	// [BodiesSQLStandard], [BodiesTriggerBlock], [BodiesTransactSQL],
+	// [BodiesPLSQL], [BodiesYQL] or [BodiesNone]. Empty reads the
 	// dialect-blind CREATE FUNCTION, PROCEDURE or TRIGGER whose body runs
 	// from BEGIN to the matching END.
 	Bodies Bodies `json:"bodies,omitempty"`
@@ -118,6 +119,16 @@ type Scripts struct {
 type Bodies string
 
 const (
+	// BodiesSQLStandard is PostgreSQL's: the body of a FUNCTION or PROCEDURE
+	// is a string, or plain SQL statements from BEGIN ATOMIC to END. A
+	// TRIGGER calls a function and has no body.
+	BodiesSQLStandard Bodies = "sql-standard"
+	// BodiesTriggerBlock is SQLite's: only a TRIGGER holds statements, from
+	// the BEGIN after its table to END.
+	BodiesTriggerBlock Bodies = "trigger-block"
+	// BodiesNone is a grammar in which no CREATE holds statements, as on
+	// ClickHouse, whose functions are expressions.
+	BodiesNone Bodies = "none"
 	// BodiesTransactSQL is Transact-SQL: AS opens the body of a FUNCTION,
 	// PROCEDURE, PROC or TRIGGER, which runs to the END that closes its last
 	// block, and BEGIN TRANSACTION, BEGIN DIALOG and their kind open no
@@ -136,7 +147,7 @@ const (
 
 // BodyGrammars returns every declared [Bodies] value.
 func BodyGrammars() []Bodies {
-	return []Bodies{BodiesTransactSQL, BodiesPLSQL, BodiesYQL}
+	return []Bodies{BodiesSQLStandard, BodiesTriggerBlock, BodiesNone, BodiesTransactSQL, BodiesPLSQL, BodiesYQL}
 }
 
 // validateScripts checks the [Scripts] values this package declares.

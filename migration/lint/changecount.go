@@ -267,7 +267,7 @@ func fileSchemaChanges(
 ) fileChanges {
 	all, excluded := extractSchemaChanges(file, dialect, scope)
 	inside := slices.DeleteFunc(slices.Clone(all), func(change countedChange) bool { return change.outside })
-	leaves := count.readsStartingState() && opensDirectory && len(file.Statements) > largeFileStatements
+	leaves := count.readsStartingState() && opensDirectory && ownStatements(file) > largeFileStatements
 	var decided []int
 	if !leaves {
 		decided = stateDecidedStatements(file, all, count)
@@ -297,6 +297,17 @@ func fileSchemaChanges(
 		counted = foldAtlasReplacements(file, counted)
 	}
 	return fileChanges{counted: counted, excluded: excluded, decided: decided, all: inside}
+}
+
+// ownStatements counts the statements of file without those a carrier runs.
+func ownStatements(file *File) int {
+	count := 0
+	for i := range file.Statements {
+		if !file.Statements[i].carried {
+			count++
+		}
+	}
+	return count
 }
 
 // oneChangePerAlteredTable keeps, of the changes one statement makes to the

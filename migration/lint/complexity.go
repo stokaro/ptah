@@ -403,10 +403,11 @@ func complexityRules() []Rule {
 
 func complexityRule(metric complexityMetric) Rule {
 	return Rule{
-		Name:     metric.rule,
-		Title:    metric.title,
-		Severity: SeverityWarning,
-		Input:    InputRoutineBody,
+		Name:      metric.rule,
+		wholeFile: true,
+		Title:     metric.title,
+		Severity:  SeverityWarning,
+		Input:     InputRoutineBody,
 		CheckFile: func(file *File) []Finding {
 			if file.complexity == nil {
 				return nil
@@ -461,10 +462,11 @@ func previousClause(metric complexityMetric, previous *routineMeasure) string {
 func unmeasuredRoutine() Rule {
 	const title = "routine not measured for complexity"
 	return Rule{
-		Name:     unmeasuredRoutineRule,
-		Title:    title,
-		Severity: SeverityInfo,
-		Input:    InputRoutineBody,
+		Name:      unmeasuredRoutineRule,
+		wholeFile: true,
+		Title:     title,
+		Severity:  SeverityInfo,
+		Input:     InputRoutineBody,
 		CheckFile: func(file *File) []Finding {
 			var findings []Finding
 			for _, routine := range file.routines {

@@ -33,7 +33,7 @@ func TestAssessRendered_ModifyColumnJudgedByChangedProperties(t *testing.T) {
 			changed:      ast.ColumnProperties{Default: true},
 			hasChanged:   true,
 			wantSeverity: safety.Safe,
-			wantReason:   "does not remove data or tighten constraints",
+			wantReason:   "nothing Ptah reads in the statement removes data or tightens a constraint",
 		},
 		{
 			name:         "a default dropped",

@@ -128,7 +128,6 @@ func mariaDB() descriptor.Dialect {
 		// Lint: what migration lint reads.
 		Lint: descriptor.Lint{
 			Analyzed:        true,
-			Scanner:         "hash",
 			DynamicSQL:      "prepare-from",
 			InjectionAdvice: "prepare a literal statement with ? placeholders and pass the values through EXECUTE ... USING; an identifier that must vary has no placeholder and needs a whitelist",
 			NotNullConsequence: "a row holding NULL fails the rebuild under the strict SQL mode MariaDB defaults to (Data truncated for column), " +
@@ -137,6 +136,11 @@ func mariaDB() descriptor.Dialect {
 			OnlineMeasured:   true,
 			TypeRestatements: "mytype",
 			AtlasAnalyzer:    "MY",
+			// Measured on MariaDB 11.8: ALTER ONLINE TABLE, ALTER IGNORE
+			// TABLE, ALTER ONLINE IGNORE TABLE, and WAIT 10 or NOWAIT after
+			// the table each run the DROP COLUMN that follows.
+			AlterTableWords:   []string{"ONLINE", "IGNORE"},
+			AlterTableOptions: []string{"WAIT ?", "NOWAIT"},
 		},
 
 		// How a schema file's names are read, and how unnamed indexes and CHECKs are named.

@@ -659,6 +659,12 @@ func resolveDesiredState(
 	if err := atlasschema.RefuseServerScopeMismatch(conn.Info(), state); err != nil {
 		return atlassource.State{}, sharedSchema{}, err
 	}
+	// The replay records its history in a table the replayed state leaves out,
+	// so a --to database has to leave out its own.
+	state, err = state.WithoutHistoryTables(opts.Runtime.Selections(), conn.Info().Dialect)
+	if err != nil {
+		return atlassource.State{}, err
+	}
 	// generateDiff replays the migration directory on this connection next,
 	// and the replay resets it first. A --to database the URL comparison above
 	// could not match is compared live now, after it was read and before the

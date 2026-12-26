@@ -89,8 +89,7 @@ func splitSourceStatements(sql, dialect string) []SourceStatement {
 		return nil
 	}
 	if sqlserverbatch.Reads(dialect) {
-		_, statements := splitTransactSQL(sql, lexicalDialect(dialect), capability.Capabilities{})
-		return statements
+		return splitTransactSQL(sql, lexicalDialect(dialect), capability.Capabilities{}).sources
 	}
 
 	script := clientDelimitersFor(sql, dialect, capability.Capabilities{})

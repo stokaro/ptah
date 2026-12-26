@@ -20,6 +20,9 @@ func TestParse_AQuotedDoBlockIsItsCode(t *testing.T) {
 		{name: "a doubled quote", sql: `DO 'BEGIN RAISE NOTICE ''x''; END';`},
 		{name: "an escape string", sql: `DO E'BEGIN RAISE NOTICE \'x\'; END';`},
 		{name: "a dollar quote", sql: `DO $$BEGIN RAISE NOTICE 'x'; END$$;`},
+		{name: "a dollar quote at the end of the input", sql: `DO $$BEGIN RAISE NOTICE 'x'; END$$`},
+		{name: "a string at the end of the input", sql: "DO 'BEGIN RAISE NOTICE ''x''; END'\n-- done"},
+		{name: "a language at the end of the input", sql: `DO $$BEGIN RAISE NOTICE 'x'; END$$ LANGUAGE plpgsql`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -38,7 +41,7 @@ func TestParse_AQuotedDoBlockIsItsCode(t *testing.T) {
 
 // A DO block whose closing quote is missing is refused rather than read as
 // code. The statement is refused before its body is read: the unterminated
-// literal runs to the end of the input, so no semicolon ends the statement.
+// literal runs to the end of the input, which ends no statement.
 func TestParse_AnUnterminatedDoBlockIsRefused(t *testing.T) {
 	c := qt.New(t)
 

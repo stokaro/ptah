@@ -65,7 +65,7 @@ func checkOwnedRules(
 	}
 	answer := ownerAnswer{findings: make(map[string]map[string][]Finding), subjects: make(map[string]map[string][]int)}
 	for _, found := range result.Findings {
-		file := &files[found.File]
+		file := files[found.File].forOwners()
 		finding := Finding{Rule: found.Name, Title: titles[found.Name], File: file.Path, Message: found.Message}
 		if found.Statement >= 0 {
 			finding.Line = file.Statements[found.Statement].Line
@@ -124,13 +124,24 @@ func (a ownerAnswer) bind(rules []Rule, dialect string) []Rule {
 	return bound
 }
 
+// forOwners is the file as the engine owners read it: as it is, and with what
+// its statements were observed to change where the run judges them by that. The
+// statements a block holds are not theirs to judge, since a condition of the
+// block decides whether one runs.
+func (f *File) forOwners() *File {
+	if f.expanded != nil && f.expanded.observed {
+		return &f.expanded.file
+	}
+	return f
+}
+
 // checkFiles is every file of the run as the owners read it, in run order,
 // with the statements the run split. A statement's line counts the lines of
 // the file as written, the line every finding reports.
 func checkFiles(files []File) []lintext.File {
 	checked := make([]lintext.File, 0, len(files))
 	for i := range files {
-		file := &files[i]
+		file := files[i].forOwners()
 		checked = append(checked, lintext.File{
 			Name:          file.Name,
 			Version:       file.Version,

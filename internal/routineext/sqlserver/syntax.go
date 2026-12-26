@@ -9,7 +9,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/routineext"
-	"ptah.run/internal/sqlcompound"
+	"ptah.run/internal/sqlserverbatch"
 )
 
 func parseRoutine(p routineext.Cursor, statementStart int, kind ast.RoutineKind) (ast.Node, error) {
@@ -434,8 +434,7 @@ func skipSQLServerBracketedIdentifier(p routineext.Cursor) {
 // block, to a GO line or to the end of the input. A function's body is one
 // block or one RETURN, so no statement of it follows either end.
 func collectFunction(p routineext.Cursor, statementStart int) (string, error) {
-	blockDepth := 0
-	caseDepth := 0
+	var depth sqlserverbatch.Depth
 	for !p.AtEnd() {
 		if err := p.CheckTimeout(); err != nil {
 			return "", err
@@ -446,20 +445,19 @@ func collectFunction(p routineext.Cursor, statementStart int) (string, error) {
 			continue
 		}
 
-		if p.Current().Type == lexer.TokenSemicolon && blockDepth == 0 {
+		if p.Current().Type == lexer.TokenSemicolon && depth.Blocks == 0 {
 			sql := p.Statement(statementStart)
 			p.Advance()
 			return sql, nil
 		}
-		if p.BatchSeparator() && blockDepth == 0 {
+		if p.BatchSeparator() && depth.Blocks == 0 {
 			sql := p.Fragment(statementStart, p.Current().Start)
 			p.Advance()
 			return sql, nil
 		}
 
 		if p.Current().Type == lexer.TokenIdentifier && !p.Previous().MatchOperatorValue("@") {
-			nextValue := sqlServerRawRoutineNextSignificantValue(p.Input(), p.Current().End)
-			if complete := trackSQLServerRawRoutineKeyword(strings.ToUpper(p.Current().Value), nextValue, &blockDepth, &caseDepth); complete {
+			if complete := depth.Read(p.Input(), *p.Current()); complete {
 				end := p.Current().End
 				p.Advance()
 				return p.Fragment(statementStart, end), nil
@@ -468,54 +466,10 @@ func collectFunction(p routineext.Cursor, statementStart int) (string, error) {
 		p.Advance()
 	}
 
-	if blockDepth > 0 {
+	if depth.Blocks > 0 {
 		return "", ptaherr.At(p.Current().Start, fmt.Errorf("unterminated CREATE routine body"))
 	}
 	return p.Fragment(statementStart, p.Previous().End), nil
-}
-
-func trackSQLServerRawRoutineKeyword(keyword, nextValue string, blockDepth, caseDepth *int) bool {
-	switch keyword {
-	case "BEGIN":
-		if !sqlcompound.SQLServerBeginOpensBlock(nextValue) {
-			return false
-		}
-		(*blockDepth)++
-	case "CASE":
-		(*caseDepth)++
-	case "END":
-		if !sqlcompound.SQLServerEndClosesBlock(nextValue) {
-			return false
-		}
-		if *caseDepth > 0 {
-			(*caseDepth)--
-		} else if *blockDepth > 0 {
-			(*blockDepth)--
-			return *blockDepth == 0
-		}
-	}
-	return false
-}
-
-func sqlServerRawRoutineNextSignificantValue(input string, pos int) string {
-	if pos >= len(input) {
-		return ""
-	}
-	l := lexer.NewLexerWithOptions(input[pos:], lexer.Options{
-		BracketIdentifiers:  true,
-		DisableHashComments: true,
-	})
-	for {
-		tok := l.NextToken()
-		switch tok.Type {
-		case lexer.TokenWhitespace, lexer.TokenComment:
-			continue
-		case lexer.TokenEOF:
-			return ""
-		default:
-			return strings.ToUpper(tok.Value)
-		}
-	}
 }
 
 // Raw collects the permissive PROC form, stopping at a top-level terminator.

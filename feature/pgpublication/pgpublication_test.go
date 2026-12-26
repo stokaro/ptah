@@ -197,6 +197,7 @@ func TestOperation_HappyPath(t *testing.T) {
 		{name: "create", operation: &pgpublication.Operation{Name: "feed", Action: pgpublication.Create, Tables: []pgpublication.Member{orders},
 			Publish: []string{"insert"}}, impact: schemaext.Additive},
 		{name: "drop", operation: &pgpublication.Operation{Name: "feed", Action: pgpublication.Drop, IfExists: true}, impact: schemaext.Destructive},
+		{name: "drop before a rebuild", operation: &pgpublication.Operation{Name: "feed", Action: pgpublication.DropForRebuild}, impact: schemaext.Behavioral},
 		{name: "add a table without a schema", operation: &pgpublication.Operation{Name: "feed", Action: pgpublication.AddMembers,
 			Tables: []pgpublication.Member{{Table: "items"}}}, impact: schemaext.Behavioral},
 		{name: "set members", operation: &pgpublication.Operation{Name: "feed", Action: pgpublication.SetMembers, Schemas: []string{"audit"}},
@@ -228,6 +229,8 @@ func TestOperation_FailurePath(t *testing.T) {
 	}{
 		{name: "a drop with members", operation: &pgpublication.Operation{Name: "feed", Action: pgpublication.Drop, Tables: []pgpublication.Member{orders}},
 			want: `.*a publication drop names its publication and nothing else`},
+		{name: "a rebuild's drop with members", operation: &pgpublication.Operation{Name: "feed", Action: pgpublication.DropForRebuild,
+			Tables: []pgpublication.Member{orders}}, want: `.*a publication drop names its publication and nothing else`},
 		{name: "IF EXISTS on a creation", operation: &pgpublication.Operation{Name: "feed", Action: pgpublication.Create, IfExists: true},
 			want: `.*only a publication drop names IF EXISTS`},
 		{name: "a membership change with options", operation: &pgpublication.Operation{Name: "feed", Action: pgpublication.AddMembers,

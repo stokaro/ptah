@@ -125,7 +125,7 @@ Generating migration from ./models to database sqlite://app.db
 
 Safety classification:
   #  severity      subject                  reason
-  1  safe         users                    does not remove data or tighten constraints
+  1  safe         users                    nothing Ptah reads in the statement removes data or tightens a constraint
 === MIGRATION SQL ===
 
 -- Migration generated from schema differences
@@ -158,7 +158,7 @@ Generated 1 migration statements.
       "subject": "users",
       "statement": "CREATE TABLE \"users\" (\n  \"id\" INTEGER PRIMARY KEY,\n  \"email\" TEXT NOT NULL\n)",
       "severity": "safe",
-      "reason": "does not remove data or tighten constraints"
+      "reason": "nothing Ptah reads in the statement removes data or tightens a constraint"
     }
   ]
 }

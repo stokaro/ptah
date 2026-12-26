@@ -92,3 +92,33 @@ func TestOrigins_ZeroValueIsTheIdentity(t *testing.T) {
 
 	c.Assert(origins.Of(7), qt.Equals, 7)
 }
+
+// Statements answers the statements the script delimits itself inside a span
+// of its text, cut to the span; text under the default delimiter holds none.
+func TestScriptStatements(t *testing.T) {
+	const script = "SELECT 0;\nDELIMITER //\nSELECT 1//\nSELECT 2//\nDELIMITER ;\nSELECT 3;\n"
+	read := clientdelimiter.Read(script)
+	tests := []struct {
+		name       string
+		start, end int
+		want       []string
+	}{
+		{name: "the whole text", end: len(read.Text), want: []string{"SELECT 1", "SELECT 2"}},
+		{name: "from inside a statement", start: strings.Index(read.Text, "CT 1"), end: len(read.Text), want: []string{"CT 1", "SELECT 2"}},
+		{name: "to inside a statement", end: strings.Index(read.Text, "T 2"), want: []string{"SELECT 1", "SELEC"}},
+		{name: "before the directive", end: strings.Index(read.Text, "SELECT 1")},
+		{name: "after the last statement", start: strings.Index(read.Text, "SELECT 3"), end: len(read.Text)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var got []string
+
+			for _, piece := range read.Statements(test.start, test.end) {
+				got = append(got, strings.TrimSpace(read.Text[piece.Start:piece.End]))
+			}
+
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}

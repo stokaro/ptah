@@ -224,6 +224,13 @@ type Options struct {
 	// a run with no reader for them.
 	CaptureSchema bool
 
+	// ObserveChanges judges a statement whose words do not show what it runs,
+	// such as a DO block or a CALL, by what it changed in the dev database, as
+	// the community Atlas binary does; see [lint.Options.Observed]. Without it
+	// the statements a block holds are judged by their text. SQL Server, which
+	// that binary does not read, keeps the text either way.
+	ObserveChanges bool
+
 	// DevServerDisposable is the operator's declaration that the server
 	// DevURL names is the run's own; see
 	// [ptah.run/internal/migrationreplay.Options.DevServerDisposable].
@@ -660,6 +667,8 @@ func lintDirectory(
 	lintOptions lint.Options,
 ) (lintOutcome, error) {
 	dialect := lintOptions.Dialect
+	observed := newChangeObserver(opts, dialect)
+	lintOptions.Observed = observed.observed()
 	analysis, err := lint.AnalyzeFS(ctx, opts.Runtime, fsys, lintOptions)
 	if err != nil {
 		return lintOutcome{dialect: dialect}, err
@@ -675,6 +684,7 @@ func lintDirectory(
 	capture := newReplaySchemaCapture(opts, analysis)
 	extensions := newExtensionCollector(analysis.ExtensionRequests(), analysis.ExtensionVersions())
 	server := newServerTargetCollector(lintOptions.Target, deferred, lintOptions.RequireOnline)
+	observed.reads(analysis, func() string { return cmp.Or(deferred.dialectFrom(server), dialect) })
 	if err := migrationreplay.Replay(ctx, migrationreplay.Options{
 		Dir:                 opts.Dir,
 		DirFormat:           dirFormat,
@@ -683,8 +693,9 @@ func lintDirectory(
 		FS:                  analysis.SnapshotFS(),
 		AtlasTemplateData:   migrationfile.AtlasTemplateData{Env: opts.AtlasEnv},
 		RevisionVersions:    opts.RevisionVersions,
-		ObserveVersion:      versionObservers(replayVersionObserver(baseline, capture), extensions.versionObserver()),
-		ObserveReplayed:     replayedObservers(capture.replayedObserver(ctx), extensions.observer(ctx)),
+		ObserveVersion:      versionObservers(observed.versionObserver(), replayVersionObserver(baseline, capture), extensions.versionObserver()),
+		BeforeStatement:     observed.statementObserver(),
+		ObserveReplayed:     replayedObservers(observed.replayedObserver(ctx), capture.replayedObserver(ctx), extensions.observer(ctx)),
 		ObserveServer:       server.observe,
 		// The replay runs each file the way the rules judge it.
 		OwnTransactions: lintOptions.TransactionOwner == lintext.TransactionOwnerFile,
@@ -716,7 +727,8 @@ func lintDirectory(
 	if err != nil {
 		return lintOutcome{analysis, schemas, dialect, origin}, fmt.Errorf("match the extensions the migrations install against advisory data: %w", err)
 	}
-	if len(baseline.read) == 0 && !learnedServer && learnedDialect == "" && assessed == nil {
+	lintOptions.Observed = observed.observed()
+	if len(baseline.read) == 0 && !learnedServer && learnedDialect == "" && assessed == nil && len(lintOptions.Observed) == 0 {
 		return lintOutcome{analysis, schemas, dialect, origin}, nil
 	}
 	lintOptions.Extensions = assessed

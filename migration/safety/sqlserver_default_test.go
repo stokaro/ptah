@@ -44,7 +44,7 @@ func TestAssessRendered_SQLServerDefaultChange(t *testing.T) {
 				ColumnName: "status", Action: ast.AlterColumnSetDefault, Default: &ast.DefaultValue{Value: "active", ValueSet: true},
 			},
 			wantSeverity: safety.Safe,
-			wantReason:   "does not remove data or tighten constraints",
+			wantReason:   "nothing Ptah reads in the statement removes data or tightens a constraint",
 		},
 	}
 	for _, test := range tests {

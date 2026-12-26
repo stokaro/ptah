@@ -740,7 +740,7 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 			migrationsFS: migrationsFS, targetVersion: targetVersion, targetLabel: mig.VersionLabel(targetVersion),
 			dirFormat: dirFormat,
 			atlasEnv:  resolvedOpts.atlasEnv, connectTimeout: settings.connectTimeout,
-			migrationsTable: migrationsTable, providerOptions: settings.providerOptions,
+			migrationsTable: migrationsTable, migrationsSchema: migrationsSchema, providerOptions: settings.providerOptions,
 			revisionFormat: revisionFormat,
 		}
 		derived, err := planRollback(cmd, projectCfg, resolvedOpts, newDynamicRollback(resolvedOpts, opts, conn, inputs), emit)
@@ -1638,6 +1638,9 @@ type dynamicRollback struct {
 	// revisionsTable names the revision table this run was configured with,
 	// which the comparison leaves out.
 	revisionsTable string
+	// revisionsSchema is the schema that table is in, or empty for the
+	// connection's own.
+	revisionsSchema string
 	// revisionFormat is the target's revision table layout, which the dev
 	// database's replay records its history in.
 	revisionFormat migrator.RevisionTableFormat
@@ -1722,6 +1725,7 @@ func deriveRollback(cmd *cobra.Command, r dynamicRollback, emit cliobs.Emitter) 
 		RevisionTableFormat: r.revisionFormat,
 		ConnectTimeout:      r.connectTimeout,
 		RevisionsTable:      r.revisionsTable,
+		RevisionsSchema:     r.revisionsSchema,
 		Exclude:             r.exclude,
 		ExcludeSources:      r.excludeSources,
 		// The derived plan executes, as the plan of `schema apply` does, so a
@@ -1818,15 +1822,16 @@ func executeRollback(cmd *cobra.Command, r rollbackExecution) error {
 // rollbackInputs are the resolved values a rollback strategy reads, gathered so
 // the command body does not have to spell one struct inside another.
 type rollbackInputs struct {
-	migrationsFS    fs.FS
-	targetVersion   int64
-	targetLabel     string
-	dirFormat       migrationfile.DirFormat
-	atlasEnv        string
-	connectTimeout  time.Duration
-	migrationsTable string
-	providerOptions []migrator.FSProviderOption
-	revisionFormat  migrator.RevisionTableFormat
+	migrationsFS     fs.FS
+	targetVersion    int64
+	targetLabel      string
+	dirFormat        migrationfile.DirFormat
+	atlasEnv         string
+	connectTimeout   time.Duration
+	migrationsTable  string
+	migrationsSchema string
+	providerOptions  []migrator.FSProviderOption
+	revisionFormat   migrator.RevisionTableFormat
 }
 
 func buildRollbackExecution(r rollbackRun, hook migrator.PreMigrationHook) rollbackExecution {
@@ -1863,6 +1868,7 @@ func newDynamicRollback(resolved options, opts *options, conn *dbschema.Database
 		providerOptions:       in.providerOptions,
 		revisionFormat:        in.revisionFormat,
 		revisionsTable:        in.migrationsTable,
+		revisionsSchema:       in.migrationsSchema,
 	}
 }
 

@@ -30,7 +30,9 @@ func (c applyComputation) executionAnnotations() []renderer.Annotation {
 // annotatedSQL is a display projection. Execution uses the captured statement
 // bytes, never this text. Schema fingerprints describe schema state and do not
 // include annotations; the saved document digest includes every annotation.
-func annotatedSQL(statements []string, annotations []renderer.Annotation) string {
+// dialect is the one the statements are written for, which ends each batch of
+// theirs; see [FormatMigrationSQL].
+func annotatedSQL(dialect string, statements []string, annotations []renderer.Annotation) string {
 	var out strings.Builder
 	next := 0
 	for i := 0; i <= len(statements); i++ {
@@ -39,7 +41,7 @@ func annotatedSQL(statements []string, annotations []renderer.Annotation) string
 			next++
 		}
 		if i < len(statements) {
-			out.WriteString(FormatMigrationSQL(statements[i : i+1]))
+			out.WriteString(FormatMigrationSQL(dialect, statements[i:i+1]))
 		}
 	}
 	return out.String()
