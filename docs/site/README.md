@@ -487,6 +487,11 @@ deployment instead of dropping its pages. `scripts/check-deployment-candidate.mj
 refuses a candidate that removes any served version, so published links and
 search-engine results keep working as new releases are added.
 
+The same script refuses a candidate whose history does not hold the deployed
+commit. A rewrite of master that changes only commit messages is the exception:
+the deployed commit then has another id, and the commit of the candidate's
+history with the same files stands for it.
+
 A deploying run builds those tags in parallel shards beside the edge build
 (`release-plan` and `release-build` in `.github/workflows/docs.yml`), so a new
 release adds work to one shard and does not lengthen any job past a shard's
