@@ -810,6 +810,41 @@ is absent when the server gave no answer, such as after a lost connection or a
 canceled statement. [Where a run stopped](../../reference/exit-codes/#where-a-run-stopped)
 lists what each engine gives.
 
+### Hide the values of a statement
+
+A migration that sets a password carries a secret, and a run shows its
+statements in several places. Mark the statement, and Ptah hides its values:
+
+```sql
+CREATE ROLE api_user LOGIN;
+
+-- atlas:sensitive
+ALTER ROLE "api_user" WITH PASSWORD 'the password';
+```
+
+The statement runs as written. Everywhere Ptah shows it, `***` stands for
+everything from its first value to its last:
+
+```text illustration
+ALTER ROLE "api_user" WITH PASSWORD ***
+```
+
+This covers the statements a dry run logs, the error line, the `--json`
+document, the server details, the revision row and the
+[migration log](../migration-log/). A server that refuses a statement quotes a
+part of it, so the values are taken out of its answer too. The names in front of
+the first value stay readable.
+
+- The comment stands above the statement or inside it. An empty line between the
+  two is allowed. `--`, `#` and `/* */` comments are read.
+- In the comments that open the file, with an empty line after them, it marks
+  every statement of the file.
+- A statement without the comment is shown in full.
+- The migration file still holds the value. A project file can fill it in from
+  the environment through a
+  [template directory](../../atlas/project-config/#template-directory-data-source).
+- A server that logs its statements logs this one too.
+
 ### What the server said
 
 `failure` holds codes alone, so it says where the run stopped and not why. The

@@ -47,35 +47,38 @@ func TestCompatHidesASensitiveStatement(t *testing.T) {
 	c := qt.New(t)
 	binPath := buildCompatBinary(c)
 	apply := func(dir string, more ...string) []string {
-		return append([]string{"migrate", "apply", "--dir", "file://" + dir, "--url", "sqlite://" + dir + ".db"}, more...)
+		return append([]string{"migrate", "apply", "--dir", "file://" + dir, "--url", "sqlite://app.db"}, more...)
 	}
 	status := func(dir string, more ...string) []string {
-		return append([]string{"migrate", "status", "--dir", "file://" + dir, "--url", "sqlite://" + dir + ".db"}, more...)
+		return append([]string{"migrate", "status", "--dir", "file://" + dir, "--url", "sqlite://app.db"}, more...)
 	}
+	validate := []string{"migrate", "validate", "--dir", "file://../fails", "--dev-url", "sqlite://dev?mode=memory"}
 	tests := []struct {
 		name  string
 		runs  [][]string
 		exits []int
 		want  []string
 	}{
-		{name: "a dry run", runs: [][]string{apply("applies", "--dry-run")}, exits: []int{0}, want: []string{"-> " + shown}},
-		{name: "a run", runs: [][]string{apply("applies")}, exits: []int{0}, want: []string{"-> " + shown, "-- ok"}},
-		{name: "a run as JSON", runs: [][]string{apply("applies", "--format", "{{ json . }}")}, exits: []int{0}, want: []string{inJSON}},
-		{name: "a failed run", runs: [][]string{apply("fails")}, exits: []int{1}, want: []string{"-> " + shown, `executing statement "` + inJSON + `" from version "1"`, reason}},
-		{name: "a failed run as JSON", runs: [][]string{apply("fails", "--format", "{{ json . }}")}, exits: []int{1}, want: []string{`"Stmt":"` + inJSON + `"`, reason}},
-		{name: "the status", runs: [][]string{apply("stays"), status("stays")}, exits: []int{1, 0}, want: []string{"SQL:   " + shown, reason}},
-		{name: "the status as JSON", runs: [][]string{apply("stays"), status("stays", "--format", "{{ json . }}")}, exits: []int{1, 0}, want: []string{`"SQL":"` + inJSON + `"`, reason}},
-		{name: "a validation", runs: [][]string{{"migrate", "validate", "--dir", "file://fails", "--dev-url", "sqlite://dev?mode=memory"}}, exits: []int{1}, want: []string{`executing statement "` + inJSON + `"`, reason}},
+		{name: "a dry run", runs: [][]string{apply("../applies", "--dry-run")}, exits: []int{0}, want: []string{"-> " + shown}},
+		{name: "a run", runs: [][]string{apply("../applies")}, exits: []int{0}, want: []string{"-> " + shown, "-- ok"}},
+		{name: "a run as JSON", runs: [][]string{apply("../applies", "--format", "{{ json . }}")}, exits: []int{0}, want: []string{inJSON}},
+		{name: "a failed run", runs: [][]string{apply("../fails")}, exits: []int{1}, want: []string{"-> " + shown, `executing statement "` + inJSON + `" from version "1"`, reason}},
+		{name: "a failed run as JSON", runs: [][]string{apply("../fails", "--format", "{{ json . }}")}, exits: []int{1}, want: []string{`"Stmt":"` + inJSON + `"`, reason}},
+		{name: "the status", runs: [][]string{apply("../stays"), status("../stays")}, exits: []int{1, 0}, want: []string{"SQL:   " + shown, reason}},
+		{name: "the status as JSON", runs: [][]string{apply("../stays"), status("../stays", "--format", "{{ json . }}")}, exits: []int{1, 0}, want: []string{`"SQL":"` + inJSON + `"`, reason}},
+		{name: "a validation", runs: [][]string{validate}, exits: []int{1}, want: []string{`executing statement "` + inJSON + `"`, reason}},
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			for _, secret := range []string{"s3cr%et/p@ss word", "Hunter2''Sup3r"} {
+	for _, secret := range []string{"s3cr%et/p@ss word", "Hunter2''Sup3r"} {
+		root := sensitiveDirs(c, binPath, secret)
+		for _, test := range tests {
+			t.Run(test.name, func(t *testing.T) {
 				c := qt.New(t)
-				root := sensitiveDirs(c, binPath, secret)
+				workdir, err := os.MkdirTemp(root, "run")
+				c.Assert(err, qt.IsNil)
 				var texts strings.Builder
 				for index, args := range test.runs {
 					run := newCompatProcess(binPath, args...)
-					run.Dir = root
+					run.Dir = workdir
 					run.Stdout, run.Stderr = &texts, &texts
 					_ = run.Run()
 					c.Assert(run.ProcessState.ExitCode(), qt.Equals, test.exits[index], qt.Commentf("%s", texts.String()))
@@ -86,7 +89,7 @@ func TestCompatHidesASensitiveStatement(t *testing.T) {
 				for _, part := range []string{"s3cr", "p@ss", "Hunter2", "Sup3r"} {
 					c.Assert(texts.String(), qt.Not(qt.Contains), part)
 				}
-			}
-		})
+			})
+		}
 	}
 }

@@ -482,13 +482,10 @@ A reader that does not know the managed-data media type refuses the artifact
 instead of reading the schema layer and deploying a database without the rows
 its author declared. The media type is what an artifact says its reader must
 understand: a build too old for a layer refuses the whole artifact rather than
-reading around it, which is the same rule a new layer added later will be read
-under.
+reading around it.
 
 `ptah schema apply` and `ptah schema plan` resolve an artifact before they open
-the target, so that refusal lands before a database connection exists. A reader
-that verified after connecting would have opened the database with whatever the
-credentials allow, for an artifact it then declined.
+the target, so that refusal lands before a database connection exists.
 
 That canonical HCL includes API export metadata authored in YAML, HCL, or Go:
 `api_name`, `openapi_name`, `graphql_name`, and `proto_name` on tables and
@@ -502,21 +499,14 @@ definitions.
 
 Schema publication fails closed:
 
-- managed reference data is rejected because it cannot be represented without
-  loss;
-- role passwords are rejected;
-- a literal password or secret key in a ClickHouse table engine, table function
-  or storage setting is rejected, and the error names the table or view. Keep
-  the credentials in a named collection on the server and declare
-  `MySQL(my_collection, table = 't')` in their place;
+- role passwords are rejected, and so is a literal secret in a ClickHouse table
+  engine, table function or setting: keep it in a named collection on the server
+  and declare `MySQL(my_collection, table = 't')`;
 - any lossy HCL renderer diagnostic rejects publication;
 - the generated HCL must parse and render back to identical canonical bytes.
 
-Ptah never pushes a partial schema artifact.
-
-Ptah does not search the rest of the schema for secrets. A password in a
-comment, a default value, a routine body or a declared row is published as
-written.
+Ptah never pushes a partial schema artifact. A secret elsewhere in the schema,
+such as in a comment or a default, is published as written.
 
 ### Decide which tags a push writes
 
