@@ -2765,7 +2765,9 @@ only after normalization, and an omitted option matches. Both keep an
 undescribed observation when the desired source cannot describe the kind, and
 report an undecided change when the read could not describe the subject.
 `tsdiff.Hypertable` and `tsdiff.ContinuousAggregate` carry both operands and
-their safety effects.
+their safety effects. An aggregate change whose option alone differs is made in
+place (`SetsOption`), and one that drops the aggregate names the aggregates that
+read it (`ReadBy`).
 
 `tsplan.Service` plans `tsast.CreateHypertable` for an existing table and
 `tsast.ContinuousAggregate` for each aggregate transition, as statement
@@ -2773,6 +2775,8 @@ extensions. It refuses a hypertable the desired schema leaves ordinary, a
 changed partitioning column and a changed chunk interval, because TimescaleDB
 has no statement for the first two and Ptah plans none for the third. An
 aggregate whose name a common step also creates as a relation is refused.
+Aggregates are created after the ones their bodies name and dropped before them,
+and a drop of one that another aggregate still reads is refused.
 
 A new table carries its hypertable facet on `CreateTableNode`, and the
 PostgreSQL-family renderer writes `create_hypertable` after the table through

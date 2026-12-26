@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/objectlookup"
+	"ptah.run/internal/routineargs"
 )
 
 // reverseViewDiffs carries modified views into the down direction.
@@ -222,11 +223,11 @@ func withReversedOwners(
 	return vocabulary
 }
 
-// ownersAfter is the owner of each view and materialized view once the
-// forward change of diff has run: the owners its read reported, each one the
-// change gives to another role replaced by that role. A rollback runs against
-// that database, and a rebuild it plans gives an unmanaged view back to the
-// owner it has then.
+// ownersAfter is the owner of each view, materialized view and routine once
+// the forward change of diff has run: the owners its read reported, each one
+// the change gives to another role replaced by that role. A rollback runs
+// against that database, and a rebuild it plans gives an unmanaged object back
+// to the owner it has then.
 func ownersAfter(diff *difftypes.SchemaDiff, semantics identifier.Semantics) []difftypes.OwnerRef {
 	owners := slices.Clone(diff.CurrentOwners)
 	give := func(kind, name, owner string) {
@@ -245,6 +246,20 @@ func ownersAfter(diff *difftypes.SchemaDiff, semantics identifier.Semantics) []d
 	for _, viewDiff := range diff.MaterializedViewsModified {
 		if viewDiff.ChangesOwner() {
 			give("MATERIALIZED VIEW", viewDiff.ViewName, viewDiff.Desired.Owner)
+		}
+	}
+	// A routine whose arguments the change alters is found under its new ones
+	// once the change has run, as its privileges are; see
+	// [routineGrantSnapshotsForRollback].
+	for i, owner := range owners {
+		if owner.Kind != "FUNCTION" && owner.Kind != "PROCEDURE" {
+			continue
+		}
+		for _, change := range diff.FunctionsModified {
+			if retypesOverload(change, owner.Name, owner.Arguments, semantics) {
+				owners[i].Name, owners[i].Arguments = change.FunctionName, routineargs.InputTypes(change.Desired.Parameters)
+				break
+			}
 		}
 	}
 	return owners

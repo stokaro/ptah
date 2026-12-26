@@ -329,6 +329,41 @@ func TestTimescaleAggregates_TheOptionIsComparedWithoutAServer(t *testing.T) {
 	}
 }
 
+// TestTimescaleAggregates_NamesTheReadersOfADroppedOne records, on a change
+// that drops an aggregate, the other aggregates the read found that read it.
+// The server refuses the drop while one exists and names internal views, so
+// the plan needs the names. A change of the option alone drops nothing.
+func TestTimescaleAggregates_NamesTheReadersOfADroppedOne(t *testing.T) {
+	const daily = "SELECT time_bucket('1 day'::interval, bucket) AS day FROM hourly GROUP BY 1;"
+	reader := tsschema.ObservedContinuousAggregateObject("", "daily", tsschema.ObservedContinuousAggregate{Definition: daily, MaterializedOnly: new(false)})
+	kept := tsschema.DesiredContinuousAggregateObject("", "daily", tsschema.DesiredContinuousAggregate{Body: daily})
+	tests := []struct {
+		name   string
+		hourly []schemaext.Object
+		want   []string
+	}{
+		{name: "a dropped one", want: []string{"daily"}},
+		{name: "a replaced one", hourly: []schemaext.Object{declaredAggregate("", tsschema.DesiredContinuousAggregate{Body: "SELECT 2",
+			Normalized: &tsschema.NormalizedBody{Body: "SELECT 2"}})}, want: []string{"daily"}},
+		{name: "one whose option changes", hourly: []schemaext.Object{declaredAggregate("", tsschema.DesiredContinuousAggregate{Body: theBody, MaterializedOnly: new(true)})}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			diff, err := compareTimescale(c, aggregateDocument(append([]schemaext.Object{kept}, test.hourly...), tsschema.CompleteCoverage),
+				hypertableRead("", nil, []schemaext.Object{liveAggregate("", false), reader}))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.FeatureChanges, qt.HasLen, 1)
+			change, ok := diff.FeatureChanges[0].Value.(*tsdiff.ContinuousAggregate)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(change.ReadBy, qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // TestTimescaleAggregates_ASourceThatCannotSayItDoesNotDropIt is the coverage
 // half.
 //

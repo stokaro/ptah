@@ -352,6 +352,11 @@ func compareReportingUndecidedAdditions(
 	// target: a part out of scope survives a rewrite only if the plan carries
 	// it.
 	diff.CurrentOutOfScope = database.OutOfScope
+	// What a DROP of a view takes beside its definition, and what the server
+	// gives the view the connected role creates in its place, for a plan that
+	// drops a view and creates it again.
+	diff.CurrentViewParts = database.ViewParts
+	diff.CurrentCreationPrivileges = database.CreationPrivileges
 	diff.CurrentRemovalBlockers = boundForeignKeyBlockers(database.RemovalBlockers)
 	// Where the read happened, for the statements YDB takes only with an
 	// absolute path, and every grant and partial revoke it reported, for a

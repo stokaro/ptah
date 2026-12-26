@@ -17,13 +17,16 @@ var (
 	ordinary    = &tsschema.ObservedHypertable{Column: "time", ChunkInterval: "7 days", Dimensions: 1}
 	partitioned = &tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 day"}
 	stored      = &tsschema.ObservedContinuousAggregate{Definition: "SELECT 1;", MaterializedOnly: new(false)}
-	declared    = &tsschema.DesiredContinuousAggregate{Body: "SELECT 2", MaterializedOnly: new(true)}
+	declared    = &tsschema.DesiredContinuousAggregate{Body: "SELECT 2", MaterializedOnly: new(true), Normalized: &tsschema.NormalizedBody{Body: "SELECT 2"}}
+	// optionAlone keeps the body the server stores, in another spelling.
+	optionAlone = &tsschema.DesiredContinuousAggregate{Body: "select 1", MaterializedOnly: new(true), Normalized: &tsschema.NormalizedBody{Body: "SELECT 1"}}
 )
 
 // TestEffect_NamesWhatEachTransitionCosts pins the safety effect each change
 // carries, which is what a plan's impact report and a lint rule read. A
 // replaced aggregate is destructive: it is created WITH NO DATA, so its
-// materialized history is gone until a refresh.
+// materialized history is gone until a refresh. One whose option alone changes
+// keeps that history.
 func TestEffect_NamesWhatEachTransitionCosts(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -36,6 +39,7 @@ func TestEffect_NamesWhatEachTransitionCosts(t *testing.T) {
 		{name: "an aggregate created", change: &tsdiff.ContinuousAggregate{After: declared}, want: schemaext.Additive},
 		{name: "an aggregate dropped", change: &tsdiff.ContinuousAggregate{Before: stored}, want: schemaext.Destructive},
 		{name: "an aggregate replaced", change: &tsdiff.ContinuousAggregate{Before: stored, After: declared}, want: schemaext.Destructive},
+		{name: "an aggregate whose option alone changes", change: &tsdiff.ContinuousAggregate{Before: stored, After: optionAlone}, want: schemaext.Behavioral},
 	}
 
 	for _, test := range tests {
@@ -83,6 +87,7 @@ func TestCodecs_RoundTripBothOperands(t *testing.T) {
 		{name: "a hypertable repartitioned", change: &tsdiff.Hypertable{Before: ordinary, After: partitioned}},
 		{name: "an aggregate dropped", change: &tsdiff.ContinuousAggregate{Before: stored}},
 		{name: "an aggregate replaced", change: &tsdiff.ContinuousAggregate{Before: stored, After: declared}},
+		{name: "an aggregate others read", change: &tsdiff.ContinuousAggregate{Before: stored, After: declared, ReadBy: []string{"public.daily", "weekly"}}},
 	}
 
 	for _, test := range tests {

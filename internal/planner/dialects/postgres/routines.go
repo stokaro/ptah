@@ -8,7 +8,6 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/deporder"
-	"ptah.run/internal/modelast"
 )
 
 // ResolvesBodyAtCreate reports whether the PostgreSQL family resolves the
@@ -97,9 +96,10 @@ func (p *Planner) addNewFunctions(
 	placements map[string]deporder.RoutinePlacement,
 	placement deporder.RoutinePlacement,
 ) []ast.Node {
+	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	for _, fn := range orderedAddedRoutines(diff) {
 		if placements[fn.Name] == placement {
-			result = append(result, modelast.FromFunctionFor(fn, p.targetDialect()))
+			result = append(result, p.addedRoutine(diff, fn, semantics)...)
 		}
 	}
 	return result
@@ -191,7 +191,7 @@ func (p *Planner) relationRoutines(
 	}
 	for _, fn := range orderedAddedRoutines(diff) {
 		if placements[fn.Name] == deporder.RoutineWithRelations {
-			add(fn, []ast.Node{modelast.FromFunctionFor(fn, p.targetDialect())})
+			add(fn, p.addedRoutine(diff, fn, diff.EffectiveIdentifierSemantics(p.targetDialect())))
 		}
 	}
 	for _, fnDiff := range diff.FunctionsModified {

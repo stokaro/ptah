@@ -1194,3 +1194,12 @@ v0.47.1 ptah.run/core/platform/descriptor
 # pointer, and nothing in Ptah compares one by value. Pre-v1, so no
 # compatibility is owed.
 v0.47.1 ptah.run/migration/migrator
+
+# tsdiff.ContinuousAggregate carries ReadBy, the aggregates that read the one a
+# change drops, so a plan names the reader where the server refuses the drop
+# with the name of an internal view only (stokaro/ptah#8981). The slice field
+# makes it, and tsast.ContinuousAggregate that holds it, not comparable with
+# ==; nothing in Ptah compares either by value. Pre-v1, so no compatibility is
+# owed.
+v0.47.1 ptah.run/dialect/timescaledb/tsast
+v0.47.1 ptah.run/dialect/timescaledb/tsdiff

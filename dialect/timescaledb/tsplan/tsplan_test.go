@@ -69,6 +69,27 @@ func TestPlanDeclarations_CreatesAnAggregateBetweenTablesAndViews(t *testing.T) 
 	}
 }
 
+// TestPlanDeclarations_CreatesAnAggregateAfterTheOnesItReads pins the order of
+// declared aggregates among themselves. A daily rollup reads the hourly one,
+// whatever the two names sort as.
+func TestPlanDeclarations_CreatesAnAggregateAfterTheOnesItReads(t *testing.T) {
+	c := qt.New(t)
+	request := declaration()
+	request.Objects = []schemaext.Object{
+		tsschema.DesiredContinuousAggregateObject("", "a_daily", tsschema.DesiredContinuousAggregate{Body: "SELECT time_bucket('1 day', bucket) FROM z_hourly GROUP BY 1"}),
+		tsschema.DesiredContinuousAggregateObject("", "z_hourly", tsschema.DesiredContinuousAggregate{Body: "SELECT time_bucket('1 hour', time) AS bucket FROM readings GROUP BY 1"}),
+	}
+
+	result, err := tsplan.Service{}.PlanDeclarations(t.Context(), request)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Declarations, qt.HasLen, 2)
+	c.Assert(result.Contributions, qt.HasLen, 1)
+	c.Assert(result.Contributions[0].Dependencies, qt.DeepEquals, []plangraph.Dependency{
+		{Before: result.Declarations[1].Steps[0], After: result.Declarations[0].Steps[0]},
+	})
+}
+
 // TestPlanDeclarations_RefusesARelationThatTakesItsName pins the collision a
 // continuous aggregate has with every relation: it holds its name as one, so a
 // document that also creates a table, view or materialized view under it

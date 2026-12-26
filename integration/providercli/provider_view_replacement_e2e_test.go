@@ -171,6 +171,52 @@ func TestProviderDropsAMaterializedViewWithItsGrants_HappyPath(t *testing.T) {
 	}
 }
 
+// A changed view whose grant loses its grant option gets the plain grant after
+// it is created again: the drop took the entry with its option, and the next
+// plan has nothing to take back.
+func TestProviderTakesAGrantOptionFromAReplacedView_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	f := newProviderCLI(c, fixtureReleaseSpec(c, "common-objects", testutils.FixtureRelease{}))
+	c.Assert(os.WriteFile(f.schemaPath, []byte(viewWithAccess("SELECT id FROM items", readerRecent+"    with_option: true\n")), 0o600), qt.IsNil)
+	f.success(c, "apply", "--schema-file", f.schemaPath, "--tx-mode", "none", "--auto-approve")
+	held, _ := f.keptCommonObjects(c)
+	c.Assert(os.WriteFile(f.schemaPath, []byte(viewWithAccess("SELECT id FROM items WHERE id > 0", readerRecent)), 0o600), qt.IsNil)
+
+	f.success(c, "apply", "--schema-file", f.schemaPath, "--tx-mode", "none", "--auto-approve")
+
+	c.Assert(held["grants"], qt.DeepEquals, []any{map[string]any{"role": "reader", "privilege": "SELECT", "kind": "table", "name": "recent", "with_option": true}})
+	kept, _ := f.keptCommonObjects(c)
+	c.Assert(kept["grants"], qt.DeepEquals, []any{map[string]any{"role": "reader", "privilege": "SELECT", "kind": "table", "name": "recent"}})
+	c.Assert(f.plan(c), qt.Contains, `"outcome": "no-changes"`)
+}
+
+// A view that reads a materialized view is created after it, and so is a
+// materialized view that reads another one, whatever the names sort as. The
+// removal of all three drops them in the opposite order.
+func TestProviderOrdersViewsOfBothKinds_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	spec := fixtureReleaseSpec(c, "common-objects", testutils.FixtureRelease{})
+	spec.Environment = append(spec.Environment, materializedViews...)
+	f := newProviderCLI(c, spec)
+	const items = "tables:\n  items:\n    columns:\n      id: {type: INTEGER, not_null: true}\n"
+	c.Assert(os.WriteFile(f.schemaPath, []byte(items+"views:\n  report:\n    body: \"SELECT id FROM totals\"\n"+
+		"matviews:\n  a_top:\n    body: \"SELECT id FROM totals\"\n  totals:\n    body: \"SELECT id FROM items\"\n"), 0o600), qt.IsNil)
+
+	created := f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath)
+	f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve")
+	c.Assert(os.WriteFile(f.schemaPath, []byte(items), 0o600), qt.IsNil)
+	dropped := f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath+".dropped")
+
+	c.Assert(fixtureStatements.FindAllString(created, -1), qt.DeepEquals, []string{
+		`FIXTURE {"op":"create_materialized_view","name":"totals","body":"SELECT id FROM items"};`,
+		`FIXTURE {"op":"create_view","name":"report","body":"SELECT id FROM totals"};`,
+		`FIXTURE {"op":"create_materialized_view","name":"a_top","body":"SELECT id FROM totals"};`,
+	})
+	statements := fixtureStatements.FindAllString(dropped, -1)
+	c.Assert(statements, qt.HasLen, 3)
+	c.Assert(statements[2], qt.Equals, `FIXTURE {"op":"drop_materialized_view","name":"totals"};`)
+}
+
 // A grant declared on a view or a materialized view the plan removes would
 // run after the drop and name an object that is gone, so the plan is refused
 // before anything runs: the object stands as it was applied, and a plan of

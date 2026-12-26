@@ -24,10 +24,7 @@ func routineGrantSnapshotsForRollback(diff *difftypes.SchemaDiff, semantics iden
 			continue
 		}
 		for _, change := range diff.FunctionsModified {
-			_, parametersChanged := change.Changes["parameters"]
-			if !parametersChanged || change.CurrentSignature == nil ||
-				semantics.QualifiedTableIdentityKey(grant.ObjectName) != semantics.QualifiedTableIdentityKey(cmp.Or(change.CurrentName, change.FunctionName)) ||
-				routineargs.InputTypes(grant.Arguments) != routineargs.InputTypes(*change.CurrentSignature) {
+			if !retypesOverload(change, grant.ObjectName, grant.Arguments, semantics) {
 				continue
 			}
 			grants[i].ObjectName = change.FunctionName
@@ -36,4 +33,13 @@ func routineGrantSnapshotsForRollback(diff *difftypes.SchemaDiff, semantics iden
 		}
 	}
 	return grants
+}
+
+// retypesOverload reports whether change gives other arguments to the overload
+// the database held as name with arguments.
+func retypesOverload(change difftypes.FunctionDiff, name, arguments string, semantics identifier.Semantics) bool {
+	_, parametersChanged := change.Changes["parameters"]
+	return parametersChanged && change.CurrentSignature != nil &&
+		semantics.QualifiedTableIdentityKey(name) == semantics.QualifiedTableIdentityKey(cmp.Or(change.CurrentName, change.FunctionName)) &&
+		routineargs.InputTypes(arguments) == routineargs.InputTypes(*change.CurrentSignature)
 }

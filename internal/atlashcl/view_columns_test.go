@@ -35,6 +35,19 @@ table "t" {
 `)
 }
 
+// TestParseViewColumnsKeepTheirName_HappyPath pins the spelling of a label the
+// server would fold or could not read bare. A block's label is the column's
+// name, so the alias quotes it: `AS UserId` names the column userid.
+func TestParseViewColumnsKeepTheirName_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	db, err := atlashcl.Parse(t.Context(), viewColumnDocument("view", "SELECT 1 UNION ALL SELECT 2",
+		"column \"UserId\" {\n  }"), "schema.hcl")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(strings.Join(renderStatements(c, db, "postgres"), "\n"), qt.Contains, `SELECT 1 AS "UserId" UNION ALL SELECT 2`)
+}
+
 // TestParseViewColumnsNameTheOutput_HappyPath pins that a view's `column`
 // blocks name the columns it returns.
 //

@@ -49,6 +49,15 @@ func TestReverseChanges_RestoresTheOtherSide(t *testing.T) {
 			wantChange:   &tsdiff.ContinuousAggregate{After: &tsschema.DesiredContinuousAggregate{Body: "SELECT 1;"}},
 			wantStrategy: "recreate the dropped continuous aggregate from its captured definition",
 		},
+		{
+			name: "an aggregate replaced",
+			record: schemaext.ChangeRecord{Subject: aggregate, Value: &tsdiff.ContinuousAggregate{Before: &tsschema.ObservedContinuousAggregate{Definition: "SELECT 1;", MaterializedOnly: new(true)},
+				After: &tsschema.DesiredContinuousAggregate{Body: "SELECT 2", MaterializedOnly: new(false), Normalized: &tsschema.NormalizedBody{Body: "SELECT 2"}}}},
+			wantChange: &tsdiff.ContinuousAggregate{Before: &tsschema.ObservedContinuousAggregate{Definition: "SELECT 2", MaterializedOnly: new(false)},
+				After: &tsschema.DesiredContinuousAggregate{Body: "SELECT 1;", MaterializedOnly: new(true), Normalized: &tsschema.NormalizedBody{Body: "SELECT 1;"}}},
+			wantForward:  &tsschema.ObservedContinuousAggregate{Definition: "SELECT 2", MaterializedOnly: new(false)},
+			wantStrategy: "replace the continuous aggregate with its captured definition",
+		},
 	}
 
 	for _, test := range tests {
@@ -67,6 +76,28 @@ func TestReverseChanges_RestoresTheOtherSide(t *testing.T) {
 			c.Assert(reversals[0].Limitations, qt.Not(qt.HasLen), 0)
 		})
 	}
+}
+
+// TestReverseChanges_SetsTheOptionBackInPlace pins the reversal of a change of
+// the option alone. The body the server holds is the one it held, so the
+// rollback is the same statement with the old value, and it loses nothing.
+func TestReverseChanges_SetsTheOptionBackInPlace(t *testing.T) {
+	c := qt.New(t)
+	aggregate := tsschema.ContinuousAggregateRef("", "hourly")
+	change := &tsdiff.ContinuousAggregate{Before: &tsschema.ObservedContinuousAggregate{Definition: "SELECT 1;", MaterializedOnly: new(true)},
+		After: &tsschema.DesiredContinuousAggregate{Body: "select 1", MaterializedOnly: new(false)}}
+
+	reversals, err := tsreverse.Service{}.ReverseChanges(t.Context(), schemaext.ReversalRequest{Target: "postgres",
+		Changes: []schemaext.ChangeRecord{{Subject: aggregate, Value: change}}})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(reversals, qt.HasLen, 1)
+	reversed, ok := reversals[0].Change.Value.(*tsdiff.ContinuousAggregate)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(reversed.SetsOption(), qt.IsTrue)
+	c.Assert(*reversed.After.MaterializedOnly, qt.IsTrue)
+	c.Assert(reversals[0].ForwardState[0].Value, qt.DeepEquals, &tsschema.ObservedContinuousAggregate{Definition: "SELECT 1;", MaterializedOnly: new(false)})
+	c.Assert(reversals[0].Limitations, qt.HasLen, 0)
 }
 
 // TestReverseChanges_FailurePath pins the refusals: another target family, a

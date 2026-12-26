@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgroutine"
@@ -31,6 +32,7 @@ import (
 	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/sqlident"
+	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/tableref"
 )
 
@@ -2220,7 +2222,7 @@ func (r *Renderer) renderPostgreSQLModifyColumn(tableName string, op *ast.Modify
 		r.writeColumnDefaultChange(tableName, column)
 	}
 	if op.SeedsSequence != "" && !op.OmitNullBackfill {
-		r.writeSequenceSeed(tableName, column.Name, op.SeedsSequence)
+		r.writeSequenceSeed(tableName, op)
 	}
 	if op.DropsSequence != "" {
 		r.w.WriteLinef("DROP SEQUENCE %s;", r.escapeQualifiedIdentifier(op.DropsSequence))
@@ -2280,11 +2282,17 @@ func (r *Renderer) writeColumnIdentityChange(tableName string, op *ast.ModifyCol
 // writeSequenceSeed moves a column's new sequence past the values the column holds. A
 // sequence starts at the beginning, and the next insert would collide with a row the
 // table holds. A table with no row at or past the first value has nothing to collide
-// with, and takes no statement's effect.
-func (r *Renderer) writeSequenceSeed(tableName, column, sequence string) {
-	name := r.escapeIdentifier(column)
-	r.w.WriteLinef("SELECT setval(%s, max(%s)) FROM %s HAVING max(%s) >= 1;",
-		r.escapeValue(r.escapeQualifiedIdentifier(sequence)), name, r.escapeQualifiedIdentifier(tableName), name)
+// with, and takes no statement's effect. A sequence another column of the plan
+// seeds too keeps the higher of its value and this column's.
+func (r *Renderer) writeSequenceSeed(tableName string, op *ast.ModifyColumnOperation) {
+	name := r.escapeIdentifier(op.Column.Name)
+	path := r.escapeQualifiedIdentifier(op.SeedsSequence)
+	value := "max(" + name + ")"
+	if op.SharesSeededSequence {
+		value = "GREATEST(" + value + ", (SELECT last_value FROM " + path + "))"
+	}
+	r.w.WriteLinef("SELECT setval(%s, %s) FROM %s HAVING max(%s) >= 1;",
+		r.escapeValue(path), value, r.escapeQualifiedIdentifier(tableName), name)
 }
 
 // recordLostColumnProperties reports the column properties of node this
@@ -2733,12 +2741,12 @@ func (r *Renderer) renderCreatePolicy(node *ast.CreatePolicyNode) error {
 
 	// USING clause
 	if node.UsingExpression != "" {
-		r.w.WriteLinef("    USING (%s)", node.UsingExpression)
+		r.w.WriteLinef("    USING (%s)", sqlscript.Enclosed(node.UsingExpression))
 	}
 
 	// WITH CHECK clause
 	if node.WithCheckExpression != "" {
-		r.w.WriteLinef("    WITH CHECK (%s)", node.WithCheckExpression)
+		r.w.WriteLinef("    WITH CHECK (%s)", sqlscript.Enclosed(node.WithCheckExpression))
 	}
 
 	r.w.WriteLinef(";")
@@ -3487,9 +3495,18 @@ func (r *Renderer) renderCreateMaterializedView(node *ast.CreateMaterializedView
 	return r.writeOwner(objectowner.MaterializedView, node.Name, node.Owner)
 }
 
-// renderAlterOwner gives an existing view or materialized view to a role.
+// renderAlterOwner gives an existing view or materialized view to a role, or
+// gives a routine a plan creates again back to the role that owned it. Ptah
+// manages the owner of no routine, so any other change of one is refused.
 func (r *Renderer) renderAlterOwner(node *ast.AlterOwnerNode) error {
 	kind := objectowner.Kind(node.Kind)
+	if node.Restored && (node.Kind == descriptor.OwnerKindFunction || node.Kind == descriptor.OwnerKindProcedure) {
+		if err := objectowner.ValidateRole(node.Owner); err != nil {
+			return fmt.Errorf("%s %s: %w", kind.Label(), node.Name, err)
+		}
+		r.w.WriteLinef("ALTER %s %s OWNER TO %s;", node.Kind, r.routineCommentTarget(node.Name, &node.Arguments), r.escapeIdentifier(node.Owner))
+		return nil
+	}
 	if !slices.Contains(objectowner.Kinds(), kind) {
 		return fmt.Errorf("%w: %s: giving a %s to a role, which Ptah does not manage",
 			ptaherr.ErrUnsupportedFeature, r.dialect, strings.ToLower(node.Kind))

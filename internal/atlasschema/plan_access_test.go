@@ -53,8 +53,9 @@ func failedClosed(statement atlasschema.PlanStatement) atlasschema.PlanStatement
 // back to the role that owned it, as a plan records it. Its words read as a
 // change of owner, which carries another reason at the same severity.
 var restoredOwner = atlasschema.PlanStatement{SQL: `ALTER VIEW "public"."v" OWNER TO "rv_a"`, Severity: safety.Warning,
-	Reason: "OWNER TO gives the view the plan creates again back to the role that owned it before the drop, " +
-		"which the declaration does not name: the view reads its tables with that role's privileges, as it did before"}
+	Reason: "OWNER TO gives the object the plan creates again back to the role that owned it before the drop, " +
+		"which the declaration does not name: a view reads its tables, and a SECURITY DEFINER routine runs, " +
+		"with that role's privileges, as before"}
 
 // An edit that leaves the statement sequence as it was keeps every recorded
 // verdict position for position, even where its text rates lower, where its

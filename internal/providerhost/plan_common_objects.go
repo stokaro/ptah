@@ -51,12 +51,6 @@ func (p commonPlanner) planCommonObjects(diff *difftypes.SchemaDiff) (commonObje
 	semantics := diff.EffectiveIdentifierSemantics(p.target)
 	plan.before = droppedRelations(diff, views, semantics).revocations(diff, semantics)
 	plan.before = append(plan.before, views.dropped(diff)...)
-	for _, view := range diff.MaterializedViewsRemoved {
-		plan.before = append(plan.before, ast.NewDropMaterializedView(view.Name))
-	}
-	for _, change := range diff.MaterializedViewsModified {
-		plan.before = append(plan.before, ast.NewDropMaterializedView(change.ViewName))
-	}
 	for _, role := range diff.RolesAdded {
 		plan.prepared = append(plan.prepared, modelast.FromRole(role))
 	}
@@ -74,12 +68,6 @@ func (p commonPlanner) planCommonObjects(diff *difftypes.SchemaDiff) (commonObje
 		plan.prepared = append(plan.prepared, alteredSequence(change))
 	}
 	plan.after = append(plan.after, views.created(diff)...)
-	for _, view := range diff.MaterializedViewsAdded {
-		plan.after = append(plan.after, modelast.FromMaterializedView(view))
-	}
-	for _, change := range diff.MaterializedViewsModified {
-		plan.after = append(plan.after, modelast.FromMaterializedView(change.Desired))
-	}
 	plan.after = append(plan.after, membershipChanges(diff)...)
 	for _, grant := range slices.Concat(diff.GrantsAdded, views.regrants(diff, semantics)) {
 		plan.after = append(plan.after, grantNode(grant, grant.WithOption))
@@ -149,11 +137,26 @@ type viewReplacement struct {
 	dialect string
 }
 
-// dropped drops each view the plan removes, dependents first. On a target
-// that cannot replace a view in place it drops each view whose query changed
-// too, to create it again (created).
+// viewLikeID tells a view and a materialized view of one name apart.
+type viewLikeID struct {
+	name         string
+	materialized bool
+}
+
+// dropped drops each view and materialized view the plan removes, each before
+// the ones it reads, whichever kind they are. It drops each materialized view
+// whose query changed too, and on a target that cannot replace a view in place
+// each such view, to create them again (created). What an object reads now is
+// in the definition the database holds.
 func (r viewReplacement) dropped(diff *difftypes.SchemaDiff) []ast.Node {
-	objects := make([]deporder.ViewLike, 0, len(diff.ViewsRemoved)+len(diff.ViewsModified))
+	objects := make([]deporder.ViewLike, 0, len(diff.ViewsRemoved)+len(diff.ViewsModified)+
+		len(diff.MaterializedViewsRemoved)+len(diff.MaterializedViewsModified))
+	for _, change := range slices.Backward(diff.MaterializedViewsModified) {
+		objects = append(objects, deporder.ViewLike{Name: change.ViewName, Body: change.PreviousBody, Materialized: true})
+	}
+	for _, view := range slices.Backward(diff.MaterializedViewsRemoved) {
+		objects = append(objects, deporder.ViewLike{Name: view.Name, Body: view.Body, Materialized: true})
+	}
 	for _, view := range diff.ViewsRemoved {
 		objects = append(objects, deporder.ViewLike{Name: view.Name, Body: view.Body})
 	}
@@ -166,35 +169,48 @@ func (r viewReplacement) dropped(diff *difftypes.SchemaDiff) []ast.Node {
 	slices.Reverse(ordered)
 	nodes := make([]ast.Node, 0, len(ordered))
 	for _, object := range ordered {
+		if object.Materialized {
+			nodes = append(nodes, ast.NewDropMaterializedView(object.Name))
+			continue
+		}
 		nodes = append(nodes, ast.NewDropView(object.Name))
 	}
 	return nodes
 }
 
-// created creates each view the plan adds and each one whose query changed, a
-// view after the views it reads. A target that replaces in place gets a
-// replacement, which the provider writes in the statement its engine has for
-// it. On any other target dropped dropped the view, and it is created again.
+// created creates each view and materialized view the plan adds and each one
+// whose query changed, each after the ones it reads, whichever kind they are. A
+// target that replaces a view in place gets a replacement, which the provider
+// writes in the statement its engine has for it. On any other target dropped
+// dropped the view, and it is created again, as a materialized view always is.
 func (r viewReplacement) created(diff *difftypes.SchemaDiff) []ast.Node {
-	views := make(map[string]*ast.CreateViewNode, len(diff.ViewsAdded)+len(diff.ViewsModified))
+	views := make(map[viewLikeID]ast.Node, len(diff.ViewsAdded)+len(diff.ViewsModified)+
+		len(diff.MaterializedViewsAdded)+len(diff.MaterializedViewsModified))
 	objects := make([]deporder.ViewLike, 0, len(views))
-	add := func(name string, node *ast.CreateViewNode, dependsOn []string) {
-		views[name] = node
-		objects = append(objects, deporder.ViewLike{Name: name, Body: node.Body, DependsOn: dependsOn})
+	add := func(object deporder.ViewLike, node ast.Node) {
+		views[viewLikeID{name: object.Name, materialized: object.Materialized}] = node
+		objects = append(objects, object)
 	}
 	for _, view := range diff.ViewsAdded {
-		add(view.Name, modelast.FromView(view), view.DependsOn)
+		add(deporder.ViewLike{Name: view.Name, Body: view.Body, DependsOn: view.DependsOn}, modelast.FromView(view))
 	}
 	for _, change := range diff.ViewsModified {
 		node := modelast.FromView(change.Desired)
 		if r.inPlace {
 			node.SetReplace()
 		}
-		add(change.Desired.Name, node, change.Desired.DependsOn)
+		add(deporder.ViewLike{Name: change.Desired.Name, Body: change.Desired.Body, DependsOn: change.Desired.DependsOn}, node)
+	}
+	for _, view := range diff.MaterializedViewsAdded {
+		add(deporder.ViewLike{Name: view.Name, Body: view.Body, Materialized: true, DependsOn: view.DependsOn}, modelast.FromMaterializedView(view))
+	}
+	for _, change := range diff.MaterializedViewsModified {
+		view := change.Desired
+		add(deporder.ViewLike{Name: view.Name, Body: view.Body, Materialized: true, DependsOn: view.DependsOn}, modelast.FromMaterializedView(view))
 	}
 	nodes := make([]ast.Node, 0, len(objects))
 	for _, object := range deporder.ViewLikesForCreateIn(objects, r.dialect, diff.EffectiveIdentifierSemantics(r.dialect)) {
-		nodes = append(nodes, views[object.Name])
+		nodes = append(nodes, views[viewLikeID{name: object.Name, materialized: object.Materialized}])
 	}
 	return nodes
 }
@@ -205,17 +221,22 @@ func (r viewReplacement) created(diff *difftypes.SchemaDiff) []ast.Node {
 // access list, so the drop takes them with the view: measured on YDB 25.1.4.7
 // and 26.2.1.14, a view created again holds no entry. A target that replaces
 // a view in place keeps them; a materialized view is always dropped and
-// created again (planCommonObjects). An entry the plan revokes or grants
-// anyway is left out.
+// created again. An entry the plan revokes or grants anyway is left out, and one
+// whose grant option the plan takes back is granted without it: the drop took
+// the whole entry, so no revocation is written for the option
+// ([relationDrops.revocations]).
+//
+// Names are compared with the default schema filled in, as the drops are: a
+// declaration may leave out the schema the read reports.
 func (r viewReplacement) regrants(diff *difftypes.SchemaDiff, semantics identifier.Semantics) []difftypes.GrantRef {
 	recreated := make(map[string]bool, len(diff.ViewsModified)+len(diff.MaterializedViewsModified))
 	if !r.inPlace {
 		for _, change := range diff.ViewsModified {
-			recreated[semantics.TableIdentityKey(change.ViewName)] = true
+			recreated[semantics.QualifiedTableIdentityKey(change.ViewName)] = true
 		}
 	}
 	for _, change := range diff.MaterializedViewsModified {
-		recreated[semantics.TableIdentityKey(change.ViewName)] = true
+		recreated[semantics.QualifiedTableIdentityKey(change.ViewName)] = true
 	}
 	if len(recreated) == 0 {
 		return nil
@@ -224,11 +245,18 @@ func (r viewReplacement) regrants(diff *difftypes.SchemaDiff, semantics identifi
 	for _, grant := range slices.Concat(diff.GrantsRemoved, diff.GrantsAdded) {
 		planned[grantIdentity(grant, semantics)] = true
 	}
+	withoutOption := make(map[string]bool, len(diff.GrantOptionsRevoked))
+	for _, grant := range diff.GrantOptionsRevoked {
+		withoutOption[grantIdentity(grant, semantics)] = true
+	}
 	var again []difftypes.GrantRef
 	for _, grant := range diff.CurrentGrants {
-		if grant.OnRelation() && recreated[semantics.TableIdentityKey(grant.ObjectName)] && !planned[grantIdentity(grant, semantics)] {
-			again = append(again, grant)
+		identity := grantIdentity(grant, semantics)
+		if !grant.OnRelation() || !recreated[semantics.QualifiedTableIdentityKey(grant.ObjectName)] || planned[identity] {
+			continue
 		}
+		grant.WithOption = grant.WithOption && !withoutOption[identity]
+		again = append(again, grant)
 	}
 	return again
 }
@@ -290,7 +318,7 @@ func (d relationDrops) revocations(diff *difftypes.SchemaDiff, semantics identif
 func grantIdentity(grant difftypes.GrantRef, semantics identifier.Semantics) string {
 	object := grant.ObjectName
 	if grant.OnRelation() {
-		object = semantics.TableIdentityKey(object)
+		object = semantics.QualifiedTableIdentityKey(object)
 	}
 	return strings.Join([]string{grant.Role, strings.ToLower(grant.Privilege), strings.ToUpper(grant.ObjectType), object, grant.Arguments, grant.Column}, "\x00")
 }

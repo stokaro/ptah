@@ -1350,6 +1350,11 @@ its limit, or has a `MAXVALUE` above it, and the migration stops before it chang
 table. An identity column needs no such statement: PostgreSQL changes its sequence with
 the column. CockroachDB and YugabyteDB plan nothing for the type of a sequence.
 
+A migration can take a `nextval` default from a column. The rollback puts the default
+back. Where the migration also dropped the sequence, the rollback creates it again and
+moves it past the values of every column that draws from it. A sequence the migration
+kept stays at its value, because other tables may use it.
+
 Where the desired schema is another database, a `SERIAL` column asks for a sequence of
 its own type, whatever type the sequence of that database was left with. A sequence
 that `--exclude` names, as in `--exclude 'public.t_id_seq[type=sequence]'`, keeps its
@@ -2231,15 +2236,51 @@ declaration. Right after each object it creates again, it writes:
 - the declared indexes of a materialized view, so `REFRESH MATERIALIZED VIEW
   CONCURRENTLY` finds its unique index once the migration commits;
 - the declared triggers of a view, such as an `INSTEAD OF` trigger;
+- each index and trigger the schema does not declare and the plan does not
+  remove, from the statement the server prints for it. An `--exclude` selector
+  and `diff.skip: [drop_index]` keep such an object, and the plan does not list
+  it as a change;
+- what a schema file cannot declare on a view: the default and the comment of a
+  column, and a rule. On a materialized view, the comment of a column and
+  extended statistics;
 - the privileges the database held on the object, column privileges included,
-  also those of a role the schema does not manage. A routine that `PUBLIC`
-  could not execute has that privilege revoked again, since a new routine is
-  executable by `PUBLIC`;
+  also those of a role the schema does not manage and those an `--exclude`
+  selector leaves out;
 - the options its declaration states, in the `WITH` list of the `CREATE`;
   see [View options and storage parameters](#view-options-and-storage-parameters);
-- the owner of a view or a materialized view: the declared one, or the one the
-  read reported where the declaration names none; see [View and materialized view
-  owners](#view-and-materialized-view-owners).
+- the owner of the object: the declared one, or the one the read reported where
+  the declaration names none; see [View and materialized view
+  owners](#view-and-materialized-view-owners). A routine has no declared owner,
+  so it always goes back to the role that owned it, with `ALTER FUNCTION ...
+  OWNER TO` or `ALTER PROCEDURE ... OWNER TO`. A `SECURITY DEFINER` body runs
+  with the rights of that role, so a routine created again without the statement
+  would run with the rights of the role that applies the plan.
+
+The object then holds the privileges it held before, and no others. A new
+object also gets what `ALTER DEFAULT PRIVILEGES` gives to every object the
+connected role creates, so the plan revokes what the old object did not hold.
+Suppose the role `reader` gets `SELECT` on every new table by default, and
+somebody revoked it on one view. The rebuilt view does not give it back:
+
+```sql
+CREATE VIEW "public"."salaries" AS
+SELECT id, amount FROM payments;
+REVOKE SELECT ON TABLE "public"."salaries" FROM "reader";
+```
+
+The default privileges are the ones of the role that read the database. If
+another role runs a generated migration file, the default privileges of that
+role apply, and the file does not revoke them. A routine is executable by
+`PUBLIC` when it is created, so the plan revokes that where `PUBLIC` could not
+execute the old one, and grants it where the default privileges withhold it.
+
+A routine the plan drops and creates again because its return type or its
+parameters change gets its owner and its privileges back in the same way.
+
+A view that selects a star can lose a column in the same migration. Where a table
+loses a column with the name of one that has a comment, a default or a column
+privilege on the view, or where another view changes, the plan writes the
+statement in a `DO` block that runs it only if the new view has the column.
 
 A comment is part of each `CREATE`, and a routine keeps its language,
 volatility, `SECURITY DEFINER`, `STRICT`, `LEAKPROOF`, `PARALLEL` and `SET`
@@ -2255,15 +2296,25 @@ holds, because the replace sets the options it states and clears the others.
 
 What a rebuild does not keep:
 
-- the owner of a routine it creates again, which belongs to the role that runs
-  the migration: Ptah manages the owner of a view and a materialized view only;
 - an object that depends on a dropped one and that the schema does not
   declare, such as a view in a schema the run leaves out. The drop has no
   `CASCADE`, so the server stops the migration at the drop and names the
   object, rather than removing it. The plan drops a policy of a removed table
   before a view or column it reads, so the later drop also needs no `CASCADE`;
 - a materialized view's rows and tablespace. `CREATE MATERIALIZED VIEW` runs
-  the query again and puts the view in the default tablespace.
+  the query again and puts the view in the default tablespace;
+- a comment, a default, a column privilege or extended statistics on a column
+  the new definition does not have.
+
+The plan refuses a rebuild of a materialized view whose new definition does not
+have a column that an index is on, where the schema does not declare the index
+and the plan does not remove it. The refusal names the index and the column.
+Keep the column, or drop the index first.
+
+The rollback of a migration that removes a view, a materialized view or a
+routine creates the object again and completes it in the same way. It also
+grants back the privileges the database held on a removed table, view,
+materialized view or sequence, whether or not the schema declares the role.
 
 The plan refuses a rebuild that drops an object a row-level security policy
 reads or calls, a view or a routine, and names the policy; see
@@ -2958,8 +3009,10 @@ Changing a routine's parameter list or return type can require a drop and a
 create. The replacement keeps the privileges read from that overload,
 including grants to roles the schema does not manage, such as `pg_monitor`,
 and their grant options. An overload that was not executable by `PUBLIC`
-remains so. Declared grant changes still apply to the replacement, and the
-down migration restores the original signature and its original grants.
+remains so, and the replacement belongs to the role that owned the overload; see
+[What a view rebuild keeps](#what-a-view-rebuild-keeps). Declared grant changes
+still apply to the replacement, and the down migration restores the original
+signature, its original grants and its owner.
 Changing only the body uses `CREATE OR REPLACE`, which keeps the access list
 in place.
 
@@ -3903,12 +3956,32 @@ The create runs after `create_hypertable`, because the extension checks: over an
 ordinary table, `WITH (timescaledb.continuous)` answers
 `invalid continuous aggregate view`.
 
+An aggregate can read another one, such as a daily rollup over an hourly
+aggregate. The plan creates an aggregate after the ones its body names, and
+drops it before them, whatever the names sort as. The server refuses to drop an
+aggregate that another one reads, so a plan that would drop it while the reader
+exists is refused and names the reader.
+
+#### A changed option is set in place
+
+A change of `materialized_only` alone keeps the aggregate and its data. The
+option only decides whether a query on the aggregate also reads the raw rows
+since the last refresh:
+
+```sql
+ALTER MATERIALIZED VIEW "public"."readings_hourly" SET (timescaledb.materialized_only = false);
+```
+
+The rollback is the same statement with the old value.
+
 #### A changed body is a drop and a create
 
 There is no `CREATE OR REPLACE MATERIALIZED VIEW` — measured, it is
-`syntax error at or near "MATERIALIZED"` — so a changed declaration is planned
-as a `DROP MATERIALIZED VIEW` followed by the create, in that order. **The drop
-discards the materialization**, and the aggregate starts empty again.
+`syntax error at or near "MATERIALIZED"` — so a changed body is planned as a
+`DROP MATERIALIZED VIEW` followed by the create, in that order. **The drop
+discards the materialization**, and the aggregate starts empty again. A refresh
+fills it from the raw rows, so it cannot restore a period whose rows a retention
+policy has removed.
 
 #### The body is compared through the server
 

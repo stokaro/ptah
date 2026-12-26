@@ -58,6 +58,17 @@ func EndsInLineComment(statement string) bool {
 	return last.Type == lexer.TokenComment && !strings.HasPrefix(last.Value, "/*")
 }
 
+// Enclosed returns expression as it stands before a closing parenthesis:
+// followed by a line break where it ends in a line comment, as
+// [EndsInLineComment] reads it, and unchanged otherwise. Without the break the
+// parenthesis is part of the comment, and the statement around it is broken.
+func Enclosed(expression string) string {
+	if EndsInLineComment(expression) {
+		return expression + "\n"
+	}
+	return expression
+}
+
 // Terminator returns what a script writes after statement: a semicolon after
 // an executable statement, and nothing after one that is only comments. An
 // executable statement that ends in a line comment, as [EndsInLineComment]

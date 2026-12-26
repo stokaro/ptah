@@ -1313,6 +1313,31 @@ type SchemaDiff struct {
 	// read.
 	CurrentOutOfScope catalog.TableParts `json:"-"`
 
+	// CurrentViewParts is what the read reported on each view and
+	// materialized view beside its definition, options, owner and privileges:
+	// column defaults and comments, indexes, triggers and rules, each whether
+	// or not a selector left it out. It is carried once for the whole diff and
+	// off the wire.
+	//
+	// A plan that drops a view and creates it again takes all of it. The
+	// planner writes a declared index or trigger from the declaration, leaves
+	// one the plan changes to its own step, and writes every other part from
+	// here, so nothing the plan does not name as removed is lost.
+	//
+	// A reversal runs against the same database and carries the same parts.
+	// There they also complete a view the forward change removed and the
+	// rollback creates again.
+	CurrentViewParts []catalog.ViewParts `json:"-"`
+
+	// CurrentCreationPrivileges is what the default privileges of the role
+	// that ran the read change on an object that role creates, carried once
+	// for the whole diff and off the wire. An object a plan drops and creates
+	// again starts with them beside the privileges the plan writes, and a
+	// planner takes back the ones [SchemaDiff.CurrentGrants] does not hold.
+	//
+	// A reversal runs against the same database and carries the same list.
+	CurrentCreationPrivileges []catalog.CreationPrivilege `json:"-"`
+
 	// CurrentRemovalBlockers holds the key-bound [catalog.RemovalBlockerForeignKey]
 	// facts for the SQL Server planner. A drop of the referenced key or unique
 	// index can have no table operand, so the facts travel once for the whole
@@ -1333,9 +1358,10 @@ type SchemaDiff struct {
 	CurrentDatabasePath string `json:"-"`
 
 	// CurrentGrants is the read's grants: every privilege the read of the
-	// database this plan runs against reported, carried once for the whole
-	// diff and off the wire, for any planner that drops an object the schema
-	// keeps and creates it again.
+	// database this plan runs against reported, one a selector left out of
+	// the comparison included, carried once for the whole diff and off the
+	// wire, for any planner that drops an object the schema keeps and creates
+	// it again.
 	//
 	// A comparison plans only the grants that differ, so no entry above
 	// carries the ones that agree. A plan that recreates an object needs them:
@@ -1521,12 +1547,13 @@ type SchemaDiff struct {
 	ConnectedRole string `json:"-"`
 	// ConnectedRoleSuperuser means a PostgreSQL REVOKE runs as the object owner.
 	ConnectedRoleSuperuser bool `json:"-"`
-	// CurrentOwners is the owner the read reported for each view and
-	// materialized view, changed or not, carried once for the whole diff and
-	// off the wire. A view without a declared owner is unmanaged, and nothing
-	// plans a change of its owner; a plan that drops such a view and creates it
-	// again reads its owner here, because the CREATE gives the view to the
-	// role that runs it. An owner whose role an exclude selector matches is
+	// CurrentOwners is the owner the read reported for each view,
+	// materialized view and routine, changed or not, carried once for the whole
+	// diff and off the wire. A view without a declared owner is unmanaged, and
+	// so is every routine: nothing plans a change of its owner. A plan that
+	// drops such an object and creates it again reads its owner here, because
+	// the CREATE gives the object to the role that runs it, and a routine under
+	// SECURITY DEFINER would run with that role's rights from then on. An owner whose role an exclude selector matches is
 	// here too: the selector leaves the role unmanaged and does not move what
 	// the role owns. A comparison with no read leaves it empty, and so
 	// does one whose target does not manage the owner of that kind of object
@@ -2343,6 +2370,12 @@ type ColumnDiff struct {
 	// holds once it owns the column, and the next insert collides with none.
 	SerialSequence string `json:"serial_sequence,omitempty"`
 
+	// SerialSequenceSchema is the schema of SerialSequence where that is not
+	// the table's own schema. Only a rollback fills it, for a column whose
+	// default drew from a sequence of another schema that the forward change
+	// dropped.
+	SerialSequenceSchema string `json:"serial_sequence_schema,omitempty"`
+
 	// ColumnName is the name of the column being modified
 	ColumnName string `json:"column_name"`
 
@@ -2916,12 +2949,15 @@ const OwnerChange = "owner"
 
 // OwnerRef is the owner a read reported for one object.
 type OwnerRef struct {
-	// Kind is the kind of object, spelled as ALTER spells it: VIEW or
-	// MATERIALIZED VIEW.
+	// Kind is the kind of object, spelled as ALTER spells it: VIEW,
+	// MATERIALIZED VIEW, FUNCTION or PROCEDURE.
 	Kind string
 	// Name is the object's name, qualified by its schema as the read
 	// qualifies it.
 	Name string
+	// Arguments is a routine's argument list as the catalog identifies the
+	// overload by it, and empty for every other kind.
+	Arguments string
 	// Owner is the role that owns the object, as the server stores its name.
 	Owner string
 }

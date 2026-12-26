@@ -6,6 +6,7 @@ package generator
 import (
 	"slices"
 
+	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemapreparation"
@@ -60,6 +61,8 @@ func cloneSchemaDiff(diff *difftypes.SchemaDiff) *difftypes.SchemaDiff {
 	clone.CurrentPartialRevokes = slices.Clone(diff.CurrentPartialRevokes)
 	clone.CurrentRoutinePrivileges = diff.CurrentRoutinePrivileges.Clone()
 	clone.CurrentOwners = slices.Clone(diff.CurrentOwners)
+	clone.CurrentViewParts = cloneViewParts(diff.CurrentViewParts)
+	clone.CurrentCreationPrivileges = slices.Clone(diff.CurrentCreationPrivileges)
 	clone.DeclaredIndexes = slices.Clone(diff.DeclaredIndexes)
 	clone.DeclaredTriggers = slices.Clone(diff.DeclaredTriggers)
 	clone.RoutinesKept = slices.Clone(diff.RoutinesKept)
@@ -78,6 +81,14 @@ func cloneSchemaDiff(diff *difftypes.SchemaDiff) *difftypes.SchemaDiff {
 	clone.ConstraintsValidated = cloneConstraintValidations(diff.ConstraintsValidated)
 	clone.ConstraintsDisabled = cloneConstraintValidations(diff.ConstraintsDisabled)
 	return &clone
+}
+
+func cloneViewParts(values []catalog.ViewParts) []catalog.ViewParts {
+	cloned := slices.Clone(values)
+	for position := range cloned {
+		cloned[position] = cloned[position].Clone()
+	}
+	return cloned
 }
 
 func cloneConstraintValidations(values []difftypes.ConstraintValidation) []difftypes.ConstraintValidation {

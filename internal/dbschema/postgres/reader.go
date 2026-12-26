@@ -346,13 +346,17 @@ func (r *Reader) readSequencesInto(ctx context.Context, schema *catalog.Database
 }
 
 // readPublicationsAndUnmodeled reads the publications, which belong to the
-// whole database rather than to a schema, and then the objects of the kinds
-// Ptah does not model.
+// whole database rather than to a schema, then the objects of the kinds Ptah
+// does not model, and last what a DROP takes with a view or a routine, which
+// includes the indexes and triggers the reads before it found.
 func (r *Reader) readPublicationsAndUnmodeled(ctx context.Context, schema *catalog.Database) error {
 	if err := r.readPublicationObjects(ctx, schema); err != nil {
 		return err
 	}
-	return r.readUnmodeledObjects(ctx, schema)
+	if err := r.readUnmodeledObjects(ctx, schema); err != nil {
+		return err
+	}
+	return r.readHeldState(ctx, schema)
 }
 
 // readSchemas reports the schemas this read covered.
@@ -3845,6 +3849,7 @@ func (r *Reader) readTriggersForSchema(ctx context.Context, schemaName string) (
 		// server without pg_get_triggerdef leaves it unread, and the trigger
 		// says so.
 		trigger.When = triggerdef.When(definition)
+		trigger.Definition = definition
 		trigger.WhenUnread = !r.caps.Has(capability.CatalogTriggerDefinitions)
 		trigger.Schema = r.outputSchema(trigger.Schema)
 		// The function can be in any schema, as a referenced table can, and a
@@ -5452,6 +5457,7 @@ func (r *Reader) readRoleManagedObjects(ctx context.Context, schema *catalog.Dat
 	if err != nil {
 		return fmt.Errorf("failed to read undescribed default privileges: %w", err)
 	}
+	schema.CreationPrivileges = creationPrivileges(schema.ConnectedRole, slices.Concat(global, defaultPrivileges))
 	return r.recordDefaultPrivilegeObjects(schema, slices.Concat(global, defaultPrivileges), slices.Concat(undescribed, ownerUndescribed))
 }
 

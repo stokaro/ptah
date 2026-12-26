@@ -710,8 +710,9 @@ func TestSchemaApplyRatesAnOwnerItGivesBackE2E(t *testing.T) {
 		name, owners, role, reason string
 	}{
 		{name: "an owner given back", role: "{other}",
-			reason: "OWNER TO gives the view the plan creates again back to the role that owned it before the drop, " +
-				"which the declaration does not name: the view reads its tables with that role's privileges, as it did before"},
+			reason: "OWNER TO gives the object the plan creates again back to the role that owned it before the drop, " +
+				"which the declaration does not name: a view reads its tables, and a SECURITY DEFINER routine runs, " +
+				"with that role's privileges, as before"},
 		{name: "a declared owner", owners: "ALTER VIEW my_docs OWNER TO {owner};\n", role: "{owner}",
 			reason: "OWNER TO gives the object to another role: the role that owned it loses an owner's privileges, " +
 				"and a view then reads its tables with the new owner's privileges"},
