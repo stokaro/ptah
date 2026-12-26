@@ -89,7 +89,7 @@ func sharedSchemaOf(state atlassource.State, connection string) sharedSchema {
 	case len(declared) == 1 && holdsEverything(state.Schema, declared[0].Name):
 		shared.desired = declared[0].Name
 	}
-	shared.declared = len(declared) == 1 && slices.Contains(shared.names(), declared[0].Name)
+	shared.declared = slices.ContainsFunc(declared, func(schema schemamodel.Schema) bool { return shared.is(schema.Name) })
 	return shared
 }
 
@@ -105,6 +105,11 @@ func holdsEverything(database *schemamodel.Database, schema string) bool {
 // zero value has none.
 func (s sharedSchema) names() []string {
 	return schemascope.UniqueNames([]string{s.connection, s.desired})
+}
+
+// is reports whether name is a name of the schema.
+func (s sharedSchema) is(name string) bool {
+	return slices.Contains(s.names(), name)
 }
 
 // requested is schemas, the names --schema selects, with the shared schema
@@ -148,7 +153,7 @@ func (s sharedSchema) excludeDesired(
 		if err != nil {
 			return nil, err
 		}
-		db = s.desiredRestored(filtered, db)
+		db = s.desiredRestored(filtered, db, naming)
 	}
 	return db, nil
 }
@@ -167,7 +172,7 @@ func (s sharedSchema) excludeObserved(
 		if err != nil {
 			return nil, err
 		}
-		db = s.observedRestored(filtered, db)
+		db = s.observedRestored(filtered, db, naming)
 	}
 	return db, nil
 }
@@ -189,15 +194,14 @@ func (s sharedSchema) include(
 	var nothing error
 	for _, naming := range s.namings(naming) {
 		keptObserved, keptDesired, err := inclusion.Apply(ctx, target, naming, s.observedNamed(observed, naming), s.desiredNamed(desired, naming))
-		var empty *atlasfilter.EmptySelectionError
-		if errors.As(err, &empty) {
+		if _, empty := errors.AsType[*atlasfilter.EmptySelectionError](err); empty {
 			nothing = err
 			continue
 		}
 		if err != nil {
 			return nil, nil, err
 		}
-		return s.observedRestored(keptObserved, observed), s.desiredRestored(keptDesired, desired), nil
+		return s.observedRestored(keptObserved, observed, naming), s.desiredRestored(keptDesired, desired, naming), nil
 	}
 	return nil, nil, nothing
 }
@@ -211,38 +215,64 @@ func (s sharedSchema) desiredNamed(db *schemamodel.Database, naming atlasfilter.
 		return db
 	}
 	named := *db
-	named.Schemas = []schemamodel.Schema{{Name: naming.DefaultSchema}}
+	named.Schemas = slices.Clone(db.Schemas)
+	for i := range named.Schemas {
+		named.Schemas[i].Name = s.named(named.Schemas[i].Name, naming)
+	}
 	return &named
 }
 
-// observedNamed is [sharedSchema.desiredNamed] for the replayed directory.
+// observedNamed is [sharedSchema.desiredNamed] for the replayed directory. The
+// read of one MySQL or SQLite schema does not report the schema itself, so it is
+// added.
 func (s sharedSchema) observedNamed(db *catalog.Database, naming atlasfilter.Naming) *catalog.Database {
 	if !s.declared || db == nil {
 		return db
 	}
 	named := *db
 	named.Schemas = []catalog.Schema{{Name: naming.DefaultSchema}}
+	for _, schema := range db.Schemas {
+		if !s.is(schema.Name) {
+			named.Schemas = append(named.Schemas, schema)
+		}
+	}
 	return &named
 }
 
-// desiredRestored is filtered with the schemas before declares, unless the
-// selection left the schema out.
-func (s sharedSchema) desiredRestored(filtered, before *schemamodel.Database) *schemamodel.Database {
-	if !s.declared || filtered == nil || len(filtered.Schemas) == 0 {
+// named is the name a declared schema is selected by under naming.
+func (s sharedSchema) named(schema string, naming atlasfilter.Naming) string {
+	if s.is(schema) {
+		return naming.DefaultSchema
+	}
+	return schema
+}
+
+// desiredRestored is filtered with the schemas as before declares them, except
+// the ones the selection left out.
+func (s sharedSchema) desiredRestored(filtered, before *schemamodel.Database, naming atlasfilter.Naming) *schemamodel.Database {
+	if !s.declared || filtered == nil {
 		return filtered
 	}
 	restored := *filtered
-	restored.Schemas = before.Schemas
+	restored.Schemas = slices.DeleteFunc(slices.Clone(before.Schemas), func(schema schemamodel.Schema) bool {
+		return !slices.ContainsFunc(filtered.Schemas, func(kept schemamodel.Schema) bool {
+			return kept.Name == s.named(schema.Name, naming)
+		})
+	})
 	return &restored
 }
 
 // observedRestored is [sharedSchema.desiredRestored] for the replayed
 // directory.
-func (s sharedSchema) observedRestored(filtered, before *catalog.Database) *catalog.Database {
-	if !s.declared || filtered == nil || len(filtered.Schemas) == 0 {
+func (s sharedSchema) observedRestored(filtered, before *catalog.Database, naming atlasfilter.Naming) *catalog.Database {
+	if !s.declared || filtered == nil {
 		return filtered
 	}
 	restored := *filtered
-	restored.Schemas = before.Schemas
+	restored.Schemas = slices.DeleteFunc(slices.Clone(before.Schemas), func(schema catalog.Schema) bool {
+		return !slices.ContainsFunc(filtered.Schemas, func(kept catalog.Schema) bool {
+			return kept.Name == s.named(schema.Name, naming)
+		})
+	})
 	return &restored
 }

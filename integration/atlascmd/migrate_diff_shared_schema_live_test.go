@@ -68,9 +68,10 @@ FROM information_schema.referential_constraints WHERE constraint_schema = DATABA
 }
 
 // TestMigrateDiffSelectsByEitherDatabaseNameMySQL excludes a table that the
-// migration directory creates and the desired state declares. The desired state
-// calls the schema by another name than the dev database has, and either name
-// finds the table on both sides, so the migration leaves it and its rows.
+// migration directory creates and the desired state declares, by itself or with
+// its schema. The desired state can call the schema by another name than the dev
+// database has, and either name finds the table on both sides, so the migration
+// leaves it and its rows.
 func TestMigrateDiffSelectsByEitherDatabaseNameMySQL(t *testing.T) {
 	const document = `schema "{source}" {
 }
@@ -87,11 +88,20 @@ table "posts" {
   }
 }
 `
-	tests := []struct{ name, source, exclude string }{
-		{name: "the document's name", source: "schema.hcl", exclude: "{source}.users"},
-		{name: "the dev database's name", source: "schema.hcl", exclude: "{dev}.users"},
-		{name: "the name of a source database", source: "database", exclude: "{source}.users"},
-		{name: "the dev database's name beside a source database", source: "database", exclude: "{dev}.users"},
+	const twoDatabases = `CREATE DATABASE {dev};
+CREATE DATABASE {source};
+CREATE TABLE {dev}.users (id int NOT NULL);
+CREATE TABLE {dev}.posts (id int NOT NULL);
+`
+	tests := []struct{ name, source, exclude, tables string }{
+		{name: "the document's name", source: "schema.hcl", exclude: "{source}.users", tables: "posts,users"},
+		{name: "the dev database's name", source: "schema.hcl", exclude: "{dev}.users", tables: "posts,users"},
+		{name: "the document's schema", source: "schema.hcl", exclude: "{source}", tables: "users"},
+		{name: "the dev database", source: "schema.hcl", exclude: "{dev}", tables: "users"},
+		{name: "the name of a source database", source: "database", exclude: "{source}.users", tables: "posts,users"},
+		{name: "the dev database's name beside a source database", source: "database", exclude: "{dev}.users", tables: "posts,users"},
+		{name: "a table of one of two declared databases", source: "schema.sql", exclude: "{dev}.users", tables: "posts,users"},
+		{name: "one of two declared databases", source: "schema.sql", exclude: "{dev}", tables: "users"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -104,9 +114,13 @@ table "posts" {
 			namedSchemaExec(c, source, "CREATE TABLE posts (id int NOT NULL)")
 			names := strings.NewReplacer("{source}", databaseNameOf(c, source), "{dev}", databaseNameOf(c, dev))
 			dir := c.TempDir()
-			schema := filepath.Join(dir, "schema.hcl")
-			c.Assert(os.WriteFile(schema, []byte(names.Replace(document)), 0o600), qt.IsNil)
-			sources := map[string]string{"schema.hcl": "file://" + filepath.ToSlash(schema), "database": source}
+			c.Assert(os.WriteFile(filepath.Join(dir, "schema.hcl"), []byte(names.Replace(document)), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile(filepath.Join(dir, "schema.sql"), []byte(names.Replace(twoDatabases)), 0o600), qt.IsNil)
+			sources := map[string]string{
+				"schema.hcl": "file://" + filepath.ToSlash(dir) + "/schema.hcl",
+				"schema.sql": "file://" + filepath.ToSlash(dir) + "/schema.sql",
+				"database":   source,
+			}
 			c.Assert(os.Mkdir(filepath.Join(dir, "migrations"), 0o755), qt.IsNil)
 			c.Assert(os.WriteFile(filepath.Join(dir, "migrations", "1_users.sql"), []byte("CREATE TABLE users (id int NOT NULL);\n"), 0o600), qt.IsNil)
 			outputOf(c, compatCommand(), "migrate", "hash", "--dir", migrationsIn(dir))
@@ -118,7 +132,8 @@ table "posts" {
 			outputOf(c, compatCommand(), "migrate", "apply", "--dir", migrationsIn(dir), "--url", target)
 
 			c.Assert(namedSchemaCount(c, target, "SELECT count(*) FROM users"), qt.Equals, 2)
-			c.Assert(namedSchemaCount(c, target, "SELECT count(*) FROM posts"), qt.Equals, 0)
+			c.Assert(textFrom(c, target, `SELECT GROUP_CONCAT(table_name ORDER BY table_name)
+FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('posts', 'users')`), qt.Equals, test.tables)
 		})
 	}
 }

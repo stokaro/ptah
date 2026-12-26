@@ -22,8 +22,8 @@ func TestNamedSchemas(t *testing.T) {
 		db   schemamodel.Database
 		want map[string]bool
 	}{
-		{name: "nothing", want: map[string]bool{}},
-		{name: "a declared schema that nothing is in", db: schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "app"}}}, want: map[string]bool{}},
+		{name: "nothing", want: make(map[string]bool)},
+		{name: "a declared schema that nothing is in", db: schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "app"}}}, want: make(map[string]bool)},
 		{name: "a table", db: schemamodel.Database{Tables: []schemamodel.Table{{Name: "t", Schema: "app"}}}, want: map[string]bool{"app": true}},
 		{name: "a table without a schema", db: schemamodel.Database{Tables: []schemamodel.Table{{Name: "t"}}}, want: map[string]bool{"": true}},
 		{name: "a sequence", db: schemamodel.Database{Sequences: []schemamodel.Sequence{{Name: "s", Schema: "app"}}}, want: map[string]bool{"app": true}},
