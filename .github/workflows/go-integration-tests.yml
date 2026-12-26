@@ -180,13 +180,17 @@ jobs:
       # one more leg beside the shards, so they start the same databases and
       # sit on no shard's critical path.
       #
+      # The count keeps a leg well below its 60-minute limit. Split in 8, the
+      # legs of the runs 51878684278 and 51889305127 took 29 to 60 minutes,
+      # and one of them stopped at the limit while its tests still passed.
+      #
       # The Oracle 19c leg is split the same way, over the tests it selects,
       # with a count of its own: about an hour of tests against one server,
       # where each shard starts a server of its own.
       - name: Lay out the shards
         id: legs
         run: |
-          shards=8
+          shards=12
           legs=$(jq -cn --argjson shards "$shards" \
             '[range(1; $shards + 1) | {kind: "contour", shard: ., shards: $shards}] + [{kind: "smoke"}]')
           echo "legs=$legs" >> "$GITHUB_OUTPUT"
@@ -201,7 +205,7 @@ jobs:
     # The name is fixed rather than built from the matrix: a skipped job is
     # never expanded, and its check would show the expression itself. GitHub
     # adds each leg's matrix values to the name, as in "integration leg
-    # (contour, 3, 8)" and "integration leg (smoke)".
+    # (contour, 3, 12)" and "integration leg (smoke)".
     name: integration leg
     needs: [scope, plan]
     # Skipped rather than absent: the check is still listed on the
@@ -589,7 +593,7 @@ jobs:
       # this workflow that completed from 2026-10-20 to 2026-11-17, and no
       # other service failed to start in them. A job service that does not
       # start fails the job before its first step, and every leg starts one,
-      # so nine legs lose about three runs in ten. Here a crash costs another
+      # so thirteen legs lose about four runs in ten. Here a crash costs another
       # attempt. Readiness is a login through the published port: sqlcmd in
       # the container connects to the host's port 1433 by the bridge gateway,
       # so the port mapping and the server are measured together. A running
