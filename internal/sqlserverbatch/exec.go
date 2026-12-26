@@ -19,8 +19,9 @@ import (
 //
 // The text is the value of the literals, each doubled quote read as one. ok is
 // false for every other statement, and for an EXEC whose text the server
-// computes when it runs it, from a variable, or sends to a linked server with
-// AT. [ExecUnread] says why nothing that reads the migration file sees that
+// computes when it runs it, from a variable, or sends to a linked server, with
+// AT or by a procedure name of four parts. [ExecDatabase] names the database the
+// text runs in where that is another one. [ExecUnread] says why nothing that reads the migration file sees that
 // text whole.
 func ExecText(statement string) (text string, ok bool) {
 	literal, ok := ExecLiteral(statement)
@@ -89,7 +90,7 @@ func ExecLiteral(statement string) (Literal, bool) {
 }
 
 // ExecUnread reports an EXEC that runs a text the statement does not write
-// whole: one a variable is a part of, or one sent to a linked server with AT.
+// whole: one a variable is a part of, or one sent to a linked server.
 // text is what its literals spell, with an underscore for each variable, and
 // empty for a text another server runs. ok is false for any other statement,
 // an EXEC of a procedure among them.
@@ -105,6 +106,18 @@ func ExecUnread(statement string) (text string, ok bool) {
 	}
 }
 
+// ExecDatabase is the database an EXEC of a text runs it in, as the statement
+// writes it, and empty where it names none, so that the text runs in the
+// database of the session: sp_executesql runs in the database in front of its
+// name, as in
+//
+//	EXEC other.sys.sp_executesql N'...'
+//	EXEC other..sp_executesql N'...'
+func ExecDatabase(statement string) string {
+	exec, _ := readExec(statement)
+	return exec.database
+}
+
 // execution is the text an EXEC runs.
 type execution struct {
 	// literal is what the literals of the text spell, with an underscore for
@@ -113,6 +126,8 @@ type execution struct {
 	computed bool
 	// remote says a linked server runs the text.
 	remote bool
+	// database is the one in front of sp_executesql, as written.
+	database string
 }
 
 // readExec reads an EXEC that runs a text: one with the text in parentheses,
@@ -140,7 +155,11 @@ func readExec(statement string) (execution, bool) {
 		first += 2
 	}
 	name := p.afterName(first)
-	if name == first || !strings.EqualFold(strings.TrimSuffix(strings.TrimPrefix(p.tokens[name-1].Value, "["), "]"), "sp_executesql") {
+	if name == first {
+		return execution{}, false
+	}
+	server, database, procedure := p.procedureName(first, name)
+	if !strings.EqualFold(strings.TrimSuffix(strings.TrimPrefix(procedure, "["), "]"), "sp_executesql") {
 		return execution{}, false
 	}
 	first = name
@@ -149,7 +168,23 @@ func readExec(statement string) (execution, bool) {
 	}
 	// The argument of a procedure is one value, never a concatenation.
 	exec, next, ok := p.execText(first, lead)
+	exec.remote, exec.database = server != "", database
 	return exec, ok && (next == end || p.op(next, ",")) && next <= first+2
+}
+
+// procedureName splits the name whose tokens stand from first to end into its
+// parts, as written. A part the name leaves out is empty.
+func (p *parser) procedureName(first, end int) (server, database, procedure string) {
+	parts := []string{"", "", "", ""}
+	for index := first; index < end; index++ {
+		if p.op(index, ".") {
+			parts = append(parts, "")
+			continue
+		}
+		parts[len(parts)-1] = p.tokens[index].Value
+	}
+	parts = parts[len(parts)-4:]
+	return parts[0], parts[1], parts[3]
 }
 
 // execParenthesized reads the EXEC ( text ) whose words end at end.

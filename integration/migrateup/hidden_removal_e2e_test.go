@@ -3,11 +3,11 @@
 package migrateup_test
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,8 +27,8 @@ type removal struct {
 	name string
 	// setup creates the table and fills it.
 	setup []string
-	// first is a migration the run applies in front of up, where there is one.
-	first string
+	// first are the migrations the run applies in front of up.
+	first []string
 	// up is the migration, and args are further arguments of the run.
 	up   string
 	args []string
@@ -70,18 +70,17 @@ func refuseThenAllow(c *qt.C, dbURL string, row removal) {
 	}
 	c.Assert(held(), qt.Equals, row.before)
 	dir := c.TempDir()
-	const nothing = "SELECT 1;\n"
-	writeLintGateMigration(c, dir, "0000000001_first.up.sql", named(cmp.Or(row.first, nothing)))
-	writeLintGateMigration(c, dir, "0000000001_first.down.sql", nothing)
-	writeLintGateMigration(c, dir, "0000000002_step.up.sql", named(row.up))
-	writeLintGateMigration(c, dir, "0000000002_step.down.sql", nothing)
+	for before, up := range append(slices.Clone(row.first), row.up) {
+		writeLintGateMigration(c, dir, fmt.Sprintf("%010d_step.up.sql", before+1), named(up))
+		writeLintGateMigration(c, dir, fmt.Sprintf("%010d_step.down.sql", before+1), "SELECT 1;\n")
+	}
 	args := append([]string{"migrations", "up", "--db-url", dbURL, "--migrations-dir", dir, "--migrations-table", revisions}, row.args...)
 
 	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, args...)
 
 	c.Assert(refused.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
 	c.Assert(refused.Stderr, qt.Contains, "pending migrations contain destructive statements")
-	c.Assert(refused.Stderr, qt.Contains, "0000000002_step.up.sql:"+row.finding+" error: ")
+	c.Assert(refused.Stderr, qt.Contains, fmt.Sprintf("%010d_step.up.sql:%s error: ", len(row.first)+1, row.finding))
 	c.Assert(held(), qt.Equals, row.before)
 
 	allowed := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, append(args, "--allow-destructive")...)
@@ -172,7 +171,7 @@ func TestMigrateUp_RefusesARemovalOnPostgreSQL(t *testing.T) {
 			up:        "SET search_path TO {table}_s;\nCREATE TABLE {table} (id INT);\nRESET ALL;\nTRUNCATE {table};",
 			leftovers: []string{"DROP SCHEMA {table}_s CASCADE"}},
 		{name: "a table beside one of the search path of an earlier file", held: countRows, before: 2, finding: "2 destructive/truncate-table",
-			setup: append([]string{"CREATE SCHEMA {table}_s"}, filled...), first: "SET search_path TO {table}_s;",
+			setup: append([]string{"CREATE SCHEMA {table}_s"}, filled...), first: []string{"SET search_path TO {table}_s;"},
 			up:        "CREATE TABLE {table} (id INT);\nTRUNCATE public.{table};",
 			leftovers: []string{"DROP SCHEMA {table}_s CASCADE"}},
 		{name: "a child of a new table", setup: filled, held: countRows, before: 2, finding: "3 destructive/truncate-table",
@@ -375,6 +374,14 @@ func TestMigrateUp_RefusesARemovalOnSQLServer(t *testing.T) {
 			setup:     append([]string{"CREATE SCHEMA {table}_s"}, filled...),
 			up:        "SELECT * INTO {table}_s.{table} FROM {table};\nTRUNCATE TABLE {table};",
 			leftovers: []string{"DROP TABLE {table}_s.{table}", "DROP SCHEMA {table}_s"}},
+		{name: "a table beside one made in the database an EXEC names", setup: filled, held: countRows, before: 2, finding: "2 destructive/truncate-table",
+			up:        "EXEC tempdb.sys.sp_executesql N'CREATE TABLE dbo.{table} (id INT)';\nTRUNCATE TABLE dbo.{table};",
+			leftovers: []string{"DROP TABLE tempdb.dbo.{table}"}},
+		{name: "a table beside one renamed in another database", held: countRows, before: 2, finding: "3 destructive/truncate-table",
+			setup: append([]string{"CREATE TABLE tempdb.dbo.{table}_new (id INT)"}, filled...),
+			up: "CREATE TABLE dbo.{table}_new (id INT);\nEXEC tempdb.sys.sp_rename 'dbo.{table}_new', '{table}';\n" +
+				"TRUNCATE TABLE dbo.{table};",
+			leftovers: []string{"DROP TABLE dbo.{table}_new", "DROP TABLE tempdb.dbo.{table}"}},
 		{name: "a table beside one an EXEC makes in another database", setup: filled, held: countRows, before: 2, finding: "2 destructive/truncate-table",
 			up:        "EXEC('USE tempdb; CREATE TABLE dbo.{table} (id INT)');\nTRUNCATE TABLE dbo.{table};",
 			leftovers: []string{"DROP TABLE tempdb.dbo.{table}"}},

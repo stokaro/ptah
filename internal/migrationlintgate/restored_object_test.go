@@ -13,11 +13,9 @@ import (
 // before the file is lost, so neither the gate nor the safety rating refuses it.
 func TestAnalyze_PassesADropTheFileMakesUpFor(t *testing.T) {
 	for _, test := range []struct{ name, dialect, sql string }{
-		{"a view with a schema on one side", "postgres", "DROP VIEW IF EXISTS public.v;\nCREATE VIEW v AS SELECT 1 AS a"},
 		{"a view quoted on one side", "postgres", "DROP VIEW \"v\";\nCREATE VIEW V AS SELECT 1 AS a"},
 		{"two views in one statement", "postgres", "DROP VIEW IF EXISTS v, w;\nCREATE VIEW w AS SELECT 1 AS a;\nCREATE VIEW v AS SELECT 1 AS a"},
 		{"a view in brackets", "sqlserver", "DROP VIEW IF EXISTS dbo.v;\nCREATE VIEW [dbo].[V] AS SELECT 1 AS a"},
-		{"a view with SQLite's schema", "sqlite", "DROP VIEW main.v;\nCREATE VIEW v AS SELECT 1 AS a"},
 		{"a view replaced in place behind its drop", "postgres", "DROP VIEW v;\nCREATE OR REPLACE VIEW v AS SELECT 1 AS a"},
 		{"a view in a DO block", "postgres", "DO $$ BEGIN DROP VIEW IF EXISTS v; CREATE VIEW v AS SELECT 1 AS a; END $$"},
 		{"a view in a block of its own", "mariadb", "BEGIN NOT ATOMIC DROP VIEW v; CREATE VIEW v AS SELECT 1 AS a; END"},
@@ -28,7 +26,7 @@ func TestAnalyze_PassesADropTheFileMakesUpFor(t *testing.T) {
 		{"a function", "postgres", "DROP FUNCTION f(int);\nCREATE FUNCTION f(a integer) RETURNS int LANGUAGE sql AS $$ SELECT 1 $$"},
 		{"a procedure", "mysql", "DROP PROCEDURE IF EXISTS p;\nCREATE PROCEDURE p() SELECT 1"},
 		{"a procedure of another case", "mysql", "DROP PROCEDURE IF EXISTS Refresh;\nCREATE PROCEDURE refresh() SELECT 1"},
-		{"a trigger", "postgres", "DROP TRIGGER t ON users;\nCREATE TRIGGER t AFTER INSERT ON public.users FOR EACH ROW EXECUTE FUNCTION f()"},
+		{"a trigger", "postgres", "DROP TRIGGER t ON users;\nCREATE TRIGGER t AFTER INSERT ON users FOR EACH ROW EXECUTE FUNCTION f()"},
 		{"a trigger of SQL Server", "sqlserver", "DROP TRIGGER dbo.t;\nCREATE TRIGGER dbo.t ON dbo.users AFTER INSERT AS SELECT 1"},
 		{"an aggregate", "postgres", "DROP AGGREGATE total(int);\nCREATE AGGREGATE total(int) (SFUNC = int4pl, STYPE = int)"},
 		{"a rule", "postgres", "DROP RULE r ON users;\nCREATE RULE r AS ON INSERT TO users DO ALSO SELECT 1"},
@@ -54,6 +52,26 @@ func TestAnalyze_PassesADropTheFileMakesUpFor(t *testing.T) {
 
 			c.Check(gatePass(t, pendingDirectory(test.sql+";\n"), test.dialect), qt.HasLen, 0)
 			c.Check(highestSeverity(c, test.dialect, test.sql), qt.Not(qt.Equals), safety.Destructive)
+		})
+	}
+}
+
+// TestAnalyze_PassesADropWithTheDefaultSchemaOnOneSide writes the schema of one
+// object once. The gate knows the schema of its connection, here the default
+// one. The safety rating reads a plan with no connection, where the bare name
+// may be one of another schema.
+func TestAnalyze_PassesADropWithTheDefaultSchemaOnOneSide(t *testing.T) {
+	for _, test := range []struct{ name, dialect, sql string }{
+		{"a view", "postgres", "DROP VIEW IF EXISTS public.v;\nCREATE VIEW v AS SELECT 1 AS a"},
+		{"a view of SQL Server", "sqlserver", "DROP VIEW v;\nCREATE VIEW dbo.v AS SELECT 1 AS a"},
+		{"a view of SQLite", "sqlite", "DROP VIEW main.v;\nCREATE VIEW v AS SELECT 1 AS a"},
+		{"a trigger", "postgres", "DROP TRIGGER t ON users;\nCREATE TRIGGER t AFTER INSERT ON public.users FOR EACH ROW EXECUTE FUNCTION f()"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Check(gatePass(t, pendingDirectory(test.sql+";\n"), test.dialect), qt.HasLen, 0)
+			c.Check(highestSeverity(c, test.dialect, test.sql), qt.Equals, safety.Destructive)
 		})
 	}
 }
@@ -86,6 +104,8 @@ func TestAnalyze_RefusesADropTheFileDoesNotMakeUpFor(t *testing.T) {
 			"USE app;\nDROP PROCEDURE dbo.p;\nUSE arch;\nEXEC('CREATE PROCEDURE dbo.p AS SELECT 1 AS a')"},
 		{"a procedure of the database an EXEC selects for its own text", "sqlserver",
 			"EXEC('USE arch; DROP PROCEDURE dbo.p');\nEXEC('CREATE PROCEDURE dbo.p AS SELECT 1 AS a')"},
+		{"a procedure of the database an EXEC names", "sqlserver",
+			"DROP PROCEDURE dbo.p;\nEXEC arch.sys.sp_executesql N'CREATE PROCEDURE dbo.p AS SELECT 1 AS a'"},
 		{"a view behind a new search path", "postgres", "DROP VIEW v;\nSET search_path = audit;\nCREATE VIEW v AS SELECT 1 AS a"},
 		{"a trigger of a table in another schema", "postgres",
 			"DROP TRIGGER t ON users;\nCREATE TRIGGER t AFTER INSERT ON audit.users FOR EACH ROW EXECUTE FUNCTION f()"},

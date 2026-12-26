@@ -81,6 +81,10 @@ type Statement struct {
 	// source itself runs. The database a USE selects in such a text is that of
 	// the text alone.
 	Text int `json:"text,omitempty"`
+	// Database is the database that text runs in where the EXEC names one, as
+	// EXEC other.sys.sp_executesql does, in the spelling of the source. It is
+	// empty where the text runs in the database of the session.
+	Database string `json:"database,omitempty"`
 	// Comments are the comments directly above the statement, in order:
 	// those after the line the previous statement ends on, with no blank
 	// line between them and the statement. A host reads its suppression

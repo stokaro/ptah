@@ -88,7 +88,7 @@ func dropsInPlan(statements []string, target string) []planDrops {
 	for i := range plan {
 		read = append(read, lintkit.ObjectStatement{Statement: &plan[i].statement, Partial: plan[i].partial})
 	}
-	objects := lintkit.ObjectsOf(target, lintkit.Session{}, read)
+	objects := lintkit.ObjectsOf(target, lintkit.UnknownSession(), read)
 	decided := make([]planDrops, len(statements))
 	for i := range plan {
 		verdict, ok := dropVerdict(objects, i)

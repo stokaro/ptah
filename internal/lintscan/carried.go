@@ -1,6 +1,7 @@
 package lintscan
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -87,7 +88,7 @@ func (m Mode) Carries(statement lintext.Statement) (carried Carried, ok bool) {
 	case first == "DO":
 		return m.doBlock(text)
 	case m.transactSQL:
-		return m.executed(text)
+		return m.executed(text, statement.Database)
 	case !m.mayCarry(statement.Words):
 		return Carried{}, false
 	}
@@ -166,8 +167,10 @@ func (m Mode) languageName(token lintToken) string {
 
 // executed reads an EXEC of T-SQL text the statement does not write whole. An
 // EXEC of string literals alone is no carrier: [Split] cuts the statements the
-// literals hold as statements of the file.
-func (m Mode) executed(text string) (Carried, bool) {
+// literals hold as statements of the file. database is the one the statement
+// itself runs in, as [lintext.Statement.Database]: only sp_executesql names
+// another, and its argument is never built in the EXEC.
+func (m Mode) executed(text, database string) (Carried, bool) {
 	if lookupBatch(text) {
 		return Carried{}, false
 	}
@@ -183,7 +186,8 @@ func (m Mode) executed(text string) (Carried, bool) {
 		return carried, true
 	}
 	for _, stmt := range splitTransactSQL(known, m) {
-		stmt.Start, stmt.End, stmt.Line, stmt.Text = 0, 0, 1, builtText
+		stmt.Start, stmt.End, stmt.Line = 0, 0, 1
+		stmt.Text, stmt.Database = builtText, cmp.Or(stmt.Database, database)
 		carried.Statements = append(carried.Statements, CarriedStatement{Statement: stmt, Partial: true})
 	}
 	return carried, true

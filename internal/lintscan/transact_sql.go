@@ -112,7 +112,7 @@ func (r *rangeReader) piece(sql string, offset int, mode Mode, locations map[int
 		if stmt.SQL != source {
 			stmt.Runs, stmt.SQL = stmt.SQL, source
 		}
-		stmt.Branches, stmt.Text = span.branches, span.execText
+		stmt.Branches, stmt.Text, stmt.Database = span.branches, span.execText, span.database
 		statements = append(statements, stmt)
 	}
 	return statements
@@ -151,8 +151,9 @@ type transactSQLRange struct {
 	anchor int
 	// branches are [lintext.Statement.Branches].
 	branches []lintext.Branch
-	// execText is [lintext.Statement.Text].
+	// execText and database are [lintext.Statement.Text] and Database.
 	execText int
+	database string
 	// jumps marks a GOTO, and label the place one jumps to.
 	jumps, label bool
 }
@@ -334,7 +335,7 @@ func (r *rangeReader) execRanges(stmt sqlserverbatch.Statement) ([]transactSQLRa
 	if err != nil || len(statements) == 0 {
 		return nil, false
 	}
-	number := r.texts.next()
+	number, database := r.texts.next(), sqlserverbatch.ExecDatabase(stmt.SQL)
 	inner := r.text(statements)
 	spans := make([]transactSQLRange, 0, len(inner))
 	for _, span := range inner {
@@ -346,6 +347,7 @@ func (r *rangeReader) execRanges(stmt sqlserverbatch.Statement) ([]transactSQLRa
 			anchor:   stmt.Start,
 			branches: span.branches,
 			execText: cmp.Or(span.execText, number),
+			database: cmp.Or(span.database, database),
 		})
 	}
 	return spans, true

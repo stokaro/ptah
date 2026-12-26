@@ -46,6 +46,8 @@ func TestExecText_FailurePath(t *testing.T) {
 		{name: "a variable", statement: "EXEC(@sql)"},
 		{name: "a concatenation with a variable", statement: "EXEC(N'DROP TABLE ' + @name)"},
 		{name: "a linked server", statement: "EXEC(N'COMMIT') AT remote"},
+		{name: "sp_executesql of a linked server", statement: "EXEC remote.app.sys.sp_executesql N'COMMIT'"},
+		{name: "sp_executesql of a linked server with no database", statement: "EXEC remote...sp_executesql N'COMMIT'"},
 		{name: "sp_executesql of a variable", statement: "EXEC sp_executesql @sql"},
 		{name: "sp_executesql of a concatenation", statement: "EXEC sp_executesql N'DROP ' + N'TABLE dbo.x'"},
 		{name: "an N apart from its literal", statement: "EXEC(N 'COMMIT')"},
@@ -57,6 +59,26 @@ func TestExecText_FailurePath(t *testing.T) {
 			got, ok := sqlserverbatch.ExecText(test.statement)
 			c.Assert(ok, qt.IsFalse)
 			c.Assert(got, qt.Equals, "")
+		})
+	}
+}
+
+// TestExecDatabase reads the database in front of sp_executesql, where the text
+// runs.
+func TestExecDatabase(t *testing.T) {
+	for _, test := range []struct{ name, statement, want string }{
+		{"a database", "EXEC arch.sys.sp_executesql N'COMMIT'", "arch"},
+		{"a database with no schema", "EXEC arch..sp_executesql N'COMMIT'", "arch"},
+		{"a database in brackets", "EXEC @rc = [Arch DB].[sys].[sp_executesql] N'COMMIT'", "[Arch DB]"},
+		{"a schema", "EXEC sys.sp_executesql N'COMMIT'", ""},
+		{"no schema", "EXEC sp_executesql N'COMMIT'", ""},
+		{"parentheses", "EXEC('COMMIT')", ""},
+		{"another procedure", "EXEC arch.dbo.seed N'COMMIT'", ""},
+		{"a statement that is no EXEC", "SELECT 1", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlserverbatch.ExecDatabase(test.statement), qt.Equals, test.want)
 		})
 	}
 }

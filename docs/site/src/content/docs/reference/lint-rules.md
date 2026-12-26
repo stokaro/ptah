@@ -467,19 +467,27 @@ place does not match a name in another:
 - `SET search_path`, `SET ROLE`, `RESET ALL` or `DISCARD ALL` moves a name without
   a schema. So does `EXECUTE AS` on SQL Server and `USE` on MySQL.
 - `USE` on SQL Server or CockroachDB also moves a name with a schema:
-  `dbo.users` before it and behind it are two tables.
+  `dbo.users` before it and behind it are two tables. That holds for a `USE` of the
+  database the session is already in, because a file does not say which one that is.
+- `EXEC other.sys.sp_executesql N'...'` runs its text in the database `other`, as if
+  behind `USE other`. `EXEC other.sys.sp_rename` renames no table of the session's
+  database, and behind it the file counts no table as its own.
 - The same `SET search_path TO app` or `USE app` written again leads back to the
   same place.
 - In a file that creates, renames or drops a schema on PostgreSQL, CockroachDB or
   YugabyteDB, `users` does not match `public.users`, since the new schema may stand
-  in front of `public` in the search path.
+  in front of `public` in the search path. The same holds in a file with
+  `ALTER ROLE ... SET search_path`, `ALTER DATABASE ... SET search_path` or SQL
+  Server's `ALTER USER ... WITH DEFAULT_SCHEMA`.
 
 `ptah migrations up` also follows the session from one pending file to the next.
 Where a drop is refused because of a place, write both statements behind the same
 `USE` or `SET search_path`, with the name spelled the same way.
 
-The rating of a plan reads both kinds too, but not for a table: it calls a removal
-from a table destructive also where the plan makes the table.
+The rating of a plan reads both kinds too, with two differences. It calls a removal
+from a table destructive also where the plan makes the table. It reads the plan
+without a connection, so `public.v` and `v` are two views there: a `DROP VIEW
+public.v` before a `CREATE VIEW v` stays destructive.
 
 These drops stay destructive although the file creates the object again:
 

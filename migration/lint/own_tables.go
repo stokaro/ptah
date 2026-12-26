@@ -146,8 +146,9 @@ func ownTablesOf(file *File) *ownTables {
 func (t *ownTables) read(file *File, index int) {
 	stmt := &file.Statements[index]
 	w := stmt.Words
+	_, _, renamed := renameCall(stmt)
 	if stmt.partial {
-		if renames(w) {
+		if renamed || renames(w) {
 			t.forgetAll(index)
 		}
 		return
@@ -163,11 +164,15 @@ func (t *ownTables) read(file *File, index int) {
 		}
 	case "DROP":
 		t.drop(file, index)
-	case "RENAME", "ALTER", "EXEC", "EXECUTE", "SP_RENAME":
+	case "RENAME", "ALTER":
 		t.move(file, index)
 	case "EXCHANGE":
 		if a, b, ok := exchangedTables(w, stmt.sourceWords); ok {
 			t.exchange(file, index, a, b)
+		}
+	default:
+		if renamed {
+			t.move(file, index)
 		}
 	}
 	for _, link := range linkedTables(stmt) {
@@ -339,9 +344,13 @@ func (t *ownTables) forgetAll(index int) {
 // reports false for a statement that may do so and was not read.
 func tableMoves(dialect string, stmt *Statement) ([]tableMove, bool) {
 	w, source := stmt.Words, stmt.sourceWords
+	if arguments, here, ok := renameCall(stmt); ok {
+		if !here {
+			return nil, false
+		}
+		return procedureRename(dialect, w[arguments:])
+	}
 	switch {
-	case lintkit.ContainsWord(w, "SP_RENAME"):
-		return procedureRename(dialect, w)
 	case lintkit.HasWordPrefix(w, "RENAME", "TABLE"):
 		return renamedPairs(dialect, w, source, 2)
 	case w[0] == "RENAME":
@@ -414,10 +423,35 @@ func alteredTableMoves(dialect string, stmt *Statement) ([]tableMove, bool) {
 	return moves, true
 }
 
-// procedureRename reads SQL Server's sp_rename 'a', 'b' [, 'OBJECT'].
+// renameCall reads a call of SQL Server's sp_rename, with or without an EXEC
+// and a variable for its status, and returns the index of its arguments. here
+// is false where the name starts with a database: the procedure renames an
+// object of that one.
+func renameCall(stmt *Statement) (arguments int, here, ok bool) {
+	w, at := stmt.Words, 0
+	if w[0] == "EXEC" || w[0] == "EXECUTE" {
+		at++
+	}
+	if len(w) > at+2 && w[at] == "@" && w[at+2] == "=" {
+		at += 3
+	}
+	name, next := lintkit.TableRefAt(w, stmt.sourceWords, at)
+	if !strings.EqualFold(lastComponent(name.Normalized), "sp_rename") {
+		return 0, false, false
+	}
+	dots := 0
+	for _, word := range w[at:next] {
+		if word == "." {
+			dots++
+		}
+	}
+	return next, dots < 2, true
+}
+
+// procedureRename reads the arguments of sp_rename 'a', 'b' [, 'OBJECT'].
 func procedureRename(dialect string, w []string) ([]tableMove, bool) {
 	var arguments []string
-	for _, word := range w[slices.Index(w, "SP_RENAME")+1:] {
+	for _, word := range w {
 		switch {
 		case lintkit.StringLiteral(word):
 			arguments = append(arguments, strings.ReplaceAll(word[1:len(word)-1], "''", "'"))

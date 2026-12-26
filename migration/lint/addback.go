@@ -432,8 +432,11 @@ func writtenLookupBatch(sql string) bool {
 // a wrong match only keeps a drop reported.
 func replacesTable(stmt *Statement, table string) bool {
 	w := stmt.Words
+	if _, _, renamed := renameCall(stmt); renamed {
+		return true
+	}
 	switch {
-	case lintkit.ContainsWord(w, "SP_RENAME"), lintkit.HasWordPrefix(w, "ALTER", "SCHEMA") && lintkit.ContainsWord(w, "TRANSFER"):
+	case lintkit.HasWordPrefix(w, "ALTER", "SCHEMA") && lintkit.ContainsWord(w, "TRANSFER"):
 		return true
 	case lintkit.IsAlterTable(w) && lintkit.AnyAlterClause(w, func(clause []string) bool {
 		return lintkit.HasWordPrefix(clause, "SET", "SCHEMA")

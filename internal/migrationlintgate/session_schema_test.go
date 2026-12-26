@@ -11,13 +11,18 @@ import (
 	"ptah.run/migration/lint"
 )
 
-// connectionPass is [gatePass] of the files of fsys, versions 1 to pending, for
-// a connection that creates a table written without a schema in schema.
+// connectionPass is [gatePass] of the versions pending of fsys, for a connection
+// that creates a table written without a schema in schema.
 func connectionPass(c *qt.C, fsys fstest.MapFS, dialect, schema string, pending ...int64) []lint.Finding {
+	return runPass(c, fsys, dialect, schema, migrationlintgate.Pending{Versions: pending})
+}
+
+// runPass is [connectionPass] of any pending files.
+func runPass(c *qt.C, fsys fstest.MapFS, dialect, schema string, pending migrationlintgate.Pending) []lint.Finding {
 	policy, err := migrationlintgate.LoadPolicy(builtintest.Runtime(), fsys, dialect)
 	c.Assert(err, qt.IsNil)
 	findings, err := migrationlintgate.AnalyzeWithPolicy(c.Context(), builtintest.Runtime(), fsys,
-		migrationlintgate.Pending{Versions: pending}, policy.WithSessionSchema(schema), "")
+		pending, policy.WithSessionSchema(schema), "")
 	c.Assert(err, qt.IsNil)
 	return findings
 }
@@ -105,4 +110,30 @@ func TestAnalyzeWithPolicy_AFileLeavesTheSessionOfTheNext(t *testing.T) {
 			c.Assert(connectionPass(c, twoVersions(test.first, test.second), "postgres", "public", 1, 2), qt.HasLen, 0)
 		})
 	}
+}
+
+// TestAnalyzeWithPolicy_ADownFileMovesNoSession sets the search path in the down
+// file of the first version, which `up` does not run.
+func TestAnalyzeWithPolicy_ADownFileMovesNoSession(t *testing.T) {
+	c := qt.New(t)
+	fsys := twoVersions("SELECT 1;", "CREATE TABLE users (id int); TRUNCATE public.users;")
+	fsys["0000000001_change.down.sql"] = &fstest.MapFile{Data: []byte("SET search_path TO app;\n")}
+
+	c.Assert(connectionPass(c, fsys, "postgres", "public", 1, 2), qt.HasLen, 0)
+}
+
+// TestAnalyzeWithPolicy_ARepeatableFileRunsBehindEveryVersion sets the search
+// path in a version, and then in a repeatable file, which moves no version.
+func TestAnalyzeWithPolicy_ARepeatableFileRunsBehindEveryVersion(t *testing.T) {
+	const own, moves = "CREATE TABLE users (id int); TRUNCATE public.users;", "SET search_path TO app;"
+	pending := migrationlintgate.Pending{Versions: []int64{1}, Repeatables: []string{"R__refresh.sql"}}
+	run := func(c *qt.C, version, repeatable string) []string {
+		fsys := pendingDirectory(version)
+		fsys["R__refresh.sql"] = &fstest.MapFile{Data: []byte(repeatable)}
+		return codesIn(runPass(c, fsys, "postgres", "public", pending))
+	}
+	c := qt.New(t)
+
+	c.Check(run(c, moves, own), qt.DeepEquals, []string{"destructive/truncate-table"})
+	c.Check(run(c, own, moves), qt.HasLen, 0)
 }
