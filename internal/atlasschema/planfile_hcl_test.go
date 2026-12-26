@@ -84,17 +84,17 @@ func goldenPlan() atlasschema.PlanFile {
 				SQL: "CREATE TABLE \"posts\" (\n  \"id\" integer PRIMARY KEY AUTOINCREMENT,\n  \"user_id\" integer NOT NULL,\n" +
 					"  \"title\" TEXT NOT NULL,\n  CONSTRAINT \"fk_posts_user\" FOREIGN KEY (\"user_id\") REFERENCES \"users\" (\"id\")\n)",
 				Severity: safety.Safe,
-				Reason:   "does not remove data or tighten constraints",
+				Reason:   "nothing Ptah reads in the statement removes data or tightens a constraint",
 			},
 			{
 				SQL:      `ALTER TABLE "users" ADD COLUMN "email" TEXT`,
 				Severity: safety.Safe,
-				Reason:   "does not remove data or tighten constraints",
+				Reason:   "nothing Ptah reads in the statement removes data or tightens a constraint",
 			},
 			{
 				SQL:      `CREATE INDEX IF NOT EXISTS "idx_posts_user_id" ON "posts" ("user_id")`,
 				Severity: safety.Safe,
-				Reason:   "does not remove data or tighten constraints",
+				Reason:   "nothing Ptah reads in the statement removes data or tightens a constraint",
 			},
 		},
 	}
@@ -287,7 +287,7 @@ func TestMarshalPlanFileHCLEndsANoteWithoutASemicolon(t *testing.T) {
 	plan.Statements = append(plan.Statements, atlasschema.PlanStatement{
 		SQL:      note,
 		Severity: safety.Safe,
-		Reason:   "does not remove data or tighten constraints",
+		Reason:   "nothing Ptah reads in the statement removes data or tightens a constraint",
 	})
 	path := filepath.Join(t.TempDir(), "note.plan.hcl")
 

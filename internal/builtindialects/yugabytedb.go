@@ -64,7 +64,7 @@ func yugabyteDB() descriptor.Dialect {
 		Query: descriptor.Query{
 			Upsert: descriptor.UpsertOnConflict,
 		},
-		Scripts: descriptor.Scripts{ClientDelimiters: true},
+		Scripts: descriptor.Scripts{ClientDelimiters: true, Bodies: descriptor.BodiesSQLStandard},
 
 		// The grammars the planner asks for non-blocking DDL in.
 		ConcurrentIndexes: true,

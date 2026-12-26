@@ -37,8 +37,8 @@ func effectsPlan() atlasschema.PlanFile {
 		FromFingerprint: "sha256:" + fingerprintHex('a'),
 		ToFingerprint:   "sha256:" + fingerprintHex('b'),
 		Statements: []atlasschema.PlanStatement{
-			{SQL: effectsReplaceSQL, Severity: safety.Safe, Reason: "does not remove data or tighten constraints", Effects: restatedInvoker},
-			{SQL: effectsTableSQL, Severity: safety.Safe, Reason: "does not remove data or tighten constraints"},
+			{SQL: effectsReplaceSQL, Severity: safety.Safe, Reason: "nothing Ptah reads in the statement removes data or tightens a constraint", Effects: restatedInvoker},
+			{SQL: effectsTableSQL, Severity: safety.Safe, Reason: "nothing Ptah reads in the statement removes data or tightens a constraint"},
 		},
 	}
 }

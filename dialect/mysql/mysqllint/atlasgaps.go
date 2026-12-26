@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"ptah.run/core/lintext"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/lintkit"
 	"ptah.run/internal/lintkit/mytype"
@@ -153,15 +154,6 @@ func clauseHeadIs(w []string, word string) bool {
 	return false
 }
 
-// partitionDrop reports ALTER TABLE ... DROP PARTITION or TRUNCATE
-// PARTITION, which delete the rows of the partitions named.
-func partitionDrop(w []string) bool {
-	if !lintkit.HasWordSeq(w, "ALTER", "TABLE") {
-		return false
-	}
-	return lintkit.HasWordSeq(w, "DROP", "PARTITION") || lintkit.HasWordSeq(w, "TRUNCATE", "PARTITION")
-}
-
 // partitionReorganize reports ALTER TABLE ... REORGANIZE PARTITION or
 // COALESCE PARTITION, which copy the rows of the partitions they take.
 func partitionReorganize(w []string) bool {
@@ -228,9 +220,12 @@ func clauseEndsWith(w []string, from int, word string) bool {
 	return end > from && w[end-1] == word
 }
 
-// atlasGapDropSystemVersioning reports MariaDB's DROP SYSTEM VERSIONING.
+// atlasGapDropSystemVersioning reports the clause that ends system versioning
+// and deletes the history with it.
 func atlasGapDropSystemVersioning(w []string) bool {
-	return lintkit.IsAlterTable(w) && lintkit.HasWordSeq(w, "DROP", "SYSTEM", "VERSIONING")
+	return slices.ContainsFunc(lintkit.TableDrops(platform.MariaDB, w), func(drop lintkit.TableDrop) bool {
+		return drop.Kind == lintkit.DropsHistory
+	})
 }
 
 // atlasGapNullabilityTransitions finds every MODIFY or CHANGE that takes a
@@ -541,27 +536,11 @@ func atlasGapMySQLRules() []lintkit.Rule {
 	return append(rules, partitionRules()...)
 }
 
-// partitionRules rate the partition operations that delete or copy rows.
-// PARTITION BY and REMOVE PARTITIONING are rewrite/change-partitioning's.
+// partitionRules rate the partition operations that copy rows. PARTITION BY and
+// REMOVE PARTITIONING are rewrite/change-partitioning's, and the operations
+// that delete rows are destructive/drop-partition's, which every dialect shares.
 func partitionRules() []lintkit.Rule {
 	return []lintkit.Rule{
-		{
-			Rule: lintext.Rule{
-				Name:     "destructive/drop-partition",
-				Title:    "partition dropped with its rows",
-				Severity: lintext.Error,
-				Targets:  []string{"mysql", "mariadb"},
-			},
-			Statement: func(_ *lintkit.File, stmt *lintext.Statement) (bool, string) {
-				if !partitionDrop(stmt.Words) {
-					return false, ""
-				}
-				return true, "DROP PARTITION and TRUNCATE PARTITION delete every row the named partitions hold, " +
-					"with no separate DELETE and nothing a rollback of this migration restores; on RANGE the next " +
-					"partition takes over the dropped range empty, and on LIST an insert of a dropped value fails " +
-					"until a partition takes it again"
-			},
-		},
 		{
 			Rule: lintext.Rule{
 				Name:     "rewrite/reorganize-partition",

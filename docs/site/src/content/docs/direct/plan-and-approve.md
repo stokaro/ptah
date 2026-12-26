@@ -114,7 +114,7 @@ The file is what a reviewer reads:
     {
       "sql": "ALTER TABLE \"users\" ADD COLUMN \"created_at\" TIMESTAMP",
       "severity": "safe",
-      "reason": "does not remove data or tighten constraints"
+      "reason": "nothing Ptah reads in the statement removes data or tightens a constraint"
     }
   ]
 }

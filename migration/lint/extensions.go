@@ -230,11 +230,11 @@ type reportedInstall struct {
 // answers and is not the compatibility surface's.
 //
 // A statement the reviewed-schema filter leaves out is not reported, as it is
-// left out of every rule, but it still changes what the database holds. A DO
-// block is not read, so after one the walk holds nothing, as it does after a
-// DROP EXTENSION ... CASCADE or a DROP EXTENSION it cannot read: each may have
-// dropped an extension, and a later statement is then judged as installing
-// what it names rather than as installing nothing.
+// left out of every rule, but it still changes what the database holds. After a
+// DO block only a part of which was read the walk holds nothing, as it does
+// after a DROP EXTENSION ... CASCADE or a DROP EXTENSION it cannot read: each
+// may have dropped an extension, and a later statement is then judged as
+// installing what it names rather than as installing nothing.
 func fileInstalls(file *File) []statementInstalls {
 	if file.extensions == nil || !file.IsUp || file.compatibility == CompatibilityProfileAtlas {
 		return nil
@@ -248,7 +248,7 @@ func fileInstalls(file *File) []statementInstalls {
 		statement, ok, err := pgextensioninstall.Read(file.Statements[index].SQL)
 		switch {
 		case !ok:
-			if firstWordIs(&file.Statements[index], "DO") {
+			if stmt := &file.Statements[index]; stmt.carrier != nil && !changesNothingUnseen(stmt) {
 				clear(held)
 			}
 			continue

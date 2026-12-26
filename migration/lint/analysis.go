@@ -219,6 +219,26 @@ type Statement struct {
 	// unparsed is why the parser could not read a statement [Options.Unparsed]
 	// covers, and empty otherwise.
 	unparsed string
+	// carrier is what the statement runs beside its own words, nil for one that
+	// runs nothing else.
+	carrier *carrier
+	// carried marks a statement a carrier runs, and partial one of whose words
+	// only a part is known, since the carrier builds it when it runs.
+	carried bool
+	partial bool
+	// observed marks a statement that states what the dev database showed its
+	// carrier to change ([Options.Observed]), so it ran.
+	observed bool
+	// reread is the statement as a session with another string syntax reads it
+	// ([lintscan.Mode.Reread]), nil where it reads the same.
+	reread *carriedStatement
+	// branches are [lintext.Statement.Branches].
+	branches []lintext.Branch
+}
+
+// runsWith is [lintext.Statement.RunsWith] of the two statements.
+func (s *Statement) runsWith(other *Statement) bool {
+	return lintext.Statement{Branches: s.branches}.RunsWith(lintext.Statement{Branches: other.branches})
 }
 
 // hasEffect reports whether the statement's owner reported fact about it.
@@ -380,6 +400,9 @@ type File struct {
 	atStart lintkit.State
 	// dependents is what reads each column in that same starting state.
 	dependents baselineDependents
+	// sessionStart is where the session that runs the file stands when it
+	// starts; see [Options.SessionSchema].
+	sessionStart lintkit.Session
 	// split reports a file whose SQL is split into statements: an up or a
 	// down file. lineOffset is the line of Source its SQL starts on, which a
 	// statement's line in the SQL is moved by.
@@ -395,6 +418,15 @@ type File struct {
 	// judged are the facts the run's split judged for every statement: for
 	// those, a statement's effects are the whole answer.
 	judged []lintext.Fact
+	// expanded is the file with the statements its carriers run placed behind
+	// them, nil where no statement carries another ([File.analyzed]).
+	expanded *expansion
+	// awaitsObservation marks a selected up file with a statement that the run
+	// judges by its observed change ([Options.Observed]).
+	awaitsObservation bool
+	// names and own are read on first use: see [namesOf] and [File.ownsTable].
+	names *fileNames
+	own   *ownTables
 }
 
 // VersionSelection selects migration versions while preserving the difference
@@ -766,6 +798,8 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 	if err := attachStatements(files, split, opts, target, known, scope); err != nil {
 		return Analysis{}, err
 	}
+	startSessions(files, opts)
+	modelChanges(files, opts, scope)
 	markAloneOutsideATransaction(files, opts)
 	if err := measureRoutines(ctx, runtime, files, opts); err != nil {
 		return Analysis{}, err
@@ -782,7 +816,7 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 			continue
 		}
 		file := cloneFile(files[i])
-		findings = append(findings, scope.keepFindings(file.scopeExcluded, runRules(&file, opts, rules))...)
+		findings = append(findings, fileFindings(&file, opts, rules, scope)...)
 	}
 	sort.SliceStable(findings, func(i, j int) bool {
 		if findings[i].File != findings[j].File {
@@ -794,17 +828,18 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 		return findings[i].Rule < findings[j].Rule
 	})
 
-	requests, requestVersions := extensionRequests(files, opts, rules)
+	analyzed := analyzedFiles(files)
+	requests, requestVersions := extensionRequests(analyzed, opts, rules)
 	return Analysis{
 		files:            files,
 		findings:         cloneFindings(findings),
 		snapshot:         snapshot,
-		baselineVersions: baselineVersions(files, opts, rules),
+		baselineVersions: baselineVersions(analyzed, opts, rules),
 		extensions:       requests,
 		extensionAt:      requestVersions,
-		addBackAt:        addBackVersions(files),
-		addedBack:        addedBack(files),
-		unmetInputs:      unmetInputs(files, opts, rules),
+		addBackAt:        addBackVersions(analyzed),
+		addedBack:        addedBack(analyzed),
+		unmetInputs:      unmetInputs(analyzed, opts, rules),
 		unjudged:         unjudgedStatements(files, split),
 		target:           target,
 	}, nil
@@ -1085,9 +1120,10 @@ type splitOutcome struct {
 }
 
 // hybridFacts are the facts a run that names no target asks the owners about
-// over the dialect-blind split: the ones such a run reported before the owners
-// recognized them, so it reports what it did.
-var hybridFacts = []lintext.Fact{lintext.FactStatefulDrop}
+// over the dialect-blind split: the drops that lose state only an owner's
+// objects hold, and the statements an owner judges to lose nothing, which keep
+// destructive/drop-object from reporting them.
+var hybridFacts = []lintext.Fact{lintext.FactStatefulDrop, lintext.FactSafetyEffect}
 
 // splitFiles splits the SQL of every file that holds statements in one
 // call: by the run's target's owner where the run names a target, and by the
@@ -1154,9 +1190,9 @@ func unjudgedStatements(files []File, split splitOutcome) []UnjudgedStatement {
 }
 
 // attachStatements gives each file that holds statements its share of a
-// split, reads the suppression directives above each statement, and models
-// an up file's schema changes. It refuses a directive naming a rule name or
-// category migration lint does not know, at the statement it sits above.
+// split and reads the suppression directives above each statement. It refuses a
+// directive naming a rule name or category migration lint does not know, at the
+// statement it sits above.
 func attachStatements(
 	files []File,
 	split splitOutcome,
@@ -1165,8 +1201,10 @@ func attachStatements(
 	known lintnames.Set,
 	scope schemaScope,
 ) error {
-	dialect, compatibility, unparsed := opts.Dialect, opts.Compatibility, opts.Unparsed
-	opening := openingFile(files)
+	directive := func(comment string) ([]noLintTarget, error) {
+		return parseNoLintDirective(comment, opts.Compatibility, known, opts.AtlasSelectors)
+	}
+	mode := lintscan.ForDialect(target.Dialect)
 	next := 0
 	for i := range files {
 		file := &files[i]
@@ -1174,49 +1212,90 @@ func attachStatements(
 			continue
 		}
 		file.judged = split.judged
+		branches := highestBranch(split.files[next])
+		observed := newObservations(mode, file, opts.Observed)
 		for index, statement := range split.files[next] {
 			statement.Line += file.lineOffset
 			file.contract = append(file.contract, statement)
-			var suppressed []noLintTarget
-			for _, comment := range statement.Comments {
-				rules, err := parseNoLintDirective(comment, compatibility, known, opts.AtlasSelectors)
-				if err != nil {
-					return fmt.Errorf("%s: the comment above line %d: %w", file.Path, statement.Line, err)
-				}
-				suppressed = append(suppressed, rules...)
+			attached, err := hostStatement(statement, index, target, directive)
+			if err != nil {
+				return fmt.Errorf("%s: %w", file.Path, err)
 			}
-			var routine *RoutineDefinition
-			if statement.Routine != nil {
-				routine = &RoutineDefinition{BodyWords: slices.Clone(statement.Routine.BodyWords)}
+			attached.unparsed = unparsedReason(file, attached.SQL, opts.Dialect, opts.Unparsed)
+			if observed != nil {
+				attached.carrier, err = observed.carrier(statement, attached, directive)
+			} else {
+				branches, err = readInside(mode, statement, &attached, branches, directive)
 			}
-			text := statement.SQL
-			if statement.Runs != "" {
-				text = statement.Runs
+			if err != nil {
+				return fmt.Errorf("%s: %w", file.Path, err)
 			}
-			file.Statements = append(file.Statements, Statement{
-				Target:          target,
-				Index:           index,
-				Span:            SourceSpan{Start: statement.Start, End: statement.End},
-				SQL:             text,
-				Canonical:       statement.Canonical,
-				Words:           statement.Words,
-				Routine:         routine,
-				Line:            statement.Line,
-				sourceWords:     statement.SourceWords,
-				effects:         statement.Effects,
-				suppressedRules: suppressed,
-				unparsed:        unparsedReason(file, text, dialect, unparsed),
-			})
+			file.Statements = append(file.Statements, attached)
 		}
 		next++
+		file.awaitsObservation = file.Selected && observed.hidden()
 		file.reviewed = scope
-		if file.IsUp {
-			changes := fileSchemaChanges(file, dialect, scope, compatibility, opts.ChangeCount, i == opening)
-			file.Changes, file.scopeExcluded = changes.counted, changes.excluded
-			file.stateDecided, file.changed = changes.decided, changes.all
-		}
+		file.expanded = expandedFile(file)
 	}
 	return nil
+}
+
+// modelChanges models the schema changes of each up file that holds statements.
+func modelChanges(files []File, opts Options, scope schemaScope) {
+	opening := openingFile(files)
+	for i := range files {
+		file := &files[i]
+		if !file.split || !file.IsUp {
+			continue
+		}
+		analyzed := file.analyzed()
+		changes := fileSchemaChanges(analyzed, opts.Dialect, scope, opts.Compatibility, opts.ChangeCount, i == opening)
+		analyzed.Changes, analyzed.scopeExcluded = changes.counted, changes.excluded
+		analyzed.stateDecided, analyzed.changed = changes.decided, changes.all
+		if file.expanded != nil {
+			file.expanded.changesOfHosts(file, changes)
+		}
+	}
+}
+
+// hostStatement is statement, at index in its file, in the form a rule reads.
+// directive reads one comment above it.
+func hostStatement(
+	statement lintext.Statement,
+	index int,
+	target Target,
+	directive func(comment string) ([]noLintTarget, error),
+) (Statement, error) {
+	var suppressed []noLintTarget
+	for _, comment := range statement.Comments {
+		rules, err := directive(comment)
+		if err != nil {
+			return Statement{}, fmt.Errorf("the comment above line %d: %w", statement.Line, err)
+		}
+		suppressed = append(suppressed, rules...)
+	}
+	var routine *RoutineDefinition
+	if statement.Routine != nil {
+		routine = &RoutineDefinition{BodyWords: slices.Clone(statement.Routine.BodyWords)}
+	}
+	text := statement.SQL
+	if statement.Runs != "" {
+		text = statement.Runs
+	}
+	return Statement{
+		Target:          target,
+		Index:           index,
+		Span:            SourceSpan{Start: statement.Start, End: statement.End},
+		SQL:             text,
+		Canonical:       statement.Canonical,
+		Words:           statement.Words,
+		Routine:         routine,
+		Line:            statement.Line,
+		sourceWords:     statement.SourceWords,
+		effects:         statement.Effects,
+		branches:        statement.Branches,
+		suppressedRules: suppressed,
+	}, nil
 }
 
 // unparsedReason returns why the parser could not read a statement in scope, and

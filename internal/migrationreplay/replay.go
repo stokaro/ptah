@@ -48,6 +48,11 @@ type Options struct {
 	// a caller reads the before-state of one migration without replaying the
 	// directory once per migration. An error from it aborts the replay.
 	ObserveVersion func(ctx context.Context, migration *migrator.Migration, conn *dbschema.DatabaseConnection) error
+	// BeforeStatement, when set, runs before each statement of each migration,
+	// with the connection bound to the state that statement starts from, inside
+	// the transaction the statement runs in. An error from it aborts the
+	// replay.
+	BeforeStatement func(ctx context.Context, conn *dbschema.DatabaseConnection, statement string) error
 	// ObserveReplayed, when set, runs once after every migration has been
 	// replayed and before the dev database realm is cleaned. It is the
 	// after-state counterpart of ObserveVersion. An error from it aborts the
@@ -136,6 +141,7 @@ func Replay(ctx context.Context, opts Options) error {
 		opts.RevisionVersions,
 		replayHooks{
 			observeVersion:  opts.ObserveVersion,
+			beforeStatement: opts.BeforeStatement,
 			consume:         observerConsumer(opts.ObserveReplayed),
 			ownTransactions: opts.OwnTransactions,
 			txMode:          opts.TxMode,
@@ -289,6 +295,8 @@ type replayHooks struct {
 	// observeVersion runs before each migration, with the connection bound to
 	// the state that migration starts from.
 	observeVersion func(context.Context, *migrator.Migration, *dbschema.DatabaseConnection) error
+	// beforeStatement is [Options.BeforeStatement].
+	beforeStatement statementObserver
 	// consume runs once after every migration, before the realm is cleaned.
 	consume Consumer
 	// ownTransactions loads the directory with [migrator.WithOwnTransactions].
@@ -297,6 +305,29 @@ type replayHooks struct {
 	// run of `migrations up` in that mode applies it.
 	txMode      migrator.MigrationTxMode
 	lockTimeout time.Duration
+}
+
+// statementObserver is an interceptor that takes over no statement: the
+// migrator asks it before each one, and then runs the statement itself.
+type statementObserver func(ctx context.Context, conn *dbschema.DatabaseConnection, statement string) error
+
+// ValidateDirectives implements [migrator.StatementInterceptor]. No directive
+// is one of the observer's.
+func (statementObserver) ValidateDirectives(map[string]string) error { return nil }
+
+// ClaimsStatement implements [migrator.StatementClaimer].
+func (statementObserver) ClaimsStatement(*dbschema.DatabaseConnection, string, map[string]string) bool {
+	return false
+}
+
+// ExecuteStatement implements [migrator.StatementInterceptor].
+func (o statementObserver) ExecuteStatement(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	statement string,
+	_ map[string]string,
+) (handled bool, err error) {
+	return false, o(ctx, conn, statement)
 }
 
 func replayOnConnection(
@@ -361,6 +392,9 @@ func replayOnLockedConnection(
 		}
 		if hooks.ownTransactions {
 			options = append(options, migrator.WithOwnTransactions())
+		}
+		if hooks.beforeStatement != nil {
+			options = append(options, migrator.WithStatementInterceptor(hooks.beforeStatement))
 		}
 		provider, err := migrator.NewFSMigrationProvider(fsys, options...)
 		if err != nil {

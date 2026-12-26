@@ -16,7 +16,7 @@ const editedOwnerReason = "the edit changed a plan that carried an owner verdict
 var (
 	openPolicy = atlasschema.PlanStatement{
 		SQL: "CREATE POLICY open ON t USING (true)", Severity: safety.Safe, Owned: true,
-		Reason: "does not remove data or tighten constraints", Access: schemaext.AccessUnchanged, AccessReason: "a restrictive policy still limits it",
+		Reason: "nothing Ptah reads in the statement removes data or tightens a constraint", Access: schemaext.AccessUnchanged, AccessReason: "a restrictive policy still limits it",
 	}
 	restrictivePolicy = atlasschema.PlanStatement{
 		SQL: "CREATE POLICY tenant ON t AS RESTRICTIVE USING (tenant = current_user)", Severity: safety.Warning, Owned: true,
@@ -31,7 +31,7 @@ var (
 		Reason: "row-level TTL decides which rows a background job deletes",
 	}
 	commonTable = atlasschema.PlanStatement{
-		SQL: "CREATE TABLE kept (id integer)", Severity: safety.Safe, Reason: "does not remove data or tighten constraints",
+		SQL: "CREATE TABLE kept (id integer)", Severity: safety.Safe, Reason: "nothing Ptah reads in the statement removes data or tightens a constraint",
 	}
 	declaredRowDelete = atlasschema.PlanStatement{
 		SQL: "DELETE FROM ref WHERE id = 1", Severity: safety.Destructive, Reason: "the declaration no longer holds this row",
@@ -65,7 +65,7 @@ func TestPlanFileWithStatementsFromSQLKeepsEveryVerdictWhenTheSequenceIsUnchange
 	sameText := []atlasschema.PlanStatement{
 		{SQL: "SELECT 1", Severity: safety.Warning, Owned: true, Reason: "can narrow access: r",
 			Access: schemaext.AccessNarrows, AccessReason: "r"},
-		{SQL: "SELECT 1", Severity: safety.Safe, Reason: "does not remove data or tighten constraints"},
+		{SQL: "SELECT 1", Severity: safety.Safe, Reason: "nothing Ptah reads in the statement removes data or tightens a constraint"},
 	}
 	tests := []struct {
 		name            string
@@ -114,7 +114,7 @@ func TestPlanFileWithStatementsFromSQLKeepsVerdictsAcrossCommentsAndWhitespace(t
 // owner verdict keeps the verdict recorded for its text.
 func TestPlanFileWithStatementsFromSQLFailsClosedWhenAPlanWithAnOwnerVerdictChanges(t *testing.T) {
 	enableRLS := atlasschema.PlanStatement{
-		SQL: "ALTER TABLE t ENABLE ROW LEVEL SECURITY", Severity: safety.Safe, Reason: "does not remove data or tighten constraints",
+		SQL: "ALTER TABLE t ENABLE ROW LEVEL SECURITY", Severity: safety.Safe, Reason: "nothing Ptah reads in the statement removes data or tightens a constraint",
 	}
 	tests := []struct {
 		name     string
@@ -128,7 +128,7 @@ func TestPlanFileWithStatementsFromSQLFailsClosedWhenAPlanWithAnOwnerVerdictChan
 			edited:   "CREATE POLICY tenant ON t AS RESTRICTIVE USING (true);\nCREATE TABLE kept (id integer);\n",
 			want: []atlasschema.PlanStatement{
 				failedClosed(atlasschema.PlanStatement{SQL: "CREATE POLICY tenant ON t AS RESTRICTIVE USING (true)",
-					Reason: "does not remove data or tighten constraints"}),
+					Reason: "nothing Ptah reads in the statement removes data or tightens a constraint"}),
 				commonTable,
 			},
 		},
@@ -172,7 +172,7 @@ func TestPlanFileWithStatementsFromSQLFailsClosedWhenAPlanWithAnOwnerVerdictChan
 			edited:   "ALTER TABLE sessions SET (ttl_expiration_expression = 'created_at');\n",
 			want: []atlasschema.PlanStatement{
 				failedClosed(atlasschema.PlanStatement{SQL: "ALTER TABLE sessions SET (ttl_expiration_expression = 'created_at')",
-					Reason: "does not remove data or tighten constraints"}),
+					Reason: "nothing Ptah reads in the statement removes data or tightens a constraint"}),
 			},
 		},
 		{
@@ -203,7 +203,7 @@ func TestPlanFileWithStatementsFromSQLFailsClosedWhenAPlanWithAnOwnerVerdictChan
 // owner judged, so nothing fails closed.
 func TestPlanFileWithStatementsFromSQLGivesACopyTheStrongestRecordedVerdict(t *testing.T) {
 	warned := atlasschema.PlanStatement{SQL: "SELECT 1", Severity: safety.Warning, Reason: "warned"}
-	plain := atlasschema.PlanStatement{SQL: "SELECT 1", Severity: safety.Safe, Reason: "does not remove data or tighten constraints"}
+	plain := atlasschema.PlanStatement{SQL: "SELECT 1", Severity: safety.Safe, Reason: "nothing Ptah reads in the statement removes data or tightens a constraint"}
 	tests := []struct {
 		name            string
 		recorded        []atlasschema.PlanStatement

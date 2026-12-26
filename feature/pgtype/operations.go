@@ -150,6 +150,9 @@ type Drop struct {
 	Target   Target `json:"target"`
 	IfExists bool   `json:"if_exists"`
 	Cascade  bool   `json:"cascade"`
+	// Rebuild says that the plan creates the type again under its name, which
+	// is how a type changes what no ALTER changes. Such a drop never cascades.
+	Rebuild bool `json:"rebuild,omitempty"`
 }
 
 // Comment writes COMMENT ON DOMAIN for a domain and COMMENT ON TYPE
@@ -388,6 +391,9 @@ func (v *Drop) Validate() error {
 	if v == nil {
 		return fmt.Errorf("%w: type drop is nil", schemaext.ErrInvalidValue)
 	}
+	if v.Rebuild && v.Cascade {
+		return fmt.Errorf("%w: a type drop before a rebuild does not cascade", schemaext.ErrInvalidValue)
+	}
 	return validTarget(v.Target)
 }
 
@@ -495,6 +501,9 @@ func (v *CreateRange) Effect() schemaext.Effect {
 // CASCADE every column of it. Without CASCADE the server refuses the drop
 // while anything uses the type.
 func (v *Drop) Effect() schemaext.Effect {
+	if v != nil && v.Rebuild {
+		return effectOf(v, schemaext.Behavioral, "drops the type to create it again in another form, and the server refuses the drop while a column or another object uses the type")
+	}
 	if v != nil && !v.Cascade {
 		return effectOf(v, schemaext.Destructive, "DROP removes the type, and the server refuses it while a column or another object uses the type")
 	}
@@ -569,7 +578,7 @@ var (
 		Allowed:  []string{"target", "subtype", "subtype_opclass", "collation", "canonical", "subtype_diff"},
 		Required: []string{"target", "subtype", "subtype_opclass", "collation", "canonical", "subtype_diff"}}
 	dropShape = schemaext.ObjectShape{Name: "type drop",
-		Allowed: []string{"target", "if_exists", "cascade"}, Required: []string{"target", "if_exists", "cascade"}}
+		Allowed: []string{"target", "if_exists", "cascade", "rebuild"}, Required: []string{"target", "if_exists", "cascade"}}
 	commentShape = schemaext.ObjectShape{Name: "type comment",
 		Allowed: []string{"target", "comment"}, Required: []string{"target", "comment"}}
 )
@@ -604,7 +613,7 @@ func OperationCodecs() []schemaext.Codec {
 		operationCodec(&CreateRange{}, createRangeShape, (*CreateRange).Validate, (*CreateRange).Copy, nil,
 			`"subtype":`+textDefinition+`,"subtype_opclass":{"type":"string"},"collation":{"type":"string"},`+
 				`"canonical":{"type":"string"},"subtype_diff":{"type":"string"}`, nil),
-		operationCodec(&Drop{}, dropShape, (*Drop).Validate, (*Drop).Copy, nil, `"if_exists":{"type":"boolean"},"cascade":{"type":"boolean"}`, nil),
+		operationCodec(&Drop{}, dropShape, (*Drop).Validate, (*Drop).Copy, nil, `"if_exists":{"type":"boolean"},"cascade":{"type":"boolean"},"rebuild":{"type":"boolean"}`, nil),
 		operationCodec(&Comment{}, commentShape, (*Comment).Validate, (*Comment).Copy, nil, `"comment":{"type":"string"}`, nil),
 	}
 }

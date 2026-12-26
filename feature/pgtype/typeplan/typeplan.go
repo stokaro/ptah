@@ -457,7 +457,8 @@ func planChanges(changes []*change, places placement, types featureplan.TypeCont
 	// The drops of rebuilt types run against the database as it stands, so
 	// they are ordered by what the current definitions name.
 	for _, planned := range dropOrder(changes, types.Current) {
-		plan.creation.add(planned, step(planned, "drop", plangraph.Drop, featureplan.PhaseType, &pgtype.Drop{Target: pgtype.TargetOf(planned.subject), IfExists: !exact},
+		plan.creation.add(planned, step(planned, "drop", plangraph.Drop, featureplan.PhaseType,
+			&pgtype.Drop{Target: pgtype.TargetOf(planned.subject), IfExists: !exact, Rebuild: true},
 			describing(style, "Recreate modified "+pgtype.Label(planned.subject)+"; drop is non-CASCADE and fails if the "+rebuildNoun(planned)+" is in use")...))
 	}
 	creations := slices.Concat(byKind(changes, func(c *change) bool { return !c.before }, pgtype.DomainKind, pgtype.RangeKind, pgtype.CompositeKind),

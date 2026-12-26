@@ -52,6 +52,8 @@ func TestOperationCodecs_HappyPath(t *testing.T) {
 				`"collation":"","canonical":"","subtype_diff":""}`},
 		{name: "a drop", operation: &pgtype.Drop{Target: target(pgtype.CompositeKind, "", "addr"), IfExists: true, Cascade: true},
 			wire: `{"target":{"kind":"ptah.run/pgtype/composite","schema":"","name":"addr"},"if_exists":true,"cascade":true}`},
+		{name: "a drop before a rebuild", operation: &pgtype.Drop{Target: target(pgtype.CompositeKind, "", "addr"), Rebuild: true},
+			wire: `{"target":{"kind":"ptah.run/pgtype/composite","schema":"","name":"addr"},"if_exists":false,"cascade":false,"rebuild":true}`},
 		{name: "a comment", operation: &pgtype.Comment{Target: target(pgtype.DomainKind, "", "qty")},
 			wire: `{"target":{"kind":"ptah.run/pgtype/domain","schema":"","name":"qty"},"comment":""}`},
 	}
@@ -81,6 +83,8 @@ func TestOperations_FailurePath(t *testing.T) {
 			want: `.*a domain creation names a base type`},
 		{name: "a target without a name", operation: &pgtype.Drop{Target: target(pgtype.DomainKind, "app", "")},
 			want: `.*a domain requires a schema-scoped identity with a name`},
+		{name: "a rebuild that cascades", operation: &pgtype.Drop{Target: target(pgtype.DomainKind, "", "x"), Rebuild: true, Cascade: true},
+			want: `.*a type drop before a rebuild does not cascade`},
 		{name: "a target of another owner", operation: &pgtype.Drop{Target: target("example.org/type", "", "x")},
 			want: `.*"example.org/type" is not a PostgreSQL user type kind`},
 		{name: "a domain alteration that changes nothing", operation: &pgtype.AlterDomain{Target: target(pgtype.DomainKind, "", "x")},

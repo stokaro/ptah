@@ -24,13 +24,17 @@ import (
 // reads the starting state asks for the version of each statement whose change
 // that state decides ([countReadsStartingState]).
 //
+// A file with a statement the run judges by its observed change is listed too:
+// what a rule would ask of that change is known after the replay, when it is
+// too late to read the state before it.
+//
 // A file nothing asks about is not listed, so a directory with nothing to
 // resolve costs no round trip.
 func baselineVersions(files []File, opts Options, rules []Rule) []int64 {
 	var versions []int64
 	for i := range files {
 		file := &files[i]
-		if !baselineRequested(file, opts, rules) && !countReadsStartingState(file, opts) {
+		if !file.awaitsObservation && !baselineRequested(file, opts, rules) && !countReadsStartingState(file, opts) {
 			continue
 		}
 		versions = append(versions, file.Version)

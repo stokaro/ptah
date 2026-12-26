@@ -112,11 +112,11 @@ func TestAssessSQL_OwnerJudgment(t *testing.T) {
 	}{
 		{name: "the owner's target", target: "ledger", calls: 1,
 			severity:  []safety.Severity{safety.Destructive, safety.Warning, safety.Destructive, safety.Safe},
-			reason:    []string{"PURGE erases the ledger", "ARCHIVE moves the rows aside", "DROP TABLE removes the table and all rows", "does not remove data or tighten constraints"},
+			reason:    []string{"PURGE erases the ledger", "ARCHIVE moves the rows aside", "DROP TABLE removes the table and all rows", "nothing Ptah reads in the statement removes data or tightens a constraint"},
 			wantIndex: []int{1, 2, 3, 4}},
 		{name: "a target whose owner judges nothing", target: "postgres", calls: 0,
 			severity:  []safety.Severity{safety.Safe, safety.Destructive, safety.Destructive, safety.Safe},
-			reason:    []string{"does not remove data or tighten constraints", "DROP TABLE removes the table and all rows", "DROP TABLE removes the table and all rows", "does not remove data or tighten constraints"},
+			reason:    []string{"nothing Ptah reads in the statement removes data or tightens a constraint", "DROP TABLE removes the table and all rows", "DROP TABLE removes the table and all rows", "nothing Ptah reads in the statement removes data or tightens a constraint"},
 			wantIndex: []int{1, 2, 3, 4}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -428,7 +428,7 @@ func TestAssessRendered_OwnerJudgesTheRenderedStatements(t *testing.T) {
 	}
 	c.Assert(got, qt.DeepEquals, []string{
 		"destructive: PURGE erases the ledger",
-		"safe: does not remove data or tighten constraints",
+		"safe: nothing Ptah reads in the statement removes data or tightens a constraint",
 		"warning: ARCHIVE moves the rows aside",
 	})
 }

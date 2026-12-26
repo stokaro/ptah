@@ -41,7 +41,7 @@ func ExampleAssessSQL() {
 	// Output:
 	// 1 destructive: DROP TABLE removes the table and all rows
 	// 2 warning: rename can break deployed readers and writers
-	// 3 safe: does not remove data or tighten constraints
+	// 3 safe: nothing Ptah reads in the statement removes data or tightens a constraint
 	// 4 warning: DROP EXTERNAL TABLE removes the table SQL Server reads external data through; the data stays in its source, and a view, routine or query that reads the table stops working
 }
 

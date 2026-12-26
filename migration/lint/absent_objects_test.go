@@ -493,6 +493,10 @@ func TestDropOfAnObjectThatMayExist_IsDS107(t *testing.T) {
 		},
 		{
 			name: "a type the file created", dialect: "postgres", statement: "CREATE TYPE gone AS ENUM ('a');\nDROP TYPE IF EXISTS gone;",
+			state: listing(nil, every...), want: make([]string, 0),
+		},
+		{
+			name: "a type the file may have created", dialect: "postgres", statement: "SELECT make_types();\nDROP TYPE IF EXISTS gone;",
 			state: listing(nil, every...), want: []string{headFile + ":2:destructive/drop-object"},
 		},
 		{
@@ -651,7 +655,17 @@ func TestDropColumnIfExistsOfAnAbsentColumn_IsNotADrop(t *testing.T) {
 		},
 		{
 			name:      "an absent column after a statement that may have added it",
+			statement: "SELECT add_columns();\nALTER TABLE users DROP COLUMN IF EXISTS gone;",
+			state:     listing(nil), want: []string{headFile + ":2:destructive/drop-column", headFile + ":2:rollout/drop-column"},
+		},
+		{
+			name:      "a column a DO block of the file added",
 			statement: "DO $$ BEGIN ALTER TABLE users ADD COLUMN gone int; END $$;\nALTER TABLE users DROP COLUMN IF EXISTS gone;",
+			state:     listing(nil), want: make([]string, 0),
+		},
+		{
+			name:      "an absent column after a DO block that builds its SQL",
+			statement: "DO $$ BEGIN EXECUTE (SELECT string_agg(body, ';') FROM todo); END $$;\nALTER TABLE users DROP COLUMN IF EXISTS gone;",
 			state:     listing(nil), want: []string{headFile + ":2:destructive/drop-column", headFile + ":2:rollout/drop-column"},
 		},
 	}

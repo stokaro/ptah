@@ -433,6 +433,9 @@ func atlasMigrateLintReportOptions(
 		Compatibility: migrationlint.CompatibilityProfileAtlas,
 		Atlas:         atlasLintVocabulary(policy),
 		ChangeCount:   policy.LintChangeCount(),
+		// The community binary reads no block: it compares the dev database
+		// before a statement with the one after it.
+		ObserveChanges: policy.IsStrictCE(),
 		// The transaction rules judge a file by the tool its layout is for.
 		TransactionOwner: format.TransactionOwner(),
 		// What the operator declared about the server DevURL names; see

@@ -22,7 +22,7 @@ func TestPlanFileWithStatementsFromSQL_SQLServerRatesTheStatementsItRuns(t *test
 	edited := "CREATE TABLE dbo.a (id int) TRUNCATE TABLE dbo.x;\n" +
 		"IF OBJECT_ID(N'dbo.y') IS NOT NULL BEGIN DROP TABLE dbo.y; END;\n" +
 		"MERGE dbo.a AS t USING (SELECT 1 AS id) AS s ON t.id = s.id WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id);\n"
-	const safe = "does not remove data or tighten constraints"
+	const safe = "nothing Ptah reads in the statement removes data or tightens a constraint"
 
 	plan := withStatements(c, atlasschema.PlanFile{Dialect: "sqlserver"}, edited)
 
