@@ -1373,9 +1373,26 @@ certificate's common name.
 ### Tools Ptah starts
 
 The `mysqldump` pre-flight hook and the online-DDL tools, gh-ost and
-pt-online-schema-change, open their own connections, and Ptah gives them no TLS
-settings. A URL with `ssl-ca` is refused for them, because the tool would
-connect without verifying the server.
+pt-online-schema-change, open their own connections. Ptah holds each to the TLS
+the URL demands, or refuses to start it:
+
+| The URL sets | `mysqldump` of MySQL | `mysqldump` of MariaDB | gh-ost | pt-online-schema-change |
+| --- | --- | --- | --- | --- |
+| `ssl-ca` | `--ssl-mode=VERIFY_IDENTITY --ssl-ca` | `--ssl --ssl-verify-server-cert --ssl-ca` | `--ssl --ssl-ca` | refused |
+| `tls=true` alone | refused | refused | `--ssl` | refused |
+| `tls=skip-verify` | `--ssl-mode=REQUIRED` | refused | `--ssl --ssl-allow-insecure` | refused |
+| no `tls`, `tls=false`, `tls=preferred` | no option | no option | no option | no option |
+
+`tls=true` verifies the server against the certificate authorities of the
+system, and `mysqldump` verifies it only against a file it is given. Name that
+file in the URL to use the hook, for example
+`ssl-ca=/etc/ssl/certs/ca-certificates.crt`. The MariaDB program has no option
+that refuses an unencrypted connection without verifying the server, and Ptah has
+no TLS setting to give pt-online-schema-change.
+
+The MariaDB program of 11.8 does not compare the certificate's host name when the
+URL names a loopback address, such as `127.0.0.1`. The certificate still has to be
+signed by an authority of the bundle.
 
 A provider manifest can claim a MySQL-family engine, such as `mysql`, and a
 command can name it with `--provider-engine`. The provider is then handed the URL as

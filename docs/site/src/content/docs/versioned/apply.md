@@ -1329,7 +1329,10 @@ and the version the run ends at. The webhook receives a JSON object with
 `direction`, `dialect`, `current_version`, `target_version` and
 `database_url`, the URL with its password and secret query parameters hidden.
 A backup is named `ptah_pre_v<current>_to_v<target>_<UTC time>.dump`, or
-`.sql` for `--mysqldump-to`.
+`.sql` for `--mysqldump-to`. It holds every row, so its owner alone can read it
+(mode `0600`), also in a directory that others can enter. A backup that fails is
+removed. `mysqldump` is held to the TLS of the database URL, as
+[Tools Ptah starts](../../databases/mysql/#tools-ptah-starts) lists.
 
 In an Atlas directory whose files run under their positions in file-name order,
 the numbers are positions, which name no migration outside the run, so the

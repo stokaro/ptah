@@ -2,6 +2,7 @@ package onlineddl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/dataext"
 	"ptah.run/dbschema"
+	"ptah.run/internal/atlasurl"
 )
 
 // DirectiveTool is the per-migration directive key selecting the online-DDL
@@ -339,12 +341,30 @@ func buildGhostArgs(dsn DSN, target AlterTarget, extra []string) (toolInvocation
 		"--table=" + target.Table,
 		"--alter=" + target.Clause,
 	}
+	args = append(args, ghostTLSArgs(dsn)...)
 	cleanup, err := maybeAppendGhostCredential(&args, dsn, extra)
 	if err != nil {
 		return toolInvocation{}, err
 	}
 	args = append(args, extra...)
 	return toolInvocation{args: append(args, "--execute"), cleanup: cleanup}, nil
+}
+
+// ghostTLSArgs hands gh-ost the TLS the database URL demands. With --ssl gh-ost
+// refuses a server without TLS and verifies the certificate and the host name,
+// against the system's authorities or those of --ssl-ca, as Ptah's own
+// connection does.
+func ghostTLSArgs(dsn DSN) []string {
+	switch {
+	case dsn.TLS == atlasurl.MySQLTLSOptional:
+		return nil
+	case dsn.TLS == atlasurl.MySQLTLSEncrypted:
+		return []string{"--ssl", "--ssl-allow-insecure"}
+	case dsn.CAFile != "":
+		return []string{"--ssl", "--ssl-ca=" + dsn.CAFile}
+	default:
+		return []string{"--ssl"}
+	}
 }
 
 func maybeAppendGhostCredential(args *[]string, dsn DSN, extra []string) (func() error, error) {
@@ -365,7 +385,7 @@ func maybeAppendGhostCredential(args *[]string, dsn DSN, extra []string) (func()
 // endpoint would silently smuggle extra DSN keys (host redirect, F= defaults
 // file). Rather than emit a corrupt or injectable DSN, refuse to build it.
 func buildPTOSCArgs(dsn DSN, target AlterTarget, extra []string) (toolInvocation, error) {
-	if err := validatePTOSCFields(dsn, target); err != nil {
+	if err := validateToolInvocation(ToolPTOSC, dsn, target); err != nil {
 		return toolInvocation{}, err
 	}
 
@@ -379,9 +399,19 @@ func buildPTOSCArgs(dsn DSN, target AlterTarget, extra []string) (toolInvocation
 	return toolInvocation{args: append(args, "--execute", spec), cleanup: cleanup}, nil
 }
 
+// errPTOSCTakesNoTLS refuses pt-online-schema-change for a URL that demands
+// TLS: its DSN has no part for it, so the tool would send the credentials and
+// the rows to a server nothing verified, or over a connection in plaintext.
+var errPTOSCTakesNoTLS = errors.New("the database URL demands TLS, with ssl-ca or tls, and Ptah has no TLS setting to give " +
+	"pt-online-schema-change, so the tool could connect without verifying the server or without encryption; " +
+	"use gh-ost, which takes the TLS settings of the URL, or run this migration without an online-DDL route")
+
 func validateToolInvocation(tool string, dsn DSN, target AlterTarget) error {
 	if tool != ToolPTOSC {
 		return nil
+	}
+	if dsn.TLS != atlasurl.MySQLTLSOptional {
+		return errPTOSCTakesNoTLS
 	}
 	return validatePTOSCFields(dsn, target)
 }
