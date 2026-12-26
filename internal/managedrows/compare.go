@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/dataext"
@@ -64,13 +65,14 @@ type Request struct {
 	// table leaves the rows in key order and renders each value from its Go
 	// value alone.
 	Desired *schemamodel.Database
-	// Declaration is the row set's //ptah:schema:data annotation.
-	Declaration schemamodel.ManagedData
-	// Rows are the declared rows, already resolved to the Go values the
-	// comparison works in. The caller resolves them, because the file a caller
-	// may read is bounded differently on each path, and every caller resolves
-	// through [ptah.run/core/manageddata.ResolveRows] so the values are not.
-	Rows []map[string]any
+	// Set holds every row declared for the table. The comparison deletes each
+	// live row the set does not hold, so a caller with several declarations
+	// joins them first; see [Join]. Its rows are already resolved to the Go
+	// values the comparison works in. The caller resolves them, because the
+	// file a caller may read is bounded differently on each path, and every
+	// caller resolves through [ptah.run/core/manageddata.ResolveRows] so the
+	// values are not.
+	Set Set
 	// Live is the introspected catalog the table and column decisions are made
 	// against. A nil catalog decides nothing, and the read goes out as the
 	// declaration wrote it for the database to answer.
@@ -132,7 +134,7 @@ func Compare(
 	if conn == nil {
 		return nil, errors.New("comparing declared rows requires a database connection")
 	}
-	declaration := req.Declaration
+	declaration := req.Set.Declaration
 	qualified := schemamodel.QualifyTableName(declaration.Schema, declaration.Table)
 	if len(declaration.Keys) == 0 {
 		return nil, fmt.Errorf("managed data for table %s declares no key column", qualified)
@@ -148,7 +150,7 @@ func Compare(
 	// A caller whose catalog answers for the database compares against no live
 	// rows wherever that catalog has nothing to read: every declared row is an
 	// insert then, and a read would fail rather than answer.
-	desired := req.Rows
+	desired := req.Set.Rows
 	var live []map[string]any
 	if !req.CatalogIsComplete || liveTableCarriesTheKeys(liveTable, declaration.Keys, names) {
 		columns, narrowed, err := readBack(
@@ -181,7 +183,7 @@ func Compare(
 	diff, err := datadiff.ComputeWithOptions(declaration.Schema, declaration.Table, declaration.Keys, desired, live,
 		datadiff.ComputeOptions{Dialect: conn.Info().Dialect, ColumnTypes: columnTypes})
 	if err != nil {
-		return nil, fmt.Errorf("compare declared rows of %s: %w", qualified, err)
+		return nil, fmt.Errorf("compare declared rows of %s from %s: %w", qualified, strings.Join(req.Set.Sources, ", "), err)
 	}
 	// The callers order one table against the tables it references. A row can
 	// reference a row of its own table -- a category tree, an org chart -- and
