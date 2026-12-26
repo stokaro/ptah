@@ -1076,6 +1076,10 @@ func projectLiveStates(
 	if scope.ForeignKeyIndexes, err = scopeForeignKeyIndexes(runtime, dialect); err != nil {
 		return scopedApplyStates{}, err
 	}
+	scope.BoundSchema, err = scope.DecideBoundSchema([]*schemamodel.Database{desired}, []*catalog.Database{current})
+	if err != nil {
+		return scopedApplyStates{}, fmt.Errorf("apply exclude selectors: %w", err)
+	}
 	scoped := scopeApplyStates(current, desired, scope)
 	if scoped.currentErr != nil && !emptySelection(scoped.currentErr) {
 		return scopedApplyStates{}, scoped.currentErr

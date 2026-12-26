@@ -63,6 +63,14 @@ func TestObjectSelector_KeepsWhatTheProjectionKeeps(t *testing.T) {
 			want:    []bool{true, true, true, false, true, true, true},
 		},
 		{
+			// The read cannot say whether the database holds an object app that
+			// the selector means.
+			name:    "the name of the database",
+			read:    appRead,
+			exclude: []string{"app"},
+			want:    []bool{true, true, true, true, true, true, true},
+		},
+		{
 			name:    "a table qualified by its database",
 			read:    appRead,
 			exclude: []string{"app.audit"},

@@ -19,6 +19,12 @@ func UnreadViewsKept(read *catalog.Database, scope Scope) ([]catalog.UnreadView,
 	if read == nil || len(read.UnreadViews) == 0 {
 		return nil, nil
 	}
+	// The other objects of the read say what a selector names.
+	_, report, err := ExcludeDatabaseScopeReport(read, scope)
+	if err != nil {
+		return nil, err
+	}
+	scope.BoundSchema = report.BoundSchema
 	scoped, err := ScopeDatabase(&catalog.Database{Schemas: read.Schemas, UnreadViews: read.UnreadViews}, scope)
 	if _, empty := errors.AsType[*EmptySelectionError](err); empty {
 		return nil, nil

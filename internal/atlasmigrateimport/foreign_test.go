@@ -42,7 +42,31 @@ func TestCheckForeignRollbacks_FailurePath(t *testing.T) {
 			name: "dbmate with a misspelled marker", layout: "atlas", want: "dbmate",
 			sql: "-- migrate:up\nCREATE TABLE a (id int);\n-- migrate:dwon\nDROP TABLE a;\n",
 		},
+		{
+			name: "dbmate below other SQL", layout: "atlas", want: "dbmate",
+			sql: "CREATE TABLE b (id int);\n" + dbmateWithRollback,
+		},
+		{
+			name: "dbmate with a marker in capital letters", layout: "atlas", want: "dbmate",
+			sql: "-- migrate:up\nCREATE TABLE a (id int);\n-- MIGRATE:DOWN\nDROP TABLE a;\n",
+		},
+		{
+			name: "goose with the rollback first", layout: "atlas", want: "goose",
+			sql: "-- +goose Down\nDROP TABLE a;\n-- +goose Up\nCREATE TABLE a (id int);\n",
+		},
+		{
+			name: "goose with a block that nothing closes", layout: "atlas", want: "goose",
+			sql: "-- +goose Up\n-- +goose StatementBegin\nCREATE TABLE a (id int);\n-- +goose Down\nDROP TABLE a;\n",
+		},
+		{
+			name: "goose with a comment MySQL executes", layout: "atlas", want: "goose",
+			sql: "-- +goose Up\nCREATE TABLE a (id int);\n/*!50000\n-- +goose Down\n*/ DROP TABLE a;\n",
+		},
 		{name: "liquibase as atlas", sql: liquibaseWithRollback, layout: "atlas", want: "liquibase"},
+		{
+			name: "liquibase with a comment on the last line of the block", layout: "atlas", want: "liquibase",
+			sql: "--liquibase formatted sql\n--changeset ann:1\nCREATE TABLE a (id int);\n/* liquibase rollback\n/* undo */ DROP TABLE a; */\n",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -78,6 +102,24 @@ func TestCheckForeignRollbacks_HappyPath(t *testing.T) {
 		{
 			name: "a rollback block without the header of liquibase", layout: "atlas",
 			sql: liquibaseWithRollback[len("--liquibase formatted sql\n"):],
+		},
+		{name: "dbmate named below other SQL", sql: "CREATE TABLE b (id int);\n-- migrate:up is the marker of dbmate\nCREATE TABLE a (id int);\n", layout: "atlas"},
+		{name: "dbmate with two migrations", sql: "-- migrate:up\nCREATE TABLE a (id int);\n-- MIGRATE:UP\nCREATE TABLE b (id int);\n", layout: "atlas"},
+		{name: "goose with an empty rollback first", sql: "-- +goose Down\n-- +goose Up\nCREATE TABLE a (id int);\n", layout: "atlas"},
+		{
+			name: "dbmate with two pairs and empty rollbacks", layout: "atlas",
+			sql: "-- migrate:up\nCREATE TABLE a (id int);\n-- migrate:down\n-- migrate:up\nCREATE TABLE b (id int);\n-- migrate:down\n",
+		},
+		{name: "goose with two migrations", sql: "-- +goose Up\nCREATE TABLE a (id int);\n-- +goose Up\nCREATE TABLE b (id int);\n", layout: "atlas"},
+		{
+			name: "goose with a comment in a block", layout: "atlas",
+			sql: "-- +goose Up\n-- +goose StatementBegin\nCREATE TABLE a (\n-- +goose is what wrote this\nid int);\n-- +goose StatementEnd\n",
+		},
+		{name: "markers of goose in a block comment", sql: "/*\n" + gooseWithRollback + "*/\nCREATE TABLE a (id int);\n", layout: "atlas"},
+		{name: "markers of dbmate in a block comment", sql: "/*\n" + dbmateWithRollback + "*/\nCREATE TABLE a (id int);\n", layout: "atlas"},
+		{
+			name: "liquibase with a comment in a rollback line", layout: "atlas",
+			sql: "--liquibase formatted sql\n--changeset ann:1\nCREATE TABLE a (id int);\n--rollback /* undo */ DROP TABLE a;\n",
 		},
 		{name: "plain SQL", sql: "-- moved here from goose\nCREATE TABLE a (id int); /* a */\n", layout: "atlas"},
 		{name: "a file that is no migration", file: "notes.txt", sql: gooseWithRollback, layout: "atlas"},

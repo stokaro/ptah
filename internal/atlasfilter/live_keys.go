@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"ptah.run/catalog"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/indexbacking"
 )
@@ -17,6 +18,9 @@ import (
 // renamed table kept. A UNIQUE is paired by its name, so the name the
 // declaration predicts is the one to name it by, and LiveKeys holds none.
 //
+// They hold the schema of each installed extension too: a database has one
+// extension of a name, and a declaration can leave its schema out.
+//
 // The zero value holds no read, and the desired side then names a key by the
 // name it predicts. LiveKeys is comparable, and two values are equal when they
 // hold the same read.
@@ -24,9 +28,11 @@ type LiveKeys struct {
 	read *liveRead
 }
 
-// liveRead is the primary key of every table of one read.
+// liveRead is the primary key of every table of one read, and the schema of
+// each extension by its name.
 type liveRead struct {
-	tables []livePrimaryKey
+	tables     []livePrimaryKey
+	extensions map[string]string
 }
 
 // livePrimaryKey is the primary key of one table: its name, its columns, and
@@ -45,7 +51,7 @@ func KeysOf(db *catalog.Database) LiveKeys {
 	if db == nil {
 		return LiveKeys{}
 	}
-	read := &liveRead{tables: make([]livePrimaryKey, 0, len(db.Tables))}
+	read := &liveRead{tables: make([]livePrimaryKey, 0, len(db.Tables)), extensions: installedExtensions(db.FeatureObjects)}
 	for _, table := range db.Tables {
 		read.tables = append(read.tables, livePrimaryKey{schema: table.Schema, table: table.Name})
 	}
@@ -68,6 +74,31 @@ func KeysOf(db *catalog.Database) LiveKeys {
 		}
 	}
 	return LiveKeys{read: read}
+}
+
+// installedExtensions maps each extension of a read to its schema. A read holds
+// its own values, so one that cannot be copied is left to the filter of the read
+// to report.
+func installedExtensions(objects schemaext.Objects) map[string]string {
+	owned, err := ownedExtensions(objects)
+	if err != nil {
+		return nil
+	}
+	installed := make(map[string]string, len(owned))
+	for _, extension := range owned {
+		installed[extension.name] = extension.schema
+	}
+	return installed
+}
+
+// extensionSchema returns the schema the database has the extension name in,
+// and whether it has one.
+func (k LiveKeys) extensionSchema(name string) (string, bool) {
+	if k.read == nil {
+		return "", false
+	}
+	schema, held := k.read.extensions[name]
+	return schema, held
 }
 
 // primary returns the name of the database's primary key on the declared

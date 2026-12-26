@@ -1274,7 +1274,7 @@ before, with its rows.
 Ptah refuses the directory on `migrate apply` and `migrate diff`, names the file
 and says which layout to declare. The same holds for any other layout that is not
 the one of the file. A file with the markers of another tool and nothing to roll
-back is accepted.
+back is accepted, and so is a file with the markers in a block comment.
 
 #### A covered file with no version in its name
 

@@ -25,7 +25,8 @@ type unlistedSchemaRow struct {
 // every spelling that means the schema, and its tables by the ones that mean
 // them. A table in another schema stays whatever is said about main.
 var unlistedSchemaRows = []unlistedSchemaRow{
-	{name: "the schema", pattern: "main", wantTables: []string{"aux.users"}},
+	{name: "a table and the schema with one name", pattern: "main", wantTables: []string{"aux.users", "users"}},
+	{name: "a glob, which meets every qualified name", pattern: "m*", wantTables: []string{"aux.users"}},
 	{name: "the schema by type", pattern: "main[type=schema]", wantTables: []string{"aux.users"}},
 	{name: "everything in the schema", pattern: "main.*", wantTables: []string{"aux.users"}},
 	{name: "a table of the schema", pattern: "main.users", wantTables: []string{"aux.users", "main"}},

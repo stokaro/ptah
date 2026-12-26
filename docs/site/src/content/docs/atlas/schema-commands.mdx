@@ -471,9 +471,17 @@ The schema of the connection matches even where a side does not list it. It is
 `public` for a PostgreSQL URL that names no other schema. An object without a
 schema is in it. So `--exclude main` leaves every table of the file and of the
 desired schema out of the plan, whether the desired schema is an HCL document,
-which has to declare `main`, or SQL, which does not. Where a table has the name
-of that schema, `main` names the schema and the table with it. To exclude the
-table alone, write `main.main` or `main[type=table]`.
+which has to declare `main`, or SQL, which does not.
+
+A URL that names a schema is different where an object has the name of that
+schema. In a MySQL database called `users`, `--exclude users` leaves out the
+table `users` and nothing else, as the community binary does. The object can be
+in the database or in the desired schema. Write `users[type=schema]` to leave
+out the whole database.
+
+A database has one extension of a name. A declared extension therefore stays or
+leaves with the installed one: `--exclude public` does not drop `pg_trgm` that is
+installed in `extensions` and declared without a schema.
 
 Ptah offers both the exact catalog spelling and a selector-safe quoted spelling
 for a schema name. A case-preserving catalog schema named `Sales` therefore
