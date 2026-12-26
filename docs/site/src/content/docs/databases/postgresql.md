@@ -977,12 +977,27 @@ table, a second key over the column or a key over more columns that the column
 leads, is compared by its name, so `a int UNIQUE, UNIQUE (a, b)` matches the
 two keys it builds, and a key the file no longer declares is dropped.
 
-A live key that states more than the column does is not the column's key: a key
-that is `DEFERRABLE`, has an `INCLUDE` list or is `NULLS NOT DISTINCT`. A file
-that writes `u int UNIQUE` plans to drop such a key and to add the plain one
-under the same name, before any foreign key that references it. The same holds
-for `id int PRIMARY KEY` and a live primary key that is `DEFERRABLE` or has an
-`INCLUDE` list.
+A live key that accepts other rows than the column asks for is not the column's
+key: a key that is `DEFERRABLE` or `NULLS NOT DISTINCT`. A file that writes `u int
+UNIQUE` plans to drop such a key and to add the plain one under the same name,
+before any foreign key that references it. The same holds for `id int PRIMARY
+KEY` and a live primary key that is `DEFERRABLE`.
+
+An `INCLUDE` list is no such difference. A column cannot say what its key covers,
+so `u int UNIQUE` matches a live `UNIQUE (u) INCLUDE (v)`, and the key stays. To
+change the list, declare the key on the table: `CONSTRAINT t_u_key UNIQUE (u)
+INCLUDE (w)` is compared with its list. An inspected file holds the key that way.
+
+A plan does not see a foreign key that `--exclude` leaves out. When such a key
+references the one the plan replaces, the server refuses the drop:
+
+```text illustration
+ERROR: cannot drop constraint t_u_key on table t because other objects depend on it (SQLSTATE 2BP01)
+```
+
+`schema apply` runs its statements in one transaction, so nothing has changed.
+Leave the referencing table in, and the plan drops the foreign key first and
+adds it back.
 
 A named `UNIQUE` over the column alone, written in the same `CREATE TABLE`, is
 the column's key too: the server builds `CONSTRAINT uq_a UNIQUE (a)` beside
@@ -3703,14 +3718,19 @@ CREATE INDEX people_fold ON people (lower(first_name), lower(last_name)) WITH (f
 - A key that names no collation takes the one of its column, and matches a key
   that names that same collation. A name without a schema matches a collation
   of that name in any schema.
+- Parentheses do not make a key an expression: `((name COLLATE "C"))` is the
+  column under that collation, and a `COLLATE` over a whole expression is the
+  collation of the key. The server stores them that way.
 - An operator class outside the connection's search path is written with its
   schema, so an inspected index of an extension in a schema of its own builds
   in another database. A class named without a schema matches the class of that
   name in any schema.
 - Every storage parameter is read and compared. Go annotations, YAML, DBML and
-  HCL have no place for one other than `pages_per_range`, and none for a key's
-  collation. They leave a live index as it is, and an inspection to HCL names
-  what it leaves out.
+  HCL have no place for one other than `pages_per_range`. They leave a live
+  index as it is, and an inspection to HCL names what it leaves out.
+- HCL writes a key with a collation as text, `expr = "\"name\" COLLATE \"C\""`,
+  and reads the collation back. A key with no collation says nothing about it
+  in HCL, Go annotations, YAML and DBML: the live index keeps the one it has.
 
 ## Unique indexes and access methods
 

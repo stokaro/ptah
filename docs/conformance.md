@@ -1563,8 +1563,13 @@ same statement.
 
 | Attribute | Read from | Atlas CE v1.3.0 | Ptah | Why it is still open |
 | --- | --- | --- | --- | --- |
-| Per-key collation, `(name COLLATE "C")`, in HCL | `pg_index.indcollation` | Dropped | Named in a warning and left out | Not a parity gap. The Atlas HCL surface has no per-key collation attribute — CE inspects the fixture as a bare `columns = [column.name]`. Adding one would emit a document CE cannot read. The document says nothing about the collation, so applying it leaves the index as it is, and a copy built from it orders by the collation of the column |
+| Per-key collation, `(name COLLATE "C")`, in HCL | `pg_index.indcollation` | Dropped | Kept, in the text of `expr` | Better than parity. CE inspects the fixture as a bare `columns = [column.name]`. Ptah has no attribute for it either, and writes the text of the key. See below |
 | Index storage parameters other than `pages_per_range`, in HCL | `pg_class.reloptions` | Dropped | Named in a warning and left out | Not a parity gap. Same reason: no HCL slot. See above |
+
+A key with a collation is `expr = "\"name\" COLLATE \"C\""` in HCL. Ptah reads the
+text back as the column under that collation, and so does PostgreSQL in
+`CREATE INDEX ... ((name COLLATE "C"))`. A key written with `column` says nothing
+about a collation, so applying the document leaves the index as it is.
 
 `pg_index` has four per-key vectors — `indkey`, `indclass`, `indoption` and
 `indcollation` — and the reader asks for all of them. SQL output writes every

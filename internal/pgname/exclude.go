@@ -82,8 +82,10 @@ func elementName(element tokenList) string {
 			return "expr"
 		}
 		if element.operatorAt(end, "(") {
-			name, _ := primaryName(element[:element.skipBalanced(end, "(", ")")])
-			return name
+			if name, strength := figureName(element[:element.skipBalanced(end, "(", ")")]); strength > 0 {
+				return name
+			}
+			return "expr"
 		}
 		name, _ := element.nameAt(end - 1)
 		return name
@@ -103,10 +105,14 @@ func figureName(expression tokenList) (string, int) {
 		return "", 0
 	}
 	outside := topLevelPositions(expression)
+	if isNormalized(expression, outside) {
+		// The grammar writes a IS NORMALIZED as a call of is_normalized.
+		return "is_normalized", 2
+	}
 	if hasOperator(expression, outside) {
 		return "", 0
 	}
-	if at := topLevelKeyword(expression, outside, "at"); at > 0 && expression.keywordIn(at+1, []string{"time", "local"}) {
+	if hasTimeZone(expression, outside) {
 		// The grammar writes a AT TIME ZONE z as a call of timezone.
 		return "timezone", 2
 	}
@@ -210,6 +216,40 @@ func hasOperator(expression tokenList, positions []int) bool {
 		return expression.keywordIn(position, operatorWords) ||
 			expression.keywordAt(position, "operator") && expression.operatorAt(position+1, "(")
 	})
+}
+
+// isNormalized reports whether expression is `operand IS [form] NORMALIZED`.
+// NOT, AND and OR bind less than IS does, so with one of them outside the
+// parentheses the test is a part of the expression.
+func isNormalized(expression tokenList, positions []int) bool {
+	last := len(expression) - 1
+	if last < 2 || !expression.keywordAt(last, "normalized") {
+		return false
+	}
+	if expression.keywordIn(last-1, []string{"nfc", "nfd", "nfkc", "nfkd"}) {
+		last--
+	}
+	return last > 1 && expression.keywordAt(last-1, "is") &&
+		!slices.ContainsFunc(positions, func(position int) bool {
+			return expression.keywordIn(position, []string{"not", "and", "or"})
+		})
+}
+
+// SingleOperand reports whether expression is one operand: a column, a value,
+// a call, a CASE, an expression in parentheses, or one of them under a cast or
+// a subscript. A clause that binds closer than an operator, such as COLLATE,
+// then applies to the whole of it where it stands behind it.
+func SingleOperand(expression string) bool {
+	tokens := significantTokens(expression)
+	outside := topLevelPositions(tokens)
+	return len(tokens) > 0 && !hasOperator(tokens, outside) && !hasTimeZone(tokens, outside)
+}
+
+// hasTimeZone reports whether AT TIME ZONE or AT LOCAL stands at one of the
+// positions.
+func hasTimeZone(expression tokenList, positions []int) bool {
+	at := topLevelKeyword(expression, positions, "at")
+	return at > 0 && expression.keywordIn(at+1, []string{"time", "local"})
 }
 
 // topLevelPositions returns the positions of the tokens outside every

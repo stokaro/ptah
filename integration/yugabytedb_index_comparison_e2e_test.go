@@ -167,8 +167,8 @@ func TestYugabyteDBIndexShardingE2E(t *testing.T) {
 
 // TestYugabyteDBInspectedIndexesDescribeTheirDatabaseE2E inspects a database
 // with a hash, a range and a grouped hash index, and applies each document to
-// it. SQL says how each index is split, and HCL cannot, and neither plans a
-// change.
+// it, which plans no change, and to an empty database, which gets the indexes
+// of the first.
 func TestYugabyteDBInspectedIndexesDescribeTheirDatabaseE2E(t *testing.T) {
 	for _, format := range []string{"sql", "hcl"} {
 		t.Run(format, func(t *testing.T) {
@@ -181,9 +181,14 @@ func TestYugabyteDBInspectedIndexesDescribeTheirDatabaseE2E(t *testing.T) {
 			inspected := runPtahIn(c, "schema", "inspect", "--db-url", dbURL, "--format", format)
 			schema := writeYugabyteIndexSchema(c, "schema."+format, inspected.Stdout)
 			again := runPtahIn(c, "schema", "apply", "--schema-file", schema, "--db-url", dbURL, "--dry-run")
+			copied := newYugabyteIndexDatabase(c, c.Context())
+			applied := runPtahIn(c, "schema", "apply", "--schema-file", schema, "--db-url", copied, "--auto-approve")
 
 			c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
 			c.Assert(again.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(again))
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(includeChildFixture{database: copied}.read(c, indexDefinitions), qt.Equals,
+				includeChildFixture{database: dbURL}.read(c, indexDefinitions))
 		})
 	}
 }

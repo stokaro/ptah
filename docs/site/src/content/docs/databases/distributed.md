@@ -109,8 +109,8 @@ anything is read, and is never inspected or planned as PostgreSQL.
   share one hash: `((a, b) HASH, c)`. Ptah writes the word and rebuilds an index
   that the server split another way. A key that says
   nothing matches what the server builds by itself: a hash, or a range in a
-  colocated table or where `yb_use_hash_splitting_by_default` is off. Go
-  annotations, YAML and HCL have no place for the word, so they leave a live
+  colocated table or where `yb_use_hash_splitting_by_default` is off. HCL
+  holds the word in `expr`; Go annotations and YAML cannot, and leave a live
   index as it is.
   `ASC` or `DESC` on the first column of a primary key is refused.
   An ascending key with a NULLS ordering is written with `ASC`: YugabyteDB

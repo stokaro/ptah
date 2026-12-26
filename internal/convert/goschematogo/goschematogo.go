@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -115,7 +116,7 @@ func Render(requestContext context.Context, db *schemamodel.Database, opts Optio
 			ptaherr.ErrUnsupportedFeature, strings.Join(denied.Privileges, ", "), denied.TargetKey(), denied.Role)
 	}
 
-	ctx := newRenderContext(db, opts)
+	ctx := newRenderContext(coveringKeysDeclared(db), opts)
 	if err := ctx.captureFeatureObjects(requestContext); err != nil {
 		return nil, err
 	}
@@ -143,6 +144,42 @@ func Render(requestContext context.Context, db *schemamodel.Database, opts Optio
 		return nil, err
 	}
 	return files, nil
+}
+
+// coveringKeysDeclared returns db with each primary key that has an INCLUDE
+// list as a constraint of its table. The table annotation has no attribute for
+// the list and a field's primary flag has none either, so a key written with
+// them loses the list, and applying the source drops it from the database.
+func coveringKeysDeclared(db *schemamodel.Database) *schemamodel.Database {
+	covering := make(map[string]schemamodel.Table)
+	for _, table := range db.Tables {
+		if len(table.PrimaryKeyInclude) > 0 && len(table.PrimaryKey) > 0 {
+			covering[table.StructName] = table
+		}
+	}
+	if len(covering) == 0 {
+		return db
+	}
+	declared := *db
+	declared.Tables, declared.Fields = slices.Clone(db.Tables), slices.Clone(db.Fields)
+	declared.Constraints = slices.Clone(db.Constraints)
+	for position, table := range db.Tables {
+		if _, ok := covering[table.StructName]; !ok {
+			continue
+		}
+		declared.Constraints = append(declared.Constraints, schemamodel.Constraint{
+			StructName: table.StructName, Name: table.PrimaryKeyName, Type: "PRIMARY KEY", Table: table.QualifiedName(),
+			Columns: slices.Clone(table.PrimaryKey), IncludeColumns: slices.Clone(table.PrimaryKeyInclude),
+		})
+		table.PrimaryKey, table.PrimaryKeyInclude, table.PrimaryKeyName = nil, nil, ""
+		declared.Tables[position] = table
+	}
+	for position, field := range declared.Fields {
+		if table, ok := covering[field.StructName]; ok && slices.Contains(table.PrimaryKey, field.Name) {
+			declared.Fields[position].Primary, declared.Fields[position].Nullable = false, false
+		}
+	}
+	return &declared
 }
 
 func validateIndexIncludeColumns(indexes []schemamodel.Index) error {
@@ -828,7 +865,7 @@ func nullsDistinctAttr(value *bool) attr {
 
 func constraintAnnotation(constraint schemamodel.Constraint, owned []attr) string {
 	attrs := []attr{
-		{name: "name", value: constraint.Name, set: true},
+		{name: "name", value: constraint.Name, set: constraint.Name != ""},
 		{name: "type", value: constraint.Type, set: true},
 		{name: "table", value: constraint.Table, set: constraint.Table != ""},
 		{name: "columns", value: strings.Join(constraint.Columns, ","), set: len(constraint.Columns) > 0},

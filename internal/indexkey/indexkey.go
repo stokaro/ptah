@@ -17,6 +17,7 @@
 package indexkey
 
 import (
+	"cmp"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ import (
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/pgcollation"
+	"ptah.run/internal/pgname"
 	"ptah.run/internal/sqlident"
 )
 
@@ -98,6 +100,10 @@ func Read(element, dialect string) (keys []Key, suffixed, ok bool) {
 		return keys, suffixed, true
 	case isBalancedGroup(head):
 		key.Expr = strings.TrimSpace(element[head[0].End:head[len(head)-1].Start])
+		if inner, ok := written.insideParentheses(element, head); ok {
+			key.Column, key.Expr, key.Collation = inner.Column, inner.Expr, cmp.Or(key.Collation, inner.Collation)
+			suffixed = true
+		}
 	case written.grammar.KeyClauses && isCall(head):
 		key.Expr = element[head[0].Start:head[len(head)-1].End]
 	default:
@@ -110,6 +116,73 @@ func Read(element, dialect string) (keys []Key, suffixed, ok bool) {
 type syntax struct {
 	dialect string
 	grammar descriptor.IndexGrammar
+}
+
+// insideParentheses reads what group, a key in parentheses, indexes, where the
+// server stores another key than an expression of that text. PostgreSQL takes a
+// COLLATE that applies to the whole of the expression out of it, as the
+// collation of the key, unless the key names another one after the
+// parentheses, and `(a)` is the column a. ok is false where neither holds, and
+// the key is then the expression as written.
+func (s syntax) insideParentheses(element string, group []lexer.Token) (key Key, ok bool) {
+	if !s.grammar.KeyClauses {
+		return Key{}, false
+	}
+	inside := group
+	for {
+		for isBalancedGroup(inside) {
+			inside = inside[1 : len(inside)-1]
+		}
+		at := collationAt(inside)
+		if at < 0 || !pgname.SingleOperand(textOf(element, inside[:at])) {
+			break
+		}
+		collation, _, read := trailingCollation(inside)
+		if !read {
+			break
+		}
+		key.Collation = cmp.Or(key.Collation, collation)
+		inside = inside[:at]
+	}
+	if column, named := columnReference(inside); named {
+		key.Column = column
+		return key, true
+	}
+	key.Expr = textOf(element, inside)
+	return key, key.Collation != ""
+}
+
+// constantWords are the words that stand for a value where a column can stand.
+// PostgreSQL reserves them, so a column of the name is written in quotes. An
+// index over the constant true holds a table to one row.
+var constantWords = []string{"true", "false", "null"}
+
+// columnReference reads tokens as a column, which may stand after its table and
+// the schema of that, and returns the name as written.
+func columnReference(tokens []lexer.Token) (string, bool) {
+	if len(tokens)%2 == 0 || len(tokens) > 5 {
+		return "", false
+	}
+	for position, token := range tokens {
+		// The lexer reads a number as a word.
+		named := isNameToken(token) && (token.Value[0] < '0' || token.Value[0] > '9')
+		if position%2 == 0 && !named || position%2 == 1 && !token.MatchOperatorValue(".") {
+			return "", false
+		}
+	}
+	column := tokens[len(tokens)-1]
+	if len(tokens) == 1 && slices.ContainsFunc(constantWords, column.MatchIdentifierValue) {
+		return "", false
+	}
+	return column.Value, true
+}
+
+// textOf is the part of element that tokens, a run of its tokens, span.
+func textOf(element string, tokens []lexer.Token) string {
+	if len(tokens) == 0 {
+		return ""
+	}
+	return element[tokens[0].Start:tokens[len(tokens)-1].End]
 }
 
 // trailingClauses reads the clauses of a key, from the last one to the first,

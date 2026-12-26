@@ -929,6 +929,7 @@ func indexDefinitionsChanged(
 	// 17.11, `unit >= 0` over a numeric column is stored as
 	// `(unit >= (0)::numeric)`, so a partial index nobody had touched was
 	// dropped and rebuilt on every run (stokaro/ptah#2047).
+	resolved = keptIndexTexts(desired, database, resolved)
 	declaredPredicate := desired.Condition
 	if resolved.Resolved {
 		declaredPredicate = resolved.Predicate
@@ -1184,6 +1185,35 @@ func effectiveDatabaseIndexParts(index catalog.Index) []catalog.IndexPart {
 		parts[position] = catalog.IndexPart{Name: column}
 	}
 	return parts
+}
+
+// keptIndexTexts returns resolved with each text the declaration writes as the
+// server prints the one it holds put back in its place: the two are one
+// expression, whatever the server makes of it a second time. PostgreSQL 18
+// prints `b IN ('x', 'y')` over a varchar column with a cast of the whole
+// array, reads that back and prints a cast of each element, so an index read
+// from a database differed from itself.
+func keptIndexTexts(desired schemamodel.Index, database catalog.Index, resolved config.IndexExpression) config.IndexExpression {
+	if !resolved.Resolved {
+		return resolved
+	}
+	if strings.TrimSpace(desired.Condition) == strings.TrimSpace(database.Condition) {
+		resolved.Predicate = desired.Condition
+	}
+	held := effectiveDatabaseIndexParts(database)
+	expressions := slices.Clone(resolved.Expressions)
+	next := 0
+	for position, part := range effectiveGeneratedIndexParts(desired) {
+		if strings.TrimSpace(part.Expr) == "" {
+			continue
+		}
+		if next < len(expressions) && position < len(held) && strings.TrimSpace(part.Expr) == strings.TrimSpace(held[position].Expr) {
+			expressions[next] = part.Expr
+		}
+		next++
+	}
+	resolved.Expressions = expressions
+	return resolved
 }
 
 func indexPredicateChanged(desired, database string, quoting normalize.Quoting, predicates schemacomparison.IndexPredicates) bool {

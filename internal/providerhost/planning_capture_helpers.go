@@ -25,17 +25,29 @@ func optionalPlanningIdentity(value objectidentity.ID) *protocol.ComparisonIdent
 	}
 	return comparisonIdentity(value)
 }
-func declaredPlanningIndexParts(parts []schemamodel.IndexPart) []*protocol.CapturedIndexPart {
+
+// plannedIndexPartFields are the fields of a key both models share with the
+// protocol. A key that states anything else, such as a collation, is refused.
+var plannedIndexPartFields = []string{"Name", "Expr", "Operator", "Prefix", "Desc", "NullsOrder"}
+
+func declaredPlanningIndexParts(parts []schemamodel.IndexPart) ([]*protocol.CapturedIndexPart, error) {
 	result := make([]*protocol.CapturedIndexPart, len(parts))
 	for i, part := range parts {
+		if err := onlyFields(part, plannedIndexPartFields...); err != nil {
+			return nil, err
+		}
 		result[i] = &protocol.CapturedIndexPart{Column: part.Name, Expression: part.Expr, OperatorClass: part.Operator, Prefix: part.Prefix, Descending: part.Desc, Nulls: part.NullsOrder}
 	}
-	return result
+	return result, nil
 }
-func observedPlanningIndexParts(parts []catalog.IndexPart) []*protocol.CapturedIndexPart {
+
+func observedPlanningIndexParts(parts []catalog.IndexPart) ([]*protocol.CapturedIndexPart, error) {
 	result := make([]*protocol.CapturedIndexPart, len(parts))
 	for i, part := range parts {
+		if err := onlyFields(part, plannedIndexPartFields...); err != nil {
+			return nil, err
+		}
 		result[i] = &protocol.CapturedIndexPart{Column: part.Name, Expression: part.Expr, OperatorClass: part.Operator, Prefix: part.Prefix, Descending: part.Desc, Nulls: part.NullsOrder}
 	}
-	return result
+	return result, nil
 }

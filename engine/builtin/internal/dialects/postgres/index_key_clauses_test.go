@@ -63,12 +63,15 @@ func TestRenderer_IndexSharding_HappyPath(t *testing.T) {
 // syntax for, rather than write an index that is split another way.
 func TestRenderer_IndexSharding_FailurePath(t *testing.T) {
 	hash := ast.IndexShardingHash
+	const together = ".*index i: YugabyteDB hashes the first keys of an index together.*"
 	tests := []struct {
-		name  string
-		parts []ast.IndexPart
+		name    string
+		parts   []ast.IndexPart
+		wantErr string
 	}{
-		{name: "after an ordered key", parts: []ast.IndexPart{{Name: "a", Sharding: ast.IndexShardingRange}, {Name: "b", Sharding: hash}}},
-		{name: "an expression beside a column", parts: []ast.IndexPart{{Expr: "a + 1", Sharding: hash}, {Name: "b", Sharding: hash}}},
+		{name: "after an ordered key", parts: []ast.IndexPart{{Name: "a", Sharding: ast.IndexShardingRange}, {Name: "b", Sharding: hash}}, wantErr: together},
+		{name: "an expression beside a column", parts: []ast.IndexPart{{Expr: "a + 1", Sharding: hash}, {Name: "b", Sharding: hash}}, wantErr: together},
+		{name: "with a direction", parts: []ast.IndexPart{{Name: "a", Sharding: hash, Desc: true}}, wantErr: `.*index i: the key "a" is a HASH key, which has no direction`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -77,7 +80,7 @@ func TestRenderer_IndexSharding_FailurePath(t *testing.T) {
 
 			got, err := r.Render(&ast.IndexNode{Name: "i", Table: "t", Parts: test.parts})
 
-			c.Assert(err, qt.ErrorMatches, ".*index i: YugabyteDB hashes the first keys of an index together.*")
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(got, qt.Equals, "")
 		})
 	}

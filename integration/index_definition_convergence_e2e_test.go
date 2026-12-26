@@ -11,12 +11,13 @@ import (
 )
 
 // indexDefinitions reads every index of the public schema as the server prints
-// it, and every constraint, in one line each.
+// it, and every constraint, in one line each. The table where an apply logs its
+// statements is no part of a schema.
 const indexDefinitions = `SELECT string_agg(line, E'\n' ORDER BY line) FROM (
 	SELECT indexdef AS line FROM pg_indexes WHERE schemaname = 'public'
 	UNION ALL
 	SELECT conrelid::regclass || ' ' || conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace = 'public'::regnamespace
-) lines`
+) lines WHERE line NOT LIKE '%ptah_schema_apply_log%'`
 
 // convergentIndexes are declarations the server prints back in words of its
 // own. Each file, loaded into a database as it is, describes that database.
@@ -41,6 +42,26 @@ var convergentIndexes = []struct{ name, schema string }{
 			`CREATE INDEX with_schema ON t (a COLLATE pg_catalog."C");` + "\n",
 	},
 	{
+		name: "a key in parentheses",
+		schema: "CREATE TABLE t (id int PRIMARY KEY, a text, b varchar(20), n int);\n" +
+			`CREATE INDEX of_call ON t ((lower(a) COLLATE "C"));` + "\n" +
+			`CREATE INDEX of_cast ON t ((n::text COLLATE "C"), ((b)::text COLLATE "C"));` + "\n" +
+			`CREATE UNIQUE INDEX of_two ON t ((lower(b) COLLATE pg_catalog."C"), (upper(b) COLLATE "POSIX"));` + "\n" +
+			`CREATE INDEX of_column ON t ((a COLLATE "C"), ((n)) DESC, (t.b));` + "\n" +
+			`CREATE INDEX of_expression ON t (((a || 'x') COLLATE "C") DESC);` + "\n" +
+			`CREATE INDEX of_operand ON t ((a || b COLLATE "C"));` + "\n" +
+			"CREATE UNIQUE INDEX of_constant ON t ((true));\n",
+	},
+	{
+		name: "keys that state more than their column",
+		schema: "CREATE TABLE t (id int, u int, v int, w int, x int,\n" +
+			"  CONSTRAINT t_pkey PRIMARY KEY (id) INCLUDE (v),\n" +
+			"  CONSTRAINT t_u_key UNIQUE (u) INCLUDE (v),\n" +
+			"  CONSTRAINT w UNIQUE (w) INCLUDE (v),\n" +
+			"  CONSTRAINT t_x_key UNIQUE NULLS NOT DISTINCT (x) INCLUDE (v));\n" +
+			"CREATE TABLE c (id int PRIMARY KEY, u int REFERENCES t (u));\n",
+	},
+	{
 		name: "storage parameters",
 		schema: "CREATE TABLE t (a int, b text, c tsvector);\n" +
 			"CREATE INDEX filled ON t (a) WITH (deduplicate_items = off, fillfactor = 70);\n" +
@@ -54,16 +75,19 @@ var convergentIndexes = []struct{ name, schema string }{
 			"CREATE UNIQUE INDEX t_n ON t (note) WHERE note <> 'nulls not distinct';\n",
 	},
 	{
-		name: "unnamed EXCLUDE constraints over operators",
+		name: "unnamed EXCLUDE constraints over expressions",
 		schema: "CREATE TABLE t1 (id int PRIMARY KEY, a int, b int, EXCLUDE USING btree ((a::text || b::text) WITH =));\n" +
 			"CREATE TABLE t2 (id int PRIMARY KEY, name text, EXCLUDE USING btree (trim(leading from name) WITH =));\n" +
-			"CREATE TABLE t3 (id int PRIMARY KEY, a int, EXCLUDE USING btree ((CASE WHEN a > 0 THEN 1 ELSE 2 END + 1) WITH =));\n",
+			"CREATE TABLE t3 (id int PRIMARY KEY, a int, EXCLUDE USING btree ((CASE WHEN a > 0 THEN 1 ELSE 2 END + 1) WITH =));\n" +
+			"CREATE TABLE t4 (id int PRIMARY KEY, a int, name text, EXCLUDE USING btree (CAST(a AS text) WITH =),\n" +
+			"  EXCLUDE USING btree ((name IS NORMALIZED) WITH =));\n",
 	},
 }
 
 // TestAnUnchangedIndexPlansNothingE2E loads each file into a database, plans the
-// file against it, which finds nothing to do, and copies the database through
-// the SQL its inspection writes: the copy has the same indexes and constraints.
+// file against it and the database against itself, which finds nothing to do,
+// and copies the database through the SQL its inspection writes: the copy has
+// the same indexes and constraints.
 func TestAnUnchangedIndexPlansNothingE2E(t *testing.T) {
 	for _, row := range convergentIndexes {
 		t.Run(row.name, func(t *testing.T) {
@@ -73,8 +97,10 @@ func TestAnUnchangedIndexPlansNothingE2E(t *testing.T) {
 			c.Assert(os.WriteFile(file, []byte(row.schema), 0o600), qt.IsNil)
 
 			planned := runPtahIn(c, "schema", "apply", "--db-url", held, "--schema-file", file, "--dry-run")
+			itself := runPtahIn(c, "schema", "diff", "--from", held, "--to", held)
 			inspected := runPtahIn(c, "schema", "inspect", "--db-url", held, "--format", "sql")
 
+			c.Assert(itself.Stdout, qt.Equals, "Schemas are synced, no changes to be made.\n", historyComment(itself))
 			c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
 			c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(planned))
 			c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
@@ -85,10 +111,69 @@ func TestAnUnchangedIndexPlansNothingE2E(t *testing.T) {
 	}
 }
 
+// TestInspectedHCLBuildsTheSameIndexesE2E copies a database through the HCL its
+// inspection writes. The document holds the text of a key that has a collation
+// and the INCLUDE list of a key, so the copy has the same indexes.
+func TestInspectedHCLBuildsTheSameIndexesE2E(t *testing.T) {
+	for _, row := range convergentIndexes[1:4] {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			held := databaseBuiltFrom(c, row.schema)
+			inspected := runPtahIn(c, "schema", "inspect", "--db-url", held)
+			c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
+			c.Assert(inspected.Stderr, qt.Not(qt.Contains), "warning: indexes")
+			file := filepath.Join(c.TempDir(), "schema.hcl")
+			c.Assert(os.WriteFile(file, []byte(inspected.Stdout), 0o600), qt.IsNil)
+			copied := databaseBuiltFrom(c, "SELECT 1;")
+
+			applied := runPtahIn(c, "schema", "apply", "--db-url", copied, "--schema-file", file, "--auto-approve")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(includeChildFixture{database: copied}.read(c, indexDefinitions), qt.Equals,
+				includeChildFixture{database: held}.read(c, indexDefinitions))
+		})
+	}
+}
+
+// TestAPredicateTheServerPrintsAnewE2E compares a database with itself and with
+// the SQL its inspection writes. The server prints the predicate with a cast of
+// the whole list, and where it reads that text it prints a cast of each
+// element, so its answer about the text is not the text it holds.
+func TestAPredicateTheServerPrintsAnewE2E(t *testing.T) {
+	c := qt.New(t)
+	held := databaseBuiltFrom(c, "CREATE TABLE t (id int PRIMARY KEY, b varchar(20));\nCREATE INDEX i ON t (id) WHERE b IN ('x', 'y');\n")
+	inspected := runPtahIn(c, "schema", "inspect", "--db-url", held, "--format", "sql")
+	c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
+	file := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(file, []byte(inspected.Stdout), 0o600), qt.IsNil)
+
+	itself := runPtahIn(c, "schema", "diff", "--from", held, "--to", held)
+	planned := runPtahIn(c, "schema", "apply", "--db-url", held, "--schema-file", file, "--dry-run")
+
+	c.Assert(itself.Stdout, qt.Equals, "Schemas are synced, no changes to be made.\n", historyComment(itself))
+	c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(planned))
+}
+
+// TestAGoModelKeepsThePayloadOfAKeyE2E writes Go models for a database whose
+// primary key and UNIQUE have an INCLUDE list, and plans them against the same
+// database: a plan here would drop the lists.
+func TestAGoModelKeepsThePayloadOfAKeyE2E(t *testing.T) {
+	c := qt.New(t)
+	held := databaseBuiltFrom(c, "CREATE TABLE t (id int, u int, v int, PRIMARY KEY (id) INCLUDE (v), UNIQUE (u) INCLUDE (v));\n")
+	models := filepath.Join(c.TempDir(), "models")
+
+	introspected := runPtahIn(c, "introspect", "--db-url", held, "--out", models, "--package", "models")
+	planned := runPtahIn(c, "schema", "apply", "--db-url", held, "--root-dir", models, "--dry-run")
+
+	c.Assert(introspected.ExitCode, qt.Equals, 0, historyComment(introspected))
+	c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+	c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(planned))
+}
+
 // TestAnInspectedHCLPlansNothingE2E writes each database as HCL, which has no
-// attribute for a key's collation or a storage parameter such as fillfactor,
-// and plans the document against the same database. What the document cannot
-// say stays on the server: a plan here would drop it.
+// attribute for a storage parameter such as fillfactor, and plans the document
+// against the same database. What the document cannot say stays on the server:
+// a plan here would drop it.
 func TestAnInspectedHCLPlansNothingE2E(t *testing.T) {
 	for _, row := range convergentIndexes {
 		t.Run(row.name, func(t *testing.T) {
@@ -121,6 +206,8 @@ func TestAChangedIndexClauseIsPlannedOnceE2E(t *testing.T) {
 			want: "CREATE INDEX i ON public.t USING btree (a)"},
 		{name: "another collation", from: `CREATE INDEX i ON t (a COLLATE "C" DESC);`, to: `CREATE INDEX i ON t (a COLLATE "POSIX" DESC);`,
 			want: `CREATE INDEX i ON public.t USING btree (a COLLATE "POSIX" DESC)`},
+		{name: "the list of a key of the table", from: "ALTER TABLE t ADD CONSTRAINT i UNIQUE (a) INCLUDE (b);", to: "ALTER TABLE t ADD CONSTRAINT i UNIQUE (a) INCLUDE (id);",
+			want: "CREATE UNIQUE INDEX i ON public.t USING btree (a) INCLUDE (id)"},
 		{name: "a storage parameter", from: "CREATE INDEX i ON t (a) WITH (fillfactor = 70);", to: "CREATE INDEX i ON t (a) WITH (fillfactor = 80);",
 			want: "CREATE INDEX i ON public.t USING btree (a) WITH (fillfactor='80')"},
 		{name: "a storage parameter taken out", from: "CREATE INDEX i ON t (a) WITH (fillfactor = 70);", to: "CREATE INDEX i ON t (a);",

@@ -1447,6 +1447,9 @@ func (r *Renderer) renderIndexKeys(node *ast.IndexNode) ([]string, error) {
 // direction and its NULLS ordering.
 func (r *Renderer) renderIndexKey(part ast.IndexPart, indexOperator string) (string, error) {
 	key := r.renderIndexPart(part)
+	if part.Desc && part.Sharding == ast.IndexShardingHash {
+		return "", fmt.Errorf("the key %s is a HASH key, which has no direction", key)
+	}
 	if part.Collation != "" {
 		collation, err := pgcollation.Read(part.Collation)
 		if err != nil {

@@ -28,6 +28,7 @@ import (
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/foreignkeyscope"
 	"ptah.run/internal/grantcover"
+	"ptah.run/internal/indexkey"
 	"ptah.run/internal/membershipplan"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/oraclecollation"
@@ -974,7 +975,8 @@ func targetComparisonInputs(
 // column it builds ([schemaprep.ComparedFields]), by the character sets a read
 // of database reports. Every part of a comparison reads the one answer: a type
 // read apart in the comparison of a column alone left the CHECK of a JSON NOT
-// NULL column and the UNIQUE key of a SERIAL one to be dropped.
+// NULL column and the UNIQUE key of a SERIAL one to be dropped. An index key
+// whose source holds its text is read apart too ([indexkey.ReadTexts]).
 //
 // A column the server stores in parts, such as a ClickHouse Nested column, is
 // those parts where database holds them ([heldInParts]).
@@ -993,6 +995,9 @@ func withComparedFields(
 	}
 	effective := *desired
 	effective.Fields = schemaprep.ComparedFields(desired.Fields, dialect, aliases, defaults)
+	// Read apart before the server is asked how it spells an expression: it
+	// takes a COLLATE out of the expression of a key and answers without it.
+	effective.Indexes = indexkey.ReadTexts(desired.Indexes, dialect)
 	return schemaprep.NestedColumnsApart(&effective, dialect, heldInParts(desired, database, semantics))
 }
 

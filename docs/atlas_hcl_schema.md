@@ -77,11 +77,14 @@ current schema IR:
   PostgreSQL indexes also support `include`, BRIN `page_per_range`, and
   `nulls_distinct`, a ClickHouse data-skipping index takes its `type` and
   `granularity` in a nested `platform "clickhouse"` block, and the Ptah `ops`
-  parity extension preserves the Go annotation operator class. The block has no
-  attribute for the collation of a key, a YugabyteDB key's `HASH` or `ASC`, or a
-  storage parameter other than `page_per_range`, so a document states nothing
-  about them: the comparison keeps the ones the database holds, and `schema
-  inspect` names the ones it leaves out
+  parity extension preserves the Go annotation operator class. An `on` block
+  has no attribute for the collation of a key, nor for a YugabyteDB key's `HASH`
+  or `ASC`, so `expr` holds the text of such a key: `expr = "\"name\" COLLATE
+  \"C\""` is the column `name` under that collation. A key that states neither
+  says nothing about them, and the comparison keeps what the database holds. The
+  block has no place for a storage parameter other than `page_per_range` either:
+  the comparison keeps the ones the database holds, and `schema inspect` names
+  the ones it leaves out
 - Ptah `constraint` blocks when complete annotation metadata cannot fit the
   Atlas-native `check`, `unique`, `primary_key`, or `foreign_key` shape, such
   as a multi-column foreign key with a comment; one reads and writes

@@ -68,14 +68,13 @@ func TestAKeyThatDoesNotDeferChecksEachRowE2E(t *testing.T) {
 
 // TestAColumnUniqueReplacesAKeyThatStatesMoreE2E applies a schema file whose
 // column is plain UNIQUE to a database whose key of the same name defers, or
-// carries an INCLUDE payload. PostgreSQL accepts the declared key as the
+// takes NULLs as equal. PostgreSQL accepts the declared key as the
 // arbiter of ON CONFLICT and refuses a deferrable one, so the upsert, and a
 // foreign key the same file adds, work only against the replaced key.
 func TestAColumnUniqueReplacesAKeyThatStatesMoreE2E(t *testing.T) {
 	const definition = "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'slots_pos_key'"
 	for _, test := range []struct{ name, live string }{
 		{name: "deferrable", live: "UNIQUE (pos) DEFERRABLE INITIALLY DEFERRED"},
-		{name: "with a payload", live: "UNIQUE (pos) INCLUDE (id)"},
 		{name: "NULLs equal", live: "UNIQUE NULLS NOT DISTINCT (pos)"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

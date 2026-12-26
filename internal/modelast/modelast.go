@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/descriptortable"
+	"ptah.run/internal/indexkey"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgsystemschema"
 	"ptah.run/internal/routinebody"
@@ -1847,6 +1848,7 @@ func walkCommonDatabase(
 	//
 	// A target that declares a new table's indexes inside its CREATE TABLE
 	// takes them here, with the table; what remains is emitted after.
+	database.Indexes = indexkey.ReadTexts(database.Indexes, targetPlatform)
 	tableIndexes, viewIndexes := splitViewIndexes(database)
 	inlineIndexes, tableIndexes := inlineTableIndexes(database.Tables, tableIndexes, targetPlatform)
 	tableRoutines, err := appendTableStatements(visit, database, allFields, targetPlatform, placements, inlineIndexes, resolves)

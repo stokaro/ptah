@@ -103,7 +103,7 @@ func (f fieldLevelConstraints) has(dbConstraint catalog.Constraint) bool {
 		// database constraint must stay in the comparison to match/add correctly
 		// (#708).
 		//
-		// A key that states more than the column's flag can is never the
+		// A key that accepts other rows than the column's flag asks for is never the
 		// column's own ([keyOutgrowsTheColumnFlag]): it is compared as the
 		// table's, which [liveKeyOutgrowsTheColumnFlag] synthesizes from the
 		// flag.
