@@ -195,8 +195,12 @@ func ForeignKeyName(table, column, identity string) string {
 // which generation a column holds. One derivation, so every engine writes the
 // same comment.
 func (s Spec) ColumnComment() string {
-	return fmt.Sprintf("embedding generation %s (%s, %s)", s.Identity().Short(), s.Model.Identifier, s.Target.Metric)
+	return fmt.Sprintf("%s%s (%s, %s)", ColumnCommentPrefix, s.Identity().Short(), s.Model.Identifier, s.Target.Metric)
 }
+
+// ColumnCommentPrefix starts every [Spec.ColumnComment], so an engine can tell
+// its own comment from one somebody else wrote.
+const ColumnCommentPrefix = "embedding generation "
 
 // TableComment is what Ptah writes on a target relation it created, and reads
 // back before dropping one.

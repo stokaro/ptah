@@ -2,6 +2,7 @@ package atlas
 
 import (
 	"maps"
+	"slices"
 	"strconv"
 
 	"ptah.run/internal/atlasmigrateimport"
@@ -96,6 +97,17 @@ func (t flywayVersionTokens) translates() bool {
 func (t flywayVersionTokens) resolve(token string) (int64, bool) {
 	version, ok := t.byToken[token]
 	return version, ok
+}
+
+// versions returns the tokens of the versioned migrations in the order they run.
+func (t flywayVersionTokens) versions() []string {
+	var versions []string
+	for _, version := range slices.Sorted(maps.Keys(t.byVersion)) {
+		if token := t.byVersion[version]; token != "" {
+			versions = append(versions, token)
+		}
+	}
+	return versions
 }
 
 // render spells an executed version the way the operator's directory does.

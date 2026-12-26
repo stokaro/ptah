@@ -86,8 +86,8 @@ func urlSettings(dbURL string) []string {
 	return slices.Sorted(maps.Keys(options.Settings))
 }
 
-// Describe reads the version and the database the URL selects, or the
-// session's current one when the URL names none.
+// Describe reads the version and the database of the session: the one the URL
+// selects, or the user's default when the URL names none.
 func (Service) Describe(
 	ctx context.Context,
 	opened *connector.Pool,
@@ -102,16 +102,14 @@ func (Service) Describe(
 	}
 	info.Version = version
 
-	parsedURL := request.Parsed
-	if parsedURL.Path != "" && len(parsedURL.Path) > 1 {
-		info.Schema = parsedURL.Path[1:]
-	} else {
-		var dbName string
-		if err := db.QueryRowContext(ctx, "SELECT currentDatabase()").Scan(&dbName); err != nil {
-			return info, fmt.Errorf("failed to get current ClickHouse database name: %w", err)
-		}
-		info.Schema = dbName
+	// Asked of the server rather than read off the URL path: clickhouse-go
+	// lets the database query parameter override the path, and the database
+	// Ptah reads and cleans has to be the one its statements run in.
+	var dbName string
+	if err := db.QueryRowContext(ctx, "SELECT currentDatabase()").Scan(&dbName); err != nil {
+		return info, fmt.Errorf("failed to get current ClickHouse database name: %w", err)
 	}
+	info.Schema = dbName
 	// A ClickHouse database is a schema, and no static rule names the
 	// connected one -- the same shape as the MySQL family.
 	info.IdentifierSemantics.DefaultSchema = info.Schema

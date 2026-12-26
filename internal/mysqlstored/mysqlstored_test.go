@@ -395,6 +395,8 @@ func TestWrapped_HoldsAStatement(t *testing.T) {
 		{name: "SET STATEMENT with a list", statement: "set statement a=1, b='for' for delete from t", want: "delete"},
 		{name: "SET STATEMENT with FOR in a subquery", statement: "SET STATEMENT a=(SELECT 1 FROM t FOR UPDATE) FOR DELETE FROM t", want: "DELETE"},
 		{name: "SET STATEMENT with FOR in a function", statement: "SET STATEMENT lc_time_names=SUBSTRING('en_USx' FROM 1 FOR 5) FOR DELETE FROM t", want: "DELETE"},
+		{name: "SET STATEMENT with a variable named for", statement: "SET STATEMENT a=@for FOR DELETE FROM t", want: "DELETE"},
+		{name: "SET STATEMENT with a column named for", statement: "SET STATEMENT a=(1), b=t.for FOR DELETE FROM t", want: "DELETE"},
 		{name: "ANALYZE", statement: "ANALYZE DELETE FROM t", want: "DELETE"},
 		{name: "ANALYZE with a format", statement: "ANALYZE FORMAT=JSON SELECT 1", want: "SELECT"},
 	}

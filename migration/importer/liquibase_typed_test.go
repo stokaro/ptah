@@ -154,7 +154,7 @@ func TestLiquibaseTyped_RendersEachChangeType_HappyPath(t *testing.T) {
 				`</createTable>`,
 			wantUp: `CREATE TABLE "t" (
   "a" int NOT NULL,
-  "b" VARCHAR(10) NOT NULL,
+  "b" varchar(10) NOT NULL,
   "u_id" bigint,
   "ts" timestamp DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "t_pk" PRIMARY KEY ("a", "b"),
@@ -175,6 +175,20 @@ func TestLiquibaseTyped_RendersEachChangeType_HappyPath(t *testing.T) {
 			changes:  `<renameTable oldTableName="t" newTableName="t2" schemaName="app"/>`,
 			wantUp:   `ALTER TABLE "app"."t" RENAME TO "t2";`,
 			wantDown: `ALTER TABLE "app"."t2" RENAME TO "t";`,
+		},
+		{
+			name:     "renameTable where a schema is a database",
+			dialect:  "mysql",
+			changes:  `<renameTable oldTableName="t" newTableName="t2" schemaName="app"/>`,
+			wantUp:   "ALTER TABLE `app`.`t` RENAME TO `app`.`t2`;",
+			wantDown: "ALTER TABLE `app`.`t2` RENAME TO `app`.`t`;",
+		},
+		{
+			name:     "renameTable without a schema where a schema is a database",
+			dialect:  "mysql",
+			changes:  `<renameTable oldTableName="t" newTableName="t2"/>`,
+			wantUp:   "ALTER TABLE `t` RENAME TO `t2`;",
+			wantDown: "ALTER TABLE `t2` RENAME TO `t`;",
 		},
 		{
 			name:    "addColumn",
@@ -534,6 +548,64 @@ func TestLiquibaseTyped_WithoutDialect_FailurePath(t *testing.T) {
 
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(err.Error(), qt.Contains, test.message)
+		})
+	}
+}
+
+// TestLiquibaseTyped_ModuleWithoutDialect_FailurePath refuses a change that would
+// take the next one into its body. The trigger's body ends at a batch separator,
+// which Ptah writes for a target that has one.
+func TestLiquibaseTyped_ModuleWithoutDialect_FailurePath(t *testing.T) {
+	trigger := `CREATE TRIGGER tr ON t AFTER INSERT AS SELECT 1`
+	tests := []struct {
+		name    string
+		changes string
+	}{
+		{"before the last change", `<sql>` + trigger + `</sql><sql>INSERT INTO t VALUES (1)</sql>`},
+		{"in the rollback", `<sql>SELECT 1</sql><rollback><sql>` + trigger + `</sql><sql>DROP TABLE t</sql></rollback>`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			content := `<databaseChangeLog><changeSet id="1" author="simon">` + test.changes + `</changeSet></databaseChangeLog>`
+
+			err := parseLiquibaseChangelogError(c, "changelog.xml", content)
+
+			c.Assert(err, qt.ErrorMatches, `.*liquibase changeset simon_1 in "changelog.xml": <sql> ends inside a trigger or a routine `+
+				`that runs to the end of its batch, so the next change would become part of its body; pass --dialect, `+
+				`and Ptah writes the separator the target needs`)
+		})
+	}
+}
+
+// TestLiquibaseTyped_ModuleWithoutDialect_HappyPath converts what loses nothing: the
+// module nothing follows, the one its author closed, and a body another engine marks
+// the end of.
+func TestLiquibaseTyped_ModuleWithoutDialect_HappyPath(t *testing.T) {
+	trigger := `CREATE TRIGGER tr ON t AFTER INSERT AS SELECT 1`
+	tests := []struct {
+		name    string
+		changes string
+		wantUp  string
+	}{
+		{"last change", `<sql>INSERT INTO t VALUES (1)</sql><sql>` + trigger + `</sql>`, "INSERT INTO t VALUES (1);\n" + trigger + ";"},
+		{"before a change without text", `<sql>` + trigger + `</sql><sql></sql>`, trigger},
+		{"closed by its author", "<sql>" + trigger + "\nGO</sql><sql>INSERT INTO t VALUES (1)</sql>",
+			trigger + "\nGO\nINSERT INTO t VALUES (1);"},
+		{"PostgreSQL function", `<sql>CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$</sql><sql>SELECT f()</sql>`,
+			"CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;\nSELECT f();"},
+		{"MySQL trigger", `<sql>CREATE TRIGGER tr AFTER INSERT ON t FOR EACH ROW SET @a = 1</sql><sql>SELECT 1</sql>`,
+			"CREATE TRIGGER tr AFTER INSERT ON t FOR EACH ROW SET @a = 1;\nSELECT 1;"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			migrations := parseLiquibaseChangelogFile(c, "changelog.xml",
+				`<databaseChangeLog><changeSet id="1" author="simon">`+test.changes+`</changeSet></databaseChangeLog>`)
+
+			c.Assert(migrations, qt.HasLen, 1)
+			c.Assert(migrations[0].UpSQL, qt.Equals, test.wantUp)
 		})
 	}
 }

@@ -9,7 +9,12 @@ import (
 	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/pgsystemschema"
+	"ptah.run/internal/sqlreach"
 )
+
+// nameGrammar is what PostgreSQL, and the engines that take its grammar, write
+// before the name of an object; the readers of [replay] read with it.
+var nameGrammar = replay.NameGrammar{Only: true, Concurrently: true}
 
 // validatePostgresReplayStatement refuses a statement whose effects scope
 // cannot confine ([protection.refuseReplayStatement]).
@@ -17,10 +22,29 @@ func validatePostgresReplayStatement(dialect string, names sessionNames, tokens 
 	if len(tokens) == 0 {
 		return nil
 	}
-	policy := names.protection(dialect, scope)
-	policy.trustedSQL = scope.TrustedSQL
-	policy.publications = scope.Publications
-	return policy.refuseReplayStatement(tokens, scope)
+	return names.protection(dialect, scope).withScope(scope).refuseReplayStatement(tokens, scope)
+}
+
+// withScope is p reading under what scope trusts and keeps.
+func (p protection) withScope(scope replay.Scope) protection {
+	p.trustedSQL = scope.TrustedSQL
+	p.publications = scope.Publications
+	return p
+}
+
+// judge is the refusal of stmt, whose tokens are tokens, or nil: a statement
+// that a server the run owns, or trust, lifts answers to the protected
+// namespaces alone ([protection.refuseServerWideStatement]), and any other to
+// [protection.refuseReplayStatement].
+func (p protection) judge(stmt string, tokens []lexer.Token, scope replay.Scope) error {
+	if scope.Server && postgresServerWideOperation(stmt, tokens, scope) != "" ||
+		scope.TrustedSQL && postgresUnconfinedOperation(stmt, tokens) != "" {
+		return p.refuseServerWideStatement(tokens)
+	}
+	if len(tokens) == 0 {
+		return nil
+	}
+	return p.refuseReplayStatement(tokens, scope)
 }
 
 // protection is how p reads a statement of dialect in scope, recording the
@@ -84,6 +108,9 @@ func (p protection) refuseReplayStatement(tokens []lexer.Token, scope replay.Sco
 	if operation := refusedFunctionReach(tokens, scope); operation != "" {
 		return replay.Refuse(dialect, operation)
 	}
+	if err := p.sqlTextRefusal(tokens, scope); err != nil {
+		return err
+	}
 	if name := p.crossDatabaseName(tokens); name != "" {
 		return replay.Refuse(dialect, fmt.Sprintf("name %q of another database", name))
 	}
@@ -116,6 +143,9 @@ type protection struct {
 	// trustedSQL is [replay.Scope.TrustedSQL]: it lifts an external COPY, whose
 	// only reason to be refused is that it reaches past the server.
 	trustedSQL bool
+	// textDepth counts the SQL texts inside one another the statement read is
+	// in; see [protection.textRefusal].
+	textDepth int
 	// publications is [replay.Scope.Publications]; see confinedPublicationDDL.
 	publications replay.PublicationScope
 	// catalog is what an unqualified name reaches in the namespaces the server
@@ -145,7 +175,7 @@ func (p protection) protectedPostgresMutationNamespace(tokens []lexer.Token) str
 	}
 	class := mutationTargetClass(tokens)
 	writes := writesRows(tokens)
-	for _, target := range replay.MutationTargets(tokens) {
+	for _, target := range nameGrammar.MutationTargets(tokens) {
 		var namespace string
 		if writes {
 			namespace = p.writeTargetNamespace(target)
@@ -183,6 +213,7 @@ func (p protection) protectedPostgresMutationNamespace(tokens []lexer.Token) str
 		if replay.TokenSequenceAt(tokens, 1, "DEFAULT", "PRIVILEGES") {
 			return p.protectedPostgresSchemaClause(tokens)
 		}
+		return p.protectedNewSchema(tokens)
 	case "COPY":
 		return p.copyTargetNamespace(tokens)
 	case "COMMENT", "SECURITY":
@@ -220,9 +251,9 @@ func (p protection) protectedPostgresSelectIntoNamespace(tokens []lexer.Token) s
 }
 
 // mutationTargetClass returns the class of the existing objects
-// [replay.MutationTargets] reads off a statement: the table a DML statement
-// writes, the object of the kind an ALTER or DROP names, and the table a
-// CREATE INDEX indexes. It is "" for a statement whose targets are no object
+// [replay.NameGrammar.MutationTargets] reads off a statement: the table a DML
+// statement writes, the object of the kind an ALTER or DROP names, and the
+// table a CREATE INDEX indexes. It is "" for a statement whose targets are no object
 // of a namespace, a trigger's name among them, and for every other CREATE:
 // its target is the object it creates, which no lookup finds, and
 // [protection.createdTargetNamespace] reads it.
@@ -260,8 +291,9 @@ func createsIndex(tokens []lexer.Token) bool {
 // creates its object in when the object's name is written without a schema,
 // as [protection.createdNameAt] answers, or "". A name written with a schema
 // is read by [protection.protectedNamespaceFromMutationTarget]. The kinds read
-// here are the ones [replay.MutationTargets] finds the created name of; the
-// others are read by [protection.protectedPostgresNamedSpecialDDLNamespace].
+// here are the ones [replay.NameGrammar.MutationTargets] finds the created name
+// of; the others are read by
+// [protection.protectedPostgresNamedSpecialDDLNamespace].
 func (p protection) createdTargetNamespace(tokens []lexer.Token) string {
 	if replay.NormalizedIdentifier(tokens[0]) != "CREATE" || createsIndex(tokens) {
 		return ""
@@ -273,7 +305,7 @@ func (p protection) createdTargetNamespace(tokens []lexer.Token) string {
 	if _, ok := objectKindClass(tokens, kindIndex); !ok {
 		return ""
 	}
-	for _, target := range replay.MutationTargets(tokens) {
+	for _, target := range nameGrammar.MutationTargets(tokens) {
 		if len(target) != 1 {
 			continue
 		}
@@ -310,6 +342,27 @@ func (p protection) protectedNamespaceFromMutationTarget(
 		replay.NormalizedIdentifier(tokens[kindIndex]) == "SCHEMA" &&
 		p.isProtectedPostgresNamespace(target[0]) {
 		return target[0]
+	}
+	return ""
+}
+
+// protectedNewSchema returns the namespace the server owns that an ALTER moves
+// its object into with SET SCHEMA, or "". PostgreSQL lets a superuser move a
+// table, a view, a type and the rest into pg_catalog or information_schema,
+// and the cleanup empties neither.
+func (p protection) protectedNewSchema(tokens []lexer.Token) string {
+	depth := 0
+	for index := 1; index+1 < len(tokens); index++ {
+		switch {
+		case tokens[index].MatchOperatorValue("("):
+			depth++
+		case tokens[index].MatchOperatorValue(")"):
+			depth--
+		case depth == 0 && wordAt(tokens, index) == "SET" && wordAt(tokens, index+1) == "SCHEMA":
+			if parts, _ := foldedNameAt(tokens, index+2); len(parts) > 0 && p.isProtectedPostgresNamespace(parts[len(parts)-1]) {
+				return parts[len(parts)-1]
+			}
+		}
 	}
 	return ""
 }
@@ -358,16 +411,13 @@ func (p protection) protectedPostgresMutationListNamespace(tokens []lexer.Token)
 		}
 		return p.protectedPostgresObjectListNamespace(
 			tokens,
-			replay.ObjectNameIndex(tokens, kindIndex),
+			nameGrammar.ObjectNameIndex(tokens, kindIndex),
 			"",
 			targetAt,
 		)
 	case "TRUNCATE":
 		index := 1
 		if replay.TokenSequenceAt(tokens, index, "TABLE") {
-			index++
-		}
-		if replay.TokenSequenceAt(tokens, index, "ONLY") {
 			index++
 		}
 		return p.protectedPostgresObjectListNamespace(
@@ -439,7 +489,7 @@ func (p protection) protectedPostgresSpecialDDLNamespace(tokens []lexer.Token) s
 		if replay.NormalizedIdentifier(tokens[0]) != "ALTER" {
 			return ""
 		}
-		return p.protectedNameAt(classRelation)(tokens, replay.ObjectNameIndex(tokens, kindIndex))
+		return p.protectedNameAt(classRelation)(tokens, nameGrammar.ObjectNameIndex(tokens, kindIndex))
 	case "EXTENSION":
 		return p.protectedPostgresNamespaceAfterKeyword(
 			tokens,
@@ -500,7 +550,7 @@ func (p protection) protectedPostgresNamedSpecialDDLNamespace(
 			replay.TokenSequenceAt(tokens, nameIndex, "FAMILY")) {
 		nameIndex++
 	}
-	nameIndex = replay.SkipNameModifiers(tokens, nameIndex)
+	nameIndex = nameGrammar.SkipNameModifiers(tokens, nameIndex)
 	class, _ := objectKindClass(tokens, kindIndex)
 	nameAt := p.protectedNameAt(class)
 	if replay.NormalizedIdentifier(tokens[0]) == "CREATE" {
@@ -531,10 +581,10 @@ func (p protection) protectedPostgresReindexNamespace(tokens []lexer.Token) stri
 		case "DATABASE", "SYSTEM":
 			return ""
 		case "INDEX", "TABLE":
-			targetIndex := replay.SkipNameModifiers(tokens, index+1)
+			targetIndex := nameGrammar.SkipNameModifiers(tokens, index+1)
 			return p.protectedNameAt(classRelation)(tokens, targetIndex)
 		case "SCHEMA":
-			targetIndex := replay.SkipNameModifiers(tokens, index+1)
+			targetIndex := nameGrammar.SkipNameModifiers(tokens, index+1)
 			return p.protectedPostgresNamespaceObjectAt(tokens, targetIndex)
 		}
 	}
@@ -550,6 +600,10 @@ func (p protection) protectedPostgresNamespaceAfterKeyword(
 	index := findPostgresKeyword(tokens, keyword, start)
 	if index == replay.MutationTargetNotFound {
 		return ""
+	}
+	// CREATE STATISTICS may write ONLY before the table it reads after FROM.
+	if wordAt(tokens, index+1) == "ONLY" {
+		index++
 	}
 	return targetAt(tokens, index+1)
 }
@@ -635,7 +689,9 @@ func (p protection) protectedPostgresObjectListNamespace(
 			expectTarget = true
 			continue
 		}
-		if !expectTarget {
+		// Each item of a list of relations may begin with ONLY, which is a
+		// reserved word and so never the item itself.
+		if !expectTarget || wordAt(tokens, index) == "ONLY" {
 			continue
 		}
 		if namespace := targetAt(tokens, index); namespace != "" {
@@ -1073,6 +1129,11 @@ func refusedPostgresCall(tokens []lexer.Token, scope replay.Scope) (operation, n
 			continue
 		}
 		called := replay.NormalizedIdentifier(tokens[index])
+		// The SQL such a function runs is judged from its arguments; see
+		// [protection.sqlTextRefusal].
+		if sqlreach.RunsSQLText(called) {
+			continue
+		}
 		// A call spells its arguments, so the setting a set_config call makes
 		// can be read and judged as SET is. A function only named, as by an
 		// operator or an aggregate, cannot; see [referencedFunctionReach].
@@ -1093,7 +1154,10 @@ func refusedPostgresCall(tokens []lexer.Token, scope replay.Scope) (operation, n
 // statement run. It is the one answer for a function a statement calls
 // ([dangerousPostgresFunctionCall]) and for one it names for the server to
 // call later ([referencedFunctionReach]), so a function refused as a call is
-// refused as an operator's or an aggregate's as well. Under
+// refused as an operator's or an aggregate's as well. A function that runs SQL
+// text is refused where it is named, since the text the server passes it is
+// not written there; a call of one is judged by [protection.sqlTextRefusal].
+// Trust, and a server the run owns, lift that, as they lift a DO block. Under
 // [replay.Scope.TrustedSQL] a dblink function is not one, and neither is a
 // function of [serverFileFunctions]: each reaches past the database and
 // changes nothing in it that the cleanup misses. The control, replication,
@@ -1119,6 +1183,12 @@ func functionReach(name string, scope replay.Scope) string {
 			return ""
 		}
 		return operation
+	}
+	if sqlreach.RunsSQLText(name) {
+		if scope.TrustedSQL || scope.Server {
+			return ""
+		}
+		return "SQL text function"
 	}
 	switch name {
 	case "DBLINK", "DBLINK_CANCEL_QUERY", "DBLINK_CLOSE", "DBLINK_CONNECT",

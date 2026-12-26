@@ -735,6 +735,7 @@ func (d Dialect) validate() error {
 		d.validateAllPrivileges,
 		d.validateRounding,
 		d.validateScanLock,
+		d.validateConversion,
 	}
 	for _, check := range checks {
 		if err := check(); err != nil {

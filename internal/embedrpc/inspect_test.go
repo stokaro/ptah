@@ -2,11 +2,13 @@ package embedrpc_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/embedbackend"
+	"ptah.run/internal/embedgen"
 	"ptah.run/internal/embedstore"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 )
@@ -101,4 +103,71 @@ func TestBackend_RetireGeneration_FailurePath(t *testing.T) {
 			c.Assert(store.drops, qt.HasLen, 0)
 		})
 	}
+}
+
+// measuringStore is a provider store that counts a source and records the
+// filter each measurement was asked under.
+type measuringStore struct {
+	*fakeStore
+
+	filters []string
+	fail    error
+}
+
+func (m *measuringStore) MeasureEmbedding(_ context.Context, request *protocol.MeasureEmbeddingRequest) (*protocol.EmbeddingMeasurement, error) {
+	m.filters = append(m.filters, request.GetSpec().GetSource().GetFilter())
+	if m.fail != nil {
+		return nil, m.fail
+	}
+	return &protocol.EmbeddingMeasurement{SourceExists: true, TargetTableExists: true, RowsCounted: true, Rows: 7}, nil
+}
+
+func filteredSpec() embedgen.Spec {
+	spec := targetSpec()
+	spec.Source.Filter = "published = true"
+	return spec
+}
+
+// TestBackend_Measure_RunsTheFilterOnlyWhenAsked holds the filter, which is
+// SQL from the specification, back from a provider unless the caller runs it,
+// and reports the count of a filtered source unknown then
+// (stokaro/ptah#7658).
+func TestBackend_Measure_RunsTheFilterOnlyWhenAsked(t *testing.T) {
+	tests := []struct {
+		name    string
+		spec    embedgen.Spec
+		options embedbackend.MeasureOptions
+		sent    string
+		rows    int64
+	}{
+		{name: "a filtered source", spec: filteredSpec(), sent: "", rows: -1},
+		{name: "a filtered source whose filter runs", spec: filteredSpec(), options: embedbackend.MeasureOptions{RunFilter: true}, sent: "published = true", rows: 7},
+		{name: "an unfiltered source", spec: targetSpec(), sent: "", rows: 7},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			store := &measuringStore{fakeStore: seeded(c)}
+
+			measured, err := backendOver(store).Measure(c.Context(), test.spec, test.options)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(store.filters, qt.DeepEquals, []string{test.sent})
+			c.Assert(measured.Rows, qt.Equals, test.rows)
+		})
+	}
+}
+
+// TestBackend_Measure_FailurePath names the failed measurement as a read of
+// rows, so a caller that returns no row content can drop its message.
+func TestBackend_Measure_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	store := &measuringStore{fakeStore: seeded(c), fail: errors.New(`cannot cast "tok-SECRET" to Int32`)}
+
+	_, err := backendOver(store).Measure(c.Context(), targetSpec(), embedbackend.MeasureOptions{})
+
+	read := new(embedbackend.RowReadError)
+	c.Assert(err, qt.ErrorAs, &read)
+	c.Assert(read.Table, qt.Equals, "articles")
+	c.Assert(err, qt.ErrorMatches, `measure generation .* on engine "fixture": cannot cast "tok-SECRET" to Int32`)
 }

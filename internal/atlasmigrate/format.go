@@ -9,6 +9,7 @@ import (
 	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/migrationsnapshot"
+	"ptah.run/migration/migrator"
 )
 
 // DirFormatQueryKey is the one migration-directory URL query key that selects
@@ -114,6 +115,28 @@ type ConvertedApplySource struct {
 	// a converted migration in the terms of its source. A native Atlas
 	// directory is not converted and has none.
 	Entries []atlasmigrateimport.Entry
+	// Identity ties the revision rows of the directory to its files. It is empty
+	// for a native Atlas directory, whose own atlas.sum does that.
+	Identity SourceIdentity
+}
+
+// SourceIdentity is what a revision row of a directory in another tool's layout
+// may hold for each file, by converted execution-order key. The conversion leaves
+// both out of the filesystem the migrator reads.
+type SourceIdentity struct {
+	// UpSQL is the up SQL as the source file writes it, whose checksum Ptah
+	// records; see [migrator.WithAtlasRevisionSources].
+	UpSQL map[int64]string
+	// Checksums are the h1 hashes of the source directory's atlas.sum, which the
+	// community binary records; see [migrator.WithAtlasRevisionChecksums].
+	Checksums map[int64]string
+}
+
+func (i SourceIdentity) providerOptions() []migrator.FSProviderOption {
+	return []migrator.FSProviderOption{
+		migrator.WithAtlasRevisionSources(i.UpSQL),
+		migrator.WithAtlasRevisionChecksums(i.Checksums),
+	}
 }
 
 // ConvertApplySource converts an already-captured source snapshot into the
@@ -139,7 +162,16 @@ func ConvertApplySource(
 	if err != nil {
 		return ConvertedApplySource{}, fmt.Errorf("capture converted migration directory: %w", err)
 	}
-	return ConvertedApplySource{FS: converted, Renamed: loaded.RenamedSources(), Entries: loaded.Entries}, nil
+	var identity SourceIdentity
+	if identity.UpSQL, err = loaded.RevisionSources(); err != nil {
+		return ConvertedApplySource{}, err
+	}
+	if identity.Checksums, err = loaded.SourceChecksums(captured); err != nil {
+		return ConvertedApplySource{}, err
+	}
+	return ConvertedApplySource{
+		FS: converted, Renamed: loaded.RenamedSources(), Entries: loaded.Entries, Identity: identity,
+	}, nil
 }
 
 // ReadsNativeAtlasDir reports whether format selects a native Atlas directory

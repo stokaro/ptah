@@ -30,7 +30,8 @@ import (
 // statements in it is refused there. The guard then reads the printed text as
 // it read the text as written: it refuses a printed reading it refuses, and a
 // statement whose two readings name another object, UUID, engine clause,
-// string argument of an engine or written-to name. The run still sends the
+// string argument of an engine, written-to name or target of a DROP, TRUNCATE,
+// REPLACE, RENAME or EXCHANGE. The run still sends the
 // statement as written, so the checksums and the text a run records stay the
 // migration's own; the printed text is only read.
 //
@@ -250,13 +251,15 @@ func serverText(stmt string, tokens []lexer.Token) string {
 // statementReading is what the guard's decision on a statement rests on, as
 // the guard reads it from one text: the object a DDL statement acts on, the
 // UUID a created table names, the engine clauses with their string arguments,
-// and every name after INTO or TO, which is where a statement names the table
-// it writes to or renames into.
+// every name after INTO or TO, which is where a statement names the table it
+// writes to or renames into, and the targets of a DROP, TRUNCATE, REPLACE,
+// RENAME or EXCHANGE ([clickHouseTargets]).
 type statementReading struct {
 	object  string
 	uuid    string
 	engines []string
 	targets []string
+	writes  []string
 }
 
 // readStatement reads tokens as [statementReading] describes.
@@ -288,13 +291,39 @@ func readStatement(tokens []lexer.Token) statementReading {
 			reading.targets = append(reading.targets, name)
 		}
 	}
+	reading.writes = writeReading(tokens)
 	return reading
+}
+
+// writeReading is the targets of a DROP, TRUNCATE, REPLACE, RENAME or
+// EXCHANGE, each quoted and dotted. A statement whose targets the guard does
+// not read this way reads as none.
+func writeReading(tokens []lexer.Token) []string {
+	if len(tokens) == 0 {
+		return nil
+	}
+	switch replay.NormalizedIdentifier(tokens[0]) {
+	case "DROP", "TRUNCATE", "REPLACE", "RENAME", "EXCHANGE":
+	default:
+		return nil
+	}
+	targets, _ := clickHouseTargets(tokens)
+	var writes []string
+	for _, target := range targets {
+		parts := make([]string, len(target))
+		for index, part := range target {
+			parts[index] = strconv.Quote(part)
+		}
+		writes = append(writes, strings.Join(parts, "."))
+	}
+	return writes
 }
 
 // equal reports two readings that agree on every part.
 func (r statementReading) equal(other statementReading) bool {
 	return r.object == other.object && r.uuid == other.uuid &&
-		slices.Equal(r.engines, other.engines) && slices.Equal(r.targets, other.targets)
+		slices.Equal(r.engines, other.engines) && slices.Equal(r.targets, other.targets) &&
+		slices.Equal(r.writes, other.writes)
 }
 
 // difference says how the server's reading, server, differs from r, the
@@ -311,10 +340,14 @@ func (r statementReading) difference(server statementReading) reading {
 		return differsIn("the engine clauses and their arguments",
 			fmt.Sprintf("the server reads the engine clauses %s where the guard reads %s",
 				listed(server.engines), listed(r.engines)))
-	default:
+	case !slices.Equal(r.targets, server.targets):
 		return differsIn("the names after INTO and TO",
 			fmt.Sprintf("the server reads the written-to names %s where the guard reads %s",
 				listed(server.targets), listed(r.targets)))
+	default:
+		return differsIn("the names it drops, truncates, replaces or renames",
+			fmt.Sprintf("the server reads the targets %s where the guard reads %s",
+				listed(server.writes), listed(r.writes)))
 	}
 }
 

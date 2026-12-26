@@ -551,15 +551,17 @@ from status, version math, and mutation. The compatibility status report
 selects Current by the same textual token rule as the pinned binary while
 execution keeps its separate numeric high-water mark.
 
-`migrate import` deliberately keeps its fixed-width numeric output filenames.
-Those names preserve the safe order Ptah computed, whereas Atlas CE's imported
-token filenames can order `1.5`, `10`, and `2` lexically. Import naming is a
-separate artifact-safety contract from direct revision identity.
+`migrate import` keeps a source version where the file names then sort in the
+order Flyway runs them, and pads or renumbers it where they do not. Atlas CE
+keeps the token in every case, so its imported directory runs `1.10` before
+`1.9`, and `10` before `2`. See
+[Versions of the imported files](../../atlas/migrate-commands/#versions-of-the-imported-files).
 
-Cross-tool application can still fail closed on a checksum mismatch because
-the two implementations may encode the same migration digest differently.
-That checksum boundary does not change the exact version-token match and never
-causes an already-applied migration to be treated as pending.
+The two binaries record different checksums for a directory of another tool:
+Atlas the hash of the file in `atlas.sum`, Ptah the SHA-256 checksum of its up
+SQL. Ptah accepts both, so either binary can go on with the history of the other.
+A file that changed after it ran matches neither, and is refused; see
+[The history of a directory applied in place](../../atlas/migrate-commands/#the-history-of-a-directory-applied-in-place).
 :::
 
 :::caution[A revision row that spells its file's version another way]
@@ -724,7 +726,10 @@ than a silent narrowing:
 
 An assertion of any other shape fails closed before the migration runs, and so
 does a write-shaped one. On SQL Server, `NEXT VALUE FOR` is refused statically
-because it advances a sequence.
+because it advances a sequence. So is a call that reaches outside the
+transaction, such as `dblink` or `pg_terminate_backend`, including one written
+in the SQL text of a function that runs it, such as `query_to_xml`, `ts_stat`
+or `crosstab`.
 
 The read-only guarantee has two strengths depending on the target. PostgreSQL,
 CockroachDB, YugabyteDB, MySQL and MariaDB run the assertion in a

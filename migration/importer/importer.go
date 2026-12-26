@@ -182,6 +182,31 @@ func WithLiquibaseDBMS(parser Parser, shortName string) (Parser, error) {
 	return selector.withDBMS(name), nil
 }
 
+// placeholderReplacer is a Parser whose source tool replaces placeholders in a
+// migration file before it runs the file.
+type placeholderReplacer interface {
+	withoutPlaceholders() Parser
+}
+
+// WithoutFlywayPlaceholders returns parser set to import a Flyway project that
+// sets placeholderReplacement to false, so `${name}` in a migration is the text
+// Flyway sent to the database, and it imports as written.
+//
+// Without it a migration with a placeholder is refused, with the file and the
+// placeholder named, because Flyway takes the value from its configuration and
+// the file does not hold it. Only a Flyway parser takes this option; any other
+// is refused. The parser passed in is not modified.
+func WithoutFlywayPlaceholders(parser Parser) (Parser, error) {
+	if parser == nil {
+		return nil, errors.New("Flyway placeholders need a source tool: choose or detect the parser first")
+	}
+	replacer, ok := parser.(placeholderReplacer)
+	if !ok {
+		return nil, fmt.Errorf("Flyway placeholders apply only to a Flyway source, not to %s", parser.Name())
+	}
+	return replacer.withoutPlaceholders(), nil
+}
+
 // DetectParser returns the single parser that recognizes fsys. It errors when no
 // parser matches, or when more than one does (ambiguous — the caller should pass
 // an explicit --from).

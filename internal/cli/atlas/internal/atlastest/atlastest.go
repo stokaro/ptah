@@ -363,8 +363,9 @@ func WriteAtlasApplyProjectSum(c *qt.C, dir string) {
 
 func WriteAtlasApplyProjectMigration(c *qt.C, dir, name, sql string) {
 	c.Helper()
-	c.Assert(os.MkdirAll(dir, 0o755), qt.IsNil)
-	c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(sql), 0o600), qt.IsNil)
+	path := filepath.Join(dir, filepath.FromSlash(name))
+	c.Assert(os.MkdirAll(filepath.Dir(path), 0o755), qt.IsNil)
+	c.Assert(os.WriteFile(path, []byte(sql), 0o600), qt.IsNil)
 }
 
 // installAppendEditor points $EDITOR at a script that appends a marker line to

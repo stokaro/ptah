@@ -179,6 +179,25 @@ type Service interface {
 	// returns.
 	RowValue(scanned any) (any, error)
 
+	// RunsOutsideTransaction reports a page query the engine refuses inside a
+	// transaction.
+	RunsOutsideTransaction(query string) bool
+	// PreparesPages reports a driver that reads some values as stored only
+	// from a prepared statement, so a page query is run as one.
+	PreparesPages() bool
+	// RereadScanned returns the second query that recovers what the driver
+	// lost while scanning page from query, or nil when the page holds every
+	// value as the database does.
+	RereadScanned(query string, page ScannedPage) *Reread
+	// BindScanned returns the argument that compares equal to the stored value
+	// the driver scanned as value from a column of databaseType.
+	BindScanned(databaseType string, value any) (any, error)
+	// BindText returns the argument a value declared as text binds, where
+	// value is what [Service.BindScanned] returned. A number is returned as
+	// its text where the engine compares the two the same way, so that it
+	// still fits a text column.
+	BindText(databaseType string, value any) any
+
 	// Seeds returns the engine's seed service, for an engine whose seed files
 	// do not run as split statements in one transaction
 	// (descriptor.Seeds.ByOwner), and nil for every other engine.

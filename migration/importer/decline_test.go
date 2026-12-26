@@ -41,17 +41,17 @@ func TestAccountForSource_NamesEveryFileTheImportDidNotConvert(t *testing.T) {
 			},
 		},
 		{
-			name: "a name missing its direction segment, and one shouting its extension",
+			name: "a name missing its direction segment, and one with another extension",
 			tool: "golang-migrate",
 			fsys: fstest.MapFS{
 				"000001_create.up.sql":   {Data: []byte("CREATE TABLE t (id INTEGER);")},
 				"000001_create.down.sql": {Data: []byte("DROP TABLE t;")},
 				"000002_add_index.sql":   {Data: []byte("CREATE INDEX i ON t (id);")},
-				"000003_add.up.SQL":      {Data: []byte("CREATE INDEX j ON t (id);")},
+				"000003_add.up.pgsql":    {Data: []byte("CREATE INDEX j ON t (id);")},
 			},
 			declined: map[string]string{
 				"000002_add_index.sql": "is not a golang-migrate migration file name",
-				"000003_add.up.SQL":    "is not a golang-migrate migration file name",
+				"000003_add.up.pgsql":  "golang-migrate runs it whatever its extension is",
 			},
 		},
 		{
@@ -61,10 +61,12 @@ func TestAccountForSource_NamesEveryFileTheImportDidNotConvert(t *testing.T) {
 				"V1__create.sql":          {Data: []byte("CREATE TABLE t (id INTEGER);")},
 				"B3__squash_baseline.sql": {Data: []byte("SELECT 1;")},
 				"afterMigrate__log.sql":   {Data: []byte("SELECT 2;")},
+				"sub/afterVersioned.sql":  {Data: []byte("SELECT 3;")},
 			},
 			declined: map[string]string{
 				"B3__squash_baseline.sql": "Flyway baseline",
 				"afterMigrate__log.sql":   "Flyway callback",
+				"sub/afterVersioned.sql":  "Flyway callback",
 			},
 		},
 		{
@@ -141,7 +143,9 @@ func TestDeclinedFile_OnlySQLBlocksTheChecksum(t *testing.T) {
 		wantBlocks bool
 	}{
 		{name: "a dropped migration blocks", path: "tenant/000002_add.up.sql", wantBlocks: true},
-		{name: "a shouted extension still blocks", path: "000003_add.up.SQL", wantBlocks: true},
+		{name: "a shouted extension still blocks", path: "000003_add.SQL", wantBlocks: true},
+		{name: "a migration with another extension blocks", path: "000003_add.up.pgsql", wantBlocks: true},
+		{name: "a rollback with another extension blocks", path: "000001_create.down.psql", wantBlocks: true},
 		{name: "a README does not", path: "README.md", wantBlocks: false},
 		{name: "a git keepfile does not", path: ".gitkeep", wantBlocks: false},
 		{name: "a Flyway script migration does not", path: "V3__load.ps1", wantBlocks: false},

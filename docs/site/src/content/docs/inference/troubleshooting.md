@@ -68,6 +68,16 @@ would overwrite the one your queries read.
 **Fix.** Give the new generation its own column. Keeping the previous one is what
 makes a rollback possible.
 
+## `column "embedding" on articles holds vectors with no recorded generation`
+
+**Cause.** `target.column` names a column your application, not Ptah, has been
+filling. A backfill would replace its vectors in place, and there would be no
+previous generation to roll back to.
+
+**Fix.** Name a new `target.column`. The existing vectors stay where they are and
+your queries keep reading them until you cut over. A column of the wrong type or
+dimension is refused the same way.
+
 ## `live generations sharing one source must use the same ordered key fields ...`
 
 **Cause.** The new outbox specification changes how a shared event identifies
