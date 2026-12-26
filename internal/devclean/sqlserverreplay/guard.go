@@ -391,6 +391,10 @@ func sqlServerConfinedExtendedProperty(tokens []lexer.Token) bool {
 		if value.MatchIdentifierValue("N") {
 			value = replay.TokenAt(tokens, index+4)
 		}
+		if value.MatchIdentifierValue("NULL") {
+			// An unquoted NULL is the default the server reads as an omitted argument.
+			continue
+		}
 		arguments[name] = replay.NormalizedIdentifier(value)
 	}
 	if arguments["LEVEL0TYPE"] != "SCHEMA" {

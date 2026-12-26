@@ -163,6 +163,12 @@ func TestValidateSQLServerReplayStatement_FailurePath(t *testing.T) {
 			wantOperation: "EXEC/EXECUTE sublanguage",
 		},
 		{
+			name: "another property on a schema, with the level 1 type spelled NULL",
+			statement: "EXEC sp_addextendedproperty @name = N'owner', @value = N'x', @level0type = N'SCHEMA', @level0name = N'dbo', " +
+				"@level1type = NULL, @level1name = NULL;",
+			wantOperation: "EXEC/EXECUTE sublanguage",
+		},
+		{
 			name:          "a property on the database",
 			statement:     "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'x';",
 			wantOperation: "EXEC/EXECUTE sublanguage",
