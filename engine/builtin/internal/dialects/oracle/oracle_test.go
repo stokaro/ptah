@@ -292,6 +292,8 @@ func TestBooleanDefaultLiteralIsNumeric(t *testing.T) {
 			{Name: "ratio", Type: "DOUBLE PRECISION", Default: &ast.DefaultValue{Value: "1e3"}, Nullable: true},
 			{Name: "quoted", Type: "NUMBER(10)", Default: &ast.DefaultValue{Value: "'5'"}, Nullable: true},
 			{Name: "code", Type: "VARCHAR(10)", Default: &ast.DefaultValue{Value: "007"}, Nullable: true},
+			{Name: "blanks", Type: "VARCHAR(10)", Default: &ast.DefaultValue{Value: " a "}, Nullable: true},
+			{Name: "padded", Type: "INTEGER", Default: &ast.DefaultValue{Value: " 5 "}, Nullable: true},
 		},
 	}
 
@@ -303,7 +305,9 @@ func TestBooleanDefaultLiteralIsNumeric(t *testing.T) {
   price NUMBER(10,2) DEFAULT 0.50,
   ratio BINARY_DOUBLE DEFAULT 1e3,
   quoted NUMBER(10) DEFAULT '5',
-  code VARCHAR2(10) DEFAULT '007'
+  code VARCHAR2(10) DEFAULT '007',
+  blanks VARCHAR2(10) DEFAULT ' a ',
+  padded NUMBER(10) DEFAULT 5
 );
 `)
 }

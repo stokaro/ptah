@@ -440,16 +440,18 @@ func nullabilityClause(op *ast.ModifyColumnOperation) string {
 //
 // A plain number beside a type that is not a number keeps its quotes: on a
 // VARCHAR2 column '007' and 007 are different defaults.
+//
+// Blanks at the ends of a value that needs quotes are part of its text.
 func renderDefaultLiteral(declaredType, value string) string {
-	value = strings.TrimSpace(value)
-	if literal, ok := renderBooleanDefaultLiteral(declaredType, value); ok {
+	trimmed := strings.TrimSpace(value)
+	if literal, ok := renderBooleanDefaultLiteral(declaredType, trimmed); ok {
 		return literal
 	}
-	if strings.HasPrefix(value, "'") && strings.HasSuffix(value, "'") {
-		return value
+	if strings.HasPrefix(trimmed, "'") && strings.HasSuffix(trimmed, "'") {
+		return trimmed
 	}
-	if oracletype.IsNumeric(declaredType) && defaultlit.IsPlainNumber(value) {
-		return value
+	if oracletype.IsNumeric(declaredType) && defaultlit.IsPlainNumber(trimmed) {
+		return trimmed
 	}
 	return escapeStringLiteral(value)
 }

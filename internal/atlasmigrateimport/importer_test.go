@@ -64,15 +64,14 @@ func TestImportFlywayBaselineAndUndo(t *testing.T) {
 	})
 
 	c.Assert(err, qt.IsNil)
-	// The surviving baseline lands in the low band so it executes first, and
-	// V3 in the versioned band. V1, V2 are squashed by B2 and U1 is an undo
-	// file, so neither is covered by atlas.sum nor executed.
+	// The surviving baseline runs first. V1 and V2 are squashed by B2 and U1 is an
+	// undo file, so neither is covered by atlas.sum nor executed.
 	c.Assert(baseNames(result.Files), qt.DeepEquals, []string{
-		"122412_baseline.sql",
-		"4611686018427551119_third_migration.sql",
+		"02_baseline.sql",
+		"03_third_migration.sql",
 	})
-	c.Assert(readFile(c, target, "122412_baseline.sql"), qt.Equals, "CREATE TABLE baseline (id int);\n")
-	c.Assert(readFile(c, target, "4611686018427551119_third_migration.sql"), qt.Equals, "ALTER TABLE baseline ADD name text;\n")
+	c.Assert(readFile(c, target, "02_baseline.sql"), qt.Equals, "CREATE TABLE baseline (id int);\n")
+	c.Assert(readFile(c, target, "03_third_migration.sql"), qt.Equals, "ALTER TABLE baseline ADD name text;\n")
 	assertAtlasSumOK(c, target, result.SumFile)
 }
 
@@ -92,10 +91,10 @@ func TestImportFlywayConvertsRepeatableMigrations(t *testing.T) {
 	// it was an over-refusal on a directory the oracle applies (#982).
 	c.Assert(err, qt.IsNil)
 	c.Assert(baseNames(result.Files), qt.DeepEquals, []string{
-		"4611686018427469511_initial.sql",
-		"9223372036854775807_views.sql",
+		"01_initial.sql",
+		"02_views.sql",
 	})
-	c.Assert(readFile(c, target, "9223372036854775807_views.sql"), qt.Equals, "CREATE VIEW users_view AS SELECT * FROM users;\n")
+	c.Assert(readFile(c, target, "02_views.sql"), qt.Equals, "CREATE VIEW users_view AS SELECT * FROM users;\n")
 	assertAtlasSumOK(c, target, result.SumFile)
 }
 
@@ -115,11 +114,11 @@ func TestImportFlywayOrdersDottedAndUnderscoreVersions(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(baseNames(result.Files), qt.DeepEquals, []string{
-		"4611686018427471935_add_users.sql",
-		"4611686018427510315_add_posts.sql",
+		"01_v1_5_add_users.sql",
+		"02_v2_add_posts.sql",
 	})
-	c.Assert(readFile(c, target, "4611686018427471935_add_users.sql"), qt.Equals, "CREATE TABLE users (id int);\n")
-	c.Assert(readFile(c, target, "4611686018427510315_add_posts.sql"), qt.Equals, "CREATE TABLE posts (id int);\n")
+	c.Assert(readFile(c, target, "01_v1_5_add_users.sql"), qt.Equals, "CREATE TABLE users (id int);\n")
+	c.Assert(readFile(c, target, "02_v2_add_posts.sql"), qt.Equals, "CREATE TABLE posts (id int);\n")
 	assertAtlasSumOK(c, target, result.SumFile)
 }
 
@@ -137,9 +136,9 @@ func TestImportGolangMigrateSkipsDownFiles(t *testing.T) {
 	})
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(baseNames(result.Files), qt.DeepEquals, []string{"1_initial.sql", "2_second.sql"})
-	c.Assert(readFile(c, target, "1_initial.sql"), qt.Equals, "CREATE TABLE users (id int);\n")
-	c.Assert(readFile(c, target, "2_second.sql"), qt.Equals, "ALTER TABLE users ADD name text;\n")
+	c.Assert(baseNames(result.Files), qt.DeepEquals, []string{"01_initial.sql", "02_second.sql"})
+	c.Assert(readFile(c, target, "01_initial.sql"), qt.Equals, "CREATE TABLE users (id int);\n")
+	c.Assert(readFile(c, target, "02_second.sql"), qt.Equals, "ALTER TABLE users ADD name text;\n")
 	assertAtlasSumOK(c, target, result.SumFile)
 }
 
@@ -292,11 +291,11 @@ ALTER TABLE users ADD COLUMN email text;
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(baseNames(result.Files), qt.DeepEquals, []string{
-		"1_alice_create_users.sql",
-		"2_bob_add_email.sql",
+		"01_alice_create_users.sql",
+		"02_bob_add_email.sql",
 	})
-	c.Assert(readFile(c, target, "1_alice_create_users.sql"), qt.Equals, "CREATE TABLE users (id int);\n")
-	c.Assert(readFile(c, target, "2_bob_add_email.sql"), qt.Equals, "ALTER TABLE users ADD COLUMN email text;\n")
+	c.Assert(readFile(c, target, "01_alice_create_users.sql"), qt.Equals, "CREATE TABLE users (id int);\n")
+	c.Assert(readFile(c, target, "02_bob_add_email.sql"), qt.Equals, "ALTER TABLE users ADD COLUMN email text;\n")
 	assertAtlasSumOK(c, target, result.SumFile)
 }
 
@@ -322,9 +321,9 @@ CREATE TABLE second_table (id int);
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(baseNames(result.Files), qt.DeepEquals, []string{
-		"1_alice_first.sql",
-		"2_alice_second.sql",
-		"3_bob_third.sql",
+		"01_alice_first.sql",
+		"02_alice_second.sql",
+		"03_bob_third.sql",
 	})
 	assertAtlasSumOK(c, target, result.SumFile)
 }
@@ -349,11 +348,11 @@ CREATE TABLE conventional_table (id int);
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(baseNames(result.Files), qt.DeepEquals, []string{
-		"1_numbered_first.sql",
-		"2_conventional_second.sql",
+		"01_numbered_first.sql",
+		"02_conventional_second.sql",
 	})
-	c.Assert(readFile(c, target, "1_numbered_first.sql"), qt.Equals, "CREATE TABLE numbered_table (id int);\n")
-	c.Assert(readFile(c, target, "2_conventional_second.sql"), qt.Equals, "CREATE TABLE conventional_table (id int);\n")
+	c.Assert(readFile(c, target, "01_numbered_first.sql"), qt.Equals, "CREATE TABLE numbered_table (id int);\n")
+	c.Assert(readFile(c, target, "02_conventional_second.sql"), qt.Equals, "CREATE TABLE conventional_table (id int);\n")
 	assertAtlasSumOK(c, target, result.SumFile)
 }
 
@@ -494,8 +493,8 @@ func TestImportConvertsFlywayTokensThatOnlyOrderAlike(t *testing.T) {
 	source := t.TempDir()
 	target := t.TempDir()
 	// "1" and "01" are DIFFERENT versions to Atlas CE, which runs both in walk
-	// order. Scoring them into components merges them, and the previous
-	// implementation refused the pair on that merge.
+	// order. They are one number to the migrator, so the imported files are
+	// numbered anew and keep the source version in the name.
 	writeFile(c, source, "V1__first.sql", "CREATE TABLE first (id int);\n")
 	writeFile(c, source, "V01__second.sql", "CREATE TABLE second (id int);\n")
 
@@ -506,8 +505,8 @@ func TestImportConvertsFlywayTokensThatOnlyOrderAlike(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(baseNames(result.Files), qt.DeepEquals, []string{
-		"4611686018427469511_second.sql",
-		"4611686018427469512_first.sql",
+		"01_v01_second.sql",
+		"02_v1_first.sql",
 	})
 	assertAtlasSumOK(c, target, result.SumFile)
 }
@@ -618,11 +617,11 @@ func TestImportLiquibaseSerializedChangelogs(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(baseNames(result.Files), qt.DeepEquals, []string{
-				"1_alice_create_users.sql",
-				"2_bob_add_email.sql",
+				"01_alice_create_users.sql",
+				"02_bob_add_email.sql",
 			})
-			c.Assert(readFile(c, target, "1_alice_create_users.sql"), qt.Equals, "CREATE TABLE users (id int);\n")
-			c.Assert(readFile(c, target, "2_bob_add_email.sql"),
+			c.Assert(readFile(c, target, "01_alice_create_users.sql"), qt.Equals, "CREATE TABLE users (id int);\n")
+			c.Assert(readFile(c, target, "02_bob_add_email.sql"),
 				qt.Equals, "ALTER TABLE users ADD COLUMN email text;\n")
 			// An Atlas migration directory has no down file, so the rollback is
 			// not carried here -- the same as Flyway undo and Goose down on this
@@ -656,8 +655,8 @@ func TestImportLiquibaseChangelogsOrderedAcrossFiles(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(baseNames(result.Files), qt.DeepEquals, []string{
-		"1_alice_first.sql",
-		"2_bob_second.sql",
+		"01_alice_first.sql",
+		"02_bob_second.sql",
 	})
 	assertAtlasSumOK(c, target, result.SumFile)
 }

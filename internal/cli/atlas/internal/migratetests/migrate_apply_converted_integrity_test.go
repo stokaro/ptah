@@ -929,5 +929,5 @@ func TestCompatMigrateApply_ConvertedUnreadableCoveredSetStillRefuses(t *testing
 
 	_, _, err := compatApplyConverted(dir, "goose", dbPath)
 
-	c.Assert(err, qt.ErrorMatches, `atlas migrate apply --dir: no importable migration files found in .* for format "goose"`)
+	c.Assert(err, qt.ErrorMatches, `atlas migrate apply --dir: cannot read foo\.sql in .* for format "goose": .*`)
 }

@@ -25,14 +25,14 @@ func remoteTableOperation(tokens []lexer.Token, reading mysqlstored.Server) stri
 	alter := isKeyword(tokens[0], "ALTER")
 	if !alter && isOperatorAt(options, 0, "(") {
 		// The initial list defines columns and constraints, not table options.
-		options = options[tableDefinitionEnd(options):]
+		options = options[groupEnd(options):]
 	}
 	return remoteTableOptions(options, reading, alter)
 }
 
-// tableDefinitionEnd returns the index after the closing parenthesis of the
-// first group, or the end of tokens when the group is incomplete.
-func tableDefinitionEnd(tokens []lexer.Token) int {
+// groupEnd returns the index after the closing parenthesis of the first
+// group, or the end of tokens when the group is incomplete.
+func groupEnd(tokens []lexer.Token) int {
 	depth := 0
 	for index, token := range tokens {
 		switch {
@@ -50,8 +50,12 @@ func tableDefinitionEnd(tokens []lexer.Token) int {
 
 // remoteTableOptions reads every table option, including repeated options
 // and options of named partitions. A column change's names and a query's
-// expressions are not options. A quoted engine value follows the session's
-// string rules, just as the statement's tokenization does.
+// expressions are not options: a CREATE TABLE's query begins at its SELECT or
+// TABLE, while the AS and WITH of a column, an index or MariaDB's WITH SYSTEM
+// VERSIONING stand among the options, and an ALTER TABLE has no query. A
+// PARTITION BY ends a column change, since it is written after the list
+// without a comma. A quoted engine value follows the session's string rules,
+// just as the statement's tokenization does.
 func remoteTableOptions(tokens []lexer.Token, reading mysqlstored.Server, alter bool) string {
 	optionLevels := []bool{true}
 	skipClause := false
@@ -71,10 +75,12 @@ func remoteTableOptions(tokens []lexer.Token, reading mysqlstored.Server, alter 
 				skipClause = false
 			}
 			continue
-		case depth == 0 && isKeyword(token, "SELECT", "WITH", "AS"):
-			return ""
-		case depth == 0 && alter && isKeyword(token, "ADD", "CHANGE", "MODIFY", "DROP", "RENAME", "ALTER", "CONVERT", "ORDER"):
-			skipClause = !isKeyword(replay.TokenAt(tokens, index+1), "PARTITION")
+		}
+		if depth == 0 {
+			var query bool
+			if query, skipClause = tableClause(tokens, index, alter, skipClause); query {
+				return ""
+			}
 		}
 		if skipClause {
 			continue
@@ -88,10 +94,10 @@ func remoteTableOptions(tokens []lexer.Token, reading mysqlstored.Server, alter 
 		if !optionLevels[depth] {
 			continue
 		}
-		if isKeyword(token, "CONNECTION") {
+		if isClauseWord(tokens, index, "CONNECTION") {
 			return "CONNECTION table option that can forward writes to account tables"
 		}
-		if !isKeyword(token, "ENGINE") {
+		if !isClauseWord(tokens, index, "ENGINE") {
 			continue
 		}
 		engine, next := remoteEngineValue(tokens, index+1, reading)
@@ -101,6 +107,24 @@ func remoteTableOptions(tokens []lexer.Token, reading mysqlstored.Server, alter 
 		}
 	}
 	return ""
+}
+
+// tableClause reads the word at index, outside every parenthesis. query
+// reports that a CREATE TABLE's query begins there, which ends its options.
+// skip reports a column change of an ALTER TABLE, which begins at its verb
+// and ends at a PARTITION BY; a word that does neither leaves skipping as it
+// was.
+func tableClause(tokens []lexer.Token, index int, alter, skipping bool) (query, skip bool) {
+	switch {
+	case !alter:
+		return isClauseWord(tokens, index, "SELECT", "TABLE"), false
+	case isClauseWord(tokens, index, "ADD", "CHANGE", "MODIFY", "DROP", "RENAME", "ALTER", "CONVERT", "ORDER"):
+		return false, !isKeyword(replay.TokenAt(tokens, index+1), "PARTITION")
+	case isClauseWord(tokens, index, "PARTITION") && isKeyword(replay.TokenAt(tokens, index+1), "BY"):
+		return false, false
+	default:
+		return false, skipping
+	}
 }
 
 // remoteEngineValue reads the value after ENGINE, with an optional equals

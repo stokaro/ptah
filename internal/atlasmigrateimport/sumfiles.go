@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"ptah.run/internal/flywayfile"
 )
 
 // SumFileNames returns the source file names an Atlas integrity file covers for
@@ -105,10 +107,12 @@ func SumFileNames(fsys fs.FS, format Format) ([]string, error) {
 // verifier fail to read a file Atlas CE hashed.
 //
 // It is a superset of the selection: every non-hidden nested *.sql qualifies,
-// not only the V/B/R-prefixed names parseFlywaySumFile accepts. Widening costs
-// captured bytes that nothing hashes; narrowing would cost a false refusal.
+// not only the V/B/R-prefixed names parseFlywaySumFile accepts, and in any case, so
+// that a file Flyway runs and atlas.sum leaves out is seen. So does the script
+// configuration beside one. Widening costs captured bytes that nothing hashes;
+// narrowing would cost a false refusal.
 func sumCoversNestedFile(format Format, name string) bool {
-	if format != FormatFlyway || !strings.HasSuffix(name, ".sql") {
+	if format != FormatFlyway || !hasSQLExtension(strings.TrimSuffix(name, flywayfile.ScriptConfigExtension)) {
 		return false
 	}
 	for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
@@ -185,6 +189,12 @@ func treeNames(fsys fs.FS, skipDir func(base string) bool) ([]string, error) {
 		return nil, fmt.Errorf("walk migration directory: %w", err)
 	}
 	return names, nil
+}
+
+// sourceTreeNames returns the files the source tool can see, in walk order. Flyway
+// reads the tree without its hidden directories, and every other tool the top level.
+func sourceTreeNames(fsys fs.FS, format Format) ([]string, error) {
+	return treeNames(fsys, func(base string) bool { return format != FormatFlyway || skipHiddenDir(base) })
 }
 
 func filterSuffix(names []string, suffix string) []string {

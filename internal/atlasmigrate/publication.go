@@ -111,20 +111,10 @@ func writeDiffArtifacts(
 // diffWriteLayout carries what one `migrate diff` write needs to know
 // about the directory's layout that the file contents themselves do not say.
 //
-// versionFS is separate from the base snapshot on purpose. The next version is
-// chosen by looking at the versions the directory already holds, and on a
-// foreign layout those are only readable through the converter — a
-// golang-migrate `3_init.up.sql` is version 3 to a reader that knows the
-// layout and nothing at all to the Atlas file-name parser. The caller passes
-// the CONVERTED view here and the real directory as baseSnapshot, so the
-// version comes from what the directory means while the checksum comes from
-// what it contains.
-//
-// A zero value is the native Atlas layout with no separate version view, which
-// is what every caller outside `migrate diff` wants.
+// A zero value is the native Atlas layout, which is what every caller outside
+// `migrate diff` wants.
 type diffWriteLayout struct {
-	format    atlasmigrateimport.Format
-	versionFS fs.FS
+	format atlasmigrateimport.Format
 }
 
 func (l diffWriteLayout) dirFormat() atlasmigrateimport.Format {
@@ -134,11 +124,27 @@ func (l diffWriteLayout) dirFormat() atlasmigrateimport.Format {
 	return l.format
 }
 
-func (l diffWriteLayout) versionSource(base fsnapshot.Snapshot) fs.FS {
-	if l.versionFS != nil {
-		return l.versionFS
+// nextVersions returns the versions of count new files, as their names spell them.
+// A native Atlas directory takes the timestamp the community binary takes. In
+// another tool's layout the version also has to run last for that tool; see
+// [atlasmigrateimport.NextVersions].
+func (l diffWriteLayout) nextVersions(base fsnapshot.Snapshot, count int) ([]string, error) {
+	if !ReadsNativeAtlasDir(l.dirFormat()) {
+		return atlasmigrateimport.NextVersions(base, l.dirFormat(), MigrationVersion(), count)
 	}
-	return base
+	version, err := nextMigrationVersionFS(base, count)
+	if err != nil {
+		return nil, err
+	}
+	return consecutiveVersions(version, count), nil
+}
+
+func consecutiveVersions(first int64, count int) []string {
+	versions := make([]string, count)
+	for i := range versions {
+		versions[i] = strconv.FormatInt(first+int64(i), 10)
+	}
+	return versions
 }
 
 func writeDiffArtifactsWithSumWriter(
@@ -157,11 +163,11 @@ func writeDiffArtifactsWithSumWriter(
 	if err := recoverPendingPublication(w); err != nil {
 		return DiffResult{}, fmt.Errorf("recover previous migration artifact publication: %w", err)
 	}
-	version, err := nextMigrationVersionFS(layout.versionSource(baseSnapshot), len(contents))
+	versions, err := layout.nextVersions(baseSnapshot, len(contents))
 	if err != nil {
 		return DiffResult{}, err
 	}
-	batch, err := stageMigrationBatchAtInFormat(w, name, version, contents, layout.dirFormat())
+	batch, err := stageMigrationBatchAtInFormat(w, name, versions, contents, layout.dirFormat())
 	if err != nil {
 		return DiffResult{}, err
 	}
@@ -1383,7 +1389,7 @@ func stageMigrationBatchAt(
 	return stageMigrationBatchAtInFormat(
 		w,
 		name,
-		version,
+		consecutiveVersions(version, len(contents)),
 		contents,
 		atlasmigrateimport.FormatAtlas,
 	)
@@ -1392,14 +1398,14 @@ func stageMigrationBatchAt(
 func stageMigrationBatchAtInFormat(
 	w *migrationWriterDir,
 	name string,
-	version int64,
+	versions []string,
 	contents []MigrationFileContent,
 	format atlasmigrateimport.Format,
 ) (migrationBatch, error) {
 	return stageMigrationBatchAtWithModeDetector(
 		w,
 		name,
-		version,
+		versions,
 		contents,
 		format,
 		detectPublicationMode,
@@ -1409,7 +1415,7 @@ func stageMigrationBatchAtInFormat(
 func stageMigrationBatchAtWithModeDetector(
 	w *migrationWriterDir,
 	name string,
-	version int64,
+	versions []string,
 	contents []MigrationFileContent,
 	format atlasmigrateimport.Format,
 	detectMode func(*pathguard.OpenedDirectory, string) (publicationMode, error),
@@ -1417,7 +1423,7 @@ func stageMigrationBatchAtWithModeDetector(
 	if !w.Exists() {
 		return migrationBatch{}, w.missingDirError()
 	}
-	artifacts, err := composeMigrationArtifacts(format, name, version, contents)
+	artifacts, err := composeMigrationArtifacts(format, name, versions, contents)
 	if err != nil {
 		return migrationBatch{}, err
 	}
@@ -1512,7 +1518,9 @@ func stageRootedFile(
 // "In every case" is measured, not assumed. A directory holding one
 // future-dated `29991231235959_future.sql` still gets today's stamp from that
 // binary -- a version that sorts BEFORE the migration already there. It does
-// not bump past its neighbours and it does not refuse, so neither does this.
+// not bump past its neighbours and it does not refuse, so neither does this. In a
+// directory of another tool, [atlasmigrateimport.NextVersions] replaces a stamp
+// that would not run last.
 //
 // The fallback is unreachable in practice: Format produces fourteen digits,
 // which fits an int64 until the year 922337. It exists so a clock that somehow

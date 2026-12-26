@@ -9,9 +9,7 @@ import (
 
 	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/migratesum"
-	"ptah.run/internal/migrationversion"
 	"ptah.run/internal/pathguard"
-	"ptah.run/migration/migrationfile"
 )
 
 // WriteSkeletonMigration writes one foreign layout's empty migration into dir
@@ -30,13 +28,11 @@ import (
 // operator's own choice of destination. The handle still exists; it is simply
 // not confined to a project root.
 //
-// The version is the UTC stamp both binaries write. A name that already exists
-// advances it to the next SECOND and retries the whole set, rather than failing
-// the command for a directory that merely already holds this second's
-// migration. The advance goes through [migrationversion.Writable] because a
-// plain increment off a name written at :59 produces `...235960`, sixty seconds
-// past the minute, a version no reader parses back as the time it looks like
-// (stokaro/ptah#938).
+// The version comes from [atlasmigrateimport.NextVersions]: the UTC stamp both
+// binaries write, or the number after the highest version of a directory where a
+// stamp would not run last. A directory that already holds this second's migration
+// takes the next SECOND. A file another process creates in between is read with
+// the rest, and the whole set is retried once for each version it takes.
 func WriteSkeletonMigration(
 	root *pathguard.OpenedDirectory,
 	dir string,
@@ -52,20 +48,23 @@ func WriteSkeletonMigration(
 		afterSkeletonDirBound()
 	}
 
-	version := MigrationVersion()
+	fsys, err := w.FS()
+	if err != nil {
+		return nil, err
+	}
+	taken := ""
 	for {
-		writable, err := migrationversion.Writable(version, migrationfile.DirFormatAtlas)
+		versions, err := atlasmigrateimport.NextVersions(fsys, format, MigrationVersion(), 1)
 		if err != nil {
 			return nil, err
 		}
-		version = writable
-		files, err := atlasmigrateimport.SkeletonFiles(format, version, name)
+		files, err := atlasmigrateimport.SkeletonFiles(format, versions[0], name)
 		if err != nil {
 			return nil, err
 		}
 		written, err := createSkeletonFiles(w, files)
-		if errors.Is(err, fs.ErrExist) {
-			version++
+		if errors.Is(err, fs.ErrExist) && versions[0] != taken {
+			taken = versions[0]
 			continue
 		}
 		if err != nil {

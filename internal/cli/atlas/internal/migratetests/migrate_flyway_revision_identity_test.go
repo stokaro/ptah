@@ -578,7 +578,7 @@ func TestCompatMigrateApply_FlywayVersionFlagsRefuseUnknownExactToken(t *testing
 		flag    string
 		wantErr string
 	}{
-		{name: "baseline", flag: "--baseline", wantErr: `baseline version "missing" not found`},
+		{name: "baseline", flag: "--baseline", wantErr: `baseline version "missing" not found; .* the version "1"`},
 		{name: "to version", flag: "--to-version", wantErr: `target version "missing" was not found in the migration provider`},
 	}
 	for _, test := range tests {

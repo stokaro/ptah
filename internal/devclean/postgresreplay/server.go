@@ -167,15 +167,14 @@ func postgresServerWidePrivilege(tokens []lexer.Token) string {
 	return ""
 }
 
-// validatePostgresServerWideStatement is what a server-wide statement still
-// answers to on a server the run owns. The one check that can apply to such a
-// statement is the protected namespace: a routine created in pg_catalog, or a
-// privilege granted on it, changes the catalogs the rest of the run reads.
-func validatePostgresServerWideStatement(dialect string, names sessionNames, tokens []lexer.Token, scope replay.Scope) error {
-	policy := names.protection(dialect, scope)
-	if namespace := policy.protectedPostgresMutationNamespace(tokens); namespace != "" {
-		return refuseProtectedNamespace(dialect, fmt.Sprintf("protected namespace %q mutation", namespace),
-			*policy.unqualified, *policy.through)
+// refuseServerWideStatement is what a server-wide statement still answers to
+// on a server the run owns. The one check that can apply to such a statement
+// is the protected namespace: a routine created in pg_catalog, or a privilege
+// granted on it, changes the catalogs the rest of the run reads.
+func (p protection) refuseServerWideStatement(tokens []lexer.Token) error {
+	if namespace := p.protectedPostgresMutationNamespace(tokens); namespace != "" {
+		return refuseProtectedNamespace(p.dialect, fmt.Sprintf("protected namespace %q mutation", namespace),
+			*p.unqualified, *p.through)
 	}
 	return nil
 }

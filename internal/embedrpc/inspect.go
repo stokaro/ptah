@@ -84,21 +84,31 @@ func (b *Backend) GenerationIndexExists(ctx context.Context, generation embedsto
 }
 
 // Measure answers what a plan reports about the database.
-func (b *Backend) Measure(ctx context.Context, spec embedgen.Spec) (embedbackend.Measurement, error) {
+func (b *Backend) Measure(
+	ctx context.Context, spec embedgen.Spec, options embedbackend.MeasureOptions,
+) (embedbackend.Measurement, error) {
 	record, err := specRecord(spec)
 	if err != nil {
 		return embedbackend.Measurement{}, err
 	}
+	// The provider counts the source under the filter, which is SQL. A caller
+	// that does not run it keeps it: the provider receives none, and its count
+	// of the whole table does not answer for the filtered source.
+	withheld := record.GetSource().GetFilter() != "" && !options.RunFilter
+	if withheld {
+		record.Source.Filter = ""
+	}
 	measured, err := b.session.Store.MeasureEmbedding(ctx, &protocol.MeasureEmbeddingRequest{SessionId: b.session.ID, Spec: record})
 	if err != nil {
-		return embedbackend.Measurement{}, fmt.Errorf("measure generation %s on %s: %w", spec.Identity().Short(), b.engineName(), err)
+		return embedbackend.Measurement{}, fmt.Errorf("measure generation %s on %s: %w", spec.Identity().Short(), b.engineName(),
+			&embedbackend.RowReadError{Table: spec.Source.Table, Err: err})
 	}
 	result := embedbackend.Measurement{
 		TargetColumnExists: measured.GetTargetColumnExists(), SourceExists: measured.GetSourceExists(),
 		TargetTableExists: measured.GetTargetTableExists(), Rows: -1, Capabilities: maps.Clone(measured.GetCapabilities()),
 		IndexBuildable: measured.GetIndexBuildable(), Refusals: slices.Clone(measured.GetRefusals()),
 	}
-	if measured.GetRowsCounted() {
+	if measured.GetRowsCounted() && !withheld {
 		result.Rows = measured.GetRows()
 	}
 	return result, nil

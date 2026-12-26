@@ -1,10 +1,8 @@
 package importer
 
 import (
-	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -71,16 +69,25 @@ func liquibaseXMLChange(node liquibaseXMLAny) liquibaseChange {
 // converter refuses it by the name the author wrote.
 func liquibaseDocumentChange(name string, value any) liquibaseChange {
 	change := liquibaseChange{name: name, display: name, attrs: make(map[string]string)}
-	mapping, ok := value.(map[string]any)
-	if !ok {
-		if value != nil {
-			change.text = strings.TrimSpace(liquibaseScalar(value))
-		}
+	var mapping map[string]any
+	switch typed := value.(type) {
+	case nil:
 		return change
+	case string:
+		change.text = strings.TrimSpace(typed)
+		return change
+	case []any:
+		// A change is one mapping or one text. A list is neither, and is kept as
+		// a nested element no converter reads, so the change is refused.
+		change.children = append(change.children, liquibaseChange{display: "a list", attrs: make(map[string]string)})
+		return change
+	case map[string]any:
+		mapping = typed
 	}
 	for _, key := range slices.Sorted(maps.Keys(mapping)) {
 		switch typed := mapping[key].(type) {
-		case nil:
+		case string:
+			change.attrs[key] = typed
 		case map[string]any:
 			change.children = append(change.children, liquibaseDocumentChange(key, typed))
 		case []any:
@@ -94,8 +101,6 @@ func liquibaseDocumentChange(name string, value any) liquibaseChange {
 			for _, entry := range entries {
 				change.children = append(change.children, liquibaseDocumentChange(entry.key, entry.value))
 			}
-		default:
-			change.attrs[key] = liquibaseScalar(typed)
 		}
 	}
 	return change
@@ -118,24 +123,6 @@ func liquibaseTaggedEntries(list []any) ([]liquibaseTaggedEntry, bool) {
 		entries = append(entries, liquibaseTaggedEntry{key: key, value: value})
 	}
 	return entries, true
-}
-
-// liquibaseScalar spells a decoded YAML or JSON scalar the way the XML
-// attribute holding the same value would be spelled.
-//
-// JSON decodes every number into float64, so 3 arrives as 3.0; formatting with
-// the shortest representation writes it back as "3" rather than "3.000000".
-func liquibaseScalar(value any) string {
-	switch typed := value.(type) {
-	case string:
-		return typed
-	case bool:
-		return strconv.FormatBool(typed)
-	case float64:
-		return strconv.FormatFloat(typed, 'f', -1, 64)
-	default:
-		return fmt.Sprintf("%v", typed)
-	}
 }
 
 // liquibaseSQLChange builds the `sql` change a bare rollback string stands for.

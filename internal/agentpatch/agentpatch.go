@@ -50,6 +50,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -427,6 +428,9 @@ func planFile(
 	if err := refuseManagedFile(scope.Class(), clean); err != nil {
 		return FileChange{}, err
 	}
+	if err := scope.CheckWritable(clean); err != nil {
+		return FileChange{}, err
+	}
 	existing := index.lookup(clean)
 	switch change.Operation {
 	case Create:
@@ -440,28 +444,24 @@ func planFile(
 		ErrInvalidPatch, change.Operation, clean)
 }
 
-// managedFiles are the names Ptah maintains and a patch may not write.
+// refuseManagedFile rejects a change to a migration integrity file.
 //
-// The integrity file is the whole of the list today, and the reason it is a
-// refusal rather than a discouragement is that writing it is how tampering is
-// concealed: a caller that could supply both the migration and the checksum
-// over it would produce a directory that verifies against itself. Ptah
-// recomputes the file after every patch, so there is nothing a caller loses.
-var managedFiles = map[agentpolicy.ArtifactClass][]string{
-	agentpolicy.ClassMigrations: {"ptah.sum", "atlas.sum"},
-}
-
-// refuseManagedFile rejects a change to a file Ptah maintains.
+// Writing it is how tampering is concealed: a caller that could supply both a
+// migration and the checksum over it would produce a directory that verifies
+// against itself. Ptah recomputes the file after every patch of the migrations
+// artifact, so there is nothing that caller loses, and no other class writes a
+// migration directory at all.
 func refuseManagedFile(class agentpolicy.ArtifactClass, clean string) error {
-	for _, managed := range managedFiles[class] {
-		if agentworkspace.FoldKey(clean) != agentworkspace.FoldKey(managed) {
-			continue
-		}
+	if _, managed := agentworkspace.IntegrityFileName(path.Base(clean)); !managed {
+		return nil
+	}
+	if class == agentpolicy.ClassMigrations && path.Base(clean) == clean {
 		return fmt.Errorf(
 			"%w: %q is the migration integrity file; Ptah rewrites it after every patch",
 			ErrInvalidPatch, clean)
 	}
-	return nil
+	return fmt.Errorf("%w: %q is a migration integrity file, which no artifact class writes",
+		ErrInvalidPatch, clean)
 }
 
 func planCreate(change Change, clean string, existing *agentworkspace.Entry) (FileChange, error) {
