@@ -25,6 +25,7 @@ import (
 	"ptah.run/internal/columnsequence"
 	"ptah.run/internal/convert/features"
 	"ptah.run/internal/defaultlit"
+	"ptah.run/internal/indexkey"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/schemaprep"
@@ -500,7 +501,7 @@ func toDBIndexes(
 	readBack schemaprojection.ReadBack,
 ) []catalog.Index {
 	out := make([]catalog.Index, 0, len(indexes))
-	for _, index := range indexes {
+	for _, index := range indexkey.ReadTexts(indexes, dialect) {
 		tableName, schema := indexTable(index.StructName, index.TableName, tables)
 		out = append(out, catalog.Index{
 			Facets:         index.Facets,

@@ -111,6 +111,30 @@ func TestAnUnchangedIndexPlansNothingE2E(t *testing.T) {
 	}
 }
 
+// TestInspectedHCLBuildsTheSameIndexesE2E copies a database through the HCL its
+// inspection writes. The document holds the text of a key that has a collation
+// and the INCLUDE list of a key, so the copy has the same indexes.
+func TestInspectedHCLBuildsTheSameIndexesE2E(t *testing.T) {
+	for _, row := range convergentIndexes[1:4] {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			held := databaseBuiltFrom(c, row.schema)
+			inspected := runPtahIn(c, "schema", "inspect", "--db-url", held)
+			c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
+			c.Assert(inspected.Stderr, qt.Not(qt.Contains), "warning: indexes")
+			file := filepath.Join(c.TempDir(), "schema.hcl")
+			c.Assert(os.WriteFile(file, []byte(inspected.Stdout), 0o600), qt.IsNil)
+			copied := databaseBuiltFrom(c, "SELECT 1;")
+
+			applied := runPtahIn(c, "schema", "apply", "--db-url", copied, "--schema-file", file, "--auto-approve")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(includeChildFixture{database: copied}.read(c, indexDefinitions), qt.Equals,
+				includeChildFixture{database: held}.read(c, indexDefinitions))
+		})
+	}
+}
+
 // TestAPredicateTheServerPrintsAnewE2E compares a database with itself and with
 // the SQL its inspection writes. The server prints the predicate with a cast of
 // the whole list, and where it reads that text it prints a cast of each
@@ -147,9 +171,9 @@ func TestAGoModelKeepsThePayloadOfAKeyE2E(t *testing.T) {
 }
 
 // TestAnInspectedHCLPlansNothingE2E writes each database as HCL, which has no
-// attribute for a key's collation or a storage parameter such as fillfactor,
-// and plans the document against the same database. What the document cannot
-// say stays on the server: a plan here would drop it.
+// attribute for a storage parameter such as fillfactor, and plans the document
+// against the same database. What the document cannot say stays on the server:
+// a plan here would drop it.
 func TestAnInspectedHCLPlansNothingE2E(t *testing.T) {
 	for _, row := range convergentIndexes {
 		t.Run(row.name, func(t *testing.T) {

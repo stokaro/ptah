@@ -20,6 +20,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/descriptortable"
+	"ptah.run/internal/indexkey"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/pgindexstorage"
 	"ptah.run/internal/schemaprep"
@@ -1379,15 +1380,11 @@ func (r *renderer) renderIndex(slot ownerSlot, index schemamodel.Index) {
 		r.rawAttr(2, "page_per_range", pages)
 	}
 	r.renderIndexStorageParams(index)
-	r.reportKeyClauseLosses(index)
 	r.renderPlatformOverrides(2, index.Overrides)
 	if len(index.Parts) > 0 && !simpleIndexParts(index.Parts) {
 		for _, part := range index.Parts {
 			r.line("    on {")
-			if part.Name != "" {
-				r.rawAttr(3, "column", columnRef(part.Name))
-			}
-			r.stringAttr(3, "expr", part.Expr)
+			r.renderIndexPartTarget(part)
 			r.stringAttr(3, "ops", part.Operator)
 			// A number, not a string: the pinned Atlas community binary writes
 			// `prefix = 20` and its schema takes an int there, so a quoted
@@ -1581,6 +1578,22 @@ func simplePrimaryKeyParts(parts []schemamodel.PrimaryKeyPart) bool {
 	return true
 }
 
+// renderIndexPartTarget writes what one index key indexes. The `on` block has
+// no attribute for the collation of a key, nor for the HASH or ASC of a
+// YugabyteDB one, so `expr` holds the text of a key with either. In
+// parentheses, as an expression is written, PostgreSQL reads the text of a
+// collated key as the key it is.
+func (r *renderer) renderIndexPartTarget(part schemamodel.IndexPart) {
+	if text, stated := indexkey.Text(part); stated {
+		r.stringAttr(3, "expr", text)
+		return
+	}
+	if part.Name != "" {
+		r.rawAttr(3, "column", columnRef(part.Name))
+	}
+	r.stringAttr(3, "expr", part.Expr)
+}
+
 // renderIndexPartNullsOrder writes the NULLS ordering of one index key.
 //
 // The rendered value is whatever the part carries. Deciding that an ordering
@@ -1598,34 +1611,6 @@ func (r *renderer) renderIndexPartNullsOrder(order string) {
 	}
 }
 
-// reportKeyClauseLosses names the clauses of an index's keys the document has no
-// attribute for. The pinned community binary writes such a key as its column and
-// says nothing. An index read back from the document says that its source cannot
-// state them, so an apply to the same database leaves the index alone, and a
-// copy built from the document orders by another collation or, on YugabyteDB,
-// hashes the key.
-func (r *renderer) reportKeyClauseLosses(index schemamodel.Index) {
-	path := IndexDiagnosticPath(cmp.Or(index.TableName, index.StructName), index.Name)
-	for _, part := range index.Parts {
-		key := cmp.Or(part.Name, part.Expr)
-		if part.Collation != "" {
-			r.warn(path, fmt.Sprintf("the key %s orders by the collation %s, which HCL schema output cannot represent; "+
-				"an index built from this HCL orders by the collation of the column", key, part.Collation))
-		}
-		switch part.Sharding {
-		case schemamodel.IndexShardingRange:
-			// DESC is written, and says the same.
-			if !part.Desc {
-				r.warn(path, fmt.Sprintf("the key %s is ordered by ASC, which HCL schema output cannot represent; "+
-					"YugabyteDB hashes the first key of an index built from this HCL", key))
-			}
-		case schemamodel.IndexShardingHash:
-			r.warn(path, fmt.Sprintf("the key %s is a HASH key, which HCL schema output cannot represent; "+
-				"YugabyteDB orders by it in an index built from this HCL", key))
-		}
-	}
-}
-
 // simpleIndexParts reports whether the parts carry nothing the compact
 // `columns = [...]` spelling would lose. Every field the `on` block can express
 // has to be listed: a part carrying only a NULLS ordering is not simple, and
@@ -1634,7 +1619,7 @@ func (r *renderer) reportKeyClauseLosses(index schemamodel.Index) {
 func simpleIndexParts(parts []schemamodel.IndexPart) bool {
 	for _, part := range parts {
 		if part.Expr != "" || part.Operator != "" || part.Prefix != "" ||
-			part.Desc || part.NullsOrder != "" {
+			part.Desc || part.NullsOrder != "" || part.Collation != "" || part.Sharding != "" {
 			return false
 		}
 	}
