@@ -148,6 +148,9 @@ func appendWhenAbsent(missing []string, stripped, conjunct string) []string {
 // can answer all three reads and a read asking for the wrong kind is visible as
 // a wrong answer rather than being waved through.
 func typeKindRead(stripped string) (string, error) {
+	if strings.Contains(stripped, "JOIN pg_enum e") {
+		return "e", nil
+	}
 	for _, kind := range []string{"d", "c", "r"} {
 		if strings.Contains(stripped, fmt.Sprintf("t.typtype = '%s'", kind)) {
 			return kind, nil
@@ -223,6 +226,7 @@ func typeColumns(kind string) []string {
 			"schema_name", "range_name", "subtype", "subtype_opclass", "collation_name", "canonical", "subtype_diff",
 			"type_comment",
 		},
+		"e": {"enum_name", "enum_value", "type_comment"},
 	}[kind]
 }
 
@@ -239,6 +243,7 @@ func appendTypeRow(
 		"d": {schema, entry.name, "text", false, "", "", "", ""},
 		"c": {schema, entry.name, "lo", "integer", int64(1), ""},
 		"r": {schema, entry.name, "integer", "int4_ops", "", "", "", ""},
+		"e": {entry.name, "a", ""},
 	}[kind])
 }
 
@@ -252,7 +257,7 @@ func newTypesServer(tb interface{ Cleanup(func()) }, catalog []catalogType) *Rea
 	return reader
 }
 
-// mixedCatalog is a server holding, for each of the three kinds, one type an
+// mixedCatalog is a server holding, for each of the four kinds, one type an
 // extension owns and one the user declared -- named as closely as PostgreSQL
 // allows, so a filter matching on the NAME rather than on the pg_depend edge
 // catches the user's type too.
@@ -270,12 +275,22 @@ func mixedCatalog() []catalogType {
 		{name: "dblink_pkey_results_own", kind: "c", ownedByExtension: false},
 		{name: "ptahspan", kind: "r", ownedByExtension: true},
 		{name: "ptahspan_own", kind: "r", ownedByExtension: false},
+		{name: "ext_mood", kind: "e", ownedByExtension: true},
+		{name: "ext_mood_own", kind: "e", ownedByExtension: false},
 	}
 }
 
-// readTypeNames is the three reads behind one signature, so a table row can name
+// The reads behind one signature, so a table row can name
 // the read it exercises instead of the test body choosing between them.
 var (
+	readEnumNames = func(ctx context.Context, r *Reader) ([]string, error) {
+		enums, err := r.readEnums(ctx)
+		names := make([]string, 0, len(enums))
+		for _, enum := range enums {
+			names = append(names, enum.Name)
+		}
+		return names, err
+	}
 	readDomainNames = func(ctx context.Context, r *Reader) ([]string, error) {
 		domains, err := r.readDomains(ctx)
 		names := make([]string, 0, len(domains))
@@ -322,6 +337,7 @@ func TestReadTypesLeavesExtensionOwnedTypesToTheExtension(t *testing.T) {
 		{name: "domains", read: readDomainNames, want: []string{"lo_own"}},
 		{name: "composites", read: readCompositeNames, want: []string{"dblink_pkey_results_own"}},
 		{name: "ranges", read: readRangeNames, want: []string{"ptahspan_own"}},
+		{name: "enums", read: readEnumNames, want: []string{"ext_mood_own"}},
 	}
 
 	for _, test := range tests {
@@ -335,6 +351,20 @@ func TestReadTypesLeavesExtensionOwnedTypesToTheExtension(t *testing.T) {
 			c.Assert(names, qt.DeepEquals, test.want)
 		})
 	}
+}
+
+// TestReadEnumsWhereNoCatalogRecordsOwnership reads the enums of a target
+// without pg_depend, where the exclusion would name a relation that does not
+// exist.
+func TestReadEnumsWhereNoCatalogRecordsOwnership(t *testing.T) {
+	c := qt.New(t)
+	reader := newTypesServer(c, mixedCatalog())
+	reader.caps = capability.Postgres16().With(capability.CatalogDependencies, false)
+
+	names, err := readEnumNames(t.Context(), reader)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(names, qt.DeepEquals, []string{"ext_mood", "ext_mood_own"})
 }
 
 func TestReadTypesStillDescribesWhatTheUserDeclared(t *testing.T) {
@@ -360,6 +390,7 @@ func TestReadTypesStillDescribesWhatTheUserDeclared(t *testing.T) {
 			want: []string{"dblink_pkey_results", "dblink_pkey_results_own"},
 		},
 		{name: "ranges", read: readRangeNames, want: []string{"ptahspan", "ptahspan_own"}},
+		{name: "enums", read: readEnumNames, want: []string{"ext_mood", "ext_mood_own"}},
 	}
 
 	userDeclared := make([]catalogType, 0, len(mixedCatalog()))

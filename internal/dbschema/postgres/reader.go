@@ -1290,7 +1290,7 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 		FROM pg_type t
 		JOIN pg_enum e ON t.oid = e.enumtypid
 		JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
-		WHERE n.nspname = $1
+		WHERE n.nspname = $1` + r.extensionOwnedTypeFilter() + `
 		ORDER BY t.typname, e.enumsortorder`
 
 	rows, err := r.db.QueryContext(ctx, enumsQuery, schemaName)
@@ -1411,8 +1411,8 @@ func (r *Reader) readUserTypesInto(ctx context.Context, schema *catalog.Database
 
 // extensionOwnedTypeExclusion is the correlated NOT EXISTS that keeps a type an
 // extension owns out of a description. It is written once and shared by the
-// domain, composite and range reads because the three ask the same question of
-// the same currentCatalog and three copies drift.
+// enum, domain, composite and range reads because they ask the same question
+// of the same catalog and copies of it drift.
 //
 // The predicate correlates on `t`, which every one of those queries spells for
 // its pg_type row.
@@ -1448,6 +1448,17 @@ const extensionOwnedTypeExclusion = `
 			  AND extdep.objid = t.oid
 			  AND extdep.deptype = 'e'
 		)`
+
+// extensionOwnedTypeFilter is [extensionOwnedTypeExclusion] for a read that
+// also runs on a target without pg_depend, where it filters nothing: the
+// relation is resolved before any row is, and a target without it has no
+// extension to own a type.
+func (r *Reader) extensionOwnedTypeFilter() string {
+	if !r.caps.Has(capability.CatalogDependencies) {
+		return ""
+	}
+	return extensionOwnedTypeExclusion
+}
 
 // typeCommentExpr renders the projection carrying a domain's, a composite's or
 // a range's own comment, correlated on the query's pg_type row `t`, or a
