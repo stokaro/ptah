@@ -2,6 +2,7 @@ package schemadiff_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -332,11 +333,17 @@ func TestTimescaleAggregates_TheOptionIsComparedWithoutAServer(t *testing.T) {
 // TestTimescaleAggregates_NamesTheReadersOfADroppedOne records, on a change
 // that drops an aggregate, the other aggregates the read found that read it.
 // The server refuses the drop while one exists and names internal views, so
-// the plan needs the names. A change of the option alone drops nothing.
+// the plan needs the names. A change of the option alone drops nothing. An
+// aggregate with an output column named hourly reads no aggregate.
 func TestTimescaleAggregates_NamesTheReadersOfADroppedOne(t *testing.T) {
 	const daily = "SELECT time_bucket('1 day'::interval, bucket) AS day FROM hourly GROUP BY 1;"
 	reader := tsschema.ObservedContinuousAggregateObject("", "daily", tsschema.ObservedContinuousAggregate{Definition: daily, MaterializedOnly: new(false)})
-	kept := tsschema.DesiredContinuousAggregateObject("", "daily", tsschema.DesiredContinuousAggregate{Body: daily})
+	const stats = "SELECT time_bucket('1 day'::interval, \"time\") AS day, avg(temperature) AS hourly FROM readings GROUP BY 1;"
+	namesake := tsschema.ObservedContinuousAggregateObject("", "stats", tsschema.ObservedContinuousAggregate{Definition: stats, MaterializedOnly: new(false)})
+	kept := []schemaext.Object{
+		tsschema.DesiredContinuousAggregateObject("", "daily", tsschema.DesiredContinuousAggregate{Body: daily}),
+		tsschema.DesiredContinuousAggregateObject("", "stats", tsschema.DesiredContinuousAggregate{Body: stats}),
+	}
 	tests := []struct {
 		name   string
 		hourly []schemaext.Object
@@ -352,8 +359,8 @@ func TestTimescaleAggregates_NamesTheReadersOfADroppedOne(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff, err := compareTimescale(c, aggregateDocument(append([]schemaext.Object{kept}, test.hourly...), tsschema.CompleteCoverage),
-				hypertableRead("", nil, []schemaext.Object{liveAggregate("", false), reader}))
+			diff, err := compareTimescale(c, aggregateDocument(slices.Concat(kept, test.hourly), tsschema.CompleteCoverage),
+				hypertableRead("", nil, []schemaext.Object{liveAggregate("", false), reader, namesake}))
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(diff.FeatureChanges, qt.HasLen, 1)

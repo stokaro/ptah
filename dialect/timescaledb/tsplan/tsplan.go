@@ -19,10 +19,10 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemavalidation"
+	"ptah.run/dialect/timescaledb/internal/aggregatereads"
 	"ptah.run/dialect/timescaledb/tsast"
 	"ptah.run/dialect/timescaledb/tsdiff"
 	"ptah.run/dialect/timescaledb/tsschema"
-	"ptah.run/internal/deporder"
 	"ptah.run/internal/tableref"
 )
 
@@ -88,7 +88,7 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 		return featureplan.Result{Complete: true, Diagnostics: diagnostics}, nil
 	}
 	hypertables := hypertableSteps(steps)
-	between, refused := aggregateOrder(request.Target, request.Identifiers, steps)
+	between, refused := aggregateOrder(request.Identifiers, steps)
 	if refused != nil {
 		return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{*refused}}, nil
 	}
@@ -193,7 +193,7 @@ func (Service) PlanDeclarations(ctx context.Context, request featureplan.Declara
 	}
 	// Declarations hold no aggregate a server holds already, so none is
 	// replaced and nothing is refused here.
-	between, _ := aggregateOrder(request.Target, request.Identifiers, steps)
+	between, _ := aggregateOrder(request.Identifiers, steps)
 	contribution.Dependencies = append(contribution.Dependencies, between...)
 	if len(contribution.Steps) > 0 {
 		result.Contributions = []plangraph.Contribution[featureplan.Operation]{contribution}
@@ -304,9 +304,9 @@ func planAggregate(index int, subject objectidentity.ID, change *tsdiff.Continuo
 // creates, so it cannot run between the drop and the creation of a reader, and
 // one that has a reader is refused with the reader's name. So is a drop whose
 // reader the batch leaves in place.
-func aggregateOrder(target string, semantics identifier.Semantics, steps []planned) ([]plangraph.Dependency, *featureplan.Diagnostic) {
+func aggregateOrder(semantics identifier.Semantics, steps []planned) ([]plangraph.Dependency, *featureplan.Diagnostic) {
 	ids := make(map[string]plangraph.StepID, len(steps))
-	var created, dropped []deporder.ViewLike
+	var created, dropped []aggregateQuery
 	for _, step := range steps {
 		aggregate, ok := step.step.Payload.Payload.(*tsast.ContinuousAggregate)
 		if !ok || aggregate.Change.SetsOption() {
@@ -322,29 +322,39 @@ func aggregateOrder(target string, semantics identifier.Semantics, steps []plann
 				tsschema.QualifiedName(step.plan.Subject), recreation(change), reader, reader)
 		}
 		if change.After == nil {
-			dropped = append(dropped, deporder.ViewLike{Name: name, Body: change.Before.Definition, Materialized: true})
+			dropped = append(dropped, aggregateQuery{name: name, query: change.Before.Definition})
 			continue
 		}
-		created = append(created, deporder.ViewLike{Name: name, Body: change.After.Body, Materialized: true})
+		created = append(created, aggregateQuery{name: name, query: change.After.Body})
 	}
 	var edges []plangraph.Dependency
-	created = deporder.ViewLikesForCreateIn(created, target, semantics)
-	for i, first := range created {
-		for _, then := range created[i+1:] {
-			if deporder.ReferencesRelation(then.Body, first.Name, semantics) {
-				edges = append(edges, plangraph.Dependency{Before: ids[first.Name], After: ids[then.Name]})
-			}
-		}
+	for _, read := range readPairs(created, semantics) {
+		edges = append(edges, plangraph.Dependency{Before: ids[read.name], After: ids[read.reader]})
 	}
-	dropped = deporder.ViewLikesForDropIn(dropped, target, semantics)
-	for i, first := range dropped {
-		for _, then := range dropped[i+1:] {
-			if deporder.ReferencesRelation(first.Body, then.Name, semantics) {
-				edges = append(edges, plangraph.Dependency{Before: ids[first.Name], After: ids[then.Name]})
-			}
-		}
+	for _, read := range readPairs(dropped, semantics) {
+		edges = append(edges, plangraph.Dependency{Before: ids[read.reader], After: ids[read.name]})
 	}
 	return edges, nil
+}
+
+// aggregateQuery is an aggregate by name, and the query it stands on.
+type aggregateQuery struct{ name, query string }
+
+// readPair is an aggregate and one that reads it.
+type readPair struct{ name, reader string }
+
+// readPairs is each pair of aggregates of which one reads the other. Two that
+// read each other are in none: no order suits them, and the server says so.
+func readPairs(aggregates []aggregateQuery, semantics identifier.Semantics) []readPair {
+	var pairs []readPair
+	for _, read := range aggregates {
+		for _, reader := range aggregates {
+			if read != reader && aggregatereads.Reads(reader.query, read.name, semantics) && !aggregatereads.Reads(read.query, reader.name, semantics) {
+				pairs = append(pairs, readPair{name: read.name, reader: reader.name})
+			}
+		}
+	}
+	return pairs
 }
 
 // standingReader names the first aggregate that reads the one change drops and

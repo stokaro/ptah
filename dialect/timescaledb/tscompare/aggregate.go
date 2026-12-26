@@ -12,9 +12,9 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/dialect/timescaledb/internal/aggregatereads"
 	"ptah.run/dialect/timescaledb/tsdiff"
 	"ptah.run/dialect/timescaledb/tsschema"
-	"ptah.run/internal/deporder"
 	"ptah.run/internal/tableref"
 )
 
@@ -105,7 +105,7 @@ func nameReaders(semantics identifier.Semantics, pairs []aggregatePair, changes 
 		}
 		name := tableref.Canonical(tsschema.AuthoredSchema(record.Subject), record.Subject.Name.Source)
 		for _, pair := range pairs {
-			if pair.current != nil && pair.current != change.Before && deporder.ReferencesRelation(pair.current.Definition, name, semantics) {
+			if pair.current != nil && pair.current != change.Before && aggregatereads.Reads(pair.current.Definition, name, semantics) {
 				change.ReadBy = append(change.ReadBy, tsschema.QualifiedName(pair.currentRef))
 			}
 		}

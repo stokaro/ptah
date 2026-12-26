@@ -3957,7 +3957,7 @@ ordinary table, `WITH (timescaledb.continuous)` answers
 `invalid continuous aggregate view`.
 
 An aggregate can read another one, such as a daily rollup over an hourly
-aggregate. The plan creates an aggregate after the ones its body names, and
+aggregate. The plan creates an aggregate after the ones its body reads, and
 drops it before them, whatever the names sort as. The server refuses to drop an
 aggregate that another one reads, so a plan that would drop it while the reader
 exists is refused and names the reader.

@@ -158,3 +158,23 @@ func TestTimescaleAggregatesThatReadEachOtherE2E(t *testing.T) {
 	c.Assert(dropped.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", dropped.Stdout, dropped.Stderr))
 	c.Assert(target.aggregates(c), qt.HasLen, 0)
 }
+
+// TestTimescaleAggregateNamedLikeAColumnOfAnotherE2E replaces and then drops an
+// aggregate while another one, over the hypertable, has an output column of the
+// same name. The name of a column holds nothing back, so the server takes both
+// changes, and the other aggregate is left alone.
+func TestTimescaleAggregateNamedLikeAColumnOfAnotherE2E(t *testing.T) {
+	c := qt.New(t)
+	target := newAggregateTarget(c)
+	stats := aggregateBlock("daily_stats", "SELECT time_bucket('1 day', time) AS day, avg(t) AS temperature FROM readings GROUP BY 1", "")
+	coarser := "SELECT time_bucket('2 hours', time) AS bucket, avg(t) AS t FROM readings GROUP BY 1"
+
+	created := target.apply(c, aggregateBlock("temperature", hourlyBody, "")+stats)
+	replaced := target.apply(c, aggregateBlock("temperature", coarser, "")+stats)
+	dropped := target.apply(c, stats)
+
+	c.Assert(created.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", created.Stdout, created.Stderr))
+	c.Assert(replaced.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", replaced.Stdout, replaced.Stderr))
+	c.Assert(dropped.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", dropped.Stdout, dropped.Stderr))
+	c.Assert(target.aggregates(c), qt.HasLen, 1)
+}
