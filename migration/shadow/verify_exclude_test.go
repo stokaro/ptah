@@ -15,7 +15,6 @@ import (
 	"ptah.run/core/yamlschema"
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
-	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
 	"ptah.run/migration/shadow"
@@ -146,26 +145,6 @@ func TestVerifyMigration_Exclude_FailurePath(t *testing.T) {
 			c.Assert(verificationErr.Result.Mismatches, qt.DeepEquals, test.want)
 		})
 	}
-}
-
-// TestVerifyMigration_KeepsTheMeaningOfASelectorInThePlan_FailurePath excludes
-// main, which the plan read as the table main. The declaration arrives without
-// that table, and main must not turn to the whole schema: the check would then
-// compare nothing.
-func TestVerifyMigration_KeepsTheMeaningOfASelectorInThePlan_FailurePath(t *testing.T) {
-	c := qt.New(t)
-	runtime := must.Must(builtin.New())
-	exclusion := must.Must(atlasfilter.NewExclusion(runtime, []string{"main"}))
-	decided, err := exclusion.DecideBoundSchema(atlasfilter.Naming{DefaultSchema: "main", Dialect: "sqlite"},
-		&schemamodel.Database{Tables: []schemamodel.Table{{Name: "main", StructName: "Main"}}}, nil)
-	c.Assert(err, qt.IsNil)
-
-	err = shadow.VerifyMigration(atlasfilter.WithBoundSchema(t.Context(), decided), excludeVerifyOptions(c, runtime, []string{"main"}))
-
-	var verificationErr *shadow.VerificationError
-	c.Assert(err, qt.ErrorAs, &verificationErr)
-	c.Assert(verificationErr.Result.Stage, qt.Equals, "schema-match")
-	c.Assert(verificationErr.Result.Mismatches, qt.HasLen, 3)
 }
 
 // extraLegacyKey is the primary key the replayed `legacy_log` carries, which

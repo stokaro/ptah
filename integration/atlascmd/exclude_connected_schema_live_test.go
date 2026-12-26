@@ -3,6 +3,8 @@
 package atlas_test
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/spf13/cobra"
 
+	"ptah.run/dbschema"
 	"ptah.run/internal/cli/root"
 	"ptah.run/internal/dbtarget"
 )
@@ -105,73 +108,102 @@ func TestSchemaApplyLeavesOutTheConnectedSchemaPostgreSQL(t *testing.T) {
 		{name: "ptah", command: root.NewRootCommand, url: "--db-url", schema: "--schema-file"},
 		{name: "ptah-compat", command: compatCommand, url: "--url", schema: "--to", source: "file://"},
 	}
+	// A URL that names the schema binds the run to it. The owner of the schema and
+	// a grant on it have its name too, and are no objects in it.
+	urls := []struct{ name, query string }{
+		{name: "every schema"},
+		{name: "one schema", query: "&search_path=public"},
+	}
 	for _, binary := range commands {
-		t.Run(binary.name, func(t *testing.T) {
-			c := qt.New(t)
-			url := newCleanGateDatabase(c, postgres, []string{
-				"CREATE TABLE a (id integer NOT NULL)", "CREATE TABLE b (id integer NOT NULL)", "INSERT INTO a VALUES (1)",
+		for _, connection := range urls {
+			t.Run(binary.name+" "+connection.name, func(t *testing.T) {
+				c := qt.New(t)
+				url := newCleanGateDatabase(c, postgres, []string{
+					"CREATE TABLE a (id integer NOT NULL)", "CREATE TABLE b (id integer NOT NULL)", "INSERT INTO a VALUES (1)",
+				})
+				dev := newCleanGateDatabase(c, postgres, nil)
+				url, dev = url+connection.query, dev+connection.query
+				path := filepath.Join(c.TempDir(), "schema.sql")
+				c.Assert(os.WriteFile(path, []byte("CREATE TABLE a (id integer NOT NULL, note text);\n"+
+					"CREATE TABLE c (id integer NOT NULL);\n"), 0o600), qt.IsNil)
+
+				runNamedSchemaApply(c, binary.command(), binary.url, url, binary.schema, binary.source+filepath.ToSlash(path),
+					"--dev-url", dev, "--exclude", "public")
+
+				c.Assert(textFrom(c, url, `SELECT string_agg(table_name, ',' ORDER BY table_name)
+	FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('a', 'b', 'c')`), qt.Equals, "a,b")
+				c.Assert(namedSchemaCount(c, url, "SELECT count(*) FROM a"), qt.Equals, 1)
 			})
-			dev := newCleanGateDatabase(c, postgres, nil)
-			path := filepath.Join(c.TempDir(), "schema.sql")
-			c.Assert(os.WriteFile(path, []byte("CREATE TABLE a (id integer NOT NULL, note text);\n"+
-				"CREATE TABLE c (id integer NOT NULL);\n"), 0o600), qt.IsNil)
-
-			runNamedSchemaApply(c, binary.command(), binary.url, url, binary.schema, binary.source+filepath.ToSlash(path),
-				"--dev-url", dev, "--exclude", "public")
-
-			c.Assert(textFrom(c, url, `SELECT string_agg(table_name, ',' ORDER BY table_name)
-FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('a', 'b', 'c')`), qt.Equals, "a,b")
-			c.Assert(namedSchemaCount(c, url, "SELECT count(*) FROM a"), qt.Equals, 1)
-		})
+		}
 	}
 }
 
-// TestSchemaApplyExcludesATableNamedAsTheDatabaseMySQL names the database where
-// one side has a table of that name. As in the community binary, the selector
-// leaves out the table alone, on both sides, and b gets its column.
-func TestSchemaApplyExcludesATableNamedAsTheDatabaseMySQL(t *testing.T) {
+// TestSchemaApplyLeavesOutADatabaseWithAGrantMySQL names a database that a grant
+// names too. The grant is no object in the database, so the selector still means
+// the database, and nothing is planned.
+func TestSchemaApplyLeavesOutADatabaseWithAGrantMySQL(t *testing.T) {
 	c := qt.New(t)
 	admin := dbtarget.URL(c, dbtarget.MySQLAdmin)
-	commands := []struct {
-		name    string
-		command func() *cobra.Command
-		url     string
-		schema  string
-		// source stands in front of the path of the document.
-		source string
-	}{
-		{name: "ptah", command: root.NewRootCommand, url: "--db-url", schema: "--schema-file"},
-		{name: "ptah-compat", command: compatCommand, url: "--url", schema: "--to", source: "file://"},
+	url := createSkipMySQLDatabase(c, admin, "ptah_exclude_grant")
+	database := databaseNameOf(c, url)
+	account := "'" + database[len(database)-12:] + "'@'%'"
+	server, err := dbschema.ConnectToDatabase(c.Context(), admin)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() {
+		defer dbschema.CloseAndWarn(server)
+		_, dropErr := server.ExecContext(context.WithoutCancel(c.Context()), "DROP USER IF EXISTS "+account)
+		c.Check(dropErr, qt.IsNil)
+	})
+	for _, statement := range []string{
+		"CREATE TABLE a (id int NOT NULL)", "CREATE TABLE b (id int NOT NULL)",
+		"CREATE USER " + account + " IDENTIFIED BY 'Ptah-exclude-1'", "GRANT SELECT ON `" + database + "`.* TO " + account,
+	} {
+		namedSchemaExec(c, url, statement)
 	}
-	sides := []struct {
-		name, live, document string
-		wantTables           int
-	}{
-		{name: "in the database", live: "CREATE TABLE `DATABASE` (id int NOT NULL)", document: "", wantTables: 2},
-		{name: "in the document", live: "SELECT 1", document: "CREATE TABLE `DATABASE` (id int NOT NULL);\n", wantTables: 1},
-	}
-	for _, binary := range commands {
-		for _, side := range sides {
-			t.Run(binary.name+" "+side.name, func(t *testing.T) {
-				c := qt.New(t)
-				url := createSkipMySQLDatabase(c, admin, "ptah_exclude_name")
-				dev := createSkipMySQLDatabase(c, admin, "ptah_exclude_dev")
-				database := databaseNameOf(c, url)
-				namedSchemaExec(c, url, "CREATE TABLE b (id int NOT NULL)")
-				namedSchemaExec(c, url, "INSERT INTO b VALUES (2)")
-				namedSchemaExec(c, url, strings.ReplaceAll(side.live, "DATABASE", database))
-				path := filepath.Join(c.TempDir(), "schema.sql")
-				c.Assert(os.WriteFile(path, []byte(strings.ReplaceAll(side.document, "DATABASE", database)+
-					"CREATE TABLE b (id int NOT NULL, note int);\n"), 0o600), qt.IsNil)
+	path := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(path, []byte("CREATE TABLE a (id int NOT NULL, note int);\n"), 0o600), qt.IsNil)
 
-				runNamedSchemaApply(c, binary.command(), binary.url, url, binary.schema, binary.source+filepath.ToSlash(path),
-					"--dev-url", dev, "--exclude", database)
+	runNamedSchemaApply(c, root.NewRootCommand(), "--db-url", url, "--schema-file", path, "--exclude", database)
 
-				c.Assert(namedSchemaCount(c, url, `SELECT count(*)
-FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('b', DATABASE())`), qt.Equals, side.wantTables)
-				c.Assert(namedSchemaCount(c, url, "SELECT count(*) FROM b WHERE id = 2 AND note IS NULL"), qt.Equals, 1)
-			})
-		}
+	c.Assert(namedSchemaCount(c, url, `SELECT count(*)
+FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('a', 'b')`), qt.Equals, 2)
+	c.Assert(namedSchemaCount(c, url, `SELECT count(*)
+FROM information_schema.columns WHERE table_schema = DATABASE() AND column_name = 'note'`), qt.Equals, 0)
+}
+
+// TestMigrateDiffKeepsAnExtensionOfAnotherSchemaPostgreSQL compares a directory
+// that installs pg_trgm in extensions with a document that leaves its schema
+// out. Neither excluded schema moves, drops or creates the extension.
+func TestMigrateDiffKeepsAnExtensionOfAnotherSchemaPostgreSQL(t *testing.T) {
+	c := qt.New(t)
+	postgres := dbtarget.URL(c, dbtarget.PostgreSQL)
+	for _, excluded := range []string{"public", "extensions"} {
+		t.Run(excluded, func(t *testing.T) {
+			c := qt.New(t)
+			t.Setenv("PTAH_ATLAS_MIGRATE_DIFF_EXCLUDE", excluded)
+			t.Chdir(c.TempDir())
+			c.Assert(os.Mkdir("migrations", 0o755), qt.IsNil)
+			c.Assert(os.WriteFile("migrations/1_live.sql", []byte("CREATE SCHEMA extensions;\nCREATE EXTENSION pg_trgm SCHEMA extensions;\n"+
+				"CREATE TABLE a (id integer NOT NULL);\n"), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile("schema.sql", []byte("CREATE SCHEMA extensions;\nCREATE EXTENSION pg_trgm;\nCREATE TABLE a (id integer NOT NULL);\n"), 0o600), qt.IsNil)
+			dev := newCleanGateDatabase(c, postgres, nil)
+
+			for _, args := range [][]string{
+				{"migrate", "hash", "--dir", "file://migrations"},
+				{"migrate", "diff", "next", "--dir", "file://migrations", "--to", "file://schema.sql", "--dev-url", dev},
+			} {
+				var output bytes.Buffer
+				command := compatCommand()
+				command.SetOut(&output)
+				command.SetErr(&output)
+				command.SetArgs(args)
+				c.Assert(command.ExecuteContext(c.Context()), qt.IsNil, qt.Commentf("%s", output.String()))
+			}
+
+			written, err := filepath.Glob("migrations/*.sql")
+			c.Assert(err, qt.IsNil)
+			c.Assert(written, qt.DeepEquals, []string{filepath.FromSlash("migrations/1_live.sql")})
+		})
 	}
 }
 

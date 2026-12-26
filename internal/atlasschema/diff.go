@@ -1934,13 +1934,6 @@ func scopeDiffStates(
 	dialect string,
 	runtime atlassource.StateRuntime,
 ) (fromSide, toSide scopedDiffState) {
-	var err error
-	scope.BoundSchema, err = scope.DecideBoundSchema(
-		[]*schemamodel.Database{fromState.Schema, toState.Schema}, []*catalog.Database{fromState.DB, toState.DB},
-	)
-	if err != nil {
-		return scopedDiffState{err: fmt.Errorf("apply exclude selectors: %w", err)}, scopedDiffState{}
-	}
 	fromSide = scopeDiffState(ctx, fromState, withLiveKeys(scope, fromState, toState), "--from schema", dialect, runtime)
 	toSide = scopeDiffState(ctx, toState, withLiveKeys(scope, toState, fromState), "--to schema", dialect, runtime)
 	if fromSide.err != nil || toSide.err != nil {

@@ -62,6 +62,14 @@ func TestCheckForeignRollbacks_FailurePath(t *testing.T) {
 			name: "goose with a comment MySQL executes", layout: "atlas", want: "goose",
 			sql: "-- +goose Up\nCREATE TABLE a (id int);\n/*!50000\n-- +goose Down\n*/ DROP TABLE a;\n",
 		},
+		{
+			name: "goose behind a string that ends in a backslash", layout: "atlas", want: "goose",
+			sql: "-- +goose Up\nINSERT INTO a VALUES ('C:\\');\n-- +goose Down\nDELETE FROM a WHERE p = 'x';\n",
+		},
+		{
+			name: "goose behind an escaped quote", layout: "atlas", want: "goose",
+			sql: "-- +goose Up\nINSERT INTO a VALUES ('it\\'s');\n-- +goose Down\nDELETE FROM a WHERE p = 'x';\n",
+		},
 		{name: "liquibase as atlas", sql: liquibaseWithRollback, layout: "atlas", want: "liquibase"},
 		{
 			name: "liquibase with a comment on the last line of the block", layout: "atlas", want: "liquibase",
@@ -116,6 +124,8 @@ func TestCheckForeignRollbacks_HappyPath(t *testing.T) {
 			sql: "-- +goose Up\n-- +goose StatementBegin\nCREATE TABLE a (\n-- +goose is what wrote this\nid int);\n-- +goose StatementEnd\n",
 		},
 		{name: "markers of goose in a block comment", sql: "/*\n" + gooseWithRollback + "*/\nCREATE TABLE a (id int);\n", layout: "atlas"},
+		{name: "markers of goose in a string", sql: "INSERT INTO docs VALUES ('\n" + gooseWithRollback + "');\n", layout: "atlas"},
+		{name: "markers of dbmate in a string", sql: "INSERT INTO docs VALUES ('it''s\n" + dbmateWithRollback + "');\n", layout: "atlas"},
 		{name: "markers of dbmate in a block comment", sql: "/*\n" + dbmateWithRollback + "*/\nCREATE TABLE a (id int);\n", layout: "atlas"},
 		{
 			name: "liquibase with a comment in a rollback line", layout: "atlas",

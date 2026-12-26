@@ -3,6 +3,7 @@
 package sqlitecmd_test
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
@@ -237,97 +238,69 @@ func TestMigrateDiffLeavesOutTheConnectedSchema(t *testing.T) {
 	c.Assert(written, qt.DeepEquals, []string{filepath.FromSlash("migrations/1_live.sql")})
 }
 
-// TestExcludeOfATableNamedAsTheSchema names main where one side has a table of
-// that name. The selector then leaves out the table alone, on both sides: the
-// side without the table keeps what it holds, and b gets its column.
-func TestExcludeOfATableNamedAsTheSchema(t *testing.T) {
-	const (
-		plain = "CREATE TABLE b (id integer NOT NULL);\n"
-		named = "CREATE TABLE main (id integer NOT NULL);\n"
-	)
-	commands := []struct {
-		name    string
-		command func() *cobra.Command
-		args    []string
-	}{
-		{name: "ptah", command: nativeCommand, args: []string{"schema", "apply", "--db-url", "sqlite://app.db", "--schema-file", "schema.sql"}},
-		{name: "ptah-compat", command: compatCommand, args: []string{"schema", "apply", "--url", "sqlite://app.db", "--to", "file://schema.sql"}},
-	}
-	sides := []struct {
-		name, live, document, wantTables string
-	}{
-		{name: "in the database", live: named + plain, wantTables: "b,main"},
-		{name: "in the document", live: plain, document: named, wantTables: "b"},
-	}
-	for _, binary := range commands {
-		for _, side := range sides {
-			t.Run(binary.name+" "+side.name, func(t *testing.T) {
-				c := qt.New(t)
-				t.Chdir(c.TempDir())
-				seedSQLite(c, "app.db", side.live+"INSERT INTO b VALUES (2);")
-				c.Assert(os.WriteFile("schema.sql", []byte(side.document+"CREATE TABLE b (id integer NOT NULL, note text);\n"), 0o600), qt.IsNil)
-
-				outputOf(c, binary.command(), slices.Concat(binary.args,
-					[]string{"--dev-url", "sqlite://dev?mode=memory", "--exclude", "main", "--auto-approve"})...)
-
-				c.Assert(sqliteText(c, "app.db", `SELECT group_concat(name, ',') FROM (
-  SELECT name FROM sqlite_schema WHERE name IN ('b', 'main') ORDER BY name)`), qt.Equals, side.wantTables)
-				c.Assert(sqliteText(c, "app.db", `SELECT group_concat(name, ',') FROM pragma_table_info('b')`), qt.Equals, "id,note")
-				c.Assert(numbersOf(c, "app.db", `SELECT id FROM b`), qt.DeepEquals, []int{2})
-			})
-		}
-	}
-}
-
-// TestMigrationCommandsExcludeATableNamedAsTheSchema is the same rule in the
-// commands that write a migration or print one. Each has to decide with both
-// sides at hand, and so does the check of a migration on a shadow database.
-func TestMigrationCommandsExcludeATableNamedAsTheSchema(t *testing.T) {
+// TestExcludeRefusesANameOfTheSchemaAndATable names main where one side has a
+// table of that name. The selector could mean either, so every command that
+// compares refuses it, whichever side has the table, and changes nothing. With
+// the type of the object it leaves out the table alone, and b gets its column.
+func TestExcludeRefusesANameOfTheSchemaAndATable(t *testing.T) {
 	const (
 		held  = "CREATE TABLE b (id integer NOT NULL);\n"
 		wants = "CREATE TABLE b (id integer NOT NULL, note text);\n"
 		named = "CREATE TABLE main (id integer NOT NULL);\n"
 	)
-	for _, side := range []struct{ name, live, document string }{
-		{name: "in the database", live: named + held, document: wants},
-		{name: "in the document", live: held, document: named + wants},
-	} {
+	comparisons := []struct {
+		name    string
+		command func() *cobra.Command
+		args    []string
+	}{
+		{name: "ptah schema plan", command: nativeCommand, args: []string{"schema", "plan", "--dry-run", "--name", "x",
+			"--dev-url", "sqlite://dev?mode=memory", "--db-url", "sqlite://app.db", "--schema-file", "schema.sql"}},
+		{name: "ptah schema diff", command: nativeCommand, args: []string{"schema", "diff",
+			"--dev-url", "sqlite://dev?mode=memory", "--from", "sqlite://app.db", "--to", "file://schema.sql"}},
+		{name: "ptah schema compare", command: nativeCommand, args: []string{"schema", "compare", "--db-url", "sqlite://app.db", "--schema-file", "schema.sql"}},
+		{name: "ptah migrations generate", command: nativeCommand, args: []string{"migrations", "generate", "--name", "x",
+			"--migrations-dir", "migrations", "--db-url", "sqlite://app.db", "--schema-file", "schema.sql"}},
+		{name: "ptah schema apply", command: nativeCommand, args: []string{"schema", "apply", "--auto-approve",
+			"--db-url", "sqlite://app.db", "--schema-file", "schema.sql"}},
+		{name: "ptah-compat schema apply", command: compatCommand, args: []string{"schema", "apply", "--auto-approve",
+			"--dev-url", "sqlite://dev?mode=memory", "--url", "sqlite://app.db", "--to", "file://schema.sql"}},
+	}
+	sides := []struct{ name, live, document, wantTables string }{
+		{name: "in the database", live: named + held, document: wants, wantTables: "b,main"},
+		{name: "in the document", live: held, document: named + wants, wantTables: "b"},
+	}
+	for _, side := range sides {
 		t.Run(side.name, func(t *testing.T) {
 			c := qt.New(t)
-			t.Setenv("PTAH_ATLAS_MIGRATE_DIFF_EXCLUDE", "main")
 			t.Chdir(c.TempDir())
-			seedSQLite(c, "app.db", side.live)
+			seedSQLite(c, "app.db", side.live+"INSERT INTO b VALUES (2);")
 			c.Assert(os.WriteFile("schema.sql", []byte(side.document), 0o600), qt.IsNil)
-			c.Assert(os.Mkdir("native", 0o755), qt.IsNil)
-			c.Assert(os.WriteFile("native/0000000001_live.up.sql", []byte(side.live), 0o600), qt.IsNil)
-			c.Assert(os.WriteFile("native/0000000001_live.down.sql", []byte("DROP TABLE b;\nDROP TABLE IF EXISTS main;\n"), 0o600), qt.IsNil)
-			c.Assert(os.Mkdir("atlas", 0o755), qt.IsNil)
-			c.Assert(os.WriteFile("atlas/1_live.sql", []byte(side.live), 0o600), qt.IsNil)
-			outputOf(c, compatCommand(), "migrate", "hash", "--dir", "file://atlas")
+			c.Assert(os.Mkdir("migrations", 0o755), qt.IsNil)
 
-			outputOf(c, nativeCommand(), "migrations", "generate", "--name", "next", "--migrations-dir", "native",
-				"--db-url", "sqlite://app.db", "--schema-file", "schema.sql", "--shadow-db", "sqlite://shadow.db", "--exclude", "main")
-			printed := outputOf(c, nativeCommand(), "schema", "diff", "--dev-url", "sqlite://dev?mode=memory",
-				"--from", "sqlite://app.db", "--to", "file://schema.sql", "--exclude", "main")
-			outputOf(c, compatCommand(), "migrate", "diff", "next", "--dir", "file://atlas",
-				"--to", "file://schema.sql", "--dev-url", "sqlite://dev?mode=memory")
+			for _, comparison := range comparisons {
+				var output bytes.Buffer
+				command := comparison.command()
+				command.SetOut(&output)
+				command.SetErr(&output)
+				command.SetArgs(append(slices.Clone(comparison.args), "--exclude", "main"))
 
-			for _, sql := range []string{printed, writtenMigration(c, "native/*next.up.sql"), writtenMigration(c, "atlas/*next.sql")} {
-				c.Assert(sql, qt.Contains, "note")
-				c.Assert(sql, qt.Not(qt.Contains), "CREATE TABLE")
-				c.Assert(sql, qt.Not(qt.Contains), "DROP")
+				err := command.ExecuteContext(c.Context())
+
+				c.Assert(err, qt.ErrorMatches, `(?s).*the exclude selector "main" names the schema of the connection and a table in it: `+
+					`write "main\[type=schema\]" or "main\[type=table\]".*`, qt.Commentf("%s: %s", comparison.name, output.String()))
+				c.Assert(sqliteText(c, "app.db", `SELECT group_concat(name, ',') FROM pragma_table_info('b')`), qt.Equals, "id")
 			}
+			written, err := os.ReadDir("migrations")
+			c.Assert(err, qt.IsNil)
+			c.Assert(written, qt.HasLen, 0)
+
+			outputOf(c, nativeCommand(), "schema", "apply", "--auto-approve", "--db-url", "sqlite://app.db", "--schema-file", "schema.sql",
+				"--exclude", "main[type=table]")
+
+			c.Assert(sqliteText(c, "app.db", `SELECT group_concat(name, ',') FROM pragma_table_info('b')`), qt.Equals, "id,note")
+			c.Assert(sqliteText(c, "app.db", `SELECT group_concat(name, ',') FROM (
+  SELECT name FROM sqlite_schema WHERE name IN ('b', 'main') ORDER BY name)`), qt.Equals, side.wantTables)
+			c.Assert(numbersOf(c, "app.db", `SELECT id FROM b`), qt.DeepEquals, []int{2})
 		})
 	}
-}
-
-// writtenMigration returns the one file pattern matches.
-func writtenMigration(c *qt.C, pattern string) string {
-	c.Helper()
-	written, err := filepath.Glob(pattern)
-	c.Assert(err, qt.IsNil)
-	c.Assert(written, qt.HasLen, 1)
-	body, err := os.ReadFile(written[0])
-	c.Assert(err, qt.IsNil)
-	return string(body)
 }

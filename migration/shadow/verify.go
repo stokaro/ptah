@@ -550,7 +550,6 @@ func assertSchemaMatches(
 ) error {
 	// The count is the one the plan was made with.
 	planNaming := atlasfilter.NativeNaming(opts.TargetConnection.Info())
-	planNaming.BoundSchema = atlasfilter.BoundSchemaOf(ctx)
 	generated, _, err := exclusion.Desired(opts.Generated, planNaming)
 	if err != nil {
 		return newVerificationError("schema-match", "exclude_error", "apply exclude selectors to the desired schema", err)
@@ -562,14 +561,6 @@ func assertSchemaMatches(
 	dbSchema, err := dbschema.ReadSchemaWithSchemasContext(inclusion.ReadContext(exclusion.ReadContext(readscope.Authored(ctx))), conn, scope)
 	if err != nil {
 		return newVerificationError("re-introspect", "re_introspect_error", "re-introspect shadow database", err)
-	}
-	planNaming.BoundSchema, err = exclusion.DecideBoundSchema(planNaming, opts.Generated, dbSchema)
-	if err != nil {
-		return newVerificationError("schema-match", "exclude_error", "apply exclude selectors", err)
-	}
-	generated, _, err = exclusion.Desired(opts.Generated, planNaming)
-	if err != nil {
-		return newVerificationError("schema-match", "exclude_error", "apply exclude selectors to the desired schema", err)
 	}
 	dbSchema, _, err = exclusion.Observed(dbSchema, planNaming)
 	if err != nil {

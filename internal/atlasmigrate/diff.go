@@ -871,11 +871,7 @@ func compareReplayedState(
 	if err != nil {
 		return replayedComparison{}, err
 	}
-	naming.BoundSchema, err = selection.shared.boundSchema(selection.exclusion, selection.declared, replayed, naming)
-	if err != nil {
-		return replayedComparison{}, fmt.Errorf("apply the selection: %w", err)
-	}
-	desired, err = selection.desiredAgainst(ctx, replayConn, schemas, replayed, desired, naming.BoundSchema, selected.Selections())
+	desired, err = selection.desiredAgainst(ctx, replayConn, schemas, replayed, desired, selected.Selections())
 	if err != nil {
 		return replayedComparison{}, fmt.Errorf("apply the selection: %w", err)
 	}
@@ -978,15 +974,14 @@ type comparisonSelection struct {
 // out, keeps the replayed one, and writes DROP TABLE and DROP DATABASE into the
 // new file (stokaro/ptah#6785).
 //
-// It is also narrowed again where bound, the selectors that are the name of the
-// schema on both sides, is not what the declaration alone decided.
+// An exclusion narrows the declaration again too, with what only the replay
+// says: the name of each primary key, and the schema of each extension.
 func (s comparisonSelection) desiredAgainst(
 	ctx context.Context,
 	replayConn *dbschema.DatabaseConnection,
 	schemas []string,
 	replayed *catalog.Database,
 	desired *schemamodel.Database,
-	bound atlasfilter.BoundSchema,
 	selections selectext.Set,
 ) (*schemamodel.Database, error) {
 	if s.declared == nil || len(schemas) == 0 && !s.exclusion.Excludes() && !s.inclusion.Includes() {
@@ -996,14 +991,10 @@ func (s comparisonSelection) desiredAgainst(
 	if err != nil {
 		return nil, err
 	}
-	alone, err := s.shared.boundSchema(s.exclusion, s.declared, nil, s.desiredNaming)
-	if err != nil {
-		return nil, err
-	}
-	if pairing.Exact() && bound.Equal(alone) {
+	if pairing.Exact() && !s.exclusion.Excludes() {
 		return desired, nil
 	}
-	s.desiredNaming.BoundSchema = bound
+	s.desiredNaming.LiveKeys = atlasfilter.KeysOf(replayed)
 	scope, declared, err := pairing.Selection(schemas, s.declared, replayed)
 	if err != nil {
 		return nil, err
