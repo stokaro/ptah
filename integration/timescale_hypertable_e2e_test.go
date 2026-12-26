@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,6 +88,45 @@ func TestTimescaleHypertableRoundTripE2E(t *testing.T) {
 	// 3. The same declaration now plans nothing, which is the property an apply
 	//    loop depends on.
 	c.Assert(planTimescale(c, conn, declared, schemaName), qt.HasLen, 0)
+}
+
+// TestTimescaleHypertableIntervalSpellingsPlanNothingAfterApplyE2E is the
+// engine check for the interval comparison. A declared `1 hour`, `1 week` or
+// `1 month` is applied, the server answers in its own spelling (`01:00:00`,
+// `7 days`, `30 days`), and the same declaration must then plan nothing. The
+// offline test shows the comparison accepts those pairs; this shows the server
+// reports the spelling the comparison was written for.
+func TestTimescaleHypertableIntervalSpellingsPlanNothingAfterApplyE2E(t *testing.T) {
+	dbURL := dbtarget.URL(t, dbtarget.TimescaleDB)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
+	qt.New(t).Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(conn)
+
+	for _, interval := range []string{"1 hour", "1 week", "1 month"} {
+		t.Run(strings.ReplaceAll(interval, " ", "_"), func(t *testing.T) {
+			c := qt.New(t)
+			schemaName := fmt.Sprintf("ht_span_%d", time.Now().UnixNano())
+			table := "readings"
+			execTimescale(ctx, c, conn, "CREATE SCHEMA "+schemaName)
+			defer dropTimescaleSchema(context.WithoutCancel(ctx), conn, schemaName)
+
+			declared := hypertableSchema(schemaName, table, "time", interval)
+
+			for _, statement := range planTimescale(c, conn, declared, schemaName) {
+				execTimescale(ctx, c, conn, statement)
+			}
+
+			live, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{schemaName})
+			c.Assert(err, qt.IsNil)
+			c.Assert(readHypertable(c, live, table).ChunkInterval, qt.Not(qt.Equals), "")
+
+			c.Assert(planTimescale(c, conn, declared, schemaName), qt.HasLen, 0)
+		})
+	}
 }
 
 // TestTimescaleHypertableRefusesWhatTheServerCannotUndoE2E pins the
