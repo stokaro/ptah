@@ -18,6 +18,10 @@ func TestAssessSQL_RatesNoRemovalSafe(t *testing.T) {
 		{"postgres", "DO $$ BEGIN EXECUTE 'TRUNCATE users'; END $$"},
 		{"postgres", "DROP OWNED BY app CASCADE"},
 		{"postgres", "DROP FOREIGN TABLE remote_users"},
+		{"postgres", "ALTER FOREIGN TABLE remote_users DROP COLUMN email"},
+		{"postgres", "ALTER FOREIGN TABLE IF EXISTS remote_users ADD note text, DROP email"},
+		{"postgres", "ALTER FOREIGN TABLE remote_users DROP CONSTRAINT positive"},
+		{"postgres", "ALTER FOREIGN TABLE remote_users ALTER COLUMN email DROP NOT NULL"},
 		{"postgres", "DROP SERVER s CASCADE"},
 		{"postgres", "DROP DOMAIN d CASCADE"},
 		{"postgres", "DROP ROUTINE r()"},
@@ -98,6 +102,7 @@ func TestAssessSQL_KeepsAReadStatementSafe(t *testing.T) {
 		{"a property set by a system procedure", "sqlserver", "EXEC sp_addextendedproperty @name = N'MS_Description', @value = N'x'"},
 		{"sp_executesql of a literal", "sqlserver", "EXEC sp_executesql N'CREATE TABLE dbo.t (a int)'"},
 		{"a prepared SELECT", "postgres", "PREPARE p AS SELECT 1"},
+		{"a column added to a foreign table", "postgres", "ALTER FOREIGN TABLE remote_users ADD COLUMN email text"},
 		{"a column named call", "postgres", "ALTER TABLE t ADD COLUMN call int"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

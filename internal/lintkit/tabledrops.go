@@ -111,6 +111,48 @@ func TableDrops(dialect string, w []string) []TableDrop {
 	return append(drops, movedRows(w)...)
 }
 
+// PutsKeyBack reports whether another clause of the ALTER TABLE w adds the key
+// back that drop takes away: a primary key, or a foreign key or a CHECK of the
+// same name. MySQL has no other way to give a key a new option than `DROP
+// PRIMARY KEY, ADD PRIMARY KEY (id) KEY_BLOCK_SIZE=8`. The clause that drops a
+// key does not say what it was over, so a key added back over other columns is
+// for the comparison of the two schemas to rate.
+func PutsKeyBack(w []string, drop TableDrop) bool {
+	if drop.Kind != DropsKey || slices.Contains(w[drop.At:ClauseEnd(w, drop.At)], "CASCADE") {
+		return false
+	}
+	kind := w[drop.At]
+	dropped, _, _ := IdentifierAt(w, w, SkipIfExists(w, keyKindEnd(w, drop.At)))
+	return slices.ContainsFunc(ClauseStarts(w), func(start int) bool {
+		if !HasWordPrefix(w[start:], "ADD") {
+			return false
+		}
+		at := start + 1
+		var added TableReference
+		if HasWordPrefix(w[at:], "CONSTRAINT") {
+			at++
+			if keyKindEnd(w, at) == at {
+				added, at, _ = IdentifierAt(w, w, at)
+			}
+		}
+		return keyKindEnd(w, at) > at && w[at] == kind && (kind == "PRIMARY" || added.Normalized == dropped.Normalized) &&
+			!HasWordSeq(w[at:ClauseEnd(w, at)], "NOT", "ENFORCED")
+	})
+}
+
+// keyKindEnd is the index behind the words at at that name the kind of a key,
+// PRIMARY KEY, FOREIGN KEY or CHECK, and at where no such words stand.
+func keyKindEnd(w []string, at int) int {
+	switch {
+	case HasWordPrefix(w[at:], "PRIMARY", "KEY"), HasWordPrefix(w[at:], "FOREIGN", "KEY"):
+		return at + 2
+	case HasWordPrefix(w[at:], "CHECK"):
+		return at + 1
+	default:
+		return at
+	}
+}
+
 // movedRows lists the clauses of the ALTER TABLE w that hand rows to another
 // table. Measured on SQL Server 2022: after `ALTER TABLE users SWITCH TO z`
 // users holds no row, and dropping z then drops the rows.
@@ -187,7 +229,7 @@ func dropClause(w []string, at int, unnamedTTL bool) []TableDrop {
 		return []TableDrop{{Kind: DropsPartition, At: SkipIfExists(w, at+1)}}
 	case word == "SYSTEM":
 		return []TableDrop{{Kind: DropsHistory, At: at + 1}}
-	case word == "CHECK", HasWordPrefix(w[at:], "FOREIGN", "KEY"), HasWordPrefix(w[at:], "PRIMARY", "KEY"):
+	case keyKindEnd(w, at) > at:
 		return []TableDrop{{Kind: DropsKey, At: at}}
 	case slices.Contains(otherDrops, word):
 		return nil

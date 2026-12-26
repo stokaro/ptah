@@ -1266,13 +1266,16 @@ func removalReason(statement *lintext.Statement, target string) string {
 	case lintkit.UnforcesRowSecurity(words):
 		return noForceReason
 	}
-	if drops := lintkit.TableDrops(target, words); len(drops) > 0 {
-		return tableDropReasons[drops[0].Kind]
+	altering := foreignTableAsTable(words)
+	for _, drop := range lintkit.TableDrops(target, altering) {
+		if !lintkit.PutsKeyBack(altering, drop) {
+			return tableDropReasons[drop.Kind]
+		}
 	}
 	switch {
 	case lintkit.DropsDomainConstraint(words):
 		return tableDropReasons[lintkit.DropsConstraint]
-	case lintkit.DropsNotNull(words):
+	case lintkit.DropsNotNull(altering):
 		return "DROP NOT NULL removes an existing data protection"
 	case lintkit.RemovesEnumValue(words):
 		return "removing an enum value can invalidate existing rows"
@@ -1285,6 +1288,16 @@ func removalReason(statement *lintext.Statement, target string) string {
 	default:
 		return ""
 	}
+}
+
+// foreignTableAsTable returns the words of an ALTER FOREIGN TABLE without
+// FOREIGN: its clauses are those of an ALTER TABLE. Any other statement keeps
+// its words.
+func foreignTableAsTable(words []string) []string {
+	if !lintkit.HasWordPrefix(words, "ALTER", "FOREIGN", "TABLE") {
+		return words
+	}
+	return slices.Concat(words[:1], words[2:])
 }
 
 // removedRowsReasons are why a statement that removes rows no condition of its
