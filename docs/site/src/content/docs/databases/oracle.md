@@ -380,9 +380,16 @@ column still using it.
 The cleanup plan `ptah db drop-all` reports is the cleanup's own list: every
 table, view, materialized view, sequence, synonym, trigger, type and domain
 the account owns, Ptah's revision tables included, each with the statement the
-cleanup runs, in the order it runs them. A materialized view keeps its rows
-in a table of its own name, and that table goes with the view rather than as
-a drop of its own.
+cleanup runs, in the order it runs them.
+
+Oracle keeps some objects in tables of their own and lists them beside yours:
+the table a materialized view holds its rows in, a materialized view log
+(`MLOG$_<table>`), the storage of a nested table column, the overflow segment
+and the mapping table of an index-organized table, and the tables behind a
+domain index or a vector index. Such a table comes and goes with its object. So
+no plan, inspection or cleanup names it, and a grant on it is left as it is. A
+table a materialized view was made of with `ON PREBUILT TABLE` is yours: Oracle
+keeps it when the view is dropped, and `db drop-all` drops it after the view.
 
 ## Column collations
 

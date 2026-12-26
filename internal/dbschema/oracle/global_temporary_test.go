@@ -29,9 +29,9 @@ func globalTemporaryCatalog(query string, _ []driver.NamedValue) (dbtest.QueryRe
 	folded := strings.ToLower(query)
 	switch {
 	case strings.Contains(folded, "from all_tables t"):
-		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "COMMENTS", "TEMPORARY"}, Rows: [][]driver.Value{
-			{"GTT", " ", "Y"},
-			{"T1", " ", "N"},
+		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "COMMENTS", "TEMPORARY", "KEPT"}, Rows: [][]driver.Value{
+			{"GTT", " ", "Y", "N"},
+			{"T1", " ", "N", "N"},
 		}}, nil
 	case strings.Contains(folded, "from all_tab_cols c") && strings.Contains(folded, "c.data_default"):
 		return dbtest.QueryResult{

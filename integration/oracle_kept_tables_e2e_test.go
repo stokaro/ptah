@@ -1,0 +1,103 @@
+//go:build integration
+
+package integration_test
+
+import (
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
+	"ptah.run/internal/dbtarget"
+)
+
+// oracleKeptTables creates the tables Oracle keeps for another object: the
+// storage of a nested table column, a materialized view log, the overflow
+// segment and the mapping table of an index-organized table, and the container
+// of a materialized view. PRE is a user's table a materialized view was made
+// of. The storage sorts after its parent, as the parent of a plan's drop does.
+var oracleKeptTables = []string{
+	"CREATE TYPE tags_t AS TABLE OF VARCHAR2(30)",
+	"CREATE TABLE a_docs (id NUMBER(10) PRIMARY KEY, tags tags_t) NESTED TABLE tags STORE AS z_tags",
+	"CREATE MATERIALIZED VIEW LOG ON a_docs WITH PRIMARY KEY",
+	"CREATE TABLE iot (id NUMBER(10) PRIMARY KEY, a VARCHAR2(20), b VARCHAR2(2000)) ORGANIZATION INDEX INCLUDING a OVERFLOW",
+	"CREATE TABLE iotm (id NUMBER(10) PRIMARY KEY, a VARCHAR2(20)) ORGANIZATION INDEX MAPPING TABLE",
+	"CREATE TABLE plain (id NUMBER(10) PRIMARY KEY)",
+	"CREATE TABLE pre (id NUMBER(10))",
+	"CREATE MATERIALIZED VIEW pre ON PREBUILT TABLE AS SELECT id FROM plain",
+	"CREATE MATERIALIZED VIEW mvd AS SELECT id FROM plain",
+	"CREATE SEQUENCE s_last",
+}
+
+// TestDropAllOracleKeptTablesE2E empties an account that holds tables Oracle
+// keeps for another object. Each goes with the object it belongs to, so the
+// cleanup lists none of them, and the table a materialized view was made of
+// is dropped after the view. Listed on their own, the DROP TABLE of the first
+// that is gone answers ORA-00942, and what follows it stays.
+func TestDropAllOracleKeptTablesE2E(t *testing.T) {
+	c := qt.New(t)
+	account := newOracleRoutineAccountWithPrivileges(c, "CREATE TYPE, CREATE SEQUENCE, CREATE MATERIALIZED VIEW")
+	runOracleStatements(c, account, oracleKeptTables)
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+	dropped := clirun.Run(c, clirun.Ptah, options, "db", "drop-all", "--db-url", account.url, "--auto-approve")
+
+	c.Assert(dropped.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", dropped.Stdout, dropped.Stderr))
+	c.Assert(oracleTexts(c, account.owner, "SELECT object_type || ' ' || object_name FROM user_objects ORDER BY 1"), qt.HasLen, 0)
+}
+
+// TestSchemaApplyOracleKeptTablesE2E reads an account that holds tables Oracle
+// keeps for another object. A plan for a file that declares the tables the
+// user made names none of the others.
+func TestSchemaApplyOracleKeptTablesE2E(t *testing.T) {
+	c := qt.New(t)
+	account := newOracleRoutineAccountWithPrivileges(c, "CREATE MATERIALIZED VIEW")
+	runOracleStatements(c, account, []string{
+		"CREATE TABLE docs (id NUMBER(10) PRIMARY KEY, n NUMBER(10))",
+		"CREATE MATERIALIZED VIEW LOG ON docs WITH PRIMARY KEY",
+		"GRANT SELECT ON MLOG$_DOCS TO " + account.role,
+	})
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
+	declared := writeDeclaredSchema(c, "CREATE TABLE docs (id NUMBER(10) PRIMARY KEY, n NUMBER(10));\n")
+
+	planned := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--schema-file", declared, "--dry-run")
+	inspected := clirun.Run(c, clirun.Ptah, options, "schema", "inspect", "--db-url", account.url, "--format", "sql")
+
+	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
+	c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))
+	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "MLOG$")
+}
+
+// TestSchemaApplyOracleVectorIndexTablesE2E reads an account whose vector
+// index keeps its data in tables of its own, which the catalog marks in no
+// column and lists beside the user's.
+func TestSchemaApplyOracleVectorIndexTablesE2E(t *testing.T) {
+	c := qt.New(t)
+	account := newOracleRoutineAccountOn(c, dbtarget.OracleAdmin23, "CREATE SEQUENCE")
+	runOracleStatements(c, account, []string{
+		"CREATE TABLE docs (id NUMBER(10) PRIMARY KEY, v VECTOR(3, FLOAT32))",
+		"CREATE VECTOR INDEX docs_v ON docs (v) ORGANIZATION NEIGHBOR PARTITIONS DISTANCE COSINE",
+	})
+	c.Assert(oracleTexts(c, account.owner, "SELECT COUNT(*) FROM user_tables WHERE table_name LIKE 'VECTOR$DOCS_V$%'"), qt.DeepEquals, []string{"2"})
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+	planned := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--schema-file",
+		writeDeclaredSchema(c, "CREATE TABLE docs (id NUMBER(10) PRIMARY KEY, v VECTOR(3, FLOAT32));\n"), "--dry-run")
+	dropped := clirun.Run(c, clirun.Ptah, options, "db", "drop-all", "--db-url", account.url, "--auto-approve")
+
+	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
+	c.Assert(planned.Stdout, qt.Not(qt.Contains), "VECTOR$")
+	c.Assert(dropped.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", dropped.Stdout, dropped.Stderr))
+	c.Assert(oracleTexts(c, account.owner, "SELECT object_name FROM user_objects"), qt.HasLen, 0)
+}
+
+// runOracleStatements runs statements in a session of the account.
+func runOracleStatements(c *qt.C, account oracleRoutineAccount, statements []string) {
+	c.Helper()
+	for _, statement := range statements {
+		_, err := account.owner.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("statement: %s", statement))
+	}
+}

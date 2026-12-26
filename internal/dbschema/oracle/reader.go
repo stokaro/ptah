@@ -29,6 +29,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/internal/builtindialects"
 	lockbuiltin "ptah.run/internal/dblockext/builtin"
 	"ptah.run/internal/oraclecollation"
 	"ptah.run/internal/readscope"
@@ -134,7 +135,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		StoredNames: true,
 	}
 
-	tables, temporary, err := r.readTables(ctx)
+	tables, undescribed, err := r.readTables(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: read tables: %w", err)
 	}
@@ -165,7 +166,10 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// table of the user's.
 	schema = revisiontable.WithoutTables(schema, revisiontable.IsNative)
 	schema = revisiontable.WithoutTables(schema, isLockTable)
-	schema = withoutGlobalTemporaryTables(schema, r.schema, temporary)
+	schema = revisiontable.WithoutTables(schema, func(table string) bool {
+		return slices.Contains(undescribed.kept, table)
+	})
+	schema = withoutGlobalTemporaryTables(schema, r.schema, undescribed.temporary)
 	if err := r.readPhysicalAttributes(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: read physical attributes: %w", err)
 	}
@@ -199,7 +203,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	if err := r.readRolesInto(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: %w", err)
 	}
-	markGlobalTemporaryGrants(schema, temporary)
+	markUndescribedGrants(schema, slices.Concat(undescribed.temporary, undescribed.kept))
 
 	if r.caps.Has(capability.DomainTypes) {
 		if err := r.readDomains(ctx, schema); err != nil {
@@ -288,54 +292,68 @@ func isLockTable(table string) bool {
 }
 
 const tableQuery = `
-SELECT t.table_name, NVL(c.comments, ' '), t.temporary
+SELECT t.table_name, NVL(c.comments, ' '), t.temporary,
+       CASE WHEN ` + builtindialects.OracleKeptTable + ` THEN 'Y' ELSE 'N' END
 FROM all_tables t
 LEFT JOIN all_tab_comments c
        ON c.owner = t.owner AND c.table_name = t.table_name
 WHERE t.owner = :1
-  AND NOT EXISTS (
-        SELECT 1 FROM all_mviews m
-        WHERE m.owner = t.owner AND m.container_name = t.table_name)
+  AND NOT ` + builtindialects.OracleViewContainer + `
   AND t.dropped = 'NO'
 ORDER BY t.table_name`
 
-// readTables reads the schema's tables with their columns, and names the
-// global temporary tables among them, which ALL_TABLES lists with TEMPORARY
-// 'Y'; see [withoutGlobalTemporaryTables].
-func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, []string, error) {
+// tableKinds names the tables of ALL_TABLES the read does not describe.
+type tableKinds struct {
+	// temporary are the global temporary tables, which ALL_TABLES lists with
+	// TEMPORARY 'Y'; see [withoutGlobalTemporaryTables].
+	temporary []string
+	// kept are the tables Oracle keeps for another object of the schema
+	// ([builtindialects.OracleKeptTable]). They come and go with that object, so the read
+	// leaves them out with their indexes and constraints.
+	kept []string
+}
+
+// readTables reads the schema's tables with their columns, and names the ones
+// among them that the read does not describe. A table Oracle keeps for another
+// object is only named.
+func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, tableKinds, error) {
 	rows, err := r.db.QueryContext(ctx, tableQuery, r.schema)
 	if err != nil {
-		return nil, nil, err
+		return nil, tableKinds{}, err
 	}
 	defer rows.Close()
 
 	var tables []catalog.Table
-	var temporary []string
+	var kinds tableKinds
 	for rows.Next() {
 		var table catalog.Table
-		var comment, isTemporary string
-		if err := rows.Scan(&table.Name, &comment, &isTemporary); err != nil {
-			return nil, nil, err
+		var comment, isTemporary, isKept string
+		if err := rows.Scan(&table.Name, &comment, &isTemporary, &isKept); err != nil {
+			return nil, tableKinds{}, err
+		}
+		if isKept == "Y" {
+			kinds.kept = append(kinds.kept, table.Name)
+			continue
 		}
 		table.Type = "TABLE"
 		table.Comment = strings.TrimSpace(comment)
 		tables = append(tables, table)
 		if isTemporary == "Y" {
-			temporary = append(temporary, table.Name)
+			kinds.temporary = append(kinds.temporary, table.Name)
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return nil, tableKinds{}, err
 	}
 
 	columns, err := r.readColumns(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, tableKinds{}, err
 	}
 	for i := range tables {
 		tables[i].Columns = columns[tables[i].Name]
 	}
-	return tables, temporary, nil
+	return tables, kinds, nil
 }
 
 // globalTemporaryReason is what a report prints after the name of a global
@@ -377,14 +395,15 @@ func withoutGlobalTemporaryTables(schema *catalog.Database, account string, temp
 	})
 }
 
-// markGlobalTemporaryGrants marks a grant on one of the global temporary
-// tables named temporary as a grant on an object the read does not describe.
-// Unmarked, a grant on such a table that the declaration leaves out is planned
-// as a REVOKE, although the declaration cannot name the table at all.
-func markGlobalTemporaryGrants(schema *catalog.Database, temporary []string) {
+// markUndescribedGrants marks a grant on one of tables, which the read leaves
+// out, as a grant on an object the read does not describe. Unmarked, a grant
+// on such a table that the declaration leaves out is planned as a REVOKE,
+// although the declaration cannot name the table at all: one on a global
+// temporary table, or on the log a remote materialized view refreshes from.
+func markUndescribedGrants(schema *catalog.Database, tables []string) {
 	for i := range schema.Grants {
 		grant := &schema.Grants[i]
-		if grant.ObjectType == "TABLE" && slices.Contains(temporary, grant.ObjectName) {
+		if grant.ObjectType == "TABLE" && slices.Contains(tables, grant.ObjectName) {
 			grant.UndescribedObject = true
 		}
 	}
