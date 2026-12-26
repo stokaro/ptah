@@ -124,3 +124,40 @@ func TestIndexes_EachExpressionKeyIsComparedInTheServersSpelling(t *testing.T) {
 		})
 	}
 }
+
+// TestIndexesWithSemantics_ATextTheServerPrintsIsKept compares an index with
+// the text a server printed for it, which the server prints in another way when
+// it reads it again: PostgreSQL 18 casts a varchar array as a whole and then
+// each of its elements. The two texts are one, so the answer is not asked.
+func TestIndexesWithSemantics_ATextTheServerPrintsIsKept(t *testing.T) {
+	const printed = "((b)::text = ANY ((ARRAY['x'::character varying])::text[]))"
+	const again = "((b)::text = ANY (ARRAY[('x'::character varying)::text]))"
+	held := &catalog.Database{
+		Tables:  []catalog.Table{{Name: "t", Schema: "public"}},
+		Indexes: []catalog.Index{{Name: "idx", TableName: "t", Schema: "public", Condition: printed, Parts: []catalog.IndexPart{{Expr: printed}}}},
+	}
+	for _, test := range []struct {
+		name, declared string
+		want           []string
+	}{
+		{name: "the text of the server", declared: printed, want: make([]string, 0)},
+		{name: "another text", declared: "b = 'y'", want: []string{"idx"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			diff := &difftypes.SchemaDiff{}
+			desired := &schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "T", Name: "t", Schema: "public"}},
+				Indexes: []schemamodel.Index{{
+					StructName: "T", Name: "idx", Condition: test.declared, Parts: []schemamodel.IndexPart{{Expr: test.declared}},
+				}},
+			}
+
+			compare.IndexesWithSemantics(desired, held, diff, platform.Postgres, indexSemantics(),
+				map[string]config.IndexExpression{indexKey("idx"): {Expressions: []string{again}, Predicate: again, Resolved: true}},
+				capability.Postgres17(), builtinRules(c, platform.Postgres), nil)
+
+			c.Assert(indexNames(diff.IndexAdditions()), qt.DeepEquals, test.want)
+		})
+	}
+}

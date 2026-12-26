@@ -111,6 +111,25 @@ func TestAnUnchangedIndexPlansNothingE2E(t *testing.T) {
 	}
 }
 
+// TestAPredicateTheServerPrintsAnewE2E compares a database with itself and with
+// the SQL its inspection writes. The server prints the predicate with a cast of
+// the whole list, and where it reads that text it prints a cast of each
+// element, so its answer about the text is not the text it holds.
+func TestAPredicateTheServerPrintsAnewE2E(t *testing.T) {
+	c := qt.New(t)
+	held := databaseBuiltFrom(c, "CREATE TABLE t (id int PRIMARY KEY, b varchar(20));\nCREATE INDEX i ON t (id) WHERE b IN ('x', 'y');\n")
+	inspected := runPtahIn(c, "schema", "inspect", "--db-url", held, "--format", "sql")
+	c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
+	file := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(file, []byte(inspected.Stdout), 0o600), qt.IsNil)
+
+	itself := runPtahIn(c, "schema", "diff", "--from", held, "--to", held)
+	planned := runPtahIn(c, "schema", "apply", "--db-url", held, "--schema-file", file, "--dry-run")
+
+	c.Assert(itself.Stdout, qt.Equals, "Schemas are synced, no changes to be made.\n", historyComment(itself))
+	c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(planned))
+}
+
 // TestAGoModelKeepsThePayloadOfAKeyE2E writes Go models for a database whose
 // primary key and UNIQUE have an INCLUDE list, and plans them against the same
 // database: a plan here would drop the lists.
