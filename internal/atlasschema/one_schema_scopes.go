@@ -2,11 +2,16 @@ package atlasschema
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/schemaprep"
 )
@@ -53,7 +58,14 @@ func placeToScope(fromState, toState atlassource.State, dialect string) (atlasso
 	if !readAtOneSchema(fromState) {
 		return toState, nil
 	}
-	return placeInScope(fromState.DefaultSchema, toState, dialect)
+	placed, err := placeInScope(fromState.DefaultSchema, toState, dialect)
+	if err != nil {
+		return atlassource.State{}, err
+	}
+	if placed.Schema, err = WithCurrentPlacement(placed.Schema, fromState.DB, placed.PlacedIn, dialect); err != nil {
+		return atlassource.State{}, err
+	}
+	return placed, nil
 }
 
 // readAtOneSchema reports whether state was read from a database, or replayed
@@ -77,15 +89,134 @@ func placeInScope(scope string, desired atlassource.State, dialect string) (atla
 		desired.Schema = placed
 		return desired, nil
 	}
-	placed, err := schemaprep.RenameSchema(desired.Schema, read, scope)
+	placed, err := schemaprep.RenameSchema(withoutCreatedState(desired.Schema, read, dialect), read, scope)
 	if err != nil {
 		return atlassource.State{}, fmt.Errorf("compare schema %q with schema %q: %w", read, scope, err)
 	}
 	if placed.FeatureObjects, placed.FeatureCoverage, err = featuresInScope(placed.FeatureObjects, placed.FeatureCoverage, read, scope, dialect); err != nil {
 		return atlassource.State{}, fmt.Errorf("compare schema %q with schema %q: %w", read, scope, err)
 	}
-	desired.Schema = placed
+	desired.Schema, desired.PlacedIn = placed, scope
 	return desired, nil
+}
+
+// WithCurrentPlacement returns desired with what current, the read of the target
+// it is compared with, says about two facts that belong to the database rather
+// than to its schema scope. scope is [atlassource.State.PlacedIn], and an empty
+// one, which is a desired state that keeps its schemas, returns desired as it
+// is.
+//
+// An extension the target has installed stays in the schema it is in. The
+// source has it in the schema that was read, or in a third one, for reasons of
+// its own, and a move breaks each object of the target that finds the
+// extension's types and functions where they are. An extension the target lacks
+// is created in scope.
+//
+// The rights a new database gives PUBLIC on its default schema stay where scope
+// is that schema and current holds them. The source has no word on them: a
+// schema somebody created starts with none.
+func WithCurrentPlacement(
+	desired *schemamodel.Database, current *catalog.Database, scope, dialect string,
+) (*schemamodel.Database, error) {
+	if desired == nil || current == nil || scope == "" {
+		return desired, nil
+	}
+	installed := make(map[objectidentity.Key]string)
+	observed, err := current.FeatureObjects.All()
+	if err != nil {
+		return nil, err
+	}
+	for _, object := range observed {
+		if value, ok := object.Value.(schemaext.SchemaInstallation); ok {
+			installed[object.Ref.Key()] = value.InstalledSchema()
+		}
+	}
+	kept := *desired
+	objects, err := desired.FeatureObjects.All()
+	if err != nil {
+		return nil, err
+	}
+	for _, object := range objects {
+		schema := installed[object.Ref.Key()]
+		renamer, ok := object.Value.(schemaext.SchemaRenamer)
+		if !ok || schema == "" || schema == scope {
+			continue
+		}
+		object.Ref, object.Value = renamer.WithSchemaRenamed(object.Ref, scope, schema)
+		if kept.FeatureObjects, err = kept.FeatureObjects.Replace(object); err != nil {
+			return nil, fmt.Errorf("keep %s in schema %q: %w", object.Ref.Path(), schema, err)
+		}
+	}
+	kept.Grants = append(slices.Clone(desired.Grants), createdRightsLeftOut(desired, current, scope, dialect)...)
+	return &kept, nil
+}
+
+// createdRightsLeftOut is a grant for each right the server gives PUBLIC on the
+// default schema of every database it creates, which current holds on scope and
+// desired says nothing about.
+func createdRightsLeftOut(desired *schemamodel.Database, current *catalog.Database, scope, dialect string) []schemamodel.Grant {
+	described, _ := platform.Lookup(dialect)
+	if scope != described.DefaultSchema {
+		return nil
+	}
+	declared := func(privilege string) bool {
+		return slices.ContainsFunc(slices.Concat(desired.Grants, desired.RevokedGrants), func(grant schemamodel.Grant) bool {
+			return grant.OnSchema == scope && strings.EqualFold(grant.Role, publicRole) && slices.Contains(grant.Privileges, privilege)
+		})
+	}
+	var left []schemamodel.Grant
+	for _, grant := range current.Grants {
+		if grant.ObjectType == "SCHEMA" && grant.ObjectName == scope && strings.EqualFold(grant.Role, publicRole) && !grant.WithOption &&
+			createdRight(described.Conversion, grant.Privilege) && !declared(grant.Privilege) {
+			left = append(left, schemamodel.Grant{Role: publicRole, OnSchema: scope, Privileges: []string{grant.Privilege}})
+		}
+	}
+	return left
+}
+
+// publicRole is the grantee that stands for every role.
+const publicRole = "PUBLIC"
+
+// createdRight reports whether the server gives PUBLIC privilege on the default
+// schema of every database it creates. The descriptor names no release, so
+// CREATE, which PostgreSQL 14 and earlier give as well, is read as granted.
+func createdRight(given descriptor.Conversion, privilege string) bool {
+	return given.DefaultSchemaUsage && privilege == "USAGE" || given.DefaultSchemaCreate && privilege == "CREATE"
+}
+
+// withoutCreatedState is database without what the server gives the default
+// schema of every database it creates, where read is that schema: the rights of
+// PUBLIC on it and its comment, which a read reports beside what somebody
+// granted. Nobody declared them, and as declarations they open the schema of
+// the current side to every role: `--url ...?search_path=a` and
+// `--to ...?search_path=public` of two databases whose objects are equal plan
+// GRANT USAGE ON SCHEMA "a" TO PUBLIC and the comment "standard public schema".
+func withoutCreatedState(database *schemamodel.Database, read, dialect string) *schemamodel.Database {
+	described, _ := platform.Lookup(dialect)
+	if read != described.DefaultSchema {
+		return database
+	}
+	given := described.Conversion
+	kept := *database
+	kept.Schemas = slices.Clone(database.Schemas)
+	for i := range kept.Schemas {
+		if kept.Schemas[i].Name == read && kept.Schemas[i].Comment == given.DefaultSchemaComment {
+			kept.Schemas[i].Comment = ""
+		}
+	}
+	kept.Grants = nil
+	for _, grant := range database.Grants {
+		if grant.OnSchema == read && !grant.WithOption && strings.EqualFold(grant.Role, publicRole) {
+			grant.Privileges = slices.DeleteFunc(slices.Clone(grant.Privileges), func(privilege string) bool {
+				return createdRight(given, privilege)
+			})
+			if len(grant.Privileges) == 0 {
+				continue
+			}
+		}
+		kept.Grants = append(kept.Grants, grant)
+	}
+	return &kept
 }
 
 // featuresInScope is objects and what the source knows of them with each name

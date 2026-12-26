@@ -274,6 +274,11 @@ type State struct {
 	// objects of the other schemas, and stands for no object of another default
 	// schema.
 	AtRequestedSchemas bool
+	// PlacedIn is the schema of the current side the objects of a source read at
+	// one schema were placed in, where the two schemas differ
+	// ([ptah.run/internal/atlasschema.PlaceInCurrentScope]). Empty where each
+	// object keeps its schema.
+	PlacedIn string
 	// IdentifierSemantics is the identifier rules the server of a database
 	// source resolved, among them the schema its unqualified names are in,
 	// and nil for every other source. A comparison that holds no connection

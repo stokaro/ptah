@@ -1484,6 +1484,12 @@ schema `b` in the target is outside the run. `schema diff` compares two such
 URLs the same way, and so does `migrate diff`, whose current side is the schema
 the dev URL reads.
 
+Two facts of the database are not contents of the schema, and the plan leaves
+them alone. Every PostgreSQL database is created with `USAGE` for `PUBLIC` and a
+comment on `public`, so comparing `public` with `a` neither grants the right on
+`a` nor revokes it on `public`. An extension the target has installed stays in
+its schema.
+
 :::caution
 The text of a view, a routine, a default and a check is planned as the source
 holds it. A function of schema `b` that reads `b.users`, or that sets

@@ -214,3 +214,43 @@ func readScopeValue(c *qt.C, database, query string) string {
 	c.Assert(db.QueryRowContext(c.Context(), query).Scan(&value), qt.IsNil)
 	return value
 }
+
+// createdPublic is what a new database gives its schema public, an extension in
+// it, and one table in each of two schemas.
+const createdPublic = `CREATE SCHEMA a; CREATE EXTENSION hstore SCHEMA public;
+CREATE TABLE a.users (id int PRIMARY KEY, h public.hstore); CREATE TABLE public.users (id int PRIMARY KEY, h public.hstore);`
+
+// createdPublicReadBack is whether PUBLIC may use each schema, the comment of
+// each, and the schema of the extension.
+const createdPublicReadBack = `SELECT concat_ws(' ', has_schema_privilege('public', 'a', 'USAGE'), has_schema_privilege('public', 'public', 'USAGE'),
+COALESCE(obj_description('a'::regnamespace, 'pg_namespace'), 'none'), COALESCE(obj_description('public'::regnamespace, 'pg_namespace'), 'none'),
+(SELECT extnamespace::regnamespace FROM pg_extension WHERE extname = 'hstore'))`
+
+// TestSchemaApplyBetweenPublicAndAnotherSchemaE2E compares the schema a of one
+// database with public of an equal one, and the reverse. The rights of PUBLIC on
+// public and its comment come with every database, so neither side declared
+// them, and the extension stays where the target has it. Taken for the contents
+// of public, they open a to every role and break what uses public.hstore, and
+// their absence in a closes public.
+func TestSchemaApplyBetweenPublicAndAnotherSchemaE2E(t *testing.T) {
+	for _, binary := range twoScopesPrograms {
+		for _, scopes := range []struct{ target, source string }{{target: "a", source: "public"}, {target: "public", source: "a"}} {
+			t.Run(binary.name+"/target "+scopes.target, func(t *testing.T) {
+				c := qt.New(t)
+				target, source := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
+				declaredSchemaExec(c, target, createdPublic)
+				declaredSchemaExec(c, source, createdPublic)
+				targetURL, sourceURL := planE2ESearchPath(c, target, scopes.target), planE2ESearchPath(c, source, scopes.source)
+
+				applied := clirun.Run(c, binary.program, clirun.Options{Dir: c.TempDir()}, "schema", "apply",
+					binary.urlFlag, targetURL, "--to", sourceURL, "--auto-approve")
+				compared := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "diff", "--from", targetURL, "--to", sourceURL)
+
+				c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+				c.Assert(applied.Stdout, qt.Contains, "Schema is synced, no changes to be made", historyComment(applied))
+				c.Assert(compared.Stdout, qt.Equals, "Schemas are synced, no changes to be made.\n", historyComment(compared))
+				c.Assert(readScopeValue(c, target, createdPublicReadBack), qt.Equals, "f t none standard public schema public")
+			})
+		}
+	}
+}

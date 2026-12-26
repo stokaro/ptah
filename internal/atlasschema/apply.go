@@ -624,6 +624,8 @@ type placedDesired struct {
 	// read is what the desired schema was converted from where the source is a
 	// database, and nil for a source that declares its objects.
 	read *catalog.Database
+	// placedIn is [atlassource.State.PlacedIn].
+	placedIn string
 	// naming is what the names were placed by.
 	naming desiredNaming
 	// unqualified holds the tables and sequences the source named without a
@@ -669,7 +671,7 @@ func loadPlacedDesiredApplySchema(
 	if len(problems) != 0 {
 		return placedDesired{}, &planrefusal.DeclarationError{Err: errors.New(problems[0].String())}
 	}
-	return placedDesired{database: desired, read: loaded.read, naming: naming, unqualified: unqualified}, nil
+	return placedDesired{database: desired, read: loaded.read, placedIn: loaded.placedIn, naming: naming, unqualified: unqualified}, nil
 }
 
 // baselineCurrentState is the read state with what a rehearsal baseline left
@@ -735,6 +737,10 @@ func computeApplyPlan(
 		return applyComputation{}, err
 	}
 	read, err := applyCurrentState(ctx, conn, opts.Schemas, placed.database)
+	if err != nil {
+		return applyComputation{}, err
+	}
+	placed.database, err = WithCurrentPlacement(placed.database, read.current, placed.placedIn, conn.Info().Dialect)
 	if err != nil {
 		return applyComputation{}, err
 	}
@@ -1310,6 +1316,8 @@ type loadedDesired struct {
 	schema *schemamodel.Database
 	// read is [placedDesired.read].
 	read *catalog.Database
+	// placedIn is [placedDesired.placedIn].
+	placedIn string
 }
 
 // declaredDesired is the result of a source that declares its objects.
@@ -1449,7 +1457,7 @@ func loadDesiredApplySchema(
 			return loadedDesired{}, err
 		}
 	}
-	loaded := loadedDesired{schema: state.Schema}
+	loaded := loadedDesired{schema: state.Schema, placedIn: state.PlacedIn}
 	if state.Kind == atlassource.KindDatabase {
 		loaded.read = state.DB
 	}

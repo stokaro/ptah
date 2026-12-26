@@ -263,3 +263,60 @@ func TestPlaceInCurrentScope_FeaturesThatNameASchema(t *testing.T) {
 	c.Assert(must.Must(got.Schema.FeatureObjects.All()), qt.DeepEquals, must.Must(objects("prod").All()))
 	c.Assert(must.Must(desired.Schema.FeatureObjects.All()), qt.DeepEquals, must.Must(objects("stage").All()))
 }
+
+// TestPlaceInCurrentScope_LeavesOutWhatEveryDatabaseHasOnPublic reads public in
+// the schema prod. USAGE for PUBLIC and the comment come with each new database,
+// and what somebody granted beside them moves with the schema.
+func TestPlaceInCurrentScope_LeavesOutWhatEveryDatabaseHasOnPublic(t *testing.T) {
+	c := qt.New(t)
+	desired := atlassource.State{
+		Kind: atlassource.KindDatabase, DB: &catalog.Database{}, DefaultSchema: "public",
+		Schema: &schemamodel.Database{
+			Schemas: []schemamodel.Schema{{Name: "public", Comment: "standard public schema"}},
+			Grants: []schemamodel.Grant{
+				{Role: "PUBLIC", OnSchema: "public", Privileges: []string{"USAGE"}},
+				{Role: "PUBLIC", OnSchema: "public", Privileges: []string{"CREATE", "USAGE"}},
+				{Role: "app", OnSchema: "public", Privileges: []string{"USAGE"}},
+			},
+		},
+	}
+
+	got, err := atlasschema.PlaceInCurrentScope(catalog.ServerInfo{Dialect: platform.Postgres, Schema: "prod", URL: "postgres://localhost/db?search_path=prod"}, desired)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.PlacedIn, qt.Equals, "prod")
+	c.Assert(got.Schema.Schemas, qt.DeepEquals, []schemamodel.Schema{{Name: "prod"}})
+	c.Assert(got.Schema.Grants, qt.DeepEquals, []schemamodel.Grant{
+		{Role: "PUBLIC", OnSchema: "prod", Privileges: []string{"CREATE"}},
+		{Role: "app", OnSchema: "prod", Privileges: []string{"USAGE"}},
+	})
+	c.Assert(desired.Schema.Grants, qt.HasLen, 3)
+}
+
+// TestWithCurrentPlacement keeps an installed extension in the schema the target
+// has it in and the rights a new database gives PUBLIC on public, and creates an
+// extension the target lacks in the scope of the run.
+func TestWithCurrentPlacement(t *testing.T) {
+	c := qt.New(t)
+	extension := func(name, schema string) schemaext.Object {
+		return must.Must(pgextension.DesiredObject(pgextension.Ref(name), pgextension.DesiredExtension{Schema: schema}))
+	}
+	desired := &schemamodel.Database{FeatureObjects: must.Must(schemaext.NewObjects(extension("hstore", "public"), extension("citext", "public")))}
+	current := &catalog.Database{
+		FeatureObjects: must.Must(schemaext.NewObjects(must.Must(pgextension.ObservedObject(pgextension.Ref("hstore"), pgextension.ObservedExtension{Schema: "ext", Version: "1.8"})))),
+		Grants: []catalog.Grant{
+			{Role: "PUBLIC", ObjectType: "SCHEMA", ObjectName: "public", Privilege: "USAGE"},
+			{Role: "app", ObjectType: "SCHEMA", ObjectName: "public", Privilege: "USAGE"},
+		},
+	}
+
+	got, err := atlasschema.WithCurrentPlacement(desired, current, "public", platform.Postgres)
+	c.Assert(err, qt.IsNil)
+	kept, err := atlasschema.WithCurrentPlacement(desired, current, "", platform.Postgres)
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(must.Must(got.FeatureObjects.All()), qt.DeepEquals,
+		must.Must(must.Must(schemaext.NewObjects(extension("hstore", "ext"), extension("citext", "public"))).All()))
+	c.Assert(got.Grants, qt.DeepEquals, []schemamodel.Grant{{Role: "PUBLIC", OnSchema: "public", Privileges: []string{"USAGE"}}})
+	c.Assert(kept, qt.Equals, desired)
+}

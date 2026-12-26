@@ -397,7 +397,7 @@ func generateDiff(
 	}
 	selection := comparisonSelection{
 		exclusion: exclusion, inclusion: prepared.inclusion, info: info,
-		declared: desiredState.Schema, desiredNaming: desiredNaming, shared: shared,
+		declared: desiredState.Schema, desiredNaming: desiredNaming, shared: shared, placedIn: desiredState.PlacedIn,
 	}
 	desired, err := selection.filterDesired(ctx, desiredState.Schema, opts.Runtime.Selections(), schemas)
 	if err != nil {
@@ -902,6 +902,10 @@ func compareReplayedState(
 	// replay are its environment, not something the directory built; see
 	// [devclean.Baseline.WithoutEnvironment].
 	replayed = baseline.WithoutEnvironment(replayed, devclean.DeclaredEnvironment(desired))
+	desired, err = atlasschema.WithCurrentPlacement(desired, replayed, selection.placedIn, replayConn.Info().Dialect)
+	if err != nil {
+		return replayedComparison{}, err
+	}
 	// A dev database a docker block provisioned holds its starting point too,
 	// which the directory did not create either.
 	desiredCatalog, err := goschematodb.ToDBSchema(ctx, desired, replayConn.Info().Dialect, selected)
@@ -968,6 +972,8 @@ type comparisonSelection struct {
 	declared      *schemamodel.Database
 	desiredNaming atlasfilter.Naming
 	shared        sharedSchema
+	// placedIn is [atlassource.State.PlacedIn] of the desired state.
+	placedIn string
 }
 
 // desiredAgainst is the desired state the comparison with replayed selects
