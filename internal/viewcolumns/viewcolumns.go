@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"ptah.run/internal/lexer"
 )
 
 // ErrUnreadableSelectList marks a body whose SELECT list this package declines
@@ -106,11 +108,9 @@ func (i selectItem) expressionEnd() (int, error) {
 	if len(i.tokens) == 0 {
 		return 0, fmt.Errorf("%w: a select item is empty", ErrUnreadableSelectList)
 	}
-	for at, token := range i.tokens {
-		if token.Value == "*" && token.depth == 0 && (at == 0 || i.tokens[at-1].Value == ".") {
-			return 0, fmt.Errorf("%w: an item is a star, which expands to a number of columns the declaration cannot count",
-				ErrUnreadableSelectList)
-		}
+	if i.expands() {
+		return 0, fmt.Errorf("%w: an item is a star, which expands to a number of columns the declaration cannot count",
+			ErrUnreadableSelectList)
 	}
 	at := slices.IndexFunc(i.tokens, func(token listToken) bool { return token.depth == 0 && token.is("AS") })
 	if at >= 0 {
@@ -121,6 +121,26 @@ func (i selectItem) expressionEnd() (int, error) {
 		return i.tokens[at-1].End, nil
 	}
 	return i.bareAliasStart()
+}
+
+// expands reports whether the item is a star that stands for several columns:
+// `*`, `t.*`, or one of them with a modifier such as ClickHouse's EXCEPT. A star
+// that an operator follows is a single value, the whole row, as in `t.*::text`
+// and `t.* IS NOT NULL`.
+func (i selectItem) expands() bool {
+	at := 0
+	for at+2 < len(i.tokens) && i.tokens[at+1].Value == "." {
+		at += 2
+	}
+	if star := i.tokens[at]; star.Type != lexer.TokenOperator || star.Value != "*" {
+		return false
+	}
+	if at == 0 || at+1 == len(i.tokens) {
+		return true
+	}
+	next := i.tokens[at+1]
+	word := strings.ToUpper(next.Value)
+	return next.Type != lexer.TokenOperator && (!next.word() || !infixWords[word] && !rowTests[word])
 }
 
 // bareAliasStart is the end of the item's expression where the item has no AS.
@@ -137,30 +157,22 @@ func (i selectItem) bareAliasStart() (int, error) {
 	reader := expressionReader{body: i.body, tokens: i.tokens}
 	known := reader.expression()
 	alias := i.tokens[last]
-	if known && reader.at == len(i.tokens) || !alias.names() || !i.canFollow(last-1) || reader.unitless && alias.unit() {
+	if known && reader.at == len(i.tokens) || last == 0 || !alias.names() || !i.tokens[last-1].endsOperand() || reader.unitless && alias.unit() {
 		return end, nil
 	}
-	if !known || reader.at != last || alias.word() && expressionWords[strings.ToUpper(alias.Value)] {
+	if !known || reader.at != last || alias.word() && belongsToExpression(alias.Value) {
 		return 0, fmt.Errorf("%w: cannot tell the expression from its alias in %q; write AS before the alias, or put the expression in parentheses",
 			ErrUnreadableSelectList, i.text(i.tokens))
 	}
 	return i.tokens[last-1].End, nil
 }
 
-// canFollow reports whether an alias can follow the token at. After an operator
-// the next name is its operand.
-func (i selectItem) canFollow(at int) bool {
-	if at < 0 {
-		return false
-	}
-	token := i.tokens[at]
-	word := strings.ToUpper(token.Value)
-	switch {
-	case token.quoted(), token.Value == ")", token.Value == "]":
-		return true
-	default:
-		return token.word() && !infixWords[word] && !prefixWords[word] && !token.is("IS") && !token.is("COLLATE")
-	}
+// belongsToExpression reports a word that is no alias wherever it stands: an
+// operator, and a word this reader has a rule for only in some places, so one
+// that is left over is a rule it lacks.
+func belongsToExpression(word string) bool {
+	word = strings.ToUpper(word)
+	return infixWords[word] || openingWords[word] || expressionWords[word]
 }
 
 // isAliasIdentifier accepts one unquoted or quoted SQL identifier after AS.
