@@ -238,6 +238,42 @@ func TestPlannersRefuseTheDropsAModeLeavesUndecidedE2E(t *testing.T) {
 	}
 }
 
+// TestDerivedRollbackRefusesTheDropsAModeLeavesUndecidedE2E derives a rollback
+// from the comparison of the target with the shadow database, which holds what
+// the earlier migrations make: nothing. The target holds a table and a view no
+// migration made. With `schemas = false` the rollback leaves them alone.
+func TestDerivedRollbackRefusesTheDropsAModeLeavesUndecidedE2E(t *testing.T) {
+	runs := []struct {
+		name, mode string
+		wantExit   int
+		wantStderr string
+	}{
+		{name: "undecided", mode: schemaModeUndecided, wantExit: 2, wantStderr: "the schema mode leaves drops undecided"},
+		{name: "roles only", mode: schemaModeRolesOnly},
+	}
+	for _, run := range runs {
+		t.Run(run.name, func(t *testing.T) {
+			c := qt.New(t)
+			database, shadow := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
+			declaredSchemaExec(c, database, "CREATE TABLE keep (id int PRIMARY KEY); INSERT INTO keep VALUES (1); CREATE VIEW vw AS SELECT id FROM keep;")
+			dir := schemaModeProject(c, database, run.mode, "")
+			c.Assert(os.Mkdir(filepath.Join(dir, "migrations"), 0o700), qt.IsNil)
+			for _, direction := range []string{"up", "down"} {
+				c.Assert(os.WriteFile(filepath.Join(dir, "migrations", "0000000001_first."+direction+".sql"), []byte("SELECT 1;\n"), 0o600), qt.IsNil)
+			}
+			migrated := runPtahIn(c, "migrations", "up", "--db-url", database, "--migrations-dir", filepath.Join(dir, "migrations"))
+			c.Assert(migrated.ExitCode, qt.Equals, 0, historyComment(migrated))
+
+			rolled := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir}, "migrations", "down", "--config", "atlas.hcl", "--env", "e",
+				"--shadow-db", shadow, "--migrations-dir", "migrations", "--target", "0", "--plan", "--confirm")
+
+			c.Assert(rolled.ExitCode, qt.Equals, run.wantExit, historyComment(rolled))
+			c.Assert(rolled.Stderr, qt.Contains, run.wantStderr)
+			c.Assert(readScopeValue(c, database, "SELECT count(*)::text FROM vw"), qt.Equals, "1")
+		})
+	}
+}
+
 // TestSchemaCleanTakesOwnedSequencesAModeLeavesOutE2E cleans tables with a
 // serial column, an identity column and an OWNED BY sequence under `objects =
 // false`, which leaves every sequence out. PostgreSQL drops an owned sequence
