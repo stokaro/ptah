@@ -2539,7 +2539,10 @@ password in only when it sends the statement:
 PostgreSQL refuses the statement as written, so a migration file run without
 Ptah sets no other password. Ptah writes a value only after `PASSWORD` in
 `CREATE ROLE` or `ALTER ROLE`, and refuses a statement that names such a
-variable anywhere else. Two roles whose names give one variable, such as `App`
+variable anywhere else. Write the reference without quotes in a migration. In
+quotes, `PASSWORD '$PTAH_SECRET_PASSWORD_APP'` is a string to the server, and
+the role's password would be that text, which anyone can build from the role's
+name. Ptah refuses such a statement before it sends it. Two roles whose names give one variable, such as `App`
 and `app`, are refused.
 
 When the server's answer to such a statement quotes the password it was sent,

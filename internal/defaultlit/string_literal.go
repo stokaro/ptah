@@ -8,6 +8,13 @@ import (
 	"ptah.run/internal/lexer"
 )
 
+// PostgreSQLString returns the contents of text when it is one string literal of
+// PostgreSQL in any of its spellings: '...', E'...', U&'...' or a dollar-quoted
+// string. ok is false for any other text.
+func PostgreSQLString(text string) (contents string, ok bool) {
+	return plainString(text)
+}
+
 // plainString reads text as one PostgreSQL string literal and returns its
 // contents: a quoted string, where a doubled quote stands for one quote; an
 // escape string, E'...', with its backslash escapes decoded; a Unicode escape
