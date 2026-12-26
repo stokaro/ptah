@@ -1672,11 +1672,12 @@ ones that never read the flag. A value is checked field by field as CSV, so
 field: an empty name and an empty value are both accepted, because both are
 accepted there.
 
-`PTAH_VAR` carries the same rule and the same sentence, since the value reaches
-the same check:
+`PTAH_VAR` carries the same rule. The refusal names the environment variable and
+the position of the field, and does not repeat the value: a flag stands on the
+command line already, and a variable is where a job keeps a password.
 
 ```text
-Error: invalid argument "novalue" for "--var" flag: variables must be format as key=value, got: "novalue"
+Error: PTAH_VAR: field 1 of variable override 1 is not name=value; an override is a CSV record
 ```
 
 It also carries the same scope. `schema test` forwards to a native runner, and

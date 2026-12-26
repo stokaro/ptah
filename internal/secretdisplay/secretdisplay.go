@@ -4,6 +4,7 @@ package secretdisplay
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -95,10 +96,7 @@ func secretValues(env, args, known []string) []string {
 		if !ok {
 			continue
 		}
-		if isSensitiveKey(key, value) {
-			addSecret(values, value)
-		}
-		addURLSecrets(values, value)
+		addNamedSecrets(values, key, value)
 	}
 	for idx, arg := range args {
 		key, value, hasValue := option(arg)
@@ -108,8 +106,8 @@ func secretValues(env, args, known []string) []string {
 			value = args[idx+1]
 			hasValue = true
 		}
-		if hasValue && isSensitiveKey(key, value) {
-			addSecret(values, value)
+		if hasValue {
+			addNamedSecrets(values, key, value)
 		}
 		addURLSecrets(values, arg)
 	}
@@ -155,10 +153,7 @@ func userNames(env, args []string) []string {
 // addressUsers is the user of raw where it is an address, which
 // [addURLSecrets] reads the secrets of too.
 func addressUsers(raw string) []string {
-	if !strings.Contains(raw, "://") {
-		return nil
-	}
-	return dburldisplay.Users(raw)
+	return dburldisplay.Users(dburldisplay.SecretAddress(raw))
 }
 
 func option(arg string) (key, value string, hasValue bool) {
@@ -171,19 +166,69 @@ func option(arg string) (key, value string, hasValue bool) {
 // setting of an address hides a variable a loader reads it from. PWD and OLDPWD
 // name the working directories the shell keeps: taken for a secret, the working
 // directory would be taken out of every path a program writes.
+//
+// The name of a variable is made of words, so it tells more than the name of a
+// setting does: GITHUB_PAT is a personal access token and PATCH_LEVEL is not,
+// and AUTH_HEADER holds what a request authenticates with, where AUTH_TYPE,
+// AUTH_URL and SSH_AUTH_SOCK do not.
 func isSensitiveKey(key, value string) bool {
 	if strings.EqualFold(key, "PWD") || strings.EqualFold(key, "OLDPWD") {
 		return false
 	}
-	return secretmask.IsSecretParameter(key, value)
+	if secretmask.IsSecretParameter(key, value) {
+		return true
+	}
+	words := nameWords(key)
+	if len(words) == 0 || secretmask.IsFlagValue(value) {
+		return false
+	}
+	switch words[len(words)-1] {
+	case "pat", "passphrase", "auth", "authorization":
+		return true
+	case "header":
+		return slices.Contains(words, "auth") || slices.Contains(words, "authorization")
+	}
+	return false
 }
 
+// nameWords are the words of the name of a variable or an option, in lower case.
+func nameWords(name string) []string {
+	return strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+}
+
+// headerCredentials are the credentials of an Authorization header, after the
+// name of the scheme.
+var headerCredentials = regexp.MustCompile(`(?i)\b(?:basic|bearer|token|apikey)\s+(\S+)$`)
+
+// addNamedSecrets adds what value, that of a variable or an option named key,
+// holds: the value itself where the name says it is a secret, and the
+// credentials of an Authorization header without the name of their scheme; the
+// key that a Sentry DSN gives as its user; and the secrets of an address.
+func addNamedSecrets(values map[string]struct{}, key, value string) {
+	if isSensitiveKey(key, value) {
+		addSecret(values, value)
+		if header := headerCredentials.FindStringSubmatch(value); header != nil {
+			addSecret(values, header[1])
+		}
+	}
+	if slices.Contains(nameWords(key), "dsn") {
+		if parsed, err := url.Parse(value); err == nil && parsed.User != nil && (parsed.Scheme == "http" || parsed.Scheme == "https") {
+			addSecret(values, parsed.User.Username())
+		}
+	}
+	addURLSecrets(values, value)
+}
+
+// addURLSecrets adds the secrets of raw where it is an address: a URL, a
+// go-sql-driver DSN or a keyword/value connection string.
 func addURLSecrets(values map[string]struct{}, raw string) {
+	for _, secret := range dburldisplay.Secrets(dburldisplay.SecretAddress(raw)) {
+		addSecret(values, secret)
+	}
 	if !strings.Contains(raw, "://") {
 		return
-	}
-	for _, secret := range dburldisplay.Secrets(raw) {
-		addSecret(values, secret)
 	}
 	parsed, err := atlasurl.Parse(raw)
 	if err == nil && parsed.Scheme != "" && parsed.User != nil {

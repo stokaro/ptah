@@ -2,6 +2,7 @@ package atlashcl
 
 import (
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -92,11 +93,7 @@ func ParseVarOverrides(vars []string) (map[string]cty.Value, error) {
 	for idx, raw := range vars {
 		fields, err := csv.NewReader(strings.NewReader(raw)).Read()
 		if err != nil {
-			which := fmt.Sprintf("variable override %d", idx+1)
-			if name := varOverrideName.FindStringSubmatch(raw); name != nil {
-				which = fmt.Sprintf("the override of variable %q", name[1])
-			}
-			return nil, fmt.Errorf("parse %s: %w; %s", which, err, varOverrideRule)
+			return nil, fmt.Errorf("parse %s: %w; %s", unreadableOverride(raw, idx, err), err, varOverrideRule)
 		}
 		for field, assignment := range fields {
 			name, text, ok := strings.Cut(assignment, "=")
@@ -114,6 +111,31 @@ func ParseVarOverrides(vars []string) (map[string]cty.Value, error) {
 		}
 	}
 	return overrides, nil
+}
+
+// unreadableOverride says which part of raw, the override at idx, the CSV reader
+// refused with err: the variable by its name in the first field, and a later
+// field by its position. What stands before a "=" there may be the rest of a
+// value that holds a comma.
+func unreadableOverride(raw string, idx int, err error) string {
+	before := 0
+	if refused, ok := errors.AsType[*csv.ParseError](err); ok && refused.Line == 1 {
+		for at := range min(refused.Column-1, len(raw)) {
+			if raw[at] != ',' {
+				continue
+			}
+			if fields, prefixErr := csv.NewReader(strings.NewReader(raw[:at])).Read(); prefixErr == nil {
+				before = len(fields)
+			}
+		}
+	}
+	if before > 0 {
+		return fmt.Sprintf("field %d of variable override %d", before+1, idx+1)
+	}
+	if name := varOverrideName.FindStringSubmatch(raw); name != nil {
+		return fmt.Sprintf("the override of variable %q", name[1])
+	}
+	return fmt.Sprintf("variable override %d", idx+1)
 }
 
 func appendVarValue(existing, value cty.Value) cty.Value {

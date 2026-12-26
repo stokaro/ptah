@@ -32,6 +32,10 @@ env "local" {
 	}{
 		{name: "a double quote in the environment", args: args, env: []string{`PTAH_VAR=login=Zq7K"k9L%m`},
 			want: `error: parse the override of variable "login": parse error on line 1, column 11: bare " in non-quoted-field; `},
+		{name: "a double quote after another variable", args: args, env: []string{`PTAH_VAR=a=1,login=Zq7K"k9L%m`},
+			want: `error: parse field 2 of variable override 1: parse error on line 1, column 15: bare " in non-quoted-field; `},
+		{name: "a double quote after a comma in the value", args: args, env: []string{`PTAH_VAR=login=other,Zq7K=k9L"x`},
+			want: `error: parse field 2 of variable override 1: parse error on line 1, column 21: bare " in non-quoted-field; `},
 		{name: "a comma in the environment", args: args, env: []string{"PTAH_VAR=login=Zq7K,k9L/m"},
 			want: "error: field 2 of variable override 1 is not name=value; "},
 		{name: "a comma in the flag", args: append([]string{"--var", "login=Zq7K@x,k9L m"}, args...),
