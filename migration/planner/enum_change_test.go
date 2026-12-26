@@ -139,6 +139,12 @@ func TestGenerateSchemaDiffSQL_RebuildsAnEnumAroundWhatUsesIt_HappyPath(t *testi
 			Constraints: []catalog.Constraint{{Name: "ck", TableName: "t", Type: "CHECK", CheckClause: &notC}}},
 			want: []string{renameLevel, createLevel, `ALTER TABLE "t" DROP CONSTRAINT IF EXISTS "ck";`, convertLevel,
 				`ALTER TABLE "t" ADD CONSTRAINT "ck" CHECK ((l <> 'b'::level));`, dropLevel}},
+		{name: "an array and a value in the default", desired: declaredLevel([]string{"a", "b"},
+			schemamodel.Field{StructName: "T", Name: "many", Type: "level[]", Nullable: true, DefaultExpr: "'{a}'"}),
+			current: &catalog.Database{Tables: []catalog.Table{heldLevel("t", catalog.Column{Name: "many", DataType: "ARRAY", UDTName: "_level", ColumnType: "level[]",
+				IsNullable: "YES", ColumnDefault: new("'{a}'::level[]"), OrdinalPosition: 3})}},
+			want: []string{renameLevel, createLevel, convertLevel, `ALTER TABLE "t" ALTER COLUMN "many" DROP DEFAULT;`,
+				`ALTER TABLE "t" ALTER COLUMN "many" TYPE level[] USING "many"::text[]::level[];`, `ALTER TABLE "t" ALTER COLUMN "many" SET DEFAULT '{a}';`, dropLevel}},
 		{name: "a partition is converted with its parent", desired: declaredLevel([]string{"a", "b"}),
 			current: &catalog.Database{Tables: []catalog.Table{heldLevel("t"), partition}},
 			want:    []string{renameLevel, createLevel, convertLevel, `DROP TABLE IF EXISTS "t1" CASCADE;`, dropLevel}},
@@ -188,6 +194,62 @@ func TestGenerateSchemaDiffSQL_RefusesAnEnumItCannotConvert_FailurePath(t *testi
 			c.Assert(got, qt.HasLen, 0)
 		})
 	}
+}
+
+// TestGenerateSchemaDiffSQL_RefusesAnEnumARoutineOrAKeyUses_FailurePath pins the
+// refusal for a routine whose signature names the enum and for a foreign key,
+// whose two columns would have different types while the first is converted.
+func TestGenerateSchemaDiffSQL_RefusesAnEnumARoutineOrAKeyUses_FailurePath(t *testing.T) {
+	desired := declaredLevel([]string{"a", "b"})
+	desired.Functions = []schemamodel.Function{{Name: "f", Parameters: "x level[]", Returns: "integer", Language: "sql", Body: "SELECT 1"}}
+	keyed := declaredLevel([]string{"a", "b"})
+	keyed.Constraints = []schemamodel.Constraint{{StructName: "T", Name: "t_l_fkey", Type: "FOREIGN KEY", Table: "t", Columns: []string{"l"}, ForeignTable: "p", ForeignColumn: "l"}}
+	tests := []struct {
+		name    string
+		desired *schemamodel.Database
+		current *catalog.Database
+		want    string
+	}{
+		{name: "a routine", desired: desired, want: `(?s).*: function f; .*`, current: &catalog.Database{
+			Functions: []catalog.Function{{Name: "f", Parameters: "x level[]", Returns: "integer", Language: "sql", Body: "SELECT 1", Volatility: "VOLATILE", Security: "INVOKER", Kind: "FUNCTION"}},
+		}},
+		{name: "a foreign key", desired: keyed, want: `(?s).*foreign key t_l_fkey of table t.*`, current: &catalog.Database{
+			Constraints: []catalog.Constraint{{Name: "t_l_fkey", TableName: "t", Type: "FOREIGN KEY", ColumnName: "l", ColumnNames: []string{"l"},
+				ForeignTable: new("p"), ForeignColumn: new("l"), ForeignColumns: []string{"l"}}},
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			test.current.Tables = []catalog.Table{heldLevel("t")}
+			test.current.Enums = []catalog.Enum{{Name: "level", Values: []string{"a", "b", "c"}}}
+
+			got, err := enumPlan(c, test.desired, test.current)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(got, qt.HasLen, 0)
+		})
+	}
+}
+
+// TestGenerateSchemaDiffSQL_KeepsTheOldEnumsNameWithinTheLimit pins the name the
+// old type has while its columns are converted. The server cuts a name at 63
+// bytes, and a cut suffix would give the old type the name of the new one.
+func TestGenerateSchemaDiffSQL_KeepsTheOldEnumsNameWithinTheLimit(t *testing.T) {
+	c := qt.New(t)
+	name := strings.Repeat("é", 31) + "z"
+	desired := declaredLevel([]string{"a"})
+	desired.Enums[0].Name, desired.Fields[1].Type = name, `"`+name+`"`
+	table := heldLevel("t")
+	table.Columns[1].UDTName = name
+	current := &catalog.Database{Tables: []catalog.Table{table}, Enums: []catalog.Enum{{Name: name, Values: []string{"a", "b"}}}}
+
+	got, err := enumPlan(c, desired, current)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got[0], qt.Equals, `ALTER TYPE "`+name+`" RENAME TO "`+strings.Repeat("é", 26)+`__ptah_old";`)
+	c.Assert(got[len(got)-1], qt.Equals, `DROP TYPE "`+strings.Repeat("é", 26)+`__ptah_old";`)
 }
 
 // TestGenerateSchemaDiffSQL_RebuildsAnEnumADroppedDomainUses_HappyPath is the

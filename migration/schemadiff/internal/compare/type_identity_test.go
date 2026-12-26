@@ -8,6 +8,28 @@ import (
 	"ptah.run/config"
 )
 
+// TestQualifiedTypeName_ACatalogNameKeepsItsDot pins that a name the catalog
+// reports beside its schema is one name: a dot in it separates nothing.
+func TestQualifiedTypeName_ACatalogNameKeepsItsDot(t *testing.T) {
+	tests := []struct {
+		name, declared, schema string
+		changes                int
+	}{
+		{name: "the name in quotes", declared: `"level.v"`, schema: "s"},
+		{name: "the name in quotes with its schema", declared: `"s"."level.v"`, schema: "s"},
+		{name: "a schema and a name", declared: "level.v", schema: "s", changes: 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			diff := qualifiedTypeDiff(test.declared, "level.v", test.schema)
+
+			c.Assert(diff.TablesModified, qt.HasLen, test.changes)
+		})
+	}
+}
+
 // TestColumnSpellings_SettlesNoTypeOfAnotherSchema pins what the server's own
 // spelling of a declared type settles. The server leaves the schema out of a
 // type its search path finds, so one word may name the declared type and the

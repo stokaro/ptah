@@ -74,6 +74,9 @@ func TestPlanTypes_HappyPath(t *testing.T) {
 	checked := &pgtype.ObservedDomain{BaseType: "text", Check: "(VALUE <> ''::text) AND (VALUE <> 'x'::text)",
 		Checks: []pgtype.DomainCheck{{Name: "t_check", Expression: "(VALUE <> ''::text)"}, {Name: "t_check1", Expression: "(VALUE <> 'x'::text)"}}}
 	everything := &pgtype.DesiredDomain{BaseType: "text", NotNull: true, Default: "it's", Checks: []pgtype.DomainCheck{{Expression: "VALUE > ''"}}, Comment: "mail"}
+	beside := &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Expression: "VALUE > 'a'"}, {Expression: "VALUE <> ''"}, {Expression: "VALUE > 'b'"}},
+		Normalized: &pgtype.NormalizedDomain{Checks: []pgtype.NormalizedExpression{{SQL: "(VALUE > 'a'::text)"}, {SQL: "(VALUE <> ''::text)"}, {SQL: "(VALUE > 'b'::text)"}}}}
+	collated := &pgtype.DesiredDomain{BaseType: "text", Collate: "C"}
 	expression := &pgtype.DesiredDomain{BaseType: "text", Default: "x", DefaultExpr: "lower('X')"}
 	integer := &pgtype.DesiredDomain{BaseType: "integer", Comment: "mail"}
 	commented := &pgtype.DesiredDomain{BaseType: "text", Comment: "mail"}
@@ -126,6 +129,18 @@ func TestPlanTypes_HappyPath(t *testing.T) {
 			Before: checked, After: &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Name: "filled", Expression: "VALUE > ''"}}}, Differs: []string{pgtype.DiffCheck}}),
 			want: []planned{{Subject: "domain t", Payload: &pgtype.AlterDomain{Target: domainTarget, DropChecks: []string{"t_check", "t_check1"},
 				AddChecks: []pgtype.DomainCheck{{Name: "filled", Expression: "VALUE > ''"}}}, Phase: typePhase, Effect: plangraph.Alter}}},
+		{name: "constraints beside one that stays, named as the server names them", change: typeChange(pgtype.DomainKind, "t", &pgtype.DomainChange{
+			Before: checked, After: beside, Differs: []string{pgtype.DiffCheck}}),
+			want: []planned{{Subject: "domain t", Payload: &pgtype.AlterDomain{Target: domainTarget, DropChecks: []string{"t_check1"},
+				AddChecks: []pgtype.DomainCheck{{Name: "t_check1", Expression: "VALUE > 'a'"}, {Name: "t_check2", Expression: "VALUE > 'b'"}}},
+				Phase: typePhase, Effect: plangraph.Alter}}},
+		{name: "a domain rebuilt with another collation", change: typeChange(pgtype.DomainKind, "t", &pgtype.DomainChange{
+			Before: text, After: collated, Differs: []string{pgtype.DiffCollate}}),
+			want: []planned{
+				{Subject: "domain t", Payload: &pgtype.Drop{Target: domainTarget, IfExists: true, Rebuild: true},
+					Notes: []string{"Recreate modified domain; drop is non-CASCADE and fails if the domain is in use"}, Phase: typePhase, Effect: plangraph.Drop},
+				{Subject: "domain t", Payload: &pgtype.CreateDomain{Target: domainTarget, BaseType: "text", Collate: "C"}, Phase: typePhase, Effect: plangraph.Create},
+			}},
 		{name: "a domain created with a named CHECK", change: typeChange(pgtype.DomainKind, "t", &pgtype.DomainChange{
 			After: &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Name: "filled", Expression: "VALUE > ''"}}}}),
 			want: []planned{{Subject: "domain t", Payload: &pgtype.CreateDomain{Target: domainTarget, BaseType: "text", Checks: []pgtype.DomainCheck{{Name: "filled", Expression: "VALUE > ''"}}}, Phase: typePhase, Effect: plangraph.Create}}},

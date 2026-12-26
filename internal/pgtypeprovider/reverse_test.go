@@ -29,6 +29,9 @@ func TestReverseTypes(t *testing.T) {
 		Checks: []pgtype.DomainCheck{{Name: "t_check", Expression: "(VALUE <> ''::text)"}}}
 	otherCheck := &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> 'a'"}}}
 	changedCheck := &pgtype.ObservedDomain{BaseType: "text", Check: "VALUE <> 'a'", Checks: []pgtype.DomainCheck{{Name: "t_check", Expression: "VALUE <> 'a'"}}}
+	twoChecks := &pgtype.ObservedDomain{BaseType: "text", Check: "a AND b", Checks: []pgtype.DomainCheck{{Name: "kept", Expression: "a"}, {Name: "old", Expression: "b"}}}
+	oneOther := &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Name: "added", Expression: "c"}, {Name: "kept", Expression: "a"}}}
+	oneOtherHeld := &pgtype.ObservedDomain{BaseType: "text", Check: "(c) AND (a)", Checks: []pgtype.DomainCheck{{Name: "added", Expression: "c"}, {Name: "kept", Expression: "a"}}}
 	a := pgtype.Attribute{Name: "a", Type: "int"}
 	b := pgtype.Attribute{Name: "b", Type: "text"}
 	cc := pgtype.Attribute{Name: "c", Type: "text"}
@@ -58,6 +61,10 @@ func TestReverseTypes(t *testing.T) {
 			Differs: []string{pgtype.DiffCheck}}),
 			want:    &pgtype.DomainChange{Before: changedCheck, After: checked.Desired(), Differs: []string{pgtype.DiffCheck}},
 			forward: changedCheck, strategy: "change the domain back to what it was"},
+		{name: "one of a domain's CHECK constraints", change: typeChange(pgtype.DomainKind, "t", &pgtype.DomainChange{Before: twoChecks, After: oneOther,
+			Differs: []string{pgtype.DiffCheck}}),
+			want:    &pgtype.DomainChange{Before: oneOtherHeld, After: twoChecks.Desired(), Differs: []string{pgtype.DiffCheck}},
+			forward: oneOtherHeld, strategy: "change the domain back to what it was"},
 		{name: "a composite type's middle attribute dropped", change: typeChange(pgtype.CompositeKind, "t", &pgtype.CompositeChange{
 			Before: abc, After: ac, Differs: []string{pgtype.DiffAttributes}, Removed: []string{"b"}}),
 			want:    &pgtype.CompositeChange{Before: ac.Observed(), After: abc.Desired(), Differs: []string{pgtype.DiffAttributes}},

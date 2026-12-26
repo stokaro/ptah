@@ -3443,8 +3443,16 @@ type through `schemaext.TypeDefiner` under the common
 `objectidentity.KindDomain`, `KindComposite` or `KindRange`, so a host
 qualifies, orders and compares by the type without importing this package.
 
+A domain declares any number of `DomainCheck` constraints, each with a name or
+with none for the one the server assigns. `NormalizedDomain` holds what a
+connected server answered about them and about the default: its spelling of an
+expression, its refusal of one, or `Unanswered`, why it judged none. The
+collation of a domain and of a composite attribute is spelled as a column's is:
+the catalog's name, or both parts quoted for one that names its schema.
+
 `DomainChange`, `CompositeChange` and `RangeChange` hold both operands and the
-attributes the comparison found different. A composite type's change also
+attributes the comparison found different. `DomainChange.CheckDelta` answers
+which constraints an in-place change drops and adds. A composite type's change also
 carries the attribute delta ALTER TYPE reaches the declaration with. A change
 that declares a type creates it for a host (`schemaext.TypeCreator`), and a drop
 removes state (`schemaext.StateRemoval`). The seven operations write CREATE
