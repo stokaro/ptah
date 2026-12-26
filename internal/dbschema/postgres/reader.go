@@ -911,6 +911,11 @@ func (r *Reader) constraintDefinitionExpr() string {
 // this a column holding those fields reads as holding all of them, a declaration of those
 // fields plans a change on every run, and one of plain `interval` over them plans none.
 //
+// A bpchar without a length is read the same way. information_schema calls it
+// character and reports no length, and the type character without a length is
+// character(1): a document that says so refuses every longer value the column
+// holds.
+//
 // The expression it replaces reads format_type inside a CASE that only an array
 // or a domain column takes. That is not enough on a currentCatalog without the
 // function: the name is resolved before any row is, so a branch no row would
@@ -934,6 +939,7 @@ func (r *Reader) formattedTypeExpr() string {
 	}
 	return `CASE WHEN data_type = 'ARRAY' OR col.domain_name IS NOT NULL
 				OR (data_type = 'USER-DEFINED' AND a.atttypmod <> -1)
+				OR (data_type = 'character' AND a.atttypmod = -1)
 				OR (data_type = 'interval' AND a.atttypmod <> -1 AND (a.atttypmod >> 16) & 32767 <> 32767)
 				THEN format_type(a.atttypid, a.atttypmod)
 				ELSE ''
@@ -1091,6 +1097,7 @@ func (r *Reader) readColumnsForSchema(ctx context.Context, schemaName string) (m
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan column: %w", err)
 		}
+		col.NumericScale = r.signedNumericScale(col.NumericScale)
 		if generatedExpression != "" {
 			col.GeneratedExpression = &generatedExpression
 			col.GeneratedKind = postgresGeneratedKind(generatedKind)
@@ -1130,6 +1137,19 @@ func (r *Reader) readColumnsForSchema(ctx context.Context, schemaName string) (m
 		return nil, err
 	}
 	return columnsByTable, nil
+}
+
+// signedNumericScale is the scale of a numeric column as it was declared.
+// PostgreSQL 15 and later take a negative scale, numeric(5,-2) for a value
+// rounded to hundreds, and keep it as an 11-bit two's complement field of the
+// type modifier. information_schema prints that field without its sign, 2046
+// for -2. No declared scale is above 1000, so a larger value is a negative one.
+func (r *Reader) signedNumericScale(reported *int) *int {
+	const signBit, fieldSize = 1024, 2048
+	if reported == nil || *reported < signBit || r.dialect == platform.CockroachDB {
+		return reported
+	}
+	return new(*reported - fieldSize)
 }
 
 // cockroachNextvalDefault is a nextval default as CockroachDB prints it: the

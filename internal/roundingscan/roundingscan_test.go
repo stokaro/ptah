@@ -32,6 +32,9 @@ func TestCondition_HappyPath(t *testing.T) {
 		{"PostgreSQL a scale", "postgres",
 			roundingscan.Change{HeldType: "numeric(8,3)", DeclaredType: "numeric(8,1)"},
 			`CAST("c" AS numeric) IS DISTINCT FROM CAST("c" AS numeric(8,1))`},
+		{"PostgreSQL a negative scale", "postgres",
+			roundingscan.Change{HeldType: "numeric(5,2)", DeclaredType: "numeric(5,-2)"},
+			`CAST("c" AS numeric) IS DISTINCT FROM CAST("c" AS numeric(5,-2))`},
 		{"PostgreSQL money", "postgres",
 			roundingscan.Change{HeldType: "money", DeclaredType: "numeric(12,1)"},
 			`CAST("c" AS numeric) IS DISTINCT FROM CAST("c" AS numeric(12,1))`},
@@ -331,6 +334,8 @@ func TestCondition_FailurePath(t *testing.T) {
 var notTypes = []string{
 	"DECIMAL(8,1)) THEN 1 END) FROM t; CREATE TABLE pwned (i int); SELECT COUNT(CASE WHEN 1 <> CAST(1 AS int",
 	"numeric(8,1); DROP TABLE prices",
+	"numeric(5,-)",
+	"numeric(5,--2)",
 	"int -- a comment",
 	"int/**/",
 	`"numeric"(8,1)`,
