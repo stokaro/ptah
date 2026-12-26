@@ -139,6 +139,27 @@ func TestMigrationsUpServerDetailsOfAForeignKeyE2E(t *testing.T) {
 	})
 }
 
+// TestMigrationsUpServerDetailsOfASensitiveStatementE2E repeats a key in a
+// statement marked `-- atlas:sensitive`. The server quotes the key in DETAIL
+// without quotes of its own, and the details show the rest of what it said.
+func TestMigrationsUpServerDetailsOfASensitiveStatementE2E(t *testing.T) {
+	c := qt.New(t)
+	f := newFailureTarget(c, dbtarget.PostgreSQL)
+	vault := f.table("vault")
+	dir := writeMigrations(c, fmt.Sprintf("CREATE TABLE %[1]s (word TEXT PRIMARY KEY);\n\n-- atlas:sensitive\n"+
+		"INSERT INTO %[1]s VALUES ('s3cr%%et/p@ss word'), ('s3cr%%et/p@ss word');\n", vault))
+
+	result, document := runMigrationsUpWithDetails(c, f.url, dir, "--server-details")
+
+	c.Assert(result.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("%s", result.Stderr))
+	_, server := decodeDetails(c, document.ServerDetails)
+	c.Assert(server["detail"], qt.Equals, "Key (word)=(***) already exists.")
+	c.Assert(server["table"], qt.Equals, vault)
+	c.Assert(result.Stderr, qt.Contains, "\n  detail: Key (word)=(***) already exists.\n")
+	c.Assert(result.Stderr, qt.Contains, "SQL: INSERT INTO "+vault+" VALUES (***)\n")
+	c.Assert(result.Stdout+result.Stderr, qt.Not(qt.Contains), "s3cr")
+}
+
 // TestMigrationsUpServerDetailsOfAHintAndPositionE2E calls a function with an
 // argument it does not take. The server answers with a HINT and a position and
 // names no object, so no object field enters the details. The position is

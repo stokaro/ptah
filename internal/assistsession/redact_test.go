@@ -143,3 +143,48 @@ func TestAppend_LeavesArgumentsThatAreNotURLsAlone(t *testing.T) {
 		})
 	}
 }
+
+// A question, an answer, a tool's result and an endpoint's error are free text,
+// and a database URL in one of them has other words around it.
+func TestAppend_FreeTextDoesNotCarryAPassword(t *testing.T) {
+	tests := []struct {
+		name string
+		// before and after are the address around the text to hide.
+		before, value, after string
+	}{
+		{name: "a plain password", before: "postgres://app:", value: "Zq7KpXk9Lm", after: "@db.prod:5432/app"},
+		{name: "reserved characters and a space", before: "postgres://app:", value: "Zq7K%x/p@ss k9Lm", after: "@db.prod:5432/app"},
+		{name: "an escaped password", before: "mysql://app:", value: "Zq7K%2F%25k9Lm", after: "@db.prod/app"},
+		{name: "a driver DSN", before: "app:", value: "Zq7K#k9Lm", after: "@tcp(db.prod:3306)/app"},
+		{name: "a secret parameter", before: "libsql://db.prod/app?authToken=", value: "Zq7Kk9Lm", after: "&tls=1"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			out := &bytes.Buffer{}
+			stream := assistsession.NewStream(out, clock(time.Date(2026, time.August, 24, 12, 0, 0, 0, time.UTC)))
+			address, shown := test.before+test.value+test.after, test.before+"***"+test.after
+			arguments, err := json.Marshal(map[string]string{"question": "is " + address + " reachable?"})
+			c.Assert(err, qt.IsNil)
+
+			c.Assert(stream.Append(assistsession.Record{
+				Kind:      assistsession.KindAnswer,
+				Text:      "Compare " + address + " with the models of bob@example.com.",
+				Arguments: arguments,
+				Result:    "refused: " + address + " is not configured",
+				Error:     "the endpoint repeated \"" + address + "\" and stopped",
+			}), qt.IsNil)
+
+			c.Assert(out.String(), qt.Not(qt.Contains), "Zq7K")
+			c.Assert(out.String(), qt.Not(qt.Contains), "k9Lm")
+			var got assistsession.Record
+			c.Assert(json.Unmarshal(out.Bytes(), &got), qt.IsNil)
+			c.Assert(got.Text, qt.Equals, "Compare "+shown+" with the models of bob@example.com.")
+			c.Assert(got.Result, qt.Equals, "refused: "+shown+" is not configured")
+			c.Assert(got.Error, qt.Equals, "the endpoint repeated \""+shown+"\" and stopped")
+			question := make(map[string]string)
+			c.Assert(json.Unmarshal(got.Arguments, &question), qt.IsNil)
+			c.Assert(question, qt.DeepEquals, map[string]string{"question": "is " + shown + " reachable?"})
+		})
+	}
+}

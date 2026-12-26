@@ -22,9 +22,10 @@ import (
 // URL worth reading back, and a mask is a string somebody eventually tries to
 // use. This is the same shape internal/preflight uses when it has to show a URL.
 //
-// Only strings that parse as a URL carrying a password are touched. Prose is
-// left exactly as it was, because a record that quietly rewrote the model's
-// arguments would misreport what Ptah was asked to do.
+// Only a password is touched: in a string that is an address, and in an address
+// a string holds between other words. Everything else is left exactly as it
+// was, because a record that quietly rewrote the model's arguments would
+// misreport what Ptah was asked to do.
 func redactCredentials(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
 		return raw
@@ -56,6 +57,9 @@ func redactValue(value any) (any, bool) {
 	switch typed := value.(type) {
 	case string:
 		cleaned := redactURL(typed)
+		if cleaned == typed {
+			cleaned = dburldisplay.FormatText(typed)
+		}
 		return cleaned, cleaned != typed
 	case []any:
 		changed := false

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -325,8 +327,8 @@ func TestOpenAICompatible_ARefusedCredentialCarriesTheProvidersReason(t *testing
 // and a CI transcript -- the disclosure stokaro/ptah#2644 closed at the
 // specification end, read back from the response end.
 //
-// Both status classes are asserted, because a rule that holds for one of them
-// is one somebody has to remember.
+// Every status class is asserted, because a rule that holds for one of them is
+// one somebody has to remember.
 func TestOpenAICompatible_AQuotedBodyNeverCarriesTheCredential(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -334,6 +336,7 @@ func TestOpenAICompatible_AQuotedBodyNeverCarriesTheCredential(t *testing.T) {
 	}{
 		{name: "unauthorized", status: http.StatusUnauthorized},
 		{name: "a bad request", status: http.StatusBadRequest},
+		{name: "an error inside a success", status: http.StatusOK},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -357,6 +360,70 @@ func TestOpenAICompatible_AQuotedBodyNeverCarriesTheCredential(t *testing.T) {
 			c.Assert(err.Error(), qt.Contains, "Incorrect API key provided: [redacted]")
 		})
 	}
+}
+
+// An error object inside a success is quoted like an error body: on one line
+// and up to the same length.
+func TestOpenAICompatible_AnErrorInsideASuccessIsOneShortLine(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv("PTAH_2641_TOKEN", "")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"error":{"message":"overloaded ` + strings.Repeat("x", 500) + `\nsecond line"}}`))
+	}))
+	c.Cleanup(server.Close)
+	provider, err := embedprovider.NewOpenAICompatible(embedprovider.OpenAICompatibleOptions{
+		Name: "test", BaseURL: server.URL + "/v1", Model: "test-model",
+	})
+	c.Assert(err, qt.IsNil)
+
+	_, err = provider.Embed(c.Context(), []string{"first"})
+
+	c.Assert(err, qt.ErrorIs, embedprovider.ErrProvider)
+	c.Assert(err, qt.ErrorMatches, `embedding provider reported an error: 127.0.0.1:\d+: overloaded x{189}…`)
+}
+
+// The rows go to the endpoint the operator approved. A 307 or a 308 repeats the
+// body at the new address, so a redirect to another origin is refused before
+// the text is sent again.
+func TestOpenAICompatible_RefusesARedirectToAnotherOrigin(t *testing.T) {
+	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			c := qt.New(t)
+			c.Setenv("PTAH_2641_TOKEN", "s3cr%et/p@ss word")
+			var received atomic.Int32
+			other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { received.Add(1) }))
+			c.Cleanup(other.Close)
+			provider := credentialledEndpoint(c, func(w http.ResponseWriter, request *http.Request) {
+				http.Redirect(w, request, other.URL+"/v1/embeddings?sig=s3cret", status)
+			})
+
+			_, err := provider.Embed(c.Context(), []string{"a row's text"})
+
+			c.Assert(err, qt.ErrorIs, embedprovider.ErrProvider)
+			c.Assert(err, qt.ErrorMatches, `embedding provider reported an error: redirect refused: `+
+				`http://127.0.0.1:\d+ redirects to another origin, `+other.URL+`; configure that address if it is the one to use`)
+			c.Assert(received.Load(), qt.Equals, int32(0))
+		})
+	}
+}
+
+func TestOpenAICompatible_FollowsARedirectInsideTheOrigin(t *testing.T) {
+	c := qt.New(t)
+	c.Setenv("PTAH_2641_TOKEN", "s3cr%et/p@ss word")
+	var token string
+	mux := http.NewServeMux()
+	mux.Handle("/v1/embeddings", http.RedirectHandler("/v2/embeddings", http.StatusPermanentRedirect))
+	mux.HandleFunc("/v2/embeddings", func(w http.ResponseWriter, request *http.Request) {
+		token = request.Header.Get("Authorization")
+		answer(w, []int{0}, [][]float32{{1, 2}})
+	})
+	provider := credentialledEndpoint(c, mux.ServeHTTP)
+
+	result, err := provider.Embed(c.Context(), []string{"a row's text"})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Vectors, qt.HasLen, 1)
+	c.Assert(token, qt.Equals, "Bearer s3cr%et/p@ss word")
 }
 
 // A token too short to take out of every word of a body is taken out where the

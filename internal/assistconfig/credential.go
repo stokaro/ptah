@@ -25,22 +25,20 @@ type credentialRef struct {
 // A bare value is refused rather than treated as a literal key. Accepting one
 // would make `credential: sk-...` work, and the first person it works for has
 // put their key in a file they will later paste into an issue.
+//
+// The refusal repeats no part of the value, for the same reason: it is the key
+// in the case that matters most, and the text before a colon is part of it.
 func parseCredentialRef(raw string) (credentialRef, error) {
 	kind, value, found := strings.Cut(raw, ":")
-	if !found {
+	if !found || kind != CredentialEnv && kind != CredentialFile {
 		return credentialRef{}, fmt.Errorf(
-			"%w: %q is not a reference; write env:NAME or file:PATH. "+
-				"Ptah does not accept a key in configuration",
-			ErrCredential, raw)
-	}
-	switch kind {
-	case CredentialEnv, CredentialFile:
-	default:
-		return credentialRef{}, fmt.Errorf(
-			"%w: unknown reference kind %q; want env or file", ErrCredential, kind)
+			"%w: the value of credential is not a reference; write env:NAME or file:PATH. "+
+				"Ptah does not accept a key in configuration, and does not repeat the value here",
+			ErrCredential)
 	}
 	if value == "" {
-		return credentialRef{}, fmt.Errorf("%w: %q names nothing", ErrCredential, raw)
+		return credentialRef{}, fmt.Errorf(
+			"%w: credential is %s: and names nothing; write env:NAME or file:PATH", ErrCredential, kind)
 	}
 	return credentialRef{kind: kind, value: value}, nil
 }
@@ -75,7 +73,7 @@ func resolveCredential(raw string, opts Options) (string, error) {
 	case CredentialFile:
 		return readCredentialFile(ref.value)
 	}
-	return "", fmt.Errorf("%w: unknown reference kind %q", ErrCredential, ref.kind)
+	return "", fmt.Errorf("%w: want env or file", ErrCredential)
 }
 
 // readCredentialFile reads a credential from disk, refusing one other users can

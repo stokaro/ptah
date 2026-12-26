@@ -30,6 +30,7 @@ import (
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/cli/internal/valuerounding"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/dispatchwitness"
 	"ptah.run/internal/errorkind"
@@ -386,7 +387,7 @@ func runSchemaApplyWithLockSession(
 		fmt.Fprintln(run.human, "Schema apply completed successfully.")
 	}
 	run.evidence.Completed = outcome
-	run.evidence.Err = err
+	run.evidence.Err = dburldisplay.RedactRecordedError(cmd.Context(), err)
 	run.evidence.ApplyLog = run.log.Report()
 	if writeErr := document.write(atlasschema.NewApplyReport(run.evidence)); writeErr != nil && err == nil {
 		err = writeErr

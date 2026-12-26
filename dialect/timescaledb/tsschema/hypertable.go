@@ -2,6 +2,9 @@ package tsschema
 
 import (
 	"fmt"
+	"math"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"ptah.run/core/objectidentity"
@@ -24,15 +27,15 @@ import (
 type DesiredHypertable struct {
 	// Column is the range dimension: the column chunks are cut on.
 	Column string `json:"column"`
-	// ChunkInterval is the width of one chunk, written the way PostgreSQL
-	// spells an interval -- `7 days`, `1 hour`. Empty requests TimescaleDB's
+	// ChunkInterval is the width of one chunk, written as a PostgreSQL interval
+	// -- `7 days`, `1 hour`, `01:30:00`, `1 month`. Empty requests TimescaleDB's
 	// own default, which is 7 days for a timestamptz column, and is never
 	// compared against the interval a server reports.
 	//
-	// It is a string rather than a duration because the server's own spelling
-	// is what `timescaledb_information.dimensions` reports back, and a
-	// declaration that had to be converted to compare would differ from the
-	// catalog on every run.
+	// It stays a string because the server's spelling is what
+	// `timescaledb_information.dimensions` reports back. A comparison reads both
+	// spellings as the same interval (see [SamePartitioning]), so `1 hour` and
+	// the server's `01:00:00` agree.
 	ChunkInterval string `json:"chunk_interval,omitempty"`
 	// IfNotExists renders `if_not_exists => TRUE`, which turns the server's
 	// `table "x" is already a hypertable` error into a skipped notice.
@@ -128,15 +131,153 @@ func (v *DesiredHypertable) Observed() (*ObservedHypertable, error) {
 // the observation describes.
 //
 // The column is compared without letter case, the way PostgreSQL folds an
-// unquoted column name. An empty declared interval always matches: it takes
+// unquoted column name. The interval is compared as an interval, not as text:
+// `1 hour`, `01:00:00` and `60 minutes` are one interval, and so are `1 week`
+// and `7 days`. An empty declared interval always matches: it takes
 // TimescaleDB's own default, and comparing it against the interval the catalog
 // reports would plan a change on every run for a declaration that asked for
 // whatever the server chose.
 func SamePartitioning(declared *DesiredHypertable, observed *ObservedHypertable) bool {
 	sameColumn := strings.EqualFold(strings.TrimSpace(declared.Column), strings.TrimSpace(observed.Column))
-	sameInterval := strings.TrimSpace(declared.ChunkInterval) == "" ||
-		strings.EqualFold(strings.TrimSpace(declared.ChunkInterval), strings.TrimSpace(observed.ChunkInterval))
+	sameInterval := strings.TrimSpace(declared.ChunkInterval) == "" || sameChunkInterval(declared.ChunkInterval, observed.ChunkInterval)
 	return sameColumn && sameInterval
+}
+
+// sameChunkInterval reports whether two spellings name the same interval. Each
+// is read into microseconds the way TimescaleDB counts a chunk: a month is 30
+// days, a year is 360 days, and a day is 24 hours. A spelling that is not an
+// interval this reader recognizes falls back to comparing its text without
+// letter case, which refuses a real difference instead of accepting one it
+// cannot read.
+func sameChunkInterval(declared, observed string) bool {
+	left, leftErr := parseChunkInterval(declared)
+	right, rightErr := parseChunkInterval(observed)
+	if leftErr != nil || rightErr != nil {
+		return strings.EqualFold(strings.TrimSpace(declared), strings.TrimSpace(observed))
+	}
+	return left == right
+}
+
+const (
+	microsPerSecond = 1_000_000
+	microsPerMinute = 60 * microsPerSecond
+	microsPerHour   = 60 * microsPerMinute
+	microsPerDay    = 24 * microsPerHour
+	microsPerMonth  = 30 * microsPerDay
+	microsPerYear   = 12 * microsPerMonth
+)
+
+// intervalUnits maps the lower-case names PostgreSQL accepts to the length of
+// one unit in microseconds. A plural is found by dropping a trailing `s`, so
+// `hours` and `mons` need no entry.
+var intervalUnits = map[string]int64{
+	"microsecond": 1, "usec": 1, "us": 1,
+	"millisecond": 1000, "msec": 1000, "ms": 1000,
+	"second": microsPerSecond, "sec": microsPerSecond, "s": microsPerSecond,
+	"minute": microsPerMinute, "min": microsPerMinute, "m": microsPerMinute,
+	"hour": microsPerHour, "hr": microsPerHour, "h": microsPerHour,
+	"day": microsPerDay, "d": microsPerDay,
+	"week": 7 * microsPerDay, "w": 7 * microsPerDay,
+	"month": microsPerMonth, "mon": microsPerMonth,
+	"year": microsPerYear, "yr": microsPerYear, "y": microsPerYear,
+	"decade": 10 * microsPerYear, "dec": 10 * microsPerYear,
+	"century": 100 * microsPerYear, "cent": 100 * microsPerYear, "c": 100 * microsPerYear,
+	"millennium": 1000 * microsPerYear, "mil": 1000 * microsPerYear,
+}
+
+// amountAndUnit splits a field written without a space, such as `1h` or `7d`.
+var amountAndUnit = regexp.MustCompile(`^([+-]?[0-9]*\.?[0-9]+)([A-Za-z]+)$`)
+
+// parseChunkInterval reads an interval in either of PostgreSQL's forms: the
+// input form (`1 hour`, `90 minutes`, `1h`, `1 year 2 mons`) and the output
+// form (`01:30:00`, `1 day 12:00:00`, `-1 days +01:00:00`), and returns its
+// length in microseconds. It refuses what it does not model: an empty text, an
+// unknown unit, an ISO 8601 duration, and `ago`.
+func parseChunkInterval(text string) (int64, error) {
+	var fields []string
+	for field := range strings.FieldsSeq(strings.TrimPrefix(strings.TrimSpace(text), "@")) {
+		if parts := amountAndUnit.FindStringSubmatch(field); parts != nil {
+			fields = append(fields, parts[1], parts[2])
+			continue
+		}
+		fields = append(fields, field)
+	}
+	if len(fields) == 0 {
+		return 0, fmt.Errorf("%w: an empty interval", schemaext.ErrInvalidValue)
+	}
+	var total int64
+	for i := 0; i < len(fields); i++ {
+		if strings.Contains(fields[i], ":") {
+			micros, err := parseClockTime(fields[i])
+			if err != nil {
+				return 0, err
+			}
+			total += micros
+			continue
+		}
+		if i+1 == len(fields) {
+			return 0, fmt.Errorf("%w: interval %q has an amount without a unit", schemaext.ErrInvalidValue, text)
+		}
+		amount, err := strconv.ParseFloat(fields[i], 64)
+		if err != nil || math.IsNaN(amount) || math.IsInf(amount, 0) {
+			return 0, fmt.Errorf("%w: interval %q has an amount %q that is not a number", schemaext.ErrInvalidValue, text, fields[i])
+		}
+		unit, ok := intervalUnitNamed(fields[i+1])
+		if !ok {
+			return 0, fmt.Errorf("%w: interval %q has an unknown unit %q", schemaext.ErrInvalidValue, text, fields[i+1])
+		}
+		i++
+		total += int64(math.Round(amount * float64(unit)))
+	}
+	return total, nil
+}
+
+// intervalUnitNamed finds a unit by its lower-case name or, failing that, by
+// the name without a trailing `s`.
+func intervalUnitNamed(word string) (int64, bool) {
+	name := strings.ToLower(word)
+	if unit, ok := intervalUnits[name]; ok {
+		return unit, true
+	}
+	unit, ok := intervalUnits[strings.TrimSuffix(name, "s")]
+	return unit, ok
+}
+
+// parseClockTime reads a `[-+]hh:mm[:ss[.ffffff]]` token into microseconds.
+// The hours may exceed 23, as PostgreSQL writes `100:00:00`.
+func parseClockTime(field string) (int64, error) {
+	sign := int64(1)
+	switch {
+	case strings.HasPrefix(field, "-"):
+		sign, field = -1, field[1:]
+	case strings.HasPrefix(field, "+"):
+		field = field[1:]
+	}
+	parts := strings.Split(field, ":")
+	if len(parts) < 2 || len(parts) > 3 {
+		return 0, fmt.Errorf("%w: clock time %q is not hh:mm or hh:mm:ss", schemaext.ErrInvalidValue, field)
+	}
+	hours, errHours := strconv.ParseInt(parts[0], 10, 64)
+	minutes, errMinutes := strconv.ParseInt(parts[1], 10, 64)
+	if errHours != nil || errMinutes != nil || hours < 0 || minutes < 0 {
+		return 0, fmt.Errorf("%w: clock time %q has a part that is not a count", schemaext.ErrInvalidValue, field)
+	}
+	var seconds float64
+	if len(parts) == 3 {
+		value, err := strconv.ParseFloat(parts[2], 64)
+		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || !startsWithDigit(parts[2]) {
+			return 0, fmt.Errorf("%w: clock time %q has seconds that are not a count", schemaext.ErrInvalidValue, field)
+		}
+		seconds = value
+	}
+	micros := hours*microsPerHour + minutes*microsPerMinute + int64(math.Round(seconds*microsPerSecond))
+	return sign * micros, nil
+}
+
+// startsWithDigit reports whether text begins with an ASCII digit, which
+// excludes the signs and the spellings strconv accepts beyond a count.
+func startsWithDigit(text string) bool {
+	return text != "" && text[0] >= '0' && text[0] <= '9'
 }
 
 // ValidateDesiredHypertable checks representation invariants without claiming

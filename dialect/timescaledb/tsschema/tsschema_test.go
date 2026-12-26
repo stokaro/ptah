@@ -121,25 +121,44 @@ func TestValues_CloneIsIndependent(t *testing.T) {
 }
 
 // TestSamePartitioning pins the comparison a hypertable is held to: the column
-// is folded the way PostgreSQL folds an unquoted name, and an omitted interval
-// takes the server's default rather than differing from it.
+// is folded the way PostgreSQL folds an unquoted name, an omitted interval
+// takes the server's default rather than differing from it, and two spellings
+// of one interval agree. The reported interval is the catalog's own spelling,
+// which is what a server answers after `1 hour` was declared.
 func TestSamePartitioning(t *testing.T) {
-	observed := &tsschema.ObservedHypertable{Column: "time", ChunkInterval: "7 days", Dimensions: 1}
 	tests := []struct {
 		name     string
 		declared tsschema.DesiredHypertable
+		reported string
 		want     bool
 	}{
-		{name: "the same column and no interval", declared: tsschema.DesiredHypertable{Column: "time"}, want: true},
-		{name: "the column in another case", declared: tsschema.DesiredHypertable{Column: " TIME "}, want: true},
-		{name: "the interval the server reports", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "7 DAYS"}, want: true},
-		{name: "another interval", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 day"}, want: false},
-		{name: "another column", declared: tsschema.DesiredHypertable{Column: "recorded_at"}, want: false},
+		{name: "the same column and no interval", declared: tsschema.DesiredHypertable{Column: "time"}, reported: "7 days", want: true},
+		{name: "the column in another case", declared: tsschema.DesiredHypertable{Column: " TIME "}, reported: "7 days", want: true},
+		{name: "the interval the server reports", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "7 DAYS"}, reported: "7 days", want: true},
+		{name: "an hour against the clock form", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 hour"}, reported: "01:00:00", want: true},
+		{name: "twelve hours against the clock form", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "12 hours"}, reported: "12:00:00", want: true},
+		{name: "ninety minutes against the clock form", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "90 minutes"}, reported: "01:30:00", want: true},
+		{name: "a week against the days form", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 week"}, reported: "7 days", want: true},
+		{name: "a month against the thirty days the server reports", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 month"}, reported: "30 days", want: true},
+		{name: "an hour in its short form", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1h"}, reported: "01:00:00", want: true},
+		{name: "a week in its short form", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "7d"}, reported: "7 days", want: true},
+		{name: "a month and a day against thirty-one days", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 month 1 day"}, reported: "31 days", want: true},
+		{name: "a year against the 360 days the server reports", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 year"}, reported: "360 days", want: true},
+		{name: "a day and hours against the clock form", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 day 12 hours"}, reported: "1 day 12:00:00", want: true},
+		{name: "a day against its hours", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 day"}, reported: "24:00:00", want: true},
+		{name: "another interval", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 day"}, reported: "7 days", want: false},
+		{name: "an hour against a clock form of another length", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 hour"}, reported: "01:30:00", want: false},
+		{name: "a month against thirty-one days", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 month"}, reported: "31 days", want: false},
+		{name: "an hour against a week", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 hour"}, reported: "7 days", want: false},
+		{name: "an unreadable spelling against the same text", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 fortnight"}, reported: "1 fortnight", want: true},
+		{name: "an unreadable spelling against another interval", declared: tsschema.DesiredHypertable{Column: "time", ChunkInterval: "1 fortnight"}, reported: "7 days", want: false},
+		{name: "another column", declared: tsschema.DesiredHypertable{Column: "recorded_at"}, reported: "7 days", want: false},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
+			observed := &tsschema.ObservedHypertable{Column: "time", ChunkInterval: test.reported, Dimensions: 1}
 			c.Assert(tsschema.SamePartitioning(&test.declared, observed), qt.Equals, test.want)
 		})
 	}

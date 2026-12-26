@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"ptah.run/internal/cli/cliobs"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/migration/migrator"
 )
 
@@ -84,6 +85,33 @@ func TestStartExportsMigrationSpansOverOTLPHTTP(t *testing.T) {
 	c.Assert(applySpan.GetStatus().GetCode(), qt.Equals, tracepb.Status_STATUS_CODE_ERROR)
 	c.Assert(applySpan.GetStatus().GetMessage(), qt.Equals, `relation "users" already exists`)
 	c.Assert(eventNames(applySpan.GetEvents()), qt.DeepEquals, []string{"exception"})
+}
+
+// The error of a span has the password of an address the run opened taken out,
+// in the span's status and in its exception event.
+func TestStartExportsASpanErrorWithoutThePassword(t *testing.T) {
+	c := qt.New(t)
+	receiver := newOTLPReceiver(c, http.StatusOK)
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", receiver.server.URL)
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "")
+	ctx := dburldisplay.WithErrorRedaction(t.Context())
+	runtime, err := cliobs.Start(ctx, cliobs.Options{Command: "migrations.up", LogWriter: io.Discard})
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { c.Check(runtime.Shutdown(context.Background()), qt.IsNil) })
+	dburldisplay.RecordErrorAddress(ctx, "postgres://app:"+"k9L%2Fx%25w"+"@db/shop")
+
+	_, span := runtime.Observer().StartSpan(ctx, "ptah.migrate.apply")
+	span.End(errors.New("server refused k9L/x%w on db"))
+	c.Assert(runtime.Shutdown(t.Context()), qt.IsNil)
+
+	requests := receiver.requests()
+	c.Assert(requests, qt.HasLen, 1)
+	c.Assert(string(requests[0].body), qt.Not(qt.Contains), "k9L")
+	var export coltracepb.ExportTraceServiceRequest
+	c.Assert(proto.Unmarshal(requests[0].body, &export), qt.IsNil)
+	exported := export.GetResourceSpans()[0].GetScopeSpans()[0].GetSpans()[0]
+	c.Assert(exported.GetStatus().GetMessage(), qt.Equals, "server refused *** on db")
+	c.Assert(stringAttributes(exported.GetEvents()[0].GetAttributes())["exception.message"], qt.Equals, "server refused *** on db")
 }
 
 // spansByName indexes exported spans by name. Two spans with one name collapse

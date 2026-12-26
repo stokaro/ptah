@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/sensitivesql"
 )
 
 // Written is the statement at the 1-based index of body, as body spells it
@@ -34,8 +35,13 @@ import (
 // The split is the dialect's plain statement split. Where the migrator splits a
 // body into query units instead, a unit's position need not name the same
 // statement here, and the check above then quotes sent.
+//
+// A statement the body marks with `-- atlas:sensitive` comes back without its
+// values, as [sensitivesql.Marks.Statement] shows it, and sent may be that form
+// of it already.
 func Written(body, dialect string, index int, sent string) string {
-	return writtenAt(sqlutil.SplitSourceStatements(body, dialect), index-1, sent, dialect)
+	marks := sensitivesql.Of(body, dialect)
+	return writtenAt(sqlutil.SplitSourceStatements(body, dialect), marks, index-1, sent, dialect)
 }
 
 // Each is [Written] for every statement of body at once: entry i of the result
@@ -49,32 +55,33 @@ func Written(body, dialect string, index int, sent string) string {
 // up to its last character that is not whitespace, a comment after it
 // included, which is how the community Atlas binary lists it.
 func Each(body, dialect string, sent []string) []string {
+	marks := sensitivesql.Of(body, dialect)
 	statements := sqlutil.SplitSourceStatements(body, dialect)
 	written := make([]string, len(sent))
 	for i, statement := range sent {
-		written[i] = writtenAt(statements, i, statement, dialect)
+		written[i] = writtenAt(statements, marks, i, statement, dialect)
 	}
 	return written
 }
 
 // writtenAt is the body's text for sent at the 0-based position of statements,
 // or sent when the body's text there is another statement.
-func writtenAt(statements []sqlutil.SourceStatement, position int, sent, dialect string) string {
+func writtenAt(statements []sqlutil.SourceStatement, marks sensitivesql.Marks, position int, sent, dialect string) string {
 	if position < 0 || position >= len(statements) {
-		return sent
+		return marks.Statement(sent)
 	}
 	candidate := statements[position]
 	text := strings.TrimSpace(candidate.Text)
 	if candidate.Terminated {
 		text = strings.TrimSuffix(text, ";")
 	}
-	if !sameStatement(text, sent, dialect) {
-		return sent
+	if !sameStatement(text, sent, dialect) && marks.Statement(text) != sent {
+		return marks.Statement(sent)
 	}
 	if candidate.ClientDelimited {
-		return strings.TrimSpace(text)
+		return marks.Statement(strings.TrimSpace(text))
 	}
-	return strings.TrimSpace(candidate.Text)
+	return marks.Statement(strings.TrimSpace(candidate.Text))
 }
 
 // sameStatement reports whether two spellings of a statement differ in

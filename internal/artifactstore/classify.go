@@ -143,37 +143,6 @@ func unreachable(opErr *net.OpError) bool {
 	return false
 }
 
-// redactURLQueries replaces the query of every *url.Error in err's chain,
-// parameter names included, and returns err. A request URL can carry a credential in its query -- an Azure
-// shared access signature is one -- and net/http prints the whole URL in a
-// transport error. The errors are changed in place: each is fresh from the
-// request that failed, and nothing else holds it.
-func redactURLQueries(err error) error {
-	redactChain(err)
-	return err
-}
-
-func redactChain(err error) {
-	for err != nil {
-		if urlErr, ok := err.(*url.Error); ok {
-			if base, _, found := strings.Cut(urlErr.URL, "?"); found {
-				urlErr.URL = base + "?REDACTED"
-			}
-		}
-		switch wrapper := err.(type) {
-		case interface{ Unwrap() []error }:
-			for _, inner := range wrapper.Unwrap() {
-				redactChain(inner)
-			}
-			return
-		case interface{ Unwrap() error }:
-			err = wrapper.Unwrap()
-		default:
-			return
-		}
-	}
-}
-
 // RedactQuery keeps the parameter names of a URL's query and replaces every
 // value, so a message still says which parameter it is about without
 // repeating a secret one may hold. It reads raw as text, because a message

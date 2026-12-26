@@ -148,8 +148,8 @@ func TestParseAtlasTestCases_MalformedVariableFlag_FailurePath(t *testing.T) {
 		vars    []string
 		wantErr string
 	}{
-		{name: "no equals sign", vars: []string{"who"}, wantErr: `(?s).*--var must use name=value, got "who".*`},
-		{name: "empty name", vars: []string{"=ada"}, wantErr: `(?s).*--var "=ada" has an empty name.*`},
+		{name: "no equals sign", vars: []string{"who"}, wantErr: `(?s).*field 1 of variable override 1 is not name=value; an override is a CSV record.*`},
+		{name: "empty name", vars: []string{"=ada"}, wantErr: `(?s).*field 1 of variable override 1 has an empty name; an override is a CSV record.*`},
 	}
 
 	for _, row := range rows {
