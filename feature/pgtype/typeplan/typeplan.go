@@ -281,17 +281,13 @@ func readDomain(planned *change, value *pgtype.DomainChange) {
 // alterDomain is the ALTER DOMAIN that reaches the declaration, or nil where
 // the change states nothing to change to.
 //
-// A replaced CHECK drops every constraint the catalog names, not only the
-// first: a domain holding two against a declaration holding one has one too
-// many, and the next comparison would ask for the same replacement again.
+// A changed CHECK drops every constraint the declaration does not state: a
+// domain holding two against a declaration holding one has one too many, and the
+// next comparison would ask for the same change again.
 func alterDomain(subject objectidentity.ID, value *pgtype.DomainChange) ast.ExtensionPayload {
 	alter := &pgtype.AlterDomain{Target: pgtype.TargetOf(subject)}
 	if value.Differ(pgtype.DiffCheck) {
-		for _, check := range value.Before.Checks {
-			alter.DropChecks = append(alter.DropChecks, check.Name)
-		}
-		replacement := value.ReplacementCheck(subject.Name.Source)
-		alter.AddCheck, alter.CheckName = replacement.Expression, replacement.Name
+		alter.DropChecks, alter.AddChecks = value.CheckDelta(subject.Name.Source)
 	}
 	if value.Differ(pgtype.DiffDefault) {
 		alter.SetDefault = defaultSQL(value.After)
@@ -300,7 +296,7 @@ func alterDomain(subject objectidentity.ID, value *pgtype.DomainChange) ast.Exte
 	if value.Differ(pgtype.DiffNotNull) {
 		alter.NotNull = new(value.After.NotNull)
 	}
-	if len(alter.DropChecks) == 0 && alter.AddCheck == "" && alter.SetDefault == "" && !alter.DropDefault && alter.NotNull == nil {
+	if len(alter.DropChecks) == 0 && len(alter.AddChecks) == 0 && alter.SetDefault == "" && !alter.DropDefault && alter.NotNull == nil {
 		return nil
 	}
 	return alter

@@ -56,6 +56,16 @@ func WithOneDatabase() Option {
 	}
 }
 
+// WithRoutineOwners makes `ALTER FUNCTION ... OWNER TO` and `ALTER PROCEDURE ...
+// OWNER TO` a node, with the argument list in it. A desired schema does not
+// manage the owner of a routine, so a document leaves the statement out, and a
+// check of the statements a plan is about to run has to see it.
+func WithRoutineOwners() Option {
+	return func(p *Parser) {
+		p.routineOwners = true
+	}
+}
+
 // WithSingleBatch states that the text is one statement, or one batch, as a
 // splitter or a linter cut it, so a routine in it runs to the end of the text
 // rather than to where a schema file's next object would begin.

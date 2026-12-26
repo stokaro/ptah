@@ -147,6 +147,27 @@ func TestCapturePreservesSystemExtensionPlacementWithoutDeclaringIt(t *testing.T
 	c.Assert(string(data), qt.Contains, `schema = "pg_catalog"`)
 }
 
+// TestCapture_AnIndexKeyKeepsItsClauses captures a schema whose index keys
+// state a collation, which HCL has no attribute for. The artifact holds the
+// text of each key, so nothing is lost and nothing is refused.
+func TestCapture_AnIndexKeyKeepsItsClauses(t *testing.T) {
+	c := qt.New(t)
+	db := usersDatabase()
+	db.Indexes = []schemamodel.Index{{
+		StructName: db.Tables[0].StructName, Name: "users_key", Parts: []schemamodel.IndexPart{
+			{Name: "id", Desc: true}, {Name: "email", Collation: "C"}, {Expr: "lower(email)", Collation: `"app"."Mixed"`},
+		},
+	}}
+
+	snapshot, err := schemaartifact.Capture(t.Context(), db, nil, coverage.Vocabulary{}, builtintest.Runtime().HCL())
+
+	c.Assert(err, qt.IsNil)
+	data, err := fs.ReadFile(snapshot, schemaartifact.FileName)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(data), qt.Contains, `expr = "\"email\" COLLATE \"C\""`)
+	c.Assert(string(data), qt.Contains, `expr = "(lower(email)) COLLATE \"app\".\"Mixed\""`)
+}
+
 func TestPullToFile_RejectsExistingOutputBeforeNetwork(t *testing.T) {
 	c := qt.New(t)
 	output := filepath.Join(t.TempDir(), "schema.hcl")

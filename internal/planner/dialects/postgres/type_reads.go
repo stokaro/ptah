@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/featureplan"
 	"ptah.run/core/plangraph"
 	"ptah.run/internal/pgeffects"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/typeorder"
 )
@@ -63,14 +64,14 @@ func removedTableTypes(diff *difftypes.SchemaDiff, names []string) []string {
 				spellings = append(spellings, column.FormattedType)
 			}
 			if column.DomainName != "" {
-				spellings = append(spellings, qualifiedSpelling(column.DomainSchema, column.DomainName))
+				spellings = append(spellings, pgtypename.Spell(column.DomainSchema, column.DomainName))
 			}
 			if column.UDTName != "" {
 				name := column.UDTName
 				if strings.EqualFold(column.DataType, "ARRAY") {
 					name = strings.TrimPrefix(name, "_")
 				}
-				spellings = append(spellings, qualifiedSpelling(column.UDTSchema, name), name)
+				spellings = append(spellings, pgtypename.Spell(column.UDTSchema, name), pgtypename.Spell("", name))
 			}
 		}
 	}
@@ -101,11 +102,4 @@ func removedRoutineTypes(diff *difftypes.SchemaDiff, drop *ast.DropFunctionNode)
 		}
 	}
 	return spellings
-}
-
-func qualifiedSpelling(schema, name string) string {
-	if schema == "" {
-		return name
-	}
-	return schema + "." + name
 }

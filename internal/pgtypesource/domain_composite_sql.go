@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/sqlext"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/pgcollation"
 	"ptah.run/internal/pgname"
 )
 
@@ -40,15 +41,12 @@ func (t *rangeTokens) createDomain() (sqlext.Value, error) {
 		if t.keyword("NOT") {
 			clause = "NULL"
 		}
-		if seen[clause] {
+		if seen[clause] && clause != "CHECK" {
 			return sqlext.Value{}, fmt.Errorf("domain %s declares %s more than once", pgtype.QualifiedName(ref), clause)
 		}
 		seen[clause] = true
-		if err := t.domainClause(value); err != nil {
+		if err := t.domainClause(value, constraint); err != nil {
 			return sqlext.Value{}, err
-		}
-		if clause == "CHECK" {
-			value.CheckName = constraint
 		}
 	}
 	object, err := pgtype.DesiredObject(ref, value)
@@ -58,7 +56,9 @@ func (t *rangeTokens) createDomain() (sqlext.Value, error) {
 	return sqlext.Value{Statement: pgtype.CreateDomainOf(ref, value), Objects: []schemaext.Object{object}}, nil
 }
 
-func (t *rangeTokens) domainClause(value *pgtype.DesiredDomain) error {
+// domainClause reads one clause into value. constraint is the name in front of
+// it, which only a CHECK keeps.
+func (t *rangeTokens) domainClause(value *pgtype.DesiredDomain, constraint string) error {
 	switch {
 	case t.keyword("DEFAULT"):
 		t.pos++
@@ -77,11 +77,55 @@ func (t *rangeTokens) domainClause(value *pgtype.DesiredDomain) error {
 	case t.keyword("CHECK"):
 		t.pos++
 		text, err := t.parenthesized("domain CHECK")
-		value.Check = text
+		value.Checks = append(value.Checks, pgtype.DomainCheck{Name: constraint, Expression: text})
+		return err
+	case t.keyword("COLLATE"):
+		collate, err := t.collation()
+		value.Collate = collate
 		return err
 	default:
 		return ptaherr.At(t.offset+t.current().Start, fmt.Errorf("unsupported domain clause %q", t.current().Value))
 	}
+}
+
+// collation reads a COLLATE clause and returns the collation in the spelling the
+// model holds; see [pgtype.DesiredDomain.Collate].
+func (t *rangeTokens) collation() (string, error) {
+	if err := t.words("COLLATE"); err != nil {
+		return "", err
+	}
+	start := t.offset + t.current().Start
+	var parts []string
+	for {
+		written := t.current().Value
+		if _, err := t.name("collation"); err != nil {
+			return "", err
+		}
+		parts = append(parts, written)
+		if !t.operator(".") {
+			break
+		}
+		t.pos++
+	}
+	name, err := pgcollation.FromWritten(parts...)
+	if err != nil {
+		return "", ptaherr.At(start, err)
+	}
+	return name.Model(), nil
+}
+
+// attribute reads one composite attribute after its name: the type and an
+// optional COLLATE clause.
+func (t *rangeTokens) attribute(name string) (pgtype.Attribute, error) {
+	typ, err := t.domainText(func(int) bool { return t.keyword("COLLATE") || t.operator(",") || t.operator(")") })
+	if err != nil {
+		return pgtype.Attribute{}, fmt.Errorf("composite attribute %q: %w", name, err)
+	}
+	attribute := pgtype.Attribute{Name: name, Type: typ}
+	if t.keyword("COLLATE") {
+		attribute.Collate, err = t.collation()
+	}
+	return attribute, err
 }
 
 // serverConstraintName is the name PostgreSQL gives a constraint of the domain
@@ -248,17 +292,11 @@ func (t *rangeTokens) createComposite() (sqlext.Value, error) {
 		if err != nil {
 			return sqlext.Value{}, err
 		}
-		start := t.pos
-		typ, err := t.optionValue("composite attribute " + name)
+		attribute, err := t.attribute(name)
 		if err != nil {
 			return sqlext.Value{}, err
 		}
-		for _, token := range t.tokens[start:t.pos] {
-			if token.MatchIdentifierValue("COLLATE") {
-				return sqlext.Value{}, fmt.Errorf("composite attribute %q: COLLATE is not represented", name)
-			}
-		}
-		value.Attributes = append(value.Attributes, pgtype.Attribute{Name: name, Type: typ})
+		value.Attributes = append(value.Attributes, attribute)
 		if !t.operator(",") {
 			break
 		}

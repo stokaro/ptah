@@ -116,7 +116,7 @@ func TestGenerateDownMigration_ContinuousAggregateBodyComesFromTheComparison(t *
 // TestGenerateDownMigration_ModifiedAggregateIsRecreatedFromThePriorDeclaration
 // pins the half of a modification the declared body does not carry.
 //
-// A modification is a drop and a create, and the create renders from the
+// A changed body is a drop and a create, and the create renders from the
 // aggregate the change carries -- its body and its option. Reversing only the
 // direction without the operands would have the rollback recreate the
 // definition it is undoing.
@@ -126,7 +126,8 @@ func TestGenerateDownMigration_ModifiedAggregateIsRecreatedFromThePriorDeclarati
 	const declaredBody = "SELECT time_bucket('1 hour', ts) FROM readings"
 	desired := &schemamodel.Database{
 		FeatureObjects: must.Must(schemaext.NewObjects(tsschema.DesiredContinuousAggregateObject("public", "hourly",
-			tsschema.DesiredContinuousAggregate{StructName: "Hourly", Body: declaredBody, MaterializedOnly: new(true)}))),
+			tsschema.DesiredContinuousAggregate{StructName: "Hourly", Body: declaredBody, MaterializedOnly: new(true),
+				Normalized: &tsschema.NormalizedBody{Body: declaredBody}}))),
 		FeatureCoverage: must.Must(tsschema.CompleteCoverage(schemaext.Desired)),
 	}
 	database := &catalog.Database{
@@ -148,6 +149,34 @@ func TestGenerateDownMigration_ModifiedAggregateIsRecreatedFromThePriorDeclarati
 		"WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS\n"+priorDefinition,
 		qt.Commentf("the rollback recreates the definition the database held"))
 	c.Assert(down, qt.Not(qt.Contains), declaredBody, qt.Commentf("the rollback must not recreate the body it is undoing"))
+}
+
+// TestGenerateDownMigration_AnAggregateOptionIsSetInPlaceBothWays changes
+// materialized_only alone. Both directions alter the aggregate, which keeps the
+// data it materialized: where a retention policy has removed the raw rows, a
+// new aggregate could not be filled again.
+func TestGenerateDownMigration_AnAggregateOptionIsSetInPlaceBothWays(t *testing.T) {
+	c := qt.New(t)
+	desired := &schemamodel.Database{
+		FeatureObjects: must.Must(schemaext.NewObjects(tsschema.DesiredContinuousAggregateObject("public", "hourly",
+			tsschema.DesiredContinuousAggregate{Body: "select device from readings", MaterializedOnly: new(false)}))),
+		FeatureCoverage: must.Must(tsschema.CompleteCoverage(schemaext.Desired)),
+	}
+	database := &catalog.Database{
+		FeatureObjects: must.Must(schemaext.NewObjects(tsschema.ObservedContinuousAggregateObject("public", "hourly",
+			tsschema.ObservedContinuousAggregate{Definition: "SELECT device FROM readings;", MaterializedOnly: new(true), HypertableSchema: "public", HypertableName: "readings"}))),
+		FeatureCoverage: must.Must(tsschema.CompleteCoverage(schemaext.Observed)),
+	}
+	upDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, database, platform.Postgres, must.Must(builtin.New())))
+
+	up, err := upMigrationSQL(context.Background(), must.Must(builtin.New()), upDiff, desired, platform.Postgres, timescaleCapabilities())
+	c.Assert(err, qt.IsNil)
+	down, err := downMigrationSQL(t.Context(), must.Must(builtin.New()), upDiff, desired, database, platform.Postgres, timescaleCapabilities())
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(up, qt.Contains, `ALTER MATERIALIZED VIEW "public"."hourly" SET (timescaledb.materialized_only = false);`)
+	c.Assert(down, qt.Contains, `ALTER MATERIALIZED VIEW "public"."hourly" SET (timescaledb.materialized_only = true);`)
+	c.Assert(up+down, qt.Not(qt.Contains), "DROP MATERIALIZED VIEW")
 }
 
 // TestGenerateDownMigration_AHypertableHasNoRollback pins the reversal of a

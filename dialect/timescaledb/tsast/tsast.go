@@ -71,9 +71,10 @@ func (v *CreateHypertable) Effect() schemaext.Effect {
 	return (&tsdiff.Hypertable{After: new(v.Hypertable)}).Effect()
 }
 
-// ContinuousAggregate creates, drops or replaces one aggregate. A nil Before
-// requests CREATE; a nil After requests DROP; both request a replacement, which
-// is a drop followed by a create because there is no CREATE OR REPLACE for one.
+// ContinuousAggregate creates, drops, alters or replaces one aggregate. A nil
+// Before requests CREATE; a nil After requests DROP; both request ALTER where
+// the option is all that differs, and otherwise a replacement, which is a drop
+// followed by a create because there is no CREATE OR REPLACE for one.
 // Schema is empty when the source left the aggregate in the default schema.
 type ContinuousAggregate struct {
 	Schema string                     `json:"schema"`

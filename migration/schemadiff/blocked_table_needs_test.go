@@ -473,7 +473,7 @@ func TestCompareWithDatabaseInfo_ComparesWhatTheDesiredSchemaNamesForAColumn(t *
 	c := qt.New(t)
 	desired := onlyV("public")
 	desired.FeatureObjects = must.Must(schemaext.NewObjects(schemaext.Object{
-		Ref: pgtype.Ref(pgtype.DomainKind, "public", "posint"), Value: &pgtype.DesiredDomain{BaseType: "INTEGER", Check: "VALUE > 0"},
+		Ref: pgtype.Ref(pgtype.DomainKind, "public", "posint"), Value: &pgtype.DesiredDomain{BaseType: "INTEGER", Checks: []pgtype.DomainCheck{{Expression: "VALUE > 0"}}},
 	}))
 	desired.FeatureCoverage = must.Must(pgtype.CompleteCoverage(schemaext.Desired))
 	desired.Sequences = []schemamodel.Sequence{{Name: "useq", Schema: "public", AsType: "bigint"}}

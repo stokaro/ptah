@@ -24,7 +24,7 @@ func usersWithEmail() *schemamodel.Database {
 		Tables: []schemamodel.Table{{StructName: "User", Name: "users"}},
 		Fields: []schemamodel.Field{{StructName: "User", Name: "id", Type: "INTEGER", Primary: true}},
 		FeatureObjects: must.Must(schemaext.NewObjects(must.Must(pgtype.DesiredObject(pgtype.Ref(pgtype.DomainKind, "app", "email"),
-			&pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> ''", Comment: "mail"})))),
+			&pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> ''"}}, Comment: "mail"})))),
 		FeatureCoverage: must.Must(pgtype.CompleteCoverage(schemaext.Desired)),
 	}
 	schemamodel.Finalize(database)

@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/modelast"
+	"ptah.run/internal/tableref"
 )
 
 // A generated column rebuild takes a generated column out of its table before
@@ -317,10 +318,8 @@ func restoreRebuiltGeneratedColumns(result []ast.Node, rebuilds []generatedRebui
 // qualifiedIndexName names index in the schema of its table: an index always
 // lives in its table's schema.
 func qualifiedIndexName(table string, index catalog.Index) string {
-	if schema, _, qualified := strings.Cut(table, "."); qualified {
-		return schema + "." + index.Name
-	}
-	return index.Name
+	ref, _ := tableref.Parse(table)
+	return tableref.Canonical(ref.Schema, index.Name)
 }
 
 // guard is the statement that refuses the rebuild, before it drops anything,
@@ -335,6 +334,9 @@ func qualifiedIndexName(table string, index catalog.Index) string {
 // cast carries the names: invalid input syntax for type integer: "refusing to
 // rebuild generated column ...". Where nothing is found it returns no row.
 //
+// An index that names the column as a key and in its predicate depends on it
+// twice, and the refusal names it once.
+//
 // The column's own expression is a pg_attrdef row that depends on the column,
 // automatically on PostgreSQL 14 and internally on 18; the add restates it, so
 // the guard leaves it out.
@@ -342,6 +344,11 @@ func qualifiedIndexName(table string, index catalog.Index) string {
 // PostgreSQL 18 keeps a column's NOT NULL as a pg_constraint row of type n
 // that depends on the column. The add restates it from the declaration, so
 // the guard leaves it out with the CHECK constraints the plan restates.
+//
+// An index the plan restates can be missing on the target. to_regclass answers
+// NULL for it, and a comparison with an array that holds NULL is NULL for every
+// other index, which would take each of them out of the refusal. So the guard
+// reads NULL as an index the plan does not restate.
 //
 // An option the server writes itself, such as pg_attver on PostgreSQL 18.7,
 // is not one the operator set, so the options it counts leave out the pg_
@@ -359,14 +366,14 @@ func (r generatedRebuild) guard() string {
 	}
 	subject := quotePostgresLiteral("refusing to rebuild generated column " + r.table + "." + r.column.Name +
 		" around the type change of " + strings.Join(r.reads, ", ") + ": dropping it would take ")
-	return fmt.Sprintf(`SELECT (%[1]s || string_agg(dependent, ', ' ORDER BY dependent) || ', which the plan does not restate')::integer
+	return fmt.Sprintf(`SELECT (%[1]s || string_agg(DISTINCT dependent, ', ' ORDER BY dependent) || ', which the plan does not restate')::integer
 FROM (
     SELECT pg_describe_object(d.classid, d.objid, d.objsubid) AS dependent
     FROM pg_depend d
     JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
     WHERE d.refclassid = 'pg_class'::regclass AND d.refobjid = %[2]s AND a.attname = %[3]s
       AND d.deptype IN ('n', 'a') AND d.classid <> 'pg_attrdef'::regclass
-      AND NOT (d.classid = 'pg_class'::regclass AND d.objid = ANY (ARRAY[%[4]s]::oid[]))
+      AND NOT (d.classid = 'pg_class'::regclass AND COALESCE(d.objid = ANY (ARRAY[%[4]s]::oid[]), false))
       AND NOT (d.classid = 'pg_constraint'::regclass AND d.objid IN (
           SELECT oid FROM pg_constraint WHERE conrelid = %[2]s AND (contype = 'n' OR conname = ANY (ARRAY[%[5]s]::text[]))))
     UNION ALL

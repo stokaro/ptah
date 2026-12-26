@@ -19,9 +19,11 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemavalidation"
+	"ptah.run/dialect/timescaledb/internal/aggregatereads"
 	"ptah.run/dialect/timescaledb/tsast"
 	"ptah.run/dialect/timescaledb/tsdiff"
 	"ptah.run/dialect/timescaledb/tsschema"
+	"ptah.run/internal/tableref"
 )
 
 // Owner is the contribution owner of every TimescaleDB step.
@@ -38,11 +40,15 @@ const Owner = tsschema.Owner
 // worse than refusing -- the table stays partitioned, the description says it
 // is not, and the next diff reports the same change forever.
 //
-// A continuous aggregate's body is not parsed for the relations it reads. A
-// creation depends on every hypertable this batch partitions; the host places
-// it after the relations it creates or changes, and a removal before the
-// tables it drops. An aggregate whose name the host also creates is refused: a
-// continuous aggregate holds its name as a relation.
+// A continuous aggregate's body is read only for the names of the other
+// aggregates of the batch: one may read another, such as a daily rollup over an
+// hourly one, so it is created after the ones it reads and dropped before them,
+// and an aggregate another one of the batch reads is not replaced
+// ([aggregateOrder]). No other relation is looked for in a body. A creation
+// depends on every hypertable this batch partitions; the host places it after
+// the relations it creates or changes, and a removal before the tables it
+// drops. An aggregate whose name the host also creates is refused: a continuous
+// aggregate holds its name as a relation.
 type Service struct{}
 
 type planned struct {
@@ -82,6 +88,11 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 		return featureplan.Result{Complete: true, Diagnostics: diagnostics}, nil
 	}
 	hypertables := hypertableSteps(steps)
+	between, refused := aggregateOrder(request.Identifiers, steps)
+	if refused != nil {
+		return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{*refused}}, nil
+	}
+	contribution.Dependencies = append(contribution.Dependencies, between...)
 	result := featureplan.Result{Complete: true, Changes: make([]featureplan.ChangePlan, len(request.Changes))}
 	for _, step := range steps {
 		contribution.Steps = append(contribution.Steps, step.step)
@@ -147,6 +158,7 @@ func (Service) PlanDeclarations(ctx context.Context, request featureplan.Declara
 	}
 	result := featureplan.DeclarationResult{Complete: true}
 	contribution := plangraph.Contribution[featureplan.Operation]{Owner: Owner}
+	var steps []planned
 	for index, object := range request.Objects {
 		if err := ctx.Err(); err != nil {
 			return featureplan.DeclarationResult{}, err
@@ -171,6 +183,7 @@ func (Service) PlanDeclarations(ctx context.Context, request featureplan.Declara
 			result.Diagnostics = append(result.Diagnostics, featureplan.DeclarationDiagnostic{Problem: diagnostic.Problem, Object: new(index)})
 			continue
 		}
+		steps = append(steps, step)
 		contribution.Steps = append(contribution.Steps, step.step)
 		result.Declarations = append(result.Declarations, featureplan.DeclarationPlan{Subject: object.Ref,
 			Strategy: "create the continuous aggregate WITH NO DATA after the relations it may read", Steps: []plangraph.StepID{step.step.ID}})
@@ -178,6 +191,10 @@ func (Service) PlanDeclarations(ctx context.Context, request featureplan.Declara
 	if len(result.Diagnostics) > 0 {
 		return featureplan.DeclarationResult{Complete: true, Diagnostics: result.Diagnostics}, nil
 	}
+	// Declarations hold no aggregate a server holds already, so none is
+	// replaced and nothing is refused here.
+	between, _ := aggregateOrder(request.Identifiers, steps)
+	contribution.Dependencies = append(contribution.Dependencies, between...)
 	if len(contribution.Steps) > 0 {
 		result.Contributions = []plangraph.Contribution[featureplan.Operation]{contribution}
 	}
@@ -265,6 +282,8 @@ func planAggregate(index int, subject objectidentity.ID, change *tsdiff.Continuo
 		action, strategy = plangraph.Create, "create the continuous aggregate WITH NO DATA after the relations it may read"
 	case change.After == nil:
 		action, strategy = plangraph.Drop, "drop the continuous aggregate with DROP MATERIALIZED VIEW before the relations it may read"
+	case change.SetsOption():
+		strategy = "set materialized_only in place with ALTER MATERIALIZED VIEW, which keeps the materialized data"
 	}
 	id := plangraph.StepID{Owner: Owner, Name: fmt.Sprintf("continuous-aggregate/%06d/%s", index, action)}
 	step := plangraph.Step[featureplan.Operation]{ID: id,
@@ -274,6 +293,98 @@ func planAggregate(index int, subject objectidentity.ID, change *tsdiff.Continuo
 	}
 	return planned{input: index, step: step, plan: featureplan.ChangePlan{Subject: subject, Kind: tsdiff.ContinuousAggregateKind,
 		Strategy: strategy, Steps: []plangraph.StepID{id}}}, nil, nil
+}
+
+// aggregateOrder orders the aggregates of steps among themselves: each is
+// created after the ones its body reads, and dropped before the ones its
+// definition reads.
+//
+// The server refuses to drop an aggregate while another one reads it, and
+// names internal views in its message. A replacement is one step that drops and
+// creates, so it cannot run between the drop and the creation of a reader, and
+// one that has a reader is refused with the reader's name. So is a drop whose
+// reader the batch leaves in place.
+func aggregateOrder(semantics identifier.Semantics, steps []planned) ([]plangraph.Dependency, *featureplan.Diagnostic) {
+	ids := make(map[string]plangraph.StepID, len(steps))
+	var created, dropped []aggregateQuery
+	for _, step := range steps {
+		aggregate, ok := step.step.Payload.Payload.(*tsast.ContinuousAggregate)
+		if !ok || aggregate.Change.SetsOption() {
+			continue
+		}
+		name := aggregateName(aggregate)
+		ids[name] = step.step.ID
+		change := aggregate.Change
+		if reader := standingReader(steps, change); reader != "" {
+			return nil, refusal(step.input, tsdiff.ContinuousAggregateKind, tsschema.QualifiedName(step.plan.Subject),
+				"the plan drops continuous aggregate %s%s, and continuous aggregate %s reads it, so the server refuses the drop; "+
+					"drop %s in a migration of its own first, and declare it again after this change if it is still needed",
+				tsschema.QualifiedName(step.plan.Subject), recreation(change), reader, reader)
+		}
+		if change.After == nil {
+			dropped = append(dropped, aggregateQuery{name: name, query: change.Before.Definition})
+			continue
+		}
+		created = append(created, aggregateQuery{name: name, query: change.After.Body})
+	}
+	var edges []plangraph.Dependency
+	for _, read := range readPairs(created, semantics) {
+		edges = append(edges, plangraph.Dependency{Before: ids[read.name], After: ids[read.reader]})
+	}
+	for _, read := range readPairs(dropped, semantics) {
+		edges = append(edges, plangraph.Dependency{Before: ids[read.reader], After: ids[read.name]})
+	}
+	return edges, nil
+}
+
+// aggregateQuery is an aggregate by name, and the query it stands on.
+type aggregateQuery struct{ name, query string }
+
+// readPair is an aggregate and one that reads it.
+type readPair struct{ name, reader string }
+
+// readPairs is each pair of aggregates of which one reads the other. Two that
+// read each other are in none: no order suits them, and the server says so.
+func readPairs(aggregates []aggregateQuery, semantics identifier.Semantics) []readPair {
+	var pairs []readPair
+	for _, read := range aggregates {
+		for _, reader := range aggregates {
+			if read != reader && aggregatereads.Reads(reader.query, read.name, semantics) && !aggregatereads.Reads(read.query, reader.name, semantics) {
+				pairs = append(pairs, readPair{name: read.name, reader: reader.name})
+			}
+		}
+	}
+	return pairs
+}
+
+// standingReader names the first aggregate that reads the one change drops and
+// is still there when the drop runs, empty where none is: any reader of a
+// replaced one, and of a dropped one a reader that no step drops or replaces. A
+// step that sets the option of the reader keeps it.
+func standingReader(steps []planned, change tsdiff.ContinuousAggregate) string {
+	for _, reader := range change.ReadBy {
+		leaves := slices.ContainsFunc(steps, func(step planned) bool {
+			aggregate, ok := step.step.Payload.Payload.(*tsast.ContinuousAggregate)
+			return ok && !aggregate.Change.SetsOption() && tsschema.QualifiedName(step.plan.Subject) == reader
+		})
+		if change.After != nil || !leaves {
+			return reader
+		}
+	}
+	return ""
+}
+
+// recreation says that a change that drops an aggregate creates it again.
+func recreation(change tsdiff.ContinuousAggregate) string {
+	if change.After == nil {
+		return ""
+	}
+	return " and creates it again"
+}
+
+// aggregateName is the aggregate's name in the form a body is searched for it.
+func aggregateName(aggregate *tsast.ContinuousAggregate) string {
+	return tableref.Canonical(aggregate.Schema, aggregate.Name)
 }
 
 func hypertableSteps(steps []planned) []plangraph.StepID {

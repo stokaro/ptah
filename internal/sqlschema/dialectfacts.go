@@ -26,6 +26,13 @@ type readingFacts struct {
 	// databaseIsSchema reports that a database of the server is what the model
 	// calls a schema, so CREATE DATABASE declares one.
 	databaseIsSchema bool
+	// createdTypeNames reports that a type somebody created is found by its
+	// name in the letter case the catalog holds, as the descriptor's
+	// Comparison.QualifiedTypeNames states for the PostgreSQL family.
+	createdTypeNames bool
+	// extraBuiltIns are the type names that Comparison.CatalogTypeNames
+	// gives the dialect in addition to PostgreSQL's own.
+	extraBuiltIns []string
 	// defaultSchema is the schema an unqualified name means offline.
 	defaultSchema string
 	// temporarySchema, temporarySchemaPrefix and temporaryTablePrefix are the
@@ -142,6 +149,7 @@ func factsOf(sourcePlatform string) readingFacts {
 		databaseIsSchema: described.Schemas.Selection == descriptor.SchemaSelectionDatabase ||
 			described.Schemas.ConnectedDatabaseOnly,
 
+		createdTypeNames:      described.Comparison.QualifiedTypeNames,
 		defaultSchema:         described.DefaultSchema,
 		temporarySchema:       described.TemporarySchema,
 		temporarySchemaPrefix: described.TemporarySchemaPrefix,
@@ -170,6 +178,9 @@ func factsOf(sourcePlatform string) readingFacts {
 		sequenceGrantsByName:            described.Conversion.SequenceGrantsByName,
 		publicNamesARole:                described.PublicNamesARole,
 		backslashNames:                  described.Lexical.IdentifierBackslashEscapes,
+	}
+	if described.Comparison.CatalogTypeNames {
+		facts.extraBuiltIns = []string{"string", "bytes", "blob"}
 	}
 	readingFactsCache.Store(sourcePlatform, facts)
 	return facts

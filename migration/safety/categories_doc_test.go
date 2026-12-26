@@ -52,12 +52,13 @@ func TestDriftPage_TheTablesAreFound(t *testing.T) {
 
 // reportedCategories is every category ClassifySchemaDiff reports for a diff
 // holding one change in one place, with its severity, and the categories a
-// zero entry cannot reach: a FORCE turned on, a vector dimension changed, a
+// zero entry cannot reach: a FORCE turned on, an enum reordered, a vector dimension changed, a
 // type narrowed, an identity removed, and a character set converted. A feature
 // category is reported as its generic name.
 func reportedCategories() map[string]safety.Severity {
 	diffs := []*difftypes.SchemaDiff{
 		{RLSForceChanged: difftypes.RLSForceChanges{schemamodel.RLSEnabledTable{Forced: true}}},
+		{EnumsModified: []difftypes.EnumDiff{{EnumName: "level", Reordered: true}}},
 		{TablesModified: []difftypes.TableDiff{{ColumnsModified: []difftypes.ColumnDiff{
 			{Changes: map[string]string{"type": "vector(3) -> vector(4)"}},
 		}}}},

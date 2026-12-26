@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/schemaexport"
 )
 
@@ -233,6 +234,7 @@ func Render(ctx context.Context, db *schemamodel.Database, opts Options) (Result
 	if db == nil {
 		return Result{}, fmt.Errorf("schema database is nil")
 	}
+	db = declaredenum.NameColumns(db)
 	if strings.TrimSpace(opts.Package) == "" {
 		return Result{}, fmt.Errorf("a protobuf package is required")
 	}

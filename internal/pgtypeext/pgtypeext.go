@@ -14,7 +14,8 @@ package pgtypeext
 
 import (
 	"maps"
-	"strings"
+
+	"ptah.run/internal/pgtypename"
 )
 
 // byType names the extension that provides a type.
@@ -31,35 +32,27 @@ var byType = map[string]string{
 	"ltree":     "ltree",
 }
 
-// ExtensionFor reports which extension provides a declared column type.
+// ExtensionFor reports which extension provides a declared column type, and
+// the schema the declaration finds the type in, empty where it names none. The
+// extension is the one installed in that schema: app.citext, where citext is
+// installed in public, is a type of the author's own.
 //
-// The declaration is reduced to the name a catalog uses first, so a modifier or
-// an array marker does not hide the answer.
-func ExtensionFor(declared string) (string, bool) {
-	extension, found := byType[BaseTypeName(declared)]
-	return extension, found
+// The declaration is read as the server reads it, so a schema, quotes, a
+// modifier or an array marker does not hide the answer: citext,
+// extensions.citext, "citext" and citext[3] all need citext.
+func ExtensionFor(declared string) (extension, schema string, found bool) {
+	ref, ok := pgtypename.Parse(declared)
+	if !ok {
+		return "", "", false
+	}
+	extension, found = byType[ref.Name]
+	if !found {
+		return "", "", false
+	}
+	return extension, ref.Schema, true
 }
 
 // Types returns what this package claims, for the control that measures it.
 func Types() map[string]string {
 	return maps.Clone(byType)
-}
-
-// BaseTypeName reduces a declared type to the name a catalog would call it.
-//
-// `vector(384)` is the type `vector` with a modifier, and `VECTOR(384)[]` is an
-// array of it. Neither changes which extension provides the type, and comparing
-// the whole spelling would miss every column that carries one.
-//
-// A LONGER name is left alone. `vector_id` is a different type, and trimming
-// toward a known one would keep an extension alive for a column that has
-// nothing to do with it -- and make that extension undroppable with no way for
-// the author to say otherwise.
-func BaseTypeName(declared string) string {
-	name := strings.TrimSpace(declared)
-	name = strings.TrimSuffix(name, "[]")
-	if open := strings.IndexByte(name, '('); open >= 0 {
-		name = name[:open]
-	}
-	return strings.ToLower(strings.TrimSpace(name))
 }

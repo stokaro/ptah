@@ -28,6 +28,8 @@ func userTypeDocument(columnType string) *schemamodel.Database {
 		Fields: []schemamodel.Field{{StructName: "T", Name: "c", Type: columnType}},
 		Enums: []schemamodel.Enum{{
 			Name: "mood", Schema: "app", Values: []string{"sad", "ok"},
+		}, {
+			Name: "Role", Schema: "app", Values: []string{"USER"},
 		}},
 		FeatureObjects: must.Must(schemaext.NewObjects(
 			schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "app", "positive_int"), Value: &pgtype.DesiredDomain{BaseType: "integer"}},
@@ -62,10 +64,8 @@ func declareDomain(db *schemamodel.Database, schema, name string) {
 // enum row makes the split visible -- the same table wrote `wf1138s.mood` for
 // the scalar column and `mood[]` for the array one.
 //
-// The scalar enum row expects NO rewrite here on purpose. [declaredEnum] is the
-// only test for "is this column an enum" and it matches the bare name, so the
-// qualifier for that cell belongs to handleEnumTypes and putting it on twice
-// would hide the enum from the standalone-versus-inline decision.
+// The scalar enum is named here like every other type. handleEnumTypes finds
+// the enum by the qualified name too, and leaves such a name as it is.
 func TestQualifyDeclaredUserTypesNamesTheDeclarationsSchema(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -108,9 +108,19 @@ func TestQualifyDeclaredUserTypesNamesTheDeclarationsSchema(t *testing.T) {
 			want:       "app.mood[]",
 		},
 		{
-			name:       "an enum, scalar, which handleEnumTypes owns",
+			name:       "an enum, scalar",
 			columnType: "mood",
-			want:       "mood",
+			want:       "app.mood",
+		},
+		{
+			name:       "a name that needs quotes",
+			columnType: "Role",
+			want:       `app."Role"`,
+		},
+		{
+			name:       "an array of a name that needs quotes",
+			columnType: "Role[]",
+			want:       `app."Role"[]`,
 		},
 		{
 			name:       "a dimensioned array keeps its dimensions",

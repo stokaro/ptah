@@ -19,6 +19,45 @@ import (
 // live view captured through SELECT * is released before DROP COLUMN.
 func TestDropColumnUnderSelectStarViewRebuildsTheView(t *testing.T) {
 	c := qt.New(t)
+	diff := starViewLosesAColumn(c)
+	runtime := must.Must(builtin.New())
+	statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), runtime, diff, "postgres")
+	c.Assert(err, qt.IsNil)
+	plan := strings.Join(statements, "\n")
+	dropView := indexOfStatement(statements, "DROP VIEW")
+	dropColumn := indexOfStatement(statements, "DROP COLUMN")
+	createView := indexOfStatement(statements, "CREATE VIEW")
+	c.Assert(dropView >= 0 && dropView < dropColumn && dropColumn < createView, qt.IsTrue, qt.Commentf("plan:\n%s", plan))
+	c.Assert(indexOfStatement(statements, "REVOKE DELETE"), qt.Equals, -1)
+	c.Assert(indexOfStatement(statements, "GRANT SELECT") > createView, qt.IsTrue, qt.Commentf("plan:\n%s", plan))
+	c.Assert(indexOfStatement(statements, "REVOKE GRANT OPTION") > createView, qt.IsTrue, qt.Commentf("plan:\n%s", plan))
+	c.Assert(indexOfStatement(statements, "COMMENT ON VIEW") > createView, qt.IsTrue, qt.Commentf("plan:\n%s", plan))
+	createMaterialized := indexOfStatement(statements, "CREATE MATERIALIZED VIEW")
+	c.Assert(createMaterialized > createView, qt.IsTrue, qt.Commentf("plan:\n%s", plan))
+	c.Assert(indexOfStatement(statements, "CREATE INDEX") > createMaterialized, qt.IsTrue, qt.Commentf("plan:\n%s", plan))
+}
+
+// TestDropColumnUnderSelectStarViewKeepsARevokedPrivilegeRevoked pins a
+// privilege the plan revokes and default privileges give to every new table.
+// The view is created after the revoking step, so the privilege is taken from
+// the new view, once it exists.
+func TestDropColumnUnderSelectStarViewKeepsARevokedPrivilegeRevoked(t *testing.T) {
+	c := qt.New(t)
+	diff := starViewLosesAColumn(c)
+	diff.CurrentCreationPrivileges = []catalog.CreationPrivilege{{ObjectType: "TABLE", Role: "reader", Privilege: "DELETE"}}
+
+	statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), must.Must(builtin.New()), diff, "postgres")
+
+	c.Assert(err, qt.IsNil)
+	plan := strings.Join(statements, "\n")
+	c.Assert(indexOfStatement(statements, `REVOKE DELETE ON TABLE "v" FROM "reader"`) > indexOfStatement(statements, "CREATE VIEW"), qt.IsTrue, qt.Commentf("plan:\n%s", plan))
+}
+
+// starViewLosesAColumn is the change that takes the column note from the table
+// t under the view v, which selects a star from it, and changes the grants on
+// the view.
+func starViewLosesAColumn(c *qt.C) *difftypes.SchemaDiff {
+	c.Helper()
 	desired := &schemamodel.Database{
 		Tables:            []schemamodel.Table{{StructName: "T", Name: "t"}},
 		Fields:            []schemamodel.Field{{StructName: "T", Name: "id", Type: "integer", Nullable: true}},
@@ -34,7 +73,7 @@ func TestDropColumnUnderSelectStarViewRebuildsTheView(t *testing.T) {
 		MatViews: []catalog.MaterializedView{{Name: "mv", Schema: "public", Body: "SELECT id FROM v"}},
 	}
 	runtime := must.Must(builtin.New())
-	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "postgres", runtime)
+	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", runtime)
 	c.Assert(err, qt.IsNil)
 	c.Assert(diff.ViewsModified, qt.HasLen, 1)
 	diff.IndexesAdded = difftypes.IndexChanges{{Index: schemamodel.Index{Name: "idx_mv_id", Fields: []string{"id"}}, TableName: "mv"}}
@@ -45,18 +84,5 @@ func TestDropColumnUnderSelectStarViewRebuildsTheView(t *testing.T) {
 		{Role: "reader", Privilege: "DELETE", ObjectType: "TABLE", ObjectName: "v"},
 		{Role: "reader", Privilege: "UPDATE", ObjectType: "TABLE", ObjectName: "v", WithOption: true},
 	}
-	statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), runtime, diff, "postgres")
-	c.Assert(err, qt.IsNil)
-	plan := strings.Join(statements, "\n")
-	dropView := indexOfStatement(statements, "DROP VIEW")
-	dropColumn := indexOfStatement(statements, "DROP COLUMN")
-	createView := indexOfStatement(statements, "CREATE VIEW")
-	c.Assert(dropView >= 0 && dropView < dropColumn && dropColumn < createView, qt.IsTrue, qt.Commentf("plan:\n%s", plan))
-	c.Assert(indexOfStatement(statements, "REVOKE DELETE"), qt.Equals, -1)
-	c.Assert(indexOfStatement(statements, "GRANT SELECT") > createView, qt.IsTrue, qt.Commentf("plan:\n%s", plan))
-	c.Assert(indexOfStatement(statements, "REVOKE GRANT OPTION") > createView, qt.IsTrue, qt.Commentf("plan:\n%s", plan))
-	c.Assert(indexOfStatement(statements, "COMMENT ON VIEW") > createView, qt.IsTrue, qt.Commentf("plan:\n%s", plan))
-	createMaterialized := indexOfStatement(statements, "CREATE MATERIALIZED VIEW")
-	c.Assert(createMaterialized > createView, qt.IsTrue, qt.Commentf("plan:\n%s", plan))
-	c.Assert(indexOfStatement(statements, "CREATE INDEX") > createMaterialized, qt.IsTrue, qt.Commentf("plan:\n%s", plan))
+	return diff
 }

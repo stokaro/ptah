@@ -343,12 +343,6 @@
       "count": 3
     },
     {
-      "path": "internal/dbschema/postgres/postgres_test.go",
-      "function": "TestPostgresNullsDistinctFromDefinition",
-      "kind": "if",
-      "count": 1
-    },
-    {
       "path": "internal/dbschema/sqlite/sqlite_test.go",
       "function": "TestSQLiteWriterConcurrentTransactions",
       "kind": "if",

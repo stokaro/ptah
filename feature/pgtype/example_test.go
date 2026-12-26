@@ -12,7 +12,7 @@ import (
 // domain kind, in the schema the declaration wrote, naming its base type.
 func ExampleDesiredObject() {
 	object, err := pgtype.DesiredObject(pgtype.Ref(pgtype.DomainKind, "app", "email"),
-		&pgtype.DesiredDomain{BaseType: "text", Check: "VALUE LIKE '%@%'"})
+		&pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Expression: "VALUE LIKE '%@%'"}}})
 	if err != nil {
 		fmt.Println(err)
 		return

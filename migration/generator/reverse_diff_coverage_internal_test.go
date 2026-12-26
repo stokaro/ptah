@@ -145,13 +145,15 @@ func assertReverseCoverageField(
 		return
 	}
 	if field.Name == "UnmanagedOwnerPrivileges" || field.Name == "UnmanagedRoleMemberships" || field.Name == "UnmanagedDenies" ||
-		field.Name == "UnmanagedFeatures" || field.Name == "UnvalidatedTarget" {
+		field.Name == "UnmanagedFeatures" || field.Name == "UnvalidatedTarget" || field.Name == "InvalidIndexesReplaced" {
 		// A diagnostic of the forward comparison, never a change: Ptah plans
 		// nothing for an owner privilege, a membership, a DENY or a feature
 		// object the desired state does not manage, in either direction, so
 		// there is nothing for a rollback to undo (stokaro/ptah#5765). The
 		// target whose engine offers no validation is the same target in both
-		// directions, and the forward report has named it.
+		// directions, and the forward report has named it. An index the forward
+		// change replaced because it was invalid is a usable one when a rollback
+		// runs.
 		return
 	}
 	if field.Name == "GrantsDeniesTake" {

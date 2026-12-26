@@ -33,10 +33,10 @@ func TestCodecs_HappyPath(t *testing.T) {
 		{name: "a bare domain", representation: schemaext.Desired,
 			value: &pgtype.DesiredDomain{BaseType: "text"}, wire: `{"base_type":"text"}`},
 		{name: "a domain with every clause", representation: schemaext.Desired,
-			value: &pgtype.DesiredDomain{BaseType: "integer", NotNull: true, Default: "7", DefaultExpr: "f()", Check: "VALUE = 7",
-				Comment: "quantity", StructName: "Qty", Normalized: &pgtype.NormalizedDomain{Check: "(VALUE = 7)", Default: "7"}},
-			wire: `{"base_type":"integer","not_null":true,"default":"7","default_expr":"f()","check":"VALUE = 7","comment":"quantity",` +
-				`"struct_name":"Qty","normalized":{"check":"(VALUE = 7)","default":"7"}}`},
+			value: &pgtype.DesiredDomain{BaseType: "integer", NotNull: true, Default: "7", DefaultExpr: "f()", Checks: []pgtype.DomainCheck{{Expression: "VALUE = 7"}},
+				Comment: "quantity", StructName: "Qty", Normalized: &pgtype.NormalizedDomain{Checks: []pgtype.NormalizedExpression{{SQL: "(VALUE = 7)"}}, Default: pgtype.NormalizedExpression{SQL: "7"}}},
+			wire: `{"base_type":"integer","not_null":true,"default":"7","default_expr":"f()","checks":[{"name":"","expression":"VALUE = 7"}],"comment":"quantity",` +
+				`"struct_name":"Qty","normalized":{"checks":[{"sql":"(VALUE = 7)"}],"default":{"sql":"7"}}}`},
 		{name: "a server that spelled nothing", representation: schemaext.Desired,
 			value: &pgtype.DesiredDomain{BaseType: "text", Normalized: &pgtype.NormalizedDomain{}},
 			wire:  `{"base_type":"text","normalized":{}}`},

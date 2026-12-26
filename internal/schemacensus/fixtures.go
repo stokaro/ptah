@@ -139,6 +139,7 @@ func corpus() []Fixture {
 		{Name: "index-nulls-not-distinct", Schema: indexNullsNotDistinctFixture()},
 		{Name: "index-include", Schema: indexIncludeFixture()},
 		{Name: "index-parts", Schema: indexPartsFixture()},
+		{Name: "index-sharding", Schema: indexShardingFixture()},
 		{Name: "index-storage", Schema: indexStorageFixture()},
 		{Name: "index-concurrent", Schema: indexConcurrentFixture()},
 		{Name: "index-clickhouse", Schema: indexClickHouseFixture()},
@@ -1316,9 +1317,20 @@ func indexPartsFixture() schemamodel.Database {
 	db.Indexes = []schemamodel.Index{{
 		StructName: "T", Name: "idx_t_parts", TableName: "t",
 		Parts: []schemamodel.IndexPart{
-			{Name: "s", Desc: true, NullsOrder: "LAST", Operator: "text_pattern_ops", Prefix: "16"},
+			{Name: "s", Desc: true, NullsOrder: "LAST", Operator: "text_pattern_ops", Prefix: "16", Collation: "C"},
 			{Expr: "lower(s)"},
 		},
+	}}
+	return db
+}
+
+// indexShardingFixture states how YugabyteDB splits an index, where its first
+// key is hashed without a word.
+func indexShardingFixture() schemamodel.Database {
+	db := indexedTable()
+	db.Indexes = []schemamodel.Index{{
+		StructName: "T", Name: "idx_t_sharding", TableName: "t",
+		Parts: []schemamodel.IndexPart{{Name: "s", Sharding: "RANGE"}},
 	}}
 	return db
 }

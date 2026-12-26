@@ -977,6 +977,28 @@ table, a second key over the column or a key over more columns that the column
 leads, is compared by its name, so `a int UNIQUE, UNIQUE (a, b)` matches the
 two keys it builds, and a key the file no longer declares is dropped.
 
+A live key that accepts other rows than the column asks for is not the column's
+key: a key that is `DEFERRABLE` or `NULLS NOT DISTINCT`. A file that writes `u int
+UNIQUE` plans to drop such a key and to add the plain one under the same name,
+before any foreign key that references it. The same holds for `id int PRIMARY
+KEY` and a live primary key that is `DEFERRABLE`.
+
+An `INCLUDE` list is no such difference. A column cannot say what its key covers,
+so `u int UNIQUE` matches a live `UNIQUE (u) INCLUDE (v)`, and the key stays. To
+change the list, declare the key on the table: `CONSTRAINT t_u_key UNIQUE (u)
+INCLUDE (w)` is compared with its list. An inspected file holds the key that way.
+
+A plan does not see a foreign key that `--exclude` leaves out. When such a key
+references the one the plan replaces, the server refuses the drop:
+
+```text illustration
+ERROR: cannot drop constraint t_u_key on table t because other objects depend on it (SQLSTATE 2BP01)
+```
+
+`schema apply` runs its statements in one transaction, so nothing has changed.
+Leave the referencing table in, and the plan drops the foreign key first and
+adds it back.
+
 A named `UNIQUE` over the column alone, written in the same `CREATE TABLE`, is
 the column's key too: the server builds `CONSTRAINT uq_a UNIQUE (a)` beside
 `a int UNIQUE` as `uq_a` alone, and Ptah reads the file that way. Written in
@@ -1349,6 +1371,11 @@ the `MAXVALUE` again after such a rollback. PostgreSQL refuses a narrower type w
 its limit, or has a `MAXVALUE` above it, and the migration stops before it changes the
 table. An identity column needs no such statement: PostgreSQL changes its sequence with
 the column. CockroachDB and YugabyteDB plan nothing for the type of a sequence.
+
+A migration can take a `nextval` default from a column. The rollback puts the default
+back. Where the migration also dropped the sequence, the rollback creates it again and
+moves it past the values of every column that draws from it. A sequence the migration
+kept stays at its value, because other tables may use it.
 
 Where the desired schema is another database, a `SERIAL` column asks for a sequence of
 its own type, whatever type the sequence of that database was left with. A sequence
@@ -1892,6 +1919,53 @@ DETAIL:  default value for column s of table t depends on type status
 The default is set again whenever the old type is not one of PostgreSQL's own,
 which covers a composite or range type too.
 
+## Changing the values of an enum
+
+PostgreSQL compares an enum by the order of its values: with `info` ahead of
+`error`, `WHERE severity > 'info'` finds the errors. Ptah compares that order,
+and gives the type the order the schema file declares.
+
+A new value is added at its place with `ALTER TYPE ... ADD VALUE`:
+
+```sql
+ALTER TYPE "public"."severity" ADD VALUE 'debug' BEFORE 'info';
+ALTER TYPE "public"."severity" ADD VALUE 'warning' AFTER 'info';
+```
+
+PostgreSQL has no statement that removes a value or moves one. For either
+change Ptah renames the type, creates it again as declared, converts every
+column that has it, and drops the old type at the end of the plan:
+
+```sql
+ALTER TYPE "public"."severity" RENAME TO "severity__ptah_old";
+CREATE TYPE "public"."severity" AS ENUM ('info', 'error');
+ALTER TABLE "public"."events" ALTER COLUMN "level" TYPE public.severity USING "level"::text::public.severity;
+DROP TYPE "public"."severity__ptah_old";
+```
+
+- The columns converted are the ones the database holds, arrays of the enum
+  among them. A column that the same plan drops, or gives another type, is not
+  converted.
+- What reads a converted column leaves before the conversion and comes back
+  after it: a view, a materialized view, a generated column, an index with the
+  column in its predicate or in an expression, and a `CHECK` constraint.
+- `ALTER COLUMN ... TYPE` writes the table again and locks it. A row that holds
+  a removed value fails the conversion with `invalid input value for enum`, and
+  the transaction rolls back. Change those rows first.
+- Ptah refuses the plan while a domain, a composite type, a range type, a
+  routine or a foreign key uses the enum, and names each one. PostgreSQL has no
+  statement that gives them the new type. Take the enum out of each of them in a
+  migration of its own first.
+- Ptah also refuses to recreate an enum that another role owns or that has
+  explicit privileges. The same applies if its owner has set default privileges
+  for types in this schema or across the database. Creating the type again
+  could restore a revoked privilege. Use a migration that preserves the owner
+  and grants in these cases.
+
+The down file of a migration that adds a value takes the value out again the
+same way. If either restriction applies, the down file leaves the value in
+the type and says so in a comment.
+
 ## Changing a materialized view
 
 PostgreSQL has no in-place change for a materialized view, so a changed body is
@@ -2231,15 +2305,66 @@ declaration. Right after each object it creates again, it writes:
 - the declared indexes of a materialized view, so `REFRESH MATERIALIZED VIEW
   CONCURRENTLY` finds its unique index once the migration commits;
 - the declared triggers of a view, such as an `INSTEAD OF` trigger;
+- each index and trigger the schema does not declare and the plan does not
+  remove, from the statement the server prints for it. An `--exclude` selector
+  and `diff.skip: [drop_index]` keep such an object, and the plan does not list
+  it as a change;
+- what a schema file cannot declare on a view: the default and the comment of a
+  column, and a rule. On a materialized view, the comment of a column and
+  extended statistics;
 - the privileges the database held on the object, column privileges included,
-  also those of a role the schema does not manage. A routine that `PUBLIC`
-  could not execute has that privilege revoked again, since a new routine is
-  executable by `PUBLIC`;
+  also those of a role the schema does not manage and those an `--exclude`
+  selector leaves out;
 - the options its declaration states, in the `WITH` list of the `CREATE`;
   see [View options and storage parameters](#view-options-and-storage-parameters);
-- the owner of a view or a materialized view: the declared one, or the one the
-  read reported where the declaration names none; see [View and materialized view
-  owners](#view-and-materialized-view-owners).
+- the owner of the object: the declared one, or the one the read reported where
+  the declaration names none; see [View and materialized view
+  owners](#view-and-materialized-view-owners). A routine has no declared owner,
+  so it goes back to the role that owned it, with `ALTER FUNCTION ... OWNER TO`
+  or `ALTER PROCEDURE ... OWNER TO`. A `SECURITY DEFINER` body runs with the
+  rights of that role, so a routine created again without the statement would run
+  with the rights of the role that applies the plan.
+
+The change of owner is the last statement on the object, because the statements
+before it need the rights of the owner. The rules and the column defaults of all
+the views come after the last object the rebuild creates, since they can name
+one of them. A rule or a default that would hold a drop back leaves before the
+drops, with `DROP RULE` or `DROP DEFAULT`.
+
+PostgreSQL lets a role give a routine away only if it may `SET ROLE` to the new
+owner and the new owner has `CREATE` on the schema. Where it would refuse, an
+apply refuses the plan of a `SECURITY DEFINER` routine before it runs a
+statement, as it does for a view. A `SECURITY INVOKER` routine runs with the
+rights of its caller, so the plan leaves the statement out, and a `-- WARNING`
+line in the plan says that the routine will belong to the role that applies it.
+
+The object then holds the privileges it held before, and no others. A new
+object also gets what `ALTER DEFAULT PRIVILEGES` gives to every object the
+connected role creates, so the plan revokes what the old object did not hold.
+Suppose the role `reader` gets `SELECT` on every new table by default, and
+somebody revoked it on one view. The rebuilt view does not give it back:
+
+```sql
+CREATE VIEW "public"."salaries" AS
+SELECT id, amount FROM payments;
+REVOKE SELECT ON TABLE "public"."salaries" FROM "reader";
+```
+
+The default privileges are the ones of the role that read the database. If
+another role runs a generated migration file, the default privileges of that
+role apply, and the file does not revoke them. The file names the roles of the
+database it was generated from, in its `GRANT` and in its `REVOKE` statements, so
+a server without one of these roles refuses it. A routine is executable by
+`PUBLIC` when it is created, so the plan revokes that where `PUBLIC` could not
+execute the old one, and grants it where the default privileges withhold it.
+
+A routine the plan drops and creates again because its return type or its
+parameters change gets its owner and its privileges back in the same way.
+
+A view that selects a star can lose a column in the same migration. Where a table
+loses a column with the name of one that has a comment, a default or a column
+privilege on the view, or where another view changes, the plan writes the
+statement in a `DO` block that runs it only if the new view has the column.
 
 A comment is part of each `CREATE`, and a routine keeps its language,
 volatility, `SECURITY DEFINER`, `STRICT`, `LEAKPROOF`, `PARALLEL` and `SET`
@@ -2255,15 +2380,37 @@ holds, because the replace sets the options it states and clears the others.
 
 What a rebuild does not keep:
 
-- the owner of a routine it creates again, which belongs to the role that runs
-  the migration: Ptah manages the owner of a view and a materialized view only;
 - an object that depends on a dropped one and that the schema does not
   declare, such as a view in a schema the run leaves out. The drop has no
   `CASCADE`, so the server stops the migration at the drop and names the
   object, rather than removing it. The plan drops a policy of a removed table
   before a view or column it reads, so the later drop also needs no `CASCADE`;
 - a materialized view's rows and tablespace. `CREATE MATERIALIZED VIEW` runs
-  the query again and puts the view in the default tablespace.
+  the query again and puts the view in the default tablespace;
+- a comment, a default or a column privilege on a column the new definition does
+  not have.
+
+The plan refuses a rebuild that could not put back a part of the view, where the
+schema does not declare the part and the plan does not remove it. The refusal
+comes before the first statement and names the part:
+
+- an index, extended statistics or a rule that names a column the new definition
+  does not have, in an expression or a condition too. Keep the column, or drop
+  the part first;
+- a rule that reads or writes a table, a view or a column the plan removes, or a
+  column default that calls a routine the plan removes. Keep the object, or drop
+  the rule or the default first;
+- a column default that is no value of the type the column gets, such as
+  `'5'::character varying` for an `integer` column. Drop the default, and set the
+  new one after the change.
+
+The rollback of a migration that removes a view, a materialized view or a
+routine creates the object again and completes it in the same way. It also
+grants back the privileges the database held on a removed table, view,
+materialized view or sequence, whether or not the schema declares the role, and
+revokes what default privileges give the new object and the old one did not
+hold. The rollback does not restore the owner of a table or a sequence: the
+object belongs to the role that runs the rollback.
 
 The plan refuses a rebuild that drops an object a row-level security policy
 reads or calls, a view or a routine, and names the policy; see
@@ -2965,8 +3112,10 @@ Changing a routine's parameter list or return type can require a drop and a
 create. The replacement keeps the privileges read from that overload,
 including grants to roles the schema does not manage, such as `pg_monitor`,
 and their grant options. An overload that was not executable by `PUBLIC`
-remains so. Declared grant changes still apply to the replacement, and the
-down migration restores the original signature and its original grants.
+remains so, and the replacement belongs to the role that owned the overload; see
+[What a view rebuild keeps](#what-a-view-rebuild-keeps). Declared grant changes
+still apply to the replacement, and the down migration restores the original
+signature, its original grants and its owner.
 Changing only the body uses `CREATE OR REPLACE`, which keeps the access list
 in place.
 
@@ -3496,22 +3645,34 @@ extensions and enums but before tables, except for a type over a table's row
 type (see below), and their drops are classified as destructive by the safety
 gate. Reconciliation is deliberately conservative:
 
-- A domain's `check` and `default` are compared through the server.
-  PostgreSQL rewrites both on read-back, so against a live database Ptah asks
-  the server to normalize the declaration and compares that with the catalog.
-  A changed `CHECK` plans `ALTER DOMAIN ... DROP CONSTRAINT` and
-  `ADD CONSTRAINT ... CHECK`, which names the new constraint so the rollback
-  can drop it, and a changed `DEFAULT` plans `ALTER DOMAIN ... SET DEFAULT`.
-  A declaration that leaves either out does not remove the one the database
-  holds.
+- A domain's `CHECK` constraints and its `default` are compared through the
+  server. PostgreSQL rewrites both on read-back, so against a live database Ptah
+  asks the server to normalize the declaration and compares that with the
+  catalog. The constraints are compared one by one. One the declaration does not
+  state is dropped, one the domain does not hold is added with
+  `ADD CONSTRAINT ... CHECK`, which names it so the rollback can drop it, and a
+  changed `DEFAULT` plans `ALTER DOMAIN ... SET DEFAULT`. A declaration that
+  states no `CHECK` or no default does not remove what the database holds.
+- The server refuses to normalize an expression that names what is not there
+  yet, such as a function or a sequence the same plan creates. The catalog
+  cannot hold such an expression, so the change is planned, after the function
+  or the sequence. An expression that names what nothing creates fails when the
+  plan runs, with the server's message.
+- The server creates a temporary domain to normalize a declaration. Where the
+  role may not create one, a domain whose text differs is reported as not
+  compared, with the server's message, and the schema is not called synced.
 - A SQL file's `CONSTRAINT <name> CHECK`, as `pg_dump` writes it, keeps the
   name: the creation writes it, and another name in the catalog plans the
   drop and an `ADD CONSTRAINT` under the declared one. `<domain>_check` is
   the name the server assigns and reads as none. A read of the database keeps
-  the name too, so a down migration that creates the domain again writes it.
-  HCL and Go annotations have no spelling for the name, so converting a domain
-  that carries one to either is refused; the server's own name is left out of
-  both, since the server gives it again.
+  the names too, so a down migration that creates the domain again writes them.
+  HCL and Go annotations state one constraint with `check` and `check_name`.
+  For several, HCL takes `check "<name>" { expr = "..." }` blocks, and a Go
+  annotation takes `checks="<name>:(<expression>),<name>:(<expression>)"`.
+- A domain's `COLLATE` and the `COLLATE` of a composite type's attribute are
+  read, compared and written, spelled as a [column's collation](#column-collations)
+  is. PostgreSQL has no statement that changes either, so Ptah drops the type and
+  creates it again, and PostgreSQL refuses the drop while a column uses it.
 - A domain nullability change uses `ALTER DOMAIN ... SET NOT NULL` or
   `DROP NOT NULL`. A base-type change uses a non-`CASCADE` drop and recreation.
   PostgreSQL refuses the drop while a column uses the domain. A domain's
@@ -3519,6 +3680,11 @@ gate. Reconciliation is deliberately conservative:
   only when the column states it.
 - A composite type's attributes are compared in order, by the name the
   catalog stores, so a quoted `"N"` and `n` are two attributes.
+- PostgreSQL 14 and later create a multirange type beside a range type.
+  `multirange_type_name` names it. A read reports the name where it is not the
+  one the server gives, which is `fr_multirange` for `fr` and `span_multirange`
+  for `span_range`, and a declaration that states the server's own name, as
+  `pg_dump` does, compares equal to one that leaves it out.
 - Range types match by schema and name. Ptah compares the subtype, comment,
   and optional attributes that the declaration states or explicitly clears.
   A comment-only change uses `COMMENT ON TYPE`. Other changes recreate the range.
@@ -3547,7 +3713,19 @@ gate. Reconciliation is deliberately conservative:
   carries can block it; when the change is what moves the reference, the create
   order and the drop order are not mirror images. Both orders come out of the
   same plan.
-- Extension-owned domains, composites and ranges are omitted from the schema.
+- The name of a type is read as PostgreSQL reads it. An unquoted name folds to
+  lower case, so `"Role"` names the type `Role` and `Role` names `role`. A name
+  that PostgreSQL uses for a type of its own, such as `money` or `time`, names
+  that type even where the schema declares an enum called `money`. Name the
+  enum with its schema, `public.money`. In a Go annotation or a YAML document,
+  a column may also name a type as its declaration does, so `type="Role"` is
+  the enum declared as `Role`.
+- A read writes a type with the quotes its name needs, and with its schema
+  where the type is not in the schema of the connection. That covers a type of
+  an extension too: a column of a `citext` installed in `extensions` is written
+  `extensions.citext`. A declaration that names `citext` alone compares equal
+  to it.
+- Extension-owned enums, domains, composites and ranges are omitted from the schema.
   `CREATE EXTENSION` creates them. Declaring them independently causes a
   duplicate-object error. Ptah reads ownership from `pg_depend`; a similar name
   does not make a user type part of an extension. Extension-owned functions
@@ -3556,6 +3734,42 @@ gate. Reconciliation is deliberately conservative:
   too, such as a view of `pg_stat_statements` or PostGIS's `spatial_ref_sys`,
   along with their indexes, constraints, triggers and policies. The server refuses
   to drop them while the extension stands. Grants on them are still compared.
+
+## Index definitions
+
+An index is compared by its whole definition: its uniqueness, access method,
+keys, `INCLUDE` columns, predicate and storage parameters. PostgreSQL alters
+none of them in place, so a difference is planned as `DROP INDEX` and `CREATE
+INDEX`.
+
+A key is its column or expression with its collation, operator class, direction
+and `NULLS` order. A SQL file may write all of them, each name with its schema:
+
+```sql
+CREATE INDEX people_name ON people (name COLLATE "C" text_pattern_ops DESC NULLS LAST);
+CREATE INDEX people_search ON people USING gin (name extensions.gin_trgm_ops);
+CREATE INDEX people_fold ON people (lower(first_name), lower(last_name)) WITH (fillfactor = 70);
+```
+
+- An expression is compared in the server's own spelling. Over a `varchar`
+  column `lower(name)` is stored as `lower((name)::text)`, and each key of the
+  index is asked about.
+- A key that names no collation takes the one of its column, and matches a key
+  that names that same collation. A name without a schema matches a collation
+  of that name in any schema.
+- Parentheses do not make a key an expression: `((name COLLATE "C"))` is the
+  column under that collation, and a `COLLATE` over a whole expression is the
+  collation of the key. The server stores them that way.
+- An operator class outside the connection's search path is written with its
+  schema, so an inspected index of an extension in a schema of its own builds
+  in another database. A class named without a schema matches the class of that
+  name in any schema.
+- Every storage parameter is read and compared. Go annotations, YAML, DBML and
+  HCL have no place for one other than `pages_per_range`. They leave a live
+  index as it is, and an inspection to HCL names what it leaves out.
+- HCL writes a key with a collation as text, `expr = "\"name\" COLLATE \"C\""`,
+  and reads the collation back. A key with no collation says nothing about it
+  in HCL, Go annotations, YAML and DBML: the live index keeps the one it has.
 
 ## Unique indexes and access methods
 
@@ -3652,6 +3866,25 @@ Running `ANALYZE` on the table before generating gives the decision a real
 number in either case. A table that does not exist in the database yet is a
 separate case and stays transactional — the migration creates it, so it starts
 empty.
+
+### An index a failed build left invalid
+
+A `CREATE INDEX CONCURRENTLY` that fails leaves its index behind with
+`pg_index.indisvalid` false. PostgreSQL does not use such an index, and a unique
+one may let duplicates in, so it does not satisfy its declaration. `schema
+compare` and `schema drift` report it, and `schema apply` drops it and builds
+it again. Each prints why:
+
+```text
+warning: index public.t.ua is invalid, so it does not satisfy its declaration and is dropped and built again: a concurrent build of it failed, or is still running in another session; let a running build finish before you apply
+```
+
+`schema inspect` and `db read` print a warning beside the definition, which
+reads as the definition of a working index. The index of a partitioned table
+stays invalid until every partition has its copy attached, and is not reported.
+
+If the rebuild of a unique index fails on duplicate rows, remove them first and
+apply again.
 
 ### Partitioned parents
 
@@ -3910,12 +4143,32 @@ The create runs after `create_hypertable`, because the extension checks: over an
 ordinary table, `WITH (timescaledb.continuous)` answers
 `invalid continuous aggregate view`.
 
+An aggregate can read another one, such as a daily rollup over an hourly
+aggregate. The plan creates an aggregate after the ones its body reads, and
+drops it before them, whatever the names sort as. The server refuses to drop an
+aggregate that another one reads, so a plan that would drop it while the reader
+exists is refused and names the reader.
+
+#### A changed option is set in place
+
+A change of `materialized_only` alone keeps the aggregate and its data. The
+option only decides whether a query on the aggregate also reads the raw rows
+since the last refresh:
+
+```sql
+ALTER MATERIALIZED VIEW "public"."readings_hourly" SET (timescaledb.materialized_only = false);
+```
+
+The rollback is the same statement with the old value.
+
 #### A changed body is a drop and a create
 
 There is no `CREATE OR REPLACE MATERIALIZED VIEW` — measured, it is
-`syntax error at or near "MATERIALIZED"` — so a changed declaration is planned
-as a `DROP MATERIALIZED VIEW` followed by the create, in that order. **The drop
-discards the materialization**, and the aggregate starts empty again.
+`syntax error at or near "MATERIALIZED"` — so a changed body is planned as a
+`DROP MATERIALIZED VIEW` followed by the create, in that order. **The drop
+discards the materialization**, and the aggregate starts empty again. A refresh
+fills it from the raw rows, so it cannot restore a period whose rows a retention
+policy has removed.
 
 #### The body is compared through the server
 

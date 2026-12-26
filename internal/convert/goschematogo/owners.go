@@ -114,7 +114,19 @@ func (ctx *renderContext) addOwnerIndexes(indexes []annotationext.EncodedIndex) 
 // refuseUnclaimedOptions refuses an index's WITH options no owner writes, such
 // as PostgreSQL's fillfactor: left out, the comparator would plan a rebuild
 // without them wherever the source is applied.
+//
+// So is a collation or a sharding of a key, which no annotation writes either.
 func (ctx *renderContext) refuseUnclaimedOptions(claimed map[annotationext.Slot][]string) error {
+	for _, structName := range slices.Sorted(maps.Keys(ctx.indexesByTable)) {
+		for _, index := range ctx.indexesByTable[structName] {
+			for _, part := range index.Parts {
+				if part.Collation != "" || part.Sharding != "" && !part.Desc {
+					return fmt.Errorf("%w: index %q has a key with a COLLATE, a HASH or an ASC of its own, which a Go annotation cannot represent",
+						ptaherr.ErrUnsupportedFeature, index.Name)
+				}
+			}
+		}
+	}
 	for _, slot := range ctx.owned.slots {
 		for name := range slot.Options {
 			if !slices.Contains(claimed[slot.Slot], name) {

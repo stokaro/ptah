@@ -220,8 +220,9 @@ func signatureText(signature *string) string {
 //
 // A routine PostgreSQL creates holds its default ACL: its owner and PUBLIC
 // may execute it. The read reports those as implicit grants. An ACL that
-// revoked PUBLIC reports the owner but no PUBLIC row. A read that excluded
-// grants reports neither, and cannot justify a revoke. The old owner also
+// revoked PUBLIC reports the owner but no PUBLIC row. A read without any row
+// for the routine cannot justify a revoke. A grant a selector left out counts:
+// the DROP took it like any other. The old owner also
 // needs an explicit grant after the migrator re-creates the routine: the
 // migrator may be a different role. Without these rules a SECURITY DEFINER
 // function can come back with broader or narrower access.
@@ -229,12 +230,13 @@ func routineGrantsFromRemovals(removals difftypes.FunctionChanges, current *cata
 	if current == nil {
 		return nil, nil
 	}
+	observed := slices.Concat(current.Grants, current.OutOfScope.Grants)
 	for _, removal := range removals {
 		function, ok := heldFunction(current, removal.Name, removal.Kind, removal.Signature)
 		if !ok {
 			continue
 		}
-		functionGranted, functionRevoked := routineGrantsForRestoredFunction(function, current.Grants)
+		functionGranted, functionRevoked := routineGrantsForRestoredFunction(function, observed)
 		granted = append(granted, functionGranted...)
 		revoked = append(revoked, functionRevoked...)
 	}

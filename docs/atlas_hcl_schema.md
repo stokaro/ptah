@@ -77,10 +77,19 @@ current schema IR:
   PostgreSQL indexes also support `include`, BRIN `page_per_range`, and
   `nulls_distinct`, a ClickHouse data-skipping index takes its `type` and
   `granularity` in a nested `platform "clickhouse"` block, and the Ptah `ops`
-  parity extension preserves the Go annotation operator class
+  parity extension preserves the Go annotation operator class. An `on` block
+  has no attribute for the collation of a key, nor for a YugabyteDB key's `HASH`
+  or `ASC`, so `expr` holds the text of such a key: `expr = "\"name\" COLLATE
+  \"C\""` is the column `name` under that collation. A key that states neither
+  says nothing about them, and the comparison keeps what the database holds. The
+  block has no place for a storage parameter other than `page_per_range` either:
+  the comparison keeps the ones the database holds, and `schema inspect` names
+  the ones it leaves out
 - Ptah `constraint` blocks when complete annotation metadata cannot fit the
-  Atlas-native `check`, `unique`, `primary_key`, or `foreign_key` shape; on
-  PostgreSQL one also reads and writes `without_overlaps` and `period`
+  Atlas-native `check`, `unique`, `primary_key`, or `foreign_key` shape, such
+  as a multi-column foreign key with a comment; one reads and writes
+  `deferrable` and `initially` as a `foreign_key` block does, and on
+  PostgreSQL also `without_overlaps` and `period`
 - Ptah `exclude` blocks within a table for PostgreSQL exclusion constraints,
   with `name`, `using`, `elements` and optional `condition`, `deferrable`,
   `initially`, `comment` and `requires`
@@ -163,9 +172,13 @@ current schema IR:
   The names are folded into the body rather than rendered as an alias list:
   PostgreSQL does not keep an alias list, storing `CREATE VIEW v (a, b) AS
   SELECT x, y` as `SELECT x AS a, y AS b`, so a rendered alias list would never
-  match the view's own catalog row. A body whose select list cannot be read as
-  one item per declared column -- `SELECT *`, or a count that disagrees -- is
-  refused rather than rewritten, because a wrong split names the author's
+  match the view's own catalog row. A set operation takes the names in its first
+  branch, and an item's own alias is replaced. An item whose last word can be an
+  alias or a part of the expression is refused: write `AS` before the alias, or
+  put the expression in parentheses. A label that is not a name in lower case is
+  quoted the way the target dialect quotes a name. A body whose select list
+  cannot be read as one item per declared column -- `SELECT *`, or a count that
+  disagrees -- is refused rather than rewritten, because a wrong split names the author's
   columns wrongly and nothing downstream could report it. `depends_on` takes object references -- `[view.v, table.t]` --
   and orders this view after each one. The ordering already reads each body for
   the objects it names; a declared edge is for a dependency the body does not
@@ -209,13 +222,13 @@ current schema IR:
   `max_value`, `cache`, `cycle`, `owned_by`, `if_not_exists`, and `comment`.
   `owned_by` takes the column reference `table.rooms.column.id` or the string
   `"rooms.id"`, and both name the same column
-- PostgreSQL `domain` blocks with `type`, `null`, `default`, `check`, and
-  `comment`
+- PostgreSQL `domain` blocks with `type`, `collate`, `null`, `default`, `check`,
+  `check_name`, `check` sub-blocks with an `expr`, and `comment`
 - PostgreSQL `composite` blocks with ordered `field` sub-blocks (each a name
-  label and a `type`; quote multi-word types, e.g. `type = "double precision"`)
-  and `comment`
+  label, a `type` and an optional `collate`; quote multi-word types, e.g.
+  `type = "double precision"`) and `comment`
 - PostgreSQL `range` blocks with `subtype`, `subtype_opclass`, `collation`,
-  `canonical`, `subtype_diff`, and `comment`
+  `canonical`, `subtype_diff`, `multirange_type_name`, and `comment`
 - Ptah `data` blocks with a table reference, key columns, and a data-file path
 
 A `materialized` block accepts no `refresh_strategy`. Ptah does not refresh
@@ -828,6 +841,8 @@ Function arguments are accepted as Atlas `arg` blocks. Ptah also accepts a raw
 `params` string and rejects a function that mixes the two representations.
 A domain's `check_name` names its `check` constraint and needs `check`;
 leaving it out, or writing `<domain>_check`, leaves the name to PostgreSQL.
+A domain with several constraints takes a `check "<name>" { expr = "..." }`
+block for each.
 
 Some PostgreSQL object blocks documented by Atlas are gated by Atlas plans at
 runtime. Ptah can still preserve their HCL shape for schema input/export; this

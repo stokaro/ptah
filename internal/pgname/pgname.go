@@ -227,6 +227,19 @@ func ColumnSequence(table, column, columnType, identityGeneration string) (strin
 	return Sequence(table, column), true
 }
 
+// Multirange answers the name PostgreSQL gives the multirange type of the range
+// type called name where its creation states none. The first "range" in the
+// name becomes "multirange", and a name without one gets "_multirange" at its
+// end. Measured on PostgreSQL 16.16: fr gets fr_multirange, and span_range gets
+// span_multirange.
+func Multirange(name string) string {
+	const label = "multirange"
+	if before, after, found := strings.Cut(name, "range"); found {
+		return clip(before+label+after, maxIdentifierBytes)
+	}
+	return clip(name, maxIdentifierBytes-len(label)-1) + "_" + label
+}
+
 // clip returns the longest prefix of value that is at most maxBytes long and
 // ends on a character boundary, as pg_mbcliplen does for UTF-8.
 func clip(value string, maxBytes int) string {

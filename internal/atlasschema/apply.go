@@ -36,6 +36,7 @@ import (
 	"ptah.run/internal/dispatchwitness"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/featureselect"
+	"ptah.run/internal/invalidindex"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/pgsystemschema"
 	"ptah.run/internal/planeffect"
@@ -954,6 +955,7 @@ func reviewApplyDiff(
 	ReportUnmanagedRoleMemberships(opts.Diagnostics, diff.UnmanagedRoleMemberships)
 	ReportUnmanagedDenies(opts.Diagnostics, diff.UnmanagedDenies)
 	ReportUnmanagedFeatures(opts.Diagnostics, diff.UnmanagedFeatures)
+	invalidindex.ReportReplaced(opts.Diagnostics, diff.InvalidIndexesReplaced)
 	ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
 	return nil
 }

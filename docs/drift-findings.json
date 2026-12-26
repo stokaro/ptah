@@ -138,6 +138,14 @@
       "qualified": false
     },
     {
+      "category": "enum_values_modified",
+      "severities": [
+        "destructive"
+      ],
+      "bare": true,
+      "qualified": false
+    },
+    {
       "category": "enum_values_removed",
       "severities": [
         "destructive"

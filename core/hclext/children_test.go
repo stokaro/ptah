@@ -32,6 +32,22 @@ func TestNewSet_KeepsChildrenAndTypeDeclarations(t *testing.T) {
 	c.Assert(found.Block, qt.DeepEquals, shapeBlock())
 }
 
+// TestNewSet_TellsAChildFromAnAttributeOfItsName takes a block that lists an
+// attribute and a child under one name. HCL tells `check = "..."` from
+// `check "name" { ... }` by its syntax.
+func TestNewSet_TellsAChildFromAnAttributeOfItsName(t *testing.T) {
+	c := qt.New(t)
+	shape := shapeBlock()
+	shape.Children = append(shape.Children, hclext.Child{Type: "note"})
+
+	set, err := hclext.NewSet(extension("example.org/a", "example.org/a/x", answeringDecoder{}, shape))
+
+	c.Assert(err, qt.IsNil)
+	found, ok := set.Lookup(hclext.TopLevel, "shape")
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(found.Block.Children, qt.HasLen, 2)
+}
+
 // TestNewSet_RefusesChildShapes refuses children and a type declaration where
 // the site does not take them, and a child the frontend could not read
 // as its owner means it.
@@ -58,13 +74,10 @@ func TestNewSet_RefusesChildShapes(t *testing.T) {
 			wantErr: `HCL block "shape" of example.org/a declares a child without a type`},
 		{name: "a child twice", block: hclext.Block{Site: hclext.TopLevel, Type: "shape", Naming: hclext.SchemaAndName,
 			Children: []hclext.Child{{Type: "member"}, {Type: "member"}}},
-			wantErr: `duplicate.*: HCL block "shape" of example.org/a declares child "member" twice or under an attribute's name`},
-		{name: "a child under an attribute's name", block: hclext.Block{Site: hclext.TopLevel, Type: "shape", Naming: hclext.SchemaAndName,
-			Attributes: []hclext.Attribute{{Name: "member", Kind: hclext.Text}}, Children: []hclext.Child{{Type: "member"}}},
-			wantErr: `duplicate.*: HCL block "shape" of example.org/a declares child "member" twice or under an attribute's name`},
+			wantErr: `duplicate.*: HCL block "shape" of example.org/a declares child "member" twice or under a name the block has`},
 		{name: "a child under the naming's schema", block: hclext.Block{Site: hclext.TopLevel, Type: "shape", Naming: hclext.SchemaAndName,
 			Children: []hclext.Child{{Type: "schema"}}},
-			wantErr: `duplicate.*: HCL block "shape" of example.org/a declares child "schema" twice or under an attribute's name`},
+			wantErr: `duplicate.*: HCL block "shape" of example.org/a declares child "schema" twice or under a name the block has`},
 		{name: "a child's attribute without a name", block: child(hclext.Attribute{Name: " ", Kind: hclext.Text}),
 			wantErr: `HCL block "shape member" of example.org/a declares an attribute without a name`},
 		{name: "a child's attribute twice", block: child(hclext.Attribute{Name: "kind", Kind: hclext.Text}, hclext.Attribute{Name: "kind", Kind: hclext.String}),
@@ -132,11 +145,9 @@ func TestSet_Encode_RefusesChildrenTheWriterCannotWrite(t *testing.T) {
 		{name: "unlabeled child with a name", block: shape(hclext.EncodedChild{Type: "member", Name: "a", Unlabeled: true}),
 			wantErr: `invalid feature value: HCL encoder of example.org/a wrote unlabeled child "member" with name "a"`},
 		{name: "a child without a type", block: shape(hclext.EncodedChild{Type: " ", Name: "a"}),
-			wantErr: `invalid feature value: HCL encoder of example.org/a wrote block "shape" with child " " "a" without a type or a name, or under an attribute's name`},
+			wantErr: `invalid feature value: HCL encoder of example.org/a wrote block "shape" with child " " "a" without a type or a name`},
 		{name: "a child without a name", block: shape(hclext.EncodedChild{Type: "member"}),
-			wantErr: `invalid feature value: HCL encoder of example.org/a wrote block "shape" with child "member" "" without a type or a name, or under an attribute's name`},
-		{name: "a child under an attribute's name", block: shape(hclext.EncodedChild{Type: "note", Name: "a"}),
-			wantErr: `invalid feature value: HCL encoder of example.org/a wrote block "shape" with child "note" "a" without a type or a name, or under an attribute's name`},
+			wantErr: `invalid feature value: HCL encoder of example.org/a wrote block "shape" with child "member" "" without a type or a name`},
 		{name: "a child twice", block: shape(hclext.EncodedChild{Type: "member", Name: "a"}, hclext.EncodedChild{Type: "member", Name: "a"}),
 			wantErr: `duplicate.*: HCL encoder of example.org/a wrote member "a" of block "shape" twice`},
 		{name: "a child's attribute without a name", block: shape(hclext.EncodedChild{Type: "member", Name: "a", Attributes: []hclext.EncodedAttribute{text(" ")}}),

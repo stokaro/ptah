@@ -122,7 +122,8 @@ func TestDomainNamedCheckExportsConvergeLive(t *testing.T) {
 				c.Assert(found, qt.IsTrue)
 				domain, ok := object.Value.(*pgtype.DesiredDomain)
 				c.Assert(ok, qt.IsTrue)
-				c.Assert(domain.CheckName, qt.Equals, held)
+				c.Assert(domain.Checks, qt.HasLen, 1)
+				c.Assert(domain.Checks[0].Name, qt.Equals, held)
 			}
 			assertTypeRestoration(c, f, current, reverse)
 		})

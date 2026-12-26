@@ -42,7 +42,8 @@ func TestPreserveUnmanagedObjects_UsesIdentifierSemantics(t *testing.T) {
 		}},
 		EnumsModified: []difftypes.EnumDiff{
 			{EnumName: "status", ValuesAdded: []string{"published"}, ValuesRemoved: []string{"legacy"}},
-			{EnumName: "priority", ValuesRemoved: []string{"obsolete"}},
+			{EnumName: "priority", ValuesRemoved: []string{"obsolete"}, Reordered: true},
+			{EnumName: "severity", Reordered: true},
 		},
 	}
 
@@ -60,6 +61,8 @@ func TestPreserveUnmanagedObjects_UsesIdentifierSemantics(t *testing.T) {
 	c.Assert(diff.EnumsModified, qt.DeepEquals, []difftypes.EnumDiff{{
 		EnumName:    "status",
 		ValuesAdded: []string{"published"},
+	}, {
+		EnumName: "severity", Reordered: true,
 	}})
 }
 

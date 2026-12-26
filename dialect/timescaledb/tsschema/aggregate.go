@@ -181,6 +181,15 @@ func FoldBody(body string) string {
 	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(body), ";"))
 }
 
+// SameBody reports whether nothing establishes that declared and observed have
+// different bodies. The server's own spelling of the declared body decides it.
+// Without one the bodies count as the same: the catalog holds a rewritten
+// definition, so the declared text differs from it for every aggregate that has
+// not changed.
+func SameBody(declared *DesiredContinuousAggregate, observed *ObservedContinuousAggregate) bool {
+	return declared.Normalized == nil || FoldBody(declared.Normalized.Body) == FoldBody(observed.Definition)
+}
+
 // ContinuousAggregateRef builds a schema-scoped identity from separate schema
 // and name parts. An empty schema takes PostgreSQL's default and is marked as
 // defaulted, so a comparison can resolve it to the connection's own schema.

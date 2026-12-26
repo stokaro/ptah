@@ -262,13 +262,13 @@ func pgExtensionCommentFixture() extensionFixture {
 
 func pgTypeCreateDomainFixture() extensionFixture {
 	return extensionFixture{payload: &pgtype.CreateDomain{Target: pgtype.Target{Kind: pgtype.DomainKind, Schema: "app", Name: "qty"},
-		BaseType: "integer", NotNull: true, Default: "7", Check: "VALUE > 0"},
+		BaseType: "integer", NotNull: true, Default: "7", Checks: []pgtype.DomainCheck{{Expression: "VALUE > 0"}}},
 		wantSQL: "CREATE DOMAIN \"app\".\"qty\" AS integer NOT NULL DEFAULT 7 CHECK (VALUE > 0);\n"}
 }
 
 func pgTypeAlterDomainFixture() extensionFixture {
 	return extensionFixture{payload: &pgtype.AlterDomain{Target: pgtype.Target{Kind: pgtype.DomainKind, Schema: "app", Name: "qty"},
-		DropChecks: []string{"qty_check"}, AddCheck: "VALUE > 1"},
+		DropChecks: []string{"qty_check"}, AddChecks: []pgtype.DomainCheck{{Expression: "VALUE > 1"}}},
 		wantSQL: "ALTER DOMAIN \"app\".\"qty\" DROP CONSTRAINT \"qty_check\";\nALTER DOMAIN \"app\".\"qty\" ADD CHECK (VALUE > 1);\n"}
 }
 

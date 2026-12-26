@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/planner/guards"
 	"ptah.run/internal/tableref"
 )
@@ -118,10 +119,9 @@ func (p *Planner) settleGuards(nodes []ast.Node, diff *difftypes.SchemaDiff) {
 // harmlessRawStatements holds the raw statements diff makes a plan write that remove
 // no object a later drop names:
 //
-//   - the rebuild of an enum, which renames it, creates it again, moves its columns
-//     to the new type and drops the old type without CASCADE. The old type is the
-//     only object it removes: ALTER COLUMN TYPE rebuilds an index on the column and
-//     stops at a view that reads it;
+//   - the statements that rename an enum and create it again, and the ones that
+//     bring back the indexes and CHECK constraints its conversions release; see
+//     [withEnumConversions];
 //   - the column a removed primary key moves to on CockroachDB; see
 //     [keyLeavingForRowID]. ADD COLUMN removes nothing.
 //
@@ -132,8 +132,13 @@ func (p *Planner) harmlessRawStatements(diff *difftypes.SchemaDiff) map[string]b
 	statements := make(map[string]bool, len(diff.EnumsModified))
 	for _, enumDiff := range diff.EnumsModified {
 		if declared, rebuilt := enumRebuild(diff.DeclaredUserTypes, enumDiff, semantics); rebuilt {
-			statements[postgresEnumValueRemovalSQL(enumDiff.EnumName, declared.Values, enumDiff.Usages)] = true
+			statements[renameEnumSQL(enumDiff.EnumName)] = true
+			statements[createEnumSQL(enumDiff.EnumName, declared.Values)] = true
 		}
+	}
+	converted := enumrebuild.WithConversions(diff, difftypes.EnumDiff.Rebuilds, semantics)
+	for _, statement := range planEnumReleases(converted, nil, semantics).restatements() {
+		statements[statement] = true
 	}
 	for _, info := range diff.ConstraintsRemoved {
 		if strings.EqualFold(info.Type, "PRIMARY KEY") {

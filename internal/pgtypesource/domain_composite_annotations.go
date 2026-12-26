@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/sqlext"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/pgcollation"
 	"ptah.run/internal/tableref"
 )
 
@@ -32,6 +33,7 @@ func rangeDirectives() []annotation.Directive {
 		{Name: "collation", Description: "Collation for the subtype.", Value: "string"},
 		{Name: "canonical", Description: "Canonicalization function.", Value: "string"},
 		{Name: "subtype_diff", Description: "Subtype difference function.", Value: "string"},
+		{Name: "multirange_type_name", Description: "Name of the multirange type PostgreSQL 14 and later create beside the range type.", Value: "string"},
 		{Name: "comment", Description: "Range type comment.", Value: "string"},
 		{Name: "dialects", Description: "Comma-separated target dialects for this declaration.", Value: "list"},
 	}
@@ -63,9 +65,13 @@ func typeAnnotationObject(declaration annotation.Declaration) (schemaext.Object,
 				return schemaext.Object{}, &annotation.DeclarationError{Declaration: declaration, Attribute: "not_null", Err: err}
 			}
 		}
-		value = &pgtype.DesiredDomain{BaseType: strings.TrimSpace(attrs["type"]), NotNull: nullable, Default: attrs["default"],
-			DefaultExpr: strings.TrimSpace(attrs["default_expr"]), Check: strings.TrimSpace(attrs["check"]),
-			CheckName: declaredCheckName(ref(pgtype.DomainKind), attrs["check_name"]), Comment: strings.TrimSpace(attrs["comment"]), StructName: declaration.Struct}
+		checks, err := annotationChecks(ref(pgtype.DomainKind), attrs)
+		if err != nil {
+			return schemaext.Object{}, &annotation.DeclarationError{Declaration: declaration, Attribute: "checks", Err: err}
+		}
+		value = &pgtype.DesiredDomain{BaseType: strings.TrimSpace(attrs["type"]), Collate: strings.TrimSpace(attrs["collate"]), NotNull: nullable,
+			Default: attrs["default"], DefaultExpr: strings.TrimSpace(attrs["default_expr"]), Checks: checks,
+			Comment: strings.TrimSpace(attrs["comment"]), StructName: declaration.Struct}
 	case compositeDirective:
 		fields, err := annotationFields(attrs["fields"])
 		if err != nil {
@@ -93,11 +99,11 @@ func annotationFields(text string) ([]pgtype.Attribute, error) {
 		if err := tokens.punctuation(":"); err != nil {
 			return nil, err
 		}
-		typ, err := tokens.optionValue(name)
+		attribute, err := tokens.attribute(name)
 		if err != nil {
 			return nil, err
 		}
-		result = append(result, pgtype.Attribute{Name: name, Type: typ})
+		result = append(result, attribute)
 		if !tokens.operator(",") {
 			break
 		}
@@ -110,6 +116,68 @@ func annotationFields(text string) ([]pgtype.Attribute, error) {
 		return nil, err
 	}
 	return result, nil
+}
+
+// annotationChecks reads the CHECK constraints of a domain declaration: `check`
+// with its optional `check_name`, and the `name:(expression)` list of `checks`.
+func annotationChecks(ref objectidentity.ID, attrs map[string]string) ([]pgtype.DomainCheck, error) {
+	checks := singleCheck(ref, attrs["check"], attrs["check_name"])
+	tokens := newRangeTokens("", sqlext.Claim{Text: attrs["checks"]})
+	for tokens.current().Type != lexer.TokenEOF {
+		name, err := tokens.name("CHECK constraint name")
+		if err != nil {
+			return nil, err
+		}
+		if err := tokens.punctuation(":"); err != nil {
+			return nil, err
+		}
+		expression, err := tokens.parenthesized("domain CHECK")
+		if err != nil {
+			return nil, err
+		}
+		checks = append(checks, pgtype.DomainCheck{Name: declaredCheckName(ref, name), Expression: expression})
+		if !tokens.operator(",") {
+			break
+		}
+		tokens.pos++
+		if tokens.current().Type == lexer.TokenEOF {
+			return nil, fmt.Errorf("expected a CHECK constraint after comma")
+		}
+	}
+	return checks, tokens.end()
+}
+
+// singleCheck is the CHECK a declaration states with one attribute for its
+// expression and one for its name, and nothing where it states neither. A name
+// without an expression is kept, for the model to refuse.
+func singleCheck(ref objectidentity.ID, expression, name string) []pgtype.DomainCheck {
+	check := pgtype.DomainCheck{Name: declaredCheckName(ref, name), Expression: strings.TrimSpace(expression)}
+	if check == (pgtype.DomainCheck{}) {
+		return nil
+	}
+	return []pgtype.DomainCheck{check}
+}
+
+// labeledChecks are the CHECK constraints of a domain that states several, each
+// with a name. An unnamed one takes the name the server gives it, which a
+// reader takes for no name where it is `<domain>_check`.
+func labeledChecks(ref objectidentity.ID, checks []pgtype.DomainCheck) []pgtype.DomainCheck {
+	labeled := slices.Clone(checks)
+	taken := func(name string) bool {
+		return slices.ContainsFunc(labeled, func(check pgtype.DomainCheck) bool { return check.Name == name })
+	}
+	for i := range labeled {
+		for number := 0; labeled[i].Name == ""; number++ {
+			label := "check"
+			if number > 0 {
+				label += strconv.Itoa(number)
+			}
+			if name := serverConstraintName(ref, label); !taken(name) {
+				labeled[i].Name = name
+			}
+		}
+	}
+	return labeled
 }
 
 // declaredCheckName is the CHECK name a Go annotation or an HCL block reads
@@ -143,18 +211,35 @@ func encodeTypeAnnotation(object schemaext.Object) (annotation.EncodedDirective,
 	case *pgtype.DesiredDomain:
 		directive, comment = domainDirective, value.Comment
 		appendValue("type", value.BaseType)
+		appendValue("collate", value.Collate)
 		if value.NotNull {
 			appendValue("not_null", "true")
 		}
 		appendValue("default", value.Default)
 		appendValue("default_expr", value.DefaultExpr)
-		appendValue("check", value.Check)
-		appendValue("check_name", declaredCheckName(object.Ref, value.CheckName))
+		if len(value.Checks) == 1 {
+			appendValue("check", value.Checks[0].Expression)
+			appendValue("check_name", declaredCheckName(object.Ref, value.Checks[0].Name))
+		} else {
+			checks := make([]string, 0, len(value.Checks))
+			for _, check := range labeledChecks(object.Ref, value.Checks) {
+				checks = append(checks, tableref.CanonicalExact("", check.Name)+":("+check.Expression+")")
+			}
+			appendValue("checks", strings.Join(checks, ","))
+		}
 	case *pgtype.DesiredComposite:
 		directive, comment = compositeDirective, value.Comment
 		fields := make([]string, 0, len(value.Attributes))
 		for _, field := range value.Attributes {
-			fields = append(fields, tableref.CanonicalExact("", field.Name)+":"+field.Type)
+			written := tableref.CanonicalExact("", field.Name) + ":" + field.Type
+			if field.Collate != "" {
+				collation, err := pgcollation.Read(field.Collate)
+				if err != nil {
+					return annotation.EncodedDirective{}, fmt.Errorf("composite attribute %q: %w", field.Name, err)
+				}
+				written += " COLLATE " + collation.SQL()
+			}
+			fields = append(fields, written)
 		}
 		appendValue("fields", strings.Join(fields, ","))
 	case *pgtype.DesiredRange:

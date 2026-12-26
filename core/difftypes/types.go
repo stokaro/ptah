@@ -1313,6 +1313,31 @@ type SchemaDiff struct {
 	// read.
 	CurrentOutOfScope catalog.TableParts `json:"-"`
 
+	// CurrentViewParts is what the read reported on each view and
+	// materialized view beside its definition, options, owner and privileges:
+	// column defaults and comments, indexes, triggers and rules, each whether
+	// or not a selector left it out. It is carried once for the whole diff and
+	// off the wire.
+	//
+	// A plan that drops a view and creates it again takes all of it. The
+	// planner writes a declared index or trigger from the declaration, leaves
+	// one the plan changes to its own step, and writes every other part from
+	// here, so nothing the plan does not name as removed is lost.
+	//
+	// A reversal runs against the same database and carries the same parts.
+	// There they also complete a view the forward change removed and the
+	// rollback creates again.
+	CurrentViewParts []catalog.ViewParts `json:"-"`
+
+	// CurrentCreationPrivileges is what the default privileges of the role
+	// that ran the read change on an object that role creates, carried once
+	// for the whole diff and off the wire. An object a plan drops and creates
+	// again starts with them beside the privileges the plan writes, and a
+	// planner takes back the ones [SchemaDiff.CurrentGrants] does not hold.
+	//
+	// A reversal runs against the same database and carries the same list.
+	CurrentCreationPrivileges []catalog.CreationPrivilege `json:"-"`
+
 	// CurrentRemovalBlockers holds the key-bound [catalog.RemovalBlockerForeignKey]
 	// facts for the SQL Server planner. A drop of the referenced key or unique
 	// index can have no table operand, so the facts travel once for the whole
@@ -1333,9 +1358,10 @@ type SchemaDiff struct {
 	CurrentDatabasePath string `json:"-"`
 
 	// CurrentGrants is the read's grants: every privilege the read of the
-	// database this plan runs against reported, carried once for the whole
-	// diff and off the wire, for any planner that drops an object the schema
-	// keeps and creates it again.
+	// database this plan runs against reported, one a selector left out of
+	// the comparison included, carried once for the whole diff and off the
+	// wire, for any planner that drops an object the schema keeps and creates
+	// it again.
 	//
 	// A comparison plans only the grants that differ, so no entry above
 	// carries the ones that agree. A plan that recreates an object needs them:
@@ -1446,6 +1472,14 @@ type SchemaDiff struct {
 	// UnmanagedOwnerPrivileges it is not on the wire.
 	UnmanagedRoleMemberships []RoleMembershipRef `json:"-"`
 
+	// InvalidIndexesReplaced names each index in IndexesAdded and
+	// IndexesRemoved that the plan builds again because the server does not use
+	// the one it holds ([catalog.Index.Invalid]). It is a diagnostic beside
+	// those changes, so a report can say why an index whose definition did not
+	// change is rebuilt, and [SchemaDiff.HasChanges] does not count it. Like
+	// UnmanagedOwnerPrivileges it is not on the wire.
+	InvalidIndexesReplaced []IndexRef `json:"-"`
+
 	// UnmanagedDenies is every SQL Server DENY the database holds on what the
 	// target schema describes and does not declare, where the comparison
 	// leaves it in place: only a target that holds every grant takes one away
@@ -1521,12 +1555,13 @@ type SchemaDiff struct {
 	ConnectedRole string `json:"-"`
 	// ConnectedRoleSuperuser means a PostgreSQL REVOKE runs as the object owner.
 	ConnectedRoleSuperuser bool `json:"-"`
-	// CurrentOwners is the owner the read reported for each view and
-	// materialized view, changed or not, carried once for the whole diff and
-	// off the wire. A view without a declared owner is unmanaged, and nothing
-	// plans a change of its owner; a plan that drops such a view and creates it
-	// again reads its owner here, because the CREATE gives the view to the
-	// role that runs it. An owner whose role an exclude selector matches is
+	// CurrentOwners is the owner the read reported for each view,
+	// materialized view and routine, changed or not, carried once for the whole
+	// diff and off the wire. A view without a declared owner is unmanaged, and
+	// so is every routine: nothing plans a change of its owner. A plan that
+	// drops such an object and creates it again reads its owner here, because
+	// the CREATE gives the object to the role that runs it, and a routine under
+	// SECURITY DEFINER would run with that role's rights from then on. An owner whose role an exclude selector matches is
 	// here too: the selector leaves the role unmanaged and does not move what
 	// the role owns. A comparison with no read leaves it empty, and so
 	// does one whose target does not manage the owner of that kind of object
@@ -2343,6 +2378,12 @@ type ColumnDiff struct {
 	// holds once it owns the column, and the next insert collides with none.
 	SerialSequence string `json:"serial_sequence,omitempty"`
 
+	// SerialSequenceSchema is the schema of SerialSequence where that is not
+	// the table's own schema. Only a rollback fills it, for a column whose
+	// default drew from a sequence of another schema that the forward change
+	// dropped.
+	SerialSequenceSchema string `json:"serial_sequence_schema,omitempty"`
+
 	// ColumnName is the name of the column being modified
 	ColumnName string `json:"column_name"`
 
@@ -2603,70 +2644,63 @@ type ObjectCommentChange struct {
 	Desired string `json:"desired"`
 }
 
-// EnumDiff represents changes to enum type values.
+// EnumDiff is the change of an enum type both sides hold.
 //
-// This structure captures modifications to enum types, specifically the addition
-// and removal of enum values. It's important to note that not all databases
-// support enum value removal without recreating the entire enum type.
-//
-// # Database Limitations
-//
-//   - **PostgreSQL**: Supports adding enum values but not removing them without recreating the enum
-//   - **MySQL/MariaDB**: Supports both adding and removing enum values with ALTER TABLE
-//   - **SQLite**: No native enum support - uses CHECK constraints
-//
-// # Example Usage
-//
-//	enumDiff := EnumDiff{
-//		EnumName: "status_type",
-//		ValuesAdded: []string{"pending", "archived"},
-//		ValuesRemoved: []string{"deprecated"},
-//	}
+// PostgreSQL compares and sorts an enum by the order of its values, so the
+// order is part of the type. It has a statement that adds a value at a place
+// in the order, and none that removes a value or moves one: a type that loses
+// or moves a value is created again, and every column of the type is converted;
+// see [EnumDiff.Rebuilds]. MySQL and MariaDB keep the values in the type of
+// each column and report no EnumDiff of their own.
 type EnumDiff struct {
 	// EnumName is the name of the enum type being modified
 	EnumName string `json:"enum_name"`
 
-	// ValuesAdded contains enum values that need to be added to the enum type
+	// ValuesAdded are the values only the declaration holds, in the order the
+	// declaration gives them.
 	ValuesAdded []string `json:"values_added"`
 
-	// ValuesRemoved contains enum values that need to be removed from the enum type
-	// (may not be supported by all databases - see database limitations above)
+	// ValuesRemoved are the values only the database holds, in the order the
+	// type holds them.
 	ValuesRemoved []string `json:"values_removed"`
 
-	// Usages are the declared columns typed by this enum, carried off the wire.
+	// Reordered reports that values both sides hold stand in another order in
+	// the declaration.
+	Reordered bool `json:"reordered,omitempty"`
+
+	// RebuildMayChangeAccess carries the catalog's warning into both the
+	// forward plan and a rollback that would remove an added value.
+	RebuildMayChangeAccess bool `json:"-"`
+
+	// HeldValues and DeclaredValues are all values of each side in order,
+	// carried off the wire. They say where an added value goes, and a reversal
+	// exchanges them. A diff built by hand may leave them empty: an added value
+	// then goes to the end of the type.
+	HeldValues     []string `json:"-"`
+	DeclaredValues []string `json:"-"`
+
+	// Conversions are the tables that hold a column of the type or of an array
+	// of it, carried off the wire, each with the type change that converts
+	// those columns to the type created again.
 	//
-	// Removing a value is not an ALTER on PostgreSQL: the type is renamed
-	// aside, recreated without the value, and every column that names it is
-	// converted across -- with its default dropped first and restored after,
-	// because a default is typed by the type being replaced.
-	//
-	// Which columns those are is a question about the whole declaration, and a
-	// planner asked it by scanning every declared field for the type name. It
-	// belongs to the change instead: the comparison holds the declaration at
-	// the moment it decides a value is going (stokaro/ptah#2315).
-	//
-	// Empty for a change that only ADDS values, which needs no conversion.
-	Usages []EnumColumnUsage `json:"-"`
+	// They are the columns the database holds, whatever else the diff does to
+	// them, since they and nothing else keep the old type in use. A plan leaves
+	// out a column the same diff removes or gives another type.
+	Conversions []TableDiff `json:"-"`
 }
 
-// EnumColumnUsage is one declared column typed by an enum, and what the
-// conversion has to put back around it.
-//
-// The default travels with the column because dropping it is half of the
-// conversion: `ALTER COLUMN ... TYPE` cannot run while a default typed by the
-// old type is attached, so the plan drops it, converts, and sets it again.
-type EnumColumnUsage struct {
-	// Table is the column's table, qualified as the declaration spells it.
-	Table string
-	// Column is the column name.
-	Column string
-	// Default is the declared default, empty when there is none.
-	Default string
-	// DefaultSet separates a declared empty default from no default at all.
-	DefaultSet bool
-	// DefaultExpr is the declared default expression, which is not quoted as
-	// a literal when it is restored.
-	DefaultExpr string
+// Rebuilds reports whether the change needs the type created again: it loses a
+// value, or the values both sides hold change their order.
+func (d EnumDiff) Rebuilds() bool { return len(d.ValuesRemoved) > 0 || d.Reordered }
+
+// Reverse is the change that takes the type back, without Conversions: which
+// columns the type has then depends on what else is taken back.
+func (d EnumDiff) Reverse() EnumDiff {
+	return EnumDiff{
+		EnumName: d.EnumName, ValuesAdded: slices.Clone(d.ValuesRemoved), ValuesRemoved: slices.Clone(d.ValuesAdded), Reordered: d.Reordered,
+		HeldValues: slices.Clone(d.DeclaredValues), DeclaredValues: slices.Clone(d.HeldValues),
+		RebuildMayChangeAccess: d.RebuildMayChangeAccess,
+	}
 }
 
 // FunctionDiff represents changes to PostgreSQL function definitions.
@@ -2916,14 +2950,21 @@ const OwnerChange = "owner"
 
 // OwnerRef is the owner a read reported for one object.
 type OwnerRef struct {
-	// Kind is the kind of object, spelled as ALTER spells it: VIEW or
-	// MATERIALIZED VIEW.
+	// Kind is the kind of object, spelled as ALTER spells it: VIEW,
+	// MATERIALIZED VIEW, FUNCTION or PROCEDURE.
 	Kind string
 	// Name is the object's name, qualified by its schema as the read
 	// qualifies it.
 	Name string
+	// Arguments is a routine's argument list as the catalog identifies the
+	// overload by it, and empty for every other kind.
+	Arguments string
 	// Owner is the role that owns the object, as the server stores its name.
 	Owner string
+	// Withheld reports that the server would refuse to give a routine back to
+	// Owner through the connection that read it; see
+	// [catalog.Function.OwnerWithheld].
+	Withheld bool
 }
 
 // inPlaceChange reports whether key is a change a view keeps its definition

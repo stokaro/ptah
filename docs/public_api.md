@@ -2765,7 +2765,9 @@ only after normalization, and an omitted option matches. Both keep an
 undescribed observation when the desired source cannot describe the kind, and
 report an undecided change when the read could not describe the subject.
 `tsdiff.Hypertable` and `tsdiff.ContinuousAggregate` carry both operands and
-their safety effects.
+their safety effects. An aggregate change whose option alone differs is made in
+place (`SetsOption`), and one that drops the aggregate names the aggregates that
+read it (`ReadBy`).
 
 `tsplan.Service` plans `tsast.CreateHypertable` for an existing table and
 `tsast.ContinuousAggregate` for each aggregate transition, as statement
@@ -2773,6 +2775,8 @@ extensions. It refuses a hypertable the desired schema leaves ordinary, a
 changed partitioning column and a changed chunk interval, because TimescaleDB
 has no statement for the first two and Ptah plans none for the third. An
 aggregate whose name a common step also creates as a relation is refused.
+Aggregates are created after the ones their bodies read and dropped before them,
+and a drop of one that another aggregate still reads is refused.
 
 A new table carries its hypertable facet on `CreateTableNode`, and the
 PostgreSQL-family renderer writes `create_hypertable` after the table through
@@ -3445,8 +3449,16 @@ qualifies, orders and compares by the type without importing this package.
 `WithReferences` copies a declaration with the types, functions and collations
 its definition names respelled, and leaves its expressions alone.
 
+A domain declares any number of `DomainCheck` constraints, each with a name or
+with none for the one the server assigns. `NormalizedDomain` holds what a
+connected server answered about them and about the default: its spelling of an
+expression, its refusal of one, or `Unanswered`, why it judged none. The
+collation of a domain and of a composite attribute is spelled as a column's is:
+the catalog's name, or both parts quoted for one that names its schema.
+
 `DomainChange`, `CompositeChange` and `RangeChange` hold both operands and the
-attributes the comparison found different. A composite type's change also
+attributes the comparison found different. `DomainChange.CheckDelta` answers
+which constraints an in-place change drops and adds. A composite type's change also
 carries the attribute delta ALTER TYPE reaches the declaration with. A change
 that declares a type creates it for a host (`schemaext.TypeCreator`), and a drop
 removes state (`schemaext.StateRemoval`). The seven operations write CREATE

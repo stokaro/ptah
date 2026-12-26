@@ -115,11 +115,9 @@ func reverseDomain(record schemaext.ChangeRecord, change *pgtype.DomainChange) (
 	if change.Before == nil {
 		return reversal(record, &pgtype.DomainChange{Before: forward}, forward.Copy(), strategy(label, false, true)), nil
 	}
-	if !change.Differ(pgtype.DiffBaseType) {
+	if !change.RebuildsType() {
 		if change.Differ(pgtype.DiffCheck) {
-			if replacement := change.ReplacementCheck(record.Subject.Name.Source); replacement.Name != "" {
-				forward.Checks = []pgtype.DomainCheck{replacement}
-			}
+			forward.Checks = change.ChecksAfter(record.Subject.Name.Source)
 		} else {
 			forward.Check, forward.Checks = change.Before.Check, change.Before.Copy().Checks
 		}

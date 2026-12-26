@@ -105,7 +105,7 @@ type comparisonScope struct {
 	request   schemaext.ObjectComparisonRequest
 	semantics identifier.Semantics
 	excluded  map[string]bool
-	needed    map[string]bool
+	needed    map[string]extensionNeed
 }
 
 func (s comparisonScope) compare(pair pair, result *schemaext.ObjectComparisonResult) {
@@ -123,7 +123,7 @@ func (s comparisonScope) compare(pair pair, result *schemaext.ObjectComparisonRe
 		result.Counts[0].Added++
 	case pair.desired == nil:
 		desired := s.request.Desired.Coverage.Lookup(pgextension.ExtensionKind, pair.ref)
-		if unknown(desired) || desired.State == schemaext.Defaulted || s.needed[name] || serverobjects.IsExtension(s.request.Target, name) {
+		if unknown(desired) || desired.State == schemaext.Defaulted || s.needed[name].holds(pair.observed.Schema) || serverobjects.IsExtension(s.request.Target, name) {
 			return
 		}
 		result.Changes = append(result.Changes, schemaext.ChangeRecord{Subject: pair.ref, Value: &pgextension.Change{Before: pair.observed}})
@@ -222,19 +222,29 @@ func excludedNames(exclusions []schemaext.Exclusion) map[string]bool {
 // `vector(384)` declares that pgvector is needed, as a foreign key declares
 // that another table is (stokaro/ptah#2389), and a hypertable declares that
 // timescaledb is.
-func neededExtensions(columns []schemaext.DeclaredColumn, required []objectidentity.ID) map[string]bool {
-	needed := make(map[string]bool)
+func neededExtensions(columns []schemaext.DeclaredColumn, required []objectidentity.ID) map[string]extensionNeed {
+	needed := make(map[string]extensionNeed)
 	for _, column := range columns {
-		if extension, found := pgtypeext.ExtensionFor(column.Type); found {
-			needed[extension] = true
+		if extension, schema, found := pgtypeext.ExtensionFor(column.Type); found {
+			needed[extension] = append(needed[extension], schema)
 		}
 	}
 	for _, ref := range required {
 		if ref.Kind == objectidentity.KindExtension {
-			needed[ref.Name.Source] = true
+			needed[ref.Name.Source] = append(needed[ref.Name.Source], "")
 		}
 	}
 	return needed
+}
+
+// extensionNeed are the schemas declarations find an extension's types in,
+// empty for a declaration that names none.
+type extensionNeed []string
+
+// holds reports whether a declaration needs the extension installed in
+// schema. An extension whose schema is unknown is needed by any of them.
+func (n extensionNeed) holds(schema string) bool {
+	return len(n) > 0 && schema == "" || slices.ContainsFunc(n, func(named string) bool { return named == "" || named == schema })
 }
 
 // unknown reports knowledge that establishes neither presence nor absence.

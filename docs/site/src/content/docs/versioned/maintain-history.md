@@ -413,8 +413,11 @@ unrelated invalid index elsewhere never blocks a repair. A conditional create
 needs a usable index under its name. A `CREATE INDEX CONCURRENTLY` without the
 guard, which is what `generate` writes, blocks only while an unusable index
 holds the name, and any other unconditional create keeps PostgreSQL's normal
-error semantics. Other dialects have no concurrent index build to leave
-half-finished and are unaffected.
+error semantics.
+
+The same applies to YugabyteDB, where a plain `CREATE INDEX` outside a
+transaction can leave one too. That server has no `REINDEX`: drop the index and
+run the migration again. Other dialects are unaffected.
 
 When the migration attaches the index with
 `ALTER TABLE ... ADD CONSTRAINT name UNIQUE USING INDEX index` or

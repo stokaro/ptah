@@ -295,8 +295,12 @@ func preserveUnmanagedObjects(ctx context.Context, diff *difftypes.SchemaDiff, d
 	enumDiffs := diff.EnumsModified[:0]
 	for i := range diff.EnumsModified {
 		enumDiff := diff.EnumsModified[i]
-		enumDiff.ValuesRemoved = nil
-		if len(enumDiff.ValuesAdded) > 0 {
+		if len(enumDiff.ValuesRemoved) > 0 {
+			// The type stays with the values nothing declares. Created again in
+			// the declared order, it would lose them.
+			enumDiff.ValuesRemoved, enumDiff.Reordered = nil, false
+		}
+		if len(enumDiff.ValuesAdded) > 0 || enumDiff.Reordered {
 			enumDiffs = append(enumDiffs, enumDiff)
 		}
 	}

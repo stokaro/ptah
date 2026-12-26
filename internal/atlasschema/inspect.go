@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/featurejson"
 	"ptah.run/internal/fileplan"
 	"ptah.run/internal/hashshard"
+	"ptah.run/internal/invalidindex"
 	"ptah.run/internal/logingrants"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
@@ -334,6 +335,9 @@ func renderInspectSchema(
 	// From the scoped schema too, so a table a selector left out is not named
 	// (stokaro/ptah#3771).
 	hashshard.ReportUndescribed(opts.Diagnostics, schema)
+	// The definition of an invalid index does not say that the server does not
+	// use it.
+	invalidindex.ReportDescribed(opts.Diagnostics, schema)
 	// An object of a kind Ptah does not model is in no rendered document
 	// either, and from the scoped schema an object a selector left out is not
 	// named.

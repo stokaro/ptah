@@ -7,6 +7,7 @@ package tsdiff
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/schemaext"
@@ -87,11 +88,17 @@ func (v *Hypertable) Effect() schemaext.Effect {
 }
 
 // ContinuousAggregate records a change to one aggregate. A nil Before creates
-// it, a nil After drops it, and both together replace it: there is no CREATE
-// OR REPLACE for a continuous aggregate.
+// it, and a nil After drops it. Both together set the option in place where the
+// option is all that differs ([ContinuousAggregate.SetsOption]), and replace
+// the aggregate otherwise: there is no CREATE OR REPLACE for one.
 type ContinuousAggregate struct {
 	Before *tsschema.ObservedContinuousAggregate `json:"before"`
 	After  *tsschema.DesiredContinuousAggregate  `json:"after"`
+	// ReadBy names, schema-qualified where the read qualifies them, the other
+	// aggregates the read found whose definitions name this one, for a change
+	// that drops it. The server refuses the drop while one of them exists, and
+	// its message names internal views rather than the aggregate.
+	ReadBy []string `json:"read_by,omitempty"`
 }
 
 // Kind returns the stable change identity.
@@ -106,7 +113,7 @@ func (v *ContinuousAggregate) Copy() *ContinuousAggregate {
 	if v == nil {
 		return nil
 	}
-	return &ContinuousAggregate{Before: v.Before.Copy(), After: v.After.Copy()}
+	return &ContinuousAggregate{Before: v.Before.Copy(), After: v.After.Copy(), ReadBy: slices.Clone(v.ReadBy)}
 }
 
 // Validate refuses missing or invalid operands.
@@ -127,6 +134,15 @@ func (v *ContinuousAggregate) Validate() error {
 	return nil
 }
 
+// SetsOption reports whether the change sets materialized_only on an aggregate
+// that keeps its body. ALTER MATERIALIZED VIEW does that in place, and the
+// aggregate keeps the data it holds. The option only decides how queries read
+// the aggregate, and where a retention policy has removed the raw rows, a new
+// aggregate could not be filled again.
+func (v *ContinuousAggregate) SetsOption() bool {
+	return v != nil && v.Before != nil && v.After != nil && v.After.MaterializedOnly != nil && tsschema.SameBody(v.After, v.Before)
+}
+
 // Effect records what the change does to the aggregate's materialized data.
 // The aggregate is created WITH NO DATA, so a replacement leaves it empty until
 // an operator refreshes it.
@@ -139,8 +155,11 @@ func (v *ContinuousAggregate) Effect() schemaext.Effect {
 		return schemaext.Effect{Impact: schemaext.Additive, Reason: "creates a continuous aggregate WITH NO DATA; its first refresh is run separately"}
 	case v.After == nil:
 		return schemaext.Effect{Impact: schemaext.Destructive, Reason: "DROP MATERIALIZED VIEW discards the aggregate and its materialized data"}
+	case v.SetsOption():
+		return schemaext.Effect{Impact: schemaext.Behavioral, Reason: "materialized_only decides whether a query on the aggregate also reads the raw rows since the last refresh; the materialized data stays"}
 	default:
-		return schemaext.Effect{Impact: schemaext.Destructive, Reason: "replacing a continuous aggregate drops its materialized data; the new one is empty until a refresh"}
+		return schemaext.Effect{Impact: schemaext.Destructive, Reason: "replacing a continuous aggregate drops its materialized data; the new one is empty until a refresh, " +
+			"which cannot restore a period whose raw rows are gone"}
 	}
 }
 
@@ -151,7 +170,7 @@ func Codecs() []schemaext.Codec {
 
 // HypertableCodec describes the complete before/after wire of a hypertable change.
 func HypertableCodec() schemaext.Codec {
-	return changeCodec(&Hypertable{}, tsschema.HypertableCodecs(), "hypertable", func(before, after schemaext.Value) (schemaext.ChangeValue, error) {
+	return changeCodec(&Hypertable{}, tsschema.HypertableCodecs(), "hypertable", nil, func(before, after schemaext.Value, _ []string) (schemaext.ChangeValue, error) {
 		value := &Hypertable{}
 		var ok bool
 		if value.Before, ok = operand[*tsschema.ObservedHypertable](before); !ok {
@@ -173,8 +192,8 @@ func HypertableCodec() schemaext.Codec {
 // ContinuousAggregateCodec describes the complete before/after wire of an
 // aggregate change.
 func ContinuousAggregateCodec() schemaext.Codec {
-	return changeCodec(&ContinuousAggregate{}, tsschema.ContinuousAggregateCodecs(), "continuous aggregate", func(before, after schemaext.Value) (schemaext.ChangeValue, error) {
-		value := &ContinuousAggregate{}
+	return changeCodec(&ContinuousAggregate{}, tsschema.ContinuousAggregateCodecs(), "continuous aggregate", []string{"read_by"}, func(before, after schemaext.Value, readBy []string) (schemaext.ChangeValue, error) {
+		value := &ContinuousAggregate{ReadBy: readBy}
 		var ok bool
 		if value.Before, ok = operand[*tsschema.ObservedContinuousAggregate](before); !ok {
 			return nil, fmt.Errorf("%w: unexpected continuous aggregate operand %T", schemaext.ErrInvalidValue, before)
@@ -192,8 +211,10 @@ func ContinuousAggregateCodec() schemaext.Codec {
 	})
 }
 
-func changeCodec(prototype schemaext.ChangeValue, models []schemaext.Codec, family string,
-	build func(before, after schemaext.Value) (schemaext.ChangeValue, error), validate func(schemaext.Payload) error,
+// changeCodec describes a change of family with the operands before and after.
+// names is the one optional list of names the family adds to them, or empty.
+func changeCodec(prototype schemaext.ChangeValue, models []schemaext.Codec, family string, names []string,
+	build func(before, after schemaext.Value, listed []string) (schemaext.ChangeValue, error), validate func(schemaext.Payload) error,
 ) schemaext.Codec {
 	// tsschema returns each model's codecs as desired, then observed.
 	desired, observed := models[0], models[1]
@@ -203,10 +224,15 @@ func changeCodec(prototype schemaext.ChangeValue, models []schemaext.Codec, fami
 		}
 		return json.Marshal(payload)
 	}
-	definition := fmt.Sprintf(`{"type":"object","required":["before","after"],"additionalProperties":false,"properties":{`+
-		`"before":{"anyOf":[{"type":"null"},%s]},"after":{"anyOf":[{"type":"null"},%s]}}}`, observed.Definition, desired.Definition)
+	var definition strings.Builder
+	fmt.Fprintf(&definition, `{"type":"object","required":["before","after"],"additionalProperties":false,"properties":{`+
+		`"before":{"anyOf":[{"type":"null"},%s]},"after":{"anyOf":[{"type":"null"},%s]}`, observed.Definition, desired.Definition)
+	for _, name := range names {
+		fmt.Fprintf(&definition, `,%q:{"type":"array","items":{"type":"string","minLength":1}}`, name)
+	}
+	definition.WriteString("}}")
 	return schemaext.Codec{
-		Prototype: prototype, Representation: schemaext.Change, Version: 1, Definition: json.RawMessage(definition),
+		Prototype: prototype, Representation: schemaext.Change, Version: 1, Definition: json.RawMessage(definition.String()),
 		Encode: encode, Canonical: encode,
 		Clone: func(payload schemaext.Payload) (schemaext.Payload, error) {
 			if err := validate(payload); err != nil {
@@ -219,6 +245,17 @@ func changeCodec(prototype schemaext.ChangeValue, models []schemaext.Codec, fami
 			if err != nil {
 				return nil, err
 			}
+			var listed []string
+			for _, name := range names {
+				raw, present := fields[name]
+				if !present {
+					continue
+				}
+				if listed, err = schemaext.DecodeJSON[[]string](raw); err != nil {
+					return nil, err
+				}
+				delete(fields, name)
+			}
 			if len(fields) != 2 || len(fields["before"]) == 0 || len(fields["after"]) == 0 {
 				return nil, fmt.Errorf("%w: a %s change requires exactly before and after", schemaext.ErrInvalidValue, family)
 			}
@@ -230,7 +267,7 @@ func changeCodec(prototype schemaext.ChangeValue, models []schemaext.Codec, fami
 			if err != nil {
 				return nil, err
 			}
-			value, err := build(before, after)
+			value, err := build(before, after, listed)
 			if err != nil {
 				return nil, err
 			}

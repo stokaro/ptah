@@ -281,7 +281,7 @@ func yugabyteDB() descriptor.Dialect {
 				NotValid: true,
 				Match:    descriptor.Match{Clause: true},
 			},
-			Indexes: descriptor.IndexGrammar{Alter: descriptor.AlterIndexRename},
+			Indexes: descriptor.IndexGrammar{Alter: descriptor.AlterIndexRename, KeyClauses: true, KeySharding: true},
 			// Measured on YugabyteDB 2026.1.2.0: after SET search_path TO
 			// app, CREATE TABLE t, CREATE VIEW v and a REFERENCES t clause
 			// create and find app.t, app.v and app.t; after SET search_path =

@@ -6,6 +6,7 @@
 package typeprobe
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/dbexprprobe"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/sqlident"
 )
 
@@ -24,16 +26,16 @@ import (
 //
 // PostgreSQL stores a domain's CHECK and default as parse trees and prints
 // them back from the tree: parentheses appear, literals gain casts, and `IN`
-// becomes `= ANY (ARRAY[...])`. A declaration compared as written would never
-// agree with the catalog, so a changed constraint used to go unnoticed and a
-// plan reported a synced schema over a database still enforcing the old rule
-// (stokaro/ptah#1717). The declaration is put through the same server: a
-// domain over the declared base type, with the declared CHECK and default, is
-// created in pg_temp and its stored expressions are read back.
+// becomes `= ANY (ARRAY[...])`. A declaration compared as written never agrees
+// with the catalog (stokaro/ptah#1717). The declaration is put through the same
+// server: a domain over the declared base type, with the declared CHECK
+// constraints and default, is created in pg_temp and its stored expressions are
+// read back.
 //
-// A probe the server refuses leaves its declaration without an answer and is
-// not an error: an expression that does not parse, or a base type the session
-// cannot see, leaves the CHECK and the default uncompared. Only domains the
+// A refusal is not an error. An expression the server refuses, such as a call of
+// a function the same plan creates, is attached as refused, and a server that
+// answers nothing, such as one whose role may not create the probe, leaves its
+// reason; see [pgtype.NormalizedDomain]. Only domains the
 // database holds and that state a CHECK or a default are probed; one being
 // created carries its declaration into CREATE DOMAIN unchanged.
 type Service struct{}
@@ -75,11 +77,11 @@ func (Service) NormalizeObjects(ctx context.Context, request schemaext.Normaliza
 	}
 	for i, probe := range probes {
 		answer, found := answers[asked[i].Key]
-		if !found || !answer.Resolved {
+		if !found {
 			continue
 		}
 		value := probe.value.Copy()
-		value.Normalized = &pgtype.NormalizedDomain{Check: answer.Check, Default: answer.Default}
+		value.Normalized = normalized(answer)
 		// An answer the model cannot hold is a server this probe does not
 		// understand, which is unanswered rather than a failed comparison.
 		if pgtype.ValidateDesiredDomain(value) != nil {
@@ -93,14 +95,33 @@ func (Service) NormalizeObjects(ctx context.Context, request schemaext.Normaliza
 	return result, ctx.Err()
 }
 
+// normalized is answer as the model holds it. A declaration that was not put
+// through the server is unanswered too, and the probe warned why.
+func normalized(answer dbexprprobe.DomainExpression) *pgtype.NormalizedDomain {
+	if !answer.Resolved {
+		return &pgtype.NormalizedDomain{Unanswered: cmp.Or(answer.Unanswered, "its text was not sent to the server")}
+	}
+	result := &pgtype.NormalizedDomain{Default: pgtype.NormalizedExpression(answer.Default)}
+	for _, check := range answer.Checks {
+		result.Checks = append(result.Checks, pgtype.NormalizedExpression(check))
+	}
+	return result
+}
+
 // heldProbes selects the declared domains the database holds, by identity,
 // that state a CHECK or a default, beside the question each asks the server.
 // The default is asked as SQL: an expression as written, and a literal as a
 // quoted string, which the server casts to the base type.
 func heldProbes(request schemaext.NormalizationRequest) ([]probe, []dbexprprobe.DomainExpressionProbe, error) {
-	held := make(map[objectidentity.Key]bool)
-	for _, ref := range request.Current.Objects.Refs() {
-		held[ref.Key()] = true
+	current, err := request.Current.Objects.All()
+	if err != nil {
+		return nil, nil, err
+	}
+	held := make(map[objectidentity.Key]*pgtype.ObservedDomain)
+	for _, object := range current {
+		if domain, ok := object.Value.(*pgtype.ObservedDomain); ok {
+			held[object.Ref.Key()] = domain
+		}
 	}
 	objects, err := request.Desired.Objects.All()
 	if err != nil {
@@ -122,12 +143,23 @@ func heldProbes(request schemaext.NormalizationRequest) ([]probe, []dbexprprobe.
 		if defaultSQL == "" && value.Default != "" {
 			defaultSQL = sqlident.StringLiteral(value.Default)
 		}
-		if !held[object.Ref.Key()] || value.Check == "" && defaultSQL == "" {
+		observed := held[object.Ref.Key()]
+		if observed == nil || len(value.Checks) == 0 && defaultSQL == "" {
 			continue
 		}
+		// The catalog's spelling names the base type for this connection, which
+		// a declaration that leaves its schema out may not.
+		base := value.BaseType
+		if pgtypename.Same(base, observed.BaseType, request.Identifiers.DefaultSchema) {
+			base = observed.BaseType
+		}
+		checks := make([]string, 0, len(value.Checks))
+		for _, check := range value.Checks {
+			checks = append(checks, check.Expression)
+		}
 		probes = append(probes, probe{object: object, value: value})
-		asked = append(asked, dbexprprobe.DomainExpressionProbe{Key: strconv.Itoa(len(asked)), BaseType: value.BaseType,
-			Check: value.Check, Default: defaultSQL, Object: "domain " + object.Ref.Path()})
+		asked = append(asked, dbexprprobe.DomainExpressionProbe{Key: strconv.Itoa(len(asked)), BaseType: base,
+			Checks: checks, Default: defaultSQL, Object: "domain " + object.Ref.Path()})
 	}
 	return probes, asked, nil
 }

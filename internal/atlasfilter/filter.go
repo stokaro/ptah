@@ -290,6 +290,7 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	filtered.UnmodeledObjects = s.filterUnmodeledObjects(filtered.UnmodeledObjects)
 	s.noteRemovalBlockers(filtered.RemovalBlockers)
 	s.noteColumnDependents(filtered.ColumnDependents)
+	s.noteHeldState(filtered.ViewParts, filtered.CreationPrivileges)
 	s.noteRolesOutOfScope(filtered.RolesOutOfScope)
 	s.noteSchemasOutOfScope(filtered.SchemasOutOfScope)
 	s.noteUnreadRoles(filtered.UnreadRoles)
@@ -369,7 +370,40 @@ func outOfScopeParts(read, filtered *catalog.Database) catalog.TableParts {
 	anyTable := func(string, string) bool { return true }
 	parts.Triggers = leftOutParts(read.OutOfScope.Triggers, read.Triggers, filtered.Triggers, anyTable, triggerPartKey, catalog.Trigger.Clone)
 	parts.Views = leftOutParts(read.OutOfScope.Views, read.Views, filtered.Views, anyTable, viewPartKey, cloneViewPart)
+	parts.Grants = leftOutGrants(read, filtered)
 	return parts
+}
+
+// leftOutGrants returns the privileges read holds that filtered does not, on a
+// view, a materialized view or a routine filtered keeps, after the ones read
+// already held out of scope. A plan that drops such an object and creates it
+// again takes them with it, so it reads them here to grant them again.
+func leftOutGrants(read, filtered *catalog.Database) []catalog.Grant {
+	keptObjects := make(map[partKey]bool)
+	for _, view := range filtered.Views {
+		keptObjects[partKey{schema: view.Schema, kind: "TABLE", name: view.Name}] = true
+	}
+	for _, view := range filtered.MatViews {
+		keptObjects[partKey{schema: view.Schema, kind: "TABLE", name: view.Name}] = true
+	}
+	for _, routine := range filtered.Functions {
+		keptObjects[partKey{schema: routine.Schema, kind: "ROUTINE", name: routine.Name}] = true
+	}
+	held := make(map[catalog.Grant]bool, len(filtered.Grants))
+	for _, grant := range filtered.Grants {
+		held[grant] = true
+	}
+	var left []catalog.Grant
+	for _, grant := range slices.Concat(read.OutOfScope.Grants, read.Grants) {
+		kind := strings.ToUpper(grant.ObjectType)
+		if routineGrantObjectTypes[kind] {
+			kind = "ROUTINE"
+		}
+		if !held[grant] && keptObjects[partKey{schema: grant.Schema, kind: kind, name: grant.ObjectName}] {
+			left = append(left, grant)
+		}
+	}
+	return left
 }
 
 // cloneViewPart copies a view with independent attribute and option lists,
@@ -2853,6 +2887,11 @@ func cloneDatabase(schema *catalog.Database) *catalog.Database {
 		// scope; see [outOfScopeParts]. So does a table it took out whole.
 		OutOfScope:       schema.OutOfScope,
 		TablesOutOfScope: slices.Clone(schema.TablesOutOfScope),
+		// What exists on a view goes with it when a plan drops the view, an
+		// excluded index or trigger too, and default privileges reach the view
+		// the plan creates whatever a filter leaves out.
+		ViewParts:          cloneViewParts(schema.ViewParts),
+		CreationPrivileges: slices.Clone(schema.CreationPrivileges),
 		// So does every name a selection took out; see [namesOutOfScope].
 		NamesOutOfScope: slices.Clone(schema.NamesOutOfScope),
 		// The grants a filter drops from WideGrants are an excluded role's,
@@ -2863,6 +2902,14 @@ func cloneDatabase(schema *catalog.Database) *catalog.Database {
 		// in Grants stay out of a reach measured on the filtered description.
 		SchemaGrantsInWideAccess: schema.SchemaGrantsInWideAccess,
 	}
+}
+
+func cloneViewParts(parts []catalog.ViewParts) []catalog.ViewParts {
+	result := slices.Clone(parts)
+	for i := range result {
+		result[i] = result[i].Clone()
+	}
+	return result
 }
 
 func cloneObjectOwners(owners []catalog.ObjectOwner) []catalog.ObjectOwner {

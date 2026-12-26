@@ -17,6 +17,7 @@ import (
 	"ptah.run/dialect/sqlite/sqlitetable"
 	"ptah.run/internal/collatedkey"
 	"ptah.run/internal/defaultlit"
+	"ptah.run/internal/indexkey"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlident"
@@ -812,17 +813,25 @@ func sqliteIndexParts(keys []sqliteIndexKey, keyTexts []string) []catalog.IndexP
 			continue
 		}
 		if key.expression {
-			// An expression key's text comes from the DDL rather than from the
-			// catalog, and the DDL spells the direction inside it -- the text
-			// for `lower(c) DESC` IS "lower(c) DESC". Setting Desc as well
-			// renders `lower(c) DESC DESC`, which SQLite refuses. Measured, and
-			// the reason this branch does not carry the flag its neighbour does.
-			parts[position] = catalog.IndexPart{Expr: keyTexts[position]}
+			parts[position] = expressionIndexPart(keyTexts[position])
 			continue
 		}
 		parts[position] = catalog.IndexPart{Name: keyTexts[position], Desc: key.desc}
 	}
 	return parts
+}
+
+// expressionIndexPart reads the text of an expression key. The text comes from
+// the DDL rather than from the catalog, and the DDL spells the direction inside
+// it: the text for `lower(c) DESC` IS "lower(c) DESC", and with Desc set as
+// well the key renders as `lower(c) DESC DESC`, which SQLite refuses. A
+// direction after an expression in parentheses is taken off the text, as the
+// SQL frontend takes it off the same key in a file.
+func expressionIndexPart(text string) catalog.IndexPart {
+	if keys, suffixed, ok := indexkey.Read(text, platform.SQLite); ok && suffixed && len(keys) == 1 {
+		return catalog.IndexPart{Expr: keys[0].Expr, Desc: keys[0].Desc}
+	}
+	return catalog.IndexPart{Expr: text}
 }
 
 func extractIndexCondition(definition string) string {

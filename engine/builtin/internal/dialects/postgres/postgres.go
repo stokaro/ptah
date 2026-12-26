@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgroutine"
@@ -25,12 +26,13 @@ import (
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/pgcollation"
 	"ptah.run/internal/pgname"
-	"ptah.run/internal/pgtypealias"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/rlspolicy"
 	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/sqlident"
+	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/tableref"
 )
 
@@ -1356,9 +1358,9 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	}
 
 	// Add columns with optional operator class
-	var columnSpecs []string
-	for _, part := range node.EffectiveParts() {
-		columnSpecs = append(columnSpecs, r.renderIndexKey(part, node.Operator))
+	columnSpecs, err := r.renderIndexKeys(node)
+	if err != nil {
+		return err
 	}
 	parts = append(parts, fmt.Sprintf("(%s)", strings.Join(columnSpecs, ", ")))
 
@@ -1403,19 +1405,70 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 	return nil
 }
 
+// renderIndexKeys renders the key list of CREATE INDEX.
+//
+// YugabyteDB hashes several leading columns together, `(a, b) HASH`, and has no
+// other place for a hash: a key after an ordered one, or a hashed expression
+// beside another hashed key, is refused.
+func (r *Renderer) renderIndexKeys(node *ast.IndexNode) ([]string, error) {
+	parts := node.EffectiveParts()
+	hashed := 0
+	for position, part := range parts {
+		if part.Sharding == ast.IndexShardingHash {
+			hashed = position + 1
+		}
+	}
+	specs := make([]string, 0, len(parts))
+	if hashed > 1 {
+		names := make([]string, 0, hashed)
+		for _, part := range parts[:hashed] {
+			ordered := part.Desc || part.Sharding == ast.IndexShardingRange || part.NullsOrder != ""
+			if ordered || part.Expr != "" || part.Operator != "" || part.Collation != "" {
+				return nil, fmt.Errorf("index %s: YugabyteDB hashes the first keys of an index together, "+
+					"as plain columns with no direction, operator class or collation of their own", node.Name)
+			}
+			names = append(names, r.escapeIdentifier(part.Name))
+		}
+		specs = append(specs, "("+strings.Join(names, ", ")+") HASH")
+		parts = parts[hashed:]
+	}
+	for _, part := range parts {
+		key, err := r.renderIndexKey(part, node.Operator)
+		if err != nil {
+			return nil, fmt.Errorf("index %s: %w", node.Name, err)
+		}
+		specs = append(specs, key)
+	}
+	return specs, nil
+}
+
 // renderIndexKey renders one key of CREATE INDEX: what it indexes, its
-// operator class, or the index's where it has none, its direction and its
-// NULLS ordering.
-func (r *Renderer) renderIndexKey(part ast.IndexPart, indexOperator string) string {
+// collation, its operator class, or the index's where it has none, its
+// direction and its NULLS ordering.
+func (r *Renderer) renderIndexKey(part ast.IndexPart, indexOperator string) (string, error) {
 	key := r.renderIndexPart(part)
+	if part.Desc && part.Sharding == ast.IndexShardingHash {
+		return "", fmt.Errorf("the key %s is a HASH key, which has no direction", key)
+	}
+	if part.Collation != "" {
+		collation, err := pgcollation.Read(part.Collation)
+		if err != nil {
+			return "", err
+		}
+		key += " COLLATE " + collation.SQL()
+	}
 	if part.Operator != "" {
 		key = fmt.Sprintf("%s %s", key, part.Operator)
 	} else if indexOperator != "" {
 		key = fmt.Sprintf("%s %s", key, indexOperator)
 	}
-	if part.Desc {
+	switch {
+	case part.Desc:
 		key += " DESC"
-	} else if r.dialect == platform.YugabyteDB && part.NullsOrder != "" {
+	case part.Sharding == ast.IndexShardingHash:
+		// The server ignores a NULLS ordering on a hash key.
+		return key + " HASH", nil
+	case part.Sharding == ast.IndexShardingRange, r.dialect == platform.YugabyteDB && part.NullsOrder != "":
 		// YugabyteDB builds a key that names no direction as a HASH key when
 		// it comes first, and a HASH key has no NULLS ordering: 2026.1.2
 		// answers `(b NULLS FIRST)` with "nulls sort ordering option is
@@ -1423,7 +1476,7 @@ func (r *Renderer) renderIndexKey(part ast.IndexPart, indexOperator string) stri
 		// keeps the ordering the key declares.
 		key += " ASC"
 	}
-	return key + renderIndexPartNullsOrder(part)
+	return key + renderIndexPartNullsOrder(part), nil
 }
 
 // renderIndexPartNullsOrder renders the NULLS clause for one index part.
@@ -1764,7 +1817,7 @@ func (r *Renderer) renderAddColumnClause(table string, op *ast.AddColumnOperatio
 	line = strings.TrimPrefix(line, "  ")
 	if addColumnNeedsRowValue(column) {
 		name, relation := commentFragment(r.escapeIdentifier(column.Name)), commentFragment(r.escapeQualifiedIdentifier(table))
-		if column.EnumType || pgtypealias.Builtin(column.Type) {
+		if column.EnumType || pgtypename.BuiltIn(column.Type) {
 			r.w.WriteLinef("-- %s: ADD COLUMN %s fails if %s holds any row; the column is NOT NULL and declares no default to fill it with.",
 				r.dialectUpper, name, relation)
 		} else {
@@ -2220,7 +2273,7 @@ func (r *Renderer) renderPostgreSQLModifyColumn(tableName string, op *ast.Modify
 		r.writeColumnDefaultChange(tableName, column)
 	}
 	if op.SeedsSequence != "" && !op.OmitNullBackfill {
-		r.writeSequenceSeed(tableName, column.Name, op.SeedsSequence)
+		r.writeSequenceSeed(tableName, op)
 	}
 	if op.DropsSequence != "" {
 		r.w.WriteLinef("DROP SEQUENCE %s;", r.escapeQualifiedIdentifier(op.DropsSequence))
@@ -2280,11 +2333,17 @@ func (r *Renderer) writeColumnIdentityChange(tableName string, op *ast.ModifyCol
 // writeSequenceSeed moves a column's new sequence past the values the column holds. A
 // sequence starts at the beginning, and the next insert would collide with a row the
 // table holds. A table with no row at or past the first value has nothing to collide
-// with, and takes no statement's effect.
-func (r *Renderer) writeSequenceSeed(tableName, column, sequence string) {
-	name := r.escapeIdentifier(column)
-	r.w.WriteLinef("SELECT setval(%s, max(%s)) FROM %s HAVING max(%s) >= 1;",
-		r.escapeValue(r.escapeQualifiedIdentifier(sequence)), name, r.escapeQualifiedIdentifier(tableName), name)
+// with, and takes no statement's effect. A sequence another column of the plan
+// seeds too keeps the higher of its value and this column's.
+func (r *Renderer) writeSequenceSeed(tableName string, op *ast.ModifyColumnOperation) {
+	name := r.escapeIdentifier(op.Column.Name)
+	path := r.escapeQualifiedIdentifier(op.SeedsSequence)
+	value := "max(" + name + ")"
+	if op.SharesSeededSequence {
+		value = "GREATEST(" + value + ", (SELECT last_value FROM " + path + "))"
+	}
+	r.w.WriteLinef("SELECT setval(%s, %s) FROM %s HAVING max(%s) >= 1;",
+		r.escapeValue(path), value, r.escapeQualifiedIdentifier(tableName), name)
 }
 
 // recordLostColumnProperties reports the column properties of node this
@@ -2733,12 +2792,12 @@ func (r *Renderer) renderCreatePolicy(node *ast.CreatePolicyNode) error {
 
 	// USING clause
 	if node.UsingExpression != "" {
-		r.w.WriteLinef("    USING (%s)", node.UsingExpression)
+		r.w.WriteLinef("    USING (%s)", sqlscript.Enclosed(node.UsingExpression))
 	}
 
 	// WITH CHECK clause
 	if node.WithCheckExpression != "" {
-		r.w.WriteLinef("    WITH CHECK (%s)", node.WithCheckExpression)
+		r.w.WriteLinef("    WITH CHECK (%s)", sqlscript.Enclosed(node.WithCheckExpression))
 	}
 
 	r.w.WriteLinef(";")
@@ -3487,9 +3546,18 @@ func (r *Renderer) renderCreateMaterializedView(node *ast.CreateMaterializedView
 	return r.writeOwner(objectowner.MaterializedView, node.Name, node.Owner)
 }
 
-// renderAlterOwner gives an existing view or materialized view to a role.
+// renderAlterOwner gives an existing view or materialized view to a role, or
+// gives a routine a plan creates again back to the role that owned it. Ptah
+// manages the owner of no routine, so any other change of one is refused.
 func (r *Renderer) renderAlterOwner(node *ast.AlterOwnerNode) error {
 	kind := objectowner.Kind(node.Kind)
+	if node.Restored && (node.Kind == descriptor.OwnerKindFunction || node.Kind == descriptor.OwnerKindProcedure) {
+		if err := objectowner.ValidateRole(node.Owner); err != nil {
+			return fmt.Errorf("%s %s: %w", kind.Label(), node.Name, err)
+		}
+		r.w.WriteLinef("ALTER %s %s OWNER TO %s;", node.Kind, r.routineCommentTarget(node.Name, &node.Arguments), r.escapeIdentifier(node.Owner))
+		return nil
+	}
 	if !slices.Contains(objectowner.Kinds(), kind) {
 		return fmt.Errorf("%w: %s: giving a %s to a role, which Ptah does not manage",
 			ptaherr.ErrUnsupportedFeature, r.dialect, strings.ToLower(node.Kind))

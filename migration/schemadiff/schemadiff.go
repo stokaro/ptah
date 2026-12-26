@@ -28,6 +28,7 @@ import (
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/foreignkeyscope"
 	"ptah.run/internal/grantcover"
+	"ptah.run/internal/indexkey"
 	"ptah.run/internal/membershipplan"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/oraclecollation"
@@ -261,6 +262,7 @@ func compareReportingUndecidedAdditions(
 	// `schema = schema.public` and the reader's blanked schema read as two
 	// different types (stokaro/ptah#1276).
 	compare.EnumsWithSemantics(desired, database, diff, identifierSemantics)
+	compare.EnumConversions(desired, database, diff, opts.Dialect, identifierSemantics)
 
 	// Compare database index definitions
 	compare.IndexesWithSemantics(
@@ -352,6 +354,11 @@ func compareReportingUndecidedAdditions(
 	// target: a part out of scope survives a rewrite only if the plan carries
 	// it.
 	diff.CurrentOutOfScope = database.OutOfScope
+	// What a DROP of a view takes beside its definition, and what the server
+	// gives the view the connected role creates in its place, for a plan that
+	// drops a view and creates it again.
+	diff.CurrentViewParts = database.ViewParts
+	diff.CurrentCreationPrivileges = database.CreationPrivileges
 	diff.CurrentRemovalBlockers = boundForeignKeyBlockers(database.RemovalBlockers)
 	// Where the read happened, for the statements YDB takes only with an
 	// absolute path, and every grant and partial revoke it reported, for a
@@ -968,7 +975,8 @@ func targetComparisonInputs(
 // column it builds ([schemaprep.ComparedFields]), by the character sets a read
 // of database reports. Every part of a comparison reads the one answer: a type
 // read apart in the comparison of a column alone left the CHECK of a JSON NOT
-// NULL column and the UNIQUE key of a SERIAL one to be dropped.
+// NULL column and the UNIQUE key of a SERIAL one to be dropped. An index key
+// whose source holds its text is read apart too ([indexkey.ReadTexts]).
 //
 // A column the server stores in parts, such as a ClickHouse Nested column, is
 // those parts where database holds them ([heldInParts]).
@@ -987,6 +995,9 @@ func withComparedFields(
 	}
 	effective := *desired
 	effective.Fields = schemaprep.ComparedFields(desired.Fields, dialect, aliases, defaults)
+	// Read apart before the server is asked how it spells an expression: it
+	// takes a COLLATE out of the expression of a key and answers without it.
+	effective.Indexes = indexkey.ReadTexts(desired.Indexes, dialect)
 	return schemaprep.NestedColumnsApart(&effective, dialect, heldInParts(desired, database, semantics))
 }
 

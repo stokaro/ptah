@@ -1,0 +1,223 @@
+// Package enumrebuild plans around an enum type that is created again because
+// it loses a value or its values change their order. PostgreSQL has no
+// statement for either, so the type is renamed out of the way, created as
+// declared, and every column of the old type is converted before the old type
+// is dropped. The forward planner and the reversal of a migration ask this
+// package, so an added value and the rollback that takes it out again follow
+// the same rules.
+package enumrebuild
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"ptah.run/core/difftypes"
+	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
+	"ptah.run/internal/pgtypename"
+	"ptah.run/internal/routineargs"
+	"ptah.run/internal/tableref"
+)
+
+// WithConversions returns diff with the type changes that convert the columns
+// of each enum rebuilds accepts, as ordinary changes of their tables. The plan
+// then treats such a column as any other whose type changes: the views and the
+// generated columns that read it leave and come back, and its default is
+// released and set again.
+//
+// A column diff removes, one it gives another type, and a column of a table it
+// removes need no conversion: each stops using the old type on its own. diff is
+// not changed.
+func WithConversions(diff *difftypes.SchemaDiff, rebuilds func(difftypes.EnumDiff) bool, semantics identifier.Semantics) *difftypes.SchemaDiff {
+	result := diff
+	for _, enum := range diff.EnumsModified {
+		if !rebuilds(enum) {
+			continue
+		}
+		for _, conversion := range enum.Conversions {
+			result = withTable(result, conversion, semantics)
+		}
+	}
+	return result
+}
+
+func withTable(diff *difftypes.SchemaDiff, conversion difftypes.TableDiff, semantics identifier.Semantics) *difftypes.SchemaDiff {
+	table := semantics.QualifiedTableIdentityKey(conversion.TableName)
+	same := func(name string) bool { return semantics.QualifiedTableIdentityKey(name) == table }
+	if slices.ContainsFunc(diff.TablesRemoved.Names(), same) {
+		return diff
+	}
+	result := *diff
+	result.TablesModified = slices.Clone(diff.TablesModified)
+	at := slices.IndexFunc(result.TablesModified, func(tableDiff difftypes.TableDiff) bool { return same(tableDiff.TableName) })
+	if at < 0 {
+		result.TablesModified = append(result.TablesModified, conversion)
+		slices.SortStableFunc(result.TablesModified, func(a, b difftypes.TableDiff) int { return cmp.Compare(a.TableName, b.TableName) })
+		return &result
+	}
+	tableDiff := &result.TablesModified[at]
+	tableDiff.ColumnsModified = slices.Clone(tableDiff.ColumnsModified)
+	if !tableDiff.Current.HasTable() {
+		tableDiff.Current = conversion.Current
+	}
+	for _, converted := range conversion.ColumnsModified {
+		tableDiff.ColumnsModified = withColumn(*tableDiff, converted, semantics)
+	}
+	return &result
+}
+
+// withColumn is the changed columns of table with converted among them, or as
+// they are where the table's changes drop the column. A column they give another
+// type has that change already, and converted is the same one: it goes from the
+// held type to the declared one.
+func withColumn(table difftypes.TableDiff, converted difftypes.ColumnDiff, semantics identifier.Semantics) []difftypes.ColumnDiff {
+	column := semantics.ColumnIdentityKey(converted.ColumnName)
+	same := func(name string) bool { return semantics.ColumnIdentityKey(name) == column }
+	if slices.ContainsFunc(table.ColumnsRemoved.Names(), same) {
+		return table.ColumnsModified
+	}
+	at := slices.IndexFunc(table.ColumnsModified, func(changed difftypes.ColumnDiff) bool { return same(changed.ColumnName) })
+	if at < 0 {
+		columns := slices.Concat(table.ColumnsModified, []difftypes.ColumnDiff{converted})
+		slices.SortStableFunc(columns, func(a, b difftypes.ColumnDiff) int { return cmp.Compare(a.ColumnName, b.ColumnName) })
+		return columns
+	}
+	changed := table.ColumnsModified[at]
+	changed.Changes = maps.Clone(changed.Changes)
+	if changed.Changes == nil {
+		changed.Changes = make(map[string]string, 1)
+	}
+	changed.Changes["type"], changed.PreviousType = converted.Changes["type"], converted.PreviousType
+	table.ColumnsModified[at] = changed
+	return table.ColumnsModified
+}
+
+// Blockers names what else keeps the old type of enum in use after diff, and
+// PostgreSQL has no statement to convert: a domain, a composite type or a range
+// built from it, a routine whose signature names it, and a foreign key over a
+// converted column, which the server refuses while its two ends have different
+// types. An object diff removes, or rebuilds without the enum, is none.
+func Blockers(diff *difftypes.SchemaDiff, enum difftypes.EnumDiff, semantics identifier.Semantics) []string {
+	names := enumName{declared: pgtypename.Declared{declaration(enum.EnumName)}}
+	var blockers []string
+	for _, routine := range diff.RoutinesKept {
+		if names.routine(routine.Parameters, routine.Returns) {
+			blockers = append(blockers, "function "+routine.Name)
+		}
+	}
+	for _, routine := range diff.FunctionsModified {
+		if names.routine(routine.Desired.Parameters, routine.Desired.Returns) {
+			blockers = append(blockers, "function "+routine.FunctionName)
+		}
+	}
+	return slices.Concat(names.types(diff), blockers, foreignKeys(diff, enum, semantics))
+}
+
+// Refusal says why enum cannot be created again while blockers use it.
+func Refusal(enum difftypes.EnumDiff, blockers []string) string {
+	return fmt.Sprintf("enum %s %s, so the plan creates the type again, and what uses the old type and cannot be converted stops it: %s; "+
+		"take the enum out of each of these in a migration of its own first", enum.EnumName, loss(enum), strings.Join(blockers, ", "))
+}
+
+// loss says what an enum's change does to its values.
+func loss(enum difftypes.EnumDiff) string {
+	if len(enum.ValuesRemoved) == 0 {
+		return "changes the order of its values"
+	}
+	quoted := make([]string, 0, len(enum.ValuesRemoved))
+	for _, value := range enum.ValuesRemoved {
+		quoted = append(quoted, "'"+strings.ReplaceAll(value, "'", "''")+"'")
+	}
+	return "loses " + strings.Join(quoted, ", ")
+}
+
+type enumName struct{ declared pgtypename.Declared }
+
+func declaration(name string) pgtypename.Declaration {
+	if ref, ok := tableref.Parse(name); ok {
+		return pgtypename.Declaration{Schema: ref.Schema, Name: ref.Name}
+	}
+	return pgtypename.Declaration{Name: name}
+}
+
+func (n enumName) in(spellings []string) bool {
+	return slices.ContainsFunc(spellings, func(spelling string) bool {
+		_, ok := n.declared.Find(pgtypename.Spelling{Text: spelling, SQL: true})
+		return ok
+	})
+}
+
+func (n enumName) routine(parameters, returns string) bool {
+	return n.in(routineargs.ArgumentTypes(parameters)) || n.in(routineargs.ResultTypes(returns))
+}
+
+// types names the domains, composite types and ranges that are built from the
+// enum before and after diff.
+func (n enumName) types(diff *difftypes.SchemaDiff) []string {
+	changed := make(map[objectidentity.Key]schemaext.ChangeRecord, len(diff.FeatureChanges))
+	for _, change := range diff.FeatureChanges {
+		if observer, ok := change.Value.(schemaext.TypeObserver); ok {
+			if held, found := observer.ObservedType(change.Subject); found {
+				changed[held.ID.Key()] = change
+			}
+		}
+	}
+	var blockers []string
+	for _, held := range schemaext.DefinedTypes(diff.Features.CurrentObjects) {
+		if !n.in(held.References) {
+			continue
+		}
+		if change, ok := changed[held.ID.Key()]; ok {
+			creator, creates := change.Value.(schemaext.TypeCreator)
+			after, stays := schemaext.DefinedType{}, false
+			if creates {
+				after, stays = creator.CreatedType(change.Subject)
+			}
+			if !stays || !n.in(after.References) {
+				continue
+			}
+		}
+		blockers = append(blockers, fmt.Sprintf("%s %s", kinds[held.ID.Kind], tableref.Canonical(held.ID.Schema.Authored(), held.ID.Name.Source)))
+	}
+	return blockers
+}
+
+// kinds names each kind of defined type in a message.
+var kinds = map[objectidentity.Kind]string{
+	objectidentity.KindDomain: "domain", objectidentity.KindComposite: "composite type", objectidentity.KindRange: "range type",
+}
+
+// foreignKeys names the foreign keys over a converted column that diff keeps.
+func foreignKeys(diff *difftypes.SchemaDiff, enum difftypes.EnumDiff, semantics identifier.Semantics) []string {
+	var blockers []string
+	for _, conversion := range enum.Conversions {
+		for _, constraint := range conversion.Current.Constraints {
+			if !strings.EqualFold(constraint.Type, "FOREIGN KEY") || !readsConverted(constraint.ColumnNamesOrDefault(), conversion, semantics) ||
+				removesConstraint(diff, conversion.TableName, constraint.Name, semantics) {
+				continue
+			}
+			blockers = append(blockers, fmt.Sprintf("foreign key %s of table %s", constraint.Name, conversion.TableName))
+		}
+	}
+	return blockers
+}
+
+func readsConverted(columns []string, conversion difftypes.TableDiff, semantics identifier.Semantics) bool {
+	return slices.ContainsFunc(columns, func(name string) bool {
+		return slices.ContainsFunc(conversion.ColumnsModified, func(converted difftypes.ColumnDiff) bool {
+			return semantics.ColumnIdentityKey(converted.ColumnName) == semantics.ColumnIdentityKey(name)
+		})
+	})
+}
+
+func removesConstraint(diff *difftypes.SchemaDiff, table, name string, semantics identifier.Semantics) bool {
+	key := semantics.QualifiedTableIdentityKey(table)
+	return slices.ContainsFunc(diff.TablesRemoved.Names(), func(removed string) bool { return semantics.QualifiedTableIdentityKey(removed) == key }) ||
+		slices.ContainsFunc(diff.ConstraintsRemoved, func(removed difftypes.ConstraintRemovalInfo) bool {
+			return removed.Name == name && semantics.QualifiedTableIdentityKey(removed.TableName) == key
+		})
+}

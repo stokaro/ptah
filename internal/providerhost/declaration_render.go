@@ -205,7 +205,10 @@ func (t *target) authoredCreationContext(request renderer.SchemaRequest) (author
 	if len(ordered) != len(creations) {
 		return authoredCreation{}, fmt.Errorf("provider schema has invalid table dependencies")
 	}
-	before, after := commonObjectCreations(source, t.engine.GetId())
+	before, after, err := t.commonObjectCreations(source)
+	if err != nil {
+		return authoredCreation{}, err
+	}
 	bindGrantDatabasePath(before, request.DatabasePath)
 	bindGrantDatabasePath(after, request.DatabasePath)
 	nodes := slices.Concat(namespaces, before)

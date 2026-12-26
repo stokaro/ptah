@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/defaultprivnote"
 	"ptah.run/internal/hashshard"
+	"ptah.run/internal/invalidindex"
 	"ptah.run/internal/logingrants"
 	"ptah.run/internal/rolescope"
 	"ptah.run/internal/sqlitevirtual"
@@ -157,6 +158,9 @@ func readDBCommand(cmd *cobra.Command, opts *options) error {
 	// A CockroachDB key or index built USING HASH is described without the
 	// sharding, which no schema source can declare. See stokaro/ptah#3771.
 	hashshard.ReportUndescribed(stderr, schema)
+	// The definition of an invalid index does not say that the server does not
+	// use it.
+	invalidindex.ReportDescribed(stderr, schema)
 
 	// Format and display the schema
 	runtime, err := engineruntime.Resolve(cmd.Context())

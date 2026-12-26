@@ -7,9 +7,11 @@ import (
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/dbschema"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/parser"
+	"ptah.run/internal/routineargs"
 )
 
 // MissingOwnerRoleError is the refusal of a plan that gives an object to a
@@ -139,7 +141,13 @@ func (w ownerWaysOut) String() string {
 	if w.holds {
 		tail = fmt.Sprintf("; %q owns the %s now, and the plan gives it back after it creates the %s again", w.role, w.kind, w.kind)
 	}
-	tail += fmt.Sprintf("; run %s, or declare the owner the %s should have, %s", w.grant, w.kind, w.other)
+	if isRoutineKind(strings.ToUpper(w.kind)) {
+		// The schema declares no owner of a routine. The plan states one
+		// for a SECURITY DEFINER body, which runs with the owner's rights.
+		tail += fmt.Sprintf("; its body runs with the rights of that role, so run %s, or apply the plan as a role that may give the %s back", w.grant, w.kind)
+	} else {
+		tail += fmt.Sprintf("; run %s, or declare the owner the %s should have, %s", w.grant, w.kind, w.other)
+	}
 	if w.hint != "" {
 		tail += "; " + w.hint
 	}
@@ -296,10 +304,10 @@ func plannedOwners(dialect string, statements []string) []plannedOwner {
 	for _, statement := range statements {
 		for _, role := range objectowner.ReadRoleStatements(dialect, statement) {
 			if strings.Contains(strings.ToUpper(role.Text), "OWNER") {
-				parsed, err := parser.NewParser(role.Text, parser.WithDialect(dialect)).Parse()
+				parsed, err := parser.NewParser(role.Text, parser.WithDialect(dialect), parser.WithRoutineOwners()).Parse()
 				for _, node := range parsedStatements(parsed, err) {
 					if n, ok := node.(*ast.AlterOwnerNode); ok {
-						owners = append(owners, plannedOwner{statement: statement, kind: n.Kind, name: n.Name, role: objectowner.StoredRole(dialect, n.Owner),
+						owners = append(owners, plannedOwner{statement: statement, kind: n.Kind, name: ownedName(n), role: objectowner.StoredRole(dialect, n.Owner),
 							created: slices.Clone(created), granted: slices.Clone(granted), removed: slices.Clone(removed), opaque: opaque})
 					}
 				}
@@ -319,6 +327,19 @@ func plannedOwners(dialect string, statements []string) []plannedOwner {
 		}
 	}
 	return owners
+}
+
+// ownedName is the object n names as the server can look it up: a routine with
+// its input types, since a name alone can be several overloads.
+func ownedName(n *ast.AlterOwnerNode) string {
+	if !isRoutineKind(n.Kind) {
+		return n.Name
+	}
+	return n.Name + "(" + routineargs.InputTypes(n.Arguments) + ")"
+}
+
+func isRoutineKind(kind string) bool {
+	return kind == descriptor.OwnerKindFunction || kind == descriptor.OwnerKindProcedure
 }
 
 // withoutRole is roles without role, in a new slice.

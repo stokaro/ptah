@@ -54,7 +54,7 @@ func crossSchemaDomainColumn() (*schemamodel.Database, *catalog.Database) {
 			{StructName: "T", Name: "s", Type: "other.status"},
 		},
 		FeatureObjects: must.Must(schemaext.NewObjects(schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "other", "status"),
-			Value: &pgtype.DesiredDomain{BaseType: "TEXT", Check: "VALUE IN ('open','closed')", StructName: "Status"}})),
+			Value: &pgtype.DesiredDomain{BaseType: "TEXT", Checks: []pgtype.DomainCheck{{Expression: "VALUE IN ('open','closed')"}}, StructName: "Status"}})),
 		FeatureCoverage: must.Must(pgtype.CompleteCoverage(schemaext.Desired)),
 	}
 	return desired, database

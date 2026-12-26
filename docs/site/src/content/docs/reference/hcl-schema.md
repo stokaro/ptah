@@ -163,7 +163,7 @@ for the message and the flag it names.
 | `column` | Type, nullability, defaults, generated/identity metadata, comments, checks, and Ptah `enum`, `platform`, `api_name`, `openapi_name`, `graphql_name`, `proto_name`, `api_type`, and `api_expose` extensions. A ClickHouse column accepts `codec` and `ttl`; see [column codecs and column TTLs](../../databases/clickhouse/#column-codecs-and-column-ttls). |
 | `primary_key` | `columns`; PostgreSQL also supports `include` and `without_overlaps` (with an optional `type = GIST`), and MySQL and MariaDB support `type = HASH`. A label names the key, as `primary_key "items_pk"`. Ptah refuses a label other than `PRIMARY` on MySQL and MariaDB, and every label on ClickHouse, because the server cannot give the key that name. |
 | `index` | `columns`, `on { column = ... }`, `on { expr = ... }`, `desc`, `on { nulls_first = ... }` or `on { nulls_last = ... }`, `unique`, `type`, `where`, `comment`, PostgreSQL include/storage options, and Ptah `platform` blocks for provider-owned source properties, such as a ClickHouse data-skipping index's `type` and `granularity`. |
-| `constraint` | Ptah block used when annotation metadata cannot fit the Atlas-native constraint blocks, and for `EXCLUDE` constraints. `using` is refused on a `UNIQUE`, `CHECK` or `FOREIGN KEY` constraint. On PostgreSQL it also takes `without_overlaps` on a `PRIMARY KEY` or `UNIQUE` constraint and `period` on a `FOREIGN KEY`. |
+| `constraint` | Ptah block used when annotation metadata cannot fit the Atlas-native constraint blocks, and for `EXCLUDE` constraints; see [the `constraint` block](#the-constraint-block). |
 | `unique` | `columns`; PostgreSQL also supports `include`, `nulls_distinct` and `without_overlaps` (with an optional `type = GIST`). |
 | `foreign_key` | `columns` and table-qualified `ref_columns`, plus optional `on_delete`, `on_update`, `deferrable`, `initially`, `period` and `disabled`. A `period` key takes no action but `NO_ACTION`. |
 | `check` | `expr`, plus optional `disabled`. |
@@ -180,9 +180,9 @@ for the message and the flag it names.
 | `policy` | PostgreSQL RLS policy fields. |
 | `row_policy` | ClickHouse `on`, `using`, `to`, and `as`. See [row policies](../../databases/clickhouse/#row-policies). |
 | `sequence` | PostgreSQL `type`, `start`, `increment`, `min_value`, `max_value`, `cache`, `cycle`, `owned_by`, and `if_not_exists`. |
-| `domain` | PostgreSQL `type`, `null`, `default`, and `check`. |
-| `composite` | PostgreSQL composite type with ordered `field` sub-blocks. |
-| `range` | PostgreSQL `subtype`, `subtype_opclass`, `collation`, `canonical`, and `subtype_diff`. Writing one of the four optional attributes as `""` says the range has none; omitting it says nothing about it, so a range that already carries one keeps it. |
+| `domain` | PostgreSQL `type`, `collate`, `null`, `default`, `check`, and `check_name`. A domain with several constraints takes a `check "name" { expr = "..." }` sub-block for each. |
+| `composite` | PostgreSQL composite type with ordered `field` sub-blocks, each with a `type` and an optional `collate`. |
+| `range` | PostgreSQL `subtype`, `subtype_opclass`, `collation`, `canonical`, `subtype_diff`, and `multirange_type_name`. Writing one of the optional attributes as `""` says the range has none; omitting it says nothing about it, so a range that already carries one keeps it. |
 | `hypertable` | TimescaleDB partitioning of the table the label names: `column`, and optionally `chunk_interval`, `if_not_exists` and the `schema` holding the table. The table may sit in another file of the schema directory; without a schema, the label names the one table of that name. |
 | `continuous_aggregate` | TimescaleDB continuous aggregate: `as` for the `SELECT` it materializes, and optionally `materialized_only`, a comment and the `schema` holding it. |
 | `synonym` | SQL Server alias: `target`, plus the `schema` the alias lives in and a comment. |
@@ -229,6 +229,29 @@ and limit semantics.
 
 The header belongs to HCL sources. Renaming the document to `.sql` does not
 convert it; SQL source loading refuses this metadata instead of discarding it.
+
+### The `constraint` block
+
+An inspection writes a constraint as this Ptah block where the Atlas-native one
+has no room for a part of it, such as the comment of a multi-column foreign key.
+`type` names the kind, and the columns are strings:
+
+```hcl
+constraint "orders_customer_fk" {
+  type            = "FOREIGN KEY"
+  columns         = ["tenant_id", "customer_id"]
+  foreign_table   = "customers"
+  foreign_columns = ["tenant_id", "id"]
+  deferrable      = true
+  initially       = "deferred"
+  comment         = "checked at commit"
+}
+```
+
+It takes `deferrable` and `initially` as `foreign_key` does. `using` is refused
+on a `UNIQUE`, `CHECK` or `FOREIGN KEY` constraint. On PostgreSQL it also takes
+`without_overlaps` on a `PRIMARY KEY` or `UNIQUE` constraint and `period` on a
+`FOREIGN KEY`.
 
 ## Default privileges
 

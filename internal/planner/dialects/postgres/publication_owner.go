@@ -13,7 +13,7 @@ import (
 // declaration names one. CREATE PUBLICATION gives the publication to the role
 // that runs it, so without this a rebuild would move an unmanaged publication
 // to whichever role applies the plan. The owner is restored rather than
-// decided, as a rebuilt view's is (see keepHeldOwner): a declaration that
+// decided, as a rebuilt view's is (see takeHeldOwner): a declaration that
 // names an owner keeps it, and a publication the role the plan connects as
 // owns, or one whose owner the read does not report, is created as it is. The
 // rollback the reversal plans gives the publication back to the same owner.
