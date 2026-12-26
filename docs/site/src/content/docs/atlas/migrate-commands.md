@@ -1516,7 +1516,9 @@ The dev URL decides whether a migration names schemas. A URL that names one
 schema, such as `postgres://…/dev?search_path=public`, one MySQL database, or an
 SQLite file, limits the run to that schema, and the files leave its name out. The
 same files then run in any schema: `migrate apply` creates the objects in the one
-its `--url` names. This holds for every source, also for an HCL file, which has to
+its `--url` names. A `--url` that names none runs them in the default schema of
+the session, so files planned with `?search_path=app` need a target URL with that
+parameter to reach `app`. This holds for every source, also for an HCL file, which has to
 name a schema, and for SQL that says `CREATE TABLE public.items`. On a URL that
 covers a whole PostgreSQL database, every name includes its schema.
 
@@ -1529,7 +1531,18 @@ ptah-compat migrate diff add_items \
 ```
 
 A statement about the schema itself, such as its comment or a grant on it, keeps
-the name, and so does SQL text that you wrote, such as the body of a view.
+the name, and so does SQL text that you wrote, such as the body of a view. A type
+that has the name of a built-in type, such as an enum `money`, keeps its schema
+too, because without one the name means the built-in type.
+
+On MySQL, MariaDB, and SQLite the source can call that schema by another name than
+the dev database has, as the HCL block `schema "app"` does with a dev database
+`dev`. The files leave out this name when every object of the source is in the
+schema. SQL that also creates objects elsewhere names two databases, and the files
+keep the name: `CREATE TABLE audit.log` beside `CREATE TABLE orders` gives
+`` `audit`.`log` `` and `` `orders` ``. A selector of `exclude`, `include`, or
+`--schema` can use either name of the schema, so `app.users` and `dev.users` are
+the same table.
 
 `--qualifier` matches Atlas's single-schema semantics: every object named by
 the generated statements is prefixed with the custom schema qualifier, so the
