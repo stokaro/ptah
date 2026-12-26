@@ -93,7 +93,7 @@ END;
 // TestMigrationsOracleRefusesABlockThatCommitsThroughAPackageOrALiteralE2E
 // applies blocks that end the transaction without a COMMIT statement of their
 // own: through DBMS_TRANSACTION, and through a q-quoted literal EXECUTE
-// IMMEDIATE runs. Each run is refused before its first statement, and the
+// IMMEDIATE runs. The last one commits after a label. Each run is refused before its first statement, and the
 // table before the block does not exist.
 func TestMigrationsOracleRefusesABlockThatCommitsThroughAPackageOrALiteralE2E(t *testing.T) {
 	tests := []struct {
@@ -103,6 +103,7 @@ func TestMigrationsOracleRefusesABlockThatCommitsThroughAPackageOrALiteralE2E(t 
 		{name: "DBMS_TRANSACTION.COMMIT", block: "BEGIN\n  INSERT INTO before_commit VALUES (1);\n  DBMS_TRANSACTION.COMMIT;\nEND;\n"},
 		{name: "a q-quoted COMMIT", block: "BEGIN\n  INSERT INTO before_commit VALUES (1);\n  EXECUTE IMMEDIATE q'[COMMIT]';\nEND;\n"},
 		{name: "a block a literal holds", block: "BEGIN\n  EXECUTE IMMEDIATE 'BEGIN DBMS_TRANSACTION.ROLLBACK; END;';\nEND;\n"},
+		{name: "a labeled block", block: "<<main>>\nBEGIN\n  INSERT INTO before_commit VALUES (1);\n  COMMIT;\nEND main;\n"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -217,4 +218,32 @@ func grantOracleJavaScript(c *qt.C, engine dbtarget.Engine, account string) {
 	c.Assert(err, qt.IsNil)
 	defer dbschema.CloseAndWarn(admin)
 	execOracle(context.Background(), c, admin, "GRANT EXECUTE ON JAVASCRIPT TO "+account)
+}
+
+// TestMigrationsOracleRunsALabeledBlockE2E applies a block with a label and a
+// declaration the label qualifies. Cut at its first semicolon, the block loses
+// the declaration, and the server refuses the pieces.
+func TestMigrationsOracleRunsALabeledBlockE2E(t *testing.T) {
+	c := qt.New(t)
+	account := newOracleRoutineAccountWithPrivileges(c, "CREATE PROCEDURE")
+	dir := c.TempDir()
+	writeRoutineMigration(c, dir, "1700000000_labeled.up.sql", `CREATE TABLE plu_labeled (id NUMBER, n NUMBER);
+<<main>>
+DECLARE
+  x NUMBER := 5;
+BEGIN
+  INSERT INTO plu_labeled VALUES (1, main.x);
+  UPDATE plu_labeled SET n = n + main.x;
+END main;
+/
+CREATE TABLE after_labeled (id NUMBER);
+`)
+	writeRoutineMigration(c, dir, "1700000000_labeled.down.sql", "DROP TABLE after_labeled;\nDROP TABLE plu_labeled;\n")
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+	up := clirun.Run(c, clirun.Ptah, options, "migrations", "up", "--db-url", account.url, "--migrations-dir", dir)
+
+	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
+	c.Assert(oracleTexts(c, account.owner, "SELECT id || ',' || n FROM plu_labeled"), qt.DeepEquals, []string{"1,10"})
+	c.Assert(oracleTexts(c, account.owner, "SELECT COUNT(*) FROM after_labeled"), qt.DeepEquals, []string{"0"})
 }

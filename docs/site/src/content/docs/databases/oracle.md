@@ -860,7 +860,8 @@ with their mates, and any other delimiter closes with itself.
 
 An anonymous block, a statement that starts with `BEGIN`, or with `DECLARE`
 and a declaration section, is one statement that ends at the semicolon after
-its outermost `END`. It is sent whole, so a migration may hold one. A block
+its outermost `END`. Labels such as `<<main>>` may stand before it. It is sent
+whole, so a migration may hold one. A block
 that would end the transaction the migrator holds is refused, as a `COMMIT`
 statement is. Ptah reads a block in a transactional file this way:
 

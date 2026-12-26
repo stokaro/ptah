@@ -117,6 +117,7 @@ func TestCommitsPart_PLSQLBlock_FailurePath(t *testing.T) {
 		{name: "a routine of another database", statement: "BEGIN load_rows@remote; END;"},
 		{name: "a routine in a branch", statement: "BEGIN IF n > 0 THEN load_rows(1); END IF; END;"},
 		{name: "a routine after a label", statement: "BEGIN <<again>> load_rows(1); END;"},
+		{name: "a routine in a labeled block", statement: "<<main>> BEGIN load_rows(1); END main;"},
 		{name: "a routine in a handler", statement: "BEGIN NULL; EXCEPTION WHEN OTHERS THEN log_error(SQLERRM); END;"},
 		{name: "a routine of a package that is not the server's", statement: "BEGIN app_output.put_line('x'); END;"},
 		{name: "rows after a COMMIT of rows", statement: "BEGIN INSERT INTO led VALUES (1); COMMIT; INSERT INTO missing VALUES (1); END;"},
