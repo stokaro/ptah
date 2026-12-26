@@ -171,6 +171,9 @@ func Capture(ctx context.Context, db *schemamodel.Database, checks []byte, vocab
 			formatDiagnostics(rendered.Diagnostics),
 		)
 	}
+	if err := refuseSecrets(rendered.Data, checks); err != nil {
+		return nil, err
+	}
 	parsed, err := atlashcl.ParseWithOptions(ctx, rendered.Data, FileName, atlashcl.Options{CoverageVocabulary: vocabulary, HCL: hcl})
 	if err != nil {
 		return nil, fmt.Errorf("validate canonical schema HCL: %w", err)

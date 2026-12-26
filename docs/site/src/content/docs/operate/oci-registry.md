@@ -504,12 +504,19 @@ Schema publication fails closed:
 
 - managed reference data is rejected because it cannot be represented without
   loss;
-- role passwords are rejected so credentials cannot be published in an
-  artifact;
+- role passwords are rejected;
+- a literal password or secret key in a ClickHouse table engine, table function
+  or storage setting is rejected, and the error names the table or view. Keep
+  the credentials in a named collection on the server and declare
+  `MySQL(my_collection, table = 't')` in their place;
 - any lossy HCL renderer diagnostic rejects publication;
 - the generated HCL must parse and render back to identical canonical bytes.
 
 Ptah never pushes a partial schema artifact.
+
+Ptah does not search the rest of the schema for secrets. A password in a
+comment, a default value, a routine body or a declared row is published as
+written.
 
 ### Decide which tags a push writes
 
