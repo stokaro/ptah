@@ -32,6 +32,9 @@ const (
 	// schemaModeTables is an env that manages neither types nor the kinds
 	// that `objects` covers.
 	schemaModeTables = "types = false\nobjects = false"
+	// schemaModeUndecided manages roles, turns `objects` off, and says nothing
+	// about schemas or what they hold.
+	schemaModeUndecided = "objects = false\nroles = true"
 )
 
 // schemaModeApplies are the two binaries and how each one applies the env of
@@ -131,6 +134,107 @@ func TestSchemaApplyUnderAnEnvThatTurnsKindsOffE2E(t *testing.T) {
 				c.Assert(readScopeValue(c, database, schemaModeReadBack), qt.Equals, schemaModeHeld)
 			})
 		}
+	}
+}
+
+// TestSchemaApplyRefusesTheDropsAModeLeavesUndecidedE2E applies the same file
+// under an env that turns `objects` off and says nothing about schemas. The
+// setting covers no table, no view and no type, the file declares none, and a
+// plan would drop every one with its rows. The run is refused before it
+// creates the role, and names the setting that leaves them out.
+func TestSchemaApplyRefusesTheDropsAModeLeavesUndecidedE2E(t *testing.T) {
+	for _, binary := range schemaModeApplies {
+		t.Run(binary.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := declaredSchemaTarget(c, dbtarget.PostgreSQL)
+			role, desired := schemaModeRole()
+			c.Cleanup(func() { execPostgresFamilySQL(c, context.Background(), database, "DROP ROLE IF EXISTS "+role) })
+			declaredSchemaExec(c, database, schemaModeKinds)
+			dir := schemaModeProject(c, database, schemaModeUndecided, desired)
+
+			applied := clirun.Run(c, binary.program, clirun.Options{Dir: dir}, binary.args...)
+
+			c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, historyComment(applied))
+			c.Assert(applied.Stdout, qt.Not(qt.Contains), "DROP")
+			c.Assert(applied.Stderr, qt.Contains, "the schema mode leaves drops undecided")
+			c.Assert(applied.Stderr, qt.Contains, "To leave them alone, set schemas = false in the block. To drop them, set ")
+			c.Assert(applied.Stderr, qt.Contains, "tables = true")
+			c.Assert(readScopeValue(c, database, "SELECT count(*)::text FROM pg_roles WHERE rolname = '"+role+"'"), qt.Equals, "0")
+			c.Assert(readScopeValue(c, database, schemaModeReadBack), qt.Equals, schemaModeHeld)
+		})
+	}
+}
+
+// TestSchemaApplyDropsWhatAModeStatesE2E is the same env with the settings the
+// refusal names: the drops are stated, and the run makes them.
+func TestSchemaApplyDropsWhatAModeStatesE2E(t *testing.T) {
+	for _, binary := range schemaModeApplies {
+		t.Run(binary.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := declaredSchemaTarget(c, dbtarget.PostgreSQL)
+			role, desired := schemaModeRole()
+			c.Cleanup(func() { execPostgresFamilySQL(c, context.Background(), database, "DROP ROLE IF EXISTS "+role) })
+			declaredSchemaExec(c, database, "CREATE TABLE keep (id int PRIMARY KEY); CREATE VIEW vw AS SELECT id FROM keep; CREATE SEQUENCE sq")
+			dir := schemaModeProject(c, database, schemaModeUndecided+"\ntables = true\nviews = true", desired)
+
+			applied := clirun.Run(c, binary.program, clirun.Options{Dir: dir}, binary.args...)
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(readScopeValue(c, database, "SELECT count(*)::text FROM pg_roles WHERE rolname = '"+role+"'"), qt.Equals, "1")
+			c.Assert(readScopeValue(c, database, "SELECT string_agg(relname, ',') FROM pg_class WHERE relnamespace = 'public'::regnamespace"), qt.Equals, "sq")
+		})
+	}
+}
+
+// TestPlannersRefuseTheDropsAModeLeavesUndecidedE2E runs every other command
+// that writes a plan under the env of
+// [TestSchemaApplyRefusesTheDropsAModeLeavesUndecidedE2E]. None writes a
+// statement or a file.
+func TestPlannersRefuseTheDropsAModeLeavesUndecidedE2E(t *testing.T) {
+	native := []string{"--config", "atlas.hcl", "--env", "e"}
+	planners := []struct {
+		name    string
+		program clirun.Target
+		args    func(database, dev string) []string
+	}{
+		{name: "ptah schema diff", program: clirun.Ptah, args: func(database, _ string) []string {
+			return append([]string{"schema", "diff", "--from", database, "--to", "file://desired.hcl"}, native...)
+		}},
+		{name: "ptah migrations plan", program: clirun.Ptah, args: func(database, _ string) []string {
+			return append([]string{"migrations", "plan", "--db-url", database, "--schema-file", "desired.hcl"}, native...)
+		}},
+		{name: "ptah migrations generate", program: clirun.Ptah, args: func(database, _ string) []string {
+			return append([]string{"migrations", "generate", "--db-url", database, "--schema-file", "desired.hcl", "--output-dir", "out", "--name", "n"}, native...)
+		}},
+		{name: "ptah-compat schema diff", program: clirun.Compat, args: func(database, _ string) []string {
+			return []string{"schema", "diff", "--env", "e", "--from", database, "--to", "file://desired.hcl"}
+		}},
+		{name: "ptah-compat migrate diff", program: clirun.Compat, args: func(_, dev string) []string {
+			return []string{"migrate", "diff", "n", "--env", "e", "--dir", "file://out", "--dev-url", dev, "--to", "file://desired.hcl"}
+		}},
+	}
+	for _, planner := range planners {
+		t.Run(planner.name, func(t *testing.T) {
+			c := qt.New(t)
+			database, dev := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
+			declaredSchemaExec(c, database, schemaModeKinds)
+			_, desired := schemaModeRole()
+			dir := schemaModeProject(c, database, schemaModeUndecided, desired)
+			out := filepath.Join(dir, "out")
+			c.Assert(os.Mkdir(out, 0o700), qt.IsNil)
+			c.Assert(os.WriteFile(filepath.Join(out, "20260101000000_init.sql"), []byte("CREATE TABLE keep (id int PRIMARY KEY);\n"), 0o600), qt.IsNil)
+			hashed := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir}, "migrate", "hash", "--dir", "file://out")
+			c.Assert(hashed.ExitCode, qt.Equals, 0, historyComment(hashed))
+
+			planned := clirun.Run(c, planner.program, clirun.Options{Dir: dir}, planner.args(database, dev)...)
+
+			c.Assert(planned.ExitCode, qt.Not(qt.Equals), 0, historyComment(planned))
+			c.Assert(planned.Stdout, qt.Not(qt.Contains), "DROP")
+			c.Assert(planned.Stderr, qt.Contains, "the schema mode leaves drops undecided", historyComment(planned))
+			files, err := filepath.Glob(filepath.Join(out, "*.sql"))
+			c.Assert(err, qt.IsNil)
+			c.Assert(files, qt.DeepEquals, []string{filepath.Join(out, "20260101000000_init.sql")})
+		})
 	}
 }
 

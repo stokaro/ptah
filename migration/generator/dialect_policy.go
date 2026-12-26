@@ -5,7 +5,9 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/schemamodel"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/schemamode"
 )
 
 // withDialectDiffPolicy returns policy as a plan for dialect follows it: the
@@ -40,4 +42,20 @@ func reviewOtherDialectBlocks(
 		return nil
 	}
 	return project.ReviewOtherDialects(opts.Diagnostics, compared, info.Dialect, info.Capabilities)
+}
+
+// refuseUndecidedDrops refuses a plan that drops an object the schema.mode
+// block of the project file ctx carries leaves undecided; see
+// [schemamode.RefuseDrops].
+func refuseUndecidedDrops(
+	ctx context.Context,
+	planned *difftypes.SchemaDiff,
+	desired *schemamodel.Database,
+	opts GenerateMigrationOptions,
+) error {
+	project, found := atlasschema.ProjectDiffPolicyFrom(ctx)
+	if !found {
+		return nil
+	}
+	return schemamode.RefuseDrops(opts.Runtime, project.UndecidedSchemaObjects, planned, desired)
 }

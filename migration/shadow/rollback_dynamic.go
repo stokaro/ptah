@@ -300,6 +300,7 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 	// table the target version declares. The connections are bound to their
 	// sides, since a private in-memory target and dev database may share a
 	// URL.
+	project, _ := atlasschema.ProjectDiffPolicyFrom(ctx)
 	diff, structural, err := atlasschema.DiffReportingChanges(ctx, atlasschema.DiffOptions{
 		Runtime:  opts.Runtime,
 		FromURLs: []string{opts.TargetConnection.Info().URL},
@@ -322,8 +323,14 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 		ToReplaysMigrations: true,
 		// What a command leaves alone, such as an extension a bootstrap step
 		// creates and no migration declares; see
-		// [atlasschema.WithIgnoredExtensions].
-		Policy: atlasschema.DiffPolicy{IgnoredExtensions: atlasschema.IgnoredExtensions(ctx)},
+		// [atlasschema.WithIgnoredExtensions]. A drop of an object the
+		// project's schema.mode block leaves undecided is refused here as in
+		// `schema apply`: a target version of roles alone would drop every
+		// table of the database.
+		Policy: atlasschema.DiffPolicy{
+			IgnoredExtensions:      atlasschema.IgnoredExtensions(ctx),
+			UndecidedSchemaObjects: project.UndecidedSchemaObjects,
+		},
 	})
 	if err != nil {
 		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: compare the schemas: %w", err)

@@ -591,6 +591,9 @@ func compareForPlan(
 	if err := schemaremoval.RefuseBlocked(planned); err != nil {
 		return nil, schemadiff.Diagnostics{}, fmt.Errorf("error comparing generated and database schemas: %w", err)
 	}
+	if err := refuseUndecidedDrops(ctx, planned, desired, opts); err != nil {
+		return nil, schemadiff.Diagnostics{}, err
+	}
 	if err := opts.reportUndecided(undecided); err != nil {
 		return nil, schemadiff.Diagnostics{}, err
 	}

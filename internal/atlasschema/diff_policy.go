@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/config"
+	"ptah.run/config/projectconfig"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
@@ -80,6 +81,11 @@ type DiffPolicy struct {
 	// the refusal names it. Empty names the native flag. See
 	// [ptah.run/core/planext.Options.MovedTablesRequest].
 	MovedTablesRequest string
+	// UndecidedSchemaObjects are the schema.mode settings an env that manages
+	// roles leaves absent. A plan that drops an object one of them names is
+	// refused where the desired state declares no object of a schema; see
+	// [ptah.run/internal/schemamode.RefuseDrops].
+	UndecidedSchemaObjects []projectconfig.SchemaModeSetting
 	// SkipCheckScan plans an added CHECK without the scans of the rows the
 	// table holds; see [ptah.run/core/planext.Options.SkipCheckScan]. The
 	// native commands set it from --skip-check-scan, and the compatibility

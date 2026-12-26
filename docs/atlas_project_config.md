@@ -258,11 +258,15 @@ value to an Atlas-style resource exclusion of the kinds it covers:
 
 An env that manages only roles sets `schemas = false` and `objects = false`.
 `objects = false` alone leaves tables, views, functions, and types managed.
+Beside `roles = true`, with `schemas` unset and a desired schema that declares
+none of those objects, a plan that would drop one is refused before anything
+runs. The error names `schemas = false`, and the settings that state the drops.
 
 An exclusion a setting stands for is never reported as matching nothing. It
 does not refuse a table whose columns are of a type it leaves out, and
 `schema clean` drops an owned sequence with its table under `objects = false`.
 A selector the run or `env.exclude` writes is refused in both cases.
+
 `sensitive = DENY` is accepted as a no-op because Ptah does not emit
 sensitive values through the supported local workflows. `sensitive = ALLOW` is
 also accepted as a no-op, matching Atlas CE's project-config decoding. Both

@@ -549,6 +549,21 @@ database are in no schema, so they stay.
 Each has a setting of its own, and a database object the desired schema does not
 declare is planned for removal unless its setting, or `schemas`, is `false`.
 
+An env that sets `objects = false` and `roles = true` reads as one that manages
+roles alone. Where it leaves `schemas` unset, and the desired schema declares no
+table, view, trigger, function or type, a plan that would drop one is refused
+before anything runs:
+
+```text
+the schema mode leaves drops undecided: the plan drops table public.users, and the desired schema declares no object a schema holds. The mode block sets objects = false and roles = true and says nothing about these objects. To leave them alone, set schemas = false in the block. To drop them, set tables = true
+```
+
+Set `schemas = false` to leave them alone. To drop them, write the settings the
+message names, or `schemas = true`. The refusal covers every command that plans
+SQL from the env: `schema apply` and `schema diff` on both binaries,
+`migrate diff`, `migrations plan`, `migrations generate` and
+`migrations down --plan`.
+
 A kind a setting leaves out may have no object on a target the env reaches.
 Ptah goes on without a word there, unlike for an `exclude` selector you wrote
 that matches nothing, which `schema apply` and `schema clean` refuse.

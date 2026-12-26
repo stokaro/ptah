@@ -48,6 +48,7 @@ import (
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/schemafile"
+	"ptah.run/internal/schemamode"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
@@ -880,6 +881,9 @@ func reviewedApplyDiff(
 	placed placedDesired,
 ) (*difftypes.SchemaDiff, []roundingscan.Change, error) {
 	diff, omitted := ApplyDiffPolicy(compared, opts.Policy, info.Dialect)
+	if err := schemamode.RefuseDrops(opts.Runtime, opts.Policy.UndecidedSchemaObjects, diff, desired); err != nil {
+		return nil, nil, err
+	}
 	if err := reviewApplyDiff(info, desired, diff, omitted, opts, placed); err != nil {
 		return nil, nil, err
 	}

@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/devclean"
+	"ptah.run/internal/schemamode"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -122,6 +123,9 @@ func (p replayedDiffPlanner) plan(
 			// change and without a word about it, and the file is what
 			// atlas.sum hashes. The notice goes beside the result instead.
 			diff, omitted := atlasschema.ApplyDiffPolicy(diff, opts.Policy, replayConn.Info().Dialect)
+			if err := schemamode.RefuseDrops(opts.Runtime, opts.Policy.UndecidedSchemaObjects, diff, selected); err != nil {
+				return err
+			}
 			atlasschema.ReportOmitted(opts.Diagnostics, omitted)
 			if !diff.HasChanges() {
 				planned.synced = true

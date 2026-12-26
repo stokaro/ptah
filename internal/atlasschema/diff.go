@@ -51,6 +51,7 @@ import (
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/schemafile"
+	"ptah.run/internal/schemamode"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
@@ -990,6 +991,9 @@ func diffResolvedStates(
 	ReportUnvalidated(opts.Diagnostics, compared.UnvalidatedTarget)
 	diff, err := reviewedDiff(opts, dialect, compared, fromSide.database, virtualPolicy, capabilities, fromState, toState)
 	if err != nil {
+		return comparedDiff{}, err
+	}
+	if err := schemamode.RefuseDrops(opts.Runtime, opts.Policy.UndecidedSchemaObjects, diff, to); err != nil {
 		return comparedDiff{}, err
 	}
 	return comparedDiff{
