@@ -815,7 +815,7 @@ lists what each engine gives.
 A migration that sets a password carries a secret, and a run shows its
 statements in several places. Mark the statement, and Ptah hides its values:
 
-```sql
+```sql illustration
 CREATE ROLE api_user LOGIN;
 
 -- atlas:sensitive
