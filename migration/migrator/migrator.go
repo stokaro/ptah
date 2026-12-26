@@ -266,9 +266,11 @@ type Migrator struct {
 	// see [Migrator.withRunSession]. Nil outside such a run.
 	runSession        *dbschema.DatabaseConnection
 	migrationProvider MigrationProvider
-	defaultTimeouts   migrationfile.Timeouts
-	migrationsTable   string
-	migrationsSchema  string
+	// bodyHashes is shared by the copies of the migrator that one run makes.
+	bodyHashes       *bodyHashes
+	defaultTimeouts  migrationfile.Timeouts
+	migrationsTable  string
+	migrationsSchema string
 	// atlasPlacedSchema reports that migrationsSchema holds Atlas's placement
 	// for its revision table rather than a schema the caller named. See
 	// placeAtlasRevisionTable.
@@ -402,6 +404,7 @@ func NewMigrator(conn *dbschema.DatabaseConnection, provider MigrationProvider) 
 		migrationLogTally:   new(migrationLogTally),
 		actor:               actorName,
 		actorSource:         actorSource,
+		bodyHashes:          new(bodyHashes),
 	}
 }
 
@@ -584,16 +587,21 @@ func (m *Migrator) warnWaivedChecks(ctx context.Context, migration *Migration, d
 // safety gate that is accepted and discarded is worse than one that was never
 // offered (stokaro/ptah#1715).
 //
-// Atlas txtar check files stay attached to the migration rather than to a
-// direction: the archive carries one checks.sql for the migration, and there is
-// no down half of it to read.
+// The Atlas txtar check files of the up file stay attached to the migration
+// rather than to a direction: the archive carries one checks.sql for the
+// migration, and it guards the rollback as well. A .down.sql file that is an
+// archive has check files of its own, which guard the rollback alone.
 func (m *Migrator) migrationCheckGroups(
 	migration *Migration,
 	direction MigrationDirection,
 ) ([]checkGroup, error) {
 	dialect := m.connectionDialect()
-	groups := make([]checkGroup, 0, len(migration.atlasCheckFiles)+1)
-	for _, file := range migration.atlasCheckFiles {
+	files := migration.atlasCheckFiles
+	if direction == MigrationDirectionDown {
+		files = slices.Concat(files, migration.downCheckFiles)
+	}
+	groups := make([]checkGroup, 0, len(files)+1)
+	for _, file := range files {
 		mode := atlasCheckFileMode(file.SQL, dialect)
 		checks := parseAtlasTxtarChecks(file.Name, file.SQL, dialect)
 		if len(checks) == 0 && mode != checkGroupOneOf {
@@ -706,7 +714,8 @@ func (m *Migrator) runMigrationChecks(
 // A dry run defers every postcondition, whatever its position in the run. A
 // precondition on the first migration observes the state a real apply would
 // give it, which is why that one is evaluated; a postcondition asks about the
-// state the body produces, and a dry run has refused to produce it.
+// state the body produces, and a dry run has refused to produce it. Its text
+// was judged with the rest of the file by [Migrator.refuseInvalidChecks].
 func (m *Migrator) runPostMigrationChecks(
 	ctx context.Context,
 	migration *Migration,
@@ -724,16 +733,6 @@ func (m *Migrator) runPostMigrationChecks(
 		return false, nil
 	}
 	if m.conn.Writer().IsDryRun() {
-		rule, err := m.checkAssertionRule(ctx, m.conn, migration, direction)
-		if err != nil {
-			return false, err
-		}
-		if err := validateCheckGroups(selected, rule, m.versionText(migration.Version)); err != nil {
-			return false, &PostMigrationCheckFailedError{
-				Version: migration.Version, Direction: direction, Err: err,
-				versionLabel: m.versionText(migration.Version).label,
-			}
-		}
 		return true, nil
 	}
 	if err := m.runMigrationChecks(ctx, m.conn, migration, direction, CheckPhaseAfter); err != nil {
@@ -745,35 +744,42 @@ func (m *Migrator) runPostMigrationChecks(
 	return false, nil
 }
 
-// validateDeferredMigrationChecks statically validates the checks of a
-// migration whose assertions a dry run is about to defer, and reports whether
-// the migration declared any. It never queries the database.
+// refuseInvalidChecks refuses a migration whose checks for direction no
+// database could evaluate: a directive that does not parse, or an assertion of
+// either phase that is not one read-only SELECT. It never queries the database.
 //
-// Deferring evaluation must not mean dropping the check from the report
-// entirely: whether an assertion is malformed or write-shaped is decided by its
-// text, so that verdict is as available in a dry run as in a real apply and is
-// still worth failing on. Only the part of the verdict that needs state — does
-// the predicate hold? — is deferred.
-func (m *Migrator) validateDeferredMigrationChecks(ctx context.Context, migration *Migration) (bool, error) {
+// A run asks it of every file before the first of them runs, with the other
+// refusals that follow from the text alone. Without it an earlier migration of
+// the run is applied when the refusal comes, and for a `phase=after` assertion
+// the migration itself is, whose file can then no longer be corrected without
+// changing the checksum of an applied migration. Whether an assertion holds
+// needs the database, and is asked when the file runs.
+func (m *Migrator) refuseInvalidChecks(ctx context.Context, migration *Migration, direction MigrationDirection) error {
+	if m.skipChecks {
+		return nil
+	}
+	groups, err := m.migrationCheckGroups(migration, direction)
+	if err != nil {
+		return err
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	rule, err := m.checkAssertionRule(ctx, m.conn, migration, direction)
+	if err != nil {
+		return err
+	}
+	return validateCheckGroups(groups, rule, m.versionText(migration.Version))
+}
+
+// declaresChecksInPhase reports whether an up run of migration evaluates a
+// check in phase.
+func (m *Migrator) declaresChecksInPhase(migration *Migration, phase CheckPhase) (bool, error) {
 	if m.skipChecks {
 		return false, nil
 	}
 	groups, err := m.migrationCheckGroups(migration, MigrationDirectionUp)
-	if err != nil {
-		return false, err
-	}
-	selected := groupsInPhase(groups, CheckPhaseBefore)
-	if len(selected) == 0 {
-		return false, nil
-	}
-	rule, err := m.checkAssertionRule(ctx, m.conn, migration, MigrationDirectionUp)
-	if err != nil {
-		return false, err
-	}
-	if err := validateCheckGroups(selected, rule, m.versionText(migration.Version)); err != nil {
-		return false, err
-	}
-	return true, nil
+	return len(groupsInPhase(groups, phase)) > 0, err
 }
 
 // deferPreMigrationChecks reports whether a migration's assertions must not be
@@ -2317,11 +2323,20 @@ func (m *Migrator) MigrateUpWithOptions(ctx context.Context, opts MigrateUpOptio
 }
 
 func validateMigrateUpOptions(opts MigrateUpOptions) error {
-	if opts.TargetVersion < 0 {
-		return fmt.Errorf("target version must be greater than or equal to zero")
+	if err := validateTargetVersion(opts.TargetVersion); err != nil {
+		return err
 	}
 	if opts.TargetVersion > 0 && opts.Amount > 0 {
 		return fmt.Errorf("target version and amount cannot both be set")
+	}
+	return nil
+}
+
+// validateTargetVersion refuses a version no migration can have. A caller
+// that spells "unset" as -1 would otherwise roll back every migration.
+func validateTargetVersion(version int64) error {
+	if version < 0 {
+		return fmt.Errorf("target version must be greater than or equal to zero")
 	}
 	return nil
 }
@@ -2694,14 +2709,31 @@ func (m *Migrator) migrateDownLocked(ctx context.Context) error {
 	return m.migrateDownToLocked(ctx, targetVersion, nil)
 }
 
-// MigrateDownTo migrates the database down to the specified target version
+// MigrateDownTo rolls back every applied migration above targetVersion, newest
+// first. It never applies one: a target at or above the newest applied
+// version changes nothing and returns nil.
+//
+// A target of 0 rolls back every applied migration. A target no migration
+// carries is a boundary all the same: over the versions 1, 2 and 10, a target
+// of 5 rolls back 10 and ends at version 2. A negative target is refused
+// before anything changes.
+//
+// Two targets are refused because the versions between them and the current
+// one are not recorded one by one: a target below an applied checkpoint,
+// except 0, with a [*CheckpointRollbackError], and a target below an applied
+// Atlas baseline that covers other migrations, with a
+// [*BaselineRollbackError].
 func (m *Migrator) MigrateDownTo(ctx context.Context, targetVersion int64) error {
 	return m.MigrateDownToWithPreflight(ctx, targetVersion, nil)
 }
 
-// MigrateDownToWithPreflight migrates down after running hook inside the
-// migration advisory lock. A nil hook is equivalent to [Migrator.MigrateDownTo].
+// MigrateDownToWithPreflight is [Migrator.MigrateDownTo] that runs hook inside
+// the migration advisory lock, before the first statement. A nil hook is
+// equivalent to [Migrator.MigrateDownTo].
 func (m *Migrator) MigrateDownToWithPreflight(ctx context.Context, targetVersion int64, hook PreMigrationHook) (err error) {
+	if err := validateTargetVersion(targetVersion); err != nil {
+		return err
+	}
 	observer := m.migrationObserver()
 	ctx, span := observer.StartSpan(ctx, "ptah.migrate.down", append(m.operationAttributes(MigrationDirectionDown),
 		m.VersionAttribute("migration.requested_target_version", targetVersion))...)
@@ -2721,10 +2753,11 @@ func (m *Migrator) migrateDownToLocked(ctx context.Context, targetVersion int64,
 		return err
 	}
 
-	appliedMigrations, err := m.GetAppliedMigrations(ctx)
+	revisions, err := m.GetRevisions(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get applied migrations: %w", err)
 	}
+	appliedMigrations := appliedRevisionVersions(revisions)
 	currentVersion := maxAppliedVersion(appliedMigrations)
 
 	// Skip if already at or below target version (shouldn't happen)
@@ -2743,6 +2776,9 @@ func (m *Migrator) migrateDownToLocked(ctx context.Context, targetVersion int64,
 			versionLabel:      m.versionText(targetVersion).label,
 			checkpointLabel:   m.versionText(boundary).label,
 		}
+	}
+	if err := m.refuseRollbackBelowBaseline(revisions, targetVersion); err != nil {
+		return err
 	}
 
 	migrations := m.migrationProvider.Migrations()
@@ -2812,8 +2848,22 @@ func (m *Migrator) migrateDownToLocked(ctx context.Context, targetVersion int64,
 	return nil
 }
 
-// MigrateTo migrates the database to a specific version (up or down)
+// MigrateTo migrates the database to targetVersion, up or down, and changes
+// nothing when the database is at that version.
+//
+// The target has to name a state the call can reach. Above the current
+// version it is a migration the provider holds, as
+// [Migrator.MigrateUpWithOptions] requires of a target version. Below it, it
+// is an applied migration, or 0, which rolls back every applied migration as
+// [Migrator.MigrateDownTo] does. Any other target is refused before anything
+// changes, a negative one included.
+//
+// A provider with repeatable migrations is refused with a
+// [*RepeatableMigrationsUnsupportedError].
 func (m *Migrator) MigrateTo(ctx context.Context, targetVersion int64) (err error) {
+	if err := validateTargetVersion(targetVersion); err != nil {
+		return err
+	}
 	observer := m.migrationObserver()
 	ctx, span := observer.StartSpan(ctx, "ptah.migrate.to", append(m.operationAttributes(""),
 		m.VersionAttribute("migration.requested_target_version", targetVersion))...)
@@ -2839,10 +2889,11 @@ func (m *Migrator) migrateToLocked(ctx context.Context, targetVersion int64) err
 		return err
 	}
 
-	appliedMigrations, err := m.GetAppliedMigrations(ctx)
+	revisions, err := m.GetRevisions(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get applied migrations: %w", err)
 	}
+	appliedMigrations := appliedRevisionVersions(revisions)
 	currentVersion := maxAppliedVersion(appliedMigrations)
 
 	if targetVersion == currentVersion {
@@ -2851,10 +2902,16 @@ func (m *Migrator) migrateToLocked(ctx context.Context, targetVersion int64) err
 	}
 
 	if targetVersion > currentVersion {
-		// Migrate up to target version
-		return m.migrateUpTo(ctx, targetVersion)
+		return m.migrateUpLocked(ctx, MigrateUpOptions{
+			TargetVersion: targetVersion, RefuseTargetVersionAlreadyPassed: true,
+		})
 	}
 
+	// Asked before the applied versions are, which hold none of the versions a
+	// baseline covers.
+	if err := m.refuseRollbackBelowBaseline(revisions, targetVersion); err != nil {
+		return err
+	}
 	if targetVersion > 0 && !slices.Contains(appliedMigrations, targetVersion) {
 		return fmt.Errorf("target version %d is below current version %d but is not applied", m.versionText(targetVersion), m.versionText(currentVersion))
 	}
@@ -2866,56 +2923,6 @@ func (m *Migrator) migrateToLocked(ctx context.Context, targetVersion int64) err
 // MigrationProvider returns the migration provider
 func (m *Migrator) MigrationProvider() MigrationProvider {
 	return m.migrationProvider
-}
-
-// migrateUpTo migrates the database up to a specific version
-func (m *Migrator) migrateUpTo(ctx context.Context, targetVersion int64) error {
-	revisions, err := m.GetRevisions(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get applied migrations: %w", err)
-	}
-	appliedMigrations := appliedRevisionVersions(revisions)
-	appliedMigrations = m.effectiveAppliedVersionsFromRevisions(appliedMigrations, revisions)
-	appliedIdentities := m.effectiveAppliedIdentitySetFromRevisions(appliedMigrations, revisions)
-	currentVersion := maxAppliedVersion(appliedMigrations)
-
-	migrations := m.migrationProvider.Migrations()
-	reconcileChecksums, err := m.verifyBeforeApply(ctx, migrations)
-	if err != nil {
-		return err
-	}
-	selection, err := m.migrationsToApply(migrations, appliedMigrations, appliedIdentities, targetVersion)
-	if err != nil {
-		return err
-	}
-	migrationsToApply := selection.apply
-	ctx, _, err = m.prepareMigrationInputs(ctx, migrationsToApply, MigrationDirectionUp)
-	if err != nil {
-		return err
-	}
-	if err := m.validateUpTransactionMode(ctx, migrationsToApply); err != nil {
-		return err
-	}
-	if span := rootSpanFromContext(ctx); span != nil {
-		span.SetAttributes(
-			m.VersionAttribute("migration.current_version", currentVersion),
-			m.VersionAttribute("migration.target_version", upTargetVersion(currentVersion, migrationsToApply)),
-			attr("migration.pending_count", len(migrationsToApply)),
-		)
-	}
-
-	m.logger.Info("Migrating up", "currentVersion", m.logVersion(currentVersion), "targetVersion", m.logVersion(targetVersion), "totalMigrations", len(migrations))
-	if _, err := m.applyUpMigrations(ctx, migrationsToApply); err != nil {
-		return err
-	}
-	if reconcileChecksums {
-		if err := m.reconcileAppliedMigrationChecksums(ctx, migrations); err != nil {
-			return err
-		}
-	}
-
-	m.logger.Info("Migrated successfully", "targetVersion", m.logVersion(targetVersion))
-	return nil
 }
 
 func notifyMigrationPlanObserver(ctx context.Context, observer MigrationPlanObserver, plan MigrationPlan) {
@@ -3086,7 +3093,8 @@ func (m *Migrator) applyUpMigrations(ctx context.Context, migrations []*Migratio
 }
 
 // reportMisplacedDirectives warns about every directive line the run recognized
-// and did not honor because of where it sits.
+// and did not honor because of where it sits, and about a line that begins with
+// the checkpoint directive and was read as a comment.
 //
 // It runs once per direction per run, on the execution path, so a dry run
 // reports the same finding a real apply would -- the operator who is about to
@@ -3099,6 +3107,16 @@ func (m *Migrator) reportMisplacedDirectives(migrations []*Migration, direction 
 		source, sourcePath := migration.UpSQL, migration.upSourcePath
 		if direction == MigrationDirectionDown {
 			source, sourcePath = migration.DownSQL, migration.downSourcePath
+		}
+		if comment := migration.checkpointComment; direction == MigrationDirectionUp && comment.line > 0 {
+			m.logger.Warn(
+				"A line that begins with the checkpoint directive was read as a comment, so the file is not a checkpoint",
+				"version", m.logVersion(migration.Version),
+				"file", migrationTxModeSourceName(sourcePath, migration.Description),
+				"line", comment.line,
+				"text", comment.text,
+				"remedy", "if the file is a checkpoint, write nothing or one word after "+atlasCheckpointDirective,
+			)
 		}
 		for _, misplaced := range migrationfile.MisplacedDirectives(source, dialect) {
 			if misplaced.Err != nil {
@@ -3280,14 +3298,20 @@ func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, mig
 		return nil, failure
 	}
 	txConn := body.WithExecutor(tx)
+	transaction, err := m.markTransaction(ctx, body, txConn)
+	if err != nil {
+		failure := fmt.Errorf("failed to begin tx-mode all transaction: %w", errors.Join(err, tx.Rollback()))
+		m.logBatchOutcome(ctx, started, MigrationLogFailed, failure)
+		return nil, failure
+	}
 	startedAt := make(map[string]time.Time, len(migrations))
 	for index, migration := range migrations {
 		key := migration.RevisionVersion()
 		startedAt[key] = time.Now()
 		plan := plans[key]
-		migrationCtx := withMigrationResume(ctx, plan.resumeFrom)
+		migrationCtx := m.withTransactionWatch(withMigrationResume(ctx, plan.resumeFrom), transaction, migration.UpSQL)
 		if err := m.applyUpMigrationInBatch(migrationCtx, txConn, tx, migration, startedAt[key]); err != nil {
-			evidence := m.batchRollbackEvidence(migrationCtx, body, migrations[:index], plans, migration, err, bodyStopped)
+			evidence := m.batchRollbackEvidence(migrationCtx, transaction, migrations[:index], plans, migration, err, bodyStopped)
 			err = migrationFailureAfterRollback(migration.Version, err, tx.Rollback(), tx)
 			if m.batchLeftStatements(ctx, evidence) {
 				err = &rollbackLeftUnknownFailure{err: err}
@@ -3310,7 +3334,7 @@ func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, mig
 	// there. A failed commit that left statements in place needs the row the
 	// other failed commit does not: the history says nothing of them otherwise.
 	lastCtx := withMigrationResume(ctx, plans[lastKey].resumeFrom)
-	evidence := m.batchRollbackEvidence(lastCtx, body, migrations[:len(migrations)-1], plans, last, nil, bodyFinished)
+	evidence := m.batchRollbackEvidence(lastCtx, transaction, migrations[:len(migrations)-1], plans, last, nil, bodyFinished)
 	if err := m.commitMigrationTransaction(tx, last.body(MigrationDirectionUp)); err != nil {
 		commitFailure := fmt.Errorf("failed to commit tx-mode all transaction: %w", err)
 		failure := error(newFailedMigrationError(last, commitFailure))
@@ -3429,7 +3453,7 @@ func (m *Migrator) validateUpTransactionMode(ctx context.Context, migrations []*
 				return err
 			}
 		}
-		return m.refuseUpWhatFilesRefuse(migrations)
+		return m.refuseUpWhatFilesRefuse(ctx, migrations)
 	}
 	if err := m.validateTxModeAllDialect(); err != nil {
 		return err
@@ -3447,7 +3471,7 @@ func (m *Migrator) validateUpTransactionMode(ctx context.Context, migrations []*
 			return err
 		}
 	}
-	return m.refuseUpWhatFilesRefuse(migrations)
+	return m.refuseUpWhatFilesRefuse(ctx, migrations)
 }
 
 // refuseUpWhatFilesRefuse applies [Migrator.refuseWhatAFileRefuses] to every
@@ -3457,13 +3481,13 @@ func (m *Migrator) validateUpTransactionMode(ctx context.Context, migrations []*
 // timeout, is reported before the transaction control of an earlier one. A
 // migration whose mode does not resolve is left to the step that runs it,
 // which reports why.
-func (m *Migrator) refuseUpWhatFilesRefuse(migrations []*Migration) error {
+func (m *Migrator) refuseUpWhatFilesRefuse(ctx context.Context, migrations []*Migration) error {
 	for _, migration := range migrations {
 		mode, err := m.resolveUpMigrationTxMode(migration)
 		if err != nil {
 			continue
 		}
-		if err := m.refuseWhatAFileRefuses(migration, MigrationDirectionUp, mode); err != nil {
+		if err := m.refuseWhatAFileRefuses(ctx, migration, MigrationDirectionUp, mode); err != nil {
 			return err
 		}
 	}
@@ -3552,7 +3576,7 @@ func (m *Migrator) applyUpMigrationObserved(
 	if err != nil {
 		return false, own.describeUnknownOutcome(err, migration, m.migrationStatementCount(migration.body(MigrationDirectionUp)))
 	}
-	if err := m.refusePartlyCommittedRerun(ctx, migration, txMode, own, plan); err != nil {
+	if err := m.refusePartlyCommittedRerun(ctx, migration, own, plan); err != nil {
 		return false, err
 	}
 	if plan.resumeFrom <= 1 {
@@ -3623,9 +3647,10 @@ func (m *Migrator) applyUpMigrationObserved(
 // observesApplyState says whether this migration observes the state a real
 // apply would evaluate its assertions against — true for the first migration
 // executed in the run, and always true outside a dry run. When it is false the
-// assertions are still parsed and statically validated, but not evaluated, and
-// the migration's version is reported back as deferred so the run can say so
-// out loud. See [Migrator.deferPreMigrationChecks].
+// assertions are not evaluated, and the migration's version is reported back as
+// deferred so the run can say so out loud. See
+// [Migrator.deferPreMigrationChecks]; [Migrator.refuseInvalidChecks] judged
+// their text before the run began.
 // observesApplyState travels as a parameter rather than as a Migrator field on
 // purpose: every With* builder copies the Migrator by value, so a field would
 // leak one run's position into every derived migrator.
@@ -3636,11 +3661,7 @@ func (m *Migrator) runPreMigrationChecks( //revive:disable-line:flag-parameter s
 ) (bool, error) {
 	m.warnWaivedChecks(ctx, migration, MigrationDirectionUp)
 	if m.deferPreMigrationChecks(observesApplyState) {
-		declaresChecks, err := m.validateDeferredMigrationChecks(ctx, migration)
-		if err != nil {
-			return false, fmt.Errorf("pre-migration check failed for migration %d: %w", m.versionText(migration.Version), err)
-		}
-		return declaresChecks, nil
+		return m.declaresChecksInPhase(migration, CheckPhaseBefore)
 	}
 	if err := m.runMigrationChecks(ctx, m.conn, migration, MigrationDirectionUp, CheckPhaseBefore); err != nil {
 		return false, fmt.Errorf("pre-migration check failed for migration %d: %w", m.versionText(migration.Version), err)
@@ -3959,9 +3980,10 @@ func (m *Migrator) applyUpMigrationNoTransactionOnSession(
 	executionConn := m.noTransactionConnection()
 	// Pre-migration checks already ran in runPreMigrationChecks, before this
 	// migration had any revision row.
-	executionCtx := m.withRecordedStatementProgress(ctx, migration, startedAt, MigrationDirectionUp)
+	ledger := m.newStatementLedger(migration, startedAt, MigrationDirectionUp)
+	executionCtx := m.withRecordedStatementProgress(ctx, ledger, migration, startedAt, MigrationDirectionUp)
 	executionCtx = m.withPostgresIndexObservation(executionCtx, executionConn)
-	if err := migration.executeUp(executionCtx, executionConn, migrationExecutionNoTransaction); err != nil {
+	if err := ledger.close(ctx, migration.executeUp(executionCtx, executionConn, migrationExecutionNoTransaction)); err != nil {
 		failure := m.failMigrationWithDirtyStateWithMode(
 			ctx,
 			migration,
@@ -4218,9 +4240,10 @@ func (m *Migrator) rollbackMigrationNoTransactionOnSession(
 ) error {
 	executionConn := m.noTransactionConnection()
 	m.startPostgresIndexObservation()
-	executionCtx := m.withRecordedStatementProgress(ctx, migration, startedAt, MigrationDirectionDown)
+	ledger := m.newStatementLedger(migration, startedAt, MigrationDirectionDown)
+	executionCtx := m.withRecordedStatementProgress(ctx, ledger, migration, startedAt, MigrationDirectionDown)
 	executionCtx = m.withPostgresIndexObservation(executionCtx, executionConn)
-	if err := migration.executeDown(executionCtx, executionConn, migrationExecutionNoTransaction); err != nil {
+	if err := ledger.close(ctx, migration.executeDown(executionCtx, executionConn, migrationExecutionNoTransaction)); err != nil {
 		failure := m.failRollbackWithDirtyStateWithMode(
 			ctx,
 			migration,
@@ -4232,7 +4255,11 @@ func (m *Migrator) rollbackMigrationNoTransactionOnSession(
 		return m.restoreTimeoutsAfterFailure(ctx, migration.Version, restoreTimeouts, failure)
 	}
 	if err := m.restoreTimeouts(ctx, migration.Version, restoreTimeouts); err != nil {
-		return m.failRollbackWithDirtyStateWithMode(ctx, migration, startedAt, err, "", MigrationTxModeNone)
+		// Every down statement committed before the session's timeouts could
+		// not be put back. The error names no statement, and a count of zero
+		// would say that the migration is still applied.
+		committed := &committedProgressFailure{err: err, applied: m.migrationStatementCount(migration.body(MigrationDirectionDown))}
+		return m.failRollbackWithDirtyStateWithMode(ctx, migration, startedAt, committed, "", MigrationTxModeNone)
 	}
 	if err := m.refuseRollbackCompletionOverUnsafeIndexOn(ctx, executionConn, migration); err != nil {
 		return m.failRollbackWithDirtyStateWithMode(
@@ -4679,7 +4706,7 @@ func (m *Migrator) validateDownMigrations(ctx context.Context, migrations []*Mig
 		if err := m.refusePlacement(migration, MigrationDirectionDown, mode); err != nil {
 			return err
 		}
-		if err := m.refuseWhatAFileRefuses(migration, MigrationDirectionDown, mode); err != nil {
+		if err := m.refuseWhatAFileRefuses(ctx, migration, MigrationDirectionDown, mode); err != nil {
 			return err
 		}
 	}
@@ -4688,7 +4715,9 @@ func (m *Migrator) validateDownMigrations(ctx context.Context, migrations []*Mig
 
 // refuseWhatAFileRefuses asks of a file of direction, run in mode, every
 // refusal the step that runs it makes from the file's text and the run's
-// options alone, in the order that step asks them: what the way the file runs
+// options alone, in the order that step asks them: a section nothing runs
+// ([Migrator.refuseStrayDownSection]), a check nothing could evaluate
+// ([Migrator.refuseInvalidChecks]), what the way the file runs
 // cannot carry ([Migrator.refuseBodyForItsMode]), what the hooks installed for
 // it reject ([refuseWhatTheHooksRefuse]), and what the transaction around it
 // would refuse ([Migrator.refuseWhatATransactionRefuses]). A run asks it of
@@ -4701,14 +4730,21 @@ func (m *Migrator) validateDownMigrations(ctx context.Context, migrations []*Mig
 // have run, and an invalid directive or a refused statement comes after the
 // run marked the file's revision pending, so it leaves the file failed with
 // nothing applied. Each refusal keeps its own predicate; this only asks them
-// earlier. What needs the database's answer, such as a pre-migration check or
+// earlier. What needs the database's answer, such as whether a check holds or
 // the storage engines the MySQL-family witness verifies, is asked when the
 // file runs, of the database the files before it left.
 func (m *Migrator) refuseWhatAFileRefuses(
+	ctx context.Context,
 	migration *Migration,
 	direction MigrationDirection,
 	mode MigrationTxMode,
 ) error {
+	if err := m.refuseStrayDownSection(migration, direction); err != nil {
+		return err
+	}
+	if err := m.refuseInvalidChecks(ctx, migration, direction); err != nil {
+		return err
+	}
 	own, err := m.ownTransactionMode(migration, mode, direction)
 	if err != nil {
 		return err
@@ -4725,6 +4761,25 @@ func (m *Migrator) refuseWhatAFileRefuses(
 		return err
 	}
 	return m.refuseWhatATransactionRefuses(migration, direction, own)
+}
+
+// refuseStrayDownSection refuses a migration with a down.sql section that
+// nothing runs. An up run asks it of both files, because both can still change.
+// A rollback refuses its own file, and warns about the section of the .up.sql
+// file: that file is applied, so its text has to stay.
+func (m *Migrator) refuseStrayDownSection(migration *Migration, direction MigrationDirection) error {
+	if migration.downStrayDown != "" {
+		return &StrayDownSectionError{Path: migration.downStrayDown}
+	}
+	if migration.upStrayDown == "" {
+		return nil
+	}
+	if direction == MigrationDirectionUp {
+		return &StrayDownSectionError{Path: migration.upStrayDown}
+	}
+	m.logger.Warn("The rollback runs the .down.sql file and does not run the down.sql section of the .up.sql file",
+		"version", m.logVersion(migration.Version), "file", migration.upStrayDown)
+	return nil
 }
 
 // refuseWhatATransactionRefuses refuses a file of direction, run in own, that

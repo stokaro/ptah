@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"slices"
+
+	"ptah.run/internal/rollbacklimit"
 )
 
 // DerivedRollback is a rollback whose statements the caller derived itself,
@@ -140,13 +142,7 @@ func (m *Migrator) migrateDownDerivedLocked(ctx context.Context, rollback Derive
 // derivedRollbackBoundary returns the newest migration at or below target,
 // or zero when there is none.
 func (m *Migrator) derivedRollbackBoundary(target int64) int64 {
-	var boundary int64
-	for _, migration := range m.migrationProvider.Migrations() {
-		if migration.Version <= target && migration.Version > boundary {
-			boundary = migration.Version
-		}
-	}
-	return boundary
+	return rollbacklimit.Boundary(migrationVersions(m.migrationProvider.Migrations()), target)
 }
 
 // applyDerivedRollback runs the statements of rollback, if it has any.

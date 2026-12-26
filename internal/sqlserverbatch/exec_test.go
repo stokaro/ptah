@@ -26,6 +26,8 @@ func TestExecText_HappyPath(t *testing.T) {
 		{name: "a literal another user runs", statement: "EXEC('DROP TABLE x') AS USER = 'app'", want: "DROP TABLE x"},
 		{name: "a literal with arguments", statement: "EXEC('SELECT ?', 1)", want: "SELECT ?"},
 		{name: "a qualified sp_executesql with @stmt", statement: "EXEC master.sys.sp_executesql @stmt = N'DROP TABLE dbo.x'", want: "DROP TABLE dbo.x"},
+		{name: "sp_executesql with @statement", statement: "EXEC sp_executesql @statement = N'COMMIT'", want: "COMMIT"},
+		{name: "sp_executesql with a name of its own and parameters", statement: "EXEC sp_executesql @x = N'SELECT @a', @params = N'@a int', @a = 1", want: "SELECT @a"},
 		{name: "sp_executesql in double quotes", statement: `EXEC "sys"."sp_executesql" N'COMMIT'`, want: "COMMIT"},
 		{name: "sp_executesql with no EXEC", statement: "sp_executesql N'COMMIT'", want: "COMMIT"},
 		{name: "a qualified sp_executesql with no EXEC", statement: "app..sp_executesql @stmt = N'COMMIT';", want: "COMMIT"},
@@ -184,6 +186,48 @@ func TestExecUnread_FailurePath(t *testing.T) {
 			got, ok := sqlserverbatch.ExecUnread(statement)
 			c.Assert(ok, qt.IsFalse)
 			c.Assert(got, qt.Equals, "")
+		})
+	}
+}
+
+func TestCalledProcedure_HappyPath(t *testing.T) {
+	tests := []struct {
+		text string
+		want []string
+	}{
+		{text: "EXEC load_rows", want: []string{"load_rows"}},
+		{text: "EXECUTE @result = dbo.load_rows 1, @b = 2;", want: []string{"dbo", "load_rows"}},
+		{text: "EXEC app.[dbo].[load]]rows] 1", want: []string{"app", "dbo", "load]rows"}},
+		{text: `EXEC "load rows"`, want: []string{"load rows"}},
+		{text: "dbo.load_rows 1", want: []string{"dbo", "load_rows"}},
+		{text: "INSERT INTO led (v) EXEC dbo.load_rows 1", want: []string{"dbo", "load_rows"}},
+	}
+	for _, test := range tests {
+		t.Run(test.text, func(t *testing.T) {
+			c := qt.New(t)
+			name, ok := sqlserverbatch.CalledProcedure(test.text)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(name, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+func TestCalledProcedure_FailurePath(t *testing.T) {
+	for _, text := range []string{
+		"EXEC(N'SELECT 1')",
+		"EXEC @procedure 1",
+		"EXECUTE AS USER = 'low'",
+		"INSERT INTO led VALUES (1)",
+		"INSERT INTO led EXEC(N'SELECT 1')",
+		"EXEC load_rows; EXEC load_rows",
+		"IF 1 = 1 EXEC load_rows",
+		"BEGIN EXEC load_rows; END",
+	} {
+		t.Run(text, func(t *testing.T) {
+			c := qt.New(t)
+			name, ok := sqlserverbatch.CalledProcedure(text)
+			c.Assert(ok, qt.IsFalse)
+			c.Assert(name, qt.HasLen, 0)
 		})
 	}
 }

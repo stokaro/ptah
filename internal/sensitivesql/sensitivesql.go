@@ -344,15 +344,17 @@ type clauses struct {
 	// such as the word after PASSWORD, and false for one that may be a name, such
 	// as an argument of a call.
 	given map[int]bool
+	// listed are the words in the list of an OPTIONS clause.
+	listed map[int]bool
 	// toTheEnd reports that nothing tells where the last value ends.
 	toTheEnd bool
 }
 
 func (r reading) clausesOf(words []lexer.Token) clauses {
-	read := clauses{reading: r, words: words, given: make(map[int]bool), toTheEnd: isAny(words[0], "CALL", "EXEC", "EXECUTE")}
-	account := read.setsAPassword()
-	depth, valuesDepth := 0, -1
+	read := clauses{reading: r, words: words, given: make(map[int]bool), listed: make(map[int]bool), toTheEnd: isAny(words[0], "CALL", "EXEC", "EXECUTE")}
+	depth, valuesDepth, optionsDepth := 0, -1, -1
 	for index, word := range words {
+		read.listed[index] = optionsDepth >= 0 && depth > optionsDepth
 		switch {
 		case word.MatchOperatorValue("("):
 			depth++
@@ -361,9 +363,11 @@ func (r reading) clausesOf(words []lexer.Token) clauses {
 		case word.MatchOperatorValue(","), word.Type == lexer.TokenSemicolon, isReference(word):
 		case word.MatchIdentifierValue("VALUES"):
 			valuesDepth = depth
+		case word.MatchIdentifierValue("OPTIONS"):
+			optionsDepth = depth
 		case valuesDepth >= 0 && depth > valuesDepth:
 			read.given[index] = true
-		case account && read.followsPassword(index):
+		case read.followsPassword(index), read.followsSecretName(index):
 			read.given[index] = true
 			read.toTheEnd = read.toTheEnd || word.Type != lexer.TokenString && !isNumber(words, index)
 		case isAny(words[0], "SELECT") && depth > 0, isAny(words[0], "UPDATE", "DELETE", "MERGE") && index > 0 && words[index-1].MatchOperatorValue("="):
@@ -389,7 +393,7 @@ func (c clauses) followsPassword(index int) bool {
 	between := func(word lexer.Token) bool {
 		return word.MatchOperatorValue("=") || word.MatchOperatorValue("(") || isAny(word, "TO")
 	}
-	if between(c.words[index]) || isAny(c.words[index], "DISABLE", "EXPIRE", "FOR", "HISTORY", "NULL", "REQUIRE", "REUSE") {
+	if !c.setsAPassword() || between(c.words[index]) || isAny(c.words[index], "DISABLE", "EXPIRE", "FOR", "HISTORY", "NULL", "REQUIRE", "REUSE") {
 		return false
 	}
 	before := index - 1
@@ -397,6 +401,22 @@ func (c clauses) followsPassword(index int) bool {
 		before--
 	}
 	return before >= 0 && isAny(c.words[before], "PASSWORD")
+}
+
+// followsSecretName reports the word that an option whose name says it is a
+// secret gives, such as SECRET = x of a credential: the one after the name and
+// an "=", and in the list of an OPTIONS clause the one right after the name.
+func (c clauses) followsSecretName(index int) bool {
+	name, value := index-1, c.words[index]
+	if name >= 0 && c.words[name].MatchOperatorValue("=") {
+		name--
+	} else if !c.listed[index] {
+		return false
+	}
+	if name < 0 || value.Type == lexer.TokenOperator || c.words[name].Type != lexer.TokenIdentifier || isAny(c.words[name], "KEY", "CREDENTIAL") {
+		return false
+	}
+	return secretmask.IsSecretParameter(strings.Trim(c.words[name].Value, quotes+"[]"), value.Value) && !secretmask.IsFlagValue(value.Value)
 }
 
 // hides reports a word that may hold a value, and whether it tells where the
@@ -446,17 +466,17 @@ func isNumber(tokens []lexer.Token, index int) bool {
 	return token.Type == lexer.TokenIdentifier && index > 0 && tokens[index-1].End == token.Start && isNumber(tokens, index-1)
 }
 
-// isNamedPassword reports the password of Oracle's IDENTIFIED BY password and
-// of the REPLACE clause after it, and each part of one that the grammar reads
-// as several words, such as Hunter!2.
+// isNamedPassword reports the password of an IDENTIFIED clause, which Oracle
+// takes as a name: after BY, also behind the plugin of IDENTIFIED WITH, after the
+// AS or USING that gives the hash of one, and after REPLACE. It reports each part
+// of a password that the grammar reads as several words too, such as Hunter!2.
 func isNamedPassword(tokens []lexer.Token, index int) bool {
 	token := tokens[index]
 	switch {
 	case isReference(token), token.Type == lexer.TokenSemicolon:
 		return false
-	case follows(tokens, index, "BY") && follows(tokens, index-1, "IDENTIFIED"):
-		return true
-	case follows(tokens, index, "REPLACE"):
+	case follows(tokens, index, "BY"), follows(tokens, index, "REPLACE"),
+		(follows(tokens, index, "AS") || follows(tokens, index, "USING")) && !isAny(token, "PASSWORD"):
 		return slices.ContainsFunc(tokens[:index], func(token lexer.Token) bool { return token.MatchIdentifierValue("IDENTIFIED") })
 	}
 	return index > 0 && tokens[index-1].End == token.Start && tokens[index-1].Type != lexer.TokenString && isNamedPassword(tokens, index-1)

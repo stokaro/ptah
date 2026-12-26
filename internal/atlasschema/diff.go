@@ -847,6 +847,33 @@ func requireDiffDatabases(fromState, toState atlassource.State, scope atlasfilte
 	return requireServerDatabases(toState.Schema, scope)
 }
 
+// selectionOfDiff is the scope both sides of a diff are filtered by, captured
+// over the two of them.
+func selectionOfDiff(ctx context.Context, sides diffSides, dialect string, opts DiffOptions) (atlasfilter.Scope, error) {
+	from, to := sides.from, sides.to
+	scope := atlasfilter.Scope{
+		Schemas:        sides.schemas,
+		Include:        opts.Include,
+		IncludeSource:  opts.IncludeSource,
+		Exclude:        opts.Exclude,
+		ExcludeSources: opts.ExcludeSources,
+		Selections:     opts.Runtime.Selections(),
+		Dialect:        dialect,
+		NameFolding:    diffNameFolding(from, to),
+	}
+	scope.DefaultSchema, scope.RealmRelativePatterns = diffPatternScope(dialect, from, to)
+	var err error
+	scope.Bindings, err = scopeBindings(ctx, opts.Runtime, dialect, sides.identifiers, scope, generatedSide(from.Schema), databaseSide(from.DB),
+		generatedSide(to.Schema), databaseSide(to.DB))
+	if err != nil {
+		return atlasfilter.Scope{}, err
+	}
+	if scope.ForeignKeyIndexes, err = scopeForeignKeyIndexes(opts.Runtime, dialect); err != nil {
+		return atlasfilter.Scope{}, err
+	}
+	return scope, requireDiffDatabases(from, to, scope)
+}
+
 // diffResolvedStates is the part of a schema diff that runs once both sides
 // are resolved: scoping, the refusals, the comparison and the plan.
 //
@@ -871,28 +898,8 @@ func diffResolvedStates(
 	}
 	fromState, toState = prepared.from, prepared.to
 
-	defaultSchema, realmRelative := diffPatternScope(dialect, fromState, toState)
-	scope := atlasfilter.Scope{
-		Schemas:        prepared.schemas,
-		Include:        opts.Include,
-		IncludeSource:  opts.IncludeSource,
-		Exclude:        opts.Exclude,
-		ExcludeSources: opts.ExcludeSources,
-		DefaultSchema:  defaultSchema,
-		Selections:     opts.Runtime.Selections(),
-		Dialect:        dialect,
-		NameFolding:    diffNameFolding(fromState, toState),
-	}
-	scope.RealmRelativePatterns = realmRelative
-	scope.Bindings, err = scopeBindings(ctx, opts.Runtime, dialect, prepared.identifiers, scope, generatedSide(fromState.Schema), databaseSide(fromState.DB),
-		generatedSide(toState.Schema), databaseSide(toState.DB))
+	scope, err := selectionOfDiff(ctx, prepared, dialect, opts)
 	if err != nil {
-		return comparedDiff{}, err
-	}
-	if scope.ForeignKeyIndexes, err = scopeForeignKeyIndexes(opts.Runtime, dialect); err != nil {
-		return comparedDiff{}, err
-	}
-	if err := requireDiffDatabases(fromState, toState, scope); err != nil {
 		return comparedDiff{}, err
 	}
 	fromSide, toSide := scopeDiffStates(ctx, fromState, toState, scope, dialect, opts.Runtime)

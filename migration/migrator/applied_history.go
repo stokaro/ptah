@@ -62,8 +62,9 @@ const (
 	// UnreplayableDirty is a revision that is not cleanly applied: a failed or
 	// partial run, or a rollback that stopped halfway. What it left in the
 	// database is not what any file says. For a repeatable migration it is an
-	// unfinished attempt outside a transaction, or a rolled-back one whose
-	// record keeps no body for the content that applied before it.
+	// unfinished attempt outside a transaction, a rolled-back one whose
+	// record keeps no body for the content that applied before it, or two
+	// attempts at the same time.
 	UnreplayableDirty = "dirty"
 	// UnreplayableMissingFile is an applied revision whose migration the
 	// directory no longer holds. For a repeatable migration the record keeps no

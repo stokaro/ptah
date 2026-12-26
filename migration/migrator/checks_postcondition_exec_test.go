@@ -203,9 +203,10 @@ func TestMigrateUp_DryRunStillRefusesAPostconditionItCanRead(t *testing.T) {
 
 	err := m.MigrateUp(context.Background())
 
-	var postErr *migrator.PostMigrationCheckFailedError
-	c.Assert(err, qt.ErrorAs, &postErr, qt.Commentf("want PostMigrationCheckFailedError, got %v", err))
-	c.Assert(err, qt.ErrorMatches, `(?s).*read-only SELECT.*`)
+	// Not a PostMigrationCheckFailedError, whose message says that the
+	// migration was applied.
+	c.Assert(err, qt.ErrorMatches, `post-migration check writes for migration 1 could not run: `+
+		`check assertion must be a read-only SELECT statement \(assert: UPDATE accounts SET tier = 'x'\)`)
 }
 
 // TestMigrateDown_PostconditionReadsTheStateTheRollbackProduced gives the

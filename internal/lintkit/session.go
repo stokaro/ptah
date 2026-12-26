@@ -162,11 +162,13 @@ func (r nameReading) alterEffect(w []string) sessionEffect {
 func (r nameReading) callEffect(w []string) sessionEffect {
 	effect := keepsSession
 	for at, word := range w {
-		if word != "SET_CONFIG" || !HasWordPrefix(w[at+1:], "(") || at+3 >= len(w) {
+		if !strings.EqualFold(strings.Trim(word, `"`), "SET_CONFIG") || !HasWordPrefix(w[at+1:], "(") || at+3 >= len(w) {
 			continue
 		}
-		if name := w[at+2]; strings.HasPrefix(name, "'") && w[at+3] == "," {
-			effect = max(effect, r.settingMove(strings.Trim(name, "'")))
+		// A literal in two parts, on two lines, holds a quote between them.
+		name := strings.Trim(w[at+2], "'")
+		if strings.HasPrefix(w[at+2], "'") && w[at+3] == "," && !strings.Contains(name, "'") {
+			effect = max(effect, r.settingMove(name))
 		} else {
 			effect = max(effect, movesSchema)
 		}
@@ -178,9 +180,10 @@ var (
 	// blockComment finds the comments of a block, and its strings, which may
 	// hold the mark of one.
 	blockComment = regexp.MustCompile(`'(?:[^']|'')*'|--[^\n]*|/\*(?s:.*?)\*/`)
-	// blockCall finds set_config in a block, with the name of the setting where
-	// a call writes one right behind it.
-	blockCall = regexp.MustCompile(`(?i)\bset_config\b(?:"?\s*\(\s*'([^']*)'\s*,)?`)
+	// blockCall finds a call of set_config in a block, with the name of the
+	// setting where the call writes one right behind it. A comment or an escape
+	// may stand in front of the parenthesis.
+	blockCall = regexp.MustCompile(`(?i)\bset_config"?\s*(?:\((?:\s*'([^']*)'\s*,)?|/\*|--|\\)`)
 )
 
 // blockEffect reads the calls of set_config in a DO block. A call there is an

@@ -88,15 +88,17 @@ func (m *Migrator) providerSetRecord(migration *Migration, before *dbschema.Hist
 		after.Applied, after.Checksum = after.Total, migrationRevisionHash(migration)
 		return after, nil
 	}
-	// Atlas set changes an existing row's type only, retaining its progress
-	// and diagnostics. Missing rows carry the current source hash and operator.
+	// An existing row keeps its progress and diagnostics, as
+	// [Migrator.setAtlasRevisionAppliedSQL] keeps them in a revision table.
 	revisionType := migration.manuallySetRevisionType()
 	if revisionType > math.MaxUint32 {
 		return dbschema.HistoryRecord{}, fmt.Errorf("Atlas revision type exceeds the provider history range")
 	}
 	after.AtlasType = uint32(revisionType)
-	if before == nil {
-		after.Checksum, after.OperatorVersion = migrationRevisionHash(migration), migration.atlasOperatorVersion()
+	after.Checksum = migrationRevisionHash(migration)
+	after.OperatorVersion = migration.atlasOperatorVersion()
+	if before != nil {
+		after.OperatorVersion = setOperatorVersion(migration, before.OperatorVersion)
 	}
 	return after, nil
 }

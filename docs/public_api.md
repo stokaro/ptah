@@ -4769,6 +4769,14 @@ applied version alone whether a run has work to do: a revision a failed
 rollback left is not applied, so the version reads as already rolled back over
 it.
 
+`Migrator.MigrateTo`, `MigrateDownTo` and `MigrateDownToWithPreflight` refuse a
+negative target. `MigrateTo` also refuses a target above the current version
+that no migration carries, as `MigrateUpWithOptions` does. `MigrateDownTo`
+takes such a version as a boundary, and stops at the newest applied migration
+at or below it. A rollback below an Atlas baseline that covers other migrations
+fails with a `*BaselineRollbackError` before anything changes, because the one
+row of the baseline is the only record of them.
+
 Programmatic migrations use `Migration.UpTxMode` and `Migration.DownTxMode`
 with `migrationfile.FileTxModeUnspecified`, `migrationfile.FileTxModeFile`, or
 `migrationfile.FileTxModeNone`. `migrationfile.ParseUp` gives tools the
@@ -4938,8 +4946,10 @@ cleanup never authorizes replay.
 
 Native repair uses the same direction, committed-prefix, and unknown-outcome
 checks as SQL-backed repair. A forced metadata repair replaces the exact record;
-a resumed rollback deletes it only after completing its down body. Force does
-not authorize resuming a statement with an unknown outcome. Checksum
+a resumed rollback deletes it only after completing its down body. A resume over
+a statement with an unknown outcome, or over a changed file whose row has no hash
+of the statements it counts, requires force, which says that the operator
+inspected the database. Checksum
 reconciliation reads the history and computes the shared projection inside a
 data transaction, then compares each complete prior record before replacing its
 checksum. A failed batch rolls back every checksum change; a lost commit reply
@@ -4960,7 +4970,8 @@ An existing Atlas row changes only its type during set; its stored diagnostics
 and progress remain intact. Independent SQLite process tests cover shared
 SQL/provider storage, baseline, apply and rollback, external-write conflicts,
 and uncertain set commits. Atlas repair also resumes SQL-written committed
-prefixes and refuses changed prefixes or unknown statement outcomes. Checksum
+prefixes and refuses changed prefixes, and unknown statement outcomes without
+force. Checksum
 reconciliation retains atomic batches and uncertainty across lost commit replies.
 A process-death check verifies recovery after committed DDL without its receipt.
 Official-engine storage qualification remains required under #4204.
@@ -5906,10 +5917,7 @@ in place of a dialect's name:
   migration file whose dialect is unknown, the session settings a migration
   replay restores, and whether a value added to an existing enum type has to
   commit before a statement uses it.
-- `DDLTransactions` and `AtomicIndexCreation`: whether schema statements
-  commit the file transaction, and whether a refused `CREATE INDEX` on the
-  required table engine leaves no new index. A lost server reply remains
-  uncertain.
+- `DDLTransactions`: whether schema statements commit the file transaction.
 - `Savepoint`: how the engine spells a savepoint inside a transaction.
   `migration/seeder` brackets each seed file in one, and a schema-scoped
   cleanup each drop on a server that rolls schema changes back as a unit
@@ -6044,8 +6052,9 @@ single-file checkpoint convention (and refreshes `atlas.sum`), where
 `WriteCheckpointFilesWithOptions` writes the reversible Ptah pair (and
 refreshes `ptah.sum`). `AtlasCheckpointArtifact` renders the same file name
 and contents without touching the filesystem, so previews cannot drift from
-what is written; the `-- atlas:checkpoint` directive it emits is only honored
-on the file's first line. `ResolveAtlasCheckpointVersion` supplies the
+what is written; the `-- atlas:checkpoint` directive it emits is honored on any
+line of the unbroken comment block that starts on the file's first line.
+`ResolveAtlasCheckpointVersion` supplies the
 timestamp version, bumped past any newer migration already in the directory.
 
 `CheckpointWriteOptions.AuthorizedMigrationsFS` binds publication to the

@@ -14,16 +14,15 @@ import (
 // boundSchema is the names of the schema a connection is bound to, on a run
 // whose URL names one. It is empty on a run that covers every schema.
 //
-// On such a run an exclude selector names what is in the schema. Three selectors
-// name the schema itself, with all it holds: one with the type schema, a literal
-// one that is the schema's name, and `*`. Another pattern that happens to match
-// the name does not: `*_test` means tables, also in the database shop_test.
+// On such a run an exclude selector names what is in the schema, and one that
+// matches the name of the schema can mean either. [boundSchema.refuse] refuses
+// it where the two differ. Taken for the schema, it leaves out everything, and
+// the run reports a synced schema. Taken for objects, it leaves out less than a
+// user who meant the schema asked for, and the plan drops the rest.
 //
-// The meaning depends on the selector and the connection alone. Each side of a
-// comparison is filtered by itself, and a plan is checked again when it is
-// applied, so a meaning that followed from the objects at hand would change from
-// one to the other. A literal selector that names an object of the schema too is
-// refused for that reason; see [AmbiguousExcludeError].
+// The answer depends on the selector, the connection and the objects of one state
+// alone. Each side of a comparison is filtered by itself, and a saved plan is
+// checked again with the database alone, so no meaning can depend on both sides.
 type boundSchema []string
 
 // boundSchema returns the schema the connection is bound to.
@@ -38,6 +37,63 @@ func (s Scope) boundSchema() boundSchema {
 	return Naming{DefaultSchema: s.DefaultSchema, RealmRelative: s.RealmRelativePatterns}.boundSchema()
 }
 
+// AmbiguousExcludeError refuses an exclude selector that can mean the connected
+// schema and objects in it. The community binary reads it as the objects.
+type AmbiguousExcludeError struct {
+	// Selector is the selector as written.
+	Selector string
+	// Schema is the schema whose name it matches.
+	Schema string
+	// Kind is the type of the object that has the name too, as a selector spells
+	// it. It is empty for a pattern, which is refused whatever the schema holds.
+	Kind string
+}
+
+func (e *AmbiguousExcludeError) Error() string {
+	bySchema := fmt.Sprintf("%q", e.Selector+"[type=schema]")
+	if e.Kind == "" {
+		return fmt.Sprintf("the exclude selector %q matches %q, the schema of the connection: write %s to leave out the schema, or %q to leave out tables in it",
+			e.Selector, e.Schema, bySchema, e.Selector+"[type=table]")
+	}
+	kind := strings.ReplaceAll(e.Kind, "_", " ")
+	article := "a"
+	if strings.HasPrefix(kind, "e") {
+		article = "an"
+	}
+	return fmt.Sprintf("the exclude selector %q names the schema of the connection and %s %s in it: write %s or %q",
+		e.Selector, article, kind, bySchema, e.Selector+"[type="+e.Kind+"]")
+}
+
+// objectName is one object of a state, for [boundSchema.refuse].
+type objectName struct {
+	kind, schema, name string
+}
+
+// refuse returns an [*AmbiguousExcludeError] for a selector of filters that
+// matches the name of the schema and would leave out something else if it meant
+// the objects in it:
+//
+//   - a literal name, where one of objects in the schema has it;
+//   - a pattern such as *_test. One that ends in a star, such as shop*, also
+//     matches the qualified name of every object, so both meanings are one.
+func (b boundSchema) refuse(filters []resourcePattern, objects []objectName) error {
+	for _, pattern := range filters {
+		index := slices.IndexFunc(b, func(name string) bool { return pattern.matches("schema", schemaNameCandidates(name)...) })
+		if index < 0 || len(pattern.types) > 0 || strings.HasSuffix(pattern.glob, "*") {
+			continue
+		}
+		if strings.ContainsAny(pattern.glob, `*?[\`) {
+			return &AmbiguousExcludeError{Selector: pattern.raw, Schema: b[index]}
+		}
+		for _, object := range objects {
+			if (object.schema == "" || b.has(object.schema, pattern.folded)) && pattern.matches(object.kind, schemaNameCandidates(object.name)...) {
+				return &AmbiguousExcludeError{Selector: pattern.raw, Schema: b[index], Kind: object.kind}
+			}
+		}
+	}
+	return nil
+}
+
 // has reports whether name is a name of the schema, as the target reads names;
 // see [resourcePattern.folded].
 func (b boundSchema) has(name string, folded bool) bool {
@@ -46,90 +102,62 @@ func (b boundSchema) has(name string, folded bool) bool {
 	})
 }
 
-// canNameBoundSchema reports whether the pattern names the bound schema where it
-// matches its name; see [boundSchema].
-func (p resourcePattern) canNameBoundSchema() bool {
-	return len(p.types) > 0 || p.literal() || strings.Trim(p.glob, "*") == ""
-}
-
-// literal reports whether the glob matches one name only.
-func (p resourcePattern) literal() bool { return !strings.ContainsAny(p.glob, `*?[\`) }
-
-// AmbiguousExcludeError refuses an exclude selector that is the name of the
-// connected schema and of an object in it. The community binary reads it as the
-// object. Read as the schema, it leaves out everything and the run reports a
-// synced schema. Read as the object where only one side of a comparison has it,
-// it leaves the other side whole and plans to drop what the user excluded.
-type AmbiguousExcludeError struct {
-	// Selector is the selector as written.
-	Selector string
-	// Kind is the type of the object, as a selector spells it.
-	Kind string
-}
-
-func (e *AmbiguousExcludeError) Error() string {
-	return fmt.Sprintf("the exclude selector %q names the schema of the connection and a %s in it: write %q or %q",
-		e.Selector, strings.ReplaceAll(e.Kind, "_", " "), e.Selector+"[type=schema]", e.Selector+"[type="+e.Kind+"]")
-}
-
-// relationName is one table or view of a state, for [boundSchema.refuse].
-type relationName struct {
-	kind, schema, name string
-}
-
-// refuse returns an [*AmbiguousExcludeError] for a selector of filters that names
-// both the schema and one of relations in it.
-func (b boundSchema) refuse(filters []resourcePattern, relations []relationName) error {
-	for _, pattern := range filters {
-		if len(pattern.types) > 0 || !pattern.literal() || !slices.ContainsFunc(b, func(name string) bool {
-			return pattern.matches("schema", schemaNameCandidates(name)...)
-		}) {
-			continue
-		}
-		for _, relation := range relations {
-			if (relation.schema == "" || b.has(relation.schema, pattern.folded)) && pattern.matches(relation.kind, relation.name) {
-				return &AmbiguousExcludeError{Selector: pattern.raw, Kind: relation.kind}
-			}
-		}
-	}
-	return nil
-}
-
-// readRelations lists the tables and views of a read.
-func readRelations(db *catalog.Database) []relationName {
-	relations := make([]relationName, 0, len(db.Tables)+len(db.Views)+len(db.MatViews))
+// readObjects lists the objects of a read that a bare selector names.
+func readObjects(db *catalog.Database) []objectName {
+	var objects []objectName
 	for _, table := range db.Tables {
-		relations = append(relations, relationName{kind: "table", schema: table.Schema, name: table.Name})
+		objects = append(objects, objectName{kind: "table", schema: table.Schema, name: table.Name})
 	}
 	for _, view := range db.Views {
-		relations = append(relations, relationName{kind: "view", schema: view.Schema, name: view.Name})
+		objects = append(objects, objectName{kind: "view", schema: view.Schema, name: view.Name})
 	}
 	for _, view := range db.MatViews {
-		relations = append(relations, relationName{kind: "materialized_view", schema: view.Schema, name: view.Name})
+		objects = append(objects, objectName{kind: "materialized_view", schema: view.Schema, name: view.Name})
 	}
-	return relations
+	for _, function := range db.Functions {
+		objects = append(objects, objectName{kind: "function", schema: function.Schema, name: function.Name})
+	}
+	for _, sequence := range db.Sequences {
+		objects = append(objects, objectName{kind: "sequence", schema: sequence.Schema, name: sequence.Name})
+	}
+	for _, enum := range db.Enums {
+		objects = append(objects, objectName{kind: "enum", schema: enum.Schema, name: enum.Name})
+	}
+	return objects
 }
 
-// declaredRelations is [readRelations] for a declared state, whose names are
-// spelled as a statement on a target that folds a bare name to fold.
-func declaredRelations(db *schemamodel.Database, fold identifier.Fold) []relationName {
-	relations := make([]relationName, 0, len(db.Tables)+len(db.Views)+len(db.MaterializedViews))
+// declaredObjects is [readObjects] for a declared state, whose names are spelled
+// as a statement on a target that folds a bare name to fold.
+func declaredObjects(db *schemamodel.Database, fold identifier.Fold) []objectName {
+	var objects []objectName
 	add := func(kind, schema, name string) {
 		if fold != "" {
 			schema, name = storedSpelling(schema, fold), storedSpelling(name, fold)
 		}
-		relations = append(relations, relationName{kind: kind, schema: schema, name: name})
+		objects = append(objects, objectName{kind: kind, schema: schema, name: name})
+	}
+	qualified := func(kind, name string) {
+		schema, bare := splitQualified(name)
+		add(kind, schema, bare)
 	}
 	for _, table := range db.Tables {
 		add("table", table.Schema, table.Name)
 	}
 	for _, view := range db.Views {
-		schema, name := splitQualified(view.Name)
-		add("view", schema, name)
+		qualified("view", view.Name)
 	}
 	for _, view := range db.MaterializedViews {
-		schema, name := splitQualified(view.Name)
-		add("materialized_view", schema, name)
+		qualified("materialized_view", view.Name)
 	}
-	return relations
+	for _, function := range db.Functions {
+		qualified("function", function.Name)
+	}
+	for _, sequence := range db.Sequences {
+		add("sequence", sequence.Schema, sequence.Name)
+	}
+	for _, enum := range db.Enums {
+		schema, name := enumIdentity(enum.Schema, enum.Name)
+		add("enum", schema, name)
+	}
+	return objects
 }

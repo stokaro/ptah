@@ -245,28 +245,33 @@ func TestExecuteStatement_GhostCarriesTheTLSOfTheAddress(t *testing.T) {
 // pt-online-schema-change has no TLS setting Ptah can give it, so an address
 // that demands TLS is refused, in a dry run too.
 func TestExecuteStatement_PTOSCRefusesAnAddressThatDemandsTLS(t *testing.T) {
+	directive := map[string]string{DirectiveTool: ToolPTOSC}
 	tests := []struct {
-		name   string
-		query  string
-		dryRun bool
+		name       string
+		config     Config
+		directives map[string]string
+		query      string
+		dryRun     bool
 	}{
-		{name: "a CA bundle", query: "?ssl-ca=/etc/mysql/ca.pem"},
-		{name: "the system's authorities", query: "?tls=true"},
-		{name: "encryption alone", query: "?tls=skip-verify"},
-		{name: "a dry run", query: "?tls=true", dryRun: true},
+		{name: "a CA bundle", directives: directive, query: "?ssl-ca=/etc/mysql/ca.pem"},
+		{name: "the system's authorities", directives: directive, query: "?tls=true"},
+		{name: "encryption alone", directives: directive, query: "?tls=skip-verify"},
+		{name: "a dry run", directives: directive, query: "?tls=true", dryRun: true},
+		{name: "a table over the threshold", config: Config{Tool: ToolPTOSC, ThresholdRows: 10}, query: "?tls=skip-verify"},
+		{name: "a table over the threshold in a dry run", config: Config{Tool: ToolPTOSC, ThresholdRows: 10}, query: "?tls=skip-verify", dryRun: true},
+		{name: "a table over the threshold and the policy to refuse", config: Config{Tool: ToolPTOSC, ThresholdRows: 10, Fallback: FallbackError}, query: "?tls=true"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			var ran []invocation
-			e := testExecutor(Config{}, &ran, nil, 0, nil).WithDryRun(test.dryRun)
+			e := testExecutor(test.config, &ran, nil, 100, nil).WithDryRun(test.dryRun)
 			conn := fakeConn{info: catalog.ServerInfo{Dialect: "mysql", URL: "mysql://app:" + "s3cr%25et%2Fpw" + "@db.internal/shop" + test.query}}
 
-			handled, err := e.executeStatement(context.Background(), conn,
-				"ALTER TABLE users ADD COLUMN bio TEXT",
-				map[string]string{DirectiveTool: ToolPTOSC})
+			handled, err := e.executeStatement(context.Background(), conn, "ALTER TABLE users ADD COLUMN bio TEXT", test.directives)
 
-			c.Assert(err, qt.ErrorMatches, "cannot build pt-online-schema-change invocation: the database URL demands TLS, .*")
+			c.Assert(err, qt.ErrorMatches, "cannot build pt-online-schema-change invocation: the database URL demands TLS, .*"+
+				"use gh-ost, .*online_ddl_fallback=plain or with fallback: plain under online_ddl; no ALTER TABLE was applied")
 			c.Assert(err, qt.Not(qt.ErrorMatches), ".*s3cr.*")
 			c.Assert(handled, qt.IsFalse)
 			c.Assert(ran, qt.HasLen, 0)
@@ -287,7 +292,9 @@ func TestExecuteStatement_PTOSCFallsBackWhereTheAddressDemandsTLS(t *testing.T) 
 		{name: "the directive", directives: directive},
 		{name: "the directive in a dry run", directives: directive, dryRun: true},
 		{name: "the configuration", config: Config{Fallback: FallbackPlain}, directives: map[string]string{DirectiveTool: ToolPTOSC}},
-		{name: "a table over the threshold", config: Config{Tool: ToolPTOSC, ThresholdRows: 10}},
+		{name: "a table over the threshold", config: Config{Tool: ToolPTOSC, ThresholdRows: 10, Fallback: FallbackPlain}},
+		{name: "a table over the threshold and the directive", config: Config{Tool: ToolPTOSC, ThresholdRows: 10},
+			directives: map[string]string{DirectiveFallback: FallbackPlain}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

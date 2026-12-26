@@ -10,6 +10,7 @@ import (
 	"testing/fstest"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"ptah.run/core/ptaherr"
 	"ptah.run/dbschema"
@@ -101,6 +102,61 @@ func TestMigrateUp_ConnectionFailureKeepsTheStatementOutcomeUnknown(t *testing.T
 			c.Assert(revisions[0].Error, qt.Matches, test.wantError)
 		})
 	}
+}
+
+// The server's error can leave the outcome open as a lost connection does. The
+// row then holds that error, does not blame an interruption, and neither a retry
+// nor a resume runs the statement again. An ordinary refusal is resumed.
+func TestMigrateUp_AServerErrorThatLeavesTheOutcomeOpen_FailurePath(t *testing.T) {
+	tests := []struct {
+		name   string
+		format migrator.RevisionTableFormat
+	}{
+		{name: "ptah", format: migrator.RevisionTableFormatPtah},
+		{name: "atlas", format: migrator.RevisionTableFormatAtlas},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ambiguous := &pgconn.PgError{Severity: "ERROR", Code: "40003", Message: "result is ambiguous"}
+			fault := &failingStatement{failAt: 2, err: ambiguous}
+			m := faultyMigrator(c, fault).WithRevisionTableFormat(test.format)
+
+			c.Assert(m.MigrateUp(c.Context()), qt.ErrorIs, ambiguous)
+
+			revisions, err := m.GetRevisions(c.Context())
+			c.Assert(err, qt.IsNil)
+			c.Assert(revisions, qt.HasLen, 1)
+			c.Assert(revisions[0].StatementOutcomeUnknown(), qt.IsTrue)
+			c.Assert(revisions[0].Applied, qt.Equals, 1)
+			c.Assert(revisions[0].Error, qt.Equals,
+				"the server's error does not say whether the statement took effect: ERROR: result is ambiguous (SQLSTATE 40003)")
+
+			c.Assert(m.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true}), qt.ErrorMatches,
+				"(?s).*cannot resume automatically: the outcome of statement 2 is unknown; inspect the database.*")
+			c.Assert(m.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 2}), qt.ErrorMatches,
+				"migration 1 has an unknown outcome for statement 2 of 2, .*")
+			c.Assert(m.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1}), qt.ErrorMatches,
+				"migration 1 has an unknown outcome for statement 2 of 2; .*")
+			c.Assert(fault.seen, qt.Equals, 2)
+		})
+	}
+}
+
+// faultyMigrator runs a migration of two tables outside a transaction, with
+// fault between the migrator and its statements.
+func faultyMigrator(c *qt.C, fault migrator.StatementInterceptor) *migrator.Migrator {
+	c.Helper()
+	conn, err := dbschema.ConnectToDatabase(c.Context(), atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "app.db")))
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { _ = conn.Close() })
+	m, err := migrator.NewFSMigrator(conn, fstest.MapFS{
+		"0000000001_tables.up.sql": &fstest.MapFile{Data: []byte(
+			"CREATE TABLE a (id INTEGER);\nCREATE TABLE b (id INTEGER);\n")},
+		"0000000001_tables.down.sql": &fstest.MapFile{Data: []byte("DROP TABLE b;\nDROP TABLE a;\n")},
+	}, migrator.WithStatementInterceptor(fault))
+	c.Assert(err, qt.IsNil)
+	return m.WithTransactionMode(migrator.MigrationTxModeNone)
 }
 
 // uncertainAppliedStatement executes the SQL but loses its acknowledgment.

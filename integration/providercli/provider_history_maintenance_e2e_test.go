@@ -86,11 +86,30 @@ func TestProviderHistoryRepairRefusesUnknownResumeAndAllowsManualRecovery(t *tes
 	row := providerRepairRecord(migration.UpSQL, "up", 0)
 	row.Error = "statement execution outcome is unknown after process interruption"
 	store := seedProviderRepair(c, conn, row)
-	c.Assert(runner.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 1, Force: true}), qt.ErrorMatches, ".*unknown statement outcome.*")
+	c.Assert(runner.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 1}), qt.ErrorMatches, ".*unknown outcome for statement 1 of 2.*")
 	c.Assert(readProviderHistory(c, store).Records, qt.DeepEquals, []dbschema.HistoryRecord{row})
 	c.Assert(conn.Writer().ExecuteSQL(c.Context(), migration.UpSQL), qt.IsNil)
 	c.Assert(runner.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, Force: true}), qt.IsNil)
 	c.Assert(runner.MigrateUp(c.Context()), qt.IsNil)
+}
+
+// An operator who found nothing of the statement in the database resumes from
+// it with force, which runs the whole file.
+func TestProviderHistoryRepairResumesAnUnknownOutcomeWithForce(t *testing.T) {
+	c := qt.New(t)
+	host, _ := yamlProviderCommand(c, "migration-units")
+	conn, _ := transactionConnection(c, host, "")
+	runner, migration := providerRepairRunner(conn)
+	row := providerRepairRecord(migration.UpSQL, "up", 0)
+	row.Error = "statement execution outcome is unknown after process interruption"
+	store := seedProviderRepair(c, conn, row)
+
+	err := runner.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 1, Force: true})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(readProviderHistory(c, store).Records[0].State, qt.Equals, "applied")
+	c.Assert(providerTablePresent(c, conn, "repair_first"), qt.IsTrue)
+	c.Assert(providerTablePresent(c, conn, "repair_second"), qt.IsTrue)
 }
 
 func TestProviderHistoryRepairRequiresForceWhenNothingRan(t *testing.T) {

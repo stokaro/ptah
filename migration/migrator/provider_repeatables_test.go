@@ -109,12 +109,23 @@ func (r *memoryRecord) Remove(_ context.Context, _ dbschema.MigrationMetadataTab
 
 func (r *memoryRecord) MaxBodyBytes() int { return r.limit }
 
+// steal gives every row of the record to runID, as that run's claim does.
+func (r *memoryRecord) steal(runID string) {
+	for identity, row := range r.rows {
+		row.RunID = runID
+		r.rows[identity] = row
+	}
+}
+
 // recordSession is a provider session whose engine keeps the record in
 // memory, or keeps none when record is nil. A statement holding failOn fails.
 type recordSession struct {
 	*metadataSession
 	record *memoryRecord
 	failOn string
+	// stealOn names a statement during which another run claims every row of
+	// the record.
+	stealOn string
 }
 
 func (s *recordSession) Open(context.Context, dbschema.NativeRequest) (dbschema.NativeSession, error) {
@@ -123,6 +134,9 @@ func (s *recordSession) Open(context.Context, dbschema.NativeRequest) (dbschema.
 func (s *recordSession) OpenSession(context.Context) (dbschema.NativeSession, error) { return s, nil }
 func (s *recordSession) Writer() catalog.SchemaWriter                                { return s }
 func (s *recordSession) ExecuteSQL(ctx context.Context, sql string, args ...any) error {
+	if s.stealOn != "" && strings.Contains(sql, s.stealOn) {
+		s.record.steal("other-run")
+	}
 	if s.failOn != "" && strings.Contains(sql, s.failOn) {
 		return errors.New("the engine refused the statement")
 	}
@@ -303,6 +317,39 @@ func TestProviderRepeatables_StopsWhenAnotherRunWinsTheClaim(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `(?s).*run "other-run" holds the row.*`)
 	c.Assert(owner.statements, qt.Equals, 2)
 	c.Assert(owner.record.rows["user_names"].RunID, qt.Equals, "other-run")
+}
+
+// An outcome that comes after another run's claim is not recorded. The body ran
+// without a transaction, so the record says that two runs overlapped, and the
+// next run that may retry applies the file.
+func TestProviderRepeatables_RecordsThatTwoRunsOverlapped(t *testing.T) {
+	tests := []struct {
+		name   string
+		failOn string
+	}{
+		{name: "after a body that succeeded"},
+		{name: "after a body that failed", failOn: "INSERT INTO repeatable_runs"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			owner := newRecordSession(1 << 20)
+			owner.stealOn = "CREATE VIEW"
+			owner.failOn = test.failOn
+
+			err := providerRepeatableMigrator(c, owner, providerRepeatableDirectory).MigrateUp(c.Context())
+
+			c.Assert(err, qt.ErrorIs, migrator.ErrRepeatableClaimLost)
+			c.Assert(err, qt.ErrorMatches, `(?s).*run "other-run" holds the row.*the next up run with --allow-dirty applies the file again`)
+			row := owner.record.rows["user_names"]
+			c.Assert(row.State, qt.Equals, dbschema.RepeatableFailed)
+			c.Assert(row.Error, qt.Matches, "two runs attempted this repeatable migration at the same time.*")
+			owner.stealOn, owner.failOn = "", ""
+			c.Assert(providerRepeatableMigrator(c, owner, providerRepeatableDirectory).
+				MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true}), qt.IsNil)
+			c.Assert(owner.record.rows["user_names"].State, qt.Equals, dbschema.RepeatableApplied)
+		})
+	}
 }
 
 // A body that fails records the failure and its error in the provider's

@@ -23,9 +23,6 @@ var (
 	defaultSchemas = descriptortable.New(func(described descriptor.Dialect) string {
 		return described.DefaultSchema
 	})
-	atomicIndexCreations = descriptortable.New(func(described descriptor.Dialect) bool {
-		return described.AtomicIndexCreation
-	})
 )
 
 // revisionTableFor returns how dialect keeps the migrator's tables: the

@@ -165,34 +165,46 @@ func (w *Writer) BeginTransaction(ctx context.Context) (catalog.SchemaTransactio
 // foreign keys off takes effect, and a later one is refused; see
 // [transactionWriter.suspendForeignKeys].
 func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
+	_, err := w.ExecContext(ctx, sqlExpr, args...)
+	return err
+}
+
+// ExecContext is ExecuteSQL that also returns the driver's result, so a caller
+// that writes inside the transaction can count the rows its statement matched.
+// A dry run counts zero.
+func (w *transactionWriter) ExecContext(ctx context.Context, sqlExpr string, args ...any) (sql.Result, error) {
 	if w.dryRun {
 		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
-		return nil
+		return driver.RowsAffected(0), nil
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.tx == nil {
-		return fmt.Errorf("transaction is closed")
+		return nil, fmt.Errorf("transaction is closed")
 	}
 	if err := w.suspendForeignKeys(ctx, sqlExpr); err != nil {
-		return err
+		return nil, err
 	}
 	w.used = true
 	if err := w.rename.before(ctx, w.tx, sqlExpr); err != nil {
-		return err
+		return nil, err
 	}
+	// Of a text with several statements, the result is that of the last one.
+	var result sql.Result = driver.RowsAffected(0)
 	for _, statement := range w.session.statements(sqlExpr, args) {
 		err := w.session.execute(ctx, w.tx, statement, func() error {
-			if _, err := w.tx.ExecContext(ctx, statement, args...); err != nil {
+			ran, err := w.tx.ExecContext(ctx, statement, args...)
+			if err != nil {
 				return fmt.Errorf("sqlite: SQL execution failed: %w\nSQL: %s", err, statement)
 			}
+			result = ran
 			return nil
 		})
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return result, nil
 }
 
 // ResetSessionSettings gives the connection the legacy_alter_table value it
@@ -225,6 +237,21 @@ func (w *transactionWriter) settingContext() (context.Context, context.CancelFun
 		base = context.WithoutCancel(w.beginContext)
 	}
 	return context.WithTimeout(base, sessionRestoreTimeout)
+}
+
+// ScanRow reads one row in the transaction into dest, so a caller that writes
+// there can read back what it wrote. A query that finds no row returns
+// [sql.ErrNoRows], and so does a dry run, which opened no transaction.
+func (w *transactionWriter) ScanRow(ctx context.Context, dest []any, query string, args ...any) error {
+	if w.dryRun {
+		return sql.ErrNoRows
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.tx == nil {
+		return fmt.Errorf("transaction is closed")
+	}
+	return w.tx.QueryRowContext(ctx, query, args...).Scan(dest...)
 }
 
 // Commit commits the transaction.

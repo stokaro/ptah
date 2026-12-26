@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/devcollation"
 	"ptah.run/internal/devlock"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/rollbacklimit"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrator"
@@ -227,6 +228,10 @@ func (p DynamicRollbackPlan) Apply(ctx context.Context, conn *dbschema.DatabaseC
 // exclude selector that names nothing in either state fails the planning with
 // no statement and an error matching [ErrUnmatchedExclude]. Other failures are
 // ordinary wrapped errors.
+//
+// A TargetVersion no migration carries is planned as the newest migration
+// below it, which is where [migrator.Migrator.MigrateDownDerived] moves the
+// revisions.
 func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan DynamicRollbackPlan, resultErr error) {
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return DynamicRollbackPlan{}, err
@@ -277,7 +282,7 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 	mig = shadowdb.ReplayMigrator(lease, withRevisionTableFormat(mig, opts.RevisionTableFormat).
 		WithMigrationsEngine(opts.MigrationsEngine).WithAppliedHistoryReplay())
 	lease.DropsMetadata(mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier())
-	if err := mig.MigrateTo(ctx, opts.TargetVersion); err != nil {
+	if err := mig.MigrateTo(ctx, replayBoundary(mig, opts.TargetVersion)); err != nil {
 		if description := shadowdb.DescribeReplayError(err); description != "" {
 			return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: replay migrations: %s", description)
 		}
@@ -423,4 +428,16 @@ func openDistinctDevDatabase(
 		return nil, fmt.Errorf("dynamic rollback planning failed: %w", err)
 	}
 	return devConn, nil
+}
+
+// replayBoundary returns the version to replay the directory of mig up to for
+// a rollback to target: [migrator.Migrator.MigrateTo] takes only a version a
+// migration carries.
+func replayBoundary(mig *migrator.Migrator, target int64) int64 {
+	migrations := mig.MigrationProvider().Migrations()
+	versions := make([]int64, 0, len(migrations))
+	for _, migration := range migrations {
+		versions = append(versions, migration.Version)
+	}
+	return rollbacklimit.Boundary(versions, target)
 }

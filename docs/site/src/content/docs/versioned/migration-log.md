@@ -170,9 +170,10 @@ selected. A nonzero status would send a caller to retry, the retry would find
 nothing left to do, and the entry would stay lost. A caller that treats a lost
 record as a problem reads `migration_log.lost`.
 
-An entry is sent as the run holds it. Ptah does not shorten an actor to fit the
-256 characters of its column, or replace a character the database's charset cannot
-hold, because a record that names somebody else is worse than no record. The
+An entry is sent as the run holds it, except that an error longer than 32 KiB
+keeps its start and the number of bytes left out. Ptah does not shorten an actor
+to fit the 256 characters of its column, or replace a character the database's
+charset cannot hold, because a record that names somebody else is worse than no record. The
 server refuses such an entry, and it is lost and reported like any other. The
 measured answers are `22001` on PostgreSQL for a name that is too long, `1406` on
 MySQL and MariaDB, `3988` on MySQL and `1366` on MariaDB for a character the

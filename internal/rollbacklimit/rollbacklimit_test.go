@@ -43,3 +43,26 @@ func TestTarget_LeavesTheHistoryAlone(t *testing.T) {
 
 	c.Assert(applied, qt.DeepEquals, []int64{3, 1, 2})
 }
+
+func TestBoundary(t *testing.T) {
+	tests := []struct {
+		name     string
+		versions []int64
+		target   int64
+		want     int64
+	}{
+		{name: "a version that exists", versions: []int64{1, 2, 10}, target: 2, want: 2},
+		{name: "between two versions", versions: []int64{1, 2, 10}, target: 5, want: 2},
+		{name: "above every version", versions: []int64{1, 2, 10}, target: 77, want: 10},
+		{name: "below every version", versions: []int64{10, 20}, target: 5, want: 0},
+		{name: "no versions", target: 5, want: 0},
+		{name: "versions out of order", versions: []int64{10, 1, 2}, target: 5, want: 2},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(rollbacklimit.Boundary(test.versions, test.target), qt.Equals, test.want)
+		})
+	}
+}

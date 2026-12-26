@@ -339,8 +339,10 @@ Automatic resume refuses and names metadata repair when
 a run was interrupted mid-statement, the statement count changed, the committed
 source prefix changed, or `partial_hashes` is malformed or disagrees with
 `applied`. It also refuses negative `applied` or `total` values and
-`applied > total`. Legacy Atlas rows without `partial_hashes` may resume only
-while the stored full-file hash still matches. Revision listing, status, and
+`applied > total`. A row without `partial_hashes` may resume only while the
+stored full-file hash still matches. Rows of an older Atlas have none, and on
+ClickHouse Ptah records none when the list is longer than 128 KiB, which is
+about 2600 statements. Revision listing, status, and
 version operations reject the same invalid counters instead of classifying an
 equal negative pair as clean. Inspect the database and finish any missing SQL
 before `ptah migrations repair --version <v> --force` records an incomplete up
@@ -489,10 +491,16 @@ official Atlas:
 Both refusals exit `1` with output identical to `ptah-compat migrate validate`
 on that directory, no migration runs, and the target database is never created.
 
-Migrations whose first line is the `-- atlas:checkpoint` directive get
+Migrations that carry the `-- atlas:checkpoint` directive get
 measured Atlas checkpoint semantics — a fresh database applies only the
 latest checkpoint plus later migrations, and a database that already applied
 pre-checkpoint history skips the checkpoint silently.
+
+The directive may sit on any line of the comment block that starts on line 1,
+as on Atlas CE. That binary ignores it when the SQL follows the block with no
+blank line between them, and runs the file as an ordinary migration on top of
+the history it replaces. `ptah-compat` reads the file as a checkpoint in that
+shape too.
 
 ### A statement the database refuses
 
@@ -971,6 +979,11 @@ the statements to run by hand in either case. Run them, then record the
 migration applied with `ptah-compat migrate set <version>`. When nothing of the
 file took effect, `ptah-compat migrate set <previous version>` removes its
 revision instead, and the next apply runs the file from its start.
+
+`migrate set <version>` settles a failed revision for `ptah-compat`: the next
+apply goes on after it. Atlas CE keeps the counts of the failed attempt in the
+row, as `ptah-compat` does, but its next apply resumes the revision at the
+statement that failed.
 
 The reading of a file's own transactions is the one the dev database replay
 uses, so `migrate lint`, `migrate validate` and `migrate diff` read each file

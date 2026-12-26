@@ -67,6 +67,11 @@ Without --resume-from, repair runs no migration SQL. An incomplete up
 migration requires --force to record it applied after you have run or
 reconciled the missing SQL yourself.
 
+The outcome of a statement can be unknown, because the run was cut off or the
+server's error does not say it. Inspect the database first. Resume from that
+statement with --resume-from and --force where the database kept nothing of it,
+or from the next one where the statement did its work.
+
 The revision records which direction left it dirty, and repair follows it. A
 migration that failed on the way up resumes its up statements and is recorded
 applied. A rollback that stopped partway resumes its down statements and its
@@ -111,7 +116,8 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.dirFormat, dirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
 	flags.StringVar(&opts.atlasEnv, atlasEnvFlag, "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	flags.BoolVar(&opts.force, forceFlag, false, "Allow metadata-only repair: record an incomplete up migration applied without running SQL, "+
-		"or rewrite or create its revision row; with --repeatable, remove the row of a repeatable migration whose file is still in the directory")
+		"or rewrite or create its revision row; with --resume-from, resume although the outcome of the failed statement is unknown, "+
+		"which you have established in the database; with --repeatable, remove the row of a repeatable migration whose file is still in the directory")
 	flags.StringVar(&opts.resumeFrom, resumeFromFlag, "", "Execute the remaining statements of the body that failed, starting from this 1-based statement number. An up migration is then marked applied; a rollback's revision is removed")
 	flags.StringVar(&opts.repeatable, repeatableFlag, "", "Identity of a repeatable migration, the name between R__ and .sql, whose row to delete from the repeatable migration record instead of repairing a version")
 	// An identity names one row to delete, which is a choice for one command

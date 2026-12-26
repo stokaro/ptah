@@ -524,8 +524,8 @@ selection `schema plan` recorded in the plan file from the list and the flag.
 A selector can name the schema of the connection: `main` for an SQLite file,
 the connected database for MySQL and MariaDB, and `public` for a PostgreSQL URL
 that names no other schema. It leaves every object of that schema out of both
-sides, so the verb plans nothing for them. Where the URL names the schema and a
-table or a view in it has the same name, the bare name is refused. Write
+sides, so the verb plans nothing for them. Where the URL names the schema, a
+comparison refuses a selector that can also mean an object in it. Write
 `users[type=table]` or `users[type=schema]`.
 
 The Atlas community binary replaces `env.exclude` with `--exclude`. Measured

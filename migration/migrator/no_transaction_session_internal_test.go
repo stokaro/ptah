@@ -9,7 +9,6 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/internal/clisurface"
 	"ptah.run/internal/filetx"
 )
 
@@ -36,6 +35,52 @@ func TestNoTransactionResumeAction(t *testing.T) {
 			c := qt.New(t)
 			got := noTransactionResumeAction(test.statement, grammarForDialect("postgres"))
 			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestNoTransactionResumeAction_EnginesWithoutATransaction reads the statements
+// only ClickHouse or Oracle has, or reads its own way. Every file runs outside
+// a transaction there, so a statement read wrongly here refuses the retry of an
+// ordinary migration, replays a change that committed, or leaves out a setting
+// that the rest of the file needs.
+func TestNoTransactionResumeAction_EnginesWithoutATransaction(t *testing.T) {
+	tests := []struct {
+		name      string
+		dialect   string
+		statement string
+		want      noTransactionPrefixAction
+	}{
+		{name: "clickhouse create", dialect: "clickhouse", statement: "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id", want: noTransactionPrefixDurable},
+		{name: "clickhouse rename", dialect: "clickhouse", statement: "RENAME TABLE a TO b", want: noTransactionPrefixDurable},
+		{name: "clickhouse exchange", dialect: "clickhouse", statement: "EXCHANGE TABLES a AND b", want: noTransactionPrefixDurable},
+		{name: "clickhouse optimize", dialect: "clickhouse", statement: "OPTIMIZE TABLE t FINAL", want: noTransactionPrefixDurable},
+		{name: "clickhouse system", dialect: "clickhouse", statement: "SYSTEM RELOAD DICTIONARIES", want: noTransactionPrefixDurable},
+		{name: "clickhouse detach", dialect: "clickhouse", statement: "DETACH TABLE t PERMANENTLY", want: noTransactionPrefixDurable},
+		{name: "clickhouse attach", dialect: "clickhouse", statement: "ATTACH TABLE t", want: noTransactionPrefixDurable},
+		{name: "clickhouse select", dialect: "clickhouse", statement: "SELECT 1", want: noTransactionPrefixDurable},
+		{name: "clickhouse set", dialect: "clickhouse", statement: "SET mutations_sync = 2", want: noTransactionPrefixReplay},
+		{name: "clickhouse use", dialect: "clickhouse", statement: "USE sales", want: noTransactionPrefixReplay},
+		{name: "clickhouse temporary table", dialect: "clickhouse", statement: "CREATE TEMPORARY TABLE t (id UInt64)", want: noTransactionPrefixReject},
+		{name: "sqlite attach is session state", dialect: "sqlite", statement: "ATTACH DATABASE 'a.db' AS a", want: noTransactionPrefixReplay},
+		{name: "oracle alter table", dialect: "oracle", statement: "ALTER TABLE t ADD (c NUMBER)", want: noTransactionPrefixDurable},
+		{name: "oracle alter session", dialect: "oracle", statement: "ALTER SESSION SET CURRENT_SCHEMA = app", want: noTransactionPrefixReplay},
+		{name: "oracle set role", dialect: "oracle", statement: "SET ROLE app_admin", want: noTransactionPrefixReplay},
+		{name: "oracle rename", dialect: "oracle", statement: "RENAME a TO b", want: noTransactionPrefixDurable},
+		{name: "oracle purge", dialect: "oracle", statement: "PURGE TABLE a", want: noTransactionPrefixDurable},
+		{name: "oracle global temporary table", dialect: "oracle", statement: "CREATE GLOBAL TEMPORARY TABLE t (id NUMBER)", want: noTransactionPrefixDurable},
+		{name: "oracle private temporary table", dialect: "oracle", statement: "CREATE PRIVATE TEMPORARY TABLE ora$ptt_t (id NUMBER)", want: noTransactionPrefixReject},
+		{name: "oracle block", dialect: "oracle", statement: "BEGIN INSERT INTO t VALUES (1); END;", want: noTransactionPrefixDurable},
+		{name: "oracle block with a declaration", dialect: "oracle", statement: "DECLARE n NUMBER := 1; BEGIN INSERT INTO t VALUES (n); END;", want: noTransactionPrefixDurable},
+		{name: "oracle block that sets the session", dialect: "oracle", statement: "BEGIN EXECUTE IMMEDIATE 'ALTER SESSION SET NLS_DATE_FORMAT = ''YYYY'''; END;", want: noTransactionPrefixReject},
+		{name: "oracle block that sets a context", dialect: "oracle", statement: "BEGIN DBMS_SESSION.SET_ROLE('app'); END;", want: noTransactionPrefixReject},
+		{name: "oracle block that runs unread SQL", dialect: "oracle", statement: "DECLARE s VARCHAR2(99); BEGIN EXECUTE IMMEDIATE s; END;", want: noTransactionPrefixReject},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(noTransactionResumeAction(test.statement, grammarForDialect(test.dialect)), qt.Equals, test.want)
 		})
 	}
 }
@@ -155,6 +200,7 @@ func TestNoTransactionResumeAction_ReadsWhatATransactSQLStatementRuns(t *testing
 		{name: "a variable set on its own", statement: "SET @m = N'b'", want: noTransactionPrefixDurable},
 		{name: "a PRINT in a CATCH block", statement: "BEGIN TRY INSERT INTO dbo.t VALUES (1); END TRY BEGIN CATCH PRINT ERROR_MESSAGE(); END CATCH", want: noTransactionPrefixDurable},
 		{name: "an EXEC of a literal that inserts", statement: "EXEC(N'INSERT INTO dbo.t VALUES (1)')", want: noTransactionPrefixDurable},
+		{name: "sp_executesql with no EXEC of a literal that sets a session option", statement: "sp_executesql N'SET NOCOUNT ON'", want: noTransactionPrefixReject},
 		{name: "an EXEC of a literal that sets a session option", statement: "EXEC sp_executesql N'SET NOCOUNT ON'", want: noTransactionPrefixReject},
 		{name: "an EXEC of a variable", statement: "EXEC(@sql)", want: noTransactionPrefixReject},
 	}
@@ -166,81 +212,41 @@ func TestNoTransactionResumeAction_ReadsWhatATransactSQLStatementRuns(t *testing
 	}
 }
 
-// TestPartlyCommittedResumeError_NamesTheRepairThatFinishesTheRun pins the
-// refusal's commands: the resume after the failed statement where one is left,
-// and the forced record in both cases, and on ptah-compat, which has no repair
-// verb, that the ptah binary runs it. The refusal is unexported, and the e2e
-// tests that reach it through `ptah migrations up --allow-dirty` match only its
-// first clause.
-func TestPartlyCommittedResumeError_NamesTheRepairThatFinishesTheRun(t *testing.T) {
+// A repair resumes after a statement that failed when the operator found its
+// work done, so the words that keep an automatic resume from a CALL do not
+// apply. A statement that says it sets session state is refused all the same.
+func TestFinishedByHandResumeAction(t *testing.T) {
 	tests := []struct {
-		name      string
-		statement int
-		surface   clisurface.Surface
-		want      string
+		dialect   string
+		statement string
+		want      noTransactionPrefixAction
 	}{
+		{dialect: "postgres", statement: "CALL load_rows(1)", want: noTransactionPrefixDurable},
+		{dialect: "postgres", statement: "DO $$ BEGIN CALL load_rows(1); COMMIT; END $$", want: noTransactionPrefixDurable},
+		{dialect: "postgres", statement: "SELECT set_config('search_path', 'app', false)", want: noTransactionPrefixReject},
+		{dialect: "postgres", statement: "CREATE TEMP TABLE work (id int)", want: noTransactionPrefixReject},
+		{dialect: "postgres", statement: "SET search_path = app", want: noTransactionPrefixReplay},
+		{dialect: "postgres", statement: "INSERT INTO led VALUES (1)", want: noTransactionPrefixDurable},
+		{dialect: "mysql", statement: "CALL load_rows(1)", want: noTransactionPrefixDurable},
+		{dialect: "sqlserver", statement: "EXEC load_rows 1", want: noTransactionPrefixDurable},
+		{dialect: "sqlserver", statement: "BEGIN EXEC load_rows 1; UPDATE led SET v = 1; END", want: noTransactionPrefixDurable},
+		{dialect: "sqlserver", statement: "BEGIN EXEC load_rows 1; SET LANGUAGE us_english; END", want: noTransactionPrefixReject},
+		{dialect: "sqlserver", statement: "BEGIN SELECT 1 AS v INTO #work; EXEC load_rows 1; END", want: noTransactionPrefixReject},
 		{
-			name: "a statement before the last", statement: 2,
-			want: "migration 1 cannot resume automatically: statement 2 runs several statements outside a transaction, " +
-				"and some of them may have committed before it failed, so running it again could repeat them; " +
-				"inspect the database and finish what statement 2 left undone, then use " +
-				"'ptah migrations repair --version 1 --resume-from 3' to run the rest, or " +
-				"'ptah migrations repair --version 1 --force' once you have run them yourself",
+			dialect:   "oracle",
+			statement: "BEGIN UPDATE led SET v = 1; EXECUTE IMMEDIATE text_of(1); END;",
+			want:      noTransactionPrefixDurable,
 		},
 		{
-			name: "the last statement", statement: 3,
-			want: "migration 1 cannot resume automatically: statement 3 runs several statements outside a transaction, " +
-				"and some of them may have committed before it failed, so running it again could repeat them; " +
-				"inspect the database and finish what statement 3 left undone, then use " +
-				"'ptah migrations repair --version 1 --force'",
-		},
-		{
-			name: "the last statement, on ptah-compat", statement: 3, surface: clisurface.Compat,
-			want: "migration 1 cannot resume automatically: statement 3 runs several statements outside a transaction, " +
-				"and some of them may have committed before it failed, so running it again could repeat them; " +
-				"inspect the database and finish what statement 3 left undone, then use " +
-				"'ptah migrations repair --version 1 --force'; ptah-compat has no repair verb, so run the repair " +
-				"with the ptah binary",
+			dialect:   "oracle",
+			statement: "BEGIN EXECUTE IMMEDIATE 'ALTER SESSION SET NLS_COMP = ' || mode_of(1); END;",
+			want:      noTransactionPrefixReject,
 		},
 	}
 	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(test.dialect+"/"+test.statement, func(t *testing.T) {
 			c := qt.New(t)
-			err := &partlyCommittedResumeError{version: "1", statement: test.statement, total: 3, surface: test.surface}
-			c.Assert(err.Error(), qt.Equals, test.want)
-		})
-	}
-}
-
-// TestStatementRunsSeveral reads the statement a run failed in. A plain
-// statement runs whole or not at all; a block, a TRY block and two statements
-// with no semicolon between them run several, and so does text the reader
-// cannot read. A statement number outside the body names none.
-func TestStatementRunsSeveral(t *testing.T) {
-	body := []string{
-		"CREATE TABLE dbo.log (msg nvarchar(10))",
-		"BEGIN INSERT INTO dbo.log VALUES (N'a'); INSERT INTO dbo.missing VALUES (1); END",
-		"INSERT INTO dbo.log VALUES (N'a') INSERT INTO dbo.missing VALUES (1)",
-		"BEGIN INSERT INTO dbo.log VALUES (N'a');",
-		"BEGIN DECLARE @m nvarchar(10) = N'a'; INSERT INTO dbo.log VALUES (@m); END",
-	}
-	tests := []struct {
-		name      string
-		statement int
-		want      bool
-	}{
-		{name: "a plain statement", statement: 1, want: false},
-		{name: "a block of two writes", statement: 2, want: true},
-		{name: "two writes with no semicolon between them", statement: 3, want: true},
-		{name: "an unclosed block", statement: 4, want: true},
-		{name: "a block with one write after a variable", statement: 5, want: false},
-		{name: "no statement before the first", statement: 0, want: false},
-		{name: "no statement after the last", statement: 6, want: false},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			c.Assert(statementRunsSeveral(body, test.statement), qt.Equals, test.want)
+			c.Assert(finishedByHandResumeAction(test.statement, grammarForDialect(test.dialect)), qt.Equals, test.want)
 		})
 	}
 }

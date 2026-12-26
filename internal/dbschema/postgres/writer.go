@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -250,23 +251,32 @@ func (w *PostgreSQLWriter) BeginTransaction(ctx context.Context) (catalog.Schema
 // ExecuteSQL executes SQL against the transaction, and says how to keep the
 // case of a collation name the way [PostgreSQLWriter.ExecuteSQL] does.
 func (w *postgresTransactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
+	_, err := w.ExecContext(ctx, sqlExpr, args...)
+	return err
+}
+
+// ExecContext is ExecuteSQL that also returns the driver's result, so a caller
+// that writes inside the transaction can count the rows its statement matched.
+// A dry run counts zero.
+func (w *postgresTransactionWriter) ExecContext(ctx context.Context, sqlExpr string, args ...any) (sql.Result, error) {
 	if w.dryRun {
 		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
-		return nil
+		return driver.RowsAffected(0), nil
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.tx == nil {
-		return fmt.Errorf("transaction is closed")
+		return nil, fmt.Errorf("transaction is closed")
 	}
 	expanded, err := expandPasswords(sqlExpr, rolepassword.Lookup(ctx))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if _, err := w.tx.ExecContext(ctx, expanded.text, args...); err != nil {
-		return fmt.Errorf("SQL execution failed: %w\nSQL: %s%s%s", expanded.redact(err), sqlExpr, collationFoldHint(err), grantOptionHint(err, sqlExpr))
+	result, err := w.tx.ExecContext(ctx, expanded.text, args...)
+	if err != nil {
+		return nil, fmt.Errorf("SQL execution failed: %w\nSQL: %s%s%s", expanded.redact(err), sqlExpr, collationFoldHint(err), grantOptionHint(err, sqlExpr))
 	}
-	return nil
+	return result, nil
 }
 
 // CheckStatement is [PostgreSQLWriter.CheckStatement] for a statement of this
@@ -289,6 +299,21 @@ func (w *postgresTransactionWriter) SchemaQueryRunner() sqlrunner.Runner {
 		return nil
 	}
 	return sqlrunner.NewTx(w.tx)
+}
+
+// ScanRow reads one row in the transaction into dest, so a caller that writes
+// there can read back what it wrote. A query that finds no row returns
+// [sql.ErrNoRows], and so does a dry run, which opened no transaction.
+func (w *postgresTransactionWriter) ScanRow(ctx context.Context, dest []any, query string, args ...any) error {
+	if w.dryRun {
+		return sql.ErrNoRows
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.tx == nil {
+		return fmt.Errorf("transaction is closed")
+	}
+	return w.tx.QueryRowContext(ctx, query, args...).Scan(dest...)
 }
 
 // Commit commits the transaction.

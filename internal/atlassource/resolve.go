@@ -1017,11 +1017,11 @@ func (o ResolveOptions) resolvesNamesApart(info catalog.ServerInfo) bool {
 // searchPathText is the search path of the session info describes, as an error
 // prints it.
 func searchPathText(info catalog.ServerInfo) string {
-	path := info.IdentifierSemantics.SearchPath
-	if len(path) == 0 {
-		path = []string{info.Schema}
+	searched := info.IdentifierSemantics.SearchPath
+	if len(searched) == 0 {
+		searched = []string{info.Schema}
 	}
-	return strconv.Quote(strings.Join(path, ","))
+	return strconv.Quote(strings.Join(searched, ","))
 }
 
 // convertibleRead is the read a database-backed source turns into its desired

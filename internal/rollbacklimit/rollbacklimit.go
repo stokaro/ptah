@@ -1,8 +1,9 @@
-// Package rollbacklimit turns "roll back the last N applied migrations" into
-// the version a rollback stops at. Native `ptah migrations down --limit` and
-// the amount `ptah-compat migrate down` takes as its argument both resolve
-// through [Target], so the two surfaces stop at the same version for the same
-// history.
+// Package rollbacklimit answers which version a rollback stops at. [Target]
+// turns "roll back the last N applied migrations" into one: native `ptah
+// migrations down --limit` and the amount `ptah-compat migrate down` takes as
+// its argument both resolve through it, so the two surfaces stop at the same
+// version for the same history. [Boundary] turns a target no migration carries
+// into one that exists.
 package rollbacklimit
 
 import "slices"
@@ -21,4 +22,20 @@ func Target(applied []int64, limit uint64) int64 {
 		return 0
 	}
 	return sorted[kept-1]
+}
+
+// Boundary returns the newest of versions at or below target, or 0 when there
+// is none. It is where a rollback to target leaves the database, whether or
+// not a migration carries the target itself. The rollback planner that
+// replays the directory up to a target and the migrator that then moves the
+// revisions to it both ask here, because a plan derived for one version must
+// not be recorded as another.
+func Boundary(versions []int64, target int64) int64 {
+	var boundary int64
+	for _, version := range versions {
+		if version <= target {
+			boundary = max(boundary, version)
+		}
+	}
+	return boundary
 }

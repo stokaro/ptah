@@ -113,7 +113,8 @@
 //
 //   - MigrateUp(): Apply all pending migrations
 //   - MigrateDown(): Roll back to the previous version
-//   - MigrateTo(version): Migrate to a specific version (up or down)
+//   - MigrateTo(version): Migrate to the version of a migration, or to 0 (up or down)
+//   - MigrateDownTo(version): Roll back every migration above a version
 //   - GetCurrentVersion(): Get the current migration version
 //   - GetAppliedMigrations(): List all applied migration versions
 //   - GetPendingMigrations(): List all pending migration versions

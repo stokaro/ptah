@@ -19,7 +19,9 @@ type MigrationTxMode string
 
 const (
 	// MigrationTxModeFile wraps each pending migration file in its own
-	// transaction unless the file explicitly selects none.
+	// transaction unless the file explicitly selects none. A target that runs
+	// every statement on its own, such as ClickHouse or Oracle, has no such
+	// transaction, and a file runs there as under none.
 	MigrationTxModeFile MigrationTxMode = "file"
 	// MigrationTxModeAll wraps all pending migration files in one transaction.
 	MigrationTxModeAll MigrationTxMode = "all"
@@ -82,7 +84,26 @@ func ResolveAtlasDirectiveTxMode(
 	return resolveMigrationFileTxMode(global, file)
 }
 
+// resolveUpMigrationTxMode returns the mode migration's up body runs in.
 func (m *Migrator) resolveUpMigrationTxMode(migration *Migration) (MigrationTxMode, error) {
+	mode, err := m.requestedUpTxMode(migration)
+	if err != nil {
+		return "", err
+	}
+	return m.effectiveTxMode(mode), nil
+}
+
+// requestedTxMode returns the mode the run and the file ask for the body of
+// direction. The target may run it in another one; see
+// [Migrator.effectiveTxMode].
+func (m *Migrator) requestedTxMode(migration *Migration, direction MigrationDirection) (MigrationTxMode, error) {
+	if direction == MigrationDirectionDown {
+		return m.requestedDownTxMode(migration)
+	}
+	return m.requestedUpTxMode(migration)
+}
+
+func (m *Migrator) requestedUpTxMode(migration *Migration) (MigrationTxMode, error) {
 	fileMode := migration.parsedUpTxModeForDialect(m.connectionDialect())
 	if fileMode.Err != nil {
 		return "", fileMode.Err
@@ -109,7 +130,7 @@ func (m *Migrator) resolveUpMigrationTxMode(migration *Migration) (MigrationTxMo
 	if m.replaysWithoutATransaction(migration, m.fileModeRefusesBeforeTheRun(migration)) {
 		return MigrationTxModeNone, nil
 	}
-	return m.effectiveTxMode(mode), nil
+	return mode, nil
 }
 
 // replaysWithoutATransaction is the rule a replay under
@@ -168,10 +189,11 @@ func (m *Migration) transactionRefusesUp(conn *dbschema.DatabaseConnection) bool
 //
 // A file that runs without a transaction in tx-mode file anyway, because the
 // target runs each query on its own or the file runs alone outside one (see
-// [Migrator.ownTransactionMode]), is not refused.
+// [Migrator.ownTransactionMode]), is refused only for SQL that Ptah cannot
+// read ([Migrator.refuseUnreadSQLNobodyAllowed]).
 func (m *Migrator) fileModeRefusesBeforeTheRun(migration *Migration) bool {
 	if m.effectiveTxMode(MigrationTxModeFile) != MigrationTxModeFile {
-		return false
+		return m.refuseUnreadSQL(migration, MigrationDirectionUp, MigrationTxModeFile) != nil
 	}
 	own, err := m.ownTransactionMode(migration, MigrationTxModeFile, MigrationDirectionUp)
 	if err != nil || own.mode != MigrationTxModeFile {
@@ -254,16 +276,21 @@ func captureRollbackResidue(ctx context.Context, session *dbschema.DatabaseConne
 // put back.
 func putBackNothing(context.Context) error { return nil }
 
+// resolveDownMigrationTxMode returns the mode migration's down body runs in.
 func (m *Migrator) resolveDownMigrationTxMode(migration *Migration) (MigrationTxMode, error) {
-	fileMode := migration.parsedDownTxModeForDialect(m.connectionDialect())
-	if fileMode.Err != nil {
-		return "", fileMode.Err
-	}
-	mode, err := resolveMigrationFileTxMode(MigrationTxModeFile, fileMode.Mode)
+	mode, err := m.requestedDownTxMode(migration)
 	if err != nil {
 		return "", err
 	}
 	return m.effectiveTxMode(mode), nil
+}
+
+func (m *Migrator) requestedDownTxMode(migration *Migration) (MigrationTxMode, error) {
+	fileMode := migration.parsedDownTxModeForDialect(m.connectionDialect())
+	if fileMode.Err != nil {
+		return "", fileMode.Err
+	}
+	return resolveMigrationFileTxMode(MigrationTxModeFile, fileMode.Mode)
 }
 
 func migrationTxModeSourceName(sourcePath, description string) string {

@@ -117,7 +117,7 @@ func runNativeUnit(
 		return err
 	}
 	if err := executeNativeOn(ctx, conn, unit); err != nil {
-		return nativeUnitError(markedStatementFailure(ctx, err), event)
+		return nativeUnitError(markedStatementFailure(ctx, conn, event.Statement, err), event)
 	}
 	if err := recordAndObserveExecutedStatement(ctx, event); err != nil {
 		return err
