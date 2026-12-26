@@ -98,17 +98,19 @@ var ErrNamesNotMoved = errors.New("the connection cannot name each object it rea
 // the server, whose URL, schema and search path are those of like.
 //
 // It is for the read of one database whose definitions a plan runs on another
-// one. The read reports an object of like's schema without a schema where a read
-// over like does, so the two sides pair. In the text
-// of a definition, every name has its schema: in a default, a CHECK, an index,
-// a policy, a trigger, a view body and the type of a column. A server that
-// resolves names along a search path prints a name without its schema where the
-// path finds it, and the same text can name another object in the session that
-// runs the plan. Printed under the search path b, the default nextval('b.sq')
-// is nextval('sq'), which draws from a.sq in a session on a. Printed under the
-// path of that session, nextval('public.sq') is nextval('sq') where this
-// database has no a.sq and the other one has. A session behind a pooling proxy
-// may look in other schemas than like says too, so no short text is safe.
+// one. An object of like's schema is reported without a schema where a read over
+// like reports it so, and the two sides pair.
+//
+// In the text of a definition, every name has its schema: in a default, a CHECK,
+// an index, a policy, a trigger, a view body and the type of a column. A server
+// that resolves names along a search path prints a name without its schema where
+// the path finds it, and the same text can name another object in the session
+// that runs the plan. Printed under the search path b, the default
+// nextval('b.sq') is nextval('sq'), which draws from a.sq in a session on a.
+// Printed under the path of that session, nextval('public.sq') is nextval('sq')
+// where this database has no a.sq and the other one has. A session behind a
+// pooling proxy can look in other schemas than like says, too, so no short text
+// is safe.
 //
 // The search path is set for one transaction, which is rolled back, so a
 // session of a pooling proxy keeps no setting. A connection whose engine
