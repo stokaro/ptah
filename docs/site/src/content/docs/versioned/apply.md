@@ -1457,9 +1457,14 @@ line and column of the carriage return:
 error: error running migrations: migration 1 cannot run up on clickhouse: 0000000001_create.up.sql: a line comment holds a carriage return that no line feed follows at line 1, column 20: the server reads the text after it as part of the comment, up to the next line feed, so the statements there do not run; end the line with a line feed
 ```
 
-`ptah migrations lint` reports both files before a run, as
+A SQL Server file that leaves untold where a procedure or a trigger ends stops
+the run before it starts too. The server would store a `CREATE TABLE` after
+the routine in its body, and the table would be missing. Write `GO` where the
+body ends; see [Scripts and batches](../../databases/sqlserver/#scripts-and-batches).
+
+`ptah migrations lint` reports each such file before a run, as
 `correctness/syntax-error` with the same line and column, so a directory lint
-passes does not stop at either refusal.
+passes does not stop at any of these refusals.
 
 **A migration failed partway.** The revision table records a dirty state and
 every later run refuses to continue until it is repaired — see

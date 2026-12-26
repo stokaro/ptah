@@ -183,6 +183,21 @@ func (s Script) Statement(offset int) (Piece, bool) {
 	return s.pieces[at], true
 }
 
+// Statements returns the statements the script delimits itself that stand in
+// Text[start:end], in order, for a reader that walks the text by its pieces
+// rather than by its tokens; see [Script.Statement]. One that stands there only
+// in part is included, with the offsets of its part in the range.
+func (s Script) Statements(start, end int) []Piece {
+	var pieces []Piece
+	for _, piece := range s.pieces {
+		if piece.Next <= start || piece.Start >= end {
+			continue
+		}
+		pieces = append(pieces, Piece{Start: max(piece.Start, start), End: min(piece.End, end), Next: min(piece.Next, end)})
+	}
+	return pieces
+}
+
 // Read is [ReadFor] for a script with no dialect, read as [Normalize] reads
 // it.
 func Read(input string) Script {

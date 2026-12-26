@@ -116,6 +116,16 @@ func TestParseError_ReportsThePlaceInTheFile(t *testing.T) {
 			wantText:   openComment + "line 2, column 3" + openCommentRemedy,
 		},
 		{
+			name:       "a declaration after a SQL Server routine with no GO",
+			dialect:    platform.SQLServer,
+			sql:        "CREATE PROCEDURE p AS SET NOCOUNT ON; IF 1 = 1 BEGIN SELECT 1; END;\n  CREATE TABLE t (id int PRIMARY KEY);",
+			wantLine:   2,
+			wantColumn: 3,
+			wantRule:   sqllint.RuleParseError,
+			wantText: "line 2, column 3: cannot tell where the routine body ends: CREATE follows the END of a block that is not the " +
+				"whole body, and no GO line follows. SQL Server reads it as part of the body; write GO where the body ends",
+		},
+		{
 			name:       "a carriage return in a ClickHouse line comment",
 			dialect:    platform.ClickHouse,
 			sql:        "CREATE TABLE a (id UInt64) ENGINE = Memory;\n-- drop the old one\rDROP TABLE b;\r",

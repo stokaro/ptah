@@ -142,8 +142,9 @@ var migrationRuleMeta = map[string]ruleMeta{
 		NativeOnly: true,
 	},
 	"correctness/syntax-error": {
-		Summary: "a comment runs past where it reads as ending, a block comment that holds an unclosed /* or a line comment " +
-			"a carriage return does not end, so the statements in it are comment text and migrations up refuses the file",
+		Summary: "migrations up refuses the file: a comment runs past where it reads as ending, a block comment that holds an " +
+			"unclosed /* or a line comment a carriage return does not end, so the statements in it are comment text; or a " +
+			"declaration follows a SQL Server routine whose end no GO line states",
 		NativeOnly: true,
 	},
 	"rollout/drop-table": {

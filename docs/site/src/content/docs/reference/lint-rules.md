@@ -666,7 +666,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 
 | Rule | Meaning | Surface | Atlas check |
 | --- | --- | --- | --- |
-| `correctness/syntax-error` | a comment runs past where it reads as ending, a block comment that holds an unclosed /* or a line comment a carriage return does not end, so the statements in it are comment text and migrations up refuses the file | native only | — |
+| `correctness/syntax-error` | migrations up refuses the file: a comment runs past where it reads as ending, a block comment that holds an unclosed /* or a line comment a carriage return does not end, so the statements in it are comment text; or a declaration follows a SQL Server routine whose end no GO line states | native only | — |
 
 </div>
 

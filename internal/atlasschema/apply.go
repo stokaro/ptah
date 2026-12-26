@@ -398,7 +398,7 @@ func (p ApplyPlan) SQL() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return annotatedSQL(statements, p.annotations), nil
+	return annotatedSQL(p.target, statements, p.annotations), nil
 }
 
 // NamedSQL is [ApplyPlan.SQL] with the comment that names each statement's change
@@ -416,7 +416,7 @@ func (p ApplyPlan) NamedSQL() (string, error) {
 			named[i] = atlasreport.NameStatement(p.changes[i], statement, explaining[i])
 		}
 	}
-	return annotatedSQL(named, p.annotations), nil
+	return annotatedSQL(p.target, named, p.annotations), nil
 }
 
 // Comments names the change of each statement of [ApplyPlan.Statements], at the
@@ -1822,7 +1822,12 @@ func SplitApplyStatements(sqlText string, info catalog.ServerInfo) []string {
 	return filtered
 }
 
-func FormatMigrationSQL(statements []string) string {
+// FormatMigrationSQL writes statements as one script of dialect, which
+// [SplitApplyStatements] cuts back into the same statements. For SQL Server a
+// GO line ends the batch of each statement: without it a procedure whose body
+// is not one BEGIN ... END block would take the statement after it into its
+// body ([sqlutil.VerifyRoutineBodiesEnd]).
+func FormatMigrationSQL(dialect string, statements []string) string {
 	var out strings.Builder
 	for _, stmt := range statements {
 		stmt = strings.TrimSpace(stmt)
@@ -1832,6 +1837,7 @@ func FormatMigrationSQL(statements []string) string {
 		stmt = strings.TrimSuffix(stmt, ";")
 		out.WriteString(stmt)
 		out.WriteString(sqlscript.Terminator(stmt))
+		out.WriteString(sqlscript.BatchEnd(dialect, stmt))
 		out.WriteString("\n")
 	}
 	return out.String()

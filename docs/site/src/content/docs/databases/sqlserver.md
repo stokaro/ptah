@@ -1900,7 +1900,8 @@ batch. Ptah runs a statement as a batch of its own unless a `DECLARE` keeps
 it in its piece (see below), and every SQL Server script it writes ends each
 statement with a `GO`: `ptah db read`,
 `ptah schema inspect --format sql`, `ptah schema render`, `ptah migrations
-generate`, and the `sql` helper of `ptah-compat migrate diff` and
+generate`, the plan that `schema plan` and `schema apply` print and open for
+`--edit`, and the `sql` helper of `ptah-compat migrate diff` and
 `ptah-compat schema inspect`. Such a script runs the same way in `sqlcmd` and
 in `ptah migrations up`, and reads back as a schema file.
 
@@ -1951,16 +1952,53 @@ batch (`Msg 111`), so each starts a piece of its own, which ends here:
 
 - a procedure, function or trigger whose body opens with `BEGIN ... END` or
   `BEGIN TRY`, at the first semicolon after the `END` that closes the block;
+- a procedure or trigger whose body is one such block with no semicolon after
+  it, at the `END`, where the next statement declares an object and no `GO`
+  line follows;
 - any other procedure, function or trigger at the end of the batch, whatever
   blocks its body holds, or before a statement that must open its batch;
 - a view, and the elements of `CREATE SCHEMA`, at the first semicolon after
   them.
+
+A delimiter the file declares ends a piece as a `GO` line does.
 
 An `ALTER` of a procedure, function or trigger states a whole body, so its
 piece ends where the `CREATE`'s does.
 
 What follows runs as a batch of its own. `sqlcmd` sends it in the same batch,
 where the server refuses it (`Msg 156`) or stores it in the body.
+
+A file may leave untold where a procedure or a trigger ends. In this one the
+body holds a block and more, and the `CREATE TABLE` after it is part of the
+body to SQL Server:
+
+```sql
+CREATE PROCEDURE p AS SET NOCOUNT ON; IF 1 = 1 BEGIN SELECT 1; END;
+CREATE TABLE after_it (a int);
+```
+
+Ptah refuses such a file before any statement of the run. Sent as written, it
+would create the procedure, and the table would be missing:
+
+```text illustration
+error: error running migrations: migration 1 cannot run up on sqlserver: 0000000001_init.up.sql: line 2, column 1: cannot tell where the routine body ends: CREATE follows the END of a block that is not the whole body, and no GO line follows. SQL Server reads it as part of the body; write GO where the body ends
+```
+
+One `GO` line states either meaning. Before the `CREATE TABLE`, it makes the
+table a statement of its own. After it, the `CREATE TABLE` is part of the body.
+
+The refusal covers the declarations that a schema file reads, listed under
+[Triggers](#triggers), where one follows the `END` of a block in a body that is
+more than that block. These stay part of the body: a declaration of a temporary
+table, dynamic SQL such as `EXEC ('CREATE TABLE ...')`, and a declaration in a
+body that holds no block before it.
+
+The rule holds wherever Ptah runs a script: `ptah migrations up` and `down` in
+every transaction mode, repeatable migrations, `ptah-compat migrate apply`, the
+replay on a dev database, and SQL edited with `--edit`. `ptah seed` checks each
+file before its first statement, so the seed files before it stay applied.
+`ptah migrations lint` and `ptah sql lint` report the file as
+`correctness/syntax-error`.
 
 Each piece runs as a batch of its own, and a variable lives only in its batch.
 Statements written with no semicolon between them run as one batch, as they do
@@ -2109,7 +2147,8 @@ describes one on a table.
 
 The body follows `AS` and runs to the end of its batch. In a migration file,
 the migrator ends a body that opens with a block at the first semicolon after
-the block's `END`, as [Scripts and batches](#scripts-and-batches) says.
+the block's `END`, and refuses a file that leaves the end of a body untold, as
+[Scripts and batches](#scripts-and-batches) says.
 
 A schema file's body, of a trigger or a procedure, runs to a `GO` line or to
 the end of the file, whatever blocks it holds: an `IF` or a `WHILE` with its

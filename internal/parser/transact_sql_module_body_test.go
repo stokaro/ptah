@@ -113,6 +113,11 @@ func TestParseModuleBody_TransactSQL_EndsBeforeTheNextObject(t *testing.T) {
 			want: []string{"procedure: BEGIN TRY SELECT 1; END TRY BEGIN CATCH SELECT 2; END CATCH", "table next"},
 		},
 		{
+			name: "a table after a block with names that are words",
+			sql:  "CREATE PROCEDURE p AS BEGIN SELECT [end], [begin], [case] FROM t; END\nCREATE TABLE next (id int);\n",
+			want: []string{"procedure: BEGIN SELECT [end], [begin], [case] FROM t; END", "table next"},
+		},
+		{
 			name: "a procedure after a body with statements after its block",
 			sql:  "CREATE PROCEDURE p AS IF 1 = 1 BEGIN SELECT 1; END\nSELECT 2;\nCREATE PROCEDURE q AS SELECT 3;\n",
 			want: []string{"procedure: IF 1 = 1 BEGIN SELECT 1; END\nSELECT 2", "procedure: SELECT 3"},
