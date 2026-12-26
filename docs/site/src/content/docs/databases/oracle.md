@@ -47,6 +47,12 @@ foreign key for a list of columns and a reference (`ORA-02275`), so a plan that
 replaces a key over the same columns drops the old key first, and the table has
 no key between the two statements.
 
+Oracle has no `ON UPDATE` clause, and it takes only `CASCADE` and `SET NULL`
+after `ON DELETE`. A foreign key that declares another action, such as
+`ON UPDATE CASCADE` or `ON DELETE SET DEFAULT`, is refused before anything
+runs, and the error names the clause. `NO ACTION` and `RESTRICT` are what a key
+without a clause does, so Ptah accepts both and writes no clause for them.
+
 Oracle holds a constraint name once per schema, so two `CHECK` constraints of
 one name are refused before anything runs (`ORA-02264`). `ck` and `"CK"` are
 one name.

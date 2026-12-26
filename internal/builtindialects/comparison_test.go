@@ -181,6 +181,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			// Oracle declares both: a column's key is the table's key, and the
 			// read carries the key the server named only on the column.
 			ColumnPrimaryKeyIsTheTablesKey: true,
+			RestrictIsNoAction:             true,
 			GeneratedKeyIsColumnFlag:       true,
 			KeyOwnsNotNull:                 true,
 			RoutineNamesFold:               true,

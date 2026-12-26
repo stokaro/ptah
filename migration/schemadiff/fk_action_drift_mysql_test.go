@@ -109,10 +109,12 @@ func TestCompare_ForeignKeyRestrictIsRealOnPostgres(t *testing.T) {
 	c.Assert(diff.HasChanges(), qt.IsTrue,
 		qt.Commentf("PostgreSQL RESTRICT != NO ACTION must be detected; got %+v", diff))
 
-	// On MySQL/MariaDB the same pair is intentionally a no-op.
-	for _, dialect := range []string{"mysql", "mariadb"} {
-		mysqlDiff := must.Must(schemadiff.CompareWithDialect(t.Context(), exportsSchema("RESTRICT"), exportsDBSchema("NO ACTION"), dialect, must.Must(builtin.New())))
-		c.Assert(mysqlDiff.HasChanges(), qt.IsFalse,
-			qt.Commentf("%s RESTRICT == NO ACTION must be a no-op; got %+v", dialect, mysqlDiff))
+	// On MySQL and MariaDB the same pair is a no-op, and on Oracle too, which
+	// has no word for RESTRICT and reports the rule of every key without an
+	// action as NO ACTION.
+	for _, dialect := range []string{"mysql", "mariadb", "oracle"} {
+		folded := must.Must(schemadiff.CompareWithDialect(t.Context(), exportsSchema("RESTRICT"), exportsDBSchema("NO ACTION"), dialect, must.Must(builtin.New())))
+		c.Assert(folded.HasChanges(), qt.IsFalse,
+			qt.Commentf("%s RESTRICT == NO ACTION must be a no-op; got %+v", dialect, folded))
 	}
 }

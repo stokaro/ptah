@@ -524,11 +524,10 @@ func renderNamedForeignKey(name string, columns []string, ref *ast.ForeignKeyRef
 
 // renderReferentialActions writes the referential actions Oracle has.
 //
-// Oracle carries ON DELETE CASCADE and ON DELETE SET NULL and has no ON UPDATE
-// clause of any kind. An ON UPDATE the declaration asks for is dropped here
-// rather than emitted, because emitting it makes the whole CREATE TABLE a
-// syntax error -- the table would not exist at all, which is a worse answer
-// than a table whose update rule is the default.
+// Oracle takes ON DELETE CASCADE and ON DELETE SET NULL and has no ON UPDATE
+// clause. It has no word for NO ACTION and RESTRICT either, which are what a
+// key without a clause does, so those two write nothing. Every other action is
+// refused before a statement is rendered.
 func renderReferentialActions(ref *ast.ForeignKeyRef) string {
 	action := strings.ToUpper(strings.Join(strings.Fields(ref.OnDelete), " "))
 	switch action {

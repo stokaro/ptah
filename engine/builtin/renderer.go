@@ -3142,6 +3142,14 @@ func normalizeReferentialAction(dialect, clause, action string) (string, error) 
 		if action == "RESTRICT" {
 			return "NO ACTION", nil
 		}
+	case platform.Oracle:
+		// Oracle has no ON UPDATE clause, and takes CASCADE and SET NULL alone
+		// after ON DELETE (measured on 23.26: ORA-02000 and ORA-03001). A key
+		// without a clause does what NO ACTION and RESTRICT ask for, so the
+		// renderer writes none for them.
+		if action == "SET DEFAULT" || clause == "ON UPDATE" && !referentialaction.IsDefault(action) {
+			return "", invalidReferentialActionError(dialect, clause, action)
+		}
 	}
 	return action, nil
 }
