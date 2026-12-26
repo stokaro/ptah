@@ -286,7 +286,7 @@ func TestExcludeRefusesANameOfTheSchemaAndATable(t *testing.T) {
 
 				err := command.ExecuteContext(c.Context())
 
-				c.Assert(err, qt.ErrorMatches, `(?s).*the exclude selector "main" names the schema of the connection and a table in it: `+
+				c.Assert(err, qt.ErrorMatches, `(?s).*the exclude selector "main" from --exclude names the schema of the connection and a table in it: `+
 					`write "main\[type=schema\]" or "main\[type=table\]".*`, qt.Commentf("%s: %s", comparison.name, output.String()))
 				c.Assert(sqliteText(c, "app.db", `SELECT group_concat(name, ',') FROM pragma_table_info('b')`), qt.Equals, "id")
 			}

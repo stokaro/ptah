@@ -108,7 +108,7 @@ func Read(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schem
 	declared := desired
 	desired, _, err = exclusion.Desired(desired, naming)
 	if err != nil {
-		return States{}, fmt.Errorf("apply exclude selectors to the desired schema: %w", err)
+		return States{}, fmt.Errorf("apply exclude selectors to the desired schema: %w", atlasfilter.NameSource(err, request.ExcludeSources))
 	}
 	schemas, err := schemascope.ComparisonReadNames(readCtx, info, request.Schemas, conn, desired)
 	if err != nil {
@@ -141,11 +141,11 @@ func Read(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schem
 	naming.LiveKeys = atlasfilter.KeysOf(current)
 	desired, desiredReport, err := exclusion.Desired(declared, naming)
 	if err != nil {
-		return States{}, fmt.Errorf("apply exclude selectors to the desired schema: %w", err)
+		return States{}, fmt.Errorf("apply exclude selectors to the desired schema: %w", atlasfilter.NameSource(err, request.ExcludeSources))
 	}
 	current, currentReport, err := exclusion.Observed(current, naming)
 	if err != nil {
-		return States{}, fmt.Errorf("apply exclude selectors to the database schema: %w", err)
+		return States{}, fmt.Errorf("apply exclude selectors to the database schema: %w", atlasfilter.NameSource(err, request.ExcludeSources))
 	}
 	atlasfilter.ReportUnmatched(request.Diagnostics, request.ExcludeSources, desiredReport, currentReport)
 	current, err = history.Observed(current, historyTables)

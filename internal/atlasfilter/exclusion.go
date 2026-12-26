@@ -119,6 +119,8 @@ type Naming struct {
 	EverySchema bool
 	// OtherNames are further names of the schema DefaultSchema names.
 	OtherNames []string
+	// DevSchema is [Scope.DevSchema] for a caller that holds no Scope.
+	DevSchema string
 }
 
 // ConnectionNaming is the Naming of a state read over the connection info

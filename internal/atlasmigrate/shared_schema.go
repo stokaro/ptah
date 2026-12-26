@@ -125,7 +125,7 @@ func (s sharedSchema) namings(naming atlasfilter.Naming) []atlasfilter.Naming {
 	namings := make([]atlasfilter.Naming, 0, 2)
 	names := s.names()
 	for _, name := range names {
-		naming.DefaultSchema, naming.OtherNames = name, names
+		naming.DefaultSchema, naming.OtherNames, naming.DevSchema = name, names, s.connection
 		namings = append(namings, naming)
 	}
 	return namings

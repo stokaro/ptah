@@ -99,8 +99,9 @@ func ExcludeDatabaseScopeReport(
 	schema *catalog.Database,
 	scope Scope,
 ) (*catalog.Database, ExcludeReport, error) {
-	return excludeDatabase(scope.Selections, schema, scope.Exclude, scope.patternScopeSchema(), scope.DefaultSchema,
+	filtered, report, err := excludeDatabase(scope.Selections, schema, scope.Exclude, scope.patternScopeSchema(), scope.DefaultSchema,
 		databaseTarget{dialect: scope.Dialect, foreignKeyIndexes: scope.ForeignKeyIndexes, nameFolding: scope.NameFolding, bound: scope.boundSchema()}, scope.Bindings)
+	return filtered, report, NameSource(err, scope.ExcludeSources)
 }
 
 // databaseTarget is what the database side of an exclusion reads about the
@@ -193,6 +194,7 @@ func (p resourcePattern) leavesEverySchemaOut() bool {
 func newDatabaseExclusion(filters []resourcePattern, patternScope, defaultSchema string, words vocabulary, target databaseTarget) *exclusionState {
 	state := newExclusionState(filters, defaultSchema, words)
 	state.dialect = target.dialect
+	state.bound = target.bound
 	state.containerPatterns = containerPatterns{scope: patternScope, defaultSchema: defaultSchema}
 	state.foldSelectors(unquotedFold(target.dialect))
 	return state
@@ -490,11 +492,12 @@ func ExcludeGeneratedScopeReport(
 	schema *schemamodel.Database,
 	scope Scope,
 ) (*schemamodel.Database, ExcludeReport, error) {
-	return excludeGenerated(scope.Selections, schema, scope.Exclude, scope.DefaultSchema,
+	filtered, report, err := excludeGenerated(scope.Selections, schema, scope.Exclude, scope.DefaultSchema,
 		generatedTarget{
 			patternScope: scope.patternScopeSchema(), dialect: scope.Dialect, nameFolding: scope.NameFolding,
 			names: scope.relationNames(), bound: scope.boundSchema(),
 		}, scope.LiveKeys, scope.Bindings)
+	return filtered, report, NameSource(err, scope.ExcludeSources)
 }
 
 // generatedTarget is what the generated side of an exclusion reads about the
@@ -539,6 +542,7 @@ func excludeGenerated(
 
 	state := newExclusionState(filters, defaultSchema, words)
 	state.dialect = dialect
+	state.bound = target.bound
 	state.fold = unquotedFold(dialect)
 	state.foldSelectors(state.fold)
 	if target.names.key != nil {
@@ -1115,6 +1119,8 @@ type exclusionState struct {
 	// everySchemaExcluded records that a selector left every schema out; see
 	// [resourcePattern.leavesEverySchemaOut].
 	everySchemaExcluded bool
+	// bound is the schema the connection is bound to.
+	bound boundSchema
 	// excludedSequences mirrors excludedTables for sequences, so a grant on a
 	// sequence a selector removed leaves with it instead of naming an object
 	// the filtered schema no longer holds.
@@ -2550,8 +2556,17 @@ func foldOutsideBrackets(selector string, fold identifier.Fold) string {
 }
 
 func (s *exclusionState) matchesAny(resourceTypes []string, names ...string) bool {
+	return s.matchesWhere(func(resourcePattern) bool { return true }, resourceTypes, names...)
+}
+
+// matchesWhere is [exclusionState.matchesAny] over the patterns that counts
+// accepts.
+func (s *exclusionState) matchesWhere(counts func(resourcePattern) bool, resourceTypes []string, names ...string) bool {
 	found := false
 	for i, pattern := range s.patterns {
+		if !counts(pattern) {
+			continue
+		}
 		for _, resourceType := range resourceTypes {
 			if pattern.matches(resourceType, names...) {
 				s.matched[i] = true
@@ -2592,7 +2607,9 @@ func (s *exclusionState) schemaExcluded(schema string) bool {
 	}
 	excluded, asked := s.excludedSchemas[name]
 	if !asked {
-		excluded = s.matches("schema", schemaNameCandidates(name)...) || s.everySchemaExcluded
+		excluded = s.matchesWhere(func(pattern resourcePattern) bool { return s.bound.meets(pattern, name) },
+			[]string{"schema"}, schemaNameCandidates(name)...)
+		excluded = excluded || s.everySchemaExcluded
 		s.excludedSchemas[name] = excluded
 	}
 	return excluded
