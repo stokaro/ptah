@@ -1,6 +1,9 @@
 package pgtypename
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Declaration is a type a schema declares, by the names the catalog holds it
 // under once it is created. Schema is empty where the declaration names none.
@@ -75,6 +78,18 @@ func (d Declared) Resolve(spelling Spelling) (Ref, bool) {
 		ref.Schema = found.Schema
 	}
 	return ref, true
+}
+
+// FromSQL is text, a type only SQL wrote, for a place that does not say so. It
+// is text itself, unless a declaration is called that to the letter: Mood is
+// the type mood in SQL, and reads as a type declared as "Mood" without the
+// [Spelling.SQL] mark, so it becomes mood there.
+func (d Declared) FromSQL(text string) string {
+	name := withoutArray(text)
+	if slices.ContainsFunc(d, func(declaration Declaration) bool { return declaration.Name == name }) {
+		return folded(text)
+	}
+	return text
 }
 
 // byName is the one declaration called name, or the one of them that names no

@@ -83,6 +83,16 @@ func typeSpelling(field schemamodel.Field) pgtypename.Spelling {
 	return pgtypename.Spelling{Text: field.Type, SQL: field.TypeRawSQL}
 }
 
+// DeclaredTypeNames are the names of the types databases declare, as a column's
+// type resolves them.
+func DeclaredTypeNames(databases ...*schemamodel.Database) pgtypename.Declared {
+	var types pgtypename.Declared
+	for _, database := range databases {
+		types = append(types, postgresTypes(DeclaredUserTypes{Enums: database.Enums, Defined: schemaext.DefinedTypes(database.FeatureObjects)})...)
+	}
+	return types
+}
+
 // postgresTypes are the names of declared, as a column's type resolves them.
 func postgresTypes(declared DeclaredUserTypes) pgtypename.Declared {
 	types := make(pgtypename.Declared, 0, len(declared.Enums)+len(declared.Defined))

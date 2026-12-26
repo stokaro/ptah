@@ -32,7 +32,6 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/collatedkey"
 	"ptah.run/internal/mysqlindex"
-	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/routineext"
 	routinebuiltin "ptah.run/internal/routineext/builtin"
 	"ptah.run/internal/schemaprep"
@@ -157,9 +156,6 @@ func fieldFromColumn(column *ast.ColumnNode, structName, sourcePlatform string) 
 	// varchar(20) becomes NVARCHAR(20) (stokaro/ptah#7372), and a ClickHouse
 	// file's JSON a String ([takeOwnTypeNames]).
 	field.TypeIsDeclaredText = column.TypeIsDeclaredText && strings.TrimSpace(column.Type) != ""
-	if factsOf(sourcePlatform).createdTypeNames {
-		field.Type = pgtypename.Folded(field.Type)
-	}
 
 	// PostgreSQL identity columns are implicitly NOT NULL, even when the SQL
 	// omits that clause. Preserve the server semantics in desired-state diffs.
@@ -666,8 +662,23 @@ func toDatabase(
 	// A PostgreSQL trigger renders as a function plus a trigger; recombine the
 	// pair so the function is not also carried as a standalone object.
 	adoptTriggerFunctions(&database)
+	settleCreatedTypeNames(&database, document.base, sourcePlatform)
 
 	return database, nil
+}
+
+// settleCreatedTypeNames writes the type of a column so that the model reads it
+// as the server does, where the document declares types that differ in letter
+// case alone. Every other type stays as the document states it, and the plan
+// writes it that way; see [pgtypename.Declared.FromSQL].
+func settleCreatedTypeNames(database, base *schemamodel.Database, sourcePlatform string) {
+	if !factsOf(sourcePlatform).createdTypeNames {
+		return
+	}
+	declared := schemaprep.DeclaredTypeNames(declaringDatabases(database, base)...)
+	for i := range database.Fields {
+		database.Fields[i].Type = declared.FromSQL(database.Fields[i].Type)
+	}
 }
 
 // appendStatement folds one parsed statement into the database being built.
