@@ -63,3 +63,29 @@ func TestSchemaApplyReadsWhatPsqlReadsE2E(t *testing.T) {
 		})
 	}
 }
+
+// TestSchemaApplyKeepsTheValuesOfANamedColumnE2E creates views with a column
+// list over expressions whose last word belongs to them, and reads the values.
+// The server prints a view back without complaint whatever the list was
+// rewritten to, so only the rows say whether the expression is whole.
+func TestSchemaApplyKeepsTheValuesOfANamedColumnE2E(t *testing.T) {
+	c := qt.New(t)
+	const schema = `CREATE TABLE docs (id integer PRIMARY KEY, w numeric, body text);
+CREATE VIEW values_of (grams, small, object, form, week) AS
+SELECT w * 1.5e3, w * 1.e-1, body IS JSON OBJECT, body IS NFC NORMALIZED, DATE '2020-01-01' + INTERVAL '1' DAY FROM docs;
+`
+	target := newHeldStateTarget(c, "")
+	apply := []string{"schema", "apply", "--db-url", target.url, "--auto-approve", "--schema-file", target.schemaFile(c, schema)}
+
+	target.ptah(c, apply...)
+	_, err := target.db.ExecContext(c.Context(), `INSERT INTO docs VALUES (1, 2, '[1]')`)
+
+	c.Assert(err, qt.IsNil)
+	var grams, small string
+	var object, form bool
+	var week sql.NullTime
+	c.Assert(target.db.QueryRowContext(c.Context(), "SELECT grams::bigint, round(small, 1), object, form, week FROM values_of").
+		Scan(&grams, &small, &object, &form, &week), qt.IsNil)
+	c.Assert([]any{grams, small, object, form, week.Time.Format("2006-01-02")}, qt.DeepEquals, []any{"3000", "0.2", false, true, "2020-01-02"})
+	c.Assert(target.ptah(c, apply...), qt.Contains, "Schema is synced, no changes to be made.")
+}
