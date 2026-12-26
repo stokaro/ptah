@@ -60,6 +60,11 @@ var ErrEmbeddingConflict = errors.New("embedding state changed after it was read
 // carries, and drops storage only when it can prove the storage belongs to the
 // generation the request names. Diagnostics name objects and a reason, and
 // carry no row content, vector, filter or credential.
+//
+// PrepareEmbeddingTarget also refuses, with NOT_OWNED and before changing
+// anything, a column that holds values in a row with no recorded generation:
+// somebody else wrote them, and a backfill would replace them.
+// MeasureEmbedding names the same condition among its refusals.
 type EmbeddingStore interface {
 	PrepareEmbeddingStore(context.Context, *protocol.PrepareEmbeddingStoreRequest) (*protocol.EmbeddingWriteResult, error)
 	ReadEmbeddingState(context.Context, *protocol.ReadEmbeddingStateRequest) (*protocol.EmbeddingState, error)

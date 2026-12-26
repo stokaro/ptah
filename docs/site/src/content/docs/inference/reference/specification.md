@@ -58,6 +58,11 @@ way, at the top of the file.
 | `version_field` | yes | | The column the strategy reads, where it needs one. |
 | `mutable` | no | **yes** | Whether the source changes during the run. |
 
+`filter` is SQL that the database runs. `ptah inference plan` runs it to count
+the rows in scope, in a read-only transaction on PostgreSQL. The `inference_plan`
+agent tool never runs it and reports those rows as not counted; see [Security and
+data boundaries](../../concepts/security-and-data-boundaries/).
+
 `filter` narrows both halves of the run, and the second half is worth stating.
 The backfill scans only rows the condition matches, and catch-up rereads a
 changed row through the same condition — so a row that stops matching is
@@ -185,7 +190,7 @@ not another copy of it.
 | --- | --- | --- | --- |
 | `schema` | yes | | The schema the target table is in. |
 | `table` | yes | **yes** | The table the vectors go on. |
-| `column` | yes | **yes** | The vector column. Two generations need two columns. |
+| `column` | yes | **yes** | The vector column. Two generations need two columns, and a column that already holds vectors Ptah did not write is [refused](../commands/#prepare). |
 | `representation` | yes | **yes** | `vector`, `halfvec`, or `sparsevec` on PostgreSQL; `float` on YDB. |
 | `metric` | yes | **yes** | `cosine`, `l2`, or `inner_product`. |
 | `index_method` | yes | | `hnsw` or `ivfflat` on PostgreSQL; `vector_kmeans_tree` on YDB. Omit for no index. |

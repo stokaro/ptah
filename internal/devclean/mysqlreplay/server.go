@@ -35,8 +35,9 @@ func mysqlServerWideOperation(stmt string, tokens []lexer.Token) string {
 	case "CREATE", "ALTER", "DROP":
 		// A statement Read cannot read is refused before this is asked; see
 		// [rejectUnreadableDefinition].
-		if definition, ok, _ := mysqlstored.Read(stmt, tokens); ok && definition.Body() {
-			if definition.Kind == mysqlstored.Event {
+		if definition, ok, _ := mysqlstored.Read(stmt, tokens); ok {
+			// A view lifts nothing, whatever its DEFINER clause names.
+			if !definition.Body() || definition.Kind == mysqlstored.Event {
 				return ""
 			}
 			return first + " executable stored body"

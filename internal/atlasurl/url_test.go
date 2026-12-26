@@ -766,6 +766,78 @@ func TestWithDatabaseName_KeepsTheMySQLForm(t *testing.T) {
 	}
 }
 
+// TestWithDatabaseName_SelectsTheDatabaseTheDriverReads renames a database a
+// URL names in a query parameter, which the driver lets override the path. A
+// renamed URL that still selected it would run an isolated test case in the
+// database the caller named (stokaro/ptah#8919).
+func TestWithDatabaseName_SelectsTheDatabaseTheDriverReads(t *testing.T) {
+	tests := []struct {
+		name   string
+		rawURL string
+		want   string
+	}{
+		{
+			name:   "PostgreSQL dbname",
+			rawURL: "postgres://u@h:5432/?dbname=app&sslmode=disable",
+			want:   "postgres://u@h:5432/scratch?sslmode=disable",
+		},
+		{
+			name:   "PostgreSQL database",
+			rawURL: "postgresql://u@h/?database=app",
+			want:   "postgresql://u@h/scratch",
+		},
+		{
+			name:   "PostgreSQL dbname beside a path",
+			rawURL: "postgres://h/app?sslmode=disable&dbname=other&database=third",
+			want:   "postgres://h/scratch?sslmode=disable",
+		},
+		{
+			name:   "PostgreSQL percent-encoded key",
+			rawURL: "postgres://h/?db%6Eame=app&options=-c+work_mem%3D4MB",
+			want:   "postgres://h/scratch?options=-c+work_mem%3D4MB",
+		},
+		{
+			name:   "CockroachDB",
+			rawURL: "cockroachdb://root@h:26257/?dbname=app",
+			want:   "cockroachdb://root@h:26257/scratch",
+		},
+		{
+			name:   "YugabyteDB",
+			rawURL: "yugabytedb://h:5433/defaultdb?database=app",
+			want:   "yugabytedb://h:5433/scratch",
+		},
+		{
+			name:   "ClickHouse database",
+			rawURL: "clickhouse://h:9000/app?database=other&dial_timeout=1s",
+			want:   "clickhouse://h:9000/scratch?dial_timeout=1s",
+		},
+		{
+			name:   "SQL Server database",
+			rawURL: "sqlserver://sa@h/INSTANCE?database=app",
+			want:   "sqlserver://sa@h/INSTANCE?database=scratch",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := atlasurl.WithDatabaseName(test.rawURL, "scratch")
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.Equals, test.want)
+			// The comparison reads each URL as its driver does, so it says
+			// what the renamed one selects.
+			same, err := atlasurl.SameDatabaseEndpoint(got, test.want)
+			c.Assert(err, qt.IsNil)
+			c.Assert(same, qt.IsTrue)
+			original, err := atlasurl.SameDatabaseEndpoint(got, test.rawURL)
+			c.Assert(err, qt.IsNil)
+			c.Assert(original, qt.IsFalse)
+		})
+	}
+}
+
 func TestSchemeDialectMatches_HappyPath(t *testing.T) {
 	tests := []struct {
 		name          string

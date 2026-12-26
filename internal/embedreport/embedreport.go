@@ -16,6 +16,7 @@ package embedreport
 
 import (
 	"context"
+	"strings"
 
 	"ptah.run/internal/embedbackend"
 	"ptah.run/internal/embedcatchup"
@@ -183,11 +184,12 @@ func (p Plan) Runnable() bool {
 // BuildPlan resolves a specification against a live database.
 //
 // It measures what it can and says so when it cannot. Nothing is created and
-// nothing is written.
+// nothing is written. The options say whether the specification's SQL may run.
 func BuildPlan(
 	ctx context.Context, backend embedbackend.Backend, loaded embedspec.Loaded, current string,
+	options embedbackend.MeasureOptions,
 ) (Plan, error) {
-	inputs, err := planInputs(ctx, backend, loaded, current)
+	inputs, err := planInputs(ctx, backend, loaded, current, options)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -220,11 +222,12 @@ func BuildPlan(
 // planInputs measures what it can and reports what it cannot.
 func planInputs(
 	ctx context.Context, backend embedbackend.Backend, loaded embedspec.Loaded, current string,
+	options embedbackend.MeasureOptions,
 ) (embedplan.Inputs, error) {
 	spec := loaded.Spec
 	facts := configuredFacts(loaded)
 
-	measured, err := backend.Measure(ctx, spec)
+	measured, err := backend.Measure(ctx, spec, options)
 	if err != nil {
 		return embedplan.Inputs{}, err
 	}
@@ -246,6 +249,7 @@ func planInputs(
 		SourceMutable:        loaded.Source.Mutable,
 		ConsistencyMode:      string(loaded.Mode),
 		EstimatedRows:        measured.Rows,
+		RowsUncountedReason:  uncountedReason(spec, measured, options),
 		Capabilities:         measured.Capabilities,
 		Refusals:             refusals,
 		// Planning reads. The permission a plan needs is the one it has by
@@ -253,6 +257,18 @@ func planInputs(
 		// would be a check with nothing behind it.
 		Permissions: map[string]bool{"inference:plan": true},
 	}, nil
+}
+
+// uncountedReason says why a filtered source was not counted, and nothing when
+// the count was taken or failed for another reason.
+func uncountedReason(
+	spec embedgen.Spec, measured embedbackend.Measurement, options embedbackend.MeasureOptions,
+) string {
+	if options.RunFilter || measured.Rows >= 0 || !measured.SourceExists || strings.TrimSpace(spec.Source.Filter) == "" {
+		return ""
+	}
+	return "source.filter is SQL text from the specification and was not run, " +
+		"so the rows in scope were not counted; `ptah inference plan` counts them"
 }
 
 // configuredFacts are the answers the specification gives on its own.

@@ -169,6 +169,15 @@ func (p *Provider) MeasureEmbedding(ctx context.Context, request *protocol.Measu
 		// and that is not a plan that cannot run.
 		measured.TargetTableExists = targetExists || spec.GetTarget().GetLayout() == protocol.EmbeddingTarget_OWN_TABLE
 		_, measured.TargetColumnExists = find(targetColumns, spec.GetTarget().GetColumn())
+		if targetExists && spec.GetTarget().GetLayout() != protocol.EmbeddingTarget_OWN_TABLE {
+			refusal, err := foreignValues(ctx, connection, target, targetColumns, spec.GetTarget().GetColumn())
+			if err != nil {
+				return err
+			}
+			if refusal != nil {
+				measured.Refusals = append(measured.Refusals, refusal.GetMessage())
+			}
+		}
 		source, _ := tableName(spec.GetSource().GetTable())
 		columns, exists, err := describeTable(ctx, connection, source)
 		if err != nil || !exists {
@@ -241,6 +250,14 @@ func (p *Provider) PrepareEmbeddingTarget(ctx context.Context, request *protocol
 			refusal = keyRefusal
 			return errRefused
 		}
+		if create && spec.GetTarget().GetLayout() != protocol.EmbeddingTarget_OWN_TABLE {
+			if refusal, err = occupiedColumns(ctx, connection, spec); err != nil {
+				return err
+			}
+			if refusal != nil {
+				return errRefused
+			}
+		}
 		if spec.GetTarget().GetLayout() == protocol.EmbeddingTarget_OWN_TABLE {
 			refusal, err = prepareOwnedTable(ctx, connection, spec, key, create)
 		} else {
@@ -256,8 +273,8 @@ func (p *Provider) PrepareEmbeddingTarget(ctx context.Context, request *protocol
 
 // prepareColumns adds the generation's five columns to the target table, or
 // checks that they are there. A column of the right name and another type is
-// refused rather than written into, and so is a column that holds another
-// generation's vectors.
+// refused rather than written into, and so are a column that holds values no
+// generation recorded and one that holds another generation's vectors.
 func prepareColumns(ctx context.Context, connection *sql.Conn, spec *protocol.EmbeddingSpec, create bool) (*protocol.EmbeddingRefusal, error) {
 	table, _ := tableName(spec.GetTarget().GetTable())
 	columns, exists, err := describeTable(ctx, connection, table)
@@ -295,6 +312,44 @@ func prepareColumns(ctx context.Context, connection *sql.Conn, spec *protocol.Em
 		return nil, err
 	}
 	return refused(protocol.EmbeddingRefusal_NOT_OWNED, fmt.Sprintf("column %s on %s holds another generation", column, table)), nil
+}
+
+// occupiedColumns refuses a target table whose columns of these names hold
+// values no generation recorded. A table that is not there is another refusal.
+func occupiedColumns(ctx context.Context, connection *sql.Conn, spec *protocol.EmbeddingSpec) (*protocol.EmbeddingRefusal, error) {
+	table, _ := tableName(spec.GetTarget().GetTable())
+	columns, exists, err := describeTable(ctx, connection, table)
+	if err != nil || !exists {
+		return nil, err
+	}
+	return foreignValues(ctx, connection, table, columns, spec.GetTarget().GetColumn())
+}
+
+// foreignValues refuses a column that holds a value in a row no generation
+// recorded. The host records the generation with everything it writes, so
+// somebody else wrote it, and writing this generation would replace it.
+func foreignValues(ctx context.Context, connection *sql.Conn, table string, columns []columnInfo, column string) (*protocol.EmbeddingRefusal, error) {
+	_, recorded := find(columns, column+generationSuffix)
+	for _, name := range []string{column, column + inputHashSuffix, column + versionSuffix, column + stateSuffix} {
+		if _, found := find(columns, name); !found {
+			continue
+		}
+		// #nosec G202 -- the names are quoted.
+		query := "SELECT 1 FROM " + quote(table) + " WHERE " + quote(name) + " IS NOT NULL"
+		if recorded {
+			query += " AND " + quote(column+generationSuffix) + " IS NULL"
+		}
+		var found int
+		switch err := connection.QueryRowContext(ctx, query+" LIMIT 1").Scan(&found); {
+		case errors.Is(err, sql.ErrNoRows):
+			continue
+		case err != nil:
+			return nil, err
+		}
+		return refused(protocol.EmbeddingRefusal_NOT_OWNED, fmt.Sprintf(
+			"column %s on %s holds values with no recorded generation: give this generation its own column", name, table)), nil
+	}
+	return nil, nil
 }
 
 // ownedColumns are an owned table's columns in the order it declares them:

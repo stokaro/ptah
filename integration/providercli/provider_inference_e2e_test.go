@@ -394,6 +394,27 @@ func TestInferenceOnAProviderEngineRefusalsE2E(t *testing.T) {
 	c.Assert(f.columns(c, "articles"), qt.DeepEquals, []string{"id", "title", "body", "updated_at"})
 }
 
+// TestInferenceOnAProviderEngineRefusesAColumnTheApplicationFillsE2E is
+// stokaro/ptah#8921 on a provider engine: the plan names a column the
+// application already fills, and prepare refuses it before adding anything.
+func TestInferenceOnAProviderEngineRefusesAColumnTheApplicationFillsE2E(t *testing.T) {
+	c := qt.New(t)
+	f := newInferenceFixture(c)
+	f.exec(c, "ALTER TABLE articles ADD COLUMN embedding BLOB")
+	f.exec(c, "UPDATE articles SET embedding = x'0102' WHERE id = 3")
+	spec := f.writeSpec(c, inferenceSpec{column: "embedding", revision: "1"})
+	refusal := "column embedding on articles holds values with no recorded generation"
+
+	planned, code := f.run(c, "plan", spec)
+	c.Assert(code, qt.Not(qt.Equals), 0)
+	c.Assert(planned, qt.Contains, "blocked: "+refusal)
+	prepared, code := f.run(c, "prepare", spec, "--run-id", "occupied")
+	c.Assert(code, qt.Not(qt.Equals), 0)
+	c.Assert(prepared, qt.Contains, refusal)
+
+	c.Assert(f.columns(c, "articles"), qt.DeepEquals, []string{"id", "title", "body", "updated_at", "embedding"})
+}
+
 // TestInferenceOnAProviderEngineVerifiesAPreparedTargetE2E is a prepare run
 // again after the storage it created lost a column: the run is recorded, so
 // the second prepare is a retry, and a retry is accepted only when the

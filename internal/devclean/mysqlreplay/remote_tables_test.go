@@ -41,6 +41,11 @@ func TestGuard_RemoteTable_FailurePath(t *testing.T) {
 		{name: "conditional compound", statement: "IF 1 THEN ALTER TABLE t CONNECTION='server/t'; END IF", operation: "CONNECTION table option"},
 		{name: "partition engine", statement: "CREATE TABLE t (id INT) PARTITION BY RANGE(id) (PARTITION p0 VALUES LESS THAN (10) ENGINE=SPIDER)", operation: "SPIDER storage engine"},
 		{name: "added partition", statement: "ALTER TABLE t ADD PARTITION (PARTITION p1 VALUES LESS THAN (20) ENGINE=SPIDER)", operation: "SPIDER storage engine"},
+		{name: "after a generated column", statement: "ALTER TABLE t ADD COLUMN n INT AS (id + 1), ENGINE=FEDERATED", operation: "FEDERATED storage engine"},
+		{name: "after a full-text parser", statement: "ALTER TABLE t ADD FULLTEXT INDEX ft (b) WITH PARSER ngram, ENGINE=FEDERATED", operation: "FEDERATED storage engine"},
+		{name: "after a referenced table named as", statement: "ALTER TABLE t ADD FOREIGN KEY (id) REFERENCES ptah_dev.as (id), ENGINE=FEDERATED", operation: "FEDERATED storage engine"},
+		{name: "after system versioning", statement: "CREATE TABLE t (id INT) WITH SYSTEM VERSIONING ENGINE=CONNECT", operation: "CONNECT storage engine"},
+		{name: "partitioning after an added column", statement: "ALTER TABLE t ADD COLUMN n INT PARTITION BY HASH(id) (PARTITION p0 ENGINE=SPIDER)", operation: "SPIDER storage engine"},
 	}
 	for _, dialect := range []string{"mysql", "mariadb"} {
 		for _, test := range tests {
@@ -75,6 +80,8 @@ func TestGuard_RemoteTable_HappyPath(t *testing.T) {
 		{name: "column renamed", statement: "ALTER TABLE t CHANGE COLUMN engine federated INT"},
 		{name: "renamed without column keyword", statement: "ALTER TABLE t CHANGE engine federated INT, ENGINE=InnoDB"},
 		{name: "select expression", statement: "CREATE TABLE t AS SELECT engine = federated AS connected FROM source"},
+		{name: "query after a WITH", statement: "CREATE TABLE t AS WITH c AS (SELECT connection FROM source) SELECT * FROM c"},
+		{name: "TABLE query of a table named connection", statement: "CREATE TABLE t AS TABLE connection"},
 		{name: "partition expression", statement: "CREATE TABLE t (engine INT, federated INT) PARTITION BY HASH(engine = federated) PARTITIONS 2"},
 	}
 	for _, dialect := range []string{"mysql", "mariadb"} {

@@ -256,7 +256,8 @@ func registerReadTools(server *mcp.Server, session *agentapi.Session) {
 			"configured databases: the steps, what blocks them, what each answer rests on and " +
 			"where it came from, and what text would leave the database for the embedding " +
 			"endpoint. Reads catalogs and run state; creates nothing and writes nothing. " +
-			"Returns no source rows and no vectors.",
+			"Returns no source rows and no vectors. Runs no SQL from the specification, " +
+			"so the rows of a source with a source.filter are reported as not counted.",
 		Annotations: readOnly(true),
 	}, wrap(session.InferencePlan))
 
