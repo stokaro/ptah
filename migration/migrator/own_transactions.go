@@ -385,7 +385,7 @@ func (m *Migrator) applyUpMigrationOwnTransactions(
 		if err != nil {
 			return err
 		}
-		if err := scoped.restoreSessionPrefix(ctx, migration, MigrationDirectionUp, plan.resumeFrom, run); err != nil {
+		if err := scoped.restoreSessionPrefix(ctx, migration, MigrationDirectionUp, plan.resumeFrom, plan.resumeFrom-1, run); err != nil {
 			failure := fmt.Errorf("failed to restore session state for migration %d: %w", m.versionText(migration.Version), err)
 			return scoped.restoreTimeoutsAfterFailure(ctx, migration.Version, restoreTimeouts, failure)
 		}
@@ -612,7 +612,7 @@ func (m *Migrator) commitOneQueryEnd(
 		return failed("before", err)
 	}
 	if err := session.finish(ctx); err != nil {
-		return failed("commit", markedStatementFailure(ctx, &failedCommitError{statements: total, err: err}))
+		return failed("commit", markedStatementFailure(ctx, m.conn, first, &failedCommitError{statements: total, err: err}))
 	}
 	checkpoint := StatementEvent{Statement: first, Index: total, Total: total}
 	if err := m.checkpointMigrationRevision(ctx, migration, startedAt, checkpoint, direction); err != nil {
@@ -635,30 +635,30 @@ func (e *endOfQueryCommitError) Error() string { return e.err.Error() }
 
 func (e *endOfQueryCommitError) Unwrap() error { return e.err }
 
-// unknownOutcomeError refuses to resume a migration whose interrupted run left
-// the outcome of statement, a 1-based index, unknown.
+// unknownOutcomeError refuses to resume a migration whose last run left the
+// outcome of statement, a 1-based index, unknown.
 type unknownOutcomeError struct {
 	// version is the revision's version as [MigrationRevision.VersionLabel]
 	// names it.
-	version   string
-	statement int
-	// runner is the runner the repair it names needs for the body.
-	runner repaircommand.Runner
-	// selection makes the repair it names read this directory and table.
-	selection repaircommand.Selection
+	failed repaircommand.FailedStatement
 	// surface is the binary the caller ran, which says who runs the repair.
 	surface clisurface.Surface
 }
 
 func (e *unknownOutcomeError) Error() string {
+	if e.failed.Unsaid {
+		return fmt.Sprintf(
+			"migration %s cannot resume automatically: the error of the statement that failed does not say whether it took "+
+				"effect, and the revision does not say what the database kept; inspect the database: %s%s",
+			e.failed.Version, e.failed.Endings(), e.surface.RepairNote())
+	}
 	return fmt.Sprintf(
-		"migration %s cannot resume automatically: the outcome of statement %d is unknown after an interrupted run; "+
-			"inspect the database, then use %s%s",
-		e.version, e.statement, repaircommand.Reconciled(e.version, e.runner, e.selection), e.surface.RepairNote())
+		"migration %s cannot resume automatically: the outcome of statement %d is unknown; inspect the database: %s%s",
+		e.failed.Version, e.failed.Index, e.failed.Endings(), e.surface.RepairNote())
 }
 
 // rollbackLeftUnknownResumeError refuses to resume a migration whose transaction
-// rolled back and left statements in place that no count describes.
+// rolled back and may have left statements in place that no count describes.
 type rollbackLeftUnknownResumeError struct {
 	// version is the revision's version as [MigrationRevision.VersionLabel]
 	// names it.
@@ -673,9 +673,11 @@ type rollbackLeftUnknownResumeError struct {
 
 func (e *rollbackLeftUnknownResumeError) Error() string {
 	return fmt.Sprintf(
-		"migration %s cannot resume automatically: the rollback of its transaction left some statements in place and "+
-			"undid others; inspect the database, then use %s%s",
-		e.version, repaircommand.Reconciled(e.version, e.runner, e.selection), e.surface.RepairNote())
+		"migration %s cannot resume automatically: the rollback of its transaction may have left some statements in "+
+			"place; inspect the database, then use %s to run the migration again if nothing of it stayed, or %s once you "+
+			"have finished it yourself%s",
+		e.version, repaircommand.Repair(e.version, " --resume-from 1 --force", e.runner, e.selection),
+		repaircommand.Reconciled(e.version, e.runner, e.selection), e.surface.RepairNote())
 }
 
 // describeUnknownOutcome rewrites a refusal to resume after an unknown outcome
@@ -690,7 +692,7 @@ func (e *rollbackLeftUnknownResumeError) Error() string {
 // migrations status` prints names for the same row.
 func (r ownTransactionRun) describeUnknownOutcome(err error, migration *Migration, total int) error {
 	unknown, ok := errors.AsType[*unknownOutcomeError](err)
-	if !ok || !migration.ownTransactions || unknown.statement < 1 {
+	if !ok || !migration.ownTransactions || unknown.failed.Index < 1 {
 		return err
 	}
 	rest := func(from int) string {
@@ -700,15 +702,15 @@ func (r ownTransactionRun) describeUnknownOutcome(err error, migration *Migratio
 		return fmt.Sprintf("run statements %d to %d by hand", from, total)
 	}
 	// The repair ends each message, so the note on who runs it follows it.
-	record := repaircommand.Reconciled(unknown.version, unknown.runner, unknown.selection) + unknown.surface.RepairNote()
-	first := unknown.statement - 1
+	record := repaircommand.Reconciled(unknown.failed.Version, unknown.failed.Runner, unknown.failed.Selection) + unknown.surface.RepairNote()
+	first := unknown.failed.Index - 1
 	closing, inside := r.transactions.Closing(first)
 	if opened, _ := r.transactions.Opening(first); !inside || opened != first {
 		return fmt.Errorf(
-			"migration %s cannot resume automatically: the outcome of statement %d is unknown after an interrupted "+
-				"run; inspect the database: if it took effect, %s; if it did not, %s; then record the migration applied "+
+			"migration %s cannot resume automatically: the outcome of statement %d is unknown; "+
+				"inspect the database: if it took effect, %s; if it did not, %s; then record the migration applied "+
 				"with %s",
-			unknown.version, unknown.statement, rest(unknown.statement+1), rest(unknown.statement), record)
+			unknown.failed.Version, unknown.failed.Index, rest(unknown.failed.Index+1), rest(unknown.failed.Index), record)
 	}
 	commit := fmt.Sprintf("the COMMIT at statement %d", closing+1)
 	if closing >= total {
@@ -717,9 +719,9 @@ func (r ownTransactionRun) describeUnknownOutcome(err error, migration *Migratio
 	last := min(closing+1, total)
 	return fmt.Errorf(
 		"migration %s cannot resume automatically: statements %d to %d commit together, and whether %s took effect "+
-			"is unknown after an interrupted run; inspect the database: if they committed, %s; if they did not, %s; "+
+			"is unknown; inspect the database: if they committed, %s; if they did not, %s; "+
 			"then record the migration applied with %s",
-		unknown.version, first+1, last, commit, rest(last+1), rest(first+1), record)
+		unknown.failed.Version, first+1, last, commit, rest(last+1), rest(first+1), record)
 }
 
 // committedProgressFailure is a failure with how many of the body's
@@ -731,6 +733,9 @@ func (r ownTransactionRun) describeUnknownOutcome(err error, migration *Migratio
 type committedProgressFailure struct {
 	err     error
 	applied int
+	// tookBack says the statement that stopped the body ran in a transaction
+	// of the body, which the rollback took back.
+	tookBack bool
 }
 
 func (e *committedProgressFailure) Error() string { return e.err.Error() }
@@ -753,11 +758,12 @@ func (m *Migrator) ownTransactionFailure(ctx context.Context, version int64, err
 		return errors.Join(err, rollbackErr)
 	}
 	applied := ownTransactionApplied(err, blocks, stopped)
-	failure := &committedProgressFailure{err: err, applied: applied}
+	failure := &committedProgressFailure{err: err, applied: applied, tookBack: open && rollbackErr == nil}
 	if rollbackErr != nil {
 		return errors.Join(failure, rollbackErr)
 	}
-	if applied > 0 || migrationAppliedFloor(ctx) > 0 || ctx.Err() != nil || statementOutcomeUnknown(err) {
+	if applied > 0 || migrationAppliedFloor(ctx) > 0 || ctx.Err() != nil || statementOutcomeUnknown(err) ||
+		m.failedStatementRemains(failure, MigrationTxModeNone) == remainsPart {
 		return failure
 	}
 	return &migrationTransactionRolledBackError{version: version, cause: failure}

@@ -1552,8 +1552,10 @@ reports the provider's reason. When the answer is lost again, the revision
 stays of unknown outcome, with the new reason. A provider refuses any rerun
 that could repeat an effect. The repair refuses a resume from another unit, and
 `migrations up --allow-dirty` resumes no migration of unknown outcome: for one
-of the engine's format it names the repair. A SQL statement of unknown outcome
-is still reconciled by hand, as [Apply](../../versioned/apply/) describes.
+of the engine's format it names the repair. For a SQL statement of unknown
+outcome the operator inspects the database first, as
+[Repair a dirty revision state](../../versioned/maintain-history/#repair-a-dirty-revision-state)
+describes.
 
 ## Apply native operations
 

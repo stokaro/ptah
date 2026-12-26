@@ -140,7 +140,7 @@ func TestNoTransactionCrash_PersistsProgressBeforeObserver(t *testing.T) {
 		)
 		c.Assert(
 			mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 1}),
-			qt.ErrorMatches, `migration 1 has an unknown statement outcome.*omit --resume-from.*`,
+			qt.ErrorMatches, `migration 1 has an unknown outcome for statement 1 of 2, .* rerun with --force --resume-from 1 .*`,
 		)
 		c.Assert(noTransactionRevisionCount(c, conn), qt.Equals, int64(1))
 	})
@@ -168,7 +168,7 @@ func TestNoTransactionCrash_PersistsProgressBeforeObserver(t *testing.T) {
 
 		mig := migrator.NewMigrator(conn, noTransactionCrashProvider(c))
 		err := mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 1})
-		c.Assert(err, qt.ErrorMatches, `migration 1 has an unknown statement outcome.*omit --resume-from.*`)
+		c.Assert(err, qt.ErrorMatches, `migration 1 has an unknown outcome for statement 1 of 2, .* rerun with --force --resume-from 1 .*`)
 	})
 
 	t.Run("Atlas in-flight statement", func(t *testing.T) {
@@ -194,7 +194,7 @@ func TestNoTransactionCrash_PersistsProgressBeforeObserver(t *testing.T) {
 		mig := migrator.NewMigrator(conn, noTransactionCrashProvider(c)).
 			WithRevisionTableFormat(migrator.RevisionTableFormatAtlas)
 		err := mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 1})
-		c.Assert(err, qt.ErrorMatches, `migration 1 has an unknown statement outcome.*omit --resume-from.*`)
+		c.Assert(err, qt.ErrorMatches, `migration 1 has an unknown outcome for statement 1 of 2, .* rerun with --force --resume-from 1 .*`)
 	})
 
 	t.Run("Atlas down persists rollback progress", func(t *testing.T) {

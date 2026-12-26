@@ -115,6 +115,8 @@ func TestRecordErrorArguments(t *testing.T) {
 		{name: "a registry password before a digest", arg: "oci://bob:s3cret@ghcr.io/acme/app@" + digest, text: "got oci://bob:s3cret@ghcr.io/acme/app@" + digest, want: "got oci://bob:***@ghcr.io/acme/app@" + digest},
 		{name: "a web address with a path and a token", arg: "https://localhost:5009/a@b/schema.sql?token=s3cret", text: "got /a@b/schema.sql?token=s3cret", want: "got /a@b/schema.sql?token=***"},
 		{name: "a database password that starts as a port", arg: "postgres://bob:12/34567@db/app", text: "no database 34567@db/app", want: "no database ***@db/app"},
+		{name: "a gRPC password that starts as a port", arg: "grpcs://bob:12/s3cr%et@h/db", text: "got grpcs://bob:12/s3cr%et@h/db", want: "got grpcs://bob:***@h/db"},
+		{name: "a password in the address of an image", arg: "docker+postgres://bob:s3cr%et@host/ns/image:tag/dev", text: "got s3cr%et@host", want: "got ***@host"},
 		{name: "a database behind a socket", arg: "mysql+unix://bob:12/34567@/run/s.sock", text: "got 12/34567", want: "got ***"},
 		{name: "a scheme without its colon", arg: "oci//bob:s3cr%et@ghcr.io/acme", text: "got oci//bob:s3cr%et@ghcr.io/acme", want: "got oci//bob:***@ghcr.io/acme"},
 		{name: "an assignment of a word", arg: "key=backend", text: "no backend here", want: "no backend here"},
@@ -151,6 +153,9 @@ func TestRecordErrorArguments_KeepsAPath(t *testing.T) {
 		"file:///tmp/a:b@c/x.sql",
 		"s3://bucket/k:ey@v1",
 		"atlas://acme/app:v1@prod",
+		"docker+postgres://localhost:5009/acme/app:v1@" + digest + "/dev",
+		"--dev-url=docker+mysql://localhost:5009/acme/app:8@1/dev",
+		"https://host/schema.sql?contact=me@corp.com",
 	}
 	for _, argument := range arguments {
 		t.Run(argument, func(t *testing.T) {
@@ -159,7 +164,7 @@ func TestRecordErrorArguments_KeepsAPath(t *testing.T) {
 
 			dburldisplay.RecordErrorArguments(ctx, []string{"pull", argument})
 
-			for _, text := range []string{"got " + argument, "no such table: acme.orders", "column app:b", "b@c/x.sql and ey@v1 and 5009"} {
+			for _, text := range []string{"got " + argument, "no such table: acme.orders", "column app:b", "b@c/x.sql and ey@v1 and 5009 for me@corp.com"} {
 				c.Assert(dburldisplay.RedactRecordedText(ctx, text), qt.Equals, text)
 			}
 		})

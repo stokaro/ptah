@@ -182,11 +182,11 @@ func (p DownPlan) RevisionBodyStatements(revision migrator.MigrationRevision) (c
 	return p.mig.RevisionBodyStatements(revision)
 }
 
-// RevisionFailedStatementRunsSeveral is
-// [migrator.Migrator.RevisionFailedStatementRunsSeveral] for the migrator the
-// plan reverts with.
-func (p DownPlan) RevisionFailedStatementRunsSeveral(revision migrator.MigrationRevision) bool {
-	return p.mig.RevisionFailedStatementRunsSeveral(revision)
+// RevisionMayHaveCommittedPart is
+// [migrator.Migrator.RevisionMayHaveCommittedPart] for the migrator the plan
+// reverts with.
+func (p DownPlan) RevisionMayHaveCommittedPart(revision migrator.MigrationRevision) bool {
+	return p.mig.RevisionMayHaveCommittedPart(revision)
 }
 
 // ErrDownHistoryChanged reports a rollback whose applied history changed

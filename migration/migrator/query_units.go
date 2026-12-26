@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
+	"ptah.run/internal/ddltx"
 	"ptah.run/internal/migrationsplit"
 	"ptah.run/internal/migratorext"
 	"ptah.run/internal/migratorext/builtin"
@@ -133,6 +134,7 @@ func servicesFor(conn *dbschema.DatabaseConnection) migratorext.Services {
 	if _, provider := providerSplitter(conn); provider {
 		services.Checks = nil
 		services.RollbackSurvivors = nil
+		services.TransactionMark = nil
 		services.RollbackResidue = nil
 	}
 	if conn != nil && !conn.Info().Provider.IsZero() {
@@ -409,34 +411,35 @@ func (m *Migrator) runsQueriesOnTheirOwn() bool {
 }
 
 // effectiveTxMode is the mode a migration runs in on this target, given the
-// mode it resolved to.
+// mode it resolved to. Where the engine runs every statement on its own, as
+// ClickHouse and Oracle do (ddltx.AllStatementsDurable) and an engine whose
+// query units have no transaction to join does, a file's transaction would
+// hold nothing. Such a file runs the way `none` does, which marks each
+// statement before it runs and counts it after. Without the mark, a statement
+// that a lost connection cut off reads as one the server refused, and a retry
+// runs it a second time.
 func (m *Migrator) effectiveTxMode(mode MigrationTxMode) MigrationTxMode {
-	if mode == MigrationTxModeFile && m.runsQueriesOnTheirOwn() {
+	if mode == MigrationTxModeFile &&
+		(m.runsQueriesOnTheirOwn() || ddltx.AllStatementsDurable(ddltx.ClassOf(m.connectionDialect()))) {
 		return MigrationTxModeNone
 	}
 	return mode
 }
 
 // withRecordedStatementProgress installs what records a body's progress while
-// it runs outside a transaction: a mark before each statement, a checkpoint
-// after it, and on a target with units the committer that runs a unit that
-// changes data only together with its checkpoint in one transaction.
+// it runs outside a transaction: ledger, and on a target with units the
+// committer that runs a unit that changes data only together with its
+// checkpoint in one transaction.
 func (m *Migrator) withRecordedStatementProgress(
 	ctx context.Context,
+	ledger *statementLedger,
 	migration *Migration,
 	startedAt time.Time,
 	direction MigrationDirection,
 ) context.Context {
-	marks := m.marksOf(migration, direction)
-	ctx = withStatementProgressRecorder(
-		ctx,
-		func(ctx context.Context, event StatementEvent) error {
-			return m.markMigrationStatementInFlight(ctx, migration, startedAt, recordedAs(event, marks), direction)
-		},
-		func(ctx context.Context, event StatementEvent) error {
-			return m.checkpointMigrationRevision(ctx, migration, startedAt, event, direction)
-		},
-	)
+	ctx = context.WithValue(ctx, statementProgressRecorderContextKey{}, statementProgressHooks{
+		before: ledger.before, after: ledger.after, settle: ledger.settle,
+	})
 	grammar := m.grammar()
 	if !grammar.hasUnits() || m.conn.Writer().IsDryRun() {
 		return ctx

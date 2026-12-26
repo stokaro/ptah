@@ -39,10 +39,14 @@ func (m *Migrator) runTransactionalMigration(ctx context.Context, migration *Mig
 		return fail(err, fmt.Sprintf("failed to begin transaction for migration %d", m.versionText(migration.Version)))
 	}
 	txConn := body.WithExecutor(tx)
+	transaction, markErr := m.markTransaction(ctx, body, txConn)
 	rollback := func(err error, prefix string, stage bodyStage) error {
-		evidence := m.rollbackEvidence(ctx, body, err, sqlText, stage)
+		evidence := m.rollbackEvidence(ctx, transaction, err, sqlText, stage)
 		failure := migrationFailureAfterRollback(migration.Version, err, tx.Rollback(), tx)
 		return fail(m.withRollbackSurvivors(ctx, failure, evidence), prefix)
+	}
+	if markErr != nil {
+		return rollback(markErr, fmt.Sprintf("failed to begin transaction for migration %d", m.versionText(migration.Version)), bodyNotStarted)
 	}
 	restoreTimeouts, err := m.applyTimeoutsWithRestore(ctx, txConn, run.timeouts, timeoutScopeTransaction)
 	if err != nil {
@@ -59,6 +63,7 @@ func (m *Migrator) runTransactionalMigration(ctx context.Context, migration *Mig
 	executionCtx := scoped.withTransactionalProgressRecorder(held, txConn, migration, startedAt, run.direction)
 	executionCtx = scoped.withPostgresIndexObservation(executionCtx, txConn)
 	executionCtx = withStatementBound(executionCtx, txConn, run.timeouts)
+	executionCtx = m.withTransactionWatch(executionCtx, transaction, sqlText)
 	if err := run.execute(executionCtx, txConn, migrationExecutionTransactional); err != nil {
 		err = m.restoreTimeoutsAfterFailure(ctx, migration.Version, restoreTimeouts, err)
 		return rollback(err, fmt.Sprintf("%s %d", run.bodyFailure, m.versionText(migration.Version)), bodyStopped)
@@ -75,7 +80,7 @@ func (m *Migrator) runTransactionalMigration(ctx context.Context, migration *Mig
 	// Read ahead of the commit: a failed commit ends the transaction, and the
 	// session then reads the same as one the server ended before a schema
 	// statement.
-	evidence := m.rollbackEvidence(ctx, body, nil, sqlText, bodyFinished)
+	evidence := m.rollbackEvidence(ctx, transaction, nil, sqlText, bodyFinished)
 	if err := m.commitMigrationTransaction(tx, migration.body(run.direction)); err != nil {
 		failure := migrationFailureAfterCommit(migration.Version, err, tx)
 		return fail(m.withRollbackSurvivors(ctx, failure, evidence), fmt.Sprintf("failed to commit transaction for migration %d", m.versionText(migration.Version)))

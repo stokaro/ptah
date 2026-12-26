@@ -17,7 +17,6 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/dbschema"
 	"ptah.run/internal/dblock"
-	"ptah.run/internal/sensitivesql"
 )
 
 var lostMigrationLock = &dblock.LostError{Dialect: "ydb", Name: "ptah_migrate"}
@@ -139,8 +138,8 @@ func TestResumeStatementsOnSession_StopsWhenTheLockIsLost(t *testing.T) {
 	m := NewMigrator(conn, nil)
 	migration := CreateMigrationFromSQL(1, "a", "CREATE TABLE a (id INTEGER);", "DROP TABLE a;")
 
-	err := m.resumeStatementsOnSession(lostLockContext, migration, []string{"CREATE TABLE a (id INTEGER)"},
-		sensitivesql.Marks{}, 1, MigrationDirectionUp)
+	err := m.resumeStatementsOnSession(lostLockContext, migration, []string{"CREATE TABLE a (id INTEGER)"}, 1, 0,
+		MigrationDirectionUp)
 
 	c.Assert(err, qt.ErrorIs, error(lostMigrationLock))
 	c.Assert(sqliteTables(c, conn), qt.Equals, 0)

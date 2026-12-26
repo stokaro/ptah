@@ -799,8 +799,11 @@ published.
 
 Ptah searches the view queries and the release checks of a ClickHouse schema
 only, because another engine may have a function called `remote`. Name the engine
-with `--dialect`. Without it, a schema counts as ClickHouse when a table has a
-ClickHouse engine, or when it has no table.
+with `--dialect`. Without it, a schema counts as ClickHouse when a table has an
+engine that ClickHouse alone has, such as `TinyLog` or `MergeTree`, or when it has
+no table. `Memory`, `Merge` and `S3` are engines of MySQL or MariaDB too. When
+they are the only hint, Ptah reads a call only where a query names a table, after
+`FROM`, `JOIN` or `IN`, and MySQL has no function of these names there.
 
 Ptah does not search the rest of the schema: a password in a comment, a default
 value, a routine body or a declared row is published as written.

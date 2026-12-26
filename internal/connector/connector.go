@@ -125,7 +125,7 @@ type Service interface {
 	// OutsideTransaction reports whether the pinned session is provably
 	// outside any transaction, as its driver or its server says. Any failure
 	// to ask answers false.
-	OutsideTransaction(ctx context.Context, session *sql.Conn) bool
+	OutsideTransaction(ctx context.Context, session *sqlrunner.Conn) bool
 	// KeepDDLInTransaction prepares tx, a transaction that will be rolled
 	// back, so that DDL run inside it stays inside it.
 	KeepDDLInTransaction(ctx context.Context, tx *sql.Tx, info catalog.ServerInfo) error
@@ -394,7 +394,7 @@ func (Base) ReadOnlyTransaction(opts *sql.TxOptions) (*sql.TxOptions, string) { 
 func (Base) TransactionEnded(error) bool { return false }
 
 // OutsideTransaction answers false: nothing says the session is outside one.
-func (Base) OutsideTransaction(context.Context, *sql.Conn) bool { return false }
+func (Base) OutsideTransaction(context.Context, *sqlrunner.Conn) bool { return false }
 
 // KeepDDLInTransaction does nothing.
 func (Base) KeepDDLInTransaction(context.Context, *sql.Tx, catalog.ServerInfo) error { return nil }

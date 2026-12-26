@@ -26,7 +26,10 @@ func (m *Migrator) refuseBodyForItsMode(migration *Migration, direction Migratio
 		return nil
 	}
 	if own.mode == MigrationTxModeNone {
-		return m.validateNoTransactionSQL(migration, direction)
+		if err := m.validateNoTransactionSQL(migration, direction); err != nil {
+			return err
+		}
+		return m.refuseUnreadSQLNobodyAllowed(migration, direction)
 	}
 	if err := m.validateManagedTransactionSQL(migration, direction, own.mode); err != nil {
 		return err
@@ -50,13 +53,8 @@ func (m *Migrator) validateManagedTransactionSQL(
 	}
 	statements := splitSQLStatementsForConnection(m.conn, migrationSQLForDirection(migration, direction))
 	for i, statement := range statements {
-		if construct := txcontrol.UnreadDynamicSQL(statement, m.connectionDialect()); construct != "" {
-			return fmt.Errorf(
-				"migration %d cannot run tx-mode %s %s statement %d because its %s runs SQL that Ptah cannot read, "+
-					"which may control transaction state; write the SQL as one literal, or run the file without a "+
-					"transaction with -- atlas:txmode none",
-				m.versionText(migration.Version), mode, direction, i+1, construct,
-			)
+		if err := m.refuseUnreadStatement(migration, direction, mode, statement, i+1); err != nil {
+			return err
 		}
 		if !txcontrol.Controls(statement, m.connectionDialect()) {
 			continue
@@ -68,4 +66,52 @@ func (m *Migrator) validateManagedTransactionSQL(
 		)
 	}
 	return nil
+}
+
+// refuseUnreadStatement refuses a statement, the 1-based index of a body, that
+// runs SQL whose text exists only when it runs (txcontrol.UnreadDynamicSQL).
+func (m *Migrator) refuseUnreadStatement(
+	migration *Migration,
+	direction MigrationDirection,
+	mode MigrationTxMode,
+	statement string,
+	index int,
+) error {
+	construct := txcontrol.UnreadDynamicSQL(statement, m.connectionDialect())
+	if construct == "" {
+		return nil
+	}
+	return fmt.Errorf(
+		"migration %d cannot run tx-mode %s %s statement %d because its %s runs SQL that Ptah cannot read, "+
+			"which may control transaction state; write the SQL as one literal, or run the file without a "+
+			"transaction with -- atlas:txmode none",
+		m.versionText(migration.Version), mode, direction, index, construct,
+	)
+}
+
+// refuseUnreadSQL is [Migrator.refuseUnreadStatement] for every statement of a
+// body.
+func (m *Migrator) refuseUnreadSQL(migration *Migration, direction MigrationDirection, mode MigrationTxMode) error {
+	if !txcontrol.HasBlocks(m.connectionDialect()) || !migration.hasSQLExecutor(direction) {
+		return nil
+	}
+	for i, statement := range splitSQLStatementsForConnection(m.conn, migrationSQLForDirection(migration, direction)) {
+		if err := m.refuseUnreadStatement(migration, direction, mode, statement, i+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// refuseUnreadSQLNobodyAllowed is [Migrator.refuseUnreadSQL] for a body that
+// runs without a transaction although neither the file nor the run asked for
+// that: the engine has none to give (see [Migrator.effectiveTxMode]). A COMMIT
+// in SQL that Ptah cannot read keeps the part of the block before it when the
+// rest fails, so the author accepts that with an explicit `none`.
+func (m *Migrator) refuseUnreadSQLNobodyAllowed(migration *Migration, direction MigrationDirection) error {
+	mode, err := m.requestedTxMode(migration, direction)
+	if err != nil || mode == MigrationTxModeNone {
+		return err
+	}
+	return m.refuseUnreadSQL(migration, direction, mode)
 }

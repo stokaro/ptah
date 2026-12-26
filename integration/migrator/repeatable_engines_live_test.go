@@ -273,7 +273,7 @@ func oracleScratchAccountURL(c *qt.C, adminEngine dbtarget.Engine, prefix string
 	for _, statement := range []string{
 		"CREATE USER " + account + " IDENTIFIED BY ptah_password",
 		"ALTER USER " + account + " QUOTA UNLIMITED ON USERS",
-		"GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW TO " + account,
+		"GRANT CREATE SESSION, CREATE TABLE, CREATE TRIGGER, CREATE VIEW, CREATE PROCEDURE TO " + account,
 	} {
 		_, err := admin.ExecContext(context.Background(), statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("statement: %s", statement))
@@ -301,12 +301,16 @@ func withSessionVariable(c *qt.C, rawURL, name, value string) string {
 
 // migrator opens a migrator that loads the repeatable migrations of fsys, on a
 // connection of its own so a held lock is another session's.
-func (r *repeatableEngineTarget) migrator(c *qt.C, fsys fstest.MapFS) *migrator.Migrator {
+func (r *repeatableEngineTarget) migrator(
+	c *qt.C,
+	fsys fstest.MapFS,
+	options ...migrator.FSProviderOption,
+) *migrator.Migrator {
 	c.Helper()
 	conn, err := dbschema.ConnectToDatabase(context.Background(), r.url)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
-	mig, err := migrator.NewFSMigrator(conn, fsys, migrator.WithRepeatableMigrations())
+	mig, err := migrator.NewFSMigrator(conn, fsys, append(options, migrator.WithRepeatableMigrations())...)
 	c.Assert(err, qt.IsNil)
 	return mig
 }

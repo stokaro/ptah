@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"testing"
 
+	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 	qt "github.com/frankban/quicktest"
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -34,6 +35,26 @@ func TestUnknown_ConnectionBroke(t *testing.T) {
 		{name: "a broken pipe", err: fmt.Errorf("write: %w", syscall.EPIPE)},
 		{name: "a read timeout", err: &net.OpError{Op: "read", Net: "tcp", Err: timeoutError{}}},
 		{name: "go-sql-driver/mysql's broken connection", err: fmt.Errorf("query: %w", mysql.ErrInvalidConn)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(execoutcome.Unknown(test.err), qt.IsTrue)
+		})
+	}
+}
+
+// Each row is an error a server sent that says no more than a broken connection
+// does. [servercode.OutcomeOpen] has the whole list.
+func TestUnknown_ServerLeavesItOpen(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "statement_completion_unknown", err: &pgconn.PgError{Severity: "ERROR", Code: "40003"}},
+		{name: "UNKNOWN_STATUS_OF_INSERT", err: &clickhousedriver.Exception{Code: 319}},
+		{name: "TIMEOUT_EXCEEDED", err: fmt.Errorf("execute: %w", &clickhousedriver.Exception{Code: 159})},
+		{name: "a bad-connection hint beside it", err: errors.Join(driver.ErrBadConn, &pgconn.PgError{Code: "40003"})},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

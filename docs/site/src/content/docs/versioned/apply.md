@@ -718,6 +718,12 @@ is reported and the apply proceeds. `missing_migrations` and the
 `migrations status` report carry it either way, and `--exit-code` treats it as
 not up to date either way; only the apply is scoped.
 
+A missing file does not excuse an edited one. When an Atlas history has both,
+the apply refuses with `checksum mismatch` wherever the edit can be proven: the
+edited file sorts before every missing one, or the directory has no `atlas.sum`.
+The `atlas.sum` hash of a later file covers the missing file as well, so its
+hash changes even when nobody edited it, and the apply proceeds.
+
 Adoption is not scoped, whatever the format. `ptah project adopt --check
 --preflight` refuses a history whose directory cannot account for it, because
 after a takeover the history is native and a row with no file has nothing to be
@@ -839,9 +845,14 @@ document, the server details, the revision row and the
 part of it, so the values are taken out of its answer too. The names in front of
 the first value stay readable.
 
-A value is a string, a number, an argument of a call, or what a `PASSWORD` or
-`IDENTIFIED BY` clause gives, in double quotes or without quotes too. When Ptah
-finds no such value, it shows only the first words of the statement:
+A string, a number and an argument of a call are values. So is a word in double
+quotes or without quotes that one of these gives:
+
+- a `PASSWORD` clause, or an `IDENTIFIED` clause with `BY`, `AS` or `USING`;
+- an option whose name holds `password`, `secret`, `token` or `key`, with an `=`
+  or in an `OPTIONS` list, such as `SECRET = ...`.
+
+When Ptah finds no value, it shows only the first words of the statement:
 
 ```text illustration
 GRANT ***
@@ -852,6 +863,8 @@ GRANT ***
 - In the comments that open the file, with an empty line after them, it marks
   every statement of the file.
 - A statement without the comment is shown in full.
+- A secret without quotes in any other place is shown when the statement has a
+  value elsewhere. Write a secret as a string.
 - The migration file still holds the value. A project file can fill it in from
   the environment through a
   [template directory](../../atlas/project-config/#template-directory-data-source).
@@ -1187,7 +1200,9 @@ and pipelines share a directory:
   changed or unverifiable committed-prefix metadata, an edit that changed the
   file's statement count, or a dirty row for a migration whose file was rebased
   away. Legacy dirty rows without prefix metadata may resume only while their
-  full-file checksum still matches. Repairing an incomplete up row without
+  full-file checksum still matches. Over a corrected file the refusal names a
+  `repair --resume-from` with `--force`, which runs the rest of the file.
+  Repairing an incomplete up row without
   running its missing SQL requires `--force` after manual reconciliation.
 - **Version bound** (`--to-version`): apply pending migrations up to and
   including one exact version, and stop there. An approved plan names the
@@ -1557,10 +1572,13 @@ skips is only ever the prefix that really survived:
 
   [What a failed migration leaves](../../databases/distributed/#what-a-failed-migration-leaves)
   shows each shape on each engine.
-- Under `file` on Oracle, Ptah opens no transaction around the body. Oracle
-  commits before every schema statement, so each statement commits as it runs,
-  as under `none`, and `applied` counts the statements that ran before the one
-  that failed. Oracle does not support `all`.
+- On ClickHouse and Oracle, `file` runs a body the way `none` does. ClickHouse
+  has no transaction that holds a migration, and Oracle commits before every
+  schema statement. Ptah marks each statement before it runs and counts it
+  after, so `applied` counts the statements that ran before the one that
+  failed. A retry replays the session settings of those statements and
+  continues at the next one. An Oracle file whose block runs SQL that Ptah
+  cannot read still needs an explicit `none`. Neither engine supports `all`.
 - Under `file` on Spanner, Ptah opens no transaction around the body. Spanner's
   PostgreSQL interface refuses a schema statement inside an explicit
   transaction, so its [provider](../../extend/providers/spanner/) splits the
@@ -1594,14 +1612,14 @@ skips is only ever the prefix that really survived:
   already contains a same-named temporary table. It also rejects statements
   that directly reference the metadata relation, including through a
   schema-qualified name.
-  If a witness committed before a failing statement whose lack of side effects
-  cannot be proven, the row remains marked unknown and automatic retry stops for
-  manual inspection. On MySQL with InnoDB target tables, a server refusal of
-  `CREATE INDEX` or `CREATE UNIQUE INDEX` proves that the index was not created;
-  the dirty row records a failed statement without an unknown-outcome marker.
-  A lost server reply still leaves the outcome unknown. MariaDB keeps the
-  conservative unknown outcome for a refused index build. MySQL and MariaDB
-  do not support `all`.
+  If the server refuses a schema statement, the row records a failed statement
+  with the server's error, and a retry of the corrected file runs the rest. That
+  holds for a syntax error and for every statement the engine undoes in full.
+  MariaDB does not undo a statement that names several objects, such as
+  `DROP TABLE a, b`, or a `CREATE OR REPLACE`. After an error of one of these, or
+  of a maintenance statement such as `OPTIMIZE TABLE`, and after a lost server
+  reply, the outcome is unknown, and the automatic retry stops for manual
+  inspection. MySQL and MariaDB do not support `all`.
 
 Recorded progress therefore excludes transactional work that a rollback undid,
 while non-transactional mode retains work that no rollback could undo.
@@ -1619,11 +1637,61 @@ arrives after the statement was sent, and on YDB a transport error: the server
 may have applied the statement and lost the way to say so. A refusal the server
 sent is an answer, and is recorded as an ordinary failure.
 
-Inspect the database before repair. Both `repair --resume-from` and `up
---allow-dirty` refuse the row while this marker is present, because the SQL may
-already have committed and neither verb can tell. The refusal holds when the
+Some errors a server sends are no answer to that question. After one of these
+the outcome is unknown too, and the row keeps the server's error:
+
+| Engine | Errors that leave the outcome unknown |
+| --- | --- |
+| PostgreSQL protocol | SQLSTATE `40003` ("result is ambiguous" on CockroachDB), `08007`, `57P02` and `XXA00`, and any other error of class `08` that ends the session, as PgBouncer sends when its server connection dies |
+| MySQL, MariaDB | `1053`, `1105`, `1180`, `1181`, `1598`, `1927`, and `2006`, `2013` and `2055` from a proxy |
+| SQL Server | An error of severity 20 or more, which ends the session |
+| ClickHouse | `159`, `209`, `210`, `319`, `341`, `394` and `999` |
+| Oracle | `ORA-00028`, `ORA-01089`, `ORA-01092`, `ORA-02050`, `ORA-02053`, `ORA-02054`, `ORA-03113`, `ORA-03135`, `ORA-12537` and `ORA-25405` |
+
+A ClickHouse `INSERT` that failed can leave rows behind, because the server
+writes them in blocks and runs the views over the table after each block. Ptah
+records a failed statement only where the error proves that no row was written:
+the text has a syntax error, the table does not exist, or, for a MergeTree or
+Memory table with no view over it, the server refused the query before it wrote
+a row, or a value that stands in the text. A code alone does not prove that: a
+query that reads a dictionary can fail with `UNKNOWN_TABLE` after some blocks,
+and the text then says `while executing`. After any other error of an `INSERT`
+the outcome is unknown. The same rule holds for these ClickHouse statements:
+
+- an `ALTER TABLE` that attaches a partition of another table, or updates rows,
+  beside another command: the server can run one command before it refuses the
+  next one;
+- a `CREATE TABLE ... AS SELECT`, a `CLONE AS` and a materialized view with
+  `POPULATE`, when the table is there after the failure. With `IF NOT EXISTS` a
+  second run would skip the statement and leave the table without its rows.
+
+Inspect the database before repair. `up --allow-dirty` refuses the row while
+this marker is present, because the SQL may already have committed, and
+`repair --resume-from` needs `--force` beside it; see
+[Repair a dirty revision state](../maintain-history/#repair-a-dirty-revision-state). The refusal holds when the
 marker sits on the first statement, where the row records no completed
 statement at all: zero says no checkpoint was written, not that nothing ran.
+
+**What the row cannot tell you.** In these cases the server reports an ordinary
+failure, or Ptah has no way to ask, and the row reads as if a retry were safe.
+Look at the database before you use `--allow-dirty`:
+
+- A MySQL or MariaDB table without transactions, such as `MyISAM`, keeps the rows
+  that a statement wrote before it failed, and no rollback takes them back. The
+  error is the same as for `InnoDB`.
+- On SQLite, a constraint declared `ON CONFLICT FAIL` and a trigger that calls
+  `RAISE(FAIL, ...)` keep the earlier rows of the statement. Ptah recognizes only
+  an `OR FAIL` that the statement itself carries.
+- A function that commits can be called inside an expression of an Oracle PL/SQL
+  block. Ptah recognizes a routine only where its call is a statement.
+- On SQL Server, a trigger can roll the transaction of the file back, write a
+  row and begin another transaction, all without an error. When a later
+  statement fails in a way that ends that transaction too, the server says
+  nothing about the trigger, and its row stays.
+- A run that is still at work can leave the same row as a run that stopped. The
+  migration lock keeps the two apart only between runs with the same lock name,
+  and CockroachDB and ClickHouse have no lock. With `--allow-dirty`, a second run
+  can then execute the whole file beside the first.
 
 **A concurrent index build failed on PostgreSQL** (exit `2`). The invalid index
 left behind keeps the name. The build `generate` writes has no `IF NOT EXISTS`,

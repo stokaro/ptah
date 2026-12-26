@@ -6,13 +6,11 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strings"
 	"time"
 
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/dbschema"
-	"ptah.run/internal/revisiontext"
 )
 
 // mutateProviderRevision reads and replaces an exact record on the supplied
@@ -94,17 +92,17 @@ func (m *Migrator) pendingProviderRevision(migration *Migration, startedAt time.
 		record.AtlasType = uint32(revisionType)
 		record.Checksum = migrationRevisionHash(migration)
 		record.OperatorVersion = migration.atlasOperatorVersion()
-		record.PartialHashes, _ = atlasPartialHashValues(migration.body(MigrationDirectionUp), m.grammar(), applied, record.Total)
+		record.PartialHashes, _ = atlasPartialHashValues(m.prefixHashes(migration.body(MigrationDirectionUp), applied), record.Total)
 	}
 	return record, nil
 }
 
-func (m *Migrator) beginProviderRevision(ctx context.Context, conn *dbschema.DatabaseConnection, migration *Migration, startedAt time.Time) (bool, error) {
+func (m *Migrator) beginProviderRevision(ctx context.Context, conn *dbschema.DatabaseConnection, migration *Migration, startedAt time.Time, alreadyApplied int) (bool, error) {
 	return m.mutateProviderRevision(ctx, conn, migration, func(before *dbschema.HistoryRecord) (*dbschema.HistoryRecord, error) {
 		if before != nil {
 			return nil, fmt.Errorf("provider history revision %s already exists", before.Version)
 		}
-		record, err := m.pendingProviderRevision(migration, startedAt, 0)
+		record, err := m.pendingProviderRevision(migration, startedAt, alreadyApplied)
 		return &record, err
 	})
 }
@@ -146,10 +144,9 @@ func (m *Migrator) providerRevisionProgress(record *dbschema.HistoryRecord, migr
 	}
 	record.OperatorVersion = atlasOperatorVersionForMigration(migration, direction)
 	body := migration.body(direction)
-	if direction == MigrationDirectionDown {
-		record.PartialHashes, _ = cumulativePartialHashValues(body, m.grammar(), applied)
-	} else {
-		record.PartialHashes, _ = atlasPartialHashValues(body, m.grammar(), applied, total)
+	record.PartialHashes = m.prefixHashes(body, applied)
+	if direction == MigrationDirectionUp {
+		record.PartialHashes, _ = atlasPartialHashValues(record.PartialHashes, total)
 	}
 }
 
@@ -163,7 +160,7 @@ func (m *Migrator) checkpointProviderRevision(ctx context.Context, conn *dbschem
 func (m *Migrator) markProviderStatementInFlight(ctx context.Context, conn *dbschema.DatabaseConnection, migration *Migration, startedAt time.Time, statement recordedStatement, direction MigrationDirection) (bool, error) {
 	return m.editProviderRevision(ctx, conn, migration, func(record *dbschema.HistoryRecord) error {
 		m.providerRevisionProgress(record, migration, startedAt, statement.index-1, statement.total, direction)
-		record.Error, record.ErrorStatement = unknownStatementOutcomeError, revisiontext.ValidUTF8(statement.shown)
+		record.Error, record.ErrorStatement = unknownStatementOutcomeError, recordedText(statement.shown)
 		return nil
 	})
 }
@@ -177,27 +174,6 @@ func (m *Migrator) beginProviderRollback(ctx context.Context, migration *Migrati
 		}
 		return nil
 	})
-}
-
-// recordProviderUnknownReason writes the provider's reason for a unit of
-// unknown outcome over the in-flight mark the row kept, so the row says why
-// the outcome is unknown and stays a row of unknown outcome. A failure that
-// carries no reason, and a row of a revision table, keep the mark as it is:
-// only a provider gives a reason, and it gives it through its history.
-func (m *Migrator) recordProviderUnknownReason(ctx context.Context, migration *Migration, failure error) error {
-	unit, ok := errors.AsType[*dbschema.UnitExecutionError](failure)
-	if !ok || strings.TrimSpace(unit.Reason) == "" {
-		return nil
-	}
-	recordCtx, cancelRecord := durableRevisionWriteContext(ctx)
-	defer cancelRecord()
-	_, err := m.editProviderRevision(recordCtx, m.conn, migration, func(record *dbschema.HistoryRecord) error {
-		if record.Error == unknownStatementOutcomeError {
-			record.Error = providerUnknownOutcomePrefix + revisiontext.ValidUTF8(strings.TrimSpace(unit.Reason))
-		}
-		return nil
-	})
-	return err
 }
 
 func (m *Migrator) failProviderRevision(ctx context.Context, failed failedRevision, applied int, txMode MigrationTxMode) (bool, error) {
@@ -233,11 +209,11 @@ func (m *Migrator) failProviderRevision(ctx context.Context, failed failedRevisi
 		}
 		m.providerRevisionProgress(record, failed.migration, failed.startedAt, progress, failed.total, failed.direction)
 		record.State = migrationStateFailed
-		record.Error = revisiontext.ValidUTF8(strings.TrimSpace(failed.failure.Error()))
-		record.ErrorStatement = revisiontext.ValidUTF8(failed.statement)
+		record.Error = failed.errorText(func(failure error) string { return recordedText(failureText(failure)) })
+		record.ErrorStatement = recordedText(failed.statement)
 		if m.revisionTableFormat.isAtlas() {
-			record.Error = atlasFailureError(failed.failure)
-			record.ErrorStatement = m.shownStatement(failed.body.Text, atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement))
+			record.Error = failed.errorText(func(failure error) string { return recordedText(atlasFailureError(failure)) })
+			record.ErrorStatement = recordedText(m.shownStatement(failed.body.Text, atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement)))
 		}
 		return nil
 	})

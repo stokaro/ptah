@@ -371,8 +371,8 @@ func TestMigrateCheckpointCommand_AtlasDirFormatWritesSingleDirectiveFile(t *tes
 
 	body, err := os.ReadFile(written[0])
 	c.Assert(err, qt.IsNil)
-	// The directive is honored only on the first line, so assert the position,
-	// not merely that the text occurs somewhere in the file.
+	// The directive is honored only in the leading comment block, so assert the
+	// position, not merely that the text occurs somewhere in the file.
 	firstLine, _, _ := strings.Cut(string(body), "\n")
 	c.Assert(firstLine, qt.Equals, "-- atlas:checkpoint")
 	c.Assert(string(body), qt.Contains, "email")

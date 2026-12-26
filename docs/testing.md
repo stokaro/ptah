@@ -25,7 +25,7 @@ steps. Every step must set exactly one action:
 
 | Action | Behavior |
 | --- | --- |
-| `migrate_to` | Migrate to a non-negative integer version, `latest`, or `0`. Migration tests only. |
+| `migrate_to` | Migrate to a non-negative integer version, `latest`, or `0`. The step fails when no migration has the version. Migration tests only. |
 | `apply_schema` | Apply the Go-annotation desired schema from `--root-dir`. Write `apply_schema: true`. |
 | `seed` | Apply matching seed files through `migration/seeder`. Requires `env`; `dir` overrides the run-level seed directory. |
 | `exec` | Execute raw SQL. |

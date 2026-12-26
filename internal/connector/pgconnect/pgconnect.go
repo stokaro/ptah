@@ -317,7 +317,7 @@ func (Service) NewWriter(_ *connector.Pool, info catalog.ServerInfo, runner sqlr
 // from the server, never from Ptah's own bookkeeping, because an owner can
 // open a transaction with a plain BEGIN that no wrapper sees. A session pgx
 // does not hold answers false.
-func (Service) OutsideTransaction(_ context.Context, session *sql.Conn) bool {
+func (Service) OutsideTransaction(_ context.Context, session *sqlrunner.Conn) bool {
 	idle := false
 	err := session.Raw(func(driverConn any) error {
 		conn, ok := driverConn.(*stdlib.Conn)
