@@ -51,7 +51,7 @@ func globalTemporaryCatalog(query string, _ []driver.NamedValue) (dbtest.QueryRe
 	case strings.Contains(folded, "nvl(c.r_owner"):
 		return dbtest.QueryResult{
 			Columns: []string{
-				"CONSTRAINT_NAME", "CONSTRAINT_TYPE", "GENERATED", "TABLE_NAME", "SEARCH_CONDITION_VC", "R_OWNER",
+				"CONSTRAINT_NAME", "CONSTRAINT_TYPE", "GENERATED", "TABLE_NAME", "SEARCH_CONDITION", "R_OWNER",
 				"R_CONSTRAINT_NAME", "DELETE_RULE", "DEFERRABLE", "DEFERRED", "STATUS", "VALIDATED", "COLUMN_NAME", "POSITION",
 			},
 			Rows: [][]driver.Value{

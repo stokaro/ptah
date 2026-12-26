@@ -10,8 +10,9 @@
 // DATA_DEFAULT_VC and no DOMAIN_NAME -- both answer ORA-00904 -- while 23.26 has
 // them. A reader written against the newer catalog fails on the older line at
 // its very first column query, so the LONG column DATA_DEFAULT is what is read
-// here. SEARCH_CONDITION_VC and TEXT_VC exist on both, and are used, because the
-// LONG columns beside them are considerably worse to read.
+// here. SEARCH_CONDITION_VC and TEXT_VC exist on both, and hold the first 4000
+// bytes of the LONG column beside them, so a text is read from the LONG and the
+// shorter column serves a filter alone.
 package oracle
 
 import (
@@ -552,12 +553,16 @@ func (r *Reader) readColumns(ctx context.Context) (map[string][]catalog.Column, 
 // condition `"N" IS NOT NULL`. Reading those back as check constraints would
 // make every NOT NULL column look like a constraint the declaration never
 // wrote, and the comparison would plan a drop for each one on every run.
+//
+// SEARCH_CONDITION is a LONG, so it is selected bare, and the filter reads
+// SEARCH_CONDITION_VC: that column holds the first 4000 bytes of a condition
+// (measured on 23.26), which a NOT NULL never reaches.
 const constraintQuery = `
 SELECT c.constraint_name,
        c.constraint_type,
        c.generated,
        c.table_name,
-       NVL(c.search_condition_vc, ' '),
+       c.search_condition,
        NVL(c.r_owner, ' '),
        NVL(c.r_constraint_name, ' '),
        NVL(c.delete_rule, ' '),
@@ -654,7 +659,7 @@ func (r *Reader) readConstraints(ctx context.Context) ([]catalog.Constraint, map
 			kind       string
 			desired    string
 			table      string
-			condition  string
+			condition  sql.NullString
 			refOwner   string
 			refName    string
 			deleteRule string
@@ -680,7 +685,7 @@ func (r *Reader) readConstraints(ctx context.Context) ([]catalog.Constraint, map
 				generated:  desired,
 				kind:       kind,
 				table:      table,
-				condition:  condition,
+				condition:  condition.String,
 				refOwner:   refOwner,
 				refName:    refName,
 				deleteRule: deleteRule,
@@ -1041,8 +1046,12 @@ func (r *Reader) readSequences(ctx context.Context) ([]catalog.Sequence, error) 
 	return sequences, rows.Err()
 }
 
+// viewQuery reads the views the schema owns. TEXT is a LONG and holds the whole
+// query. TEXT_VC beside it holds the first 4000 bytes, measured on 23.26: a
+// body read from it differs from its declaration on every run, and a rollback
+// written from it creates no view.
 const viewQuery = `
-SELECT v.view_name, NVL(v.text_vc, ' ')
+SELECT v.view_name, v.text
 FROM all_views v
 WHERE v.owner = :1
 ORDER BY v.view_name`
@@ -1061,11 +1070,11 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, error) {
 	var views []catalog.View
 	for rows.Next() {
 		var view catalog.View
-		var body string
+		var body sql.NullString
 		if err := rows.Scan(&view.Name, &body); err != nil {
 			return nil, err
 		}
-		view.Body = strings.TrimSpace(body)
+		view.Body = strings.TrimSpace(body.String)
 		views = append(views, view)
 	}
 	return views, rows.Err()
