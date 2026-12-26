@@ -1350,6 +1350,11 @@ its limit, or has a `MAXVALUE` above it, and the migration stops before it chang
 table. An identity column needs no such statement: PostgreSQL changes its sequence with
 the column. CockroachDB and YugabyteDB plan nothing for the type of a sequence.
 
+A migration can take a `nextval` default from a column. The rollback puts the default
+back. Where the migration also dropped the sequence, the rollback creates it again and
+moves it past the values of every column that draws from it. A sequence the migration
+kept stays at its value, because other tables may use it.
+
 Where the desired schema is another database, a `SERIAL` column asks for a sequence of
 its own type, whatever type the sequence of that database was left with. A sequence
 that `--exclude` names, as in `--exclude 'public.t_id_seq[type=sequence]'`, keeps its

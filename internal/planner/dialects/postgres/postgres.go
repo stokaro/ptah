@@ -911,6 +911,9 @@ func (p *Planner) addForeignKeyConstraintsForNewColumns(
 // a column may name an enum this diff does not change, so the type list cannot
 // come from the change itself.
 //
+// seeded counts the columns the plan seeds each sequence from; see
+// [seededSequences].
+//
 // The columns' comment transitions are returned apart from the statements; see
 // [Planner.addAndModifyTableColumns].
 func (p *Planner) modifyExistingTableColumns(
@@ -918,6 +921,7 @@ func (p *Planner) modifyExistingTableColumns(
 	tableDiff difftypes.TableDiff,
 	vocabulary difftypes.UserTypeVocabulary,
 	removedSequences []schemamodel.Sequence,
+	seeded sequenceSeeds,
 ) (_, comments []ast.Node) {
 	columns := len(result)
 	var narrowed, widened []ast.Node
@@ -994,7 +998,8 @@ func (p *Planner) modifyExistingTableColumns(
 					PreviousNullable:      previousColumnNullable(colDiff.Changes["nullable"]),
 					HasPreviousNullable:   colDiff.Changes["nullable"] != "",
 					PreviousIdentity:      columnchange.PreviousIdentity(colDiff),
-					SeedsSequence:         serialSequencePath(tableDiff.TableName, colDiff.SerialSequence),
+					SeedsSequence:         serialSequencePath(tableDiff.TableName, colDiff),
+					SharesSeededSequence:  seeded.shared(tableDiff.TableName, colDiff),
 					DropsSequence:         sequenceGivingWayToIdentity(tableDiff.TableName, colDiff, removedSequences),
 					Changed:               changed,
 					HasChanged:            true,
@@ -1084,16 +1089,46 @@ func identitiesLeavingForSequences(result []ast.Node, diff *difftypes.SchemaDiff
 	return result
 }
 
-// serialSequencePath qualifies the sequence a plain column takes with its table's
-// schema, and is empty for a column that takes none.
-func serialSequencePath(table, sequence string) string {
-	if sequence == "" {
+// serialSequencePath qualifies the sequence a plain column takes with its own
+// schema, or its table's where it names none, and is empty for a column that takes
+// none.
+func serialSequencePath(table string, column difftypes.ColumnDiff) string {
+	switch ref, ok := tableref.Parse(table); {
+	case column.SerialSequence == "":
 		return ""
+	case column.SerialSequenceSchema != "":
+		return tableref.Canonical(column.SerialSequenceSchema, column.SerialSequence)
+	case ok && ref.Schema != "":
+		return tableref.Canonical(ref.Schema, column.SerialSequence)
 	}
-	if ref, ok := tableref.Parse(table); ok && ref.Schema != "" {
-		return tableref.Canonical(ref.Schema, sequence)
+	return column.SerialSequence
+}
+
+// sequenceSeeds counts the columns the plan moves each sequence past, by the
+// sequence's identity key. A rollback that creates a sequence several columns drew
+// from seeds it from each of them.
+type sequenceSeeds struct {
+	columns   map[string]int
+	semantics identifier.Semantics
+}
+
+func seededSequences(diff *difftypes.SchemaDiff, semantics identifier.Semantics) sequenceSeeds {
+	seeds := sequenceSeeds{columns: make(map[string]int), semantics: semantics}
+	for _, table := range diff.TablesModified {
+		for _, column := range table.ColumnsModified {
+			if path := serialSequencePath(table.TableName, column); path != "" {
+				seeds.columns[semantics.QualifiedTableIdentityKey(path)]++
+			}
+		}
 	}
-	return sequence
+	return seeds
+}
+
+// shared reports whether the plan seeds the sequence column takes from another column
+// too.
+func (s sequenceSeeds) shared(table string, column difftypes.ColumnDiff) bool {
+	path := serialSequencePath(table, column)
+	return path != "" && s.columns[s.semantics.QualifiedTableIdentityKey(path)] > 1
 }
 
 // restatesDefault reports whether a column whose type changes away from a
@@ -1504,6 +1539,7 @@ func (p *Planner) columnsLeavingTheirKeyToTheTable(tableDiff difftypes.TableDiff
 
 func (p *Planner) addAndModifyTableColumns(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	seeds := seededSequences(diff, semantics)
 	for _, tableDiff := range diff.TablesModified {
 		tableDiff.ColumnsAdded = p.columnsLeavingTheirKeyToTheTable(tableDiff, diff, semantics)
 		// The table's own comment
@@ -1521,7 +1557,7 @@ func (p *Planner) addAndModifyTableColumns(result []ast.Node, diff *difftypes.Sc
 			result, added = p.addNewTableColumns(result, tableDiff, diff.DeclaredTables, diff.DeclaredUserTypes, semantics)
 
 			// Modify existing columns
-			result, modified = p.modifyExistingTableColumns(result, tableDiff, diff.DeclaredUserTypes, diff.SequencesRemoved)
+			result, modified = p.modifyExistingTableColumns(result, tableDiff, diff.DeclaredUserTypes, diff.SequencesRemoved, seeds)
 
 			// The column comments follow all of the table's column statements,
 			// the columns the table holds first, as the community binary writes

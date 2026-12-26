@@ -4,6 +4,7 @@ package generator
 // prior shape from the schema the diff was built against.
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strings"
@@ -94,15 +95,21 @@ type tableMemberKey struct {
 	member string
 }
 
-// reverseTableDiffs reverses table modifications for down migrations
-func reverseTableDiffs(tableDiffs []difftypes.TableDiff, prior *schemamodel.Database, semantics identifier.Semantics) []difftypes.TableDiff {
+// reverseTableDiffs reverses table modifications for down migrations.
+// removedSequences is the sequences the forward change drops.
+func reverseTableDiffs(
+	tableDiffs []difftypes.TableDiff,
+	removedSequences []schemamodel.Sequence,
+	prior *schemamodel.Database,
+	semantics identifier.Semantics,
+) []difftypes.TableDiff {
 	reversed := make([]difftypes.TableDiff, len(tableDiffs))
 	for i, tableDiff := range tableDiffs {
 		reversed[i] = difftypes.TableDiff{
 			TableName:       tableDiff.TableName,
 			ColumnsAdded:    restoredColumns(tableDiff.ColumnsRemoved, tableDiff.TableName, prior, semantics),
 			ColumnsRemoved:  clonedColumnChanges(tableDiff.ColumnsAdded),
-			ColumnsModified: reverseColumnDiffs(tableDiff.ColumnsModified, tableDiff.TableName, prior, semantics),
+			ColumnsModified: reverseColumnDiffs(tableDiff.ColumnsModified, tableDiff.TableName, removedSequences, prior, semantics),
 			// The table as the PRE-CHANGE database declared it. A rollback that
 			// rebuilds is rebuilding what that database held, and the forward
 			// declaration describes the state being rolled back from.
@@ -161,9 +168,13 @@ func clonedColumnChanges(changes difftypes.ColumnChanges) difftypes.ColumnChange
 //
 // A column prior does not describe leaves the operand zero, which the planners
 // report rather than render.
+//
+// removedSequences is the sequences the forward change drops, which the rollback
+// creates again.
 func reverseColumnDiffs(
 	columnDiffs []difftypes.ColumnDiff,
 	tableName string,
+	removedSequences []schemamodel.Sequence,
 	prior *schemamodel.Database,
 	semantics identifier.Semantics,
 ) []difftypes.ColumnDiff {
@@ -188,15 +199,17 @@ func reverseColumnDiffs(
 		if restored, found := strings.CutSuffix(columnDiff.Changes["default_expr"], " -> "); found && desired.Default == "" && desired.DefaultExpr == "" {
 			desired.DefaultExpr = restored
 		}
+		sequence, sequenceSchema := restoredSerialSequence(columnDiff.Changes["default_expr"], tableName, removedSequences, semantics)
 		reversed[i] = difftypes.ColumnDiff{
-			ColumnName:      columnDiff.ColumnName,
-			Changes:         reversedChanges,
-			Desired:         desired,
-			CommentChange:   reverseCommentChange(columnDiff.CommentChange),
-			CharsetChange:   reverseCharsetChange(columnDiff.CharsetChange),
-			SerialSequence:  restoredSerialSequence(columnDiff.Changes["default_expr"]),
-			Rounding:        columnDiff.ReverseRounding,
-			ReverseRounding: columnDiff.Rounding,
+			ColumnName:           columnDiff.ColumnName,
+			Changes:              reversedChanges,
+			Desired:              desired,
+			CommentChange:        reverseCommentChange(columnDiff.CommentChange),
+			CharsetChange:        reverseCharsetChange(columnDiff.CharsetChange),
+			SerialSequence:       sequence,
+			SerialSequenceSchema: sequenceSchema,
+			Rounding:             columnDiff.ReverseRounding,
+			ReverseRounding:      columnDiff.Rounding,
 			// The rollback alters the same sequence of the same database,
 			// whose restart is replayed by its ALTER as by the forward one.
 			CurrentSequenceRestart:        columnDiff.CurrentSequenceRestart,
@@ -285,20 +298,41 @@ func defaultNotNullName(table, column string) string {
 	return pgname.NotNull(table, column)
 }
 
-// restoredSerialSequence names the sequence a rollback builds again for a column the
-// forward plan took a serial default from, or "" for any other change. The new sequence
-// starts at the beginning while the table holds rows, so the planner moves it past them.
-func restoredSerialSequence(change string) string {
+// restoredSerialSequence names the sequence a rollback builds again for a column of
+// table the forward plan took a nextval default from, and its schema where that is not
+// the table's. Both are empty for any other change. The new sequence starts at the
+// beginning while the table holds rows, so the planner moves it past them.
+//
+// A sequence that is not among removed, the ones the forward plan drops, stays: other
+// columns may draw from it, and moving it to the highest value of one table would hand
+// out ids the others already hold. Only the default comes back.
+func restoredSerialSequence(change, table string, removed []schemamodel.Sequence, semantics identifier.Semantics) (name, schema string) {
 	matched := restoredSequencePattern.FindStringSubmatch(change)
 	if matched == nil {
-		return ""
+		return "", ""
 	}
-	return matched[1]
+	sequence := objectlookup.Qualified(removed, matched[1], semantics)
+	if sequence == nil {
+		return "", ""
+	}
+	inTableSchema := schemamodel.QualifyTableName(schemaOf(table), sequence.Name)
+	if semantics.QualifiedTableIdentityKey(inTableSchema) == semantics.QualifiedTableIdentityKey(sequence.QualifiedName()) {
+		return sequence.Name, ""
+	}
+	return sequence.Name, cmp.Or(sequence.Schema, semantics.DefaultSchema)
 }
 
-// restoredSequencePattern reads the bare sequence name out of the default a forward
-// change took away.
-var restoredSequencePattern = regexp.MustCompile(`^nextval\('(?:"?[^".']+"?\.)?"?([^".']+)"?'(?:::regclass)?\) -> $`)
+// schemaOf is the schema a table's name is qualified by, empty where it has none.
+func schemaOf(table string) string {
+	if ref, ok := tableref.Parse(table); ok {
+		return ref.Schema
+	}
+	return ""
+}
+
+// restoredSequencePattern reads the sequence out of the default a forward change took
+// away, as the catalog prints its name.
+var restoredSequencePattern = regexp.MustCompile(`^nextval\('([^']+)'(?:::regclass)?\) -> $`)
 
 // priorTable is the table of the pre-change database a forward diff entry
 // names, or nil when that database holds no single table under the name.

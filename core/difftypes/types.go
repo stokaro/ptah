@@ -2370,6 +2370,12 @@ type ColumnDiff struct {
 	// holds once it owns the column, and the next insert collides with none.
 	SerialSequence string `json:"serial_sequence,omitempty"`
 
+	// SerialSequenceSchema is the schema of SerialSequence where that is not
+	// the table's own schema. Only a rollback fills it, for a column whose
+	// default drew from a sequence of another schema that the forward change
+	// dropped.
+	SerialSequenceSchema string `json:"serial_sequence_schema,omitempty"`
+
 	// ColumnName is the name of the column being modified
 	ColumnName string `json:"column_name"`
 

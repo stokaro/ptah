@@ -154,7 +154,7 @@ func reverseSchemaDiffWithPrior(
 		HeldSchemas:     schemasHeldAfter(diff),
 		SchemasModified: reverseSchemaChanges(diff.SchemasModified),
 		TablesRemoved:   reverseTableRemovals(diff.TablesAdded),
-		TablesModified:  reverseTableDiffs(diff.TablesModified, prior, semantics),
+		TablesModified:  reverseTableDiffs(diff.TablesModified, diff.SequencesRemoved, prior, semantics),
 
 		// Reverse enum operations
 		EnumsAdded:    diff.EnumsRemoved, // Enums to remove become enums to add
