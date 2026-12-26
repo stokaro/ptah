@@ -15,7 +15,7 @@ func modeBool(value bool) projectconfig.ConfigBool {
 
 // settingNames names each setting of settings.
 func settingNames(settings []projectconfig.SchemaModeSetting) []string {
-	names := make([]string, 0, len(settings))
+	var names []string
 	for _, setting := range settings {
 		names = append(names, setting.Name)
 	}
@@ -46,13 +46,13 @@ func TestSchemaModeConfig_UndecidedSchemaObjects(t *testing.T) {
 			mode: projectconfig.SchemaModeConfig{Roles: modeBool(true), Objects: modeBool(false), Tables: modeBool(false), Views: modeBool(true)},
 			want: []string{"schemas", "triggers", "funcs", "types"},
 		},
-		{name: "schemas left out", mode: projectconfig.SchemaModeConfig{Roles: modeBool(true), Objects: modeBool(false), Schemas: modeBool(false)}, want: []string{}},
-		{name: "schemas managed", mode: projectconfig.SchemaModeConfig{Roles: modeBool(true), Objects: modeBool(false), Schemas: modeBool(true)}, want: []string{}},
-		{name: "objects alone", mode: projectconfig.SchemaModeConfig{Objects: modeBool(false)}, want: []string{}},
-		{name: "roles alone", mode: projectconfig.SchemaModeConfig{Roles: modeBool(true)}, want: []string{}},
-		{name: "neither roles nor objects", mode: projectconfig.SchemaModeConfig{Roles: modeBool(false), Objects: modeBool(false)}, want: []string{}},
-		{name: "roles and objects", mode: projectconfig.SchemaModeConfig{Roles: modeBool(true), Objects: modeBool(true)}, want: []string{}},
-		{name: "no block", want: []string{}},
+		{name: "schemas left out", mode: projectconfig.SchemaModeConfig{Roles: modeBool(true), Objects: modeBool(false), Schemas: modeBool(false)}},
+		{name: "schemas managed", mode: projectconfig.SchemaModeConfig{Roles: modeBool(true), Objects: modeBool(false), Schemas: modeBool(true)}},
+		{name: "objects alone", mode: projectconfig.SchemaModeConfig{Objects: modeBool(false)}},
+		{name: "roles alone", mode: projectconfig.SchemaModeConfig{Roles: modeBool(true)}},
+		{name: "neither roles nor objects", mode: projectconfig.SchemaModeConfig{Roles: modeBool(false), Objects: modeBool(false)}},
+		{name: "roles and objects", mode: projectconfig.SchemaModeConfig{Roles: modeBool(true), Objects: modeBool(true)}},
+		{name: "no block"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

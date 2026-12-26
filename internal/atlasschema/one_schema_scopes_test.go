@@ -172,7 +172,7 @@ func sqlServerStage() atlassource.State {
 // objectsNamed is each object of a desired state that names a schema, by the
 // name it is planned under.
 func objectsNamed(state atlassource.State) []string {
-	names := []string{}
+	var names []string
 	for _, table := range state.Schema.Tables {
 		names = append(names, "table "+table.QualifiedName())
 	}

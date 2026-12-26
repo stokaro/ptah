@@ -989,11 +989,8 @@ func diffResolvedStates(
 	// statement either, and is named for the same reason.
 	ReportUnmanagedFeatures(opts.Diagnostics, compared.UnmanagedFeatures)
 	ReportUnvalidated(opts.Diagnostics, compared.UnvalidatedTarget)
-	diff, err := reviewedDiff(opts, dialect, compared, fromSide.database, virtualPolicy, capabilities, fromState, toState)
+	diff, err := reviewedDiff(opts, dialect, compared, to, fromSide.database, virtualPolicy, capabilities, fromState, toState)
 	if err != nil {
-		return comparedDiff{}, err
-	}
-	if err := schemamode.RefuseDrops(opts.Runtime, opts.Policy.UndecidedSchemaObjects, diff, to); err != nil {
 		return comparedDiff{}, err
 	}
 	return comparedDiff{
@@ -1096,11 +1093,13 @@ func diffComparisonLimits(fromState, toState atlassource.State, from, to *catalo
 // rebuilt by the SQLite planner, which destroys a module's storage as surely
 // as a drop (stokaro/ptah#1028). A database side read at one schema is noted,
 // and refused where a key leaves that schema
-// ([refuseReferencesBeyondOneSchemaReads]).
+// ([refuseReferencesBeyondOneSchemaReads]). The drops a schema mode leaves
+// undecided are refused as well ([schemamode.RefuseDrops]).
 func reviewedDiff(
 	opts DiffOptions,
 	dialect string,
 	compared *difftypes.SchemaDiff,
+	desired *schemamodel.Database,
 	current *catalog.Database,
 	virtualPolicy sqlitevirtual.Policy,
 	capabilities capability.Capabilities,
@@ -1118,6 +1117,9 @@ func reviewedDiff(
 	}
 	noteOneSchemaReads(opts, dialect, fromState, toState)
 	if err := refuseReferencesBeyondOneSchemaReads(oneSchemaReads(dialect, opts.Schemas, fromState, toState)); err != nil {
+		return nil, err
+	}
+	if err := schemamode.RefuseDrops(opts.Runtime, opts.Policy.UndecidedSchemaObjects, diff, desired); err != nil {
 		return nil, err
 	}
 	return diff, nil
