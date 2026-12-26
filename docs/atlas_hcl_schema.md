@@ -493,8 +493,7 @@ contract semantics and YAML/Go equivalents.
 Function, view, materialized-view, and trigger bodies remain raw SQL strings.
 Go annotation export emits them as opaque HCL text and reports a warning for
 each body because Ptah does not structurally parse dialect-specific SQL
-sub-languages. A separate diagnostic reports Unicode normalization that changes
-source bytes. These warnings block `--cleanup-go-annotations`, so destructive
+sub-languages. These warnings block `--cleanup-go-annotations`, so destructive
 cleanup cannot discard the only source while structural completeness remains
 unproven. Export without cleanup, review the emitted bodies, remove all Ptah
 schema annotations manually in one change, and switch the project to the HCL

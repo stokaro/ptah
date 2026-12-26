@@ -567,8 +567,25 @@ The Atlas-compatible schema commands and `migrate diff` also accept explicit
 environment's schema sources through the typed desired-schema resolver, so the
 expanded value can be a supported local file, database URL, or declared
 external schema program. `env://url` and `env://dev` resolve the corresponding
-database URL; `env://migration.dir` resolves the configured local migration
-directory. Nested `env://` references fail explicitly.
+database URL; `env://migration.dir` resolves the configured migration directory.
+Nested `env://` references fail explicitly.
+
+`env://migration.dir` reads the directory in the layout the env declares, by
+`migration.format` or by `?format=` in the directory URL, as `migrate apply`
+does. A Goose or dbmate file then gives its up statements, and `atlas.sum` is
+checked against the files that layout covers. An unknown layout is refused, and
+so is a directory with SQL files of which the layout reads none, such as Atlas
+files declared as `golang-migrate`. A directory without SQL files is an empty
+schema.
+
+A file with the rollback of another tool is refused as well: a section below
+`-- +goose Down` of Goose or `-- migrate:down` of dbmate, or a
+`/* liquibase rollback` block that ends its comment early. To any other layout
+these markers are comments, so the rollback in the file would run with the
+migration, and the desired schema would be empty. The message names the file and
+the layout to declare. A Goose or dbmate directory in a project that sets no
+`migration.format` is the common case, because the default is the Atlas layout.
+`migrate apply` and `migrate diff` refuse such a file too.
 
 ## Pre-apply drift check
 

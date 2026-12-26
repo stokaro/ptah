@@ -104,10 +104,7 @@ func Read(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schem
 		return States{}, err
 	}
 	exclusion := request.Exclusion
-	// Native patterns count from the connection's schema on every URL; the
-	// realm-relative count is the Atlas contract `ptah-compat` takes from a URL
-	// that names no schema.
-	naming := atlasfilter.Naming{DefaultSchema: info.Schema, Dialect: info.Dialect, NameFolding: info.NameFolding}
+	naming := atlasfilter.NativeNaming(info)
 	declared := desired
 	desired, _, err = exclusion.Desired(desired, naming)
 	if err != nil {

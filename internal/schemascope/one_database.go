@@ -3,7 +3,6 @@ package schemascope
 import (
 	"cmp"
 	"fmt"
-	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
@@ -173,10 +172,7 @@ func grantTarget(grant schemamodel.Grant) (target, database string) {
 		return grant.OnSchema + ".*", grant.OnSchema
 	}
 	target = cmp.Or(grant.OnTable, grant.OnSequence, grant.OnRoutine)
-	if ref, ok := tableref.Parse(target); ok && ref.Qualified {
-		return target, ref.Schema
-	}
-	return target, ""
+	return target, qualifier(target)
 }
 
 // qualifiedName joins a database and a name, or answers the name alone.
@@ -187,13 +183,14 @@ func qualifiedName(database, name string) string {
 	return database + "." + name
 }
 
-// qualifier answers the database a dotted name carries, or "".
+// qualifier answers the database a dotted name carries, or "". A dot inside
+// quotes is part of a name, so `"v.x"` carries none.
 func qualifier(name string) string {
-	database, _, found := strings.Cut(name, ".")
-	if !found {
+	ref, ok := tableref.Parse(name)
+	if !ok || !ref.Qualified {
 		return ""
 	}
-	return database
+	return ref.Schema
 }
 
 // RefuseOutsideTargetDatabase is [RefuseOutsideDatabase] for a verb that plans

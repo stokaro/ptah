@@ -84,7 +84,7 @@ func ExcludeDatabaseReport(
 	patterns []string,
 	defaultSchema string,
 ) (*catalog.Database, ExcludeReport, error) {
-	return excludeDatabase(selections, schema, patterns, defaultSchema, defaultSchema, databaseTarget{}, featureselect.Bindings{})
+	return excludeDatabase(selections, schema, patterns, defaultSchema, defaultSchema, databaseTarget{bound: Naming{DefaultSchema: defaultSchema}.boundSchema()}, featureselect.Bindings{})
 }
 
 // ExcludeDatabaseScopeReport is [ExcludeDatabaseReport] for a caller holding
@@ -100,7 +100,7 @@ func ExcludeDatabaseScopeReport(
 	scope Scope,
 ) (*catalog.Database, ExcludeReport, error) {
 	return excludeDatabase(scope.Selections, schema, scope.Exclude, scope.patternScopeSchema(), scope.DefaultSchema,
-		databaseTarget{dialect: scope.Dialect, foreignKeyIndexes: scope.ForeignKeyIndexes, nameFolding: scope.NameFolding}, scope.Bindings)
+		databaseTarget{dialect: scope.Dialect, foreignKeyIndexes: scope.ForeignKeyIndexes, nameFolding: scope.NameFolding, bound: scope.boundSchema()}, scope.Bindings)
 }
 
 // databaseTarget is what the database side of an exclusion reads about the
@@ -112,6 +112,8 @@ type databaseTarget struct {
 	// nameFolding is how the target compares database and table names; see
 	// [foldPatterns].
 	nameFolding catalog.NameFolding
+	// bound is the schema the connection is bound to.
+	bound boundSchema
 }
 
 func excludeDatabase(
@@ -138,6 +140,9 @@ func excludeDatabase(
 	// it changes the other; the comparison refuses a pair the selection
 	// keeps ([refuseFoldedNamesakes] holds only an inclusion to it).
 	foldPatterns(filters, target.nameFolding)
+	if err := target.bound.refuse(filters, readObjects(schema)); err != nil {
+		return nil, ExcludeReport{}, err
+	}
 
 	state := newDatabaseExclusion(filters, patternScope, defaultSchema, words, target)
 	filtered, err := state.exclude(schema, target, bindings)
@@ -215,8 +220,9 @@ func wholeKindBaseline(
 func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget, bindings featureselect.Bindings) (*catalog.Database, error) {
 	var err error
 	filtered := cloneDatabase(schema)
-	// Schemas go first: every filter below asks whether its object's schema
-	// left, and that answer has to exist before the first object is judged.
+	// A state that lists no schema and holds no object still answers a selector
+	// of its default schema.
+	s.schemaExcluded(s.defaultSchema)
 	filtered.Schemas = s.filterSchemas(filtered.Schemas)
 	filtered.Tables = s.filterTables(filtered.Tables)
 	// Views go with the tables: an excluded view leaves with its indexes and
@@ -467,7 +473,7 @@ func ExcludeGeneratedReport(
 	patterns []string,
 	defaultSchema string,
 ) (*schemamodel.Database, ExcludeReport, error) {
-	return excludeGenerated(selections, schema, patterns, defaultSchema, generatedTarget{patternScope: defaultSchema}, LiveKeys{}, featureselect.Bindings{})
+	return excludeGenerated(selections, schema, patterns, defaultSchema, generatedTarget{patternScope: defaultSchema, bound: Naming{DefaultSchema: defaultSchema}.boundSchema()}, LiveKeys{}, featureselect.Bindings{})
 }
 
 // ExcludeGeneratedScopeReport is [ExcludeDatabaseScopeReport] for the generated
@@ -477,7 +483,7 @@ func ExcludeGeneratedScopeReport(
 	scope Scope,
 ) (*schemamodel.Database, ExcludeReport, error) {
 	return excludeGenerated(scope.Selections, schema, scope.Exclude, scope.DefaultSchema,
-		generatedTarget{patternScope: scope.patternScopeSchema(), dialect: scope.Dialect, nameFolding: scope.NameFolding}, scope.LiveKeys, scope.Bindings)
+		generatedTarget{patternScope: scope.patternScopeSchema(), dialect: scope.Dialect, nameFolding: scope.NameFolding, bound: scope.boundSchema()}, scope.LiveKeys, scope.Bindings)
 }
 
 // generatedTarget is what the generated side of an exclusion reads about the
@@ -488,6 +494,8 @@ type generatedTarget struct {
 	patternScope string
 	dialect      string
 	nameFolding  catalog.NameFolding
+	// bound is the schema the connection is bound to.
+	bound boundSchema
 }
 
 func excludeGenerated(
@@ -512,6 +520,9 @@ func excludeGenerated(
 		return schema, unfilteredReport(filters), nil
 	}
 	foldPatterns(filters, target.nameFolding)
+	if err := target.bound.refuse(filters, declaredObjects(schema, unquotedFold(dialect))); err != nil {
+		return nil, ExcludeReport{}, err
+	}
 
 	state := newExclusionState(filters, defaultSchema, words)
 	state.dialect = dialect
@@ -523,6 +534,7 @@ func excludeGenerated(
 	// have this pass at all: a schema removed from one side only would come
 	// back as a CREATE SCHEMA for the object the selector was written to
 	// protect.
+	state.schemaExcluded(defaultSchema)
 	filtered.Schemas = state.filterGeneratedSchemas(filtered.Schemas)
 	filtered.Tables = state.filterGeneratedTables(filtered.Tables)
 	filtered.ManagedData = state.filterGeneratedManagedData(filtered.ManagedData)
@@ -1074,12 +1086,12 @@ type exclusionState struct {
 	storedMatched   []bool
 	excludedTables  map[tableIdentity]struct{}
 	excludedColumns map[columnIdentity]struct{}
-	// excludedSchemas holds the schemas a selector named. Every object that
-	// lives in one leaves with it, the way a column leaves with its table:
-	// the pinned binary drops the whole schema for `--exclude app`, so an
-	// object kept behind an excluded schema would still be planned for a DROP
-	// the selector was written to prevent.
-	excludedSchemas map[string]struct{}
+	// excludedSchemas holds the answer of the selectors for each schema asked
+	// about. Every object that lives in an excluded one leaves with it, the way
+	// a column leaves with its table: the pinned binary drops the whole schema
+	// for `--exclude app`, so an object kept behind an excluded schema would
+	// still be planned for a DROP the selector was written to prevent.
+	excludedSchemas map[string]bool
 	// excludedSequences mirrors excludedTables for sequences, so a grant on a
 	// sequence a selector removed leaves with it instead of naming an object
 	// the filtered schema no longer holds.
@@ -1143,7 +1155,7 @@ func newExclusionState(patterns []resourcePattern, defaultSchema string, words v
 		matched:                matched,
 		excludedTables:         make(map[tableIdentity]struct{}),
 		excludedColumns:        make(map[columnIdentity]struct{}),
-		excludedSchemas:        make(map[string]struct{}),
+		excludedSchemas:        make(map[string]bool),
 		excludedSequences:      make(map[tableIdentity]struct{}),
 		removedGeneratedTables: make(map[string]schemamodel.Table),
 		columnless:             make(map[tableIdentity]struct{}),
@@ -1166,13 +1178,6 @@ func (s *exclusionState) unmatchedSelectors() []string {
 // schema of its own lives in the default schema, so it is the same object the
 // schema-qualified spelling names.
 func (s *exclusionState) effectiveSchema(schema string) string {
-	if schema != "" {
-		return schema
-	}
-	return s.defaultSchema
-}
-
-func (s *exclusionState) effectiveExtensionSchema(schema string) string {
 	if schema != "" {
 		return schema
 	}
@@ -1255,25 +1260,13 @@ func (s *exclusionState) columnNameCandidates(schema, table, column string) []st
 // name candidates are offered elsewhere: on an exclude, looseness only ever
 // subtracts more, and it cannot turn a protected object into a dropped one.
 func (s *exclusionState) filterSchemas(schemas []catalog.Schema) []catalog.Schema {
-	return keep(schemas, func(schema catalog.Schema) bool {
-		excluded := s.matches("schema", schemaNameCandidates(schema.Name)...)
-		if excluded {
-			s.excludeSchema(schema.Name)
-		}
-		return !excluded
-	})
+	return keep(schemas, func(schema catalog.Schema) bool { return !s.schemaExcluded(schema.Name) })
 }
 
 // filterGeneratedSchemas is [exclusionState.filterSchemas] for the desired
 // side, so both sides of a comparison subtract the same schemas.
 func (s *exclusionState) filterGeneratedSchemas(schemas []schemamodel.Schema) []schemamodel.Schema {
-	return keep(schemas, func(schema schemamodel.Schema) bool {
-		excluded := s.matches("schema", schemaNameCandidates(schema.Name)...)
-		if excluded {
-			s.excludeSchema(schema.Name)
-		}
-		return !excluded
-	})
+	return keep(schemas, func(schema schemamodel.Schema) bool { return !s.schemaExcluded(schema.Name) })
 }
 
 func (s *exclusionState) filterTables(tables []catalog.Table) []catalog.Table {
@@ -1890,7 +1883,7 @@ func (s *exclusionState) filterGeneratedTables(tables []schemamodel.Table) []sch
 	result := make([]schemamodel.Table, 0, len(tables))
 	for _, table := range tables {
 		names := s.nameCandidates(table.Schema, table.Name)
-		if s.matches("table", names...) || s.schemaExcluded(table.Schema) {
+		if inSchema := s.schemaExcluded(table.Schema); s.matches("table", names...) || inSchema {
 			s.excludeTable(table.Schema, table.Name)
 			// Recorded whichever way the table left, so a selector naming one
 			// of its children is still asked rather than reported empty.
@@ -2258,7 +2251,7 @@ func (s *exclusionState) filterGeneratedEnums(enums []schemamodel.Enum) []schema
 	return keep(enums, func(enum schemamodel.Enum) bool {
 		schema, name := enumIdentity(enum.Schema, enum.Name)
 		named := s.matches("enum", s.nameCandidates(schema, name)...)
-		return !named && !s.schemaExcluded(schema)
+		return !s.schemaExcluded(schema) && !named
 	})
 }
 
@@ -2284,7 +2277,7 @@ func (s *exclusionState) filterGeneratedSequences(sequences []schemamodel.Sequen
 func (s *exclusionState) filterGeneratedFunctions(functions []schemamodel.Function) []schemamodel.Function {
 	return keep(functions, func(function schemamodel.Function) bool {
 		named := s.matches("function", s.qualifiedNameCandidatesFor(function.Name)...)
-		return !named && !s.qualifiedSchemaExcluded(function.Name)
+		return !s.qualifiedSchemaExcluded(function.Name) && !named
 	})
 }
 
@@ -2296,7 +2289,7 @@ func (s *exclusionState) filterGeneratedViews(views []schemamodel.View) []schema
 	result := make([]schemamodel.View, 0, len(views))
 	for _, view := range views {
 		names := s.qualifiedNameCandidatesFor(view.Name)
-		if s.matches("view", names...) || s.qualifiedSchemaExcluded(view.Name) {
+		if inSchema := s.qualifiedSchemaExcluded(view.Name); s.matches("view", names...) || inSchema {
 			s.excludeTable("", view.Name)
 			continue
 		}
@@ -2312,7 +2305,7 @@ func (s *exclusionState) filterGeneratedMaterializedViews(views []schemamodel.Ma
 	result := make([]schemamodel.MaterializedView, 0, len(views))
 	for _, view := range views {
 		names := s.qualifiedNameCandidatesFor(view.Name)
-		if s.matches("materialized_view", names...) || s.qualifiedSchemaExcluded(view.Name) {
+		if inSchema := s.qualifiedSchemaExcluded(view.Name); s.matches("materialized_view", names...) || inSchema {
 			s.excludeTable("", view.Name)
 			continue
 		}
@@ -2525,30 +2518,28 @@ func (s *exclusionState) matchesAny(resourceTypes []string, names ...string) boo
 	return found
 }
 
-func (s *exclusionState) excludeSchema(name string) {
-	if name != "" {
-		s.excludedSchemas[name] = struct{}{}
-	}
-}
-
-// schemaExcluded reports whether the schema owning an object left. An object
-// with no schema of its own lives in the default schema, so it is the same
-// object the schema-qualified spelling names and it leaves with that schema.
+// schemaExcluded reports whether a selector names the schema that owns an
+// object, so that the object leaves with it. An object with no schema of its
+// own lives in the default schema.
+//
+// The selectors are asked about the schema of each object, whether or not the
+// state lists it. Often one side of a comparison lists a schema and the other
+// does not. The read of an SQLite file reports no schema main, and the read of
+// one MySQL database does not report the database, while an HCL document has to
+// declare it. A SQL document can create app.orders and declare no schema app,
+// and the read of a PostgreSQL database reports it. Judged by the listed schemas
+// alone, `--exclude app` takes out the live table and leaves the declared one to
+// be created again.
 func (s *exclusionState) schemaExcluded(schema string) bool {
 	name := s.effectiveSchema(schema)
 	if name == "" {
 		return false
 	}
-	_, excluded := s.excludedSchemas[name]
-	return excluded
-}
-
-func (s *exclusionState) extensionSchemaExcluded(schema string) bool {
-	name := s.effectiveExtensionSchema(schema)
-	if name == "" {
-		return false
+	excluded, asked := s.excludedSchemas[name]
+	if !asked {
+		excluded = s.matches("schema", schemaNameCandidates(name)...)
+		s.excludedSchemas[name] = excluded
 	}
-	_, excluded := s.excludedSchemas[name]
 	return excluded
 }
 

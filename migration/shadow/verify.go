@@ -548,13 +548,8 @@ func assertSchemaMatches(
 	exclusion atlasfilter.Exclusion,
 	inclusion atlasschema.Inclusion,
 ) error {
-	// The count is the one the plan was made with: native patterns count from
-	// the target connection's schema on every URL.
-	planNaming := atlasfilter.Naming{
-		DefaultSchema: opts.TargetConnection.Info().Schema,
-		Dialect:       opts.TargetConnection.Info().Dialect,
-		NameFolding:   opts.TargetConnection.Info().NameFolding,
-	}
+	// The count is the one the plan was made with.
+	planNaming := atlasfilter.NativeNaming(opts.TargetConnection.Info())
 	generated, _, err := exclusion.Desired(opts.Generated, planNaming)
 	if err != nil {
 		return newVerificationError("schema-match", "exclude_error", "apply exclude selectors to the desired schema", err)

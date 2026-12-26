@@ -72,6 +72,68 @@ table "users" {
 }
 ```
 
+### The name of a schema
+
+A `schema` block is known in the document by its label, and `name` says what the
+schema is called in the database. One document can then describe every tenant:
+
+```hcl
+variable "tenant" {
+  type = string
+}
+
+schema "tenant" {
+  name = var.tenant
+}
+
+table "users" {
+  schema = schema.tenant
+
+  column "id" {
+    type = int
+  }
+}
+```
+
+With `--var tenant=acme`, the table is `acme.users`. Every reference that writes
+the label means that schema: the `schema` attribute, `table.tenant.users`,
+`enum.tenant.mood`, and the first label of a block with two, such as
+`table "tenant" "users"`.
+
+A block without `name` declares the schema its label spells. A string, as in
+`schema = "acme"`, names the schema itself and not a label. `name` must be a
+string that is not empty.
+
+A reference may name a `schema` block of another file of the same run:
+
+- The files of a schema directory, the files given to one command, and the
+  `paths` of one `hcl_schema` data source are one document. Blocks that give
+  one label two names are refused.
+- A data source with other `vars`, and each part of a `composite_schema`, is a
+  document of its own. Its own block says what a label means. For a label it
+  does not declare, the block of another document counts. A reference is refused
+  when those blocks give the label two names.
+
+The HCL that an external schema program prints is read alone: declare each
+`schema` block it refers to in the same output.
+
+### Characters in names
+
+Unicode has two spellings for some letters: `é` is one character, U+00E9, or an
+`e` followed by U+0301. They look the same, and a database takes them for two
+names. Ptah reads and writes a name, a default or an expression with the
+characters it has, so a file from `schema inspect` names the same objects as the
+database.
+
+A function that moves text, such as `join` or `format`, keeps the characters
+too. One that reads them, such as `substr` or `urlescape`, works on the composed
+form (Unicode NFC) and returns it.
+
+An HCL file is UTF-8 text. If a name in the database is not, `schema inspect`
+refuses to write the file and names the block. Use `--format sql` for such a
+database. A default or a comment that is not UTF-8 is written with U+FFFD in
+place of the other bytes, and a warning says which one.
+
 ### How many `schema` blocks a document may declare
 
 A document may declare as many schemas as the run can reach. A run whose URL
@@ -96,7 +158,7 @@ for the message and the flag it names.
 
 | Object | Supported shape |
 | --- | --- |
-| `schema` | Labels and comments for table namespace references. |
+| `schema` | The label references name, the [`name`](#the-name-of-a-schema) of the schema when it differs from the label, and a comment. On MySQL and MariaDB also `charset` and `collate`. |
 | `table` | Columns, keys, indexes, constraints, checks, row security, and Ptah `checks`, `custom`, `platform`, `api_name`, `openapi_name`, `graphql_name`, and `proto_name` extensions. An executable provider may claim the `platform` block of its engine, such as the YDB provider's `platform "ydb"` TTL; an `override` it does not read is refused. |
 | `column` | Type, nullability, defaults, generated/identity metadata, comments, checks, and Ptah `enum`, `platform`, `api_name`, `openapi_name`, `graphql_name`, `proto_name`, `api_type`, and `api_expose` extensions. A ClickHouse column accepts `codec` and `ttl`; see [column codecs and column TTLs](../../databases/clickhouse/#column-codecs-and-column-ttls). |
 | `primary_key` | `columns`; PostgreSQL also supports `include` and `without_overlaps` (with an optional `type = GIST`), and MySQL and MariaDB support `type = HASH`. A label names the key, as `primary_key "items_pk"`. Ptah refuses a label other than `PRIMARY` on MySQL and MariaDB, and every label on ClickHouse, because the server cannot give the key that name. |

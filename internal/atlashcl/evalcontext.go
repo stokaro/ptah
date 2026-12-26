@@ -50,7 +50,7 @@ func newEvalContext(
 	varValues map[string]string,
 	printLine func(string),
 ) (*hcl.EvalContext, error) {
-	overrides, err := ParseVarOverrides(vars)
+	overrides, err := parseVarOverrides(vars, exactString)
 	if err != nil {
 		return nil, err
 	}
@@ -58,11 +58,11 @@ func newEvalContext(
 	// the more specific statement of the two, and it must not be appended to an
 	// existing entry the way a repeated --var occurrence is.
 	for name, value := range varValues {
-		overrides[name] = cty.StringVal(value)
+		overrides[name] = exactString(value)
 	}
 	ctx := &hcl.EvalContext{
 		Variables: make(map[string]cty.Value),
-		Functions: schemaFunctions(printLine),
+		Functions: documentFunctions(printLine),
 	}
 	if err := bindVariables(ctx, body, overrides); err != nil {
 		return nil, err
@@ -89,6 +89,12 @@ var varOverrideName = regexp.MustCompile(`^"?([A-Za-z_][A-Za-z0-9_-]*)=`)
 // text: a variable can hold a password, a comma in it starts a new field, and
 // nothing here knows which variables a file declares sensitive.
 func ParseVarOverrides(vars []string) (map[string]cty.Value, error) {
+	return parseVarOverrides(vars, cty.StringVal)
+}
+
+// parseVarOverrides is [ParseVarOverrides] with text making the value of one
+// assignment.
+func parseVarOverrides(vars []string, text func(string) cty.Value) (map[string]cty.Value, error) {
 	overrides := make(map[string]cty.Value)
 	for idx, raw := range vars {
 		fields, err := csv.NewReader(strings.NewReader(raw)).Read()
@@ -96,14 +102,14 @@ func ParseVarOverrides(vars []string) (map[string]cty.Value, error) {
 			return nil, fmt.Errorf("parse %s: %w; %s", unreadableOverride(raw, idx, err), err, varOverrideRule)
 		}
 		for field, assignment := range fields {
-			name, text, ok := strings.Cut(assignment, "=")
+			name, assigned, ok := strings.Cut(assignment, "=")
 			if !ok {
 				return nil, fmt.Errorf("field %d of variable override %d is not name=value; %s", field+1, idx+1, varOverrideRule)
 			}
 			if strings.TrimSpace(name) == "" {
 				return nil, fmt.Errorf("field %d of variable override %d has an empty name; %s", field+1, idx+1, varOverrideRule)
 			}
-			value := cty.StringVal(text)
+			value := text(assigned)
 			if existing, found := overrides[name]; found {
 				value = appendVarValue(existing, value)
 			}

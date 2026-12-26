@@ -54,6 +54,15 @@ schema "main" {}
 			wantSchemas: 1,
 		},
 		{
+			name: "a name attribute is the name recorded",
+			source: `schema "tenant" {
+  name = "acme"
+}
+`,
+			wantBlocks:  []atlashcl.SchemaBlock{{Name: "acme", Filename: "schema.hcl", Line: 1}},
+			wantSchemas: 1,
+		},
+		{
 			name:        "a document with no schema block records nothing",
 			source:      "table \"users\" {\n  column \"id\" {\n    type = int\n  }\n}\n",
 			wantBlocks:  nil,

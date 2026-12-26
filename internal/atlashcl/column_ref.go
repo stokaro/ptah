@@ -75,7 +75,7 @@ func (p *parser) tableColumnFromExprAt(expr hclsyntax.Expression, depth int) (ta
 		if p.dynamicIteratorRoot(traversal.RootName()) {
 			return "", p.evaluatedColumnName(expr)
 		}
-		return tableColumnFromTraversal(traversal)
+		return p.tableColumnFromTraversal(traversal)
 	}
 	// The quoted-string spelling, `column = "n"`. It is read from source text
 	// rather than evaluated so that this change is about WHICH expressions can be
@@ -206,7 +206,7 @@ func quotedColumnName(raw string) string {
 	return unquoted
 }
 
-func tableColumnFromTraversal(traversal hcl.Traversal) (table, column string) {
+func (p *parser) tableColumnFromTraversal(traversal hcl.Traversal) (table, column string) {
 	if len(traversal) < 2 {
 		return "", ""
 	}
@@ -228,16 +228,16 @@ func tableColumnFromTraversal(traversal hcl.Traversal) (table, column string) {
 	if root.Name != "table" || len(parts) < 3 || parts[len(parts)-2] != "column" {
 		return "", ""
 	}
-	return qualifiedTableColumn(parts)
+	return p.qualifiedTableColumn(parts)
 }
 
-func qualifiedTableColumn(parts []string) (table, column string) {
+func (p *parser) qualifiedTableColumn(parts []string) (table, column string) {
 	tableParts := parts[:len(parts)-2]
 	if len(tableParts) == 1 {
 		return tableref.Canonical("", tableParts[0]), parts[len(parts)-1]
 	}
 	if len(tableParts) == 2 {
-		return tableref.Canonical(tableParts[0], tableParts[1]), parts[len(parts)-1]
+		return tableref.Canonical(p.schemaOf(tableParts[0]), tableParts[1]), parts[len(parts)-1]
 	}
 	return "", ""
 }
@@ -252,5 +252,5 @@ func (p *parser) evaluatedColumnName(expr hclsyntax.Expression) string {
 	if diags.HasErrors() || value.IsNull() || !value.IsKnown() || value.Type() != cty.String {
 		return ""
 	}
-	return value.AsString()
+	return textOf(value)
 }
