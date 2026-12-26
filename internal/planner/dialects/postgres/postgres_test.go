@@ -141,12 +141,14 @@ func TestPlanner_GenerateMigrationSQL_EnumsModified(t *testing.T) {
 						EnumName:      "user_status",
 						ValuesRemoved: []string{"deprecated"},
 						// The columns a comparison carries for a value removal: the
-						// type is recreated, so every column naming it is converted
-						// across and its default put back.
-						Usages: []difftypes.EnumColumnUsage{{
-							Table: "users", Column: "status",
-							Default: "active", DefaultSet: true,
-						}},
+						// type is created again, so every column of the old type is
+						// converted and its default put back.
+						Conversions: []difftypes.TableDiff{{TableName: "users", ColumnsModified: []difftypes.ColumnDiff{{
+							ColumnName:   "status",
+							Desired:      schemamodel.Field{Name: "status", Type: "user_status", Default: "active", DefaultSet: true, Nullable: true},
+							PreviousType: "user_status",
+							Changes:      map[string]string{"type": "user_status -> user_status"},
+						}}}},
 					},
 				},
 				// The vocabulary a comparison fills on every run: recreating an enum
@@ -176,20 +178,26 @@ func TestPlanner_GenerateMigrationSQL_EnumsModified(t *testing.T) {
 				},
 			},
 			expected: func(nodes []ast.Node) bool {
-				if len(nodes) != 1 {
+				sql, err := builtin.RenderSQL(platform.Postgres, nodes...)
+				if err != nil {
 					return false
 				}
-
-				rawNode, ok := nodes[0].(*ast.RawSQLNode)
-				if !ok {
-					return false
+				last := -1
+				for _, statement := range []string{
+					`ALTER TYPE "user_status" RENAME TO "user_status__ptah_old";`,
+					`CREATE TYPE "user_status" AS ENUM ('active', 'suspended');`,
+					`ALTER TABLE "users" ALTER COLUMN "status" DROP DEFAULT;`,
+					`ALTER TABLE "users" ALTER COLUMN "status" TYPE user_status USING "status"::text::user_status;`,
+					`ALTER TABLE "users" ALTER COLUMN "status" SET DEFAULT 'active';`,
+					`DROP TYPE "user_status__ptah_old";`,
+				} {
+					at := strings.Index(sql, statement)
+					if at <= last {
+						return false
+					}
+					last = at
 				}
-				return strings.Contains(rawNode.SQL, `ALTER TABLE "users" ALTER COLUMN "status" DROP DEFAULT;`) &&
-					strings.Contains(rawNode.SQL, `ALTER TYPE "user_status" RENAME TO "user_status__ptah_old";`) &&
-					strings.Contains(rawNode.SQL, `CREATE TYPE "user_status" AS ENUM ('active', 'suspended');`) &&
-					strings.Contains(rawNode.SQL, `ALTER TABLE "users" ALTER COLUMN "status" TYPE "user_status" USING "status"::text::"user_status";`) &&
-					strings.Contains(rawNode.SQL, `ALTER TABLE "users" ALTER COLUMN "status" SET DEFAULT 'active';`) &&
-					strings.Contains(rawNode.SQL, `DROP TYPE "user_status__ptah_old";`)
+				return true
 			},
 		},
 	}

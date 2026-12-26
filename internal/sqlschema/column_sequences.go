@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/autoincrement"
 	"ptah.run/internal/pgname"
-	"ptah.run/internal/pgtypealias"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableref"
 )
@@ -222,7 +222,7 @@ func (t alterTarget) expandSerialColumn(field *schemamodel.Field, operation *ast
 		field.Type = "int8"
 		field.DefaultExpr = facts.serialDefault
 	case facts.ownedSequences:
-		integer := pgtypealias.Canonical(field.Type)
+		integer := pgtypename.Format(field.Type)
 		name := t.serialSequenceName(field)
 		t.databases[0].Sequences = append(t.databases[0].Sequences, schemamodel.Sequence{
 			Schema:  t.table.Schema,

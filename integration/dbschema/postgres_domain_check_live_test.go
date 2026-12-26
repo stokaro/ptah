@@ -74,7 +74,7 @@ func TestPostgresLiveDomainCheckConverges(t *testing.T) {
 	// below would be measuring anything.
 	declared := func(check string) *schemamodel.Database {
 		return &schemamodel.Database{
-			FeatureObjects: userTypeObjects(c, pgtype.DomainKind, schemaName, "grade", &pgtype.DesiredDomain{BaseType: "text", Check: check}),
+			FeatureObjects: userTypeObjects(c, pgtype.DomainKind, schemaName, "grade", &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Expression: check}}}),
 			Tables:         []schemamodel.Table{{StructName: "S", Name: "s", Schema: schemaName}},
 			Fields: []schemamodel.Field{
 				{StructName: "S", Name: "id", Type: "INT", Primary: true},

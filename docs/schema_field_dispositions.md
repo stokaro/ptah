@@ -79,16 +79,16 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-588 fields are reachable from the desired schema, and each one carries
+601 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 480 | reaches rendered SQL on at least one target |
-| `comparison` | 41 | read when two schemas are compared, and written into no statement |
+| `ddl` | 486 | reaches rendered SQL on at least one target |
+| `comparison` | 44 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
 | `derived` | 16 | computed from other fields rather than authored |
-| `source` | 21 | identifies the source text the declaration was read from |
+| `source` | 25 | identifies the source text the declaration was read from |
 | `export` | 13 | what a generated document carries, or reports that it cannot |
 | `data` | 11 | reference or seed rows, which are not DDL |
 
@@ -224,9 +224,7 @@ migration nobody asked for.
 | `schemamodel.Table.PrimaryKeyServerNamed` | `sqlserver` | both | it says the server chose the primary key's name, so a render writes the key unnamed; a key the declaration leaves unnamed takes the live key's name, whichever name either side carries |
 | `schemamodel.Sequence.CachePerSession` | `cockroachdb` | both | no declaration names a sequence cache's scope, so the comparison keeps the scope the database holds and plans nothing for the scope alone: a declared cache=10 over a CockroachDB sequence created with PER SESSION CACHE 10 is in sync |
 | `pgpolicy.RoleSelector.Keyword` | `cockroachdb`, `postgres`, `yugabytedb` | both | a role keyword such as CURRENT_USER has no observation until a server resolves it, and the conversion refuses it; a connected comparison reads the server's resolution from pgpolicy.NormalizedPolicy.Roles |
-| `pgtype.DesiredDomain.Check` | `postgres`, `yugabytedb` | both | an offline comparison leaves a domain's CHECK and DEFAULT create-only and compares them only once a server has normalized them |
-| `pgtype.DesiredDomain.Default` | `postgres`, `yugabytedb` | both | an offline comparison leaves a domain's CHECK and DEFAULT create-only and compares them only once a server has normalized them |
-| `pgtype.DesiredDomain.DefaultExpr` | `postgres`, `yugabytedb` | both | an offline comparison leaves a domain's CHECK and DEFAULT create-only and compares them only once a server has normalized them |
+| `pgtype.DomainCheck.Expression` | `postgres`, `yugabytedb` | both | an offline comparison leaves the text of a domain's CHECK and DEFAULT uncompared where the other side has one, and compares it only once a server has normalized it |
 | `pgtype.DesiredRange.Cleared` | any | both | a cleared range attribute converts to the empty attribute an absent one converts to, so it differs only from a current range that holds the attribute; pgtypeprovider.TestCompareTypes_FindsChanges measures that |
 | `oratype.DesiredDomain.Check` | `oracle` | both | Oracle stores its own spelling of a domain's CHECK and DEFAULT and no probe asks the server how it spells a declaration's, so a comparison leaves both create-only |
 | `oratype.DesiredDomain.Default` | `oracle` | both | Oracle stores its own spelling of a domain's CHECK and DEFAULT and no probe asks the server how it spells a declaration's, so a comparison leaves both create-only |
@@ -239,6 +237,8 @@ migration nobody asked for.
 | `pgpublication.DesiredPublication.Owner` | `postgres` | from-catalog | the owner a read reports is an observation, never a declaration, so the converted-back declaration leaves the owner unmanaged and a change of it plans nothing |
 | `schemamodel.Index.Operator` | `cockroachdb` | both | CockroachDB reports no operator class: on v26.3.2 pg_index.indclass is 0 for every key and pg_opclass is empty, also for an index built with gin_trgm_ops |
 | `schemamodel.Index.StorageParams` | `cockroachdb` | both | CockroachDB accepts WITH (fillfactor = 70) on CREATE INDEX and stores nothing: pg_class.reloptions stays empty on v26.3.2 |
+| `schemamodel.IndexPart.Collation` | `cockroachdb` | both | no source declares one for CockroachDB: its descriptor states neither KeyClauses nor KeySharding, so a COLLATE stays in the text of an expression, and HASH and ASC on a key are not read |
+| `schemamodel.IndexPart.Sharding` | `cockroachdb` | both | no source declares one for CockroachDB: its descriptor states neither KeyClauses nor KeySharding, so a COLLATE stays in the text of an expression, and HASH and ASC on a key are not read |
 | `schemamodel.IndexPart.NullsOrder` | `cockroachdb` | both | CockroachDB has no NULLS FIRST or NULLS LAST in an index key (v26.3.2 answers `unimplemented: this syntax`) and orders NULLs by the key's direction, which the comparison reads |
 | `schemamodel.IndexPart.Operator` | `cockroachdb` | both | CockroachDB reports no operator class: on v26.3.2 pg_index.indclass is 0 for every key and pg_opclass is empty, also for an index built with gin_trgm_ops |
 | `schemamodel.Index.StorageParams` | `yugabytedb` | both | YugabyteDB 2026.1.2 refuses every index storage parameter Ptah writes: fillfactor and deduplicate_items are unrecognized, ybgin does not support fastupdate, and BRIN, which pages_per_range belongs to, is not supported |
@@ -257,7 +257,7 @@ migration nobody asked for.
 
 ### Compared fields the round trip cannot ask about
 
-30, besides the ones only a recorded loss hides.
+33, besides the ones only a recorded loss hides.
 
 | Field | Why |
 | --- | --- |
@@ -273,8 +273,11 @@ migration nobody asked for.
 | `pgtable.NormalizedPartition.Key` | no census fixture declares a server's spelling; a connected comparison attaches one |
 | `mssqlschema.DesiredSecurityPolicy.Normalized` | no census fixture declares a server's spelling; a connected comparison attaches one |
 | `pgtype.DesiredDomain.Normalized` | no census fixture declares a server's spelling; a connected comparison attaches one |
-| `pgtype.NormalizedDomain.Check` | no census fixture declares a server's spelling; a connected comparison attaches one |
+| `pgtype.NormalizedDomain.Checks` | no census fixture declares a server's spelling; a connected comparison attaches one |
 | `pgtype.NormalizedDomain.Default` | no census fixture declares a server's spelling; a connected comparison attaches one |
+| `pgtype.NormalizedDomain.Unanswered` | no census fixture declares a server's spelling; a connected comparison attaches one |
+| `pgtype.NormalizedExpression.Refused` | no census fixture declares a server's spelling; a connected comparison attaches one |
+| `pgtype.NormalizedExpression.SQL` | no census fixture declares a server's spelling; a connected comparison attaches one |
 | `pgpublication.Member.Columns` | only a declaration kept from a read carries one, and a plan that would write one is refused, so no census fixture declares it |
 | `pgpublication.Member.RowFilter` | only a declaration kept from a read carries one, and a plan that would write one is refused, so no census fixture declares it |
 | `schemamodel.Database.Facets` | declared only by the census's unknown-facet fixture, which every target refuses |
@@ -517,30 +520,37 @@ migration nobody asked for.
 | `pgtable.PartitionPart.Expr` | `ddl` | — |
 | `pgtable.PartitionPart.Name` | `ddl` | — |
 | `pgtable.PartitionPart.OperatorClass` | `ddl` | — |
+| `pgtype.Attribute.Collate` | `ddl` | — |
 | `pgtype.Attribute.Name` | `ddl` | — |
 | `pgtype.Attribute.Type` | `ddl` | — |
 | `pgtype.DesiredComposite.Attributes` | `ddl` | — |
 | `pgtype.DesiredComposite.Comment` | `ddl` | — |
 | `pgtype.DesiredComposite.StructName` | `source` | the Go struct the declaration was read from; the type's schema and name are its identity |
 | `pgtype.DesiredDomain.BaseType` | `ddl` | — |
-| `pgtype.DesiredDomain.Check` | `ddl` | — |
-| `pgtype.DesiredDomain.CheckName` | `ddl` | — |
+| `pgtype.DesiredDomain.Checks` | `ddl` | — |
+| `pgtype.DesiredDomain.Collate` | `ddl` | — |
 | `pgtype.DesiredDomain.Comment` | `ddl` | — |
 | `pgtype.DesiredDomain.Default` | `ddl` | — |
 | `pgtype.DesiredDomain.DefaultExpr` | `ddl` | — |
-| `pgtype.DesiredDomain.Normalized` | `comparison` | a connected server's spelling of the declared CHECK and default, attached before a live comparison; a statement writes the declaration |
+| `pgtype.DesiredDomain.Normalized` | `comparison` | a connected server's answer about the declared CHECK constraints and default, attached before a live comparison; a statement writes the declaration |
 | `pgtype.DesiredDomain.NotNull` | `ddl` | — |
 | `pgtype.DesiredDomain.StructName` | `source` | the Go struct the declaration was read from; the type's schema and name are its identity |
 | `pgtype.DesiredRange.Canonical` | `ddl` | — |
 | `pgtype.DesiredRange.Cleared` | `comparison` | names a range attribute the declaration writes empty, which a comparison tells apart from one it leaves out; a statement writes neither (stokaro/ptah#2223) |
 | `pgtype.DesiredRange.Collation` | `ddl` | — |
 | `pgtype.DesiredRange.Comment` | `ddl` | — |
+| `pgtype.DesiredRange.MultirangeTypeName` | `ddl` | — |
 | `pgtype.DesiredRange.StructName` | `source` | the Go struct the declaration was read from; the type's schema and name are its identity |
 | `pgtype.DesiredRange.Subtype` | `ddl` | — |
 | `pgtype.DesiredRange.SubtypeDiff` | `ddl` | — |
 | `pgtype.DesiredRange.SubtypeOpClass` | `ddl` | — |
-| `pgtype.NormalizedDomain.Check` | `comparison` | the server's spelling of a declared domain CHECK, compared with the catalog's and never rendered |
-| `pgtype.NormalizedDomain.Default` | `comparison` | the server's spelling of a declared domain default, compared with the catalog's and never rendered |
+| `pgtype.DomainCheck.Expression` | `ddl` | — |
+| `pgtype.DomainCheck.Name` | `ddl` | — |
+| `pgtype.NormalizedDomain.Checks` | `comparison` | the server's answer about each declared domain CHECK, compared with the catalog and never rendered |
+| `pgtype.NormalizedDomain.Default` | `comparison` | the server's answer about a declared domain default, compared with the catalog and never rendered |
+| `pgtype.NormalizedDomain.Unanswered` | `comparison` | why the server judged none of a domain's expressions, which leaves the domain undecided; a statement writes the declaration |
+| `pgtype.NormalizedExpression.Refused` | `comparison` | the server's refusal of a declared expression, which the catalog cannot hold; a statement writes the declaration |
+| `pgtype.NormalizedExpression.SQL` | `comparison` | the server's spelling of a declared domain expression, compared with the catalog's and never rendered |
 | `schemamodel.Constraint.CheckExpression` | `ddl` | — |
 | `schemamodel.Constraint.Columns` | `ddl` | — |
 | `schemamodel.Constraint.Comment` | `ddl` | — |
@@ -712,12 +722,18 @@ migration nobody asked for.
 | `schemamodel.Index.TableName` | `ddl` | — |
 | `schemamodel.Index.Type` | `ddl` | — |
 | `schemamodel.Index.Unique` | `ddl` | — |
+| `schemamodel.Index.Unstated` | `source` | what the source of the index has no place for; the comparison reads it to leave a live index as it is where the source is silent |
+| `schemamodel.IndexPart.Collation` | `ddl` | — |
 | `schemamodel.IndexPart.Desc` | `ddl` | — |
 | `schemamodel.IndexPart.Expr` | `ddl` | — |
 | `schemamodel.IndexPart.Name` | `ddl` | — |
 | `schemamodel.IndexPart.NullsOrder` | `ddl` | — |
 | `schemamodel.IndexPart.Operator` | `ddl` | — |
 | `schemamodel.IndexPart.Prefix` | `ddl` | — |
+| `schemamodel.IndexPart.Sharding` | `ddl` | — |
+| `schemamodel.IndexUnstated.Collations` | `source` | part of Index.Unstated |
+| `schemamodel.IndexUnstated.Sharding` | `source` | part of Index.Unstated |
+| `schemamodel.IndexUnstated.StorageParams` | `source` | part of Index.Unstated |
 | `schemamodel.ManagedData.File` | `data` | part of the reference-row declaration; `ptah seed` reads it and no renderer does |
 | `schemamodel.ManagedData.Keys` | `data` | part of the reference-row declaration; `ptah seed` reads it and no renderer does |
 | `schemamodel.ManagedData.Rows` | `data` | the declared rows themselves, read from File; the schema artifact carries these because it cannot carry the working copy File names |

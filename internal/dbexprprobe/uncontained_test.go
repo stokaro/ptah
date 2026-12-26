@@ -112,7 +112,7 @@ func TestResolveIndexExpressions_UncontainedTextIsNotProbed(t *testing.T) {
 			ctx, stream := warnedRun()
 
 			got, err := dbexprprobe.ResolveIndexExpressions(ctx, textOnlySession{dialect: platform.Postgres}, []dbexprprobe.IndexExpressionProbe{{
-				Key: "k", Table: "t", Columns: liveColumns, Expression: test.expression, Predicate: test.predicate, Object: "index idx_amount on t",
+				Key: "k", Table: "t", Columns: liveColumns, Expressions: []string{test.expression}, Predicate: test.predicate, Object: "index idx_amount on t",
 			}})
 
 			c.Assert(err, qt.IsNil)
@@ -183,7 +183,7 @@ func TestProbeDomainExpressions_UncontainedTextIsNotProbed(t *testing.T) {
 			ctx, stream := warnedRun()
 
 			got, err := dbexprprobe.ProbeDomainExpressions(ctx, textOnlySession{dialect: platform.Postgres}, platform.Postgres, []dbexprprobe.DomainExpressionProbe{{
-				Key: "k", BaseType: test.baseType, Default: test.def, Check: test.checked, Object: "domain public.positive",
+				Key: "k", BaseType: test.baseType, Default: test.def, Checks: []string{test.checked}, Object: "domain public.positive",
 			}})
 
 			c.Assert(err, qt.IsNil)

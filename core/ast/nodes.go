@@ -745,12 +745,25 @@ type IndexPart struct {
 	Prefix string
 	// Desc indicates DESC ordering for this index part.
 	Desc bool
+	// Collation is the collation this part orders by on PostgreSQL and
+	// YugabyteDB, spelled as [ptah.run/core/schemamodel.IndexPart.Collation]
+	// says. Empty writes no COLLATE.
+	Collation string
+	// Sharding is [IndexShardingHash] or [IndexShardingRange] where a
+	// YugabyteDB part names one, and empty where the server decides.
+	Sharding string
 	// NullsOrder carries an explicit NULLS ordering: "FIRST", "LAST", or
 	// empty when the part uses the direction's default. PostgreSQL's defaults
 	// are NULLS LAST for ASC and NULLS FIRST for DESC, so an empty value
 	// renders no clause and reproduces the index either way.
 	NullsOrder string
 }
+
+// The values of IndexPart.Sharding.
+const (
+	IndexShardingHash  = "HASH"
+	IndexShardingRange = "RANGE"
+)
 
 // Index NULLS ordering spellings for IndexPart.NullsOrder.
 const (
@@ -2057,13 +2070,21 @@ func (n *AlterViewOptionsNode) Accept(visitor Visitor) error { return visitor.Vi
 // Kind is one of the kinds a target's descriptor lists among its managed owner
 // kinds ([ptah.run/core/platform/descriptor.StatementForms.ManagedOwners]):
 // VIEW or MATERIALIZED VIEW. Only a renderer whose target manages the kind
-// writes it; every other target refuses it.
+// writes it; every other target refuses it. A FUNCTION or a PROCEDURE, whose
+// owner no target manages, is written only with Restored set.
 type AlterOwnerNode struct {
 	// Kind is the kind of object, spelled as ALTER spells it.
 	Kind string
 	// Name is the object's name, possibly qualified by its schema, written as
 	// an identifier and quoted by the renderer.
 	Name string
+	// Arguments is a routine's argument list, which tells its overloads
+	// apart, written as it stands. Empty for a routine that takes no input,
+	// and for every other kind.
+	Arguments string
+	// Restored reports that Owner is the role that owned the object before
+	// the plan dropped it, on the terms of [CreateViewNode.OwnerRestored].
+	Restored bool
 	// Owner is the role the object is given to, as the server stores the
 	// role's name, quoted by the renderer.
 	Owner string

@@ -16,12 +16,15 @@ const (
 	RangeCollation      = "collation"
 	RangeCanonical      = "canonical"
 	RangeSubtypeDiff    = "subtype_diff"
+	// RangeMultirangeTypeName names the multirange type PostgreSQL 14 and later
+	// create beside the range type.
+	RangeMultirangeTypeName = "multirange_type_name"
 )
 
 // RangeAttributes are the optional attributes of a range type, in the order
 // CREATE TYPE ... AS RANGE writes them.
 func RangeAttributes() []string {
-	return []string{RangeSubtypeOpClass, RangeCollation, RangeCanonical, RangeSubtypeDiff}
+	return []string{RangeSubtypeOpClass, RangeCollation, RangeCanonical, RangeSubtypeDiff, RangeMultirangeTypeName}
 }
 
 // DesiredRange declares a range type over a subtype. The type's schema and
@@ -29,13 +32,14 @@ func RangeAttributes() []string {
 type DesiredRange struct {
 	// Subtype is the element type the range is over.
 	Subtype string `json:"subtype"`
-	// SubtypeOpClass, Collation, Canonical and SubtypeDiff are the optional
-	// attributes, each as written and empty where the declaration says
-	// nothing about it.
-	SubtypeOpClass string `json:"subtype_opclass,omitempty"`
-	Collation      string `json:"collation,omitempty"`
-	Canonical      string `json:"canonical,omitempty"`
-	SubtypeDiff    string `json:"subtype_diff,omitempty"`
+	// SubtypeOpClass, Collation, Canonical, SubtypeDiff and MultirangeTypeName
+	// are the optional attributes, each as written and empty where the
+	// declaration says nothing about it.
+	SubtypeOpClass     string `json:"subtype_opclass,omitempty"`
+	Collation          string `json:"collation,omitempty"`
+	Canonical          string `json:"canonical,omitempty"`
+	SubtypeDiff        string `json:"subtype_diff,omitempty"`
+	MultirangeTypeName string `json:"multirange_type_name,omitempty"`
 	// Cleared names the optional attributes the declaration writes as empty,
 	// which is how it asks for none of them. An omitted attribute says
 	// nothing, so adopting a database whose range has a SUBTYPE_DIFF does not
@@ -62,6 +66,9 @@ type ObservedRange struct {
 	Collation   string `json:"collation,omitempty"`
 	Canonical   string `json:"canonical,omitempty"`
 	SubtypeDiff string `json:"subtype_diff,omitempty"`
+	// MultirangeTypeName is the name of the range's multirange type where it is
+	// not the one PostgreSQL gives a multirange type its creation does not name.
+	MultirangeTypeName string `json:"multirange_type_name,omitempty"`
 	// Comment is the type's comment, empty for none.
 	Comment string `json:"comment,omitempty"`
 }
@@ -87,16 +94,16 @@ func (v *ObservedRange) DefinedType(ref objectidentity.ID) schemaext.DefinedType
 // Attribute returns the value of the optional attribute name, and empty for
 // any other name.
 func (v *DesiredRange) Attribute(name string) string {
-	return rangeAttribute(name, v.SubtypeOpClass, v.Collation, v.Canonical, v.SubtypeDiff)
+	return rangeAttribute(name, v.SubtypeOpClass, v.Collation, v.Canonical, v.SubtypeDiff, v.MultirangeTypeName)
 }
 
 // Attribute returns the value of the optional attribute name, and empty for
 // any other name.
 func (v *ObservedRange) Attribute(name string) string {
-	return rangeAttribute(name, v.SubtypeOpClass, v.Collation, v.Canonical, v.SubtypeDiff)
+	return rangeAttribute(name, v.SubtypeOpClass, v.Collation, v.Canonical, v.SubtypeDiff, v.MultirangeTypeName)
 }
 
-func rangeAttribute(name, opClass, collation, canonical, subtypeDiff string) string {
+func rangeAttribute(name, opClass, collation, canonical, subtypeDiff, multirange string) string {
 	switch name {
 	case RangeSubtypeOpClass:
 		return opClass
@@ -106,6 +113,8 @@ func rangeAttribute(name, opClass, collation, canonical, subtypeDiff string) str
 		return canonical
 	case RangeSubtypeDiff:
 		return subtypeDiff
+	case RangeMultirangeTypeName:
+		return multirange
 	default:
 		return ""
 	}
@@ -116,13 +125,14 @@ func rangeAttribute(name, opClass, collation, canonical, subtypeDiff string) str
 func (v *DesiredRange) Clears(name string) bool { return slices.Contains(v.Cleared, name) }
 
 // WithReferences returns an independent copy of the declaration with its
-// subtype and with the operator class, the collation and the functions it
-// names replaced by respell's answers for them. An attribute the declaration
+// subtype and with the operator class, the collation, the functions and the
+// multirange type it names replaced by respell's answers for them. An attribute the declaration
 // leaves out stays empty.
 func (v *DesiredRange) WithReferences(respell func(string) string) schemaext.Value {
 	copied := v.Copy()
 	for _, reference := range []*string{
 		&copied.Subtype, &copied.SubtypeOpClass, &copied.Collation, &copied.Canonical, &copied.SubtypeDiff,
+		&copied.MultirangeTypeName,
 	} {
 		*reference = respell(*reference)
 	}
@@ -164,7 +174,7 @@ func (v *DesiredRange) Equal(other schemaext.Value) bool {
 		return ok && v == nil && w == nil
 	}
 	return v.Subtype == w.Subtype && v.SubtypeOpClass == w.SubtypeOpClass && v.Collation == w.Collation &&
-		v.Canonical == w.Canonical && v.SubtypeDiff == w.SubtypeDiff && slices.Equal(sortedNames(v.Cleared), sortedNames(w.Cleared)) &&
+		v.Canonical == w.Canonical && v.SubtypeDiff == w.SubtypeDiff && v.MultirangeTypeName == w.MultirangeTypeName && slices.Equal(sortedNames(v.Cleared), sortedNames(w.Cleared)) &&
 		v.Comment == w.Comment && v.StructName == w.StructName
 }
 
@@ -191,7 +201,7 @@ func (v *ObservedRange) Desired() *DesiredRange {
 		return nil
 	}
 	return &DesiredRange{Subtype: v.Subtype, SubtypeOpClass: v.SubtypeOpClass, Collation: v.Collation, Canonical: v.Canonical,
-		SubtypeDiff: v.SubtypeDiff, Comment: v.Comment}
+		SubtypeDiff: v.SubtypeDiff, MultirangeTypeName: v.MultirangeTypeName, Comment: v.Comment}
 }
 
 // Observed is the observation a declaration predicts: the attributes it
@@ -201,11 +211,11 @@ func (v *DesiredRange) Observed() *ObservedRange {
 		return nil
 	}
 	return &ObservedRange{Subtype: v.Subtype, SubtypeOpClass: v.SubtypeOpClass, Collation: v.Collation, Canonical: v.Canonical,
-		SubtypeDiff: v.SubtypeDiff, Comment: v.Comment}
+		SubtypeDiff: v.SubtypeDiff, MultirangeTypeName: v.MultirangeTypeName, Comment: v.Comment}
 }
 
 // ValidateDesiredRange checks representation invariants: a subtype is
-// required, a cleared attribute is one of the four and is empty, and every
+// required, a cleared attribute is one of [RangeAttributes] and is empty, and every
 // text is representable.
 func ValidateDesiredRange(v *DesiredRange) error {
 	if v == nil {
@@ -223,7 +233,7 @@ func ValidateDesiredRange(v *DesiredRange) error {
 		}
 	}
 	if err := validTexts("range type", "subtype", v.Subtype, RangeSubtypeOpClass, v.SubtypeOpClass, RangeCollation, v.Collation,
-		RangeCanonical, v.Canonical, RangeSubtypeDiff, v.SubtypeDiff, "comment", v.Comment, "struct name", v.StructName); err != nil {
+		RangeCanonical, v.Canonical, RangeSubtypeDiff, v.SubtypeDiff, RangeMultirangeTypeName, v.MultirangeTypeName, "comment", v.Comment, "struct name", v.StructName); err != nil {
 		return modelError(RangeKind, schemaext.Desired, err)
 	}
 	return nil
@@ -239,7 +249,7 @@ func ValidateObservedRange(v *ObservedRange) error {
 		return modelError(RangeKind, schemaext.Observed, fmt.Errorf("%w: a range type observation requires a subtype", schemaext.ErrInvalidValue))
 	}
 	if err := validTexts("range type", "subtype", v.Subtype, RangeSubtypeOpClass, v.SubtypeOpClass, RangeCollation, v.Collation,
-		RangeCanonical, v.Canonical, RangeSubtypeDiff, v.SubtypeDiff, "comment", v.Comment); err != nil {
+		RangeCanonical, v.Canonical, RangeSubtypeDiff, v.SubtypeDiff, RangeMultirangeTypeName, v.MultirangeTypeName, "comment", v.Comment); err != nil {
 		return modelError(RangeKind, schemaext.Observed, err)
 	}
 	return nil

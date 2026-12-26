@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/selectext"
+	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/tableref"
 )
 
@@ -151,7 +152,8 @@ func FilterGeneratedWithDefaultSchema(
 	filtered.DeniedGrants = keep(db.DeniedGrants, func(grant schemamodel.Grant) bool {
 		return grantAllowed(allowed, keptRelations, grant, defaultSchema)
 	})
-	filtered.Enums = keepReferencedGeneratedEnums(db.Enums, filtered.Fields)
+	used := declaredenum.Used(db.Enums, &filtered)
+	filtered.Enums = declaredenum.Keep(db.Enums, func(i int) bool { return used[i] })
 	filtered.Dependencies = filterDependencies(db.Dependencies, keptTables)
 	filtered.FunctionDependencies = filterNamedDependencies(db.FunctionDependencies, allowed, defaultSchema)
 	filtered.SelfReferencingForeignKeys = filterSelfReferencingForeignKeys(db.SelfReferencingForeignKeys, keptTables)
@@ -243,7 +245,8 @@ func FilterDatabaseWithDefaultSchema(
 	filtered.Grants = keep(db.Grants, func(grant catalog.Grant) bool {
 		return dbGrantAllowed(allowed, grant, defaultSchema)
 	})
-	filtered.Enums = keepReferencedDatabaseEnums(db.Enums, filtered.Tables)
+	used := declaredenum.UsedByCatalog(db.Enums, &filtered)
+	filtered.Enums = declaredenum.Keep(db.Enums, func(i int) bool { return used[i] })
 
 	return &filtered, nil
 }
@@ -523,73 +526,6 @@ func dbTableReferenceAllowed(keptTables map[string]struct{}, tableName string) b
 		}
 	}
 	return false
-}
-
-func keepReferencedGeneratedEnums(enums []schemamodel.Enum, fields []schemamodel.Field) []schemamodel.Enum {
-	// Every field type is a candidate reference; the keep below intersects them
-	// with the names the schema actually declares as enums, so a type that names
-	// something else simply never matches.
-	//
-	// Admitting only types spelled "enum_*" makes a scoped run drop the CREATE
-	// TYPE for an enum named e.g. "status_kind" while the column still names
-	// it, and `ptah schema test --schema public` then dies with
-	// `type "status_kind" does not exist` (SQLSTATE 42704) -- a hard failure,
-	// not the silent under-generation the rest of stokaro/ptah#931 item 1
-	// produces.
-	referenced := make(map[string]struct{})
-	for _, field := range fields {
-		referenced[EnumReference(field.Type)] = struct{}{}
-	}
-	return keep(enums, func(enum schemamodel.Enum) bool {
-		_, ok := referenced[enum.Name]
-		return ok
-	})
-}
-
-// EnumReference is the name by which columnType names an enum, without the
-// schema a type written as b.mood carries. An enum is kept or left out by this
-// name, as [databaseEnumRef] gives it for a column read from a database, so an
-// enum of another schema with that name is kept beside the one that is meant.
-func EnumReference(columnType string) string {
-	ref, ok := tableref.Parse(columnType)
-	if !ok || !ref.Qualified {
-		return columnType
-	}
-	return ref.Name
-}
-
-func keepReferencedDatabaseEnums(enums []catalog.Enum, tables []catalog.Table) []catalog.Enum {
-	referenced := make(map[string]struct{})
-	for _, table := range tables {
-		for _, column := range table.Columns {
-			ref, ok := databaseEnumRef(column)
-			if ok {
-				referenced[ref] = struct{}{}
-			}
-		}
-	}
-	return keep(enums, func(enum catalog.Enum) bool {
-		_, ok := referenced[enum.Name]
-		return ok
-	})
-}
-
-func databaseEnumRef(column catalog.Column) (string, bool) {
-	if column.UDTName == "" {
-		return "", false
-	}
-
-	switch strings.ToUpper(column.DataType) {
-	case "USER-DEFINED":
-		return column.UDTName, true
-	case "ARRAY":
-		ref := strings.TrimPrefix(column.UDTName, "_")
-		return ref, ref != ""
-	case "":
-		return column.UDTName, true
-	default:
-		return "", false
-	}
 }
 
 func filterDependencies(in map[string][]string, keptTables map[string]schemamodel.Table) map[string][]string {

@@ -83,7 +83,7 @@ func TestProbes_PrepareEveryStatementThatCarriesDeclaredText(t *testing.T) {
 		}},
 		{name: "domain", statements: 1, probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ProbeDomainExpressions(ctx, session, platform.Postgres, []dbexprprobe.DomainExpressionProbe{{
-				Key: "k", BaseType: "text", Check: "VALUE <> '" + marker + "'"}})
+				Key: "k", BaseType: "text", Checks: []string{"VALUE <> '" + marker + "'"}}})
 		}},
 		{name: "view", statements: 1, probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ResolveViewBodies(ctx, session, []dbexprprobe.ViewBodyProbe{{Key: "k", Body: "SELECT '" + marker + "' AS x"}})
@@ -94,7 +94,7 @@ func TestProbes_PrepareEveryStatementThatCarriesDeclaredText(t *testing.T) {
 		}},
 		{name: "index", statements: 1, probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ResolveIndexExpressions(ctx, session, []dbexprprobe.IndexExpressionProbe{{
-				Key: "k", Table: "t", Columns: columns, Expression: "lower(amount)", Predicate: "amount <> '" + marker + "'"}})
+				Key: "k", Table: "t", Columns: columns, Expressions: []string{"lower(amount)"}, Predicate: "amount <> '" + marker + "'"}})
 		}},
 		{name: "trigger", statements: 1, probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ResolveTriggerConditions(ctx, session, []dbexprprobe.TriggerConditionProbe{{
@@ -149,7 +149,7 @@ func TestProbes_WriteALineBreakAfterTheDeclaredText(t *testing.T) {
 		}},
 		{name: "domain", probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ProbeDomainExpressions(ctx, session, platform.Postgres, []dbexprprobe.DomainExpressionProbe{{
-				Key: "k", BaseType: "text", Check: declared}})
+				Key: "k", BaseType: "text", Checks: []string{declared}}})
 		}},
 		{name: "view", probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ResolveViewBodies(ctx, session, []dbexprprobe.ViewBodyProbe{{Key: "k", Body: declared}})
@@ -160,11 +160,11 @@ func TestProbes_WriteALineBreakAfterTheDeclaredText(t *testing.T) {
 		}},
 		{name: "index expression", probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ResolveIndexExpressions(ctx, session, []dbexprprobe.IndexExpressionProbe{{
-				Key: "k", Table: "t", Columns: columns, Expression: declared}})
+				Key: "k", Table: "t", Columns: columns, Expressions: []string{declared}}})
 		}},
 		{name: "index predicate", probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ResolveIndexExpressions(ctx, session, []dbexprprobe.IndexExpressionProbe{{
-				Key: "k", Table: "t", Columns: columns, Expression: "lower(amount)", Predicate: declared}})
+				Key: "k", Table: "t", Columns: columns, Expressions: []string{"lower(amount)"}, Predicate: declared}})
 		}},
 		{name: "trigger", probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ResolveTriggerConditions(ctx, session, []dbexprprobe.TriggerConditionProbe{{
@@ -231,7 +231,7 @@ var severalProbes = []struct {
 	}},
 	{name: "domain", object: "domain public.d", probe: func(ctx context.Context, session scriptedSession) error {
 		_, err := dbexprprobe.ProbeDomainExpressions(ctx, session, platform.Postgres, []dbexprprobe.DomainExpressionProbe{{
-			Key: "k", BaseType: "text", Check: "VALUE <> '" + marker + "'", Object: "domain public.d"}})
+			Key: "k", BaseType: "text", Checks: []string{"VALUE <> '" + marker + "'"}, Object: "domain public.d"}})
 		return err
 	}},
 	{name: "view", object: "view v", probe: func(ctx context.Context, session scriptedSession) error {

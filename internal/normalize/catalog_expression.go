@@ -6,13 +6,21 @@ import "strings"
 // reprints expressions shares with the declaration it was written from:
 // identifier quotes (backticks and double quotes) and whitespace dropped,
 // ASCII letters lowered, and a parenthesized name reduced to the name. A
-// string, as quoting says where one opens and ends, is copied as written.
+// string, as quoting says where one opens and ends, is copied as written. So is
+// a double-quoted name that no bare name spells, where quoting says that quotes
+// keep its case: "V" and v are then two columns.
 func CatalogExpression(expression string, quoting Quoting) string {
 	var b strings.Builder
 	for i := 0; i < len(expression); i++ {
 		ch := expression[i]
 		if quoting.OpensString(expression, i) {
 			i = copyQuoted(&b, expression, i, quoting)
+			continue
+		}
+		if ch == '"' && quoting.QuotedNamesKeepCase {
+			end := quoting.QuotedEnd(expression, i)
+			b.WriteString(foldedQuotedName(expression[i : end+1]))
+			i = end
 			continue
 		}
 		switch ch {
@@ -84,7 +92,7 @@ func collapseOneParenthesizedName(expression string) (string, bool) {
 		}
 		end += start + 1
 		inner := expression[start+1 : end]
-		if !isNameExpression(inner) {
+		if !isNameExpression(inner) && !isQuotedName(inner) {
 			continue
 		}
 		return expression[:start] + inner + expression[end+1:], true
@@ -116,4 +124,27 @@ func isIdentifierByte(ch byte) bool {
 		(ch >= '0' && ch <= '9') ||
 		(ch >= 'A' && ch <= 'Z') ||
 		(ch >= 'a' && ch <= 'z')
+}
+
+// foldedQuotedName is a name in double quotes, on a server whose bare names
+// fold to lower case: without the quotes where the bare name is the same one,
+// and as written otherwise.
+func foldedQuotedName(quoted string) string {
+	if !isQuotedName(quoted) {
+		return quoted
+	}
+	name := quoted[1 : len(quoted)-1]
+	if isIdentifier(name) && strings.ToLower(name) == name {
+		return name
+	}
+	return quoted
+}
+
+// isQuotedName reports whether text is one name in double quotes.
+func isQuotedName(text string) bool {
+	if len(text) < 3 || text[0] != '"' {
+		return false
+	}
+	end, closed := (Quoting{}).ClosingQuote(text, 0)
+	return closed && end == len(text)-1
 }

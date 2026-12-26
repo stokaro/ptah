@@ -114,10 +114,11 @@ func TestQualifyDeclaredUserTypesLeavesABuiltInTypeAlone(t *testing.T) {
 			declare:    declareShadowingRange,
 		},
 		{
-			// The scalar spelling of an enum belongs to handleEnumTypes and
-			// stays with stokaro/ptah#1276; see
-			// TestCollectDatabaseKeepsTheScalarEnumHalfWithIssue1276. This is the
-			// spelling stokaro/ptah#1138 added.
+			name:       "an enum shadowing money, scalar",
+			columnType: "money",
+			declare:    declareShadowingEnum,
+		},
+		{
 			name:       "an enum shadowing money, array",
 			columnType: "money[]",
 			declare:    declareShadowingEnum,
@@ -232,41 +233,34 @@ func TestQualifyDeclaredUserTypesStillNamesASchemaForANameOfItsOwn(t *testing.T)
 	}
 }
 
-// TestCollectDatabaseKeepsTheScalarEnumHalfWithIssue1276 records the boundary of
-// this repair, so the split is a pinned decision rather than something the next
-// reader has to rediscover from behavior.
+// TestCollectDatabaseLeavesABuiltInColumnBesideAnEnumOfItsName holds the
+// lowering to the rule above for an enum as well: a column typed money is
+// PostgreSQL's money, whatever enum the schema declares under that name, and
+// the enum is reached through its schema.
 //
-// handleEnumTypes re-points a bare enum name, and it does so for a BUILT-IN
-// column whose name a declared enum shadows. That predates this change --
-// stokaro/ptah#1276 added the line, stokaro/ptah#1138 did not touch it -- and it
-// is left alone for two measured reasons. On the read path there is nothing left
-// to decide by the time the name arrives: inspecting
-// `CREATE TYPE adve.money AS ENUM ('lo','hi')` beside an ordinary `money` column
-// on PostgreSQL 17.10 writes `type = enum.money` for BOTH columns, because the
-// renderer resolves a column type against the declared enum blocks. On the
-// annotation path a guard would be a regression, because `type="money"` beside a
-// declared enum `money` is an author naming their own type.
-//
-// The array spelling is the half that IS fixed, and the difference is that a
-// catalog keeps the two apart: the same read wrote `sql("money[]")` for the
-// built-in array and `sql("adve.money[]")` for the enum array.
-func TestCollectDatabaseKeepsTheScalarEnumHalfWithIssue1276(t *testing.T) {
+// A read tells the two apart. For `CREATE TYPE adve.money AS ENUM ('lo','hi')`
+// beside an ordinary money column it answers adve.money for the enum column
+// and money for the other.
+func TestCollectDatabaseLeavesABuiltInColumnBesideAnEnumOfItsName(t *testing.T) {
 	tests := []struct {
 		name       string
 		columnType string
 		want       string
 	}{
 		{
-			// stokaro/ptah#1276's, and still open: the column is a built-in.
-			name:       "a scalar enum name, which handleEnumTypes still re-points",
+			name:       "the built-in type",
 			columnType: "money",
-			want:       "\"c\" adve.money",
+			want:       "\"c\" money",
 		},
 		{
-			// stokaro/ptah#1138's, and closed: a built-in array keeps its type.
-			name:       "the array spelling of the same name",
+			name:       "an array of it",
 			columnType: "money[]",
 			want:       "\"c\" money[]",
+		},
+		{
+			name:       "the enum, by its schema",
+			columnType: "adve.money",
+			want:       "\"c\" adve.money",
 		},
 	}
 

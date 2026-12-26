@@ -15,6 +15,7 @@ package viewcolumns
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -27,77 +28,139 @@ import (
 // diagnostic downstream could report.
 var ErrUnreadableSelectList = fmt.Errorf("view body select list cannot be read")
 
-// WithAliases returns body with each top-level select item aliased to the
-// matching name.
+// WithAliases returns body with each item of its select list aliased to the
+// matching name. The names of a set operation are the ones of its first
+// branch, so in `SELECT 1 UNION ALL SELECT 2` the first item takes the name.
 //
-// An item's explicit AS alias is replaced by the name from the view's column
-// list. An unreadable alias, an empty name, or a count that does not match the
-// select list is refused with [ErrUnreadableSelectList].
-func WithAliases(body string, names []string) (string, error) {
+// The body is read as SQL of dialect, or by dialect-neutral rules where it is
+// empty, so a comment and a string hide what they hold. An item's own alias,
+// written with AS or without it, is replaced by the name from the view's
+// column list. A comment of the list stays where it is.
+//
+// An item whose end or alias cannot be told for sure, an empty name, or a
+// count that does not match the select list is refused with
+// [ErrUnreadableSelectList].
+func WithAliases(body, dialect string, names []string) (string, error) {
 	if len(names) == 0 {
 		return body, nil
 	}
-	parts, err := splitSelectList(body)
+	body = strings.TrimSpace(body)
+	list, err := readSelectList(body, dialect)
 	if err != nil {
 		return "", err
 	}
-	items := splitTopLevel(parts.list)
-	if len(items) != len(names) {
+	if len(list.items) != len(names) {
 		return "", fmt.Errorf("%w: %d select items for %d declared columns",
-			ErrUnreadableSelectList, len(items), len(names))
+			ErrUnreadableSelectList, len(list.items), len(names))
 	}
-	aliased := make([]string, 0, len(items))
-	for i, item := range items {
+	var rewritten strings.Builder
+	rewritten.WriteString(strings.TrimSpace(body[:list.start]))
+	for i, item := range list.items {
 		name := strings.TrimSpace(names[i])
 		if name == "" {
 			return "", fmt.Errorf("%w: column %d has no name", ErrUnreadableSelectList, i+1)
 		}
-		if isStarItem(item) {
-			return "", fmt.Errorf("%w: column %d is a star, which expands to a number of columns the declaration cannot count",
-				ErrUnreadableSelectList, i+1)
-		}
-		rewritten, err := aliasItem(item, name)
+		end, err := item.expressionEnd()
 		if err != nil {
 			return "", fmt.Errorf("column %d: %w", i+1, err)
 		}
-		aliased = append(aliased, rewritten)
+		if i > 0 {
+			rewritten.WriteString(",")
+		}
+		rewritten.WriteString(item.named(body, end, name))
 	}
-	return joinRewritten(parts, strings.Join(aliased, ", ")), nil
+	if suffix := strings.TrimSpace(body[list.end:]); suffix != "" {
+		separate(&rewritten)
+		rewritten.WriteString(suffix)
+	}
+	return rewritten.String(), nil
 }
 
-// joinRewritten puts the rewritten select list back between the keyword and
-// whatever followed the list, with the one space each side needs.
+// separate writes a space unless what is written already ends in white space.
+func separate(text *strings.Builder) {
+	written := text.String()
+	if written != "" && !unicode.IsSpace(rune(written[len(written)-1])) {
+		text.WriteString(" ")
+	}
+}
+
+// named is the item with its expression, which ends at end, aliased to name,
+// and white space before it. An item with a comment keeps its text around the
+// expression: the line break that ends a line comment has to stay, or the
+// comment hides what follows it.
+func (i selectItem) named(body string, end int, name string) string {
+	last := i.tokens[len(i.tokens)-1].End
+	if !i.commented {
+		return " " + body[i.tokens[0].Start:end] + " AS " + name
+	}
+	text := body[i.start:end] + " AS " + name + body[last:i.end]
+	if !unicode.IsSpace(rune(text[0])) {
+		text = " " + text
+	}
+	return text
+}
+
+// expressionEnd is the offset at which the item's expression ends and its own
+// alias, if it has one, begins.
+func (i selectItem) expressionEnd() (int, error) {
+	if len(i.tokens) == 0 {
+		return 0, fmt.Errorf("%w: a select item is empty", ErrUnreadableSelectList)
+	}
+	for at, token := range i.tokens {
+		if token.Value == "*" && token.depth == 0 && (at == 0 || i.tokens[at-1].Value == ".") {
+			return 0, fmt.Errorf("%w: an item is a star, which expands to a number of columns the declaration cannot count",
+				ErrUnreadableSelectList)
+		}
+	}
+	at := slices.IndexFunc(i.tokens, func(token listToken) bool { return token.depth == 0 && token.is("AS") })
+	if at >= 0 {
+		alias := i.tokens[at+1:]
+		if at == 0 || len(alias) == 0 || !isAliasIdentifier(i.text(alias)) {
+			return 0, fmt.Errorf("%w: existing AS alias cannot be read", ErrUnreadableSelectList)
+		}
+		return i.tokens[at-1].End, nil
+	}
+	return i.bareAliasStart()
+}
+
+// bareAliasStart is the end of the item's expression where the item has no AS.
 //
-// The pieces come back trimmed, so joining them as they are runs `SELECT` into
-// the first item and the last item into `FROM`.
-func joinRewritten(parts selectParts, list string) string {
-	rewritten := strings.TrimSpace(parts.prefix) + " " + list
-	if suffix := strings.TrimSpace(parts.suffix); suffix != "" {
-		return rewritten + " " + suffix
+// A name after an expression can be its alias or a part of it, as in
+// `a IS JSON OBJECT` and `INTERVAL 1 WEEK`, and leaving out a part changes the
+// values the view returns. So the name goes only where the tokens before it
+// are an expression that nothing can go on with. An item that is an expression
+// to its end, and one that cannot end in an alias, stay whole. Any other item
+// is refused.
+func (i selectItem) bareAliasStart() (int, error) {
+	last := len(i.tokens) - 1
+	end := i.tokens[last].End
+	reader := expressionReader{body: i.body, tokens: i.tokens}
+	known := reader.expression()
+	alias := i.tokens[last]
+	if known && reader.at == len(i.tokens) || !alias.names() || !i.canFollow(last-1) || reader.unitless && alias.unit() {
+		return end, nil
 	}
-	return rewritten
+	if !known || reader.at != last || alias.word() && expressionWords[strings.ToUpper(alias.Value)] {
+		return 0, fmt.Errorf("%w: cannot tell the expression from its alias in %q; write AS before the alias, or put the expression in parentheses",
+			ErrUnreadableSelectList, i.text(i.tokens))
+	}
+	return i.tokens[last-1].End, nil
 }
 
-// isStarItem reports whether item is `*` or `t.*`.
-func isStarItem(item string) bool {
-	return strings.HasSuffix(strings.TrimSpace(item), "*")
-}
-
-// aliasItem gives one select item the declared name. An explicit alias in the
-// SELECT is replaced: the view's column list wins over that alias by position.
-// Keeping both would produce an invalid `expression AS old AS new` statement.
-func aliasItem(item, name string) (string, error) {
-	trimmed := strings.TrimSpace(item)
-	aliasAt := topLevelKeyword(trimmed, "AS")
-	if aliasAt < 0 {
-		return trimmed + " AS " + name, nil
+// canFollow reports whether an alias can follow the token at. After an operator
+// the next name is its operand.
+func (i selectItem) canFollow(at int) bool {
+	if at < 0 {
+		return false
 	}
-	expression := strings.TrimSpace(trimmed[:aliasAt])
-	oldAlias := strings.TrimSpace(trimmed[aliasAt+len("AS"):])
-	if expression == "" || !isAliasIdentifier(oldAlias) {
-		return "", fmt.Errorf("%w: existing AS alias cannot be read", ErrUnreadableSelectList)
+	token := i.tokens[at]
+	word := strings.ToUpper(token.Value)
+	switch {
+	case token.quoted(), token.Value == ")", token.Value == "]":
+		return true
+	default:
+		return token.word() && !infixWords[word] && !prefixWords[word] && !token.is("IS") && !token.is("COLLATE")
 	}
-	return expression + " AS " + name, nil
 }
 
 // isAliasIdentifier accepts one unquoted or quoted SQL identifier after AS.
@@ -140,58 +203,4 @@ func isQuotedAlias(alias string, open, closing byte) bool {
 		i++
 	}
 	return true
-}
-
-// selectParts is a body cut into the text before its select list, the list
-// itself, and the text after it.
-type selectParts struct {
-	prefix string
-	list   string
-	suffix string
-}
-
-// splitSelectList cuts a body into its parts.
-//
-// The list ends at the first top-level FROM, or at the end of the body for a
-// SELECT that reads no relation.
-func splitSelectList(body string) (selectParts, error) {
-	trimmed := strings.TrimSpace(body)
-	start := selectKeywordEnd(trimmed)
-	if start < 0 {
-		return selectParts{}, fmt.Errorf("%w: no SELECT keyword", ErrUnreadableSelectList)
-	}
-	end := topLevelKeyword(trimmed[start:], "from")
-	if end < 0 {
-		return selectParts{prefix: trimmed[:start], list: trimmed[start:]}, nil
-	}
-	return selectParts{
-		prefix: trimmed[:start],
-		list:   trimmed[start : start+end],
-		suffix: trimmed[start+end:],
-	}, nil
-}
-
-// selectKeywordEnd returns the offset just past the leading SELECT, including
-// a DISTINCT or ALL that follows it, or -1 when the body does not start with
-// one.
-func selectKeywordEnd(body string) int {
-	fields := strings.Fields(body)
-	if len(fields) == 0 || !strings.EqualFold(fields[0], "select") {
-		return -1
-	}
-	end := len(fields[0])
-	end += leadingQuantifierWidth(body[end:], fields)
-	return end
-}
-
-// leadingQuantifierWidth measures the DISTINCT or ALL that may follow SELECT,
-// with the space before it.
-func leadingQuantifierWidth(rest string, fields []string) int {
-	if len(fields) < 2 {
-		return 0
-	}
-	if !strings.EqualFold(fields[1], "distinct") && !strings.EqualFold(fields[1], "all") {
-		return 0
-	}
-	return strings.Index(rest, fields[1]) + len(fields[1])
 }

@@ -124,7 +124,7 @@ func TestWithoutSchema_SignaturesAndDefinitions(t *testing.T) {
 				{Name: "app.m", Type: `app."Amount"[]`}, {Name: "n", Type: "other.mood"}, {Name: "o", Type: "integer"},
 			}}),
 			object("Amount", &pgtype.DesiredDomain{
-				BaseType: `app."Base"`, Check: "app.positive(VALUE)",
+				BaseType: `app."Base"`, Checks: []pgtype.DomainCheck{{Expression: "app.positive(VALUE)"}},
 			}),
 			object("span", &pgtype.DesiredRange{
 				Subtype: "app.base", SubtypeOpClass: "app.base_ops", SubtypeDiff: "app.base_diff",
@@ -144,7 +144,7 @@ func TestWithoutSchema_SignaturesAndDefinitions(t *testing.T) {
 		{Name: "app.m", Type: `"Amount"[]`}, {Name: "n", Type: "other.mood"}, {Name: "o", Type: "integer"},
 	}}))
 	c.Assert(objectNamed(c, bare.FeatureObjects, "Amount").Value, qt.DeepEquals, schemaext.Value(&pgtype.DesiredDomain{
-		BaseType: `"Base"`, Check: "app.positive(VALUE)",
+		BaseType: `"Base"`, Checks: []pgtype.DomainCheck{{Expression: "app.positive(VALUE)"}},
 	}))
 	c.Assert(objectNamed(c, bare.FeatureObjects, "span").Value, qt.DeepEquals, schemaext.Value(&pgtype.DesiredRange{
 		Subtype: "base", SubtypeOpClass: "base_ops", SubtypeDiff: "base_diff",

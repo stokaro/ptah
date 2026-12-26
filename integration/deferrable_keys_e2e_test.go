@@ -65,3 +65,34 @@ func TestAKeyThatDoesNotDeferChecksEachRowE2E(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*duplicate key value violates unique constraint "slots_pos_key".*`)
 }
+
+// TestAColumnUniqueReplacesAKeyThatStatesMoreE2E applies a schema file whose
+// column is plain UNIQUE to a database whose key of the same name defers, or
+// takes NULLs as equal. PostgreSQL accepts the declared key as the
+// arbiter of ON CONFLICT and refuses a deferrable one, so the upsert, and a
+// foreign key the same file adds, work only against the replaced key.
+func TestAColumnUniqueReplacesAKeyThatStatesMoreE2E(t *testing.T) {
+	const definition = "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'slots_pos_key'"
+	for _, test := range []struct{ name, live string }{
+		{name: "deferrable", live: "UNIQUE (pos) DEFERRABLE INITIALLY DEFERRED"},
+		{name: "NULLs equal", live: "UNIQUE NULLS NOT DISTINCT (pos)"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			target, _ := scratchReplayDatabase(c)
+			execPostgresFamilySQL(c, c.Context(), target,
+				"CREATE TABLE slots (id int PRIMARY KEY, pos int, CONSTRAINT slots_pos_key "+test.live+");\n")
+			schema := filepath.Join(c.TempDir(), "schema.sql")
+			c.Assert(os.WriteFile(schema, []byte("CREATE TABLE slots (id int PRIMARY KEY, pos int UNIQUE);\n"+
+				"CREATE TABLE taken (pos int REFERENCES slots (pos));\n"), 0o600), qt.IsNil)
+
+			runPtahNative(c, "schema", "apply", "--db-url", target, "--schema-file", schema, "--auto-approve")
+
+			c.Assert(includeChildFixture{database: target}.read(c, definition), qt.Equals, "UNIQUE (pos)")
+			execPostgresFamilySQL(c, c.Context(), target, "INSERT INTO slots VALUES (1, 1);\n"+
+				"INSERT INTO slots VALUES (2, 1) ON CONFLICT (pos) DO NOTHING;\n")
+			c.Assert(runPtahNative(c, "schema", "apply", "--db-url", target, "--schema-file", schema, "--dry-run"),
+				qt.Contains, "Schema is synced")
+		})
+	}
+}

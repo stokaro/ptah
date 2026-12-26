@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
@@ -246,12 +247,13 @@ func planBidirectionalSchemaDiffWithRefs(
 	if err := refuseUnrestorableViews(opts.Diff, opts.CurrentSchema, dialect, opts.Runtime); err != nil {
 		return nil, err
 	}
-	reverseDiff := reverseSchemaDiffWithPrior(opts.Diff, opts.DesiredSchema, opts.CurrentSchema, prior, dialect, caps)
-	recovery, err := reverseFeatureChanges(ctx, opts.Diff, reverseDiff, dialect, caps, opts.Runtime)
+	reversible, enumNotes := withRollbackConversions(opts.Diff, opts.Diff.EffectiveIdentifierSemantics(dialect))
+	reverseDiff := reverseSchemaDiffWithPrior(reversible, opts.DesiredSchema, opts.CurrentSchema, prior, dialect, caps)
+	recovery, err := reverseFeatureChanges(ctx, reversible, reverseDiff, dialect, caps, opts.Runtime)
 	if err != nil {
 		return nil, fmt.Errorf("reverse feature changes: %w", err)
 	}
-	if err := reverseTablePreparation(ctx, opts.Diff, reverseDiff, prior, dialect, opts.Runtime); err != nil {
+	if err := reverseTablePreparation(ctx, reversible, reverseDiff, prior, dialect, opts.Runtime); err != nil {
 		return nil, fmt.Errorf("reverse table preparation: %w", err)
 	}
 
@@ -365,7 +367,7 @@ func planBidirectionalSchemaDiffWithRefs(
 		// to move is what the forward plan wrote.
 		reverseNodes = planshape.AlignRollback(dialect, forwardNodes, reverseNodes, reverseDiff)
 	}
-	reverseNodes = append(recoveryNotes(opts.Runtime, recovery, opts.Policy.Statements), reverseNodes...)
+	reverseNodes = slices.Concat(recoveryNotes(opts.Runtime, recovery, opts.Policy.Statements), enumNotes, reverseNodes)
 
 	return &BidirectionalSchemaPlan{
 		PriorSchema:   prior,

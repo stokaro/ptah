@@ -285,7 +285,7 @@ type CompareOptions struct {
 	// two spellings with its own normalizer, as before.
 	ColumnSpellings map[string]ColumnSpelling
 
-	// IndexExpressions carries each declared index's expression and predicate
+	// IndexExpressions carries each declared index's expressions and predicate
 	// as the target server itself spells them, keyed by the index's name.
 	//
 	// The same rewrite again, and the same reason it cannot be folded:
@@ -407,7 +407,7 @@ type RoutineArguments struct {
 	BodyResolved bool
 }
 
-// IndexExpression is one index's expression and predicate in the target
+// IndexExpression is one index's expressions and predicate in the target
 // server's own spelling. See [CompareOptions.IndexExpressions].
 //
 // The zero value is not an index without an expression: it is what a resolver
@@ -415,9 +415,10 @@ type RoutineArguments struct {
 // comparison must fall back rather than read it as changed. Resolved reports
 // which it is.
 type IndexExpression struct {
-	// Expression is the normalized index expression, empty for an index over
-	// plain columns.
-	Expression string
+	// Expressions are the normalized expression keys of the index in key order,
+	// one for each key that is an expression. Empty for an index over plain
+	// columns.
+	Expressions []string
 	// Predicate is the normalized WHERE clause, empty for a full index.
 	Predicate string
 	// Resolved reports that a server answered for this index.

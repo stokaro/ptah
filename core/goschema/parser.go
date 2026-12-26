@@ -487,6 +487,7 @@ func (s *schemaParseState) parseIndexComment(comment *ast.Comment, structName st
 		NullsDistinct:  optionalBool(kv, "nulls_distinct"),
 		TableName:      tableName, // Target table name
 		StorageParams:  options,
+		Unstated:       schemamodel.UnstatedIndexClauses(),
 	})
 	return nil
 }

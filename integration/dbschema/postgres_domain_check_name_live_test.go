@@ -45,7 +45,7 @@ func TestPostgresLiveDomainCheckNameConverges(t *testing.T) {
 	declared := func(name string) *schemamodel.Database {
 		return &schemamodel.Database{
 			FeatureObjects: userTypeObjects(c, pgtype.DomainKind, schemaName, "grade",
-				&pgtype.DesiredDomain{BaseType: "integer", Check: "VALUE > 0", CheckName: name}),
+				&pgtype.DesiredDomain{BaseType: "integer", Checks: []pgtype.DomainCheck{{Name: name, Expression: "VALUE > 0"}}}),
 		}
 	}
 	storedNames := func() []string { return domainCheckNames(c, conn, schemaName) }

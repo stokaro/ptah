@@ -6,6 +6,7 @@ import (
 
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/descriptortable"
+	"ptah.run/internal/sqlident"
 )
 
 // concurrentIndex reports CREATE INDEX CONCURRENTLY or DROP INDEX
@@ -43,22 +44,68 @@ var refusedInTransaction = descriptortable.New(func(described descriptor.Dialect
 	return described.Migration.RefusedInTransaction
 })
 
-// createdType names the type a CREATE TYPE statement creates, or "".
+// typeName is the type a CREATE TYPE or ALTER TYPE statement names. written is
+// the name as the statement spells it.
+type typeName struct {
+	schema, name string
+	written      string
+}
+
+// typeNameOf reads the name after the two keywords a statement on a type
+// begins with, and returns how many words it takes. The name has one part or
+// two: in `ALTER TYPE "public"."mood"` the type is mood, and public is its
+// schema.
+func typeNameOf(sourceWords []string) (name typeName, words int) {
+	const first = 2
+	if len(sourceWords) <= first {
+		return typeName{}, 0
+	}
+	if len(sourceWords) > first+2 && sourceWords[first+1] == "." {
+		return typeName{
+			schema:  storedName(sourceWords[first]),
+			name:    storedName(sourceWords[first+2]),
+			written: strings.Join(sourceWords[first:first+3], ""),
+		}, 3
+	}
+	return typeName{name: storedName(sourceWords[first]), written: sourceWords[first]}, 1
+}
+
+// storedName is a name part as the server stores it: a quoted part without its
+// quotes, and a bare one in lower case.
+func storedName(word string) string {
+	if isQuoted(word) {
+		return sqlident.UnquoteDoubleQuoted(word)
+	}
+	return strings.ToLower(word)
+}
+
+// names reports whether two names may be one type. A name without a schema is
+// found along the search path, so it may name the type of that name in any
+// schema.
+func (t typeName) names(other typeName) bool {
+	return t.name == other.name && (t.schema == other.schema || t.schema == "" || other.schema == "")
+}
+
+// createdType names the type a CREATE TYPE statement creates.
 //
 // It is the exception that keeps a valid workflow working: a value added to a
 // type created in the SAME transaction is usable immediately, so a file that
-// creates its enum and then uses a new value needs no autocommit.
+// creates its enum and then uses a new value needs no autocommit. A file that
+// creates mood and adds to public.mood is read as one that adds to its own
+// type: refusing it would stop a file the server runs, and the server refuses
+// the other reading itself.
 //
 // It does not check that the type is an enum, because a non-enum registration
 // cannot mask a finding: a value can only be added to an enum, so an
 // `ALTER TYPE ... ADD VALUE` against a composite fails on its own before any
 // of this matters. Requiring the ENUM keyword would be a branch no valid SQL
 // can reach.
-func createdType(words []string) string {
-	if !hasPrefixWords(words, "CREATE", "TYPE") || len(words) < 3 {
-		return ""
+func createdType(words, sourceWords []string) (typeName, bool) {
+	if !hasPrefixWords(words, "CREATE", "TYPE") {
+		return typeName{}, false
 	}
-	return normalizeName(words[2])
+	name, read := typeNameOf(sourceWords)
+	return name, read > 0
 }
 
 // recordAddedEnumValue records the values an ALTER TYPE ... ADD VALUE
@@ -66,19 +113,15 @@ func createdType(words []string) string {
 //
 // A value added to a type the file created is not recorded, because using it
 // in the same transaction is allowed.
-func recordAddedEnumValue(words, sourceWords []string, created map[string]bool, pending map[string]string) {
-	if !hasPrefixWords(words, "ALTER", "TYPE") || len(words) < 3 {
+func recordAddedEnumValue(words, sourceWords []string, created []typeName, pending map[string]string) {
+	if !hasPrefixWords(words, "ALTER", "TYPE") {
 		return
 	}
-	typeName := normalizeName(words[2])
-	if created[typeName] {
+	altered, read := typeNameOf(sourceWords)
+	if read == 0 || slices.ContainsFunc(created, altered.names) {
 		return
 	}
-	displayName := typeName
-	if len(sourceWords) > 2 {
-		displayName = sourceWords[2]
-	}
-	for index := 3; index+1 < len(words); index++ {
+	for index := 2 + read; index+1 < len(words); index++ {
 		if words[index] != "VALUE" {
 			continue
 		}
@@ -90,7 +133,7 @@ func recordAddedEnumValue(words, sourceWords []string, created map[string]bool, 
 			}
 		}
 		if isStringLiteral(value) {
-			pending[value] = displayName
+			pending[value] = altered.written
 		}
 	}
 }
@@ -126,10 +169,4 @@ func usesPendingValue(words []string, pending map[string]string) bool {
 
 func isStringLiteral(word string) bool {
 	return len(word) >= 2 && word[0] == '\''
-}
-
-// normalizeName folds an identifier the way the tokenizer left it: a bare name
-// arrives upper-cased, a quoted one keeps its case and its quotes.
-func normalizeName(word string) string {
-	return strings.TrimSuffix(strings.TrimPrefix(word, `"`), `"`)
 }

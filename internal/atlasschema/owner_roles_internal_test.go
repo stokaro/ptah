@@ -84,8 +84,8 @@ func TestRefuseOwnerTransfers_FailurePath(t *testing.T) {
 // heldObjectChecker answers that app may give an object to any role, and that
 // the server holds the object of each kind it is asked about in a schema where
 // no role holds CREATE, except a publication, which has no schema. It records
-// the kind of each object it is asked about.
-type heldObjectChecker struct{ kinds *[]string }
+// the kind and the name of each object it is asked about.
+type heldObjectChecker struct{ kinds, names *[]string }
 
 func (heldObjectChecker) OwnerTransfers(context.Context) (objectowner.Transfers, error) {
 	return objectowner.Transfers{Connected: "app", Privilege: "SET", Refused: make([]string, 0)}, nil
@@ -95,8 +95,8 @@ func (heldObjectChecker) HeldRoles(_ context.Context, _, _ string) ([]string, er
 	return nil, nil
 }
 
-func (h heldObjectChecker) Relation(_ context.Context, kind, _, _ string) (objectowner.Relation, error) {
-	*h.kinds = append(*h.kinds, kind)
+func (h heldObjectChecker) Relation(_ context.Context, kind, written, _ string) (objectowner.Relation, error) {
+	*h.kinds, *h.names = append(*h.kinds, kind), append(*h.names, written)
 	if kind == "PUBLICATION" {
 		return objectowner.Relation{Owner: "rv_b"}, nil
 	}
@@ -109,9 +109,9 @@ func (h heldObjectChecker) Relation(_ context.Context, kind, _, _ string) (objec
 // publication has none, and the server checks CREATE on the database.
 func TestRefuseOwnerTransfers_LeavesAPublicationsDatabaseToTheServer_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	var kinds []string
+	var kinds, names []string
 
-	err := refuseOwnerTransfers(c.Context(), "postgres", heldObjectChecker{kinds: &kinds},
+	err := refuseOwnerTransfers(c.Context(), "postgres", heldObjectChecker{kinds: &kinds, names: &names},
 		plannedOwners("postgres", []string{`ALTER PUBLICATION "feed" OWNER TO "rv_a"`}))
 
 	c.Assert(err, qt.IsNil)
@@ -119,19 +119,29 @@ func TestRefuseOwnerTransfers_LeavesAPublicationsDatabaseToTheServer_HappyPath(t
 }
 
 // TestRefuseOwnerTransfers_RefusesAViewsSchema_FailurePath is the control for
-// the publication: a view the server holds, in a schema where the new owner
-// holds no CREATE, is refused.
+// the publication: a view or a routine the server holds, in a schema where the
+// new owner holds no CREATE, is refused. A routine is asked about with its input
+// types, since its name can be several overloads.
 func TestRefuseOwnerTransfers_RefusesAViewsSchema_FailurePath(t *testing.T) {
-	c := qt.New(t)
-	var kinds []string
+	for _, test := range []struct{ name, statement, kind, asked string }{
+		{name: "a view", statement: `ALTER VIEW "feed" OWNER TO "rv_a"`, kind: "VIEW", asked: `"feed"`},
+		{name: "a function", statement: `ALTER FUNCTION "public"."f"(a integer, "T" "v") OWNER TO "rv_a"`, kind: "FUNCTION", asked: `"public"."f"(integer, "v")`},
+		{name: "a procedure", statement: `ALTER PROCEDURE "p"() OWNER TO "rv_a"`, kind: "PROCEDURE", asked: `"p"()`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var kinds, names []string
 
-	err := refuseOwnerTransfers(c.Context(), "postgres", heldObjectChecker{kinds: &kinds},
-		plannedOwners("postgres", []string{`ALTER VIEW "feed" OWNER TO "rv_a"`}))
+			err := refuseOwnerTransfers(c.Context(), "postgres", heldObjectChecker{kinds: &kinds, names: &names},
+				plannedOwners("postgres", []string{test.statement}))
 
-	var refusal *OwnerSchemaError
-	c.Assert(err, qt.ErrorAs, &refusal)
-	c.Assert(refusal.Schema, qt.Equals, "public")
-	c.Assert(kinds, qt.DeepEquals, []string{"VIEW"})
+			var refusal *OwnerSchemaError
+			c.Assert(err, qt.ErrorAs, &refusal)
+			c.Assert(refusal.Schema, qt.Equals, "public")
+			c.Assert(kinds, qt.DeepEquals, []string{test.kind})
+			c.Assert(names, qt.DeepEquals, []string{test.asked})
+		})
+	}
 }
 
 // TestRefuseMissingRoles_HappyPath pins the roles an ownership statement may

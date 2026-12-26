@@ -230,9 +230,10 @@ func TestGenerateSchemaDiffSQL_PostgresEnumRemovalPreservesLiteralDotIdentity(t 
 			// The table QUOTED, which is what Table.QualifiedName answers for a
 			// table whose name holds a literal dot -- and the identity this test
 			// is about: unquoted it would name schema `tenant`, table `data`.
-			Usages: []difftypes.EnumColumnUsage{{
-				Table: `"tenant.data"`, Column: "status",
-			}},
+			Conversions: []difftypes.TableDiff{{TableName: `"tenant.data"`, ColumnsModified: []difftypes.ColumnDiff{{
+				ColumnName: "status", Desired: schemamodel.Field{Name: "status", Type: `"tenant.data"`, Nullable: true},
+				PreviousType: `"tenant.data"`, Changes: map[string]string{"type": `"tenant.data" -> "tenant.data"`},
+			}}}},
 		}},
 		// Filled the way a comparison fills it, from the declaration this plan
 		// is applied against.

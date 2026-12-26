@@ -19,9 +19,12 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/descriptortable"
+	"ptah.run/internal/indexkey"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/pgindexstorage"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlitekey"
 	"ptah.run/internal/tableref"
@@ -1236,6 +1239,10 @@ func (r *renderer) renderPtahConstraint(slot ownerSlot, constraint schemamodel.C
 	}
 	r.stringAttr(2, "on_delete", constraint.OnDelete)
 	r.stringAttr(2, "on_update", constraint.OnUpdate)
+	if constraint.Deferrable {
+		r.rawAttr(2, "deferrable", "true")
+	}
+	r.stringAttr(2, "initially", constraint.Initially)
 	r.stringAttr(2, "comment", constraint.Comment)
 	if constraint.Disabled {
 		r.rawAttr(2, "disabled", "true")
@@ -1379,10 +1386,7 @@ func (r *renderer) renderIndex(slot ownerSlot, index schemamodel.Index) {
 	if len(index.Parts) > 0 && !simpleIndexParts(index.Parts) {
 		for _, part := range index.Parts {
 			r.line("    on {")
-			if part.Name != "" {
-				r.rawAttr(3, "column", columnRef(part.Name))
-			}
-			r.stringAttr(3, "expr", part.Expr)
+			r.renderIndexPartTarget(part)
 			r.stringAttr(3, "ops", part.Operator)
 			// A number, not a string: the pinned Atlas community binary writes
 			// `prefix = 20` and its schema takes an int there, so a quoted
@@ -1576,6 +1580,22 @@ func simplePrimaryKeyParts(parts []schemamodel.PrimaryKeyPart) bool {
 	return true
 }
 
+// renderIndexPartTarget writes what one index key indexes. The `on` block has
+// no attribute for the collation of a key, nor for the HASH or ASC of a
+// YugabyteDB one, so `expr` holds the text of a key with either. In
+// parentheses, as an expression is written, PostgreSQL reads the text of a
+// collated key as the key it is.
+func (r *renderer) renderIndexPartTarget(part schemamodel.IndexPart) {
+	if text, stated := indexkey.Text(part); stated {
+		r.stringAttr(3, "expr", text)
+		return
+	}
+	if part.Name != "" {
+		r.rawAttr(3, "column", columnRef(part.Name))
+	}
+	r.stringAttr(3, "expr", part.Expr)
+}
+
 // renderIndexPartNullsOrder writes the NULLS ordering of one index key.
 //
 // The rendered value is whatever the part carries. Deciding that an ordering
@@ -1601,7 +1621,7 @@ func (r *renderer) renderIndexPartNullsOrder(order string) {
 func simpleIndexParts(parts []schemamodel.IndexPart) bool {
 	for _, part := range parts {
 		if part.Expr != "" || part.Operator != "" || part.Prefix != "" ||
-			part.Desc || part.NullsOrder != "" {
+			part.Desc || part.NullsOrder != "" || part.Collation != "" || part.Sharding != "" {
 			return false
 		}
 	}
@@ -1758,23 +1778,20 @@ func (r *renderer) enumTypeRef(typeName string) (string, bool) {
 
 // referencedEnum finds the enum a column's type names.
 //
-// A catalog read reports an ambiguous enum type qualified (`other.mood`) and an
-// unambiguous one bare (`mood`), and a hand-written document can spell either,
-// so both are looked up. The qualified match is tried first: a bare match would
-// otherwise pick whichever same-named enum came first in the slice, which is the
-// silent wrong-schema attribution stokaro/ptah#1276 is about.
+// The type is SQL text: `mood`, `other.mood`, or `"Mood"` where the name needs
+// quotes, and [declaredenum.Enums] reads it. A bare name that enums of two
+// schemas share names neither, which is what keeps the reference out of the
+// wrong schema (stokaro/ptah#1276). An array of an enum is no reference: the
+// document has no spelling for one but sql().
 func (r *renderer) referencedEnum(name string) (schemamodel.Enum, bool) {
-	for _, enum := range r.db.Enums {
-		if enum.QualifiedName() == name {
-			return enum, true
-		}
+	if ref, ok := pgtypename.Parse(name); ok && ref.Array {
+		return schemamodel.Enum{}, false
 	}
-	for _, enum := range r.db.Enums {
-		if enum.Name == name && !r.enumNameIsAmbiguous(name) {
-			return enum, true
-		}
+	enum := declaredenum.Of(r.db.Enums).Named(schemamodel.Field{Type: name})
+	if enum == nil {
+		return schemamodel.Enum{}, false
 	}
-	return schemamodel.Enum{}, false
+	return *enum, true
 }
 
 func typeExpr(value string) string {
@@ -1885,10 +1902,6 @@ func (r *renderer) renderIndexStorageParams(index schemamodel.Index) {
 	slices.Sort(extra)
 
 	if !r.carryStorageParams {
-		// The reader does not record these unless the switch is on, so reaching
-		// here with the switch off means the declaration carried them -- from a
-		// Go annotation or a SQL file, where they have always been expressible.
-		// Dropping them without a word is the failure this issue is about.
 		r.warn("indexes."+index.Name, fmt.Sprintf(
 			"index storage parameter(s) %s have no attribute in an Atlas-compatible document and are omitted; "+
 				"set %s=true to write them as Ptah attributes",

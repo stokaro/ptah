@@ -82,3 +82,31 @@ func TestRender_IndexOptions_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// TestRender_IndexKeyClauses_FailurePath refuses a key the index directive has
+// no attribute for: left out, the index a new database gets orders by another
+// collation, or YugabyteDB hashes a key that was to be ordered.
+func TestRender_IndexKeyClauses_FailurePath(t *testing.T) {
+	tests := []struct {
+		name string
+		part schemamodel.IndexPart
+	}{
+		{name: "a collation", part: schemamodel.IndexPart{Name: "body", Collation: "C"}},
+		{name: "ASC on YugabyteDB", part: schemamodel.IndexPart{Name: "body", Sharding: schemamodel.IndexShardingRange}},
+		{name: "HASH on YugabyteDB", part: schemamodel.IndexPart{Name: "body", Sharding: schemamodel.IndexShardingHash}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := optionsSchema("", nil)
+			database.Indexes[0].Parts = []schemamodel.IndexPart{test.part}
+
+			files, err := goschematogo.Render(c.Context(), database,
+				goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true})
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, `.*index "docs_body" has a key with a COLLATE, a HASH or an ASC of its own, which a Go annotation cannot represent`)
+			c.Assert(files, qt.IsNil)
+		})
+	}
+}

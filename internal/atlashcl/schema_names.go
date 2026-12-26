@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 
 	"ptah.run/internal/hcldiag"
+	"ptah.run/internal/pgtypename"
 )
 
 // SchemaNames holds the schema each label of a top-level `schema` block stands
@@ -34,6 +35,15 @@ type SchemaNames struct {
 	// that blocks does not hold. A label those documents give two names holds
 	// one block of each name.
 	borrowed map[string][]SchemaBlock
+	// enums keeps schema references until all files of this document have
+	// supplied their schema labels. A third file may name the schema.
+	enums []enumSchemaRef
+}
+
+type enumSchemaRef struct {
+	name      string
+	label     string
+	attribute string
 }
 
 // Merge adds the names of other to n. Two blocks that give one label two names
@@ -44,6 +54,7 @@ func (n *SchemaNames) Merge(other SchemaNames) error {
 			return err
 		}
 	}
+	n.enums = append(n.enums, other.enums...)
 	return nil
 }
 
@@ -85,7 +96,7 @@ func (n *SchemaNames) Borrow(other SchemaNames) {
 
 // Clone returns a copy that n and the caller can change apart from each other.
 func (n SchemaNames) Clone() SchemaNames {
-	return SchemaNames{blocks: maps.Clone(n.blocks), borrowed: maps.Clone(n.borrowed)}
+	return SchemaNames{blocks: maps.Clone(n.blocks), borrowed: maps.Clone(n.borrowed), enums: slices.Clone(n.enums)}
 }
 
 // of returns the schema label stands for, and an error when the documents of
@@ -145,6 +156,10 @@ func ReadSchemaNames(ctx context.Context, data []byte, filename string, opts Opt
 // name a schema whose block follows it.
 func (p *parser) readSchemaNames(body *hclsyntax.Body) error {
 	record := func(block *hclsyntax.Block) error {
+		if block.Type == "enum" {
+			p.recordEnumSchema(block)
+			return nil
+		}
 		if len(block.Labels) != 1 {
 			// parseSchema refuses the block.
 			return nil
@@ -159,19 +174,62 @@ func (p *parser) readSchemaNames(body *hclsyntax.Body) error {
 			Line:     block.TypeRange.Start.Line,
 		})
 	}
+	namesSchema := func(kind string) bool { return kind == droppedSchemaNamespace || kind == "enum" }
 	for _, block := range body.Blocks {
-		if block.Type == droppedSchemaNamespace {
+		if namesSchema(block.Type) {
 			if err := record(block); err != nil {
 				return err
 			}
 		}
-		if block.Type == dynamicBlockType && len(block.Labels) == 1 && block.Labels[0] == droppedSchemaNamespace {
+		if block.Type == dynamicBlockType && len(block.Labels) == 1 && namesSchema(block.Labels[0]) {
 			if err := p.expandDynamic(block, record); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// recordEnumSchema keeps the schema of an enum whose bare name PostgreSQL
+// reads as a built-in type even in quotes. The enum and the column that
+// names it can be in separate files.
+func (p *parser) recordEnumSchema(block *hclsyntax.Block) {
+	var ref enumSchemaRef
+	switch len(block.Labels) {
+	case 1:
+		attr := block.Body.Attributes["schema"]
+		if attr == nil {
+			return
+		}
+		ref.name, ref.attribute = block.Labels[0], p.rawExpr(attr)
+	case 2:
+		ref.label, ref.name = block.Labels[0], block.Labels[1]
+	default:
+		return // parseEnum reports the number of labels.
+	}
+	if pgtypename.BuiltIn(pgtypename.Spell("", ref.name)) {
+		p.schemaNames.enums = append(p.schemaNames.enums, ref)
+	}
+}
+
+func (p *parser) enumSchema(name string) string {
+	var schema string
+	for _, ref := range p.schemaNames.enums {
+		if ref.name != name {
+			continue
+		}
+		var held string
+		if ref.label != "" {
+			held = p.schemaOf(ref.label)
+		} else {
+			held = p.schemaRefName(ref.attribute)
+		}
+		if schema != "" && schema != held && p.schemaNameErr == nil {
+			p.schemaNameErr = fmt.Errorf("enum.%s names an enum in both %q and %q, specify the schema", name, schema, held)
+		}
+		schema = held
+	}
+	return schema
 }
 
 // schemaBlockName is the name of the schema block declares: its `name`

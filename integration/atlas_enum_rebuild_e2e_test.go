@@ -59,7 +59,7 @@ func TestCompatPlanningVerbsE2E_AnEnumRebuildLeavesTheOtherDropsWithoutAGuard(t 
 			c.Assert(out, qt.Contains, `ALTER TYPE "public"."e" RENAME TO "e__ptah_old";`)
 			c.Assert(out, qt.Contains, `DROP VIEW "public"."v";`)
 			c.Assert(out, qt.Contains, `DROP INDEX "public"."i";`)
-			c.Assert(out, qt.Contains, `ALTER TABLE "public"."t" DROP CONSTRAINT "t_a_check";`)
+			c.Assert(out, qt.Contains, `ALTER TABLE "public"."t" DROP CONSTRAINT "t_a_check"`)
 			c.Assert(out, qt.Not(qt.Contains), "IF EXISTS")
 		})
 	}
@@ -99,7 +99,7 @@ func TestPlanningVerbsE2E_ASchemaScopedURLNamesTheDropsBare(t *testing.T) {
 			c.Assert(run.Stdout, qt.Contains, `ALTER TYPE "e" RENAME TO "e__ptah_old";`)
 			c.Assert(run.Stdout, qt.Contains, `DROP VIEW "v";`)
 			c.Assert(run.Stdout, qt.Contains, `DROP INDEX "i";`)
-			c.Assert(run.Stdout, qt.Contains, `ALTER TABLE "t" DROP CONSTRAINT "t_a_check";`)
+			c.Assert(run.Stdout, qt.Contains, `ALTER TABLE "t" DROP CONSTRAINT "t_a_check"`)
 			c.Assert(run.Stdout, qt.Not(qt.Contains), `"public".`)
 		})
 	}
@@ -130,7 +130,7 @@ func TestCompatMigrateDiffE2E_AnEnumRebuildLeavesTheOtherDropsWithoutAGuard(t *t
 			want: []string{
 				`DROP VIEW "public"."v";`,
 				`DROP INDEX "public"."i";`,
-				`ALTER TABLE "public"."t" DROP CONSTRAINT "t_a_check";`,
+				`ALTER TABLE "public"."t" DROP CONSTRAINT "t_a_check"`,
 			},
 		},
 		{
@@ -143,7 +143,7 @@ func TestCompatMigrateDiffE2E_AnEnumRebuildLeavesTheOtherDropsWithoutAGuard(t *t
 			want: []string{
 				`DROP VIEW "public"."v";`,
 				`DROP INDEX "public"."i";`,
-				`ALTER TABLE "public"."t" DROP CONSTRAINT "t_a_check";`,
+				`ALTER TABLE "public"."t" DROP CONSTRAINT "t_a_check"`,
 			},
 		},
 		{

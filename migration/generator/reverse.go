@@ -83,9 +83,10 @@ func reverseSchemaDiffWithPrior(
 		routineGrants.granted, routineGrants.revoked = routineGrantsFromRemovals(
 			append(slices.Clone(diff.FunctionsRemoved), diff.ProceduresRemoved...), dbSchema)
 	}
-	var tableGrants []difftypes.GrantRef
+	var relationGrants, relationRevokes []difftypes.GrantRef
 	if caps.Has(capability.RoleManagement) {
-		tableGrants = tableGrantsFromRemovals(diff.TablesRemoved.Names(), dbSchema, diff.GrantsRemoved, semantics)
+		relationGrants = grantsFromRemovals(diff, dbSchema, semantics)
+		relationRevokes = defaultAccessOnRestored(diff, dbSchema, semantics)
 	}
 	reversed := &difftypes.SchemaDiff{
 		IdentifierSemantics:    cloneIdentifierSemantics(diff.IdentifierSemantics),
@@ -154,12 +155,12 @@ func reverseSchemaDiffWithPrior(
 		HeldSchemas:     schemasHeldAfter(diff),
 		SchemasModified: reverseSchemaChanges(diff.SchemasModified),
 		TablesRemoved:   reverseTableRemovals(diff.TablesAdded),
-		TablesModified:  reverseTableDiffs(diff.TablesModified, prior, semantics),
+		TablesModified:  reverseTableDiffs(diff.TablesModified, diff.SequencesRemoved, prior, semantics),
 
 		// Reverse enum operations
 		EnumsAdded:    diff.EnumsRemoved, // Enums to remove become enums to add
 		EnumsRemoved:  diff.EnumsAdded,   // Enums to add become enums to remove
-		EnumsModified: reverseEnumDiffs(diff.EnumsModified, prior),
+		EnumsModified: reverseEnumDiffs(diff.EnumsModified),
 
 		// An object the target skipped in the forward direction is skipped
 		// in the rollback too, and its down file says so the same way.
@@ -260,12 +261,12 @@ func reverseSchemaDiffWithPrior(
 		RoleMembershipsRemoved:  diff.RoleMembershipsAdded,
 		RoleMembershipsModified: reverseRoleMembershipChanges(diff.RoleMembershipsModified),
 		// Grants to remove become grants to add, and grants to add become grants
-		// to revoke. A routine or a table the rollback creates again also gets
-		// back the privileges the pre-change database held on it, and a grant
+		// to revoke. A routine, a table, a view or a sequence the rollback
+		// creates again also gets back the privileges the pre-change database held on it, and a grant
 		// a DENY of the change took the place of comes back once the DENY is
 		// taken.
-		GrantsAdded:         slices.Concat(diff.GrantsRemoved, diff.GrantsReplaced, routineGrants.granted, tableGrants),
-		GrantsRemoved:       append(slices.Clone(diff.GrantsAdded), routineGrants.revoked...),
+		GrantsAdded:         slices.Concat(diff.GrantsRemoved, diff.GrantsReplaced, routineGrants.granted, relationGrants),
+		GrantsRemoved:       slices.Concat(diff.GrantsAdded, routineGrants.revoked, relationRevokes),
 		GrantOptionsAdded:   diff.GrantOptionsRevoked, // Revoked grant options become grant-option additions
 		GrantOptionsRevoked: diff.GrantOptionsAdded,   // Grant-option additions become grant-option revocations
 		// A DENY the change adds is taken again, and one it takes is denied
@@ -301,6 +302,7 @@ func reverseSchemaDiffWithPrior(
 		ConstraintsValidated: reverseConstraintDisables(diff),
 		ConstraintsDisabled:  reverseConstraintEnables(diff.ConstraintsValidated, caps),
 	}
+	restoreForeignKeySettings(reversed.ConstraintsAdded, prior, semantics)
 	// A re-created table brings its own primary key and field-level foreign keys
 	// back with it, so listing those a second time as constraint additions is
 	// how a rollback of a DROP TABLE became unexecutable. This runs before the
@@ -348,6 +350,8 @@ func reverseSchemaDiffWithPrior(
 	// settings.
 	reversed.CurrentNotDescribed = diff.CurrentNotDescribed
 	reversed.CurrentOutOfScope = diff.CurrentOutOfScope
+	reversed.CurrentViewParts = diff.CurrentViewParts
+	reversed.CurrentCreationPrivileges = diff.CurrentCreationPrivileges
 	reversed.CurrentRemovalBlockers = diff.CurrentRemovalBlockers
 	// The same database's path and grants: a rollback names an object by the
 	// same absolute path, and an object it recreates held the same grants,

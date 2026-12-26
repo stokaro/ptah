@@ -118,14 +118,14 @@ func TestPlanner_GeneratedColumnRebuild_HappyPath(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(sql, qt.Equals, `-- Rebuild generated column public.prices.search_vector around the type change of nickname
-SELECT ('refusing to rebuild generated column public.prices.search_vector around the type change of nickname: dropping it would take ' || string_agg(dependent, ', ' ORDER BY dependent) || ', which the plan does not restate')::integer
+SELECT ('refusing to rebuild generated column public.prices.search_vector around the type change of nickname: dropping it would take ' || string_agg(DISTINCT dependent, ', ' ORDER BY dependent) || ', which the plan does not restate')::integer
 FROM (
     SELECT pg_describe_object(d.classid, d.objid, d.objsubid) AS dependent
     FROM pg_depend d
     JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
     WHERE d.refclassid = 'pg_class'::regclass AND d.refobjid = '"public"."prices"'::regclass AND a.attname = 'search_vector'
       AND d.deptype IN ('n', 'a') AND d.classid <> 'pg_attrdef'::regclass
-      AND NOT (d.classid = 'pg_class'::regclass AND d.objid = ANY (ARRAY[to_regclass('"public"."prices_search"'), to_regclass('"public"."user_search_index"')]::oid[]))
+      AND NOT (d.classid = 'pg_class'::regclass AND COALESCE(d.objid = ANY (ARRAY[to_regclass('"public"."prices_search"'), to_regclass('"public"."user_search_index"')]::oid[]), false))
       AND NOT (d.classid = 'pg_constraint'::regclass AND d.objid IN (
           SELECT oid FROM pg_constraint WHERE conrelid = '"public"."prices"'::regclass AND (contype = 'n' OR conname = ANY (ARRAY['prices_search_present']::text[]))))
     UNION ALL
@@ -230,6 +230,31 @@ func TestPlanner_GeneratedColumnRebuildOfTwoColumns_HappyPath(t *testing.T) {
 	})
 }
 
+// An index lives in its table's schema. The guard and COMMENT ON INDEX name it
+// there where a dot, a quote or an upper-case letter is part of a name.
+func TestPlanner_GeneratedColumnRebuildNamesTheIndexInItsSchema_HappyPath(t *testing.T) {
+	for _, test := range []struct{ name, table, index, want string }{
+		{name: "a dot in the schema", table: `"s.x".prices`, index: "prices_search", want: `"s.x"."prices_search"`},
+		{name: "a dot in the index", table: "public.prices", index: "prices.search", want: `"public"."prices.search"`},
+		{name: "a quote in the schema", table: `"a""b".prices`, index: "Search", want: `"a""b"."Search"`},
+		{name: "a table without a schema", table: "prices", index: "prices.search", want: `"prices.search"`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			index := searchIndexes[0]
+			index.Name = test.index
+			diff := pricesRetype([]catalog.Index{index}, nil, []string{"id", "nickname", "search_vector"}, nil)
+			diff.TablesModified[0].TableName = test.table
+
+			sql, err := planPrices(c, platform.Postgres, diff)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Contains, "ANY (ARRAY[to_regclass('"+test.want+"')]::oid[])")
+			c.Assert(sql, qt.Contains, "COMMENT ON INDEX "+test.want+" IS 'full text';")
+		})
+	}
+}
+
 // An index whose definition does not have the shape pg_get_indexdef writes is
 // not restated: the guard does not leave it out, so the rebuild is refused
 // naming it rather than dropping it.
@@ -243,7 +268,7 @@ func TestPlanner_GeneratedColumnRebuildOfAnUnreadIndex_HappyPath(t *testing.T) {
 	sql, err := planPrices(c, platform.Postgres, pricesRetype([]catalog.Index{unread}, nil, []string{"id", "nickname", "search_vector"}, nil))
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(sql, qt.Contains, "AND NOT (d.classid = 'pg_class'::regclass AND d.objid = ANY (ARRAY[]::oid[]))")
+	c.Assert(sql, qt.Contains, "AND NOT (d.classid = 'pg_class'::regclass AND COALESCE(d.objid = ANY (ARRAY[]::oid[]), false))")
 	c.Assert(sql, qt.Not(qt.Contains), "an index the reader did not describe")
 }
 

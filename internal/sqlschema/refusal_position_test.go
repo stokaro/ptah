@@ -56,9 +56,9 @@ func TestReadWith_RefusalPositionOfEachOwner(t *testing.T) {
 		},
 		{
 			name: "a PostgreSQL domain", dialect: platform.Postgres,
-			statement: `CREATE DOMAIN d text COLLATE "C";`,
-			wantErr:   `line 7, column 22: unsupported domain clause "COLLATE"`,
-			wantAt:    "COLLATE",
+			statement: `CREATE DOMAIN d text NOT NULL USING x;`,
+			wantErr:   `line 7, column 31: unsupported domain clause "USING"`,
+			wantAt:    "USING",
 		},
 		{
 			name: "PostgreSQL default privileges", dialect: platform.Postgres,

@@ -968,6 +968,8 @@ the schema-level name. It resolves an unqualified drop and target through the
 active `search_path`, permits cleanup only when that exact drop will run first
 in this attempt, and positively rechecks the active transaction or connection
 before recording the revision. A drop skipped by dirty-resume is not cleanup.
+The same check runs on YugabyteDB, where the message names dropping the index:
+the server has no `REINDEX`.
 
 The divergence is stricter, not looser: `ptah-compat` exits `1` where the binary
 exits `0`, never the reverse, so no invocation the binary refuses succeeds here.

@@ -3,12 +3,14 @@ package compare
 import (
 	"slices"
 	"sort"
+	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
 	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
@@ -220,6 +222,11 @@ func (h heldOwners) compare(changes map[string]string, kind objectowner.Kind, sc
 // owners of any other target stay out of the diff. On a provider target they
 // would reach a projection that refuses every field it has no wire form for,
 // and refuse each plan made from a read that reports a view's owner.
+//
+// The owner of each routine follows, where the read reports one. No target
+// manages it, and a plan that drops a routine and creates it again gives it
+// back the same way: the owner decides whose rights a SECURITY DEFINER body
+// runs with.
 func CurrentOwners(database *catalog.Database, target string) []difftypes.OwnerRef {
 	if database == nil {
 		return nil
@@ -232,6 +239,19 @@ func CurrentOwners(database *catalog.Database, target string) []difftypes.OwnerR
 			continue
 		}
 		owners = append(owners, difftypes.OwnerRef{Kind: string(kind), Name: catalog.QualifyTableName(row.Schema, row.Name), Owner: row.Owner})
+	}
+	for _, routine := range database.Functions {
+		if routine.Owner == "" || routine.IdentityArguments == nil {
+			continue
+		}
+		kind := descriptor.OwnerKindFunction
+		if strings.EqualFold(routine.Kind, schemamodel.FunctionKindProcedure) {
+			kind = descriptor.OwnerKindProcedure
+		}
+		owners = append(owners, difftypes.OwnerRef{
+			Kind: kind, Name: catalog.QualifyTableName(routine.Schema, routine.Name), Arguments: *routine.IdentityArguments, Owner: routine.Owner,
+			Withheld: routine.OwnerWithheld,
+		})
 	}
 	return owners
 }

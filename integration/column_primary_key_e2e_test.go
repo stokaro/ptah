@@ -111,23 +111,36 @@ func TestSchemaApplyColumnPrimaryKeyE2E_HappyPath(t *testing.T) {
 // covers another column stays too, since a column's key cannot say anything about the
 // column it covers.
 func TestSchemaApplyColumnPrimaryKeyE2E_TheHeldKeyStays(t *testing.T) {
-	tests := []struct{ name, built, want string }{
-		{name: "the same key", built: "CREATE TABLE parent (id bigint PRIMARY KEY, code bigint NOT NULL);\n", want: "parent_pkey: PRIMARY KEY (id)"},
+	const (
+		plain      = "CREATE TABLE parent (id bigint PRIMARY KEY, code bigint NOT NULL);\n"
+		uniqueRead = "SELECT conname || ': ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'public.parent'::regclass AND contype = 'u'"
+	)
+	tests := []struct{ name, built, desired, read, want string }{
+		{name: "the same key", built: plain, desired: plain, read: columnKeyRead, want: "parent_pkey: PRIMARY KEY (id)"},
 		{
-			name:  "a key that covers another column",
-			built: "CREATE TABLE parent (id bigint NOT NULL, code bigint NOT NULL, CONSTRAINT parent_pkey PRIMARY KEY (id) INCLUDE (code));\n",
-			want:  "parent_pkey: PRIMARY KEY (id) INCLUDE (code)",
+			name:    "a key that covers another column",
+			built:   "CREATE TABLE parent (id bigint NOT NULL, code bigint NOT NULL, CONSTRAINT parent_pkey PRIMARY KEY (id) INCLUDE (code));\n",
+			desired: plain,
+			read:    columnKeyRead,
+			want:    "parent_pkey: PRIMARY KEY (id) INCLUDE (code)",
+		},
+		{
+			name:    "a UNIQUE that covers another column",
+			built:   "CREATE TABLE parent (id bigint PRIMARY KEY, code bigint NOT NULL, CONSTRAINT parent_code_key UNIQUE (code) INCLUDE (id));\n",
+			desired: "CREATE TABLE parent (id bigint PRIMARY KEY, code bigint NOT NULL UNIQUE);\n",
+			read:    uniqueRead,
+			want:    "parent_code_key: UNIQUE (code) INCLUDE (id)",
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			target, run := runExactApply(c, test.built, "CREATE TABLE parent (id bigint PRIMARY KEY, code bigint NOT NULL);\n")
+			target, run := runExactApply(c, test.built, test.desired)
 
 			c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
 			c.Assert(run.Stdout, qt.Contains, "Schema is synced")
-			c.Assert(columnKeyString(c, target, columnKeyRead), qt.Equals, test.want)
+			c.Assert(columnKeyString(c, target, test.read), qt.Equals, test.want)
 		})
 	}
 }

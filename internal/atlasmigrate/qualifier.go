@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/tableref"
 )
 
@@ -340,13 +341,7 @@ func columnUsesEnumType(enums map[string]struct{}, columnType string) bool {
 	if len(enums) == 0 {
 		return false
 	}
-	normalized := strings.ToLower(strings.TrimSpace(columnType))
-	normalized = strings.TrimSuffix(normalized, "[]")
-	normalized = strings.TrimSpace(normalized)
-	if _, ok := enums[normalized]; ok {
-		return true
-	}
-	ref, ok := tableref.Parse(normalized)
+	ref, ok := pgtypename.Parse(columnType)
 	if !ok {
 		return false
 	}

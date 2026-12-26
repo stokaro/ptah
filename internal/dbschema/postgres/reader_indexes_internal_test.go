@@ -80,6 +80,9 @@ type pgIndexCatalog struct {
 	// keyHidden is the JSON array of per-key attishidden flags, which only a
 	// target with hidden columns is asked for.
 	keyHidden string
+	// keyCollations is the JSON array of per-key collations from
+	// pg_index.indcollation.
+	keyCollations string
 	// includeColumns is the JSON array of INCLUDE payload column texts.
 	includeColumns string
 	// method is pg_am.amname.
@@ -104,9 +107,16 @@ type pgIndexCatalog struct {
 	predicate    string
 	isPrimary    bool
 	isUnique     bool
+	// isInvalid is a false pg_index.indisvalid, and partitionedParent is
+	// relkind 'I', the index of a partitioned table.
+	isInvalid         bool
+	partitionedParent bool
 	// partitionAttached is whether pg_inherits records this index relation as
 	// attached to an index on a partitioned parent.
 	partitionAttached bool
+	// hashesFirstKey is the server's default for the first key of an index on
+	// the table, which YugabyteDB alone has.
+	hashesFirstKey bool
 }
 
 // pgIndexKeyOpclass is one key's operator class as three separate currentCatalog
@@ -291,12 +301,8 @@ func storageParamsCatalog() pgIndexCatalog {
 	return currentCatalog
 }
 
-// unrepresentableStorageParamsCatalog is the same index with fillfactor as
-// well. fillfactor has no slot on the Atlas-compatible HCL surface -- neither
-// Ptah's writer nor the pinned community binary emits one -- so
-// recording it would make the index differ from its own inspected document on
-// every run. The reader keeps the parameter the chain can carry and drops the
-// one it cannot, rather than keeping both or neither.
+// unrepresentableStorageParamsCatalog is the same index with two parameters the
+// Atlas-compatible HCL surface has no attribute for.
 func unrepresentableStorageParamsCatalog() pgIndexCatalog {
 	currentCatalog := storageParamsCatalog()
 	currentCatalog.indexName = "i_brin_ff"
@@ -403,6 +409,21 @@ func partitionAttachedCatalog() pgIndexCatalog {
 	return currentCatalog
 }
 
+// invalidCatalog is the index a failed CREATE INDEX CONCURRENTLY leaves behind.
+func invalidCatalog() pgIndexCatalog {
+	currentCatalog := plainCatalog()
+	currentCatalog.isInvalid = true
+	return currentCatalog
+}
+
+// unattachedParentCatalog is the index of a partitioned table before each
+// partition has its copy attached, which PostgreSQL reports as invalid too.
+func unattachedParentCatalog() pgIndexCatalog {
+	currentCatalog := invalidCatalog()
+	currentCatalog.partitionedParent = true
+	return currentCatalog
+}
+
 // sortOrderCatalog builds a one-key fixture with the given pg_index.indoption
 // bitmask. The four values were read off PostgreSQL 17.10: (a DESC) reports 3,
 // (c DESC NULLS LAST) reports 1, (b NULLS FIRST) reports 2, plain ascending
@@ -440,6 +461,7 @@ func serveIndexQuery(currentCatalog pgIndexCatalog, query string) (dbtest.QueryR
 		{"index_key_opclasses", "indclass", opclasses},
 		{"index_key_options", "indoption", currentCatalog.keyOptions},
 		{"index_key_hidden", "attishidden", currentCatalog.keyHidden},
+		{"index_key_collations", "indcollation", currentCatalog.keyCollations},
 		{"index_include_columns", "indkey", currentCatalog.includeColumns},
 		{"index_method", "amname", currentCatalog.method},
 		{"index_storage_params", "reloptions", currentCatalog.storageParams},
@@ -463,10 +485,27 @@ func serveIndexQuery(currentCatalog pgIndexCatalog, query string) (dbtest.QueryR
 	if err != nil {
 		return dbtest.QueryResult{}, err
 	}
-	columns = append(columns, "predicate", "indisprimary", "indisunique", "partition_attached")
-	values = append(values, currentCatalog.predicate, currentCatalog.isPrimary, currentCatalog.isUnique, attached)
+	invalid, err := answerIndexInvalid(query, currentCatalog)
+	if err != nil {
+		return dbtest.QueryResult{}, err
+	}
+	columns = append(columns, "predicate", "indisprimary", "indisunique", "index_invalid", "partition_attached", "index_hashes_first_key")
+	values = append(values, currentCatalog.predicate, currentCatalog.isPrimary, currentCatalog.isUnique, invalid, attached, currentCatalog.hashesFirstKey)
 
 	return dbtest.QueryResult{Columns: columns, Rows: [][]driver.Value{values}}, nil
+}
+
+// answerIndexInvalid answers the index_invalid projection the way a server
+// would. A projection that does not read indisvalid finds no index invalid, and
+// one that does not read relkind finds the index of a partitioned table
+// invalid as well, which the server keeps so until every partition has a copy.
+func answerIndexInvalid(query string, currentCatalog pgIndexCatalog) (driver.Value, error) {
+	projection, ok := selectListItem(query, "index_invalid", "FROM pg_index")
+	if !ok {
+		return nil, fmt.Errorf("query has no projection aliased %q:\n%s", "index_invalid", query)
+	}
+	excluded := currentCatalog.partitionedParent && strings.Contains(projection, "i.relkind = 'i'")
+	return currentCatalog.isInvalid && strings.Contains(projection, "NOT ix.indisvalid") && !excluded, nil
 }
 
 // answerPartitionAttached answers the partition_attached projection the way a
@@ -1038,26 +1077,26 @@ func TestReadIndexesForSchema_CarriesTheAccessMethod(t *testing.T) {
 	}
 }
 
-// TestReadIndexesForSchema_CarriesTheStorageParametersTheModelCanWrite pins
-// which pg_class.reloptions entries reach the model. A reader that recorded
-// every reloption would look more complete and be worse: fillfactor and
-// autosummarize have no slot downstream, so an index carrying one would differ
-// from its own inspected document on every run.
-func TestReadIndexesForSchema_CarriesTheStorageParametersTheModelCanWrite(t *testing.T) {
+// TestReadIndexesForSchema_CarriesEveryStorageParameter pins that every
+// pg_class.reloptions entry reaches the model. A SQL file spells each of them,
+// so one the read left out would differ from the file that built the index on
+// every run. A source with no place for a parameter says so
+// ([schemamodel.IndexUnstated]).
+func TestReadIndexesForSchema_CarriesEveryStorageParameter(t *testing.T) {
 	tests := []struct {
 		name           string
 		currentCatalog func() pgIndexCatalog
 		want           map[string]string
 	}{
 		{
-			name:           "storage parameters the chain can carry are kept",
+			name:           "the one HCL has an attribute for",
 			currentCatalog: storageParamsCatalog,
 			want:           map[string]string{"pages_per_range": "32"},
 		},
 		{
-			name:           "storage parameters no surface can write are dropped",
+			name:           "ones it has none for",
 			currentCatalog: unrepresentableStorageParamsCatalog,
-			want:           map[string]string{"pages_per_range": "32"},
+			want:           map[string]string{"pages_per_range": "32", "fillfactor": "70", "autosummarize": "on"},
 		},
 		{
 			name:           "an index with no WITH clause carries no storage parameters",
@@ -1184,6 +1223,108 @@ func TestReadIndexesForSchema_ReportsPartitionAttachment(t *testing.T) {
 	}
 }
 
+// TestReadIndexesForSchema_ReportsAnInvalidIndex covers the index a failed
+// concurrent build leaves behind, and the two indexes that are not one.
+func TestReadIndexesForSchema_ReportsAnInvalidIndex(t *testing.T) {
+	tests := []struct {
+		name           string
+		currentCatalog func() pgIndexCatalog
+		want           bool
+	}{
+		{name: "a failed build", currentCatalog: invalidCatalog, want: true},
+		{name: "the index of a partitioned table with a copy missing", currentCatalog: unattachedParentCatalog},
+		{name: "an index the server uses", currentCatalog: plainCatalog},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			index, err := readIndexThroughFakeServer(t, test.currentCatalog())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(index.Invalid, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestReadIndexesForSchema_ReportsTheClausesOfAKey covers what the printed
+// definition says about a key beside the catalog columns: whether its collation
+// is the one of the column, the schema of an operator class, and how YugabyteDB
+// splits the index.
+func TestReadIndexesForSchema_ReportsTheClausesOfAKey(t *testing.T) {
+	const (
+		databaseDefault = `{"schema": "pg_catalog", "name": "default"}`
+		collationC      = `{"schema": "pg_catalog", "name": "C"}`
+		ownCollation    = `{"schema": "app", "name": "Mixed"}`
+	)
+	tests := []struct {
+		name, definition, collations string
+		opclass                      pgIndexKeyOpclass
+		want                         catalog.IndexPart
+	}{
+		{name: "the default of the database", definition: "(name)", collations: databaseDefault, want: catalog.IndexPart{Name: "name"}},
+		{name: "the column's own collation", definition: "(name)", collations: collationC,
+			want: catalog.IndexPart{Name: "name", Collation: "C", CollationImplied: true}},
+		{name: "another than the column's", definition: `(name COLLATE "C")`, collations: collationC,
+			want: catalog.IndexPart{Name: "name", Collation: "C"}},
+		{name: "one of a schema", definition: `(name COLLATE app."Mixed")`, collations: ownCollation,
+			want: catalog.IndexPart{Name: "name", Collation: `"app"."Mixed"`}},
+		{name: "a key of a type without one", definition: "(name)", collations: `{"schema": "", "name": ""}`,
+			want: catalog.IndexPart{Name: "name"}},
+		{name: "a class the search path finds", definition: "(name gin_trgm_ops)", collations: databaseDefault,
+			opclass: pgIndexKeyOpclass{name: "gin_trgm_ops"}, want: catalog.IndexPart{Name: "name", Operator: "gin_trgm_ops"}},
+		{name: "a class in a schema it does not reach", definition: "(name extensions.gin_trgm_ops)", collations: databaseDefault,
+			opclass: pgIndexKeyOpclass{name: "gin_trgm_ops"}, want: catalog.IndexPart{Name: "name", Operator: "extensions.gin_trgm_ops"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			currentCatalog := plainCatalog()
+			currentCatalog.keyTexts, currentCatalog.keyAttnums, currentCatalog.keyOptions = `["name"]`, `[2]`, `[0]`
+			currentCatalog.indexDef = "CREATE INDEX i ON public.t USING btree " + test.definition
+			currentCatalog.keyCollations = "[" + test.collations + "]"
+			currentCatalog.keyOpclasses = []pgIndexKeyOpclass{test.opclass}
+
+			index, err := readIndexThroughFakeServer(t, currentCatalog)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(index.Parts, qt.DeepEquals, []catalog.IndexPart{test.want})
+		})
+	}
+}
+
+// TestApplyPrintedIndexKeys_Sharding reads how YugabyteDB splits an index, and
+// whether it would have done so without being told.
+func TestApplyPrintedIndexKeys_Sharding(t *testing.T) {
+	hash, ordered := catalog.IndexShardingHash, catalog.IndexShardingRange
+	tests := []struct {
+		name        string
+		printed     []string
+		hashesFirst bool
+		want        []catalog.IndexPart
+	}{
+		{name: "the default of a table", printed: []string{"a HASH", "b ASC"}, hashesFirst: true, want: []catalog.IndexPart{
+			{Name: "a", Sharding: hash, ShardingImplied: true}, {Name: "b", Sharding: ordered, ShardingImplied: true}}},
+		{name: "a range key", printed: []string{"a ASC", "b ASC"}, hashesFirst: true, want: []catalog.IndexPart{
+			{Name: "a", Sharding: ordered}, {Name: "b", Sharding: ordered, ShardingImplied: true}}},
+		{name: "a hash of both", printed: []string{"(a, b) HASH"}, hashesFirst: true, want: []catalog.IndexPart{
+			{Name: "a", Sharding: hash, ShardingImplied: true}, {Name: "b", Sharding: hash}}},
+		{name: "the default of a colocated table", printed: []string{"a ASC", "b ASC"}, want: []catalog.IndexPart{
+			{Name: "a", Sharding: ordered, ShardingImplied: true}, {Name: "b", Sharding: ordered, ShardingImplied: true}}},
+		{name: "a definition of other keys", printed: []string{"a HASH"}, hashesFirst: true, want: []catalog.IndexPart{{Name: "a"}, {Name: "b"}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			parts := []catalog.IndexPart{{Name: "a"}, {Name: "b"}}
+
+			applyPrintedIndexKeys(parts, test.printed, platform.YugabyteDB, nil, test.hashesFirst)
+
+			c.Assert(parts, qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // TestPostgresOperatorClassSpelling covers all four combinations of the two
 // currentCatalog facts that decide how a key's operator class is spelled, because the
 // rule is an ordering and an ordering is only pinned by the row that separates
@@ -1233,14 +1374,8 @@ func TestPostgresOperatorClassSpelling(t *testing.T) {
 	}
 }
 
-// TestPostgresIndexStorageParams pins which pg_class.reloptions entries reach
-// the model.
-//
-// The allowlist is the point. A reader that recorded every reloption would look
-// more complete and be worse: `fillfactor` has no slot on any surface the model
-// passes through, so an index carrying it would differ from its own inspected
-// document on every run, and the rebuild that difference plans would drop the
-// parameter it was meant to protect.
+// TestPostgresIndexStorageParams reads pg_class.reloptions as the JSON array the
+// query encodes it in.
 func TestPostgresIndexStorageParams(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -1253,19 +1388,19 @@ func TestPostgresIndexStorageParams(t *testing.T) {
 			want:       nil,
 		},
 		{
-			name:       "a parameter the whole chain can carry",
+			name:       "one parameter",
 			reloptions: `["pages_per_range=32"]`,
 			want:       map[string]string{"pages_per_range": "32"},
 		},
 		{
-			name:       "a parameter no surface downstream can write",
-			reloptions: `["fillfactor=70"]`,
-			want:       nil,
+			name:       "several",
+			reloptions: `["fillfactor=70", "pages_per_range=8", "deduplicate_items=off"]`,
+			want:       map[string]string{"fillfactor": "70", "pages_per_range": "8", "deduplicate_items": "off"},
 		},
 		{
-			name:       "a mixture keeps only what survives",
-			reloptions: `["fillfactor=70", "pages_per_range=8", "deduplicate_items=off"]`,
-			want:       map[string]string{"pages_per_range": "8"},
+			name:       "the settings of a vector index",
+			reloptions: `["m=32", "ef_construction=128"]`,
+			want:       map[string]string{"m": "32", "ef_construction": "128"},
 		},
 		{
 			name:       "an entry with no value is not a parameter",

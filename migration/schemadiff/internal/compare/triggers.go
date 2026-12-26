@@ -511,8 +511,7 @@ func foldTriggerColumn(name string) string {
 // constant already has, so it is dropped from both sides before they are
 // folded; without that, every such trigger is replaced on every plan.
 func sameTriggerCondition(declared, observed string, quoting normalize.Quoting) bool {
-	return normalizeCheckExpression(withoutTypeAnnotations(declared), quoting) ==
-		normalizeCheckExpression(withoutTypeAnnotations(observed), quoting)
+	return sameCheckExpressions(withoutTypeAnnotations(declared), withoutTypeAnnotations(observed), quoting)
 }
 
 // withoutTypeAnnotations removes each CockroachDB type annotation, `:::` and

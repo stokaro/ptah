@@ -33,7 +33,7 @@ func readableFamiliesDatabase() *schemamodel.Database {
 		},
 		FeatureObjects: must.Must(schemaext.NewObjects(
 			schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "positive_int"),
-				Value: &pgtype.DesiredDomain{BaseType: "integer", Check: "VALUE > 0", NotNull: true}},
+				Value: &pgtype.DesiredDomain{BaseType: "integer", Checks: []pgtype.DomainCheck{{Expression: "VALUE > 0"}}, NotNull: true}},
 			schemaext.Object{Ref: pgtype.Ref(pgtype.CompositeKind, "", "addr"),
 				Value: &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "street", Type: "text"}, {Name: "city", Type: "text"}}}},
 			schemaext.Object{Ref: pgtype.Ref(pgtype.RangeKind, "", "tsrange_local"), Value: &pgtype.DesiredRange{Subtype: "timestamp"}},
@@ -74,7 +74,7 @@ func TestRender_EveryReadableFamilyRoundTrips(t *testing.T) {
 		values[object.Ref.Name.Source] = object.Value
 	}
 	c.Assert(values, qt.DeepEquals, map[string]schemaext.Value{
-		"positive_int":  &pgtype.DesiredDomain{BaseType: "integer", Check: "VALUE > 0", NotNull: true, StructName: "PtahSchemaObjects"},
+		"positive_int":  &pgtype.DesiredDomain{BaseType: "integer", Checks: []pgtype.DomainCheck{{Expression: "VALUE > 0"}}, NotNull: true, StructName: "PtahSchemaObjects"},
 		"addr":          &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "street", Type: "text"}, {Name: "city", Type: "text"}}, StructName: "PtahSchemaObjects"},
 		"tsrange_local": &pgtype.DesiredRange{Subtype: "timestamp", StructName: "PtahSchemaObjects"},
 	})

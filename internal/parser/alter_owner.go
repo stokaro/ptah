@@ -76,22 +76,24 @@ func (p *Parser) parseAlterOwnerTo(target string) (ast.Node, error) {
 		return nil, p.refuseHead(start, "ALTER", target, "unsupported ALTER target: %s")
 	}
 	p.skipWhitespace()
-	if kind == descriptor.OwnerKindFunction || kind == descriptor.OwnerKindProcedure {
-		if p.current.MatchOperatorValue("(") {
-			if _, err := p.collectParenthesizedBody("routine arguments"); err != nil {
-				return nil, err
-			}
-			p.skipWhitespace()
+	routine := kind == descriptor.OwnerKindFunction || kind == descriptor.OwnerKindProcedure
+	arguments := ""
+	if routine && p.current.MatchOperatorValue("(") {
+		if arguments, err = p.collectParenthesizedBody("routine arguments"); err != nil {
+			return nil, err
 		}
+		p.skipWhitespace()
 	}
 	if !p.current.MatchIdentifierValue("OWNER") {
 		return nil, p.refuseHead(start, "ALTER", target, "unsupported ALTER target: %s")
 	}
 	role, err := p.readOwnerTo("ALTER " + kind)
-	if err != nil || !p.managesOwner(kind) {
+	if err != nil || !p.managesOwner(kind) && (!routine || !p.routineOwners) {
 		return nil, err
 	}
-	return ast.NewAlterOwner(kind, name, role), nil
+	node := ast.NewAlterOwner(kind, name, role)
+	node.Arguments = arguments
+	return node, nil
 }
 
 // readOwnerTo reads `OWNER TO role` and the end of the statement, with OWNER

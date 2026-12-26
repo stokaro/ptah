@@ -1273,50 +1273,39 @@ default. Atlas CE v1.3.0 preserves this attribute — measured, it emits
 `ops = sql("tsvector_ops(siglen=64)")` — so this was Ptah behind CE, not a
 shared gap.
 
-### Index storage parameters, and the ones deliberately not recorded
+### Index storage parameters, and the ones HCL has no attribute for
 
-`pg_class.reloptions` holds an index's `WITH (...)` clause. Only
-`pages_per_range` is recorded, and the omission of the rest is a decision rather
-than an oversight.
+`pg_class.reloptions` holds an index's `WITH (...)` clause. The reader records
+every parameter in it, a `.sql` file spells every one, and a difference is a
+reason to rebuild the index.
 
-A recorded parameter has to survive every surface the model passes through,
-because the index comparator treats a difference in the recorded set as a reason
-to rebuild. `pages_per_range` does survive all four:
-
-- the Atlas-compatible HCL reader accepts it,
-- the HCL writer emits it,
-- the SQL parser reads it out of a `WITH` clause,
-- and the PostgreSQL renderer writes one.
-
-Surviving the `.sql` surface is a claim about the reading half as well as the
-writing half, and it did not hold for the *operator class* until this work; see
-[Every key suffix has to survive the `.sql` surface
-too](#every-key-suffix-has-to-survive-the-sql-surface-too).
-
+The Atlas-compatible HCL surface has an attribute for `pages_per_range` alone.
 Measured on PostgreSQL 17.10, `fillfactor`, `deduplicate_items`, `buffering`,
-`fastupdate`, `gin_pending_list_limit` and `autosummarize` have no slot on that
-HCL surface, and Atlas CE v1.3.0 drops all of them too:
-`CREATE INDEX i ON t (name) WITH (fillfactor = 70)` comes back from both
-binaries as `CREATE INDEX "i" ON "t" ("name")`.
+`fastupdate`, `gin_pending_list_limit` and `autosummarize` have no slot there,
+and Atlas CE v1.3.0 drops all of them too:
+`CREATE INDEX i ON t (name) WITH (fillfactor = 70)` comes back from its
+inspection as `CREATE INDEX "i" ON "t" ("name")`.
 
-Recording one of them would not make it survive an inspect-and-diff round trip.
-It would make every such index differ from its own inspected document forever,
-and the rebuild that difference planned would drop the parameter it was meant to
-protect.
+So an HCL document says nothing about the others, and its silence is no request
+to drop them. An index read from HCL, a Go annotation, YAML or DBML states that
+its source has no place for such a parameter, and the comparison leaves a live
+one as it is. The writer names what it leaves out:
+
+```text
+warning: indexes.documents_hnsw: index storage parameter(s) ef_construction, m have no attribute
+in an Atlas-compatible document and are omitted; set PTAH_POSTGRES_INDEX_STORAGE_PARAMS=true to
+write them as Ptah attributes
+```
+
+An index the document gives a new database has none of them.
 
 #### Carrying the rest: `PTAH_POSTGRES_INDEX_STORAGE_PARAMS`
 
-The paragraph above is the reason the default set has one entry. It is not a
-reason the parameters cannot be carried — only a reason they cannot be carried
-on *one* surface at a time. `m` and `ef_construction` decide an HNSW index's
-recall and size, and losing them on a replay produces an index that answers
-different questions from the one that was described.
-
-Setting `PTAH_POSTGRES_INDEX_STORAGE_PARAMS=true` widens the recorded set to
-every parameter `pg_class.reloptions` holds, on **every** surface at once: the
-reader records them, the PostgreSQL renderer writes the `WITH (...)` clause, the
-SQL parser reads it back, and the HCL writer emits a `storage_params` object
-that the HCL parser reads back.
+`m` and `ef_construction` decide an HNSW index's recall and size, and losing
+them on a replay produces an index that answers different questions from the one
+that was described. Setting `PTAH_POSTGRES_INDEX_STORAGE_PARAMS=true` lets an
+HCL document hold every parameter: the writer emits a `storage_params` object,
+and the reader reads it back.
 
 ```hcl
 index "documents_hnsw" {
@@ -1339,39 +1328,22 @@ without one:
 
 ```text
 error: index sets storage_params, which needs PTAH_POSTGRES_INDEX_STORAGE_PARAMS=true;
-without it the parameters would be declared and not read back, and the index would be
-dropped and recreated on every apply
+without it a document states no storage parameter but page_per_range, and one taken out of
+storage_params would stay on the index
 ```
 
-That refusal is the point rather than a restriction. Reading the attribute
-without the variable would put `m` and `fillfactor` in the desired model while
-the reader left them out of the live one, so the comparator would see two
-different maps and plan a `DROP INDEX` and a `CREATE INDEX` on every apply —
-forever, and immediately after a successful rebuild. Measured on PostgreSQL 17
-with pgvector 0.8.6: three indexes, three `DROP`/`CREATE` pairs, against a
-database the same document had already been applied to. A document with no
-`storage_params` is unaffected either way.
-
-A malformed value fails the export whatever the schema holds, rather than
-reading as `false` for a schema that happens to carry no such parameter.
-
-With the variable unset, a declaration that carries such a parameter — from a Go
-annotation or a `.sql` file, where they have always been expressible — is
-reported rather than silently dropped:
-
-```text
-warning: indexes.documents_hnsw: index storage parameter(s) ef_construction, m have no attribute
-in an Atlas-compatible document and are omitted; set PTAH_POSTGRES_INDEX_STORAGE_PARAMS=true to
-write them as Ptah attributes
-```
+With the variable set, a document states every parameter of its indexes, so one
+it leaves out is a difference, as it is in a `.sql` file. A malformed value fails
+the export whatever the schema holds, rather than reading as `false` for a schema
+that happens to carry no such parameter. A command that reads and writes no HCL
+does not read the variable.
 
 Measured on PostgreSQL 17 with pgvector 0.8.6: with the variable set, a database
 holding `documents_hnsw WITH (m=32, ef_construction=128)`,
 `documents_ivf WITH (lists=250)` and `documents_body_ff WITH (fillfactor=70)`
-inspects to a document that re-applies as `Schema is synced` on both the HCL and
-the `.sql` surface, and replaying it into an empty database reproduces every
-parameter (`reloptions` differ only in the order PostgreSQL stored them, which
-the comparator reads as a map).
+inspects to a document that re-applies as `Schema is synced`, and replaying it
+into an empty database reproduces every parameter (`reloptions` differ only in
+the order PostgreSQL stored them, which the comparator reads as a map).
 
 The HCL attribute is spelled `page_per_range`, singular. CE **accepts both
 spellings at exit 0** and honors only that one. Measured against two documents
@@ -1481,11 +1453,16 @@ catalog reports it, `name(a=1, b=2)`, because that is the spelling it is
 compared against; `siglen='64'` and `siglen=64` are one parameter.
 
 Two deliberate limits. The conversion is all-or-nothing per key list: an element
-it does not fully understand — a per-key `COLLATE`, a MySQL prefix length, a
-backtick- or bracket-quoted key — leaves the whole list on the legacy path
-exactly as before, rather than being half-converted. And an operator class is
-read only where one can exist: the key it follows has to be spelled the
-PostgreSQL-family way, bare or double-quoted.
+it does not fully understand — a MySQL prefix length, a backtick- or
+bracket-quoted key — leaves the whole list on the legacy path exactly as before,
+rather than being half-converted. And an operator class is read only where one
+can exist: the key it follows has to be spelled the PostgreSQL-family way, bare
+or double-quoted.
+
+On PostgreSQL and YugabyteDB the element also takes a `COLLATE` before the
+operator class, and either name may carry its schema:
+`name COLLATE "C" extensions.gin_trgm_ops`. The text `pg_get_indexdef` prints is
+read by the same code, so a file and a catalog give one key.
 
 ### The index comment
 
@@ -1586,26 +1563,31 @@ same statement.
 
 | Attribute | Read from | Atlas CE v1.3.0 | Ptah | Why it is still open |
 | --- | --- | --- | --- | --- |
-| Per-key collation, `(name COLLATE "C")` | `pg_index.indcollation` | Dropped | Dropped | Not a parity gap. The Atlas HCL surface has no per-key collation attribute — CE inspects the fixture as a bare `columns = [column.name]`. Adding one would emit a document CE cannot read, trading a silent index difference for a loud interop break |
-| Index storage parameters other than `pages_per_range` | `pg_class.reloptions` | Dropped | Dropped | Not a parity gap. Same reason: no HCL slot, so a recorded value would churn forever. See above |
+| Per-key collation, `(name COLLATE "C")`, in HCL | `pg_index.indcollation` | Dropped | Kept, in the text of `expr` | Better than parity. CE inspects the fixture as a bare `columns = [column.name]`. Ptah has no attribute for it either, and writes the text of the key. See below |
+| Index storage parameters other than `pages_per_range`, in HCL | `pg_class.reloptions` | Dropped | Named in a warning and left out | Not a parity gap. Same reason: no HCL slot. See above |
+
+A key with a collation is `expr = "\"name\" COLLATE \"C\""` in HCL. Ptah reads the
+text back as the column under that collation, and so does PostgreSQL in
+`CREATE INDEX ... ((name COLLATE "C"))`. A key written with `column` says nothing
+about a collation, so applying the document leaves the index as it is.
 
 `pg_index` has four per-key vectors — `indkey`, `indclass`, `indoption` and
-`indcollation` — and the reader asks for three of them. `indcollation` is the
-one left, and it is the only member of *that* family whose closure needs a new
-attribute on the HCL surface rather than only a new projection. The index
-comment is not one of the four: it is a relation-level attribute like
-`reloptions`, and it is listed above rather than here because it is now read.
+`indcollation` — and the reader asks for all of them. SQL output writes every
+one. A key's collation is compared as a column's is: a name without a schema
+matches a collation of that name in any schema, and a key that names the
+collation its column has anyway is the key that names none. The index comment is
+not one of the four: it is a relation-level attribute like `reloptions`.
 
 ### The Go annotation surface cannot spell a storage parameter
 
-`pages_per_range` is recorded because it survives every surface the model passes
-through, and that criterion has a fifth surface the list above does not name:
-Ptah's own Go annotation surface. `//ptah:schema:index` parses `name`,
+`//ptah:schema:index` parses `name`,
 `fields`/`columns`, `table`, `unique`, `comment`, `type`, `where`/`condition`,
 `ops`, `include`, `nulls_distinct` and provider-owned platform properties, such
 as a ClickHouse data-skipping index's granularity, but no storage parameters.
 
-The consequence is measured. Against a database holding
+A comparison leaves a live parameter such as `fillfactor` alone, as it does for
+HCL. `pages_per_range` is the exception, because the comparison holds every
+source to the parameter HCL has an attribute for. Against a database holding
 `CREATE INDEX i ON t USING brin (ts) WITH (pages_per_range = 32)`, a model
 declaring `//ptah:schema:index name="i" fields="ts" type="BRIN"` plans:
 
@@ -1616,9 +1598,10 @@ CREATE INDEX "i" ON "t" USING BRIN ("ts");
 
 which drops the parameter.
 
-`ptah introspect` therefore refuses an index whose storage parameters the
-directive cannot write, and names them, rather than writing a declaration that
-would drop them when applied. The options of a YDB full-text or local index are
+`ptah introspect` therefore refuses an index with `pages_per_range`, rather than
+writing a declaration that would drop it when applied. It writes an index with
+another parameter, a collation of a key, or a YugabyteDB key that says `HASH` or
+`ASC`, and names what it leaves out in a note. The options of a YDB full-text or local index are
 the exception: the YDB provider adds attributes for them to the directive.
 
 `include` is outside this loss class: a model can

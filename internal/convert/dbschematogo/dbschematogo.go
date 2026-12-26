@@ -483,6 +483,14 @@ func convertIndexParts(parts []catalog.IndexPart) []schemamodel.IndexPart {
 			Desc:       part.Desc,
 			NullsOrder: part.NullsOrder,
 		}
+		// What the server gives the key anyway stays unstated, as a file that
+		// leaves it out does.
+		if !part.CollationImplied {
+			converted[position].Collation = part.Collation
+		}
+		if !part.ShardingImplied {
+			converted[position].Sharding = part.Sharding
+		}
 	}
 	return converted
 }
@@ -1055,12 +1063,15 @@ func carriedByItsColumn(dbConstraint catalog.Constraint) bool {
 // NULLS NOT DISTINCT is the exception: the column's `unique = true` has no room for
 // it either, so such a key stays a constraint. Measured on PostgreSQL 18.6, `a int
 // UNIQUE NULLS NOT DISTINCT` builds `<table>_a_key`, and described as the column's
-// flag it compares equal to a plain UNIQUE (stokaro/ptah#3821). A deferrable key is
-// the other exception, for the same reason (stokaro/ptah#3824).
+// flag it compares equal to a plain UNIQUE (stokaro/ptah#3821). A deferrable key
+// (stokaro/ptah#3824) and one with an INCLUDE list are exceptions for the same
+// reason: described as the flag, the database differs from itself, and applying
+// the description drops the list.
 func uniqueCarriedByItsColumn(dbConstraint catalog.Constraint) bool {
 	columns := dbConstraint.ColumnNamesOrDefault()
 	return strings.EqualFold(dbConstraint.Type, "UNIQUE") && len(columns) <= 1 && generatedUniqueConstraintName(dbConstraint, columns) &&
-		!nullsNotDistinct(dbConstraint) && !dbConstraint.Deferrable && dbConstraint.Facets.IsZero()
+		!nullsNotDistinct(dbConstraint) && !dbConstraint.Deferrable && len(dbConstraint.IncludeColumns) == 0 &&
+		dbConstraint.Facets.IsZero()
 }
 
 func convertConstraint(dbConstraint catalog.Constraint, tableStructNames map[string]string) (schemamodel.Constraint, bool) {

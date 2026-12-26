@@ -25,7 +25,7 @@ func changeCodec(c *qt.C, kind schemaext.Kind) schemaext.Codec {
 }
 
 var (
-	desiredQty  = &pgtype.DesiredDomain{BaseType: "integer", Check: "VALUE = 7"}
+	desiredQty  = &pgtype.DesiredDomain{BaseType: "integer", Checks: []pgtype.DomainCheck{{Expression: "VALUE = 7"}}}
 	observedQty = &pgtype.ObservedDomain{BaseType: "integer", Check: "(VALUE = 6)", Checks: []pgtype.DomainCheck{{Name: "qty_check", Expression: "(VALUE = 6)"}}}
 )
 
@@ -36,12 +36,12 @@ func TestChangeCodecs_HappyPath(t *testing.T) {
 		wire   string
 	}{
 		{name: "a created domain", change: &pgtype.DomainChange{After: desiredQty},
-			wire: `{"before":null,"after":{"base_type":"integer","check":"VALUE = 7"},"differs":null}`},
+			wire: `{"before":null,"after":{"base_type":"integer","checks":[{"name":"","expression":"VALUE = 7"}]},"differs":null}`},
 		{name: "a dropped domain", change: &pgtype.DomainChange{Before: observedQty},
 			wire: `{"before":{"base_type":"integer","check":"(VALUE = 6)","checks":[{"name":"qty_check","expression":"(VALUE = 6)"}]},"after":null,"differs":null}`},
 		{name: "a changed domain", change: &pgtype.DomainChange{Before: observedQty, After: desiredQty, Differs: []string{pgtype.DiffCheck}},
 			wire: `{"before":{"base_type":"integer","check":"(VALUE = 6)","checks":[{"name":"qty_check","expression":"(VALUE = 6)"}]},` +
-				`"after":{"base_type":"integer","check":"VALUE = 7"},"differs":["check"]}`},
+				`"after":{"base_type":"integer","checks":[{"name":"","expression":"VALUE = 7"}]},"differs":["check"]}`},
 		{name: "a composite type altered in place",
 			change: &pgtype.CompositeChange{
 				Before:  &pgtype.ObservedComposite{Attributes: []pgtype.Attribute{{Name: "a", Type: "int"}, {Name: "b", Type: "int"}}},

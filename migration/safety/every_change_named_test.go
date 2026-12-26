@@ -25,6 +25,7 @@ var notChanges = map[string]string{
 	"ConnectedAccount":             "a planner input off the wire: the account the read of the current database ran as",
 	"UnmanagedOwnerPrivileges":     "owner privileges the desired state does not manage, a diagnostic a report names beside its result",
 	"UnmanagedRoleMemberships":     "memberships whose member states no member_of, a diagnostic a report names beside its result",
+	"InvalidIndexesReplaced":       "why indexes in indexes_added and indexes_removed are rebuilt, a diagnostic a report names beside its result",
 	"UnmanagedDenies":              "SQL Server DENY rows the plan keeps, a diagnostic a report names beside its result",
 	"UnmanagedFeatures":            "owned objects of a kind the schema declares none of, a diagnostic a report names beside its result",
 	"UnvalidatedTarget":            "the target whose engine offers no schema validation service, a diagnostic a report names beside its result",
@@ -43,7 +44,9 @@ var notChanges = map[string]string{
 	"CurrentRemovalBlockers":       "a planner input off the wire: the objects outside the model that block a drop, which a planner refuses on",
 	"CurrentPartialRevokes":        "a planner input off the wire: every DENY or partial revoke the read reported, which a routine replacement writes again",
 	"CurrentRoutinePrivileges":     "a planner input off the wire: every privilege the read found on a routine, which a routine replacement grants again",
-	"CurrentOwners":                "a planner input off the wire: the owner of every view the read reported, which a view rebuild gives back",
+	"CurrentOwners":                "a planner input off the wire: the owner of every view and routine the read reported, which a view rebuild gives back",
+	"CurrentViewParts":             "a planner input off the wire: what exists on each view the read reported, which a view rebuild puts back",
+	"CurrentCreationPrivileges":    "a planner input off the wire: what default privileges give a new object, which a view rebuild takes back",
 	"DeclaredIndexes":              "a planner input off the wire: every index the declaration holds, which a view rebuild puts back",
 	"DeclaredTriggers":             "a planner input off the wire: every trigger the declaration holds, which a view rebuild puts back",
 	"RoutinesKept":                 "a planner input off the wire: the declared routines the database holds unchanged",
@@ -60,7 +63,9 @@ var (
 		"CheckNameHolders":  "a planner input off the wire: the constraints that hold such a declared name",
 	}
 	notEnumChanges = map[string]string{
-		"Usages": "a planner input off the wire: the columns a value removal converts",
+		"HeldValues":     "a planner input off the wire: every value the database holds in order, which places an added one",
+		"DeclaredValues": "a planner input off the wire: every value the declaration holds in order, which places an added one",
+		"Conversions":    "a planner input off the wire: the columns that are converted when the type is created again",
 	}
 )
 

@@ -913,7 +913,9 @@ func (p *Planner) dropRebuiltViewLikes(
 	for _, object := range deporder.ViewLikesForCreateIn(rebuild.replaceFirst, p.targetDialect(), semantics) {
 		result = appendNode(result, p.viewReplace(diff, object, semantics))
 	}
-	for _, object := range deporder.ViewLikesForDropIn(heldDefinitions(diff, rebuild.dropped()), p.targetDialect(), semantics) {
+	drops := deporder.ViewLikesForDropIn(heldDefinitions(diff, rebuild.dropped()), p.targetDialect(), semantics)
+	result = append(result, partsAheadOfDrops(diff, drops, semantics)...)
+	for _, object := range drops {
 		if object.Routine {
 			result = append(result, rebuild.routines[bareName(object.Name)].dropNodes()...)
 			continue
@@ -992,9 +994,10 @@ func (r rebuiltRoutine) dropNodes() []ast.Node {
 // Each object the rebuild dropped, or the plan adds, is created outright rather
 // than re-asserted with CREATE OR REPLACE: it is known to be absent. What the
 // drop took with it comes back right after it: the declared indexes of a
-// materialized view, the declared triggers of a view, the options the database
-// held it with, and the privileges it held. A view's, materialized view's or
-// routine's comment is part of its CREATE.
+// materialized view, the declared triggers of a view, and what the database
+// held that no declaration states, its owner and its privileges among it; see
+// held_state.go. A view's, materialized view's or routine's comment and options
+// are part of its CREATE.
 func (p *Planner) createRebuiltViewLikes(
 	result []ast.Node,
 	diff *difftypes.SchemaDiff,
@@ -1011,34 +1014,49 @@ func (p *Planner) createRebuiltViewLikes(
 		recreated[viewLikeKey(object)] = true
 	}
 	replaced := rebuild.replaces()
+	var last []ast.Node
+	var revokedAhead []difftypes.GrantRef
+	if rebuildReadsRemovedColumn(diff, rebuild) {
+		revokedAhead = diff.GrantsRemoved
+	}
 
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	for _, object := range deporder.ViewLikesForCreateIn(pending, p.targetDialect(), semantics) {
 		switch {
 		case object.Routine && rebuild.ownsRoutine(object.Name):
-			routine := rebuild.routines[bareName(object.Name)]
-			for _, overload := range routine.declared {
-				result = append(result, modelast.FromFunctionFor(overload, p.targetDialect()))
-			}
-			result = append(result, routine.privilegeNodes(diff, semantics)...)
+			result = append(result, p.recreatedRoutine(diff, rebuild.routines[bareName(object.Name)], semantics)...)
 		case object.Routine:
 			result = append(result, routines.nodes[object.Name]...)
 		case replaced.has(object):
 			result = appendNode(result, p.viewReplace(diff, object, semantics))
 		default:
 			node := p.viewLikeCreate(diff, object, semantics)
-			if recreated.has(object) {
-				node = keepHeldOwner(diff, object, node, semantics)
+			if node == nil {
+				continue
 			}
-			result = appendNode(result, node)
+			var created recreation
 			if recreated.has(object) {
-				result = append(result, rebuiltIndexes(diff, object, semantics)...)
-				result = append(result, rebuiltTriggers(diff, object, semantics)...)
-				result = append(result, rebuiltRelationGrants(diff, object, semantics)...)
+				created = recreatedView(diff, object, node, revokedAhead, semantics)
+			} else {
+				created = returnedView(diff, object, node, semantics)
 			}
+			result, last = append(result, created.now...), append(last, created.last...)
 		}
 	}
-	return result
+	return append(result, last...)
+}
+
+// recreatedRoutine is the statements that create the overloads of routine again
+// with the privileges and the owner each had.
+func (p *Planner) recreatedRoutine(diff *difftypes.SchemaDiff, routine rebuiltRoutine, semantics identifier.Semantics) []ast.Node {
+	var nodes []ast.Node
+	var restored []*ast.AlterOwnerNode
+	for _, overload := range routine.declared {
+		created, owner := createdRoutine(diff, modelast.FromFunctionFor(overload, p.targetDialect()),
+			routine.heldArguments(overload, diff, semantics), semantics)
+		nodes, restored = append(nodes, created...), append(restored, owner...)
+	}
+	return ownerLast(append(nodes, routine.privilegeNodes(diff, semantics)...), restored, diff.ConnectedRole)
 }
 
 // appendNode appends node to result unless it is nil.
@@ -1049,9 +1067,9 @@ func appendNode(result []ast.Node, node ast.Node) []ast.Node {
 	return append(result, node)
 }
 
-// rebuiltIndexes is the CREATE INDEX of every declared index on the rebuilt
-// materialized view object, except the ones the plan adds, which the index
-// step creates.
+// rebuiltIndexes is the CREATE INDEX of every declared index on the
+// materialized view object the plan creates again, except the ones the plan
+// adds, which the index step creates.
 func rebuiltIndexes(diff *difftypes.SchemaDiff, object deporder.ViewLike, semantics identifier.Semantics) []ast.Node {
 	if !object.Materialized {
 		return nil
@@ -1070,8 +1088,8 @@ func rebuiltIndexes(diff *difftypes.SchemaDiff, object deporder.ViewLike, semant
 	return nodes
 }
 
-// rebuiltTriggers is the CREATE TRIGGER of every declared trigger on the
-// rebuilt view object, except the ones the plan adds or changes, which the
+// rebuiltTriggers is the CREATE TRIGGER of every declared trigger on the view
+// object the plan creates again, except the ones the plan adds or changes, which the
 // trigger steps write after this one. A trigger whose function Ptah writes
 // for it is created with CREATE OR REPLACE FUNCTION: the drop of the view
 // leaves the function in place.
@@ -1100,31 +1118,14 @@ func rebuiltTriggers(diff *difftypes.SchemaDiff, object deporder.ViewLike, seman
 	return nodes
 }
 
-// rebuiltRelationGrants is the GRANT of every privilege the database held on
-// the rebuilt view or materialized view object, column privileges included,
-// except the ones the plan revokes or grants itself, which the grant steps
-// write after this one.
-//
-// They are what the database held, not what the declaration grants: a
-// comparison leaves alone a privilege of a role the schema does not manage,
-// and the drop would take it all the same.
-func rebuiltRelationGrants(diff *difftypes.SchemaDiff, object deporder.ViewLike, semantics identifier.Semantics) []ast.Node {
-	var nodes []ast.Node
-	for _, grant := range diff.CurrentGrants {
-		if grant.ObjectType == "TABLE" && sameObject(grant.ObjectName, object.Name, semantics) && !grantPlanned(diff, grant, semantics) {
-			nodes = append(nodes, grantNode(grant))
-		}
-	}
-	return nodes
-}
-
 // privilegeNodes is the statements that give each overload the rebuild creates
 // again the privileges the database held on it, except the ones the plan
 // revokes or grants itself.
 //
 // A new routine is executable by PUBLIC, which the database reports as a
 // privilege of its own. An overload PUBLIC could not execute has it revoked
-// again; one it could execute needs nothing.
+// again; one it could execute needs a grant only where default privileges
+// withhold it. What default privileges gave any other role is taken back.
 func (r rebuiltRoutine) privilegeNodes(diff *difftypes.SchemaDiff, semantics identifier.Semantics) []ast.Node {
 	var nodes []ast.Node
 	for _, held := range r.held {
@@ -1151,12 +1152,36 @@ func (r rebuiltRoutine) privilegeNodes(diff *difftypes.SchemaDiff, semantics ide
 				nodes = append(nodes, grantNode(grant))
 			}
 		}
-		if !public {
+		switch {
+		case !public:
 			nodes = append(nodes, ast.NewRevokePrivilege("PUBLIC", routineObjectType(held.Kind), held.Name, []string{"EXECUTE"}).
 				SetArguments(*held.Signature))
+		case publicExecuteWithheld(diff, held.Name, semantics):
+			nodes = append(nodes, ast.NewGrantPrivilege("PUBLIC", routineObjectType(held.Kind), held.Name, []string{"EXECUTE"}).
+				SetArguments(*held.Signature))
 		}
+		nodes = append(nodes, surplusRoutinePrivileges(diff, held.Function, *held.Signature,
+			heldRoutineOwner(diff, held.Kind, held.Name, *held.Signature, semantics),
+			func(grant difftypes.GrantRef) bool { return held.grantedBy(grant, semantics) }, semantics)...)
 	}
 	return nodes
+}
+
+// heldArguments is the argument list the database identifies the routine by
+// that overload, a declared one, takes the place of: the list before the
+// change where the plan changes it, and overload's own where it keeps it or
+// adds the overload.
+func (r rebuiltRoutine) heldArguments(overload schemamodel.Function, diff *difftypes.SchemaDiff, semantics identifier.Semantics) string {
+	for _, held := range r.held {
+		if held.Signature == nil {
+			continue
+		}
+		if change, modified := rebuiltRoutineChange(held, diff, semantics); modified &&
+			routineargs.InputTypes(change.Desired.Parameters) == routineargs.InputTypes(overload.Parameters) {
+			return *held.Signature
+		}
+	}
+	return overload.Parameters
 }
 
 // grantedBy reports whether grant is a privilege on this overload: the input
@@ -1245,35 +1270,6 @@ func (p *Planner) viewReplace(diff *difftypes.SchemaDiff, object deporder.ViewLi
 		node.Owner = ""
 	}
 	return node.SetReplace()
-}
-
-// keepHeldOwner gives node, the CREATE of object the rebuild dropped, the owner
-// the read reported for object where its declaration names none. The CREATE
-// gives a view to the role that runs it, so without this a rebuild would move
-// an unmanaged view to whichever role applies the plan. The owner is restored
-// rather than decided: a declaration that names an owner keeps it, and an
-// object the role that read the database owns, or one whose owner the read
-// does not report, is created as it is.
-func keepHeldOwner(diff *difftypes.SchemaDiff, object deporder.ViewLike, node ast.Node, semantics identifier.Semantics) ast.Node {
-	kind := objectowner.View
-	if object.Materialized {
-		kind = objectowner.MaterializedView
-	}
-	held := heldOwner(diff, kind, object.Name, semantics)
-	if held == "" || held == diff.ConnectedRole {
-		return node
-	}
-	switch created := node.(type) {
-	case *ast.CreateViewNode:
-		if created.Owner == "" {
-			created.Owner, created.OwnerRestored = held, true
-		}
-	case *ast.CreateMaterializedViewNode:
-		if created.Owner == "" {
-			created.Owner, created.OwnerRestored = held, true
-		}
-	}
-	return node
 }
 
 // heldOwner is the owner the read reported for the object of kind named name,

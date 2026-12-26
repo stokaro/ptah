@@ -323,3 +323,33 @@ func TestWithCurrentPlacement(t *testing.T) {
 	c.Assert(got.Grants, qt.DeepEquals, []schemamodel.Grant{{Role: "PUBLIC", OnSchema: "public", Privileges: []string{"USAGE"}}})
 	c.Assert(kept, qt.Equals, desired)
 }
+
+// Two databases may install one extension in different schemas. Its columns
+// must use the installation that stays on the target. An unrelated type of
+// the same name still belongs to the schema the source named.
+func TestWithCurrentPlacement_ExtensionColumnTypes(t *testing.T) {
+	for _, test := range []struct{ name, extension, source, target, column, want string }{
+		{"another schema", "hstore", "x", "public", "x.hstore", "public.hstore"},
+		{"default schema", "hstore", "public", "ext", "hstore", "ext.hstore"},
+		{"member with a modifier", "vector", "x", "My Ext", "x.halfvec(32)[]", `"My Ext".halfvec(32)[]`},
+		{"namesake", "hstore", "x", "public", "app.hstore", "app.hstore"},
+		{"bare namesake", "hstore", "x", "ext", "hstore", "hstore"},
+		{"unrelated column", "hstore", "x", "public", "x.mood", "x.mood"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := &schemamodel.Database{
+				FeatureObjects: must.Must(schemaext.NewObjects(installedIn(test.extension, test.source))),
+				Fields:         []schemamodel.Field{{Type: test.column}},
+			}
+			held := must.Must(pgextension.ObservedObject(pgextension.Ref(test.extension), pgextension.ObservedExtension{Schema: test.target, Version: "1.8"}))
+			current := &catalog.Database{FeatureObjects: must.Must(schemaext.NewObjects(held))}
+
+			got, err := atlasschema.WithCurrentPlacement(desired, current, "public", platform.Postgres)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got.Fields[0].Type, qt.Equals, test.want)
+			c.Assert(desired.Fields[0].Type, qt.Equals, test.column)
+		})
+	}
+}

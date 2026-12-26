@@ -228,6 +228,35 @@ func TestPlaceUnqualified_AmbiguousEnumType(t *testing.T) {
 	c.Assert(placed.Fields[0].Type, qt.Equals, "mood")
 }
 
+// TestPlaceUnqualified_PlacesTheTypeOfAColumn pins how a column names a placed
+// enum. A declaration quotes a name that holds a dot, and the quotes are no part
+// of the type's name.
+func TestPlaceUnqualified_PlacesTheTypeOfAColumn(t *testing.T) {
+	tests := []struct {
+		name, enum, column, want string
+	}{
+		{name: "a plain name", enum: "mood", column: "mood", want: "tenant.mood"},
+		{name: "an array", enum: "mood", column: "mood[]", want: "tenant.mood[]"},
+		{name: "a letter case", enum: "Mood", column: "Mood", want: `tenant."Mood"`},
+		{name: "a name with a dot", enum: `"mood.v"`, column: `"mood.v"`, want: `tenant."mood.v"`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := &schemamodel.Database{
+				Enums:  []schemamodel.Enum{{Name: test.enum, Values: []string{"a"}}},
+				Tables: []schemamodel.Table{{StructName: "T", Name: "t"}},
+				Fields: []schemamodel.Field{{StructName: "T", Name: "m", Type: test.column}},
+			}
+
+			placed, err := schemaprep.PlaceUnqualified(database, "tenant", platform.Postgres)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(placed.Fields[0].Type, qt.Equals, test.want)
+		})
+	}
+}
+
 func TestPlaceUnqualified_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	database := &schemamodel.Database{FeatureObjects: must.Must(schemaext.NewObjects(

@@ -1,26 +1,20 @@
-// Package pgindexstorage owns which PostgreSQL index storage parameters Ptah
-// records, and the one switch that widens the set.
+// Package pgindexstorage owns which PostgreSQL index storage parameters an
+// Atlas-compatible HCL document has an attribute for, and the one switch that
+// lets a document hold the others.
 //
-// The set is decided by the WEAKEST surface a recorded parameter has to survive,
-// not by what the catalog can report. schemadiff treats a difference in the
-// recorded set as a reason to rebuild an index, so a parameter that one surface
-// carries and another drops makes every such index differ from its own
-// inspected document forever -- a permanent rebuild, and a silent one until
-// somebody watches an index get rebuilt on every apply.
-//
-// That is why `pages_per_range` was for a long time the only entry: it is the
-// only parameter with a slot in the Atlas-compatible HCL surface, which the
-// pinned community binary spells `page_per_range`. Measured on PostgreSQL 17.10,
-// `fillfactor`, `deduplicate_items`, `buffering`, `fastupdate`,
+// The reader of a database records every parameter, and SQL spells every one.
+// The Atlas-compatible HCL surface has a slot for `pages_per_range` alone, which
+// the pinned community binary spells `page_per_range`. Measured on PostgreSQL
+// 17.10, `fillfactor`, `deduplicate_items`, `buffering`, `fastupdate`,
 // `gin_pending_list_limit` and `autosummarize` have no slot there, and that
 // binary drops all of them too: `CREATE INDEX i ON t (name) WITH (fillfactor = 70)`
-// comes back from both as `CREATE INDEX "i" ON "t" ("name")`.
+// comes back from it as `CREATE INDEX "i" ON "t" ("name")`.
 //
-// So the default behavior is parity, not a divergence, and it stays the default.
-// What the switch adds is the capability: with it set, every surface -- reader,
-// SQL renderer, SQL parser, HCL writer and HCL parser -- carries every
-// parameter, and the HCL document produced is a Ptah document rather than one
-// the community binary also reads (stokaro/ptah#2183).
+// So by default the HCL writer names the parameters it leaves out, and an index
+// read from HCL says that its source cannot state them
+// ([ptah.run/core/schemamodel.IndexUnstated]). With the switch on, the document
+// carries every parameter in storage_params, and it is a Ptah document rather
+// than one the community binary also reads (stokaro/ptah#2183).
 package pgindexstorage
 
 import (
@@ -29,7 +23,7 @@ import (
 	"ptah.run/internal/envbool"
 )
 
-// EnvVar widens the recorded set to every storage parameter the catalog holds.
+// EnvVar lets an HCL document hold every storage parameter of an index.
 //
 // Gated rather than Retained: it moves the HCL surface off the shape the pinned
 // community binary reads, which is exactly what [envbool.Gated] marks. Default
@@ -39,36 +33,19 @@ const EnvVar = "PTAH_POSTGRES_INDEX_STORAGE_PARAMS"
 
 var carryAll = envbool.New(EnvVar, false, envbool.Gated)
 
-// compatibleParams are the parameters recorded whatever the switch says.
-//
-// One entry, and the reason is the HCL surface rather than the engine: it is
-// the only index storage parameter the Atlas-compatible document has an
+// compatibleParams are the parameters the Atlas-compatible document has an
 // attribute for.
 var compatibleParams = []string{"pages_per_range"}
 
-// CarryAll reports whether every storage parameter is recorded.
+// CarryAll reports whether an HCL document holds every storage parameter.
 func CarryAll() (bool, error) {
 	return carryAll.Resolve()
 }
 
-// Records reports whether a parameter is recorded under the resolved setting.
-func Records(name string, carryEverything bool) bool {
-	return carryEverything || slices.Contains(compatibleParams, name)
-}
-
-// CompatibleParams returns the parameters recorded by default, in a copy the
-// caller may keep.
-func CompatibleParams() []string {
-	return slices.Clone(compatibleParams)
-}
-
 // HasCompatibleSlot reports whether a parameter has an attribute on the
-// Atlas-compatible HCL surface.
-//
-// It is the same question [Records] answers under the default, and a different
-// one under the switch: with the switch on, a parameter with no compatible slot
-// is still recorded and still written -- as a Ptah attribute. This is what the
-// HCL writer uses to decide whether to say so.
+// Atlas-compatible HCL surface, whatever the switch says. The HCL writer uses
+// it to decide what to name as left out, and the comparison to decide which
+// parameters every source can state.
 func HasCompatibleSlot(name string) bool {
 	return slices.Contains(compatibleParams, name)
 }

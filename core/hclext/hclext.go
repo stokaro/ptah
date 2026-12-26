@@ -623,8 +623,8 @@ func None() Set {
 // known naming or a decoder, an attribute without a name or a known kind, an
 // attribute named twice or
 // named as the naming's own, children or type declarations at unsupported
-// sites, a child without a type, declared twice or under an attribute's name,
-// a child's non-column reference, an encoder without a model to encode, and a
+// sites, a child without a type, declared twice or under the name of the
+// naming's schema or dialect, a child's non-column reference, an encoder without a model to encode, and a
 // grant kind on a block that cannot name an object or on two block types.
 // Shapes at one site may share a block type only with disjoint Dialects and
 // at most one Unscoped reader. Unscoped requires a concrete dialect, which
@@ -755,16 +755,15 @@ func validateChildren(owner string, block Block) error {
 		return fmt.Errorf("HCL %s block %q of %s declares a type outside top level or children outside top level and in-table sites",
 			block.Site, block.Type, owner)
 	}
+	// HCL tells `check = "..."` from `check "name" { ... }` by its syntax, so a
+	// child may have the name of an attribute the block lists.
 	taken := map[string]bool{"schema": readsOwnSchema(block.Naming), "dialect": scopedBlock(block)}
-	for _, attribute := range block.Attributes {
-		taken[attribute.Name] = true
-	}
 	for _, child := range block.Children {
 		if strings.TrimSpace(child.Type) == "" {
 			return fmt.Errorf("HCL block %q of %s declares a child without a type", block.Type, owner)
 		}
 		if taken[child.Type] {
-			return fmt.Errorf("%w: HCL block %q of %s declares child %q twice or under an attribute's name",
+			return fmt.Errorf("%w: HCL block %q of %s declares child %q twice or under a name the block has",
 				schemaext.ErrDuplicate, block.Type, owner, child.Type)
 		}
 		taken[child.Type] = true

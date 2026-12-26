@@ -1226,15 +1226,19 @@ func grantRefsFromGenerated(grant schemamodel.Grant) []difftypes.GrantRef {
 }
 
 // CurrentGrants returns every grant the read of the database reported, as the
-// references a plan names a grant with, sorted. A partial revoke is left out: it
-// subtracts a privilege rather than holding one. So is what an object's owner
-// holds by default, which the object has again when a plan creates it again.
+// references a plan names a grant with, sorted. One a selector left out of the
+// description on an object it keeps is among them: the selector leaves the
+// grant alone, and a plan that creates the object again gives it back. A partial
+// revoke is left out: it subtracts a privilege rather than holding one. So is
+// what an object's owner holds by default, which the object has again when a
+// plan creates it again.
 func CurrentGrants(database *catalog.Database) []difftypes.GrantRef {
-	if database == nil || len(database.Grants) == 0 {
+	if database == nil || len(database.Grants)+len(database.OutOfScope.Grants) == 0 {
 		return nil
 	}
-	refs := make([]difftypes.GrantRef, 0, len(database.Grants))
-	for _, grant := range database.Grants {
+	held := slices.Concat(database.Grants, database.OutOfScope.Grants)
+	refs := make([]difftypes.GrantRef, 0, len(held))
+	for _, grant := range held {
 		if !grant.IsPartialRevoke && !grant.OwnerDefault() {
 			refs = append(refs, grantRefFromDatabase(grant))
 		}

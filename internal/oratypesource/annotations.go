@@ -78,9 +78,14 @@ func annotationObject(declaration annotation.Declaration) (schemaext.Object, err
 	var value schemaext.Value
 	switch declaration.Directive {
 	case domainDirective:
-		if _, present := attrs["check_name"]; present {
-			return schemaext.Object{}, &annotation.DeclarationError{Declaration: declaration, Attribute: "check_name",
-				Err: errors.New("an Oracle domain keeps no CHECK name, so the name would be lost")}
+		for _, refused := range []struct{ attribute, reason string }{
+			{"check_name", "an Oracle domain keeps no CHECK name, so the name would be lost"},
+			{"checks", "an Oracle domain takes one CHECK; write it as check"},
+			{"collate", "the collation of an Oracle domain is not represented"},
+		} {
+			if _, present := attrs[refused.attribute]; present {
+				return schemaext.Object{}, &annotation.DeclarationError{Declaration: declaration, Attribute: refused.attribute, Err: errors.New(refused.reason)}
+			}
 		}
 		notNull := false
 		if raw, present := attrs["not_null"]; present {

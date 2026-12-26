@@ -6,6 +6,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/hclext"
 	"ptah.run/internal/atlashcl"
 )
 
@@ -33,6 +34,36 @@ table "t" {
   ` + nested + `
 }
 `)
+}
+
+// TestParseViewColumnsKeepTheirName_HappyPath pins the spelling of a label the
+// server would fold or could not read bare. A block's label is the column's
+// name, so the alias is quoted the way the target dialect quotes a name. In
+// another spelling the server refuses the view, reads a string, or stores a
+// name that never compares equal to the declaration.
+func TestParseViewColumnsKeepTheirName_HappyPath(t *testing.T) {
+	for _, test := range []struct{ dialect, label, want string }{
+		{dialect: "postgres", label: "UserId", want: `"UserId"`},
+		{dialect: "mysql", label: "UserId", want: "`UserId`"},
+		{dialect: "mariadb", label: "user id", want: "`user id`"},
+		{dialect: "clickhouse", label: "UserId", want: "`UserId`"},
+		{dialect: "sqlserver", label: "UserId", want: "[UserId]"},
+		{dialect: "sqlite", label: "UserId", want: `"UserId"`},
+		{dialect: "oracle", label: "UserId", want: "UserId"},
+		{dialect: "mysql", label: "user_id", want: "user_id"},
+		{dialect: "", label: "UserId", want: `"UserId"`},
+	} {
+		t.Run(test.dialect+" "+test.label, func(t *testing.T) {
+			c := qt.New(t)
+
+			db, err := atlashcl.ParseWithOptions(t.Context(), viewColumnDocument("view", "SELECT 1 UNION ALL SELECT 2",
+				"column \""+test.label+"\" {\n  }"), "schema.hcl", atlashcl.Options{Dialect: test.dialect, HCL: hclext.None()})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(db.Views, qt.HasLen, 1)
+			c.Assert(db.Views[0].Body, qt.Equals, "SELECT 1 AS "+test.want+" UNION ALL SELECT 2")
+		})
+	}
 }
 
 // TestParseViewColumnsNameTheOutput_HappyPath pins that a view's `column`

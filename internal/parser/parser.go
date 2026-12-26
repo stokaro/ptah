@@ -190,7 +190,8 @@ type Parser struct {
 	declaredObject   bool
 	switchedAway     error
 	// oneDatabase is set by [WithOneDatabase]; see [Parser.databaseQualified].
-	oneDatabase bool
+	oneDatabase   bool
+	routineOwners bool
 	// singleBatch is set by [WithSingleBatch].
 	singleBatch bool
 
@@ -2543,7 +2544,7 @@ func (p *Parser) parseCreateViewNode() (*ast.CreateViewNode, error) {
 	// A catalog keeps `CREATE VIEW v (a, b) AS SELECT x, y` as `SELECT x AS a,
 	// y AS b`, so the names are folded into the body here
 	// (stokaro/ptah#3172).
-	body, err = viewcolumns.WithAliases(body, columns)
+	body, err = viewcolumns.WithAliases(body, p.dialect, columns)
 	if err != nil {
 		return nil, fmt.Errorf("view %s: %w", viewName, err)
 	}
@@ -6704,7 +6705,7 @@ func (p *Parser) parseTableColumnList(constraint *ast.ConstraintNode) error {
 	p.localPeriod = false
 	for {
 		period := constraint.Type == ast.ForeignKeyConstraint && p.readPeriodMarker()
-		column, err := p.parseConstraintColumn()
+		column, err := p.parseConstraintColumn(len(constraint.Columns))
 		if err != nil {
 			return err
 		}
@@ -6795,7 +6796,8 @@ func isBareNumberToken(tok lexer.Token) bool {
 	return true
 }
 
-func (p *Parser) parseConstraintColumn() (ast.ConstraintColumn, error) {
+// parseConstraintColumn reads one column of a key, the one at position in it.
+func (p *Parser) parseConstraintColumn(position int) (ast.ConstraintColumn, error) {
 	p.skipWhitespace()
 	if p.current.MatchOperatorValue("(") {
 		return p.parseFunctionalKeyPart()
@@ -6827,6 +6829,9 @@ func (p *Parser) parseConstraintColumn() (ast.ConstraintColumn, error) {
 		p.skipWhitespace()
 	}
 
+	if err := p.readKeyColumnSharding(columnName, position); err != nil {
+		return ast.ConstraintColumn{}, err
+	}
 	if p.current.MatchIdentifierValue("DESC") {
 		column.Desc = true
 		p.advance()
@@ -6837,6 +6842,37 @@ func (p *Parser) parseConstraintColumn() (ast.ConstraintColumn, error) {
 	}
 
 	return column, nil
+}
+
+// readKeyColumnSharding reads HASH or a direction after a key's column on a
+// dialect that splits the table by it, where position is the place of the
+// column in the key. YugabyteDB hashes the first column of a primary key and
+// orders the others unless told otherwise, and a hash serves no range or order.
+// The model has no place for the word on a key, as it has on a key of CREATE
+// INDEX, so a word that says what the server does anyway is read, and any other
+// is refused: read without its ASC, PRIMARY KEY (id ASC) builds another table.
+func (p *Parser) readKeyColumnSharding(column string, position int) error {
+	if !p.target.grammar.Indexes.KeySharding {
+		return nil
+	}
+	implied, others := "HASH", []string{"ASC", "DESC"}
+	if position > 0 {
+		implied, others = "ASC", []string{"HASH", "DESC"}
+	}
+	if p.current.MatchIdentifierValue(implied) {
+		p.advance()
+		p.skipWhitespace()
+		return nil
+	}
+	for _, word := range others {
+		if p.current.MatchIdentifierValue(word) {
+			return ptaherr.At(p.current.Start, fmt.Errorf("%w: %s after the key column %s decides how %s splits the table, "+
+				"and Ptah reads it on a key of CREATE INDEX alone; leave it out for the server's default, "+
+				"a hash of the first column and an ascending order of the others",
+				ptaherr.ErrUnsupportedFeature, word, column, p.dialect))
+		}
+	}
+	return nil
 }
 
 // readTableElementKind reads the keyword that opens a table element and hands

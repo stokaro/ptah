@@ -24,8 +24,8 @@ func commentedEnumCatalog(comment string) dbtest.QueryHandler {
 		}
 		if strings.Contains(query, "pg_enum") {
 			return dbtest.QueryResult{
-				Columns: []string{"enum_name", "enum_value", "type_comment"},
-				Rows:    [][]driver.Value{{"mood", "ok", comment}, {"mood", "bad", comment}},
+				Columns: []string{"enum_name", "enum_value", "type_comment", "rebuild_may_change_access"},
+				Rows:    [][]driver.Value{{"mood", "ok", comment, false}, {"mood", "bad", comment, false}},
 			}, nil
 		}
 		return dbtest.QueryResult{Columns: []string{"a", "b", "c", "d", "e", "f", "g", "h"}}, nil

@@ -681,8 +681,11 @@ the engine. The work is split this way:
 - A view whose query changed is replaced in place when the session reports
   `create_or_replace_view`. Otherwise Ptah drops the view, creates it again and
   grants again each permission the view held, which the drop took with it. A
+  permission whose grant option the change takes back is granted without it. A
   materialized view that changed is always dropped and created again, with its
   permissions granted again the same way.
+- Views and materialized views are ordered together. Ptah creates each one after
+  the views it reads, and drops it before them, whichever kind they are.
 - A table, a view or a materialized view the plan drops takes its permissions
   with it, so Ptah revokes none of them first, including one the declaration
   leaves out of a view it drops to create again. A view replaced in place keeps

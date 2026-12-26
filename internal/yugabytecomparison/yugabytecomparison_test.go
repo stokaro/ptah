@@ -55,6 +55,18 @@ func TestIndexes_OptionsEqual(t *testing.T) {
 			want:     true,
 		},
 		{
+			name:     "a range key where a hash is",
+			declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Name: "a", Sharding: schemamodel.IndexShardingRange}}},
+			reported: catalog.Index{Method: "lsm", Parts: []catalog.IndexPart{{Name: "a", Sharding: catalog.IndexShardingHash, ShardingImplied: true}}},
+			want:     false,
+		},
+		{
+			name:     "a HASH key",
+			declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Name: "a", Sharding: schemamodel.IndexShardingHash}}},
+			reported: catalog.Index{Method: "lsm", Parts: []catalog.IndexPart{{Name: "a", Sharding: catalog.IndexShardingHash, ShardingImplied: true}}},
+			want:     true,
+		},
+		{
 			name:     "lsm against ybgin",
 			declared: schemamodel.Index{Fields: []string{"j"}},
 			reported: catalog.Index{Method: "ybgin", Parts: []catalog.IndexPart{{Name: "j"}}},

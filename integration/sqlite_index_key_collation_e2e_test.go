@@ -103,6 +103,35 @@ func TestSchemaDiffConvergesOnACollatedIndexKey_HappyPathE2E(t *testing.T) {
 	}
 }
 
+// TestSchemaApplyConvergesOnAMixedKeyList_HappyPathE2E applies an index whose
+// key list has a collation, a direction or an expression beside a column, and
+// applies the file again, which finds nothing to do.
+func TestSchemaApplyConvergesOnAMixedKeyList_HappyPathE2E(t *testing.T) {
+	for _, keys := range []string{
+		"(b DESC, a COLLATE NOCASE)",
+		"(a COLLATE NOCASE, b DESC)",
+		"(b DESC, a COLLATE RTRIM ASC) WHERE a <> 'x'",
+		"(lower(a) COLLATE NOCASE, b DESC)",
+		"((a || b) DESC, id)",
+		"(lower(a) DESC, b)",
+		"(id DESC, (a || b))",
+	} {
+		t.Run(keys, func(t *testing.T) {
+			c := qt.New(t)
+			root := c.TempDir()
+			url := atlasurl.SQLiteURLFromPath(filepath.Join(root, "app.db"))
+			file := filepath.Join(root, "schema.sql")
+			c.Assert(os.WriteFile(file, []byte("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b TEXT);\nCREATE INDEX i ON t "+keys+";\n"), 0o600), qt.IsNil)
+
+			first := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", file, "--auto-approve")
+			second := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", file, "--dry-run")
+
+			c.Assert(first.ExitCode, qt.Equals, 0, historyComment(first))
+			c.Assert(second.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(second))
+		})
+	}
+}
+
 // TestSchemaDiffRefusesAForeignKeyOverACollatedKey_FailurePathE2E plans toward
 // a database whose child references code through the NOCASE index over a
 // BINARY column. SQLite holds that state and refuses every child row with

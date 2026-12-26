@@ -32,6 +32,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/collatedkey"
 	"ptah.run/internal/mysqlindex"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/routineext"
 	routinebuiltin "ptah.run/internal/routineext/builtin"
 	"ptah.run/internal/schemaprep"
@@ -156,6 +157,9 @@ func fieldFromColumn(column *ast.ColumnNode, structName, sourcePlatform string) 
 	// varchar(20) becomes NVARCHAR(20) (stokaro/ptah#7372), and a ClickHouse
 	// file's JSON a String ([takeOwnTypeNames]).
 	field.TypeIsDeclaredText = column.TypeIsDeclaredText && strings.TrimSpace(column.Type) != ""
+	if facts := factsOf(sourcePlatform); facts.createdTypeNames {
+		field.Type = pgtypename.Folded(field.Type, facts.extraBuiltIns...)
+	}
 
 	// PostgreSQL identity columns are implicitly NOT NULL, even when the SQL
 	// omits that clause. Preserve the server semantics in desired-state diffs.
@@ -514,6 +518,9 @@ func toSchemaIndexParts(parts []ast.IndexPart, sourcePlatform string) []schemamo
 			Operator: part.Operator,
 			Prefix:   part.Prefix,
 			Desc:     part.Desc,
+			// The two clauses below are part of the key as Desc is.
+			Collation: part.Collation,
+			Sharding:  part.Sharding,
 			// NullsOrder is the other half of a sort direction and travels with
 			// it. Dropping it here made an index key read out of SQL differ from
 			// the same key read out of the catalog on a property neither side
