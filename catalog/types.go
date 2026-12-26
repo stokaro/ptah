@@ -1249,6 +1249,9 @@ type Enum struct {
 	Values []string `json:"values"`
 	// Comment is the type's own comment, as obj_description reports it.
 	Comment string `json:"comment,omitempty"`
+	// RebuildMayChangeAccess reports that creating this enum again could
+	// change its owner or the privileges on it.
+	RebuildMayChangeAccess bool `json:"rebuild_may_change_access,omitempty"`
 }
 
 // QualifiedName returns schema.name when Schema is set, or Name otherwise.

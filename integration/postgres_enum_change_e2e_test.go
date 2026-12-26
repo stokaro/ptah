@@ -159,6 +159,24 @@ func TestSchemaApplyRefusesAnEnumItCannotConvertE2E_FailurePath(t *testing.T) {
 	}
 }
 
+// Recreating the enum would give PUBLIC back the USAGE privilege the owner
+// revoked. Check both the order and the actual privileges after the refusal.
+func TestSchemaApplyRefusesToRestoreRevokedEnumAccessE2E(t *testing.T) {
+	c := qt.New(t)
+	target := databaseBuiltFrom(c, heldEnum+"REVOKE USAGE ON TYPE st FROM PUBLIC;")
+	schema := writeSchemaSQL(c, "CREATE TYPE st AS ENUM ('b','a','c');")
+
+	run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply", "--db-url", target,
+		"--schema-file", schema, "--auto-approve")
+
+	c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(run.Stderr, qt.Contains, "cannot preserve the owner and privileges of enum public.st")
+	c.Assert(readStrings(c, target, enumValuesQuery), qt.DeepEquals, []string{"st a,b,c"})
+	c.Assert(readStrings(c, target, `SELECT p.privilege_type FROM pg_type t,
+		aclexplode(COALESCE(t.typacl, acldefault('T', t.typowner))) p
+		WHERE t.oid = 'st'::regtype AND p.grantee = 0`), qt.HasLen, 0)
+}
+
 // TestSchemaApplyKeepsTheOrderOfEnumValuesE2E pins that the type holds its
 // values in the declared order. PostgreSQL compares an enum by that order, so a
 // value in another place changes what `s >= 'error'` reads.

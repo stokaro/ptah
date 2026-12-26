@@ -253,6 +253,7 @@ func enumValues(genEnum schemamodel.Enum, dbEnum catalog.Enum) (difftypes.EnumDi
 	// enum a Go annotation can declare (stokaro/ptah#1276).
 	enumDiff := difftypes.EnumDiff{
 		EnumName: genEnum.QualifiedName(), DeclaredValues: slices.Clone(genEnum.Values), HeldValues: slices.Clone(dbEnum.Values),
+		RebuildMayChangeAccess: dbEnum.RebuildMayChangeAccess,
 	}
 	enumDiff.ValuesAdded = valuesWhere(genEnum.Values, func(value string) bool { return !slices.Contains(dbEnum.Values, value) })
 	enumDiff.ValuesRemoved = valuesWhere(dbEnum.Values, func(value string) bool { return !slices.Contains(genEnum.Values, value) })

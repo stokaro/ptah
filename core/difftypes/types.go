@@ -2668,6 +2668,10 @@ type EnumDiff struct {
 	// the declaration.
 	Reordered bool `json:"reordered,omitempty"`
 
+	// RebuildMayChangeAccess carries the catalog's warning into both the
+	// forward plan and a rollback that would remove an added value.
+	RebuildMayChangeAccess bool `json:"-"`
+
 	// HeldValues and DeclaredValues are all values of each side in order,
 	// carried off the wire. They say where an added value goes, and a reversal
 	// exchanges them. A diff built by hand may leave them empty: an added value
@@ -2695,6 +2699,7 @@ func (d EnumDiff) Reverse() EnumDiff {
 	return EnumDiff{
 		EnumName: d.EnumName, ValuesAdded: slices.Clone(d.ValuesRemoved), ValuesRemoved: slices.Clone(d.ValuesAdded), Reordered: d.Reordered,
 		HeldValues: slices.Clone(d.DeclaredValues), DeclaredValues: slices.Clone(d.HeldValues),
+		RebuildMayChangeAccess: d.RebuildMayChangeAccess,
 	}
 }
 

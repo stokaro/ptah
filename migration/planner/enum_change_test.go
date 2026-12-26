@@ -165,6 +165,20 @@ func TestGenerateSchemaDiffSQL_RebuildsAnEnumAroundWhatUsesIt_HappyPath(t *testi
 	}
 }
 
+func TestGenerateSchemaDiffSQL_RefusesAnEnumRebuildThatMayChangeAccess(t *testing.T) {
+	c := qt.New(t)
+	current := &catalog.Database{
+		Enums:  []catalog.Enum{{Name: "level", Values: []string{"a", "b"}, RebuildMayChangeAccess: true}},
+		Tables: []catalog.Table{heldLevel("t")},
+	}
+
+	got, err := enumPlan(c, declaredLevel([]string{"b", "a"}), current)
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, ".*cannot preserve the owner and privileges of enum level.*")
+	c.Assert(got, qt.HasLen, 0)
+}
+
 // TestGenerateSchemaDiffSQL_RefusesAnEnumItCannotConvert_FailurePath pins that a
 // plan which would leave the old type in use is refused. PostgreSQL has no
 // statement that gives a domain or a routine the type created again.

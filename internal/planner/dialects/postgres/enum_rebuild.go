@@ -41,6 +41,9 @@ func withEnumConversions(diff *difftypes.SchemaDiff, semantics identifier.Semant
 		if !enum.Rebuilds() {
 			continue
 		}
+		if enum.RebuildMayChangeAccess {
+			return nil, fmt.Errorf("%w: cannot preserve the owner and privileges of enum %s when creating it again", ptaherr.ErrUnsupportedFeature, enum.EnumName)
+		}
 		if blockers := enumrebuild.Blockers(diff, enum, semantics); len(blockers) > 0 {
 			return nil, fmt.Errorf("%w: %s", ptaherr.ErrUnsupportedFeature, enumrebuild.Refusal(enum, blockers))
 		}

@@ -1425,6 +1425,19 @@ func (r *Reader) readEnums(ctx context.Context) ([]catalog.Enum, error) {
 	return enums, nil
 }
 
+// enumAccessExpr checks whether a fresh type could get another owner or
+// different privileges. Even a type with no stored ACL can gain privileges
+// from defaults the owner set after creating it.
+func (r *Reader) enumAccessExpr() string {
+	if r.dialect != platform.Postgres || !r.caps.Has(capability.CatalogDefaultPrivileges) {
+		return "false"
+	}
+	return `t.typacl IS NOT NULL OR pg_catalog.pg_get_userbyid(t.typowner) <> current_user
+			OR EXISTS (SELECT 1 FROM pg_catalog.pg_default_acl d
+				WHERE d.defaclrole = t.typowner AND d.defaclobjtype = 'T'
+				AND d.defaclnamespace IN (0, t.typnamespace))`
+}
+
 func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]catalog.Enum, error) {
 	// enumsortorder is ordered BY and deliberately not selected. It is a float4,
 	// not an integer: initial members take 1..n, and a value added with BEFORE
@@ -1442,7 +1455,8 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 		SELECT
 			t.typname AS enum_name,
 			e.enumlabel AS enum_value,
-			` + r.typeCommentExpr() + `
+			` + r.typeCommentExpr() + `,
+			` + r.enumAccessExpr() + ` AS rebuild_may_change_access
 		FROM pg_type t
 		JOIN pg_enum e ON t.oid = e.enumtypid
 		JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
@@ -1458,6 +1472,7 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 	enumMap := make(map[string][]string)
 	// The comment is the type's, so every row of one enum carries the same one.
 	enumComments := make(map[string]string)
+	access := make(map[string]bool)
 	// The order the rows arrive in, which the query's ORDER BY already fixed.
 	// Ranging enumMap to build the result discarded it, so two reads of one
 	// unchanged schema returned the enum TYPES in different orders while the
@@ -1467,11 +1482,13 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 	var enumOrder []string
 	for rows.Next() {
 		var enumName, enumValue, comment string
-		err := rows.Scan(&enumName, &enumValue, &comment)
+		var changesAccess bool
+		err := rows.Scan(&enumName, &enumValue, &comment, &changesAccess)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan enum: %w", err)
 		}
 		enumComments[enumName] = comment
+		access[enumName] = changesAccess
 
 		if _, seen := enumMap[enumName]; !seen {
 			enumOrder = append(enumOrder, enumName)
@@ -1502,9 +1519,10 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 			// connection's own schema, named otherwise. Filters rebuild the
 			// qualified spelling from the connection's default, which is what
 			// makes `--exclude app.color` reach this enum (stokaro/ptah#933).
-			Schema:  r.outputSchema(schemaName),
-			Values:  values,
-			Comment: enumComments[name],
+			Schema:                 r.outputSchema(schemaName),
+			Values:                 values,
+			Comment:                enumComments[name],
+			RebuildMayChangeAccess: access[name],
 		})
 	}
 

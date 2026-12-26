@@ -226,7 +226,7 @@ func typeColumns(kind string) []string {
 			"schema_name", "range_name", "subtype", "type_schema", "subtype_opclass", "collation_name", "canonical", "subtype_diff",
 			"multirange_schema", "multirange_name", "type_comment",
 		},
-		"e": {"enum_name", "enum_value", "type_comment"},
+		"e": {"enum_name", "enum_value", "type_comment", "rebuild_may_change_access"},
 	}[kind]
 }
 
@@ -243,7 +243,7 @@ func appendTypeRow(
 		"d": {schema, entry.name, "text", "", "", false, "", "", "", ""},
 		"c": {schema, entry.name, "lo", "integer", "", "", int64(1), ""},
 		"r": {schema, entry.name, "integer", "", "int4_ops", "", "", "", schema, entry.name + "_multirange", ""},
-		"e": {entry.name, "a", ""},
+		"e": {entry.name, "a", "", false},
 	}[kind])
 }
 

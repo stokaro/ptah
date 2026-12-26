@@ -1956,10 +1956,15 @@ DROP TYPE "public"."severity__ptah_old";
   routine or a foreign key uses the enum, and names each one. PostgreSQL has no
   statement that gives them the new type. Take the enum out of each of them in a
   migration of its own first.
+- Ptah also refuses to recreate an enum that another role owns or that has
+  explicit privileges. The same applies if its owner has set default privileges
+  for types in this schema or across the database. Creating the type again
+  could restore a revoked privilege. Use a migration that preserves the owner
+  and grants in these cases.
 
 The down file of a migration that adds a value takes the value out again the
-same way. Where one of the objects above uses the enum, the down file leaves the
-value in the type and says so in a comment.
+same way. If either restriction applies, the down file leaves the value in
+the type and says so in a comment.
 
 ## Changing a materialized view
 

@@ -25,7 +25,8 @@ func TestReadSchemaContext_RefusedDefaultACLLoweringFailurePath(t *testing.T) {
 	c := qt.New(t)
 	var asked []string
 	db := dbtest.Open(c, refusingDefaultACL(pgDefaultACLRefusal, &asked))
-	schema, err := postgres.NewPostgreSQLReaderWithCapabilities(db.SQL, "public", capability.CockroachDB26()).ReadSchemaContext(c.Context())
+	reader := postgres.NewPostgreSQLWireReaderWithCapabilities(db.SQL, "public", platform.CockroachDB, capability.CockroachDB26())
+	schema, err := reader.ReadSchemaContext(c.Context())
 	c.Assert(err, qt.IsNil)
 	runtime, err := builtin.New()
 	c.Assert(err, qt.IsNil)

@@ -7,6 +7,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgdefaultprivilege"
@@ -65,7 +66,7 @@ func TestReadSchemaContext_RecordsARefusedDefaultACLHappyPath(t *testing.T) {
 	c := qt.New(t)
 	var asked []string
 	db := dbtest.Open(c, refusingDefaultACL(pgDefaultACLRefusal, &asked))
-	reader := postgres.NewPostgreSQLReaderWithCapabilities(db.SQL, "public", capability.CockroachDB26())
+	reader := postgres.NewPostgreSQLWireReaderWithCapabilities(db.SQL, "public", platform.CockroachDB, capability.CockroachDB26())
 
 	schema, err := reader.ReadSchemaContext(c.Context())
 
@@ -87,7 +88,7 @@ func TestReadSchemaContext_UnreadableDefaultACLFailurePath(t *testing.T) {
 	var asked []string
 	broken := sqlStateError{state: "08006", message: "connection failure"}
 	db := dbtest.Open(c, refusingDefaultACL(broken, &asked))
-	reader := postgres.NewPostgreSQLReaderWithCapabilities(db.SQL, "public", capability.CockroachDB26())
+	reader := postgres.NewPostgreSQLWireReaderWithCapabilities(db.SQL, "public", platform.CockroachDB, capability.CockroachDB26())
 
 	schema, err := reader.ReadSchemaContext(c.Context())
 

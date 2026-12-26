@@ -41,6 +41,12 @@ func withRollbackConversions(forward *difftypes.SchemaDiff, semantics identifier
 		if enum.Rebuilds() || len(enum.ValuesAdded) == 0 {
 			return false
 		}
+		if enum.RebuildMayChangeAccess {
+			notes = append(notes, ast.NewComment(fmt.Sprintf(
+				"WARNING: this rollback leaves the values [%s] in enum %s. Creating the type again could change its owner or privileges.",
+				strings.Join(enum.ValuesAdded, ", "), enum.EnumName)))
+			return true
+		}
 		blockers := enumrebuild.Blockers(forward, enum, semantics)
 		if len(blockers) == 0 {
 			return false

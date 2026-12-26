@@ -73,6 +73,21 @@ func TestPlanBidirectionalSchemaDiff_KeepsAnAddedEnumValueADomainHolds(t *testin
 		"and PostgreSQL has no statement that gives these the new type: domain d\n")
 }
 
+func TestPlanBidirectionalSchemaDiff_KeepsEnumAccessOnRollback(t *testing.T) {
+	c := qt.New(t)
+	current := &catalog.Database{
+		Enums: []catalog.Enum{{Name: "level", Values: []string{"a"}, RebuildMayChangeAccess: true}},
+	}
+	desired := &schemamodel.Database{
+		Enums: []schemamodel.Enum{{Name: "level", Values: []string{"a", "b"}}},
+	}
+
+	forward, rollback := planEnumBothWays(c, desired, current)
+
+	c.Assert(forward, qt.Equals, "ALTER TYPE \"level\" ADD VALUE 'b';\n")
+	c.Assert(rollback, qt.Equals, "-- WARNING: this rollback leaves the values [b] in enum level. Creating the type again could change its owner or privileges.\n")
+}
+
 func planEnumBothWays(c *qt.C, desired *schemamodel.Database, current *catalog.Database) (forward, rollback string) {
 	c.Helper()
 	runtime := must.Must(builtin.New())
