@@ -21,9 +21,9 @@ import (
 // open its batch, which no body holds, and at the END of a body that is one
 // BEGIN ... END block, where the statement right after it declares an object
 // and no GO line follows, as in a file that writes one object after another.
-// A declaration further down such a file, after other statements that follow
-// an END, leaves the end untold, and the body is refused. So is a body Ptah
-// could not send whole; see [moduleFragment].
+// A declaration in any other statement after the body's first leaves the end
+// untold, and the body is refused. So is a body Ptah could not send whole; see
+// [moduleFragment].
 func collectModule(p routineext.Cursor, statementStart int, header bool) (string, error) {
 	body := sqlserverbatch.NewBody(header)
 	for !p.AtEnd() {

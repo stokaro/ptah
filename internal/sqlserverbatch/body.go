@@ -17,9 +17,8 @@ import (
 // ends.
 var ErrAmbiguousBody = errors.New("cannot tell where the routine body ends")
 
-// AmbiguousBodyError reports a declaration that follows the END of a block in
-// a routine's body, where the text does not say whether it is part of the
-// body.
+// AmbiguousBodyError reports a declaration after the first statement of a
+// routine's body, where the text does not say whether it is part of the body.
 type AmbiguousBodyError struct {
 	// Offset is where in the text the declaration starts.
 	Offset int
@@ -34,7 +33,7 @@ func (e *AmbiguousBodyError) Error() string {
 
 // Remedy says what the reader found, how the server reads it and what to write.
 func (e *AmbiguousBodyError) Remedy() string {
-	return e.Keyword + " follows the END of a block that is not the whole body, and no GO line follows. " +
+	return e.Keyword + " can be part of the body or stand after it, and no GO line follows. " +
 		"SQL Server reads it as part of the body; write GO where the body ends"
 }
 
@@ -45,8 +44,8 @@ func (e *AmbiguousBodyError) Unwrap() error {
 
 // Body follows the body of a procedure or a trigger, token by token, and says
 // where it ends before its batch does. The server stores the whole batch as
-// the body, so the END of a block ends it only where nothing of the batch
-// follows, or where the text states a statement of its own after it.
+// the body, so a script that writes no GO after a routine loses the statements
+// it meant to run next: they become part of the body, and nothing says so.
 //
 // Two readers ask, and one type answers both: the schema file reader
 // (internal/routineext/sqlserver), which takes the body into the desired
@@ -63,7 +62,8 @@ func (e *AmbiguousBodyError) Unwrap() error {
 // [Body.Read]. The zero value is not ready for use; see [NewBody].
 type Body struct {
 	// header reports that the AS that opens the body is not read yet, and
-	// parens counts the parentheses open before it.
+	// parens counts the parentheses open in the header, and in the body outside
+	// every block.
 	header bool
 	parens int
 	// previous and beforePrevious are the last two significant tokens read,
@@ -80,12 +80,21 @@ type Body struct {
 	closed   int
 	trailing bool
 	// firstClosed is closed for the first such END, and extended reports a
-	// token other than a semicolon after it, so that the body is more than
-	// one block.
+	// token other than a semicolon after it, so that a body that opens with a
+	// block is more than that block.
 	firstClosed int
 	extended    bool
 	// catch reports an END whose CATCH completes the block it closes.
 	catch bool
+	// later reports that the statement being read, outside every block or with
+	// the open block in it, is not the body's first. The first one is the
+	// body's whatever follows, and a later one may stand after the body.
+	later bool
+	// ended reports a semicolon or the END of a block after which only ELSE
+	// goes on with the statement, branch an IF, a WHILE or an ELSE whose own
+	// statement has not started, and ifLater the later of the last IF, which
+	// its ELSE belongs to.
+	ended, branch, ifLater bool
 	// lastEnd is the offset after the last significant token.
 	lastEnd int
 }
@@ -123,25 +132,33 @@ func (b *Body) End(limit int) int {
 // of a body that is one block, where the statement right after it declares an
 // object.
 //
-// A declaration further on, after other statements that follow an END, leaves
-// the end untold, and the error is an [*AmbiguousBodyError]. stated says
-// whether the text itself ends the body after tok, with a GO line or a
-// delimiter the script declared. Then the server's reading holds, and a
-// declaration is part of the body. It is asked only where the answer decides.
+// Any other declaration in a statement after the body's first leaves the end
+// untold, also one in a block of that statement, as in IF OBJECT_ID('t') IS
+// NULL BEGIN CREATE TABLE t (id int) END. The error is an
+// [*AmbiguousBodyError]. stated says whether the text itself ends the body
+// after tok, with a GO line or a delimiter the script declared. Then the
+// server's reading holds, and a declaration is part of the body. It is asked
+// only where the answer decides.
 func (b *Body) EndsBefore(text string, tok lexer.Token, stated func() bool) (end int, ends bool, err error) {
-	if b.header || !b.started || b.depth.open() || !b.statementMayStart() {
+	if b.header || !b.started || b.depth.Cases > 0 || !b.statementMayStart() {
 		return 0, false, nil
 	}
 	keyword := strings.ToUpper(tok.Value)
 	if !slices.Contains(boundaryKeywords, keyword) {
 		return 0, false, nil
 	}
+	// Outside a block the declaration starts a statement of the body, unless
+	// it is the one an IF, a WHILE or an ELSE runs.
+	later := b.later || !b.InBlock() && (b.ended || !b.branch)
 	switch {
 	case OpensBatch(text[tok.Start:]):
+		if b.InBlock() {
+			return 0, false, nil
+		}
 		return b.End(b.lastEnd), true, nil
-	case b.firstClosed == 0 || !b.declaresObject(text, keyword, tok) || stated():
+	case !later || !b.declaresObject(text, keyword, tok) || stated():
 		return 0, false, nil
-	case b.opensWithBlock && !b.extended:
+	case b.opensWithBlock && !b.extended && !b.InBlock():
 		return b.firstClosed, true, nil
 	default:
 		return 0, false, &AmbiguousBodyError{Offset: tok.Start, Keyword: keyword}
@@ -154,6 +171,7 @@ func (b *Body) Read(text string, tok lexer.Token) {
 	case trivia(tok):
 	case tok.Type == lexer.TokenSemicolon:
 		b.previous, b.lastEnd = ";", tok.End
+		b.ended = b.ended || b.started && !b.depth.open()
 	case b.catch && strings.EqualFold(tok.Value, "CATCH"):
 		b.note("CATCH", tok)
 		b.catch = false
@@ -170,6 +188,9 @@ func (b *Body) Read(text string, tok lexer.Token) {
 
 func (b *Body) readBody(text string, tok lexer.Token) {
 	first, variable := !b.started, b.previous == "@"
+	if !b.depth.open() {
+		b.follow(text, tok, first)
+	}
 	b.note(strings.ToUpper(tok.Value), tok)
 	if tok.Type != lexer.TokenIdentifier || variable {
 		return
@@ -187,6 +208,35 @@ func (b *Body) readBody(text string, tok lexer.Token) {
 		b.catch = true
 	default:
 		b.close(tok.End)
+	}
+}
+
+// follow keeps later up to date at tok, a token of text outside every block.
+// first reports the body's first token.
+func (b *Body) follow(text string, tok lexer.Token, first bool) {
+	word := strings.ToUpper(tok.Value)
+	if b.ended && word != "ELSE" {
+		b.later, b.branch = true, false
+	}
+	b.ended = false
+	switch {
+	case word == "(":
+		b.parens++
+	case word == ")":
+		b.parens--
+	case b.parens > 0 || tok.Type != lexer.TokenIdentifier || b.previous == "@" || b.previous == ".":
+	case word == "ELSE":
+		b.later, b.branch = b.ifLater, true
+	case word == "BEGIN" && nextWord(text, tok.End) == "CATCH":
+		// The block goes on with the TRY block before it.
+	case word == "UPDATE" && nextWord(text, tok.End) == "(":
+		// UPDATE(column) is a condition of a trigger.
+	case slices.Contains(statementWords, word):
+		b.later = b.later || !first && !b.branch
+		b.branch = word == "IF" || word == "WHILE"
+		if word == "IF" {
+			b.ifLater = b.later
+		}
 	}
 }
 
@@ -217,6 +267,7 @@ func (b *Body) note(value string, tok lexer.Token) {
 
 // close records the END of a block that left none open.
 func (b *Body) close(end int) {
+	b.ended = true
 	b.closed, b.trailing = end, false
 	if b.firstClosed == 0 {
 		b.firstClosed = end

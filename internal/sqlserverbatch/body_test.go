@@ -72,14 +72,22 @@ func TestRoutineEnd_RunsToTheEnd(t *testing.T) {
 		{name: "a schema created whatever holds", text: mixed + "EXEC ('CREATE SCHEMA [app]');"},
 		{name: "a guarded role in dynamic SQL", text: mixed + "IF DATABASE_PRINCIPAL_ID('app') IS NULL EXEC ('CREATE ROLE [app]');"},
 		{name: "a guarded table in dynamic SQL", text: mixed + "IF OBJECT_ID('t') IS NULL EXEC ('CREATE TABLE [t] (id int)');"},
-		{name: "a declaration inside a block", text: "CREATE PROCEDURE p AS SET NOCOUNT ON; IF 1 = 1 BEGIN SELECT 1; END; IF 1 = 1 BEGIN CREATE TABLE t (id int); END;"},
-		{name: "a declaration before the first block", text: "CREATE PROCEDURE p AS CREATE TABLE t (id int); IF 1 = 1 BEGIN SELECT 1; END;"},
-		{name: "a declaration in a body with no block", text: "CREATE PROCEDURE p AS SET NOCOUNT ON;\nCREATE TABLE t (id int);"},
+		{name: "a declaration that is the whole body", text: "CREATE PROCEDURE p AS CREATE TABLE t (id int); IF 1 = 1 BEGIN SELECT 1; END;"},
+		{name: "a declaration in the block that is the body", text: "CREATE PROCEDURE p AS BEGIN SELECT 1; IF 1 = 1 BEGIN CREATE TABLE t (id int); END; END;"},
+		{name: "a declaration the first IF runs", text: "CREATE PROCEDURE p @a int AS IF @a = 1 CREATE TABLE t (id int);"},
+		{name: "a declaration in the block the first IF runs", text: "CREATE PROCEDURE p AS IF EXISTS (SELECT 1 FROM u) BEGIN CREATE TABLE t (id int); END;"},
+		{name: "a declaration the first WHILE runs", text: "CREATE PROCEDURE p AS WHILE 1 = 0 CREATE TABLE t (id int);"},
+		{name: "a declaration in a trigger's block under a condition", text: "CREATE TRIGGER trg ON u AFTER UPDATE AS IF UPDATE (id) BEGIN CREATE TABLE t (id int); END;"},
+		{name: "a declaration the ELSE after a block runs", text: "CREATE PROCEDURE p @a int AS IF @a = 1 BEGIN SELECT 1; END ELSE CREATE TABLE t (id int);"},
+		{name: "a declaration the ELSE after a statement runs", text: "CREATE PROCEDURE p @a int AS IF @a = 1 INSERT INTO u SELECT 1; ELSE ALTER TABLE t ADD n int;"},
+		{name: "a declaration in the block of an ELSE", text: "CREATE PROCEDURE p @a int AS IF @a = 1 SELECT 1 ELSE BEGIN CREATE TABLE t (id int); END;"},
+		{name: "a declaration an ELSE IF runs", text: "CREATE PROCEDURE p @a int AS IF @a = 1 SELECT 1 ELSE IF @a = 2 CREATE TABLE t (id int);"},
+		{name: "a declaration in the CATCH block of the body", text: "CREATE PROCEDURE p AS BEGIN TRY SELECT 1; END TRY BEGIN CATCH CREATE TABLE t (id int); END CATCH;"},
 		{name: "a name that is a declaration's word", text: mixed + "SELECT [create], [alter] FROM t;"},
-		{name: "a name that is an END, in a body with no block", text: "CREATE PROCEDURE p AS SELECT [begin], [end] FROM t;\nCREATE TABLE t (id int);"},
+		{name: "a name that is an END", text: "CREATE PROCEDURE p AS SELECT [begin], [end] FROM t;"},
 		{name: "a declaration in a comment", text: mixed + "-- CREATE TABLE t (id int);\nSELECT 1;"},
 		{name: "a declaration in a string", text: mixed + "SELECT 'x CREATE TABLE t (id int)';"},
-		{name: "a permission named CREATE TABLE", text: "CREATE PROCEDURE p AS SELECT 1; REVOKE GRANT OPTION FOR CREATE TABLE FROM guest;"},
+		{name: "a permission named CREATE TABLE", text: "CREATE PROCEDURE p AS REVOKE GRANT OPTION FOR CREATE TABLE FROM guest;"},
 		{name: "an altered index", text: mixed + "ALTER INDEX ALL ON t REBUILD;"},
 		{name: "ordinary statements", text: mixed + "UPDATE t SET n = 1;\nDELETE FROM t;"},
 		{name: "a function", text: "CREATE FUNCTION f() RETURNS int AS BEGIN RETURN 1; END\nCREATE TABLE t (id int);"},
@@ -99,10 +107,10 @@ func TestRoutineEnd_RunsToTheEnd(t *testing.T) {
 	}
 }
 
-// A declaration that follows the END of a block in a body that is more than
-// that block leaves the end of the body untold.
+// A declaration in a statement after the body's first leaves the end of the
+// body untold, unless the body is one block and the declaration follows it.
 func TestRoutineEnd_FailurePath(t *testing.T) {
-	const refusal = " follows the END of a block that is not the whole body, and no GO line follows. " +
+	const refusal = " can be part of the body or stand after it, and no GO line follows. " +
 		"SQL Server reads it as part of the body; write GO where the body ends"
 	tests := []struct {
 		name        string
@@ -122,6 +130,17 @@ func TestRoutineEnd_FailurePath(t *testing.T) {
 		{name: "a sequence", routine: "CREATE PROCEDURE p AS IF 1 = 1 BEGIN SELECT 1; END;\n", declaration: "CREATE SEQUENCE s;", wantKeyword: "CREATE"},
 		{name: "a comment call whose result is kept", routine: "CREATE PROCEDURE p AS IF 1 = 1 BEGIN SELECT 1; END;\n", declaration: "EXEC @rc = [app].[sys].[sp_addextendedproperty] N'MS_Description', N'x';", wantKeyword: "EXEC"},
 		{name: "a comment call", routine: "CREATE PROCEDURE p AS IF 1 = 1 BEGIN SELECT 1; END;\n", declaration: "EXEC sp_addextendedproperty N'MS_Description', N'x', N'SCHEMA', N'dbo';", wantKeyword: "EXEC"},
+		{name: "a table after a body with no block", routine: "CREATE PROCEDURE p AS SELECT 1;\n", declaration: "CREATE TABLE t (id int);", wantKeyword: "CREATE"},
+		{name: "a table after a body with no block and no semicolon", routine: "CREATE PROCEDURE p AS SET NOCOUNT ON\n", declaration: "CREATE TABLE t (id int)", wantKeyword: "CREATE"},
+		{name: "a grant after a body with no block", routine: "CREATE PROCEDURE p AS SELECT 1;\n", declaration: "GRANT EXECUTE ON p TO guest;", wantKeyword: "GRANT"},
+		{name: "a table between two statements", routine: "CREATE PROCEDURE p AS SELECT 1; ", declaration: "CREATE TABLE t (id int); SELECT 2;", wantKeyword: "CREATE"},
+		{name: "a guarded table after a mixed body", routine: "CREATE PROCEDURE p AS SET NOCOUNT ON; IF 1 = 1 BEGIN SELECT 1; END;\nIF OBJECT_ID(N't') IS NULL\nBEGIN\n  ", declaration: "CREATE TABLE t (id int);\nEND", wantKeyword: "CREATE"},
+		{name: "a guarded table with no block", routine: "CREATE PROCEDURE p AS SELECT 1;\nIF OBJECT_ID(N't') IS NULL ", declaration: "CREATE TABLE t (id int);", wantKeyword: "CREATE"},
+		{name: "a guarded table after a block with no semicolon", routine: "CREATE PROCEDURE p AS BEGIN SELECT 1; END\nIF OBJECT_ID(N't') IS NULL BEGIN ", declaration: "CREATE TABLE t (id int); END", wantKeyword: "CREATE"},
+		{name: "a table the ELSE of a later IF runs", routine: "CREATE PROCEDURE p AS SELECT 1; IF OBJECT_ID(N't') IS NOT NULL DELETE FROM t ELSE ", declaration: "CREATE TABLE t (id int);", wantKeyword: "CREATE"},
+		{name: "a table after the statement an ELSE runs", routine: "CREATE PROCEDURE p @a int AS IF @a = 1 SELECT 1 ELSE SELECT 2\n", declaration: "CREATE TABLE t (id int);", wantKeyword: "CREATE"},
+		{name: "a table after the first IF and its block", routine: "CREATE PROCEDURE p @a int AS IF @a = 1 BEGIN SELECT 1; END ELSE BEGIN SELECT 2; END\n", declaration: "CREATE TABLE t (id int);", wantKeyword: "CREATE"},
+		{name: "a table in a CATCH block of a later statement", routine: "CREATE PROCEDURE p AS SELECT 1; BEGIN TRY SELECT 2; END TRY BEGIN CATCH ", declaration: "CREATE TABLE t (id int); END CATCH;", wantKeyword: "CREATE"},
 		{name: "a schema as Ptah writes it", routine: "CREATE PROCEDURE p AS IF 1 = 1 BEGIN SELECT 1; END;\nIF SCHEMA_ID('app') IS NULL\n    ", declaration: "EXEC('CREATE SCHEMA [app]');", wantKeyword: "EXEC"},
 	}
 	for _, test := range tests {

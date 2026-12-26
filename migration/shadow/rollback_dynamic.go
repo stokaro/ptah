@@ -64,6 +64,10 @@ type DynamicRollbackOptions struct {
 	// plan leaves it alone, with the tables Ptah keeps beside it and the ones
 	// under the default names.
 	RevisionsTable string
+	// RevisionsSchema names the schema this run was configured to keep that
+	// table in. Empty is the target connection's own schema. A table with the
+	// same name in another schema is compared like any other.
+	RevisionsSchema string
 	// Exclude names objects the comparison leaves out of both the live
 	// database and the replayed target state, in the selector grammar of
 	// `ptah schema diff --exclude`, so the plan neither drops nor creates them.
@@ -313,7 +317,7 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 		// the ones this run configured, the dev database in the default ones.
 		// Compared, the target's tables read as tables the rollback drops, and
 		// the record of every applied migration goes with them.
-		HistoryTables:          revisiontable.Configured(string(opts.RevisionTableFormat), opts.RevisionsTable),
+		HistoryTables:          revisiontable.ConfiguredIn(string(opts.RevisionTableFormat), opts.RevisionsSchema, opts.RevisionsTable),
 		ExcludeSources:         opts.ExcludeSources,
 		RefuseUnmatchedExclude: opts.RefuseUnmatchedExclude,
 		Diagnostics:            opts.Diagnostics,

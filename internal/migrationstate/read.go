@@ -13,6 +13,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/portablegrants"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/tablelookup"
@@ -34,7 +35,9 @@ type Request struct {
 	// RevisionTables names the migrator's bookkeeping tables beside the Atlas
 	// revision table. The current state leaves out each one the desired schema
 	// does not declare, so a plan never drops the record of the migrations
-	// already applied; see [atlasfilter.HistoryTables].
+	// already applied; see [atlasfilter.HistoryTables]. The names count in
+	// every schema: `migrations generate` takes the table's name and not its
+	// schema.
 	RevisionTables []string
 	// Environment names the extensions and publications the database held
 	// before a replay built the current state from a migration directory. The
@@ -121,7 +124,7 @@ func Read(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schem
 	current = devclean.WithoutKept(current, request.Environment, devclean.DeclaredEnvironment(desired))
 	// Found before the selection narrows either side, and left out after it, so
 	// a selector that names a history table still names a table the run read.
-	history := atlasfilter.NewHistoryTables(request.Selections, info, request.RevisionTables)
+	history := atlasfilter.NewHistoryTables(request.Selections, info, revisiontable.Tables{Names: request.RevisionTables})
 	historyTables, err := history.In(current, declared)
 	if err != nil {
 		return States{}, fmt.Errorf("find the migration history tables: %w", err)

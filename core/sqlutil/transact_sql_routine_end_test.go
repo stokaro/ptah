@@ -36,7 +36,9 @@ func TestVerifyRoutineBodiesEnd_HappyPath(t *testing.T) {
 		{name: "dynamic SQL", dialect: platform.SQLServer, script: mixedProcedure + "\nEXEC ('CREATE TABLE t (id int)');\n"},
 		{name: "a body that is one block", dialect: platform.SQLServer, script: "CREATE PROCEDURE p AS BEGIN SELECT 1; END;\nCREATE TABLE t (id int);\n"},
 		{name: "a body that is one block with no semicolon", dialect: platform.SQLServer, script: "CREATE PROCEDURE p AS BEGIN SELECT 1; END\nCREATE TABLE t (id int);\n"},
-		{name: "a body with no block", dialect: platform.SQLServer, script: "CREATE PROCEDURE p AS SET NOCOUNT ON;\nCREATE TABLE t (id int);\n"},
+		{name: "a body with no block", dialect: platform.SQLServer, script: "CREATE PROCEDURE p AS SET NOCOUNT ON;\nGO\nCREATE TABLE t (id int);\n"},
+		{name: "a declaration in the body's own ELSE", dialect: platform.SQLServer, script: "CREATE PROCEDURE p @a int AS IF @a = 1 BEGIN SELECT 1; END ELSE CREATE TABLE t (id int);\n"},
+		{name: "a guarded table after a body that is one block", dialect: platform.SQLServer, script: "CREATE PROCEDURE p AS BEGIN SELECT 1; END;\nIF OBJECT_ID('t') IS NULL BEGIN CREATE TABLE t (id int); END;\n"},
 		{name: "a view after the body", dialect: platform.SQLServer, script: mixedProcedure + "\nCREATE VIEW v AS SELECT 1 AS n;\nCREATE TABLE t (id int);\n"},
 		{name: "a function", dialect: platform.SQLServer, script: "CREATE FUNCTION f() RETURNS int AS BEGIN RETURN 1; END;\nCREATE TABLE t (id int);\n"},
 		{name: "a script of plain statements", dialect: platform.SQLServer, script: "IF 1 = 1 BEGIN SELECT 1; END;\nCREATE TABLE t (id int);\n"},
@@ -57,7 +59,7 @@ func TestVerifyRoutineBodiesEnd_HappyPath(t *testing.T) {
 // The refusal names the first declaration that may or may not be part of a
 // body, at its place in the text as written, and says what to write.
 func TestVerifyRoutineBodiesEnd_FailurePath(t *testing.T) {
-	const refusal = " follows the END of a block that is not the whole body, and no GO line follows. " +
+	const refusal = " can be part of the body or stand after it, and no GO line follows. " +
 		"SQL Server reads it as part of the body; write GO where the body ends"
 	tests := []struct {
 		name       string
@@ -72,6 +74,20 @@ func TestVerifyRoutineBodiesEnd_FailurePath(t *testing.T) {
 			wantLine:   2,
 			wantColumn: 1,
 			wantErr:    "line 2, column 1: cannot tell where the routine body ends: CREATE" + refusal,
+		},
+		{
+			name:       "a table after a body with no block",
+			script:     "CREATE PROCEDURE p AS SET NOCOUNT ON;\nCREATE TABLE t (id int);\n",
+			wantLine:   2,
+			wantColumn: 1,
+			wantErr:    "line 2, column 1: cannot tell where the routine body ends: CREATE" + refusal,
+		},
+		{
+			name:       "a guarded table",
+			script:     mixedProcedure + "\nIF OBJECT_ID('t') IS NULL\nBEGIN\n  CREATE TABLE t (id int);\nEND;\n",
+			wantLine:   4,
+			wantColumn: 3,
+			wantErr:    "line 4, column 3: cannot tell where the routine body ends: CREATE" + refusal,
 		},
 		{
 			name:       "a grant on the same line as a trigger",

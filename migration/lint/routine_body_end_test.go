@@ -22,8 +22,8 @@ func TestRoutineBodyEndReportsTheFile(t *testing.T) {
 
 	c.Assert(locatedRules(findings), qt.DeepEquals, []string{"1_p.sql:1 coverage/routine-body", "1_p.sql:2 correctness/syntax-error"})
 	c.Assert(findings[1].Severity, qt.Equals, lint.SeverityError)
-	c.Assert(findings[1].Message, qt.Equals, "line 2, column 1: cannot tell where the routine body ends: CREATE follows the END of a "+
-		"block that is not the whole body, and no GO line follows. SQL Server reads it as part of the body; write GO where the body ends")
+	c.Assert(findings[1].Message, qt.Equals, "line 2, column 1: cannot tell where the routine body ends: CREATE can be part of "+
+		"the body or stand after it, and no GO line follows. SQL Server reads it as part of the body; write GO where the body ends")
 }
 
 // A GO line on either side of the declaration states where the body ends.

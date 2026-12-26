@@ -306,7 +306,7 @@ func migrateBaselineCommand(cmd *cobra.Command, _ []string, opts *options) error
 		providerOpts:     providerOpts,
 		trust:            dbcli.ShadowReplayTrust(cmd.Context()),
 		migrationsEngine: opts.migrationsEngine,
-		historyTables:    revisiontable.Configured(string(revisionFormat), opts.migrationsTable),
+		historyTables:    revisiontable.ConfiguredIn(string(revisionFormat), opts.migrationsSchema, opts.migrationsTable),
 	}); err != nil {
 		return err
 	}
@@ -342,7 +342,7 @@ type baselineVerifyOptions struct {
 	migrationsEngine string
 	// historyTables is [schemaops.CompareOptions.HistoryTables] of the entity
 	// comparison.
-	historyTables []string
+	historyTables revisiontable.Tables
 }
 
 func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {

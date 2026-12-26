@@ -15,7 +15,7 @@ const (
 	// so a declaration after it may be part of the body.
 	openRoutine = "CREATE PROCEDURE p AS SET NOCOUNT ON; IF 1 = 1 BEGIN SELECT 1; END;\n"
 
-	routineEndRefusal = `cannot tell where the routine body ends: CREATE follows the END of a block that is not the whole body, ` +
+	routineEndRefusal = `cannot tell where the routine body ends: CREATE can be part of the body or stand after it, ` +
 		`and no GO line follows\. SQL Server reads it as part of the body; write GO where the body ends`
 )
 

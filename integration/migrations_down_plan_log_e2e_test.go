@@ -94,6 +94,30 @@ func TestMigrationsDownPlanKeepsTheTablesOfANamedHistoryE2E(t *testing.T) {
 	})
 }
 
+// A table of the user can have the name of the log in another schema, and the
+// rollback drops it with the migration that created it.
+func TestMigrationsDownPlanDropsATableNamedLikeTheLogE2E(t *testing.T) {
+	c := qt.New(t)
+	target, dev := postgresScratchDevURL(c, "named_history"), postgresScratchDevURL(c, "named_history_dev")
+	dir := c.TempDir()
+	c.Assert(os.Mkdir(filepath.Join(dir, "m"), 0o755), qt.IsNil)
+	for name, text := range map[string]string{
+		"0000000001_a.up.sql": "CREATE SCHEMA app;\n", "0000000001_a.down.sql": "DROP SCHEMA app;\n",
+		"0000000002_b.up.sql":   "CREATE TABLE app.ops_log (id INTEGER PRIMARY KEY);\n",
+		"0000000002_b.down.sql": "DROP TABLE app.ops_log;\n",
+	} {
+		c.Assert(os.WriteFile(filepath.Join(dir, "m", name), []byte(text), 0o600), qt.IsNil)
+	}
+	flags := []string{"--db-url", target, "--migrations-dir", "m", "--migrations-table", "ops", "--migrations-schema", "history"}
+	historyRun(c, clirun.Ptah, dir, slices.Concat([]string{"migrations", "up"}, flags)...)
+
+	down := historyRun(c, clirun.Ptah, dir, slices.Concat([]string{"migrations", "down"}, flags,
+		[]string{"--plan", "--shadow-db", dev, "--target", "1", "--confirm"})...)
+
+	c.Assert(down, qt.Matches, `(?s).*DROP TABLE (IF EXISTS )?"app"\."ops_log".*`)
+	c.Assert(down, qt.Not(qt.Contains), `"history"`)
+}
+
 // checkNamedHistoryKept applies two migrations and a repeatable one to target
 // and rolls the second back by a derived plan. history are the flags that name
 // the tables, the revision table ops among them.

@@ -210,6 +210,30 @@ func Configured(format, table string) []string {
 	return []string{table, table + LogSuffix, table + RepeatableSuffix, Tags}
 }
 
+// Tables are bookkeeping tables by name and by the place they stand in, for a
+// comparison that leaves them out. A user's table can share a configured name
+// in another schema, and it is compared like any other.
+type Tables struct {
+	// Names are the tables, as [Configured] lists them.
+	Names []string
+	// Schemas are the schemas the names count in, where "" stands for the
+	// connection's own. Nil lets them count in every schema, for a run that
+	// cannot tell where the migrator writes.
+	Schemas []string
+}
+
+// ConfiguredIn returns the tables [Configured] lists for format and table,
+// where schema says: in the schema it names, or in the connection's own where
+// it is empty. The Atlas format puts them in [AtlasSchema] instead on a URL
+// that names neither, as [Schema] decides, so both count there.
+func ConfiguredIn(format, schema, table string) Tables {
+	schemas := []string{strings.TrimSpace(schema)}
+	if schemas[0] == "" && strings.EqualFold(strings.TrimSpace(format), "atlas") {
+		schemas = append(schemas, AtlasSchema)
+	}
+	return Tables{Names: Configured(format, table), Schemas: schemas}
+}
+
 // Without returns a copy of schema with the tables named in names removed,
 // together with their indexes, constraints, feature objects, and feature
 // coverage. Kind-wide knowledge and non-table feature subjects remain. Names compare

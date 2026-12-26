@@ -84,7 +84,8 @@ type GenerateMigrationOptions struct {
 	// operation log beside it. Each one the desired schema does not declare is
 	// left out of the comparison, so a plan never drops the record of the
 	// migrations already applied. Names compare as the server compares table
-	// names. The Atlas revision table, atlas_schema_revisions, and Ptah's native
+	// names, and count in every schema. The Atlas revision table,
+	// atlas_schema_revisions, and Ptah's native
 	// tables under their default names need no entry. A revision table under
 	// another name that is not listed is compared as an ordinary table.
 	RevisionTables []string

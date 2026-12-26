@@ -228,6 +228,82 @@ func TestSchemaCommandsReadTheHistoryTableNameFromTheProjectE2E(t *testing.T) {
 		c.Check(plan, qt.Not(qt.Contains), "custom_revs", qt.Commentf("%v", args))
 	}
 	historyRun(c, clirun.Ptah, dir, "schema", "drift", "--db-url", target, "--schema-file", "first.sql")
+	page := servedPage(c, yamlExcludeFixture{dir: dir}, "schema", "serve", "--db-url", target,
+		"--schema-file", "second.sql", "--addr", "127.0.0.1:0", "--refresh", "0")
+	c.Assert(page, qt.Contains, "tables_added")
+	c.Assert(page, qt.Not(qt.Contains), "tables_removed")
+}
+
+// The project file also names the schema the history stands in, and a table of
+// the same name in another schema is the user's.
+func TestSchemaCommandsTellAHistoryTableByItsSchemaE2E(t *testing.T) {
+	c := qt.New(t)
+	source, target := postgresScratchDevURL(c, "history"), postgresScratchDevURL(c, "history_copy")
+	dir := historyProject(c)
+	project := "migration:\n  revisions_table: history\n  revisions_schema: ops\n"
+	c.Assert(os.WriteFile(filepath.Join(dir, "ptah.yaml"), []byte(project), 0o600), qt.IsNil)
+	c.Assert(os.Mkdir(filepath.Join(dir, "n"), 0o755), qt.IsNil)
+	for name, text := range map[string]string{
+		"0000000001_first.up.sql":   historyFirst + "CREATE SCHEMA app;\nCREATE TABLE app.history (id int);\n",
+		"0000000001_first.down.sql": "DROP SCHEMA app CASCADE;\nDROP TABLE q;\n",
+	} {
+		c.Assert(os.WriteFile(filepath.Join(dir, "n", name), []byte(text), 0o600), qt.IsNil)
+	}
+	historyRun(c, clirun.Ptah, dir, "migrations", "up", "--db-url", source, "--migrations-dir", "n")
+
+	for _, args := range [][]string{
+		{"schema", "apply", "--db-url", source, "--schema-file", "first.sql", "--dry-run"},
+		{"schema", "diff", "--from", source, "--to", "first.sql", "--dev-url", target},
+	} {
+		plan := historyRun(c, clirun.Ptah, dir, args...)
+		c.Check(plan, qt.Contains, `DROP TABLE "app"."history"`, qt.Commentf("%v", args))
+		c.Check(plan, qt.Not(qt.Contains), `"ops"`, qt.Commentf("%v", args))
+	}
+	copied := historyRun(c, clirun.Ptah, dir, "schema", "apply", "--db-url", target, "--to", source, "--dry-run")
+	c.Assert(copied, qt.Contains, `CREATE TABLE "app"."history"`)
+	c.Assert(copied, qt.Not(qt.Contains), `"ops"`)
+}
+
+// The plan drops a table that has a foreign key to the history, and the key
+// goes with the table.
+func TestSchemaApplyDropsATableThatReferencesTheHistoryE2E(t *testing.T) {
+	c := qt.New(t)
+	target := sqliteScratchURL(c)
+	dir := historyProject(c)
+	historyRun(c, clirun.Compat, dir, "migrate", "apply", "--url", target, "--dir", "file://m")
+	c.Assert(os.Mkdir(filepath.Join(dir, "audit"), 0o755), qt.IsNil)
+	audit := "CREATE TABLE audit (version text REFERENCES atlas_schema_revisions (version));\n"
+	c.Assert(os.WriteFile(filepath.Join(dir, "audit", "0000000001_audit.up.sql"), []byte(audit), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "audit", "0000000001_audit.down.sql"), []byte("DROP TABLE audit;\n"), 0o600), qt.IsNil)
+	historyRun(c, clirun.Ptah, dir, "migrations", "up", "--db-url", target, "--migrations-dir", "audit")
+
+	applied := historyRun(c, clirun.Ptah, dir, "schema", "apply", "--db-url", target, "--schema-file", "first.sql", "--auto-approve")
+
+	c.Assert(applied, qt.Contains, `DROP TABLE "audit"`)
+	c.Assert(applied, qt.Not(qt.Contains), "atlas_schema_revisions")
+	again := historyRun(c, clirun.Compat, dir, "migrate", "apply", "--url", target, "--dir", "file://m")
+	c.Assert(again, qt.Contains, "No migration files to execute")
+}
+
+// An artifact declares what it holds, so one taken from a database would
+// create the history of that database wherever it is applied.
+func TestSchemaPushLeavesTheHistoryOfItsDatabaseOutE2E(t *testing.T) {
+	c := qt.New(t)
+	registry := requiredOCIRegistry(t)
+	c.Setenv("PTAH_ATLAS_REGISTRY", registry+"/ptah")
+	c.Setenv("PTAH_ATLAS_REGISTRY_PLAIN_HTTP", "1")
+	source := sqliteScratchURL(c)
+	dir := historyProject(c)
+	historyRun(c, clirun.Compat, dir, "migrate", "apply", "--url", source, "--dir", "file://m")
+	name := uniqueBucketName(c)
+
+	historyRun(c, clirun.Compat, dir, "schema", "push", name, "--tag", "latest", "--url", source, "--dev-url", sqliteScratchURL(c))
+
+	historyRun(c, clirun.Ptah, dir, "schema", "pull", "oci://"+registry+"/ptah/"+name+":latest", "--out", "pulled.hcl", "--plain-http")
+	pulled, err := os.ReadFile(filepath.Join(dir, "pulled.hcl"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(pulled), qt.Contains, `table "q"`)
+	c.Assert(string(pulled), qt.Not(qt.Contains), "atlas_schema_revisions")
 }
 
 // `migrations baseline` without a shadow database compares the target with the
@@ -277,4 +353,16 @@ func TestSchemaApplyWholeMySQLServerKeepsAHistoryDatabaseE2E(t *testing.T) {
 
 	c.Assert(plan, qt.Contains, "CREATE TABLE `"+users+"`.`r`")
 	c.Assert(plan, qt.Not(qt.Contains), "DROP")
+
+	// A database that holds the history beside other tables is not dropped
+	// with it, although the desired schema leaves the database out.
+	c.Assert(os.WriteFile(filepath.Join(dir, "none.sql"), []byte("CREATE DATABASE `"+alone+"`;\n"), 0o600), qt.IsNil)
+	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir}, "schema", "apply", "--db-url", serverURL,
+		"--schema-file", "none.sql", "--schemas", users+","+alone, "--auto-approve")
+	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(refused.Stderr, qt.Contains, `cannot drop database "`+users+`": it would remove table `+users+
+		".atlas_schema_revisions, which records the applied migrations")
+	excluded := historyRun(c, clirun.Ptah, dir, "schema", "apply", "--db-url", serverURL,
+		"--schema-file", "none.sql", "--schemas", users+","+alone, "--exclude", users, "--dry-run")
+	c.Assert(excluded, qt.Not(qt.Contains), "DROP")
 }

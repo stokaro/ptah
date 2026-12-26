@@ -283,7 +283,7 @@ func (s State) Holds() devclean.Environment {
 // HistoryTables is the rule for the migration history tables of the server a
 // database state was read from, where configured names the ones the run knows
 // of beside the Atlas table; see [atlasfilter.NewHistoryTables].
-func (s State) HistoryTables(selections selectext.Set, dialect string, configured []string) atlasfilter.HistoryTables {
+func (s State) HistoryTables(selections selectext.Set, dialect string, configured revisiontable.Tables) atlasfilter.HistoryTables {
 	info := catalog.ServerInfo{
 		Dialect: dialect, Schema: s.DefaultSchema, NameFolding: s.NameFolding,
 		IdentifierSemantics: identifier.ForDialect(dialect),
@@ -302,7 +302,7 @@ func (s State) WithoutHistoryTables(selections selectext.Set, dialect string) (S
 	if s.Kind != KindDatabase {
 		return s, nil
 	}
-	rule := s.HistoryTables(selections, dialect, nil)
+	rule := s.HistoryTables(selections, dialect, revisiontable.Tables{})
 	selectors, err := rule.In(s.DB, nil)
 	if err != nil {
 		return State{}, err

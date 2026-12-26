@@ -44,6 +44,7 @@ import (
 	"ptah.run/internal/protectedtable"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/rundiag"
@@ -80,10 +81,10 @@ type ApplyOptions struct {
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
 	// HistoryTables names the migration history tables the run knows of beside
-	// the Atlas one, as [revisiontable.Configured] lists them. A plan
+	// the Atlas one, as [revisiontable.ConfiguredIn] lists them. A plan
 	// neither creates nor drops one the desired state does not declare; see
 	// [atlasfilter.HistoryTables].
-	HistoryTables []string
+	HistoryTables revisiontable.Tables
 	// ProjectRoots bounds the files a desired state may make this process read.
 	//
 	// A declaration names the file that carries its rows, and a schema is not
@@ -289,7 +290,7 @@ type ApplyRuntimeOptions struct {
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
 	// HistoryTables is [ApplyOptions.HistoryTables].
-	HistoryTables []string
+	HistoryTables revisiontable.Tables
 	// DevServerDisposable is the operator's declaration that the server
 	// DevURL names is the run's own; see
 	// [ptah.run/internal/migrationreplay.Options.DevServerDisposable].

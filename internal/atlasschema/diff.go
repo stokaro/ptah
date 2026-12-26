@@ -49,6 +49,7 @@ import (
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemaprep"
@@ -106,10 +107,10 @@ type DiffOptions struct {
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
 	// HistoryTables names the migration history tables the run knows of beside
-	// the Atlas one, as [revisiontable.Configured] lists them. A database side
+	// the Atlas one, as [revisiontable.ConfiguredIn] lists them. A database side
 	// is compared without the ones the other side does not declare; see
 	// [atlasfilter.HistoryTables].
-	HistoryTables []string
+	HistoryTables revisiontable.Tables
 	// RefuseUnmatchedExclude returns an [atlasfilter.UnmatchedExcludeError]
 	// for the Exclude selectors that matched nothing in either state, instead
 	// of the warning on Diagnostics. A caller that executes the plan sets it,

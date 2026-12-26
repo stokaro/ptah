@@ -38,6 +38,7 @@ import (
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/reservedstorage"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rolegraph"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/schemafile"
@@ -254,7 +255,7 @@ type PlanFileOptions struct {
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
 	// HistoryTables is [ApplyOptions.HistoryTables].
-	HistoryTables []string
+	HistoryTables revisiontable.Tables
 	// UnmatchedExclude receives the Exclude selectors that matched nothing on
 	// either side; see [ApplyOptions.UnmatchedExclude]. A plan that refuses
 	// after the selection has called it already.

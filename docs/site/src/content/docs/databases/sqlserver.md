@@ -1969,7 +1969,7 @@ What follows runs as a batch of its own. `sqlcmd` sends it in the same batch,
 where the server refuses it (`Msg 156`) or stores it in the body.
 
 A file may leave untold where a procedure or a trigger ends. In this one the
-body holds a block and more, and the `CREATE TABLE` after it is part of the
+body is more than one block, and the `CREATE TABLE` after it is part of the
 body to SQL Server:
 
 ```sql
@@ -1981,17 +1981,26 @@ Ptah refuses such a file before any statement of the run. Sent as written, it
 would create the procedure, and the table would be missing:
 
 ```text illustration
-error: error running migrations: migration 1 cannot run up on sqlserver: 0000000001_init.up.sql: line 2, column 1: cannot tell where the routine body ends: CREATE follows the END of a block that is not the whole body, and no GO line follows. SQL Server reads it as part of the body; write GO where the body ends
+error: error running migrations: migration 1 cannot run up on sqlserver: 0000000001_init.up.sql: line 2, column 1: cannot tell where the routine body ends: CREATE can be part of the body or stand after it, and no GO line follows. SQL Server reads it as part of the body; write GO where the body ends
 ```
 
 One `GO` line states either meaning. Before the `CREATE TABLE`, it makes the
 table a statement of its own. After it, the `CREATE TABLE` is part of the body.
 
 The refusal covers the declarations that a schema file reads, listed under
-[Triggers](#triggers), where one follows the `END` of a block in a body that is
-more than that block. These stay part of the body: a declaration of a temporary
-table, dynamic SQL such as `EXEC ('CREATE TABLE ...')`, and a declaration in a
-body that holds no block before it.
+[Triggers](#triggers), in any statement after the first one of the body, also
+inside a block such as `IF OBJECT_ID('t') IS NULL BEGIN CREATE TABLE ... END`.
+These stay part of the body:
+
+- a declaration in the first statement of the body, which is the whole block of
+  a body that is one block, and an `IF` with its `ELSE`;
+- a declaration of a temporary table;
+- dynamic SQL such as `EXEC ('CREATE TABLE ...')`.
+
+Any other statement that follows such a body, such as an `INSERT` or an `EXEC`,
+becomes part of it too, and Ptah does not refuse the file: a body may hold any
+number of them. The routine then runs the statement each time it is called, and
+the migration or the seed file does not run it. Write `GO` after each routine.
 
 The rule holds wherever Ptah runs a script: `ptah migrations up` and `down` in
 every transaction mode, repeatable migrations, `ptah-compat migrate apply`, the
@@ -2164,11 +2173,11 @@ sooner only where the file states the next object:
   policy, or an `sp_addextendedproperty` call, and no `GO` line follows.
 
 So a file may write one object after another without `GO` where each body is
-one block. A declaration further down such a file, after other statements that
-follow an `END`, leaves the end untold, and the file is refused:
+one block. A declaration in a later statement of any other body leaves the end
+untold, and the file is refused:
 
 ```text
-error: error parsing schema file: read SQL schema file schema.sql:8:1: cannot tell where the routine body ends: CREATE follows the END of a block that is not the whole body, and no GO line follows. SQL Server reads it as part of the body; write GO where the body ends
+error: error parsing schema file: read SQL schema file schema.sql:8:1: cannot tell where the routine body ends: CREATE can be part of the body or stand after it, and no GO line follows. SQL Server reads it as part of the body; write GO where the body ends
 ```
 
 Write `GO` after each routine to say where its body ends.

@@ -24,7 +24,7 @@ const (
 
 	// routineBodyEndRefusal is what every command says about the two after the
 	// place of the CREATE.
-	routineBodyEndRefusal = "cannot tell where the routine body ends: CREATE follows the END of a block that is not the whole body, " +
+	routineBodyEndRefusal = "cannot tell where the routine body ends: CREATE can be part of the body or stand after it, " +
 		"and no GO line follows. SQL Server reads it as part of the body; write GO where the body ends"
 
 	// routineBodyObjects names the objects of dbo the files here create, and
@@ -241,4 +241,43 @@ func TestSQLServerAppliesAGeneratedRoutineBodyLiveE2E(t *testing.T) {
 	c.Assert(heldColumns(c, target, routineBodyText), qt.Not(qt.Contains), "GRANT")
 	c.Assert(heldColumns(c, target, `SELECT CONVERT(varchar(10), COUNT(*)) FROM sys.database_permissions
 		WHERE major_id = OBJECT_ID('dbo.p') AND grantee_principal_id = USER_ID('runner')`), qt.Equals, "1")
+}
+
+// A procedure can create a table when it runs. A schema file says so with a GO
+// after it, and every file Ptah writes for the schema keeps the table in the
+// body: a saved plan, an edited one, a migration, and the schema read back.
+func TestSQLServerKeepsADeclarationInsideARoutineLiveE2E(t *testing.T) {
+	c := qt.New(t)
+	schema := filepath.Join(c.TempDir(), "schema.sql")
+	c.Assert(os.WriteFile(schema, []byte("CREATE PROCEDURE dbo.p AS SET NOCOUNT ON;\n"+afterRoutine+
+		"GO\nCREATE TABLE dbo.first_table (a int);\n"), 0o600), qt.IsNil)
+	editor := filepath.Join(c.TempDir(), "keep.sh")
+	c.Assert(os.WriteFile(editor, []byte("#!/bin/sh\nexit 0\n"), 0o700), qt.IsNil) // #nosec G306 -- the editor must be executable
+	planned, edited, generated, migrated := sqlServerTableOf(c), sqlServerTableOf(c), sqlServerTableOf(c), sqlServerTableOf(c)
+	plan, dir := filepath.Join(c.TempDir(), "plan.json"), c.TempDir()
+	inspected := filepath.Join(c.TempDir(), "inspected.sql")
+	for _, args := range [][]string{
+		{"schema", "plan", "--db-url", planned, "--schema-file", schema, "--output", plan},
+		{"schema", "apply", "--db-url", planned, "--plan", plan, "--auto-approve"},
+		{"schema", "apply", "--db-url", edited, "--schema-file", schema, "--edit", "--auto-approve"},
+		{"migrations", "generate", "--db-url", generated, "--schema-file", schema, "--migrations-dir", dir},
+		{"migrations", "up", "--db-url", migrated, "--migrations-dir", dir},
+	} {
+		env := append(os.Environ(), "VISUAL="+editor, "PTAH_ALLOW_NONINTERACTIVE_EDIT=1")
+		result := clirun.Run(c, clirun.Ptah, clirun.Options{Env: env}, args...)
+		c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%v\n%s\n%s", args, result.Stdout, result.Stderr))
+	}
+
+	read := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "inspect", "--db-url", planned, "--format", "sql")
+	c.Assert(read.ExitCode, qt.Equals, 0, historyComment(read))
+	c.Assert(os.WriteFile(inspected, []byte(read.Stdout), 0o600), qt.IsNil)
+
+	for _, database := range []string{planned, edited, migrated} {
+		c.Assert(heldColumns(c, database, routineBodyObjects), qt.Equals, "first_table,p")
+		c.Assert(heldColumns(c, database, routineBodyText), qt.Contains, "CREATE TABLE dbo.after_it (a int)")
+		for _, file := range []string{schema, inspected} {
+			drift := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "drift", "--db-url", database, "--schema-file", file)
+			c.Assert(drift.ExitCode, qt.Equals, 0, historyComment(drift))
+		}
+	}
 }

@@ -2645,9 +2645,11 @@ to keep; exclude the whole table or database instead.
 `atlas_schema_revisions`. `ptah-compat` leaves that table out when it compares
 the database with a schema: `schema apply` and `schema diff` do not drop it, and
 `migrate diff --to <database>` does not write it into a migration. The schema of
-the same name leaves the comparison with it while it holds nothing else. A
-schema that declares the table asks for it, and then the table is compared like
-any other. `schema inspect` lists it, as the binary does.
+the same name leaves the comparison with it while it holds nothing else. A plan
+for a whole MySQL server that would drop a database with the table and other
+objects in it is refused. A schema that declares the table asks for it, and then
+the table is compared like any other. `schema inspect` lists it, as the binary
+does.
 
 Measured on 2026-12-26 with the community binary v1.4.0 on PostgreSQL 17. One
 migration creates table `q`, and the desired schema declares `q` and `r`:

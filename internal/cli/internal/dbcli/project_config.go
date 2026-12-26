@@ -475,17 +475,19 @@ func cloneProjectConfig(config projectconfig.Config) projectconfig.Config {
 	return projectconfig.Merge(projectconfig.Config{}, config)
 }
 
-// HistoryTables names the tables the migrator writes under the revision table
-// and format the project file sets, for a command that compares schemas and has
-// no flag for either. A table that only `migrations up --migrations-table`
-// names is not among them: such a command cannot tell it from the user's own.
-func HistoryTables(projectCfg projectconfig.Config) ([]string, error) {
+// HistoryTables names the tables the migrator writes under the revision table,
+// schema and format the project file sets, for a command that compares schemas
+// and has no flag for them. A table that only `migrations up
+// --migrations-table` names is not among them: such a command cannot tell it
+// from the user's own.
+func HistoryTables(projectCfg projectconfig.Config) (revisiontable.Tables, error) {
 	format, err := migrateflags.ParseRevisionTableFormat(
 		projectCfg.StringValue(projectconfig.StringMigrationRevisionFormat).Value)
 	if err != nil {
-		return nil, err
+		return revisiontable.Tables{}, err
 	}
-	return revisiontable.Configured(string(format),
+	return revisiontable.ConfiguredIn(string(format),
+		projectCfg.StringValue(projectconfig.StringMigrationRevisionsSchema).Value,
 		projectCfg.StringValue(projectconfig.StringMigrationRevisionsTable).Value), nil
 }
 

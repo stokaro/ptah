@@ -78,5 +78,5 @@ func TestPlanFileWithStatementsFromSQL_SQLServerRoutineBodyEnd_FailurePath(t *te
 	_, err := plan.WithStatementsFromSQL(c.Context(), must.Must(builtin.New()), strings.ReplaceAll(plan.SQL(), "GO\n", ""))
 
 	c.Assert(err, qt.ErrorIs, sqlutil.ErrAmbiguousRoutineBody)
-	c.Assert(err, qt.ErrorMatches, `edited SQL: line 2, column 1: cannot tell where the routine body ends: GRANT follows .*; write GO where the body ends`)
+	c.Assert(err, qt.ErrorMatches, `edited SQL: line 2, column 1: cannot tell where the routine body ends: GRANT can be part of the body .*; write GO where the body ends`)
 }

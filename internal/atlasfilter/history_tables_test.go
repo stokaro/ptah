@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/selectext"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/revisiontable"
 )
 
 func historyServer(dialect, schema string) catalog.ServerInfo {
@@ -57,7 +58,7 @@ func TestHistoryTables_Observed(t *testing.T) {
 	tests := []struct {
 		name        string
 		info        catalog.ServerInfo
-		configured  []string
+		configured  revisiontable.Tables
 		read        *catalog.Database
 		declared    *schemamodel.Database
 		wantTables  []string
@@ -128,7 +129,7 @@ func TestHistoryTables_Observed(t *testing.T) {
 		{
 			name:       "configured names, and not one that starts with them",
 			info:       postgres,
-			configured: []string{"custom_revs", "custom_revs_log"},
+			configured: revisiontable.Tables{Names: []string{"custom_revs", "custom_revs_log"}},
 			read: historyRead([]string{"public"}, catalog.Table{Name: "custom_revs"},
 				catalog.Table{Name: "custom_revs_log"}, catalog.Table{Name: "custom_revs_notes"}),
 			declared:    usersDeclared,
@@ -138,7 +139,7 @@ func TestHistoryTables_Observed(t *testing.T) {
 		{
 			name:       "characters a selector reads as its own stand for themselves",
 			info:       postgres,
-			configured: []string{"revs*[1]", "a.b", `q"r`, "s t", `u\v`, "w?", "c,d", "e.f.g.h", "x[type=table]"},
+			configured: revisiontable.Tables{Names: []string{"revs*[1]", "a.b", `q"r`, "s t", `u\v`, "w?", "c,d", "e.f.g.h", "x[type=table]"}},
 			read: historyRead([]string{"public"},
 				catalog.Table{Name: "revs*[1]"}, catalog.Table{Name: "revsx1"}, catalog.Table{Name: "a.b"},
 				catalog.Table{Name: `q"r`}, catalog.Table{Name: "s t"},
@@ -151,7 +152,7 @@ func TestHistoryTables_Observed(t *testing.T) {
 		{
 			name:        "PostgreSQL keeps names apart by case",
 			info:        postgres,
-			configured:  []string{"custom_revs"},
+			configured:  revisiontable.Tables{Names: []string{"custom_revs"}},
 			read:        historyRead([]string{"public"}, catalog.Table{Name: "Custom_Revs"}, catalog.Table{Name: "custom_revs"}),
 			wantTables:  []string{"Custom_Revs"},
 			wantSchemas: []string{"public"},
@@ -169,6 +170,52 @@ func TestHistoryTables_Observed(t *testing.T) {
 			declared:    declaredTables(schemamodel.Table{Schema: "app", Name: "users"}),
 			wantTables:  []string{"app.users"},
 			wantSchemas: []string{"app"},
+		},
+		{
+			name:        "a database of a whole MySQL server that holds another table",
+			info:        historyServer(platform.MySQL, ""),
+			read:        historyRead([]string{"app"}, catalog.Table{Schema: "app", Name: "atlas_schema_revisions"}, catalog.Table{Schema: "app", Name: "users"}),
+			declared:    declaredTables(),
+			wantTables:  []string{"app.users"},
+			wantSchemas: []string{"app"},
+		},
+		{
+			name:       "a configured name counts in the connection's own schema alone",
+			info:       postgres,
+			configured: revisiontable.Tables{Names: []string{"history"}, Schemas: []string{""}},
+			read: historyRead([]string{"app", "public"}, catalog.Table{Name: "history"},
+				catalog.Table{Schema: "app", Name: "history"}, catalog.Table{Schema: "app", Name: "atlas_schema_revisions"}),
+			declared:    declaredTables(),
+			wantTables:  []string{"app.history"},
+			wantSchemas: []string{"app", "public"},
+		},
+		{
+			name:       "a configured name counts in the configured schema alone",
+			info:       postgres,
+			configured: revisiontable.Tables{Names: []string{"history"}, Schemas: []string{"ops"}},
+			read: historyRead([]string{"app", "ops", "public"}, catalog.Table{Name: "history"},
+				catalog.Table{Schema: "app", Name: "history"}, catalog.Table{Schema: "ops", Name: "history"}),
+			declared:    declaredTables(),
+			wantTables:  []string{"history", "app.history"},
+			wantSchemas: []string{"app", "public"},
+		},
+		{
+			name:       "a configured name with no schema counts in every database of a server",
+			info:       historyServer(platform.MySQL, ""),
+			configured: revisiontable.Tables{Names: []string{"history"}, Schemas: []string{""}},
+			read: historyRead([]string{"app", "shop"}, catalog.Table{Schema: "app", Name: "history"},
+				catalog.Table{Schema: "app", Name: "users"}, catalog.Table{Schema: "shop", Name: "history"}),
+			declared:    declaredTables(schemamodel.Table{Schema: "app", Name: "users"}),
+			wantTables:  []string{"app.users"},
+			wantSchemas: []string{"app"},
+		},
+		{
+			name:        "a name declared with no quotes is the one Oracle stores in capitals",
+			info:        historyServer(platform.Oracle, "APP"),
+			read:        historyRead([]string{"APP"}, catalog.Table{Schema: "APP", Name: "ATLAS_SCHEMA_REVISIONS"}),
+			declared:    declaredTables(schemamodel.Table{Name: "atlas_schema_revisions"}),
+			wantTables:  []string{"APP.ATLAS_SCHEMA_REVISIONS"},
+			wantSchemas: []string{"APP"},
 		},
 		{
 			name:        "a schema whose name holds dots",
@@ -205,7 +252,7 @@ func TestHistoryTables_Observed(t *testing.T) {
 // A comparison with no database side asks with no read.
 func TestHistoryTables_NoRead(t *testing.T) {
 	c := qt.New(t)
-	rule := atlasfilter.NewHistoryTables(selectext.None(), historyServer(platform.Postgres, "public"), nil)
+	rule := atlasfilter.NewHistoryTables(selectext.None(), historyServer(platform.Postgres, "public"), revisiontable.Tables{})
 
 	selectors, err := rule.In(nil, declaredTables())
 
@@ -217,7 +264,7 @@ func TestHistoryTables_NoRead(t *testing.T) {
 // constraint of a table it does not name.
 func TestHistoryTables_ObservedTakesTheWholeTable(t *testing.T) {
 	c := qt.New(t)
-	rule := atlasfilter.NewHistoryTables(selectext.None(), historyServer(platform.Postgres, "public"), nil)
+	rule := atlasfilter.NewHistoryTables(selectext.None(), historyServer(platform.Postgres, "public"), revisiontable.Tables{})
 	read := historyRead([]string{"atlas_schema_revisions", "public"},
 		catalog.Table{Schema: "atlas_schema_revisions", Name: "atlas_schema_revisions"}, catalog.Table{Name: "users"})
 	read.Indexes = []catalog.Index{
@@ -244,7 +291,7 @@ func TestHistoryTables_ObservedTakesTheWholeTable(t *testing.T) {
 // a plan made from it would create the table in the target.
 func TestHistoryTables_DesiredTakesTheWholeTable(t *testing.T) {
 	c := qt.New(t)
-	rule := atlasfilter.NewHistoryTables(selectext.None(), historyServer(platform.SQLite, ""), nil)
+	rule := atlasfilter.NewHistoryTables(selectext.None(), historyServer(platform.SQLite, ""), revisiontable.Tables{})
 	desired := declaredTables(schemamodel.Table{Name: "atlas_schema_revisions", StructName: "R"},
 		schemamodel.Table{Name: "users", StructName: "U"})
 	desired.Fields = []schemamodel.Field{{StructName: "R", Name: "version"}, {StructName: "U", Name: "id"}}
@@ -258,11 +305,11 @@ func TestHistoryTables_DesiredTakesTheWholeTable(t *testing.T) {
 	c.Assert(desired.Tables, qt.HasLen, 2)
 }
 
-// A MySQL plan refuses to drop a database that holds an object the user
-// excluded. The history of the database is no such object.
-func TestHistoryTables_ObservedAddsNoRemovalBlocker(t *testing.T) {
+// The history of a database that holds other objects too would go with it, so a
+// plan that drops the database is refused by the name of the table.
+func TestHistoryTables_ObservedBlocksTheDropOfItsDatabase(t *testing.T) {
 	c := qt.New(t)
-	rule := atlasfilter.NewHistoryTables(selectext.None(), historyServer(platform.MySQL, ""), nil)
+	rule := atlasfilter.NewHistoryTables(selectext.None(), historyServer(platform.MySQL, ""), revisiontable.Tables{})
 	read := historyRead([]string{"old"}, catalog.Table{Schema: "old", Name: "atlas_schema_revisions"},
 		catalog.Table{Schema: "old", Name: "users"})
 	selectors, err := rule.In(read, declaredTables())
@@ -272,5 +319,45 @@ func TestHistoryTables_ObservedAddsNoRemovalBlocker(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(keptTables(got), qt.DeepEquals, []string{"old.users"})
-	c.Assert(got.SchemaRemovalBlockers, qt.HasLen, 0)
+	c.Assert(got.SchemaRemovalBlockers, qt.DeepEquals, map[string]catalog.SelectionBlocker{
+		"old": {Object: "table old.atlas_schema_revisions", Cause: catalog.SelectionMigrationHistory, Pattern: "old"},
+	})
+	c.Assert(read.SchemaRemovalBlockers, qt.HasLen, 0)
+}
+
+// The reason a selection of the user keeps a database stays the one a refusal
+// names, because its remedies are the ones that work for that run.
+func TestHistoryTables_ObservedKeepsTheBlockerOfASelection(t *testing.T) {
+	c := qt.New(t)
+	rule := atlasfilter.NewHistoryTables(selectext.None(), historyServer(platform.MySQL, ""), revisiontable.Tables{})
+	excluded := map[string]catalog.SelectionBlocker{
+		"old": {Object: "table old.users", Cause: catalog.SelectionExcluded, Pattern: "old"},
+	}
+	read := historyRead([]string{"old"}, catalog.Table{Schema: "old", Name: "atlas_schema_revisions"})
+	read.SchemaRemovalBlockers = excluded
+
+	got, err := rule.Observed(read, []string{"old.atlas_schema_revisions[type=table]"})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.SchemaRemovalBlockers, qt.DeepEquals, excluded)
+}
+
+// A foreign key to the history goes with the table that has it, so it does not
+// hold that table in the database.
+func TestHistoryTables_ObservedDoesNotHoldATableThatReferencesIt(t *testing.T) {
+	c := qt.New(t)
+	rule := atlasfilter.NewHistoryTables(selectext.None(), historyServer(platform.SQLite, ""), revisiontable.Tables{})
+	read := historyRead(nil, catalog.Table{Name: "atlas_schema_revisions"}, catalog.Table{Name: "audit"})
+	read.Constraints = []catalog.Constraint{{
+		TableName: "audit", Name: "audit_fk", Type: "FOREIGN KEY", ColumnName: "version",
+		ForeignTable: new("atlas_schema_revisions"), ForeignColumn: new("version"),
+	}}
+	selectors, err := rule.In(read, declaredTables())
+	c.Assert(err, qt.IsNil)
+
+	got, err := rule.Observed(read, selectors)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(keptTables(got), qt.DeepEquals, []string{"audit"})
+	c.Assert(got.TableRemovalBlockers, qt.HasLen, 0)
 }

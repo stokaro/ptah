@@ -31,6 +31,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/cli/internal/schemaops"
 	"ptah.run/internal/ociartifact"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemadoc"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/migration/safety"
@@ -71,7 +72,7 @@ type Options struct {
 	Exclude []string
 	// HistoryTables is [atlasschema.LiveSelection.HistoryTables], which every
 	// comparison reads.
-	HistoryTables []string
+	HistoryTables revisiontable.Tables
 	// IgnoredExtensions names extensions the comparison leaves alone, as
 	// `ignore_extensions` in ptah.yaml does.
 	IgnoredExtensions []string

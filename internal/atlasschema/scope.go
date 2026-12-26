@@ -18,6 +18,7 @@ import (
 	"ptah.run/core/selectext"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/featureselect"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
@@ -43,10 +44,10 @@ type LiveSelection struct {
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
 	// HistoryTables names the migration history tables the run knows of beside
-	// the Atlas one, as [revisiontable.Configured] lists them. The live side is
+	// the Atlas one, as [revisiontable.ConfiguredIn] lists them. The live side is
 	// compared without the ones the desired state does not declare; see
 	// [atlasfilter.HistoryTables].
-	HistoryTables []string
+	HistoryTables revisiontable.Tables
 	// Diagnostics receives the warning for an Exclude selector that matched
 	// nothing on either side. Nil writes no warning.
 	Diagnostics io.Writer

@@ -28,6 +28,7 @@ import (
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemavalidate"
@@ -71,7 +72,7 @@ type CompareOptions struct {
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
 	// HistoryTables is [atlasschema.LiveSelection.HistoryTables].
-	HistoryTables []string
+	HistoryTables revisiontable.Tables
 	// Diagnostics receives the warning for an Exclude selector that matched
 	// nothing. Nil writes no warning.
 	Diagnostics io.Writer

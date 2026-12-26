@@ -122,8 +122,8 @@ func TestParseError_ReportsThePlaceInTheFile(t *testing.T) {
 			wantLine:   2,
 			wantColumn: 3,
 			wantRule:   sqllint.RuleParseError,
-			wantText: "line 2, column 3: cannot tell where the routine body ends: CREATE follows the END of a block that is not the " +
-				"whole body, and no GO line follows. SQL Server reads it as part of the body; write GO where the body ends",
+			wantText: "line 2, column 3: cannot tell where the routine body ends: CREATE can be part of the body or stand " +
+				"after it, and no GO line follows. SQL Server reads it as part of the body; write GO where the body ends",
 		},
 		{
 			name:       "a carriage return in a ClickHouse line comment",

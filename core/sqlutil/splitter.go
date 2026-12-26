@@ -383,11 +383,12 @@ func VerifyCommentsEnd(sql, dialect string) error {
 // The rule is the one a SQL schema file is read by. A CREATE, a GRANT, a DENY,
 // a REVOKE, an ALTER of a table, schema, sequence, role, authorization or
 // security policy, and an sp_addextendedproperty call are declarations, and one
-// is refused where it follows the END of a block in a body that is more than
-// that block. VerifyRoutineBodiesEnd returns nil where a GO line or a delimiter
-// the script declared ends the batch after the declaration, for a declaration
-// of a temporary table, for a body with no block before the declaration, and
-// for a body that is one block, which ends at its END.
+// is refused in any statement after the first of a body, also inside a block of
+// that statement. VerifyRoutineBodiesEnd returns nil where a GO line or a
+// delimiter the script declared ends the batch after the declaration, for a
+// declaration of a temporary table, for one in the first statement of a body,
+// such as the block that is the whole body or an IF with its ELSE, and for one
+// right after a body that is one block, which ends at its END.
 func VerifyRoutineBodiesEnd(sql, dialect string) error {
 	dialect = lexicalDialect(dialect)
 	if !sqlserverbatch.Reads(dialect) {

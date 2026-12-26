@@ -761,7 +761,9 @@ out of the comparison. They know these tables:
   database of that name, where Atlas puts the table on PostgreSQL and on a whole
   MySQL server, stays as well while it holds nothing else;
 - the tables that belong to the name in `migration.revisions_table` of
-  `ptah.yaml`, with `migration.revision_format`.
+  `ptah.yaml`, with `migration.revision_format`. They count in the schema that
+  `migration.revisions_schema` names, or in the schema of the connection. A
+  table of that name in another schema is yours, and it is compared.
 
 These commands have no `--migrations-table` flag. A table that you name only
 with that flag, or with its environment variable, on `migrations up` is an
@@ -773,7 +775,12 @@ declaration for a database that holds the table, so remove it from a file that
 you keep as the desired schema.
 
 On a whole MySQL or MariaDB server, a database that the desired schema leaves
-out is dropped with everything in it, its history table included.
+out is dropped with everything in it. Where the database holds a history table
+beside other objects, the plan is refused:
+
+```text illustration
+error: cannot drop database "app": it would remove table app.schema_history, which records the applied migrations; declare the database in the desired schema to keep it, or exclude the whole database (--exclude app) to leave it alone and drop it with a statement of your own
+```
 
 ## Limitations
 

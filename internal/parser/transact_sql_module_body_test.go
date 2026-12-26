@@ -168,7 +168,7 @@ func TestParseModuleBody_TransactSQL_KeepsADeclarationOfTheBatch(t *testing.T) {
 		},
 		{
 			name: "a table in a body with no block",
-			sql:  "CREATE PROCEDURE p AS SET NOCOUNT ON;\nCREATE TABLE inner_t (id int);\n",
+			sql:  "CREATE PROCEDURE p AS SET NOCOUNT ON;\nCREATE TABLE inner_t (id int);\nGO\n",
 			want: []string{"procedure: SET NOCOUNT ON;\nCREATE TABLE inner_t (id int)"},
 		},
 	}
@@ -184,7 +184,7 @@ func TestParseModuleBody_TransactSQL_KeepsADeclarationOfTheBatch(t *testing.T) {
 // Where the end of a body cannot be told, or Ptah could not send the body
 // whole, the file is refused.
 func TestParseModuleBody_TransactSQL_FailurePath(t *testing.T) {
-	const refusal = "follows the END of a block that is not the whole body, and no GO line follows"
+	const refusal = "can be part of the body or stand after it, and no GO line follows"
 	tests := []struct {
 		name    string
 		sql     string
@@ -199,6 +199,16 @@ func TestParseModuleBody_TransactSQL_FailurePath(t *testing.T) {
 			name:    "a table after a statement that follows a block",
 			sql:     "CREATE TRIGGER trg ON t AFTER INSERT AS BEGIN SELECT 1; END\nPRINT 'done'\nCREATE TABLE next (id int);\n",
 			wantErr: "line 3, column 1: trigger trg: cannot tell where the routine body ends: CREATE " + refusal + ".*",
+		},
+		{
+			name:    "a table after a body with no block",
+			sql:     "CREATE PROCEDURE p AS SET NOCOUNT ON;\nCREATE TABLE next (id int);\n",
+			wantErr: "line 2, column 1: cannot tell where the routine body ends: CREATE " + refusal + ".*",
+		},
+		{
+			name:    "a guarded table after a body with no block",
+			sql:     "CREATE PROCEDURE p AS SET NOCOUNT ON;\nIF OBJECT_ID('next') IS NULL\nBEGIN\n  CREATE TABLE next (id int);\nEND\n",
+			wantErr: "line 4, column 3: cannot tell where the routine body ends: CREATE " + refusal + ".*",
 		},
 		{
 			name:    "a grant after a WHILE block",

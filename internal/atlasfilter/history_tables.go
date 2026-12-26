@@ -31,22 +31,50 @@ import (
 type HistoryTables struct {
 	selections selectext.Set
 	info       catalog.ServerInfo
-	named      func(table string) bool
+	// atlas reports the Atlas table's name, which counts in every schema, and
+	// configured one of the names that count only in schemas, the identity
+	// keys of the schemas a setting puts them in. A nil schemas is every one.
+	atlas, configured func(table string) bool
+	schemas           []string
 }
 
 // NewHistoryTables returns the rule for a read of the server info describes.
-// The Atlas revision table is always a history table; configured names the
-// others, as [revisiontable.Configured] lists them. The tables of
+// The Atlas revision table is a history table in every schema; configured names
+// the others and says where they stand, since a user's table may have such a
+// name elsewhere. On a whole MySQL server the connection has no database of its
+// own, and a name with no schema counts in every database. The tables of
 // [revisiontable.NativeNames] need no entry: no reader reports them.
 //
 // An unselected selections stands for a runtime that serves none. It selects
 // no owner, and the rule needs only the types this package defines itself.
-func NewHistoryTables(selections selectext.Set, info catalog.ServerInfo, configured []string) HistoryTables {
+func NewHistoryTables(selections selectext.Set, info catalog.ServerInfo, configured revisiontable.Tables) HistoryTables {
 	if !selections.Selected() {
 		selections = selectext.None()
 	}
-	names := append([]string{revisiontable.Atlas}, configured...)
-	return HistoryTables{selections: selections, info: info, named: revisiontable.Matcher(names, info)}
+	var schemas []string
+	for _, schema := range configured.Schemas {
+		schema = cmp.Or(schema, info.Schema)
+		if schema == "" {
+			schemas = nil
+			break
+		}
+		schemas = append(schemas, info.IdentifierSemantics.TableIdentityKey(schema))
+	}
+	return HistoryTables{
+		selections: selections, info: info, schemas: schemas,
+		atlas:      revisiontable.Matcher([]string{revisiontable.Atlas}, info),
+		configured: revisiontable.Matcher(configured.Names, info),
+	}
+}
+
+// named reports whether the table called name in schema, the connection's own
+// where it is empty, is a history table.
+func (h HistoryTables) named(schema, name string) bool {
+	if h.atlas(name) || !h.configured(name) {
+		return h.atlas(name)
+	}
+	return h.schemas == nil ||
+		slices.Contains(h.schemas, h.info.IdentifierSemantics.TableIdentityKey(cmp.Or(schema, h.info.Schema)))
 }
 
 // In returns the exclude selectors that name the history tables read holds and
@@ -58,8 +86,8 @@ func NewHistoryTables(selections selectext.Set, info catalog.ServerInfo, configu
 // connection's own schema or declared names it. The Atlas history of a whole
 // PostgreSQL database or MySQL server lives in a schema of its own, and
 // dropping that schema drops the history. A schema that holds another object is
-// compared like any other: where a plan drops a whole MySQL database, the
-// history of that database goes with it.
+// compared like any other, and [HistoryTables.Observed] keeps a MySQL plan from
+// dropping it.
 //
 // Ask with the read as it came, before a selection: an object the selection
 // leaves out still lives in the schema.
@@ -68,21 +96,27 @@ func (h HistoryTables) In(read *catalog.Database, declared *schemamodel.Database
 		return nil, nil
 	}
 	declares := h.declaredHistory(declared)
-	var selectors, schemas []string
+	var history []catalog.Table
+	stays := make(map[string]bool)
 	for _, table := range read.Tables {
-		schema := cmp.Or(table.Schema, h.info.Schema)
-		if !h.named(table.Name) || declares[h.tableKey(schema, table.Name)] {
+		table.Schema = cmp.Or(table.Schema, h.info.Schema)
+		if !h.named(table.Schema, table.Name) || declares[h.tableKey(table.Schema, table.Name)] {
+			stays[h.info.IdentifierSemantics.TableIdentityKey(table.Name)] = true
 			continue
 		}
+		history = append(history, table)
+	}
+	var selectors, schemas []string
+	for _, table := range history {
 		// A desired state read from another database is moved to the target's
 		// schema before it is compared, so the table is named without a
-		// schema wherever that is not ambiguous.
+		// schema unless a table of that name in another schema stays.
 		name := table.Name
-		if len(declares) > 0 {
-			name = catalog.QualifyTableName(schema, table.Name)
+		if stays[h.info.IdentifierSemantics.TableIdentityKey(name)] {
+			name = catalog.QualifyTableName(table.Schema, name)
 		}
 		selectors = append(selectors, exactSelector(name, "table"))
-		schemas = append(schemas, schema)
+		schemas = append(schemas, table.Schema)
 	}
 	if len(selectors) == 0 {
 		return nil, nil
@@ -103,6 +137,12 @@ func (h HistoryTables) In(read *catalog.Database, declared *schemamodel.Database
 
 // Observed returns read without the objects selectors name. An empty list
 // returns read as it is; read itself is not changed.
+//
+// A MySQL database that still holds a history table is recorded in
+// [catalog.Database.SchemaRemovalBlockers], so a plan that would drop the
+// database is refused by the name of the table. A table whose foreign key
+// references a history table is not protected: the key leaves the comparison
+// with the history, and goes with the table that has it.
 func (h HistoryTables) Observed(read *catalog.Database, selectors []string) (*catalog.Database, error) {
 	if read == nil || len(selectors) == 0 {
 		return read, nil
@@ -111,11 +151,26 @@ func (h HistoryTables) Observed(read *catalog.Database, selectors []string) (*ca
 	if err != nil {
 		return nil, err
 	}
-	// An exclusion the user wrote keeps a database from being dropped while it
-	// holds an excluded object. The history of a database the desired state
-	// leaves out records what was done there, and goes with it.
+	filtered.TableRemovalBlockers = maps.Clone(read.TableRemovalBlockers)
 	filtered.SchemaRemovalBlockers = maps.Clone(read.SchemaRemovalBlockers)
+	for _, table := range read.Tables {
+		schema := cmp.Or(table.Schema, h.info.Schema)
+		if _, blocked := read.SchemaRemovalBlockers[schema]; blocked || !h.named(schema, table.Name) || holds(filtered, table) {
+			continue
+		}
+		blockSchemaRemoval(filtered, schema, catalog.SelectionBlocker{
+			Object: "table " + catalog.QualifyTableName(schema, table.Name), Cause: catalog.SelectionMigrationHistory,
+		})
+	}
 	return filtered, nil
+}
+
+// holds reports whether read has table, by the schema and the name the read
+// spells.
+func holds(read *catalog.Database, table catalog.Table) bool {
+	return slices.ContainsFunc(read.Tables, func(held catalog.Table) bool {
+		return held.Schema == table.Schema && held.Name == table.Name
+	})
 }
 
 // Desired returns desired, a state read from a database, without the objects
@@ -151,7 +206,7 @@ func (h HistoryTables) declaredHistory(declared *schemamodel.Database) map[strin
 		if fold != "" {
 			schema, name = storedSpelling(schema, fold), storedSpelling(name, fold)
 		}
-		if h.named(name) {
+		if h.named(schema, name) {
 			tables[h.tableKey(cmp.Or(schema, h.info.Schema), name)] = true
 		}
 	}
