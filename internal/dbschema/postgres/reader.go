@@ -226,12 +226,24 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 // ReadSchemaContext reads the complete database schema. On a realm-scoped
 // connection, a ctx carrying [readscope.Qualified] names the schema of every
 // object, the current schema's included. [readscope.FullyQualified] asks for
-// the same names on a connection scoped to one schema too.
+// the same names on a connection scoped to one schema too, and so does a read
+// that covers the dialect's default schema beside the current one
+// ([Reader.readsDefaultBesideCurrent]).
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
-	if (r.realm && readscope.IsQualified(ctx) || readscope.IsFullyQualified(ctx)) && !r.qualified {
+	if (r.realm && readscope.IsQualified(ctx) || readscope.IsFullyQualified(ctx) || r.readsDefaultBesideCurrent()) && !r.qualified {
 		return r.qualifiedReader().readSchema(ctx)
 	}
 	return r.readSchema(ctx)
+}
+
+// readsDefaultBesideCurrent reports whether the read covers the dialect's default
+// schema and the current schema is another one. An object recorded without a
+// schema has the identity of one in the default schema wherever no server is
+// asked. With a users in the current schema a and one in public, a read that
+// names the second alone holds one table twice, and fails on it.
+func (r *Reader) readsDefaultBesideCurrent() bool {
+	dialectDefault := identifier.ForDialect(r.dialect).DefaultSchema
+	return r.schema != dialectDefault && slices.Contains(r.schemasToRead(), dialectDefault)
 }
 
 // readSchema reads the complete database schema, naming each object as
