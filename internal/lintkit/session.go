@@ -178,9 +178,9 @@ var (
 	// blockComment finds the comments of a block, and its strings, which may
 	// hold the mark of one.
 	blockComment = regexp.MustCompile(`'(?:[^']|'')*'|--[^\n]*|/\*(?s:.*?)\*/`)
-	// blockCall finds a call of set_config in a block, with the name of the
-	// setting where the call writes one.
-	blockCall = regexp.MustCompile(`(?i)\bset_config\s*\(\s*(?:'([^']*)'\s*,)?`)
+	// blockCall finds set_config in a block, with the name of the setting where
+	// a call writes one right behind it.
+	blockCall = regexp.MustCompile(`(?i)\bset_config\b(?:"?\s*\(\s*'([^']*)'\s*,)?`)
 )
 
 // blockEffect reads the calls of set_config in a DO block. A call there is an
@@ -191,13 +191,7 @@ func (r nameReading) blockEffect(w []string) sessionEffect {
 		if strings.HasPrefix(word, "'") {
 			word = strings.ReplaceAll(strings.Trim(word, "'"), "''", "'")
 		}
-		code := blockComment.ReplaceAllStringFunc(word, func(found string) string {
-			if strings.HasPrefix(found, "'") {
-				return found
-			}
-			return " "
-		})
-		for _, call := range blockCall.FindAllStringSubmatch(code, -1) {
+		for _, call := range blockCall.FindAllStringSubmatch(blockCode(word), -1) {
 			if call[1] == "" {
 				effect = max(effect, movesSchema)
 			}
@@ -205,6 +199,29 @@ func (r nameReading) blockEffect(w []string) sessionEffect {
 		}
 	}
 	return effect
+}
+
+// blockCode is block without its comments. A block that holds a quoted name, an
+// escape, a dollar quote of its own or a comment in a comment can write -- where
+// no comment starts, so it comes back whole. A call in one of its comments then
+// counts, and no call is lost.
+func blockCode(block string) string {
+	body := block
+	if tag := strings.Index(strings.TrimPrefix(block, "$"), "$") + 2; strings.HasPrefix(block, "$") && len(block) >= 2*tag {
+		body = block[tag : len(block)-tag]
+	}
+	nested := false
+	code := blockComment.ReplaceAllStringFunc(body, func(found string) string {
+		if strings.HasPrefix(found, "'") {
+			return found
+		}
+		nested = nested || strings.HasPrefix(found, "/*") && strings.Contains(found[2:], "/*")
+		return " "
+	})
+	if nested || strings.ContainsAny(body, "\"\\$") {
+		return body
+	}
+	return code
 }
 
 // sessionReader follows the session through the statements of a file.
