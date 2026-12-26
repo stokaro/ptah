@@ -145,6 +145,38 @@ func TestRepairMigration_AResumedFailureRecordsASensitiveStatementWithoutItsValu
 	c.Assert(statement, qt.Equals, sensitiveShown)
 }
 
+// A repair that cannot restore the session of the committed statements names the
+// statement in its way, and shows a marked one without its values.
+func TestRepairMigration_ARefusedResumeHidesASensitiveStatement(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+	}{
+		{name: "reserved characters", value: `s3cr%et/p@ss word`},
+		{name: "characters a quoted text escapes", value: `s3cr"et\p@ss word`},
+		{name: "a line break", value: "s3cr\net/p@ss word"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			body := "-- +ptah no_transaction\nCREATE TABLE vault (n INTEGER CHECK (n > 0));\n" +
+				"-- atlas:sensitive\nCREATE TEMP TABLE \"word\" AS SELECT '" + test.value + "' AS word;\n" +
+				"INSERT INTO vault VALUES (0);\n"
+			history := migrator.NewRegisteredMigrationProvider(migrator.CreateMigrationFromSQL(1, "vault", body, "DROP TABLE vault;"))
+			mig := migrator.NewMigrator(sqliteConnection(c, "sensitive.db"), history)
+			c.Assert(mig.MigrateUp(c.Context()), qt.ErrorMatches, `(?s).*CHECK constraint failed: n .*`)
+
+			err := mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 3})
+
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(err.Error(), qt.Contains, `cannot reconstruct session state after committed statement 2 because `+
+				`"CREATE TEMP TABLE \"***\" AS SELECT '***' AS word" may depend on session-local state`)
+			c.Assert(err.Error(), qt.Not(qt.Contains), "s3cr")
+			c.Assert(err.Error(), qt.Not(qt.Contains), "p@ss")
+		})
+	}
+}
+
 // A program that places the position a server answered needs the statement as it
 // was sent, so the cause of a failure keeps it beside the error that hides it.
 func TestFailureCauseOf_KeepsASensitiveStatementAsItWasSent(t *testing.T) {
