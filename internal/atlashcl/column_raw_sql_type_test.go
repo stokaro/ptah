@@ -5,6 +5,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/hclext"
 	"ptah.run/internal/atlashcl"
 )
 
@@ -133,6 +134,17 @@ enum "money" {
 			wantRawSQL: false,
 		},
 		{
+			name: "qualified enum reference selects its schema",
+			hcl: `
+enum "app" "money" { values = ["a"] }
+table "t" {
+  column "c" { type = enum.app.money }
+}
+`,
+			wantType:   "app.money",
+			wantRawSQL: false,
+		},
+		{
 			// `unsigned = true` edits the type after the call is reduced, so
 			// the sql() argument no longer spells what the column holds and
 			// writing it back would drop the "unsigned".
@@ -160,4 +172,56 @@ table "t" {
 			c.Assert(db.Fields[0].TypeRawSQL, qt.Equals, test.wantRawSQL)
 		})
 	}
+}
+
+func TestParse_AmbiguousBuiltInEnumReference_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	t.Setenv(atlashcl.SchemaScopedEnumsEnvVar, "1")
+	const source = `
+enum "app" "money" { values = ["a"] }
+enum "sales" "money" { values = ["b"] }
+table "t" {
+  column "c" { type = enum.money }
+}
+`
+
+	db, err := atlashcl.Parse(t.Context(), []byte(source), "schema.hcl")
+
+	c.Assert(err, qt.ErrorMatches, `.*enum\.money names an enum in both "app" and "sales", specify the schema`)
+	c.Assert(db, qt.IsNil)
+}
+
+// TestParse_EnumNamedLikeABuiltInAcrossFiles reads a schema label, an enum,
+// and a table from separate files of one document.
+func TestParse_EnumNamedLikeABuiltInAcrossFiles(t *testing.T) {
+	c := qt.New(t)
+	const table = `table "accounts" {
+  schema = schema.tenant
+  column "level" { type = enum.money }
+  column "balance" { type = money }
+  column "raw" { type = sql("\"money\"") }
+}
+`
+	const types = `enum "money" {
+  schema = schema.tenant
+  values = ["low", "high"]
+}
+`
+	opts := atlashcl.Options{HCL: hclext.None(), Dialect: "postgres"}
+	enums, err := atlashcl.ReadSchemaNames(t.Context(), []byte(types), "types.hcl", opts)
+	c.Assert(err, qt.IsNil)
+	schemas, err := atlashcl.ReadSchemaNames(t.Context(), []byte(`schema "tenant" { name = "app" }`), "schema.hcl", opts)
+	c.Assert(err, qt.IsNil)
+	var names atlashcl.SchemaNames
+	c.Assert(names.Merge(enums), qt.IsNil)
+	c.Assert(names.Merge(schemas), qt.IsNil)
+	opts.SchemaNames = names
+
+	db, err := atlashcl.ParseWithOptions(t.Context(), []byte(table), "accounts.hcl", opts)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Fields, qt.HasLen, 3)
+	c.Assert(db.Fields[0].Type, qt.Equals, "app.money")
+	c.Assert(db.Fields[1].Type, qt.Equals, "money")
+	c.Assert(db.Fields[2].Type, qt.Equals, `"money"`)
 }

@@ -250,7 +250,6 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 	// down the file, and before Finalize, which reads schemas off the same
 	// blocks for the positions it covers.
 	p.resolveDocumentTableRefs()
-	p.nameEnumsOfBuiltInNames()
 	// Same reason, for the function a trigger's execute block names: the
 	// reference carries the function's label and not its schema, and the
 	// function block may sit further down the file.
@@ -1882,16 +1881,10 @@ func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error)
 // constraint block's constraint is checked. kind is the block, as an error
 // names it.
 //
-// `initially` implies `deferrable`, because INITIALLY DEFERRED on a constraint
-// that is not deferrable is not a thing an engine accepts, and a file writing
-// only the timing plainly means the check to be deferrable. The reverse is not
-// implied: `deferrable = true` alone is legal and means the check CAN be
-// deferred while still running immediately by default.
+// A timing alone implies deferrable. An explicit false allows only immediate
+// checks. Omit that timing from the model because the renderer takes any
+// timing on a foreign key to mean DEFERRABLE.
 func (p *parser) parseDeferral(block *hclsyntax.Block, kind string) (deferrable bool, initially string, err error) {
-	deferrable, err = p.boolAttr(block, "deferrable", kind, false)
-	if err != nil {
-		return false, "", err
-	}
 	initially = strings.ToLower(strings.TrimSpace(p.optionalString(block.Body.Attributes["initially"])))
 	switch initially {
 	case "", "deferred", "immediate":
@@ -1899,8 +1892,16 @@ func (p *parser) parseDeferral(block *hclsyntax.Block, kind string) (deferrable 
 		return false, "", p.blockError(block,
 			"%s %q initially %q is neither deferred nor immediate", kind, block.Labels[0], initially)
 	}
-	if initially != "" {
-		deferrable = true
+	deferrable, err = p.boolAttr(block, "deferrable", kind, initially != "")
+	if err != nil {
+		return false, "", err
+	}
+	if !deferrable {
+		if initially == "deferred" {
+			return false, "", p.blockError(block,
+				"%s %q cannot be initially deferred with deferrable = false", kind, block.Labels[0])
+		}
+		return false, "", nil
 	}
 	return deferrable, initially, nil
 }
@@ -2787,32 +2788,15 @@ func (p *parser) typeReferenceName(expr hclsyntax.Expression) (string, bool) {
 	ref := pgtypename.Ref{Schema: parts[len(parts)-2], Name: parts[len(parts)-1]}
 	if ref.Schema != "" {
 		ref.Schema = p.schemaOf(ref.Schema)
+	} else if traversal.RootName() == "enum" {
+		// PostgreSQL resolves even "money" to pg_catalog.money. Only the
+		// enum's schema distinguishes enum.money from that built-in type.
+		ref.Schema = p.enumSchema(ref.Name)
 	}
 	if ref.Schema == "" && pgtypename.BuiltIn(ref.String()) {
-		// Kept apart from the built-in type of that name, which a column names
-		// without quotes, for [parser.nameEnumsOfBuiltInNames].
 		return ref.QuotedString(), true
 	}
 	return ref.String(), true
-}
-
-// nameEnumsOfBuiltInNames names the schema of each column's enum that has the
-// name of a built-in type, as `enum.money` has. PostgreSQL reads "money"
-// without a schema as its own type, so the enum is reached by its schema
-// alone, which the enum's block states.
-func (p *parser) nameEnumsOfBuiltInNames() {
-	for i := range p.db.Fields {
-		field := &p.db.Fields[i]
-		ref, ok := pgtypename.Parse(field.Type)
-		if !ok || !ref.Quoted || field.TypeRawSQL || !pgtypename.BuiltIn(field.Type) {
-			continue
-		}
-		for _, enum := range p.db.Enums {
-			if enum.Name == ref.Name {
-				field.Type = pgtypename.Spell(enum.Schema, enum.Name)
-			}
-		}
-	}
 }
 
 // columnTypeName returns the column's type and whether it was written with
