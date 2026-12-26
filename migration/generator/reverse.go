@@ -83,9 +83,10 @@ func reverseSchemaDiffWithPrior(
 		routineGrants.granted, routineGrants.revoked = routineGrantsFromRemovals(
 			append(slices.Clone(diff.FunctionsRemoved), diff.ProceduresRemoved...), dbSchema)
 	}
-	var relationGrants []difftypes.GrantRef
+	var relationGrants, relationRevokes []difftypes.GrantRef
 	if caps.Has(capability.RoleManagement) {
 		relationGrants = grantsFromRemovals(diff, dbSchema, semantics)
+		relationRevokes = defaultAccessOnRestored(diff, dbSchema, semantics)
 	}
 	reversed := &difftypes.SchemaDiff{
 		IdentifierSemantics:    cloneIdentifierSemantics(diff.IdentifierSemantics),
@@ -265,7 +266,7 @@ func reverseSchemaDiffWithPrior(
 		// a DENY of the change took the place of comes back once the DENY is
 		// taken.
 		GrantsAdded:         slices.Concat(diff.GrantsRemoved, diff.GrantsReplaced, routineGrants.granted, relationGrants),
-		GrantsRemoved:       append(slices.Clone(diff.GrantsAdded), routineGrants.revoked...),
+		GrantsRemoved:       slices.Concat(diff.GrantsAdded, routineGrants.revoked, relationRevokes),
 		GrantOptionsAdded:   diff.GrantOptionsRevoked, // Revoked grant options become grant-option additions
 		GrantOptionsRevoked: diff.GrantOptionsAdded,   // Grant-option additions become grant-option revocations
 		// A DENY the change adds is taken again, and one it takes is denied

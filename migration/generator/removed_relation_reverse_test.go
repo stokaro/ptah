@@ -213,3 +213,32 @@ func TestPlanBidirectionalSchemaDiff_ReturnsARetypedRoutineToItsOwner(t *testing
 	c.Assert(statementsWith(down, `DROP FUNCTION "f"(a bigint)`), qt.HasLen, 1, qt.Commentf("%q", down))
 	c.Assert(statementsWith(down, "OWNER TO"), qt.DeepEquals, []string{`ALTER FUNCTION "f"(a integer) OWNER TO "low"`})
 }
+
+// TestPlanBidirectionalSchemaDiff_KeepsAccessToARestoredTableRevoked removes a
+// table with a serial column and a sequence, and rolls back. Default privileges
+// let ro read every new table and use every new sequence, and the access to
+// these was revoked, so the rollback revokes it again. The access app held and
+// the one of the table's owner are left alone.
+func TestPlanBidirectionalSchemaDiff_KeepsAccessToARestoredTableRevoked(t *testing.T) {
+	c := qt.New(t)
+	tables, fields, _ := matViewOrderTable()
+	current := removedRelations()
+	current.Views, current.MatViews = nil, nil
+	current.Grants = append(current.Grants, catalog.Grant{Role: "app", Privilege: "SELECT", ObjectType: "TABLE", Schema: "public", ObjectName: "gone", GrantedBy: "low"})
+	current.ObjectOwners = []catalog.ObjectOwner{{Kind: "table", Schema: "public", Name: "gone", Owner: "low"}}
+	current.ConnectedRole = "migrator"
+	current.CreationPrivileges = []catalog.CreationPrivilege{
+		{ObjectType: "TABLE", Role: "ro", Privilege: "SELECT"}, {Schema: "public", ObjectType: "TABLE", Role: "ro", Privilege: "SELECT"},
+		{ObjectType: "TABLE", Role: "app", Privilege: "SELECT"}, {ObjectType: "TABLE", Role: "low", Privilege: "SELECT"},
+		{ObjectType: "TABLE", Role: "migrator", Privilege: "SELECT"}, {Schema: "other", ObjectType: "TABLE", Role: "ro", Privilege: "INSERT"},
+		{ObjectType: "SEQUENCE", Role: "ro", Privilege: "USAGE"},
+	}
+
+	down := rollbackStatements(c, &schemamodel.Database{Tables: tables, Fields: fields}, current)
+
+	c.Assert(statementsWith(down, "REVOKE"), qt.ContentEquals, []string{
+		`REVOKE SELECT ON TABLE "public"."gone" FROM "ro"`,
+		`REVOKE USAGE ON SEQUENCE "public"."sq" FROM "ro"`,
+		`REVOKE USAGE ON SEQUENCE "public"."gone_id_seq" FROM "ro"`,
+	})
+}

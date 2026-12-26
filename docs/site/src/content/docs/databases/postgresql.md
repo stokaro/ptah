@@ -2314,7 +2314,10 @@ Keep the column, or drop the index first.
 The rollback of a migration that removes a view, a materialized view or a
 routine creates the object again and completes it in the same way. It also
 grants back the privileges the database held on a removed table, view,
-materialized view or sequence, whether or not the schema declares the role.
+materialized view or sequence, whether or not the schema declares the role, and
+revokes what default privileges give the new object and the old one did not
+hold. The rollback does not restore the owner of a table or a sequence: the
+object belongs to the role that runs the rollback.
 
 The plan refuses a rebuild that drops an object a row-level security policy
 reads or calls, a view or a routine, and names the policy; see
