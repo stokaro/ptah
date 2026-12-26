@@ -2960,6 +2960,10 @@ type OwnerRef struct {
 	Arguments string
 	// Owner is the role that owns the object, as the server stores its name.
 	Owner string
+	// Withheld reports that the server would refuse to give a routine back to
+	// Owner through the connection that read it; see
+	// [catalog.Function.OwnerWithheld].
+	Withheld bool
 }
 
 // inPlaceChange reports whether key is a change a view keeps its definition

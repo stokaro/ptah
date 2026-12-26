@@ -161,3 +161,45 @@ RESET ROLE;
 
 	c.Assert(target.state(c), qt.DeepEquals, before)
 }
+
+// TestSchemaApplyWithARoutineItMayNotGiveBackE2E changes a column under a
+// routine that belongs to a role the applying one may not name. A routine that
+// runs with its caller's rights gives nobody more under another owner, so the
+// change goes on and the plan says what it leaves out. The body of a SECURITY
+// DEFINER routine would run with other rights, so that plan is refused, with
+// the database as it was.
+func TestSchemaApplyWithARoutineItMayNotGiveBackE2E(t *testing.T) {
+	const noMember = "GRANT USAGE, CREATE ON SCHEMA public TO {low};\n"
+	const noCreate = "GRANT {low} TO {applier};\n"
+	for _, test := range []struct{ name, security, grants, want string }{
+		{name: "a role it may not become", security: "DEFINER", grants: noMember, want: "the server requires the SET privilege on the new owner"},
+		{name: "a role without CREATE on the schema", security: "DEFINER", grants: noCreate, want: "holds no CREATE privilege on schema \"public\""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			views := strings.ReplaceAll(restrictedViews, "%s", test.security)
+			target, address := restrictedApplier(c, test.grants+views+"ALTER VIEW titles OWNER TO {applier};\nALTER FUNCTION title_of(titles) OWNER TO {low};\n")
+			before := partsState(c, target)
+
+			refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: target.dir}, "schema", "apply", "--db-url", address, "--auto-approve",
+				"--schema-file", target.schemaFile(c, heldStateSchema("20")+views))
+
+			c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(refused.Stderr, qt.Contains, test.want)
+			c.Assert(partsState(c, target), qt.DeepEquals, before)
+		})
+	}
+	for _, test := range []struct{ name, grants string }{{name: "INVOKER, a role it may not become", grants: noMember}, {name: "INVOKER, a role without CREATE on the schema", grants: noCreate}} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			views := strings.ReplaceAll(restrictedViews, "%s", "INVOKER")
+			target, address := restrictedApplier(c, test.grants+views+"ALTER VIEW titles OWNER TO {applier};\nALTER FUNCTION title_of(titles) OWNER TO {low};\n")
+			apply := []string{"schema", "apply", "--db-url", address, "--auto-approve", "--schema-file", target.schemaFile(c, heldStateSchema("20")+views)}
+
+			planned := target.ptah(c, apply...)
+
+			c.Assert(planned, qt.Contains, "-- WARNING: function public.title_of belongs to role")
+			c.Assert(target.ptah(c, apply...), qt.Contains, "Schema is synced, no changes to be made.")
+		})
+	}
+}

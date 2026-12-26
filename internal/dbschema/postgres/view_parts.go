@@ -28,38 +28,48 @@ func (r *Reader) readHeldState(ctx context.Context, schema *catalog.Database) er
 	return r.readViewParts(ctx, schema)
 }
 
-// readRoutineOwners records the role that owns each routine of schema. A
-// server that does not report one, as CockroachDB does not for every routine,
-// leaves the owner empty.
+// readRoutineOwners records the role that owns each routine of schema, and
+// whether this connection could give the routine back to it. The server checks
+// what [PostgreSQLWriter.OwnerTransfers] says of a view. A server that does not
+// report an owner, as CockroachDB does not for every routine, leaves it empty.
 func (r *Reader) readRoutineOwners(ctx context.Context, schema *catalog.Database) error {
 	if len(schema.Functions) == 0 {
 		return nil
 	}
 	const query = `
-		SELECT p.proname, pg_get_function_identity_arguments(p.oid), owner.rolname
+		SELECT p.proname, pg_get_function_identity_arguments(p.oid), owner.rolname,
+		       NOT (pg_has_role(current_user, owner.oid,
+		                CASE WHEN $2 AND current_setting('server_version_num')::integer >= 160000 THEN 'SET' ELSE 'MEMBER' END)
+		            AND ($2 AND connected.rolsuper OR has_schema_privilege(owner.rolname::text, n.oid, 'CREATE')))
 		FROM pg_proc p
 		JOIN pg_namespace n ON n.oid = p.pronamespace
 		JOIN pg_roles owner ON owner.oid = p.proowner
+		JOIN pg_roles connected ON connected.rolname = current_user
 		WHERE n.nspname = $1`
 	type routine struct{ schema, name, arguments string }
-	owners := make(map[routine]string, len(schema.Functions))
+	type held struct {
+		owner    string
+		withheld bool
+	}
+	owners := make(map[routine]held, len(schema.Functions))
 	for _, schemaName := range r.schemasToRead() {
 		if err := r.eachRow(ctx, query, schemaName, func(rows *sql.Rows) error {
-			held := routine{schema: r.outputSchema(schemaName)}
-			var owner string
-			if err := rows.Scan(&held.name, &held.arguments, &owner); err != nil {
+			found := routine{schema: r.outputSchema(schemaName)}
+			var owner held
+			if err := rows.Scan(&found.name, &found.arguments, &owner.owner, &owner.withheld); err != nil {
 				return err
 			}
-			owners[held] = owner
+			owners[found] = owner
 			return nil
-		}); err != nil {
+		}, r.dialect == platform.Postgres || r.dialect == platform.YugabyteDB); err != nil {
 			return fmt.Errorf("read routine owners in schema %q: %w", schemaName, err)
 		}
 	}
 	for i := range schema.Functions {
 		function := &schema.Functions[i]
 		if function.IdentityArguments != nil {
-			function.Owner = owners[routine{schema: function.Schema, name: function.Name, arguments: *function.IdentityArguments}]
+			owner := owners[routine{schema: function.Schema, name: function.Name, arguments: *function.IdentityArguments}]
+			function.Owner, function.OwnerWithheld = owner.owner, owner.withheld
 		}
 	}
 	return nil
@@ -311,10 +321,11 @@ func viewPart(view *catalog.ViewParts, kind catalog.ViewAttachmentKind, name str
 	return &view.Attached[at]
 }
 
-// eachRow runs query for one schema and calls visit for each row of its
-// answer. A result set that ends early is an error, not a short answer.
-func (r *Reader) eachRow(ctx context.Context, query, schemaName string, visit func(*sql.Rows) error) error {
-	rows, err := r.db.QueryContext(ctx, query, schemaName)
+// eachRow runs query for one schema, with any further arguments after it, and
+// calls visit for each row of its answer. A result set that ends early is an
+// error, not a short answer.
+func (r *Reader) eachRow(ctx context.Context, query, schemaName string, visit func(*sql.Rows) error, arguments ...any) error {
+	rows, err := r.db.QueryContext(ctx, query, append([]any{schemaName}, arguments...)...)
 	if err != nil {
 		return err
 	}

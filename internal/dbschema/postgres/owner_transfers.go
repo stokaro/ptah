@@ -109,7 +109,9 @@ func (w *PostgreSQLWriter) HeldRoles(ctx context.Context, role, privilege string
 // view that is its owner, its schema, and whether role holds CREATE on that
 // schema, which ALTER ... OWNER TO requires of the new owner on PostgreSQL and
 // on CockroachDB; the server reads the name as it reads it in the statement,
-// quotes, folding and search_path included. A publication is not a relation,
+// quotes, folding and search_path included. A routine is read from pg_proc the
+// same way, written being its name with its input types in parentheses. A
+// publication is not a relation,
 // and a table may share its name, so it is read from pg_publication: its
 // owner, and no schema. Its name is parsed as the server parses an
 // identifier, and cut to the server's identifier length as the server cuts
@@ -128,6 +130,12 @@ func (w *PostgreSQLWriter) Relation(ctx context.Context, kind, written, role str
 				pg_catalog.has_schema_privilege($2::text, c.relnamespace, 'CREATE')
 			FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 			WHERE c.oid = to_regclass($1::text)`, written, role,
+		).Scan(&relation.Owner, &relation.Schema, &relation.Creates)
+	case descriptor.OwnerKindFunction, descriptor.OwnerKindProcedure:
+		err = w.db.QueryRowContext(ctx, `SELECT pg_catalog.pg_get_userbyid(p.proowner), n.nspname,
+				pg_catalog.has_schema_privilege($2::text, p.pronamespace, 'CREATE')
+			FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+			WHERE p.oid = to_regprocedure($1::text)`, written, role,
 		).Scan(&relation.Owner, &relation.Schema, &relation.Creates)
 	case descriptor.OwnerKindPublication:
 		// parse_ident keeps a name of any length, and the cast to name cuts

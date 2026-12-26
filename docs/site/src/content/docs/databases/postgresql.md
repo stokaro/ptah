@@ -2262,6 +2262,13 @@ the views come after the last object the rebuild creates, since they can name
 one of them. A rule or a default that would hold a drop back leaves before the
 drops, with `DROP RULE` or `DROP DEFAULT`.
 
+PostgreSQL lets a role give a routine away only if it may `SET ROLE` to the new
+owner and the new owner has `CREATE` on the schema. Where it would refuse, an
+apply refuses the plan of a `SECURITY DEFINER` routine before it runs a
+statement, as it does for a view. A `SECURITY INVOKER` routine runs with the
+rights of its caller, so the plan leaves the statement out, and a `-- WARNING`
+line in the plan says that the routine will belong to the role that applies it.
+
 The object then holds the privileges it held before, and no others. A new
 object also gets what `ALTER DEFAULT PRIVILEGES` gives to every object the
 connected role creates, so the plan revokes what the old object did not hold.

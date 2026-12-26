@@ -72,6 +72,15 @@ func TestOwnerTransferError_Error(t *testing.T) {
 				`and "app" is not a member; run GRANT "Audit Team" TO "app", or declare the owner the materialized view should have, ` +
 				`one "app" may give it to; the dev database runs as app`,
 		},
+		{
+			name: "a routine, whose owner no schema declares",
+			err: &atlasschema.OwnerTransferError{Statement: `ALTER FUNCTION "f"(integer) OWNER TO "low"`, Kind: "FUNCTION", Role: "low",
+				Connected: "app", Privilege: "SET", Holds: true},
+			want: `ALTER FUNCTION "f"(integer) OWNER TO "low" gives the function to role "low", which connected role "app" may not give ` +
+				`an object to: the server requires the SET privilege on the new owner, and "app" lacks it; "low" owns the function now, ` +
+				`and the plan gives it back after it creates the function again; its body runs with the rights of that role, ` +
+				`so run GRANT "low" TO "app" WITH SET TRUE, or apply the plan as a role that may give the function back`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -649,13 +649,26 @@ func changedCreationPrivileges(diff *difftypes.SchemaDiff) []catalog.CreationPri
 // [takeHeldOwner]. It decides whose rights the body of a SECURITY DEFINER
 // routine runs with, so a routine that ran as a restricted role would
 // otherwise run as the role that applies the plan, for everyone who may
-// execute it.
+// execute it. Where the server would refuse the statement, an apply refuses the
+// plan of such a routine before it runs.
+//
+// A routine that runs with the rights of its caller gives nobody other rights
+// under another owner. So where the server would refuse the statement, the
+// plan leaves it out and says so, rather than stop a schema owner from
+// changing a column under a routine of somebody else.
 func createdRoutine(diff *difftypes.SchemaDiff, node *ast.CreateFunctionNode, held string, semantics identifier.Semantics) ([]ast.Node, []*ast.AlterOwnerNode) {
-	owner := heldRoutineOwner(diff, node.Kind, node.Name, held, semantics)
-	if owner == "" || owner == diff.ConnectedRole {
+	owner, found := heldRoutineOwnerRef(diff, node.Kind, node.Name, held, semantics)
+	if !found || owner.Owner == diff.ConnectedRole {
 		return []ast.Node{node}, nil
 	}
-	restored := ast.NewAlterOwner(routineObjectType(node.Kind), node.Name, owner)
+	kind := routineObjectType(node.Kind)
+	if owner.Withheld && !strings.EqualFold(node.Security, "DEFINER") {
+		return []ast.Node{ast.NewComment(fmt.Sprintf("WARNING: %s %s belongs to role %q, and the role that runs this plan may not give it back: "+
+			"it needs the right to SET ROLE to %q, and %q needs CREATE on the schema. The %s will belong to the role that runs this plan. "+
+			"It runs with the rights of its caller, so nobody gains access",
+			strings.ToLower(kind), node.Name, owner.Owner, owner.Owner, owner.Owner, strings.ToLower(kind))), node}, nil
+	}
+	restored := ast.NewAlterOwner(kind, node.Name, owner.Owner)
 	restored.Arguments, restored.Restored = routineargs.Signature(node.Parameters), true
 	return []ast.Node{node}, []*ast.AlterOwnerNode{restored}
 }
@@ -684,14 +697,19 @@ func (p *Planner) addedRoutine(diff *difftypes.SchemaDiff, fn schemamodel.Functi
 // heldRoutineOwner is the owner the read reported for the overload of the
 // routine named name that arguments identifies, empty where it reported none.
 func heldRoutineOwner(diff *difftypes.SchemaDiff, kind, name, arguments string, semantics identifier.Semantics) string {
+	owner, _ := heldRoutineOwnerRef(diff, kind, name, arguments, semantics)
+	return owner.Owner
+}
+
+func heldRoutineOwnerRef(diff *difftypes.SchemaDiff, kind, name, arguments string, semantics identifier.Semantics) (difftypes.OwnerRef, bool) {
 	for _, owner := range diff.CurrentOwners {
 		if (owner.Kind == descriptor.OwnerKindFunction || owner.Kind == descriptor.OwnerKindProcedure) &&
 			owner.Kind == routineObjectType(kind) && sameObject(owner.Name, name, semantics) &&
 			routineargs.InputTypes(owner.Arguments) == routineargs.InputTypes(arguments) {
-			return owner.Owner
+			return owner, true
 		}
 	}
-	return ""
+	return difftypes.OwnerRef{}, false
 }
 
 // publicExecuteWithheld reports whether default privileges take from PUBLIC the

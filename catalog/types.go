@@ -1966,11 +1966,15 @@ type Function struct {
 	// fact and no declaration: a plan that drops the routine and creates it
 	// again gives it back to this role, because the CREATE gives it to the
 	// role that runs the plan.
-	Owner      string `json:"-"`
-	Returns    string `json:"returns"`    // Return type (e.g., "VOID", "TEXT")
-	Language   string `json:"language"`   // Function language (e.g., "plpgsql", "sql")
-	Security   string `json:"security"`   // Security context (e.g., "DEFINER", "INVOKER")
-	Volatility string `json:"volatility"` // Function volatility (e.g., "STABLE", "IMMUTABLE", "VOLATILE")
+	Owner string `json:"-"`
+	// OwnerWithheld reports that the server would refuse to give the routine
+	// back to Owner through the connection that read it: the connection may
+	// not SET ROLE to Owner, or Owner holds no CREATE privilege on the schema.
+	OwnerWithheld bool   `json:"-"`
+	Returns       string `json:"returns"`    // Return type (e.g., "VOID", "TEXT")
+	Language      string `json:"language"`   // Function language (e.g., "plpgsql", "sql")
+	Security      string `json:"security"`   // Security context (e.g., "DEFINER", "INVOKER")
+	Volatility    string `json:"volatility"` // Function volatility (e.g., "STABLE", "IMMUTABLE", "VOLATILE")
 	// DataAccess is the SQL data access the routine states where its
 	// volatility does not imply it: NO SQL, CONTAINS SQL, READS SQL DATA or
 	// MODIFIES SQL DATA. Only the MySQL family reader sets it; empty means the

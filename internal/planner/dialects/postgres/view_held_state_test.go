@@ -30,6 +30,8 @@ type heldFacts struct {
 	// routineOwners is the owner of each routine, by its name and its argument
 	// list as the database reports it.
 	routineOwners map[string]string
+	// ownersWithheld says that the server would refuse to give a routine back.
+	ownersWithheld bool
 	// leftOut is the grants a selector took out of the description.
 	leftOut []catalog.Grant
 }
@@ -44,6 +46,7 @@ func planHeld(c *qt.C, live rebuildState, held heldFacts, declared rebuildState)
 	for i := range database.Functions {
 		function := &database.Functions[i]
 		function.Owner = held.routineOwners[function.Name+"("+*function.IdentityArguments+")"]
+		function.OwnerWithheld = held.ownersWithheld
 	}
 	semantics := identifier.ForDialect("postgres")
 	semantics.SearchPath = []string{"public"}
@@ -469,6 +472,39 @@ func TestViewRebuild_TakesOffAPartThatHoldsADropBack_HappyPath(t *testing.T) {
 		"CREATE VIEW \"item_twins\" AS\nSELECT id, sku FROM items",
 		"CREATE RULE to_twins", `ALTER VIEW "item_twins" ALTER COLUMN "sku" SET DEFAULT next_sku(NULL::item_skus)`, "CREATE RULE to_skus",
 	})
+}
+
+// TestViewRebuild_LeavesAnOwnerTheServerWouldRefuse_HappyPath pins a routine
+// whose owner the applying role may not name. Under another owner a routine
+// that runs with its caller's rights gives nobody more, so the plan goes on and
+// says what it leaves out. The body of a SECURITY DEFINER routine would run
+// with other rights, so its statement stays, for the apply to refuse.
+func TestViewRebuild_LeavesAnOwnerTheServerWouldRefuse_HappyPath(t *testing.T) {
+	const create = "CREATE FUNCTION \"sku_rows\"(s item_skus) RETURNS integer AS $$\nSELECT 1\n$$\nLANGUAGE sql "
+	for _, test := range []struct {
+		name, security string
+		want           []string
+	}{
+		{name: "SECURITY INVOKER", want: []string{
+			"-- WARNING: function sku_rows belongs to role \"low\", and the role that runs this plan may not give it back: " +
+				"it needs the right to SET ROLE to \"low\", and \"low\" needs CREATE on the schema. The function will belong to the role that runs this plan. " +
+				"It runs with the rights of its caller, so nobody gains access\n" + create + "STABLE",
+		}},
+		{name: "SECURITY DEFINER", security: "DEFINER", want: []string{create + "SECURITY DEFINER STABLE", `ALTER FUNCTION "sku_rows"(s item_skus) OWNER TO "low"`}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			routine := rebuildRoutine{name: "sku_rows", parameters: "s item_skus", identity: "s item_skus", returns: "integer", language: "sql", body: "SELECT 1", security: test.security}
+			public := rebuildGrant{role: "PUBLIC", privilege: "EXECUTE", objectType: "FUNCTION", object: "sku_rows", arguments: "s item_skus", implicit: true}
+			live := rebuildState{skuType: liveSKU, objects: []rebuildObject{itemSkus}, routines: []rebuildRoutine{routine}, grants: []rebuildGrant{public}, connected: "applier"}
+
+			got, err := planHeld(c, live, heldFacts{routineOwners: map[string]string{"sku_rows(s item_skus)": "low"}, ownersWithheld: true},
+				rebuildState{skuType: widenedSKU, objects: []rebuildObject{itemSkus}, routines: []rebuildRoutine{routine}})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, append([]string{`DROP FUNCTION "sku_rows"(s item_skus)`, dropItemSkus, widenSKU, createItemSkus}, test.want...))
+		})
+	}
 }
 
 // TestViewRebuild_TakesBackWhatDefaultPrivilegesGive_HappyPath pins the

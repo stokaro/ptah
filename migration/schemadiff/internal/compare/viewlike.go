@@ -250,6 +250,7 @@ func CurrentOwners(database *catalog.Database, target string) []difftypes.OwnerR
 		}
 		owners = append(owners, difftypes.OwnerRef{
 			Kind: kind, Name: catalog.QualifyTableName(routine.Schema, routine.Name), Arguments: *routine.IdentityArguments, Owner: routine.Owner,
+			Withheld: routine.OwnerWithheld,
 		})
 	}
 	return owners
