@@ -140,7 +140,8 @@ with a `_key` suffix, and the number is not sent: `migration.current_version_key
 way. An empty key names no migration.
 
 A span whose operation failed has an error status that carries the error
-message, and an `exception` event. A failed migration marks both its
+message, and an `exception` event. The message has the password of every
+database address the command opened replaced by `***`. A failed migration marks both its
 `ptah.migrate.apply` span and the `ptah.migrate.up` span above it.
 
 ## Configure the exporter

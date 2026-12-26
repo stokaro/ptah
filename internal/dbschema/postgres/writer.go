@@ -19,6 +19,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/dbreset"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/pgdefaultacl"
 	"ptah.run/internal/pgschemastate"
 	"ptah.run/internal/pgsystemschema"
@@ -200,7 +201,7 @@ func NewPostgreSQLWriterForRunnerWithCapabilities(
 // unquoted spelling folded to lower case says how to keep its case.
 func (w *PostgreSQLWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", sqlExpr, "args", args)
+		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
 		return nil
 	}
 	if w.db == nil {
@@ -250,7 +251,7 @@ func (w *PostgreSQLWriter) BeginTransaction(ctx context.Context) (catalog.Schema
 // case of a collation name the way [PostgreSQLWriter.ExecuteSQL] does.
 func (w *postgresTransactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", sqlExpr, "args", args)
+		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
 		return nil
 	}
 	w.mu.Lock()

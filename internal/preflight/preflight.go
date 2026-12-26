@@ -217,44 +217,58 @@ func (r Runner) runPostgresDump(ctx context.Context, opts Options) (Result, erro
 	if !isPostgresDumpDialect(opts.Dialect) {
 		return Result{}, fmt.Errorf("%s pre-flight pg_dump hook requires a PostgreSQL-compatible dialect, got %s", opts.Direction, opts.Dialect)
 	}
-	path, err := r.dumpPath(opts.PostgresDumpDir, ".dump", opts)
+	path, err := r.createDump(opts.PostgresDumpDir, ".dump", opts)
 	if err != nil {
 		return Result{}, err
 	}
 
 	args, extraEnv := postgresDumpCommand(opts.DatabaseURL, path)
-	output, err := r.CommandRunner.Run(ctx, "pg_dump", args, extraEnv)
-	output = sanitizeHookOutput(output, opts)
-	if err != nil {
-		return Result{}, hookError(opts.Direction, "pg_dump", err, output)
-	}
-	r.writeHookOutput("pg_dump", output)
-	return Result{Name: "pg_dump", Artifact: path}, nil
+	return r.runDump(ctx, opts, "pg_dump", path, args, extraEnv)
 }
 
 func (r Runner) runMySQLDump(ctx context.Context, opts Options) (Result, error) {
 	if !isMySQLDumpDialect(opts.Dialect) {
 		return Result{}, fmt.Errorf("%s pre-flight mysqldump hook requires MySQL or MariaDB dialect, got %s", opts.Direction, opts.Dialect)
 	}
-	path, err := r.dumpPath(opts.MySQLDumpDir, ".sql", opts)
+	server, err := mysqlDumpServer(opts.DatabaseURL)
+	if err != nil {
+		return Result{}, err
+	}
+	tlsArgs, err := r.mysqlDumpTLSArgs(ctx, opts, server)
+	if err != nil {
+		return Result{}, err
+	}
+	path, err := r.createDump(opts.MySQLDumpDir, ".sql", opts)
 	if err != nil {
 		return Result{}, err
 	}
 
-	args, extraEnv, err := mysqlDumpCommand(opts.DatabaseURL, path)
-	if err != nil {
-		return Result{}, err
-	}
-	output, err := r.CommandRunner.Run(ctx, "mysqldump", args, extraEnv)
-	output = sanitizeHookOutput(output, opts)
-	if err != nil {
-		return Result{}, hookError(opts.Direction, "mysqldump", err, output)
-	}
-	r.writeHookOutput("mysqldump", output)
-	return Result{Name: "mysqldump", Artifact: path}, nil
+	args, extraEnv := mysqlDumpCommand(server, tlsArgs, path)
+	return r.runDump(ctx, opts, mysqlDumpProgram, path, args, extraEnv)
 }
 
-func (r Runner) dumpPath(dir, ext string, opts Options) (string, error) {
+// runDump runs a backup program that writes to path. A program that fails
+// leaves a part of a backup, which restores a part of the database, so the file
+// is removed.
+func (r Runner) runDump(ctx context.Context, opts Options, program, path string, args, env []string) (Result, error) {
+	output, err := r.CommandRunner.Run(ctx, program, args, env)
+	output = sanitizeHookOutput(output, opts)
+	if err != nil {
+		failure := hookError(opts.Direction, program, err, output)
+		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			failure = errors.Join(failure, fmt.Errorf("the incomplete backup stays: %w", removeErr))
+		}
+		return Result{}, failure
+	}
+	r.writeHookOutput(program, output)
+	return Result{Name: program, Artifact: path}, nil
+}
+
+// createDump creates the empty file a backup program writes to, and returns its
+// path. The file holds every row of the database, so its owner alone can read
+// it, whatever the umask and the mode of the directory are: pg_dump and
+// mysqldump write into a file that exists and keep its mode.
+func (r Runner) createDump(dir, ext string, opts Options) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("%s pre-flight backup directory %s: %w", opts.Direction, dir, err)
 	}
@@ -264,7 +278,15 @@ func (r Runner) dumpPath(dir, ext string, opts Options) (string, error) {
 		r.Now().UTC().Format("20060102T150405.000000000Z"),
 		ext,
 	)
-	return filepath.Join(dir, name), nil
+	path := filepath.Join(dir, name)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", fmt.Errorf("%s pre-flight backup file: %w", opts.Direction, err)
+	}
+	if err := file.Close(); err != nil {
+		return "", fmt.Errorf("%s pre-flight backup file: %w", opts.Direction, err)
+	}
+	return path, nil
 }
 
 type webhookPayload struct {
@@ -499,33 +521,69 @@ func isMySQLDumpDialect(dialect string) bool {
 	}
 }
 
-// mysqlDumpCommand points mysqldump at the server and the database the
-// migration connects to. Both are read by atlasurl.ParseMySQLURL, which the
-// connection reads the URL with too, so the port and the host are the driver's
-// even where the URL leaves them out, and a socket URL reaches the socket
-// rather than a host named after its path.
-//
-// A URL with a CA bundle is refused: mysqldump is given no TLS settings, so it
-// would send the credentials to a server whose certificate nothing verified.
-func mysqlDumpCommand(dbURL, outputPath string) (args, env []string, err error) {
+// mysqlDumpProgram writes the backup of a MySQL-family database. The one on
+// PATH is MySQL's or MariaDB's, and the two spell their TLS options differently.
+const mysqlDumpProgram = "mysqldump"
+
+// mysqlDumpServer reads the server and the database the migration connects to.
+// atlasurl.ParseMySQLURL reads the URL of the connection too, so the port and
+// the host are the driver's even where the URL leaves them out, and a socket URL
+// reaches the socket rather than a host named after its path.
+func mysqlDumpServer(dbURL string) (atlasurl.MySQLURL, error) {
 	parsed, err := atlasurl.ParseMySQLURL(dbURL)
 	if err != nil {
-		return nil, nil, err
+		return atlasurl.MySQLURL{}, err
 	}
 	if parsed.Database() == "" {
-		return nil, nil, fmt.Errorf("mysqldump pre-flight hook requires a database name in %s", parsed.URL().Redacted())
+		return atlasurl.MySQLURL{}, fmt.Errorf("mysqldump pre-flight hook requires a database name in %s", parsed.URL().Redacted())
 	}
-	if parsed.CAFile() != "" {
-		return nil, nil, errors.New("the mysqldump pre-flight hook is given no TLS settings, and the database URL sets ssl-ca, " +
-			"so mysqldump would connect without verifying the server's certificate; remove the hook or ssl-ca")
-	}
+	return parsed, nil
+}
 
+// mysqlDumpTLSArgs holds mysqldump to the TLS the database URL demands, or
+// refuses the hook where the program on PATH cannot be held to it. Without
+// these options mysqldump verifies no certificate and continues in plaintext
+// when the server offers no TLS, so the password and the rows would reach a
+// server the migration itself refuses.
+func (r Runner) mysqlDumpTLSArgs(ctx context.Context, opts Options, server atlasurl.MySQLURL) ([]string, error) {
+	demand := server.TLS()
+	if demand == atlasurl.MySQLTLSOptional {
+		return nil, nil
+	}
+	if demand == atlasurl.MySQLTLSVerified && server.CAFile() == "" {
+		return nil, errors.New("the database URL verifies the server against the certificate authorities of the system, " +
+			"and mysqldump verifies it only against a file it is given; name the PEM file of the authorities with ssl-ca " +
+			"in the URL, such as ssl-ca=/etc/ssl/certs/ca-certificates.crt, or remove the hook")
+	}
+	version, err := r.CommandRunner.Run(ctx, mysqlDumpProgram, []string{"--version"}, nil)
+	if err != nil {
+		return nil, hookError(opts.Direction, mysqlDumpProgram, err, sanitizeHookOutput(version, opts))
+	}
+	mariaDB := strings.Contains(version, "MariaDB")
+	switch {
+	case demand == atlasurl.MySQLTLSVerified && mariaDB:
+		return []string{"--ssl", "--ssl-verify-server-cert", "--ssl-ca", server.CAFile()}, nil
+	case demand == atlasurl.MySQLTLSVerified:
+		return []string{"--ssl-mode=VERIFY_IDENTITY", "--ssl-ca", server.CAFile()}, nil
+	case mariaDB:
+		return nil, errors.New("the database URL refuses an unencrypted connection with tls=skip-verify, and the mysqldump on PATH " +
+			"is MariaDB's, which has no option for that and continues in plaintext when the server offers no TLS; " +
+			"verify the server with ssl-ca, use the mysqldump of MySQL, or remove the hook")
+	default:
+		return []string{"--ssl-mode=REQUIRED"}, nil
+	}
+}
+
+// mysqlDumpCommand points mysqldump at the server and the database the
+// migration connects to.
+func mysqlDumpCommand(parsed atlasurl.MySQLURL, tlsArgs []string, outputPath string) (args, env []string) {
 	args = []string{"--result-file", outputPath}
 	if host, port, tcp := parsed.HostPort(); tcp {
 		args = append(args, "--protocol=TCP", "--host", host, "--port", port)
 	} else {
 		args = append(args, "--protocol=SOCKET", "--socket", parsed.Address())
 	}
+	args = append(args, tlsArgs...)
 	if user := parsed.User(); user != "" {
 		args = append(args, "--user", user)
 	}
@@ -533,7 +591,7 @@ func mysqlDumpCommand(dbURL, outputPath string) (args, env []string, err error) 
 		env = append(env, "MYSQL_PWD="+password)
 	}
 	args = append(args, parsed.Database())
-	return args, env, nil
+	return args, env
 }
 
 func postgresDumpCommand(dbURL, outputPath string) (args, env []string) {

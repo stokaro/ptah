@@ -137,6 +137,7 @@ func run(cmd *cobra.Command, reference string, opts *options) error {
 		Version:          opts.version,
 		PlainHTTP:        opts.plainHTTP,
 		Backups:          opts.backups,
+		Dialect:          opts.dialect,
 		// The snapshot is read back with the vocabulary of the owners that
 		// loaded it, which is what its header may name.
 		CoverageVocabulary: owners.CoverageVocabulary(),

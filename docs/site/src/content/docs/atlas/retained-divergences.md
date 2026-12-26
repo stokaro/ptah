@@ -183,6 +183,7 @@ own measurement conditions.
 | [A column change a row does not fit, on a MySQL session without a strict mode](#a-column-change-a-row-does-not-fit-on-a-mysql-session-without-a-strict-mode) | runs the plan under a strict mode, so the server refuses the change, the row keeps its value, and the run exits `1` naming the column | applies the change, the server rewrites the row, and the run exits `0` |
 | [A drop that would remove an excluded object](#a-drop-that-would-remove-an-excluded-object) | refuses `schema apply` and `migrate diff`, and warns on `schema diff`, naming the object | drops the table or the database with the object in it (v1.4.0) |
 | [A type change that rounds stored values](#a-type-change-that-rounds-stored-values) | refuses a type change that rounds or cuts stored values while a row holds a value it would change, and names each column, unless `PTAH_ALLOW_VALUE_ROUNDING=1` | applies the change, the server rounds each value, and the run exits `0` |
+| [A statement marked `atlas:sensitive`](#a-statement-marked-atlassensitive) | runs it as written, and shows it with `***` in place of its values in every report, error and revision row | runs it, prints it in full, and stores it in full in `error_stmt` (v1.4.0) |
 | [A `primary_key` block label](#a-primary_key-block-label) | reads the label as the key's name, plans a rename where the server's name differs, and refuses a label or a SQL key name other than `PRIMARY` on MySQL and MariaDB | accepts the label and drops it, and applies a SQL key name as `PRIMARY` |
 
 ## A `--config` selection naming more than one file
@@ -796,11 +797,12 @@ ptah-compat                      SQL logic error: no such table: missing_table (
 
 The column carries the error the database answered with and nothing else — no
 Ptah-authored prefix, and no repetition of the statement, which the adjacent
-`error_stmt` column already holds in full. Where Ptah rewrote the database's
+`error_stmt` column already holds. Where Ptah rewrote the database's
 message, the column records the rewritten text: a role password the PostgreSQL
 writer took out of the server's message is recorded as `[secret]`, and a
 provider's failure is recorded with the outcome and reason the provider
-reported. `error_stmt` matches byte for byte, terminating semicolon included.
+reported. `error_stmt` matches byte for byte, terminating semicolon included,
+except for a statement [marked `atlas:sensitive`](#a-statement-marked-atlassensitive).
 A statement carrying bytes that are not valid UTF-8 is the exception: those
 bytes are recorded as `\xFF` escapes, because the revision table's text
 columns hold UTF-8 and the MySQL family refuses anything else.
@@ -2729,6 +2731,42 @@ lacks, and does not reproduce a defect.
 `integration/mysql_family_primary_key_name_e2e_test.go`
 
 **Tracking.** [`stokaro/ptah#7351`](https://github.com/stokaro/ptah/issues/7351)
+
+## A statement marked `atlas:sensitive`
+
+**Type.** Divergence: stricter, deliberately
+
+**Current boundary.** `-- atlas:sensitive` marks a statement that holds a
+secret, such as the password of a role. `ptah-compat` sends the statement as
+written, and writes `***` in place of everything from its first value to its
+last wherever it shows the statement: the reports of `migrate apply` and
+`migrate status` in every format, a dry run, the error line, and the `error` and
+`error_stmt` columns of the revision table. What a server quotes of the
+statement in its answer is hidden too. The names in front of the first value and
+the reason of a failure stay readable. A marked statement in which Ptah finds no
+value is shown by its first words alone. The rules for where the comment stands
+are under [Hide the values of a
+statement](../../versioned/apply/#hide-the-values-of-a-statement).
+
+Measured on 2026-12-26 with `migrate apply` on SQLite over a file with
+`-- atlas:txmode none`, whose marked statement breaks a check constraint:
+
+| Where | Pinned community binary v1.4.0 | `ptah-compat` |
+| --- | --- | --- |
+| report | `-> INSERT INTO "vault" VALUES ('bob', 's3cr%et/p@ss word', 0);` | `-> INSERT INTO "vault" VALUES (***);` |
+| error line | `executing statement "INSERT INTO \"vault\" VALUES ('bob', 's3cr%et/p@ss word', 0);"` | `executing statement "INSERT INTO \"vault\" VALUES (***);"` |
+| `error_stmt` | the statement in full | `INSERT INTO "vault" VALUES (***);` |
+
+Both exit `1`. The author marked the statement as a secret, and a job log or a
+JSON report is read by more people than the migration directory. A reader of
+`error_stmt` who needs the statement finds it in the file, by its version.
+`PTAH_ATLAS_STRICT_COMPAT=1` keeps the masking.
+
+**Evidence.** `cmd/ptah-compat/sensitive_statement_test.go`,
+`integration/atlascmd/migrate_apply_sensitive_statement_live_test.go`,
+`integration/atlasschema/migrations_server_details_e2e_test.go`
+
+**Tracking.** [`stokaro/ptah#8415`](https://github.com/stokaro/ptah/issues/8415)
 
 ## Not on this page
 

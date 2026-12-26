@@ -18,6 +18,8 @@ import (
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
+
+	"ptah.run/internal/httpguard"
 )
 
 const (
@@ -208,7 +210,7 @@ func (b *gcsBucket) send(ctx context.Context, method, target string, body []byte
 	}
 	response, err := b.client.Do(request)
 	if err != nil {
-		return nil, redactURLQueries(err)
+		return nil, httpguard.RedactError(err)
 	}
 	if response.StatusCode >= 200 && response.StatusCode < 300 {
 		return response, nil

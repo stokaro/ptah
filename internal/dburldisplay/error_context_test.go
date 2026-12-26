@@ -89,3 +89,79 @@ func TestRecordedSecretRedaction(t *testing.T) {
 		})
 	}
 }
+
+// An address a person typed is hidden in a later error whichever way it was
+// given, and an argument that is none leaves the errors as they are.
+func TestRecordErrorArguments(t *testing.T) {
+	tests := []struct {
+		name string
+		arg  string
+		text string
+		want string
+	}{
+		{name: "a URL", arg: "postgres://bob:s3cr%et/p@ss word@db/app", text: `got "postgres://bob:s3cr%et/p@ss word@db/app"`, want: `got "postgres://bob:***@db/app"`},
+		{name: "a flag with its value", arg: "--url=postgres://bob:s3cr@et@db/app", text: "got postgres://bob:s3cr@et@db/app", want: "got postgres://bob:***@db/app"},
+		{name: "a shorthand with its value", arg: "-upostgres://bob:s3cr#et@db/app", text: "unknown shorthand flag: 'u' in -upostgres://bob:s3cr#et@db/app", want: "unknown shorthand flag: 'u' in -upostgres://bob:***@db/app"},
+		{name: "a DSN as a flag's value", arg: "--url=bob:s3cr/et@tcp(db)/app", text: "got bob:s3cr/et@tcp(db)/app", want: "got bob:***@tcp(db)/app"},
+		{name: "a URL without its scheme", arg: "bob:s3cret@db:5432/app", text: "got bob:s3cret@db:5432/app", want: "got bob:***@db:5432/app"},
+		{name: "an assignment", arg: "DATABASE_URL=postgres://bob:s3cret@db/app", text: "got DATABASE_URL=postgres://bob:s3cret@db/app", want: "got DATABASE_URL=postgres://bob:***@db/app"},
+		{name: "a keyword/value string", arg: "host=db user=bob password=s3cret", text: "got host=db user=bob password=s3cret", want: "got host=db user=bob password=***"},
+		{name: "an assignment of a DSN", arg: "DATABASE_URL=bob:s3cr%et/p@ss@tcp(db:3306)/app", text: "got DATABASE_URL=bob:s3cr%et/p@ss@tcp(db:3306)/app", want: "got DATABASE_URL=bob:***@tcp(db:3306)/app"},
+		{name: "an assignment of a URL without its scheme", arg: "DATABASE_URL=bob:s3cret@db:5432/app", text: "got bob:s3cret@db:5432/app", want: "got bob:***@db:5432/app"},
+		{name: "an assignment as a flag's value", arg: "--var=dsn=bob:s3cret@tcp(db)/app", text: "got dsn=bob:s3cret@tcp(db)/app", want: "got dsn=bob:***@tcp(db)/app"},
+		{name: "a DSN glued to a shorthand", arg: "-ubob:s3cr=et@tcp(db)/app?parseTime=true", text: "in -ubob:s3cr=et@tcp(db)/app", want: "in -ubob:***@tcp(db)/app"},
+		{name: "a DSN with an assignment's shape in it", arg: "bob:s3cr=et@tcp(db)/app", text: "got bob:s3cr=et@tcp(db)/app", want: "got bob:***@tcp(db)/app"},
+		{name: "a registry password with a slash", arg: "oci://bob:s3cr/et@ghcr.io/acme/app", text: "got oci://bob:s3cr/et@ghcr.io/acme/app", want: "got oci://bob:***@ghcr.io/acme/app"},
+		{name: "a registry password before a digest", arg: "oci://bob:s3cret@ghcr.io/acme/app@" + digest, text: "got oci://bob:s3cret@ghcr.io/acme/app@" + digest, want: "got oci://bob:***@ghcr.io/acme/app@" + digest},
+		{name: "a web address with a path and a token", arg: "https://localhost:5009/a@b/schema.sql?token=s3cret", text: "got /a@b/schema.sql?token=s3cret", want: "got /a@b/schema.sql?token=***"},
+		{name: "a database password that starts as a port", arg: "postgres://bob:12/34567@db/app", text: "no database 34567@db/app", want: "no database ***@db/app"},
+		{name: "a database behind a socket", arg: "mysql+unix://bob:12/34567@/run/s.sock", text: "got 12/34567", want: "got ***"},
+		{name: "a scheme without its colon", arg: "oci//bob:s3cr%et@ghcr.io/acme", text: "got oci//bob:s3cr%et@ghcr.io/acme", want: "got oci//bob:***@ghcr.io/acme"},
+		{name: "an assignment of a word", arg: "key=backend", text: "no backend here", want: "no backend here"},
+		{name: "a digest", arg: "app:1.2.30@sha256:0123456789abcdef", text: "no 1.2.30 here", want: "no 1.2.30 here"},
+		{name: "an SSH address", arg: "git@github.com:acme/project.git@v1", text: "no acme/project.git here", want: "no acme/project.git here"},
+		{name: "a file URL", arg: "file://migrations@2/a:b", text: "no migrations@2/a:b", want: "no migrations@2/a:b"},
+		{name: "a flag alone", arg: "--url", text: "no --url", want: "no --url"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			ctx := dburldisplay.WithErrorRedaction(t.Context())
+
+			dburldisplay.RecordErrorArguments(ctx, []string{"up", test.arg})
+
+			c.Assert(dburldisplay.RedactRecordedText(ctx, test.text), qt.Equals, test.want)
+		})
+	}
+}
+
+// digest pins an artifact as a registry writes it.
+const digest = "sha256:0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f"
+
+// The path of an artifact, a file or a web page is no password, so a later
+// message that holds a word of it keeps the word.
+func TestRecordErrorArguments_KeepsAPath(t *testing.T) {
+	arguments := []string{
+		"oci://localhost:5009/acme/app@" + digest,
+		"oci://ghcr.io/acme/app:v1@" + digest,
+		"--from=oci://localhost:5009/acme/app:v1@" + digest,
+		"localhost:5009/acme/app@" + digest,
+		"https://localhost:5009/a@b/schema.sql",
+		"https://bob@host/a:b@c/schema.sql",
+		"file:///tmp/a:b@c/x.sql",
+		"s3://bucket/k:ey@v1",
+		"atlas://acme/app:v1@prod",
+	}
+	for _, argument := range arguments {
+		t.Run(argument, func(t *testing.T) {
+			c := qt.New(t)
+			ctx := dburldisplay.WithErrorRedaction(t.Context())
+
+			dburldisplay.RecordErrorArguments(ctx, []string{"pull", argument})
+
+			for _, text := range []string{"got " + argument, "no such table: acme.orders", "column app:b", "b@c/x.sql and ey@v1 and 5009"} {
+				c.Assert(dburldisplay.RedactRecordedText(ctx, text), qt.Equals, text)
+			}
+		})
+	}
+}

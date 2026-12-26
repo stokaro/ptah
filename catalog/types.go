@@ -1616,7 +1616,8 @@ type ServerInfo struct {
 	// the obvious thing to do with a ServerInfo, and it must not write the
 	// database password into whatever the caller does with the bytes. Marshal
 	// [ServerInfo.RedactedURL] instead -- it names the same target with the
-	// secrets removed (stokaro/ptah#2246).
+	// secrets removed (stokaro/ptah#2246). fmt and log/slog show the redacted
+	// address in its place, by [ServerInfo.Format] and [ServerInfo.LogValue].
 	URL string `json:"-"`
 
 	// RedactedURL is URL with every secret it carries replaced, suitable for a

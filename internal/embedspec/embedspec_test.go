@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/internal/embedcatchup"
 	"ptah.run/internal/embedgen"
+	"ptah.run/internal/embedprovider"
 	"ptah.run/internal/embedspec"
 )
 
@@ -157,8 +158,8 @@ func TestParse_RefusesAnEnumeratedValueThisBuildDoesNotAct(t *testing.T) {
 		{
 			name:     "a credential that is a value rather than a reference",
 			document: withField("credential: not-a-reference"),
-			want: `spec.yaml: unsupported credential reference scheme: ` +
-				`"not-a-reference" is not scheme:locator, such as env:NAME or file:/path`,
+			want: `spec.yaml: model.credential: unsupported credential reference scheme: the value is not ` +
+				`env:NAME or file:/path; it is not repeated here, because it can be the credential itself`,
 		},
 	}
 	for _, test := range tests {
@@ -168,6 +169,36 @@ func TestParse_RefusesAnEnumeratedValueThisBuildDoesNotAct(t *testing.T) {
 			_, err := embedspec.Parse([]byte(test.document), "spec.yaml")
 
 			c.Assert(err, qt.ErrorMatches, test.want)
+		})
+	}
+}
+
+// A key pasted into the field is refused, and the error, which can reach a job
+// log, holds no part of it.
+func TestParse_RefusesACredentialWithoutRepeatingIt(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		parts []string
+		want  string
+	}{
+		{name: "a key", value: "Zq7KpXk9Lm", parts: []string{"Zq7K", "k9Lm"}, want: `.*the value is not env:NAME or file:/path.*`},
+		{name: "reserved characters", value: "Zq7K%x/p@ss k9Lm", parts: []string{"Zq7K", "p@ss", "k9Lm"}, want: `.*the value is not env:NAME or file:/path.*`},
+		{name: "a colon", value: "Zq7K:k9Lm", parts: []string{"Zq7K", "k9Lm"}, want: `.*the value is not env:NAME or file:/path.*`},
+		{name: "a scheme alone", value: "file:", want: `.*file: names nothing; write env:NAME or file:/path`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			document := replaceOnce(complete, "credential: env:PTAH_EMBED_TOKEN", "credential: '"+test.value+"'")
+
+			_, err := embedspec.Parse([]byte(document), "spec.yaml")
+
+			c.Assert(err, qt.ErrorIs, embedprovider.ErrCredentialScheme)
+			c.Assert(err, qt.ErrorMatches, `spec\.yaml: model\.credential: `+test.want)
+			for _, part := range test.parts {
+				c.Assert(err.Error(), qt.Not(qt.Contains), part)
+			}
 		})
 	}
 }

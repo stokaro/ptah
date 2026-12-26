@@ -4,6 +4,7 @@ package dbtest_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -401,6 +402,41 @@ func TestProfile_ALockIsTrackedThroughTheTransaction(t *testing.T) {
 			}), qt.IsTrue, qt.Commentf("seen during %v", held.SeenDuring))
 		})
 	}
+}
+
+// TestProfile_ASensitiveStatementIsReportedWithoutItsValues profiles a
+// migration that marks a statement `-- atlas:sensitive`. The profile names each
+// statement it timed, and shows the marked one without its value in the text
+// and in the JSON document.
+func TestProfile_ASensitiveStatementIsReportedWithoutItsValues(t *testing.T) {
+	c := qt.New(t)
+	migrations := t.TempDir()
+	writeMigration(c, migrations, "0000000001_table.up.sql", "CREATE TABLE vault (word text);\n")
+	writeMigration(c, migrations, "0000000001_table.down.sql", "DROP TABLE vault;\n")
+	writeMigration(c, migrations, "0000000002_word.up.sql",
+		"-- atlas:sensitive\nINSERT INTO vault VALUES ('s3cr%et/p@ss word');\nSELECT 1;\n")
+	writeMigration(c, migrations, "0000000002_word.down.sql", "DELETE FROM vault;\n")
+
+	report, err := dbtest.RunMigrationTest(context.Background(), dbtest.Options{
+		Runtime:       must.Must(builtin.New()),
+		DBURL:         dbtarget.URL(c, dbtarget.PostgreSQL),
+		MigrationsDir: migrations,
+		Profile:       &dbtest.ProfileOptions{},
+		Cases: []dbtest.Case{{Name: "word", Steps: []dbtest.Step{
+			{Name: "baseline", MigrateTo: "1"},
+			{Name: "change", MigrateTo: "2", Profile: true},
+		}}},
+	})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("report: %s", report.Text()))
+	statements := report.Cases[0].Profile.Steps[0].Statements
+	c.Assert(statements, qt.HasLen, 2)
+	c.Assert(statements[0].Statement, qt.Equals, "INSERT INTO vault VALUES (***)")
+	c.Assert(statements[1].Statement, qt.Equals, "SELECT 1")
+	document, err := json.Marshal(report)
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Text()+string(document), qt.Not(qt.Contains), "s3cr")
 }
 
 // TestProfile_ALockAStepLeavesHeldIsReportedAfterItsStatement runs a step
