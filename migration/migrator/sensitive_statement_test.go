@@ -219,7 +219,7 @@ func TestMigrateUp_ReadsTheMarksOfAFileOnce(t *testing.T) {
 func allocatedByARun(c *qt.C, head string, count int) uint64 {
 	c.Helper()
 	body := "CREATE TABLE VAULT (WORD TEXT, N INTEGER);\n" + head +
-		strings.Repeat("INSERT INTO VAULT VALUES ('A WORD OF THE FILE', 1);\n", count)
+		strings.Repeat("INSERT INTO VAULT VALUES ('"+strings.Repeat("A WORD OF THE FILE ", 20)+"', 1);\n", count)
 	directory := fstest.MapFS{"1_vault.up.sql": {Data: []byte(body)}, "1_vault.down.sql": {Data: []byte("DROP TABLE VAULT;\n")}}
 	mig, err := migrator.NewFSMigrator(memoryConnection(c), directory)
 	c.Assert(err, qt.IsNil)

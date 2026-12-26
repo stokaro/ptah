@@ -42,7 +42,10 @@ func refuseSecrets(snapshot fs.FS, checks []byte, dialect string) error {
 	blocks := file.Body.(*hclsyntax.Body).Blocks
 	queries := holdsClickHouse(blocks, dialect)
 	for _, block := range blocks {
-		if place := secretIn(block, queries); place != "" {
+		if block.Type != "table" && !queries {
+			continue
+		}
+		if place := secretIn(block); place != "" {
 			return refusedSecret(place, strings.Join(append([]string{block.Type}, quoted(block.Labels)...), " "))
 		}
 	}
@@ -89,9 +92,9 @@ func quoted(labels []string) []string {
 }
 
 // secretIn returns the first place in block that holds a secret, or "": in the
-// engine of a table, in what the table says for ClickHouse, and, when queries is
-// true, in the query of a view.
-func secretIn(block *hclsyntax.Block, queries bool) string {
+// engine of a table, in what the table says for ClickHouse, or in the query of a
+// view.
+func secretIn(block *hclsyntax.Block) string {
 	switch block.Type {
 	case "table":
 		if place := chsecret.Find(textOf(block.Body.Attributes["engine"])); place != "" {
@@ -108,9 +111,7 @@ func secretIn(block *hclsyntax.Block, queries bool) string {
 			}
 		}
 	case "view", "materialized":
-		if queries {
-			return chsecret.Find(textOf(block.Body.Attributes["as"]))
-		}
+		return chsecret.Find(textOf(block.Body.Attributes["as"]))
 	}
 	return ""
 }
