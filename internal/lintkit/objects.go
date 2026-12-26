@@ -71,11 +71,15 @@ func ObjectsOf(dialect string, statements []ObjectStatement) Objects {
 			kept: make(map[int]Kept), kinds: make(map[int]string), reaching: make(map[int]string), unclear: make(map[int]bool),
 		},
 	}
+	moves := 0
 	for i, statement := range statements {
+		if MovesSessionSchema(statement.Words) {
+			moves++
+		}
 		if statement.Partial {
 			continue
 		}
-		words := newObjectReader(dialect, statement.Statement)
+		words := newObjectReader(dialect, statement.Statement, moves)
 		if dropped, ok := words.drop(); ok {
 			reader.drop(i, dropped)
 		} else if created, ok := words.create(); ok {
@@ -127,9 +131,8 @@ type objectsReader struct {
 
 // madeObject is an object the statement at index created.
 type madeObject struct {
-	index     int
-	object    namedObject
-	temporary bool
+	index  int
+	object namedObject
 }
 
 // pendingDrops are dropped objects of one name, and the creates that may bring
@@ -175,7 +178,7 @@ func (r *objectsReader) drop(index int, dropped objectDrop) {
 func (r *objectsReader) takeCreated(index int, object namedObject) bool {
 	name := lastPart(object)
 	at := slices.IndexFunc(r.created[name], func(made madeObject) bool {
-		return object.drops(made.object) && (!made.temporary || len(object.parts) == 1 || object.temporary) &&
+		return object.drops(made.object) &&
 			r.statements[made.index].RunsWith(*r.statements[index].Statement) &&
 			(!object.hasArguments || object.arguments == made.object.arguments)
 	})
@@ -191,7 +194,7 @@ func (r *objectsReader) takeCreated(index int, object namedObject) bool {
 func (r *objectsReader) create(index int, created objectCreate) {
 	name := lastPart(created.object)
 	restores := false
-	if pending := r.pending[name]; pending != nil && !created.kind.stores && !created.temporary {
+	if pending := r.pending[name]; pending != nil && !created.kind.stores && !created.object.temporary {
 		for i := range pending.drops {
 			dropped := &pending.drops[i]
 			if dropped.object.drops(created.object) && r.statements[index].RunsWith(*r.statements[dropped.index].Statement) {
@@ -202,7 +205,7 @@ func (r *objectsReader) create(index int, created objectCreate) {
 		r.settle(pending)
 	}
 	if created.surelyNew && !restores {
-		r.created[name] = append(r.created[name], madeObject{index: index, object: created.object, temporary: created.temporary})
+		r.created[name] = append(r.created[name], madeObject{index: index, object: created.object})
 	}
 }
 

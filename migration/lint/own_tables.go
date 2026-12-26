@@ -22,6 +22,9 @@ type ownTables struct {
 	// moves into place holds the rows of the table the rebuild drops, so it is
 	// not the file's own.
 	swaps map[int]bool
+	// moves is, for each statement, how many statements up to it changed the
+	// schema a bare name is looked up in.
+	moves []int
 }
 
 // ownSpan is a stretch of a file in which name means a table the file made:
@@ -34,8 +37,6 @@ type ownSpan struct {
 	created bool
 	after   int
 	until   int
-	// bareUntil is until for a name without a schema.
-	bareUntil int
 	// makers are the statements that made the table and moved it to name. One
 	// in a branch may not have run where a later statement does.
 	makers []int
@@ -55,7 +56,7 @@ func (f *File) ownsTable(index int, ref lintkit.TableReference) bool {
 	if f.own == nil {
 		f.own = ownTablesOf(f)
 	}
-	_, owned := f.own.at(f, index, name)
+	_, owned := f.own.at(f, index, f.own.name(f, index, ref))
 	return owned
 }
 
@@ -70,33 +71,38 @@ func (f *File) introducesName(index int, ref lintkit.TableReference) bool {
 	if f.own == nil {
 		return false
 	}
-	_, introduced := f.own.find(lintkit.TableNameOf(f.dialect, ref), func(span *ownSpan) bool {
+	_, introduced := f.own.find(f.own.name(f, index, ref), func(span *ownSpan) bool {
 		return span.created && span.after < index
 	}, f, index)
 	return introduced
+}
+
+// name is what the statement at index means by ref.
+func (t *ownTables) name(file *File, index int, ref lintkit.TableReference) lintkit.TableName {
+	return lintkit.TableNameOf(file.dialect, ref).Behind(t.moves[index])
 }
 
 // at returns the span that covers name where the statement at index runs. A
 // statement that renames tables asks again behind each name it moved, and gets
 // what the name means by then.
 func (t *ownTables) at(file *File, index int, name lintkit.TableName) (*ownSpan, bool) {
-	return t.find(name, func(span *ownSpan) bool { return span.after < index && index <= span.last(name) }, file, index)
+	return t.find(name, func(span *ownSpan) bool { return span.after < index && index <= span.until }, file, index)
 }
 
 // now is [ownTables.at] behind what the statement at index did so far.
 func (t *ownTables) now(file *File, index int, name lintkit.TableName) (*ownSpan, bool) {
-	return t.find(name, func(span *ownSpan) bool { return index < span.last(name) }, file, index)
+	return t.find(name, func(span *ownSpan) bool { return index < span.until }, file, index)
 }
 
-// find returns the span that covers holds for, among those that mean name in
-// every run of the statement at index.
+// find returns the span that covers holds for, among those that surely mean name
+// in every run of the statement at index.
 func (t *ownTables) find(name lintkit.TableName, covers func(*ownSpan) bool, file *File, index int) (*ownSpan, bool) {
 	if name.IsZero() {
 		return nil, false
 	}
 	spans := t.spans[name.Last()]
 	at := slices.IndexFunc(spans, func(span ownSpan) bool {
-		return covers(&span) && span.reachedBy(name) && !slices.ContainsFunc(span.makers, func(maker int) bool {
+		return covers(&span) && span.is(name) && !slices.ContainsFunc(span.makers, func(maker int) bool {
 			return maker != index && !file.Statements[maker].runsWith(&file.Statements[index])
 		})
 	})
@@ -106,26 +112,35 @@ func (t *ownTables) find(name lintkit.TableName, covers func(*ownSpan) bool, fil
 	return &spans[at], true
 }
 
-// last is the last statement in which name means the table.
-func (s *ownSpan) last(name lintkit.TableName) int {
-	if name.Qualified() {
-		return s.until
+// is reports whether a statement that names name surely reaches the table.
+func (s *ownSpan) is(name lintkit.TableName) bool {
+	if s.temporary {
+		return name.IsTemporary(s.name)
 	}
-	return min(s.until, s.bareUntil)
+	return name.Is(s.name)
 }
 
-// reachedBy reports whether a statement that names name reaches the table. A
+// mayBe reports whether a statement that names name may reach the table. A
 // temporary one hides a table of the schema from a bare name alone, or from the
 // qualified name MySQL creates it under.
-func (s *ownSpan) reachedBy(name lintkit.TableName) bool {
-	return s.name.Same(name) && (!s.temporary || !name.Qualified() || name.Temporary() || s.name.Qualified())
+func (s *ownSpan) mayBe(name lintkit.TableName) bool {
+	return s.name.MayBe(name) && (!s.temporary || !name.Qualified() || name.Temporary() || s.name.Qualified())
 }
 
 // ownTablesOf reads the statements of file in order.
 func ownTablesOf(file *File) *ownTables {
-	tables := &ownTables{spans: make(map[string][]ownSpan), swaps: fileRebuilds(file).Renames}
+	tables := &ownTables{
+		spans: make(map[string][]ownSpan),
+		swaps: fileRebuilds(file).Renames,
+		moves: make([]int, len(file.Statements)),
+	}
+	moves := 0
 	for i := range file.Statements {
 		stmt := &file.Statements[i]
+		if lintkit.MovesSessionSchema(stmt.Words) {
+			moves++
+		}
+		tables.moves[i] = moves
 		if len(stmt.Words) == 0 {
 			continue
 		}
@@ -150,8 +165,8 @@ func (t *ownTables) read(file *File, index int) {
 	case "SELECT", "WITH":
 		// In a block SELECT ... INTO sets a variable.
 		if !stmt.carried {
-			name, temporary := selectedInto(file.dialect, stmt)
-			t.open(ownSpan{name: name, temporary: temporary, created: true, after: index, makers: []int{index}})
+			table, temporary := selectedInto(stmt)
+			t.open(ownSpan{name: t.name(file, index, table), temporary: temporary, created: true, after: index, makers: []int{index}})
 		}
 	case "DROP":
 		t.drop(file, index)
@@ -162,8 +177,10 @@ func (t *ownTables) read(file *File, index int) {
 			t.exchange(file, index, a, b)
 		}
 	}
-	if movesSessionSchema(w) {
-		t.forgetUnqualified(index)
+	for _, link := range linkedTables(stmt) {
+		if _, owned := t.now(file, index, t.name(file, index, link.table)); !owned {
+			t.end(index, t.name(file, index, link.parent))
+		}
 	}
 }
 
@@ -172,10 +189,10 @@ func (t *ownTables) read(file *File, index int) {
 func (t *ownTables) create(file *File, index int) {
 	stmt := &file.Statements[index]
 	if ref, replaces := replacedTableRef(stmt.Words, stmt.sourceWords); replaces {
-		t.open(ownSpan{name: lintkit.TableNameOf(file.dialect, ref), after: index, makers: []int{index}})
+		t.open(ownSpan{name: t.name(file, index, ref), after: index, makers: []int{index}})
 		return
 	}
-	name := lintkit.TableNameOf(file.dialect, lintkit.CreatedTable(stmt.Words, stmt.sourceWords))
+	name := t.name(file, index, lintkit.CreatedTable(stmt.Words, stmt.sourceWords))
 	if name.IsZero() {
 		return
 	}
@@ -197,7 +214,7 @@ func (t *ownTables) open(span ownSpan) {
 	if span.name.IsZero() {
 		return
 	}
-	span.until, span.bareUntil = math.MaxInt, math.MaxInt
+	span.until = math.MaxInt
 	t.spans[span.name.Last()] = append(t.spans[span.name.Last()], span)
 }
 
@@ -215,10 +232,10 @@ func (t *ownTables) drop(file *File, index int) {
 	}
 	dropped, _ := lintkit.DroppedTables(w, source)
 	for _, ref := range dropped {
-		name := lintkit.TableNameOf(file.dialect, ref)
+		name := t.name(file, index, ref)
 		spans := t.spans[name.Last()]
 		for i := range spans {
-			if spans[i].temporary && spans[i].reachedBy(name) {
+			if spans[i].temporary && spans[i].mayBe(name) {
 				spans[i].until = min(spans[i].until, index)
 			}
 		}
@@ -227,7 +244,7 @@ func (t *ownTables) drop(file *File, index int) {
 
 // selectedInto is the table a SELECT ... INTO makes, which fails where the table
 // is there, and whether it is a temporary one.
-func selectedInto(dialect string, stmt *Statement) (name lintkit.TableName, temporary bool) {
+func selectedInto(stmt *Statement) (table lintkit.TableReference, temporary bool) {
 	depth := 0
 	for at, word := range stmt.Words {
 		switch word {
@@ -237,17 +254,17 @@ func selectedInto(dialect string, stmt *Statement) (name lintkit.TableName, temp
 			depth--
 		case "INSERT", "MERGE":
 			if depth == 0 {
-				return name, false
+				return table, false
 			}
 		case "INTO":
 			if depth == 0 {
 				named := skipWords(stmt.Words, at+1, "TEMPORARY", "TEMP", "UNLOGGED", "TABLE")
-				table, _ := lintkit.TableRefAt(stmt.Words, stmt.sourceWords, named)
-				return lintkit.TableNameOf(dialect, table), named > at+1 && strings.HasPrefix(stmt.Words[at+1], "TEMP")
+				table, _ = lintkit.TableRefAt(stmt.Words, stmt.sourceWords, named)
+				return table, named > at+1 && strings.HasPrefix(stmt.Words[at+1], "TEMP")
 			}
 		}
 	}
-	return name, false
+	return table, false
 }
 
 // skipWords returns the first index from at whose word is none of words.
@@ -272,32 +289,28 @@ func (t *ownTables) move(file *File, index int) {
 	}
 	for _, move := range moves {
 		var makers []int
-		span, owned := t.now(file, index, move.from)
+		from, to := move.from.Behind(t.moves[index]), move.to.Behind(t.moves[index])
+		span, owned := t.now(file, index, from)
 		temporary := owned && span.temporary
 		if owned {
 			makers = append(slices.Clone(span.makers), index)
 		}
-		t.end(index, move.from)
-		t.end(index, move.to)
+		t.end(index, from)
+		t.end(index, to)
 		if owned && !t.swaps[index] {
-			t.open(ownSpan{name: move.to, temporary: temporary, after: index, makers: makers})
-		}
-	}
-	if attached, parent, ok := attachedPartition(file.dialect, stmt); ok {
-		if _, owned := t.at(file, index, attached); !owned {
-			t.end(index, parent)
+			t.open(ownSpan{name: to, temporary: temporary, after: index, makers: makers})
 		}
 	}
 }
 
-// end stops every span name reaches at the statement at index.
+// end stops every span name may mean at the statement at index.
 func (t *ownTables) end(index int, name lintkit.TableName) {
 	if name.IsZero() {
 		return
 	}
 	spans := t.spans[name.Last()]
 	for i := range spans {
-		if spans[i].reachedBy(name) {
+		if spans[i].mayBe(name) {
 			spans[i].until = min(spans[i].until, index)
 		}
 	}
@@ -307,7 +320,7 @@ func (t *ownTables) end(index int, name lintkit.TableName) {
 // copy, fills it and swaps it in, so the DROP TABLE that ends it names the old
 // table and its rows.
 func (t *ownTables) exchange(file *File, index int, a, b lintkit.TableReference) {
-	first, second := lintkit.TableNameOf(file.dialect, a), lintkit.TableNameOf(file.dialect, b)
+	first, second := t.name(file, index, a), t.name(file, index, b)
 	_, ownsFirst := t.at(file, index, first)
 	_, ownsSecond := t.at(file, index, second)
 	t.end(index, first)
@@ -320,41 +333,12 @@ func (t *ownTables) exchange(file *File, index int, a, b lintkit.TableReference)
 	}
 }
 
-// forgetUnqualified ends what each name without a schema means, behind a
-// statement that changes the schema such a name is looked up in.
-func (t *ownTables) forgetUnqualified(index int) {
-	for _, spans := range t.spans {
-		for i := range spans {
-			if !spans[i].temporary {
-				spans[i].bareUntil = min(spans[i].bareUntil, index)
-			}
-		}
-	}
-}
-
 // forgetAll ends every span.
 func (t *ownTables) forgetAll(index int) {
 	for _, spans := range t.spans {
 		for i := range spans {
 			spans[i].until = min(spans[i].until, index)
 		}
-	}
-}
-
-// movesSessionSchema reports a statement that changes the schema or the
-// database a name without one is looked up in.
-func movesSessionSchema(w []string) bool {
-	switch w[0] {
-	case "USE":
-		return true
-	case "SET", "RESET":
-		return lintkit.ContainsWord(w, "SEARCH_PATH") || lintkit.HasWordPrefix(w, "SET", "SCHEMA")
-	case "ALTER":
-		return lintkit.HasWordPrefix(w, "ALTER", "SESSION") && lintkit.ContainsWord(w, "CURRENT_SCHEMA")
-	case "SELECT":
-		return lintkit.ContainsWord(w, "SET_CONFIG")
-	default:
-		return false
 	}
 }
 
@@ -428,7 +412,11 @@ func alteredTableMoves(dialect string, stmt *Statement) ([]tableMove, bool) {
 		if table.IsZero() || to.Normalized == "" {
 			return nil, false
 		}
-		moves = append(moves, tableMove{from: table, to: table.Renamed(lintkit.TableNameOf(dialect, to))})
+		renamed := table.Renamed(lintkit.TableNameOf(dialect, to))
+		if renamed.IsZero() {
+			return nil, false
+		}
+		moves = append(moves, tableMove{from: table, to: renamed})
 	}
 	return moves, true
 }
@@ -470,22 +458,58 @@ func transferredTable(dialect string, w, source []string) ([]tableMove, bool) {
 	return []tableMove{{from: from, to: from.InSchema(lintkit.TableNameOf(dialect, schema))}}, true
 }
 
-// attachedPartition reads PostgreSQL's ALTER TABLE parent ATTACH PARTITION t.
-// ClickHouse's ATTACH PARTITION names no table, or copies one with FROM.
-func attachedPartition(dialect string, stmt *Statement) (attached, parent lintkit.TableName, ok bool) {
-	w := stmt.Words
+// tableLink is a table whose rows a statement puts under parent as well, so a
+// removal from parent takes them too.
+type tableLink struct{ table, parent lintkit.TableReference }
+
+// linkedTables reads PostgreSQL's ALTER TABLE parent ATTACH PARTITION t and
+// ALTER TABLE t INHERIT parent, and the UNION = (t, ...) of MySQL's MERGE
+// tables. ClickHouse's ATTACH PARTITION names no table, or copies one with FROM.
+func linkedTables(stmt *Statement) []tableLink {
+	w, source := stmt.Words, stmt.sourceWords
 	if !lintkit.IsAlterTable(w) {
-		return attached, parent, false
+		return mergedTables(w, source, lintkit.CreatedTable(w, source))
 	}
+	altered := lintkit.AlterTableReference(w, source)
+	links := mergedTables(w, source, altered)
 	for _, at := range lintkit.ClauseStarts(w) {
-		if !lintkit.HasWordPrefix(w[at:], "ATTACH", "PARTITION") {
+		switch {
+		case lintkit.HasWordPrefix(w[at:], "ATTACH", "PARTITION"):
+			table, next := lintkit.TableRefAt(w, source, at+2)
+			if next < len(w) && (w[next] == "FOR" || w[next] == "DEFAULT") {
+				links = append(links, tableLink{table: table, parent: altered})
+			}
+		case lintkit.HasWordPrefix(w[at:], "INHERIT"):
+			parent, _ := lintkit.TableRefAt(w, source, at+1)
+			links = append(links, tableLink{table: altered, parent: parent})
+		}
+	}
+	return links
+}
+
+// mergedTables reads the tables that the UNION option gives the table parent.
+// The UNION of a query has a query behind its parenthesis, or none.
+func mergedTables(w, source []string, parent lintkit.TableReference) []tableLink {
+	if parent.Normalized == "" {
+		return nil
+	}
+	var links []tableLink
+	for at, word := range w {
+		if word != "UNION" {
 			continue
 		}
-		table, next := lintkit.TableRefAt(w, stmt.sourceWords, at+2)
-		if next < len(w) && (w[next] == "FOR" || w[next] == "DEFAULT") {
-			return lintkit.TableNameOf(dialect, table),
-				lintkit.TableNameOf(dialect, lintkit.AlterTableReference(w, stmt.sourceWords)), true
+		open := skipWords(w, at+1, "=")
+		if open >= len(w) || w[open] != "(" {
+			continue
+		}
+		for next := open; next < len(w) && w[next] != ")"; {
+			table, after := lintkit.TableRefAt(w, source, next+1)
+			if table.Normalized == "" || after >= len(w) || w[after] != "," && w[after] != ")" {
+				break
+			}
+			links = append(links, tableLink{table: table, parent: parent})
+			next = after
 		}
 	}
-	return attached, parent, false
+	return links
 }

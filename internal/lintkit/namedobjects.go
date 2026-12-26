@@ -71,18 +71,18 @@ func objectKindAt(w []string, at int) (objectKind, bool) {
 
 // namedObject is an object one statement drops or creates.
 type namedObject struct {
+	placedName
+
 	kind string
-	// parts are the parts of the name, the object's own last, each folded as
-	// the dialect folds it.
-	parts []string
 	// table is the name of the table the statement puts the object on, where it
 	// names one.
-	table []string
+	table placedName
 	// arguments are the words of the argument list behind the name, and
 	// hasArguments says that there is one.
 	arguments    string
 	hasArguments bool
-	// temporary says that the name places the object in the session.
+	// temporary says that the name, or the CREATE, places the object in the
+	// session, so it is no object of a schema whatever its name.
 	temporary bool
 }
 
@@ -103,9 +103,6 @@ type objectCreate struct {
 	// surelyNew says that the statement fails where the object exists: it has
 	// neither OR REPLACE nor IF NOT EXISTS.
 	surelyNew bool
-	// temporary says that the object is the session's own, so it is no object
-	// of a schema whatever its name.
-	temporary bool
 }
 
 // ofKind folds the last of parts, the name of an object of kind, where the
@@ -121,10 +118,13 @@ func (r nameReading) ofKind(kind objectKind, parts []string) []string {
 type objectReader struct {
 	w, source []string
 	names     nameReading
+	// moves is the number of the statements in front of this one that changed
+	// the schema of the session.
+	moves int
 }
 
-func newObjectReader(dialect string, statement *lintext.Statement) objectReader {
-	reader := objectReader{w: statement.Words, source: statement.SourceWords, names: nameReadings.Get(dialect)}
+func newObjectReader(dialect string, statement *lintext.Statement, moves int) objectReader {
+	reader := objectReader{w: statement.Words, source: statement.SourceWords, names: nameReadings.Get(dialect), moves: moves}
 	if len(reader.source) != len(reader.w) {
 		reader.source = reader.w
 	}
@@ -174,7 +174,7 @@ func (r objectReader) drop() (objectDrop, bool) {
 		if !ok {
 			return objectDrop{}, false
 		}
-		object := namedObject{kind: kind.name(), parts: r.names.ofKind(kind, parts), temporary: r.names.temporaryName(parts)}
+		object := r.object(kind, parts)
 		at = r.arguments(&object, next)
 		dropped.objects = append(dropped.objects, object)
 		if at >= len(r.w) || r.w[at] != "," {
@@ -188,7 +188,7 @@ func (r objectReader) drop() (objectDrop, bool) {
 			return objectDrop{}, false
 		}
 		for i := range dropped.objects {
-			dropped.objects[i].table = table
+			dropped.objects[i].table = r.names.place(table, r.moves)
 		}
 	}
 	for _, word := range []string{"CASCADE", "FORCE"} {
@@ -240,14 +240,15 @@ func (r objectReader) create() (objectCreate, bool) {
 	}
 	created := objectCreate{
 		kind:      kind,
-		object:    namedObject{kind: kind.name(), parts: r.names.ofKind(kind, parts)},
+		object:    r.object(kind, parts),
 		surelyNew: !replaces && named == at,
-		temporary: temporary || r.names.temporaryName(parts),
 	}
+	created.object.temporary = created.object.temporary || temporary
 	next = r.arguments(&created.object, next)
 	if kind.onTable {
 		if on := slices.Index(r.w[next:], cmp.Or(kind.createdOn, "ON")); on >= 0 {
-			created.object.table, _, _ = r.name(next + on + 1)
+			table, _, _ := r.name(next + on + 1)
+			created.object.table = r.names.place(table, r.moves)
 		}
 	}
 	if kind.name() == "MATERIALIZED VIEW" {
@@ -259,16 +260,34 @@ func (r objectReader) create() (objectCreate, bool) {
 	return created, true
 }
 
-// drops reports whether this object of a DROP may be the one of a CREATE: one
-// name, where a part only one side writes counts as equal, on one table where
-// both name it. A DROP ROUTINE names a function, a procedure or an aggregate,
-// and ClickHouse's DROP VIEW a materialized view too.
+// object is the object of kind that parts name.
+func (r objectReader) object(kind objectKind, parts []string) namedObject {
+	return namedObject{
+		placedName: r.names.place(r.names.ofKind(kind, parts), r.moves),
+		kind:       kind.name(),
+		temporary:  r.names.temporaryName(parts),
+	}
+}
+
+// drops reports whether this object of a DROP is the one of a CREATE: surely
+// one name ([placedName.is]), on one table where both name it. A DROP ROUTINE
+// names a function, a procedure or an aggregate, and ClickHouse's DROP VIEW a
+// materialized view too.
 func (o namedObject) drops(created namedObject) bool {
 	oneKind := o.kind == created.kind ||
 		o.kind == "ROUTINE" && slices.Contains([]string{"FUNCTION", "PROCEDURE", "AGGREGATE"}, created.kind) ||
 		o.kind == "VIEW" && created.kind == "MATERIALIZED VIEW"
-	return oneKind && sameName(o.parts, created.parts) &&
-		(o.table == nil || created.table == nil || sameName(o.table, created.table))
+	return oneKind && o.named(created) && (o.table.parts == nil || created.table.parts == nil || o.table.is(created.table))
+}
+
+// named reports whether this object of a DROP has the name of a created one. A
+// temporary object goes by its bare name, or by one that places it in the
+// session.
+func (o namedObject) named(created namedObject) bool {
+	if created.temporary {
+		return lastPart(o) == lastPart(created) && (len(o.parts) == 1 || o.temporary)
+	}
+	return o.is(created.placedName)
 }
 
 // NamePart reports whether word is one part of a name as the scanner reports

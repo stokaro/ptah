@@ -12,8 +12,8 @@ func tableName(dialect, name string) lintkit.TableName {
 	return lintkit.TableNameOf(dialect, lintkit.TableReference{Name: name, Normalized: name})
 }
 
-// Same compares two names as the dialect does.
-func TestTableName_Same(t *testing.T) {
+// MayBe compares two names as the dialect does.
+func TestTableName_MayBe(t *testing.T) {
 	for _, test := range []struct {
 		dialect, a, b string
 		want          bool
@@ -40,7 +40,95 @@ func TestTableName_Same(t *testing.T) {
 	} {
 		t.Run(test.dialect+" "+test.a+" and "+test.b, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(tableName(test.dialect, test.a).Same(tableName(test.dialect, test.b)), qt.Equals, test.want)
+			c.Assert(tableName(test.dialect, test.a).MayBe(tableName(test.dialect, test.b)), qt.Equals, test.want)
+		})
+	}
+}
+
+// Is answers for a name with a schema and one without where the text says which
+// schema a bare name stands in.
+func TestTableName_Is(t *testing.T) {
+	for _, test := range []struct {
+		dialect, a, b string
+		want          bool
+	}{
+		{"postgres", "users", "USERS", true},
+		{"postgres", "public.users", "users", true},
+		{"postgres", "users", `"public".users`, true},
+		{"cockroachdb", "users", "public.users", true},
+		{"yugabytedb", "users", "public.users", true},
+		{"sqlserver", "Users", "[DBO].[users]", true},
+		{"sqlserver", "db..users", "db.dbo.users", true},
+		{"sqlite", "main.users", "users", true},
+		{"mysql", "users", "users", true},
+		{"mysql", "app.users", "app.users", true},
+		{"", "app.users", "APP.users", true},
+
+		{"postgres", "archive.users", "users", false},
+		{"postgres", "users", "archive.users", false},
+		{"postgres", `"PUBLIC".users`, "users", false},
+		{"postgres", "users", "orders", false},
+		{"sqlserver", "archive.users", "users", false},
+		{"sqlserver", "archive..users", "users", false},
+		{"sqlserver", "archive..users", "dbo.users", false},
+		{"sqlite", "archive.users", "users", false},
+		{"mysql", "app.users", "users", false},
+		{"clickhouse", "default.users", "users", false},
+		{"oracle", "app.users", "users", false},
+		{"", "public.users", "users", false},
+		{"postgres", "users", "", false},
+		{"postgres", "", "", false},
+	} {
+		t.Run(test.dialect+" "+test.a+" and "+test.b, func(t *testing.T) {
+			c := qt.New(t)
+			a, b := tableName(test.dialect, test.a), tableName(test.dialect, test.b)
+			c.Check(a.Is(b), qt.Equals, test.want)
+			c.Check(b.Is(a), qt.Equals, test.want)
+		})
+	}
+}
+
+// Behind a statement that changes the schema of the session, a name without a
+// schema stands in another one, and a name with a schema keeps its own.
+func TestTableName_Behind(t *testing.T) {
+	c := qt.New(t)
+	bare, full := tableName("postgres", "users"), tableName("postgres", "public.users")
+
+	c.Check(bare.Behind(1).Is(bare), qt.IsFalse)
+	c.Check(bare.Behind(1).Is(full), qt.IsFalse)
+	c.Check(bare.Behind(1).Is(bare.Behind(2)), qt.IsFalse)
+	c.Check(bare.Behind(1).Is(bare.Behind(1)), qt.IsTrue)
+	c.Check(bare.Behind(0).Is(full), qt.IsTrue)
+	c.Check(full.Behind(1).Is(full), qt.IsTrue)
+	c.Check(lintkit.TableName{}.Behind(1).IsZero(), qt.IsTrue)
+}
+
+// IsTemporary answers for a name and the one a statement gave a temporary table.
+func TestTableName_IsTemporary(t *testing.T) {
+	for _, test := range []struct {
+		dialect, name, table string
+		want                 bool
+	}{
+		{"postgres", "users", "users", true},
+		{"postgres", "users", "pg_temp.users", true},
+		{"postgres", "pg_temp.users", "users", true},
+		{"sqlite", "temp.users", "users", true},
+		{"mysql", "users", "users", true},
+		{"mysql", "app.users", "app.users", true},
+		{"sqlserver", "tempdb..#t", "#t", true},
+		{"sqlserver", "#t", "#t", true},
+
+		{"postgres", "public.users", "users", false},
+		{"postgres", "users", "orders", false},
+		{"mysql", "app.users", "users", false},
+		{"mysql", "users", "app.users", false},
+		{"sqlserver", "users", "tempdb..users", false},
+		{"postgres", "", "users", false},
+		{"postgres", "users", "", false},
+	} {
+		t.Run(test.dialect+" "+test.name+" and "+test.table, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(tableName(test.dialect, test.name).IsTemporary(tableName(test.dialect, test.table)), qt.Equals, test.want)
 		})
 	}
 }
@@ -100,8 +188,8 @@ func TestTableName_Parts(t *testing.T) {
 func TestTableName_InSchema(t *testing.T) {
 	c := qt.New(t)
 	moved := tableName("postgres", "app.users").InSchema(tableName("postgres", "audit"))
-	c.Assert(moved.Same(tableName("postgres", "audit.users")), qt.IsTrue)
-	c.Assert(moved.Same(tableName("postgres", "app.users")), qt.IsFalse)
+	c.Assert(moved.MayBe(tableName("postgres", "audit.users")), qt.IsTrue)
+	c.Assert(moved.MayBe(tableName("postgres", "app.users")), qt.IsFalse)
 	c.Assert(moved.InSchema(lintkit.TableName{}).IsZero(), qt.IsTrue)
 	c.Assert(lintkit.TableName{}.InSchema(moved).IsZero(), qt.IsTrue)
 }
@@ -120,10 +208,20 @@ func TestTableName_Renamed(t *testing.T) {
 		t.Run(test.from+" to "+test.to, func(t *testing.T) {
 			c := qt.New(t)
 			renamed := tableName("postgres", test.from).Renamed(tableName("postgres", test.to))
-			c.Assert(renamed.Same(tableName("postgres", test.same)), qt.IsTrue)
-			c.Assert(renamed.Same(tableName("postgres", test.other)), qt.IsFalse)
+			c.Assert(renamed.MayBe(tableName("postgres", test.same)), qt.IsTrue)
+			c.Assert(renamed.MayBe(tableName("postgres", test.other)), qt.IsFalse)
 		})
 	}
+}
+
+// A table renamed to a name without a schema keeps its schema on Oracle and
+// leaves its database on MySQL, so the name is of no table for certain.
+func TestTableName_Renamed_NoDefaultSchema(t *testing.T) {
+	c := qt.New(t)
+	c.Check(tableName("mysql", "app.users").Renamed(tableName("mysql", "people")).IsZero(), qt.IsTrue)
+	c.Check(tableName("oracle", "app.users").Renamed(tableName("oracle", "people")).IsZero(), qt.IsTrue)
+	c.Check(tableName("mysql", "app.users").Renamed(tableName("mysql", "app.people")).IsZero(), qt.IsFalse)
+	c.Check(tableName("mysql", "users").Renamed(tableName("mysql", "people")).IsZero(), qt.IsFalse)
 }
 
 // CreatesTemporaryTable reads the words of a CREATE TABLE, and the name where

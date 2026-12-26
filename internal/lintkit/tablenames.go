@@ -2,6 +2,7 @@ package lintkit
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"ptah.run/core/platform/descriptor"
@@ -19,6 +20,9 @@ type nameReading struct {
 	routinesIgnoreCase bool
 	// temporary says which names are the session's own.
 	temporary temporaryNames
+	// home is the schema a bare name stands in, folded as a name is, and empty
+	// where the text of a file does not say which one that is.
+	home string
 }
 
 // temporaryNames are the names that make an object temporary, in upper case.
@@ -63,6 +67,7 @@ var nameReadings = descriptortable.New(func(described descriptor.Dialect) nameRe
 	if described.Name == "" {
 		reading.temporary.schemas, reading.temporary.tablePrefix = []string{"PG_TEMP", "TEMP"}, "#"
 	}
+	reading.home = reading.fold(described.DefaultSchema)
 	return reading
 })
 
@@ -100,8 +105,76 @@ func (r nameReading) temporaryName(parts []string) bool {
 		last > 1 && r.temporary.database != "" && strings.EqualFold(parts[last-2], r.temporary.database)
 }
 
+// ownSchema says that a temporary object stands in a schema of its own, which a
+// bare name is looked up in first, whatever schema the session is in.
+func (n temporaryNames) ownSchema() bool { return len(n.schemas) > 0 || n.schemaPrefix != "" }
+
+// placedName is a name with the schema that a bare one stands in.
+type placedName struct {
+	// parts are the parts of the name as written, each folded, the object's own
+	// last.
+	parts []string
+	// home is the schema of a name that writes none: the engine's default one,
+	// or a name no schema has where the text does not say which it is.
+	home string
+}
+
+// place gives parts the schema a bare name stands in behind as many statements
+// that changed the schema of the session as moves counts ([MovesSessionSchema]).
+func (r nameReading) place(parts []string, moves int) placedName {
+	if moves == 0 && r.home != "" {
+		return placedName{parts: parts, home: r.home}
+	}
+	return placedName{parts: parts, home: "\x00" + strconv.Itoa(moves)}
+}
+
+// is reports whether the two names are surely one object's. A name without a
+// schema is that of a name with one only where the schema is the one a bare
+// name stands in: `users` is `public.users` on PostgreSQL, and may be any
+// `x.users` on MySQL. What an exemption passes over asks this, and not
+// [sameName].
+func (n placedName) is(other placedName) bool {
+	return slices.Equal(n.whole(), other.whole())
+}
+
+// whole are the parts of the name with its schema.
+func (n placedName) whole() []string {
+	last := len(n.parts) - 1
+	switch {
+	case last == 0:
+		return []string{n.home, n.parts[0]}
+	case n.parts[last-1] == "":
+		// SQL Server's db..users.
+		whole := slices.Clone(n.parts)
+		whole[last-1] = n.home
+		return whole
+	default:
+		return n.parts
+	}
+}
+
+// MovesSessionSchema reports a statement that changes the schema or the
+// database a name without one is looked up in.
+func MovesSessionSchema(w []string) bool {
+	if len(w) == 0 {
+		return false
+	}
+	switch w[0] {
+	case "USE":
+		return true
+	case "SET", "RESET":
+		return ContainsWord(w, "SEARCH_PATH") || HasWordPrefix(w, "SET", "SCHEMA")
+	case "ALTER":
+		return HasWordPrefix(w, "ALTER", "SESSION") && ContainsWord(w, "CURRENT_SCHEMA")
+	case "SELECT":
+		return ContainsWord(w, "SET_CONFIG")
+	default:
+		return false
+	}
+}
+
 // sameName compares two folded names from their last part, as far as both go,
-// so a name without a schema is any table or object of that name.
+// so a name without a schema may be any table or object of that name.
 func sameName(a, b []string) bool {
 	for i := 1; i <= min(len(a), len(b)); i++ {
 		if x, y := a[len(a)-i], b[len(b)-i]; x != y && (i == 1 || x != "" && y != "") {
@@ -113,7 +186,9 @@ func sameName(a, b []string) bool {
 
 // TableName is the name of a table as its dialect compares names.
 type TableName struct {
-	parts     []string
+	placedName
+
+	reading   nameReading
 	temporary bool
 	variable  bool
 }
@@ -131,10 +206,20 @@ func TableNameOf(dialect string, ref TableReference) TableName {
 		parts = append(parts, reading.fold(part))
 	}
 	return TableName{
-		parts:     parts,
-		temporary: reading.temporaryName(parts),
-		variable:  strings.HasPrefix(parts[len(parts)-1], "@"),
+		placedName: reading.place(parts, 0),
+		reading:    reading,
+		temporary:  reading.temporaryName(parts),
+		variable:   strings.HasPrefix(parts[len(parts)-1], "@"),
 	}
+}
+
+// Behind is this name in a statement behind as many statements that changed the
+// schema of the session as moves counts ([MovesSessionSchema]).
+func (n TableName) Behind(moves int) TableName {
+	if !n.IsZero() {
+		n.placedName = n.reading.place(n.parts, moves)
+	}
+	return n
 }
 
 // CreatesTemporaryTable reports whether the CREATE TABLE w makes a table of
@@ -165,17 +250,43 @@ func (n TableName) Temporary() bool { return n.temporary }
 // batch put there.
 func (n TableName) Variable() bool { return n.variable }
 
-// Same reports whether the two names may be one table's: a part only one of
+// MayBe reports whether the two names may be one table's: a part only one of
 // them writes counts as equal.
-func (n TableName) Same(other TableName) bool {
+func (n TableName) MayBe(other TableName) bool {
 	return !n.IsZero() && !other.IsZero() && sameName(n.parts, other.parts)
 }
 
+// Is reports whether the two names are surely one table's: a name without a
+// schema is in the one a bare name stands in.
+func (n TableName) Is(other TableName) bool {
+	return !n.IsZero() && !other.IsZero() && n.is(other.placedName)
+}
+
+// IsTemporary is [TableName.Is] for table, the name a statement gave a
+// temporary table. A bare name means that table before one of a schema, and a
+// name with a schema means the table of the schema, unless the temporary one
+// was given that name, as MySQL allows.
+func (n TableName) IsTemporary(table TableName) bool {
+	switch {
+	case n.IsZero() || table.IsZero() || n.Last() != table.Last():
+		return false
+	case n.temporary || !n.Qualified() && n.reading.temporary.ownSchema():
+		return true
+	default:
+		return n.Qualified() == table.Qualified() && n.Is(table)
+	}
+}
+
 // Renamed is this name with its last part replaced by to's, in to's schema
-// where to names one.
+// where to names one. It is the name of no table where an engine without a
+// default schema renames app.users to a bare name: Oracle keeps the schema, and
+// MySQL takes the database of the session.
 func (n TableName) Renamed(to TableName) TableName {
-	if to.Qualified() || !n.Qualified() {
+	switch {
+	case to.Qualified() || !n.Qualified():
 		return to
+	case n.reading.home == "":
+		return TableName{}
 	}
 	to.parts = append(slices.Clone(n.parts[:len(n.parts)-1]), to.Last())
 	return to

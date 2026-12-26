@@ -48,7 +48,7 @@ func TestObjectsOf_CreatedAgain(t *testing.T) {
 	}
 }
 
-// The second statement drops an object that the first one made.
+// The last statement drops an object that the first one made.
 func TestObjectsOf_CreatedBefore(t *testing.T) {
 	for _, test := range []struct{ name, dialect, sql string }{
 		{"a view", "postgres", "CREATE VIEW v AS SELECT 1; DROP VIEW v"},
@@ -56,12 +56,16 @@ func TestObjectsOf_CreatedBefore(t *testing.T) {
 		{"a sequence", "sqlserver", "CREATE SEQUENCE dbo.s; DROP SEQUENCE dbo.s"},
 		{"a function with its arguments", "postgres", "CREATE FUNCTION f(int) RETURNS int LANGUAGE sql AS 'SELECT 1'; DROP FUNCTION f(int)"},
 		{"a function without them", "postgres", "CREATE FUNCTION f(int) RETURNS int LANGUAGE sql AS 'SELECT 1'; DROP FUNCTION f"},
+		{"a view with a database on both sides", "mysql", "CREATE VIEW app.v AS SELECT 1; DROP VIEW app.v"},
+		{"a temporary view behind a new search path", "postgres",
+			"CREATE TEMP VIEW v AS SELECT 1; SET search_path = app; DROP VIEW v"},
 		{"a temporary view by its name", "postgres", "CREATE TEMPORARY VIEW v AS SELECT 1; DROP VIEW v"},
 		{"a temporary view by its schema", "postgres", "CREATE TEMP VIEW v AS SELECT 1; DROP VIEW pg_temp.v"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(keptIn(test.dialect, test.sql, 1), qt.Equals, lintkit.CreatedBefore)
+			last := len(written(test.dialect, test.sql)) - 1
+			c.Assert(keptIn(test.dialect, test.sql, last), qt.Equals, lintkit.CreatedBefore)
 		})
 	}
 }
@@ -92,6 +96,12 @@ func TestObjectsOf_Lost(t *testing.T) {
 		{"a CREATE without a kind", "postgres", "DROP VIEW v; CREATE OR REPLACE", 0},
 		{"one of two views", "postgres", "DROP VIEW v, w; CREATE VIEW v AS SELECT 1", 0},
 
+		{"a view of another schema", "postgres", "DROP VIEW v; CREATE VIEW app.v AS SELECT 1", 0},
+		{"a view that stands in another schema", "postgres", "CREATE VIEW app.v AS SELECT 1; DROP VIEW v", 1},
+		{"a view that may stand in another database", "mysql", "CREATE VIEW app.v AS SELECT 1; DROP VIEW v", 1},
+		{"a trigger of a table in another schema", "postgres",
+			"DROP TRIGGER t ON users; CREATE TRIGGER t AFTER INSERT ON app.users EXECUTE FUNCTION f()", 0},
+		{"a view behind a new search path", "postgres", "CREATE VIEW v AS SELECT 1; SET search_path = app; DROP VIEW v", 2},
 		{"a view in another case on MySQL", "mysql", "DROP VIEW v; CREATE VIEW V AS SELECT 1", 0},
 		{"a quoted routine in another case", "postgres", `DROP FUNCTION "F"(); CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1'`, 0},
 		{"a user named like a mapping", "postgres", "CREATE USER MAPPING FOR a SERVER s; DROP USER mapping", 1},
