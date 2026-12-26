@@ -8,6 +8,7 @@ import (
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/schemaclean"
+	"ptah.run/internal/schemamode"
 )
 
 // scopeAtlasSchemaCleanPlan restricts a cleanup plan to the objects selected by
@@ -18,7 +19,10 @@ import (
 // Foreign keys remain child resources and ride with their owning table. An
 // implicit object rides with the relation that owns it: a sequence an identity
 // or serial column created with its table, and the storage table of a
-// ClickHouse materialized view with its view.
+// ClickHouse materialized view with its view. A selector the operator wrote for
+// the implicit object alone is refused, because the server drops it with its
+// owner. A selector a project setting stands for, such as `objects = false`,
+// leaves out the independent sequences and lets an owned one go with its table.
 func scopeAtlasSchemaCleanPlan(
 	plan schemaclean.Plan,
 	scope atlasfilter.Scope,
@@ -50,7 +54,7 @@ func scopeAtlasSchemaCleanPlan(
 		return schemaclean.Plan{}, nil, fmt.Errorf("apply cleanup selectors: %w", err)
 	}
 	excludeSelection, err := atlasfilter.ScopeResources(resources, atlasfilter.Scope{
-		Exclude:       scope.Exclude,
+		Exclude:       scope.ExcludeSources.Written(scope.Exclude),
 		DefaultSchema: scope.DefaultSchema,
 		Selections:    scope.Selections,
 		NameFolding:   scope.NameFolding,
@@ -109,18 +113,30 @@ func scopeAtlasSchemaCleanPlan(
 			keep = selectedTables[atlasSchemaCleanTableKey(object.Schema, object.Table, scope.DefaultSchema)]
 		}
 		if object.Implicit {
-			parentSelected := owners[atlasSchemaCleanTableKey(object.Schema, object.Table, scope.DefaultSchema)].selected
-			if scope.Positive() {
-				keep = keep || parentSelected
-			} else {
-				keep = keep && parentSelected
-			}
+			keep = owners[atlasSchemaCleanTableKey(object.Schema, object.Table, scope.DefaultSchema)].selected
 		}
 		if keep {
 			selected = append(selected, object)
 		}
 	}
 	return plan.WithObjects(selected, dialect), unmatched, nil
+}
+
+// atlasSchemaCleanedObjects is every object plan drops by its own name, as
+// [schemamode.RefuseCleanup] takes them. An implicit object goes with its
+// owner, which the plan lists, and a foreign key with its table.
+func atlasSchemaCleanedObjects(plan schemaclean.Plan) []schemamode.CleanupObject {
+	objects := make([]schemamode.CleanupObject, 0, len(plan.Objects))
+	for _, object := range plan.Objects {
+		if object.Implicit {
+			continue
+		}
+		objects = append(objects, schemamode.CleanupObject{
+			Types: atlasSchemaCleanResourceTypes(object.Type),
+			Name:  atlasSchemaCleanObjectName(object.Schema, object.Name),
+		})
+	}
+	return objects
 }
 
 // unmatchedCleanPolicy is what `schema clean` does with an exclude selector
@@ -143,6 +159,7 @@ func resolveUnmatchedCleanPolicy() (unmatchedCleanPolicy, error) {
 // handle refuses unmatched, the selectors as written, naming where the run
 // read each, or warns about them on diagnostics under the opt-out.
 func (p unmatchedCleanPolicy) handle(diagnostics io.Writer, unmatched []string, sources atlasfilter.ExcludeSources) error {
+	unmatched = sources.Written(unmatched)
 	if len(unmatched) == 0 {
 		return nil
 	}

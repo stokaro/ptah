@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"database/sql/driver"
 	"fmt"
 	"strings"
@@ -414,20 +413,6 @@ func TestPostgreSQLWriter_TransactionMethods_NoConnection(t *testing.T) {
 		c.Assert(tx.ExecuteSQL(context.Background(), "SELECT 1"), qt.IsNil)
 		c.Assert(tx.Commit(), qt.IsNil)
 	})
-}
-
-func TestPostgresTransactionRunnerClosedTransactionReturnsError(t *testing.T) {
-	c := qt.New(t)
-	db := dbtest.OpenWithExec(t, nil, nil)
-	tx, err := db.SQL.BeginTx(t.Context(), nil)
-	c.Assert(err, qt.IsNil)
-	runner := postgresTransactionRunner{tx: tx}
-	c.Assert(tx.Rollback(), qt.IsNil)
-
-	var value int
-	err = runner.QueryRowContext(t.Context(), "SELECT 1").Scan(&value)
-
-	c.Assert(err, qt.ErrorIs, sql.ErrTxDone)
 }
 
 func TestPostgreSQLWriter_SchemaWriterInterface(t *testing.T) {

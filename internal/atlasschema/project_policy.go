@@ -11,7 +11,9 @@ import (
 // both command trees: the unlabeled block's values, the dialects a labeled
 // block lets a table be rebuilt on, and for each dialect a labeled block names,
 // the values the labeled blocks set, which a plan reads once it knows its
-// dialect ([DiffPolicy.ForDialect]).
+// dialect ([DiffPolicy.ForDialect]). It holds the settings an env's
+// schema.mode block leaves undecided too, since a plan reads both after the
+// comparison.
 func ProjectDiffPolicy(cfg projectconfig.Config) DiffPolicy {
 	policy := DiffPolicy{
 		SkipChangeKinds:               cfg.Diff.SkipChangeKinds(),
@@ -20,6 +22,7 @@ func ProjectDiffPolicy(cfg projectconfig.Config) DiffPolicy {
 		ConcurrentIndexCreateDisabled: cfg.Diff.ConcurrentIndexCreateDisabled(),
 		OnlineAlter:                   cfg.Diff.OnlineAlterRequested(),
 		TableRebuildDialects:          cfg.Diff.TableRebuildDialects(),
+		UndecidedSchemaObjects:        cfg.Schema.Mode.UndecidedSchemaObjects(),
 	}
 	for _, dialect := range cfg.Diff.PolicyDialects() {
 		labeled := cfg.Diff.Dialects[dialect]
@@ -61,7 +64,9 @@ type projectDiffPolicyKey struct{}
 //
 // It reaches [ptah.run/migration/generator.PlanMigration], whose options are
 // public API and hold one value for each setting, with no labeled block: the
-// planner resolves them once it knows the dialect it plans for.
+// planner resolves them once it knows the dialect it plans for. The
+// comparison of [ptah.run/migration/shadow.PlanDynamicRollback] reads only the
+// settings the schema.mode block leaves undecided from it.
 func WithProjectDiffPolicy(ctx context.Context, policy DiffPolicy) context.Context {
 	return context.WithValue(ctx, projectDiffPolicyKey{}, policy)
 }

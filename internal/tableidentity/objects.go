@@ -13,6 +13,12 @@ import (
 // database to the connection carries no schema at all, while its table is
 // captured in the connection's database.
 //
+// An object no table owns, such as a domain, whose schema its source left to a
+// default is in the connection's default schema too. Built under the dialect's
+// default, the domain d of a session on app is another one than the domain app.d
+// of a read that names its schema, and the plan creates the one and drops the
+// other.
+//
 // Only the schema and the table part change; the object's own name keeps the
 // normalization its kind gave it. An explicit schema survives, and two
 // objects that become one identity are refused.
@@ -32,17 +38,24 @@ func BindObjects(objects schemaext.Objects, target string, semantics identifier.
 }
 
 // BindRef is [BindObjects] for one identity: it rebinds the table part of a
-// table-owned identity and returns any other identity as it is. A caller that
+// table-owned identity and a defaulted schema, and returns any other identity as
+// it is. A caller that
 // matches a declared object with an observed one binds both first, as the
 // comparison will.
 func BindRef(ref objectidentity.ID, target string, semantics identifier.Semantics) objectidentity.ID {
 	return bindOwned(ref, target, semantics)
 }
 
-// bindOwned rebinds the table part of a table-owned identity and returns any
-// other identity as it is.
+// bindOwned rebinds the table part of a table-owned identity and the defaulted
+// schema of another one, and returns any other identity as it is.
 func bindOwned(ref objectidentity.ID, target string, semantics identifier.Semantics) objectidentity.ID {
-	if ref.Parent.Empty() || !ref.Database.Empty() || !ref.Namespace.IsZero() {
+	if !ref.Database.Empty() || !ref.Namespace.IsZero() {
+		return ref
+	}
+	if ref.Parent.Empty() {
+		if ref.Schema.Defaulted && semantics.DefaultSchema != "" {
+			ref.Schema = objectidentity.NewBuilder(semantics).TableParts("", "bound").Schema
+		}
 		return ref
 	}
 	schema := ref.Schema.Source

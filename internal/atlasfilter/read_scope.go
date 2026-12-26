@@ -69,13 +69,20 @@ func KindsLeftOut(selections selectext.Set, exclude, include []string) []readsco
 	return left
 }
 
-// wholeKinds names the kinds this exclusion removes every object of.
+// wholeKinds names the kinds this exclusion removes every object of. An
+// exclusion of every schema removes every object of each of them, because each
+// of them is in a schema.
 func (p resourcePattern) wholeKinds() []readscope.Kind {
 	if p.glob == "" || len(p.fields) > 0 || strings.Trim(p.glob, "*.") != "" {
 		return nil
 	}
+	everySchema := p.leavesEverySchemaOut()
 	var kinds []readscope.Kind
 	for _, candidate := range selectorKinds {
+		if everySchema {
+			kinds = append(kinds, candidate.kinds...)
+			continue
+		}
 		// The two spellings a filter offers an object of this kind: bare and
 		// qualified by its schema.
 		names := []string{"object", "schema.object"}

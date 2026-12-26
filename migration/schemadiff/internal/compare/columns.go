@@ -596,7 +596,7 @@ func columnsWithDesiredDomains(
 	// character varying(10)[]. A spelling that differs is not decided here; the
 	// comparison below still folds what it knows how to fold.
 	spelling, spelled := ctx.columnSpelling(dialect, genCol.Name)
-	sameType := spelled && strings.EqualFold(spelling.Type, strings.TrimSpace(dbRawType))
+	sameType := spelled && spelledAsHeld(spelling, genCol, dbCol, dbRawType)
 	declared := genCol
 	declared.Type = resolvedDeclaredType(genCol.Type, dialect, ctx.defaultIntSize)
 	// An owner that answers the collation leaves it out of the type, so a
@@ -2104,6 +2104,29 @@ func sameQualifiedTypeName(declared, reported, udtSchema, dialect string) bool {
 		return false
 	}
 	return declaredSchema == "" || foldDomainPart(declaredSchema) == foldDomainPart(reportedSchema)
+}
+
+// spelledAsHeld reports whether the server's spelling of the declared type is
+// the type the current column has.
+func spelledAsHeld(spelling config.ColumnSpelling, declared schemamodel.Field, current catalog.Column, held string) bool {
+	return strings.EqualFold(spelling.Type, strings.TrimSpace(held)) && !typeOfAnotherSchema(declared.Type, current)
+}
+
+// typeOfAnotherSchema reports whether declared names the schema of a type and
+// current has a user-defined type of another one.
+//
+// The catalog gives an enum of any schema by its bare name, and the server
+// spells the declared type without the schema where the search path finds it.
+// Under the path a, the declared a.mood and a column of type b.mood are both
+// spelled mood.
+func typeOfAnotherSchema(declared string, current catalog.Column) bool {
+	held, ok := catalogfield.BareUserType(current)
+	if !ok {
+		return false
+	}
+	base, _ := splitArrayDepth(declared)
+	schema, _ := splitQualifiedTypeName(base)
+	return schema != "" && foldDomainPart(schema) != foldDomainPart(held.Schema)
 }
 
 // splitArrayDepth splits the trailing [] pairs off a type name.

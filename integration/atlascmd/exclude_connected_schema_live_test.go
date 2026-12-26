@@ -268,3 +268,53 @@ WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'note'`
 		}
 	}
 }
+
+// TestExcludePatternThatMatchesTheDevDatabaseMySQL excludes *_test with a dev
+// database of such a name. The user did not choose that name for the objects, so
+// the pattern means tables, in the file of migrate diff and in a diff from a file.
+func TestExcludePatternThatMatchesTheDevDatabaseMySQL(t *testing.T) {
+	c := qt.New(t)
+	admin := dbtarget.URL(c, dbtarget.MySQLAdmin)
+	t.Setenv("PTAH_ATLAS_MIGRATE_DIFF_EXCLUDE", "*_test")
+	t.Chdir(c.TempDir())
+	dev := createSkipMySQLDatabase(c, admin, "ptah_exclude_dev")
+	server, err := dbschema.ConnectToDatabase(c.Context(), admin)
+	c.Assert(err, qt.IsNil)
+	defer dbschema.CloseAndWarn(server)
+	name := databaseNameOf(c, dev) + "_test"
+	_, err = server.ExecContext(c.Context(), "CREATE DATABASE `"+name+"`")
+	c.Assert(err, qt.IsNil)
+	defer func() {
+		_, dropErr := server.ExecContext(context.WithoutCancel(c.Context()), "DROP DATABASE IF EXISTS `"+name+"`")
+		c.Check(dropErr, qt.IsNil)
+	}()
+	dev = strings.Replace(dev, databaseNameOf(c, dev), name, 1)
+	live := createSkipMySQLDatabase(c, admin, "ptah_exclude_live")
+	namedSchemaExec(c, live, "CREATE TABLE orders (id int NOT NULL)")
+	c.Assert(os.Mkdir("migrations", 0o755), qt.IsNil)
+	c.Assert(os.WriteFile("migrations/1_live.sql", []byte("CREATE TABLE orders (id int NOT NULL);\nCREATE TABLE b_test (id int NOT NULL);\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile("schema.sql", []byte("CREATE TABLE orders (id int NOT NULL, note int);\nCREATE TABLE a_test (id int NOT NULL);\n"), 0o600), qt.IsNil)
+	run := func(args ...string) string {
+		var output bytes.Buffer
+		command := compatCommand()
+		command.SetOut(&output)
+		command.SetErr(&output)
+		command.SetArgs(args)
+		c.Assert(command.ExecuteContext(c.Context()), qt.IsNil, qt.Commentf("%s", output.String()))
+		return output.String()
+	}
+	run("migrate", "hash", "--dir", "file://migrations")
+
+	run("migrate", "diff", "next", "--dir", "file://migrations", "--to", "file://schema.sql", "--dev-url", dev)
+	printed := run("schema", "diff", "--from", "file://schema.sql", "--to", live, "--dev-url", dev, "--exclude", "*_test")
+
+	written, err := filepath.Glob("migrations/*next.sql")
+	c.Assert(err, qt.IsNil)
+	c.Assert(written, qt.HasLen, 1)
+	body, err := os.ReadFile(written[0])
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(body), qt.Contains, "ADD COLUMN `note`")
+	c.Assert(string(body), qt.Not(qt.Contains), "_test")
+	c.Assert(printed, qt.Contains, "DROP COLUMN `note`")
+	c.Assert(printed, qt.Not(qt.Contains), "_test")
+}

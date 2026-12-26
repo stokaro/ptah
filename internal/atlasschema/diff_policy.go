@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/config"
+	"ptah.run/config/projectconfig"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
@@ -17,6 +18,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/concurrentindex"
+	"ptah.run/internal/schemamode"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/diffpolicy"
 )
@@ -80,6 +82,11 @@ type DiffPolicy struct {
 	// the refusal names it. Empty names the native flag. See
 	// [ptah.run/core/planext.Options.MovedTablesRequest].
 	MovedTablesRequest string
+	// UndecidedSchemaObjects are the schema.mode settings an env that manages
+	// roles leaves absent. A plan that drops an object one of them names is
+	// refused where the desired state declares no object of a schema; see
+	// [ptah.run/internal/schemamode.RefuseDrops].
+	UndecidedSchemaObjects []projectconfig.SchemaModeSetting
 	// SkipCheckScan plans an added CHECK without the scans of the rows the
 	// table holds; see [ptah.run/core/planext.Options.SkipCheckScan]. The
 	// native commands set it from --skip-check-scan, and the compatibility
@@ -367,6 +374,18 @@ func declaredConcurrentIndexRefs(
 // returns it as given.
 func ApplyDiffPolicy(diff *difftypes.SchemaDiff, policy DiffPolicy, dialect string) (*difftypes.SchemaDiff, []diffpolicy.SkippedChange) {
 	return diffpolicy.ApplyForDialect(diff, diffpolicy.NewSkipSet(policy.SkipChangeKinds...), dialect)
+}
+
+// RefuseUndecidedDrops refuses compared where a plan of the env p comes from
+// drops an object the env's schema.mode block says nothing about; see
+// [schemamode.RefuseDrops]. It is for a command that reports compared and plans
+// nothing. What p skips is a difference such a report shows, and no plan of the
+// env makes that drop, so it is not one to refuse.
+func (p DiffPolicy) RefuseUndecidedDrops(
+	runtime any, compared *difftypes.SchemaDiff, desired *schemamodel.Database, dialect string,
+) error {
+	planned, _ := ApplyDiffPolicy(compared, p.ForDialect(dialect), dialect)
+	return schemamode.RefuseDrops(runtime, p.UndecidedSchemaObjects, planned, desired)
 }
 
 // CompareOptions returns the default comparison options, told which removals

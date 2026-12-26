@@ -5,6 +5,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/catalog"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/tablelookup"
@@ -271,6 +272,39 @@ func TestSessionSchemaHint(t *testing.T) {
 			c := qt.New(t)
 
 			c.Assert(tablelookup.SessionSchemaHint(test.tables, "u", test.scope), qt.Equals, test.want)
+		})
+	}
+}
+
+// TestConnectionScopeOf reads the schema and the search path a connection
+// resolved: a path that holds the schema is the session's, one that does not is
+// of another session, and a connection that resolved no schema keeps the
+// dialect's.
+func TestConnectionScopeOf(t *testing.T) {
+	path := func(schemas ...string) identifier.Semantics {
+		semantics := identifier.ForDialect("postgres")
+		semantics.SearchPath = schemas
+		return semantics
+	}
+	tests := []struct {
+		name       string
+		info       catalog.ServerInfo
+		wantSchema string
+		wantPath   []string
+	}{
+		{name: "a schema on the path", info: catalog.ServerInfo{Dialect: "postgres", Schema: "app", IdentifierSemantics: path("app", "rep")},
+			wantSchema: "app", wantPath: []string{"app", "rep"}},
+		{name: "a schema off the path", info: catalog.ServerInfo{Dialect: "postgres", Schema: "app", IdentifierSemantics: path("public")}, wantSchema: "app"},
+		{name: "no schema", info: catalog.ServerInfo{Dialect: "postgres", IdentifierSemantics: path("public")}, wantSchema: "public", wantPath: []string{"public"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			scope := tablelookup.ConnectionScopeOf(test.info)
+
+			c.Assert(scope.DefaultSchema, qt.Equals, test.wantSchema)
+			c.Assert(scope.SearchPath, qt.DeepEquals, test.wantPath)
 		})
 	}
 }

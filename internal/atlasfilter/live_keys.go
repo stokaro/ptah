@@ -18,8 +18,9 @@ import (
 // renamed table kept. A UNIQUE is paired by its name, so the name the
 // declaration predicts is the one to name it by, and LiveKeys holds none.
 //
-// They hold the schema of each installed extension too: a database has one
-// extension of a name, and a declaration can leave its schema out.
+// They also hold the schema of each installed extension and the kind of
+// each relation. A declaration can leave the schema of an extension out or
+// name an existing relation without declaring it.
 //
 // The zero value holds no read, and the desired side then names a key by the
 // name it predicts. LiveKeys is comparable, and two values are equal when they
@@ -28,11 +29,11 @@ type LiveKeys struct {
 	read *liveRead
 }
 
-// liveRead is the primary key of every table of one read, and the schema of
-// each extension by its name.
+// liveRead holds the names [LiveKeys] takes from a read.
 type liveRead struct {
 	tables     []livePrimaryKey
 	extensions map[string]string
+	relations  []objectName
 }
 
 // livePrimaryKey is the primary key of one table: its name, its columns, and
@@ -51,7 +52,16 @@ func KeysOf(db *catalog.Database) LiveKeys {
 	if db == nil {
 		return LiveKeys{}
 	}
-	read := &liveRead{tables: make([]livePrimaryKey, 0, len(db.Tables)), extensions: installedExtensions(db.FeatureObjects)}
+	read := &liveRead{
+		tables: make([]livePrimaryKey, 0, len(db.Tables)), extensions: installedExtensions(db.FeatureObjects),
+		relations: readRelations(db),
+	}
+	for _, view := range db.UnreadViews {
+		read.relations = append(read.relations, objectName{kind: "view", schema: view.Schema, name: view.Name})
+	}
+	for _, table := range db.UnreadTables {
+		read.relations = append(read.relations, objectName{kind: "table", schema: table.Identity.Schema.Authored(), name: table.Identity.Name.Source})
+	}
 	for _, table := range db.Tables {
 		read.tables = append(read.tables, livePrimaryKey{schema: table.Schema, table: table.Name})
 	}

@@ -120,7 +120,7 @@ env "local" {
 | `env.dev` | Default disposable replay database URL. Rollback verification resets it and requires it to identify a different database from `env.url`. |
 | `env.src` | Default desired schema source for `schema apply`. |
 | `env.schema.src` | Default desired schema source for `schema apply`, `schema diff`, and `migrate diff`. |
-| `env.schema.mode.<object>` | Default object-kind exclusions for supported schema object kinds. |
+| `env.schema.mode.<object>` | `false` leaves the object kinds of the setting out of the comparison; see [what each setting covers](#leave-kinds-of-object-out). |
 | `env.schema.mode "clickhouse"` | `policies = false` leaves the ClickHouse row policies out before their catalog is read. |
 | `env.include` | Default `--include` selection: the objects the env manages. See [`env.include`](#envinclude). |
 | `env.exclude` | Default Atlas-style resource exclusion filters. |
@@ -496,6 +496,88 @@ Schema-only and extension-only scopes remain authoritative. Exclusions still
 subtract afterward. See
 [Scope the comparison with `--schema` and `--include`](../schema-commands/#scope-the-comparison-with---schema-and---include).
 
+### Leave kinds of object out
+
+A `false` value in `env.schema.mode` leaves the kinds of object the setting
+covers out of both sides of every comparison the env's commands make. Nothing
+is planned for them: a declared one is not created, and one the database holds
+is not dropped. `schema inspect` does not describe them. `true`, or no value, is
+what Ptah does without the setting, which is to manage the kind. The native
+verbs that read the env apply the same settings.
+
+`schema clean` drops none of them on its own. An object that lives on another
+one goes with it, because the server drops the two together: under
+`triggers = false`, a dropped table takes its triggers, and under
+`objects = false` it takes the sequences its columns own. A cleanup that would
+drop an object that a kept one depends on, such as a table under a view with
+`views = false`, is refused.
+
+| Setting | What `false` leaves out |
+| --- | --- |
+| `schemas` | Every schema, or database on MySQL and MariaDB, and everything in one, whatever the other settings say. |
+| `tables` | Tables, with their columns, indexes, constraints, policies and triggers. |
+| `views` | Views, materialized views and continuous aggregates. |
+| `funcs` | Functions and procedures. |
+| `triggers` | Triggers. |
+| `types` | Enums, domains, composite types, range types and alias types. |
+| `objects` | Kinds that only some engines have and no other setting names: extensions, sequences, publications, synonyms, extended properties, filegroups, partition functions and schemes, ClickHouse workload entities, collations, dictionaries, events and operators. |
+| `roles` | Roles and users. |
+| `permissions` | Grants and default privileges. |
+
+To manage only roles and users, turn `schemas` and `objects` off:
+
+```hcl
+env "roles" {
+  url = getenv("DATABASE_URL")
+  schema {
+    src = "file://roles.hcl"
+    mode {
+      schemas = false
+      objects = false
+      roles   = true
+    }
+  }
+}
+```
+
+A grant on a schema, or on an object in one, leaves with the schema, also where
+`permissions` is `true`. So do the default privileges in a schema, and an
+extension installed into one. A role, a role membership and a grant on the
+database are in no schema, so they stay.
+
+`objects = false` alone does not leave tables, views, functions or types out.
+Each has a setting of its own, and a database object the desired schema does not
+declare is planned for removal unless its setting, or `schemas`, is `false`.
+
+An env that sets `objects = false` and `roles = true` reads as one that manages
+roles alone. Where it leaves `schemas` unset, and the desired schema declares no
+table, view, trigger, function or type, a plan that would drop one is refused
+before anything runs:
+
+```text
+the schema mode leaves drops undecided: the plan drops table public.users, and the desired schema declares no object a schema holds. The mode block sets objects = false and roles = true and says nothing about these objects. To leave them alone, set schemas = false in the block. To drop them, set tables = true
+```
+
+Set `schemas = false` to leave them alone. To drop them, write the settings the
+message names, or `schemas = true`. The refusal covers every command that plans
+or reports a drop from the env:
+
+- `schema apply` and `schema diff` on both binaries, `migrate diff`,
+  `migrations plan`, `migrations generate` and `migrations down --plan`;
+- `schema compare`, `schema drift` and `schema serve`;
+- `migrations drift`, and the drift check of `migrations up` and
+  `migrate apply`. The check compares with the schema the applied migrations
+  make. It reports that it could not decide, and no pending migration runs;
+- `schema clean`, on a dry run too. A cleanup has no desired schema, so it is
+  refused for each object it would drop that the block does not decide about.
+
+A drop that the `skip` policy of the env leaves out is not refused, since no plan
+makes it. `schema compare` and the drift checks still report the difference.
+
+A kind a setting leaves out may have no object on a target the env reaches.
+Ptah goes on without a word there, unlike for an `exclude` selector you wrote
+that matches nothing, which `schema apply` and `schema clean` refuse.
+
 A labeled `mode "clickhouse"` block sets what applies to ClickHouse alone. The
 pinned community binary accepts the block, whatever it holds, and acts on none
 of it; measured on v1.3.0, `schema inspect` against SQLite exits 0 with
@@ -505,8 +587,8 @@ and every `clickhouse://` URL is refused as an unknown driver. Ptah carries out
 commands resolve, and a ClickHouse read then sends no query to
 `system.row_policies` (see
 [Row policies](../../databases/clickhouse/#row-policies)). A false value of an
-attribute the unlabeled block carries out, such as `tables`, is refused there,
-since Ptah cannot leave tables out of one engine alone. Other attributes are
+attribute the unlabeled block carries out, such as `tables` or `schemas`, is
+refused there, since Ptah cannot leave tables out of one engine alone. Other attributes are
 reported as ignored, so strict CE mode refuses them, and a label that names no
 engine Ptah knows is refused.
 

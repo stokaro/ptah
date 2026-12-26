@@ -45,11 +45,17 @@ func TestSchemaApplyReadsAPostgresKeyAlongTheSearchPath_HappyPath(t *testing.T) 
 	c.Assert(again.Stdout, qt.Contains, "Schemas are synced")
 }
 
-// sqlServerAppLogin creates a login, drops it when the test ends, and makes it
-// a user of the database at admin whose default schema is app, a schema it
+// sqlServerAppLogin is [sqlServerSchemaLogin] with the default schema app.
+func sqlServerAppLogin(c *qt.C, admin string) string {
+	c.Helper()
+	return sqlServerSchemaLogin(c, admin, "app")
+}
+
+// sqlServerSchemaLogin creates a login, drops it when the test ends, and makes
+// it a user of the database at admin whose default schema is schema, which it
 // creates, and an owner of that database. It returns the URL of the database
 // as that login.
-func sqlServerAppLogin(c *qt.C, admin string) string {
+func sqlServerSchemaLogin(c *qt.C, admin, schema string) string {
 	c.Helper()
 	suffix := make([]byte, 6)
 	_, err := rand.Read(suffix)
@@ -60,8 +66,8 @@ func sqlServerAppLogin(c *qt.C, admin string) string {
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { dropSQLServerLogin(c, server, login) })
 	for _, statement := range []string{
-		"CREATE SCHEMA app",
-		"CREATE USER " + login + " FOR LOGIN " + login + " WITH DEFAULT_SCHEMA = app",
+		"CREATE SCHEMA " + schema,
+		"CREATE USER " + login + " FOR LOGIN " + login + " WITH DEFAULT_SCHEMA = " + schema,
 		"ALTER ROLE db_owner ADD MEMBER " + login,
 	} {
 		_, err := server.ExecContext(c.Context(), statement)

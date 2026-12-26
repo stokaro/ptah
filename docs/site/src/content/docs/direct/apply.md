@@ -735,7 +735,9 @@ drop and the create here too.
 A `--db-url` that names no MySQL or MariaDB database is the whole server. The
 plan creates each database the desired schema declares and the server lacks,
 changes a declared character set or collation, and drops every other user
-database. When the server holds databases the file does not describe, name
+database. An object of any kind declares the database it is in, so a file that
+puts only a view in `reports` keeps `reports`. When the server holds databases
+the file does not describe, name
 the ones it does describe with `--schemas`, and the others are left alone.
 `schema plan` reads the same server, and `schema apply --plan` applies its plan
 there.

@@ -87,7 +87,7 @@ The supported attributes map to Ptah settings as follows:
 | `env.dev` | Disposable replay database default for `migrations generate --shadow-db`, `migrations down --shadow-db`, `migrations validate --dev-url`, and compatible `--dev-url` workflows; rollback verification resets it and requires it to identify a different database from `env.url` |
 | `env.src` | `ptah-compat schema apply --to` default |
 | `env.schema.src` | `ptah-compat schema apply --to`, `ptah-compat schema diff --to`, or `ptah-compat migrate diff --to` default |
-| `env.schema.mode.<object>` | Atlas-style exclusion defaults for supported object kinds on the `ptah-compat` schema verbs; the native verbs do not read it |
+| `env.schema.mode.<object>` | Atlas-style exclusion defaults for the object kinds of the setting, on the `ptah-compat` schema verbs, `ptah-compat migrate diff`, and the native verbs that read `env.exclude` |
 | `env.include` | `--include` default on the commands that take it; the `ptah-compat migrate diff` selection; the drift checks. See below |
 | `env.exclude` | `ptah-compat schema inspect --exclude`, `ptah-compat schema apply --exclude`, or `ptah-compat schema diff --exclude` default; the `ptah-compat migrate diff` exclusion (in full compatibility mode, `PTAH_ATLAS_MIGRATE_DIFF_EXCLUDE` replaces it); also read by `ptah-compat migrate down --plan` and the native verbs ([Excluded objects](project_config.md#excluded-objects)) |
 | `migration.baseline` | `ptah-compat migrate apply --baseline` default; the flag still wins when passed |
@@ -244,10 +244,36 @@ The community binary decodes the same list, copies it into `--include` on the
 commands that have the flag, and its `schema apply` refuses that flag (read in
 `cmd/atlas/internal/cmdapi`, not run). Strict mode refuses `env.include`.
 
-`env.schema.mode` accepts `funcs`, `objects`, `permissions`, `roles`, `tables`,
-`triggers`, `types`, and `views` booleans. Ptah maps disabled values to the
-matching Atlas-style resource exclusions for object kinds represented in Ptah's
-schema IR. `sensitive = DENY` is accepted as a no-op because Ptah does not emit
+`env.schema.mode` accepts `funcs`, `objects`, `permissions`, `roles`, `schemas`,
+`tables`, `triggers`, `types`, and `views` booleans. Ptah maps each disabled
+value to an Atlas-style resource exclusion of the kinds it covers:
+
+| Setting | Exclusion |
+| --- | --- |
+| `schemas` | `*[type=schema]`, which leaves out every schema and everything in one |
+| `tables` | `*[type=table]` |
+| `views` | `*[type=view\|materialized_view\|continuous_aggregate]` |
+| `triggers` | `*[type=trigger]` |
+| `funcs` | `*[type=function]`, which names procedures too |
+| `types` | `*[type=enum\|domain\|composite_type\|range\|type]` |
+| `roles` | `*[type=role]` |
+| `permissions` | `*[type=grant\|default_privilege]` |
+| `objects` | The kinds only some engines have and no other setting names, such as `extension`, `sequence`, and `publication` |
+
+An env that manages only roles sets `schemas = false` and `objects = false`.
+`objects = false` alone leaves tables, views, functions, and types managed.
+Beside `roles = true`, with `schemas` unset and a desired schema that declares
+none of those objects, a plan that would drop one is refused before anything
+runs. So are a comparison and a drift check that would report the drop, and a
+`schema clean` that would make it. The error names `schemas = false`, and the
+settings that state the drops.
+
+An exclusion a setting stands for is never reported as matching nothing. It
+does not refuse a table whose columns are of a type it leaves out, and
+`schema clean` drops an owned sequence with its table under `objects = false`.
+A selector the run or `env.exclude` writes is refused in both cases.
+
+`sensitive = DENY` is accepted as a no-op because Ptah does not emit
 sensitive values through the supported local workflows. `sensitive = ALLOW` is
 also accepted as a no-op, matching Atlas CE's project-config decoding. Both
 values produce the ignored-construct warning because Ptah has no

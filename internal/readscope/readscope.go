@@ -328,6 +328,23 @@ func IsFullyQualified(ctx context.Context) bool {
 	return qualified
 }
 
+type unqualifiedCurrentKey struct{}
+
+// UnqualifiedCurrent returns ctx asking a read to leave the schema out of each
+// object of the connection's current schema, also where the read covers the
+// dialect's default schema beside it. A run asks for it that creates the objects
+// in the default schema of another database, where a query then finds them
+// without a schema.
+func UnqualifiedCurrent(ctx context.Context) context.Context {
+	return context.WithValue(ctx, unqualifiedCurrentKey{}, true)
+}
+
+// IsUnqualifiedCurrent reports whether ctx carries [UnqualifiedCurrent].
+func IsUnqualifiedCurrent(ctx context.Context) bool {
+	unqualified, _ := ctx.Value(unqualifiedCurrentKey{}).(bool)
+	return unqualified
+}
+
 // Object is one object a read found, named as the read reports it.
 type Object struct {
 	// Kind is the object's kind.

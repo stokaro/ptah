@@ -38,7 +38,7 @@ func TestParseAtlas_EngineMode_HappyPath(t *testing.T) {
 		{
 			name:    "beside the unlabeled block",
 			body:    "    mode {\n      views = false\n    }\n    mode \"clickhouse\" {\n      policies = false\n    }\n",
-			exclude: []string{"*[type=view|materialized_view]", "*[type=row_policy]"},
+			exclude: []string{"*[type=view|materialized_view|continuous_aggregate]", "*[type=row_policy]"},
 		},
 		{
 			name:    "an engine kind Ptah does not model",
@@ -81,6 +81,11 @@ func TestParseAtlas_EngineMode_FailurePath(t *testing.T) {
 			name: "a shared kind left out",
 			body: "    mode \"clickhouse\" {\n      tables = false\n    }\n",
 			want: `unsupported atlas.hcl construct "tables" at atlas.hcl:5: Ptah cannot leave tables out of clickhouse alone; .*`,
+		},
+		{
+			name: "the schemas left out",
+			body: "    mode \"clickhouse\" {\n      schemas = false\n    }\n",
+			want: `unsupported atlas.hcl construct "schemas" at atlas.hcl:5: Ptah cannot leave schemas out of clickhouse alone; .*`,
 		},
 		{
 			name: "an unknown engine",

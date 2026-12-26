@@ -31,7 +31,8 @@ import (
 // What is placed: tables, sequences, enums, functions, views, materialized
 // views, a column type that names a user type the database declares, and the
 // identity of a feature object, such as a domain or a policy, whose schema the
-// source left to the target's default. A reference written without a schema is
+// source left to the target's default, in the objects and in what the source
+// says it knows of them. A reference written without a schema is
 // placed when it names one of those objects the database declares without a
 // schema: the tables of columns, indexes, constraints, triggers, row-level
 // security records, grants and declared rows, the tables a foreign key or a
@@ -57,6 +58,9 @@ func PlaceUnqualified(database *schemamodel.Database, schema, targetPlatform str
 	}
 	placed := *database
 	placed.FeatureObjects = objects
+	if placed.FeatureCoverage, err = placedFeatureCoverage(database.FeatureCoverage, schema, targetPlatform); err != nil {
+		return nil, err
+	}
 	place := func(name string) string { return placedName(name, schema) }
 	declared := declaredUnqualified(database, identifier.ForDialect(targetPlatform))
 	relation := func(name string) string { return declared.place(name, schema, declared.relations) }
@@ -268,15 +272,11 @@ func placedFeatureObjects(objects schemaext.Objects, schema, targetPlatform stri
 	if err != nil {
 		return schemaext.Objects{}, err
 	}
-	part := objectidentity.NewBuilder(identifier.ForDialect(targetPlatform)).TableParts(schema, "placed").Schema
 	changed := false
 	for i, object := range all {
-		ref := object.Ref
-		if !ref.Schema.Defaulted || !ref.Database.Empty() || !ref.Namespace.IsZero() {
-			continue
+		if ref, placed := placedIdentity(object.Ref, schema, targetPlatform); placed {
+			all[i].Ref, changed = ref, true
 		}
-		ref.Schema = part
-		all[i].Ref, changed = ref, true
 	}
 	if !changed {
 		return objects, nil
@@ -286,6 +286,36 @@ func placedFeatureObjects(objects schemaext.Objects, schema, targetPlatform stri
 		return schemaext.Objects{}, fmt.Errorf("place feature objects written without a schema in %q: %w", schema, err)
 	}
 	return placed, nil
+}
+
+// placedFeatureCoverage is coverage with the subject of each record placed as
+// [placedFeatureObjects] places the object. A record left behind speaks of a
+// table no side holds, and the comparison then cannot decide the placed one.
+func placedFeatureCoverage(coverage schemaext.Coverage, schema, targetPlatform string) (schemaext.Coverage, error) {
+	subjects, changed := coverage.SubjectRecords(), false
+	for i, record := range subjects {
+		if ref, placed := placedIdentity(record.Subject, schema, targetPlatform); placed {
+			subjects[i].Subject, changed = ref, true
+		}
+	}
+	if !changed {
+		return coverage, nil
+	}
+	placed, err := schemaext.NewCoverage(coverage.Representation(), coverage.KindRecords(), subjects)
+	if err != nil {
+		return schemaext.Coverage{}, fmt.Errorf("place what the source knows of feature objects in %q: %w", schema, err)
+	}
+	return placed, nil
+}
+
+// placedIdentity is ref in schema, where its source left the schema to the
+// target's default.
+func placedIdentity(ref objectidentity.ID, schema, targetPlatform string) (objectidentity.ID, bool) {
+	if !ref.Schema.Defaulted || !ref.Database.Empty() || !ref.Namespace.IsZero() {
+		return ref, false
+	}
+	ref.Schema = objectidentity.NewBuilder(identifier.ForDialect(targetPlatform)).TableParts(schema, "placed").Schema
+	return ref, true
 }
 
 // placedEnumTypes maps the name of each enum written without a schema to its

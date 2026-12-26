@@ -298,7 +298,7 @@ func (w *postgresTransactionWriter) SchemaQueryRunner() sqlrunner.Runner {
 	if w.dryRun || w.tx == nil {
 		return nil
 	}
-	return postgresTransactionRunner{tx: w.tx}
+	return sqlrunner.NewTx(w.tx)
 }
 
 // ScanRow reads one row in the transaction into dest, so a caller that writes
@@ -314,50 +314,6 @@ func (w *postgresTransactionWriter) ScanRow(ctx context.Context, dest []any, que
 		return fmt.Errorf("transaction is closed")
 	}
 	return w.tx.QueryRowContext(ctx, query, args...).Scan(dest...)
-}
-
-type postgresTransactionRunner struct {
-	tx *sql.Tx
-}
-
-func (postgresTransactionRunner) BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error) {
-	return nil, errors.New("nested transaction is unavailable for a transaction-scoped schema reader")
-}
-
-func (r postgresTransactionRunner) Exec(query string, args ...any) (sql.Result, error) {
-	return r.tx.Exec(query, args...)
-}
-
-func (r postgresTransactionRunner) ExecContext(
-	ctx context.Context,
-	query string,
-	args ...any,
-) (sql.Result, error) {
-	return r.tx.ExecContext(ctx, query, args...)
-}
-
-func (r postgresTransactionRunner) QueryContext(
-	ctx context.Context,
-	query string,
-	args ...any,
-) (*sql.Rows, error) {
-	return r.tx.QueryContext(ctx, query, args...)
-}
-
-func (r postgresTransactionRunner) Query(query string, args ...any) (*sql.Rows, error) {
-	return r.tx.Query(query, args...)
-}
-
-func (r postgresTransactionRunner) QueryRow(query string, args ...any) *sql.Row {
-	return r.tx.QueryRow(query, args...)
-}
-
-func (r postgresTransactionRunner) QueryRowContext(
-	ctx context.Context,
-	query string,
-	args ...any,
-) *sql.Row {
-	return r.tx.QueryRowContext(ctx, query, args...)
 }
 
 // Commit commits the transaction.

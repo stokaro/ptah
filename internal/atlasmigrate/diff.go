@@ -50,6 +50,7 @@ import (
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/sqlscript"
+	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/migrationfile"
@@ -381,7 +382,7 @@ func generateDiff(
 	desiredNaming := devNaming
 	desiredNaming.DefaultSchema = cmp.Or(desiredState.DefaultSchema, devNaming.DefaultSchema)
 	schemas = shared.requested(schemas)
-	desiredState.Schema, err = schemaprep.PrepareConstraintTables(desiredState.Schema, desiredNaming.DefaultSchema)
+	desiredState.Schema, err = schemaprep.PrepareTableReferences(desiredState.Schema, tablelookup.ConnectionScopeOf(info).In(desiredNaming.DefaultSchema))
 	if err != nil {
 		return DiffResult{}, err
 	}
@@ -396,7 +397,7 @@ func generateDiff(
 	}
 	selection := comparisonSelection{
 		exclusion: exclusion, inclusion: prepared.inclusion, info: info,
-		declared: desiredState.Schema, desiredNaming: desiredNaming, shared: shared,
+		declared: desiredState.Schema, desiredNaming: desiredNaming, shared: shared, placedIn: desiredState.PlacedIn,
 	}
 	desired, err := selection.filterDesired(ctx, desiredState.Schema, opts.Runtime.Selections(), schemas)
 	if err != nil {
@@ -415,6 +416,7 @@ func generateDiff(
 		// A desired state read from a server, or replayed there from a
 		// directory, holds the server's CHECK spelling already.
 		probeChecks: desiredState.Kind != atlassource.KindDatabase && desiredState.Kind != atlassource.KindMigrationDir,
+		sourceNames: desiredState.NamesThere,
 	}.planWithDevCheckSpellings(ctx)
 	if err != nil {
 		return DiffResult{}, err
@@ -633,6 +635,14 @@ func resolveDesiredState(
 		SchemaScopeFlag:    schemaScopeFlag,
 		RequestedSchemas:   opts.Schemas,
 		UnrequestedSchemas: opts.UnrequestedSchemas,
+		// The directory is read at the named schemas alone. An object of another
+		// schema in the desired state would be created again.
+		RequestedSchemasOnly: true,
+		CurrentSchema:        atlasschema.OneCurrentSchema(conn.Info()),
+		CurrentServer:        new(conn.Info()),
+		CurrentPath: func(ctx context.Context) ([]string, error) {
+			return atlassource.SearchedPath(ctx, conn)
+		},
 		// A --to database, or a source replayed on the dev database, refuses
 		// the views its read holds no definition of as it becomes the desired
 		// schema; one the run leaves out is not the run's to refuse.
@@ -664,6 +674,12 @@ func resolveDesiredState(
 	state, err = state.WithoutHistoryTables(opts.Runtime.Selections(), conn.Info().Dialect)
 	if err != nil {
 		return atlassource.State{}, sharedSchema{}, err
+	}
+	// The directory replays in the one schema a dev URL selects, and the
+	// migration is written for that schema's contents alone.
+	state, err = atlasschema.PlaceInCurrentScope(conn.Info(), state)
+	if err != nil {
+		return atlassource.State{}, sharedSchema{}, fmt.Errorf("load --to schema: %w", err)
 	}
 	// generateDiff replays the migration directory on this connection next,
 	// and the replay resets it first. A --to database the URL comparison above
@@ -890,6 +906,10 @@ func compareReplayedState(
 	// replay are its environment, not something the directory built; see
 	// [devclean.Baseline.WithoutEnvironment].
 	replayed = baseline.WithoutEnvironment(replayed, devclean.DeclaredEnvironment(desired))
+	desired, err = atlasschema.WithCurrentPlacement(desired, replayed, selection.placedIn, replayConn.Info().Dialect)
+	if err != nil {
+		return replayedComparison{}, err
+	}
 	// A dev database a docker block provisioned holds its starting point too,
 	// which the directory did not create either.
 	desiredCatalog, err := goschematodb.ToDBSchema(ctx, desired, replayConn.Info().Dialect, selected)
@@ -956,6 +976,8 @@ type comparisonSelection struct {
 	declared      *schemamodel.Database
 	desiredNaming atlasfilter.Naming
 	shared        sharedSchema
+	// placedIn is [atlassource.State.PlacedIn] of the desired state.
+	placedIn string
 }
 
 // desiredAgainst is the desired state the comparison with replayed selects

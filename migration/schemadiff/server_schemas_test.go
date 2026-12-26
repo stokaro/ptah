@@ -133,6 +133,43 @@ func TestCompareWithDatabaseInfo_DeclaresTheDatabaseOfADesiredTable(t *testing.T
 	c.Assert(diff.SchemasModified, qt.IsNil)
 }
 
+// TestCompareWithDatabaseInfo_KeepsADatabaseOfAView keeps the database r3 when
+// the desired state places an object of any kind in it, and creates r4 for one
+// the server does not hold. Counted by tables and sequences alone, the plan
+// drops r3 with the object in it.
+func TestCompareWithDatabaseInfo_KeepsADatabaseOfAView(t *testing.T) {
+	tests := []struct {
+		name  string
+		place func(database string, desired *schemamodel.Database)
+	}{
+		{name: "a view", place: func(database string, desired *schemamodel.Database) {
+			desired.Views = append(desired.Views, schemamodel.View{Name: database + ".v", Body: "SELECT 1 AS x"})
+		}},
+		{name: "a function", place: func(database string, desired *schemamodel.Database) {
+			desired.Functions = append(desired.Functions, schemamodel.Function{Name: database + ".f", Returns: "INT", Body: "RETURN 1"})
+		}},
+		{name: "a procedure", place: func(database string, desired *schemamodel.Database) {
+			desired.Functions = append(desired.Functions, schemamodel.Function{Name: database + ".p", Kind: "procedure", Body: "SELECT 1"})
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "r1"}}}
+			test.place("r3", desired)
+			test.place("r4", desired)
+
+			diff, err := schemadiff.CompareWithDatabaseInfo(
+				t.Context(), desired, serverDatabases(), catalog.ServerInfo{Dialect: platform.MySQL, WholeServer: true}, nil, must.Must(builtin.New()),
+			)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.SchemasAdded, qt.DeepEquals, []schemamodel.Schema{{Name: "r4"}})
+			c.Assert(diff.SchemasRemoved, qt.IsNil)
+		})
+	}
+}
+
 // TestCompareWithDatabaseInfo_ComparesTheDatabasesOfAWholeServer_FailurePath
 // refuses a desired object that names no database. Compared with a whole
 // server it would be created where no database is selected, which the server
@@ -154,6 +191,21 @@ func TestCompareWithDatabaseInfo_ComparesTheDatabasesOfAWholeServer_FailurePath(
 			name:    "a sequence",
 			desired: &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "r1"}}, Sequences: []schemamodel.Sequence{{Name: "s"}}},
 			wantErr: `the desired sequence "s" names no database, .*`,
+		},
+		{
+			name:    "a view",
+			desired: &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "r1"}}, Views: []schemamodel.View{{Name: "v", Body: "SELECT 1"}}},
+			wantErr: `the desired view "v" names no database, .*`,
+		},
+		{
+			name:    "a function",
+			desired: &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "r1"}}, Functions: []schemamodel.Function{{Name: "f", Returns: "INT", Body: "RETURN 1"}}},
+			wantErr: `the desired function "f" names no database, .*`,
+		},
+		{
+			name:    "a procedure",
+			desired: &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "r1"}}, Functions: []schemamodel.Function{{Name: "p", Kind: "procedure", Body: "SELECT 1"}}},
+			wantErr: `the desired procedure "p" names no database, .*`,
 		},
 	}
 	for _, test := range tests {

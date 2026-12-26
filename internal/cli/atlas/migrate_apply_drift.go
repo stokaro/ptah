@@ -110,6 +110,8 @@ func prepareAtlasApplyDrift(
 		SkipWithoutHistory: true,
 		Trust:              dbcli.ShadowReplayTrust(cmd.Context()),
 		MigrationsEngine:   migrationsEngine,
+
+		DiffPolicy: atlasschema.ProjectDiffPolicy(config),
 	}), release, nil
 }
 

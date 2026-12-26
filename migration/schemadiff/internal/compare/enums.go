@@ -115,9 +115,11 @@ func Enums(desired *schemamodel.Database, current *catalog.Database, diff *difft
 //     schema. A Go annotation cannot name one at all, so an introspected
 //     brownfield schema round-tripped through annotations arrives here with an
 //     enum that names none against a read that names the schema it was scoped
-//     to. Such a name matches a uniquely-named enum wherever it lives, and
-//     nothing when two schemas hold that name, because guessing there is what
-//     would attribute the type to a schema it does not belong to.
+//     to. Such a name matches a uniquely-named enum wherever it lives. Where
+//     two schemas hold that name, it matches the one of the default schema,
+//     which is where the plan would create it, and nothing when neither is:
+//     guessing there is what would attribute the type to a schema it does not
+//     belong to.
 //
 // Both halves are load-bearing and each was measured. Without the first, an
 // `enum` block's `schema = schema.public` -- which is mandatory, the pinned
@@ -203,10 +205,11 @@ func findDatabaseEnum(
 		return enum, ok
 	}
 	candidates := dbByName[semantics.TableIdentityKey(name)]
-	if len(candidates) != 1 {
-		return catalog.Enum{}, false
+	if len(candidates) == 1 {
+		return candidates[0], true
 	}
-	return candidates[0], true
+	enum, ok := dbByIdentity[newObjectIdentity(objectidentity.KindEnum, "", name, semantics)]
+	return enum, ok
 }
 
 // enumParts splits one enum into the schema and name to compare it under.

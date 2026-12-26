@@ -424,6 +424,13 @@ range types. Each carries the schema that owns it, so `--exclude public.mood`,
 object they name — including from the DROP list a `schema diff` or
 `schema apply` plans.
 
+An index and a trigger belong to their relation, and the relation can be a view:
+a materialized view holds indexes, and a view holds `INSTEAD OF` triggers. They
+follow it into and out of a selection as those of a table do. `--exclude
+public.mv` leaves out `mv` with its indexes, `--exclude public.audit` leaves
+both views and their triggers alone, and `--schema public` creates them with the
+views.
+
 Two kinds have no owning schema and so match by bare name only. Roles are
 cluster-scoped. Schemas are the top of the tree themselves, and a selector
 naming one removes it together with everything in it — see
@@ -1333,10 +1340,14 @@ ptah-compat schema apply --url "mysql://root:pass@localhost:3306/" \
   --to file://schema.hcl --schema app --schema audit
 ```
 
-A database that a declared table is in counts as declared, with or without a
-`schema` block of its own. A table that names no database is refused, because
-the server has no database to create it in; the community binary refuses an
-HCL table without a schema too. Applied a second time, the plan is empty. The
+A database that any declared object is in counts as declared, with or without a
+`schema` block of its own: a table, a view, a function, a procedure, a trigger,
+declared rows or, on MariaDB, a sequence. So `CREATE VIEW reports.v AS SELECT 1`
+declares `reports`. A grant declares no database. A table, view, function,
+procedure or sequence that names no database is refused, also where `--schema`
+or `--include` selects databases, because the server has no database to create it
+in; the community binary refuses an HCL table without a schema too. Applied a
+second time, the plan is empty. The
 community binary v1.3.0 plans the table collation and the foreign key index a
 second time, measured on MySQL 8.4.11 and MariaDB 11.8.9.
 
@@ -1456,6 +1467,64 @@ only the connected schema reads only that one, so a schema the document never
 mentions is never planned for removal. An `atlas.hcl` environment's `schemas`
 attribute restricts the universe the same way, and `--schema` outranks all of
 them.
+
+Where `--to` is a database too, and each URL reads one schema, the two are
+compared as one schema, whatever their names. A URL reads one schema when it
+pins one, and on SQL Server when it names none: the schema is then the default
+schema of the login. The plan names every table, view, index, trigger, grant,
+routine, synonym, extended property and security policy in the schema `--url`
+reads:
+
+```bash
+ptah-compat schema apply --url "$TARGET_URL&search_path=a" --to "$SOURCE_URL&search_path=b"
+```
+
+This brings schema `a` of the target to what schema `b` of the source holds. A
+schema `b` in the target is outside the run. `schema diff` compares two such
+URLs the same way, and so does `migrate diff`, whose current side is the schema
+the dev URL reads.
+
+Two facts of the database are not contents of the schema, and the plan leaves
+them alone. Every PostgreSQL database is created with `USAGE` for `PUBLIC` and a
+comment on `public`, so comparing `public` with `a` neither grants the right on
+`a` nor revokes it on `public`. An extension the target has installed stays in
+its schema.
+
+:::caution
+The text of a view, a routine, a default and a check is planned as the source
+holds it. A function of schema `b` that reads `b.users`, or that sets
+`search_path` to `b`, still does so after the plan creates it in schema `a`. On
+the target it then reads the target's own schema `b`, or fails where there is
+none. Write such text without a schema name, or read the plan before you apply
+it.
+:::
+
+`--schema` names schemas of both databases. The source is read at the named
+schemas if it holds one of them. An object then has the same schema on both
+sides, and is not compared with an object of another one. If the source holds
+none of them, it keeps the one schema its URL reads, and the two are compared as
+one. It keeps that schema on the PostgreSQL family too if the list names only
+the schema `--url` pins and the source URL pins another one.
+
+PostgreSQL prints a name without its schema where the session's `search_path`
+finds it: through a URL pinned to `b`, the default `nextval('b.sq')` reads as
+`nextval('sq')`. So a source read at the named schemas is read with the
+`search_path` the session of `--url` has, whatever its own URL pins. Two equal
+databases then compare as equal, and a default, a column type, a check or a view
+body in the plan names the same object on the target as in the source. A source
+whose connection cannot be read that way is refused, and the message asks for the
+same `search_path` in both URLs. `schema diff` reads the `--to` side with the
+`search_path` of `--from`, and `migrate diff` reads the source with that of the
+dev database.
+
+A `search_path` of several schemas can find one name in two of them. With
+`a,public`, `sq` is `public.sq` in a source that has no `a.sq`, and `a.sq` in a
+target that has one. Where a definition of the named schemas uses such an object,
+its text would mean another one on the target. The run is refused then, and the
+message names the definition and both objects. Give the URL of the target a
+`search_path` of one schema, or exclude the definition. Ptah makes this check only where the two sessions have different search
+paths. Where they have the same one, read the plan for a name that the target
+holds in an earlier schema of the path than the source does.
 
 Use `--tx-mode=file`, the default, to execute the generated plan in one
 transaction, or `--tx-mode=none` to execute statements without transaction
@@ -2363,7 +2432,9 @@ error names both tables.
 An implicit sequence is not independently selectable: including it without its
 owning table, or excluding it while the table remains selected, is refused
 before cleanup mutates the database. Select or exclude the owning table so the
-child sequence rides with the same decision.
+child sequence rides with the same decision. `objects = false` in an env's
+`schema.mode` is no such exclusion: the sequence goes with its table, and a
+sequence no table owns stays.
 
 An `--exclude` selector that names no object the plan drops by name is refused
 before anything is dropped, a dry run included, as `schema apply` refuses one:

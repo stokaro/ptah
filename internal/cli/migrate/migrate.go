@@ -41,6 +41,7 @@ import (
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/schemaload"
+	"ptah.run/internal/schemamode"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/sqlitevirtual"
@@ -334,6 +335,10 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	diff, undecided, err := comparePlannedSchemas(cmd.Context(), conn, result, dbSchema, compareOpts, runtime)
 	if err != nil {
 		return fmt.Errorf("error comparing schemas: %w", err)
+	}
+	undecidedMode := projectCfg.Schema.Mode.UndecidedSchemaObjects()
+	if err := schemamode.RefuseDrops(runtime, undecidedMode, diff, result); err != nil {
+		return err
 	}
 	undecidednote.Report(cmd.Context(), cmd.ErrOrStderr(), undecided, "the database", "the desired schema")
 	unmodelednote.Report(cmd.Context(), cmd.ErrOrStderr(), "the database", dbSchema)

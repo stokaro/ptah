@@ -1,9 +1,11 @@
 package atlasschema
 
-// White-box testing required: which schemas a database side of a diff keeps
-// is decided on the states a live read produces, and the only exported path
-// to it opens a database. TestSchemaDiffBetweenTwoSchemaScopesE2E drives that
-// path under integration/; these name the decision without a server.
+// White-box testing required: which name the --to side of a diff keeps for its
+// schema is decided on the states a live read produces, and the only exported
+// path to it opens a database. TestSchemaDiffBetweenTwoSchemaScopesE2E drives
+// that path under integration/; these name the decision without a server.
+// [PlaceInCurrentScope] is the exported rule, and one_schema_scopes_test.go
+// holds what it does to a schema's contents.
 
 import (
 	"testing"
@@ -11,6 +13,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/atlassource"
 )
@@ -39,7 +42,7 @@ func fileSide(schemas ...string) atlassource.State {
 	return state
 }
 
-func TestWithoutTheToScope_HappyPath(t *testing.T) {
+func TestPlaceToScope_HappyPath(t *testing.T) {
 	tests := []struct {
 		name     string
 		from, to atlassource.State
@@ -48,12 +51,12 @@ func TestWithoutTheToScope_HappyPath(t *testing.T) {
 		{
 			name: "two scopes of one schema each",
 			from: scopedRead("a", "a"), to: scopedRead("b", "b"),
-			want: nil,
+			want: []string{"a"},
 		},
 		{
 			name: "a scope whose read names another schema",
 			from: scopedRead("a", "a"), to: scopedRead("b", "b", "extra"),
-			want: []string{"extra"},
+			want: []string{"a", "extra"},
 		},
 		{
 			name: "one schema on both sides",
@@ -81,8 +84,9 @@ func TestWithoutTheToScope_HappyPath(t *testing.T) {
 			c := qt.New(t)
 			held := test.to.Schema.Schemas
 
-			got := withoutTheToScope(test.from, test.to)
+			got, err := placeToScope(test.from, test.to, platform.Postgres)
 
+			c.Assert(err, qt.IsNil)
 			var names []string
 			for _, schema := range got.Schema.Schemas {
 				names = append(names, schema.Name)

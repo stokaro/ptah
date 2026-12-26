@@ -102,6 +102,12 @@ type CompareOptions struct {
 	// which answers for both the flag and the project config; the zero value
 	// keeps the defaults.
 	IgnoredExtensions []string
+	// DiffPolicy is the policy the plans of the project env follow, from
+	// [atlasschema.ProjectDiffPolicy]. The comparison reports what it skips. A
+	// comparison is refused where such a plan drops an object the env's
+	// schema.mode block leaves undecided; see
+	// [atlasschema.DiffPolicy.RefuseUndecidedDrops].
+	DiffPolicy atlasschema.DiffPolicy
 	// WholeServer reads a MySQL or MariaDB URL that names no database as the
 	// whole server, as `schema apply` reads it, through
 	// [dbschema.ConnectToServer]. Without it such a URL is refused, as a
@@ -298,6 +304,9 @@ func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error comparing schemas: %w", err)
 	}
+	if err := opts.DiffPolicy.RefuseUndecidedDrops(opts.Runtime, diff, desired, info.Dialect); err != nil {
+		return nil, err
+	}
 	undescribed, err := schemascope.UndescribedRemovals(info, opts.Schemas, desired, diff)
 	if err != nil {
 		return nil, fmt.Errorf("error comparing schemas: %w", err)
@@ -388,7 +397,7 @@ func FilterGeneratedTables(db *schemamodel.Database, ignoredTables []string) *sc
 			// intersects it with the declared enum names, so a type that names
 			// something else never matches. Enum identity is the declaration,
 			// not an "enum_" name prefix (stokaro/ptah#931 item 1).
-			ignoredEnumRefs[field.Type] = struct{}{}
+			ignoredEnumRefs[schemascope.EnumReference(field.Type)] = struct{}{}
 		}
 		return !ignore
 	})
@@ -559,7 +568,7 @@ func keepGeneratedEnums(enums []schemamodel.Enum, fields []schemamodel.Field, ig
 	// table still referenced (stokaro/ptah#931 item 1).
 	referenced := make(map[string]struct{})
 	for _, field := range fields {
-		referenced[field.Type] = struct{}{}
+		referenced[schemascope.EnumReference(field.Type)] = struct{}{}
 	}
 	return keep(enums, func(enum schemamodel.Enum) bool {
 		if _, stillReferenced := referenced[enum.Name]; stillReferenced {

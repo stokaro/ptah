@@ -52,6 +52,7 @@ import (
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/schemafile"
+	"ptah.run/internal/schemamode"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
@@ -719,7 +720,7 @@ func checkDiffSelections(fromErr, toErr error, fromReport, toReport atlasfilter.
 	if emptySelection(fromErr) && emptySelection(toErr) {
 		return fromErr
 	}
-	unmatched := atlasfilter.UnmatchedAcrossStates(fromReport, toReport)
+	unmatched := opts.ExcludeSources.Written(atlasfilter.UnmatchedAcrossStates(fromReport, toReport))
 	stored := atlasfilter.StoredSpellings(fromReport, toReport)
 	if opts.RefuseUnmatchedExclude && len(unmatched) > 0 {
 		return &atlasfilter.UnmatchedExcludeError{Selectors: unmatched, Sources: opts.ExcludeSources, Stored: stored}
@@ -759,7 +760,10 @@ func scopedDiffSides(
 	if err := validateResolvedDiffScope(fromState, toState, dialect); err != nil {
 		return atlassource.State{}, atlassource.State{}, err
 	}
-	toState = withoutTheToScope(fromState, toState)
+	toState, err = placeToScope(fromState, toState, dialect)
+	if err != nil {
+		return atlassource.State{}, atlassource.State{}, err
+	}
 	fromState, toState, err = placeDiffDocuments(ctx, conn, fromState, toState, dialect, devSource, devURL)
 	if err != nil {
 		return atlassource.State{}, atlassource.State{}, err
@@ -770,11 +774,17 @@ func scopedDiffSides(
 			defaultSchema = pinnedSchema
 		}
 	}
+	names := tablelookup.ScopeOf(dialect, defaultSchema)
+	for _, read := range []atlassource.State{toState, fromState} {
+		if read.IdentifierSemantics != nil {
+			names = tablelookup.SessionScopeOf(dialect, *read.IdentifierSemantics).In(defaultSchema)
+		}
+	}
 	for _, state := range []*atlassource.State{&fromState, &toState} {
 		if state.DB != nil {
 			continue
 		}
-		state.Schema, err = schemaprep.PrepareConstraintTables(state.Schema, defaultSchema)
+		state.Schema, err = schemaprep.PrepareTableReferences(state.Schema, names)
 		if err != nil {
 			return atlassource.State{}, atlassource.State{}, fmt.Errorf("compare schemas: %w", err)
 		}
@@ -828,6 +838,43 @@ func diffNameFolding(sides ...atlassource.State) catalog.NameFolding {
 	return folding
 }
 
+// requireDiffDatabases is [requireServerDatabases] for a diff whose --from side
+// is a whole server.
+func requireDiffDatabases(fromState, toState atlassource.State, scope atlasfilter.Scope) error {
+	if !fromState.WholeServer {
+		return nil
+	}
+	return requireServerDatabases(toState.Schema, scope)
+}
+
+// selectionOfDiff is the scope both sides of a diff are filtered by, captured
+// over the two of them.
+func selectionOfDiff(ctx context.Context, sides diffSides, dialect string, opts DiffOptions) (atlasfilter.Scope, error) {
+	from, to := sides.from, sides.to
+	scope := atlasfilter.Scope{
+		Schemas:        sides.schemas,
+		Include:        opts.Include,
+		IncludeSource:  opts.IncludeSource,
+		Exclude:        opts.Exclude,
+		ExcludeSources: opts.ExcludeSources,
+		Selections:     opts.Runtime.Selections(),
+		Dialect:        dialect,
+		NameFolding:    diffNameFolding(from, to),
+	}
+	scope.DefaultSchema, scope.RealmRelativePatterns = diffPatternScope(dialect, from, to)
+	scope.DevSchema = diffDevSchema(from, to)
+	var err error
+	scope.Bindings, err = scopeBindings(ctx, opts.Runtime, dialect, sides.identifiers, scope, generatedSide(from.Schema), databaseSide(from.DB),
+		generatedSide(to.Schema), databaseSide(to.DB))
+	if err != nil {
+		return atlasfilter.Scope{}, err
+	}
+	if scope.ForeignKeyIndexes, err = scopeForeignKeyIndexes(opts.Runtime, dialect); err != nil {
+		return atlasfilter.Scope{}, err
+	}
+	return scope, requireDiffDatabases(from, to, scope)
+}
+
 // diffResolvedStates is the part of a schema diff that runs once both sides
 // are resolved: scoping, the refusals, the comparison and the plan.
 //
@@ -852,24 +899,8 @@ func diffResolvedStates(
 	}
 	fromState, toState = prepared.from, prepared.to
 
-	defaultSchema, realmRelative := diffPatternScope(dialect, fromState, toState)
-	scope := atlasfilter.Scope{
-		Schemas:       prepared.schemas,
-		Include:       opts.Include,
-		IncludeSource: opts.IncludeSource,
-		Exclude:       opts.Exclude,
-		DefaultSchema: defaultSchema,
-		Selections:    opts.Runtime.Selections(),
-		Dialect:       dialect,
-		NameFolding:   diffNameFolding(fromState, toState),
-	}
-	scope.RealmRelativePatterns = realmRelative
-	scope.Bindings, err = scopeBindings(ctx, opts.Runtime, dialect, prepared.identifiers, scope, generatedSide(fromState.Schema), databaseSide(fromState.DB),
-		generatedSide(toState.Schema), databaseSide(toState.DB))
+	scope, err := selectionOfDiff(ctx, prepared, dialect, opts)
 	if err != nil {
-		return comparedDiff{}, err
-	}
-	if scope.ForeignKeyIndexes, err = scopeForeignKeyIndexes(opts.Runtime, dialect); err != nil {
 		return comparedDiff{}, err
 	}
 	fromSide, toSide := scopeDiffStates(ctx, fromState, toState, scope, dialect, opts.Runtime)
@@ -976,7 +1007,7 @@ func diffResolvedStates(
 	// statement either, and is named for the same reason.
 	ReportUnmanagedFeatures(opts.Diagnostics, compared.UnmanagedFeatures)
 	ReportUnvalidated(opts.Diagnostics, compared.UnvalidatedTarget)
-	diff, err := reviewedDiff(opts, dialect, compared, fromSide.database, virtualPolicy, capabilities, fromState, toState)
+	diff, err := reviewedDiff(opts, dialect, compared, to, fromSide.database, virtualPolicy, capabilities, fromState, toState)
 	if err != nil {
 		return comparedDiff{}, err
 	}
@@ -1080,11 +1111,13 @@ func diffComparisonLimits(fromState, toState atlassource.State, from, to *catalo
 // rebuilt by the SQLite planner, which destroys a module's storage as surely
 // as a drop (stokaro/ptah#1028). A database side read at one schema is noted,
 // and refused where a key leaves that schema
-// ([refuseReferencesBeyondOneSchemaReads]).
+// ([refuseReferencesBeyondOneSchemaReads]). The drops a schema mode leaves
+// undecided are refused as well ([schemamode.RefuseDrops]).
 func reviewedDiff(
 	opts DiffOptions,
 	dialect string,
 	compared *difftypes.SchemaDiff,
+	desired *schemamodel.Database,
 	current *catalog.Database,
 	virtualPolicy sqlitevirtual.Policy,
 	capabilities capability.Capabilities,
@@ -1102,6 +1135,9 @@ func reviewedDiff(
 	}
 	noteOneSchemaReads(opts, dialect, fromState, toState)
 	if err := refuseReferencesBeyondOneSchemaReads(oneSchemaReads(dialect, opts.Schemas, fromState, toState)); err != nil {
+		return nil, err
+	}
+	if err := schemamode.RefuseDrops(opts.Runtime, opts.Policy.UndecidedSchemaObjects, diff, desired); err != nil {
 		return nil, err
 	}
 	return diff, nil
@@ -1159,11 +1195,18 @@ func oneSchemaReads(dialect string, requested []string, fromState, toState atlas
 		if state.IdentifierSemantics != nil {
 			read.references = tablelookup.SessionScopeOf(dialect, *state.IdentifierSemantics)
 		}
+		// Two databases read at one schema each are compared as one schema
+		// ([placeToScope]), so the schema the other side was read at is not
+		// beyond this one.
+		paired := ""
+		if readAtOneSchema(state) && readAtOneSchema(side.other) {
+			paired = side.other.DefaultSchema
+		}
 		// A declaration DeclaredSchemaNames cannot read names no schema here;
 		// the comparison that follows refuses it.
 		declared, _ := schemascope.DeclaredSchemaNames(side.other.Schema)
 		for _, name := range declared {
-			if !strings.EqualFold(name, state.DefaultSchema) {
+			if !strings.EqualFold(name, state.DefaultSchema) && !strings.EqualFold(name, paired) {
 				read.beyond = append(read.beyond, name)
 			}
 		}
@@ -1607,7 +1650,10 @@ func withResolvedDiffSources(
 	}
 	var useErr error
 	err := fromSet.ResolveHolding(ctx, opts, func(fromState atlassource.State, conn *dbschema.DatabaseConnection) error {
-		toState, err := resolveDiffSource(ctx, toSet, opts)
+		toState, err := resolveDiffSource(ctx, toSet, comparedWith(opts, fromState))
+		if err == nil {
+			err = refuseHiddenNames(fromState, toState)
+		}
 		if err != nil {
 			useErr = err
 			return nil
@@ -1671,15 +1717,18 @@ func withMaterializedFromSource(
 	if err != nil {
 		return err
 	}
-	fromState, err := materializedState(ctx, service, fromSet, declared, opts)
+	fromState, err := materializedState(ctx, service, fromSet, declared, comparedWith(opts, toState))
 	if err != nil {
 		return fmt.Errorf("load %s schema: %w", fromSet.Flag, err)
 	}
 	if !toResolved {
-		toState, err = resolveDiffSource(ctx, toSet, opts)
+		toState, err = resolveDiffSource(ctx, toSet, comparedWith(opts, fromState))
 		if err != nil {
 			return err
 		}
+	}
+	if err := refuseHiddenNames(fromState, toState); err != nil {
+		return err
 	}
 	return use(fromState, toState, nil)
 }
@@ -1788,24 +1837,50 @@ func resolveDiffSources(
 	if err != nil {
 		return atlassource.State{}, atlassource.State{}, err
 	}
-	toState, toResolved, err := preResolveLiveDiffSource(ctx, toSet, opts)
+	toState, toResolved, err := preResolveLiveDiffSource(ctx, toSet, comparedWith(opts, fromState))
 	if err != nil {
 		return atlassource.State{}, atlassource.State{}, err
 	}
 
 	if !fromResolved {
-		fromState, err = resolveDiffSource(ctx, fromSet, opts)
+		fromState, err = resolveDiffSource(ctx, fromSet, comparedWith(opts, toState))
 		if err != nil {
 			return atlassource.State{}, atlassource.State{}, err
 		}
 	}
 	if !toResolved {
-		toState, err = resolveDiffSource(ctx, toSet, opts)
+		toState, err = resolveDiffSource(ctx, toSet, comparedWith(opts, fromState))
 		if err != nil {
 			return atlassource.State{}, atlassource.State{}, err
 		}
 	}
+	if err := refuseHiddenNames(fromState, toState); err != nil {
+		return atlassource.State{}, atlassource.State{}, err
+	}
 	return fromState, toState, nil
+}
+
+// refuseHiddenNames is [atlassource.RefuseHiddenNames] for a diff, whose plan
+// brings the database of fromState to toState. One side at most was read as the
+// server of the other resolves names.
+func refuseHiddenNames(fromState, toState atlassource.State) error {
+	return errors.Join(
+		atlassource.RefuseHiddenNames(toState.NamesThere, fromState.Names),
+		atlassource.RefuseHiddenNames(toState.Names, fromState.NamesThere),
+	)
+}
+
+// comparedWith is opts for the side of a diff that is resolved after first and
+// compared with it. The later side is read as the server of the first resolves
+// names, whichever side that is, since a diff has no target of its own: read
+// under two search paths, the texts of two equal objects differ. A side no
+// server was read for leaves opts as it is.
+func comparedWith(opts atlassource.ResolveOptions, first atlassource.State) atlassource.ResolveOptions {
+	opts.CurrentServer = first.Server
+	if first.Names != nil {
+		opts.CurrentPath = func(context.Context) ([]string, error) { return first.Names.Path(), nil }
+	}
+	return opts
 }
 
 func preResolveLiveDiffSource(
@@ -2327,6 +2402,22 @@ func diffPatternScope(dialect string, fromState, toState atlassource.State) (def
 	// relative to it -- which is what a run over two local files has always
 	// done.
 	return dialectDefaultSchema(dialect), false
+}
+
+// diffDevSchema is the default schema of [diffPatternScope] where it is the name
+// of the dev database: a document or a directory was created there, and the side
+// that pins the default is no database of the user's.
+func diffDevSchema(fromState, toState atlassource.State) string {
+	for _, state := range []atlassource.State{fromState, toState} {
+		if state.DefaultSchema == "" {
+			continue
+		}
+		if state.Kind == atlassource.KindDatabase {
+			return ""
+		}
+		return state.DefaultSchema
+	}
+	return ""
 }
 
 // validateClickHouseRBAC applies the ClickHouse role and grant refusals to a

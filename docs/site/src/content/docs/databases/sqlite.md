@@ -124,6 +124,11 @@ two spellings are one table, so a comparison between them plans nothing. Any
 other key column keeps its flag: `id TEXT PRIMARY KEY` holds `NULL` on a rowid
 table, and making it `NOT NULL` rebuilds the table.
 
+SQLite compares names without regard to letter case, and Ptah reads the names of
+tables and views the same way. `--include users` selects a table the schema
+file declares as `Users`, and a trigger or an index written `ON USERS` belongs to
+it.
+
 A foreign key references the parent table's primary key, a `UNIQUE`
 constraint, or a unique index with no `WHERE` clause, and may list the key's
 columns in any order. SQLite takes a unique index only where it compares each

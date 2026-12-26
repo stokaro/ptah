@@ -9,8 +9,8 @@ import (
 	"ptah.run/internal/schemaprep"
 )
 
-// A database is declared by its schema block, or by a table or a sequence in
-// it, once, in declaration order; a block keeps its attributes.
+// A database is declared by its schema block, or by any object in it, once, in
+// declaration order; a block keeps its attributes.
 func TestServerDatabases_HappyPath(t *testing.T) {
 	for _, test := range []struct {
 		name    string
@@ -31,6 +31,40 @@ func TestServerDatabases_HappyPath(t *testing.T) {
 				Sequences: []schemamodel.Sequence{{Schema: "seqs", Name: "s"}},
 			},
 			want: []schemamodel.Schema{{Name: "app"}, {Name: "db"}, {Name: "seqs"}},
+		},
+		{
+			name: "a view and a materialized view",
+			desired: &schemamodel.Database{
+				Views:             []schemamodel.View{{Name: "rep.v"}, {Name: "`my.rep`.v"}},
+				MaterializedViews: []schemamodel.MaterializedView{{Name: "mat.mv"}, {Name: "rep.mv"}},
+			},
+			want: []schemamodel.Schema{{Name: "rep"}, {Name: "my.rep"}, {Name: "mat"}},
+		},
+		{
+			name: "a function and a procedure",
+			desired: &schemamodel.Database{Functions: []schemamodel.Function{
+				{Name: "fn.f"}, {Name: "proc.p", Kind: "procedure"}, {Name: "fn.g"},
+			}},
+			want: []schemamodel.Schema{{Name: "fn"}, {Name: "proc"}},
+		},
+		{
+			name: "a trigger and declared rows on tables another tool manages",
+			desired: &schemamodel.Database{
+				Triggers:    []schemamodel.Trigger{{Name: "tr", Table: "trg.t"}},
+				ManagedData: []schemamodel.ManagedData{{Schema: "seeds", Table: "t"}},
+			},
+			want: []schemamodel.Schema{{Name: "trg"}, {Name: "seeds"}},
+		},
+		{
+			name:    "a grant and a revoke",
+			desired: &schemamodel.Database{Grants: []schemamodel.Grant{{Role: "r", OnSchema: "app"}}, RevokedGrants: []schemamodel.Grant{{Role: "r", OnTable: "app.t"}}},
+		},
+		{
+			name: "objects that name no database",
+			desired: &schemamodel.Database{
+				Views: []schemamodel.View{{Name: "v"}}, Functions: []schemamodel.Function{{Name: "f"}},
+				Triggers: []schemamodel.Trigger{{Name: "tr", Table: "t"}}, ManagedData: []schemamodel.ManagedData{{Table: "t"}},
+			},
 		},
 		{
 			name:    "a table that names no database",
