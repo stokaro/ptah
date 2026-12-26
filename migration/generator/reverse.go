@@ -301,6 +301,7 @@ func reverseSchemaDiffWithPrior(
 		ConstraintsValidated: reverseConstraintDisables(diff),
 		ConstraintsDisabled:  reverseConstraintEnables(diff.ConstraintsValidated, caps),
 	}
+	restoreForeignKeySettings(reversed.ConstraintsAdded, prior, semantics)
 	// A re-created table brings its own primary key and field-level foreign keys
 	// back with it, so listing those a second time as constraint additions is
 	// how a rollback of a DROP TABLE became unexecutable. This runs before the
