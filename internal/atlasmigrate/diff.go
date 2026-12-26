@@ -663,7 +663,7 @@ func resolveDesiredState(
 	// so a --to database has to leave out its own.
 	state, err = state.WithoutHistoryTables(opts.Runtime.Selections(), conn.Info().Dialect)
 	if err != nil {
-		return atlassource.State{}, err
+		return atlassource.State{}, sharedSchema{}, err
 	}
 	// generateDiff replays the migration directory on this connection next,
 	// and the replay resets it first. A --to database the URL comparison above

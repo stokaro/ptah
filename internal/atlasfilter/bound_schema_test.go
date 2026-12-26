@@ -14,7 +14,7 @@ import (
 	"ptah.run/internal/builtintest"
 )
 
-func declaredTables(names ...string) *schemamodel.Database {
+func declaredNamed(names ...string) *schemamodel.Database {
 	db := &schemamodel.Database{}
 	for _, name := range names {
 		db.Tables = append(db.Tables, schemamodel.Table{Name: name, StructName: name})
@@ -22,7 +22,7 @@ func declaredTables(names ...string) *schemamodel.Database {
 	return db
 }
 
-func readTables(names ...string) *catalog.Database {
+func readNamed(names ...string) *catalog.Database {
 	db := &catalog.Database{}
 	for _, name := range names {
 		db.Tables = append(db.Tables, catalog.Table{Name: name})
@@ -113,7 +113,7 @@ func TestExclusion_DecideBoundSchema(t *testing.T) {
 			c := qt.New(t)
 			exclusion, err := atlasfilter.NewExclusion(builtintest.Runtime(), []string{test.selector})
 			c.Assert(err, qt.IsNil)
-			declared, read := declaredTables(test.declared...), readTables(test.read...)
+			declared, read := declaredNamed(test.declared...), readNamed(test.read...)
 			naming := atlasfilter.Naming{
 				DefaultSchema: "users", Dialect: "mysql", NameFolding: test.folding,
 				EverySchema: test.everySchema, RealmRelative: test.realmRelative,
@@ -143,7 +143,7 @@ func TestScope_DecideBoundSchema(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			declared, read := declaredTables(test.declared...), readTables(test.read...)
+			declared, read := declaredNamed(test.declared...), readNamed(test.read...)
 			scope := atlasfilter.Scope{Selections: selectext.None(), Exclude: []string{"users"}, DefaultSchema: "users", Dialect: "mysql"}
 
 			decided, err := scope.DecideBoundSchema([]*schemamodel.Database{declared, nil}, []*catalog.Database{nil, read})
@@ -181,7 +181,7 @@ func TestExcludeOfATableNamedAsTheSchema_OnAServerThatFoldsNames(t *testing.T) {
 func TestScopeDatabase_KeepsTheMeaningOfASelectorPastTheInclusion(t *testing.T) {
 	c := qt.New(t)
 
-	got, err := atlasfilter.ScopeDatabase(readTables("users", "b", "c"), atlasfilter.Scope{
+	got, err := atlasfilter.ScopeDatabase(readNamed("users", "b", "c"), atlasfilter.Scope{
 		Selections: ownerSelections(), Include: []string{"b"}, Exclude: []string{"users"}, DefaultSchema: "users", Dialect: "mysql",
 	})
 
@@ -281,13 +281,13 @@ func TestExcludeDeclaredExtensionWithTheInstalledOne(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			read := withReadExtensions(readTables("users"), test.read...)
+			read := withReadExtensions(readNamed("users"), test.read...)
 			scope := atlasfilter.Scope{
 				Selections: ownerSelections(), Exclude: []string{test.selector}, DefaultSchema: "public", RealmRelativePatterns: true,
 				Dialect: "postgres", LiveKeys: atlasfilter.KeysOf(read),
 			}
 
-			keptDeclared, _, err := atlasfilter.ExcludeGeneratedScopeReport(withDeclaredExtensions(declaredTables("users"), test.declared...), scope)
+			keptDeclared, _, err := atlasfilter.ExcludeGeneratedScopeReport(withDeclaredExtensions(declaredNamed("users"), test.declared...), scope)
 			c.Assert(err, qt.IsNil)
 			keptRead, _, err := atlasfilter.ExcludeDatabaseScopeReport(read, scope)
 			c.Assert(err, qt.IsNil)
