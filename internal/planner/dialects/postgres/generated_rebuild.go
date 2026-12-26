@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/deporder"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/modelast"
 )
 
@@ -144,6 +145,13 @@ func planGeneratedRebuild(
 		if restated, ok := restateIndex(tableDiff.Current, index, tableDiff.TableName); ok {
 			rebuild.indexes = append(rebuild.indexes, restated)
 		}
+	}
+	if alone := enumrebuild.PartitionReaders(tableDiff.Current, func(index catalog.Index) bool {
+		return indexReadsColumn(index, column.Name, semantics)
+	}, []string{column.Name}); len(alone) > 0 {
+		return generatedRebuild{}, fmt.Errorf(
+			"%w: refusing to rebuild generated column %s.%s around the type change of %s: dropping it would take %s, which the plan does not restate",
+			ptaherr.ErrUnsupportedFeature, tableDiff.TableName, column.Name, strings.Join(reads, ", "), strings.Join(alone, ", "))
 	}
 	for _, constraint := range tableDiff.Current.Constraints {
 		if restatableCheck(constraint) && deporder.ReferencesIdentifier(*constraint.CheckClause, column.Name) {

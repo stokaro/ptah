@@ -40,7 +40,11 @@ func withEnumConversions(diff *difftypes.SchemaDiff, target enumrebuild.Target) 
 		if !enum.Rebuilds() {
 			continue
 		}
-		if blockers := enumrebuild.Blockers(diff, enum, target); len(blockers) > 0 {
+		blockers, err := enumrebuild.Blockers(diff, enum, target)
+		if err != nil {
+			return nil, err
+		}
+		if len(blockers) > 0 {
 			return nil, fmt.Errorf("%w: %s", ptaherr.ErrUnsupportedFeature, enumrebuild.Refusal(enum, blockers))
 		}
 	}
@@ -71,6 +75,33 @@ func dropReplacedEnums(result []ast.Node, diff *difftypes.SchemaDiff, semantics 
 		}
 	}
 	return result
+}
+
+// addressHeldRoutines gives each statement of nodes that drops a routine the
+// signature the routine has once the enums of diff are renamed. nodes are the
+// statements behind the rename: DROP FUNCTION f(st) finds no function there
+// that was created with the type now called st__ptah_old.
+func addressHeldRoutines(nodes []ast.Node, diff *difftypes.SchemaDiff, semantics identifier.Semantics) {
+	for _, enumDiff := range diff.EnumsModified {
+		if _, rebuilt := enumRebuild(diff.DeclaredUserTypes, enumDiff, semantics); !rebuilt {
+			continue
+		}
+		old := postgresBaseName(postgresTemporaryEnumName(enumDiff.EnumName))
+		for _, node := range nodes {
+			drop, ok := node.(*ast.DropFunctionNode)
+			if !ok {
+				continue
+			}
+			if drop.Parameters != nil {
+				drop.Parameters = new(enumrebuild.Renamed(*drop.Parameters, enumDiff, old, semantics))
+			}
+			for i, other := range drop.Others {
+				if other.Parameters != nil {
+					drop.Others[i].Parameters = new(enumrebuild.Renamed(*other.Parameters, enumDiff, old, semantics))
+				}
+			}
+		}
+	}
 }
 
 // postgresTemporaryEnumName is the name the old type of an enum has while its

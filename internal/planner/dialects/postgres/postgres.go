@@ -2148,6 +2148,7 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// them: a table, a column, a type or a routine created before an enum is
 	// created again would name the old type.
 	result = p.modifyExistingEnums(result, diff)
+	enumsChanged := len(result)
 
 	// 3c. Feature operations of the type phase that create a type, change one
 	// in place or rebuild one join the plan here: after the enums and the
@@ -2387,6 +2388,7 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// 16. Remove enums after domains that may use them, and the old type of an
 	// enum created again at step 3b.
 	result = p.removeEnums(result, diff)
+	addressHeldRoutines(result[enumsChanged:], diff, semantics)
 	result = dropReplacedEnums(result, diff, semantics)
 
 	prerequisites.Removal = len(result)

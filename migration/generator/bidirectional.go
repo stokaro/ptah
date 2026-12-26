@@ -248,7 +248,10 @@ func planBidirectionalSchemaDiffWithRefs(
 	if err := refuseUnrestorableViews(opts.Diff, opts.CurrentSchema, dialect, opts.Runtime); err != nil {
 		return nil, err
 	}
-	enums := withRollbackConversions(opts.Diff, enumrebuild.Target{Semantics: opts.Diff.EffectiveIdentifierSemantics(dialect), Capabilities: caps})
+	enums, err := withRollbackConversions(opts.Diff, enumrebuild.Target{Semantics: opts.Diff.EffectiveIdentifierSemantics(dialect), Capabilities: caps})
+	if err != nil {
+		return nil, fmt.Errorf("reverse enum changes: %w", err)
+	}
 	reversible := enums.reversible
 	reverseDiff := reverseSchemaDiffWithPrior(reversible, opts.DesiredSchema, opts.CurrentSchema, prior, dialect, caps)
 	recovery, err := reverseFeatureChanges(ctx, reversible, reverseDiff, dialect, caps, opts.Runtime)

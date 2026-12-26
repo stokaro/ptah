@@ -1836,7 +1836,9 @@ A guard runs before the drop. It reads `pg_depend` and refuses the plan,
 naming each object, when something else depends on the column: an index
 outside the selected scope, a key or exclusion constraint, a policy, a
 trigger with a column list, a foreign key from another table, a statistics
-object, a column privilege, a storage option, or a security label. The plan
+object, a column privilege, a storage option, or a security label. An index of a
+partitioned table comes back with the index of each partition, and an index or a
+CHECK constraint of one partition alone refuses the plan before it runs. The plan
 does not restate any of them, so the guard refuses a policy or a trigger even
 where the declaration keeps it unchanged. Every statement runs in the apply's transaction, so a later failure
 undoes the rebuild.
@@ -1926,14 +1928,24 @@ DROP TYPE "public"."severity__ptah_old";
 - A plan that removes a value starts with a query for the rows that hold it. If
   there is one, the query fails with the names of the columns, and nothing has
   changed yet. Change those rows first.
-- Ptah refuses the plan while a domain, a composite type, a range type, a
-  routine or a foreign key uses the enum, and names each one. PostgreSQL has no
-  statement that gives them the new type. Take the enum out of each of them in a
-  migration of its own first.
-- On CockroachDB Ptah also refuses the plan over the primary key, and before 26.4
-  over every index that holds a column of the enum. The server converts no such
-  column, and does not undo the statements of a plan together, so a refused
-  conversion would leave the type renamed.
+- A routine that the same plan drops is dropped after the rename, under the
+  signature with the old type.
+
+Ptah refuses the plan before it runs while something it cannot convert uses the
+enum, and names each object:
+
+- a domain, a composite type, a range type or a routine that names the enum, and
+  a foreign key over a column of it;
+- a policy, or a trigger with `UPDATE OF` or `WHEN`, that reads a column of it;
+- a partition key, an exclusion constraint with a `WHERE` clause, and a generated
+  column of the enum type;
+- an index or a `CHECK` constraint of one partition alone that compares a column
+  of it;
+- on CockroachDB, the primary key, and before 26.4 every index that holds a column
+  of it. CockroachDB does not undo the statements of a plan together, so a
+  refused conversion would leave the type renamed.
+
+Take the enum out of each of them in a migration of its own first.
 
 The down file of a migration that adds a value takes the value out again the
 same way. Where one of the objects above uses the enum, the down file leaves the

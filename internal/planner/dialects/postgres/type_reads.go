@@ -97,8 +97,16 @@ func removedRoutineTypes(diff *difftypes.SchemaDiff, drop *ast.DropFunctionNode)
 			spellings = append(spellings, routineargs.ArgumentTypes(routine.Parameters)...)
 			spellings = append(spellings, routineargs.ResultTypes(routine.Returns)...)
 		}
-		if !matched && target.Parameters != nil {
-			spellings = append(spellings, routineargs.ArgumentTypes(*target.Parameters)...)
+		if matched || target.Parameters == nil {
+			continue
+		}
+		// The signature of a routine over an enum created again names the old
+		// type, so the name alone says which results the routine may have.
+		spellings = append(spellings, routineargs.ArgumentTypes(*target.Parameters)...)
+		for _, routine := range removed {
+			if routine.Name == target.Name {
+				spellings = append(spellings, routineargs.ResultTypes(routine.Returns)...)
+			}
 		}
 	}
 	return spellings

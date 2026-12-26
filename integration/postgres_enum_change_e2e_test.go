@@ -109,6 +109,11 @@ func TestSchemaApplyConvertsWhatUsesAnEnumThatLosesAValueE2E(t *testing.T) {
 			want:  "CREATE TABLE t (id int PRIMARY KEY, s st, CONSTRAINT own CHECK (s <> 'b')); ALTER TABLE t ADD CONSTRAINT late CHECK (s <> 'a') NOT VALID;",
 			query: "SELECT conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 't'::regclass AND contype = 'c' ORDER BY 1",
 			fact:  []string{"late CHECK ((s <> 'a'::st)) NOT VALID", "own CHECK ((s <> 'b'::st)) NO INHERIT"}},
+		{name: "a routine the plan drops, beside an overload it keeps",
+			held: "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION f(x st) RETURNS int LANGUAGE sql AS 'SELECT 1'; CREATE PROCEDURE p(x st[]) LANGUAGE sql AS 'SELECT 1'; " +
+				"CREATE FUNCTION f(x text) RETURNS int LANGUAGE sql AS 'SELECT 1';",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION f(x text) RETURNS int LANGUAGE sql AS 'SELECT 1';",
+			query: "SELECT oid::regprocedure::text FROM pg_proc WHERE pronamespace = 'public'::regnamespace", fact: []string{"f(text)"}},
 		{name: "a new routine",
 			held:  "CREATE TABLE t (id int PRIMARY KEY, s st);",
 			want:  "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION f(x st) RETURNS st LANGUAGE sql AS 'SELECT x';",
@@ -148,6 +153,18 @@ func TestSchemaApplyRefusesAnEnumItCannotConvertE2E_FailurePath(t *testing.T) {
 		{name: "a routine", objects: "CREATE FUNCTION f(x st) RETURNS int LANGUAGE sql AS 'SELECT 1';", want: "function public.f"},
 		{name: "a foreign key", objects: "CREATE TABLE p (s st PRIMARY KEY); CREATE TABLE t (id int PRIMARY KEY, s st REFERENCES p (s));",
 			want: "foreign key t_s_fkey of table public.t"},
+		{name: "a policy", objects: "CREATE TABLE t (id int PRIMARY KEY, s st); ALTER TABLE t ENABLE ROW LEVEL SECURITY; CREATE POLICY seen ON t USING (s = 'a');",
+			want: "policy seen of table public.t"},
+		{name: "a trigger on the column", objects: "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION tf() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN new; END'; " +
+			"CREATE TRIGGER tr AFTER UPDATE OF s ON t FOR EACH ROW EXECUTE FUNCTION tf();", want: "trigger tr of table public.t"},
+		{name: "a partition key", objects: "CREATE TABLE t (id int, s st) PARTITION BY LIST (s); CREATE TABLE t1 PARTITION OF t FOR VALUES IN ('a');",
+			want: "the partition key of table public.t"},
+		{name: "an exclusion constraint", objects: "CREATE TABLE t (id int PRIMARY KEY, s st, CONSTRAINT apart EXCLUDE USING btree (id WITH =) WHERE (s = 'a'));",
+			want: "exclusion constraint apart of table public.t"},
+		{name: "an index of one partition", objects: "CREATE TABLE t (id int, s st) PARTITION BY LIST (id); CREATE TABLE t1 PARTITION OF t FOR VALUES IN (1); CREATE INDEX alone ON t1 (id) WHERE s = 'a';",
+			want: "index alone of partition public.t1"},
+		{name: "a generated column", objects: "CREATE TABLE t (id int PRIMARY KEY, g st GENERATED ALWAYS AS (CASE WHEN id > 0 THEN 'a'::st ELSE 'b'::st END) STORED);",
+			want: "generated column g of table public.t"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

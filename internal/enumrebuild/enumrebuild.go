@@ -100,9 +100,10 @@ func withColumn(table difftypes.TableDiff, converted difftypes.ColumnDiff, seman
 // PostgreSQL has no statement to convert: a domain, a composite type or a range
 // built from it, a routine whose signature names it, a foreign key over a
 // converted column, which the server refuses while its two ends have different
-// types, and a key that holds one where target converts no such column. An
-// object diff removes, or rebuilds without the enum, is none.
-func Blockers(diff *difftypes.SchemaDiff, enum difftypes.EnumDiff, target Target) []string {
+// types, a key that holds one where target converts no such column, and what
+// else reads one; see [tableReaders]. An object diff removes, or rebuilds
+// without the enum, is none.
+func Blockers(diff *difftypes.SchemaDiff, enum difftypes.EnumDiff, target Target) ([]string, error) {
 	names := nameOf(enum, target.Semantics)
 	var blockers []string
 	for _, routine := range diff.RoutinesKept {
@@ -118,10 +119,14 @@ func Blockers(diff *difftypes.SchemaDiff, enum difftypes.EnumDiff, target Target
 	blockers = slices.Concat(names.types(diff), blockers, foreignKeys(diff, enum, target.Semantics))
 	for _, conversion := range enum.Conversions {
 		if columns := converted(diff, conversion, target.Semantics); len(columns) > 0 {
-			blockers = append(blockers, heldKeys(conversion, columns, target)...)
+			readers, err := tableReaders(conversion, columns)
+			if err != nil {
+				return nil, err
+			}
+			blockers = slices.Concat(blockers, heldKeys(conversion, columns, target), readers)
 		}
 	}
-	return blockers
+	return blockers, nil
 }
 
 // Refusal says why enum cannot be created again while blockers use it.
@@ -173,6 +178,24 @@ func (n enumName) in(spellings []string) bool {
 
 func (n enumName) routine(parameters, returns string) bool {
 	return n.in(routineargs.ArgumentTypes(parameters)) || n.in(routineargs.ResultTypes(returns))
+}
+
+// Renamed is signature, the argument list that addresses a held routine, with
+// the enum's type called name. A routine the plan drops keeps the type it was
+// created with, which has that name from the rename on.
+func Renamed(signature string, enum difftypes.EnumDiff, name string, semantics identifier.Semantics) string {
+	names := nameOf(enum, semantics)
+	arguments := routineargs.Split(signature)
+	for i, argument := range arguments {
+		types := routineargs.ArgumentTypes(argument)
+		if !names.in(types) {
+			continue
+		}
+		ref, _ := pgtypename.Parse(types[0])
+		ref.Name = name
+		arguments[i] = strings.TrimSuffix(argument, types[0]) + ref.String()
+	}
+	return strings.Join(arguments, ", ")
 }
 
 // types names the domains, composite types and ranges that are built from the

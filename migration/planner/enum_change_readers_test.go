@@ -11,11 +11,148 @@ import (
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/engine/builtin"
+	"ptah.run/feature/pgpolicy"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
+
+// levelPolicy is a policy of the table t with the condition given.
+func levelPolicy(using string) schemaext.Object {
+	return must.Must(pgpolicy.ObservedPolicyObject(pgpolicy.PolicyRef("", "t", "visible"), pgpolicy.ObservedPolicy{
+		Command: pgpolicy.CommandAll, Roles: []pgpolicy.RoleSelector{{Keyword: pgpolicy.Public}}, Using: &using, Composition: pgpolicy.Permissive,
+	}))
+}
+
+// levelExclusion is an exclusion constraint of the table t with the predicate
+// given.
+func levelExclusion(where string) schemaext.Object {
+	return schemaext.Object{Ref: pgtable.ExclusionRef("t", "apart", identifier.ForDialect("postgres")),
+		Value: &pgtable.ObservedExclusion{UsingMethod: "btree", Elements: "id WITH =", WhereCondition: where}}
+}
+
+// levelTrigger is a trigger of the table t.
+func levelTrigger(event, when string) catalog.Trigger {
+	return catalog.Trigger{Name: "tr", Table: "t", Timing: "AFTER", Event: event, ForEach: "ROW", When: when, ExecuteFunction: "tf"}
+}
+
+// readersOf is a database whose table t has a column of the enum level, with the
+// facets, a further column and the objects given.
+type readersOf struct {
+	facets      []schemaext.Value
+	column      []catalog.Column
+	objects     []schemaext.Object
+	triggers    []catalog.Trigger
+	indexes     []catalog.Index
+	constraints []catalog.Constraint
+}
+
+// database is the database, with t1 as a partition of t where t is partitioned.
+func (r readersOf) database() *catalog.Database {
+	table := heldLevel("t", r.column...)
+	table.Facets = must.Must(schemaext.NewFacets(r.facets...))
+	partition := heldLevel("t1")
+	partition.Facets = must.Must(schemaext.NewFacets(&pgtable.ObservedPartitionMember{Parent: "t", Bound: "FOR VALUES IN (1)"}))
+	return &catalog.Database{
+		Tables: []catalog.Table{table, partition}, Enums: []catalog.Enum{{Name: "level", Values: []string{"a", "b", "c"}}},
+		FeatureObjects: must.Must(schemaext.NewObjects(r.objects...)), Triggers: r.triggers, Indexes: r.indexes, Constraints: r.constraints,
+	}
+}
+
+// TestGenerateSchemaDiffSQL_RefusesAnEnumWhoseColumnIsRead_FailurePath pins the
+// refusal for what stops the conversion of a column: PostgreSQL converts no
+// column a policy, a trigger or a partition key names, takes no USING for a
+// generated column, and creates an exclusion constraint again from a text that
+// compares the old type. A reader of one partition is out of reach of a
+// statement on the table.
+func TestGenerateSchemaDiffSQL_RefusesAnEnumWhoseColumnIsRead_FailurePath(t *testing.T) {
+	const compares = "(l = 'a'::level)"
+	tests := []struct {
+		name     string
+		held     readersOf
+		declared []schemamodel.Field
+		want     string
+	}{
+		{name: "a policy", held: readersOf{objects: []schemaext.Object{levelPolicy(compares)}}, want: "policy visible of table t"},
+		{name: "a trigger on the column", held: readersOf{triggers: []catalog.Trigger{levelTrigger("INSERT OR UPDATE OF id, l", "")}}, want: "trigger tr of table t"},
+		{name: "a trigger with a condition", held: readersOf{triggers: []catalog.Trigger{levelTrigger("INSERT", "(new.l = 'a'::level)")}}, want: "trigger tr of table t"},
+		{name: "a partition key", held: readersOf{facets: []schemaext.Value{&pgtable.ObservedPartition{Type: "LIST", Parts: []pgtable.PartitionPart{{Name: "l"}}}}},
+			want: "the partition key of table t"},
+		{name: "an expression of a partition key", held: readersOf{facets: []schemaext.Value{&pgtable.ObservedPartition{Type: "RANGE", Parts: []pgtable.PartitionPart{{Expr: compares}}}}},
+			want: "the partition key of table t"},
+		{name: "an exclusion constraint", held: readersOf{objects: []schemaext.Object{levelExclusion(compares)}}, want: "exclusion constraint apart of table t"},
+		{name: "an index of one partition", held: readersOf{indexes: []catalog.Index{levelIndex("t1", "alone", "", false)}}, want: "index alone of partition t1"},
+		{name: "a CHECK of one partition", held: readersOf{constraints: []catalog.Constraint{{Name: "ck", TableName: "t1", Type: "CHECK", CheckClause: new(compares)}}},
+			want: "CHECK constraint ck of partition t1"},
+		{name: "a generated column", held: readersOf{column: []catalog.Column{{Name: "g", DataType: "USER-DEFINED", UDTName: "level", IsNullable: "YES", OrdinalPosition: 3,
+			GeneratedExpression: new("'a'::level"), GeneratedKind: "STORED"}}}, want: "generated column g of table t",
+			declared: []schemamodel.Field{{StructName: "T", Name: "g", Type: "level", Nullable: true, GeneratedExpression: "'a'::level", GeneratedKind: "STORED"}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := enumPlan(c, declaredLevel([]string{"a", "b"}, test.declared...), test.held.database())
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, `(?s).*enum level loses 'c'.* stops it: `+test.want+`; take the enum .*`)
+			c.Assert(got, qt.HasLen, 0)
+		})
+	}
+}
+
+// TestGenerateSchemaDiffSQL_ConvertsAColumnNothingReads_HappyPath is the control:
+// the same objects over another column, and the index and the constraint a
+// partition has from its parent, stop nothing.
+func TestGenerateSchemaDiffSQL_ConvertsAColumnNothingReads_HappyPath(t *testing.T) {
+	const compares = "(id > 0)"
+	inherited := "(l = 'a'::level)"
+	tests := []struct {
+		name string
+		held readersOf
+	}{
+		{name: "a policy", held: readersOf{objects: []schemaext.Object{levelPolicy(compares)}}},
+		{name: "a trigger", held: readersOf{triggers: []catalog.Trigger{levelTrigger("INSERT OR UPDATE OF id", "(new.id > 0)")}}},
+		{name: "a trigger on every update", held: readersOf{triggers: []catalog.Trigger{levelTrigger("UPDATE", "")}}},
+		{name: "a partition key", held: readersOf{facets: []schemaext.Value{&pgtable.ObservedPartition{Type: "LIST", Parts: []pgtable.PartitionPart{{Name: "id"}}}}}},
+		{name: "an exclusion constraint", held: readersOf{objects: []schemaext.Object{levelExclusion(compares)}}},
+		{name: "what a partition has from its parent", held: readersOf{constraints: []catalog.Constraint{{Name: "ck", TableName: "t1", Type: "CHECK", CheckClause: &inherited, Inherited: true}}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := enumPlan(c, declaredLevel([]string{"a", "b"}), test.held.database())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.Contains, convertLevel)
+		})
+	}
+}
+
+// TestGenerateSchemaDiffSQL_NamesADroppedRoutineByTheOldType_HappyPath pins the
+// signature of a routine the plan drops behind the rename. The routine was
+// created with the old type, and DROP FUNCTION f(level) finds none.
+func TestGenerateSchemaDiffSQL_NamesADroppedRoutineByTheOldType_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	current := &catalog.Database{Tables: []catalog.Table{heldLevel("t")}, Enums: []catalog.Enum{{Name: "level", Values: []string{"a", "b", "c"}}},
+		Functions: []catalog.Function{
+			{Name: "f", Parameters: "x level, y integer, z level[]", IdentityArguments: new("x level, y integer, z level[]"), Returns: "integer", Language: "sql", Body: "SELECT 1", Kind: "FUNCTION"},
+			{Name: "g", Parameters: "x other.level", IdentityArguments: new("x other.level"), Returns: "integer", Language: "sql", Body: "SELECT 1", Kind: "FUNCTION"},
+		}}
+
+	got, err := enumPlan(c, declaredLevel([]string{"a", "b"}), current)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.Contains, `DROP FUNCTION IF EXISTS "f"(x level__ptah_old, y integer, z level__ptah_old[]);`)
+	c.Assert(got, qt.Contains, `DROP FUNCTION IF EXISTS "g"(x other.level);`)
+	c.Assert(got[len(got)-1], qt.Equals, dropLevel)
+}
 
 // TestGenerateSchemaDiffSQL_RefusesAKeyTheServerCannotConvert_FailurePath pins
 // what the capabilities of a server decide. CockroachDB converts no column of
