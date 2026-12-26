@@ -1371,6 +1371,13 @@ type Constraint struct {
 	// false, because VALIDATE CONSTRAINT refuses it.
 	NotValid    bool    `json:"not_valid,omitempty"`
 	CheckClause *string `json:"check_clause"` // For CHECK constraints
+	// Definition is what follows the name of a CHECK constraint in the statement
+	// that adds it, as the server writes it: the expression with the clauses the
+	// fields above do not name, such as PostgreSQL's NO INHERIT. A plan that has
+	// to take the constraint out of the way and bring it back as it was writes
+	// it. Empty for any other constraint and from a reader that does not ask for
+	// it. It is a reader-only fact and never serialized.
+	Definition string `json:"-"`
 	// ColumnLevelCheck identifies a MariaDB CHECK whose catalog LEVEL is
 	// Column. Its column is ColumnName; DROP CONSTRAINT cannot remove it.
 	ColumnLevelCheck bool `json:"column_level_check,omitempty"`

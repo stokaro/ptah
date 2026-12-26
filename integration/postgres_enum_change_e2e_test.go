@@ -103,6 +103,12 @@ func TestSchemaApplyConvertsWhatUsesAnEnumThatLosesAValueE2E(t *testing.T) {
 			held:  "CREATE TABLE t (id int PRIMARY KEY, s st, CONSTRAINT ck CHECK (s <> 'c'));",
 			want:  "CREATE TABLE t (id int PRIMARY KEY, s st, CONSTRAINT ck CHECK (s <> 'b'));",
 			query: "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck'", fact: []string{"CHECK ((s <> 'b'::st))"}},
+		{name: "a check no child inherits and one that is not valid",
+			held: "CREATE TABLE t (id int PRIMARY KEY, s st); INSERT INTO t VALUES (1, 'a'); ALTER TABLE t ADD CONSTRAINT own CHECK (s <> 'b') NO INHERIT; " +
+				"ALTER TABLE t ADD CONSTRAINT late CHECK (s <> 'a') NOT VALID;",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st, CONSTRAINT own CHECK (s <> 'b')); ALTER TABLE t ADD CONSTRAINT late CHECK (s <> 'a') NOT VALID;",
+			query: "SELECT conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 't'::regclass AND contype = 'c' ORDER BY 1",
+			fact:  []string{"late CHECK ((s <> 'a'::st)) NOT VALID", "own CHECK ((s <> 'b'::st)) NO INHERIT"}},
 		{name: "a new routine",
 			held:  "CREATE TABLE t (id int PRIMARY KEY, s st);",
 			want:  "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION f(x st) RETURNS st LANGUAGE sql AS 'SELECT x';",

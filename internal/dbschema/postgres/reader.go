@@ -2827,7 +2827,7 @@ func (r *Reader) readBasicConstraintsForSchema(ctx context.Context, schemaName s
 			constraint.Initially = deferralTimings[deferred]
 		}
 		if checkClause != "" {
-			constraint.CheckClause = &checkClause
+			constraint.CheckClause, constraint.Definition = &checkClause, constraintDefinition
 		}
 		constraint.NullsDistinct = postgresNullsDistinctFromDefinition(constraintDefinition)
 		constraint.IncludeColumns = postgresIncludeColumnsFromDefinition(constraintDefinition)

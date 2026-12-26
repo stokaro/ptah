@@ -275,11 +275,8 @@ func restoreRebuiltGeneratedColumns(result []ast.Node, rebuilds []generatedRebui
 				continue
 			}
 			restated["check "+rebuild.table+" "+check.Name] = true
-			result = append(result, ast.NewRawSQL(fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s CHECK (%s)",
-				quotePostgresIdentifierPath(rebuild.table), quotePostgresIdentifier(check.Name), *check.CheckClause)))
-			if check.Comment != "" {
-				result = append(result, ast.NewRawSQL(fmt.Sprintf("COMMENT ON CONSTRAINT %s ON %s IS %s",
-					quotePostgresIdentifier(check.Name), quotePostgresIdentifierPath(rebuild.table), quotePostgresLiteral(check.Comment))))
+			for _, statement := range restatedCheck(rebuild.table, check) {
+				result = append(result, ast.NewRawSQL(statement))
 			}
 		}
 	}

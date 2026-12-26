@@ -306,23 +306,11 @@ func restoreEnumReaders(result []ast.Node, releases enumReleases) []ast.Node {
 func (r enumReleases) restatements() []string {
 	var statements []string
 	for _, released := range r.restored {
-		table := quotePostgresIdentifierPath(released.table)
 		for _, index := range released.indexes {
 			statements = append(statements, index.statements()...)
 		}
 		for _, check := range released.checks {
-			state := ""
-			if check.NotEnforced {
-				state = " NOT ENFORCED"
-			} else if check.NotValid {
-				state = " NOT VALID"
-			}
-			statements = append(statements, fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s CHECK (%s)%s",
-				table, quotePostgresIdentifier(check.Name), *check.CheckClause, state))
-			if check.Comment != "" {
-				statements = append(statements, fmt.Sprintf("COMMENT ON CONSTRAINT %s ON %s IS %s",
-					quotePostgresIdentifier(check.Name), table, quotePostgresLiteral(check.Comment)))
-			}
+			statements = append(statements, restatedCheck(released.table, check)...)
 		}
 	}
 	return statements
