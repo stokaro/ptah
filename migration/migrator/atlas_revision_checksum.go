@@ -158,6 +158,10 @@ func readableVersionLiteral(dialect, version string) string {
 // begins with it, so a present file that sorts before the version sorts before
 // the file. A directory converted from another tool's layout names its files
 // otherwise, and nothing is claimed about the place of one.
+//
+// A Flyway baseline takes the version of the migration it replaces. Added to a
+// database that ran the migration, it meets that migration's row, which says
+// nothing about the text of the baseline.
 func (m *Migrator) mismatchBeforeMissing(
 	migrations []*Migration,
 	revisions, missing []MigrationRevision,
@@ -173,6 +177,10 @@ func (m *Migrator) mismatchBeforeMissing(
 	var unaffected []*Migration
 	for _, migration := range migrations {
 		key, name := migration.RevisionVersion(), migration.atlasSumEntryName()
+		if migration.revisionType()&AtlasRevisionTypeBaseline != 0 &&
+			revisionsByKey[key].AtlasType&AtlasRevisionTypeBaseline == 0 {
+			continue
+		}
 		sortsBefore := strings.HasPrefix(name, key) && name < first
 		if sortsBefore || isFileDigest(revisionsByKey[key].Checksum) {
 			unaffected = append(unaffected, migration)

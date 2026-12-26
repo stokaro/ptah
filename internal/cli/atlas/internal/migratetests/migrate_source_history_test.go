@@ -418,3 +418,25 @@ func TestCompatMigrateStatus_RefusesALateBaseline(t *testing.T) {
 		})
 	}
 }
+
+// TestCompatMigrateStatus_RefusesAnEditedBaselineBesideAMissingFile is the other
+// side of a baseline that joins a history late: this one ran here, so its row
+// holds the checksum of its own text, and the edit counts although another file
+// is missing.
+func TestCompatMigrateStatus_RefusesAnEditedBaselineBesideAMissingFile(t *testing.T) {
+	for _, verb := range []string{"status", "apply"} {
+		t.Run(verb, func(t *testing.T) {
+			t.Parallel()
+			c := qt.New(t)
+			history := applySourceHistory(c, "flyway",
+				sourceHistoryFile{"B2__b.sql", "CREATE TABLE base_t (id INTEGER PRIMARY KEY);\n"},
+				sourceHistoryFile{"V3__c.sql", "CREATE TABLE third_t (id INTEGER PRIMARY KEY);\n"})
+			c.Assert(os.Remove(filepath.Join(history.dir, "V3__c.sql")), qt.IsNil)
+			history.write(c, sourceHistoryFile{"B2__b.sql", "CREATE TABLE base_t (id INTEGER PRIMARY KEY, name TEXT);\n"})
+
+			_, _, err := history.run(verb)
+
+			c.Assert(err, qt.ErrorMatches, `(?s).*migration 2 checksum mismatch: .*`)
+		})
+	}
+}
