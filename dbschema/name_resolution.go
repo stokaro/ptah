@@ -2,6 +2,7 @@ package dbschema
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/sqlident"
+	"ptah.run/internal/sqlrunner"
 )
 
 // ResolveNamesAs returns the pinned session dc with its unqualified names
@@ -38,16 +40,38 @@ func (dc *DatabaseConnection) ResolveNamesAs(ctx context.Context, like catalog.S
 	if dc == nil || !dc.pinned || dc.session == nil {
 		return nil, errors.New("moving name resolution requires a pinned database session")
 	}
+	info, path, err := dc.namesOf(like)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dc.session.ExecContext(ctx, "SET search_path TO "+path); err != nil {
+		return nil, fmt.Errorf("set the session's search_path: %w", err)
+	}
+	moved := *dc
+	moved.info = info
+	moved.newReader, moved.newWriter = dc.factoriesFor(moved.info)
+	moved.reader = moved.newReader(dc.runner)
+	moved.writer = moved.newWriter(dc.runner, dc.session)
+	moved.executor = nil
+	if dc.writer != nil && dc.writer.IsDryRun() {
+		moved.writer.SetDryRun(true)
+	}
+	return &moved, nil
+}
+
+// namesOf is what dc says of its server with names resolving as like resolves
+// them, and that search path as a SET statement writes it.
+func (dc *DatabaseConnection) namesOf(like catalog.ServerInfo) (catalog.ServerInfo, string, error) {
 	described, _ := platform.Lookup(dc.info.Dialect)
 	if described.Schemas.Selection != descriptor.SchemaSelectionSearchPath {
-		return nil, fmt.Errorf("dialect %q does not resolve names along a search path", dc.info.Dialect)
+		return catalog.ServerInfo{}, "", fmt.Errorf("dialect %q does not resolve names along a search path", dc.info.Dialect)
 	}
 	if dc.factoriesFor == nil {
-		return nil, errors.New("database connection does not support session rebinding")
+		return catalog.ServerInfo{}, "", errors.New("database connection does not support session rebinding")
 	}
 	schema := like.Schema
 	if schema == "" {
-		return nil, errors.New("moving name resolution requires a schema to resolve names in")
+		return catalog.ServerInfo{}, "", errors.New("moving name resolution requires a schema to resolve names in")
 	}
 	path := slices.Clone(like.IdentifierSemantics.SearchPath)
 	if !slices.Contains(path, schema) {
@@ -57,20 +81,70 @@ func (dc *DatabaseConnection) ResolveNamesAs(ctx context.Context, like catalog.S
 	for _, name := range path {
 		quoted = append(quoted, sqlident.Ident(dc.info.Dialect, name))
 	}
-	if _, err := dc.session.ExecContext(ctx, "SET search_path TO "+strings.Join(quoted, ", ")); err != nil {
-		return nil, fmt.Errorf("set the session's search_path: %w", err)
+	info := dc.info
+	info.Schema = schema
+	info.IdentifierSemantics = dc.info.IdentifierSemantics.Clone()
+	info.IdentifierSemantics.DefaultSchema = schema
+	info.IdentifierSemantics.SearchPath = path
+	return info, strings.Join(quoted, ", "), nil
+}
+
+// ErrNamesNotMoved is the error of [DatabaseConnection.ReadSchemaNamedAs] on a
+// connection whose names the read cannot resolve as another session does.
+var ErrNamesNotMoved = errors.New("the connection cannot read its names as another session resolves them")
+
+// ReadSchemaNamedAs reads schemas, as [ReadSchemaWithSchemasContext] does, on a
+// session that resolves unqualified names as the session like describes, and
+// returns the read with what it says of the server, whose URL, schema and
+// search path are those of like.
+//
+// It is for the read of one database that is compared with a read of another,
+// where the plan runs on that other one. A server that resolves names along a
+// search path prints a name without its schema when the path finds it, in a
+// default, a CHECK, a view body, a routine signature and a column type. Read
+// under two paths, two equal defaults differ, and the text of one names
+// another object under the path of the other: `nextval('b.sq')` printed under
+// `b` is `nextval('sq')`, which under `a` draws from a.sq. The read names the
+// schema of each object where a read over like does too: a URL that pins no
+// schema names every one.
+//
+// The search path is set for one transaction, which is rolled back, so a
+// session of a pooling proxy keeps no setting. A schema the path names and the
+// database does not hold resolves nothing. A connection whose engine resolves
+// no names along a path, one a provider serves, and one whose session holds a
+// transaction already are refused with [ErrNamesNotMoved].
+func (dc *DatabaseConnection) ReadSchemaNamedAs(
+	ctx context.Context, like catalog.ServerInfo, schemas []string,
+) (*catalog.Database, catalog.ServerInfo, error) {
+	if dc == nil {
+		return nil, catalog.ServerInfo{}, fmt.Errorf("%w: there is no connection", ErrNamesNotMoved)
 	}
-	moved := *dc
-	moved.info.Schema = schema
-	moved.info.IdentifierSemantics = dc.info.IdentifierSemantics.Clone()
-	moved.info.IdentifierSemantics.DefaultSchema = schema
-	moved.info.IdentifierSemantics.SearchPath = path
-	moved.newReader, moved.newWriter = dc.factoriesFor(moved.info)
-	moved.reader = moved.newReader(dc.runner)
-	moved.writer = moved.newWriter(dc.runner, dc.session)
-	moved.executor = nil
-	if dc.writer != nil && dc.writer.IsDryRun() {
-		moved.writer.SetDryRun(true)
+	info, path, err := dc.namesOf(like)
+	if err != nil {
+		return nil, catalog.ServerInfo{}, fmt.Errorf("%w: %w", ErrNamesNotMoved, err)
 	}
-	return &moved, nil
+	// Whether a read names every schema is decided by the URL, and this one is
+	// named as a read over like is.
+	info.URL = like.URL
+	newReader, _ := dc.factoriesFor(info)
+	var read *catalog.Database
+	ran, err := dc.WithRolledBackTransaction(ctx, "read the schema under another search path", func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, "SET LOCAL search_path TO "+path); err != nil {
+			return fmt.Errorf("set the transaction's search_path: %w", err)
+		}
+		reader := newReader(sqlrunner.NewTx(tx))
+		if scoped, ok := reader.(schemaScopedReader); ok {
+			scoped.SetSchemas(schemas)
+		}
+		var err error
+		read, err = reader.ReadSchemaContext(ctx)
+		return err
+	})
+	if err != nil {
+		return nil, catalog.ServerInfo{}, err
+	}
+	if !ran {
+		return nil, catalog.ServerInfo{}, fmt.Errorf("%w: no transaction of its own could be opened", ErrNamesNotMoved)
+	}
+	return dc.engine().MarkRead(read, info), info, nil
 }

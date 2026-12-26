@@ -643,7 +643,11 @@ func resolveDesiredState(
 		SchemaScopeFlag:    schemaScopeFlag,
 		RequestedSchemas:   opts.Schemas,
 		UnrequestedSchemas: opts.UnrequestedSchemas,
-		CurrentSchema:      atlasschema.OneCurrentSchema(conn.Info()),
+		// The directory is read at the named schemas alone. An object of another
+		// schema in the desired state would be created again.
+		RequestedSchemasOnly: true,
+		CurrentSchema:        atlasschema.OneCurrentSchema(conn.Info()),
+		CurrentServer:        new(conn.Info()),
 		// A --to database, or a source replayed on the dev database, refuses
 		// the views its read holds no definition of as it becomes the desired
 		// schema; one the run leaves out is not the run's to refuse.

@@ -146,11 +146,27 @@ type ResolveOptions struct {
 	// [ResolveOptions.readSource].
 	RequestedSchemas   []string
 	UnrequestedSchemas schemafile.UnrequestedSchemaPolicy
+	// RequestedSchemasOnly reads a database source at RequestedSchemas where
+	// its URL pins no search_path too. Unset, such a source is read at every
+	// schema, for a caller whose selection refuses an object that needs one of a
+	// schema the run does not name. A caller that has no such refusal sets it,
+	// and a sequence or a type of another schema is then no part of the desired
+	// state.
+	RequestedSchemasOnly bool
 	// CurrentSchema is the one schema the URL of the current side reads, and
 	// empty where that side is read across the realm or there is none. A run
 	// that requests this schema alone compares it with the one schema of a
 	// database source, whatever that one is called.
 	CurrentSchema string
+	// CurrentServer is what the connection the current side is read on says of
+	// its server, and nil where a source is compared with no such read. The
+	// statements of the plan run there, or are written for it. A database
+	// source read at RequestedSchemas on an engine that resolves names along a
+	// search path is read as that connection resolves them, so that an object
+	// both sides hold has one text on both, and the text names on the target
+	// the object it names in the source; see
+	// [dbschema.DatabaseConnection.ReadSchemaNamedAs].
+	CurrentServer *catalog.ServerInfo
 	// ConnectTimeout bounds opening a database-backed source and reading its
 	// initial connection metadata. A zero value leaves the caller's context
 	// deadline unchanged.
@@ -251,9 +267,11 @@ type State struct {
 	// server; see [catalog.ServerInfo.WholeServer].
 	WholeServer bool
 	// AtRequestedSchemas reports that the source was read at the schemas the
-	// run named, not at the one its URL selects. An object read from
-	// DefaultSchema is then in DefaultSchema, beside the objects of the other
-	// schemas, and stands for no object of another default schema.
+	// run named, or at every schema of a database that resolves names along a
+	// search path its URL does not pin, not at the one its URL selects. An
+	// object read from DefaultSchema is then in DefaultSchema, beside the
+	// objects of the other schemas, and stands for no object of another default
+	// schema.
 	AtRequestedSchemas bool
 	// IdentifierSemantics is the identifier rules the server of a database
 	// source resolved, among them the schema its unqualified names are in,
@@ -278,6 +296,12 @@ type State struct {
 	// otherwise. Like the extensions, it is the dev database's and not the
 	// source's: a comparison leaves it out with [State.WithoutStartingPoint].
 	EnvironmentState *catalog.Database
+	// Server is what the connection the state was read on says of its server,
+	// and nil for a state no database read produced. Its default schema and
+	// search path are those the names of the read are written for, which are
+	// the current side's where the read was made as [ResolveOptions.CurrentServer]
+	// resolves names.
+	Server *catalog.ServerInfo
 	// Address is the connection address of the database the state was read
 	// from, a dev realm's own when it was read in one, and empty for a state
 	// no database read produced. An executable provider binds every value it
@@ -602,7 +626,7 @@ func (s Set) resolveDatabase(ctx context.Context, opts ResolveOptions, finish Ho
 			return err
 		}
 	}
-	convertible, err := opts.convertibleRead(schema, conn.Info())
+	convertible, err := opts.convertibleRead(schema, read.info)
 	if err != nil {
 		return fmt.Errorf("select %s database schema: %w", s.Flag, err)
 	}
@@ -614,11 +638,12 @@ func (s Set) resolveDatabase(ctx context.Context, opts ResolveOptions, finish Ho
 		Kind:                s.Kind,
 		Schema:              desired,
 		DB:                  schema,
-		DefaultSchema:       conn.Info().Schema,
-		RealmScoped:         schemaselection.Realm(conn.Info().Dialect, conn.Info().URL, conn.Info().Schema),
+		DefaultSchema:       read.info.Schema,
+		RealmScoped:         read.realmScoped(),
 		WholeServer:         conn.Info().WholeServer,
 		AtRequestedSchemas:  read.requested,
-		IdentifierSemantics: new(conn.Info().IdentifierSemantics.Clone()),
+		IdentifierSemantics: new(read.info.IdentifierSemantics.Clone()),
+		Server:              &read.info,
 		NameFolding:         conn.Info().NameFolding,
 		Address:             conn.Info().URL,
 	}, conn)
@@ -806,7 +831,7 @@ func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, op
 			return State{}, err
 		}
 	}
-	convertible, err := opts.convertibleRead(schema, conn.Info())
+	convertible, err := opts.convertibleRead(schema, read.info)
 	if err != nil {
 		return State{}, fmt.Errorf("select dev database schema: %w", err)
 	}
@@ -818,9 +843,10 @@ func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, op
 		Kind:               s.Kind,
 		Schema:             desired,
 		DB:                 schema,
-		DefaultSchema:      conn.Info().Schema,
-		RealmScoped:        schemaselection.Realm(conn.Info().Dialect, conn.Info().URL, conn.Info().Schema),
+		DefaultSchema:      read.info.Schema,
+		RealmScoped:        read.realmScoped(),
 		AtRequestedSchemas: read.requested,
+		Server:             &read.info,
 		NameFolding:        conn.Info().NameFolding,
 		Address:            conn.Info().URL,
 	}, nil
@@ -833,6 +859,15 @@ type sourceRead struct {
 	// them.
 	names     []string
 	requested bool
+	// info is what the read says of the server, with the default schema and
+	// the search path the names of the read are written for.
+	info catalog.ServerInfo
+}
+
+// realmScoped reports whether the read describes the whole realm rather than
+// one schema.
+func (r sourceRead) realmScoped() bool {
+	return schemaselection.Realm(r.info.Dialect, r.info.URL, r.info.Schema)
 }
 
 // readSource reads the database conn is connected to as a desired state.
@@ -851,44 +886,106 @@ type sourceRead struct {
 // o.CurrentSchema, unless the read reports the database to hold it:
 // `--url ...?search_path=a --to ...?search_path=b --schemas a` asks for the b
 // of the source in the a of the target.
+//
+// A database whose URL pins no search_path is read at every schema then too,
+// unless o.RequestedSchemasOnly is set. The selection leaves the others out,
+// and it is what finds that a selected view reads a table of a schema the run
+// does not name.
+//
+// Where the run names schemas, a read that covers them is made as
+// o.CurrentServer resolves names; see [ResolveOptions.readInOwnSchemas].
 func (o ResolveOptions) readSource(ctx context.Context, conn *dbschema.DatabaseConnection) (sourceRead, error) {
-	names, err := schemascope.ReadNames(ctx, conn.Info(), o.Schemas, conn)
+	info := conn.Info()
+	names, err := schemascope.ReadNames(ctx, info, o.Schemas, conn)
 	if err != nil {
 		return sourceRead{}, err
+	}
+	if len(schemascope.UniqueNames(o.Schemas)) > 0 {
+		return o.readInOwnSchemas(ctx, conn, names)
+	}
+	requested := schemascope.UniqueNames(o.RequestedSchemas)
+	realm := schemaselection.Realm(info.Dialect, info.URL, info.Schema)
+	if realm && len(requested) > 0 && schemaselection.SelectsThroughSearchPath(info.Dialect) {
+		if o.RequestedSchemasOnly {
+			names = requested
+		}
+		return o.readInOwnSchemas(ctx, conn, names)
 	}
 	schema, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, names)
 	if err != nil {
 		return sourceRead{}, err
 	}
-	read := sourceRead{schema: schema, names: names, requested: len(schemascope.UniqueNames(o.Schemas)) > 0}
-	if read.requested || schemaselection.Realm(conn.Info().Dialect, conn.Info().URL, conn.Info().Schema) {
+	read := sourceRead{schema: schema, names: names, info: info}
+	if realm || len(requested) == 0 || info.Schema == "" {
 		return read, nil
 	}
-	requested := schemascope.UniqueNames(o.RequestedSchemas)
-	if len(requested) == 0 || conn.Info().Schema == "" {
-		return read, nil
-	}
-	held := append([]string{conn.Info().Schema}, schema.SchemasOutOfScope...)
-	requested, err = schemascope.Target{Info: conn.Info(), Names: conn}.SpellAsHeld(ctx, requested, held)
+	held := append([]string{info.Schema}, schema.SchemasOutOfScope...)
+	requested, err = schemascope.Target{Info: info, Names: conn}.SpellAsHeld(ctx, requested, held)
 	if err != nil {
 		return sourceRead{}, err
-	}
-	if slices.Equal(requested, names) {
-		read.requested = true
-		return read, nil
 	}
 	known := slices.ContainsFunc(requested, func(name string) bool { return slices.Contains(held, name) })
 	if !known && slices.Equal(requested, []string{o.CurrentSchema}) {
 		return read, nil
 	}
-	schema, err = dbschema.ReadSchemaWithSchemasContext(ctx, conn, requested)
+	at, err := o.readInOwnSchemas(ctx, conn, requested)
 	if err != nil {
 		return sourceRead{}, err
 	}
-	if !known && !slices.ContainsFunc(schema.Schemas, func(found catalog.Schema) bool { return found.Name != o.CurrentSchema }) {
+	if !known && !slices.ContainsFunc(at.schema.Schemas, func(found catalog.Schema) bool { return found.Name != o.CurrentSchema }) {
 		return read, nil
 	}
-	return sourceRead{schema: schema, names: requested, requested: true}, nil
+	return at, nil
+}
+
+// readInOwnSchemas reads the schemas names on conn, for a run that names the
+// schemas it compares.
+//
+// Each object is then compared with the one of its schema in the current side,
+// whose server may resolve an unqualified name in other schemas: a URL that
+// pins search_path to b prints the default nextval('b.sq') of b.t as
+// nextval('sq'), and one that pins a prints it whole. Compared as each session
+// prints it, the default of two equal databases differs, and the plan writes
+// nextval('sq') to a session that reads it as a.sq. The read is made as
+// o.CurrentServer resolves names instead, and is refused where the connection
+// cannot read them so.
+func (o ResolveOptions) readInOwnSchemas(ctx context.Context, conn *dbschema.DatabaseConnection, names []string) (sourceRead, error) {
+	info := conn.Info()
+	if !o.resolvesNamesApart(info) {
+		schema, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, names)
+		return sourceRead{schema: schema, names: names, requested: true, info: info}, err
+	}
+	schema, named, err := conn.ReadSchemaNamedAs(ctx, *o.CurrentServer, names)
+	if errors.Is(err, dbschema.ErrNamesNotMoved) {
+		return sourceRead{}, fmt.Errorf("it is read with search_path %s and compared with a database read with %s, "+
+			"so a name written without a schema could mean two objects; give both URLs the same search_path: %w",
+			searchPathText(info), searchPathText(*o.CurrentServer), err)
+	}
+	return sourceRead{schema: schema, names: names, requested: true, info: named}, err
+}
+
+// resolvesNamesApart reports whether the session info describes and the one of
+// o.CurrentServer print the name of one object in two ways: they resolve an
+// unqualified name along two search paths, or one describes every schema of
+// its database and names the schema of each object.
+func (o ResolveOptions) resolvesNamesApart(info catalog.ServerInfo) bool {
+	if o.CurrentServer == nil || !schemaselection.SelectsThroughSearchPath(info.Dialect) {
+		return false
+	}
+	current := *o.CurrentServer
+	return info.Schema != current.Schema ||
+		!slices.Equal(info.IdentifierSemantics.SearchPath, current.IdentifierSemantics.SearchPath) ||
+		schemaselection.Realm(info.Dialect, info.URL, info.Schema) != schemaselection.Realm(current.Dialect, current.URL, current.Schema)
+}
+
+// searchPathText is the search path of the session info describes, as an error
+// prints it.
+func searchPathText(info catalog.ServerInfo) string {
+	path := info.IdentifierSemantics.SearchPath
+	if len(path) == 0 {
+		path = []string{info.Schema}
+	}
+	return strconv.Quote(strings.Join(path, ","))
 }
 
 // convertibleRead is the read a database-backed source turns into its desired

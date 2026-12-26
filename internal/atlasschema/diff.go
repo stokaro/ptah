@@ -1638,7 +1638,7 @@ func withResolvedDiffSources(
 	}
 	var useErr error
 	err := fromSet.ResolveHolding(ctx, opts, func(fromState atlassource.State, conn *dbschema.DatabaseConnection) error {
-		toState, err := resolveDiffSource(ctx, toSet, opts)
+		toState, err := resolveDiffSource(ctx, toSet, comparedWith(opts, fromState))
 		if err != nil {
 			useErr = err
 			return nil
@@ -1702,12 +1702,12 @@ func withMaterializedFromSource(
 	if err != nil {
 		return err
 	}
-	fromState, err := materializedState(ctx, service, fromSet, declared, opts)
+	fromState, err := materializedState(ctx, service, fromSet, declared, comparedWith(opts, toState))
 	if err != nil {
 		return fmt.Errorf("load %s schema: %w", fromSet.Flag, err)
 	}
 	if !toResolved {
-		toState, err = resolveDiffSource(ctx, toSet, opts)
+		toState, err = resolveDiffSource(ctx, toSet, comparedWith(opts, fromState))
 		if err != nil {
 			return err
 		}
@@ -1819,24 +1819,34 @@ func resolveDiffSources(
 	if err != nil {
 		return atlassource.State{}, atlassource.State{}, err
 	}
-	toState, toResolved, err := preResolveLiveDiffSource(ctx, toSet, opts)
+	toState, toResolved, err := preResolveLiveDiffSource(ctx, toSet, comparedWith(opts, fromState))
 	if err != nil {
 		return atlassource.State{}, atlassource.State{}, err
 	}
 
 	if !fromResolved {
-		fromState, err = resolveDiffSource(ctx, fromSet, opts)
+		fromState, err = resolveDiffSource(ctx, fromSet, comparedWith(opts, toState))
 		if err != nil {
 			return atlassource.State{}, atlassource.State{}, err
 		}
 	}
 	if !toResolved {
-		toState, err = resolveDiffSource(ctx, toSet, opts)
+		toState, err = resolveDiffSource(ctx, toSet, comparedWith(opts, fromState))
 		if err != nil {
 			return atlassource.State{}, atlassource.State{}, err
 		}
 	}
 	return fromState, toState, nil
+}
+
+// comparedWith is opts for the side of a diff that is resolved after first and
+// compared with it. The later side is read as the server of the first resolves
+// names, whichever side that is, since a diff has no target of its own: read
+// under two search paths, the texts of two equal objects differ. A side no
+// server was read for leaves opts as it is.
+func comparedWith(opts atlassource.ResolveOptions, first atlassource.State) atlassource.ResolveOptions {
+	opts.CurrentServer = first.Server
+	return opts
 }
 
 func preResolveLiveDiffSource(

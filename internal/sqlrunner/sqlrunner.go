@@ -5,10 +5,11 @@ package sqlrunner
 import (
 	"context"
 	"database/sql"
+	"errors"
 )
 
 // Runner is the database/sql surface used by schema readers and writers.
-// Both *sql.DB and Conn satisfy it.
+// *sql.DB, Conn and Tx satisfy it.
 type Runner interface {
 	BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
 	Exec(string, ...any) (sql.Result, error)
@@ -77,4 +78,21 @@ func (c *Conn) QueryRow(query string, args ...any) *sql.Row {
 // QueryRowContext executes a single-row query on the pinned session.
 func (c *Conn) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	return c.conn.QueryRowContext(ctx, query, args...)
+}
+
+// Tx adapts *sql.Tx to Runner, for a reader that runs inside a transaction its
+// caller owns.
+type Tx struct {
+	*sql.Tx
+}
+
+// NewTx is the runner over tx, which its caller commits or rolls back.
+func NewTx(tx *sql.Tx) Tx {
+	return Tx{Tx: tx}
+}
+
+// BeginTx refuses: the transaction holds the session, and database/sql nests
+// none.
+func (Tx) BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error) {
+	return nil, errors.New("nested transaction is unavailable for a transaction-scoped schema reader")
 }

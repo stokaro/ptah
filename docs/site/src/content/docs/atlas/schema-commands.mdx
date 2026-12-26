@@ -1476,6 +1476,17 @@ none of them, it keeps the one schema its URL reads, and the two are compared as
 one. It keeps that schema on the PostgreSQL family too if the list names only
 the schema `--url` pins and the source URL pins another one.
 
+PostgreSQL prints a name without its schema where the session's `search_path`
+finds it: through a URL pinned to `b`, the default `nextval('b.sq')` reads as
+`nextval('sq')`. So a source read at the named schemas is read with the
+`search_path` of `--url`, whatever its own URL pins. Two equal databases then
+compare as equal, and a default, a column type, a check or a view body in the
+plan names the same object on the target as in the source. A source whose
+connection cannot be read that way is refused, and the message asks for the same
+`search_path` in both URLs. `schema diff` reads the `--to` side with the
+`search_path` of `--from`, and `migrate diff` reads the source with that of the
+dev database.
+
 Use `--tx-mode=file`, the default, to execute the generated plan in one
 transaction, or `--tx-mode=none` to execute statements without transaction
 wrapping. Those are the two values Atlas accepts here, spelled exactly; any

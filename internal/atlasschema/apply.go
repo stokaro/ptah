@@ -1374,6 +1374,7 @@ func loadDesiredApplySchema(
 		RequestedSchemas:    opts.Schemas,
 		UnrequestedSchemas:  opts.UnrequestedSchemas,
 		CurrentSchema:       OneCurrentSchema(conn.Info()),
+		CurrentServer:       new(conn.Info()),
 		// A --to database, or a directory replayed on the dev database,
 		// refuses the views its read holds no definition of as it becomes the
 		// desired schema; one the run leaves out is not the run's to refuse.
