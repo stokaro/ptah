@@ -157,8 +157,8 @@ func fieldFromColumn(column *ast.ColumnNode, structName, sourcePlatform string) 
 	// varchar(20) becomes NVARCHAR(20) (stokaro/ptah#7372), and a ClickHouse
 	// file's JSON a String ([takeOwnTypeNames]).
 	field.TypeIsDeclaredText = column.TypeIsDeclaredText && strings.TrimSpace(column.Type) != ""
-	if factsOf(sourcePlatform).createdTypeNames {
-		field.Type = pgtypename.Folded(field.Type)
+	if facts := factsOf(sourcePlatform); facts.createdTypeNames {
+		field.Type = pgtypename.Folded(field.Type, facts.extraBuiltIns...)
 	}
 
 	// PostgreSQL identity columns are implicitly NOT NULL, even when the SQL

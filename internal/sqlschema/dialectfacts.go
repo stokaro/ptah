@@ -30,6 +30,9 @@ type readingFacts struct {
 	// name in the letter case the catalog holds, as the descriptor's
 	// Comparison.QualifiedTypeNames states for the PostgreSQL family.
 	createdTypeNames bool
+	// extraBuiltIns are the type names that Comparison.CatalogTypeNames
+	// gives the dialect in addition to PostgreSQL's own.
+	extraBuiltIns []string
 	// defaultSchema is the schema an unqualified name means offline.
 	defaultSchema string
 	// temporarySchema, temporarySchemaPrefix and temporaryTablePrefix are the
@@ -175,6 +178,9 @@ func factsOf(sourcePlatform string) readingFacts {
 		sequenceGrantsByName:            described.Conversion.SequenceGrantsByName,
 		publicNamesARole:                described.PublicNamesARole,
 		backslashNames:                  described.Lexical.IdentifierBackslashEscapes,
+	}
+	if described.Comparison.CatalogTypeNames {
+		facts.extraBuiltIns = []string{"string", "bytes", "blob"}
 	}
 	readingFactsCache.Store(sourcePlatform, facts)
 	return facts
