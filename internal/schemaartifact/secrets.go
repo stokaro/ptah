@@ -25,8 +25,12 @@ func refuseSecrets(snapshot fs.FS, checks []byte, dialect string) error {
 	if err != nil {
 		return err
 	}
-	if place != "" {
-		return fmt.Errorf("%w: %s in %s holds one; %s", errSecret, place, owner, chsecret.Hint)
+	if place == "" {
+		return nil
 	}
-	return nil
+	refusal := fmt.Errorf("%w: %s in %s holds one; %s", errSecret, place, owner, chsecret.Hint)
+	if dialect == "" {
+		return fmt.Errorf("%w; if this schema is not for ClickHouse, name its engine with --dialect, or with --dev-url in ptah-compat", refusal)
+	}
+	return refusal
 }
