@@ -140,9 +140,8 @@ hash_both() {
 # The assertion is one-sided on purpose. The gate's obligation is that it emits
 # no checksum refusal where CE exits 0; what happens after it is a different
 # question, and on several of these rows ptah-compat still exits 1 because its
-# converter reports "no importable migration files found" where CE reports
-# "No migration files to execute" (stokaro/ptah#980). That divergence predates
-# this gate and is reached only after the gate passes, so it is reported rather
+# converter refuses a covered file with no version in its name, which CE runs.
+# That refusal is reached only after the gate passes, so it is reported rather
 # than treated as a gate failure — but it is printed on every row it affects,
 # because a gate that silently started refusing them would otherwise look the
 # same as one that did not.

@@ -57,20 +57,22 @@ func assertCaptureSelectsTheSame(c *qt.C, dir string, format atlasmigrateimport.
 // this cannot see a projection that assigns versions out of that order — that is
 // what the literal expectations in TestLoadFSFlywayAtlasVersions and probe
 // section 9a hold. And the enumeration below sits at LoadFS, so a refusal raised
-// later, when the migrator registers the converted names, is invisible here
-// (see TestLoadFSFlywayDescriptionEndingInDown_KnownDivergence).
+// later, when the migrator registers the converted names, is invisible here.
 //
 // A refused directory is checked against the enumerated refusal classes rather
 // than skipped. Skipping it would make this assertion vacuous exactly when the
 // importer started refusing everything — the one regression it most needs to
 // catch — so a refusal outside flywayRefusalClasses fails the shape.
-func assertImporterConsumesTheCoveredSet(c *qt.C, dir string, names, layout []string) {
+//
+// It returns how many layouts the importer consumed, 0 or 1, for a caller that holds
+// a floor below them.
+func assertImporterConsumesTheCoveredSet(c *qt.C, dir string, names, layout []string) int {
 	c.Helper()
 	loaded, err := atlasmigrateimport.LoadDir(dir, atlasmigrateimport.FormatFlyway)
 	if err != nil {
 		c.Assert(err, qt.ErrorMatches, flywayRefusalClasses,
 			qt.Commentf("unenumerated refusal: PTAH_ATLAS_FUZZ_LAYOUT=%s", strings.Join(layout, ",")))
-		return
+		return 0
 	}
 	bodies := make(map[string]string, len(layout))
 	for i, name := range layout {
@@ -83,6 +85,7 @@ func assertImporterConsumesTheCoveredSet(c *qt.C, dir string, names, layout []st
 	c.Assert(consumed, qt.DeepEquals, names,
 		qt.Commentf("the importer executes a different set than atlas.sum covers: PTAH_ATLAS_FUZZ_LAYOUT=%s",
 			strings.Join(layout, ",")))
+	return 1
 }
 
 // flywayRefusalClasses enumerates every way a Flyway directory may be refused
@@ -93,7 +96,9 @@ func assertImporterConsumesTheCoveredSet(c *qt.C, dir string, names, layout []st
 const flywayRefusalClasses = `no importable migration files found in .* for format "flyway"` +
 	`|Flyway migrations .* and .* both carry the (Atlas version ".*"|empty Atlas version .*)` +
 	`|Flyway migration .* has version ".*" (with more than 3 components|whose component .* is outside .*|that is too large|with a negative component) .*` +
-	`|Flyway migration .* shares its version ordering key with more than the 4 files Ptah can tell apart .*`
+	`|Flyway migration .* shares its version ordering key with more than the 4 files Ptah can tell apart .*` +
+	`|cannot run .* in .* for format "flyway": Flyway (runs it, and atlas.sum leaves it out behind the baseline` +
+	`|starts from it, its highest baseline, and atlas.sum covers) .*`
 
 // referenceEnv names the environment variable holding the path to the pinned
 // Atlas CE binary the differential fuzz compares against.
@@ -192,17 +197,21 @@ func checkPlainLayout(c *qt.C, reference string, format atlasmigrateimport.Forma
 // TestSumFileNamesDifferentialFuzzRealisticFlyway restricts generation to what
 // a real Flyway project contains: V/B/R/U prefixes, integer and dotted-integer
 // versions, "__" separators, and plain subfolders. On this population the
-// contract is stricter than never-silently-wrong — every shape must match the
-// reference exactly, and none may be refused.
+// contract of atlas.sum is stricter than never-silently-wrong — every shape must
+// match the reference exactly, and none may be refused.
 //
 // The split matters because the narrow refusal must never become a way to make
 // the broad fuzz pass. A realistic project cannot reach it.
+//
+// The importer refuses a part of these layouts: with B2 and V10 Flyway runs other
+// files than atlas.sum covers. The floor below holds that the rest is imported.
 func TestSumFileNamesDifferentialFuzzRealisticFlyway(t *testing.T) {
 	reference := requireReference(t)
 	c := qt.New(t)
 
 	iterations := fuzzIterations(c, 200)
 	rng := newFuzzRNG(fuzzSeed(c, 20260803))
+	imported := 0
 
 	for i := range iterations {
 		layout := randomRealisticFlywayLayout(rng)
@@ -223,9 +232,11 @@ func TestSumFileNamesDifferentialFuzzRealisticFlyway(t *testing.T) {
 			c.Assert(string(sum.Bytes()), qt.Equals, want,
 				qt.Commentf("PTAH_ATLAS_FUZZ_LAYOUT=%s", strings.Join(layout, ",")))
 			assertCaptureSelectsTheSame(c, dir, atlasmigrateimport.FormatFlyway, names, layout)
-			assertImporterConsumesTheCoveredSet(c, dir, names, layout)
+			imported += assertImporterConsumesTheCoveredSet(c, dir, names, layout)
 		})
 	}
+	c.Logf("the importer consumed %d of %d realistic layouts", imported, iterations)
+	c.Assert(imported >= iterations/4, qt.IsTrue)
 }
 
 // randomRealisticFlywayLayout generates only what a real project writes.

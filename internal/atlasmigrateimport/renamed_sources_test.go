@@ -23,12 +23,12 @@ func TestLoadedRenamedSources(t *testing.T) {
 			name:   "golang-migrate up files lose their direction",
 			format: atlasmigrateimport.FormatGolangMigrate,
 			source: fstest.MapFS{
-				"1_a.up.sql":        {Data: []byte("CREATE TABLE a (id int);\n")},
-				"1_a.down.sql":      {Data: []byte("DROP TABLE a;\n")},
+				"000001_a.up.sql":   {Data: []byte("CREATE TABLE a (id int);\n")},
+				"000001_a.down.sql": {Data: []byte("DROP TABLE a;\n")},
 				"000002_b.up.sql":   {Data: []byte("CREATE TABLE b (id int);\n")},
 				"000002_b.down.sql": {Data: []byte("DROP TABLE b;\n")},
 			},
-			want: map[string]string{"1_a.sql": "1_a.up.sql", "000002_b.sql": "000002_b.up.sql"},
+			want: map[string]string{"000001_a.sql": "000001_a.up.sql", "000002_b.sql": "000002_b.up.sql"},
 		},
 		{
 			name:   "flyway versions become numeric",

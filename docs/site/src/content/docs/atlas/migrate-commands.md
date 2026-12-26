@@ -451,11 +451,14 @@ opened, with the binary's line: `0` and `-1` with
 Pass a negative amount after `--`, as in `migrate apply -- -1`, or the flag
 parser reads it as a flag.
 
-`--baseline` names a file by the version its file name spells, byte for byte.
-On a directory holding `1_a.sql`, `--baseline 1` names that file, and `01`,
-`+1` and ` 1` name nothing: each exits `1` with
-`Error: baseline version "01" not found`, as the binary does. A golang-migrate
-`000001_a.up.sql` is named by `000001`.
+`--baseline` names a file by the version its file name spells. A number also names
+the one file whose version has that value, as it does for `--to-version` and
+`migrate set`: both `000001` and `1` name `000001_a.up.sql`. Atlas takes the
+spelling alone, and so does `PTAH_ATLAS_STRICT_COMPAT=1`.
+
+An operand that names no file, or a number that two files have, exits `1` with the
+binary's line, followed by the versions the directory holds:
+`Error: baseline version "7" not found; the file names in the directory spell its versions, from "01" to "12"`.
 
 The directory's integrity is checked before anything executes, matching
 official Atlas:
@@ -479,7 +482,9 @@ official Atlas:
   file are not covered, and a layout whose covered set is empty is not refused.
   Run `ptah-compat migrate hash --dir 'file://migrations?format=goose'` to write
   it. "Not covered" also means "not executed": for every layout the set apply
-  runs is the set the verified checksum covers.
+  runs is the set the verified checksum covers. A covered file whose name gives
+  Ptah no version, such as `seed.sql` in a Goose directory, is
+  [refused by name](#a-covered-file-with-no-version-in-its-name).
 
 Both refusals exit `1` with output identical to `ptah-compat migrate validate`
 on that directory, no migration runs, and the target database is never created.
@@ -1121,8 +1126,9 @@ single repeatable remains a no-op, matching the pinned community binary.
 
 Several inputs still fail before Ptah opens the target database rather than guess
 at semantics: unknown formats; goose files whose directives are out of order;
-dbmate files missing their up directive; and two source files that resolve to the
-same identity. A single Flyway repeatable migration is converted and executed
+dbmate files that dbmate refuses; a covered file with no version in its name;
+golang-migrate and Goose versions that do not sort as numbers; and two source
+files that resolve to the same identity. A single Flyway repeatable migration is converted and executed
 with Atlas CE's exact empty revision identity; its reserved numeric slot is only
 its ordering key. Two repeatables would share that empty identity, so Ptah
 refuses them before mutation instead of reproducing Atlas CE's partial apply and
@@ -1130,20 +1136,54 @@ panic. See
 [`stokaro/ptah#742`](https://github.com/stokaro/ptah/issues/742) and
 [`stokaro/ptah#1098`](https://github.com/stokaro/ptah/issues/1098).
 
+#### The history of a directory applied in place
+
+`migrate apply`, `status` and `set` read a history that the Atlas community
+binary recorded from the same directory, in every layout. That binary records the
+hash of each file from the `atlas.sum` of the source directory. Ptah accepts that
+hash and leaves the row as it is.
+
+A row that Ptah writes holds the SHA-256 checksum of the up SQL, as the source
+file writes it. A header or a semicolon that the conversion adds is not part of
+the checksum.
+
+Both commands refuse a file that changed after it ran, and print the statements
+that accept the present files:
+
+```text
+Error: migration 1 checksum mismatch: stored c2de…03c1, current fa19…026f; the file is not the one that was applied. Restore that file, or, if the present one describes what ran, record its checksum and run the command again:
+UPDATE "atlas_schema_revisions" SET hash = 'fa19…026f' WHERE version = '1';
+```
+
+Restore the file first. Run the statements only when the present file describes
+what the database ran, for example after a change of a comment.
+
+`migrate import` writes a new `atlas.sum`, so a history that the community binary
+recorded from the source directory does not match the imported one. The statements
+are the way to go on there too. A history that Ptah recorded goes on without them,
+unless the import completes a statement: a Goose `StatementBegin` block whose text
+ends in no semicolon gets one.
+
 ### Goose directive parsing
 
-Goose directives are parsed as a state machine, not filtered line by line, and
-the accepted set matches Atlas. Directive names are case- and space-sensitive
-exactly as Atlas matches them: `-- +goose Up` is a directive, `-- +goose up`,
-`-- +goose  Up` and `-- +Goose Up` are not. A name may carry trailing text
-(`-- +goose Up extra` is still `Up`). Lines Atlas does not recognize as
-section directives stay in the migration body and are executed with it. The
-exact whole-file `-- +goose NO TRANSACTION` line becomes Atlas
-transaction-mode metadata in Ptah's converted view, so a direct `migrate apply`
-runs that source migration outside a transaction. Ptah consumes the exact
-annotation as metadata even inside `StatementBegin`; it does not leak into the
-SQL body. Near-matches and unrecognized annotation-like lines inside a statement
-block remain literal SQL; recognized section-changing directives still refuse.
+Goose directives are parsed as a state machine, not filtered line by line. A
+line is a directive where Goose reads one: in any letter case, with any run of
+blanks or none after the dashes, so `-- +goose Up`, `-- +goose up` and
+`--+goose  Up` all open the up section. `ptah migrations import` reads a file by
+the same rules.
+
+A line that only resembles a directive, such as `-- +goose Frobnicate` or
+`-- +goose Up extra`, stays in the migration body as a comment at the top of a
+file. Below the `Up` or the first statement it is refused, because it may be a
+mistyped `Down`. Inside a statement block it is literal SQL.
+
+The whole-file `-- +goose NO TRANSACTION` line becomes Atlas transaction-mode
+metadata in Ptah's converted view, so a direct `migrate apply` runs that source
+migration outside a transaction. Ptah consumes the annotation as metadata even
+inside `StatementBegin`; it does not leak into the SQL body.
+
+A block between `StatementBegin` and `StatementEnd` is one statement. Where its
+SQL ends in no semicolon, Ptah adds one, as Atlas does.
 
 A goose file that contains **no** section directive at all is executed in full:
 the whole file is the migration. Such a file has no rollback section that could
@@ -1160,19 +1200,59 @@ statements rather than being skipped.
 
 ### Deliberate divergences
 
-Four behaviors differ from Atlas on purpose. All four are cases where matching
-would mean reproducing a defect, so Ptah is stricter — never looser — than Atlas.
+The behaviors below differ from Atlas on purpose. In each of them matching
+would mean reproducing a defect.
 
-#### A Goose directive with the wrong case
+#### A Goose directive in another spelling
 
-`-- +goose down` instead of `-- +goose Down`.
+`-- +goose down` instead of `-- +goose Down`, or `--+goose Down` with no blank
+after the dashes.
 
-Atlas exits 0. The typo is not recognized, so the line folds into the body as a
-comment and the rollback SQL under it executes — the migration is created,
-dropped, and recorded as successful.
+Atlas exits 0. The spelling is not recognized, so the line folds into the body as
+a comment and the rollback SQL under it executes — the migration is created,
+dropped, and recorded as successful. Where the `Up` has such a spelling and a
+`Down` follows, Atlas refuses the file.
 
-Ptah refuses, naming the line and the correct spelling. A case error in a
-directive must not silently roll back a migration.
+Goose runs both files, and so does Ptah.
+
+An annotation Goose does not have, such as `-- +goose Dwon` or
+`-- +goose Down extra`, has the same effect in Atlas when it stands inside the up
+section. So has an indented `Down`, and one with the prefix `+Goose`. Ptah
+refuses them there, with the line.
+
+#### A misspelled dbmate directive
+
+`-- migrate:down;`, `-- migrate:dwon` or `-- migrate: dwon` in a file with no
+`-- migrate:down`.
+
+Atlas exits 0 and runs the rollback under the line as part of the up migration.
+dbmate refuses a file with no down section. Ptah refuses the file and names the
+line. An up section with no such line runs: nothing in it is lost.
+
+#### A second up section in a Goose file
+
+Atlas exits 0 on a file with `Up`, `Down` and `Up` again, runs the first up
+section and leaves out the second. Goose refuses the file, and so does Ptah.
+
+#### A variable in a Goose `ENVSUB` section
+
+Between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`, Goose replaces
+`${NAME}` with a value from the environment. Atlas runs the reference as literal
+text and exits 0. Ptah refuses the file, naming the line and the reference.
+
+#### A dbmate directive Atlas does not read
+
+Atlas reads `-- migrate:up` and `-- migrate:down` only in that exact form and
+with nothing behind them. It exits 0 on every row below. Ptah splits a file where
+dbmate splits it, and refuses a file dbmate refuses.
+
+| Input | Atlas | Ptah |
+| --- | --- | --- |
+| `--migrate:down`, `-- migrate:down extra` | Runs the rollback at the end of the up migration. | Starts the down section, as dbmate does. |
+| `-- migrate:up transaction:false` | Records the migration with 0 statements. | Runs the up section outside a transaction. |
+| `-- MIGRATE:DOWN`, an indented directive | Runs the rollback at the end of the up migration. | Refuses the file, naming the line. |
+| SQL above the first directive | Leaves the SQL out. | Refuses the file, naming the line. |
+| A second pair of up and down sections | Leaves the pair out. | Runs both up sections, in file order. |
 
 #### A dbmate file with no `-- migrate:up`
 
@@ -1181,6 +1261,86 @@ so the migration is marked done and never runs. `migrate import` then writes a
 zero-byte file over the authored SQL and hashes it into `atlas.sum`.
 
 Ptah refuses, because nothing in the file would execute.
+
+#### A covered file with no version in its name
+
+For example `seed.sql` beside `1_init.sql` in a Goose directory, or `2.up.sql`
+in a golang-migrate directory.
+
+Atlas exits 0 and runs the file under the version `seed` or `2.up`. The source
+tool does not run it: golang-migrate, dbmate and Goose read a version from the
+digits at the start of the name, and golang-migrate needs an underscore behind
+them.
+
+Ptah refuses the directory on `migrate apply`, `status`, `lint` and `import`,
+and names the file. A name that holds only the version, such as
+`20240101120000.sql`, is a migration on both binaries in every layout except
+golang-migrate.
+
+#### A file the source tool runs and `atlas.sum` does not cover
+
+`atlas.sum` covers a file by its name, and the source tool has its own rule for
+names. Atlas leaves each file below out and exits 0. Ptah refuses the directory on
+`migrate apply`, `status`, `lint` and `import`, and names the file. `migrate hash`
+and `migrate validate` write and check the same `atlas.sum` as Atlas.
+
+| File | What the source tool does |
+| --- | --- |
+| `2_b.up.pgsql`, `2_b.up.SQL` | golang-migrate runs it as version 2: it takes any extension. |
+| `V2__b.SQL`, `R__views.SQL` | Flyway reads the extension in any letter case. |
+| `beforeMigrate.sql`, `afterMigrate__log.sql` | Flyway runs the callback around the migrations. |
+| `changelog.SQL` that starts with `--liquibase formatted sql` | Liquibase runs its changesets. |
+
+Rename the file, or move it out of the directory. Put the SQL of a callback into a
+migration.
+
+#### A Flyway baseline beside versions of another width
+
+On a new database Flyway starts from the highest baseline and runs the versions
+above it. It compares versions as numbers. Atlas compares them as text, where `10`
+sorts in front of `2`, so it leaves out a file that Flyway runs:
+
+| Directory | Flyway runs | Atlas runs |
+| --- | --- | --- |
+| `B2__base.sql`, `V10__c.sql` | 2, 10 | 2 |
+| `B6__a.sql`, `B11__b.sql` | 11 | 6 |
+
+Ptah refuses such a directory on `migrate apply`, `status`, `lint` and `import`, and
+names the file and the baseline. Give the versions the same number of digits, such
+as `B02` and `V10`.
+
+The opposite case runs as in Atlas: `V2__b.sql` beside `B10__base.sql` is in
+`atlas.sum`, so it runs after the baseline. Flyway leaves it out, because the baseline
+holds it. Move the versions that a baseline replaces out of the directory.
+
+#### The script configuration of a Flyway migration
+
+Flyway reads `V2__b.sql.conf` as the configuration of `V2__b.sql`. Atlas does not
+read it, and runs the migration in a transaction. Ptah reads it on `migrate apply`
+and `migrate import`:
+
+| Key | Effect |
+| --- | --- |
+| `executeInTransaction=false` | The file runs outside a transaction. |
+| `placeholderReplacement` | None: both binaries run a `${name}` as the text it is. |
+| `shouldExecute` other than `true`, `encoding` other than `UTF-8`, an unknown key | The directory is refused, naming the file and the key. |
+
+#### Versions that do not sort as numbers
+
+For example `2_b.up.sql` beside `10_c.up.sql`, in a golang-migrate or Goose
+directory that is applied in place.
+
+golang-migrate and Goose run version 2 first. Atlas runs a directory in file-name
+order, so it runs version 10 first on a new database, and exits 0.
+
+Ptah refuses the directory on `migrate apply`, `status`, `lint` and `diff`, and
+names both files. It does so with no migration pending too, so a pipeline over such
+a directory stops until the names change. Give the versions the same number of
+digits and run `migrate hash`, or convert the directory with
+[`migrate import`](#versions-of-the-imported-files). On a database that already ran
+the files, the next `migrate apply` then prints the `UPDATE` statements that respell
+the versions its history holds. dbmate runs its files in file-name order itself, so
+its directories are not affected.
 
 #### An Atlas directory holding an R-suffixed migration
 
@@ -2801,19 +2961,38 @@ and `atlas.sum` is rewritten over the set that layout covers:
 | `liquibase` | `<version>_<name>.sql` holding `--liquibase formatted sql` | the file |
 
 Two inputs are refused on a non-`atlas` layout. A migration name is required,
-because a file named by the version alone is one Ptah's own `migrate apply`
-cannot read back on four of the five layouts. `--edit` is refused, which is what
+because golang-migrate and Goose read no version from a file named by the version
+alone. `--edit` is refused, which is what
 Atlas does for a non-Atlas directory as well.
 
 The `<version>` in every row of that table is the UTC `yyyyMMddHHmmss` second the
-command ran in, on every layout, and it is the same value `migrate diff` stamps.
-`migrate new` and `migrate diff` step forward only to get past a version the
-directory already holds — never to get past the newest one. A directory whose
-newest migration is dated in the future therefore receives today's version,
-sorting below that migration, which is what Atlas was measured to do and what
-both of those verbs now do
-([#938](https://github.com/stokaro/ptah/issues/938)). `migrate new` used to bump
-to newest + 1 instead, so the same directory could hold both shapes.
+command ran in, and it is the same value `migrate diff` stamps. In an Atlas
+directory, `migrate new` and `migrate diff` step forward only to get past a
+version the directory already holds, never to get past the newest one. A directory
+whose newest migration is dated in the future therefore receives today's version,
+sorting below that migration, which is what Atlas was measured to do
+([#938](https://github.com/stokaro/ptah/issues/938)).
+
+In a directory of another tool, the new version has to run last for that tool,
+which compares numbers, and for `migrate apply`, which reads file names in order.
+The second the command ran in does so in a directory of timestamps. Behind
+`1_a.sql` and `2_b.sql` it does not, because `2026` sorts in front of `2_`, so the
+version is then the next number, `3`, with as many digits as the highest one has.
+Behind `9_i.sql` the next number does not fit either, because `10_` sorts in front
+of `9_`. Both commands then refuse and write nothing:
+
+```text
+no version for a new migration comes after 9_i.sql both as a number and in the order of the file names (tried 20261225180000 and 10); give every version the same number of digits, or convert the directory with `migrate import`, which does so
+```
+
+Atlas writes the timestamp in each of these directories. The next `migrate apply`
+then refuses the file as added out of order, or runs it in the wrong place on a new
+database.
+
+The rule covers versioned files only. In a Flyway directory whose `R__` file is
+applied, `migrate apply` refuses every versioned file added later as out of order,
+whatever its version, as Atlas does. Run such a file with
+`--exec-order non-linear`.
 
 Two verbs bump past the newest migration instead, and each has a reason it must.
 `migrate checkpoint`'s version has to outrank every migration it squashes, or a
@@ -3035,18 +3214,52 @@ out, go to stderr.
 
 The command is intentionally fail-closed: use a destination directory different
 from the source directory, and start with a destination that does not already
-contain `.sql` migration files or `atlas.sum`. Flyway repeatable migrations are
-not in that list: they are converted onto a reserved version slot above every
-versioned migration, and the destination file name carries that slot rather than
-an R suffix, so the imported directory keeps one-time migration semantics
-instead of Flyway-style reapply semantics.
+contain `.sql` migration files or `atlas.sum`.
+
+### Versions of the imported files
+
+An Atlas directory runs in file-name order, and `migrate new` and `migrate diff`
+name a file after the current time. The import therefore picks names that sort in
+the order the source tool runs its files, and in front of any file you add later.
+Their versions are also smaller numbers than the current time, so that a file you
+add later is pending after a `--baseline`:
+
+| Source | Imported files | Why |
+| --- | --- | --- |
+| `000001_a.up.sql`, `000002_b.up.sql` | `000001_a.sql`, `000002_b.sql` | The versions already sort in order, so they are kept. |
+| `V1__a.sql`, `V2__b.sql` | `01_a.sql`, `02_b.sql` | `2_` sorts behind `2026...`, so the numbers get a zero in front. |
+| `1_a.sql`, `2_b.sql`, `10_c.sql` for Goose | `01_a.sql`, `02_b.sql`, `10_c.sql` | Goose runs 2 before 10. |
+| `V1.5__a.sql`, `V1.7__b.sql` | `1.5_a.sql`, `1.7_b.sql` | The versions already sort in order. |
+| `V1.9__a.sql`, `V1.10__b.sql` | `01_v1_9_a.sql`, `02_v1_10_b.sql` | No padding orders these, so the files are numbered, and the name keeps the version. |
+| `20240101120000123_a.sql`, `20240201120000456_b.sql` | `01_v20240101120000123_a.sql`, `02_v20240201120000456_b.sql` | Timestamps with milliseconds are larger numbers than the current second. |
+| `V1__a.sql`, `R__views.sql` | `01_a.sql`, `02_views.sql` | A repeatable has no version, so it takes the next number. |
+
+Where the import spells a version in another way, a warning on stderr names the
+file and both spellings. `migrate apply` takes either `--baseline 02` or
+`--baseline 2` for the second directory. Atlas takes `--baseline 02` alone.
+
+A database whose revision table already records the source versions, because
+`migrate apply` ran the source directory, holds `2` where the imported directory
+holds `02`. `migrate apply` refuses that history and prints the `UPDATE` that
+respells it.
+
+A repeatable migration runs once in the imported directory, in its place after
+the versioned ones. The import does not keep Flyway's rule that an edited
+repeatable runs again.
+
+A warning on stderr names every SQL file the import leaves behind, with the reason:
+a file whose name the source tool does not take for a migration, a version that a
+Flyway baseline replaces, and a rollback. A file the source tool does run
+[refuses the import](#a-file-the-source-tool-runs-and-atlassum-does-not-cover).
+
+### Liquibase changelogs
 
 For Liquibase formatted SQL, a directory containing only numbered SQL names
 keeps the one-source-file-to-one-Atlas-file conversion. If any covered SQL file
 has a conventional name such as `changelog.sql`, the importer parses the entire
 covered SQL set as formatted SQL, orders files lexically and changesets by
 appearance, and writes global versions `1..N` with the changeset author and ID
-in each file name. Version tokens are left-padded to the digit width of `N`, so
+in each file name. The numbers are padded with zeros as in the table above, so
 an 11-changeset stream is named `01_...` through `11_...` and `atlas.sum` keeps
 the same order as Liquibase. A headerless or malformed member refuses the whole
 import before the destination is created. The resulting numeric Atlas directory
@@ -3076,6 +3289,8 @@ does, where Atlas CE copies it and runs all of it:
   comment ends.
 - A property reference such as `${tbl}` refuses the conversion, since Liquibase
   fills it in from the environment it ran in.
+
+### Checksum of the source directory
 
 **The source directory's `atlas.sum` is verified first.** If the source carries
 one, it must cover the source before anything is converted, and the source

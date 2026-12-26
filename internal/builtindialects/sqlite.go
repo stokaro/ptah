@@ -162,6 +162,10 @@ func sqlite() descriptor.Dialect {
 		},
 
 		// SQLite has no enum type, so an enum column is TEXT with a CHECK.
+		Conversion: descriptor.Conversion{
+			PortableTypes:    sqlitePortableTypes(),
+			CurrentTimeWords: []string{"CURRENT_TIMESTAMP"},
+		},
 		Preparation: descriptor.Preparation{
 			Enums:         descriptor.EnumCheck,
 			EnumCheckType: "TEXT",

@@ -285,6 +285,7 @@ func cockroachDB() descriptor.Dialect {
 			AutoIncrementIdentity:     true,
 			DefaultSchemaUsage:        true,
 			DefaultSchemaCreate:       true,
+			PortableTypes:             cockroachPortableTypes(),
 		},
 
 		// Lexing and reach: what internal/dialectlexer and internal/sqlreach

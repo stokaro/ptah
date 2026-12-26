@@ -248,6 +248,8 @@ func mysql() descriptor.Dialect {
 			SerialForeignKeyType: "INT",
 			RowFormatProperty:    true,
 			ConstraintComments:   true,
+			PortableTypes:        mysqlPortableTypes(),
+			DefaultOnUpdate:      true,
 		},
 
 		// Lexing: what internal/dialectlexer and the body scanner of

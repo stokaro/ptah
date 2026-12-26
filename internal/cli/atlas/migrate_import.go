@@ -33,10 +33,17 @@ Ptah currently imports local file:// directories only. The destination directory
 must be different from the source directory and must not already contain SQL
 migration files or atlas.sum.
 
-Flyway repeatable migrations are converted on a reserved version slot above
-every versioned migration. The destination file name carries that slot rather
-than an R suffix, so the imported directory keeps one-time migration semantics
-instead of Flyway-style reapply semantics.`,
+The imported files are named so that they run in the order of the source tool,
+and in front of a migration added later. A source version that does not sort
+that way gets another spelling, such as 02 for 2, and is reported on stderr.
+migrate apply takes --baseline 2 for it as well.
+
+SQL files that the import leaves behind are named on stderr. A file the source
+tool runs and atlas.sum does not cover, such as a Flyway callback, refuses the
+import.
+
+A Flyway repeatable migration takes the number after the last versioned
+migration and runs once. The import does not run it again when it changes.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runAtlasMigrateImport(cmd, policy, opts)
 		},
@@ -110,9 +117,43 @@ func runAtlasMigrateImport(
 		return cmdutil.Fail(cmd, err)
 	}
 	reportDroppedRollbacks(cmd, result.DroppedRollbacks)
+	reportLeftOutFiles(cmd, result.LeftOutFiles)
 	reportSkippedChangesets(cmd, result.SkippedChangesets)
+	reportRenumberedVersions(cmd, result.RenumberedVersions)
 
 	return nil
+}
+
+// reportLeftOutFiles names each SQL file of the source that the imported directory
+// does not hold. The source tool does not run such a file, so the import succeeds;
+// the report is for the author who meant it as a migration. It goes to stderr, like
+// the dropped rollbacks.
+func reportLeftOutFiles(cmd *cobra.Command, left []atlasmigrateimport.LeftOutFile) {
+	if len(left) == 0 {
+		return
+	}
+	fmt.Fprintln(cmd.ErrOrStderr(), "warning: these SQL files were not imported:")
+	for _, file := range left {
+		fmt.Fprintf(cmd.ErrOrStderr(), "  %s: %s\n", file.Path, file.Reason)
+	}
+}
+
+// reportRenumberedVersions names each version the import spells in another way
+// than the source file does.
+//
+// An Atlas directory runs in file-name order, so the import changes a version
+// whose name would sort in the wrong place. The revision table records the version
+// as the imported file spells it, and the community binary takes that spelling
+// alone for `--baseline`. So the operator has to learn it. It goes to stderr, like
+// the dropped rollbacks.
+func reportRenumberedVersions(cmd *cobra.Command, renumbered []atlasmigrateimport.RenumberedVersion) {
+	if len(renumbered) == 0 {
+		return
+	}
+	fmt.Fprintln(cmd.ErrOrStderr(), "warning: Atlas runs files in name order, so these versions have a new spelling:")
+	for _, version := range renumbered {
+		fmt.Fprintf(cmd.ErrOrStderr(), "  %s: %s is now %s\n", version.Path, version.From, version.To)
+	}
 }
 
 // reportSkippedChangesets names the Liquibase changesets the import left out

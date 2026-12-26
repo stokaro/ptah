@@ -200,11 +200,11 @@ func validateMigrateApplyResultOptions(opts MigrateApplyResultOptions) error {
 }
 
 func buildAtlasMigrateApplyResult(opts MigrateApplyResultOptions) (atlasMigrateApplyResult, error) {
-	filesByVersion, err := atlasMigrateApplyFilesByVersion(opts.FS)
+	files, err := discoverAtlasMigrateApplyFiles(opts.FS)
 	if err != nil {
 		return atlasMigrateApplyResult{}, err
 	}
-	files := atlasMigrateApplyFiles{byVersion: filesByVersion, sources: opts.SourceFiles}
+	files.sources = opts.SourceFiles
 	migrationsByVersion := atlasMigrateApplyMigrationsByVersion(opts.Migrations)
 	env := atlasMigrateApplyEnv{
 		Driver: opts.Conn.Info().Dialect,
@@ -229,21 +229,26 @@ func buildAtlasMigrateApplyResult(opts MigrateApplyResultOptions) (atlasMigrateA
 	return result, nil
 }
 
-func atlasMigrateApplyFilesByVersion(fsys fs.FS) (map[string]atlasMigrateApplyFile, error) {
+func discoverAtlasMigrateApplyFiles(fsys fs.FS) (atlasMigrateApplyFiles, error) {
 	discovered, err := migrationfile.Discover(fsys, migrationfile.DirFormatAtlas)
 	if err != nil {
-		return nil, fmt.Errorf("discover Atlas migration files: %w", err)
+		return atlasMigrateApplyFiles{}, fmt.Errorf("discover Atlas migration files: %w", err)
 	}
-	files := make(map[string]atlasMigrateApplyFile, len(discovered))
+	files := atlasMigrateApplyFiles{
+		byVersion:  make(map[string]atlasMigrateApplyFile, len(discovered)),
+		byOrderKey: make(map[int64]atlasMigrateApplyFile, len(discovered)),
+	}
 	for _, file := range discovered {
 		if file.Direction != "up" {
 			continue
 		}
-		files[file.RevisionVersion()] = atlasMigrateApplyFile{
+		named := atlasMigrateApplyFile{
 			Name:        file.Path,
 			Version:     file.RevisionVersion(),
 			Description: file.VerbatimDescription,
 		}
+		files.byVersion[named.Version] = named
+		files.byOrderKey[file.OrderKey] = named
 	}
 	return files, nil
 }
@@ -433,11 +438,15 @@ func atlasMigrateApplyCurrentVersion(opts MigrateApplyResultOptions) string {
 }
 
 // atlasMigrateApplyFiles is the migration files a report can name: the
-// converted files by revision identity, and the source file of each converted
-// execution-order key where conversion renamed it.
+// converted files by revision identity and by execution-order key, and the source
+// file of each converted key where conversion renamed it.
+//
+// The key finds a converted Flyway file, whose revision identity is the token of
+// the source name and whose own name holds the key padded with zeros.
 type atlasMigrateApplyFiles struct {
-	byVersion map[string]atlasMigrateApplyFile
-	sources   map[int64]MigrateApplySourceFile
+	byVersion  map[string]atlasMigrateApplyFile
+	byOrderKey map[int64]atlasMigrateApplyFile
+	sources    map[int64]MigrateApplySourceFile
 }
 
 func atlasMigrateApplyFileForVersion(
@@ -449,7 +458,7 @@ func atlasMigrateApplyFileForVersion(
 	key := atlasMigrateApplyVersionKeyAt(versions, keys, index)
 	file, ok := files.byVersion[key]
 	if !ok {
-		file, ok = files.byVersion[strconv.FormatInt(versions[index], 10)]
+		file, ok = files.byOrderKey[versions[index]]
 	}
 	if !ok {
 		return file, false

@@ -213,6 +213,21 @@ This one matters more than it looks: it is how `CREATE INDEX CONCURRENTLY` and
 its relatives survive the move. A migration that silently lost the directive
 would run inside a transaction and fail on an engine that refuses it there.
 
+### A file Goose refuses is refused
+
+Goose stops at an annotation it does not have, such as `-- +goose Dwon`, and so
+does the import, with the file and the line. SQL above `-- +goose Up` is refused
+too, because it belongs to no section. So is a section marker inside a
+`StatementBegin` block, because the `StatementEnd` above it is missing or
+misspelled.
+
+### A variable needs its value
+
+Between `-- +goose ENVSUB ON` and `-- +goose ENVSUB OFF`, Goose replaces
+`${NAME}` with a value from the environment. The file does not hold the value
+that ran, so the import refuses the reference by name. Write the value in its
+place and import again.
+
 ## Apply the result
 
 ### Validate the sealed directory

@@ -107,10 +107,8 @@ const (
 // composeMigrationArtifacts turns the planned migrations of one `migrate diff`
 // run into the files a directory read as format consists of, in creation order.
 //
-// version is the first version of the run; a plan split into several files
-// takes version, version+1, ... exactly as the native Atlas layout always has,
-// so a caller's collision check over `len(contents)` consecutive versions
-// stays correct for every layout.
+// versions holds the version of each planned migration, as its file name spells
+// it.
 //
 // The forward file is emitted before the rollback file of the same migration.
 // The order is the caller's, not the layout's: staging writes them in this
@@ -119,7 +117,7 @@ const (
 func composeMigrationArtifacts(
 	format atlasmigrateimport.Format,
 	name string,
-	version int64,
+	versions []string,
 	contents []MigrationFileContent,
 ) ([]PublicationArtifact, error) {
 	if len(contents) == 0 {
@@ -130,9 +128,8 @@ func composeMigrationArtifacts(
 		if err := validateForeignTransactionMode(format, content); err != nil {
 			return nil, err
 		}
-		fileVersion := version + int64(i)
 		slug := migrationSlug(name + content.NameSuffix)
-		composed, err := composeMigrationArtifact(format, slug, fileVersion, content)
+		composed, err := composeMigrationArtifact(format, slug, versions[i], content)
 		if err != nil {
 			return nil, err
 		}
@@ -143,31 +140,27 @@ func composeMigrationArtifacts(
 
 func composeMigrationArtifact(
 	format atlasmigrateimport.Format,
-	slug string,
-	version int64,
+	slug, version string,
 	content MigrationFileContent,
 ) ([]PublicationArtifact, error) {
 	switch format {
 	case atlasmigrateimport.FormatAtlas, "":
 		return []PublicationArtifact{{
-			Name:     fmt.Sprintf("%d_%s.sql", version, slug),
+			Name:     version + "_" + slug + ".sql",
 			Contents: []byte(content.SQL),
 		}}, nil
 	case atlasmigrateimport.FormatGolangMigrate:
-		stem := fmt.Sprintf("%d_%s", version, slug)
+		stem := version + "_" + slug
 		return pairedArtifacts(stem+".up.sql", stem+".down.sql", content), nil
 	case atlasmigrateimport.FormatFlyway:
-		stem := fmt.Sprintf("%d__%s", version, slug)
+		stem := version + "__" + slug
 		return flywayArtifacts("V"+stem+".sql", "U"+stem+".sql", content), nil
 	case atlasmigrateimport.FormatGoose:
-		return gooseArtifact(
-			fmt.Sprintf("%d_%s.sql", version, slug),
-			content,
-		), nil
+		return gooseArtifact(version+"_"+slug+".sql", content), nil
 	case atlasmigrateimport.FormatDBMate:
-		return dbmateArtifact(fmt.Sprintf("%d_%s.sql", version, slug), content), nil
+		return dbmateArtifact(version+"_"+slug+".sql", content), nil
 	case atlasmigrateimport.FormatLiquibase:
-		return composeLiquibaseArtifact(fmt.Sprintf("%d_%s.sql", version, slug), version, content), nil
+		return composeLiquibaseArtifact(version+"_"+slug+".sql", version, content), nil
 	default:
 		return nil, fmt.Errorf("unknown migration import format %q", format)
 	}
@@ -324,14 +317,13 @@ func liquibaseChangesetAttributes(content MigrationFileContent) string {
 // Emitting it as a single line carrying newlines would end the rollback at the
 // first one and silently drop the rest.
 func composeLiquibaseArtifact(
-	name string,
-	version int64,
+	name, version string,
 	content MigrationFileContent,
 ) []PublicationArtifact {
 	var body strings.Builder
 	body.WriteString(liquibaseHeader)
 	body.WriteString("\n")
-	fmt.Fprintf(&body, "--changeset %s:%d-1%s\n",
+	fmt.Fprintf(&body, "--changeset %s:%s-1%s\n",
 		liquibaseChangesetAuthor, version, liquibaseChangesetAttributes(content))
 	body.WriteString(ensureTrailingNewline(content.Checks))
 	for _, statement := range content.Statements {
