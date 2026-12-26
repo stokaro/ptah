@@ -242,6 +242,7 @@ func runAtlasMigrateStatus(
 		// refuses a history it would read past, as apply and down do.
 		RevisionsSchema:    opts.revisionsSchema,
 		RevisionVersions:   sourceVersions,
+		RevisionTypes:      linearity.revisionTypes,
 		RepeatableVersions: linearity.repeatableVersions,
 		Identity:           identity,
 		Repeatables:        readsRepeatables,

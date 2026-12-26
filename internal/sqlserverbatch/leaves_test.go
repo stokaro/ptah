@@ -118,3 +118,60 @@ func TestChangesNothing_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// TestReadsLastResult finds the batches that depend on the statement before them.
+func TestReadsLastResult(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want bool
+	}{
+		{name: "the row count", text: "IF @@ROWCOUNT = 0 THROW 50001, 'no', 1", want: true},
+		{name: "the row count in lower case", text: "select @@rowcount", want: true},
+		{name: "the big row count", text: "SELECT ROWCOUNT_BIG()", want: true},
+		{name: "the error", text: "IF @@ERROR <> 0 RETURN", want: true},
+		{name: "text to execute", text: "EXEC(N'IF @@ROWCOUNT = 0 RETURN')", want: true},
+		{name: "text the reader cannot read", text: "SELECT @@ROWCOUNT, 'open", want: true},
+		{name: "a procedure that is stored", text: "CREATE PROCEDURE p AS BEGIN DELETE FROM t; RETURN @@ROWCOUNT; END"},
+		{name: "neither", text: "INSERT INTO t VALUES (1)"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlserverbatch.ReadsLastResult(test.text), qt.Equals, test.want)
+		})
+	}
+}
+
+// TestRunsOtherCode separates a batch that stops where the server ends its
+// transaction from one that has code to go on with.
+func TestRunsOtherCode(t *testing.T) {
+	tests := []struct {
+		text string
+		want bool
+	}{
+		{text: "INSERT INTO t VALUES ('x')"},
+		{text: "IF NOT EXISTS (SELECT 1 FROM t) BEGIN INSERT INTO t VALUES (1); UPDATE t SET v = 2; END"},
+		{text: "EXEC sp_rename 't', 'u'"},
+		{text: "EXECUTE sys.sp_addextendedproperty @name = N'MS_Description', @value = N'x'"},
+		{text: "EXEC(N'CREATE VIEW v AS SELECT 1 AS x')"},
+		{text: "CREATE PROCEDURE p AS BEGIN EXEC q; COMMIT; END"},
+		{text: "EXEC p", want: true},
+		{text: "dbo.p 1", want: true},
+		{text: "EXEC app.sp_rename 't', 'u'", want: true},
+		{text: "INSERT INTO t EXEC p", want: true},
+		{text: "EXEC(@text)", want: true},
+		{text: "EXEC(N'EXEC p')", want: true},
+		{text: "IF 1 = 1 BEGIN EXEC p; END", want: true},
+		{text: "BEGIN TRY INSERT INTO t VALUES (1); END TRY BEGIN CATCH INSERT INTO log VALUES (1); END CATCH", want: true},
+		{text: "BEGIN COMMIT; INSERT INTO t VALUES (1); END", want: true},
+		{text: "IF 1 = 1 ROLLBACK", want: true},
+		{text: "BEGIN INSERT INTO t VALUES (1);", want: true},
+	}
+	for _, test := range tests {
+		t.Run(test.text, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlserverbatch.RunsOtherCode(test.text), qt.Equals, test.want)
+		})
+	}
+}

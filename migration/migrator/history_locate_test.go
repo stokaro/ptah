@@ -62,7 +62,6 @@ var contextlessHistoryReaders = []string{
 	"(*Migrator).MigrationsSchema",
 	"(*Migrator).MigrationsTableIdentifier",
 	"(*Migrator).RepeatableTableIdentifier",
-	"(*Migrator).RevisionFailedStatementRunsSeveral",
 }
 
 // callGraph is the package's functions, keyed by name as [funcName] spells

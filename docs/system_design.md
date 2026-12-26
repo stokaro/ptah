@@ -350,7 +350,8 @@ no struct or field owns fails the parse.
   unless a file selects `file`, and non-transactional failures can leave
   partial statement effects behind a dirty revision
 - MySQL/MariaDB DDL implicitly commits; failed migrations can leave partial DDL applied and must be inspected before repair
-- ClickHouse transaction methods are no-ops in Ptah
+- ClickHouse and Oracle keep every statement from the moment it ran, so a
+  migration file runs there as under `tx-mode=none`
 - Dry-run mode is available for validation
 
 ### Safety Mechanisms

@@ -189,8 +189,9 @@ const rebaseHistoryDiffExclude = "*[type=policy],*[type=function],*[type=trigger
 
 // rebaseHistoryApplyExcludes are the same selectors as schema apply's flags,
 // and the revision table. A URL bound to public holds that table in the
-// compared schema, so without the selector both ptah-compat and Atlas CE
-// plan DROP TABLE "atlas_schema_revisions".
+// compared schema, so without the selector Atlas CE plans DROP TABLE
+// "atlas_schema_revisions". ptah-compat leaves the table out by itself and
+// takes the selector as well.
 var rebaseHistoryApplyExcludes = []string{
 	"--exclude", "*[type=policy]", "--exclude", "*[type=function]", "--exclude", "*[type=trigger]",
 	"--exclude", "*[type=view]", "--exclude", "*[type=extension]", "--exclude", "atlas_schema_revisions",

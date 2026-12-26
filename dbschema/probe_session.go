@@ -209,10 +209,10 @@ func markProbeStart(ctx context.Context, tx *sql.Tx, dialect string) (func(conte
 // ReadyForQuery message; SQL Server reports @@TRANCOUNT. Any other driver, and
 // any failure to ask, answers false.
 func (dc *DatabaseConnection) pinnedSessionOutsideTransaction(ctx context.Context) bool {
-	if dc.session == nil {
+	if dc.sessionRunner == nil {
 		return false
 	}
-	return dc.engine().OutsideTransaction(ctx, dc.session)
+	return dc.engine().OutsideTransaction(ctx, dc.sessionRunner)
 }
 
 // SessionOutsideTransaction reports whether the server says the session this
@@ -225,8 +225,8 @@ func (dc *DatabaseConnection) pinnedSessionOutsideTransaction(ctx context.Contex
 // session, so a failed statement cannot disturb the answer. Any driver or engine
 // that cannot answer says it is not outside.
 func (dc *DatabaseConnection) SessionOutsideTransaction(ctx context.Context) (outside, pinned bool) {
-	if dc == nil || dc.session == nil {
+	if dc == nil || dc.sessionRunner == nil {
 		return false, false
 	}
-	return dc.engine().OutsideTransaction(ctx, dc.session), true
+	return dc.engine().OutsideTransaction(ctx, dc.sessionRunner), true
 }

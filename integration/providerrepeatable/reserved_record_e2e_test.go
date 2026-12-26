@@ -101,14 +101,20 @@ func TestProviderReservedRepeatableRecord_FailurePath(t *testing.T) {
 }
 
 // Without the reservation the provider reports the record as a table of the
-// schema, and a declaration that leaves it out plans to drop it. The
-// reservation is what keeps it.
+// schema. The record has the name Ptah gives it, so a declaration that leaves
+// it out still plans nothing for it, and one that takes the name is compared
+// with it: only the reservation refuses the name.
 func TestProviderUnreservedRepeatableRecord(t *testing.T) {
 	c := qt.New(t)
 	r, schema := appliedRecordTarget(c, recordDeclaration, "FIXTURE_REPEATABLE_RESERVATION=off")
+	declared := filepath.Join(c.TempDir(), "declared.yaml")
+	c.Assert(os.WriteFile(declared, []byte(recordNameDeclaration), 0o600), qt.IsNil)
 
-	plan := r.plan(c, schema)
+	leftOut := r.plan(c, schema)
+	compared := r.plan(c, declared)
 
-	c.Assert(plan.ExitCode, qt.Equals, 0, qt.Commentf("%s", plan.Stderr))
-	c.Assert(plan.Stdout, qt.Contains, `DROP TABLE \"schema_migrations_repeatable\";`)
+	c.Assert(leftOut.ExitCode, qt.Equals, 0, qt.Commentf("%s", leftOut.Stderr))
+	c.Assert(leftOut.Stdout, qt.Contains, `"outcome": "no-changes"`)
+	c.Assert(compared.Stderr, qt.Not(qt.Contains), recordRefusal)
+	c.Assert(compared.Stdout+compared.Stderr, qt.Contains, "schema_migrations_repeatable")
 }

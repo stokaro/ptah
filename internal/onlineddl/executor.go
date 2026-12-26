@@ -208,10 +208,11 @@ func (e *Executor) executeStatement(ctx context.Context, conn Conn, stmt string,
 	}
 
 	if route.tool == ToolPTOSC && dsn.TLS != atlasurl.MySQLTLSOptional {
-		if route.fallback == FallbackError {
-			return false, fmt.Errorf("cannot build %s invocation: %w", binary, errPTOSCTakesNoTLS)
+		if !e.plainAsked(route.fallback, directives) {
+			return false, fmt.Errorf("cannot build %s invocation: %w; no ALTER TABLE was applied", binary, errPTOSCTakesNoTLS)
 		}
-		e.logger.Warn("online-DDL tool takes no TLS settings and the database URL demands TLS; falling back to a plain ALTER TABLE",
+		e.logger.Warn("online-DDL tool takes no TLS settings and the database URL demands TLS; "+
+			"fallback=plain runs a plain ALTER TABLE; use gh-ost, which takes the TLS settings of the URL, or fallback=error to refuse it",
 			"tool", route.tool, "table", target.Table)
 		return false, nil
 	}
@@ -300,6 +301,15 @@ func (e *Executor) fallbackPolicy(directives map[string]string, defaultPolicy st
 		return e.cfg.Fallback, nil
 	}
 	return defaultPolicy, nil
+}
+
+// plainAsked reports that policy lets a plain ALTER TABLE run because the
+// directive or the configuration says so. The default of threshold routing is
+// plain too, and there nobody asked for it: whoever set the threshold keeps a
+// plain ALTER TABLE away from a large table.
+func (e *Executor) plainAsked(policy string, directives map[string]string) bool {
+	_, directive := directives[DirectiveFallback]
+	return policy == FallbackPlain && (directive || e.cfg.Fallback != "")
 }
 
 func validateFallbackDirective(value string) error {
@@ -413,11 +423,11 @@ func buildPTOSCArgs(dsn DSN, target AlterTarget, extra []string) (toolInvocation
 // TLS: its DSN has no part for it, so the tool would send the credentials and
 // the rows to a server nothing verified, or over a connection in plaintext. A
 // plain ALTER TABLE runs on Ptah's own connection, which follows the URL, so
-// fallback=plain lets that take the statement.
+// fallback=plain lets that take the statement, where somebody wrote it.
 var errPTOSCTakesNoTLS = errors.New("the database URL demands TLS, with ssl-ca or tls, and Ptah has no TLS setting to give " +
 	"pt-online-schema-change, so the tool could connect without verifying the server or without encryption; " +
-	"use gh-ost, which takes the TLS settings of the URL, or let Ptah run a plain ALTER TABLE on its own connection with " +
-	DirectiveFallback + "=" + FallbackPlain)
+	"use gh-ost, which takes the TLS settings of the URL, or let Ptah run a plain ALTER TABLE on its own connection with the directive " +
+	DirectiveFallback + "=" + FallbackPlain + " or with fallback: " + FallbackPlain + " under online_ddl")
 
 func validateToolInvocation(tool string, dsn DSN, target AlterTarget) error {
 	if tool != ToolPTOSC {

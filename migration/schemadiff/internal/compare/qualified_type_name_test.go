@@ -46,6 +46,9 @@ func TestQualifiedTypeName_NamesTheReportedType(t *testing.T) {
 		{name: "white space in a modifier", declared: "ext.vector( 3 )", reported: "ext.vector(3)"},
 		{name: "the default schema written out", declared: "public.mood", reported: "mood"},
 		{name: "a built-in type by its schema", declared: "pg_catalog.int4", reported: "integer"},
+		{name: "a dot in the name", declared: `"mood.v"`, reported: "mood.v", reportedSchema: "s"},
+		{name: "a dot in the name, qualified", declared: `"s"."mood.v"`, reported: "mood.v", reportedSchema: "s"},
+		{name: "an array of a type with a dot in its name", declared: `"mood.v"[]`, reported: `"mood.v"[]`, reportedSchema: "s"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -72,6 +75,7 @@ func TestQualifiedTypeName_ADifferentTypeStillPlans(t *testing.T) {
 		{name: "a schema of another letter case", declared: "app.mood", reported: `"App".mood`},
 		{name: "another letter case in an array", declared: "mood[]", reported: `"Mood"[]`},
 		{name: "another modifier", declared: "ext.vector(4)", reported: "ext.vector(3)"},
+		{name: "a quoted dot against a schema", declared: `"mood.v"`, reported: "v", reportedSchema: "mood"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

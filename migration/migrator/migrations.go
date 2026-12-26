@@ -18,7 +18,6 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/deferral"
 	"ptah.run/internal/dialectlexer"
-	"ptah.run/internal/execoutcome"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/migrationsplit"
 	"ptah.run/internal/sensitivesql"
@@ -303,6 +302,9 @@ type statementProgressRecorder func(context.Context, StatementEvent) error
 type statementProgressHooks struct {
 	before statementProgressRecorder
 	after  statementProgressRecorder
+	// settle, when set, writes the progress that after put off; see
+	// [statementLedger].
+	settle func(ctx context.Context) error
 	// commit, when set, runs a statement it claims and records its progress
 	// in one transaction, in place of before, the execution and after; see
 	// [Migrator.withRecordedStatementProgress].
@@ -332,7 +334,20 @@ func commitStatement(ctx context.Context, event StatementEvent) (bool, error) {
 	if hooks.commit.run == nil || !hooks.commit.claims(event) {
 		return false, nil
 	}
+	if err := settleStatementProgress(ctx); err != nil {
+		return true, err
+	}
 	return true, hooks.commit.run(ctx, event)
+}
+
+// settleStatementProgress makes the record count every statement that ran,
+// before something that relies on it.
+func settleStatementProgress(ctx context.Context) error {
+	hooks, _ := ctx.Value(statementProgressRecorderContextKey{}).(statementProgressHooks)
+	if hooks.settle == nil {
+		return nil
+	}
+	return hooks.settle(ctx)
 }
 
 type statementProgressRecorderContextKey struct{}
@@ -423,23 +438,23 @@ func recordStatementProgressBefore(ctx context.Context, event StatementEvent) er
 // recordStatementProgressBefore, when that recorded a mark: only a marked
 // statement has an outcome a failure can leave unknown. A canceled run is
 // judged by preservesUnknownStatementOutcome from the context.
-func markedStatementFailure(ctx context.Context, err error) error {
+func markedStatementFailure(ctx context.Context, conn *dbschema.DatabaseConnection, statement string, err error) error {
 	hooks, _ := ctx.Value(statementProgressRecorderContextKey{}).(statementProgressHooks)
-	if hooks.before == nil || ctx.Err() != nil {
+	if hooks.before == nil {
 		return err
 	}
-	return &markedStatementError{err: err, outcomeUnknown: execoutcome.Unknown(err)}
+	return markedResumeFailure(ctx, conn, statement, err)
 }
 
 // markedResumeFailure wraps the failure of a statement a resume marked in
 // flight before it ran it, as markedStatementFailure wraps one a run marked. A
 // failure that leaves the statement's outcome unknown keeps the mark, so no
 // later run reads the statement as one that failed and runs it again.
-func markedResumeFailure(ctx context.Context, err error) error {
+func markedResumeFailure(ctx context.Context, conn *dbschema.DatabaseConnection, statement string, err error) error {
 	if ctx.Err() != nil {
 		return err
 	}
-	return &markedStatementError{err: err, outcomeUnknown: execoutcome.Unknown(err)}
+	return answeredFailure(ctx, conn, servicesFor(conn), databaseConnectionDialect(conn), statement, err)
 }
 
 func recordStatementProgressAfter(ctx context.Context, event StatementEvent) error {
@@ -480,6 +495,7 @@ func recordAndObserveExecutedStatement(ctx context.Context, event StatementEvent
 	if err := recordStatementProgressAfter(ctx, event); err != nil {
 		return err
 	}
+	watchTransaction(ctx, event)
 	return observeExecutedStatement(ctx, event)
 }
 
@@ -521,6 +537,27 @@ type sqlMigrationFile struct {
 	// checkFiles are the raw Atlas txtar checks.sql and checks/*.sql sections.
 	// They remain unsplit until execution, when the target dialect is known.
 	checkFiles []migrationfile.AtlasTxtarCheckFile
+	// strayDown names an .up.sql or .down.sql file that holds a down.sql
+	// section, and is empty for any other; see [StrayDownSectionError].
+	strayDown string
+}
+
+// StrayDownSectionError reports an Atlas txtar archive in an .up.sql or
+// .down.sql file that holds a down.sql section. The rollback of such a migration
+// is its .down.sql file, so nothing runs the section, and a rollback without it
+// would report success. A run refuses the file before anything changes. A file
+// that is applied already is not refused, because its text can no longer change.
+type StrayDownSectionError struct {
+	// Path is the file that holds the section.
+	Path string
+}
+
+func (e *StrayDownSectionError) Error() string {
+	return fmt.Sprintf(
+		"invalid Atlas txtar migration %s: a migration written as .up.sql and .down.sql files takes its rollback "+
+			"from the %s section of the .down.sql file, so nothing runs this %s section; move its statements there",
+		e.Path, migrationfile.AtlasTxtarMigrationSection, migrationfile.AtlasTxtarDownSection,
+	)
 }
 
 // EmptyRollbackError reports a migration whose down file holds no statements and
@@ -648,9 +685,11 @@ func migrationFuncFromSQLFilenameWithMetadata(
 	return migrationFuncFromSQLContentWithMetadata(filename, sql, hooks)
 }
 
-// migrationFuncFromSQLContentWithMetadata builds the up half of a migration
-// from already-read (and template-rendered) file content: a txtar archive
-// contributes its migration.sql section, any other content is executed as-is.
+// migrationFuncFromSQLContentWithMetadata builds one half of a migration from
+// the already-read (and template-rendered) content of a file whose name gives
+// its direction, .up.sql or .down.sql: a txtar archive contributes its
+// migration.sql section and its check files, any other content is executed
+// as-is. A down.sql section is marked in both; see [StrayDownSectionError].
 func migrationFuncFromSQLContentWithMetadata(
 	filename, sql string,
 	hooks statementExecutionHooks,
@@ -660,7 +699,11 @@ func migrationFuncFromSQLContentWithMetadata(
 		return sqlMigrationFile{}, err
 	}
 	if ok {
-		return atlasMigrationFile.up, nil
+		file := atlasMigrationFile.up
+		if atlasMigrationFile.hasDown {
+			file.strayDown = filename
+		}
+		return file, nil
 	}
 
 	return migrationFuncFromSQLStringWithMetadata(filename, sql, hooks)
@@ -854,6 +897,7 @@ type Migration struct {
 	downTxModeErr     error
 	upSourcePath      string
 	downSourcePath    string
+	checkpointComment checkpointComment
 	upSQLFunc         sqlMigrationFunc
 	downSQLFunc       sqlMigrationFunc
 	upInterceptor     StatementInterceptor
@@ -878,10 +922,17 @@ type Migration struct {
 	// ownTransactions marks a migration of a directory written for a runner
 	// that opens no transaction around a file; see [WithOwnTransactions].
 	ownTransactions bool
-	// atlasCheckFiles are raw Atlas txtar checks.sql and checks/*.sql sections.
-	// They are parsed with the live connection dialect before `-- +ptah check`
-	// directives in UpSQL, preventing dialect-blind boundary decisions.
+	// atlasCheckFiles are raw Atlas txtar checks.sql and checks/*.sql sections
+	// of the up file. They are parsed with the live connection dialect before
+	// `-- +ptah check` directives in UpSQL, preventing dialect-blind boundary
+	// decisions.
 	atlasCheckFiles []migrationfile.AtlasTxtarCheckFile
+	// downCheckFiles are the sections atlasCheckFiles holds, of a .down.sql
+	// file that is an archive of its own. Only the rollback reads them.
+	downCheckFiles []migrationfile.AtlasTxtarCheckFile
+	// upStrayDown and downStrayDown name the file of that direction where it
+	// holds a section that nothing runs; see [StrayDownSectionError].
+	upStrayDown, downStrayDown string
 	// IsCheckpoint marks a checkpoint migration whose up body is the full
 	// cumulative schema at its version. On a fresh database the migrator
 	// bootstraps from the newest checkpoint and records all lower versions as
@@ -920,12 +971,8 @@ type atlasSumContribution struct {
 	revisionEntry bool
 }
 
-// RevisionVersion returns the version token this migration records in revision
-// metadata. Native Ptah migrations and ordinary Atlas migrations use their
-// numeric version. Atlas repeatable migrations use Atlas's opaque token, such
-// as "R" or "2R".
-// AtlasCheckFiles returns the Atlas txtar check sections this migration
-// carries, in archive order, as a copy the caller may keep.
+// AtlasCheckFiles returns the Atlas txtar check sections of this migration's
+// up file, in archive order, as a copy the caller may keep.
 //
 // The Atlas-shaped apply report needs them: it models Atlas's per-file check
 // result and could fill in nothing, because the sections live on the migration
@@ -939,6 +986,10 @@ func (m *Migration) AtlasCheckFiles() []migrationfile.AtlasTxtarCheckFile {
 	return slices.Clone(m.atlasCheckFiles)
 }
 
+// RevisionVersion returns the version token this migration records in revision
+// metadata. Native Ptah migrations and ordinary Atlas migrations use their
+// numeric version. Atlas repeatable migrations use Atlas's opaque token, such
+// as "R" or "2R".
 func (m *Migration) RevisionVersion() string {
 	if m.hasAtlasRevisionVersion {
 		return m.atlasRevisionVersion
@@ -1366,6 +1417,18 @@ func CreateMigrationFromSQL(version int64, description, upSQL, downSQL string) *
 	return migration
 }
 
+// refuseSQL returns why conn must not start sql, before its first statement. A
+// run asks the same of every pending migration before it starts
+// ([Migrator.refuseUnsplittableMigrations]); a replay on a dev database has
+// only this check.
+func refuseSQL(conn *dbschema.DatabaseConnection, sql string) error {
+	grammar, body := grammarFor(conn), migrationsplit.SQL(sql)
+	if err := grammar.refuse(body); err != nil {
+		return err
+	}
+	return grammar.refuseAmbiguousRoutine(body)
+}
+
 // executeSQLStatements splits SQL into individual statements and executes them
 func executeSQLStatements(ctx context.Context, conn *dbschema.DatabaseConnection, sql string) error {
 	return hidingSensitive(ctx, databaseConnectionDialect(conn), sql, func(ctx context.Context, _ sensitivesql.Marks) error {
@@ -1374,7 +1437,7 @@ func executeSQLStatements(ctx context.Context, conn *dbschema.DatabaseConnection
 }
 
 func executeEachSQLStatement(ctx context.Context, conn *dbschema.DatabaseConnection, sql string) error {
-	if err := grammarFor(conn).refuse(migrationsplit.SQL(sql)); err != nil {
+	if err := refuseSQL(conn, sql); err != nil {
 		return err
 	}
 	statements := splitSQLStatementsForConnection(conn, sql)
@@ -1411,7 +1474,7 @@ func executeEachSQLStatement(ctx context.Context, conn *dbschema.DatabaseConnect
 		}
 		if err := executeSQLOn(ctx, conn, stmt); err != nil {
 			return sentStatementError(
-				fmt.Errorf("failed to execute SQL statement: %w", markedStatementFailure(ctx, explainFailedIndexBuild(ctx, conn, stmt, err))),
+				fmt.Errorf("failed to execute SQL statement: %w", markedStatementFailure(ctx, conn, stmt, explainFailedIndexBuild(ctx, conn, stmt, err))),
 				stmt,
 				i+1,
 				len(statements),
@@ -1475,7 +1538,7 @@ func executeMigrationFileStatements(
 		return err
 	}
 
-	if err := grammarFor(conn).refuse(migrationsplit.SQL(sql)); err != nil {
+	if err := refuseSQL(conn, sql); err != nil {
 		return fmt.Errorf("%s: %w", filename, err)
 	}
 	statements := splitSQLStatementsForConnection(conn, sql)
@@ -1583,12 +1646,12 @@ func runMigrationFileStatement(
 	if hooks.interceptor != nil {
 		handled, err = hooks.interceptor.ExecuteStatement(ctx, conn, event.Statement, interceptorDirectives)
 		if err != nil {
-			return migrationFileStatementError(markedStatementFailure(ctx, err), event)
+			return migrationFileStatementError(markedStatementFailure(ctx, conn, event.Statement, err), event)
 		}
 	}
 	if !handled {
 		if err := executeSQLOn(ctx, conn, event.Statement); err != nil {
-			return migrationFileStatementError(markedStatementFailure(ctx, explainFailedIndexBuild(ctx, conn, event.Statement, err)), event)
+			return migrationFileStatementError(markedStatementFailure(ctx, conn, event.Statement, explainFailedIndexBuild(ctx, conn, event.Statement, err)), event)
 		}
 	}
 	if err := recordAndObserveExecutedStatement(ctx, event); err != nil {
@@ -1605,10 +1668,13 @@ func migrationFileStatementError(err error, event StatementEvent) error {
 }
 
 // observeMigrationFileStatement reports a statement that ran to observer, when
-// there is one.
+// there is one, after the record counts it.
 func observeMigrationFileStatement(ctx context.Context, observer StatementObserver, event StatementEvent) error {
 	if observer == nil {
 		return nil
+	}
+	if err := settleStatementProgress(ctx); err != nil {
+		return err
 	}
 	if err := observer.ObserveStatement(ctx, event); err != nil {
 		return &StatementObservationError{

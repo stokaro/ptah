@@ -186,6 +186,9 @@ Error Statement: INSERT INTO missing_table (id) VALUES (1)
 This migration stopped after 1 of 2 statements. Run 'ptah migrations repair --version 5 --resume-from 2' to run the rest, or repair with --force once you have run them yourself.
 ```
 
+The row keeps the first 32 KiB of a longer statement or error and says how many
+bytes it leaves out. A resume reads its statements from the file.
+
 **The hint reads the row, because each shape wants a different verb.**
 `applied=1/2` is the one above: the migration changed the database and the rest
 of it has to run or be run by hand. `applied=0/N` means no statement reached the
@@ -195,45 +198,70 @@ than a repair. Repair refuses that row instead of recording a migration that
 never ran, and `--force` is how an operator who applied it themselves overrides
 the refusal.
 
-That reading of `applied=0/N` holds wherever the count is a witness. On
-ClickHouse and Oracle every statement is durable the moment it runs,
-so Ptah writes no per-statement witness and zero says only that nothing was
-recorded: the body may have run in full, in part, or not at all. The hint says
-so there and offers no retry. What ends the row is to finish the body by hand
-and then record it with `ptah migrations repair --version <version> --force`,
-the command the hint names. The MySQL family is not in that group -- it keeps
-its DDL and loses its DML on a rollback, which is why it carries a witness
-statement by statement and reads zero the same way PostgreSQL does. Neither is
-YDB: each query there is durable as it runs, and Ptah records a witness around
-each one, so zero is read the same way too.
+That reading of `applied=0/N` holds on every engine. On ClickHouse, Oracle and
+YDB a statement stays from the moment it ran, so Ptah marks each one before it
+runs, and that mark counts the ones before it. On MySQL and MariaDB a rollback keeps the DDL and
+undoes the DML, so there too the row counts statement by statement.
 
-A run that died while a statement was executing reads `applied=0/N` too, and the
-hint reads the recorded failure to tell it apart. Whether that statement
-committed was never recorded, and the statements after it did not run, so no
-verb finishes the migration on its own: a rerun can repeat what committed,
-which is why `ptah migrations up --allow-dirty` and
-`ptah migrations repair --resume-from` both refuse the row. A rollback on
-YugabyteDB that kept a schema statement and undid the data ahead of it reads the
-same way, because no count describes what stayed; see
+A run that died while a statement was executing, or before the next record, can
+read `applied=0/N` too, and the hint reads the recorded failure to tell it apart. The row does not say
+whether that statement took effect, and nothing after it ran. A rerun could
+repeat it, so `ptah migrations up --allow-dirty` refuses the row, and
+`ptah migrations repair --resume-from` needs `--force`. Inspect the database,
+then run the command that fits what you find in it:
+
+| The statement | Command |
+| --- | --- |
+| kept nothing | `ptah migrations repair --version <version> --resume-from <n> --force`, where `<n>` is that statement |
+| did its work, or you finished it by hand | the same with the number of the next statement |
+| did its work, and you ran the rest of the file too | `ptah migrations repair --version <version> --force` |
+
+A transaction whose rollback kept a schema statement and undid the data ahead of
+it, as on YugabyteDB, has no statement to resume from, and only the last row
+applies; see
 [What a failed migration leaves](../../databases/distributed/#what-a-failed-migration-leaves).
+A rollback that you finished by hand is recorded with
+`ptah migrations set --version <previous>`, which is version 0 where the
+migration is the oldest one in the directory.
 
-On SQL Server one statement of a migration can run several: a
-`BEGIN ... END` block, a `TRY` block with its `CATCH` block, an `EXEC` of a
-procedure, or two statements with no semicolon between them. Under
-`-- atlas:txmode none` the server commits each of them as it runs, so a
-migration that fails inside such a statement leaves the ones before the
-failure committed, and a rerun would repeat them. `ptah migrations up
---allow-dirty` refuses to run that statement again, and the hint names it:
-finish what it left undone by hand, then run the
-`ptah migrations repair --resume-from` the hint names to run the rest, or
-record the migration with `--force` where the statement was the last one.
+**One statement can commit a part of its work and then fail.** Outside a
+transaction these can: a `CALL` or an `EXEC` of a procedure, a `BEGIN ... END`
+or `TRY` block on SQL Server, two T-SQL statements with no semicolon between
+them, an Oracle block that calls a routine or runs a schema statement, an
+`INSERT` on ClickHouse, and `INSERT OR FAIL` on SQLite. Where the server refused the statement before it ran
+any of it, because of a syntax error, a missing procedure or wrong arguments,
+the row says that the database kept nothing. Correct the file, and
+`ptah migrations up --allow-dirty` runs the statement again. Otherwise the row
+says that a part may have been committed, `up --allow-dirty` refuses it in every
+transaction mode, and the commands of the table end it, here without `--force`
+beside `--resume-from`.
 
-Inspect the database, apply what is missing yourself, then
-`ptah migrations repair --version <version> --force` records the result. A rollback
-interrupted the same way is recorded with `--force` once you restore what it
-reverted, or with `ptah migrations set --version <previous>` if you finish the
-rollback by hand — version 0 where the migration is the oldest one in the
-directory.
+A row that another tool wrote, such as the community `atlas` binary, says
+neither, so Ptah reads the statement and the recorded error and asks the same
+question. Such a row counts no statement when one transaction held the file, so
+Ptah cannot say which one failed. The command it names then runs the file from
+the first statement that the row does not count.
+
+**On SQL Server a procedure or a trigger can end the transaction of the file.**
+What it committed, or wrote after its own `ROLLBACK`, stays when the file fails.
+Ptah puts a mark into the transaction and looks for it after a failure. Where
+the transaction ended while such code ran, the outcome of the file is unknown,
+because Ptah cannot tell whether the code wrote after that. The code needs no
+`COMMIT` or `ROLLBACK` for this. These failures count too:
+
+- an error in a trigger, or in a procedure that runs `SET XACT_ABORT ON`, unless
+  `RAISERROR` raised it;
+- a value that a procedure or a trigger cannot convert (error 245);
+- a procedure that only rolled back and passed the error on;
+- a value that cannot be converted, in a batch with a `CATCH` block;
+- an interrupted run, such as Ctrl-C, while an `EXEC` runs.
+
+Ptah also looks for the mark after each `EXEC` that succeeds, so a procedure that
+finished with the transaction still open does not count. The question changes
+`@@ROWCOUNT` and `@@ERROR`. Ptah does not ask where a later statement of the file
+reads one of them, and there the `EXEC` counts. Between two `EXEC` in a row it
+does not ask either, because the second procedure can read them. The question
+after the second one covers both.
 
 `direction` says which body left the row dirty, and repair follows it. Every
 example on this page is `direction=up`; for `direction=down` see
@@ -268,35 +296,35 @@ change their columns during a run.
 
 An interruption during a `no_transaction` statement is more ambiguous. Before
 each SQL-backed statement, Ptah durably records the last known completed
-statement and marks the next statement's outcome as unknown. After success, it
-advances the progress count and clears the marker. A process exit, context
-cancellation, or deadline while `ExecContext` is in flight preserves that
-marker instead of replacing it with an ordinary failure.
+statement and marks the next statement's outcome as unknown. A process exit,
+context cancellation, or deadline while `ExecContext` is in flight preserves
+that marker instead of replacing it with an ordinary failure. A server error that
+[does not say whether the statement took effect](../apply/#failure-modes)
+is recorded in its place, and the outcome stays unknown.
 
-If the process exits between those writes, the statement may or may not have
-committed. Inspect the database before changing the revision row. Ptah rejects
-`--resume-from` while the unknown-outcome marker is present because automatic
-replay could duplicate committed SQL. Use `repair --force` without
-`--resume-from` only after you have reconciled the schema by hand.
+If the process exits between two of those writes, the statement may or may not
+have committed. Inspect the database before you change the revision row. Ptah refuses
+`--resume-from` without `--force` while the unknown-outcome marker is present,
+because a replay could repeat committed SQL.
 
 Fix the migration file (it is unapplied, so `edit` applies), re-hash, and
 repair. On a `direction=up` row, `--resume-from` executes the remaining up
 statements — here starting at the second — before marking the migration
 applied. Before any resume skips committed statements, Ptah verifies their
-source prefix. Editing the unapplied suffix is allowed; changing or losing the
-recorded prefix metadata fails closed. Resumed SQL uses the same in-flight
-marker and per-statement durable checkpoint protocol as the original
-`no_transaction` run, so a second failure records its absolute progress instead
+source prefix. Editing the unapplied suffix is allowed, and a changed prefix is
+refused. Where the row has no hash of the prefix and the file changed, compare the
+statements that the row counts with the ones that ran, and add `--force`. Resumed SQL marks and counts each
+statement as the original `no_transaction` run does, so a second failure records its absolute progress instead
 of replaying statements that already committed.
 
 The resumed SQL runs on one fresh pinned database session. Ptah replays
 recognized session-control statements such as `SET search_path` from the
 verified committed prefix before it runs the unapplied suffix; recognized
-durable DDL and DML remain skipped. It refuses resume when the prefix created a
-temporary object, or when a statement may have session-local effects Ptah
-cannot classify safely. In those cases, inspect and reconcile the database,
-then choose explicit metadata reconciliation rather than guessing how to
-reconstruct the old session or replaying migration SQL.
+durable DDL and DML remain skipped. It refuses a resume when the prefix created a temporary object, or when a
+statement of it may have set session state that Ptah cannot restore, as a `CALL`
+can. A `CALL` that failed and that you resume after is not one of them: its work
+is done, and only a statement whose own text sets session state is refused. After
+such a refusal, run the rest of the file yourself and record it with `--force`.
 
 Repair also refuses a migration whose selected recovery body contains
 top-level transaction-control statements. Recovery executes resumed SQL as
@@ -407,7 +435,7 @@ applied. `ptah migrations set` moves the whole revision boundary to an
 arbitrary version, in both directions, without executing any SQL: every
 migration through `--version` is recorded as applied (dirty rows are marked
 applied, missing rows are inserted), and revision rows above `--version` are
-removed.
+removed. The next `ptah migrations up` goes on after `--version`.
 
 ```bash
 ptah migrations set \
@@ -455,7 +483,9 @@ table, and `--dry-run` validates the inputs without changing anything.
 Rows that Ptah writes in Atlas revision mode preserve Atlas's filename
 description, empty successful error fields, checksum hash, and operator
 metadata. Missing rows created by this metadata-only operation store the write
-timestamp with zero duration; existing rows keep their timing metadata.
+timestamp with zero duration; existing rows keep their timing metadata. A row
+that a failed migration left keeps its counts and its error as well. Its type
+says that it was set by hand, and Ptah reads such a row as applied.
 
 When Ptah executes migration SQL, it instead stores the migration lifecycle
 start and full elapsed duration in nanoseconds. Atlas CE can read both forms,

@@ -339,8 +339,10 @@ Automatic resume refuses and names metadata repair when
 a run was interrupted mid-statement, the statement count changed, the committed
 source prefix changed, or `partial_hashes` is malformed or disagrees with
 `applied`. It also refuses negative `applied` or `total` values and
-`applied > total`. Legacy Atlas rows without `partial_hashes` may resume only
-while the stored full-file hash still matches. Revision listing, status, and
+`applied > total`. A row without `partial_hashes` may resume only while the
+stored full-file hash still matches. Rows of an older Atlas have none, and on
+ClickHouse Ptah records none when the list is longer than 128 KiB, which is
+about 2600 statements. Revision listing, status, and
 version operations reject the same invalid counters instead of classifying an
 equal negative pair as clean. Inspect the database and finish any missing SQL
 before `ptah migrations repair --version <v> --force` records an incomplete up
@@ -489,10 +491,16 @@ official Atlas:
 Both refusals exit `1` with output identical to `ptah-compat migrate validate`
 on that directory, no migration runs, and the target database is never created.
 
-Migrations whose first line is the `-- atlas:checkpoint` directive get
+Migrations that carry the `-- atlas:checkpoint` directive get
 measured Atlas checkpoint semantics — a fresh database applies only the
 latest checkpoint plus later migrations, and a database that already applied
 pre-checkpoint history skips the checkpoint silently.
+
+The directive may sit on any line of the comment block that starts on line 1,
+as on Atlas CE. That binary ignores it when the SQL follows the block with no
+blank line between them, and runs the file as an ordinary migration on top of
+the history it replaces. `ptah-compat` reads the file as a checkpoint in that
+shape too.
 
 ### A statement the database refuses
 
@@ -972,6 +980,11 @@ migration applied with `ptah-compat migrate set <version>`. When nothing of the
 file took effect, `ptah-compat migrate set <previous version>` removes its
 revision instead, and the next apply runs the file from its start.
 
+`migrate set <version>` settles a failed revision for `ptah-compat`: the next
+apply goes on after it. Atlas CE keeps the counts of the failed attempt in the
+row, as `ptah-compat` does, but its next apply resumes the revision at the
+statement that failed.
+
 The reading of a file's own transactions is the one the dev database replay
 uses, so `migrate lint`, `migrate validate` and `migrate diff` read each file
 the way apply runs it, where the replay admits the file: the replay refuses
@@ -1265,6 +1278,21 @@ so the migration is marked done and never runs. `migrate import` then writes a
 zero-byte file over the authored SQL and hashes it into `atlas.sum`.
 
 Ptah refuses, because nothing in the file would execute.
+
+#### A Goose or dbmate file without its layout
+
+A directory without `?format=` and without `migration.format` is read in the
+Atlas layout, where `-- +goose Down` and `-- migrate:down` are comments.
+
+Atlas exits 0, runs the rollback behind the migration and records the version.
+With `CREATE TABLE IF NOT EXISTS`, the rollback drops a table that was there
+before, with its rows.
+
+Ptah refuses the directory on `migrate apply` and `migrate diff`, names the file
+and says which layout to declare. The same holds for any other layout that is not
+the one of the file. A file with the markers of another tool and nothing to roll
+back is accepted, and so is a file with the markers in a block comment or a
+string.
 
 #### A covered file with no version in its name
 
@@ -1570,8 +1598,8 @@ ptah-compat migrate diff mirror_schema \
 
 `env://src` and `env://schema.src` resolve the selected environment's schema
 sources. `env://url` and `env://dev` resolve database URLs, while
-`env://migration.dir` resolves the configured migration directory. When
-`--to` is omitted, `migrate diff` resolves the selected environment's
+`env://migration.dir` resolves the configured migration directory, in the layout
+its `migration.format` declares. When `--to` is omitted, `migrate diff` resolves the selected environment's
 `schema.src` through the same typed path, including database-valued defaults.
 An `env://` reference must be the only `--to` value. Mixed source kinds,
 multiple database or migration-directory sources, nested `env://` references,
@@ -1675,6 +1703,38 @@ With `--edit`, the generated migration files open in `$VISUAL` or `$EDITOR`
 before `atlas.sum` is finalized, so hand-tuned SQL still validates; `--edit`
 cannot be combined with the hidden `--dry-run` flag because dry runs write no
 migration file to edit.
+
+The dev URL decides whether a migration names schemas. A URL that names one
+schema, such as `postgres://…/dev?search_path=public`, one MySQL database, or an
+SQLite file, limits the run to that schema, and the files leave its name out. The
+same files then run in any schema: `migrate apply` creates the objects in the one
+its `--url` names. A `--url` that names none runs them in the default schema of
+the session, so files planned with `?search_path=app` need a target URL with that
+parameter to reach `app`. This holds for every source, also for an HCL file, which has to
+name a schema, and for SQL that says `CREATE TABLE public.items`. On a URL that
+covers a whole PostgreSQL database, every name includes its schema.
+
+```bash
+ptah-compat migrate diff add_items \
+  --dir file://migrations \
+  --to file://schema.hcl \
+  --dev-url "postgres://user:pass@localhost:5432/dev?search_path=public"
+# generates: CREATE TABLE "items" (...)
+```
+
+A statement about the schema itself, such as its comment or a grant on it, keeps
+the name, and so does SQL text that you wrote, such as the body of a view. A type
+that has the name of a built-in type, such as an enum `money`, keeps its schema
+too, because without one the name means the built-in type.
+
+On MySQL, MariaDB, and SQLite the source can call that schema by another name than
+the dev database has, as the HCL block `schema "app"` does with a dev database
+`dev`. The files leave out this name when every object of the source is in the
+schema. SQL that also creates objects elsewhere names two databases, and the files
+keep the name: `CREATE TABLE audit.log` beside `CREATE TABLE orders` gives
+`` `audit`.`log` `` and `` `orders` ``. A selector of `exclude`, `include`, or
+`--schema` can use either name of the schema, so `app.users` and `dev.users` are
+the same table.
 
 `--qualifier` matches Atlas's single-schema semantics: every object named by
 the generated statements is prefixed with the custom schema qualifier, so the

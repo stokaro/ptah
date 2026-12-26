@@ -177,7 +177,7 @@ func (Service) TransactionIdentity(ctx context.Context, tx *sql.Tx) (string, err
 
 // OutsideTransaction asks the server: a session with @@TRANCOUNT zero is
 // outside any transaction, whoever opened the last one.
-func (Service) OutsideTransaction(ctx context.Context, session *sql.Conn) bool {
+func (Service) OutsideTransaction(ctx context.Context, session *sqlrunner.Conn) bool {
 	var open int
 	if err := session.QueryRowContext(ctx, "SELECT @@TRANCOUNT").Scan(&open); err != nil {
 		return false

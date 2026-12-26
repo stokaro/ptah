@@ -75,6 +75,19 @@ type Section struct {
 	NoTransaction bool
 }
 
+// Resembled reports a line that has the form of a directive and that dbmate
+// reads as a comment, such as `-- MIGRATE:DOWN` or `-- migrate:dwon`. direction is
+// empty where the line names none.
+func Resembled(line string) (direction Direction, ok bool) {
+	if _, _, directive := DirectiveOf(line); directive {
+		return "", false
+	}
+	if match := misspelledRE.FindStringSubmatch(line); match != nil {
+		return Direction(strings.ToLower(match[1])), true
+	}
+	return "", wordRE.MatchString(line)
+}
+
 // Split reads content into its sections, in file order. A file may hold several
 // pairs of up and down sections.
 //

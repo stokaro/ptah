@@ -60,6 +60,22 @@ func TestRespellViewBody_HappyPath(t *testing.T) {
 	}
 }
 
+// TestExpressionExcept_HappyPath takes a schema off text that names data types
+// and leaves it on the name the caller keeps, in the spelling the text has.
+func TestExpressionExcept_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	var asked []string
+	keep := func(name string) bool {
+		asked = append(asked, name)
+		return name == "money"
+	}
+
+	got := sqlqualifier.ExpressionExcept(`a app."Mood"[], b app.money, c other.mood, d mood`, "postgres", "app", keep)
+
+	c.Assert(got, qt.Equals, `a "Mood"[], b app.money, c other.mood, d mood`)
+	c.Assert(asked, qt.DeepEquals, []string{`"Mood"`, "money"})
+}
+
 // TestExpression_HappyPath pins the column defaults and virtual columns the
 // MariaDB and Oracle catalogs store, read in the database or account they
 // name. A sequence or function of that schema loses its qualifier, and another

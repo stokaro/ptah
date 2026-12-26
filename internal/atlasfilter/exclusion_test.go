@@ -6,6 +6,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
@@ -242,7 +243,7 @@ func TestConnectionNaming(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(atlasfilter.ConnectionNaming(test.info), qt.Equals, test.want)
+			c.Assert(atlasfilter.ConnectionNaming(test.info), qt.CmpEquals(cmpopts.EquateComparable(atlasfilter.LiveKeys{})), test.want)
 		})
 	}
 }

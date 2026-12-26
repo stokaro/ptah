@@ -52,9 +52,8 @@ func redactValue(value slog.Value, redact func(string) string) slog.Value {
 			return slog.AnyValue(errors.New(text))
 		}
 	case []any:
-		shown := make([]any, len(held))
+		shown := slices.Clone(held)
 		for idx, item := range held {
-			shown[idx] = item
 			if text, ok := item.(string); ok {
 				shown[idx] = redact(text)
 			}

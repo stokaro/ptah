@@ -18,9 +18,11 @@ import (
 	"ptah.run/internal/atlasprojectpath"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/cli/internal/cmdflags"
+	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/migrationsource"
 	"ptah.run/internal/execpolicy"
 	"ptah.run/internal/pathguard"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/urlname"
 )
@@ -471,6 +473,22 @@ func projectConfigsFromContext(ctx context.Context) ([]projectconfig.Config, boo
 
 func cloneProjectConfig(config projectconfig.Config) projectconfig.Config {
 	return projectconfig.Merge(projectconfig.Config{}, config)
+}
+
+// HistoryTables names the tables the migrator writes under the revision table,
+// schema and format the project file sets, for a command that compares schemas
+// and has no flag for them. A table that only `migrations up
+// --migrations-table` names is not among them: such a command cannot tell it
+// from the user's own.
+func HistoryTables(projectCfg projectconfig.Config) (revisiontable.Tables, error) {
+	format, err := migrateflags.ParseRevisionTableFormat(
+		projectCfg.StringValue(projectconfig.StringMigrationRevisionFormat).Value)
+	if err != nil {
+		return revisiontable.Tables{}, err
+	}
+	return revisiontable.ConfiguredIn(string(format),
+		projectCfg.StringValue(projectconfig.StringMigrationRevisionsSchema).Value,
+		projectCfg.StringValue(projectconfig.StringMigrationRevisionsTable).Value), nil
 }
 
 // EffectiveString returns an explicit CLI value first, then a present project

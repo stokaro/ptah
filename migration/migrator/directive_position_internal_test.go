@@ -30,12 +30,11 @@ type loaderDirectiveCase struct {
 func TestDirectivePositionForLoaderOwnedDirectives(t *testing.T) {
 	tests := []loaderDirectiveCase{
 		{
-			// Already first-line-only before this change, which is stricter
-			// than the shared rule and therefore consistent with it. The row
-			// exists so that stays true.
+			// The comment block that starts on line 1, which a blank line ends.
+			// It is stricter than the shared rule.
 			name:      "atlas checkpoint",
 			directive: "-- atlas:checkpoint",
-			honored:   directiveplacement.OnlyTheFirstLine(),
+			honored:   directiveplacement.InsideLeadingComments(),
 			observe: func(sql string) (bool, error) {
 				return atlasCheckpointFromSQL("1_x.sql", sql)
 			},

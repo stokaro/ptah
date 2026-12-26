@@ -111,7 +111,7 @@ func builtinRules() []Rule {
 	rules = append(rules, atlasGapRules()...)
 	rules = append(rules, extensionRules()...)
 	rules = append(rules, batchFlowRules()...)
-	rules = append(rules, openCommentRules()...)
+	rules = append(rules, misreadFileRules()...)
 	return rules
 }
 

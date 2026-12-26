@@ -31,6 +31,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/cli/internal/schemaops"
 	"ptah.run/internal/ociartifact"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemadoc"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/migration/safety"
@@ -69,6 +70,9 @@ type Options struct {
 	// matches nothing writes no warning, since the page is regenerated on
 	// every request.
 	Exclude []string
+	// HistoryTables is [atlasschema.LiveSelection.HistoryTables], which every
+	// comparison reads.
+	HistoryTables revisiontable.Tables
 	// IgnoredExtensions names extensions the comparison leaves alone, as
 	// `ignore_extensions` in ptah.yaml does.
 	IgnoredExtensions []string
@@ -199,6 +203,7 @@ func (s *server) observe(ctx context.Context) observation {
 		Include:           s.opts.Include,
 		IncludeSource:     s.opts.IncludeSource,
 		Exclude:           s.opts.Exclude,
+		HistoryTables:     s.opts.HistoryTables,
 		IgnoredExtensions: s.opts.IgnoredExtensions,
 		ConnectTimeout:    s.opts.ConnectTimeout,
 	})

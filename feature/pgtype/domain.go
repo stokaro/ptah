@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/pgcollation"
 )
 
 // DesiredDomain declares a domain: a base type with an optional COLLATE, an
@@ -116,6 +117,30 @@ func (v *DesiredDomain) DefinedType(ref objectidentity.ID) schemaext.DefinedType
 // base type; see [schemaext.TypeDefiner].
 func (v *ObservedDomain) DefinedType(ref objectidentity.ID) schemaext.DefinedType {
 	return definedType(ref, v.BaseType)
+}
+
+// WithReferences returns an independent copy of the declaration with its base
+// type and its collation replaced by respell's answers for them. The default
+// and the CHECK constraints are expressions and stay as written.
+func (v *DesiredDomain) WithReferences(respell func(string) string) schemaext.Value {
+	copied := v.Copy()
+	copied.BaseType, copied.Collate = respell(copied.BaseType), respelledCollation(copied.Collate, respell)
+	return copied
+}
+
+// respelledCollation is collate with the name it is replaced by respell's answer
+// for it. A collation that names no schema is a name and no SQL text, so there
+// is nothing in it to respell.
+func respelledCollation(collate string, respell func(string) string) string {
+	named, err := pgcollation.Read(collate)
+	if err != nil || named.Schema == "" {
+		return collate
+	}
+	respelled, err := pgcollation.Read(respell(named.SQL()))
+	if err != nil {
+		return collate
+	}
+	return respelled.Model()
 }
 
 // Clone returns an independent declaration. A nil receiver remains typed nil.

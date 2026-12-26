@@ -1,6 +1,9 @@
 package sqlserverbatch
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Leaves returns the text of each statement the server runs from statements,
 // in the order the text writes them, without the semicolon that ends it. The
@@ -59,6 +62,52 @@ func RunsSeveral(statements []Statement) bool {
 	return several || changes > 1
 }
 
+// RunsOtherCode reports whether text, one batch, can run statements of its own or
+// of the database after something ended the transaction around it: it calls a
+// procedure, runs text the reader cannot read, holds a CATCH, or ends the
+// transaction itself. A trigger is not in the text, so it is not judged here.
+// A batch that does none of this stops where the server ends its transaction.
+//
+// CREATE and ALTER of a module run nothing of its body, and the procedures of
+// [Describes] run no code of the database.
+func RunsOtherCode(text string) bool {
+	statements, err := Read(text)
+	if err != nil {
+		return true
+	}
+	if len(statements) == 1 && statements[0].Kind == Module {
+		return false
+	}
+	return strings.Contains(strings.ToUpper(text), "CATCH") || slices.ContainsFunc(Leaves(statements), func(leaf string) bool {
+		if name, ok := CalledProcedure(leaf); ok {
+			return !Describes(name)
+		}
+		p, err := newParser(leaf)
+		return err != nil || slices.Contains([]string{"COMMIT", "ROLLBACK"}, p.keyword(0)) || runsUnread(leaf)
+	})
+}
+
+// ReadsLastResult reports whether text, one batch, can read what the statement
+// before it left in @@ROWCOUNT or @@ERROR, which outlive the batch. CREATE and
+// ALTER of a module store the read and do not run it.
+func ReadsLastResult(text string) bool {
+	upper := strings.ToUpper(text)
+	if !strings.Contains(upper, "@@ROWCOUNT") && !strings.Contains(upper, "ROWCOUNT_BIG") && !strings.Contains(upper, "@@ERROR") {
+		return false
+	}
+	statements, err := Read(text)
+	return err != nil || len(statements) != 1 || statements[0].Kind != Module
+}
+
+// Describes reports the name of a system procedure that renames an object or
+// writes what the catalog says about one, in the transaction around it.
+func Describes(name []string) bool {
+	last := len(name) - 1
+	return (last == 0 || last == 1 && strings.EqualFold(name[0], "sys")) && slices.Contains([]string{
+		"sp_addextendedproperty", "sp_dropextendedproperty", "sp_refreshsqlmodule", "sp_refreshview", "sp_rename", "sp_updateextendedproperty",
+	}, strings.ToLower(name[last]))
+}
+
 // ChangesNothing reports a T-SQL statement whose effect ends with its batch:
 // a DECLARE or SET of a variable, or a PRINT.
 func ChangesNothing(statement string) bool {
@@ -91,7 +140,8 @@ func readsOnly(leaf string) bool {
 }
 
 // runsUnread reports a leaf that runs statements its text does not show: an
-// EXEC that [ExecText] does not read, or a procedure named with no EXEC.
+// EXEC that [ExecText] does not read, or a procedure named with no EXEC. An
+// EXEC that gives an INSERT its rows is a leaf of its own.
 func runsUnread(leaf string) bool {
 	statements, err := Read(leaf)
 	if err != nil || len(statements) != 1 {
@@ -104,8 +154,7 @@ func runsUnread(leaf string) bool {
 	if err != nil {
 		return true
 	}
-	word := p.keyword(0)
-	return word == "EXEC" || word == "EXECUTE"
+	return isExecute(p.keyword(0))
 }
 
 // leafContext is where a leaf stands.

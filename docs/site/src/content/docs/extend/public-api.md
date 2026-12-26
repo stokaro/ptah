@@ -689,11 +689,12 @@ statement context; dirty progress includes the statement that completed before
 the callback failed.
 
 For SQL-backed `no_transaction` migrations, Ptah writes a durable progress
-checkpoint before invoking the observer. Before each statement, it first marks
-that statement's outcome as unknown; after success, it advances the completed
-count and clears the marker. Process exit, context cancellation, or deadline
-while execution is in flight preserves the unknown-outcome marker. This
-includes Atlas-format down execution. A custom `MigrationFunc` is opaque to the
+checkpoint before invoking the observer. Before each statement, it marks that
+statement's outcome as unknown, and the same write counts the statements before
+it. The last statement gets a checkpoint of its own, which clears the marker.
+Process exit, context cancellation, or deadline while execution is in flight
+preserves the unknown-outcome marker, and so does a process exit before the next
+write. This includes Atlas-format down execution. A custom `MigrationFunc` is opaque to the
 migrator and does not receive statement-level checkpointing.
 
 Dirty SQL-backed resumes verify the already committed source prefix before

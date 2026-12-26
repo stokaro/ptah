@@ -102,17 +102,16 @@ func TestClassifySet_ALocalMigrationDirStillResolvesToAPath(t *testing.T) {
 // TestCaptureVerifiedMigrationFS_ReadsADirectoryWithNoLocalPath pins the half
 // the capture needed.
 //
-// CaptureVerifiedMigrationDir opens os.DirFS on a path, which a registered
-// directory does not have. The FS form is what the registry case reaches, and
-// the fetch a lazily-pulled filesystem defers happens on the first read this
-// performs.
+// A registered directory has no path to open. The capture takes its filesystem,
+// and the fetch a lazily-pulled filesystem defers happens on the first read
+// this performs.
 func TestCaptureVerifiedMigrationFS_ReadsADirectoryWithNoLocalPath(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
 	c.Assert(os.WriteFile(filepath.Join(dir, "1_init.sql"),
 		[]byte("CREATE TABLE captured (id INTEGER PRIMARY KEY);\n"), 0o600), qt.IsNil)
 
-	snapshot, err := atlassource.CaptureVerifiedMigrationFS(os.DirFS(dir))
+	snapshot, err := atlassource.CaptureVerifiedMigrationFS(os.DirFS(dir), "migrations", "")
 
 	c.Assert(err, qt.IsNil)
 	body, err := os.ReadFile(filepath.Join(dir, "1_init.sql"))

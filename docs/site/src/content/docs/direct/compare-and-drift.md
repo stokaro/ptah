@@ -582,7 +582,8 @@ These commands read and select the schemas `ptah schema apply` selects:
 those named by `--schemas` or `schemas` in `ptah.yaml`, or the URL's scope
 plus the desired schema's names. A PostgreSQL URL covers its pinned
 `search_path`, or every schema if none is pinned. Tables the desired schema
-does not describe within that selection are planned for removal.
+does not describe within that selection are planned for removal, except the
+[migration history tables](../apply/#migration-history-tables).
 
 Privileges: [PostgreSQL](../../databases/postgresql/#what-the-connecting-role-needs),
 [MySQL and MariaDB](../../databases/mysql/#what-the-connecting-account-needs).

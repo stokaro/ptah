@@ -41,7 +41,7 @@ func TestMigrateUpOwnTransactions_UnknownOutcome_FailurePath(t *testing.T) {
 	err = retry.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*migration 2 cannot resume automatically: the outcome of statement 2 is `+
-		`unknown after an interrupted run; inspect the database: if it took effect, nothing is left to run; if it `+
+		`unknown; inspect the database: if it took effect, nothing is left to run; if it `+
 		`did not, run statements 2 to 2 by hand; then record the migration applied with `+
 		`'ptah migrations repair --version 2 --force'$`)
 }

@@ -106,6 +106,33 @@ func TestConfigured(t *testing.T) {
 	}
 }
 
+// TestConfiguredIn names where those tables stand: in the schema a setting
+// names, or in the connection's own. Without a setting the Atlas format may
+// also put them in the schema named after its table.
+func TestConfiguredIn(t *testing.T) {
+	tests := []struct {
+		name   string
+		format string
+		schema string
+		want   []string
+	}{
+		{name: "native", format: "ptah", want: []string{""}},
+		{name: "native in a schema", format: "ptah", schema: " ops ", want: []string{"ops"}},
+		{name: "atlas", format: " Atlas ", want: []string{"", "atlas_schema_revisions"}},
+		{name: "atlas in a schema", format: "atlas", schema: "ops", want: []string{"ops"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := revisiontable.ConfiguredIn(test.format, test.schema, "revs")
+
+			c.Assert(got.Names, qt.DeepEquals, revisiontable.Configured(test.format, "revs"))
+			c.Assert(got.Schemas, qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // TestWithout removes the named tables with the indexes and constraints on
 // them, comparing names without regard to case, and leaves the rest and the
 // input as they were.

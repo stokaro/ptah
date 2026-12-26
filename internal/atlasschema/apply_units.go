@@ -125,11 +125,11 @@ func executeUnitBatch(
 			if rollbackErr := tx.Rollback(); rollbackErr != nil {
 				return errors.Join(err, rollbackErr)
 			}
-			// Engines with rollback-survivor logic can leave schema changes
-			// behind even when Rollback itself succeeds.
+			// Some engines leave schema changes behind even when Rollback itself
+			// succeeds.
 			if conn.Info().Capabilities.Has(capability.TransactionalDDL) &&
-				builtin.Lookup(conn.Info().Dialect).RollbackSurvivors == nil &&
-				!errors.Is(err, ptaherr.ErrOutcomeUnknown) {
+				!errors.Is(err, ptaherr.ErrOutcomeUnknown) &&
+				builtin.Lookup(conn.Info().Dialect).RollbackTookAll(ctx, conn, err) {
 				return &rolledBackApplyError{err: err}
 			}
 			return err

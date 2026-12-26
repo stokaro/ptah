@@ -167,7 +167,9 @@ func readExec(statement string) (execution, bool) {
 		return execution{}, false
 	}
 	first = name
-	if first < end && strings.EqualFold(p.tokens[first].Value, "@stmt") && p.op(first+1, "=") {
+	// The server takes the first argument for the text whatever name it has:
+	// @stmt, @statement or any other.
+	if first < end && p.variable(first) && p.op(first+1, "=") {
 		first += 2
 	}
 	// The argument of a procedure is one value, never a concatenation.
@@ -271,4 +273,65 @@ func (p *parser) literal(index int) (lexer.Token, int, bool) {
 		return lexer.Token{}, 0, false
 	}
 	return tok, index + 1, true
+}
+
+// CalledProcedure returns the name of the procedure that text, one batch, calls
+// when that call is all the batch does:
+//
+//	EXEC p
+//	EXECUTE @result = dbo.p 1
+//	dbo.p 1
+//	INSERT INTO t EXEC p
+//
+// name holds the parts the batch writes, without brackets or quotes. ok is
+// false for every other batch, for an EXEC that names the procedure in a
+// variable, and for one that sends the call to a linked server.
+func CalledProcedure(text string) (name []string, ok bool) {
+	statements, err := Read(text)
+	if err != nil || len(statements) != 1 {
+		return nil, false
+	}
+	call := statements[0]
+	if call.Kind == Simple && len(call.Statements) == 1 {
+		// The EXEC whose rows an INSERT stores.
+		call = call.Statements[0]
+	}
+	p, err := newParser(call.SQL)
+	if err != nil {
+		return nil, false
+	}
+	at := 0
+	if call.Kind == Simple && isExecute(p.keyword(0)) && p.word(1) != "AS" {
+		at = 1
+	} else if call.Kind != Call {
+		return nil, false
+	}
+	variable := func() bool { return at < len(p.tokens) && strings.HasPrefix(p.tokens[at].Value, "@") }
+	if variable() && p.op(at+1, "=") {
+		at += 2
+	}
+	if variable() {
+		return nil, false
+	}
+	end := p.afterName(at)
+	for ; at < end; at++ {
+		if !p.op(at, ".") {
+			name = append(name, plainName(p.tokens[at].Value))
+		}
+	}
+	return name, len(name) > 0
+}
+
+// plainName is a name without the brackets or the double quotes around it.
+func plainName(name string) string {
+	switch {
+	case len(name) < 2:
+		return name
+	case name[0] == '[' && name[len(name)-1] == ']':
+		return strings.ReplaceAll(name[1:len(name)-1], "]]", "]")
+	case name[0] == '"' && name[len(name)-1] == '"':
+		return strings.ReplaceAll(name[1:len(name)-1], `""`, `"`)
+	default:
+		return name
+	}
 }

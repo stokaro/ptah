@@ -282,10 +282,8 @@ default already stores the two quotes is changed back by a schema file that
 declares the empty string, and the rows written meanwhile keep the quotes until
 they are updated.
 
-A schema file that an earlier Ptah version exported from a database with a
-double-quoted default holds the quotes, as `DEFAULT '"new"'` in SQL and
-`default = "\"new\""` in HCL do. Applying that file now writes the quotes into
-the stored string, so export the database again before you apply it.
+Quotes inside a single-quoted default are part of the value: `DEFAULT '"new"'`
+in SQL and `default = "\"new\""` in HCL store the text with its quotes.
 
 ## What a rebuild still refuses
 

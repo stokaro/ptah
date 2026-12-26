@@ -99,10 +99,11 @@ Fallback behavior depends on how the tool was selected:
 - under `fallback=error`, a missing/non-executable tool or row-count estimate
   failure aborts before the statement reaches the migration connection;
 - pt-online-schema-change takes no TLS settings from Ptah. When the database URL
-  demands TLS with `tls` or `ssl-ca`, `fallback=error` refuses the statement
-  before the tool starts, and `fallback=plain` runs a plain `ALTER TABLE` on
-  Ptah's own connection, which follows the URL. gh-ost gets the TLS settings of
-  the URL;
+  demands TLS with `tls` or `ssl-ca`, Ptah refuses the statement before the tool
+  starts. The default of threshold routing does not count here: a plain
+  `ALTER TABLE` runs on Ptah's own connection, which follows the URL, only when
+  the configuration or the directive says `plain`. gh-ost gets the TLS settings
+  of the URL;
 - the dialect is not MySQL/MariaDB → directives are ignored with a warning;
 - the tool itself exits non-zero → the migration **fails** (no silent
   fallback once the tool has started: it may have left a shadow table

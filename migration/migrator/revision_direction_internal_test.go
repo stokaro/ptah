@@ -84,6 +84,21 @@ func TestAtlasRevisionState(t *testing.T) {
 			state:    migrationStateApplied,
 		},
 		{
+			name:     "failed up declared applied is applied",
+			revision: MigrationRevision{AtlasType: 6, Applied: 1, Total: 2, Error: "failed", OperatorVersion: ptahOperatorVersion},
+			state:    migrationStateApplied,
+		},
+		{
+			name:     "failed down of a declared migration is failed",
+			revision: MigrationRevision{AtlasType: 6, Applied: 1, Total: 2, Error: "failed", OperatorVersion: ptahDownOperatorVersion},
+			state:    migrationStateFailed,
+		},
+		{
+			name:     "completed down of a declared migration stays pending",
+			revision: MigrationRevision{AtlasType: 6, Applied: 2, Total: 2, OperatorVersion: ptahDownOperatorVersion},
+			state:    migrationStatePending,
+		},
+		{
 			name:     "completed down stays pending until deletion",
 			revision: MigrationRevision{Applied: 2, Total: 2, OperatorVersion: ptahDownOperatorVersion},
 			state:    migrationStatePending,

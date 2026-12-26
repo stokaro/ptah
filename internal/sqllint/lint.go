@@ -221,8 +221,8 @@ func LintSource(ctx context.Context, source Source, opts Options) ([]Finding, er
 	}
 
 	var findings []Finding
-	if open := openCommentFinding(source, opts); open != nil {
-		findings = append(findings, *open)
+	if misread := misreadSourceFinding(source, opts); misread != nil {
+		findings = append(findings, *misread)
 	}
 	var unanalyzedKinds []string
 	fileTables := declaredTablesIn(source, opts, caps)
@@ -687,18 +687,27 @@ func firstKeyword(statement, dialect string) (keyword string, offset int) {
 	}
 }
 
-// openCommentFinding is the parse error of a source that ends inside a block
-// comment on a dialect whose block comments nest, or holds a line comment with
-// a carriage return no line feed follows on a dialect whose line comments end
-// at a line feed, and nil for any other source; see
-// [sqlutil.VerifyCommentsEnd], which `migrations up` refuses the same sources
-// with. The split reads the statements in such a comment as comment text, so
-// without it a file whose statements a comment swallows would be reported
+// misreadSourceFinding is the parse error of a source that `migrations up`
+// refuses because its split holds other statements than its author wrote, and
+// nil for any other source. Such a source ends inside a block comment on a
+// dialect whose block comments nest, holds a line comment with a carriage
+// return no line feed follows on a dialect whose line comments end at a line
+// feed ([sqlutil.VerifyCommentsEnd]), or leaves untold where the body of a SQL
+// Server routine ends ([sqlutil.VerifyRoutineBodiesEnd]). The split reads the
+// statements in the comment as comment text, and the declaration after the
+// routine as part of it, so without the finding the source would be reported
 // clean.
-func openCommentFinding(source Source, opts Options) *Finding {
-	position, ok := errors.AsType[*sqlutil.PositionError](sqlutil.VerifyCommentsEnd(source.SQL, opts.Dialect))
+func misreadSourceFinding(source Source, opts Options) *Finding {
+	position, ok := errors.AsType[*sqlutil.PositionError](errors.Join(
+		sqlutil.VerifyCommentsEnd(source.SQL, opts.Dialect),
+		sqlutil.VerifyRoutineBodiesEnd(source.SQL, opts.Dialect),
+	))
 	if !ok {
 		return nil
+	}
+	rationale := "The statements in the comment are comment text to the server, so no rule read them."
+	if errors.Is(position, sqlutil.ErrAmbiguousRoutineBody) {
+		rationale = "The rules read the declaration as part of the routine, as the server does."
 	}
 	return &Finding{
 		Rule:      RuleParseError,
@@ -709,7 +718,7 @@ func openCommentFinding(source Source, opts Options) *Finding {
 		Column:    position.Column,
 		Dialect:   opts.Dialect,
 		Message:   position.Error(),
-		Rationale: "The statements in the comment are comment text to the server, so no rule read them.",
+		Rationale: rationale,
 	}
 }
 

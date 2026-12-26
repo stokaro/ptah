@@ -1695,9 +1695,9 @@ The text after a type's parameter list is part of the type. A display width
 keeps its sign, so `BIGINT(20) UNSIGNED` is `UInt64`. `ZEROFILL` and an array of
 a sized type, such as `VARCHAR(10)[]`, are refused.
 
-Earlier releases wrote three digits whatever the declaration said, so a table
-they created for `TIMESTAMP(6)` holds a `DateTime64(3)` column. The next plan
-widens it with `MODIFY COLUMN`.
+Where the table holds fewer digits than the declaration asks for, as
+`DateTime64(3)` for `TIMESTAMP(6)`, the plan widens the column with
+`MODIFY COLUMN`.
 
 ### Nested columns
 
@@ -3876,6 +3876,11 @@ with committed progress. Malformed metadata, including `{}` where a digest
 array is required, fails closed during status or retry. Ptah does not rewrite
 the column automatically; alter it to `Nullable(String)` or recreate the table
 before recovering such a dirty row.
+
+ClickHouse limits the length of a query, and the driver writes the values of a
+row into it. So Ptah records no `partial_hashes` when the list is longer than
+128 KiB, which is about 2600 statements that ran before the failure. Such a row
+resumes only while the migration file is the one that failed.
 
 Setting a revision directly (`SetAtlasRevision`) is still unsupported on
 ClickHouse, because revision history cannot be updated atomically there.

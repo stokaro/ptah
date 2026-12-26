@@ -44,6 +44,7 @@ import (
 	"ptah.run/internal/protectedtable"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/rundiag"
@@ -79,6 +80,11 @@ type ApplyOptions struct {
 	// diagnostic about one that matched nothing; see
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
+	// HistoryTables names the migration history tables the run knows of beside
+	// the Atlas one, as [revisiontable.ConfiguredIn] lists them. A plan
+	// neither creates nor drops one the desired state does not declare; see
+	// [atlasfilter.HistoryTables].
+	HistoryTables revisiontable.Tables
 	// ProjectRoots bounds the files a desired state may make this process read.
 	//
 	// A declaration names the file that carries its rows, and a schema is not
@@ -283,6 +289,8 @@ type ApplyRuntimeOptions struct {
 	// diagnostic about one that matched nothing; see
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
+	// HistoryTables is [ApplyOptions.HistoryTables].
+	HistoryTables revisiontable.Tables
 	// DevServerDisposable is the operator's declaration that the server
 	// DevURL names is the run's own; see
 	// [ptah.run/internal/migrationreplay.Options.DevServerDisposable].
@@ -398,7 +406,7 @@ func (p ApplyPlan) SQL() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return annotatedSQL(statements, p.annotations), nil
+	return annotatedSQL(p.target, statements, p.annotations), nil
 }
 
 // NamedSQL is [ApplyPlan.SQL] with the comment that names each statement's change
@@ -416,7 +424,7 @@ func (p ApplyPlan) NamedSQL() (string, error) {
 			named[i] = atlasreport.NameStatement(p.changes[i], statement, explaining[i])
 		}
 	}
-	return annotatedSQL(named, p.annotations), nil
+	return annotatedSQL(p.target, named, p.annotations), nil
 }
 
 // Comments names the change of each statement of [ApplyPlan.Statements], at the
@@ -520,6 +528,9 @@ type applyComputation struct {
 	// plan records it, and [VerifyPlanTarget] reads it together with the URL's
 	// scope, so the verification read covers every schema the planning read did.
 	schemasBeyondURL []string
+	// historyLeftOut are the exclude selectors that took the migration history
+	// tables out of current, none when it held none.
+	historyLeftOut []string
 	// rowSets names the declared row sets the data stage read. A saved plan
 	// records them and a digest of the rows they held, and [VerifyPlanTarget]
 	// reads them again, so a row that moved after planning makes the plan stale
@@ -608,6 +619,9 @@ func preflightApplyReadScope(
 // without a schema placed where the run reads it; see [namingFor].
 type placedDesired struct {
 	database *schemamodel.Database
+	// read is what the desired schema was converted from where the source is a
+	// database, and nil for a source that declares its objects.
+	read *catalog.Database
 	// naming is what the names were placed by.
 	naming desiredNaming
 	// unqualified holds the tables and sequences the source named without a
@@ -630,12 +644,12 @@ func loadPlacedDesiredApplySchema(
 			return placedDesired{}, err
 		}
 	}
-	desired, err := loadAndValidateDesiredApplySchema(ctx, conn, opts)
+	loaded, err := loadAndValidateDesiredApplySchema(ctx, conn, opts)
 	if err != nil {
 		return placedDesired{}, err
 	}
-	unqualified := unqualifiedNamesOf(desired)
-	desired, err = naming.place(desired, conn.Info().Dialect)
+	unqualified := unqualifiedNamesOf(loaded.schema)
+	desired, err := naming.place(loaded.schema, conn.Info().Dialect)
 	if err != nil {
 		return placedDesired{}, err
 	}
@@ -653,7 +667,7 @@ func loadPlacedDesiredApplySchema(
 	if len(problems) != 0 {
 		return placedDesired{}, &planrefusal.DeclarationError{Err: errors.New(problems[0].String())}
 	}
-	return placedDesired{database: desired, naming: naming, unqualified: unqualified}, nil
+	return placedDesired{database: desired, read: loaded.read, naming: naming, unqualified: unqualified}, nil
 }
 
 // baselineCurrentState is the read state with what a rehearsal baseline left
@@ -717,12 +731,11 @@ func computeApplyPlan(
 	if err != nil {
 		return applyComputation{}, err
 	}
-	desired := placed.database
-	read, err := applyCurrentState(ctx, conn, opts.Schemas, desired)
+	read, err := applyCurrentState(ctx, conn, opts.Schemas, placed.database)
 	if err != nil {
 		return applyComputation{}, err
 	}
-	current, err := baselineCurrentState(ctx, conn, opts, read.current, desired)
+	current, err := baselineCurrentState(ctx, conn, opts, read.current, placed.database)
 	if err != nil {
 		return applyComputation{}, err
 	}
@@ -731,10 +744,11 @@ func computeApplyPlan(
 	}
 	selectionOpts := opts
 	selectionOpts.RefuseUnmatchedExclude = opts.RefuseUnmatchedExclude && !allowUnmatched
-	current, desired, err = selectApplyStates(ctx, schemascope.Target{Info: conn.Info(), Names: conn}, current, desired, scope, selectionOpts)
+	selected, err := selectWithoutHistory(ctx, conn, current, placed, scope, selectionOpts)
 	if err != nil {
 		return applyComputation{}, err
 	}
+	current, desired := selected.current, selected.desired
 
 	basePlan, err := captureApplyTarget(conn.Info())
 	if err != nil {
@@ -746,6 +760,7 @@ func computeApplyPlan(
 		desired:          desired,
 		readScope:        read.readScope,
 		schemasBeyondURL: read.schemasBeyondURL,
+		historyLeftOut:   selected.historyLeftOut,
 		naming:           placed.naming,
 	}
 	info := conn.Info()
@@ -1264,6 +1279,18 @@ func comparisonRefusal(err error) error {
 	return err
 }
 
+// loadedDesired is a desired schema as its source gave it.
+type loadedDesired struct {
+	schema *schemamodel.Database
+	// read is [placedDesired.read].
+	read *catalog.Database
+}
+
+// declaredDesired is the result of a source that declares its objects.
+func declaredDesired(schema *schemamodel.Database, err error) (loadedDesired, error) {
+	return loadedDesired{schema: schema}, err
+}
+
 // loadDesiredApplySchema materializes the desired schema for apply planning.
 // The resolver accepts local schema files (unchanged pre-resolver behavior),
 // database URLs, migration directories replayed on the dev database, and
@@ -1272,13 +1299,13 @@ func loadDesiredApplySchema(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
 	opts ApplyOptions,
-) (*schemamodel.Database, error) {
+) (loadedDesired, error) {
 	if opts.Desired != nil {
 		bound, err := valuecontext.Source(ctx, opts.Runtime, conn.Info().Dialect, conn.Info().URL, opts.Desired)
 		if err != nil {
-			return nil, err
+			return loadedDesired{}, err
 		}
-		return validateDesiredApplySchema(bound, opts.ValidateDesiredSchema)
+		return declaredDesired(validateDesiredApplySchema(bound, opts.ValidateDesiredSchema))
 	}
 	// Both the dev database and the target can limit an apply to one schema, and
 	// the target's URL is the one this connection was opened from.
@@ -1304,9 +1331,9 @@ func loadDesiredApplySchema(
 			Vars:                  opts.Vars,
 		})
 		if err != nil {
-			return nil, err
+			return loadedDesired{}, err
 		}
-		return validateDesiredApplySchema(desired, opts.ValidateDesiredSchema)
+		return declaredDesired(validateDesiredApplySchema(desired, opts.ValidateDesiredSchema))
 	}
 	var set atlassource.Set
 	if opts.PreparedTo != nil {
@@ -1315,13 +1342,13 @@ func loadDesiredApplySchema(
 		var err error
 		set, err = atlassource.ClassifySet("--to", opts.ToURLs, opts.ProjectEnv, dbschema.NativeSources(ctx))
 		if err != nil {
-			return nil, err
+			return loadedDesired{}, err
 		}
 	}
 	// Before the set is resolved, because a migration directory replays on the
 	// dev server as it resolves.
 	if err := refuseSQLBesideOneDatabaseOnDevServer(conn.Info(), opts.DevURL, set); err != nil {
-		return nil, err
+		return loadedDesired{}, err
 	}
 	state, err := set.Resolve(ctx, atlassource.ResolveOptions{
 		Runtime:           opts.Runtime,
@@ -1363,15 +1390,15 @@ func loadDesiredApplySchema(
 		ValidateLocalSchemaSource: opts.ValidateLocalSchemaSource,
 	})
 	if err != nil {
-		return nil, err
+		return loadedDesired{}, err
 	}
 	if err := refuseServerScopeMismatch(connectionSide(conn.Info()), stateSide(state)); err != nil {
-		return nil, err
+		return loadedDesired{}, err
 	}
 	if !state.Environment.IsZero() {
 		held, err := targetEnvironment(ctx, conn)
 		if err != nil {
-			return nil, err
+			return loadedDesired{}, err
 		}
 		// A directory replayed on the dev database reads back that
 		// database's own extensions and publications too. One the target
@@ -1383,14 +1410,18 @@ func loadDesiredApplySchema(
 		// matches, and the rest is not the directory's to create there.
 		target, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, catalogSchemaNames(state.EnvironmentState))
 		if err != nil {
-			return nil, fmt.Errorf("read target schema: %w", err)
+			return loadedDesired{}, fmt.Errorf("read target schema: %w", err)
 		}
 		state, err = state.WithoutStartingPoint(ctx, atlassource.State{DB: target}, conn.Info().Dialect, opts.Runtime)
 		if err != nil {
-			return nil, err
+			return loadedDesired{}, err
 		}
 	}
-	return state.Schema, nil
+	loaded := loadedDesired{schema: state.Schema}
+	if state.Kind == atlassource.KindDatabase {
+		loaded.read = state.DB
+	}
+	return loaded, nil
 }
 
 // catalogSchemaNames returns the names of the schemas database holds.
@@ -1461,24 +1492,24 @@ func loadAndValidateDesiredApplySchema(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
 	opts ApplyOptions,
-) (*schemamodel.Database, error) {
-	desired, err := loadDesiredApplySchema(ctx, conn, opts)
+) (loadedDesired, error) {
+	loaded, err := loadDesiredApplySchema(ctx, conn, opts)
 	if _, mismatch := errors.AsType[*ServerScopeMismatchError](err); mismatch {
-		return nil, err
+		return loadedDesired{}, err
 	}
 	if err != nil {
-		return nil, fmt.Errorf("load --to schema: %w", err)
+		return loadedDesired{}, fmt.Errorf("load --to schema: %w", err)
 	}
-	if err := schemascope.RefuseOutsideTargetDatabase(conn.Info(), desired); err != nil {
-		return nil, err
+	if err := schemascope.RefuseOutsideTargetDatabase(conn.Info(), loaded.schema); err != nil {
+		return loadedDesired{}, err
 	}
 	if err := pgsystemschema.ValidateDeclaredPostgresSystemSchemas(
 		conn.Info().Dialect,
-		desired.Schemas,
+		loaded.schema.Schemas,
 	); err != nil {
-		return nil, fmt.Errorf("validate --to schema: %w", err)
+		return loadedDesired{}, fmt.Errorf("validate --to schema: %w", err)
 	}
-	return desired, nil
+	return loaded, nil
 }
 
 // desiredApplySet classifies the --to sources the way the load will, for a
@@ -1522,6 +1553,7 @@ func PrepareApply(
 		ToURLs:                    opts.ToURLs,
 		Exclude:                   opts.Exclude,
 		ExcludeSources:            opts.ExcludeSources,
+		HistoryTables:             opts.HistoryTables,
 		Schemas:                   opts.Schemas,
 		Include:                   opts.Include,
 		IncludeSource:             opts.IncludeSource,
@@ -1573,7 +1605,7 @@ func PrepareApply(
 		txMode:    opts.TxMode,
 		current:   computation.rehearsed,
 		placed:    computation.naming.schema,
-		seed:      newRehearsalSeed(conn.Info(), opts.Runtime.Selections(), planning.Schemas, planning.Include, planning.Exclude),
+		seed:      newRehearsalSeed(conn.Info(), opts.Runtime.Selections(), planning.Schemas, planning.Include, slices.Concat(planning.Exclude, computation.historyLeftOut)),
 		undecided: computation.undecided,
 		rehearsal: nativeRehearsal{
 			planning:   planning,
@@ -1822,7 +1854,12 @@ func SplitApplyStatements(sqlText string, info catalog.ServerInfo) []string {
 	return filtered
 }
 
-func FormatMigrationSQL(statements []string) string {
+// FormatMigrationSQL writes statements as one script of dialect, which
+// [SplitApplyStatements] cuts back into the same statements. For SQL Server a
+// GO line ends the batch of each statement: without it a procedure whose body
+// is not one BEGIN ... END block would take the statement after it into its
+// body ([sqlutil.VerifyRoutineBodiesEnd]).
+func FormatMigrationSQL(dialect string, statements []string) string {
 	var out strings.Builder
 	for _, stmt := range statements {
 		stmt = strings.TrimSpace(stmt)
@@ -1832,6 +1869,7 @@ func FormatMigrationSQL(statements []string) string {
 		stmt = strings.TrimSuffix(stmt, ";")
 		out.WriteString(stmt)
 		out.WriteString(sqlscript.Terminator(stmt))
+		out.WriteString(sqlscript.BatchEnd(dialect, stmt))
 		out.WriteString("\n")
 	}
 	return out.String()

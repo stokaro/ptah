@@ -430,3 +430,25 @@ func TestSecurity_FindsNoClause(t *testing.T) {
 		})
 	}
 }
+
+func TestIsEngine(t *testing.T) {
+	tests := []struct {
+		name string
+		want bool
+	}{
+		{name: "TinyLog", want: true},
+		{name: "embeddedrocksdb", want: true},
+		{name: "ReplicatedReplacingMergeTree", want: true},
+		{name: "Memory", want: true},
+		{name: "InnoDB"},
+		{name: "MyISAM"},
+		{name: "Tiny"},
+		{name: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(chengine.IsEngine(test.name), qt.Equals, test.want)
+		})
+	}
+}

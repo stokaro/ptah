@@ -9,11 +9,9 @@ import (
 	"strings"
 
 	"ptah.run/dbschema"
-	"ptah.run/internal/clisurface"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/migratorext"
 	"ptah.run/internal/migratorext/builtin"
-	"ptah.run/internal/repaircommand"
 	"ptah.run/internal/sqlserverbatch"
 	"ptah.run/internal/txcontrol"
 )
@@ -93,12 +91,16 @@ func (m *Migrator) restoreNoTransactionSessionPrefix(
 	direction MigrationDirection,
 	resumeFrom int,
 ) error {
-	return m.restoreSessionPrefix(ctx, migration, direction, resumeFrom, ownTransactionRun{})
+	return m.restoreSessionPrefix(ctx, migration, direction, resumeFrom, resumeFrom-1, ownTransactionRun{})
 }
 
 // restoreSessionPrefix replays, on a fresh session, the session state the
 // committed prefix of a resumed migration left, and refuses a prefix whose
 // session state it cannot restore.
+//
+// ran is how many statements of the prefix the run finished. A repair can
+// resume after more of them, which the operator found done or finished by hand;
+// see [finishedByHandResumeAction].
 //
 // run describes a body that opens and closes its own transactions. A resumed
 // attempt starts after a committed point, so every transaction of the prefix
@@ -111,7 +113,7 @@ func (m *Migrator) restoreSessionPrefix(
 	ctx context.Context,
 	migration *Migration,
 	direction MigrationDirection,
-	resumeFrom int,
+	resumeFrom, ran int,
 	run ownTransactionRun,
 ) error {
 	m.startPostgresIndexObservation()
@@ -137,7 +139,11 @@ func (m *Migrator) restoreSessionPrefix(
 				err,
 			)
 		}
-		switch ownTransactionResumeAction(i, statement, m.grammar(), run) {
+		action := ownTransactionResumeAction(i, statement, m.grammar(), run)
+		if i >= ran {
+			action = finishedByHandResumeAction(statement, m.grammar())
+		}
+		switch action {
 		case noTransactionPrefixDurable:
 			continue
 		case noTransactionPrefixReplay:
@@ -241,7 +247,80 @@ func noTransactionResumeAction(statement string, grammar bodyGrammar) noTransact
 	if action, ok := transactSQLResumeAction(statement, grammar); ok {
 		return action
 	}
+	if action, ok := engineResumeAction(statement, grammar); ok {
+		return action
+	}
 	return wordsResumeAction(statement, grammar)
+}
+
+// finishedByHandResumeAction is [noTransactionResumeAction] for a statement a
+// repair resumes after although no run finished it. The operator found its work
+// in the database or did it in another session, so what a routine it calls sets
+// in a session is not there to restore. Only a statement whose own text sets
+// such state is refused.
+func finishedByHandResumeAction(statement string, grammar bodyGrammar) noTransactionPrefixAction {
+	action := noTransactionResumeAction(statement, grammar)
+	if action != noTransactionPrefixReject {
+		return action
+	}
+	tokens := significantSQLTokens(statement, grammar.dialect)
+	services := builtin.Lookup(grammar.dialect)
+	if len(tokens) == 0 || createsTemporaryObject(tokens, services) {
+		return noTransactionPrefixReject
+	}
+	if sqlserverbatch.Reads(grammar.dialect) {
+		return transactSQLFinishedByHand(statement, grammar)
+	}
+	if effects := services.SessionEffects; effects != nil &&
+		effects.SessionEffect(statement, tokens) == migratorext.SessionEffectNone {
+		return noTransactionPrefixDurable
+	}
+	if setsSessionState(statement) {
+		return noTransactionPrefixReject
+	}
+	return noTransactionPrefixDurable
+}
+
+// transactSQLFinishedByHand is [finishedByHandResumeAction] for T-SQL, where
+// SET is also the word that gives a variable or a column its value, so each
+// statement the server runs is read on its own.
+func transactSQLFinishedByHand(statement string, grammar bodyGrammar) noTransactionPrefixAction {
+	read, err := sqlserverbatch.Read(statement)
+	if err != nil {
+		return noTransactionPrefixReject
+	}
+	for _, leaf := range sqlserverbatch.Leaves(read) {
+		if !sqlserverbatch.ChangesNothing(leaf) && wordsResumeAction(leaf, grammar) == noTransactionPrefixReplay {
+			return noTransactionPrefixReject
+		}
+	}
+	return noTransactionPrefixDurable
+}
+
+// engineResumeAction reads a statement by what its engine says it leaves in
+// the session ([migratorext.SessionEffects]). ok is false where the engine
+// leaves it to the shared words. A block that runs SQL Ptah cannot read may
+// have set session state as well as changed the database, whatever else it
+// says.
+func engineResumeAction(statement string, grammar bodyGrammar) (action noTransactionPrefixAction, ok bool) {
+	if txcontrol.UnreadDynamicSQL(statement, grammar.dialect) != "" {
+		return noTransactionPrefixReject, true
+	}
+	effects := builtin.Lookup(grammar.dialect).SessionEffects
+	tokens := significantSQLTokens(statement, grammar.dialect)
+	if effects == nil || len(tokens) == 0 {
+		return noTransactionPrefixDurable, false
+	}
+	switch effects.SessionEffect(statement, tokens) {
+	case migratorext.SessionEffectNone:
+		return noTransactionPrefixDurable, true
+	case migratorext.SessionEffectOnly:
+		return noTransactionPrefixReplay, true
+	case migratorext.SessionEffectMixed:
+		return noTransactionPrefixReject, true
+	default:
+		return noTransactionPrefixDurable, false
+	}
 }
 
 // transactSQLResumeAction reads a T-SQL statement that runs others: a BEGIN
@@ -281,126 +360,12 @@ func runsOthers(statement sqlserverbatch.Statement) bool {
 	switch statement.Kind {
 	case sqlserverbatch.Block, sqlserverbatch.If, sqlserverbatch.While:
 		return true
-	case sqlserverbatch.Simple:
+	case sqlserverbatch.Simple, sqlserverbatch.Call:
 		_, reads := sqlserverbatch.ExecText(statement.SQL)
 		return reads
 	default:
 		return false
 	}
-}
-
-// failedStatementRunsSeveral reports whether statement, the 1-based statement
-// of body that a run with no transaction around it failed in, can have
-// committed part of its work first: on T-SQL a statement may run several
-// (sqlserverbatch.RunsSeveral), and the server commits each before the next
-// runs. Running such a statement again repeats what committed, as resuming
-// after it skips what did not, so neither is chosen for the operator. Text the
-// reader cannot read counts as such a statement, since what it runs is not
-// established. On every other dialect a statement is one, and runs whole or
-// not at all.
-func (m *Migrator) failedStatementRunsSeveral(body string, statement int) bool {
-	if !sqlserverbatch.Reads(m.connectionDialect()) {
-		return false
-	}
-	return statementRunsSeveral(splitSQLStatementsForConnection(m.noTransactionConnection(), body), statement)
-}
-
-// statementRunsSeveral is [Migrator.failedStatementRunsSeveral] for the
-// T-SQL statements of a body as the migrator sends them.
-func statementRunsSeveral(statements []string, statement int) bool {
-	if statement < 1 || statement > len(statements) {
-		return false
-	}
-	read, err := sqlserverbatch.Read(statements[statement-1])
-	return err != nil || sqlserverbatch.RunsSeveral(read)
-}
-
-// RevisionFailedStatementRunsSeveral reports whether the dirty revision
-// stopped in a statement that may have committed part of its work: the
-// statement after the ones it records applied, in a body no transaction
-// wraps, runs several statements on SQL Server, such as a BEGIN ... END block
-// or two statements with no semicolon between them. Some of them may have
-// committed before the one that failed, so `ptah migrations up --allow-dirty`
-// refuses to run the statement again, and a resume from it can repeat what
-// committed. It is false for a clean revision, for one whose statement
-// outcome is unknown ([MigrationRevision.StatementOutcomeUnknown]), for one
-// whose file is missing or now holds another statement count, and on every
-// dialect but SQL Server.
-func (m *Migrator) RevisionFailedStatementRunsSeveral(revision MigrationRevision) bool {
-	if !revision.Dirty || revision.Error == "" || revision.StatementOutcomeUnknown() || revision.Applied >= revision.Total {
-		return false
-	}
-	migration := m.migrationByVersion(revision.Version)
-	if migration == nil {
-		return false
-	}
-	direction := repairMigrationDirection(&revision)
-	mode, err := m.resolveRepairMigrationTxMode(migration, direction)
-	if err != nil || mode != MigrationTxModeNone {
-		return false
-	}
-	body := migration.body(direction)
-	if body.Format != "" || m.migrationStatementCount(body) != revision.Total {
-		return false
-	}
-	return m.failedStatementRunsSeveral(body.Text, revision.Applied+1)
-}
-
-// refusePartlyCommittedRerun refuses a retry that would run again the
-// statement a run with no transaction around it failed in, where that
-// statement may have committed part of its work
-// ([Migrator.failedStatementRunsSeveral]). It reads only the file and the
-// plan, and runs before the pre-migration checks and before the revision row
-// is touched, so a refusal leaves what the failed run recorded as it found it.
-// A body that opens its own transactions resumes after the transactions that
-// committed, and is not read here.
-func (m *Migrator) refusePartlyCommittedRerun(
-	ctx context.Context,
-	migration *Migration,
-	txMode MigrationTxMode,
-	own ownTransactionRun,
-	plan upRetryPlan,
-) error {
-	if txMode != MigrationTxModeNone || !own.blocks.Empty() || !plan.reuseRevision || !plan.readError ||
-		!m.failedStatementRunsSeveral(migration.UpSQL, plan.resumeFrom) {
-		return nil
-	}
-	return &partlyCommittedResumeError{
-		version:   m.VersionLabel(migration.Version),
-		statement: plan.resumeFrom,
-		total:     m.migrationStatementCount(migration.body(MigrationDirectionUp)),
-		selection: m.recoverySelection(),
-		surface:   clisurface.From(ctx),
-	}
-}
-
-// partlyCommittedResumeError refuses to run again, on a retry, the statement a
-// run with no transaction around it failed in when that statement may have
-// committed part of its work ([Migrator.failedStatementRunsSeveral]).
-type partlyCommittedResumeError struct {
-	// version is the migration's version as the revision names it.
-	version string
-	// statement is the 1-based statement that failed, of total.
-	statement, total int
-	// selection makes the repair it names read this directory and table.
-	selection repaircommand.Selection
-	// surface is the binary the caller ran, which says who runs the repair.
-	surface clisurface.Surface
-}
-
-func (e *partlyCommittedResumeError) Error() string {
-	next := repaircommand.Reconciled(e.version, repaircommand.DefaultRunner, e.selection)
-	if e.statement < e.total {
-		next = repaircommand.Repair(
-			e.version, fmt.Sprintf(" --resume-from %d", e.statement+1), repaircommand.DefaultRunner, e.selection,
-		) + " to run the rest, or " + next + " once you have run them yourself"
-	}
-	return fmt.Sprintf(
-		"migration %s cannot resume automatically: statement %d runs several statements outside a transaction, "+
-			"and some of them may have committed before it failed, so running it again could repeat them; "+
-			"inspect the database and finish what statement %d left undone, then use %s%s",
-		e.version, e.statement, e.statement, next, e.surface.RepairNote(),
-	)
 }
 
 // wordsResumeAction is [noTransactionResumeAction] for a statement read by

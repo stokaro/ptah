@@ -466,6 +466,30 @@ it plans drops for `public` only, and removing the selector from that run adds
 exactly one line, `DROP SCHEMA "app" CASCADE;`. `--exclude app[type=schema]`
 names the same schema explicitly.
 
+The schema of the connection matches even where a side does not list it. It is
+`main` for an SQLite file, the connected database for MySQL and MariaDB, and
+`public` for a PostgreSQL URL that names no other schema. An object without a
+schema is in it. So `--exclude main` leaves every table of the file and of the
+desired schema out of the plan, whether the desired schema is an HCL document,
+which has to declare `main`, or SQL, which does not.
+
+On a URL that names a schema, a selector can match the name of the schema and
+mean the objects in it. A comparison refuses such a selector, and the error gives
+both spellings:
+
+- `--exclude users` in a MySQL database called `users` that holds a table, a view,
+  a routine, a sequence or an enum of that name. Write `users[type=table]` or
+  `users[type=schema]`.
+- `--exclude '*_test'` in the database `shop_test`. Write `*_test[type=table]` or
+  `*_test[type=schema]`. A pattern that ends in a star, such as `shop*`, matches
+  every object by its qualified name, so it leaves out the whole schema.
+
+The community binary reads both selectors as the objects.
+
+A database has one extension of a name. A declared extension therefore stays or
+leaves with the installed one: `--exclude public` does not drop `pg_trgm` that is
+installed in `extensions` and declared without a schema.
+
 Ptah offers both the exact catalog spelling and a selector-safe quoted spelling
 for a schema name. A case-preserving catalog schema named `Sales` therefore
 matches `--exclude Sales` and `--exclude 'Sales[type=schema]'`, while `sales`

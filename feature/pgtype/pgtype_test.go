@@ -1,6 +1,7 @@
 package pgtype_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -243,6 +244,24 @@ func TestValues_CloneIndependently(t *testing.T) {
 	c.Assert(observed.Checks[0].Name, qt.Equals, "c")
 	c.Assert(composite.Attributes[0].Name, qt.Equals, "a")
 	c.Assert(rangeType.Cleared[0], qt.Equals, pgtype.RangeCollation)
+}
+
+// TestWithReferences_RespellsEveryNameATypeHolds pins which parts of a type name
+// other objects. A run that takes a schema off a document takes it off each, and
+// a part it leaves behind names an object of the schema the document came from.
+func TestWithReferences_RespellsEveryNameATypeHolds(t *testing.T) {
+	c := qt.New(t)
+	respell := func(name string) string {
+		return strings.TrimPrefix(strings.TrimPrefix(name, "app."), `"app".`)
+	}
+
+	domain := (&pgtype.DesiredDomain{BaseType: "app.base", Collate: `"app"."De"`, Checks: []pgtype.DomainCheck{{Expression: "app.ok(VALUE)"}}}).WithReferences(respell)
+	composite := (&pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "a", Type: "app.base", Collate: `"app"."De"`}, {Name: "b", Type: "text", Collate: "C"}}}).WithReferences(respell)
+	rangeType := (&pgtype.DesiredRange{Subtype: "app.base", Collation: "app.de", Canonical: "app.f", MultirangeTypeName: "app.many"}).WithReferences(respell)
+
+	c.Assert(domain, qt.DeepEquals, schemaext.Value(&pgtype.DesiredDomain{BaseType: "base", Collate: "De", Checks: []pgtype.DomainCheck{{Expression: "app.ok(VALUE)"}}}))
+	c.Assert(composite, qt.DeepEquals, schemaext.Value(&pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "a", Type: "base", Collate: "De"}, {Name: "b", Type: "text", Collate: "C"}}}))
+	c.Assert(rangeType, qt.DeepEquals, schemaext.Value(&pgtype.DesiredRange{Subtype: "base", Collation: "de", Canonical: "f", MultirangeTypeName: "many"}))
 }
 
 // TestCompleteCoverage_ClaimsEveryModel pins that a complete claim covers the

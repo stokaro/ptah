@@ -63,6 +63,17 @@ func (v *ObservedComposite) DefinedType(ref objectidentity.ID) schemaext.Defined
 	return definedType(ref, attributeTypes(v.Attributes)...)
 }
 
+// WithReferences returns an independent copy of the declaration with the type
+// and the collation of each attribute replaced by respell's answers for them.
+func (v *DesiredComposite) WithReferences(respell func(string) string) schemaext.Value {
+	copied := v.Copy()
+	for i := range copied.Attributes {
+		attribute := &copied.Attributes[i]
+		attribute.Type, attribute.Collate = respell(attribute.Type), respelledCollation(attribute.Collate, respell)
+	}
+	return copied
+}
+
 func attributeTypes(attributes []Attribute) []string {
 	types := make([]string, 0, len(attributes))
 	for _, attribute := range attributes {

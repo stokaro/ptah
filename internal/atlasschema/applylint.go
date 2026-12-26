@@ -61,7 +61,7 @@ func LintPlan(ctx context.Context, runtime lint.Runtime, statements []string, op
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	path := filepath.Join(dir, planLintFileName)
-	if err := os.WriteFile(path, []byte(FormatMigrationSQL(statements)), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(FormatMigrationSQL(opts.Dialect, statements)), 0o600); err != nil {
 		return nil, fmt.Errorf("stage schema apply lint input: %w", err)
 	}
 

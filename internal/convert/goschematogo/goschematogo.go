@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"go/build"
 	"go/format"
 	"go/token"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -18,11 +20,14 @@ import (
 	annotationext "ptah.run/core/annotation"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemaproperties"
 	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/dialectscope"
+	"ptah.run/internal/goannotationsource"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/tableref"
 	"ptah.run/internal/uniquename"
 	"ptah.run/internal/viewcheck"
 )
@@ -228,7 +233,14 @@ type renderContext struct {
 	rlsByTable         map[string][]schemamodel.RLSPolicy
 	rlsEnabledByTable  map[string][]schemamodel.RLSEnabledTable
 	triggersByTable    map[string][]schemamodel.Trigger
-	imports            map[string]struct{}
+	// enumTypes and tableTypes are the names of the Go types the source
+	// declares, by the name of the enum or the table; see [renderContext.claimTypeNames].
+	enumTypes  map[string]string
+	tableTypes map[string]string
+	// typeNames are the user types whose name in the source is not the name a
+	// column of the model types itself with; see [renderContext.sourceTypeNames].
+	typeNames map[string]string
+	imports   map[string]struct{}
 }
 
 func newRenderContext(db *schemamodel.Database, opts Options) *renderContext {
@@ -264,7 +276,83 @@ func newRenderContext(db *schemamodel.Database, opts Options) *renderContext {
 	for _, trigger := range db.Triggers {
 		ctx.triggersByTable[trigger.Table] = append(ctx.triggersByTable[trigger.Table], trigger)
 	}
+	ctx.enumTypes, ctx.tableTypes = ctx.claimTypeNames()
+	ctx.typeNames = ctx.sourceTypeNames()
 	return ctx
+}
+
+// Go types the source hangs directives off that belong to no table: the enums,
+// and the objects that stand alone.
+const (
+	enumsType         = "PtahEnums"
+	schemaObjectsType = "PtahSchemaObjects"
+)
+
+// claimTypeNames names the Go type of each enum and of each table, by the
+// enum's name and the table's qualified name. A Go name drops what an
+// identifier cannot hold, so the tables foo_a, foo.a and foo-a derive one
+// name. The types of the source are one package, and the annotation reader
+// refuses a struct that two tables name, so each type claims its name by the
+// rule [uniquename.Next] holds, in the order the source is written in.
+func (ctx *renderContext) claimTypeNames() (enums, tables map[string]string) {
+	taken := map[string]bool{enumsType: true, schemaObjectsType: true}
+	claim := func(base string) string {
+		name := uniquename.Next(base, func(name string) bool { return taken[name] })
+		taken[name] = true
+		return name
+	}
+	enums = make(map[string]string, len(ctx.db.Enums))
+	for _, enum := range sortedEnums(ctx.db.Enums) {
+		enums[ctx.enumName(enum)] = claim(exportedIdentifier(enum.Name))
+	}
+	tables = make(map[string]string, len(ctx.db.Tables))
+	for _, table := range sortedTables(ctx.db.Tables) {
+		tables[table.QualifiedName()] = claim(exportedIdentifier(firstNonEmpty(table.StructName, table.Name)))
+	}
+	return enums, tables
+}
+
+// enumName is how the source names an enum. The enum directive has no schema
+// attribute, so the name carries the schema, and a name that holds a dot is
+// quoted: written bare, the enum "mood.v" reads back as v in a schema mood, and
+// the next apply creates that type and drops the real one.
+//
+// On an engine that writes an enum's values into the column, such as MySQL,
+// the enum is no object of a schema. Its name only links the column to the
+// values, so it is written as the column spells it.
+func (ctx *renderContext) enumName(enum schemamodel.Enum) string {
+	if !schemaprep.EmitsStandaloneEnumDefinitions(ctx.opts.Dialect) {
+		return enum.Name
+	}
+	return tableref.Canonical(enum.Schema, enum.Name)
+}
+
+// sourceTypeNames maps the name of a user type to the name the source gives
+// it, for each type where the two differ. A catalog types a column of an enum,
+// a composite or a range with the type's own name, without its schema and
+// without quotes, so the type "comp.v" would read back as v in a schema comp.
+//
+// A name that enums of two schemas share is left as the model holds it, since
+// nothing in the column says which of them it means.
+func (ctx *renderContext) sourceTypeNames() map[string]string {
+	names := make(map[string]string)
+	for _, defined := range schemaext.DefinedTypes(ctx.db.FeatureObjects) {
+		names[defined.ID.Name.Source] = tableref.Canonical("", defined.ID.Name.Source)
+	}
+	seen := make(map[string]bool, len(ctx.db.Enums))
+	for _, enum := range ctx.db.Enums {
+		names[enum.Name] = ctx.enumName(enum)
+		if seen[enum.Name] {
+			names[enum.Name] = enum.Name
+		}
+		seen[enum.Name] = true
+	}
+	return names
+}
+
+// typeName is how the source names the type of field.
+func (ctx *renderContext) typeName(field schemamodel.Field) string {
+	return firstNonEmpty(ctx.typeNames[field.Type], field.Type)
 }
 
 func (ctx *renderContext) renderSingleFile() (File, error) {
@@ -307,7 +395,9 @@ func (ctx *renderContext) renderPerTableFiles() ([]File, error) {
 	// spelling would keep them apart. Written under one name, the second file
 	// replaces the first and a table disappears from the output with no error
 	// (stokaro/ptah#3647). Each table claims its file name by the rule
-	// [uniquename.Next] holds, in the sorted order the tables are written in.
+	// [uniquename.Next] holds, in the sorted order the tables are written in. A
+	// name that would hide the file counts as taken, so load_test is written to
+	// load_test2.go; see [readEverywhere].
 	taken := make(map[string]bool, len(files)+len(ctx.db.Tables))
 	for _, file := range files {
 		taken[strings.TrimSuffix(file.Name, ".go")] = true
@@ -320,7 +410,9 @@ func (ctx *renderContext) renderPerTableFiles() ([]File, error) {
 		if err != nil {
 			return nil, err
 		}
-		name := uniquename.Next(fileBaseForTable(table), func(name string) bool { return taken[name] })
+		name := uniquename.Next(fileBaseForTable(table), func(name string) bool {
+			return taken[name] || !readEverywhere(name+".go")
+		})
 		taken[name] = true
 		files = append(files, File{Name: name + ".go", Data: data})
 	}
@@ -376,17 +468,17 @@ func (ctx *renderContext) hasGlobalObjects() bool {
 func (ctx *renderContext) writeEnums(w *sourceWriter) {
 	for _, enum := range sortedEnums(ctx.db.Enums) {
 		w.writeComment(annotation("ptah:schema:enum",
-			attr{name: "name", value: enum.Name, set: true},
+			attr{name: "name", value: ctx.enumName(enum), set: true},
 			attr{name: "values", value: strings.Join(enum.Values, ","), set: len(enum.Values) > 0},
 			attr{name: "comment", value: enum.Comment, set: enum.Comment != ""},
 		))
 	}
 	if len(ctx.db.Enums) > 0 {
-		w.writeLine("type PtahEnums struct{}")
+		w.writeLine("type " + enumsType + " struct{}")
 		w.writeLine("")
 	}
 	for _, enum := range sortedEnums(ctx.db.Enums) {
-		typeName := exportedIdentifier(enum.Name)
+		typeName := ctx.enumTypes[ctx.enumName(enum)]
 		w.writeLine("type " + typeName + " string")
 		w.writeLine("")
 		w.writeLine("const (")
@@ -459,7 +551,7 @@ func (ctx *renderContext) writeGlobalObjects(w *sourceWriter) {
 	// Owners write their privilege declarations in owner-name order.
 	ctx.writeOwnerDirectives(w, ownerPlace{placement: annotationext.AfterPrivileges})
 	if ctx.hasGlobalObjects() {
-		w.writeLine("type PtahSchemaObjects struct{}")
+		w.writeLine("type " + schemaObjectsType + " struct{}")
 		w.writeLine("")
 	}
 }
@@ -488,8 +580,7 @@ func (ctx *renderContext) writeTable(w *sourceWriter, table schemamodel.Table) {
 	}
 	w.writeComment(annotation("ptah:schema:table", ctx.tableAttrs(table)...))
 	ctx.writeOwnerDirectives(w, ownerPlace{placement: annotationext.AfterTable, table: sourceTable(table)})
-	typeName := exportedIdentifier(firstNonEmpty(table.StructName, table.Name))
-	w.writeLine("type " + typeName + " struct {")
+	w.writeLine("type " + ctx.tableTypes[table.QualifiedName()] + " struct {")
 	usedNames := make(map[string]struct{})
 	for _, field := range ctx.fieldsByTable[table.StructName] {
 		fieldName := ctx.fieldIdentifier(field, usedNames)
@@ -508,7 +599,7 @@ func (ctx *renderContext) writeTable(w *sourceWriter, table schemamodel.Table) {
 // the owners' settings of it, then its platform properties.
 func (ctx *renderContext) fieldDirectiveAttrs(field schemamodel.Field, table annotationext.Table) []attr {
 	slot := annotationext.Slot{Directive: fieldDirective, Table: table, Name: field.Name}
-	attrs := append(fieldAttrs(field), ctx.ownerAttrs(slot, annotationext.WithOwnAttributes)...)
+	attrs := append(ctx.fieldAttrs(field), ctx.ownerAttrs(slot, annotationext.WithOwnAttributes)...)
 	return append(attrs, propertyAttrs(ctx.fieldProperties(field))...)
 }
 
@@ -613,8 +704,8 @@ func (ctx *renderContext) goType(field schemamodel.Field, table annotationext.Ta
 	if owned, ok := ctx.fieldTypes[annotationext.Slot{Directive: fieldDirective, Table: table, Name: field.Name}]; ok {
 		base, importPath = owned.Name, owned.Import
 	}
-	if _, ok := ctx.enumsByName[field.Type]; ok {
-		base, importPath = exportedIdentifier(field.Type), ""
+	if enum, ok := ctx.enumsByName[field.Type]; ok {
+		base, importPath = ctx.enumTypes[ctx.enumName(enum)], ""
 	}
 	if importPath != "" {
 		ctx.imports[importPath] = struct{}{}
@@ -648,12 +739,16 @@ func dialectsAttr(scope []string) attr {
 // tableAttrs writes common table attributes, owner settings beside the primary
 // key and table attributes, platform properties, and the owner settings that
 // follow those properties.
+//
+// The directive reads a dotted name as a schema and a table, so a name that
+// holds a dot is quoted: written bare, the table "x.v2" reads back as v2 in a
+// schema x, and the next apply creates that table and drops the real one.
 func (ctx *renderContext) tableAttrs(table schemamodel.Table) []attr {
 	declared := sourceTable(table)
 	slot := annotationext.Slot{Directive: tableDirective, Table: declared}
 	attrs := []attr{
-		{name: "name", value: table.Name, set: true},
-		{name: "schema", value: table.Schema, set: table.Schema != ""},
+		{name: "name", value: tableref.Canonical("", table.Name), set: true},
+		{name: "schema", value: tableref.Canonical("", table.Schema), set: table.Schema != ""},
 		{name: "engine", value: table.Engine, set: table.Engine != ""},
 		{name: "collate", value: table.Collate, set: table.Collate != ""},
 		{name: "primary_key_comment", value: table.PrimaryKeyComment, set: table.PrimaryKeyComment != ""},
@@ -670,10 +765,10 @@ func (ctx *renderContext) tableAttrs(table schemamodel.Table) []attr {
 	return append(attrs, ctx.ownerAttrs(slot, annotationext.AfterProperties)...)
 }
 
-func fieldAttrs(field schemamodel.Field) []attr {
+func (ctx *renderContext) fieldAttrs(field schemamodel.Field) []attr {
 	return []attr{
 		{name: "name", value: field.Name, set: true},
-		{name: "type", value: field.Type, set: true},
+		{name: "type", value: ctx.typeName(field), set: true},
 		{name: "not_null", value: strconv.FormatBool(!field.Nullable), set: !field.Nullable},
 		{name: "primary", value: strconv.FormatBool(field.Primary), set: field.Primary},
 		{name: "auto_increment", value: strconv.FormatBool(field.AutoInc), set: field.AutoInc},
@@ -1022,6 +1117,27 @@ func constraintOwner(constraint schemamodel.Constraint) string {
 		return constraint.StructName
 	}
 	return exportedIdentifier(constraint.Table)
+}
+
+// readEverywhere reports whether a Go file called name is a source Ptah reads
+// annotations from and one the Go toolchain compiles for every target. A name
+// ending in _test.go is neither: the annotation reader skips the file, so its
+// table is missing from the desired schema and the next apply drops the table.
+// A name ending in a GOOS or a GOARCH, such as build_linux.go, compiles for
+// that target only.
+//
+// Each rule is asked of its owner. The toolchain matches a name against the
+// target a [build.Context] holds. The one here holds no target, so it matches
+// only a name that limits none.
+func readEverywhere(name string) bool {
+	if !goannotationsource.IsSource(name) {
+		return false
+	}
+	noTarget := build.Context{OpenFile: func(string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader("package p\n")), nil
+	}}
+	matched, err := noTarget.MatchFile("", name)
+	return err == nil && matched
 }
 
 // fileBaseForTable derives the name, without the .go extension, of the file a

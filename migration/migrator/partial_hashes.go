@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
+	"ptah.run/core/sqlutil"
 	"ptah.run/internal/migrationsplit"
 )
 
@@ -43,7 +45,7 @@ const nativeDirtyChecksumPrefix = "partial:"
 // what that binary writes: nothing applied has no prefix to record, and a clean
 // success has nothing to resume.
 func (m *Migrator) atlasPartialHashes(body migrationsplit.Body, applied, total int) any {
-	hashes, ok := atlasPartialHashValues(body, m.grammar(), applied, total)
+	hashes, ok := atlasPartialHashValues(m.prefixHashes(body, applied), total)
 	if !ok {
 		return m.atlasNullJSONValue()
 	}
@@ -63,15 +65,22 @@ func (m *Migrator) atlasDirtyPartialHashes(
 	if direction == MigrationDirectionUp {
 		return m.atlasPartialHashes(body, applied, total)
 	}
-	hashes, ok := cumulativePartialHashValues(body, m.grammar(), applied)
-	if !ok {
+	hashes := m.prefixHashes(body, applied)
+	if hashes == nil {
 		return m.atlasNullJSONValue()
 	}
 	return m.atlasPartialHashesJSON(hashes)
 }
 
+// atlasPartialHashesJSON encodes hashes for the row. A list too long for the
+// write that carries it is recorded as null ([recordedHashesLimit]): a retry
+// then goes on only where the whole file is the one that failed, as for any
+// row with no partial_hashes.
 func (m *Migrator) atlasPartialHashesJSON(hashes []string) any {
 	encoded, err := json.Marshal(hashes)
+	if err == nil && !recordsHashes(m.revisionTable(), encoded) {
+		return m.atlasNullJSONValue()
+	}
 	if err != nil {
 		// json.Marshal of []string cannot fail; falling back to the null keeps
 		// the failure-recording path from turning a migration failure into a
@@ -81,46 +90,81 @@ func (m *Migrator) atlasPartialHashesJSON(hashes []string) any {
 	return m.atlasJSONValue(string(encoded))
 }
 
-// atlasPartialHashValues computes the cumulative digests, reporting false when
-// the run is not a partial application or the statements cannot be recovered.
-func atlasPartialHashValues(body migrationsplit.Body, grammar bodyGrammar, applied, total int) ([]string, bool) {
-	if applied <= 0 || applied >= total {
+// atlasPartialHashValues returns hashes, the digests of the statements that
+// ran, where they are a part of a body of total statements, and reports false
+// where they are none or the whole body: Atlas writes null for both.
+func atlasPartialHashValues(hashes []string, total int) ([]string, bool) {
+	if len(hashes) == 0 || len(hashes) >= total {
 		return nil, false
-	}
-	return cumulativePartialHashValues(body, grammar, applied)
-}
-
-// cumulativePartialHashValues computes the digest chain through applied,
-// including the whole body when applied equals total. Atlas writes null for a
-// clean full application, but native dirty rows need the full-prefix form when
-// statement execution finished and a later safety check blocked completion.
-func cumulativePartialHashValues(body migrationsplit.Body, grammar bodyGrammar, applied int) ([]string, bool) {
-	if applied <= 0 {
-		return nil, false
-	}
-	statements := grammar.sourceStatements(body)
-	if len(statements) < applied {
-		// The executor counted more statements than the source split finds.
-		// Recording a prefix shorter than the one that ran would tell a resume
-		// that fewer statements are committed than really are, so the honest
-		// answer is the null the column already carried.
-		return nil, false
-	}
-	hashes := make([]string, 0, applied)
-	digest := sha256.New()
-	for _, statement := range statements[:applied] {
-		digest.Write([]byte(statement.Text))
-		hashes = append(hashes, partialHashPrefix+base64.StdEncoding.EncodeToString(digest.Sum(nil)))
 	}
 	return hashes, true
 }
 
-func nativeDirtyChecksum(body migrationsplit.Body, grammar bodyGrammar, applied int, fallback string) string {
-	hashes, ok := cumulativePartialHashValues(body, grammar, applied)
-	if !ok {
-		return fallback
+// prefixHashes returns the digest chain of body through applied, the whole body
+// included when applied is its last statement. Atlas writes null for a clean
+// full application, but native dirty rows need the full-prefix form when
+// statement execution finished and a later safety check blocked completion. It
+// is nil where nothing was applied and where the statements cannot be
+// recovered.
+func (m *Migrator) prefixHashes(body migrationsplit.Body, applied int) []string {
+	if applied <= 0 {
+		// Nothing needs the body split.
+		return nil
 	}
-	return nativeDirtyChecksumPrefix + hashes[len(hashes)-1]
+	return firstHashes(m.bodyHashes.chain(body, m.grammar()), applied)
+}
+
+// firstHashes returns the first applied digests of chain, or nil where chain
+// does not hold that many.
+func firstHashes(chain []string, applied int) []string {
+	if applied <= 0 {
+		return nil
+	}
+	if len(chain) < applied {
+		// The executor counted more statements than the source split finds.
+		// Recording a prefix shorter than the one that ran would tell a resume
+		// that fewer statements are committed than really are, so the honest
+		// answer is the null the column already carried.
+		return nil
+	}
+	return chain[:applied:applied]
+}
+
+// bodyHashes keeps the digest chain of the body that is running. Every record
+// of a statement carries the digest of the statements before it, and the chain
+// needs the whole body split, so a body of 3000 statements would be split 3000
+// times. A nil value keeps nothing.
+type bodyHashes struct {
+	mu      sync.Mutex
+	body    migrationsplit.Body
+	dialect string
+	hashes  []string
+}
+
+// chain returns the digests of every prefix of body, which grammar splits. The
+// caller must not change them.
+func (b *bodyHashes) chain(body migrationsplit.Body, grammar bodyGrammar) []string {
+	if b == nil {
+		return hashChain(grammar.sourceStatements(body))
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.hashes) == 0 || b.dialect != grammar.dialect || b.body != body {
+		b.body, b.dialect, b.hashes = body, grammar.dialect, hashChain(grammar.sourceStatements(body))
+	}
+	return b.hashes
+}
+
+// hashChain returns one digest for each statement, over the text of that
+// statement and all before it.
+func hashChain(statements []sqlutil.SourceStatement) []string {
+	hashes := make([]string, 0, len(statements))
+	digest := sha256.New()
+	for _, statement := range statements {
+		digest.Write([]byte(statement.Text))
+		hashes = append(hashes, partialHashPrefix+base64.StdEncoding.EncodeToString(digest.Sum(nil)))
+	}
+	return hashes
 }
 
 func parseNativeDirtyChecksum(value string) (string, bool, error) {

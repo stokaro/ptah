@@ -55,7 +55,7 @@ func (p *parser) ownerTextElement(expr hclsyntax.Expression) (string, bool) {
 	if diags.HasErrors() || !value.IsKnown() || value.IsNull() || value.Type() != cty.String {
 		return "", false
 	}
-	return value.AsString(), true
+	return textOf(value), true
 }
 
 func bareTextElement(expr hclsyntax.Expression) (string, bool) {
@@ -71,7 +71,7 @@ func textListValue(value cty.Value) ([]string, bool) {
 		return nil, false
 	}
 	if value.Type() == cty.String {
-		return []string{value.AsString()}, true
+		return []string{textOf(value)}, true
 	}
 	if !value.Type().IsListType() && !value.Type().IsTupleType() {
 		return nil, false
@@ -82,7 +82,7 @@ func textListValue(value cty.Value) ([]string, bool) {
 		if !element.IsKnown() || element.IsNull() || element.Type() != cty.String {
 			return nil, false
 		}
-		values = append(values, element.AsString())
+		values = append(values, textOf(element))
 	}
 	return values, true
 }

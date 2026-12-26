@@ -215,6 +215,11 @@ type Options struct {
 	// is merged: a `hypertable` block and its table may sit in different
 	// files. Unexported for the reason collect is.
 	deferTableSettings func(atlashcl.TableSetting)
+
+	// schemaNames are the names a file of this load may use beside its own,
+	// from the source it belongs to; see [ShareSchemaNames]. Unexported for
+	// the reason collect is.
+	schemaNames atlashcl.SchemaNames
 }
 
 // schemaBlockCollector accumulates the top-level `schema` blocks of one load.
@@ -415,20 +420,43 @@ func Load(ctx context.Context, rawURL string, opts Options) (*schemamodel.Databa
 
 // LoadPath reads one local schema source from a resolved filesystem path: a
 // single schema file, or a directory of schema files (see [loadSchemaDir]).
+// The source is the whole desired state. One of several belongs to
+// [LoadSource].
 func LoadPath(ctx context.Context, path string, opts Options) (*schemamodel.Database, error) {
+	return LoadSource(ctx, Source{Path: path}, opts)
+}
+
+// LoadSource reads one source on its own. A command that takes several sources
+// and keeps a database of each passes them through [ShareSchemaNames] first,
+// and loads the sources that returns.
+func LoadSource(ctx context.Context, source Source, opts Options) (*schemamodel.Database, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	path, err := source.localPath()
+	if err != nil {
+		return nil, err
+	}
 	return gateSchemaScope(ctx, opts, []string{path}, func(opts Options) (*schemamodel.Database, error) {
-		resolved, isDir, err := statSchemaPath(path)
+		named, err := ShareSchemaNames(ctx, []Source{source}, opts)
 		if err != nil {
 			return nil, err
 		}
-		if isDir {
-			return loadSchemaDir(ctx, resolved, opts)
-		}
-		return loadSchemaFile(ctx, resolved, opts)
+		return loadPath(ctx, path, named[0].apply(opts))
 	})
+}
+
+// loadPath reads the schema file or the schema directory at path as part of a
+// load that has read the names of its schema blocks.
+func loadPath(ctx context.Context, path string, opts Options) (*schemamodel.Database, error) {
+	resolved, isDir, err := statSchemaPath(path)
+	if err != nil {
+		return nil, err
+	}
+	if isDir {
+		return loadSchemaDir(ctx, resolved, opts)
+	}
+	return loadSchemaFile(ctx, resolved, opts)
 }
 
 // loadSchemaDirEntry reads one entry of a schema directory, together with the
@@ -697,6 +725,7 @@ func parseSchemaFile(ctx context.Context, resolved string, opts Options) (*schem
 			RecordIgnored:      ignoredNameReporter(ctx, opts.ReportIgnored),
 			RecordSchemaBlock:  opts.recordSchemaBlock(),
 			DeferTableSettings: opts.deferTableSettings,
+			SchemaNames:        opts.schemaNames,
 			Vars:               opts.Vars,
 			VarValues:          opts.VarValues,
 			CoverageVocabulary: opts.CoverageVocabulary,
@@ -918,6 +947,9 @@ func LoadAll(ctx context.Context, rawURLs []string, opts Options) (*schemamodel.
 type Source struct {
 	// URL is the plain path or file:// URL to load.
 	URL string
+	// Path is the filesystem path to load, read as it is written, in place of
+	// URL.
+	Path string
 	// VarValues are the variable values that apply to THIS source alone.
 	// Meaningful only when VarsScoped is set.
 	VarValues map[string]string
@@ -931,6 +963,21 @@ type Source struct {
 	// has no `vars` exits 1 with `missing value for required variable "tenant"`,
 	// while the same `--var` against a literal `src = "file://s.hcl"` exits 0.
 	VarsScoped bool
+	// OwnDocument reports that the source is a document apart from the other
+	// sources of its run, as a part of a composite schema is. It may then give
+	// the label of a `schema` block another name than they do.
+	OwnDocument bool
+
+	// schemaNames are the names [ShareSchemaNames] gave the source, nil before.
+	schemaNames *atlashcl.SchemaNames
+}
+
+// localPath is the filesystem path of the source.
+func (s Source) localPath() (string, error) {
+	if s.Path != "" {
+		return s.Path, nil
+	}
+	return LocalFilePath(s.URL)
 }
 
 // LoadSources loads every source into one merged schema, applying each source's
@@ -945,13 +992,17 @@ func LoadSources(ctx context.Context, sources []Source, opts Options) (*schemamo
 
 	paths := make([]string, 0, len(sources))
 	for _, source := range sources {
-		path, err := LocalFilePath(source.URL)
+		path, err := source.localPath()
 		if err != nil {
 			return nil, err
 		}
 		paths = append(paths, path)
 	}
 	return gateSchemaScope(ctx, opts, paths, func(opts Options) (*schemamodel.Database, error) {
+		sources, err := ShareSchemaNames(ctx, sources, opts)
+		if err != nil {
+			return nil, err
+		}
 		if readsAsLoad(opts) {
 			return loadSourcesAsLoad(ctx, sources, opts)
 		}
@@ -976,7 +1027,7 @@ func LoadSources(ctx context.Context, sources []Source, opts Options) (*schemamo
 // files, is read against the document the sources before it built, so a name
 // one of them takes is taken for the rest.
 func loadSourceInto(ctx context.Context, source Source, opts Options, merged *schemamodel.Database, document *sqlschema.Document) error {
-	path, err := LocalFilePath(source.URL)
+	path, err := source.localPath()
 	if err != nil {
 		return err
 	}
@@ -1000,17 +1051,20 @@ func loadSourceInto(ctx context.Context, source Source, opts Options, merged *sc
 		_, err := withFormatLimits(merged, resolved, opts.CoverageVocabulary)
 		return err
 	}
-	db, err := LoadPath(ctx, resolved, opts)
+	db, err := loadPath(ctx, resolved, opts)
 	if err != nil {
 		return err
 	}
 	return schemamerge.Append(merged, db)
 }
 
-// apply narrows opts to this source's variable scope. An unscoped source keeps
-// the load-wide values untouched, which is what every caller that never met a
-// data source gets.
+// apply narrows opts to this source's variable scope and gives it the names
+// the source may use. An unscoped source keeps the load-wide values untouched,
+// which is what every caller that never met a data source gets.
 func (s Source) apply(opts Options) Options {
+	if s.schemaNames != nil {
+		opts.schemaNames = *s.schemaNames
+	}
 	if !s.VarsScoped {
 		return opts
 	}

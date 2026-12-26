@@ -111,23 +111,21 @@ func TestSchemaExportCleanupDiffRedactsRolePassword_HappyPath(t *testing.T) {
 	c.Assert(string(exported), qt.Contains, `password = "$PTAH_SECRET_APP_USER_PASSWORD"`)
 }
 
-func TestSchemaExportRefusesCleanupOnNonNFCValue(t *testing.T) {
+// TestSchemaExportCleanupKeepsADecomposedName removes the annotations that
+// name a table in decomposed letters. The HCL file holds the name with the same
+// characters, so the source loses nothing.
+func TestSchemaExportCleanupKeepsADecomposedName(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()
 	modelPath := filepath.Join(dir, "model.go")
-	source := `package models
+	c.Assert(os.WriteFile(modelPath, []byte(`package models
 
-//ptah:schema:function name="greet" params="" returns="text" language="sql" body="SELECT 'Caf` +
-		decomposedAccentCLI + `'"
-type GreetingFunction struct{}
-
-//ptah:schema:table name="users"
+//ptah:schema:table name="caf`+decomposedAccentCLI+`"
 type User struct {
 	//ptah:schema:field name="id" type="SERIAL" primary="true"
 	ID int64
 }
-`
-	c.Assert(os.WriteFile(modelPath, []byte(source), 0o600), qt.IsNil)
+`), 0o600), qt.IsNil)
 	outPath := filepath.Join(dir, "schema.hcl")
 
 	_, stderr, err := runSchemaExportCleanup(c,
@@ -136,15 +134,13 @@ type User struct {
 		"--cleanup-go-annotations",
 	)
 
-	c.Assert(err, qt.IsNotNil)
-	c.Assert(stderr, qt.Contains, "is not Unicode NFC")
-
-	// The source keeps the only copy of the exact bytes and no HCL was published.
-	content, readErr := os.ReadFile(modelPath)
-	c.Assert(readErr, qt.IsNil)
-	c.Assert(string(content), qt.Equals, source)
-	_, statErr := os.Stat(outPath)
-	c.Assert(os.IsNotExist(statErr), qt.IsTrue)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
+	content, err := os.ReadFile(modelPath)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(content), qt.Not(qt.Contains), "ptah:schema")
+	exported, err := os.ReadFile(outPath)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(exported), qt.Contains, `table "caf`+decomposedAccentCLI+`" {`)
 }
 
 func TestSchemaExportCleanupRejectsDetachedRecognizedDirective(t *testing.T) {

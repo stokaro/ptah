@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/schemasource"
 	"ptah.run/core/selectext"
 	"ptah.run/dbschema"
+	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
 	"ptah.run/internal/valuecontext"
@@ -115,9 +116,13 @@ func (s Set) resolveCompositeSchema(ctx context.Context, opts ResolveOptions) (S
 	if defaultSchema == "" {
 		defaultSchema = schemaselection.DialectDefault(opts.Dialect)
 	}
+	files, err := compositeFiles(ctx, source.Composite, opts)
+	if err != nil {
+		return State{}, fmt.Errorf("%s %q: %w", s.Flag, source.Raw, err)
+	}
 	parts := make([]*schemamodel.Database, 0, len(source.Composite))
-	for _, part := range source.Composite {
-		partSet := Set{Flag: s.Flag, Kind: part.Source.Kind, Sources: []Source{part.Source}}
+	for i, part := range source.Composite {
+		partSet := Set{Flag: s.Flag, Kind: part.Source.Kind, Sources: []Source{part.Source}, files: files[i]}
 		var loaded *schemamodel.Database
 		err := partSet.resolve(ctx, opts, func(state State, _ *dbschema.DatabaseConnection) error {
 			if err := valuecontext.BindSource(ctx, opts.Runtime, opts.Dialect, opts.DatabaseURL, state.Schema); err != nil {
@@ -142,6 +147,34 @@ func (s Set) resolveCompositeSchema(ctx context.Context, opts ResolveOptions) (S
 		return State{}, fmt.Errorf("%s %q: merging the composite schema: %w", s.Flag, source.Raw, err)
 	}
 	return State{Kind: s.Kind, Schema: merged}, nil
+}
+
+// compositeFiles is the schema file sources of each part, holding the names the
+// other parts' `schema` blocks declare: each part is loaded on its own, and a
+// table of one may name the schema block of another. A part is a document of its
+// own, so two parts may give one label two names. A part that is no schema file
+// has no sources here.
+func compositeFiles(ctx context.Context, parts []CompositePart, opts ResolveOptions) ([][]schemafile.Source, error) {
+	var sources []schemafile.Source
+	var owners []int
+	for i, part := range parts {
+		if part.Source.Kind != KindLocalFile {
+			continue
+		}
+		file := part.Source.schemaFile()
+		file.OwnDocument = true
+		sources = append(sources, file)
+		owners = append(owners, i)
+	}
+	sources, err := schemafile.ShareSchemaNames(ctx, sources, schemafile.Options{Vars: opts.Vars})
+	if err != nil {
+		return nil, err
+	}
+	files := make([][]schemafile.Source, len(parts))
+	for i, owner := range owners {
+		files[owner] = sources[i : i+1]
+	}
+	return files, nil
 }
 
 // PlaceCompositePart returns part as a labeled composite part belongs to

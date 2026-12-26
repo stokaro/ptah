@@ -29,7 +29,14 @@ type Rollback struct {
 	// text where it begins: the first half of the next join.
 	last   string
 	lastAt int
+	// leavesComment records that a line of a block holds the end of a comment.
+	leavesComment bool
 }
+
+// LeavesComment reports whether a line inside a `/* liquibase rollback` block
+// holds the end of a comment. Liquibase reads the line as the rollback. Any other
+// reader of the file ends the comment there and runs what stands behind it.
+func (r Rollback) LeavesComment() bool { return r.leavesComment }
 
 // rollbackJoin is one place where Liquibase ran two lines together.
 type rollbackJoin struct {

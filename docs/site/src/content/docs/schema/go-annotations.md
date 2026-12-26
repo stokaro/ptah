@@ -243,9 +243,9 @@ stable before it writes `schema.hcl`. Every valid Go annotation semantic has an
 HCL representation. Function, view, materialized-view, and trigger bodies are
 emitted as opaque HCL strings, and Ptah reports a warning for each because it
 does not structurally parse those dialect-specific SQL sub-languages. Review
-every warning before treating the export as semantically complete. A separate
-diagnostic reports any source string whose bytes change during Unicode NFC
-normalization.
+every warning before treating the export as semantically complete. Names and
+values keep the characters of the source, also where Unicode has another
+spelling for them.
 
 One export captures the complete selected Go source set and uses that immutable
 view for both HCL parsing and cleanup planning. Ptah rechecks source membership,

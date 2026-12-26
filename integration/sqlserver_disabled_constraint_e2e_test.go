@@ -290,7 +290,7 @@ func TestSchemaApplyAddsADisabledSQLServerConstraintOverRowsItRefuses_HappyPath(
 	run := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "apply", "--db-url", database, "--to", document, "--auto-approve")
 
 	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
-	c.Assert(run.Stdout, qt.Contains, "ALTER TABLE [dbo].[t] WITH NOCHECK ADD CONSTRAINT [ck_n] CHECK (n > 0);\n"+
+	c.Assert(run.Stdout, qt.Contains, "ALTER TABLE [dbo].[t] WITH NOCHECK ADD CONSTRAINT [ck_n] CHECK (n > 0);\nGO\n"+
 		"ALTER TABLE [dbo].[t] NOCHECK CONSTRAINT [ck_n];")
 	c.Assert(sqlServerConstraintStates(c, database), qt.DeepEquals, []string{"ck_n 1 1", "fk_p 0 0"})
 }

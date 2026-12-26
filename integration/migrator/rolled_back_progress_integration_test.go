@@ -94,16 +94,16 @@ func TestRolledBackProgress_MariaDBDataOnlyBodyResumesFromTheTop(t *testing.T) {
 	runRolledBackDataOnlyBody(t, dbURL, "mariadb")
 }
 
-// TestRolledBackProgress_MySQLFailingDDLKeepsUnknownOutcome verifies that a
-// witness committed before a failing DDL statement is not downgraded to an
-// ordinary failure. The prefix is durable, but the statement outcome remains
-// unknown and automatic retry must stop before it can repeat user SQL.
-func TestRolledBackProgress_MySQLFailingDDLKeepsUnknownOutcome(t *testing.T) {
+// TestRolledBackProgress_MySQLFailingDDLKeepsTheDurablePrefix verifies the row
+// a refused schema statement leaves. The statement committed the prefix before
+// the server refused it, so the retry starts at the statement and does not
+// repeat the prefix.
+func TestRolledBackProgress_MySQLFailingDDLKeepsTheDurablePrefix(t *testing.T) {
 	dbURL := mySQLFamilyTestURL(t, "mysql", dbtarget.MySQL)
 	runRolledBackCommittedDDLPrefix(t, dbURL, "mysql")
 }
 
-func TestRolledBackProgress_MariaDBFailingDDLKeepsUnknownOutcome(t *testing.T) {
+func TestRolledBackProgress_MariaDBFailingDDLKeepsTheDurablePrefix(t *testing.T) {
 	dbURL := mySQLFamilyTestURL(t, "mariadb", dbtarget.MariaDB)
 	runRolledBackCommittedDDLPrefix(t, dbURL, "mariadb")
 }
@@ -1634,7 +1634,7 @@ func runRolledBackCommittedDDLPrefix(t *testing.T, dbURL, dialect string) {
 	// there and the revision has to say so.
 	c.Assert(issue887LedgerCount(t, conn, names), qt.Equals, int64(1))
 	c.Assert(issue887AppliedCount(t, conn, names), qt.Equals, int64(1))
-	c.Assert(issue887RevisionError(t, conn, names), qt.Equals, "statement execution outcome is unknown after process interruption")
+	c.Assert(issue887RevisionError(t, conn, names), qt.Matches, `(?s).*Error 1050 .*`)
 
 	_, err = conn.ExecContext(ctx, fmt.Sprintf("DROP TABLE %s", names.blockerTable))
 	c.Assert(err, qt.IsNil)
@@ -1644,11 +1644,11 @@ func runRolledBackCommittedDDLPrefix(t *testing.T, dbURL, dialect string) {
 		AllowDirty:               true,
 		DiscardRolledBackFailure: true,
 	})
-	c.Assert(err, qt.ErrorMatches, `migration 1 cannot resume automatically: the outcome of statement 2 is unknown.*`)
-	// The retry did not enter the body and therefore did not repeat the committed
-	// INSERT or run the statement after the failed DDL.
-	c.Assert(issue887LedgerCount(t, conn, names), qt.Equals, int64(1))
-	c.Assert(issue887LedgerNotes(t, conn, names), qt.DeepEquals, []string{"one"})
+	c.Assert(err, qt.IsNil)
+	// The retry created the table and ran the statement after it. It did not
+	// repeat the committed INSERT.
+	c.Assert(issue887LedgerCount(t, conn, names), qt.Equals, int64(2))
+	c.Assert(issue887LedgerNotes(t, conn, names), qt.DeepEquals, []string{"one", "three"})
 }
 
 func runRolledBackDDLThenDML(

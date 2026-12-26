@@ -145,6 +145,7 @@ func (p *parser) routineSettings(block *hclsyntax.Block, blockType string) ([]st
 	settings := make([]string, 0, len(pairs))
 	for _, name := range slices.Sorted(maps.Keys(pairs)) {
 		item := pairs[name]
+		name = unescapeText(name)
 		if item.IsNull() {
 			return nil, p.blockError(block, "%s set %q has no value", blockType, name)
 		}
@@ -152,7 +153,7 @@ func (p *parser) routineSettings(block *hclsyntax.Block, blockType string) ([]st
 		if err != nil {
 			return nil, p.blockError(block, "%s set %q is not a value SET takes", blockType, name)
 		}
-		setting, err := routinesetting.ParseCatalog(name + "=" + converted.AsString())
+		setting, err := routinesetting.ParseCatalog(name + "=" + textOf(converted))
 		if err != nil {
 			return nil, p.blockError(block, "%s set %q: %w", blockType, name, err)
 		}
@@ -243,7 +244,7 @@ func (p *parser) returnTableColumnName(block *hclsyntax.Block, key hclsyntax.Exp
 	if diags.HasErrors() || value.IsNull() || value.Type() != cty.String {
 		return "", p.blockError(block, "function return_table column name must be an identifier or a string")
 	}
-	name := strings.TrimSpace(value.AsString())
+	name := strings.TrimSpace(textOf(value))
 	if name == "" {
 		return "", p.blockError(block, "function return_table declares an empty column name")
 	}
@@ -427,7 +428,7 @@ func (p *parser) objectRefListAttr(block *hclsyntax.Block, name string) []string
 	}
 	refs := make([]string, 0, len(list.Exprs))
 	for _, item := range list.Exprs {
-		if ref := objectRefTargetName(p.rawExpr(&hclsyntax.Attribute{Expr: item})); ref != "" {
+		if ref := p.objectRefTargetName(p.rawExpr(&hclsyntax.Attribute{Expr: item})); ref != "" {
 			refs = append(refs, ref)
 		}
 	}
@@ -436,9 +437,9 @@ func (p *parser) objectRefListAttr(block *hclsyntax.Block, name string) []string
 
 // objectRefTargetName reads the object a reference names, whatever kind root it
 // carries: `view.v`, `table.t` and `materialized.m` all name their second part.
-func objectRefTargetName(raw string) string {
+func (p *parser) objectRefTargetName(raw string) string {
 	for _, kind := range []string{"view", "materialized", "table", "function", "schema"} {
-		if name := objectRefName(raw, kind); name != "" {
+		if name := p.objectRefName(raw, kind); name != "" {
 			return name
 		}
 	}
@@ -555,7 +556,7 @@ func (p *parser) parseTrigger(block *hclsyntax.Block) error {
 	if err != nil {
 		return err
 	}
-	table := relationRefName(p.optionalRawExpr(block.Body.Attributes["on"]))
+	table := p.relationRefName(p.optionalRawExpr(block.Body.Attributes["on"]))
 	if table == "" {
 		return p.blockError(block, "trigger %q requires on", name)
 	}
@@ -619,7 +620,7 @@ func (p *parser) parseTriggerExecute(block *hclsyntax.Block, name string) (strin
 	if attr == nil {
 		return "", p.blockError(executeBlock, "trigger %q execute requires function", name)
 	}
-	if function := objectRefName(p.rawExpr(attr), "function"); function != "" {
+	if function := p.objectRefName(p.rawExpr(attr), "function"); function != "" {
 		return function, nil
 	}
 	if function := strings.TrimSpace(p.optionalString(attr)); function != "" {
@@ -690,7 +691,7 @@ func (p *parser) parseRole(block *hclsyntax.Block) error {
 		return err
 	}
 	for i, group := range memberOf {
-		memberOf[i] = roleTargetName(group)
+		memberOf[i] = p.roleTargetName(group)
 	}
 	memberOf, memberOptions, err := p.parseRoleMemberships(block, memberOf)
 	if err != nil {
@@ -780,7 +781,7 @@ func (p *parser) parseRoleMembership(block *hclsyntax.Block) (string, schemamode
 	if target == nil {
 		return "", schemamodel.RoleMembershipOptions{}, p.blockError(block, "membership block requires a role attribute")
 	}
-	group := roleTargetName(p.rawExprNode(target.Expr))
+	group := p.roleTargetName(p.rawExprNode(target.Expr))
 	if group == "" {
 		return "", schemamodel.RoleMembershipOptions{}, p.blockError(block, "membership block role must name a role")
 	}
@@ -868,7 +869,7 @@ func (p *parser) parsePermission(block *hclsyntax.Block) error {
 	}
 	target := p.optionalRawExpr(block.Body.Attributes["for"])
 	grant := schemamodel.Grant{
-		Role:       roleTargetName(p.optionalRawExpr(block.Body.Attributes["to"])),
+		Role:       p.roleTargetName(p.optionalRawExpr(block.Body.Attributes["to"])),
 		Privileges: privileges,
 		Comment:    p.optionalString(block.Body.Attributes["comment"]),
 	}
@@ -918,7 +919,7 @@ func (p *parser) parseRevoke(block *hclsyntax.Block) error {
 		return p.blockError(block, "revoke requires privileges")
 	}
 	revoked := schemamodel.Grant{
-		Role:       roleTargetName(p.optionalRawExpr(block.Body.Attributes["from"])),
+		Role:       p.roleTargetName(p.optionalRawExpr(block.Body.Attributes["from"])),
 		Privileges: privileges,
 		Comment:    p.optionalString(block.Body.Attributes["comment"]),
 	}
@@ -963,13 +964,13 @@ func (p *parser) grantColumns(block *hclsyntax.Block, label string, grant *schem
 // something the author did not write.
 func (p *parser) setGrantTarget(block *hclsyntax.Block, label string, grant *schemamodel.Grant, target string) error {
 	argsAttr := block.Body.Attributes["args"]
-	name, kind, isRoutine := routineRefName(target)
+	name, kind, isRoutine := p.routineRefName(target)
 	switch {
 	case argsAttr == nil && isRoutine:
 		return p.blockError(block, "%s on %s %s needs args, its argument types: a routine's identity includes them",
 			label, strings.ToLower(kind), name)
 	case argsAttr == nil:
-		if !setGrantTargetFromRef(grant, target) && !p.setObjectGrantTarget(grant, target) {
+		if !p.setGrantTargetFromRef(grant, target) && !p.setObjectGrantTarget(grant, target) {
 			return p.blockError(block, "%s requires table, view, schema, sequence, function or procedure target, "+
 				"or an object an owner's block declares", label)
 		}
@@ -992,9 +993,9 @@ func (p *parser) setGrantTarget(block *hclsyntax.Block, label string, grant *sch
 }
 
 // routineRefName reads a `function.<name>` or `procedure.<name>` reference.
-func routineRefName(raw string) (name, kind string, ok bool) {
+func (p *parser) routineRefName(raw string) (name, kind string, ok bool) {
 	for _, routine := range []struct{ word, kind string }{{"function", "FUNCTION"}, {"procedure", "PROCEDURE"}} {
-		if name, found := traversalObjectRefName(strings.TrimSpace(raw), routine.word); found {
+		if name, found := p.traversalObjectRefName(strings.TrimSpace(raw), routine.word); found {
 			return name, routine.kind, true
 		}
 	}
@@ -1003,12 +1004,12 @@ func routineRefName(raw string) (name, kind string, ok bool) {
 
 // setGrantTargetFromRef sets the object a `permission` or `revoke` block is
 // about, and reports false for a reference it cannot read.
-func setGrantTargetFromRef(grant *schemamodel.Grant, target string) bool {
-	if table := relationRefName(target); table != "" {
+func (p *parser) setGrantTargetFromRef(grant *schemamodel.Grant, target string) bool {
+	if table := p.relationRefName(target); table != "" {
 		grant.OnTable = table
-	} else if schema := objectRefName(target, "schema"); schema != "" {
+	} else if schema := p.objectRefName(target, "schema"); schema != "" {
 		grant.OnSchema = schema
-	} else if sequence := objectRefName(target, "sequence"); sequence != "" {
+	} else if sequence := p.objectRefName(target, "sequence"); sequence != "" {
 		grant.OnSequence = sequence
 	} else {
 		return false
@@ -1026,7 +1027,7 @@ func (p *parser) setObjectGrantTarget(grant *schemamodel.Grant, target string) b
 	if !found || shape.Block.GrantKind == "" {
 		return false
 	}
-	name, ok := traversalObjectRefName(target, root)
+	name, ok := p.traversalObjectRefName(target, root)
 	if !ok {
 		return false
 	}
@@ -1037,7 +1038,7 @@ func (p *parser) setObjectGrantTarget(grant *schemamodel.Grant, target string) b
 // traversalRootName is the root of a reference such as `table.app.orders`,
 // and "" for anything else.
 func traversalRootName(raw string) string {
-	expr, diags := hclsyntax.ParseExpression([]byte(strings.TrimSpace(raw)), "object-reference.hcl", hcl.InitialPos)
+	expr, diags := parseExpression(strings.TrimSpace(raw), "object-reference.hcl")
 	if diags.HasErrors() {
 		return ""
 	}
@@ -1085,7 +1086,7 @@ func (p *parser) labeledDataBlockError(block *hclsyntax.Block) error {
 }
 
 func (p *parser) parseManagedDataBody(block *hclsyntax.Block) error {
-	tableName, ok := traversalObjectRefName(p.optionalRawExpr(block.Body.Attributes["table"]), "table")
+	tableName, ok := p.traversalObjectRefName(p.optionalRawExpr(block.Body.Attributes["table"]), "table")
 	if !ok {
 		return p.blockError(block, "data requires table reference")
 	}
@@ -1334,16 +1335,16 @@ func (p *parser) boolAttr(block *hclsyntax.Block, name, label string, fallback b
 // document, in the block that declares it, and goschema keeps a grant's target
 // in Grant.OnTable whatever kind of relation it is -- so this returns a name and
 // not a kind on purpose.
-func relationRefName(raw string) string {
+func (p *parser) relationRefName(raw string) string {
 	for _, kind := range []string{"table", "view", "materialized"} {
-		if name := objectRefName(raw, kind); name != "" {
+		if name := p.objectRefName(raw, kind); name != "" {
 			return name
 		}
 	}
 	return ""
 }
 
-func objectRefName(raw, kind string) string {
+func (p *parser) objectRefName(raw, kind string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return ""
@@ -1351,7 +1352,7 @@ func objectRefName(raw, kind string) string {
 	if unquoted, err := strconv.Unquote(raw); err == nil {
 		return unquoted
 	}
-	if name, ok := traversalObjectRefName(raw, kind); ok {
+	if name, ok := p.traversalObjectRefName(raw, kind); ok {
 		return name
 	}
 	if strings.Contains(raw, ".") || strings.HasPrefix(raw, kind+"[") {
@@ -1360,8 +1361,13 @@ func objectRefName(raw, kind string) string {
 	return raw
 }
 
-func traversalObjectRefName(raw, kind string) (string, bool) {
-	expr, diags := hclsyntax.ParseExpression([]byte(raw), "object-reference.hcl", hcl.InitialPos)
+// traversalObjectRefName reads a reference to a block of type kind,
+// `<kind>.<name>` or `<kind>.<schema>.<name>`, as the name of the object it
+// declares. The schema is the label of its block, and so is the name of a
+// schema reference, and the object is in the schema the block names; see
+// [SchemaNames].
+func (p *parser) traversalObjectRefName(raw, kind string) (string, bool) {
+	expr, diags := parseExpression(raw, "object-reference.hcl")
 	if diags.HasErrors() {
 		return "", false
 	}
@@ -1382,9 +1388,12 @@ func traversalObjectRefName(raw, kind string) (string, bool) {
 		parts = append(parts, part)
 	}
 	if len(parts) == 1 {
+		if kind == "schema" {
+			parts[0] = p.schemaOf(parts[0])
+		}
 		return tableref.Canonical("", parts[0]), true
 	}
-	return tableref.Canonical(parts[0], parts[1]), true
+	return tableref.Canonical(p.schemaOf(parts[0]), parts[1]), true
 }
 
 func traversalPart(step hcl.Traverser) (string, bool) {
@@ -1395,14 +1404,14 @@ func traversalPart(step hcl.Traverser) (string, bool) {
 		if !step.Key.IsKnown() || step.Key.IsNull() || step.Key.Type() != cty.String {
 			return "", false
 		}
-		return step.Key.AsString(), true
+		return textOf(step.Key), true
 	default:
 		return "", false
 	}
 }
 
-func roleTargetName(raw string) string {
-	if name, ok := traversalObjectRefName(raw, "role"); ok {
+func (p *parser) roleTargetName(raw string) string {
+	if name, ok := p.traversalObjectRefName(raw, "role"); ok {
 		if ref, parsed := tableref.Parse(name); parsed && !ref.Qualified {
 			return ref.Name
 		}
@@ -1419,11 +1428,11 @@ func roleTargetName(raw string) string {
 
 func rawIdentifierOrString(raw string) string {
 	raw = strings.TrimSpace(raw)
-	expr, diags := hclsyntax.ParseExpression([]byte(raw), "literal.hcl", hcl.InitialPos)
+	expr, diags := parseExpression(raw, "literal.hcl")
 	if !diags.HasErrors() {
 		value, valueDiags := expr.Value(nil)
 		if !valueDiags.HasErrors() && value.IsKnown() && !value.IsNull() && value.Type() == cty.String {
-			return value.AsString()
+			return textOf(value)
 		}
 	}
 	return raw
@@ -1556,7 +1565,8 @@ func (p *parser) objectSchemaAndName(block *hclsyntax.Block, blockType string) (
 	case 1:
 		return schemaAttr, block.Labels[0], nil
 	case 2:
-		if schemaAttr != "" && schemaAttr != block.Labels[0] {
+		schema := p.schemaOf(block.Labels[0])
+		if schemaAttr != "" && schemaAttr != schema {
 			return "", "", p.blockError(
 				block,
 				"%s %q schema label conflicts with schema attribute %q",
@@ -1565,7 +1575,7 @@ func (p *parser) objectSchemaAndName(block *hclsyntax.Block, blockType string) (
 				schemaAttr,
 			)
 		}
-		return block.Labels[0], block.Labels[1], nil
+		return schema, block.Labels[1], nil
 	default:
 		return "", "", p.blockError(block, "%s block requires one or two name labels", blockType)
 	}

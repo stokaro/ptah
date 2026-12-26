@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
+	"ptah.run/internal/ddltx"
 	"ptah.run/internal/migrationsplit"
 	"ptah.run/internal/migratorext"
 	"ptah.run/internal/migratorext/builtin"
@@ -133,6 +134,7 @@ func servicesFor(conn *dbschema.DatabaseConnection) migratorext.Services {
 	if _, provider := providerSplitter(conn); provider {
 		services.Checks = nil
 		services.RollbackSurvivors = nil
+		services.TransactionMark = nil
 		services.RollbackResidue = nil
 	}
 	if conn != nil && !conn.Info().Provider.IsZero() {
@@ -222,18 +224,35 @@ func (g bodyGrammar) refuse(body migrationsplit.Body) error {
 	return sqlutil.VerifyUnitsTerminated(body.Text, g.dialect)
 }
 
-// refuseCommentedOut returns why a run must not start sqlText: a body that
-// ends inside a block comment, or one with a line comment that holds a
-// carriage return no line feed follows ([sqlutil.VerifyCommentsEnd]). Either
-// makes statements comment text the server never runs, which the split would
-// drop and the run record as applied. Both lint commands report the same
-// bodies. A provider that splits migration bodies reads the comments of its
-// engine itself.
-func (g bodyGrammar) refuseCommentedOut(body migrationsplit.Body) error {
+// refuseMisread returns why a run must not start body: a text whose split
+// holds other statements than the ones its author wrote. That is a body with
+// statements inside a comment, which the split would drop and the run record
+// as applied ([sqlutil.VerifyCommentsEnd]); both lint commands report the same
+// bodies. It is also a routine that leaves its end untold; see
+// [bodyGrammar.refuseAmbiguousRoutine]. A provider that splits migration bodies
+// reads the text of its engine itself.
+func (g bodyGrammar) refuseMisread(body migrationsplit.Body) error {
 	if g.units != nil || body.Format != "" {
 		return nil
 	}
-	return sqlutil.VerifyCommentsEnd(body.Text, g.dialect)
+	if err := sqlutil.VerifyCommentsEnd(body.Text, g.dialect); err != nil {
+		return err
+	}
+	return g.refuseAmbiguousRoutine(body)
+}
+
+// refuseAmbiguousRoutine returns why a run must not start body: a SQL Server
+// procedure or trigger that leaves untold where its body ends
+// ([sqlutil.VerifyRoutineBodiesEnd]). The server takes the declaration after it
+// into the body, so the run would create the routine, record the migration as
+// applied and leave the declared object out. Every runner of a body asks, the
+// replay on a dev database included, where the object would go missing from
+// the state the next diff is planned from.
+func (g bodyGrammar) refuseAmbiguousRoutine(body migrationsplit.Body) error {
+	if g.units != nil || body.Format != "" {
+		return nil
+	}
+	return sqlutil.VerifyRoutineBodiesEnd(body.Text, g.dialect)
 }
 
 // commitsWithCheckpoint reports whether the unit at index, counted from one,
@@ -272,7 +291,7 @@ func (m *Migrator) refuseUnsplittableMigrations(ctx context.Context, migrations 
 	}
 	grammar := m.grammar()
 	for _, migration := range migrations {
-		if err := grammar.refuseCommentedOut(migration.body(direction)); err != nil {
+		if err := grammar.refuseMisread(migration.body(direction)); err != nil {
 			return fmt.Errorf("migration %d cannot run %s on %s: %s: %w", m.versionText(migration.Version), direction,
 				m.connectionDialect(), migrationSourceName(migration, direction), err)
 		}
@@ -392,34 +411,35 @@ func (m *Migrator) runsQueriesOnTheirOwn() bool {
 }
 
 // effectiveTxMode is the mode a migration runs in on this target, given the
-// mode it resolved to.
+// mode it resolved to. Where the engine runs every statement on its own, as
+// ClickHouse and Oracle do (ddltx.AllStatementsDurable) and an engine whose
+// query units have no transaction to join does, a file's transaction would
+// hold nothing. Such a file runs the way `none` does, which marks each
+// statement before it runs and counts it after. Without the mark, a statement
+// that a lost connection cut off reads as one the server refused, and a retry
+// runs it a second time.
 func (m *Migrator) effectiveTxMode(mode MigrationTxMode) MigrationTxMode {
-	if mode == MigrationTxModeFile && m.runsQueriesOnTheirOwn() {
+	if mode == MigrationTxModeFile &&
+		(m.runsQueriesOnTheirOwn() || ddltx.AllStatementsDurable(ddltx.ClassOf(m.connectionDialect()))) {
 		return MigrationTxModeNone
 	}
 	return mode
 }
 
 // withRecordedStatementProgress installs what records a body's progress while
-// it runs outside a transaction: a mark before each statement, a checkpoint
-// after it, and on a target with units the committer that runs a unit that
-// changes data only together with its checkpoint in one transaction.
+// it runs outside a transaction: ledger, and on a target with units the
+// committer that runs a unit that changes data only together with its
+// checkpoint in one transaction.
 func (m *Migrator) withRecordedStatementProgress(
 	ctx context.Context,
+	ledger *statementLedger,
 	migration *Migration,
 	startedAt time.Time,
 	direction MigrationDirection,
 ) context.Context {
-	marks := m.marksOf(migration, direction)
-	ctx = withStatementProgressRecorder(
-		ctx,
-		func(ctx context.Context, event StatementEvent) error {
-			return m.markMigrationStatementInFlight(ctx, migration, startedAt, recordedAs(event, marks), direction)
-		},
-		func(ctx context.Context, event StatementEvent) error {
-			return m.checkpointMigrationRevision(ctx, migration, startedAt, event, direction)
-		},
-	)
+	ctx = context.WithValue(ctx, statementProgressRecorderContextKey{}, statementProgressHooks{
+		before: ledger.before, after: ledger.after, settle: ledger.settle,
+	})
 	grammar := m.grammar()
 	if !grammar.hasUnits() || m.conn.Writer().IsDryRun() {
 		return ctx

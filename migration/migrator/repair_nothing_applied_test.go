@@ -91,7 +91,7 @@ func TestRepairMigration_HappyPath(t *testing.T) {
 		markStatementOutcomeUnknown(c, conn, 2)
 
 		err := mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 2})
-		c.Assert(err, qt.ErrorMatches, `migration 2 has an unknown statement outcome; repair without --resume-from would record unverified SQL as applied without running it.*`)
+		c.Assert(err, qt.ErrorMatches, `migration 2 has an unknown outcome for statement 1 of 2; repair without --resume-from would record unverified SQL as applied without running it.*`)
 		err = mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 2, Force: true})
 		c.Assert(err, qt.IsNil)
 		revisions, revisionsErr := mig.GetRevisions(c.Context())

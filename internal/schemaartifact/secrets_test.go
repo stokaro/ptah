@@ -1,6 +1,7 @@
 package schemaartifact_test
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -26,8 +27,14 @@ func pushClickHouse(c *qt.C, store *memory.Store, sql, checks string) error {
 // pushAs is pushClickHouse for a schema of dialect, which may be "".
 func pushAs(c *qt.C, store *memory.Store, dialect, sql, checks string) error {
 	c.Helper()
-	path := filepath.Join(c.TempDir(), "schema.sql")
-	c.Assert(os.WriteFile(path, []byte(sql), 0o600), qt.IsNil)
+	return pushFile(c, store, dialect, "schema.sql", sql, checks)
+}
+
+// pushFile is pushAs for a source in a file called name.
+func pushFile(c *qt.C, store *memory.Store, dialect, name, source, checks string) error {
+	c.Helper()
+	path := filepath.Join(c.TempDir(), name)
+	c.Assert(os.WriteFile(path, []byte(source), 0o600), qt.IsNil)
 	db, err := schemaload.LoadContext(c.Context(), schemaload.Options{
 		Owners: builtintest.Runtime(), SchemaFiles: []string{path}, Dialect: dialect,
 	})
@@ -160,6 +167,68 @@ CREATE TABLE f (id UInt64) ENGINE = URL('https://h/x?sort_key=id&key=orders_2024
 	c.Assert(err, qt.IsNil)
 }
 
+// HCL may give the engine of a table with no platform block, and the caller no
+// dialect. The name of an engine that ClickHouse alone has tells then.
+func TestPushTo_ReadsTheEngineOfATableOfAnUnnamedDialect(t *testing.T) {
+	const word = "s3cr%et-View"
+	const joined = "SELECT t.id FROM t, remote('h', db.t, 'u', '" + word + "') AS r"
+	tests := []struct{ engine, query string }{
+		{engine: "TinyLog", query: joined},
+		{engine: "Log", query: joined},
+		{engine: "StripeLog", query: joined},
+		{engine: "Null", query: joined},
+		{engine: "Set", query: joined},
+		{engine: "EmbeddedRocksDB PRIMARY KEY id", query: joined},
+		{engine: "ReplacingMergeTree", query: joined},
+		{engine: "Memory", query: "SELECT id FROM remote('h', db.t, 'u', '" + word + "')"},
+		{engine: "MEMORY", query: "SELECT id FROM remote('h', db.t, 'u', '" + word + "')"},
+	}
+	for _, test := range tests {
+		t.Run(test.engine, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := pushHCL(c, test.engine, test.query)
+
+			c.Assert(err, qt.ErrorMatches, `schema artifact cannot contain a credential: remote\(...\) in view "v" holds one; .*`+
+				`; if this schema is not for ClickHouse, name its engine with --dialect, or with --dev-url in ptah-compat`)
+			c.Assert(err, qt.Not(qt.ErrorMatches), "(?s).*s3cr.*")
+		})
+	}
+}
+
+// MySQL and MariaDB have engines of their own, and Memory is one of them. A
+// stored function with the name of a table function of ClickHouse stays theirs.
+func TestPushTo_PublishesAMySQLSchemaOfAnUnnamedDialect(t *testing.T) {
+	const query = "SELECT id, remote('one', 'two', 'three', 'four', 'five') AS r, url('https://h/x?token=none') AS u FROM t settings " +
+		"WHERE password = 'none' AND id IN (remote('one', 'two', 'three', 'four', 'five'))"
+	for _, engine := range []string{"InnoDB", "MyISAM", "MEMORY", "MERGE", "S3", "ARIA", "ARCHIVE"} {
+		t.Run(engine, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(pushHCL(c, engine, query), qt.IsNil)
+		})
+	}
+}
+
+// pushHCL pushes an HCL file with a table of engine and a view of query, named
+// with no dialect.
+func pushHCL(c *qt.C, engine, query string) error {
+	c.Helper()
+	return pushFile(c, memory.New(), "", "schema.hcl", fmt.Sprintf(`schema "main" {}
+table "t" {
+  schema = schema.main
+  engine = %q
+  column "id" {
+    type = int
+  }
+}
+view "v" {
+  schema = schema.main
+  as     = %q
+}
+`, engine, query), "")
+}
+
 // A view with no table beside it says nothing of its engine, so its calls are
 // read as ClickHouse's.
 func TestPushTo_RefusesALiteralSecretOfAnUnnamedDialect(t *testing.T) {
@@ -173,7 +242,7 @@ func TestPushTo_RefusesALiteralSecretOfAnUnnamedDialect(t *testing.T) {
 
 			err := pushAs(c, memory.New(), "", "CREATE "+test.kind+" v AS SELECT id FROM postgresql('h:5432','db','t','u','s3cr%et');", "")
 
-			c.Assert(err, qt.ErrorMatches, `schema artifact cannot contain a credential: postgresql\(...\) in `+test.want+` holds one; .*`)
+			c.Assert(err, qt.ErrorMatches, `schema artifact cannot contain a credential: postgresql\(...\) in `+test.want+` holds one; .*; if this schema is not for ClickHouse, name its engine with --dialect, .*`)
 		})
 	}
 }
