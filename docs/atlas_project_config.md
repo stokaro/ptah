@@ -158,8 +158,8 @@ a supported local file or database URL. `env://url` and `env://dev` resolve the
 corresponding database URL; `env://migration.dir` resolves the configured
 migration directory and reads it in the layout that `migration.format`, or
 `?format=` in the directory URL, declares. A directory with SQL files of which
-that layout reads none is refused, and so is a file with the markers of another
-migration tool, whose rollback that layout would run with the migration. Nested
+that layout reads none is refused, and so is a file with the rollback of another
+migration tool, which that layout would run with the migration. Nested
 `env://` references fail explicitly.
 
 `migration.dir` values resolve from the directory containing `atlas.hcl` and

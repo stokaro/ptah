@@ -145,9 +145,48 @@ func TestSchemaApplyRefusesAMigrationDirOfAnotherLayout(t *testing.T) {
 
 			err := command.ExecuteContext(c.Context())
 
-			c.Assert(err, qt.ErrorMatches, `.*migration file 1_a\.sql in .* marker of `+test.owner+`, and the `+test.format+
+			c.Assert(err, qt.ErrorMatches, `.*: migration file 1_a\.sql has the markers of `+test.owner+`, and the `+test.format+
 				` layout runs .* set migration\.format to `+test.owner+` .*`)
 			c.Assert(namedSchemaCount(c, url, "SELECT count(*) FROM a"), qt.Equals, 1)
+		})
+	}
+}
+
+// TestMigrateRefusesTheRollbackOfAnotherTool gives `migrate apply` and `migrate
+// diff` a Goose file in the Atlas layout, which is the default. The file runs
+// whole, as the community binary runs it: its rollback drops the table that was
+// there before, with its row, and `migrate diff` replays an empty schema and
+// writes the tables again.
+func TestMigrateRefusesTheRollbackOfAnotherTool(t *testing.T) {
+	c := qt.New(t)
+	postgres := dbtarget.URL(c, dbtarget.PostgreSQL)
+	for _, args := range [][]string{
+		{"migrate", "apply", "--allow-dirty"},
+		{"migrate", "diff", "next", "--to", "file://schema.sql"},
+	} {
+		t.Run(args[1], func(t *testing.T) {
+			c := qt.New(t)
+			url := newCleanGateDatabase(c, postgres, []string{"CREATE TABLE a (id integer)", "INSERT INTO a VALUES (1)"})
+			project := writeLayoutProject(c, url, newCleanGateDatabase(c, postgres, nil), "atlas", map[string]string{
+				"1_a.sql": "-- +goose Up\nCREATE TABLE IF NOT EXISTS a (id integer);\n-- +goose Down\nDROP TABLE a;\n",
+			})
+			root := filepath.Dir(project)
+			c.Assert(os.WriteFile(filepath.Join(root, "schema.sql"), []byte("CREATE TABLE a (id integer);\n"), 0o600), qt.IsNil)
+			runLayoutProject(c, compatCommand(), project, "migrate", "hash")
+			c.Chdir(root)
+			command := compatCommand()
+			command.SetOut(io.Discard)
+			command.SetErr(io.Discard)
+			command.SetArgs(append(args, "--env", "local", "--config", "file://"+filepath.ToSlash(project)))
+
+			err := command.ExecuteContext(c.Context())
+
+			c.Assert(err, qt.ErrorMatches, `(?s).*migration file 1_a\.sql has the markers of goose, and the atlas layout runs the rollback `+
+				`in it with the migration; add \?format=goose to the directory URL, or set migration\.format to goose in the project file.*`)
+			c.Assert(namedSchemaCount(c, url, "SELECT count(*) FROM a"), qt.Equals, 1)
+			files, err := filepath.Glob(filepath.Join(root, "migrations", "*.sql"))
+			c.Assert(err, qt.IsNil)
+			c.Assert(files, qt.HasLen, 1)
 		})
 	}
 }

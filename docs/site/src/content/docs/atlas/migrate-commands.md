@@ -1262,6 +1262,20 @@ zero-byte file over the authored SQL and hashes it into `atlas.sum`.
 
 Ptah refuses, because nothing in the file would execute.
 
+#### A Goose or dbmate file without its layout
+
+A directory without `?format=` and without `migration.format` is read in the
+Atlas layout, where `-- +goose Down` and `-- migrate:down` are comments.
+
+Atlas exits 0, runs the rollback behind the migration and records the version.
+With `CREATE TABLE IF NOT EXISTS`, the rollback drops a table that was there
+before, with its rows.
+
+Ptah refuses the directory on `migrate apply` and `migrate diff`, names the file
+and says which layout to declare. The same holds for any other layout that is not
+the one of the file. A file with the markers of another tool and nothing to roll
+back is accepted.
+
 #### A covered file with no version in its name
 
 For example `seed.sql` beside `1_init.sql` in a Goose directory, or `2.up.sql`

@@ -955,43 +955,24 @@ func CaptureVerifiedMigrationFS(fsys fs.FS, display string, layout atlasmigratei
 }
 
 // refuseForeignRollbacks refuses migrations, the files the replay runs, when
-// one of them holds the rollback of a tool with another layout. layout reads
-// the markers of that tool as comments, so each migration runs and is undone,
-// and as the desired state of an apply the empty schema that is left drops every
+// one of them undoes itself; see [atlasmigrateimport.CheckForeignRollbacks]. As
+// the desired state of an apply, the empty schema that is left would drop every
 // table of the target. A Goose directory whose project states no
 // migration.format is one.
-//
-// renamed maps a file the conversion named anew to its name in the directory.
 func refuseForeignRollbacks(
 	migrations fs.FS,
 	renamed map[string]string,
 	display string,
 	layout atlasmigrateimport.Format,
 ) error {
-	entries, err := fs.ReadDir(migrations, ".")
-	if err != nil {
-		return fmt.Errorf("list migration directory: %w", err)
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || path.Ext(name) != ".sql" {
-			continue
-		}
-		body, err := fs.ReadFile(migrations, name)
-		if err != nil {
-			return fmt.Errorf("read migration file %s: %w", name, err)
-		}
-		foreign, marker := atlasmigrateimport.ForeignRollback(name, string(body), layout)
-		if foreign == "" {
-			continue
-		}
+	err := atlasmigrateimport.CheckForeignRollbacks(migrations, renamed, layout)
+	if foreign, ok := errors.AsType[*atlasmigrateimport.ForeignRollbackError](err); ok {
 		return fmt.Errorf(
-			"migration file %s in %q has the %q marker of %s, and the %s layout runs the rollback in such a file "+
-				"with the migration; an empty desired state would drop every table, so set migration.format to %s "+
+			"%q: %w; an empty desired state would drop every table, so set migration.format to %s "+
 				"and name the directory as env://migration.dir",
-			cmp.Or(renamed[name], name), display, marker, foreign, layout, foreign)
+			display, foreign, foreign.Tool)
 	}
-	return nil
+	return err
 }
 
 // refuseUnreadMigrations refuses a directory that holds SQL files when layout

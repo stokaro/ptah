@@ -487,13 +487,14 @@ func (o DiffOptions) dirFormat() atlasmigrateimport.Format {
 func diffReplaySource(snapshot fsnapshot.Snapshot, opts DiffOptions) (fs.FS, error) {
 	format := opts.dirFormat()
 	if ReadsNativeAtlasDir(format) {
-		return snapshot, nil
+		return snapshot, RefuseForeignRollbacks(snapshot, nil, format)
 	}
 	loaded, err := atlasmigrateimport.LoadFS(snapshot, opts.Dir, format)
 	if err != nil {
 		return nil, fmt.Errorf("read migration directory as %s: %w", format, err)
 	}
-	return loaded.FS(), nil
+	migrations := loaded.FS()
+	return migrations, RefuseForeignRollbacks(migrations, loaded.RenamedSources(), format)
 }
 
 // openVerifiedMigrationDir binds the migration directory once and returns it
