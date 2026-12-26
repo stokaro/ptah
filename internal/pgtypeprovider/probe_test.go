@@ -75,6 +75,17 @@ func (s *server) exec(query string, _ []driver.NamedValue) (driver.Result, error
 	return driver.RowsAffected(0), nil
 }
 
+// asked is the rest of each statement the server got that begins with prefix.
+func (s *server) asked(prefix string) []string {
+	var rest []string
+	for _, statement := range s.executed {
+		if after, found := strings.CutPrefix(statement, prefix); found {
+			rest = append(rest, after)
+		}
+	}
+	return rest
+}
+
 // session runs the body in a transaction it always rolls back, the contract a
 // connection's probe session keeps. declined answers as a session that could
 // not open an isolated transaction.
@@ -182,13 +193,7 @@ func TestNormalizeTypes_KeepsTheRefusalOfOneExpression(t *testing.T) {
 		Checks:  []pgtype.NormalizedExpression{{Refused: "function is_email(text) does not exist"}, {SQL: "(VALUE <> ''::text)"}},
 		Default: pgtype.NormalizedExpression{SQL: "'x'::text"},
 	})
-	var created []string
-	for _, statement := range scripted.executed {
-		if declaration, found := strings.CutPrefix(statement, "CREATE DOMAIN pg_temp.ptah_domain_probe_0 AS text\n"); found {
-			created = append(created, declaration)
-		}
-	}
-	c.Assert(created, qt.DeepEquals, []string{
+	c.Assert(scripted.asked("CREATE DOMAIN pg_temp.ptah_domain_probe_0 AS text\n"), qt.DeepEquals, []string{
 		" DEFAULT 'x'\n CONSTRAINT ptah_check_00000 CHECK (is_email(VALUE)\n) CONSTRAINT ptah_check_00001 CHECK (VALUE <> ''\n)",
 		"",
 		" CONSTRAINT ptah_check_00000 CHECK (is_email(VALUE)\n)",

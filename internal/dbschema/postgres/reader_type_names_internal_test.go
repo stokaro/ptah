@@ -16,6 +16,33 @@ import (
 	"ptah.run/internal/dbschema/dbtest"
 )
 
+// answerTypesOfTwoSchemas answers the catalog queries for types, the way a
+// server does whose search path is public, ext.
+func answerTypesOfTwoSchemas(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
+	switch {
+	case strings.Contains(query, "contypid"):
+		if strings.Contains(query, "typtype = 'd' AND n.nspname") {
+			return dbtest.QueryResult{Columns: typeColumns("d"), Rows: [][]driver.Value{
+				{"public", "d", "mood", "ext", "C", false, "", "", "C", ""},
+				{"public", "local", "mood", "public", "", false, "", "", "", ""},
+			}}, nil
+		}
+		return dbtest.QueryResult{Columns: []string{"domain_name", "constraint_name", "constraint_expr"}}, nil
+	case strings.Contains(query, "t.typtype = 'c'"):
+		return dbtest.QueryResult{Columns: typeColumns("c"), Rows: [][]driver.Value{
+			{"public", "c", "many", `"Mood"[]`, "ext", "", int64(1), ""},
+			{"public", "c", "n", "numeric(4,2)", "", "", int64(2), ""},
+			{"public", "c", "s", "text", "", `"app"."de"`, int64(3), ""},
+		}}, nil
+	default:
+		return dbtest.QueryResult{Columns: typeColumns("r"), Rows: [][]driver.Value{
+			{"public", "span_range", "mood", "ext", "enum_ops", "", "", "", "public", "span_multirange", ""},
+			{"public", "named", "integer", "", "int4_ops", "", "", "", "public", "Many", ""},
+			{"public", "placed", "integer", "", "int4_ops", "", "", "", "ext", "placed_multirange", ""},
+		}}, nil
+	}
+}
+
 // TestReadTypes_NamesWhatABareNameDoesNot pins how a type another type is built
 // from is spelled. format_type prints it without a schema wherever the search
 // path finds it, also in a schema the connection does not create in, where a
@@ -23,30 +50,7 @@ import (
 // only where its name is not the one the server gives.
 func TestReadTypes_NamesWhatABareNameDoesNot(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(c, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
-		switch {
-		case strings.Contains(query, "contypid"):
-			if strings.Contains(query, "typtype = 'd' AND n.nspname") {
-				return dbtest.QueryResult{Columns: typeColumns("d"), Rows: [][]driver.Value{
-					{"public", "d", "mood", "ext", "C", false, "", "", "C", ""},
-					{"public", "local", "mood", "public", "", false, "", "", "", ""},
-				}}, nil
-			}
-			return dbtest.QueryResult{Columns: []string{"domain_name", "constraint_name", "constraint_expr"}}, nil
-		case strings.Contains(query, "t.typtype = 'c'"):
-			return dbtest.QueryResult{Columns: typeColumns("c"), Rows: [][]driver.Value{
-				{"public", "c", "many", `"Mood"[]`, "ext", "", int64(1), ""},
-				{"public", "c", "n", "numeric(4,2)", "", "", int64(2), ""},
-				{"public", "c", "s", "text", "", `"app"."de"`, int64(3), ""},
-			}}, nil
-		default:
-			return dbtest.QueryResult{Columns: typeColumns("r"), Rows: [][]driver.Value{
-				{"public", "span_range", "mood", "ext", "enum_ops", "", "", "", "public", "span_multirange", ""},
-				{"public", "named", "integer", "", "int4_ops", "", "", "", "public", "Many", ""},
-				{"public", "placed", "integer", "", "int4_ops", "", "", "", "ext", "placed_multirange", ""},
-			}}, nil
-		}
-	})
+	db := dbtest.Open(c, answerTypesOfTwoSchemas)
 	reader := NewPostgreSQLReaderWithCapabilities(db.SQL, "public", capability.Postgres16())
 	reader.SetSchemas([]string{"public"})
 

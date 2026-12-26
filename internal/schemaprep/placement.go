@@ -11,6 +11,8 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/columnsequence"
+	"ptah.run/internal/declaredenum"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/tableref"
 )
 
@@ -293,24 +295,24 @@ func placedFeatureObjects(objects schemaext.Objects, schema, targetPlatform stri
 // its type, and so does one whose name is declared twice or is a built-in
 // type's, as [QualifyDeclaredUserTypes] leaves it.
 func placedEnumSpelling(enums []schemamodel.Enum, schema, targetPlatform string) func(schemamodel.Field) string {
-	placed := make([]schemamodel.Enum, 0, len(enums))
+	names := make(map[string]string, len(enums))
+	types := make(pgtypename.Declared, 0, len(enums))
 	for _, enum := range enums {
-		if strings.TrimSpace(enum.Schema) == "" && unqualified(enum.Name) {
-			enum.Schema, enum.Name = schema, strings.TrimSpace(enum.Name)
-			placed = append(placed, enum)
-		}
-	}
-	if describe(targetPlatform).preparation.PostgresBuiltInTypes {
-		types := postgresTypes(DeclaredUserTypes{Enums: placed})
-		return func(field schemamodel.Field) string { return types.Spelled(typeSpelling(field)) }
-	}
-	names := make(map[string]string, len(placed))
-	for _, enum := range placed {
-		if _, seen := names[enum.Name]; seen {
-			names[enum.Name] = ""
+		if strings.TrimSpace(enum.Schema) != "" || !unqualified(enum.Name) {
 			continue
 		}
-		names[enum.Name] = placedName(enum.Name, schema)
+		name := strings.TrimSpace(enum.Name)
+		// A declaration quotes a name that holds a dot, and the type is called
+		// by the name inside the quotes.
+		types = append(types, pgtypename.Declaration{Schema: schema, Name: declaredenum.Declaration("", name).Name})
+		if _, seen := names[name]; seen {
+			names[name] = ""
+			continue
+		}
+		names[name] = placedName(name, schema)
+	}
+	if describe(targetPlatform).preparation.PostgresBuiltInTypes {
+		return func(field schemamodel.Field) string { return types.Spelled(typeSpelling(field)) }
 	}
 	return func(field schemamodel.Field) string { return qualifyUserTypeReference(field.Type, names, names) }
 }
