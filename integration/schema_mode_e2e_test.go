@@ -286,6 +286,38 @@ func TestDriftChecksRefuseTheDropsAModeLeavesUndecidedE2E(t *testing.T) {
 	}
 }
 
+// TestReportsReadTheSkipPolicyOfAnUndecidedModeE2E adds a diff policy that skips
+// drops of tables to the env that says nothing about them. No plan of the env
+// drops the table then, as `schema apply` shows, so a comparison and a drift
+// check report the difference instead of refusing it.
+func TestReportsReadTheSkipPolicyOfAnUndecidedModeE2E(t *testing.T) {
+	commands := []struct {
+		name     string
+		args     []string
+		wantExit int
+		want     string
+	}{
+		{name: "apply", args: []string{"schema", "apply", "--schema-file", "desired.hcl", "--dry-run"}, want: "CREATE ROLE"},
+		{name: "compare", args: []string{"schema", "compare", "--schema-file", "desired.hcl"}, want: "tables_removed (1): public.keep"},
+		{name: "drift", args: []string{"schema", "drift", "--schema-file", "desired.hcl"}, wantExit: 1, want: "tables_removed: 1"},
+	}
+	for _, command := range commands {
+		t.Run(command.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := declaredSchemaTarget(c, dbtarget.PostgreSQL)
+			declaredSchemaExec(c, database, "CREATE TABLE keep (id int); INSERT INTO keep VALUES (1)")
+			_, desired := schemaModeRole()
+			dir := schemaModeProject(c, database, schemaModeUndecided+"\n    }\n  }\n  diff {\n    skip {\n      drop_table = true", desired)
+
+			run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir}, append(slices.Clone(command.args), "--config", "atlas.hcl", "--env", "e")...)
+
+			c.Assert(run.ExitCode, qt.Equals, command.wantExit, historyComment(run))
+			c.Assert(run.Stdout, qt.Contains, command.want, historyComment(run))
+			c.Assert(readScopeValue(c, database, "SELECT count(*)::text FROM keep"), qt.Equals, "1")
+		})
+	}
+}
+
 // TestSchemaCleanRefusesTheDropsAModeLeavesUndecidedE2E cleans a database under
 // the same env. The refusal comes before the first drop, on a dry run too, and
 // the settings it names make the cleanup.

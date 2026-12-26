@@ -11,7 +11,6 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/config"
-	"ptah.run/config/projectconfig"
 	"ptah.run/core/dataext"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
@@ -31,7 +30,6 @@ import (
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemaload"
-	"ptah.run/internal/schemamode"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemavalidate"
 	"ptah.run/internal/sqlitevirtual"
@@ -104,12 +102,12 @@ type CompareOptions struct {
 	// which answers for both the flag and the project config; the zero value
 	// keeps the defaults.
 	IgnoredExtensions []string
-	// UndecidedSchemaObjects are the schema.mode settings of the project env
-	// that a comparison which removes objects needs stated, from
-	// [projectconfig.SchemaModeConfig.UndecidedSchemaObjects]. A comparison
-	// that removes an object one of them names is refused; see
-	// [schemamode.RefuseDrops].
-	UndecidedSchemaObjects []projectconfig.SchemaModeSetting
+	// DiffPolicy is the policy the plans of the project env follow, from
+	// [atlasschema.ProjectDiffPolicy]. The comparison reports what it skips. A
+	// comparison is refused where such a plan drops an object the env's
+	// schema.mode block leaves undecided; see
+	// [atlasschema.DiffPolicy.RefuseUndecidedDrops].
+	DiffPolicy atlasschema.DiffPolicy
 	// WholeServer reads a MySQL or MariaDB URL that names no database as the
 	// whole server, as `schema apply` reads it, through
 	// [dbschema.ConnectToServer]. Without it such a URL is refused, as a
@@ -306,7 +304,7 @@ func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error comparing schemas: %w", err)
 	}
-	if err := schemamode.RefuseDrops(opts.Runtime, opts.UndecidedSchemaObjects, diff, desired); err != nil {
+	if err := opts.DiffPolicy.RefuseUndecidedDrops(opts.Runtime, diff, desired, info.Dialect); err != nil {
 		return nil, err
 	}
 	undescribed, err := schemascope.UndescribedRemovals(info, opts.Schemas, desired, diff)

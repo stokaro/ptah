@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"ptah.run/catalog"
-	"ptah.run/config/projectconfig"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/schemamodel"
@@ -36,7 +35,6 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/backslashmode"
 	"ptah.run/internal/planstyle"
-	"ptah.run/internal/schemamode"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/shadow"
@@ -81,13 +79,13 @@ type Options struct {
 	// IgnoredExtensions names extensions the target may hold that no applied
 	// migration creates, as `ignore_extensions` in ptah.yaml does.
 	IgnoredExtensions []string
-	// UndecidedSchemaObjects are the schema.mode settings of the project env
-	// that a drop needs stated; see [schemamode.RefuseDrops]. Where the target
-	// holds an object one of them names and the applied history creates none,
-	// the check cannot decide: the env does not say whether it manages the
-	// object.
-	UndecidedSchemaObjects []projectconfig.SchemaModeSetting
-	OnDrift                OnDrift
+	// DiffPolicy is the policy the plans of the project env follow, from
+	// [atlasschema.ProjectDiffPolicy]. Where such a plan drops an object the
+	// env's schema.mode block leaves undecided, the target holds an object the
+	// applied history does not create, and the check cannot decide: the env does
+	// not say whether it manages the object.
+	DiffPolicy atlasschema.DiffPolicy
+	OnDrift    OnDrift
 	// SkipWithoutHistory skips the check on a target with no applied
 	// migration, where there is no history to compare with. Without it the
 	// check compares the target with an empty schema.
@@ -268,7 +266,7 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 		}
 		return Result{Check: check}, false, &UnavailableError{Check: check, Err: err}
 	}
-	if err := schemamode.RefuseDrops(c.opts.Runtime, c.opts.UndecidedSchemaObjects, result.Diff, replayed); err != nil {
+	if err := c.opts.DiffPolicy.RefuseUndecidedDrops(c.opts.Runtime, result.Diff, replayed, info.Dialect); err != nil {
 		check.Outcome, check.Stage, check.Reason, check.Message = migrator.DriftUnable, "scope", "undecided_drops", err.Error()
 		return Result{Check: check}, false, &UnavailableError{Check: check, Err: err}
 	}
@@ -316,7 +314,7 @@ func Reconcile(ctx context.Context, runtime *engine.Runtime, info catalog.Server
 func (c *Check) scope(unmatched *[]string, replayed **schemamodel.Database) func(
 	context.Context, *catalog.Database, *schemamodel.Database,
 ) (*catalog.Database, *schemamodel.Database, error) {
-	if len(c.opts.Selection.Include) == 0 && len(c.opts.Selection.Exclude) == 0 && len(c.opts.UndecidedSchemaObjects) == 0 {
+	if len(c.opts.Selection.Include) == 0 && len(c.opts.Selection.Exclude) == 0 && len(c.opts.DiffPolicy.UndecidedSchemaObjects) == 0 {
 		return nil
 	}
 	info := c.opts.Conn.Info()

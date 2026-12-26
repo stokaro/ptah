@@ -18,6 +18,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/concurrentindex"
+	"ptah.run/internal/schemamode"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/diffpolicy"
 )
@@ -373,6 +374,18 @@ func declaredConcurrentIndexRefs(
 // returns it as given.
 func ApplyDiffPolicy(diff *difftypes.SchemaDiff, policy DiffPolicy, dialect string) (*difftypes.SchemaDiff, []diffpolicy.SkippedChange) {
 	return diffpolicy.ApplyForDialect(diff, diffpolicy.NewSkipSet(policy.SkipChangeKinds...), dialect)
+}
+
+// RefuseUndecidedDrops refuses compared where a plan of the env p comes from
+// drops an object the env's schema.mode block says nothing about; see
+// [schemamode.RefuseDrops]. It is for a command that reports compared and plans
+// nothing. What p skips is a difference such a report shows, and no plan of the
+// env makes that drop, so it is not one to refuse.
+func (p DiffPolicy) RefuseUndecidedDrops(
+	runtime any, compared *difftypes.SchemaDiff, desired *schemamodel.Database, dialect string,
+) error {
+	planned, _ := ApplyDiffPolicy(compared, p.ForDialect(dialect), dialect)
+	return schemamode.RefuseDrops(runtime, p.UndecidedSchemaObjects, planned, desired)
 }
 
 // CompareOptions returns the default comparison options, told which removals

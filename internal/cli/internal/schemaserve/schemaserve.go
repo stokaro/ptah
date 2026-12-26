@@ -28,8 +28,8 @@ import (
 	"time"
 
 	"ptah.run/catalog"
-	"ptah.run/config/projectconfig"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/internal/schemaops"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/revisiontable"
@@ -77,10 +77,8 @@ type Options struct {
 	// IgnoredExtensions names extensions the comparison leaves alone, as
 	// `ignore_extensions` in ptah.yaml does.
 	IgnoredExtensions []string
-	// UndecidedSchemaObjects are the schema.mode settings a comparison that
-	// removes objects needs stated; see
-	// [schemaops.CompareOptions.UndecidedSchemaObjects].
-	UndecidedSchemaObjects []projectconfig.SchemaModeSetting
+	// DiffPolicy is [schemaops.CompareOptions.DiffPolicy].
+	DiffPolicy atlasschema.DiffPolicy
 	// Title heads the page.
 	Title string
 	// Refresh is how often the page reloads itself. Zero means never, which is
@@ -212,7 +210,7 @@ func (s *server) observe(ctx context.Context) observation {
 		IgnoredExtensions: s.opts.IgnoredExtensions,
 		ConnectTimeout:    s.opts.ConnectTimeout,
 
-		UndecidedSchemaObjects: s.opts.UndecidedSchemaObjects,
+		DiffPolicy: s.opts.DiffPolicy,
 	})
 	if err != nil {
 		return observation{At: s.opts.Now(), Err: err, Schema: s.previousSchema()}

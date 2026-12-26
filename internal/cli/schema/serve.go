@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/config/projectconfig"
+	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
@@ -158,7 +159,7 @@ func runSchemaServe(cmd *cobra.Command, opts schemaServeOptions) error {
 		Title:             opts.title,
 		Refresh:           opts.refresh,
 
-		UndecidedSchemaObjects: projectCfg.Schema.Mode.UndecidedSchemaObjects(),
+		DiffPolicy: atlasschema.ProjectDiffPolicy(projectCfg),
 	})
 	if err != nil {
 		return cmdutil.Fail(cmd, err)

@@ -42,7 +42,6 @@ import (
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemaload"
-	"ptah.run/internal/schemamode"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemavalidate"
@@ -308,7 +307,7 @@ func compareCommand(cmd *cobra.Command, opts *options) error {
 	if err != nil {
 		return fmt.Errorf("error comparing schemas: %w", err)
 	}
-	if err := schemamode.RefuseDrops(runtime, projectCfg.Schema.Mode.UndecidedSchemaObjects(), diff, result); err != nil {
+	if err := atlasschema.ProjectDiffPolicy(projectCfg).RefuseUndecidedDrops(runtime, diff, result, info.Dialect); err != nil {
 		return err
 	}
 	undescribed, err := schemascope.UndescribedRemovals(info, requested, result, diff)

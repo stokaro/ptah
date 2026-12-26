@@ -111,7 +111,7 @@ func prepareAtlasApplyDrift(
 		Trust:              dbcli.ShadowReplayTrust(cmd.Context()),
 		MigrationsEngine:   migrationsEngine,
 
-		UndecidedSchemaObjects: config.Schema.Mode.UndecidedSchemaObjects(),
+		DiffPolicy: atlasschema.ProjectDiffPolicy(config),
 	}), release, nil
 }
 
