@@ -23,6 +23,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/pgname"
@@ -90,25 +91,6 @@ func typeRawSQLSurvives(field schemamodel.Field, effectiveType string) bool {
 	return field.TypeRawSQL && field.Type == effectiveType
 }
 
-// declaredEnum returns the enum the schema declares under the name fieldType,
-// or nil when fieldType names something else.
-//
-// This is the ONLY test for "is this column an enum". Additionally requiring
-// the type name to start with "enum_" rests on an undocumented convention that
-// appears nowhere in `ptah schema annotations`: an enum called "status_kind" is
-// then left as the bare type name in CREATE TABLE while the same dialects skip
-// standalone CREATE TYPE emission, so the values disappear entirely and the DDL
-// names a type the server has never heard of (stokaro/ptah#931 item 1). A
-// declaration is what makes a type an enum; how it is spelled is not.
-func declaredEnum(fieldType string, enums []schemamodel.Enum) *schemamodel.Enum {
-	for i := range enums {
-		if enums[i].Name == fieldType {
-			return &enums[i]
-		}
-	}
-	return nil
-}
-
 func handleEnumTypes(field schemamodel.Field, enums []schemamodel.Enum, targetPlatform string) schemamodel.Field {
 	// The inline rewrite is the exact complement of the standalone CREATE TYPE:
 	// a dialect models an enum either on the column or as its own type, never
@@ -117,27 +99,25 @@ func handleEnumTypes(field schemamodel.Field, enums []schemamodel.Enum, targetPl
 	// at the same time, which is how `--dialect sqlite3` drops the enum
 	// entirely and renders the column as the bare type name `enum_status`.
 	if schemaprep.EmitsStandaloneEnumDefinitions(targetPlatform) {
-		enum := declaredEnum(field.Type, enums)
+		enum := declaredenum.Of(enums).Named(field)
 		if enum == nil {
 			return field
 		}
 
-		// Validate enum field
-		validateEnumField(field, enums)
-
 		// A standalone enum type is created in a schema, and a column declared
-		// against it has to name the same one. The declared type is matched by
-		// bare name -- that is what makes an annotation `type="mood"` find the
-		// enum -- so the qualifier is put back here, from the enum's own
-		// schema, rather than being expected in the field.
+		// against it has to name the same one, quoted where the name needs it.
+		// The declared type is matched by bare name -- that is what makes an
+		// annotation `type="mood"` find the enum -- so the qualifier is put
+		// back here, from the enum's own schema, rather than being expected in
+		// the field.
 		//
 		// Without it, `CREATE TYPE "extra"."mood"` was followed by
 		// `CREATE TABLE "extra"."b" ("feeling" mood)`, which resolves through
 		// search_path and fails with `type "mood" does not exist` on every
 		// schema off the path (stokaro/ptah#1276). An enum with no schema is
-		// left exactly as it was, which is every enum a Go annotation, a YAML
+		// left to the search path, which is every enum a Go annotation, a YAML
 		// schema, or a single-schema read can produce.
-		field.Type = enum.QualifiedName()
+		field.Type = schemaprep.SpelledEnumType(field, *enum, targetPlatform)
 		return field
 	}
 
@@ -300,7 +280,7 @@ func typeIsDeclaredTextSurvives(field schemamodel.Field, effectiveType string) b
 }
 
 func FromField(field schemamodel.Field, enums []schemamodel.Enum, targetPlatform string) *ast.ColumnNode {
-	declaredType := field.Type
+	declared := field
 	field = schemaprep.EffectiveFieldForPlatform(field, targetPlatform)
 	effectiveType := field.Type
 	field = handleEnumTypes(field, enums, targetPlatform)
@@ -309,7 +289,7 @@ func FromField(field schemamodel.Field, enums []schemamodel.Enum, targetPlatform
 	column.Facets = field.Facets
 	column.TypeRawSQL = typeRawSQLSurvives(field, effectiveType)
 	column.TypeIsDeclaredText = typeIsDeclaredTextSurvives(field, effectiveType)
-	column.EnumType = declaredEnum(strings.TrimSuffix(strings.TrimSpace(declaredType), "[]"), enums) != nil
+	column.EnumType = declaredenum.Of(enums).Named(declared) != nil
 
 	// Set nullable - only override default if explicitly set to false
 	// The default behavior should be nullable=true (which ast.NewColumn already sets)
@@ -407,7 +387,7 @@ func FromField(field schemamodel.Field, enums []schemamodel.Enum, targetPlatform
 //   - *ast.ColumnNode: Column definition without foreign key constraints
 func FromFieldWithoutForeignKeys(field schemamodel.Field, enums []schemamodel.Enum, targetPlatform string) *ast.ColumnNode {
 	// Apply platform-specific overrides if available
-	declaredType := field.Type
+	declared := field
 	field = schemaprep.EffectiveFieldForPlatform(field, targetPlatform)
 	effectiveType := field.Type
 	field = handleEnumTypes(field, enums, targetPlatform)
@@ -417,7 +397,7 @@ func FromFieldWithoutForeignKeys(field schemamodel.Field, enums []schemamodel.En
 	column.Facets = field.Facets
 	column.TypeRawSQL = typeRawSQLSurvives(field, effectiveType)
 	column.TypeIsDeclaredText = typeIsDeclaredTextSurvives(field, effectiveType)
-	column.EnumType = declaredEnum(strings.TrimSuffix(strings.TrimSpace(declaredType), "[]"), enums) != nil
+	column.EnumType = declaredenum.Of(enums).Named(declared) != nil
 
 	// Set nullable (default is true, so only set if false)
 	if !field.Nullable {
@@ -2614,43 +2594,6 @@ func foreignKeyReference(foreign string) *ast.ForeignKeyRef {
 		Table:   reference.Table,
 		Column:  reference.Column,
 		Columns: slices.Clone(reference.Columns),
-	}
-}
-
-// validateEnumField validates that enum field values are consistent with global enum definitions.
-//
-// This function performs validation for fields with enum types, ensuring that:
-//   - The referenced global enum exists
-//   - Any field-specific enum values are a subset of the global enum values
-//
-// Validation warnings are logged but do not stop the conversion process, allowing for
-// graceful handling of incomplete or evolving schema definitions.
-func validateEnumField(field schemamodel.Field, enums []schemamodel.Enum) {
-	// Enum identity is the declaration, not an "enum_" name prefix; see
-	// declaredEnum.
-	globalEnum := declaredEnum(field.Type, enums)
-
-	// If no global enum found, this might be an issue but we don't panic
-	// as the field might be using a custom enum type
-	if globalEnum == nil {
-		return
-	}
-
-	// If field has enum values, validate they match the global enum
-	if len(field.Enum) > 0 {
-		// Check that all field enum values exist in the global enum
-		globalEnumMap := make(map[string]bool)
-		for _, value := range globalEnum.Values {
-			globalEnumMap[value] = true
-		}
-
-		for _, fieldValue := range field.Enum {
-			if fieldValue != "" && !globalEnumMap[fieldValue] {
-				// Log warning - in a real implementation, you might want to use a proper logger
-				// For now, we'll just continue without panicking
-				_ = fieldValue // Suppress unused variable warning
-			}
-		}
 	}
 }
 

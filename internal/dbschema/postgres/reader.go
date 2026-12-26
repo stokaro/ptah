@@ -30,6 +30,7 @@ import (
 	"ptah.run/internal/pgdefaultacl"
 	"ptah.run/internal/pgindexstorage"
 	"ptah.run/internal/pgreservedrole"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rolescope"
@@ -274,6 +275,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	if err := r.readUserTypesInto(ctx, schema); err != nil {
 		return nil, err
 	}
+	r.nameDescribedColumnTypes(schema)
 
 	// Read indexes
 	indexes, err := r.readIndexes(ctx)
@@ -1097,6 +1099,7 @@ func (r *Reader) readColumnsForSchema(ctx context.Context, schemaName string) (m
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan column: %w", err)
 		}
+		col.FormattedType = r.userTypeSpelling(col)
 		col.NumericScale = r.signedNumericScale(col.NumericScale)
 		if generatedExpression != "" {
 			col.GeneratedExpression = &generatedExpression
@@ -1150,6 +1153,56 @@ func (r *Reader) signedNumericScale(reported *int) *int {
 		return reported
 	}
 	return new(*reported - fieldSize)
+}
+
+// userTypeSpelling is the spelling of a column whose type is an enum, a
+// composite, a range or an extension's type, where udt_name alone does not say
+// it: the name needs quotes, the type is outside the schema the read describes
+// by bare names, or a built-in type hides it. It is the column's FormattedType
+// otherwise, which the query fills for a type with a modifier, an array and a
+// domain.
+//
+// A type of the connection's own schema stays bare, as format_type prints it;
+// see [Reader.nameDescribedColumnTypes] for a read that names every schema.
+func (r *Reader) userTypeSpelling(col catalog.Column) string {
+	if col.FormattedType != "" || !strings.EqualFold(col.DataType, "USER-DEFINED") || col.UDTName == "" {
+		return col.FormattedType
+	}
+	schema := ""
+	if col.UDTSchema != r.schema || pgtypename.BuiltIn(pgtypename.Spell("", col.UDTName)) {
+		schema = col.UDTSchema
+	}
+	if spelled := pgtypename.Spell(schema, col.UDTName); spelled != col.UDTName {
+		return spelled
+	}
+	return ""
+}
+
+// nameDescribedColumnTypes names the schema of each column's type that schema
+// describes as an object, in a read that names the schema of every object:
+// two of its schemas may hold a type of one name, and the bare name says
+// neither. A type no object describes, such as citext, stays bare where the
+// connection finds it by that name.
+func (r *Reader) nameDescribedColumnTypes(schema *catalog.Database) {
+	if !r.qualified {
+		return
+	}
+	described := make(map[pgtypename.Declaration]bool, len(schema.Enums))
+	for _, enum := range schema.Enums {
+		described[pgtypename.Declaration{Schema: enum.Schema, Name: enum.Name}] = true
+	}
+	for _, defined := range schemaext.DefinedTypes(schema.FeatureObjects) {
+		described[pgtypename.Declaration{Schema: defined.ID.Schema.Source, Name: defined.ID.Name.Source}] = true
+	}
+	for i := range schema.Tables {
+		for j := range schema.Tables[i].Columns {
+			column := &schema.Tables[i].Columns[j]
+			if column.DomainName == "" && strings.EqualFold(column.DataType, "USER-DEFINED") &&
+				described[pgtypename.Declaration{Schema: column.UDTSchema, Name: column.UDTName}] {
+				column.FormattedType = pgtypename.Spell(column.UDTSchema, column.UDTName)
+			}
+		}
+	}
 }
 
 // cockroachNextvalDefault is a nextval default as CockroachDB prints it: the

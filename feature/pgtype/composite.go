@@ -7,7 +7,7 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
-	"ptah.run/internal/pgtypealias"
+	"ptah.run/internal/pgtypename"
 )
 
 // DesiredComposite declares a composite type: an ordered list of named,
@@ -180,6 +180,14 @@ func validAttributes(attributes []Attribute) error {
 	return nil
 }
 
+// SameAttribute reports whether a declared attribute is the held one: the same
+// name in the same letter case, and the same type under every spelling
+// PostgreSQL reads as that type. A held type whose spelling names no schema is
+// in defaultSchema, or in a schema nothing says when that is empty.
+func SameAttribute(declared, held Attribute, defaultSchema string) bool {
+	return declared.Name == held.Name && pgtypename.Same(declared.Type, held.Type, defaultSchema)
+}
+
 // AttributeDelta returns the attributes to add and the names to drop that
 // take a composite type holding held to declared with ALTER TYPE, or nothing
 // when ALTER TYPE cannot reach the declared list. Names preserve catalog
@@ -195,15 +203,15 @@ func validAttributes(attributes []Attribute) error {
 // `cannot alter type "addr" because column "uses_addr.a" uses it`
 // (stokaro/ptah#1717). Lists that agree return nothing as well.
 func AttributeDelta(declared, held []Attribute) (added []Attribute, removed []string) {
-	declaredTypes := make(map[string]string, len(declared))
+	declaredByName := make(map[string]Attribute, len(declared))
 	declaredOrder := make([]string, 0, len(declared))
 	for _, attribute := range declared {
-		declaredTypes[attribute.Name] = pgtypealias.Canonical(attribute.Type)
+		declaredByName[attribute.Name] = attribute
 		declaredOrder = append(declaredOrder, attribute.Name)
 	}
-	heldTypes := make(map[string]string, len(held))
+	heldNames := make(map[string]bool, len(held))
 	for _, attribute := range held {
-		heldTypes[attribute.Name] = pgtypealias.Canonical(attribute.Type)
+		heldNames[attribute.Name] = true
 	}
 
 	// The list ALTER TYPE would leave behind: the attributes kept, in
@@ -211,18 +219,18 @@ func AttributeDelta(declared, held []Attribute) (added []Attribute, removed []st
 	reached := make([]string, 0, len(declared))
 	for _, attribute := range held {
 		name := attribute.Name
-		declaredType, kept := declaredTypes[name]
+		wanted, kept := declaredByName[name]
 		if !kept {
 			removed = append(removed, attribute.Name)
 			continue
 		}
-		if declaredType != heldTypes[name] {
+		if !SameAttribute(wanted, attribute, "") {
 			return nil, nil
 		}
 		reached = append(reached, name)
 	}
 	for _, attribute := range declared {
-		if _, kept := heldTypes[attribute.Name]; !kept {
+		if !heldNames[attribute.Name] {
 			added = append(added, attribute)
 			reached = append(reached, attribute.Name)
 		}

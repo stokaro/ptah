@@ -27,7 +27,7 @@ import (
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgsystemschema"
-	"ptah.run/internal/pgtypealias"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/planner/columnchange"
 	"ptah.run/internal/planner/featurehost"
 	"ptah.run/internal/planner/keyrelease"
@@ -1036,7 +1036,7 @@ func ownedSequenceTypeChange(table string, colDiff difftypes.ColumnDiff) (change
 	if len(colDiff.Changes) == 1 {
 		change = append(change, modifyColumnComment(table, colDiff))
 	}
-	return append(change, node), pgtypealias.IntegerWidens(before, after)
+	return append(change, node), pgtypename.IntegerWidens(before, after)
 }
 
 // sequenceGivingWayToIdentity names the removed sequence a column owns where the plan
@@ -1113,7 +1113,7 @@ func serialSequencePath(table, sequence string) string {
 // is restated alike, whether the schema still declares it or removes it here.
 func restatesDefault(colDiff difftypes.ColumnDiff) bool {
 	previous := previousColumnType(colDiff.Changes["type"])
-	if previous == "" || pgtypealias.Builtin(previous) {
+	if previous == "" || pgtypename.BuiltIn(previous) {
 		return false
 	}
 	return colDiff.Desired.DefaultSet || colDiff.Desired.Default != "" || colDiff.Desired.DefaultExpr != ""

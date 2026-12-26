@@ -15,7 +15,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgtype"
-	"ptah.run/internal/pgtypealias"
+	"ptah.run/internal/pgtypename"
 )
 
 // Service compares user types. Its zero value is ready for concurrent use.
@@ -125,7 +125,7 @@ func compare(request schemaext.ObjectComparisonRequest, pair pair, result *schem
 		count.Removed++
 	default:
 		count.Matched++
-		if change := difference(request.Capabilities, pair); change != nil {
+		if change := difference(request, pair); change != nil {
 			result.Changes = append(result.Changes, schemaext.ChangeRecord{Subject: pair.ref, Value: change})
 		}
 	}
@@ -169,10 +169,11 @@ func removal(pair pair) schemaext.ChangeValue {
 
 // difference is the change of a type both sides hold, or nil where they
 // agree.
-func difference(caps capability.Capabilities, pair pair) schemaext.ChangeValue {
+func difference(request schemaext.ObjectComparisonRequest, pair pair) schemaext.ChangeValue {
+	caps, defaultSchema := request.Capabilities, request.Identifiers.DefaultSchema
 	switch schemaext.Kind(pair.ref.Kind) {
 	case pgtype.DomainKind:
-		if differs := domainDifferences(caps, pair.desiredDomain, pair.observedDomain); len(differs) > 0 {
+		if differs := domainDifferences(caps, defaultSchema, pair.desiredDomain, pair.observedDomain); len(differs) > 0 {
 			return &pgtype.DomainChange{Before: pair.observedDomain, After: pair.desiredDomain, Differs: differs}
 		}
 	case pgtype.CompositeKind:
@@ -180,16 +181,18 @@ func difference(caps capability.Capabilities, pair pair) schemaext.ChangeValue {
 		var differs []string
 		var added []pgtype.Attribute
 		var removed []string
-		if !attributesEqual(declared.Attributes, held.Attributes) {
+		if !attributesEqual(declared.Attributes, held.Attributes, defaultSchema) {
 			differs = append(differs, pgtype.DiffAttributes)
-			added, removed = pgtype.AttributeDelta(declared.Attributes, held.Attributes)
+			if !retyped(declared.Attributes, held.Attributes, defaultSchema) {
+				added, removed = pgtype.AttributeDelta(declared.Attributes, held.Attributes)
+			}
 		}
 		differs = commentDifference(differs, caps, capability.TypeComments, declared.Comment, held.Comment)
 		if len(differs) > 0 {
 			return &pgtype.CompositeChange{Before: held, After: declared, Differs: differs, Added: added, Removed: removed}
 		}
 	default:
-		if differs := rangeDifferences(caps, pair.desiredRange, pair.observedRange); len(differs) > 0 {
+		if differs := rangeDifferences(caps, defaultSchema, pair.desiredRange, pair.observedRange); len(differs) > 0 {
 			return &pgtype.RangeChange{Before: pair.observedRange, After: pair.desiredRange, Differs: differs}
 		}
 	}
@@ -204,9 +207,9 @@ func difference(caps capability.Capabilities, pair pair) schemaext.ChangeValue {
 // no CHECK and no default is not read as a request to remove the ones the
 // catalog holds. Adopting Ptah over an existing database would otherwise drop
 // constraints nobody asked about.
-func domainDifferences(caps capability.Capabilities, declared *pgtype.DesiredDomain, held *pgtype.ObservedDomain) []string {
+func domainDifferences(caps capability.Capabilities, defaultSchema string, declared *pgtype.DesiredDomain, held *pgtype.ObservedDomain) []string {
 	var differs []string
-	if pgtypealias.Canonical(declared.BaseType) != pgtypealias.Canonical(held.BaseType) {
+	if !pgtypename.Same(declared.BaseType, held.BaseType, defaultSchema) {
 		differs = append(differs, pgtype.DiffBaseType)
 	}
 	if declared.NotNull != held.NotNull {
@@ -253,7 +256,9 @@ func checkMatches(declared string, held *pgtype.ObservedDomain) bool {
 }
 
 // rangeDifferences compares a range type's subtype, each optional attribute
-// the declaration states or clears, and its comment, sorted.
+// the declaration states or clears, and its comment, sorted. The server drops
+// the modifier of a subtype, so numeric(10) over a catalog that reports
+// numeric is the same range type.
 //
 // Optional attributes compare decoded PostgreSQL references, preserving quoted
 // case and schema qualifiers while resolving the implicit pg_catalog namespace. A declaration that
@@ -261,9 +266,9 @@ func checkMatches(declared string, held *pgtype.ObservedDomain) bool {
 // operator class, and a range carrying a SUBTYPE_DIFF its author never heard
 // of is not rebuilt without it. One the declaration clears differs from a
 // catalog that holds one (stokaro/ptah#2223).
-func rangeDifferences(caps capability.Capabilities, declared *pgtype.DesiredRange, held *pgtype.ObservedRange) []string {
+func rangeDifferences(caps capability.Capabilities, defaultSchema string, declared *pgtype.DesiredRange, held *pgtype.ObservedRange) []string {
 	var differs []string
-	if pgtypealias.Canonical(declared.Subtype) != pgtypealias.Canonical(held.Subtype) {
+	if !pgtypename.SameWithoutModifier(declared.Subtype, held.Subtype, defaultSchema) {
 		differs = append(differs, pgtype.DiffSubtype)
 	}
 	for _, attribute := range pgtype.RangeAttributes() {
@@ -271,7 +276,7 @@ func rangeDifferences(caps capability.Capabilities, declared *pgtype.DesiredRang
 		if stated == "" && !declared.Clears(attribute) {
 			continue
 		}
-		if pgtypealias.Reference(stated) != pgtypealias.Reference(held.Attribute(attribute)) {
+		if pgtypename.Reference(stated) != pgtypename.Reference(held.Attribute(attribute)) {
 			differs = append(differs, attribute)
 		}
 	}
@@ -294,9 +299,19 @@ func commentDifference(differs []string, caps capability.Capabilities, key capab
 
 // attributesEqual preserves attribute boundaries and catalog case. Quoted
 // names can contain spaces and commas, so joined text is not an identity.
-func attributesEqual(declared, held []pgtype.Attribute) bool {
+func attributesEqual(declared, held []pgtype.Attribute, defaultSchema string) bool {
 	return slices.EqualFunc(declared, held, func(a, b pgtype.Attribute) bool {
-		return a.Name == b.Name && pgtypealias.Canonical(a.Type) == pgtypealias.Canonical(b.Type)
+		return pgtype.SameAttribute(a, b, defaultSchema)
+	})
+}
+
+// retyped reports an attribute both lists hold that is no longer the same one,
+// which ALTER TYPE does not change on a type a column uses.
+func retyped(declared, held []pgtype.Attribute, defaultSchema string) bool {
+	return slices.ContainsFunc(declared, func(a pgtype.Attribute) bool {
+		return slices.ContainsFunc(held, func(b pgtype.Attribute) bool {
+			return a.Name == b.Name && !pgtype.SameAttribute(a, b, defaultSchema)
+		})
 	})
 }
 

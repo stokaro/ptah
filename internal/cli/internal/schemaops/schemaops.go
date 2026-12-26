@@ -25,6 +25,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/datamigrate"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
@@ -376,15 +377,11 @@ func FilterGeneratedTables(db *schemamodel.Database, ignoredTables []string) *sc
 		}
 		return true
 	})
-	ignoredEnumRefs := make(map[string]struct{})
+	var ignoredFields schemamodel.Database
 	filtered.Fields = keep(db.Fields, func(field schemamodel.Field) bool {
 		_, ignore := ignoredStructs[field.StructName]
 		if ignore {
-			// Record the type name unconditionally: keepGeneratedEnums
-			// intersects it with the declared enum names, so a type that names
-			// something else never matches. Enum identity is the declaration,
-			// not an "enum_" name prefix (stokaro/ptah#931 item 1).
-			ignoredEnumRefs[field.Type] = struct{}{}
+			ignoredFields.Fields = append(ignoredFields.Fields, field)
 		}
 		return !ignore
 	})
@@ -426,7 +423,10 @@ func FilterGeneratedTables(db *schemamodel.Database, ignoredTables []string) *sc
 	})
 	filtered.Dependencies = filterDependencies(db.Dependencies, ignored)
 	filtered.SelfReferencingForeignKeys = filterSelfReferencingForeignKeys(db.SelfReferencingForeignKeys, ignored)
-	filtered.Enums = keepGeneratedEnums(db.Enums, filtered.Fields, ignoredEnumRefs)
+	// An enum leaves with the ignored tables only where nothing that stays
+	// names it.
+	used, ignoredUse := declaredenum.Used(db.Enums, &filtered), declaredenum.Used(db.Enums, &ignoredFields)
+	filtered.Enums = declaredenum.Keep(db.Enums, func(i int) bool { return used[i] || !ignoredUse[i] })
 
 	return &filtered
 }
@@ -443,11 +443,11 @@ func FilterDatabaseTables(db *catalog.Database, ignoredTables []string) *catalog
 	}
 
 	filtered := *db
-	ignoredEnumRefs := make(map[string]struct{})
+	var ignoredTablesRead catalog.Database
 	filtered.Tables = keep(db.Tables, func(table catalog.Table) bool {
 		ignore := isIgnoredTable(ignored, table.QualifiedName(), table.Name)
 		if ignore {
-			addDatabaseEnumRefs(ignoredEnumRefs, table.Columns)
+			ignoredTablesRead.Tables = append(ignoredTablesRead.Tables, table)
 		}
 		return !ignore
 	})
@@ -461,7 +461,8 @@ func FilterDatabaseTables(db *catalog.Database, ignoredTables []string) *catalog
 		return !isIgnoredTable(ignored, policy.Table)
 	})
 	filtered.FeatureObjects = withoutIgnoredChildren(db.FeatureObjects, ignored)
-	filtered.Enums = keepDatabaseEnums(db.Enums, filtered.Tables, ignoredEnumRefs)
+	used, ignoredUse := declaredenum.UsedByCatalog(db.Enums, &filtered), declaredenum.UsedByCatalog(db.Enums, &ignoredTablesRead)
+	filtered.Enums = declaredenum.Keep(db.Enums, func(i int) bool { return used[i] || !ignoredUse[i] })
 
 	return &filtered
 }
@@ -546,67 +547,4 @@ func filterSelfReferencingForeignKeys(
 		out[table] = refs
 	}
 	return out
-}
-
-func keepGeneratedEnums(enums []schemamodel.Enum, fields []schemamodel.Field, ignoredEnumRefs map[string]struct{}) []schemamodel.Enum {
-	// Every field type is a candidate reference; the keep below intersects them
-	// with the names the schema actually declares as enums. Restricting this to
-	// types spelled "enum_*" made an ignored table drop an enum that a kept
-	// table still referenced (stokaro/ptah#931 item 1).
-	referenced := make(map[string]struct{})
-	for _, field := range fields {
-		referenced[field.Type] = struct{}{}
-	}
-	return keep(enums, func(enum schemamodel.Enum) bool {
-		if _, stillReferenced := referenced[enum.Name]; stillReferenced {
-			return true
-		}
-		_, wasIgnored := ignoredEnumRefs[enum.Name]
-		return !wasIgnored
-	})
-}
-
-func keepDatabaseEnums(
-	enums []catalog.Enum,
-	tables []catalog.Table,
-	ignoredEnumRefs map[string]struct{},
-) []catalog.Enum {
-	referenced := make(map[string]struct{})
-	for _, table := range tables {
-		addDatabaseEnumRefs(referenced, table.Columns)
-	}
-	return keep(enums, func(enum catalog.Enum) bool {
-		if _, stillReferenced := referenced[enum.Name]; stillReferenced {
-			return true
-		}
-		_, wasIgnored := ignoredEnumRefs[enum.Name]
-		return !wasIgnored
-	})
-}
-
-func addDatabaseEnumRefs(out map[string]struct{}, columns []catalog.Column) {
-	for _, column := range columns {
-		ref, ok := databaseEnumRef(column)
-		if ok {
-			out[ref] = struct{}{}
-		}
-	}
-}
-
-func databaseEnumRef(column catalog.Column) (string, bool) {
-	if column.UDTName == "" {
-		return "", false
-	}
-
-	switch strings.ToUpper(column.DataType) {
-	case "USER-DEFINED":
-		return column.UDTName, true
-	case "ARRAY":
-		ref := strings.TrimPrefix(column.UDTName, "_")
-		return ref, ref != ""
-	case "":
-		return column.UDTName, true
-	default:
-		return "", false
-	}
 }

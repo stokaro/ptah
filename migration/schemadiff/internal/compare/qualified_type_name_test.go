@@ -40,6 +40,12 @@ func TestQualifiedTypeName_NamesTheReportedType(t *testing.T) {
 		{name: "quoted parts", declared: `"s"."mood"`, reported: "s.mood"},
 		{name: "an array", declared: `"s_types".mood[]`, reported: "s_types.mood[]"},
 		{name: "unquoted case folds", declared: "S.Mood", reported: "mood", reportedSchema: "s"},
+		{name: "a name that needs quotes", declared: `"Mood"`, reported: `"Mood"`, reportedSchema: "public"},
+		{name: "a schema that needs quotes", declared: `"App"."Mood"[]`, reported: `"App"."Mood"[]`},
+		{name: "array bounds", declared: "s.mood[3][]", reported: "s.mood[]"},
+		{name: "white space in a modifier", declared: "ext.vector( 3 )", reported: "ext.vector(3)"},
+		{name: "the default schema written out", declared: "public.mood", reported: "mood"},
+		{name: "a built-in type by its schema", declared: "pg_catalog.int4", reported: "integer"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -62,6 +68,10 @@ func TestQualifiedTypeName_ADifferentTypeStillPlans(t *testing.T) {
 		{name: "a schema nothing reports", declared: "a.mood", reported: "mood"},
 		{name: "another name", declared: "s.mood", reported: "s.feeling"},
 		{name: "an array against its element", declared: "s.mood[]", reported: "s.mood"},
+		{name: "another letter case", declared: "mood", reported: `"Mood"`},
+		{name: "a schema of another letter case", declared: "app.mood", reported: `"App".mood`},
+		{name: "another letter case in an array", declared: "mood[]", reported: `"Mood"[]`},
+		{name: "another modifier", declared: "ext.vector(4)", reported: "ext.vector(3)"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

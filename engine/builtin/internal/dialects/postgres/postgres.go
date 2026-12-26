@@ -25,7 +25,7 @@ import (
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/pgcollation"
 	"ptah.run/internal/pgname"
-	"ptah.run/internal/pgtypealias"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/rlspolicy"
 	"ptah.run/internal/rolepassword"
@@ -1764,7 +1764,7 @@ func (r *Renderer) renderAddColumnClause(table string, op *ast.AddColumnOperatio
 	line = strings.TrimPrefix(line, "  ")
 	if addColumnNeedsRowValue(column) {
 		name, relation := commentFragment(r.escapeIdentifier(column.Name)), commentFragment(r.escapeQualifiedIdentifier(table))
-		if column.EnumType || pgtypealias.Builtin(column.Type) {
+		if column.EnumType || pgtypename.BuiltIn(column.Type) {
 			r.w.WriteLinef("-- %s: ADD COLUMN %s fails if %s holds any row; the column is NOT NULL and declares no default to fill it with.",
 				r.dialectUpper, name, relation)
 		} else {

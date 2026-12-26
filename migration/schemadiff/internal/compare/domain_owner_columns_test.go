@@ -22,7 +22,8 @@ import (
 // When the owner's object puts its status in schema other, the bare
 // reference means that one, which is a change. The control shows the same
 // comparison without a declaration, which leaves the bare reference to the
-// name.
+// name. A composite type is a type of that name as much as a domain is, and
+// the rendered column names it, so it resolves the reference the same way.
 func TestTableColumnsWithSemantics_ResolvesADomainAnOwnerDefines(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -33,8 +34,9 @@ func TestTableColumnsWithSemantics_ResolvesADomainAnOwnerDefines(t *testing.T) {
 			objects:    []schemaext.Object{definedtypetest.Object(objectidentity.KindDomain, "other", "status", "text")},
 			wantChange: []string{"status -> status"}},
 		{name: "control: no declaration"},
-		{name: "an owner's composite type of the same name is no domain",
-			objects: []schemaext.Object{definedtypetest.Object(objectidentity.KindComposite, "other", "status", "text")}},
+		{name: "an owner's composite type in another schema",
+			objects:    []schemaext.Object{definedtypetest.Object(objectidentity.KindComposite, "other", "status", "text")},
+			wantChange: []string{"status -> status"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

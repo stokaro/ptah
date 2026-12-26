@@ -90,7 +90,7 @@ func columnServiceRequest(desired *schemamodel.Database, current *catalog.Databa
 	for _, table := range current.Tables {
 		observed[tableMapIdentity(table.Schema, table.Name, target, semantics)] = table
 	}
-	domains := desiredDomainIdentities(desired, semantics)
+	types := desiredTypesOf(desired, semantics)
 	for _, table := range desired.Tables {
 		identity := tableMapIdentity(table.Schema, table.Name, target, semantics)
 		held, found := observed[identity]
@@ -115,7 +115,7 @@ func columnServiceRequest(desired *schemamodel.Database, current *catalog.Databa
 			}
 			pair := schemacomparison.ColumnPair{Desired: builder.ColumnParts(table.Schema, table.Name, field.Name), Current: builder.ColumnParts(held.Schema, held.Name, column.Name),
 				Aspects: []schemacomparison.ColumnAspect{schemacomparison.ColumnDefault, schemacomparison.ColumnNullability}}
-			if columnTypeOwned(field, column, target, domains, caps) {
+			if columnTypeOwned(field, column, target, types, caps) {
 				pair.Aspects = append(pair.Aspects, schemacomparison.ColumnType)
 			}
 			if caps.Has(capability.SerialSequenceOptions) {
@@ -151,27 +151,30 @@ func tableDefinesColumns(desired, current schemaext.Facets) bool {
 
 // columnTypeOwned and columnTypeChange share this decision so a provider never
 // receives a type aspect that the common domain owner will also interpret.
-func columnTypeOwned(desired schemamodel.Field, current catalog.Column, target string, domains map[string]domainIdentity, caps capability.Capabilities) bool {
+func columnTypeOwned(desired schemamodel.Field, current catalog.Column, target string, types desiredTypes, caps capability.Capabilities) bool {
 	// A formatted built-in type is not domain evidence on a target without
 	// domains. Its registered owner decides type equivalence.
 	if !caps.Has(capability.DomainTypes) {
 		return true
 	}
-	_, owned := commonColumnTypeChange(desired, current, current.RawType(), target, domains)
+	_, owned := commonColumnTypeChange(desired, current, current.RawType(), target, types)
 	return !owned
 }
 
-func commonColumnTypeChange(desired schemamodel.Field, current catalog.Column, currentType, target string, domains map[string]domainIdentity) (string, bool) {
+// commonColumnTypeChange compares the type of a column by the identity of a
+// created type, and answers false where a created type does not decide it: the
+// type is then compared as the target's rules compare a built-in one.
+func commonColumnTypeChange(desired schemamodel.Field, current catalog.Column, currentType, target string, types desiredTypes) (string, bool) {
+	if comparisonOf(target).QualifiedTypeNames {
+		return createdTypeChange(desired, current, currentType, types)
+	}
 	held, currentDomain := dbColumnDomainIdentity(current)
-	declared, desiredDomain := desiredColumnDomainIdentity(desired.Type, domains, target)
+	declared, desiredDomain := desiredColumnDomainIdentity(desired.Type, types.domains)
 	if currentDomain || desiredDomain {
 		if currentDomain && domainIdentitiesMatch(held, declared) {
 			return "", true
 		}
 		return fmt.Sprintf("%s -> %s", currentType, strings.TrimSpace(desired.Type)), true
-	}
-	if sameQualifiedTypeName(desired.Type, currentType, current.UDTSchema, target) {
-		return "", true
 	}
 	return "", false
 }

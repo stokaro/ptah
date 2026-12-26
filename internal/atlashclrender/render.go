@@ -21,9 +21,11 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/pgindexstorage"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlitekey"
 	"ptah.run/internal/tableref"
@@ -1756,23 +1758,20 @@ func (r *renderer) enumTypeRef(typeName string) (string, bool) {
 
 // referencedEnum finds the enum a column's type names.
 //
-// A catalog read reports an ambiguous enum type qualified (`other.mood`) and an
-// unambiguous one bare (`mood`), and a hand-written document can spell either,
-// so both are looked up. The qualified match is tried first: a bare match would
-// otherwise pick whichever same-named enum came first in the slice, which is the
-// silent wrong-schema attribution stokaro/ptah#1276 is about.
+// The type is SQL text: `mood`, `other.mood`, or `"Mood"` where the name needs
+// quotes, and [declaredenum.Enums] reads it. A bare name that enums of two
+// schemas share names neither, which is what keeps the reference out of the
+// wrong schema (stokaro/ptah#1276). An array of an enum is no reference: the
+// document has no spelling for one but sql().
 func (r *renderer) referencedEnum(name string) (schemamodel.Enum, bool) {
-	for _, enum := range r.db.Enums {
-		if enum.QualifiedName() == name {
-			return enum, true
-		}
+	if ref, ok := pgtypename.Parse(name); ok && ref.Array {
+		return schemamodel.Enum{}, false
 	}
-	for _, enum := range r.db.Enums {
-		if enum.Name == name && !r.enumNameIsAmbiguous(name) {
-			return enum, true
-		}
+	enum := declaredenum.Of(r.db.Enums).Named(schemamodel.Field{Type: name})
+	if enum == nil {
+		return schemamodel.Enum{}, false
 	}
-	return schemamodel.Enum{}, false
+	return *enum, true
 }
 
 func typeExpr(value string) string {
