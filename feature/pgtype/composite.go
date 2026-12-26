@@ -57,6 +57,16 @@ func (v *ObservedComposite) DefinedType(ref objectidentity.ID) schemaext.Defined
 	return definedType(ref, attributeTypes(v.Attributes)...)
 }
 
+// WithReferences returns an independent copy of the declaration with the type
+// of each attribute replaced by respell's answer for it.
+func (v *DesiredComposite) WithReferences(respell func(string) string) schemaext.Value {
+	copied := v.Copy()
+	for i := range copied.Attributes {
+		copied.Attributes[i].Type = respell(copied.Attributes[i].Type)
+	}
+	return copied
+}
+
 func attributeTypes(attributes []Attribute) []string {
 	types := make([]string, 0, len(attributes))
 	for _, attribute := range attributes {

@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/tableref"
 )
 
@@ -23,9 +24,12 @@ import (
 // any schema: the session that runs it decides. An HCL document states the
 // schema of every table, and only this takes it off.
 //
-// A column type that has the name of a built-in type keeps its schema, because
-// without it the name means the built-in type. Bodies, expressions and
-// defaults are SQL text and keep the names they were written with.
+// The names of types go too, in a column, in the definition of another type and
+// in the signature of a routine. A type that has the name of a built-in type
+// keeps its schema where it is declared and in every reference, because without
+// it the name means the built-in type.
+// Bodies, expressions and defaults are SQL text and keep the names they were
+// written with.
 func WithoutSchema(database *schemamodel.Database, schema, targetPlatform string) (*schemamodel.Database, error) {
 	if database == nil || strings.TrimSpace(schema) == "" {
 		return database, nil
@@ -44,6 +48,13 @@ func WithoutSchema(database *schemamodel.Database, schema, targetPlatform string
 		return owner
 	}
 
+	typeName := func(written string) string {
+		if bare := name(written); !storedNameIsBuiltInType(bare, targetPlatform) {
+			return bare
+		}
+		return written
+	}
+
 	unplaced.Tables = slices.Clone(database.Tables)
 	for i := range unplaced.Tables {
 		table := &unplaced.Tables[i]
@@ -56,12 +67,20 @@ func WithoutSchema(database *schemamodel.Database, schema, targetPlatform string
 		sequence.Schema, sequence.Name = owner(sequence.Schema), name(sequence.Name)
 		return sequence
 	})
+	enums := make(map[string]string, len(database.Enums))
 	unplaced.Enums = mapSlice(database.Enums, func(enum schemamodel.Enum) schemamodel.Enum {
-		enum.Schema, enum.Name = owner(enum.Schema), name(enum.Name)
+		written := enum.Name
+		if !storedNameIsBuiltInType(enum.Name, targetPlatform) {
+			enum.Schema = owner(enum.Schema)
+		}
+		enum.Name = typeName(enum.Name)
+		enums[written] = enum.Name
 		return enum
 	})
 	unplaced.Functions = mapSlice(database.Functions, func(function schemamodel.Function) schemamodel.Function {
 		function.Name = name(function.Name)
+		function.Parameters = unplacedTypes(function.Parameters, schema, targetPlatform)
+		function.Returns = unplacedTypes(function.Returns, schema, targetPlatform)
 		return function
 	})
 	unplaced.Views = mapSlice(database.Views, func(view schemamodel.View) schemamodel.View {
@@ -79,10 +98,16 @@ func WithoutSchema(database *schemamodel.Database, schema, targetPlatform string
 	routine := func(reference string) string { return placedReference(reference, name) }
 	placeReferences(&unplaced, referenceMaps{
 		relation: name, sequence: name, routine: routine, anyDeclared: routine,
-		database: unchanged, object: name,
+		database: unchanged, object: typeName,
 	})
 	unplaced.Fields = mapSlice(unplaced.Fields, func(field schemamodel.Field) schemamodel.Field {
-		field.Type = unplacedType(field.Type, schema, targetPlatform)
+		// A column of an enum spells its type as the declaration names the
+		// enum, which need not be SQL, and a renderer finds the enum by that.
+		if enum, ok := enums[field.Type]; ok {
+			field.Type = enum
+			return field
+		}
+		field.Type = unplacedTypes(field.Type, schema, targetPlatform)
 		return field
 	})
 	return &unplaced, nil
@@ -98,15 +123,30 @@ func unplacedName(name, schema string) string {
 	return tableref.Canonical("", ref.Name)
 }
 
-// unplacedType is a column type, or an array of one, without schema when it
-// names a type of schema.
-func unplacedType(columnType, schema, targetPlatform string) string {
-	name, brackets := splitArraySuffix(strings.TrimSpace(columnType))
-	bare := unplacedName(name, schema)
-	if bare == name || NamesBuiltInType(targetPlatform, bare) {
-		return columnType
-	}
-	return bare + brackets
+// storedNameIsBuiltInType reports whether a type stored under name means a
+// built-in type once no schema stands in front of it. The search path of a
+// session finds the built-in type money before any other, quoted or not.
+func storedNameIsBuiltInType(name, targetPlatform string) bool {
+	return NamesBuiltInType(targetPlatform, tableref.CanonicalExact("", name))
+}
+
+// unplacedTypes is SQL text that names data types, a column type or the
+// parameters of a routine, with each type of schema named without it. The rest
+// of the text stays as written, so a name keeps the quotes that hold its case:
+// app."Amount" becomes "Amount", since a bare Amount names the type amount.
+func unplacedTypes(text, schema, targetPlatform string) string {
+	return sqlqualifier.ExpressionExcept(text, targetPlatform, schema, func(name string) bool {
+		return NamesBuiltInType(targetPlatform, name)
+	})
+}
+
+// referrer is implemented by the value of a feature object whose definition
+// names other objects as SQL text, such as a composite type, whose attributes
+// have types.
+type referrer interface {
+	// WithReferences returns an independent copy of the value with each name
+	// it refers to replaced by respell's answer for it.
+	WithReferences(respell func(string) string) schemaext.Value
 }
 
 // unplacedTableParent is facets with the parent a value names in schema named
@@ -133,8 +173,10 @@ func unplacedTableParent(facets schemaext.Facets, schema string) (schemaext.Face
 
 // unplacedFeatureObjects is objects with every identity in schema left to the
 // target's default schema instead, as a source that names no schema leaves it;
-// the comparison binds it to the schema of the connection. The value keeps what
-// the source wrote, as [placedFeatureObjects] leaves it.
+// the comparison binds it to the schema of the connection. The types and the
+// functions a value names lose schema as the type of a column does, and the
+// rest of the value keeps what the source wrote, as [placedFeatureObjects]
+// leaves it.
 func unplacedFeatureObjects(objects schemaext.Objects, schema, targetPlatform string) (schemaext.Objects, error) {
 	if objects.IsZero() {
 		return objects, nil
@@ -145,8 +187,15 @@ func unplacedFeatureObjects(objects schemaext.Objects, schema, targetPlatform st
 	}
 	part := objectidentity.NewBuilder(identifier.ForDialect(targetPlatform)).TableParts("", "unplaced").Schema
 	for i := range all {
-		if all[i].Ref.Schema.Authored() == schema {
+		_, isType := all[i].Value.(schemaext.TypeDefiner)
+		staysNamed := isType && storedNameIsBuiltInType(all[i].Ref.Name.Source, targetPlatform)
+		if all[i].Ref.Schema.Authored() == schema && !staysNamed {
 			all[i].Ref.Schema = part
+		}
+		if value, ok := all[i].Value.(referrer); ok {
+			all[i].Value = value.WithReferences(func(name string) string {
+				return unplacedTypes(name, schema, targetPlatform)
+			})
 		}
 	}
 	unplaced, err := schemaext.NewObjects(all...)
