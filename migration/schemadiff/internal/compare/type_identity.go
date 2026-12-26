@@ -91,9 +91,9 @@ func typeOfAnotherSchema(declared string, current catalog.Column, currentType st
 // type is a built-in one.
 //
 // information_schema names a domain in domain_name and any other created type
-// in udt_name, each with its schema, and those are the catalog's names. The
-// type of an array column, of a type with a modifier, and of a column a
-// document describes is SQL text, read as PostgreSQL reads it.
+// in udt_name, each with its schema, and those are the catalog's names: a dot in
+// one is part of it. The type of an array column, of a type with a modifier, and
+// of a column a document describes is SQL text, read as PostgreSQL reads it.
 func heldTypeRef(current catalog.Column, currentType string) (pgtypename.Ref, bool) {
 	spelled, parsed := pgtypename.Parse(currentType)
 	if current.DomainName != "" {
@@ -103,7 +103,7 @@ func heldTypeRef(current catalog.Column, currentType string) (pgtypename.Ref, bo
 		}
 		return pgtypename.Ref{Schema: schema, Name: current.DomainName}, true
 	}
-	if current.FormattedType == "" && current.ColumnType == "" && strings.EqualFold(current.DataType, "USER-DEFINED") && current.UDTName != "" {
+	if namedApart(current, currentType) {
 		return pgtypename.Ref{Schema: current.UDTSchema, Name: current.UDTName}, true
 	}
 	if !parsed || pgtypename.BuiltIn(currentType) {
@@ -113,6 +113,17 @@ func heldTypeRef(current catalog.Column, currentType string) (pgtypename.Ref, bo
 		spelled.Schema = current.UDTSchema
 	}
 	return spelled, true
+}
+
+// namedApart reports whether current gives a created type by the catalog's name
+// alone, beside the schema or as the kind information_schema gives such a type.
+func namedApart(current catalog.Column, currentType string) bool {
+	if current.FormattedType != "" || current.ColumnType != "" || current.UDTName == "" {
+		return false
+	}
+	return strings.EqualFold(current.DataType, "USER-DEFINED") ||
+		current.UDTSchema != "" && current.UDTSchema != "pg_catalog" && strings.TrimSpace(currentType) == current.UDTName &&
+			!strings.ContainsAny(current.UDTName, `"[(`)
 }
 
 // wantedTypeRef is the created type a desired column names, the zero value

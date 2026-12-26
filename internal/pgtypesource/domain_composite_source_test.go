@@ -310,7 +310,7 @@ func TestDomainCheckName_FailurePath(t *testing.T) {
 		read, err := atlashcl.ParseWithOptions(t.Context(), []byte("domain \"d\" {\n  type = integer\n  check_name = \"positive\"\n}\n"),
 			"type.hcl", atlashcl.Options{HCL: runtime.HCL()})
 		c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
-		c.Assert(err, qt.ErrorMatches, `(?s).*a domain CHECK name requires a CHECK.*`)
+		c.Assert(err, qt.ErrorMatches, `(?s).*a domain CHECK has an expression.*`)
 		c.Assert(read, qt.IsNil)
 	})
 	t.Run("Go annotations", func(t *testing.T) {
@@ -318,7 +318,7 @@ func TestDomainCheckName_FailurePath(t *testing.T) {
 		read, err := goschema.ParseSource(runtime.Annotations(), "fixture.go",
 			"package fixture\n\n//ptah:schema:domain name=\"d\" type=\"integer\" check_name=\"positive\"\ntype D struct{}\n")
 		c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
-		c.Assert(err, qt.ErrorMatches, `(?s).*a domain CHECK name requires a CHECK on //ptah:schema:domain at D.*`)
+		c.Assert(err, qt.ErrorMatches, `(?s).*a domain CHECK has an expression on //ptah:schema:domain at D.*`)
 		c.Assert(read.FeatureObjects.Refs(), qt.HasLen, 0)
 	})
 }

@@ -29,7 +29,7 @@ func domainColumnTableDiffs(column catalog.Column, desiredType string, desiredDo
 	objects := make([]schemaext.Object, 0, len(desiredDomains))
 	for _, domain := range desiredDomains {
 		objects = append(objects, schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, domain.Schema, domain.Name),
-			Value: &pgtype.DesiredDomain{BaseType: domain.BaseType, Checks: []pgtype.DomainCheck{{Expression: domain.Check}}}})
+			Value: &pgtype.DesiredDomain{BaseType: domain.BaseType, Checks: domain.Checks}})
 	}
 	desired := &schemamodel.Database{
 		Tables:         []schemamodel.Table{{StructName: "T", Name: "t"}},
@@ -41,7 +41,10 @@ func domainColumnTableDiffs(column catalog.Column, desiredType string, desiredDo
 
 // domainDecl is a domain the desired schema declares, which the PostgreSQL
 // type owner holds.
-type domainDecl struct{ Name, Schema, BaseType, Check string }
+type domainDecl struct {
+	Name, Schema, BaseType string
+	Checks                 []pgtype.DomainCheck
+}
 
 // TestCompareWithDialect_PostgresDomainColumnIdentityReportsAChange pins how a
 // column typed by a PostgreSQL domain is compared: by the domain's IDENTITY,
@@ -200,7 +203,7 @@ func TestCompareWithDialect_PostgresDomainColumnIdentityReportsAChange(t *testin
 			name:           "a plain column against a desired domain is a change",
 			column:         catalog.Column{Name: "a", DataType: "integer", UDTName: "int4", IsNullable: "NO"},
 			desiredType:    "waypoint",
-			desiredDomains: []domainDecl{{Name: "waypoint", BaseType: "INTEGER", Check: "VALUE > 0"}},
+			desiredDomains: []domainDecl{{Name: "waypoint", BaseType: "INTEGER", Checks: []pgtype.DomainCheck{{Expression: "VALUE > 0"}}}},
 			wantChange:     "int4 -> waypoint",
 		},
 	}
@@ -296,7 +299,7 @@ func TestCompareWithDialect_PostgresDomainColumnIdentityReportsNoChange(t *testi
 			name:           "a domain declared on both sides is not a change",
 			column:         catalog.Column{Name: "a", DataType: "integer", UDTName: "int4", FormattedType: "waypoint", DomainName: "waypoint", IsNullable: "NO"},
 			desiredType:    "waypoint",
-			desiredDomains: []domainDecl{{Name: "waypoint", BaseType: "INTEGER", Check: "VALUE > 0"}},
+			desiredDomains: []domainDecl{{Name: "waypoint", BaseType: "INTEGER", Checks: []pgtype.DomainCheck{{Expression: "VALUE > 0"}}}},
 		},
 	}
 

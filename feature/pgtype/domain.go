@@ -315,7 +315,7 @@ func validDeclaredChecks(checks []DomainCheck) error {
 	names := make(map[string]bool, len(checks))
 	for _, check := range checks {
 		if strings.TrimSpace(check.Expression) == "" {
-			return fmt.Errorf("%w: a domain CHECK name requires a CHECK", schemaext.ErrInvalidValue)
+			return fmt.Errorf("%w: a domain CHECK has an expression", schemaext.ErrInvalidValue)
 		}
 		if check.Name != "" && names[check.Name] {
 			return fmt.Errorf("%w: two CHECK constraints of a domain are named %q", schemaext.ErrInvalidValue, check.Name)
