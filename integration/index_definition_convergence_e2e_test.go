@@ -53,6 +53,15 @@ var convergentIndexes = []struct{ name, schema string }{
 			"CREATE UNIQUE INDEX of_constant ON t ((true));\n",
 	},
 	{
+		name: "keys that state more than their column",
+		schema: "CREATE TABLE t (id int, u int, v int, w int, x int,\n" +
+			"  CONSTRAINT t_pkey PRIMARY KEY (id) INCLUDE (v),\n" +
+			"  CONSTRAINT t_u_key UNIQUE (u) INCLUDE (v),\n" +
+			"  CONSTRAINT w UNIQUE (w) INCLUDE (v),\n" +
+			"  CONSTRAINT t_x_key UNIQUE NULLS NOT DISTINCT (x) INCLUDE (v));\n" +
+			"CREATE TABLE c (id int PRIMARY KEY, u int REFERENCES t (u));\n",
+	},
+	{
 		name: "storage parameters",
 		schema: "CREATE TABLE t (a int, b text, c tsvector);\n" +
 			"CREATE INDEX filled ON t (a) WITH (deduplicate_items = off, fillfactor = 70);\n" +
@@ -76,8 +85,9 @@ var convergentIndexes = []struct{ name, schema string }{
 }
 
 // TestAnUnchangedIndexPlansNothingE2E loads each file into a database, plans the
-// file against it, which finds nothing to do, and copies the database through
-// the SQL its inspection writes: the copy has the same indexes and constraints.
+// file against it and the database against itself, which finds nothing to do,
+// and copies the database through the SQL its inspection writes: the copy has
+// the same indexes and constraints.
 func TestAnUnchangedIndexPlansNothingE2E(t *testing.T) {
 	for _, row := range convergentIndexes {
 		t.Run(row.name, func(t *testing.T) {
@@ -87,8 +97,10 @@ func TestAnUnchangedIndexPlansNothingE2E(t *testing.T) {
 			c.Assert(os.WriteFile(file, []byte(row.schema), 0o600), qt.IsNil)
 
 			planned := runPtahIn(c, "schema", "apply", "--db-url", held, "--schema-file", file, "--dry-run")
+			itself := runPtahIn(c, "schema", "diff", "--from", held, "--to", held)
 			inspected := runPtahIn(c, "schema", "inspect", "--db-url", held, "--format", "sql")
 
+			c.Assert(itself.Stdout, qt.Equals, "Schemas are synced, no changes to be made.\n", historyComment(itself))
 			c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
 			c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(planned))
 			c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
@@ -97,6 +109,22 @@ func TestAnUnchangedIndexPlansNothingE2E(t *testing.T) {
 				includeChildFixture{database: held}.read(c, indexDefinitions))
 		})
 	}
+}
+
+// TestAGoModelKeepsThePayloadOfAKeyE2E writes Go models for a database whose
+// primary key and UNIQUE have an INCLUDE list, and plans them against the same
+// database: a plan here would drop the lists.
+func TestAGoModelKeepsThePayloadOfAKeyE2E(t *testing.T) {
+	c := qt.New(t)
+	held := databaseBuiltFrom(c, "CREATE TABLE t (id int, u int, v int, PRIMARY KEY (id) INCLUDE (v), UNIQUE (u) INCLUDE (v));\n")
+	models := filepath.Join(c.TempDir(), "models")
+
+	introspected := runPtahIn(c, "introspect", "--db-url", held, "--out", models, "--package", "models")
+	planned := runPtahIn(c, "schema", "apply", "--db-url", held, "--root-dir", models, "--dry-run")
+
+	c.Assert(introspected.ExitCode, qt.Equals, 0, historyComment(introspected))
+	c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+	c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(planned))
 }
 
 // TestAnInspectedHCLPlansNothingE2E writes each database as HCL, which has no
