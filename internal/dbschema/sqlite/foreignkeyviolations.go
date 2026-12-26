@@ -15,8 +15,9 @@ import (
 // parent from the ones that had none before it.
 type foreignKeyViolations struct {
 	rows []violatingRows
-	// unchecked holds, by table, the error SQLite answers when a foreign key
-	// of the table names columns that are no key of the referenced table.
+	// unchecked holds, by child table and columns, the error SQLite answers
+	// for a foreign key that names columns which are no key of the parent. The
+	// other foreign keys of the table are checked.
 	unchecked map[string]string
 }
 
@@ -41,16 +42,13 @@ func readForeignKeyViolations(ctx context.Context, q dbreset.Querier, schema str
 		children = append(children, key.child)
 	}
 	for _, child := range slices.Compact(children) {
-		violated, err := queryStrings(ctx, q, `SELECT DISTINCT fkid FROM pragma_foreign_key_check(?, ?)`, child, schema)
-		switch {
-		case err != nil && strings.Contains(err.Error(), "foreign key mismatch"):
-			found.unchecked[sqliteNames.TableIdentityKey(child)] = err.Error()
-			continue
-		case err != nil:
+		violated, err := declared.violatedKeys(ctx, q, child)
+		if err != nil {
 			return foreignKeyViolations{}, fmt.Errorf("sqlite: check foreign keys of %s: %w", child, err)
 		}
-		for _, key := range declared.keys {
-			if key.child != child || !slices.Contains(violated, fmt.Sprint(key.index)) {
+		for _, key := range violated {
+			if key.mismatched {
+				found.unchecked[sqliteNames.TableIdentityKey(child+"\x00"+strings.Join(key.from, "\x00"))] = key.mismatch()
 				continue
 			}
 			rows, err := declared.readViolatingRows(ctx, q, key)
@@ -61,6 +59,28 @@ func readForeignKeyViolations(ctx context.Context, q dbreset.Querier, schema str
 		}
 	}
 	return found, nil
+}
+
+// violatedKeys returns the foreign keys of child that a row violates or can
+// violate. SQLite checks none of them when one is mismatched, and names only
+// the first such key, so then that is each of them.
+func (f *foreignKeyCatalog) violatedKeys(ctx context.Context, q dbreset.Querier, child string) ([]foreignKey, error) {
+	keys := slices.DeleteFunc(slices.Clone(f.keys), func(key foreignKey) bool { return key.child != child })
+	violated, err := queryStrings(ctx, q, `SELECT DISTINCT fkid FROM pragma_foreign_key_check(?, ?)`, child, f.schema)
+	if err != nil && strings.Contains(err.Error(), "foreign key mismatch") {
+		for index := range keys {
+			// An index that compares by another collation than its column is no
+			// key for a foreign key, and only this error tells.
+			keys[index].mismatched = keys[index].mismatched || strings.Contains(err.Error(), keys[index].mismatch())
+		}
+		return keys, nil
+	}
+	return slices.DeleteFunc(keys, func(key foreignKey) bool { return !slices.Contains(violated, fmt.Sprint(key.index)) }), err
+}
+
+// mismatch is the error SQLite answers for a mismatched key.
+func (k foreignKey) mismatch() string {
+	return "foreign key mismatch - " + quoted(k.child) + " referencing " + quoted(k.parent)
 }
 
 // readViolatingRows counts the rows that violate key by the key they store,

@@ -46,9 +46,6 @@ func TestTransactionRefusesAStatementThatLeavesItsChildren_FailurePath(t *testin
 		`UPDATE "main"."Parent" SET a = '', "U" = 'z' WHERE id = 1`,
 		`INSERT INTO parent VALUES (1, 'q', '') ON CONFLICT (id) DO UPDATE SET id = 9`,
 		`DELETE FROM parent WHERE id = 1`,
-		`REPLACE INTO parent VALUES (3, 'x', '')`,
-		`INSERT OR REPLACE INTO parent VALUES (3, 'x', '')`,
-		`UPDATE OR REPLACE parent SET u = 'x' WHERE id = 2`,
 		`WITH gone (id) AS (SELECT 1) DELETE FROM parent WHERE id IN (SELECT id FROM gone)`,
 		`INSERT INTO removed VALUES (1)`,
 	} {
@@ -99,7 +96,8 @@ func TestTransactionTakesAStatementThatKeepsTheKeys_HappyPath(t *testing.T) {
 			name: "no referenced key changes", want: seededKeys,
 			statements: []string{
 				`UPDATE parent SET a = 'id'`, `INSERT INTO parent VALUES (3, 'z', '')`, `UPDATE parent SET id = id`,
-				`REPLACE INTO parent VALUES (1, 'x', 'new')`, `DELETE FROM parent WHERE id = 3`, pragmaOff, pragmaOn,
+				`INSERT INTO parent VALUES (1, 'x', 'new') ON CONFLICT (id) DO UPDATE SET a = excluded.a`,
+				`DELETE FROM parent WHERE id = 3`, pragmaOff, pragmaOn,
 			},
 		},
 		{
@@ -204,9 +202,23 @@ func TestTransactionRefusesOneMoreRowWithoutItsParent_FailurePath(t *testing.T) 
 		{statement: `UPDATE plain SET parent_id = 78 WHERE parent_id = 77`, want: `2 row\(s\) of plain violate the foreign key to parent`},
 		{statement: `INSERT INTO named VALUES ('c', 78)`, want: `1 row\(s\) of named violate the foreign key to parent`},
 		{statement: `INSERT INTO keyed VALUES (3, 78)`, want: `1 row\(s\) of keyed violate the foreign key to parent`},
+		{statement: `INSERT INTO missing VALUES (2)`, want: `1 row\(s\) of missing violate the foreign key to gone`},
 		{
 			statement: `CREATE TABLE late (parent_a TEXT REFERENCES parent(a)); INSERT INTO late VALUES ('none')`,
-			want:      `.*foreign key mismatch - "late" referencing "parent".*`,
+			want:      `foreign key mismatch - "late" referencing "parent"`,
+		},
+		{
+			statement: `CREATE TABLE other (b TEXT); CREATE UNIQUE INDEX any_case ON other (b COLLATE NOCASE); CREATE TABLE late (other_b TEXT REFERENCES other(b))`,
+			want:      `foreign key mismatch - "late" referencing "other"`,
+		},
+		{
+			statement: `CREATE UNIQUE INDEX filled ON parent (a) WHERE a > ''; CREATE TABLE other (b TEXT); CREATE UNIQUE INDEX some ON other (b) WHERE b > '';
+				CREATE TABLE late (parent_a TEXT REFERENCES parent(a), other_b TEXT REFERENCES other(b))`,
+			want: `foreign key mismatch - "late" referencing "other", foreign key mismatch - "late" referencing "parent"`,
+		},
+		{
+			statement: `ALTER TABLE unchecked ADD COLUMN second TEXT REFERENCES parent(a)`,
+			want:      `foreign key mismatch - "unchecked" referencing "parent"`,
 		},
 	}
 	for _, test := range tests {
@@ -279,6 +291,34 @@ func TestTransactionRefusesToTradeRowsWithoutAParent_FailurePath(t *testing.T) {
 
 			c.Assert(err, qt.ErrorMatches,
 				`sqlite: the transaction leaves rows that violate a foreign key: 1 row\(s\) of link violate the foreign key to parent`)
+		})
+	}
+}
+
+// TestTransactionChecksTheOtherKeysOfATable_FailurePath loses the parent of a
+// row by one foreign key of a table. SQLite can check none of its foreign keys,
+// because the parent of another one has no key over the named column. The rows
+// had their parent before, so the transaction must not leave them.
+func TestTransactionChecksTheOtherKeysOfATable_FailurePath(t *testing.T) {
+	for name, other := range map[string]string{
+		"no index":                       ``,
+		"index over a part of the rows":  `CREATE UNIQUE INDEX i ON other (a) WHERE a > 0`,
+		"index with an expression":       `CREATE UNIQUE INDEX i ON other (a, abs(a))`,
+		"index with another collation":   `CREATE UNIQUE INDEX i ON other (a COLLATE NOCASE)`,
+		"index over one column too many": `CREATE UNIQUE INDEX i ON other (a, b)`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			db := openRebuildDB(t)
+			execSQL(t, db, `CREATE TABLE p (id INTEGER PRIMARY KEY); INSERT INTO p VALUES (1), (2); CREATE TABLE other (a TEXT, b INT); `+other)
+			execSQL(t, db, `CREATE TABLE c (p_id INT REFERENCES p, other_a TEXT REFERENCES other (a))`)
+			execSQL(t, db, `PRAGMA foreign_keys = off; INSERT INTO c VALUES (1, NULL), (8, NULL); PRAGMA foreign_keys = on`)
+			tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+			c.Assert(executeAll(t, tx, []string{pragmaOff, `DELETE FROM p WHERE id = 1`, pragmaOn}), qt.IsNil)
+
+			err := tx.Commit()
+
+			c.Assert(err, qt.ErrorMatches, `sqlite: the transaction leaves rows that violate a foreign key: 1 row\(s\) of c violate the foreign key to p`)
 		})
 	}
 }

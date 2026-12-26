@@ -135,6 +135,64 @@ func TestTransactionTakesWhatSQLiteTakes_HappyPath(t *testing.T) {
 			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p); INSERT INTO c VALUES (1), (2)`,
 		},
 		{
+			name: "a replaced row whose key another row takes", statement: `UPDATE OR REPLACE p SET id = 1 WHERE id = 2`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p); INSERT INTO c VALUES (1), (3)`,
+		},
+		{
+			name: "REPLACE with an action and no row to act on", statement: `REPLACE INTO p VALUES (1, 'c')`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p ON DELETE CASCADE); INSERT INTO c VALUES (NULL)`,
+		},
+		{
+			name: "REPLACE in another table than the referenced one", statement: `INSERT INTO log VALUES (1, 'a'); UPDATE p SET u = 'z' WHERE id = 3`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p ON DELETE CASCADE); INSERT INTO c VALUES (1);
+				CREATE TABLE log (id INTEGER PRIMARY KEY ON CONFLICT REPLACE, u TEXT);
+				CREATE TRIGGER t AFTER UPDATE ON p BEGIN INSERT OR REPLACE INTO log SELECT id, replace(u, 'a', 'b') FROM p; END`,
+		},
+		{
+			name: "a DELETE in a table declared with REPLACE", statement: `DELETE FROM q WHERE id = 3`,
+			schema: parents + `CREATE TABLE q (id INTEGER PRIMARY KEY, u TEXT UNIQUE ON CONFLICT REPLACE); INSERT INTO q SELECT * FROM p;
+				CREATE TABLE c (q_id INT REFERENCES q ON DELETE CASCADE); INSERT INTO c VALUES (1)`,
+		},
+		{
+			name: "REPLACE where rows had no parent before", statement: `REPLACE INTO p VALUES (3, 'z')`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p); PRAGMA foreign_keys = off; INSERT INTO c VALUES (77), (1); PRAGMA foreign_keys = on`,
+		},
+		{
+			name: "a key that is used again later", statement: `UPDATE p SET id = 9 WHERE id = 3; UPDATE p SET id = 3 WHERE id = 2; INSERT INTO c VALUES (3); UPDATE p SET u = 'z' || id`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p ON UPDATE CASCADE)`,
+		},
+		{
+			name: "an INSERT after a DELETE that REPLACE fires", statement: `REPLACE INTO source VALUES (3)`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p ON DELETE CASCADE); INSERT INTO c VALUES (1);
+				CREATE TABLE source (id INT); CREATE TABLE middle (id INT); INSERT INTO middle VALUES (8);
+				CREATE TRIGGER t1 AFTER INSERT ON source BEGIN DELETE FROM middle; END;
+				CREATE TRIGGER t2 AFTER DELETE ON middle BEGIN INSERT INTO p VALUES (OLD.id, 'h'); END`,
+		},
+		{
+			name: "a DELETE that REPLACE fires", statement: `REPLACE INTO source VALUES (3)`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p ON DELETE CASCADE); INSERT INTO c VALUES (1); CREATE TABLE source (id INT);
+				CREATE TRIGGER t AFTER INSERT ON source BEGIN DELETE FROM p WHERE id = NEW.id; END`,
+		},
+		{
+			name: "a deferred foreign key with a parent again at the commit", statement: `UPDATE p SET id = 9 WHERE id = 1; UPDATE p SET id = 1 WHERE id = 2`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p DEFERRABLE INITIALLY DEFERRED); INSERT INTO c VALUES (1)`,
+		},
+		{
+			name: "a deferred foreign key of two columns", statement: `DELETE FROM q; INSERT INTO q VALUES (1, 2)`,
+			schema: parents + `CREATE TABLE q (a INT, "b c" INT, UNIQUE ("b c", a)); INSERT INTO q VALUES (1, 2);
+				CREATE TABLE c (x INT, y INT, CONSTRAINT fk FOREIGN KEY (y, x) REFERENCES q ("b c", a) DEFERRABLE INITIALLY DEFERRED);
+				INSERT INTO c VALUES (1, 2)`,
+		},
+		{
+			name: "PRAGMA defer_foreign_keys", statement: `PRAGMA defer_foreign_keys = on; REPLACE INTO p VALUES (7, 'a'); INSERT INTO p VALUES (1, 'q')`,
+			schema: parents + `CREATE TABLE c (p_id INT REFERENCES p); INSERT INTO c VALUES (1)`,
+		},
+		{
+			name:      "a table that deferred foreign keys reference is created again",
+			statement: `DROP TABLE p; CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT UNIQUE); INSERT INTO p VALUES (1, 'x')`,
+			schema:    parents + `CREATE TABLE c (p_id INT REFERENCES p DEFERRABLE INITIALLY DEFERRED); INSERT INTO c VALUES (1)`,
+		},
+		{
 			name: "NULL keys", statement: `UPDATE p SET u = NULL WHERE id = 3`,
 			schema: parents + `CREATE TABLE c (p_u TEXT REFERENCES p (u) ON UPDATE CASCADE); INSERT INTO c VALUES (NULL), ('a')`,
 		},
@@ -148,7 +206,7 @@ func TestTransactionTakesWhatSQLiteTakes_HappyPath(t *testing.T) {
 			c := qt.New(t)
 			enforced := openRebuildDB(t)
 			execSQL(t, enforced, test.schema)
-			execSQL(t, enforced, test.statement)
+			execSQL(t, enforced, `BEGIN; `+test.statement+`; COMMIT`)
 			db := openRebuildDB(t)
 			execSQL(t, db, test.schema)
 			tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
@@ -165,51 +223,164 @@ func TestTransactionTakesWhatSQLiteTakes_HappyPath(t *testing.T) {
 }
 
 // TestTransactionRefusesAReplacedParent_FailurePath deletes a parent through
-// the conflict clause of a table or of a trigger. SQLite runs no delete
-// trigger for such a row, and a later statement gives its key to another one.
+// the conflict clause of a statement, a table or a trigger. SQLite runs no
+// delete trigger for such a row, and a later statement gives its key to
+// another one.
 func TestTransactionRefusesAReplacedParent_FailurePath(t *testing.T) {
-	const child = `CREATE TABLE c (p_id INT REFERENCES p ON DELETE CASCADE); INSERT INTO c VALUES (1);`
+	const parents = `INSERT INTO p VALUES (1, 'a'), (2, 'b');`
 	tests := []struct{ name, schema, statement string }{
 		{
 			name: "clause of the statement", statement: `INSERT OR REPLACE INTO p VALUES (3, 'a')`,
-			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT UNIQUE); INSERT INTO p VALUES (1, 'a'), (2, 'b');` + child,
+			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT UNIQUE);` + parents,
 		},
 		{
 			name: "clause of the statement after one without it", statement: `UPDATE p SET id = 7 WHERE id = 2; REPLACE INTO p VALUES (3, 'a')`,
-			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT UNIQUE); INSERT INTO p VALUES (1, 'a'), (2, 'b');` + child,
+			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT UNIQUE);` + parents,
 		},
 		{
 			name: "clause of the table", statement: `INSERT INTO p VALUES (3, 'a')`,
-			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT UNIQUE ON CONFLICT REPLACE); INSERT INTO p VALUES (1, 'a'), (2, 'b');` + child,
+			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT UNIQUE ON CONFLICT REPLACE);` + parents,
+		},
+		{
+			name: "clause of the table and a default", statement: `INSERT OR REPLACE INTO p VALUES (3, NULL)`,
+			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT NOT NULL DEFAULT 'a' UNIQUE);` + parents,
 		},
 		{
 			name: "clause of a trigger", statement: `INSERT INTO source VALUES ('a')`,
-			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT UNIQUE); INSERT INTO p VALUES (1, 'a'), (2, 'b');` + child + `
+			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT UNIQUE);` + parents + `
 				CREATE TABLE source (u TEXT);
 				CREATE TRIGGER t AFTER INSERT ON source BEGIN REPLACE INTO p VALUES (3, NEW.u); END`,
 		},
 		{
+			name: "clause of the statement that fires a trigger", statement: `INSERT OR REPLACE INTO source VALUES ('a')`,
+			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT UNIQUE);` + parents + `
+				CREATE TABLE source (u TEXT);
+				CREATE TRIGGER t AFTER INSERT ON source BEGIN INSERT INTO p VALUES (3, NEW.u); END`,
+		},
+		{
 			name: "index over an expression", statement: `REPLACE INTO p VALUES (3, 'A')`,
-			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT); CREATE UNIQUE INDEX pu ON p (lower(u)); INSERT INTO p VALUES (1, 'a'), (2, 'b');` + child,
+			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT); CREATE UNIQUE INDEX pu ON p (lower(u));` + parents,
 		},
 		{
 			name: "index without regard to case", statement: `REPLACE INTO p VALUES (3, 'A')`,
-			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT); CREATE UNIQUE INDEX pu ON p (u COLLATE NOCASE); INSERT INTO p VALUES (1, 'a'), (2, 'b');` + child,
+			schema: `CREATE TABLE p (id INTEGER PRIMARY KEY, u TEXT); CREATE UNIQUE INDEX pu ON p (u COLLATE NOCASE);` + parents,
 		},
 	}
 	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(test.name+" with an action", func(t *testing.T) {
+			checkReplacedParentRefused(t, test.schema, `REFERENCES p ON DELETE CASCADE`, test.statement,
+				`(?s)sqlite: REPLACE can delete a row that other rows reference: 1 row\(s\) of c reference p; .*SQL: (INSERT|REPLACE) .*`)
+		})
+		t.Run(test.name+" without an action", func(t *testing.T) {
+			checkReplacedParentRefused(t, test.schema, `REFERENCES p`, test.statement,
+				`(?s)sqlite: the statement removes or changes a key .*: 1 row\(s\) of c reference p; .*SQL: (INSERT|REPLACE) .*`)
+		})
+	}
+}
+
+func checkReplacedParentRefused(t *testing.T, schema, reference, statement, wantErr string) {
+	t.Helper()
+	c := qt.New(t)
+	db := openRebuildDB(t)
+	execSQL(t, db, schema+`; CREATE TABLE c (p_id INT `+reference+`); INSERT INTO c VALUES (1)`)
+	tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+
+	err := executeAll(t, tx, []string{statement, `UPDATE p SET id = 1 WHERE id = 2`, pragmaOff, pragmaOn})
+
+	c.Assert(err, qt.ErrorMatches, wantErr)
+	c.Assert(tx.Rollback(), qt.IsNil)
+	c.Assert(scalar(t, db, `SELECT group_concat(id) FROM p`), qt.Equals, "1,2")
+	c.Assert(scalar(t, db, guardObjects), qt.Equals, "0")
+}
+
+// TestTransactionRefusesToReplaceTheKeyOfAnotherRow_FailurePath gives a parent
+// the key of another one, which REPLACE deletes. Every child row has a parent
+// after it, and SQLite would have deleted the child row.
+func TestTransactionRefusesToReplaceTheKeyOfAnotherRow_FailurePath(t *testing.T) {
+	for name, key := range map[string]string{
+		`UPDATE OR REPLACE p SET id = 1 WHERE id = 2`: `INTEGER PRIMARY KEY`,
+		`UPDATE p SET id = 1 WHERE id = 2`:            `INT UNIQUE ON CONFLICT REPLACE`,
+	} {
+		t.Run(name, func(t *testing.T) {
 			c := qt.New(t)
 			db := openRebuildDB(t)
-			execSQL(t, db, test.schema)
+			execSQL(t, db, `CREATE TABLE p (id `+key+`); INSERT INTO p VALUES (1), (2);
+				CREATE TABLE c (p_id INT REFERENCES p (id) ON DELETE CASCADE); INSERT INTO c VALUES (1)`)
 			tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
 
-			err := executeAll(t, tx, []string{test.statement, `UPDATE p SET id = 1 WHERE id = 2`, pragmaOff, pragmaOn})
+			err := executeAll(t, tx, []string{name, pragmaOff, pragmaOn})
 
-			c.Assert(err, qt.ErrorMatches, `(?s)sqlite: the statement removes or changes a key .*: 1 row\(s\) of c reference p; .*SQL: (INSERT|REPLACE) .*`)
-			c.Assert(tx.Rollback(), qt.IsNil)
-			c.Assert(scalar(t, db, `SELECT group_concat(id) FROM p`), qt.Equals, "1,2")
-			c.Assert(scalar(t, db, guardObjects), qt.Equals, "0")
+			c.Assert(err, qt.ErrorMatches, `(?s)sqlite: REPLACE can delete a row that other rows reference: 1 row\(s\) of c reference p; .*`)
+		})
+	}
+}
+
+// TestTransactionRefusesALateMissingParent_FailurePath leaves a row of a
+// deferred foreign key without a parent until the commit.
+func TestTransactionRefusesALateMissingParent_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	db := openRebuildDB(t)
+	execSQL(t, db, `CREATE TABLE p (id INTEGER PRIMARY KEY); INSERT INTO p VALUES (1), (2);
+		CREATE TABLE c (p_id INT REFERENCES p DEFERRABLE INITIALLY DEFERRED); INSERT INTO c VALUES (1)`)
+	tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+	c.Assert(executeAll(t, tx, []string{`DELETE FROM p WHERE id = 1`, pragmaOff, pragmaOn}), qt.IsNil)
+
+	err := tx.Commit()
+
+	c.Assert(err, qt.ErrorMatches, `sqlite: the transaction leaves rows that violate a foreign key: 1 row\(s\) of c violate the foreign key to p`)
+}
+
+// TestTransactionRunsADeferredActionAtOnce_FailurePath removes a parent
+// whose foreign key is deferred and has an action, which SQLite does not defer.
+func TestTransactionRunsADeferredActionAtOnce_FailurePath(t *testing.T) {
+	for _, statement := range []string{`DELETE FROM p WHERE id = 1`, `REPLACE INTO p VALUES (1)`, `DROP TABLE p`} {
+		t.Run(statement, func(t *testing.T) {
+			c := qt.New(t)
+			db := openRebuildDB(t)
+			execSQL(t, db, `CREATE TABLE p (id INTEGER PRIMARY KEY); INSERT INTO p VALUES (1), (2);
+				CREATE TABLE c (p_id INT REFERENCES p ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED); INSERT INTO c VALUES (1)`)
+			tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+
+			err := executeAll(t, tx, []string{statement})
+
+			c.Assert(err, qt.ErrorMatches, `(?s).*: 1 row\(s\) of c reference p; .*SQL: `+regexp.QuoteMeta(statement))
+		})
+	}
+}
+
+// TestTransactionRenamesAReferencedTable covers a rename under
+// legacy_alter_table. SQLite writes the new name into the foreign keys only
+// when it enforces them, which the transaction does not.
+func TestTransactionRenamesAReferencedTable(t *testing.T) {
+	const legacyOn, legacyOff = `PRAGMA legacy_alter_table = on`, `PRAGMA legacy_alter_table = off`
+	const schema = `CREATE TABLE p (id INTEGER PRIMARY KEY); CREATE TABLE c (p_id INT REFERENCES p); CREATE TABLE other (id INT)`
+	t.Run("refused with the setting on", func(t *testing.T) {
+		c := qt.New(t)
+		db := openRebuildDB(t)
+		execSQL(t, db, schema)
+		tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+
+		err := executeAll(t, tx, []string{legacyOn, `ALTER TABLE p RENAME TO q`, legacyOff, pragmaOff, pragmaOn})
+
+		c.Assert(err, qt.ErrorMatches, `(?s)sqlite: the statement renames a table while PRAGMA legacy_alter_table is on, `+
+			`and the foreign key of c would keep the old name: .*SQL: ALTER TABLE p RENAME TO q`)
+	})
+	for name, statements := range map[string][]string{
+		"with the setting off":          {`ALTER TABLE p RENAME TO q`, pragmaOff, pragmaOn},
+		"a table that no key names":     {legacyOn, `ALTER TABLE other RENAME TO q`, legacyOff, pragmaOff, pragmaOn},
+		"inside the pair of the pragma": {pragmaOff, legacyOn, `ALTER TABLE p RENAME TO q`, `CREATE TABLE p (id INTEGER PRIMARY KEY)`, legacyOff, pragmaOn},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			db := openRebuildDB(t)
+			execSQL(t, db, schema)
+			tx := beginRebuild(t, sqlite.NewSQLiteWriter(db, ""))
+
+			c.Assert(executeAll(t, tx, statements), qt.IsNil)
+			c.Assert(tx.Commit(), qt.IsNil)
+
+			c.Assert(scalar(t, db, `SELECT count(*) FROM q`), qt.Equals, "0")
+			c.Assert(scalar(t, db, `SELECT count(*) FROM pragma_foreign_key_list('c') AS k JOIN sqlite_schema AS s ON s.name = k."table"`), qt.Equals, "1")
 		})
 	}
 }
@@ -262,6 +433,9 @@ func TestTransactionDropsATable_HappyPath(t *testing.T) {
 		"the referencing table first": {`DROP TABLE child`, `DROP TABLE parent`},
 		"the referencing rows first":  {`DELETE FROM child`, `DROP TABLE parent`},
 		"a missing table":             {`DROP TABLE IF EXISTS missing`},
+		"a table that holds its own parent": {
+			`CREATE TABLE tree (id INTEGER PRIMARY KEY, up INT REFERENCES tree)`, `INSERT INTO tree VALUES (1, NULL), (2, 1)`, `DROP TABLE tree`,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := qt.New(t)

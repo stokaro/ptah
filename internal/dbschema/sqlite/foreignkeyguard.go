@@ -31,18 +31,32 @@ const guardName = "_ptah_foreign_key_guard"
 // rows that still store such a key. A statement that touches no key costs one
 // query on an empty table, whatever the size of the child tables.
 //
+// REPLACE deletes the rows a new one conflicts with, and SQLite runs no trigger
+// for them; see [foreignKeyGuard.beforeReplace].
+//
+// The triggers can change the order in which an UPDATE visits the rows of a
+// referenced table, which SQLite does not define either.
+//
 // Its tables and triggers live in the transaction and in the schema they
 // guard: a libsql server refuses temporary ones. They are there only while
 // statements that write rows run, and are dropped before any other statement
-// and before the commit.
+// and before the commit. A statement that writes rows and also reads
+// sqlite_schema can see them.
 type foreignKeyGuard struct {
 	// catalog is what the schema declared when the guard first needed it. It
 	// is forgotten with any statement that can change the declaration.
 	catalog *foreignKeyCatalog
 	keys    []guardedKey
-	// replacing reports that the triggers also record the rows REPLACE
-	// deletes, for which SQLite runs no delete trigger.
-	replacing bool
+	// orphans holds the foreign keys whose parent rows the running statement
+	// can replace.
+	orphans []orphanCount
+}
+
+// orphanCount is how many rows of the child of a foreign key had no parent
+// before a statement ran.
+type orphanCount struct {
+	reference foreignKey
+	count     int
 }
 
 // guardedKey is one key of a table that foreign keys reference.
@@ -59,13 +73,10 @@ func (k guardedKey) name(suffix string) string {
 	return fmt.Sprintf("%s_%d%s", guardName, k.number, suffix)
 }
 
-// The events a guard records. A key recorded as replaced is one that a new row
-// conflicted with. REPLACE often puts the same key back, and then its child
-// rows have their parent.
+// The events a guard records.
 const (
-	eventDelete  = "'delete'"
-	eventUpdate  = "'update'"
-	eventReplace = "'replace'"
+	eventDelete = "'delete'"
+	eventUpdate = "'update'"
 )
 
 // before prepares for statement.
@@ -75,7 +86,7 @@ func (g *foreignKeyGuard) before(ctx context.Context, tx *sql.Tx, schema, statem
 		if err := g.remove(ctx, tx); err != nil {
 			return err
 		}
-		return refuseReferencedDrop(ctx, tx, schema, statement)
+		return refuseTableChange(ctx, tx, schema, statement)
 	}
 	if g.catalog == nil {
 		declared, err := readForeignKeyCatalog(ctx, tx, schema)
@@ -84,22 +95,75 @@ func (g *foreignKeyGuard) before(ctx context.Context, tx *sql.Tx, schema, statem
 		}
 		g.catalog = declared
 	}
-	replaces := write.Replaces || g.catalog.replaces
-	if write.Adds && !replaces && !g.catalog.triggered[sqliteNames.TableIdentityKey(write.Table)] {
-		return nil
-	}
-	if replaces && !g.replacing {
-		if err := g.drop(ctx, tx); err != nil {
-			return err
+	for _, reached := range g.catalog.writes(write) {
+		if !reached.Deletes && (reached.Replaces || g.catalog.replacing[reached.Table]) {
+			if err := g.beforeReplace(ctx, tx, reached.Table, statement); err != nil {
+				return err
+			}
 		}
-		g.replacing = true
-	}
-	for _, table := range g.catalog.writable(write.Table) {
-		if err := g.install(ctx, tx, table); err != nil {
-			return fmt.Errorf("sqlite: watch the keys of %s: %w", table, err)
+		if reached.Adds {
+			continue
+		}
+		if err := g.install(ctx, tx, reached.Table); err != nil {
+			return fmt.Errorf("sqlite: watch the keys of %s: %w", reached.Table, err)
 		}
 	}
 	return nil
+}
+
+// beforeReplace prepares for a statement that can delete rows of table because
+// they conflict with a new row.
+//
+// Nothing tells which rows those are. An ON DELETE action would run for them,
+// so the statement is refused where such an action could have rows to act on.
+// Without an action a child row only needs a parent at the end of the
+// statement, so there the rows without one are counted before and after.
+func (g *foreignKeyGuard) beforeReplace(ctx context.Context, tx *sql.Tx, table, statement string) error {
+	var held []violatingRows
+	for _, reference := range g.catalog.referencing(table) {
+		if reference.deletes {
+			count, err := g.catalog.countReferencing(ctx, tx, reference)
+			if err != nil {
+				return fmt.Errorf("sqlite: look for rows that reference %s: %w", reference.parent, err)
+			}
+			held = append(held, violatingRows{child: reference.child, parent: reference.parent, count: count})
+			continue
+		}
+		waits, err := reference.waitsForCommit(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if waits {
+			continue
+		}
+		count, err := g.catalog.countOrphans(ctx, tx, reference)
+		if err != nil {
+			return fmt.Errorf("sqlite: look for rows of %s without a parent: %w", reference.child, err)
+		}
+		g.orphans = append(g.orphans, orphanCount{reference: reference, count: count})
+	}
+	if described := describeRows(held, "reference"); len(described) > 0 {
+		return fmt.Errorf(
+			"sqlite: REPLACE can delete a row that other rows reference: %s; "+
+				"PRAGMA foreign_keys = off in the same transaction turns foreign keys off for every statement of it, "+
+				"so no ON DELETE action runs: use ON CONFLICT DO UPDATE instead of REPLACE, "+
+				"or run the statement in a transaction without the pragma\nSQL: %s",
+			strings.Join(described, ", "), statement)
+	}
+	return nil
+}
+
+// waitsForCommit reports that SQLite asks for the parent of a row when the
+// transaction commits, where [foreignKeySession.verify] asks too.
+func (k foreignKey) waitsForCommit(ctx context.Context, tx *sql.Tx) (bool, error) {
+	if k.deferred {
+		return true, nil
+	}
+	var all bool
+	if err := tx.QueryRowContext(ctx, "PRAGMA defer_foreign_keys").Scan(&all); err != nil {
+		return false, fmt.Errorf("sqlite: read defer_foreign_keys setting: %w", err)
+	}
+	return all, nil
 }
 
 // install puts triggers on table for each of its keys that a foreign key
@@ -153,7 +217,7 @@ func (g *foreignKeyGuard) definition(key guardedKey) []string {
 	changed := each(len(key.columns), " OR ", func(index int) string {
 		return "OLD." + quoted(key.columns[index]) + " IS NOT NEW." + quoted(key.columns[index])
 	})
-	statements := []string{
+	return []string{
 		// The copied columns keep the type of the key, which decides how a
 		// foreign key compares.
 		"CREATE TABLE " + g.catalog.table(key.name("")) + " AS SELECT '' AS event, " + named +
@@ -161,93 +225,103 @@ func (g *foreignKeyGuard) definition(key guardedKey) []string {
 		trigger("_delete", "AFTER DELETE ON "+table, "VALUES ("+eventDelete+", "+columns("OLD.")+")"),
 		trigger("_update", "AFTER UPDATE ON "+table+" WHEN "+changed, "VALUES ("+eventUpdate+", "+columns("OLD.")+")"),
 	}
-	if g.replacing {
-		conflicting := "SELECT " + eventReplace + ", " + columns("") + " FROM " + table + " WHERE " + g.catalog.conflict(key.table)
-		statements = append(statements,
-			trigger("_insert_replace", "BEFORE INSERT ON "+table, conflicting),
-			trigger("_update_replace", "BEFORE UPDATE ON "+table, conflicting),
-		)
-	}
-	return statements
-}
-
-// conflict is the condition that a row of table has a unique key in common
-// with the row NEW of a trigger. A key is compared by its columns alone, so
-// one over an expression or over a part of the rows matches more rows than it
-// has to. A row that REPLACE leaves in place keeps its key, and no child row
-// of it is reported.
-func (f *foreignKeyCatalog) conflict(table string) string {
-	keys := f.unique[sqliteNames.TableIdentityKey(table)]
-	return each(len(keys), " OR ", func(number int) string {
-		columns := keys[number]
-		if len(columns) == 0 {
-			return "1"
-		}
-		return "(" + each(len(columns), " AND ", func(index int) string {
-			name := quoted(columns[index].name)
-			return name + " = NEW." + name + " COLLATE " + quoted(columns[index].collation)
-		}) + ")"
-	})
 }
 
 // after refuses the statement that just ran when it left child rows behind.
 func (g *foreignKeyGuard) after(ctx context.Context, tx *sql.Tx, statement string) error {
-	if len(g.keys) == 0 {
-		return nil
-	}
-	numbers, err := queryStrings(ctx, tx, "SELECT number FROM "+g.catalog.table(guardName))
+	left, err := g.newOrphans(ctx, tx)
 	if err != nil {
-		return fmt.Errorf("sqlite: read the removed keys: %w", err)
+		return err
 	}
-	if len(numbers) == 0 {
-		return nil
+	held, err := g.heldKeys(ctx, tx)
+	if err != nil {
+		return err
 	}
-	var left []violatingRows
-	clearing := []string{"DELETE FROM " + g.catalog.table(guardName)}
-	for _, key := range g.keys {
-		if !slices.Contains(numbers, fmt.Sprint(key.number)) {
-			continue
-		}
-		for _, reference := range key.references {
-			row := violatingRows{child: reference.child, parent: reference.parent}
-			if err := tx.QueryRowContext(ctx, g.countLeft(key, reference)).Scan(&row.count); err != nil {
-				return fmt.Errorf("sqlite: look for rows of %s with a removed key: %w", reference.child, err)
-			}
-			left = append(left, row)
-		}
-		clearing = append(clearing, "DELETE FROM "+g.catalog.table(key.name("")))
-	}
-	if described := describeRows(left, "reference"); len(described) > 0 {
+	if described := describeRows(append(left, held...), "reference"); len(described) > 0 {
 		return fmt.Errorf(
 			"sqlite: the statement removes or changes a key that other rows still hold: %s; "+
 				"PRAGMA foreign_keys = off in the same transaction turns foreign keys off for every statement of it, "+
 				"so no ON DELETE or ON UPDATE action runs: run the statement in a transaction without the pragma\nSQL: %s",
 			strings.Join(described, ", "), statement)
 	}
-	if err := executeEach(ctx, tx, clearing); err != nil {
-		return fmt.Errorf("sqlite: forget the removed keys: %w", err)
-	}
 	return nil
 }
 
-// countLeft counts the rows of the child that store a recorded value of key.
+// newOrphans returns the rows that lost their parent to a replaced one.
+func (g *foreignKeyGuard) newOrphans(ctx context.Context, tx *sql.Tx) ([]violatingRows, error) {
+	var left []violatingRows
+	for _, before := range g.orphans {
+		count, err := g.catalog.countOrphans(ctx, tx, before.reference)
+		if err != nil {
+			return nil, fmt.Errorf("sqlite: look for rows of %s without a parent: %w", before.reference.child, err)
+		}
+		left = append(left, violatingRows{child: before.reference.child, parent: before.reference.parent, count: count - before.count})
+	}
+	g.orphans = nil
+	return left, nil
+}
+
+// heldKeys returns the rows that still store a key the statement removed or
+// changed, and forgets the recorded keys.
+func (g *foreignKeyGuard) heldKeys(ctx context.Context, tx *sql.Tx) ([]violatingRows, error) {
+	if len(g.keys) == 0 {
+		return nil, nil
+	}
+	numbers, err := queryStrings(ctx, tx, "SELECT number FROM "+g.catalog.table(guardName))
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: read the removed keys: %w", err)
+	}
+	if len(numbers) == 0 {
+		return nil, nil
+	}
+	var held []violatingRows
+	clearing := []string{"DELETE FROM " + g.catalog.table(guardName)}
+	for _, key := range g.keys {
+		if !slices.Contains(numbers, fmt.Sprint(key.number)) {
+			continue
+		}
+		for _, reference := range key.references {
+			waits, err := reference.waitsForCommit(ctx, tx)
+			if err != nil {
+				return nil, err
+			}
+			row := violatingRows{child: reference.child, parent: reference.parent}
+			if err := tx.QueryRowContext(ctx, g.countHeld(key, reference, waits)).Scan(&row.count); err != nil {
+				return nil, fmt.Errorf("sqlite: look for rows of %s with a removed key: %w", reference.child, err)
+			}
+			held = append(held, row)
+		}
+		clearing = append(clearing, "DELETE FROM "+g.catalog.table(key.name("")))
+	}
+	if err := executeEach(ctx, tx, clearing); err != nil {
+		return nil, fmt.Errorf("sqlite: forget the removed keys: %w", err)
+	}
+	return held, nil
+}
+
+// countHeld counts the rows of the child that store a recorded value of key.
 // Where the action of the foreign key would have run at once, no such row
-// would be left. NO ACTION leaves the row, and refuses it without a parent.
+// would be left. NO ACTION leaves the row, and refuses it without a parent,
+// unless the foreign key waits for the commit.
 //
 // The first comparison lets SQLite use an index on the child column, and the
 // second is the exact one; see [foreignKey.matches].
-func (g *foreignKeyGuard) countLeft(key guardedKey, reference foreignKey) string {
+func (g *foreignKeyGuard) countHeld(key guardedKey, reference foreignKey, waits bool) string {
 	columns := each(len(key.columns), ", ", func(index int) string { return fmt.Sprintf("k%d", index) })
 	recorded := func(index int) string {
 		return fmt.Sprintf("r.k%d COLLATE %s", index, quoted(reference.collations[index]))
 	}
 	indexed := each(len(key.columns), " AND ", func(index int) string { return recorded(index) + " = c." + quoted(reference.from[index]) })
+	refused := "r.acts"
+	if !waits {
+		refused += " OR NOT " + g.catalog.parentExists(reference)
+	}
 	return fmt.Sprintf(`SELECT count(*) FROM (
 			SELECT %[1]s, max(event = %[2]s AND %[3]t OR event = %[4]s AND %[5]t) AS acts FROM %[6]s GROUP BY %[1]s
 		) AS r CROSS JOIN %[7]s AS c ON %[8]s AND %[9]s
-		WHERE r.acts OR NOT %[10]s`,
+		WHERE %[10]s`,
 		columns, eventDelete, reference.deletes, eventUpdate, reference.updates, g.catalog.table(key.name("")),
-		g.catalog.table(reference.child), indexed, reference.matches(recorded), g.catalog.parentExists(reference))
+		g.catalog.table(reference.child), indexed, reference.matches(recorded), refused)
 }
 
 // remove drops what the guard created and forgets the declaration it read.
@@ -268,14 +342,8 @@ func (g *foreignKeyGuard) drop(ctx context.Context, tx *sql.Tx) error {
 		statements = append(statements,
 			"DROP TRIGGER "+g.catalog.table(key.name("_delete")),
 			"DROP TRIGGER "+g.catalog.table(key.name("_update")),
+			"DROP TABLE "+g.catalog.table(key.name("")),
 		)
-		if g.replacing {
-			statements = append(statements,
-				"DROP TRIGGER "+g.catalog.table(key.name("_insert_replace")),
-				"DROP TRIGGER "+g.catalog.table(key.name("_update_replace")),
-			)
-		}
-		statements = append(statements, "DROP TABLE "+g.catalog.table(key.name("")))
 	}
 	g.keys = nil
 	if err := executeEach(ctx, tx, statements); err != nil {
@@ -284,14 +352,22 @@ func (g *foreignKeyGuard) drop(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
+// refuseTableChange refuses a statement that drops or renames a table in a way
+// that needs foreign keys enforced.
+func refuseTableChange(ctx context.Context, tx *sql.Tx, schema, statement string) error {
+	if table, ok := sqliteforeignkeys.ReadDropTable(statement); ok {
+		return refuseReferencedDrop(ctx, tx, schema, table, statement)
+	}
+	if table, ok := sqliteforeignkeys.ReadTableRename(statement); ok {
+		return refuseLegacyRename(ctx, tx, schema, table, statement)
+	}
+	return nil
+}
+
 // refuseReferencedDrop refuses a DROP TABLE of a table whose rows other tables
 // reference. SQLite deletes the rows of the table first when it enforces
 // foreign keys, with the actions of the foreign keys, and no trigger sees it.
-func refuseReferencedDrop(ctx context.Context, tx *sql.Tx, schema, statement string) error {
-	table, ok := sqliteforeignkeys.ReadDropTable(statement)
-	if !ok {
-		return nil
-	}
+func refuseReferencedDrop(ctx context.Context, tx *sql.Tx, schema, table, statement string) error {
 	declared, err := readForeignKeyCatalog(ctx, tx, schema)
 	if err != nil {
 		return err
@@ -301,12 +377,18 @@ func refuseReferencedDrop(ctx context.Context, tx *sql.Tx, schema, statement str
 		if sqliteNames.TableIdentityKey(reference.child) == sqliteNames.TableIdentityKey(table) {
 			continue
 		}
-		row := violatingRows{child: reference.child, parent: reference.parent}
-		count := "SELECT count(*) FROM " + declared.table(reference.child) + " AS c WHERE " + declared.parentExists(reference)
-		if err := tx.QueryRowContext(ctx, count).Scan(&row.count); err != nil {
+		waits, err := reference.waitsForCommit(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if waits && !reference.deletes {
+			continue
+		}
+		count, err := declared.countReferencing(ctx, tx, reference)
+		if err != nil {
 			return fmt.Errorf("sqlite: look for rows that reference %s: %w", table, err)
 		}
-		left = append(left, row)
+		left = append(left, violatingRows{child: reference.child, parent: reference.parent, count: count})
 	}
 	if described := describeRows(left, "reference"); len(described) > 0 {
 		return fmt.Errorf(
@@ -314,6 +396,34 @@ func refuseReferencedDrop(ctx context.Context, tx *sql.Tx, schema, statement str
 				"to rebuild the table, put the whole rebuild between PRAGMA foreign_keys = off and PRAGMA foreign_keys = on; "+
 				"to remove it, delete those rows or their foreign key first\nSQL: %s",
 			strings.Join(described, ", "), statement)
+	}
+	return nil
+}
+
+// refuseLegacyRename refuses to rename a referenced table while
+// legacy_alter_table is on. SQLite then writes the new name into the foreign
+// keys only when it enforces them, and here they would keep the old one.
+func refuseLegacyRename(ctx context.Context, tx *sql.Tx, schema, table, statement string) error {
+	var legacy bool
+	if err := tx.QueryRowContext(ctx, renameSettingStatement).Scan(&legacy); err != nil {
+		return fmt.Errorf("sqlite: read legacy_alter_table setting: %w", err)
+	}
+	if !legacy {
+		return nil
+	}
+	declared, err := readForeignKeyCatalog(ctx, tx, schema)
+	if err != nil {
+		return err
+	}
+	for _, key := range declared.keys {
+		if sqliteNames.TableIdentityKey(key.parent) == sqliteNames.TableIdentityKey(table) {
+			return fmt.Errorf(
+				"sqlite: the statement renames a table while PRAGMA legacy_alter_table is on, "+
+					"and the foreign key of %s would keep the old name: "+
+					"to rebuild the table, put the whole rebuild between PRAGMA foreign_keys = off and PRAGMA foreign_keys = on; "+
+					"to rename it, run the statement without PRAGMA legacy_alter_table = on\nSQL: %s",
+				key.child, statement)
+		}
 	}
 	return nil
 }

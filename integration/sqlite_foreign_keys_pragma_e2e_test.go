@@ -101,6 +101,7 @@ var sqlitePragmaRefused = []struct {
 	{name: "keys that move by one", body: "UPDATE parent SET id = id - 1;\n" + sqlitePragmaFiles[0].body},
 	{name: "two parents that exchange their keys", body: "UPDATE parent SET id = 100 WHERE id = 1;\nUPDATE parent SET id = 1 WHERE id = 2;\n" +
 		"UPDATE parent SET id = 2 WHERE id = 100;\n" + sqlitePragmaFiles[0].body},
+	{name: "a parent that replaces another one", body: "UPDATE OR REPLACE parent SET id = 1 WHERE id = 2;\n" + sqlitePragmaFiles[0].body},
 }
 
 // TestSQLiteMigrationKeepsReferencingRows_FailurePathE2E refuses each file at

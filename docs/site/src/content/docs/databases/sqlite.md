@@ -163,7 +163,19 @@ trigger. It refuses the transaction at the first statement that leaves a child
 row with the old key, also where another parent row has taken that key, as after
 `UPDATE parent SET id = id - 1`.
 
-Run such a statement in a separate migration,
+`REPLACE` and `OR REPLACE` delete the rows that conflict with the new one, and
+SQLite does not report which. Outside the pair, Ptah refuses them for a table
+while a row references it through a foreign key with an `ON DELETE` action. This
+holds for a new row without a conflict too, and for each `INSERT` and `UPDATE`
+of a table with a key declared `ON CONFLICT REPLACE`. Write
+`ON CONFLICT DO UPDATE` instead, which keeps the row. Without an `ON DELETE`
+action the statement is refused only when it leaves a row without its parent.
+
+A foreign key without an action that is `DEFERRABLE INITIALLY DEFERRED`, or any
+such key after `PRAGMA defer_foreign_keys = on`, is checked before the commit
+and not after each statement, as in SQLite.
+
+Run a refused statement in a separate migration,
 where the action runs, or change the child rows ahead of it. `ptah migrations up
 --tx-mode all` runs all pending files in one transaction, so there a separate
 file does not help.
@@ -171,7 +183,9 @@ file does not help.
 A `DROP TABLE` outside the pair is refused while rows of another table reference
 the dropped one. Outside a transaction, SQLite deletes those rows or refuses the
 drop. Put the whole rebuild between the pragmas, or delete the child rows first
-to remove the table.
+to remove the table. A rename of a referenced table outside the pair is refused
+while `PRAGMA legacy_alter_table` is on, because the foreign keys would keep the
+old name.
 
 In a Go program, a transaction from `SchemaWriter().BeginTransaction` does the
 same when the pragma is its first statement, as it is in a generated plan. A
