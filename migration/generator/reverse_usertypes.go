@@ -10,7 +10,6 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
-	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/enumrebuild"
 )
 
@@ -44,14 +43,14 @@ type enumPlans struct {
 // stays is one nothing in the database the rollback restores holds. The change
 // then finds it in place when it runs again, so it is marked; see
 // [difftypes.EnumDiff.AddedValuesStay].
-func withRollbackConversions(diff *difftypes.SchemaDiff, semantics identifier.Semantics) enumPlans {
+func withRollbackConversions(diff *difftypes.SchemaDiff, target enumrebuild.Target) enumPlans {
 	var notes []ast.Node
 	marked, result := *diff, *diff
 	marked.EnumsModified, result.EnumsModified = slices.Clone(diff.EnumsModified), nil
 	for i, enum := range diff.EnumsModified {
 		var blockers []string
 		if !enum.Rebuilds() && len(enum.ValuesAdded) > 0 {
-			blockers = enumrebuild.Blockers(diff, enum, semantics)
+			blockers = enumrebuild.Blockers(diff, enum, target)
 		}
 		if len(blockers) == 0 {
 			result.EnumsModified = append(result.EnumsModified, enum)
@@ -64,6 +63,6 @@ func withRollbackConversions(diff *difftypes.SchemaDiff, semantics identifier.Se
 	}
 	return enumPlans{
 		forward: &marked, notes: notes,
-		reversible: enumrebuild.WithConversions(&result, func(enum difftypes.EnumDiff) bool { return enum.Reverse().Rebuilds() }, semantics),
+		reversible: enumrebuild.WithConversions(&result, func(enum difftypes.EnumDiff) bool { return enum.Reverse().Rebuilds() }, target.Semantics),
 	}
 }

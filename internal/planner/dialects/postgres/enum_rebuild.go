@@ -12,7 +12,6 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/catalogfield"
-	"ptah.run/internal/deporder"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/planner/keyrelease"
@@ -36,16 +35,16 @@ import (
 
 // withEnumConversions is diff with the columns of the enums it rebuilds
 // converted, and an error where something else keeps the old type in use.
-func withEnumConversions(diff *difftypes.SchemaDiff, semantics identifier.Semantics) (*difftypes.SchemaDiff, error) {
+func withEnumConversions(diff *difftypes.SchemaDiff, target enumrebuild.Target) (*difftypes.SchemaDiff, error) {
 	for _, enum := range diff.EnumsModified {
 		if !enum.Rebuilds() {
 			continue
 		}
-		if blockers := enumrebuild.Blockers(diff, enum, semantics); len(blockers) > 0 {
+		if blockers := enumrebuild.Blockers(diff, enum, target); len(blockers) > 0 {
 			return nil, fmt.Errorf("%w: %s", ptaherr.ErrUnsupportedFeature, enumrebuild.Refusal(enum, blockers))
 		}
 	}
-	return enumrebuild.WithConversions(diff, difftypes.EnumDiff.Rebuilds, semantics), nil
+	return enumrebuild.WithConversions(diff, difftypes.EnumDiff.Rebuilds, target.Semantics), nil
 }
 
 // rebuildEnum renames the enum out of the way and creates it as declared.
@@ -168,7 +167,7 @@ func restatedReaders(table string, generated []generatedRebuild) map[string]bool
 func indexesComparing(table difftypes.TableDiff, columns []string) []catalog.Index {
 	keys := constraintBackedIndexNames(table.Current.Constraints)
 	return slices.DeleteFunc(slices.Clone(table.Current.Indexes), func(index catalog.Index) bool {
-		return index.IsPrimary || keys[index.Name] || !comparesColumn(index, columns)
+		return index.IsPrimary || keys[index.Name] || !enumrebuild.ComparesColumn(index, columns)
 	})
 }
 
@@ -177,7 +176,7 @@ func indexesComparing(table difftypes.TableDiff, columns []string) []catalog.Ind
 func checksComparing(table difftypes.TableDiff, columns []string) []catalog.Constraint {
 	return slices.DeleteFunc(slices.Clone(table.Current.Constraints), func(check catalog.Constraint) bool {
 		return check.Type != "CHECK" || check.CheckClause == nil || check.Inherited || catalogfield.IsNotNullRow(check) ||
-			!readsAnyColumn(*check.CheckClause, columns)
+			!enumrebuild.ReadsColumn(*check.CheckClause, columns)
 	})
 }
 
@@ -244,17 +243,6 @@ func removedValueGuards(diff *difftypes.SchemaDiff, semantics identifier.Semanti
 		}
 	}
 	return guards
-}
-
-// comparesColumn reports whether index has one of columns in an expression key
-// or in its predicate.
-func comparesColumn(index catalog.Index, columns []string) bool {
-	return readsAnyColumn(index.Condition, columns) ||
-		slices.ContainsFunc(index.Parts, func(part catalog.IndexPart) bool { return readsAnyColumn(part.Expr, columns) })
-}
-
-func readsAnyColumn(expression string, columns []string) bool {
-	return expression != "" && slices.ContainsFunc(columns, func(column string) bool { return deporder.ReferencesIdentifier(expression, column) })
 }
 
 func removedIndex(diff *difftypes.SchemaDiff, table, name string, semantics identifier.Semantics) (difftypes.IndexRef, bool) {

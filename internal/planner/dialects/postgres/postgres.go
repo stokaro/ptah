@@ -21,6 +21,7 @@ import (
 	"ptah.run/core/schemavalidation"
 	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/deporder"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/objectlookup"
@@ -2050,7 +2051,7 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// The columns of an enum that is created again change their type as any
 	// other column does, so every step below sees them; see
 	// [withEnumConversions].
-	if diff, err = withEnumConversions(diff, semantics); err != nil {
+	if diff, err = withEnumConversions(diff, enumrebuild.Target{Semantics: semantics, Capabilities: p.capabilities()}); err != nil {
 		return nil, err
 	}
 

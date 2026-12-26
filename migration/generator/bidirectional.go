@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/backslashmode"
 	"ptah.run/internal/concurrentindex"
 	"ptah.run/internal/convert/dbschematogo"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/planner/featurehost"
 	"ptah.run/internal/planshape"
 	"ptah.run/internal/schemaprep"
@@ -247,7 +248,7 @@ func planBidirectionalSchemaDiffWithRefs(
 	if err := refuseUnrestorableViews(opts.Diff, opts.CurrentSchema, dialect, opts.Runtime); err != nil {
 		return nil, err
 	}
-	enums := withRollbackConversions(opts.Diff, opts.Diff.EffectiveIdentifierSemantics(dialect))
+	enums := withRollbackConversions(opts.Diff, enumrebuild.Target{Semantics: opts.Diff.EffectiveIdentifierSemantics(dialect), Capabilities: caps})
 	reversible := enums.reversible
 	reverseDiff := reverseSchemaDiffWithPrior(reversible, opts.DesiredSchema, opts.CurrentSchema, prior, dialect, caps)
 	recovery, err := reverseFeatureChanges(ctx, reversible, reverseDiff, dialect, caps, opts.Runtime)

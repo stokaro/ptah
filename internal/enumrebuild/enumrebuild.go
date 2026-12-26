@@ -98,11 +98,12 @@ func withColumn(table difftypes.TableDiff, converted difftypes.ColumnDiff, seman
 
 // Blockers names what else keeps the old type of enum in use after diff, and
 // PostgreSQL has no statement to convert: a domain, a composite type or a range
-// built from it, a routine whose signature names it, and a foreign key over a
+// built from it, a routine whose signature names it, a foreign key over a
 // converted column, which the server refuses while its two ends have different
-// types. An object diff removes, or rebuilds without the enum, is none.
-func Blockers(diff *difftypes.SchemaDiff, enum difftypes.EnumDiff, semantics identifier.Semantics) []string {
-	names := nameOf(enum, semantics)
+// types, and a key that holds one where target converts no such column. An
+// object diff removes, or rebuilds without the enum, is none.
+func Blockers(diff *difftypes.SchemaDiff, enum difftypes.EnumDiff, target Target) []string {
+	names := nameOf(enum, target.Semantics)
 	var blockers []string
 	for _, routine := range diff.RoutinesKept {
 		if names.routine(routine.Parameters, routine.Returns) {
@@ -114,7 +115,13 @@ func Blockers(diff *difftypes.SchemaDiff, enum difftypes.EnumDiff, semantics ide
 			blockers = append(blockers, "function "+routine.FunctionName)
 		}
 	}
-	return slices.Concat(names.types(diff), blockers, foreignKeys(diff, enum, semantics))
+	blockers = slices.Concat(names.types(diff), blockers, foreignKeys(diff, enum, target.Semantics))
+	for _, conversion := range enum.Conversions {
+		if columns := converted(diff, conversion, target.Semantics); len(columns) > 0 {
+			blockers = append(blockers, heldKeys(conversion, columns, target)...)
+		}
+	}
+	return blockers
 }
 
 // Refusal says why enum cannot be created again while blockers use it.

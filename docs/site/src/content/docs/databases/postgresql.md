@@ -1930,6 +1930,10 @@ DROP TYPE "public"."severity__ptah_old";
   routine or a foreign key uses the enum, and names each one. PostgreSQL has no
   statement that gives them the new type. Take the enum out of each of them in a
   migration of its own first.
+- On CockroachDB Ptah also refuses the plan over the primary key, and before 26.4
+  over every index that holds a column of the enum. The server converts no such
+  column, and does not undo the statements of a plan together, so a refused
+  conversion would leave the type renamed.
 
 The down file of a migration that adds a value takes the value out again the
 same way. Where one of the objects above uses the enum, the down file leaves the

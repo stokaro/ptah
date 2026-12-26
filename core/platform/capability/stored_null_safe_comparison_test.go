@@ -41,6 +41,7 @@ func TestStoredNullSafeComparison_PresetValues(t *testing.T) {
 		"CockroachDB25":  true,
 		"CockroachDB26":  true,
 		"CockroachDB263": true,
+		"CockroachDB264": true,
 		"YugabyteDB24":   true,
 		"YugabyteDB25":   true,
 		"SQLite324":      true,

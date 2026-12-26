@@ -1499,6 +1499,19 @@ const (
 	// the narrow one. YDB has no type change of any kind.
 	AlterColumnType Capability = "alter_column_type"
 
+	// IndexedColumnConversion marks a target that takes ALTER COLUMN ... TYPE
+	// ... USING for a column a secondary index holds, as a key or as a stored
+	// column, and builds the index again. An enum that is created again needs
+	// it for each column of the old type. CockroachDB takes it from 26.4: 25.4,
+	// 26.2 and 26.3 answer SQLSTATE 0A000 for such a column, and convert one no
+	// index holds.
+	IndexedColumnConversion Capability = "indexed_column_conversion"
+
+	// KeyColumnConversion marks a target that takes the same statement for a
+	// column of the primary key. No CockroachDB line does: 26.4 answers
+	// SQLSTATE 0A000 and asks for a new table.
+	KeyColumnConversion Capability = "key_column_conversion"
+
 	// AlterColumnSetNotNull marks a target that adds NOT NULL to an existing
 	// column in place. It is separate from [AlterColumnDropNotNull] because
 	// the two halves do not travel together: measured on YDB 25.4 through
@@ -2539,6 +2552,12 @@ var registry = map[Capability]spec{
 	AlterColumnType: {
 		doc: "ALTER TABLE changes a column's type in place (not SQLite or YDB)",
 	},
+	IndexedColumnConversion: {
+		doc: "ALTER COLUMN ... TYPE ... USING converts a column a secondary index holds (PostgreSQL, YugabyteDB, CockroachDB 26.4+)",
+	},
+	KeyColumnConversion: {
+		doc: "ALTER COLUMN ... TYPE ... USING converts a column of the primary key (PostgreSQL, YugabyteDB)",
+	},
 	AlterColumnSetNotNull: {
 		doc: "ALTER TABLE adds NOT NULL to an existing column in place (not SQLite before 3.53, ClickHouse 24.11+ without a DEFAULT, or YDB)",
 	},
@@ -3045,6 +3064,8 @@ func buildMySQL84() Capabilities {
 		PrimaryKeyRequired:              false,
 		PrimaryKeyAlterable:             true,
 		AlterColumnType:                 true,
+		IndexedColumnConversion:         false,
+		KeyColumnConversion:             false,
 		AlterColumnSetNotNull:           true,
 		AlterColumnDropNotNull:          true,
 		AlterColumnDefault:              true,
@@ -3402,6 +3423,8 @@ func buildMariaDB1011() Capabilities {
 		PrimaryKeyRequired:              false,
 		PrimaryKeyAlterable:             true,
 		AlterColumnType:                 true,
+		IndexedColumnConversion:         false,
+		KeyColumnConversion:             false,
 		AlterColumnSetNotNull:           true,
 		AlterColumnDropNotNull:          true,
 		AlterColumnDefault:              true,
@@ -3657,6 +3680,8 @@ func buildPostgres16() Capabilities {
 		PrimaryKeyRequired:              false,
 		PrimaryKeyAlterable:             true,
 		AlterColumnType:                 true,
+		IndexedColumnConversion:         true,
+		KeyColumnConversion:             true,
 		AlterColumnSetNotNull:           true,
 		AlterColumnDropNotNull:          true,
 		AlterColumnDefault:              true,
@@ -4063,6 +4088,8 @@ func buildClickHouse24() Capabilities {
 		PrimaryKeyRequired:              false,
 		PrimaryKeyAlterable:             false,
 		AlterColumnType:                 true,
+		IndexedColumnConversion:         false,
+		KeyColumnConversion:             false,
 		// Measured on 24.10: MODIFY COLUMN from Nullable(Int32) to Int32 is
 		// accepted and system.columns then reports Int32. ClickHouse2411 turns
 		// it off.
@@ -4362,6 +4389,8 @@ func buildSQLite3() Capabilities {
 		PrimaryKeyRequired:          false,
 		PrimaryKeyAlterable:         false,
 		AlterColumnType:             false,
+		IndexedColumnConversion:     false,
+		KeyColumnConversion:         false,
 		// Measured on the linked 3.53.4: SET NOT NULL and DROP NOT NULL are
 		// accepted, and a NULL insert is refused after the first and accepted
 		// after the second. They arrived in 3.53.0; SQLite352 turns them off
@@ -4713,6 +4742,8 @@ func buildSQLServer2022() Capabilities {
 		PrimaryKeyRequired:          false,
 		PrimaryKeyAlterable:         true,
 		AlterColumnType:             true,
+		IndexedColumnConversion:     false,
+		KeyColumnConversion:         false,
 		AlterColumnSetNotNull:       true,
 		AlterColumnDropNotNull:      true,
 		AlterColumnDefault:          true,
@@ -4925,6 +4956,8 @@ func buildCockroachDB23() Capabilities {
 		With(MaterializedViewOptions, false).
 		// CockroachDB has no logical replication publication.
 		With(PublicationSchemas, false).
+		With(IndexedColumnConversion, false).
+		With(KeyColumnConversion, false).
 		// Measured on v26.4.1: `GENERATED ALWAYS AS (a * 4) VIRTUAL` builds a
 		// VIRTUAL column, attgenerated 'v', as does `AS (a * 2)` with no kind.
 		With(VirtualGeneratedColumns, true)
@@ -5049,6 +5082,23 @@ func buildCockroachDB263() Capabilities {
 		With(SequenceComments, true).
 		With(FunctionComments, true).
 		With(ProcedureComments, true)
+}
+
+// CockroachDB264 is the first CockroachDB line that converts a column a
+// secondary index holds with ALTER COLUMN ... TYPE ... USING.
+//
+// Measured on 2026-12-26 with a column of one enum converted to another: v26.4.3
+// converts an index key and a stored column, and v25.4.0, v26.2.15 and v26.3.8
+// answer "ALTER COLUMN TYPE requiring rewrite of on-disk data is currently not
+// supported for columns that are part of an index". All of them refuse a
+// column of the primary key.
+func CockroachDB264() Capabilities { return presetCockroachDB264() }
+
+var presetCockroachDB264 = sync.OnceValue(buildCockroachDB264)
+
+// buildCockroachDB264 builds the [CockroachDB264] set; the preset builds it once and shares it.
+func buildCockroachDB264() Capabilities {
+	return CockroachDB263().With(IndexedColumnConversion, true)
 }
 
 // YugabyteDB25 is the preset for YugabyteDB YSQL. It stays close to
@@ -5377,6 +5427,8 @@ func buildOracle23() Capabilities {
 		PrimaryKeyRequired:          false,
 		PrimaryKeyAlterable:         true,
 		AlterColumnType:             true,
+		IndexedColumnConversion:     false,
+		KeyColumnConversion:         false,
 		AlterColumnSetNotNull:       true,
 		AlterColumnDropNotNull:      true,
 		AlterColumnDefault:          true,
@@ -5570,6 +5622,7 @@ func NamedPresets() []NamedPreset {
 		{"CockroachDB25", CockroachDB25()},
 		{"CockroachDB26", CockroachDB26()},
 		{"CockroachDB263", CockroachDB263()},
+		{"CockroachDB264", CockroachDB264()},
 		{"YugabyteDB24", YugabyteDB24()},
 		{"YugabyteDB25", YugabyteDB25()},
 		{"SQLite324", SQLite324()},
