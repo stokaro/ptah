@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/devreach"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationsnapshot"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/undecidednote"
@@ -305,6 +306,7 @@ func migrateBaselineCommand(cmd *cobra.Command, _ []string, opts *options) error
 		providerOpts:     providerOpts,
 		trust:            dbcli.ShadowReplayTrust(cmd.Context()),
 		migrationsEngine: opts.migrationsEngine,
+		historyTables:    revisiontable.Configured(string(revisionFormat), opts.migrationsTable),
 	}); err != nil {
 		return err
 	}
@@ -338,6 +340,9 @@ type baselineVerifyOptions struct {
 	// migrationsEngine is the storage engine of the revision table the shadow
 	// replay writes, the one the target's revision table takes.
 	migrationsEngine string
+	// historyTables is [schemaops.CompareOptions.HistoryTables] of the entity
+	// comparison.
+	historyTables []string
 }
 
 func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
@@ -373,6 +378,7 @@ func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
 		DatabaseURL:    opts.dbURL,
 		ConnectTimeout: opts.connectTimeout,
 		Schemas:        opts.schemas,
+		HistoryTables:  opts.historyTables,
 	})
 	if err != nil {
 		return err

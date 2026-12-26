@@ -42,6 +42,11 @@ type LiveSelection struct {
 	// diagnostic about one that matched nothing; see
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
+	// HistoryTables names the migration history tables the run knows of beside
+	// the Atlas one, as [revisiontable.Configured] lists them. The live side is
+	// compared without the ones the desired state does not declare; see
+	// [atlasfilter.HistoryTables].
+	HistoryTables []string
 	// Diagnostics receives the warning for an Exclude selector that matched
 	// nothing on either side. Nil writes no warning.
 	Diagnostics io.Writer
@@ -90,6 +95,9 @@ func (s LiveSelection) ReadContext(ctx context.Context, selections selectext.Set
 // nothing on either side return the [atlasfilter.EmptySelectionError], because a
 // comparison of nothing would report a synced database. A selected object that
 // depends on an unselected one returns the [atlasfilter.CrossScopeError].
+//
+// The migration history tables of the live side leave after the selection; see
+// [LiveSelection.HistoryTables].
 func (s LiveSelection) Apply(
 	ctx context.Context,
 	runtime selectext.Runtime,
@@ -101,11 +109,24 @@ func (s LiveSelection) Apply(
 	if err != nil {
 		return nil, nil, err
 	}
-	return s.applyCounted(ctx, runtime, countedOn{
+	history := atlasfilter.NewHistoryTables(runtime.Selections(), info, s.HistoryTables)
+	historyTables, err := history.In(current, desired)
+	if err != nil {
+		return nil, nil, err
+	}
+	current, desired, err = s.applyCounted(ctx, runtime, countedOn{
 		dialect: info.Dialect,
 		naming:  atlasfilter.ConnectionNaming(info),
 		target:  schemascope.Target{Info: info, Names: s.Names},
 	}, current, desired)
+	if err != nil {
+		return nil, nil, err
+	}
+	current, err = history.Observed(current, historyTables)
+	if err != nil {
+		return nil, nil, err
+	}
+	return current, desired, nil
 }
 
 // emptyRule is what a projection answers when the Include selectors select

@@ -280,6 +280,42 @@ func (s State) Holds() devclean.Environment {
 	return devclean.ReadEnvironment(s.DB).Union(devclean.DeclaredEnvironment(s.Schema))
 }
 
+// HistoryTables is the rule for the migration history tables of the server a
+// database state was read from, where configured names the ones the run knows
+// of beside the Atlas table; see [atlasfilter.NewHistoryTables].
+func (s State) HistoryTables(selections selectext.Set, dialect string, configured []string) atlasfilter.HistoryTables {
+	info := catalog.ServerInfo{
+		Dialect: dialect, Schema: s.DefaultSchema, NameFolding: s.NameFolding,
+		IdentifierSemantics: identifier.ForDialect(dialect),
+	}
+	if s.IdentifierSemantics != nil {
+		info.IdentifierSemantics = *s.IdentifierSemantics
+	}
+	return atlasfilter.NewHistoryTables(selections, info, configured)
+}
+
+// WithoutHistoryTables returns the state without the migration history tables
+// a database source holds: they record what was applied to that database, and
+// a schema taken from it does not ask for them. A state read from any other
+// source comes back as it is.
+func (s State) WithoutHistoryTables(selections selectext.Set, dialect string) (State, error) {
+	if s.Kind != KindDatabase {
+		return s, nil
+	}
+	rule := s.HistoryTables(selections, dialect, nil)
+	selectors, err := rule.In(s.DB, nil)
+	if err != nil {
+		return State{}, err
+	}
+	if s.DB, err = rule.Observed(s.DB, selectors); err != nil {
+		return State{}, err
+	}
+	if s.Schema, err = rule.Desired(s.Schema, selectors); err != nil {
+		return State{}, err
+	}
+	return s, nil
+}
+
 // StateRuntime converts a state in both directions for [State.WithoutStartingPoint]:
 // a declaration into a catalog, and the filtered catalog back into a
 // declaration with its target's comparison rules.

@@ -736,6 +736,10 @@ func runSchemaApplyOnLockedSession(
 	if err != nil {
 		return "", err
 	}
+	historyTables, err := dbcli.HistoryTables(projectCfg)
+	if err != nil {
+		return "", err
+	}
 	plan, err := atlasschema.PrepareApply(ctx, conn, atlasschema.ApplyRuntimeOptions{
 		Runtime:             opts.runtime,
 		ProjectRoots:        opts.rowRoots,
@@ -747,6 +751,7 @@ func runSchemaApplyOnLockedSession(
 		DesiredFor:          opts.desiredFor,
 		Exclude:             opts.exclude,
 		ExcludeSources:      opts.excludeSources,
+		HistoryTables:       historyTables,
 		Schemas:             opts.schemaList,
 		Include:             opts.include,
 		IncludeSource:       opts.includeSource,

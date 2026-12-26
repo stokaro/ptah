@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/planext"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/core/selectext"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasschema"
@@ -80,12 +81,12 @@ type GenerateMigrationOptions struct {
 	Schemas []string
 	// RevisionTables names the migrator's bookkeeping tables in the database
 	// the plan reads: the revision table and, for Ptah's native format, the
-	// operation log beside it. They are left out of the comparison, so a plan
-	// never drops the record of the migrations already applied. Names compare
-	// without regard to case. Empty leaves out only what the dialect's reader
-	// leaves out by default, Ptah's native tables under their default names; a
-	// custom revision table or the Atlas-format one is then compared as an
-	// ordinary table.
+	// operation log beside it. Each one the desired schema does not declare is
+	// left out of the comparison, so a plan never drops the record of the
+	// migrations already applied. Names compare as the server compares table
+	// names. The Atlas revision table, atlas_schema_revisions, and Ptah's native
+	// tables under their default names need no entry. A revision table under
+	// another name that is not listed is compared as an ordinary table.
 	RevisionTables []string
 	// Exclude keeps the objects these selectors name out of both sides of the
 	// comparison, so the migration neither creates nor drops them. It filters
@@ -388,6 +389,15 @@ func GenerateMigration(ctx context.Context, opts GenerateMigrationOptions) (*Mig
 	return plan.WriteFilesContext(ctx)
 }
 
+// selectionsOf is the selector vocabulary runtime serves, unselected for a
+// runtime that serves none.
+func selectionsOf(runtime Runtime) selectext.Set {
+	if selector, ok := runtime.(selectext.Runtime); ok {
+		return selector.Selections()
+	}
+	return selectext.Set{}
+}
+
 // PlanMigration performs schema loading, live introspection, diff planning,
 // safety checks, and optional shadow verification without writing migration
 // artifacts. Call WriteFiles only after any surrounding database cleanup or
@@ -441,6 +451,7 @@ func PlanMigration(ctx context.Context, opts GenerateMigrationOptions) (*Migrati
 	// `migrations plan` reads its states through the same call, so it prints
 	// the statements this plan writes.
 	states, err := migrationstate.Read(ctx, conn, desired, migrationstate.Request{
+		Selections:     selectionsOf(opts.Runtime),
 		Schemas:        opts.Schemas,
 		RevisionTables: opts.RevisionTables,
 		Environment:    devclean.Environment{Extensions: opts.EnvironmentExtensions, Publications: opts.EnvironmentPublications},

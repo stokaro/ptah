@@ -253,6 +253,8 @@ type PlanFileOptions struct {
 	// diagnostic about one that matched nothing; see
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
+	// HistoryTables is [ApplyOptions.HistoryTables].
+	HistoryTables []string
 	// UnmatchedExclude receives the Exclude selectors that matched nothing on
 	// either side; see [ApplyOptions.UnmatchedExclude]. A plan that refuses
 	// after the selection has called it already.
@@ -401,6 +403,7 @@ func PreparePlanFileReportingUndecided(
 		ToSources:        opts.ToSources,
 		Exclude:          opts.Exclude,
 		ExcludeSources:   opts.ExcludeSources,
+		HistoryTables:    opts.HistoryTables,
 		UnmatchedExclude: opts.UnmatchedExclude,
 		Schemas:          opts.Schemas,
 		Policy:           opts.Policy,
@@ -575,7 +578,9 @@ func classifyComputedUnits(
 // verification read has no reason to name, such as one the plan creates on a
 // realm-scoped URL; and computeApplyPlan subtracts the exclusion through a
 // different path from the one the verifier takes. A plan whose read was the
-// connection's own default has neither difference, so its planning read stands.
+// connection's own default has neither difference, so its planning read stands,
+// unless the plan left a migration history table out of it: the verification
+// reads that table, since a plan file does not say which tables were left out.
 func planSourceSchema(ctx context.Context,
 	conn *dbschema.DatabaseConnection,
 	computation applyComputation,
@@ -583,7 +588,7 @@ func planSourceSchema(ctx context.Context,
 	exclude []string,
 	runtime selectext.Runtime,
 ) (*catalog.Database, error) {
-	if computation.readScope == nil {
+	if computation.readScope == nil && len(computation.historyLeftOut) == 0 {
 		return computation.current, nil
 	}
 	return planTargetState(ctx, conn, scope, exclude, runtime)

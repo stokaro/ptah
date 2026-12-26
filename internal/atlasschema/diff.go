@@ -110,6 +110,11 @@ type DiffOptions struct {
 	// diagnostic about one that matched nothing; see
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
+	// HistoryTables names the migration history tables the run knows of beside
+	// the Atlas one, as [revisiontable.Configured] lists them. A database side
+	// is compared without the ones the other side does not declare; see
+	// [atlasfilter.HistoryTables].
+	HistoryTables []string
 	// RefuseUnmatchedExclude returns an [atlasfilter.UnmatchedExcludeError]
 	// for the Exclude selectors that matched nothing in either state, instead
 	// of the warning on Diagnostics. A caller that executes the plan sets it,
@@ -876,10 +881,14 @@ func diffResolvedStates(
 	if fromSide.err != nil {
 		return comparedDiff{}, fromSide.err
 	}
-	from, fromReport, fromErr := fromSide.schema, fromSide.report, fromSide.selectionErr
 	if toSide.err != nil {
 		return comparedDiff{}, toSide.err
 	}
+	fromSide, toSide, err = withoutDiffHistory(fromState, toState, fromSide, toSide, dialect, opts)
+	if err != nil {
+		return comparedDiff{}, err
+	}
+	from, fromReport, fromErr := fromSide.schema, fromSide.report, fromSide.selectionErr
 	to, toReport, toErr := toSide.schema, toSide.report, toSide.selectionErr
 	applyExtensionSupportCoverage(to, fromSide.selection, toSide.selection)
 	fromSide, baselineErr := withDocumentBaseline(fromState, fromSide, dialect)

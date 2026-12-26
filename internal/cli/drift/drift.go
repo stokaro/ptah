@@ -273,6 +273,10 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 	if err != nil {
 		return fail(cmd, opts.format, err)
 	}
+	historyTables, err := dbcli.HistoryTables(projectCfg)
+	if err != nil {
+		return fail(cmd, opts.format, err)
+	}
 	result, err := schemaops.Compare(cmd.Context(), schemaops.CompareOptions{
 		Runtime:         runtime,
 		RootDirs:        opts.rootDirs,
@@ -288,6 +292,7 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 		IncludeSource:   includeSource,
 		Exclude:         exclude,
 		ExcludeSources:  excludeSources,
+		HistoryTables:   historyTables,
 		Diagnostics:     cmd.ErrOrStderr(),
 		PlainHTTP:       opts.plainHTTP,
 		Vars:            declaredVars,

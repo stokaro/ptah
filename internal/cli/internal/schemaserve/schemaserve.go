@@ -69,6 +69,9 @@ type Options struct {
 	// matches nothing writes no warning, since the page is regenerated on
 	// every request.
 	Exclude []string
+	// HistoryTables is [atlasschema.LiveSelection.HistoryTables], which every
+	// comparison reads.
+	HistoryTables []string
 	// IgnoredExtensions names extensions the comparison leaves alone, as
 	// `ignore_extensions` in ptah.yaml does.
 	IgnoredExtensions []string
@@ -199,6 +202,7 @@ func (s *server) observe(ctx context.Context) observation {
 		Include:           s.opts.Include,
 		IncludeSource:     s.opts.IncludeSource,
 		Exclude:           s.opts.Exclude,
+		HistoryTables:     s.opts.HistoryTables,
 		IgnoredExtensions: s.opts.IgnoredExtensions,
 		ConnectTimeout:    s.opts.ConnectTimeout,
 	})

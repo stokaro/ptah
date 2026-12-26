@@ -70,6 +70,8 @@ type CompareOptions struct {
 	// warning about one that matched nothing; see
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
+	// HistoryTables is [atlasschema.LiveSelection.HistoryTables].
+	HistoryTables []string
 	// Diagnostics receives the warning for an Exclude selector that matched
 	// nothing. Nil writes no warning.
 	Diagnostics io.Writer
@@ -183,6 +185,7 @@ func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 		IncludeSource:  opts.IncludeSource,
 		Exclude:        opts.Exclude,
 		ExcludeSources: opts.ExcludeSources,
+		HistoryTables:  opts.HistoryTables,
 		Diagnostics:    opts.Diagnostics,
 	}
 	if err := selection.Validate(opts.Runtime.Selections()); err != nil {
