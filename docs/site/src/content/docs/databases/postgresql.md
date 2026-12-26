@@ -1550,7 +1550,7 @@ partition, and `ALTER INDEX parent_index ATTACH PARTITION copy` for each copy:
   the rule, and the `REPLICA IDENTITY` line the reader refuses.
 
 YugabyteDB reads a dump the same way, except the `ALTER ... OWNER TO` lines of
-objects other than a view or a materialized view, and `ADD GENERATED ... AS
+objects other than a view, a materialized view or a routine, and `ADD GENERATED ... AS
 IDENTITY`, which it refuses, and reads `ALTER INDEX ...
 RENAME TO` as PostgreSQL does. The sequence of a `serial` column stays a sequence
 the column owns, and a plan against a database that holds it does not create it
@@ -2106,6 +2106,7 @@ to hold `CREATE` on the view's schema:
 | PostgreSQL 16 and later | the `SET` privilege | a superuser | unless the connected role is a superuser |
 | PostgreSQL before 16 | membership | a superuser | unless the connected role is a superuser |
 | CockroachDB | membership | a member of `admin` | always |
+| YugabyteDB, built on PostgreSQL 15 | membership | a superuser and a member of `yb_db_admin` | unless one of these two is connected |
 
 Ptah asks the server both questions before it sends a statement, and refuses
 a plan the server would refuse partway through, after a rebuild had already
@@ -2154,7 +2155,6 @@ The statements of the plan before an `OWNER TO` change the answer:
 The `CREATE` question is asked about a view the server holds. For a new view
 the server answers as the statement runs: PostgreSQL refuses it with SQLSTATE
 42501, the plan rolls back, and Ptah reports the code with the statement.
-YugabyteDB is not asked, and answers the same way.
 
 An `ALTER PUBLICATION ... OWNER TO` is asked only about the connected role. A
 publication belongs to the database, not to a schema, so its new owner needs

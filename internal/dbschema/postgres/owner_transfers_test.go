@@ -14,9 +14,10 @@ import (
 )
 
 // ownerTransferServer answers the questions an owner transfer check asks: the
-// connected role app, a superuser where superuser says so, on a server whose
-// server_version_num is version, and the roles rv_b and rv_a, unsorted, as
-// the ones app lacks the privilege on. It records the privilege each role read asked
+// connected role app, a superuser where superuser says so and a member of
+// yb_db_admin where admin does, on a server whose server_version_num is
+// version, and the roles rv_b and rv_a, unsorted, as the ones app lacks the
+// privilege on, none for an admin. It records the privilege each role read asked
 // about, and answers the relation named "public"."v" as owned by rv_a in
 // schema public, where rv_a holds CREATE and no other role does, the relation
 // "feed" as a table rv_b owns there, and no other relation. It answers the
@@ -25,6 +26,7 @@ import (
 type ownerTransferServer struct {
 	version   int64
 	superuser bool
+	admin     bool
 	asked     []string
 	looked    [][2]string
 	published []string
@@ -35,7 +37,11 @@ func (s *ownerTransferServer) open(c *qt.C, dialect string) *postgres.PostgreSQL
 	db := dbtest.Open(c, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
 		switch {
 		case strings.Contains(query, "server_version_num"):
-			return dbtest.QueryResult{Columns: []string{"rolname", "rolsuper", "version"}, Rows: [][]driver.Value{{"app", s.superuser, s.version}}}, nil
+			return dbtest.QueryResult{Columns: []string{"rolname", "rolsuper", "version", "admin"},
+				Rows: [][]driver.Value{{"app", s.superuser, s.version, s.admin && args[0].Value.(bool)}}}, nil
+		case strings.Contains(query, "pg_has_role") && len(args) > 1 && args[1].Value == true:
+			s.asked = append(s.asked, args[0].Value.(string))
+			return dbtest.QueryResult{Columns: []string{"rolname"}}, nil
 		case strings.Contains(query, "pg_has_role"):
 			s.asked = append(s.asked, args[0].Value.(string))
 			return dbtest.QueryResult{Columns: []string{"rolname"}, Rows: [][]driver.Value{{"rv_b"}, {"rv_a"}}}, nil
@@ -68,14 +74,15 @@ func (s *ownerTransferServer) open(c *qt.C, dialect string) *postgres.PostgreSQL
 // exempt from the schema check, which a PostgreSQL superuser is and a
 // CockroachDB admin is not. CockroachDB
 // reports a version that calls for SET and rejects SET as a privilege name,
-// so it is asked about membership whatever the version says. YugabyteDB,
-// whose requirement is not measured, and a writer built without a dialect ask
-// nothing.
+// so it is asked about membership whatever the version says. YugabyteDB answers
+// as the PostgreSQL release it is built on, and a member of yb_db_admin may give
+// an object to any role there. A writer built without a dialect asks nothing.
 func TestOwnerTransfers_HappyPath(t *testing.T) {
 	tests := []struct {
 		name, dialect string
 		version       int64
 		superuser     bool
+		admin         bool
 		wantAsked     []string
 		want          objectowner.Transfers
 	}{
@@ -91,13 +98,20 @@ func TestOwnerTransfers_HappyPath(t *testing.T) {
 			want: objectowner.Transfers{Connected: "app", Privilege: "MEMBER", Refused: []string{"rv_a", "rv_b"}}},
 		{name: "a superuser", dialect: "postgres", version: 180001, superuser: true, wantAsked: []string{"SET"},
 			want: objectowner.Transfers{Connected: "app", SchemaExempt: true, Privilege: "SET", Refused: []string{"rv_a", "rv_b"}}},
-		{name: "YugabyteDB", dialect: "yugabytedb", version: 110009},
+		{name: "YugabyteDB", dialect: "yugabytedb", version: 150012, wantAsked: []string{"MEMBER"},
+			want: objectowner.Transfers{Connected: "app", Privilege: "MEMBER", Refused: []string{"rv_a", "rv_b"}}},
+		{name: "a YugabyteDB superuser", dialect: "yugabytedb", version: 150012, superuser: true, wantAsked: []string{"MEMBER"},
+			want: objectowner.Transfers{Connected: "app", SchemaExempt: true, Privilege: "MEMBER", Refused: []string{"rv_a", "rv_b"}}},
+		{name: "a member of yb_db_admin", dialect: "yugabytedb", version: 150012, admin: true, wantAsked: []string{"MEMBER"},
+			want: objectowner.Transfers{Connected: "app", SchemaExempt: true, Privilege: "MEMBER", Refused: make([]string, 0)}},
+		{name: "a role of that name on PostgreSQL", dialect: "postgres", version: 180001, admin: true, wantAsked: []string{"SET"},
+			want: objectowner.Transfers{Connected: "app", Privilege: "SET", Refused: []string{"rv_a", "rv_b"}}},
 		{name: "no dialect", dialect: "", version: 180001},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			server := &ownerTransferServer{version: test.version, superuser: test.superuser}
+			server := &ownerTransferServer{version: test.version, superuser: test.superuser, admin: test.admin}
 
 			got, err := server.open(c, test.dialect).OwnerTransfers(c.Context())
 

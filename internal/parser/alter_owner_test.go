@@ -1,6 +1,7 @@
 package parser_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -106,20 +107,32 @@ func TestParse_AlterOwnerTo_RoutineOwners_HappyPath(t *testing.T) {
 }
 
 // CockroachDB and YugabyteDB manage the owner of a view too, and read the
-// statement of no other kind.
+// statement a plan writes for a routine: a document declares nothing with it,
+// and a caller that asks for it gets it.
 func TestParse_AlterOwnerTo_PostgresFamily_HappyPath(t *testing.T) {
-	for _, dialect := range []string{"cockroachdb", "yugabytedb"} {
-		t.Run(dialect, func(t *testing.T) {
-			c := qt.New(t)
+	for _, test := range []struct {
+		name, sql string
+		options   []parser.Option
+		want      []ast.Node
+	}{
+		{name: "a materialized view", sql: "ALTER MATERIALIZED VIEW mv OWNER TO reporting;",
+			want: []ast.Node{&ast.AlterOwnerNode{Kind: "MATERIALIZED VIEW", Name: "mv", Owner: "reporting"}}},
+		{name: "a function in a document", sql: "ALTER FUNCTION f(x INT8) OWNER TO low;", want: make([]ast.Node, 0)},
+		{name: "a function", sql: "ALTER FUNCTION f(x INT8) OWNER TO low;", options: []parser.Option{parser.WithRoutineOwners()},
+			want: []ast.Node{&ast.AlterOwnerNode{Kind: "FUNCTION", Name: "f", Arguments: "x INT8", Owner: "low"}}},
+		{name: "a procedure", sql: `ALTER PROCEDURE "app"."p"() OWNER TO "low";`, options: []parser.Option{parser.WithRoutineOwners()},
+			want: []ast.Node{&ast.AlterOwnerNode{Kind: "PROCEDURE", Name: `"app"."p"`, Owner: `"low"`}}},
+	} {
+		for _, dialect := range []string{"cockroachdb", "yugabytedb"} {
+			t.Run(dialect+" "+test.name, func(t *testing.T) {
+				c := qt.New(t)
 
-			statements, err := parser.NewParser("ALTER MATERIALIZED VIEW mv OWNER TO reporting;\n", parser.WithDialect(dialect)).Parse()
+				statements, err := parser.NewParser(test.sql+"\n", append(slices.Clone(test.options), parser.WithDialect(dialect))...).Parse()
 
-			c.Assert(err, qt.IsNil)
-			c.Assert(statements.Statements, qt.HasLen, 1)
-			node, isOwner := statements.Statements[0].(*ast.AlterOwnerNode)
-			c.Assert(isOwner, qt.IsTrue)
-			c.Assert(*node, qt.DeepEquals, ast.AlterOwnerNode{Kind: "MATERIALIZED VIEW", Name: "mv", Owner: "reporting"})
-		})
+				c.Assert(err, qt.IsNil)
+				c.Assert(statements.Statements, qt.DeepEquals, test.want)
+			})
+		}
 	}
 }
 
