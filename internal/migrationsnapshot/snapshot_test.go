@@ -10,6 +10,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationsnapshot"
 )
 
@@ -208,4 +209,54 @@ func (f *recordingABAFS) ReadFile(name string) ([]byte, error) {
 	}
 	f.reads++
 	return observed, nil
+}
+
+// Mounted directories keep the same names for discovery, snapshots and sums,
+// including files projected below a directory link.
+func TestCaptureAndVerify_HappyPathReadsProjectedMigrationsOnce(t *testing.T) {
+	c := qt.New(t)
+	const (
+		gen          = "..2026_12_25_00_00_00.123"
+		stale        = "..2026_12_24_00_00_00.456"
+		up           = "0000000001_init.up.sql"
+		down         = "0000000001_init.down.sql"
+		nestedUp     = "nested/0000000002_next.up.sql"
+		nestedDown   = "nested/0000000002_next.down.sql"
+		ordinaryUp   = "..local/0000000003_other.up.sql"
+		ordinaryDown = "..local/0000000003_other.down.sql"
+	)
+	plain := fstest.MapFS{
+		up:           {Data: []byte("CREATE TABLE a (id INTEGER);")},
+		down:         {Data: []byte("DROP TABLE a;")},
+		nestedUp:     {Data: []byte("CREATE TABLE b (id INTEGER);")},
+		nestedDown:   {Data: []byte("DROP TABLE b;")},
+		ordinaryUp:   {Data: []byte("CREATE TABLE c (id INTEGER);")},
+		ordinaryDown: {Data: []byte("DROP TABLE c;")},
+	}
+	sum, err := migratesum.Compute(plain)
+	c.Assert(err, qt.IsNil)
+	mounted := fstest.MapFS{
+		"..data":               {Mode: fs.ModeSymlink, Data: []byte(gen)},
+		up:                     {Mode: fs.ModeSymlink, Data: []byte("..data/" + up)},
+		down:                   {Mode: fs.ModeSymlink, Data: []byte("..data/" + down)},
+		"nested":               {Mode: fs.ModeSymlink, Data: []byte("..data/nested")},
+		"ptah.sum":             {Mode: fs.ModeSymlink, Data: []byte("..data/ptah.sum")},
+		gen + "/ptah.sum":      {Data: sum.Bytes()},
+		gen + "/" + up:         plain[up],
+		gen + "/" + down:       plain[down],
+		gen + "/" + nestedUp:   plain[nestedUp],
+		gen + "/" + nestedDown: plain[nestedDown],
+		stale + "/" + up:       {Data: []byte("CREATE TABLE outdated (id INTEGER);")},
+		ordinaryUp:             plain[ordinaryUp],
+		ordinaryDown:           plain[ordinaryDown],
+	}
+
+	snapshot, err := migrationsnapshot.CaptureStable(mounted)
+	c.Assert(err, qt.IsNil)
+	result, err := migratesum.Verify(snapshot)
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.OK(), qt.IsTrue)
+	result, err = migratesum.Verify(mounted)
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.OK(), qt.IsTrue)
 }

@@ -141,6 +141,49 @@ func (f sqliteCarryFixture) compatDiff(c *qt.C, exclude string) clirun.Result {
 		"--from", f.url, "--to", "file://"+filepath.ToSlash(f.schema), "--dev-url", "sqlite://dev?mode=memory", "--exclude", exclude)
 }
 
+func TestSQLiteRebuildRestoresTriggersByOwnerIdentityE2E(t *testing.T) {
+	const logTable = "CREATE TABLE trigger_log (note TEXT);\n"
+	const desiredTrigger = " BEGIN INSERT INTO trigger_log VALUES ('desired'); END;\n"
+	const oldTrigger = " BEGIN INSERT INTO trigger_log VALUES ('old'); END;\n"
+	for _, test := range []struct {
+		name, table, owner, liveTrigger string
+	}{
+		{
+			name: "unchanged trigger with a qualified owner", table: "kinds", owner: "main.kinds",
+			liveTrigger: "CREATE TRIGGER kind_log AFTER INSERT ON main.kinds" + desiredTrigger,
+		},
+		{
+			name: "unchanged trigger with a differently cased owner", table: `"Kinds"`, owner: "kinds",
+			liveTrigger: "CREATE TRIGGER kind_log AFTER INSERT ON kinds" + desiredTrigger,
+		},
+		{name: "new trigger with a differently cased owner", table: `"Kinds"`, owner: "kinds"},
+		{
+			name: "modified trigger with a qualified owner", table: `"Kinds"`, owner: "main.kinds",
+			liveTrigger: "CREATE TRIGGER kind_log AFTER INSERT ON main.kinds" + oldTrigger,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			table := "CREATE TABLE " + test.table + " (id INTEGER PRIMARY KEY, age "
+			live := table + "TEXT);\n" + logTable + test.liveTrigger
+			desired := table + "INTEGER);\n" + logTable + "CREATE TRIGGER kind_log AFTER INSERT ON " + test.owner + desiredTrigger
+			fixture := newSQLiteCarryFixture(c, live, desired)
+
+			result := runPtahIn(c, "schema", "apply", "--db-url", fixture.url, "--schema-file", fixture.schema, "--auto-approve")
+			c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("stdout: %s\nstderr: %s", result.Stdout, result.Stderr))
+			_, err := fixture.db.ExecContext(c.Context(), "INSERT INTO kinds VALUES (1, '42')")
+			c.Assert(err, qt.IsNil)
+			var storage, note string
+			var count int
+			c.Assert(fixture.db.QueryRowContext(c.Context(), "SELECT typeof(age) FROM kinds").Scan(&storage), qt.IsNil)
+			c.Assert(storage, qt.Equals, "integer")
+			c.Assert(fixture.db.QueryRowContext(c.Context(), "SELECT COUNT(*), COALESCE(MAX(note), '') FROM trigger_log").Scan(&count, &note), qt.IsNil)
+			c.Assert(count, qt.Equals, 1)
+			c.Assert(note, qt.Equals, "desired")
+		})
+	}
+}
+
 // TestExcludeKeepsWhatASQLiteRebuildCarriesE2E applies a desired schema that
 // leaves parts of kinds out, under a selector that keeps one of them, through
 // both binaries. Each binary keeps the part the selector names and the rows,

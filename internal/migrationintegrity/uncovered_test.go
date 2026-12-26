@@ -3,6 +3,7 @@ package migrationintegrity_test
 import (
 	"bytes"
 	"context"
+	"io/fs"
 	"testing"
 	"testing/fstest"
 
@@ -162,4 +163,20 @@ func TestReportUncovered_WritesEachFileWithoutARun(t *testing.T) {
 	c.Assert(out.String(), qt.Equals,
 		"warning: 3_c.SQL is not covered by atlas.sum and will not run; Atlas migrations are top-level files named *.sql\n"+
 			"warning: sub/2_b.sql is not covered by atlas.sum and will not run; Atlas migrations are top-level files named *.sql\n")
+}
+
+func TestGateWithPolicy_HappyPathSkipsProjectedBackingFiles(t *testing.T) {
+	c := qt.New(t)
+	const generation = "..2026_12_25_00_00_00.123"
+	mounted := hashedAtlas(c, fstest.MapFS{
+		"..data":                   {Mode: fs.ModeSymlink, Data: []byte(generation)},
+		"1_init.sql":               {Mode: fs.ModeSymlink, Data: []byte("..data/1_init.sql")},
+		generation + "/1_init.sql": {Data: []byte("CREATE TABLE a (id INTEGER);")},
+		"sub/2_other.sql":          {Data: []byte("CREATE TABLE b (id INTEGER);")},
+	})
+
+	warned, executed := gateInRun(c, mounted, migrationfile.DirFormatAtlas)
+
+	c.Assert(executed, qt.DeepEquals, []string{"1_init.sql"})
+	c.Assert(warned, qt.Equals, "warning: sub/2_other.sql is not covered by atlas.sum and will not run; Atlas migrations are top-level files named *.sql\n")
 }

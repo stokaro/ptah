@@ -78,6 +78,12 @@ documentation targets, so
 Path confinement is shared by every `--schema-file` source; see
 [Schema file paths](../../reference/native-commands/#schema-file-paths).
 
+Use one entry for each table, column, index, view, materialized view, and
+routine overload. If two entry keys resolve to the same database object,
+Ptah reports both keys and stops before planning changes. If inline enums
+generate the same type name with different values, declare a distinct named
+enum under `enums` and use its name as the column type.
+
 Role names and the `role` of a grant or revoke keep their exact bytes. For
 example, `role: " reader "` names the principal with both spaces, not
 `reader`. Use the same spelling in the `roles` entry when the document

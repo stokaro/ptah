@@ -138,6 +138,117 @@ func TestExecuteStatement_DirectiveRoutesThroughGhost(t *testing.T) {
 	c.Assert(ran[0].args[len(ran[0].args)-1], qt.Equals, "--execute")
 }
 
+func TestExecuteStatement_GhostRefusesNewUniqueKeys(t *testing.T) {
+	tests := []struct {
+		name       string
+		clause     string
+		config     Config
+		directives map[string]string
+	}{
+		{
+			name:   "threshold and unique constraint",
+			clause: "ADD CONSTRAINT email_unique UNIQUE (email)",
+			config: Config{Tool: ToolGhost, ThresholdRows: 100, Fallback: FallbackError},
+		},
+		{
+			name:       "explicit tool and primary key",
+			clause:     "ADD PRIMARY KEY (id)",
+			directives: map[string]string{DirectiveTool: ToolGhost},
+		},
+		{
+			name:       "explicit tool and modified column",
+			clause:     "MODIFY COLUMN `email` VARCHAR(50) UNIQUE",
+			directives: map[string]string{DirectiveTool: ToolGhost},
+		},
+		{
+			name:       "explicit tool and changed column in a compound alter",
+			clause:     "ADD note VARCHAR(25) DEFAULT 'comma, inside', CHANGE email address VARCHAR(255) UNIQUE KEY",
+			directives: map[string]string{DirectiveTool: ToolGhost},
+		},
+		{
+			name:       "explicit tool and a parenthesized column list",
+			clause:     "ADD COLUMN (x INT, token VARCHAR(6) UNIQUE)",
+			directives: map[string]string{DirectiveTool: ToolGhost},
+		},
+		{
+			name:       "bare inline primary key",
+			clause:     "ADD COLUMN token INT KEY",
+			directives: map[string]string{DirectiveTool: ToolGhost},
+		},
+		{
+			name:       "identifier distinct from an ASCII keyword",
+			clause:     "ADD ſpatial INT KEY",
+			directives: map[string]string{DirectiveTool: ToolGhost},
+		},
+		{
+			name:       "executable comment",
+			clause:     "ADD /*!50000 UNIQUE */ KEY email_idx (email)",
+			directives: map[string]string{DirectiveTool: ToolGhost},
+		},
+		{
+			name:       "serial type in an added column",
+			clause:     "ADD COLUMN id SERIAL",
+			directives: map[string]string{DirectiveTool: ToolGhost},
+		},
+		{
+			name:       "serial type in an added column group",
+			clause:     "ADD (category INT, id SERIAL)",
+			directives: map[string]string{DirectiveTool: ToolGhost},
+		},
+		{
+			name:       "serial type in a changed column",
+			clause:     "CHANGE old_id id SERIAL",
+			directives: map[string]string{DirectiveTool: ToolGhost},
+		},
+		{
+			name:       "serial attribute in a modified column",
+			clause:     "MODIFY id BIGINT UNSIGNED SERIAL DEFAULT VALUE",
+			directives: map[string]string{DirectiveTool: ToolGhost},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var ran []invocation
+			e := testExecutor(test.config, &ran, nil, 100, nil)
+
+			handled, err := e.executeStatement(t.Context(), mysqlConn(), "ALTER TABLE users "+test.clause, test.directives)
+
+			c.Assert(err, qt.ErrorMatches, ".*gh-ost.*primary or unique key.*online_ddl_tool=none.*")
+			c.Assert(handled, qt.IsFalse)
+			c.Assert(ran, qt.HasLen, 0)
+		})
+	}
+}
+
+func TestExecuteStatement_GhostAcceptsNonUniqueOperations(t *testing.T) {
+	tests := []struct {
+		name   string
+		clause string
+	}{
+		{name: "ordinary key", clause: "ADD KEY email_idx (email)"},
+		{name: "ordinary comment", clause: "ADD /* UNIQUE */ KEY email_idx (email)"},
+		{name: "serial is a column name", clause: "MODIFY COLUMN serial BIGINT"},
+		{name: "quoted words", clause: "ADD COLUMN `unique` VARCHAR(40) DEFAULT 'PRIMARY KEY'"},
+		{name: "foreign key", clause: "ADD CONSTRAINT owner_fk FOREIGN KEY (owner_id) REFERENCES owners (id)"},
+		{name: "drop key with column addition", clause: "DROP PRIMARY KEY, ADD COLUMN note TEXT"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var ran []invocation
+			e := testExecutor(Config{}, &ran, nil, 0, nil)
+
+			handled, err := e.executeStatement(t.Context(), mysqlConn(), "ALTER TABLE users "+test.clause,
+				map[string]string{DirectiveTool: ToolGhost})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(handled, qt.IsTrue)
+			c.Assert(ran, qt.HasLen, 1)
+		})
+	}
+}
+
 func TestExecuteStatement_GhostAppendsConfigArgsBeforeExecute(t *testing.T) {
 	c := qt.New(t)
 

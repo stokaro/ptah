@@ -6,6 +6,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+
+	"ptah.run/internal/projectedvolume"
 )
 
 // Discover walks fsys and returns the files matching the requested migration
@@ -257,8 +259,12 @@ func atlasNameReading(format DirFormat, hasAtlasSum bool) func(string) (*File, e
 
 // walkSQLFiles walks fsys for the files a migration directory reads.
 func walkSQLFiles(fsys fs.FS) (directoryWalk, error) {
+	visible, err := projectedvolume.Visible(fsys)
+	if err != nil {
+		return directoryWalk{}, fmt.Errorf("failed to scan migrations directory: %w", err)
+	}
 	var walk directoryWalk
-	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, walkErr error) error {
+	err = fs.WalkDir(visible, ".", func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}

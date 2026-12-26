@@ -91,3 +91,31 @@ func TestSnapshotSourceAlias_HappyPath_ReportsSymlinkAndHardLink(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(alias, qt.Equals, source)
 }
+
+func TestCapture_FailurePath_RejectsLinkedModelDirectory(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	target := filepath.Join(root, ".models")
+	c.Assert(os.Mkdir(target, 0o750), qt.IsNil)
+	writeSource(c, target, "models.go", "package models\n")
+	c.Assert(os.Symlink(".models", filepath.Join(root, "shared")), qt.IsNil)
+
+	snapshot, err := goannotationsource.Capture(root)
+
+	c.Assert(err, qt.ErrorMatches, "capture Go annotation sources: refuse to capture symlinked Go source directory shared")
+	c.Assert(snapshot, qt.IsNil)
+}
+
+func TestCapture_HappyPathIgnoresUnselectedLinks(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	writeSource(c, root, "models.go", "package models\n")
+	target := writeSource(c, t.TempDir(), "README", "hello\n")
+	c.Assert(os.Symlink(target, filepath.Join(root, "docs")), qt.IsNil)
+	c.Assert(os.Symlink(t.TempDir(), filepath.Join(root, "vendor")), qt.IsNil)
+
+	snapshot, err := goannotationsource.Capture(root)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(sourcePaths(snapshot.Files()), qt.DeepEquals, []string{"models.go"})
+}

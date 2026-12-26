@@ -88,3 +88,33 @@ func TestDeclareTableSeparatesSameNamedChildrenOfTwoSchemas(t *testing.T) {
 	c.Assert(capture.Constraints, qt.DeepEquals, source.Constraints[:1])
 	c.Assert(capture.Indexes, qt.DeepEquals, source.Indexes[:1])
 }
+
+func TestDeclareTableUsesTriggerOwnerIdentity(t *testing.T) {
+	c := qt.New(t)
+	users := schemamodel.Table{Name: "Users"}
+	source := &schemamodel.Database{
+		Tables: []schemamodel.Table{users, {Schema: "other", Name: "Users"}},
+		Triggers: []schemamodel.Trigger{
+			{Name: "qualified", Table: "main.users"},
+			{Name: "unqualified", Table: "users"},
+			{Name: "unqualified_exact", Table: "Users"},
+			{Name: "different_schema", Table: "other.users"},
+		},
+	}
+	semantics := identifier.ForDialect("sqlite")
+
+	c.Assert(schemacapture.DeclareTable(source, users, semantics).Triggers, qt.DeepEquals, source.Triggers[:3])
+	c.Assert(schemacapture.DeclareTable(source, source.Tables[1], semantics).Triggers, qt.DeepEquals, source.Triggers[3:])
+}
+
+func TestDeclareTableKeepsBareTriggerOnItsOnlyMatchingTable(t *testing.T) {
+	c := qt.New(t)
+	table := schemamodel.Table{Schema: "app", Name: "events"}
+	trigger := schemamodel.Trigger{Name: "event_log", Table: "events"}
+	semantics := identifier.ForDialect("postgres")
+	source := &schemamodel.Database{Tables: []schemamodel.Table{table}, Triggers: []schemamodel.Trigger{trigger}}
+	c.Assert(schemacapture.DeclareTable(source, table, semantics).Triggers, qt.DeepEquals, source.Triggers)
+
+	source.Views = []schemamodel.View{{Name: "public.events"}}
+	c.Assert(schemacapture.DeclareTable(source, table, semantics).Triggers, qt.IsNil)
+}

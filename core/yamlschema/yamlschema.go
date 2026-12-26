@@ -558,11 +558,12 @@ func (d document) toDatabase(ctx context.Context, owners yamlext.Set, data []byt
 		SelfReferencingForeignKeys: make(map[string][]schemamodel.SelfReferencingFK),
 	}
 
-	d.addEnums(db)
-	if err := d.addTables(db, owners, data); err != nil {
+	enums := d.addEnums(db)
+	var indexEntries []string
+	if err := d.addTables(db, owners, data, enums, &indexEntries); err != nil {
 		return nil, err
 	}
-	if err := d.addIndexes(db, owners); err != nil {
+	if err := d.addIndexes(db, owners, &indexEntries); err != nil {
 		return nil, err
 	}
 	if err := d.addConstraints(db); err != nil {
@@ -575,6 +576,9 @@ func (d document) toDatabase(ctx context.Context, owners yamlext.Set, data []byt
 		return nil, err
 	}
 	if err := d.addMaterializedViews(db, owners); err != nil {
+		return nil, err
+	}
+	if err := checkIndexNames(db, indexEntries); err != nil {
 		return nil, err
 	}
 	if err := d.addTriggers(db); err != nil {
@@ -616,17 +620,21 @@ func (d document) toDatabase(ctx context.Context, owners yamlext.Set, data []byt
 	return db, nil
 }
 
-func (d document) addEnums(db *schemamodel.Database) {
+func (d document) addEnums(db *schemamodel.Database) enumDeclarations {
+	declared := make(enumDeclarations, len(d.Enums))
 	for _, name := range sortedKeys(d.Enums) {
+		values := []string(d.Enums[name].Values)
+		declared[name] = enumDeclaration{values: values, entry: fmt.Sprintf("enum entry %q", name)}
 		db.Enums = append(db.Enums, schemamodel.Enum{
 			Name:    name,
-			Values:  []string(d.Enums[name].Values),
+			Values:  values,
 			Comment: strings.TrimSpace(string(d.Enums[name].Comment)),
 		})
 	}
+	return declared
 }
 
-func (d document) addTables(db *schemamodel.Database, owners yamlext.Set, data []byte) error {
+func (d document) addTables(db *schemamodel.Database, owners yamlext.Set, data []byte, enums enumDeclarations, indexEntries *[]string) error {
 	// The selected owners claim what a YAML document can declare of their
 	// models, such as CockroachDB row-level TTL in a table's cockroachdb
 	// platform group, so a table without one requests none.
@@ -636,6 +644,7 @@ func (d document) addTables(db *schemamodel.Database, owners yamlext.Set, data [
 	}
 	db.FeatureCoverage = claims
 
+	tableNames := make(declarationNames[string], len(d.Tables))
 	for _, tableKey := range sortedKeys(d.Tables) {
 		table := d.Tables[tableKey]
 		structName := valueOrDefault(table.StructName, tableKey)
@@ -684,16 +693,20 @@ func (d document) addTables(db *schemamodel.Database, owners yamlext.Set, data [
 		if err := temporalPrimaryKey(&declared, table.PrimaryKeyWithoutOverlaps); err != nil {
 			return err
 		}
+		qualified := declared.QualifiedName()
+		if err := tableNames.add(qualified, fmt.Sprintf("table %q", qualified), fmt.Sprintf("table entry %q", tableKey)); err != nil {
+			return err
+		}
 		db.Tables = append(db.Tables, declared)
 		owned := yamlext.Table{Key: tableKey, Schema: schema, Name: tableName, Struct: structName}
 		if err := addTableSections(db, owners, data, owned, sections); err != nil {
 			return err
 		}
 
-		if err := addFields(db, owners, data, structName, tableKey, table.Columns, table.Fields); err != nil {
+		if err := addFields(db, owners, data, structName, tableKey, table.Columns, table.Fields, enums); err != nil {
 			return err
 		}
-		if err := addTableIndexes(db, owners, structName, table.Indexes); err != nil {
+		if err := addTableIndexes(db, owners, structName, tableKey, table.Indexes, indexEntries); err != nil {
 			return err
 		}
 		if err := addTableConstraints(db, structName, tableName, table.Constraints); err != nil {
@@ -707,32 +720,38 @@ func (d document) addTables(db *schemamodel.Database, owners yamlext.Set, data [
 // addFields adds the columns of a table entry. A column entry holds no key
 // the frontend does not read but the ones a document owner reads, which
 // addOwnerDocuments hands to it.
-func addFields(db *schemamodel.Database, owners yamlext.Set, data []byte, structName, tableKey string, columns, fields orderedMap[fieldSpec]) error {
-	seen := make(map[string]bool)
-	for _, column := range columns {
-		seen[column.Name] = true
-		if err := checkColumnKeys(owners, data, tableKey, yamlext.EntryColumn, column); err != nil {
-			return err
+func addFields(db *schemamodel.Database, owners yamlext.Set, data []byte, structName, tableKey string, columns, fields orderedMap[fieldSpec], enums enumDeclarations) error {
+	names := make(declarationNames[string], len(columns)+len(fields))
+	keys := make(map[string]bool, len(columns)+len(fields))
+	for _, group := range []struct {
+		name    string
+		entries orderedMap[fieldSpec]
+	}{{name: yamlext.EntryColumn, entries: columns}, {name: "fields", entries: fields}} {
+		for _, column := range group.entries {
+			if keys[column.Name] {
+				return fmt.Errorf("duplicate column %q in columns and fields", column.Name)
+			}
+			keys[column.Name] = true
+			if err := checkColumnKeys(owners, data, tableKey, group.name, column); err != nil {
+				return err
+			}
+			field, err := buildField(structName, column.Name, column.Value)
+			if err != nil {
+				return err
+			}
+			entry := fmt.Sprintf("%s entry %q of table entry %q", group.name, column.Name, tableKey)
+			if err := names.add(field.Name, fmt.Sprintf("column %q", field.Name), entry); err != nil {
+				return err
+			}
+			if len(field.Enum) > 0 && (field.Type == "" || field.Type == "ENUM") {
+				field.Type = "enum_" + strings.ToLower(structName) + "_" + strings.ToLower(field.FieldName)
+				enum := schemamodel.Enum{Name: field.Type, Values: field.Enum}
+				if err := enums.add(db, enum, entry); err != nil {
+					return err
+				}
+			}
+			db.Fields = append(db.Fields, field)
 		}
-		field, err := buildField(structName, column.Name, column.Value, db)
-		if err != nil {
-			return err
-		}
-		db.Fields = append(db.Fields, field)
-	}
-
-	for _, field := range fields {
-		if seen[field.Name] {
-			return fmt.Errorf("duplicate column %q in columns and fields", field.Name)
-		}
-		if err := checkColumnKeys(owners, data, tableKey, "fields", field); err != nil {
-			return err
-		}
-		parsedField, err := buildField(structName, field.Name, field.Value, db)
-		if err != nil {
-			return err
-		}
-		db.Fields = append(db.Fields, parsedField)
 	}
 
 	return nil
@@ -759,16 +778,9 @@ func checkColumnKeys(owners yamlext.Set, data []byte, tableKey, group string, co
 	return nil
 }
 
-func buildField(structName, key string, spec fieldSpec, db *schemamodel.Database) (schemamodel.Field, error) {
+func buildField(structName, key string, spec fieldSpec) (schemamodel.Field, error) {
 	fieldName := valueOrDefault(spec.FieldName, key)
 	columnName := valueOrDefault(spec.Name, key)
-	fieldType := string(spec.Type)
-	enumValues := []string(spec.Enum)
-	if len(enumValues) > 0 && (fieldType == "" || fieldType == "ENUM") {
-		enumName := "enum_" + strings.ToLower(structName) + "_" + strings.ToLower(fieldName)
-		db.Enums = append(db.Enums, schemamodel.Enum{Name: enumName, Values: enumValues})
-		fieldType = enumName
-	}
 
 	nullable := true
 	if spec.Nullable != nil {
@@ -802,7 +814,7 @@ func buildField(structName, key string, spec fieldSpec, db *schemamodel.Database
 		},
 		APIType:             string(spec.APIType),
 		APIExpose:           string(spec.APIExpose),
-		Type:                fieldType,
+		Type:                string(spec.Type),
 		Nullable:            nullable,
 		Primary:             spec.Primary,
 		AutoInc:             spec.AutoIncrement || spec.AutoInc || identityGeneration != "",
@@ -819,7 +831,7 @@ func buildField(structName, key string, spec fieldSpec, db *schemamodel.Database
 		ForeignKeyName:      string(spec.ForeignKeyName),
 		OnDelete:            string(spec.OnDelete),
 		OnUpdate:            string(spec.OnUpdate),
-		Enum:                enumValues,
+		Enum:                []string(spec.Enum),
 		Check:               string(spec.Check),
 		CheckName:           string(spec.CheckName),
 		GeneratedExpression: string(spec.Generated),
@@ -872,7 +884,7 @@ func normalizeIdentityGeneration(value string) string {
 	}
 }
 
-func addTableIndexes(db *schemamodel.Database, owners yamlext.Set, structName string, indexes orderedMap[indexSpec]) error {
+func addTableIndexes(db *schemamodel.Database, owners yamlext.Set, structName, tableKey string, indexes orderedMap[indexSpec], entries *[]string) error {
 	for _, index := range indexes {
 		if owned, err := ownedIndex(owners, index.Name, structName, index.Value); err != nil || owned {
 			// An owner reads the entry; see entryCapture.ownedIndex.
@@ -886,11 +898,12 @@ func addTableIndexes(db *schemamodel.Database, owners yamlext.Set, structName st
 			return err
 		}
 		db.Indexes = append(db.Indexes, value)
+		*entries = append(*entries, fmt.Sprintf("index entry %q of table entry %q", index.Name, tableKey))
 	}
 	return nil
 }
 
-func (d document) addIndexes(db *schemamodel.Database, owners yamlext.Set) error {
+func (d document) addIndexes(db *schemamodel.Database, owners yamlext.Set, entries *[]string) error {
 	for _, key := range sortedKeys(d.Indexes) {
 		if owned, err := ownedIndex(owners, key, "", d.Indexes[key]); err != nil || owned {
 			// An owner reads the entry; see entryCapture.ownedIndex.
@@ -904,6 +917,7 @@ func (d document) addIndexes(db *schemamodel.Database, owners yamlext.Set) error
 			return err
 		}
 		db.Indexes = append(db.Indexes, index)
+		*entries = append(*entries, fmt.Sprintf("index entry %q", key))
 	}
 	return nil
 }
@@ -1163,6 +1177,11 @@ func validateForeignKeyColumns(key string, columns []string, spec constraintSpec
 }
 
 func (d document) addFunctions(db *schemamodel.Database, owners yamlext.Set) error {
+	type routineIdentity struct {
+		name, inputTypes string
+		procedure        bool
+	}
+	declared := make(declarationNames[routineIdentity], len(d.Functions))
 	for _, key := range sortedKeys(d.Functions) {
 		spec := d.Functions[key]
 		parameters := string(spec.Parameters)
@@ -1198,6 +1217,15 @@ func (d document) addFunctions(db *schemamodel.Database, owners yamlext.Set) err
 			Comment:  string(spec.Comment),
 		}
 		fn.Canonicalize()
+		identity := routineIdentity{name: fn.Name, inputTypes: routineargs.InputTypes(fn.Parameters), procedure: fn.IsProcedure()}
+		signature := identity.name + "(" + identity.inputTypes + ")"
+		kind := "function"
+		if identity.procedure {
+			kind = "procedure"
+		}
+		if err := declared.add(identity, fmt.Sprintf("%s %q", kind, signature), fmt.Sprintf("function entry %q", key)); err != nil {
+			return err
+		}
 		db.Functions = append(db.Functions, fn)
 	}
 	return nil
@@ -1213,6 +1241,7 @@ func scalarStrings(values []stringScalar) []string {
 }
 
 func (d document) addViews(db *schemamodel.Database) error {
+	declared := make(declarationNames[string], len(d.Views))
 	for _, key := range sortedKeys(d.Views) {
 		spec := d.Views[key]
 		if string(spec.Body) == "" {
@@ -1234,9 +1263,13 @@ func (d document) addViews(db *schemamodel.Database) error {
 		if err != nil {
 			return err
 		}
+		name := valueOrDefault(spec.Name, key)
+		if err := declared.add(name, fmt.Sprintf("view %q", name), fmt.Sprintf("view entry %q", key)); err != nil {
+			return err
+		}
 		db.Views = append(db.Views, schemamodel.View{
 			StructName: string(spec.StructName),
-			Name:       valueOrDefault(spec.Name, key),
+			Name:       name,
 			Body:       string(spec.Body),
 			WithCheck:  withCheck,
 			LocalCheck: localCheck,
@@ -1251,6 +1284,7 @@ func (d document) addViews(db *schemamodel.Database) error {
 
 // addMaterializedViews reads each view and its owner attributes in key order.
 func (d document) addMaterializedViews(db *schemamodel.Database, owners yamlext.Set) error {
+	declared := make(declarationNames[string], len(d.MaterializedViews))
 	for _, key := range sortedKeys(d.MaterializedViews) {
 		spec := d.MaterializedViews[key]
 		if string(spec.Body) == "" {
@@ -1275,10 +1309,14 @@ func (d document) addMaterializedViews(db *schemamodel.Database, owners yamlext.
 		if err != nil {
 			return err
 		}
+		name := valueOrDefault(spec.Name, key)
+		if err := declared.add(name, fmt.Sprintf("materialized view %q", name), fmt.Sprintf("materialized view entry %q", key)); err != nil {
+			return err
+		}
 		db.MaterializedViews = append(db.MaterializedViews, schemamodel.MaterializedView{
 			Facets:     facets,
 			StructName: string(spec.StructName),
-			Name:       valueOrDefault(spec.Name, key),
+			Name:       name,
 			Body:       string(spec.Body),
 			Comment:    string(spec.Comment),
 			Options:    options,

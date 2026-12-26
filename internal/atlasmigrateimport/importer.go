@@ -37,7 +37,6 @@ import (
 	"ptah.run/internal/flywayfile"
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/goosesql"
-	"ptah.run/internal/lexer"
 	"ptah.run/internal/liquibaserun"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationsnapshot"
@@ -2280,99 +2279,6 @@ func normalizeSQL(data []byte) []byte {
 		return nil
 	}
 	return []byte(sql + "\n")
-}
-
-func dropSeparatorBlankLines(sql string) []string {
-	var out []string
-	state := sqlLiteralState{}
-	for line := range strings.SplitSeq(sql, "\n") {
-		if strings.TrimSpace(line) != "" || state.insideLiteral() {
-			out = append(out, line)
-		}
-		state.update(line)
-	}
-	return out
-}
-
-type sqlLiteralState struct {
-	inSingleQuote  bool
-	inBlockComment bool
-	dollarQuote    string
-}
-
-func (s sqlLiteralState) insideLiteral() bool {
-	return s.inSingleQuote || s.inBlockComment || s.dollarQuote != ""
-}
-
-func (s *sqlLiteralState) update(line string) {
-	for i := 0; i < len(line); i++ {
-		if s.dollarQuote != "" {
-			idx := strings.Index(line[i:], s.dollarQuote)
-			if idx < 0 {
-				return
-			}
-			i += idx + len(s.dollarQuote) - 1
-			s.dollarQuote = ""
-			continue
-		}
-		if s.inBlockComment {
-			idx := strings.Index(line[i:], "*/")
-			if idx < 0 {
-				return
-			}
-			i += idx + len("*/") - 1
-			s.inBlockComment = false
-			continue
-		}
-		if s.inSingleQuote {
-			if line[i] == '\'' {
-				if i+1 < len(line) && line[i+1] == '\'' {
-					i++
-					continue
-				}
-				s.inSingleQuote = false
-			}
-			continue
-		}
-		next, ok := s.open(line, i)
-		if !ok {
-			return
-		}
-		i = next
-	}
-}
-
-// open reads what opens at line[i], outside every literal, and returns the
-// index of the last byte it read. It reports false at a line comment, which
-// runs to the end of the line.
-func (s *sqlLiteralState) open(line string, i int) (int, bool) {
-	switch {
-	case strings.HasPrefix(line[i:], "--"):
-		return i, false
-	case strings.HasPrefix(line[i:], "/*"):
-		s.inBlockComment = true
-		return i + 1, true
-	case line[i] == '\'':
-		s.inSingleQuote = true
-		return i, true
-	case lexer.NameStart(line[i]):
-		// A name is read whole, so a dollar sign inside it, as in a$$b or
-		// x$b$, opens no body: PostgreSQL 19 and ClickHouse 26.10 read it as
-		// part of the name.
-		return lexer.NameEnd(line, i) - 1, true
-	}
-	// The import knows no dialect, so a tag opens a body where either family
-	// reads one: the heredoc rule's tags hold every tag the PostgreSQL rule
-	// allows, a tag outside ASCII included, and `$1abc$` too. A body nothing
-	// closes keeps its blank lines to the end of the file, as PostgreSQL reads
-	// it, so no blank line inside a body is dropped. Where no tag opens, the tag
-	// stopped at a byte that ends any name, so the bytes after the sign need no
-	// reading of their own.
-	if length, ok := lexer.HeredocDollarTags.OpeningTag(line[i:]); ok {
-		s.dollarQuote = line[i : i+length]
-		return i + length - 1, true
-	}
-	return i, true
 }
 
 func sanitizeName(name string) string {

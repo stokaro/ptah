@@ -96,7 +96,9 @@ The SQLite renderer and planner support:
 - Column and constraint changes ALTER TABLE cannot express, through a
   generated table-rebuild plan: create a rebuilt table in its desired shape,
   copy the retained columns, swap it in, and recreate the desired indexes and
-  triggers when their metadata round-trips safely. One rebuild covers column
+  triggers when their metadata round-trips safely. A trigger belongs to the
+  same table whether it includes the `main` qualifier or uses different ASCII
+  letter case. One rebuild covers column
   drops, column type, nullability, collation, default and
   generated-expression changes, a key column that gains or loses `AUTOINCREMENT`, added and removed table
   constraints (including enum-backed `CHECK`

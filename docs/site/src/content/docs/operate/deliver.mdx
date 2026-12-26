@@ -192,6 +192,11 @@ plans and approvals as cluster resources. `PtahSchema` reconciles a desired
 schema continuously, and `PtahMigration` runs a versioned migration sequence, so
 on either path it can take the place of the apply step above.
 
+For a Job that runs the Ptah CLI with files mounted from a ConfigMap or
+Secret, point `--migrations-dir` at the mount directory. Include the
+integrity file from the original directory. Ptah reads the published paths,
+so an unchanged file keeps its identity when Kubernetes rotates the volume.
+
 </TabItem>
 <TabItem label="Argo CD or Flux">
 
