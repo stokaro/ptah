@@ -84,11 +84,8 @@ func heldEnum(database *catalog.Database, schema, name string, semantics identif
 }
 
 // hasEnumType reports whether column holds values of enum or arrays of them. A
-// column of a domain over the enum holds the domain's values.
+// column of a domain over the enum has the domain's type.
 func hasEnumType(column catalog.Column, enum objectidentity.ID, semantics identifier.Semantics) bool {
-	if column.DomainName != "" {
-		return false
-	}
 	ref, created := heldTypeRef(column, column.RawType())
 	return created && ref.Name == enum.Name.Source && cmp.Or(ref.Schema, semantics.DefaultSchema) == enum.Schema.Source
 }

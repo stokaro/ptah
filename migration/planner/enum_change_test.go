@@ -103,6 +103,9 @@ func TestGenerateSchemaDiffSQL_RebuildsAnEnumAroundWhatUsesIt_HappyPath(t *testi
 	}
 	partition := heldLevel("t1")
 	partition.Facets = must.Must(schemaext.NewFacets(&pgtable.ObservedPartitionMember{Parent: "t", Bound: "FOR VALUES IN (1)"}))
+	partitioned := declaredLevel([]string{"a", "b"})
+	partitioned.Tables = append(partitioned.Tables, schemamodel.Table{StructName: "T1", Name: "t1", Facets: must.Must(schemaext.NewFacets(
+		&pgtable.DesiredPartitionMember{PartitionMember: pgtable.PartitionMember{Parent: "t", Bound: "FOR VALUES IN (1)"}}))})
 	tests := []struct {
 		name    string
 		desired *schemamodel.Database
@@ -145,9 +148,9 @@ func TestGenerateSchemaDiffSQL_RebuildsAnEnumAroundWhatUsesIt_HappyPath(t *testi
 				IsNullable: "YES", ColumnDefault: new("'{a}'::level[]"), OrdinalPosition: 3})}},
 			want: []string{renameLevel, createLevel, convertLevel, `ALTER TABLE "t" ALTER COLUMN "many" DROP DEFAULT;`,
 				`ALTER TABLE "t" ALTER COLUMN "many" TYPE level[] USING "many"::text[]::level[];`, `ALTER TABLE "t" ALTER COLUMN "many" SET DEFAULT '{a}';`, dropLevel}},
-		{name: "a partition is converted with its parent", desired: declaredLevel([]string{"a", "b"}),
+		{name: "a partition is converted with its parent", desired: partitioned,
 			current: &catalog.Database{Tables: []catalog.Table{heldLevel("t"), partition}},
-			want:    []string{renameLevel, createLevel, convertLevel, `DROP TABLE IF EXISTS "t1" CASCADE;`, dropLevel}},
+			want:    []string{renameLevel, createLevel, convertLevel, dropLevel}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
