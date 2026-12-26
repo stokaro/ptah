@@ -55,8 +55,9 @@ func Apply(dialect string, nodes []ast.Node, diff *difftypes.SchemaDiff) []ast.N
 	if how.movesComments {
 		nodes = createdTableCommentsAfterIndexes(nodes)
 	}
+	names := namesOf(nodes)
 	for _, node := range nodes {
-		respell(node, spelling)
+		respell(node, spelling, names)
 	}
 	withoutUnreadCharsets(nodes, diff, dialect)
 	return nodes
@@ -313,10 +314,11 @@ func constraintRank(constraint *ast.ConstraintNode) int {
 }
 
 // respell writes node's columns and foreign keys in the catalog's spelling.
-func respell(node ast.Node, spelling columnSpelling) {
+// names are the names the plan gives its tables, indexes and constraints.
+func respell(node ast.Node, spelling columnSpelling, names planNames) {
 	switch n := node.(type) {
 	case *ast.CreateTableNode:
-		respellTable(n, spelling)
+		respellTable(n, spelling, names)
 	case *ast.AlterTableNode:
 		for _, operation := range n.Operations {
 			switch op := operation.(type) {
@@ -331,14 +333,65 @@ func respell(node ast.Node, spelling columnSpelling) {
 	}
 }
 
-func respellTable(table *ast.CreateTableNode, spelling columnSpelling) {
+// planNames holds each name a plan gives a table, an index or a constraint, by the
+// schema it is in, which is where PostgreSQL keeps them apart.
+type planNames map[string]bool
+
+// namesOf reads the names of the plan in nodes.
+func namesOf(nodes []ast.Node) planNames {
+	names := make(planNames)
+	for _, node := range nodes {
+		switch n := node.(type) {
+		case *ast.CreateTableNode:
+			names.add(n.Name, unqualified(n.Name))
+			for _, constraint := range n.Constraints {
+				names.add(n.Name, constraint.Name)
+			}
+		case *ast.IndexNode:
+			names.add(n.Table, n.Name)
+		case *ast.AlterTableNode:
+			for _, operation := range n.Operations {
+				if add, ok := operation.(*ast.AddConstraintOperation); ok && add.Constraint != nil {
+					names.add(n.Name, add.Constraint.Name)
+				}
+			}
+		}
+	}
+	return names
+}
+
+// add records name in the schema of table.
+func (n planNames) add(table, name string) {
+	if name != "" {
+		n[schemaKey(table)+name] = true
+	}
+}
+
+// uniqueKey is the name PostgreSQL gives the UNIQUE of column on table when the
+// original statement leaves it unnamed, and records it: `<table>_<column>_key`,
+// fitted into the 63 bytes a name has and numbered where the plan holds it already.
+// Joined without that, two columns of a table with a long name get one name.
+func (n planNames) uniqueKey(table, column string) string {
+	schema := schemaKey(table)
+	name := pgname.Unique(unqualified(table), []string{column}, nil, func(name string) bool { return n[schema+name] })
+	n[schema+name] = true
+	return name
+}
+
+// schemaKey is the schema part of a table's name as a prefix of the names in it.
+func schemaKey(table string) string {
+	parts := nameParts(table)
+	return strings.Join(parts[:len(parts)-1], "\x00") + "\x00"
+}
+
+func respellTable(table *ast.CreateTableNode, spelling columnSpelling, names planNames) {
 	var key []string
 	for _, column := range table.Columns {
 		if spelling == postgresSpelling && column.Unique {
 			// A catalog read prints a column's UNIQUE as the constraint it is, under
 			// the name the server gives it.
 			column.Unique = false
-			table.Constraints = append(table.Constraints, ast.NewUniqueConstraint(unqualified(table.Name)+"_"+column.Name+"_key", column.Name))
+			table.Constraints = append(table.Constraints, ast.NewUniqueConstraint(names.uniqueKey(table.Name, column.Name), column.Name))
 		}
 		if column.Primary && !keepsKeyInline(column) {
 			key = append(key, column.Name)

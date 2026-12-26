@@ -40,8 +40,9 @@ func AlignRollback(dialect string, forward, rollback []ast.Node, diff *difftypes
 	how.reorder = index.namesFreedFirst(how)
 	how.places = index.places(how)
 	out := notnullname.Free(arrange(inlineConstraints(rollback), how), diff)
+	names := namesOf(out)
 	for _, node := range out {
-		respell(node, spelling)
+		respell(node, spelling, names)
 	}
 	withoutUnreadCharsets(out, diff, dialect)
 	return out
