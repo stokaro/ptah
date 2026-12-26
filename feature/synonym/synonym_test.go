@@ -58,6 +58,47 @@ func TestTargetParts_HappyPath(t *testing.T) {
 	}
 }
 
+// TestTargetPartsFor_Oracle reads the target of an Oracle synonym. A part in
+// double quotes that no unquoted spelling reaches keeps them, since the bare
+// part names another object. One an unquoted spelling reaches, and one that is
+// quoted wherever it is written, loses them.
+func TestTargetPartsFor_Oracle(t *testing.T) {
+	tests := []struct {
+		name     string
+		target   string
+		want     [4]string
+		declared string
+	}{
+		{name: "bare parts", target: "app.orders", want: [4]string{"", "", "app", "orders"}, declared: "app.orders"},
+		{name: "a quoted object", target: `app."mixedCase"`, want: [4]string{"", "", "app", `"mixedCase"`}, declared: `app."mixedCase"`},
+		{name: "a quoted account", target: `"app".T`, want: [4]string{"", "", `"app"`, "T"}, declared: `"app".T`},
+		{name: "quoted in upper case", target: `"APP"."ORDERS"`, want: [4]string{"", "", "APP", "ORDERS"}, declared: "APP.ORDERS"},
+		{name: "a dot inside a quoted part", target: `"a.b"`, want: [4]string{"", "", "", "a.b"}, declared: `"a.b"`},
+		{name: "a keyword", target: `"size"`, want: [4]string{"", "", "", "size"}, declared: "size"},
+		{name: "brackets, which Oracle does not write", target: "[app].[a.b]", want: [4]string{"", "", "app", "a.b"}, declared: `app."a.b"`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			parts := synonym.TargetPartsFor(platform.Oracle, test.target)
+
+			c.Assert(parts, qt.Equals, test.want)
+			c.Assert(synonym.DeclaredTargetFor(platform.Oracle, parts), qt.Equals, test.declared)
+			c.Assert(synonym.TargetPartsFor(platform.Oracle, test.declared), qt.Equals, test.want)
+		})
+	}
+}
+
+// TestTargetPartsFor_SQLServer reads and writes a SQL Server target as
+// TargetParts and DeclaredTarget do: a quoted and a bare part are one name.
+func TestTargetPartsFor_SQLServer(t *testing.T) {
+	c := qt.New(t)
+	parts := synonym.TargetPartsFor(platform.SQLServer, `"dbo".[order.Lines]`)
+	c.Assert(parts, qt.Equals, [4]string{"", "", "dbo", "order.Lines"})
+	c.Assert(synonym.DeclaredTargetFor(platform.SQLServer, parts), qt.Equals, "dbo.[order.Lines]")
+}
+
 // TestSameTarget compares targets without their quoting and part by part
 // under the connection's identifier rules, with an absent schema read as the
 // connection's default: a declared `dbo.orders` and a stored `[dbo].[orders]`
@@ -80,6 +121,9 @@ func TestSameTarget(t *testing.T) {
 		{name: "a trailing space", semantics: caseSensitive(), a: "dbo.orders ", b: "[dbo].[orders]", want: true},
 		{name: "an empty middle part", semantics: identifier.ForDialect(platform.SQLServer), a: "remote..dbo.orders", b: "[remote]..[dbo].[orders]", want: true},
 		{name: "the default schema left out", semantics: oracle, a: "orders", b: "APP.ORDERS", want: true},
+		{name: "an Oracle object in lower case beside its namesake", semantics: oracle, a: `"orders"`, b: "APP.ORDERS", want: false},
+		{name: "an Oracle object in lower case", semantics: oracle, a: `"orders"`, b: `APP."orders"`, want: true},
+		{name: "an Oracle object quoted in upper case", semantics: oracle, a: `"ORDERS"`, b: "orders", want: true},
 		{name: "another schema left out", semantics: oracle, a: "orders", b: "SALES.ORDERS", want: false},
 		{name: "another object", semantics: identifier.ForDialect(platform.SQLServer), a: "dbo.orders", b: "[dbo].[invoices]", want: false},
 		{name: "another database", semantics: identifier.ForDialect(platform.SQLServer), a: "other.dbo.orders", b: "[dbo].[orders]", want: false},
@@ -172,6 +216,18 @@ func TestOperation_WritesTheStatements(t *testing.T) {
 			operation: operation(synonym.Drop, "", orders), want: []string{"DROP SYNONYM IF EXISTS app.orders;"}},
 		{name: "an Oracle drop where the release has no guard", target: platform.Oracle,
 			operation: operation(synonym.Drop, "", orders), want: []string{"DROP SYNONYM app.orders;"}},
+		{name: "Oracle names no unquoted spelling reaches", target: platform.Oracle,
+			operation: operation(synonym.Create, "", synonym.Synonym{Name: `"aL"`, Target: `app."mixedCase"`}),
+			want:      []string{`CREATE SYNONYM "aL" FOR app."mixedCase";`}},
+		{name: "an Oracle drop of such a name", target: platform.Oracle,
+			operation: operation(synonym.Drop, "", synonym.Synonym{Name: `"aL"`, Target: "t"}), want: []string{`DROP SYNONYM "aL";`}},
+		{name: "an Oracle compile of such a name", target: platform.Oracle,
+			operation: operation(synonym.Compile, "", synonym.Synonym{Name: `"aL"`, Target: "t"}), want: []string{"BEGIN\n" +
+				"  FOR invalid IN (SELECT NULL FROM all_objects WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') " +
+				"AND object_name = 'aL' AND object_type = 'SYNONYM' AND status = 'INVALID') LOOP\n" +
+				"    EXECUTE IMMEDIATE 'ALTER SYNONYM \"aL\" COMPILE';\n" +
+				"  END LOOP;\n" +
+				"END;"}},
 		{name: "an Oracle compile", target: platform.Oracle, caps: capability.ForDialect(platform.Oracle),
 			operation: operation(synonym.Compile, "why", orders), want: []string{"BEGIN\n" +
 				"  FOR invalid IN (SELECT NULL FROM all_objects WHERE owner = 'APP' AND object_name = 'ORDERS' " +

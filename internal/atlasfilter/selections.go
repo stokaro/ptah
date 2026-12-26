@@ -79,7 +79,7 @@ func (s *exclusionState) filterOwnerFeatures(objects schemaext.Objects, coverage
 				return !named
 			case named || s.schemaExcluded(schema):
 				if selection.Relation {
-					s.excludeTable(schema, name)
+					s.excludeTable(schema, storedName(name, s.stored))
 				}
 				return false
 			default:

@@ -219,6 +219,7 @@ func wholeKindBaseline(
 // name, recording what it took out on the state.
 func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget, bindings featureselect.Bindings) (*catalog.Database, error) {
 	var err error
+	s.stored = schema.StoredNames
 	filtered := cloneDatabase(schema)
 	// A state that lists no schema and holds no object still answers a selector
 	// of its default schema.
@@ -1107,6 +1108,9 @@ type exclusionState struct {
 	// its names as a statement does; see storedSpelling. Empty meets every
 	// name as written.
 	fold identifier.Fold
+	// stored records that the filtered state is a read whose names are the
+	// stored ones ([catalog.Database.StoredNames]); see storedName.
+	stored bool
 }
 
 // tableIdentity and columnIdentity are the shared identity model's comparison
@@ -1193,7 +1197,7 @@ func (s *exclusionState) nameCandidates(schema, name string) []string {
 	if s.fold != "" {
 		schema, name = storedSpelling(schema, s.fold), storedSpelling(name, s.fold)
 	}
-	return qualifiedNameCandidates(s.effectiveSchema(schema), name)
+	return qualifiedNameCandidates(s.effectiveSchema(schema), storedName(name, s.stored))
 }
 
 // qualifiedNameCandidatesFor is [exclusionState.nameCandidates] for objects
@@ -2878,6 +2882,19 @@ func storedSpelling(part string, fold identifier.Fold) string {
 		return sqlident.UnquoteDoubleQuoted(part)
 	}
 	return fold.Apply(part)
+}
+
+// storedName is name, a name of a read, as the catalog stores it. A read whose
+// names are the stored ones spells an owner's object the way a statement names
+// it, `"aL"` for the synonym stored as aL, and that engine takes no quote
+// inside a name. Matched with its quotes, a selector meets the declared object
+// and not the one the database holds, and a plan drops the object the selector
+// was to leave alone. On any other read a name may hold quotes of its own.
+func storedName(name string, stored bool) string {
+	if !stored {
+		return name
+	}
+	return sqlident.UnquoteDoubleQuoted(name)
 }
 
 // unquotedFold is the UnquotedFold of dialect's descriptor, empty when the

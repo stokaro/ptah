@@ -118,7 +118,7 @@ differ only in case are two objects. A table created as `"orders"` is stored
 as `orders`, which is not what any bare name folds to, so Ptah keeps it apart
 from `ORDERS` and writes it quoted wherever a statement names it. The rule
 covers tables, columns, indexes, constraints, views, materialized views,
-sequences, functions and procedures. A procedure created as `"MixedCase"` is
+sequences, synonyms, functions and procedures. A procedure created as `"MixedCase"` is
 inspected as `procedure "\"MixedCase\""`, and a plan replaces it with `CREATE
 OR REPLACE PROCEDURE "MixedCase"` and drops it with `DROP PROCEDURE
 "MixedCase"`. Triggers follow the rule too: a trigger created as `"t1"` is
@@ -591,6 +591,12 @@ records the target's owner even when the statement left it out, so a declared
 is `APP`. A synonym through a database link is left as it is: a declaration has
 no place for the link, so it is neither dropped nor declared again. Public
 synonyms belong to `PUBLIC` and are not read.
+
+The name and the target of a synonym follow the naming rule of tables. `CREATE
+SYNONYM "aL" FOR "mixedCase"` declares the alias stored as `aL` for the object
+stored as `mixedCase`, and `aL` without quotes is the alias `AL`. In HCL and in
+a Go annotation the quotes are part of the value: `synonym "\"aL\""` with
+`target = "\"mixedCase\""`.
 
 A SQL schema file declares a synonym with `CREATE [OR REPLACE] SYNONYM name FOR
 target`, the statement `schema inspect --format sql` writes, so an inspected

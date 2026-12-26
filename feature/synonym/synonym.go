@@ -17,6 +17,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/sqlident"
 )
 
 // Owner is the provider identity the bundled runtime registers this owner
@@ -31,12 +32,15 @@ type Synonym struct {
 	// Schema is the schema the alias lives in; empty means the connection's
 	// default schema.
 	Schema string `json:"schema,omitempty"`
-	// Name is the alias.
+	// Name is the alias. On Oracle a name that no unquoted spelling reaches
+	// is held in its double quotes, as the names of tables and views are.
 	Name string `json:"name"`
 	// Target is the object the alias stands for, as one to four dot-separated
 	// parts: server, database, schema and object, with the leading parts
 	// optional. A part may be quoted in brackets, double quotes or backticks,
-	// and a middle part may be empty, as in `srv..dbo.orders`.
+	// and a middle part may be empty, as in `srv..dbo.orders`. On Oracle
+	// double quotes are part of what a name means, as in Name: `"orders"` is
+	// the object stored as orders, and orders is the one stored as ORDERS.
 	Target string `json:"target"`
 }
 
@@ -217,6 +221,9 @@ func SameTarget(semantics identifier.Semantics, a, b string) bool {
 
 func targetKey(semantics identifier.Semantics, target string) [4]string {
 	parts := TargetParts(target)
+	if semantics.UnquotedFold != "" {
+		parts = TargetPartsFor(platform.Oracle, target)
+	}
 	if parts[0] == "" && parts[1] == "" && parts[2] == "" {
 		parts[2] = semantics.DefaultSchema
 	}
@@ -244,21 +251,65 @@ func TargetParts(target string) [4]string {
 	return result
 }
 
+// TargetPartsFor is [TargetParts] for a synonym of dialect. On Oracle a
+// double-quoted part names another object than the bare part does, so one that
+// no unquoted spelling reaches keeps its quotes, as [Synonym.Name] does. Every
+// other target compares a quoted and a bare part as one name.
+func TargetPartsFor(dialect, target string) [4]string {
+	parts := TargetParts(target)
+	if platform.NormalizeDialect(dialect) != platform.Oracle {
+		return parts
+	}
+	raw := splitQualified(target)
+	for i := range min(len(raw), len(parts)) {
+		if written := strings.TrimSpace(raw[len(raw)-1-i]); strings.HasPrefix(written, `"`) {
+			parts[3-i] = sqlident.CatalogName(platform.Oracle, parts[3-i])
+		}
+	}
+	return parts
+}
+
+// DeclaredTargetFor is [DeclaredTarget] for a synonym of dialect, so that
+// [TargetPartsFor] gives the same parts back. On Oracle a part that keeps its
+// quotes is written as it is, and one holding a dot or a quoting character is
+// written in double quotes, which are Oracle's own.
+func DeclaredTargetFor(dialect string, parts [4]string) string {
+	if platform.NormalizeDialect(dialect) != platform.Oracle {
+		return DeclaredTarget(parts)
+	}
+	return declaredTarget(parts, func(value string) string {
+		if value != sqlident.UnquoteDoubleQuoted(value) || !strings.ContainsAny(value, quotingCharacters) {
+			return value
+		}
+		return sqlident.Quote(platform.Oracle, value)
+	})
+}
+
+// quotingCharacters are the characters a target part cannot hold unquoted: the
+// dot between parts, and the characters that quote one.
+const quotingCharacters = ".[]\"`"
+
 // DeclaredTarget writes target parts as a declaration spells them: the parts
 // from the first one present to the object, joined by dots, with an empty
 // middle part kept empty. A part holding a dot or a bracket is bracket-quoted,
 // so that splitting the result gives the same parts back.
 func DeclaredTarget(parts [4]string) string {
+	return declaredTarget(parts, func(value string) string {
+		if strings.ContainsAny(value, quotingCharacters) {
+			return "[" + strings.ReplaceAll(value, "]", "]]") + "]"
+		}
+		return value
+	})
+}
+
+func declaredTarget(parts [4]string, write func(string) string) string {
 	first := 0
 	for first < 3 && parts[first] == "" {
 		first++
 	}
 	written := make([]string, 0, 4-first)
 	for _, value := range parts[first:] {
-		if strings.ContainsAny(value, ".[]\"`") {
-			value = "[" + strings.ReplaceAll(value, "]", "]]") + "]"
-		}
-		written = append(written, value)
+		written = append(written, write(value))
 	}
 	return strings.Join(written, ".")
 }
