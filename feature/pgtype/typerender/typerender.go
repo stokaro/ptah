@@ -14,6 +14,7 @@
 package typerender
 
 import (
+	"fmt"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -23,6 +24,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/defaultlit"
+	"ptah.run/internal/pgcollation"
 	"ptah.run/internal/sqlident"
 )
 
@@ -70,12 +72,16 @@ func identifier(target, value string) string {
 	return sqlident.Quote(target, value)
 }
 
-// renderCreateDomain writes CREATE DOMAIN with NOT NULL, the default and the
-// CHECK, under its name where the creation gives one, in that order. A default expression is written as it is, and a
-// literal one in the form the base type takes: bare for a number or a
-// boolean, quoted otherwise.
+// renderCreateDomain writes CREATE DOMAIN with its collation, NOT NULL, the
+// default and each CHECK, under its name where the creation gives one, in that
+// order. A default expression is written as it is, and a literal one in the form
+// the base type takes: bare for a number or a boolean, quoted otherwise.
 func renderCreateDomain(ctx renderer.ExtensionContext, value *pgtype.CreateDomain) ([]string, error) {
-	statement := "CREATE DOMAIN " + name(value.Target) + " AS " + value.BaseType
+	collate, err := collation(value.Collate)
+	if err != nil {
+		return nil, fmt.Errorf("domain %s: %w", value.Target.QualifiedName(), err)
+	}
+	statement := "CREATE DOMAIN " + name(value.Target) + " AS " + value.BaseType + collate
 	if value.NotNull {
 		statement += " NOT NULL"
 	}
@@ -85,13 +91,32 @@ func renderCreateDomain(ctx renderer.ExtensionContext, value *pgtype.CreateDomai
 	case value.Default != "":
 		statement += " DEFAULT " + defaultlit.Typed(value.BaseType, value.Default, sqlident.StringLiteral)
 	}
-	if value.CheckName != "" {
-		statement += " CONSTRAINT " + identifier(ctx.Target, value.CheckName)
-	}
-	if value.Check != "" {
-		statement += " CHECK (" + value.Check + ")"
+	for _, check := range value.Checks {
+		statement += " " + checkClause(ctx, check)
 	}
 	return []string{statement + ";"}, nil
+}
+
+// checkClause is one CHECK, under its name where it has one.
+func checkClause(ctx renderer.ExtensionContext, check pgtype.DomainCheck) string {
+	clause := "CHECK (" + check.Expression + ")"
+	if check.Name != "" {
+		return "CONSTRAINT " + identifier(ctx.Target, check.Name) + " " + clause
+	}
+	return clause
+}
+
+// collation is the COLLATE clause of a type or an attribute, with the space in
+// front of it, and empty where it names none.
+func collation(declared string) (string, error) {
+	if declared == "" {
+		return "", nil
+	}
+	read, err := pgcollation.Read(declared)
+	if err != nil {
+		return "", err
+	}
+	return " COLLATE " + read.SQL(), nil
 }
 
 // renderAlterDomain writes one ALTER DOMAIN per change, in the order the
@@ -99,16 +124,12 @@ func renderCreateDomain(ctx renderer.ExtensionContext, value *pgtype.CreateDomai
 // the new one, and NOT NULL is set after the CHECK it may depend on.
 func renderAlterDomain(ctx renderer.ExtensionContext, value *pgtype.AlterDomain) ([]string, error) {
 	domain := name(value.Target)
-	statements := make([]string, 0, len(value.DropChecks)+3)
+	statements := make([]string, 0, len(value.DropChecks)+len(value.AddChecks)+3)
 	for _, constraint := range value.DropChecks {
 		statements = append(statements, "ALTER DOMAIN "+domain+" DROP CONSTRAINT "+identifier(ctx.Target, constraint)+";")
 	}
-	if value.AddCheck != "" {
-		constraint := ""
-		if value.CheckName != "" {
-			constraint = "CONSTRAINT " + identifier(ctx.Target, value.CheckName) + " "
-		}
-		statements = append(statements, "ALTER DOMAIN "+domain+" ADD "+constraint+"CHECK ("+value.AddCheck+");")
+	for _, check := range value.AddChecks {
+		statements = append(statements, "ALTER DOMAIN "+domain+" ADD "+checkClause(ctx, check)+";")
 	}
 	if value.DropDefault {
 		statements = append(statements, "ALTER DOMAIN "+domain+" DROP DEFAULT;")
@@ -131,9 +152,23 @@ func renderAlterDomain(ctx renderer.ExtensionContext, value *pgtype.AlterDomain)
 func renderCreateComposite(ctx renderer.ExtensionContext, value *pgtype.CreateComposite) ([]string, error) {
 	attributes := make([]string, len(value.Attributes))
 	for i, attribute := range value.Attributes {
-		attributes[i] = identifier(ctx.Target, attribute.Name) + " " + attribute.Type
+		clause, err := attributeClause(ctx, value.Target, attribute)
+		if err != nil {
+			return nil, err
+		}
+		attributes[i] = clause
 	}
 	return []string{"CREATE TYPE " + name(value.Target) + " AS (" + strings.Join(attributes, ", ") + ");"}, nil
+}
+
+// attributeClause is one attribute of the type target names: its name quoted,
+// its type as written and its collation.
+func attributeClause(ctx renderer.ExtensionContext, target pgtype.Target, attribute pgtype.Attribute) (string, error) {
+	collate, err := collation(attribute.Collate)
+	if err != nil {
+		return "", fmt.Errorf("composite type %s, attribute %q: %w", target.QualifiedName(), attribute.Name, err)
+	}
+	return identifier(ctx.Target, attribute.Name) + " " + attribute.Type + collate, nil
 }
 
 // renderAlterComposite writes one ALTER TYPE per attribute: the drops first,
@@ -146,7 +181,11 @@ func renderAlterComposite(ctx renderer.ExtensionContext, value *pgtype.AlterComp
 		statements = append(statements, "ALTER TYPE "+typeName+" DROP ATTRIBUTE "+identifier(ctx.Target, attribute)+";")
 	}
 	for _, attribute := range value.Add {
-		statements = append(statements, "ALTER TYPE "+typeName+" ADD ATTRIBUTE "+identifier(ctx.Target, attribute.Name)+" "+attribute.Type+";")
+		clause, err := attributeClause(ctx, value.Target, attribute)
+		if err != nil {
+			return nil, err
+		}
+		statements = append(statements, "ALTER TYPE "+typeName+" ADD ATTRIBUTE "+clause+";")
 	}
 	return statements, nil
 }
@@ -159,6 +198,7 @@ func renderCreateRange(_ renderer.ExtensionContext, value *pgtype.CreateRange) (
 	for _, option := range []struct{ keyword, value string }{
 		{"SUBTYPE_OPCLASS", value.SubtypeOpClass}, {"COLLATION", value.Collation},
 		{"CANONICAL", value.Canonical}, {"SUBTYPE_DIFF", value.SubtypeDiff},
+		{"MULTIRANGE_TYPE_NAME", value.MultirangeTypeName},
 	} {
 		if option.value != "" {
 			options = append(options, option.keyword+" = "+option.value)

@@ -49,7 +49,8 @@ func rangeHCLObject(claim hclext.Claim) (schemaext.Object, error) {
 	}
 	attrs := claim.Attributes
 	value := &pgtype.DesiredRange{Subtype: strings.TrimSpace(attrs["subtype"].Text), SubtypeOpClass: optionalRangeValue(attrs["subtype_opclass"].Text),
-		Collation: optionalRangeValue(attrs["collation"].Text), Canonical: optionalRangeValue(attrs["canonical"].Text), SubtypeDiff: optionalRangeValue(attrs["subtype_diff"].Text), Comment: strings.TrimSpace(attrs["comment"].Text)}
+		Collation: optionalRangeValue(attrs["collation"].Text), Canonical: optionalRangeValue(attrs["canonical"].Text), SubtypeDiff: optionalRangeValue(attrs["subtype_diff"].Text),
+		MultirangeTypeName: optionalRangeValue(attrs["multirange_type_name"].Text), Comment: strings.TrimSpace(attrs["comment"].Text)}
 	if value.Subtype == "" {
 		return schemaext.Object{}, fmt.Errorf("range %q requires subtype", claim.Name)
 	}

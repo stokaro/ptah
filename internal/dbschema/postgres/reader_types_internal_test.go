@@ -220,11 +220,11 @@ func typeRows(kind, schema string, described typeFilter, catalog []catalogType) 
 
 func typeColumns(kind string) []string {
 	return map[string][]string{
-		"d": {"schema_name", "domain_name", "base_type", "not_null", "default_value", "check_expr", "collation_name", "type_comment"},
-		"c": {"schema_name", "type_name", "field_name", "field_type", "attnum", "type_comment"},
+		"d": {"schema_name", "domain_name", "base_type", "type_schema", "declared_collation", "not_null", "default_value", "check_expr", "collation_name", "type_comment"},
+		"c": {"schema_name", "type_name", "field_name", "field_type", "type_schema", "declared_collation", "attnum", "type_comment"},
 		"r": {
-			"schema_name", "range_name", "subtype", "subtype_opclass", "collation_name", "canonical", "subtype_diff",
-			"type_comment",
+			"schema_name", "range_name", "subtype", "type_schema", "subtype_opclass", "collation_name", "canonical", "subtype_diff",
+			"multirange_schema", "multirange_name", "type_comment",
 		},
 		"e": {"enum_name", "enum_value", "type_comment"},
 	}[kind]
@@ -240,9 +240,9 @@ func appendTypeRow(
 		return rows
 	}
 	return append(rows, map[string][]driver.Value{
-		"d": {schema, entry.name, "text", false, "", "", "", ""},
-		"c": {schema, entry.name, "lo", "integer", int64(1), ""},
-		"r": {schema, entry.name, "integer", "int4_ops", "", "", "", ""},
+		"d": {schema, entry.name, "text", "", "", false, "", "", "", ""},
+		"c": {schema, entry.name, "lo", "integer", "", "", int64(1), ""},
+		"r": {schema, entry.name, "integer", "", "int4_ops", "", "", "", schema, entry.name + "_multirange", ""},
 		"e": {entry.name, "a", ""},
 	}[kind])
 }

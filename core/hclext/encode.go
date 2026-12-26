@@ -356,7 +356,7 @@ func (s Set) Encodes(kind schemaext.Kind) bool {
 // extension by extension. It refuses a block without a type, a name or a
 // known placement, an attribute without a name, written twice or of a kind
 // the writer cannot write, a child of a block in a table, a child without a
-// type or a name, written twice or under an attribute's name, a child's
+// type or a name, written twice, a child's
 // attribute refused as a block's is, a block that writes an object of a kind
 // its extension does not claim, a header line that is empty or holds a line
 // break, attributes for a block of the writer's the extension was not handed
@@ -642,7 +642,7 @@ func checkEncodedBlock(extension Extension, block EncodedBlock) error {
 				schemaext.ErrInvalidValue, extension.Owner, attribute.Name, block.Type, attribute.Value.Kind)
 		}
 	}
-	return checkEncodedChildren(extension, block, names)
+	return checkEncodedChildren(extension, block)
 }
 
 // ownBlockReference reports a [Ref] to an object of one of the extension's
@@ -659,11 +659,9 @@ func ownBlockReference(extension Extension, value Value) bool {
 	})
 }
 
-// checkEncodedChildren refuses a child without a type or a required name,
-// a duplicate named child or one whose type is the name of
-// one of the block's attributes, and a child's attribute the writer cannot
-// write. attributes are the names of the block's attributes.
-func checkEncodedChildren(extension Extension, block EncodedBlock, attributes map[string]bool) error {
+// checkEncodedChildren refuses a child without a type or a required name, a
+// duplicate named child, and a child's attribute the writer cannot write.
+func checkEncodedChildren(extension Extension, block EncodedBlock) error {
 	type key struct{ kind, name string }
 	written := make(map[key]bool, len(block.Children))
 	for _, child := range block.Children {
@@ -671,8 +669,8 @@ func checkEncodedChildren(extension Extension, block EncodedBlock, attributes ma
 			return fmt.Errorf("%w: HCL encoder of %s wrote unlabeled child %q with name %q",
 				schemaext.ErrInvalidValue, extension.Owner, child.Type, child.Name)
 		}
-		if strings.TrimSpace(child.Type) == "" || (!child.Unlabeled && strings.TrimSpace(child.Name) == "") || attributes[child.Type] {
-			return fmt.Errorf("%w: HCL encoder of %s wrote block %q with child %q %q without a type or a name, or under an attribute's name",
+		if strings.TrimSpace(child.Type) == "" || (!child.Unlabeled && strings.TrimSpace(child.Name) == "") {
+			return fmt.Errorf("%w: HCL encoder of %s wrote block %q with child %q %q without a type or a name",
 				schemaext.ErrInvalidValue, extension.Owner, block.Type, child.Type, child.Name)
 		}
 		if !child.Unlabeled && written[key{child.Type, child.Name}] {

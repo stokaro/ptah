@@ -22,13 +22,13 @@ func TestConvertTypes(t *testing.T) {
 		want     schemaext.Value
 	}{
 		{name: "a domain declaration", from: schemaext.Desired, to: schemaext.Observed,
-			value: &pgtype.DesiredDomain{BaseType: "text", NotNull: true, Default: "x", DefaultExpr: "lower('X')", Check: "VALUE <> ''", Comment: "mail",
+			value: &pgtype.DesiredDomain{BaseType: "text", NotNull: true, Default: "x", DefaultExpr: "lower('X')", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> ''"}}, Comment: "mail",
 				StructName: "Mail"},
 			want: &pgtype.ObservedDomain{BaseType: "text", NotNull: true, Default: "lower('X')", Check: "VALUE <> ''", Comment: "mail"}},
 		{name: "a domain observation", from: schemaext.Observed, to: schemaext.Desired,
 			value: &pgtype.ObservedDomain{BaseType: "text", Default: "'x'::text", Check: "(VALUE <> ''::text)",
 				Checks: []pgtype.DomainCheck{{Name: "t_check", Expression: "(VALUE <> ''::text)"}}},
-			want: &pgtype.DesiredDomain{BaseType: "text", DefaultExpr: "'x'::text", Check: "(VALUE <> ''::text)", CheckName: "t_check"}},
+			want: &pgtype.DesiredDomain{BaseType: "text", DefaultExpr: "'x'::text", Checks: []pgtype.DomainCheck{{Name: "t_check", Expression: "(VALUE <> ''::text)"}}}},
 		{name: "a composite type declaration", from: schemaext.Desired, to: schemaext.Observed,
 			value: &pgtype.DesiredComposite{Attributes: attributes, Comment: "address", StructName: "Address"},
 			want:  &pgtype.ObservedComposite{Attributes: attributes, Comment: "address"}},

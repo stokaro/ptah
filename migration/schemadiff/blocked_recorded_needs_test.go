@@ -132,7 +132,7 @@ func TestCompareWithDatabaseInfo_ComparesWhatTheDesiredSchemaNamesForARecord(t *
 	c := qt.New(t)
 	desired := onlyV("public")
 	desired.FeatureObjects = must.Must(schemaext.NewObjects(
-		schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "public", "d3"), Value: &pgtype.DesiredDomain{BaseType: "INTEGER", Check: "domchk(VALUE)"}},
+		schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "public", "d3"), Value: &pgtype.DesiredDomain{BaseType: "INTEGER", Checks: []pgtype.DomainCheck{{Expression: "domchk(VALUE)"}}}},
 		schemaext.Object{Ref: pgtype.Ref(pgtype.CompositeKind, "public", "pair"), Value: &pgtype.DesiredComposite{
 			Attributes: []pgtype.Attribute{{Name: "a", Type: "integer"}, {Name: "m", Type: "mood"}},
 		}},

@@ -315,6 +315,37 @@ func TestReadColumnsForSchema_SpellsACreatedType(t *testing.T) {
 	}
 }
 
+// TestUserTypeSpelling_NamesTheSchemaTheServerLeftOut pins the spelling of an
+// array, of a type with a modifier and of a domain. format_type prints each
+// without its schema wherever the search path finds it, and a description reads
+// a bare name in the connection's schema.
+func TestUserTypeSpelling_NamesTheSchemaTheServerLeftOut(t *testing.T) {
+	tests := []struct {
+		name   string
+		column catalog.Column
+		want   string
+	}{
+		{name: "an array", column: catalog.Column{DataType: "ARRAY", UDTName: "_mood", UDTSchema: "ext", FormattedType: "mood[]"}, want: "ext.mood[]"},
+		{name: "an array the server printed with its schema",
+			column: catalog.Column{DataType: "ARRAY", UDTName: "_mood", UDTSchema: "ext", FormattedType: "ext.mood[]"}, want: "ext.mood[]"},
+		{name: "an array of the connection's schema",
+			column: catalog.Column{DataType: "ARRAY", UDTName: "_mood", UDTSchema: "public", FormattedType: "mood[]"}, want: "mood[]"},
+		{name: "an array of a built-in type",
+			column: catalog.Column{DataType: "ARRAY", UDTName: "_int4", UDTSchema: "pg_catalog", FormattedType: "integer[]"}, want: "integer[]"},
+		{name: "a modifier", column: catalog.Column{DataType: "USER-DEFINED", UDTName: "vector", UDTSchema: "ext", FormattedType: "vector(3)"}, want: "ext.vector(3)"},
+		{name: "a domain", column: catalog.Column{DataType: "integer", UDTName: "int4", UDTSchema: "pg_catalog", DomainName: "Code",
+			DomainSchema: "ext", FormattedType: `"Code"`}, want: `ext."Code"`},
+		{name: "a domain of the connection's schema", column: catalog.Column{DataType: "integer", UDTName: "int4", UDTSchema: "pg_catalog", DomainName: "code",
+			DomainSchema: "public", FormattedType: "code"}, want: "code"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(NewPostgreSQLReader(nil, "public").userTypeSpelling(test.column), qt.Equals, test.want)
+		})
+	}
+}
+
 // TestNameDescribedColumnTypes names the schema of a described type in a read
 // that names the schema of every object, and leaves an extension's type bare.
 func TestNameDescribedColumnTypes(t *testing.T) {

@@ -27,7 +27,7 @@ func TestReverseTypes(t *testing.T) {
 	integer := &pgtype.DesiredDomain{BaseType: "integer", NotNull: true}
 	checked := &pgtype.ObservedDomain{BaseType: "text", Check: "(VALUE <> ''::text)",
 		Checks: []pgtype.DomainCheck{{Name: "t_check", Expression: "(VALUE <> ''::text)"}}}
-	otherCheck := &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> 'a'"}
+	otherCheck := &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> 'a'"}}}
 	changedCheck := &pgtype.ObservedDomain{BaseType: "text", Check: "VALUE <> 'a'", Checks: []pgtype.DomainCheck{{Name: "t_check", Expression: "VALUE <> 'a'"}}}
 	a := pgtype.Attribute{Name: "a", Type: "int"}
 	b := pgtype.Attribute{Name: "b", Type: "text"}

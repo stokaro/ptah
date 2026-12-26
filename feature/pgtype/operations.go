@@ -71,38 +71,39 @@ func validTarget(target Target, want ...schemaext.Kind) error {
 	return ValidateRef(target.Subject())
 }
 
-// CreateDomain writes CREATE DOMAIN: the base type, NOT NULL, a default and
-// a CHECK. A default expression is written as it is, and a literal default as
-// a literal of the base type; a creation that names both writes the
-// expression.
+// CreateDomain writes CREATE DOMAIN: the base type with its collation, NOT
+// NULL, a default and the CHECK constraints. A default expression is written as
+// it is, and a literal default as a literal of the base type; a creation that
+// names both writes the expression.
 type CreateDomain struct {
-	Target      Target `json:"target"`
-	BaseType    string `json:"base_type"`
+	Target   Target `json:"target"`
+	BaseType string `json:"base_type"`
+	// Collate is the domain's collation, spelled as [DesiredDomain.Collate] is.
+	Collate     string `json:"collate"`
 	NotNull     bool   `json:"not_null"`
 	Default     string `json:"default"`
 	DefaultExpr string `json:"default_expr"`
-	Check       string `json:"check"`
-	// CheckName names the CHECK, empty for the name the server assigns.
-	CheckName string `json:"check_name"`
+	// Checks are the constraints, each without a name for the one the server
+	// assigns.
+	Checks []DomainCheck `json:"checks"`
 }
 
 // CreateDomainOf is the creation of the domain declared at ref.
 func CreateDomainOf(ref objectidentity.ID, domain *DesiredDomain) *CreateDomain {
-	return &CreateDomain{Target: TargetOf(ref), BaseType: domain.BaseType, NotNull: domain.NotNull, Default: domain.Default,
-		DefaultExpr: domain.DefaultExpr, Check: domain.Check, CheckName: domain.CheckName}
+	return &CreateDomain{Target: TargetOf(ref), BaseType: domain.BaseType, Collate: domain.Collate, NotNull: domain.NotNull,
+		Default: domain.Default, DefaultExpr: domain.DefaultExpr, Checks: slices.Clone(domain.Checks)}
 }
 
 // AlterDomain writes ALTER DOMAIN for the changes a surviving domain takes in
 // place, in the order they have to run: each CHECK constraint DropChecks
-// names is dropped, AddCheck is added with its optional name, SetDefault becomes
+// names is dropped, each of AddChecks is added, SetDefault becomes
 // the default, and NotNull sets or drops NOT NULL. An empty field changes
 // nothing.
 type AlterDomain struct {
 	Target     Target   `json:"target"`
 	DropChecks []string `json:"drop_checks"`
-	AddCheck   string   `json:"add_check"`
-	// CheckName names AddCheck so a reverse plan can remove that constraint.
-	CheckName string `json:"check_name"`
+	// AddChecks are named, so a reverse plan can remove each constraint.
+	AddChecks []DomainCheck `json:"add_checks"`
 	// SetDefault is the default as SQL: an expression, or a literal already
 	// quoted.
 	SetDefault string `json:"set_default"`
@@ -136,12 +137,16 @@ type CreateRange struct {
 	Collation      string `json:"collation"`
 	Canonical      string `json:"canonical"`
 	SubtypeDiff    string `json:"subtype_diff"`
+	// MultirangeTypeName names the multirange type, empty for the name the
+	// server gives it.
+	MultirangeTypeName string `json:"multirange_type_name"`
 }
 
 // CreateRangeOf is the creation of the range type declared at ref.
 func CreateRangeOf(ref objectidentity.ID, declared *DesiredRange) *CreateRange {
 	return &CreateRange{Target: TargetOf(ref), Subtype: declared.Subtype, SubtypeOpClass: declared.SubtypeOpClass,
-		Collation: declared.Collation, Canonical: declared.Canonical, SubtypeDiff: declared.SubtypeDiff}
+		Collation: declared.Collation, Canonical: declared.Canonical, SubtypeDiff: declared.SubtypeDiff,
+		MultirangeTypeName: declared.MultirangeTypeName}
 }
 
 // Drop writes DROP DOMAIN for a domain and DROP TYPE otherwise, with the
@@ -306,11 +311,10 @@ func (v *CreateDomain) Validate() error {
 	if strings.TrimSpace(v.BaseType) == "" {
 		return fmt.Errorf("%w: a domain creation names a base type", schemaext.ErrInvalidValue)
 	}
-	if v.CheckName != "" && v.Check == "" {
-		return fmt.Errorf("%w: a domain creation names a CHECK it does not write", schemaext.ErrInvalidValue)
+	if err := validDeclaredChecks(v.Checks); err != nil {
+		return err
 	}
-	return validTexts("domain", "base type", v.BaseType, "default", v.Default, "default expression", v.DefaultExpr, "check", v.Check,
-		"check name", v.CheckName)
+	return validTexts("domain", "base type", v.BaseType, "collation", v.Collate, "default", v.Default, "default expression", v.DefaultExpr)
 }
 
 // Validate refuses a target that is not a domain, an alteration that changes
@@ -322,7 +326,7 @@ func (v *AlterDomain) Validate() error {
 	if err := validTarget(v.Target, DomainKind); err != nil {
 		return err
 	}
-	if len(v.DropChecks) == 0 && v.AddCheck == "" && v.SetDefault == "" && !v.DropDefault && v.NotNull == nil {
+	if len(v.DropChecks) == 0 && len(v.AddChecks) == 0 && v.SetDefault == "" && !v.DropDefault && v.NotNull == nil {
 		return fmt.Errorf("%w: a domain alteration changes something", schemaext.ErrInvalidValue)
 	}
 	if err := validNames("domain check", v.DropChecks); err != nil {
@@ -331,10 +335,10 @@ func (v *AlterDomain) Validate() error {
 	if v.DropDefault && v.SetDefault != "" {
 		return fmt.Errorf("%w: a domain alteration cannot set and drop its default", schemaext.ErrInvalidValue)
 	}
-	if v.CheckName != "" && v.AddCheck == "" {
-		return fmt.Errorf("%w: a constraint name requires a CHECK", schemaext.ErrInvalidValue)
+	if err := validDeclaredChecks(v.AddChecks); err != nil {
+		return err
 	}
-	return validTexts("domain", "check", v.AddCheck, "check name", v.CheckName, "default", v.SetDefault)
+	return validTexts("domain", "default", v.SetDefault)
 }
 
 // Validate refuses a target that is not a composite type and attributes a
@@ -383,7 +387,7 @@ func (v *CreateRange) Validate() error {
 		return fmt.Errorf("%w: a range type creation names a subtype", schemaext.ErrInvalidValue)
 	}
 	return validTexts("range type", "subtype", v.Subtype, RangeSubtypeOpClass, v.SubtypeOpClass, RangeCollation, v.Collation,
-		RangeCanonical, v.Canonical, RangeSubtypeDiff, v.SubtypeDiff)
+		RangeCanonical, v.Canonical, RangeSubtypeDiff, v.SubtypeDiff, RangeMultirangeTypeName, v.MultirangeTypeName)
 }
 
 // Validate refuses a target of no owned kind.
@@ -565,18 +569,19 @@ var (
 	targetShape = schemaext.ObjectShape{Name: "type target",
 		Allowed: []string{"kind", "schema", "name"}, Required: []string{"kind", "schema", "name"}}
 	createDomainShape = schemaext.ObjectShape{Name: "domain creation",
-		Allowed:  []string{"target", "base_type", "not_null", "default", "default_expr", "check", "check_name"},
-		Required: []string{"target", "base_type", "not_null", "default", "default_expr", "check", "check_name"}}
+		Allowed:  []string{"target", "base_type", "collate", "not_null", "default", "default_expr", "checks"},
+		Required: []string{"target", "base_type", "collate", "not_null", "default", "default_expr", "checks"}, Nullable: []string{"checks"}}
 	alterDomainShape = schemaext.ObjectShape{Name: "domain alteration",
-		Allowed:  []string{"target", "drop_checks", "add_check", "check_name", "set_default", "drop_default", "not_null"},
-		Required: []string{"target", "drop_checks", "add_check", "check_name", "set_default", "drop_default", "not_null"}, Nullable: []string{"drop_checks", "not_null"}}
+		Allowed:  []string{"target", "drop_checks", "add_checks", "set_default", "drop_default", "not_null"},
+		Required: []string{"target", "drop_checks", "add_checks", "set_default", "drop_default", "not_null"},
+		Nullable: []string{"drop_checks", "add_checks", "not_null"}}
 	createCompositeShape = schemaext.ObjectShape{Name: "composite type creation",
 		Allowed: []string{"target", "attributes"}, Required: []string{"target", "attributes"}}
 	alterCompositeShape = schemaext.ObjectShape{Name: "composite type alteration",
 		Allowed: []string{"target", "drop", "add"}, Required: []string{"target", "drop", "add"}, Nullable: []string{"drop", "add"}}
 	createRangeShape = schemaext.ObjectShape{Name: "range type creation",
-		Allowed:  []string{"target", "subtype", "subtype_opclass", "collation", "canonical", "subtype_diff"},
-		Required: []string{"target", "subtype", "subtype_opclass", "collation", "canonical", "subtype_diff"}}
+		Allowed:  []string{"target", "subtype", "subtype_opclass", "collation", "canonical", "subtype_diff", "multirange_type_name"},
+		Required: []string{"target", "subtype", "subtype_opclass", "collation", "canonical", "subtype_diff", "multirange_type_name"}}
 	dropShape = schemaext.ObjectShape{Name: "type drop",
 		Allowed: []string{"target", "if_exists", "cascade", "rebuild"}, Required: []string{"target", "if_exists", "cascade"}}
 	commentShape = schemaext.ObjectShape{Name: "type comment",
@@ -587,7 +592,8 @@ const (
 	targetDefinition = `{"type":"object","required":["kind","schema","name"],"additionalProperties":false,"properties":{` +
 		`"kind":{"enum":["ptah.run/pgtype/domain","ptah.run/pgtype/composite","ptah.run/pgtype/range"]},` +
 		`"schema":{"type":"string"},"name":` + textDefinition + `}}`
-	nullableNames = `{"anyOf":[{"type":"null"},{"type":"array","minItems":1,"items":` + textDefinition + `}]}`
+	nullableNames  = `{"anyOf":[{"type":"null"},{"type":"array","minItems":1,"items":` + textDefinition + `}]}`
+	nullableChecks = `{"anyOf":[{"type":"null"},` + declaredChecksDefinition + `]}`
 )
 
 // OperationCodecs returns the version-one codecs of the seven operations, in
@@ -595,12 +601,16 @@ const (
 // definitions.
 func OperationCodecs() []schemaext.Codec {
 	return []schemaext.Codec{
-		operationCodec(&CreateDomain{}, createDomainShape, (*CreateDomain).Validate, (*CreateDomain).Copy, nil,
-			`"base_type":`+textDefinition+`,"not_null":{"type":"boolean"},"default":{"type":"string"},`+
-				`"default_expr":{"type":"string"},"check":{"type":"string"},"check_name":{"type":"string"}`, nil),
+		operationCodec(&CreateDomain{}, createDomainShape, (*CreateDomain).Validate, (*CreateDomain).Copy, canonicalCreateDomain,
+			`"base_type":`+textDefinition+`,"collate":{"type":"string"},"not_null":{"type":"boolean"},"default":{"type":"string"},`+
+				`"default_expr":{"type":"string"},"checks":`+nullableChecks, func(fields map[string]json.RawMessage) error {
+				return eachObject(nonNull(fields["checks"]), domainCheckShape)
+			}),
 		operationCodec(&AlterDomain{}, alterDomainShape, (*AlterDomain).Validate, (*AlterDomain).Copy, canonicalAlterDomain,
-			`"drop_checks":`+nullableNames+`,"add_check":{"type":"string"},"check_name":{"type":"string"},"set_default":{"type":"string"},"drop_default":{"type":"boolean"},`+
-				`"not_null":{"anyOf":[{"type":"null"},{"type":"boolean"}]}`, nil),
+			`"drop_checks":`+nullableNames+`,"add_checks":`+nullableChecks+`,"set_default":{"type":"string"},"drop_default":{"type":"boolean"},`+
+				`"not_null":{"anyOf":[{"type":"null"},{"type":"boolean"}]}`, func(fields map[string]json.RawMessage) error {
+				return eachObject(nonNull(fields["add_checks"]), domainCheckShape)
+			}),
 		operationCodec(&CreateComposite{}, createCompositeShape, (*CreateComposite).Validate, (*CreateComposite).Copy, nil,
 			`"attributes":`+attributesDefinition, func(fields map[string]json.RawMessage) error {
 				return eachObject(fields["attributes"], attributeShape)
@@ -612,17 +622,25 @@ func OperationCodecs() []schemaext.Codec {
 			}),
 		operationCodec(&CreateRange{}, createRangeShape, (*CreateRange).Validate, (*CreateRange).Copy, nil,
 			`"subtype":`+textDefinition+`,"subtype_opclass":{"type":"string"},"collation":{"type":"string"},`+
-				`"canonical":{"type":"string"},"subtype_diff":{"type":"string"}`, nil),
+				`"canonical":{"type":"string"},"subtype_diff":{"type":"string"},"multirange_type_name":{"type":"string"}`, nil),
 		operationCodec(&Drop{}, dropShape, (*Drop).Validate, (*Drop).Copy, nil, `"if_exists":{"type":"boolean"},"cascade":{"type":"boolean"},"rebuild":{"type":"boolean"}`, nil),
 		operationCodec(&Comment{}, commentShape, (*Comment).Validate, (*Comment).Copy, nil, `"comment":{"type":"string"}`, nil),
 	}
 }
 
-// canonicalAlterDomain writes an empty constraint list as null, the one
+// canonicalCreateDomain writes an empty constraint list as null, the one
 // spelling the decoder accepts.
+func canonicalCreateDomain(value *CreateDomain) *CreateDomain {
+	canonical := value.Copy()
+	canonical.Checks = nilWhenEmpty(canonical.Checks)
+	return canonical
+}
+
+// canonicalAlterDomain writes an empty constraint list as null, as
+// [canonicalCreateDomain] does.
 func canonicalAlterDomain(value *AlterDomain) *AlterDomain {
 	canonical := value.Copy()
-	canonical.DropChecks = nilWhenEmpty(canonical.DropChecks)
+	canonical.DropChecks, canonical.AddChecks = nilWhenEmpty(canonical.DropChecks), nilWhenEmpty(canonical.AddChecks)
 	return canonical
 }
 

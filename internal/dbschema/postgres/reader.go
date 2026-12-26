@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/pgcatalogview"
 	"ptah.run/internal/pgdefaultacl"
 	"ptah.run/internal/pgindexstorage"
+	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgreservedrole"
 	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/readscope"
@@ -728,12 +729,84 @@ func (r *Reader) declaredCollationExpr() string {
 	if !described.Columns.Collations {
 		return "CASE " + inherited + " ELSE " + bare + " END"
 	}
-	quoted := func(name string) string { return `'"' || replace(` + name + `, '"', '""') || '"'` }
 	return "CASE " + inherited +
 		` WHEN attcollns.nspname IS NOT NULL AND attcollns.nspname <> 'pg_catalog' THEN ` +
-		quoted("attcollns.nspname") + ` || '.' || ` + quoted("attcoll.collname") +
-		` WHEN strpos(` + bare + `, '"') > 0 THEN ` + quoted(bare) +
+		quotedNameExpr("attcollns.nspname") + ` || '.' || ` + quotedNameExpr("attcoll.collname") +
+		` WHEN strpos(` + bare + `, '"') > 0 THEN ` + quotedNameExpr(bare) +
 		" ELSE " + bare + " END"
+}
+
+// quotedNameExpr is a projection of name as a quoted identifier.
+func quotedNameExpr(name string) string { return `'"' || replace(` + name + `, '"', '""') || '"'` }
+
+// typeCollationExpr projects the collation of a type's or an attribute's
+// COLLATE clause in the spelling [pgcollation.Name.Model] writes, empty where
+// collation is the one of typ, the type it is over.
+func typeCollationExpr(collation, typ string) string {
+	return `COALESCE((
+				SELECT CASE WHEN colln.nspname <> 'pg_catalog' THEN ` + quotedNameExpr("colln.nspname") + ` || '.' || ` + quotedNameExpr("coll.collname") + `
+					WHEN strpos(coll.collname, '"') > 0 THEN ` + quotedNameExpr("coll.collname") + `
+					ELSE coll.collname END
+				FROM pg_collation coll
+				JOIN pg_namespace colln ON colln.oid = coll.collnamespace
+				WHERE coll.oid = ` + collation + `
+				  AND coll.oid <> (SELECT over.typcollation FROM pg_type over WHERE over.oid = ` + typ + `)
+			), '') AS declared_collation`
+}
+
+// bareTypeSchemaExpr projects the schema of the type format_type prints without
+// one, which is any type the search path finds, an array's element type for an
+// array. It is empty for a type of pg_catalog and for one that is printed with
+// its schema. [Reader.namedType] reads it.
+func (r *Reader) bareTypeSchemaExpr(typ string) string {
+	if !r.caps.Has(capability.PostgresCatalogFunctions) {
+		return "'' AS type_schema"
+	}
+	return `COALESCE((
+				SELECT bare_schema.nspname
+				FROM pg_type held_type
+				JOIN pg_type bare_type ON bare_type.oid =
+					CASE WHEN held_type.typcategory = 'A' AND held_type.typelem <> 0 THEN held_type.typelem ELSE held_type.oid END
+				JOIN pg_namespace bare_schema ON bare_schema.oid = bare_type.typnamespace
+				WHERE held_type.oid = ` + typ + `
+				  AND bare_schema.nspname <> 'pg_catalog'
+				  AND pg_type_is_visible(bare_type.oid)
+			), '') AS type_schema`
+}
+
+// multirangeNameExpr projects the schema and the name of a range type's
+// multirange type, both empty on a server without them. PostgreSQL 13 has no
+// pg_range.rngmultitypid, and a query that names a missing column fails, so the
+// column is read out of the row by its name.
+func (r *Reader) multirangeNameExpr() string {
+	if !r.caps.Has(capability.RangeTypes) {
+		return "'' AS multirange_schema, '' AS multirange_name"
+	}
+	read := func(column string) string {
+		return `COALESCE((
+				SELECT ` + column + `
+				FROM pg_type multi
+				JOIN pg_namespace multin ON multin.oid = multi.typnamespace
+				WHERE multi.oid::text = to_jsonb(rng) ->> 'rngmultitypid'
+			), '')`
+	}
+	return read("multin.nspname") + " AS multirange_schema, " + read("multi.typname") + " AS multirange_name"
+}
+
+// namedType is spelled, which format_type printed, with schema in front where a
+// description of this connection does not find the type by its bare name.
+// schema is the one the type is in, and empty for a type of pg_catalog and for
+// one that is printed with its schema.
+//
+// A search path of several schemas finds a type of the second one by its bare
+// name too, and a description reads a bare name in the connection's schema.
+func (r *Reader) namedType(schema, spelled string) string {
+	ref, ok := pgtypename.Parse(spelled)
+	if schema == "" || schema == r.schema || schema == "pg_catalog" || !ok || ref.Schema != "" {
+		return spelled
+	}
+	ref.Schema = schema
+	return ref.String()
 }
 
 // notNullConstraintNameExpr reads the name PostgreSQL 18 keeps for a column's
@@ -1158,17 +1231,22 @@ func (r *Reader) signedNumericScale(reported *int) *int {
 // userTypeSpelling is the spelling of a column whose type is an enum, a
 // composite, a range or an extension's type, where udt_name alone does not say
 // it: the name needs quotes, the type is outside the schema the read describes
-// by bare names, or a built-in type hides it. It is the column's FormattedType
-// otherwise, which the query fills for a type with a modifier, an array and a
-// domain.
+// by bare names, or a built-in type hides it. The query fills FormattedType for
+// a type with a modifier, an array and a domain, and that spelling gets the
+// schema too where the search path let the server leave it out; see
+// [Reader.namedType].
 //
 // A type of the connection's own schema stays bare, as format_type prints it;
 // see [Reader.nameDescribedColumnTypes] for a read that names every schema.
 func (r *Reader) userTypeSpelling(col catalog.Column) string {
-	if col.FormattedType != "" || !strings.EqualFold(col.DataType, "USER-DEFINED") || col.UDTName == "" {
-		return col.FormattedType
+	schema := col.UDTSchema
+	if col.DomainName != "" {
+		schema = col.DomainSchema
 	}
-	schema := ""
+	if col.FormattedType != "" || !strings.EqualFold(col.DataType, "USER-DEFINED") || col.UDTName == "" {
+		return r.namedType(schema, col.FormattedType)
+	}
+	schema = ""
 	if col.UDTSchema != r.schema || pgtypename.BuiltIn(pgtypename.Spell("", col.UDTName)) {
 		schema = col.UDTSchema
 	}
@@ -1572,6 +1650,8 @@ func (r *Reader) readDomainsForSchema(ctx context.Context, schemaName string) ([
 			n.nspname AS schema_name,
 			t.typname AS domain_name,
 			` + r.domainBaseTypeExpr() + `,
+			` + r.bareTypeSchemaExpr("t.typbasetype") + `,
+			` + typeCollationExpr("t.typcollation", "t.typbasetype") + `,
 			t.typnotnull AS not_null,
 			COALESCE(t.typdefault, '') AS default_value,
 			` + r.domainCheckExpr() + `,
@@ -1593,12 +1673,13 @@ func (r *Reader) readDomainsForSchema(ctx context.Context, schemaName string) ([
 	var domains []domainRow
 	for rows.Next() {
 		var domain pgtype.ObservedDomain
-		var rawSchema, name string
+		var rawSchema, name, baseSchema string
 		if err := rows.Scan(
-			&rawSchema, &name, &domain.BaseType, &domain.NotNull, &domain.Default, &domain.Check, &domain.Collation, &domain.Comment,
+			&rawSchema, &name, &domain.BaseType, &baseSchema, &domain.Collate, &domain.NotNull, &domain.Default, &domain.Check, &domain.Collation, &domain.Comment,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan domain for schema %s: %w", schemaName, err)
 		}
+		domain.BaseType = r.namedType(baseSchema, domain.BaseType)
 		domains = append(domains, domainRow{ref: pgtype.RefWith(identifier.ForDialect(r.dialect), pgtype.DomainKind, r.outputSchema(rawSchema), name), value: domain})
 	}
 	if err := rows.Err(); err != nil {
@@ -1687,6 +1768,8 @@ func (r *Reader) readCompositesForSchema(ctx context.Context, schemaName string)
 			t.typname AS type_name,
 			a.attname AS field_name,
 			format_type(a.atttypid, a.atttypmod) AS field_type,
+			` + r.bareTypeSchemaExpr("a.atttypid") + `,
+			` + typeCollationExpr("a.attcollation", "a.atttypid") + `,
 			a.attnum,
 			` + r.typeCommentExpr() + `
 		FROM pg_type t
@@ -1707,9 +1790,10 @@ func (r *Reader) readCompositesForSchema(ctx context.Context, schemaName string)
 	order := make([]key, 0)
 	byName := make(map[key]*pgtype.ObservedComposite)
 	for rows.Next() {
-		var rawSchema, typeName, fieldName, fieldType, comment string
+		var rawSchema, typeName, fieldType, fieldSchema, comment string
 		var attNum int
-		if err := rows.Scan(&rawSchema, &typeName, &fieldName, &fieldType, &attNum, &comment); err != nil {
+		var field pgtype.Attribute
+		if err := rows.Scan(&rawSchema, &typeName, &field.Name, &fieldType, &fieldSchema, &field.Collate, &attNum, &comment); err != nil {
 			return nil, fmt.Errorf("failed to scan composite type for schema %s: %w", schemaName, err)
 		}
 		k := key{r.outputSchema(rawSchema), typeName}
@@ -1719,7 +1803,8 @@ func (r *Reader) readCompositesForSchema(ctx context.Context, schemaName string)
 			byName[k] = composite
 			order = append(order, k)
 		}
-		composite.Attributes = append(composite.Attributes, pgtype.Attribute{Name: fieldName, Type: fieldType})
+		field.Type = r.namedType(fieldSchema, fieldType)
+		composite.Attributes = append(composite.Attributes, field)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to read composite types for schema %s: %w", schemaName, err)
@@ -1760,12 +1845,14 @@ func (r *Reader) readRangesForSchema(ctx context.Context, schemaName string) ([]
 			n.nspname AS schema_name,
 			t.typname AS range_name,
 			format_type(rng.rngsubtype, NULL) AS subtype,
+			` + r.bareTypeSchemaExpr("rng.rngsubtype") + `,
 			COALESCE(CASE WHEN opcns.nspname = 'pg_catalog' THEN quote_ident(opc.opcname)
                 ELSE quote_ident(opcns.nspname) || '.' || quote_ident(opc.opcname) END, '') AS subtype_opclass,
 			COALESCE(CASE WHEN collns.nspname = 'pg_catalog' THEN quote_ident(coll.collname)
                 ELSE quote_ident(collns.nspname) || '.' || quote_ident(coll.collname) END, '') AS collation_name,
 			COALESCE(NULLIF(rng.rngcanonical, 0)::regproc::text, '') AS canonical,
 			COALESCE(NULLIF(rng.rngsubdiff, 0)::regproc::text, '') AS subtype_diff,
+			` + r.multirangeNameExpr() + `,
 			` + r.typeCommentExpr() + `
 		FROM pg_type t
 		JOIN pg_namespace n ON n.oid = t.typnamespace
@@ -1787,18 +1874,25 @@ func (r *Reader) readRangesForSchema(ctx context.Context, schemaName string) ([]
 	var ranges []schemaext.Object
 	for rows.Next() {
 		var rangeType pgtype.ObservedRange
-		var rawSchema, name string
+		var rawSchema, name, subtypeSchema, multirangeSchema, multirange string
 		if err := rows.Scan(
 			&rawSchema,
 			&name,
 			&rangeType.Subtype,
+			&subtypeSchema,
 			&rangeType.SubtypeOpClass,
 			&rangeType.Collation,
 			&rangeType.Canonical,
 			&rangeType.SubtypeDiff,
+			&multirangeSchema,
+			&multirange,
 			&rangeType.Comment,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan range type for schema %s: %w", schemaName, err)
+		}
+		rangeType.Subtype = r.namedType(subtypeSchema, rangeType.Subtype)
+		if multirange != "" && (multirange != pgname.Multirange(name) || multirangeSchema != rawSchema) {
+			rangeType.MultirangeTypeName = pgtypename.Spell(r.outputSchema(multirangeSchema), multirange)
 		}
 		object, err := pgtype.ObservedObject(pgtype.RefWith(identifier.ForDialect(r.dialect), pgtype.RangeKind, r.outputSchema(rawSchema), name), &rangeType)
 		if err != nil {

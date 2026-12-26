@@ -209,13 +209,13 @@ current schema IR:
   `max_value`, `cache`, `cycle`, `owned_by`, `if_not_exists`, and `comment`.
   `owned_by` takes the column reference `table.rooms.column.id` or the string
   `"rooms.id"`, and both name the same column
-- PostgreSQL `domain` blocks with `type`, `null`, `default`, `check`, and
-  `comment`
+- PostgreSQL `domain` blocks with `type`, `collate`, `null`, `default`, `check`,
+  `check_name`, `check` sub-blocks with an `expr`, and `comment`
 - PostgreSQL `composite` blocks with ordered `field` sub-blocks (each a name
-  label and a `type`; quote multi-word types, e.g. `type = "double precision"`)
-  and `comment`
+  label, a `type` and an optional `collate`; quote multi-word types, e.g.
+  `type = "double precision"`) and `comment`
 - PostgreSQL `range` blocks with `subtype`, `subtype_opclass`, `collation`,
-  `canonical`, `subtype_diff`, and `comment`
+  `canonical`, `subtype_diff`, `multirange_type_name`, and `comment`
 - Ptah `data` blocks with a table reference, key columns, and a data-file path
 
 A `materialized` block accepts no `refresh_strategy`. Ptah does not refresh
@@ -829,6 +829,8 @@ Function arguments are accepted as Atlas `arg` blocks. Ptah also accepts a raw
 `params` string and rejects a function that mixes the two representations.
 A domain's `check_name` names its `check` constraint and needs `check`;
 leaving it out, or writing `<domain>_check`, leaves the name to PostgreSQL.
+A domain with several constraints takes a `check "<name>" { expr = "..." }`
+block for each.
 
 Some PostgreSQL object blocks documented by Atlas are gated by Atlas plans at
 runtime. Ptah can still preserve their HCL shape for schema input/export; this

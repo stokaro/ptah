@@ -29,7 +29,7 @@ func domainColumnTableDiffs(column catalog.Column, desiredType string, desiredDo
 	objects := make([]schemaext.Object, 0, len(desiredDomains))
 	for _, domain := range desiredDomains {
 		objects = append(objects, schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, domain.Schema, domain.Name),
-			Value: &pgtype.DesiredDomain{BaseType: domain.BaseType, Check: domain.Check}})
+			Value: &pgtype.DesiredDomain{BaseType: domain.BaseType, Checks: []pgtype.DomainCheck{{Expression: domain.Check}}}})
 	}
 	desired := &schemamodel.Database{
 		Tables:         []schemamodel.Table{{StructName: "T", Name: "t"}},

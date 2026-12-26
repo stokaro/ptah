@@ -343,7 +343,7 @@
               "type": "string"
             },
             "fields": {
-              "description": "Comma-separated name:type field list.",
+              "description": "Comma-separated name:type field list. A type may end in COLLATE and a collation.",
               "type": "string"
             },
             "name": {
@@ -690,6 +690,14 @@
             },
             "check_name": {
               "description": "Name of the CHECK constraint. Needs `check`. Omitted, or `<domain>_check`, leaves the name to PostgreSQL. A PostgreSQL-family domain only.",
+              "type": "string"
+            },
+            "checks": {
+              "description": "Comma-separated name:(expression) list, for a domain with several CHECK constraints. A PostgreSQL-family domain only.",
+              "type": "string"
+            },
+            "collate": {
+              "description": "Collation of the domain's values, as the catalog names it, such as C. A PostgreSQL-family domain only.",
               "type": "string"
             },
             "comment": {
@@ -1984,6 +1992,10 @@
             },
             "dialects": {
               "description": "Comma-separated target dialects for this declaration.",
+              "type": "string"
+            },
+            "multirange_type_name": {
+              "description": "Name of the multirange type PostgreSQL 14 and later create beside the range type.",
               "type": "string"
             },
             "name": {

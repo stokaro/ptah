@@ -1,12 +1,14 @@
 package pgtype
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/pgcollation"
 	"ptah.run/internal/pgtypename"
 )
 
@@ -37,6 +39,10 @@ type ObservedComposite struct {
 type Attribute struct {
 	Name string `json:"name"`
 	Type string `json:"type"`
+	// Collate is the collation of the attribute's COLLATE clause, spelled as
+	// [DesiredDomain.Collate] is, and empty where the attribute takes its
+	// type's.
+	Collate string `json:"collate,omitempty"`
 }
 
 // Kind returns the composite type model identity.
@@ -169,7 +175,8 @@ func validAttributes(attributes []Attribute) error {
 		if strings.TrimSpace(attribute.Name) == "" || strings.TrimSpace(attribute.Type) == "" {
 			return fmt.Errorf("%w: a composite type attribute has a name and a type", schemaext.ErrInvalidValue)
 		}
-		if err := validTexts("composite type", "attribute name", attribute.Name, "attribute type", attribute.Type); err != nil {
+		if err := validTexts("composite type", "attribute name", attribute.Name, "attribute type", attribute.Type,
+			"attribute collation", attribute.Collate); err != nil {
 			return err
 		}
 		if seen[attribute.Name] {
@@ -181,11 +188,41 @@ func validAttributes(attributes []Attribute) error {
 }
 
 // SameAttribute reports whether a declared attribute is the held one: the same
-// name in the same letter case, and the same type under every spelling
-// PostgreSQL reads as that type. A held type whose spelling names no schema is
-// in defaultSchema, or in a schema nothing says when that is empty.
+// name in the same letter case, the same type under every spelling PostgreSQL
+// reads as that type, and the same collation. A held type whose spelling names
+// no schema is in defaultSchema, or in a schema nothing says when that is empty.
 func SameAttribute(declared, held Attribute, defaultSchema string) bool {
-	return declared.Name == held.Name && pgtypename.Same(declared.Type, held.Type, defaultSchema)
+	inherited := ""
+	if ref, ok := pgtypename.Parse(held.Type); ok && ref.Name == "name" {
+		inherited = "C"
+	}
+	return declared.Name == held.Name && pgtypename.Same(declared.Type, held.Type, defaultSchema) &&
+		SameCollation(declared.Collate, held.Collate, inherited)
+}
+
+// SameCollation reports whether a declared COLLATE clause is what the catalog
+// holds: held, the clause a read reports, empty where the object takes the
+// collation of its type. inherited is that collation, empty for the database's
+// default. A clause that names it states what the type gives anyway, and the
+// catalog does not record it.
+func SameCollation(declared, held, inherited string) bool {
+	if declared == "" || held == "" {
+		return declared == held || held == "" && collationName(declared) == cmp.Or(inherited, "default")
+	}
+	want, err := pgcollation.Read(declared)
+	if err != nil {
+		return false
+	}
+	read, err := pgcollation.Read(held)
+	return err == nil && pgcollation.Same(want, read)
+}
+
+func collationName(declared string) string {
+	read, err := pgcollation.Read(declared)
+	if err != nil {
+		return ""
+	}
+	return read.Name
 }
 
 // AttributeDelta returns the attributes to add and the names to drop that

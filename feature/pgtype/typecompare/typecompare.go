@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgtypename"
 )
 
@@ -28,14 +29,19 @@ import (
 // compared in the form format_type reports, so `VARCHAR(20)` and
 // `character varying(20)` agree.
 //
-// A domain's CHECK and default are compared only in the server's spelling,
-// which a live comparison attaches as [pgtype.DesiredDomain.Normalized]: the
-// server stores a parse tree and prints it back, so the declaration and the
-// catalog never agree as written (stokaro/ptah#1717). Without that spelling
-// they are written when the domain is created and never compared. A
-// composite type's attribute list is compared in order, by case-sensitive name
-// and by type. A comment is compared only where the target
-// stores the kind's comment.
+// A domain's CHECK constraints and its default are compared one by one in the
+// server's spelling, which a live comparison attaches as
+// [pgtype.DesiredDomain.Normalized]: the server stores a parse tree and prints
+// it back, so the declaration and the catalog never agree as written
+// (stokaro/ptah#1717). An expression the server refused is not what the catalog
+// holds, so it differs. A domain that holds no CHECK or no default differs from
+// a declaration that states one, whatever a server answered. Where the server
+// was asked and did not answer, a domain whose text differs is undecided, and
+// where no server was asked the text is not compared.
+//
+// A composite type's attribute list is compared in order, by case-sensitive
+// name, type and collation. A comment is compared only where the target stores
+// the kind's comment.
 //
 // The comparison does not create a type whose presence the read could not
 // establish, and reports it undecided instead: CREATE DOMAIN and CREATE TYPE
@@ -127,6 +133,8 @@ func compare(request schemaext.ObjectComparisonRequest, pair pair, result *schem
 		count.Matched++
 		if change := difference(request, pair); change != nil {
 			result.Changes = append(result.Changes, schemaext.ChangeRecord{Subject: pair.ref, Value: change})
+		} else if reason := unanswered(pair); reason != "" {
+			result.Undecided = append(result.Undecided, schemaext.UndecidedChange{Kind: kind, Subject: pair.ref, Reason: reason})
 		}
 	}
 }
@@ -192,19 +200,18 @@ func difference(request schemaext.ObjectComparisonRequest, pair pair) schemaext.
 			return &pgtype.CompositeChange{Before: held, After: declared, Differs: differs, Added: added, Removed: removed}
 		}
 	default:
-		if differs := rangeDifferences(caps, defaultSchema, pair.desiredRange, pair.observedRange); len(differs) > 0 {
+		if differs := rangeDifferences(caps, defaultSchema, pair.ref, pair.desiredRange, pair.observedRange); len(differs) > 0 {
 			return &pgtype.RangeChange{Before: pair.observedRange, After: pair.desiredRange, Differs: differs}
 		}
 	}
 	return nil
 }
 
-// domainDifferences compares a domain's base type, its NOT NULL, its CHECK
-// and its default in the server's spelling where the comparison has it, the
-// CHECK's name where the declaration gives one, and its comment, sorted.
+// domainDifferences compares a domain's base type, its collation, its NOT NULL,
+// its CHECK constraints, its default and its comment, sorted.
 //
-// The comparison is deliberately one-directional: a declaration that states
-// no CHECK and no default is not read as a request to remove the ones the
+// The comparison is deliberately one-directional for a CHECK and a default: a
+// declaration that states none is not read as a request to remove the ones the
 // catalog holds. Adopting Ptah over an existing database would otherwise drop
 // constraints nobody asked about.
 func domainDifferences(caps capability.Capabilities, defaultSchema string, declared *pgtype.DesiredDomain, held *pgtype.ObservedDomain) []string {
@@ -212,47 +219,98 @@ func domainDifferences(caps capability.Capabilities, defaultSchema string, decla
 	if !pgtypename.Same(declared.BaseType, held.BaseType, defaultSchema) {
 		differs = append(differs, pgtype.DiffBaseType)
 	}
+	if !pgtype.SameCollation(declared.Collate, held.Collate, held.Collation) {
+		differs = append(differs, pgtype.DiffCollate)
+	}
 	if declared.NotNull != held.NotNull {
 		differs = append(differs, pgtype.DiffNotNull)
 	}
-	switch normalized := declared.Normalized; {
-	case declared.CheckName != "" && len(held.Checks) > 0 && !checkNamed(declared.CheckName, held):
-		differs = append(differs, pgtype.DiffCheck)
-	case normalized != nil && normalized.Check != "" && !checkMatches(normalized.Check, held):
+	if checksDiffer(declared, held) {
 		differs = append(differs, pgtype.DiffCheck)
 	}
-	if normalized := declared.Normalized; normalized != nil {
-		if normalized.Default != "" && normalized.Default != held.Default {
-			differs = append(differs, pgtype.DiffDefault)
-		}
+	if defaultDiffers(declared, held) {
+		differs = append(differs, pgtype.DiffDefault)
 	}
 	differs = commentDifference(differs, caps, capability.DomainComments, declared.Comment, held.Comment)
 	slices.Sort(differs)
 	return differs
 }
 
-// checkNamed reports whether the catalog holds exactly one CHECK, under the
-// name the declaration gives it. A read that could not enumerate the
-// constraints names none, and the caller compares no name then.
-func checkNamed(name string, held *pgtype.ObservedDomain) bool {
-	return len(held.Checks) == 1 && held.Checks[0].Name == name
+// checksDiffer reports whether the catalog holds other constraints than a
+// declaration that states some. A name the declaration gives is compared
+// without a server, since a name has one spelling.
+//
+// A read that could not enumerate the constraints holds them joined, where a
+// false difference is better than silence.
+func checksDiffer(declared *pgtype.DesiredDomain, held *pgtype.ObservedDomain) bool {
+	switch {
+	case len(declared.Checks) == 0:
+		return false
+	case held.Check == "" && len(held.Checks) == 0:
+		return true
+	case !answered(declared):
+		return len(held.Checks) > 0 && !checksNamed(declared.Checks, held.Checks)
+	case len(held.Checks) == 0:
+		return declared.Observed().Check != held.Check
+	}
+	return textDiffers(declared, held)
 }
 
-// checkMatches reports whether the catalog enforces exactly the declared
-// constraint and nothing else.
-//
-// It compares against the constraints one by one rather than against the
-// joined expression. A domain holding two constraints joins as `(a) AND (b)`,
-// and a declaration of `a AND b` normalizes to `((a) AND (b))`: equal in
-// meaning, different by one pair of parentheses, so comparing the joined forms
-// would plan a replacement on every run. A read that could not enumerate the
-// constraints falls back to the joined form, where a false difference is
-// better than silence.
-func checkMatches(declared string, held *pgtype.ObservedDomain) bool {
-	if len(held.Checks) == 0 {
-		return declared == held.Check
+// textDiffers reports whether held has other constraints than a declaration
+// that states some, by the text declared has for each.
+func textDiffers(declared *pgtype.DesiredDomain, held *pgtype.ObservedDomain) bool {
+	if len(declared.Checks) == 0 {
+		return false
 	}
-	return len(held.Checks) == 1 && held.Checks[0].Expression == declared
+	dropped, added := (&pgtype.DomainChange{Before: held, After: declared}).CheckDelta("")
+	return len(dropped)+len(added) > 0
+}
+
+// checksNamed reports whether held has as many constraints as declared, among
+// them one under each name declared gives.
+func checksNamed(declared, held []pgtype.DomainCheck) bool {
+	return len(declared) == len(held) && !slices.ContainsFunc(declared, func(check pgtype.DomainCheck) bool {
+		return check.Name != "" && !slices.ContainsFunc(held, func(candidate pgtype.DomainCheck) bool { return candidate.Name == check.Name })
+	})
+}
+
+// defaultDiffers reports whether the catalog holds another default than a
+// declaration that states one.
+func defaultDiffers(declared *pgtype.DesiredDomain, held *pgtype.ObservedDomain) bool {
+	switch {
+	case declared.Default == "" && (declared.DefaultExpr == "" || strings.EqualFold(strings.TrimSpace(declared.DefaultExpr), "NULL")):
+		// DEFAULT NULL is no default, and the catalog records none.
+		return false
+	case held.Default == "":
+		return !answered(declared) || declared.Normalized.Default != pgtype.NormalizedExpression{}
+	case !answered(declared):
+		return false
+	default:
+		return declared.Normalized.Default.SQL != held.Default
+	}
+}
+
+// answered reports whether a server spelled or refused the declaration's
+// expressions.
+func answered(declared *pgtype.DesiredDomain) bool {
+	return declared.Normalized != nil && declared.Normalized.Unanswered == ""
+}
+
+// unanswered is why a domain that reads as unchanged is not known to be: the
+// server was asked for its CHECK constraints and its default and did not answer,
+// and the catalog holds other text than the declaration.
+func unanswered(pair pair) string {
+	declared, held := pair.desiredDomain, pair.observedDomain
+	if declared == nil || declared.Normalized == nil || declared.Normalized.Unanswered == "" {
+		return ""
+	}
+	asDeclared := declared.Copy()
+	asDeclared.Normalized = nil
+	predicted := asDeclared.Observed()
+	if !textDiffers(asDeclared, held) && (predicted.Default == "" || predicted.Default == held.Default) {
+		return ""
+	}
+	return "whether its CHECK constraints and its default are the declared ones was not established: " + declared.Normalized.Unanswered
 }
 
 // rangeDifferences compares a range type's subtype, each optional attribute
@@ -266,7 +324,7 @@ func checkMatches(declared string, held *pgtype.ObservedDomain) bool {
 // operator class, and a range carrying a SUBTYPE_DIFF its author never heard
 // of is not rebuilt without it. One the declaration clears differs from a
 // catalog that holds one (stokaro/ptah#2223).
-func rangeDifferences(caps capability.Capabilities, defaultSchema string, declared *pgtype.DesiredRange, held *pgtype.ObservedRange) []string {
+func rangeDifferences(caps capability.Capabilities, defaultSchema string, ref objectidentity.ID, declared *pgtype.DesiredRange, held *pgtype.ObservedRange) []string {
 	var differs []string
 	if !pgtypename.SameWithoutModifier(declared.Subtype, held.Subtype, defaultSchema) {
 		differs = append(differs, pgtype.DiffSubtype)
@@ -276,6 +334,12 @@ func rangeDifferences(caps capability.Capabilities, defaultSchema string, declar
 		if stated == "" && !declared.Clears(attribute) {
 			continue
 		}
+		if attribute == pgtype.RangeMultirangeTypeName {
+			if !sameMultirange(stated, held.MultirangeTypeName, ref, defaultSchema) {
+				differs = append(differs, attribute)
+			}
+			continue
+		}
 		if pgtypename.Reference(stated) != pgtypename.Reference(held.Attribute(attribute)) {
 			differs = append(differs, attribute)
 		}
@@ -283,6 +347,17 @@ func rangeDifferences(caps capability.Capabilities, defaultSchema string, declar
 	differs = commentDifference(differs, caps, capability.TypeComments, declared.Comment, held.Comment)
 	slices.Sort(differs)
 	return differs
+}
+
+// sameMultirange reports whether stated names the multirange type the catalog
+// holds for the range type ref names. held is empty where that type has the name
+// PostgreSQL gives it, in the schema of the range type, and pg_dump states that
+// name too.
+func sameMultirange(stated, held string, ref objectidentity.ID, defaultSchema string) bool {
+	if held == "" {
+		held = pgtypename.Spell(pgtype.AuthoredSchema(ref), pgname.Multirange(ref.Name.Source))
+	}
+	return stated == "" || pgtypename.Same(stated, held, defaultSchema)
 }
 
 // commentDifference adds the comment to differs where the target stores the

@@ -92,8 +92,8 @@ const (
 		"it differs only from a current range that holds the attribute; pgtypeprovider.TestCompareTypes_FindsChanges measures that"
 	exemptClearedAttributes = "a cleared range attribute converts to the empty attribute an absent one converts to, so " +
 		"it differs only from a current range that holds the attribute; compare.TestRanges_AttributeChangesAreReported measures that"
-	exemptDomainNormalized = "an offline comparison leaves a domain's CHECK and DEFAULT create-only and compares them " +
-		"only once a server has normalized them"
+	exemptDomainNormalized = "an offline comparison leaves the text of a domain's CHECK and DEFAULT uncompared where the " +
+		"other side has one, and compares it only once a server has normalized it"
 	exemptOracleDomainSpelling = "Oracle stores its own spelling of a domain's CHECK and DEFAULT and no probe asks the " +
 		"server how it spells a declaration's, so a comparison leaves both create-only"
 	exemptIfNotExists        = "IF NOT EXISTS says how a statement behaves when the object exists; no catalog records it"
@@ -164,8 +164,11 @@ func RoundTripUnmeasured() []UnmeasuredEntry {
 		{Field: "pgtable.NormalizedPartition.Key", Reason: noServerSpelling},
 		{Field: "mssqlschema.DesiredSecurityPolicy.Normalized", Reason: noServerSpelling},
 		{Field: "pgtype.DesiredDomain.Normalized", Reason: noServerSpelling},
-		{Field: "pgtype.NormalizedDomain.Check", Reason: noServerSpelling},
+		{Field: "pgtype.NormalizedDomain.Checks", Reason: noServerSpelling},
 		{Field: "pgtype.NormalizedDomain.Default", Reason: noServerSpelling},
+		{Field: "pgtype.NormalizedDomain.Unanswered", Reason: noServerSpelling},
+		{Field: "pgtype.NormalizedExpression.Refused", Reason: noServerSpelling},
+		{Field: "pgtype.NormalizedExpression.SQL", Reason: noServerSpelling},
 		{Field: "pgpublication.Member.Columns", Reason: publicationFilter},
 		{Field: "pgpublication.Member.RowFilter", Reason: publicationFilter},
 		{Field: "schemamodel.Database.Facets", Reason: unknownFacet},
@@ -479,9 +482,7 @@ var roundTripExemptions = []Unreached{
 	{Field: "schemamodel.Table.PrimaryKeyServerNamed", Dialects: []string{"sqlserver"}, Directions: nil, Reason: exemptServerNamedKey},
 	{Field: "schemamodel.Sequence.CachePerSession", Dialects: []string{"cockroachdb"}, Directions: nil, Reason: exemptSequenceCacheScope},
 	{Field: "pgpolicy.RoleSelector.Keyword", Dialects: []string{"cockroachdb", "postgres", "yugabytedb"}, Directions: nil, Reason: exemptRoleKeyword},
-	{Field: "pgtype.DesiredDomain.Check", Dialects: []string{"postgres", "yugabytedb"}, Directions: nil, Reason: exemptDomainNormalized},
-	{Field: "pgtype.DesiredDomain.Default", Dialects: []string{"postgres", "yugabytedb"}, Directions: nil, Reason: exemptDomainNormalized},
-	{Field: "pgtype.DesiredDomain.DefaultExpr", Dialects: []string{"postgres", "yugabytedb"}, Directions: nil, Reason: exemptDomainNormalized},
+	{Field: "pgtype.DomainCheck.Expression", Dialects: []string{"postgres", "yugabytedb"}, Directions: nil, Reason: exemptDomainNormalized},
 	{Field: "pgtype.DesiredRange.Cleared", Dialects: nil, Directions: nil, Reason: exemptTypeClearedAttributes},
 	{Field: "oratype.DesiredDomain.Check", Dialects: []string{"oracle"}, Directions: nil, Reason: exemptOracleDomainSpelling},
 	{Field: "oratype.DesiredDomain.Default", Dialects: []string{"oracle"}, Directions: nil, Reason: exemptOracleDomainSpelling},

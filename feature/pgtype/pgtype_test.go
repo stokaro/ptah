@@ -142,42 +142,43 @@ func TestObject_FailurePath(t *testing.T) {
 func TestRepresentations_RoundTrip(t *testing.T) {
 	c := qt.New(t)
 
-	expression := (&pgtype.ObservedDomain{BaseType: "timestamptz", Default: "now()"}).Desired()
+	expression := (&pgtype.ObservedDomain{BaseType: "timestamptz", Default: "now()", Collate: "C"}).Desired()
 	literal := (&pgtype.ObservedDomain{BaseType: "text", Default: "'x'", Comment: "label"}).Desired()
-	predicted := (&pgtype.DesiredDomain{BaseType: "text", Default: "x", DefaultExpr: "upper('x')", Check: "VALUE <> ''"}).Observed()
-	rangeType := (&pgtype.ObservedRange{Subtype: "int4", Collation: "C"}).Desired().Observed()
+	predicted := (&pgtype.DesiredDomain{BaseType: "text", Default: "x", DefaultExpr: "upper('x')", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> ''"}}}).Observed()
+	rangeType := (&pgtype.ObservedRange{Subtype: "int4", Collation: "C", MultirangeTypeName: "many"}).Desired().Observed()
 	composite := (&pgtype.ObservedComposite{Attributes: []pgtype.Attribute{{Name: "a", Type: "int"}}}).Desired().Observed()
 
-	c.Assert(expression, qt.DeepEquals, &pgtype.DesiredDomain{BaseType: "timestamptz", DefaultExpr: "now()"})
+	c.Assert(expression, qt.DeepEquals, &pgtype.DesiredDomain{BaseType: "timestamptz", DefaultExpr: "now()", Collate: "C"})
 	c.Assert(literal, qt.DeepEquals, &pgtype.DesiredDomain{BaseType: "text", Default: "'x'", Comment: "label"})
 	c.Assert(predicted, qt.DeepEquals, &pgtype.ObservedDomain{BaseType: "text", Default: "upper('x')", Check: "VALUE <> ''"})
-	c.Assert(rangeType, qt.DeepEquals, &pgtype.ObservedRange{Subtype: "int4", Collation: "C"})
+	c.Assert(rangeType, qt.DeepEquals, &pgtype.ObservedRange{Subtype: "int4", Collation: "C", MultirangeTypeName: "many"})
 	c.Assert(composite, qt.DeepEquals, &pgtype.ObservedComposite{Attributes: []pgtype.Attribute{{Name: "a", Type: "int"}}})
 }
 
 // TestObservedDomain_DesiredKeepsTheCheckName pins that the declaration a
-// read converts back to names a domain's one CHECK as the catalog does, so a
-// down migration that creates the domain again keeps the name. Several CHECKs
-// and a read that could not enumerate them name none.
+// read converts back to names each CHECK as the catalog does, so a down
+// migration that creates the domain again keeps the names. A read that could not
+// enumerate them leaves one that enforces them all, without a name.
 func TestObservedDomain_DesiredKeepsTheCheckName(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		observed *pgtype.ObservedDomain
-		want     string
+		want     []pgtype.DomainCheck
 	}{
 		{name: "one named CHECK", observed: &pgtype.ObservedDomain{BaseType: "integer", Check: "(VALUE > 0)",
-			Checks: []pgtype.DomainCheck{{Name: "positive", Expression: "(VALUE > 0)"}}}, want: "positive"},
+			Checks: []pgtype.DomainCheck{{Name: "positive", Expression: "(VALUE > 0)"}}}, want: []pgtype.DomainCheck{{Name: "positive", Expression: "(VALUE > 0)"}}},
 		{name: "the name the server gives", observed: &pgtype.ObservedDomain{BaseType: "integer", Check: "(VALUE > 0)",
-			Checks: []pgtype.DomainCheck{{Name: "grade_check", Expression: "(VALUE > 0)"}}}, want: "grade_check"},
+			Checks: []pgtype.DomainCheck{{Name: "grade_check", Expression: "(VALUE > 0)"}}}, want: []pgtype.DomainCheck{{Name: "grade_check", Expression: "(VALUE > 0)"}}},
 		{name: "two CHECKs", observed: &pgtype.ObservedDomain{BaseType: "integer", Check: "(VALUE > 0) AND (VALUE < 9)",
-			Checks: []pgtype.DomainCheck{{Name: "low", Expression: "(VALUE > 0)"}, {Name: "high", Expression: "(VALUE < 9)"}}}},
-		{name: "CHECKs not enumerated", observed: &pgtype.ObservedDomain{BaseType: "integer", Check: "(VALUE > 0)"}},
+			Checks: []pgtype.DomainCheck{{Name: "low", Expression: "(VALUE > 0)"}, {Name: "high", Expression: "(VALUE < 9)"}}},
+			want: []pgtype.DomainCheck{{Name: "low", Expression: "(VALUE > 0)"}, {Name: "high", Expression: "(VALUE < 9)"}}},
+		{name: "CHECKs not enumerated", observed: &pgtype.ObservedDomain{BaseType: "integer", Check: "(VALUE > 0)"},
+			want: []pgtype.DomainCheck{{Expression: "(VALUE > 0)"}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			got := test.observed.Desired()
-			c.Assert(got.CheckName, qt.Equals, test.want)
-			c.Assert(got.Check, qt.Equals, test.observed.Check)
+			c.Assert(got.Checks, qt.DeepEquals, test.want)
 			c.Assert(pgtype.ValidateDesiredDomain(got), qt.IsNil)
 		})
 	}
@@ -195,15 +196,22 @@ func TestDesiredDomain_PredictsTheServersSpelling(t *testing.T) {
 		declared *pgtype.DesiredDomain
 		want     *pgtype.ObservedDomain
 	}{
-		{name: "both spelled", declared: &pgtype.DesiredDomain{BaseType: "text", DefaultExpr: "lower('X')", Check: "VALUE <> ''",
-			Normalized: &pgtype.NormalizedDomain{Check: "(VALUE <> ''::text)", Default: "lower('X'::text)"}},
+		{name: "both spelled", declared: &pgtype.DesiredDomain{BaseType: "text", DefaultExpr: "lower('X')", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> ''"}},
+			Normalized: &pgtype.NormalizedDomain{Checks: []pgtype.NormalizedExpression{{SQL: "(VALUE <> ''::text)"}}, Default: pgtype.NormalizedExpression{SQL: "lower('X'::text)"}}},
 			want: &pgtype.ObservedDomain{BaseType: "text", Default: "lower('X'::text)", Check: "(VALUE <> ''::text)"}},
 		{name: "a literal default spelled", declared: &pgtype.DesiredDomain{BaseType: "integer", Default: "7",
-			Normalized: &pgtype.NormalizedDomain{Default: "7"}},
+			Normalized: &pgtype.NormalizedDomain{Default: pgtype.NormalizedExpression{SQL: "7"}}},
 			want: &pgtype.ObservedDomain{BaseType: "integer", Default: "7"}},
-		{name: "a CHECK the server did not spell", declared: &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> ''",
-			Normalized: &pgtype.NormalizedDomain{}},
+		{name: "a CHECK the server did not spell", declared: &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> ''"}},
+			Normalized: &pgtype.NormalizedDomain{Checks: []pgtype.NormalizedExpression{{Refused: "no such function"}}}},
 			want: &pgtype.ObservedDomain{BaseType: "text", Check: "VALUE <> ''"}},
+		{name: "several CHECK constraints, each named", declared: &pgtype.DesiredDomain{BaseType: "text", Collate: "C",
+			Checks: []pgtype.DomainCheck{{Name: "a", Expression: "VALUE <> ''"}, {Name: "b", Expression: "VALUE <> 'x'"}}},
+			want: &pgtype.ObservedDomain{BaseType: "text", Collate: "C", Check: "(VALUE <> '') AND (VALUE <> 'x')",
+				Checks: []pgtype.DomainCheck{{Name: "a", Expression: "VALUE <> ''"}, {Name: "b", Expression: "VALUE <> 'x'"}}}},
+		{name: "several CHECK constraints, one without a name", declared: &pgtype.DesiredDomain{BaseType: "text",
+			Checks: []pgtype.DomainCheck{{Name: "a", Expression: "VALUE <> ''"}, {Expression: "VALUE <> 'x'"}}},
+			want: &pgtype.ObservedDomain{BaseType: "text", Check: "(VALUE <> '') AND (VALUE <> 'x')"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -217,7 +225,7 @@ func TestDesiredDomain_PredictsTheServersSpelling(t *testing.T) {
 // with its original, so an owner can hand one out.
 func TestValues_CloneIndependently(t *testing.T) {
 	c := qt.New(t)
-	domain := &pgtype.DesiredDomain{BaseType: "int", Normalized: &pgtype.NormalizedDomain{Check: "a"}}
+	domain := &pgtype.DesiredDomain{BaseType: "int", Normalized: &pgtype.NormalizedDomain{Checks: []pgtype.NormalizedExpression{{SQL: "a"}}}}
 	observed := &pgtype.ObservedDomain{BaseType: "int", Checks: []pgtype.DomainCheck{{Name: "c", Expression: "e"}}}
 	composite := &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "a", Type: "int"}}}
 	rangeType := &pgtype.DesiredRange{Subtype: "int4", Cleared: []string{pgtype.RangeCollation}}
@@ -226,12 +234,12 @@ func TestValues_CloneIndependently(t *testing.T) {
 	observedClone := observed.Clone().(*pgtype.ObservedDomain)
 	compositeClone := composite.Clone().(*pgtype.DesiredComposite)
 	rangeClone := rangeType.Clone().(*pgtype.DesiredRange)
-	domainClone.Normalized.Check = "changed"
+	domainClone.Normalized.Checks[0].SQL = "changed"
 	observedClone.Checks[0].Name = "changed"
 	compositeClone.Attributes[0].Name = "changed"
 	rangeClone.Cleared[0] = "changed"
 
-	c.Assert(domain.Normalized.Check, qt.Equals, "a")
+	c.Assert(domain.Normalized.Checks[0].SQL, qt.Equals, "a")
 	c.Assert(observed.Checks[0].Name, qt.Equals, "c")
 	c.Assert(composite.Attributes[0].Name, qt.Equals, "a")
 	c.Assert(rangeType.Cleared[0], qt.Equals, pgtype.RangeCollation)

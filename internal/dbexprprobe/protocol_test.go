@@ -83,7 +83,7 @@ func TestProbes_PrepareEveryStatementThatCarriesDeclaredText(t *testing.T) {
 		}},
 		{name: "domain", statements: 1, probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ProbeDomainExpressions(ctx, session, platform.Postgres, []dbexprprobe.DomainExpressionProbe{{
-				Key: "k", BaseType: "text", Check: "VALUE <> '" + marker + "'"}})
+				Key: "k", BaseType: "text", Checks: []string{"VALUE <> '" + marker + "'"}}})
 		}},
 		{name: "view", statements: 1, probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ResolveViewBodies(ctx, session, []dbexprprobe.ViewBodyProbe{{Key: "k", Body: "SELECT '" + marker + "' AS x"}})
@@ -149,7 +149,7 @@ func TestProbes_WriteALineBreakAfterTheDeclaredText(t *testing.T) {
 		}},
 		{name: "domain", probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ProbeDomainExpressions(ctx, session, platform.Postgres, []dbexprprobe.DomainExpressionProbe{{
-				Key: "k", BaseType: "text", Check: declared}})
+				Key: "k", BaseType: "text", Checks: []string{declared}}})
 		}},
 		{name: "view", probe: func(ctx context.Context, session scriptedSession) {
 			_, _ = dbexprprobe.ResolveViewBodies(ctx, session, []dbexprprobe.ViewBodyProbe{{Key: "k", Body: declared}})
@@ -231,7 +231,7 @@ var severalProbes = []struct {
 	}},
 	{name: "domain", object: "domain public.d", probe: func(ctx context.Context, session scriptedSession) error {
 		_, err := dbexprprobe.ProbeDomainExpressions(ctx, session, platform.Postgres, []dbexprprobe.DomainExpressionProbe{{
-			Key: "k", BaseType: "text", Check: "VALUE <> '" + marker + "'", Object: "domain public.d"}})
+			Key: "k", BaseType: "text", Checks: []string{"VALUE <> '" + marker + "'"}, Object: "domain public.d"}})
 		return err
 	}},
 	{name: "view", object: "view v", probe: func(ctx context.Context, session scriptedSession) error {

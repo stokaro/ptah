@@ -3531,22 +3531,34 @@ extensions and enums but before tables, except for a type over a table's row
 type (see below), and their drops are classified as destructive by the safety
 gate. Reconciliation is deliberately conservative:
 
-- A domain's `check` and `default` are compared through the server.
-  PostgreSQL rewrites both on read-back, so against a live database Ptah asks
-  the server to normalize the declaration and compares that with the catalog.
-  A changed `CHECK` plans `ALTER DOMAIN ... DROP CONSTRAINT` and
-  `ADD CONSTRAINT ... CHECK`, which names the new constraint so the rollback
-  can drop it, and a changed `DEFAULT` plans `ALTER DOMAIN ... SET DEFAULT`.
-  A declaration that leaves either out does not remove the one the database
-  holds.
+- A domain's `CHECK` constraints and its `default` are compared through the
+  server. PostgreSQL rewrites both on read-back, so against a live database Ptah
+  asks the server to normalize the declaration and compares that with the
+  catalog. The constraints are compared one by one. One the declaration does not
+  state is dropped, one the domain does not hold is added with
+  `ADD CONSTRAINT ... CHECK`, which names it so the rollback can drop it, and a
+  changed `DEFAULT` plans `ALTER DOMAIN ... SET DEFAULT`. A declaration that
+  states no `CHECK` or no default does not remove what the database holds.
+- The server refuses to normalize an expression that names what is not there
+  yet, such as a function or a sequence the same plan creates. The catalog
+  cannot hold such an expression, so the change is planned, after the function
+  or the sequence. An expression that names what nothing creates fails when the
+  plan runs, with the server's message.
+- The server creates a temporary domain to normalize a declaration. Where the
+  role may not create one, a domain whose text differs is reported as not
+  compared, with the server's message, and the schema is not called synced.
 - A SQL file's `CONSTRAINT <name> CHECK`, as `pg_dump` writes it, keeps the
   name: the creation writes it, and another name in the catalog plans the
   drop and an `ADD CONSTRAINT` under the declared one. `<domain>_check` is
   the name the server assigns and reads as none. A read of the database keeps
-  the name too, so a down migration that creates the domain again writes it.
-  HCL and Go annotations have no spelling for the name, so converting a domain
-  that carries one to either is refused; the server's own name is left out of
-  both, since the server gives it again.
+  the names too, so a down migration that creates the domain again writes them.
+  HCL and Go annotations state one constraint with `check` and `check_name`.
+  For several, HCL takes `check "<name>" { expr = "..." }` blocks, and a Go
+  annotation takes `checks="<name>:(<expression>),<name>:(<expression>)"`.
+- A domain's `COLLATE` and the `COLLATE` of a composite type's attribute are
+  read, compared and written, spelled as a [column's collation](#column-collations)
+  is. PostgreSQL has no statement that changes either, so Ptah drops the type and
+  creates it again, and PostgreSQL refuses the drop while a column uses it.
 - A domain nullability change uses `ALTER DOMAIN ... SET NOT NULL` or
   `DROP NOT NULL`. A base-type change uses a non-`CASCADE` drop and recreation.
   PostgreSQL refuses the drop while a column uses the domain. A domain's
@@ -3554,6 +3566,11 @@ gate. Reconciliation is deliberately conservative:
   only when the column states it.
 - A composite type's attributes are compared in order, by the name the
   catalog stores, so a quoted `"N"` and `n` are two attributes.
+- PostgreSQL 14 and later create a multirange type beside a range type.
+  `multirange_type_name` names it. A read reports the name where it is not the
+  one the server gives, which is `fr_multirange` for `fr` and `span_multirange`
+  for `span_range`, and a declaration that states the server's own name, as
+  `pg_dump` does, compares equal to one that leaves it out.
 - Range types match by schema and name. Ptah compares the subtype, comment,
   and optional attributes that the declaration states or explicitly clears.
   A comment-only change uses `COMMENT ON TYPE`. Other changes recreate the range.

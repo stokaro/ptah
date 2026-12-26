@@ -72,7 +72,7 @@ func TestPlanner_PlansOwnerTypes(t *testing.T) {
 			name: "creations",
 			owner: []schemaext.ChangeRecord{
 				typeRecord(pgtype.DomainKind, "app", "email", &pgtype.DomainChange{After: &pgtype.DesiredDomain{BaseType: "text", NotNull: true,
-					Default: "it's", Check: "VALUE <> ''", Comment: "mail"}}),
+					Default: "it's", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> ''"}}, Comment: "mail"}}),
 				typeRecord(pgtype.CompositeKind, "", "addr", &pgtype.CompositeChange{After: &pgtype.DesiredComposite{Attributes: attributes}}),
 			},
 			want: "CREATE SCHEMA IF NOT EXISTS \"app\";\nCREATE DOMAIN \"app\".\"email\" AS text NOT NULL DEFAULT 'it''s' CHECK (VALUE <> '');\nCOMMENT ON DOMAIN \"app\".\"email\" IS 'mail';\nCREATE TYPE \"addr\" AS (\"street\" text, \"zip\" int);\n",
@@ -98,7 +98,7 @@ func TestPlanner_PlansOwnerTypes(t *testing.T) {
 			owner: []schemaext.ChangeRecord{typeRecord(pgtype.DomainKind, "app", "email", &pgtype.DomainChange{
 				Before: &pgtype.ObservedDomain{BaseType: "text", Check: "(a) AND (b)", Checks: []pgtype.DomainCheck{
 					{Name: "email_check", Expression: "a"}, {Name: "email_check1", Expression: "b"}}},
-				After:   &pgtype.DesiredDomain{BaseType: "text", NotNull: true, Default: "it's", Check: "VALUE <> ''", Comment: "mail"},
+				After:   &pgtype.DesiredDomain{BaseType: "text", NotNull: true, Default: "it's", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> ''"}}, Comment: "mail"},
 				Differs: []string{pgtype.DiffCheck, pgtype.DiffDefault, pgtype.DiffNotNull}})},
 			want: "ALTER DOMAIN \"app\".\"email\" DROP CONSTRAINT \"email_check\";\nALTER DOMAIN \"app\".\"email\" DROP CONSTRAINT \"email_check1\";\nALTER DOMAIN \"app\".\"email\" ADD CONSTRAINT \"email_check\" CHECK (VALUE <> '');\nALTER DOMAIN \"app\".\"email\" SET DEFAULT 'it''s';\nALTER DOMAIN \"app\".\"email\" SET NOT NULL;\n",
 		},
@@ -114,7 +114,7 @@ func TestPlanner_PlansOwnerTypes(t *testing.T) {
 			name: "rebuilds",
 			owner: []schemaext.ChangeRecord{
 				typeRecord(pgtype.DomainKind, "app", "email", &pgtype.DomainChange{Before: &pgtype.ObservedDomain{BaseType: "varchar"},
-					After:   &pgtype.DesiredDomain{BaseType: "text", NotNull: true, Default: "it's", Check: "VALUE <> ''", Comment: "mail"},
+					After:   &pgtype.DesiredDomain{BaseType: "text", NotNull: true, Default: "it's", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> ''"}}, Comment: "mail"},
 					Differs: []string{pgtype.DiffBaseType}}),
 				typeRecord(pgtype.CompositeKind, "", "addr", &pgtype.CompositeChange{
 					Before: &pgtype.ObservedComposite{Attributes: []pgtype.Attribute{{Name: "zip", Type: "int"}, {Name: "street", Type: "text"}}},

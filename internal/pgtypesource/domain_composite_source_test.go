@@ -2,14 +2,17 @@ package pgtypesource_test
 
 import (
 	"cmp"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/goschema"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/atlashclrender"
@@ -24,7 +27,7 @@ func TestDomainCompositeSourcesKeepDefinitions(t *testing.T) {
 		want                        schemaext.Value
 	}{
 		{name: "domain options", sql: `CREATE DOMAIN app.amount AS numeric(10,2) DEFAULT (round(4.5, 1)) NOT NULL CHECK (VALUE > 0); COMMENT ON DOMAIN app.amount IS 'positive amount';`, schema: "app", typeName: "amount",
-			want: &pgtype.DesiredDomain{BaseType: "numeric(10,2)", DefaultExpr: "(round(4.5, 1))", NotNull: true, Check: "VALUE > 0", Comment: "positive amount"}},
+			want: &pgtype.DesiredDomain{BaseType: "numeric(10,2)", DefaultExpr: "(round(4.5, 1))", NotNull: true, Checks: []pgtype.DomainCheck{{Expression: "VALUE > 0"}}, Comment: "positive amount"}},
 		{name: "optional AS and null default", sql: `CREATE DOMAIN amount integer DEFAULT NULL; COMMENT ON DOMAIN amount IS 'old'; COMMENT ON DOMAIN public.amount IS NULL;`, typeName: "amount", want: &pgtype.DesiredDomain{BaseType: "integer", DefaultExpr: "NULL"}},
 		{name: "case expression", sql: `CREATE DOMAIN flag boolean DEFAULT CASE WHEN 1 IS NOT NULL THEN TRUE ELSE FALSE END NOT NULL;`, typeName: "flag", want: &pgtype.DesiredDomain{BaseType: "boolean", DefaultExpr: "CASE WHEN 1 IS NOT NULL THEN TRUE ELSE FALSE END", NotNull: true}},
 		{name: "nullable default", sql: `CREATE DOMAIN d integer DEFAULT 7 NULL;`, typeName: "d", want: &pgtype.DesiredDomain{BaseType: "integer", DefaultExpr: "7"}},
@@ -70,14 +73,15 @@ func TestDomainCompositeSourcesKeepDefinitions(t *testing.T) {
 
 func TestDomainSQLRefusesUnrepresentedClauses(t *testing.T) {
 	for _, test := range []struct{ sql, want string }{
-		{sql: `CREATE DOMAIN d text COLLATE "C";`, want: `.*unsupported domain clause "COLLATE".*`},
+		{sql: `CREATE DOMAIN d text COLLATE "C" COLLATE "de";`, want: `.*declares COLLATE more than once.*`},
+		{sql: `CREATE DOMAIN d text COLLATE a.b.c;`, want: `.*names 3 parts, and a collation is a name or a schema and a name.*`},
+		{sql: `CREATE DOMAIN d text NOT NULL USING x;`, want: `.*unsupported domain clause "USING".*`},
 		{sql: `CREATE DOMAIN d integer CONSTRAINT nn NOT NULL;`, want: `.*domain d: the NOT NULL constraint name "nn" is not represented; only "d_not_null", the name the server assigns, is read.*`},
 		{sql: `CREATE DOMAIN d integer CONSTRAINT c DEFAULT 1;`, want: `.*expected CHECK or NOT NULL after domain constraint name "c".*`},
-		{sql: `CREATE DOMAIN d integer CONSTRAINT a CHECK (VALUE > 0) CONSTRAINT b CHECK (VALUE < 10);`, want: `.*declares CHECK more than once.*`},
-		{sql: `CREATE DOMAIN d integer CHECK (VALUE > 0) CHECK (VALUE < 10);`, want: `.*declares CHECK more than once.*`},
+		{sql: `CREATE DOMAIN d integer CONSTRAINT a CHECK (VALUE > 0) CONSTRAINT a CHECK (VALUE < 10);`, want: `.*two CHECK constraints of a domain are named "a".*`},
 		{sql: `CREATE DOMAIN d integer NOT NULL NULL;`, want: `.*declares NULL more than once.*`},
 		{sql: `CREATE DOMAIN d numeric(4,2;`, want: `.*expected a complete domain type or default.*`},
-		{sql: `CREATE TYPE t AS (value text COLLATE "C");`, want: `.*composite attribute "value": COLLATE is not represented.*`},
+		{sql: `CREATE TYPE t AS (value text COLLATE);`, want: `.*expected collation.*`},
 		{sql: `CREATE TYPE t AS (n numeric(4,2),);`, want: `.*expected a composite attribute after comma.*`},
 	} {
 		t.Run(test.sql, func(t *testing.T) {
@@ -99,16 +103,16 @@ func TestDomainSQLKeepsCheckName_HappyPath(t *testing.T) {
 		want              *pgtype.DesiredDomain
 	}{
 		{name: "a named CHECK as pg_dump writes it", sql: "CREATE DOMAIN app.d AS integer\n\tCONSTRAINT positive CHECK ((VALUE > 0));",
-			want: &pgtype.DesiredDomain{BaseType: "integer", Check: "(VALUE > 0)", CheckName: "positive"}},
+			want: &pgtype.DesiredDomain{BaseType: "integer", Checks: []pgtype.DomainCheck{{Name: "positive", Expression: "(VALUE > 0)"}}}},
 		{name: "a quoted CHECK name", sql: `CREATE DOMAIN app.d AS integer CONSTRAINT "Positive" CHECK (VALUE > 0);`,
-			want: &pgtype.DesiredDomain{BaseType: "integer", Check: "VALUE > 0", CheckName: "Positive"}},
+			want: &pgtype.DesiredDomain{BaseType: "integer", Checks: []pgtype.DomainCheck{{Name: "Positive", Expression: "VALUE > 0"}}}},
 		{name: "the CHECK name the server assigns", sql: `CREATE DOMAIN app.d AS integer CONSTRAINT d_check CHECK ((VALUE > 0));`,
-			want: &pgtype.DesiredDomain{BaseType: "integer", Check: "(VALUE > 0)"}},
+			want: &pgtype.DesiredDomain{BaseType: "integer", Checks: []pgtype.DomainCheck{{Expression: "(VALUE > 0)"}}}},
 		{name: "the CHECK name the server assigns a long domain", domain: "a_domain_name_that_is_rather_long_and_goes_past_the_limit_x",
 			sql:  `CREATE DOMAIN app.a_domain_name_that_is_rather_long_and_goes_past_the_limit_x AS integer CONSTRAINT a_domain_name_that_is_rather_long_and_goes_past_the_limit_check CHECK (VALUE > 0);`,
-			want: &pgtype.DesiredDomain{BaseType: "integer", Check: "VALUE > 0"}},
+			want: &pgtype.DesiredDomain{BaseType: "integer", Checks: []pgtype.DomainCheck{{Expression: "VALUE > 0"}}}},
 		{name: "the NOT NULL name the server assigns", sql: `CREATE DOMAIN app.d AS integer CONSTRAINT d_not_null NOT NULL CONSTRAINT positive CHECK (VALUE > 0);`,
-			want: &pgtype.DesiredDomain{BaseType: "integer", NotNull: true, Check: "VALUE > 0", CheckName: "positive"}},
+			want: &pgtype.DesiredDomain{BaseType: "integer", NotNull: true, Checks: []pgtype.DomainCheck{{Name: "positive", Expression: "VALUE > 0"}}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -130,7 +134,7 @@ func TestDomainSQLKeepsCheckName_HappyPath(t *testing.T) {
 func TestDomainCheckName_ServerNameIsLeftOut(t *testing.T) {
 	runtime := builtintest.Runtime()
 	object := must.Must(pgtype.DesiredObject(pgtype.Ref(pgtype.DomainKind, "", "grade"),
-		&pgtype.DesiredDomain{BaseType: "integer", Check: "(VALUE > 0)", CheckName: "grade_check"}))
+		&pgtype.DesiredDomain{BaseType: "integer", Checks: []pgtype.DomainCheck{{Name: "grade_check", Expression: "(VALUE > 0)"}}}))
 	read := schemamodel.Database{FeatureObjects: must.Must(schemaext.NewObjects(object))}
 
 	t.Run("HCL", func(t *testing.T) {
@@ -160,7 +164,7 @@ func TestDomainCheckName_RoundTrip(t *testing.T) {
 		sqlschema.Options{Owners: runtime.SQL()})
 	qt.New(t).Assert(err, qt.IsNil)
 	ref := pgtype.Ref(pgtype.DomainKind, "", "d")
-	want := &pgtype.DesiredDomain{BaseType: "integer", Check: "VALUE > 0", CheckName: "Positive"}
+	want := &pgtype.DesiredDomain{BaseType: "integer", Checks: []pgtype.DomainCheck{{Name: "Positive", Expression: "VALUE > 0"}}}
 
 	t.Run("HCL", func(t *testing.T) {
 		c := qt.New(t)
@@ -191,6 +195,77 @@ func TestDomainCheckName_RoundTrip(t *testing.T) {
 	})
 }
 
+// TestUserTypeClauses_RoundTrip reads a type with clauses that change what it
+// accepts or how it sorts, writes it in each format and reads it back. A format
+// that drops one describes another type.
+func TestUserTypeClauses_RoundTrip(t *testing.T) {
+	runtime := builtintest.Runtime()
+	check := func(name, expression string) pgtype.DomainCheck {
+		return pgtype.DomainCheck{Name: name, Expression: expression}
+	}
+	tests := []struct {
+		name string
+		sql  string
+		ref  objectidentity.ID
+		want schemaext.Value
+		// back is what HCL and Go read, where a format that labels every CHECK
+		// gives an unnamed one the name the server would.
+		back schemaext.Value
+	}{
+		{name: "a domain with two named checks", ref: pgtype.Ref(pgtype.DomainKind, "", "em"),
+			sql: `CREATE DOMAIN em AS varchar(100) COLLATE "C" DEFAULT lower('X') NOT NULL CONSTRAINT has_at CHECK (value LIKE '%@%, (x') CONSTRAINT "Len" CHECK (length(value) < 50);`,
+			want: &pgtype.DesiredDomain{BaseType: "varchar(100)", Collate: "C", NotNull: true, DefaultExpr: "lower('X')",
+				Checks: []pgtype.DomainCheck{check("has_at", "value LIKE '%@%, (x'"), check("Len", "length(value) < 50")}}},
+		{name: "a domain with unnamed checks", ref: pgtype.Ref(pgtype.DomainKind, "", "em"),
+			sql: `CREATE DOMAIN em AS text CHECK (value <> 'a') CONSTRAINT em_check1 CHECK (value <> 'b') CHECK (value <> 'c');`,
+			want: &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{check("", "value <> 'a'"), check("em_check1", "value <> 'b'"),
+				check("", "value <> 'c'")}},
+			back: &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{check("", "value <> 'a'"), check("em_check1", "value <> 'b'"),
+				check("em_check2", "value <> 'c'")}}},
+		{name: "a domain with a collation of a schema", ref: pgtype.Ref(pgtype.DomainKind, "", "em"),
+			sql:  `CREATE DOMAIN em AS text COLLATE App."Mixed";`,
+			want: &pgtype.DesiredDomain{BaseType: "text", Collate: `"app"."Mixed"`}},
+		{name: "a composite type with collations", ref: pgtype.Ref(pgtype.CompositeKind, "", "addr"),
+			sql: `CREATE TYPE addr AS (street text COLLATE "C", "Zip" varchar(5) COLLATE app.de, n numeric(4,2));`,
+			want: &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "street", Type: "text", Collate: "C"},
+				{Name: "Zip", Type: "varchar(5)", Collate: `"app"."de"`}, {Name: "n", Type: "numeric(4,2)"}}}},
+		{name: "a range type with a multirange name", ref: pgtype.Ref(pgtype.RangeKind, "", "fr"),
+			sql:  `CREATE TYPE fr AS RANGE (subtype = float8, subtype_diff = float8mi, multirange_type_name = "Many");`,
+			want: &pgtype.DesiredRange{Subtype: "float8", SubtypeDiff: "float8mi", MultirangeTypeName: `"Many"`}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			readSQL := func(text string) *schemamodel.Database {
+				read, _, err := sqlschema.ReadWith(t.Context(), []byte(text), "postgres", nil, sqlschema.Options{Owners: runtime.SQL()})
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", text))
+				return &read
+			}
+			valueOf := func(read *schemamodel.Database) schemaext.Value {
+				object, found := must.Must2(read.FeatureObjects.Get(test.ref))
+				c.Assert(found, qt.IsTrue)
+				return object.Value
+			}
+
+			read := readSQL(test.sql)
+			c.Assert(valueOf(read), qt.DeepEquals, test.want)
+
+			rendered := strings.Join(must.Must(builtin.GetOrderedCreateStatements(read, "postgres")), "\n")
+			c.Assert(valueOf(readSQL(rendered)), qt.DeepEquals, test.want)
+			hcl := must.Must(atlashclrender.Render(read, atlashclrender.Options{HCL: runtime.HCL()}))
+			fromHCL, err := atlashcl.ParseWithOptions(t.Context(), hcl.Data, "type.hcl", atlashcl.Options{HCL: runtime.HCL()})
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", hcl.Data))
+			c.Assert(valueOf(fromHCL), qt.DeepEquals, cmp.Or(test.back, test.want))
+			files := must.Must(goschematogo.Render(t.Context(), read, goschematogo.Options{Annotations: runtime.Annotations(), SingleFile: true}))
+			fromGo, err := goschema.ParseSource(runtime.Annotations(), files[0].Name, files[0].Data)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", files[0].Data))
+			composed, err := cmp.Or(test.back, test.want).(schemaext.ComposableDeclaration).ComposeDeclaration(valueOf(&fromGo))
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", files[0].Data))
+			c.Assert(composed, qt.DeepEquals, cmp.Or(test.back, test.want))
+		})
+	}
+}
+
 // TestDomainCheckName_ServerNameReadsAsNone reads <domain>_check, the name the
 // server gives an unnamed CHECK, from each format that spells a CHECK name. It
 // reads as no name, as a SQL file's does, so a file that states it compares
@@ -198,7 +273,7 @@ func TestDomainCheckName_RoundTrip(t *testing.T) {
 func TestDomainCheckName_ServerNameReadsAsNone(t *testing.T) {
 	runtime := builtintest.Runtime()
 	ref := pgtype.Ref(pgtype.DomainKind, "", "grade")
-	want := &pgtype.DesiredDomain{BaseType: "integer", Check: "VALUE > 0"}
+	want := &pgtype.DesiredDomain{BaseType: "integer", Checks: []pgtype.DomainCheck{{Expression: "VALUE > 0"}}}
 
 	t.Run("HCL", func(t *testing.T) {
 		c := qt.New(t)
@@ -220,8 +295,7 @@ func TestDomainCheckName_ServerNameReadsAsNone(t *testing.T) {
 		c.Assert(found, qt.IsTrue)
 		domain, ok := object.Value.(*pgtype.DesiredDomain)
 		c.Assert(ok, qt.IsTrue)
-		c.Assert(domain.CheckName, qt.Equals, "")
-		c.Assert(domain.Check, qt.Equals, want.Check)
+		c.Assert(domain.Checks, qt.DeepEquals, want.Checks)
 	})
 }
 

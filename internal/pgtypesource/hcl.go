@@ -75,7 +75,7 @@ func typeBlock(object schemaext.Object) (hclext.EncodedBlock, error) {
 	switch value := object.Value.(type) {
 	case *pgtype.DesiredDomain:
 		block.Type = "domain"
-		block.Attributes, err = domainAttributes(object.Ref, value)
+		block.Attributes, block.Children, err = domainBlockContent(object.Ref, value)
 	case *pgtype.DesiredComposite:
 		block.Type = "composite"
 		block.Attributes, block.Children, err = compositeBlock(value)
@@ -91,17 +91,21 @@ func typeBlock(object schemaext.Object) (hclext.EncodedBlock, error) {
 	return block, nil
 }
 
-// domainAttributes are a domain's attributes in the order the writer writes
-// the common model's: its type, `null = false` for NOT NULL, a default
-// expression as SQL or else a literal default as a string, its CHECK, the
-// CHECK's name where the declaration gives one, and its comment. The type,
+// domainBlockContent is a domain's attributes in the order the writer writes
+// the common model's: its type, its collation, `null = false` for NOT NULL, a
+// default expression as SQL or else a literal default as a string, its CHECK,
+// the CHECK's name where the declaration gives one, and its comment. A domain
+// with several CHECK constraints has a `check` child for each instead. The type,
 // the CHECK and the comment are written without the space around them, as the
 // common model's are.
-func domainAttributes(ref objectidentity.ID, domain *pgtype.DesiredDomain) ([]hclext.EncodedAttribute, error) {
+func domainBlockContent(ref objectidentity.ID, domain *pgtype.DesiredDomain) ([]hclext.EncodedAttribute, []hclext.EncodedChild, error) {
 	if err := pgtype.ValidateDesiredDomain(domain); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	attributes := []hclext.EncodedAttribute{sqlAttribute("type", strings.TrimSpace(domain.BaseType))}
+	if domain.Collate != "" {
+		attributes = append(attributes, stringAttribute("collate", domain.Collate))
+	}
 	if domain.NotNull {
 		attributes = append(attributes, hclext.EncodedAttribute{Name: "null", Value: hclext.Value{Kind: hclext.Bool}})
 	}
@@ -111,13 +115,19 @@ func domainAttributes(ref objectidentity.ID, domain *pgtype.DesiredDomain) ([]hc
 	case domain.Default != "":
 		attributes = append(attributes, stringAttribute("default", domain.Default))
 	}
-	if check := strings.TrimSpace(domain.Check); check != "" {
-		attributes = append(attributes, sqlAttribute("check", check))
+	var checks []hclext.EncodedChild
+	if len(domain.Checks) == 1 {
+		attributes = append(attributes, sqlAttribute("check", strings.TrimSpace(domain.Checks[0].Expression)))
+		if name := declaredCheckName(ref, domain.Checks[0].Name); name != "" {
+			attributes = append(attributes, stringAttribute("check_name", name))
+		}
+	} else {
+		for _, check := range labeledChecks(ref, domain.Checks) {
+			checks = append(checks, hclext.EncodedChild{Type: "check", Name: check.Name,
+				Attributes: []hclext.EncodedAttribute{sqlAttribute("expr", strings.TrimSpace(check.Expression))}})
+		}
 	}
-	if name := declaredCheckName(ref, domain.CheckName); name != "" {
-		attributes = append(attributes, stringAttribute("check_name", name))
-	}
-	return appendComment(attributes, domain.Comment), nil
+	return appendComment(attributes, domain.Comment), checks, nil
 }
 
 // compositeBlock is a composite type's comment and a `field` child for each
@@ -128,8 +138,11 @@ func compositeBlock(composite *pgtype.DesiredComposite) ([]hclext.EncodedAttribu
 	}
 	fields := make([]hclext.EncodedChild, 0, len(composite.Attributes))
 	for _, attribute := range composite.Attributes {
-		fields = append(fields, hclext.EncodedChild{Type: "field", Name: attribute.Name,
-			Attributes: []hclext.EncodedAttribute{sqlAttribute("type", attribute.Type)}})
+		field := hclext.EncodedChild{Type: "field", Name: attribute.Name, Attributes: []hclext.EncodedAttribute{sqlAttribute("type", attribute.Type)}}
+		if attribute.Collate != "" {
+			field.Attributes = append(field.Attributes, stringAttribute("collate", attribute.Collate))
+		}
+		fields = append(fields, field)
 	}
 	return appendComment(nil, composite.Comment), fields, nil
 }
