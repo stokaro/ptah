@@ -88,11 +88,13 @@ func placeInScope(scope string, desired atlassource.State, dialect string) (atla
 	return desired, nil
 }
 
-// featuresInScope is objects and what the source knows of them with each
-// identity in the schema read in scope instead, and with each extension
-// installed in the schema read installed in scope. An identity whose schema the
-// read left to the connection's default names no schema and is the same object
-// in either scope, so it stays as it is, as an unqualified table does.
+// featuresInScope is objects and what the source knows of them with each name
+// in the schema read in scope instead: the identity of an object, and every name
+// a [schemaext.SchemaRenamer] holds itself. Renamed in the identity alone, a
+// synonym of read is compared with the one of scope and created in read. An
+// identity whose schema the read left to the connection's default names no
+// schema and is the same object in either scope, so it stays as it is, as an
+// unqualified table does.
 func featuresInScope(
 	objects schemaext.Objects, coverage schemaext.Coverage, read, scope, dialect string,
 ) (schemaext.Objects, schemaext.Coverage, error) {
@@ -108,19 +110,15 @@ func featuresInScope(
 	if err != nil {
 		return schemaext.Objects{}, schemaext.Coverage{}, err
 	}
-	moved := false
 	for i, object := range all {
-		if ref, inScope := place(object.Ref); inScope {
-			all[i].Ref, moved = ref, true
+		if value, ok := object.Value.(schemaext.SchemaRenamer); ok {
+			all[i].Ref, all[i].Value = value.WithSchemaRenamed(object.Ref, read, scope)
+			continue
 		}
-		if installed, ok := object.Value.(schemaext.PlacedInstallation); ok && installed.PlacementSchema(object.Ref) == read {
-			all[i].Value, moved = installed.WithInstallationSchema(scope), true
-		}
+		all[i].Ref, _ = place(object.Ref)
 	}
-	if moved {
-		if objects, err = schemaext.NewObjects(all...); err != nil {
-			return schemaext.Objects{}, schemaext.Coverage{}, err
-		}
+	if objects, err = schemaext.NewObjects(all...); err != nil {
+		return schemaext.Objects{}, schemaext.Coverage{}, err
 	}
 	subjects, moved := coverage.SubjectRecords(), false
 	for i, record := range subjects {

@@ -1447,8 +1447,9 @@ them.
 Where `--to` is a database too, and each URL reads one schema, the two are
 compared as one schema, whatever their names. A URL reads one schema when it
 pins one, and on SQL Server when it names none: the schema is then the default
-schema of the login. The plan names every table, view, index, trigger, grant
-and routine in the schema `--url` reads:
+schema of the login. The plan names every table, view, index, trigger, grant,
+routine, synonym, extended property and security policy in the schema `--url`
+reads:
 
 ```bash
 ptah-compat schema apply --url "$TARGET_URL&search_path=a" --to "$SOURCE_URL&search_path=b"

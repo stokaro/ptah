@@ -16,15 +16,19 @@ func (v *DesiredExtension) PlacementSchema(objectidentity.ID) string {
 	return v.Schema
 }
 
-// WithInstallationSchema returns a copy of the declaration that installs the
-// extension into schema; see [schemaext.PlacedInstallation].
-func (v *DesiredExtension) WithInstallationSchema(schema string) schemaext.Value {
+// WithSchemaRenamed returns a copy of the declaration that installs the
+// extension into to where it installs it into from; see
+// [schemaext.SchemaRenamer]. An extension's identity names no schema, so subject
+// stays as it is.
+func (v *DesiredExtension) WithSchemaRenamed(subject objectidentity.ID, from, to string) (objectidentity.ID, schemaext.Value) {
 	if v == nil {
-		return (*DesiredExtension)(nil)
+		return subject, (*DesiredExtension)(nil)
 	}
-	placed := v.Copy()
-	placed.Schema = schema
-	return placed
+	renamed := v.Copy()
+	if renamed.Schema == from {
+		renamed.Schema = to
+	}
+	return subject, renamed
 }
 
 // ProvidedCapabilities returns caps with what the extension subject names

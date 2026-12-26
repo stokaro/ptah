@@ -137,6 +137,20 @@ func (v *DesiredProperty) Observed() (*ObservedProperty, error) {
 	return &ObservedProperty{Property: v.Property, ValueType: "nvarchar"}, nil
 }
 
+// WithSchemaRenamed returns the identity and a copy of the declaration with the
+// property on the schema to, or on a table or a column in it, where it is on
+// from; see [schemaext.SchemaRenamer].
+func (v *DesiredProperty) WithSchemaRenamed(subject objectidentity.ID, from, to string) (objectidentity.ID, schemaext.Value) {
+	if v == nil {
+		return subject, (*DesiredProperty)(nil)
+	}
+	renamed := *v
+	if renamed.Schema == from {
+		renamed.Schema = to
+	}
+	return renamed.Ref(), &renamed
+}
+
 // Label names the property and the object it is attached to, as
 // schema.table.column/name, with "(database)" for a database property.
 func (p Property) Label() string {

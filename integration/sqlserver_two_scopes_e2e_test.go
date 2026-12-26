@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"database/sql"
+	"slices"
 	"strings"
 	"testing"
 
@@ -117,5 +118,80 @@ func TestSchemaApplyReadsADatabaseSourceAtTheNamedSchemasE2E(t *testing.T) {
 				c.Assert(sqlServerScopeHeld(c, target, "app.users"), qt.Equals, held)
 			})
 		}
+	}
+}
+
+// sqlServerScopeNames is what names the schema {s} itself: synonyms, one of
+// them for a table of the schema, extended properties on the schema, a table
+// and a column, and a security policy with its predicate function.
+var sqlServerScopeNames = []string{
+	"CREATE SYNONYM {s}.own FOR {s}.t",
+	"CREATE SYNONYM {s}.ext FOR dbo.ext",
+	"EXEC sp_addextendedproperty 'Team', 'core', 'SCHEMA', '{s}'",
+	"EXEC sp_addextendedproperty 'Owner', 'x', 'SCHEMA', '{s}', 'TABLE', 't'",
+	"EXEC sp_addextendedproperty 'Unit', 'y', 'SCHEMA', '{s}', 'TABLE', 't', 'COLUMN', 'id'",
+	"CREATE FUNCTION {s}.fp(@id int) RETURNS TABLE WITH SCHEMABINDING AS RETURN SELECT 1 AS ok WHERE @id > 0",
+	"CREATE SECURITY POLICY {s}.pol ADD FILTER PREDICATE {s}.fp(id) ON {s}.t WITH (STATE = ON)",
+}
+
+// sqlServerScopeNamesHeld is each synonym with its target, each extended
+// property with what it is on, and each predicate with the table it secures,
+// all with their schemas.
+func sqlServerScopeNamesHeld(c *qt.C, db *sql.DB) []string {
+	c.Helper()
+	rows, err := db.QueryContext(c.Context(), `SELECT held FROM (
+		SELECT CAST(SCHEMA_NAME(schema_id) + '.' + name + ' FOR ' + base_object_name AS varchar(400)) AS held FROM sys.synonyms
+		UNION ALL SELECT 'property ' + CASE class WHEN 3 THEN SCHEMA_NAME(major_id) ELSE OBJECT_SCHEMA_NAME(major_id) + '.' + OBJECT_NAME(major_id) END
+			+ COALESCE('.' + COL_NAME(major_id, NULLIF(minor_id, 0)), '') + ' ' + name FROM sys.extended_properties WHERE class IN (1, 3)
+		UNION ALL SELECT 'policy ' + SCHEMA_NAME(p.schema_id) + '.' + p.name + ' ON ' + OBJECT_SCHEMA_NAME(s.target_object_id) + '.' + OBJECT_NAME(s.target_object_id)
+			+ ' ' + s.predicate_definition FROM sys.security_policies p JOIN sys.security_predicates s ON s.object_id = p.object_id) held ORDER BY held`)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(rows.Close(), qt.IsNil) }()
+	var held []string
+	for rows.Next() {
+		var name string
+		c.Assert(rows.Scan(&name), qt.IsNil)
+		held = append(held, name)
+	}
+	c.Assert(rows.Err(), qt.IsNil)
+	return held
+}
+
+// TestSchemaApplyBetweenTwoSQLServerLoginsPlacesWhatNamesTheSchemaE2E applies
+// what the login of schema b reads to the schema a of another login: to one that
+// has none of it, and to one that has all of it. Renamed in the identity alone,
+// each object is created in b, or the run ends in an internal error, and a
+// predicate left on b.t leaves a.t open.
+func TestSchemaApplyBetweenTwoSQLServerLoginsPlacesWhatNamesTheSchemaE2E(t *testing.T) {
+	tables := []string{"CREATE TABLE {s}.t (id int NOT NULL CONSTRAINT pk_t PRIMARY KEY)", "CREATE TABLE dbo.ext (id int NOT NULL)"}
+	targets := []struct {
+		name     string
+		contents []string
+	}{
+		{name: "a target without them", contents: tables},
+		{name: "a target that holds them", contents: append(slices.Clone(tables), sqlServerScopeNames...)},
+	}
+	for _, existing := range targets {
+		t.Run(existing.name, func(t *testing.T) {
+			c := qt.New(t)
+			targetAdmin, target := declaredSQLServerDatabase(c)
+			desiredAdmin, desired := declaredSQLServerDatabase(c)
+			targetURL, desiredURL := sqlServerSchemaLogin(c, targetAdmin, "a"), sqlServerSchemaLogin(c, desiredAdmin, "b")
+			declaredSQLServerExec(c, target, append([]string{"CREATE SCHEMA b", "CREATE TABLE b.t (id int NOT NULL)"}, inSchema("a", existing.contents)...)...)
+			declaredSQLServerExec(c, desired, inSchema("b", append(slices.Clone(tables), sqlServerScopeNames...))...)
+			args := []string{"schema", "apply", "--db-url", targetURL, "--to", desiredURL, "--auto-approve"}
+
+			applied := runPtahIn(c, args...)
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			held := sqlServerScopeNamesHeld(c, target)
+			again := runPtahIn(c, args...)
+
+			c.Assert(held, qt.DeepEquals, []string{
+				"a.ext FOR [dbo].[ext]", "a.own FOR [a].[t]", "policy a.pol ON a.t ([a].[fp]([id]))",
+				"property a Team", "property a.t Owner", "property a.t.id Unit",
+			})
+			c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
+			c.Assert(again.Stdout, qt.Contains, "Schema is synced, no changes to be made")
+		})
 	}
 }

@@ -12,8 +12,11 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/mssql/mssqlproperty"
+	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
+	"ptah.run/feature/synonym"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlassource"
 )
@@ -230,4 +233,33 @@ func TestPlaceInCurrentScope_NamesTheSchemaTheRunNamed(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Schema.Schemas, qt.DeepEquals, []schemamodel.Schema{{Name: "a"}, {Name: "b"}})
 	c.Assert(objectsNamed(got), qt.DeepEquals, []string{"table b.orders", "table a.users", "view b.v: SELECT 1", "index on b.orders"})
+}
+
+// TestPlaceInCurrentScope_FeaturesThatNameASchema reads a synonym, an extended
+// property and a security policy of schema stage in schema prod, with the
+// target and the table each names itself. Renamed in the identity alone, the
+// synonym is planned as one of stage, or refused as an object whose identity
+// and definition disagree.
+func TestPlaceInCurrentScope_FeaturesThatNameASchema(t *testing.T) {
+	c := qt.New(t)
+	objects := func(schema string) schemaext.Objects {
+		table := mssqlschema.ObjectName{Schema: schema, Name: "orders"}
+		return must.Must(schemaext.NewObjects(
+			synonym.DesiredObject(synonym.DesiredSynonym{Synonym: synonym.Synonym{Schema: schema, Name: "o", Target: schema + ".orders"}}),
+			mssqlproperty.DesiredObject(mssqlproperty.DesiredProperty{Property: mssqlproperty.Property{Schema: schema, Table: "orders", Name: "team", Value: "x"}}),
+			schemaext.Object{Ref: mssqlschema.SecurityPolicyRef(schema, "p"), Value: &mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{{
+				Type: mssqlschema.Filter, Function: mssqlschema.ObjectName{Schema: schema, Name: "f"}, Arguments: []string{"[tenant]"}, Table: table,
+			}}}},
+		))
+	}
+	desired := atlassource.State{
+		Kind: atlassource.KindDatabase, DB: &catalog.Database{}, DefaultSchema: "stage",
+		Schema: &schemamodel.Database{Schemas: []schemamodel.Schema{{Name: "stage"}}, FeatureObjects: objects("stage")},
+	}
+
+	got, err := atlasschema.PlaceInCurrentScope(catalog.ServerInfo{Dialect: platform.SQLServer, Schema: "prod"}, desired)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(must.Must(got.Schema.FeatureObjects.All()), qt.DeepEquals, must.Must(objects("prod").All()))
+	c.Assert(must.Must(desired.Schema.FeatureObjects.All()), qt.DeepEquals, must.Must(objects("stage").All()))
 }

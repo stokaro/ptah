@@ -73,3 +73,27 @@ func TestDesiredExtension_Observed(t *testing.T) {
 	c.Assert((&pgextension.DesiredExtension{}).Observed(), qt.DeepEquals, &pgextension.ObservedExtension{})
 	c.Assert((*pgextension.DesiredExtension)(nil).Observed(), qt.IsNil)
 }
+
+// TestDesiredExtension_WithSchemaRenamed_HappyPath installs the extension into
+// the schema the renamed one becomes, and leaves one installed elsewhere, or
+// where the connection's default puts it, as it is. The identity names no
+// schema and the declaration itself does not change.
+func TestDesiredExtension_WithSchemaRenamed_HappyPath(t *testing.T) {
+	tests := []struct{ name, schema, want string }{
+		{name: "in the schema", schema: "a", want: "b"},
+		{name: "in another schema", schema: "ext", want: "ext"},
+		{name: "in no named schema", schema: "", want: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			declared := &pgextension.DesiredExtension{Schema: test.schema, Version: "1.6"}
+
+			ref, renamed := declared.WithSchemaRenamed(pgextension.Ref("pg_trgm"), "a", "b")
+
+			c.Assert(ref, qt.DeepEquals, pgextension.Ref("pg_trgm"))
+			c.Assert(renamed, qt.DeepEquals, schemaext.Value(&pgextension.DesiredExtension{Schema: test.want, Version: "1.6"}))
+			c.Assert(declared.Schema, qt.Equals, test.schema)
+		})
+	}
+}
