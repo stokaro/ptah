@@ -182,9 +182,9 @@ func TestWholeServerCreatesTheDatabaseOfEveryObjectE2E(t *testing.T) {
 }
 
 // TestWholeServerRefusesAnObjectWithoutADatabaseE2E applies a file that leaves
-// the database out of one name. --schemas selects the object's database, so a
-// selection made before the refusal drops the object from the file, and the
-// plan then drops it from the server.
+// the database out of one name, and compares the server with it. --schemas
+// selects the object's database, so a selection made before the refusal drops
+// the object from the file, and the plan then drops it from the server.
 func TestWholeServerRefusesAnObjectWithoutADatabaseE2E(t *testing.T) {
 	files := []struct {
 		name, statement, wantErr string
@@ -204,9 +204,15 @@ func TestWholeServerRefusesAnObjectWithoutADatabaseE2E(t *testing.T) {
 				applied := runPtahIn(c, "schema", "apply", "--db-url", fixture.url, "--schema-file", fixture.file,
 					"--schemas", strings.Join(fixture.databases, ","), "--auto-approve")
 
+				compared := runPtahIn(c, "schema", "diff", "--from", fixture.url, "--to", "file://"+filepath.ToSlash(fixture.file),
+					"--schemas", strings.Join(fixture.databases, ","))
+
 				c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, historyComment(applied))
 				c.Assert(applied.Stderr, qt.Contains, file.wantErr)
 				c.Assert(fixture.objects(c), qt.DeepEquals, objectDatabasesHeld)
+				c.Assert(compared.ExitCode, qt.Not(qt.Equals), 0, historyComment(compared))
+				c.Assert(compared.Stdout, qt.Equals, "")
+				c.Assert(compared.Stderr, qt.Contains, file.wantErr)
 			})
 		}
 	}
