@@ -65,3 +65,42 @@ func TestDiscard_ASessionAlreadyGivenBack_HappyPath(t *testing.T) {
 	c.Assert(pool.Stats().OpenConnections, qt.Equals, 1)
 	c.Assert(pool.Stats().Idle, qt.Equals, 1)
 }
+
+// A runner over a transaction reads on it, and opens none inside it.
+func TestTx_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	pool, conn := heldSession(c)
+	c.Assert(sqlrunner.Release(conn, "the session"), qt.IsNil)
+	tx, err := pool.BeginTx(c.Context(), nil)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { _ = tx.Rollback() })
+	runner := sqlrunner.NewTx(tx)
+
+	rows, err := runner.QueryContext(c.Context(), "SELECT 1")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(rows.Next(), qt.IsFalse)
+	c.Assert(rows.Err(), qt.IsNil)
+	c.Assert(rows.Close(), qt.IsNil)
+	nested, err := runner.BeginTx(c.Context(), nil)
+	c.Assert(err, qt.ErrorMatches, "nested transaction is unavailable for a transaction-scoped schema reader")
+	c.Assert(nested, qt.IsNil)
+}
+
+// A runner over a transaction its owner ended answers with that error, and does
+// not read on another session of the pool.
+func TestTx_AfterTheTransactionEnds_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	pool, conn := heldSession(c)
+	c.Assert(sqlrunner.Release(conn, "the session"), qt.IsNil)
+	tx, err := pool.BeginTx(c.Context(), nil)
+	c.Assert(err, qt.IsNil)
+	runner := sqlrunner.NewTx(tx)
+	c.Assert(tx.Rollback(), qt.IsNil)
+
+	var value int
+	err = runner.QueryRowContext(c.Context(), "SELECT 1").Scan(&value)
+
+	c.Assert(err, qt.ErrorIs, sql.ErrTxDone)
+	c.Assert(value, qt.Equals, 0)
+}

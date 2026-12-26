@@ -96,6 +96,38 @@ func TestDeduplicate_PreservesSameIndexNameOnDifferentTables(t *testing.T) {
 	c.Assert(db.Indexes, qt.DeepEquals, []schemamodel.Index{first, second})
 }
 
+// TestDeduplicate_PreservesSameIndexNameOnDifferentViews keeps the index of one
+// name on the view of each schema. Two views a read reports carry no struct, so
+// an index whose owner is looked for among the tables alone folds into the
+// first, and a comparison drops the second from the database.
+func TestDeduplicate_PreservesSameIndexNameOnDifferentViews(t *testing.T) {
+	named := func(views ...string) []schemamodel.Index {
+		var indexes []schemamodel.Index
+		for _, view := range views {
+			indexes = append(indexes, schemamodel.Index{Name: "mv_id", TableName: view, Fields: []string{"id"}, Unique: true})
+		}
+		return indexes
+	}
+	tests := []struct {
+		name     string
+		views    []schemamodel.View
+		matviews []schemamodel.MaterializedView
+	}{
+		{name: "materialized views", matviews: []schemamodel.MaterializedView{{Name: "a.mv"}, {Name: "b.mv"}}},
+		{name: "plain views", views: []schemamodel.View{{Name: "a.mv"}, {Name: "b.mv"}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := &schemamodel.Database{Views: test.views, MaterializedViews: test.matviews, Indexes: named("a.mv", "b.mv", "a.mv")}
+
+			schemamodel.Deduplicate(db)
+
+			c.Assert(db.Indexes, qt.DeepEquals, named("a.mv", "b.mv"))
+		})
+	}
+}
+
 func TestDeduplicate_DoesNotCollideOnDotsInIdentityParts(t *testing.T) {
 	c := qt.New(t)
 	first := schemamodel.Index{

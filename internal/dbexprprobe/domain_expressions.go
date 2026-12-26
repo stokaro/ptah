@@ -241,7 +241,7 @@ func askDomain(ctx context.Context, tx *sql.Tx, name string, probe DomainExpress
 // numbered them in.
 func readDomain(ctx context.Context, tx *sql.Tx, name string) (_ DomainExpression, resultErr error) {
 	expression := DomainExpression{Resolved: true}
-	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(t.typdefault, '') FROM pg_type t WHERE t.oid = $1::regtype", name).
+	if err := tx.QueryRowContext(ctx, "SELECT COALESCE(pg_get_expr(t.typdefaultbin, 0), t.typdefault, '') FROM pg_type t WHERE t.oid = $1::regtype", name).
 		Scan(&expression.Default.SQL); err != nil {
 		return DomainExpression{}, err
 	}

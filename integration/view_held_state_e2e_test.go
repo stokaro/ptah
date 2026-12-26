@@ -226,6 +226,30 @@ func TestSchemaApplyRebuildKeepsWhoADefinerRoutineRunsAsE2E(t *testing.T) {
 	c.Assert(call(), qt.ErrorMatches, `(?s).*permission denied for table erased.*`)
 }
 
+// The role gets EXECUTE on every new function. A change of input type creates
+// a new function, so removing the old grant must take effect on that one too.
+func TestSchemaApplyRemovesDefaultGrantOnRetypedRoutineE2E(t *testing.T) {
+	c := qt.New(t)
+	target := newHeldStateTarget(c, `
+		ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+		ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO {ro};
+		CREATE FUNCTION g(a integer) RETURNS text LANGUAGE sql AS $$SELECT a::text$$;
+	`)
+	role := target.names.Replace("{ro}")
+	schema := target.schemaFile(c, "CREATE ROLE "+role+";\nCREATE FUNCTION g(a bigint) RETURNS text LANGUAGE sql AS $$SELECT a::text$$;\n")
+	apply := []string{"schema", "apply", "--db-url", target.url, "--schema-file", schema, "--auto-approve"}
+	const canExecute = "SELECT has_function_privilege($1::name, $2::text, 'EXECUTE')"
+	var allowed bool
+	c.Assert(target.db.QueryRowContext(c.Context(), canExecute, role, "g(integer)").Scan(&allowed), qt.IsNil)
+	c.Assert(allowed, qt.IsTrue)
+
+	planned := target.ptah(c, apply...)
+
+	c.Assert(target.db.QueryRowContext(c.Context(), canExecute, role, "g(bigint)").Scan(&allowed), qt.IsNil)
+	c.Assert(allowed, qt.IsFalse, qt.Commentf("%s", planned))
+	c.Assert(target.ptah(c, apply...), qt.Contains, "Schema is synced, no changes to be made.")
+}
+
 // TestMigrationsDownReturnsWhatTheUpTookE2E applies a generated migration and
 // rolls it back, and reads the same state before and after: for a column type
 // change that rebuilds the views, and for the removal of the views, the

@@ -18,7 +18,7 @@ func (r *Reader) enumAccessExpr() string {
 	case !r.caps.Has(capability.PostgresCatalogFunctions):
 		return "'' AS type_access"
 	case r.dialect == platform.CockroachDB:
-		return "json_build_object('owner', pg_get_userbyid(t.typowner))::text AS type_access"
+		return "json_build_object('owner', pg_get_userbyid(t.typowner), 'unlisted', true)::text AS type_access"
 	default:
 		return `json_build_object('owner', pg_get_userbyid(t.typowner), 'changed', t.typacl IS NOT NULL, 'usage', (
 				SELECT json_agg(json_build_object('grantee', CASE WHEN a.grantee = 0 THEN '' ELSE pg_get_userbyid(a.grantee) END, 'grantable', a.is_grantable)

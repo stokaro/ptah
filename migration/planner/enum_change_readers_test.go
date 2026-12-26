@@ -221,14 +221,20 @@ func indexedLevelPlan(c *qt.C, dialect string, caps capability.Capabilities, ind
 	return planner.GenerateSchemaDiffSQLWithOptions(c.Context(), runtime, diff, dialect, planext.Options{Capabilities: caps})
 }
 
+// typeUsage is a default privilege that lets role use a new type.
+func typeUsage(role string) catalog.CreationPrivilege {
+	return catalog.CreationPrivilege{ObjectType: "TYPE", Role: role, Privilege: "USAGE"}
+}
+
 // TestGenerateSchemaDiffSQL_RestoresWhoMayUseAnEnum_HappyPath pins what a rebuilt
 // enum gets back from the old one. The change of owner is the last statement:
 // the role that runs the plan may lose its rights with it.
 func TestGenerateSchemaDiffSQL_RestoresWhoMayUseAnEnum_HappyPath(t *testing.T) {
 	tests := []struct {
-		name   string
-		access *catalog.TypeAccess
-		want   []string
+		name    string
+		access  *catalog.TypeAccess
+		created []catalog.CreationPrivilege
+		want    []string
 	}{
 		{name: "a reader that did not ask", want: []string{dropLevel}},
 		{name: "the role that runs the plan", access: &catalog.TypeAccess{Owner: "deployer"}, want: []string{dropLevel}},
@@ -237,11 +243,23 @@ func TestGenerateSchemaDiffSQL_RestoresWhoMayUseAnEnum_HappyPath(t *testing.T) {
 				`ALTER TYPE "level" OWNER TO "App";`}},
 		{name: "a grant beside the one to every role", access: &catalog.TypeAccess{Owner: "deployer", Changed: true, Usage: []catalog.TypeGrant{{}, {Grantee: "web"}}},
 			want: []string{dropLevel, `GRANT USAGE ON TYPE "level" TO "web";`}},
+		{name: "default privileges for roles the old type did not name", access: &catalog.TypeAccess{Owner: "deployer"},
+			created: []catalog.CreationPrivilege{typeUsage("ro"), typeUsage("deployer"), {ObjectType: "TABLE", Role: "web", Privilege: "SELECT"}},
+			want:    []string{dropLevel, `REVOKE USAGE ON TYPE "level" FROM "ro";`}},
+		{name: "a default privilege with more than the old type gave",
+			access:  &catalog.TypeAccess{Owner: "deployer", Changed: true, Usage: []catalog.TypeGrant{{}, {Grantee: "web"}}},
+			created: []catalog.CreationPrivilege{{ObjectType: "TYPE", Role: "web", Privilege: "USAGE", WithOption: true}},
+			want:    []string{dropLevel, `REVOKE GRANT OPTION FOR USAGE ON TYPE "level" FROM "web";`, `GRANT USAGE ON TYPE "level" TO "web";`}},
+		{name: "default privileges that withhold what the old type gave every role", access: &catalog.TypeAccess{Owner: "deployer"},
+			created: []catalog.CreationPrivilege{{ObjectType: "TYPE", Role: "PUBLIC", Privilege: "USAGE", Withheld: true}},
+			want:    []string{dropLevel, `GRANT USAGE ON TYPE "level" TO PUBLIC;`}},
+		{name: "a server that lists no roles", access: &catalog.TypeAccess{Owner: "deployer", Unlisted: true},
+			created: []catalog.CreationPrivilege{typeUsage("ro")}, want: []string{dropLevel}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			current := &catalog.Database{ConnectedRole: "deployer", Tables: []catalog.Table{heldLevel("t")},
+			current := &catalog.Database{ConnectedRole: "deployer", CreationPrivileges: test.created, Tables: []catalog.Table{heldLevel("t")},
 				Enums: []catalog.Enum{{Name: "level", Values: []string{"b", "a"}, Access: test.access}}}
 
 			got, err := enumPlan(c, declaredLevel([]string{"a", "b"}), current)

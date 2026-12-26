@@ -19,6 +19,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
@@ -302,6 +303,7 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 		IgnoredExtensions: dbcli.CompareOptionsIgnoringExtensions(
 			cmd, opts.ignoreExtensions, projectCfg, nil,
 		).IgnoredExtensions,
+		DiffPolicy: atlasschema.ProjectDiffPolicy(projectCfg),
 		// Drift reads what `schema compare` and `schema apply` read, a whole
 		// MySQL or MariaDB server included, so its findings are the changes
 		// apply would make.

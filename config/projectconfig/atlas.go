@@ -1360,7 +1360,7 @@ func (p atlasParser) parseSchemaMode(block *hclsyntax.Block, cfg *Config) error 
 	}
 	for attrName, attr := range block.Body.Attributes {
 		switch attrName {
-		case "funcs", "objects", "permissions", "roles", "sensitive", "tables", "triggers", "types", "views":
+		case "funcs", "objects", "permissions", "roles", "schemas", "sensitive", "tables", "triggers", "types", "views":
 		default:
 			if err := p.tolerateUnknownAttr("env.schema.mode", attrName, attr); err != nil {
 				return err
@@ -1380,6 +1380,8 @@ func (p atlasParser) parseSchemaMode(block *hclsyntax.Block, cfg *Config) error 
 			cfg.Schema.Mode.Permissions = value
 		case "roles":
 			cfg.Schema.Mode.Roles = value
+		case "schemas":
+			cfg.Schema.Mode.Schemas = value
 		case "tables":
 			cfg.Schema.Mode.Tables = value
 		case "triggers":
@@ -1404,7 +1406,7 @@ func (p atlasParser) parseSchemaMode(block *hclsyntax.Block, cfg *Config) error 
 
 // sharedModeAttributes are the attributes of the unlabeled mode block that Ptah
 // carries out, which an engine's block names too.
-var sharedModeAttributes = []string{"funcs", "objects", "permissions", "roles", "tables", "triggers", "types", "views"}
+var sharedModeAttributes = []string{"funcs", "objects", "permissions", "roles", "schemas", "tables", "triggers", "types", "views"}
 
 // engineModeAttributes are the attribute names
 // [atlasParser.parseEngineSchemaMode] decides about itself, for one engine or

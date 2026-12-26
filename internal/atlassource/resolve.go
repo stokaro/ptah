@@ -52,6 +52,7 @@ import (
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/searchednames"
 	"ptah.run/internal/sourcereaders"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/urlname"
@@ -142,8 +143,36 @@ type ResolveOptions struct {
 	SchemaScopeFlag string
 	// RequestedSchemas and UnrequestedSchemas hold an HCL desired state to a
 	// selection; see [ptah.run/internal/schemafile.Options.RequestedSchemas].
+	// A database source whose URL reads one schema is read at RequestedSchemas
+	// instead where they name a schema it holds; see
+	// [ResolveOptions.readSource].
 	RequestedSchemas   []string
 	UnrequestedSchemas schemafile.UnrequestedSchemaPolicy
+	// RequestedSchemasOnly reads a database source at RequestedSchemas where
+	// its URL pins no search_path too. Unset, such a source is read at every
+	// schema, for a caller whose selection refuses an object that needs one of a
+	// schema the run does not name. A caller that has no such refusal sets it,
+	// and a sequence or a type of another schema is then no part of the desired
+	// state.
+	RequestedSchemasOnly bool
+	// CurrentSchema is the one schema the URL of the current side reads, and
+	// empty where that side is read across the realm or there is none. A run
+	// that requests this schema alone compares it with the one schema of a
+	// database source, whatever that one is called.
+	CurrentSchema string
+	// CurrentServer is what the connection the current side is read on says of
+	// its server, and nil where a source is compared with no such read. The
+	// statements of the plan run there, or are written for it. A database
+	// source read at RequestedSchemas on an engine that resolves names along a
+	// search path is read as that connection resolves them, so that an object
+	// both sides hold has one text on both, and the text names on the target
+	// the object it names in the source; see
+	// [dbschema.DatabaseConnection.ReadSchemaNamedAs].
+	CurrentServer *catalog.ServerInfo
+	// CurrentPath reads the search path the session of CurrentServer searches. It
+	// is asked only where such a source is read. A nil function, and an empty
+	// path, leave the path to what CurrentServer says of it.
+	CurrentPath func(context.Context) ([]string, error)
 	// ConnectTimeout bounds opening a database-backed source and reading its
 	// initial connection metadata. A zero value leaves the caller's context
 	// deadline unchanged.
@@ -243,6 +272,18 @@ type State struct {
 	// WholeServer reports that a database source is a whole MySQL or MariaDB
 	// server; see [catalog.ServerInfo.WholeServer].
 	WholeServer bool
+	// AtRequestedSchemas reports that the source was read at the schemas the
+	// run named, or at every schema of a database that resolves names along a
+	// search path its URL does not pin, not at the one its URL selects. An
+	// object read from DefaultSchema is then in DefaultSchema, beside the
+	// objects of the other schemas, and stands for no object of another default
+	// schema.
+	AtRequestedSchemas bool
+	// PlacedIn is the schema of the current side the objects of a source read at
+	// one schema were placed in, where the two schemas differ
+	// ([ptah.run/internal/atlasschema.PlaceInCurrentScope]). Empty where each
+	// object keeps its schema.
+	PlacedIn string
 	// IdentifierSemantics is the identifier rules the server of a database
 	// source resolved, among them the schema its unqualified names are in,
 	// and nil for every other source. A comparison that holds no connection
@@ -266,6 +307,21 @@ type State struct {
 	// otherwise. Like the extensions, it is the dev database's and not the
 	// source's: a comparison leaves it out with [State.WithoutStartingPoint].
 	EnvironmentState *catalog.Database
+	// Server is what the connection the state was read on says of its server,
+	// and nil for a state no database read produced. Its default schema and
+	// search path are those the names of the read are written for, which are
+	// the current side's where the read was made as [ResolveOptions.CurrentServer]
+	// resolves names.
+	Server *catalog.ServerInfo
+	// Names is what the session the state was read on finds along its search
+	// path. It is nil on an engine that searches none, and where the run named no
+	// schemas.
+	Names *searchednames.Names
+	// NamesThere is what the database of the state holds along the search path of
+	// [ResolveOptions.CurrentServer], where the read was made as that server
+	// resolves names, and nil otherwise. The caller compares it with what that
+	// server finds; see [RefuseHiddenNames].
+	NamesThere *searchednames.Names
 	// Address is the connection address of the database the state was read
 	// from, a dev realm's own when it was read in one, and empty for a state
 	// no database read produced. An executable provider binds every value it
@@ -616,24 +672,21 @@ func (s Set) resolveDatabase(ctx context.Context, opts ResolveOptions, finish Ho
 	// and the comparator -- which cannot tell a schema nobody read from a schema
 	// nobody wants -- planned `DROP TABLE "extra"."b" CASCADE` off the
 	// difference (stokaro/ptah#1276).
-	names, err := schemascope.ReadNames(ctx, conn.Info(), opts.Schemas, conn)
-	if err != nil {
-		return fmt.Errorf("read %s database schema: %w", s.Flag, err)
-	}
 	readCtx := ctx
 	if s.built {
 		readCtx = readscope.Built(ctx)
 	}
-	schema, err := dbschema.ReadSchemaWithSchemasContext(readCtx, conn, names)
+	read, err := opts.readSource(readCtx, conn)
 	if err != nil {
 		return fmt.Errorf("read %s database schema: %w", s.Flag, err)
 	}
+	schema := read.schema
 	if opts.ValidateInspectedDatabase != nil {
-		if err := opts.ValidateInspectedDatabase(conn, names); err != nil {
+		if err := opts.ValidateInspectedDatabase(conn, read.names); err != nil {
 			return err
 		}
 	}
-	convertible, err := opts.convertibleRead(schema, conn.Info())
+	convertible, err := opts.convertibleRead(schema, read.info)
 	if err != nil {
 		return fmt.Errorf("select %s database schema: %w", s.Flag, err)
 	}
@@ -641,14 +694,22 @@ func (s Set) resolveDatabase(ctx context.Context, opts ResolveOptions, finish Ho
 	if err != nil {
 		return fmt.Errorf("convert %s database schema: %w", s.Flag, err)
 	}
+	searched, err := opts.namesUsed(ctx, conn, &read)
+	if err != nil {
+		return fmt.Errorf("read %s database schema: %w", s.Flag, err)
+	}
 	return finish(State{
 		Kind:                s.Kind,
+		Names:               searched,
+		NamesThere:          read.namesThere,
 		Schema:              desired,
 		DB:                  schema,
-		DefaultSchema:       conn.Info().Schema,
-		RealmScoped:         schemaselection.Realm(conn.Info().Dialect, conn.Info().URL, conn.Info().Schema),
+		DefaultSchema:       read.info.Schema,
+		RealmScoped:         read.realmScoped(),
 		WholeServer:         conn.Info().WholeServer,
-		IdentifierSemantics: new(conn.Info().IdentifierSemantics.Clone()),
+		AtRequestedSchemas:  read.requested,
+		IdentifierSemantics: new(read.info.IdentifierSemantics.Clone()),
+		Server:              &read.info,
 		NameFolding:         conn.Info().NameFolding,
 		Address:             conn.Info().URL,
 	}, conn)
@@ -821,21 +882,17 @@ func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, op
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return State{}, err
 	}
-	names, err := schemascope.ReadNames(ctx, conn.Info(), opts.Schemas, conn)
+	read, err := opts.readSource(readscope.Authored(ctx), conn)
 	if err != nil {
 		return State{}, fmt.Errorf("read dev database schema: %w", err)
 	}
-	schema, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), conn, names)
-	if err != nil {
-		return State{}, fmt.Errorf("read dev database schema: %w", err)
-	}
-	schema = WithoutRevisionTable(schema, conn.Info())
+	schema := WithoutRevisionTable(read.schema, conn.Info())
 	if opts.ValidateInspectedDatabase != nil {
-		if err := opts.ValidateInspectedDatabase(conn, names); err != nil {
+		if err := opts.ValidateInspectedDatabase(conn, read.names); err != nil {
 			return State{}, err
 		}
 	}
-	convertible, err := opts.convertibleRead(schema, conn.Info())
+	convertible, err := opts.convertibleRead(schema, read.info)
 	if err != nil {
 		return State{}, fmt.Errorf("select dev database schema: %w", err)
 	}
@@ -843,15 +900,189 @@ func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, op
 	if err != nil {
 		return State{}, fmt.Errorf("convert dev database schema: %w", err)
 	}
+	searched, err := opts.namesUsed(ctx, conn, &read)
+	if err != nil {
+		return State{}, fmt.Errorf("read dev database schema: %w", err)
+	}
 	return State{
-		Kind:          s.Kind,
-		Schema:        desired,
-		DB:            schema,
-		DefaultSchema: conn.Info().Schema,
-		RealmScoped:   schemaselection.Realm(conn.Info().Dialect, conn.Info().URL, conn.Info().Schema),
-		NameFolding:   conn.Info().NameFolding,
-		Address:       conn.Info().URL,
+		Kind:               s.Kind,
+		Names:              searched,
+		NamesThere:         read.namesThere,
+		Schema:             desired,
+		DB:                 schema,
+		DefaultSchema:      read.info.Schema,
+		RealmScoped:        read.realmScoped(),
+		AtRequestedSchemas: read.requested,
+		Server:             &read.info,
+		NameFolding:        conn.Info().NameFolding,
+		Address:            conn.Info().URL,
 	}, nil
+}
+
+// sourceRead is one database read for a desired state.
+type sourceRead struct {
+	schema *catalog.Database
+	// names are the schemas the read covers, and requested says the run named
+	// them.
+	names     []string
+	requested bool
+	// namesThere is [State.NamesThere].
+	namesThere *searchednames.Names
+	// info is what the read says of the server, with the default schema and
+	// the search path the names of the read are written for.
+	info catalog.ServerInfo
+}
+
+// realmScoped reports whether the read describes the whole realm rather than
+// one schema.
+func (r sourceRead) realmScoped() bool {
+	return schemaselection.Realm(r.info.Dialect, r.info.URL, r.info.Schema)
+}
+
+// readSource reads the database conn is connected to as a desired state.
+//
+// The read covers o.Schemas, or else what the URL selects
+// ([schemascope.ReadNames]). Where the URL selects one schema, it covers
+// o.RequestedSchemas instead when the database holds one of them. The current
+// side of the comparison is read at the requested schemas. Read at its default
+// schema dbo alone, the desired database of `schema apply --schemas app` on
+// SQL Server holds no object of app, and the plan drops every table the target
+// holds there, while the two databases are equal.
+//
+// Requested schemas the database does not hold leave the read as it is: the
+// run then compares the one schema of the source with the one schema of the
+// target ([ptah.run/internal/atlasschema.PlaceInCurrentScope]). So does
+// o.CurrentSchema, unless the read reports the database to hold it:
+// `--url ...?search_path=a --to ...?search_path=b --schemas a` asks for the b
+// of the source in the a of the target.
+//
+// A database whose URL pins no search_path is read at every schema then too,
+// unless o.RequestedSchemasOnly is set. The selection leaves the others out,
+// and it is what finds that a selected view reads a table of a schema the run
+// does not name.
+//
+// Where the run names schemas, a read that covers them is made as
+// o.CurrentServer resolves names; see [ResolveOptions.readInOwnSchemas].
+func (o ResolveOptions) readSource(ctx context.Context, conn *dbschema.DatabaseConnection) (sourceRead, error) {
+	info := conn.Info()
+	names, err := schemascope.ReadNames(ctx, info, o.Schemas, conn)
+	if err != nil {
+		return sourceRead{}, err
+	}
+	if len(schemascope.UniqueNames(o.Schemas)) > 0 {
+		return o.readInOwnSchemas(ctx, conn, names)
+	}
+	requested := schemascope.UniqueNames(o.RequestedSchemas)
+	realm := schemaselection.Realm(info.Dialect, info.URL, info.Schema)
+	if realm && len(requested) > 0 && schemaselection.SelectsThroughSearchPath(info.Dialect) {
+		if o.RequestedSchemasOnly {
+			names = requested
+		}
+		return o.readInOwnSchemas(ctx, conn, names)
+	}
+	schema, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, names)
+	if err != nil {
+		return sourceRead{}, err
+	}
+	read := sourceRead{schema: schema, names: names, info: info}
+	if realm || len(requested) == 0 || info.Schema == "" {
+		return read, nil
+	}
+	held := append([]string{info.Schema}, schema.SchemasOutOfScope...)
+	requested, err = schemascope.Target{Info: info, Names: conn}.SpellAsHeld(ctx, requested, held)
+	if err != nil {
+		return sourceRead{}, err
+	}
+	known := slices.ContainsFunc(requested, func(name string) bool { return slices.Contains(held, name) })
+	if !known && slices.Equal(requested, []string{o.CurrentSchema}) {
+		return read, nil
+	}
+	at, err := o.readInOwnSchemas(ctx, conn, requested)
+	if err != nil {
+		return sourceRead{}, err
+	}
+	if !known && !slices.ContainsFunc(at.schema.Schemas, func(found catalog.Schema) bool { return found.Name != o.CurrentSchema }) {
+		return read, nil
+	}
+	return at, nil
+}
+
+// readInOwnSchemas reads the schemas names on conn, for a run that names the
+// schemas it compares.
+//
+// Each object is then compared with the one of its schema in the current side,
+// whose server may resolve an unqualified name in other schemas: a URL that
+// pins search_path to b prints the default nextval('b.sq') of b.t as
+// nextval('sq'), and one that pins a prints it whole. Compared as each session
+// prints it, the default of two equal databases differs, and the plan writes
+// nextval('sq') to a session that reads it as a.sq. The read is made as
+// o.CurrentServer resolves names instead, and is refused where the connection
+// cannot read them so.
+//
+// Where the two sessions search the same schemas already, the read is made as
+// the connection stands: each side prints one text for one object then.
+func (o ResolveOptions) readInOwnSchemas(ctx context.Context, conn *dbschema.DatabaseConnection, names []string) (sourceRead, error) {
+	info := conn.Info()
+	current, apart, err := o.resolvesNamesApart(ctx, conn)
+	if err != nil {
+		return sourceRead{}, err
+	}
+	if !apart {
+		schema, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, names)
+		return sourceRead{schema: schema, names: names, requested: true, info: info}, err
+	}
+	schema, named, err := conn.ReadSchemaNamedAs(ctx, current, names)
+	if errors.Is(err, dbschema.ErrNamesNotMoved) {
+		return sourceRead{}, fmt.Errorf("it is read with search_path %s and compared with a database read with %s, "+
+			"so a name written without a schema could mean two objects; give both URLs the same search_path: %w",
+			searchPathText(info), searchPathText(current), err)
+	}
+	if err != nil {
+		return sourceRead{}, err
+	}
+	there, err := searchednames.On(ctx, conn, current.IdentifierSemantics.SearchPath)
+	return sourceRead{schema: schema, names: names, requested: true, info: named, namesThere: there}, err
+}
+
+// resolvesNamesApart reports whether the session of conn and the one of
+// o.CurrentServer print the name of one object in two ways: they resolve an
+// unqualified name along two search paths, or one describes every schema of its
+// database and names the schema of each object. It returns o.CurrentServer with
+// the search path its session searches.
+func (o ResolveOptions) resolvesNamesApart(ctx context.Context, conn *dbschema.DatabaseConnection) (catalog.ServerInfo, bool, error) {
+	info := conn.Info()
+	if o.CurrentServer == nil || !schemaselection.SelectsThroughSearchPath(info.Dialect) {
+		return catalog.ServerInfo{}, false, nil
+	}
+	current := *o.CurrentServer
+	if o.CurrentPath != nil {
+		searched, err := o.CurrentPath(ctx)
+		if err != nil {
+			return catalog.ServerInfo{}, false, err
+		}
+		if len(searched) > 0 {
+			current.IdentifierSemantics = current.IdentifierSemantics.Clone()
+			current.IdentifierSemantics.SearchPath = searched
+		}
+	}
+	own, err := SearchedPath(ctx, conn)
+	if err != nil {
+		return catalog.ServerInfo{}, false, err
+	}
+	apart := info.Schema != current.Schema ||
+		!slices.Equal(own, current.IdentifierSemantics.SearchPath) ||
+		schemaselection.Realm(info.Dialect, info.URL, info.Schema) != schemaselection.Realm(current.Dialect, current.URL, current.Schema)
+	return current, apart, nil
+}
+
+// searchPathText is the search path of the session info describes, as an error
+// prints it.
+func searchPathText(info catalog.ServerInfo) string {
+	searched := info.IdentifierSemantics.SearchPath
+	if len(searched) == 0 {
+		searched = []string{info.Schema}
+	}
+	return strconv.Quote(strings.Join(searched, ","))
 }
 
 // convertibleRead is the read a database-backed source turns into its desired

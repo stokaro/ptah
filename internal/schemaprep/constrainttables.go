@@ -10,42 +10,72 @@ import (
 	"ptah.run/internal/tableref"
 )
 
-// BindQualifiedConstraintTables resolves qualified owner names to their
-// declarations. A bare table belongs to defaultSchema. Exact case still
-// matters, and an explicitly qualified declaration takes precedence. The
-// input is shared with other targets, so a change copies the constraint slice.
-func BindQualifiedConstraintTables(database *schemamodel.Database, defaultSchema string) *schemamodel.Database {
+// BindTableReferences resolves the references of database that name their
+// relation in a way only the target can settle: scope is the session its names
+// are read in. database is shared with other targets and is not modified: a
+// change is made in a copy, and database itself is returned where there is
+// none.
+//
+// A constraint whose table is qualified with the default schema belongs to a
+// table declared without one. Exact case still matters, and an explicitly
+// qualified declaration takes precedence. A grant and a trigger written
+// without a schema beside a declared view of that name belong to the view or
+// to a table of another schema; see [tablelookup.RelationReference].
+// [schemamodel.Finalize] knows no target and leaves both as written.
+func BindTableReferences(database *schemamodel.Database, scope tablelookup.Scope) *schemamodel.Database {
 	if database == nil {
 		return nil
 	}
-	scope := tablelookup.Scope{DefaultSchema: defaultSchema}
 	bound := *database
-	changed := false
-	for i, constraint := range database.Constraints {
+	changed := rewrite(&bound.Constraints, func(constraint *schemamodel.Constraint) bool {
 		ref, ok := tableref.Parse(constraint.Table)
 		if !ok || !ref.Qualified {
-			continue
+			return false
 		}
-		owner := tablelookup.ResolveReference(database.Tables, schemamodel.Table{}, constraint.Table, scope)
-		if owner == constraint.Table {
-			continue
-		}
-		if !changed {
-			bound.Constraints = slices.Clone(database.Constraints)
-			changed = true
-		}
-		bound.Constraints[i].Table = owner
+		return replaced(&constraint.Table, tablelookup.ResolveReference(database.Tables, schemamodel.Table{}, constraint.Table,
+			tablelookup.Scope{DefaultSchema: scope.DefaultSchema}))
+	})
+	relation := func(name *string) bool {
+		return replaced(name, tablelookup.RelationReference(database, *name, scope))
 	}
+	grant := func(grant *schemamodel.Grant) bool { return relation(&grant.OnTable) }
+	changed = rewrite(&bound.Grants, grant) || changed
+	changed = rewrite(&bound.RevokedGrants, grant) || changed
+	changed = rewrite(&bound.DeniedGrants, grant) || changed
+	changed = rewrite(&bound.Triggers, func(trigger *schemamodel.Trigger) bool { return relation(&trigger.Table) }) || changed
 	if !changed {
 		return database
 	}
 	return &bound
 }
 
-// PrepareConstraintTables binds qualified owners and validates the whole
-// declaration before a selector can discard a constraint with no owner.
-func PrepareConstraintTables(database *schemamodel.Database, defaultSchema string) (*schemamodel.Database, error) {
-	bound := BindQualifiedConstraintTables(database, defaultSchema)
+// replaced sets *name to value and reports whether that changed it.
+func replaced(name *string, value string) bool {
+	changed := *name != value
+	*name = value
+	return changed
+}
+
+// rewrite sets *values to a copy with change applied to each value, where change
+// reports that it changed one, and reports whether it did. The slice *values
+// held is not modified.
+func rewrite[T any](values *[]T, change func(*T) bool) bool {
+	copied := slices.Clone(*values)
+	changed := false
+	for i := range copied {
+		changed = change(&copied[i]) || changed
+	}
+	if changed {
+		*values = copied
+	}
+	return changed
+}
+
+// PrepareTableReferences is [BindTableReferences] over the whole declaration,
+// which it then validates, before a selector can discard a constraint with no
+// owner or read a grant or a trigger as one of another schema.
+func PrepareTableReferences(database *schemamodel.Database, scope tablelookup.Scope) (*schemamodel.Database, error) {
+	bound := BindTableReferences(database, scope)
 	if err := ValidateConstraintTables(bound); err != nil {
 		return nil, err
 	}

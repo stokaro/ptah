@@ -86,6 +86,10 @@ func TestParseForeignKeyDeferral(t *testing.T) {
 			name: "deferrable false stays false",
 			body: "    deferrable = false",
 		},
+		{
+			name: "immediate timing keeps explicit false",
+			body: "    deferrable = false\n    initially = \"immediate\"",
+		},
 	}
 
 	for _, test := range tests {
@@ -164,6 +168,7 @@ func TestParseConstraintDeferral(t *testing.T) {
 		{name: "neither"},
 		{name: "deferrable", body: "    deferrable = true", wantDeferrable: true},
 		{name: "a timing alone", body: "    initially = \"DEFERRED\"", wantDeferrable: true, wantInitially: "deferred"},
+		{name: "immediate timing keeps explicit false", body: "    deferrable = false\n    initially = \"IMMEDIATE\""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -185,4 +190,24 @@ func TestParseConstraintDeferral_FailurePath(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*constraint "fk_child_parent" initially "later" is neither deferred nor immediate.*`)
 	c.Assert(db, qt.IsNil)
+}
+
+func TestParseDeferral_ExplicitFalseWithDeferredTiming_FailurePath(t *testing.T) {
+	const body = "    deferrable = false\n    initially = \"deferred\""
+	for _, test := range []struct {
+		kind     string
+		document []byte
+	}{
+		{kind: "foreign_key", document: deferrableDocument(body)},
+		{kind: "constraint", document: deferrableConstraintDocument(body)},
+	} {
+		t.Run(test.kind, func(t *testing.T) {
+			c := qt.New(t)
+
+			db, err := atlashcl.Parse(t.Context(), test.document, "schema.hcl")
+
+			c.Assert(err, qt.ErrorMatches, `(?s).*`+test.kind+` "fk_child_parent" cannot be initially deferred with deferrable = false.*`)
+			c.Assert(db, qt.IsNil)
+		})
+	}
 }

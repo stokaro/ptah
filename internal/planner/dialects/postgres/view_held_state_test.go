@@ -746,3 +746,42 @@ func TestViewRebuild_GivesARoutineBack_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// A change of input type drops the old routine before the grant steps run.
+// The replacement gets its own default privileges, including any grant the
+// plan removes from the old signature.
+func TestRetypedRoutineDefaultGrants(t *testing.T) {
+	routine := func(args string) rebuildRoutine {
+		return rebuildRoutine{name: "sku_rows", parameters: args, identity: args, returns: "integer", language: "sql", body: "SELECT 1"}
+	}
+	grant := func(args string) rebuildGrant {
+		return rebuildGrant{role: "ro", privilege: "EXECUTE", objectType: "FUNCTION", object: "sku_rows", arguments: args}
+	}
+	roles := []string{"ro"}
+	live := rebuildState{skuType: declaredSKU, routines: []rebuildRoutine{routine("s integer")}, connected: "applier",
+		roles: roles, grants: []rebuildGrant{grant("s integer")}}
+	held := heldFacts{created: []catalog.CreationPrivilege{{ObjectType: "FUNCTION", Role: "ro", Privilege: "EXECUTE"}}}
+	for _, test := range []struct {
+		name   string
+		grants []rebuildGrant
+		want   string
+	}{
+		{name: "removed", want: `REVOKE EXECUTE ON FUNCTION "sku_rows"(bigint) FROM "ro"`},
+		{name: "kept", grants: []rebuildGrant{grant("bigint")}, want: `GRANT EXECUTE ON FUNCTION "sku_rows"(bigint) TO "ro"`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			declared := rebuildState{skuType: declaredSKU, routines: []rebuildRoutine{routine("s bigint")}, roles: roles, grants: test.grants}
+
+			got, err := planHeld(c, live, held, declared)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, []string{
+				`DROP FUNCTION "sku_rows"(s integer)`,
+				"CREATE OR REPLACE FUNCTION \"sku_rows\"(s bigint) RETURNS integer AS $$\nSELECT 1\n$$\nLANGUAGE sql STABLE",
+				`REVOKE EXECUTE ON FUNCTION "sku_rows"(bigint) FROM PUBLIC`,
+				test.want,
+			})
+		})
+	}
+}

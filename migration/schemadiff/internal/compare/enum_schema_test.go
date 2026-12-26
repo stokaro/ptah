@@ -65,6 +65,19 @@ func TestEnumsWithSemantics_SchemaIdentity(t *testing.T) {
 			},
 		},
 		{
+			// One of the two schemas is the connection's own, where the plan
+			// creates a type written without a schema, so the name is that one.
+			// A read pinned to the default schema blanks it.
+			name:    "a bare name two schemas hold is the default schema's",
+			desired: []schemamodel.Enum{{Name: "mood", Values: []string{"a"}}, {Name: "mood", Schema: "two", Values: []string{"a"}}},
+			database: []catalog.Enum{
+				{Name: "mood", Values: []string{"a"}},
+				{Name: "mood", Schema: "two", Values: []string{"a"}},
+			},
+			semantics: identifier.Semantics{DefaultSchema: "public"},
+			want:      difftypes.SchemaDiff{},
+		},
+		{
 			// Two schemas, one name, both sides qualified: the pairing is by
 			// schema and the differing values are reported against the enum
 			// that actually differs. Keyed on the bare name this reported

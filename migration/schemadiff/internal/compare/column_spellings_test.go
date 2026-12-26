@@ -128,6 +128,34 @@ func TestColumnSpellings_ADifferentOrMissingSpellingStillPlans(t *testing.T) {
 	}
 }
 
+// The server spells the declared a.mood as mood where its search path finds a,
+// and the catalog gives the type b.mood by that name too. The schema the
+// catalog reports beside the name tells the two apart.
+func TestColumnSpellings_ATypeOfAnotherSchemaIsAChange(t *testing.T) {
+	tests := []struct {
+		name       string
+		heldSchema string
+		want       int
+	}{
+		{name: "the declared schema", heldSchema: "a", want: 0},
+		{name: "another schema", heldSchema: "b", want: 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired, current := spelledTable("a.mood", "", "USER-DEFINED", "")
+			held := &current.Tables[0].Columns[1]
+			held.UDTName, held.UDTSchema = "mood", test.heldSchema
+
+			diff := spellingsDiff(desired, current, map[string]config.ColumnSpelling{
+				spelledColumnKey: {Type: "mood", Resolved: true},
+			})
+
+			c.Assert(diff.TablesModified, qt.HasLen, test.want)
+		})
+	}
+}
+
 // A declared default the server spells otherwise than the catalog holds it is
 // read by the value it stands for, so two spellings of one value are the same
 // default. The second row is the catalog after ALTER COLUMN TYPE, which keeps

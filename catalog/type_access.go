@@ -12,6 +12,9 @@ type TypeAccess struct {
 	Changed bool `json:"changed,omitempty"`
 	// Usage are the roles beside the owner that hold USAGE on a changed type.
 	Usage []TypeGrant `json:"usage,omitempty"`
+	// Unlisted reports a server that keeps no list of the roles that may use a
+	// type, so Changed and Usage say nothing.
+	Unlisted bool `json:"unlisted,omitempty"`
 }
 
 // TypeGrant is one grant of USAGE on a type.

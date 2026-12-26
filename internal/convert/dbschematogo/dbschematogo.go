@@ -272,6 +272,7 @@ func convertTablesAndFields(
 ) map[string]string {
 	tableStructNames := assignTableStructNames(dbSchema.Tables)
 	serverNamedKeys := serverNamedPrimaryKeys(dbSchema)
+	typeSchemas := catalogfield.TypeSchemas(dbSchema)
 	for _, dbTable := range dbSchema.Tables {
 		structName := tableStructNames[dbTable.QualifiedName()]
 		primaryKey := tablePrimaryKeys[dbTable.QualifiedName()]
@@ -338,11 +339,35 @@ func convertTablesAndFields(
 			field := catalogfield.Field(dbColumn, opts)
 			field.StructName = structName
 			field.FieldName = generateFieldName(dbColumn.Name)
+			if qualified, ok := qualifiedUserType(dbColumn, typeSchemas); ok {
+				field.Type = qualified
+			}
 
 			database.Fields = append(database.Fields, field)
 		}
 	}
 	return tableStructNames
+}
+
+// qualifiedUserType returns the type of column with its schema, and false where
+// its bare name says which type it is: typeSchemas, from
+// [catalogfield.TypeSchemas], holds one type of that name, and nothing puts it
+// in another schema than the column's.
+//
+// A column of type b.mood is reported with the name mood alone. Beside an enum
+// a.mood, a consumer that looks the name up finds whichever of the two comes
+// first, and builds the column with the wrong values. Without a namesake the
+// type stays bare, which is how a declaration spells it.
+func qualifiedUserType(column catalog.Column, typeSchemas map[string][]string) (string, bool) {
+	userType, ok := catalogfield.BareUserType(column)
+	if !ok {
+		return "", false
+	}
+	schemas := typeSchemas[userType.Name]
+	if len(schemas) == 0 || len(schemas) == 1 && (schemas[0] == "" || schemas[0] == userType.Schema) {
+		return "", false
+	}
+	return userType.Qualified(), true
 }
 
 // assignTableStructNames gives every table a struct name of its own, keyed by

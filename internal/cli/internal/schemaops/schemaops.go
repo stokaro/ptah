@@ -103,6 +103,12 @@ type CompareOptions struct {
 	// which answers for both the flag and the project config; the zero value
 	// keeps the defaults.
 	IgnoredExtensions []string
+	// DiffPolicy is the policy the plans of the project env follow, from
+	// [atlasschema.ProjectDiffPolicy]. The comparison reports what it skips. A
+	// comparison is refused where such a plan drops an object the env's
+	// schema.mode block leaves undecided; see
+	// [atlasschema.DiffPolicy.RefuseUndecidedDrops].
+	DiffPolicy atlasschema.DiffPolicy
 	// WholeServer reads a MySQL or MariaDB URL that names no database as the
 	// whole server, as `schema apply` reads it, through
 	// [dbschema.ConnectToServer]. Without it such a URL is refused, as a
@@ -298,6 +304,9 @@ func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 	)
 	if err != nil {
 		return nil, fmt.Errorf("error comparing schemas: %w", err)
+	}
+	if err := opts.DiffPolicy.RefuseUndecidedDrops(opts.Runtime, diff, desired, info.Dialect); err != nil {
+		return nil, err
 	}
 	undescribed, err := schemascope.UndescribedRemovals(info, opts.Schemas, desired, diff)
 	if err != nil {

@@ -1,12 +1,14 @@
 package schemaprep_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/tablelookup"
 )
 
 // constraintTables declares table items in schema app and, where second is
@@ -86,4 +88,86 @@ func TestValidateConstraintTables_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
 	}
+}
+
+// relationReferences declares the table app.items, the views and the
+// materialized views a row names, and a grant, a revocation, a denial and a
+// trigger that each name their relation as items, with no schema.
+func relationReferences(tables, views, matviews []string) *schemamodel.Database {
+	grant := []schemamodel.Grant{{Role: "app", Privileges: []string{"SELECT"}, OnTable: "items"}}
+	database := &schemamodel.Database{
+		Grants: grant, RevokedGrants: slices.Clone(grant), DeniedGrants: slices.Clone(grant),
+		Triggers: []schemamodel.Trigger{{Name: "tr", Table: "items"}},
+	}
+	for _, schema := range tables {
+		database.Tables = append(database.Tables, schemamodel.Table{Name: "items", Schema: schema})
+	}
+	for _, name := range views {
+		database.Views = append(database.Views, schemamodel.View{Name: name, Body: "SELECT 1"})
+	}
+	for _, name := range matviews {
+		database.MaterializedViews = append(database.MaterializedViews, schemamodel.MaterializedView{Name: name, Body: "SELECT 1"})
+	}
+	return database
+}
+
+// A bare grant and a bare trigger belong to the view of that name the session
+// finds, and to the only table of the name where it finds none. The view
+// rep.items blocks nothing for a session on public: the name reaches neither
+// relation there, and app.items is the one table it can mean.
+func TestBindTableReferences_HappyPath(t *testing.T) {
+	onPublic := tablelookup.Scope{DefaultSchema: "public"}
+	tests := []struct {
+		name     string
+		tables   []string
+		views    []string
+		matviews []string
+		scope    tablelookup.Scope
+		want     string
+	}{
+		{name: "a view of another schema", tables: []string{"app"}, views: []string{"rep.items"}, scope: onPublic, want: "app.items"},
+		{name: "a materialized view of another schema", tables: []string{"app"}, matviews: []string{"rep.items"}, scope: onPublic, want: "app.items"},
+		{name: "a view of the default schema", tables: []string{"app"}, views: []string{"public.items"}, scope: onPublic, want: "items"},
+		{name: "a materialized view of the default schema", tables: []string{"app"}, matviews: []string{"public.items"}, scope: onPublic, want: "items"},
+		{name: "a view without a schema", tables: []string{"app"}, views: []string{"items"}, scope: onPublic, want: "items"},
+		{name: "a view of another schema and one of the default schema", tables: []string{"app"}, views: []string{"rep.items", "public.items"}, scope: onPublic, want: "items"},
+		{name: "a view of a schema later on the search path", tables: []string{"app"}, views: []string{"rep.items"},
+			scope: tablelookup.Scope{DefaultSchema: "public", SearchPath: []string{"public", "rep"}}, want: "items"},
+		{name: "a table two schemas hold", tables: []string{"app", "billing"}, views: []string{"rep.items"}, scope: onPublic, want: "items"},
+		{name: "no table of the name", views: []string{"rep.items"}, scope: onPublic, want: "items"},
+		{name: "a view in another letter case where names compare by case", tables: []string{"app"}, views: []string{"ITEMS"}, scope: onPublic, want: "app.items"},
+		{name: "a view in another letter case where they do not", tables: []string{"app"}, views: []string{"dbo.ITEMS"},
+			scope: tablelookup.Scope{DefaultSchema: "dbo", CaseInsensitive: true}, want: "items"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := relationReferences(test.tables, test.views, test.matviews)
+
+			bound := schemaprep.BindTableReferences(database, test.scope)
+
+			c.Assert(bound.Grants[0].OnTable, qt.Equals, test.want)
+			c.Assert(bound.RevokedGrants[0].OnTable, qt.Equals, test.want)
+			c.Assert(bound.DeniedGrants[0].OnTable, qt.Equals, test.want)
+			c.Assert(bound.Triggers[0].Table, qt.Equals, test.want)
+			// The input is read for other targets too.
+			c.Assert(database.Grants[0].OnTable, qt.Equals, "items")
+			c.Assert(database.Triggers[0].Table, qt.Equals, "items")
+		})
+	}
+}
+
+// A description with nothing to bind comes back as it is, not in a copy.
+func TestBindTableReferences_NothingToBind_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	database := relationReferences([]string{"app"}, []string{"items"}, nil)
+
+	c.Assert(schemaprep.BindTableReferences(database, tablelookup.Scope{DefaultSchema: "public"}), qt.Equals, database)
+}
+
+// Nothing is there to bind in no description.
+func TestBindTableReferences_NilDatabase_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	c.Assert(schemaprep.BindTableReferences(nil, tablelookup.Scope{DefaultSchema: "public"}), qt.IsNil)
 }

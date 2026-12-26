@@ -58,6 +58,18 @@ func TestKindsLeftOut(t *testing.T) {
 			want:    tableChildren,
 		},
 		{
+			name:    "every schema takes everything a schema holds",
+			exclude: []string{"*[type=schema]"},
+			want: []readscope.Kind{
+				readscope.Tables, readscope.Constraints, readscope.Triggers, readscope.Views, readscope.Routines,
+				readscope.Triggers, readscope.Constraints, readscope.Events,
+			},
+		},
+		{
+			name:    "one schema leaves the kinds of the others to read",
+			exclude: []string{"app[type=schema]"},
+		},
+		{
 			name:    "two kinds in one selector",
 			exclude: []string{"*[type=trigger|view]"},
 			want:    []readscope.Kind{readscope.Views, readscope.Triggers},

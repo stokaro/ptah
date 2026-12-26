@@ -48,8 +48,8 @@ func sameCheckConditions(left, right, dialect string) bool {
 // took off its strings.
 type foldedCondition struct {
 	text string
-	// casts are the types each string is cast to, keyed by the string as text
-	// writes it.
+	// casts holds one type per occurrence of a string, empty for an uncast
+	// occurrence. A membership test may list distinct strings in any order.
 	casts map[string][]string
 }
 
@@ -61,7 +61,8 @@ func foldCheckExpression(expr string, quoting normalize.Quoting, foldWord func(s
 
 // same reports whether two folded conditions are one. A server prints a cast
 // on every string it stores, to the type the string took from the expression
-// around it, so a cast on one side alone says nothing. Two casts of one string
+// around it. A length or precision can change the value, so it must match
+// even where only one side writes a cast. Two casts of one string
 // to two types are two values: '5'::numeric / 2 is 2.5 and '5'::integer / 2
 // is 2.
 func (c foldedCondition) same(other foldedCondition) bool {
@@ -69,17 +70,18 @@ func (c foldedCondition) same(other foldedCondition) bool {
 		return false
 	}
 	for literal, types := range c.casts {
-		held := other.casts[literal]
-		if len(held) == 0 {
-			continue
-		}
-		for _, name := range types {
-			if !slices.ContainsFunc(held, func(other string) bool { return normalize.SameCastType(name, other) }) {
-				return false
-			}
+		if !slices.EqualFunc(types, other.casts[literal], sameLiteralCast) {
+			return false
 		}
 	}
 	return true
+}
+
+func sameLiteralCast(left, right string) bool {
+	if left == "" || right == "" {
+		return !strings.Contains(left, "(") && !strings.Contains(right, "(")
+	}
+	return normalize.SameCastType(left, right)
 }
 
 type checkExpressionNormalizer struct {
@@ -215,6 +217,10 @@ func (n *checkExpressionNormalizer) writeString() bool {
 		}
 	}
 	n.literal = literal
+	if n.casts == nil {
+		n.casts = make(map[string][]string)
+	}
+	n.casts[literal] = append(n.casts[literal], "")
 	n.builder.WriteString(literal)
 	return true
 }
@@ -249,11 +255,11 @@ func (n *checkExpressionNormalizer) skipLiteralCast(ch byte) bool {
 			return false
 		}
 	default:
-		if n.casts == nil {
-			n.casts = make(map[string][]string)
-		}
-		n.casts[n.literal] = append(n.casts[n.literal], name)
+		types := n.casts[n.literal]
+		types[len(types)-1] = name
 	}
+	// A second cast acts on the result of the first, not on the literal.
+	n.literal = ""
 	n.pos = end - 1
 	return true
 }

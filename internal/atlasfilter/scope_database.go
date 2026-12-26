@@ -46,14 +46,28 @@ func (s *scopeSelection) projectDatabase(db *catalog.Database) (*catalog.Databas
 		return nil, err
 	}
 	out.FeatureObjects, out.FeatureCoverage = features.objects, features.coverage
+	out.Views = keep(db.Views, func(view catalog.View) bool {
+		return s.selected(typeList("view"), view.Schema, view.Name)
+	})
+	out.UnreadViews = keep(db.UnreadViews, func(view catalog.UnreadView) bool {
+		return s.selected(typeList("view"), view.Schema, view.Name)
+	})
+	out.MatViews = keep(db.MatViews, func(view catalog.MaterializedView) bool {
+		return s.selected(typeList("materialized_view"), view.Schema, view.Name)
+	})
+	// An index and a trigger ride a view as they ride a table, on this side as
+	// on the declared one; see [scopeSelection.projectGenerated].
+	relationKept := func(schema, name string) bool {
+		return s.tableKept(keptTables, schema, name) || s.viewKept(out, schema, name) || s.unreadViewKept(out, schema, name)
+	}
 	out.Indexes = keep(db.Indexes, func(index catalog.Index) bool {
-		return s.tableKept(keptTables, index.Schema, index.TableName)
+		return relationKept(index.Schema, index.TableName)
 	})
 	out.Constraints = keep(db.Constraints, func(constraint catalog.Constraint) bool {
 		return s.tableKept(keptTables, constraint.Schema, constraint.TableName)
 	})
 	out.Triggers = keepDatabaseTriggers(db.Triggers, func(trigger catalog.Trigger) bool {
-		return s.tableKept(keptTables, trigger.Schema, trigger.Table)
+		return relationKept(trigger.Schema, trigger.Table)
 	})
 	out.RLSPolicies = keep(db.RLSPolicies, func(policy catalog.RLSPolicy) bool {
 		schema, table := splitQualified(policy.Table)
@@ -84,7 +98,8 @@ func (s *scopeSelection) projectDatabase(db *catalog.Database) (*catalog.Databas
 }
 
 // projectDatabaseTopLevel selects independently includable top-level database
-// resources and their riding grants and roles. Extensions are projected after
+// resources and their riding grants and roles, besides the views, which
+// projectDatabase selects with the tables. Extensions are projected after
 // support objects, when the selection knows whether a non-extension resource
 // matched. It returns the sequences that are part of a column and survive the
 // selection; see [scopeSelection.databaseColumnSequences].
@@ -93,15 +108,6 @@ func (s *scopeSelection) projectDatabaseTopLevel(
 	keptTables map[tableIdentity]struct{},
 	featureRoles []string,
 ) map[tableIdentity]struct{} {
-	out.Views = keep(db.Views, func(view catalog.View) bool {
-		return s.selected(typeList("view"), view.Schema, view.Name)
-	})
-	out.UnreadViews = keep(db.UnreadViews, func(view catalog.UnreadView) bool {
-		return s.selected(typeList("view"), view.Schema, view.Name)
-	})
-	out.MatViews = keep(db.MatViews, func(view catalog.MaterializedView) bool {
-		return s.selected(typeList("materialized_view"), view.Schema, view.Name)
-	})
 	// A YDB topic, external data source, external table, async replication
 	// and transfer are feature objects; selectTopicFeatures,
 	// selectExternalFeatures and selectReplicationFeatures select them.
@@ -163,9 +169,7 @@ func (s *scopeSelection) projectObjectOwners(
 		case descriptor.OwnerKindTable:
 			return s.tableKept(keptTables, owner.Schema, owner.Name)
 		case descriptor.OwnerKindView, descriptor.OwnerKindMaterializedView:
-			key := s.tableIdentity(owner.Schema, owner.Name)
-			return s.viewKept(out, owner.Schema, owner.Name) ||
-				slices.ContainsFunc(out.UnreadViews, func(view catalog.UnreadView) bool { return s.tableIdentity(view.Schema, view.Name) == key })
+			return s.viewKept(out, owner.Schema, owner.Name) || s.unreadViewKept(out, owner.Schema, owner.Name)
 		case descriptor.OwnerKindSequence:
 			key := s.sequenceIdentity(owner.Schema, owner.Name)
 			return s.columnSequenceKept(columnSequences, owner.Schema, owner.Name) ||
@@ -241,6 +245,13 @@ func (s *scopeSelection) viewKept(out *catalog.Database, schema, name string) bo
 	key := s.tableIdentity(schema, name)
 	return slices.ContainsFunc(out.Views, func(view catalog.View) bool { return s.tableIdentity(view.Schema, view.Name) == key }) ||
 		slices.ContainsFunc(out.MatViews, func(view catalog.MaterializedView) bool { return s.tableIdentity(view.Schema, view.Name) == key })
+}
+
+// unreadViewKept reports whether the projection keeps the view named schema
+// and name among the views the read holds no definition of.
+func (s *scopeSelection) unreadViewKept(out *catalog.Database, schema, name string) bool {
+	key := s.tableIdentity(schema, name)
+	return slices.ContainsFunc(out.UnreadViews, func(view catalog.UnreadView) bool { return s.tableIdentity(view.Schema, view.Name) == key })
 }
 
 // objectGrantKept reports whether the projection keeps the owner's object a

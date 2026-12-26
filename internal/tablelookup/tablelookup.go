@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
@@ -97,6 +98,26 @@ func SessionScopeOf(dialect string, semantics identifier.Semantics) Scope {
 		scope.CaseInsensitive = caseInsensitiveCatalog(semantics)
 	}
 	return scope
+}
+
+// ConnectionScopeOf is the scope of the session a connection says info of its
+// server on: [SessionScopeOf] in the schema the connection resolved.
+func ConnectionScopeOf(info catalog.ServerInfo) Scope {
+	return SessionScopeOf(info.Dialect, info.IdentifierSemantics).In(info.Schema)
+}
+
+// In is s for a session whose default schema is schema. A search path that
+// does not hold schema is of another session, and s keeps none. An empty
+// schema is s itself.
+func (s Scope) In(schema string) Scope {
+	if schema == "" {
+		return s
+	}
+	s.DefaultSchema = schema
+	if !slices.Contains(s.SearchPath, schema) {
+		s.SearchPath = nil
+	}
+	return s
 }
 
 // caseInsensitiveCatalog reports a target whose catalog compares names by a
@@ -189,6 +210,60 @@ func ResolveReference(tables []schemamodel.Table, current schemamodel.Table, ref
 		return match
 	}
 	return reference
+}
+
+// RelationReference returns the relation a grant or a trigger written ON
+// reference belongs to, where the views of database leave it open:
+// [schemamodel.Finalize] keeps a name written without a schema that a declared
+// view has, because it knows no session. Any other reference is returned as
+// written.
+//
+// The name keeps its spelling where the session finds one of those views: the
+// view v of the default schema is what GRANT ... ON v names beside a table
+// other.v, and rights on the view would open the table. Otherwise it is the
+// only declared table of that name: beside app.items and a view rep.items, a
+// session on public finds no items, and app.items is the one table the author
+// can mean.
+func RelationReference(database *schemamodel.Database, reference string, scope Scope) string {
+	ref, ok := tableref.Parse(reference)
+	if !ok || ref.Qualified {
+		return reference
+	}
+	views := viewsNamed(database, ref.Name)
+	if len(views) == 0 || slices.ContainsFunc(views, func(view tableref.Ref) bool { return scope.finds(view, ref.Name) }) {
+		return reference
+	}
+	position, err := Declared(database.Tables, reference)
+	if err != nil || position < 0 {
+		return reference
+	}
+	return database.Tables[position].QualifiedName()
+}
+
+// viewsNamed is the views and the materialized views of database whose own
+// name is name in some letter case, whichever schema they are in.
+func viewsNamed(database *schemamodel.Database, name string) []tableref.Ref {
+	var named []tableref.Ref
+	add := func(declared string) {
+		if ref, ok := tableref.Parse(declared); ok && strings.EqualFold(ref.Name, name) {
+			named = append(named, ref)
+		}
+	}
+	for _, view := range database.Views {
+		add(view.Name)
+	}
+	for _, view := range database.MaterializedViews {
+		add(view.Name)
+	}
+	return named
+}
+
+// finds reports whether the session reads name, written without a schema, as
+// the declared relation: one declared without a schema, or in a schema the
+// session looks in.
+func (s Scope) finds(declared tableref.Ref, name string) bool {
+	return s.sameName(declared.Name, name) && (!declared.Qualified ||
+		slices.ContainsFunc(s.path(), func(schema string) bool { return s.sameName(schema, declared.Schema) }))
 }
 
 // WrittenReference is the reference a plan writes for the table reference

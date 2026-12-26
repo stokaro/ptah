@@ -44,6 +44,15 @@ func TestCompareSchemas_ACastThatChangesAConditionIsPlanned(t *testing.T) {
 		{name: "a cast on a column whose name ends in a digit", from: "v1::int > 5", to: "v1::numeric > 5"},
 		{name: "a cast taken off such a column", from: "v1::varchar > '5'", to: "v1 > '5'"},
 		{name: "two casts of one string", from: "n > '5'::numeric/2", to: "n > '5'::integer/2"},
+		{name: "a second cast changes division", from: "n > '5'::numeric::integer/2", to: "n > '5'::numeric/2"},
+		{name: "adding a second cast", from: "n > '5'::numeric/2", to: "n > '5'::numeric::integer/2"},
+		{name: "a cast truncates the string", from: "v1 = 'abcdef'::varchar(3)", to: "v1 = 'abcdef'"},
+		{name: "adding a length limit", from: "v1 = 'abcdef'", to: "v1 = 'abcdef'::varchar(3)"},
+		{
+			name: "the same literal at two positions",
+			from: "n > '5'::numeric/2 AND n < '5'::integer/2",
+			to:   "n > '5'::integer/2 AND n < '5'::numeric/2",
+		},
 		{name: "a word after a string's cast", from: "v1 = '5'::text OR n > 1", to: "v1 = '5'::text AND n > 1"},
 		{name: "a quoted name in another case", from: `"V" > 0`, to: `"v" > 0`},
 	} {

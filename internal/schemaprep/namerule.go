@@ -16,6 +16,7 @@ import (
 // lower_case_table_names a server was started with ([FoldingRule]). SQL
 // Server compares schema and object names under the database collation,
 // which only the server answers for ([CatalogRule], [UnansweredCatalogRule]).
+// SQLite compares them without regard to case ([InsensitiveRule]).
 type NameRule struct {
 	// same reports whether the server reads two spellings as one name; nil
 	// compares names as bytes.
@@ -74,6 +75,20 @@ func CatalogRule(key func(string) string) NameRule {
 		known:   true,
 		schema:  "schema",
 		reading: "under the database collation",
+	}
+}
+
+// InsensitiveRule is the rule of a server that compares schema and relation
+// names without regard to case on every database, as SQLite does: two
+// spellings are one name where key gives them one key. No connection is asked,
+// because no setting and no collation changes the answer.
+func InsensitiveRule(key func(string) string) NameRule {
+	return NameRule{
+		same:    func(left, right string) bool { return key(left) == key(right) },
+		key:     key,
+		known:   true,
+		schema:  "schema",
+		reading: "whatever their case",
 	}
 }
 

@@ -247,6 +247,24 @@ func TestSchemaCompareShowsARefusedEnumChangeE2E(t *testing.T) {
 	})
 }
 
+// TestSchemaApplyKeepsRevokedEnumAccessE2E creates an enum again after its owner
+// took USAGE from PUBLIC. CREATE TYPE gives PUBLIC the privilege back, and the
+// default privileges of the role give pg_monitor one that it never had.
+func TestSchemaApplyKeepsRevokedEnumAccessE2E(t *testing.T) {
+	c := qt.New(t)
+	target := databaseBuiltFrom(c, heldEnum+"REVOKE USAGE ON TYPE st FROM PUBLIC; ALTER DEFAULT PRIVILEGES GRANT USAGE ON TYPES TO pg_monitor;")
+	schema := writeSchemaSQL(c, "CREATE TYPE st AS ENUM ('b','a','c');")
+
+	run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply", "--db-url", target,
+		"--schema-file", schema, "--auto-approve")
+
+	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("%s", run.Stderr))
+	c.Assert(readStrings(c, target, enumValuesQuery), qt.DeepEquals, []string{"st b,a,c"})
+	c.Assert(readStrings(c, target, `SELECT p.grantee::regrole::text || ' ' || p.privilege_type FROM pg_type t,
+		aclexplode(COALESCE(t.typacl, acldefault('T', t.typowner))) p
+		WHERE t.oid = 'st'::regtype AND p.grantee <> t.typowner`), qt.HasLen, 0)
+}
+
 // TestSchemaApplyKeepsTheOrderOfEnumValuesE2E pins that the type holds its
 // values in the declared order. PostgreSQL compares an enum by that order, so a
 // value in another place changes what `s >= 'error'` reads.

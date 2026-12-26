@@ -126,6 +126,26 @@ func (v *DesiredSynonym) Observed() (*ObservedSynonym, error) {
 	return &ObservedSynonym{Synonym: v.Synonym}, nil
 }
 
+// WithSchemaRenamed returns the identity and a copy of the declaration with the
+// alias in the schema to where it is in from; see [schemaext.SchemaRenamer]. A
+// target in from of the same database is in to as well, as the table a foreign
+// key references is. A target that names a database or a server is an object of
+// that one and stays.
+func (v *DesiredSynonym) WithSchemaRenamed(subject objectidentity.ID, from, to string) (objectidentity.ID, schemaext.Value) {
+	if v == nil {
+		return subject, (*DesiredSynonym)(nil)
+	}
+	renamed := *v
+	if renamed.Schema == from {
+		renamed.Schema = to
+	}
+	if target := TargetParts(v.Target); target[0] == "" && target[1] == "" && target[2] == from {
+		target[2] = to
+		renamed.Target = DeclaredTarget(target)
+	}
+	return renamed.Ref(), &renamed
+}
+
 // QualifiedName is schema.name, or the name alone without a schema.
 func (s Synonym) QualifiedName() string {
 	if strings.TrimSpace(s.Schema) == "" {

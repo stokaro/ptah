@@ -140,6 +140,31 @@ func (v *DesiredSecurityPolicy) Copy() *DesiredSecurityPolicy {
 	return &cloned
 }
 
+// WithSchemaRenamed returns the identity and a copy of the declaration with the
+// policy, the tables it binds and the predicate functions it calls in the
+// schema to where they are in from; see [schemaext.SchemaRenamer]. Left in from,
+// a predicate secures a table of another schema and leaves the policy's own
+// open. The arguments of a predicate are SQL text and stay as written.
+func (v *DesiredSecurityPolicy) WithSchemaRenamed(subject objectidentity.ID, from, to string) (objectidentity.ID, schemaext.Value) {
+	if v == nil {
+		return subject, (*DesiredSecurityPolicy)(nil)
+	}
+	renamed := v.Copy()
+	for _, predicates := range [][]Predicate{renamed.Predicates, renamed.Normalized} {
+		for i := range predicates {
+			for _, name := range []*ObjectName{&predicates[i].Table, &predicates[i].Function} {
+				if name.Schema == from {
+					name.Schema = to
+				}
+			}
+		}
+	}
+	if subject.Schema.Authored() == from {
+		subject = SecurityPolicyRef(to, subject.Name.Source)
+	}
+	return subject, renamed
+}
+
 // Clone returns an independent observation. A nil receiver remains typed nil.
 func (v *ObservedSecurityPolicy) Clone() schemaext.Value { return v.Copy() }
 

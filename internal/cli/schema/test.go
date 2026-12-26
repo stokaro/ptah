@@ -32,6 +32,7 @@ import (
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/providerurl"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
@@ -640,7 +641,9 @@ func resolveTestDesiredDatabase(
 	if err != nil {
 		return nil, err
 	}
-	state, err := set.Resolve(ctx, atlassource.ResolveOptions{
+	// The cases query the throwaway database, whose session finds a table of the
+	// source by the name the source's session does.
+	state, err := set.Resolve(readscope.UnqualifiedCurrent(ctx), atlassource.ResolveOptions{
 		Runtime:       opts.runtime,
 		DatabaseURL:   opts.dbURL,
 		Dialect:       devDialect,

@@ -330,3 +330,31 @@ func TestProperty_RefKeepsEveryByte(t *testing.T) {
 	c.Assert(property("b", "t ", "", "MS_Description", "x").Ref().Key(), qt.Not(qt.Equals), plain.Key())
 	c.Assert(plain.Schema.Source, qt.Equals, "b")
 }
+
+// TestDesiredProperty_WithSchemaRenamed_HappyPath moves a property of the
+// renamed schema at every level, and leaves one of another schema and one of
+// the database.
+func TestDesiredProperty_WithSchemaRenamed_HappyPath(t *testing.T) {
+	tests := []struct {
+		name           string
+		declared, want mssqlproperty.Property
+	}{
+		{name: "on the schema", declared: property("b", "", "", "team", "x"), want: property("a", "", "", "team", "x")},
+		{name: "on a table", declared: property("b", "t", "", "team", "x"), want: property("a", "t", "", "team", "x")},
+		{name: "on a column", declared: property("b", "t", "id", "team", "x"), want: property("a", "t", "id", "team", "x")},
+		{name: "in another schema", declared: property("c", "b", "b", "b", "b"), want: property("c", "b", "b", "b", "b")},
+		{name: "on the database", declared: property("", "", "", "team", "x"), want: property("", "", "", "team", "x")},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			declared := &mssqlproperty.DesiredProperty{Property: test.declared}
+
+			ref, renamed := declared.WithSchemaRenamed(declared.Ref(), "b", "a")
+
+			c.Assert(ref, qt.DeepEquals, test.want.Ref())
+			c.Assert(renamed, qt.DeepEquals, schemaext.Value(&mssqlproperty.DesiredProperty{Property: test.want}))
+			c.Assert(declared.Property, qt.DeepEquals, test.declared)
+		})
+	}
+}

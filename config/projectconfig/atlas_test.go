@@ -486,7 +486,8 @@ func TestParseAtlasProjectConfigEnvSchemaFormatAndDiffBlocks(t *testing.T) {
       types       = false
       views       = false
       roles       = true
-      permissions = true
+      schemas     = false
+      permissions = false
       sensitive   = DENY
     }
   }
@@ -527,14 +528,19 @@ func TestParseAtlasProjectConfigEnvSchemaFormatAndDiffBlocks(t *testing.T) {
 	c.Assert(cfg.Schema.Mode.Types, qt.DeepEquals, projectconfig.ConfigBool{Value: false, Set: true})
 	c.Assert(cfg.Schema.Mode.Views, qt.DeepEquals, projectconfig.ConfigBool{Value: false, Set: true})
 	c.Assert(cfg.Schema.Mode.Roles, qt.DeepEquals, projectconfig.ConfigBool{Value: true, Set: true})
-	c.Assert(cfg.Schema.Mode.Permissions, qt.DeepEquals, projectconfig.ConfigBool{Value: true, Set: true})
+	c.Assert(cfg.Schema.Mode.Permissions, qt.DeepEquals, projectconfig.ConfigBool{Value: false, Set: true})
+	c.Assert(cfg.Schema.Mode.Schemas, qt.DeepEquals, projectconfig.ConfigBool{Value: false, Set: true})
+	c.Assert(cfg.IgnoredConstructs, qt.HasLen, 1)
+	c.Assert(cfg.IgnoredConstructs[0].Name, qt.Equals, "sensitive")
 	c.Assert(cfg.Schema.Mode.ExcludePatterns(), qt.DeepEquals, []string{
+		"*[type=schema]",
 		"*[type=table]",
-		"*[type=view|materialized_view]",
+		"*[type=view|materialized_view|continuous_aggregate]",
 		"*[type=trigger]",
 		"*[type=function]",
-		"*[type=enum]",
-		"*[type=extension]",
+		"*[type=enum|domain|composite_type|range|type]",
+		"*[type=grant|default_privilege]",
+		"*[type=extension|sequence|publication|synonym|extended_property|filegroup|partition_function|partition_scheme|workload_entity|collation|dictionary|event|operator|operator_class|operator_family]",
 	})
 	c.Assert(cfg.Format.Schema.Apply, qt.Equals, "{{ sql . }}")
 	c.Assert(cfg.Format.Schema.Clean, qt.Equals, "{{ json . }}")

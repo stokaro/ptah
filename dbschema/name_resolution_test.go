@@ -46,3 +46,36 @@ func TestResolveNamesAs_FailurePath(t *testing.T) {
 		c.Assert(moved, qt.IsNil)
 	})
 }
+
+// TestReadSchemaNamedAs_FailurePath covers the connections whose names a read
+// cannot resolve as another session does. A caller matches the sentinel and
+// asks for one search path in both URLs. The PostgreSQL read is driven by the
+// schema apply engine tests under integration/.
+func TestReadSchemaNamedAs_FailurePath(t *testing.T) {
+	like := catalog.ServerInfo{Dialect: "postgres", Schema: "a"}
+
+	t.Run("an engine with no search path", func(t *testing.T) {
+		c := qt.New(t)
+		conn, err := dbschema.ConnectToDatabase(context.Background(), "sqlite:///:memory:")
+		c.Assert(err, qt.IsNil)
+		c.Cleanup(func() { _ = conn.Close() })
+
+		read, info, err := conn.ReadSchemaNamedAs(context.Background(), like, []string{"main"})
+
+		c.Assert(err, qt.ErrorIs, dbschema.ErrNamesNotMoved)
+		c.Assert(err, qt.ErrorMatches, `the connection cannot read its names as another session resolves them: dialect "sqlite" does not resolve names along a search path`)
+		c.Assert(read, qt.IsNil)
+		c.Assert(info, qt.DeepEquals, catalog.ServerInfo{})
+	})
+
+	t.Run("no connection", func(t *testing.T) {
+		c := qt.New(t)
+		var conn *dbschema.DatabaseConnection
+
+		read, info, err := conn.ReadSchemaNamedAs(context.Background(), like, nil)
+
+		c.Assert(err, qt.ErrorIs, dbschema.ErrNamesNotMoved)
+		c.Assert(read, qt.IsNil)
+		c.Assert(info, qt.DeepEquals, catalog.ServerInfo{})
+	})
+}

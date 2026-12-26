@@ -111,7 +111,7 @@ func (u *unmatchedExcludes) record(sources atlasfilter.ExcludeSources) func(atla
 // warn writes the warning for the selectors every recorded target matched
 // nothing of, and nothing when there is none.
 func (u *unmatchedExcludes) warn(w io.Writer) {
-	selectors := atlasfilter.UnmatchedAcrossStates(u.reports...)
+	selectors := u.sources.Written(atlasfilter.UnmatchedAcrossStates(u.reports...))
 	if len(selectors) == 0 {
 		return
 	}
