@@ -363,7 +363,7 @@ func TestMigrateApply_BaselineRejectsMissingAtlasVersion(t *testing.T) {
 
 	err := cmd.Execute()
 
-	c.Assert(err, qt.ErrorMatches, `.*baseline version "20260719020000" not found`)
+	c.Assert(err, qt.ErrorMatches, `.*baseline version "20260719020000" not found; .* from "20260719000000" to "20260719010000"`)
 }
 
 type atlasRevisionFixture struct {

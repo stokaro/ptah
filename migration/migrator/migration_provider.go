@@ -143,8 +143,11 @@ type FSMigrationProvider struct {
 	atlasTemplateData      any
 	atlasRevisionVersions  map[int64]string
 	atlasRevisionChecksums map[int64]string
-	atlasRevisionTypes     map[int64]AtlasRevisionType
-	atlasRepeatable        map[int64]bool
+	// atlasRevisionSources holds the up SQL as the source file of a converted
+	// migration writes it; see [WithAtlasRevisionSources].
+	atlasRevisionSources map[int64]string
+	atlasRevisionTypes   map[int64]AtlasRevisionType
+	atlasRepeatable      map[int64]bool
 	// atlasSpellings is the version token each ordinary Atlas file spells, by
 	// numeric version. A native revision table stores only the number, and
 	// this is how a row read from one finds the key its file compares under.
@@ -302,17 +305,34 @@ func WithAtlasVerbatimDescriptions() FSProviderOption {
 // the converted bytes.
 //
 // Converting a foreign layout rebuilds it as up-only Atlas migrations with no
-// integrity file, so without this the migration has no Checksum and
-// [migrationRevisionHash] falls back to the hex SHA-256 of the up SQL. A
-// history the Atlas community binary wrote stores the atlas.sum h1 instead, and
-// the two never compare equal, which is what stopped Ptah continuing such a
-// history (stokaro/ptah#1209).
+// integrity file, so such a migration has no Checksum and a revision row records
+// the hex SHA-256 of its up SQL. A history the Atlas community binary wrote
+// stores the atlas.sum h1 instead, and the two never compare equal, so without
+// this option Ptah cannot continue such a history (stokaro/ptah#1209).
 //
 // Keys absent from checksums keep the pre-existing behavior, so a directory
 // with no atlas.sum and every Ptah-written history are unaffected.
 func WithAtlasRevisionChecksums(checksums map[int64]string) FSProviderOption {
 	return func(p *FSMigrationProvider) {
 		p.atlasRevisionChecksums = maps.Clone(checksums)
+	}
+}
+
+// WithAtlasRevisionSources supplies, for each converted execution-order key, the
+// up SQL as the source file writes it. A revision row then records the SHA-256 of
+// that text instead of the SHA-256 of the converted SQL.
+//
+// A conversion adds what the source layout leaves to the tool: a semicolon at the
+// end of a statement block, or a directive that stands for an option. The row
+// vouches for the file, and the file did not change when a converter writes such
+// a line another way. A row that holds the checksum of the converted SQL still
+// matches.
+//
+// A key absent from sources records the checksum of the converted SQL, which is
+// the same value where the conversion changes nothing.
+func WithAtlasRevisionSources(sources map[int64]string) FSProviderOption {
+	return func(p *FSMigrationProvider) {
+		p.atlasRevisionSources = maps.Clone(sources)
 	}
 }
 
@@ -727,9 +747,10 @@ func recordAtlasSpelling(spellings map[int64]migrationfile.File, file migrationf
 	)
 }
 
-// recordAtlasHashes attaches the two checksums a converted migration can carry.
+// recordAtlasHashes attaches the two checksums a converted migration can carry,
+// and the source text its own checksum is computed from.
 //
-// They are different things and are deliberately kept apart. sumHash is what
+// The checksums are different things and are deliberately kept apart. sumHash is what
 // THIS directory's own atlas.sum records, and it becomes the migration's
 // checksum: it is what Ptah writes into a revision row. The source hash comes
 // from the directory a foreign layout was converted FROM, whose atlas.sum the
@@ -754,6 +775,9 @@ func (p *FSMigrationProvider) recordAtlasHashes(
 	}
 	if sourceHash := p.atlasRevisionChecksums[runtimeVersion]; sourceHash != "" {
 		migration.sourceRevisionHash = sourceHash
+	}
+	if source, ok := p.atlasRevisionSources[runtimeVersion]; ok {
+		migration.sourceUpSQL = new(source)
 	}
 }
 

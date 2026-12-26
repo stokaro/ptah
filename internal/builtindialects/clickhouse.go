@@ -344,6 +344,7 @@ func clickHouse() descriptor.Dialect {
 		// owner's row policy.
 		Conversion: descriptor.Conversion{
 			RowPolicyOwned: true,
+			PortableTypes:  clickhousePortableTypes(),
 		},
 
 		// Reach: what internal/sqlreach reads.

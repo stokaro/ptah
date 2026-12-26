@@ -840,7 +840,11 @@ type Migration struct {
 	// WRITES, and an atlas.sum h1 chains over every preceding file, so writing
 	// it would make a Ptah history stop verifying whenever an unrelated
 	// migration was inserted ahead of it.
-	sourceRevisionHash         string
+	sourceRevisionHash string
+	// sourceUpSQL is the up SQL as the file this migration was converted from
+	// writes it, where the converted SQL differs; nil otherwise. See
+	// [WithAtlasRevisionSources].
+	sourceUpSQL                *string
 	atlasRevisionVersion       string
 	hasAtlasRevisionVersion    bool
 	atlasRevisionVersionMapped bool

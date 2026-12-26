@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/atlaschange"
 	"ptah.run/internal/atlasmigrateimport"
+	"ptah.run/internal/atlastxmode"
 	"ptah.run/internal/filetx"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/rundiag"
@@ -25,7 +26,7 @@ import (
 // file from running inside a transaction. Atlas places file directives as
 // leading comment lines separated from the statements by a blank line; Ptah's
 // migrator and Atlas's migrate apply both honor this form.
-const AtlasTxModeNoneDirective = "-- atlas:txmode none"
+const AtlasTxModeNoneDirective = atlastxmode.None
 
 // MigrationFileContent is one planned migration produced by a single migrate
 // diff run.

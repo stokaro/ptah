@@ -38,9 +38,9 @@ type SetOptions struct {
 	// readable; only migrations present in FS own pending work.
 	RevisionVersions map[int64]string
 
-	// RevisionChecksums carries source atlas.sum h1 hashes for converted
-	// layouts; see [ApplyOptions.RevisionChecksums] (stokaro/ptah#1209).
-	RevisionChecksums map[int64]string
+	// Identity ties the revision rows of a converted directory to its source
+	// files; see [ConvertedApplySource.Identity].
+	Identity SourceIdentity
 	// RevisionTypes preserves source-format metadata for converted migrations.
 	// A manually set row combines the supplied type with the manually-set bit.
 	RevisionTypes map[int64]migrator.AtlasRevisionType
@@ -145,10 +145,10 @@ func newSetMigrator(conn *dbschema.DatabaseConnection, opts SetOptions) (*migrat
 		migrator.WithMigrationDirFormat(dirFormat),
 		migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.AtlasEnv}),
 		migrator.WithAtlasRevisionVersions(opts.RevisionVersions),
-		migrator.WithAtlasRevisionChecksums(opts.RevisionChecksums),
 		migrator.WithAtlasRevisionTypes(opts.RevisionTypes),
 		migrator.WithAtlasRepeatableVersions(opts.RepeatableVersions),
 	}
+	providerOptions = append(providerOptions, opts.Identity.providerOptions()...)
 	if opts.VerbatimDescriptions {
 		providerOptions = append(providerOptions, migrator.WithAtlasVerbatimDescriptions())
 	}

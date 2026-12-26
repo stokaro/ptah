@@ -167,7 +167,8 @@ CREATE TABLE first_table (id int);
 
 	_, err := atlasmigrateimport.LoadFS(source, "migrations", atlasmigrateimport.FormatLiquibase)
 
-	c.Assert(err, qt.ErrorMatches, `no importable migration files found in migrations for format "liquibase"`)
+	c.Assert(err, qt.ErrorMatches, `cannot read changelog\.sql in migrations for format "liquibase": a migration file is `+
+		"named <number>_<name>\\.sql, .*, or convert the directory with `migrate import`, which reads each changeset")
 }
 
 func TestLoadDir_FailurePath(t *testing.T) {
@@ -237,18 +238,45 @@ func TestLoadDir_FlywayOrdersVersionsNumerically(t *testing.T) {
 	}
 }
 
-func TestLoadDir_DBMateStripsDirectiveOptions(t *testing.T) {
-	c := qt.New(t)
-	dir := c.TempDir()
-	writeLoadFile(c, dir, "1_index.sql", "-- migrate:up transaction:false\nCREATE INDEX idx ON t (id);\n-- migrate:down\nDROP INDEX idx;\n")
+// TestLoadDir_DBMateKeepsTransactionFalse carries the option of the up directive
+// into the converted migration, because the statement under it may be one the
+// server refuses inside a transaction. The option of the down directive says
+// nothing about the up SQL.
+func TestLoadDir_DBMateKeepsTransactionFalse(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		want   string
+	}{
+		{
+			name:   "on up",
+			source: "-- migrate:up transaction:false\nCREATE INDEX idx ON t (id);\n-- migrate:down\nDROP INDEX idx;\n",
+			want:   "-- atlas:txmode none\n\nCREATE INDEX idx ON t (id);\n",
+		},
+		{
+			name:   "on down",
+			source: "-- migrate:up\nCREATE INDEX idx ON t (id);\n-- migrate:down transaction:false\nDROP INDEX idx;\n",
+			want:   "CREATE INDEX idx ON t (id);\n",
+		},
+		{
+			name:   "set to true",
+			source: "-- migrate:up transaction:true\nCREATE INDEX idx ON t (id);\n",
+			want:   "CREATE INDEX idx ON t (id);\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+			writeLoadFile(c, dir, "1_index.sql", test.source)
 
-	loaded, err := atlasmigrateimport.LoadDir(dir, atlasmigrateimport.FormatDBMate)
+			loaded, err := atlasmigrateimport.LoadDir(dir, atlasmigrateimport.FormatDBMate)
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(loaded.Entries, qt.HasLen, 1)
-	// "transaction:false" is part of the directive line and must not leak into
-	// the executable SQL.
-	c.Assert(string(loaded.Entries[0].Data), qt.Equals, "CREATE INDEX idx ON t (id);\n")
+			c.Assert(err, qt.IsNil)
+			c.Assert(loaded.Entries, qt.HasLen, 1)
+			c.Assert(string(loaded.Entries[0].Data), qt.Equals, test.want)
+		})
+	}
 }
 
 func TestLoadDir_GoosePreservesStatementBlockAndDropsDown(t *testing.T) {

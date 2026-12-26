@@ -272,7 +272,7 @@ func TestResolveApplyDir_RejectsUnexecutableAndEmptyDirectories(t *testing.T) {
 
 		gotFS, err := resolveApplySource(os.DirFS(dir), dir, "goose", nil)
 
-		c.Assert(err, qt.ErrorMatches, `no importable migration files found in .* for format "goose"`)
+		c.Assert(err, qt.ErrorMatches, `cannot read foo\.sql in .* for format "goose": a migration file is named .*`)
 		c.Assert(gotFS, qt.DeepEquals, fsnapshot.Snapshot{})
 	})
 

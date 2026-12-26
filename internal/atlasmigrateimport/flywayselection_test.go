@@ -252,9 +252,6 @@ func TestLoadFSFlywayConsumesExactlyTheCoveredSet(t *testing.T) {
 		name:  "lowercase repeatable and undo prefixes",
 		files: []string{"r__z.sql", "u1__w.sql", "V1__init.sql"},
 	}, {
-		name:  "uppercase extension is not covered",
-		files: []string{"V1__x.SQL", "V2__two.sql"},
-	}, {
 		name:  "undo files are not covered",
 		files: []string{"U1__undo.sql", "V2__two.sql"},
 	}, {
@@ -275,11 +272,6 @@ func TestLoadFSFlywayConsumesExactlyTheCoveredSet(t *testing.T) {
 	}, {
 		name:  "hidden directories are not covered",
 		files: []string{"V1__a.sql", ".archive/V2__old.sql"},
-	}, {
-		name: "the baseline squash compares version tokens as strings",
-		// "10" < "2", so B2 squashes V10 — the operand that separates CE's rule
-		// from a numeric comparison.
-		files: []string{"B2__base.sql", "V10__x.sql", "V3__y.sql"},
 	}, {
 		name: "a baseline runs first even when its version is numerically larger",
 		// The discriminator for the band: B10 outranks V2 numerically, and CE
@@ -331,6 +323,11 @@ func TestLoadFSFlywayConsumesExactlyTheCoveredSet(t *testing.T) {
 	}, {
 		name:  "a baseline, survivors and a repeatable together",
 		files: []string{"B2__base.sql", "R__r.sql", "V3__c.sql"},
+	}, {
+		name: "the version of the baseline with a zero behind it, in front of the baseline",
+		// atlas.sum leaves the file out, and so does Flyway: 2.0 and 2 are one
+		// version to it.
+		files: []string{"1dir/V2.0__x.sql", "B2__base.sql"},
 	}}
 
 	for _, tt := range tests {
@@ -341,6 +338,56 @@ func TestLoadFSFlywayConsumesExactlyTheCoveredSet(t *testing.T) {
 			consumed := flywayConsumed(c, source)
 
 			c.Assert(consumed, qt.DeepEquals, flywayCovered(c, source))
+		})
+	}
+}
+
+// TestLoadFSFlyway_FileOutsideTheCoveredSet_FailurePath holds the files that Flyway
+// 13.15.0 runs and the covered set lacks. Neither side of that set can take the file:
+// it has no checksum, and leaving it out reports a complete run.
+func TestLoadFSFlyway_FileOutsideTheCoveredSet_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		files   []string
+		covered []string
+		wantErr string
+	}{{
+		name:    "extension in capitals",
+		files:   []string{"V1__x.SQL", "V2__two.sql"},
+		covered: []string{"V2__two.sql"},
+		wantErr: `cannot run V1__x\.SQL in migrations for format "flyway": Flyway runs it, and atlas\.sum covers \.sql alone; .*`,
+	}, {
+		// "10" < "2", so the community binary counts V10 as part of B2.
+		name:    "a version that is above the baseline as a number alone",
+		files:   []string{"B2__base.sql", "V10__x.sql", "V3__y.sql"},
+		covered: []string{"B2__base.sql", "V3__y.sql"},
+		wantErr: `cannot run V10__x\.sql in migrations for format "flyway": Flyway runs it, and atlas\.sum leaves it out ` +
+			`behind the baseline B2__base\.sql, because it compares the versions as text; give both versions the same number of digits`,
+	}, {
+		name:    "a higher baseline",
+		files:   []string{"B11__b.sql", "B6__a.sql", "V10__c.sql", "V12__d.sql", "V7__e.sql"},
+		covered: []string{"B6__a.sql", "V7__e.sql"},
+		wantErr: `cannot run B11__b\.sql in migrations for format "flyway": Flyway starts from it, its highest baseline, and ` +
+			`atlas\.sum covers B6__a\.sql in its place, because it compares the versions as text; .*`,
+	}, {
+		// A baseline below the top level also takes out files in a directory
+		// whose name sorts in front of its version.
+		name:    "a version in front of a nested baseline",
+		files:   []string{"4dir/V9__x.sql", "B5__base.sql"},
+		covered: []string{"B5__base.sql"},
+		wantErr: `cannot run 4dir/V9__x\.sql in migrations for format "flyway": Flyway runs it, and atlas\.sum leaves it out ` +
+			`behind the baseline B5__base\.sql, because it compares the path of one with the version of the other; put both files into one directory`,
+	}}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			source := flywaySource(tt.files...)
+			c.Assert(flywayCovered(c, source), qt.DeepEquals, tt.covered)
+
+			loaded, err := atlasmigrateimport.LoadFS(source, "migrations", atlasmigrateimport.FormatFlyway)
+
+			c.Assert(err, qt.ErrorMatches, tt.wantErr)
+			c.Assert(loaded, qt.IsNil)
 		})
 	}
 }
@@ -484,7 +531,7 @@ func TestLoadFSFlywayAtlasVersions(t *testing.T) {
 		// 122412 is below the versioned band start, which is what makes the
 		// baseline execute first without depending on the files beside it.
 		files: []string{"B2__base.sql", "V3__c.sql"},
-		want:  []string{"122412_base.sql", "4611686018427551119_c.sql"},
+		want:  []string{"0000000000000122412_base.sql", "4611686018427551119_c.sql"},
 	}, {
 		name:  "a repeatable lands on the reserved top slot",
 		files: []string{"V1__a.sql", "R__r.sql"},
@@ -535,7 +582,7 @@ func TestLoadFSFlywayBaselineDoesNotShiftSurvivorVersions(t *testing.T) {
 		flywaySource("Bx__a.sql", "Vy__b.sql", "Vz__c.sql"), "migrations", atlasmigrateimport.FormatFlyway)
 	c.Assert(err, qt.IsNil)
 	c.Assert(entryNames(withBaseline), qt.DeepEquals, []string{
-		"40804_a.sql",
+		"0000000000000040804_a.sql",
 		"4611686018427428707_b.sql",
 		"4611686018427428708_c.sql",
 	})
@@ -694,25 +741,18 @@ func TestLoadFSFlywayTieBudgetExhausted_KnownDivergence(t *testing.T) {
 		"Vendors.sql", "Vacuum.sql", "Validation.sql", "Version.sql", "V1__init.sql")), qt.HasLen, 5)
 }
 
-// TestLoadFSFlywayDescriptionEndingInDown_KnownDivergence pins a refusal that
-// predates this change and that flywayRefusalClasses structurally cannot see.
-//
-// A Flyway description may end in ".down". The converted name then ends in
-// ".down.sql", which Ptah's Atlas migrator reads as the DOWN half of a pair with
-// no up half, so registration fails — after LoadFS has already succeeded, which
-// is why the fuzz's refusal enumeration never observes it. Atlas CE applies both
-// files. Measured on master and on this build: both refuse, identically.
-func TestLoadFSFlywayDescriptionEndingInDown_KnownDivergence(t *testing.T) {
+// A Flyway description may end in ".down". A converted name that ended in
+// ".down.sql" would be the rollback of a migration with no up half to the
+// migrator, which refuses the directory. Atlas CE applies both files.
+func TestLoadFSFlywayDescriptionEndingInDownIsAMigration(t *testing.T) {
 	c := qt.New(t)
 
 	loaded, err := atlasmigrateimport.LoadFS(
 		flywaySource("V1__a.down.sql", "V10__c.sql"), "migrations", atlasmigrateimport.FormatFlyway)
 
-	// Conversion itself succeeds; the converted name is what the migrator later
-	// rejects, so the divergence lives one layer below this package.
 	c.Assert(err, qt.IsNil)
 	c.Assert(entryNames(loaded), qt.DeepEquals, []string{
-		"4611686018427469511_a.down.sql",
+		"4611686018427469511_a_down.sql",
 		"4611686018427836747_c.sql",
 	})
 }
@@ -793,101 +833,6 @@ func TestFlywaySourceVersionsCarriesSquashedTokens(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(slices.Sorted(maps.Values(sources)), qt.DeepEquals, test.tokens)
-		})
-	}
-}
-
-// TestFlywaySourceChecksumsCarriesTheSourceSumHashes pins the value
-// stokaro/ptah#1209 threads through: each converted execution-order key gets
-// the h1 the SOURCE directory's atlas.sum recorded, verbatim.
-//
-// Verbatim matters more than it looks. An atlas.sum h1 is a cumulative chain
-// over every preceding file rather than a digest of one file, so a value
-// recomputed here from the converted bytes would be a different number even
-// with the same algorithm. Copying is what makes a row Ptah writes equal to the
-// row the community binary would have written.
-//
-// The value keeps its "h1:" prefix, which is what the native path's own reader
-// produces too. [migrator.migrationRevisionHash] trims it on the way to the
-// revision row, so both paths hand that function the same shape.
-func TestFlywaySourceChecksumsCarriesTheSourceSumHashes(t *testing.T) {
-	tests := []struct {
-		name  string
-		files []string
-		sum   string
-		want  []string
-	}{{
-		name:  "a plain numeric token",
-		files: []string{"V1__a.sql", "V2__b.sql"},
-		sum:   "h1:K2TG2a/Yo07Q2/NffeFxqIJaUNn0LwXpj+Kxrd8Aq0Q=\nV1__a.sql h1:ypeBEsobvcr6wjGzmiPcTaeG7/gUfE5yuYB3ha/uSLs=\nV2__b.sql h1:PiPoFgA5WUoziU9lZOGxNIu9egCI1CxKy3PurtWcAJ0=\n",
-		want:  []string{"h1:ypeBEsobvcr6wjGzmiPcTaeG7/gUfE5yuYB3ha/uSLs=", "h1:PiPoFgA5WUoziU9lZOGxNIu9egCI1CxKy3PurtWcAJ0="},
-	}, {
-		name:  "a dotted token",
-		files: []string{"V1__a.sql", "V1.5__half.sql"},
-		sum:   "h1:K2TG2a/Yo07Q2/NffeFxqIJaUNn0LwXpj+Kxrd8Aq0Q=\nV1__a.sql h1:ypeBEsobvcr6wjGzmiPcTaeG7/gUfE5yuYB3ha/uSLs=\nV1.5__half.sql h1:oRrgZGnGN0DXsOz4AvKCoNRulPMaZU3808DcbcJ3+QQ=\n",
-		want:  []string{"h1:ypeBEsobvcr6wjGzmiPcTaeG7/gUfE5yuYB3ha/uSLs=", "h1:oRrgZGnGN0DXsOz4AvKCoNRulPMaZU3808DcbcJ3+QQ="},
-	}, {
-		name:  "a zero-padded token",
-		files: []string{"V01__a.sql", "V2__b.sql"},
-		sum:   "h1:K2TG2a/Yo07Q2/NffeFxqIJaUNn0LwXpj+Kxrd8Aq0Q=\nV01__a.sql h1:x/m1OLk85RP2VLjRmeUCUq4DfFveVCwTKwSkLNi5LqA=\nV2__b.sql h1:PiPoFgA5WUoziU9lZOGxNIu9egCI1CxKy3PurtWcAJ0=\n",
-		want:  []string{"h1:x/m1OLk85RP2VLjRmeUCUq4DfFveVCwTKwSkLNi5LqA=", "h1:PiPoFgA5WUoziU9lZOGxNIu9egCI1CxKy3PurtWcAJ0="},
-	}, {
-		// A file the sum does not cover contributes nothing rather than an
-		// empty hash, so the migration keeps whatever encoding it already had.
-		name:  "a file the sum does not cover",
-		files: []string{"V1__a.sql", "V2__b.sql"},
-		sum:   "h1:K2TG2a/Yo07Q2/NffeFxqIJaUNn0LwXpj+Kxrd8Aq0Q=\nV1__a.sql h1:ypeBEsobvcr6wjGzmiPcTaeG7/gUfE5yuYB3ha/uSLs=\n",
-		want:  []string{"h1:ypeBEsobvcr6wjGzmiPcTaeG7/gUfE5yuYB3ha/uSLs="},
-	}}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			fsys := fstest.MapFS{"atlas.sum": &fstest.MapFile{Data: []byte(test.sum)}}
-			for _, name := range test.files {
-				fsys[name] = &fstest.MapFile{Data: []byte("SELECT 1;\n")}
-			}
-
-			checksums, err := atlasmigrateimport.FlywaySourceChecksums(fsys, atlasmigrateimport.FormatFlyway)
-
-			c.Assert(err, qt.IsNil)
-			c.Assert(slices.Sorted(maps.Values(checksums)), qt.DeepEquals, slices.Sorted(slices.Values(test.want)))
-		})
-	}
-}
-
-// TestFlywaySourceChecksumsIsEmptyWhereItCannotHelp pins the two states that
-// must leave every migration's existing checksum alone: a directory of another
-// format, and one carrying no atlas.sum at all.
-//
-// This is what keeps a Ptah-written history verifying unchanged. Returning an
-// entry here would overwrite a hex checksum that is already correct for it.
-func TestFlywaySourceChecksumsIsEmptyWhereItCannotHelp(t *testing.T) {
-	tests := []struct {
-		name   string
-		fsys   fstest.MapFS
-		format atlasmigrateimport.Format
-	}{{
-		name: "a directory that is not Flyway",
-		fsys: fstest.MapFS{
-			"1_a.sql":   &fstest.MapFile{Data: []byte("SELECT 1;\n")},
-			"atlas.sum": &fstest.MapFile{Data: []byte("h1:K2TG2a/Yo07Q2/NffeFxqIJaUNn0LwXpj+Kxrd8Aq0Q=\n1_a.sql h1:ypeBEsobvcr6wjGzmiPcTaeG7/gUfE5yuYB3ha/uSLs=\n")},
-		},
-		format: atlasmigrateimport.FormatAtlas,
-	}, {
-		name:   "a Flyway directory with no atlas.sum",
-		fsys:   fstest.MapFS{"V1__a.sql": &fstest.MapFile{Data: []byte("SELECT 1;\n")}},
-		format: atlasmigrateimport.FormatFlyway,
-	}}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-
-			checksums, err := atlasmigrateimport.FlywaySourceChecksums(test.fsys, test.format)
-
-			c.Assert(err, qt.IsNil)
-			c.Assert(checksums, qt.HasLen, 0)
 		})
 	}
 }

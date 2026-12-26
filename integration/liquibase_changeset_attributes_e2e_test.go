@@ -140,7 +140,6 @@ func TestLiquibaseChangesetAttributesCompatE2E_HappyPath(t *testing.T) {
 		c.Assert(stdout, qt.Equals, "")
 		c.Assert(stderr, qt.Equals, "warning: Liquibase never runs these changesets, so they were not imported:\n"+
 			"  changelog.sql s:2: ignore=\"true\": Liquibase never runs this changeset\n")
-		_, statErr := os.Stat(filepath.Join(work, "migrations", "2_s_2.sql"))
-		c.Assert(statErr, qt.ErrorIs, fs.ErrNotExist)
+		c.Assert(readDirectoryNames(c, filepath.Join(work, "migrations")), qt.DeepEquals, []string{"1_s_1.sql", "atlas.sum"})
 	})
 }

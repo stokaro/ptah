@@ -12,6 +12,7 @@ import (
 
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/atlashash"
+	"ptah.run/internal/revisiontable"
 )
 
 type ownedAtlasSumContribution struct {
@@ -101,7 +102,45 @@ func (m *Migrator) verifyAppliedMigrationChecksums(
 	if classified.coherentProjection {
 		return true, nil
 	}
-	return false, classified.mismatches[0]
+	refusal := classified.mismatches[0]
+	refusal.Statements = m.recordChecksumStatements(classified.mismatches)
+	return false, refusal
+}
+
+// recordChecksumStatements renders one statement per mismatch that writes the
+// checksum of the present file to its revision row. All of them are needed: an
+// atlas.sum hash chains over the preceding files, so one edited file changes the
+// hash of every file after it.
+//
+// It returns nil for a revision table in Ptah's own format, whose rows
+// `ptah migrations repair` rewrites, and for an engine with no UPDATE of its
+// revision table in its descriptor.
+func (m *Migrator) recordChecksumStatements(mismatches []*ChecksumMismatchError) []string {
+	dialect := m.connectionDialect()
+	template := revisionTableFor(dialect).Update
+	if !m.revisionTableFormat.isAtlas() || template == "" {
+		return nil
+	}
+	statements := make([]string, len(mismatches))
+	for i, mismatch := range mismatches {
+		statements[i] = strings.NewReplacer(
+			"\n", " ",
+			"{table}", m.qualifiedMigrationsTable(),
+			"{assignments}", "hash = '"+mismatch.Computed+"'",
+			"?", readableVersionLiteral(dialect, mismatch.RevisionKey),
+		).Replace(template)
+	}
+	return statements
+}
+
+// readableVersionLiteral is [revisiontable.VersionLiteral] for a statement a
+// person reads: a version that no engine escapes is quoted as it is, where MySQL
+// would otherwise take it as hexadecimal digits.
+func readableVersionLiteral(dialect, version string) string {
+	if !strings.ContainsAny(version, `'\`) {
+		return "'" + version + "'"
+	}
+	return revisiontable.VersionLiteral(dialect, version)
 }
 
 // mismatchBeforeMissing returns the first mismatch no file of missing can

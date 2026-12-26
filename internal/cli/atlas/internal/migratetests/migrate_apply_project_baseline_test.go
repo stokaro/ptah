@@ -126,7 +126,7 @@ func TestMigrateApplyProjectBaselineNotFound(t *testing.T) {
 
 	output, err := atlastest.RunCompatOutput("migrate", "apply", "--env", "local")
 
-	c.Assert(err, qt.ErrorMatches, `baseline version "20200101000000" not found`,
+	c.Assert(err, qt.ErrorMatches, `baseline version "20200101000000" not found; .* the version "1"`,
 		qt.Commentf("command output:\n%s", output))
 }
 

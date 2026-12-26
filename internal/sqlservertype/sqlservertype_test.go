@@ -648,6 +648,20 @@ func TestNational(t *testing.T) {
 	}
 }
 
+// TestDeclaration_StringLiteral keeps the blanks of a text without quotes and drops
+// those around a constant.
+func TestDeclaration_StringLiteral(t *testing.T) {
+	tests := []struct{ typ, value, want string }{
+		{"varchar(9)", " a ", "' a '"}, {"nvarchar(9)", " a", "N' a'"}, {"varchar(9)", "it's", "'it''s'"}, {"varchar(9)", " 'a ' ", "'a '"},
+	}
+	for _, test := range tests {
+		t.Run(test.typ+" "+test.value, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlservertype.Declaration{Type: test.typ, Verbatim: true}.StringLiteral(test.value), qt.Equals, test.want)
+		})
+	}
+}
+
 // TestHoldsRowversion holds the types measured on SQL Server 2025 to keep the
 // 8 bytes of a rowversion, and those that cut, pad, refuse or rewrite them.
 func TestHoldsRowversion(t *testing.T) {

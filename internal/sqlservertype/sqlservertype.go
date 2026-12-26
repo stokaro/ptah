@@ -644,7 +644,8 @@ func (d Declaration) Unicode() bool {
 
 // StringLiteral writes value, a column default's literal, as the string
 // constant a column of the declaration takes: N'x' beside a Unicode character
-// type, and 'x' beside any other. A value already in quotes keeps them.
+// type, and 'x' beside any other. A value already in quotes keeps them. Blanks at
+// the ends of any other value are part of the text.
 //
 // Without the N the server reads the constant in the code page of the
 // database's collation when it creates the default, and keeps a character
@@ -658,9 +659,8 @@ func (d Declaration) Unicode() bool {
 // sets on a column that exists, whose ALTER TABLE ... ADD DEFAULT carries no
 // type, as for [BareNumber].
 func (d Declaration) StringLiteral(value string) string {
-	value = strings.TrimSpace(value)
-	quoted := value
-	if !strings.HasPrefix(value, "'") || !strings.HasSuffix(value, "'") {
+	quoted := strings.TrimSpace(value)
+	if !strings.HasPrefix(quoted, "'") || !strings.HasSuffix(quoted, "'") {
 		quoted = "'" + strings.ReplaceAll(value, "'", "''") + "'"
 	}
 	if d.Unicode() {

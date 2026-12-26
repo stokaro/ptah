@@ -91,7 +91,13 @@ func downFileSQL(migration SourceMigration) string {
 // Ptah's reader) BEFORE any file is written, and a mid-write failure removes the
 // files already written, so a failed import never leaves an unreadable,
 // retry-blocking half-result. With opts.DryRun it returns the planned file names
-// and writes nothing. It refuses to overwrite an existing target file.
+// and writes nothing. It refuses to overwrite an existing target file, and a dry
+// run refuses the same outDir.
+//
+// An outDir that has a ptah.sum must match it. Emit writes ptah.sum again over
+// the whole directory, so a file changed since the last hash would come out
+// verified; the refusal names that file, and nothing is written. A directory
+// without a ptah.sum has nothing to match.
 //
 // A non-dry-run Emit also refuses a partial import: when declined holds files
 // that carry SQL ([BlockingDeclines]) and opts.AllowPartial is false, it returns
@@ -153,26 +159,24 @@ func Emit(outDir string, migrations []SourceMigration, declined []DeclinedFile, 
 		result.Files = append(result.Files, up.name, down.name)
 	}
 
-	if opts.DryRun {
-		return result, nil
-	}
-
 	// An import that left files behind must not come out checksum-clean and
 	// indistinguishable from a complete one. ptah.sum over the surviving subset
 	// is the laundering stokaro/ptah#1095 closed for tampered source
 	// directories, reached through a different door: the directory validates
 	// clean and the missing SQL leaves no trace (stokaro/ptah#2231).
-	if blocking := BlockingDeclines(declined); len(blocking) > 0 && !opts.AllowPartial {
+	// A dry run answers with the declines instead.
+	if blocking := BlockingDeclines(declined); len(blocking) > 0 && !opts.AllowPartial && !opts.DryRun {
 		return nil, &PartialImportError{Declined: blocking}
 	}
 
+	if err := checkTarget(outDir, planned); err != nil {
+		return nil, err
+	}
+	if opts.DryRun {
+		return result, nil
+	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create output directory: %w", err)
-	}
-	for _, file := range planned {
-		if _, err := os.Stat(filepath.Join(outDir, file.name)); err == nil {
-			return nil, fmt.Errorf("refusing to overwrite existing migration file %q in %s", file.name, outDir)
-		}
 	}
 	written := make([]string, 0, len(planned))
 	for _, file := range planned {
@@ -194,6 +198,34 @@ func Emit(outDir string, migrations []SourceMigration, declined []DeclinedFile, 
 	}
 	result.SumFile = sumName
 	return result, nil
+}
+
+// checkTarget refuses an outDir that cannot take planned. It writes nothing, so a
+// dry run gives the same answer as the import.
+func checkTarget(outDir string, planned []plannedFile) error {
+	if err := verifyTarget(outDir); err != nil {
+		return err
+	}
+	for _, file := range planned {
+		if _, err := os.Stat(filepath.Join(outDir, file.name)); err == nil {
+			return fmt.Errorf("refusing to overwrite existing migration file %q in %s", file.name, outDir)
+		}
+	}
+	return nil
+}
+
+// verifyTarget refuses an output directory whose files do not match its
+// ptah.sum. A directory that does not exist or has no ptah.sum passes.
+func verifyTarget(outDir string) error {
+	result, hashed, err := migratesum.VerifyHashed(os.DirFS(outDir), migrationfile.DirFormatPtah)
+	if err != nil {
+		return fmt.Errorf("verify output directory %s: %w", outDir, err)
+	}
+	if hashed && !result.OK() {
+		return fmt.Errorf("refusing to import into %s, because writing ptah.sum again would hide this:\n%s",
+			outDir, result.Describe())
+	}
+	return nil
 }
 
 // importsRepeatablesOnChange reads [Options.Repeatables], refusing a value it

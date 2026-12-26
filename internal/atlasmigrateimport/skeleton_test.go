@@ -99,7 +99,7 @@ func TestSkeletonFilesMatchTheOracleLayout(t *testing.T) {
 			t.Parallel()
 			c := qt.New(t)
 
-			got, err := atlasmigrateimport.SkeletonFiles(tt.format, 20260806071434, "addcol")
+			got, err := atlasmigrateimport.SkeletonFiles(tt.format, "20260806071434", "addcol")
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.DeepEquals, tt.want)
@@ -132,7 +132,7 @@ func TestSkeletonFilesAreCoveredAndLoadable(t *testing.T) {
 			t.Parallel()
 			c := qt.New(t)
 			seed := skeletonSeedFile[format]
-			files, err := atlasmigrateimport.SkeletonFiles(format, 20260806071434, "addcol")
+			files, err := atlasmigrateimport.SkeletonFiles(format, "20260806071434", "addcol")
 			c.Assert(err, qt.IsNil)
 			fsys := fstest.MapFS{seed.name: &fstest.MapFile{Data: []byte(seed.content)}}
 			for _, file := range files {
@@ -209,7 +209,7 @@ func TestSkeletonFilesRejectsWhatItCannotName(t *testing.T) {
 			t.Parallel()
 			c := qt.New(t)
 
-			got, err := atlasmigrateimport.SkeletonFiles(tt.format, 20260806071434, tt.migName)
+			got, err := atlasmigrateimport.SkeletonFiles(tt.format, "20260806071434", tt.migName)
 
 			c.Assert(err, qt.ErrorIs, tt.wantErr)
 			c.Assert(got, qt.IsNil)
@@ -251,7 +251,7 @@ func TestSkeletonFilesRejectsTheNativeAtlasLayout(t *testing.T) {
 			t.Parallel()
 			c := qt.New(t)
 
-			got, err := atlasmigrateimport.SkeletonFiles(tt.format, 20260806071434, "addcol")
+			got, err := atlasmigrateimport.SkeletonFiles(tt.format, "20260806071434", "addcol")
 
 			c.Assert(err, qt.ErrorMatches, tt.wantErr)
 			c.Assert(got, qt.IsNil)

@@ -39,7 +39,8 @@ db/migrations/
 
 ## Preview the conversion
 
-`--dry-run` lists what would be written without writing it:
+`--dry-run` lists what would be written without writing it. It refuses an output
+directory that the import would refuse:
 
 ```bash
 ptah migrations import \
@@ -89,6 +90,10 @@ ptah migrations validate --dir ./migrations
 OK: migrations directory matches ptah.sum
 ```
 
+An output directory that already has a `ptah.sum` must match it. If a migration
+there changed after it was hashed, the import names the file and writes nothing,
+because a new `ptah.sum` would hide the change.
+
 A source migration with no rollback gets a placeholder down file, so the
 directory satisfies [the down-file contract](../rollback/):
 
@@ -116,8 +121,8 @@ assert it explicitly (`golang-migrate`, `goose`, `flyway`, `liquibase`,
 | Tool | Notes |
 | --- | --- |
 | golang-migrate | `NNN_name.up.sql` / `.down.sql` pairs. A file's own `BEGIN` and `COMMIT` are copied as written; set `migration.runner: golang-migrate` in `ptah.yaml` so on PostgreSQL `migrations up`, `migrations down` and `migrations repair` run a file's as golang-migrate does and `migrations lint` does not report them as `transaction/explicit-transaction`. |
-| Goose | Annotated single files (`-- +goose Up` / `-- +goose Down`); the exact whole-file line `-- +goose NO TRANSACTION` becomes `-- +ptah no_transaction` on both imported directions. |
-| Flyway | Including dotted versions, undo `U__` scripts, and repeatable `R__` scripts; `--repeatables` chooses what a repeatable becomes. |
+| Goose | Annotated single files (`-- +goose Up` / `-- +goose Down`); `-- +goose NO TRANSACTION` becomes `-- +ptah no_transaction` on both imported directions, and a variable in an `ENVSUB` section is refused. |
+| Flyway | Including dotted versions, undo `U__` scripts, and repeatable `R__` scripts; `--repeatables` chooses what a repeatable becomes. A `${name}` placeholder is refused; `--flyway-no-placeholders` keeps the text for a project that sets `placeholderReplacement` to `false`. The script configuration of one migration, `V2__a.sql.conf`, is read for that file. |
 | Liquibase | Formatted-SQL changelogs (`--changeset` / `--rollback`), and XML, YAML or JSON changesets that carry SQL. Typed changes such as `createTable` convert with `--dialect`; a changeset carrying a selector, or a change type Ptah does not convert, is refused by name. |
 | dbmate | Annotated single files (`-- migrate:up` / `-- migrate:down`); a directive keeps its options out of the SQL, and `transaction:false` on one direction becomes `-- +ptah no_transaction` on that direction alone. |
 
@@ -163,10 +168,10 @@ back, where that directory is still the source of truth. `ptah migrations
 repair` is not the route — it edits recorded state, and nothing has gone wrong.
 [Migrate from Flyway](../../migrate-from/flyway/) runs the whole sequence.
 
-The Atlas-compatible `migrate import` verb of the `ptah-compat` binary places a
-converted repeatable on a reserved version slot above every versioned migration
-instead, because an Atlas directory takes each migration's version from the
-file name.
+The Atlas-compatible `migrate import` verb of the `ptah-compat` binary gives a
+converted repeatable the number after the last versioned migration, because an
+Atlas directory takes each migration's version from the file name. It runs once,
+like the default here.
 
 ## After the import
 
@@ -204,6 +209,11 @@ either, so no flag converts them, `--dialect` included, and neither converts a
 changeset attribute a migration has no form for, such as `failOnError="false"`.
 The message names the changeset, the file and the construct.
 [Migrate from Liquibase](../../migrate-from/liquibase/) works through both.
+
+A changelog for SQL Server needs `--dialect sqlserver` even when it holds SQL
+alone, if a change follows one that ends in a trigger or a procedure. Only `GO`
+ends such a body, and the import writes it for the dialect that has it. Without
+the flag the changeset is refused.
 
 Some Liquibase constructs do convert, each leaving the history as Liquibase ran
 it:

@@ -279,6 +279,7 @@ func postgres() descriptor.Dialect {
 			AutoIncrementIdentity:     true,
 			DefaultSchemaUsage:        true,
 			DefaultSchemaComment:      "standard public schema",
+			PortableTypes:             postgresFamilyPortableTypes(),
 		},
 
 		// Lexing and reach: what internal/dialectlexer and internal/sqlreach
@@ -312,36 +313,7 @@ func postgres() descriptor.Dialect {
 		// writes no LANGUAGE is PL/pgSQL. ALTER TABLE ... ADD CONSTRAINT k
 		// UNIQUE USING INDEX i makes the unique index i the key k, renaming it.
 		Grammar: descriptor.Grammar{
-			Columns: descriptor.ColumnGrammar{
-				CurrentTimeKeywords:  true,
-				StoredStringDefaults: true,
-				ArrayConstructors:    true,
-				QualifiedCollations:  true,
-				// Measured on PostgreSQL 16.16: each of these is a default
-				// written bare, stored and printed in upper case. SYSTEM_USER
-				// is new in PostgreSQL 16; an older server answers a column
-				// reference error. Every other word but TRUE, FALSE, NULL and
-				// the current-time keywords is one too.
-				NiladicFunctions: []string{
-					"CURRENT_CATALOG", "CURRENT_ROLE", "CURRENT_SCHEMA", "CURRENT_USER", "SESSION_USER",
-					"SYSTEM_USER", "USER",
-				},
-				BareWordRefusal: "PostgreSQL reads it as a column reference and answers cannot use column " +
-					"reference in DEFAULT expression",
-				DefaultPredicates: descriptor.DefaultPredicates{
-					Refusal: "PostgreSQL 18 reads a comparison, a shift and IS [NOT] DISTINCT FROM in a default written " +
-						"without parentheses, and answers a syntax error to every other IS test, to AND, OR and NOT, and to " +
-						"BETWEEN, IN and LIKE there; write the whole expression in parentheses, as DEFAULT (1 + 2 IS NOT NULL). " +
-						"It answers operator does not exist to ==, in parentheses too; write =",
-					Comparison:   true,
-					Shift:        true,
-					DistinctFrom: true,
-				},
-				// Measured on PostgreSQL 18: DEFAULT 'now' on a timestamptz
-				// stores the creation time, and 'today' on a date the
-				// creation date.
-				RelativeTimeLiterals: []string{"NOW", "TODAY", "TOMORROW", "YESTERDAY"},
-			},
+			Columns: postgresColumnGrammar(),
 			Constraints: descriptor.ConstraintGrammar{
 				TableNotNull: true,
 				Enforcement:  descriptor.Enforcement{Checks: true, ForeignKeys: true, Once: true},
@@ -534,6 +506,41 @@ var postgresCatalogNames = []string{
 	"int4multirange", "nummultirange", "tsmultirange", "tstzmultirange", "datemultirange", "int8multirange",
 	"regclass", "regtype", "regproc", "regprocedure", "regoper", "regoperator", "regconfig", "regdictionary",
 	"regnamespace", "regrole", "regcollation", "xid", "xid8", "cid", "tid",
+}
+
+// postgresColumnGrammar is how the shared DDL parser reads a PostgreSQL column:
+// its default, its collation and an array value.
+func postgresColumnGrammar() descriptor.ColumnGrammar {
+	return descriptor.ColumnGrammar{
+		CurrentTimeKeywords:  true,
+		StoredStringDefaults: true,
+		ArrayConstructors:    true,
+		QualifiedCollations:  true,
+		// Measured on PostgreSQL 16.16: each of these is a default
+		// written bare, stored and printed in upper case. SYSTEM_USER
+		// is new in PostgreSQL 16; an older server answers a column
+		// reference error. Every other word but TRUE, FALSE, NULL and
+		// the current-time keywords is one too.
+		NiladicFunctions: []string{
+			"CURRENT_CATALOG", "CURRENT_ROLE", "CURRENT_SCHEMA", "CURRENT_USER", "SESSION_USER",
+			"SYSTEM_USER", "USER",
+		},
+		BareWordRefusal: "PostgreSQL reads it as a column reference and answers cannot use column " +
+			"reference in DEFAULT expression",
+		DefaultPredicates: descriptor.DefaultPredicates{
+			Refusal: "PostgreSQL 18 reads a comparison, a shift and IS [NOT] DISTINCT FROM in a default written " +
+				"without parentheses, and answers a syntax error to every other IS test, to AND, OR and NOT, and to " +
+				"BETWEEN, IN and LIKE there; write the whole expression in parentheses, as DEFAULT (1 + 2 IS NOT NULL). " +
+				"It answers operator does not exist to ==, in parentheses too; write =",
+			Comparison:   true,
+			Shift:        true,
+			DistinctFrom: true,
+		},
+		// Measured on PostgreSQL 18: DEFAULT 'now' on a timestamptz
+		// stores the creation time, and 'today' on a date the
+		// creation date.
+		RelativeTimeLiterals: []string{"NOW", "TODAY", "TOMORROW", "YESTERDAY"},
+	}
 }
 
 // postgresSchemas is how PostgreSQL selects schemas and the statements that move

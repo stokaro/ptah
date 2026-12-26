@@ -359,7 +359,11 @@ The edit is real: the file that ran is not the file on disk any more. Treating
 that as a no-op means the migration directory stops describing the database it
 was applied to, and the difference surfaces later as a diff nobody can explain.
 The refusal names the version and both checksums, and `--allow-dirty` is not
-involved.
+involved. `migrate status` refuses the directory with the same message and exits
+`1`, where that binary reports `OK`.
+
+The message ends with the `UPDATE` statements that record the present files. Run
+them only when those files describe what the database ran.
 
 ## A prefix migration inserted below the oldest applied revision
 

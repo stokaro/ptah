@@ -93,6 +93,12 @@ func (r *ParseResult) decline(file, reason string) {
 	})
 }
 
+// declineMigration records that the source tool runs path and the import does not
+// read it. It blocks the import whatever the extension is.
+func (r *ParseResult) declineMigration(file, reason string) {
+	r.Declined = append(r.Declined, DeclinedFile{Path: file, Reason: reason, CarriesSQL: true})
+}
+
 // carriesSQL reports whether a source path could hold migration SQL.
 //
 // The extension is matched case-insensitively on purpose: `.up.SQL` was one of
