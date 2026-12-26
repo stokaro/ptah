@@ -205,16 +205,21 @@ func synthesizeTablePrimaryKeyConstraints(
 }
 
 // keyOutgrowsTheColumnFlag reports whether constraint, a live PRIMARY KEY or
-// UNIQUE, states something the flag on a column cannot: a deferred check,
-// WITHOUT OVERLAPS, an INCLUDE payload, or NULLS NOT DISTINCT. A column's own
-// key is compared as that flag, so such a key is never the column's own. It is
+// UNIQUE, accepts other rows than the key the flag on a column asks for: a
+// deferred check, WITHOUT OVERLAPS, or NULLS NOT DISTINCT. A column's own key
+// is compared as that flag, so such a key is never the column's own. It is
 // compared as a constraint instead, and the difference is planned.
+//
+// An INCLUDE list is no such difference. The key accepts what the column's key
+// accepts, and a column cannot say anything about the columns its key covers,
+// so the live key stays with its list. A constraint of the table states its
+// columns and is compared with them.
 //
 // Both sides of the comparison ask here. Where the live side alone set the key
 // apart, the declared key would be added beside it; where the declared side
 // alone did, the live key would stay as it is and read as synced.
 func keyOutgrowsTheColumnFlag(constraint catalog.Constraint) bool {
-	return constraint.Deferrable || constraint.WithoutOverlaps || len(constraint.IncludeColumns) > 0 ||
+	return constraint.Deferrable || constraint.WithoutOverlaps ||
 		(constraint.NullsDistinct != nil && !*constraint.NullsDistinct)
 }
 

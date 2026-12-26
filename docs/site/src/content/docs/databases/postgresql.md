@@ -977,12 +977,16 @@ table, a second key over the column or a key over more columns that the column
 leads, is compared by its name, so `a int UNIQUE, UNIQUE (a, b)` matches the
 two keys it builds, and a key the file no longer declares is dropped.
 
-A live key that states more than the column does is not the column's key: a key
-that is `DEFERRABLE`, has an `INCLUDE` list or is `NULLS NOT DISTINCT`. A file
-that writes `u int UNIQUE` plans to drop such a key and to add the plain one
-under the same name, before any foreign key that references it. The same holds
-for `id int PRIMARY KEY` and a live primary key that is `DEFERRABLE` or has an
-`INCLUDE` list.
+A live key that accepts other rows than the column asks for is not the column's
+key: a key that is `DEFERRABLE` or `NULLS NOT DISTINCT`. A file that writes `u int
+UNIQUE` plans to drop such a key and to add the plain one under the same name,
+before any foreign key that references it. The same holds for `id int PRIMARY
+KEY` and a live primary key that is `DEFERRABLE`.
+
+An `INCLUDE` list is no such difference. A column cannot say what its key covers,
+so `u int UNIQUE` matches a live `UNIQUE (u) INCLUDE (v)`, and the key stays. To
+change the list, declare the key on the table: `CONSTRAINT t_u_key UNIQUE (u)
+INCLUDE (w)` is compared with its list. An inspected file holds the key that way.
 
 A plan does not see a foreign key that `--exclude` leaves out. When such a key
 references the one the plan replaces, the server refuses the drop:

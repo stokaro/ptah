@@ -31,7 +31,7 @@ type columnKeys struct {
 // comparison leaves it out; every other UNIQUE of the table stays in it and is
 // paired by name. These conditions keep the rest in:
 //
-//   - A UNIQUE that states more than a column's UNIQUE can is not the
+//   - A UNIQUE that accepts other rows than a column's UNIQUE is not the
 //     column's ([keyOutgrowsTheColumnFlag]). PostgreSQL takes a deferrable
 //     key neither for ON CONFLICT nor as the target of a foreign key, so it is
 //     planned for removal and the column's own key is added under its name.

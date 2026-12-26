@@ -215,19 +215,18 @@ func columnKeyPlan(c *qt.C, keys []catalog.Constraint, more schemamodel.Database
 }
 
 // TestCompare_AColumnKeyAgainstALiveKeyThatStatesMore plans the plain key a
-// column declares against a live key of the same name that defers, carries an
-// INCLUDE payload or takes NULLs as equal: none of them is what the column
-// asks for, and PostgreSQL alters none of them in place. A foreign key to the
+// column declares against a live key of the same name that defers or takes NULLs
+// as equal: neither accepts what the column's key accepts, and PostgreSQL alters
+// neither in place. A foreign key to the
 // column follows the new key, since the server refuses one that references a
 // deferrable key.
 func TestCompare_AColumnKeyAgainstALiveKeyThatStatesMore(t *testing.T) {
 	primary := catalog.Constraint{Name: "slots_pkey", TableName: "slots", Type: "PRIMARY KEY", ColumnNames: []string{"id"}, ColumnName: "id"}
 	unique := catalog.Constraint{Name: "slots_pos_key", TableName: "slots", Type: "UNIQUE", ColumnNames: []string{"pos"}, ColumnName: "pos"}
-	deferrable, covering, nullsEqual, coveringPrimary := unique, unique, unique, primary
+	deferrable, nullsEqual, deferrablePrimary := unique, unique, primary
 	deferrable.Deferrable, deferrable.Initially = true, "immediate"
-	covering.IncludeColumns = []string{"r"}
 	nullsEqual.NullsDistinct = new(false)
-	coveringPrimary.IncludeColumns = []string{"r"}
+	deferrablePrimary.Deferrable, deferrablePrimary.Initially = true, "immediate"
 	replacedUnique := []string{
 		`ALTER TABLE "slots" DROP CONSTRAINT IF EXISTS "slots_pos_key"`,
 		"-- Add/modify columns for table: slots\n-- Modify column slots.pos: unique: false -> true\n" +
@@ -246,9 +245,8 @@ func TestCompare_AColumnKeyAgainstALiveKeyThatStatesMore(t *testing.T) {
 		want []string
 	}{
 		{name: "a deferrable UNIQUE", keys: []catalog.Constraint{primary, deferrable}, want: replacedUnique},
-		{name: "a UNIQUE with a payload", keys: []catalog.Constraint{primary, covering}, want: replacedUnique},
 		{name: "a UNIQUE that takes NULLs as equal", keys: []catalog.Constraint{primary, nullsEqual}, want: replacedUnique},
-		{name: "a primary key with a payload", keys: []catalog.Constraint{coveringPrimary, unique}, want: []string{
+		{name: "a deferrable primary key", keys: []catalog.Constraint{deferrablePrimary, unique}, want: []string{
 			`ALTER TABLE "slots" DROP CONSTRAINT IF EXISTS "slots_pkey"`,
 			`ALTER TABLE "slots" ADD PRIMARY KEY ("id")`,
 		}},
@@ -266,16 +264,27 @@ func TestCompare_AColumnKeyAgainstALiveKeyThatStatesMore(t *testing.T) {
 }
 
 // TestCompare_AColumnKeyAgainstItsOwnLiveKey is the control: the keys the
-// server builds for the columns plan nothing.
+// server builds for the columns plan nothing. Nor does a key that covers another
+// column: it accepts the same rows, and a column cannot say what its key covers.
 func TestCompare_AColumnKeyAgainstItsOwnLiveKey(t *testing.T) {
-	c := qt.New(t)
+	for _, test := range []struct {
+		name    string
+		payload []string
+	}{
+		{name: "the plain keys"},
+		{name: "keys that cover another column", payload: []string{"r"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
 
-	plan := columnKeyPlan(c, []catalog.Constraint{
-		{Name: "slots_pkey", TableName: "slots", Type: "PRIMARY KEY", ColumnNames: []string{"id"}, ColumnName: "id"},
-		{Name: "slots_pos_key", TableName: "slots", Type: "UNIQUE", ColumnNames: []string{"pos"}, ColumnName: "pos"},
-	}, schemamodel.Database{})
+			plan := columnKeyPlan(c, []catalog.Constraint{
+				{Name: "slots_pkey", TableName: "slots", Type: "PRIMARY KEY", ColumnNames: []string{"id"}, ColumnName: "id", IncludeColumns: test.payload},
+				{Name: "slots_pos_key", TableName: "slots", Type: "UNIQUE", ColumnNames: []string{"pos"}, ColumnName: "pos", IncludeColumns: test.payload},
+			}, schemamodel.Database{})
 
-	c.Assert(plan, qt.HasLen, 0)
+			c.Assert(plan, qt.HasLen, 0)
+		})
+	}
 }
 
 // TestCompareSchemas_KeyDeferralPairsWithItself compares a document with

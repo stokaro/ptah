@@ -206,6 +206,8 @@ func TestAChangedIndexClauseIsPlannedOnceE2E(t *testing.T) {
 			want: "CREATE INDEX i ON public.t USING btree (a)"},
 		{name: "another collation", from: `CREATE INDEX i ON t (a COLLATE "C" DESC);`, to: `CREATE INDEX i ON t (a COLLATE "POSIX" DESC);`,
 			want: `CREATE INDEX i ON public.t USING btree (a COLLATE "POSIX" DESC)`},
+		{name: "the list of a key of the table", from: "ALTER TABLE t ADD CONSTRAINT i UNIQUE (a) INCLUDE (b);", to: "ALTER TABLE t ADD CONSTRAINT i UNIQUE (a) INCLUDE (id);",
+			want: "CREATE UNIQUE INDEX i ON public.t USING btree (a) INCLUDE (id)"},
 		{name: "a storage parameter", from: "CREATE INDEX i ON t (a) WITH (fillfactor = 70);", to: "CREATE INDEX i ON t (a) WITH (fillfactor = 80);",
 			want: "CREATE INDEX i ON public.t USING btree (a) WITH (fillfactor='80')"},
 		{name: "a storage parameter taken out", from: "CREATE INDEX i ON t (a) WITH (fillfactor = 70);", to: "CREATE INDEX i ON t (a);",
