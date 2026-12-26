@@ -48,6 +48,8 @@ func TestAnalyzeWithPolicy_RefusesATableOutsideTheConnectionsSchema(t *testing.T
 	for _, test := range []struct{ name, dialect, schema, sql, want string }{
 		{"the default schema", "postgres", "app",
 			"CREATE TABLE users (id int); INSERT INTO users SELECT * FROM public.users; TRUNCATE public.users;", "destructive/truncate-table"},
+		{"the default schema in a block", "postgres", "app",
+			"CREATE TABLE users (id int); DO $$ BEGIN TRUNCATE public.users; END $$;", "destructive/truncate-table"},
 		{"the schema of the connection", "postgres", "app", "CREATE TABLE public.y (id int); TRUNCATE y;", "destructive/truncate-table"},
 		{"a function of the default schema", "postgres", "app",
 			"DROP FUNCTION public.f(); CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1';", "destructive/drop-object"},

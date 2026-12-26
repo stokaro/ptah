@@ -48,7 +48,7 @@ func TestSessionsOf_OneTable(t *testing.T) {
 			"SELECT 1; DO $$ BEGIN PERFORM set_config('app.tenant', '1', true); END $$", "public.users"},
 		{"a new schema, both bare", "postgres", "", "users", "SELECT 1; CREATE SCHEMA app", "users"},
 		{"a new schema on SQL Server", "sqlserver", "", "users", "SELECT 1;\nGO\nCREATE SCHEMA app;", "dbo.users"},
-		{"a transaction that ends behind no change", "postgres", "", "users", "SELECT 1; COMMIT", "public.users"},
+		{"a transaction that ends behind no change", "postgres", "", "public.users", "SELECT 1; COMMIT", "users"},
 		{"a database an EXEC selects for its own text", "sqlserver", "", "dbo.users", "SELECT 1;\nEXEC('USE arch; SELECT 1');\nSELECT 2;", "dbo.users"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

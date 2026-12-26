@@ -453,12 +453,30 @@ exempt, and neither is a table that got the rows of another one, by `ATTACH
 PARTITION`, `INHERIT` or the `UNION` of a MySQL `MERGE` table. A temporary table,
 SQL Server's `#t` and a table variable are never reported.
 
-The names are compared as the engine folds them. A name without a schema is a name
-in the default schema: `users` is `public.users` on PostgreSQL, CockroachDB and
-YugabyteDB, `dbo.users` on SQL Server and `main.users` on SQLite. On another engine,
-and behind a `SET search_path` or a `USE`, it is no known schema, so
-`CREATE TABLE app.t` does not exempt `TRUNCATE t`. Write the name the same way in both
-statements.
+The names are compared as the engine folds them, in the schema and the database
+the session is in. A name without a schema is a name in the default schema: `users`
+is `public.users` on PostgreSQL, CockroachDB and YugabyteDB, `dbo.users` on SQL
+Server and `main.users` on SQLite. `ptah migrations up` takes the schema of its
+connection instead: with `search_path=app` in the URL, `users` is `app.users`. On
+another engine a name without a schema equals only the same name without one, so
+`CREATE TABLE app.t` does not exempt `TRUNCATE t`.
+
+A statement that moves the session starts a place of its own, and a name in one
+place does not match a name in another:
+
+- `SET search_path`, `SET ROLE`, `RESET ALL` or `DISCARD ALL` moves a name without
+  a schema. So does `EXECUTE AS` on SQL Server and `USE` on MySQL.
+- `USE` on SQL Server or CockroachDB also moves a name with a schema:
+  `dbo.users` before it and behind it are two tables.
+- The same `SET search_path TO app` or `USE app` written again leads back to the
+  same place.
+- In a file that creates, renames or drops a schema on PostgreSQL, CockroachDB or
+  YugabyteDB, `users` does not match `public.users`, since the new schema may stand
+  in front of `public` in the search path.
+
+`ptah migrations up` also follows the session from one pending file to the next.
+Where a drop is refused because of a place, write both statements behind the same
+`USE` or `SET search_path`, with the name spelled the same way.
 
 The rating of a plan reads both kinds too, but not for a table: it calls a removal
 from a table destructive also where the plan makes the table.

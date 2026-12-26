@@ -3,6 +3,7 @@
 package migrateup_test
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/url"
@@ -26,6 +27,8 @@ type removal struct {
 	name string
 	// setup creates the table and fills it.
 	setup []string
+	// first is a migration the run applies in front of up, where there is one.
+	first string
 	// up is the migration, and args are further arguments of the run.
 	up   string
 	args []string
@@ -67,15 +70,18 @@ func refuseThenAllow(c *qt.C, dbURL string, row removal) {
 	}
 	c.Assert(held(), qt.Equals, row.before)
 	dir := c.TempDir()
-	writeLintGateMigration(c, dir, "0000000001_step.up.sql", named(row.up))
-	writeLintGateMigration(c, dir, "0000000001_step.down.sql", "SELECT 1;\n")
+	const nothing = "SELECT 1;\n"
+	writeLintGateMigration(c, dir, "0000000001_first.up.sql", named(cmp.Or(row.first, nothing)))
+	writeLintGateMigration(c, dir, "0000000001_first.down.sql", nothing)
+	writeLintGateMigration(c, dir, "0000000002_step.up.sql", named(row.up))
+	writeLintGateMigration(c, dir, "0000000002_step.down.sql", nothing)
 	args := append([]string{"migrations", "up", "--db-url", dbURL, "--migrations-dir", dir, "--migrations-table", revisions}, row.args...)
 
 	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, args...)
 
 	c.Assert(refused.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
 	c.Assert(refused.Stderr, qt.Contains, "pending migrations contain destructive statements")
-	c.Assert(refused.Stderr, qt.Contains, "0000000001_step.up.sql:"+row.finding+" error: ")
+	c.Assert(refused.Stderr, qt.Contains, "0000000002_step.up.sql:"+row.finding+" error: ")
 	c.Assert(held(), qt.Equals, row.before)
 
 	allowed := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, append(args, "--allow-destructive")...)
@@ -161,6 +167,14 @@ func TestMigrateUp_RefusesARemovalOnPostgreSQL(t *testing.T) {
 			held:      "SELECT count(*) FROM pg_proc WHERE proname = '{table}_f' AND pronamespace = 'public'::regnamespace",
 			up:        "DROP FUNCTION {table}_f();\nCREATE FUNCTION {table}_s.{table}_f() RETURNS int LANGUAGE sql AS 'SELECT 1';",
 			leftovers: []string{"DROP SCHEMA {table}_s CASCADE", "DROP FUNCTION {table}_f()"}},
+		{name: "a table beside one of an earlier search path", held: countRows, before: 2, finding: "4 destructive/truncate-table",
+			setup:     append([]string{"CREATE SCHEMA {table}_s"}, filled...),
+			up:        "SET search_path TO {table}_s;\nCREATE TABLE {table} (id INT);\nRESET ALL;\nTRUNCATE {table};",
+			leftovers: []string{"DROP SCHEMA {table}_s CASCADE"}},
+		{name: "a table beside one of the search path of an earlier file", held: countRows, before: 2, finding: "2 destructive/truncate-table",
+			setup: append([]string{"CREATE SCHEMA {table}_s"}, filled...), first: "SET search_path TO {table}_s;",
+			up:        "CREATE TABLE {table} (id INT);\nTRUNCATE public.{table};",
+			leftovers: []string{"DROP SCHEMA {table}_s CASCADE"}},
 		{name: "a child of a new table", setup: filled, held: countRows, before: 2, finding: "3 destructive/truncate-table",
 			up:        "CREATE TABLE {table}_p (id INT, note VARCHAR(20));\nALTER TABLE {table} INHERIT {table}_p;\nTRUNCATE {table}_p;",
 			leftovers: []string{"DROP TABLE {table}_p CASCADE"}},
@@ -168,6 +182,38 @@ func TestMigrateUp_RefusesARemovalOnPostgreSQL(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 			refuseThenAllow(c, dbtarget.URL(c, dbtarget.PostgreSQL), row)
+		})
+	}
+}
+
+// TestMigrateUp_RefusesARemovalBesideTheSchemaOfTheURL names a schema in the
+// search_path of the address, so a table written without a schema is one of that
+// schema and not of public.
+func TestMigrateUp_RefusesARemovalBesideTheSchemaOfTheURL(t *testing.T) {
+	for _, row := range []removal{
+		{name: "a table of public", held: "SELECT count(*) FROM public.{table}", before: 2, finding: "3 destructive/truncate-table",
+			setup: []string{"CREATE TABLE public.{table} (id INT, note VARCHAR(20))", "INSERT INTO public.{table} VALUES (1, 'a'), (2, 'b')"},
+			up: "CREATE TABLE {table} (LIKE public.{table});\nINSERT INTO {table} SELECT * FROM public.{table};\n" +
+				"TRUNCATE public.{table};",
+			leftovers: []string{"DROP TABLE public.{table}"}},
+		{name: "a table of the schema", held: countRows, before: 2, finding: "2 destructive/truncate-table", setup: filled,
+			up:        "CREATE TABLE public.{table} (id INT);\nTRUNCATE {table};",
+			leftovers: []string{"DROP TABLE public.{table}"}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			dbURL := dbtarget.URL(c, dbtarget.PostgreSQL)
+			schema := fmt.Sprintf("removal_path_%d", time.Now().UnixNano())
+			conn, err := dbschema.ConnectToDatabase(c.Context(), dbURL)
+			c.Assert(err, qt.IsNil)
+			_, err = conn.ExecContext(c.Context(), "CREATE SCHEMA "+schema)
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(func() {
+				_, _ = conn.ExecContext(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
+				dbschema.CloseAndWarn(conn)
+			})
+
+			refuseThenAllow(c, withQuery(c, dbURL, "search_path", schema), row)
 		})
 	}
 }
@@ -329,12 +375,35 @@ func TestMigrateUp_RefusesARemovalOnSQLServer(t *testing.T) {
 			setup:     append([]string{"CREATE SCHEMA {table}_s"}, filled...),
 			up:        "SELECT * INTO {table}_s.{table} FROM {table};\nTRUNCATE TABLE {table};",
 			leftovers: []string{"DROP TABLE {table}_s.{table}", "DROP SCHEMA {table}_s"}},
+		{name: "a table beside one an EXEC makes in another database", setup: filled, held: countRows, before: 2, finding: "2 destructive/truncate-table",
+			up:        "EXEC('USE tempdb; CREATE TABLE dbo.{table} (id INT)');\nTRUNCATE TABLE dbo.{table};",
+			leftovers: []string{"DROP TABLE tempdb.dbo.{table}"}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 			refuseThenAllow(c, dbtarget.URL(c, dbtarget.SQLServer), row)
 		})
 	}
+}
+
+// TestMigrateUp_RefusesARemovalBehindUSE copies a table to another database of
+// a SQL Server, comes back and empties the table: dbo.<table> is a table of
+// each of the two.
+func TestMigrateUp_RefusesARemovalBehindUSE(t *testing.T) {
+	c := qt.New(t)
+	dbURL := dbtarget.URL(c, dbtarget.SQLServer)
+	conn, err := dbschema.ConnectToDatabase(c.Context(), dbURL)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
+	var database string
+	c.Assert(conn.QueryRowContext(c.Context(), "SELECT DB_NAME()").Scan(&database), qt.IsNil)
+
+	refuseThenAllow(c, dbURL, removal{
+		setup: filled, held: countRows, before: 2, finding: "4 destructive/truncate-table",
+		up: "USE tempdb;\nSELECT * INTO dbo.{table} FROM [" + database + "].dbo.{table};\nUSE [" + database + "];\n" +
+			"TRUNCATE TABLE dbo.{table};",
+		leftovers: []string{"DROP TABLE tempdb.dbo.{table}"},
+	})
 }
 
 // TestMigrateUp_RefusesARemovalOnOracle covers the column forms that name no
