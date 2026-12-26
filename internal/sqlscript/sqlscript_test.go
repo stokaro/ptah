@@ -109,6 +109,67 @@ func TestTerminator_EndsTheStatement(t *testing.T) {
 	}
 }
 
+// TestTerminated closes the last statement of a text an author wrote, and
+// changes nothing where the text already closes it or runs nothing.
+func TestTerminated(t *testing.T) {
+	tests := []struct {
+		name    string
+		dialect string
+		text    string
+		want    string
+	}{
+		{name: "an open statement", text: "CREATE TABLE a (id int)", want: "CREATE TABLE a (id int);"},
+		{name: "line breaks after an open statement", text: "CREATE TABLE a (id int)\n\n", want: "CREATE TABLE a (id int);"},
+		{name: "a closed statement", text: "CREATE TABLE a (id int);", want: "CREATE TABLE a (id int);"},
+		{name: "a closed statement and a comment", text: "SELECT 1; -- one", want: "SELECT 1; -- one"},
+		{name: "an open statement and a line comment", text: "SELECT 1 -- one;", want: "SELECT 1 -- one;\n;"},
+		{name: "an open statement and a block comment", text: "SELECT 1 /* one; */", want: "SELECT 1 /* one; */;"},
+		{name: "a semicolon inside the last string", text: "INSERT INTO a VALUES (';')", want: "INSERT INTO a VALUES (';');"},
+		{name: "a comment marker inside the last string", text: "SELECT '-- one'", want: "SELECT '-- one';"},
+		{name: "only the last of two is open", text: "SELECT 1;\nSELECT 2", want: "SELECT 1;\nSELECT 2;"},
+		{name: "comments alone", text: "-- nothing to run", want: "-- nothing to run"},
+		{name: "a hash comment alone and no dialect", text: "# nothing to run\n", want: "# nothing to run\n"},
+		{name: "a batch separator", dialect: "sqlserver", text: "SELECT 1\nGO", want: "SELECT 1\nGO"},
+		{name: "a repeated batch", dialect: "sqlserver", text: "SELECT 1\ngo 2 -- twice", want: "SELECT 1\ngo 2 -- twice"},
+		{name: "a statement after a batch separator", dialect: "sqlserver", text: "SELECT 1\nGO\nSELECT 2", want: "SELECT 1\nGO\nSELECT 2;"},
+		{name: "a batch separator and no dialect", text: "SELECT 1\nGO", want: "SELECT 1\nGO"},
+		{name: "a separator word that is an alias", dialect: "sqlserver", text: "SELECT 1 AS GO", want: "SELECT 1 AS GO;"},
+		{name: "a separator line of another engine", dialect: "postgres", text: "SELECT 1\nGO", want: "SELECT 1\nGO;"},
+		{name: "a terminator line", dialect: "oracle", text: "BEGIN p; END;\n/", want: "BEGIN p; END;\n/"},
+		{name: "a terminator line and no dialect", text: "SELECT 1 FROM dual\n/\n", want: "SELECT 1 FROM dual\n/\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlscript.Terminated(test.dialect, test.text), qt.Equals, test.want)
+		})
+	}
+}
+
+// TestSeparated ends the batch as well as the statement on SQL Server, once:
+// a text whose last line is a batch separator takes no second one.
+func TestSeparated(t *testing.T) {
+	tests := []struct {
+		name    string
+		dialect string
+		text    string
+		want    string
+	}{
+		{name: "PostgreSQL", dialect: "postgres", text: "SELECT 1", want: "SELECT 1;"},
+		{name: "no dialect", text: "SELECT 1", want: "SELECT 1;"},
+		{name: "SQL Server", dialect: "sqlserver", text: "SELECT 1", want: "SELECT 1;\nGO"},
+		{name: "SQL Server with a semicolon", dialect: "sqlserver", text: "SELECT 1;", want: "SELECT 1;\nGO"},
+		{name: "SQL Server with a separator", dialect: "sqlserver", text: "SELECT 1\nGO", want: "SELECT 1\nGO"},
+		{name: "a SQL Server note", dialect: "sqlserver", text: "-- nothing to run", want: "-- nothing to run"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlscript.Separated(test.dialect, test.text), qt.Equals, test.want)
+		})
+	}
+}
+
 // TestBatchEnd ends the batch after an executable SQL Server statement, and
 // nowhere else: not after a note, which runs nothing, and not on a dialect
 // whose scripts have no batches.

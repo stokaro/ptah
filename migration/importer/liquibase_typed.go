@@ -61,6 +61,8 @@ type liquibaseConverted struct {
 	down string
 	// reversible reports that down could be derived from the change alone.
 	reversible bool
+	// carried reports that up is SQL the author wrote rather than a rendering.
+	carried bool
 }
 
 // liquibaseConverter converts the changes of one changelog file.
@@ -145,7 +147,7 @@ func (c *liquibaseConverter) sql(change liquibaseChange) (liquibaseConverted, er
 	if text == "" {
 		text = strings.TrimSpace(change.attrs["sql"])
 	}
-	return liquibaseConverted{up: text}, nil
+	return liquibaseConverted{up: text, carried: true}, nil
 }
 
 // sqlFile reads the statements of the file a `sqlFile` change names.
@@ -188,7 +190,7 @@ func (c *liquibaseConverter) sqlFile(change liquibaseChange) (liquibaseConverted
 		return liquibaseConverted{}, fmt.Errorf("%s names %q, which %w", change.display, name, err)
 	}
 	c.consumed = append(c.consumed, resolved)
-	return liquibaseConverted{up: strings.TrimSpace(string(content))}, nil
+	return liquibaseConverted{up: strings.TrimSpace(string(content)), carried: true}, nil
 }
 
 // ------------------------------------------------------------------ tables
@@ -304,21 +306,32 @@ func (c *liquibaseConverter) renameTable(change liquibaseChange) (liquibaseConve
 		return liquibaseConverted{}, err
 	}
 	schema := change.attrs["schemaName"]
-	up, err := c.render(&ast.AlterTableNode{
-		Name:       liquibaseQualify(schema, oldName),
-		Operations: []ast.AlterOperation{&ast.RenameTableOperation{NewName: newName}},
-	})
+	up, err := c.render(liquibaseTableRename(c.dialect, schema, oldName, newName))
 	if err != nil {
 		return liquibaseConverted{}, err
 	}
-	down, err := c.render(&ast.AlterTableNode{
-		Name:       liquibaseQualify(schema, newName),
-		Operations: []ast.AlterOperation{&ast.RenameTableOperation{NewName: oldName}},
-	})
+	down, err := c.render(liquibaseTableRename(c.dialect, schema, newName, oldName))
 	if err != nil {
 		return liquibaseConverted{}, err
 	}
 	return liquibaseConverted{up: up, down: down, reversible: true}, nil
+}
+
+// liquibaseTableRename renames a table that stays in its schema.
+//
+// Where a schema is a database, as on MySQL, the server puts a bare new name
+// into the database the session uses, which moves the table out of the one the
+// changelog names. The new name carries the schema there. PostgreSQL and SQL
+// Server keep the table in its schema and take a bare name only.
+func liquibaseTableRename(dialect, schema, from, to string) *ast.AlterTableNode {
+	target := to
+	if described, _ := platform.Lookup(dialect); described.SchemaIsDatabase {
+		target = liquibaseQualify(schema, to)
+	}
+	return &ast.AlterTableNode{
+		Name:       liquibaseQualify(schema, from),
+		Operations: []ast.AlterOperation{&ast.RenameTableOperation{NewName: target}},
+	}
 }
 
 // ----------------------------------------------------------------- columns
@@ -478,17 +491,17 @@ func (c *liquibaseConverter) column(
 	if err != nil {
 		return nil, declared, err
 	}
-	columnType, err := liquibaseColumnType(declaredType)
+	columnType, err := liquibaseColumnType(c.dialect, declaredType)
 	if err != nil {
 		return nil, declared, fmt.Errorf("%s %s: %w", change.display, name, err)
 	}
-	column := &ast.ColumnNode{Name: name, Type: columnType, Nullable: true, Comment: change.attrs["remarks"]}
+	column := &ast.ColumnNode{Name: name, Type: columnType.sql, Nullable: true, Comment: change.attrs["remarks"]}
 
 	autoIncrement, err := change.flag("autoIncrement")
 	if err != nil {
 		return nil, declared, err
 	}
-	if autoIncrement {
+	if autoIncrement || columnType.autoIncrement {
 		column.AutoInc = true
 		// Liquibase writes an identity column for autoIncrement on the
 		// PostgreSQL family, and it is the only spelling this renderer has
@@ -497,7 +510,7 @@ func (c *liquibaseConverter) column(
 			column.IdentityGeneration = "BY_DEFAULT"
 		}
 	}
-	if column.Default, err = liquibaseColumnDefault(change); err != nil {
+	if column.Default, err = liquibaseColumnDefault(c.dialect, columnType.standard, change); err != nil {
 		return nil, declared, err
 	}
 
@@ -556,56 +569,6 @@ func liquibaseApplyConstraints(
 	}
 	declared.foreignKey, err = liquibaseColumnForeignKey(constraints, column.Name)
 	return declared, err
-}
-
-// liquibaseColumnType reduces a Liquibase column type to SQL.
-//
-// The type is kept as the author wrote it and the dialect renderer
-// canonicalizes it, which is the path every declared type in Ptah takes.
-// `java.sql.Types.VARCHAR(255)` is Liquibase's JDBC spelling of the same type
-// and loses its prefix. A property reference never reaches it: the changeset
-// holding one is refused before any change converts.
-func liquibaseColumnType(declared string) (string, error) {
-	columnType := strings.TrimSpace(declared)
-	if rest, ok := strings.CutPrefix(columnType, "java.sql.Types."); ok {
-		columnType = rest
-	}
-	if columnType == "" {
-		return "", fmt.Errorf("type %q is empty", declared)
-	}
-	return columnType, nil
-}
-
-// liquibaseColumnDefault reads the one default a column may declare.
-func liquibaseColumnDefault(change liquibaseChange) (*ast.DefaultValue, error) {
-	var set []string
-	for _, key := range []string{
-		"defaultValue", "defaultValueNumeric", "defaultValueBoolean", "defaultValueDate", "defaultValueComputed",
-	} {
-		if _, ok := change.attrs[key]; ok {
-			set = append(set, key)
-		}
-	}
-	switch {
-	case len(set) == 0:
-		return nil, nil
-	case len(set) > 1:
-		return nil, fmt.Errorf("%s %s declares more than one default (%s)",
-			change.display, change.attrs["name"], strings.Join(set, ", "))
-	}
-	value := change.attrs[set[0]]
-	switch set[0] {
-	case "defaultValueComputed":
-		return &ast.DefaultValue{Expression: value}, nil
-	case "defaultValueBoolean":
-		flag, err := liquibaseBool(change.display, set[0], value)
-		if err != nil {
-			return nil, err
-		}
-		return &ast.DefaultValue{Value: fmt.Sprint(flag), ValueSet: true}, nil
-	default:
-		return &ast.DefaultValue{Value: value, ValueSet: true}, nil
-	}
 }
 
 // liquibaseColumnForeignKey reads a reference declared on a column.

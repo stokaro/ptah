@@ -13,6 +13,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/embedbackend"
 	"ptah.run/internal/embedgen"
 	"ptah.run/internal/embedpg"
 )
@@ -129,7 +130,7 @@ func TestEmbedPGResolveRelationLive(t *testing.T) {
 		c.Assert(err, qt.IsNil)
 		count, err := embedpg.CountRows(ctx, db, embedgen.Spec{Source: embedgen.Source{
 			Schema: " relident_one", Table: "relident", KeyFields: []string{"id"}, InputFields: []string{"id"},
-		}})
+		}}, embedbackend.MeasureOptions{})
 		c.Assert(err, qt.IsNil)
 		c.Assert(count, qt.Equals, int64(2))
 	})

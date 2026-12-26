@@ -20,6 +20,11 @@ import (
 // policies and identity imports; and YDB's database-root paths and index
 // methods. The rows are keyed by the constants those switches compared with,
 // so a descriptor that drifts from the switch it replaced fails here by name.
+// No switch preceded PortableTypes, and
+// TestDescriptors_PortableTypesLeaveOutWhatTheEngineLacks reads them. None
+// preceded CurrentTimeWords and DefaultOnUpdate either; the first are the words
+// Liquibase 5.0.4 leaves without quotes, and only the MySQL family has a column's
+// ON UPDATE.
 func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 	// The PostgreSQL family and Oracle name a sequence in GRANT as they name
 	// a table, measured on PostgreSQL 19, CockroachDB v26.4.1, YugabyteDB
@@ -53,6 +58,7 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 		SerialForeignKeyType: "INT",
 		RowFormatProperty:    true,
 		ConstraintComments:   true,
+		DefaultOnUpdate:      true,
 	}
 	want := map[string]descriptor.Conversion{
 		platform.Postgres:    postgres,
@@ -61,9 +67,12 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 		platform.MySQL:       mysqlFamily,
 		platform.MariaDB:     mysqlFamily,
 		platform.ClickHouse:  {RowPolicyOwned: true},
-		platform.SQLite:      {},
+		platform.SQLite:      {CurrentTimeWords: []string{"CURRENT_TIMESTAMP"}},
 		platform.SQLServer:   {PrimaryKeyNames: true},
-		platform.Oracle:      {SequenceGrantsByName: true},
+		platform.Oracle: {
+			SequenceGrantsByName: true,
+			CurrentTimeWords:     []string{"CURRENT_TIMESTAMP", "SYSDATE", "SYSTIMESTAMP"},
+		},
 	}
 
 	described := builtindialects.Descriptors()
@@ -75,7 +84,9 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 			c := qt.New(t)
 			expected, found := want[dialect.Name]
 			c.Assert(found, qt.IsTrue)
-			c.Assert(dialect.Conversion, qt.DeepEquals, expected)
+			conversion := dialect.Conversion
+			conversion.PortableTypes = nil
+			c.Assert(conversion, qt.DeepEquals, expected)
 		})
 	}
 }

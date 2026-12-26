@@ -31,6 +31,8 @@ type options struct {
 	serverVersion string
 	liquibaseDBMS string
 	repeatables   string
+
+	flywayNoPlaceholders bool
 }
 
 // NewMigrationsImportCommand returns the migrations import command.
@@ -80,8 +82,14 @@ one whose dbms does select it imports.
 
 A source migration with no rollback file gets a placeholder down migration. A
 Flyway repeatable (R__) migration is imported as a one-time migration ordered
-after the versioned ones, since Ptah has no repeatable concept. The command
-refuses to overwrite an existing migration file in the output directory.
+after the versioned ones; --repeatables on-change keeps it repeatable. A Flyway
+migration with a placeholder such as ${schema} is refused by name, because its
+value is in the Flyway configuration and not in the file. For a project that sets
+placeholderReplacement to false, --flyway-no-placeholders imports the text as it
+is.
+
+The command refuses to overwrite an existing migration file in the output
+directory, and refuses a directory whose files do not match its ptah.sum.
 
 Every file under the source directory is accounted for: it is converted, or it
 is named on stderr with the reason it was not. An import that declined anything
@@ -106,6 +114,8 @@ for each file they leave behind.`,
 	flags.BoolVar(&opts.allowPartial, "allow-partial", false, "Import and write ptah.sum even though some source files were not converted")
 	flags.StringVar(&opts.dialect, "dialect", "", "Target dialect Liquibase typed changes such as createTable are rendered for (Liquibase sources only)")
 	flags.StringVar(&opts.liquibaseDBMS, "liquibase-dbms", "", "Liquibase's name for the database the history ran on, such as postgresql; changesets and changes whose dbms does not select it are left out (Liquibase sources only)")
+	flags.BoolVar(&opts.flywayNoPlaceholders, "flyway-no-placeholders", false,
+		"Import ${name} in a Flyway migration as plain text, for a project that sets placeholderReplacement to false (Flyway sources only)")
 	flags.StringVar(&opts.repeatables, "repeatables", string(importer.RepeatablesOnce),
 		"What a source repeatable migration becomes: once, a one-time migration run after the versioned ones, "+
 			"or on-change, a Ptah repeatable migration that runs again whenever its content changes")
@@ -134,10 +144,10 @@ func runImport(cmd *cobra.Command, opts *options) error {
 	if opts.serverVersion != "" && opts.dialect == "" {
 		return cmdutil.Fail(cmd, fmt.Errorf("--%s requires --dialect", serverversion.FlagName))
 	}
-	// The dialect and the Liquibase database name belong to the parser, so a
-	// detected one is resolved here rather than inside Import; each option then
-	// refuses a source tool it does not apply to.
-	if parser == nil && (opts.dialect != "" || opts.liquibaseDBMS != "") {
+	// The dialect, the Liquibase database name and the Flyway placeholder option
+	// belong to the parser, so a detected one is resolved here rather than inside
+	// Import; each option then refuses a source tool it does not apply to.
+	if parser == nil && (opts.dialect != "" || opts.liquibaseDBMS != "" || opts.flywayNoPlaceholders) {
 		detected, err := importer.DetectParser(source)
 		if err != nil {
 			return cmdutil.Fail(cmd, err)
@@ -157,6 +167,13 @@ func runImport(cmd *cobra.Command, opts *options) error {
 			return cmdutil.Fail(cmd, fmt.Errorf("--liquibase-dbms: %w", err))
 		}
 		parser = selecting
+	}
+	if opts.flywayNoPlaceholders {
+		literal, err := importer.WithoutFlywayPlaceholders(parser)
+		if err != nil {
+			return cmdutil.Fail(cmd, fmt.Errorf("--flyway-no-placeholders: %w", err))
+		}
+		parser = literal
 	}
 
 	result, err := importer.Import(cmd.Context(), source, parser, opts.migrationsDir, importer.Options{

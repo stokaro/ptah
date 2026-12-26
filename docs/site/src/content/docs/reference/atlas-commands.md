@@ -150,10 +150,11 @@ A statement takes its values through `args`, one element per placeholder, in
 the order written. The SQL uses the driver's own placeholder: `?` on SQLite and
 the MySQL family, `$1` on the PostgreSQL family, and `$p1` on YDB.
 
-A constant binds as its own type. A whole number binds as a 64-bit integer, any
-other number as a float, a string as a string, and `true` or `false` as a
-boolean. An engine that types its parameters, such as YDB, refuses a number
-bound as text.
+A constant binds as its own type. A whole number binds as a 64-bit integer,
+signed or unsigned, any other number as a float, a string as a string, and
+`true` or `false` as a boolean. A constant that none of these holds exactly,
+such as `12345678901234567.0001`, is refused. An engine that types its
+parameters, such as YDB, refuses a number bound as text.
 
 What an element may read depends on where it is written:
 
@@ -166,6 +167,35 @@ What an element may read depends on where it is written:
 A list fills no placeholder by itself, so bind the page through `jsonencode`
 and read it in SQL, as SQLite's `json_each` does. `length` counts it. These are
 the only two functions an element may call.
+
+An element that only names a column, such as `cursor.id` or
+`iterator.keyset.batch[0].id`, binds the value the database returned, so it
+compares equal to the row it was read from. A number or a boolean in a column
+declared `string` binds as its text, so that it also fits a text column. It
+stays a number on SQLite and on an engine a provider serves, and for a MySQL or
+MariaDB `BIT`.
+
+Each page is read in a transaction of its own, which commits only when the page
+can be bound. An iterator query that writes, such as `DELETE ... RETURNING`,
+runs once per page, and a page that stops the loop keeps its rows. On
+PostgreSQL, a `CALL` or a `DO` runs outside that transaction, since either can
+commit.
+
+Any other element computes its value from the declared types. The loop stops
+before the body runs when such an element reads a value the computation would
+change:
+
+- text that is not in Unicode Normalization Form C, or bytes that are not UTF-8;
+- a number with more digits than an expression keeps, NaN, or an infinity;
+- a result that no integer or float holds exactly, computed from a decimal that
+  a float does not hold.
+
+On SQLite, a date or time column is bound as the text it stores. To do that,
+the loop reads a page with such a column a second time. A query it cannot read
+twice, such as one that writes or holds more than one statement, has to select
+the column with `CAST(... AS TEXT)` to bind it. On Oracle, a time value is
+bound as a `DATE` or a `TIMESTAMP` as its column is, and an interval is
+refused.
 
 ```hcl
 script "loop" "mark" {
@@ -309,9 +339,10 @@ it, so a golang-migrate file is `2_b.up.sql` in `--format` output and in the
 out-of-order refusal.
 
 The positional amount is a base-10 integer of at least `1`, and `--baseline`
-names a file by the exact version its name spells; both are refused with the
-pinned community binary's lines, such as `cannot apply '0' migration files` and
-`baseline version "01" not found`.
+names a file by the version its name spells or by the number of that version. Both
+are refused with the pinned community binary's lines, such as
+`cannot apply '0' migration files` and `baseline version "7" not found`. The second
+one goes on with the versions the directory holds.
 
 Honors the `-- atlas:checkpoint` file directive: a fresh database applies
 only the latest checkpoint plus post-checkpoint migrations, and a database
@@ -590,6 +621,10 @@ Each layout covers a different set of source files, matching Atlas:
 | `atlas`, `goose`, `liquibase`, `dbmate` | every top-level `*.sql`, ordered by name |
 | `golang-migrate` | every top-level `*.up.sql`. The down file of a pair is not covered, so editing it is invisible to `validate` |
 | `flyway` | the whole tree: `V` and `B` files, then `R` repeatables last. `U` undo files are dropped, and everything at or below the highest baseline is squashed |
+
+A file outside this set that the source tool runs, such as `2_b.up.pgsql` for
+golang-migrate, refuses `migrate apply`, `status`, `lint` and `import`; see
+[the list of such files](../../atlas/migrate-commands/#a-file-the-source-tool-runs-and-atlassum-does-not-cover).
 
 Format names are matched exactly, so `GOOSE` and `" goose "` are unknown
 formats rather than `goose`. A directory with nothing for the layout to cover —

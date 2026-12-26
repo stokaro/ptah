@@ -15,6 +15,7 @@
 package atlasmigrateimport
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -26,17 +27,22 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
+	"time"
 
 	"ptah.run/atlascompat"
+	"ptah.run/internal/atlastxmode"
+	"ptah.run/internal/dbmatesql"
 	"ptah.run/internal/fileurl"
+	"ptah.run/internal/flywayfile"
 	"ptah.run/internal/fsnapshot"
+	"ptah.run/internal/goosesql"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/liquibaserun"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/sqlscript"
 	"ptah.run/migration/importer"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
@@ -75,10 +81,16 @@ type Result struct {
 	// to learn their undo scripts stayed behind (stokaro/ptah#3116,
 	// stokaro/ptah#3753).
 	DroppedRollbacks []DroppedRollback
+	// LeftOutFiles names each SQL file of the source that the import does not take
+	// for a migration, in the order of the source tree.
+	LeftOutFiles []LeftOutFile
 	// SkippedChangesets are the Liquibase changesets left out because their
 	// `ignore` is true. Liquibase never runs or records such a changeset, so
 	// leaving it out keeps the history; the caller still names each one.
 	SkippedChangesets []importer.SkippedChangeset
+	// RenumberedVersions names each source version the import wrote with another
+	// spelling, in the order the migrations run.
+	RenumberedVersions []RenumberedVersion
 }
 
 type localDirURL struct {
@@ -100,6 +112,17 @@ type Entry struct {
 	// sets both.
 	Source     string
 	SourceData []byte
+	// Written is the up SQL as the source file writes it, where the conversion
+	// changes or adds a line: the semicolon a Goose block or a dbmate section
+	// ends without, the dollar signs of a Goose ENVSUB section, and the Atlas
+	// directive that stands for a source option. It is nil where Data is that
+	// text.
+	//
+	// A revision row of a directory applied in place holds the checksum of this
+	// text ([Loaded.RevisionSources]), so what the row vouches for is the file,
+	// and a conversion that learns a construct leaves every recorded history
+	// valid.
+	Written *string
 }
 
 // DroppedRollback is one rollback an import into the Atlas single-file layout
@@ -131,6 +154,12 @@ type Loaded struct {
 	// DroppedRollbacks are the rollbacks the entries do not carry. Only the
 	// import reports them, so only it fills this.
 	DroppedRollbacks []DroppedRollback
+	// LeftOutFiles are the SQL files that became no entry. Only the import
+	// reports them, so only it fills this.
+	LeftOutFiles []LeftOutFile
+	// RenumberedVersions are the source versions the entries spell in another
+	// way. Only the import names files anew, so only it fills this.
+	RenumberedVersions []RenumberedVersion
 }
 
 // RenamedSources maps the name of each converted entry to the file it was
@@ -150,6 +179,55 @@ func (l *Loaded) RenamedSources() map[string]string {
 		renamed[entry.Name] = entry.Source
 	}
 	return renamed
+}
+
+// RevisionSources maps the version of each entry the conversion changed to the up
+// SQL its source file writes, which is what a revision row of the directory holds
+// the checksum of.
+func (l *Loaded) RevisionSources() (map[int64]string, error) {
+	sources := make(map[int64]string)
+	err := l.eachVersion(func(version int64, entry Entry) {
+		if entry.Written != nil {
+			sources[version] = *entry.Written
+		}
+	})
+	return sources, err
+}
+
+// SourceChecksums maps the version of each entry to the h1 hash the atlas.sum of
+// source, the directory the entries were converted from, records for its file.
+//
+// The community binary writes that hash into the revision rows of a directory it
+// applies in place, in every layout, and the conversion leaves the atlas.sum
+// behind. So this reads it from the source, and a history the community binary
+// started can go on.
+//
+// A file the sum does not cover has no entry, so a directory without an atlas.sum
+// yields an empty map.
+func (l *Loaded) SourceChecksums(source fs.FS) (map[int64]string, error) {
+	hashes, err := sumHashes(source)
+	if err != nil {
+		return nil, err
+	}
+	checksums := make(map[int64]string)
+	err = l.eachVersion(func(version int64, entry Entry) {
+		if hash := hashes[entry.Source]; hash != "" {
+			checksums[version] = hash
+		}
+	})
+	return checksums, err
+}
+
+// eachVersion calls visit with each entry and the version its name spells.
+func (l *Loaded) eachVersion(visit func(version int64, entry Entry)) error {
+	for _, entry := range l.Entries {
+		file, err := migrationfile.ParseAtlasFileName(entry.Name)
+		if err != nil {
+			return fmt.Errorf("converted migration %s is not a valid Atlas migration file name: %w", entry.Name, err)
+		}
+		visit(file.Version, entry)
+	}
+	return nil
 }
 
 // FS returns an in-memory fs.FS containing the converted Atlas single-file
@@ -220,12 +298,18 @@ const (
 )
 
 var (
-	golangMigrateFileRe = regexp.MustCompile(`^([0-9]+)_(.+)\.(up|down)\.sql$`)
-	golangMigrateLikeRe = regexp.MustCompile(`^[0-9]+_.+\.(up|down)\.sql$`)
+	// golangMigrateFileRe takes the names golang-migrate runs. The description may
+	// be empty, so 3_.up.sql is version 3, and 3.up.sql is not a migration. The
+	// extension may be anything: 3_b.up.pgsql is a migration to the tool, and
+	// atlas.sum does not cover it.
+	golangMigrateFileRe = regexp.MustCompile(`^([0-9]+)_(.*)\.(up|down)\.(.*)$`)
 	gooseGoFileRe       = regexp.MustCompile(`^[0-9]+_.+\.go$`)
 	liquibaseRootRe     = regexp.MustCompile(`(?m)<databaseChangeLog|"databaseChangeLog"|^\s*databaseChangeLog\s*:`)
-	numberedSQLFileRe   = regexp.MustCompile(`^[0-9]+_.+\.sql$`)
-	unsafeNameRe        = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
+	// numberedSQLFileRe takes a version with or without a description:
+	// 20240101120000.sql is a migration to dbmate, and to the community binary in
+	// every layout.
+	numberedSQLFileRe = regexp.MustCompile(`^([0-9]+)(?:_(.*))?\.sql$`)
+	unsafeNameRe      = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
 )
 
 var liquibaseChangelogExtensions = map[string]bool{
@@ -376,7 +460,12 @@ func (c *CapturedImport) Write(ctx context.Context) (*Result, error) {
 		return nil, fmt.Errorf("atlas.sum contains %d entries, want %d", len(sum.Entries), len(entries))
 	}
 	return &Result{
-		Files: files, SumFile: sumFile, DroppedRollbacks: loaded.DroppedRollbacks, SkippedChangesets: loaded.Skipped,
+		Files:              files,
+		SumFile:            sumFile,
+		DroppedRollbacks:   loaded.DroppedRollbacks,
+		LeftOutFiles:       loaded.LeftOutFiles,
+		SkippedChangesets:  loaded.Skipped,
+		RenumberedVersions: loaded.RenumberedVersions,
 	}, nil
 }
 
@@ -386,25 +475,22 @@ func (c *CapturedImport) Write(ctx context.Context) (*Result, error) {
 // changeset, and the Liquibase readings name it themselves.
 //
 // It asks each layout's own recognizer rather than a second table of markers:
-// the goose pragma parser, the dbmate directive parser, the Flyway sum-file
+// the goose file reader, the dbmate directive parser, the Flyway sum-file
 // classifier and the golang-migrate name pattern all already answer "what is
 // this line, or this file". Only the accumulation is new.
 func droppedRollbackFiles(fsys fs.FS, format Format) ([]DroppedRollback, error) {
-	files, err := fs.ReadDir(fsys, ".")
+	names, err := sourceTreeNames(fsys, format)
 	if err != nil {
-		return nil, fmt.Errorf("read source migration directory: %w", err)
+		return nil, err
 	}
 	var dropped []DroppedRollback
-	for _, file := range files {
-		if file.IsDir() {
-			continue
-		}
-		carries, err := fileCarriesDroppedRollback(fsys, file.Name(), format)
+	for _, name := range names {
+		carries, err := fileCarriesDroppedRollback(fsys, name, format)
 		if err != nil {
 			return nil, err
 		}
 		if carries {
-			dropped = append(dropped, DroppedRollback{Path: file.Name()})
+			dropped = append(dropped, DroppedRollback{Path: name})
 		}
 	}
 	slices.SortFunc(dropped, func(a, b DroppedRollback) int { return strings.Compare(a.Path, b.Path) })
@@ -441,32 +527,19 @@ func fileCarriesDroppedRollback(fsys fs.FS, name string, format Format) (bool, e
 // empty loses nothing on conversion, and reporting it would teach an operator to
 // ignore the report.
 func sourceBodyCarriesRollback(body string, format Format) bool {
-	inRollback := false
-	for line := range strings.SplitSeq(body, "\n") {
-		switch format {
-		case FormatGoose:
-			if pragma, ok := goosePragmaOf(line); ok {
-				switch pragma {
-				case goosePragmaDown:
-					inRollback = true
-				case goosePragmaUp:
-					inRollback = false
-				}
-				continue
-			}
-		case FormatDBMate:
-			if directive, ok := dbmateDirective(line); ok {
-				inRollback = directive == "down"
-				continue
-			}
-		default:
-			return false
-		}
-		if inRollback && strings.TrimSpace(line) != "" {
-			return true
-		}
+	switch format {
+	// A file Split refuses is one the conversion refuses as well.
+	case FormatGoose:
+		file, _ := goosesql.Split(body, atlasGooseRules)
+		return strings.TrimSpace(file.Down) != ""
+	case FormatDBMate:
+		sections, _ := dbmatesql.Split(body)
+		return slices.ContainsFunc(sections, func(section dbmatesql.Section) bool {
+			return section.Direction == dbmatesql.Down && strings.TrimSpace(section.SQL) != ""
+		})
+	default:
+		return false
 	}
-	return false
 }
 
 // liquibaseNumberedRollbacks names the changesets of the numbered
@@ -509,25 +582,82 @@ func liquibaseSplitRollbacks(migrations []importer.SourceMigration) []DroppedRol
 	return dropped
 }
 
-// loadCapturedForImport adds the one format adapter that belongs only to the
-// persisted Atlas output. A conventional Liquibase SQL name carries no numeric
-// migration version, so every covered SQL file must be parsed as formatted SQL
-// and each changeset assigned a global version. Direct foreign-format apply
-// continues through loadCaptured and preserves its per-file behavior.
-func loadCapturedForImport(ctx context.Context, snapshot fsnapshot.Snapshot, dir string, format Format) (*Loaded, error) {
-	if format != FormatLiquibase {
-		loaded, err := loadCaptured(snapshot, dir, format)
-		if err != nil {
-			return nil, err
-		}
-		// The SOURCE snapshot, not loaded.FS(): that one holds the converted
-		// Atlas entries, which by construction carry no rollback at all.
-		loaded.DroppedRollbacks, err = droppedRollbackFiles(snapshot, format)
-		if err != nil {
-			return nil, err
-		}
-		return loaded, nil
+// loadCapturedForImport reads the source as an import does, and names the result
+// with [nameImported]. A direct apply keeps the names [LoadFS] gives.
+//
+// It also adds the one format adapter that belongs only to the persisted Atlas
+// output. A conventional Liquibase SQL name carries no numeric migration version,
+// so every covered SQL file must be parsed as formatted SQL and each changeset
+// assigned a version in changelog order. Direct foreign-format apply continues
+// through loadCaptured and preserves its per-file behavior.
+func loadCapturedForImport(
+	ctx context.Context,
+	snapshot fsnapshot.Snapshot,
+	dir string,
+	format Format,
+) (*Loaded, error) {
+	read, err := readForImport(ctx, snapshot, dir, format)
+	if err != nil {
+		return nil, err
 	}
+	entries, renumbered, err := nameImported(read.migrations, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	return &Loaded{
+		Format: format, Dir: dir, Entries: entries,
+		Skipped: read.skipped, DroppedRollbacks: read.dropped, LeftOutFiles: read.left, RenumberedVersions: renumbered,
+	}, nil
+}
+
+// importReading is what the import reading of a source directory produced.
+type importReading struct {
+	migrations []importedMigration
+	skipped    []importer.SkippedChangeset
+	dropped    []DroppedRollback
+	left       []LeftOutFile
+}
+
+func readForImport(ctx context.Context, snapshot fsnapshot.Snapshot, dir string, format Format) (importReading, error) {
+	if format == FormatLiquibase {
+		return readLiquibaseForImport(ctx, snapshot, dir)
+	}
+	var read importReading
+	var err error
+	if format == FormatFlyway {
+		read.migrations, err = flywayImported(snapshot, dir)
+	} else {
+		read.migrations, err = importedFiles(snapshot, dir, format)
+	}
+	if err != nil {
+		return importReading{}, err
+	}
+	read.left, err = leftOutFiles(snapshot, format)
+	if err != nil {
+		return importReading{}, err
+	}
+	if len(read.migrations) == 0 {
+		return importReading{}, noImportableMigrations(dir, format)
+	}
+	// The SOURCE snapshot, not the converted entries: those are up-only, so they
+	// carry no rollback at all.
+	read.dropped, err = droppedRollbackFiles(snapshot, format)
+	if err != nil {
+		return importReading{}, err
+	}
+	return read, nil
+}
+
+// importedFiles is the migrations of a layout with one migration per file.
+func importedFiles(snapshot fsnapshot.Snapshot, dir string, format Format) ([]importedMigration, error) {
+	loaded, err := loadCaptured(snapshot, dir, format)
+	if err != nil {
+		return nil, err
+	}
+	return importedFromEntries(loaded.Entries, format), nil
+}
+
+func readLiquibaseForImport(ctx context.Context, snapshot fsnapshot.Snapshot, dir string) (importReading, error) {
 	// Serialized changelogs are converted HERE rather than in loadCaptured,
 	// which is also the direct-apply reading and deliberately keeps one entry
 	// per file. A changelog carries no version in its file name, so only the
@@ -539,117 +669,101 @@ func loadCapturedForImport(ctx context.Context, snapshot fsnapshot.Snapshot, dir
 	// would otherwise fall through to the direct reading and be refused.
 	changelogs, err := snapshotLiquibaseChangelogNames(snapshot)
 	if err != nil {
-		return nil, err
+		return importReading{}, err
 	}
 	if len(changelogs) > 0 {
-		read, err := loadLiquibaseChangelogEntries(ctx, snapshot, changelogs)
-		if err != nil {
-			return nil, err
-		}
-		if err := checkDuplicateConvertedVersions(read.entries); err != nil {
-			return nil, err
-		}
-		return read.loaded(format, dir), nil
+		return readLiquibaseChangelogs(ctx, snapshot, changelogs)
 	}
-	covered, err := SumFileNames(snapshot, format)
+	if err := checkToolRunsNoUncoveredFile(snapshot, dir, FormatLiquibase); err != nil {
+		return importReading{}, err
+	}
+	read, err := readLiquibaseSQLFiles(ctx, snapshot, dir)
 	if err != nil {
-		return nil, err
+		return importReading{}, err
+	}
+	read.left, err = leftOutFiles(snapshot, FormatLiquibase)
+	if err != nil {
+		return importReading{}, err
+	}
+	return read, nil
+}
+
+func readLiquibaseSQLFiles(ctx context.Context, snapshot fsnapshot.Snapshot, dir string) (importReading, error) {
+	covered, err := SumFileNames(snapshot, FormatLiquibase)
+	if err != nil {
+		return importReading{}, err
 	}
 	if !slices.ContainsFunc(covered, func(name string) bool {
 		return !numberedSQLFileRe.MatchString(name)
 	}) {
-		loaded, err := loadCaptured(snapshot, dir, format)
+		migrations, err := importedFiles(snapshot, dir, FormatLiquibase)
 		if err != nil {
-			return nil, err
+			return importReading{}, err
 		}
-		loaded.DroppedRollbacks, err = liquibaseNumberedRollbacks(snapshot, covered)
+		dropped, err := liquibaseNumberedRollbacks(snapshot, covered)
 		if err != nil {
-			return nil, err
+			return importReading{}, err
 		}
-		return loaded, nil
+		return importReading{migrations: migrations, dropped: dropped}, nil
 	}
-	read, err := loadConventionalLiquibaseImportEntries(ctx, snapshot, covered)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkDuplicateConvertedVersions(read.entries); err != nil {
-		return nil, err
-	}
-	return read.loaded(format, dir), nil
+	return readConventionalLiquibase(ctx, snapshot, covered)
 }
 
-// liquibaseImport is what the import reading of a Liquibase directory that
-// splits changesets produced.
-type liquibaseImport struct {
-	entries []Entry
-	skipped []importer.SkippedChangeset
-	dropped []DroppedRollback
+func noImportableMigrations(dir string, format Format) error {
+	return fmt.Errorf("no importable migration files found in %s for format %q", dir, format)
 }
 
-// loaded is the reading as a Loaded directory.
-func (r liquibaseImport) loaded(format Format, dir string) *Loaded {
-	return &Loaded{Format: format, Dir: dir, Entries: r.entries, Skipped: r.skipped, DroppedRollbacks: r.dropped}
-}
-
-func loadConventionalLiquibaseImportEntries(
+func readConventionalLiquibase(
 	ctx context.Context,
 	snapshot fsnapshot.Snapshot,
 	covered []string,
-) (liquibaseImport, error) {
+) (importReading, error) {
 	// A directory holding a serialized changelog never reaches this path: it is
-	// taken by the changelog branch of loadCapturedForImport, which refuses a
+	// taken by the changelog branch of readLiquibaseForImport, which refuses a
 	// directory mixing the two shapes rather than reading half of it.
 	parser, err := importer.ParserByName(string(FormatLiquibase))
 	if err != nil {
-		return liquibaseImport{}, err
+		return importReading{}, err
 	}
 
-	type changeset struct {
-		identity string
-		data     []byte
-	}
-	changesets := make([]changeset, 0, len(covered))
-	var skipped []importer.SkippedChangeset
-	var dropped []DroppedRollback
+	var read importReading
 	for _, name := range covered {
 		singleFile, err := fsnapshot.CaptureMatching(snapshot, func(candidate string, _ fs.DirEntry) bool {
 			return candidate == name
 		})
 		if err != nil {
-			return liquibaseImport{}, fmt.Errorf("isolate liquibase source file %s: %w", name, err)
+			return importReading{}, fmt.Errorf("isolate liquibase source file %s: %w", name, err)
 		}
 		parsed, err := parser.Parse(ctx, singleFile)
 		if err != nil {
-			return liquibaseImport{}, fmt.Errorf("parse liquibase source file %s: %w", name, err)
+			return importReading{}, fmt.Errorf("parse liquibase source file %s: %w", name, err)
 		}
-		skipped = append(skipped, parsed.Skipped...)
-		dropped = append(dropped, liquibaseSplitRollbacks(parsed.Migrations)...)
-		for _, migration := range parsed.Migrations {
-			identity := sanitizeName(migration.Name)
-			if identity == "" {
-				return liquibaseImport{}, fmt.Errorf("liquibase changeset identity %q in %s cannot be represented in an Atlas migration file name", migration.Name, name)
-			}
-			changesets = append(changesets, changeset{
-				identity: identity,
-				data:     liquibaseMigrationSQL(migration),
-			})
+		if err := read.addChangesets(parsed, name); err != nil {
+			return importReading{}, err
 		}
 	}
+	return read, nil
+}
 
-	// atlas.sum orders entries lexically, and Ptah executes a hashed Atlas
-	// directory in that order. Pad every version to the width of the final
-	// version so 10 never sorts before 2. Atlas CE accepts the resulting
-	// leading-zero versions and executes 01..11 in that order.
-	width := len(strconv.Itoa(len(changesets)))
-	entries := make([]Entry, 0, len(changesets))
-	for index, changeset := range changesets {
-		entries = append(entries, Entry{
-			Name: fmt.Sprintf("%0*d_%s.sql", width, index+1, changeset.identity),
-			Data: changeset.data,
+// addChangesets adds the changesets of parsed, which was read from source. A
+// changeset has no version: its identity becomes the description, and
+// [nameImported] numbers it.
+func (r *importReading) addChangesets(parsed *importer.ParseResult, source string) error {
+	r.skipped = append(r.skipped, parsed.Skipped...)
+	r.dropped = append(r.dropped, liquibaseSplitRollbacks(parsed.Migrations)...)
+	for _, migration := range parsed.Migrations {
+		identity := sanitizeName(migration.Name)
+		if identity == "" {
+			return fmt.Errorf(
+				"liquibase changeset identity %q in %s cannot be represented in an Atlas migration file name",
+				migration.Name, source,
+			)
+		}
+		r.migrations = append(r.migrations, importedMigration{
+			description: identity, data: liquibaseMigrationSQL(migration),
 		})
 	}
-	sortEntries(entries)
-	return liquibaseImport{entries: entries, skipped: skipped, dropped: dropped}, nil
+	return nil
 }
 
 // liquibaseMigrationSQL is the Atlas file body for one Liquibase changeset: its
@@ -658,7 +772,7 @@ func loadConventionalLiquibaseImportEntries(
 func liquibaseMigrationSQL(migration importer.SourceMigration) []byte {
 	data := normalizeSQL([]byte(migration.UpSQL))
 	if migration.UpNoTransaction && data != nil {
-		return addAtlasNoTransactionDirective(data)
+		return atlastxmode.WithNone(data)
 	}
 	return data
 }
@@ -699,14 +813,15 @@ func captureDir(dir string, format Format) (fsnapshot.Snapshot, error) {
 }
 
 // loadCaptured converts an already-captured source snapshot, refusing a source
-// that yields no importable migration.
+// that yields no importable migration. It takes a source whose file names do not
+// sort in the order of its versions, because the import names the files anew.
 func loadCaptured(snapshot fsnapshot.Snapshot, dir string, format Format) (*Loaded, error) {
-	loaded, err := LoadFS(snapshot, dir, format)
+	loaded, err := convertFS(snapshot, dir, format)
 	if err != nil {
 		return nil, err
 	}
 	if len(loaded.Entries) == 0 {
-		return nil, fmt.Errorf("no importable migration files found in %s for format %q", dir, format)
+		return nil, noImportableMigrations(dir, format)
 	}
 	return loaded, nil
 }
@@ -781,16 +896,21 @@ func captureIncluded(format Format, name string) bool {
 	if name == atlascompat.AtlasSumFileName {
 		return true
 	}
+	if format == FormatGolangMigrate && golangMigrateFileRe.MatchString(name) {
+		return true
+	}
 	return sourceExtensionIncluded(format, strings.ToLower(path.Ext(name)))
 }
 
 func sourceExtensionIncluded(format Format, extension string) bool {
 	switch format {
+	case FormatFlyway:
+		return extension == ".sql" || extension == flywayfile.ScriptConfigExtension
 	case FormatGoose:
 		return extension == ".sql" || extension == ".go"
 	case FormatLiquibase:
 		return extension == ".sql" || liquibaseChangelogExtensions[extension]
-	case FormatGolangMigrate, FormatFlyway, FormatDBMate:
+	case FormatGolangMigrate, FormatDBMate:
 		return extension == ".sql"
 	case FormatAtlas:
 		return false
@@ -810,19 +930,32 @@ func sourceExtensionIncluded(format Format, extension string) bool {
 // atlas.sum, all six rows measured (stokaro/ptah#980).
 //
 // "Nothing to convert" is keyed on the COVERED SET being empty, not on the
-// converted entries being empty, and the difference is the whole point. The two
-// are not the same predicate: a Goose directory holding only `foo.sql` has a
-// covered set of exactly that file — the community binary applies it, as version
-// "foo" — while Ptah's converter produces no entry for it. Keying on the entries
-// would report "nothing to execute" and exit 0 for that directory, replacing a
-// loud refusal with a silent no-op that skips a migration the source tool runs.
-// Measured: on that directory the community binary creates the table and Ptah
-// must not claim there was nothing to do. So a covered set that is non-empty
-// keeps the refusal below.
+// converted entries being empty. A Goose directory holding `1_a.sql` and
+// `foo.sql` has a covered set of both files: the community binary applies the
+// second one as version "foo", while Ptah has no version to run it under. Leaving
+// it out would let apply exit 0 and status report OK for a directory with a
+// migration nobody ran, so a covered file that does not convert refuses the whole
+// directory by name.
+//
+// A converted directory runs in file-name order, so LoadFS also refuses a
+// golang-migrate or Goose directory whose names do not sort in the order those
+// tools run them.
 //
 // [LoadDir], which feeds the import (write) path, refuses an empty result
 // outright: importing nothing would write an empty target and report success.
 func LoadFS(fsys fs.FS, display string, format Format) (*Loaded, error) {
+	loaded, err := convertFS(fsys, display, format)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkNameOrderIsVersionOrder(loaded.Entries, display, format); err != nil {
+		return nil, err
+	}
+	return loaded, nil
+}
+
+// convertFS is [LoadFS] without the check of the order.
+func convertFS(fsys fs.FS, display string, format Format) (*Loaded, error) {
 	if fsys == nil {
 		return nil, fmt.Errorf("source migration filesystem is required")
 	}
@@ -830,14 +963,11 @@ func LoadFS(fsys fs.FS, display string, format Format) (*Loaded, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(entries) == 0 {
-		covered, err := SumFileNames(fsys, format)
-		if err != nil {
-			return nil, err
-		}
-		if len(covered) > 0 {
-			return nil, fmt.Errorf("no importable migration files found in %s for format %q", display, format)
-		}
+	if err := checkEveryCoveredFileConverts(fsys, display, format, entries); err != nil {
+		return nil, err
+	}
+	if err := checkToolRunsNoUncoveredFile(fsys, display, format); err != nil {
+		return nil, err
 	}
 	// External formats convert each source file to a single up-only Atlas
 	// migration whose version is the leading number of the file name. Distinct
@@ -852,6 +982,54 @@ func LoadFS(fsys fs.FS, display string, format Format) (*Loaded, error) {
 		}
 	}
 	return &Loaded{Format: format, Dir: display, Entries: entries}, nil
+}
+
+// checkEveryCoveredFileConverts refuses a directory with a file atlas.sum covers
+// and entries do not hold.
+func checkEveryCoveredFileConverts(fsys fs.FS, display string, format Format, entries []Entry) error {
+	covered, err := SumFileNames(fsys, format)
+	if err != nil {
+		return err
+	}
+	converted := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		converted[entry.Source] = struct{}{}
+	}
+	left := slices.DeleteFunc(covered, func(name string) bool {
+		_, ok := converted[name]
+		return ok
+	})
+	if len(left) == 0 {
+		return nil
+	}
+	pattern, remedy := "<number>_<name>.sql", "rename it, or move it out of the directory"
+	switch format {
+	case FormatGolangMigrate:
+		pattern = "<number>_<name>.up.sql"
+	case FormatLiquibase:
+		remedy = "rename it, move it out of the directory, or convert the directory with `migrate import`, " +
+			"which reads each changeset"
+	}
+	return fmt.Errorf("cannot read %s in %s for format %q: a migration file is named %s, and atlas.sum covers this one, "+
+		"so it is not left out; %s", strings.Join(left, ", "), display, format, pattern, remedy)
+}
+
+// checkNameOrderIsVersionOrder refuses entries that would run in another order
+// than the source tool runs them. golang-migrate and Goose read a version as a
+// number, and 10_c.sql sorts in front of 2_b.sql.
+func checkNameOrderIsVersionOrder(entries []Entry, display string, format Format) error {
+	ordered := importedFromEntries(entries, format)
+	for i, migration := range ordered {
+		if migration.source == entries[i].Source {
+			continue
+		}
+		return fmt.Errorf("cannot run %s in the order of its versions: %s runs %s before %s, and a directory runs here in "+
+			"file-name order, which puts %s first; give every version the same number of digits and run `migrate hash`, "+
+			"or convert the directory with `migrate import`; for a database that already ran the files, the next "+
+			"`migrate apply` prints the UPDATE statements that respell the versions it recorded",
+			display, format, migration.source, entries[i].Source, entries[i].Source)
+	}
+	return nil
 }
 
 func checkDuplicateConvertedVersions(entries []Entry) error {
@@ -1038,39 +1216,28 @@ func snapshotLiquibaseChangelogNames(fsys fs.FS) ([]string, error) {
 	return liquibaseChangelogNames(fsys, files), nil
 }
 
-// loadLiquibaseChangelogEntries reads XML, YAML and JSON changelogs through the
-// shared parser, which converts the changesets it can, refuses the constructs it
-// cannot by name, and refuses a directory mixing changelogs with formatted SQL
+// readLiquibaseChangelogs reads XML, YAML and JSON changelogs through the shared
+// parser, which converts the changesets it can, refuses the constructs it cannot
+// by name, and refuses a directory mixing changelogs with formatted SQL
 // (stokaro/ptah#1629).
-func loadLiquibaseChangelogEntries(ctx context.Context, fsys fs.FS, changelogs []string) (liquibaseImport, error) {
+func readLiquibaseChangelogs(ctx context.Context, fsys fs.FS, changelogs []string) (importReading, error) {
 	parser, err := importer.ParserByName(string(FormatLiquibase))
 	if err != nil {
-		return liquibaseImport{}, err
+		return importReading{}, err
 	}
 	parsed, err := parser.Parse(ctx, fsys)
 	if err != nil {
-		return liquibaseImport{}, err
+		return importReading{}, err
 	}
-	migrations := parsed.Migrations
-	// The same padding the conventional path applies, and for the same measured
-	// reason: atlas.sum orders entries lexically, so 10 would sort before 2
-	// without it.
-	width := len(strconv.Itoa(len(migrations)))
-	entries := make([]Entry, 0, len(migrations))
-	for index, migration := range migrations {
-		identity := sanitizeName(migration.Name)
-		if identity == "" {
-			return liquibaseImport{}, fmt.Errorf(
-				"liquibase changeset identity %q in %s cannot be represented in an Atlas migration file name",
-				migration.Name, strings.Join(changelogs, ", "))
-		}
-		entries = append(entries, Entry{
-			Name: fmt.Sprintf("%0*d_%s.sql", width, index+1, identity),
-			Data: liquibaseMigrationSQL(migration),
-		})
+	var read importReading
+	if err := read.addChangesets(parsed, strings.Join(changelogs, ", ")); err != nil {
+		return importReading{}, err
 	}
-	sortEntries(entries)
-	return liquibaseImport{entries: entries, skipped: parsed.Skipped, dropped: liquibaseSplitRollbacks(migrations)}, nil
+	read.left, err = declinedSQLFiles(fsys, parser, parsed)
+	if err != nil {
+		return importReading{}, err
+	}
+	return read, nil
 }
 
 func rejectUnsupportedLiquibaseChangelogs(fsys fs.FS, files []fs.DirEntry) error {
@@ -1118,16 +1285,7 @@ func loadGolangMigrateEntries(fsys fs.FS, files []fs.DirEntry) ([]Entry, error) 
 	var entries []Entry
 	for _, file := range files {
 		match := golangMigrateFileRe.FindStringSubmatch(file.Name())
-		if file.IsDir() {
-			continue
-		}
-		if match == nil {
-			if strings.HasSuffix(file.Name(), ".sql") && golangMigrateLikeRe.MatchString(file.Name()) {
-				return nil, fmt.Errorf("unsupported golang-migrate migration file name %s", file.Name())
-			}
-			continue
-		}
-		if match[3] != "up" {
+		if file.IsDir() || match == nil || match[3] != "up" || match[4] != "sql" {
 			continue
 		}
 		raw, err := readRawImportSQLFile(fsys, file.Name())
@@ -1135,7 +1293,7 @@ func loadGolangMigrateEntries(fsys fs.FS, files []fs.DirEntry) ([]Entry, error) 
 			return nil, err
 		}
 		entries = append(entries, Entry{
-			Name:       match[1] + "_" + match[2] + ".sql",
+			Name:       atlasEntryName(match[1], match[2]),
 			Data:       normalizeSQL(raw),
 			Source:     file.Name(),
 			SourceData: raw,
@@ -1167,11 +1325,12 @@ func loadGolangMigrateEntries(fsys fs.FS, files []fs.DirEntry) ([]Entry, error) 
 func loadDirectiveSectionEntries(
 	fsys fs.FS,
 	files []fs.DirEntry,
-	extract func(name string, data []byte) ([]byte, error),
+	extract func(name string, data []byte) (convertedSQL, error),
 ) ([]Entry, error) {
 	var entries []Entry
 	for _, file := range files {
-		if file.IsDir() || !numberedSQLFileRe.MatchString(file.Name()) {
+		match := numberedSQLFileRe.FindStringSubmatch(file.Name())
+		if file.IsDir() || match == nil {
 			continue
 		}
 		data, err := readRawImportSQLFile(fsys, file.Name())
@@ -1182,7 +1341,7 @@ func loadDirectiveSectionEntries(
 		if err != nil {
 			return nil, err
 		}
-		entries = append(entries, Entry{Name: file.Name(), Data: up, Source: file.Name(), SourceData: data})
+		entries = append(entries, up.entry(atlasEntryName(match[1], match[2]), file.Name(), data))
 	}
 	sortEntries(entries)
 	return entries, nil
@@ -1225,14 +1384,27 @@ func loadFlywayEntries(fsys fs.FS) ([]Entry, error) {
 		if err != nil {
 			return nil, err
 		}
-		entries = append(entries, Entry{
-			Name:       flywayEntryName(versions[i], file.description),
-			Data:       normalizeSQL(raw),
-			Source:     file.name,
-			SourceData: raw,
-		})
+		up, err := flywayUpSQL(fsys, file.name, raw)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, up.entry(flywayEntryName(versions[i], file.description), file.name, raw))
 	}
 	return entries, nil
+}
+
+// flywayUpSQL converts one Flyway file. The whole file is up SQL, and its script
+// configuration can take it out of the transaction.
+func flywayUpSQL(fsys fs.FS, name string, raw []byte) (convertedSQL, error) {
+	config, _, err := flywayfile.ReadScriptConfig(fsys, name)
+	if err != nil {
+		return convertedSQL{}, err
+	}
+	body := normalizeSQL(raw)
+	if config.NoTransaction && body != nil {
+		return convertedSQL{data: atlastxmode.WithNone(body), written: body}, nil
+	}
+	return convertedSQL{data: body, written: body}, nil
 }
 
 // flywayConvertedVersions assigns each covered file its int64 Atlas version,
@@ -1524,56 +1696,12 @@ func FlywaySourceVersions(fsys fs.FS, format Format) (map[int64]string, error) {
 	return sources, nil
 }
 
-// FlywaySourceChecksums maps each converted execution-order key to the h1 hash
-// the SOURCE directory's atlas.sum records for the file it came from.
-//
-// It is the checksum half of [FlywaySourceVersions], and it exists for the same
-// reason. Converting a Flyway directory rebuilds it as up-only Atlas migrations
-// with no integrity file, so by the time the migrator sees it the source hashes
-// are gone and a revision row falls back to the hex SHA-256 of the up SQL. A
-// history the community binary wrote stores the atlas.sum h1 instead, and the
-// two never compare equal -- which is what stopped Ptah continuing that history
-// (stokaro/ptah#1209).
-//
-// Reading the hashes here rather than after conversion is the whole point: this
-// runs against the captured SOURCE snapshot, which still carries atlas.sum.
-//
-// A file the sum does not cover contributes no entry rather than an empty one,
-// so a directory with no atlas.sum yields an empty map and every migration
-// keeps the pre-existing hex encoding. That is what keeps a Ptah-written
-// history verifying unchanged.
-func FlywaySourceChecksums(fsys fs.FS, format Format) (map[int64]string, error) {
-	if format != FormatFlyway {
-		return nil, nil
-	}
-	names, err := treeNames(fsys, skipHiddenDir)
-	if err != nil {
-		return nil, err
-	}
-	covered := flywaySumFiles(names)
-	versions, err := flywayConvertedVersions(covered)
-	if err != nil {
-		return nil, err
-	}
-	hashes, err := flywaySumHashes(fsys)
-	if err != nil {
-		return nil, err
-	}
-	checksums := make(map[int64]string, len(covered))
-	for i, file := range covered {
-		if hash := hashes[file.name]; hash != "" {
-			checksums[versions[i]] = hash
-		}
-	}
-	return checksums, nil
-}
-
-// flywaySumHashes reads the source directory's atlas.sum into a per-file map.
+// sumHashes reads the source directory's atlas.sum into a per-file map.
 //
 // A directory without one is not an error: the community binary writes it on
 // `migrate hash`, and a directory that never had it is simply one whose
 // migrations carry no source hash to continue.
-func flywaySumHashes(fsys fs.FS) (map[string]string, error) {
+func sumHashes(fsys fs.FS) (map[string]string, error) {
 	data, err := fs.ReadFile(fsys, migratesum.AtlasFileName)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -1839,15 +1967,13 @@ func flywaySquashedSourceVersions(names []string, covered []flywaySumFile) map[i
 	return recorded
 }
 
-// flywayEntryName renders the converted Atlas single-file name. A Flyway file
-// need not carry a description at all — V1.sql and Video.sql are both ordinary
-// migrations to Atlas CE — so the name degrades to the bare version rather than
-// growing a trailing separator with nothing after it.
+// flywayEntryName is the converted name of a file of a directly applied
+// directory. The migrator runs an Atlas directory in file-name order, and version
+// is a number, so the name holds it with as many digits as the largest one has.
+// Without the zeros a baseline, whose number is small, sorts by its first digit:
+// B1.5 is 84032, and 84032_base.sql runs after 4611686018427510315_n.sql.
 func flywayEntryName(version int64, description string) string {
-	if name := sanitizeName(description); name != "" {
-		return fmt.Sprintf("%d_%s.sql", version, name)
-	}
-	return fmt.Sprintf("%d.sql", version)
+	return atlasEntryName(fmt.Sprintf("%019d", version), sanitizeName(description))
 }
 
 // flywayAtlasVersion projects one covered Flyway file onto the int64 Atlas
@@ -1938,273 +2064,92 @@ func readRawImportSQLFile(fsys fs.FS, name string) ([]byte, error) {
 	return data, nil
 }
 
-// goosePragma is one of the four goose directives that change which section the
-// parser is in.
-//
-// "NO TRANSACTION" is deliberately absent, and so is every other "-- +goose ..."
-// line. Goose leaves them in the migration body, and because they cannot open or
-// close a section, recognizing them here would change the section state:
-// measured on the community binary v1.3.0, both "-- +goose NO TRANSACTION" and
-// the meaningless "-- +goose Frobnicate" survive into the SQL it executes,
-// whether they sit above the Up directive or inside the up section. gooseUpSQL
-// separately translates the exact whole-file NO TRANSACTION directive into an
-// Atlas txmode header while preserving the Goose line in that body, so direct
-// apply honors the source execution semantics rather than treating it as only a
-// comment.
-type goosePragma string
-
-const (
-	goosePragmaUp             goosePragma = "Up"
-	goosePragmaDown           goosePragma = "Down"
-	goosePragmaStatementBegin goosePragma = "StatementBegin"
-	goosePragmaStatementEnd   goosePragma = "StatementEnd"
-)
-
-// goosePragmaPrefix is matched case-sensitively, including its single trailing
-// space. See [goosePragmaOf] for why the spacing is load-bearing.
-const goosePragmaPrefix = "-- +goose "
-
-var goosePragmas = []goosePragma{
-	goosePragmaUp,
-	goosePragmaDown,
-	goosePragmaStatementBegin,
-	goosePragmaStatementEnd,
+// convertedSQL is the up SQL of one source file.
+type convertedSQL struct {
+	// data is the body of the Atlas migration.
+	data []byte
+	// written is the same SQL as the source file writes it; see [Entry.Written].
+	written []byte
 }
 
-const (
-	gooseNoTransactionDirective = "-- +goose NO TRANSACTION"
-	atlasTxModeNoneDirective    = "-- atlas:txmode none"
-)
-
-type gooseTransactionMode uint8
-
-const (
-	gooseTransactionModeDefault gooseTransactionMode = iota
-	gooseTransactionModeNone
-)
-
-// gooseSection is which directive section the parser is currently inside.
-type gooseSection int
-
-const (
-	gooseSectionNone gooseSection = iota
-	gooseSectionUp
-	gooseSectionDown
-)
-
-// goosePragmaOf reports the section-changing goose directive a line carries.
-//
-// The spelling rules are the community binary's, and each was measured rather
-// than assumed, because every one of them decides whether a line is a directive
-// or executable SQL:
-//
-//   - surrounding whitespace is ignored, so "  -- +goose Up  " is the Up directive;
-//   - the prefix is case-sensitive, so "-- +Goose Up" is NOT a directive;
-//   - the name runs to the first space, so "-- +goose Up extra" IS the Up directive;
-//   - exactly one space follows "+goose", so "-- +goose  Up" is NOT a directive;
-//   - the name itself is case-sensitive, so "-- +goose up" is NOT a directive.
-//
-// The last two are the dangerous ones: the community binary silently treats such
-// a line as a comment and folds the SQL under it into the up migration. See
-// [gooseNearMissPragma].
-func goosePragmaOf(line string) (goosePragma, bool) {
-	rest, ok := gooseDirectiveRemainder(strings.TrimSpace(line))
-	if !ok {
-		return "", false
+func (s convertedSQL) entry(name, source string, sourceData []byte) Entry {
+	entry := Entry{Name: name, Data: s.data, Source: source, SourceData: sourceData}
+	if !bytes.Equal(s.written, s.data) {
+		entry.Written = new(string(s.written))
 	}
-	name, _, _ := strings.Cut(rest, " ")
-	name = strings.TrimSpace(name)
-	for _, pragma := range goosePragmas {
-		if string(pragma) == name {
-			return pragma, true
-		}
-	}
-	return "", false
+	return entry
 }
 
-// gooseNearMissPragma reports the section directive a line was evidently meant to
-// be but misspells — "-- +goose down" for Down, "-- +goose  Up" for Up.
-//
-// This is a DELIBERATE DIVERGENCE, and the reason is that the community binary's
-// handling of these lines is a defect rather than a decision. It does not
-// recognize the typo, folds the line into the migration body as a comment, and
-// then executes everything below it. Measured on v1.3.0: a file whose only fault
-// is a lowercase "-- +goose down" has its table created and then DROPPED by its
-// own rollback section, and the migration is recorded as successfully applied.
-// A case error in a directive should not silently roll back a migration, so Ptah
-// refuses. Refusing is stricter than the community binary, which exits 0 here, so
-// this cannot make ptah-compat accept anything the community binary rejects.
-//
-// The guard is scoped to the four section-changing names, and requires the
-// remainder to be exactly the name: "-- +goose Frobnicate" stays a comment
-// because it cannot change sections, and "-- +goose up to date" stays a comment
-// because it reads as prose rather than a mistyped directive. Refusing those
-// would reject files the community binary runs safely, for no benefit.
-func gooseNearMissPragma(line string) (goosePragma, bool) {
-	rest, ok := gooseDirectiveRemainderFold(strings.TrimSpace(line))
-	if !ok {
-		return "", false
-	}
-	name := strings.TrimSpace(rest)
-	for _, pragma := range goosePragmas {
-		if strings.EqualFold(string(pragma), name) {
-			return pragma, true
-		}
-	}
-	return "", false
+// atlasGooseRules are the rules of the community binary for files Goose refuses.
+// Each was measured on v1.3.0; see [goosesql.Options] for what it accepts.
+var atlasGooseRules = goosesql.Options{
+	SQLAboveUp: true,
+	OpenBlock:  true,
+	UpOnly:     true,
 }
 
-// gooseUpSQL extracts the up section of a goose migration.
+// gooseUpSQL extracts the up section of a goose migration, read as Goose reads
+// it with the additions of [atlasGooseRules].
 //
-// It is a state machine over the directive set above, not a line filter, because
-// the community binary is one too and the difference is observable in both
-// directions. Its accept/reject set was measured on v1.3.0 and is reproduced
-// here:
+// The community binary and Ptah refuse the same broken marker sets of an up
+// migration: a second Up, a Down or a StatementBegin above the first Up, a
+// StatementEnd without a StatementBegin, and a section marker inside a block. A
+// line filter would accept each of those files and execute it, so this is where
+// the never-looser half of the parity rule is paid.
 //
-//   - Up is rejected while already inside an up section (a second Up), but
-//     accepted after a Down — "Up, Down, Up" is a file the community binary runs.
-//   - Down is rejected before any Up has opened a section, but accepted after
-//     another Down.
-//   - StatementBegin is rejected outside a section; an unterminated block is fine.
-//   - StatementEnd is rejected unless a StatementBegin is open.
-//   - Inside a StatementBegin block only StatementEnd is accepted; a directive of
-//     any other kind there is an error rather than passed-through body text.
+// Where the community binary reads a marker of Goose as a comment, it exits 0 and
+// runs the rollback as part of the up migration. Those are DELIBERATE DIVERGENCES,
+// because losing the migration that way is a defect rather than a decision:
 //
-// Each of those rejections is a file a line filter accepts and executes, so
-// this is where the never-looser half of the parity rule is paid.
-//
-// The up body runs from the FILE START through the first Down, minus the
-// directive lines themselves. Starting at the file start is what stops SQL
-// written above the Up directive from being silently dropped; stopping at the
-// first Down is the community binary's own reading, so the second up section of
-// an "Up, Down, Up" file is not executed.
+//   - "-- +goose down" and "--+goose Down" start the down section, as in Goose;
+//   - an annotation Goose does not have, or an indented one, is refused below
+//     the Up or the first statement, since "-- +goose Dwon" may be a mistyped
+//     Down;
+//   - an Up after a Down is refused, where the community binary leaves the second
+//     up section out;
+//   - a variable in an ENVSUB section is refused, where the community binary runs
+//     the reference as literal text.
 //
 // A file carrying no section directive at all is NOT an error: its whole body is
-// the migration, byte for byte. That is #981. Such a file has no rollback section
-// that could leak onto the apply path, so the caution that governs a MALFORMED
-// directive set does not apply to a file that simply has none, and the community
-// binary executes it, records it honestly, and drops nothing.
-func gooseUpSQL(name string, data []byte) ([]byte, error) {
-	var body []string
-	bodyTarget := &body
-	section := gooseSectionNone
-	inStatement := false
-	transactionMode := gooseTransactionModeDefault
-
-	for i, line := range strings.Split(string(data), "\n") {
-		lineNo := i + 1
-		lineTransactionMode := gooseTransactionModeOfLine(line)
-		transactionMode = max(transactionMode, lineTransactionMode)
-		if lineTransactionMode == gooseTransactionModeNone {
-			continue
-		}
-		pragma, ok := goosePragmaOf(line)
-		if !ok {
-			if err := appendGooseBodyLine(name, lineNo, line, bodyTarget); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		if inStatement {
-			// A StatementBegin block ends only at StatementEnd. Any other
-			// directive inside one is an error, not body text.
-			if pragma != goosePragmaStatementEnd {
-				return nil, gooseUnexpectedPragma(name, lineNo, pragma, "it appears inside a \"-- +goose StatementBegin\" block")
-			}
-			inStatement = false
-			continue
-		}
-		switch pragma {
-		case goosePragmaUp:
-			if section == gooseSectionUp {
-				return nil, gooseUnexpectedPragma(name, lineNo, pragma, "an up section is already open")
-			}
-			section = gooseSectionUp
-		case goosePragmaDown:
-			if section == gooseSectionNone {
-				return nil, gooseUnexpectedPragma(name, lineNo, pragma, "no up section has been opened yet")
-			}
-			section = gooseSectionDown
-			bodyTarget = nil
-		case goosePragmaStatementBegin:
-			if section == gooseSectionNone {
-				return nil, gooseUnexpectedPragma(name, lineNo, pragma, "no up section has been opened yet")
-			}
-			inStatement = true
-		case goosePragmaStatementEnd:
-			return nil, gooseUnexpectedPragma(name, lineNo, pragma, "no \"-- +goose StatementBegin\" block is open")
-		}
+// the migration, blank lines included. Such a file has no rollback section that
+// could leak onto the apply path, and the community binary executes it, records
+// it honestly, and drops nothing.
+func gooseUpSQL(name string, data []byte) (convertedSQL, error) {
+	file, err := goosesql.Split(string(data), atlasGooseRules)
+	if err != nil {
+		return convertedSQL{}, fmt.Errorf("migration file %s %w", name, err)
 	}
-
-	var converted []byte
-	if section == gooseSectionNone {
-		// No section directive appeared anywhere: the file IS the migration.
-		// Reached only when nothing errored above, and Down, StatementBegin and
-		// StatementEnd all error while the section is None, so this really does
-		// mean "carries no goose directives" rather than "carries a broken set".
-		if transactionMode == gooseTransactionModeNone {
-			converted = normalizeSQL([]byte(strings.Join(body, "\n")))
-		} else {
-			converted = trimSQL(data)
-		}
-	} else {
-		converted = normalizeSQL([]byte(strings.Join(body, "\n")))
+	normalize := normalizeSQL
+	if !file.HasUp && !file.NoTransaction {
+		normalize = trimSQL
 	}
-	return applyGooseTransactionMode(converted, transactionMode), nil
+	converted := convertedSQL{data: normalize([]byte(file.Up)), written: normalize([]byte(file.WrittenUp))}
+	if file.NoTransaction {
+		converted.data = atlastxmode.WithNone(converted.data)
+	}
+	return converted, nil
 }
 
-func appendGooseBodyLine(name string, lineNo int, line string, body *[]string) error {
-	if near, isNear := gooseNearMissPragma(line); isNear {
-		return fmt.Errorf(
-			"migration file %s line %d: %q is not a goose directive because directive names are case- and space-sensitive; "+
-				"as written it is an ordinary comment and the SQL below it would be executed as part of the up migration. Write %q instead",
-			name, lineNo, strings.TrimSpace(line), goosePragmaPrefix+string(near),
-		)
-	}
-	if body != nil {
-		*body = append(*body, line)
-	}
-	return nil
-}
-
-func gooseTransactionModeOfLine(line string) gooseTransactionMode {
-	if strings.TrimSpace(line) != gooseNoTransactionDirective {
-		return gooseTransactionModeDefault
-	}
-	return gooseTransactionModeNone
-}
-
-func applyGooseTransactionMode(data []byte, mode gooseTransactionMode) []byte {
-	if mode != gooseTransactionModeNone {
-		return data
-	}
-	return addAtlasNoTransactionDirective(data)
-}
-
-func addAtlasNoTransactionDirective(data []byte) []byte {
-	out := make([]byte, 0, len(atlasTxModeNoneDirective)+2+len(data))
-	out = append(out, atlasTxModeNoneDirective...)
-	out = append(out, '\n', '\n')
-	return append(out, data...)
-}
-
-// gooseUnexpectedPragma reports a directive that cannot appear where it does.
-// The community binary refuses each of these too; naming the line and the reason
-// is the only difference.
-func gooseUnexpectedPragma(name string, line int, pragma goosePragma, reason string) error {
-	return fmt.Errorf(
-		"migration file %s line %d: unexpected %q directive because %s",
-		name, line, goosePragmaPrefix+string(pragma), reason,
-	)
-}
-
-// dbmateUpSQL extracts the up section of a dbmate migration. Directive lines are
-// matched whole and dropped entirely, so trailing options such as
-// "-- migrate:up transaction:false" never leak into the executable SQL.
+// dbmateUpSQL extracts the up SQL of a dbmate migration. A directive line is no
+// part of it, options included. An up section with the option transaction:false
+// carries it on as the Atlas txmode header, because a statement such as CREATE
+// INDEX CONCURRENTLY cannot run in a transaction.
 //
-// A file with no "-- migrate:up" directive is refused. This is a DELIBERATE
-// DIVERGENCE and it is the mirror image of the goose decision above: there,
-// matching the community binary was right; here, matching it would be wrong.
+// [dbmatesql.Split] reads the directives as dbmate does. The community binary
+// does not, and each difference is a DELIBERATE DIVERGENCE. Measured on v1.4.0,
+// all with exit 0:
+//
+//   - "--migrate:down" and "-- migrate:down extra" open no section there, so the
+//     rollback runs at the end of the up migration;
+//   - "-- migrate:up transaction:false" opens none either, so the migration is
+//     recorded with 0 statements;
+//   - SQL above the first directive, and a second up section, are left out.
+//
+// Ptah splits the file where dbmate does, and refuses a file dbmate refuses.
+//
+// A file with no "-- migrate:up" directive is refused too. This is the mirror
+// image of the goose decision above: there, matching the community binary was
+// right; here, matching it would be wrong.
 //
 // Measured on v1.3.0, a dbmate file that carries no "-- migrate:up":
 //
@@ -2224,47 +2169,38 @@ func gooseUnexpectedPragma(name string, line int, pragma goosePragma, reason str
 // dbmate's own format requires the directive, and a file that has one but leaves
 // its section empty is a different, legitimate thing that IS converted (to an
 // empty migration, exactly as the community binary records it).
-func dbmateUpSQL(name string, data []byte) ([]byte, error) {
-	var out []string
-	inUp := false
-	foundUp := false
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if directive, ok := dbmateDirective(line); ok {
-			inUp = directive == "up"
-			if inUp {
-				foundUp = true
-			}
-			continue
-		}
-		if inUp {
-			out = append(out, line)
-		}
+func dbmateUpSQL(name string, data []byte) (convertedSQL, error) {
+	sections, err := dbmatesql.Split(string(data))
+	if err != nil {
+		return convertedSQL{}, fmt.Errorf("migration file %s %w", name, err)
 	}
-	if !foundUp {
-		return nil, fmt.Errorf(
+	if len(sections) == 0 {
+		return convertedSQL{}, fmt.Errorf(
 			"migration file %s carries no %q directive, so none of its SQL would be executed; "+
 				"Ptah refuses rather than recording an empty migration that can never be re-run",
 			name, "-- migrate:up",
 		)
 	}
-	return normalizeSQL([]byte(strings.Join(out, "\n"))), nil
-}
-
-// dbmateDirective reports whether line is a dbmate "-- migrate:<name>" directive
-// and returns the lowercased directive name. Any options after the name (such as
-// "transaction:false") are part of the directive line, not executable SQL.
-func dbmateDirective(line string) (string, bool) {
-	trimmed := strings.TrimSpace(line)
-	const prefix = "-- migrate:"
-	if !strings.HasPrefix(strings.ToLower(trimmed), prefix) {
-		return "", false
+	var ups, written []string
+	noTransaction := false
+	for _, section := range sections {
+		if section.Direction != dbmatesql.Up {
+			continue
+		}
+		if len(ups) > 0 {
+			ups[len(ups)-1] = sqlscript.Terminated("", ups[len(ups)-1])
+		}
+		ups, written = append(ups, section.SQL), append(written, section.SQL)
+		noTransaction = noTransaction || section.NoTransaction
 	}
-	rest := strings.TrimSpace(trimmed[len(prefix):])
-	name := rest
-	if idx := strings.IndexAny(rest, " \t"); idx >= 0 {
-		name = rest[:idx]
+	converted := convertedSQL{
+		data:    normalizeSQL([]byte(strings.Join(ups, "\n"))),
+		written: normalizeSQL([]byte(strings.Join(written, "\n"))),
 	}
-	return strings.ToLower(name), true
+	if noTransaction {
+		converted.data = atlastxmode.WithNone(converted.data)
+	}
+	return converted, nil
 }
 
 // liquibaseSQL keeps a Liquibase formatted-SQL body, dropping the header and
@@ -2297,10 +2233,10 @@ func dbmateDirective(line string) (string, bool) {
 // The copy holds only the lines Liquibase reads: an `--ignoreLines` directive
 // and the lines it skips are left out. Atlas CE copies them and runs
 // them, and Liquibase never does.
-func liquibaseSQL(name string, data []byte) ([]byte, error) {
+func liquibaseSQL(name string, data []byte) (convertedSQL, error) {
 	scanned, err := liquibaserun.ScanFormattedSQL(name, string(data))
 	if err != nil {
-		return nil, err
+		return convertedSQL{}, err
 	}
 	var out []string
 	for _, line := range scanned.Lines {
@@ -2309,9 +2245,10 @@ func liquibaseSQL(name string, data []byte) ([]byte, error) {
 		}
 		out = append(out, line)
 	}
-	converted := normalizeSQL([]byte(strings.Join(out, "\n")))
-	if scanned.NoTransaction && converted != nil {
-		return addAtlasNoTransactionDirective(converted), nil
+	body := normalizeSQL([]byte(strings.Join(out, "\n")))
+	converted := convertedSQL{data: body, written: body}
+	if scanned.NoTransaction && body != nil {
+		converted.data = atlastxmode.WithNone(body)
 	}
 	return converted, nil
 }
@@ -2456,40 +2393,4 @@ func defaultString(value, fallback string) string {
 		return fallback
 	}
 	return value
-}
-
-// gooseDirectiveRemainder returns what follows a `-- +goose` marker, or reports
-// that the line does not carry one.
-//
-// The separator is ANY run of whitespace, not one literal space. Requiring the
-// space made a tab-separated directive invisible: the file then looked
-// directive-free, and the raw-SQL path executed it whole. Measured on
-// `-- +goose Up / CREATE TABLE t / -- +goose<TAB>Down / DROP TABLE t`, the
-// community binary parses the Down and keeps the table at exit 0, while Ptah
-// exited 0 having DROPPED it -- the same silent-rollback harm the near-miss
-// guard exists to prevent, one keystroke away from it.
-func gooseDirectiveRemainder(line string) (string, bool) {
-	return gooseDirectiveRest(line, strings.HasPrefix)
-}
-
-// gooseDirectiveRemainderFold is [gooseDirectiveRemainder] for the near-miss
-// guard, which matches the marker case-insensitively.
-func gooseDirectiveRemainderFold(line string) (string, bool) {
-	return gooseDirectiveRest(line, func(s, prefix string) bool {
-		return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
-	})
-}
-
-func gooseDirectiveRest(line string, hasPrefix func(string, string) bool) (string, bool) {
-	marker := strings.TrimRight(goosePragmaPrefix, " ")
-	if !hasPrefix(line, marker) {
-		return "", false
-	}
-	rest := line[len(marker):]
-	trimmed := strings.TrimLeft(rest, " \t")
-	if trimmed == rest {
-		// No separator at all: `-- +gooseUp` is not a directive.
-		return "", false
-	}
-	return trimmed, true
 }

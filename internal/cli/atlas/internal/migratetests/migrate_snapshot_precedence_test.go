@@ -36,7 +36,7 @@ func TestMigrateApplyResolvesBaselineBeforeConnecting(t *testing.T) {
 
 	err := cmd.Execute()
 
-	c.Assert(err, qt.ErrorMatches, `baseline version "invalid" not found`)
+	c.Assert(err, qt.ErrorMatches, `baseline version "invalid" not found; .* the version "1"`)
 	_, statErr := os.Stat(dbPath)
 	c.Assert(statErr, qt.ErrorIs, fs.ErrNotExist)
 }

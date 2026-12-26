@@ -9,9 +9,13 @@ import (
 )
 
 // golangMigrateFileRE matches golang-migrate's <version>_<name>.<up|down>.sql
-// file names. Version is an integer counter or a timestamp; both are valid Ptah
-// versions.
-var golangMigrateFileRE = regexp.MustCompile(`^(\d+)_(.+)\.(up|down)\.sql$`)
+// file names, with the extension in any case. Version is an integer counter or a
+// timestamp; both are valid Ptah versions.
+var golangMigrateFileRE = regexp.MustCompile(`^(\d+)_(.+)\.(up|down)\.(?i:sql)$`)
+
+// golangMigrateAnyExtensionRE matches every name golang-migrate runs: it takes any
+// text for the extension.
+var golangMigrateAnyExtensionRE = regexp.MustCompile(`^\d+_.*\.(?:up|down)\..*$`)
 
 // golangMigrateParser imports directories written by golang-migrate, whose file
 // layout is closest to Ptah's own — mostly filename mapping and up/down pairing.
@@ -59,9 +63,13 @@ func (p golangMigrateParser) parse(fsys fs.FS) (*ParseResult, error) {
 		}
 		match := golangMigrateFileRE.FindStringSubmatch(entry.Name())
 		if match == nil {
-			// Not dropped: AccountForSource reports it by name, because the
-			// importer cannot tell a README from a migration whose name missed
-			// the rule by one character.
+			if golangMigrateAnyExtensionRE.MatchString(entry.Name()) {
+				result.declineMigration(entry.Name(), "golang-migrate runs it whatever its extension is, and the "+
+					"import reads "+p.NamePattern()+"; rename the file if it holds SQL")
+			}
+			// Not dropped: AccountForSource reports any other file by name,
+			// because the importer cannot tell a README from a migration whose
+			// name missed the rule by one character.
 			continue
 		}
 		version, err := strconv.ParseInt(match[1], 10, 64)

@@ -20,10 +20,23 @@ func Services() dburlext.Services {
 	return dburlext.Services{
 		Dialects:  []string{platform.Postgres, platform.CockroachDB, platform.YugabyteDB},
 		Endpoints: endpoints{},
+		Rename:    renamer{},
 	}
 }
 
 type endpoints struct{}
+
+type renamer struct{}
+
+// Rename puts the database in the path and removes the dbname and database
+// query parameters. pgconn lets either one override the path, so a renamed path
+// beside one would still connect to the database the parameter names.
+func (renamer) Rename(parsed *url.URL, name string) (string, error) {
+	changed := *parsed
+	changed.Path, changed.RawPath, changed.Opaque = "/"+name, "", ""
+	changed.RawQuery = dburlext.WithoutQueryParameters(changed.RawQuery, "dbname", "database")
+	return changed.String(), nil
+}
 
 // Select reads the URL as pgconn reads it, so a fallback host the driver may
 // reach is one of the URL's servers. The scheme is the dialect's wire scheme,

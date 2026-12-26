@@ -39,7 +39,7 @@ func TestLiquibaseImportDroppedRollbackE2E_HappyPath(t *testing.T) {
 				"--changeset s:1\nCREATE TABLE accounts (id int);\n--rollback DROP TABLE accounts;\n" +
 				"--changeset s:2\nCREATE TABLE audit_log (id int);\n--rollback not required\n" +
 				"--changeset s:3\nCREATE TABLE ledgers (id int);\n/* liquibase rollback\nDROP TABLE ledgers;\n*/\n",
-			out: []string{"1_s_1.sql", "2_s_2.sql", "3_s_3.sql", "atlas.sum"},
+			out: []string{"01_s_1.sql", "02_s_2.sql", "03_s_3.sql", "atlas.sum"},
 			stderr: "warning: an Atlas migration holds no rollback, so the rollbacks of these 2 changesets were " +
 				"not imported:\n  changelog.sql s:1\n  changelog.sql s:3\n",
 		},
@@ -53,7 +53,7 @@ func TestLiquibaseImportDroppedRollbackE2E_HappyPath(t *testing.T) {
 				`<rollback>DROP TABLE accounts;</rollback></changeSet>` +
 				`<changeSet id="2" author="s"><sql>CREATE TABLE audit_log (id int);</sql><rollback/></changeSet>` +
 				`</databaseChangeLog>`,
-			out: []string{"1_s_1.sql", "2_s_2.sql", "atlas.sum"},
+			out: []string{"01_s_1.sql", "02_s_2.sql", "atlas.sum"},
 			stderr: "warning: an Atlas migration holds no rollback, so the rollback of this changeset was not " +
 				"imported:\n  changelog.xml s:1\n",
 		},

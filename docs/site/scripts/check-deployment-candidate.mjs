@@ -11,6 +11,8 @@ import { EDGE, isRelease, isVersionFolder } from './lib/doc-versions.mjs';
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = join(scriptDir, '..', '..', '..');
 const fullCommit = /^[0-9a-f]{40}$/;
+// The deploy job fetches it right before it runs this script.
+const masterRef = 'refs/remotes/origin/master';
 
 function requiredCommit(value, label) {
   if (typeof value !== 'string' || !fullCommit.test(value)) {
@@ -117,6 +119,48 @@ function gitIsAncestor(older, newer) {
   if (result.status === 0) return true;
   if (result.status === 1) return false;
   throw new Error(`git merge-base failed: ${(result.stderr || result.stdout).trim()}`);
+}
+
+function git(arguments_) {
+  const result = spawnSync('git', arguments_, { cwd: repositoryRoot, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  if (result.status !== 0) throw new Error(`git ${arguments_[0]} failed: ${(result.stderr || result.stdout).trim()}`);
+  return result.stdout.trim();
+}
+
+// The newest commit of `history` whose files are those of `tree`. `history`
+// holds one "commit tree" pair to a line, newest first.
+export function commitWithTree(history, tree) {
+  for (const line of history.split('\n')) {
+    const [commit, commitTree] = line.split(' ');
+    if (commitTree === tree) return commit;
+  }
+  return undefined;
+}
+
+// Where the deployed commit stands in the history of master. A rewrite of
+// master that changes only commit messages gives a commit another id and keeps
+// its tree, so the site can serve a commit that master does not hold. The
+// newest commit of master with the same tree then stands for it: the site was
+// built from the same files. Without one the deployed commit is returned as it
+// is, and the divergence is refused.
+//
+// The search reads master and not the candidate's history. After a revert two
+// commits have the same files, and an older candidate holds only the first of
+// them, so it would look newer than the site.
+function deployedPosition(deployedCommit, candidateCommit) {
+  if (spawnSync('git', ['cat-file', '-e', `${deployedCommit}^{commit}`], { cwd: repositoryRoot }).status !== 0) {
+    // A clone holds no commit that every branch has left behind. GitHub still
+    // serves it by its id.
+    git(['fetch', '--quiet', '--no-tags', 'origin', deployedCommit]);
+  }
+  if (gitIsAncestor(deployedCommit, candidateCommit) || gitIsAncestor(candidateCommit, deployedCommit)) {
+    return deployedCommit;
+  }
+  const tree = git(['rev-parse', `${deployedCommit}^{tree}`]);
+  const standIn = commitWithTree(git(['log', '--format=%H %T', masterRef]), tree);
+  if (standIn === undefined) return deployedCommit;
+  console.log(`deployment candidate: deployed ${deployedCommit} has the files of ${standIn}, which stands for it`);
+  return standIn;
 }
 
 async function readPublicState(baseUrl, { attempts, delayMilliseconds }) {
@@ -251,6 +295,11 @@ function selftest() {
     'divergent history was accepted',
   );
 
+  // A rewritten history holds the deployed files under another commit.
+  const rewritten = ['c3 t3', 'c2 t2', 'c1 t2', 'c0 t0'].join('\n');
+  assert(commitWithTree(rewritten, 't2') === 'c2', 'the newest commit with the deployed files was not found');
+  assert(commitWithTree(rewritten, 't9') === undefined, 'files that no commit holds were found');
+
   // New releases must preserve old URLs, including when edge has not changed.
   const served = ['edge', 'v0.1.0', 'v0.2.0', 'v0.3.0'];
   const archive = { ...base, deployedVersions: served };
@@ -343,7 +392,7 @@ function selftest() {
     'a tag run skipped over a site that does not serve its release, and passed',
   );
   console.log(
-    'check-deployment-candidate.mjs --selftest: OK (later failure, B-before-A, permanent release URLs, archive restoration, divergence, tag run)',
+    'check-deployment-candidate.mjs --selftest: OK (later failure, B-before-A, permanent release URLs, archive restoration, divergence, rewritten history, tag run)',
   );
 }
 
@@ -388,13 +437,14 @@ async function main() {
     console.log(`deployment candidate: ${options.tag} is not a release version, so no served version is required`);
   }
   const deployed = await readPublicState(options.baseUrl, { attempts: 12, delayMilliseconds: 5_000 });
+  const deployedCommit = deployedPosition(deployed.commit, options.candidateCommit);
   const decision = deploymentCandidateDecision({
     candidateCommit: options.candidateCommit,
-    deployedCommit: deployed.commit,
+    deployedCommit,
     candidateVersions: options.candidateVersions,
     deployedVersions: deployed.versions,
-    deployedIsAncestorOfCandidate: gitIsAncestor(deployed.commit, options.candidateCommit),
-    candidateIsAncestorOfDeployed: gitIsAncestor(options.candidateCommit, deployed.commit),
+    deployedIsAncestorOfCandidate: gitIsAncestor(deployedCommit, options.candidateCommit),
+    candidateIsAncestorOfDeployed: gitIsAncestor(options.candidateCommit, deployedCommit),
     release,
   });
   if (decision.action === 'fail') throw new Error(decision.reason);

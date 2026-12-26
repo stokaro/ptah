@@ -22,6 +22,10 @@ func refusedWhateverTheTrust(tokens []lexer.Token, first string, scope replay.Sc
 		return replay.Refuse(platform.SQLServer, first)
 	case (first == "EXEC" || first == "EXECUTE") && sqlServerRemoteExecute(tokens) && !scope.TrustedSQL:
 		return replay.Refuse(platform.SQLServer, "remote EXECUTE")
+	// CREATE AGGREGATE ... EXTERNAL NAME runs an assembly's code in the
+	// server process.
+	case replay.TokenSequenceAt(tokens, 0, "CREATE", "AGGREGATE") && replay.ContainsTokenSequence(tokens, "EXTERNAL", "NAME"):
+		return replay.Refuse(platform.SQLServer, "CREATE AGGREGATE")
 	case isGlobalSQLServerDDL(tokens) && (!scope.TrustedSQL || !sqlServerUnconfinedServerObject(tokens)):
 		return replay.Refuse(platform.SQLServer, replay.DescribeStatementObject(tokens))
 	case replay.UsesTemporaryObject(tokens) || containsTemporaryTarget(tokens):

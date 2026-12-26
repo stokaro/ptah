@@ -349,3 +349,75 @@ func TestImportCommand_LiquibaseDBMSForASQLSourceIsRefused(t *testing.T) {
 	c.Assert(readErr, qt.IsNil)
 	c.Assert(entries, qt.HasLen, 0)
 }
+
+func writeFlywaySource(t *testing.T, name, sql string) string {
+	c := qt.New(t)
+	t.Helper()
+	dir := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(sql), 0o600), qt.IsNil)
+	return dir
+}
+
+// A Flyway placeholder is refused with its file, and nothing is written.
+func TestImportCommand_FlywayPlaceholderIsRefused(t *testing.T) {
+	c := qt.New(t)
+	src := writeFlywaySource(t, "V1__t.sql", "INSERT INTO t VALUES ('${region}');\n")
+	out := t.TempDir()
+
+	_, err := execute("--source-dir", src, "--migrations-dir", out)
+
+	c.Assert(err, qt.ErrorMatches, `(?s).*flyway migration "V1__t\.sql" uses the placeholder \$\{region\}.*`)
+	entries, readErr := os.ReadDir(out)
+	c.Assert(readErr, qt.IsNil)
+	c.Assert(entries, qt.HasLen, 0)
+}
+
+// --flyway-no-placeholders reaches a detected parser, and the text imports as
+// written.
+func TestImportCommand_FlywayNoPlaceholdersKeepsTheText(t *testing.T) {
+	c := qt.New(t)
+	src := writeFlywaySource(t, "V1__t.sql", "INSERT INTO t VALUES ('${region}');\n")
+	out := t.TempDir()
+
+	_, err := execute("--source-dir", src, "--migrations-dir", out, "--flyway-no-placeholders")
+
+	c.Assert(err, qt.IsNil)
+	up, err := os.ReadFile(filepath.Join(out, "0000000001_t.up.sql"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(up), qt.Equals, "INSERT INTO t VALUES ('${region}');\n")
+}
+
+// The option means nothing to a source tool without Flyway placeholders, so it
+// is refused there rather than ignored.
+func TestImportCommand_FlywayNoPlaceholdersForAnotherToolIsRefused(t *testing.T) {
+	c := qt.New(t)
+	src := writeGolangMigrateSource(t)
+
+	_, err := execute("--source-dir", src, "--migrations-dir", t.TempDir(), "--flyway-no-placeholders")
+
+	c.Assert(err, qt.ErrorMatches,
+		`(?s).*--flyway-no-placeholders: Flyway placeholders apply only to a Flyway source, not to golang-migrate.*`)
+}
+
+// An import must not write ptah.sum again over a migration that changed after it
+// was hashed. The refusal names the file, and the directory still fails its
+// check afterwards.
+func TestImportCommand_RefusesATargetWithAChangedMigration(t *testing.T) {
+	c := qt.New(t)
+	out := t.TempDir()
+	_, err := execute("--source-dir", writeFlywaySource(t, "V1__old.sql", "CREATE TABLE old (id int);\n"), "--migrations-dir", out)
+	c.Assert(err, qt.IsNil)
+	sum, err := os.ReadFile(filepath.Join(out, "ptah.sum"))
+	c.Assert(err, qt.IsNil)
+	edited := filepath.Join(out, "0000000001_old.up.sql")
+	c.Assert(os.WriteFile(edited, []byte("CREATE TABLE sneaked (id int);\n"), 0o600), qt.IsNil)
+
+	_, err = execute("--source-dir", writeFlywaySource(t, "V2__new.sql", "CREATE TABLE new (id int);\n"), "--migrations-dir", out)
+
+	c.Assert(err, qt.ErrorMatches, `(?s).*changed: 0000000001_old\.up\.sql.*`)
+	after, err := os.ReadFile(filepath.Join(out, "ptah.sum"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(after), qt.Equals, string(sum))
+	_, err = os.Stat(filepath.Join(out, "0000000002_new.up.sql"))
+	c.Assert(os.IsNotExist(err), qt.IsTrue)
+}

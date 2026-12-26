@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"strings"
 
-	"ptah.run/internal/embeddigest"
 	"ptah.run/internal/embedgen"
 )
 
@@ -24,6 +23,9 @@ import (
 //
 // Idempotent, because a worker starting is the normal time to call this and
 // several of them start at once -- the same reasoning EnsureSchema carries.
+//
+// A column or relation that is already there and is not this generation's is
+// refused before anything changes, the comment included ([targetRefusal]).
 func EnsureTarget(ctx context.Context, db targetDatabase, spec embedgen.Spec) error {
 	objects, err := spec.TargetObjects()
 	if err != nil {
@@ -31,6 +33,13 @@ func EnsureTarget(ctx context.Context, db targetDatabase, spec embedgen.Spec) er
 	}
 	if err := requireVectorExtension(ctx, db); err != nil {
 		return err
+	}
+	reason, err := targetRefusal(ctx, db, spec)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		return errors.New(reason)
 	}
 	if objects.OwnsTable {
 		if err := ensureOwnedTable(ctx, db, spec, objects); err != nil {
@@ -50,51 +59,34 @@ func EnsureTarget(ctx context.Context, db targetDatabase, spec embedgen.Spec) er
 		return fmt.Errorf("create the target columns: %w", err)
 	}
 
-	// The comment names the generation, the model and the metric. It is the one
-	// place a person reading the table in psql learns what the column holds --
-	// a `vector(384)` called `embedding` says nothing about which corpus it is.
+	return commentTargetColumn(ctx, db, table, spec, objects)
+}
+
+// commentTargetColumn names the generation, the model and the metric on the
+// vector column. It is the one place a person reading the table in psql learns
+// what the column holds -- a `vector(384)` called `embedding` says nothing about
+// which corpus it is. A comment somebody else wrote on an empty column stays:
+// it is theirs, and nothing reads ours back.
+func commentTargetColumn(
+	ctx context.Context, db indexDatabase, table string,
+	spec embedgen.Spec, objects embedgen.TargetObjects,
+) error {
+	const query = `SELECT COALESCE(col_description(a.attrelid, a.attnum), '')
+		FROM pg_attribute a
+		WHERE a.attrelid = to_regclass($1) AND a.attname = $2 AND NOT a.attisdropped`
+	var found string
+	if err := db.QueryRowContext(ctx, query, table, spec.Target.Column).Scan(&found); err != nil {
+		return fmt.Errorf("read the target column's comment: %w", err)
+	}
+	if found != "" && !strings.HasPrefix(found, embedgen.ColumnCommentPrefix) {
+		return nil
+	}
 	comment := fmt.Sprintf("COMMENT ON COLUMN %s.%s IS %s",
 		table, quoteIdentifier(spec.Target.Column), quoteLiteral(objects.Column.Comment))
 	if _, err := db.ExecContext(ctx, comment); err != nil {
 		return fmt.Errorf("comment the target column: %w", err)
 	}
-	return refuseAnotherGenerationsColumn(ctx, db, spec)
-}
-
-// refuseAnotherGenerationsColumn says so before any embedding is paid for.
-//
-// The write path refuses a row belonging to another generation, which is where
-// the guarantee lives -- but it refuses one row at a time, in the middle of a
-// backfill, after the provider has already been called for that batch. A
-// generation whose column is somebody else's is a specification to edit, and
-// the moment to learn that is before the run starts (stokaro/ptah#2391).
-//
-// Two generations over one table need two columns. That is Decision 6, and it
-// is what makes a cutover a pointer move rather than a data migration: the
-// previous generation's vectors are still there to go back to.
-func refuseAnotherGenerationsColumn(
-	ctx context.Context, db indexDatabase, spec embedgen.Spec,
-) error {
-	// #nosec G201 -- identifiers from the specification, through quoteIdentifier.
-	query := fmt.Sprintf(
-		"SELECT DISTINCT %s FROM %s WHERE %s IS NOT NULL AND %s <> $1 LIMIT 1",
-		quoteIdentifier(spec.Target.Column+GenerationSuffix), qualify(spec.Target.Schema, spec.Target.Table),
-		quoteIdentifier(spec.Target.Column+GenerationSuffix),
-		quoteIdentifier(spec.Target.Column+GenerationSuffix))
-
-	var occupant string
-	switch err := db.QueryRowContext(ctx, query, spec.Identity().Digest).Scan(&occupant); {
-	case errors.Is(err, sql.ErrNoRows):
-		return nil
-	case err != nil:
-		return fmt.Errorf("read the target generation: %w", err)
-	}
-	return fmt.Errorf(
-		"column %q on %s holds generation %s, and this run is generation %s: a generation "+
-			"writes its own column so the previous one is still there to go back to. "+
-			"Give this one its own target.column in the specification",
-		spec.Target.Column, spec.Target.Table,
-		embeddigest.Short(occupant), spec.Identity().Short())
+	return nil
 }
 
 // targetDatabase is the SQL surface target preparation needs.
@@ -141,8 +133,13 @@ func ensureOwnedTable(
 	}
 	defer func() { _ = transaction.Rollback() }()
 
-	if err := refuseAnotherOwnersTable(ctx, transaction, table, objects.TableComment); err != nil {
+	// Asked again inside the transaction that creates and marks it.
+	reason, err := ownedTableRefusal(ctx, transaction, table, objects.TableComment)
+	if err != nil {
 		return err
+	}
+	if reason != "" {
+		return errors.New(reason)
 	}
 	// #nosec G201 -- relation and column names from the specification, through
 	// qualify and quoteIdentifier.
@@ -179,47 +176,6 @@ func ensureOwnedTable(
 		return fmt.Errorf("create the target table %s: %w", table, err)
 	}
 	return nil
-}
-
-// refuseAnotherOwnersTable refuses to adopt a relation Ptah did not create for
-// this generation.
-//
-// A relation already there carrying no comment of ours is the application's,
-// and writing our marker onto it would both destroy whatever the application's
-// own comment said and authorize retirement to DROP it -- with every row the
-// application keeps in it. One carrying another generation's marker is that
-// generation's storage, and Decision 6 is that a generation never writes over
-// another's.
-//
-// A relation that does not exist is not a refusal: creating it is the point.
-func refuseAnotherOwnersTable(
-	ctx context.Context, transaction *sql.Tx, table, want string,
-) error {
-	const query = `SELECT to_regclass($1) IS NOT NULL,
-		COALESCE(obj_description(to_regclass($1), 'pg_class'), '')`
-	var exists bool
-	var found string
-	if err := transaction.QueryRowContext(ctx, query, table).Scan(&exists, &found); err != nil {
-		return fmt.Errorf("read the target table %s: %w", table, err)
-	}
-	switch {
-	case !exists, found == want:
-		return nil
-	case found == "":
-		return fmt.Errorf(
-			"relation %s already exists and Ptah did not create it: under layout %q Ptah "+
-				"creates the target relation and drops it when the generation is retired, "+
-				"so it will not adopt one it cannot prove is its own. Name a relation that "+
-				"does not exist, or use the default layout to put the columns on this one",
-			table, string(embedgen.LayoutOwnTable))
-	default:
-		return fmt.Errorf(
-			"relation %s belongs to another generation: it is commented %q and this run "+
-				"wants %q. Two generations each store their own vectors, which is what makes "+
-				"a cutover a pointer move rather than a data migration: give this one its own "+
-				"target.table in the specification",
-			table, found, want)
-	}
 }
 
 // ensureOwnedTableKey gives the relation its primary key.

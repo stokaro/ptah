@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"time"
 
 	"ptah.run/core/platform"
 	"ptah.run/dbschema"
@@ -26,6 +27,10 @@ import (
 // database when they asked not to would make a suite pass or fail on the order
 // two of them happened to reach a table.
 var ErrNoIsolation = errors.New("this dialect has no per-case database isolation")
+
+// abandonedDropTimeout bounds the removal of a database that was created but
+// not handed to a caller.
+const abandonedDropTimeout = 30 * time.Second
 
 // Scratch is one disposable database and the means to remove it.
 type Scratch struct {
@@ -175,13 +180,42 @@ func provisionServerDatabase(ctx context.Context, baseURL string) (*Scratch, err
 	}
 
 	scratchURL, err := atlasurl.WithDatabaseName(baseURL, name)
+	if err == nil {
+		err = confirmDatabase(ctx, scratchURL, name)
+	}
 	if err != nil {
+		// The caller gets no Scratch to close, so the database is removed here,
+		// also when the check failed because ctx was canceled.
+		dropCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abandonedDropTimeout)
+		defer cancel()
 		return nil, errors.Join(
 			fmt.Errorf("address the scratch database %q: %w", name, err),
-			dropDatabase(ctx, baseURL, name),
+			dropDatabase(dropCtx, baseURL, name),
 		)
 	}
 	return &Scratch{url: scratchURL, dropFrom: baseURL, name: name}, nil
+}
+
+// confirmDatabase refuses a URL whose session is not in the database name. A
+// case run there would write to a database the caller keeps: a URL may name
+// its database where the rename does not reach, and a proxy may route a name
+// elsewhere.
+func confirmDatabase(ctx context.Context, scratchURL, name string) error {
+	connection, err := dbschema.ConnectToDatabase(ctx, scratchURL)
+	if err != nil {
+		return fmt.Errorf("connect to it: %w", err)
+	}
+	defer connection.Close()
+
+	described, _ := platform.Lookup(platform.NormalizeDialect(connection.Info().Dialect))
+	var connected string
+	if err := connection.QueryRowContext(ctx, described.DevRealm.Query).Scan(&connected); err != nil {
+		return fmt.Errorf("read the database the session is in: %w", err)
+	}
+	if connected != name {
+		return fmt.Errorf("the URL made for it connects to database %q, so a case would run there", connected)
+	}
+	return nil
 }
 
 // dropDatabase removes the database name through the server baseURL names.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"ptah.run/internal/embedbackend"
 	"ptah.run/internal/embedgen"
 )
 
@@ -30,8 +31,15 @@ func ColumnExists(ctx context.Context, db *sql.DB, table, column string) (bool, 
 //
 // It returns a negative number rather than an error when the table is not there
 // yet, because "the source does not exist" is a fact the plan reports as
-// unknown rather than a reason to refuse to plan.
-func CountRows(ctx context.Context, db *sql.DB, spec embedgen.Spec) (int64, error) {
+// unknown rather than a reason to refuse to plan. It returns a negative number
+// for a filtered source too when the options do not let it run the filter.
+//
+// The count runs in a read-only transaction: a filter, a view or a row security
+// policy that writes is refused by the server. A failed count is an
+// [embedbackend.RowReadError].
+func CountRows(
+	ctx context.Context, db *sql.DB, spec embedgen.Spec, options embedbackend.MeasureOptions,
+) (int64, error) {
 	exists, err := tableExists(ctx, db, spec.Source.Table)
 	if err != nil {
 		return -1, err
@@ -43,16 +51,35 @@ func CountRows(ctx context.Context, db *sql.DB, spec embedgen.Spec) (int64, erro
 	if err != nil {
 		return -1, err
 	}
+	filter := strings.TrimSpace(spec.Source.Filter)
+	if filter != "" && !options.RunFilter {
+		return -1, nil
+	}
 	// #nosec G201 -- PostgreSQL takes no bind parameter for a relation name.
 	// The table comes from the specification and goes through quoteIdentifier;
-	// the filter is the operator's own SQL, which is what the field is for.
+	// the filter is SQL the caller chose to run, which is what the field is for.
 	query := fmt.Sprintf("SELECT COUNT(*) FROM %s", source.qualifiedTable())
-	if filter := strings.TrimSpace(spec.Source.Filter); filter != "" {
+	if filter != "" {
 		query += " WHERE (" + filter + ")"
 	}
+	count, err := countReadOnly(ctx, db, query)
+	if err != nil {
+		return -1, fmt.Errorf("count %s: %w", spec.Source.Table,
+			&embedbackend.RowReadError{Table: spec.Source.Table, Err: err})
+	}
+	return count, nil
+}
+
+// countReadOnly runs a counting query that may not write.
+func countReadOnly(ctx context.Context, db *sql.DB, query string) (int64, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
 	var count int64
-	if err := db.QueryRowContext(ctx, query).Scan(&count); err != nil {
-		return -1, fmt.Errorf("count %s: %w", spec.Source.Table, err)
+	if err := tx.QueryRowContext(ctx, query).Scan(&count); err != nil {
+		return 0, err
 	}
 	return count, nil
 }

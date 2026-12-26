@@ -106,6 +106,30 @@ func TestReplayGuardMySQLFamilyReach_HappyPath(t *testing.T) {
 		{name: "character set converted", statement: "ALTER TABLE users CONVERT TO CHARACTER SET utf8mb4"},
 		{name: "session variables set in one list", statement: "SET @a = 1, @password = 2, default_storage_engine = InnoDB"},
 		{name: "own backup lock released", statement: "UNLOCK INSTANCE"},
+
+		// A derived table is read and never written, so its commas, JOINs and
+		// clause words are its own.
+		{
+			name:      "update joining a derived table that selects two columns",
+			statement: "UPDATE users u JOIN (SELECT o.user_id, o.amount FROM orders o) s ON s.user_id = u.id SET u.total = s.amount",
+		},
+		{
+			name: "update joining a derived table with its own clauses",
+			statement: "UPDATE users u JOIN (SELECT o.user_id, SUM(o.amount) AS amount FROM orders o WHERE o.amount > 0 " +
+				"GROUP BY o.user_id ORDER BY o.user_id LIMIT 10) s ON s.user_id = u.id SET u.total = s.amount",
+		},
+		{name: "update with a derived table in a comma list", statement: "UPDATE users u, (SELECT 1 AS a, 2 AS b) s SET u.total = s.a"},
+		{
+			name:      "delete past a derived table of a union in parentheses",
+			statement: "DELETE u FROM ((SELECT 1 AS id) UNION (SELECT 2)) s JOIN users u ON u.id = s.id",
+		},
+		{name: "update through a join in parentheses", statement: "UPDATE (users u JOIN orders o ON o.user_id = u.id) SET u.total = 1"},
+		{name: "update through an ODBC escape", statement: "UPDATE { OJ users u LEFT JOIN orders o ON o.user_id = u.id } SET u.total = o.amount"},
+		{name: "delete past names spelled like clauses", statement: "DELETE u FROM users u JOIN orders o ON o.user_id = u.id AND o.order = @limit"},
+		{name: "update after a CTE named merge", statement: "WITH a AS (SELECT 1), merge AS (SELECT 2) UPDATE users SET total = 1"},
+		{name: "view whose definer is a user named like a kind", statement: "CREATE DEFINER=user@localhost VIEW v AS SELECT id FROM users"},
+		{name: "sequences dropped in the dev database", statement: "DROP SEQUENCE order_ids, ptah_dev.invoice_ids"},
+		{name: "table named only renamed in the dev database", statement: "ALTER TABLE only RENAME = members"},
 	}
 	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
 		guard := devclean.NewReplayGuard(catalog.ServerInfo{Dialect: dialect, Schema: "ptah_dev"}, devclean.ReplayRealmDatabase)
@@ -231,6 +255,87 @@ func TestReplayGuardMySQLFamilyReach_FailurePath(t *testing.T) {
 		},
 		{name: "function of another database in VALUES", statement: "INSERT INTO users VALUES (production.bump())", want: `cross-database target "production.bump"`},
 		{name: "function of another database in an update", statement: "UPDATE users SET score = production.bump(score)", want: `cross-database target "production.bump"`},
+
+		// A derived table's WHERE, ORDER and LIMIT do not end the list the
+		// references after it are in.
+		{
+			name:      "delete past a derived table with WHERE",
+			statement: "DELETE x FROM (SELECT id FROM users WHERE id = 1) s JOIN production.users x ON x.id = s.id",
+			want:      users,
+		},
+		{
+			name:      "delete past a derived table with ORDER BY and LIMIT",
+			statement: "DELETE x FROM (SELECT id FROM users ORDER BY id LIMIT 1) s, production.users x",
+			want:      users,
+		},
+		{
+			name:      "delete past a derived table of a union with a bare query",
+			statement: "DELETE x FROM ((SELECT 1 AS id) UNION SELECT id FROM users WHERE id = 1) s JOIN production.users x",
+			want:      users,
+		},
+		{
+			name:      "delete through USING past a derived table",
+			statement: "DELETE FROM x USING (SELECT id FROM users WHERE id = 1) s JOIN production.users x ON x.id = s.id",
+			want:      users,
+		},
+		{
+			name:      "delete past a derived table inside a join in parentheses",
+			statement: "DELETE x FROM ((SELECT id FROM users WHERE id = 1) s JOIN production.users x ON x.id = s.id)",
+			want:      users,
+		},
+		{
+			name:      "delete past a lateral derived table",
+			statement: "DELETE x FROM users u JOIN LATERAL (SELECT u.id FROM orders WHERE u.id = 1) s JOIN production.users x",
+			want:      users,
+		},
+		{name: "delete through an ODBC escape", statement: "DELETE x FROM { OJ production.users AS x } WHERE x.id = 1", want: users},
+		{name: "delete through an ODBC escape in a list", statement: "DELETE x FROM audit, { OJ production.users AS x }", want: users},
+		{name: "update through an ODBC escape", statement: "UPDATE { OJ production.users } SET name = 'x'", want: users},
+		{name: "view through an ODBC escape", statement: "CREATE VIEW v AS SELECT id FROM { OJ production.users }", want: throughV},
+
+		// A name part is no clause: reserved words are names after a dot and
+		// after @.
+		{
+			name:      "delete past a column named order",
+			statement: "DELETE x FROM users u JOIN orders o ON o.user_id = u.id AND o.order = 1 JOIN production.users x",
+			want:      users,
+		},
+		{
+			name:      "delete past a column named where",
+			statement: "DELETE x FROM users u JOIN orders o ON o.where = 1 JOIN production.users x",
+			want:      users,
+		},
+		{
+			name:      "update past a column named set",
+			statement: "UPDATE users u JOIN orders o ON o.set = 1 JOIN production.users x ON x.id = u.id SET x.name = 'x'",
+			want:      users,
+		},
+		{
+			name:      "delete past a variable named limit",
+			statement: "DELETE x FROM users u JOIN orders o ON o.user_id = @limit JOIN production.users x",
+			want:      users,
+		},
+		{
+			name:      "view past a column named where",
+			statement: "CREATE VIEW v AS SELECT u.id FROM users u JOIN orders o ON o.user_id = o.where, production.users",
+			want:      throughV,
+		},
+
+		// MERGE is not reserved, so a common table expression can be named
+		// merge.
+		{
+			name:      "delete after a CTE named merge",
+			statement: "WITH a AS (SELECT 1 AS id), merge AS (SELECT 2 AS id) DELETE u FROM production.users AS u JOIN a ON a.id = u.id",
+			want:      users,
+		},
+		{name: "index named on dropped", statement: "DROP INDEX `on` ON production.users", want: users},
+		{name: "rename with =", statement: "ALTER TABLE users RENAME = production.users", want: users},
+		{name: "table named only renamed away", statement: "ALTER TABLE only RENAME production.users", want: users},
+		{name: "copy into a table named concurrently", statement: "CREATE TABLE concurrently LIKE production.users", want: users},
+		{name: "second sequence of a DROP SEQUENCE", statement: "DROP SEQUENCE order_ids, production.users", want: users},
+		{name: "view of a definer quoted like a kind", statement: "CREATE DEFINER=`table`@`%` VIEW v AS SELECT id FROM production.users", want: throughV},
+		{name: "view of a definer named user", statement: "CREATE DEFINER=user@localhost VIEW v AS SELECT id FROM production.users", want: throughV},
+		{name: "view in another database with a definer", statement: "CREATE DEFINER=`table`@`%` VIEW production.v AS SELECT 1", want: `cross-database target "production.v"`},
 	}
 	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
 		guard := devclean.NewReplayGuard(catalog.ServerInfo{Dialect: dialect, Schema: "ptah_dev"}, devclean.ReplayRealmDatabase)

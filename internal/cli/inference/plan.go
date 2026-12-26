@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/embedbackend"
 	"ptah.run/internal/embedrelease"
 	"ptah.run/internal/embedreport"
 	"ptah.run/internal/embedspec"
@@ -106,7 +107,10 @@ func runPlan(
 	}
 	defer opened.close()
 
-	plan, err := embedreport.BuildPlan(ctx, opened.backend, opened.loaded, current)
+	// The operator wrote the command and names the specification, so its
+	// source.filter runs.
+	plan, err := embedreport.BuildPlan(ctx, opened.backend, opened.loaded, current,
+		embedbackend.MeasureOptions{RunFilter: true})
 	if err != nil {
 		return err
 	}

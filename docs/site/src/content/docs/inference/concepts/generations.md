@@ -90,7 +90,9 @@ target:
 `prepare` refuses when the column you named already holds another generation, and
 says which one. That refusal is early on purpose: the write path refuses the same
 thing one row at a time, in the middle of a backfill, after the provider has
-already been called and paid for.
+already been called and paid for. It also refuses a column that holds vectors no
+generation recorded, such as the one your application already fills, so a first
+migration names a new column too.
 
 ## The bookkeeping beside the vector
 
