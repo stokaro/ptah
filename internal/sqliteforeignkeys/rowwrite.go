@@ -66,7 +66,8 @@ func ReadTriggerWrites(definition string) []RowWrite {
 func ReplacesRows(definition string) bool {
 	tokens := significantTokens(definition)
 	for index := range tokens {
-		if startsWith(tokens[index:], "on", "conflict", "replace") && !(index > 1 && startsWith(tokens[index-2:], "not", "null")) {
+		onNull := index > 1 && startsWith(tokens[index-2:], "not", "null")
+		if startsWith(tokens[index:], "on", "conflict", "replace") && !onNull {
 			return true
 		}
 	}

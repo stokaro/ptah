@@ -285,8 +285,12 @@ func (g *foreignKeyGuard) heldKeys(ctx context.Context, tx *sql.Tx) ([]violating
 			if err != nil {
 				return nil, err
 			}
+			refused := "r.acts"
+			if !waits {
+				refused += " OR NOT " + g.catalog.parentExists(reference)
+			}
 			row := violatingRows{child: reference.child, parent: reference.parent}
-			if err := tx.QueryRowContext(ctx, g.countHeld(key, reference, waits)).Scan(&row.count); err != nil {
+			if err := tx.QueryRowContext(ctx, g.countHeld(key, reference, refused)).Scan(&row.count); err != nil {
 				return nil, fmt.Errorf("sqlite: look for rows of %s with a removed key: %w", reference.child, err)
 			}
 			held = append(held, row)
@@ -299,23 +303,20 @@ func (g *foreignKeyGuard) heldKeys(ctx context.Context, tx *sql.Tx) ([]violating
 	return held, nil
 }
 
-// countHeld counts the rows of the child that store a recorded value of key.
-// Where the action of the foreign key would have run at once, no such row
-// would be left. NO ACTION leaves the row, and refuses it without a parent,
-// unless the foreign key waits for the commit.
+// countHeld counts the rows of the child that store a recorded value of key and
+// for which the condition refused holds. Its column acts reports that the
+// action of the foreign key would have run at once, which leaves no such row.
+// NO ACTION leaves the row, and refuses it without a parent, unless the foreign
+// key waits for the commit.
 //
 // The first comparison lets SQLite use an index on the child column, and the
 // second is the exact one; see [foreignKey.matches].
-func (g *foreignKeyGuard) countHeld(key guardedKey, reference foreignKey, waits bool) string {
+func (g *foreignKeyGuard) countHeld(key guardedKey, reference foreignKey, refused string) string {
 	columns := each(len(key.columns), ", ", func(index int) string { return fmt.Sprintf("k%d", index) })
 	recorded := func(index int) string {
 		return fmt.Sprintf("r.k%d COLLATE %s", index, quoted(reference.collations[index]))
 	}
 	indexed := each(len(key.columns), " AND ", func(index int) string { return recorded(index) + " = c." + quoted(reference.from[index]) })
-	refused := "r.acts"
-	if !waits {
-		refused += " OR NOT " + g.catalog.parentExists(reference)
-	}
 	return fmt.Sprintf(`SELECT count(*) FROM (
 			SELECT %[1]s, max(event = %[2]s AND %[3]t OR event = %[4]s AND %[5]t) AS acts FROM %[6]s GROUP BY %[1]s
 		) AS r CROSS JOIN %[7]s AS c ON %[8]s AND %[9]s
