@@ -95,6 +95,7 @@ func TestMigrateUpRetriesARefusedCallLive(t *testing.T) {
 		{name: "too many arguments", engine: repeatableSQLServer, statement: "EXEC load_rows 10, 10;", corrected: "EXEC load_rows 10;"},
 		{name: "an unknown parameter", engine: repeatableSQLServer, statement: "EXEC no_rows @b = 10;", corrected: "EXEC no_rows @a = 10;"},
 		{name: "a value of another type", engine: repeatableSQLServer, statement: "EXEC load_rows 'x';", corrected: "EXEC load_rows '10';"},
+		{name: "too few arguments with a schema", engine: repeatableSQLServer, statement: "EXEC dbo.load_rows;", corrected: "EXEC dbo.load_rows 10;"},
 		{
 			name: "a block that does not parse", engine: repeatableSQLServer,
 			statement: "BEGIN INSERT INTO ledger VALUES (4); INSERT INTO ledger VALUS (6); END;",
@@ -303,6 +304,31 @@ func TestMigrateUpDoesNotRepeatACallThatFailedInsideLive(t *testing.T) {
 			statement: "EXEC outer_rows;",
 		},
 		{
+			name: "too few arguments of the same name in another schema", engine: repeatableSQLServer,
+			setup: []string{
+				"CREATE SCHEMA etl", "CREATE PROCEDURE etl.outer_rows @a INTEGER AS SELECT 1",
+				"CREATE PROCEDURE outer_rows AS BEGIN INSERT INTO ledger VALUES (10); EXEC etl.outer_rows; END",
+			},
+			statement: "EXEC dbo.outer_rows;",
+		},
+		{
+			name: "a value for the same name in another schema", engine: repeatableSQLServer,
+			setup: []string{
+				"CREATE SCHEMA etl", "CREATE PROCEDURE etl.outer_rows @a INTEGER AS SELECT 1",
+				"CREATE PROCEDURE outer_rows AS BEGIN INSERT INTO ledger VALUES (10); EXEC etl.outer_rows 'x'; END",
+			},
+			statement: "EXEC outer_rows;",
+		},
+		{
+			name: "too few arguments of a name another account reads in its schema", engine: repeatableSQLServer,
+			setup: []string{
+				"CREATE USER etl_owner WITHOUT LOGIN WITH DEFAULT_SCHEMA = etl", "CREATE SCHEMA etl AUTHORIZATION etl_owner",
+				"CREATE PROCEDURE etl.outer_rows @a INTEGER AS SELECT 1", "GRANT INSERT ON ledger TO etl_owner",
+				"CREATE PROCEDURE outer_rows WITH EXECUTE AS 'etl_owner' AS BEGIN INSERT INTO ledger VALUES (10); EXEC outer_rows; END",
+			},
+			statement: "EXEC outer_rows;",
+		},
+		{
 			name: "a syntax error", engine: repeatableSQLServer,
 			setup:     []string{"CREATE PROCEDURE outer_rows AS BEGIN INSERT INTO ledger VALUES (10); EXEC('SELEC 1 FROM'); END"},
 			statement: "EXEC outer_rows;",
@@ -351,6 +377,42 @@ func TestMigrateUpDoesNotRepeatACallThatFailedInsideLive(t *testing.T) {
 				c.Assert(r.ledgerTotal(c), qt.Equals, int64(11))
 			})
 		}
+	}
+}
+
+// A permission that a procedure lacks on another one of the same name says
+// nothing about the rows the first one wrote.
+func TestMigrateUpDoesNotRepeatACallDeniedInsideLive(t *testing.T) {
+	for _, call := range []string{"EXEC dbo.outer_rows;", "EXEC outer_rows;"} {
+		t.Run(call, func(t *testing.T) {
+			c := qt.New(t)
+			r := newRepeatableEngineTarget(c, t, repeatableSQLServer)
+			id := strconv.FormatInt(time.Now().UnixNano(), 36)
+			user, password := "ptah_rt_caller_"+id, "Load_Rows_"+id
+			r.exec(c, procedureFixture["sqlserver"]...)
+			r.exec(c, "CREATE USER etl_owner WITHOUT LOGIN", "CREATE SCHEMA etl AUTHORIZATION etl_owner",
+				"CREATE PROCEDURE etl.outer_rows AS SELECT 1",
+				"CREATE PROCEDURE outer_rows AS BEGIN INSERT INTO ledger VALUES (10); EXEC etl.outer_rows; END",
+				"CREATE LOGIN "+user+" WITH PASSWORD = '"+password+"'", "CREATE USER "+user+" FOR LOGIN "+user,
+				"ALTER ROLE db_datareader ADD MEMBER "+user, "ALTER ROLE db_datawriter ADD MEMBER "+user,
+				"ALTER ROLE db_ddladmin ADD MEMBER "+user, "GRANT EXECUTE ON dbo.outer_rows TO "+user)
+			c.Cleanup(func() {
+				_, err := r.conn.ExecContext(context.Background(), "DROP USER "+user+"; DROP LOGIN "+user)
+				c.Check(err, qt.IsNil)
+			})
+			caller := &repeatableEngineTarget{
+				engine: r.engine,
+				url:    regexp.MustCompile(`://[^@]*@`).ReplaceAllString(r.url, "://"+user+":"+password+"@"),
+			}
+			up := caller.migrator(c, fileWith(call))
+			c.Assert(up.MigrateUp(c.Context()), qt.ErrorMatches, `(?s).*EXECUTE permission was denied .* schema 'etl'.*`)
+			c.Assert(r.ledgerTotal(c), qt.Equals, int64(11))
+
+			err := up.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
+
+			c.Assert(err, qt.ErrorMatches, `(?s).*statement 2 can commit part of its work before it fails, .*`)
+			c.Assert(r.ledgerTotal(c), qt.Equals, int64(11))
+		})
 	}
 }
 

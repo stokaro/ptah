@@ -138,11 +138,31 @@ func TestRefusals_RefusedStatement(t *testing.T) {
 			err: tsqlError(mssql.Error{Number: 911, Message: "Database 'nodb' does not exist."}),
 		},
 		{
-			name: "a missing privilege", dialect: "sqlserver", statement: "EXEC p 1",
+			name: "a missing privilege", dialect: "sqlserver", statement: "EXEC p 1", rows: [][]driver.Value{{"dbo"}},
 			err: tsqlError(mssql.Error{
 				Number: 229, Message: "The EXECUTE permission was denied on the object 'p', database 'app', schema 'dbo'.",
 				ProcName: "p", LineNo: 1,
 			}),
+		},
+		{
+			name: "a missing privilege on a procedure the account cannot see", dialect: "sqlserver", statement: "EXEC p 1",
+			rows: [][]driver.Value{{""}},
+			err: tsqlError(mssql.Error{
+				Number: 229, Message: "The EXECUTE permission was denied on the object 'p', database 'app', schema 'dbo'.",
+				ProcName: "p", LineNo: 1,
+			}),
+		},
+		{
+			name: "a missing privilege in a named schema", dialect: "sqlserver", statement: "EXEC etl.[p] 1",
+			err: tsqlError(mssql.Error{
+				Number: 229, Message: "The EXECUTE permission was denied on the object 'p', database 'app', schema 'etl'.",
+				ProcName: "etl.p", LineNo: 1,
+			}),
+		},
+		{
+			name: "a missing argument of the one procedure with the name", dialect: "sqlserver", statement: "EXEC p",
+			rows: [][]driver.Value{{int64(1)}},
+			err:  tsqlError(mssql.Error{Number: 201, Message: "Procedure or function 'p' expects parameter '@a'.", ProcName: "p"}),
 		},
 		{
 			name: "a missing argument", dialect: "sqlserver", statement: "EXEC dbo.p",
@@ -249,6 +269,37 @@ func TestRefusals_FailureInside(t *testing.T) {
 		{
 			name: "a missing argument of another procedure", dialect: "sqlserver", statement: "EXEC p 1",
 			err: tsqlError(mssql.Error{Number: 201, Message: "Procedure or function 'q' expects parameter '@a'.", ProcName: "q"}),
+		},
+		{
+			name: "a missing argument of the same name in another schema", dialect: "sqlserver", statement: "EXEC dbo.p",
+			rows: [][]driver.Value{{int64(1)}},
+			err:  tsqlError(mssql.Error{Number: 201, Message: "Procedure or function 'p' expects parameter '@a'.", ProcName: "etl.p"}),
+		},
+		{
+			name: "a value for the same name in another schema", dialect: "sqlserver", statement: "EXEC p",
+			rows: [][]driver.Value{{int64(1)}},
+			err:  tsqlError(mssql.Error{Number: 8114, Message: "Error converting data type varchar to int.", ProcName: "etl.p"}),
+		},
+		{
+			name: "a missing argument of one of two procedures", dialect: "sqlserver", statement: "EXEC p",
+			rows: [][]driver.Value{{int64(2)}},
+			err:  tsqlError(mssql.Error{Number: 201, Message: "Procedure or function 'p' expects parameter '@a'.", ProcName: "p"}),
+		},
+		{
+			name: "a missing privilege on the same name in another schema", dialect: "sqlserver", statement: "EXEC dbo.p",
+			rows: [][]driver.Value{{"dbo"}},
+			err: tsqlError(mssql.Error{
+				Number: 229, Message: "The EXECUTE permission was denied on the object 'p', database 'app', schema 'etl'.",
+				ProcName: "etl.p", LineNo: 1,
+			}),
+		},
+		{
+			name: "a missing privilege on a name without its schema", dialect: "sqlserver", statement: "EXEC p",
+			rows: [][]driver.Value{{"dbo"}},
+			err: tsqlError(mssql.Error{
+				Number: 229, Message: "The EXECUTE permission was denied on the object 'p', database 'app', schema 'etl'.",
+				ProcName: "p", LineNo: 1,
+			}),
 		},
 		{
 			name: "a value that does not fit inside the procedure", dialect: "sqlserver", statement: "EXEC p 1",

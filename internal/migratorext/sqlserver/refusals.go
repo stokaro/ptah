@@ -53,7 +53,7 @@ func (refusals) RanNothing(ctx context.Context, q migratorext.Queryer, failed mi
 		answers = []mssql.Error{answer}
 	}
 	if procedure, ok := sqlserverbatch.CalledProcedure(failed.Text); ok && !slices.ContainsFunc(answers, func(one mssql.Error) bool {
-		return !refusesCall(one, procedure)
+		return !refusesCall(ctx, q, one, procedure)
 	}) {
 		return true
 	}
@@ -66,28 +66,59 @@ func (refusals) RanNothing(ctx context.Context, q migratorext.Queryer, failed mi
 // the procedure it came from and the line, and an error of the text an EXEC runs
 // names neither, so each error has to name the called procedure too.
 //
+// The server gives the name of the called procedure as the calling statement
+// writes it, measured on SQL Server 2022: refresh for EXEC refresh and
+// etl.refresh for EXEC etl.refresh. So the names are compared whole. A name
+// without a schema is found in the default schema of the account, and a
+// procedure WITH EXECUTE AS runs as another account, so such a name is the
+// call's only where it can mean no other procedure.
+//
 // A procedure that calls itself with wrong arguments gives the same answer as
 // the call.
-func refusesCall(answer mssql.Error, procedure []string) bool {
-	name := procedure[len(procedure)-1]
+func refusesCall(ctx context.Context, q migratorext.Queryer, answer mssql.Error, procedure []string) bool {
+	name := strings.Join(procedure, ".")
 	switch answer.Number {
 	case missingProcedure:
-		return answer.ProcName == "" && migratorext.NamedIn(answer.Message, strings.Join(procedure, "."))
+		return answer.ProcName == "" && migratorext.NamedIn(answer.Message, name)
 	case missingDatabase:
 		return answer.ProcName == "" && len(procedure) == 3 && migratorext.NamedIn(answer.Message, procedure[0])
 	case permissionDenied:
-		return raisedFor(answer, name) && migratorext.NamedIn(answer.Message, name)
+		return answer.ProcName == name && migratorext.NamedIn(answer.Message, procedure[len(procedure)-1]) &&
+			(len(procedure) > 1 || deniesCalled(ctx, q, answer, name))
 	case missingArgument, argumentType, tooManyArguments, unknownParameter:
-		return raisedFor(answer, name) && answer.LineNo == 0
+		return answer.ProcName == name && answer.LineNo == 0 && (len(procedure) > 1 || namesOne(ctx, q, name))
 	default:
 		return false
 	}
 }
 
-// raisedFor reports whether answer names name as its procedure. The server
-// writes the name with its schema where the statement does.
-func raisedFor(answer mssql.Error, name string) bool {
-	return strings.EqualFold(answer.ProcName[strings.LastIndex(answer.ProcName, ".")+1:], name)
+// calledSchemaQuery finds the schema of the procedure a name without a schema
+// calls. An account sees every procedure it may run, so an empty answer means
+// that the call entered none.
+const calledSchemaQuery = `SELECT COALESCE(OBJECT_SCHEMA_NAME(OBJECT_ID(QUOTENAME(?))), '')`
+
+// deniesCalled reports whether answer denies the procedure that name calls, and
+// not one of the same name in another schema. The message names the schema of
+// the denied one.
+func deniesCalled(ctx context.Context, q migratorext.Queryer, answer mssql.Error, name string) bool {
+	var schema string
+	if err := q.QueryRowContext(ctx, sqlutil.Rebind(platform.SQLServer, calledSchemaQuery), name).Scan(&schema); err != nil {
+		return false
+	}
+	return schema == "" || strings.Contains(answer.Message, "schema '"+schema+"'")
+}
+
+// sameNameQuery counts the procedures of a name, and the synonyms, which can
+// stand for one. It counts none for an account that may not see every object of
+// the database, because one it cannot see can have the name too.
+const sameNameQuery = `SELECT COUNT(*) FROM sys.all_objects
+WHERE name = ? AND type IN ('P', 'PC', 'RF', 'SN', 'X') AND HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DEFINITION') = 1`
+
+// namesOne reports whether the database holds one procedure called name.
+func namesOne(ctx context.Context, q migratorext.Queryer, name string) bool {
+	var count int
+	err := q.QueryRowContext(ctx, sqlutil.Rebind(platform.SQLServer, sameNameQuery), name).Scan(&count)
+	return err == nil && count == 1
 }
 
 // describeQuery has the server compile a batch, which is its argument and does
