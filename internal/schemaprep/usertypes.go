@@ -228,5 +228,12 @@ func EmitsStandaloneEnumDefinitions(targetPlatform string) bool {
 // exit 0; a conservative false positive leaves the spelling unchanged and
 // fails loudly if the target cannot resolve it.
 func NamesBuiltInType(dialect, typeName string) bool {
-	return describe(dialect).preparation.PostgresBuiltInTypes && pgtypename.BuiltIn(typeName)
+	return HasPostgresTypeNames(dialect) && pgtypename.BuiltIn(typeName)
+}
+
+// HasPostgresTypeNames reports whether a type name on the target is what it is
+// on PostgreSQL: a built-in name wins over a created type, and a created type is
+// found by its schema and by the letter case its quotes keep.
+func HasPostgresTypeNames(dialect string) bool {
+	return describe(dialect).preparation.PostgresBuiltInTypes
 }
