@@ -151,7 +151,7 @@ func TestMigrationsDownRestoresTheChecksOfADomainE2E(t *testing.T) {
 	schema := writeSchemaSQL(c, "CREATE DOMAIN em AS text CONSTRAINT b CHECK (value <> 'b') CHECK (value <> 'c'); CREATE TABLE t (id int PRIMARY KEY, e em);")
 
 	runPtahNative(c, "migrations", "generate", "--db-url", target, "--migrations-dir", dir, "--schema-file", schema, "--name", "checks")
-	runPtahNative(c, "migrations", "up", "--db-url", target, "--migrations-dir", dir)
+	runPtahNative(c, "migrations", "up", "--db-url", target, "--migrations-dir", dir, "--allow-destructive")
 	c.Assert(readStrings(c, target, domainClausesQuery), qt.DeepEquals, []string{"em default  b:(VALUE <> 'b'::text), em_check:(VALUE <> 'c'::text)"})
 	runPtahNative(c, "migrations", "down", "--db-url", target, "--migrations-dir", dir, "--target", "0", "--confirm")
 

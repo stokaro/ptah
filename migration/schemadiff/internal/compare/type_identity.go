@@ -79,6 +79,14 @@ func createdTypeChange(desired schemamodel.Field, current catalog.Column, curren
 	return change, true
 }
 
+// typeOfAnotherSchema reports whether declared names the schema of a type and
+// current has a created type of another one.
+func typeOfAnotherSchema(declared string, current catalog.Column, currentType string) bool {
+	held, created := heldTypeRef(current, currentType)
+	wanted, parsed := pgtypename.Parse(declared)
+	return created && parsed && wanted.Schema != "" && held.Schema != "" && wanted.Schema != held.Schema
+}
+
 // heldTypeRef is the created type a current column has, and false where its
 // type is a built-in one.
 //

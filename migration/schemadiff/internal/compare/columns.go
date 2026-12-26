@@ -596,7 +596,7 @@ func columnsWithDesiredTypes(
 	// character varying(10)[]. A spelling that differs is not decided here; the
 	// comparison below still folds what it knows how to fold.
 	spelling, spelled := ctx.columnSpelling(dialect, genCol.Name)
-	sameType := spelled && sameServerSpelling(spelling.Type, strings.TrimSpace(dbRawType))
+	sameType := spelled && spelledAsHeld(spelling, genCol, dbCol, dbRawType, dialect)
 	declared := genCol
 	declared.Type = resolvedDeclaredType(genCol.Type, dialect, ctx.defaultIntSize)
 	// An owner that answers the collation leaves it out of the type, so a
@@ -662,14 +662,20 @@ func columnsWithDesiredTypes(
 	return colDiff
 }
 
-// sameServerSpelling reports whether two type spellings a server printed are
-// one type. A name in double quotes keeps its letter case, so a spelling that
-// holds one is compared as it stands.
-func sameServerSpelling(declared, held string) bool {
-	if strings.Contains(declared+held, `"`) {
-		return declared == held
+// spelledAsHeld reports whether the server's spelling of the declared type is
+// the type the current column has. A name in double quotes keeps its letter
+// case, so a spelling that holds one is compared as it stands.
+//
+// The spelling leaves out the schema of a type the search path finds, so it says
+// nothing about a declared type and a held one that are in two schemas: under
+// the path a, the declared a.mood is spelled mood, and so may be the b.mood of
+// the column.
+func spelledAsHeld(spelling config.ColumnSpelling, declared schemamodel.Field, current catalog.Column, held, dialect string) bool {
+	held = strings.TrimSpace(held)
+	if strings.Contains(spelling.Type+held, `"`) && spelling.Type != held || !strings.EqualFold(spelling.Type, held) {
+		return false
 	}
-	return strings.EqualFold(declared, held)
+	return !comparisonOf(dialect).QualifiedTypeNames || !typeOfAnotherSchema(declared.Type, current, held)
 }
 
 // columnCollationChange is the change of a column's collation, on an engine
