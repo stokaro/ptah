@@ -86,9 +86,10 @@ type checkpointComment struct {
 	text string
 }
 
-// checkpointCommentFromSQL returns the first such line of sql. The author may
-// have meant it as the directive, and nothing in the run's result says that the
-// history the file replaces is replayed ahead of it.
+// checkpointCommentFromSQL returns the first such line of sql, the text of a file
+// that is no checkpoint. The author may have meant it as the directive, and
+// nothing in the run's result says that the history the file replaces is
+// replayed ahead of it.
 func checkpointCommentFromSQL(sql string) checkpointComment {
 	number := 0
 	for line := range strings.Lines(sql) {
@@ -98,7 +99,7 @@ func checkpointCommentFromSQL(sql string) checkpointComment {
 			break
 		}
 		words := strings.Fields(strings.TrimPrefix(trimmed, "--"))
-		if len(words) > 0 && words[0] == atlasCheckpointKey && !isAtlasCheckpointDirectiveLine(trimmed) {
+		if len(words) > 0 && words[0] == atlasCheckpointKey {
 			return checkpointComment{line: number, text: trimmed}
 		}
 	}
