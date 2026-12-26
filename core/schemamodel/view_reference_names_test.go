@@ -68,19 +68,36 @@ func TestFinalize_KeepsAReferenceToTheViewItNames(t *testing.T) {
 	}
 }
 
-// TestFinalize_AViewOfAnotherSchemaKeepsABareGrant leaves a bare grant and a
-// bare trigger where a read that names each view with its schema declares
-// public.report. The target resolves the name in the session's schema.
-func TestFinalize_AViewOfAnotherSchemaKeepsABareGrant(t *testing.T) {
-	c := qt.New(t)
-	database := referencesTo("report", []schemamodel.View{{Name: "public.report", Body: "SELECT 1"}}, nil)
+// TestFinalize_LeavesABareGrantOpenBesideAViewOfASchema leaves a bare grant and
+// a bare trigger as written where a view that names its schema has the name in
+// some letter case. Whether they name that view or the table billing.report
+// depends on the schemas the target's session looks in and on how it compares
+// names, which Finalize does not know. schemaprep.BindTableReferences settles
+// it where the target is known.
+func TestFinalize_LeavesABareGrantOpenBesideAViewOfASchema(t *testing.T) {
+	tests := []struct {
+		name     string
+		views    []schemamodel.View
+		matviews []schemamodel.MaterializedView
+	}{
+		{name: "a view of public", views: []schemamodel.View{{Name: "public.report", Body: "SELECT 1"}}},
+		{name: "a view of another schema", views: []schemamodel.View{{Name: "stats.report", Body: "SELECT 1"}}},
+		{name: "a materialized view of another schema", matviews: []schemamodel.MaterializedView{{Name: "stats.report", Body: "SELECT 1"}}},
+		{name: "a view in another letter case", views: []schemamodel.View{{Name: "REPORT", Body: "SELECT 1"}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := referencesTo("report", test.views, test.matviews)
 
-	schemamodel.Finalize(database)
+			schemamodel.Finalize(database)
 
-	c.Assert(database.Grants[0].OnTable, qt.Equals, "report")
-	c.Assert(database.RevokedGrants[0].OnTable, qt.Equals, "report")
-	c.Assert(database.DeniedGrants[0].OnTable, qt.Equals, "report")
-	c.Assert(database.Triggers[0].Table, qt.Equals, "report")
+			c.Assert(database.Grants[0].OnTable, qt.Equals, "report")
+			c.Assert(database.RevokedGrants[0].OnTable, qt.Equals, "report")
+			c.Assert(database.DeniedGrants[0].OnTable, qt.Equals, "report")
+			c.Assert(database.Triggers[0].Table, qt.Equals, "report")
+		})
+	}
 }
 
 // TestFinalize_AStructsReferenceStaysOnItsTable binds a grant and a trigger a

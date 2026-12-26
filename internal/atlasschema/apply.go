@@ -58,6 +58,7 @@ import (
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/sqlscript"
+	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
 	"ptah.run/internal/urlname"
@@ -640,7 +641,7 @@ func loadPlacedDesiredApplySchema(
 	if err != nil {
 		return placedDesired{}, err
 	}
-	desired, err = schemaprep.PrepareConstraintTables(desired, defaultSchemaOf(conn.Info()))
+	desired, err = schemaprep.PrepareTableReferences(desired, tablelookup.ConnectionScopeOf(conn.Info()))
 	if err != nil {
 		return placedDesired{}, &planrefusal.DeclarationError{Err: err}
 	}

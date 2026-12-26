@@ -91,7 +91,7 @@ func Read(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schem
 	if err != nil {
 		return States{}, err
 	}
-	desired, err = schemaprep.PrepareConstraintTables(desired, tablelookup.ScopeOf(info.Dialect, info.Schema).DefaultSchema)
+	desired, err = schemaprep.PrepareTableReferences(desired, tablelookup.ConnectionScopeOf(info))
 	if err != nil {
 		return States{}, err
 	}

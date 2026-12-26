@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/tablelookup"
 )
 
 // LiveSelection is the selection a verb takes that compares a desired state with
@@ -97,7 +98,7 @@ func (s LiveSelection) Apply(
 	current *catalog.Database,
 	desired *schemamodel.Database,
 ) (*catalog.Database, *schemamodel.Database, error) {
-	desired, err := schemaprep.PrepareConstraintTables(desired, defaultSchemaOf(info))
+	desired, err := schemaprep.PrepareTableReferences(desired, tablelookup.ConnectionScopeOf(info))
 	if err != nil {
 		return nil, nil, err
 	}

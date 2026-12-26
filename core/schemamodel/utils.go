@@ -353,9 +353,10 @@ func Finalize(r *Database) {
 // that view and keeps the name, unless a table matches it by its qualified
 // name or by the struct that declares both the table and the index. A grant or
 // a trigger that names its relation without a schema keeps the name too where
-// a view of that name is declared in any schema: a table of the name in
-// another schema is not the relation it names, and rights on the view v would
-// go to the table other.v.
+// a view of that name is declared, in any letter case and in any schema:
+// whether it names the view, or a table of the name in another schema, depends
+// on the schemas the target's session looks in and on how it compares names.
+// A comparison and a render settle it where the target is known.
 //
 // The table a foreign key references keeps the schema it is written with,
 // and one written without a schema stays so. Which table such a reference
@@ -422,12 +423,12 @@ func NormalizeTableScopedNames(r *Database) {
 }
 
 // declaredViewNames is the name each view and materialized view of r has in its
-// schema.
+// schema, in one letter case.
 func declaredViewNames(r *Database) map[string]bool {
 	names := make(map[string]bool, len(r.Views)+len(r.MaterializedViews))
 	add := func(spelled string) {
 		if ref, ok := tableref.Parse(spelled); ok {
-			names[ref.Name] = true
+			names[strings.ToLower(ref.Name)] = true
 		}
 	}
 	for _, view := range r.Views {
@@ -441,11 +442,11 @@ func declaredViewNames(r *Database) map[string]bool {
 
 // resolveRelationReference is [resolveTableReference] for an object that may
 // belong to a view as well as to a table. A name written without a schema that
-// a view of any schema has in views is not matched by its bare name: the
-// target resolves it in the session's default schema.
+// a view of any schema has in views ([declaredViewNames]) is not matched by its
+// bare name.
 func resolveRelationReference(tables []Table, views map[string]bool, structName, name string) *Table {
 	table, settled := declaredTableReference(tables, structName, name)
-	if ref, ok := tableref.Parse(name); settled || ok && views[ref.Name] {
+	if ref, ok := tableref.Parse(name); settled || ok && views[strings.ToLower(ref.Name)] {
 		return table
 	}
 	return onlyTableNamed(tables, name)

@@ -774,11 +774,17 @@ func scopedDiffSides(
 			defaultSchema = pinnedSchema
 		}
 	}
+	names := tablelookup.ScopeOf(dialect, defaultSchema)
+	for _, read := range []atlassource.State{toState, fromState} {
+		if read.IdentifierSemantics != nil {
+			names = tablelookup.SessionScopeOf(dialect, *read.IdentifierSemantics).In(defaultSchema)
+		}
+	}
 	for _, state := range []*atlassource.State{&fromState, &toState} {
 		if state.DB != nil {
 			continue
 		}
-		state.Schema, err = schemaprep.PrepareConstraintTables(state.Schema, defaultSchema)
+		state.Schema, err = schemaprep.PrepareTableReferences(state.Schema, names)
 		if err != nil {
 			return atlassource.State{}, atlassource.State{}, fmt.Errorf("compare schemas: %w", err)
 		}

@@ -51,6 +51,7 @@ import (
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/sqlscript"
+	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/migrationfile"
@@ -391,7 +392,7 @@ func generateDiff(
 	devNaming := atlasfilter.ConnectionNaming(info)
 	desiredNaming := devNaming
 	desiredNaming.DefaultSchema = cmp.Or(desiredState.DefaultSchema, devNaming.DefaultSchema)
-	desiredState.Schema, err = schemaprep.PrepareConstraintTables(desiredState.Schema, desiredNaming.DefaultSchema)
+	desiredState.Schema, err = schemaprep.PrepareTableReferences(desiredState.Schema, tablelookup.ConnectionScopeOf(info).In(desiredNaming.DefaultSchema))
 	if err != nil {
 		return DiffResult{}, err
 	}
