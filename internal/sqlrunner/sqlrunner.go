@@ -5,6 +5,8 @@ package sqlrunner
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"sync/atomic"
 )
 
 // Runner is the database/sql surface used by schema readers and writers.
@@ -26,9 +28,17 @@ type Connector interface {
 
 // Conn adapts *sql.Conn to Runner. Context-free calls use the context that was
 // active when the session was pinned.
+//
+// While a transaction that BeginTx started is open, every statement goes through
+// it. The physical session is the same either way, and only the transaction can
+// lose it safely: a statement sent through the *sql.Conn that finds its session
+// lost closes the *sql.Conn, the close waits for the transaction to end, and the
+// caller that would end it is the one that waits.
 type Conn struct {
 	ctx  context.Context
 	conn *sql.Conn
+	// tx is the transaction BeginTx started last, open or not.
+	tx atomic.Pointer[sql.Tx]
 }
 
 // NewConn binds conn to ctx without taking ownership of conn.
@@ -38,12 +48,23 @@ func NewConn(ctx context.Context, conn *sql.Conn) *Conn {
 
 // BeginTx starts a transaction on the pinned session.
 func (c *Conn) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error) {
-	return c.conn.BeginTx(ctx, opts)
+	tx, err := c.conn.BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	c.tx.Store(tx)
+	return tx, nil
+}
+
+// Raw gives use the driver's connection of the pinned session, as
+// [sql.Conn.Raw] does.
+func (c *Conn) Raw(use func(driverConn any) error) error {
+	return c.conn.Raw(use)
 }
 
 // Exec executes a statement on the pinned session.
 func (c *Conn) Exec(query string, args ...any) (sql.Result, error) {
-	return c.conn.ExecContext(c.ctx, query, args...)
+	return c.ExecContext(c.ctx, query, args...)
 }
 
 // ExecContext executes a statement on the pinned session.
@@ -52,12 +73,18 @@ func (c *Conn) ExecContext(
 	query string,
 	args ...any,
 ) (sql.Result, error) {
+	if tx := c.tx.Load(); tx != nil {
+		result, err := tx.ExecContext(ctx, query, args...)
+		if !errors.Is(err, sql.ErrTxDone) {
+			return result, err
+		}
+	}
 	return c.conn.ExecContext(ctx, query, args...)
 }
 
 // Query executes a query on the pinned session.
 func (c *Conn) Query(query string, args ...any) (*sql.Rows, error) {
-	return c.conn.QueryContext(c.ctx, query, args...)
+	return c.QueryContext(c.ctx, query, args...)
 }
 
 // QueryContext executes a query on the pinned session.
@@ -66,15 +93,27 @@ func (c *Conn) QueryContext(
 	query string,
 	args ...any,
 ) (*sql.Rows, error) {
+	if tx := c.tx.Load(); tx != nil {
+		rows, err := tx.QueryContext(ctx, query, args...)
+		if !errors.Is(err, sql.ErrTxDone) {
+			return rows, err
+		}
+	}
 	return c.conn.QueryContext(ctx, query, args...)
 }
 
 // QueryRow executes a single-row query on the pinned session.
 func (c *Conn) QueryRow(query string, args ...any) *sql.Row {
-	return c.conn.QueryRowContext(c.ctx, query, args...)
+	return c.QueryRowContext(c.ctx, query, args...)
 }
 
 // QueryRowContext executes a single-row query on the pinned session.
 func (c *Conn) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	if tx := c.tx.Load(); tx != nil {
+		row := tx.QueryRowContext(ctx, query, args...)
+		if !errors.Is(row.Err(), sql.ErrTxDone) {
+			return row
+		}
+	}
 	return c.conn.QueryRowContext(ctx, query, args...)
 }
