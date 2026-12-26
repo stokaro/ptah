@@ -45,6 +45,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemasource"
 	"ptah.run/dbschema"
+	"ptah.run/internal/artifactstore"
 	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/atlasprojectpath"
 	"ptah.run/internal/atlasregistry"
@@ -481,6 +482,15 @@ func (e *UnsupportedSchemeError) Error() string {
 	)
 }
 
+// displayed is rawURL for an error. An atlas:// reference names an artifact, and
+// every other source an address or a path.
+func displayed(rawURL string) string {
+	if atlasregistry.IsReference(strings.TrimSpace(rawURL)) {
+		return artifactstore.RedactReference(rawURL)
+	}
+	return dburldisplay.Format(rawURL)
+}
+
 // ClassifySet classifies all URLs of one flag, expands env:// references
 // through env, and enforces the one-kind-per-flag and multiplicity rules.
 func ClassifySet(flag string, rawURLs []string, env ProjectEnv, databaseTargets map[string]string) (Set, error) {
@@ -488,7 +498,7 @@ func ClassifySet(flag string, rawURLs []string, env ProjectEnv, databaseTargets 
 	for _, rawURL := range rawURLs {
 		source, err := classifyIn(rawURL, databaseTargets, env.schemaStorage())
 		if err != nil {
-			return Set{}, fmt.Errorf("%s %q: %w", flag, dburldisplay.Format(rawURL), err)
+			return Set{}, fmt.Errorf("%s %q: %w", flag, displayed(rawURL), err)
 		}
 		if source.Kind != KindEnv {
 			set.Sources = append(set.Sources, withProjectVarScope(source, env, flag))

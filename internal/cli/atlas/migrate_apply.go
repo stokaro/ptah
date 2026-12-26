@@ -514,7 +514,7 @@ func runAtlasMigrateApplyTarget(
 			return nil
 		},
 	)
-	reportAtlasApplyDrift(cmd.ErrOrStderr(), drift)
+	reportAtlasApplyDrift(cmd.Context(), cmd.ErrOrStderr(), drift)
 	if err != nil {
 		// A drift check that refused ran under the migration lock before any
 		// file, so like the out-of-order refusal below it writes no --format

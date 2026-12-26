@@ -187,16 +187,9 @@ func TestLoad_FailurePath(t *testing.T) {
 			wantErr: `(?s).*profile "x": an openai-compatible profile needs a base_url.*`,
 		},
 		{
-			name: "a key written into configuration",
-			content: "profiles:\n  x:\n    type: anthropic\n" +
-				"    credential: sk-not-a-reference\n",
-			wantErr: `(?s).*profile "x": .*is not a reference; write env:NAME or file:PATH.*`,
-		},
-		{
-			name: "an unknown credential kind",
-			content: "profiles:\n  x:\n    type: anthropic\n" +
-				"    credential: keychain:ptah/work\n",
-			wantErr: `.*profile "x": .*unknown reference kind "keychain"; want env or file`,
+			name:    "a credential reference that names nothing",
+			content: "profiles:\n  x:\n    type: anthropic\n    credential: \"env:\"\n",
+			wantErr: `.*profile "x": .*credential is env: and names nothing; write env:NAME or file:PATH`,
 		},
 		{
 			// A misspelled key that is silently ignored is a setting the
@@ -214,6 +207,37 @@ func TestLoad_FailurePath(t *testing.T) {
 			config, err := assistconfig.Load(writeConfig(c, test.content, nil))
 
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(config, qt.IsNil)
+		})
+	}
+}
+
+// Every profile is read when the file is, so a key pasted into one is refused
+// whichever profile a command selects, and the error can reach a log.
+func TestLoad_RefusesACredentialWithoutRepeatingIt(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		parts []string
+	}{
+		{name: "a key", value: "Zq7KpXk9Lm", parts: []string{"Zq7K", "k9Lm"}},
+		{name: "a key with reserved characters", value: "Zq7K%x/p@ss k9Lm", parts: []string{"Zq7K", "p@ss", "k9Lm"}},
+		{name: "a value with a colon", value: "Zq7K:k9Lm", parts: []string{"Zq7K", "k9Lm"}},
+		{name: "a reference of another kind", value: "keychain:ptah/work", parts: []string{"keychain", "ptah/work"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			content := "default: ok\nprofiles:\n  ok: {type: anthropic, model: m, credential: \"env:K\"}\n" +
+				"  x: {type: anthropic, credential: '" + test.value + "'}\n"
+
+			config, err := assistconfig.Load(writeConfig(c, content, nil))
+
+			c.Assert(err, qt.ErrorIs, assistconfig.ErrCredential)
+			c.Assert(err, qt.ErrorMatches, `.*profile "x": .*the value of credential is not a reference; write env:NAME or file:PATH\. .*`)
+			for _, part := range test.parts {
+				c.Assert(err.Error(), qt.Not(qt.Contains), part)
+			}
 			c.Assert(config, qt.IsNil)
 		})
 	}

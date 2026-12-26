@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/opencontainers/go-digest"
+
+	"ptah.run/internal/secretmask"
 )
 
 // Scheme names one object-storage protocol.
@@ -151,7 +153,7 @@ func ParseRoot(raw string) (Reference, error) {
 // reference copied from a cloud console can carry a shared access signature
 // in its query.
 func parseLocation(raw string) (Reference, string, error) {
-	if carriesUserinfo(raw) {
+	if CarriesUserinfo(raw) {
 		return Reference{}, "", fmt.Errorf(
 			"%w: an object-storage reference carries no credentials; Ptah reads them from the provider's standard credential chain",
 			ErrInvalidReference)
@@ -188,20 +190,58 @@ func parseLocation(raw string) (Reference, string, error) {
 	return ref, strings.TrimPrefix(parsed.Path, "/"), nil
 }
 
-// carriesUserinfo reports whether the authority of raw -- the text between
-// "://" and the first "/", "?" or "#" -- holds an "@". It reads the text
-// rather than a parsed URL, so a reference that does not parse is still
-// refused without being echoed.
-func carriesUserinfo(raw string) bool {
-	_, rest, found := strings.Cut(raw, "://")
-	if !found {
-		return false
+// schemeStart is the scheme of a reference with what separates it from the rest,
+// also where the ":" is missing.
+var schemeStart = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:?//`)
+
+// userinfo finds the user info of raw, a reference with a scheme or without
+// one: where it starts, and the "@" that ends it. It reads the text rather than
+// a parsed URL, so a reference that does not parse is still refused without
+// being echoed.
+//
+// The authority ends at the first "/", "?" or "#", and a password that was not
+// escaped can hold each of them. So an "@" after the authority ends user info
+// too when the authority holds a ":", as in `oci://bob:s3cr/et@ghcr.io/acme`.
+// The "@" of a digest ends none.
+func userinfo(raw string) (start, end int, found bool) {
+	if scheme := schemeStart.FindString(raw); scheme != "" {
+		start = len(scheme)
+	}
+	rest, _ := secretmask.CutDigest(raw[start:])
+	at := strings.LastIndex(rest, "@")
+	if at < 0 {
+		return 0, 0, false
 	}
 	authority := rest
-	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
-		authority = rest[:end]
+	if after := strings.IndexAny(rest, "/?#"); after >= 0 {
+		authority = rest[:after]
 	}
-	return strings.Contains(authority, "@")
+	if at >= len(authority) && !strings.Contains(authority, ":") {
+		return 0, 0, false
+	}
+	return start, start + at, true
+}
+
+// CarriesUserinfo reports whether raw, a reference with a scheme or without
+// one, holds a user name or a password before its host.
+func CarriesUserinfo(raw string) bool {
+	_, _, found := userinfo(raw)
+	return found
+}
+
+// RedactReference is raw with its user info, its query values and its fragment
+// replaced, so a refusal can say which reference it is about without repeating a
+// password. A reference that does not parse loses them too. No reference has a
+// fragment, so what stands after a "#" may be the rest of a password.
+func RedactReference(raw string) string {
+	if start, end, found := userinfo(raw); found {
+		raw = raw[:start] + "redacted" + raw[end:]
+	}
+	reference, _, hasFragment := strings.Cut(raw, "#")
+	if hasFragment {
+		return RedactQuery(reference) + "#REDACTED"
+	}
+	return RedactQuery(reference)
 }
 
 func schemeList() string {

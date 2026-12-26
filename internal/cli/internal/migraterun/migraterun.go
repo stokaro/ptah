@@ -19,6 +19,7 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"ptah.run/internal/cli/internal/reporttext"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/keyedversions"
 	"ptah.run/internal/migrationfailure"
@@ -140,8 +141,10 @@ type Document struct {
 
 // Write writes the run's evidence as its document, and does nothing without
 // --json or once a document was written. The command, the dialect and the
-// direction are the document's own.
-func (d *Document) Write(evidence migrator.RunEvidence) error {
+// direction are the document's own. Its error texts, and the statement a dirty
+// revision recorded, have the secrets of the addresses opened under ctx taken
+// out, as the command's error line has.
+func (d *Document) Write(ctx context.Context, evidence migrator.RunEvidence) error {
 	if !d.Enabled || d.written {
 		return nil
 	}
@@ -152,6 +155,9 @@ func (d *Document) Write(evidence migrator.RunEvidence) error {
 	if d.Migrator != nil && !evidence.NotStarted {
 		evidence.MigrationLog = d.Migrator.MigrationLogReport()
 	}
+	evidence.Err = dburldisplay.RedactRecordedError(ctx, evidence.Err)
+	evidence.After = reporttext.Status(ctx, evidence.After)
+	evidence.DriftCheck = reporttext.DriftCheck(ctx, evidence.DriftCheck)
 	written := document{RunResult: migrator.NewRunResult(evidence), ServerDetails: d.ServerDetails.details(evidence.Err)}
 	if d.Migrator != nil && d.Migrator.KeyedByPosition() {
 		return writeKeyedByPosition(d.Out, written)
@@ -186,8 +192,8 @@ func writeKeyedByPosition(w io.Writer, written document) error {
 // migrator returns, and nothing before it changes the database. So the run
 // sent no migration statement, and the document says failed, with nothing
 // planned and no status.
-func (d *Document) FailBeforeRun(err error, dryRun bool) error {
-	writeErr := d.Write(migrator.RunEvidence{Err: err, DryRun: dryRun, NotStarted: true})
+func (d *Document) FailBeforeRun(ctx context.Context, err error, dryRun bool) error {
+	writeErr := d.Write(ctx, migrator.RunEvidence{Err: err, DryRun: dryRun, NotStarted: true})
 	if writeErr != nil {
 		return errors.Join(err, writeErr)
 	}

@@ -11,6 +11,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/internal/dbreset"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/deferral"
 	"ptah.run/internal/oraclecompile"
 	"ptah.run/internal/sqlident"
@@ -50,7 +51,7 @@ func (w *Writer) IsDryRun() bool { return w.dryRun }
 
 func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", sqlExpr, "args", args)
+		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
 		return nil
 	}
 	if w.db == nil {

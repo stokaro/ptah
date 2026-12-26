@@ -1566,7 +1566,10 @@ URL:
   starting point out unless the other side declares it. A dev URL that names
   no block, and a MySQL or MariaDB block, keep Atlas CE's rule that a dev
   database is clean.
-- `env` is passed to the container. The password and database variables Ptah
+- `env` is passed to the container. Its values and those of build `args` do
+  not appear in the arguments of the `docker` client, which every user of the
+  machine can read. A build argument that is a setting of the client itself,
+  such as `DOCKER_HOST` or `PATH`, is refused. The password and database variables Ptah
   sets come after it and win. Ptah sets no `POSTGRES_USER`, so an image that
   names its own user runs its init scripts as that user.
 - `timeout` bounds the readiness wait. A container that exits before its
@@ -1686,11 +1689,12 @@ ones that never read the flag. A value is checked field by field as CSV, so
 field: an empty name and an empty value are both accepted, because both are
 accepted there.
 
-`PTAH_VAR` carries the same rule and the same sentence, since the value reaches
-the same check:
+`PTAH_VAR` carries the same rule. The refusal names the environment variable and
+the position of the field, and does not repeat the value: a flag stands on the
+command line already, and a variable is where a job keeps a password.
 
 ```text
-Error: invalid argument "novalue" for "--var" flag: variables must be format as key=value, got: "novalue"
+Error: PTAH_VAR: field 1 of variable override 1 is not name=value; an override is a CSV record
 ```
 
 It also carries the same scope. `schema test` forwards to a native runner, and

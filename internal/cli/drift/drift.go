@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/schemaops"
 	"ptah.run/internal/datamigrate"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/featurejson"
 	"ptah.run/internal/schemascope"
@@ -404,6 +405,7 @@ func driftedManagedData(summary *datamigrate.Summary) *datamigrate.Summary {
 // format prints the error line every other native verb prints, through
 // [cmdutil.Fail].
 func fail(cmd *cobra.Command, format string, err error) error {
+	err = dburldisplay.RedactRecordedError(cmd.Context(), err)
 	switch format {
 	case formatJSON:
 		if writeErr := writeFailure(cmd.OutOrStdout(), err); writeErr != nil {

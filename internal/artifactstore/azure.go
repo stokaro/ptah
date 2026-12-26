@@ -17,6 +17,8 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blob"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/bloberror"
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/blockblob"
+
+	"ptah.run/internal/httpguard"
 )
 
 // The variables the Azure CLI and the storage SDKs read for a storage
@@ -52,7 +54,7 @@ func openAzure(_ context.Context, ref Reference) (Bucket, error) {
 	return &azureBucket{blob: func(key string) (*blockblob.Client, error) {
 		client, err := opener(key)
 		if err != nil {
-			return nil, fmt.Errorf("open the Azure Blob Storage client: %w", redactURLQueries(err))
+			return nil, fmt.Errorf("open the Azure Blob Storage client: %w", httpguard.RedactError(err))
 		}
 		return client, nil
 	}}, nil
@@ -220,7 +222,7 @@ func classifyAzure(err error) error {
 	}
 	// First, so no branch below returns an error that still prints a
 	// shared access signature.
-	err = redactURLQueries(err)
+	err = httpguard.RedactError(err)
 	switch {
 	case bloberror.HasCode(err, bloberror.BlobNotFound):
 		return fmt.Errorf("%w: %w", ErrObjectNotFound, err)

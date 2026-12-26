@@ -2,6 +2,7 @@ package onlineddl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/dataext"
 	"ptah.run/dbschema"
+	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/dburldisplay"
 )
 
 // DirectiveTool is the per-migration directive key selecting the online-DDL
@@ -204,12 +207,21 @@ func (e *Executor) executeStatement(ctx context.Context, conn Conn, stmt string,
 		dsn.Database = target.Schema
 	}
 
+	if route.tool == ToolPTOSC && dsn.TLS != atlasurl.MySQLTLSOptional {
+		if route.fallback == FallbackError {
+			return false, fmt.Errorf("cannot build %s invocation: %w", binary, errPTOSCTakesNoTLS)
+		}
+		e.logger.Warn("online-DDL tool takes no TLS settings and the database URL demands TLS; falling back to a plain ALTER TABLE",
+			"tool", route.tool, "table", target.Table)
+		return false, nil
+	}
+
 	if e.dryRun {
 		if err := validateToolInvocation(route.tool, dsn, target); err != nil {
 			return false, fmt.Errorf("cannot build %s invocation: %w", binary, err)
 		}
 		e.logger.Info("DRY RUN: would run online-DDL tool",
-			"tool", binary, "table", target.Table, "alter", target.Clause)
+			"tool", binary, "table", target.Table, "alter", dburldisplay.PlannedStatement(ctx, target.Clause))
 		return true, nil
 	}
 
@@ -339,12 +351,30 @@ func buildGhostArgs(dsn DSN, target AlterTarget, extra []string) (toolInvocation
 		"--table=" + target.Table,
 		"--alter=" + target.Clause,
 	}
+	args = append(args, ghostTLSArgs(dsn)...)
 	cleanup, err := maybeAppendGhostCredential(&args, dsn, extra)
 	if err != nil {
 		return toolInvocation{}, err
 	}
 	args = append(args, extra...)
 	return toolInvocation{args: append(args, "--execute"), cleanup: cleanup}, nil
+}
+
+// ghostTLSArgs hands gh-ost the TLS the database URL demands. With --ssl gh-ost
+// refuses a server without TLS and verifies the certificate and the host name,
+// against the system's authorities or those of --ssl-ca, as Ptah's own
+// connection does.
+func ghostTLSArgs(dsn DSN) []string {
+	switch {
+	case dsn.TLS == atlasurl.MySQLTLSOptional:
+		return nil
+	case dsn.TLS == atlasurl.MySQLTLSEncrypted:
+		return []string{"--ssl", "--ssl-allow-insecure"}
+	case dsn.CAFile != "":
+		return []string{"--ssl", "--ssl-ca=" + dsn.CAFile}
+	default:
+		return []string{"--ssl"}
+	}
 }
 
 func maybeAppendGhostCredential(args *[]string, dsn DSN, extra []string) (func() error, error) {
@@ -365,7 +395,7 @@ func maybeAppendGhostCredential(args *[]string, dsn DSN, extra []string) (func()
 // endpoint would silently smuggle extra DSN keys (host redirect, F= defaults
 // file). Rather than emit a corrupt or injectable DSN, refuse to build it.
 func buildPTOSCArgs(dsn DSN, target AlterTarget, extra []string) (toolInvocation, error) {
-	if err := validatePTOSCFields(dsn, target); err != nil {
+	if err := validateToolInvocation(ToolPTOSC, dsn, target); err != nil {
 		return toolInvocation{}, err
 	}
 
@@ -378,6 +408,16 @@ func buildPTOSCArgs(dsn DSN, target AlterTarget, extra []string) (toolInvocation
 	args = append(args, extra...)
 	return toolInvocation{args: append(args, "--execute", spec), cleanup: cleanup}, nil
 }
+
+// errPTOSCTakesNoTLS refuses pt-online-schema-change for a URL that demands
+// TLS: its DSN has no part for it, so the tool would send the credentials and
+// the rows to a server nothing verified, or over a connection in plaintext. A
+// plain ALTER TABLE runs on Ptah's own connection, which follows the URL, so
+// fallback=plain lets that take the statement.
+var errPTOSCTakesNoTLS = errors.New("the database URL demands TLS, with ssl-ca or tls, and Ptah has no TLS setting to give " +
+	"pt-online-schema-change, so the tool could connect without verifying the server or without encryption; " +
+	"use gh-ost, which takes the TLS settings of the URL, or let Ptah run a plain ALTER TABLE on its own connection with " +
+	DirectiveFallback + "=" + FallbackPlain)
 
 func validateToolInvocation(tool string, dsn DSN, target AlterTarget) error {
 	if tool != ToolPTOSC {
