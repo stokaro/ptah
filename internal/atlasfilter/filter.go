@@ -217,6 +217,7 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	filtered := cloneDatabase(schema)
 	// Schemas go first: every filter below asks whether its object's schema
 	// left, and that answer has to exist before the first object is judged.
+	s.filterDefaultSchema()
 	filtered.Schemas = s.filterSchemas(filtered.Schemas)
 	filtered.Tables = s.filterTables(filtered.Tables)
 	// Views go with the tables: an excluded view leaves with its indexes and
@@ -523,6 +524,7 @@ func excludeGenerated(
 	// have this pass at all: a schema removed from one side only would come
 	// back as a CREATE SCHEMA for the object the selector was written to
 	// protect.
+	state.filterDefaultSchema()
 	filtered.Schemas = state.filterGeneratedSchemas(filtered.Schemas)
 	filtered.Tables = state.filterGeneratedTables(filtered.Tables)
 	filtered.ManagedData = state.filterGeneratedManagedData(filtered.ManagedData)
@@ -1274,6 +1276,24 @@ func (s *exclusionState) filterGeneratedSchemas(schemas []schemamodel.Schema) []
 		}
 		return !excluded
 	})
+}
+
+// filterDefaultSchema asks the patterns about the schema that owns the objects
+// a state writes without one, whether or not the state lists it, and takes its
+// contents out where a pattern names it.
+//
+// Often one side of a comparison lists it and the other does not. The read of
+// an SQLite file reports no schema main, and the read of one MySQL database
+// does not report the database, while an HCL document has to declare it. SQL
+// that creates bare tables declares no public, and the read of a PostgreSQL
+// database reports it. Judged by the listed schemas alone, `--exclude main`
+// takes the tables out of the document and leaves the live ones to be dropped,
+// and `--exclude public` takes out the live tables and leaves the declared ones
+// to be created again.
+func (s *exclusionState) filterDefaultSchema() {
+	if s.matches("schema", schemaNameCandidates(s.defaultSchema)...) {
+		s.excludeSchema(s.defaultSchema)
+	}
 }
 
 func (s *exclusionState) filterTables(tables []catalog.Table) []catalog.Table {
