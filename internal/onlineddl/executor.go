@@ -185,6 +185,11 @@ func (e *Executor) executeStatement(ctx context.Context, conn Conn, stmt string,
 	if err != nil || route.tool == "" {
 		return false, err
 	}
+	if route.tool == ToolGhost {
+		if err := validateGhostAlter(conn.Info(), target); err != nil {
+			return false, err
+		}
+	}
 
 	binary := binaryFor(route.tool)
 	if _, err := e.lookPath(binary); err != nil {

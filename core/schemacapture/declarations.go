@@ -7,6 +7,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/objectlookup"
 )
 
 // ConstraintsFor returns independent constraints owned by a table, preserving
@@ -80,7 +81,7 @@ func PrimaryKeyFacets(table *schemamodel.Table, owned []*schemamodel.Constraint)
 // DeclareTable captures one table and its declared children without mutating
 // the source. Fields include embedded declarations. Indexes and constraints
 // match their explicit table or owning struct as [Owns] decides; triggers
-// match the table name.
+// match the table identity under semantics.
 // Feature scopes and knowledge limits are retained. Nil source captures only
 // the supplied table; empty child lists are nil.
 func DeclareTable(desired *schemamodel.Database, table schemamodel.Table, semantics identifier.Semantics) TableDeclaration {
@@ -91,7 +92,6 @@ func DeclareTable(desired *schemamodel.Database, table schemamodel.Table, semant
 	parent := objectidentity.NewBuilder(semantics).TableParts(table.Schema, table.Name)
 	declaration.OwnedObjects = desired.FeatureObjects.ForParent(parent)
 	declaration.FeatureCoverage = desired.FeatureCoverage.ForParent(parent)
-	qualified := table.QualifiedName()
 
 	// Expanding every struct's embedded fields for each table made declaring
 	// the tables of a schema grow with the tables times the fields.
@@ -112,15 +112,29 @@ func DeclareTable(desired *schemamodel.Database, table schemamodel.Table, semant
 	}
 	declaration.Indexes = nilWhenEmpty(indexes)
 
+	qualified := table.QualifiedName()
+	tableKey := semantics.QualifiedTableIdentityKey(qualified)
 	triggers := make([]schemamodel.Trigger, 0, len(desired.Triggers))
 	for _, trigger := range desired.Triggers {
-		if trigger.Table == qualified || trigger.Table == table.Name {
+		if semantics.QualifiedTableIdentityKey(trigger.Table) == tableKey ||
+			trigger.Table == table.Name && bareTriggerOwner(desired, qualified, trigger.Table, semantics) {
 			triggers = append(triggers, trigger.Clone())
 		}
 	}
 	declaration.Triggers = nilWhenEmpty(triggers)
 
 	return declaration
+}
+
+// bareTriggerOwner keeps the bare reference accepted on a uniquely declared
+// table outside the default schema. A same-named table in the default schema
+// or a declared view can own the trigger instead.
+func bareTriggerOwner(desired *schemamodel.Database, qualified, bare string, semantics identifier.Semantics) bool {
+	if objectlookup.View(desired.Views, bare, semantics) != nil || objectlookup.MaterializedView(desired.MaterializedViews, bare, semantics) != nil {
+		return false
+	}
+	owner := objectlookup.Qualified(desired.Tables, bare, semantics)
+	return len(desired.Tables) == 0 || owner != nil && owner.QualifiedName() == qualified
 }
 
 func nilWhenEmpty[T any](values []T) []T {

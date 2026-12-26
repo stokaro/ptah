@@ -3,7 +3,6 @@ package goschema
 import (
 	"bufio"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -18,11 +17,10 @@ import (
 //
 // The walk is recursive from rootDir and reads every .go file except _test.go
 // files, skipping hidden directories and directories named exactly "vendor".
-// A symlinked or otherwise non-regular Go source file is refused rather than
-// followed. A file that fails to parse does not stop the walk: the failures
-// are collected and returned as one error that names every failing file and
-// unwraps to the individual refusals, so a caller is never told about the
-// first one alone.
+// The walk refuses symlinks to other directories and symlinked or otherwise
+// non-regular Go source files. A file that fails to parse does not stop the
+// walk. The returned error names every failing file and unwraps to the
+// individual refusals.
 //
 // The result has been through the finalize pipeline — embedded fields
 // expanded, identical repeated declarations folded, conflicting ones reported
@@ -160,18 +158,9 @@ func accumulateGoFiles(result *schemamodel.Database, fsys fs.FS, rootDir string,
 			}
 			return nil
 		}
-		if !goannotationsource.IsSource(path) {
-			return nil
-		}
-		if d.Type()&fs.ModeSymlink != 0 {
-			return fmt.Errorf("refuse to parse symlinked Go source %s", path)
-		}
-		info, err := d.Info()
-		if err != nil {
-			return fmt.Errorf("stat Go source %s: %w", path, err)
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("refuse to parse non-regular Go source %s", path)
+		info, err := goannotationsource.SelectedFile(fsys, path, d, "parse")
+		if err != nil || info == nil {
+			return err
 		}
 
 		database, err := parseDatabaseFile(fsys, path, selection)

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"ptah.run/internal/projectedvolume"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -95,6 +96,11 @@ func VerifyHashed(fsys fs.FS, format migrationfile.DirFormat) (result *Result, h
 		return nil, false, err
 	}
 
+	fsys, err = projectedvolume.Visible(fsys)
+	if err != nil {
+		return nil, false, fmt.Errorf("read migration directory: %w", err)
+	}
+
 	hashed, err = hasSumFile(fsys, normalized)
 	if err != nil {
 		return nil, false, err
@@ -179,6 +185,10 @@ func hasSumFile(fsys fs.FS, format migrationfile.DirFormat) (bool, error) {
 // VerifyWithFormat recomputes the sum of fsys using the selected migration
 // directory format and compares it against the selected integrity file.
 func VerifyWithFormat(fsys fs.FS, format migrationfile.DirFormat) (*Result, error) {
+	fsys, err := projectedvolume.Visible(fsys)
+	if err != nil {
+		return nil, fmt.Errorf("read migration directory: %w", err)
+	}
 	name, err := fileNameForVerify(fsys, format)
 	if err != nil {
 		return nil, err

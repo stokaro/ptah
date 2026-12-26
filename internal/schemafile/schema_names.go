@@ -152,8 +152,8 @@ func (s Source) hclFiles() []string {
 		return nil
 	}
 	files := make([]string, 0, len(names))
-	for _, name := range names {
-		files = append(files, filepath.Join(resolved, name))
+	for _, file := range names {
+		files = append(files, file.path)
 	}
 	return files
 }

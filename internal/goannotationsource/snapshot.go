@@ -200,6 +200,9 @@ func captureOpenedRoot(root *pathguard.OpenedDirectory) (*Snapshot, error) {
 	files := make([]File, 0)
 	contents := make(map[string][]byte)
 	fsys := root.FS()
+	// Inspect link targets only to distinguish linked directories from other
+	// links. Every selected file is still read through the opened root.
+	linkFS := os.DirFS(root.Path())
 	err = fs.WalkDir(fsys, ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -210,19 +213,9 @@ func captureOpenedRoot(root *pathguard.OpenedDirectory) (*Snapshot, error) {
 			}
 			return nil
 		}
-		if !IsSource(path) {
-			return nil
-		}
-
-		if entry.Type()&fs.ModeSymlink != 0 {
-			return fmt.Errorf("refuse to capture symlinked Go source %s", path)
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return fmt.Errorf("stat Go source %s: %w", path, err)
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("refuse to capture non-regular Go source %s", path)
+		info, err := SelectedFile(linkFS, path, entry, "capture")
+		if err != nil || info == nil {
+			return err
 		}
 		info, data, err := captureFile(fsys, path, info)
 		if err != nil {
@@ -240,6 +233,9 @@ func captureOpenedRoot(root *pathguard.OpenedDirectory) (*Snapshot, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("capture Go annotation sources: %w", err)
+	}
+	if err := root.Revalidate(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrChanged, err)
 	}
 	slices.SortFunc(files, func(a, b File) int {
 		return strings.Compare(a.RelativePath, b.RelativePath)

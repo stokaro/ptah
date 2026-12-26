@@ -179,6 +179,9 @@ renamed, or a reference value later retired, and a checkpoint that carried
 today's declarations would hand a fresh database values that no migration after
 it was written against.
 
+SQLite checkpoints keep a stored BLOB as a hexadecimal SQL literal, including
+when the column is declared as `JSONB`, `UUID`, or another type.
+
 The statements are `INSERT`s after the schema, in the same file, introduced by a
 `-- ptah:checkpoint-data <table> rows=<n>` marker, so a checkpoint that carries
 data says so in its own bytes. The triggers come after the rows, as a dump

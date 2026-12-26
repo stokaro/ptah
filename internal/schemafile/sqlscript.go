@@ -69,10 +69,10 @@ func (s *sqlScript) addTree(resolved string) error {
 
 // addDir adds the files of a SQL schema directory, names, as [schemaDirFiles]
 // lists them. A directory entry imports nothing, as in [loadSchemaDir].
-func (s *sqlScript) addDir(dir string, names []string) error {
-	group := scriptDir{first: len(s.files), names: names}
-	for _, name := range names {
-		resolved, isDir, err := statSchemaPath(filepath.Join(dir, name))
+func (s *sqlScript) addDir(files []schemaDirFile) error {
+	group := scriptDir{first: len(s.files), names: make([]string, 0, len(files))}
+	for _, file := range files {
+		resolved, isDir, err := statSchemaPath(file.path)
 		if err != nil {
 			return err
 		}
@@ -84,6 +84,7 @@ func (s *sqlScript) addDir(dir string, names []string) error {
 			return fmt.Errorf("read SQL schema file: %w", err)
 		}
 		s.files = append(s.files, sqlext.SourceFile{Path: resolved, Text: string(data)})
+		group.names = append(group.names, file.name)
 	}
 	s.dirs = append(s.dirs, group)
 	return nil
@@ -198,5 +199,5 @@ func (s *sqlScript) addSource(source Source) (string, bool, error) {
 	if format != schemaDirFormatSQL {
 		return resolved, false, nil
 	}
-	return resolved, true, s.addDir(resolved, names)
+	return resolved, true, s.addDir(names)
 }

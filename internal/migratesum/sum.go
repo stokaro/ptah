@@ -27,6 +27,7 @@ import (
 	"strings"
 
 	"ptah.run/internal/atlashash"
+	"ptah.run/internal/projectedvolume"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -79,6 +80,10 @@ func ComputeWithFormat(fsys fs.FS, format migrationfile.DirFormat) (*SumFile, er
 		return nil, err
 	}
 
+	fsys, err = projectedvolume.Visible(fsys)
+	if err != nil {
+		return nil, fmt.Errorf("read migration directory: %w", err)
+	}
 	useAtlasHash, err := AtlasGoverns(fsys, normalized)
 	if err != nil {
 		return nil, err
