@@ -499,9 +499,9 @@ definitions.
 
 Schema publication fails closed:
 
-- role passwords are rejected, and so is a literal secret in a ClickHouse table
-  engine, table function or setting: keep it in a named collection on the server
-  and declare `MySQL(my_collection, table = 't')`;
+- role passwords are rejected, and so is a literal secret in the engine, the
+  settings or the view query of a ClickHouse schema: keep it in a named
+  collection on the server and declare `MySQL(my_collection, table = 't')`;
 - any lossy HCL renderer diagnostic rejects publication;
 - the generated HCL must parse and render back to identical canonical bytes.
 

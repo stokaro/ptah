@@ -98,6 +98,10 @@ type PushOptions struct {
 	// usually the vocabulary of the runtime the caller compares with. The
 	// snapshot is read back with it to prove it lossless.
 	CoverageVocabulary coverage.Vocabulary
+	// Dialect is the one the caller read the schema with, or "" when nothing
+	// named one. It says which engine reads the queries of the schema, and so
+	// which of their calls carry a password.
+	Dialect string
 	// HCL is the owners whose blocks the snapshot may carry, usually the HCL
 	// set of the same runtime. The snapshot is read back with them too.
 	HCL hclext.Set
@@ -170,9 +174,6 @@ func Capture(ctx context.Context, db *schemamodel.Database, checks []byte, vocab
 			"schema artifact cannot be rendered without loss:\n%s",
 			formatDiagnostics(rendered.Diagnostics),
 		)
-	}
-	if err := refuseSecrets(rendered.Data, checks); err != nil {
-		return nil, err
 	}
 	parsed, err := atlashcl.ParseWithOptions(ctx, rendered.Data, FileName, atlashcl.Options{CoverageVocabulary: vocabulary, HCL: hcl})
 	if err != nil {
@@ -395,6 +396,9 @@ func prepare(ctx context.Context,
 	opts PushOptions,
 ) (preparedPush, error) {
 	snapshot, err := Capture(ctx, db, opts.Checks, opts.CoverageVocabulary, opts.HCL)
+	if err == nil {
+		err = refuseSecrets(snapshot, opts.Checks, opts.Dialect)
+	}
 	if err != nil {
 		return preparedPush{}, err
 	}

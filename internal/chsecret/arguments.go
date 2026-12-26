@@ -28,6 +28,9 @@ var secretArguments = map[string]position{
 	"azureblobstorage": objectKey(3), "azurequeue": objectKey(3), "deltalakeazure": objectKey(3), "icebergazure": objectKey(3), "paimonazure": objectKey(3),
 	"azureblobstoragecluster": objectKey(4), "deltalakeazurecluster": objectKey(4), "icebergazurecluster": objectKey(4), "paimonazurecluster": objectKey(4),
 
+	// A disk that a table defines in its settings, disk(type = s3, ...).
+	"disk": nil,
+
 	"hdfs": nil, "hdfscluster": nil, "hive": nil, "jdbc": nil, "odbc": nil, "url": nil, "urlcluster": nil,
 }
 
@@ -63,6 +66,9 @@ func remotePassword(arguments []argument) int {
 func objectKey(index int) position {
 	return func(arguments []argument) int {
 		login, after := textAt(arguments, index), textAt(arguments, index+1)
+		if index < len(arguments) && arguments[index].joins() {
+			return index + 1
+		}
 		if login == "" || strings.EqualFold(login, "NOSIGN") || slices.Contains(compressions, strings.ToLower(after)) ||
 			strings.EqualFold(after, "auto") || dataFormat(login) || columns.MatchString(after) {
 			return -1

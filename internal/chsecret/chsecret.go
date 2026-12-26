@@ -12,6 +12,7 @@
 package chsecret
 
 import (
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,13 +35,16 @@ const Hint = "keep the credentials in a ClickHouse named collection on the serve
 // It knows the integrations of [secretArguments], and in the arguments of any
 // known integration a named argument, a header and the credentials of an
 // address. A literal in another place, such as a comparison with a column named
-// password, is not reported.
+// password, is not reported. sql is the text of a ClickHouse table engine or
+// query: another engine may have a function of the same name.
 func Find(sql string) string {
 	tokens := chengine.Tokens(sql)
-	settings := false
+	// depth counts the parentheses open in a list of settings, and is -1 outside
+	// of one.
+	depth := -1
 	for index, token := range tokens {
-		settings = token.MatchIdentifierValue("SETTINGS") || settings && !endsSettings(token)
-		if settings {
+		depth = settingsDepth(tokens, index, depth)
+		if depth >= 0 {
 			if name := secretSetting(tokens, index); name != "" {
 				return name
 			}
@@ -102,6 +106,14 @@ func (a argument) text() (string, bool) {
 	return a[0].Value[1 : len(a[0].Value)-1], true
 }
 
+// joins reports an argument that is a call with a string literal in it, such as
+// concat('a', 'b'), and neither the headers nor the credentials a storage
+// integration takes as calls of their own.
+func (a argument) joins() bool {
+	return next(a, 0, "(") && slices.ContainsFunc(a, holdsText) &&
+		!slices.ContainsFunc([]string{"extra_credentials", "headers"}, a[0].MatchIdentifierValue)
+}
+
 // textAt returns the string of arguments[index], or "".
 func textAt(arguments []argument, index int) string {
 	if index < 0 || index >= len(arguments) {
@@ -111,10 +123,17 @@ func textAt(arguments []argument, index int) string {
 	return text
 }
 
-// isSecret reports a string literal at index that holds something. An
-// integration without a password is declared with an empty string.
+// isSecret reports an argument at index with a string literal that holds
+// something: the password, or a part of one that an expression such as
+// concat('a', 'b') joins. An integration without a password is declared with an
+// empty string.
 func isSecret(arguments []argument, index int) bool {
-	return textAt(arguments, index) != ""
+	return index >= 0 && index < len(arguments) && slices.ContainsFunc(arguments[index], holdsText)
+}
+
+// holdsText reports a string literal that is not empty.
+func holdsText(token lexer.Token) bool {
+	return token.Type == lexer.TokenString && strings.Trim(token.Value, "'") != ""
 }
 
 // holdsSecret reports an argument that carries a secret whatever its position:
@@ -122,25 +141,84 @@ func isSecret(arguments []argument, index int) bool {
 // an address or a connection string with credentials in it.
 func holdsSecret(a argument) bool {
 	for index, token := range a {
-		if token.Type != lexer.TokenString {
-			continue
-		}
-		value := strings.Trim(token.Value, "'")
-		if len(dburldisplay.Secrets(value)) > 0 || connectionSecret.MatchString(value) {
+		if token.Type == lexer.TokenString && carriesCredentials(strings.Trim(token.Value, "'")) {
 			return true
 		}
-		if index < 2 || value == "" || !a[index-1].MatchOperatorValue("=") {
+		if index == 0 || !token.MatchOperatorValue("=") {
 			continue
 		}
-		name := strings.Trim(a[index-2].Value, "'`\"")
-		if !strings.EqualFold(name, "access_key_id") && secretmask.IsSecretParameter(name, value) || slices.ContainsFunc(credentialHeaders, func(header string) bool {
-			return strings.EqualFold(name, header)
-		}) {
-			return true
+		name := strings.Trim(a[index-1].Value, "'`\"")
+		isHeader := slices.ContainsFunc(credentialHeaders, func(header string) bool { return strings.EqualFold(name, header) })
+		for _, literal := range assigned(a[index+1:]) {
+			if holdsText(literal) && (isHeader || namesSecret(name, strings.Trim(literal.Value, "'"))) {
+				return true
+			}
 		}
 	}
 	return false
 }
+
+// assigned is the value at the start of tokens: one token, or a call to its
+// closing parenthesis.
+func assigned(tokens []lexer.Token) []lexer.Token {
+	if !next(tokens, 0, "(") {
+		return tokens[:min(1, len(tokens))]
+	}
+	depth := 0
+	for index, token := range tokens {
+		switch {
+		case token.MatchOperatorValue("("):
+			depth++
+		case token.MatchOperatorValue(")"):
+			depth--
+			if depth == 0 {
+				return tokens[:index+1]
+			}
+		}
+	}
+	return tokens
+}
+
+// carriesCredentials reports a string that is an address or a connection string
+// with a password, a key or a token in it.
+func carriesCredentials(value string) bool {
+	if connectionSecret.MatchString(value) {
+		return true
+	}
+	address := dburldisplay.SecretAddress(value)
+	if address == "" {
+		return false
+	}
+	parsed, err := url.Parse(address)
+	if err != nil || parsed.Scheme == "" {
+		return true
+	}
+	if _, hasPassword := parsed.User.Password(); hasPassword {
+		return true
+	}
+	// The parameters are read as they are written: net/url leaves out one whose
+	// value holds a "%" that starts no escape.
+	return slices.ContainsFunc(strings.Split(parsed.RawQuery, "&"), func(parameter string) bool {
+		name, value, _ := strings.Cut(parameter, "=")
+		return namesSecret(name, value)
+	})
+}
+
+// namesSecret reports a name whose value is a secret. It reads fewer names than
+// [secretmask.IsSecretParameter], which hides a value where a word too many costs
+// nothing: a push is refused here, and `?sort_key=id`, `?key=orders` and
+// `rabbitmq_routing_key_list` name data by a key. access_key_id is the login of
+// an S3 key pair.
+func namesSecret(name, value string) bool {
+	if strings.EqualFold(name, "access_key_id") || !secretmask.IsSecretParameter(name, value) {
+		return false
+	}
+	withoutKey := strings.ReplaceAll(strings.ToLower(name), "key", "")
+	return secretmask.IsSecretParameter(withoutKey, value) || secretKey.MatchString(name)
+}
+
+// secretKey matches the name of a key that opens something.
+var secretKey = regexp.MustCompile(`(?i)(?:access|account|api|app|auth|client|encryption|license|master|private|secret|service|shared|signing|ssl|subscription)[ _.-]?key`)
 
 // credentialHeaders are the HTTP headers that hold a credential and whose name
 // says nothing of a secret.
@@ -164,17 +242,34 @@ func secretSetting(tokens []lexer.Token, index int) string {
 	if !ok || !next(tokens, index, "=") || index+2 >= len(tokens) || tokens[index+2].Type != lexer.TokenString {
 		return ""
 	}
-	if value := strings.Trim(tokens[index+2].Value, "'"); value == "" || !secretmask.IsSecretParameter(name, value) {
+	if value := strings.Trim(tokens[index+2].Value, "'"); value == "" || !namesSecret(name, value) && !carriesCredentials(value) {
 		return ""
 	}
 	return name
 }
 
-// endsSettings reports a token that a list of settings does not hold: the end of
-// a subquery or a statement, or the clause that follows the list.
-func endsSettings(token lexer.Token) bool {
-	return token.MatchOperatorValue(")") || token.MatchOperatorValue(";") || token.Type == lexer.TokenSemicolon ||
-		slices.ContainsFunc([]string{"AS", "COMMENT", "FORMAT", "SELECT"}, token.MatchIdentifierValue)
+// settingsDepth is how many parentheses are open in the list of settings that
+// tokens[index] stands in, given that number for the token before it, and -1
+// where it stands in none. A list starts at a SETTINGS that the name and the "="
+// of a setting follow; a table or a column may be called settings too. It ends
+// with the subquery or the statement around it, or at the clause that follows.
+func settingsDepth(tokens []lexer.Token, index, depth int) int {
+	token := tokens[index]
+	switch {
+	case depth < 0:
+		if token.MatchIdentifierValue("SETTINGS") && next(tokens, index+1, "=") {
+			return 0
+		}
+		return -1
+	case token.MatchOperatorValue("("):
+		return depth + 1
+	case token.MatchOperatorValue(")"):
+		return depth - 1
+	case token.MatchOperatorValue(";"), token.Type == lexer.TokenSemicolon,
+		slices.ContainsFunc([]string{"AS", "COMMENT", "FORMAT", "SELECT"}, token.MatchIdentifierValue):
+		return -1
+	}
+	return depth
 }
 
 func identifier(token lexer.Token) (string, bool) {

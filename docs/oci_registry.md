@@ -778,8 +778,8 @@ represented without loss. In particular:
 - a row that does not declare its key columns, declares one as null, or repeats
   the key of another row is rejected before any database sees it;
 - role passwords are rejected;
-- a literal password or secret key in a ClickHouse table engine, table function
-  or storage setting is rejected, such as the last argument of
+- a literal password or secret key in the engine, the settings or the view query
+  of a ClickHouse schema is rejected, such as the last argument of
   `MySQL('host:3306', 'db', 't', 'user', 'password')`. The error names the table
   or view and not the secret. Keep the credentials in a named collection on the
   server and declare `MySQL(my_collection, table = 't')` in their place, which is
@@ -791,10 +791,19 @@ No partial or best-effort schema artifact is pushed.
 
 Ptah knows the credentials of a role and those that the ClickHouse integrations
 take: MySQL, PostgreSQL, MongoDB, Redis, S3 and the storage that shares its
-arguments, Azure Blob Storage, `remote`, URL headers, addresses with a password,
-and settings such as `rabbitmq_password`. It does not search the rest of the
-schema: a password in a comment, a default value, a routine body or a declared
-row is published as written.
+arguments, Azure Blob Storage, `remote`, `disk(...)`, URL headers, addresses with
+a password, and settings such as `rabbitmq_password` and `nats_url`. A password
+that an expression such as `concat('a', 'b')` builds is found too. A parameter of
+an address counts by its name, and one named only `key` or `sort_key` is
+published.
+
+Ptah searches the view queries and the release checks of a ClickHouse schema
+only, because another engine may have a function called `remote`. Name the engine
+with `--dialect`. Without it, a schema counts as ClickHouse when a table has a
+ClickHouse engine, or when it has no table.
+
+Ptah does not search the rest of the schema: a password in a comment, a default
+value, a routine body or a declared row is published as written.
 
 The managed-data layer carries each declared row set under
 `application/vnd.stokaro.ptah.managed-data.v1+json`, with the version in the
