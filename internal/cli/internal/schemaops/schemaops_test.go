@@ -92,6 +92,31 @@ func TestFilterGeneratedTables_RemovesTableScopedObjects(t *testing.T) {
 	c.Assert(filtered.Dependencies, qt.DeepEquals, map[string][]string{"users": {}})
 }
 
+// A column can name the schema of its enum. An enum only an ignored table uses
+// leaves with it, and one a kept table uses stays.
+func TestFilterGeneratedTables_FollowsAnEnumAColumnNamesWithItsSchema(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{
+			{StructName: "User", Schema: "auth", Name: "users"},
+			{StructName: "Invoice", Schema: "billing", Name: "invoices"},
+		},
+		Fields: []schemamodel.Field{
+			{StructName: "User", Name: "status", Type: "auth.user_status"},
+			{StructName: "User", Name: "region", Type: "auth.region"},
+			{StructName: "Invoice", Name: "region", Type: "auth.region"},
+		},
+		Enums: []schemamodel.Enum{
+			{Schema: "auth", Name: "user_status", Values: []string{"active"}},
+			{Schema: "auth", Name: "region", Values: []string{"eu"}},
+		},
+	}
+
+	filtered := schemaops.FilterGeneratedTables(db, []string{"auth.users"})
+
+	c.Assert(filtered.Enums, qt.DeepEquals, []schemamodel.Enum{{Schema: "auth", Name: "region", Values: []string{"eu"}}})
+}
+
 func TestFilterGeneratedTables_RemovesSchemaQualifiedTableScopedObjects(t *testing.T) {
 	c := qt.New(t)
 

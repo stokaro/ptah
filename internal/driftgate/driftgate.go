@@ -79,7 +79,13 @@ type Options struct {
 	// IgnoredExtensions names extensions the target may hold that no applied
 	// migration creates, as `ignore_extensions` in ptah.yaml does.
 	IgnoredExtensions []string
-	OnDrift           OnDrift
+	// DiffPolicy is the policy the plans of the project env follow, from
+	// [atlasschema.ProjectDiffPolicy]. Where such a plan drops an object the
+	// env's schema.mode block leaves undecided, the target holds an object the
+	// applied history does not create, and the check cannot decide: the env does
+	// not say whether it manages the object.
+	DiffPolicy atlasschema.DiffPolicy
+	OnDrift    OnDrift
 	// SkipWithoutHistory skips the check on a target with no applied
 	// migration, where there is no history to compare with. Without it the
 	// check compares the target with an empty schema.
@@ -232,6 +238,8 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 	// The selectors that matched nothing join the check whatever it finds, so
 	// a drifted or an undecided check says which exclusion left nothing out.
 	var unmatched []string
+	// replayed is what the applied history creates of the objects compared.
+	var replayed *schemamodel.Database
 	result, err := shadow.VerifyApplied(c.opts.Selection.ReadContext(ctx, c.opts.Runtime.Selections()), shadow.AppliedVerifyOptions{
 		Runtime:           c.opts.Runtime,
 		ShadowDatabaseURL: c.opts.ShadowURL,
@@ -242,7 +250,7 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 		Capabilities:      info.Capabilities,
 		MetadataTables:    c.opts.MetadataTables,
 		CompareOptions:    atlasschema.DiffPolicy{IgnoredExtensions: c.opts.IgnoredExtensions}.CompareOptions(),
-		Scope:             c.scope(&unmatched),
+		Scope:             c.scope(&unmatched, &replayed),
 		ConnectTimeout:    c.opts.ConnectTimeout,
 		Trust:             c.opts.Trust,
 		MigrationsEngine:  c.opts.MigrationsEngine,
@@ -256,6 +264,10 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 				check.Reason = verification.Result.Mismatches[0].Kind
 			}
 		}
+		return Result{Check: check}, false, &UnavailableError{Check: check, Err: err}
+	}
+	if err := c.opts.DiffPolicy.RefuseUndecidedDrops(c.opts.Runtime, result.Diff, replayed, info.Dialect); err != nil {
+		check.Outcome, check.Stage, check.Reason, check.Message = migrator.DriftUnable, "scope", "undecided_drops", err.Error()
 		return Result{Check: check}, false, &UnavailableError{Check: check, Err: err}
 	}
 	switch {
@@ -297,11 +309,12 @@ func Reconcile(ctx context.Context, runtime *engine.Runtime, info catalog.Server
 // nothing on either side. It stores those selectors in unmatched, in the order
 // the warning names them, and still hands the report to the selection's own
 // [atlasschema.LiveSelection.Unmatched]. An Include that cannot narrow the
-// comparison is left out of it; see [compareEveryObject].
-func (c *Check) scope(unmatched *[]string) func(
+// comparison is left out of it; see [compareEveryObject]. It stores in replayed
+// what the selection keeps of the schema the applied history produces.
+func (c *Check) scope(unmatched *[]string, replayed **schemamodel.Database) func(
 	context.Context, *catalog.Database, *schemamodel.Database,
 ) (*catalog.Database, *schemamodel.Database, error) {
-	if len(c.opts.Selection.Include) == 0 && len(c.opts.Selection.Exclude) == 0 {
+	if len(c.opts.Selection.Include) == 0 && len(c.opts.Selection.Exclude) == 0 && len(c.opts.DiffPolicy.UndecidedSchemaObjects) == 0 {
 		return nil
 	}
 	info := c.opts.Conn.Info()
@@ -314,16 +327,17 @@ func (c *Check) scope(unmatched *[]string) func(
 			forward(report)
 		}
 	}
-	return func(ctx context.Context, target *catalog.Database, replayed *schemamodel.Database) (*catalog.Database, *schemamodel.Database, error) {
-		current, desired, err := selection.Apply(ctx, c.opts.Runtime, info, target, replayed)
-		if len(selection.Include) == 0 || err == nil {
-			return current, desired, err
+	return func(ctx context.Context, target *catalog.Database, produced *schemamodel.Database) (*catalog.Database, *schemamodel.Database, error) {
+		current, desired, err := selection.Apply(ctx, c.opts.Runtime, info, target, produced)
+		if len(selection.Include) > 0 && err != nil {
+			var every atlasschema.LiveSelection
+			if every, err = compareEveryObject(selection, err); err != nil {
+				return nil, nil, err
+			}
+			current, desired, err = every.Apply(ctx, c.opts.Runtime, info, target, produced)
 		}
-		every, err := compareEveryObject(selection, err)
-		if err != nil {
-			return nil, nil, err
-		}
-		return every.Apply(ctx, c.opts.Runtime, info, target, replayed)
+		*replayed = desired
+		return current, desired, err
 	}
 }
 

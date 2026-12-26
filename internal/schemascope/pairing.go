@@ -13,7 +13,6 @@ import (
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/offlinenames"
 	"ptah.run/internal/schemaprep"
-	"ptah.run/internal/tableref"
 )
 
 // Pairing is how a target compares the schema and relation names a selection
@@ -67,8 +66,17 @@ type Pairing struct {
 // ([offlinenames.Unanswered] of its offline rules), such as SQL Server, it is
 // resolved: the semantics a connection resolved for the names the comparison
 // meets ([PairingNames]), and nil where none was resolved, which refuses a
-// name that differs from another only in case. Any other target compares the
-// names as bytes, and its pairing changes nothing.
+// name that differs from another only in case. A target whose offline rules
+// compare names without regard to case, such as SQLite, pairs by those rules:
+// `--include users` for a document that declares Users keeps both sides of the
+// one table, where compared as bytes it leaves the declared one out and the
+// plan drops the table with its rows. Any other target compares the names as
+// bytes, and its pairing changes nothing.
+//
+// A target that records an unquoted name in one case, such as Oracle, is among
+// those: its document spells a name as a statement does, so a selector meets
+// the stored name on both sides already; see
+// [ptah.run/internal/atlasfilter.Scope.Dialect].
 func PairingOf(info catalog.ServerInfo, resolved *identifier.Semantics) Pairing {
 	pairing := Pairing{session: info.Schema, dialect: info.Dialect, semantics: identifier.ForDialect(info.Dialect)}
 	switch {
@@ -87,8 +95,17 @@ func PairingOf(info catalog.ServerInfo, resolved *identifier.Semantics) Pairing 
 		}
 		pairing.rule = schemaprep.CatalogRule(semantics.TableIdentityKey)
 		pairing.semantics = semantics
+	case ignoresCase(pairing.semantics):
+		pairing.rule = schemaprep.InsensitiveRule(pairing.semantics.TableIdentityKey)
 	}
 	return pairing
+}
+
+// ignoresCase reports whether semantics read two spellings of a name that
+// differ only in case as one, and keep no spelling of an unquoted name apart
+// from the stored one.
+func ignoresCase(semantics identifier.Semantics) bool {
+	return semantics.UnquotedFold == "" && semantics.TableIdentityKey("a") == semantics.TableIdentityKey("A")
 }
 
 // Identifiers returns the identifier rules the pairing compares names under:
@@ -201,36 +218,11 @@ func (t Target) SpellAsHeld(ctx context.Context, requested, held []string) ([]st
 	return pairing.ScopeNames(requested, held, nil)
 }
 
-// PairingNames lists the names a pairing compares: requested, and the schema
-// and relation names of desired and current, each schema and each name of a
-// qualified name on its own.
+// PairingNames lists the names a pairing compares: requested, every name of
+// desired that [schemaprep.ComparedNames] lists, and the schema and relation
+// names of current.
 func PairingNames(requested []string, desired *schemamodel.Database, current *catalog.Database) []string {
-	names := slices.Clone(requested)
-	split := func(values ...string) {
-		for _, value := range values {
-			if ref, ok := tableref.Parse(value); ok {
-				names = append(names, ref.Schema, ref.Name)
-				continue
-			}
-			names = append(names, value)
-		}
-	}
-	if desired != nil {
-		for _, schema := range desired.Schemas {
-			names = append(names, schema.Name)
-		}
-		for _, table := range desired.Tables {
-			names = append(names, table.Schema)
-			split(table.Name)
-		}
-		for _, view := range desired.Views {
-			split(view.Name)
-		}
-		for _, sequence := range desired.Sequences {
-			names = append(names, sequence.Schema)
-			split(sequence.Name)
-		}
-	}
+	names := slices.Concat(requested, schemaprep.ComparedNames(desired))
 	read := schemaprep.ReadNamesOf(current, "", "")
 	names = append(names, read.Databases...)
 	for _, relation := range read.Relations {

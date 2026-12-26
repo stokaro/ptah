@@ -109,6 +109,8 @@ func prepareDriftCheck(
 		OnDrift:           opts.driftOnDrift,
 		Trust:             dbcli.ShadowReplayTrust(cmd.Context()),
 		MigrationsEngine:  opts.migrationsEngine,
+
+		DiffPolicy: atlasschema.ProjectDiffPolicy(projectCfg),
 	}), release, nil
 }
 

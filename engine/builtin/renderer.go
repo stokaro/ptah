@@ -1740,7 +1740,7 @@ func prepareDatabaseForRendering(
 	if err != nil {
 		return schemamodel.Database{}, err
 	}
-	database = schemaprep.BindQualifiedConstraintTables(projected, references.DefaultSchema)
+	database = schemaprep.BindTableReferences(projected, references)
 
 	prepared := *database
 	prepared.Tables = slices.Clone(database.Tables)

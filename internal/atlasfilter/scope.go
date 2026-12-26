@@ -51,6 +51,14 @@ type Scope struct {
 	// Exclude subtracts Atlas-style exclude patterns from the positive
 	// selection.
 	Exclude []string
+	// ExcludeSources names where the run read each Exclude selector. A
+	// selector a project setting stands for leaves its objects out as a
+	// written one does, and no kept object is refused for depending on what it
+	// leaves out: `types = false` beside `--include orders` keeps the change of
+	// a table that uses a domain, where an operator who wrote an exclusion of
+	// that domain is told that the table needs it. Nil reads every selector as
+	// written.
+	ExcludeSources ExcludeSources
 	// Bindings are the tables each standalone feature object binds, captured
 	// from both comparison sides with [featureselect.CaptureBindings]. An
 	// object binding tables is kept when the scope selects every one of them,
@@ -139,6 +147,9 @@ type Scope struct {
 	// DefaultSchema for a realm run also stops the qualified spelling of an
 	// object in the connection's own schema from matching anything.
 	RealmRelativePatterns bool
+	// DevSchema is DefaultSchema where that is the name of the dev database, and
+	// empty otherwise. A pattern that matches it by chance names objects.
+	DevSchema string
 }
 
 // patternScopeSchema is the schema an exclude pattern's parts are counted
@@ -333,7 +344,7 @@ func resourceExcluded(patterns []resourcePattern, resource Resource, defaultSche
 	}
 	objectNames := qualifiedNameCandidates(schema, resource.Name)
 	for _, pattern := range patterns {
-		if schema != "" && pattern.matches("schema", schema) {
+		if pattern.leavesEverySchemaOut() || schema != "" && pattern.matches("schema", schema) {
 			return true
 		}
 		for _, resourceType := range resource.Types {
@@ -486,6 +497,28 @@ func (s ExcludeSources) Add(source string, values ...string) {
 			s[selector] = source
 		}
 	}
+}
+
+// impliedSource is the source of a selector a project setting stands for.
+const impliedSource = "env.schema.mode"
+
+// Imply maps each of values, the selectors a disabled `schema.mode` setting
+// stands for, to that setting. A selector the operator wrote as well keeps the
+// source [ExcludeSources.Add] mapped it to.
+func (s ExcludeSources) Imply(values ...string) {
+	s.Add(impliedSource, values...)
+}
+
+// Written returns the selectors of selectors that the operator wrote. A
+// setting such as `types = false` leaves a kind out wherever the project
+// reaches, and a target that holds no object of the kind says nothing about
+// it, so the selector it stands for is neither warned about nor refused where
+// it matched nothing, and no kept object is refused for needing what it leaves
+// out ([Scope.ExcludeSources]).
+func (s ExcludeSources) Written(selectors []string) []string {
+	return slices.DeleteFunc(slices.Clone(selectors), func(selector string) bool {
+		return s[selector] == impliedSource
+	})
 }
 
 // Ordered returns selectors in the order a message about them names them:
@@ -709,10 +742,18 @@ func ScopeGeneratedSelectionReport(
 	scope Scope,
 ) (*schemamodel.Database, ScopeReports, error) {
 	project := func(selection *scopeSelection, db *schemamodel.Database) (*schemamodel.Database, error) {
-		selection.fold = scope.fold()
+		selection.fold, selection.names = scope.fold(), scope.relationNames()
 		return selection.projectGenerated(db)
 	}
 	return scopeReport(db, scope, ExcludeGeneratedScopeReport, project, validateGeneratedScope, nil)
+}
+
+// scopedStates are the steps of one projection, for its validation: the state
+// before it, the positive selection of it, that selection without what a
+// written exclusion leaves out, and the final result, without what a project
+// setting leaves out as well (see [Scope.ExcludeSources]).
+type scopedStates[T any] struct {
+	original, projected, written, final *T
 }
 
 // scopeReport is the composition order both projections follow, with the three
@@ -721,9 +762,8 @@ func ScopeGeneratedSelectionReport(
 // dependencies. The two states share every decision in between, so they share
 // one body.
 //
-// validate receives the state, its projection before the exclusion and the
-// final result, so it can tell a table the exclusion left out from one the
-// positive selection did not pick. held lists the database and relation names
+// validate receives the [scopedStates], so it can tell a table the exclusion
+// left out from one the positive selection did not pick. held lists the database and relation names
 // a state holds, which a folded selector is refused for meeting two of
 // ([refuseFoldedNamesakes]); nil asks nothing, as for a generated state, whose
 // two spellings of one name the comparison refuses before any selection.
@@ -732,7 +772,7 @@ func scopeReport[T any](
 	scope Scope,
 	exclude func(*T, Scope) (*T, ExcludeReport, error),
 	project func(*scopeSelection, *T) (*T, error),
-	validate func(original, projected, final *T, selection *scopeSelection) error,
+	validate func(states scopedStates[T], selection *scopeSelection) error,
 	held func(*T) []heldName,
 ) (*T, ScopeReports, error) {
 	if !scope.Positive() {
@@ -768,7 +808,16 @@ func scopeReport[T any](
 	if err != nil {
 		return nil, ScopeReports{}, err
 	}
-	if err := validate(db, projected, final, selection); err != nil {
+	written := final
+	if patterns := scope.ExcludeSources.Written(scope.Exclude); len(patterns) < len(scope.Exclude) {
+		narrowed := scope
+		narrowed.Exclude = patterns
+		if written, _, err = exclude(projected, narrowed); err != nil {
+			return nil, ScopeReports{}, err
+		}
+	}
+	states := scopedStates[T]{original: db, projected: projected, written: written, final: final}
+	if err := validate(states, selection); err != nil {
 		return nil, ScopeReports{}, err
 	}
 	return final, ScopeReports{
@@ -830,6 +879,8 @@ type scopeSelection struct {
 	matched             bool
 	nonExtensionMatched bool
 	bindings            featureselect.Bindings
+	// names ties a child of a generated state to its relation.
+	names relationNames
 	// requirements are the comparison's decided requirements, and required
 	// the objects this projection kept for a requirement alone.
 	requirements Requirements

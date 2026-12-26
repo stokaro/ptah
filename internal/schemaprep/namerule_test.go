@@ -1,6 +1,7 @@
 package schemaprep_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,6 +48,63 @@ func TestRespellReadNamesBy_CatalogRule_HappyPath(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.DeepEquals, spelledTable(test.wantDB, test.wantName))
 			c.Assert(database, qt.DeepEquals, spelledTable("sales", "items"))
+		})
+	}
+}
+
+// SQLite reads two spellings of a name as one on every database, so a table the
+// document spells in another case takes the held spelling, and every reference
+// to it with it. No setting decides it, so nothing is refused for want of an
+// answer.
+func TestRespellReadNamesBy_InsensitiveRule_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	read := schemaprep.ReadNames{Relations: []schemaprep.ReadRelation{{Name: "Items"}}}
+
+	got, err := schemaprep.RespellReadNamesBy(spelledTable("", "items"), read, schemaprep.InsensitiveRule(insensitiveKey))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.DeepEquals, spelledTable("", "Items"))
+}
+
+// Two tables of a document whose names differ only in case are one table under
+// a rule without regard to case, and neither spelling is chosen for the other.
+func TestRespellReadNamesBy_InsensitiveRule_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	database := &schemamodel.Database{Tables: []schemamodel.Table{{Name: "Items"}, {Name: "items"}}}
+
+	got, err := schemaprep.RespellReadNamesBy(database, schemaprep.ReadNames{}, schemaprep.InsensitiveRule(insensitiveKey))
+
+	var ambiguous *schemaprep.AmbiguousNameError
+	c.Assert(err, qt.ErrorAs, &ambiguous)
+	c.Assert(err, qt.ErrorMatches, `table "Items" matches "Items" and "items", names the server reads as one whatever their case; no spelling is chosen`)
+	c.Assert(got, qt.IsNil)
+}
+
+// ComparedNames lists each schema and each name a document declares or refers
+// to, so a server that answers for the names it is asked about answers for a
+// view that only a trigger, an index or a grant spells in another case.
+func TestComparedNames(t *testing.T) {
+	tests := []struct {
+		name     string
+		database *schemamodel.Database
+		want     []string
+	}{
+		{name: "no document"},
+		{name: "a document that names nothing", database: &schemamodel.Database{}},
+		{name: "a table and its schema", database: &schemamodel.Database{Tables: []schemamodel.Table{{Name: "Items", Schema: "Sales"}}}, want: []string{"Items", "Sales"}},
+		{name: "a trigger's relation", database: &schemamodel.Database{Triggers: []schemamodel.Trigger{{Name: "t", Table: "Sales.V"}}}, want: []string{"Sales", "V"}},
+		{name: "an index's relation", database: &schemamodel.Database{Indexes: []schemamodel.Index{{Name: "i", TableName: "V"}}}, want: []string{"V"}},
+		{name: "a grant's relation", database: &schemamodel.Database{Grants: []schemamodel.Grant{{Role: "r", OnTable: "V"}}}, want: []string{"V"}},
+		{name: "a revocation's relation", database: &schemamodel.Database{RevokedGrants: []schemamodel.Grant{{Role: "r", OnTable: "V"}}}, want: []string{"V"}},
+		{name: "a denial's relation", database: &schemamodel.Database{DeniedGrants: []schemamodel.Grant{{Role: "r", OnTable: "V"}}}, want: []string{"V"}},
+		{name: "a foreign key's table", database: &schemamodel.Database{Constraints: []schemamodel.Constraint{{Name: "fk", Table: "T", ForeignTable: "Sales.Items"}}}, want: []string{"Items", "Sales", "T"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got := schemaprep.ComparedNames(test.database)
+			slices.Sort(got)
+			c.Assert(slices.Compact(got), qt.DeepEquals, test.want)
 		})
 	}
 }

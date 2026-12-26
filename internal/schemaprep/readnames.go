@@ -189,22 +189,48 @@ func RespellReadNamesBy(database *schemamodel.Database, read ReadNames, rule Nam
 		return database, nil
 	}
 	r := newReadRespeller(read, rule)
+	respelled := r.respell(database)
+	if r.match.err != nil {
+		return nil, r.match.err
+	}
+	return respelled, nil
+}
+
+// ComparedNames lists every name of database [RespellReadNamesBy] compares
+// with the names of a read, each schema and each name of a qualified name on
+// its own: the names the document declares, and the names an index, a
+// trigger, a grant or a foreign key refers to one by. It repeats a name that
+// is written more than once. A nil database has none.
+//
+// A server that compares names under its collation answers only for the names
+// it is asked about. A caller asks about these, so a trigger declared ON [X]
+// is matched to the view [x] as the server matches it. It runs the respelling
+// itself and keeps no list of its own, so a reference site added to
+// [placeReferences] is asked about too.
+func ComparedNames(database *schemamodel.Database) []string {
+	if database == nil {
+		return nil
+	}
+	r := newReadRespeller(ReadNames{}, NameRule{
+		same: func(string, string) bool { return false },
+		key:  func(name string) string { return name },
+	})
+	r.respell(database)
+	return r.match.asked
+}
+
+// respell is a copy of database with each name respelled against the read. A
+// refusal is left in the respeller's match.
+func (r *readRespeller) respell(database *schemamodel.Database) *schemamodel.Database {
 	respelled := r.declarations(database)
 	r.declaredDatabases(database, &respelled)
 	relation := r.qualifiedBy(r.declaredRelations(database, &respelled))
-	respelled.ManagedData = mapSlice(database.ManagedData, func(data schemamodel.ManagedData) schemamodel.ManagedData {
-		data.Schema = r.database(data.Schema)
-		data.Table = relation(data.Table)
-		return data
-	})
+	respelled.ManagedData = placedRows(database.ManagedData, r.database, relation)
 	placeReferences(&respelled, referenceMaps{
 		relation: relation, sequence: relation, routine: r.routine, anyDeclared: r.routine,
 		database: r.database, object: r.databaseOnly,
 	})
-	if r.match.err != nil {
-		return nil, r.match.err
-	}
-	return &respelled, nil
+	return &respelled
 }
 
 // readRespeller respells the names of one document against one read.
@@ -323,56 +349,15 @@ func (r *readRespeller) writtenAt(schema, written string) (in, name string) {
 // routine respells the database of a routine written as `name` or
 // `name(arguments)`.
 func (r *readRespeller) routine(reference string) string {
-	trimmed := strings.TrimSpace(reference)
-	name, arguments, called := strings.Cut(trimmed, "(")
-	name = strings.TrimSpace(name)
-	respelled := r.databaseOnly(name)
-	if respelled == name {
-		return reference
-	}
-	if !called {
-		return respelled
-	}
-	return respelled + "(" + arguments
+	return placedRoutine(reference, r.databaseOnly)
 }
 
 // declarations is a copy of database with each object it declares respelled
 // against the read.
 func (r *readRespeller) declarations(database *schemamodel.Database) schemamodel.Database {
-	respelled := *database
-	respelled.Schemas = mapSlice(database.Schemas, func(schema schemamodel.Schema) schemamodel.Schema {
-		schema.Name = r.database(schema.Name)
-		return schema
+	return placedDeclarations(database, declarationMaps{
+		database: r.database, relation: r.relationIn, object: r.databaseOnly, body: r.body,
 	})
-	respelled.Tables = mapSlice(database.Tables, func(table schemamodel.Table) schemamodel.Table {
-		table.Schema = r.database(table.Schema)
-		table.Name = r.relationIn(table.Schema, table.Name)
-		return table
-	})
-	respelled.Sequences = mapSlice(database.Sequences, func(sequence schemamodel.Sequence) schemamodel.Sequence {
-		sequence.Schema = r.database(sequence.Schema)
-		sequence.Name = r.relationIn(sequence.Schema, sequence.Name)
-		return sequence
-	})
-	respelled.Enums = mapSlice(database.Enums, func(enum schemamodel.Enum) schemamodel.Enum {
-		enum.Schema = r.database(enum.Schema)
-		enum.Name = r.databaseOnly(enum.Name)
-		return enum
-	})
-	respelled.Functions = mapSlice(database.Functions, func(function schemamodel.Function) schemamodel.Function {
-		function.Name = r.databaseOnly(function.Name)
-		return function
-	})
-	respelled.Views = mapSlice(database.Views, func(view schemamodel.View) schemamodel.View {
-		view.Name = r.relationIn("", view.Name)
-		view.Body = r.body(view.Body)
-		return view
-	})
-	respelled.MaterializedViews = mapSlice(database.MaterializedViews, func(view schemamodel.MaterializedView) schemamodel.MaterializedView {
-		view.Name = r.databaseOnly(view.Name)
-		return view
-	})
-	return respelled
 }
 
 // body is a view body with each database qualifier the read found in another
@@ -537,13 +522,20 @@ func RespellName(rule NameRule, written string, spellings []string) (string, err
 type nameMatch struct {
 	rule NameRule
 	err  error
+	// asked is each name the match was asked about, in order; see
+	// [ComparedNames].
+	asked []string
 }
 
 // respell is written as the one of spellings it names under the rule. A name
 // spelled as one of them, or matching none, stays as written.
 func (m *nameMatch) respell(kind, written string, spellings []string) string {
 	trimmed := strings.TrimSpace(written)
-	if trimmed == "" || slices.Contains(spellings, trimmed) {
+	if trimmed == "" {
+		return written
+	}
+	m.asked = append(m.asked, trimmed)
+	if slices.Contains(spellings, trimmed) {
 		return written
 	}
 	var matches []string

@@ -658,6 +658,10 @@ their names as one. Under a case-sensitive collation a synonym in `[B]` and one
 in `[b]` are two synonyms, and so are two extended properties on `[B].[t]` and
 `[b].[t]`.
 
+A selection keeps a trigger, an index and a grant with the table or the view it
+is on, and reads that name under the same snapshot: on a case-insensitive
+database, `--include v` keeps a trigger the document declares `ON V`.
+
 A selection keeps an extended property with the table it is on, and reads
 that table's name under the same snapshot. On a case-insensitive database
 that holds `[b].[t]`, `--schemas b` or `--include b.t` keeps a property the
@@ -2158,6 +2162,12 @@ of its table, and an unqualified table is in `dbo`; SQL Server refuses any
 other schema with `Msg 2103`. The table may be a view: an `INSTEAD OF` trigger
 is how a view takes writes, and `ptah db read` describes one on a view as it
 describes one on a table.
+
+A plan writes the name of a trigger with the schema of its table:
+`CREATE TRIGGER [app].[audit] ON [app].[orders]`, and `DROP TRIGGER
+[app].[audit]`. The server looks a trigger name without a schema up in the
+login's default schema, so `DROP TRIGGER [audit]` can drop the `dbo.audit` of
+another table.
 
 The body follows `AS` and runs to the end of its batch. In a migration file,
 the migrator ends a body that opens with a block at the first semicolon after

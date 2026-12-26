@@ -1005,7 +1005,7 @@ func (r *Renderer) renderCreateTrigger(node *ast.CreateTriggerNode) error {
 	}
 	r.w.WriteLinef("%s %s ON %s %s %s",
 		create,
-		triggerIdentifier(node.Name),
+		triggerIdentifier(node.Name, node.Table),
 		escapeQualifiedIdentifier(node.Table),
 		event,
 		terminateStatement(body),
@@ -1021,17 +1021,25 @@ func (r *Renderer) renderDropTrigger(node *ast.DropTriggerNode) error {
 	if node.IfExists {
 		parts = append(parts, "IF EXISTS")
 	}
-	parts = append(parts, triggerIdentifier(node.Name))
+	parts = append(parts, triggerIdentifier(node.Name, node.Table))
 	r.w.WriteLinef("%s;", strings.Join(parts, " "))
 	return nil
 }
 
-// triggerIdentifier writes a trigger's name, which may carry the schema of its
-// table as `dbo.Audit` does. A name that carries none is one stored name, so a
-// quote or bracket around it is part of it.
-func triggerIdentifier(name string) string {
+// triggerIdentifier writes the name of a trigger on table, which may carry the
+// schema of its table as `dbo.Audit` does. A name that carries none is one
+// stored name, so a quote or bracket around it is part of it. It takes the
+// schema table is written with: a trigger lives in its table's schema, and the
+// server looks an unqualified name up in the login's default schema. DROP
+// TRIGGER [audit] for a trigger of [app].[t] drops the dbo.audit of another
+// table where there is one, and CREATE OR ALTER TRIGGER [audit] ON [app].[t]
+// fails beside it with error 2110.
+func triggerIdentifier(name, table string) string {
 	if ref, ok := tableref.Parse(name); ok && ref.Qualified {
 		return sqlserverexec.QuoteQualifiedName([]string{ref.Schema, ref.Name})
+	}
+	if ref, ok := tableref.Parse(table); ok && ref.Qualified {
+		return sqlserverexec.QuoteQualifiedName([]string{ref.Schema, name})
 	}
 	return escapeIdentifier(name)
 }

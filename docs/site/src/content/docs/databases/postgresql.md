@@ -2486,6 +2486,13 @@ sequence `s1`. A SQL schema file that declares the sequence, and no table or
 view of that name, reads either as a grant on the sequence, so it compares with
 what the read reports. Measured on PostgreSQL 19.
 
+A grant or a trigger can name its relation without a schema. A declared view of
+that name takes it when the view names no schema, or is in a schema of the
+connection's `search_path`, also beside a table of that name in another schema.
+Otherwise it belongs to the one declared table of that name: beside a table
+`app.items` and a view `rep.items`, `GRANT SELECT ON items` on a connection to
+`public` is a grant on `app.items`. Write `rep.items` to name the view.
+
 A plan refuses a grant on a table, a view or a materialized view it removes,
 with `--schemas` as without it: declare the object, or leave the grant out.
 `--schemas` compares the grants on every relation in a selected schema, including

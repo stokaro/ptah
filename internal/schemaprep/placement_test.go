@@ -158,6 +158,32 @@ func TestPlaceUnqualified_FeatureObjects(t *testing.T) {
 	c.Assert(definedNamed(c, database.FeatureObjects, "amount").Schema.Defaulted, qt.IsTrue)
 }
 
+// TestPlaceUnqualified_FeatureCoverage places what a source says it knows of a
+// feature object with the object. Left at the default, the record speaks of a
+// table neither side holds, and the comparison of the placed one is undecided.
+func TestPlaceUnqualified_FeatureCoverage(t *testing.T) {
+	c := qt.New(t)
+	subject := func(schema, name string) schemaext.SubjectCoverage {
+		return schemaext.SubjectCoverage{
+			Kind:      definedtypetest.Kind,
+			Subject:   definedtypetest.Object(objectidentity.KindDomain, schema, name, "text").Ref,
+			Knowledge: schemaext.Knowledge{State: schemaext.Uninspected, Reason: "not read"},
+		}
+	}
+	model := []schemaext.KindCoverage{{
+		Model:     schemaext.CodecIdentity{Owner: "ptah.run/definedtype", Kind: definedtypetest.Kind, Representation: schemaext.Desired, Version: 1, Definition: "fixture-definition"},
+		Knowledge: schemaext.GlobalKnowledge(schemaext.Knowledge{State: schemaext.Complete}),
+	}}
+	written := must.Must(schemaext.NewCoverage(schemaext.Desired, model, []schemaext.SubjectCoverage{subject("", "amount"), subject("other", "code")}))
+	want := must.Must(schemaext.NewCoverage(schemaext.Desired, model, []schemaext.SubjectCoverage{subject("app", "amount"), subject("other", "code")}))
+
+	placed, err := schemaprep.PlaceUnqualified(&schemamodel.Database{FeatureCoverage: written}, "app", platform.Postgres)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(placed.FeatureCoverage.SubjectRecords(), qt.DeepEquals, want.SubjectRecords())
+	c.Assert(placed.FeatureCoverage.KindRecords(), qt.DeepEquals, want.KindRecords())
+}
+
 // definedNamed is the identity of the type objects defines under name.
 func definedNamed(c *qt.C, objects schemaext.Objects, name string) objectidentity.ID {
 	c.Helper()

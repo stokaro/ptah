@@ -308,6 +308,9 @@ func compareCommand(cmd *cobra.Command, opts *options) error {
 	if err != nil {
 		return fmt.Errorf("error comparing schemas: %w", err)
 	}
+	if err := atlasschema.ProjectDiffPolicy(projectCfg).RefuseUndecidedDrops(runtime, diff, result, info.Dialect); err != nil {
+		return err
+	}
 	undescribed, err := schemascope.UndescribedRemovals(info, requested, result, diff)
 	if err != nil {
 		return fmt.Errorf("error comparing schemas: %w", err)

@@ -1611,6 +1611,9 @@ type dynamicRollback struct {
 	runtime engine.SchemaRuntime
 	// ignoredExtensions are the extensions the derived plan leaves alone.
 	ignoredExtensions []string
+	// projectPolicy is the project file's diff policy, of which the plan reads
+	// the settings its schema.mode block leaves undecided.
+	projectPolicy atlasschema.DiffPolicy
 	// migrationsEngine is the storage engine of the revision table the dev
 	// database's replay writes.
 	migrationsEngine string
@@ -1679,6 +1682,7 @@ func planRollback(
 		return shadow.DynamicRollbackPlan{}, err
 	}
 	r.ignoredExtensions = ignored
+	r.projectPolicy = atlasschema.ProjectDiffPolicy(projectCfg)
 	return deriveRollback(cmd, r, emit)
 }
 
@@ -1701,6 +1705,7 @@ func deriveRollback(cmd *cobra.Command, r dynamicRollback, emit cliobs.Emitter) 
 	defer releaseDev()
 
 	ctx := atlasschema.WithIgnoredExtensions(cmd.Context(), r.ignoredExtensions)
+	ctx = atlasschema.WithProjectDiffPolicy(ctx, r.projectPolicy)
 	plan, err := shadow.PlanDynamicRollback(ctx, shadow.DynamicRollbackOptions{
 		Runtime:          r.runtime,
 		TargetConnection: r.conn,

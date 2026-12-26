@@ -50,6 +50,7 @@ import (
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/schemafile"
+	"ptah.run/internal/schemamode"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
@@ -59,6 +60,7 @@ import (
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/sqlscript"
+	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
 	"ptah.run/internal/urlname"
@@ -623,6 +625,8 @@ type placedDesired struct {
 	// read is what the desired schema was converted from where the source is a
 	// database, and nil for a source that declares its objects.
 	read *catalog.Database
+	// placedIn is [atlassource.State.PlacedIn].
+	placedIn string
 	// naming is what the names were placed by.
 	naming desiredNaming
 	// unqualified holds the tables and sequences the source named without a
@@ -654,7 +658,7 @@ func loadPlacedDesiredApplySchema(
 	if err != nil {
 		return placedDesired{}, err
 	}
-	desired, err = schemaprep.PrepareConstraintTables(desired, defaultSchemaOf(conn.Info()))
+	desired, err = schemaprep.PrepareTableReferences(desired, tablelookup.ConnectionScopeOf(conn.Info()))
 	if err != nil {
 		return placedDesired{}, &planrefusal.DeclarationError{Err: err}
 	}
@@ -668,7 +672,7 @@ func loadPlacedDesiredApplySchema(
 	if len(problems) != 0 {
 		return placedDesired{}, &planrefusal.DeclarationError{Err: errors.New(problems[0].String())}
 	}
-	return placedDesired{database: desired, read: loaded.read, naming: naming, unqualified: unqualified}, nil
+	return placedDesired{database: desired, read: loaded.read, placedIn: loaded.placedIn, naming: naming, unqualified: unqualified}, nil
 }
 
 // baselineCurrentState is the read state with what a rehearsal baseline left
@@ -722,6 +726,7 @@ func computeApplyPlan(
 		Include:               opts.Include,
 		IncludeSource:         opts.IncludeSource,
 		Exclude:               opts.Exclude,
+		ExcludeSources:        opts.ExcludeSources,
 		DefaultSchema:         conn.Info().Schema,
 		RealmRelativePatterns: ConnectionIsRealmScoped(conn.Info()),
 		Selections:            opts.Runtime.Selections(),
@@ -733,6 +738,10 @@ func computeApplyPlan(
 		return applyComputation{}, err
 	}
 	read, err := applyCurrentState(ctx, conn, opts.Schemas, placed.database)
+	if err != nil {
+		return applyComputation{}, err
+	}
+	placed.database, err = WithCurrentPlacement(placed.database, read.current, placed.placedIn, conn.Info().Dialect)
 	if err != nil {
 		return applyComputation{}, err
 	}
@@ -895,6 +904,9 @@ func reviewedApplyDiff(
 	placed placedDesired,
 ) (*difftypes.SchemaDiff, []roundingscan.Change, error) {
 	diff, omitted := ApplyDiffPolicy(compared, opts.Policy, info.Dialect)
+	if err := schemamode.RefuseDrops(opts.Runtime, opts.Policy.UndecidedSchemaObjects, diff, desired); err != nil {
+		return nil, nil, err
+	}
 	if err := reviewApplyDiff(info, desired, diff, omitted, opts, placed); err != nil {
 		return nil, nil, err
 	}
@@ -1017,7 +1029,7 @@ func selectApplyStates(
 	// the plan out. Refusing is the safe answer there; the opt-in named in the
 	// message restores the permissive one. Callers that only compute a plan
 	// say so instead.
-	unmatched := atlasfilter.UnmatchedAcrossStates(currentReports.Exclude, desiredReports.Exclude)
+	unmatched := opts.ExcludeSources.Written(atlasfilter.UnmatchedAcrossStates(currentReports.Exclude, desiredReports.Exclude))
 	stored := atlasfilter.StoredSpellings(currentReports.Exclude, desiredReports.Exclude)
 	if opts.UnmatchedExclude != nil {
 		opts.UnmatchedExclude(opts.ExcludeSources.Ordered(unmatched))
@@ -1085,6 +1097,11 @@ func projectLiveStates(
 		return scopedApplyStates{}, err
 	}
 	scope, desired = selection.scope, selection.desired
+	if target.Info.WholeServer {
+		if err := requireServerDatabases(desired, scope); err != nil {
+			return scopedApplyStates{}, err
+		}
+	}
 	scope.LiveKeys = atlasfilter.KeysOf(current)
 	scope.Bindings, err = scopeBindings(ctx, runtime, dialect, selection.identifiers, scope, databaseSide(current), generatedSide(desired))
 	if err != nil {
@@ -1101,6 +1118,21 @@ func projectLiveStates(
 		return scopedApplyStates{}, scoped.desiredErr
 	}
 	return scoped, nil
+}
+
+// requireServerDatabases is [schemaprep.RequireServerDatabases] for the desired
+// state of a whole server that a positive selection is about to narrow. A
+// selection keeps the objects of the databases it names and drops one that
+// names no database without a word, so the refusal the comparison gives comes
+// too late: with --schemas app, a file that forgets the database of table t is
+// planned as the drop of app.t. An object the exclusion leaves out is not asked
+// about.
+func requireServerDatabases(desired *schemamodel.Database, scope atlasfilter.Scope) error {
+	kept, _, err := atlasfilter.ExcludeGeneratedScopeReport(desired, scope)
+	if err != nil {
+		return err
+	}
+	return schemaprep.RequireServerDatabases(kept)
 }
 
 func scopeApplyStates(
@@ -1151,7 +1183,7 @@ func pairApplySchemas(
 	if current == nil || desired == nil || projectedCurrent == nil || projectedDesired == nil {
 		return
 	}
-	// A desired schema declares a database through a table as well as
+	// A desired schema declares a database through an object in it as well as
 	// through a schema block, as the comparison reads it.
 	currentKept, desiredKept := catalogSchemaNames(projectedCurrent), modelSchemaNames(schemaprep.ServerDatabases(projectedDesired))
 	projectedCurrent.Schemas = atlasfilter.PairSchemas(current.Schemas, projectedCurrent.Schemas, desiredKept, catalogSchemaName)
@@ -1286,6 +1318,8 @@ type loadedDesired struct {
 	schema *schemamodel.Database
 	// read is [placedDesired.read].
 	read *catalog.Database
+	// placedIn is [placedDesired.placedIn].
+	placedIn string
 }
 
 // declaredDesired is the result of a source that declares its objects.
@@ -1376,6 +1410,11 @@ func loadDesiredApplySchema(
 		SchemaScopeFlag:     schemaScopeFlag,
 		RequestedSchemas:    opts.Schemas,
 		UnrequestedSchemas:  opts.UnrequestedSchemas,
+		CurrentSchema:       OneCurrentSchema(conn.Info()),
+		CurrentServer:       new(conn.Info()),
+		CurrentPath: func(ctx context.Context) ([]string, error) {
+			return atlassource.SearchedPath(ctx, conn)
+		},
 		// A --to database, or a directory replayed on the dev database,
 		// refuses the views its read holds no definition of as it becomes the
 		// desired schema; one the run leaves out is not the run's to refuse.
@@ -1395,6 +1434,19 @@ func loadDesiredApplySchema(
 		return loadedDesired{}, err
 	}
 	if err := refuseServerScopeMismatch(connectionSide(conn.Info()), stateSide(state)); err != nil {
+		return loadedDesired{}, err
+	}
+	if state.NamesThere != nil {
+		held, err := atlassource.NamesSearchedBy(ctx, conn)
+		if err != nil {
+			return loadedDesired{}, err
+		}
+		if err := atlassource.RefuseHiddenNames(state.NamesThere, held); err != nil {
+			return loadedDesired{}, err
+		}
+	}
+	state, err = PlaceInCurrentScope(conn.Info(), state)
+	if err != nil {
 		return loadedDesired{}, err
 	}
 	if !state.Environment.IsZero() {
@@ -1419,7 +1471,7 @@ func loadDesiredApplySchema(
 			return loadedDesired{}, err
 		}
 	}
-	loaded := loadedDesired{schema: state.Schema}
+	loaded := loadedDesired{schema: state.Schema, placedIn: state.PlacedIn}
 	if state.Kind == atlassource.KindDatabase {
 		loaded.read = state.DB
 	}

@@ -1715,8 +1715,9 @@ func atlasProjectSchemaFileSources(cfg projectconfig.Config, urls []string) []sc
 // The sources map each selector the env's list supplied to the project file,
 // as the run spelled its path, so the warning or the refusal for one that
 // matched nothing names the file the operator wrote it in rather than a flag
-// nobody typed. A selector the flag supplied stays unmapped, which names
-// --exclude.
+// nobody typed. A selector the flag supplied has no source, which names
+// --exclude, and one that `schema.mode` alone implies is never reported; see
+// [atlasfilter.ExcludeSources.Written].
 func effectiveAtlasExclude(
 	cmd *cobra.Command,
 	flagValues []string,
@@ -1727,6 +1728,8 @@ func effectiveAtlasExclude(
 	if projectListStandsIn(cmd, "exclude", cfg.Exclude) {
 		sources.Add(atlasExcludeOrigin(cfg), cfg.Exclude...)
 	}
+	sources.Add("", values...)
+	sources.Imply(cfg.Schema.Mode.ExcludePatterns()...)
 	return withAtlasSchemaModeExcludes(values, cfg), sources
 }
 

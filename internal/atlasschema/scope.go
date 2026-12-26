@@ -22,6 +22,7 @@ import (
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/tablelookup"
 )
 
 // LiveSelection is the selection a verb takes that compares a desired state with
@@ -106,7 +107,7 @@ func (s LiveSelection) Apply(
 	current *catalog.Database,
 	desired *schemamodel.Database,
 ) (*catalog.Database, *schemamodel.Database, error) {
-	desired, err := schemaprep.PrepareConstraintTables(desired, defaultSchemaOf(info))
+	desired, err := schemaprep.PrepareTableReferences(desired, tablelookup.ConnectionScopeOf(info))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -168,6 +169,7 @@ func (s LiveSelection) applyCounted(
 		Include:               s.Include,
 		IncludeSource:         s.IncludeSource,
 		Exclude:               s.Exclude,
+		ExcludeSources:        s.ExcludeSources,
 		DefaultSchema:         naming.DefaultSchema,
 		RealmRelativePatterns: naming.RealmRelative,
 		Selections:            runtime.Selections(),
@@ -184,7 +186,7 @@ func (s LiveSelection) applyCounted(
 		return nil, nil, err
 	}
 	unmatched := atlasfilter.ExcludeReport{
-		Unmatched: atlasfilter.UnmatchedAcrossStates(scoped.currentReports.Exclude, scoped.desiredReports.Exclude),
+		Unmatched: s.ExcludeSources.Written(atlasfilter.UnmatchedAcrossStates(scoped.currentReports.Exclude, scoped.desiredReports.Exclude)),
 		Stored:    atlasfilter.StoredSpellings(scoped.currentReports.Exclude, scoped.desiredReports.Exclude),
 	}
 	if s.Unmatched != nil {

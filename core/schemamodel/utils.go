@@ -349,9 +349,14 @@ func Finalize(r *Database) {
 // NormalizeTableScopedNames resolves the names an index or constraint carries
 // against the table that owns it, so two objects that name one table by
 // different spellings resolve to the same owner. An index whose table name is
-// exactly the name a materialized view is declared under belongs to that view
-// and keeps the name, unless a table matches it by its qualified name or by
-// the struct that declares both the table and the index.
+// exactly the name a view or a materialized view is declared under belongs to
+// that view and keeps the name, unless a table matches it by its qualified
+// name or by the struct that declares both the table and the index. A grant or
+// a trigger that names its relation without a schema keeps the name too where
+// a view of that name is declared, in any letter case and in any schema:
+// whether it names the view, or a table of the name in another schema, depends
+// on the schemas the target's session looks in and on how it compares names.
+// A comparison and a render settle it where the target is known.
 //
 // The table a foreign key references keeps the schema it is written with,
 // and one written without a schema stays so. Which table such a reference
@@ -390,6 +395,7 @@ func NormalizeTableScopedNames(r *Database) {
 			rlsEnabled.Table = table.QualifiedName()
 		}
 	}
+	views := declaredViewNames(r)
 	for _, grants := range [][]Grant{r.Grants, r.RevokedGrants, r.DeniedGrants} {
 		for i := range grants {
 			grant := &grants[i]
@@ -397,14 +403,14 @@ func NormalizeTableScopedNames(r *Database) {
 			if grant.OnTable == "" {
 				continue
 			}
-			if table := resolveTableReference(r.Tables, grant.StructName, grant.OnTable); table != nil {
+			if table := resolveRelationReference(r.Tables, views, grant.StructName, grant.OnTable); table != nil {
 				grant.OnTable = table.QualifiedName()
 			}
 		}
 	}
 	for i := range r.Triggers {
 		trigger := &r.Triggers[i]
-		if table := resolveTableReference(r.Tables, trigger.StructName, trigger.Table); table != nil {
+		if table := resolveRelationReference(r.Tables, views, trigger.StructName, trigger.Table); table != nil {
 			trigger.Table = table.QualifiedName()
 		}
 	}
@@ -416,13 +422,46 @@ func NormalizeTableScopedNames(r *Database) {
 	// preserved for compatibility with YAML and existing parser paths.
 }
 
+// declaredViewNames is the name each view and materialized view of r has in its
+// schema, in one letter case.
+func declaredViewNames(r *Database) map[string]bool {
+	names := make(map[string]bool, len(r.Views)+len(r.MaterializedViews))
+	add := func(spelled string) {
+		if ref, ok := tableref.Parse(spelled); ok {
+			names[strings.ToLower(ref.Name)] = true
+		}
+	}
+	for _, view := range r.Views {
+		add(view.Name)
+	}
+	for _, view := range r.MaterializedViews {
+		add(view.Name)
+	}
+	return names
+}
+
+// resolveRelationReference is [resolveTableReference] for an object that may
+// belong to a view as well as to a table. A name written without a schema that
+// a view of any schema has in views ([declaredViewNames]) is not matched by its
+// bare name.
+func resolveRelationReference(tables []Table, views map[string]bool, structName, name string) *Table {
+	table, settled := declaredTableReference(tables, structName, name)
+	if ref, ok := tableref.Parse(name); settled || ok && views[strings.ToLower(ref.Name)] {
+		return table
+	}
+	return onlyTableNamed(tables, name)
+}
+
 // normalizeIndexTableNames is [NormalizeTableScopedNames] for the indexes. A
-// bare name a materialized view is declared under is the view's rather than a
-// table of that name in another schema. A table its struct declares keeps the
-// index: `table="items"` on a field of a struct declaring app.items names that
-// table beside a view items.
+// bare name a view or a materialized view is declared under is the view's
+// rather than a table of that name in another schema. A table its struct
+// declares keeps the index: `table="items"` on a field of a struct declaring
+// app.items names that table beside a view items.
 func normalizeIndexTableNames(r *Database) {
-	views := make(map[string]bool, len(r.MaterializedViews))
+	views := make(map[string]bool, len(r.Views)+len(r.MaterializedViews))
+	for _, view := range r.Views {
+		views[view.Name] = true
+	}
 	for _, view := range r.MaterializedViews {
 		views[view.Name] = true
 	}
@@ -1539,7 +1578,7 @@ func deduplicateDatabase(
 		return table.QualifiedName()
 	})
 	r.Fields = deduplicateFields(r.Fields, resolver, resolveScope)
-	r.Indexes = deduplicateIndexes(r.Indexes, r.Tables)
+	r.Indexes = deduplicateIndexes(r.Indexes, r.IndexOwners())
 	// Qualified, not bare. A PostgreSQL enum lives in a schema, and public.mood
 	// and other.mood are two types: the bare key folded them into one and the
 	// second disappeared with no diagnostic, so `schema inspect` of a realm
@@ -1811,7 +1850,10 @@ func deduplicateSchemas(schemas []Schema) []Schema {
 	return deduplicated
 }
 
-func deduplicateIndexes(indexes []Index, tables []Table) []Index {
+// deduplicateIndexes keeps the first of the indexes that share a name and an
+// owner. owners is the relation of each index, in the order of indexes, and an
+// index whose owner is unknown is one of its struct.
+func deduplicateIndexes(indexes []Index, owners []string) []Index {
 	type identity struct {
 		tableName string
 		indexName string
@@ -1819,9 +1861,8 @@ func deduplicateIndexes(indexes []Index, tables []Table) []Index {
 
 	seen := make(map[identity]struct{}, len(indexes))
 	deduplicated := make([]Index, 0, len(indexes))
-	tableNames := ResolveIndexTableNames(indexes, tables)
 	for position, index := range indexes {
-		tableName := tableNames[position]
+		tableName := owners[position]
 		if tableName == "" {
 			tableName = index.StructName
 		}
