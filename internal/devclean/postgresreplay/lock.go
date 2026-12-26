@@ -18,11 +18,12 @@ import (
 // LOCAL is accepted ([postgresTransactionScopedSetting]).
 //
 // The form read is `LOCK [TABLE] [ONLY] name [*] [, ...] [IN mode MODE]
-// [NOWAIT]`. A name in a namespace the server owns is refused, as a mutation
-// of one is, because a lock on a catalog can stall the server: qualified with
-// the namespace, or written without a schema and found there
-// ([protection.unqualifiedNamespace]). A form this does
-// not read is refused with the other session statements.
+// [NOWAIT]`, where each name of the list may have its own ONLY. A name in a
+// namespace the server owns is refused, as a mutation of one is, because a
+// lock on a catalog can stall the server: qualified with the namespace, or
+// written without a schema and found there
+// ([protection.unqualifiedNamespace]). A form this does not read is refused
+// with the other session statements.
 func (p protection) transactionScopedLockRefusal(tokens []lexer.Token) string {
 	const unread = "LOCK session or transaction state"
 	if p.dialect != platform.Postgres {
@@ -30,9 +31,6 @@ func (p protection) transactionScopedLockRefusal(tokens []lexer.Token) string {
 	}
 	at := 1
 	if replay.TokenSequenceAt(tokens, at, "TABLE") {
-		at++
-	}
-	if replay.TokenSequenceAt(tokens, at, "ONLY") {
 		at++
 	}
 	at, namespace, ok := p.lockTargets(tokens, at)
@@ -45,13 +43,16 @@ func (p protection) transactionScopedLockRefusal(tokens []lexer.Token) string {
 	return ""
 }
 
-// lockTargets reads the comma-separated table names that follow LOCK [TABLE]
-// [ONLY]. It returns the position after them, the first protected namespace a
-// name is in, and whether at least one name was read.
+// lockTargets reads the comma-separated table names that follow LOCK [TABLE],
+// each with ONLY or without. It returns the position after them, the first
+// protected namespace a name is in, and whether at least one name was read.
 func (p protection) lockTargets(tokens []lexer.Token, at int) (int, string, bool) {
 	names := 0
 	for at < len(tokens) {
-		if tokens[at].Type != lexer.TokenIdentifier && !quotedIdentifier(tokens[at]) {
+		if wordAt(tokens, at) == "ONLY" {
+			at++
+		}
+		if at >= len(tokens) || tokens[at].Type != lexer.TokenIdentifier && !quotedIdentifier(tokens[at]) {
 			return at, "", false
 		}
 		names++

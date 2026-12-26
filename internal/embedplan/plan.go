@@ -1,6 +1,7 @@
 package embedplan
 
 import (
+	"cmp"
 	"fmt"
 	"sort"
 	"strings"
@@ -53,6 +54,9 @@ type Inputs struct {
 	// EstimatedRows is how many source rows are in scope, negative when nobody
 	// counted.
 	EstimatedRows int64
+	// RowsUncountedReason says why nobody counted them, when the caller has a
+	// more precise answer than "not counted".
+	RowsUncountedReason string
 	// Capabilities are what the target database can do, by name.
 	Capabilities map[string]bool
 	// Refusals are reasons the target database cannot run the specification
@@ -138,8 +142,8 @@ func Build(inputs Inputs) Plan {
 // planFacts records what the planner itself worked out.
 func planFacts(plan *Plan, inputs Inputs) {
 	if inputs.EstimatedRows < 0 {
-		plan.Facts.Add(UnknownFact("source.estimated_rows",
-			"the source was not counted, so the cost and duration of the backfill are not known"))
+		plan.Facts.Add(UnknownFact("source.estimated_rows", cmp.Or(inputs.RowsUncountedReason,
+			"the source was not counted, so the cost and duration of the backfill are not known")))
 	} else {
 		plan.Facts.Add(MeasuredFact("source.estimated_rows", fmt.Sprintf("%d", inputs.EstimatedRows)))
 	}

@@ -322,6 +322,18 @@ func TestSessionGuardValidate_HappyPathServerReading(t *testing.T) {
 			printed:   "CREATE VIEW v AS SELECT x FROM t WHERE x = {p:Int32}",
 			wantSent:  []string{"CREATE VIEW v AS SELECT x FROM t WHERE x = {p:Int32}"},
 		},
+		{
+			name:      "a table called only whose action the server prints in parentheses",
+			statement: "ALTER TABLE only ADD COLUMN x Int32",
+			printed:   "ALTER TABLE only (ADD COLUMN `x` Int32)",
+			wantSent:  []string{"ALTER TABLE only ADD COLUMN x Int32"},
+		},
+		{
+			name:      "a table called concurrently whose action the server prints in parentheses",
+			statement: "ALTER TABLE concurrently DROP COLUMN x",
+			printed:   "ALTER TABLE concurrently (DROP COLUMN x)",
+			wantSent:  []string{"ALTER TABLE concurrently DROP COLUMN x"},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

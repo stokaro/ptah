@@ -726,7 +726,10 @@ than a silent narrowing:
 
 An assertion of any other shape fails closed before the migration runs, and so
 does a write-shaped one. On SQL Server, `NEXT VALUE FOR` is refused statically
-because it advances a sequence.
+because it advances a sequence. So is a call that reaches outside the
+transaction, such as `dblink` or `pg_terminate_backend`, including one written
+in the SQL text of a function that runs it, such as `query_to_xml`, `ts_stat`
+or `crosstab`.
 
 The read-only guarantee has two strengths depending on the target. PostgreSQL,
 CockroachDB, YugabyteDB, MySQL and MariaDB run the assertion in a

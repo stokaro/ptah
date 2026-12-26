@@ -41,14 +41,14 @@ var accountTables = []string{
 // [accountTables], or of a view over one, and returns "" for any other
 // statement. database is the database the statement runs in, the one an
 // unqualified name is in.
-func accountTableOperation(tokens []lexer.Token, database string) string {
+func accountTableOperation(stmt string, tokens []lexer.Token, database string) string {
 	tokens = replay.LeadingCTEExecutableTokens(tokens)
-	for _, target := range mysqlMutationTargets(tokens) {
+	for _, target := range mysqlMutationTargets(stmt, tokens) {
 		if table := accountTable(target, database); table != "" {
 			return fmt.Sprintf("write to account table %q", table)
 		}
 	}
-	view, tables := mysqlViewTables(tokens)
+	view, tables := mysqlViewTables(stmt, tokens)
 	for _, target := range tables {
 		if table := accountTable(target, database); table != "" {
 			return fmt.Sprintf("view %q over account table %q", strings.Join(view, "."), table)

@@ -367,7 +367,9 @@ func scanStatement(statement string, backslashEscapes bool, dialect string, rule
 //     quoted block is written;
 //   - the body of a CREATE FUNCTION/PROCEDURE, i.e. the string right after AS;
 //   - an argument of a dynamic executor (EXECUTE, EXEC, PREPARE,
-//     sp_executesql, PERFORM), including through `(` and `||`.
+//     sp_executesql, PERFORM), including through `(` and `||`;
+//   - an argument of a function that runs SQL text ([RunsSQLText]), such as
+//     query_to_xml.
 //
 // Every other string literal stays data. That distinction is what keeps
 // ordinary PL/pgSQL working: `RAISE EXCEPTION 'Do not delete rows'` and
@@ -375,6 +377,7 @@ func scanStatement(statement string, backslashEscapes bool, dialect string, rule
 // and a value, not statements, and must not be scanned as SQL.
 func codeBearingStrings(ctx scanContext) []string {
 	routineBody := isRoutineDefinition(ctx)
+	sqlText := sqlTextArguments(ctx.tokens)
 	var nested []string
 	for i, token := range ctx.tokens {
 		if token.Type != lexer.TokenString {
@@ -388,7 +391,7 @@ func codeBearingStrings(ctx scanContext) []string {
 			nested = append(nested, stringText(token.Value, ctx.options))
 			continue
 		}
-		if followsDynamicExecutor(ctx.tokens, i) {
+		if followsDynamicExecutor(ctx.tokens, i) || sqlText[i] {
 			nested = append(nested, stringText(token.Value, ctx.options))
 		}
 	}

@@ -14,6 +14,8 @@ package dburlext
 
 import (
 	"net/url"
+	"slices"
+	"strings"
 
 	"ptah.run/core/platform/descriptor"
 )
@@ -79,6 +81,21 @@ type DatabaseComparer interface {
 	// answer settles both questions internal/atlasurl asks: whether the URLs
 	// are one endpoint, and whether they may address one database.
 	SameDatabase(left, right *url.URL) (bool, error)
+}
+
+// WithoutQueryParameters returns rawQuery without the pairs whose key, percent-
+// decoded, names reports, and every other pair as written. A renamer uses it to
+// drop a query parameter the driver lets name the database over the URL.
+func WithoutQueryParameters(rawQuery string, names ...string) string {
+	if rawQuery == "" {
+		return ""
+	}
+	pairs := slices.DeleteFunc(strings.Split(rawQuery, "&"), func(pair string) bool {
+		rawKey, _, _ := strings.Cut(pair, "=")
+		key, err := url.QueryUnescape(rawKey)
+		return err == nil && slices.Contains(names, key)
+	})
+	return strings.Join(pairs, "&")
 }
 
 // Renamer renames the database a URL names.

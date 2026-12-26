@@ -411,7 +411,10 @@ type integrityFile struct {
 // documents, and the caller is left holding a digest gone stale through an
 // operation that said it changed nothing (stokaro/ptah#2066).
 func snapshotIntegrity(plan *Plan) ([]integrityFile, error) {
-	names := managedFiles[plan.patch.Class]
+	if plan.patch.Class != agentpolicy.ClassMigrations {
+		return nil, nil
+	}
+	names := agentworkspace.IntegrityFileNames()
 	files := make([]integrityFile, 0, len(names))
 	for _, name := range names {
 		content, err := plan.scope.ReadFile(name)
