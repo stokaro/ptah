@@ -2111,6 +2111,12 @@ other schema with `Msg 2103`. The table may be a view: an `INSTEAD OF` trigger
 is how a view takes writes, and `ptah db read` describes one on a view as it
 describes one on a table.
 
+A plan writes the name of a trigger with the schema of its table:
+`CREATE TRIGGER [app].[audit] ON [app].[orders]`, and `DROP TRIGGER
+[app].[audit]`. The server looks a trigger name without a schema up in the
+login's default schema, so `DROP TRIGGER [audit]` can drop the `dbo.audit` of
+another table.
+
 The body follows `AS` and runs to the end of its batch. In a migration file,
 the migrator ends a body that opens with a block at the first semicolon after
 the block's `END`, as [Scripts and batches](#scripts-and-batches) says.
