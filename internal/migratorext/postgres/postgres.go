@@ -36,7 +36,7 @@ import (
 func Postgres() migratorext.Services {
 	services := Family()
 	services.Dialects = []string{platform.Postgres}
-	services.Indexes = indexGuard{}
+	services.Indexes = postgresIndexGuard
 	services.OwnTransactions = filetx.ReadUnwrapped
 	services.RollbackResidue = rollbackResidue{}
 	services.HistorySchema = historySchema{}
@@ -52,10 +52,12 @@ func CockroachDB() migratorext.Services {
 	return services
 }
 
-// YugabyteDB returns the family's services and what a rollback leaves there.
+// YugabyteDB returns the family's services, the guard against an index a
+// failed build left unusable, and what a rollback leaves there.
 func YugabyteDB() migratorext.Services {
 	services := Family()
 	services.Dialects = []string{platform.YugabyteDB}
+	services.Indexes = yugabyteIndexGuard
 	services.RollbackSurvivors = yugabyteSurvivors{}
 	return services
 }

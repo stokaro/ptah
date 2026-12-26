@@ -18,7 +18,7 @@ import (
 	"ptah.run/internal/sqlident"
 )
 
-// indexGuard is PostgreSQL's unusable-index guard. A concurrent unique index
+// indexGuard is the unusable-index guard of PostgreSQL and YugabyteDB. A concurrent unique index
 // build that fails partway leaves an invalid index behind; because it occupies
 // the name, re-issuing CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS is
 // skipped with a notice instead of retried, so nothing errors and a revision
@@ -27,14 +27,42 @@ import (
 // it runs again, and a repair that records it without running it reaches the
 // same row. The guard reads what a migration's creates name, asks the catalog
 // what holds each name, and words the refusals.
-type indexGuard struct{}
-
-func (indexGuard) ConditionalCreates(sqlText string) []migratorext.IndexRef {
-	return postgresConditionalCreatedIndexNames(sqlText)
+type indexGuard struct {
+	// server is the name the refusals give the server.
+	server string
+	// reindexes reports that REINDEX INDEX CONCURRENTLY builds an unusable
+	// index again in place, so a refusal can offer it beside dropping the index.
+	reindexes bool
+	// concurrentByDefault reports that a CREATE INDEX outside a transaction
+	// builds concurrently without the keyword, so its failure leaves an
+	// unusable index too, and that NONCONCURRENTLY asks for the other build.
+	concurrentByDefault bool
+	// comparesDefinitions reports that an index on a temporary table is built
+	// as the same statement builds one on a permanent table, which is what
+	// [indexGuard.SameDefinition] compares.
+	comparesDefinitions bool
 }
 
-func (indexGuard) UnconditionalBuilds(sqlText string) []migratorext.IndexRef {
-	return postgresUnconditionalConcurrentIndexNames(sqlText)
+// postgresIndexGuard is PostgreSQL's guard.
+var postgresIndexGuard = indexGuard{server: "PostgreSQL", reindexes: true, comparesDefinitions: true}
+
+// yugabyteIndexGuard is YugabyteDB's. Measured on 2026.1.2 with a unique index
+// over a column that holds duplicates: the failed build leaves the index with
+// indisvalid false and indisready true, with CONCURRENTLY and without it, and
+// the server then accepts further duplicates. Inside a transaction, or with
+// NONCONCURRENTLY, the build leaves nothing. REINDEX and DROP INDEX
+// CONCURRENTLY answer "not supported yet", and DROP INDEX removes the index, so
+// dropping it is the one remedy. An index on a temporary table is a btree
+// index there and one on a permanent table an lsm index, so the definitions of
+// the two cannot be compared.
+var yugabyteIndexGuard = indexGuard{server: "YugabyteDB", concurrentByDefault: true}
+
+func (g indexGuard) ConditionalCreates(sqlText string) []migratorext.IndexRef {
+	return g.conditionalCreatedIndexNames(sqlText)
+}
+
+func (g indexGuard) UnconditionalBuilds(sqlText string) []migratorext.IndexRef {
+	return g.unconditionalConcurrentIndexNames(sqlText)
 }
 
 func (indexGuard) Drops(sqlText string) []migratorext.IndexRef {
@@ -87,20 +115,20 @@ func (indexGuard) Unusable(state migratorext.IndexState) bool {
 	return isUnusableTargetIndex(state)
 }
 
-func (indexGuard) ExplainBuildFailure(ctx context.Context, q migratorext.RowsQueryer, sqlText string, failure error) error {
-	return explainBuildFailure(ctx, q, sqlText, failure)
+func (g indexGuard) ExplainBuildFailure(ctx context.Context, q migratorext.RowsQueryer, sqlText string, failure error) error {
+	return g.explainBuildFailure(ctx, q, sqlText, failure)
 }
 
-func (indexGuard) ApplyError(version int64, unsafe []migratorext.IndexState) error {
-	return postgresIndexApplyError(version, unsafe)
+func (g indexGuard) ApplyError(version int64, unsafe []migratorext.IndexState) error {
+	return g.indexApplyError(version, unsafe)
 }
 
-func (indexGuard) RepairError(version int64, unsafe []migratorext.IndexState, refusal migratorext.IndexRefusal) error {
+func (g indexGuard) RepairError(version int64, unsafe []migratorext.IndexState, refusal migratorext.IndexRefusal) error {
 	unusable := postgresUnusableIndexes(unsafe)
 	if len(unusable) == len(unsafe) {
-		return unusableIndexStateError(version, unusable, refusal.UnusableOutcome, refusal.RetryAction)
+		return g.unusableIndexStateError(version, unusable, refusal.UnusableOutcome, refusal.RetryAction)
 	}
-	return postgresIndexRepairError(version, unsafe, refusal.UnsafeOutcome)
+	return g.indexRepairError(version, unsafe, refusal.UnsafeOutcome)
 }
 
 func quotedName(s migratorext.IndexState) string {
@@ -227,7 +255,7 @@ func parseQualifiedIndexName(tokens []lexer.Token) (migratorext.IndexRef, int, b
 	return migratorext.IndexRef{Schema: name, Name: qualifiedName}, 3, true
 }
 
-// postgresCreatedIndexNames returns every index name created by a statement in
+// createdIndexNames returns every index name created by a statement in
 // sqlText, in order and without duplicates.
 //
 // The scan is token-based rather than textual: names are read as whole
@@ -237,8 +265,8 @@ func parseQualifiedIndexName(tokens []lexer.Token) (migratorext.IndexRef, int, b
 // are handled -- the quoted "idx_members_email" keeps its bytes, and a bare
 // idx_members_email folds to lower case exactly as PostgreSQL folds it when
 // storing the catalog entry.
-func postgresCreatedIndexNames(sqlText string) []migratorext.IndexRef {
-	created := postgresCreatedIndexes(sqlText)
+func (g indexGuard) createdIndexNames(sqlText string) []migratorext.IndexRef {
+	created := g.createdIndexes(sqlText)
 	refs := make([]migratorext.IndexRef, 0, len(created))
 	for _, index := range created {
 		refs = append(refs, index.ref)
@@ -256,7 +284,7 @@ type createdIndex struct {
 	concurrent bool
 }
 
-func postgresCreatedIndexes(sqlText string) []createdIndex {
+func (g indexGuard) createdIndexes(sqlText string) []createdIndex {
 	tokens := significantTokens(sqlText)
 	var (
 		created []createdIndex
@@ -271,7 +299,7 @@ func postgresCreatedIndexes(sqlText string) []createdIndex {
 		if !token.MatchIdentifierValue("CREATE") {
 			continue
 		}
-		ref, concurrent, ok := parseCreateIndexName(tokens[i+1:])
+		ref, concurrent, ok := g.parseCreateIndexName(tokens[i+1:])
 		if !ok {
 			continue
 		}
@@ -284,8 +312,8 @@ func postgresCreatedIndexes(sqlText string) []createdIndex {
 	return created
 }
 
-func postgresConditionalCreatedIndexNames(sqlText string) []migratorext.IndexRef {
-	refs := postgresCreatedIndexNames(sqlText)
+func (g indexGuard) conditionalCreatedIndexNames(sqlText string) []migratorext.IndexRef {
+	refs := g.createdIndexNames(sqlText)
 	conditional := make([]migratorext.IndexRef, 0, len(refs))
 	for _, ref := range refs {
 		if ref.IfNotExists {
@@ -295,13 +323,13 @@ func postgresConditionalCreatedIndexNames(sqlText string) []migratorext.IndexRef
 	return conditional
 }
 
-// postgresUnconditionalConcurrentIndexNames returns the indexes sqlText builds
-// with CREATE INDEX CONCURRENTLY and no IF NOT EXISTS, which is how a generated
-// migration spells the build. Only a concurrent build leaves an index behind
-// when it fails: a plain CREATE INDEX that fails leaves nothing under the name.
-func postgresUnconditionalConcurrentIndexNames(sqlText string) []migratorext.IndexRef {
+// unconditionalConcurrentIndexNames returns the indexes sqlText builds
+// concurrently and with no IF NOT EXISTS, which is how a generated migration
+// spells the build. Only a concurrent build leaves an index behind when it
+// fails: any other CREATE INDEX that fails leaves nothing under the name.
+func (g indexGuard) unconditionalConcurrentIndexNames(sqlText string) []migratorext.IndexRef {
 	var refs []migratorext.IndexRef
-	for _, index := range postgresCreatedIndexes(sqlText) {
+	for _, index := range g.createdIndexes(sqlText) {
 		if index.concurrent && !index.ref.IfNotExists {
 			refs = append(refs, index.ref)
 		}
@@ -318,8 +346,10 @@ func postgresUnconditionalConcurrentIndexNames(sqlText string) []migratorext.Ind
 //
 // and reports false for any other CREATE, including the name-less
 // CREATE INDEX ON table (...) form where PostgreSQL derives the name itself.
-func parseCreateIndexName(tokens []lexer.Token) (ref migratorext.IndexRef, concurrent, ok bool) {
-	prefix, ok := consumeCreateIndexPrefix(tokens)
+//
+// YugabyteDB also reads NONCONCURRENTLY where CONCURRENTLY stands.
+func (g indexGuard) parseCreateIndexName(tokens []lexer.Token) (ref migratorext.IndexRef, concurrent, ok bool) {
+	prefix, ok := g.consumeCreateIndexPrefix(tokens)
 	if !ok {
 		return migratorext.IndexRef{}, false, false
 	}
@@ -330,17 +360,21 @@ func parseCreateIndexName(tokens []lexer.Token) (ref migratorext.IndexRef, concu
 
 // consumeCreateIndexPrefix consumes the keywords that stand between CREATE and
 // an index name -- [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] -- and returns
-// the tokens that follow them. It reports false for a CREATE that is not a
+// the tokens that follow them, and whether the build is concurrent. It reports false for a CREATE that is not a
 // CREATE INDEX, and for a CREATE INDEX that runs out of tokens before naming
 // anything.
-func consumeCreateIndexPrefix(tokens []lexer.Token) (createIndexPrefix, bool) {
+func (g indexGuard) consumeCreateIndexPrefix(tokens []lexer.Token) (createIndexPrefix, bool) {
 	tokens = skipKeywordToken(tokens, "UNIQUE")
 	if len(tokens) == 0 || !tokens[0].MatchIdentifierValue("INDEX") {
 		return createIndexPrefix{}, false
 	}
 	tokens = tokens[1:]
-	concurrent := len(tokens) > 0 && tokens[0].MatchIdentifierValue("CONCURRENTLY")
+	concurrent := g.concurrentByDefault || (len(tokens) > 0 && tokens[0].MatchIdentifierValue("CONCURRENTLY"))
 	tokens = skipKeywordToken(tokens, "CONCURRENTLY")
+	if g.concurrentByDefault && len(tokens) > 0 && tokens[0].MatchIdentifierValue("NONCONCURRENTLY") {
+		concurrent = false
+		tokens = tokens[1:]
+	}
 	ifNotExists := false
 	if len(tokens) > 0 && tokens[0].MatchIdentifierValue("IF") {
 		if len(tokens) < 3 || !tokens[1].MatchIdentifierValue("NOT") || !tokens[2].MatchIdentifierValue("EXISTS") {
@@ -546,23 +580,25 @@ func searchPathReplayState(statement string) (changed, known bool) {
 	return true, true
 }
 
-func unusableIndexStateError(
+func (g indexGuard) unusableIndexStateError(
 	version int64,
 	unusable []unusableIndex,
 	unsafeOutcome,
 	retryAction string,
 ) error {
 	details, rebuild, noun := unusableIndexPhrases(unusable)
+	remedy := fmt.Sprintf("drop the %s and %s, then repair again", noun, retryAction)
+	if g.reindexes {
+		remedy = "run " + rebuild + ", or " + remedy
+	}
 	return fmt.Errorf(
-		"migration %d cannot be repaired: PostgreSQL reports %s %s unusable, "+
-			"so %s; run %s, or drop the %s and %s, then repair again",
+		"migration %d cannot be repaired: %s reports %s %s unusable, so %s; %s",
 		version,
+		g.server,
 		noun,
 		details,
 		unsafeOutcome,
-		rebuild,
-		noun,
-		retryAction,
+		remedy,
 	)
 }
 
@@ -574,33 +610,36 @@ const duplicateRelationCode = "42P07"
 // `relation "x" already exists`, which does not say that the relation is an index
 // a failed concurrent build left behind, or that a retry cannot get past it. See
 // [migratorext.IndexGuard].
-func explainBuildFailure(ctx context.Context, q migratorext.RowsQueryer, sqlText string, failure error) error {
+func (g indexGuard) explainBuildFailure(ctx context.Context, q migratorext.RowsQueryer, sqlText string, failure error) error {
 	server, ok := errors.AsType[*pgconn.PgError](failure)
 	if !ok || server.Code != duplicateRelationCode {
 		return failure
 	}
 	var unsafe []migratorext.IndexState
-	for _, ref := range postgresUnconditionalConcurrentIndexNames(sqlText) {
+	for _, ref := range g.unconditionalConcurrentIndexNames(sqlText) {
 		state, err := indexState(ctx, q, ref)
 		if err != nil {
 			return failure
 		}
 		unsafe = append(unsafe, state)
 	}
-	return unusableHolderError(failure, postgresUnusableIndexes(unsafe))
+	return g.unusableHolderError(failure, postgresUnusableIndexes(unsafe))
 }
 
 // unusableHolderError is failure with the unusable indexes that hold its name,
 // and failure itself when none does.
-func unusableHolderError(failure error, unusable []unusableIndex) error {
+func (g indexGuard) unusableHolderError(failure error, unusable []unusableIndex) error {
 	if len(unusable) == 0 {
 		return failure
 	}
 	details, rebuild, noun := unusableIndexPhrases(unusable)
+	remedy := "drop the " + noun + " and run the migration again"
+	if g.reindexes {
+		remedy += ", or run " + rebuild + " and repair with --force once the rest of the migration has run"
+	}
 	return fmt.Errorf(
-		"%w\nPostgreSQL reports %s %s unusable, as a failed concurrent build leaves it, and it holds the name; "+
-			"drop the %s and run the migration again, or run %s and repair with --force once the rest of the migration has run",
-		failure, noun, details, noun, rebuild,
+		"%w\n%s reports %s %s unusable, as a failed concurrent build leaves it, and it holds the name; %s",
+		failure, g.server, noun, details, remedy,
 	)
 }
 
@@ -609,22 +648,26 @@ func unusableHolderError(failure error, unusable []unusableIndex) error {
 // ordinary migration failure the operator could simply run again -- and running
 // it again is exactly what an operator holding --allow-dirty has already chosen
 // to do.
-func unusableIndexApplyError(version int64, unusable []unusableIndex) error {
+func (g indexGuard) unusableIndexApplyError(version int64, unusable []unusableIndex) error {
 	details, rebuild, noun := unusableIndexPhrases(unusable)
+	remedy := "drop the " + noun
+	if g.reindexes {
+		remedy = "run " + rebuild + ", or " + remedy
+	}
 	return fmt.Errorf(
-		"migration %d cannot be applied: PostgreSQL reports %s %s unusable, "+
+		"migration %d cannot be applied: %s reports %s %s unusable, "+
 			"and CREATE INDEX ... IF NOT EXISTS finds the name taken and skips it rather than rebuilding it, "+
 			"so this run would record the migration applied over a constraint that is not enforced; "+
-			"run %s, or drop the %s, then run the migration again",
+			"%s, then run the migration again",
 		version,
+		g.server,
 		noun,
 		details,
-		rebuild,
-		noun,
+		remedy,
 	)
 }
 
-func postgresIndexApplyError(version int64, unsafe []migratorext.IndexState) error {
+func (g indexGuard) indexApplyError(version int64, unsafe []migratorext.IndexState) error {
 	unusable := make([]unusableIndex, 0, len(unsafe))
 	for _, state := range unsafe {
 		if isUnusableTargetIndex(state) {
@@ -637,7 +680,7 @@ func postgresIndexApplyError(version int64, unsafe []migratorext.IndexState) err
 		}
 	}
 	if len(unusable) == len(unsafe) {
-		return unusableIndexApplyError(version, unusable)
+		return g.unusableIndexApplyError(version, unusable)
 	}
 
 	details := make([]string, 0, len(unsafe))
@@ -645,22 +688,24 @@ func postgresIndexApplyError(version int64, unsafe []migratorext.IndexState) err
 		details = append(details, postgresIndexStateProblem(state))
 	}
 	return fmt.Errorf(
-		"migration %d cannot be applied: PostgreSQL cannot provide the intended index state: %s; "+
+		"migration %d cannot be applied: %s cannot provide the intended index state: %s; "+
 			"CREATE INDEX ... IF NOT EXISTS can skip when any relation owns the name, so resolve the conflicting or missing relation and run the migration again",
 		version,
+		g.server,
 		strings.Join(details, "; "),
 	)
 }
 
-func postgresIndexRepairError(version int64, unsafe []migratorext.IndexState, unsafeOutcome string) error {
+func (g indexGuard) indexRepairError(version int64, unsafe []migratorext.IndexState, unsafeOutcome string) error {
 	details := make([]string, 0, len(unsafe))
 	for _, state := range unsafe {
 		details = append(details, postgresIndexStateProblem(state))
 	}
 	return fmt.Errorf(
-		"migration %d cannot be repaired: PostgreSQL cannot provide the intended index state: %s; "+
+		"migration %d cannot be repaired: %s cannot provide the intended index state: %s; "+
 			"%s; resolve the conflicting or missing relation, then repair again",
 		version,
+		g.server,
 		strings.Join(details, "; "),
 		unsafeOutcome,
 	)

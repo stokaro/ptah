@@ -23,12 +23,19 @@ const (
 // where the index and table names no longer appear. PostgreSQL renders both,
 // so spellings it treats as equal compare equal. The copy has no rows, so the
 // build costs nothing, and it is dropped before returning.
-func (indexGuard) SameDefinition(
+//
+// A server that builds another index on a temporary table answers for no
+// definition ([indexGuard.comparesDefinitions]): the usable index that holds
+// the name is accepted, as the server accepts it for IF NOT EXISTS.
+func (g indexGuard) SameDefinition(
 	ctx context.Context,
 	q migratorext.RowsQueryer,
 	statement string,
 	state migratorext.IndexState,
 ) (same bool, err error) {
+	if !g.comparesDefinitions {
+		return true, nil
+	}
 	unique, tail, ok := declaredIndex(statement)
 	if !ok {
 		return false, fmt.Errorf("cannot read the definition the migration declares for index %s", quotedName(state))
@@ -94,7 +101,7 @@ func declaredIndex(statement string) (unique bool, tail string, ok bool) {
 		return false, "", false
 	}
 	unique = tokens[1].MatchIdentifierValue("UNIQUE")
-	prefix, ok := consumeCreateIndexPrefix(tokens[1:])
+	prefix, ok := postgresIndexGuard.consumeCreateIndexPrefix(tokens[1:])
 	if !ok || len(prefix.tokens) < 3 || !prefix.tokens[1].MatchIdentifierValue("ON") {
 		return false, "", false
 	}
