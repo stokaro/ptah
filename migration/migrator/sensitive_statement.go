@@ -15,12 +15,15 @@ import (
 // caller records in the revision row as well, a line the engine's writer logs
 // under the context, and the diagnostics of the command the context belongs to.
 // The statements themselves reach the server as they are written.
-func hidingSensitive(ctx context.Context, dialect, sql string, body func(context.Context) error) error {
+//
+// It reads sql for the marks once and passes them to body, which shows each
+// statement by them.
+func hidingSensitive(ctx context.Context, dialect, sql string, body func(context.Context, sensitivesql.Marks) error) error {
 	marks := sensitivesql.Of(sql, dialect)
 	if marks.None() {
-		return body(ctx)
+		return body(ctx, marks)
 	}
-	return hideSensitive(body(dburldisplay.RecordErrorRule(ctx, marks.Text)), marks)
+	return hideSensitive(body(dburldisplay.RecordErrorRule(ctx, marks.Text), marks), marks)
 }
 
 // hideSensitive takes the values marks hides out of err. The errors that carry
@@ -54,16 +57,35 @@ func (e *MigrationExecutionError) hide(marks sensitivesql.Marks) {
 	e.Err = marks.Error(e.Err)
 }
 
-// shownStatement is statement of body as a revision row or a trace holds it.
+// shownStatement is statement of body as the row of a failed run holds it. It
+// reads the whole body, so what shows each statement of one keeps its marks.
 func (m *Migrator) shownStatement(body, statement string) string {
 	return sensitivesql.Of(body, m.connectionDialect()).Statement(statement)
 }
 
-// tracedStatement is event as a tracer hears about it, without the values of a
-// marked statement of sql.
-func tracedStatement(event StatementEvent, sql, dialect string) stmttrace.Statement {
+// marksOf reads the marked statements of migration's body of direction.
+func (m *Migrator) marksOf(migration *Migration, direction MigrationDirection) sensitivesql.Marks {
+	return sensitivesql.Of(migration.body(direction).Text, m.connectionDialect())
+}
+
+// recordedStatement is a statement as a revision row holds it while the
+// statement runs. [recordedAs] is the one way to make it, so a row cannot get
+// the statement as it was sent.
+type recordedStatement struct {
+	shown        string
+	index, total int
+}
+
+// recordedAs is event for a revision row, without the values marks hides.
+func recordedAs(event StatementEvent, marks sensitivesql.Marks) recordedStatement {
+	return recordedStatement{shown: marks.Statement(event.Statement), index: event.Index, total: event.Total}
+}
+
+// tracedStatement is event as a tracer hears about it, without the values marks
+// hides.
+func tracedStatement(event StatementEvent, marks sensitivesql.Marks) stmttrace.Statement {
 	return stmttrace.Statement{
 		File: event.SourcePath, Index: event.Index, Total: event.Total,
-		Text: sensitivesql.Of(sql, dialect).Statement(event.Statement),
+		Text: marks.Statement(event.Statement),
 	}
 }

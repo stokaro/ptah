@@ -160,10 +160,10 @@ func (m *Migrator) checkpointProviderRevision(ctx context.Context, conn *dbschem
 	})
 }
 
-func (m *Migrator) markProviderStatementInFlight(ctx context.Context, conn *dbschema.DatabaseConnection, migration *Migration, startedAt time.Time, event StatementEvent, direction MigrationDirection) (bool, error) {
+func (m *Migrator) markProviderStatementInFlight(ctx context.Context, conn *dbschema.DatabaseConnection, migration *Migration, startedAt time.Time, statement recordedStatement, direction MigrationDirection) (bool, error) {
 	return m.editProviderRevision(ctx, conn, migration, func(record *dbschema.HistoryRecord) error {
-		m.providerRevisionProgress(record, migration, startedAt, event.Index-1, event.Total, direction)
-		record.Error, record.ErrorStatement = unknownStatementOutcomeError, revisiontext.ValidUTF8(m.shownStatement(migration.body(direction).Text, event.Statement))
+		m.providerRevisionProgress(record, migration, startedAt, statement.index-1, statement.total, direction)
+		record.Error, record.ErrorStatement = unknownStatementOutcomeError, revisiontext.ValidUTF8(statement.shown)
 		return nil
 	})
 }

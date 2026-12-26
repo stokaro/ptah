@@ -59,6 +59,16 @@ func TestMigrateApplySensitiveStatementPostgreSQLLive(t *testing.T) {
 			statement: `ALTER ROLE "ptah_no_such_role" PASSWORD 'x9'`, shown: `ALTER ROLE "ptah_no_such_role" PASSWORD ***;`,
 			answer: `ERROR: role "ptah_no_such_role" does not exist (SQLSTATE 42704)`,
 		},
+		{
+			name: "a password in double quotes", word: "Hunter2Sup3r",
+			statement: `ALTER ROLE ptah_no_such_role PASSWORD "Hunter2Sup3r"`, shown: `ALTER ROLE ptah_no_such_role PASSWORD ***;`,
+			answer: `ERROR: syntax error at or near ""***"" (SQLSTATE 42601)`,
+		},
+		{
+			name: "a password without quotes", word: "Hunter2Sup3r",
+			statement: `ALTER ROLE ptah_no_such_role PASSWORD Hunter2Sup3r`, shown: `ALTER ROLE ptah_no_such_role PASSWORD ***;`,
+			answer: `ERROR: syntax error at or near "***" (SQLSTATE 42601)`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

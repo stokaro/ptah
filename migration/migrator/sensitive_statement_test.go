@@ -6,13 +6,27 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
+	"strings"
 	"testing"
 	"testing/fstest"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/dbschema"
 	"ptah.run/migration/migrator"
 )
+
+// memoryConnection is a database in memory. The migrator gives the write of a
+// revision row a deadline of its own, and a write to a file can outlast it on a
+// machine whose disk is busy.
+func memoryConnection(c *qt.C) *dbschema.DatabaseConnection {
+	c.Helper()
+	conn, err := dbschema.ConnectToDatabase(c.Context(), "sqlite://:memory:")
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
+	return conn
+}
 
 // sensitiveBody is a migration whose second statement is marked
 // `-- atlas:sensitive` and has the check value n.
@@ -71,7 +85,7 @@ func TestMigrateUp_AnErrorHidesASensitiveStatement(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			mig, err := migrator.NewFSMigrator(sqliteConnection(c, "sensitive.db"), sensitiveDirectory(test.n), test.options...)
+			mig, err := migrator.NewFSMigrator(memoryConnection(c), sensitiveDirectory(test.n), test.options...)
 			c.Assert(err, qt.IsNil)
 
 			err = mig.MigrateUp(c.Context())
@@ -84,7 +98,7 @@ func TestMigrateUp_AnErrorHidesASensitiveStatement(t *testing.T) {
 // A validator installed on the migrator reads a migration that code built too.
 func TestMigrateUp_AValidatorOfTheRunHidesASensitiveStatement(t *testing.T) {
 	c := qt.New(t)
-	mig := migrator.NewMigrator(sqliteConnection(c, "sensitive.db"), sensitiveHistory(1)).WithStatementValidator(quotingValidator())
+	mig := migrator.NewMigrator(memoryConnection(c), sensitiveHistory(1)).WithStatementValidator(quotingValidator())
 
 	err := mig.MigrateUp(c.Context())
 
@@ -113,7 +127,7 @@ func TestMigrateUp_ADryRunLogsASensitiveStatementWithoutItsValues(t *testing.T) 
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
 	c.Cleanup(func() { slog.SetDefault(previous) })
-	conn := sqliteConnection(c, "sensitive.db")
+	conn := memoryConnection(c)
 
 	conn.SchemaWriter().SetDryRun(true)
 
@@ -128,7 +142,7 @@ func TestMigrateUp_ADryRunLogsASensitiveStatementWithoutItsValues(t *testing.T) 
 // run, and the new row shows the statement as the old one did.
 func TestRepairMigration_AResumedFailureRecordsASensitiveStatementWithoutItsValues(t *testing.T) {
 	c := qt.New(t)
-	conn := sqliteConnection(c, "sensitive.db")
+	conn := memoryConnection(c)
 	mig := migrator.NewMigrator(conn, sensitiveHistory(0))
 	c.Assert(mig.MigrateUp(c.Context()), qt.IsNotNil)
 	_, err := conn.ExecContext(c.Context(), "UPDATE schema_migrations SET error = NULL, error_stmt = NULL")
@@ -163,7 +177,7 @@ func TestRepairMigration_ARefusedResumeHidesASensitiveStatement(t *testing.T) {
 				"-- atlas:sensitive\nCREATE TEMP TABLE \"word\" AS SELECT '" + test.value + "' AS word;\n" +
 				"INSERT INTO vault VALUES (0);\n"
 			history := migrator.NewRegisteredMigrationProvider(migrator.CreateMigrationFromSQL(1, "vault", body, "DROP TABLE vault;"))
-			mig := migrator.NewMigrator(sqliteConnection(c, "sensitive.db"), history)
+			mig := migrator.NewMigrator(memoryConnection(c), history)
 			c.Assert(mig.MigrateUp(c.Context()), qt.ErrorMatches, `(?s).*CHECK constraint failed: n .*`)
 
 			err := mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 3})
@@ -177,11 +191,50 @@ func TestRepairMigration_ARefusedResumeHidesASensitiveStatement(t *testing.T) {
 	}
 }
 
+// The marked statements of a file are read once for a run. A run that read the
+// file again for each statement would allocate for four times the statements
+// about sixteen times the memory.
+func TestMigrateUp_ReadsTheMarksOfAFileOnce(t *testing.T) {
+	tests := []struct {
+		name string
+		head string
+	}{
+		{name: "no marked statement", head: ""},
+		{name: "one marked statement", head: "-- atlas:sensitive\nINSERT INTO VAULT VALUES ('s3cr%et/p@ss word', 0);\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			small := allocatedByARun(c, test.head, 500)
+			large := allocatedByARun(c, test.head, 2000)
+
+			c.Assert(float64(large)/float64(small) < 6, qt.IsTrue, qt.Commentf("500 statements allocate %d bytes and 2000 allocate %d", small, large))
+		})
+	}
+}
+
+// allocatedByARun returns the bytes that applying a file of count statements
+// allocates.
+func allocatedByARun(c *qt.C, head string, count int) uint64 {
+	c.Helper()
+	body := "CREATE TABLE VAULT (WORD TEXT, N INTEGER);\n" + head +
+		strings.Repeat("INSERT INTO VAULT VALUES ('A WORD OF THE FILE', 1);\n", count)
+	directory := fstest.MapFS{"1_vault.up.sql": {Data: []byte(body)}, "1_vault.down.sql": {Data: []byte("DROP TABLE VAULT;\n")}}
+	mig, err := migrator.NewFSMigrator(memoryConnection(c), directory)
+	c.Assert(err, qt.IsNil)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	c.Assert(mig.MigrateUp(c.Context()), qt.IsNil)
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
 // A program that places the position a server answered needs the statement as it
 // was sent, so the cause of a failure keeps it beside the error that hides it.
 func TestFailureCauseOf_KeepsASensitiveStatementAsItWasSent(t *testing.T) {
 	c := qt.New(t)
-	err := migrator.NewMigrator(sqliteConnection(c, "sensitive.db"), sensitiveHistory(0)).MigrateUp(c.Context())
+	err := migrator.NewMigrator(memoryConnection(c), sensitiveHistory(0)).MigrateUp(c.Context())
 
 	cause, found := migrator.FailureCauseOf(err)
 

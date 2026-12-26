@@ -121,6 +121,23 @@ func Mask(text string, secrets, users []string, replacement string) string {
 // database; as a word inside a longer one it is more likely the text's own. A
 // shorter piece is left in the text.
 func MaskPieces(text string, secrets, pieces, users []string, replacement string) string {
+	return NewMasker(secrets, pieces, users, replacement).Mask(text)
+}
+
+// Masker is [MaskPieces] for many texts with one set of secrets. It is safe for
+// concurrent use.
+type Masker struct {
+	// secrets are the values to take out, longest first, and byFirst the same
+	// values by their first byte.
+	secrets     []secretText
+	byFirst     map[byte][]secretText
+	users       []string
+	replacement string
+}
+
+// NewMasker returns the mask that writes replacement in place of secrets and of
+// pieces, which [MaskPieces] describes.
+func NewMasker(secrets, pieces, users []string, replacement string) *Masker {
 	values := make([]secretText, 0, len(secrets))
 	for _, secret := range secrets {
 		values = append(values, secretText{value: secret, floor: shortestFreeTextSecret, whole: true})
@@ -139,7 +156,22 @@ func MaskPieces(text string, secrets, pieces, users []string, replacement string
 			values = append(values, secretText{value: piece, floor: shortestPiece})
 		}
 	}
-	return maskText(text, values, users, replacement)
+	values = slices.DeleteFunc(values, func(secret secretText) bool { return secret.value == "" })
+	slices.SortStableFunc(values, func(left, right secretText) int { return len(right.value) - len(left.value) })
+	masker := &Masker{secrets: values, byFirst: make(map[byte][]secretText), users: users, replacement: replacement}
+	for _, secret := range values {
+		masker.byFirst[secret.value[0]] = append(masker.byFirst[secret.value[0]], secret)
+	}
+	return masker
+}
+
+// startingAs returns the secrets that text may start with. A "%" or a "+" may
+// spell another character, so it may start any of them.
+func (m *Masker) startingAs(text string) []secretText {
+	if text[0] == '%' || text[0] == '+' {
+		return m.secrets
+	}
+	return m.byFirst[text[0]]
 }
 
 // MasksAnywhere reports whether [Mask] takes secret out wherever it occurs,
@@ -169,20 +201,18 @@ func ContainsWord(text, word string) bool {
 	return false
 }
 
-// maskText is [Mask] with a floor for each value.
-func maskText(text string, secrets []secretText, users []string, replacement string) string {
-	secrets = slices.DeleteFunc(slices.Clone(secrets), func(secret secretText) bool { return secret.value == "" })
-	slices.SortStableFunc(secrets, func(left, right secretText) int { return len(right.value) - len(left.value) })
+// Mask returns text without the secrets, as [MaskPieces] does.
+func (m *Masker) Mask(text string) string {
 	var out strings.Builder
 	last := 0
 	for at := 0; at < len(text); {
-		width := maskedWidth(text, at, secrets, users)
+		width := maskedWidth(text, at, m.startingAs(text[at:]), m.users)
 		if width == 0 {
 			at++
 			continue
 		}
 		out.WriteString(text[last:at])
-		out.WriteString(replacement)
+		out.WriteString(m.replacement)
 		at += width
 		last = at
 	}

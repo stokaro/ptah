@@ -552,6 +552,7 @@ func (m *Migrator) withOwnTransactionProgress(
 	session *ownTransactionSession,
 	direction MigrationDirection,
 ) context.Context {
+	marks := m.marksOf(migration, direction)
 	return withStatementProgressRecorder(
 		ctx,
 		func(ctx context.Context, event StatementEvent) error {
@@ -566,7 +567,7 @@ func (m *Migrator) withOwnTransactionProgress(
 				event.Index = opened + 1
 				event.Statement = strings.TrimSpace(run.statements[opened])
 			}
-			return m.markMigrationStatementInFlight(ctx, migration, startedAt, event, direction)
+			return m.markMigrationStatementInFlight(ctx, migration, startedAt, recordedAs(event, marks), direction)
 		},
 		func(ctx context.Context, event StatementEvent) error {
 			session.after(ctx, event)
@@ -598,15 +599,15 @@ func (m *Migrator) commitOneQueryEnd(
 	total := len(statements)
 	start, _ := session.transactions.Opening(total)
 	first := strings.TrimSpace(statements[start])
+	mark := recordedAs(StatementEvent{Statement: first, Index: start + 1, Total: total}, m.marksOf(migration, direction))
 	failed := func(phase string, err error) error {
 		return &endOfQueryCommitError{phase: phase, total: total, err: &MigrationExecutionError{
 			Err:            fmt.Errorf("failed to commit statements %d to %d at the end of the file: %w", start+1, total, err),
-			Statement:      m.shownStatement(migration.body(direction).Text, first),
+			Statement:      mark.shown,
 			StatementIndex: start + 1,
 			Total:          total,
 		}}
 	}
-	mark := StatementEvent{Statement: first, Index: start + 1, Total: total}
 	if err := m.markMigrationStatementInFlight(ctx, migration, startedAt, mark, direction); err != nil {
 		return failed("before", err)
 	}

@@ -2743,7 +2743,8 @@ last wherever it shows the statement: the reports of `migrate apply` and
 `migrate status` in every format, a dry run, the error line, and the `error` and
 `error_stmt` columns of the revision table. What a server quotes of the
 statement in its answer is hidden too. The names in front of the first value and
-the reason of a failure stay readable. The rules for where the comment stands
+the reason of a failure stay readable. A marked statement in which Ptah finds no
+value is shown by its first words alone. The rules for where the comment stands
 are under [Hide the values of a
 statement](../../versioned/apply/#hide-the-values-of-a-statement).
 

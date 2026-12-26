@@ -69,6 +69,53 @@ func TestMarks_StatementNumber(t *testing.T) {
 	c.Assert(sensitivesql.Of("-- atlas:sensitive\n"+sql, "sqlserver").Statement(sql), qt.Equals, "CREATE LOGIN bob WITH PASSWORD = *** HASHED")
 }
 
+// The author marked the statement, so the secret is hidden also where it is no
+// string: a name in double quotes, a bare word, or one the grammar splits.
+func TestMarks_StatementWhoseSecretIsNoString(t *testing.T) {
+	tests := []struct{ dialect, sql, want string }{
+		{dialect: "postgres", sql: `ALTER ROLE nosuch PASSWORD "PW"`, want: "ALTER ROLE nosuch PASSWORD ***"},
+		{dialect: "postgres", sql: `CREATE USER app WITH LOGIN PASSWORD "PW" VALID UNTIL 'infinity'`, want: "CREATE USER app WITH LOGIN PASSWORD ***"},
+		{dialect: "postgres", sql: "ALTER ROLE nosuch PASSWORD PW", want: "ALTER ROLE nosuch PASSWORD ***"},
+		{dialect: "postgres", sql: "ALTER ROLE nosuch CONNECTION LIMIT 5 PASSWORD PW", want: "ALTER ROLE nosuch CONNECTION LIMIT ***"},
+		{dialect: "postgres", sql: "ALTER ROLE nosuch /* a */ PASSWORD /* b */ PW LOGIN", want: "ALTER ROLE nosuch ***"},
+		{dialect: "cockroachdb", sql: "ALTER USER app WITH PASSWORD PW LOGIN", want: "ALTER USER app WITH PASSWORD ***"},
+		{dialect: "mysql", sql: "ALTER USER 'bob'@'%' IDENTIFIED BY PW", want: "ALTER USER 'bob'@'%' IDENTIFIED BY ***"},
+		{dialect: "mysql", sql: "SET PASSWORD FOR 'bob'@'%' = PASSWORD(PW)", want: "SET PASSWORD FOR 'bob'@'%' = PASSWORD(***"},
+		{dialect: "sqlserver", sql: `ALTER LOGIN bob WITH PASSWORD = "PW"`, want: "ALTER LOGIN bob WITH PASSWORD = ***"},
+		{dialect: "sqlserver", sql: "EXEC sp_addlogin 'bob', PW", want: "EXEC sp_addlogin ***"},
+		{dialect: "postgres", sql: `INSERT INTO vault (word, n) VALUES (1, "PW")`, want: "INSERT INTO vault (word, n) VALUES (***)"},
+		{dialect: "postgres", sql: "SELECT set_config('app.word', PW, false)", want: "SELECT set_config(***)"},
+		{dialect: "postgres", sql: "UPDATE vault SET word = PW, note = 'x' WHERE n = 1", want: "UPDATE vault SET word = ***"},
+		{dialect: "postgres", sql: "UPDATE vault SET word = PW WHERE n = 1", want: "UPDATE ***"},
+		{dialect: "postgres", sql: "CREATE OR REPLACE VIEW v AS SELECT PW", want: "CREATE OR REPLACE VIEW ***"},
+		{dialect: "postgres", sql: "SET /* PW */ app.word TO PW", want: "SET ***"},
+		{dialect: "postgres", sql: "PW", want: "PW"},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect+"/"+test.sql, func(t *testing.T) {
+			for _, secret := range []string{"Hunter2Sup3r", "s3cret_Word", "pw1"} {
+				c := qt.New(t)
+				sql := strings.ReplaceAll(test.sql, "PW", secret)
+				want := strings.ReplaceAll(test.want, "PW", secret)
+				marks := sensitivesql.Of("SELECT 1;\n-- atlas:sensitive\n"+sql+";\n", test.dialect)
+				c.Assert(marks.Statement(sql), qt.Equals, want)
+				c.Assert(marks.Text("failed: "+sql), qt.Equals, "failed: "+want)
+			}
+		})
+	}
+}
+
+// PostgreSQL folds a bare name to lower case and Oracle to upper case, and
+// quotes it that way.
+func TestMarks_TextOfAFoldedName(t *testing.T) {
+	c := qt.New(t)
+	marks := sensitivesql.Of("-- atlas:sensitive\nALTER ROLE app PASSWORD Hunter2Sup3r;", "postgres")
+	c.Assert(marks.Text(`syntax error at or near "Hunter2Sup3r"`), qt.Equals, `syntax error at or near "***"`)
+	c.Assert(marks.Text(`column "hunter2sup3r" does not exist`), qt.Equals, `column "***" does not exist`)
+	c.Assert(marks.Text("ORA-00904: HUNTER2SUP3R: invalid identifier"), qt.Equals, "ORA-00904: ***: invalid identifier")
+	c.Assert(marks.Text(`role "app" does not exist`), qt.Equals, `role "app" does not exist`)
+}
+
 // What a statement refers to rather than holds is shown, and so is a statement
 // that nothing marks.
 func TestMarks_KeepsAStatementWithoutAValue(t *testing.T) {

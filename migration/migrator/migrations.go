@@ -1368,7 +1368,7 @@ func CreateMigrationFromSQL(version int64, description, upSQL, downSQL string) *
 
 // executeSQLStatements splits SQL into individual statements and executes them
 func executeSQLStatements(ctx context.Context, conn *dbschema.DatabaseConnection, sql string) error {
-	return hidingSensitive(ctx, databaseConnectionDialect(conn), sql, func(ctx context.Context) error {
+	return hidingSensitive(ctx, databaseConnectionDialect(conn), sql, func(ctx context.Context, _ sensitivesql.Marks) error {
 		return executeEachSQLStatement(ctx, conn, sql)
 	})
 }
@@ -1449,8 +1449,8 @@ func executeMigrationFileSQL(
 	hooks statementExecutionHooks,
 	mode migrationExecutionMode,
 ) error {
-	return hidingSensitive(ctx, databaseConnectionDialect(conn), sql, func(ctx context.Context) error {
-		return executeMigrationFileStatements(ctx, conn, filename, sql, hooks, mode)
+	return hidingSensitive(ctx, databaseConnectionDialect(conn), sql, func(ctx context.Context, marks sensitivesql.Marks) error {
+		return executeMigrationFileStatements(ctx, conn, filename, sql, marks, hooks, mode)
 	})
 }
 
@@ -1459,6 +1459,7 @@ func executeMigrationFileStatements(
 	conn *dbschema.DatabaseConnection,
 	filename,
 	sql string,
+	marks sensitivesql.Marks,
 	hooks statementExecutionHooks,
 	mode migrationExecutionMode,
 ) error {
@@ -1501,8 +1502,7 @@ func executeMigrationFileStatements(
 		if migrationStatementAlreadyApplied(ctx, event.Index) {
 			continue
 		}
-		traced := tracedStatement(event, sql, databaseConnectionDialect(conn))
-		if err := stmttrace.Run(ctx, traced, func() error {
+		if err := stmttrace.Run(ctx, tracedStatement(event, marks), func() error {
 			return runMigrationFileStatement(ctx, conn, event, hooks, interceptorDirectives)
 		}); err != nil {
 			return err
