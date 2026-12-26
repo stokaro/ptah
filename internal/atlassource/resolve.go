@@ -141,6 +141,9 @@ type ResolveOptions struct {
 	SchemaScopeFlag string
 	// RequestedSchemas and UnrequestedSchemas hold an HCL desired state to a
 	// selection; see [ptah.run/internal/schemafile.Options.RequestedSchemas].
+	// A database source whose URL reads one schema is read at RequestedSchemas
+	// instead where they name that schema or another one the read reports the
+	// database to hold; see [ResolveOptions.readSource].
 	RequestedSchemas   []string
 	UnrequestedSchemas schemafile.UnrequestedSchemaPolicy
 	// ConnectTimeout bounds opening a database-backed source and reading its
@@ -242,6 +245,11 @@ type State struct {
 	// WholeServer reports that a database source is a whole MySQL or MariaDB
 	// server; see [catalog.ServerInfo.WholeServer].
 	WholeServer bool
+	// AtRequestedSchemas reports that the source was read at the schemas the
+	// run named, not at the one its URL selects. An object read from
+	// DefaultSchema is then in DefaultSchema, beside the objects of the other
+	// schemas, and stands for no object of another default schema.
+	AtRequestedSchemas bool
 	// IdentifierSemantics is the identifier rules the server of a database
 	// source resolved, among them the schema its unqualified names are in,
 	// and nil for every other source. A comparison that holds no connection
@@ -575,20 +583,17 @@ func (s Set) resolveDatabase(ctx context.Context, opts ResolveOptions, finish Ho
 	// and the comparator -- which cannot tell a schema nobody read from a schema
 	// nobody wants -- planned `DROP TABLE "extra"."b" CASCADE` off the
 	// difference (stokaro/ptah#1276).
-	names, err := schemascope.ReadNames(ctx, conn.Info(), opts.Schemas, conn)
-	if err != nil {
-		return fmt.Errorf("read %s database schema: %w", s.Flag, err)
-	}
 	readCtx := ctx
 	if s.built {
 		readCtx = readscope.Built(ctx)
 	}
-	schema, err := dbschema.ReadSchemaWithSchemasContext(readCtx, conn, names)
+	read, err := opts.readSource(readCtx, conn)
 	if err != nil {
 		return fmt.Errorf("read %s database schema: %w", s.Flag, err)
 	}
+	schema := read.schema
 	if opts.ValidateInspectedDatabase != nil {
-		if err := opts.ValidateInspectedDatabase(conn, names); err != nil {
+		if err := opts.ValidateInspectedDatabase(conn, read.names); err != nil {
 			return err
 		}
 	}
@@ -607,6 +612,7 @@ func (s Set) resolveDatabase(ctx context.Context, opts ResolveOptions, finish Ho
 		DefaultSchema:       conn.Info().Schema,
 		RealmScoped:         schemaselection.Realm(conn.Info().Dialect, conn.Info().URL, conn.Info().Schema),
 		WholeServer:         conn.Info().WholeServer,
+		AtRequestedSchemas:  read.requested,
 		IdentifierSemantics: new(conn.Info().IdentifierSemantics.Clone()),
 		NameFolding:         conn.Info().NameFolding,
 		Address:             conn.Info().URL,
@@ -785,17 +791,13 @@ func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, op
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return State{}, err
 	}
-	names, err := schemascope.ReadNames(ctx, conn.Info(), opts.Schemas, conn)
+	read, err := opts.readSource(readscope.Authored(ctx), conn)
 	if err != nil {
 		return State{}, fmt.Errorf("read dev database schema: %w", err)
 	}
-	schema, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), conn, names)
-	if err != nil {
-		return State{}, fmt.Errorf("read dev database schema: %w", err)
-	}
-	schema = WithoutRevisionTable(schema, conn.Info())
+	schema := WithoutRevisionTable(read.schema, conn.Info())
 	if opts.ValidateInspectedDatabase != nil {
-		if err := opts.ValidateInspectedDatabase(conn, names); err != nil {
+		if err := opts.ValidateInspectedDatabase(conn, read.names); err != nil {
 			return State{}, err
 		}
 	}
@@ -808,14 +810,83 @@ func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, op
 		return State{}, fmt.Errorf("convert dev database schema: %w", err)
 	}
 	return State{
-		Kind:          s.Kind,
-		Schema:        desired,
-		DB:            schema,
-		DefaultSchema: conn.Info().Schema,
-		RealmScoped:   schemaselection.Realm(conn.Info().Dialect, conn.Info().URL, conn.Info().Schema),
-		NameFolding:   conn.Info().NameFolding,
-		Address:       conn.Info().URL,
+		Kind:               s.Kind,
+		Schema:             desired,
+		DB:                 schema,
+		DefaultSchema:      conn.Info().Schema,
+		RealmScoped:        schemaselection.Realm(conn.Info().Dialect, conn.Info().URL, conn.Info().Schema),
+		AtRequestedSchemas: read.requested,
+		NameFolding:        conn.Info().NameFolding,
+		Address:            conn.Info().URL,
 	}, nil
+}
+
+// sourceRead is one database read for a desired state.
+type sourceRead struct {
+	schema *catalog.Database
+	// names are the schemas the read covers, and requested says the run named
+	// them.
+	names     []string
+	requested bool
+}
+
+// readSource reads the database conn is connected to as a desired state.
+//
+// The read covers o.Schemas, or else what the URL selects
+// ([schemascope.ReadNames]). Where the URL selects one schema, it covers
+// o.RequestedSchemas instead when they name that schema, or another schema the
+// read reports the database to hold. The current side of the comparison is read
+// at the requested schemas. Read at its default schema dbo alone, the desired
+// database of `schema apply --schemas app` on SQL Server holds no object of
+// app, and the plan drops every table the target holds there, while the two
+// databases are equal.
+//
+// Requested schemas the database is not known to hold leave the read as it is:
+// the run then compares the one schema of the source with the one schema of the
+// target ([ptah.run/internal/atlasschema.PlaceInCurrentScope]).
+func (o ResolveOptions) readSource(ctx context.Context, conn *dbschema.DatabaseConnection) (sourceRead, error) {
+	names, err := schemascope.ReadNames(ctx, conn.Info(), o.Schemas, conn)
+	if err != nil {
+		return sourceRead{}, err
+	}
+	schema, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, names)
+	if err != nil {
+		return sourceRead{}, err
+	}
+	read := sourceRead{schema: schema, names: names, requested: len(schemascope.UniqueNames(o.Schemas)) > 0}
+	if read.requested || schemaselection.Realm(conn.Info().Dialect, conn.Info().URL, conn.Info().Schema) {
+		return read, nil
+	}
+	requested, err := o.requestedOf(ctx, conn, schema)
+	if err != nil || len(requested) == 0 {
+		return read, err
+	}
+	read.requested = true
+	if slices.Equal(requested, names) {
+		return read, nil
+	}
+	read.names = requested
+	read.schema, err = dbschema.ReadSchemaWithSchemasContext(ctx, conn, requested)
+	return read, err
+}
+
+// requestedOf is o.RequestedSchemas as the database holds their names, where
+// they name the schema of the connection or one of the others read reports the
+// database to hold, and nil otherwise.
+func (o ResolveOptions) requestedOf(ctx context.Context, conn *dbschema.DatabaseConnection, read *catalog.Database) ([]string, error) {
+	requested := schemascope.UniqueNames(o.RequestedSchemas)
+	held := append([]string{conn.Info().Schema}, read.SchemasOutOfScope...)
+	if len(requested) == 0 || conn.Info().Schema == "" {
+		return nil, nil
+	}
+	spelled, err := schemascope.Target{Info: conn.Info(), Names: conn}.SpellAsHeld(ctx, requested, held)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(spelled, func(name string) bool { return slices.Contains(held, name) }) {
+		return nil, nil
+	}
+	return spelled, nil
 }
 
 // convertibleRead is the read a database-backed source turns into its desired

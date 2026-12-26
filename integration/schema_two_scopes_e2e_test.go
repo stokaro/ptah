@@ -170,6 +170,31 @@ func TestMigrateDiffBetweenTwoSchemaScopesE2E(t *testing.T) {
 	}
 }
 
+// TestSchemaApplyOfNamedSchemasBetweenTwoScopesE2E names the schemas of the
+// run. Two databases hold the same a.users and b.orders, and the URLs read
+// them at a and at b. A table the source reads at b is b's under --schemas, so
+// nothing changes. Named by the target's scope instead, b.orders of the source
+// stands for a.orders, and the plan drops the target's b.orders with its row.
+func TestSchemaApplyOfNamedSchemasBetweenTwoScopesE2E(t *testing.T) {
+	for _, binary := range respelledPrograms {
+		for _, schemas := range []string{"a,b", "b"} {
+			t.Run(binary.name+"/"+schemas, func(t *testing.T) {
+				c := qt.New(t)
+				scopes := newTwoScopes(c, dbtarget.PostgreSQL, twoScopesTarget)
+
+				applied := clirun.Run(c, binary.program, clirun.Options{Dir: c.TempDir()}, "schema", "apply",
+					binary.urlFlag, planE2ESearchPath(c, scopes.target, "a"), "--to", planE2ESearchPath(c, scopes.desired, "b"),
+					binary.schemas, schemas, "--auto-approve")
+
+				c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+				c.Assert(applied.Stdout, qt.Contains, "Schema is synced, no changes to be made")
+				c.Assert(applied.Stderr, qt.Not(qt.Contains), "could not decide")
+				c.Assert(readScopeValue(c, scopes.target, twoScopesReadBack), qt.Equals, "1 id,email a")
+			})
+		}
+	}
+}
+
 // readScopeValue runs query on database and returns its one text value.
 func readScopeValue(c *qt.C, database, query string) string {
 	c.Helper()

@@ -151,3 +151,83 @@ func TestPlaceInCurrentScope_LeavesOtherStates(t *testing.T) {
 		})
 	}
 }
+
+// sqlServerStage is a desired state read from a SQL Server login whose default
+// schema is b. The read names the schema on each object, where a PostgreSQL
+// read of one schema does not, and one table is of another schema.
+func sqlServerStage() atlassource.State {
+	return atlassource.State{
+		Kind: atlassource.KindDatabase, DB: &catalog.Database{}, DefaultSchema: "b",
+		Schema: &schemamodel.Database{
+			Schemas:  []schemamodel.Schema{{Name: "b"}},
+			Tables:   []schemamodel.Table{{Name: "users", Schema: "b"}, {Name: "log", Schema: "audit"}},
+			Views:    []schemamodel.View{{Name: "b.v", Body: "SELECT id FROM b.users"}},
+			Indexes:  []schemamodel.Index{{Name: "ix", TableName: "b.users"}},
+			Triggers: []schemamodel.Trigger{{Name: "tr", Table: "b.users"}},
+			Grants:   []schemamodel.Grant{{Role: "app", Privileges: []string{"SELECT"}, OnTable: "b.users"}},
+		},
+	}
+}
+
+// objectsNamed is each object of a desired state that names a schema, by the
+// name it is planned under.
+func objectsNamed(state atlassource.State) []string {
+	names := []string{}
+	for _, table := range state.Schema.Tables {
+		names = append(names, "table "+table.QualifiedName())
+	}
+	for _, view := range state.Schema.Views {
+		names = append(names, "view "+view.Name+": "+view.Body)
+	}
+	for _, index := range state.Schema.Indexes {
+		names = append(names, "index on "+index.TableName)
+	}
+	for _, trigger := range state.Schema.Triggers {
+		names = append(names, "trigger on "+trigger.Table)
+	}
+	for _, grant := range state.Schema.Grants {
+		names = append(names, "grant on "+grant.OnTable)
+	}
+	return names
+}
+
+// TestPlaceInCurrentScope_RenamesObjectsThatNameTheirSchema compares two
+// logins of SQL Server whose default schemas differ. Left in b, the desired
+// table b.users is created in the target beside a.users, which the plan then
+// drops with its rows. The text of a view keeps the name it was written with.
+func TestPlaceInCurrentScope_RenamesObjectsThatNameTheirSchema(t *testing.T) {
+	c := qt.New(t)
+	current := catalog.ServerInfo{Dialect: platform.SQLServer, URL: "sqlserver://prod@localhost?database=prod", Schema: "a"}
+
+	got, err := atlasschema.PlaceInCurrentScope(current, sqlServerStage())
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.Schema.Schemas, qt.DeepEquals, []schemamodel.Schema{{Name: "a"}})
+	c.Assert(objectsNamed(got), qt.DeepEquals, []string{
+		"table a.users", "table audit.log", "view a.v: SELECT id FROM b.users", "index on a.users", "trigger on a.users", "grant on a.users",
+	})
+}
+
+// TestPlaceInCurrentScope_NamesTheSchemaTheRunNamed leaves a desired state read
+// at the schemas `--schemas` names where it is, and names the schema on what
+// the read left unqualified. Renamed to the schema of the target's URL, the
+// orders of b stand for a.orders, and a plan of two equal databases drops
+// b.orders.
+func TestPlaceInCurrentScope_NamesTheSchemaTheRunNamed(t *testing.T) {
+	c := qt.New(t)
+	desired := atlassource.State{
+		Kind: atlassource.KindDatabase, DB: &catalog.Database{}, DefaultSchema: "b", AtRequestedSchemas: true,
+		Schema: &schemamodel.Database{
+			Schemas: []schemamodel.Schema{{Name: "a"}, {Name: "b"}},
+			Tables:  []schemamodel.Table{{Name: "orders"}, {Name: "users", Schema: "a"}},
+			Views:   []schemamodel.View{{Name: "v", Body: "SELECT 1"}},
+			Indexes: []schemamodel.Index{{Name: "ix", TableName: "orders"}},
+		},
+	}
+
+	got, err := atlasschema.PlaceInCurrentScope(pinned("a"), desired)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.Schema.Schemas, qt.DeepEquals, []schemamodel.Schema{{Name: "a"}, {Name: "b"}})
+	c.Assert(objectsNamed(got), qt.DeepEquals, []string{"table b.orders", "table a.users", "view b.v: SELECT 1", "index on b.orders"})
+}

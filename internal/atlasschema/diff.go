@@ -1170,11 +1170,18 @@ func oneSchemaReads(dialect string, requested []string, fromState, toState atlas
 		if state.IdentifierSemantics != nil {
 			read.references = tablelookup.SessionScopeOf(dialect, *state.IdentifierSemantics)
 		}
+		// Two databases read at one schema each are compared as one schema
+		// ([placeToScope]), so the schema the other side was read at is not
+		// beyond this one.
+		paired := ""
+		if readAtOneSchema(state) && readAtOneSchema(side.other) {
+			paired = side.other.DefaultSchema
+		}
 		// A declaration DeclaredSchemaNames cannot read names no schema here;
 		// the comparison that follows refuses it.
 		declared, _ := schemascope.DeclaredSchemaNames(side.other.Schema)
 		for _, name := range declared {
-			if !strings.EqualFold(name, state.DefaultSchema) {
+			if !strings.EqualFold(name, state.DefaultSchema) && !strings.EqualFold(name, paired) {
 				read.beyond = append(read.beyond, name)
 			}
 		}

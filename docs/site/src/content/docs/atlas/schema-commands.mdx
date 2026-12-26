@@ -1445,8 +1445,10 @@ attribute restricts the universe the same way, and `--schema` outranks all of
 them.
 
 Where `--to` is a database too, and each URL reads one schema, the two are
-compared as one schema, whatever their names. The plan writes the name of the
-schema `--url` reads, and it never names the other one:
+compared as one schema, whatever their names. A URL reads one schema when it
+pins one, and on SQL Server when it names none: the schema is then the default
+schema of the login. The plan names every table, view, index, trigger, grant
+and routine in the schema `--url` reads:
 
 ```bash
 ptah-compat schema apply --url "$TARGET_URL&search_path=a" --to "$SOURCE_URL&search_path=b"
@@ -1456,6 +1458,22 @@ This brings schema `a` of the target to what schema `b` of the source holds. A
 schema `b` in the target is outside the run. `schema diff` compares two such
 URLs the same way, and so does `migrate diff`, whose current side is the schema
 the dev URL reads.
+
+:::caution
+The text of a view, a routine, a default and a check is planned as the source
+holds it. A function of schema `b` that reads `b.users`, or that sets
+`search_path` to `b`, still does so after the plan creates it in schema `a`. On
+the target it then reads the target's own schema `b`, or fails where there is
+none. Write such text without a schema name, or read the plan before you apply
+it.
+:::
+
+`--schema` names schemas of both databases. The source is read at the named
+schemas where the list holds the schema its URL reads, or, on SQL Server,
+another schema the source holds. An object then has the same schema on both
+sides, and is not compared with an object of another one. Where the list names
+neither, the source keeps the one schema its URL reads, and the two are
+compared as one.
 
 Use `--tx-mode=file`, the default, to execute the generated plan in one
 transaction, or `--tx-mode=none` to execute statements without transaction
