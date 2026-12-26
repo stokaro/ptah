@@ -7,6 +7,7 @@ package atlasschema
 // verification needs a live server.
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -55,7 +56,8 @@ var heldChanges = []struct {
 // state back over the new one, so the fingerprint does not match.
 func TestPlanSourceFingerprint_CountsWhatARebuildPutsBack_HappyPath(t *testing.T) {
 	info := catalog.ServerInfo{Dialect: "postgres"}
-	statements := []PlanStatement{{SQL: `DROP VIEW "public"."salaries"`}, {SQL: `CREATE VIEW "public"."salaries" AS SELECT 1 AS amount`}}
+	statements := []PlanStatement{{SQL: `DROP FUNCTION "public"."total"()`}, {SQL: `DROP VIEW "public"."salaries"`},
+		{SQL: `CREATE VIEW "public"."salaries" AS SELECT 1 AS amount`}}
 	for _, tc := range heldChanges {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -72,19 +74,48 @@ func TestPlanSourceFingerprint_CountsWhatARebuildPutsBack_HappyPath(t *testing.T
 }
 
 // TestPlanSourceFingerprint_LeavesOutWhatThePlanDoesNotTouch_HappyPath keeps a
-// plan that drops no view and no routine valid over the same changes.
+// plan valid over the same changes where it drops no view and no routine, or
+// others than the ones that changed.
 func TestPlanSourceFingerprint_LeavesOutWhatThePlanDoesNotTouch_HappyPath(t *testing.T) {
 	info := catalog.ServerInfo{Dialect: "postgres"}
-	statements := []PlanStatement{{SQL: `ALTER TABLE "public"."payments" DROP COLUMN "note"`}}
-	for _, tc := range heldChanges {
-		t.Run(tc.name, func(t *testing.T) {
-			c := qt.New(t)
-			runtime := must.Must(builtin.New())
+	defaultPrivileges := heldChanges[2].change
+	for _, tc := range slices.Concat(heldChanges[:2], heldChanges[3:]) {
+		for _, statement := range []string{`ALTER TABLE "public"."payments" DROP COLUMN "note"`, `DROP VIEW "public"."bonuses"`, `DROP MATERIALIZED VIEW IF EXISTS salaries_total`} {
+			t.Run(tc.name+" "+statement, func(t *testing.T) {
+				c := qt.New(t)
 
-			planned := must.Must(planSourceFingerprint(c.Context(), salariesHeld(func(*catalog.Database) {}), info, statements, runtime))
-			changed := must.Must(planSourceFingerprint(c.Context(), salariesHeld(tc.change), info, statements, runtime))
+				planned, changed := fingerprints(c, info, statement, tc.change)
 
-			c.Assert(changed, qt.Equals, planned)
-		})
+				c.Assert(changed, qt.Equals, planned)
+			})
+		}
 	}
+	t.Run("a default privilege of a kind the plan does not create", func(t *testing.T) {
+		c := qt.New(t)
+
+		planned, changed := fingerprints(c, info, `DROP FUNCTION "public"."total"()`, defaultPrivileges)
+
+		c.Assert(changed, qt.Equals, planned)
+	})
+}
+
+// TestPlanSourceFingerprint_CountsEveryViewBehindAList_HappyPath keeps a plan
+// somebody edited bound to every view, where a DROP names several.
+func TestPlanSourceFingerprint_CountsEveryViewBehindAList_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	planned, changed := fingerprints(c, catalog.ServerInfo{Dialect: "postgres"}, `DROP VIEW bonuses, salaries`, heldChanges[0].change)
+
+	c.Assert(changed, qt.Not(qt.Equals), planned)
+}
+
+// fingerprints is the fingerprint of a plan of statement over the read, and
+// the one over the read after change.
+func fingerprints(c *qt.C, info catalog.ServerInfo, statement string, change func(*catalog.Database)) (planned, changed string) {
+	c.Helper()
+	runtime := must.Must(builtin.New())
+	statements := []PlanStatement{{SQL: statement}}
+	planned = must.Must(planSourceFingerprint(c.Context(), salariesHeld(func(*catalog.Database) {}), info, statements, runtime))
+	changed = must.Must(planSourceFingerprint(c.Context(), salariesHeld(change), info, statements, runtime))
+	return planned, changed
 }
