@@ -1170,6 +1170,11 @@ v0.41.0 ptah.run/core/platform/descriptor
 # value. Pre-v1, so no compatibility is owed.
 v0.41.0 ptah.run/core/lintext
 
+# descriptor.Lint has no Scanner. Migration lint reads a dialect's text by the
+# lexical rules every other scanner reads it by, descriptor.Lexical, so a
+# second declaration of them has no reader (stokaro/ptah#8461). Pre-v1, so no
+# compatibility is owed.
+#
 # descriptor.Dialect has no AtomicIndexCreation. What a refused statement
 # leaves behind depends on the statement as well as on the engine, so the
 # migrator reads it from the engine's own rule, which covers every schema

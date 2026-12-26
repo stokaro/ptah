@@ -1,10 +1,10 @@
 package safety
 
 import (
-	"strings"
+	"slices"
 
 	"ptah.run/core/ast"
-	"ptah.run/core/sqlutil"
+	"ptah.run/internal/lintkit"
 )
 
 // The reasons a statement that restates a column NOT NULL is reported with.
@@ -26,7 +26,7 @@ const (
 )
 
 // restatedNotNullReason answers the reason a statement that restates a column
-// NOT NULL is a warning for, or false when it restates none.
+// NOT NULL is a warning for, or an empty one when it restates none.
 //
 // A restatement repeats the column's whole definition: MySQL's and MariaDB's
 // MODIFY and CHANGE, Oracle's MODIFY, and SQL Server's ALTER COLUMN followed
@@ -35,36 +35,26 @@ const (
 // column that already had it is read the same way here, because the words
 // cannot tell the two apart; AssessRendered, which has the operation, can.
 //
-// NOT NULL is found by clause, so a CHECK testing IS NOT NULL, a NOT NULL in
-// another clause of the same ALTER TABLE, and one inside a comment or a string
-// literal are not mistaken for it. Oracle's DEFAULT ON NULL makes the column
-// NOT NULL too, and fails on a NULL row the same way.
-func restatedNotNullReason(statement string) (string, bool) {
-	clauses := alterTableClauses(statement)
-	if clauses == nil {
-		return "", false
-	}
-	for _, clause := range clauses {
+// NOT NULL is found by clause, so a CHECK testing IS NOT NULL and a NOT NULL in
+// another clause of the same ALTER TABLE are not mistaken for it. Oracle's
+// DEFAULT ON NULL makes the column NOT NULL too, and fails on a NULL row the
+// same way.
+func restatedNotNullReason(words []string) string {
+	for _, clause := range alterTableClauses(words) {
 		keyword, definition := columnRestatement(clause)
 		if keyword == "" || !declaresNotNull(definition) {
 			continue
 		}
 		switch {
-		case hasWordSequence(definition, "NOVALIDATE"):
-			return novalidateNotNullReason, true
+		case slices.Contains(definition, "NOVALIDATE"):
+			return novalidateNotNullReason
 		case keyword == "ALTER":
-			return alterColumnNotNullReason, true
+			return alterColumnNotNullReason
 		default:
-			return modifyNotNullReason, true
+			return modifyNotNullReason
 		}
 	}
-	return "", false
-}
-
-// restatesNotNull reports whether a statement restates a column NOT NULL.
-func restatesNotNull(statement string) bool {
-	_, ok := restatedNotNullReason(statement)
-	return ok
+	return ""
 }
 
 // keepsNullability reports whether node is an ALTER TABLE whose one column
@@ -79,17 +69,6 @@ func keepsNullability(node ast.Node) bool {
 	return ok && modify.HasChanged && !modify.Changed.Nullability
 }
 
-// restatesColumn reports whether a statement restates a column's whole
-// definition in any of the spellings [restatedNotNullReason] reads.
-func restatesColumn(statement string) bool {
-	for _, clause := range alterTableClauses(statement) {
-		if keyword, _ := columnRestatement(clause); keyword != "" {
-			return true
-		}
-	}
-	return false
-}
-
 // columnRestatement answers the keyword a clause restates a column with --
 // MODIFY, CHANGE, or ALTER for SQL Server's ALTER COLUMN -- and the words of
 // the definition after it, or an empty keyword when the clause restates
@@ -99,20 +78,19 @@ func restatesColumn(statement string) bool {
 // by SET, DROP, TYPE or ADD it changes one property, which is PostgreSQL's and
 // MySQL's grammar and SQL Server's for a mask.
 func columnRestatement(clause []string) (keyword string, definition []string) {
-	for i, word := range clause {
-		switch {
-		case word == "MODIFY" || word == "CHANGE":
-			return word, clause[i+1:]
-		case word == "ALTER" && i+3 < len(clause) && clause[i+1] == "COLUMN":
-			switch clause[i+3] {
-			case "SET", "DROP", "TYPE", "ADD":
-				return "", nil
-			default:
-				return word, clause[i+2:]
-			}
-		}
+	switch {
+	case len(clause) == 0:
+		return "", nil
+	case clause[0] == "MODIFY" || clause[0] == "CHANGE":
+		return clause[0], clause[1:]
+	case !lintkit.HasWordPrefix(clause, "ALTER", "COLUMN"):
+		return "", nil
 	}
-	return "", nil
+	_, next, named := lintkit.IdentifierAt(clause, clause, 2)
+	if !named || next >= len(clause) || slices.Contains([]string{"SET", "DROP", "TYPE", "ADD"}, clause[next]) {
+		return "", nil
+	}
+	return clause[0], clause[next:]
 }
 
 // declaresNotNull reports whether the words of a column definition make the
@@ -129,89 +107,15 @@ func declaresNotNull(words []string) bool {
 	return false
 }
 
-// alterTableClauses splits an ALTER TABLE statement into its clauses, each as
-// uppercased words, or answers nil for any other statement. Comments are
-// removed first. A comma splits clauses only outside parentheses, quotes and
-// quoted identifiers, so Oracle's MODIFY (a ..., b ...) stays one clause and
-// a DEFAULT 'a,b' stays in its own.
-func alterTableClauses(statement string) [][]string {
-	text := sqlutil.StripComments(statement)
-	var scan clauseScanner
-	depth := 0
-	for i := 0; i < len(text); i++ {
-		character := text[i]
-		switch {
-		case quoteOpens(character):
-			i = scan.quoted(text, i)
-		case character == '(':
-			scan.endWord()
-			depth++
-		case character == ')':
-			scan.endWord()
-			depth--
-		case character == ',' && depth == 0:
-			scan.endClause()
-		case separatesWords(character):
-			scan.endWord()
-		default:
-			scan.word.WriteByte(character)
-		}
-	}
-	scan.endClause()
-	clauses := scan.clauses
-	if len(clauses[0]) < 2 || clauses[0][0] != "ALTER" || clauses[0][1] != "TABLE" {
+// alterTableClauses returns the words of each clause of an ALTER TABLE, and
+// none for any other statement.
+func alterTableClauses(words []string) [][]string {
+	if !lintkit.IsAlterTable(words) {
 		return nil
 	}
-	clauses[0] = clauses[0][2:]
+	var clauses [][]string
+	for _, start := range lintkit.ClauseStarts(words) {
+		clauses = append(clauses, words[start:lintkit.ClauseEnd(words, start)])
+	}
 	return clauses
-}
-
-// clauseScanner collects the uppercased words of the clause being read and the
-// clauses read so far.
-type clauseScanner struct {
-	clauses [][]string
-	words   []string
-	word    strings.Builder
-}
-
-func (s *clauseScanner) endWord() {
-	if s.word.Len() > 0 {
-		s.words = append(s.words, strings.ToUpper(s.word.String()))
-		s.word.Reset()
-	}
-}
-
-func (s *clauseScanner) endClause() {
-	s.endWord()
-	s.clauses = append(s.clauses, s.words)
-	s.words = nil
-}
-
-// quoted adds the quoted text that opens at text[start] to the current word,
-// quotes included, and answers the index of its closing quote. Text left
-// unclosed runs to the end.
-func (s *clauseScanner) quoted(text string, start int) int {
-	closing := text[start]
-	if closing == '[' {
-		closing = ']'
-	}
-	end := strings.IndexByte(text[start+1:], closing)
-	if end < 0 {
-		s.word.WriteString(text[start:])
-		return len(text)
-	}
-	closed := start + 1 + end
-	s.word.WriteString(text[start : closed+1])
-	return closed
-}
-
-// quoteOpens reports whether a character opens a string literal or a quoted
-// identifier in any of the dialects read here.
-func quoteOpens(character byte) bool {
-	return character == '\'' || character == '"' || character == '`' || character == '['
-}
-
-// separatesWords reports whether a character ends a word.
-func separatesWords(character byte) bool {
-	return character == ';' || character == ',' || character == ' ' || character == '\t' || character == '\n' || character == '\r'
 }

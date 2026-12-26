@@ -121,3 +121,27 @@ func TestDescriptors_TrackerStatements(t *testing.T) {
 		})
 	}
 }
+
+// TestDescriptors_Carriers pins the statements of each engine that run another
+// one they hold. An engine left out of the table has none.
+func TestDescriptors_Carriers(t *testing.T) {
+	postgres := []string{descriptor.CarrierExplainAnalyze, descriptor.CarrierPrepareAs}
+	want := map[string][]string{
+		platform.Postgres:    postgres,
+		platform.YugabyteDB:  postgres,
+		platform.CockroachDB: postgres,
+		platform.MySQL:       {descriptor.CarrierExplainAnalyze, descriptor.CarrierPrepareFrom},
+		platform.MariaDB: {
+			descriptor.CarrierAnalyze, descriptor.CarrierPrepareFrom, descriptor.CarrierExecuteImmediate,
+			descriptor.CarrierSetStatement, descriptor.CarrierCompound,
+		},
+		platform.ClickHouse: {descriptor.CarrierParallelWith},
+		platform.Oracle:     {descriptor.CarrierPLSQLBlock},
+	}
+	for _, dialect := range builtindialects.Descriptors() {
+		t.Run(dialect.Name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(dialect.Grammar.Forms.Carriers, qt.DeepEquals, want[dialect.Name])
+		})
+	}
+}

@@ -16,10 +16,11 @@ const ruleSyntaxError = "correctness/syntax-error"
 // statements.
 func openCommentRules() []Rule {
 	return []Rule{{
-		Name:     ruleSyntaxError,
-		Title:    "SQL parse error",
-		Severity: SeverityError,
-		Dialects: commentRunDialects(),
+		Name:      ruleSyntaxError,
+		wholeFile: true,
+		Title:     "SQL parse error",
+		Severity:  SeverityError,
+		Dialects:  commentRunDialects(),
 		// The finding is about the file, not a statement: the statements in
 		// the comment are comment text, so the split shows none of them.
 		CheckFile: checkOpenComment,

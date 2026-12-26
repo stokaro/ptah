@@ -213,8 +213,9 @@ func TestPlanFileWithStatementsFromSQLClassifiesExecutableComments(t *testing.T)
 }
 
 // An edited plan's statements are judged by the owner of the plan's dialect:
-// a dropped PolyBase external table needs review in a SQL Server plan, and a
-// PostgreSQL plan reads the same words as words, which name no data loss.
+// a dropped PolyBase external table needs review in a SQL Server plan, whose
+// owner knows that the data stays outside the database, and a PostgreSQL plan
+// reads the same words as the drop of an object nobody knows.
 func TestPlanFileWithStatementsFromSQLAsksThePlansOwner(t *testing.T) {
 	tests := []struct {
 		dialect     string
@@ -222,7 +223,7 @@ func TestPlanFileWithStatementsFromSQLAsksThePlansOwner(t *testing.T) {
 		destructive bool
 	}{
 		{dialect: "sqlserver", severity: safety.Warning, destructive: false},
-		{dialect: "postgres", severity: safety.Safe, destructive: false},
+		{dialect: "postgres", severity: safety.Destructive, destructive: true},
 	}
 	for _, test := range tests {
 		t.Run(test.dialect, func(t *testing.T) {

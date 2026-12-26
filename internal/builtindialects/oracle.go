@@ -176,8 +176,8 @@ END;`,
 		Cleanup: descriptor.Cleanup{WriterListing: true},
 
 		// Lint: what migration lint reads. Lint has no Oracle rule and no
-		// Oracle scanner mode, so a run that names Oracle is refused rather
-		// than run clean against a grammar nothing parsed (stokaro/ptah#1875).
+		// Oracle parser, so a run that names Oracle is refused rather than run
+		// clean against a grammar nothing parsed (stokaro/ptah#1875).
 		Lint: descriptor.Lint{},
 
 		// How a schema file's names are read, and how unnamed indexes and CHECKs are named.
@@ -375,6 +375,7 @@ END;`,
 			// semicolon after its END ends the statement.
 			Routines: descriptor.RoutineGrammar{Body: descriptor.RoutinePLSQL},
 			Forms: descriptor.StatementForms{
+				Carriers: []string{descriptor.CarrierPLSQLBlock},
 				// The object privileges of more than one word on a table, a
 				// view and a sequence, as TABLE_PRIVILEGE_MAP lists them on
 				// Oracle 23.26.3. Every line takes KEEP SEQUENCE, and the map

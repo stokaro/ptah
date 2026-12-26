@@ -1515,7 +1515,7 @@ migration of the run is applied:
 error: error running migrations: migration 2 cannot run up on clickhouse: 0000000002_backfill.up.sql: the script ends inside a block comment that begins at line 3, column 1: each /* inside a block comment opens a comment that needs a */ of its own, so the statements after it are comment text; close it, or take the /* out
 ```
 
-On ClickHouse, MySQL and MariaDB a line comment ends at a line feed, and a
+On ClickHouse, MySQL, MariaDB and SQLite a line comment ends at a line feed, and a
 carriage return inside it is part of the comment. A file whose lines end in a
 carriage return alone therefore reads as one comment from its first `--`, `#`
 or `//` to the end. Such a file stops the run before it starts too, with the

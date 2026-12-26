@@ -34,7 +34,7 @@ func TestRules(t *testing.T) {
 		targets[rule.Name] = rule.Targets
 	}
 	c.Assert(codes, qt.DeepEquals, []string{
-		"destructive/drop-partition", "destructive/drop-system-versioning", "locking/add-auto-increment-column", "locking/add-check",
+		"destructive/drop-system-versioning", "locking/add-auto-increment-column", "locking/add-check",
 		"locking/add-foreign-key", "locking/add-fulltext-index", "locking/add-spatial-index",
 		"locking/blocking-alter-table", "locking/enforce-check", "online/unproven", "rewrite/add-column-before-existing", "rewrite/add-primary-key",
 		"rewrite/add-stored-generated-column", "rewrite/alter-column-type", "rewrite/change-engine",

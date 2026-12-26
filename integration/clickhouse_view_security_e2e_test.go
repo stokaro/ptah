@@ -9,13 +9,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/dbtarget"
-	"ptah.run/internal/servercode"
 )
 
 // storedSecurity reads what each view of the URL's database says between its
@@ -43,7 +41,7 @@ func viewDefiner(c *qt.C, adminURL, database string) string {
 		// 26.12 keeps a user that a view still names, and the databases of the
 		// test go after this account does.
 		ctx := context.WithoutCancel(c.Context())
-		viewsErr := dropRefreshedDatabase(ctx, admin, database)
+		viewsErr := dropRefreshingDatabase(ctx, admin, database)
 		_, userErr := admin.ExecContext(ctx, "DROP USER IF EXISTS "+name)
 		c.Check(viewsErr, qt.IsNil)
 		c.Check(userErr, qt.IsNil)
@@ -51,17 +49,16 @@ func viewDefiner(c *qt.C, adminURL, database string) string {
 	return name
 }
 
-// dropRefreshedDatabase drops a ClickHouse database that may hold a refreshable
-// view. A refresh creates a table, and a drop that meets it answers error 219
-// ("New table appeared in database being dropped") and asks for another try.
-func dropRefreshedDatabase(ctx context.Context, admin *dbschema.DatabaseConnection, database string) error {
+// dropRefreshingDatabase drops database. A refresh that fails runs again within
+// a second and makes a table each time. The server refuses a drop that meets
+// such a table, code 219, and says to try again.
+func dropRefreshingDatabase(ctx context.Context, admin *dbschema.DatabaseConnection, database string) error {
 	var err error
-	for range 20 {
+	for range 10 {
 		_, err = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+database+" SYNC")
-		if _, code := servercode.Read(err); code != 219 {
+		if err == nil || !strings.Contains(err.Error(), "New table appeared in database being dropped") {
 			return err
 		}
-		time.Sleep(250 * time.Millisecond)
 	}
 	return err
 }

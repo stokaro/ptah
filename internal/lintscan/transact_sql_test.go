@@ -62,12 +62,28 @@ func TestSplit_TransactSQLStatements(t *testing.T) {
 			},
 		},
 		{
-			name: "an INSERT retains its EXEC source",
+			name: "an INSERT and the EXEC whose rows it stores",
 			sql:  "BEGIN INSERT INTO dbo.audit EXEC dbo.read_audit; DROP TABLE dbo.users; END;",
 			want: []splitStatement{
-				{SQL: "INSERT INTO dbo.audit EXEC dbo.read_audit", Line: 1},
+				{SQL: "INSERT INTO dbo.audit", Line: 1},
+				{SQL: "EXEC dbo.read_audit", Line: 1},
 				{SQL: "DROP TABLE dbo.users", Line: 1},
 			},
+		},
+		{
+			name: "the statements the literal of an INSERT's EXEC runs",
+			sql:  "-- reviewed\nINSERT INTO dbo.log (v)\nEXEC ('DROP TABLE dbo.a;\nSELECT 1');\nSELECT 2;",
+			want: []splitStatement{
+				{SQL: "INSERT INTO dbo.log (v)", Line: 2, Comments: []string{"-- reviewed"}},
+				{SQL: "DROP TABLE dbo.a", Line: 3, Comments: []string{"-- reviewed"}},
+				{SQL: "SELECT 1", Line: 4, Comments: []string{"-- reviewed"}},
+				{SQL: "SELECT 2", Line: 5},
+			},
+		},
+		{
+			name: "an INSERT of a value that spells an EXEC",
+			sql:  "INSERT INTO dbo.log (v) VALUES ('EXEC (''DROP TABLE dbo.a'')');",
+			want: []splitStatement{{SQL: "INSERT INTO dbo.log (v) VALUES ('EXEC (''DROP TABLE dbo.a'')')", Line: 1}},
 		},
 		{
 			name: "a schema and its inline elements",
@@ -114,11 +130,19 @@ func TestSplit_TransactSQLStatements(t *testing.T) {
 			},
 		},
 		{
-			name: "an EXEC of a variable, of a concatenation and of an unreadable literal",
-			sql:  "EXEC(@sql);\nEXEC(N'SELECT 1' + N'');\nEXEC(N'END');",
+			name: "the statements an EXEC of joined literals runs",
+			sql:  "EXEC(N'DROP ' +\n'TABLE dbo.a; DROP TABLE dbo.b') AS USER = 'x'",
+			want: []splitStatement{
+				{SQL: "DROP ' +\n'TABLE dbo.a", Line: 1},
+				{SQL: "DROP TABLE dbo.b", Line: 2},
+			},
+		},
+		{
+			name: "an EXEC of a variable, of a literal and a variable, and of an unreadable literal",
+			sql:  "EXEC(@sql);\nEXEC(N'SELECT 1' + @tail);\nEXEC(N'END');",
 			want: []splitStatement{
 				{SQL: "EXEC(@sql)", Line: 1},
-				{SQL: "EXEC(N'SELECT 1' + N'')", Line: 2},
+				{SQL: "EXEC(N'SELECT 1' + @tail)", Line: 2},
 				{SQL: "EXEC(N'END')", Line: 3},
 			},
 		},
@@ -260,7 +284,7 @@ func TestSplit_TransactSQLSourceForms(t *testing.T) {
 	c.Assert(statements[2], qt.DeepEquals, lintext.Statement{
 		Start: start, End: start + len(text), Line: 7, SQL: text, Canonical: "DROP TABLE [Users]",
 		Words: []string{"DROP", "TABLE", "[Users]"}, SourceWords: []string{"drop", "table", "[Users]"},
-		Comments: []string{"-- reviewed"},
+		Branches: []lintext.Branch{{ID: 1}}, Comments: []string{"-- reviewed"},
 	})
 }
 
@@ -295,4 +319,23 @@ func TestSplit_TransactSQLExecLiteralRuns(t *testing.T) {
 		lintext.SplitRequest{Sources: []lintext.Source{{Name: "1.up.sql", SQL: sql}}},
 		lintext.SplitResult{Files: [][]lintext.Statement{statements}},
 	), qt.IsNil)
+}
+
+// An INSERT that stores the rows of an EXEC is read with its source, since the
+// words before the EXEC are no statement. Its range ends before the EXEC,
+// because what the EXEC runs follows as statements with ranges of their own.
+func TestSplit_InsertExecIsReadWithItsSource(t *testing.T) {
+	c := qt.New(t)
+	const insert = "INSERT INTO dbo.log (v) EXEC ('DROP TABLE dbo.a; SELECT ''x''')"
+
+	statements := lintscan.Split(insert+";", lintscan.ForDialect("sqlserver"))
+
+	c.Assert(statements, qt.HasLen, 3)
+	c.Assert(statements[0].SQL, qt.Equals, "INSERT INTO dbo.log (v)")
+	c.Assert(statements[0].Runs, qt.Equals, insert)
+	c.Assert(statements[0].Words, qt.Contains, "EXEC")
+	c.Assert(statements[1].SQL, qt.Equals, "DROP TABLE dbo.a")
+	c.Assert(statements[1].Runs, qt.Equals, "")
+	c.Assert(statements[2].SQL, qt.Equals, "SELECT ''x''")
+	c.Assert(statements[2].Runs, qt.Equals, "SELECT 'x'")
 }

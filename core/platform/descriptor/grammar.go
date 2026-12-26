@@ -719,6 +719,15 @@ type StatementForms struct {
 	// RenameTable reports that RENAME TABLE a TO b, with further pairs after a
 	// comma, renames a table, as ALTER TABLE a RENAME TO b does.
 	RenameTable bool `json:"rename_table,omitempty"`
+	// PluralTables reports that DROP TABLES and RENAME TABLES are other
+	// spellings of DROP TABLE and RENAME TABLE, whatever they name.
+	PluralTables bool `json:"plural_tables,omitempty"`
+	// Carriers are the statements that run a further statement they hold in
+	// their own text, each one of [Carriers]. What a carrier holds runs with
+	// the migration, so lint, the safety rating and the gate read it as they
+	// read a statement of the file. A DO block is not listed: it is one
+	// wherever [RoutineGrammar.DefaultDoBlockLanguage] is set.
+	Carriers []string `json:"carriers,omitempty"`
 	// OwnerTo states the kinds of object whose owner `ALTER <kind> <name>
 	// OWNER TO <role>` changes, each one of [OwnerKinds]. A kind that is not
 	// listed is refused. The parser reads the statement to its end, and
@@ -762,6 +771,44 @@ type StatementForms struct {
 	// is not listed here is read and plans nothing, and a declaration of an
 	// owner for it in any source is refused.
 	ManagedOwners []string `json:"managed_owners,omitempty"`
+}
+
+// The statements [StatementForms.Carriers] may list.
+const (
+	// CarrierExplainAnalyze is EXPLAIN with ANALYZE among its options, which
+	// runs the statement it explains.
+	CarrierExplainAnalyze = "explain-analyze"
+	// CarrierAnalyze is ANALYZE in front of a query or a data change, which
+	// runs it, as MariaDB's does.
+	CarrierAnalyze = "analyze"
+	// CarrierPrepareAs is PREPARE name AS statement.
+	CarrierPrepareAs = "prepare-as"
+	// CarrierPrepareFrom is PREPARE name FROM text. Neither PREPARE runs the
+	// statement, and the EXECUTE that does shows only its name, so the
+	// statement counts where the text writes it.
+	CarrierPrepareFrom = "prepare-from"
+	// CarrierExecuteImmediate is EXECUTE IMMEDIATE text.
+	CarrierExecuteImmediate = "execute-immediate"
+	// CarrierSetStatement is SET STATEMENT variable = value FOR statement.
+	CarrierSetStatement = "set-statement"
+	// CarrierParallelWith is PARALLEL WITH between statements that run side by
+	// side.
+	CarrierParallelWith = "parallel-with"
+	// CarrierCompound is a SQL/PSM compound statement outside a routine: BEGIN
+	// NOT ATOMIC, IF, CASE, LOOP, WHILE, REPEAT and FOR.
+	CarrierCompound = "compound"
+	// CarrierPLSQLBlock is an anonymous PL/SQL block, which BEGIN, DECLARE or a
+	// label opens.
+	CarrierPLSQLBlock = "plsql-block"
+)
+
+// Carriers returns the statements [StatementForms.Carriers] may list, in a new
+// slice.
+func Carriers() []string {
+	return []string{
+		CarrierExplainAnalyze, CarrierAnalyze, CarrierPrepareAs, CarrierPrepareFrom, CarrierExecuteImmediate,
+		CarrierSetStatement, CarrierParallelWith, CarrierCompound, CarrierPLSQLBlock,
+	}
 }
 
 // Drop states how DROP reads one kind of object.
@@ -1165,6 +1212,9 @@ func validateStatementForms(grammar Grammar) error {
 		kinds = append(kinds, drop.Kind)
 	}
 	if err := validateWords("DROP kind", kinds, DropKinds()); err != nil {
+		return err
+	}
+	if err := validateWords("carrier", statements.Carriers, Carriers()); err != nil {
 		return err
 	}
 	if err := validateWords("OWNER TO kind", statements.OwnerTo, OwnerKinds()); err != nil {

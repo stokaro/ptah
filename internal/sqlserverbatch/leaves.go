@@ -11,7 +11,9 @@ import (
 // a condition and an ELSE run nothing, and CREATE SCHEMA stands beside the
 // elements it creates. An EXEC of a string literal stands for the statements
 // the literal holds ([ExecText]), or for the literal's text where the reader
-// cannot find its statements. A procedure, function, trigger or view is one
+// cannot find its statements. An INSERT whose rows an EXEC returns stands
+// beside what the EXEC runs: the server runs those statements, and then stores
+// the rows. A procedure, function, trigger or view is one
 // leaf: the server stores its body rather than runs it.
 //
 // Every judgment of what T-SQL text does reads it through this one walk: the
@@ -25,7 +27,7 @@ import (
 // statement the refusal lets through, or the other way round.
 func Leaves(statements []Statement) []string {
 	var leaves []string
-	walk(statements, false, func(leaf string, _ bool) {
+	walk(statements, leafContext{}, func(leaf string, _ leafContext) {
 		leaves = append(leaves, leaf)
 	})
 	return leaves
@@ -38,13 +40,20 @@ func Leaves(statements []Statement) []string {
 // procedure's and computed text's are. A leaf that changes nothing is
 // [ChangesNothing]'s. A migration that failed in such a statement cannot run
 // it again safely: the server committed each leaf before the one that failed.
+//
+// An INSERT whose rows an EXEC returns is no exception, though the server runs
+// the two as one statement. Measured on SQL Server 2022, `INSERT INTO log (v)
+// EXEC ('INSERT INTO users VALUES (1); SELECT 1/0')` fails with Msg 8134, stores
+// nothing in log and leaves the row in users. The SELECT that returns the rows
+// is not a leaf that changes something, so an INSERT of a literal that holds
+// nothing else is one statement here.
 func RunsSeveral(statements []Statement) bool {
 	changes := 0
 	several := false
-	walk(statements, false, func(leaf string, repeated bool) {
+	walk(statements, leafContext{}, func(leaf string, context leafContext) {
 		switch {
-		case ChangesNothing(leaf):
-		case repeated, runsUnread(leaf):
+		case ChangesNothing(leaf), context.feedsInsert && readsOnly(leaf):
+		case context.repeated, runsUnread(leaf):
 			several = true
 		default:
 			changes++
@@ -116,6 +125,20 @@ func ChangesNothing(statement string) bool {
 	}
 }
 
+// readsOnly reports a SELECT that writes its rows to no table.
+func readsOnly(leaf string) bool {
+	p, err := newParser(leaf)
+	if err != nil || p.keyword(0) != "SELECT" {
+		return false
+	}
+	for index := range p.tokens {
+		if p.keyword(index) == "INTO" {
+			return false
+		}
+	}
+	return true
+}
+
 // runsUnread reports a leaf that runs statements its text does not show: an
 // EXEC that [ExecText] does not read, one that gives an INSERT its rows, or a
 // procedure named with no EXEC.
@@ -134,33 +157,46 @@ func runsUnread(leaf string) bool {
 	return isExecute(p.keyword(0)) || len(statements[0].Statements) > 0
 }
 
-// walk calls visit with each leaf of statements, as [Leaves] defines them,
-// and whether a WHILE runs it.
-func walk(statements []Statement, repeated bool, visit func(leaf string, repeated bool)) {
+// leafContext is where a leaf stands.
+type leafContext struct {
+	// repeated says a WHILE runs the leaf.
+	repeated bool
+	// feedsInsert says the leaf runs in the EXEC whose rows an INSERT stores.
+	feedsInsert bool
+}
+
+// walk calls visit with each leaf of statements, as [Leaves] defines them, and
+// where it stands.
+func walk(statements []Statement, context leafContext, visit func(leaf string, context leafContext)) {
 	for _, statement := range statements {
 		switch statement.Kind {
 		case Block, If:
-			walk(statement.Statements, repeated, visit)
+			walk(statement.Statements, context, visit)
 		case While:
-			walk(statement.Statements, true, visit)
+			walk(statement.Statements, leafContext{repeated: true, feedsInsert: context.feedsInsert}, visit)
 		case Schema:
-			visit(strings.TrimSuffix(statement.Head, ";"), repeated)
-			walk(statement.Statements, repeated, visit)
-		case Simple:
+			visit(strings.TrimSuffix(statement.Head, ";"), context)
+			walk(statement.Statements, context, visit)
+		case Simple, Call:
 			leaf := strings.TrimSuffix(statement.SQL, ";")
+			if len(statement.Statements) > 0 {
+				visit(leaf, context)
+				walk(statement.Statements, leafContext{repeated: context.repeated, feedsInsert: true}, visit)
+				continue
+			}
 			text, ok := ExecText(leaf)
 			if !ok {
-				visit(leaf, repeated)
+				visit(leaf, context)
 				continue
 			}
 			inner, err := Read(text)
 			if err != nil {
-				visit(strings.TrimSpace(text), repeated)
+				visit(strings.TrimSpace(text), context)
 				continue
 			}
-			walk(inner, repeated, visit)
+			walk(inner, context, visit)
 		default:
-			visit(strings.TrimSuffix(statement.SQL, ";"), repeated)
+			visit(strings.TrimSuffix(statement.SQL, ";"), context)
 		}
 	}
 }

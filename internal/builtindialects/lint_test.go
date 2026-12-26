@@ -20,15 +20,15 @@ import (
 func TestLint_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 	want := map[string]struct {
 		analyzed, notNull, byType, rebuilds, online, declared bool
-		scanner, dynamicSQL, types, atlas                     string
+		dynamicSQL, types, atlas                              string
 		listed                                                []string
 	}{
-		"postgres": {analyzed: true, scanner: "dollar", dynamicSQL: "execute", online: true, types: "pgtype", atlas: "PG",
+		"postgres": {analyzed: true, dynamicSQL: "execute", online: true, types: "pgtype", atlas: "PG",
 			listed: []string{"type", "view", "materialized_view", "trigger", "sequence"}},
-		"mysql": {analyzed: true, scanner: "hash", dynamicSQL: "prepare-from", notNull: true, online: true, types: "mytype", atlas: "MY",
+		"mysql": {analyzed: true, dynamicSQL: "prepare-from", notNull: true, online: true, types: "mytype", atlas: "MY",
 			listed: []string{"view", "trigger"}},
-		"mariadb":     {analyzed: true, scanner: "hash", dynamicSQL: "prepare-from", notNull: true, online: true, types: "mytype", atlas: "MY"},
-		"clickhouse":  {analyzed: true, scanner: "lexer", notNull: true, byType: true},
+		"mariadb":     {analyzed: true, dynamicSQL: "prepare-from", notNull: true, online: true, types: "mytype", atlas: "MY"},
+		"clickhouse":  {analyzed: true, notNull: true, byType: true},
 		"sqlite":      {analyzed: true, rebuilds: true, declared: true, listed: []string{"view", "trigger"}},
 		"sqlserver":   {analyzed: true, dynamicSQL: "exec", notNull: true, types: "restated"},
 		"cockroachdb": {analyzed: true},
@@ -45,7 +45,6 @@ func TestLint_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			c.Assert(found, qt.IsTrue)
 			lint := dialect.Lint
 			c.Assert(lint.Analyzed, qt.Equals, row.analyzed)
-			c.Assert(lint.Scanner, qt.Equals, row.scanner)
 			c.Assert(lint.DynamicSQL, qt.Equals, row.dynamicSQL)
 			c.Assert(lint.DynamicSQL != "", qt.Equals, lint.InjectionAdvice != "")
 			c.Assert(lint.NotNullConsequence != "", qt.Equals, row.notNull)

@@ -164,6 +164,9 @@ END`,
 			// Measured on SQL Server 2025: ALTER TABLE dbo.tt DROP c3 removed
 			// the CHECK c3, and DROP COLUMN a, CONSTRAINT ck drops both.
 			DropListKinds: true,
+			// Whether the constraints the statement adds or enables are
+			// checked against the rows the table holds.
+			AlterTableOptions: []string{"WITH CHECK", "WITH NOCHECK"},
 		},
 
 		// How a schema file's names are read, and how unnamed indexes and CHECKs are named.

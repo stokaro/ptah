@@ -125,9 +125,10 @@ func (p *Parser) readTerm(statement string, term statementform.Term) error {
 func (p *Parser) parseRenameTable() (ast.Node, error) {
 	p.advance()
 	p.skipWhitespace()
-	if err := p.expect(lexer.TokenIdentifier, "TABLE"); err != nil {
-		return nil, fmt.Errorf("unsupported RENAME clause: %w", err)
+	if !p.atTableKeyword() {
+		return nil, fmt.Errorf("unsupported RENAME clause: %w", p.expect(lexer.TokenIdentifier, "TABLE"))
 	}
+	p.advance()
 	p.skipWhitespace()
 	list := &ast.StatementList{}
 	for {

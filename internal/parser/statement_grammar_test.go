@@ -94,6 +94,9 @@ var statementGrammarRows = []struct {
 	{sql: "OPTIMIZE TABLE t FINAL DEDUPLICATE", reads: []string{platform.ClickHouse}},
 	{sql: "RENAME TABLE t TO u", reads: together(mysqlFamily, []string{platform.ClickHouse})},
 	{sql: "RENAME TABLE t TO u, v TO w", reads: together(mysqlFamily, []string{platform.ClickHouse})},
+	{sql: "RENAME TABLES t TO u, v TO w", reads: mysqlFamily},
+	{sql: "DROP TABLES t", reads: mysqlFamily},
+	{sql: "DROP TABLES IF EXISTS t, u CASCADE", reads: mysqlFamily},
 	{sql: "REPLACE INTO t (id) VALUES (1)", reads: together(mysqlFamily, []string{platform.SQLite})},
 	{sql: "UPSERT INTO t (id) VALUES (1)", reads: []string{platform.CockroachDB}},
 	{sql: "CREATE INDEX i ON t (a) STORING (b)", reads: []string{platform.CockroachDB}},
@@ -241,6 +244,10 @@ func TestParser_ADropBuildsItsNodes(t *testing.T) {
 		{
 			name: "T-SQL's short spelling of a procedure", sql: "DROP PROC p;", dialect: platform.SQLServer,
 			want: []ast.Node{&ast.DropFunctionNode{Name: "p", Kind: string(ast.RoutineKindProcedure)}},
+		},
+		{
+			name: "the plural of DROP TABLE", sql: "DROP TABLES a, b;", dialect: platform.MySQL,
+			want: []ast.Node{ast.NewDropTable("a").SetNames([]string{"a", "b"})},
 		},
 		{
 			name: "renames, in order", sql: "RENAME TABLE a TO b, b TO c;", dialect: platform.MySQL,

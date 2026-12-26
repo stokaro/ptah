@@ -132,6 +132,47 @@ func TestControls_FailurePath(t *testing.T) {
 	}
 }
 
+// A compound statement MariaDB runs outside a routine controls transaction
+// state when a statement in it does.
+func TestControls_CompoundStatement_HappyPath(t *testing.T) {
+	for _, statement := range []string{
+		"BEGIN NOT ATOMIC INSERT INTO a VALUES (1); COMMIT; END",
+		"BEGIN NOT ATOMIC START TRANSACTION; END",
+		"BEGIN NOT ATOMIC SET autocommit = 0; END",
+		"IF 1 THEN ROLLBACK; END IF",
+		"IF 1 THEN SELECT 1; ELSE SET SESSION TRANSACTION READ ONLY; END IF",
+		"WHILE 1 DO COMMIT; END WHILE",
+		"REPEAT SAVEPOINT s; UNTIL 1 END REPEAT",
+		"BEGIN",
+		"BEGIN WORK",
+	} {
+		t.Run(statement, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(txcontrol.Controls(statement, "mariadb"), qt.IsTrue)
+		})
+	}
+}
+
+// The BEGIN and the END of a compound statement are a block's, and a word of a
+// statement in it is not one of its first words. MySQL runs no compound
+// statement outside a routine, so a BEGIN there opens a transaction whatever
+// follows it.
+func TestControls_CompoundStatement_FailurePath(t *testing.T) {
+	for _, statement := range []string{
+		"BEGIN NOT ATOMIC DROP TABLE a; END",
+		"BEGIN NOT ATOMIC BEGIN NOT ATOMIC SELECT 1; END; SET autocommits = 'autocommit'; END",
+		"IF 1 THEN SELECT rollback FROM a; END IF",
+		"FOR i IN 1..2 DO INSERT INTO a VALUES ('COMMIT'); END FOR",
+	} {
+		t.Run(statement, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(txcontrol.Controls(statement, "mariadb"), qt.IsFalse)
+		})
+	}
+	c := qt.New(t)
+	c.Assert(txcontrol.Controls("BEGIN NOT ATOMIC DROP TABLE a; END", "mysql"), qt.IsTrue)
+}
+
 // TestUnreadDynamicSQL_HappyPath names the construct through which an Oracle
 // anonymous block runs SQL text that is computed when the block runs, so
 // whether it commits cannot be read from the migration.

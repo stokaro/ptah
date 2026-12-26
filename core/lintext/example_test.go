@@ -132,3 +132,16 @@ func ExampleValidateSplit() {
 	// <nil>
 	// invalid lint contract value: statement 0 of 1.up.sql judges impact "additive", which is not "behavioral" or "destructive"
 }
+
+// ExampleStatement_RunsWith asks which of three statements that create or drop
+// a table surely ran before another one. The IF of `IF 1 = 1 BEGIN CREATE TABLE
+// a (id int) DROP TABLE a END DROP TABLE a` holds the first two in one branch,
+// and the last statement runs whether or not that branch does.
+func ExampleStatement_RunsWith() {
+	create := lintext.Statement{SQL: "CREATE TABLE a (id int)", Branches: []lintext.Branch{{ID: 1}}}
+	inBranch := lintext.Statement{SQL: "DROP TABLE a", Branches: []lintext.Branch{{ID: 1}}}
+	behind := lintext.Statement{SQL: "DROP TABLE a"}
+
+	fmt.Println(create.RunsWith(inBranch), create.RunsWith(behind), behind.RunsWith(create))
+	// Output: true false true
+}

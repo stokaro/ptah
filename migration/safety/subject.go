@@ -7,6 +7,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
+	"ptah.run/internal/lintkit"
 	"ptah.run/internal/lintscan"
 )
 
@@ -339,7 +340,7 @@ func (w subjectWords) clauseHead(index int) string {
 			head = append(head, name)
 			continue
 		}
-		if !identifierPart(word) || w.doubleQuotedStrings && source[0] == '"' {
+		if !lintkit.NamePart(word) || w.doubleQuotedStrings && source[0] == '"' {
 			break
 		}
 		if source[0] == '"' || source[0] == '`' {
@@ -567,7 +568,7 @@ func (w subjectWords) namePart(index int) (string, int, bool) {
 		quote := word[:1]
 		return strings.ReplaceAll(word[1:len(word)-1], quote+quote, quote), index + 1, true
 	}
-	if !identifierPart(w.upper[index]) {
+	if !lintkit.NamePart(w.upper[index]) {
 		return "", index, false
 	}
 	return word, index + 1, true

@@ -46,7 +46,7 @@ func TestAssess_RatesAnOwnerChange(t *testing.T) {
 		{name: "a view given back to its owner", node: restored, want: verdict{safety.Warning, restoreOwnerReason}},
 		{name: "a materialized view given back to its owner", node: restoredMaterialized, want: verdict{safety.Warning, restoreOwnerReason}},
 		{name: "a new view without one", node: ast.NewCreateView("active_users").SetBody("SELECT 1"),
-			want: verdict{safety.Safe, "does not remove data or tighten constraints"}},
+			want: verdict{safety.Safe, "nothing Ptah reads in the statement removes data or tightens a constraint"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -70,7 +70,7 @@ func TestAssessSQL_RatesAnOwnerChange(t *testing.T) {
 		{statement: `ALTER VIEW "active_users" OWNER TO "reporting"`, want: verdict{safety.Warning, ownerReason}},
 		{statement: `alter materialized view "public"."daily" owner to "Report Owner"`, want: verdict{safety.Warning, ownerReason}},
 		{statement: `ALTER TABLE "users" OWNER TO "app"`, want: verdict{safety.Warning, ownerReason}},
-		{statement: `CREATE VIEW "owner_to" AS SELECT 1`, want: verdict{safety.Safe, "does not remove data or tighten constraints"}},
+		{statement: `CREATE VIEW "owner_to" AS SELECT 1`, want: verdict{safety.Safe, "nothing Ptah reads in the statement removes data or tightens a constraint"}},
 	}
 	runtime := must.Must(builtin.New())
 
@@ -118,7 +118,7 @@ func TestAssessRendered_RatesAnOwnerChange(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(verdicts(assessments), qt.DeepEquals, []verdict{
-				{safety.Safe, "does not remove data or tighten constraints"},
+				{safety.Safe, "nothing Ptah reads in the statement removes data or tightens a constraint"},
 				{safety.Warning, test.want},
 			})
 		})
@@ -162,7 +162,7 @@ func TestRestoredOwnerReason(t *testing.T) {
 	}{
 		{name: "a change of owner", reason: ownerReason, want: restoreOwnerReason},
 		{name: "an owner given back", reason: restoreOwnerReason, want: restoreOwnerReason},
-		{name: "another reason", reason: "does not remove data or tighten constraints", want: "does not remove data or tighten constraints"},
+		{name: "another reason", reason: "nothing Ptah reads in the statement removes data or tightens a constraint", want: "nothing Ptah reads in the statement removes data or tightens a constraint"},
 		{name: "no reason", reason: "", want: ""},
 	}
 	for _, test := range tests {

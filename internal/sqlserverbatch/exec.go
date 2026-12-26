@@ -8,40 +8,69 @@ import (
 )
 
 // ExecText returns the text an EXEC statement runs when the statement writes
-// that text as one string literal, with or without the N in front of it:
+// that text as string literals, with or without the N in front of each:
 //
 //	EXEC ('...')
-//	EXECUTE (N'...')
+//	EXECUTE (N'...' + '...')
+//	EXEC ('...') AS USER = 'app'
 //	EXEC sp_executesql N'...'
 //	EXEC sys.sp_executesql @stmt = N'...', N'@p int', @p = 1
 //	EXEC [sp_executesql] N'...'
+//	sp_executesql N'...'
 //
-// The text is the literal's value, each doubled quote read as one. ok is false
-// for every other statement, and for an EXEC whose text the server computes
-// when it runs it: a variable, a concatenation, a function call, or an EXEC
-// that sends the text to a linked server with AT. Nothing that reads the
-// migration file sees that text, so no judge of what the file runs reads it.
+// The last form opens its batch, where the server needs no EXEC. The text is the
+// value of the literals, each doubled quote read as one. ok is false for every
+// other statement, and for an EXEC whose text the server computes when it runs
+// it, from a variable, or sends to a linked server with AT. [ExecDatabase] names
+// the database the text runs in where that is another one. [ExecUnread] says why
+// nothing that reads the migration file sees that text whole.
 func ExecText(statement string) (text string, ok bool) {
 	literal, ok := ExecLiteral(statement)
 	return literal.Text, ok
 }
 
-// Literal is the string literal an EXEC runs ([ExecLiteral]): its value, and
-// where the value stands in the statement.
+// Literal is the text the string literals of an EXEC spell ([ExecLiteral]),
+// and where it stands in the statement.
 type Literal struct {
-	// Text is the literal's value, each doubled quote read as one.
+	// Text is the value of the literals in their order, each doubled quote
+	// read as one.
 	Text string
-	// Start and End are the byte range of the value in the statement, inside
-	// the quotes, doubled quotes included.
-	Start, End int
+	// parts are the literals of the text.
+	parts []literalPart
 }
 
-// Offset returns the byte offset in the statement of offset i of l.Text.
-// Each doubled quote before i is two bytes of the statement and one of the
-// text, so the two offsets part where the literal holds one.
-func (l Literal) Offset(i int) int {
-	at := l.Start
-	for read := 0; read < i && at < l.End; read++ {
+// literalPart is one string literal of a [Literal].
+type literalPart struct {
+	// text is where the literal's value starts in the text.
+	text int
+	// start and end are the byte range of the value in the statement, inside
+	// the quotes, doubled quotes included.
+	start, end int
+}
+
+// Range returns the byte range of the statement that holds the bytes of l.Text
+// from start to end, of which there is at least one. A range that spans two
+// literals takes in what joins them.
+func (l Literal) Range(start, end int) (from, to int) {
+	last := l.offset(end - 1)
+	if l.Text[end-1] == '\'' {
+		last++
+	}
+	return l.offset(start), last + 1
+}
+
+// offset returns the byte offset in the statement of byte i of l.Text. Each
+// doubled quote before i is two bytes of the statement and one of the text, so
+// the two offsets part where a literal holds one.
+func (l Literal) offset(i int) int {
+	part := l.parts[0]
+	for _, next := range l.parts[1:] {
+		if next.text <= i {
+			part = next
+		}
+	}
+	at := part.start
+	for read := part.text; read < i && at < part.end; read++ {
 		if l.Text[read] == '\'' {
 			at++
 		}
@@ -50,72 +79,198 @@ func (l Literal) Offset(i int) int {
 	return at
 }
 
-// ExecLiteral is [ExecText] that also says where the literal stands in
+// ExecLiteral is [ExecText] that also says where the text stands in
 // statement, so a reader that reports positions can report the statements
-// the literal holds at their place in the file.
+// the text holds at their place in the file.
 func ExecLiteral(statement string) (Literal, bool) {
+	exec, ok := readExec(statement)
+	if !ok || exec.remote || exec.computed {
+		return Literal{}, false
+	}
+	return exec.literal, true
+}
+
+// ExecUnread reports an EXEC that runs a text the statement does not write
+// whole: one a variable is a part of, or one sent to a linked server with AT.
+// text is what its literals spell, with an underscore for each variable, and
+// empty for a text another server runs. ok is false for any other statement,
+// an EXEC of a procedure among them.
+func ExecUnread(statement string) (text string, ok bool) {
+	exec, ok := readExec(statement)
+	switch {
+	case !ok || !exec.remote && !exec.computed:
+		return "", false
+	case exec.remote:
+		return "", true
+	default:
+		return exec.literal.Text, true
+	}
+}
+
+// ExecDatabase is the server and the database an EXEC of a text runs it in, as
+// the statement writes them. Each is empty where the statement names none, and
+// with both empty the text runs in the database of the session. sp_executesql
+// runs where the name in front of it says, as in
+//
+//	EXEC other.sys.sp_executesql N'...'
+//	EXEC other..sp_executesql N'...'
+//	EXEC srv.other.sys.sp_executesql N'...'
+//
+// The server may be the one that runs the statement, under a name of its own.
+func ExecDatabase(statement string) (server, database string) {
+	exec, _ := readExec(statement)
+	return exec.server, exec.database
+}
+
+// execution is the text an EXEC runs.
+type execution struct {
+	// literal is what the literals of the text spell, with an underscore for
+	// each variable among them, and computed says it has one.
+	literal  Literal
+	computed bool
+	// remote says an AT names the linked server that runs the text.
+	remote bool
+	// server and database are those in front of sp_executesql, as written.
+	server, database string
+}
+
+// readExec reads an EXEC that runs a text: one with the text in parentheses,
+// and sp_executesql, which may open its batch with no EXEC.
+func readExec(statement string) (execution, bool) {
 	trimmed := strings.TrimSpace(statement)
 	lead := len(statement) - len(strings.TrimLeftFunc(statement, unicode.IsSpace))
 	p, err := newParser(trimmed)
 	if err != nil {
-		return Literal{}, false
+		return execution{}, false
 	}
 	end := len(p.tokens)
 	if end > 0 && p.tokens[end-1].Type == lexer.TokenSemicolon {
 		end--
 	}
-	if word := p.keyword(0); word != "EXEC" && word != "EXECUTE" {
-		return Literal{}, false
+	first := 0
+	if word := p.keyword(0); word == "EXEC" || word == "EXECUTE" {
+		first = 1
 	}
-	if p.op(1, "(") {
-		literal, next, ok := p.literal(2)
-		if !ok || !p.op(next, ")") || next+1 != end {
-			return Literal{}, false
-		}
-		return literal.shift(lead), true
+	if first == 1 && p.op(first, "(") {
+		return p.execParenthesized(lead, end)
 	}
-	name := p.afterName(1)
-	if name == 1 || !strings.EqualFold(strings.TrimSuffix(strings.TrimPrefix(p.tokens[name-1].Value, "["), "]"), "sp_executesql") {
-		return Literal{}, false
+	// The status of the procedure may be stored: EXEC @rc = sp_executesql ...
+	if p.variable(first) && p.op(first+1, "=") {
+		first += 2
 	}
-	first := name
+	name := p.afterName(first)
+	if name == first {
+		return execution{}, false
+	}
+	server, database, procedure := p.procedureName(first, name)
+	if !strings.EqualFold(strings.Trim(procedure, `[]"`), "sp_executesql") {
+		return execution{}, false
+	}
+	first = name
 	if first < end && strings.EqualFold(p.tokens[first].Value, "@stmt") && p.op(first+1, "=") {
 		first += 2
 	}
-	literal, next, ok := p.literal(first)
-	if !ok || next != end && !p.op(next, ",") {
-		return Literal{}, false
+	// The argument of a procedure is one value, never a concatenation.
+	exec, next, ok := p.execText(first, lead)
+	exec.server, exec.database = server, database
+	return exec, ok && (next == end || p.op(next, ",")) && next <= first+2
+}
+
+// procedureName splits the name whose tokens stand from first to end into its
+// parts, as written. A part the name leaves out is empty.
+func (p *parser) procedureName(first, end int) (server, database, procedure string) {
+	parts := []string{"", "", "", ""}
+	for index := first; index < end; index++ {
+		if p.op(index, ".") {
+			parts = append(parts, "")
+			continue
+		}
+		parts[len(parts)-1] = p.tokens[index].Value
 	}
-	return literal.shift(lead), true
+	parts = parts[len(parts)-4:]
+	return parts[0], parts[1], parts[3]
 }
 
-// shift moves l's range by offset bytes, from the trimmed statement the
-// parser read to the statement as given.
-func (l Literal) shift(offset int) Literal {
-	l.Start += offset
-	l.End += offset
-	return l
+// execParenthesized reads the EXEC ( text ) whose words end at end.
+func (p *parser) execParenthesized(lead, end int) (execution, bool) {
+	exec, next, ok := p.execText(2, lead)
+	if !ok {
+		return execution{}, false
+	}
+	// Arguments for the text's parameter markers may follow it.
+	if p.op(next, ",") {
+		next = p.closingParenthesis(1)
+	}
+	if next < 0 || !p.op(next, ")") {
+		return execution{}, false
+	}
+	exec.remote, ok = p.execOptions(next+1, end)
+	return exec, ok
 }
 
-// literal reads the string literal at index, with the N that may stand
-// against its opening quote, and returns it and the index after it.
-func (p *parser) literal(index int) (Literal, int, bool) {
+// execOptions reads what may stand between the parenthesis that closes the
+// text of an EXEC and the statement's end: AS and the user or the login that
+// runs it, or AT and the linked server that does. ok is false where anything
+// else stands there.
+func (p *parser) execOptions(index, end int) (remote, ok bool) {
+	switch {
+	case index == end:
+		return false, true
+	case p.keyword(index) == "AS":
+		return false, true
+	case p.keyword(index) == "AT":
+		return true, true
+	default:
+		return false, false
+	}
+}
+
+// execText reads the text of an EXEC at index, string literals and variables
+// joined with +, and returns it and the index after it. Its positions count
+// from lead bytes before the text the parser read.
+func (p *parser) execText(index, lead int) (execution, int, bool) {
+	var exec execution
+	for {
+		if literal, next, ok := p.literal(index); ok {
+			part := literalPart{text: len(exec.literal.Text), start: lead + literal.Start + 1, end: lead + literal.End - 1}
+			exec.literal.parts = append(exec.literal.parts, part)
+			exec.literal.Text += strings.ReplaceAll(literal.Value[1:len(literal.Value)-1], "''", "'")
+			index = next
+		} else {
+			if !p.variable(index) {
+				return execution{}, 0, false
+			}
+			exec.literal.Text += "_"
+			exec.computed = true
+			index++
+		}
+		if !p.op(index, "+") {
+			return exec, index, true
+		}
+		index++
+	}
+}
+
+// variable reports whether a variable stands at index.
+func (p *parser) variable(index int) bool {
+	return index < len(p.tokens) && strings.HasPrefix(p.tokens[index].Value, "@")
+}
+
+// literal returns the token of the string literal at index, past the N that
+// may stand against its opening quote, and the index after it.
+func (p *parser) literal(index int) (lexer.Token, int, bool) {
 	if index < len(p.tokens) && strings.EqualFold(p.tokens[index].Value, "N") && index+1 < len(p.tokens) &&
 		p.tokens[index+1].Start == p.tokens[index].End {
 		index++
 	}
 	if index >= len(p.tokens) {
-		return Literal{}, 0, false
+		return lexer.Token{}, 0, false
 	}
 	tok := p.tokens[index]
 	if tok.Type != lexer.TokenString || len(tok.Value) < 2 || tok.Value[0] != '\'' || tok.Value[len(tok.Value)-1] != '\'' {
-		return Literal{}, 0, false
+		return lexer.Token{}, 0, false
 	}
-	return Literal{
-		Text:  strings.ReplaceAll(tok.Value[1:len(tok.Value)-1], "''", "'"),
-		Start: tok.Start + 1,
-		End:   tok.End - 1,
-	}, index + 1, true
+	return tok, index + 1, true
 }
 
 // CalledProcedure returns the name of the procedure that text, one batch, calls
