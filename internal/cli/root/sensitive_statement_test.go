@@ -56,3 +56,25 @@ func TestMigrations_HideASensitiveStatement(t *testing.T) {
 		})
 	}
 }
+
+// A rollback body marks its own statements, and the dirty revision it leaves
+// shows them as the run did.
+func TestMigrationsDown_HidesASensitiveStatement(t *testing.T) {
+	c := qt.New(t)
+	project := newReportProject(c, map[string]string{
+		"0000000001_a.up.sql": "CREATE TABLE vault (word TEXT, n INTEGER CHECK (n > 0));\n",
+		"0000000001_a.down.sql": "-- +ptah no_transaction\nINSERT INTO vault VALUES ('kept', 3);\n" +
+			"-- atlas:sensitive\nINSERT INTO vault VALUES ('q7 " + addressWord + "', 0);\n",
+	})
+	c.Assert(runReport(c, project.args("up")...).code, qt.Equals, 0)
+
+	down := runReport(c, project.args("down", "--target", "0", "--confirm", "--json")...)
+	status := runReport(c, project.args("status", "--json")...)
+
+	c.Assert(down.code, qt.Equals, 2)
+	for _, run := range []reportRun{down, status} {
+		run.assertHidden(c)
+		c.Assert(run.stdout, qt.Contains, `"error_stmt": "INSERT INTO vault VALUES (***)"`)
+		c.Assert(run.stdout, qt.Contains, "CHECK constraint failed: n ")
+	}
+}
