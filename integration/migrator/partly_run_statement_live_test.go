@@ -3,6 +3,7 @@
 package migrator_test
 
 import (
+	"slices"
 	"strconv"
 	"testing"
 	"testing/fstest"
@@ -19,6 +20,26 @@ import (
 
 // clickHouseLedger creates the table the inserts of a test write into.
 const clickHouseLedger = "CREATE TABLE ledger (amount Int32, CONSTRAINT small CHECK amount < 10) ENGINE = MergeTree ORDER BY tuple()"
+
+// clickHouseDictionary creates a dictionary over table, which has the columns
+// id and total and no amount, or does not exist. The dictionary reads its source
+// when the first row asks it for a key, and the server analyzes the query of the
+// source then.
+func clickHouseDictionary(table string) []string {
+	return []string{
+		"ALTER TABLE ledger DROP CONSTRAINT small",
+		"CREATE TABLE source (id UInt64, total Int32) ENGINE = MergeTree ORDER BY id",
+		"CREATE DICTIONARY names (id UInt64, amount Int32) PRIMARY KEY id " +
+			"SOURCE(CLICKHOUSE(USER 'ptah_user' PASSWORD 'ptah_password' TABLE '" + table + "')) LAYOUT(FLAT()) LIFETIME(0)",
+	}
+}
+
+const (
+	clickHouseSmallBlocks = " SETTINGS max_block_size = 1000, min_insert_block_size_rows = 1000, min_insert_block_size_bytes = 1, max_threads = 1"
+	// clickHouseLateLookup asks the dictionary in its last ten rows.
+	clickHouseLateLookup = "INSERT INTO ledger SELECT if(number < 10000, 1, dictGet(currentDatabase() || '.names', 'amount', number)) " +
+		"FROM numbers(10010)" + clickHouseSmallBlocks
+)
 
 // An INSERT that wrote some of its rows, or whose view failed after it wrote
 // them, has an unknown outcome although the server answered it.
@@ -48,6 +69,29 @@ func TestMigrateUpKeepsAPartlyWrittenInsertUnknownLive(t *testing.T) {
 			insert:  "INSERT INTO ledger SELECT 1",
 			written: 1,
 			answer:  "names",
+		},
+		{
+			name:    "a dictionary of a missing table",
+			before:  clickHouseDictionary("missing"),
+			insert:  clickHouseLateLookup,
+			written: 9000,
+			answer:  "UNKNOWN_TABLE|Unknown table",
+		},
+		{
+			name:    "a dictionary of a missing column",
+			before:  clickHouseDictionary("source"),
+			insert:  clickHouseLateLookup,
+			written: 9000,
+			answer:  "UNKNOWN_IDENTIFIER|Unknown expression|Missing columns",
+		},
+		{
+			name: "a constraint that asks a dictionary of a missing table",
+			before: slices.Concat(clickHouseDictionary("missing"), []string{
+				"ALTER TABLE ledger ADD CONSTRAINT known CHECK if(amount < 10000, 1, dictHas(currentDatabase() || '.names', toUInt64(amount)))",
+			}),
+			insert:  "INSERT INTO ledger SELECT number FROM numbers(10010)" + clickHouseSmallBlocks,
+			written: 9000,
+			answer:  "UNKNOWN_TABLE|Unknown table",
 		},
 	}
 	for _, test := range tests {
@@ -81,6 +125,42 @@ func TestMigrateUpKeepsAPartlyWrittenInsertUnknownLive(t *testing.T) {
 	}
 }
 
+// A row that another tool or another version of Ptah wrote holds the server's
+// error alone. It does not say that some rows of the INSERT stayed, so the
+// retry does not run the statement again.
+func TestMigrateUpAsksAboutAnInsertWithoutANoteLive(t *testing.T) {
+	tests := []struct{ name, recorded string }{
+		{name: "a broken constraint", recorded: "code: 469, message: Constraint small for table ledger is violated"},
+		{name: "a stopped query", recorded: "code: 394, message: Query was cancelled"},
+	}
+	for _, test := range tests {
+		for _, format := range []migrator.RevisionTableFormat{migrator.RevisionTableFormatPtah, migrator.RevisionTableFormatAtlas} {
+			t.Run(test.name+"/"+string(format), func(t *testing.T) {
+				c := qt.New(t)
+				r := newRepeatableEngineTarget(c, t, repeatableClickHouse)
+				r.exec(c, clickHouseLedger)
+				mig := r.migrator(c, fstest.MapFS{
+					"0000000001_rows.up.sql": {Data: []byte("INSERT INTO ledger VALUES (1);\nINSERT INTO ledger SELECT toInt32(number) " +
+						"FROM numbers(12) SETTINGS max_block_size = 1, min_insert_block_size_rows = 1, min_insert_block_size_bytes = 1, " +
+						"max_threads = 1;\n")},
+					"0000000001_rows.down.sql": {Data: []byte("TRUNCATE TABLE ledger;\n")},
+				}).WithRevisionTableFormat(format)
+				c.Assert(mig.MigrateUp(c.Context()), qt.IsNotNil)
+				written := r.count(c, "SELECT toInt64(count()) FROM ledger")
+				c.Assert(written, qt.Not(qt.Equals), 1)
+				r.exec(c, "ALTER TABLE "+mig.MigrationsTableIdentifier()+" UPDATE error = '"+test.recorded+
+					"' WHERE error != '' SETTINGS mutations_sync = 1", "ALTER TABLE ledger DROP CONSTRAINT small")
+
+				refused := mig.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
+
+				c.Assert(refused, qt.ErrorMatches, `(?s).*cannot resume automatically: .* the revision does not say what the database `+
+					`kept[,;] .* if it kept nothing of statement 2 and of the ones after it, use .*--resume-from 2.*`)
+				c.Assert(r.count(c, "SELECT toInt64(count()) FROM ledger"), qt.Equals, written)
+			})
+		}
+	}
+}
+
 // An INSERT that the server refused before it wrote a row is a failed
 // statement, and the retry runs it.
 func TestMigrateUpRetriesARefusedInsertLive(t *testing.T) {
@@ -105,6 +185,11 @@ func TestMigrateUpRetriesARefusedInsertLive(t *testing.T) {
 		{name: "a wrong argument", insert: "INSERT INTO ledger SELECT dateDiff('nounit', now(), now())"},
 		{name: "a subquery of several rows", insert: "INSERT INTO ledger SELECT (SELECT number FROM numbers(3))"},
 		{name: "a condition of another type", insert: "INSERT INTO ledger SELECT 1 WHERE 'a'"},
+		{name: "a UNION ALL of other columns", insert: "INSERT INTO ledger SELECT 1 UNION ALL SELECT 1, 2"},
+		{name: "an alias that is used twice", insert: "INSERT INTO ledger SELECT a FROM (SELECT number AS a, number + 1 AS a FROM numbers(3))"},
+		{name: "FINAL on a table without it", insert: "INSERT INTO ledger SELECT toInt32(kind) FROM remembered FINAL"},
+		{name: "SAMPLE on a table without it", insert: "INSERT INTO ledger SELECT amount FROM ledger SAMPLE 0.5"},
+		{name: "an ASOF JOIN without its condition", insert: "INSERT INTO ledger SELECT a.amount FROM ledger AS a ASOF JOIN ledger AS b ON a.amount = b.amount"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -112,6 +197,7 @@ func TestMigrateUpRetriesARefusedInsertLive(t *testing.T) {
 			r := newRepeatableEngineTarget(c, t, repeatableClickHouse)
 			r.exec(c, clickHouseLedger)
 			r.exec(c, "CREATE TABLE kinds (kind Enum8('a' = 1)) ENGINE = MergeTree ORDER BY tuple()")
+			r.exec(c, "CREATE TABLE remembered (kind Int32) ENGINE = Memory")
 			mig := r.migrator(c, fstest.MapFS{
 				"0000000001_rows.up.sql":   {Data: []byte("CREATE TABLE first (id Int32) ENGINE = Memory;\n" + test.insert + ";\n")},
 				"0000000001_rows.down.sql": {Data: []byte("DROP TABLE first;\n")},

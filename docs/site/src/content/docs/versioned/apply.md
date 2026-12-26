@@ -1143,7 +1143,9 @@ and pipelines share a directory:
   changed or unverifiable committed-prefix metadata, an edit that changed the
   file's statement count, or a dirty row for a migration whose file was rebased
   away. Legacy dirty rows without prefix metadata may resume only while their
-  full-file checksum still matches. Repairing an incomplete up row without
+  full-file checksum still matches. Over a corrected file the refusal names a
+  `repair --resume-from` with `--force`, which runs the rest of the file.
+  Repairing an incomplete up row without
   running its missing SQL requires `--force` after manual reconciliation.
 - **Version bound** (`--to-version`): apply pending migrations up to and
   including one exact version, and stop there. An approved plan names the
@@ -1585,9 +1587,11 @@ A ClickHouse `INSERT` that failed can leave rows behind, because the server
 writes them in blocks and runs the views over the table after each block. Ptah
 records a failed statement only where the error proves that no row was written:
 the text has a syntax error, the table does not exist, or, for a MergeTree or
-Memory table with no view over it, the server refused the query before it ran
-it, or a value that stands in the text. After any other error of an `INSERT` the
-outcome is unknown. The same rule holds for these ClickHouse statements:
+Memory table with no view over it, the server refused the query before it wrote
+a row, or a value that stands in the text. A code alone does not prove that: a
+query that reads a dictionary can fail with `UNKNOWN_TABLE` after some blocks,
+and the text then says `while executing`. After any other error of an `INSERT`
+the outcome is unknown. The same rule holds for these ClickHouse statements:
 
 - an `ALTER TABLE` that attaches a partition of another table, or updates rows,
   beside another command: the server can run one command before it refuses the

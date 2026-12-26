@@ -21,25 +21,28 @@ import (
 // Measured on 26.12: an INSERT ... SELECT in blocks of one row that broke a
 // constraint (469) kept the rows before it, and an INSERT into a table whose
 // view joins a dropped table (60), or reads a dropped column (47), kept its
-// rows. The same codes about the statement's own names came before any row.
+// rows. So did an INSERT whose later rows load a dictionary with one of these
+// mistakes in its source. The same codes about the statement's own names came
+// before any row.
 type partialWrites struct{}
 
 // refusedNames are the codes with which the server refuses a statement for
-// what it names, before it writes a row: 16 (NO_SUCH_COLUMN_IN_TABLE), 20
-// (NUMBER_OF_COLUMNS_DOESNT_MATCH), 42 (NUMBER_OF_ARGUMENTS_DOESNT_MATCH), 46
-// (UNKNOWN_FUNCTION), 47 (UNKNOWN_IDENTIFIER), 50 (UNKNOWN_TYPE), 60
+// what it names, before it runs a function of it: 16
+// (NO_SUCH_COLUMN_IN_TABLE), 20 (NUMBER_OF_COLUMNS_DOESNT_MATCH), 42
+// (NUMBER_OF_ARGUMENTS_DOESNT_MATCH), 46 (UNKNOWN_FUNCTION), 47 (UNKNOWN_IDENTIFIER), 50 (UNKNOWN_TYPE), 60
 // (UNKNOWN_TABLE), 62 (SYNTAX_ERROR), 81 (UNKNOWN_DATABASE), 115
 // (UNKNOWN_SETTING), 184 (ILLEGAL_AGGREGATION), 215 (NOT_AN_AGGREGATE) and 497
 // (ACCESS_DENIED).
 var refusedNames = []int32{16, 20, 42, 46, 47, 50, 60, 62, 81, 115, 184, 215, 497}
 
-// refusedQueries are the codes with which the server refuses the query of an
-// INSERT while it analyzes it, and which a function can also give for a value
-// it computes later: 36 (BAD_ARGUMENTS), 44 (ILLEGAL_COLUMN), 48
+// refusedQueries are more codes with which the server refuses the query of an
+// INSERT while it analyzes it: 36 (BAD_ARGUMENTS), 44 (ILLEGAL_COLUMN), 48
 // (NOT_IMPLEMENTED), 59 (ILLEGAL_TYPE_OF_COLUMN_FOR_FILTER), 107
-// (FILE_DOESNT_EXIST), 125 (INCORRECT_RESULT_OF_SCALAR_SUBQUERY) and 386
-// (NO_COMMON_TYPE). The text of a later error says what was executing.
-var refusedQueries = []int32{36, 44, 48, 59, 107, 125, 386}
+// (FILE_DOESNT_EXIST), 125 (INCORRECT_RESULT_OF_SCALAR_SUBQUERY), 141
+// (SAMPLING_NOT_SUPPORTED), 179 (MULTIPLE_EXPRESSIONS_FOR_ALIAS), 181
+// (ILLEGAL_FINAL), 258 (UNION_ALL_RESULT_STRUCTURES_MISMATCH), 386
+// (NO_COMMON_TYPE) and 403 (INVALID_JOIN_ON_EXPRESSION).
+var refusedQueries = []int32{36, 44, 48, 59, 107, 125, 141, 179, 181, 258, 386, 403}
 
 // refusedConversions are the codes of a value that does not fit its type, which
 // can come from the analysis as well as from a row: 6 (CANNOT_PARSE_TEXT), 43
@@ -81,10 +84,29 @@ WHERE name = ? AND (is_temporary OR database = if(? = '', currentDatabase(), ?))
 ORDER BY is_temporary DESC
 LIMIT 1`
 
-// MayHaveKeptRows answers for the statements that can keep a part of their work
-// and repeat it on a second run: an INSERT, an ALTER that updates or attaches
-// rows ([readAlter]), a CREATE that fills what it creates ([readFilledTable]), and a
+// KeepsPart names the statements that can keep a part of their work and repeat
+// it on a second run: an INSERT, an ALTER that updates or attaches rows
+// ([readAlter]), a CREATE that fills what it creates ([readFilledTable]), and a
 // RESTORE into tables that have rows. EXECUTE AS can stand before any of them.
+func (partialWrites) KeepsPart(tokens []lexer.Token) bool {
+	tokens = withoutImpersonation(tokens)
+	if len(tokens) == 0 {
+		return false
+	}
+	_, insert := readInsert(tokens)
+	_, alter := readAlter(tokens)
+	_, created := readFilledTable(tokens)
+	return insert || alter || created || restoresIntoRows(tokens)
+}
+
+// restoresIntoRows reports a RESTORE that adds rows to tables that have some.
+func restoresIntoRows(tokens []lexer.Token) bool {
+	return startsWith(tokens, "RESTORE") &&
+		slices.ContainsFunc(tokens, func(token lexer.Token) bool { return token.MatchIdentifierValue("ALLOW_NON_EMPTY_TABLES") })
+}
+
+// MayHaveKeptRows answers for the statements that [partialWrites.KeepsPart]
+// names.
 //
 // An INSERT wrote nothing when the server refused its text, or when its table
 // does not exist. For a table that stores its own rows and has no view, it also
@@ -110,8 +132,7 @@ func (p partialWrites) MayHaveKeptRows(
 	if created, ok := readFilledTable(tokens); ok {
 		return p.leftTable(ctx, q, created, answer)
 	}
-	return tokens[0].MatchIdentifierValue("RESTORE") && answer.Code != syntaxError &&
-		slices.ContainsFunc(tokens, func(token lexer.Token) bool { return token.MatchIdentifierValue("ALLOW_NON_EMPTY_TABLES") })
+	return restoresIntoRows(tokens) && answer.Code != syntaxError
 }
 
 // insertKeptRows answers for an INSERT whose text has size bytes.
@@ -219,18 +240,25 @@ func fromAnotherServer(answer *clickhousedriver.Exception) bool {
 // refusedByAnalysis reports an error the server found in the query of an INSERT
 // before it ran the query.
 //
-// Measured on 26.12 and 24.10: an error of the query while it runs says "while
-// executing" and what, and a broken constraint (469) of the table does not, so
-// the text decides only for codes that are known to come from the analysis.
+// A function can give each of these codes for a row too: a dictionary reads its
+// source when the first row asks for a key, and the server analyzes the query
+// of the source then. The text of such an error says "while executing" and
+// what.
+//
+// Measured on 26.12 and 24.10 with an INSERT of 10010 rows in blocks of 1000,
+// whose last ten asked a dictionary with a mistake in its source for a key in
+// the SELECT list, in WHERE, in a CONSTRAINT or in a TTL: codes 47, 60, 141,
+// 181, 258 and 403 came with these words and up to 9000 rows stayed, and so did
+// 179 on 26.12. Without a dictionary, and for a dictionary that a JOIN or a
+// table function reads, the same codes came without the words and before the
+// first row. A broken constraint (469) of the table has no such words, so they
+// decide only for codes that are known to come from the analysis.
 func refusedByAnalysis(answer *clickhousedriver.Exception) bool {
-	if slices.Contains(refusedNames, answer.Code) {
-		return true
-	}
 	message := strings.ToLower(answer.Message)
 	if strings.Contains(message, "while executing") {
 		return false
 	}
-	return slices.Contains(refusedQueries, answer.Code) ||
+	return slices.Contains(refusedNames, answer.Code) || slices.Contains(refusedQueries, answer.Code) ||
 		slices.Contains(refusedConversions, answer.Code) &&
 			(strings.Contains(message, "in scope ") || strings.Contains(message, "while converting source column"))
 }

@@ -155,6 +155,14 @@ func TestPartialWrites_MayHaveKeptRows_QueryErrors(t *testing.T) {
 		{name: "a file that is missing later", code: 107, message: "File /x.csv doesn't exist: While executing File", want: true},
 		{name: "a function that is not implemented", code: 48, message: "not implemented"},
 		{name: "a subquery of two rows", code: 125, message: "Scalar subquery returned more than one row"},
+		{name: "a UNION ALL of other columns", code: 258, message: "Different number of columns in UNION ALL elements"},
+		{name: "an alias that is used twice", code: 179, message: "Multiple expressions a for alias a"},
+		{name: "a table without FINAL", code: 181, message: "Storage Memory doesn't support FINAL"},
+		{name: "a table without SAMPLE", code: 141, message: "Storage MergeTree doesn't support sampling"},
+		{name: "an ASOF JOIN without its condition", code: 403, message: "Missing ASOF inequality"},
+		{name: "a missing table that a row asks for", code: 60, message: "Unknown table src" + running, want: true},
+		{name: "a missing column that a row asks for", code: 47, message: "Unknown identifier v" + running, want: true},
+		{name: "a UNION ALL that a row asks for", code: 258, message: "Different number of columns" + running, want: true},
 		{name: "a constant that does not convert", code: 6, message: converting},
 		{name: "a row that does not convert", code: 6, message: converting + running, want: true},
 		{name: "a text that says neither", code: 6, message: "Cannot parse string 'x' as Int64", want: true},
@@ -173,6 +181,33 @@ func TestPartialWrites_MayHaveKeptRows_QueryErrors(t *testing.T) {
 				len(statement), &clickhousedriver.Exception{Code: test.code, Message: test.message})
 
 			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// The text alone says which statements can keep a part, whatever the failure.
+func TestPartialWrites_KeepsPart(t *testing.T) {
+	tests := []struct {
+		name      string
+		statement string
+		want      bool
+	}{
+		{name: "an INSERT", statement: "INSERT INTO t VALUES (1)", want: true},
+		{name: "an INSERT after WITH", statement: "WITH 1 AS x INSERT INTO t SELECT x", want: true},
+		{name: "an INSERT as another user", statement: "EXECUTE AS app INSERT INTO t SELECT 1", want: true},
+		{name: "two partitions", statement: "ALTER TABLE t ATTACH PARTITION 1 FROM a, ATTACH PARTITION 2 FROM b", want: true},
+		{name: "a filled table", statement: "CREATE TABLE t ENGINE = Memory AS SELECT 1", want: true},
+		{name: "a populated view", statement: "CREATE MATERIALIZED VIEW t ENGINE = Memory POPULATE AS SELECT 1", want: true},
+		{name: "a restore into tables with rows", statement: "RESTORE TABLE t FROM Disk('b', 'x') SETTINGS allow_non_empty_tables = 1", want: true},
+		{name: "a restore", statement: "RESTORE TABLE t FROM Disk('b', 'x')"},
+		{name: "a table", statement: "CREATE TABLE t (a Int32) ENGINE = Memory"},
+		{name: "a column", statement: "ALTER TABLE t ADD COLUMN b Int32"},
+		{name: "another user of the session", statement: "EXECUTE AS app"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(clickhouse.Services().PartialWrites.KeepsPart(significant(test.statement)), qt.Equals, test.want)
 		})
 	}
 }
