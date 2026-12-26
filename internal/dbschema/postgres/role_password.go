@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/rolepassword"
@@ -29,6 +30,10 @@ import (
 // a password variable anywhere but where CREATE ROLE or ALTER ROLE takes a
 // password: the value would reach something other than a password.
 var errPasswordReference = errors.New("a password variable is referred to outside the password of CREATE ROLE or ALTER ROLE")
+
+// errQuotedPasswordReference is the error a statement is refused with when it
+// quotes the reference where the password stands.
+var errQuotedPasswordReference = errors.New("a password variable is written in quotes")
 
 // passwordExpansion is a statement with the passwords it names written in,
 // and the values it wrote, so an error can be stripped of them.
@@ -79,10 +84,10 @@ func (e redactedPasswordError) RedactServerText(text string) string {
 // it names after PASSWORD in a CREATE or ALTER of a ROLE, USER or GROUP, read
 // through lookup, and returns statement unchanged when it names none. A
 // reference anywhere else, one outside the PTAH_SECRET_ prefix's exact
-// spelling, and a variable lookup does not find refuse the statement, naming
-// the variable and never a value.
+// spelling, one in quotes where the password stands, and a variable lookup does
+// not find refuse the statement, naming the variable and never a value.
 func expandPasswords(statement string, lookup func(string) (string, bool)) (passwordExpansion, error) {
-	if !strings.Contains(strings.ToUpper(statement), rolepassword.ReferencePrefix) {
+	if !strings.Contains(strings.ToUpper(statement), strings.TrimPrefix(rolepassword.ReferencePrefix, "$")) {
 		return passwordExpansion{text: statement}, nil
 	}
 	tokens := significantTokens(statement)
@@ -91,6 +96,10 @@ func expandPasswords(statement string, lookup func(string) (string, bool)) (pass
 	var values []string
 	last := 0
 	for i, token := range tokens {
+		if variable, quoted := quotedReference(token); quoted && positions[i] {
+			return passwordExpansion{}, fmt.Errorf("%w: %s at offset %d would set that text as the role's password; write PASSWORD $%s without quotes",
+				errQuotedPasswordReference, token.Value, token.Start, strings.ToUpper(variable))
+		}
 		variable, isReference := rolepassword.ReferenceVariable(token.Value)
 		if token.Type != lexer.TokenIdentifier || !isReference {
 			continue
@@ -121,6 +130,26 @@ func expandPasswords(statement string, lookup func(string) (string, bool)) (pass
 	b.WriteString(statement[last:])
 	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
 	return passwordExpansion{text: b.String(), values: values}, nil
+}
+
+// quotedReference returns the variable a string literal names when its whole
+// content is a password reference, in the braces of a shell or between spaces
+// too. The server reads such a literal as the
+// password itself, which anyone can build from the role's name. A SQL schema
+// file writes a reference in quotes, so its line lands in a migration easily.
+func quotedReference(token lexer.Token) (variable string, ok bool) {
+	if token.Type != lexer.TokenString {
+		return "", false
+	}
+	contents, ok := defaultlit.PostgreSQLString(token.Value)
+	if !ok {
+		return "", false
+	}
+	contents = strings.TrimSpace(contents)
+	if name, braced := strings.CutPrefix(contents, "${"); braced {
+		contents = "$" + strings.TrimSuffix(name, "}")
+	}
+	return rolepassword.ReferenceVariable(contents)
 }
 
 // passwordLiteral writes value as an escape string literal, E'...', whose

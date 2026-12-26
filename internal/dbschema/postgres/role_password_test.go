@@ -65,6 +65,10 @@ func TestWriterSendsTheDeclaredPassword_HappyPath(t *testing.T) {
 			want: `ALTER USER ops PASSWORD E'from-env';`},
 		{name: "a statement that names no password is sent as written", statement: "SELECT '$PTAH_SECRET_PASSWORD_APP';",
 			want: "SELECT '$PTAH_SECRET_PASSWORD_APP';"},
+		{name: "a quoted reference that is no password", statement: "COMMENT ON ROLE app IS '$PTAH_SECRET_PASSWORD_APP';",
+			want: "COMMENT ON ROLE app IS '$PTAH_SECRET_PASSWORD_APP';"},
+		{name: "a password that holds a reference and more", statement: "ALTER ROLE app PASSWORD 'x$PTAH_SECRET_PASSWORD_APP';",
+			want: "ALTER ROLE app PASSWORD 'x$PTAH_SECRET_PASSWORD_APP';"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -76,6 +80,49 @@ func TestWriterSendsTheDeclaredPassword_HappyPath(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(runner.sent, qt.DeepEquals, []string{tc.want})
+		})
+	}
+}
+
+// A quoted reference is the password itself to the server, and anyone who knows
+// the role's name can write it. It is refused in every spelling of a string,
+// whether or not the variable is set, and nothing is sent.
+func TestWriterRefusesAQuotedPasswordReference(t *testing.T) {
+	const reference = "$PTAH_SECRET_PASSWORD_APP"
+	tests := []struct {
+		name      string
+		statement string
+		values    map[string]string
+	}{
+		{name: "a string", statement: "ALTER ROLE app PASSWORD '" + reference + "';", values: map[string]string{"PTAH_SECRET_PASSWORD_APP": "pw-SENTINEL"}},
+		{name: "a variable nothing sets", statement: "CREATE ROLE app LOGIN PASSWORD '" + reference + "';"},
+		{name: "an escape string", statement: "create user app with encrypted password E'" + reference + "' login;"},
+		{name: "an escape string with an escaped dollar", statement: `ALTER USER app PASSWORD E'\` + reference + "';"},
+		{name: "a dollar-quoted string", statement: "ALTER GROUP app PASSWORD $$" + reference + "$$;"},
+		{name: "a tagged string", statement: "ALTER ROLE app PASSWORD /* set */ $q$" + reference + "$q$;"},
+		{name: "a Unicode escape string", statement: "ALTER ROLE app PASSWORD U&'" + reference + "';"},
+		{name: "another case", statement: "ALTER ROLE app PASSWORD '$ptah_secret_password_app';"},
+		{name: "the second statement", statement: "SELECT 1; ALTER ROLE app PASSWORD '" + reference + "';"},
+		{name: "the braces of a shell", statement: "ALTER ROLE app PASSWORD '${PTAH_SECRET_PASSWORD_APP}';"},
+		{name: "spaces around it", statement: "ALTER ROLE app PASSWORD ' " + reference + " ';"},
+		{name: "spaces around the braces", statement: "ALTER ROLE app PASSWORD E'\\t${PTAH_SECRET_PASSWORD_APP} ';"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			runner := &passwordRunner{}
+			writer := passwordWriter(runner)
+			ctx := rolepassword.With(c.Context(), tc.values)
+			const wantErr = `(?s).*a password variable is written in quotes: .* at offset \d+ would set that text as the role's password; ` +
+				`write PASSWORD \$PTAH_SECRET_PASSWORD_APP without quotes`
+
+			checkErr := writer.CheckStatement(ctx, tc.statement)
+			err := writer.ExecuteSQL(ctx, tc.statement)
+
+			c.Assert(checkErr, qt.ErrorMatches, wantErr)
+			c.Assert(err, qt.ErrorMatches, wantErr)
+			c.Assert(err, qt.Not(qt.ErrorMatches), `(?s).*SENTINEL.*`)
+			c.Assert(runner.sent, qt.HasLen, 0)
 		})
 	}
 }

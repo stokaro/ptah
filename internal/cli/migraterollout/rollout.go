@@ -28,6 +28,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/execpolicy"
 	"ptah.run/internal/migrationrollout"
@@ -127,7 +128,7 @@ before the canary succeeds.`,
 func runPlan(cmd *cobra.Command, opts planOptions) error {
 	plan, err := loadPlan(opts.definition)
 	if err != nil && opts.jsonOutput {
-		return failDocument(cmd.OutOrStdout(), migrationrollout.PlanContractVersion, planCommand, err)
+		return failDocument(cmd, migrationrollout.PlanContractVersion, planCommand, err)
 	}
 	if err != nil {
 		return err
@@ -220,7 +221,7 @@ func registerRunFlags(cmd *cobra.Command, opts *runOptions) {
 func runRollout(cmd *cobra.Command, opts runOptions, m mode) error {
 	state, err := executeRollout(cmd, opts, m)
 	if state == nil && opts.jsonOutput {
-		return failDocument(cmd.OutOrStdout(), migrationrollout.StateContractVersion, m.command(), err)
+		return failDocument(cmd, migrationrollout.StateContractVersion, m.command(), err)
 	}
 	if state == nil {
 		return err
@@ -384,11 +385,13 @@ func loadPlan(path string) (migrationrollout.Plan, error) {
 	return plan, nil
 }
 
-// failDocument prints err as the failure document of command on out and
-// returns it, so a --json caller parsing standard output always finds one
-// document there.
-func failDocument(out io.Writer, contractVersion int, command string, err error) error {
-	return errors.Join(err, writeJSON(out, errorkind.NewFailure(contractVersion, command, err)))
+// failDocument prints err as the failure document of command on cmd's standard
+// output and returns it, so a --json caller parsing that stream always finds
+// one document there. The document has the secrets of the addresses the run
+// opened taken out, as the error line has.
+func failDocument(cmd *cobra.Command, contractVersion int, command string, err error) error {
+	err = dburldisplay.RedactRecordedError(cmd.Context(), err)
+	return errors.Join(err, writeJSON(cmd.OutOrStdout(), errorkind.NewFailure(contractVersion, command, err)))
 }
 
 func writeJSON(out io.Writer, value any) error {

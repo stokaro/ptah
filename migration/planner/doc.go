@@ -113,6 +113,15 @@
 //		log.Fatal(err)
 //	}
 //
+// Run every statement of a plan, in order, through one transaction of the
+// schema writer. A SQLite plan that rebuilds a table starts with
+// PRAGMA foreign_keys = off, which SQLite ignores inside a transaction. The
+// schema writer's transaction honors it as the first statement and refuses it
+// later. A transaction opened with database/sql does neither: there, the DROP
+// TABLE of the rebuild deletes the rows of the tables that reference the
+// rebuilt one with ON DELETE CASCADE. Outside the schema writer, run a SQLite
+// plan without a transaction, on one connection.
+//
 // # Migration Order
 //
 // The planner generates SQL statements in a specific order to respect database dependencies:

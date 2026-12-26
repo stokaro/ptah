@@ -87,13 +87,26 @@ func managedDataStatements(
 	if err != nil {
 		return nil, nil, fmt.Errorf("select the data services: %w", err)
 	}
+	declared := make([]managedrows.Set, 0, len(desired.ManagedData))
+	for _, declaration := range desired.ManagedData {
+		rows, err := declaredRows(declaration, projectRoots)
+		if err != nil {
+			return nil, nil, err
+		}
+		declared = append(declared, managedrows.NewSet(declaration, rows))
+	}
+	// Joined before anything is compared: two declarations of one table
+	// compared one by one would each delete the rows of the other.
+	sets, err := managedrows.Join(declared, current, conn.Info().IdentifierSemantics)
+	if err != nil {
+		return nil, nil, err
+	}
 	ranker := dataorder.New(desired)
-	declarations := slices.Clone(desired.ManagedData)
 	// One order for the statements a plan records, so two runs over one
 	// declaration produce one plan. Tables the schema does not define rank
 	// together at the end and keep their names' order.
-	sort.SliceStable(declarations, func(i, j int) bool {
-		left, right := declarations[i], declarations[j]
+	sort.SliceStable(sets, func(i, j int) bool {
+		left, right := sets[i].Declaration, sets[j].Declaration
 		leftRank := ranker.Rank(left.Schema, left.Table)
 		rightRank := ranker.Rank(right.Schema, right.Table)
 		if leftRank != rightRank {
@@ -107,8 +120,9 @@ func managedDataStatements(
 	// saved plan records it, so applying the plan can read the same rows again
 	// and refuse when they moved (stokaro/ptah#3378).
 	var covered []PlanRowSet
-	for _, declaration := range declarations {
-		declared, read, err := managedDataDiff(ctx, conn, caps, services, declaration, desired, current, projectRoots)
+	for _, set := range sets {
+		declaration := set.Declaration
+		planned, read, err := managedDataDiff(ctx, conn, caps, services, set, desired, current)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -124,13 +138,13 @@ func managedDataStatements(
 		// only where this plan would change it: an entry on a table the
 		// declaration already agrees with refuses nothing, which is what lets a
 		// fence sit in a configuration permanently.
-		if len(declared) > 0 {
+		if len(planned) > 0 {
 			if _, ok := protected.Entry(declaration.Schema, declaration.Table); ok {
 				fenced = append(fenced, managedDataTableName(declaration))
 				continue
 			}
 		}
-		for _, statement := range declared {
+		for _, statement := range planned {
 			phases[statement.phase] = append(phases[statement.phase], statement)
 		}
 	}
@@ -142,7 +156,7 @@ func managedDataStatements(
 	// references has to go before the row it references, so this phase alone
 	// reads the declaration order backwards.
 	slices.Reverse(phases[phaseDelete])
-	statements := make([]dataStatement, 0, len(declarations))
+	statements := make([]dataStatement, 0, len(sets))
 	for _, phase := range dataPhases {
 		statements = append(statements, phases[phase]...)
 	}
@@ -177,24 +191,9 @@ func (e *ProtectedTableError) Error() string {
 	)
 }
 
-// managedDataDiff reconciles one declaration against the database and renders
-// the statements that close the difference.
-//
-// The comparison is managedrows.Compare, which the migration body reads too, so
-// a plan and a migration cannot disagree about which live table a declaration
-// names, which of its columns are read, or which rows differ
-// (stokaro/ptah#3276). What is left here is what a plan does with the answer:
-// render the statements and rate them.
-func managedDataDiff(
-	ctx context.Context,
-	conn *dbschema.DatabaseConnection,
-	caps capability.Capabilities,
-	services dataext.Services,
-	declaration schemamodel.ManagedData,
-	desired *schemamodel.Database,
-	current *catalog.Database,
-	projectRoots []string,
-) ([]dataStatement, managedrows.Read, error) {
+// declaredRows returns the rows one declaration holds, from the declaration
+// itself or from the file it names.
+func declaredRows(declaration schemamodel.ManagedData, projectRoots []string) ([]map[string]any, error) {
 	qualified := managedDataTableName(declaration)
 	if declaration.Rows == nil {
 		// The rows are read here because this is the function that cannot go on
@@ -208,7 +207,7 @@ func managedDataDiff(
 		// A declaration that names no file is the artifact case gone wrong: the
 		// layer was dropped on the way here, and there is nothing to resolve.
 		if declaration.File == "" {
-			return nil, managedrows.Read{}, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"managed data for table %s was never read; a desired state that declares rows has to carry them",
 				qualified,
 			)
@@ -219,7 +218,7 @@ func managedDataDiff(
 		// an author publishes their own work.
 		rows, err := schemaroot.Load(projectRoots, declaration, manageddata.LoadRowValues)
 		if err != nil {
-			return nil, managedrows.Read{}, err
+			return nil, err
 		}
 		// A file that declares no rows is an empty row set, not an unread one.
 		// The difference is the whole statement: nil means nobody read the file,
@@ -234,16 +233,32 @@ func managedDataDiff(
 	// second resolver here read a timestamp back as its source text, so a
 	// declared moment never paired with the moment a driver returns and the two
 	// stages answered differently about one converged row (stokaro/ptah#3276).
-	rows, err := manageddata.ResolveRows(declaration)
-	if err != nil {
-		return nil, managedrows.Read{}, err
-	}
+	return manageddata.ResolveRows(declaration)
+}
+
+// managedDataDiff reconciles the rows declared for one table against the
+// database and renders the statements that close the difference.
+//
+// The comparison is managedrows.Compare, which the migration body reads too, so
+// a plan and a migration cannot disagree about which live table a declaration
+// names, which of its columns are read, or which rows differ
+// (stokaro/ptah#3276). What is left here is what a plan does with the answer:
+// render the statements and rate them.
+func managedDataDiff(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	caps capability.Capabilities,
+	services dataext.Services,
+	set managedrows.Set,
+	desired *schemamodel.Database,
+	current *catalog.Database,
+) ([]dataStatement, managedrows.Read, error) {
+	qualified := managedDataTableName(set.Declaration)
 	var read managedrows.Read
 	diff, err := managedrows.Compare(ctx, conn, managedrows.Request{
-		Desired:     desired,
-		Declaration: declaration,
-		Rows:        rows,
-		Live:        current,
+		Desired: desired,
+		Set:     set,
+		Live:    current,
 		// A table this plan is about to create holds nothing, and reading it
 		// would fail rather than answer. Every declared row is an insert then.
 		CatalogIsComplete: true,

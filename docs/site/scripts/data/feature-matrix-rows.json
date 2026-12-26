@@ -1045,6 +1045,15 @@
   },
   {
     "area": "Versioned migrations — runtime policy",
+    "feature": "Sensitive statements (`-- atlas:sensitive`)",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "The statement runs as written. Reports, errors, logs and revision rows show `***` in place of its values. `ptah migrations up` reads the directive too.",
+    "evidence": "cmd/ptah-compat/sensitive_statement_test.go covers the reports, the JSON documents, the status and a validation on SQLite; integration/atlascmd/migrate_apply_sensitive_statement_live_test.go covers what PostgreSQL and MySQL quote of the statement; internal/cli/root/sensitive_statement_test.go covers the native commands. Measured 2026-12-26 on the community image arigaio/atlas:1.4.0-community (atlas community version v1.4.0): migrate apply prints the marked statement in full, in the report and in the error line, and stores it in full in error_stmt. The atlas_pro value is what the published documentation of the directive describes; it was not run."
+  },
+  {
+    "area": "Versioned migrations — runtime policy",
     "feature": "Execution order (`--exec-order`)",
     "ptah": "yes",
     "atlas_oss": "yes",

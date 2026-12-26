@@ -65,6 +65,69 @@ func TestPushToPullFrom_CarriesDeclaredRows(t *testing.T) {
 	c.Assert(declared, qt.IsFalse, qt.Commentf("a column the row never names is absent, not null"))
 }
 
+// TestPushToPullFrom_JoinsTheDeclarationsOfOneTable publishes rows split over
+// two files as the one row set of their table, and leaves the declarations the
+// caller holds as they were.
+func TestPushToPullFrom_JoinsTheDeclarationsOfOneTable(t *testing.T) {
+	c := qt.New(t)
+	store := memory.New()
+	db := usersDatabase()
+	row := func(id string) schemamodel.ManagedRow { return schemamodel.ManagedRow{"id": {Tag: "int", Text: id}} }
+	db.ManagedData = []schemamodel.ManagedData{
+		{Table: "users", Keys: []string{"id"}, File: "a.yaml", Rows: []schemamodel.ManagedRow{row("1"), row("2")}},
+		{Table: "users", Keys: []string{"id"}, File: "b.yaml", Rows: []schemamodel.ManagedRow{row("3")}},
+	}
+
+	_, err := schemaartifact.PushTo(t.Context(), store, db, schemaartifact.PushOptions{HCL: builtintest.Runtime().HCL(), Tags: []string{"stable"}})
+
+	c.Assert(err, qt.IsNil)
+	pulled, err := schemaartifact.PullFrom(t.Context(), store, "stable", coverage.Vocabulary{}, builtintest.Runtime().HCL())
+	c.Assert(err, qt.IsNil)
+	c.Assert(pulled.Database.ManagedData, qt.HasLen, 1)
+	c.Assert(pulled.Database.ManagedData[0].Rows, qt.DeepEquals, []schemamodel.ManagedRow{row("1"), row("2"), row("3")})
+	c.Assert(db.ManagedData, qt.HasLen, 2)
+	c.Assert(db.ManagedData[0].Rows, qt.HasLen, 2)
+}
+
+// TestCaptureRefusesTwoDeclarationsItCannotJoin covers two declarations of one
+// table that disagree about its rows, or hold rows nobody read.
+func TestCaptureRefusesTwoDeclarationsItCannotJoin(t *testing.T) {
+	first := schemamodel.ManagedData{Table: "users", Keys: []string{"id"}, File: "a.yaml", Rows: []schemamodel.ManagedRow{{"id": {Tag: "int", Text: "1"}}}}
+	tests := []struct {
+		name    string
+		second  schemamodel.ManagedData
+		message string
+	}{
+		{
+			name:    "another key",
+			second:  schemamodel.ManagedData{Table: "users", Keys: []string{"email"}, File: "b.yaml", Rows: []schemamodel.ManagedRow{{"email": {Tag: "str", Text: "a@example.com"}}}},
+			message: `managed data for table users is declared with key id and with key email; declarations of one table must have one key`,
+		},
+		{
+			name:    "one row in both",
+			second:  schemamodel.ManagedData{Table: "users", Keys: []string{"id"}, File: "b.yaml", Rows: first.Rows},
+			message: `managed data for table users declares rows 1 and 2 with the same key`,
+		},
+		{
+			name:    "a file nobody read",
+			second:  schemamodel.ManagedData{Table: "users", Keys: []string{"id"}, File: "b.yaml"},
+			message: `managed data for table users was never read from b\.yaml`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := usersDatabase()
+			db.ManagedData = []schemamodel.ManagedData{first, test.second}
+
+			snapshot, err := schemaartifact.Capture(t.Context(), db, nil, coverage.Vocabulary{}, builtintest.Runtime().HCL())
+
+			c.Assert(err, qt.ErrorMatches, test.message)
+			c.Assert(snapshot, qt.IsNil)
+		})
+	}
+}
+
 // TestCaptureRendersTheSameLayerTwice pins the canonical form. A layer whose
 // bytes depend on map iteration would give one declaration two digests.
 func TestCaptureRendersTheSameLayerTwice(t *testing.T) {

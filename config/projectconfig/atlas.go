@@ -2,7 +2,6 @@ package projectconfig
 
 import (
 	"context"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -544,7 +543,7 @@ func newAtlasParser(
 	if runContext == nil {
 		runContext = context.Background()
 	}
-	overrides, err := parseAtlasVarOverrides(rawVars)
+	overrides, err := atlashcl.ParseVarOverrides(rawVars)
 	if err != nil {
 		return atlasParser{}, err
 	}
@@ -2608,38 +2607,6 @@ func (p atlasParser) configureVariables(blocks []*hclsyntax.Block) error {
 		p.ctx.Variables["var"] = cty.ObjectVal(vars)
 	}
 	return nil
-}
-
-func parseAtlasVarOverrides(rawVars []string) (map[string]cty.Value, error) {
-	vars := make(map[string]cty.Value)
-	for _, raw := range rawVars {
-		values, err := csv.NewReader(strings.NewReader(raw)).Read()
-		if err != nil {
-			return nil, fmt.Errorf("parse atlas variable override %q: %w", raw, err)
-		}
-		for _, value := range values {
-			name, text, ok := strings.Cut(value, "=")
-			if !ok {
-				return nil, fmt.Errorf("atlas variable overrides must use name=value, got %q", value)
-			}
-			if strings.TrimSpace(name) == "" {
-				return nil, fmt.Errorf("atlas variable override %q has an empty name", value)
-			}
-			value := cty.StringVal(text)
-			if existing, ok := vars[name]; ok {
-				value = appendAtlasVarValue(existing, value)
-			}
-			vars[name] = value
-		}
-	}
-	return vars, nil
-}
-
-func appendAtlasVarValue(existing, value cty.Value) cty.Value {
-	if existing.Type().IsListType() {
-		return cty.ListVal(append(existing.AsValueSlice(), value))
-	}
-	return cty.ListVal([]cty.Value{existing, value})
 }
 
 // atlasVariable is one parsed atlas.hcl variable block.

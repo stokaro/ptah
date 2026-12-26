@@ -164,7 +164,11 @@ func Validate(raw string) error {
 func parseReference(raw string) (Reference, error) {
 	trimmed := strings.TrimSpace(raw)
 	if !IsReference(trimmed) {
-		return Reference{}, fmt.Errorf("atlasregistry: %q is not an %s reference", redactReference(raw), Scheme)
+		return Reference{}, fmt.Errorf("atlasregistry: %q is not an %s reference", artifactstore.RedactReference(raw), Scheme)
+	}
+	if artifactstore.CarriesUserinfo(trimmed) {
+		// Before the parse, whose error quotes the part it could not read.
+		return Reference{}, unusedReferencePart(trimmed, "user information")
 	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil {
@@ -172,14 +176,14 @@ func parseReference(raw string) (Reference, error) {
 		if urlErr, ok := errors.AsType[*url.Error](err); ok {
 			err = urlErr.Err
 		}
-		return Reference{}, fmt.Errorf("atlasregistry: parse %q: %w", redactReference(raw), err)
+		return Reference{}, fmt.Errorf("atlasregistry: parse %q: %w", artifactstore.RedactReference(raw), err)
 	}
 	if err := refuseUnusedReferenceParts(parsed, raw); err != nil {
 		return Reference{}, err
 	}
 	repository := strings.Trim(parsed.Host+parsed.Path, "/")
 	if repository == "" {
-		return Reference{}, fmt.Errorf("atlasregistry: %q names no repository", redactReference(raw))
+		return Reference{}, fmt.Errorf("atlasregistry: %q names no repository", artifactstore.RedactReference(raw))
 	}
 	tag, immutable, err := referenceTag(parsed.Query(), raw)
 	if err != nil {
@@ -284,7 +288,7 @@ func primaryRoot(storage Storage) (string, error) {
 		return "", fmt.Errorf(
 			"%s references resolve against one storage, and two are named: the atlas.hcl repo url %s and %s=%s; "+
 				"unset %s or remove the repo url",
-			Scheme, redactReference(storage.URL), NamespaceEnvVar, namespace, NamespaceEnvVar)
+			Scheme, artifactstore.RedactReference(storage.URL), NamespaceEnvVar, artifactstore.RedactReference(namespace), NamespaceEnvVar)
 	}
 	return strings.TrimSpace(storage.URL), nil
 }
@@ -327,13 +331,13 @@ func joinRoot(root, repository, selector string) (string, error) {
 		return joined.String(), nil
 	default:
 		scheme, _, found := strings.Cut(root, "://")
-		if !found {
-			scheme = root
+		uses := "names no scheme"
+		if found {
+			uses = fmt.Sprintf("uses the scheme %q, which Ptah does not support", scheme)
 		}
 		return "", fmt.Errorf(
-			"the repository storage %q uses the scheme %q, which Ptah does not support; "+
-				"the supported schemes are oci://, s3://, gs:// and azureblob://",
-			redactReference(root), scheme)
+			"the repository storage %q %s; the supported schemes are oci://, s3://, gs:// and azureblob://",
+			artifactstore.RedactReference(root), uses)
 	}
 }
 
@@ -344,11 +348,11 @@ func joinRoot(root, repository, selector string) (string, error) {
 // reach every log that prints the reference.
 func joinOCIRoot(root, repository, selector string) (string, error) {
 	namespace := strings.Trim(root[len(OCIScheme):], "/")
-	if host, _, _ := strings.Cut(namespace, "/"); strings.Contains(host, "@") {
+	if artifactstore.CarriesUserinfo(namespace) {
 		return "", fmt.Errorf(
 			"the repository storage %s carries credentials; Ptah reads registry credentials from "+
 				"\"ptah oci login\", PTAH_OCI_USERNAME and PTAH_OCI_PASSWORD, or Docker's configuration",
-			redactReference(root))
+			artifactstore.RedactReference(root))
 	}
 	if strings.ContainsAny(namespace, "?#") {
 		return "", fmt.Errorf("the repository storage %s carries a query or a fragment, which an OCI namespace has no meaning for",
@@ -378,13 +382,9 @@ func joinOCIRoot(root, repository, selector string) (string, error) {
 func refuseUnusedReferenceParts(parsed *url.URL, raw string) error {
 	switch {
 	case parsed.Fragment != "":
-		return unusedReferencePart(raw, "a fragment (#"+parsed.Fragment+")")
-	case parsed.User != nil:
-		// The value is deliberately not echoed: it can carry a password, and
-		// this error reaches logs.
-		return unusedReferencePart(raw, "user information")
+		return unusedReferencePart(raw, "a fragment")
 	case parsed.Opaque != "":
-		return unusedReferencePart(raw, "an opaque body ("+parsed.Opaque+")")
+		return unusedReferencePart(raw, "an opaque body")
 	}
 	return nil
 }
@@ -393,20 +393,7 @@ func unusedReferencePart(raw, part string) error {
 	return fmt.Errorf(
 		"atlasregistry: %q carries %s, which has no meaning here and would resolve to a different "+
 			"artifact than the reference names; the supported forms are %s<repository>, ?tag=<tag> and ?version=<version>",
-		redactReference(raw), part, Scheme)
-}
-
-// redactReference strips user information and query values so a password
-// or a token in an authored reference does not reach a log through the
-// refusal that rejected it. The query is redacted as text, so a reference
-// that does not parse loses its values too.
-func redactReference(raw string) string {
-	shown := raw
-	if parsed, err := url.Parse(strings.TrimSpace(raw)); err == nil && parsed.User != nil {
-		parsed.User = url.User("redacted")
-		shown = parsed.String()
-	}
-	return artifactstore.RedactQuery(shown)
+		artifactstore.RedactReference(raw), part, Scheme)
 }
 
 // referenceTag reads the tag out of the query, refusing the combination that

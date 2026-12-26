@@ -1,6 +1,7 @@
 package migrator
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 
@@ -482,7 +483,7 @@ func FailureCauseOf(err error) (RunFailureCause, bool) {
 		cause.Failure.Statement = statement.StatementIndex
 		cause.Failure.Statements = statement.Total
 		cause.SourcePath = statement.SourcePath
-		cause.Statement = statement.Statement
+		cause.Statement = cmp.Or(statement.written, statement.Statement)
 		cause.Err = statement.Err
 	}
 	cause.Failure.SQLState, cause.Failure.ErrorNumber = servercode.Read(cause.Err)

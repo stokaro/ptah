@@ -9,10 +9,14 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
-	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/httpguard"
+	"ptah.run/internal/secretmask"
 )
 
 // Defaults for a provider that states nothing.
@@ -72,7 +76,7 @@ func (c Config) withDefaults() Config {
 		c.MaxRetries = 0
 	}
 	if c.HTTPClient == nil {
-		c.HTTPClient = &http.Client{Timeout: c.Timeout}
+		c.HTTPClient = &http.Client{Timeout: c.Timeout, CheckRedirect: httpguard.SameOrigin}
 	}
 	if c.Sleep == nil {
 		c.Sleep = sleepContext
@@ -98,12 +102,12 @@ func sleepContext(ctx context.Context, delay time.Duration) error {
 // without a leading one, because operators paste both and an endpoint that
 // silently becomes `…/v1//chat/completions` is a 404 nobody can read.
 func (c Config) endpoint(path string) (string, error) {
-	base, err := url.Parse(strings.TrimSuffix(c.BaseURL, "/"))
+	base, err := dburldisplay.ParseURL(strings.TrimSuffix(c.BaseURL, "/"))
 	if err != nil {
-		return "", fmt.Errorf("invalid base URL %q: %w", c.BaseURL, err)
+		return "", fmt.Errorf("invalid base URL: %w", err)
 	}
 	if base.Scheme == "" || base.Host == "" {
-		return "", fmt.Errorf("invalid base URL %q: want a scheme and a host", c.BaseURL)
+		return "", fmt.Errorf("invalid base URL %q: want a scheme and a host", dburldisplay.FormatText(c.BaseURL))
 	}
 	base.Path = strings.TrimSuffix(base.Path, "/") + "/" + strings.TrimPrefix(path, "/")
 	if len(c.Query) > 0 {
@@ -322,8 +326,12 @@ func (c Config) streamAttempt(
 	return delivered, nil
 }
 
-// transportError classifies a failure that produced no HTTP answer.
+// transportError classifies a failure that produced no HTTP answer. A refused
+// redirect is the endpoint's answer and not an outage, so it is not retried.
 func (c Config) transportError(err error) error {
+	if errors.Is(err, httpguard.ErrRedirect) {
+		return c.wrap(KindProvider, 0, "the endpoint sent the request elsewhere: "+errors.Unwrap(err).Error(), err)
+	}
 	if errors.Is(err, context.DeadlineExceeded) || isTimeout(err) {
 		return c.wrap(KindTimeout, 0, "the endpoint did not answer in time: "+err.Error(), err)
 	}
@@ -340,10 +348,10 @@ func isTimeout(err error) bool {
 	return errors.As(err, &timeout) && timeout.Timeout()
 }
 
-// statusError classifies an HTTP failure and keeps the provider's own words.
+// statusError classifies an HTTP failure and keeps the provider's own words,
+// with the credential taken out of them.
 func (c Config) statusError(response *http.Response) error {
-	body, _ := io.ReadAll(io.LimitReader(response.Body, maxErrorBodyBytes))
-	message := providerMessage(body)
+	message := c.errorMessage(response.Body)
 	retryAfter := retryAfter(response.Header.Get("Retry-After"))
 
 	kind := KindProvider
@@ -378,6 +386,30 @@ func (c Config) statusError(response *http.Response) error {
 		RetryAfter: retryAfter,
 	}
 }
+
+// errorMessage reads the provider's message from the body of a failed answer.
+//
+// A body cut at the limit can end inside the credential it quotes, and the
+// part that is left is no longer the text a mask looks for. So the read goes
+// past the limit by the longest spelling of a secret, and what it read past
+// the limit goes once the secrets are out.
+func (c Config) errorMessage(body io.Reader) string {
+	margin := 0
+	for _, secret := range c.secrets() {
+		margin = max(margin, len(secret)*longestEscape)
+	}
+	limit := maxErrorBodyBytes + margin
+	read, _ := io.ReadAll(io.LimitReader(body, int64(limit)))
+	message := c.masked(providerMessage(read))
+	if len(read) == limit && !json.Valid(read) {
+		message = strings.ToValidUTF8(message[:max(0, len(message)-margin)], "")
+	}
+	return message
+}
+
+// longestEscape is the most bytes one byte of a secret takes in a quoted
+// spelling: JSON writes "&" as \u0026.
+const longestEscape = 6
 
 // classifyBadRequest reads the provider's own words for the two 400s that mean
 // something a caller can act on.
@@ -447,14 +479,54 @@ func retryAfter(value string) time.Duration {
 	return 0
 }
 
-// wrap builds a provider error for this configuration.
+// secrets is what the operator configured as a credential: the key, and each
+// header and query parameter that is one by its name.
+func (c Config) secrets() []string {
+	secrets := []string{c.APIKey}
+	for name, value := range c.Headers {
+		if isCredentialHeader(name) || secretmask.IsSecretParameter(name, value) {
+			// `Bearer <token>` is quoted with its scheme and without it.
+			secrets = append(secrets, value)
+			if _, token, found := strings.Cut(value, " "); found {
+				secrets = append(secrets, strings.TrimSpace(token))
+			}
+		}
+	}
+	for name, value := range c.Query {
+		if secretmask.IsSecretParameter(name, value) {
+			secrets = append(secrets, value)
+		}
+	}
+	return slices.DeleteFunc(secrets, func(secret string) bool { return secret == "" })
+}
+
+// isCredentialHeader reports a header that carries a credential and whose name
+// does not say so.
+func isCredentialHeader(name string) bool {
+	switch http.CanonicalHeaderKey(name) {
+	case "Authorization", "Proxy-Authorization", "Cookie":
+		return true
+	}
+	return false
+}
+
+// masked takes the configured credentials out of text the endpoint or the
+// transport wrote, and the password and the secret parameters of each address
+// in it. A provider that refuses a key often quotes it, and a gateway may quote
+// the header it was sent.
+func (c Config) masked(text string) string {
+	return secretmask.Mask(dburldisplay.FormatText(text), c.secrets(), nil, "[redacted]")
+}
+
+// wrap builds a provider error for this configuration, with the credential
+// taken out of the message.
 func (c Config) wrap(kind ErrorKind, status int, message string, err error) error {
 	return &Error{
 		Kind:    kind,
 		Profile: c.Profile,
 		Model:   c.Model,
 		Status:  status,
-		Message: message,
+		Message: c.masked(message),
 		Err:     err,
 	}
 }

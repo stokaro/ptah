@@ -796,6 +796,10 @@ in silence. Ptah's own `-- +ptah` directives answer to the same "before the
 first executable statement" rule with a more forgiving acceptance inside it —
 see [Apply](../../versioned/apply/).
 
+`-- atlas:sensitive` above a statement keeps its values out of every report,
+error and revision row. See [Hide the values of a
+statement](../../versioned/apply/#hide-the-values-of-a-statement).
+
 The accepted file values are `file` and `none`. File-level `all`, unknown
 values, duplicate values, and any explicit file mode under global `all` fail
 before the affected migration body or revision row changes. Validation follows

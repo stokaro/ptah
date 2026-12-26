@@ -152,7 +152,7 @@ func TestResolve_TheMarkerDoesNotChangeTheMessage(t *testing.T) {
 		{
 			name:       "a scheme this build does not know",
 			credential: embedprovider.CredentialRef{Scheme: "vault", Locator: "secret/token"},
-			want:       `unsupported credential reference scheme: "vault"`,
+			want:       "unsupported credential reference scheme: want env or file",
 		},
 	}
 

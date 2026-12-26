@@ -160,3 +160,29 @@ func TestSessions_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// The question is what a person types, and the most likely place for a
+// database URL with its password.
+func TestSessions_ADatabaseURLInTheQuestionHasNoPassword(t *testing.T) {
+	const typed = "s3cr%et/p@ss word"
+	c := qt.New(t)
+	root := workspace(c)
+	id := recordOne(c, root,
+		"Compare postgres://app:"+typed+"@db.prod:5432/app with the models.",
+		"postgres://app:"+typed+"@db.prod:5432/app matches them.")
+	config := configHome(c, profileFor("https://example.invalid/v1"))
+
+	saved, err := os.ReadFile(filepath.Join(root, ".ptah", "sessions", id+".jsonl")) // #nosec G304 -- this test's own temporary directory
+	c.Assert(err, qt.IsNil)
+	listed, err := execute(c, config, "sessions", "list", "--workspace", root)
+	c.Assert(err, qt.IsNil)
+	shown, err := execute(c, config, "sessions", "show", id, "--workspace", root)
+	c.Assert(err, qt.IsNil)
+
+	for _, output := range []string{string(saved), listed, shown} {
+		c.Assert(output, qt.Not(qt.Contains), "s3cr")
+		c.Assert(output, qt.Not(qt.Contains), "ss word")
+		c.Assert(output, qt.Contains, "Compare postgres://app:***@db.prod:5432/app with the models.")
+	}
+	c.Assert(shown, qt.Contains, "postgres://app:***@db.prod:5432/app matches them.")
+}

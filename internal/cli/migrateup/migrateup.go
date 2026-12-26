@@ -222,10 +222,10 @@ whole pending up batch in one transaction on supported dialects, or
 				ServerDetails: migraterun.NewServerDetails(cmd.Context(), opts.serverDetails),
 			}
 			if err := opts.replay.Attach(cmd); err != nil {
-				return document.FailBeforeRun(err, opts.dryRun)
+				return document.FailBeforeRun(cmd.Context(), err, opts.dryRun)
 			}
 			if err := migrateUpCommand(cmd, &opts, document); err != nil {
-				return document.FailBeforeRun(err, opts.dryRun)
+				return document.FailBeforeRun(cmd.Context(), err, opts.dryRun)
 			}
 			// The work is finite and it is done, so an interrupt arriving
 			// between here and the process exit stopped nothing. See
@@ -615,7 +615,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 	migrationsSchema := resolvedOpts.migrationsSchema
 	migrationsTable := resolvedOpts.migrationsTable
 
-	runtime, err := cliobs.Start(context.Background(), cliobs.Options{
+	runtime, err := cliobs.Start(context.WithoutCancel(cmd.Context()), cliobs.Options{
 		Command:     "migrations.up",
 		LogFormat:   opts.logFormat,
 		LogLevel:    opts.logLevel,
@@ -810,7 +810,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 			migrator.ObservationAttribute{Key: "migration.pending_count", Value: 0},
 		)
 		emit.Println("✅ Database is already up to date!")
-		return document.Write(migrator.RunEvidence{After: status, DryRun: opts.dryRun})
+		return document.Write(cmd.Context(), migrator.RunEvidence{After: status, DryRun: opts.dryRun})
 	}
 
 	if settings.execOrder == migrator.ExecOrderLinear && len(status.OutOfOrderMigrations) > 0 {
@@ -1169,7 +1169,7 @@ func applyPendingMigrations(
 		status = nil
 	}
 	outcome.status = status
-	if err := document.Write(migrator.RunEvidence{
+	if err := document.Write(cmd.Context(), migrator.RunEvidence{
 		Plan:       outcome.plan,
 		After:      status,
 		Err:        outcome.runErr,
