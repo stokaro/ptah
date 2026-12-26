@@ -65,9 +65,12 @@ func (o ResolveOptions) namesUsed(ctx context.Context, conn *dbschema.DatabaseCo
 		NameFolding:           read.info.NameFolding,
 		Selections:            o.Runtime.Selections(),
 	}
+	defines := definitionsKept(read, scope)
 	planned := searchednames.Selection{
-		Defines: definitionsKept(read, scope),
-		Creates: func(object searchednames.Object) bool { return creates(scope, object) },
+		Defines: defines,
+		Creates: func(object searchednames.Object) bool {
+			return creates(scope, object) || comesWithATable(scope, object, uses, defines)
+		},
 	}
 	if read.namesThere != nil {
 		read.namesThere = read.namesThere.Using(uses, planned)
@@ -104,17 +107,27 @@ var createdTypes = []string{
 
 // creates reports whether a plan for scope creates object where the target lacks
 // it. What belongs to an extension comes with it, and a selection of other
-// objects leaves the extension in the plan. So does one of a table with an enum
-// the table needs.
+// objects leaves the extension in the plan.
 func creates(scope atlasfilter.Scope, object searchednames.Object) bool {
 	if object.Extension != "" {
 		scope.Schemas, scope.Include = nil, nil
 		return keeps(scope, "extension", "", object.Extension)
 	}
-	if object.Type == "enum" {
-		scope.Include = nil
-	}
 	return slices.Contains(createdTypes, object.Type) && keeps(scope, object.Type, object.Schema, object.Name)
+}
+
+// comesWithATable reports whether object is an enum of a column of a table the
+// run keeps. The plan creates it with the table where the selection names the
+// table alone. One that only a view or a function uses is not created then.
+func comesWithATable(
+	scope atlasfilter.Scope, object searchednames.Object, uses []searchednames.Use, defines func(searchednames.Definition) bool,
+) bool {
+	scope.Include = nil
+	return object.Type == "enum" && keeps(scope, object.Type, object.Schema, object.Name) &&
+		slices.ContainsFunc(uses, func(use searchednames.Use) bool {
+			return use.By.Type == "table" && use.By.Part == "column" && use.Object.Type == "enum" &&
+				use.Object.Schema == object.Schema && use.Object.Name == object.Name && defines(use.By)
+		})
 }
 
 // keeps reports whether the selection scope keeps an object. A selector reads a
@@ -144,14 +157,17 @@ func holdsPart(database *catalog.Database, defaultSchema string, part searchedna
 		return slices.ContainsFunc(database.Triggers, func(held catalog.Trigger) bool { return is(held.Schema, held.Table, held.Name) })
 	}
 	features, err := database.FeatureObjects.All()
-	if err == nil && slices.ContainsFunc(features, func(held schemaext.Object) bool {
+	policy := part.Part == "policy"
+	inFeatures := err == nil && slices.ContainsFunc(features, func(held schemaext.Object) bool {
 		schema := held.Ref.Schema.Source
 		if held.Ref.Schema.Defaulted {
 			schema = ""
 		}
-		return !held.Ref.Parent.Empty() && is(schema, held.Ref.Parent.Source, held.Ref.Name.Source)
-	}) {
-		return true
+		return !held.Ref.Parent.Empty() && strings.HasSuffix(string(held.Ref.Kind), "/policy") == policy &&
+			is(schema, held.Ref.Parent.Source, held.Ref.Name.Source)
+	})
+	if inFeatures || policy {
+		return inFeatures
 	}
 	return slices.ContainsFunc(database.Indexes, func(held catalog.Index) bool { return is(held.Schema, held.TableName, held.Name) }) ||
 		slices.ContainsFunc(database.Constraints, func(held catalog.Constraint) bool { return is(held.Schema, held.TableName, held.Name) })

@@ -66,7 +66,8 @@ FROM object o
 // table, whose tables and functions a plan names with their schema. It leaves out
 // an aggregate, an operator and a rule too, which no plan creates, and what
 // belongs to an extension or to a range type. A partition is no definition of the
-// columns, indexes, checks and triggers it has from its parent. A generated
+// columns, indexes, checks and triggers it has from its parent. A table that
+// inherits from another one is planned with all of them, and is. A generated
 // column, a constraint, a trigger and a policy name the columns of their own table
 // without the table.
 //
@@ -90,7 +91,7 @@ const usedQuery = objects + `, definition AS (
 	SELECT 'pg_catalog.pg_constraint'::regclass::oid, k.oid, k.connamespace, CASE WHEN c.oid IS NULL THEN 'domain' ELSE 'table' END,
 		COALESCE(c.relname, t.typname)::text, CASE WHEN c.oid IS NULL THEN '' ELSE 'constraint' END, CASE WHEN c.oid IS NULL THEN '' ELSE k.conname::text END, 0, k.conrelid::bigint
 	FROM pg_catalog.pg_constraint k LEFT JOIN pg_catalog.pg_class c ON c.oid = k.conrelid LEFT JOIN pg_catalog.pg_type t ON t.oid = k.contypid
-	WHERE k.contype <> 'f' AND (k.conislocal OR k.coninhcount = 0)
+	WHERE k.contype <> 'f' AND (k.conislocal OR NOT COALESCE(c.relispartition, false))
 	UNION ALL
 	SELECT 'pg_catalog.pg_attrdef'::regclass::oid, d.oid, c.relnamespace, 'table', c.relname::text, 'column', a.attname::text, 0, d.adrelid::bigint
 	FROM pg_catalog.pg_attrdef d JOIN pg_catalog.pg_class c ON c.oid = d.adrelid JOIN pg_catalog.pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum

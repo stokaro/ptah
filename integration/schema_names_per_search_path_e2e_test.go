@@ -202,6 +202,8 @@ func TestSchemaApplyRefusesANameTheTargetHidesE2E(t *testing.T) {
 		{by: `index "mv_g" of materialized view "b"."mv"`, kind: "function", name: "g", shared: textFunction,
 			use: "CREATE TABLE b.t (v text); CREATE MATERIALIZED VIEW b.mv AS SELECT v FROM b.t; CREATE INDEX mv_g ON b.mv (public.g(v));", namesake: hidingFunction},
 		{by: `constraint "ck" of table "b"."t"`, kind: "function", name: "g", shared: textFunction, use: "CREATE TABLE b.t (v text, CONSTRAINT ck CHECK (public.g(v) <> 'z'));", namesake: hidingFunction},
+		{by: `constraint "bc" of table "b"."child"`, kind: "function", name: "g", shared: textFunction + "CREATE TABLE public.base (v text, CONSTRAINT bc CHECK (public.g(v) <> 'z'));",
+			use: "CREATE TABLE b.child (x int) INHERITS (public.base);", namesake: hidingFunction},
 		{by: `index "ex" of table "b"."t"`, kind: "function", name: "g", shared: textFunction, use: "CREATE TABLE b.t (v text, CONSTRAINT ex EXCLUDE ((public.g(v)) WITH =));", namesake: hidingFunction},
 		{by: `policy "po" of table "b"."t"`, kind: "function", name: "g", shared: textFunction, use: "CREATE TABLE b.t (v text); CREATE POLICY po ON b.t USING (public.g(v) = 'k');", namesake: hidingFunction},
 		{by: `trigger "tr" of table "b"."t"`, kind: "function", name: "g", shared: textFunction + "CREATE FUNCTION public.stamp() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';",
@@ -250,6 +252,8 @@ func TestSchemaApplyRefusesANameItDoesNotCreateE2E(t *testing.T) {
 		name, schemas, shared, source, used string
 		flags                               []string
 	}{
+		{name: "an enum that a view alone uses", schemas: "a,b", used: "mood", flags: []string{"--include", "b.v", "--include", "b.t"},
+			shared: "CREATE TYPE public.mood AS ENUM ('x', 'y');", source: "CREATE TYPE a.mood AS ENUM ('x', 'z'); CREATE VIEW b.v AS SELECT id, 'x'::a.mood AS m FROM b.t;"},
 		{name: "a function of an extension the run leaves out", schemas: "a,b", used: "digest", flags: []string{"--exclude", "*[type=extension]"},
 			shared: "CREATE FUNCTION public.digest(text, text) RETURNS bytea LANGUAGE sql IMMUTABLE AS 'SELECT NULL::bytea';",
 			source: "CREATE EXTENSION pgcrypto SCHEMA a; CREATE VIEW b.v AS SELECT a.digest('k'::text, 'md5'::text) AS d;"},
@@ -304,6 +308,11 @@ func TestSchemaApplyAllowsANamesakeNothingUsesE2E(t *testing.T) {
 		{name: "an index the server makes on a partition", target: hidingFunction + textFunction + partitioned + "CREATE TABLE b.t (id int);",
 			source: textFunction + partitioned + "CREATE INDEX pi ON b.pt (public.g(n)); CREATE TABLE b.t (id int, n text);",
 			flags:  []string{"--schemas", "b", "--exclude", "b.pt.pi"}, wanted: addedColumn},
+		{name: "an enum that comes with a table", target: "CREATE TYPE public.k AS ENUM ('x');", source: "CREATE TYPE public.k AS ENUM ('x'); CREATE TYPE a.k AS ENUM ('y'); CREATE TABLE b.t (k a.k);",
+			flags: []string{"--schemas", "a,b", "--include", "b.t"}, wanted: `CREATE TYPE "a"."k" AS ENUM ('y')`},
+		{name: "a policy with the name of an index, left out by type", target: hidingFunction + textFunction + "CREATE TABLE b.t (id int);",
+			source: textFunction + "CREATE TABLE b.t (id int, n text); CREATE INDEX same ON b.t (id); CREATE POLICY same ON b.t USING (public.g(n) = 'k');",
+			flags:  []string{"--schemas", "b", "--exclude", "*[type=policy]"}, wanted: addedColumn},
 		{name: "a table whose own columns its parts use", target: strings.ReplaceAll(ownColumns, "%", "a") + strings.ReplaceAll(ownColumns, "%", "b"),
 			source: strings.ReplaceAll(ownColumns, "%", "b"), flags: []string{"--schemas", "b"}, wanted: synced},
 		{name: "a table a foreign key names", target: "CREATE TABLE a.jobs (id int PRIMARY KEY); " + jobReference, source: jobReference, flags: []string{"--schemas", "b,public"}, wanted: synced},
