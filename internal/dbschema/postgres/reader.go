@@ -1228,6 +1228,10 @@ func (r *Reader) signedNumericScale(reported *int) *int {
 	return new(*reported - fieldSize)
 }
 
+// singleByteType is the name data_type and format_type give PostgreSQL's
+// one-byte type, quotes included.
+const singleByteType = `"char"`
+
 // userTypeSpelling is the spelling of a column whose type is an enum, a
 // composite, a range or an extension's type, where udt_name alone does not say
 // it: the name needs quotes, the type is outside the schema the read describes
@@ -1238,7 +1242,13 @@ func (r *Reader) signedNumericScale(reported *int) *int {
 //
 // A type of the connection's own schema stays bare, as format_type prints it;
 // see [Reader.nameDescribedColumnTypes] for a read that names every schema.
+//
+// The built-in type "char" needs its quotes as well: char without them is
+// character(1), and udt_name has none.
 func (r *Reader) userTypeSpelling(col catalog.Column) string {
+	if col.DomainName == "" && col.FormattedType == "" && col.DataType == singleByteType {
+		return singleByteType
+	}
 	schema := col.UDTSchema
 	if col.DomainName != "" {
 		schema = col.DomainSchema
