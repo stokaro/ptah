@@ -2883,14 +2883,6 @@ func closingParenthesis(text string) int {
 	return -1
 }
 
-func unquotePostgresIdentifier(name string) string {
-	trimmed := strings.TrimSpace(name)
-	if len(trimmed) < 2 || trimmed[0] != '"' || trimmed[len(trimmed)-1] != '"' {
-		return trimmed
-	}
-	return strings.ReplaceAll(trimmed[1:len(trimmed)-1], `""`, `"`)
-}
-
 // installedExtension is one row of pg_extension, as the extension owner
 // observes it.
 type installedExtension struct {

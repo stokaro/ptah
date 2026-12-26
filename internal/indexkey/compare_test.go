@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/indexkey"
 )
@@ -16,6 +17,7 @@ func sameKey(part schemamodel.IndexPart, held catalog.IndexPart, unstated schema
 	return indexkey.SameKeys(
 		schemamodel.Index{Parts: []schemamodel.IndexPart{part}, Unstated: unstated},
 		catalog.Index{Parts: []catalog.IndexPart{held}},
+		platform.YugabyteDB,
 	)
 }
 
@@ -69,7 +71,7 @@ func TestSameOperatorClass(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(indexkey.SameOperatorClass(test.declared, test.reported), qt.Equals, test.want)
+			c.Assert(indexkey.SameOperatorClass(test.declared, test.reported, platform.Postgres), qt.Equals, test.want)
 		})
 	}
 }
@@ -121,7 +123,7 @@ func TestSameKeys_ALaterKey(t *testing.T) {
 		return schemamodel.Index{Parts: []schemamodel.IndexPart{{Name: "a"}, {Name: "b", Sharding: second}}}
 	}
 
-	c.Assert(indexkey.SameKeys(declared(""), held), qt.IsTrue)
-	c.Assert(indexkey.SameKeys(declared("RANGE"), held), qt.IsTrue)
-	c.Assert(indexkey.SameKeys(declared("HASH"), held), qt.IsFalse)
+	c.Assert(indexkey.SameKeys(declared(""), held, platform.YugabyteDB), qt.IsTrue)
+	c.Assert(indexkey.SameKeys(declared("RANGE"), held, platform.YugabyteDB), qt.IsTrue)
+	c.Assert(indexkey.SameKeys(declared("HASH"), held, platform.YugabyteDB), qt.IsFalse)
 }

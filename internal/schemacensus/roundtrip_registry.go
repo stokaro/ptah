@@ -497,6 +497,7 @@ var roundTripExemptions = []Unreached{
 	{Field: "schemamodel.Index.Operator", Dialects: []string{"cockroachdb"}, Directions: nil, Reason: exemptCockroachOperatorClass},
 	{Field: "schemamodel.Index.StorageParams", Dialects: []string{"cockroachdb"}, Directions: nil, Reason: exemptCockroachIndexStorage},
 	{Field: "schemamodel.IndexPart.Collation", Dialects: []string{"cockroachdb"}, Directions: nil, Reason: exemptCockroachKeyClauses},
+	{Field: "schemamodel.IndexPart.Sharding", Dialects: []string{"cockroachdb"}, Directions: nil, Reason: exemptCockroachKeyClauses},
 	{Field: "schemamodel.IndexPart.NullsOrder", Dialects: []string{"cockroachdb"}, Directions: nil, Reason: exemptCockroachNullsOrder},
 	{Field: "schemamodel.IndexPart.Operator", Dialects: []string{"cockroachdb"}, Directions: nil, Reason: exemptCockroachOperatorClass},
 	{Field: "schemamodel.Index.StorageParams", Dialects: []string{"yugabytedb"}, Directions: nil, Reason: exemptYugabyteIndexStorage},

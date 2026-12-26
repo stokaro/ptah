@@ -21,7 +21,6 @@ import (
 	"strconv"
 	"strings"
 
-	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/descriptortable"
@@ -65,7 +64,7 @@ var grammars = descriptortable.New(func(described descriptor.Dialect) descriptor
 // besides what it indexes. ok is false for an element this package does not
 // understand whole, and a caller then keeps its text.
 func Read(element, dialect string) (keys []Key, suffixed, ok bool) {
-	grammar := grammars.Get(dialect)
+	written := syntax{dialect: dialect, grammar: grammars.Get(dialect)}
 	tokens := significantTokens(element, dialect)
 	if len(tokens) == 0 {
 		return nil, false, false
@@ -73,40 +72,15 @@ func Read(element, dialect string) (keys []Key, suffixed, ok bool) {
 	// A COLLATE on a dialect that takes none as a clause of the key, anywhere
 	// in the element, keeps the element's text, where a reader can still see
 	// the clause.
-	if !grammar.KeyClauses && slices.ContainsFunc(tokens, func(token lexer.Token) bool { return token.MatchIdentifierValue("COLLATE") }) {
+	if !written.grammar.KeyClauses && slices.ContainsFunc(tokens, func(token lexer.Token) bool { return token.MatchIdentifierValue("COLLATE") }) {
 		return nil, false, false
 	}
-	var key Key
-	end := len(tokens)
-	if order, consumed := trailingNullsOrder(tokens[:end]); consumed > 0 {
-		key.NullsOrder = order
-		end -= consumed
+	key, head, read := written.trailingClauses(tokens)
+	if !read {
+		return nil, false, false
 	}
-	if direction, consumed := trailingSortDirection(tokens[:end]); consumed > 0 {
-		key.Desc = direction
-		if grammar.KeySharding {
-			key.Sharding = schemamodel.IndexShardingRange
-		}
-		end -= consumed
-	} else if grammar.KeySharding && end > 1 && tokens[end-1].MatchIdentifierValue("HASH") {
-		key.Sharding = schemamodel.IndexShardingHash
-		end--
-	}
-	if class, consumed := trailingOperatorClass(tokens[:end], grammar.KeyClauses); consumed > 0 {
-		key.Operator = class
-		end -= consumed
-	}
-	if grammar.KeyClauses {
-		collation, consumed, read := trailingCollation(tokens[:end])
-		if !read {
-			return nil, false, false
-		}
-		key.Collation = collation
-		end -= consumed
-	}
-	suffixed = end < len(tokens)
+	suffixed = len(head) < len(tokens)
 
-	head := tokens[:end]
 	switch {
 	case collationAt(head) >= 0:
 		// A second COLLATE.
@@ -124,12 +98,52 @@ func Read(element, dialect string) (keys []Key, suffixed, ok bool) {
 		return keys, suffixed, true
 	case isBalancedGroup(head):
 		key.Expr = strings.TrimSpace(element[head[0].End:head[len(head)-1].Start])
-	case grammar.KeyClauses && isCall(head):
+	case written.grammar.KeyClauses && isCall(head):
 		key.Expr = element[head[0].Start:head[len(head)-1].End]
 	default:
 		return nil, false, false
 	}
 	return []Key{key}, suffixed, key.Column != "" || key.Expr != ""
+}
+
+// syntax is how a dialect writes a key.
+type syntax struct {
+	dialect string
+	grammar descriptor.IndexGrammar
+}
+
+// trailingClauses reads the clauses of a key, from the last one to the first,
+// and returns the tokens before them, which are what the key indexes. read is
+// false where a COLLATE does not read as one.
+func (s syntax) trailingClauses(tokens []lexer.Token) (key Key, head []lexer.Token, read bool) {
+	end := len(tokens)
+	if order, consumed := trailingNullsOrder(tokens[:end]); consumed > 0 {
+		key.NullsOrder = order
+		end -= consumed
+	}
+	if direction, consumed := trailingSortDirection(tokens[:end]); consumed > 0 {
+		key.Desc = direction
+		if s.grammar.KeySharding {
+			key.Sharding = schemamodel.IndexShardingRange
+		}
+		end -= consumed
+	} else if s.grammar.KeySharding && end > 1 && tokens[end-1].MatchIdentifierValue("HASH") {
+		key.Sharding = schemamodel.IndexShardingHash
+		end--
+	}
+	if class, consumed := s.trailingOperatorClass(tokens[:end]); consumed > 0 {
+		key.Operator = class
+		end -= consumed
+	}
+	if s.grammar.KeyClauses {
+		collation, consumed, read := trailingCollation(tokens[:end])
+		if !read {
+			return Key{}, nil, false
+		}
+		key.Collation = collation
+		end -= consumed
+	}
+	return key, tokens[:end], true
 }
 
 // significantTokens lexes text as dialect reads it, without white space and
@@ -283,8 +297,8 @@ func trailingSortDirection(tokens []lexer.Token) (desc bool, consumed int) {
 }
 
 // trailingOperatorClass reads an operator class, with or without a parameter
-// list, off the end of a key element. qualified reports a dialect whose key may
-// name the schema of the class.
+// list, off the end of a key element. A dialect with [descriptor.IndexGrammar]
+// KeyClauses may name the schema of the class.
 //
 // This reader is dialect-neutral, so the discrimination is by spelling
 // rather than by a dialect name: the key the class follows has to be spelled
@@ -299,12 +313,12 @@ func trailingSortDirection(tokens []lexer.Token) (desc bool, consumed int) {
 // ", " -- and the two spellings are compared to each other. Copying the input
 // would make `tsvector_ops (siglen = 64)` differ from the catalog's
 // `tsvector_ops(siglen=64)` and rebuild the index forever.
-func trailingOperatorClass(tokens []lexer.Token, qualified bool) (string, int) {
+func (s syntax) trailingOperatorClass(tokens []lexer.Token) (string, int) {
 	if len(tokens) < 2 || !isPostgresKeySpelling(tokens[0]) {
 		return "", 0
 	}
 	last := len(tokens) - 1
-	if name, length := className(tokens, qualified); length > 0 {
+	if name, length := s.className(tokens); length > 0 {
 		return name, length
 	}
 	if !tokens[last].MatchOperatorValue(")") {
@@ -316,7 +330,7 @@ func trailingOperatorClass(tokens []lexer.Token, qualified bool) (string, int) {
 	if open < 2 {
 		return "", 0
 	}
-	name, length := className(tokens[:open], qualified)
+	name, length := s.className(tokens[:open])
 	if length == 0 {
 		return "", 0
 	}
@@ -331,14 +345,14 @@ func trailingOperatorClass(tokens []lexer.Token, qualified bool) (string, int) {
 // hold at least one token of the key before it, and reports how many tokens
 // it spans. A name with a schema is written the way PostgreSQL prints one:
 // each part in double quotes only where it needs them.
-func className(tokens []lexer.Token, qualified bool) (string, int) {
+func (s syntax) className(tokens []lexer.Token) (string, int) {
 	last := len(tokens) - 1
 	if last < 1 {
 		return "", 0
 	}
-	if qualified && last >= 3 && tokens[last-1].MatchOperatorValue(".") && isNameToken(tokens[last-2]) && isNameToken(tokens[last]) &&
+	if s.grammar.KeyClauses && last >= 3 && tokens[last-1].MatchOperatorValue(".") && isNameToken(tokens[last-2]) && isNameToken(tokens[last]) &&
 		!followsCollate(tokens, last-2) {
-		return catalogSpelling(tokens[last-2]) + "." + catalogSpelling(tokens[last]), 3
+		return s.catalogSpelling(tokens[last-2]) + "." + s.catalogSpelling(tokens[last]), 3
 	}
 	if tokens[last-1].MatchOperatorValue(".") || followsCollate(tokens, last) {
 		return "", 0
@@ -346,8 +360,8 @@ func className(tokens []lexer.Token, qualified bool) (string, int) {
 	if tokens[last].Type == lexer.TokenIdentifier {
 		return tokens[last].Value, 1
 	}
-	if qualified && isDoubleQuotedIdentifier(tokens[last]) {
-		return catalogSpelling(tokens[last]), 1
+	if s.grammar.KeyClauses && isDoubleQuotedIdentifier(tokens[last]) {
+		return s.catalogSpelling(tokens[last]), 1
 	}
 	return "", 0
 }
@@ -358,17 +372,17 @@ func followsCollate(tokens []lexer.Token, position int) bool {
 	return position > 0 && (tokens[position].MatchIdentifierValue("COLLATE") || tokens[position-1].MatchIdentifierValue("COLLATE"))
 }
 
-// catalogSpelling writes a name token as PostgreSQL prints the name: folded and
+// catalogSpelling writes a name token as the server prints the name: folded and
 // bare where that spells it, and in double quotes otherwise.
-func catalogSpelling(token lexer.Token) string {
+func (s syntax) catalogSpelling(token lexer.Token) string {
 	if !isDoubleQuotedIdentifier(token) {
 		return strings.ToLower(token.Value)
 	}
 	name := sqlident.UnquoteDoubleQuoted(token.Value)
 	if name != strings.ToLower(name) {
-		return sqlident.Quote(platform.Postgres, name)
+		return sqlident.Quote(s.dialect, name)
 	}
-	return sqlident.BareOrQuoted(platform.Postgres, name)
+	return sqlident.BareOrQuoted(s.dialect, name)
 }
 
 // isPostgresKeySpelling reports whether an element begins the way a

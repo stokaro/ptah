@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -37,7 +38,7 @@ type Indexes struct{}
 // each key the operator class, NULLS ordering, collation and sharding, declared
 // for it. YugabyteDB orders NULLs as PostgreSQL does.
 func (Indexes) OptionsEqual(desired schemamodel.Index, current catalog.Index) bool {
-	return accessMethod(desired.Type) == accessMethod(current.Method) && indexkey.SameKeys(desired, current)
+	return accessMethod(desired.Type) == accessMethod(current.Method) && indexkey.SameKeys(desired, current, platform.YugabyteDB)
 }
 
 // RenameCarries reports that a YugabyteDB index keeps every facet through a

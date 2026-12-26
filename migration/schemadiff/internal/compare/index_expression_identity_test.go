@@ -107,7 +107,7 @@ func TestIndexes_EachExpressionKeyIsComparedInTheServersSpelling(t *testing.T) {
 		resolved []string
 		want     []string
 	}{
-		{name: "unchanged", second: "lower(b)", resolved: []string{"lower(a::text)", "lower(b::text)"}, want: []string{}},
+		{name: "unchanged", second: "lower(b)", resolved: []string{"lower(a::text)", "lower(b::text)"}, want: make([]string, 0)},
 		{name: "a changed second expression", second: "upper(b)", resolved: []string{"lower(a::text)", "upper(b::text)"}, want: []string{"idx"}},
 		{name: "an answer for one key alone", second: "lower(b)", resolved: []string{"lower(a::text)"}, want: []string{"idx"}},
 	}

@@ -4,17 +4,16 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
-	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/pgcollation"
 )
 
-// SameKeys reports whether each key of the reported index has the operator
-// class, the NULLS ordering, the collation and the sharding the declared one
-// states for it. What a key indexes and its direction are the shared
+// SameKeys reports, for two indexes of dialect, whether each key of the
+// reported one has the operator class, the NULLS ordering, the collation and
+// the sharding the declared one states for it. What a key indexes and its direction are the shared
 // comparison's to compare, and so is a different number of keys, for which it
 // answers true.
-func SameKeys(declared schemamodel.Index, reported catalog.Index) bool {
+func SameKeys(declared schemamodel.Index, reported catalog.Index, dialect string) bool {
 	declaredParts, reportedParts := declaredParts(declared), reportedParts(reported)
 	if len(declaredParts) != len(reportedParts) {
 		return true
@@ -25,10 +24,10 @@ func SameKeys(declared schemamodel.Index, reported catalog.Index) bool {
 		if strings.TrimSpace(operator) == "" {
 			operator = declared.Operator
 		}
-		if !SameOperatorClass(operator, held.Operator) ||
+		if !SameOperatorClass(operator, held.Operator, dialect) ||
 			nullsFirst(part.NullsOrder, part.Desc) != nullsFirst(held.NullsOrder, held.Desc) ||
-			!sameCollation(part.Collation, held, declared.Unstated.Collations) ||
-			!sameSharding(part, held, position, declared.Unstated.Sharding) {
+			!sameCollation(part.Collation, held, declared.Unstated) ||
+			!sameSharding(part, held, position, declared.Unstated) {
 			return false
 		}
 	}
@@ -61,8 +60,8 @@ func reportedParts(index catalog.Index) []catalog.IndexPart {
 	return parts
 }
 
-// SameOperatorClass reports whether two spellings of an operator class name
-// one class. Letter case, quotes a name does not need and the spacing of the
+// SameOperatorClass reports whether two spellings of an operator class on
+// dialect name one class. Letter case, quotes a name does not need and the spacing of the
 // parameters do not matter. A class named without its schema matches the class
 // of that name in any schema: a declaration that leaves the schema out takes
 // the class the search path finds, and a read leaves it out for the same class.
@@ -72,9 +71,9 @@ func reportedParts(index catalog.Index) []catalog.IndexPart {
 // default, and what the default is depends on the type and the server. Neither
 // binary's `schema inspect` emits a default class, so no round trip reaches
 // this. Recorded in docs/conformance.md.
-func SameOperatorClass(declared, reported string) bool {
-	declaredSchema, declaredClass := splitClass(declared)
-	reportedSchema, reportedClass := splitClass(reported)
+func SameOperatorClass(declared, reported, dialect string) bool {
+	declaredSchema, declaredClass := splitClass(declared, dialect)
+	reportedSchema, reportedClass := splitClass(reported, dialect)
 	if declaredClass != reportedClass {
 		return false
 	}
@@ -84,17 +83,17 @@ func SameOperatorClass(declared, reported string) bool {
 // splitClass reads an operator class as a schema, empty where none is named,
 // and the class with its parameters. A text that does not read as one is a
 // class of that text.
-func splitClass(class string) (schema, name string) {
+func splitClass(class, dialect string) (schema, name string) {
 	class = strings.TrimSpace(class)
 	if class == "" {
 		return "", ""
 	}
-	keys, _, ok := Read("k "+class, platform.Postgres)
+	keys, _, ok := Read("k "+class, dialect)
 	if !ok || len(keys) != 1 || keys[0].Operator == "" {
 		return "", strings.ToLower(class)
 	}
 	class = strings.ToLower(keys[0].Operator)
-	tokens := significantTokens(class, platform.Postgres)
+	tokens := significantTokens(class, dialect)
 	if len(tokens) > 2 && tokens[1].MatchOperatorValue(".") {
 		return class[:tokens[0].End], class[tokens[2].Start:]
 	}
@@ -127,11 +126,11 @@ const databaseDefault = "default"
 
 // sameCollation reports whether a key orders by the collation declared for it.
 // A key that declares none takes the collation of its column or expression,
-// which the reader marks as implied. unstated reports a source that has no
+// which the reader marks as implied. unstated may report a source that has no
 // place for the clause, so its silence says nothing about the key.
-func sameCollation(declared string, reported catalog.IndexPart, unstated bool) bool {
+func sameCollation(declared string, reported catalog.IndexPart, unstated schemamodel.IndexUnstated) bool {
 	if declared == "" {
-		return unstated || reported.Collation == "" || reported.CollationImplied
+		return unstated.Collations || reported.Collation == "" || reported.CollationImplied
 	}
 	want, err := pgcollation.Read(declared)
 	if err != nil {
@@ -155,7 +154,7 @@ func sameCollation(declared string, reported catalog.IndexPart, unstated bool) b
 // A key with a NULLS ordering is ordered, since a hash key has none and the
 // renderer writes ASC for it. No other engine than YugabyteDB states a sharding
 // on either side.
-func sameSharding(declared schemamodel.IndexPart, reported catalog.IndexPart, position int, unstated bool) bool {
+func sameSharding(declared schemamodel.IndexPart, reported catalog.IndexPart, position int, unstated schemamodel.IndexUnstated) bool {
 	if declared.Sharding == "" && reported.Sharding == "" {
 		return true
 	}
@@ -163,7 +162,7 @@ func sameSharding(declared schemamodel.IndexPart, reported catalog.IndexPart, po
 	if want == "" && (declared.Desc || declared.NullsOrder != "") {
 		want = schemamodel.IndexShardingRange
 	}
-	if want == "" && (unstated || reported.ShardingImplied) {
+	if want == "" && (unstated.Sharding || reported.ShardingImplied) {
 		return true
 	}
 	held := reported.Sharding

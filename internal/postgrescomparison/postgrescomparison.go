@@ -59,7 +59,7 @@ type Indexes struct{}
 func (Indexes) OptionsEqual(desired schemamodel.Index, current catalog.Index) bool {
 	return accessMethod(desired.Type) == accessMethod(current.Method) &&
 		!storageParamsChanged(desired, current.StorageParams) &&
-		indexkey.SameKeys(desired, current)
+		indexkey.SameKeys(desired, current, platform.Postgres)
 }
 
 // RenameCarries reports that a PostgreSQL index carries no facet through a

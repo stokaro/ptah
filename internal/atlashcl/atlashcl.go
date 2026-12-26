@@ -1097,18 +1097,10 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 	if err := p.rejectUnsupportedIndexAttrs(block); err != nil {
 		return schemamodel.Index{}, err
 	}
-	storageParams, err := p.parseIndexStorageParams(block)
+	storageParams, unstated, err := p.parseIndexStorage(block)
 	if err != nil {
 		return schemamodel.Index{}, err
 	}
-	unstated := schemamodel.UnstatedIndexClauses()
-	// With the switch on, a document states every storage parameter in
-	// storage_params, and one it leaves out is one the index has not.
-	carriesStorage, err := pgindexstorage.CarryAll()
-	if err != nil {
-		return schemamodel.Index{}, err
-	}
-	unstated.StorageParams = !carriesStorage
 	indexType := p.optionalString(block.Body.Attributes["type"])
 	operator, err := p.stringAttr(block, "ops", "index")
 	if err != nil {
@@ -1150,6 +1142,21 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 		Overrides:      atlasProperties(overrides, indexProperties, map[string]string{"parser": parserName}),
 		TableName:      tableName,
 	}, nil
+}
+
+// parseIndexStorage reads the storage parameters of an index block, and names
+// the clauses the block has no attribute for. Where
+// PTAH_POSTGRES_INDEX_STORAGE_PARAMS is on, a document states every storage
+// parameter in storage_params, and one it leaves out is one the index has not.
+func (p *parser) parseIndexStorage(block *hclsyntax.Block) (map[string]string, schemamodel.IndexUnstated, error) {
+	unstated := schemamodel.UnstatedIndexClauses()
+	params, err := p.parseIndexStorageParams(block)
+	if err != nil {
+		return nil, unstated, err
+	}
+	carriesStorage, err := pgindexstorage.CarryAll()
+	unstated.StorageParams = !carriesStorage
+	return params, unstated, err
 }
 
 func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Block) (schemamodel.Constraint, error) {

@@ -19,16 +19,16 @@ func CastEnd(value string, start int) int {
 	if end == at {
 		return start + len("::")
 	}
-	words := strings.ToLower(value[at:end])
-	for next, count := end, 1; count < maxTypeWords; count++ {
+	words := []string{strings.ToLower(value[at:end])}
+	for next := end; len(words) < maxTypeWords; {
 		word := skipSpaces(value, next)
 		wordEnd := bareNameEnd(value, word)
 		if wordEnd == word {
 			break
 		}
-		words += " " + strings.ToLower(value[word:wordEnd])
+		words = append(words, strings.ToLower(value[word:wordEnd]))
 		next = wordEnd
-		if multiWordTypes[words] {
+		if multiWordTypes[strings.Join(words, " ")] {
 			end = next
 		}
 	}
