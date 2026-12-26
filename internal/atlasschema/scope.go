@@ -452,28 +452,6 @@ func besideUnmatched(err error) []error {
 	return nil
 }
 
-// implicitOnly returns the selectors of implicit that exclude does not write,
-// split the way the parser splits them. A selector both carry is the user's:
-// the scope holds it once, and it is reported or refused like any other.
-func implicitOnly(exclude, implicit []string) []string {
-	written := make(atlasfilter.ExcludeSources)
-	written.Add("", exclude...)
-	return slices.DeleteFunc(slices.Clone(implicit), func(selector string) bool {
-		_, ok := written[selector]
-		return ok
-	})
-}
-
-// writtenSelectors leaves out of unmatched each selector of implicit, which
-// [implicitOnly] has already cleared of the ones the user wrote. A caller adds
-// those for its own bookkeeping, such as the names of the revision tables, and
-// one that names nothing says nothing about a selector the user wrote.
-func writtenSelectors(unmatched, implicit []string) []string {
-	return slices.DeleteFunc(unmatched, func(selector string) bool {
-		return slices.Contains(implicit, selector)
-	})
-}
-
 // described returns the descriptor of the dialect a spelling selects, and the
 // zero descriptor, which states none of the facts this package reads, for one
 // the process registry does not know.

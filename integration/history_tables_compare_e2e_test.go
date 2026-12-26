@@ -20,20 +20,6 @@ import (
 // `migrate apply` found a database with tables and no history. On PostgreSQL
 // and on a whole MySQL server the Atlas table stands in a schema of its own,
 // which the plan dropped with it (stokaro/ptah#7743).
-//
-// Each row migrates a scratch database, declares one more table and runs every
-// command that compares. The applied plan is then followed by a second
-// `migrate apply`, which works only while its history is there.
-
-// historyTargetCase is one way to reach a database that `migrate apply` left
-// its history in.
-type historyTargetCase struct {
-	name string
-	// urls opens the scratch database and a dev database for the row.
-	urls func(c *qt.C) (target, dev string)
-	// create is the statement that creates table r in the plan.
-	create string
-}
 
 // historySearchPath is rawURL bound to the schema public.
 func historySearchPath(c *qt.C, rawURL string) string {
@@ -44,38 +30,6 @@ func historySearchPath(c *qt.C, rawURL string) string {
 	query.Set("search_path", "public")
 	parsed.RawQuery = query.Encode()
 	return parsed.String()
-}
-
-// historyMySQLURLs opens a target and a dev database on the MySQL server.
-func historyMySQLURLs(c *qt.C) (target, dev string) {
-	c.Helper()
-	scratch := newMySQLFamilyScratch(c, dbtarget.MySQLAdmin)
-	_, target = scratch.database(c, "history")
-	_, dev = scratch.database(c, "history_dev")
-	return target, dev
-}
-
-var historyTargetCases = []historyTargetCase{
-	{
-		name:   "SQLite",
-		urls:   func(c *qt.C) (target, dev string) { return sqliteScratchURL(c), sqliteScratchURL(c) },
-		create: `CREATE TABLE "r"`,
-	},
-	{
-		name: "PostgreSQL, one schema",
-		urls: func(c *qt.C) (target, dev string) {
-			return historySearchPath(c, postgresScratchDevURL(c, "history")), historySearchPath(c, postgresScratchDevURL(c, "history_dev"))
-		},
-		create: `CREATE TABLE "r"`,
-	},
-	{
-		name: "PostgreSQL, every schema",
-		urls: func(c *qt.C) (target, dev string) {
-			return postgresScratchDevURL(c, "history"), postgresScratchDevURL(c, "history_dev")
-		},
-		create: `CREATE TABLE "public"."r"`,
-	},
-	{name: "MySQL", urls: historyMySQLURLs, create: "CREATE TABLE `r`"},
 }
 
 const (
@@ -106,55 +60,78 @@ func historyRun(c *qt.C, target clirun.Target, dir string, args ...string) strin
 	return result.Stdout + result.Stderr
 }
 
-func TestSchemaCommandsLeaveTheHistoryTableOutE2E(t *testing.T) {
-	for _, test := range historyTargetCases {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			target, dev := test.urls(c)
-			dir := historyProject(c)
-			historyRun(c, clirun.Compat, dir, "migrate", "apply", "--url", target, "--dir", "file://m")
+// checkHistoryLeftOut migrates target, declares one more table and runs every
+// command that compares. create is the statement that creates that table. The
+// applied plan is followed by a second `migrate apply`, which works only while
+// its history is there.
+func checkHistoryLeftOut(c *qt.C, target, dev, create string) {
+	c.Helper()
+	dir := historyProject(c)
+	historyRun(c, clirun.Compat, dir, "migrate", "apply", "--url", target, "--dir", "file://m")
 
-			plans := map[string]string{
-				"compat schema apply": historyRun(c, clirun.Compat, dir, "schema", "apply", "--url", target,
-					"--to", "file://second.sql", "--dev-url", dev, "--dry-run"),
-				"compat schema diff": historyRun(c, clirun.Compat, dir, "schema", "diff", "--from", target,
-					"--to", "file://second.sql", "--dev-url", dev),
-				"schema apply": historyRun(c, clirun.Ptah, dir, "schema", "apply", "--db-url", target,
-					"--schema-file", "second.sql", "--dry-run"),
-				"schema plan": historyRun(c, clirun.Ptah, dir, "schema", "plan", "--db-url", target,
-					"--schema-file", "second.sql", "--output", "p.json"),
-				"schema diff": historyRun(c, clirun.Ptah, dir, "schema", "diff", "--from", target, "--to", "second.sql",
-					"--dev-url", dev),
-				"schema compare": historyRun(c, clirun.Ptah, dir, "schema", "compare", "--db-url", target,
-					"--schema-file", "second.sql"),
-				"migrations plan": historyRun(c, clirun.Ptah, dir, "migrations", "plan", "--db-url", target,
-					"--schema-file", "second.sql"),
-			}
-			for command, plan := range plans {
-				c.Check(plan, qt.Contains, test.create, qt.Commentf("%s", command))
-				c.Check(plan, qt.Not(qt.Contains), "DROP", qt.Commentf("%s", command))
-				c.Check(plan, qt.Not(qt.Contains), "atlas_schema_revisions", qt.Commentf("%s", command))
-			}
-			historyRun(c, clirun.Ptah, dir, "schema", "drift", "--db-url", target, "--schema-file", "first.sql")
-			// The other way round, the table is not created where the database
-			// is the desired side.
-			reverse := historyRun(c, clirun.Compat, dir, "schema", "diff", "--from", "file://second.sql", "--to", target,
-				"--dev-url", dev)
-			c.Check(reverse, qt.Contains, "DROP TABLE")
-			c.Check(reverse, qt.Not(qt.Contains), "atlas_schema_revisions")
-			historyRun(c, clirun.Compat, dir, "migrate", "diff", "none", "--dir", "file://m", "--to", target, "--dev-url", dev)
-			files, err := filepath.Glob(filepath.Join(dir, "m", "*.sql"))
-			c.Assert(err, qt.IsNil)
-			c.Check(files, qt.HasLen, 1)
-
-			historyRun(c, clirun.Compat, dir, "schema", "apply", "--url", target, "--to", "file://second.sql",
-				"--dev-url", dev, "--auto-approve")
-
-			applied := historyRun(c, clirun.Compat, dir, "migrate", "apply", "--url", target, "--dir", "file://m")
-			c.Check(applied, qt.Contains, "No migration files to execute")
-			historyRun(c, clirun.Ptah, dir, "schema", "drift", "--db-url", target, "--schema-file", "second.sql")
-		})
+	plans := map[string]string{
+		"compat schema apply": historyRun(c, clirun.Compat, dir, "schema", "apply", "--url", target,
+			"--to", "file://second.sql", "--dev-url", dev, "--dry-run"),
+		"compat schema diff": historyRun(c, clirun.Compat, dir, "schema", "diff", "--from", target,
+			"--to", "file://second.sql", "--dev-url", dev),
+		"schema apply": historyRun(c, clirun.Ptah, dir, "schema", "apply", "--db-url", target,
+			"--schema-file", "second.sql", "--dry-run"),
+		"schema plan": historyRun(c, clirun.Ptah, dir, "schema", "plan", "--db-url", target,
+			"--schema-file", "second.sql", "--output", "p.json"),
+		"schema diff": historyRun(c, clirun.Ptah, dir, "schema", "diff", "--from", target, "--to", "second.sql",
+			"--dev-url", dev),
+		"schema compare": historyRun(c, clirun.Ptah, dir, "schema", "compare", "--db-url", target,
+			"--schema-file", "second.sql"),
+		"migrations plan": historyRun(c, clirun.Ptah, dir, "migrations", "plan", "--db-url", target,
+			"--schema-file", "second.sql"),
 	}
+	for command, plan := range plans {
+		c.Check(plan, qt.Contains, create, qt.Commentf("%s", command))
+		c.Check(plan, qt.Not(qt.Contains), "DROP", qt.Commentf("%s", command))
+		c.Check(plan, qt.Not(qt.Contains), "atlas_schema_revisions", qt.Commentf("%s", command))
+	}
+	historyRun(c, clirun.Ptah, dir, "schema", "drift", "--db-url", target, "--schema-file", "first.sql")
+	// The other way round, the table is not created where the database
+	// is the desired side.
+	reverse := historyRun(c, clirun.Compat, dir, "schema", "diff", "--from", "file://second.sql", "--to", target,
+		"--dev-url", dev)
+	c.Check(reverse, qt.Contains, "DROP TABLE")
+	c.Check(reverse, qt.Not(qt.Contains), "atlas_schema_revisions")
+	historyRun(c, clirun.Compat, dir, "migrate", "diff", "none", "--dir", "file://m", "--to", target, "--dev-url", dev)
+	files, err := filepath.Glob(filepath.Join(dir, "m", "*.sql"))
+	c.Assert(err, qt.IsNil)
+	c.Check(files, qt.HasLen, 1)
+
+	historyRun(c, clirun.Compat, dir, "schema", "apply", "--url", target, "--to", "file://second.sql",
+		"--dev-url", dev, "--auto-approve")
+
+	applied := historyRun(c, clirun.Compat, dir, "migrate", "apply", "--url", target, "--dir", "file://m")
+	c.Check(applied, qt.Contains, "No migration files to execute")
+	historyRun(c, clirun.Ptah, dir, "schema", "drift", "--db-url", target, "--schema-file", "second.sql")
+}
+
+func TestSchemaCommandsLeaveTheHistoryTableOutE2E(t *testing.T) {
+	t.Run("SQLite", func(t *testing.T) {
+		c := qt.New(t)
+		checkHistoryLeftOut(c, sqliteScratchURL(c), sqliteScratchURL(c), `CREATE TABLE "r"`)
+	})
+	t.Run("PostgreSQL, one schema", func(t *testing.T) {
+		c := qt.New(t)
+		checkHistoryLeftOut(c, historySearchPath(c, postgresScratchDevURL(c, "history")),
+			historySearchPath(c, postgresScratchDevURL(c, "history_dev")), `CREATE TABLE "r"`)
+	})
+	t.Run("PostgreSQL, every schema", func(t *testing.T) {
+		c := qt.New(t)
+		checkHistoryLeftOut(c, postgresScratchDevURL(c, "history"), postgresScratchDevURL(c, "history_dev"),
+			`CREATE TABLE "public"."r"`)
+	})
+	t.Run("MySQL", func(t *testing.T) {
+		c := qt.New(t)
+		scratch := newMySQLFamilyScratch(c, dbtarget.MySQLAdmin)
+		_, target := scratch.database(c, "history")
+		_, dev := scratch.database(c, "history_dev")
+		checkHistoryLeftOut(c, target, dev, "CREATE TABLE `r`")
+	})
 }
 
 // A schema that declares the table asks for it, and `schema inspect` writes
@@ -173,6 +150,23 @@ func TestSchemaApplyComparesADeclaredHistoryTableE2E(t *testing.T) {
 
 	c.Assert(inSync, qt.Contains, "no changes to be made")
 	c.Assert(created, qt.Contains, `CREATE TABLE "atlas_schema_revisions"`)
+}
+
+// A database given as the desired state holds the history of what was applied
+// there. The target has its own, or none.
+func TestSchemaApplyFromADatabaseLeavesItsHistoryThereE2E(t *testing.T) {
+	c := qt.New(t)
+	source, target := sqliteScratchURL(c), sqliteScratchURL(c)
+	dir := historyProject(c)
+	historyRun(c, clirun.Compat, dir, "migrate", "apply", "--url", source, "--dir", "file://m")
+
+	native := historyRun(c, clirun.Ptah, dir, "schema", "apply", "--db-url", target, "--to", source, "--dry-run")
+	compat := historyRun(c, clirun.Compat, dir, "schema", "apply", "--url", target, "--to", source, "--dry-run")
+
+	for _, plan := range []string{native, compat} {
+		c.Check(plan, qt.Contains, `CREATE TABLE "q"`)
+		c.Check(plan, qt.Not(qt.Contains), "atlas_schema_revisions")
+	}
 }
 
 // The table is found in what the run read, so the selector that named it while

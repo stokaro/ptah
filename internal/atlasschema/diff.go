@@ -101,11 +101,6 @@ type DiffOptions struct {
 	// ServerVersion too, and one that does not answer fails the run.
 	SkipUnusedDevURL bool
 	Exclude          []string
-	// ImplicitExclude leaves objects out of both sides as Exclude does, for
-	// selectors the caller adds and the user did not write, such as the names
-	// of the revision tables. One that matches nothing is neither reported
-	// nor refused; one Exclude also carries is the user's, and is.
-	ImplicitExclude []string
 	// ExcludeSources names where the run read each Exclude selector, for the
 	// diagnostic about one that matched nothing; see
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
@@ -247,11 +242,10 @@ func DiffReportingChanges(ctx context.Context, opts DiffOptions) (atlasreport.Sc
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return atlasreport.SchemaDiff{}, nil, err
 	}
-	opts.ImplicitExclude = implicitOnly(opts.Exclude, opts.ImplicitExclude)
 	// A database a realm-scoped URL names is read with the schema of every
 	// object, so the plan names it, as `schema apply` writes it; see
 	// [readscope.Qualified].
-	ctx = readscope.Qualified(atlasfilter.ReadScope(ctx, opts.Runtime.Selections(), slices.Concat(opts.Exclude, opts.ImplicitExclude), opts.Include))
+	ctx = readscope.Qualified(atlasfilter.ReadScope(ctx, opts.Runtime.Selections(), opts.Exclude, opts.Include))
 	prepared, err := prepareDiffSources(ctx, opts)
 	if err != nil {
 		return atlasreport.SchemaDiff{}, nil, err
@@ -319,7 +313,7 @@ func DiffReportingChanges(ctx context.Context, opts DiffOptions) (atlasreport.Sc
 		// as it becomes a desired schema, and one the run leaves out is not
 		// the run's to refuse.
 		Include: opts.Include,
-		Exclude: slices.Concat(opts.Exclude, opts.ImplicitExclude),
+		Exclude: opts.Exclude,
 		// Two databases are compared as they are, a MySQL-family server as
 		// the whole server, and so is a database beside a dev server, which
 		// compares whole servers too (stokaro/ptah#3885). Beside a dev
@@ -724,7 +718,7 @@ func checkDiffSelections(fromErr, toErr error, fromReport, toReport atlasfilter.
 	if emptySelection(fromErr) && emptySelection(toErr) {
 		return fromErr
 	}
-	unmatched := writtenSelectors(atlasfilter.UnmatchedAcrossStates(fromReport, toReport), opts.ImplicitExclude)
+	unmatched := atlasfilter.UnmatchedAcrossStates(fromReport, toReport)
 	stored := atlasfilter.StoredSpellings(fromReport, toReport)
 	if opts.RefuseUnmatchedExclude && len(unmatched) > 0 {
 		return &atlasfilter.UnmatchedExcludeError{Selectors: unmatched, Sources: opts.ExcludeSources, Stored: stored}
@@ -862,7 +856,7 @@ func diffResolvedStates(
 		Schemas:       prepared.schemas,
 		Include:       opts.Include,
 		IncludeSource: opts.IncludeSource,
-		Exclude:       slices.Concat(opts.Exclude, opts.ImplicitExclude),
+		Exclude:       opts.Exclude,
 		DefaultSchema: defaultSchema,
 		Selections:    opts.Runtime.Selections(),
 		Dialect:       dialect,

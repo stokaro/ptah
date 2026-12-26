@@ -730,32 +730,24 @@ func computeApplyPlan(
 	if err != nil {
 		return applyComputation{}, err
 	}
-	desired := placed.database
-	read, err := applyCurrentState(ctx, conn, opts.Schemas, desired)
+	read, err := applyCurrentState(ctx, conn, opts.Schemas, placed.database)
 	if err != nil {
 		return applyComputation{}, err
 	}
-	current, err := baselineCurrentState(ctx, conn, opts, read.current, desired)
+	current, err := baselineCurrentState(ctx, conn, opts, read.current, placed.database)
 	if err != nil {
 		return applyComputation{}, err
 	}
 	if err := validateCurrentApplyState(ctx, conn, current, read.readScope, opts); err != nil {
 		return applyComputation{}, err
 	}
-	history, err := applyHistoryOf(conn.Info(), opts, current, placed)
-	if err != nil {
-		return applyComputation{}, err
-	}
 	selectionOpts := opts
 	selectionOpts.RefuseUnmatchedExclude = opts.RefuseUnmatchedExclude && !allowUnmatched
-	current, desired, err = selectApplyStates(ctx, schemascope.Target{Info: conn.Info(), Names: conn}, current, desired, scope, selectionOpts)
+	selected, err := selectWithoutHistory(ctx, conn, current, placed, scope, selectionOpts)
 	if err != nil {
 		return applyComputation{}, err
 	}
-	current, desired, err = history.leaveOut(current, desired)
-	if err != nil {
-		return applyComputation{}, err
-	}
+	current, desired := selected.current, selected.desired
 
 	basePlan, err := captureApplyTarget(conn.Info())
 	if err != nil {
@@ -767,7 +759,7 @@ func computeApplyPlan(
 		desired:          desired,
 		readScope:        read.readScope,
 		schemasBeyondURL: read.schemasBeyondURL,
-		historyLeftOut:   history.current,
+		historyLeftOut:   selected.historyLeftOut,
 		naming:           placed.naming,
 	}
 	info := conn.Info()

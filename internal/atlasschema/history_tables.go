@@ -1,10 +1,14 @@
 package atlasschema
 
 import (
+	"context"
+
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dbschema"
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlassource"
+	"ptah.run/internal/schemascope"
 )
 
 // applyHistory is the migration history tables a plan leaves out of its two
@@ -43,6 +47,38 @@ func (h applyHistory) leaveOut(current *catalog.Database, desired *schemamodel.D
 	}
 	desired, err = h.rule.Desired(desired, h.desired)
 	return current, desired, err
+}
+
+// selectedStates are the two sides of a plan as the run's selection and the
+// migration history leave them.
+type selectedStates struct {
+	current *catalog.Database
+	desired *schemamodel.Database
+	// historyLeftOut is [applyComputation.historyLeftOut].
+	historyLeftOut []string
+}
+
+// selectWithoutHistory selects both sides of a plan by scope and leaves the
+// history tables out of what stays.
+func selectWithoutHistory(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	current *catalog.Database,
+	placed placedDesired,
+	scope atlasfilter.Scope,
+	opts ApplyOptions,
+) (selectedStates, error) {
+	history, err := applyHistoryOf(conn.Info(), opts, current, placed)
+	if err != nil {
+		return selectedStates{}, err
+	}
+	target := schemascope.Target{Info: conn.Info(), Names: conn}
+	selected, desired, err := selectApplyStates(ctx, target, current, placed.database, scope, opts)
+	if err != nil {
+		return selectedStates{}, err
+	}
+	selected, desired, err = history.leaveOut(selected, desired)
+	return selectedStates{current: selected, desired: desired, historyLeftOut: history.current}, err
 }
 
 // withoutDiffHistory returns the scoped sides of a diff without the migration
