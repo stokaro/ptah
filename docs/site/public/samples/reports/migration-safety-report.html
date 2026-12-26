@@ -153,7 +153,7 @@ td.stmt pre { color: var(--text-dim); }
 <td class="num">1</td>
 <td><span class="tag safe">safe</span></td>
 <td class="name">foreign_keys</td>
-<td class="comment">does not remove data or tighten constraints</td>
+<td class="comment">nothing Ptah reads in the statement removes data or tightens a constraint</td>
 <td class="stmt"><pre>PRAGMA foreign_keys = off</pre></td>
 </tr>
 
@@ -161,7 +161,7 @@ td.stmt pre { color: var(--text-dim); }
 <td class="num">2</td>
 <td><span class="tag safe">safe</span></td>
 <td class="name">new_products</td>
-<td class="comment">does not remove data or tighten constraints</td>
+<td class="comment">nothing Ptah reads in the statement removes data or tightens a constraint</td>
 <td class="stmt"><pre>CREATE TABLE &#34;new_products&#34; (
   &#34;id&#34; INTEGER PRIMARY KEY AUTOINCREMENT,
   &#34;sku&#34; TEXT NOT NULL UNIQUE,
@@ -174,7 +174,7 @@ td.stmt pre { color: var(--text-dim); }
 <td class="num">3</td>
 <td><span class="tag safe">safe</span></td>
 <td class="name">sqlite_sequence</td>
-<td class="comment">does not remove data or tighten constraints</td>
+<td class="comment">nothing Ptah reads in the statement removes data or tightens a constraint</td>
 <td class="stmt"><pre>INSERT INTO sqlite_sequence (name, seq) SELECT &#39;new_products&#39;, seq FROM sqlite_sequence WHERE name = &#39;products&#39;</pre></td>
 </tr>
 
@@ -182,7 +182,7 @@ td.stmt pre { color: var(--text-dim); }
 <td class="num">4</td>
 <td><span class="tag safe">safe</span></td>
 <td class="name">new_products</td>
-<td class="comment">does not remove data or tighten constraints</td>
+<td class="comment">nothing Ptah reads in the statement removes data or tightens a constraint</td>
 <td class="stmt"><pre>INSERT INTO &#34;new_products&#34; (&#34;id&#34;, &#34;sku&#34;, &#34;name&#34;, &#34;price_cents&#34;) SELECT &#34;id&#34;, &#34;sku&#34;, &#34;name&#34;, &#34;price_cents&#34; FROM &#34;products&#34;</pre></td>
 </tr>
 
@@ -214,7 +214,7 @@ td.stmt pre { color: var(--text-dim); }
 <td class="num">8</td>
 <td><span class="tag safe">safe</span></td>
 <td class="name">foreign_keys</td>
-<td class="comment">does not remove data or tighten constraints</td>
+<td class="comment">nothing Ptah reads in the statement removes data or tightens a constraint</td>
 <td class="stmt"><pre>PRAGMA foreign_keys = on</pre></td>
 </tr>
 

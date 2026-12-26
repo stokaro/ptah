@@ -15,10 +15,11 @@ import (
 // transactionControlRules is transaction/explicit-transaction, which every dialect lint analyzes shares.
 func transactionControlRules() []Rule {
 	return []Rule{{
-		Name:     "transaction/explicit-transaction",
-		Title:    "transaction block embedded in migration",
-		Severity: SeverityWarning,
-		Dialects: lintDialects(func(described descriptor.Lint) bool { return described.Analyzed }),
+		Name:      "transaction/explicit-transaction",
+		wholeFile: true,
+		Title:     "transaction block embedded in migration",
+		Severity:  SeverityWarning,
+		Dialects:  lintDialects(func(described descriptor.Lint) bool { return described.Analyzed }),
 		// The rule reads both halves of a migration and decides for itself
 		// which statements to judge, so it sets CheckFile.
 		CheckFile: checkTransactionControl,

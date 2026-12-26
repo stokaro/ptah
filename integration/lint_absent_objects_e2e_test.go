@@ -77,8 +77,8 @@ var sqliteAbsentObjectRows = []absentObjectRow{
 	{
 		name:          "control: IF EXISTS drop of a present view",
 		files:         absentObjectFiles(countBase+"CREATE VIEW v AS SELECT id FROM users;\n", "DROP VIEW IF EXISTS v;\n"),
-		communityExit: 0, communityTotal: "0", strictExit: 0, strictTotal: "0", fullExit: 0, fullTotal: "1",
-		nativeExit: 0,
+		communityExit: 0, communityTotal: "0", strictExit: 0, strictTotal: "0", fullExit: 1, fullTotal: "1",
+		codes: []string{"destructive/drop-object"}, nativeExit: 1, nativeCodes: []string{"destructive/drop-object"},
 	},
 	{
 		name:          "IF EXISTS drop of an absent index qualified by main",
@@ -174,8 +174,8 @@ var postgresAbsentObjectRows = []absentObjectRow{
 		name: "control: IF EXISTS drop of a serial column's sequence",
 		files: absentObjectFiles("CREATE TABLE users (id serial PRIMARY KEY, name text);\n",
 			"DROP SEQUENCE IF EXISTS users_id_seq CASCADE;\n"),
-		communityExit: 0, communityTotal: "1", strictExit: 0, strictTotal: "1", fullExit: 0, fullTotal: "2",
-		nativeExit: 0,
+		communityExit: 0, communityTotal: "1", strictExit: 0, strictTotal: "1", fullExit: 1, fullTotal: "2",
+		codes: []string{"destructive/drop-object"}, nativeExit: 1, nativeCodes: []string{"destructive/drop-object"},
 	},
 	{
 		name:          "IF EXISTS drop of an absent column",
@@ -230,8 +230,8 @@ var timescaleAbsentObjectRows = []absentObjectRow{
 	{
 		name:          "control: IF EXISTS drop of a continuous aggregate",
 		files:         absentObjectFiles(timescaleDaily, "DROP MATERIALIZED VIEW IF EXISTS daily;\n"),
-		communityExit: 0, communityTotal: "0", strictExit: 0, strictTotal: "0", fullExit: 0, fullTotal: "1",
-		nativeExit: 0,
+		communityExit: 0, communityTotal: "0", strictExit: 0, strictTotal: "0", fullExit: 1, fullTotal: "1",
+		codes: []string{"destructive/drop-object"}, nativeExit: 1, nativeCodes: []string{"destructive/drop-object"},
 	},
 }
 

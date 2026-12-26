@@ -268,6 +268,9 @@ func (p planner) notes(publication string, operation *pgpublication.Operation) [
 	switch operation.Action {
 	case pgpublication.Drop:
 		return []string{fmt.Sprintf("WARNING: Dropping publication '%s' stops logical replication to every subscription that reads it", publication)}
+	case pgpublication.DropForRebuild:
+		return []string{fmt.Sprintf("WARNING: Publication '%s' is dropped and created again in another membership form; "+
+			"its subscribers miss the changes made in between", publication)}
 	case pgpublication.DropMembers:
 		return []string{fmt.Sprintf("Publication '%s' stops publishing the tables it drops; its subscribers receive no further change to them", publication)}
 	default:
@@ -279,7 +282,7 @@ func action(action pgpublication.Action) plangraph.Action {
 	switch action {
 	case pgpublication.Create:
 		return plangraph.Create
-	case pgpublication.Drop:
+	case pgpublication.Drop, pgpublication.DropForRebuild:
 		return plangraph.Drop
 	default:
 		return plangraph.Alter
@@ -291,7 +294,7 @@ func action(action pgpublication.Action) plangraph.Action {
 func (p planner) creation(publication string, change *pgpublication.Change) []*pgpublication.Operation {
 	var operations []*pgpublication.Operation
 	if change.Rebuild {
-		operations = append(operations, &pgpublication.Operation{Name: publication, Action: pgpublication.Drop})
+		operations = append(operations, &pgpublication.Operation{Name: publication, Action: pgpublication.DropForRebuild})
 	}
 	desired := change.After
 	return append(operations, &pgpublication.Operation{Name: publication, Action: pgpublication.Create, AllTables: desired.AllTables,

@@ -2320,6 +2320,16 @@ constraint prints nothing, as the community binary prints nothing for it. A
 constraint the dev database cannot type stays an error under the Ptah rule
 name, so the run fails rather than passing a drop it could not judge.
 
+A `DO` block, a `CALL`, an `EXECUTE` of a prepared statement and a `SELECT` of a
+function do not say in their words what they run. The default surface reads the
+statements in the text of a block, so a `DROP TABLE` of a table the dev database
+holds prints `DS102` in a branch that did not run there: a target may run it. Under
+`PTAH_ATLAS_STRICT_COMPAT=1` the replay reads the dev database before and after
+such a statement, and the difference is what the rules judge, as the community
+binary does it. A drop that a condition kept from running prints nothing, and a
+drop in a text that the block built names the object that is gone. SQL Server,
+which the community binary does not support, keeps the reading of the text.
+
 Under `PTAH_ATLAS_STRICT_COMPAT=1`, these data-dependent and locking findings
 also follow the community binary's report:
 

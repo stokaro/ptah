@@ -257,7 +257,9 @@ type Options struct {
 	// DigitLeadingNames reads a run of digits followed by a name character
 	// as one name, as MySQL and MariaDB do: `1other` names a database there.
 	// A digit run followed by an exponent, such as 1e5 or 1E-5, stays one
-	// number. Unset, the digits are a number and the rest a second token.
+	// number, and a dollar sign after the digits continues a name only where
+	// DollarNames is set. Unset, the digits are a number and the rest a second
+	// token.
 	DigitLeadingNames bool
 
 	// DoubleQuotedNames reads "..." as a quoted name in which a doubled quote
@@ -1106,13 +1108,21 @@ func (l *Lexer) scanNumber() Token {
 		dotted = dotted || ch == '.'
 		l.advance()
 	}
-	if l.opts.DigitLeadingNames && !dotted && l.isNamePart(l.peek()) && !l.prefixedNumber() {
+	if l.opts.DigitLeadingNames && !dotted && l.continuesDigits(l.peek()) && !l.prefixedNumber() {
 		if l.consumeExponent() {
 			return l.emit(TokenIdentifier)
 		}
 		return l.scanIdentifier()
 	}
 	return l.emit(TokenIdentifier) // Treat numbers as identifiers for simplicity
+}
+
+// continuesDigits reports whether ch, read right after a run of digits, makes
+// the run the start of a name. A dollar sign does so only where
+// [Options.DollarNames] reads one as a name character; elsewhere it may open a
+// dollar-quoted string, as in `1$a$ ... $a$`.
+func (l *Lexer) continuesDigits(ch rune) bool {
+	return l.isNamePart(ch) && (ch != '$' || l.opts.DollarNames)
 }
 
 // prefixedNumber reports whether the 0 just read opens a hexadecimal number,

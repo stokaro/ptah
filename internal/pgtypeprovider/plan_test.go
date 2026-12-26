@@ -147,7 +147,7 @@ func TestPlanTypes_HappyPath(t *testing.T) {
 		{name: "a domain rebuilt over another base type, with its comment", change: typeChange(pgtype.DomainKind, "t", &pgtype.DomainChange{
 			Before: text, After: integer, Differs: []string{pgtype.DiffBaseType, pgtype.DiffComment}}),
 			want: []planned{
-				{Subject: "domain t", Payload: &pgtype.Drop{Target: domainTarget, IfExists: true},
+				{Subject: "domain t", Payload: &pgtype.Drop{Target: domainTarget, IfExists: true, Rebuild: true},
 					Notes: []string{"Recreate modified domain; drop is non-CASCADE and fails if the domain is in use"}, Phase: typePhase, Effect: plangraph.Drop},
 				{Subject: "domain t", Payload: &pgtype.CreateDomain{Target: domainTarget, BaseType: "integer"}, Phase: typePhase, Effect: plangraph.Create},
 				{Subject: "domain t", Payload: &pgtype.Comment{Target: domainTarget, Comment: "mail"}, Phase: typePhase, Effect: plangraph.Alter},
@@ -165,7 +165,7 @@ func TestPlanTypes_HappyPath(t *testing.T) {
 		{name: "a composite type rebuilt in another order", change: typeChange(pgtype.CompositeKind, "t", &pgtype.CompositeChange{
 			Before: ab, After: moved, Differs: []string{pgtype.DiffAttributes}}),
 			want: []planned{
-				{Subject: "composite type t", Payload: &pgtype.Drop{Target: compositeTarget, IfExists: true},
+				{Subject: "composite type t", Payload: &pgtype.Drop{Target: compositeTarget, IfExists: true, Rebuild: true},
 					Notes: []string{"Recreate modified composite type; drop is non-CASCADE and fails if the type is in use"}, Phase: typePhase,
 					Effect: plangraph.Drop},
 				{Subject: "composite type t", Payload: &pgtype.CreateComposite{Target: compositeTarget, Attributes: moved.Attributes}, Phase: typePhase,
@@ -174,7 +174,7 @@ func TestPlanTypes_HappyPath(t *testing.T) {
 		{name: "a range type rebuilt over another subtype", change: typeChange(pgtype.RangeKind, "t", &pgtype.RangeChange{
 			Before: numeric, After: bigints, Differs: []string{pgtype.RangeCollation, pgtype.DiffSubtype}}),
 			want: []planned{
-				{Subject: "range type t", Payload: &pgtype.Drop{Target: rangeTarget, IfExists: true},
+				{Subject: "range type t", Payload: &pgtype.Drop{Target: rangeTarget, IfExists: true, Rebuild: true},
 					Notes: []string{"Recreate modified range type; drop is non-CASCADE and fails if the type is in use"}, Phase: typePhase, Effect: plangraph.Drop},
 				{Subject: "range type t", Payload: &pgtype.CreateRange{Target: rangeTarget, Subtype: "int8", Collation: "C"}, Phase: typePhase,
 					Effect: plangraph.Create},

@@ -141,6 +141,12 @@ type Statement struct {
 	// EXEC whose rows an INSERT stores, which the server runs as a statement
 	// of its own.
 	Statements []Statement
+	// Arms are the parts of Statements the server may skip and still go on
+	// after this statement, each as the index of its first statement: the
+	// statement an IF or a WHILE runs on its condition, the one an ELSE runs,
+	// and a TRY block and its CATCH block, either of which also stops at the
+	// first error. It is empty for a statement that runs all of Statements.
+	Arms []int
 	// KeepsSemicolon reports that the semicolon SQL ends with is one the
 	// server requires: the statement is a MERGE, or an IF or a WHILE whose
 	// last statement is one. A MERGE without it fails the batch with Msg

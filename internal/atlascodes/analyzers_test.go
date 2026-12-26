@@ -47,7 +47,8 @@ func TestSuppressedBy(t *testing.T) {
 		want     []string
 	}{
 		{name: "destructive analyzer", selector: "destructive", want: []string{
-			"data-dependent/alter-column-type", "dependency/drop-column-in-use", "destructive/drop-column", "destructive/drop-object",
+			"data-dependent/alter-column-type", "dependency/drop-column-in-use", "destructive/clear-column", "destructive/delete-rows",
+			"destructive/drop-column", "destructive/drop-object", "destructive/drop-partition", "destructive/drop-system-versioning",
 			"destructive/drop-table", "destructive/remove-enum-value", "destructive/truncate-table", "integrity/drop-check",
 			"integrity/drop-foreign-key", "integrity/drop-not-null", "integrity/drop-primary-key", "integrity/drop-untyped-constraint",
 			"security/disable-row-level-security", "security/no-force-row-level-security",

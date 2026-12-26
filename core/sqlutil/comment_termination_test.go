@@ -169,7 +169,7 @@ func TestVerifyLineCommentEnds_HappyPath(t *testing.T) {
 	}
 }
 
-// ClickHouse, MySQL and MariaDB read a line comment up to the next line feed,
+// ClickHouse, MySQL, MariaDB and SQLite read a line comment up to the next line feed,
 // so a carriage return no line feed follows makes the text after it comment
 // text, and a file whose lines end in a carriage return alone runs nothing
 // after its first comment.
@@ -200,6 +200,12 @@ func TestVerifyLineCommentEnds_FailurePath(t *testing.T) {
 			sql:     "# note\rDROP TABLE a;\n",
 			wantErr: `a line comment holds a carriage return that no line feed follows at line 1, column 7: .*`,
 		},
+		{
+			name:    "dash comment on SQLite",
+			dialect: platform.SQLite,
+			sql:     "CREATE TABLE k (id INT); -- retired:\rDROP TABLE users;\nCREATE TABLE z (id INT);\n",
+			wantErr: `a line comment holds a carriage return that no line feed follows at line 1, column 37: .*`,
+		},
 	}
 
 	for _, test := range tests {
@@ -220,7 +226,8 @@ func TestVerifyCommentsEnd_HappyPath(t *testing.T) {
 		name, dialect, sql string
 	}{
 		{"closed comments on ClickHouse", platform.ClickHouse, "/* a /* b */ c */\n-- d\r\nSELECT 1;\n"},
-		{"an inner opening on SQLite", platform.SQLite, "/* load logs/*.csv */\n-- d\rSELECT 1;\n"},
+		{"an inner opening on SQLite", platform.SQLite, "/* load logs/*.csv */\n-- d\r\nSELECT 1;\n"},
+		{"a carriage return and an inner opening on Oracle", platform.Oracle, "/* load logs/*.csv */\n-- d\rSELECT 1;\n"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

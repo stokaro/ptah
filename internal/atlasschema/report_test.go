@@ -358,7 +358,7 @@ func TestNewPlanReport_ClassifiesFromTheEvidence(t *testing.T) {
 		FromFingerprint: "sha256:" + fmt.Sprintf("%064x", 5),
 		ToFingerprint:   "sha256:" + fmt.Sprintf("%064x", 6),
 		Statements: []atlasschema.PlanStatement{
-			{SQL: `CREATE TABLE "orders" ("id" integer)`, Severity: safety.Safe, Reason: "does not remove data or tighten constraints"},
+			{SQL: `CREATE TABLE "orders" ("id" integer)`, Severity: safety.Safe, Reason: "nothing Ptah reads in the statement removes data or tightens a constraint"},
 		},
 	}
 	document, err := atlasschema.MarshalPlanFile(plan)

@@ -660,29 +660,11 @@ func (c tableCopy) carried(stmt *lintext.Statement, start, end int) string {
 // the call.
 func (c tableCopy) firstArgument(w, sourceWords []string, open int) (string, int) {
 	column, next := c.columnAt(w, sourceWords, open+1)
-	closing := closingParen(w, open)
-	if column == "" || closing < 0 || next > closing || (next < closing && w[next] != ",") {
+	closing := closingParenthesis(w, open)
+	if column == "" || closing == len(w) || next > closing || (next < closing && w[next] != ",") {
 		return "", open
 	}
 	return column, closing + 1
-}
-
-// closingParen returns the index of the parenthesis that closes w[open], or
-// -1 where none does.
-func closingParen(w []string, open int) int {
-	depth := 0
-	for k := open; k < len(w); k++ {
-		switch w[k] {
-		case "(":
-			depth++
-		case ")":
-			depth--
-			if depth == 0 {
-				return k
-			}
-		}
-	}
-	return -1
 }
 
 // columnAt reads a column of the copied table at w[k], bare or qualified by
@@ -819,7 +801,7 @@ func singleDroppedTable(stmt *lintext.Statement) (TableReference, bool) {
 	if !HasWordPrefix(stmt.Words, "DROP", "TABLE") {
 		return TableReference{}, false
 	}
-	tables, complete := DroppedTablesNotCreated(stmt.Words, stmt.SourceWords, nil)
+	tables, complete := DroppedTables(stmt.Words, stmt.SourceWords)
 	if !complete || len(tables) != 1 {
 		return TableReference{}, false
 	}

@@ -511,7 +511,7 @@ func (p *Parser) parseOtherStatement(keyword string) (ast.Node, error) {
 func (p *Parser) parseDoStatement() (ast.Node, error) {
 	start := p.current.Start
 	p.advance()
-	sql, err := p.collectRawStatement(start, "DO statement")
+	sql, err := p.collectDoStatement(start)
 	if err != nil {
 		return nil, err
 	}
@@ -529,19 +529,27 @@ func (p *Parser) parseDoStatement() (ast.Node, error) {
 	return block, nil
 }
 
-func (p *Parser) collectRawStatement(statementStart int, label string) (string, error) {
+// collectDoStatement returns the text of the DO statement that begins at start,
+// up to its semicolon or the end of the input. A statement whose last literal
+// is missing its closing quote does not end there.
+func (p *Parser) collectDoStatement(start int) (string, error) {
 	for !p.isAtEnd() {
 		if err := p.checkTimeout(); err != nil {
 			return "", err
 		}
 		if p.current.Type == lexer.TokenSemicolon {
-			sql := p.rawStatement(statementStart)
+			sql := p.rawStatement(start)
 			p.advance()
 			return sql, nil
 		}
 		p.advance()
 	}
-	return "", ptaherr.At(p.current.Start, fmt.Errorf("unterminated %s", label))
+	if p.previous.Type == lexer.TokenString {
+		if _, closed := lexer.StringValue(p.previous.Value, lexerOptions(p.dialect)); !closed {
+			return "", ptaherr.At(p.current.Start, fmt.Errorf("unterminated DO statement"))
+		}
+	}
+	return p.rawStatement(start), nil
 }
 
 // parseCreateStatement parses CREATE statements (TABLE, INDEX, TYPE).
@@ -8015,21 +8023,27 @@ func (p *Parser) parseDropStatement() (ast.Node, error) {
 	}
 
 	target := strings.ToUpper(p.current.Value)
-	switch target {
-	case "TABLE":
+	switch {
+	case p.atTableKeyword():
 		return p.parseDropTable()
-	case "INDEX":
+	case target == "INDEX":
 		return p.parseDropIndex()
 	default:
 		return p.parseDropObject(target)
 	}
 }
 
-func (p *Parser) parseDropTable() (*ast.DropTableNode, error) {
-	if err := p.expect(lexer.TokenIdentifier, "TABLE"); err != nil {
-		return nil, err
-	}
+// atTableKeyword reports whether the current word is TABLE, or TABLES where
+// DROP and RENAME take it as another spelling
+// ([descriptor.StatementForms.PluralTables]).
+func (p *Parser) atTableKeyword() bool {
+	return p.current.MatchIdentifierValue("TABLE") ||
+		(p.current.MatchIdentifierValue("TABLES") && (!p.target.known || p.target.grammar.Forms.PluralTables))
+}
 
+// parseDropTable reads DROP TABLE, with the cursor on its TABLE.
+func (p *Parser) parseDropTable() (*ast.DropTableNode, error) {
+	p.advance()
 	p.skipWhitespace()
 
 	ifExists := false

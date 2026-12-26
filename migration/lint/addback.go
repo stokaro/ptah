@@ -305,7 +305,8 @@ type laterAdd struct {
 // laterAdds lists the constraints the statements of file after index add to
 // table, as scope keys it, with the table a foreign key among them references
 // keyed too, up to the first statement that may change what the add-back
-// lands on ([breaksAddBack]). An ALTER TABLE ONLY adds nothing back: on a
+// lands on ([breaksAddBack]). A statement the server may skip where it runs
+// the one at index ([lintext.Statement.RunsWith]) adds nothing back. An ALTER TABLE ONLY adds nothing back: on a
 // partitioned or inherited table it leaves the partitions and children
 // without the constraint, and on PostgreSQL a unique constraint added that
 // way stands on an invalid index that refuses no duplicate.
@@ -318,7 +319,7 @@ func laterAdds(file *File, index int, scope addBackScope, table string) []laterA
 			continue
 		}
 		owner := lintkit.AlterTableReference(later.Words, later.sourceWords).Normalized
-		if scope.tableKey(owner) != key {
+		if scope.tableKey(owner) != key || index >= 0 && !later.runsWith(&file.Statements[index]) {
 			continue
 		}
 		for _, add := range addedConstraints(later) {
@@ -355,7 +356,7 @@ func laterAdds(file *File, index int, scope addBackScope, table string) []laterA
 // drop with anything else before its add-back stays reported, which
 // over-reports and never lets a loss through. A statement on the list that
 // calls a function the list does not know ends the search after it
-// ([callsUnknownFunction], [tableBarrier]).
+// ([lintkit.CallsUnknownFunction], [tableBarrier]).
 //
 // The search for an add-back asks this of each statement before it reads the
 // statement as an add-back, so an ALTER TABLE ONLY that adds the constraint
@@ -370,11 +371,13 @@ func breaksAddBack(stmt *Statement, table string) bool {
 func allowedBetweenDropAndAddBack(stmt *Statement) bool {
 	w := stmt.Words
 	switch {
+	case stmt.partial:
+		return false
 	case lintkit.IsAlterTable(w):
 		return !alterTableOnly(w) && !movesPartitionsOrParents(w)
 	case lintkit.HasWordPrefix(w, "COMMENT", "ON"), lintkit.HasWordPrefix(w, "DROP", "INDEX"):
 		return true
-	case createsIndex(w), setsCommentProperty(w):
+	case lintkit.CreatesIndex(w), setsCommentProperty(w):
 		return true
 	}
 	return writtenLookupBatch(stmt.SQL)
@@ -388,25 +391,6 @@ func alterTableOnly(w []string) bool {
 	}
 	at := lintkit.SkipIfExists(w, 2)
 	return at < len(w) && w[at] == "ONLY"
-}
-
-// createsIndex reports a CREATE INDEX w, with any of the words that may stand
-// between CREATE and INDEX: UNIQUE, CLUSTERED, NONCLUSTERED, FULLTEXT,
-// SPATIAL or BITMAP.
-func createsIndex(w []string) bool {
-	if !lintkit.HasWordPrefix(w, "CREATE") {
-		return false
-	}
-	for _, word := range w[1:] {
-		switch word {
-		case "INDEX":
-			return true
-		case "UNIQUE", "CLUSTERED", "NONCLUSTERED", "FULLTEXT", "SPATIAL", "BITMAP":
-		default:
-			return false
-		}
-	}
-	return false
 }
 
 // setsCommentProperty reports an EXEC of the SQL Server procedure that adds,
@@ -444,12 +428,13 @@ func writtenLookupBatch(sql string) bool {
 // dropped from: `ALTER TABLE t RENAME TO t_old; CREATE TABLE t (...)` and an
 // ADD CONSTRAINT on t leave t_old without the constraint. A table is compared
 // by its last name component, and every rename and move counts, whichever
-// table it names: a rename reads several spellings, sp_rename among them, and
-// a wrong match only keeps a drop reported.
+// table it names: a rename reads several spellings, and a wrong match only keeps
+// a drop reported. SQL Server's sp_rename never gets here, because
+// [allowedBetweenDropAndAddBack] allows no EXEC of it.
 func replacesTable(stmt *Statement, table string) bool {
 	w := stmt.Words
 	switch {
-	case lintkit.ContainsWord(w, "SP_RENAME"), lintkit.HasWordPrefix(w, "ALTER", "SCHEMA") && lintkit.ContainsWord(w, "TRANSFER"):
+	case lintkit.HasWordPrefix(w, "ALTER", "SCHEMA") && lintkit.ContainsWord(w, "TRANSFER"):
 		return true
 	case lintkit.IsAlterTable(w) && lintkit.AnyAlterClause(w, func(clause []string) bool {
 		return lintkit.HasWordPrefix(clause, "SET", "SCHEMA")
@@ -508,15 +493,7 @@ func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedD
 		return nil, false
 	}
 	key := scope.tableKey(table)
-	namedDrops := make(map[string]bool)
-	for i := range file.Statements {
-		stmt := &file.Statements[i]
-		if lintkit.IsAlterTable(stmt.Words) && scope.tableKey(lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized) == key {
-			for _, named := range droppedConstraints(file.dialect, stmt) {
-				namedDrops[named.name] = true
-			}
-		}
-	}
+	namedDrops := namesDroppedOn(file, scope, key)
 	adds := slices.DeleteFunc(laterAdds(file, -1, scope, table), func(later laterAdd) bool {
 		return later.add.name != "" && namedDrops[later.add.name]
 	})
@@ -529,7 +506,8 @@ func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedD
 		held, found := generatedHeld(scope, lookup, twin)
 		barrier := tableBarrier(file, i, table)
 		for k, later := range adds {
-			if !used[k] && later.at > i && later.at < barrier && found && restores(later.add, held, scope) {
+			if !used[k] && later.at > i && later.at < barrier && found && restores(later.add, held, scope) &&
+				file.Statements[later.at].runsWith(&file.Statements[i]) {
 				if i == index {
 					return []lintext.BaselineConstraint{held}, true
 				}
@@ -542,6 +520,21 @@ func generatedDropAddedBack(file *File, index int, drop sqlserverexec.GeneratedD
 		}
 	}
 	return nil, false
+}
+
+// namesDroppedOn are the names of the constraints the statements of file
+// drop on the table whose key in scope is key.
+func namesDroppedOn(file *File, scope addBackScope, key string) map[string]bool {
+	named := make(map[string]bool)
+	for i := range file.Statements {
+		stmt := &file.Statements[i]
+		if lintkit.IsAlterTable(stmt.Words) && scope.tableKey(lintkit.AlterTableReference(stmt.Words, stmt.sourceWords).Normalized) == key {
+			for _, drop := range droppedConstraints(file.dialect, stmt) {
+				named[drop.name] = true
+			}
+		}
+	}
+	return named
 }
 
 // sameGeneratedKind reports whether two generated drops find constraints of
@@ -562,7 +555,7 @@ func sameGeneratedKind(a, b sqlserverexec.GeneratedDrop) bool {
 // that an add-back of a constraint of table cannot follow, or the number of
 // statements where every one can: a statement that breaks the add-back
 // ([breaksAddBack]), or the one after a statement that calls a function the
-// list does not know ([callsUnknownFunction]). Such a function may run any
+// list does not know ([lintkit.CallsUnknownFunction]). Such a function may run any
 // statement, set_config('search_path', ...) or a DETACH PARTITION among them,
 // so a later add-back may resolve another table or cover other partitions.
 // The statement that calls it may still be the add-back: the server resolves
@@ -570,7 +563,7 @@ func sameGeneratedKind(a, b sqlserverexec.GeneratedDrop) bool {
 // way: `ALTER TABLE t DROP CONSTRAINT ck, ALTER COLUMN n TYPE bigint USING
 // (f(n))` runs f before any later statement, so no add-back can follow it.
 func tableBarrier(file *File, index int, table string) int {
-	if index >= 0 && callsUnknownFunction(file.Statements[index].Words) {
+	if index >= 0 && lintkit.CallsUnknownFunction(file.Statements[index].Words) {
 		return index + 1
 	}
 	for i := index + 1; i < len(file.Statements); i++ {
@@ -579,7 +572,7 @@ func tableBarrier(file *File, index int, table string) int {
 		case readsCommentSchema(stmt):
 		case breaksAddBack(stmt, table):
 			return i
-		case callsUnknownFunction(stmt.Words):
+		case lintkit.CallsUnknownFunction(stmt.Words):
 			return i + 1
 		}
 	}
@@ -885,13 +878,11 @@ func closingParen(text string) int {
 // adds checked or unchecked, and the choice holds for every one after it.
 func addedConstraints(stmt *Statement) []constraintRef {
 	var adds []constraintRef
-	unchecked, listing := false, false
-	for _, start := range lintkit.ClauseStarts(stmt.Words) {
+	starts := lintkit.ClauseStarts(stmt.Words)
+	unchecked := addsUnchecked(stmt.Words[:starts[0]])
+	listing := false
+	for _, start := range starts {
 		at := start
-		if lintkit.HasWordPrefix(stmt.Words[at:], "WITH", "CHECK") || lintkit.HasWordPrefix(stmt.Words[at:], "WITH", "NOCHECK") {
-			unchecked = stmt.Words[at+1] == "NOCHECK"
-			at += 2
-		}
 		// SQL Server adds several constraints in one clause, ADD CONSTRAINT
 		// a ..., CONSTRAINT b ...; every one is added as the WITH says.
 		switch {
@@ -918,6 +909,12 @@ func addedConstraints(stmt *Statement) []constraintRef {
 		}
 	}
 	return adds
+}
+
+// addsUnchecked reports whether the words before an ALTER TABLE's first clause
+// end in WITH NOCHECK.
+func addsUnchecked(head []string) bool {
+	return len(head) >= 2 && slices.Equal(head[len(head)-2:], []string{"WITH", "NOCHECK"})
 }
 
 // addedDefinition reads the kind and the definition of the constraint whose
@@ -1021,4 +1018,16 @@ func actionAt(w []string, at int) (string, int, bool) {
 		return "", next, true
 	}
 	return referentialAction(strings.Join(w[at:next], " ")), next, false
+}
+
+// movesPartitionsOrParents reports an ALTER TABLE w with a clause that
+// attaches or detaches a partition, or adds or removes a parent. Measured on
+// PostgreSQL 17: `ALTER TABLE pt DETACH PARTITION pt_p1` between a primary
+// key's drop and its add-back leaves pt_p1 without the key, and NO INHERIT
+// leaves a child without a CHECK its parent adds back.
+func movesPartitionsOrParents(w []string) bool {
+	return lintkit.AnyAlterClause(w, func(clause []string) bool {
+		return lintkit.HasWordPrefix(clause, "ATTACH", "PARTITION") || lintkit.HasWordPrefix(clause, "DETACH", "PARTITION") ||
+			lintkit.HasWordPrefix(clause, "INHERIT") || lintkit.HasWordPrefix(clause, "NO", "INHERIT")
+	})
 }

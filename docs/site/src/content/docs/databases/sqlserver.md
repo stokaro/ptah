@@ -2082,7 +2082,9 @@ N'...'`, is read as the statements the literal holds, so
 `EXEC(N'DROP TABLE dbo.x')` is destructive. Text the server computes when it
 runs is not read: an `EXEC` of a variable, of a concatenation or of a
 procedure is rated by its own words, and `EXEC(@sql)` rates safe whatever
-`@sql` holds.
+`@sql` holds. An `INSERT` that stores the rows of an `EXEC` is read the same
+way: `INSERT INTO dbo.log (v) EXEC (N'DROP TABLE dbo.x; SELECT 1')` drops the
+table before it stores the row, so it is destructive.
 
 The same reading decides which statements control a transaction. Ptah refuses
 a migration that commits or rolls back the transaction it manages, or opens one
@@ -2099,10 +2101,10 @@ refused, and neither is one in text Ptah does not read, such as `EXEC(@sql)`.
 `BEGIN ... END`, `IF ... ELSE`, `WHILE`, and `TRY`/`CATCH` blocks, and the
 elements of `CREATE SCHEMA`. It also checks statements written without a
 semicolon between them, and the statements an `EXEC` of one string literal
-runs. A nested `DROP TABLE` receives the same destructive finding as a
+runs, also where an `INSERT` stores the rows of the `EXEC`. A nested `DROP TABLE` receives the same destructive finding as a
 standalone drop, at the line where the `DROP` starts. An `EXEC` of a
-variable or a concatenation is reported as a statement the parser could not
-read.
+variable, a concatenation or a procedure is reported as a statement the parser
+could not read.
 
 Lint checks each possible branch without evaluating its condition. A condition
 the schema parser does not model retains its coverage finding. Lint follows the

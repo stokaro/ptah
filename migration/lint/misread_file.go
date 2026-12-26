@@ -26,6 +26,7 @@ func misreadFileRules() []Rule {
 		// the comment are comment text, so the split shows none of them, and
 		// it shows the ones a routine takes in as part of the routine.
 		CheckFile: checkMisreadFile,
+		wholeFile: true,
 	}}
 }
 

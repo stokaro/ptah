@@ -15,6 +15,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/parser"
 	"ptah.run/internal/syntaxext/builtin"
 )
@@ -37,14 +38,17 @@ func ReadsDescribed(described descriptor.Dialect) bool {
 	return described.Lexical.Lexer == "" || builtin.Lookup(described.Lexical.Lexer).Parser != nil
 }
 
+// lexers are the lexers the descriptors name, which [Parse] asks for at every
+// statement of a file.
+var lexers = descriptortable.New(func(described descriptor.Dialect) string { return described.Lexical.Lexer })
+
 // Parse returns the statements text parses to in the grammar of dialect. A
 // document of a dialect whose descriptor names a lexer with a parser of its
 // own is read by that parser, and options do not apply to it. Any other
 // dialect, and an empty one, is read by internal/parser with options. An
 // error says why the text could not be read; it carries no statements.
 func Parse(text, dialect string, options ...parser.Option) (*ast.StatementList, error) {
-	described, _ := platform.Lookup(dialect)
-	if own := builtin.Lookup(described.Lexical.Lexer).Parser; own != nil {
+	if own := builtin.Lookup(lexers.Get(dialect)).Parser; own != nil {
 		return own.Parse(text)
 	}
 	return parser.NewParser(text, append([]parser.Option{parser.WithDialect(dialect)}, options...)...).Parse()

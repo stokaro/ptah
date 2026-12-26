@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -42,7 +41,7 @@ func viewDefiner(c *qt.C, adminURL, database string) string {
 		// 26.12 keeps a user that a view still names, and the databases of the
 		// test go after this account does.
 		ctx := context.WithoutCancel(c.Context())
-		viewsErr := dropDatabaseBetweenRefreshes(ctx, admin, database)
+		viewsErr := dropRefreshingDatabase(ctx, admin, database)
 		_, userErr := admin.ExecContext(ctx, "DROP USER IF EXISTS "+name)
 		c.Check(viewsErr, qt.IsNil)
 		c.Check(userErr, qt.IsNil)
@@ -50,17 +49,16 @@ func viewDefiner(c *qt.C, adminURL, database string) string {
 	return name
 }
 
-// dropDatabaseBetweenRefreshes drops a ClickHouse database that may hold a
-// refreshable view. The server refuses the drop with code 219 and says to try
-// again where a refresh creates its table meanwhile.
-func dropDatabaseBetweenRefreshes(ctx context.Context, admin *dbschema.DatabaseConnection, database string) error {
+// dropRefreshingDatabase drops database. A refresh that fails runs again within
+// a second and makes a table each time. The server refuses a drop that meets
+// such a table, code 219, and says to try again.
+func dropRefreshingDatabase(ctx context.Context, admin *dbschema.DatabaseConnection, database string) error {
 	var err error
-	for range 50 {
+	for range 10 {
 		_, err = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+database+" SYNC")
-		if err == nil || !strings.Contains(err.Error(), "code: 219,") {
+		if err == nil || !strings.Contains(err.Error(), "New table appeared in database being dropped") {
 			return err
 		}
-		time.Sleep(100 * time.Millisecond)
 	}
 	return err
 }

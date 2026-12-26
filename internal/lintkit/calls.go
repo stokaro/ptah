@@ -1,34 +1,18 @@
-package lint
+package lintkit
 
-import (
-	"strings"
+import "strings"
 
-	"ptah.run/internal/lintkit"
-)
-
-// movesPartitionsOrParents reports an ALTER TABLE w with a clause that
-// attaches or detaches a partition, or adds or removes a parent. Measured on
-// PostgreSQL 17: `ALTER TABLE pt DETACH PARTITION pt_p1` between a primary
-// key's drop and its add-back leaves pt_p1 without the key, and NO INHERIT
-// leaves a child without a CHECK its parent adds back.
-func movesPartitionsOrParents(w []string) bool {
-	return lintkit.AnyAlterClause(w, func(clause []string) bool {
-		return lintkit.HasWordPrefix(clause, "ATTACH", "PARTITION") || lintkit.HasWordPrefix(clause, "DETACH", "PARTITION") ||
-			lintkit.HasWordPrefix(clause, "INHERIT") || lintkit.HasWordPrefix(clause, "NO", "INHERIT")
-	})
-}
-
-// callsUnknownFunction reports a word of w that calls a function this file
+// CallsUnknownFunction reports a word of w that calls a function this file
 // does not know to compute a value and do nothing else: a name followed by an
 // opening parenthesis that is not syntax, a type with its modifiers, an object
 // a column list follows, or a built-in of pureFunctions. A function the list
 // does not know may run any statement: `UPDATE t SET n = n WHERE
 // set_config('search_path', 's1', true) IS NOT NULL` moves where a later bare
-// name resolves, measured on PostgreSQL 17. A name qualified by a schema is
-// such a function whatever it is called, since the schema may hold a function
-// of a built-in's name. A word the list misreads as a call only keeps a drop
-// reported.
-func callsUnknownFunction(w []string) bool {
+// name resolves, measured on PostgreSQL 17. A name qualified by a schema other
+// than pg_catalog is such a function whatever it is called, since the schema
+// may hold a function of a built-in's name. A word the list misreads as a call
+// only keeps a drop reported.
+func CallsUnknownFunction(w []string) bool {
 	for i := 1; i < len(w); i++ {
 		if w[i] != "(" || !callableWord(w[i-1]) {
 			continue
@@ -39,7 +23,7 @@ func callsUnknownFunction(w []string) bool {
 		}
 		switch {
 		case start > 0 && namesObjectBeforeList(w, start-1):
-		case start < i-1:
+		case start < i-1 && (start != i-3 || w[start] != "PG_CATALOG"):
 			return true
 		case parenthesizedSyntax[w[i-1]] || pureFunctions[w[i-1]]:
 		default:
@@ -75,9 +59,9 @@ func namesObjectBeforeList(w []string, at int) bool {
 	case "REFERENCES", "INDEX", "KEY", "TABLE", "CONSTRAINT":
 		return true
 	case "ON":
-		return createsIndex(w)
+		return CreatesIndex(w)
 	case "USING":
-		return createsIndex(w) || at > 0 && w[at-1] == "EXCLUDE"
+		return CreatesIndex(w) || at > 0 && w[at-1] == "EXCLUDE"
 	}
 	return false
 }
@@ -102,9 +86,21 @@ var parenthesizedSyntax = map[string]bool{
 }
 
 // pureFunctions holds built-ins that compute a value from their arguments,
-// the clock or a random source, and change neither the session nor any
-// table.
+// the clock, a random source, the session or the catalog, and change neither
+// the session nor any table.
 var pureFunctions = map[string]bool{
+	"ARRAY_AGG": true, "ARRAY_LENGTH": true, "ARRAY_POSITION": true, "ARRAY_TO_STRING": true, "CARDINALITY": true,
+	"COLUMNPROPERTY": true, "COL_LENGTH": true, "COL_NAME": true, "CURRENT_DATABASE": true, "CURRENT_SCHEMA": true,
+	"CURRENT_SCHEMAS": true, "CURRENT_SETTING": true, "DATABASE": true, "DATABASE_PRINCIPAL_ID": true, "DB_ID": true,
+	"DB_NAME": true, "FORMAT": true, "FORMAT_TYPE": true, "GROUP_CONCAT": true, "HAS_COLUMN_PRIVILEGE": true,
+	"HAS_SCHEMA_PRIVILEGE": true, "HAS_TABLE_PRIVILEGE": true, "INDEXPROPERTY": true, "INDEX_COL": true,
+	"OBJECTPROPERTY": true, "OBJECTPROPERTYEX": true, "OBJECT_DEFINITION": true, "OBJECT_ID": true, "OBJECT_NAME": true,
+	"OBJECT_SCHEMA_NAME": true, "PG_DESCRIBE_OBJECT": true, "PG_GET_CONSTRAINTDEF": true, "PG_GET_EXPR": true,
+	"PG_GET_FUNCTIONDEF": true, "PG_GET_INDEXDEF": true, "PG_GET_USERBYID": true, "PG_GET_VIEWDEF": true,
+	"PG_TABLE_IS_VISIBLE": true, "PG_TYPE_IS_VISIBLE": true, "QUOTENAME": true, "QUOTE_IDENT": true, "QUOTE_LITERAL": true,
+	"SCHEMA": true, "SCHEMA_ID": true, "SCHEMA_NAME": true, "SERVERPROPERTY": true, "STRING_AGG": true, "SUSER_ID": true,
+	"TO_JSONB": true, "TO_REGCLASS": true, "TO_REGNAMESPACE": true, "TO_REGPROC": true, "TO_REGPROCEDURE": true,
+	"TO_REGROLE": true, "TO_REGTYPE": true, "TYPE_ID": true, "UNNEST": true, "USER_ID": true, "VERSION": true,
 	"ABS": true, "AVG": true, "BTRIM": true, "CAST": true, "CEIL": true, "CEILING": true, "CHARINDEX": true,
 	"CHAR_LENGTH": true, "CHARACTER_LENGTH": true, "COALESCE": true, "CONCAT": true, "CONCAT_WS": true,
 	"CONVERT": true, "COUNT": true, "DATALENGTH": true, "DATE_PART": true, "DATE_TRUNC": true, "DATEADD": true,
@@ -116,4 +112,41 @@ var pureFunctions = map[string]bool{
 	"SPLIT_PART": true, "SQRT": true, "STRPOS": true, "SUBSTR": true, "SUBSTRING": true, "SUM": true,
 	"SYSDATETIME": true, "SYSUTCDATETIME": true, "TO_CHAR": true, "TO_DATE": true, "TO_NUMBER": true,
 	"TO_TIMESTAMP": true, "TRIM": true, "TRUNC": true, "TRY_CAST": true, "TRY_CONVERT": true, "UPPER": true,
+}
+
+// readProcedures are the SQL Server system procedures whose effect their name
+// and arguments show.
+var readProcedures = map[string]bool{
+	"SP_ADDEXTENDEDPROPERTY": true, "SP_DROPEXTENDEDPROPERTY": true, "SP_UPDATEEXTENDEDPROPERTY": true,
+	"SP_EXECUTESQL": true, "SP_GETAPPLOCK": true, "SP_RELEASEAPPLOCK": true, "SP_RENAME": true, "SP_RENAMEDB": true,
+}
+
+// RunsUnread says what a statement runs that no part of its text shows, as the
+// end of a sentence about the statement, and is empty for one that shows what
+// it does. A CALL and an EXEC of a procedure run a body the server holds, and
+// EXECUTE of a name runs a statement prepared elsewhere.
+func RunsUnread(w []string) string {
+	if len(w) < 2 {
+		return ""
+	}
+	switch w[0] {
+	case "CALL":
+		return "calls a procedure, whose body is not read"
+	case "EXEC", "EXECUTE":
+		at := 1
+		if HasWordPrefix(w[1:], "@") && len(w) > 4 && w[3] == "=" {
+			// EXEC @result = p keeps what the procedure returns.
+			at = 4
+		}
+		name := w[at:]
+		for len(name) > 2 && IdentLike(name[0]) && name[1] == "." {
+			name = name[2:]
+		}
+		if !IdentLike(name[0]) || name[0] == "IMMEDIATE" || readProcedures[NormalizeIdent(name[0])] {
+			return ""
+		}
+		return "runs a procedure or a prepared statement, whose text is not read"
+	default:
+		return ""
+	}
 }

@@ -312,7 +312,7 @@ func VerifyCommentsTerminated(sql, dialect string) error {
 // [ErrCarriageReturnInLineComment] when sql, read as
 // [SplitSQLStatementsForDialect] reads it for dialect, holds a line comment
 // with a carriage return that no line feed follows, for a dialect whose line
-// comments end at a line feed alone: ClickHouse, MySQL and MariaDB. Such a
+// comments end at a line feed alone: ClickHouse, MySQL, MariaDB and SQLite. Such a
 // server reads the text after the carriage return as part of the comment, up
 // to the next line feed, so in a file whose lines end in a carriage return
 // alone, `-- create the table\rCREATE TABLE a ...;\r` is one comment: cut

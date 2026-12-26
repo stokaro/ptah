@@ -3,6 +3,7 @@ package migrationlintreport_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -136,15 +137,15 @@ func TestBuild_DevURLListsTheViewsAndTriggersAVersionStartsFrom(t *testing.T) {
 	c := qt.New(t)
 	report := buildCount(c, writeMigrations(c, absentObjectDrops), lint.ChangeCountAtlas, freshDevURL(c))
 	c.Assert(changesIn(c, report, "2_head.sql"), qt.Equals, 2)
-	c.Assert(lintRules(report), qt.DeepEquals, []string{"destructive/drop-object"})
+	c.Assert(lintRules(report), qt.DeepEquals, []string{"destructive/drop-object", "destructive/drop-object"})
 	c.Assert(report.Analysis.UnmetInputs(), qt.HasLen, 0)
 }
 
-// The control: without a dev database every drop is counted, and both
-// trigger drops are reported.
+// The control: without a dev database every drop is counted, and every view
+// and trigger drop is reported.
 func TestBuild_WithoutADevURLEveryObjectDropCounts(t *testing.T) {
 	c := qt.New(t)
 	report := buildCount(c, writeMigrations(c, absentObjectDrops), lint.ChangeCountAtlas, "")
 	c.Assert(changesIn(c, report, "2_head.sql"), qt.Equals, 5)
-	c.Assert(lintRules(report), qt.DeepEquals, []string{"destructive/drop-object", "destructive/drop-object"})
+	c.Assert(lintRules(report), qt.DeepEquals, slices.Repeat([]string{"destructive/drop-object"}, 4))
 }

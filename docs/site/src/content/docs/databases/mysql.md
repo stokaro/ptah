@@ -978,7 +978,8 @@ partitioning first and partitions the table again last; a change of the key
 alone is one `PARTITION BY`.
 
 Migration lint rates each of these statements: `destructive/drop-partition`
-reports `DROP PARTITION` and `TRUNCATE PARTITION`,
+reports `DROP PARTITION` and `TRUNCATE PARTITION`, which `ptah migrations up`
+refuses without `--allow-destructive`,
 `rewrite/reorganize-partition` reports `REORGANIZE PARTITION` and `COALESCE
 PARTITION`, and `rewrite/change-partitioning` reports `PARTITION BY` and
 `REMOVE PARTITIONING`.

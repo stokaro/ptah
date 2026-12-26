@@ -64,7 +64,7 @@ func sqlite() descriptor.Dialect {
 			OffsetOnlyLimit:  "-1",
 			Upsert:           descriptor.UpsertOnConflict,
 		},
-		Scripts: descriptor.Scripts{ClientDelimiters: true},
+		Scripts: descriptor.Scripts{ClientDelimiters: true, Bodies: descriptor.BodiesTriggerBlock},
 
 		// Migrations: what the migrator reads.
 		DDLTransactions: "transactional",
@@ -89,7 +89,12 @@ func sqlite() descriptor.Dialect {
 		// name: SQLite 3.51 creates and reads tables named [a;b], [a--b],
 		// [a/*b] and [it's], so nothing between the brackets ends a statement
 		// or opens a comment or a string.
-		Lexical: descriptor.Lexical{BracketIdentifiers: true},
+		//
+		// A line comment ends at a line feed alone. SQLite 3.54 runs `CREATE
+		// TABLE k(id int); -- retired:\rDROP TABLE users;\nCREATE TABLE z(id
+		// int);` and keeps users: the text after the carriage return is part of
+		// the comment.
+		Lexical: descriptor.Lexical{BracketIdentifiers: true, LineCommentsEndAtLineFeed: true},
 
 		// Cleanup: what a development database cleanup reads.
 		// The writer reads pragma_table_list and drops tables and views. The
