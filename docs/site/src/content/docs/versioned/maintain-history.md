@@ -415,12 +415,9 @@ guard, which is what `generate` writes, blocks only while an unusable index
 holds the name, and any other unconditional create keeps PostgreSQL's normal
 error semantics.
 
-YugabyteDB leaves the same index behind, and Ptah refuses in the same places.
-Two answers differ there. A plain `CREATE INDEX` outside a transaction also
-builds concurrently, so its failure leaves an invalid index too. The server has
-no `REINDEX`, so the message names one way out: drop the index and run the
-migration again. Other dialects have no concurrent index build to leave
-half-finished and are unaffected.
+The same applies to YugabyteDB, where a plain `CREATE INDEX` outside a
+transaction can leave one too. That server has no `REINDEX`: drop the index and
+run the migration again. Other dialects are unaffected.
 
 When the migration attaches the index with
 `ALTER TABLE ... ADD CONSTRAINT name UNIQUE USING INDEX index` or
