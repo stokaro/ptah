@@ -2543,7 +2543,7 @@ func (p *Parser) parseCreateViewNode() (*ast.CreateViewNode, error) {
 	// A catalog keeps `CREATE VIEW v (a, b) AS SELECT x, y` as `SELECT x AS a,
 	// y AS b`, so the names are folded into the body here
 	// (stokaro/ptah#3172).
-	body, err = viewcolumns.WithAliases(body, columns)
+	body, err = viewcolumns.WithAliases(body, p.dialect, columns)
 	if err != nil {
 		return nil, fmt.Errorf("view %s: %w", viewName, err)
 	}
