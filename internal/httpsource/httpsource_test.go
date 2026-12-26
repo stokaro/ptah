@@ -342,6 +342,8 @@ func TestFetch_HidesTheCredentialsOfARedirect(t *testing.T) {
 	}{
 		{name: "a signed query", location: "https://" + nothingListens + "/obj?X-Amz-Credential=s3cr%2Fet&X-Amz-Signature=s3cr%25et",
 			says: `download https://127.0.0.1:\d+/old: Get "https://127.0.0.1:1/obj\?REDACTED": dial tcp 127.0.0.1:1: .*`},
+		{name: "a token in the fragment", location: "https://" + nothingListens + "/obj?page=2#access_token=s3cr%2Fet",
+			says: `download https://127.0.0.1:\d+/old: Get "https://127.0.0.1:1/obj\?REDACTED#REDACTED": dial tcp 127.0.0.1:1: .*`},
 		{name: "a token as the user", location: "https://s3cr%40et@" + nothingListens + "/obj",
 			says: `download https://127.0.0.1:\d+/old: Get "https://REDACTED@127.0.0.1:1/obj": dial tcp 127.0.0.1:1: .*`},
 		{name: "a Location that does not parse", location: "https://" + nothingListens + "/obj%zz?sig=s3cret",

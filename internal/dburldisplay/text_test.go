@@ -96,6 +96,31 @@ func TestFormatText_HappyPath(t *testing.T) {
 			want: "GET https://api.example:8443/v1/@me?token=***&page=2 failed",
 		},
 		{
+			name: "a registry password before a digest",
+			text: "pull oci://bob:s3cr/et@ghcr.io/acme/app@" + digest + ".",
+			want: "pull oci://bob:***@ghcr.io/acme/app@" + digest + ".",
+		},
+		{
+			name: "a keyword/value string with spaces",
+			text: "try host = db user = app password = s3cr%et/x dbname = shop or not",
+			want: "try host = db user = app password = *** dbname = shop or not",
+		},
+		{
+			name: "SQL Server's JDBC address",
+			text: "open jdbc:sqlserver://db:1433;databaseName=shop;user=app;password=s3cr%et/x#1;encrypt=true now",
+			want: "open jdbc:sqlserver://db:1433;databaseName=shop;user=app;password=***;encrypt=true now",
+		},
+		{
+			name: "a JDBC address with no port",
+			text: "jdbc:sqlserver://db;password={s3cr}et}}x};user=app",
+			want: "jdbc:sqlserver://db;password=***;user=app",
+		},
+		{
+			name: "a driver DSN of a network a program registered",
+			text: "at 10:30 open app:s3cr/et@corp(db)/shop",
+			want: "at 10:30 open app:***@corp(db)/shop",
+		},
+		{
 			name: "an environment assignment",
 			text: "export DATABASE_URL=app:s3cr/et@tcp(db:3306)/shop; run",
 			want: "export DATABASE_URL=app:***@tcp(db:3306)/shop; run",
@@ -126,6 +151,10 @@ func TestFormatText_KeepsATextWithNothingToHide(t *testing.T) {
 		"sqlite://l.db?password=redacted&mode=rw",
 		"host=db password=redacted",
 		"SELECT * FROM users WHERE user = 'x' AND password = $1",
+		"UPDATE users SET user = 'x', password = ? WHERE id = 1",
+		"SELECT 1 FROM users u WHERE user = 'x' AND (password = 'x' OR u.password = 'y')",
+		"at time 10:30 meet a@b(c)",
+		"time 10:30 a@b(c)",
 		"PRIMARY KEY=id password=x",
 		"set http://localhost:PORT/ or postgres://HOST:PORT/db",
 		"a scheme alone: postgres://",
@@ -134,6 +163,9 @@ func TestFormatText_KeepsATextWithNothingToHide(t *testing.T) {
 		`{"from":"http://127.0.0.1:8080","to":"http://127.0.0.1:8081"}`,
 		"npm at https://unpkg.example:8443/@scope/pkg?version=2",
 		"two\nlines postgres://db/x\nand bob@h:1",
+		"pull oci://localhost:5009/acme/app@" + digest + " as bob@h:1/x",
+		"it reads oci://ghcr.io/acme/app:v1@" + digest + ".",
+		"read file:///tmp/a:b@c/x.sql and s3://bucket/k:ey@v1, then stop",
 	}
 	for _, text := range texts {
 		t.Run(text, func(t *testing.T) {

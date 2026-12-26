@@ -3,6 +3,7 @@ package secretmask_test
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -33,6 +34,36 @@ func TestMask_TakesASecretOutAsAProgramQuotesIt(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(secretmask.Mask(test.text, []string{hidden}, nil, "***"), qt.Equals, test.want)
 		})
+	}
+}
+
+// A statement holds the password as a literal, an error quotes the statement, and
+// a JSON document quotes the error. Every spelling on the way loses it.
+func TestMask_TakesALiteralOutOfAQuotedStatement(t *testing.T) {
+	literals := []struct {
+		name   string
+		escape *strings.Replacer
+	}{
+		{name: "a doubled quote", escape: strings.NewReplacer("'", "''")},
+		{name: "a doubled quote and backslash", escape: strings.NewReplacer("'", "''", `\`, `\\`)},
+		{name: "an escaped quote and backslash", escape: strings.NewReplacer("'", `\'`, `\`, `\\`)},
+		{name: "a doubled double quote", escape: strings.NewReplacer(`"`, `""`)},
+		{name: "an escaped double quote", escape: strings.NewReplacer(`"`, `\"`, `\`, `\\`)},
+	}
+	for _, literal := range literals {
+		for _, hidden := range []string{`x'"\Z`, `s3cr"et\'p@ss/<w`, `Hunter'2"Sup3r`} {
+			t.Run(literal.name+"/"+hidden, func(t *testing.T) {
+				c := qt.New(t)
+				statement := "PASSWORD " + literal.escape.Replace(hidden) + " LOGIN"
+				quoted := fmt.Sprintf("refused %q", statement)
+				document, err := json.Marshal(quoted)
+				c.Assert(err, qt.IsNil)
+
+				c.Assert(secretmask.Mask(statement, []string{hidden}, nil, "***"), qt.Equals, "PASSWORD *** LOGIN")
+				c.Assert(secretmask.Mask(quoted, []string{hidden}, nil, "***"), qt.Equals, `refused "PASSWORD *** LOGIN"`)
+				c.Assert(secretmask.Mask(string(document), []string{hidden}, nil, "***"), qt.Equals, `"refused \"PASSWORD *** LOGIN\""`)
+			})
+		}
 	}
 }
 

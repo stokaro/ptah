@@ -36,6 +36,22 @@ func TestPtahRefusesAnAddressWithoutItsPassword(t *testing.T) {
 			want: `error: unknown shorthand flag: 'u' in -upostgres://bob:***@db/app` + "\n"},
 		{name: "a file", args: []string{"db", "read", "db/100% done:v2@x.sql"},
 			want: `error: unexpected positional arguments ["db/100% done:v2@x.sql"]` + "\n"},
+		{name: "an assignment of a driver DSN", args: []string{"db", "read", "DATABASE_URL=bob:s3cr/et@tcp(db:3306)/app"},
+			want: `error: unexpected positional arguments ["DATABASE_URL=bob:***@tcp(db:3306)/app"]` + "\n"},
+		{name: "a reference pinned by digest", args: []string{"db", "read", "oci://localhost:5009/acme/app@sha256:0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f"},
+			want: `error: unexpected positional arguments ["oci://localhost:5009/acme/app@sha256:0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f"]` + "\n"},
+		{name: "a tag and a digest", args: []string{"db", "read", "oci://ghcr.io/acme/app:v1@sha256:0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f"},
+			want: `error: unexpected positional arguments ["oci://ghcr.io/acme/app:v1@sha256:0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f"]` + "\n"},
+		{name: "a registry password and a digest", args: []string{"db", "read", "oci://bob:s3cr/et@ghcr.io/acme/app@sha256:0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f"},
+			want: `error: unexpected positional arguments ["oci://bob:***@ghcr.io/acme/app@sha256:0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f"]` + "\n"},
+		{name: "a web address", args: []string{"db", "read", "https://localhost:5009/a@b/schema.sql"},
+			want: `error: unexpected positional arguments ["https://localhost:5009/a@b/schema.sql"]` + "\n"},
+		{name: "a file URL", args: []string{"db", "read", "file:///tmp/a:b@c/x.sql"},
+			want: `error: unexpected positional arguments ["file:///tmp/a:b@c/x.sql"]` + "\n"},
+		{name: "an object", args: []string{"db", "read", "s3://bucket/k:ey@v1"},
+			want: `error: unexpected positional arguments ["s3://bucket/k:ey@v1"]` + "\n"},
+		{name: "a scheme without its colon", args: []string{"db", "read", "oci//bob:s3cr%et@ghcr.io/acme/app"},
+			want: `error: unexpected positional arguments ["oci//bob:***@ghcr.io/acme/app"]` + "\n"},
 		{name: "an image reference", args: []string{"db", "read", "localhost:5000/acme/app:1.2.30@sha256:0123456789abcdef"},
 			want: `error: unexpected positional arguments ["localhost:5000/acme/app:1.2.30@sha256:0123456789abcdef"]` + "\n"},
 	}
@@ -52,6 +68,28 @@ func TestPtahRefusesAnAddressWithoutItsPassword(t *testing.T) {
 			c.Assert(stdout.String(), qt.Equals, "")
 			c.Assert(stderr.String(), qt.Contains, test.want)
 			c.Assert(stderr.String(), qt.Not(qt.Contains), "s3cr")
+		})
+	}
+}
+
+// The help prints a topic it does not know, and an address is none.
+func TestPtahHelpShowsAnAddressWithoutItsPassword(t *testing.T) {
+	c := qt.New(t)
+	binPath := buildPtahBinary(c)
+	tests := []struct{ topic, want string }{
+		{topic: "postgres://bob:s3cr%et/p@ss@db/app", want: "Unknown help topic [`postgres://bob:***@db/app`]"},
+		{topic: "bob:s3cr/et@tcp(db:3306)/app", want: "Unknown help topic [`bob:***@tcp(db:3306)/app`]"},
+		{topic: "migration", want: "Unknown help topic [`migration`]"},
+	}
+	for _, test := range tests {
+		t.Run(test.topic, func(t *testing.T) {
+			c := qt.New(t)
+
+			out, err := newPtahProcess(binPath, "help", test.topic).CombinedOutput()
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(out), qt.Contains, test.want)
+			c.Assert(string(out), qt.Not(qt.Contains), "s3cr")
 		})
 	}
 }

@@ -43,3 +43,33 @@ func TestCompatRefusesAnAddressWithoutItsPassword(t *testing.T) {
 		})
 	}
 }
+
+// A reference that no part of the grammar reads may hold a password, so the
+// refusal shows where the mistake is and not what stands there.
+func TestCompatRefusesAReferenceWithoutItsCredentials(t *testing.T) {
+	c := qt.New(t)
+	binPath := buildCompatBinary(c)
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "a fragment of a directory", args: []string{"migrate", "validate", "--dir", "atlas://app#s3cr%25et"},
+			want: `atlasregistry: "atlas://app#REDACTED" carries a fragment, which has no meaning here`},
+		{name: "a fragment of a schema", args: []string{"schema", "inspect", "-u", "atlas://app#s3cret"},
+			want: `--url "atlas://app#REDACTED": atlas:// registry URLs name a hosted namespace`},
+		{name: "a scheme without its colon", args: []string{"migrate", "validate", "--dir", "oci//bob:s3cr%et@ghcr.io/app"},
+			want: `missing scheme for dir url. Did you mean "file://oci//bob:***@ghcr.io/app"?`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			out, err := newCompatProcess(binPath, test.args...).CombinedOutput()
+
+			c.Assert(err, qt.ErrorMatches, "exit status 1")
+			c.Assert(string(out), qt.Contains, test.want)
+			c.Assert(string(out), qt.Not(qt.Contains), "s3cr")
+		})
+	}
+}

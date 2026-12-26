@@ -47,3 +47,28 @@ func TestStart_TheLogHidesThePasswordOfAnAddress(t *testing.T) {
 		})
 	}
 }
+
+// A statement that a dry run shows is what its reader decides by, so it keeps a
+// name that equals the password of the address.
+func TestStart_TheLogKeepsAPlannedStatement(t *testing.T) {
+	tests := []struct{ format, want string }{
+		{format: "text", want: `sql="CREATE TABLE orders (id INTEGER)"`},
+		{format: "json", want: `"sql":"CREATE TABLE orders (id INTEGER)"`},
+	}
+	for _, test := range tests {
+		t.Run(test.format, func(t *testing.T) {
+			c := qt.New(t)
+			ctx := dburldisplay.WithErrorRedaction(t.Context())
+			dburldisplay.RecordErrorAddress(ctx, "postgres://orders:orders@db/shop")
+			var out bytes.Buffer
+			runtime, err := cliobs.Start(ctx, cliobs.Options{Command: "test", LogFormat: test.format, LogWriter: &out})
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(func() { c.Check(runtime.Shutdown(t.Context()), qt.IsNil) })
+
+			runtime.Logger().Info("would run", "sql", dburldisplay.PlannedStatement(ctx, "CREATE TABLE orders (id INTEGER)"), "error", "no orders")
+
+			c.Assert(out.String(), qt.Contains, test.want)
+			c.Assert(out.String(), qt.Contains, "no ***")
+		})
+	}
+}

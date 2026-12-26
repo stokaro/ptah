@@ -164,6 +164,36 @@ func TestMigrationsReports_HideThePasswordOfARecordedFailure(t *testing.T) {
 	}
 }
 
+// The refusal of a dirty migration quotes the statement that failed, so the
+// password stands in it as a SQL string inside a quoted text.
+func TestMigrationsUp_ADirtyRefusalHidesAPasswordOfQuotes(t *testing.T) {
+	const stopped = "INSERT INTO nope VALUES ('***')"
+	for _, word := range []string{`x'"\Z`, `Zq7'k"9\w`, `''"Zq"\\`} {
+		t.Run(word, func(t *testing.T) {
+			c := qt.New(t)
+			project := newReportProject(c, map[string]string{
+				"0000000001_a.up.sql": "-- +ptah no_transaction\nCREATE TABLE a (id INTEGER PRIMARY KEY);\n" +
+					"INSERT INTO nope VALUES ('" + strings.ReplaceAll(word, "'", "''") + "');\n",
+				"0000000001_a.down.sql": "DROP TABLE a;\n",
+			})
+			address, _, _ := strings.Cut(project.address, "?")
+			project.address = address + "?password=" + url.QueryEscape(word)
+			failed := runReport(c, project.args("up")...)
+			c.Assert(failed.code, qt.Equals, 2)
+
+			run := runReport(c, project.args("up", "--json")...)
+
+			c.Assert(run.code, qt.Equals, 2)
+			var document migrator.RunResult
+			c.Assert(json.Unmarshal([]byte(run.stdout), &document), qt.IsNil, qt.Commentf("%s", run.stderr))
+			c.Assert(document.Error.Message, qt.Contains, "is dirty")
+			c.Assert(document.Error.Message, qt.Contains, `error_stmt="`+stopped+`"`)
+			c.Assert(run.stderr, qt.Contains, `error_stmt="`+stopped+`"`)
+			c.Assert(document.Status.DirtyRevision.ErrorStatement, qt.Equals, stopped)
+		})
+	}
+}
+
 // undecidableProject is a database whose applied history does not replay: its
 // second migration wrote to a table a person created by hand, so the replay on
 // an empty database stops at the statement that repeats the password.
@@ -215,19 +245,24 @@ func TestMigrationsUpCheckDrift_TheDocumentHidesThePassword(t *testing.T) {
 	c.Assert(document.Status.AppliedMigrations, qt.DeepEquals, []int64{1, 2})
 }
 
-// A dry run logs each statement it would send, with its arguments.
-func TestMigrationsUpDryRun_TheLogHidesThePassword(t *testing.T) {
+// A dry run logs each statement it would send, and a reader decides by it. So a
+// table that is named like the password of the address keeps its name.
+func TestMigrationsUpDryRun_TheLogKeepsTheStatements(t *testing.T) {
+	const statement = "CREATE TABLE orders (id INTEGER PRIMARY KEY, note TEXT DEFAULT 'orders')"
 	for _, format := range []string{"text", "json"} {
 		t.Run(format, func(t *testing.T) {
 			c := qt.New(t)
-			project := newReportProject(c, failingUp())
+			project := newReportProject(c, map[string]string{
+				"0000000001_a.up.sql": statement + ";\n", "0000000001_a.down.sql": "DROP TABLE orders;\n",
+			})
+			address, _, _ := strings.Cut(project.address, "?")
 
-			run := runReport(c, project.args("up", "--dry-run", "--log-format", format)...)
+			run := runReport(c, "migrations", "up", "--db-url", address+"?password=orders", "--migrations-dir", project.dir,
+				"--dry-run", "--log-format", format)
 
-			run.assertHidden(c)
 			c.Assert(run.code, qt.Equals, 0)
-			c.Assert(run.stdout+run.stderr, qt.Contains, stoppedAt)
-			c.Assert(run.stdout+run.stderr, qt.Contains, "CREATE TABLE b (id INTEGER PRIMARY KEY)")
+			c.Assert(run.stdout+run.stderr, qt.Contains, statement)
+			c.Assert(run.stdout+run.stderr, qt.Not(qt.Contains), "password=orders")
 		})
 	}
 }

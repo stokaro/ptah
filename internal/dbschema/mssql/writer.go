@@ -110,7 +110,7 @@ func NewSQLServerWriterForRunner(runner sqlrunner.Runner, schema string) *Writer
 
 func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.RedactRecordedText(ctx, sqlExpr), "args", args)
+		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
 		return nil
 	}
 	if w.db == nil {
@@ -139,7 +139,7 @@ func (w *Writer) BeginTransaction(ctx context.Context) (catalog.SchemaTransactio
 
 func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.RedactRecordedText(ctx, sqlExpr), "args", args)
+		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
 		return nil
 	}
 	w.mu.Lock()

@@ -87,7 +87,7 @@ func (e redactedPasswordError) RedactServerText(text string) string {
 // spelling, one in quotes where the password stands, and a variable lookup does
 // not find refuse the statement, naming the variable and never a value.
 func expandPasswords(statement string, lookup func(string) (string, bool)) (passwordExpansion, error) {
-	if !strings.Contains(strings.ToUpper(statement), rolepassword.ReferencePrefix) {
+	if !strings.Contains(strings.ToUpper(statement), strings.TrimPrefix(rolepassword.ReferencePrefix, "$")) {
 		return passwordExpansion{text: statement}, nil
 	}
 	tokens := significantTokens(statement)
@@ -133,7 +133,8 @@ func expandPasswords(statement string, lookup func(string) (string, bool)) (pass
 }
 
 // quotedReference returns the variable a string literal names when its whole
-// content is a password reference. The server reads such a literal as the
+// content is a password reference, in the braces of a shell or between spaces
+// too. The server reads such a literal as the
 // password itself, which anyone can build from the role's name. A SQL schema
 // file writes a reference in quotes, so its line lands in a migration easily.
 func quotedReference(token lexer.Token) (variable string, ok bool) {
@@ -143,6 +144,10 @@ func quotedReference(token lexer.Token) (variable string, ok bool) {
 	contents, ok := defaultlit.PostgreSQLString(token.Value)
 	if !ok {
 		return "", false
+	}
+	contents = strings.TrimSpace(contents)
+	if name, braced := strings.CutPrefix(contents, "${"); braced {
+		contents = "$" + strings.TrimSuffix(name, "}")
 	}
 	return rolepassword.ReferenceVariable(contents)
 }

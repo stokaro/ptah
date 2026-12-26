@@ -2542,7 +2542,8 @@ Ptah sets no other password. Ptah writes a value only after `PASSWORD` in
 variable anywhere else. Write the reference without quotes in a migration. In
 quotes, `PASSWORD '$PTAH_SECRET_PASSWORD_APP'` is a string to the server, and
 the role's password would be that text, which anyone can build from the role's
-name. Ptah refuses such a statement before it sends it. Two roles whose names give one variable, such as `App`
+name. Ptah refuses such a statement before it sends it, also with the braces of a
+shell, `'${PTAH_SECRET_PASSWORD_APP}'`, or with spaces around it. Two roles whose names give one variable, such as `App`
 and `app`, are refused.
 
 When the server's answer to such a statement quotes the password it was sent,

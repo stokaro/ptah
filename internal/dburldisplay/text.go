@@ -1,19 +1,25 @@
 package dburldisplay
 
 import (
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode"
+
+	"ptah.run/core/platform"
+	"ptah.run/internal/secretmask"
 )
 
 // addressScheme is the start of an address in a text: a scheme and its "://".
 var addressScheme = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://`)
 
 // textNetwork is [driverNetwork] in a text, where nothing says that the DSN ends
-// after it.
-var textNetwork = regexp.MustCompile(`@[A-Za-z0-9_+.-]*\([^()@\s]*\)`)
+// after it. Its group is the network.
+var textNetwork = regexp.MustCompile(`@([A-Za-z0-9_+.-]*)\([^()@\s]*\)`)
+
+// driverNetworks are the networks go-sql-driver knows by name, and the one the
+// Cloud SQL connector registers. A program may register another.
+var driverNetworks = []string{"cloudsql", "cloudsql-mysql", "cloudsqlconn", "tcp", "tcp4", "tcp6", "unix"}
 
 // addressHost is the "@" that ends an address's credentials with the host after
 // it, up to where the host ends. Its second group is the port, the path, the
@@ -29,13 +35,20 @@ var driverUser = regexp.MustCompile("(?:^|[\"'`(<\\[{=,;])([^\\s\"'`(<\\[{=,;:@/
 var namedPort = regexp.MustCompile(`(?i)^[<{$(\[]*[a-z_-]*port\b`)
 
 // passwordSetting is the password of a keyword/value connection string in a
-// text, with its name and its value. A space on neither side of the "=" tells
-// it from an SQL comparison.
-var passwordSetting = regexp.MustCompile(`(?i)\b(?:password|pwd)=('(?:[^'\\]|\\.)*'|\{[^}]*\}|"[^"]*"|[^\s;,'"]+)`)
+// text, with its name and its value. A space beside the "=" may also be an SQL
+// comparison, which [sqlBefore] tells apart.
+var passwordSetting = regexp.MustCompile(`(?i)\b(?:password|pwd)\s*=\s*('(?:[^'\\]|\\.)*'|\{[^}]*\}|"[^"]*"|[^\s;,'"]+)`)
+
+// sqlBefore is the end of text that a column stands after in SQL, rather than a
+// setting: a comparison or an assignment follows it.
+var sqlBefore = regexp.MustCompile(`(?i)(?:\b(?:where|and|or|not|on|set|when|having|check|select|by)\s+|[(.]\s*)$`)
+
+// sqlParameter is what a statement gives in place of a value.
+var sqlParameter = regexp.MustCompile(`^(?:\$[0-9]|\?|:[a-z_]|@)`)
 
 // addressSetting is a setting that makes the line a keyword/value connection
 // string: where to connect, or as whom.
-var addressSetting = regexp.MustCompile(`(?i)\b(?:host|hostaddr|server|data source|addr|address|dbname|database|user|username|uid|user id)=`)
+var addressSetting = regexp.MustCompile(`(?i)\b(?:host|hostaddr|server|data source|addr|address|dbname|database|user|username|uid|user id)\s*=`)
 
 // sentenceEnd is what a sentence puts after an address and is no part of it.
 const sentenceEnd = ".,;:!?)]}>'\"`"
@@ -74,7 +87,7 @@ func FormatText(text string) string {
 // nextAddress is where the first address in text from offset starts and ends.
 func nextAddress(text string, offset int) (start, end int, found bool) {
 	scheme := addressScheme.FindStringIndex(text[offset:])
-	network := textNetwork.FindStringIndex(text[offset:])
+	network := textNetwork.FindStringSubmatchIndex(text[offset:])
 	if scheme != nil && (network == nil || scheme[0] < network[0]) {
 		start = offset + scheme[0]
 		return start, addressEnd(text, start, offset+scheme[1]), true
@@ -82,17 +95,23 @@ func nextAddress(text string, offset int) (start, end int, found bool) {
 	if network == nil {
 		return 0, 0, false
 	}
-	start = driverStart(text[:offset+network[0]], offset)
+	spaces := 0
+	if slices.Contains(driverNetworks, text[offset+network[2]:offset+network[3]]) {
+		spaces = passwordSpaces
+	}
+	start = driverStart(text[:offset+network[0]], offset, spaces)
 	return start, offset + network[1] + wordEnd(text[offset+network[1]:]), true
 }
 
 // driverStart is where the DSN whose credentials end text starts: at the user
 // name in the last word that holds one, which is not the last word when the
-// password holds a space. It is the end of text when no word does.
-func driverStart(text string, offset int) int {
+// password holds a space, up to spaces of them. It is the end of text when no
+// word does. In `at 10:30 meet a@b(c)` nothing but a network's name could say
+// that the words before the "@" are a password.
+func driverStart(text string, offset, spaces int) int {
 	line := offset + strings.LastIndexAny(text[offset:], "\r\n") + 1
 	start := len(text)
-	for range passwordSpaces + 1 {
+	for range spaces + 1 {
 		start = line + strings.LastIndexFunc(strings.TrimRightFunc(text[line:start], unicode.IsSpace), unicode.IsSpace) + 1
 		if user := driverUser.FindStringSubmatchIndex(text[start:]); user != nil {
 			return start + user[2]
@@ -123,7 +142,7 @@ func addressEnd(text string, start, rest int) int {
 	if named := strings.TrimRight(word, sentenceEnd); !strings.Contains(word, "@") && endsAtHost(named) {
 		word = named
 	}
-	if endsAtHost(word) {
+	if endsAtHost(word) || givesNoPassword(text[start:rest]+word) {
 		return rest + len(word)
 	}
 	bareHost := strings.Contains(word, "@")
@@ -196,11 +215,15 @@ func closingQuote(text string, quote byte) int {
 }
 
 // hideAddress is address, one in a text, with what [Format] hides taken out and
-// the rest of it untouched. A web address that net/url reads has the user it
-// finds and no other, so `https://host:8080/a@b` has no password, and an
-// address that names its port in place of giving it has none either.
+// the rest of it untouched. An address that [givesNoPassword] keeps all but the
+// secrets of its query, and an address that names its port in place of giving
+// it has no password either.
 func hideAddress(address string) string {
-	if parsed, err := url.Parse(address); err == nil && isWebAddress(parsed) && parsed.User == nil {
+	named := strings.TrimRight(address, sentenceEnd)
+	if name, digest := secretmask.CutDigest(named); digest != "" {
+		return hideAddress(name) + digest + address[len(named):]
+	}
+	if givesNoPassword(address) {
 		base, query, hasQuery := strings.Cut(address, "?")
 		if !hasQuery {
 			return address
@@ -226,9 +249,50 @@ func hideAddress(address string) string {
 	return Format(address)
 }
 
-// isWebAddress reports a URL of HTTP.
-func isWebAddress(parsed *url.URL) bool {
-	return parsed.Scheme == "http" || parsed.Scheme == "https"
+// givesNoPassword reports the address of an artifact, a file or a web page whose
+// authority gives no password. The authority ends at the first "/" there, so an
+// "@" and a ":" after it are part of a path: `oci://localhost:5000/app@v1`,
+// `file:///tmp/a:b@c.sql`. A ":" that no port follows starts a password, which
+// may hold the "/" itself.
+//
+// The address of a database is not read this way. Its password may be digits up
+// to a "/", and `postgres://app:12/34@db/shop` then looks like a port and a path.
+func givesNoPassword(address string) bool {
+	prefix, rest, found := cutScheme(address)
+	if !found || namesADatabase(strings.TrimSuffix(prefix, "://")) {
+		return false
+	}
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		rest = rest[:end]
+	}
+	if at := strings.LastIndex(rest, "@"); at >= 0 {
+		return !strings.Contains(rest[:at], ":")
+	}
+	return endsAtHost(rest)
+}
+
+// withoutPath is address, one that [givesNoPassword], without its path and its
+// fragment: what is left holds the only parts that can give a secret.
+func withoutPath(address string) string {
+	prefix, rest, _ := cutScheme(address)
+	reference, _, _ := strings.Cut(rest, "#")
+	beforeQuery, query, hasQuery := strings.Cut(reference, "?")
+	authority, _, _ := strings.Cut(beforeQuery, "/")
+	if !hasQuery {
+		return prefix + authority
+	}
+	return prefix + authority + "?" + query
+}
+
+// namesADatabase reports a scheme that addresses a database server, one of
+// several joined with a "+" or a ":" included, such as mysql+unix and
+// jdbc:postgresql.
+func namesADatabase(scheme string) bool {
+	names := strings.FieldsFunc(strings.ToLower(scheme), func(r rune) bool { return r == '+' || r == ':' })
+	return slices.ContainsFunc(names, func(name string) bool {
+		_, described := platform.Lookup(name)
+		return described && !fileSchemes.Get()[name]
+	})
 }
 
 // hideSettings hides the password of each keyword/value connection string in
@@ -245,7 +309,8 @@ func hideSettings(text string) string {
 		var out strings.Builder
 		last := 0
 		for _, match := range passwordSetting.FindAllStringSubmatchIndex(line, -1) {
-			if isPlaceholder(line[match[2]:match[3]]) {
+			spaced := strings.ContainsAny(line[match[0]:match[2]], " \t")
+			if isPlaceholder(line[match[2]:match[3]]) || spaced && (sqlBefore.MatchString(line[:match[0]]) || sqlParameter.MatchString(line[match[2]:])) {
 				continue
 			}
 			out.WriteString(line[last:match[2]] + redactedPassword)

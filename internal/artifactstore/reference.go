@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/opencontainers/go-digest"
+
+	"ptah.run/internal/secretmask"
 )
 
 // Scheme names one object-storage protocol.
@@ -188,8 +190,9 @@ func parseLocation(raw string) (Reference, string, error) {
 	return ref, strings.TrimPrefix(parsed.Path, "/"), nil
 }
 
-// digestPin is the "@" of a reference that names its artifact by digest.
-var digestPin = regexp.MustCompile(`@[a-z0-9+._-]+:[0-9a-fA-F]{32,}$`)
+// schemeStart is the scheme of a reference with what separates it from the rest,
+// also where the ":" is missing.
+var schemeStart = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:?//`)
 
 // userinfo finds the user info of raw, a reference with a scheme or without
 // one: where it starts, and the "@" that ends it. It reads the text rather than
@@ -201,13 +204,10 @@ var digestPin = regexp.MustCompile(`@[a-z0-9+._-]+:[0-9a-fA-F]{32,}$`)
 // too when the authority holds a ":", as in `oci://bob:s3cr/et@ghcr.io/acme`.
 // The "@" of a digest ends none.
 func userinfo(raw string) (start, end int, found bool) {
-	if scheme := strings.Index(raw, "://"); scheme >= 0 {
-		start = scheme + len("://")
+	if scheme := schemeStart.FindString(raw); scheme != "" {
+		start = len(scheme)
 	}
-	rest := raw[start:]
-	if pin := digestPin.FindStringIndex(rest); pin != nil {
-		rest = rest[:pin[0]]
-	}
+	rest, _ := secretmask.CutDigest(raw[start:])
 	at := strings.LastIndex(rest, "@")
 	if at < 0 {
 		return 0, 0, false
@@ -229,14 +229,19 @@ func CarriesUserinfo(raw string) bool {
 	return found
 }
 
-// RedactReference is raw with its user info and its query values replaced, so a
-// refusal can say which reference it is about without repeating a password. A
-// reference that does not parse loses them too.
+// RedactReference is raw with its user info, its query values and its fragment
+// replaced, so a refusal can say which reference it is about without repeating a
+// password. A reference that does not parse loses them too. No reference has a
+// fragment, so what stands after a "#" may be the rest of a password.
 func RedactReference(raw string) string {
 	if start, end, found := userinfo(raw); found {
 		raw = raw[:start] + "redacted" + raw[end:]
 	}
-	return RedactQuery(raw)
+	reference, _, hasFragment := strings.Cut(raw, "#")
+	if hasFragment {
+		return RedactQuery(reference) + "#REDACTED"
+	}
+	return RedactQuery(reference)
 }
 
 func schemeList() string {

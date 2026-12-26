@@ -94,6 +94,10 @@ level=INFO msg="[DRY RUN] Would execute SQL" sql="CREATE TABLE \"users\" ..."
 level=INFO msg="[DRY RUN] Would commit transaction"
 ```
 
+Each statement stands there as the file has it, so a table that is named like the
+password of the database address keeps its name. Only the values of a statement
+[marked `atlas:sensitive`](#hide-the-values-of-a-statement) are hidden.
+
 Both `--log-level` and `--log-format` apply to it: `--log-level warn` drops the
 narration and leaves only the stdout report, and `--log-format json` moves every
 record — report lines included — onto stdout as one JSON object per line, which
@@ -834,6 +838,14 @@ document, the server details, the revision row and the
 [migration log](../migration-log/). A server that refuses a statement quotes a
 part of it, so the values are taken out of its answer too. The names in front of
 the first value stay readable.
+
+A value is a string, a number, an argument of a call, or what a `PASSWORD` or
+`IDENTIFIED BY` clause gives, in double quotes or without quotes too. When Ptah
+finds no such value, it shows only the first words of the statement:
+
+```text illustration
+GRANT ***
+```
 
 - The comment stands above the statement or inside it. An empty line between the
   two is allowed. `--`, `#` and `/* */` comments are read.

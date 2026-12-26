@@ -120,7 +120,7 @@ func TestResolve_RefusalRepeatsNoQueryValue(t *testing.T) {
 	}{
 		{name: "a reference that does not parse", raw: "atlas://app?token=SECRET\x7f", want: `atlasregistry: parse "atlas://app\?token=REDACTED": net/url: invalid control character in URL`},
 		{name: "a reference with no repository", raw: "atlas://?token=SECRET", want: `atlasregistry: "atlas://\?token=REDACTED" names no repository`},
-		{name: "a reference with a fragment", raw: "atlas://app?token=SECRET#staging", want: `atlasregistry: "atlas://app\?token=REDACTED" carries a fragment .*`},
+		{name: "a reference with a fragment", raw: "atlas://app?token=SECRET#SECRET", want: `atlasregistry: "atlas://app\?token=REDACTED#REDACTED" carries a fragment, .*`},
 		{name: "a parameter the grammar does not read", raw: "atlas://app?token=SECRET", want: `atlasregistry: "atlas://app\?token=REDACTED" carries the query parameter "token".*`},
 	}
 	for _, test := range tests {

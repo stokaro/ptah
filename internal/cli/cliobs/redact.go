@@ -15,7 +15,8 @@ import (
 // arguments, an error or the output of a program. Each can repeat the password
 // of the address a command opened. The other attributes, such as version,
 // table and dialect, are names and keep their values: a password that is a
-// common word would take the word out of them.
+// common word would take the word out of them. A [dburldisplay.PlannedSQL] keeps
+// its words too, whatever its attribute is called.
 var freeTextAttributes = []string{slog.MessageKey, "alter", "args", "err", "error", "output", "sql", "statement"}
 
 // handlerOptions are the options of a handler at level whose records have
@@ -44,6 +45,8 @@ func redactValue(value slog.Value, redact func(string) string) slog.Value {
 		return value
 	}
 	switch held := value.Any().(type) {
+	case dburldisplay.PlannedSQL:
+		return slog.StringValue(string(held))
 	case error:
 		if text := redact(held.Error()); text != held.Error() {
 			return slog.AnyValue(errors.New(text))

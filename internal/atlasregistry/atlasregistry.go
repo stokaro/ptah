@@ -382,9 +382,9 @@ func joinOCIRoot(root, repository, selector string) (string, error) {
 func refuseUnusedReferenceParts(parsed *url.URL, raw string) error {
 	switch {
 	case parsed.Fragment != "":
-		return unusedReferencePart(raw, "a fragment (#"+parsed.Fragment+")")
+		return unusedReferencePart(raw, "a fragment")
 	case parsed.Opaque != "":
-		return unusedReferencePart(raw, "an opaque body ("+parsed.Opaque+")")
+		return unusedReferencePart(raw, "an opaque body")
 	}
 	return nil
 }

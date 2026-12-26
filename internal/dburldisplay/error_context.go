@@ -20,6 +20,26 @@ type errorAddresses struct {
 	urls    []string
 	secrets []string
 	rules   []func(string) string
+	// masker takes out what urls and secrets hide. It is nil until a text needs
+	// it, and again after either list grew.
+	masker *secretmask.Masker
+}
+
+// mask is the masker of what a holds.
+func (a *errorAddresses) mask() *secretmask.Masker {
+	if a.masker != nil {
+		return a.masker
+	}
+	secrets := slices.Clone(a.secrets)
+	var pieces, users []string
+	for _, dbURL := range a.urls {
+		_, hidden := Layout(dbURL)
+		secrets = append(secrets, hidden.secrets...)
+		pieces = append(pieces, hidden.pieces...)
+		users = append(users, hidden.users...)
+	}
+	a.masker = secretmask.NewMasker(secrets, pieces, users, redactedPassword)
+	return a.masker
 }
 
 // WithErrorRedaction gives one command a private set of database addresses to
@@ -40,7 +60,7 @@ func RecordErrorAddress(ctx context.Context, dbURL string) {
 		return
 	}
 	addresses.mu.Lock()
-	addresses.urls = append(addresses.urls, dbURL)
+	addresses.urls, addresses.masker = append(addresses.urls, dbURL), nil
 	addresses.mu.Unlock()
 }
 
@@ -57,7 +77,7 @@ func RecordErrorSecrets(ctx context.Context, secrets []string) {
 		return
 	}
 	addresses.mu.Lock()
-	addresses.secrets = append(addresses.secrets, secrets...)
+	addresses.secrets, addresses.masker = append(addresses.secrets, secrets...), nil
 	addresses.mu.Unlock()
 }
 
@@ -78,6 +98,9 @@ func RecordErrorRule(ctx context.Context, hide func(string) string) context.Cont
 	return ctx
 }
 
+// schemeWithoutColon is the scheme of a URL typed without the ":" of it.
+var schemeWithoutColon = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*//`)
+
 // hostDSN is a go-sql-driver DSN, or a URL typed without its scheme, whose host
 // follows the credentials: a user name, a ":", and the host after the last "@".
 var hostDSN = regexp.MustCompile(`^[^\s:@/]+:.+@[A-Za-z0-9.-]*(?::[0-9]+)?(?:/|$)`)
@@ -90,28 +113,53 @@ var hostDSN = regexp.MustCompile(`^[^\s:@/]+:.+@[A-Za-z0-9.-]*(?::[0-9]+)?(?:/|$
 //
 // An address is a URL with a scheme, a go-sql-driver DSN or a keyword/value
 // string that names a password beside a host, a database or a user, alone, as
-// the value of a flag, or after a "=". Any other argument records nothing.
+// the value of a flag, or after a name and a "=". Any other argument records
+// nothing, and the path of an artifact, a file or a web page is no secret,
+// whatever it holds.
 func RecordErrorArguments(ctx context.Context, args []string) {
 	for _, arg := range args {
-		RecordErrorAddress(ctx, argumentAddress(arg))
+		RecordErrorAddress(ctx, SecretAddress(arg))
 	}
 }
 
-// argumentAddress is the address with a secret that arg holds, or "".
-func argumentAddress(arg string) string {
+// assignedName is the name of an assignment, NAME=value, before its value.
+var assignedName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*=`)
+
+// SecretAddress returns the address with a secret that arg holds, by the rules
+// of [RecordErrorArguments], for [Secrets] and [Users]. It is empty when arg
+// holds none. arg is a command-line argument or the value of a variable.
+func SecretAddress(arg string) string {
+	arg, _ = secretmask.CutDigest(arg)
 	scheme := addressScheme.FindStringIndex(arg)
-	switch {
-	case scheme != nil && (scheme[0] == 0 || arg[scheme[0]-1] == '=' || strings.HasPrefix(arg, "-")):
+	if scheme != nil && (scheme[0] == 0 || arg[scheme[0]-1] == '=' || strings.HasPrefix(arg, "-")) {
 		arg = arg[scheme[0]:]
-	case strings.HasPrefix(arg, "-"):
-		_, arg, _ = strings.Cut(arg, "=")
+		if givesNoPassword(arg) {
+			arg = withoutPath(arg)
+		}
+		return withASecret(arg)
 	}
-	isAddress := scheme != nil || driverNetwork.MatchString(arg) || hostDSN.MatchString(arg) ||
-		passwordSetting.MatchString(arg) && addressSetting.MatchString(arg)
-	if !isAddress || len(Secrets(arg)) == 0 {
+	arg = strings.TrimPrefix(arg, schemeWithoutColon.FindString(arg))
+	if name, value, hasValue := strings.Cut(arg, "="); strings.HasPrefix(arg, "-") && hasValue && !strings.Contains(name, ":") {
+		arg = value
+	}
+	if assigned := arg[len(assignedName.FindString(arg)):]; isDSN(assigned) {
+		return withASecret(assigned)
+	}
+	if scheme != nil || isDSN(arg) || passwordSetting.MatchString(arg) && addressSetting.MatchString(arg) {
+		return withASecret(arg)
+	}
+	return ""
+}
+
+// isDSN reports a go-sql-driver DSN, or a URL typed without its scheme.
+func isDSN(arg string) bool { return driverNetwork.MatchString(arg) || hostDSN.MatchString(arg) }
+
+// withASecret is address, or "" when it holds nothing [Format] hides.
+func withASecret(address string) string {
+	if len(Secrets(address)) == 0 {
 		return ""
 	}
-	return arg
+	return address
 }
 
 // RedactRecordedError removes every secret from the addresses opened under
@@ -142,19 +190,34 @@ func RedactRecordedText(ctx context.Context, text string) string {
 		return text
 	}
 	addresses.mu.Lock()
-	urls := slices.Clone(addresses.urls)
-	secrets := slices.Clone(addresses.secrets)
+	masker := addresses.mask()
 	rules := slices.Clone(addresses.rules)
 	addresses.mu.Unlock()
 	for _, hide := range rules {
 		text = hide(text)
 	}
-	var pieces, users []string
-	for _, dbURL := range urls {
-		_, hidden := Layout(dbURL)
-		secrets = append(secrets, hidden.secrets...)
-		pieces = append(pieces, hidden.pieces...)
-		users = append(users, hidden.users...)
+	return masker.Mask(text)
+}
+
+// PlannedSQL is a statement that a dry run or a plan shows for review. A log
+// writes it as it is.
+type PlannedSQL string
+
+// PlannedStatement returns statement, one that a dry run shows in place of
+// running it, without what the rules recorded under ctx hide: the values of a
+// statement its author marked as sensitive. The secrets of the addresses stay in
+// it. A reader decides by the statement, so a table that is named like the
+// password of the address, `orders:orders@host`, keeps its name.
+func PlannedStatement(ctx context.Context, statement string) PlannedSQL {
+	addresses, ok := ctx.Value(errorRedactionKey{}).(*errorAddresses)
+	if !ok {
+		return PlannedSQL(statement)
 	}
-	return secretmask.MaskPieces(text, secrets, pieces, users, redactedPassword)
+	addresses.mu.Lock()
+	rules := slices.Clone(addresses.rules)
+	addresses.mu.Unlock()
+	for _, hide := range rules {
+		statement = hide(statement)
+	}
+	return PlannedSQL(statement)
 }

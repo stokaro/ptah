@@ -57,12 +57,12 @@ const shownInstead = "REDACTED"
 // which it quotes whole.
 const locationRefusal = "failed to parse Location header"
 
-// RedactError takes the user info and the query of the address out of every
-// *url.Error in err's chain, parameter names included, and returns err. A
-// request URL can carry a credential in its query -- an Azure shared access
-// signature is one, and so is the presigned URL a download redirects to -- and
-// net/http prints the whole URL in a transport error. A Location that does not
-// parse goes whole, since nothing says where its credential is.
+// RedactError takes the user info, the query and the fragment of the address
+// out of every *url.Error in err's chain, parameter names included, and returns
+// err. A request URL can carry a credential in its query -- an Azure shared
+// access signature is one, and so is the presigned URL a download redirects to
+// -- and net/http prints the whole URL in a transport error. A Location that
+// does not parse goes whole, since nothing says where its credential is.
 //
 // The errors are changed in place: each is fresh from the request that failed,
 // and nothing else holds it.
@@ -92,7 +92,8 @@ func redactChain(err error) {
 
 // redact is [RedactError] for one error of the chain.
 func redact(urlErr *url.Error) {
-	base, _, hasQuery := strings.Cut(urlErr.URL, "?")
+	address, _, hasFragment := strings.Cut(urlErr.URL, "#")
+	base, _, hasQuery := strings.Cut(address, "?")
 	if scheme, rest, found := strings.Cut(base, "://"); found {
 		authority, path, hasPath := strings.Cut(rest, "/")
 		if at := strings.LastIndex(authority, "@"); at >= 0 {
@@ -105,6 +106,9 @@ func redact(urlErr *url.Error) {
 	}
 	if hasQuery {
 		base += "?" + shownInstead
+	}
+	if hasFragment {
+		base += "#" + shownInstead
 	}
 	urlErr.URL = base
 	if urlErr.Err != nil && strings.HasPrefix(urlErr.Err.Error(), locationRefusal) {

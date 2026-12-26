@@ -103,6 +103,9 @@ func TestWriterRefusesAQuotedPasswordReference(t *testing.T) {
 		{name: "a Unicode escape string", statement: "ALTER ROLE app PASSWORD U&'" + reference + "';"},
 		{name: "another case", statement: "ALTER ROLE app PASSWORD '$ptah_secret_password_app';"},
 		{name: "the second statement", statement: "SELECT 1; ALTER ROLE app PASSWORD '" + reference + "';"},
+		{name: "the braces of a shell", statement: "ALTER ROLE app PASSWORD '${PTAH_SECRET_PASSWORD_APP}';"},
+		{name: "spaces around it", statement: "ALTER ROLE app PASSWORD ' " + reference + " ';"},
+		{name: "spaces around the braces", statement: "ALTER ROLE app PASSWORD E'\\t${PTAH_SECRET_PASSWORD_APP} ';"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

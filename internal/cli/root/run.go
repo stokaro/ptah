@@ -58,11 +58,32 @@ func runContext(ctx context.Context, cmd *cobra.Command, args ...string) runStat
 	defer report.Flush()
 	cmd.SetArgs(args)
 	cmd.SetContext(rundiag.With(ctx, report))
+	hideHelpTopics(ctx, cmd)
 
 	if err := executeWithRecovery(cmd); err != nil {
 		return runStatus{code: exitcode.Code(err, 2), owned: exitcode.IsOwned(err)}
 	}
 	return runStatus{}
+}
+
+// hideHelpTopics takes the secrets recorded under ctx out of the topics given to
+// the help command, which prints one it does not know itself, so it does not
+// pass through the error of the run. No topic holds a secret.
+func hideHelpTopics(ctx context.Context, cmd *cobra.Command) {
+	cmd.InitDefaultHelpCmd()
+	for _, child := range cmd.Commands() {
+		run := child.Run
+		if child.Name() != "help" || run == nil {
+			continue
+		}
+		child.Run = func(help *cobra.Command, topics []string) {
+			shown := make([]string, len(topics))
+			for index, topic := range topics {
+				shown[index] = dburldisplay.RedactRecordedText(ctx, topic)
+			}
+			run(help, shown)
+		}
+	}
 }
 
 // typedArguments are the arguments cobra reads for a run given args: its own
