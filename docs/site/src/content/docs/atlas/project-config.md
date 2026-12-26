@@ -560,9 +560,16 @@ the schema mode leaves drops undecided: the plan drops table public.users, and t
 
 Set `schemas = false` to leave them alone. To drop them, write the settings the
 message names, or `schemas = true`. The refusal covers every command that plans
-SQL from the env: `schema apply` and `schema diff` on both binaries,
-`migrate diff`, `migrations plan`, `migrations generate` and
-`migrations down --plan`.
+or reports a drop from the env:
+
+- `schema apply` and `schema diff` on both binaries, `migrate diff`,
+  `migrations plan`, `migrations generate` and `migrations down --plan`;
+- `schema compare`, `schema drift` and `schema serve`;
+- `migrations drift`, and the drift check of `migrations up` and
+  `migrate apply`. The check compares with the schema the applied migrations
+  make. It reports that it could not decide, and no pending migration runs;
+- `schema clean`, on a dry run too. A cleanup has no desired schema, so it is
+  refused for each object it would drop that the block does not decide about.
 
 A kind a setting leaves out may have no object on a target the env reaches.
 Ptah goes on without a word there, unlike for an `exclude` selector you wrote

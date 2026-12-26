@@ -1,13 +1,17 @@
-// Package schemamode refuses a plan that drops what the schemas of a database
-// hold because the schema mode of a project env says nothing about it.
+// Package schemamode refuses to drop what the schemas of a database hold, or
+// to print such a drop, where the schema mode of a project env says nothing
+// about it.
 //
 // An env that manages roles alone sets `objects = false`, and `schemas =
 // false` beside it. Without the second setting, tables, views and every other
 // object of a schema stay managed, the desired state of such an env declares
 // none of them, and the comparison plans a drop for each one the database
 // holds. The command trees take the settings from
-// [projectconfig.SchemaModeConfig.UndecidedSchemaObjects], and every command
-// that plans SQL calls [RefuseDrops] on its comparison.
+// [projectconfig.SchemaModeConfig.UndecidedSchemaObjects]. Every command that
+// reads them and compares a database calls [RefuseDrops] on its comparison:
+// the ones that plan SQL, and the ones that report drift, whose reader takes a
+// reported drop for one the env asks for. A cleanup has no desired state, and
+// calls [RefuseCleanup] on the objects it drops.
 package schemamode
 
 import (
@@ -24,7 +28,8 @@ import (
 	"ptah.run/core/selectext"
 )
 
-// ErrUndecidedDrops is the sentinel of a plan [RefuseDrops] refuses.
+// ErrUndecidedDrops is the sentinel of a plan [RefuseDrops] refuses and of a
+// cleanup [RefuseCleanup] refuses.
 var ErrUndecidedDrops = errors.New("the schema mode leaves drops undecided")
 
 // namedDrops is how many of the dropped objects a refusal names.
@@ -61,29 +66,59 @@ func RefuseDrops(
 	if declaresSchemaObject(desired, selections) {
 		return nil
 	}
-	var refused []string
-	var settings []string
-	for _, dropped := range drops(diff, selections) {
+	refused, settings := undecidedOf(undecided, drops(diff, selections))
+	if len(refused) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: the plan drops %s, and the desired schema declares no object a schema holds. %s",
+		ErrUndecidedDrops, summary(refused), advice(settings))
+}
+
+// CleanupObject is an object a cleanup drops: the selector types that name it,
+// and its name with its schema.
+type CleanupObject struct {
+	Types []string
+	Name  string
+}
+
+// RefuseCleanup refuses a cleanup of objects where one of undecided names one
+// of them. An empty undecided permits every cleanup.
+func RefuseCleanup(undecided []projectconfig.SchemaModeSetting, objects []CleanupObject) error {
+	var dropped []drop
+	for _, object := range objects {
+		for _, kind := range object.Types {
+			dropped = append(dropped, drop{kind: kind, name: object.Name})
+		}
+	}
+	refused, settings := undecidedOf(undecided, dropped)
+	if len(refused) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: the cleanup drops %s. %s", ErrUndecidedDrops, summary(refused), advice(settings))
+}
+
+// undecidedOf returns the dropped objects a setting of undecided names, as a
+// refusal spells them, and the settings that state those drops.
+func undecidedOf(undecided []projectconfig.SchemaModeSetting, dropped []drop) (refused, settings []string) {
+	for _, object := range dropped {
 		index := slices.IndexFunc(undecided, func(setting projectconfig.SchemaModeSetting) bool {
-			return slices.Contains(setting.Types, dropped.kind)
+			return slices.Contains(setting.Types, object.kind)
 		})
 		if index < 0 {
 			continue
 		}
-		refused = append(refused, strings.ReplaceAll(dropped.kind, "_", " ")+" "+dropped.name)
+		refused = append(refused, strings.ReplaceAll(object.kind, "_", " ")+" "+object.name)
 		if own := undecided[index].Name + " = true"; !slices.Contains(settings, own) {
 			settings = append(settings, own)
 		}
 	}
-	if len(refused) == 0 {
-		return nil
-	}
-	return fmt.Errorf(
-		"%w: the plan drops %s, and the desired schema declares no object a schema holds. "+
-			"The mode block sets objects = false and roles = true and says nothing about these objects. "+
-			"To leave them alone, set schemas = false in the block. To drop them, set %s",
-		ErrUndecidedDrops, summary(refused), strings.Join(settings, ", "),
-	)
+	return refused, settings
+}
+
+// advice says what the block leaves open and how to settle it either way.
+func advice(settings []string) string {
+	return "The mode block sets objects = false and roles = true and says nothing about these objects. " +
+		"To leave them alone, set schemas = false in the block. To drop them, set " + strings.Join(settings, ", ")
 }
 
 // summary joins the first [namedDrops] objects and counts the others.

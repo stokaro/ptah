@@ -524,6 +524,8 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 		OnDrift:           driftgate.Continue,
 		Trust:             dbcli.ShadowReplayTrust(cmd.Context()),
 		MigrationsEngine:  opts.migrationsEngine,
+
+		UndecidedSchemaObjects: projectCfg.Schema.Mode.UndecidedSchemaObjects(),
 	})
 
 	var (

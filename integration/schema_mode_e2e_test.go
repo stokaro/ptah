@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -187,8 +188,8 @@ func TestSchemaApplyDropsWhatAModeStatesE2E(t *testing.T) {
 }
 
 // TestPlannersRefuseTheDropsAModeLeavesUndecidedE2E runs every other command
-// that writes a plan under the env of
-// [TestSchemaApplyRefusesTheDropsAModeLeavesUndecidedE2E]. None writes a
+// that writes a plan, or reports the difference one would settle, under the env
+// of [TestSchemaApplyRefusesTheDropsAModeLeavesUndecidedE2E]. None writes a
 // statement or a file.
 func TestPlannersRefuseTheDropsAModeLeavesUndecidedE2E(t *testing.T) {
 	native := []string{"--config", "atlas.hcl", "--env", "e"}
@@ -205,6 +206,12 @@ func TestPlannersRefuseTheDropsAModeLeavesUndecidedE2E(t *testing.T) {
 		}},
 		{name: "ptah migrations generate", program: clirun.Ptah, args: func(database, _ string) []string {
 			return append([]string{"migrations", "generate", "--db-url", database, "--schema-file", "desired.hcl", "--migrations-dir", "out", "--name", "n"}, native...)
+		}},
+		{name: "ptah schema compare", program: clirun.Ptah, args: func(database, _ string) []string {
+			return append([]string{"schema", "compare", "--db-url", database, "--schema-file", "desired.hcl"}, native...)
+		}},
+		{name: "ptah schema drift", program: clirun.Ptah, args: func(database, _ string) []string {
+			return append([]string{"schema", "drift", "--db-url", database, "--schema-file", "desired.hcl"}, native...)
 		}},
 		{name: "ptah-compat schema diff", program: clirun.Compat, args: func(database, dev string) []string {
 			return []string{"schema", "diff", "--env", "e", "--from", database, "--to", "file://desired.hcl", "--dev-url", dev}
@@ -236,6 +243,73 @@ func TestPlannersRefuseTheDropsAModeLeavesUndecidedE2E(t *testing.T) {
 			c.Assert(files, qt.DeepEquals, []string{filepath.Join(out, "20260101000000_init.sql")})
 		})
 	}
+}
+
+// TestDriftChecksRefuseTheDropsAModeLeavesUndecidedE2E compares a database that
+// holds a table and a view with an applied history that creates neither. Under
+// the env that says nothing about them the check cannot decide: the report
+// prints no DROP, and `migrations up` runs no pending migration. With `schemas
+// = false` the two are not compared.
+func TestDriftChecksRefuseTheDropsAModeLeavesUndecidedE2E(t *testing.T) {
+	commands := []struct {
+		name string
+		args []string
+	}{
+		{name: "migrations drift", args: []string{"migrations", "drift"}},
+		{name: "migrations up", args: []string{"migrations", "up", "--check-drift"}},
+	}
+	for _, command := range commands {
+		t.Run(command.name, func(t *testing.T) {
+			c := qt.New(t)
+			database, shadow := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
+			declaredSchemaExec(c, database, "CREATE TABLE keep (id int PRIMARY KEY); INSERT INTO keep VALUES (1); CREATE VIEW vw AS SELECT id FROM keep;")
+			run := func(mode string) clirun.Result {
+				dir := schemaModeProject(c, database, mode, "")
+				migrations := filepath.Join(dir, "migrations")
+				c.Assert(os.Mkdir(migrations, 0o700), qt.IsNil)
+				for _, direction := range []string{"up", "down"} {
+					c.Assert(os.WriteFile(filepath.Join(migrations, "0000000001_first."+direction+".sql"), []byte("SELECT 1;\n"), 0o600), qt.IsNil)
+				}
+				return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir}, append(slices.Clone(command.args),
+					"--config", "atlas.hcl", "--env", "e", "--shadow-db", shadow, "--migrations-dir", "migrations")...)
+			}
+
+			undecided := run(schemaModeUndecided)
+			c.Assert(undecided.ExitCode, qt.Equals, 2, historyComment(undecided))
+			c.Assert(undecided.Stdout+undecided.Stderr, qt.Contains, "the schema mode leaves drops undecided: the plan drops table keep, view vw")
+			c.Assert(undecided.Stdout, qt.Not(qt.Contains), "DROP")
+			c.Assert(readScopeValue(c, database, "SELECT count(*)::text FROM vw"), qt.Equals, "1")
+
+			left := run(schemaModeRolesOnly)
+			c.Assert(left.ExitCode, qt.Equals, 0, historyComment(left))
+		})
+	}
+}
+
+// TestSchemaCleanRefusesTheDropsAModeLeavesUndecidedE2E cleans a database under
+// the same env. The refusal comes before the first drop, on a dry run too, and
+// the settings it names make the cleanup.
+func TestSchemaCleanRefusesTheDropsAModeLeavesUndecidedE2E(t *testing.T) {
+	c := qt.New(t)
+	database := declaredSchemaTarget(c, dbtarget.PostgreSQL)
+	declaredSchemaExec(c, database, "CREATE TABLE keep (id int PRIMARY KEY); CREATE VIEW vw AS SELECT id FROM keep; CREATE SEQUENCE sq;")
+	const readBack = "SELECT string_agg(relname, ',' ORDER BY relname) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'v', 'S')"
+	clean := func(mode, run string) clirun.Result {
+		return clirun.Run(c, clirun.Compat, clirun.Options{Dir: schemaModeProject(c, database, mode, "")}, "schema", "clean", "--env", "e", run)
+	}
+
+	for _, run := range []string{"--dry-run", "--auto-approve"} {
+		refused := clean(schemaModeUndecided, run)
+		c.Assert(refused.ExitCode, qt.Equals, 1, historyComment(refused))
+		c.Assert(refused.Stdout, qt.Equals, "")
+		c.Assert(refused.Stderr, qt.Contains, "the schema mode leaves drops undecided: the cleanup drops table keep, view vw. ")
+		c.Assert(refused.Stderr, qt.Contains, "To leave them alone, set schemas = false in the block. To drop them, set tables = true, views = true")
+		c.Assert(readScopeValue(c, database, readBack), qt.Equals, "keep,sq,vw")
+	}
+
+	cleaned := clean(schemaModeUndecided+"\ntables = true\nviews = true", "--auto-approve")
+	c.Assert(cleaned.ExitCode, qt.Equals, 0, historyComment(cleaned))
+	c.Assert(readScopeValue(c, database, readBack), qt.Equals, "sq")
 }
 
 // TestDerivedRollbackRefusesTheDropsAModeLeavesUndecidedE2E derives a rollback

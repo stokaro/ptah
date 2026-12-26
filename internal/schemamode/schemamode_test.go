@@ -152,3 +152,63 @@ func TestRefuseDrops_NeedsARuntimeThatNamesTheKinds(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(schemamode.RefuseDrops(nil, rolesAlone(), everyDrop(), rolesOnly()), qt.ErrorIs, selectext.ErrUnselected)
 }
+
+// cleaned is one object a cleanup drops of each kind a schema holds, spelled
+// with the selector types that name it, and a sequence, which no undecided
+// setting names.
+func cleaned() []schemamode.CleanupObject {
+	return []schemamode.CleanupObject{
+		{Types: []string{"table"}, Name: "billing.keep"},
+		{Types: []string{"function", "procedure"}, Name: "billing.p"},
+		{Types: []string{"composite_type", "composite"}, Name: "billing.pair"},
+		{Types: []string{"sequence"}, Name: "billing.sq"},
+	}
+}
+
+// TestRefuseCleanup_FailurePath refuses a cleanup of a roles-only env that
+// drops what a schema holds, and names the settings that state the drops.
+func TestRefuseCleanup_FailurePath(t *testing.T) {
+	const advice = ". The mode block sets objects = false and roles = true and says nothing about these objects. " +
+		"To leave them alone, set schemas = false in the block. To drop them, set "
+	tests := []struct {
+		name      string
+		undecided []projectconfig.SchemaModeSetting
+		want      string
+	}{
+		{name: "no setting for what a schema holds", undecided: rolesAlone(),
+			want: "table billing.keep, function billing.p, composite type billing.pair" + advice + "tables = true, funcs = true, types = true"},
+		{name: "a setting for tables", undecided: tablesDecided(),
+			want: "function billing.p, composite type billing.pair" + advice + "funcs = true, types = true"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := schemamode.RefuseCleanup(test.undecided, cleaned())
+
+			c.Assert(err, qt.ErrorIs, schemamode.ErrUndecidedDrops)
+			c.Assert(err.Error(), qt.Equals, "the schema mode leaves drops undecided: the cleanup drops "+test.want)
+		})
+	}
+}
+
+// TestRefuseCleanup_HappyPath permits a cleanup the block decides about, and
+// one that drops nothing a schema holds.
+func TestRefuseCleanup_HappyPath(t *testing.T) {
+	tests := []struct {
+		name      string
+		undecided []projectconfig.SchemaModeSetting
+		objects   []schemamode.CleanupObject
+	}{
+		{name: "nothing undecided", objects: cleaned()},
+		{name: "a decided kind", undecided: tablesDecided(), objects: cleaned()[:1]},
+		{name: "a kind no undecided setting names", undecided: rolesAlone(), objects: cleaned()[3:]},
+		{name: "nothing to drop", undecided: rolesAlone()},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(schemamode.RefuseCleanup(test.undecided, test.objects), qt.IsNil)
+		})
+	}
+}

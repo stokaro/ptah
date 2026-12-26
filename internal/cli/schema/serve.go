@@ -152,6 +152,8 @@ func runSchemaServe(cmd *cobra.Command, opts schemaServeOptions) error {
 		IgnoredExtensions: ignored,
 		Title:             opts.title,
 		Refresh:           opts.refresh,
+
+		UndecidedSchemaObjects: projectCfg.Schema.Mode.UndecidedSchemaObjects(),
 	})
 	if err != nil {
 		return cmdutil.Fail(cmd, err)

@@ -295,6 +295,7 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 		IgnoredExtensions: dbcli.CompareOptionsIgnoringExtensions(
 			cmd, opts.ignoreExtensions, projectCfg, nil,
 		).IgnoredExtensions,
+		UndecidedSchemaObjects: projectCfg.Schema.Mode.UndecidedSchemaObjects(),
 		// Drift reads what `schema compare` and `schema apply` read, a whole
 		// MySQL or MariaDB server included, so its findings are the changes
 		// apply would make.

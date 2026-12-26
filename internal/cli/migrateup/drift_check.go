@@ -108,6 +108,8 @@ func prepareDriftCheck(
 		OnDrift:           opts.driftOnDrift,
 		Trust:             dbcli.ShadowReplayTrust(cmd.Context()),
 		MigrationsEngine:  opts.migrationsEngine,
+
+		UndecidedSchemaObjects: projectCfg.Schema.Mode.UndecidedSchemaObjects(),
 	}), release, nil
 }
 

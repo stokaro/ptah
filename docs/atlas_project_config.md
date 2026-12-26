@@ -260,7 +260,9 @@ An env that manages only roles sets `schemas = false` and `objects = false`.
 `objects = false` alone leaves tables, views, functions, and types managed.
 Beside `roles = true`, with `schemas` unset and a desired schema that declares
 none of those objects, a plan that would drop one is refused before anything
-runs. The error names `schemas = false`, and the settings that state the drops.
+runs. So are a comparison and a drift check that would report the drop, and a
+`schema clean` that would make it. The error names `schemas = false`, and the
+settings that state the drops.
 
 An exclusion a setting stands for is never reported as matching nothing. It
 does not refuse a table whose columns are of a type it leaves out, and

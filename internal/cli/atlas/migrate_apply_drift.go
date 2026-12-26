@@ -108,6 +108,8 @@ func prepareAtlasApplyDrift(
 		SkipWithoutHistory: true,
 		Trust:              dbcli.ShadowReplayTrust(cmd.Context()),
 		MigrationsEngine:   migrationsEngine,
+
+		UndecidedSchemaObjects: config.Schema.Mode.UndecidedSchemaObjects(),
 	}), release, nil
 }
 

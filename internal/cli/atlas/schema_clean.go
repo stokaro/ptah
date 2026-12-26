@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/schemaclean"
+	"ptah.run/internal/schemamode"
 )
 
 // atlasSchemaCleanRuntime converts the inspected catalog and scopes the
@@ -49,6 +50,9 @@ type atlasSchemaCleanOptions struct {
 	excludeSources atlasfilter.ExcludeSources
 	// schemas is the selected env's `schemas`; see [atlasSchemaCleanList].
 	schemas atlasSchemaCleanList
+	// undecided are the schema.mode settings the selected env leaves absent
+	// that a drop needs stated; see [schemamode.RefuseCleanup].
+	undecided []projectconfig.SchemaModeSetting
 }
 
 // scoped reports whether a selector narrowed the cleanup plan. A scoped run
@@ -170,6 +174,7 @@ func runAtlasSchemaClean(
 			return cmdutil.Fail(cmd, err)
 		}
 		opts.schemas = atlasSchemaCleanList{names: names, origin: atlasEnvOrigin(projectCfg), env: projectCfg.EnvName}
+		opts.undecided = projectCfg.Schema.Mode.UndecidedSchemaObjects()
 	}
 	if policy.IsStrictCE() && formatOutput {
 		return failAtlasStrictCompatGate(cmd, "ptah-compat schema clean --format")
@@ -231,6 +236,9 @@ func runAtlasSchemaClean(
 		return cmdutil.Fail(cmd, err)
 	}
 	if err := unmatchedPolicy.handle(cmd.ErrOrStderr(), unmatched, opts.excludeSources); err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	if err := schemamode.RefuseCleanup(opts.undecided, atlasSchemaCleanedObjects(plan)); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 	// A dry run is refused too: the refusal lists what the cleanup would

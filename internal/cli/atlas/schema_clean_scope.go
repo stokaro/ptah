@@ -8,6 +8,7 @@ import (
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/schemaclean"
+	"ptah.run/internal/schemamode"
 )
 
 // scopeAtlasSchemaCleanPlan restricts a cleanup plan to the objects selected by
@@ -119,6 +120,23 @@ func scopeAtlasSchemaCleanPlan(
 		}
 	}
 	return plan.WithObjects(selected, dialect), unmatched, nil
+}
+
+// atlasSchemaCleanedObjects is every object plan drops by its own name, as
+// [schemamode.RefuseCleanup] takes them. An implicit object goes with its
+// owner, which the plan lists, and a foreign key with its table.
+func atlasSchemaCleanedObjects(plan schemaclean.Plan) []schemamode.CleanupObject {
+	objects := make([]schemamode.CleanupObject, 0, len(plan.Objects))
+	for _, object := range plan.Objects {
+		if object.Implicit {
+			continue
+		}
+		objects = append(objects, schemamode.CleanupObject{
+			Types: atlasSchemaCleanResourceTypes(object.Type),
+			Name:  atlasSchemaCleanObjectName(object.Schema, object.Name),
+		})
+	}
+	return objects
 }
 
 // unmatchedCleanPolicy is what `schema clean` does with an exclude selector
