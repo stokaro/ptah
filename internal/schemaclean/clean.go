@@ -361,10 +361,11 @@ func ApplyPlanWithOptions(
 }
 
 // applyUnscopedPlan runs changes on a dialect whose cleanup is not schema
-// scoped, each drop on its own through executor: the caller's validation,
-// then the refusal of a drop the server extends to an object the plan keeps
-// ([refuseCollateralDrops]), read through q from writer's catalog, and then
-// the drops.
+// scoped: the caller's validation, then the refusal of a drop that harms an
+// object the plan keeps ([refuseKeptObjects]), read through q from writer's
+// catalog, and then the drops. They run each on its own through executor, or
+// together through a writer that prepares its session for them
+// ([cleanupSessionWriter]).
 func applyUnscopedPlan(
 	ctx context.Context,
 	writer catalog.SchemaWriter,
@@ -378,15 +379,25 @@ func applyUnscopedPlan(
 			return err
 		}
 	}
-	if err := refuseCollateralDrops(ctx, writer, q, changes); err != nil {
+	if err := refuseKeptObjects(ctx, writer, q, changes); err != nil {
 		return err
+	}
+	if session, ok := writer.(cleanupSessionWriter); ok {
+		statements := make([]string, 0, len(changes))
+		for _, change := range changes {
+			if strings.TrimSpace(change.Cmd) != "" {
+				statements = append(statements, change.Cmd)
+			}
+		}
+		return session.ExecuteCleanup(ctx, statements)
 	}
 	return applyPlanChanges(ctx, executor, changes)
 }
 
 // RefuseCollateralDrops returns the refusal [ApplyPlanWithOptions] returns
 // for plan before it drops anything, when the server would drop, with an
-// object plan drops, an object plan keeps, and nil otherwise. A caller that
+// object plan drops, an object plan keeps, or when a table plan keeps would
+// reference a table that is gone, and nil otherwise. A caller that
 // prints a plan without running it, such as a dry run, calls it so that the
 // printed plan is refused where the run would be. It reads conn's catalog and
 // answers nil on a database a provider serves, whose plan names every object
@@ -395,7 +406,7 @@ func RefuseCollateralDrops(ctx context.Context, conn *dbschema.DatabaseConnectio
 	if servedByProvider(conn) {
 		return nil
 	}
-	return refuseCollateralDrops(ctx, conn.SchemaWriter(), conn, executableChanges(plan))
+	return refuseKeptObjects(ctx, conn.SchemaWriter(), conn, executableChanges(plan))
 }
 
 // ExecutionChanges returns the plan's changes in the order [ApplyPlan] runs
@@ -1718,6 +1729,67 @@ type dependentsWriter interface {
 // [refuseCollateralDrops].
 type collateralWriter interface {
 	CleanupCollateral(ctx context.Context, q dbreset.Querier, schema string, names []string) ([]dbreset.Dependent, error)
+}
+
+// referencesWriter is a writer whose server drops a table that another table
+// references and keeps the reference; see [refuseBrokenReferences].
+type referencesWriter interface {
+	CleanupReferences(ctx context.Context, q dbreset.Querier, dropped []string) ([]dbreset.Dependent, error)
+}
+
+// cleanupSessionWriter is a writer that runs the drops of a plan together, on
+// a session it prepares for them, because a drop that runs on its own touches
+// the rows of other tables. SQLite's is one.
+type cleanupSessionWriter interface {
+	ExecuteCleanup(ctx context.Context, statements []string) error
+}
+
+// refuseKeptObjects fails a plan before any DROP runs when a drop would harm
+// an object the plan keeps; see [refuseCollateralDrops] and
+// [refuseBrokenReferences].
+func refuseKeptObjects(ctx context.Context, writer catalog.SchemaWriter, q dbreset.Querier, changes []Change) error {
+	if err := refuseCollateralDrops(ctx, writer, q, changes); err != nil {
+		return err
+	}
+	return refuseBrokenReferences(ctx, writer, q, changes)
+}
+
+// refuseBrokenReferences fails a plan that drops a table a kept table
+// references, where the server accepts such a drop. SQLite does: the kept
+// table still names the dropped one in its foreign key, and every write to it
+// then fails with "no such table". With foreign keys on, the drop also deletes
+// the rows of the kept table that reference it with ON DELETE CASCADE.
+//
+// Every offending pair is reported, and a catalog the writer cannot read
+// refuses the plan, because the server would not.
+func refuseBrokenReferences(ctx context.Context, writer catalog.SchemaWriter, q dbreset.Querier, changes []Change) error {
+	finder, ok := writer.(referencesWriter)
+	if !ok {
+		return nil
+	}
+	var dropped []string
+	for _, change := range changes {
+		if change.Type == ObjectTypeTable && strings.TrimSpace(change.Name) != "" {
+			dropped = append(dropped, change.Name)
+		}
+	}
+	if len(dropped) == 0 {
+		return nil
+	}
+	references, err := finder.CleanupReferences(ctx, q, dropped)
+	if err != nil {
+		return fmt.Errorf("read which kept tables reference the tables the cleanup drops: %w", err)
+	}
+	if len(references) == 0 {
+		return nil
+	}
+	kept := make([]string, 0, len(references))
+	for _, reference := range references {
+		kept = append(kept, fmt.Sprintf("%s %q, which the plan keeps, references %q", reference.Kind, reference.Name, reference.Source))
+	}
+	return fmt.Errorf("cleanup would drop tables that kept tables reference: %s. "+
+		"Add the referencing tables to the selection so they are dropped together, or keep the tables they reference",
+		strings.Join(kept, "; "))
 }
 
 // refuseCollateralDrops fails a plan before any DROP runs when the server

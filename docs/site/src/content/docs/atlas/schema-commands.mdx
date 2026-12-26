@@ -2345,6 +2345,13 @@ Whether a failed scoped plan undoes its earlier drops depends on the server:
   keeps the drops that ran before the failure, and the error names them.
 - YugabyteDB runs each selected drop separately at its default setting. A
   refused plan keeps earlier drops, and the error names them.
+- SQLite runs the plan in one transaction with foreign keys off, so a failed
+  drop undoes the earlier ones and no `ON DELETE` action changes a kept table.
+
+SQLite accepts a drop that leaves a kept table with a foreign key to a table
+that is gone, and then refuses every write to the kept table. A selection that
+would do this is refused before anything is dropped, a dry run included, and the
+error names both tables.
 
 An implicit sequence is not independently selectable: including it without its
 owning table, or excluding it while the table remains selected, is refused

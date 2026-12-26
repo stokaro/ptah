@@ -160,8 +160,14 @@ func Capture(ctx context.Context, db *schemamodel.Database, checks []byte, vocab
 	}
 	var managed []byte
 	if len(db.ManagedData) > 0 {
-		managed, err = encodeManagedData(db)
-		if err != nil {
+		// The HCL and the layer have to name the same declarations, so both are
+		// written from the joined ones.
+		joined := *db
+		if joined.ManagedData, err = joinDeclarations(db.ManagedData); err != nil {
+			return nil, err
+		}
+		db = &joined
+		if managed, err = encodeManagedData(db); err != nil {
 			return nil, err
 		}
 	}

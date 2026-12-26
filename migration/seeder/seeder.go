@@ -46,6 +46,7 @@ import (
 	"ptah.run/internal/protectedtable"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlident"
+	"ptah.run/internal/sqliterebuild"
 	"ptah.run/internal/tableref"
 )
 
@@ -355,7 +356,7 @@ func applySeed(ctx context.Context, conn *dbschema.DatabaseConnection, fsys fs.F
 		return applySeedWithoutTransaction(ctx, conn, seed, statements, opts)
 	}
 
-	tx, err := conn.SchemaWriter().BeginTransaction(ctx)
+	tx, err := sqliterebuild.BeginDataTransaction(ctx, conn, statements)
 	if err != nil {
 		return fmt.Errorf("begin seed transaction %s: %w", seed.Filename, err)
 	}
