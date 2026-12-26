@@ -1923,7 +1923,11 @@ DROP TYPE "public"."severity__ptah_old";
   converted.
 - What reads a converted column leaves before the conversion and comes back
   after it: a view, a materialized view, a generated column, an index with the
-  column in its predicate or in an expression, and a `CHECK` constraint.
+  column in its predicate or in an expression, and a `CHECK` constraint. An index
+  of a partitioned table comes back with the index of each partition, and every
+  one keeps its name.
+- The new type gets the owner and the privileges of the old one at the end of the
+  plan. On CockroachDB it gets the owner alone.
 - `ALTER COLUMN ... TYPE` writes the table again and locks it.
 - A plan that removes a value starts with a query for the rows that hold it. If
   there is one, the query fails with the names of the columns, and nothing has

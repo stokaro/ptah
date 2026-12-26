@@ -61,6 +61,7 @@ var (
 		"CheckNameHolders":  "a planner input off the wire: the constraints that hold such a declared name",
 	}
 	notEnumChanges = map[string]string{
+		"Access":         "a planner input off the wire: who owns the type and may use it, which a rebuilt type gets back",
 		"Namesakes":      "a planner input off the wire: the schemas of the other types of the enum's name, which say what a name without a schema means",
 		"HeldValues":     "a planner input off the wire: every value the database holds in order, which places an added one",
 		"DeclaredValues": "a planner input off the wire: every value the declaration holds in order, which places an added one",

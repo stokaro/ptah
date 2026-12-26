@@ -1094,6 +1094,9 @@ type Enum struct {
 	Values []string `json:"values"`
 	// Comment is the type's own comment, as obj_description reports it.
 	Comment string `json:"comment,omitempty"`
+	// Access is who owns the type and who may use it, nil from a reader that
+	// does not ask. It is a reader-only fact and never serialized.
+	Access *TypeAccess `json:"-"`
 }
 
 // QualifiedName returns schema.name when Schema is set, or Name otherwise.

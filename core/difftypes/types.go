@@ -2647,6 +2647,11 @@ type EnumDiff struct {
 	Schema    string   `json:"-"`
 	Namesakes []string `json:"-"`
 
+	// Access is who owns the type and who may use it, carried off the wire. A
+	// plan that creates the type again gives the new one the same owner and
+	// privileges. Nil says nothing about either.
+	Access *catalog.TypeAccess `json:"-"`
+
 	// AddedValuesStay reports that the rollback of the change leaves ValuesAdded
 	// in the type, carried off the wire. The change then has to run on a type
 	// that holds them already, because a migration may run again after its
@@ -2673,7 +2678,7 @@ func (d EnumDiff) Reverse() EnumDiff {
 	return EnumDiff{
 		EnumName: d.EnumName, ValuesAdded: slices.Clone(d.ValuesRemoved), ValuesRemoved: slices.Clone(d.ValuesAdded), Reordered: d.Reordered,
 		HeldValues: slices.Clone(d.DeclaredValues), DeclaredValues: slices.Clone(d.HeldValues),
-		Schema: d.Schema, Namesakes: slices.Clone(d.Namesakes), AddedValuesStay: false,
+		Schema: d.Schema, Namesakes: slices.Clone(d.Namesakes), Access: d.Access, AddedValuesStay: false,
 	}
 }
 

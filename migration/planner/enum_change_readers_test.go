@@ -221,6 +221,37 @@ func indexedLevelPlan(c *qt.C, dialect string, caps capability.Capabilities, ind
 	return planner.GenerateSchemaDiffSQLWithOptions(c.Context(), runtime, diff, dialect, planext.Options{Capabilities: caps})
 }
 
+// TestGenerateSchemaDiffSQL_RestoresWhoMayUseAnEnum_HappyPath pins what a rebuilt
+// enum gets back from the old one. The change of owner is the last statement:
+// the role that runs the plan may lose its rights with it.
+func TestGenerateSchemaDiffSQL_RestoresWhoMayUseAnEnum_HappyPath(t *testing.T) {
+	tests := []struct {
+		name   string
+		access *catalog.TypeAccess
+		want   []string
+	}{
+		{name: "a reader that did not ask", want: []string{dropLevel}},
+		{name: "the role that runs the plan", access: &catalog.TypeAccess{Owner: "deployer"}, want: []string{dropLevel}},
+		{name: "another owner and changed privileges", access: &catalog.TypeAccess{Owner: "App", Changed: true, Usage: []catalog.TypeGrant{{Grantee: "web"}, {Grantee: "ops", Grantable: true}}},
+			want: []string{dropLevel, `REVOKE USAGE ON TYPE "level" FROM PUBLIC;`, `GRANT USAGE ON TYPE "level" TO "web";`, `GRANT USAGE ON TYPE "level" TO "ops" WITH GRANT OPTION;`,
+				`ALTER TYPE "level" OWNER TO "App";`}},
+		{name: "a grant beside the one to every role", access: &catalog.TypeAccess{Owner: "deployer", Changed: true, Usage: []catalog.TypeGrant{{}, {Grantee: "web"}}},
+			want: []string{dropLevel, `GRANT USAGE ON TYPE "level" TO "web";`}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			current := &catalog.Database{ConnectedRole: "deployer", Tables: []catalog.Table{heldLevel("t")},
+				Enums: []catalog.Enum{{Name: "level", Values: []string{"b", "a"}, Access: test.access}}}
+
+			got, err := enumPlan(c, declaredLevel([]string{"a", "b"}), current)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got[len(got)-len(test.want):], qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // usedDomain is a declaration and a database with the domain d, which a column
 // of t has through the array and the domain given as its type.
 func usedDomain(declared *pgtype.DesiredDomain, columnType string) (*schemamodel.Database, *catalog.Database) {

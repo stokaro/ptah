@@ -2394,6 +2394,7 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	result = p.removeEnums(result, diff)
 	addressHeldRoutines(result[enumsChanged:], diff, semantics)
 	result = dropReplacedEnums(result, diff, semantics)
+	result = restoreEnumAccess(result, diff, semantics)
 
 	prerequisites.Removal = len(result)
 	windows.Prerequisites = prerequisites

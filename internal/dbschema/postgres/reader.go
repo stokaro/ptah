@@ -1447,7 +1447,8 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 		SELECT
 			t.typname AS enum_name,
 			e.enumlabel AS enum_value,
-			` + r.typeCommentExpr() + `
+			` + r.typeCommentExpr() + `,
+			` + r.enumAccessExpr() + `
 		FROM pg_type t
 		JOIN pg_enum e ON t.oid = e.enumtypid
 		JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
@@ -1461,8 +1462,9 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 	defer rows.Close()
 
 	enumMap := make(map[string][]string)
-	// The comment is the type's, so every row of one enum carries the same one.
-	enumComments := make(map[string]string)
+	// The comment and the access are the type's, so every row of one enum
+	// carries the same ones.
+	enumComments, enumAccesses := make(map[string]string), make(map[string]*catalog.TypeAccess)
 	// The order the rows arrive in, which the query's ORDER BY already fixed.
 	// Ranging enumMap to build the result discarded it, so two reads of one
 	// unchanged schema returned the enum TYPES in different orders while the
@@ -1471,12 +1473,15 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 	// current_schema_digest hash, so the swap reads as a stale plan.
 	var enumOrder []string
 	for rows.Next() {
-		var enumName, enumValue, comment string
-		err := rows.Scan(&enumName, &enumValue, &comment)
+		var enumName, enumValue, comment, access string
+		err := rows.Scan(&enumName, &enumValue, &comment, &access)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan enum: %w", err)
 		}
 		enumComments[enumName] = comment
+		if enumAccesses[enumName], err = enumAccess(access); err != nil {
+			return nil, fmt.Errorf("enum %s: %w", enumName, err)
+		}
 
 		if _, seen := enumMap[enumName]; !seen {
 			enumOrder = append(enumOrder, enumName)
@@ -1510,6 +1515,7 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 			Schema:  r.outputSchema(schemaName),
 			Values:  values,
 			Comment: enumComments[name],
+			Access:  enumAccesses[name],
 		})
 	}
 
