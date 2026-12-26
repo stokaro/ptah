@@ -658,6 +658,10 @@ their names as one. Under a case-sensitive collation a synonym in `[B]` and one
 in `[b]` are two synonyms, and so are two extended properties on `[B].[t]` and
 `[b].[t]`.
 
+A selection keeps a trigger, an index and a grant with the table or the view it
+is on, and reads that name under the same snapshot: on a case-insensitive
+database, `--include v` keeps a trigger the document declares `ON V`.
+
 A selection keeps an extended property with the table it is on, and reads
 that table's name under the same snapshot. On a case-insensitive database
 that holds `[b].[t]`, `--schemas b` or `--include b.t` keeps a property the

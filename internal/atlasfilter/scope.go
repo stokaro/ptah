@@ -729,7 +729,7 @@ func ScopeGeneratedSelectionReport(
 	scope Scope,
 ) (*schemamodel.Database, ScopeReports, error) {
 	project := func(selection *scopeSelection, db *schemamodel.Database) (*schemamodel.Database, error) {
-		selection.fold = scope.fold()
+		selection.fold, selection.names = scope.fold(), scope.relationNames()
 		return selection.projectGenerated(db)
 	}
 	return scopeReport(db, scope, ExcludeGeneratedScopeReport, project, validateGeneratedScope, nil)
@@ -850,6 +850,8 @@ type scopeSelection struct {
 	matched             bool
 	nonExtensionMatched bool
 	bindings            featureselect.Bindings
+	// names ties a child of a generated state to its relation.
+	names relationNames
 	// requirements are the comparison's decided requirements, and required
 	// the objects this projection kept for a requirement alone.
 	requirements Requirements

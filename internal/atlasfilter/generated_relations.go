@@ -1,7 +1,6 @@
 package atlasfilter
 
 import (
-	"slices"
 	"strings"
 
 	"ptah.run/core/platform/identifier"
@@ -23,39 +22,72 @@ import (
 // schema.
 type generatedRelations struct {
 	relations []generatedRelation
-	// effectiveSchema resolves the schema of a name written without one.
-	effectiveSchema func(string) string
+	// names is how the target compares the names of the description.
+	names relationNames
+	// byStruct, byIdentity and byBareName are positions in relations: the
+	// tables of a struct, the first relation of an identity, and the only
+	// one of a bare name in any schema, or ambiguousName where there are more.
+	byStruct   map[string][]int
+	byIdentity map[relationID]int
+	byBareName map[string]int
 }
 
 // generatedRelation is one declared relation.
 type generatedRelation struct {
 	// table is the relation as the selectors of its children address it.
 	table schemamodel.Table
-	// spelled is the relation's name as a child writes it in full.
-	spelled string
-	// view reports a view or a materialized view.
-	view bool
+	// kind says what declares it.
+	kind relationKind
 }
 
-// newGeneratedRelations collects the relations of db. fold is
-// [exclusionState.fold].
-func newGeneratedRelations(db *schemamodel.Database, fold identifier.Fold, effectiveSchema func(string) string) generatedRelations {
-	out := generatedRelations{effectiveSchema: effectiveSchema}
+// relationKind is what a description declares a relation as.
+type relationKind int
+
+const (
+	// undeclared is a relation a child names and the description does not
+	// declare.
+	undeclared relationKind = iota
+	declaredTable
+	declaredView
+)
+
+// newGeneratedRelations collects the relations of db, whose names compare as
+// names says.
+func newGeneratedRelations(db *schemamodel.Database, names relationNames) generatedRelations {
+	out := generatedRelations{
+		names:      names,
+		byStruct:   make(map[string][]int, len(db.Tables)),
+		byIdentity: make(map[relationID]int, len(db.Tables)),
+		byBareName: make(map[string]int, len(db.Tables)),
+	}
 	for _, table := range db.Tables {
-		out.relations = append(out.relations, generatedRelation{table: table, spelled: table.QualifiedName()})
+		out.byStruct[table.StructName] = append(out.byStruct[table.StructName], len(out.relations))
+		out.add(generatedRelation{table: table, kind: declaredTable})
 	}
 	for _, view := range db.Views {
-		out.relations = append(out.relations, newGeneratedView(view.Name, fold))
+		out.add(generatedRelation{table: names.relation(view.Name), kind: declaredView})
 	}
 	for _, view := range db.MaterializedViews {
-		out.relations = append(out.relations, newGeneratedView(view.Name, fold))
+		out.add(generatedRelation{table: names.relation(view.Name), kind: declaredView})
 	}
 	return out
 }
 
-func newGeneratedView(spelled string, fold identifier.Fold) generatedRelation {
-	return generatedRelation{table: generatedViewTable(spelled, fold), spelled: strings.TrimSpace(spelled), view: true}
+func (r *generatedRelations) add(relation generatedRelation) {
+	id, position := r.names.identity(relation.table), len(r.relations)
+	r.relations = append(r.relations, relation)
+	if _, ok := r.byIdentity[id]; !ok {
+		r.byIdentity[id] = position
+	}
+	if _, ok := r.byBareName[id.name]; ok {
+		position = ambiguousName
+	}
+	r.byBareName[id.name] = position
 }
+
+// ambiguousName is the position of a bare name that relations of two schemas
+// have.
+const ambiguousName = -1
 
 // generatedViewTable is the schema and the name a declared view writes in one
 // string. With a fold, a name keeps the spelling its statement wrote, quotes
@@ -69,29 +101,37 @@ func generatedViewTable(spelled string, fold identifier.Fold) schemamodel.Table 
 	return schemamodel.Table{Schema: schema, Name: name}
 }
 
+// declares reports whether the description declares relation, in its own schema.
+func (r generatedRelations) declares(relation schemamodel.Table) bool {
+	_, ok := r.byIdentity[r.names.identity(relation)]
+	return ok
+}
+
 // owner returns the relation a child belongs to: the table of its struct, the
-// relation it names in full or in the default schema, and then any relation of
-// the bare name it writes. A child whose owner the description does not declare
+// relation it names in full or in the default schema, and then the only relation
+// of the bare name it writes. A child whose owner the description does not declare
 // belongs to the relation it names, which no selector took out.
 func (r generatedRelations) owner(structName, name string) generatedRelation {
-	name = strings.TrimSpace(name)
-	ref, parsed := tableref.Parse(name)
-	matchers := []func(generatedRelation) bool{
-		func(held generatedRelation) bool {
-			return !held.view && held.table.StructName == structName && tableMatchesName(held.table, name)
-		},
-		func(held generatedRelation) bool {
-			return name != "" && (held.spelled == name || parsed && held.table.Name == ref.Name &&
-				r.effectiveSchema(held.table.Schema) == r.effectiveSchema(ref.Schema))
-		},
-		func(held generatedRelation) bool {
-			return parsed && !ref.Qualified && held.table.Name == ref.Name
-		},
-	}
-	for _, matches := range matchers {
-		if i := slices.IndexFunc(r.relations, matches); i >= 0 {
-			return r.relations[i]
+	for _, position := range r.byStruct[structName] {
+		if held := r.relations[position]; r.names.matches(held.table, name) {
+			return held
 		}
 	}
-	return newGeneratedView(name, "")
+	return r.named(name)
+}
+
+// named returns the relation name refers to, as [generatedRelations.owner]
+// does for a child no struct ties to a table.
+func (r generatedRelations) named(name string) generatedRelation {
+	written := r.names.relation(name)
+	if written.Name == "" {
+		return generatedRelation{}
+	}
+	if position, ok := r.byIdentity[r.names.identity(written)]; ok {
+		return r.relations[position]
+	}
+	if position, ok := r.byBareName[r.names.key(written.Name)]; ok && position != ambiguousName && written.Schema == "" {
+		return r.relations[position]
+	}
+	return generatedRelation{table: written}
 }

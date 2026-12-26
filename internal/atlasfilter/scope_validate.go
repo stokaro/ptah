@@ -43,16 +43,27 @@ func validateGeneratedScope(original, projected, final *schemamodel.Database, se
 	diagnostics := make(scopeDiagnostics)
 	keptByStruct := generatedTableByStruct(final.Tables)
 
-	validateGeneratedForeignKeys(original, projected, final, keptByStruct, diagnostics)
+	validateGeneratedForeignKeys(original, keptByStruct, generatedTables{
+		original:  newGeneratedRelations(original, selection.names),
+		projected: newGeneratedRelations(projected, selection.names),
+		final:     newGeneratedRelations(final, selection.names),
+	}, diagnostics)
 	validateGeneratedFunctions(original, final, diagnostics)
 	validateGeneratedBodies(original, final, diagnostics)
 	validateGeneratedTypes(original, final, selection, diagnostics)
 	return diagnostics.err()
 }
 
+// generatedTables are the relations of a generated state, of its projection
+// before the exclusion, and of the final result.
+type generatedTables struct {
+	original, projected, final generatedRelations
+}
+
 func validateGeneratedForeignKeys(
-	original, projected, final *schemamodel.Database,
+	original *schemamodel.Database,
 	keptByStruct map[string]schemamodel.Table,
+	tables generatedTables,
 	diagnostics scopeDiagnostics,
 ) {
 	for _, field := range original.Fields {
@@ -60,24 +71,24 @@ func validateGeneratedForeignKeys(
 		if !ok || field.Foreign == "" {
 			continue
 		}
-		reportGeneratedTableDependency(original, projected, final, owner, foreignReferenceTableName(field.Foreign), diagnostics)
+		reportGeneratedTableDependency(tables, owner, foreignReferenceTableName(field.Foreign), diagnostics)
 	}
 	for _, embedded := range original.EmbeddedFields {
 		owner, ok := keptByStruct[embedded.StructName]
 		if !ok || embedded.Mode != "relation" || embedded.Ref == "" {
 			continue
 		}
-		reportGeneratedTableDependency(original, projected, final, owner, foreignReferenceTableName(embedded.Ref), diagnostics)
+		reportGeneratedTableDependency(tables, owner, foreignReferenceTableName(embedded.Ref), diagnostics)
 	}
 	for _, constraint := range original.Constraints {
 		if !strings.EqualFold(constraint.Type, "FOREIGN KEY") || constraint.ForeignTable == "" {
 			continue
 		}
-		owner, ok := generatedConstraintTable(keptByStruct, constraint)
-		if !ok {
+		owner := tables.original.owner(constraint.StructName, constraint.Table)
+		if owner.kind != declaredTable || !tables.final.declares(owner.table) {
 			continue
 		}
-		reportGeneratedTableDependency(original, projected, final, owner, constraint.ForeignTable, diagnostics)
+		reportGeneratedTableDependency(tables, owner.table, constraint.ForeignTable, diagnostics)
 	}
 }
 
@@ -85,21 +96,17 @@ func validateGeneratedForeignKeys(
 // table that exists in the original schema but was dropped by the positive
 // selection. A table projected holds was dropped by the exclusion alone.
 func reportGeneratedTableDependency(
-	original, projected, final *schemamodel.Database,
+	tables generatedTables,
 	owner schemamodel.Table,
 	reference string,
 	diagnostics scopeDiagnostics,
 ) {
-	reference = strings.TrimSpace(reference)
-	if reference == "" || generatedTableNameKept(final.Tables, reference) || generatedTableNameKept(projected.Tables, reference) {
+	if tables.final.named(reference).kind == declaredTable || tables.projected.named(reference).kind == declaredTable {
 		return
 	}
-	for _, table := range original.Tables {
-		if tableMatchesName(table, reference) {
-			diagnostics.addf("table %q depends on table %q via a foreign key, but %q is not selected",
-				owner.QualifiedName(), table.QualifiedName(), table.QualifiedName())
-			return
-		}
+	if dropped := tables.original.named(reference); dropped.kind == declaredTable {
+		diagnostics.addf("table %q depends on table %q via a foreign key, but %q is not selected",
+			owner.QualifiedName(), dropped.table.QualifiedName(), dropped.table.QualifiedName())
 	}
 }
 

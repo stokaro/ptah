@@ -485,7 +485,10 @@ func ExcludeGeneratedScopeReport(
 	scope Scope,
 ) (*schemamodel.Database, ExcludeReport, error) {
 	return excludeGenerated(scope.Selections, schema, scope.Exclude, scope.DefaultSchema,
-		generatedTarget{patternScope: scope.patternScopeSchema(), dialect: scope.Dialect, nameFolding: scope.NameFolding}, scope.LiveKeys, scope.Bindings)
+		generatedTarget{
+			patternScope: scope.patternScopeSchema(), dialect: scope.Dialect, nameFolding: scope.NameFolding,
+			names: scope.relationNames(),
+		}, scope.LiveKeys, scope.Bindings)
 }
 
 // generatedTarget is what the generated side of an exclusion reads about the
@@ -496,6 +499,8 @@ type generatedTarget struct {
 	patternScope string
 	dialect      string
 	nameFolding  catalog.NameFolding
+	// names is [Scope.relationNames]; the zero value compares names as bytes.
+	names relationNames
 }
 
 func excludeGenerated(
@@ -525,6 +530,10 @@ func excludeGenerated(
 	state.dialect = dialect
 	state.fold = unquotedFold(dialect)
 	state.foldSelectors(state.fold)
+	if target.names.key != nil {
+		state.names = target.names
+	}
+	state.names.fold, state.names.effectiveSchema = state.fold, state.effectiveSchema
 	state.liveKeys = liveKeys
 	filtered := cloneGenerated(schema)
 	// Same ordering rule as the database side, and the same reason both sides
@@ -537,7 +546,7 @@ func excludeGenerated(
 	// before the first index or trigger is judged.
 	filtered.Views = state.filterGeneratedViews(filtered.Views)
 	filtered.MaterializedViews = state.filterGeneratedMaterializedViews(filtered.MaterializedViews)
-	relations := newGeneratedRelations(schema, state.fold, state.effectiveSchema)
+	relations := newGeneratedRelations(schema, state.names)
 	filtered.ManagedData = state.filterGeneratedManagedData(filtered.ManagedData)
 	var removedKeys map[string]map[string]bool
 	filtered.Tables, removedKeys = state.excludeGeneratedPrimaryKeys(filtered.Tables, filtered.Fields)
@@ -562,8 +571,8 @@ func excludeGenerated(
 	}
 	// The same order as the database side, for the same reason.
 	var removedConstraints []schemamodel.Constraint
-	filtered.Constraints, removedConstraints = state.filterGeneratedConstraints(tableByStruct, filtered.Constraints)
-	filtered.Indexes = state.filterGeneratedIndexes(tableByStruct, relations, filtered.Indexes, removedConstraints)
+	filtered.Constraints, removedConstraints = state.filterGeneratedConstraints(relations, filtered.Constraints)
+	filtered.Indexes = state.filterGeneratedIndexes(relations, filtered.Indexes, removedConstraints)
 	filtered.EmbeddedFields = state.filterGeneratedEmbeddedFields(tableByStruct, filtered.EmbeddedFields)
 	filtered.Enums = state.filterGeneratedEnums(filtered.Enums)
 	filtered.Sequences = state.filterGeneratedSequences(filtered.Sequences)
@@ -573,14 +582,14 @@ func excludeGenerated(
 	}
 	filtered.Functions = state.filterGeneratedFunctions(filtered.Functions)
 	filtered.Triggers = state.filterGeneratedTriggers(relations, filtered.Triggers)
-	filtered.RLSPolicies = state.filterGeneratedRLSPolicies(tableByStruct, filtered.RLSPolicies)
-	filtered.RLSEnabledTables = state.filterGeneratedRLSEnabledTables(tableByStruct, filtered.RLSEnabledTables)
+	filtered.RLSPolicies = state.filterGeneratedRLSPolicies(relations, filtered.RLSPolicies)
+	filtered.RLSEnabledTables = state.filterGeneratedRLSEnabledTables(relations, filtered.RLSEnabledTables)
 	state.excludeDesiredRowSecurity(filtered)
 	filtered.Roles = state.filterGeneratedRoles(filtered.Roles)
 	excluded := excludedObjects(schema.FeatureObjects, filtered.FeatureObjects)
-	filtered.Grants = state.filterGeneratedGrants(filtered.Grants, excluded)
-	filtered.RevokedGrants = state.filterGeneratedGrants(filtered.RevokedGrants, excluded)
-	filtered.DeniedGrants = state.filterGeneratedGrants(filtered.DeniedGrants, excluded)
+	filtered.Grants = state.filterGeneratedGrants(relations, filtered.Grants, excluded)
+	filtered.RevokedGrants = state.filterGeneratedGrants(relations, filtered.RevokedGrants, excluded)
+	filtered.DeniedGrants = state.filterGeneratedGrants(relations, filtered.DeniedGrants, excluded)
 	filtered.Dependencies = nil
 	filtered.FunctionDependencies = nil
 	filtered.SelfReferencingForeignKeys = nil
@@ -1109,6 +1118,10 @@ type exclusionState struct {
 	// its names as a statement does; see storedSpelling. Empty meets every
 	// name as written.
 	fold identifier.Fold
+	// names ties a child of a generated state to its relation. A database
+	// state reports a child under the stored name, and its names are compared
+	// as written.
+	names relationNames
 }
 
 // tableIdentity and columnIdentity are the shared identity model's comparison
@@ -1124,8 +1137,9 @@ type (
 	columnIdentity = objectidentity.Key
 )
 
-// exactIdentities is the folding rule this package compares under, and it folds
-// nothing.
+// exactIdentities is the folding rule this package keys names under, and it
+// folds nothing. A generated state keys the name [relationNames] gives, so that
+// a child finds its relation in every spelling the target reads as one.
 //
 // An exclude pattern and the schema it is matched against are both written by
 // the same author in the same file, so the spelling that appears in one is the
@@ -1150,7 +1164,7 @@ func newExclusionState(patterns []resourcePattern, defaultSchema string, words v
 		// every target the project reaches, most of which have none.
 		matched[i] = len(pattern.wholeKinds()) != 0 || len(pattern.wholeOwnerKinds(words)) != 0
 	}
-	return &exclusionState{
+	state := &exclusionState{
 		vocabulary:             words,
 		patterns:               patterns,
 		defaultSchema:          defaultSchema,
@@ -1163,6 +1177,8 @@ func newExclusionState(patterns []resourcePattern, defaultSchema string, words v
 		removedGeneratedTables: make(map[string]schemamodel.Table),
 		columnless:             make(map[tableIdentity]struct{}),
 	}
+	state.names = relationNames{key: asWritten, column: asWritten, effectiveSchema: state.effectiveSchema}
+	return state
 }
 
 // unmatchedSelectors returns the exclude selectors, as written, that named no
@@ -1934,20 +1950,26 @@ func (s *exclusionState) filterGeneratedManagedData(declarations []schemamodel.M
 	})
 }
 
-// noteGeneratedChild asks the patterns whether they name a child of a generated
-// table an earlier selector removed.
+// keptTable is the table of relations a child belongs to by its struct or by
+// the name it writes, where the exclusion kept that table.
+func (s *exclusionState) keptTable(relations generatedRelations, structName, name string) (schemamodel.Table, bool) {
+	owner := relations.owner(structName, name)
+	return owner.table, owner.kind == declaredTable && !s.tableExcluded(owner.table.Schema, owner.table.Name)
+}
+
+// noteGeneratedColumn asks the patterns whether they name a column of a
+// generated table an earlier selector removed.
 //
-// Every generated child filter resolves its parent through the map of SURVIVING
-// tables, so a removed parent makes the child unreachable and its selector
-// reports as naming nothing -- while the same selector on the introspected side
-// matches, because an index there carries its own schema and table. The keep
-// decision is untouched: the child leaves with its parent either way.
-func (s *exclusionState) noteGeneratedChild(resourceType, structName, tableName, childName string) {
-	table, ok := generatedObjectTable(s.removedGeneratedTables, structName, tableName)
+// A field finds its table in the map of SURVIVING tables, so a removed table
+// makes the column unreachable and its selector reports as naming nothing --
+// while the same selector on the introspected side matches. The keep decision
+// is untouched: the column leaves with its table either way.
+func (s *exclusionState) noteGeneratedColumn(structName, column string) {
+	table, ok := s.removedGeneratedTables[structName]
 	if !ok {
 		return
 	}
-	s.matches(resourceType, s.childNameCandidates(table.Schema, table.Name, childName)...)
+	s.matches("column", s.childNameCandidates(table.Schema, table.Name, column)...)
 }
 
 // filterGeneratedFields returns the declared fields the exclusion keeps.
@@ -1962,9 +1984,9 @@ func (s *exclusionState) filterGeneratedFields(
 	for _, field := range fields {
 		table, ok := tables[field.StructName]
 		if !ok {
-			s.noteGeneratedChild("column", field.StructName, "", field.Name)
+			s.noteGeneratedColumn(field.StructName, field.Name)
 			for _, holder := range schemaprep.NestedColumnHolders(field.Name, s.dialect) {
-				s.noteGeneratedChild("column", field.StructName, "", holder)
+				s.noteGeneratedColumn(field.StructName, holder)
 			}
 			continue
 		}
@@ -2183,7 +2205,6 @@ func (s *exclusionState) stripGeneratedTableColumnReferences(tables []schemamode
 // the table. No selector takes a column out of a view, on either side, so only
 // a table's index leaves with a column.
 func (s *exclusionState) filterGeneratedIndexes(
-	tables map[string]schemamodel.Table,
 	relations generatedRelations,
 	indexes []schemamodel.Index,
 	removed []schemamodel.Constraint,
@@ -2193,13 +2214,13 @@ func (s *exclusionState) filterGeneratedIndexes(
 		table := owner.table
 		named := s.matches("index", s.childNameCandidates(table.Schema, table.Name, index.Name)...)
 		if s.tableExcluded(table.Schema, table.Name) ||
-			!owner.view && s.generatedAnyColumnExcluded(table, generatedIndexColumns(index)) {
+			owner.kind == declaredTable && s.generatedAnyColumnExcluded(table, generatedIndexColumns(index)) {
 			return false
 		}
 		if index.Unique && slices.ContainsFunc(removed, func(constraint schemamodel.Constraint) bool {
-			owner, ok := generatedConstraintTable(tables, constraint)
+			held, ok := s.keptTable(relations, constraint.StructName, constraint.Table)
 			return ok && indexbacking.KindOf(constraint.Type) == indexbacking.Unique &&
-				constraint.Name == index.Name && owner.Schema == table.Schema && owner.Name == table.Name
+				constraint.Name == index.Name && held.Schema == table.Schema && held.Name == table.Name
 		}) {
 			return false
 		}
@@ -2211,11 +2232,11 @@ func (s *exclusionState) filterGeneratedIndexes(
 // keeps, and the ones it removed, whose indexes
 // [exclusionState.filterGeneratedIndexes] removes with them.
 func (s *exclusionState) filterGeneratedConstraints(
-	tables map[string]schemamodel.Table,
+	relations generatedRelations,
 	constraints []schemamodel.Constraint,
 ) (kept, removed []schemamodel.Constraint) {
 	kept = keep(constraints, func(constraint schemamodel.Constraint) bool {
-		keepConstraint := s.keepGeneratedConstraint(tables, constraint)
+		keepConstraint := s.keepGeneratedConstraint(relations, constraint)
 		if !keepConstraint {
 			removed = append(removed, constraint)
 		}
@@ -2224,16 +2245,17 @@ func (s *exclusionState) filterGeneratedConstraints(
 	return kept, removed
 }
 
-func (s *exclusionState) keepGeneratedConstraint(tables map[string]schemamodel.Table, constraint schemamodel.Constraint) bool {
-	table, ok := generatedConstraintTable(tables, constraint)
-	if !ok {
-		for _, resourceType := range constraintTypes(constraint.Type) {
-			s.noteGeneratedChild(resourceType, constraint.StructName, constraint.Table, constraint.Name)
-		}
+func (s *exclusionState) keepGeneratedConstraint(relations generatedRelations, constraint schemamodel.Constraint) bool {
+	owner := relations.owner(constraint.StructName, constraint.Table)
+	table := owner.table
+	if owner.kind != declaredTable {
 		return false
 	}
 	candidates := s.childNameCandidates(table.Schema, table.Name, constraint.Name)
 	named := s.matchesAny(constraintTypes(constraint.Type), candidates...)
+	if s.tableExcluded(table.Schema, table.Name) {
+		return false
+	}
 	if s.generatedAnyColumnExcluded(table, generatedConstraintColumns(constraint)) {
 		return false
 	}
@@ -2251,7 +2273,7 @@ func (s *exclusionState) filterGeneratedEmbeddedFields(
 	return keep(fields, func(field schemamodel.EmbeddedField) bool {
 		table, ok := tables[field.StructName]
 		if !ok {
-			s.noteGeneratedChild("column", field.StructName, "", field.Field)
+			s.noteGeneratedColumn(field.StructName, field.Field)
 			return false
 		}
 		if field.Field != "" && s.generatedFieldExcluded(table, field.Field) {
@@ -2326,13 +2348,11 @@ func (s *exclusionState) filterGeneratedViews(views []schemamodel.View) []schema
 	return result
 }
 
-// excludeGeneratedView records that the declared view spelled left, by the name
-// its indexes and triggers address it by and by the one a grant does, so that
-// they leave with it.
+// excludeGeneratedView records that the declared view spelled left, so that its
+// indexes, its triggers and the grants on it leave with it.
 func (s *exclusionState) excludeGeneratedView(spelled string) {
-	view := generatedViewTable(spelled, s.fold)
+	view := s.names.relation(spelled)
 	s.excludeTable(view.Schema, view.Name)
-	s.excludeTable(splitQualified(spelled))
 }
 
 func (s *exclusionState) filterGeneratedMaterializedViews(views []schemamodel.MaterializedView) []schemamodel.MaterializedView {
@@ -2366,25 +2386,26 @@ func (s *exclusionState) filterGeneratedTriggers(
 }
 
 func (s *exclusionState) filterGeneratedRLSPolicies(
-	tables map[string]schemamodel.Table,
+	relations generatedRelations,
 	policies []schemamodel.RLSPolicy,
 ) []schemamodel.RLSPolicy {
 	return keep(policies, func(policy schemamodel.RLSPolicy) bool {
-		table, ok := generatedObjectTable(tables, policy.StructName, policy.Table)
-		if !ok {
-			s.noteGeneratedChild("policy", policy.StructName, policy.Table, policy.Name)
+		owner := relations.owner(policy.StructName, policy.Table)
+		table := owner.table
+		if owner.kind != declaredTable {
 			return false
 		}
-		return !s.matches("policy", s.childNameCandidates(table.Schema, table.Name, policy.Name)...)
+		named := s.matches("policy", s.childNameCandidates(table.Schema, table.Name, policy.Name)...)
+		return !named && !s.tableExcluded(table.Schema, table.Name)
 	})
 }
 
 func (s *exclusionState) filterGeneratedRLSEnabledTables(
-	tables map[string]schemamodel.Table,
+	relations generatedRelations,
 	values []schemamodel.RLSEnabledTable,
 ) []schemamodel.RLSEnabledTable {
 	return keep(values, func(value schemamodel.RLSEnabledTable) bool {
-		_, ok := generatedObjectTable(tables, value.StructName, value.Table)
+		_, ok := s.keptTable(relations, value.StructName, value.Table)
 		return ok
 	})
 }
@@ -2395,10 +2416,14 @@ func (s *exclusionState) filterGeneratedRoles(roles []schemamodel.Role) []schema
 	})
 }
 
-func (s *exclusionState) filterGeneratedGrants(grants []schemamodel.Grant, excluded func(objectidentity.ID) bool) []schemamodel.Grant {
+func (s *exclusionState) filterGeneratedGrants(
+	relations generatedRelations,
+	grants []schemamodel.Grant,
+	excluded func(objectidentity.ID) bool,
+) []schemamodel.Grant {
 	return keep(grants, func(grant schemamodel.Grant) bool {
 		named := s.matches("grant", generatedGrantTargets(grant)...)
-		if grant.OnTable != "" && generatedTableKeyExcluded(s, grant.OnTable) {
+		if target := relations.named(grant.OnTable).table; s.tableExcluded(target.Schema, target.Name) {
 			return false
 		}
 		if grant.OnObject != "" && (s.vocabulary.objectGrantExcluded(excluded, grant.ObjectKind, grant.OnObject) ||
@@ -2603,18 +2628,24 @@ func (s *exclusionState) qualifiedSchemaExcluded(name string) bool {
 // table under the default schema `public`. A feature object's owning table
 // arrives with an empty schema where its source left the schema out.
 func (s *exclusionState) excludeTable(schema, table string) {
-	if key, ok := tableIdentityKey(s.effectiveSchema(schema), table); ok {
+	if key, ok := s.tableKey(schema, table); ok {
 		s.excludedTables[key] = struct{}{}
 	}
 }
 
 func (s *exclusionState) tableExcluded(schema, table string) bool {
-	key, ok := tableIdentityKey(s.effectiveSchema(schema), table)
+	key, ok := s.tableKey(schema, table)
 	if !ok {
 		return false
 	}
 	_, excluded := s.excludedTables[key]
 	return excluded
+}
+
+// tableKey is [tableIdentityKey] of a table in its effective schema, under the
+// names of the state.
+func (s *exclusionState) tableKey(schema, table string) (tableIdentity, bool) {
+	return tableIdentityKey(s.names.key(s.effectiveSchema(schema)), s.names.key(table))
 }
 
 // excludeSequence and sequenceExcluded key a sequence in its effective schema:
@@ -2636,7 +2667,7 @@ func (s *exclusionState) sequenceExcluded(schema, name string) bool {
 }
 
 func (s *exclusionState) excludeColumn(schema, table, column string) {
-	if key, ok := columnIdentityKey(schema, table, column); ok {
+	if key, ok := columnIdentityKey(s.names.key(schema), s.names.key(table), s.names.column(column)); ok {
 		s.excludedColumns[key] = struct{}{}
 	}
 }
@@ -2644,7 +2675,7 @@ func (s *exclusionState) excludeColumn(schema, table, column string) {
 func (s *exclusionState) anyColumnExcluded(schema, table string, columns []string) bool {
 	for _, column := range columns {
 		for _, name := range append(schemaprep.NestedColumnHolders(column, s.dialect), column) {
-			key, ok := columnIdentityKey(schema, table, name)
+			key, ok := columnIdentityKey(s.names.key(schema), s.names.key(table), s.names.column(name))
 			if !ok {
 				continue
 			}
@@ -2969,29 +3000,6 @@ func generatedTableByStruct(tables []schemamodel.Table) map[string]schemamodel.T
 	return byStruct
 }
 
-func generatedConstraintTable(tables map[string]schemamodel.Table, constraint schemamodel.Constraint) (schemamodel.Table, bool) {
-	return generatedObjectTable(tables, constraint.StructName, constraint.Table)
-}
-
-func generatedObjectTable(
-	tables map[string]schemamodel.Table,
-	structName,
-	tableName string,
-) (schemamodel.Table, bool) {
-	if table, ok := tables[structName]; ok && tableMatchesName(table, tableName) {
-		return table, true
-	}
-	if strings.TrimSpace(tableName) == "" {
-		return schemamodel.Table{}, false
-	}
-	for _, table := range tables {
-		if tableMatchesName(table, tableName) {
-			return table, true
-		}
-	}
-	return schemamodel.Table{}, false
-}
-
 func generatedIndexColumns(index schemamodel.Index) []string {
 	columns := slices.Clone(index.Fields)
 	for _, part := range index.Parts {
@@ -3023,20 +3031,6 @@ func foreignReferenceColumns(reference string) []string {
 		}
 	}
 	return result
-}
-
-func tableMatchesName(table schemamodel.Table, name string) bool {
-	name = strings.TrimSpace(name)
-	if name == "" || name == table.QualifiedName() {
-		return true
-	}
-	ref, ok := tableref.Parse(name)
-	return ok && !ref.Qualified && ref.Name == table.Name
-}
-
-func generatedTableKeyExcluded(s *exclusionState, table string) bool {
-	schema, name := splitQualified(table)
-	return s.tableExcluded(schema, name)
 }
 
 func generatedGrantTargets(grant schemamodel.Grant) []string {
