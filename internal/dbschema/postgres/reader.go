@@ -1556,7 +1556,10 @@ func (r *Reader) readDomainsForSchema(ctx context.Context, schemaName string) ([
 			t.typname AS domain_name,
 			` + r.domainBaseTypeExpr() + `,
 			t.typnotnull AS not_null,
-			COALESCE(t.typdefault, '') AS default_value,
+			-- typdefault is the text the creating session printed, and the names
+			-- in it have a schema or not as that session's search path said. The
+			-- parsed expression is printed for this session, as a CHECK is.
+			COALESCE(pg_get_expr(t.typdefaultbin, 0), t.typdefault, '') AS default_value,
 			` + r.domainCheckExpr() + `,
 			COALESCE((SELECT c.collname FROM pg_collation c
 				WHERE c.oid = t.typcollation AND c.collname <> 'default'), '') AS collation_name,

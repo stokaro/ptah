@@ -90,46 +90,48 @@ func (dc *DatabaseConnection) namesOf(like catalog.ServerInfo) (catalog.ServerIn
 }
 
 // ErrNamesNotMoved is the error of [DatabaseConnection.ReadSchemaNamedAs] on a
-// connection whose names the read cannot resolve as another session does.
-var ErrNamesNotMoved = errors.New("the connection cannot read its names as another session resolves them")
+// connection whose session cannot be told where to look for a name.
+var ErrNamesNotMoved = errors.New("the connection cannot name each object it reads with its schema")
 
-// ReadSchemaNamedAs reads schemas, as [ReadSchemaWithSchemasContext] does, on a
-// session that resolves unqualified names as the session like describes, and
-// returns the read with what it says of the server, whose URL, schema and
-// search path are those of like.
+// ReadSchemaNamedAs reads schemas, as [ReadSchemaWithSchemasContext] does, for a
+// comparison with a read over like, and returns the read with what it says of
+// the server, whose URL, schema and search path are those of like.
 //
-// It is for the read of one database that is compared with a read of another,
-// where the plan runs on that other one. A server that resolves names along a
-// search path prints a name without its schema when the path finds it, in a
-// default, a CHECK, a view body, a routine signature and a column type. Read
-// under two paths, two equal defaults differ, and the text of one names
-// another object under the path of the other: `nextval('b.sq')` printed under
-// `b` is `nextval('sq')`, which under `a` draws from a.sq. The read names the
-// schema of each object where a read over like does too: a URL that pins no
-// schema names every one.
+// It is for the read of one database whose definitions a plan runs on another
+// one. The read reports an object of like's schema without a schema where a read
+// over like does, so the two sides pair. In the text
+// of a definition, every name has its schema: in a default, a CHECK, an index,
+// a policy, a trigger, a view body and the type of a column. A server that
+// resolves names along a search path prints a name without its schema where the
+// path finds it, and the same text can name another object in the session that
+// runs the plan. Printed under the search path b, the default nextval('b.sq')
+// is nextval('sq'), which draws from a.sq in a session on a. Printed under the
+// path of that session, nextval('public.sq') is nextval('sq') where this
+// database has no a.sq and the other one has. A session behind a pooling proxy
+// may look in other schemas than like says too, so no short text is safe.
 //
 // The search path is set for one transaction, which is rolled back, so a
-// session of a pooling proxy keeps no setting. A schema the path names and the
-// database does not hold resolves nothing. A connection whose engine resolves
-// no names along a path, one a provider serves, and one whose session holds a
-// transaction already are refused with [ErrNamesNotMoved].
+// session of a pooling proxy keeps no setting. A connection whose engine
+// resolves no names along a path, one a provider serves, and one whose session
+// holds a transaction already are refused with [ErrNamesNotMoved].
 func (dc *DatabaseConnection) ReadSchemaNamedAs(
 	ctx context.Context, like catalog.ServerInfo, schemas []string,
 ) (*catalog.Database, catalog.ServerInfo, error) {
 	if dc == nil {
 		return nil, catalog.ServerInfo{}, fmt.Errorf("%w: there is no connection", ErrNamesNotMoved)
 	}
-	info, path, err := dc.namesOf(like)
+	info, _, err := dc.namesOf(like)
 	if err != nil {
 		return nil, catalog.ServerInfo{}, fmt.Errorf("%w: %w", ErrNamesNotMoved, err)
 	}
-	// Whether a read names every schema is decided by the URL, and this one is
-	// named as a read over like is.
+	// Whether a read reports the schema of every object is decided by the URL,
+	// and this one reports what a read over like does.
 	info.URL = like.URL
 	newReader, _ := dc.factoriesFor(info)
 	var read *catalog.Database
-	ran, err := dc.WithRolledBackTransaction(ctx, "read the schema under another search path", func(ctx context.Context, tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "SET LOCAL search_path TO "+path); err != nil {
+	ran, err := dc.WithRolledBackTransaction(ctx, "read the schema with every name qualified", func(ctx context.Context, tx *sql.Tx) error {
+		// pg_catalog is searched whatever the path says, and no user schema is.
+		if _, err := tx.ExecContext(ctx, "SET LOCAL search_path TO pg_catalog"); err != nil {
 			return fmt.Errorf("set the transaction's search_path: %w", err)
 		}
 		reader := newReader(sqlrunner.NewTx(tx))

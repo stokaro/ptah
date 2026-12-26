@@ -163,10 +163,10 @@ type ResolveOptions struct {
 	// its server, and nil where a source is compared with no such read. The
 	// statements of the plan run there, or are written for it. A database
 	// source read at RequestedSchemas on an engine that resolves names along a
-	// search path is read as that connection resolves them, so that an object
-	// both sides hold has one text on both, and the text names on the target
-	// the object it names in the source; see
-	// [dbschema.DatabaseConnection.ReadSchemaNamedAs].
+	// search path is read for that connection: an object of its default schema
+	// pairs with the one the current side holds, and each name in a definition
+	// has its schema, so that it names on the target the object it names in the
+	// source; see [dbschema.DatabaseConnection.ReadSchemaNamedAs].
 	CurrentServer *catalog.ServerInfo
 	// ConnectTimeout bounds opening a database-backed source and reading its
 	// initial connection metadata. A zero value leaves the caller's context
@@ -298,10 +298,9 @@ type State struct {
 	// source's: a comparison leaves it out with [State.WithoutStartingPoint].
 	EnvironmentState *catalog.Database
 	// Server is what the connection the state was read on says of its server,
-	// and nil for a state no database read produced. Its default schema and
-	// search path are those the names of the read are written for, which are
-	// the current side's where the read was made as [ResolveOptions.CurrentServer]
-	// resolves names.
+	// and nil for a state no database read produced. Its default schema is the
+	// one of an object the read reports without a schema, which is the current
+	// side's where the read was made for [ResolveOptions.CurrentServer].
 	Server *catalog.ServerInfo
 	// Address is the connection address of the database the state was read
 	// from, a dev realm's own when it was read in one, and empty for a state
@@ -928,8 +927,8 @@ func (r sourceRead) realmScoped() bool {
 // and it is what finds that a selected view reads a table of a schema the run
 // does not name.
 //
-// Where the run names schemas, a read that covers them is made as
-// o.CurrentServer resolves names; see [ResolveOptions.readInOwnSchemas].
+// Where the run names schemas, a read that covers them is made for
+// o.CurrentServer; see [ResolveOptions.readInOwnSchemas].
 func (o ResolveOptions) readSource(ctx context.Context, conn *dbschema.DatabaseConnection) (sourceRead, error) {
 	info := conn.Info()
 	names, err := schemascope.ReadNames(ctx, info, o.Schemas, conn)
@@ -978,26 +977,32 @@ func (o ResolveOptions) readSource(ctx context.Context, conn *dbschema.DatabaseC
 // schemas it compares.
 //
 // Each object is then compared with the one of its schema in the current side,
-// whose server may resolve an unqualified name in other schemas: a URL that
-// pins search_path to b prints the default nextval('b.sq') of b.t as
-// nextval('sq'), and one that pins a prints it whole. Compared as each session
-// prints it, the default of two equal databases differs, and the plan writes
-// nextval('sq') to a session that reads it as a.sq. The read is made as
-// o.CurrentServer resolves names instead, and is refused where the connection
-// cannot read them so.
+// and its definition runs in the session of the current side, which may find
+// another object by a name written without a schema. So the read names the
+// schema of every object a definition refers to; see
+// [dbschema.DatabaseConnection.ReadSchemaNamedAs]. The current side keeps the
+// texts its own session prints, and the comparison asks that session how it
+// writes the ones read here.
+//
+// A connection that cannot be read so is refused, unless its session looks for
+// names where the one of o.CurrentServer does. Its texts then mean on the
+// target what they mean here, except where the target holds a namesake the
+// source lacks.
 func (o ResolveOptions) readInOwnSchemas(ctx context.Context, conn *dbschema.DatabaseConnection, names []string) (sourceRead, error) {
 	info := conn.Info()
-	if !o.resolvesNamesApart(info) {
-		schema, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, names)
-		return sourceRead{schema: schema, names: names, requested: true, info: info}, err
+	if o.CurrentServer != nil && schemaselection.SelectsThroughSearchPath(info.Dialect) {
+		schema, named, err := conn.ReadSchemaNamedAs(ctx, *o.CurrentServer, names)
+		if !errors.Is(err, dbschema.ErrNamesNotMoved) {
+			return sourceRead{schema: schema, names: names, requested: true, info: named}, err
+		}
+		if o.resolvesNamesApart(info) {
+			return sourceRead{}, fmt.Errorf("it is read with search_path %s and compared with a database read with %s, "+
+				"so a name written without a schema could mean two objects; give both URLs the same search_path: %w",
+				searchPathText(info), searchPathText(*o.CurrentServer), err)
+		}
 	}
-	schema, named, err := conn.ReadSchemaNamedAs(ctx, *o.CurrentServer, names)
-	if errors.Is(err, dbschema.ErrNamesNotMoved) {
-		return sourceRead{}, fmt.Errorf("it is read with search_path %s and compared with a database read with %s, "+
-			"so a name written without a schema could mean two objects; give both URLs the same search_path: %w",
-			searchPathText(info), searchPathText(*o.CurrentServer), err)
-	}
-	return sourceRead{schema: schema, names: names, requested: true, info: named}, err
+	schema, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, names)
+	return sourceRead{schema: schema, names: names, requested: true, info: info}, err
 }
 
 // resolvesNamesApart reports whether the session info describes and the one of
@@ -1005,9 +1010,6 @@ func (o ResolveOptions) readInOwnSchemas(ctx context.Context, conn *dbschema.Dat
 // unqualified name along two search paths, or one describes every schema of
 // its database and names the schema of each object.
 func (o ResolveOptions) resolvesNamesApart(info catalog.ServerInfo) bool {
-	if o.CurrentServer == nil || !schemaselection.SelectsThroughSearchPath(info.Dialect) {
-		return false
-	}
 	current := *o.CurrentServer
 	return info.Schema != current.Schema ||
 		!slices.Equal(info.IdentifierSemantics.SearchPath, current.IdentifierSemantics.SearchPath) ||

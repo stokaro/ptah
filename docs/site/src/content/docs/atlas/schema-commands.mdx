@@ -1502,14 +1502,21 @@ the schema `--url` pins and the source URL pins another one.
 
 PostgreSQL prints a name without its schema where the session's `search_path`
 finds it: through a URL pinned to `b`, the default `nextval('b.sq')` reads as
-`nextval('sq')`. So a source read at the named schemas is read with the
-`search_path` of `--url`, whatever its own URL pins. Two equal databases then
-compare as equal, and a default, a column type, a check or a view body in the
-plan names the same object on the target as in the source. A source whose
-connection cannot be read that way is refused, and the message asks for the same
-`search_path` in both URLs. `schema diff` reads the `--to` side with the
-`search_path` of `--from`, and `migrate diff` reads the source with that of the
-dev database.
+`nextval('sq')`. In the session that runs the plan, `sq` can be another
+sequence. So a source read at the named schemas is read with every name
+qualified, and a default, a column type, a check, an index, a policy, a trigger
+or a view body in the plan has the schema of each object it names. The
+comparison asks the target how it writes such a name, so two equal databases
+compare as equal, whatever `search_path` their URLs pin. `schema diff` and
+`migrate diff` read a database source the same way.
+
+A name without a schema stays in the text where the plan pairs one schema with
+another, as in the first example of this section. There `sq` of the source stands
+for `sq` of the target.
+
+A source whose connection cannot be read this way is read as its own session
+prints it when both URLs pin the same `search_path`. Otherwise it is refused, and
+the message asks for the same `search_path` in both URLs.
 
 Use `--tx-mode=file`, the default, to execute the generated plan in one
 transaction, or `--tx-mode=none` to execute statements without transaction

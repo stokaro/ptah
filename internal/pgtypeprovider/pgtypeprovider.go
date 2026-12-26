@@ -71,7 +71,7 @@ func Provider() engine.Provider {
 		provider.Comparisons = append(provider.Comparisons, engine.ObjectComparison{Target: target, Kinds: models,
 			ChangeKinds: pgtype.ChangeKinds(), Service: typecompare.Service{}})
 		provider.Normalizations = append(provider.Normalizations, engine.Normalization{Target: target,
-			Kinds: []schemaext.Kind{pgtype.DomainKind}, Service: typeprobe.Service{}})
+			Kinds: models, Service: typeprobe.Service{}})
 		provider.Planning = append(provider.Planning, engine.Planning{Target: target, Kinds: pgtype.ChangeKinds(),
 			OperationKinds: pgtype.OperationKinds(), Service: typeplan.Service{}})
 		provider.Declarations = append(provider.Declarations, engine.DeclarationPlanning{Target: target, Kinds: models,

@@ -167,16 +167,61 @@ func TestNormalizeTypes_LeavesWhatItCouldNotAnswer(t *testing.T) {
 	}
 }
 
+// TestNormalizeTypes_TakesTheHeldTextOfAName asks the server how it writes the
+// name of a type or a function a declaration names with its schema. A session
+// whose search path finds a.mood writes mood, and the declaration then has the
+// text of the catalog. A session that writes the schema too says the held mood is
+// another type, and one that finds no such object says nothing, so both leave
+// the declaration as it is.
+func TestNormalizeTypes_TakesTheHeldTextOfAName(t *testing.T) {
+	composite := func(attribute string) *pgtype.DesiredComposite {
+		return &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "n", Type: "integer"}, {Name: "r", Type: attribute}}}
+	}
+	tests := []struct {
+		name, declared, held string
+		answer               driver.Value
+		want                 string
+		asked                []string
+	}{
+		{name: "the session finds the type", declared: "a.mood", held: "mood", answer: "mood", want: "mood", asked: []string{"a.mood"}},
+		{name: "an array", declared: "a.mood[]", held: "mood[]", answer: "mood[]", want: "mood[]", asked: []string{"a.mood[]"}},
+		{name: "a modifier", declared: "public.vector(3)[]", held: "vector(3)[]", answer: "vector[]", want: "vector(3)[]", asked: []string{"public.vector[]"}},
+		{name: "the held type is a namesake", declared: "public.mood", held: "mood", answer: "public.mood", want: "public.mood", asked: []string{"public.mood"}},
+		{name: "the session finds no such type", declared: "a.mood", held: "mood", want: "a.mood", asked: []string{"a.mood"}},
+		{name: "one text on both sides", declared: "a.mood", held: "a.mood", want: "a.mood"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var asked []string
+			db := dbtest.OpenWithExec(t, func(_ string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+				asked = append(asked, args[0].Value.(string))
+				return dbtest.QueryResult{Columns: []string{"to_regtype"}, Rows: [][]driver.Value{{test.answer}}}, nil
+			}, (&server{}).exec)
+			ref := pgtype.Ref(pgtype.CompositeKind, "a", "pair")
+			held := &pgtype.ObservedComposite{Attributes: []pgtype.Attribute{{Name: "n", Type: "integer"}, {Name: "r", Type: test.held}}}
+			request := comparison([]schemaext.Object{must.Must(pgtype.DesiredObject(ref, composite(test.declared)))},
+				[]schemaext.Object{must.Must(pgtype.ObservedObject(ref, held))})
+
+			result, err := typeprobe.Service{}.NormalizeObjects(t.Context(), schemaext.NormalizationRequest{Target: request.Target,
+				Identifiers: request.Identifiers, Capabilities: request.Capabilities, Desired: request.Desired, Current: request.Current, Session: session{db: db.SQL}})
+
+			c.Assert(err, qt.IsNil)
+			object, found := must.Must2(result.Desired.Objects.Get(ref))
+			c.Assert(found, qt.IsTrue)
+			c.Assert(object.Value, qt.DeepEquals, schemaext.Value(composite(test.want)))
+			c.Assert(asked, qt.DeepEquals, test.asked)
+		})
+	}
+}
+
 // TestNormalizeTypes_FailurePath pins the refusals that come before any
-// statement. The runtime sends the owner no target it was not registered for
-// and no model it does not normalize, so each is asked of the service
-// directly.
+// statement. The runtime sends the owner no target it was not registered for,
+// so that one is asked of the service directly.
 func TestNormalizeTypes_FailurePath(t *testing.T) {
 	declared := domainNamed("mail", &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> ''"})
 	outside := normalization(session{}, declared)
 	outside.Target = "mysql"
-	composite := normalization(session{}, must.Must(pgtype.DesiredObject(pgtype.Ref(pgtype.CompositeKind, "", "mail"),
-		&pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "n", Type: "int"}}})))
 	tests := []struct {
 		name    string
 		request schemaext.NormalizationRequest
@@ -184,7 +229,6 @@ func TestNormalizeTypes_FailurePath(t *testing.T) {
 	}{
 		{name: "no session", request: normalization(nil, declared), is: schemaext.ErrInvalidValue},
 		{name: "a target outside the family", request: outside, is: ptaherr.ErrUnsupportedDialect},
-		{name: "a composite type", request: composite, is: schemaext.ErrInvalidValue},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
