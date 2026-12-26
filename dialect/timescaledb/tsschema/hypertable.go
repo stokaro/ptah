@@ -195,7 +195,7 @@ var amountAndUnit = regexp.MustCompile(`^([+-]?[0-9]*\.?[0-9]+)([A-Za-z]+)$`)
 // unknown unit, an ISO 8601 duration, and `ago`.
 func parseChunkInterval(text string) (int64, error) {
 	var fields []string
-	for _, field := range strings.Fields(strings.TrimPrefix(strings.TrimSpace(text), "@")) {
+	for field := range strings.FieldsSeq(strings.TrimPrefix(strings.TrimSpace(text), "@")) {
 		if parts := amountAndUnit.FindStringSubmatch(field); parts != nil {
 			fields = append(fields, parts[1], parts[2])
 			continue
