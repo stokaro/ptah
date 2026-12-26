@@ -796,6 +796,10 @@ in silence. Ptah's own `-- +ptah` directives answer to the same "before the
 first executable statement" rule with a more forgiving acceptance inside it —
 see [Apply](../../versioned/apply/).
 
+`-- atlas:sensitive` above a statement keeps its values out of every report,
+error and revision row. See [Hide the values of a
+statement](../../versioned/apply/#hide-the-values-of-a-statement).
+
 The accepted file values are `file` and `none`. File-level `all`, unknown
 values, duplicate values, and any explicit file mode under global `all` fail
 before the affected migration body or revision row changes. Validation follows
@@ -1262,6 +1266,20 @@ zero-byte file over the authored SQL and hashes it into `atlas.sum`.
 
 Ptah refuses, because nothing in the file would execute.
 
+#### A Goose or dbmate file without its layout
+
+A directory without `?format=` and without `migration.format` is read in the
+Atlas layout, where `-- +goose Down` and `-- migrate:down` are comments.
+
+Atlas exits 0, runs the rollback behind the migration and records the version.
+With `CREATE TABLE IF NOT EXISTS`, the rollback drops a table that was there
+before, with its rows.
+
+Ptah refuses the directory on `migrate apply` and `migrate diff`, names the file
+and says which layout to declare. The same holds for any other layout that is not
+the one of the file. A file with the markers of another tool and nothing to roll
+back is accepted, and so is a file with the markers in a block comment.
+
 #### A covered file with no version in its name
 
 For example `seed.sql` beside `1_init.sql` in a Goose directory, or `2.up.sql`
@@ -1566,8 +1584,8 @@ ptah-compat migrate diff mirror_schema \
 
 `env://src` and `env://schema.src` resolve the selected environment's schema
 sources. `env://url` and `env://dev` resolve database URLs, while
-`env://migration.dir` resolves the configured migration directory. When
-`--to` is omitted, `migrate diff` resolves the selected environment's
+`env://migration.dir` resolves the configured migration directory, in the layout
+its `migration.format` declares. When `--to` is omitted, `migrate diff` resolves the selected environment's
 `schema.src` through the same typed path, including database-valued defaults.
 An `env://` reference must be the only `--to` value. Mixed source kinds,
 multiple database or migration-directory sources, nested `env://` references,
@@ -1671,6 +1689,38 @@ With `--edit`, the generated migration files open in `$VISUAL` or `$EDITOR`
 before `atlas.sum` is finalized, so hand-tuned SQL still validates; `--edit`
 cannot be combined with the hidden `--dry-run` flag because dry runs write no
 migration file to edit.
+
+The dev URL decides whether a migration names schemas. A URL that names one
+schema, such as `postgres://…/dev?search_path=public`, one MySQL database, or an
+SQLite file, limits the run to that schema, and the files leave its name out. The
+same files then run in any schema: `migrate apply` creates the objects in the one
+its `--url` names. A `--url` that names none runs them in the default schema of
+the session, so files planned with `?search_path=app` need a target URL with that
+parameter to reach `app`. This holds for every source, also for an HCL file, which has to
+name a schema, and for SQL that says `CREATE TABLE public.items`. On a URL that
+covers a whole PostgreSQL database, every name includes its schema.
+
+```bash
+ptah-compat migrate diff add_items \
+  --dir file://migrations \
+  --to file://schema.hcl \
+  --dev-url "postgres://user:pass@localhost:5432/dev?search_path=public"
+# generates: CREATE TABLE "items" (...)
+```
+
+A statement about the schema itself, such as its comment or a grant on it, keeps
+the name, and so does SQL text that you wrote, such as the body of a view. A type
+that has the name of a built-in type, such as an enum `money`, keeps its schema
+too, because without one the name means the built-in type.
+
+On MySQL, MariaDB, and SQLite the source can call that schema by another name than
+the dev database has, as the HCL block `schema "app"` does with a dev database
+`dev`. The files leave out this name when every object of the source is in the
+schema. SQL that also creates objects elsewhere names two databases, and the files
+keep the name: `CREATE TABLE audit.log` beside `CREATE TABLE orders` gives
+`` `audit`.`log` `` and `` `orders` ``. A selector of `exclude`, `include`, or
+`--schema` can use either name of the schema, so `app.users` and `dev.users` are
+the same table.
 
 `--qualifier` matches Atlas's single-schema semantics: every object named by
 the generated statements is prefixed with the custom schema qualifier, so the
@@ -2315,6 +2365,16 @@ dropped schema is a `DS101` error. A dropped check, primary key or unique
 constraint prints nothing, as the community binary prints nothing for it. A
 constraint the dev database cannot type stays an error under the Ptah rule
 name, so the run fails rather than passing a drop it could not judge.
+
+A `DO` block, a `CALL`, an `EXECUTE` of a prepared statement and a `SELECT` of a
+function do not say in their words what they run. The default surface reads the
+statements in the text of a block, so a `DROP TABLE` of a table the dev database
+holds prints `DS102` in a branch that did not run there: a target may run it. Under
+`PTAH_ATLAS_STRICT_COMPAT=1` the replay reads the dev database before and after
+such a statement, and the difference is what the rules judge, as the community
+binary does it. A drop that a condition kept from running prints nothing, and a
+drop in a text that the block built names the object that is gone. SQL Server,
+which the community binary does not support, keeps the reading of the text.
 
 Under `PTAH_ATLAS_STRICT_COMPAT=1`, these data-dependent and locking findings
 also follow the community binary's report:

@@ -80,7 +80,8 @@ type ownedSequenceGrantFixture struct {
 func newOwnedSequenceGrantFixture(c *qt.C, engine dbtarget.Engine, columns string, sequences []string) ownedSequenceGrantFixture {
 	c.Helper()
 	ctx := c.Context()
-	conn, err := dbschema.ConnectToDatabase(ctx, dbtarget.URL(c, engine))
+	address := dbtarget.URL(c, engine)
+	conn, err := dbschema.ConnectToDatabase(ctx, address)
 	c.Assert(err, qt.IsNil)
 	suffix := time.Now().UnixNano()
 	f := ownedSequenceGrantFixture{
@@ -91,15 +92,22 @@ func newOwnedSequenceGrantFixture(c *qt.C, engine dbtarget.Engine, columns strin
 		sequences: sequences,
 	}
 	c.Cleanup(func() {
-		cleanup := context.Background()
+		c.Check(conn.Close(), qt.IsNil)
+		cleanup, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		// A connection of its own: YugabyteDB can refuse DDL on the session
+		// whose catalog snapshot the role and its grants moved (SQLSTATE 40001).
+		// The schema then stays, and DROP ROLE fails because of the grants in it.
+		server, err := dbschema.ConnectToDatabase(cleanup, address)
+		c.Assert(err, qt.IsNil)
+		defer func() { c.Check(server.Close(), qt.IsNil) }()
 		for _, statement := range []string{
 			"DROP SCHEMA IF EXISTS " + pgx.Identifier{f.schema}.Sanitize() + " CASCADE",
 			"DROP ROLE IF EXISTS " + pgx.Identifier{f.role}.Sanitize(),
 		} {
-			_, dropErr := conn.ExecContext(cleanup, statement)
+			_, dropErr := server.ExecContext(cleanup, statement)
 			c.Check(dropErr, qt.IsNil, qt.Commentf("statement: %s", statement))
 		}
-		c.Check(conn.Close(), qt.IsNil)
 	})
 	statements := []string{
 		"CREATE SCHEMA " + pgx.Identifier{f.schema}.Sanitize(),

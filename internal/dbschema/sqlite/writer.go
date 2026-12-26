@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/internal/dbreset"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sessiontx"
 	"ptah.run/internal/sqlident"
@@ -53,6 +55,11 @@ type transactionWriter struct {
 	// statement of this transaction changed it. It is given back before the
 	// transaction ends, whichever way it ends, and between migration files.
 	rename renameSetting
+	// owner is the writer that began this transaction, which begins it again
+	// with foreign keys off when its first statement asks for that; see
+	// [transactionWriter.suspendForeignKeys]. used reports that a statement ran.
+	owner *Writer
+	used  bool
 }
 
 // NewSQLiteWriter creates a SQLite schema writer.
@@ -107,7 +114,7 @@ func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) er
 // is installed as its active executor.
 func (w *Writer) ExecContext(ctx context.Context, sqlExpr string, args ...any) (sql.Result, error) {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", sqlExpr, "args", args)
+		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
 		return nil, nil
 	}
 	if w.db == nil && w.conn == nil {
@@ -151,13 +158,15 @@ func (w *Writer) BeginTransaction(ctx context.Context) (catalog.SchemaTransactio
 	if err != nil {
 		return nil, err
 	}
-	return &transactionWriter{beginContext: ctx, tx: tx, schema: w.schema}, nil
+	return &transactionWriter{beginContext: ctx, tx: tx, schema: w.schema, owner: w}, nil
 }
 
-// ExecuteSQL executes SQL against the transaction.
+// ExecuteSQL executes SQL against the transaction. A first statement that turns
+// foreign keys off takes effect, and a later one is refused; see
+// [transactionWriter.suspendForeignKeys].
 func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", sqlExpr, "args", args)
+		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
 		return nil
 	}
 	w.mu.Lock()
@@ -165,11 +174,23 @@ func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args
 	if w.tx == nil {
 		return fmt.Errorf("transaction is closed")
 	}
+	if err := w.suspendForeignKeys(ctx, sqlExpr); err != nil {
+		return err
+	}
+	w.used = true
 	if err := w.rename.before(ctx, w.tx, sqlExpr); err != nil {
 		return err
 	}
-	if _, err := w.tx.ExecContext(ctx, sqlExpr, args...); err != nil {
-		return fmt.Errorf("sqlite: SQL execution failed: %w\nSQL: %s", err, sqlExpr)
+	for _, statement := range w.session.statements(sqlExpr, args) {
+		err := w.session.execute(ctx, w.tx, statement, func() error {
+			if _, err := w.tx.ExecContext(ctx, statement, args...); err != nil {
+				return fmt.Errorf("sqlite: SQL execution failed: %w\nSQL: %s", err, statement)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -177,7 +198,9 @@ func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args
 // ResetSessionSettings gives the connection the legacy_alter_table value it
 // held before a statement of this transaction changed it. A migration run that
 // applies several files in one transaction calls it after each file, so one
-// file cannot change how the next one renames.
+// file cannot change how the next one renames. A file that turned foreign keys
+// off and left them so ends there as well, as it does in a transaction of its
+// own.
 func (w *transactionWriter) ResetSessionSettings(ctx context.Context) error {
 	if w.dryRun {
 		return nil
@@ -186,6 +209,9 @@ func (w *transactionWriter) ResetSessionSettings(ctx context.Context) error {
 	defer w.mu.Unlock()
 	if w.tx == nil {
 		return fmt.Errorf("transaction is closed")
+	}
+	if err := w.session.endFile(ctx, w.tx); err != nil {
+		return err
 	}
 	return w.rename.reset(ctx, w.tx)
 }
@@ -330,7 +356,38 @@ func (w *Writer) DropDatabaseRealm(ctx context.Context) error {
 	return verifyDatabaseRealmEmpty(ctx, w.conn)
 }
 
-func (w *Writer) dropAllTables(ctx context.Context, includeRevisionTable bool) (resultErr error) {
+func (w *Writer) dropAllTables(ctx context.Context, includeRevisionTable bool) error {
+	return w.cleanUp(ctx, func(tx *sql.Tx) ([]string, error) {
+		objects, err := w.listCleanupObjects(ctx, tx, includeRevisionTable)
+		if err != nil {
+			return nil, err
+		}
+		schema := w.cleanupSchema()
+		statements := make([]string, 0, len(objects))
+		for _, object := range objects {
+			statements = append(statements,
+				"DROP "+strings.ToUpper(object.Type)+" IF EXISTS "+quoteQualifiedIdent(schema, object.Name))
+		}
+		return statements, nil
+	})
+}
+
+// ExecuteCleanup runs statements, the drops of a cleanup that a selection
+// narrowed, the way [Writer.DropAllTables] runs its own: in one transaction,
+// on a connection whose foreign keys are off.
+//
+// With foreign keys on, SQLite deletes the rows of a table before it drops
+// it. That fires the ON DELETE actions of the tables that reference it, so a
+// table the selection keeps would lose rows, and a parent dropped before its
+// child would be refused.
+func (w *Writer) ExecuteCleanup(ctx context.Context, statements []string) error {
+	return w.cleanUp(ctx, func(*sql.Tx) ([]string, error) { return statements, nil })
+}
+
+// cleanUp runs the statements list answers with in one transaction, with
+// foreign keys off on its connection, and gives the connection its setting
+// back afterwards. A failed statement leaves the database as it was.
+func (w *Writer) cleanUp(ctx context.Context, list func(*sql.Tx) ([]string, error)) (resultErr error) {
 	if w.dryRun {
 		return nil
 	}
@@ -383,18 +440,14 @@ func (w *Writer) dropAllTables(ctx context.Context, includeRevisionTable bool) (
 	if err != nil {
 		return fmt.Errorf("sqlite: begin drop transaction: %w", err)
 	}
-	objects, err := w.listCleanupObjects(ctx, tx, includeRevisionTable)
+	statements, err := list(tx)
 	if err != nil {
 		return err
 	}
 	txWriter := &transactionWriter{beginContext: ctx, tx: tx, schema: w.schema}
-
-	schema := w.cleanupSchema()
-	for _, object := range objects {
-		statement := "DROP " + strings.ToUpper(object.Type) + " IF EXISTS " +
-			quoteQualifiedIdent(schema, object.Name)
+	for _, statement := range statements {
 		if err := txWriter.ExecuteSQL(ctx, statement); err != nil {
-			return fmt.Errorf("sqlite: drop %s %s: %w", object.Type, object.Name, err)
+			return fmt.Errorf("sqlite: clean up: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -403,6 +456,47 @@ func (w *Writer) dropAllTables(ctx context.Context, includeRevisionTable bool) (
 	committed = true
 
 	return nil
+}
+
+// CleanupReferences lists, through q, the foreign keys of tables outside
+// dropped that reference a table in dropped, each as the referencing table
+// and the referenced one, ordered by both names. SQLite keeps such a key when
+// the referenced table goes, and then refuses every write to the table that
+// holds it.
+func (w *Writer) CleanupReferences(ctx context.Context, q dbreset.Querier, dropped []string) ([]dbreset.Dependent, error) {
+	// #nosec G202 -- the schema is an identifier quoted by sqlident.
+	query := `SELECT DISTINCT m.name, fk."table"
+		FROM ` + sqlident.Quote(platform.SQLite, w.cleanupSchema()) + `.sqlite_schema AS m
+		JOIN pragma_foreign_key_list(m.name, ?) AS fk
+		WHERE m.type = 'table'
+		ORDER BY m.name, fk."table"`
+	rows, err := q.QueryContext(ctx, query, w.cleanupSchema())
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: read foreign keys: %w", err)
+	}
+	defer rows.Close()
+	var references []dbreset.Dependent
+	for rows.Next() {
+		var child, parent string
+		if err := rows.Scan(&child, &parent); err != nil {
+			return nil, fmt.Errorf("sqlite: scan foreign key: %w", err)
+		}
+		if containsName(dropped, parent) && !containsName(dropped, child) {
+			references = append(references, dbreset.Dependent{Source: parent, Kind: "table", Name: child})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("sqlite: iterate foreign keys: %w", err)
+	}
+	return references, nil
+}
+
+// containsName reports whether names holds name, compared as SQLite compares
+// table names, without regard to the case of ASCII letters.
+func containsName(names []string, name string) bool {
+	return slices.ContainsFunc(names, func(candidate string) bool {
+		return sqliteNames.TableIdentityKey(candidate) == sqliteNames.TableIdentityKey(name)
+	})
 }
 
 func inspectDatabaseRealm(ctx context.Context, conn *sql.Conn) error {

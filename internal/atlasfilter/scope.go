@@ -147,6 +147,10 @@ type Scope struct {
 	// DefaultSchema for a realm run also stops the qualified spelling of an
 	// object in the connection's own schema from matching anything.
 	RealmRelativePatterns bool
+	// BoundSchema says which exclude selectors are the name of the schema the
+	// connection is bound to. A comparison decides it once for both sides, with
+	// [Scope.DecideBoundSchema]; the zero value leaves it to each projection.
+	BoundSchema BoundSchema
 }
 
 // patternScopeSchema is the schema an exclude pattern's parts are counted
@@ -796,6 +800,9 @@ func scopeReport[T any](
 	if err != nil {
 		return nil, ScopeReports{}, err
 	}
+	// The projection can leave out the object a selector names, and the selector
+	// would then be read as the name of the schema.
+	scope.BoundSchema = report.BoundSchema
 	selection := newScopeSelection(scope, selectors)
 	projected, err := project(selection, db)
 	if err != nil {

@@ -3442,6 +3442,8 @@ reports, a domain's named CHECK constraints included. Every value defines its
 type through `schemaext.TypeDefiner` under the common
 `objectidentity.KindDomain`, `KindComposite` or `KindRange`, so a host
 qualifies, orders and compares by the type without importing this package.
+`WithReferences` copies a declaration with the types, functions and collations
+its definition names respelled, and leaves its expressions alone.
 
 `DomainChange`, `CompositeChange` and `RangeChange` hold both operands and the
 attributes the comparison found different. A composite type's change also

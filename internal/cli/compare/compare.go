@@ -187,12 +187,17 @@ func compareCommand(cmd *cobra.Command, opts *options) error {
 	if err != nil {
 		return err
 	}
+	historyTables, err := dbcli.HistoryTables(projectCfg)
+	if err != nil {
+		return err
+	}
 	selection := atlasschema.LiveSelection{
 		Schemas:        requested,
 		Include:        include,
 		IncludeSource:  includeSource,
 		Exclude:        exclude,
 		ExcludeSources: excludeSources,
+		HistoryTables:  historyTables,
 		Diagnostics:    cmd.ErrOrStderr(),
 	}
 	if err := selection.Validate(runtime.Selections()); err != nil {

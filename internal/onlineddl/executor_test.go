@@ -207,6 +207,104 @@ func TestExecuteStatement_DirectiveWinsOverThreshold(t *testing.T) {
 	c.Assert(ran[0].binary, qt.Equals, "gh-ost")
 }
 
+// gh-ost opens its own connection, so it is held to the TLS the address demands.
+func TestExecuteStatement_GhostCarriesTheTLSOfTheAddress(t *testing.T) {
+	tests := []struct {
+		name  string
+		query string
+		want  []string
+	}{
+		{name: "a CA bundle", query: "?ssl-ca=/etc/mysql/my%20ca.pem", want: []string{"--ssl", "--ssl-ca=/etc/mysql/my ca.pem"}},
+		{name: "the system's authorities", query: "?tls=true", want: []string{"--ssl"}},
+		{name: "encryption alone", query: "?tls=skip-verify", want: []string{"--ssl", "--ssl-allow-insecure"}},
+		{name: "no demand", query: ""},
+		{name: "TLS where the server has it", query: "?tls=preferred"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var ran []invocation
+			e := testExecutor(Config{}, &ran, nil, 0, nil)
+			conn := fakeConn{info: catalog.ServerInfo{Dialect: "mysql", URL: "mysql://app@db.internal:3307/shop" + test.query}}
+
+			handled, err := e.executeStatement(context.Background(), conn,
+				"ALTER TABLE users ADD COLUMN bio TEXT",
+				map[string]string{DirectiveTool: ToolGhost})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(handled, qt.IsTrue)
+			c.Assert(ran, qt.HasLen, 1)
+			want := []string{
+				"--host=db.internal", "--port=3307", "--user=app", "--database=shop", "--table=users", "--alter=ADD COLUMN bio TEXT",
+			}
+			c.Assert(ran[0].args, qt.DeepEquals, append(append(want, test.want...), "--execute"))
+		})
+	}
+}
+
+// pt-online-schema-change has no TLS setting Ptah can give it, so an address
+// that demands TLS is refused, in a dry run too.
+func TestExecuteStatement_PTOSCRefusesAnAddressThatDemandsTLS(t *testing.T) {
+	tests := []struct {
+		name   string
+		query  string
+		dryRun bool
+	}{
+		{name: "a CA bundle", query: "?ssl-ca=/etc/mysql/ca.pem"},
+		{name: "the system's authorities", query: "?tls=true"},
+		{name: "encryption alone", query: "?tls=skip-verify"},
+		{name: "a dry run", query: "?tls=true", dryRun: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var ran []invocation
+			e := testExecutor(Config{}, &ran, nil, 0, nil).WithDryRun(test.dryRun)
+			conn := fakeConn{info: catalog.ServerInfo{Dialect: "mysql", URL: "mysql://app:" + "s3cr%25et%2Fpw" + "@db.internal/shop" + test.query}}
+
+			handled, err := e.executeStatement(context.Background(), conn,
+				"ALTER TABLE users ADD COLUMN bio TEXT",
+				map[string]string{DirectiveTool: ToolPTOSC})
+
+			c.Assert(err, qt.ErrorMatches, "cannot build pt-online-schema-change invocation: the database URL demands TLS, .*")
+			c.Assert(err, qt.Not(qt.ErrorMatches), ".*s3cr.*")
+			c.Assert(handled, qt.IsFalse)
+			c.Assert(ran, qt.HasLen, 0)
+		})
+	}
+}
+
+// The plain ALTER TABLE runs on Ptah's own connection, which follows the TLS of
+// the address, so a policy that allows it takes the statement over.
+func TestExecuteStatement_PTOSCFallsBackWhereTheAddressDemandsTLS(t *testing.T) {
+	directive := map[string]string{DirectiveTool: ToolPTOSC, DirectiveFallback: FallbackPlain}
+	tests := []struct {
+		name       string
+		config     Config
+		directives map[string]string
+		dryRun     bool
+	}{
+		{name: "the directive", directives: directive},
+		{name: "the directive in a dry run", directives: directive, dryRun: true},
+		{name: "the configuration", config: Config{Fallback: FallbackPlain}, directives: map[string]string{DirectiveTool: ToolPTOSC}},
+		{name: "a table over the threshold", config: Config{Tool: ToolPTOSC, ThresholdRows: 10}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var ran []invocation
+			e := testExecutor(test.config, &ran, nil, 100, nil).WithDryRun(test.dryRun)
+			conn := fakeConn{info: catalog.ServerInfo{Dialect: "mysql", URL: "mysql://app@db.internal/shop?ssl-ca=/etc/mysql/ca.pem"}}
+
+			handled, err := e.executeStatement(context.Background(), conn, "ALTER TABLE users ADD COLUMN bio TEXT", test.directives)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(handled, qt.IsFalse)
+			c.Assert(ran, qt.HasLen, 0)
+		})
+	}
+}
+
 func TestExecuteStatement_PTOSCRejectsCommaInIdentifier(t *testing.T) {
 	c := qt.New(t)
 

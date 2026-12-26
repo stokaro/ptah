@@ -66,7 +66,7 @@ var disabledRules = []string{
 	"rewrite/drop-primary-key", "locking/add-fulltext-index", "locking/add-spatial-index", "rewrite/convert-charset",
 	"rewrite/replace-primary-key", "rewrite/change-engine", "rewrite/change-partitioning",
 	"locking/add-auto-increment-column", "rewrite/modify-generated-column", "locking/enforce-check",
-	"destructive/drop-system-versioning", "rewrite/set-not-null",
+	"rewrite/set-not-null",
 }
 
 // DisabledRules returns the rule names this gate disables, in the order it
@@ -113,6 +113,9 @@ type Policy struct {
 	// atlasRevisionTable says the apply records versions in the Atlas revision
 	// table; see [lint.Options.AtlasRevisionTable].
 	atlasRevisionTable bool
+	// sessionSchema is where the apply's connection creates a table written
+	// without a schema; see [lint.Options.SessionSchema].
+	sessionSchema string
 }
 
 // Pending is the work an apply selected: the versioned migrations by version,
@@ -388,6 +391,7 @@ func (p Policy) options(pathPrefix string) lint.Options {
 		DirFormat:          p.dirFormat,
 		MigrationFormats:   p.migrationFormats,
 		AtlasRevisionTable: p.atlasRevisionTable,
+		SessionSchema:      p.sessionSchema,
 	}
 }
 
@@ -398,6 +402,15 @@ func (p Policy) options(pathPrefix string) lint.Options {
 // runs it.
 func (p Policy) WithAtlasRevisionTable() Policy {
 	p.atlasRevisionTable = true
+	return p
+}
+
+// WithSessionSchema returns the policy for an apply whose connection creates a
+// table written without a schema in schema. Without it the gate takes `users`
+// for the table of the engine's default schema, and passes a TRUNCATE of
+// public.users behind a CREATE TABLE users that made a table of another one.
+func (p Policy) WithSessionSchema(schema string) Policy {
+	p.sessionSchema = schema
 	return p
 }
 

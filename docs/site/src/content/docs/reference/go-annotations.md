@@ -282,7 +282,7 @@ Maps a Go struct to a database table.
 | `depends_on` | No | Comma-separated tables this table must be created after. |
 | `custom` | No | Raw custom CREATE TABLE SQL. |
 | `engine` | No | MySQL/MariaDB table engine shortcut; see the note below the table. |
-| `name` | No | Table name. A name written as one quoted identifier keeps its bytes, so `name="\" t\""` names ` t`. A bare part that begins or ends with white space, such as `name=" t"` or `name="public. t"`, is refused. |
+| `name` | No | Table name. A name written as one quoted identifier keeps its bytes, so `name="\" t\""` names ` t` and `name="\"x.v2\""` names `x.v2`. A bare dot separates a schema from the name. A bare part that begins or ends with white space, such as `name=" t"` or `name="public. t"`, is refused. |
 | `on` | No | SQL Server data space the rows are stored on: a filegroup, `on="fg_hot"`, or a partition scheme with its column, `on="ps_orders(id)"`. Other targets leave it out. See [SQL Server](../../databases/sqlserver/#table-and-index-placement). |
 | `primary_key` | No | Comma-separated primary key columns. |
 | `primary_key_block_size` | No | MySQL-family primary index block-size hint. Zero uses the engine default. Needs `primary_key`; a field's `primary` key has no place for it. |
@@ -576,7 +576,7 @@ Declares a reusable enum type.
 | Attribute | Required | Description |
 | --- | --- | --- |
 | `comment` | No | Enum type comment. |
-| `name` | Yes | Enum type name. |
+| `name` | Yes | Enum type name. A bare dot separates a schema from the name, so `name="app.mood"` is `mood` in the schema `app`; a name that holds a dot is written as one quoted identifier, `name="\"mood.v\""`. |
 | `values` | Yes | Comma-separated enum values. |
 
 `values`, and `enum` on a field, are split at each comma, and the space around
@@ -1273,6 +1273,9 @@ Declares external reference/seed row data for a table.
 | `key` | Yes | Comma-separated key column(s) forming each row's identity. |
 | `schema` | No | Database schema the table belongs to. |
 | `table` | Yes | Target table the rows belong to. |
+
+Several annotations can name one table, each with a file of its own. Their rows
+are one row set, so they must state the same `key` and declare each row once.
 
 ## Editor support
 

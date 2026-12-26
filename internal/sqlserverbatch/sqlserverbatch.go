@@ -19,6 +19,10 @@
 // one changes, and a judge that splits text differently from the server
 // judges statements that never run and misses ones that do.
 //
+// [Body] is shared for the same reason. It says where the body of a procedure
+// or a trigger ends when the script writes no GO after it, for the splitter and
+// for the schema file reader in internal/routineext/sqlserver.
+//
 // The reader fails closed. Text whose statement boundaries it cannot find,
 // such as an END that closes no block or a statement that starts with a word
 // no statement starts with, is an [*UnreadableError], and the guard refuses
@@ -32,11 +36,8 @@ import (
 	"errors"
 	"fmt"
 
-	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/descriptortable"
-	"ptah.run/internal/dialectlexer"
-	"ptah.run/internal/lexer"
 )
 
 // Reads reports whether the text of dialect is T-SQL, the language [Read]
@@ -140,6 +141,12 @@ type Statement struct {
 	// EXEC whose rows an INSERT stores, which the server runs as a statement
 	// of its own.
 	Statements []Statement
+	// Arms are the parts of Statements the server may skip and still go on
+	// after this statement, each as the index of its first statement: the
+	// statement an IF or a WHILE runs on its condition, the one an ELSE runs,
+	// and a TRY block and its CATCH block, either of which also stops at the
+	// first error. It is empty for a statement that runs all of Statements.
+	Arms []int
 	// KeepsSemicolon reports that the semicolon SQL ends with is one the
 	// server requires: the statement is a MERGE, or an IF or a WHILE whose
 	// last statement is one. A MERGE without it fails the batch with Msg
@@ -176,13 +183,7 @@ func Read(text string) ([]Statement, error) {
 // SCHEMA (Msg 111).
 func OpensBatch(text string) bool {
 	// The words that tell are the first four: CREATE OR ALTER PROCEDURE.
-	const words = 4
-	p := &parser{text: text}
-	lex := lexer.NewLexerWithOptions(text, dialectlexer.Options(platform.SQLServer))
-	for tok := lex.NextToken(); tok.Type != lexer.TokenEOF && len(p.tokens) < words; tok = lex.NextToken() {
-		if tok.Type != lexer.TokenWhitespace && tok.Type != lexer.TokenComment {
-			p.tokens = append(p.tokens, tok)
-		}
-	}
+	const enough = 4
+	p := &parser{text: text, tokens: leadingTokens(text, enough)}
 	return p.module(0) || p.is(0, "CREATE", "SCHEMA")
 }

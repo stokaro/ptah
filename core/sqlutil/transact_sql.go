@@ -1,6 +1,7 @@
 package sqlutil
 
 import (
+	"errors"
 	"strings"
 
 	"ptah.run/core/platform/capability"
@@ -13,10 +14,10 @@ import (
 )
 
 // splitTransactSQL cuts a script of a dialect whose text is T-SQL
-// (sqlserverbatch.Reads) into the statements Ptah sends one by one: sent holds
-// each as [SplitSQLStatementsForDialect] returns it, and sources each as
-// [SplitSourceStatements] does, so the two lists are cut at the same places.
-// sent is never nil, as [SplitSQLStatementsForDialect] promises.
+// (sqlserverbatch.Reads) into the statements Ptah sends one by one. The sent of
+// the result holds each as [SplitSQLStatementsForDialect] returns it, and its
+// sources each as [SplitSourceStatements] does, so the two lists are cut at the
+// same places. sent is never nil, as [SplitSQLStatementsForDialect] promises.
 //
 // A GO line ends a batch, as [SplitSQLStatementsForDialect] documents. Inside a
 // batch a piece never ends inside a statement: statements end where SQL Server
@@ -45,25 +46,105 @@ import (
 // and the piece ends as the compound-body reader ends it: a procedure,
 // function or trigger at the first semicolon after the END that closes its
 // BEGIN ... END body, and at the end of the batch when its body has no BEGIN;
-// a view and CREATE SCHEMA at the first semicolon after them. What follows
-// runs as a batch of its own, so a migration need not write GO after each
-// routine. A batch whose statement boundaries the reader cannot find is cut by
-// the compound-body reader alone.
-func splitTransactSQL(sql, dialect string, caps capability.Capabilities) ([]string, []SourceStatement) {
-	script := clientDelimitersFor(sql, dialect, caps)
-	text, origins := script.Text, script.Origins
+// a view and CREATE SCHEMA at the first semicolon after them. A procedure or a
+// trigger ends sooner where [sqlserverbatch.RoutineEnd] says: before a
+// statement that must open its batch, and at the END of a body that is one
+// block, where a declaration follows it with neither a semicolon nor a GO.
+// What follows runs as a batch of its own, so a migration need not write GO
+// after each routine. A batch whose statement boundaries the reader cannot find
+// is cut by the compound-body reader alone.
+//
+// A delimiter the script declared ends a statement as a GO line does, whatever
+// it holds open ([clientdelimiter.Script.Statement]).
+func splitTransactSQL(sql, dialect string, caps capability.Capabilities) transactSQLScript {
+	written := clientDelimitersFor(sql, dialect, caps)
 	options := dialectlexer.ForSession(dialect, caps)
-	sent := make([]string, 0)
-	var sources []SourceStatement
-	for _, batch := range sqlbatch.Batches(text, options, batchSeparator(dialect)) {
-		pieces := transactSQLPieces{sql: sql, text: text, origins: origins, options: options}
-		pieces.cut(batch, transactSQLCuts(text, batch, dialect, options))
+	script := transactSQLScript{sent: make([]string, 0)}
+	for _, batch := range sqlbatch.Batches(written.Text, options, batchSeparator(dialect)) {
+		pieces := transactSQLPieces{sql: sql, text: written.Text, origins: written.Origins, options: options}
+		var cuts []transactSQLCut
+		for _, region := range transactSQLRegions(written, batch, dialect, options) {
+			cuts = region.appendCuts(cuts, batch.Start)
+			if script.ambiguous == nil && region.ambiguous != nil {
+				script.ambiguous = ambiguousRoutineBody(sql, written.Origins, region.ambiguous)
+			}
+		}
+		pieces.cut(batch, cuts)
 		for range batch.Count {
-			sent = append(sent, pieces.sent...)
-			sources = append(sources, pieces.sources...)
+			script.sent = append(script.sent, pieces.sent...)
+			script.sources = append(script.sources, pieces.sources...)
 		}
 	}
-	return sent, sources
+	return script
+}
+
+// transactSQLScript is what [splitTransactSQL] cuts a script into.
+type transactSQLScript struct {
+	sent    []string
+	sources []SourceStatement
+	// ambiguous is the first place that leaves untold where a routine's body
+	// ends, or nil. The pieces hold the routine as SQL Server reads it, with
+	// what follows as part of the body; see [VerifyRoutineBodiesEnd].
+	ambiguous *PositionError
+}
+
+// transactSQLRegion is text[start:end], a batch or the part of one that a
+// declared delimiter ends, which is cut on its own.
+type transactSQLRegion struct {
+	text       string
+	start, end int
+	// semicolon is the offset of the semicolon the declared delimiter is read
+	// as, which no statement of the region holds, or -1.
+	semicolon int
+	// stated reports that the script itself ends the region, with a GO line or
+	// a declared delimiter.
+	stated  bool
+	dialect string
+	options lexer.Options
+	// ambiguous is the first routine of the region that leaves untold where
+	// its body ends, its offset in text, or nil.
+	ambiguous *sqlserverbatch.AmbiguousBodyError
+}
+
+// transactSQLRegions divides batch at the statements script delimits itself.
+// A script with no delimiter directive has one region a batch.
+func transactSQLRegions(script clientdelimiter.Script, batch sqlbatch.Batch, dialect string, options lexer.Options) []*transactSQLRegion {
+	var regions []*transactSQLRegion
+	start := batch.Start
+	add := func(end, semicolon int, stated bool) {
+		if start < end {
+			regions = append(regions, &transactSQLRegion{
+				text: script.Text, start: start, end: end, semicolon: semicolon, stated: stated, dialect: dialect, options: options,
+			})
+			start = end
+		}
+	}
+	for _, piece := range script.Statements(batch.Start, batch.End) {
+		add(piece.Start, -1, false)
+		semicolon := -1
+		if piece.End < piece.Next && piece.Next <= batch.End {
+			semicolon = piece.Next - 1
+		}
+		add(min(piece.Next, batch.End), semicolon, true)
+	}
+	add(batch.End, -1, batch.End < len(script.Text))
+	return regions
+}
+
+// appendCuts adds the cuts of the region to cuts, those of the batch that
+// starts at batchStart before it. A statement that no semicolon ends stops at
+// the end of the region; comments alone there stand above the next statement
+// and stay with it.
+func (r *transactSQLRegion) appendCuts(cuts []transactSQLCut, batchStart int) []transactSQLCut {
+	cuts = append(cuts, r.cuts()...)
+	last := batchStart
+	if len(cuts) > 0 {
+		last = cuts[len(cuts)-1].end
+	}
+	if last < r.end && trimLeadingSQLTrivia(r.text[last:r.end], r.options) != "" {
+		cuts = append(cuts, transactSQLCut{end: r.end, semicolon: r.semicolon})
+	}
+	return cuts
 }
 
 // transactSQLCut is where a piece of a batch ends: end is the offset after
@@ -75,23 +156,20 @@ type transactSQLCut struct {
 	keep           bool
 }
 
-// transactSQLCuts returns where the pieces of batch end, in order. A
-// statement with no semicolon after it takes no cut of its own, so it joins
-// the statement after it, and the comments after the last one stay with it.
-// Only a statement that must open its batch cuts the text before it, at the
-// end of the statement before it, so the comments between them go with the
-// statement that opens the batch.
-func transactSQLCuts(text string, batch sqlbatch.Batch, dialect string, options lexer.Options) []transactSQLCut {
+// cuts returns where the pieces of the region end, in order. A statement with
+// no semicolon after it takes no cut of its own, so it joins the statement
+// after it, and the comments after the last one stay with it. Only a statement
+// that must open its batch cuts the text before it, at the end of the statement
+// before it, so the comments between them go with the statement that opens the
+// batch.
+func (r *transactSQLRegion) cuts() []transactSQLCut {
 	var cuts []transactSQLCut
-	for start := batch.Start; start < batch.End; {
-		statements, err := sqlserverbatch.Read(text[start:batch.End])
+	for start := r.start; start < r.end; {
+		statements, err := sqlserverbatch.Read(r.text[start:r.end])
 		if err != nil {
-			return append(cuts, compoundCuts(text, start, batch.End, dialect, options, 0)...)
+			return append(cuts, r.compoundCuts(start, 0)...)
 		}
-		segment := transactSQLSegment{
-			text: text, start: start, end: batch.End, dialect: dialect, options: options,
-			gap: start, pending: -1, holds: -1,
-		}
+		segment := transactSQLSegment{region: r, start: start, gap: start, pending: -1, holds: -1}
 		var read []transactSQLCut
 		read, start = segment.cut(statements)
 		cuts = append(cuts, read...)
@@ -99,35 +177,33 @@ func transactSQLCuts(text string, batch sqlbatch.Batch, dialect string, options 
 	return cuts
 }
 
-// transactSQLSegment collects the cuts of the statements one read of
-// text[start:end] returns. gap is where the last statement ended, and pending
-// the end of a statement with no semicolon after it, which a statement that
-// opens its batch cuts after. holds is the index of the last statement the
+// transactSQLSegment collects the cuts of the statements one read of the
+// region from start on returns. gap is where the last statement ended, and
+// pending the end of a statement with no semicolon after it, which a statement
+// that opens its batch cuts after. holds is the index of the last statement the
 // piece being cut has to reach, because it reads a name that a statement in
 // the piece declares (see [lastReader]), or -1.
 type transactSQLSegment struct {
-	text       string
-	start, end int
-	dialect    string
-	options    lexer.Options
-	cuts       []transactSQLCut
-	gap        int
-	pending    int
-	holds      int
+	region  *transactSQLRegion
+	start   int
+	cuts    []transactSQLCut
+	gap     int
+	pending int
+	holds   int
 }
 
 // cut returns the cuts of statements and where the segment ends: after the
 // first piece of a statement that must open its batch, or at the end of the
 // batch.
 func (s *transactSQLSegment) cut(statements []sqlserverbatch.Statement) ([]transactSQLCut, int) {
-	names := batchNames(statements, s.options)
+	names := batchNames(statements, s.region.options)
 	for i, statement := range statements {
 		if opensBatch(statement) {
 			return s.open(statement)
 		}
 		s.add(statement, i, names)
 	}
-	return append(s.cuts, semicolonCuts(s.text, s.gap, s.end, s.options)...), s.end
+	return append(s.cuts, s.region.semicolonCuts(s.gap, s.region.end)...), s.region.end
 }
 
 // add cuts before and after statement, the statement at index i, which needs
@@ -136,7 +212,7 @@ func (s *transactSQLSegment) cut(statements []sqlserverbatch.Statement) ([]trans
 // takes no cut, and neither do the semicolons after it.
 func (s *transactSQLSegment) add(statement sqlserverbatch.Statement, i int, names []transactSQLNames) {
 	if i > s.holds {
-		s.cuts = append(s.cuts, semicolonCuts(s.text, s.gap, s.start+statement.Start, s.options)...)
+		s.cuts = append(s.cuts, s.region.semicolonCuts(s.gap, s.start+statement.Start)...)
 	}
 	s.gap = s.start + statement.End
 	s.holds = max(s.holds, lastReader(names, i))
@@ -157,12 +233,12 @@ func (s *transactSQLSegment) add(statement sqlserverbatch.Statement, i int, name
 // held open here.
 func (s *transactSQLSegment) open(statement sqlserverbatch.Statement) ([]transactSQLCut, int) {
 	at := s.start + statement.Start
-	s.cuts = append(s.cuts, semicolonCuts(s.text, s.gap, at, s.options)...)
+	s.cuts = append(s.cuts, s.region.semicolonCuts(s.gap, at)...)
 	if s.pending >= 0 {
 		s.cuts = append(s.cuts, transactSQLCut{end: s.pending, semicolon: -1})
 	}
-	first := compoundCuts(s.text, at, s.end, s.dialect, s.options, 1)
-	next := s.end
+	first := s.region.compoundCuts(at, 1)
+	next := s.region.end
 	if len(first) > 0 {
 		next = first[0].end
 	}
@@ -178,12 +254,12 @@ func opensBatch(statement sqlserverbatch.Statement) bool {
 // semicolonCuts returns a cut after each semicolon in text[start:end], which
 // holds no statement: the semicolons the reader passes over between two
 // statements, which end an empty piece each.
-func semicolonCuts(text string, start, end int, options lexer.Options) []transactSQLCut {
+func (r *transactSQLRegion) semicolonCuts(start, end int) []transactSQLCut {
 	if start >= end {
 		return nil
 	}
 	var cuts []transactSQLCut
-	lexr := lexer.NewLexerWithOptions(text[start:end], options)
+	lexr := lexer.NewLexerWithOptions(r.text[start:end], r.options)
 	for token := lexr.NextToken(); token.Type != lexer.TokenEOF; token = lexr.NextToken() {
 		if token.Type == lexer.TokenSemicolon {
 			cuts = append(cuts, transactSQLCut{end: start + token.End, semicolon: start + token.Start})
@@ -192,31 +268,60 @@ func semicolonCuts(text string, start, end int, options lexer.Options) []transac
 	return cuts
 }
 
-// compoundCuts returns the cuts the compound-body reader makes in
-// text[start:end], at most limit of them when limit is positive: one after each
-// semicolon outside the body of a routine (see [sqlcompound.State]). A body that
-// runs on past its blocks still ends before a statement that must open its
-// batch, which the server takes in no body.
-func compoundCuts(text string, start, end int, dialect string, options lexer.Options, limit int) []transactSQLCut {
+// compoundCuts returns the cuts the compound-body reader makes in the region
+// from start on, at most limit of them when limit is positive.
+func (r *transactSQLRegion) compoundCuts(start, limit int) []transactSQLCut {
 	var cuts []transactSQLCut
-	state := sqlcompound.New(dialect)
-	lexr := lexer.NewLexerWithOptions(text[start:end], options)
+	for limit <= 0 || len(cuts) < limit {
+		cut, found := r.compoundCut(start)
+		if !found {
+			break
+		}
+		cuts = append(cuts, cut)
+		start = cut.end
+	}
+	return cuts
+}
+
+// compoundCut returns where the piece that begins at start ends before the
+// region does: after the first semicolon outside the body of a routine, or
+// sooner where the routine itself ends ([sqlserverbatch.RoutineEnd]). A routine
+// that leaves its end untold is kept whole and recorded.
+func (r *transactSQLRegion) compoundCut(start int) (transactSQLCut, bool) {
+	cut, found := r.compoundSemicolon(start)
+	limit := r.end
+	if found {
+		limit = cut.end
+	}
+	end, ends, err := sqlserverbatch.RoutineEnd(r.text[start:limit], r.stated)
+	if ends {
+		return transactSQLCut{end: start + end, semicolon: -1}, true
+	}
+	if ambiguous, ok := errors.AsType[*sqlserverbatch.AmbiguousBodyError](err); ok && r.ambiguous == nil {
+		r.ambiguous = &sqlserverbatch.AmbiguousBodyError{Offset: start + ambiguous.Offset, Keyword: ambiguous.Keyword}
+	}
+	return cut, found
+}
+
+// compoundSemicolon returns the cut after the first semicolon from start on
+// that stands outside the body of a routine (see [sqlcompound.State]). A body
+// that runs on past its blocks still ends before a statement that must open its
+// batch, which the server takes in no body.
+func (r *transactSQLRegion) compoundSemicolon(start int) (transactSQLCut, bool) {
+	state := sqlcompound.New(r.dialect)
+	lexr := lexer.NewLexerWithOptions(r.text[start:r.end], r.options)
 	for token := lexr.NextToken(); token.Type != lexer.TokenEOF; token = lexr.NextToken() {
 		if token.Type != lexer.TokenSemicolon {
 			observeToken(&state, token)
 			continue
 		}
 		if state.KeepSemicolonInsideStatement() &&
-			(!state.RunsPastBlocks() || !sqlserverbatch.OpensBatch(text[start+token.End:end])) {
+			(!state.RunsPastBlocks() || !sqlserverbatch.OpensBatch(r.text[start+token.End:r.end])) {
 			continue
 		}
-		cuts = append(cuts, transactSQLCut{end: start + token.End, semicolon: start + token.Start})
-		state.Reset()
-		if len(cuts) == limit {
-			break
-		}
+		return transactSQLCut{end: start + token.End, semicolon: start + token.Start}, true
 	}
-	return cuts
+	return transactSQLCut{}, false
 }
 
 // transactSQLPieces collects the pieces of one batch of text, the script sql

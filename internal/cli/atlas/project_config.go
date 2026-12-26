@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/atlasargs"
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/atlasprojectpath"
 	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/atlassource"
@@ -750,7 +751,7 @@ func atlasVarFlagValues(cmd *cobra.Command) ([]string, error) {
 		return nil, err
 	}
 	for _, value := range values {
-		if err := validateAtlasVarFlagValue(value); err != nil {
+		if err := validateAtlasVarValue(cmd, value); err != nil {
 			return nil, err
 		}
 	}
@@ -872,7 +873,7 @@ func validateAtlasVarFlagsOnCommand(cmd *cobra.Command) error {
 		return err
 	}
 	for _, value := range values {
-		if err := validateAtlasVarFlagValue(value); err != nil {
+		if err := validateAtlasVarValue(cmd, value); err != nil {
 			return err
 		}
 	}
@@ -980,11 +981,39 @@ func refreshAtlasProjectFlagEnvironment(cmd *cobra.Command) error {
 		if !ok || value == "" || (name == dbcli.EnvFlagName && strings.TrimSpace(value) == "") {
 			continue
 		}
+		if name == atlasVarFlagName {
+			if err := validateAtlasVarEnvironment(value); err != nil {
+				return err
+			}
+		}
 		if err := cmd.Flags().Set(name, value); err != nil {
 			return fmt.Errorf("apply %s: %w", cmdflags.EnvName("PTAH", name), err)
 		}
 	}
 	return nil
+}
+
+// validateAtlasVarValue refuses a malformed value of cmd's --var in the words
+// for where it came from: the command line, or PTAH_VAR that the binding of the
+// environment put on the flag.
+func validateAtlasVarValue(cmd *cobra.Command, value string) error {
+	if _, applied := cmdflags.AppliedEnvName(cmd.Flags(), atlasVarFlagName); applied {
+		return validateAtlasVarEnvironment(value)
+	}
+	return validateAtlasVarFlagValue(value)
+}
+
+// validateAtlasVarEnvironment refuses a value of PTAH_VAR that
+// [validateAtlasVarFlagValue] refuses as one of --var. That wording repeats the
+// value, as the pinned binary's own --var does, and a variable of the
+// environment is where a secret is kept out of the command line. So this one
+// names PTAH_VAR and what is wrong with it, and none of the value.
+func validateAtlasVarEnvironment(raw string) error {
+	if atlasVarSyntaxError(raw) == nil {
+		return nil
+	}
+	_, err := atlashcl.ParseVarOverrides([]string{raw})
+	return fmt.Errorf("%s: %w", cmdflags.EnvName("PTAH", atlasVarFlagName), err)
 }
 
 func installAtlasProjectFlagResetTree(group *cobra.Command) {

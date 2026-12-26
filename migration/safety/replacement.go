@@ -4,226 +4,138 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/lintext"
+	"ptah.run/internal/lintkit"
 	"ptah.run/internal/lintscan"
 )
 
-// replaceableKinds are the objects a plan may drop and create again to change
-// them, each with the drift category its change is counted under. A view and
-// a trigger hold no state of their own: created again from the declaration,
-// either one is the object the drop removed. On PostgreSQL a view's grants go
-// with the drop, which narrows access, a warning as well. A sequence's
-// position and a materialized view's rows are lost by the drop whatever
-// follows it, so neither is here, and a routine is not either: its identity is
-// its input signature, which the words of a DROP FUNCTION and a CREATE
-// FUNCTION do not spell alike, and the drop takes the routine's grants with
-// it.
+// replaceableKinds are the objects a CREATE OR REPLACE changes in place, each
+// with the drift category the change is counted under. On PostgreSQL a view's
+// grants go with the drop, which narrows access, a warning as well.
 var replaceableKinds = map[string]string{
 	"VIEW":    "views_modified",
 	"TRIGGER": "triggers_modified",
 }
 
-// objectRef is the object a DROP or a CREATE of a replaceable kind names.
-type objectRef struct {
-	kind string
-	name string
-	// table is the table a trigger hangs on, when the statement names it. A
-	// drop that names none is matched by the trigger's name alone, which is
-	// how MySQL and SQLite identify one.
-	table string
+// planDrops are the verdicts on the drops of one statement of a plan that the
+// other statements of the plan decide ([lintkit.Objects]), by the display form
+// of the drop.
+type planDrops map[string]StatementAssessment
+
+// planStatement is one statement the server runs from the statement of the plan
+// at index.
+type planStatement struct {
+	index     int
+	statement lintext.Statement
+	partial   bool
 }
 
-// statementObject is what one statement does to an object of a replaceable
-// kind.
-type statementObject struct {
-	ref objectRef
-	// drop is true for a DROP and false for a CREATE.
-	drop bool
-	// cascade is true for a DROP that cascades.
-	cascade bool
-}
-
-// statementRef reads the object a statement drops or creates. A statement that
-// is neither, that names a kind outside [replaceableKinds], or whose name it
-// cannot read exactly, reports false: it is judged by its words alone.
-func statementRef(statement, target string) (statementObject, bool) {
-	split := lintscan.Split(statement, lintscan.ForDialect(target))
-	if len(split) != 1 || len(split[0].Words) < 3 {
-		return statementObject{}, false
-	}
-	words := split[0].Words
-	switch words[0] {
-	case "DROP":
-		ref, rest, read := dropRef(words[1:])
-		return statementObject{ref: ref, drop: true, cascade: slices.Contains(rest, "CASCADE")}, read
-	case "CREATE":
-		ref, read := createRef(words[1:])
-		return statementObject{ref: ref}, read
-	default:
-		return statementObject{}, false
-	}
-}
-
-// dropRef reads `<kind> [IF EXISTS] <name> [ON <table>]`, and returns the words
-// after the name for the caller to look for CASCADE in.
-func dropRef(words []string) (objectRef, []string, bool) {
-	kind := words[0]
-	if _, replaceable := replaceableKinds[kind]; !replaceable {
-		return objectRef{}, nil, false
-	}
-	rest := words[1:]
-	if len(rest) >= 2 && rest[0] == "IF" && rest[1] == "EXISTS" {
-		rest = rest[2:]
-	}
-	name, rest, read := qualifiedName(rest)
-	if !read || (len(rest) > 0 && rest[0] == ",") {
-		return objectRef{}, nil, false
-	}
-	ref := objectRef{kind: kind, name: name}
-	if kind == "TRIGGER" && len(rest) > 0 && rest[0] == "ON" {
-		table, after, readTable := qualifiedName(rest[1:])
-		if !readTable {
-			return objectRef{}, nil, false
+// planStatements are the statements the server runs from statements, in order,
+// those a DO block or another carrier runs behind it.
+func planStatements(statements []string, target string) []planStatement {
+	mode := lintscan.ForDialect(target)
+	var plan []planStatement
+	branches, texts := 0, 0
+	number := func(host []lintext.Branch) []lintext.Branch {
+		numbered := slices.Clone(host)
+		for i := range numbered {
+			numbered[i].ID += branches
 		}
-		ref.table, rest = table, after
+		return numbered
 	}
-	return ref, rest, true
-}
-
-// createRef reads the object a CREATE names: the first replaceable kind among
-// its leading words, which may carry OR REPLACE, a temporary marker or MySQL's
-// view and trigger options before it, then `[IF NOT EXISTS] <name>`, and for a
-// trigger the table after its first ON. A materialized view and an event
-// trigger are other kinds.
-func createRef(words []string) (objectRef, bool) {
-	at := slices.IndexFunc(words, func(word string) bool {
-		_, replaceable := replaceableKinds[word]
-		return replaceable || word == "AS"
-	})
-	if at < 0 || words[at] == "AS" || (at > 0 && (words[at-1] == "MATERIALIZED" || words[at-1] == "EVENT")) {
-		return objectRef{}, false
-	}
-	kind, rest := words[at], words[at+1:]
-	if len(rest) >= 3 && rest[0] == "IF" && rest[1] == "NOT" && rest[2] == "EXISTS" {
-		rest = rest[3:]
-	}
-	name, rest, read := qualifiedName(rest)
-	if !read {
-		return objectRef{}, false
-	}
-	ref := objectRef{kind: kind, name: name}
-	if kind == "TRIGGER" {
-		on := slices.Index(rest, "ON")
-		if on < 0 {
-			return objectRef{}, false
-		}
-		table, _, readTable := qualifiedName(rest[on+1:])
-		if !readTable {
-			return objectRef{}, false
-		}
-		ref.table = table
-	}
-	return ref, true
-}
-
-// qualifiedName reads `part[.part]...` and returns it with the words after it.
-// A part is a quoted identifier, kept with its quotes, or a bare one, which
-// the scanner upper-cases; anything else, a bracketed SQL Server name among
-// them, is not read, so a name is never matched by an approximation of it.
-func qualifiedName(words []string) (string, []string, bool) {
-	var parts []string
-	for len(words) > 0 && identifierPart(words[0]) {
-		parts = append(parts, words[0])
-		words = words[1:]
-		if len(words) == 0 || words[0] != "." {
-			return strings.Join(parts, "."), words, true
-		}
-		words = words[1:]
-	}
-	return "", nil, false
-}
-
-// identifierPart reports whether word is one part of a name as the scanner
-// reports it.
-func identifierPart(word string) bool {
-	if len(word) >= 2 && (word[0] == '"' || word[0] == '`') && word[len(word)-1] == word[0] {
-		return true
-	}
-	for i, r := range word {
-		switch {
-		case r == '_', 'A' <= r && r <= 'Z', 'a' <= r && r <= 'z':
-		case i > 0 && ('0' <= r && r <= '9' || r == '$'):
-		default:
-			return false
-		}
-	}
-	return word != "" && !reservedAfterName[word]
-}
-
-// reservedAfterName are the words that end a name in the statements read
-// here rather than being one.
-var reservedAfterName = map[string]bool{
-	"ON": true, "AS": true, "CASCADE": true, "RESTRICT": true, "BEFORE": true, "AFTER": true, "INSTEAD": true, "FOR": true,
-}
-
-// replacement is the verdict on a statement that drops an object the same
-// plan creates again.
-type replacement struct {
-	severity Severity
-	reason   string
-}
-
-// replacements returns, for each statement, the verdict on a drop of an object
-// a later statement of the same plan creates again with the same kind and
-// name, on the same table for a trigger whose drop names one, and nil for
-// every other statement.
-//
-// Without CASCADE the drop is half of a replacement: the plan changes the
-// object, and the drop is rated as the drift report rates the change, under
-// the kind's modified category. With CASCADE it stays destructive: it also
-// drops every object that depends on the dropped one, and creating that one
-// again brings none of them back.
-func replacements(statements []string, target string) []*replacement {
-	objects := make([]statementObject, len(statements))
-	read := make([]bool, len(statements))
-	for i, statement := range statements {
-		objects[i], read[i] = statementRef(statement, target)
-	}
-	verdicts := make([]*replacement, len(statements))
-	for i := range statements {
-		if !read[i] || !objects[i].drop {
-			continue
-		}
-		for j := i + 1; j < len(statements); j++ {
-			if read[j] && !objects[j].drop && createsAgain(objects[i].ref, objects[j].ref) {
-				verdicts[i] = replacementVerdict(objects[i])
-				break
+	for index, text := range statements {
+		split := lintscan.Split(text, mode)
+		highest, before := branches, texts
+		for i := range split {
+			if split[i].Text != 0 {
+				split[i].Text += before
+				texts = max(texts, split[i].Text)
+			}
+			split[i].Branches = number(split[i].Branches)
+			for _, branch := range split[i].Branches {
+				highest = max(highest, branch.ID)
 			}
 		}
+		for _, statement := range split {
+			plan = append(plan, planStatement{index: index, statement: statement})
+			carried, ok := mode.Carries(statement)
+			if !ok {
+				continue
+			}
+			var placed []lintscan.CarriedStatement
+			placed, highest = carried.Within(statement.Branches, highest)
+			for _, inner := range placed {
+				plan = append(plan, planStatement{index: index, statement: inner.Statement, partial: inner.Partial})
+			}
+		}
+		branches = highest
 	}
-	return verdicts
+	return plan
 }
 
-// createsAgain reports whether created is the object dropped names.
-func createsAgain(dropped, created objectRef) bool {
-	return dropped.kind == created.kind && dropped.name == created.name &&
-		(dropped.table == "" || dropped.table == created.table)
-}
-
-// replacementVerdict is the verdict on a drop the plan follows with a create
-// of the same object.
-func replacementVerdict(dropped statementObject) *replacement {
-	kind := dropped.ref.kind
-	noun := strings.ToLower(kind)
-	if dropped.cascade {
-		return &replacement{
-			severity: Destructive,
-			reason: "DROP " + kind + " with CASCADE also drops every object that depends on the " + noun +
-				", and creating the " + noun + " again does not bring them back",
+// dropsInPlan returns, for each statement, the drops the plan decides: those of
+// an object a later statement creates again, or an earlier one created, as
+// migration lint and the apply gate read them ([lintkit.ObjectsOf]).
+//
+// Without CASCADE the drop is half of a replacement: the plan changes the
+// object, and the drop is a warning, as the drift report counts the change.
+// With CASCADE, or with FORCE on Oracle, it stays destructive: it also drops
+// every object that depends on the dropped one, and creating that one again
+// brings none of them back.
+func dropsInPlan(statements []string, target string) []planDrops {
+	plan := planStatements(statements, target)
+	read := make([]lintkit.ObjectStatement, 0, len(plan))
+	for i := range plan {
+		read = append(read, lintkit.ObjectStatement{Statement: &plan[i].statement, Partial: plan[i].partial})
+	}
+	objects := lintkit.ObjectsOf(target, lintkit.UnknownSession(), read)
+	decided := make([]planDrops, len(statements))
+	for i := range plan {
+		verdict, ok := dropVerdict(objects, i)
+		if !ok {
+			continue
+		}
+		at, drop := plan[i].index, plan[i].statement.Canonical
+		if decided[at] == nil {
+			decided[at] = make(planDrops)
+		}
+		// Two drops written alike in one statement are rated by the worse.
+		if other, twice := decided[at][drop]; twice && severityOutranks(other.Severity, verdict.Severity) {
+			continue
+		}
+		decided[at][drop] = verdict
+	}
+	// So the plan decides neither where it leaves one of them undecided: in
+	// `DROP VIEW v; CREATE VIEW v ...; DROP VIEW v` the last one loses the view.
+	for i := range plan {
+		if _, ok := dropVerdict(objects, i); !ok {
+			delete(decided[plan[i].index], plan[i].statement.Canonical)
 		}
 	}
-	return &replacement{
-		severity: modifiedSeverity(replaceableKinds[kind]),
-		reason:   "DROP " + kind + " is followed by CREATE " + kind + " of the same " + noun + ": the plan replaces the " + noun + " rather than removing it",
+	return decided
+}
+
+// dropVerdict is the verdict on the statement at index of the plan objects
+// reads, and false where the plan does not decide it.
+func dropVerdict(objects lintkit.Objects, index int) (StatementAssessment, bool) {
+	kind := objects.Kind(index)
+	noun := strings.ToLower(kind)
+	switch {
+	case objects.Reach(index) != "":
+		return StatementAssessment{
+			Severity: Destructive,
+			Reason: "DROP " + kind + " with " + objects.Reach(index) + " also drops every object that depends on the " + noun +
+				", and nothing in the plan brings them back",
+		}, true
+	case objects.Kept(index) == lintkit.CreatedAgain:
+		return StatementAssessment{
+			Severity: Warning,
+			Reason:   "DROP " + kind + " is followed by CREATE " + kind + " of the same " + noun + ": the plan replaces the " + noun + " rather than removing it",
+		}, true
+	case objects.Kept(index) == lintkit.CreatedBefore:
+		return StatementAssessment{Severity: Safe, Reason: safeReason}, true
+	default:
+		return StatementAssessment{}, false
 	}
 }
 
@@ -238,24 +150,12 @@ func modifiedSeverity(category string) Severity {
 	return Destructive
 }
 
-// applyReplacements gives each statement the plan drops and creates again the
-// verdict [replacements] reaches, where the statement's words decided its
-// verdict: a statement an owner judged keeps the owner's verdict.
-func applyReplacements(assessments []StatementAssessment, statements []string, target string, ownWords []bool) {
-	for i, verdict := range replacements(statements, target) {
-		if verdict == nil || !ownWords[i] {
-			continue
-		}
-		assessments[i].Severity, assessments[i].Reason = verdict.severity, verdict.reason
-	}
-}
-
 // replacesInPlace returns the kind a CREATE OR REPLACE or CREATE OR ALTER of a
 // replaceable kind names, and "" for every other statement. Such a statement
 // changes the object where it exists, and is rated as the drift report rates
 // the change.
 func replacesInPlace(words []string) string {
-	if !hasWordPrefix(words, "CREATE", "OR", "REPLACE") && !hasWordPrefix(words, "CREATE", "OR", "ALTER") {
+	if !lintkit.HasWordPrefix(words, "CREATE", "OR", "REPLACE") && !lintkit.HasWordPrefix(words, "CREATE", "OR", "ALTER") {
 		return ""
 	}
 	if len(words) < 4 {

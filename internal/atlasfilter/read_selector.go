@@ -48,6 +48,9 @@ func ObjectSelector(selections selectext.Set, exclude, include []string) readsco
 				DefaultSchema:         read.Current,
 				RealmRelativePatterns: realm,
 				NameFolding:           readFolding(read),
+				// The objects of one read do not tell whether the database has
+				// one that a selector names, so none is the name of the schema.
+				BoundSchema: BoundSchema{decided: true},
 			}
 			filtered, _, err := ScopeDatabaseSelectionReport(state, scope)
 			if err != nil {

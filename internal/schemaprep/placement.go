@@ -137,9 +137,9 @@ func unchanged(name string) string { return name }
 // executes, the sequence, routine, database or object a grant or a revoke
 // names, the dependency maps and the self-referencing foreign keys.
 //
-// It is the one list of reference sites [PlaceUnqualified] and
-// [RespellReadNames] read, so a site added for one is a site the other
-// maps too.
+// It is the one list of reference sites [PlaceUnqualified], [WithoutSchema],
+// [NamedSchemas] and [RespellReadNames] read, so a site added for one is a site
+// the others map too.
 func placeReferences(placed *schemamodel.Database, by referenceMaps) {
 	placed.Fields = mapSlice(placed.Fields, func(field schemamodel.Field) schemamodel.Field {
 		field.Foreign = placedReference(field.Foreign, by.relation)

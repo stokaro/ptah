@@ -496,6 +496,45 @@ table "users" {
 	c.Assert(state.Schema.Tables[0].Comment, qt.Equals, "acme")
 }
 
+// TestResolveCompositeSchema_SchemaNamedInAnotherPart loads each part on its
+// own, and a table of the first names the schema block of the second. The third
+// part gives the same label a name of its own, which stays its own.
+func TestResolveCompositeSchema_SchemaNamedInAnotherPart(t *testing.T) {
+	named := func(schema, table string) string {
+		return "schema \"tenant\" {\n  name = \"" + schema + "\"\n}\n" + table
+	}
+	users := "table \"users\" {\n  schema = schema.tenant\n  column \"id\" {\n    type = int\n  }\n}\n"
+	tests := []struct {
+		name  string
+		files map[string]string
+		want  []string
+	}{
+		{
+			name:  "the block of the other part",
+			files: map[string]string{"a.hcl": users, "b.hcl": named("acme", "")},
+			want:  []string{"acme.users"},
+		},
+		{
+			name:  "the block of its own part",
+			files: map[string]string{"a.hcl": named("one", users), "b.hcl": named("acme", users)},
+			want:  []string{"acme.users", "one.users"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			env := compositeProject(c, compositeHCL("  schema {\n    url = \"file://a.hcl\"\n  }\n  schema {\n    url = \"file://b.hcl\"\n  }\n"), test.files)
+			set, err := atlassource.ClassifySet("--to", []string{"env://src"}, env, nil)
+			c.Assert(err, qt.IsNil)
+
+			state, err := set.Resolve(c.Context(), atlassource.ResolveOptions{Runtime: sourceRuntime(c), Dialect: "postgres"})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(tableNames(state.Schema), qt.DeepEquals, test.want)
+		})
+	}
+}
+
 func TestPlaceCompositePartRefusesDefaultPrivilegesInAnotherSchema(t *testing.T) {
 	c := qt.New(t)
 	ref := must.Must(pgdefaultprivilege.Ref(pgdefaultprivilege.Identity{Grantor: "owner", Schema: "billing", ObjectType: "TABLES", Grantee: "reader"}, identifier.ForDialect("postgres")))

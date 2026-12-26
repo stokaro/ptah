@@ -37,6 +37,12 @@ type foreignKeyScopedTransactor interface {
 // constraint failed`, or, where the reference cascades, a DROP that quietly
 // takes the referencing rows with it.
 //
+// A pragma at any position decides for the whole transaction, because a person
+// edits a generated plan: a backfill goes ahead of the rebuild's first pragma,
+// or behind its last one. What stands outside the pair then runs with
+// enforcement off too, and the check before the commit refuses a row it left
+// without its parent.
+//
 // Anything else gets an ordinary transaction.
 func BeginTransaction(
 	ctx context.Context,
@@ -46,7 +52,7 @@ func BeginTransaction(
 	if unwrapped, ok := beginWithoutTransaction(conn.Info(), conn.Writer()); ok {
 		return unwrapped, nil
 	}
-	if sqliteforeignkeys.Brackets(statements) {
+	if sqliteforeignkeys.Suspends(statements) {
 		return beginWithoutForeignKeys(ctx, conn)
 	}
 	return conn.SchemaWriter().BeginTransaction(ctx)
@@ -62,7 +68,7 @@ func BeginTransactionForSQL(
 	if unwrapped, ok := beginWithoutTransaction(conn.Info(), conn.Writer()); ok {
 		return unwrapped, nil
 	}
-	if sqliteforeignkeys.BracketsSQL(sqlText) {
+	if sqliteforeignkeys.SuspendsSQL(sqlText) {
 		return beginWithoutForeignKeys(ctx, conn)
 	}
 	return conn.SchemaWriter().BeginTransaction(ctx)
@@ -79,7 +85,21 @@ func BeginTransactionForAnySQL(
 	if unwrapped, ok := beginWithoutTransaction(conn.Info(), conn.Writer()); ok {
 		return unwrapped, nil
 	}
-	if slices.ContainsFunc(sqlTexts, sqliteforeignkeys.BracketsSQL) {
+	if slices.ContainsFunc(sqlTexts, sqliteforeignkeys.SuspendsSQL) {
+		return beginWithoutForeignKeys(ctx, conn)
+	}
+	return conn.SchemaWriter().BeginTransaction(ctx)
+}
+
+// BeginDataTransaction is [BeginTransaction] for a run of data statements, such
+// as a seed file. It always opens a transaction: a target that refuses schema
+// statements inside one still takes data statements there.
+func BeginDataTransaction(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	statements []string,
+) (catalog.SchemaTransaction, error) {
+	if sqliteforeignkeys.Suspends(statements) {
 		return beginWithoutForeignKeys(ctx, conn)
 	}
 	return conn.SchemaWriter().BeginTransaction(ctx)

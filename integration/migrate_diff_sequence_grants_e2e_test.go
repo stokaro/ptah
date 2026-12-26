@@ -59,6 +59,6 @@ GRANT USAGE ON SEQUENCE public.counter TO %[1]s;
 	c.Assert(written, qt.HasLen, 1)
 	body, err := os.ReadFile(written[0])
 	c.Assert(err, qt.IsNil)
-	c.Assert(string(body), qt.Contains, `GRANT USAGE ON SEQUENCE "public"."todos_id_seq"`)
-	c.Assert(string(body), qt.Contains, `GRANT USAGE ON SEQUENCE "public"."counter"`)
+	c.Assert(string(body), qt.Contains, `GRANT USAGE ON SEQUENCE "todos_id_seq"`)
+	c.Assert(string(body), qt.Contains, `GRANT USAGE ON SEQUENCE "counter"`)
 }

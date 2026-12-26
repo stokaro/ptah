@@ -131,17 +131,6 @@ func columnsAddedBefore(file *File, index int, table lintkit.TableReference) map
 	return added
 }
 
-// tablesCreatedBefore lists the tables the statements before index create.
-func tablesCreatedBefore(file *File, index int) map[string]bool {
-	created := make(map[string]bool)
-	for i := 0; i < index && i < len(file.Statements); i++ {
-		if ref := newTable(file, i); ref != "" {
-			created[ref] = true
-		}
-	}
-	return created
-}
-
 // uniqueRisk is what the file knows about the rows a unique index meets.
 type uniqueRisk int
 
@@ -164,7 +153,7 @@ const (
 )
 
 func classifyUniqueRisk(file *File, site lintkit.UniqueIndexSite) uniqueRisk {
-	if lintkit.RefersToCreated(tablesCreatedBefore(file, site.Statement), site.Table.Normalized) {
+	if file.ownsTable(site.Statement, site.Table) {
 		return uniqueNoRows
 	}
 	if provenUnique(file, site) {

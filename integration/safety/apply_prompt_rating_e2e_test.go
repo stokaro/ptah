@@ -239,3 +239,37 @@ func TestCompatSchemaApplyE2E_TheRatingStaysOffStandardOutput(t *testing.T) {
 		})
 	}
 }
+
+// TestSchemaApplyE2E_ThePromptRatesABlockTheEditorWrote replaces the planned SQL
+// with a statement whose first word does not show what it runs. The prompt rates
+// it by what it does run, or says that the effect is unknown, and a declined run
+// leaves the table. A plan the prompt says nothing about is a safe one, so
+// neither kind may pass in silence.
+func TestSchemaApplyE2E_ThePromptRatesABlockTheEditorWrote(t *testing.T) {
+	const unknown = "warning: the effect of the statement is unknown: it "
+	for _, test := range []struct{ name, edited, want string }{
+		{"a drop in a DO block", "DO $$ BEGIN DROP TABLE t; END $$;",
+			"Plan rating: destructive\nStatement 1 of 1, destructive: DROP TABLE removes the table and all rows\n"},
+		{"a text the block builds", "DO $$ BEGIN EXECUTE (SELECT 'DROP ' || 'TABLE t'); END $$;",
+			"Plan rating: warning\nStatement 1 of 1, " + unknown + "runs SQL it builds when it runs\n"},
+		{"a CALL", "CALL purge();",
+			"Plan rating: warning\nStatement 1 of 1, " + unknown + "calls a procedure, whose body is not read\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			conn, address, _, safe := newPromptDatabase(c, promptEngines()[0])
+			editor, edited := filepath.Join(c.TempDir(), "editor.sh"), filepath.Join(c.TempDir(), "edited.sql")
+			c.Assert(os.WriteFile(edited, []byte(test.edited+"\n"), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile(editor, []byte("#!/bin/sh\ncat '"+edited+"' > \"$1\"\n"), 0o700), qt.IsNil) // #nosec G306 -- the test's editor must be executable
+
+			declined := clirun.Run(c, clirun.Ptah,
+				clirun.Options{Dir: c.TempDir(), Stdin: "no\n", Env: append(os.Environ(), "VISUAL=", "EDITOR="+editor)},
+				"schema", "apply", "--db-url", address, "--schema-file", safe, "--edit")
+
+			c.Assert(declined.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", declined.Stderr))
+			c.Assert(declined.Stdout, qt.Contains, test.want)
+			c.Assert(declined.Stdout, qt.Contains, promptLine+canceled)
+			c.Assert(lengthOfC(c, conn, promptEngines()[0]), qt.Equals, 100)
+		})
+	}
+}

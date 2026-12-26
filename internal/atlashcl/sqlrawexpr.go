@@ -74,7 +74,7 @@ func (p *parser) sqlCallText(call *hclsyntax.FunctionCallExpr) (string, error) {
 	arg := call.Args[0]
 	value, diags := arg.Value(p.ctx)
 	if !diags.HasErrors() && value.IsKnown() && !value.IsNull() && value.Type() == cty.String {
-		return value.AsString(), nil
+		return textOf(value), nil
 	}
 
 	// A quoted string that still will not evaluate against the file's own

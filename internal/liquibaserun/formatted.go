@@ -144,12 +144,14 @@ func (r *Rollback) addBlock(lines []string, start int) (end int, closed bool) {
 	for number := start + 1; number < len(lines); number++ {
 		line := strings.TrimSuffix(lines[number], "\r")
 		if !rollbackBlockEndRE.MatchString(line) {
+			r.leavesComment = r.leavesComment || strings.Contains(line, "*/")
 			r.addPiece(line)
 			continue
 		}
 		before := strings.TrimRight(line, " \t\n\x0B\f\r")
 		before = strings.TrimSuffix(before, "*/")
 		if !javaBlank(before) {
+			r.leavesComment = r.leavesComment || strings.Contains(before, "*/")
 			r.addPiece(before)
 		}
 		return number, true

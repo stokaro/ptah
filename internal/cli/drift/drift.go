@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/schemaops"
 	"ptah.run/internal/datamigrate"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/featurejson"
 	"ptah.run/internal/schemascope"
@@ -273,6 +274,10 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 	if err != nil {
 		return fail(cmd, opts.format, err)
 	}
+	historyTables, err := dbcli.HistoryTables(projectCfg)
+	if err != nil {
+		return fail(cmd, opts.format, err)
+	}
 	result, err := schemaops.Compare(cmd.Context(), schemaops.CompareOptions{
 		Runtime:         runtime,
 		RootDirs:        opts.rootDirs,
@@ -288,6 +293,7 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 		IncludeSource:   includeSource,
 		Exclude:         exclude,
 		ExcludeSources:  excludeSources,
+		HistoryTables:   historyTables,
 		Diagnostics:     cmd.ErrOrStderr(),
 		PlainHTTP:       opts.plainHTTP,
 		Vars:            declaredVars,
@@ -405,6 +411,7 @@ func driftedManagedData(summary *datamigrate.Summary) *datamigrate.Summary {
 // format prints the error line every other native verb prints, through
 // [cmdutil.Fail].
 func fail(cmd *cobra.Command, format string, err error) error {
+	err = dburldisplay.RedactRecordedError(cmd.Context(), err)
 	switch format {
 	case formatJSON:
 		if writeErr := writeFailure(cmd.OutOrStdout(), err); writeErr != nil {

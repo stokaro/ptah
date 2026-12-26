@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +16,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
+	"ptah.run/core/lintext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacomparison"
@@ -30,6 +31,7 @@ import (
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpublication"
 	"ptah.run/internal/atlasfilter"
+	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/chpolicyexport"
@@ -41,7 +43,6 @@ import (
 	"ptah.run/internal/featureselect"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationreplay"
-	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
@@ -317,6 +318,42 @@ func (s State) Holds() devclean.Environment {
 	return devclean.ReadEnvironment(s.DB).Union(devclean.DeclaredEnvironment(s.Schema))
 }
 
+// HistoryTables is the rule for the migration history tables of the server a
+// database state was read from, where configured names the ones the run knows
+// of beside the Atlas table; see [atlasfilter.NewHistoryTables].
+func (s State) HistoryTables(selections selectext.Set, dialect string, configured revisiontable.Tables) atlasfilter.HistoryTables {
+	info := catalog.ServerInfo{
+		Dialect: dialect, Schema: s.DefaultSchema, NameFolding: s.NameFolding,
+		IdentifierSemantics: identifier.ForDialect(dialect),
+	}
+	if s.IdentifierSemantics != nil {
+		info.IdentifierSemantics = *s.IdentifierSemantics
+	}
+	return atlasfilter.NewHistoryTables(selections, info, configured)
+}
+
+// WithoutHistoryTables returns the state without the migration history tables
+// a database source holds: they record what was applied to that database, and
+// a schema taken from it does not ask for them. A state read from any other
+// source comes back as it is.
+func (s State) WithoutHistoryTables(selections selectext.Set, dialect string) (State, error) {
+	if s.Kind != KindDatabase {
+		return s, nil
+	}
+	rule := s.HistoryTables(selections, dialect, revisiontable.Tables{})
+	selectors, err := rule.In(s.DB, nil)
+	if err != nil {
+		return State{}, err
+	}
+	if s.DB, err = rule.Observed(s.DB, selectors); err != nil {
+		return State{}, err
+	}
+	if s.Schema, err = rule.Desired(s.Schema, selectors); err != nil {
+		return State{}, err
+	}
+	return s, nil
+}
+
 // StateRuntime converts a state in both directions for [State.WithoutStartingPoint]:
 // a declaration into a catalog, and the filtered catalog back into a
 // declaration with its target's comparison rules.
@@ -582,15 +619,19 @@ func (s Set) resolveExternalSchema(ctx context.Context, opts ResolveOptions) (St
 // `schema inspect` materializes its sources on the dev database itself, and
 // reading the URLs out of the set would drop the scope on the way.
 func (s Set) SchemaFileSources() []schemafile.Source {
+	if s.files != nil {
+		return s.files
+	}
 	sources := make([]schemafile.Source, 0, len(s.Sources))
 	for _, source := range s.Sources {
-		sources = append(sources, schemafile.Source{
-			URL:        source.Raw,
-			VarValues:  source.VarValues,
-			VarsScoped: source.VarsScoped,
-		})
+		sources = append(sources, source.schemaFile())
 	}
 	return sources
+}
+
+// schemaFile is the source as the schema file loader takes it.
+func (s Source) schemaFile() schemafile.Source {
+	return schemafile.Source{URL: s.Raw, VarValues: s.VarValues, VarsScoped: s.VarsScoped}
 }
 
 func (s Set) resolveDatabase(ctx context.Context, opts ResolveOptions, finish HoldFunc) error {
@@ -752,14 +793,9 @@ func (s Set) resolveMigrationDir(ctx context.Context, opts ResolveOptions, finis
 	devURL = strings.TrimSpace(resolved)
 	snapshot := s.migrationSnapshot
 	if snapshot == nil {
-		snapshot, err = s.captureMigrationSource()
+		snapshot, err = s.CaptureMigrationSource(opts.ValidateMigrationSource)
 		if err != nil {
 			return err
-		}
-		if opts.ValidateMigrationSource != nil {
-			if err := opts.ValidateMigrationSource(snapshot); err != nil {
-				return err
-			}
 		}
 	}
 
@@ -798,7 +834,7 @@ func (s Set) resolveMigrationDir(ctx context.Context, opts ResolveOptions, finis
 			finishErr = finish(state, replayConn)
 			return nil
 		},
-		migrationreplay.LockTimeout(opts.DevLockTimeout),
+		append(LayoutReplayOptions(source.Layout), migrationreplay.LockTimeout(opts.DevLockTimeout))...,
 	); err != nil {
 		return errors.Join(finishErr, fmt.Errorf("%s %q: %w", s.Flag, source.Raw, err))
 	}
@@ -1002,12 +1038,13 @@ func (o ResolveOptions) convertibleRead(read *catalog.Database, info catalog.Ser
 		return read, nil
 	}
 	kept, err := atlasfilter.UnreadViewsKept(read, atlasfilter.Scope{
-		Include:       o.Include,
-		Exclude:       o.Exclude,
-		DefaultSchema: cmp.Or(info.Schema, schemaselection.DialectDefault(info.Dialect)),
-		Dialect:       info.Dialect,
-		NameFolding:   info.NameFolding,
-		Selections:    o.Runtime.Selections(),
+		Include:               o.Include,
+		Exclude:               o.Exclude,
+		DefaultSchema:         cmp.Or(info.Schema, schemaselection.DialectDefault(info.Dialect)),
+		RealmRelativePatterns: atlasfilter.ConnectionNaming(info).RealmRelative,
+		Dialect:               info.Dialect,
+		NameFolding:           info.NameFolding,
+		Selections:            o.Runtime.Selections(),
 	})
 	if err != nil {
 		return nil, err
@@ -1064,34 +1101,131 @@ func connectWith(
 	return connect(connectCtx, rawURL)
 }
 
-// CaptureVerifiedMigrationDir returns one stable migration-directory snapshot
-// after applying the checksum policy `atlas migrate diff` applies: a missing
-// atlas.sum is tolerated, an invalid one fails before replay. Callers that
-// inspect policy and then replay the directory use the returned filesystem so
-// both operations see the same bytes.
-func CaptureVerifiedMigrationDir(dir string) (fs.FS, error) {
-	return CaptureVerifiedMigrationFS(os.DirFS(dir))
+// LayoutReplayOptions are how the migrations of a directory in layout are
+// replayed on a dev database. A golang-migrate directory replays the way a
+// migrate apply of it runs, because its runner opens no transaction around a
+// file.
+func LayoutReplayOptions(layout atlasmigrateimport.Format) []migrationreplay.SnapshotOption {
+	if layout.TransactionOwner() == lintext.TransactionOwnerFile {
+		return []migrationreplay.SnapshotOption{migrationreplay.OwnTransactions()}
+	}
+	return nil
 }
 
-// CaptureVerifiedMigrationFS is [CaptureVerifiedMigrationDir] for a directory
-// that has no local path.
+// CaptureVerifiedMigrationFS returns one stable snapshot of the migrations in
+// fsys, which follow layout, after applying the checksum policy `atlas migrate
+// diff` applies: a missing atlas.sum is tolerated, an invalid one fails before
+// replay. Callers that inspect policy and then replay the directory use the
+// returned filesystem so both operations see the same bytes. display names the
+// directory in a refusal.
 //
-// A `migration.dir` naming a registry reference is one: the project loader
-// registers a lazily-pulled filesystem, and the fetch happens on the first read
-// this capture performs (stokaro/ptah#1215).
-func CaptureVerifiedMigrationFS(fsys fs.FS) (fs.FS, error) {
-	snapshot, err := migrationsnapshot.CaptureStable(fsys)
+// atlas.sum covers the files of the declared layout, so it is checked before
+// they are converted. The snapshot then holds the migrations `migrate apply`
+// runs for the same directory, which for a tool that keeps up and down
+// statements in one file are the up statements alone. An empty layout is the
+// Atlas one, and its files are returned as they are.
+//
+// A directory with no file in it holds no migrations, and neither does one that
+// holds a README alone. A directory whose SQL files the layout reads none of is
+// refused, and so is one with a file of another tool whose rollback would run;
+// see [refuseUnreadMigrations] and [refuseForeignRollbacks].
+//
+// fsys may read lazily: a `migration.dir` naming a registry reference is
+// fetched by the first read this capture performs (stokaro/ptah#1215).
+func CaptureVerifiedMigrationFS(fsys fs.FS, display string, layout atlasmigrateimport.Format) (fs.FS, error) {
+	layout = cmp.Or(layout, atlasmigrateimport.FormatAtlas)
+	snapshot, err := atlasmigrateimport.CaptureFS(fsys, layout)
 	if err != nil {
 		return nil, fmt.Errorf("capture migration directory: %w", err)
 	}
-	if err := verifyMigrationFS(snapshot); err != nil {
+	if err := verifyMigrationFS(snapshot, layout); err != nil {
 		return nil, err
 	}
-	return snapshot, nil
+	if err := refuseUnreadMigrations(fsys, snapshot, display, layout); err != nil {
+		return nil, err
+	}
+	if layout == atlasmigrateimport.FormatAtlas {
+		if err := refuseForeignRollbacks(snapshot, nil, display, layout); err != nil {
+			return nil, err
+		}
+		return snapshot, nil
+	}
+	loaded, err := atlasmigrateimport.LoadFS(snapshot, display, layout)
+	if err != nil {
+		return nil, fmt.Errorf("read migration directory as %s: %w", layout, err)
+	}
+	migrations := loaded.FS()
+	if err := refuseForeignRollbacks(migrations, loaded.RenamedSources(), display, layout); err != nil {
+		return nil, err
+	}
+	return migrations, nil
 }
 
-func verifyMigrationFS(fsys fs.FS) error {
-	result, err := migratesum.VerifyWithFormat(fsys, migrationfile.DirFormatAtlas)
+// refuseForeignRollbacks refuses migrations, the files the replay runs, when
+// one of them undoes itself; see [atlasmigrateimport.CheckForeignRollbacks]. As
+// the desired state of an apply, the empty schema that is left would drop every
+// table of the target. A Goose directory whose project states no
+// migration.format is one.
+func refuseForeignRollbacks(
+	migrations fs.FS,
+	renamed map[string]string,
+	display string,
+	layout atlasmigrateimport.Format,
+) error {
+	err := atlasmigrateimport.CheckForeignRollbacks(migrations, renamed, layout)
+	if foreign, ok := errors.AsType[*atlasmigrateimport.ForeignRollbackError](err); ok {
+		return fmt.Errorf(
+			"%q: %w; an empty desired state would drop every table, so set migration.format to %s "+
+				"and name the directory as env://migration.dir",
+			display, foreign, foreign.Tool)
+	}
+	return err
+}
+
+// refuseUnreadMigrations refuses a directory that holds SQL files when layout
+// reads none of them. snapshot is what was captured of directory. The replay of such a directory builds an empty
+// schema, and as the desired state of an apply that schema drops every table of
+// the target. A directory of Atlas files declared as golang-migrate is one, since
+// that layout reads *.up.sql files alone, and so is a directory whose files sit
+// in a subdirectory, which Flyway alone reads.
+//
+// Files a layout leaves out beside the ones it reads are its own rule, and are
+// accepted, as the tool of that layout accepts them.
+func refuseUnreadMigrations(directory, snapshot fs.FS, display string, layout atlasmigrateimport.Format) error {
+	read, err := atlasmigrateimport.SumFileNames(snapshot, layout)
+	if err != nil || len(read) > 0 {
+		return err
+	}
+	unread, err := sqlFiles(directory)
+	if err != nil || len(unread) == 0 {
+		return err
+	}
+	return fmt.Errorf(
+		"migration directory %q holds SQL files, and the %s layout reads none of them: %s; "+
+			"an empty desired state would drop every table, so state the layout the directory has as migration.format",
+		display, layout, strings.Join(unread, ", "))
+}
+
+// sqlFiles is the path of each SQL file under fsys, in lexical order.
+func sqlFiles(fsys fs.FS) ([]string, error) {
+	var names []string
+	err := fs.WalkDir(fsys, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() && strings.EqualFold(path.Ext(name), ".sql") {
+			names = append(names, name)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list migration directory: %w", err)
+	}
+	return names, nil
+}
+
+func verifyMigrationFS(fsys fs.FS, layout atlasmigrateimport.Format) error {
+	result, err := verifyLayoutSum(fsys, layout)
 	if errors.Is(err, migratesum.ErrSumFileMissing) {
 		return nil
 	}
@@ -1102,6 +1236,18 @@ func verifyMigrationFS(fsys fs.FS) error {
 		return fmt.Errorf("migration directory checksum verification failed:\n%s", result.Describe())
 	}
 	return nil
+}
+
+// verifyLayoutSum compares atlas.sum with the files it covers in layout.
+func verifyLayoutSum(fsys fs.FS, layout atlasmigrateimport.Format) (*migratesum.Result, error) {
+	if layout == atlasmigrateimport.FormatAtlas {
+		return migratesum.VerifyWithFormat(fsys, migrationfile.DirFormatAtlas)
+	}
+	names, err := atlasmigrateimport.SumFileNames(fsys, layout)
+	if err != nil {
+		return nil, err
+	}
+	return migratesum.VerifyAtlasFiles(fsys, names)
 }
 
 // WithoutRevisionTable returns a copy of schema with the Atlas revision table

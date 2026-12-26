@@ -327,7 +327,7 @@ func TestLintFS_OptionalKeywordForms(t *testing.T) {
 		{"drop named constraint cascade", "ALTER TABLE users DROP CONSTRAINT uq_users_email CASCADE;", []string{"integrity/drop-untyped-constraint"}},
 		{"drop default attribute", "ALTER TABLE users ALTER COLUMN a DROP DEFAULT;", nil},
 		{"drop not null attribute", "ALTER TABLE users ALTER COLUMN a DROP NOT NULL;", []string{"integrity/drop-not-null"}},
-		{"drop identity attribute", "ALTER TABLE users ALTER COLUMN a DROP IDENTITY IF EXISTS;", nil},
+		{"drop identity attribute", "ALTER TABLE users ALTER COLUMN a DROP IDENTITY IF EXISTS;", []string{"destructive/drop-object"}},
 		{"drop key", "ALTER TABLE users DROP KEY idx_email;", nil},
 		// YDB drops a changefeed, an index and a topic's consumer by name, and
 		// none is a column. A column named changefeed dropped without the

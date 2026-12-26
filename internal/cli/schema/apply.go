@@ -30,6 +30,7 @@ import (
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/cli/internal/valuerounding"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/dispatchwitness"
 	"ptah.run/internal/errorkind"
@@ -386,7 +387,7 @@ func runSchemaApplyWithLockSession(
 		fmt.Fprintln(run.human, "Schema apply completed successfully.")
 	}
 	run.evidence.Completed = outcome
-	run.evidence.Err = err
+	run.evidence.Err = dburldisplay.RedactRecordedError(cmd.Context(), err)
 	run.evidence.ApplyLog = run.log.Report()
 	if writeErr := document.write(atlasschema.NewApplyReport(run.evidence)); writeErr != nil && err == nil {
 		err = writeErr
@@ -736,6 +737,10 @@ func runSchemaApplyOnLockedSession(
 	if err != nil {
 		return "", err
 	}
+	historyTables, err := dbcli.HistoryTables(projectCfg)
+	if err != nil {
+		return "", err
+	}
 	plan, err := atlasschema.PrepareApply(ctx, conn, atlasschema.ApplyRuntimeOptions{
 		Runtime:             opts.runtime,
 		ProjectRoots:        opts.rowRoots,
@@ -747,6 +752,7 @@ func runSchemaApplyOnLockedSession(
 		DesiredFor:          opts.desiredFor,
 		Exclude:             opts.exclude,
 		ExcludeSources:      opts.excludeSources,
+		HistoryTables:       historyTables,
 		Schemas:             opts.schemaList,
 		Include:             opts.include,
 		IncludeSource:       opts.includeSource,

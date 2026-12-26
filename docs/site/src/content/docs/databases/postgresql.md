@@ -2283,7 +2283,8 @@ same view a warning, as it rates a `CREATE OR REPLACE VIEW`: the server stops
 the drop if anything the plan does not rebuild reads the view. It rates a `DROP
 VIEW ... CASCADE`, which the plan writes only where it relies on it, and every
 `DROP MATERIALIZED VIEW` destructive although the plan creates the object again,
-so `--check-destructive` refuses those plans.
+so `--check-destructive` refuses those plans, and `ptah migrations up` refuses
+the migration file until you rerun it with `--allow-destructive`.
 
 ## Materialized view refresh
 
@@ -2546,7 +2547,11 @@ password in only when it sends the statement:
 PostgreSQL refuses the statement as written, so a migration file run without
 Ptah sets no other password. Ptah writes a value only after `PASSWORD` in
 `CREATE ROLE` or `ALTER ROLE`, and refuses a statement that names such a
-variable anywhere else. Two roles whose names give one variable, such as `App`
+variable anywhere else. Write the reference without quotes in a migration. In
+quotes, `PASSWORD '$PTAH_SECRET_PASSWORD_APP'` is a string to the server, and
+the role's password would be that text, which anyone can build from the role's
+name. Ptah refuses such a statement before it sends it, also with the braces of a
+shell, `'${PTAH_SECRET_PASSWORD_APP}'`, or with spaces around it. Two roles whose names give one variable, such as `App`
 and `app`, are refused.
 
 When the server's answer to such a statement quotes the password it was sent,

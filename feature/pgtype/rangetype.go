@@ -115,6 +115,20 @@ func rangeAttribute(name, opClass, collation, canonical, subtypeDiff string) str
 // absent, as opposed to saying nothing about it.
 func (v *DesiredRange) Clears(name string) bool { return slices.Contains(v.Cleared, name) }
 
+// WithReferences returns an independent copy of the declaration with its
+// subtype and with the operator class, the collation and the functions it
+// names replaced by respell's answers for them. An attribute the declaration
+// leaves out stays empty.
+func (v *DesiredRange) WithReferences(respell func(string) string) schemaext.Value {
+	copied := v.Copy()
+	for _, reference := range []*string{
+		&copied.Subtype, &copied.SubtypeOpClass, &copied.Collation, &copied.Canonical, &copied.SubtypeDiff,
+	} {
+		*reference = respell(*reference)
+	}
+	return copied
+}
+
 // Clone returns an independent declaration. A nil receiver remains typed nil.
 func (v *DesiredRange) Clone() schemaext.Value { return v.Copy() }
 

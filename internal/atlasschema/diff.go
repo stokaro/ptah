@@ -49,6 +49,7 @@ import (
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemamode"
@@ -102,15 +103,15 @@ type DiffOptions struct {
 	// ServerVersion too, and one that does not answer fails the run.
 	SkipUnusedDevURL bool
 	Exclude          []string
-	// ImplicitExclude leaves objects out of both sides as Exclude does, for
-	// selectors the caller adds and the user did not write, such as the names
-	// of the revision tables. One that matches nothing is neither reported
-	// nor refused; one Exclude also carries is the user's, and is.
-	ImplicitExclude []string
 	// ExcludeSources names where the run read each Exclude selector, for the
 	// diagnostic about one that matched nothing; see
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
+	// HistoryTables names the migration history tables the run knows of beside
+	// the Atlas one, as [revisiontable.ConfiguredIn] lists them. A database side
+	// is compared without the ones the other side does not declare; see
+	// [atlasfilter.HistoryTables].
+	HistoryTables revisiontable.Tables
 	// RefuseUnmatchedExclude returns an [atlasfilter.UnmatchedExcludeError]
 	// for the Exclude selectors that matched nothing in either state, instead
 	// of the warning on Diagnostics. A caller that executes the plan sets it,
@@ -243,11 +244,10 @@ func DiffReportingChanges(ctx context.Context, opts DiffOptions) (atlasreport.Sc
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return atlasreport.SchemaDiff{}, nil, err
 	}
-	opts.ImplicitExclude = implicitOnly(opts.Exclude, opts.ImplicitExclude)
 	// A database a realm-scoped URL names is read with the schema of every
 	// object, so the plan names it, as `schema apply` writes it; see
 	// [readscope.Qualified].
-	ctx = readscope.Qualified(atlasfilter.ReadScope(ctx, opts.Runtime.Selections(), slices.Concat(opts.Exclude, opts.ImplicitExclude), opts.Include))
+	ctx = readscope.Qualified(atlasfilter.ReadScope(ctx, opts.Runtime.Selections(), opts.Exclude, opts.Include))
 	prepared, err := prepareDiffSources(ctx, opts)
 	if err != nil {
 		return atlasreport.SchemaDiff{}, nil, err
@@ -315,7 +315,7 @@ func DiffReportingChanges(ctx context.Context, opts DiffOptions) (atlasreport.Sc
 		// as it becomes a desired schema, and one the run leaves out is not
 		// the run's to refuse.
 		Include: opts.Include,
-		Exclude: slices.Concat(opts.Exclude, opts.ImplicitExclude),
+		Exclude: opts.Exclude,
 		// Two databases are compared as they are, a MySQL-family server as
 		// the whole server, and so is a database beside a dev server, which
 		// compares whole servers too (stokaro/ptah#3885). Beside a dev
@@ -720,7 +720,7 @@ func checkDiffSelections(fromErr, toErr error, fromReport, toReport atlasfilter.
 	if emptySelection(fromErr) && emptySelection(toErr) {
 		return fromErr
 	}
-	unmatched := opts.ExcludeSources.Written(writtenSelectors(atlasfilter.UnmatchedAcrossStates(fromReport, toReport), opts.ImplicitExclude))
+	unmatched := opts.ExcludeSources.Written(atlasfilter.UnmatchedAcrossStates(fromReport, toReport))
 	stored := atlasfilter.StoredSpellings(fromReport, toReport)
 	if opts.RefuseUnmatchedExclude && len(unmatched) > 0 {
 		return &atlasfilter.UnmatchedExcludeError{Selectors: unmatched, Sources: opts.ExcludeSources, Stored: stored}
@@ -876,7 +876,7 @@ func diffResolvedStates(
 		Schemas:        prepared.schemas,
 		Include:        opts.Include,
 		IncludeSource:  opts.IncludeSource,
-		Exclude:        slices.Concat(opts.Exclude, opts.ImplicitExclude),
+		Exclude:        opts.Exclude,
 		ExcludeSources: opts.ExcludeSources,
 		DefaultSchema:  defaultSchema,
 		Selections:     opts.Runtime.Selections(),
@@ -899,10 +899,14 @@ func diffResolvedStates(
 	if fromSide.err != nil {
 		return comparedDiff{}, fromSide.err
 	}
-	from, fromReport, fromErr := fromSide.schema, fromSide.report, fromSide.selectionErr
 	if toSide.err != nil {
 		return comparedDiff{}, toSide.err
 	}
+	fromSide, toSide, err = withoutDiffHistory(fromState, toState, fromSide, toSide, dialect, opts)
+	if err != nil {
+		return comparedDiff{}, err
+	}
+	from, fromReport, fromErr := fromSide.schema, fromSide.report, fromSide.selectionErr
 	to, toReport, toErr := toSide.schema, toSide.report, toSide.selectionErr
 	applyExtensionSupportCoverage(to, fromSide.selection, toSide.selection)
 	fromSide, baselineErr := withDocumentBaseline(fromState, fromSide, dialect)
@@ -1975,6 +1979,13 @@ func scopeDiffStates(
 	dialect string,
 	runtime atlassource.StateRuntime,
 ) (fromSide, toSide scopedDiffState) {
+	var err error
+	scope.BoundSchema, err = scope.DecideBoundSchema(
+		[]*schemamodel.Database{fromState.Schema, toState.Schema}, []*catalog.Database{fromState.DB, toState.DB},
+	)
+	if err != nil {
+		return scopedDiffState{err: fmt.Errorf("apply exclude selectors: %w", err)}, scopedDiffState{}
+	}
 	fromSide = scopeDiffState(ctx, fromState, withLiveKeys(scope, fromState, toState), "--from schema", dialect, runtime)
 	toSide = scopeDiffState(ctx, toState, withLiveKeys(scope, toState, fromState), "--to schema", dialect, runtime)
 	if fromSide.err != nil || toSide.err != nil {

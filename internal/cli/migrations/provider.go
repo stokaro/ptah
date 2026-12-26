@@ -12,6 +12,7 @@ import (
 	"ptah.run/internal/cli/migratestatus"
 	"ptah.run/internal/cli/migrateup"
 	"ptah.run/internal/cli/migrationsdrift"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/providerdiagnostic"
 	"ptah.run/migration/migrator"
@@ -26,6 +27,7 @@ func providerMigrationCommand(cmd *cobra.Command, short, long string) *cobra.Com
 // A setup failure precedes the leaf command's output handling. Preserve its
 // JSON result contract and keep human diagnostics off standard output.
 func reportProviderFailure(cmd *cobra.Command, err error) error {
+	err = dburldisplay.RedactRecordedError(cmd.Context(), err)
 	jsonOutput, _ := cmd.Flags().GetBool("json")
 	if jsonOutput {
 		var report any

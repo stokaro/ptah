@@ -42,11 +42,17 @@ type Statement struct {
 	Line int `json:"line"`
 	// SQL is the statement text as written, SQL[Start:End] of the source.
 	SQL string `json:"sql"`
-	// Runs is the text the server runs for the statement when it is not SQL:
-	// a statement a SQL Server EXEC runs from a string literal, with each
-	// quote the literal doubles read as one. It is empty when the server runs
-	// SQL as written. Canonical, Words, SourceWords and Routine are read from
-	// the text the server runs.
+	// Runs is the text the server runs for the statement when it is not SQL,
+	// and is empty when the server runs SQL as written. Canonical, Words,
+	// SourceWords and Routine are read from the text the server runs. It is set
+	// for:
+	//
+	//   - a statement a SQL Server EXEC runs from a string literal, with each
+	//     quote the literal doubles read as one;
+	//   - an INSERT that stores the rows of an EXEC, whose SQL ends before the
+	//     EXEC, because what the EXEC runs is a statement of its own;
+	//   - a statement with a MySQL executable comment in it, with the comment's
+	//     two markers read as white space.
 	Runs string `json:"runs,omitempty"`
 	// Canonical is the display form: comments removed, every whitespace run
 	// collapsed to one space, everything but string literals and quoted
@@ -54,14 +60,32 @@ type Statement struct {
 	Canonical string `json:"canonical"`
 	// Words is the token sequence rules scan: comments and whitespace
 	// dropped, bare words uppercased, punctuation as entries of its own,
-	// string literals and quoted identifiers verbatim as single entries.
+	// string literals and quoted identifiers verbatim as single entries. A
+	// splitter gives a statement its dialect spells in more than one way the
+	// words of the shared spelling, so that a rule reads one: DROP TABLE for
+	// MySQL's DROP TABLES.
 	Words []string `json:"words"`
 	// SourceWords is Words before the uppercasing, as the author spelled
-	// each token.
+	// each token. It has the length of Words, entry for entry.
 	SourceWords []string `json:"source_words"`
 	// Routine is the routine the statement defines, nil when it defines none
 	// or the splitter cannot parse one.
 	Routine *Routine `json:"routine,omitempty"`
+	// Branches are the branches the statement stands in, each one a part of
+	// the text the server may skip and still run what follows it, such as the
+	// statement a SQL Server IF holds. A statement that surely runs has none.
+	// [Statement.RunsWith] compares two statements by them.
+	Branches []Branch `json:"branches,omitempty"`
+	// Text numbers the text the statement stands in, where that is one a SQL
+	// Server EXEC runs from a string literal, and is zero for a statement the
+	// source itself runs. The database a USE selects in such a text is that of
+	// the text alone.
+	Text int `json:"text,omitempty"`
+	// Database is the database that text runs in where the EXEC names one, as
+	// EXEC other.sys.sp_executesql does, in the spelling of the source. The name
+	// of a server stands in front of it, as in srv.other, where the EXEC names
+	// one too. It is empty where the text runs in the database of the session.
+	Database string `json:"database,omitempty"`
 	// Comments are the comments directly above the statement, in order:
 	// those after the line the previous statement ends on, with no blank
 	// line between them and the statement. A host reads its suppression
@@ -71,6 +95,29 @@ type Statement struct {
 	// recognizing the dialect's spelling of them. A splitter reports the
 	// facts it lists in [SplitResult.Judged].
 	Effects []Effect `json:"effects,omitempty"`
+}
+
+// Branch is one branch a [Statement] stands in.
+type Branch struct {
+	// ID numbers the branch in its file. Statements of one branch have one ID.
+	ID int `json:"id"`
+	// Step is the statement's place in a branch that may stop before its end,
+	// such as a SQL Server TRY block: a statement runs only after every
+	// statement of the branch with a lower step. It is zero in a branch that
+	// runs whole or not at all.
+	Step int `json:"step,omitempty"`
+}
+
+// RunsWith reports whether s runs in every run of the file that runs other:
+// each branch s stands in holds other too, at the same step or a later one.
+// Where it is false, other may run and s may not have, so what s creates is not
+// known to exist where other runs.
+func (s Statement) RunsWith(other Statement) bool {
+	return !slices.ContainsFunc(s.Branches, func(branch Branch) bool {
+		return !slices.ContainsFunc(other.Branches, func(held Branch) bool {
+			return held.ID == branch.ID && held.Step >= branch.Step
+		})
+	})
 }
 
 // Fact names one kind of thing a statement does that a rule shared by every

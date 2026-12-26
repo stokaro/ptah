@@ -1,6 +1,8 @@
 package lint
 
 import (
+	"slices"
+
 	"ptah.run/internal/lintkit"
 )
 
@@ -78,7 +80,7 @@ func atlasGapDroppedTableRule() Rule {
 		Severity: SeverityWarning,
 		// The starting state shows a DROP TABLE IF EXISTS of a table that is
 		// not there, which retires no name ([withoutAbsentTables]), and a
-		// CREATE TABLE IF NOT EXISTS of one that is new ([newTable]).
+		// CREATE TABLE IF NOT EXISTS of one that is new ([createsAbsentTable]).
 		Input: InputBaselineRefinement,
 		BaselineSubjects: func(file *File) []int {
 			if !atlasGapReportsOnThisSurface(file) {
@@ -92,19 +94,13 @@ func atlasGapDroppedTableRule() Rule {
 			}
 			rebuilds := fileRebuilds(file)
 			var findings []Finding
-			created := make(map[string]bool)
 			for i := range file.Statements {
-				stmt := &file.Statements[i]
-				if ref := newTable(file, i); ref != "" {
-					created[ref] = true
-					continue
-				}
 				if rebuilds.Drops[i] {
 					// The rebuild's copy holds the name again by the end of
 					// the file; see [fileRebuilds].
 					continue
 				}
-				findings = append(findings, atlasGapDroppedTableFindings(file, stmt, i, created)...)
+				findings = append(findings, atlasGapDroppedTableFindings(file, i)...)
 			}
 			return findings
 		},
@@ -118,16 +114,16 @@ func atlasGapDroppedTableRule() Rule {
 // than reproduced: the target extraction, the create-then-drop exemption, the
 // exemption of an absent table an IF EXISTS skips, the logical-name ordering,
 // and the subject-less fail-closed finding for a target list that could not be
-// read to the end. The two rules report the same
+// read to the end. A name the file introduced is exempt here even where it means
+// an old table by now ([File.introducesName]). The two rules report the same
 // statements for different consequences, so a statement one of them recognizes
 // and the other does not would be a silent hole in whichever ran second.
-func atlasGapDroppedTableFindings(file *File, stmt *Statement, index int, created map[string]bool) []Finding {
-	if !lintkit.HasWordPrefix(stmt.Words, "DROP", "TABLE") {
-		return nil
-	}
-	tables, complete := lintkit.DroppedTablesNotCreated(stmt.Words, stmt.sourceWords, created)
-	tables = withoutAbsentTables(file, index, tables)
-	if complete && len(tables) == 0 {
+func atlasGapDroppedTableFindings(file *File, index int) []Finding {
+	lost, loses := lostTables(file, index)
+	tables := slices.DeleteFunc(slices.Clone(lost), func(table lintkit.TableReference) bool {
+		return file.introducesName(index, table)
+	})
+	if !loses || len(lost) > 0 && len(tables) == 0 {
 		return nil
 	}
 	finding := func(message string, subjects ...Subject) Finding {
@@ -136,7 +132,7 @@ func atlasGapDroppedTableFindings(file *File, stmt *Statement, index int, create
 			Title:    "dropped table breaks deployed code",
 			Severity: SeverityWarning,
 			File:     file.Path,
-			Line:     stmt.Line,
+			Line:     file.Statements[index].Line,
 			Message:  message,
 			Context:  statementFindingContext(index, subjects...),
 		}
@@ -180,7 +176,7 @@ func atlasGapDroppedColumnRule() Rule {
 		Title:    "dropped column breaks deployed code",
 		Severity: SeverityWarning,
 		// The starting state shows a CREATE TABLE IF NOT EXISTS of a table
-		// that is new, whose columns no deployed client read ([newTable]),
+		// that is new, whose columns no deployed client read ([createsAbsentTable]),
 		// and a DROP COLUMN IF EXISTS of a column that is not there, which
 		// retires no name ([skipsColumn]).
 		Input: InputBaselineRefinement,

@@ -38,7 +38,7 @@ func (d Document) Resolve(path string) (Loaded, error) {
 		return Loaded{}, fmt.Errorf("%s: %w", path, err)
 	}
 	if _, err := embedprovider.ParseCredentialRef(d.Model.Credential); err != nil {
-		return Loaded{}, fmt.Errorf("%s: %w", path, err)
+		return Loaded{}, fmt.Errorf("%s: model.credential: %w", path, err)
 	}
 	if err := checkEndpointCarriesNoCredential(d.Model.Endpoint, path); err != nil {
 		return Loaded{}, err

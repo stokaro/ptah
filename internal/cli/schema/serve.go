@@ -140,6 +140,10 @@ func runSchemaServe(cmd *cobra.Command, opts schemaServeOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	historyTables, err := dbcli.HistoryTables(projectCfg)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	handler, err := schemaserve.Handler(cmd.Context(), schemaserve.Options{
 		Runtime:           runtime,
 		DatabaseURL:       dbURL,
@@ -149,6 +153,7 @@ func runSchemaServe(cmd *cobra.Command, opts schemaServeOptions) error {
 		Include:           include,
 		IncludeSource:     includeSource,
 		Exclude:           exclude,
+		HistoryTables:     historyTables,
 		IgnoredExtensions: ignored,
 		Title:             opts.title,
 		Refresh:           opts.refresh,

@@ -173,6 +173,14 @@ func TestRefusalError_NamesTheRemediesOfItsCause(t *testing.T) {
 				`declare the table in the desired schema to keep it, or select the whole table (--include db.u) to drop it`,
 		},
 		{
+			name: "migration history in a database",
+			removal: difftypes.BlockedRemoval{Kind: difftypes.BlockedDatabase, Name: "app",
+				BlockedBy: catalog.SelectionBlocker{Object: "table app.history", Cause: catalog.SelectionMigrationHistory, Pattern: "app"}},
+			want: `cannot drop database "app": it would remove table app.history, which records the applied migrations; ` +
+				`declare the database in the desired schema to keep it, or exclude the whole database (--exclude app) ` +
+				`to leave it alone and drop it with a statement of your own`,
+		},
+		{
 			name: "object the include leaves out",
 			removal: difftypes.BlockedRemoval{Kind: difftypes.BlockedDatabase, Name: "db",
 				BlockedBy: catalog.SelectionBlocker{Object: "table db.t", Cause: catalog.SelectionNotIncluded}},

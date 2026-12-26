@@ -13,6 +13,7 @@ import (
 	"ptah.run/internal/cli/drift"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/providerdiagnostic"
 )
@@ -99,6 +100,7 @@ func writeReport(w io.Writer, report any) error {
 // reportProviderFailure retains the verb's JSON contract when setup fails
 // before its RunE starts. Provider processes never write to that stream.
 func reportProviderFailure(cmd *cobra.Command, err error) error {
+	err = dburldisplay.RedactRecordedError(cmd.Context(), err)
 	jsonOutput, _ := cmd.Flags().GetBool("json")
 	format, _ := cmd.Flags().GetString("format")
 	if jsonOutput || format == "json" {

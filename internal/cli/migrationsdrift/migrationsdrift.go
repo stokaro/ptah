@@ -36,6 +36,7 @@ import (
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/migratelock"
 	"ptah.run/internal/cli/internal/migrationsource"
+	"ptah.run/internal/cli/internal/reporttext"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/driftgate"
 	"ptah.run/internal/errorkind"
@@ -150,7 +151,7 @@ when the comparison could not be made or decided.`,
 			if err == nil {
 				return nil
 			}
-			if writeErr := out.writeFailure(err); writeErr != nil {
+			if writeErr := out.writeFailure(cmd.Context(), err); writeErr != nil {
 				return errors.Join(err, writeErr)
 			}
 			return err
@@ -323,7 +324,7 @@ func runDrift(cmd *cobra.Command, raw options, out *report) error {
 	// an apply, and with writes suppressed an empty database reads as "[DRY
 	// RUN] Would initialize migrations metadata", which is not what a report
 	// does.
-	observability, err := cliobs.Start(context.Background(), cliobs.Options{
+	observability, err := cliobs.Start(context.WithoutCancel(cmd.Context()), cliobs.Options{
 		Command: "migrations.drift", LogLevel: "warn", LogWriter: cmd.ErrOrStderr(),
 	})
 	if err != nil {
@@ -558,6 +559,7 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 		return result, err
 	}
 
+	found.Check = *reporttext.DriftCheck(ctx, &found.Check)
 	result.document = newDocument(mig, conn, status, found, other)
 	if found.Check.Outcome == migrator.DriftDrifted {
 		result.document.reconcile(ctx, cmd.ErrOrStderr(), runtime, conn.Info(), found.Diff)
@@ -816,7 +818,7 @@ func (d *Document) reconcile(
 		d.script, err = plan.SQL()
 	}
 	if err != nil {
-		d.Statements, d.script, d.PlanError = nil, "", err.Error()
+		d.Statements, d.script, d.PlanError = nil, "", dburldisplay.RedactRecordedText(ctx, err.Error())
 		return
 	}
 	omissionnote.Report(ctx, diagnostics, plan.Result.Omissions)
@@ -969,14 +971,14 @@ func (r *report) writeStopped(document TargetsDocument) error {
 	return r.writeTargets(document)
 }
 
-func (r *report) writeFailure(err error) error {
+func (r *report) writeFailure(ctx context.Context, err error) error {
 	if !r.json || r.written {
 		return nil
 	}
 	r.written = true
 	encoder := json.NewEncoder(r.out)
 	encoder.SetIndent("", "  ")
-	if encodeErr := encoder.Encode(NewFailureDocument(err)); encodeErr != nil {
+	if encodeErr := encoder.Encode(NewFailureDocument(dburldisplay.RedactRecordedError(ctx, err))); encodeErr != nil {
 		return fmt.Errorf("write the JSON result: %w", encodeErr)
 	}
 	return nil

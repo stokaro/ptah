@@ -94,6 +94,10 @@ level=INFO msg="[DRY RUN] Would execute SQL" sql="CREATE TABLE \"users\" ..."
 level=INFO msg="[DRY RUN] Would commit transaction"
 ```
 
+Each statement stands there as the file has it, so a table that is named like the
+password of the database address keeps its name. Only the values of a statement
+[marked `atlas:sensitive`](#hide-the-values-of-a-statement) are hidden.
+
 Both `--log-level` and `--log-format` apply to it: `--log-level warn` drops the
 narration and leaves only the stdout report, and `--log-format json` moves every
 record — report lines included — onto stdout as one JSON object per line, which
@@ -782,7 +786,10 @@ directory whose files run under their positions, `planned`, `applied` and
 
 `error.message` is the message written for a person, and it quotes what the
 database said. That can include a row of data, such as the key in a
-duplicate-key error, and the statement itself. A caller that must not publish
+duplicate-key error, and the statement itself. The password of every database
+address the command opened is replaced by `***`, in this message, in the
+`error` and `error_stmt` of `status.dirty_revision`, and in the log, as it is on
+standard error. A caller that must not publish
 data reads `error.kind` and `failure` instead, which carry no text. `error.kind`
 says why the run could not open the target database, as
 [Why a command failed](../../reference/exit-codes/#why-a-command-failed)
@@ -806,6 +813,49 @@ than a statement of a migration, such as a write to the revision table. `sqlstat
 is absent when the server gave no answer, such as after a lost connection or a
 canceled statement. [Where a run stopped](../../reference/exit-codes/#where-a-run-stopped)
 lists what each engine gives.
+
+### Hide the values of a statement
+
+A migration that sets a password carries a secret, and a run shows its
+statements in several places. Mark the statement, and Ptah hides its values:
+
+```sql illustration
+CREATE ROLE api_user LOGIN;
+
+-- atlas:sensitive
+ALTER ROLE "api_user" WITH PASSWORD 'the password';
+```
+
+The statement runs as written. Everywhere Ptah shows it, `***` stands for
+everything from its first value to its last:
+
+```text illustration
+ALTER ROLE "api_user" WITH PASSWORD ***
+```
+
+This covers the statements a dry run logs, the error line, the `--json`
+document, the server details, the revision row and the
+[migration log](../migration-log/). A server that refuses a statement quotes a
+part of it, so the values are taken out of its answer too. The names in front of
+the first value stay readable.
+
+A value is a string, a number, an argument of a call, or what a `PASSWORD` or
+`IDENTIFIED BY` clause gives, in double quotes or without quotes too. When Ptah
+finds no such value, it shows only the first words of the statement:
+
+```text illustration
+GRANT ***
+```
+
+- The comment stands above the statement or inside it. An empty line between the
+  two is allowed. `--`, `#` and `/* */` comments are read.
+- In the comments that open the file, with an empty line after them, it marks
+  every statement of the file.
+- A statement without the comment is shown in full.
+- The migration file still holds the value. A project file can fill it in from
+  the environment through a
+  [template directory](../../atlas/project-config/#template-directory-data-source).
+- A server that logs its statements logs this one too.
 
 ### What the server said
 
@@ -1326,7 +1376,10 @@ and the version the run ends at. The webhook receives a JSON object with
 `direction`, `dialect`, `current_version`, `target_version` and
 `database_url`, the URL with its password and secret query parameters hidden.
 A backup is named `ptah_pre_v<current>_to_v<target>_<UTC time>.dump`, or
-`.sql` for `--mysqldump-to`.
+`.sql` for `--mysqldump-to`. It holds every row, so its owner alone can read it
+(mode `0600`), also in a directory that others can enter. A backup that fails is
+removed. `mysqldump` is held to the TLS of the database URL, as
+[Tools Ptah starts](../../databases/mysql/#tools-ptah-starts) lists.
 
 In an Atlas directory whose files run under their positions in file-name order,
 the numbers are positions, which name no migration outside the run, so the
@@ -1447,7 +1500,7 @@ migration of the run is applied:
 error: error running migrations: migration 2 cannot run up on clickhouse: 0000000002_backfill.up.sql: the script ends inside a block comment that begins at line 3, column 1: each /* inside a block comment opens a comment that needs a */ of its own, so the statements after it are comment text; close it, or take the /* out
 ```
 
-On ClickHouse, MySQL and MariaDB a line comment ends at a line feed, and a
+On ClickHouse, MySQL, MariaDB and SQLite a line comment ends at a line feed, and a
 carriage return inside it is part of the comment. A file whose lines end in a
 carriage return alone therefore reads as one comment from its first `--`, `#`
 or `//` to the end. Such a file stops the run before it starts too, with the
@@ -1457,9 +1510,14 @@ line and column of the carriage return:
 error: error running migrations: migration 1 cannot run up on clickhouse: 0000000001_create.up.sql: a line comment holds a carriage return that no line feed follows at line 1, column 20: the server reads the text after it as part of the comment, up to the next line feed, so the statements there do not run; end the line with a line feed
 ```
 
-`ptah migrations lint` reports both files before a run, as
+A SQL Server file that leaves untold where a procedure or a trigger ends stops
+the run before it starts too. The server would store a `CREATE TABLE` after
+the routine in its body, and the table would be missing. Write `GO` where the
+body ends; see [Scripts and batches](../../databases/sqlserver/#scripts-and-batches).
+
+`ptah migrations lint` reports each such file before a run, as
 `correctness/syntax-error` with the same line and column, so a directory lint
-passes does not stop at either refusal.
+passes does not stop at any of these refusals.
 
 **A migration failed partway.** The revision table records a dirty state and
 every later run refuses to continue until it is repaired — see

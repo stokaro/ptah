@@ -26,8 +26,8 @@ func (a countingAnnotator) AnnotateStatements(ctx context.Context, request linte
 	return a.Annotator.AnnotateStatements(ctx, request)
 }
 
-// dropAnnotator is a fixture owner's annotator. It reports a DROP TOPIC or a
-// DROP TRANSFER as a drop that loses state, and declines the statement after
+// dropAnnotator is a fixture owner's annotator. It reports an ALTER TOPIC that
+// drops a consumer as a drop that loses state, and declines the statement after
 // one that holds a backslash: its own lexing reads the backslash as an escape,
 // so the string goes on into that statement, and it would split the text
 // elsewhere than the dialect-blind scanner does.
@@ -41,8 +41,7 @@ func (dropAnnotator) AnnotateStatements(_ context.Context, request lintext.Annot
 			switch {
 			case j > 0 && strings.Contains(statements[j-1].SQL, `\`):
 				result.Files[i][j].Declined = true
-			case len(statement.Words) > 2 && statement.Words[0] == "DROP" &&
-				(statement.Words[1] == "TOPIC" || statement.Words[1] == "TRANSFER"):
+			case len(statement.Words) > 2 && statement.Words[0] == "ALTER" && statement.Words[1] == "TOPIC":
 				result.Files[i][j].Effects = []lintext.Effect{{Fact: lintext.FactStatefulDrop,
 					Object: statement.SourceWords[2], Kind: statement.Words[1]}}
 			}
@@ -64,7 +63,7 @@ func annotatedRuntime(c *qt.C, calls *int) *engine.Runtime {
 }
 
 // The annotation is the no-dialect run's: one call for every file of the run,
-// and none on a run that names postgres, which reads a dropped topic the way
+// and none on a run that names postgres, which reads an altered topic the way
 // its own owner splits it and so reports nothing about it.
 func TestLintFS_AnnotatesOnlyARunThatNamesNoDialect(t *testing.T) {
 	for _, test := range []struct {
@@ -81,8 +80,8 @@ func TestLintFS_AnnotatesOnlyARunThatNamesNoDialect(t *testing.T) {
 			calls := 0
 
 			findings, err := lint.LintFS(c.Context(), annotatedRuntime(c, &calls), fixture(map[string]string{
-				"0001_t.up.sql": "DROP TOPIC t;\n",
-				"0002_u.up.sql": "DROP TRANSFER u;\n",
+				"0001_t.up.sql": "ALTER TOPIC t DROP CONSUMER c;\n",
+				"0002_u.up.sql": "ALTER TOPIC u DROP CONSUMER c;\n",
 			}), lint.Options{Dialect: test.dialect})
 
 			c.Assert(err, qt.IsNil)
@@ -114,8 +113,8 @@ func TestAnalyzeFS_NoDialect_NamesWhatAnOwnerDeclined(t *testing.T) {
 
 			calls := 0
 			analysis, err := lint.AnalyzeFS(c.Context(), annotatedRuntime(c, &calls), fixture(map[string]string{
-				"0001_t.up.sql": "SELECT 'a\\';\nDROP TOPIC t;\nSELECT '';\n",
-				"0002_u.up.sql": "DROP TOPIC u;\n",
+				"0001_t.up.sql": "SELECT 'a\\';\nALTER TOPIC t DROP CONSUMER c;\nSELECT '';\n",
+				"0002_u.up.sql": "ALTER TOPIC u DROP CONSUMER c;\n",
 			}), lint.Options{Selection: test.selection})
 
 			c.Assert(err, qt.IsNil)

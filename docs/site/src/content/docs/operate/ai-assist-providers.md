@@ -103,7 +103,8 @@ file:/run/secrets/openai
 
 Ptah resolves the reference into process memory and never writes the value.
 Credential commands are unsupported because they would be arbitrary code
-execution driven by configuration.
+execution driven by configuration. A key written into `credential` is refused,
+and the error does not repeat it.
 
 On Unix, the configuration and `file:` credential must not be readable by group
 or others; use mode `0600`. Windows permission bits do not represent ACL access,
@@ -112,6 +113,13 @@ file is trimmed.
 
 The `headers` map is sent verbatim and is not inspected for inline secrets. If a
 gateway requires an authorization header, protect the configuration as a secret.
+
+## Keep requests at the configured endpoint
+
+Ptah follows a redirect only within the scheme, host and port of `base_url`. It
+refuses a redirect to any other address and names that address in the error. The
+credential, the configured headers and the conversation are not sent there. If
+the endpoint has moved, set `base_url` to its new address.
 
 ## Verify the endpoint
 
@@ -145,9 +153,10 @@ report could be produced.
 | `rate_limited` | Provider retry interval; Ptah honors it before retrying. |
 | `too_large` | Request and tool-result size. |
 | `unreachable` | Endpoint URL and server availability. |
-| `provider_error` | Local request construction, often a base URL with no scheme. |
+| `provider_error` | The base URL: no scheme, or a redirect to another address. |
 | `malformed_response` | Whether the endpoint actually serves the declared protocol. |
 
-Ptah preserves the provider's message without including the credential. It
-retries only failures that produced no answer; it never repeats a partial model
+Ptah preserves the provider's message. When the message quotes the credential, or
+a configured header or query parameter that holds one, Ptah prints `[redacted]`
+in its place. It retries only failures that produced no answer; it never repeats a partial model
 answer already shown to the user.

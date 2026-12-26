@@ -132,7 +132,7 @@ func installDefaultLogger(out io.Writer, level slog.Level) {
 			level = parsed
 		}
 	}
-	options := &slog.HandlerOptions{Level: level}
+	options := handlerOptions(level, redactForDefaultLogger)
 	switch format := strings.ToLower(strings.TrimSpace(os.Getenv(LogFormatEnvVar))); format {
 	case "", logFormatText:
 		slog.SetDefault(slog.New(slog.NewTextHandler(out, options)))
@@ -145,6 +145,10 @@ func installDefaultLogger(out io.Writer, level slog.Level) {
 }
 
 // Start initializes command logging, tracing, and metrics.
+//
+// The free text of a log record, such as an error or a statement, has the
+// secrets of the addresses opened under ctx taken out, and so does the error of
+// a span under the context the span starts with.
 func Start(ctx context.Context, opts Options) (*Runtime, error) {
 	logLevel, err := parseLogLevel(opts.LogLevel)
 	if err != nil {
@@ -159,13 +163,14 @@ func Start(ctx context.Context, opts Options) (*Runtime, error) {
 		logFormat = logFormatText
 	}
 
+	options := handlerOptions(logLevel, recordedRedaction(ctx))
 	var logger *slog.Logger
 	human := true
 	switch logFormat {
 	case logFormatText:
-		logger = slog.New(slog.NewTextHandler(logWriter, &slog.HandlerOptions{Level: logLevel}))
+		logger = slog.New(slog.NewTextHandler(logWriter, options))
 	case logFormatJSON:
-		logger = slog.New(slog.NewJSONHandler(logWriter, &slog.HandlerOptions{Level: logLevel}))
+		logger = slog.New(slog.NewJSONHandler(logWriter, options))
 		human = false
 	default:
 		return nil, fmt.Errorf("invalid --%s value %q: expected text or json", LogFormatFlagName, opts.LogFormat)
@@ -181,6 +186,9 @@ func Start(ctx context.Context, opts Options) (*Runtime, error) {
 		slog.SetDefault(previousLogger)
 		globalStateMu.Unlock()
 		return nil, err
+	}
+	if observer != nil {
+		observer = redactingObserver{observer}
 	}
 	shutdown = joinShutdown(shutdown, func(context.Context) error {
 		slog.SetDefault(previousLogger)

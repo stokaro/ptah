@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/execoutcome"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/migrationsplit"
+	"ptah.run/internal/sensitivesql"
 	"ptah.run/internal/sqliterebuild"
 	"ptah.run/internal/txrequire"
 	"ptah.run/migration/internal/stmttrace"
@@ -742,9 +743,10 @@ func migrationFuncFromSQLStringWithMetadata(filename, sql string, hooks statemen
 		},
 		refuseInsideTransaction: func(conn *dbschema.DatabaseConnection) error {
 			statements := splitSQLStatementsForConnection(conn, sql)
-			return preflightTransactionRequirements(
+			refusal := preflightTransactionRequirements(
 				conn, filename, sql, statements, migrationExecutionTransactional, hooks.refusalRemedy(),
 			)
+			return hideSensitive(refusal, sensitivesql.Of(sql, databaseConnectionDialect(conn)))
 		},
 		refuseByHooks: func(conn *dbschema.DatabaseConnection) error {
 			return refuseWhatTheHooksRefuse(conn, filename, sql, hooks)
@@ -1364,9 +1366,27 @@ func CreateMigrationFromSQL(version int64, description, upSQL, downSQL string) *
 	return migration
 }
 
+// refuseSQL returns why conn must not start sql, before its first statement. A
+// run asks the same of every pending migration before it starts
+// ([Migrator.refuseUnsplittableMigrations]); a replay on a dev database has
+// only this check.
+func refuseSQL(conn *dbschema.DatabaseConnection, sql string) error {
+	grammar, body := grammarFor(conn), migrationsplit.SQL(sql)
+	if err := grammar.refuse(body); err != nil {
+		return err
+	}
+	return grammar.refuseAmbiguousRoutine(body)
+}
+
 // executeSQLStatements splits SQL into individual statements and executes them
 func executeSQLStatements(ctx context.Context, conn *dbschema.DatabaseConnection, sql string) error {
-	if err := grammarFor(conn).refuse(migrationsplit.SQL(sql)); err != nil {
+	return hidingSensitive(ctx, databaseConnectionDialect(conn), sql, func(ctx context.Context, _ sensitivesql.Marks) error {
+		return executeEachSQLStatement(ctx, conn, sql)
+	})
+}
+
+func executeEachSQLStatement(ctx context.Context, conn *dbschema.DatabaseConnection, sql string) error {
+	if err := refuseSQL(conn, sql); err != nil {
 		return err
 	}
 	statements := splitSQLStatementsForConnection(conn, sql)
@@ -1441,6 +1461,20 @@ func executeMigrationFileSQL(
 	hooks statementExecutionHooks,
 	mode migrationExecutionMode,
 ) error {
+	return hidingSensitive(ctx, databaseConnectionDialect(conn), sql, func(ctx context.Context, marks sensitivesql.Marks) error {
+		return executeMigrationFileStatements(ctx, conn, filename, sql, marks, hooks, mode)
+	})
+}
+
+func executeMigrationFileStatements(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	filename,
+	sql string,
+	marks sensitivesql.Marks,
+	hooks statementExecutionHooks,
+	mode migrationExecutionMode,
+) error {
 	// Directives live in comments, so they must be read from the raw file
 	// before comment stripping, and validated before any statement runs so an
 	// invalid directive leaves nothing half-applied.
@@ -1453,7 +1487,7 @@ func executeMigrationFileSQL(
 		return err
 	}
 
-	if err := grammarFor(conn).refuse(migrationsplit.SQL(sql)); err != nil {
+	if err := refuseSQL(conn, sql); err != nil {
 		return fmt.Errorf("%s: %w", filename, err)
 	}
 	statements := splitSQLStatementsForConnection(conn, sql)
@@ -1480,8 +1514,7 @@ func executeMigrationFileSQL(
 		if migrationStatementAlreadyApplied(ctx, event.Index) {
 			continue
 		}
-		traced := stmttrace.Statement{File: filename, Index: event.Index, Total: event.Total, Text: stmt}
-		if err := stmttrace.Run(ctx, traced, func() error {
+		if err := stmttrace.Run(ctx, tracedStatement(event, marks), func() error {
 			return runMigrationFileStatement(ctx, conn, event, hooks, interceptorDirectives)
 		}); err != nil {
 			return err
@@ -1523,7 +1556,8 @@ func refuseWhatTheHooksRefuse(
 	if hooks.validator == nil {
 		return nil
 	}
-	return validateMigrationStatements(filename, splitSQLStatementsForConnection(conn, sql), hooks.validator)
+	refusal := validateMigrationStatements(filename, splitSQLStatementsForConnection(conn, sql), hooks.validator)
+	return hideSensitive(refusal, sensitivesql.Of(sql, databaseConnectionDialect(conn)))
 }
 
 // runMigrationFileStatement runs one statement of a migration file, records
@@ -1654,7 +1688,10 @@ func fileTransactionBoundaries(filename string, statements []string, validator S
 // MigrationExecutionError reports the statement that failed while applying a
 // SQL migration.
 type MigrationExecutionError struct {
-	Err            error
+	Err error
+	// Statement is the statement that failed, as the migrator sent it. The
+	// values of one the migration marks with `-- atlas:sensitive` are left out
+	// of it, as they are out of the message of Err.
 	Statement      string
 	StatementIndex int
 	Total          int
@@ -1668,6 +1705,9 @@ type MigrationExecutionError struct {
 	// that runs it there, and failed. A refusal raised before any statement ran
 	// names a statement too, and leaves it false.
 	sent bool
+	// written is Statement before values were left out of it, and empty when
+	// none were.
+	written string
 	// unit reports that Statement is the source of a unit of a native
 	// migration format, which Error names as a unit rather than as SQL.
 	unit bool

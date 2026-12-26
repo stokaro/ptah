@@ -227,3 +227,39 @@ func (u MySQLURL) unverifiedTLS() string {
 func (u MySQLURL) CAFile() string {
 	return u.caFile
 }
+
+// MySQLTLS is what a MySQL-family URL demands of the encryption of its
+// connection.
+type MySQLTLS int
+
+const (
+	// MySQLTLSOptional accepts an unencrypted connection: the URL names no tls,
+	// turns it off, or falls back to plaintext.
+	MySQLTLSOptional MySQLTLS = iota
+	// MySQLTLSEncrypted refuses an unencrypted connection and accepts any
+	// certificate, as tls=skip-verify does.
+	MySQLTLSEncrypted
+	// MySQLTLSVerified refuses an unencrypted connection and a server whose
+	// certificate does not name the host, or is not signed by the authorities
+	// of [MySQLURL.CAFile], or by the system's where the URL names no file.
+	MySQLTLSVerified
+)
+
+// TLS is the encryption the URL demands. A program that opens a connection of
+// its own to the URL's server, such as mysqldump, has to be held to it: the
+// driver refuses a server that does not meet it, and the program knows nothing
+// of the URL.
+func (u MySQLURL) TLS() MySQLTLS {
+	switch {
+	case u.caFile != "":
+		return MySQLTLSVerified
+	case u.config.AllowFallbackToPlaintext:
+		return MySQLTLSOptional
+	case u.config.TLSConfig == "", u.config.TLSConfig == "false":
+		return MySQLTLSOptional
+	case u.config.TLSConfig == "skip-verify":
+		return MySQLTLSEncrypted
+	default:
+		return MySQLTLSVerified
+	}
+}

@@ -246,9 +246,9 @@ const (
 // Error is a normalized provider failure.
 //
 // It carries the provider's own message, because the normalization is for
-// branching and the original text is what a person needs to act. It never
-// carries the credential: nothing in this package puts a key into a message, so
-// the absence is structural rather than a filter over the text.
+// branching and the original text is what a person needs to act. A provider
+// often quotes the key it refused, so the message is built with every
+// configured credential replaced by "[redacted]".
 type Error struct {
 	Kind ErrorKind
 	// Profile and Model name the configuration that failed, so a session with
@@ -263,6 +263,7 @@ type Error struct {
 	// nothing.
 	RetryAfter time.Duration
 	// Err is the underlying cause, for errors.Is against transport sentinels.
+	// Its own text is not masked, so a report prints the Error and not this.
 	Err error
 }
 

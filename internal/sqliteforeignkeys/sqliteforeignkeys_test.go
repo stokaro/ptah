@@ -1,10 +1,12 @@
 package sqliteforeignkeys_test
 
 import (
+	"database/sql"
 	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	_ "modernc.org/sqlite" // registers the "sqlite" driver the spellings are measured on
 
 	"ptah.run/internal/sqliteforeignkeys"
 )
@@ -80,9 +82,9 @@ func TestBracketsRecognizesAWrappedPlan(t *testing.T) {
 			want:       false,
 		},
 		{
-			name:       "a value SQLite would not accept",
+			name:       "a value SQLite does not know turns the setting off",
 			statements: []string{"PRAGMA foreign_keys = maybe", `DROP TABLE "t"`, "PRAGMA foreign_keys = on"},
-			want:       false,
+			want:       true,
 		},
 		{
 			name:       "an identifier that merely starts with the word",
@@ -158,7 +160,7 @@ func TestAppendIndexKeepsAPlanBracketed(t *testing.T) {
 	c.Assert(extended[1:3], qt.DeepEquals, []string{`DROP TABLE "t"`, `INSERT INTO "c" ("id") VALUES (1)`})
 }
 
-func TestBracketsSQLReadsAGeneratedMigrationFile(t *testing.T) {
+func TestSuspendsSQLReadsAMigrationFile(t *testing.T) {
 	tests := []struct {
 		name    string
 		sqlText string
@@ -184,13 +186,109 @@ func TestBracketsSQLReadsAGeneratedMigrationFile(t *testing.T) {
 			sqlText: "-- Direction: UP\n",
 			want:    false,
 		},
+		{
+			name: "a backfill ahead of the rebuild",
+			sqlText: "UPDATE \"users\" SET \"name\" = '';\n" +
+				"PRAGMA foreign_keys = off;\nDROP TABLE \"users\";\nPRAGMA foreign_keys = on;\n",
+			want: true,
+		},
+		{
+			name: "a statement behind the rebuild",
+			sqlText: "PRAGMA foreign_keys = off;\nDROP TABLE \"users\";\nPRAGMA foreign_keys = on;\n" +
+				"UPDATE \"teams\" SET \"size\" = 0;\n",
+			want: true,
+		},
+		{
+			name:    "a pair that is never closed",
+			sqlText: "PRAGMA foreign_keys = off;\nDROP TABLE \"users\";\n",
+			want:    true,
+		},
+		{
+			name:    "a declared delimiter",
+			sqlText: "-- atlas:delimiter \\n--\nDELETE FROM t\n--\nPRAGMA foreign_keys = off\n--\nDROP TABLE t\n",
+			want:    true,
+		},
+		{
+			name:    "the pragma in a comment and in a string",
+			sqlText: "-- PRAGMA foreign_keys = off;\nINSERT INTO notes VALUES ('PRAGMA foreign_keys = off;');\n",
+			want:    false,
+		},
+		{
+			name:    "only the enabling pragma",
+			sqlText: "PRAGMA foreign_keys = on;\nDELETE FROM users;\n",
+			want:    false,
+		},
+		{
+			name:    "another pragma",
+			sqlText: "PRAGMA legacy_alter_table = off;\n",
+			want:    false,
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(sqliteforeignkeys.BracketsSQL(tt.sqlText), qt.Equals, tt.want)
+			c.Assert(sqliteforeignkeys.SuspendsSQL(tt.sqlText), qt.Equals, tt.want)
+		})
+	}
+}
+
+// TestSuspendsSQLReadsEverySpelling pins what the compiled-in SQLite does with
+// each spelling: want is whether the setting reads 0 after the statement ran
+// on a connection that had it on.
+func TestSuspendsSQLReadsEverySpelling(t *testing.T) {
+	tests := []struct {
+		statement string
+		want      bool
+	}{
+		{statement: `PRAGMA foreign_keys = off`, want: true},
+		{statement: `PRAGMA foreign_keys=OFF`, want: true},
+		{statement: "PRAGMA\tforeign_keys\n=\r\n0", want: true},
+		{statement: `pragma/**/foreign_keys/* c */=/**/no`, want: true},
+		{statement: `PRAGMA foreign_keys(false)`, want: true},
+		{statement: `PRAGMA foreign_keys (0)`, want: true},
+		{statement: `PRAGMA main.foreign_keys = off`, want: true},
+		{statement: `PRAGMA "main" . "foreign_keys" = 'off'`, want: true},
+		{statement: "PRAGMA `foreign_keys` = `off`", want: true},
+		{statement: `PRAGMA [foreign_keys] = [off]`, want: true},
+		{statement: `PRAGMA foreign_keys = "off"`, want: true},
+		{statement: `PRAGMA foreign_keys = 00`, want: true},
+		{statement: `PRAGMA foreign_keys = 0.5`, want: true},
+		{statement: `PRAGMA foreign_keys = 0x0`, want: true},
+		{statement: `PRAGMA foreign_keys = -1`, want: true},
+		{statement: `PRAGMA foreign_keys = maybe`, want: true},
+		{statement: `PRAGMA foreign_keys = 99999999999`, want: true},
+		{statement: `PRAGMA foreign_keys = on`},
+		{statement: `PRAGMA foreign_keys = TRUE`},
+		{statement: `PRAGMA foreign_keys(yes)`},
+		{statement: `PRAGMA foreign_keys = 1`},
+		{statement: `PRAGMA foreign_keys = +1`},
+		{statement: `PRAGMA foreign_keys = 01`},
+		{statement: `PRAGMA foreign_keys = 256`},
+		{statement: `PRAGMA foreign_keys = 1.5`},
+		{statement: `PRAGMA foreign_keys = 1e3`},
+		{statement: `PRAGMA foreign_keys = 0x1`},
+		{statement: `PRAGMA foreign_keys = 'on'`},
+		{statement: `PRAGMA foreign_keys`},
+		{statement: `PRAGMA main.foreign_keys`},
+	}
+	for _, test := range tests {
+		t.Run(test.statement, func(t *testing.T) {
+			c := qt.New(t)
+			db, err := sql.Open("sqlite", ":memory:")
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(func() { c.Check(db.Close(), qt.IsNil) })
+			db.SetMaxOpenConns(1)
+			_, err = db.ExecContext(c.Context(), "PRAGMA foreign_keys = 1")
+			c.Assert(err, qt.IsNil)
+			_, err = db.ExecContext(c.Context(), test.statement)
+			c.Assert(err, qt.IsNil)
+			var enforced bool
+			c.Assert(db.QueryRowContext(c.Context(), "PRAGMA foreign_keys").Scan(&enforced), qt.IsNil)
+
+			c.Assert(enforced, qt.Equals, !test.want)
+			c.Assert(sqliteforeignkeys.SuspendsSQL(test.statement), qt.Equals, test.want)
 		})
 	}
 }

@@ -109,6 +109,34 @@ table "t" {
 			want: "span",
 		},
 		{
+			// A label that is no identifier stands as an index, which is how
+			// `schema inspect` writes it.
+			name: "column enum by index",
+			hcl: `
+table "t" {
+  schema = schema.public
+  column "c" {
+    type = enum["my mood"]
+  }
+}
+`,
+			read: firstFieldType,
+			want: "my mood",
+		},
+		{
+			name: "column enum of a named schema by index",
+			hcl: `
+table "t" {
+  schema = schema.public
+  column "c" {
+    type = enum["my app"]["my.mood"]
+  }
+}
+`,
+			read: firstFieldType,
+			want: `my app."my.mood"`,
+		},
+		{
 			// A bare type keyword is not a reference and must survive
 			// untouched: the resolver keys on the block prefixes only.
 			name: "column bare keyword is untouched",

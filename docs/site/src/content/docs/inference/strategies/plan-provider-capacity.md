@@ -42,7 +42,9 @@ ptah inference backfill --spec spec.yaml --db-url "$DB" --run-id "$RUN" \
 
 - **`--batch-inputs`** is how many texts go in one request. Your provider's
   documented limit is the ceiling. Larger batches mean fewer round trips and a
-  longer wait before anything commits.
+  longer wait before anything commits. Under `truncate: chunk`, the chunks of one
+  source row can span several requests. They commit together after the last of
+  them, so a row is stored whole or not at all.
 - **`--batch-rows`** is how many source rows are read in one query. It bounds how
   long a cancellation waits, because a batch in flight finishes before the run
   stops.

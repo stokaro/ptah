@@ -76,8 +76,8 @@ same selectors as ` + "`schema apply`" + `, ` + "`schema diff`" + ` and
 ` + "`schema inspect`" + `: --include positively selects top-level objects and
 --exclude subtracts from the result. Child objects (a table's foreign keys)
 ride along with their parent. A narrowed run executes exactly the changes it
-printed, one statement at a time, instead of the whole-database drop an
-unflagged run performs — so what the plan lists is what is destroyed.
+printed instead of the whole-database drop an unflagged run performs, so what
+the plan lists is what is destroyed.
 PostgreSQL-family scoped drops use RESTRICT: selected known dependents run
 first, and the server refuses a parent when an unselected object still depends
 on it. The drops run in one transaction where the server rolls schema changes

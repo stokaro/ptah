@@ -309,7 +309,15 @@ func (e *Engine) advancePast(
 	})
 }
 
-// processPage embeds and commits one page, batch by batch.
+// processPage embeds one page request by request, and commits the source rows
+// each request completes.
+//
+// A batch is what one request holds, so the chunks of one source row can span
+// several. They are committed together, once the last of them is embedded. The
+// target decides per source row whether a write is new, and reads the second
+// part of a row as the work it already stored. So a row committed in parts
+// keeps the first part only, and the checkpoint of that commit would send a
+// resumed run past it.
 func (e *Engine) processPage(
 	ctx context.Context, run embedrun.Run, token int64, page Page,
 ) (embedrun.Run, error) {
@@ -321,13 +329,65 @@ func (e *Engine) processPage(
 	if err != nil {
 		return e.fail(ctx, run, token, "batching", err)
 	}
-	for _, batch := range batches {
-		run, err = e.commitBatch(ctx, run, token, batch)
+	var held []embedrun.TargetWrite
+	var spent embedrun.BatchOutcome
+	for index, batch := range batches {
+		writes, outcome, err := e.embed(ctx, batch)
+		if err != nil {
+			return e.failAfter(ctx, run, token, "provider", err, spent)
+		}
+		held = append(held, writes...)
+		spent.PromptTokens += outcome.PromptTokens
+		spent.TotalTokens += outcome.TotalTokens
+		spent.UsageReported = spent.UsageReported || outcome.UsageReported
+
+		complete := len(held)
+		if index+1 < len(batches) {
+			complete = completeWrites(held, batches[index+1].Rows[0].Key)
+		}
+		if complete == 0 {
+			continue
+		}
+		run, err = e.commitProgress(ctx, run, token, held[:complete], commitOutcome(held[:complete], spent))
 		if err != nil {
 			return run, err
 		}
+		held, spent = held[complete:], embedrun.BatchOutcome{}
 	}
 	return run, nil
+}
+
+// completeWrites counts the leading writes whose source row holds no chunk in
+// the next request, which starts at the key next.
+func completeWrites(writes []embedrun.TargetWrite, next []string) int {
+	complete := len(writes)
+	for complete > 0 && slices.Equal(writes[complete-1].Key, next) {
+		complete--
+	}
+	return complete
+}
+
+// commitOutcome describes one commit of the backfill: the rows it writes, and
+// the tokens spent since the previous commit. The cursor is the key of its
+// last source row, which is stored whole.
+func commitOutcome(writes []embedrun.TargetWrite, spent embedrun.BatchOutcome) embedrun.BatchOutcome {
+	outcome := embedrun.BatchOutcome{
+		Cursor:           writes[len(writes)-1].Key,
+		RowsScanned:      int64(len(writes)),
+		PromptTokens:     spent.PromptTokens,
+		TotalTokens:      spent.TotalTokens,
+		UsageReported:    spent.UsageReported,
+		TargetCommitted:  true,
+		DeletesCommitted: true,
+	}
+	for _, write := range writes {
+		if write.Kind == embedrun.WriteSkip {
+			outcome.RowsSkipped++
+			continue
+		}
+		outcome.RowsEmbedded++
+	}
+	return outcome
 }
 
 // prepare canonicalizes a page's rows and hashes their inputs.
@@ -369,23 +429,12 @@ func versionAt(versions []string, index int) string {
 	return versions[index]
 }
 
-// commitBatch embeds one batch and commits it with its checkpoint.
+// commitProgress writes what the provider answered and the checkpoint that
+// records it, in that one transaction, and then says so in the trail.
 //
 // The order is the whole point of the package: embed, then write the vectors
 // and the checkpoint together, then record the event. A checkpoint that moved
 // first would leave a resumed run past rows nothing embedded.
-func (e *Engine) commitBatch(
-	ctx context.Context, run embedrun.Run, token int64, batch embedrun.Batch,
-) (embedrun.Run, error) {
-	writes, outcome, err := e.embed(ctx, batch)
-	if err != nil {
-		return e.fail(ctx, run, token, "provider", err)
-	}
-	return e.commitProgress(ctx, run, token, writes, outcome)
-}
-
-// commitProgress writes what a batch produced and the checkpoint that records
-// it, in that one transaction, and then says so in the trail.
 func (e *Engine) commitProgress(
 	ctx context.Context,
 	run embedrun.Run,
@@ -407,7 +456,8 @@ func (e *Engine) commitProgress(
 		// The vectors and the checkpoint were one transaction, so neither
 		// landed. The in-memory run has already advanced past them, which is
 		// why the store's copy is what gets reloaded rather than trusted here.
-		return e.fail(ctx, run, token, "target", err)
+		// The tokens are spent all the same.
+		return e.failAfter(ctx, run, token, "target", err, outcome)
 	}
 	// The transaction this records has already committed, so the event is
 	// written on a context neither the caller's cancellation nor its deadline
@@ -425,7 +475,9 @@ func (e *Engine) commitProgress(
 	return run, nil
 }
 
-// embed asks the provider for one batch and turns the answer into writes.
+// embed asks the provider for one batch and turns the answer into writes. The
+// outcome holds what the request embedded and spent; the caller decides what
+// one commit covers, and states its cursor.
 func (e *Engine) embed(
 	ctx context.Context, batch embedrun.Batch,
 ) ([]embedrun.TargetWrite, embedrun.BatchOutcome, error) {
@@ -463,15 +515,11 @@ func (e *Engine) embed(
 	}
 
 	outcome := embedrun.BatchOutcome{
-		Cursor:           batch.Rows[len(batch.Rows)-1].Key,
-		RowsScanned:      int64(len(batch.Rows)),
-		RowsEmbedded:     int64(embedded),
-		RowsSkipped:      int64(len(batch.Rows) - embedded),
-		PromptTokens:     int64(result.Usage.PromptTokens),
-		TotalTokens:      int64(result.Usage.TotalTokens),
-		UsageReported:    result.Usage.Reported,
-		TargetCommitted:  true,
-		DeletesCommitted: true,
+		RowsEmbedded:  int64(embedded),
+		RowsSkipped:   int64(len(batch.Rows) - embedded),
+		PromptTokens:  int64(result.Usage.PromptTokens),
+		TotalTokens:   int64(result.Usage.TotalTokens),
+		UsageReported: result.Usage.Reported,
 	}
 	return writes, outcome, nil
 }
@@ -497,6 +545,16 @@ func embeddableInputs(batch embedrun.Batch) ([]string, int) {
 func (e *Engine) fail(
 	ctx context.Context, run embedrun.Run, token int64, class string, cause error,
 ) (embedrun.Run, error) {
+	return e.failAfter(ctx, run, token, class, cause, embedrun.BatchOutcome{})
+}
+
+// failAfter is [Engine.fail] for a run that spent tokens since its last
+// checkpoint. The chunks embedded with them are not stored, because another
+// chunk of their source row failed or the commit did. What the provider counted
+// for them is.
+func (e *Engine) failAfter(
+	ctx context.Context, run embedrun.Run, token int64, class string, cause error, spent embedrun.BatchOutcome,
+) (embedrun.Run, error) {
 	// An interrupt is not a failure of whichever subsystem happened to be
 	// mid-request when it arrived. Ctrl-C during a provider call reported
 	// `embedding endpoint unreachable`, during a target write `write [229]`,
@@ -511,7 +569,7 @@ func (e *Engine) fail(
 	// `http.Client.Timeout` and surfaces as a deadline on the request alone. A
 	// request that timed out is a provider problem and must keep saying so.
 	if interrupted := ctx.Err(); interrupted != nil {
-		return e.reload(context.WithoutCancel(ctx), run.ID, errors.Join(ErrAborted, interrupted))
+		return e.abort(context.WithoutCancel(ctx), run.ID, token, errors.Join(ErrAborted, interrupted), spent)
 	}
 
 	// Everything below records what happened, on a context the caller's
@@ -544,6 +602,7 @@ func (e *Engine) fail(
 	if err := stored.Fail(token, class, cause.Error()); err != nil {
 		return stored, errors.Join(cause, err)
 	}
+	stored.AddUsage(spent)
 	stored.UpdatedAt = e.now()
 	if err := e.Store.SaveRun(recording, stored); err != nil {
 		return stored, errors.Join(cause, err)
@@ -553,6 +612,24 @@ func (e *Engine) fail(
 		return stored, errors.Join(cause, err)
 	}
 	return stored, fmt.Errorf("%s: %w", class, cause)
+}
+
+// abort stops a run that was interrupted. The run stays at its last checkpoint,
+// and the tokens spent since then are counted. Where another worker has taken
+// the run over, its counters are left alone.
+func (e *Engine) abort(
+	ctx context.Context, runID string, token int64, cause error, spent embedrun.BatchOutcome,
+) (embedrun.Run, error) {
+	stored, cause := e.reload(ctx, runID, cause)
+	if !spent.UsageReported || stored.Fence(token) != nil {
+		return stored, cause
+	}
+	stored.AddUsage(spent)
+	stored.UpdatedAt = e.now()
+	if err := e.Store.SaveRun(ctx, stored); err != nil {
+		return stored, errors.Join(cause, fmt.Errorf("count the tokens spent: %w", err))
+	}
+	return stored, cause
 }
 
 // reload returns what the store holds, with the reason the loop stopped.

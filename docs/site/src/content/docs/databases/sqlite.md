@@ -149,12 +149,77 @@ A rebuild of a table that other tables reference drops the original table,
 which is a foreign-key violation while enforcement is on. The plan therefore
 starts with `PRAGMA foreign_keys = off;` and ends with
 `PRAGMA foreign_keys = on;`, and outside a transaction those two statements do
-what they say. SQLite ignores the pragma inside a transaction, so when
-`ptah schema apply` finds a plan that starts and ends that way, it suspends
-enforcement on its connection instead, runs the plan, and runs
-`PRAGMA foreign_key_check` before it commits. An unresolved reference refuses
-the plan and rolls it back. Declared rows in the same plan go inside the pair,
-ahead of the enabling pragma, so the plan still ends with it.
+what they say. SQLite ignores the pragma inside a transaction, so Ptah suspends
+enforcement on its connection instead, runs the transaction, and runs
+`PRAGMA foreign_key_check` before it commits. A row that the transaction left
+without its parent refuses the transaction and rolls it back. A row that had no
+parent before the transaction does not. Declared rows in the same plan go inside
+the pair, ahead of the enabling pragma.
+
+`ptah schema apply`, `ptah migrations up`, `ptah seed` and their `ptah-compat`
+counterparts do this for every transaction that holds a statement turning
+`foreign_keys` off. The pragma can stand anywhere in the file, such as after a
+backfill, and in any spelling SQLite accepts, such as
+`PRAGMA main.foreign_keys('off')`. Foreign keys are then off for the whole
+transaction, for the statements outside the pair too, so no `ON DELETE` or
+`ON UPDATE` action runs in it. Outside the pair, Ptah therefore checks each
+statement that deletes a parent row or changes its key, directly or through a
+trigger, and refuses the transaction at the first statement that SQLite would
+answer with an action or an error:
+
+- With an `ON DELETE` or `ON UPDATE` action, `RESTRICT` included, the statement
+  is refused when a child row holds the old key at the moment the action would
+  run. This holds where another parent row takes that key, as after
+  `UPDATE parent SET id = id - 1`, and where an `AFTER` trigger of the parent
+  deletes or changes the child row. A `DELETE` that fires no trigger can remove
+  a row together with the rows of the same table that reference it, except with
+  `RESTRICT`.
+- Without an action, the child row only needs some parent at the end of the
+  statement, as in SQLite. A key that is `DEFERRABLE INITIALLY DEFERRED`, or any
+  key after `PRAGMA defer_foreign_keys = on`, needs it before the commit.
+
+A child row without a parent is found before the commit and not after the
+statement. So a file can add the child row ahead of its parent, which SQLite
+allows only for a deferred key.
+
+`REPLACE` and `OR REPLACE` delete the rows that conflict with the new one, and
+SQLite does not report which. Outside the pair, Ptah refuses them for a table
+while a row references it through a foreign key with an `ON DELETE` action. This
+holds for a new row without a conflict too, for an `UPDATE OR REPLACE` that can
+change a unique key, for a key declared `ON CONFLICT REPLACE`, and for what the
+triggers of a `REPLACE` write. Write `ON CONFLICT DO UPDATE` instead, which keeps
+the row.
+Without an `ON DELETE` action the statement is refused only when it leaves a row
+without its parent.
+
+While the unique index that a foreign key references is dropped, a statement that
+changes or deletes a key of the parent, or writes the rows of the child, is
+refused with `foreign key mismatch`, as in SQLite. Create the index first. A
+write to a child whose parent table does not exist is refused too.
+
+Ptah checks the tables of the connected schema. Outside the pair, a statement is
+refused when it changes a key in a temporary table or in a table of an attached
+database that a foreign key there uses. A temporary trigger that changes the
+child rows of the table it stands on is refused too, because SQLite runs it
+before Ptah can look at them.
+
+Run a refused statement in a separate migration,
+where the action runs, or change the child rows ahead of it. `ptah migrations up
+--tx-mode all` runs all pending files in one transaction, so there a separate
+file does not help.
+
+A `DROP TABLE` outside the pair is refused while rows of another table reference
+the dropped one. Outside a transaction, SQLite deletes those rows or refuses the
+drop. Put the whole rebuild between the pragmas, or delete the child rows first
+to remove the table. A rename of a referenced table outside the pair is refused
+while `PRAGMA legacy_alter_table` is on, because the foreign keys would keep the
+old name.
+
+In a Go program, a transaction from `SchemaWriter().BeginTransaction` does the
+same when the pragma is its first statement, as it is in a generated plan. A
+later pragma is refused, because the transaction can no longer honor it. Where a
+statement ran before it was refused, its changes are part of the transaction, so
+the transaction can only be rolled back.
 
 SQLite checks every view and trigger when a table is renamed, and the rename
 fails while one names a table that does not exist. The rebuild drops the old
@@ -222,10 +287,8 @@ default already stores the two quotes is changed back by a schema file that
 declares the empty string, and the rows written meanwhile keep the quotes until
 they are updated.
 
-A schema file that an earlier Ptah version exported from a database with a
-double-quoted default holds the quotes, as `DEFAULT '"new"'` in SQL and
-`default = "\"new\""` in HCL do. Applying that file now writes the quotes into
-the stored string, so export the database again before you apply it.
+Quotes inside a single-quoted default are part of the value: `DEFAULT '"new"'`
+in SQL and `default = "\"new\""` in HCL store the text with its quotes.
 
 ## What a rebuild still refuses
 

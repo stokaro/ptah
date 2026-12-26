@@ -366,6 +366,9 @@ For [SQL Server control flow](../../databases/sqlserver/#scripts-and-batches),
 put the directive directly above the statement inside the block. A directive
 above the condition or the block opener does not suppress the nested statements.
 
+A directive above a PostgreSQL `DO` block covers every statement in it, and one
+inside the body covers the next statement.
+
 `-- atlas:nolint` is Atlas's directive. `ptah-compat migrate lint` reads it,
 with Atlas's codes and analyzer names (`destructive`, `data_depend`,
 `concurrent_index`, `incompatible`, `nestedtx`), and so does the whole-file
@@ -435,8 +438,38 @@ error: error running migrations: pending migrations contain destructive statemen
 - 0000000003_drop_users.up.sql:1 destructive/drop-table error: DROP TABLE permanently deletes table users and every row in it; take a verified backup first and consider a rename-and-retire window instead
 ```
 
-Use `--allow-destructive` only after the plan has been reviewed and the
-rollback path is understood.
+Use `--allow-destructive` only after you reviewed the plan and know the way back.
+
+Both points read a statement with the same code. `ptah migrations up` refuses:
+
+- a dropped, replaced or truncated table, a dropped column or partition, and a
+  cleared column;
+- a `DELETE` whose condition does not limit the rows, a `MERGE` with a `DELETE`
+  arm, and MariaDB's `ALTER IGNORE TABLE` with a new key;
+- a dropped object of any kind but an index, a temporary object and a workload;
+- `DROP CONSTRAINT`, `DROP NOT NULL`, and row-level security turned off.
+
+`up` runs a drop that loses nothing: of a table the file created, and of a
+view, a routine or a trigger the file creates again.
+[A drop that loses nothing](../../reference/lint-rules/#a-drop-that-loses-nothing)
+lists the kinds, the drops that stay refused, and the planned changes that only
+`--check-destructive` refuses.
+
+What a statement runs beside its own words counts: the body of a PostgreSQL
+`DO` block, an Oracle anonymous block or a MariaDB block outside a routine, a
+prepared text, an `EXPLAIN ANALYZE`. A `DROP TABLE` in a branch is refused
+whatever its condition.
+
+`up` runs these statements, since neither point can read them:
+
+- a `CALL`, an `EXEC` or a `SELECT` of a routine, whose body is not read, and a
+  `DO` block in a language other than PL/pgSQL;
+- SQL built when it runs: of `EXECUTE format('DROP TABLE %I', name)` the literal
+  words count, of `EXEC(@sql)` nothing does;
+- a ClickHouse `DROP VIEW` before a `CREATE VIEW`, where the view may be a
+  materialized one with its own rows.
+
+Lint reports the last two as `coverage/routine-body` and `coverage/view-storage`.
 
 `ptah migrations up` always loads and validates the conventional
 `<migrations-dir>/.ptah-lint.yaml`; when the apply-time gate is active, it

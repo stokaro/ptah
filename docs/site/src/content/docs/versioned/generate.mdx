@@ -104,7 +104,7 @@ Expected output on standard output:
 ```text
 Safety classification:
   #  severity      subject                  reason
-  1  safe         users                    does not remove data or tighten constraints
+  1  safe         users                    nothing Ptah reads in the statement removes data or tightens a constraint
 === MIGRATION SQL ===
 
 CREATE TABLE "users" (
@@ -366,12 +366,14 @@ generated file never drops them. Ptah's own `schema_migrations`,
 `schema_migrations_log`, the `ptah_migration_tags` table that `migrations
 tag` records in and the `ptah_schema_apply_log` table that `schema apply`
 records in are left out on every dialect, by every command that reads a
-database. A revision table under
-another name, or in the Atlas format, is left out when `generate` and
+database. The Atlas table, `atlas_schema_revisions`, is left out too, unless the
+desired schema declares it. A revision table under
+another name is left out when `generate` and
 `migrations plan` get the same `--migrations-table` and `--revision-format` that
 `migrations up` uses, or read them from `migration.revisions_table` and
 `migration.revision_format` in `ptah.yaml`. Without them, such a table is compared as an ordinary table and the
-plan drops it.
+plan drops it. The [schema commands](../../direct/apply/#migration-history-tables)
+follow the same rule and read the names from `ptah.yaml` alone.
 
 Pass `--report json` to publish a machine-readable safety artifact with each
 generated pair. `generate` writes
@@ -609,7 +611,7 @@ data risk:
 ```text
 Safety classification:
   #  severity      subject                  reason
-  2  safe         new_users                does not remove data or tighten constraints
+  2  safe         new_users                nothing Ptah reads in the statement removes data or tightens a constraint
   4  destructive  users                    DROP TABLE removes the table and all rows
   5  warning      new_users                rename can break deployed readers and writers
 ```
@@ -630,8 +632,10 @@ error: the generated migration holds destructive statements, and --check-destruc
 Review the plan, then rerun with `--allow-destructive` to accept it. Use the
 [structured plan report](#send-the-plan-verdict-to-ci) for CI decisions, or
 the generated sibling report when an audit artifact must stay with the
-migration pair. The apply-time gate on `ptah migrations up` is separate — see
-[Lint and gate unsafe SQL](../lint/).
+migration pair. The apply-time gate on `ptah migrations up` reads the file and
+not the two schemas, so it passes some changes that the plan calls destructive;
+[A drop that loses nothing](../../reference/lint-rules/#a-drop-that-loses-nothing)
+lists them. See [Lint and gate unsafe SQL](../lint/).
 
 **Conflicting sources stop generation.** When two schema sources disagree
 about the same database object, Ptah fails with a

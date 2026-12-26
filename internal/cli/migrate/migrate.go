@@ -306,6 +306,7 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	// statements printed here are the ones its file holds. The target is read
 	// as it is, so no environment is left out.
 	states, err := migrationstate.Read(cmd.Context(), conn, loadResult.Database, migrationstate.Request{
+		Selections:     runtime.Selections(),
 		Schemas:        requested,
 		RevisionTables: bookkeeping,
 		Exclusion:      selection.exclusion,

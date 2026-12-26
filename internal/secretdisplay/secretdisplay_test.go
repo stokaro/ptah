@@ -165,6 +165,52 @@ func TestSanitize_KeepsTheWorkingDirectory(t *testing.T) {
 	c.Assert(got, qt.Equals, text)
 }
 
+// A variable, an option and a parameter name a secret by one rule. A flag's
+// value, and the word after an operand, are text.
+func TestSanitize_ReadsTheNameOfASecret(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		env  []string
+		args []string
+		want string
+	}{
+		{name: "a key of a service", text: "using m0del%value", env: []string{"MODEL_API_KEY=m0del%value"}, want: "using redacted"},
+		{name: "a name that ends in PASS", text: "using hunter@2#x", env: []string{"DB_PASS=hunter@2#x"}, want: "using redacted"},
+		{name: "a name that ends in KEY", text: "using enc/value", env: []string{"ENCRYPTION_KEY=enc/value"}, want: "using redacted"},
+		{name: "an option", text: "using enc/value", args: []string{"loader", "--encryption-key", "enc/value"}, want: "using redacted"},
+		{name: "an option with its value", text: "using enc/value", args: []string{"loader", "--db-pass=enc/value"}, want: "using redacted"},
+		{name: "a personal access token", text: "using acc3ss%value", env: []string{"GITHUB_PAT=acc3ss%value"}, want: "using redacted"},
+		{name: "a passphrase", text: "using open/s3same", env: []string{"PASSPHRASE=open/s3same", "GPG_PASSPHRASE=other"}, want: "using redacted"},
+		{name: "a header", text: "sent Basic dXNlcjpwYXNz, that is dXNlcjpwYXNz", env: []string{"AUTH_HEADER=Basic dXNlcjpwYXNz"}, want: "sent redacted, that is redacted"},
+		{name: "a header with its name", text: "sent t0ken/value#1", env: []string{"PROXY_AUTHORIZATION=Authorization: Bearer t0ken/value#1"}, want: "sent redacted"},
+		{name: "credentials of a request", text: "as robot:s3cr%et", args: []string{"loader", "--basic-auth", "robot:s3cr%et"}, want: "as redacted"},
+		{name: "a Sentry DSN", text: "report to https://publ1ckey00@errors.example/42", env: []string{"SENTRY_DSN=https://publ1ckey00@errors.example/42"}, want: "report to https://redacted@errors.example/42"},
+		{name: "a driver DSN", text: "open app:s3cr%et/p@ss word@tcp(db:3306)/shop", env: []string{"DB_DSN=app:s3cr%et/p@ss word@tcp(db:3306)/shop"}, want: "open app:redacted@tcp(db:3306)/shop"},
+		{name: "a driver DSN as an option", text: "open app:s3cr/et@tcp(db:3306)/shop", args: []string{"loader", "--dsn=app:s3cr/et@tcp(db:3306)/shop"}, want: "open app:redacted@tcp(db:3306)/shop"},
+		{name: "a short password in a driver DSN", text: "open app:x@tcp(db)/shop, exit", env: []string{"DB_DSN=app:x@tcp(db)/shop"}, want: "open app:redacted@tcp(db)/shop, exit"},
+		{name: "a keyword/value string", text: "open s3cr/et", env: []string{"PG_CONN=host=db user=app password=s3cr/et"}, want: "open redacted"},
+		{name: "a name that holds a word", text: "level seven of basic by password at /tmp/agent.sock on auth.example",
+			env:  []string{"PATCH_LEVEL=seven", "AUTH_TYPE=basic", "AUTH_URL=https://auth.example/", "SSH_AUTH_SOCK=/tmp/agent.sock", "AUTHOR=level", "HTTP_AUTH=on"},
+			want: "level seven of basic by password at /tmp/agent.sock on auth.example"},
+		{name: "a reference pinned by digest", text: "no table acme/app in 5009",
+			env:  []string{"IMAGE=oci://localhost:5009/acme/app@sha256:0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f0c2f7a9be1d84c5f"},
+			want: "no table acme/app in 5009"},
+		{name: "a flag", text: "it is true that false starts happen", env: []string{"USE_KEYCHAIN=true"}, args: []string{"--print-token=false"}, want: "it is true that false starts happen"},
+		{name: "an operand", text: "no table orders", args: []string{"./keys/loader.sh", "orders"}, want: "no table orders"},
+		{name: "another variable", text: "no table orders", env: []string{"TABLE=orders", "MODE=table"}, want: "no table orders"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := secretdisplay.Sanitize(test.text, test.env, test.args)
+
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
 func TestSanitize_EscapesTerminalControls(t *testing.T) {
 	c := qt.New(t)
 

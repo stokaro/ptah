@@ -34,7 +34,8 @@ import (
 // TestViewLikesForCreateForDialect_MySQLFamilyStringsAndComments in
 // internal/deporder is the effect. SQLite states bracketed names, which no
 // switch gave it, so a name such as [a;b] is one token wherever SQLite text
-// is lexed. The PostgreSQL family and SQL Server state nested block comments,
+// is lexed, and that a line comment ends at a line feed alone, which SQLite
+// 3.54 does. The PostgreSQL family and SQL Server state nested block comments,
 // which no switch read and which PostgreSQL 18.6, CockroachDB v26.3.5,
 // YugabyteDB 2026.1.2 and SQL Server 2025 read as one comment, and so does
 // ClickHouse: 26.11 and 24.10 read `SELECT 1 /* /* */ , 2 */` as one column.
@@ -72,7 +73,7 @@ func TestDescriptors_LexicalFactsAgreeWithTheSwitchesTheyReplace(t *testing.T) {
 			Whitespace: "\u0085\u00a0\u180e\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a" +
 				"\u200b\u200c\u200d\u2028\u2029\u202f\u205f\u2060\u3000\ufeff",
 		},
-		platform.SQLite:    {BracketIdentifiers: true},
+		platform.SQLite:    {BracketIdentifiers: true, LineCommentsEndAtLineFeed: true},
 		platform.SQLServer: {BracketIdentifiers: true, HashNames: true, NestedComments: true},
 		platform.Oracle:    {AlternativeQuoting: true, DollarNames: true},
 	}
@@ -89,14 +90,18 @@ func TestDescriptors_LexicalFactsAgreeWithTheSwitchesTheyReplace(t *testing.T) {
 	}
 }
 
-// TestDescriptors_BodiesAgreeWithTheSwitchTheyReplace pins Scripts.Bodies
-// against the switch of internal/sqlcompound, which read a T-SQL body on SQL
-// Server, a PL/SQL body on Oracle and YQL's bodies on YDB, and the
-// dialect-blind BEGIN ... END everywhere else.
-func TestDescriptors_BodiesAgreeWithTheSwitchTheyReplace(t *testing.T) {
+// TestDescriptors_Bodies pins the grammar internal/sqlcompound reads each
+// built-in dialect's bodies by. MySQL and MariaDB state none: their routine
+// grammar says that a body is one compound statement.
+func TestDescriptors_Bodies(t *testing.T) {
 	want := map[string]descriptor.Bodies{
-		platform.SQLServer: descriptor.BodiesTransactSQL,
-		platform.Oracle:    descriptor.BodiesPLSQL,
+		platform.Postgres:    descriptor.BodiesSQLStandard,
+		platform.YugabyteDB:  descriptor.BodiesSQLStandard,
+		platform.CockroachDB: descriptor.BodiesSQLStandard,
+		platform.SQLite:      descriptor.BodiesTriggerBlock,
+		platform.ClickHouse:  descriptor.BodiesNone,
+		platform.SQLServer:   descriptor.BodiesTransactSQL,
+		platform.Oracle:      descriptor.BodiesPLSQL,
 	}
 	for _, dialect := range builtindialects.Descriptors() {
 		t.Run(dialect.Name, func(t *testing.T) {
