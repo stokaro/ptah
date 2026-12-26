@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/internal/revisiontext"
+	"ptah.run/internal/sensitivesql"
 	"ptah.run/internal/servercode"
 )
 
@@ -21,7 +22,7 @@ import (
 func (m *Migrator) recordUnknownOutcomeReason(
 	ctx context.Context, migration *Migration, failure error, direction MigrationDirection,
 ) error {
-	reason := m.marksOf(migration, direction).Text(unknownOutcomeReason(ctx, failure))
+	reason := unknownOutcomeReason(ctx, failure, m.marksOf(migration, direction))
 	if reason == "" {
 		return nil
 	}
@@ -52,13 +53,17 @@ func (m *Migrator) recordUnknownOutcomeReason(
 // provider's for a unit, the server's error for a statement it answered, and
 // empty where nobody gave one. What a server answers to a run that was canceled
 // is the cancellation, which is no reason.
-func unknownOutcomeReason(ctx context.Context, failure error) string {
+//
+// marks hides values in what the provider or the server said alone. The words in
+// front of it are Ptah's, a later run knows the row by them, and a value can be
+// one of these words.
+func unknownOutcomeReason(ctx context.Context, failure error, marks sensitivesql.Marks) string {
 	if unit, ok := errors.AsType[*dbschema.UnitExecutionError](failure); ok {
 		reason := strings.TrimSpace(unit.Reason)
 		if reason == "" {
 			return ""
 		}
-		return providerUnknownOutcomePrefix + revisiontext.ValidUTF8(reason)
+		return providerUnknownOutcomePrefix + marks.Text(revisiontext.ValidUTF8(reason))
 	}
 	if ctx.Err() != nil || errors.Is(failure, context.Canceled) || errors.Is(failure, context.DeadlineExceeded) {
 		return ""
@@ -66,5 +71,5 @@ func unknownOutcomeReason(ctx context.Context, failure error) string {
 	if state, number := servercode.Read(failure); state == "" && number == 0 {
 		return ""
 	}
-	return serverUnknownOutcomePrefix + atlasFailureError(failure)
+	return serverUnknownOutcomePrefix + marks.Text(atlasFailureError(failure))
 }
