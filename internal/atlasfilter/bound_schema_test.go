@@ -56,6 +56,7 @@ type boundSchemaRow struct {
 	wantSchemas                int
 	folding                    catalog.NameFolding
 	everySchema, realmRelative bool
+	dev                        string
 }
 
 // TestExclude_NamesTheBoundSchema_HappyPath filters both sides of a comparison
@@ -81,6 +82,17 @@ func TestExclude_NamesTheBoundSchema_HappyPath(t *testing.T) {
 			name: "the table by type", selector: "shop_test[type=table]", declared: []string{"a", "shop_test"}, read: []string{"b"},
 			wantDeclared: "a", wantRead: "b", wantSchemas: 1,
 		},
+		{
+			name: "a glob over the name of the dev database", selector: "*_test", dev: "shop_test", wantSchemas: 1,
+			declared: []string{"a", "load_test"}, read: []string{"b", "unit_test"}, wantDeclared: "a", wantRead: "b",
+		},
+		{
+			name: "a glob over a folded name of the dev database", selector: "*_test", dev: "SHOP_test", folding: catalog.NameFoldingFolds, wantSchemas: 1,
+			declared: []string{"a"}, read: []string{"b", "unit_test"}, wantDeclared: "a", wantRead: "b",
+		},
+		{name: "the name of the dev database", selector: "shop_test", dev: "shop_test", declared: []string{"a"}, read: []string{"b"}},
+		{name: "a glob by type over the dev database", selector: "*_test[type=schema]", dev: "shop_test", declared: []string{"a"}, read: []string{"b"}},
+		{name: "a glob over every name in the dev database", selector: "shop*", dev: "shop_test", declared: []string{"a"}, read: []string{"b"}},
 		{name: "a name the server folds", selector: "SHOP_test", folding: catalog.NameFoldingFolds, declared: []string{"a"}, read: []string{"b"}},
 		{name: "a glob on a connection to every schema", selector: "*_test", everySchema: true, declared: []string{"a"}, read: []string{"b"}},
 		{name: "a glob that counts from the realm", selector: "*_test", realmRelative: true, declared: []string{"a"}, read: []string{"b"}},
@@ -92,7 +104,7 @@ func TestExclude_NamesTheBoundSchema_HappyPath(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			naming := atlasfilter.Naming{
 				DefaultSchema: "shop_test", Dialect: "mysql", NameFolding: test.folding,
-				EverySchema: test.everySchema, RealmRelative: test.realmRelative,
+				EverySchema: test.everySchema, RealmRelative: test.realmRelative, DevSchema: test.dev,
 			}
 
 			read := readNamed(test.read...)
@@ -183,6 +195,7 @@ func TestExcludeDeclared_NamesTheBoundSchema_FailurePath(t *testing.T) {
 		name     string
 		dialect  string
 		schema   string
+		dev      string
 		selector string
 		declared *schemamodel.Database
 		want     string
@@ -190,7 +203,11 @@ func TestExcludeDeclared_NamesTheBoundSchema_FailurePath(t *testing.T) {
 		{
 			name: "a pattern", dialect: "postgres", schema: "shop_test", selector: "*_test", declared: declaredNamed("b"),
 			want: `the exclude selector "*_test" matches "shop_test", the schema of the connection: ` +
-				`write "*_test[type=schema]" to leave out the schema, or "*_test[type=table]" to leave out tables in it`,
+				`write "*_test[type=schema]" to leave out the schema, or the type of the objects to leave out in it, such as "*_test[type=table]"`,
+		},
+		{
+			name: "a table with the name of the dev database", dialect: "mysql", schema: "users", dev: "users", selector: "users", declared: declaredNamed("users"),
+			want: `the exclude selector "users" names the dev database and a table in it: write "users[type=schema]" or "users[type=table]"`,
 		},
 		{
 			name: "a function with its schema", dialect: "postgres", schema: "users", selector: "users",
@@ -229,7 +246,7 @@ func TestExcludeDeclared_NamesTheBoundSchema_FailurePath(t *testing.T) {
 			c := qt.New(t)
 
 			_, _, err := atlasfilter.ExcludeGeneratedScopeReport(test.declared, atlasfilter.Scope{
-				Selections: selectext.None(), Exclude: []string{test.selector}, DefaultSchema: test.schema, Dialect: test.dialect,
+				Selections: selectext.None(), Exclude: []string{test.selector}, DefaultSchema: test.schema, Dialect: test.dialect, DevSchema: test.dev,
 			})
 
 			c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(test.want))

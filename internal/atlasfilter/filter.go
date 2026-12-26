@@ -185,6 +185,7 @@ func (p resourcePattern) leavesKindOut() bool {
 func newDatabaseExclusion(filters []resourcePattern, patternScope, defaultSchema string, words vocabulary, target databaseTarget) *exclusionState {
 	state := newExclusionState(filters, defaultSchema, words)
 	state.dialect = target.dialect
+	state.bound = target.bound
 	state.containerPatterns = containerPatterns{scope: patternScope, defaultSchema: defaultSchema}
 	state.foldSelectors(unquotedFold(target.dialect))
 	return state
@@ -526,6 +527,7 @@ func excludeGenerated(
 
 	state := newExclusionState(filters, defaultSchema, words)
 	state.dialect = dialect
+	state.bound = target.bound
 	state.fold = unquotedFold(dialect)
 	state.foldSelectors(state.fold)
 	state.liveKeys = liveKeys
@@ -1092,6 +1094,8 @@ type exclusionState struct {
 	// for `--exclude app`, so an object kept behind an excluded schema would
 	// still be planned for a DROP the selector was written to prevent.
 	excludedSchemas map[string]bool
+	// bound is the schema the connection is bound to.
+	bound boundSchema
 	// excludedSequences mirrors excludedTables for sequences, so a grant on a
 	// sequence a selector removed leaves with it instead of naming an object
 	// the filtered schema no longer holds.
@@ -2498,8 +2502,17 @@ func foldOutsideBrackets(selector string, fold identifier.Fold) string {
 }
 
 func (s *exclusionState) matchesAny(resourceTypes []string, names ...string) bool {
+	return s.matchesWhere(func(resourcePattern) bool { return true }, resourceTypes, names...)
+}
+
+// matchesWhere is [exclusionState.matchesAny] over the patterns that counts
+// accepts.
+func (s *exclusionState) matchesWhere(counts func(resourcePattern) bool, resourceTypes []string, names ...string) bool {
 	found := false
 	for i, pattern := range s.patterns {
+		if !counts(pattern) {
+			continue
+		}
 		for _, resourceType := range resourceTypes {
 			if pattern.matches(resourceType, names...) {
 				s.matched[i] = true
@@ -2537,7 +2550,8 @@ func (s *exclusionState) schemaExcluded(schema string) bool {
 	}
 	excluded, asked := s.excludedSchemas[name]
 	if !asked {
-		excluded = s.matches("schema", schemaNameCandidates(name)...)
+		excluded = s.matchesWhere(func(pattern resourcePattern) bool { return s.bound.meets(pattern, name) },
+			[]string{"schema"}, schemaNameCandidates(name)...)
 		s.excludedSchemas[name] = excluded
 	}
 	return excluded

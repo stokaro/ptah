@@ -139,6 +139,9 @@ type Scope struct {
 	// DefaultSchema for a realm run also stops the qualified spelling of an
 	// object in the connection's own schema from matching anything.
 	RealmRelativePatterns bool
+	// DevSchema is DefaultSchema where that is the name of the dev database, and
+	// empty otherwise. A pattern that matches it by chance names objects.
+	DevSchema string
 }
 
 // patternScopeSchema is the schema an exclude pattern's parts are counted

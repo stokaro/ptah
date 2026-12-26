@@ -23,18 +23,24 @@ import (
 // The answer depends on the selector, the connection and the objects of one state
 // alone. Each side of a comparison is filtered by itself, and a saved plan is
 // checked again with the database alone, so no meaning can depend on both sides.
-type boundSchema []string
+type boundSchema struct {
+	names []string
+	// dev is the one of names that is the dev database's. The user did not choose
+	// it for the objects, so a pattern such as *_test does not mean the database
+	// shop_test there. A literal name does.
+	dev string
+}
 
 // boundSchema returns the schema the connection is bound to.
 func (n Naming) boundSchema() boundSchema {
 	if n.RealmRelative || n.EverySchema || n.DefaultSchema == "" {
-		return nil
+		return boundSchema{}
 	}
-	return append(boundSchema{n.DefaultSchema}, n.OtherNames...)
+	return boundSchema{names: append([]string{n.DefaultSchema}, n.OtherNames...), dev: n.DevSchema}
 }
 
 func (s Scope) boundSchema() boundSchema {
-	return Naming{DefaultSchema: s.DefaultSchema, RealmRelative: s.RealmRelativePatterns}.boundSchema()
+	return Naming{DefaultSchema: s.DefaultSchema, RealmRelative: s.RealmRelativePatterns, DevSchema: s.DevSchema}.boundSchema()
 }
 
 // AmbiguousExcludeError refuses an exclude selector that can mean the connected
@@ -47,21 +53,28 @@ type AmbiguousExcludeError struct {
 	// Kind is the type of the object that has the name too, as a selector spells
 	// it. It is empty for a pattern, which is refused whatever the schema holds.
 	Kind string
+	// Dev reports that Schema is the dev database.
+	Dev bool
 }
 
 func (e *AmbiguousExcludeError) Error() string {
 	bySchema := fmt.Sprintf("%q", e.Selector+"[type=schema]")
 	if e.Kind == "" {
-		return fmt.Sprintf("the exclude selector %q matches %q, the schema of the connection: write %s to leave out the schema, or %q to leave out tables in it",
+		return fmt.Sprintf("the exclude selector %q matches %q, the schema of the connection: write %s to leave out the schema, "+
+			"or the type of the objects to leave out in it, such as %q",
 			e.Selector, e.Schema, bySchema, e.Selector+"[type=table]")
+	}
+	schema := "the schema of the connection"
+	if e.Dev {
+		schema = "the dev database"
 	}
 	kind := strings.ReplaceAll(e.Kind, "_", " ")
 	article := "a"
 	if strings.HasPrefix(kind, "e") {
 		article = "an"
 	}
-	return fmt.Sprintf("the exclude selector %q names the schema of the connection and %s %s in it: write %s or %q",
-		e.Selector, article, kind, bySchema, e.Selector+"[type="+e.Kind+"]")
+	return fmt.Sprintf("the exclude selector %q names %s and %s %s in it: write %s or %q",
+		e.Selector, schema, article, kind, bySchema, e.Selector+"[type="+e.Kind+"]")
 }
 
 // objectName is one object of a state, for [boundSchema.refuse].
@@ -78,16 +91,20 @@ type objectName struct {
 //     matches the qualified name of every object, so both meanings are one.
 func (b boundSchema) refuse(filters []resourcePattern, objects []objectName) error {
 	for _, pattern := range filters {
-		index := slices.IndexFunc(b, func(name string) bool { return pattern.matches("schema", schemaNameCandidates(name)...) })
+		index := slices.IndexFunc(b.names, func(name string) bool {
+			return b.meets(pattern, name) && pattern.matches("schema", schemaNameCandidates(name)...)
+		})
 		if index < 0 || len(pattern.types) > 0 || strings.HasSuffix(pattern.glob, "*") {
 			continue
 		}
-		if strings.ContainsAny(pattern.glob, `*?[\`) {
-			return &AmbiguousExcludeError{Selector: pattern.raw, Schema: b[index]}
+		refusal := &AmbiguousExcludeError{Selector: pattern.raw, Schema: b.names[index], Dev: b.names[index] == b.dev}
+		if pattern.open() {
+			return refusal
 		}
 		for _, object := range objects {
 			if (object.schema == "" || b.has(object.schema, pattern.folded)) && pattern.matches(object.kind, schemaNameCandidates(object.name)...) {
-				return &AmbiguousExcludeError{Selector: pattern.raw, Schema: b[index], Kind: object.kind}
+				refusal.Kind = object.kind
+				return refusal
 			}
 		}
 	}
@@ -97,9 +114,24 @@ func (b boundSchema) refuse(filters []resourcePattern, objects []objectName) err
 // has reports whether name is a name of the schema, as the target reads names;
 // see [resourcePattern.folded].
 func (b boundSchema) has(name string, folded bool) bool {
-	return slices.ContainsFunc(b, func(bound string) bool {
-		return bound == name || folded && mysqlname.Lowered(bound) == mysqlname.Lowered(name)
-	})
+	return slices.ContainsFunc(b.names, func(bound string) bool { return sameName(bound, name, folded) })
+}
+
+// meets reports whether pattern can mean the schema by name; see
+// [boundSchema.dev].
+func (b boundSchema) meets(pattern resourcePattern, name string) bool {
+	return b.dev == "" || !sameName(b.dev, name, pattern.folded) || len(pattern.types) > 0 || !pattern.open()
+}
+
+func sameName(a, b string, folded bool) bool {
+	return a == b || folded && mysqlname.Lowered(a) == mysqlname.Lowered(b)
+}
+
+// open reports whether the pattern stands for several names and does not cover
+// the qualified name of every object in a schema it matches, as one that ends in
+// a star does.
+func (p resourcePattern) open() bool {
+	return strings.ContainsAny(p.glob, `*?[\`) && !strings.HasSuffix(p.glob, "*")
 }
 
 // readObjects lists the objects of a read that a bare selector names.

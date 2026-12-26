@@ -864,6 +864,7 @@ func diffResolvedStates(
 		NameFolding:   diffNameFolding(fromState, toState),
 	}
 	scope.RealmRelativePatterns = realmRelative
+	scope.DevSchema = diffDevSchema(fromState, toState)
 	scope.Bindings, err = scopeBindings(ctx, opts.Runtime, dialect, prepared.identifiers, scope, generatedSide(fromState.Schema), databaseSide(fromState.DB),
 		generatedSide(toState.Schema), databaseSide(toState.DB))
 	if err != nil {
@@ -2327,6 +2328,22 @@ func diffPatternScope(dialect string, fromState, toState atlassource.State) (def
 	// relative to it -- which is what a run over two local files has always
 	// done.
 	return dialectDefaultSchema(dialect), false
+}
+
+// diffDevSchema is the default schema of [diffPatternScope] where it is the name
+// of the dev database: a document or a directory was created there, and the side
+// that pins the default is no database of the user's.
+func diffDevSchema(fromState, toState atlassource.State) string {
+	for _, state := range []atlassource.State{fromState, toState} {
+		if state.DefaultSchema == "" {
+			continue
+		}
+		if state.Kind == atlassource.KindDatabase {
+			return ""
+		}
+		return state.DefaultSchema
+	}
+	return ""
 }
 
 // validateClickHouseRBAC applies the ClickHouse role and grant refusals to a
