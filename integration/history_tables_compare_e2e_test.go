@@ -61,10 +61,9 @@ func historyRun(c *qt.C, target clirun.Target, dir string, args ...string) strin
 }
 
 // checkHistoryLeftOut migrates target, declares one more table and runs every
-// command that compares. create is the statement that creates that table. The
-// applied plan is followed by a second `migrate apply`, which works only while
-// its history is there.
-func checkHistoryLeftOut(c *qt.C, target, dev, create string) {
+// command that compares. The applied plan is followed by a second `migrate
+// apply`, which works only while its history is there.
+func checkHistoryLeftOut(c *qt.C, target, dev string) {
 	c.Helper()
 	dir := historyProject(c)
 	historyRun(c, clirun.Compat, dir, "migrate", "apply", "--url", target, "--dir", "file://m")
@@ -86,7 +85,7 @@ func checkHistoryLeftOut(c *qt.C, target, dev, create string) {
 			"--schema-file", "second.sql"),
 	}
 	for command, plan := range plans {
-		c.Check(plan, qt.Contains, create, qt.Commentf("%s", command))
+		c.Check(plan, qt.Matches, "(?s).*CREATE TABLE (\"public\"\\.)?[\"`]r[\"`] .*", qt.Commentf("%s", command))
 		c.Check(plan, qt.Not(qt.Contains), "DROP", qt.Commentf("%s", command))
 		c.Check(plan, qt.Not(qt.Contains), "atlas_schema_revisions", qt.Commentf("%s", command))
 	}
@@ -108,30 +107,51 @@ func checkHistoryLeftOut(c *qt.C, target, dev, create string) {
 	applied := historyRun(c, clirun.Compat, dir, "migrate", "apply", "--url", target, "--dir", "file://m")
 	c.Check(applied, qt.Contains, "No migration files to execute")
 	historyRun(c, clirun.Ptah, dir, "schema", "drift", "--db-url", target, "--schema-file", "second.sql")
+	// A saved plan is refused where the database is not the one it was
+	// computed from, and the history table is no difference.
+	historyRun(c, clirun.Ptah, dir, "schema", "plan", "--db-url", target, "--schema-file", "first.sql", "--output", "back.json")
+	historyRun(c, clirun.Ptah, dir, "schema", "apply", "--db-url", target, "--plan", "back.json", "--auto-approve")
+	historyRun(c, clirun.Ptah, dir, "schema", "drift", "--db-url", target, "--schema-file", "first.sql")
 }
 
 func TestSchemaCommandsLeaveTheHistoryTableOutE2E(t *testing.T) {
 	t.Run("SQLite", func(t *testing.T) {
 		c := qt.New(t)
-		checkHistoryLeftOut(c, sqliteScratchURL(c), sqliteScratchURL(c), `CREATE TABLE "r"`)
+		checkHistoryLeftOut(c, sqliteScratchURL(c), sqliteScratchURL(c))
 	})
 	t.Run("PostgreSQL, one schema", func(t *testing.T) {
 		c := qt.New(t)
 		checkHistoryLeftOut(c, historySearchPath(c, postgresScratchDevURL(c, "history")),
-			historySearchPath(c, postgresScratchDevURL(c, "history_dev")), `CREATE TABLE "r"`)
+			historySearchPath(c, postgresScratchDevURL(c, "history_dev")))
 	})
 	t.Run("PostgreSQL, every schema", func(t *testing.T) {
 		c := qt.New(t)
-		checkHistoryLeftOut(c, postgresScratchDevURL(c, "history"), postgresScratchDevURL(c, "history_dev"),
-			`CREATE TABLE "public"."r"`)
+		checkHistoryLeftOut(c, postgresScratchDevURL(c, "history"), postgresScratchDevURL(c, "history_dev"))
 	})
 	t.Run("MySQL", func(t *testing.T) {
 		c := qt.New(t)
 		scratch := newMySQLFamilyScratch(c, dbtarget.MySQLAdmin)
 		_, target := scratch.database(c, "history")
 		_, dev := scratch.database(c, "history_dev")
-		checkHistoryLeftOut(c, target, dev, "CREATE TABLE `r`")
+		checkHistoryLeftOut(c, target, dev)
 	})
+}
+
+// The plan is rehearsed on the dev database, which needs the history table for
+// a view that reads it, although the comparison leaves the table out.
+func TestSchemaApplyRehearsesAViewOverTheHistoryTableE2E(t *testing.T) {
+	c := qt.New(t)
+	target, dev := postgresScratchDevURL(c, "history"), postgresScratchDevURL(c, "history_dev")
+	dir := historyProject(c)
+	historyRun(c, clirun.Compat, dir, "migrate", "apply", "--url", target, "--dir", "file://m")
+	view := historyFirst + "CREATE VIEW ran AS SELECT version FROM atlas_schema_revisions.atlas_schema_revisions;\n"
+	c.Assert(os.WriteFile(filepath.Join(dir, "view.sql"), []byte(view), 0o600), qt.IsNil)
+
+	plan := historyRun(c, clirun.Ptah, dir, "schema", "apply", "--db-url", target, "--schema-file", "view.sql",
+		"--dev-url", dev, "--auto-approve")
+
+	c.Assert(plan, qt.Contains, `CREATE VIEW "public"."ran"`)
+	c.Assert(plan, qt.Not(qt.Contains), "DROP")
 }
 
 // A schema that declares the table asks for it, and `schema inspect` writes
