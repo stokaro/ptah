@@ -86,6 +86,33 @@ func TestInferenceEmbedsASourceRowAsASetOfChunksE2E(t *testing.T) {
 	c.Assert(verified, qt.Not(qt.Contains), "hold rows their chunk set does not declare")
 }
 
+// TestInferenceStoresEveryChunkAcrossRequestsE2E sends two texts per request,
+// so every article's chunks span several requests. The target takes the second
+// part of a set for work it already stored, so a set written in two
+// transactions keeps its first part only, and verification reads the prefix as
+// a whole set. The control stores the same corpus with one request.
+func TestInferenceStoresEveryChunkAcrossRequestsE2E(t *testing.T) {
+	dbURL := dbtarget.URL(t, dbtarget.TimescaleDB)
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	endpoint := httptest.NewServer(http.HandlerFunc(embeddingsHandler(c)))
+	defer endpoint.Close()
+
+	stored := make(map[string][]int, 2)
+	for _, inputs := range []string{"32", "2"} {
+		db, dbName := freshChunkableDatabase(c, ctx, dbURL, "ptah_chunked_requests_"+inputs)
+		spec := writeCLISpecChunking(c, endpoint.URL, chunkedTargetTable, chunkBound, chunkOverlap)
+		runInference(c, ctx, "prepare", "--spec", spec, "--db-url", dbName, "--run-id", "requests")
+		runInference(c, ctx, "backfill", "--spec", spec, "--db-url", dbName, "--run-id", "requests", "--batch-inputs", inputs)
+		stored[inputs] = []int{chunksOfKey(c, ctx, db, 1), chunksOfKey(c, ctx, db, 2), chunksOfKey(c, ctx, db, 3)}
+		c.Assert(malformedSetsIn(c, ctx, db), qt.HasLen, 0)
+	}
+
+	c.Assert(stored["32"][0] > 2, qt.IsTrue, qt.Commentf("article 1 holds %d chunks, so no request was crossed", stored["32"][0]))
+	c.Assert(stored["2"], qt.DeepEquals, stored["32"])
+}
+
 // TestInferenceAShorterRowLosesItsSurplusChunksE2E is the set write's other
 // half, and the one no coverage assertion reaches.
 //

@@ -108,8 +108,11 @@ type DataDiff struct {
 //     the columns present in the desired row (the managed columns) are compared,
 //     so columns that exist only in the live row never trigger an update.
 //
-// If two rows on the same side share a composite key, the later one in input
-// order wins; keys should be chosen so this does not occur.
+// Two desired rows that share a composite key are an error naming both by their
+// position in desired, counted from 1, because only one of them could be
+// written. If two live rows
+// share one, the later one in input order wins; keys should be chosen so this
+// does not occur.
 func Compute(schema, table string, keys []string, desired, live []Row) (*DataDiff, error) {
 	return ComputeWithOptions(schema, table, keys, desired, live, ComputeOptions{})
 }
@@ -189,17 +192,31 @@ func wallClockDateTimeType(declaredType string) bool {
 }
 
 // indexByKey builds a map from composite-key string to row. side ("desired" or
-// "live") is used only to make missing-key errors point at the offending input.
+// "live") makes missing-key errors point at the offending input. Two desired
+// rows of one key are an error: only one of them can be written, and either
+// choice would drop the values of the other in silence.
 func indexByKey(keys []string, rows []Row, side string, comparison columnComparison) (map[string]Row, error) {
 	out := make(map[string]Row, len(rows))
 	for i, row := range rows {
 		k, err := keyString(keys, row, comparison)
 		if err != nil {
-			return nil, fmt.Errorf("datadiff: %s row %d: %w", side, i, err)
+			return nil, fmt.Errorf("datadiff: %s row %d: %w", side, i+1, err)
+		}
+		if _, seen := out[k]; seen && side == "desired" {
+			return nil, fmt.Errorf("datadiff: two desired rows declare the key %s", describeKey(keys, row))
 		}
 		out[k] = row
 	}
 	return out, nil
+}
+
+// describeKey writes the key of row for a reader.
+func describeKey(keys []string, row Row) string {
+	values := make([]string, 0, len(keys))
+	for _, key := range keys {
+		values = append(values, fmt.Sprintf("%s=%v", key, row[key]))
+	}
+	return strings.Join(values, ", ")
 }
 
 // keyString builds a collision-free composite key from the key columns of row.

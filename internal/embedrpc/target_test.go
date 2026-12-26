@@ -173,7 +173,7 @@ func TestTarget_RefusesABatchThatDoesNotFitOneMessage(t *testing.T) {
 
 	err := committed(c, store, spec, checkpoint(spec, 3), writes...)
 
-	c.Assert(err, qt.ErrorMatches, `commit a batch of run run-1: the batch is \d+ bytes, more than the 4194304 bytes one message to the provider carries; commit fewer rows per batch`)
+	c.Assert(err, qt.ErrorMatches, `commit a batch of run run-1: the batch is \d+ bytes, more than the 4194304 bytes one message to the provider carries; commit fewer rows per batch, or cut the text of a long row into fewer, larger chunks`)
 	c.Assert(store.commits, qt.HasLen, 0)
 }
 

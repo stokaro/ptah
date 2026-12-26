@@ -10,18 +10,21 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/internal/dbreset"
 	"ptah.run/internal/dbschema/sqlite"
 )
 
 // rebuildStatements is the create-copy-drop-rename sequence SQLite's own ALTER
-// TABLE procedure prescribes, which is what the planner emits between the
-// foreign-key pragmas.
+// TABLE procedure prescribes, between the foreign-key pragmas the planner
+// emits around it.
 func rebuildStatements(copyPredicate string) []string {
 	return []string{
+		`PRAGMA foreign_keys = off`,
 		`CREATE TABLE "__rebuild_t" ("id" INTEGER PRIMARY KEY, "a" TEXT NOT NULL)`,
 		`INSERT INTO "__rebuild_t" ("id", "a") SELECT "id", "a" FROM "t"` + copyPredicate,
 		`DROP TABLE "t"`,
 		`ALTER TABLE "__rebuild_t" RENAME TO "t"`,
+		`PRAGMA foreign_keys = on`,
 	}
 }
 
@@ -135,7 +138,7 @@ func TestRebuildTransactionRefusesToOrphanARow(t *testing.T) {
 
 	err := tx.Commit()
 	c.Assert(err, qt.IsNotNil)
-	c.Assert(err.Error(), qt.Contains, "sqlite: rebuild leaves rows that violate a foreign key: 1 row(s) of c violate the foreign key to t")
+	c.Assert(err.Error(), qt.Contains, "sqlite: the transaction leaves rows that violate a foreign key: 1 row(s) of c violate the foreign key to t")
 
 	// The refusal rolled the rebuild back rather than leaving it half-applied.
 	c.Assert(scalar(t, db, `SELECT count(*) FROM t`), qt.Equals, "1")
@@ -264,4 +267,136 @@ func TestRebuildTransactionRestoresTheRenameSettingOnTheConnection(t *testing.T)
 			c.Assert(legacy, qt.Equals, 0)
 		})
 	}
+}
+
+// bracketedRebuild is a rebuild of t as the planner writes it, between the
+// pragmas that turn foreign keys off and on again.
+func bracketedRebuild() []string {
+	statements := append([]string{"PRAGMA foreign_keys = off"}, rebuildStatements("")...)
+	return append(statements, "PRAGMA foreign_keys = on")
+}
+
+// seedCascadingTable is seedReferencedTable with a reference whose rows go
+// with the parent's.
+func seedCascadingTable(t *testing.T, db *sql.DB) {
+	t.Helper()
+	execSQL(t, db, `CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)`)
+	execSQL(t, db, `CREATE TABLE c (id INTEGER PRIMARY KEY, t_id INTEGER REFERENCES t(id) ON DELETE CASCADE)`)
+	execSQL(t, db, `INSERT INTO t (id, a) VALUES (1, 'x')`)
+	execSQL(t, db, `INSERT INTO c (id, t_id) VALUES (1, 1)`)
+}
+
+// TestTransactionHonorsALeadingForeignKeysPragma runs a planned rebuild through
+// BeginTransaction, the call an embedder makes. SQLite ignores the pragma
+// inside a transaction, so without the transaction begun again the DROP
+// deletes the rows of c and the commit succeeds.
+func TestTransactionHonorsALeadingForeignKeysPragma(t *testing.T) {
+	c := qt.New(t)
+	db := openRebuildDB(t)
+	seedCascadingTable(t, db)
+	tx, err := sqlite.NewSQLiteWriter(db, "").BeginTransaction(boundedContext(t))
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { _ = tx.Rollback() })
+
+	c.Assert(executeAll(t, tx, bracketedRebuild()), qt.IsNil)
+	c.Assert(tx.Commit(), qt.IsNil)
+
+	c.Assert(scalar(t, db, `SELECT count(*) FROM c`), qt.Equals, "1")
+	c.Assert(scalar(t, db, `SELECT sql FROM sqlite_master WHERE name = 't'`), qt.Contains, "NOT NULL")
+	c.Assert(scalar(t, db, `PRAGMA foreign_keys`), qt.Equals, "1")
+}
+
+// TestTransactionRefusesALateForeignKeysPragma refuses the pragma where the
+// transaction already ran a statement: it can no longer be begun again, and
+// going on would run the rebuild with foreign keys on.
+func TestTransactionRefusesALateForeignKeysPragma(t *testing.T) {
+	c := qt.New(t)
+	db := openRebuildDB(t)
+	seedCascadingTable(t, db)
+	tx, err := sqlite.NewSQLiteWriter(db, "").BeginTransaction(boundedContext(t))
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	c.Assert(tx.ExecuteSQL(boundedContext(t), `UPDATE t SET a = 'y'`), qt.IsNil)
+
+	err = tx.ExecuteSQL(boundedContext(t), `PRAGMA foreign_keys = off`)
+
+	c.Assert(err, qt.ErrorMatches, `sqlite: PRAGMA foreign_keys = off has no effect inside a transaction, and foreign keys are enforced in this one: .*`)
+	c.Assert(tx.Rollback(), qt.IsNil)
+	c.Assert(scalar(t, db, `SELECT count(*) FROM c`), qt.Equals, "1")
+	c.Assert(scalar(t, db, `SELECT a FROM t`), qt.Equals, "x")
+}
+
+// TestTransactionTakesALateForeignKeysPragmaThatChangesNothing lets the pragma
+// through where the connection does not enforce foreign keys.
+func TestTransactionTakesALateForeignKeysPragmaThatChangesNothing(t *testing.T) {
+	c := qt.New(t)
+	db := openRebuildDB(t)
+	db.SetMaxOpenConns(1)
+	seedCascadingTable(t, db)
+	execSQL(t, db, `PRAGMA foreign_keys = 0`)
+	tx, err := sqlite.NewSQLiteWriter(db, "").BeginTransaction(boundedContext(t))
+	c.Assert(err, qt.IsNil)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	c.Assert(tx.ExecuteSQL(boundedContext(t), `UPDATE t SET a = 'y'`), qt.IsNil)
+
+	c.Assert(executeAll(t, tx, bracketedRebuild()), qt.IsNil)
+	c.Assert(tx.Commit(), qt.IsNil)
+
+	c.Assert(scalar(t, db, `SELECT count(*) FROM c`), qt.Equals, "1")
+	c.Assert(scalar(t, db, `SELECT a FROM t`), qt.Equals, "y")
+	c.Assert(scalar(t, db, `PRAGMA foreign_keys`), qt.Equals, "0")
+}
+
+// TestExecuteCleanup_HappyPath drops a parent before its child and keeps the
+// rows of the table that is not dropped.
+func TestExecuteCleanup_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	db := openRebuildDB(t)
+	seedCascadingTable(t, db)
+	execSQL(t, db, `CREATE TABLE z (id INTEGER PRIMARY KEY, t_id INTEGER REFERENCES t(id))`)
+	execSQL(t, db, `INSERT INTO z (id, t_id) VALUES (1, 1)`)
+
+	err := sqlite.NewSQLiteWriter(db, "").ExecuteCleanup(boundedContext(t), []string{`DROP TABLE IF EXISTS "t"`, `DROP TABLE IF EXISTS "z"`})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(scalar(t, db, `SELECT group_concat(name) FROM sqlite_master WHERE type = 'table'`), qt.Equals, "c")
+	c.Assert(scalar(t, db, `SELECT count(*) FROM c`), qt.Equals, "1")
+	c.Assert(scalar(t, db, `PRAGMA foreign_keys`), qt.Equals, "1")
+}
+
+// TestExecuteCleanup_FailurePath leaves the database as it was when a drop
+// fails.
+func TestExecuteCleanup_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	db := openRebuildDB(t)
+	seedCascadingTable(t, db)
+
+	err := sqlite.NewSQLiteWriter(db, "").ExecuteCleanup(boundedContext(t), []string{`DROP TABLE "c"`, `DROP TABLE "missing"`})
+
+	c.Assert(err, qt.ErrorMatches, `(?s)sqlite: clean up: .*no such table: missing.*`)
+	c.Assert(scalar(t, db, `SELECT count(*) FROM c`), qt.Equals, "1")
+	c.Assert(scalar(t, db, `PRAGMA foreign_keys`), qt.Equals, "1")
+}
+
+// TestCleanupReferences lists the kept tables that reference a dropped one,
+// under SQLite's case rules, and leaves out a dropped child and a table that
+// references itself.
+func TestCleanupReferences(t *testing.T) {
+	c := qt.New(t)
+	db := openRebuildDB(t)
+	seedCascadingTable(t, db)
+	execSQL(t, db, `CREATE TABLE d (id INTEGER PRIMARY KEY, t_id INTEGER REFERENCES T(id), up INTEGER REFERENCES d(id))`)
+	execSQL(t, db, `CREATE TABLE free (id INTEGER PRIMARY KEY)`)
+	writer := sqlite.NewSQLiteWriter(db, "")
+
+	kept, err := writer.CleanupReferences(boundedContext(t), db, []string{"t", "free"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(kept, qt.DeepEquals, []dbreset.Dependent{
+		{Source: "t", Kind: "table", Name: "c"},
+		{Source: "T", Kind: "table", Name: "d"},
+	})
+
+	none, err := writer.CleanupReferences(boundedContext(t), db, []string{"t", "c", "d"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(none, qt.HasLen, 0)
 }
