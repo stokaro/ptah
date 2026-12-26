@@ -155,7 +155,7 @@ func (r *Reader) readDomains(ctx context.Context, db *catalog.Database) error {
 		domain := &oratype.ObservedDomain{
 			BaseType: baseType,
 			NotNull:  strings.EqualFold(strings.TrimSpace(column.nullable), "N"),
-			Default:  strings.TrimSpace(column.def.String),
+			Default:  strings.TrimSpace(r.localExpression(column.def.String)),
 			Check:    joinDomainChecks(declaredDomainChecks(checks[name], column.name)),
 		}
 		object, err := oratype.ObservedObject(ref, domain)
@@ -382,14 +382,17 @@ func notNullRestatement(expression, columnName string) bool {
 	return folded == fmt.Sprintf(`"%s" IS NOT NULL`, strings.ToUpper(columnName))
 }
 
-// joinDomainChecks renders the constraint set the way a declaration writes it.
+// joinDomainChecks is the one condition that holds where every check of a
+// domain does. Each condition keeps its own parentheses beside another, since
+// AND binds tighter than an OR inside one of them. A single condition is
+// written as it is.
 func joinDomainChecks(checks []domainCheck) string {
-	if len(checks) == 0 {
-		return ""
+	if len(checks) == 1 {
+		return checks[0].Expression
 	}
 	expressions := make([]string, 0, len(checks))
 	for _, check := range checks {
-		expressions = append(expressions, check.Expression)
+		expressions = append(expressions, "("+check.Expression+")")
 	}
 	return strings.Join(expressions, " AND ")
 }
