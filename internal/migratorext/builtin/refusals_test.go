@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -44,7 +45,11 @@ func (s session) QueryRowContext(ctx context.Context, query string, args ...any)
 func ranNothing(c *qt.C, dialect, statement string, rows [][]driver.Value, err error) bool {
 	c.Helper()
 	db := dbtest.OpenOneConnection(c, func(string, []driver.NamedValue) (dbtest.QueryResult, error) {
-		return dbtest.QueryResult{Columns: []string{"answer"}, Rows: rows}, nil
+		columns := []string{"answer", "count"}
+		for _, row := range rows {
+			columns = columns[:len(row)]
+		}
+		return dbtest.QueryResult{Columns: columns, Rows: rows}, nil
 	})
 	return builtin.Lookup(dialect).Refusals.RanNothing(c.Context(), session{db.SQL},
 		migratorext.FailedStatement{Text: statement, Tokens: significant(dialect, statement), Err: err})
@@ -65,7 +70,7 @@ func tsqlError(answers ...mssql.Error) error {
 // A server that refuses a call for its text, for a name in it or for a missing
 // privilege runs nothing of it.
 func TestRefusals_RefusedStatement(t *testing.T) {
-	database := [][]driver.Value{{"app"}}
+	database := [][]driver.Value{{"app", int64(1)}}
 	tests := []struct {
 		name      string
 		dialect   string
@@ -122,7 +127,7 @@ func TestRefusals_RefusedStatement(t *testing.T) {
 			err: &mysqldriver.MySQLError{Number: 1318, Message: "Incorrect number of arguments for PROCEDURE app.p; expected 1, got 0"},
 		},
 		{
-			name: "a missing privilege", dialect: "mysql", statement: "CALL p(1)", rows: database,
+			name: "a missing privilege", dialect: "mysql", statement: "CALL p(1)", rows: [][]driver.Value{{"app", int64(0)}},
 			err: &mysqldriver.MySQLError{Number: 1370, Message: "execute command denied to user 'low'@'%' for routine 'app.p'"},
 		},
 		{
@@ -186,6 +191,10 @@ func TestRefusals_RefusedStatement(t *testing.T) {
 			name: "a block that does not compile", dialect: "oracle", statement: "BEGIN p(1); END;",
 			err: &network.OracleError{ErrCode: 6550, ErrMsg: "ORA-06550: line 1, column 7:\nPLS-00201: identifier 'P' must be declared"},
 		},
+		{
+			name: "a value that is not a number", dialect: "oracle", statement: "CALL app.p(-1, 'x');",
+			err: &network.OracleError{ErrCode: 1722, ErrMsg: "ORA-01722: invalid number"},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
@@ -197,7 +206,7 @@ func TestRefusals_RefusedStatement(t *testing.T) {
 
 // An error that can also come from inside a procedure proves nothing.
 func TestRefusals_FailureInside(t *testing.T) {
-	database := [][]driver.Value{{"app"}}
+	database := [][]driver.Value{{"app", int64(1)}}
 	tests := []struct {
 		name      string
 		dialect   string
@@ -251,8 +260,24 @@ func TestRefusals_FailureInside(t *testing.T) {
 			err: &mysqldriver.MySQLError{Number: 1305, Message: "PROCEDURE other.p does not exist"},
 		},
 		{
-			name: "no selected database", dialect: "mysql", statement: "CALL p(1)", rows: [][]driver.Value{{nil}},
+			name: "no selected database", dialect: "mysql", statement: "CALL p(1)", rows: [][]driver.Value{{nil, int64(0)}},
 			err: &mysqldriver.MySQLError{Number: 1305, Message: "PROCEDURE app.p does not exist"},
+		},
+		{
+			name: "another number of arguments of a function of the same name", dialect: "mysql", statement: "CALL p(1)", rows: database,
+			err: &mysqldriver.MySQLError{Number: 1318, Message: "Incorrect number of arguments for FUNCTION app.p; expected 0, got 1"},
+		},
+		{
+			name: "a missing privilege in a procedure the account sees", dialect: "mysql", statement: "CALL p(1)", rows: database,
+			err: &mysqldriver.MySQLError{Number: 1370, Message: "execute command denied to user 'low'@'%' for routine 'app.p'"},
+		},
+		{
+			name: "a syntax error of a call with an empty server comment", dialect: "mysql", statement: "CALL p(1) /*! */;", rows: database,
+			err: &mysqldriver.MySQLError{Number: 1064, Message: "You have an error in your SQL syntax"},
+		},
+		{
+			name: "a syntax error of a call that a server comment names", dialect: "mariadb", statement: "CALL /*M!50000 p */ (1);", rows: database,
+			err: &mysqldriver.MySQLError{Number: 1064, Message: "You have an error in your SQL syntax"},
 		},
 		{
 			name: "a syntax error of a complete call", dialect: "mysql", statement: "CALL p(1)", rows: database,
@@ -331,6 +356,26 @@ func TestRefusals_FailureInside(t *testing.T) {
 		{
 			name: "a missing procedure that a block calls", dialect: "oracle", statement: "BEGIN run_text(1); END;",
 			err: &network.OracleError{ErrCode: 6576, ErrMsg: "ORA-06576: not a valid function or procedure name\nORA-06512: at line 1"},
+		},
+		{
+			name: "a value that a function computes", dialect: "oracle", statement: "CALL p(f());",
+			err: &network.OracleError{ErrCode: 1722, ErrMsg: "ORA-01722: invalid number"},
+		},
+		{
+			name: "a value that a function without parentheses computes", dialect: "oracle", statement: "CALL p(1, f)",
+			err: &network.OracleError{ErrCode: 1722, ErrMsg: "ORA-01722: invalid number"},
+		},
+		{
+			name: "a value of an argument the CALL leaves out of the text", dialect: "oracle", statement: "CALL p",
+			err: &network.OracleError{ErrCode: 1722, ErrMsg: "ORA-01722: invalid number"},
+		},
+		{
+			name: "a value that a quoted function computes", dialect: "oracle", statement: `CALL p("f")`,
+			err: &network.OracleError{ErrCode: 1722, ErrMsg: "ORA-01722: invalid number"},
+		},
+		{
+			name: "a text with no room for the line that ran", dialect: "oracle", statement: "CALL run_text(20)",
+			err: &network.OracleError{ErrCode: 6550, ErrMsg: strings.Repeat("ORA-06550: line 1, column 7:\n", 72)},
 		},
 		{
 			name: "a missing table", dialect: "oracle", statement: "BEGIN run_text(1); END;",

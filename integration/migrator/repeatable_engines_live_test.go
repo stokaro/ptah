@@ -273,7 +273,7 @@ func oracleScratchAccountURL(c *qt.C, adminEngine dbtarget.Engine, prefix string
 	for _, statement := range []string{
 		"CREATE USER " + account + " IDENTIFIED BY ptah_password",
 		"ALTER USER " + account + " QUOTA UNLIMITED ON USERS",
-		"GRANT CREATE SESSION, CREATE TABLE, CREATE TRIGGER, CREATE VIEW TO " + account,
+		"GRANT CREATE SESSION, CREATE TABLE, CREATE TRIGGER, CREATE VIEW, CREATE PROCEDURE TO " + account,
 	} {
 		_, err := admin.ExecContext(context.Background(), statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("statement: %s", statement))

@@ -52,6 +52,7 @@ var procedureFixture = map[string][]string{
 	},
 	"oracle": {
 		"CREATE TABLE ledger (amount INTEGER)",
+		"CREATE PROCEDURE load_rows(a INTEGER) AS BEGIN INSERT INTO ledger VALUES (a); COMMIT; END;",
 	},
 }
 
@@ -106,6 +107,7 @@ func TestMigrateUpRetriesARefusedCallLive(t *testing.T) {
 			statement: "INSERT INTO ledger EXEC ten_rows;", corrected: "INSERT INTO ledger EXEC('SELECT 10');",
 		},
 		{name: "a missing procedure", engine: repeatableOracle, statement: "CALL load_row(10);", corrected: "INSERT INTO ledger VALUES (10);"},
+		{name: "a value of another type", engine: repeatableOracle, statement: "CALL load_rows('x');", corrected: "CALL load_rows('10');"},
 		{
 			name: "a block that does not compile", engine: repeatableOracle,
 			statement: "BEGIN\n  INSERT INTO ledger VALUES (10);\n  EXECUTE IMMEDIATE 'CREATE TABLE made (id INTEGER)';\n  load_row(10);\nEND;\n/",
@@ -245,6 +247,13 @@ func TestMigrateUpRetriesACallWithoutPermissionLive(t *testing.T) {
 	}
 }
 
+// sameNameRoutines are a procedure and the function of the same name that it
+// calls with an argument too many.
+var sameNameRoutines = []string{
+	"CREATE FUNCTION outer_rows() RETURNS INTEGER DETERMINISTIC NO SQL RETURN 1",
+	"CREATE PROCEDURE outer_rows() BEGIN DECLARE got INTEGER; INSERT INTO ledger VALUES (10); SET got = outer_rows(1); END",
+}
+
 // The same answer from inside the procedure says nothing about the statements
 // the procedure ran before it, so a retry does not repeat the call.
 func TestMigrateUpDoesNotRepeatACallThatFailedInsideLive(t *testing.T) {
@@ -286,6 +295,26 @@ func TestMigrateUpDoesNotRepeatACallThatFailedInsideLive(t *testing.T) {
 		{
 			name: "too few arguments", engine: repeatableMySQL,
 			setup:     []string{"CREATE PROCEDURE outer_rows() BEGIN INSERT INTO ledger VALUES (10); CALL load_rows(); END"},
+			statement: "CALL outer_rows();",
+		},
+		{
+			name: "a syntax error after a server comment", engine: repeatableMySQL,
+			setup:     []string{"CREATE PROCEDURE outer_rows() BEGIN INSERT INTO ledger VALUES (10); PREPARE s FROM 'SELEC 1'; END"},
+			statement: "CALL outer_rows() /*! */;",
+		},
+		{
+			name: "a syntax error in a procedure that a server comment names", engine: repeatableMariaDB,
+			setup:     []string{"CREATE PROCEDURE outer_rows() BEGIN INSERT INTO ledger VALUES (10); PREPARE s FROM 'SELEC 1'; END"},
+			statement: "CALL /*!50000 outer_rows */ ();",
+		},
+		{
+			name: "another number of arguments of a function of the same name", engine: repeatableMySQL,
+			setup:     sameNameRoutines,
+			statement: "CALL outer_rows();",
+		},
+		{
+			name: "another number of arguments of a function of the same name", engine: repeatableMariaDB,
+			setup:     sameNameRoutines,
 			statement: "CALL outer_rows();",
 		},
 		{
@@ -354,6 +383,24 @@ func TestMigrateUpDoesNotRepeatACallThatFailedInsideLive(t *testing.T) {
 			statement: "BEGIN\n  INSERT INTO ledger VALUES (10);\n  EXECUTE IMMEDIATE 'CREATE TABLE made (id INTEGER)';\n  EXECUTE IMMEDIATE 'CALL load_row(1)';\nEND;\n/",
 		},
 		{
+			name: "dynamic SQL with long errors", engine: repeatableOracle,
+			setup: []string{
+				"CREATE PROCEDURE outer_rows(n INTEGER, width INTEGER) AS body VARCHAR2(32000) := 'BEGIN '; BEGIN " +
+					"INSERT INTO ledger VALUES (10); COMMIT; FOR i IN 1..n LOOP " +
+					"body := body || 'missing' || RPAD('_', width, 'x') || i || '(1); '; END LOOP; EXECUTE IMMEDIATE body || 'END;'; END;",
+			},
+			statement: "CALL outer_rows(20, 80);",
+		},
+		{
+			name: "a value that a function computes", engine: repeatableOracle,
+			setup: []string{
+				"CREATE FUNCTION ten RETURN VARCHAR2 AS PRAGMA AUTONOMOUS_TRANSACTION; " +
+					"BEGIN INSERT INTO ledger VALUES (10); COMMIT; RETURN 'x'; END;",
+				"CREATE PROCEDURE outer_rows(a NUMBER) AS BEGIN NULL; END;",
+			},
+			statement: "CALL outer_rows(ten());",
+		},
+		{
 			name: "a table that exists", engine: repeatableOracle,
 			statement: "BEGIN\n  INSERT INTO ledger VALUES (10);\n  EXECUTE IMMEDIATE 'CREATE TABLE ledger (amount INTEGER)';\nEND;\n/",
 		},
@@ -416,6 +463,42 @@ func TestMigrateUpDoesNotRepeatACallDeniedInsideLive(t *testing.T) {
 	}
 }
 
+// The same holds where the procedure calls a function of its own name: the
+// refusal does not say which of the two it is about.
+func TestMigrateUpDoesNotRepeatACallOfADeniedFunctionLive(t *testing.T) {
+	for _, engine := range []repeatableEngine{repeatableMySQL, repeatableMariaDB} {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			r := newRepeatableEngineTarget(c, t, engine)
+			id := strconv.FormatInt(time.Now().UnixNano(), 36)
+			user, password, db := "ptah_rt_caller_"+id, "Load_Rows_"+id, r.conn.Info().Schema
+			r.exec(c, "CREATE TABLE ledger (amount INTEGER)",
+				"CREATE FUNCTION outer_rows() RETURNS INTEGER DETERMINISTIC NO SQL RETURN 1",
+				"CREATE PROCEDURE outer_rows() SQL SECURITY INVOKER "+
+					"BEGIN DECLARE got INTEGER; INSERT INTO ledger VALUES (10); SET got = outer_rows(); END",
+				"CREATE USER '"+user+"'@'%' IDENTIFIED BY '"+password+"'",
+				"GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX ON "+db+".* TO '"+user+"'@'%'",
+				"GRANT EXECUTE ON PROCEDURE "+db+".outer_rows TO '"+user+"'@'%'")
+			c.Cleanup(func() {
+				_, err := r.conn.ExecContext(context.Background(), "DROP USER '"+user+"'@'%'")
+				c.Check(err, qt.IsNil)
+			})
+			caller := &repeatableEngineTarget{
+				engine: r.engine,
+				url:    regexp.MustCompile(`://[^@]*@`).ReplaceAllString(r.url, "://"+user+":"+password+"@"),
+			}
+			up := caller.migrator(c, fileWith("CALL outer_rows();"))
+			c.Assert(up.MigrateUp(c.Context()), qt.ErrorMatches, `(?s).*execute command denied .* for routine .*`)
+			c.Assert(r.ledgerTotal(c), qt.Equals, int64(11))
+
+			err := up.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
+
+			c.Assert(err, qt.ErrorMatches, `(?s).*statement 2 can commit part of its work before it fails, .*`)
+			c.Assert(r.ledgerTotal(c), qt.Equals, int64(11))
+		})
+	}
+}
+
 // The community binary and an older Ptah record a failed call with the server's
 // error alone. Such a row does not say that the database kept nothing, so the
 // statement decides, and the operator ends the row either way.
@@ -430,15 +513,19 @@ func TestMigrateUpAsksAboutARowWithoutANoteLive(t *testing.T) {
 			"$$ BEGIN INSERT INTO ledger VALUES (10); COMMIT; INSERT INTO missing VALUES (1); END $$",
 	}
 	tests := []struct {
-		name  string
-		from  int
-		after []string
-		total int64
+		name   string
+		repair migrator.RepairMigrationOptions
+		after  []string
 	}{
-		{name: "it kept a part, which the operator finished", from: 3, total: 111},
 		{
-			name: "it kept nothing", from: 2, total: 111,
-			after: []string{"DELETE FROM ledger WHERE amount = 10", "CREATE TABLE missing (id INTEGER)"},
+			name:   "it kept a part, and the operator finished the file",
+			repair: migrator.RepairMigrationOptions{Version: 1, Force: true},
+			after:  []string{"INSERT INTO ledger VALUES (100)"},
+		},
+		{
+			name:   "it kept a part, which the operator took back",
+			repair: migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 2},
+			after:  []string{"DELETE FROM ledger WHERE amount = 10", "CREATE TABLE missing (id INTEGER)"},
 		},
 	}
 	for _, test := range tests {
@@ -455,13 +542,58 @@ func TestMigrateUpAsksAboutARowWithoutANoteLive(t *testing.T) {
 				}[format]
 				r.exec(c, strings.ReplaceAll(noteless, "{table}", table))
 				c.Assert(mig.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true}), qt.ErrorMatches,
-					`(?s).*statement 2 can commit part of its work before it fails, .*`)
+					`(?s).*the statement that failed can commit part of its work before it fails, and the revision does not say what the `+
+						`database kept.* if it kept nothing of statement 2 and of the ones after it, use .*--resume-from 2.*`)
 				r.exec(c, test.after...)
 
-				err := mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: test.from})
+				err := mig.RepairMigration(c.Context(), test.repair)
 
 				c.Assert(err, qt.IsNil)
-				c.Assert(r.ledgerTotal(c), qt.Equals, test.total)
+				c.Assert(r.ledgerTotal(c), qt.Equals, int64(111))
+			})
+		}
+	}
+}
+
+// One transaction around a file takes back every statement of it, so the row
+// counts none, and without a note it does not say which one failed. The command
+// the refusal names runs the file from its first statement.
+func TestMigrateUpNamesNoStatementForARowWithoutANoteLive(t *testing.T) {
+	tests := []struct {
+		engine       repeatableEngine
+		call, repair string
+		setup        []string
+	}{
+		{
+			engine: repeatablePostgres, call: "CALL outer_rows();", repair: "CREATE TABLE missing (id INTEGER)",
+			setup: []string{"CREATE PROCEDURE outer_rows() LANGUAGE plpgsql AS $$ BEGIN INSERT INTO missing VALUES (1); END $$"},
+		},
+		{
+			engine: repeatableSQLServer, call: "EXEC outer_rows;", repair: "CREATE TABLE missing (id INTEGER)",
+			setup: []string{"CREATE PROCEDURE outer_rows AS INSERT INTO missing VALUES (1)"},
+		},
+	}
+	for _, test := range tests {
+		for _, format := range []migrator.RevisionTableFormat{migrator.RevisionTableFormatPtah, migrator.RevisionTableFormatAtlas} {
+			t.Run(test.engine.name+"/"+string(format), func(t *testing.T) {
+				c := qt.New(t)
+				r := newRepeatableEngineTarget(c, t, test.engine)
+				r.exec(c, "CREATE TABLE ledger (amount INTEGER)")
+				r.exec(c, test.setup...)
+				mig := r.migrator(c, oneStatementMigration("INSERT INTO ledger VALUES (1);\n",
+					test.call+"\nINSERT INTO ledger VALUES (100);\n")).WithRevisionTableFormat(format)
+				c.Assert(mig.MigrateUp(c.Context()), qt.IsNotNil)
+				c.Assert(r.ledgerTotal(c), qt.Equals, int64(0))
+				r.exec(c, "UPDATE "+mig.MigrationsTableIdentifier()+" SET error = 'relation missing does not exist'", test.repair)
+
+				refused := mig.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
+				err := mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 1})
+
+				c.Assert(refused, qt.ErrorMatches,
+					`(?s).* if it kept nothing of statement 1 and of the ones after it, use .*--resume-from 1.*`)
+				c.Assert(refused.Error(), qt.Not(qt.Contains), "--resume-from 2")
+				c.Assert(err, qt.IsNil)
+				c.Assert(r.ledgerTotal(c), qt.Equals, int64(101))
 			})
 		}
 	}
