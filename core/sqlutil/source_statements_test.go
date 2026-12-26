@@ -110,6 +110,39 @@ func TestSplitSourceStatements(t *testing.T) {
 	}
 }
 
+// A `-- atlas:sensitive` comment marks the statement after it. One in the
+// comments that open the script, with an empty line after it, marks them all.
+func TestSplitSourceStatements_Sensitive(t *testing.T) {
+	const statements = "ALTER ROLE a PASSWORD 'b';\nSELECT 1;\n"
+	tests := []struct {
+		name, sql, dialect string
+		want               []bool
+	}{
+		{name: "none", sql: statements, dialect: "postgres", want: []bool{false, false}},
+		{name: "above the first", sql: "-- atlas:sensitive\n" + statements, dialect: "postgres", want: []bool{true, false}},
+		{name: "above the first, below another comment", sql: "-- roles\n\n-- atlas:sensitive\n" + statements, dialect: "postgres", want: []bool{true, false}},
+		{name: "above the second", sql: "SELECT 0;\n\n--atlas:sensitive\n\n" + statements, dialect: "postgres", want: []bool{false, true, false}},
+		{name: "inside a statement", sql: "SELECT 0;\nALTER ROLE a -- atlas:sensitive\n  PASSWORD 'b';\n", dialect: "postgres", want: []bool{false, true}},
+		{name: "opening the script", sql: "-- atlas:sensitive\n\n" + statements, dialect: "postgres", want: []bool{true, true}},
+		{name: "opening the script on Windows", sql: "-- atlas:sensitive\r\n\r\n" + statements, dialect: "mysql", want: []bool{true, true}},
+		{name: "beside another directive", sql: "-- atlas:txmode none\n-- atlas:sensitive\n\n" + statements, dialect: "sqlite", want: []bool{true, true}},
+		{name: "a hash comment", sql: "SELECT 0;\n# atlas:sensitive\n" + statements, dialect: "mysql", want: []bool{false, true, false}},
+		{name: "a block comment", sql: "SELECT 0;\n/* atlas:sensitive */\n" + statements, dialect: "sqlite", want: []bool{false, true, false}},
+		{name: "a batch", sql: "SELECT 0;\nGO\n-- atlas:sensitive\nCREATE LOGIN a WITH PASSWORD = 'b';\nGO\nSELECT 1;\n", dialect: "sqlserver", want: []bool{false, true, false}},
+		{name: "another word", sql: "-- atlas:sensitively\n" + statements, dialect: "postgres", want: []bool{false, false}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var marked []bool
+			for _, statement := range sqlutil.SplitSourceStatements(test.sql, test.dialect) {
+				marked = append(marked, statement.Sensitive)
+			}
+			c.Assert(marked, qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // TestSplitSourceStatements_ACommentThatHoldsACommentIsNoStatement: SQL Server
 // and PostgreSQL read a block comment that holds block comments as one
 // comment, so the text before the first statement is a comment whole, as the

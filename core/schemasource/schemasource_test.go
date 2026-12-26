@@ -65,6 +65,12 @@ var helperModes = map[string]func(){
 		fmt.Fprintf(os.Stdout, "CREATE %s object;\n", os.Getenv("SCHEMASOURCE_BARE_VALUE"))
 		exitHelper(0)
 	},
+	"env-fail": func() {
+		fmt.Fprintf(os.Stderr, "key %s pass %s store %s enc %s pw %s dir %s\n",
+			os.Getenv("MODEL_API_KEY"), os.Getenv("DB_PASS"), os.Getenv("STORE_KEY"),
+			os.Getenv("ENCRYPTION_KEY"), os.Getenv("APP_PASSWORD"), os.Getenv("LOADER_DIR"))
+		exitHelper(3)
+	},
 	"secret-fail": func() {
 		fmt.Fprintf(os.Stderr, "token=%s \x1b[31mfailed\r\n", os.Getenv("SCHEMA_TOKEN"))
 		exitHelper(3)
@@ -515,6 +521,43 @@ func TestRun_RedactsAndSanitizesStderr(t *testing.T) {
 	c.Assert(err.Error(), qt.Not(qt.Contains), "top-secret")
 	c.Assert(err.Error(), qt.Contains, "token=redacted")
 	c.Assert(err.Error(), qt.Contains, `\x1b[31mfailed\x0d`)
+}
+
+// A variable is a secret by its name, and what is none stays in the message.
+func TestRun_RedactsEveryVariableThatNamesASecret(t *testing.T) {
+	c := qt.New(t)
+
+	_, err := schemasource.Run(t.Context(), noOwners, schemasource.Command{
+		Args: helperArgs(),
+		Env: append(
+			helperEnv("env-fail"),
+			"MODEL_API_KEY=m0del%value/1 x",
+			"DB_PASS=hunter@2#hunter",
+			"STORE_KEY=st0re/value",
+			"ENCRYPTION_KEY=enc%2Fvalue",
+			"APP_PASSWORD=correct horse",
+			"LOADER_DIR=/work/shop",
+		),
+	})
+
+	c.Assert(err, qt.ErrorMatches, `schema command ".*" failed: exit status 3: `+
+		`key redacted pass redacted store redacted enc redacted pw redacted dir /work/shop`)
+}
+
+// An entry without a name can be a secret, so its refusal gives its position.
+func TestRun_RefusesAnEnvironmentEntryWithoutRepeatingIt(t *testing.T) {
+	for _, entry := range []string{"s3cr%et/value", "=s3cr%et/value"} {
+		t.Run(entry, func(t *testing.T) {
+			c := qt.New(t)
+
+			_, err := schemasource.Run(t.Context(), noOwners, schemasource.Command{
+				Args: helperArgs(),
+				Env:  []string{"LOADER_DIR=/work/shop", entry},
+			})
+
+			c.Assert(err, qt.ErrorMatches, "invalid schema command environment entry 2: expected KEY=VALUE")
+		})
+	}
 }
 
 func TestRun_ReportsActualStderrTail(t *testing.T) {

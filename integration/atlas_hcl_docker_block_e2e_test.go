@@ -48,6 +48,23 @@ func imageExists(image string) bool {
 	return exec.Command("docker", "image", "inspect", image).Run() == nil
 }
 
+// dockerBlockImage builds only with the build argument of the block, and
+// dockerBlockInit stops the container unless it holds the variables of the
+// block. The docker client reads DOCKER_CONFIG for itself, so it reaches the
+// container another way than PROBE_WORD.
+const (
+	dockerBlockImage = `FROM postgres:16-alpine
+ARG BUILD_WORD
+RUN test "$BUILD_WORD" = 'b/ld %w#rd'
+COPY --chmod=0644 check-env.sh /docker-entrypoint-initdb.d/
+`
+	dockerBlockInit = `if [ "$PROBE_WORD" != 's3cr%et/p@ss word' ] || [ "$DOCKER_CONFIG" != /inner ]; then
+  echo "the container did not receive the environment of the block" >&2
+  exit 1
+fi
+`
+)
+
 func TestCompatMigrateDiffProvisionsAnAtlasHCLDockerBlockE2E(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(devdocker.DockerCLI{}.Available(t.Context()), qt.IsNil)
@@ -62,7 +79,8 @@ func TestCompatMigrateDiffProvisionsAnAtlasHCLDockerBlockE2E(t *testing.T) {
 
 	dir := c.TempDir()
 	c.Assert(os.MkdirAll(filepath.Join(dir, "db"), 0o755), qt.IsNil)
-	c.Assert(os.WriteFile(filepath.Join(dir, "db", "Dockerfile"), []byte("FROM postgres:16-alpine\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "db", "Dockerfile"), []byte(dockerBlockImage), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "db", "check-env.sh"), []byte(dockerBlockInit), 0o600), qt.IsNil)
 	migrations := filepath.Join(dir, "migrations")
 	c.Assert(os.MkdirAll(migrations, 0o755), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(migrations, "20240101000000_probe.sql"), []byte(dockerBlockMigration), 0o600), qt.IsNil)
@@ -75,8 +93,13 @@ func TestCompatMigrateDiffProvisionsAnAtlasHCLDockerBlockE2E(t *testing.T) {
   schema   = "public"
   baseline = <<-SQL
 `+dockerBlockBaseline+`  SQL
+  env = [
+    "PROBE_WORD=s3cr%et/p@ss word",
+    "DOCKER_CONFIG=/inner",
+  ]
   build {
     context = "db"
+    args    = { BUILD_WORD = "b/ld %w#rd" }
   }
 }
 

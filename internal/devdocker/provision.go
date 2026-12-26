@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -790,12 +791,16 @@ func (d DockerCLI) Start(ctx context.Context, name, image, containerPort string,
 		// address as the host port and is refused: `invalid hostPort: 0.0.0.0`.
 		"--publish", endpoint.bindAddress() + "::" + containerPort,
 	}
-	for _, entry := range env {
-		args = append(args, "--env", entry)
-	}
-	args = append(args, image)
-	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	environment, err := newContainerEnvironment(env)
 	if err != nil {
+		return "", err
+	}
+	args = append(append(args, environment.args...), image)
+	// #nosec G204 -- docker is invoked with an argument list, never a shell.
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Env = append(os.Environ(), environment.process...)
+	out, err := cmd.CombinedOutput()
+	if err := errors.Join(err, environment.remove()); err != nil {
 		return "", fmt.Errorf("start dev database container from %s: %s: %w", image, trimDockerOutput(out), err)
 	}
 	port, err := d.publishedPort(ctx, name, containerPort)
@@ -898,12 +903,14 @@ func (DockerCLI) Build(ctx context.Context, image string, build Build) error {
 	if build.Platform != "" {
 		args = append(args, "--platform", build.Platform)
 	}
-	for _, name := range slices.Sorted(maps.Keys(build.Args)) {
-		args = append(args, "--build-arg", name+"="+build.Args[name])
+	buildArgs, values, err := buildArguments(slices.Sorted(maps.Keys(build.Args)), build.Args)
+	if err != nil {
+		return err
 	}
-	args = append(args, build.Context)
+	args = append(append(args, buildArgs...), build.Context)
 	// #nosec G204 -- docker is invoked with an argument list, never a shell.
 	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Env = append(os.Environ(), values...)
 	if build.DockerfileInline != "" {
 		cmd.Stdin = strings.NewReader(build.DockerfileInline)
 	}

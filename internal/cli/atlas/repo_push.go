@@ -287,6 +287,7 @@ func pushAtlasSchema(
 	if err != nil {
 		return schemaartifact.PushResult{}, err
 	}
+	publish.Dialect = dialect
 	publish.CoverageVocabulary, publish.HCL = owners.CoverageVocabulary(), owners.HCL()
 	return schemaartifact.Push(ctx, reference, state.Schema, publish)
 }

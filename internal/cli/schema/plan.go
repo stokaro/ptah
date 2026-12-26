@@ -22,6 +22,7 @@ import (
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/cli/internal/valuerounding"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/sqlitevirtual"
@@ -162,7 +163,7 @@ func runSchemaPlan(cmd *cobra.Command, opts schemaPlanOptions) error {
 		}
 	}()
 	evidence, err := planSchema(cmd, opts, human)
-	evidence.Err = err
+	evidence.Err = dburldisplay.RedactRecordedError(cmd.Context(), err)
 	if writeErr := document.write(atlasschema.NewPlanReport(evidence)); writeErr != nil && err == nil {
 		err = writeErr
 	}

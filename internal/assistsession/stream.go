@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"time"
+
+	"ptah.run/internal/dburldisplay"
 )
 
 // stamped is the half of a recorder that writes an already-timestamped record.
@@ -22,10 +24,14 @@ type stamped interface {
 //
 // Both happen in one place so neither can be forgotten: a sink added later gets
 // the timestamp and the redaction by construction rather than by remembering to
-// ask for them.
+// ask for them. A person can put a database URL in a question, and a model, a
+// tool or an endpoint can repeat it, so every free-text field is redacted.
 func prepare(record Record, clock func() time.Time) Record {
 	record.At = clock().UTC()
+	record.Text = dburldisplay.FormatText(record.Text)
 	record.Arguments = redactCredentials(record.Arguments)
+	record.Result = dburldisplay.FormatText(record.Result)
+	record.Error = dburldisplay.FormatText(record.Error)
 	return record
 }
 

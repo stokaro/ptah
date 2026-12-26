@@ -427,10 +427,11 @@ func (m *Migrator) withRecordedStatementProgress(
 	startedAt time.Time,
 	direction MigrationDirection,
 ) context.Context {
+	marks := m.marksOf(migration, direction)
 	ctx = withStatementProgressRecorder(
 		ctx,
 		func(ctx context.Context, event StatementEvent) error {
-			return m.markMigrationStatementInFlight(ctx, migration, startedAt, event, direction)
+			return m.markMigrationStatementInFlight(ctx, migration, startedAt, recordedAs(event, marks), direction)
 		},
 		func(ctx context.Context, event StatementEvent) error {
 			return m.checkpointMigrationRevision(ctx, migration, startedAt, event, direction)

@@ -49,8 +49,11 @@ answers, and a failed run still ends with an answer record carrying
 
 A session contains the conversation and the project data Ptah read for the
 model, including migration text, schema files, and database object names. It
-stores the provider profile name but no provider credential. Database URLs are
-redacted before recording.
+stores the provider profile name but no provider credential. Before recording,
+Ptah hides the password and the secret parameters of each database URL in a
+question, an answer, a tool call or an error. The user, host, port and database
+stay readable. Ptah cannot recognize a password that you type outside a URL or
+a connection string.
 
 On Unix, Ptah creates the directory with mode `0700` and files with `0600`.
 Windows access is governed by ACLs that Ptah does not inspect. Keep the directory

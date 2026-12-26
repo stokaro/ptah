@@ -210,3 +210,47 @@ func TestValidateMigrateDownTemplate_RejectsInvalidTemplate(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `parse --format template: .*`)
 }
+
+// The report lists the statements of a rollback, and shows one the file marks
+// `-- atlas:sensitive` without its values, whether the rollback finished or
+// stopped at a later statement.
+func TestWriteMigrateDownFormat_HidesASensitiveStatement(t *testing.T) {
+	const down = "-- atlas:sensitive\nALTER ROLE app PASSWORD 's3cr%et/p@ss word';\nDROP TABLE users;"
+	migrations := []*migrator.Migration{{Version: 1, UpSQL: "CREATE TABLE users (id INTEGER);", DownSQL: down}}
+	files := fstest.MapFS{
+		"1_init.sql":      {Data: []byte("CREATE TABLE users (id INTEGER);")},
+		"1_init.down.sql": {Data: []byte(down)},
+	}
+	stopped := &migrator.MigrationExecutionError{Err: errors.New("table users is in use"), Statement: "DROP TABLE users", StatementIndex: 2, Total: 2}
+	tests := []struct {
+		name    string
+		options atlasreport.MigrateDownResultOptions
+		want    string
+	}{
+		{
+			name:    "finished",
+			options: atlasreport.MigrateDownResultOptions{RevertedVersions: []int64{1}, Reverted: true},
+			want:    "ALTER ROLE app PASSWORD ***|DROP TABLE users|",
+		},
+		{
+			name:    "stopped at the next statement",
+			options: atlasreport.MigrateDownResultOptions{DownError: stopped, Reverted: true},
+			want:    "ALTER ROLE app PASSWORD ***|",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			options := test.options
+			options.Driver, options.URL, options.Dir = "postgres", "postgres://localhost/app", "file://migrations"
+			options.FS, options.Migrations = files, migrations
+			options.PlannedVersions, options.CurrentVersion = []int64{1}, 1
+			var out bytes.Buffer
+
+			err := atlasreport.WriteMigrateDownFormat(&out, "{{ range (index .Reverted 0).Applied }}{{ . }}|{{ end }}", options)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(out.String(), qt.Equals, test.want)
+		})
+	}
+}
