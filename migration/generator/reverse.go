@@ -83,9 +83,9 @@ func reverseSchemaDiffWithPrior(
 		routineGrants.granted, routineGrants.revoked = routineGrantsFromRemovals(
 			append(slices.Clone(diff.FunctionsRemoved), diff.ProceduresRemoved...), dbSchema)
 	}
-	var tableGrants []difftypes.GrantRef
+	var relationGrants []difftypes.GrantRef
 	if caps.Has(capability.RoleManagement) {
-		tableGrants = tableGrantsFromRemovals(diff.TablesRemoved.Names(), dbSchema, diff.GrantsRemoved, semantics)
+		relationGrants = grantsFromRemovals(diff, dbSchema, semantics)
 	}
 	reversed := &difftypes.SchemaDiff{
 		IdentifierSemantics:    cloneIdentifierSemantics(diff.IdentifierSemantics),
@@ -260,11 +260,11 @@ func reverseSchemaDiffWithPrior(
 		RoleMembershipsRemoved:  diff.RoleMembershipsAdded,
 		RoleMembershipsModified: reverseRoleMembershipChanges(diff.RoleMembershipsModified),
 		// Grants to remove become grants to add, and grants to add become grants
-		// to revoke. A routine or a table the rollback creates again also gets
-		// back the privileges the pre-change database held on it, and a grant
+		// to revoke. A routine, a table, a view or a sequence the rollback
+		// creates again also gets back the privileges the pre-change database held on it, and a grant
 		// a DENY of the change took the place of comes back once the DENY is
 		// taken.
-		GrantsAdded:         slices.Concat(diff.GrantsRemoved, diff.GrantsReplaced, routineGrants.granted, tableGrants),
+		GrantsAdded:         slices.Concat(diff.GrantsRemoved, diff.GrantsReplaced, routineGrants.granted, relationGrants),
 		GrantsRemoved:       append(slices.Clone(diff.GrantsAdded), routineGrants.revoked...),
 		GrantOptionsAdded:   diff.GrantOptionsRevoked, // Revoked grant options become grant-option additions
 		GrantOptionsRevoked: diff.GrantOptionsAdded,   // Grant-option additions become grant-option revocations
@@ -348,6 +348,8 @@ func reverseSchemaDiffWithPrior(
 	// settings.
 	reversed.CurrentNotDescribed = diff.CurrentNotDescribed
 	reversed.CurrentOutOfScope = diff.CurrentOutOfScope
+	reversed.CurrentViewParts = diff.CurrentViewParts
+	reversed.CurrentCreationPrivileges = diff.CurrentCreationPrivileges
 	reversed.CurrentRemovalBlockers = diff.CurrentRemovalBlockers
 	// The same database's path and grants: a rollback names an object by the
 	// same absolute path, and an object it recreates held the same grants,

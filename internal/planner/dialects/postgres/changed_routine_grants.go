@@ -49,7 +49,12 @@ func changedRoutineGrants(change difftypes.FunctionDiff, diff *difftypes.SchemaD
 		nodes = append(nodes, ast.NewRevokePrivilege("PUBLIC", routineObjectType(change.Desired.Kind), change.Desired.Name, []string{"EXECUTE"}).
 			SetArguments(routineargs.InputTypes(change.Desired.Parameters)))
 	}
-	return nodes
+	replacement := heldRoutine{RoutineChange: difftypes.RoutineChange{Function: change.Desired, Signature: &change.Desired.Parameters}}
+	return append(nodes, surplusRoutinePrivileges(diff, change.Desired, routineargs.InputTypes(change.Desired.Parameters),
+		heldRoutineOwner(diff, change.Desired.Kind, held.Name, *change.CurrentSignature, semantics),
+		func(grant difftypes.GrantRef) bool {
+			return held.grantedBy(grant, semantics) || replacement.grantedBy(grant, semantics)
+		}, semantics)...)
 }
 
 // modifiedRoutineBefore is the overload a modification replaces, under the

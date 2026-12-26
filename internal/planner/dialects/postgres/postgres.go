@@ -2705,8 +2705,15 @@ func (p *Planner) modifiedFunctionNodes(fnDiff difftypes.FunctionDiff, diff *dif
 	// A replacement even after the drop above: the plan still rewrites a
 	// routine that exists, and the drop took its grants with it. Only an added
 	// routine is a plain CREATE.
-	result = append(result, modelast.FromFunctionFor(target, p.targetDialect()).SetReplace())
-	return append(result, changedRoutineGrants(fnDiff, diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))...)
+	created := modelast.FromFunctionFor(target, p.targetDialect()).SetReplace()
+	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	if !replacementIsRefused(fnDiff) || fnDiff.CurrentSignature == nil {
+		return append(result, created)
+	}
+	// The drop took the routine's owner with it, and the owner decides whose
+	// rights the body runs with.
+	result = append(result, createdRoutine(diff, created, *fnDiff.CurrentSignature, semantics)...)
+	return append(result, changedRoutineGrants(fnDiff, diff, semantics)...)
 }
 
 // replacementIsRefused reports whether PostgreSQL refuses this modification
@@ -3030,6 +3037,9 @@ func splitQualifiedSequenceName(name string) (schema, sequence string) {
 // adds, with the routines placed among them. An added object that reads one a
 // view rebuild takes out, and a routine that names one, waits for the rebuild
 // to put it back; see [Planner.createRebuiltViewLikes].
+//
+// One the read reported is a view the forward change removed and this plan, a
+// rollback, creates again, so it gets back its owner and what it held.
 func (p *Planner) addNewViewLikeObjects(
 	result []ast.Node,
 	diff *difftypes.SchemaDiff,
@@ -3075,14 +3085,9 @@ func (p *Planner) addNewViewLikeObjects(
 			delete(routineNodes, object.Name)
 			continue
 		}
-		if object.Materialized {
-			if view := findMaterializedView(diff.DeclaredViewLikes.MaterializedViews, object.Name, semantics); view != nil {
-				result = append(result, modelast.FromMaterializedView(*view))
-			}
-			continue
-		}
-		if view := findView(diff.DeclaredViewLikes.Views, object.Name, semantics); view != nil {
-			result = append(result, modelast.FromView(*view))
+		if node := p.viewLikeCreate(diff, object, semantics); node != nil {
+			result = append(result, keepHeldOwner(diff, object, node, semantics))
+			result = append(result, returnedView(diff, object, createdOwner(node), semantics)...)
 		}
 	}
 	return result
@@ -3427,18 +3432,6 @@ func (p *Planner) removeTriggers(result []ast.Node, diff *difftypes.SchemaDiff) 
 		result = append(result, drop.SetFunctionName(functionName))
 	}
 	return result
-}
-
-func findView(views []schemamodel.View, name string, semantics identifier.Semantics) *schemamodel.View {
-	return objectlookup.View(views, name, semantics)
-}
-
-func findMaterializedView(
-	views []schemamodel.MaterializedView,
-	name string,
-	semantics identifier.Semantics,
-) *schemamodel.MaterializedView {
-	return objectlookup.MaterializedView(views, name, semantics)
 }
 
 // constraintsAroundColumnRemoval leaves a replacement primary key until its old

@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgroutine"
@@ -3487,9 +3488,18 @@ func (r *Renderer) renderCreateMaterializedView(node *ast.CreateMaterializedView
 	return r.writeOwner(objectowner.MaterializedView, node.Name, node.Owner)
 }
 
-// renderAlterOwner gives an existing view or materialized view to a role.
+// renderAlterOwner gives an existing view or materialized view to a role, or
+// gives a routine a plan creates again back to the role that owned it. Ptah
+// manages the owner of no routine, so any other change of one is refused.
 func (r *Renderer) renderAlterOwner(node *ast.AlterOwnerNode) error {
 	kind := objectowner.Kind(node.Kind)
+	if node.Restored && (node.Kind == descriptor.OwnerKindFunction || node.Kind == descriptor.OwnerKindProcedure) {
+		if err := objectowner.ValidateRole(node.Owner); err != nil {
+			return fmt.Errorf("%s %s: %w", kind.Label(), node.Name, err)
+		}
+		r.w.WriteLinef("ALTER %s %s OWNER TO %s;", node.Kind, r.routineCommentTarget(node.Name, &node.Arguments), r.escapeIdentifier(node.Owner))
+		return nil
+	}
 	if !slices.Contains(objectowner.Kinds(), kind) {
 		return fmt.Errorf("%w: %s: giving a %s to a role, which Ptah does not manage",
 			ptaherr.ErrUnsupportedFeature, r.dialect, strings.ToLower(node.Kind))

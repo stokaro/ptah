@@ -63,9 +63,9 @@ type rebuildState struct {
 }
 
 // rebuildRoutine is a routine of the schema in public. identity is its
-// argument list as the database reports it.
+// argument list as the database reports it, and kind is empty for a function.
 type rebuildRoutine struct {
-	name, parameters, identity, returns, language, body string
+	kind, name, parameters, identity, returns, language, body string
 }
 
 // rebuildIndex is an index on a materialized view.
@@ -130,7 +130,7 @@ func declaredRebuild(declared rebuildState) *schemamodel.Database {
 	}
 	for _, routine := range declared.routines {
 		desired.Functions = append(desired.Functions, schemamodel.Function{
-			Name: routine.name, Parameters: routine.parameters, Returns: routine.returns,
+			Kind: routine.kind, Name: routine.name, Parameters: routine.parameters, Returns: routine.returns,
 			Language: routine.language, Volatility: "STABLE", Body: routine.body,
 		})
 	}
@@ -197,7 +197,7 @@ func liveRebuild(live rebuildState) *catalog.Database {
 	}
 	for _, routine := range live.routines {
 		database.Functions = append(database.Functions, catalog.Function{
-			Name: routine.name, Parameters: routine.parameters, IdentityArguments: new(routine.identity),
+			Kind: routine.kind, Name: routine.name, Parameters: routine.parameters, IdentityArguments: new(routine.identity),
 			Returns: routine.returns, Language: routine.language, Volatility: "STABLE", Body: routine.body,
 		})
 	}

@@ -375,29 +375,66 @@ func tableCreationsFromRemovals(names []string, prior *schemamodel.Database, sem
 	return creations
 }
 
-// tableGrantsFromRemovals is the privileges the rollback gives back to the
-// tables it creates again, as the pre-change database held them, column
-// privileges included.
+// grantsFromRemovals is the privileges the rollback gives back to the
+// relations it creates again, as the pre-change database held them, column
+// privileges included: the tables, the views and materialized views, which a
+// grant names as tables, and the sequences the change removes, and the sequence
+// a removed table's column owns under the name the restored column gives it.
 //
 // The forward direction revokes only the privileges a comparison manages,
 // which are those of a role the schema declares or grants to. Dropping the
-// table takes the others with it, and the table the rollback creates holds
-// none of them. The privileges the forward direction revokes are left out here:
-// the rollback grants those back already. So is a privilege its grantor holds
-// on the table, which is the owner's, and which the owner of the new table
-// holds without a grant. A read that reported no grants restores none.
-func tableGrantsFromRemovals(
+// object takes the others with it, one a selector leaves out of the comparison
+// included, and the object the rollback creates holds none of them. The
+// privileges the forward direction revokes are left out here: the rollback
+// grants those back already. So is a privilege its grantor holds on the object,
+// which is the owner's, and which the owner of the new object holds without a
+// grant. A read that reported no grants restores none.
+func grantsFromRemovals(diff *difftypes.SchemaDiff, current *catalog.Database, semantics identifier.Semantics) []difftypes.GrantRef {
+	if current == nil {
+		return nil
+	}
+	relations := slices.Concat(diff.TablesRemoved.Names(), diff.ViewsRemoved.Names(), diff.MaterializedViewsRemoved.Names())
+	sequences := slices.Concat(diff.SequencesRemoved.Names(), restoredColumnSequences(diff.TablesRemoved.Names(), current, semantics))
+	return slices.Concat(
+		grantsOnRemoved("TABLE", relations, current, diff.GrantsRemoved, semantics),
+		grantsOnRemoved("SEQUENCE", sequences, current, diff.GrantsRemoved, semantics),
+	)
+}
+
+// restoredColumnSequences names the sequences the columns of the removed tables
+// own that the rollback creates again with their table under the same name. A
+// sequence somebody renamed comes back under the name the server derives, so no
+// grant on the old name can be given back.
+func restoredColumnSequences(removed []string, current *catalog.Database, semantics identifier.Semantics) []string {
+	var names []string
+	for _, table := range current.Tables {
+		if !objectlookup.Contains(removed, table.QualifiedName(), semantics) {
+			continue
+		}
+		for _, column := range table.Columns {
+			if column.OwnedSequence != "" && column.OwnedSequence == pgname.Sequence(table.Name, column.Name) {
+				names = append(names, catalog.QualifyTableName(table.Schema, column.OwnedSequence))
+			}
+		}
+	}
+	return names
+}
+
+// grantsOnRemoved is the privileges current reports on the objects of
+// objectType in names, other than the owner's and the ones in revoked.
+func grantsOnRemoved(
+	objectType string,
 	names []string,
 	current *catalog.Database,
 	revoked []difftypes.GrantRef,
 	semantics identifier.Semantics,
 ) []difftypes.GrantRef {
-	if len(names) == 0 || current == nil {
+	if len(names) == 0 {
 		return nil
 	}
 	var granted []difftypes.GrantRef
-	for _, grant := range current.Grants {
-		if !strings.EqualFold(strings.TrimSpace(grant.ObjectType), "TABLE") || grant.Implicit || grant.IsPartialRevoke ||
+	for _, grant := range slices.Concat(current.Grants, current.OutOfScope.Grants) {
+		if !strings.EqualFold(strings.TrimSpace(grant.ObjectType), objectType) || grant.Implicit || grant.IsPartialRevoke ||
 			strings.EqualFold(grant.Role, grant.GrantedBy) ||
 			!objectlookup.Contains(names, grant.QualifiedTarget(), semantics) {
 			continue
@@ -407,21 +444,21 @@ func tableGrantsFromRemovals(
 			GrantedBy:   grant.GrantedBy,
 			ObjectOwner: grant.ObjectOwner,
 			Privilege:   strings.ToUpper(strings.TrimSpace(grant.Privilege)),
-			ObjectType:  "TABLE",
+			ObjectType:  objectType,
 			ObjectName:  grant.QualifiedTarget(),
 			Column:      strings.TrimSpace(grant.Column),
 			WithOption:  grant.WithOption,
 		}
-		if !slices.ContainsFunc(revoked, func(planned difftypes.GrantRef) bool { return sameTableGrant(planned, ref, semantics) }) {
+		if !slices.ContainsFunc(revoked, func(planned difftypes.GrantRef) bool { return sameRelationGrant(planned, ref, semantics) }) {
 			granted = append(granted, ref)
 		}
 	}
 	return granted
 }
 
-// sameTableGrant reports whether two table privileges are one: the same role,
-// privilege and column on the same table.
-func sameTableGrant(a, b difftypes.GrantRef, semantics identifier.Semantics) bool {
+// sameRelationGrant reports whether two privileges on a table or a sequence are
+// one: the same role, privilege and column on the same object.
+func sameRelationGrant(a, b difftypes.GrantRef, semantics identifier.Semantics) bool {
 	return strings.EqualFold(a.ObjectType, b.ObjectType) && a.Role == b.Role && a.Privilege == b.Privilege &&
 		a.Column == b.Column && objectlookup.Same(a.ObjectName, b.ObjectName, semantics)
 }

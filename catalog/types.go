@@ -441,6 +441,25 @@ type Database struct {
 	// description, so it is never serialized.
 	OutOfScope TableParts `json:"-"`
 
+	// ViewParts holds what the server keeps on each view and materialized view
+	// the read describes beside its definition, options, owner and
+	// privileges, one entry per relation that has any; see [ViewParts].
+	//
+	// A DROP takes all of it, whatever a selection leaves out of this
+	// description, so a filter keeps every entry: a plan that drops a view
+	// and creates it again reads here what it has to put back. It is a fact
+	// about the read, not part of the description, so it is never serialized.
+	ViewParts []ViewParts `json:"-"`
+
+	// CreationPrivileges is what the server's default privileges change on an
+	// object the role that ran the read creates, on an engine that has them:
+	// PostgreSQL's ALTER DEFAULT PRIVILEGES. A plan applied through the same
+	// connection creates objects as that role, so an object it drops and
+	// creates again starts with these privileges, and the plan takes back the
+	// ones the object did not hold. A filter keeps them: the server applies
+	// them whatever a selection leaves out. Never serialized.
+	CreationPrivileges []CreationPrivilege `json:"-"`
+
 	// DatabasePath is the absolute path of the database this read describes,
 	// such as /local, on a target whose statements name some objects by an
 	// absolute path rather than relative to the connection: YDB, whose ALTER
@@ -554,11 +573,111 @@ type TableParts struct {
 	Constraints []Constraint `json:"constraints,omitempty"`
 	Triggers    []Trigger    `json:"triggers,omitempty"`
 	Views       []View       `json:"views,omitempty"`
+	// Grants are the privileges a selector took out of the description on an
+	// object the description keeps. A DROP of the object takes them too.
+	Grants []Grant `json:"grants,omitempty"`
+}
+
+// ViewParts is what a server keeps on one view or materialized view beside
+// its definition, options, owner and privileges, and what a DROP of it takes
+// that a CREATE from the declaration does not bring back.
+type ViewParts struct {
+	// Schema and Name are the relation, spelled as [View.Schema] and
+	// [View.Name] spell it.
+	Schema string `json:"schema,omitempty"`
+	Name   string `json:"name"`
+	// Materialized separates a materialized view from a view.
+	Materialized bool `json:"materialized,omitempty"`
+	// Columns are the columns with a default or a comment of their own, in
+	// the relation's column order.
+	Columns []ViewColumn `json:"columns,omitempty"`
+	// Attached are the objects that exist on the relation: a materialized
+	// view's indexes and extended statistics, and a view's triggers and rules.
+	Attached []ViewAttachment `json:"attached,omitempty"`
+}
+
+// QualifiedName returns the relation's schema-qualified name.
+func (p ViewParts) QualifiedName() string {
+	return QualifyTableName(p.Schema, p.Name)
+}
+
+// Clone returns a copy that shares no slice with p.
+func (p ViewParts) Clone() ViewParts {
+	p.Columns = slices.Clone(p.Columns)
+	p.Attached = slices.Clone(p.Attached)
+	for i := range p.Attached {
+		p.Attached[i].Columns = slices.Clone(p.Attached[i].Columns)
+	}
+	return p
+}
+
+// ViewColumn is a view's column with settings of its own.
+type ViewColumn struct {
+	Name string `json:"name"`
+	// Default is the expression an INSERT through the view stores where it
+	// names no value, as ALTER VIEW ... ALTER COLUMN ... SET DEFAULT set it.
+	// Empty means the column has none.
+	Default string `json:"default,omitempty"`
+	// Comment is the column's comment. Empty means it has none.
+	Comment string `json:"comment,omitempty"`
+}
+
+// ViewAttachmentKind is a kind of object that exists on a view or a
+// materialized view, spelled as COMMENT ON spells it.
+type ViewAttachmentKind string
+
+// The kinds of object [ViewParts.Attached] holds.
+const (
+	ViewIndex      ViewAttachmentKind = "INDEX"
+	ViewTrigger    ViewAttachmentKind = "TRIGGER"
+	ViewRule       ViewAttachmentKind = "RULE"
+	ViewStatistics ViewAttachmentKind = "STATISTICS"
+)
+
+// ViewAttachment is one object on a view or a materialized view.
+type ViewAttachment struct {
+	Kind ViewAttachmentKind `json:"kind"`
+	// Schema is the schema of the object itself, which only extended
+	// statistics have apart from the relation's, spelled as the relation's is.
+	Schema string `json:"schema,omitempty"`
+	Name   string `json:"name"`
+	// Columns are the relation's columns an index has as key columns, or
+	// extended statistics are kept on. An expression's columns are not among
+	// them, and a trigger or a rule names none.
+	Columns []string `json:"columns,omitempty"`
+	// Statement creates the object as it stands, as the server prints it.
+	Statement string `json:"statement"`
+	// Comment is the object's comment. Empty means it has none.
+	Comment string `json:"comment,omitempty"`
+}
+
+// CreationPrivilege is one privilege the server's default privileges add to
+// an object the connected role creates, or take from what such an object
+// holds by default.
+type CreationPrivilege struct {
+	// Schema limits it to objects of one schema, named as the server names it
+	// whichever schema the connection resolves names in. Empty means every
+	// schema.
+	Schema string `json:"schema,omitempty"`
+	// ObjectType is the kind of object, as a grant names its target: TABLE,
+	// which covers a view and a materialized view, SEQUENCE, FUNCTION, which
+	// covers a procedure, TYPE or SCHEMA.
+	ObjectType string `json:"object_type"`
+	// Role is the grantee, PUBLIC for every role.
+	Role string `json:"role"`
+	// Privilege is one privilege, such as SELECT.
+	Privilege string `json:"privilege"`
+	// WithOption reports WITH GRANT OPTION.
+	WithOption bool `json:"with_option,omitempty"`
+	// Withheld marks a privilege the new object would hold by default and
+	// does not, such as PUBLIC's EXECUTE on a routine.
+	Withheld bool `json:"withheld,omitempty"`
 }
 
 // IsEmpty reports whether p holds no part.
 func (p TableParts) IsEmpty() bool {
-	return len(p.Tables) == 0 && len(p.Indexes) == 0 && len(p.Constraints) == 0 && len(p.Triggers) == 0 && len(p.Views) == 0
+	return len(p.Tables) == 0 && len(p.Indexes) == 0 && len(p.Constraints) == 0 && len(p.Triggers) == 0 && len(p.Views) == 0 &&
+		len(p.Grants) == 0
 }
 
 // VirtualTable identifies one SQLite virtual table and the module that owns
@@ -1804,7 +1923,14 @@ type Function struct {
 	// ([capability.RoutineReplacementResetsDefiner]), recreating a routine of
 	// another definer silently changes the principal its body runs as, which
 	// the comparison refuses with [Database.CurrentAccount].
-	Definer    string `json:"-"`
+	Definer string `json:"-"`
+	// Owner is the role that owns the routine, where a reader records it:
+	// PostgreSQL's pg_proc.proowner, whose rights a SECURITY DEFINER body runs
+	// with. Empty where the reader records none. It is a reader-only execution
+	// fact and no declaration: a plan that drops the routine and creates it
+	// again gives it back to this role, because the CREATE gives it to the
+	// role that runs the plan.
+	Owner      string `json:"-"`
 	Returns    string `json:"returns"`    // Return type (e.g., "VOID", "TEXT")
 	Language   string `json:"language"`   // Function language (e.g., "plpgsql", "sql")
 	Security   string `json:"security"`   // Security context (e.g., "DEFINER", "INVOKER")
@@ -1997,11 +2123,11 @@ type Trigger struct {
 	// enabled trigger, and every reader that reads no status reports it.
 	Disabled bool `json:"disabled,omitempty"`
 
-	// Definition is the statement that created the trigger, as the server
-	// stores it, on an engine that keeps one: SQLite's sqlite_schema.sql. A
-	// plan that has to create the trigger again exactly as it stands, because
-	// it is out of scope, runs it. Empty from a reader that does not keep one.
-	// It is a reader-only fact and never serialized.
+	// Definition is the statement that creates the trigger, as the server
+	// stores it or prints it back: SQLite's sqlite_schema.sql and PostgreSQL's
+	// pg_get_triggerdef. A plan that has to create the trigger again exactly as
+	// it stands, because it is out of scope, runs it. Empty from a reader that
+	// does not keep one. It is a reader-only fact and never serialized.
 	Definition string `json:"-"`
 
 	// ExecuteFunction is the name of the function the trigger runs, as the
