@@ -11,12 +11,13 @@ import (
 )
 
 // indexDefinitions reads every index of the public schema as the server prints
-// it, and every constraint, in one line each.
+// it, and every constraint, in one line each. The table where an apply logs its
+// statements is no part of a schema.
 const indexDefinitions = `SELECT string_agg(line, E'\n' ORDER BY line) FROM (
 	SELECT indexdef AS line FROM pg_indexes WHERE schemaname = 'public'
 	UNION ALL
 	SELECT conrelid::regclass || ' ' || conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace = 'public'::regnamespace
-) lines`
+) lines WHERE line NOT LIKE '%ptah_schema_apply_log%'`
 
 // convergentIndexes are declarations the server prints back in words of its
 // own. Each file, loaded into a database as it is, describes that database.
@@ -54,10 +55,12 @@ var convergentIndexes = []struct{ name, schema string }{
 			"CREATE UNIQUE INDEX t_n ON t (note) WHERE note <> 'nulls not distinct';\n",
 	},
 	{
-		name: "unnamed EXCLUDE constraints over operators",
+		name: "unnamed EXCLUDE constraints over expressions",
 		schema: "CREATE TABLE t1 (id int PRIMARY KEY, a int, b int, EXCLUDE USING btree ((a::text || b::text) WITH =));\n" +
 			"CREATE TABLE t2 (id int PRIMARY KEY, name text, EXCLUDE USING btree (trim(leading from name) WITH =));\n" +
-			"CREATE TABLE t3 (id int PRIMARY KEY, a int, EXCLUDE USING btree ((CASE WHEN a > 0 THEN 1 ELSE 2 END + 1) WITH =));\n",
+			"CREATE TABLE t3 (id int PRIMARY KEY, a int, EXCLUDE USING btree ((CASE WHEN a > 0 THEN 1 ELSE 2 END + 1) WITH =));\n" +
+			"CREATE TABLE t4 (id int PRIMARY KEY, a int, name text, EXCLUDE USING btree (CAST(a AS text) WITH =),\n" +
+			"  EXCLUDE USING btree ((name IS NORMALIZED) WITH =));\n",
 	},
 }
 
