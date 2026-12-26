@@ -111,7 +111,7 @@ func runAtlasMigrateSet(
 	if err := verifyAtlasApplyChecksum(cmd, captured.gateFS(), prepared.format); err != nil {
 		return err
 	}
-	migrationFS, err := captured.migrationFS(source.Display)
+	migrationFS, identity, err := captured.identifiedMigrationFS(source.Display)
 	if err != nil {
 		return failAtlasCommand(cmd, fmt.Errorf("atlas migrate set --dir: %w", err))
 	}
@@ -153,6 +153,7 @@ func runAtlasMigrateSet(
 		MigrationsEngine:          migrationsEngine,
 		RevisionsSchema:           opts.revisionsSchema,
 		RevisionVersions:          sourceVersions,
+		Identity:                  identity,
 		RevisionTypes:             linearity.revisionTypes,
 		RepeatableVersions:        linearity.repeatableVersions,
 		RevisionVersionComparator: atlasMigrateSetRevisionVersionComparator(prepared.format),

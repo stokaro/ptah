@@ -176,14 +176,6 @@ func (c atlasDirCapture) versionTokens() (flywayVersionTokens, error) {
 	return newFlywayVersionTokens(covered), nil
 }
 
-// sourceVersions returns the complete Flyway identity mapping, including
-// versions a surviving baseline has squashed from the converted filesystem.
-// Those retired entries interpret existing history and preserve the linearity
-// high-water mark; they never materialize a migration in migrationFS.
-func (c atlasDirCapture) sourceVersions() (map[int64]string, error) {
-	return atlasmigrateimport.FlywaySourceVersions(c.gateFS(), c.format)
-}
-
 // migrationFS returns the filesystem the verb interprets as Atlas migrations.
 // A foreign layout is rebuilt in memory as up-only Atlas migrations, which is
 // the same conversion `migrate apply` executes -- so the versions a status
@@ -192,14 +184,24 @@ func (c atlasDirCapture) sourceVersions() (map[int64]string, error) {
 //
 // Call it only after the gate has passed.
 func (c atlasDirCapture) migrationFS(display string) (fs.FS, error) {
+	fsys, _, err := c.identifiedMigrationFS(display)
+	return fsys, err
+}
+
+// identifiedMigrationFS is [atlasDirCapture.migrationFS] with what ties the
+// converted migrations to the source files, for a verb that reads or writes
+// revision rows. A native Atlas directory has no such identity.
+//
+// Call it only after the gate has passed.
+func (c atlasDirCapture) identifiedMigrationFS(display string) (fs.FS, atlasmigrate.SourceIdentity, error) {
 	if atlasmigrate.ReadsNativeAtlasDir(c.format) {
-		return c.source, nil
+		return c.source, atlasmigrate.SourceIdentity{}, nil
 	}
 	converted, err := atlasmigrate.ConvertApplySource(c.captured, display, c.format)
 	if err != nil {
-		return nil, err
+		return nil, atlasmigrate.SourceIdentity{}, err
 	}
-	return converted.FS, nil
+	return converted.FS, converted.Identity, nil
 }
 
 // lintMigrationFS is [atlasDirCapture.migrationFS] together with the source

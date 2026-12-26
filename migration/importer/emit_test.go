@@ -61,6 +61,8 @@ func TestImportRefusesToOverwrite(t *testing.T) {
 
 	_, err := importer.Import(c.Context(), golangMigrateFS(), nil, out, importer.Options{})
 	c.Assert(err, qt.ErrorMatches, `.*refusing to overwrite existing migration file .*`)
+	_, err = importer.Import(c.Context(), golangMigrateFS(), nil, out, importer.Options{DryRun: true})
+	c.Assert(err, qt.ErrorMatches, `.*refusing to overwrite existing migration file .*`)
 }
 
 func TestImportRemapsWideTimestampVersions(t *testing.T) {

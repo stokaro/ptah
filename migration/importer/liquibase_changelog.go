@@ -1,8 +1,8 @@
 package importer
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -13,9 +13,9 @@ import (
 	"sort"
 	"strings"
 
-	yaml "go.yaml.in/yaml/v3"
-
 	"ptah.run/internal/liquibaserun"
+	"ptah.run/internal/sqlscript"
+	"ptah.run/internal/sqlserverbatch"
 )
 
 // Liquibase serializes one changeset model four ways: formatted SQL, XML, YAML
@@ -382,15 +382,22 @@ func liquibaseConvertChangeset(
 		return SourceMigration{}, err
 	}
 
-	upSQL := liquibaseJoin(up, func(converted liquibaseConverted) string { return converted.up })
+	if err := converter.openModule(name, changes, up); err != nil {
+		return SourceMigration{}, err
+	}
+	if err := converter.openModule(name, rollback, down); err != nil {
+		return SourceMigration{}, err
+	}
+
+	upSQL := converter.join(up)
 	if upSQL == "" {
 		return SourceMigration{}, fmt.Errorf("liquibase changeset %s in %q has no SQL", name, converter.file)
 	}
 	var downSQL string
 	if changeset.rollbackDeclared {
-		downSQL = liquibaseJoin(down, func(converted liquibaseConverted) string { return converted.up })
+		downSQL = converter.join(down)
 	} else {
-		downSQL = liquibaseDerivedRollback(up)
+		downSQL = converter.derivedRollback(up)
 	}
 	return SourceMigration{
 		Name: name, UpSQL: upSQL, DownSQL: downSQL,
@@ -460,11 +467,11 @@ func (r *liquibaseRefusal) err(name, file string) error {
 	}
 }
 
-// liquibaseDerivedRollback is the rollback Liquibase derives when a changeset
-// declares none: each change's inverse, last change first. One change that
-// cannot be undone from the changelog alone leaves the whole changeset without
-// a derived rollback, because undoing the rest would leave that one applied.
-func liquibaseDerivedRollback(up []liquibaseConverted) string {
+// derivedRollback is the rollback Liquibase derives when a changeset declares
+// none: each change's inverse, last change first. One change that cannot be
+// undone from the changelog alone leaves the whole changeset without a derived
+// rollback, because undoing the rest would leave that one applied.
+func (c *liquibaseConverter) derivedRollback(up []liquibaseConverted) string {
 	inverse := make([]liquibaseConverted, 0, len(up))
 	for _, converted := range slices.Backward(up) {
 		if !converted.reversible {
@@ -472,17 +479,58 @@ func liquibaseDerivedRollback(up []liquibaseConverted) string {
 		}
 		inverse = append(inverse, liquibaseConverted{up: converted.down})
 	}
-	return liquibaseJoin(inverse, func(converted liquibaseConverted) string { return converted.up })
+	return c.join(inverse)
 }
 
-func liquibaseJoin(converted []liquibaseConverted, text func(liquibaseConverted) string) string {
-	parts := make([]string, 0, len(converted))
-	for _, entry := range converted {
-		if part := strings.TrimSpace(text(entry)); part != "" {
-			parts = append(parts, part)
+// join writes the SQL of a changeset's changes as one migration body.
+//
+// Liquibase runs each change on its own, so the text of a `sql` change often
+// ends without a semicolon. In one file nothing else separates two changes, so
+// each one that shares the file is closed ([sqlscript.Terminated]). On an
+// engine whose scripts have batches the text of a change ends its batch too: a
+// routine body there runs to the end of its batch and would take the next
+// change into it. A change alone in its file stays as the author wrote it.
+func (c *liquibaseConverter) join(changes []liquibaseConverted) string {
+	written := make([]liquibaseConverted, 0, len(changes))
+	for _, change := range changes {
+		if change.up = strings.TrimSpace(change.up); change.up != "" {
+			written = append(written, change)
 		}
 	}
+	if len(written) == 1 {
+		return written[0].up
+	}
+	parts := make([]string, 0, len(written))
+	for index, change := range written {
+		if change.carried && index < len(written)-1 {
+			parts = append(parts, sqlscript.Separated(c.dialect, change.up))
+			continue
+		}
+		parts = append(parts, sqlscript.Terminated(c.dialect, change.up))
+	}
 	return strings.Join(parts, "\n")
+}
+
+// openModule refuses changes without a dialect when one that has another after it
+// ends inside a T-SQL trigger or routine. Only a batch separator ends such a body,
+// and the changelog does not say that its database has one, so the next change
+// would become part of the body. converted holds what each of changes became.
+func (c *liquibaseConverter) openModule(name string, changes []liquibaseChange, converted []liquibaseConverted) error {
+	if c.dialect != "" {
+		return nil
+	}
+	last := len(converted) - 1
+	for last >= 0 && strings.TrimSpace(converted[last].up) == "" {
+		last--
+	}
+	for index := range max(last, 0) {
+		if sqlserverbatch.EndsInModule(converted[index].up) {
+			return fmt.Errorf("liquibase changeset %s in %q: %s ends inside a trigger or a routine that runs to the end of its batch, "+
+				"so the next change would become part of its body; pass --dialect, and Ptah writes the separator the target needs",
+				name, c.file, changes[index].display)
+		}
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------- XML
@@ -559,8 +607,11 @@ func liquibaseXMLChangeSet(node liquibaseXMLAny, inherited liquibaserun.Changese
 	for _, child := range node.Children {
 		switch child.XMLName.Local {
 		case "rollback":
+			// Liquibase runs the changes of every rollback element, in order.
+			rollback, refusal := liquibaseXMLRollback(child)
 			changeset.rollbackDeclared = true
-			changeset.rollback, changeset.rollbackRefusal = liquibaseXMLRollback(child)
+			changeset.rollback = append(changeset.rollback, rollback...)
+			changeset.rollbackRefusal = cmp.Or(changeset.rollbackRefusal, refusal)
 		case "":
 			// The chardata between elements.
 		default:
@@ -582,8 +633,12 @@ func liquibaseXMLDeclaration(attr xml.Attr) bool {
 	return attr.Name.Space != "" || attr.Name.Local == "xmlns"
 }
 
-// liquibaseXMLRollback reads a rollback's changes: nested changes, or SQL
-// written directly as its text.
+// liquibaseXMLRollback reads a rollback's changes: nested changes, SQL written
+// directly as its text, or both.
+//
+// Text beside nested changes runs after all of them, wherever it stands in the
+// element. Measured with Liquibase 5.0.4: `one;<sql>two;</sql>three;` runs two,
+// then one and three.
 //
 // A rollback with attributes names another changeset whose rollback to reuse.
 // Ptah cannot follow the reference, and reading the element as empty would
@@ -605,7 +660,7 @@ func liquibaseXMLRollback(node liquibaseXMLAny) ([]liquibaseChange, string) {
 		}
 		changes = append(changes, child)
 	}
-	if len(changes) == 0 && rollback.text != "" {
+	if rollback.text != "" {
 		changes = append(changes, liquibaseSQLChange(rollback.text, "<rollback>"))
 	}
 	return changes, ""
@@ -625,16 +680,16 @@ func liquibaseXMLRollback(node liquibaseXMLAny) ([]liquibaseChange, string) {
 //	      rollback:
 //	        - sql: { sql: "DROP TABLE ..." }
 func parseLiquibaseYAML(name string, content []byte) ([]liquibaseChangeSet, error) {
-	var document any
-	if err := yaml.Unmarshal(content, &document); err != nil {
+	document, err := decodeLiquibaseYAML(content)
+	if err != nil {
 		return nil, fmt.Errorf("parse liquibase changelog %q: %w", name, err)
 	}
 	return liquibaseDocumentChangeSets(name, document)
 }
 
 func parseLiquibaseJSON(name string, content []byte) ([]liquibaseChangeSet, error) {
-	var document any
-	if err := json.Unmarshal(content, &document); err != nil {
+	document, err := decodeLiquibaseJSON(content)
+	if err != nil {
 		return nil, fmt.Errorf("parse liquibase changelog %q: %w", name, err)
 	}
 	return liquibaseDocumentChangeSets(name, document)
@@ -651,10 +706,16 @@ func liquibaseDocumentChangeSets(name string, document any) ([]liquibaseChangeSe
 	}
 
 	var changesets []liquibaseChangeSet
-	for _, entry := range entries {
+	for index, entry := range entries {
+		if entry == nil {
+			continue // A null in JSON, which holds no changeset. YAML's `-` arrives as no entry.
+		}
 		key, value, ok := liquibaseSingleKey(entry)
 		if !ok {
-			continue
+			return nil, fmt.Errorf(
+				"liquibase changelog %q: entry %d of databaseChangeLog %s; an entry is one mapping with one key, "+
+					"such as changeSet, so check the indentation of the entry",
+				name, index+1, liquibaseEntryShape(entry))
 		}
 		switch key {
 		case "changeSet":
@@ -782,11 +843,7 @@ func liquibaseStringValue(node any, key string) string {
 	if !ok || value == nil {
 		return ""
 	}
-	text, ok := value.(string)
-	if !ok {
-		return fmt.Sprintf("%v", value)
-	}
-	return strings.TrimSpace(text)
+	return strings.TrimSpace(fmt.Sprint(value))
 }
 
 // liquibaseSingleKey reads a one-key mapping, which is how both serializations

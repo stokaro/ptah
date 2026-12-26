@@ -277,7 +277,7 @@ func TestConvertApplySourceReportsSourceParseFailures(t *testing.T) {
 
 	_, err = atlasmigrate.ConvertApplySource(captured, dir, atlasmigrateimport.FormatGoose)
 
-	c.Assert(err, qt.ErrorMatches, `migration file 1_init\.sql line 1: unexpected "-- \+goose Down" directive because no up section has been opened yet`)
+	c.Assert(err, qt.ErrorMatches, `migration file 1_init\.sql line 1: -- \+goose Down stands above -- \+goose Up`)
 }
 
 // TestResolveApplySourceForFormatStillComposesTheHalves keeps the composed

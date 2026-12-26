@@ -48,9 +48,9 @@ CREATE TABLE conventional_table (id INTEGER PRIMARY KEY);
 	// stokaro/ptah#3753).
 	c.Assert(stderr, qt.Equals, "warning: an Atlas migration holds no rollback, so the rollbacks of these 2 "+
 		"changesets were not imported:\n  1_numbered.sql numbered:first\n  changelog.sql conventional:second\n")
-	_, statErr := os.Stat(filepath.Join(target, "1_numbered_first.sql"))
+	_, statErr := os.Stat(filepath.Join(target, "01_numbered_first.sql"))
 	c.Assert(statErr, qt.IsNil)
-	_, statErr = os.Stat(filepath.Join(target, "2_conventional_second.sql"))
+	_, statErr = os.Stat(filepath.Join(target, "02_conventional_second.sql"))
 	c.Assert(statErr, qt.IsNil)
 	_, statErr = os.Stat(filepath.Join(target, "atlas.sum"))
 	c.Assert(statErr, qt.IsNil)
@@ -66,7 +66,7 @@ CREATE TABLE conventional_table (id INTEGER PRIMARY KEY);
 	c.Assert(applyErr, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", applyOut, applyErrOut))
 	c.Assert(atlastest.SqliteTableCount(c, dbPath, "numbered_table"), qt.Equals, 1)
 	c.Assert(atlastest.SqliteTableCount(c, dbPath, "conventional_table"), qt.Equals, 1)
-	c.Assert(atlastest.SqliteAtlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"1", "2"})
+	c.Assert(atlastest.SqliteAtlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"01", "02"})
 }
 
 // TestCompatMigrateImport_LiquibasePadsGlobalVersions is the order control for
