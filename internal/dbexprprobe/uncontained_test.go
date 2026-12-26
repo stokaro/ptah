@@ -183,7 +183,7 @@ func TestProbeDomainExpressions_UncontainedTextIsNotProbed(t *testing.T) {
 			ctx, stream := warnedRun()
 
 			got, err := dbexprprobe.ProbeDomainExpressions(ctx, textOnlySession{dialect: platform.Postgres}, platform.Postgres, []dbexprprobe.DomainExpressionProbe{{
-				Key: "k", BaseType: test.baseType, Default: test.def, Check: test.checked, Object: "domain public.positive",
+				Key: "k", BaseType: test.baseType, Default: test.def, Checks: []string{test.checked}, Object: "domain public.positive",
 			}})
 
 			c.Assert(err, qt.IsNil)

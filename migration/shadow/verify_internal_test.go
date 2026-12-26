@@ -89,6 +89,7 @@ func TestCollectMismatchesCoversEverySchemaDiffCategory(t *testing.T) {
 			EnumName:      "changed_enum",
 			ValuesAdded:   []string{"missing_value"},
 			ValuesRemoved: []string{"extra_value"},
+			Reordered:     true,
 		}},
 		IndexesAdded:              difftypes.IndexChanges{{Index: schemamodel.Index{Name: "missing_index", Fields: []string{"email"}}, TableName: "users"}},
 		IndexesRemoved:            []difftypes.IndexRef{{TableName: "users", Name: "extra_index"}},
@@ -148,6 +149,7 @@ func TestCollectMismatchesCoversEverySchemaDiffCategory(t *testing.T) {
 		"extra_enum",
 		"missing_enum_value",
 		"extra_enum_value",
+		"enum_value_order",
 		"missing_index",
 		"extra_index",
 		"missing_function",
@@ -188,7 +190,7 @@ func TestCollectMismatchesCoversEverySchemaDiffCategory(t *testing.T) {
 	c.Assert(mismatches[len(mismatches)-2].Table, qt.Equals, "accounts")
 	c.Assert(mismatches[len(mismatches)-1].Object, qt.Equals, "accounts.extra_global_constraint")
 	c.Assert(mismatches[len(mismatches)-1].Table, qt.Equals, "accounts")
-	c.Assert(mismatches[38], qt.DeepEquals, Mismatch{
+	c.Assert(mismatches[39], qt.DeepEquals, Mismatch{
 		Kind: "missing_role_membership", Object: "app in readers", Message: "missing membership app in readers",
 	})
 }

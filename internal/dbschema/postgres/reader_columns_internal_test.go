@@ -19,6 +19,8 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/internal/dbschema/dbtest"
 )
 
@@ -274,4 +276,66 @@ func TestReadColumnsForSchema_CarriesTheTypesSchema(t *testing.T) {
 	c.Assert(columnsByTable["t"], qt.HasLen, 1)
 	c.Assert(columnsByTable["t"][0].UDTName, qt.Equals, "mood")
 	c.Assert(columnsByTable["t"][0].UDTSchema, qt.Equals, "app")
+}
+
+// TestReadColumnsForSchema_SpellsACreatedType pins when udt_name alone does not
+// say the type of a column: the name needs quotes, the type is in another
+// schema than the one a bare name means, or pg_catalog holds a type of that
+// name, which the server finds first. Otherwise the name is the spelling, and
+// FormattedType stays empty.
+func TestReadColumnsForSchema_SpellsACreatedType(t *testing.T) {
+	tests := []struct {
+		name, udtName, udtSchema, want string
+	}{
+		{name: "a plain name in the connection's schema", udtName: "mood", udtSchema: "public"},
+		{name: "a plain name in another schema", udtName: "mood", udtSchema: "app", want: "app.mood"},
+		{name: "a letter case", udtName: "Role", udtSchema: "public", want: `"Role"`},
+		{name: "a reserved word", udtName: "order", udtSchema: "public", want: `"order"`},
+		{name: "a space and a schema that needs quotes", udtName: "My Enum", udtSchema: "My-Schema", want: `"My-Schema"."My Enum"`},
+		{name: "a statement in the name", udtName: "x); DROP TABLE canary; --", udtSchema: "public", want: `"x); DROP TABLE canary; --"`},
+		{name: "a name pg_catalog holds", udtName: "money", udtSchema: "public", want: "public.money"},
+		{name: "a name pg_catalog holds that needs quotes", udtName: "time", udtSchema: "public", want: `public."time"`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			column := pgColumnCatalog{tableName: "t", columnName: "m", dataType: "USER-DEFINED", udtName: test.udtName, udtSchema: test.udtSchema}
+			db := dbtest.Open(t, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
+				return serveColumnQuery(column, query)
+			})
+
+			columnsByTable, err := NewPostgreSQLReader(db.SQL, "public").readColumnsForSchema(t.Context(), "public")
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(columnsByTable["t"], qt.HasLen, 1)
+			c.Assert(columnsByTable["t"][0].FormattedType, qt.Equals, test.want)
+			c.Assert(columnsByTable["t"][0].UDTName, qt.Equals, test.udtName)
+		})
+	}
+}
+
+// TestSignedNumericScale reads the sign information_schema leaves out of a
+// negative scale.
+func TestSignedNumericScale(t *testing.T) {
+	tests := []struct {
+		name     string
+		dialect  string
+		reported *int
+		want     *int
+	}{
+		{name: "a scale", dialect: platform.Postgres, reported: new(2), want: new(2)},
+		{name: "a negative scale", dialect: platform.Postgres, reported: new(2046), want: new(-2)},
+		{name: "the lowest scale", dialect: platform.Postgres, reported: new(1048), want: new(-1000)},
+		{name: "the highest scale", dialect: platform.Postgres, reported: new(1000), want: new(1000)},
+		{name: "no scale", dialect: platform.Postgres},
+		{name: "an engine that takes a larger scale", dialect: platform.CockroachDB, reported: new(1500), want: new(1500)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			reader := NewPostgreSQLWireReaderWithCapabilities(nil, "public", test.dialect, capability.Postgres16())
+
+			c.Assert(reader.signedNumericScale(test.reported), qt.DeepEquals, test.want)
+		})
+	}
 }

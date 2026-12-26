@@ -2644,70 +2644,58 @@ type ObjectCommentChange struct {
 	Desired string `json:"desired"`
 }
 
-// EnumDiff represents changes to enum type values.
+// EnumDiff is the change of an enum type both sides hold.
 //
-// This structure captures modifications to enum types, specifically the addition
-// and removal of enum values. It's important to note that not all databases
-// support enum value removal without recreating the entire enum type.
-//
-// # Database Limitations
-//
-//   - **PostgreSQL**: Supports adding enum values but not removing them without recreating the enum
-//   - **MySQL/MariaDB**: Supports both adding and removing enum values with ALTER TABLE
-//   - **SQLite**: No native enum support - uses CHECK constraints
-//
-// # Example Usage
-//
-//	enumDiff := EnumDiff{
-//		EnumName: "status_type",
-//		ValuesAdded: []string{"pending", "archived"},
-//		ValuesRemoved: []string{"deprecated"},
-//	}
+// PostgreSQL compares and sorts an enum by the order of its values, so the
+// order is part of the type. It has a statement that adds a value at a place
+// in the order, and none that removes a value or moves one: a type that loses
+// or moves a value is created again, and every column of the type is converted;
+// see [EnumDiff.Rebuilds]. MySQL and MariaDB keep the values in the type of
+// each column and report no EnumDiff of their own.
 type EnumDiff struct {
 	// EnumName is the name of the enum type being modified
 	EnumName string `json:"enum_name"`
 
-	// ValuesAdded contains enum values that need to be added to the enum type
+	// ValuesAdded are the values only the declaration holds, in the order the
+	// declaration gives them.
 	ValuesAdded []string `json:"values_added"`
 
-	// ValuesRemoved contains enum values that need to be removed from the enum type
-	// (may not be supported by all databases - see database limitations above)
+	// ValuesRemoved are the values only the database holds, in the order the
+	// type holds them.
 	ValuesRemoved []string `json:"values_removed"`
 
-	// Usages are the declared columns typed by this enum, carried off the wire.
+	// Reordered reports that values both sides hold stand in another order in
+	// the declaration.
+	Reordered bool `json:"reordered,omitempty"`
+
+	// HeldValues and DeclaredValues are all values of each side in order,
+	// carried off the wire. They say where an added value goes, and a reversal
+	// exchanges them. A diff built by hand may leave them empty: an added value
+	// then goes to the end of the type.
+	HeldValues     []string `json:"-"`
+	DeclaredValues []string `json:"-"`
+
+	// Conversions are the tables that hold a column of the type or of an array
+	// of it, carried off the wire, each with the type change that converts
+	// those columns to the type created again.
 	//
-	// Removing a value is not an ALTER on PostgreSQL: the type is renamed
-	// aside, recreated without the value, and every column that names it is
-	// converted across -- with its default dropped first and restored after,
-	// because a default is typed by the type being replaced.
-	//
-	// Which columns those are is a question about the whole declaration, and a
-	// planner asked it by scanning every declared field for the type name. It
-	// belongs to the change instead: the comparison holds the declaration at
-	// the moment it decides a value is going (stokaro/ptah#2315).
-	//
-	// Empty for a change that only ADDS values, which needs no conversion.
-	Usages []EnumColumnUsage `json:"-"`
+	// They are the columns the database holds, whatever else the diff does to
+	// them, since they and nothing else keep the old type in use. A plan leaves
+	// out a column the same diff removes or gives another type.
+	Conversions []TableDiff `json:"-"`
 }
 
-// EnumColumnUsage is one declared column typed by an enum, and what the
-// conversion has to put back around it.
-//
-// The default travels with the column because dropping it is half of the
-// conversion: `ALTER COLUMN ... TYPE` cannot run while a default typed by the
-// old type is attached, so the plan drops it, converts, and sets it again.
-type EnumColumnUsage struct {
-	// Table is the column's table, qualified as the declaration spells it.
-	Table string
-	// Column is the column name.
-	Column string
-	// Default is the declared default, empty when there is none.
-	Default string
-	// DefaultSet separates a declared empty default from no default at all.
-	DefaultSet bool
-	// DefaultExpr is the declared default expression, which is not quoted as
-	// a literal when it is restored.
-	DefaultExpr string
+// Rebuilds reports whether the change needs the type created again: it loses a
+// value, or the values both sides hold change their order.
+func (d EnumDiff) Rebuilds() bool { return len(d.ValuesRemoved) > 0 || d.Reordered }
+
+// Reverse is the change that takes the type back, without Conversions: which
+// columns the type has then depends on what else is taken back.
+func (d EnumDiff) Reverse() EnumDiff {
+	return EnumDiff{
+		EnumName: d.EnumName, ValuesAdded: slices.Clone(d.ValuesRemoved), ValuesRemoved: slices.Clone(d.ValuesAdded), Reordered: d.Reordered,
+		HeldValues: slices.Clone(d.DeclaredValues), DeclaredValues: slices.Clone(d.HeldValues),
+	}
 }
 
 // FunctionDiff represents changes to PostgreSQL function definitions.

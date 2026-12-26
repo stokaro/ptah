@@ -1669,19 +1669,22 @@ cosmetic — `INT` against `integer`, `VARCHAR(255)` against
 `character varying(255)` — plans nothing, while a change in width, length, or
 precision is reported in both directions.
 
-**A domain is compared by identity, never by its name's spelling.** A column
-whose declared type is a PostgreSQL domain agrees only with a desired type that
-names the same domain; a base type, a different domain, or any other spelling
-is a change and is planned as one.
+**A created type is compared by identity, never by its name's spelling.** A
+column whose type is a PostgreSQL enum, domain, composite, range or extension
+type agrees only with a desired type that names the same one; a base type, a
+different type, or any other spelling is a change and is planned as one.
 
-A domain's identity is its schema and its name together, and the name alone is
+A type's identity is its schema and its name together, both in the letter case
+the catalog holds, so `"Mood"` and `mood` are two types. The name alone is
 not it: `public.status` and `other.status` are two types, with two `CHECK`
 constraints over possibly different base types. Both halves are read from
 `information_schema.columns` — `domain_name` and `domain_schema` — and both are
-compared. A desired type that qualifies its schema is held to that schema
-exactly. A desired type that does not is resolved through the domain the desired
+compared, as `udt_name` and `udt_schema` are for a type that is no domain.
+
+A desired type that qualifies its schema is held to that schema
+exactly. A desired type that does not is resolved through the type the desired
 schema declares by that name, and when nothing declares it the name alone
-decides, because which domain an unqualified name reaches is a search-path
+decides, because which type an unqualified name reaches is a search-path
 question Ptah does not answer for the server. That is why `alt.alt_dom` and a
 bare `alt_dom` that no `CREATE DOMAIN` accounts for still name one domain, while
 `other.alt_dom` never does.

@@ -23,7 +23,8 @@ import (
 //
 // **PostgreSQL**:
 //   - Native ENUM types with CREATE TYPE statements
-//   - Supports adding enum values but not removing them easily
+//   - Adds a value at a place in the type's order, and has no statement that
+//     removes or moves one; see [difftypes.EnumDiff.Rebuilds]
 //   - Enum values are stored in system catalogs
 //
 // **MySQL/MariaDB**:
@@ -55,11 +56,15 @@ import (
 //   - Database: ["low", "medium", "high"]
 //   - Result: EnumDiff with ValuesAdded=["critical"]
 //
-// **Enum value removal** (problematic):
+// **Enum value removal**:
 //   - Generated: ["active", "inactive"]
 //   - Database: ["active", "inactive", "deprecated"]
 //   - Result: EnumDiff with ValuesRemoved=["deprecated"]
-//   - Note: May require manual intervention in PostgreSQL
+//
+// **Enum value order**:
+//   - Generated: ["low", "high"]
+//   - Database: ["high", "low"]
+//   - Result: EnumDiff with Reordered set
 //
 // # Parameters
 //
@@ -160,13 +165,7 @@ func EnumsWithSemantics(
 		diff.Matched.Enums++
 		enumDiff, matchedValues := enumValues(genEnum, dbEnum)
 		diff.Matched.EnumValues += matchedValues
-		if len(enumDiff.ValuesRemoved) > 0 {
-			// Only a removal needs them: that is the change PostgreSQL cannot
-			// express as an ALTER, so the type is recreated and every column
-			// naming it is converted across.
-			enumDiff.Usages = enumColumnUsages(desired, enumDiff.EnumName)
-		}
-		if len(enumDiff.ValuesAdded) > 0 || len(enumDiff.ValuesRemoved) > 0 {
+		if len(enumDiff.ValuesAdded) > 0 || enumDiff.Rebuilds() {
 			diff.EnumsModified = append(diff.EnumsModified, enumDiff)
 		}
 	}
@@ -230,76 +229,18 @@ func enumParts(schema, name string) (enumSchema, enumName string) {
 	return "", name
 }
 
-// EnumValues performs detailed value-level comparison between generated and database enum catalog.
+// EnumValues compares the values of an enum both sides hold.
 //
-// This function analyzes the specific values within an enum type to determine what
-// changes are needed to bring the database enum in line with the generated enum
-// definition. It uses set-based comparison for efficient value difference detection.
+// The order counts: PostgreSQL compares an enum by it, so `s >= 'error'` reads
+// other rows once a value stands elsewhere. The added values are listed in the
+// declaration's order and the removed ones in the database's, and Reordered
+// says whether the values both sides hold change places:
 //
-// # Algorithm Details
+//	declared: debug, info, warning, error   held: info, error
+//	  added debug and warning, not reordered
 //
-// The function uses a set-based approach for optimal performance:
-//  1. **Set Creation**: Converts value slices to boolean maps for O(1) lookup
-//  2. **Addition Detection**: Finds values in generated enum but not in database
-//  3. **Removal Detection**: Finds values in database enum but not in generated
-//  4. **Result Sorting**: Ensures deterministic output for consistent migrations
-//
-// # Example Scenarios
-//
-// **Value addition**:
-//
-//	```
-//	Generated: ["draft", "published", "archived", "deleted"]
-//	Database:  ["draft", "published", "archived"]
-//	Result:    ValuesAdded=["deleted"], ValuesRemoved=[]
-//	```
-//
-// **Value removal**:
-//
-//	```
-//	Generated: ["active", "inactive"]
-//	Database:  ["active", "inactive", "deprecated", "obsolete"]
-//	Result:    ValuesAdded=[], ValuesRemoved=["deprecated", "obsolete"]
-//	```
-//
-// **Mixed changes**:
-//
-//	```
-//	Generated: ["pending", "approved", "rejected", "canceled"]
-//	Database:  ["pending", "approved", "denied"]
-//	Result:    ValuesAdded=["rejected", "canceled"], ValuesRemoved=["denied"]
-//	```
-//
-// # Performance Characteristics
-//
-// - Time Complexity: O(n + m) where n=generated values, m=database values
-// - Space Complexity: O(n + m) for the boolean maps
-// - Optimized for large enum value sets with efficient set operations
-//
-// # Parameters
-//
-//   - genEnum: Generated enum definition from Go struct annotations
-//   - dbEnum: Current database enum from introspection
-//
-// # Return Value
-//
-// Returns an EnumDiff containing:
-//   - EnumName: Name of the enum being compared
-//   - ValuesAdded: Values that need to be added to the database enum
-//   - ValuesRemoved: Values that exist in database but not in generated enum
-//
-// # Migration Implications
-//
-// **Adding values**: Generally safe operation across all databases
-// **Removing values**: May require careful consideration:
-//   - Check if removed values are used in existing data
-//   - PostgreSQL requires enum recreation for value removal
-//   - MySQL allows value removal but may affect existing data
-//
-// # Output Consistency
-//
-// Value lists are sorted alphabetically to ensure deterministic migration
-// generation and reliable testing across multiple runs.
+//	declared: high, medium, low             held: low, medium, high
+//	  nothing added or removed, reordered
 func EnumValues(genEnum schemamodel.Enum, dbEnum catalog.Enum) difftypes.EnumDiff {
 	enumDiff, _ := enumValues(genEnum, dbEnum)
 	return enumDiff
@@ -310,40 +251,26 @@ func enumValues(genEnum schemamodel.Enum, dbEnum catalog.Enum) (difftypes.EnumDi
 	// The qualified name, so the planner can name the type it has to alter.
 	// It is the bare name for every enum that names no schema, which is every
 	// enum a Go annotation can declare (stokaro/ptah#1276).
-	enumDiff := difftypes.EnumDiff{EnumName: genEnum.QualifiedName()}
-
-	// Create sets for comparison
-	genValues := make(map[string]bool)
-	for _, value := range genEnum.Values {
-		genValues[value] = true
+	enumDiff := difftypes.EnumDiff{
+		EnumName: genEnum.QualifiedName(), DeclaredValues: slices.Clone(genEnum.Values), HeldValues: slices.Clone(dbEnum.Values),
 	}
+	enumDiff.ValuesAdded = valuesWhere(genEnum.Values, func(value string) bool { return !slices.Contains(dbEnum.Values, value) })
+	enumDiff.ValuesRemoved = valuesWhere(dbEnum.Values, func(value string) bool { return !slices.Contains(genEnum.Values, value) })
+	kept := valuesWhere(genEnum.Values, func(value string) bool { return slices.Contains(dbEnum.Values, value) })
+	enumDiff.Reordered = !slices.Equal(kept, valuesWhere(dbEnum.Values, func(value string) bool { return slices.Contains(genEnum.Values, value) }))
+	return enumDiff, len(kept)
+}
 
-	dbValues := make(map[string]bool)
-	for _, value := range dbEnum.Values {
-		dbValues[value] = true
-	}
-
-	// Find added and removed values
-	matched := 0
-	for value := range genValues {
-		if !dbValues[value] {
-			enumDiff.ValuesAdded = append(enumDiff.ValuesAdded, value)
-			continue
-		}
-		matched++
-	}
-
-	for value := range dbValues {
-		if !genValues[value] {
-			enumDiff.ValuesRemoved = append(enumDiff.ValuesRemoved, value)
+// valuesWhere are the values wanted accepts, in order, and nil where it accepts
+// none.
+func valuesWhere(values []string, wanted func(string) bool) []string {
+	var found []string
+	for _, value := range values {
+		if wanted(value) {
+			found = append(found, value)
 		}
 	}
-
-	// Sort for consistent output
-	sort.Strings(enumDiff.ValuesAdded)
-	sort.Strings(enumDiff.ValuesRemoved)
-
-	return enumDiff, matched
+	return found
 }
 
 // enumFromCatalog carries an enum the database reported into the shape the diff
@@ -361,48 +288,4 @@ func enumFromCatalog(reported catalog.Enum) schemamodel.Enum {
 // sortEnums orders by the key the name lists were sorted on.
 func sortEnums(enums difftypes.EnumChanges) {
 	sort.Slice(enums, func(i, j int) bool { return enums[i].QualifiedName() < enums[j].QualifiedName() })
-}
-
-// enumColumnUsages lists the declared columns typed by the named enum.
-//
-// A field names its declared type by BARE name -- that is what the renderer
-// matches on -- while the diff names the enum by qualified name. Both spellings
-// are accepted so a rebuild of an enum in a non-default schema still finds the
-// columns it has to convert. Where two schemas hold an enum of one name the bare
-// spelling cannot separate them; see the residual note on stokaro/ptah#1276.
-func enumColumnUsages(desired *schemamodel.Database, enumName string) []difftypes.EnumColumnUsage {
-	if desired == nil {
-		return nil
-	}
-	tablesByStruct := make(map[string]schemamodel.Table, len(desired.Tables))
-	for _, table := range desired.Tables {
-		tablesByStruct[table.StructName] = table
-	}
-
-	bareName := enumName
-	if ref, ok := tableref.Parse(enumName); ok {
-		bareName = ref.Name
-	}
-
-	usages := make([]difftypes.EnumColumnUsage, 0)
-	for _, field := range desired.Fields {
-		if field.Type != enumName && field.Type != bareName {
-			continue
-		}
-		table, ok := tablesByStruct[field.StructName]
-		if !ok {
-			continue
-		}
-		usages = append(usages, difftypes.EnumColumnUsage{
-			Table:       table.QualifiedName(),
-			Column:      field.Name,
-			Default:     field.Default,
-			DefaultSet:  field.DefaultSet,
-			DefaultExpr: field.DefaultExpr,
-		})
-	}
-	if len(usages) == 0 {
-		return nil
-	}
-	return usages
 }

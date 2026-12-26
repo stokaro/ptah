@@ -32,6 +32,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/collatedkey"
 	"ptah.run/internal/mysqlindex"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/routineext"
 	routinebuiltin "ptah.run/internal/routineext/builtin"
 	"ptah.run/internal/schemaprep"
@@ -156,6 +157,9 @@ func fieldFromColumn(column *ast.ColumnNode, structName, sourcePlatform string) 
 	// varchar(20) becomes NVARCHAR(20) (stokaro/ptah#7372), and a ClickHouse
 	// file's JSON a String ([takeOwnTypeNames]).
 	field.TypeIsDeclaredText = column.TypeIsDeclaredText && strings.TrimSpace(column.Type) != ""
+	if factsOf(sourcePlatform).createdTypeNames {
+		field.Type = pgtypename.Folded(field.Type)
+	}
 
 	// PostgreSQL identity columns are implicitly NOT NULL, even when the SQL
 	// omits that clause. Preserve the server semantics in desired-state diffs.

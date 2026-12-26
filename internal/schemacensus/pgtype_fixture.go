@@ -21,12 +21,12 @@ func ownedTypeFixture() schemamodel.Database {
 	}
 	db.FeatureObjects = must.Must(schemaext.NewObjects(
 		object(pgtype.DomainKind, "app", "email", &pgtype.DesiredDomain{BaseType: "text", NotNull: true, DefaultExpr: "lower('X')",
-			Check: "VALUE <> ''", CheckName: "email_filled", Comment: "mail", StructName: "Email"}),
+			Collate: "C", Checks: []pgtype.DomainCheck{{Name: "email_filled", Expression: "VALUE <> ''"}}, Comment: "mail", StructName: "Email"}),
 		object(pgtype.DomainKind, "app", "code", &pgtype.DesiredDomain{BaseType: "integer", Default: "7"}),
-		object(pgtype.CompositeKind, "", "addr", &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "street", Type: "text"}},
+		object(pgtype.CompositeKind, "", "addr", &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "street", Type: "text", Collate: "C"}},
 			Comment: "address", StructName: "Address"}),
 		object(pgtype.RangeKind, "", "span", &pgtype.DesiredRange{Subtype: "numeric", SubtypeOpClass: "numeric_ops", Collation: "C",
-			Canonical: "span_canonical", SubtypeDiff: "span_diff", Comment: "spans", StructName: "Span"}),
+			Canonical: "span_canonical", SubtypeDiff: "span_diff", MultirangeTypeName: "spans", Comment: "spans", StructName: "Span"}),
 		object(pgtype.RangeKind, "", "plain_span", &pgtype.DesiredRange{Subtype: "int4", Cleared: []string{pgtype.RangeCanonical}}),
 	))
 	db.FeatureCoverage = must.Must(pgtype.CompleteCoverage(schemaext.Desired))

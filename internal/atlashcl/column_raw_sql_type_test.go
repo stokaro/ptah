@@ -117,6 +117,22 @@ table "t" {
 			wantRawSQL: false,
 		},
 		{
+			// PostgreSQL reads "money" without a schema as its own type, so the
+			// reference takes the schema the enum's block states.
+			name: "reference to an enum named as a built-in type",
+			hcl: `
+table "t" {
+  column "c" { type = enum.money }
+}
+enum "money" {
+  schema = schema.app
+  values = ["a"]
+}
+`,
+			wantType:   "app.money",
+			wantRawSQL: false,
+		},
+		{
 			// `unsigned = true` edits the type after the call is reduced, so
 			// the sql() argument no longer spells what the column holds and
 			// writing it back would drop the "unsigned".

@@ -63,7 +63,9 @@ var (
 		"CheckNameHolders":  "a planner input off the wire: the constraints that hold such a declared name",
 	}
 	notEnumChanges = map[string]string{
-		"Usages": "a planner input off the wire: the columns a value removal converts",
+		"HeldValues":     "a planner input off the wire: every value the database holds in order, which places an added one",
+		"DeclaredValues": "a planner input off the wire: every value the declaration holds in order, which places an added one",
+		"Conversions":    "a planner input off the wire: the columns that are converted when the type is created again",
 	}
 )
 

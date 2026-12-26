@@ -6,6 +6,7 @@ import (
 
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/sqlident"
 )
 
@@ -53,10 +54,7 @@ func inlineEnumStyle(dialect string) descriptor.EnumStyle {
 // enums no type to create, so the renderer refuses it there. The returned
 // slice is field's or an enum's own and is not to be changed.
 func EnumColumnValues(field schemamodel.Field, enums []schemamodel.Enum) (values []string, declared bool) {
-	for _, enum := range enums {
-		if enum.Name != field.Type {
-			continue
-		}
+	if enum := namedEnum(field, enums); enum != nil {
 		if len(field.Enum) > 0 {
 			return field.Enum, true
 		}
@@ -66,6 +64,22 @@ func EnumColumnValues(field schemamodel.Field, enums []schemamodel.Enum) (values
 		return field.Enum, false
 	}
 	return nil, false
+}
+
+// namedEnum is the enum of enums field is typed with: the one whose name the
+// type is, and otherwise the one the type names in quotes, as an Atlas HCL
+// reference to an enum called "My Enum" does. An array of an enum is no enum
+// column.
+func namedEnum(field schemamodel.Field, enums []schemamodel.Enum) *schemamodel.Enum {
+	for i := range enums {
+		if enums[i].Name == field.Type {
+			return &enums[i]
+		}
+	}
+	if !strings.HasPrefix(field.Type, `"`) || strings.HasSuffix(field.Type, "]") {
+		return nil
+	}
+	return declaredenum.Of(enums).Named(field)
 }
 
 // InlineEnumValues returns the values dialect builds field with as an inline

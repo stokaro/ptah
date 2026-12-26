@@ -23,6 +23,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemaproperties"
+	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/dialectscope"
 	"ptah.run/internal/goannotationsource"
 	"ptah.run/internal/schemaprep"
@@ -81,6 +82,7 @@ func Render(requestContext context.Context, db *schemamodel.Database, opts Optio
 	if err != nil {
 		return nil, err
 	}
+	db = declaredenum.NameColumns(db)
 
 	opts = normalizeOptions(opts)
 	if err := validatePackageName(opts.PackageName); err != nil {

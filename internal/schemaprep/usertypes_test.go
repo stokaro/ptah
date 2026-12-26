@@ -32,7 +32,7 @@ func TestQualifyDeclaredUserTypes(t *testing.T) {
 	qualified := schemaprep.QualifyDeclaredUserTypes(database, platform.Postgres)
 	c.Assert(qualified.Fields[0].Type, qt.Equals, "billing.amount")
 	c.Assert(qualified.Fields[1].Type, qt.Equals, "billing.amount[3][]")
-	c.Assert(qualified.Fields[2].Type, qt.Equals, "mood")
+	c.Assert(qualified.Fields[2].Type, qt.Equals, "shared.mood")
 	c.Assert(qualified.Fields[3].Type, qt.Equals, "shared.mood[]")
 	c.Assert(qualified.Fields[4].Type, qt.Equals, "money")
 	c.Assert(database.Fields[0].Type, qt.Equals, "amount")

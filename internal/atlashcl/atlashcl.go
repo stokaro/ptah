@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/constraintkind"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/pgindexstorage"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/temporalkeys"
@@ -249,6 +250,7 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 	// down the file, and before Finalize, which reads schemas off the same
 	// blocks for the positions it covers.
 	p.resolveDocumentTableRefs()
+	p.nameEnumsOfBuiltInNames()
 	// Same reason, for the function a trigger's execute block names: the
 	// reference carries the function's label and not its schema, and the
 	// function block may sit further down the file.
@@ -2521,7 +2523,7 @@ func (p *parser) typeAttrString(attr *hclsyntax.Attribute) string {
 	if attr == nil {
 		return ""
 	}
-	if name, ok := p.typeReferenceName(p.rawExpr(attr)); ok {
+	if name, ok := p.typeReferenceName(attr.Expr); ok {
 		return name
 	}
 	return p.exprString(attr)
@@ -2753,29 +2755,64 @@ func (p *parser) declaresType(block string) bool {
 	}) || p.owners.DeclaresType(block)
 }
 
-// typeReferenceName resolves the raw text of a type position that names a
+// typeReferenceName resolves an expression of a type position that names a
 // type as `<block>.<label>` or `<block>.<schema>.<label>`, where block
-// declares types, to the type's name, after its schema where it has one. A
-// label that is no identifier stands as an index, `<block>["<label>"]`, which
-// is how this package's renderer writes it. It reports false for any other
-// text, which is then read as the type it spells. Every type position reads a
-// reference through it: a column's `type`, the type attributes of this
-// package's own blocks, and an owner's [hclext.TypeName] attribute.
+// declares types, to the type's name in SQL: after its schema where the
+// reference has one, and quoted where the label needs it, as "Role" does. A
+// label that is no HCL identifier is an index, as in `enum["My Enum"]`. It
+// reports false for any other expression, which is then read as the type it
+// spells. Every type position reads a reference through it: a column's `type`,
+// the type attributes of this package's own blocks, and an owner's
+// [hclext.TypeName] attribute.
 //
-// The name is taken from the text rather than looked up among the declared
-// objects so that resolution does not depend on block order, nor on the file
-// of a schema directory that declares the type, since each file is read on
-// its own. A name no block declares is left to the engine, which reports an
-// unknown type against the name the document wrote. A schema is the label of
-// its block, and the type is in the schema the block names.
-func (p *parser) typeReferenceName(raw string) (string, bool) {
-	block, _, _ := strings.Cut(raw, ".")
-	block, _, _ = strings.Cut(block, "[")
-	block = strings.TrimSpace(block)
-	if !p.declaresType(block) {
+// The name is taken from the expression rather than looked up among the
+// declared objects so that resolution does not depend on block order, nor on
+// the file of a schema directory that declares the type, since each file is
+// read on its own. A name no block declares is left to the engine, which
+// reports an unknown type against the name the document wrote. A schema is the
+// label of its block, and the type is in the schema the block names.
+func (p *parser) typeReferenceName(expr hclsyntax.Expression) (string, bool) {
+	traversal, diags := hcl.AbsTraversalForExpr(expr)
+	if diags.HasErrors() || len(traversal) < 2 || len(traversal) > 3 || !p.declaresType(traversal.RootName()) {
 		return "", false
 	}
-	return p.traversalObjectRefName(raw, block)
+	parts := []string{""}
+	for _, step := range traversal[1:] {
+		part, ok := traversalPart(step)
+		if !ok {
+			return "", false
+		}
+		parts = append(parts, part)
+	}
+	ref := pgtypename.Ref{Schema: parts[len(parts)-2], Name: parts[len(parts)-1]}
+	if ref.Schema != "" {
+		ref.Schema = p.schemaOf(ref.Schema)
+	}
+	if ref.Schema == "" && pgtypename.BuiltIn(ref.String()) {
+		// Kept apart from the built-in type of that name, which a column names
+		// without quotes, for [parser.nameEnumsOfBuiltInNames].
+		return ref.QuotedString(), true
+	}
+	return ref.String(), true
+}
+
+// nameEnumsOfBuiltInNames names the schema of each column's enum that has the
+// name of a built-in type, as `enum.money` has. PostgreSQL reads "money"
+// without a schema as its own type, so the enum is reached by its schema
+// alone, which the enum's block states.
+func (p *parser) nameEnumsOfBuiltInNames() {
+	for i := range p.db.Fields {
+		field := &p.db.Fields[i]
+		ref, ok := pgtypename.Parse(field.Type)
+		if !ok || !ref.Quoted || field.TypeRawSQL || !pgtypename.BuiltIn(field.Type) {
+			continue
+		}
+		for _, enum := range p.db.Enums {
+			if enum.Name == ref.Name {
+				field.Type = pgtypename.Spell(enum.Schema, enum.Name)
+			}
+		}
+	}
 }
 
 // columnTypeName returns the column's type and whether it was written with
@@ -2788,8 +2825,7 @@ func (p *parser) typeReferenceName(raw string) (string, bool) {
 // refuses the bare identifier Ptah would otherwise write back
 // ("Unknown column.type; There is no type named \"USER_DEFINED\"").
 func (p *parser) columnTypeName(block *hclsyntax.Block, attr *hclsyntax.Attribute) (string, bool, error) {
-	rawType := p.rawExpr(attr)
-	if typeName, ok := p.typeReferenceName(rawType); ok {
+	if typeName, ok := p.typeReferenceName(attr.Expr); ok {
 		return typeName, false, nil
 	}
 	_, rawSQL := p.sqlRawExprValue(attr.Expr)

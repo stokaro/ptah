@@ -1904,6 +1904,48 @@ DETAIL:  default value for column s of table t depends on type status
 The default is set again whenever the old type is not one of PostgreSQL's own,
 which covers a composite or range type too.
 
+## Changing the values of an enum
+
+PostgreSQL compares an enum by the order of its values: with `info` ahead of
+`error`, `WHERE severity > 'info'` finds the errors. Ptah compares that order,
+and gives the type the order the schema file declares.
+
+A new value is added at its place with `ALTER TYPE ... ADD VALUE`:
+
+```sql
+ALTER TYPE "public"."severity" ADD VALUE 'debug' BEFORE 'info';
+ALTER TYPE "public"."severity" ADD VALUE 'warning' AFTER 'info';
+```
+
+PostgreSQL has no statement that removes a value or moves one. For either
+change Ptah renames the type, creates it again as declared, converts every
+column that has it, and drops the old type at the end of the plan:
+
+```sql
+ALTER TYPE "public"."severity" RENAME TO "severity__ptah_old";
+CREATE TYPE "public"."severity" AS ENUM ('info', 'error');
+ALTER TABLE "public"."events" ALTER COLUMN "level" TYPE public.severity USING "level"::text::public.severity;
+DROP TYPE "public"."severity__ptah_old";
+```
+
+- The columns converted are the ones the database holds, arrays of the enum
+  among them. A column that the same plan drops, or gives another type, is not
+  converted.
+- What reads a converted column leaves before the conversion and comes back
+  after it: a view, a materialized view, a generated column, an index with the
+  column in its predicate or in an expression, and a `CHECK` constraint.
+- `ALTER COLUMN ... TYPE` writes the table again and locks it. A row that holds
+  a removed value fails the conversion with `invalid input value for enum`, and
+  the transaction rolls back. Change those rows first.
+- Ptah refuses the plan while a domain, a composite type, a range type, a
+  routine or a foreign key uses the enum, and names each one. PostgreSQL has no
+  statement that gives them the new type. Take the enum out of each of them in a
+  migration of its own first.
+
+The down file of a migration that adds a value takes the value out again the
+same way. Where one of the objects above uses the enum, the down file leaves the
+value in the type and says so in a comment.
+
 ## Changing a materialized view
 
 PostgreSQL has no in-place change for a materialized view, so a changed body is
@@ -3549,22 +3591,34 @@ extensions and enums but before tables, except for a type over a table's row
 type (see below), and their drops are classified as destructive by the safety
 gate. Reconciliation is deliberately conservative:
 
-- A domain's `check` and `default` are compared through the server.
-  PostgreSQL rewrites both on read-back, so against a live database Ptah asks
-  the server to normalize the declaration and compares that with the catalog.
-  A changed `CHECK` plans `ALTER DOMAIN ... DROP CONSTRAINT` and
-  `ADD CONSTRAINT ... CHECK`, which names the new constraint so the rollback
-  can drop it, and a changed `DEFAULT` plans `ALTER DOMAIN ... SET DEFAULT`.
-  A declaration that leaves either out does not remove the one the database
-  holds.
+- A domain's `CHECK` constraints and its `default` are compared through the
+  server. PostgreSQL rewrites both on read-back, so against a live database Ptah
+  asks the server to normalize the declaration and compares that with the
+  catalog. The constraints are compared one by one. One the declaration does not
+  state is dropped, one the domain does not hold is added with
+  `ADD CONSTRAINT ... CHECK`, which names it so the rollback can drop it, and a
+  changed `DEFAULT` plans `ALTER DOMAIN ... SET DEFAULT`. A declaration that
+  states no `CHECK` or no default does not remove what the database holds.
+- The server refuses to normalize an expression that names what is not there
+  yet, such as a function or a sequence the same plan creates. The catalog
+  cannot hold such an expression, so the change is planned, after the function
+  or the sequence. An expression that names what nothing creates fails when the
+  plan runs, with the server's message.
+- The server creates a temporary domain to normalize a declaration. Where the
+  role may not create one, a domain whose text differs is reported as not
+  compared, with the server's message, and the schema is not called synced.
 - A SQL file's `CONSTRAINT <name> CHECK`, as `pg_dump` writes it, keeps the
   name: the creation writes it, and another name in the catalog plans the
   drop and an `ADD CONSTRAINT` under the declared one. `<domain>_check` is
   the name the server assigns and reads as none. A read of the database keeps
-  the name too, so a down migration that creates the domain again writes it.
-  HCL and Go annotations have no spelling for the name, so converting a domain
-  that carries one to either is refused; the server's own name is left out of
-  both, since the server gives it again.
+  the names too, so a down migration that creates the domain again writes them.
+  HCL and Go annotations state one constraint with `check` and `check_name`.
+  For several, HCL takes `check "<name>" { expr = "..." }` blocks, and a Go
+  annotation takes `checks="<name>:(<expression>),<name>:(<expression>)"`.
+- A domain's `COLLATE` and the `COLLATE` of a composite type's attribute are
+  read, compared and written, spelled as a [column's collation](#column-collations)
+  is. PostgreSQL has no statement that changes either, so Ptah drops the type and
+  creates it again, and PostgreSQL refuses the drop while a column uses it.
 - A domain nullability change uses `ALTER DOMAIN ... SET NOT NULL` or
   `DROP NOT NULL`. A base-type change uses a non-`CASCADE` drop and recreation.
   PostgreSQL refuses the drop while a column uses the domain. A domain's
@@ -3572,6 +3626,11 @@ gate. Reconciliation is deliberately conservative:
   only when the column states it.
 - A composite type's attributes are compared in order, by the name the
   catalog stores, so a quoted `"N"` and `n` are two attributes.
+- PostgreSQL 14 and later create a multirange type beside a range type.
+  `multirange_type_name` names it. A read reports the name where it is not the
+  one the server gives, which is `fr_multirange` for `fr` and `span_multirange`
+  for `span_range`, and a declaration that states the server's own name, as
+  `pg_dump` does, compares equal to one that leaves it out.
 - Range types match by schema and name. Ptah compares the subtype, comment,
   and optional attributes that the declaration states or explicitly clears.
   A comment-only change uses `COMMENT ON TYPE`. Other changes recreate the range.
@@ -3600,7 +3659,19 @@ gate. Reconciliation is deliberately conservative:
   carries can block it; when the change is what moves the reference, the create
   order and the drop order are not mirror images. Both orders come out of the
   same plan.
-- Extension-owned domains, composites and ranges are omitted from the schema.
+- The name of a type is read as PostgreSQL reads it. An unquoted name folds to
+  lower case, so `"Role"` names the type `Role` and `Role` names `role`. A name
+  that PostgreSQL uses for a type of its own, such as `money` or `time`, names
+  that type even where the schema declares an enum called `money`. Name the
+  enum with its schema, `public.money`. In a Go annotation or a YAML document,
+  a column may also name a type as its declaration does, so `type="Role"` is
+  the enum declared as `Role`.
+- A read writes a type with the quotes its name needs, and with its schema
+  where the type is not in the schema of the connection. That covers a type of
+  an extension too: a column of a `citext` installed in `extensions` is written
+  `extensions.citext`. A declaration that names `citext` alone compares equal
+  to it.
+- Extension-owned enums, domains, composites and ranges are omitted from the schema.
   `CREATE EXTENSION` creates them. Declaring them independently causes a
   duplicate-object error. Ptah reads ownership from `pg_depend`; a similar name
   does not make a user type part of an extension. Extension-owned functions

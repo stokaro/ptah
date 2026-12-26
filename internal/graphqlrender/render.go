@@ -13,6 +13,7 @@ import (
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/schemaexport"
 )
 
@@ -39,6 +40,7 @@ func Render(db *schemamodel.Database, opts Options) (Result, error) {
 	if db == nil {
 		return Result{}, fmt.Errorf("schema database is nil")
 	}
+	db = declaredenum.NameColumns(db)
 
 	tables := schemaexport.SelectTables(db, schemaexport.Options{
 		IncludeTables: opts.IncludeTables,

@@ -11,6 +11,8 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/columnsequence"
+	"ptah.run/internal/declaredenum"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/tableref"
 )
 
@@ -92,13 +94,13 @@ func PlaceUnqualified(database *schemamodel.Database, schema, targetPlatform str
 		view.Name = place(view.Name)
 		return view
 	})
-	enums := placedEnumTypes(database.Enums, schema, targetPlatform)
+	enumType := placedEnumSpelling(database.Enums, schema, targetPlatform)
 	placeReferences(&placed, referenceMaps{
 		relation: relation, sequence: sequence, routine: routine, anyDeclared: anyDeclared,
 		database: unchanged, object: unchanged,
 	})
 	placed.Fields = mapSlice(placed.Fields, func(field schemamodel.Field) schemamodel.Field {
-		field.Type = qualifyUserTypeReference(field.Type, enums, enums)
+		field.Type = enumType(field)
 		return field
 	})
 	placed.ManagedData = mapSlice(database.ManagedData, func(data schemamodel.ManagedData) schemamodel.ManagedData {
@@ -288,24 +290,31 @@ func placedFeatureObjects(objects schemaext.Objects, schema, targetPlatform stri
 	return placed, nil
 }
 
-// placedEnumTypes maps the name of each enum written without a schema to its
-// placed name, the spelling a column type takes when its source names the
-// enum's schema. A name declared twice, or one that names a built-in type,
-// maps to nothing, as [QualifyDeclaredUserTypes] leaves it.
-func placedEnumTypes(enums []schemamodel.Enum, schema, targetPlatform string) map[string]string {
-	placed := make(map[string]string)
+// placedEnumSpelling is how a column spells its type once each enum written
+// without a schema is placed in schema. A column that names no such enum keeps
+// its type, and so does one whose name is declared twice or is a built-in
+// type's, as [QualifyDeclaredUserTypes] leaves it.
+func placedEnumSpelling(enums []schemamodel.Enum, schema, targetPlatform string) func(schemamodel.Field) string {
+	names := make(map[string]string, len(enums))
+	types := make(pgtypename.Declared, 0, len(enums))
 	for _, enum := range enums {
+		if strings.TrimSpace(enum.Schema) != "" || !unqualified(enum.Name) {
+			continue
+		}
 		name := strings.TrimSpace(enum.Name)
-		if strings.TrimSpace(enum.Schema) != "" || !unqualified(name) {
+		// A declaration quotes a name that holds a dot, and the type is called
+		// by the name inside the quotes.
+		types = append(types, pgtypename.Declaration{Schema: schema, Name: declaredenum.Declaration("", name).Name})
+		if _, seen := names[name]; seen {
+			names[name] = ""
 			continue
 		}
-		if _, seen := placed[name]; seen || NamesBuiltInType(targetPlatform, name) {
-			placed[name] = ""
-			continue
-		}
-		placed[name] = placedName(name, schema)
+		names[name] = placedName(name, schema)
 	}
-	return placed
+	if describe(targetPlatform).preparation.PostgresBuiltInTypes {
+		return func(field schemamodel.Field) string { return types.Spelled(typeSpelling(field)) }
+	}
+	return func(field schemamodel.Field) string { return qualifyUserTypeReference(field.Type, names, names) }
 }
 
 // placedName is name in schema when name names no schema, and name otherwise.

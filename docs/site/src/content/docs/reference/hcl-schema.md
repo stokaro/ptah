@@ -180,9 +180,9 @@ for the message and the flag it names.
 | `policy` | PostgreSQL RLS policy fields. |
 | `row_policy` | ClickHouse `on`, `using`, `to`, and `as`. See [row policies](../../databases/clickhouse/#row-policies). |
 | `sequence` | PostgreSQL `type`, `start`, `increment`, `min_value`, `max_value`, `cache`, `cycle`, `owned_by`, and `if_not_exists`. |
-| `domain` | PostgreSQL `type`, `null`, `default`, and `check`. |
-| `composite` | PostgreSQL composite type with ordered `field` sub-blocks. |
-| `range` | PostgreSQL `subtype`, `subtype_opclass`, `collation`, `canonical`, and `subtype_diff`. Writing one of the four optional attributes as `""` says the range has none; omitting it says nothing about it, so a range that already carries one keeps it. |
+| `domain` | PostgreSQL `type`, `collate`, `null`, `default`, `check`, and `check_name`. A domain with several constraints takes a `check "name" { expr = "..." }` sub-block for each. |
+| `composite` | PostgreSQL composite type with ordered `field` sub-blocks, each with a `type` and an optional `collate`. |
+| `range` | PostgreSQL `subtype`, `subtype_opclass`, `collation`, `canonical`, `subtype_diff`, and `multirange_type_name`. Writing one of the optional attributes as `""` says the range has none; omitting it says nothing about it, so a range that already carries one keeps it. |
 | `hypertable` | TimescaleDB partitioning of the table the label names: `column`, and optionally `chunk_interval`, `if_not_exists` and the `schema` holding the table. The table may sit in another file of the schema directory; without a schema, the label names the one table of that name. |
 | `continuous_aggregate` | TimescaleDB continuous aggregate: `as` for the `SELECT` it materializes, and optionally `materialized_only`, a comment and the `schema` holding it. |
 | `synonym` | SQL Server alias: `target`, plus the `schema` the alias lives in and a comment. |

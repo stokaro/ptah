@@ -1209,3 +1209,19 @@ v0.47.1 ptah.run/dialect/timescaledb/tsdiff
 # expressions was built again on every apply (stokaro/ptah#7701). The slice
 # also makes it not comparable with ==. Pre-v1, so no compatibility is owed.
 v0.47.1 ptah.run/config
+
+# difftypes.EnumDiff carries the values of both sides in order, whether the
+# order changes, and the table changes that convert the columns of an enum that
+# is created again. Usages and EnumColumnUsage go: they named the declared
+# columns, which a plan also converted where the database holds none
+# (stokaro/ptah#7681, stokaro/ptah#7692, stokaro/ptah#7702). Pre-v1, so no
+# compatibility is owed.
+v0.47.1 ptah.run/core/difftypes
+
+# A PostgreSQL domain holds a list of named CHECK constraints instead of one
+# expression and one name, and so do the operations that create and change it.
+# Its normalized form answers for each expression, or says why the server
+# answered for none (stokaro/ptah#7923, stokaro/ptah#8986). DomainChange has
+# CheckDelta and ChecksAfter in place of ReplacementCheck. A slice makes
+# NormalizedDomain not comparable with ==. Pre-v1, so no compatibility is owed.
+v0.47.1 ptah.run/feature/pgtype

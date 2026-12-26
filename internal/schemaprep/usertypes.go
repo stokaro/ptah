@@ -2,12 +2,12 @@ package schemaprep
 
 import (
 	"maps"
-	"slices"
 	"strings"
 
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/internal/tableref"
+	"ptah.run/internal/declaredenum"
+	"ptah.run/internal/pgtypename"
 )
 
 // DeclaredUserTypes is the vocabulary used to qualify column references to
@@ -41,24 +41,77 @@ func QualifyDeclaredUserTypes(database *schemamodel.Database, targetPlatform str
 
 // QualifyFieldUserTypes returns fields whose type names identify the schema of
 // an unambiguously declared user type. It preserves already-qualified,
-// ambiguous, and built-in names.
+// ambiguous, and built-in names. On a target of the PostgreSQL family the name
+// is also written with the quotes it needs, as [pgtypename.Declared.Spelled]
+// writes it.
 func QualifyFieldUserTypes(
 	fields []schemamodel.Field,
 	declared DeclaredUserTypes,
 	targetPlatform string,
 ) []schemamodel.Field {
-	scalars, arrays := declaredUserTypeQualifiers(declared, targetPlatform)
-	if len(scalars) == 0 && len(arrays) == 0 {
+	spelled := declaredTypeSpelling(declared, targetPlatform)
+	if spelled == nil {
 		return fields
 	}
 	qualified := make([]schemamodel.Field, len(fields))
 	copy(qualified, fields)
 	for i := range qualified {
-		qualified[i].Type = qualifyUserTypeReference(qualified[i].Type, scalars, arrays)
+		qualified[i].Type = spelled(qualified[i])
 	}
 	return qualified
 }
 
+// declaredTypeSpelling returns how a column of targetPlatform names the type
+// it has among declared, and nil where declared changes no column.
+func declaredTypeSpelling(declared DeclaredUserTypes, targetPlatform string) func(schemamodel.Field) string {
+	if describe(targetPlatform).preparation.PostgresBuiltInTypes {
+		types := postgresTypes(declared)
+		if len(types) == 0 {
+			return nil
+		}
+		return func(field schemamodel.Field) string { return types.Spelled(typeSpelling(field)) }
+	}
+	scalars, arrays := declaredUserTypeQualifiers(declared, targetPlatform)
+	if len(scalars) == 0 && len(arrays) == 0 {
+		return nil
+	}
+	return func(field schemamodel.Field) string { return qualifyUserTypeReference(field.Type, scalars, arrays) }
+}
+
+// typeSpelling is the type of field with what wrote it.
+func typeSpelling(field schemamodel.Field) pgtypename.Spelling {
+	return pgtypename.Spelling{Text: field.Type, SQL: field.TypeRawSQL}
+}
+
+// postgresTypes are the names of declared, as a column's type resolves them.
+func postgresTypes(declared DeclaredUserTypes) pgtypename.Declared {
+	types := make(pgtypename.Declared, 0, len(declared.Enums)+len(declared.Defined))
+	for _, enum := range declared.Enums {
+		types = append(types, declaredenum.Declaration(enum.Schema, enum.Name))
+	}
+	for _, defined := range declared.Defined {
+		types = append(types, pgtypename.Declaration{Schema: defined.ID.Schema.Authored(), Name: defined.ID.Name.Source})
+	}
+	return types
+}
+
+// SpelledEnumType is the type of field, a column of enum or of an array of it,
+// as targetPlatform has to read it: with the enum's schema and the quotes the
+// name needs. targetPlatform is one that emits enums of their own
+// ([EmitsStandaloneEnumDefinitions]).
+func SpelledEnumType(field schemamodel.Field, enum schemamodel.Enum, targetPlatform string) string {
+	if describe(targetPlatform).preparation.PostgresBuiltInTypes {
+		return pgtypename.Declared{declaredenum.Declaration(enum.Schema, enum.Name)}.Spelled(typeSpelling(field))
+	}
+	if field.Type == enum.Name {
+		return enum.QualifiedName()
+	}
+	return field.Type
+}
+
+// declaredUserTypeQualifiers maps the bare names of declared to their
+// qualified ones for a target outside the PostgreSQL family, scalar and array
+// spellings apart: a scalar enum column is spelled by [SpelledEnumType].
 func declaredUserTypeQualifiers(
 	declared DeclaredUserTypes,
 	targetPlatform string,
@@ -66,10 +119,6 @@ func declaredUserTypeQualifiers(
 	declare := func(into map[string]string, name, schema, qualified string) {
 		name = strings.TrimSpace(name)
 		if name == "" || strings.TrimSpace(schema) == "" {
-			return
-		}
-		if NamesBuiltInType(targetPlatform, name) {
-			into[name] = ""
 			return
 		}
 		if _, seen := into[name]; seen {
@@ -161,79 +210,13 @@ func EmitsStandaloneEnumDefinitions(targetPlatform string) bool {
 }
 
 // NamesBuiltInType reports whether an unqualified type spelling names a
-// built-in type on the target. A quoted spelling keeps its case and must name
-// a catalog type, rather than a grammar alias. This guards an ambiguous bare
+// built-in type on the target ([pgtypename.BuiltIn]), and false on a target
+// whose built-in names are not modeled, as its descriptor states
+// (descriptor.Preparation.PostgresBuiltInTypes). This guards an ambiguous bare
 // name in both schema preparation and comparison. A
 // false negative can turn a built-in column into a same-named user type at
 // exit 0; a conservative false positive leaves the spelling unchanged and
 // fails loudly if the target cannot resolve it.
 func NamesBuiltInType(dialect, typeName string) bool {
-	names := builtInTypeNamesFor(dialect)
-	if names == nil {
-		return false
-	}
-	trimmed := strings.TrimSpace(typeName)
-	if open := strings.IndexByte(trimmed, '('); open >= 0 {
-		trimmed = strings.TrimSpace(trimmed[:open])
-	}
-	if strings.HasPrefix(trimmed, `"`) {
-		ref, parsed := tableref.Parse(trimmed)
-		return parsed && !ref.Qualified && slices.Contains(postgresCatalogTypeNames, ref.Name)
-	}
-	_, found := names[strings.ToLower(trimmed)]
-	return found
-}
-
-// builtInTypeNamesFor is the set of built-in type names a bare name on
-// dialect is read as, from its descriptor
-// (descriptor.Preparation.PostgresBuiltInTypes), and nil for a dialect whose
-// built-in names are not modeled.
-func builtInTypeNamesFor(dialect string) map[string]struct{} {
-	if !describe(dialect).preparation.PostgresBuiltInTypes {
-		return nil
-	}
-	return postgresBuiltInTypeNames
-}
-
-var postgresBuiltInTypeNames = builtInNameSet(postgresCatalogTypeNames, postgresGrammarTypeNames)
-
-func builtInNameSet(lists ...[]string) map[string]struct{} {
-	set := make(map[string]struct{})
-	for _, names := range lists {
-		for _, name := range names {
-			set[strings.ToLower(name)] = struct{}{}
-		}
-	}
-	return set
-}
-
-var postgresCatalogTypeNames = []string{
-	"aclitem", "any", "anyarray", "anycompatible", "anycompatiblearray",
-	"anycompatiblemultirange", "anycompatiblenonarray", "anycompatiblerange",
-	"anyelement", "anyenum", "anymultirange", "anynonarray", "anyrange", "bit",
-	"bool", "box", "bpchar", "bytea", "char", "cid", "cidr", "circle", "cstring",
-	"date", "datemultirange", "daterange", "event_trigger", "fdw_handler",
-	"float4", "float8", "gtsvector", "index_am_handler", "inet", "int2",
-	"int2vector", "int4", "int4multirange", "int4range", "int8", "int8multirange",
-	"int8range", "internal", "interval", "json", "jsonb", "jsonpath",
-	"language_handler", "line", "lseg", "macaddr", "macaddr8", "money", "name",
-	"numeric", "nummultirange", "numrange", "oid", "oidvector", "path",
-	"pg_brin_bloom_summary", "pg_brin_minmax_multi_summary", "pg_ddl_command",
-	"pg_dependencies", "pg_lsn", "pg_mcv_list", "pg_ndistinct", "pg_node_tree",
-	"pg_snapshot", "point", "polygon", "record", "refcursor", "regclass",
-	"regcollation", "regconfig", "regdictionary", "regnamespace", "regoper",
-	"regoperator", "regproc", "regprocedure", "regrole", "regtype",
-	"table_am_handler", "text", "tid", "time", "timestamp", "timestamptz",
-	"timetz", "trigger", "tsm_handler", "tsmultirange", "tsquery", "tsrange",
-	"tstzmultirange", "tstzrange", "tsvector", "txid_snapshot", "unknown", "uuid",
-	"varbit", "varchar", "void", "xid", "xid8", "xml",
-}
-
-var postgresGrammarTypeNames = []string{
-	"bigint", "bigserial", "bit varying", "boolean", "character",
-	"character varying", "decimal", "double precision", "int", "integer",
-	"national character", "national character varying", "real", "serial",
-	"serial2", "serial4", "serial8", "smallint", "smallserial",
-	"time with time zone", "time without time zone",
-	"timestamp with time zone", "timestamp without time zone",
+	return describe(dialect).preparation.PostgresBuiltInTypes && pgtypename.BuiltIn(typeName)
 }

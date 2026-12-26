@@ -9,16 +9,21 @@ import (
 const (
 	textDefinition      = `{"type":"string","minLength":1}`
 	attributeDefinition = `{"type":"object","required":["name","type"],"additionalProperties":false,"properties":{` +
-		`"name":` + textDefinition + `,"type":` + textDefinition + `}}`
+		`"name":` + textDefinition + `,"type":` + textDefinition + `,"collate":` + textDefinition + `}}`
+	declaredChecksDefinition = `{"type":"array","minItems":1,"items":{"type":"object","required":["name","expression"],` +
+		`"additionalProperties":false,"properties":{"name":{"type":"string"},"expression":` + textDefinition + `}}}`
+	normalizedExpressionDefinition = `{"type":"object","additionalProperties":false,"properties":{` +
+		`"sql":` + textDefinition + `,"refused":` + textDefinition + `}}`
 	attributesDefinition = `{"type":"array","minItems":1,"items":` + attributeDefinition + `}`
 
 	desiredDomainDefinition = `{"type":"object","required":["base_type"],"additionalProperties":false,"properties":{` +
-		`"base_type":` + textDefinition + `,"not_null":{"const":true},"default":` + textDefinition + `,` +
-		`"default_expr":` + textDefinition + `,"check":` + textDefinition + `,"check_name":` + textDefinition + `,` +
+		`"base_type":` + textDefinition + `,"collate":` + textDefinition + `,"not_null":{"const":true},"default":` + textDefinition + `,` +
+		`"default_expr":` + textDefinition + `,"checks":` + declaredChecksDefinition + `,` +
 		`"comment":` + textDefinition + `,"struct_name":` + textDefinition + `,"normalized":{"type":"object","additionalProperties":false,"properties":{` +
-		`"check":` + textDefinition + `,"default":` + textDefinition + `}}}}`
+		`"checks":{"type":"array","minItems":1,"items":` + normalizedExpressionDefinition + `},"default":` + normalizedExpressionDefinition + `,` +
+		`"unanswered":` + textDefinition + `}}}}`
 	observedDomainDefinition = `{"type":"object","required":["base_type"],"additionalProperties":false,"properties":{` +
-		`"base_type":` + textDefinition + `,"not_null":{"const":true},"default":` + textDefinition + `,` +
+		`"base_type":` + textDefinition + `,"collate":` + textDefinition + `,"not_null":{"const":true},"default":` + textDefinition + `,` +
 		`"check":` + textDefinition + `,"checks":{"type":"array","minItems":1,"items":{"type":"object","required":["name","expression"],` +
 		`"additionalProperties":false,"properties":{"name":` + textDefinition + `,"expression":` + textDefinition + `}}},` +
 		`"collation":` + textDefinition + `,"comment":` + textDefinition + `}}`
@@ -27,10 +32,11 @@ const (
 	observedCompositeDefinition = `{"type":"object","required":["attributes"],"additionalProperties":false,"properties":{` +
 		`"attributes":` + attributesDefinition + `,"comment":` + textDefinition + `}}`
 	rangeAttributesDefinition = `"subtype_opclass":` + textDefinition + `,"collation":` + textDefinition + `,` +
-		`"canonical":` + textDefinition + `,"subtype_diff":` + textDefinition + `,"comment":` + textDefinition
+		`"canonical":` + textDefinition + `,"subtype_diff":` + textDefinition + `,"multirange_type_name":` + textDefinition + `,` +
+		`"comment":` + textDefinition
 	desiredRangeDefinition = `{"type":"object","required":["subtype"],"additionalProperties":false,"properties":{` +
 		`"subtype":` + textDefinition + `,` + rangeAttributesDefinition + `,` +
-		`"cleared":{"type":"array","minItems":1,"uniqueItems":true,"items":{"enum":["subtype_opclass","collation","canonical","subtype_diff"]}},` +
+		`"cleared":{"type":"array","minItems":1,"uniqueItems":true,"items":{"enum":["subtype_opclass","collation","canonical","subtype_diff","multirange_type_name"]}},` +
 		`"struct_name":` + textDefinition + `}}`
 	observedRangeDefinition = `{"type":"object","required":["subtype"],"additionalProperties":false,"properties":{` +
 		`"subtype":` + textDefinition + `,` + rangeAttributesDefinition + `}}`
@@ -40,15 +46,17 @@ const (
 // NonEmpty, unless it holds a pointer, whose empty value is a value.
 var (
 	desiredDomainShape = schemaext.ObjectShape{Name: "domain",
-		Allowed:  []string{"base_type", "not_null", "default", "default_expr", "check", "check_name", "comment", "struct_name", "normalized"},
+		Allowed:  []string{"base_type", "collate", "not_null", "default", "default_expr", "checks", "comment", "struct_name", "normalized"},
 		Required: []string{"base_type"},
-		NonEmpty: []string{"base_type", "not_null", "default", "default_expr", "check", "check_name", "comment", "struct_name"}}
+		NonEmpty: []string{"base_type", "collate", "not_null", "default", "default_expr", "checks", "comment", "struct_name"}}
 	normalizedDomainShape = schemaext.ObjectShape{Name: "normalized domain",
-		Allowed: []string{"check", "default"}, NonEmpty: []string{"check", "default"}}
+		Allowed: []string{"checks", "default", "unanswered"}, NonEmpty: []string{"checks", "default", "unanswered"}}
+	normalizedExpressionShape = schemaext.ObjectShape{Name: "normalized domain expression",
+		Allowed: []string{"sql", "refused"}, NonEmpty: []string{"sql", "refused"}}
 	observedDomainShape = schemaext.ObjectShape{Name: "domain",
-		Allowed:  []string{"base_type", "not_null", "default", "check", "checks", "collation", "comment"},
+		Allowed:  []string{"base_type", "collate", "not_null", "default", "check", "checks", "collation", "comment"},
 		Required: []string{"base_type"},
-		NonEmpty: []string{"base_type", "not_null", "default", "check", "checks", "collation", "comment"}}
+		NonEmpty: []string{"base_type", "collate", "not_null", "default", "check", "checks", "collation", "comment"}}
 	domainCheckShape = schemaext.ObjectShape{Name: "domain check",
 		Allowed: []string{"name", "expression"}, Required: []string{"name", "expression"}}
 	desiredCompositeShape = schemaext.ObjectShape{Name: "composite type",
@@ -57,15 +65,15 @@ var (
 	observedCompositeShape = schemaext.ObjectShape{Name: "composite type",
 		Allowed: []string{"attributes", "comment"}, Required: []string{"attributes"}, NonEmpty: []string{"attributes", "comment"}}
 	attributeShape = schemaext.ObjectShape{Name: "composite type attribute",
-		Allowed: []string{"name", "type"}, Required: []string{"name", "type"}}
+		Allowed: []string{"name", "type", "collate"}, Required: []string{"name", "type"}, NonEmpty: []string{"collate"}}
 	desiredRangeShape = schemaext.ObjectShape{Name: "range type",
-		Allowed:  []string{"subtype", "subtype_opclass", "collation", "canonical", "subtype_diff", "cleared", "comment", "struct_name"},
+		Allowed:  []string{"subtype", "subtype_opclass", "collation", "canonical", "subtype_diff", "multirange_type_name", "cleared", "comment", "struct_name"},
 		Required: []string{"subtype"},
-		NonEmpty: []string{"subtype", "subtype_opclass", "collation", "canonical", "subtype_diff", "cleared", "comment", "struct_name"}}
+		NonEmpty: []string{"subtype", "subtype_opclass", "collation", "canonical", "subtype_diff", "multirange_type_name", "cleared", "comment", "struct_name"}}
 	observedRangeShape = schemaext.ObjectShape{Name: "range type",
-		Allowed:  []string{"subtype", "subtype_opclass", "collation", "canonical", "subtype_diff", "comment"},
+		Allowed:  []string{"subtype", "subtype_opclass", "collation", "canonical", "subtype_diff", "multirange_type_name", "comment"},
 		Required: []string{"subtype"},
-		NonEmpty: []string{"subtype", "subtype_opclass", "collation", "canonical", "subtype_diff", "comment"}}
+		NonEmpty: []string{"subtype", "subtype_opclass", "collation", "canonical", "subtype_diff", "multirange_type_name", "comment"}}
 )
 
 // Codecs returns the version-one desired and observed codecs of the three
@@ -117,8 +125,22 @@ func desiredDomainWire(data json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if normalized, found := fields["normalized"]; found {
-		_, err = schemaext.DecodeObject(normalized, normalizedDomainShape)
+	if err := eachObject(fields["checks"], domainCheckShape); err != nil {
+		return err
+	}
+	normalized, found := fields["normalized"]
+	if !found {
+		return nil
+	}
+	answers, err := schemaext.DecodeObject(normalized, normalizedDomainShape)
+	if err != nil {
+		return err
+	}
+	if err := eachObject(answers["checks"], normalizedExpressionShape); err != nil {
+		return err
+	}
+	if answer, found := answers["default"]; found {
+		_, err = schemaext.DecodeObject(answer, normalizedExpressionShape)
 	}
 	return err
 }

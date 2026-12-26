@@ -170,7 +170,7 @@ domain "email" {
 	objects := typeObjects(db, pgtype.DomainKind)
 	c.Assert(objects, qt.HasLen, 1)
 	c.Assert(objects[0].Ref, qt.DeepEquals, pgtype.Ref(pgtype.DomainKind, "", "email"))
-	c.Assert(objects[0].Value, qt.DeepEquals, &pgtype.DesiredDomain{BaseType: "text", NotNull: true, Check: "VALUE ~ '@'"})
+	c.Assert(objects[0].Value, qt.DeepEquals, &pgtype.DesiredDomain{BaseType: "text", NotNull: true, Checks: []pgtype.DomainCheck{{Expression: "VALUE ~ '@'"}}})
 
 	sql := legacyRenderedSQL(strings.Join(renderStatements(c, db, "postgres"), "\n"))
 	c.Assert(sql, qt.Contains, `CREATE DOMAIN email AS text NOT NULL CHECK (VALUE ~ '@');`)

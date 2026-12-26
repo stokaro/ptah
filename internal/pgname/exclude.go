@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/pgtypename"
 )
 
 // excludeLabel is the label PostgreSQL ends the name of an unnamed EXCLUDE
@@ -267,31 +268,6 @@ func caseName(expression tokenList) (string, int) {
 	return "case", 1
 }
 
-// systemTypeNames are the names the grammar gives the SQL-standard spellings
-// of a type, which is the name a cast is named after. A type spelled with its
-// own name keeps it.
-var systemTypeNames = map[string]string{
-	"int":                         "int4",
-	"integer":                     "int4",
-	"smallint":                    "int2",
-	"bigint":                      "int8",
-	"real":                        "float4",
-	"float":                       "float8",
-	"double precision":            "float8",
-	"decimal":                     "numeric",
-	"dec":                         "numeric",
-	"boolean":                     "bool",
-	"character varying":           "varchar",
-	"char varying":                "varchar",
-	"character":                   "bpchar",
-	"char":                        "bpchar",
-	"bit varying":                 "varbit",
-	"timestamp with time zone":    "timestamptz",
-	"timestamp without time zone": "timestamp",
-	"time with time zone":         "timetz",
-	"time without time zone":      "time",
-}
-
 // internalTypeName names a type as the parse tree does: the last part of a
 // qualified name, or the internal name of a SQL-standard spelling. A modifier
 // and array brackets do not change it.
@@ -310,7 +286,7 @@ func internalTypeName(typeName tokenList) string {
 	if len(words) == 0 {
 		return ""
 	}
-	if internal, ok := systemTypeNames[strings.Join(words, " ")]; ok {
+	if internal, ok := pgtypename.GrammarName(strings.Join(words, " ")); ok {
 		return internal
 	}
 	return words[len(words)-1]

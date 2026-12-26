@@ -22,7 +22,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/pgname"
-	"ptah.run/internal/pgtypealias"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/planner/notnullname"
 )
 
@@ -504,10 +504,10 @@ var postgresSpelling columnSpelling = postgresCatalog{}
 func (postgresCatalog) foreignKeyDefault() string { return "NO ACTION" }
 func (postgresCatalog) quotesEnumTypes() bool     { return true }
 func (s postgresCatalog) typeName(column *ast.ColumnNode) string {
-	base, tail := splitType(strings.TrimSpace(column.Type))
-	if column.EnumType {
-		return quotedTypeName(base) + tail
+	if ref, ok := pgtypename.Parse(column.Type); ok && column.EnumType {
+		return ref.QuotedString()
 	}
+	base, tail := splitType(strings.TrimSpace(column.Type))
 	lower := strings.ToLower(base)
 	lower, tail = zoneIntoName(lower, compactArguments(tail))
 	if strings.HasSuffix(tail, "[]") && !strings.Contains(tail, "time zone") {
@@ -518,7 +518,7 @@ func (s postgresCatalog) typeName(column *ast.ColumnNode) string {
 	if alias, ok := postgresAliases[lower]; ok {
 		return alias + tail
 	}
-	if canonical, ok := pgtypealias.Alias(lower); ok && lower == "bool" {
+	if canonical, ok := pgtypename.FormatName(lower); ok && lower == "bool" {
 		return canonical + tail
 	}
 	if isBuiltinWord(lower) {
@@ -587,15 +587,6 @@ func isBuiltinWord(name string) bool {
 	default:
 		return false
 	}
-}
-
-// quotedTypeName quotes a type's name part by part, as the catalog prints an enum.
-func quotedTypeName(name string) string {
-	parts := strings.Split(name, ".")
-	for i, part := range parts {
-		parts[i] = `"` + strings.ReplaceAll(strings.Trim(part, `"`), `"`, `""`) + `"`
-	}
-	return strings.Join(parts, ".")
 }
 
 // splitType cuts a type into its name and what follows it: a length and an array

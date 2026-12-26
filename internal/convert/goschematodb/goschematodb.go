@@ -168,6 +168,13 @@ func describeDatabase(ctx context.Context, db *schemamodel.Database, prepared []
 	// server facts.
 	effective := *db
 	effective.Fields = schemaprep.ComparedFields(db.Fields, dialect, facts.CharsetAliases, facts.CharsetDefaultCollations)
+	// The type of a column is SQL text on the current side, so a name a Go
+	// annotation or a YAML document writes without quotes is written with them.
+	if described, found := platform.Lookup(dialect); found && described.Comparison.QualifiedTypeNames {
+		effective.Fields = schemaprep.QualifyFieldUserTypes(effective.Fields, schemaprep.DeclaredUserTypes{
+			Enums: db.Enums, Defined: schemaext.DefinedTypes(db.FeatureObjects),
+		}, dialect)
+	}
 	db = &effective
 	// A document converted to stand for a database holds what the target's
 	// reader would report, such as the unique index YDB holds for a UNIQUE

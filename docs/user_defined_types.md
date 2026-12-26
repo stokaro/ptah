@@ -8,7 +8,7 @@ These are PostgreSQL types. A declaration without `dialects`, an SQL file or an 
 
 ## Domains
 
-A domain is a base type constrained with optional `NOT NULL`, `DEFAULT`, and `CHECK` clauses.
+A domain is a base type with optional `COLLATE`, `NOT NULL`, `DEFAULT`, and `CHECK` clauses.
 
 ```go
 //ptah:schema:domain name="email" type="TEXT" not_null="true" check="VALUE ~ '@'"
@@ -22,19 +22,22 @@ Renders `CREATE DOMAIN "email" AS TEXT NOT NULL CHECK (VALUE ~ '@');`.
 | `name` | Domain name (required) |
 | `schema` | Target schema/namespace |
 | `type` | Underlying base data type (required) |
+| `collate` | Collation of the values, as the catalog names it, such as `C` |
 | `not_null` | `true` to add `NOT NULL` |
 | `default` | Literal `DEFAULT` value |
 | `default_expr` | `DEFAULT` expression |
 | `check` | `CHECK` expression (uses `VALUE`) |
 | `check_name` | Name of the `CHECK` constraint; needs `check` |
+| `checks` | `name:(expression)` list, for a domain with several `CHECK` constraints |
 | `comment` | Optional comment |
 
 > Round-trip and reconciliation notes:
 > - Base types are canonicalized before comparison (`VARCHAR(n)` ↔ `character varying(n)`, `float8` ↔ `double precision`, `int4` ↔ `integer`, etc.), so a domain over any spelling round-trips cleanly.
-> - `check` and `default`/`default_expr` are compared through the server. PostgreSQL rewrites both on read-back (adding parentheses and `::casts`), so against a live database Ptah asks the server to normalize the declaration and compares that with what the catalog holds. A changed `CHECK` plans `ALTER DOMAIN ... DROP CONSTRAINT` and `ADD CONSTRAINT ... CHECK`, which names the new constraint so the rollback can drop it; a changed `DEFAULT` plans `ALTER DOMAIN ... SET DEFAULT`. A declaration that leaves either out does not remove the one the database holds, and a comparison with no server to ask leaves both uncompared.
-> - A `CHECK` keeps the name it is declared with: `check_name` in a Go annotation, `check_name` in an HCL `domain` block, and `CONSTRAINT <name> CHECK` in a SQL file, as `pg_dump` writes it. The creation writes the name, and another name in the catalog plans the drop and an `ADD CONSTRAINT` under the declared one. `<domain>_check`, the name the server assigns, reads as none in every format. A read of the database keeps the name too, so a down migration that creates the domain again writes it, and `ptah db read` writes it to Go and HCL. The server's own name is left out of both, since the server gives it again. A name without a `CHECK` is refused. An Oracle domain keeps no `CHECK` name, so `check_name` on one is refused.
+> - `check` and `default`/`default_expr` are compared through the server. PostgreSQL rewrites both on read-back (adding parentheses and `::casts`), so against a live database Ptah asks the server to normalize the declaration and compares that with what the catalog holds. The constraints are compared one by one: one the declaration does not state plans `ALTER DOMAIN ... DROP CONSTRAINT`, and one the domain does not hold plans `ADD CONSTRAINT ... CHECK`, which names it so the rollback can drop it. A changed `DEFAULT` plans `ALTER DOMAIN ... SET DEFAULT`. A declaration that states no `CHECK` or no default does not remove what the database holds.
+> - The server refuses to normalize an expression that names what is not there yet, such as a function the same plan creates. The catalog cannot hold it, so the change is planned after the function. A server that answers nothing, because the role may not create a temporary domain, leaves the domain undecided, and the run says so. A comparison with no server to ask compares the text of neither, and still plans one that the domain does not have at all.
+> - A `CHECK` keeps the name it is declared with: `check_name` or `checks` in a Go annotation, `check_name` or the label of a `check` block in an HCL `domain` block, and `CONSTRAINT <name> CHECK` in a SQL file, as `pg_dump` writes it. The creation writes the name, and another name in the catalog plans the drop and an `ADD CONSTRAINT` under the declared one. `<domain>_check`, the name the server assigns, reads as none in every format. A read of the database keeps the name too, so a down migration that creates the domain again writes it, and `ptah db read` writes it to Go and HCL. The server's own name is left out of both, since the server gives it again. A name without a `CHECK` is refused. An Oracle domain keeps no `CHECK` name, so `check_name` on one is refused.
 > - `default` is the value itself, and Ptah quotes it when it writes SQL; `default_expr` is SQL, written as it is. A SQL schema file's `DEFAULT 'ab'` reads as the value `ab`, in any spelling of the string PostgreSQL reads, and any other default (`42`, `now()`, `'ab'::text`) reads as SQL. `DEFAULT NULL` is no default, which is what PostgreSQL stores for it.
-> - There is no in-place `ALTER` for a base-type change, so a genuine `type` or `not_null` modification is emitted as a **non-`CASCADE`** drop + recreate. If the domain is still used by a column the drop fails loudly rather than dropping the column; reconcile such changes manually.
+> - There is no in-place `ALTER` for a base-type or a collation change, so a genuine `type` or `collate` modification is emitted as a **non-`CASCADE`** drop + recreate. If the domain is still used by a column the drop fails loudly rather than dropping the column; reconcile such changes manually.
 
 ## Composite types
 
@@ -51,7 +54,7 @@ Renders `CREATE TYPE "address" AS ("street" TEXT, "city" TEXT, "zip" INTEGER);`.
 | --- | --- |
 | `name` | Composite type name (required) |
 | `schema` | Target schema/namespace |
-| `fields` | Comma-separated `name:type` list (required) |
+| `fields` | Comma-separated `name:type` list (required); a type may end in `COLLATE` and a collation, as in `street:text COLLATE "C"` |
 | `comment` | Optional comment |
 
 ## Range types
@@ -74,14 +77,15 @@ Renders `CREATE TYPE "floatrange" AS RANGE (SUBTYPE = float8, SUBTYPE_DIFF = flo
 | `collation` | Collation for the subtype |
 | `canonical` | Canonicalization function |
 | `subtype_diff` | Subtype difference function |
+| `multirange_type_name` | Name of the multirange type PostgreSQL 14 and later create beside the range type |
 | `comment` | Optional comment |
 
-Range types have no in-place `ALTER`, so a changed range is dropped and recreated, and range comparison matches by name only.
+Range types have no in-place `ALTER`, so a changed range is dropped and recreated. The subtype is compared, and each optional attribute only where the declaration states it.
 
 ## Extension-owned types
 
-Reading a PostgreSQL database describes only the domains, composite types and
-range types the user declared. One that an extension owns is left to the
+Reading a PostgreSQL database describes only the enums, domains, composite types
+and range types the user declared. One that an extension owns is left to the
 extension, for the same reason extension-owned functions always have been: it
 is created by `CREATE EXTENSION` and cannot be created or dropped
 independently.

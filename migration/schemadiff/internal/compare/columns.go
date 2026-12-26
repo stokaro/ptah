@@ -36,7 +36,7 @@ import (
 	"ptah.run/internal/oracletype"
 	"ptah.run/internal/pgcollation"
 	"ptah.run/internal/pgname"
-	"ptah.run/internal/pgtypealias"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/precedence"
 	"ptah.run/internal/roundingrules"
 	"ptah.run/internal/schemaprep"
@@ -191,7 +191,7 @@ func tableColumnsWithSemantics(
 	genColumns, dbColumns := tableColumnMaps(desired, genTable, dbTable, semantics)
 	keyColumns := sqlitekey.KeyColumns(genTable, genFields)
 
-	desiredDomains := desiredDomainIdentities(desired, semantics)
+	types := desiredTypesOf(desired, semantics)
 	baseTypes := columnBaseTypes{held: spellings.heldDomains}
 	if desired != nil {
 		baseTypes.declared = typechange.DomainsOf(schemaext.DefinedTypes(desired.FeatureObjects)).Merge(spellings.heldDomains)
@@ -247,7 +247,7 @@ func tableColumnsWithSemantics(
 			}
 			columnKey := newColumnIdentityForTable(genTable.Schema, genTable.Name, identity, semantics)
 			genCol, dbCol = uniqueness.compared(columnKey, genCol, dbCol)
-			colDiff := columnsWithDesiredDomains(genCol, dbCol, dialect, desiredDomains, columnContext{
+			colDiff := columnsWithDesiredTypes(genCol, dbCol, dialect, types, columnContext{
 				schema:               genTable.Schema,
 				table:                genTable.Name,
 				heldSchema:           cmp.Or(dbTable.Schema, spellings.currentDatabase, semantics.DefaultSchema),
@@ -468,7 +468,7 @@ func ColumnsWithDialect(genCol schemamodel.Field, dbCol catalog.Column, dialect 
 // ColumnsWithRules is [ColumnsWithDialect] with the target's comparison rules,
 // whose column members are nil where it registers none.
 func ColumnsWithRules(genCol schemamodel.Field, dbCol catalog.Column, dialect string, rules schemacomparison.Rules) difftypes.ColumnDiff {
-	return columnsWithDesiredDomains(genCol, dbCol, dialect, nil, columnContext{rules: rules.Columns, generated: rules.GeneratedExpressions})
+	return columnsWithDesiredTypes(genCol, dbCol, dialect, desiredTypes{}, columnContext{rules: rules.Columns, generated: rules.GeneratedExpressions})
 }
 
 // columnContext carries what a column comparison needs about the table it sits
@@ -539,11 +539,11 @@ func (ctx columnContext) columnSpelling(dialect, column string) (config.ColumnSp
 	return spelling, ok && spelling.Resolved
 }
 
-func columnsWithDesiredDomains(
+func columnsWithDesiredTypes(
 	genCol schemamodel.Field,
 	dbCol catalog.Column,
 	dialect string,
-	desiredDomains map[string]domainIdentity,
+	types desiredTypes,
 	ctx columnContext,
 ) difftypes.ColumnDiff {
 	colDiff := difftypes.ColumnDiff{
@@ -596,7 +596,7 @@ func columnsWithDesiredDomains(
 	// character varying(10)[]. A spelling that differs is not decided here; the
 	// comparison below still folds what it knows how to fold.
 	spelling, spelled := ctx.columnSpelling(dialect, genCol.Name)
-	sameType := spelled && strings.EqualFold(spelling.Type, strings.TrimSpace(dbRawType))
+	sameType := spelled && spelledAsHeld(spelling, genCol, dbCol, dbRawType, dialect)
 	declared := genCol
 	declared.Type = resolvedDeclaredType(genCol.Type, dialect, ctx.defaultIntSize)
 	// An owner that answers the collation leaves it out of the type, so a
@@ -610,7 +610,7 @@ func columnsWithDesiredDomains(
 	}
 	if receipt, owned := ctx.receipts[schemacomparison.ColumnType]; owned {
 		applyColumnTypeReceipt(&colDiff, receipt.Difference, dialect)
-	} else if change := columnTypeChange(declared, dbCol, dbRawType, dialect, desiredDomains, ctx.rules); change != "" && !sameType &&
+	} else if change := columnTypeChange(declared, dbCol, dbRawType, dialect, types, ctx.rules); change != "" && !sameType &&
 		!storedAs(ctx.storedType, dbRawType, dialect) && !generatedTypeDerived(genCol, dbCol, dialect) {
 		colDiff.Changes["type"] = change
 		colDiff.TypeNarrows = typeChangeNarrows(change, dbRawType, renderedDeclaredType(declared, dialect), dialect)
@@ -660,6 +660,22 @@ func columnsWithDesiredDomains(
 	applyDeclaredSerial(&colDiff, genCol, dbCol, dialect, ctx)
 
 	return colDiff
+}
+
+// spelledAsHeld reports whether the server's spelling of the declared type is
+// the type the current column has. A name in double quotes keeps its letter
+// case, so a spelling that holds one is compared as it stands.
+//
+// The spelling leaves out the schema of a type the search path finds, so it says
+// nothing about a declared type and a held one that are in two schemas: under
+// the path a, the declared a.mood is spelled mood, and so may be the b.mood of
+// the column.
+func spelledAsHeld(spelling config.ColumnSpelling, declared schemamodel.Field, current catalog.Column, held, dialect string) bool {
+	held = strings.TrimSpace(held)
+	if strings.Contains(spelling.Type+held, `"`) && spelling.Type != held || !strings.EqualFold(spelling.Type, held) {
+		return false
+	}
+	return !comparisonOf(dialect).QualifiedTypeNames || !typeOfAnotherSchema(declared.Type, current, held)
 }
 
 // columnCollationChange is the change of a column's collation, on an engine
@@ -1667,10 +1683,10 @@ func columnTypeChange(
 	genCol schemamodel.Field,
 	dbCol catalog.Column,
 	dbRawType, dialect string,
-	desiredDomains map[string]domainIdentity,
+	types desiredTypes,
 	rules schemacomparison.Columns,
 ) string {
-	if change, owned := commonColumnTypeChange(genCol, dbCol, dbRawType, dialect, desiredDomains); owned {
+	if change, owned := commonColumnTypeChange(genCol, dbCol, dbRawType, dialect, types); owned {
 		return change
 	}
 
@@ -2067,45 +2083,6 @@ func arrayElementOf(typeName string) string {
 	return element
 }
 
-// sameQualifiedTypeName reports whether a declared type written with a schema
-// or in quotes -- `app.mood`, `"app"."Mood"[]`, as pg_dump writes a type
-// outside the search path -- names the type the catalog reports.
-//
-// The catalog spells such a type its own way: unquoted where no quote is
-// needed, and by its bare name, udt_name, unless it is an array. Compared as
-// text, `"s".mood` against `mood` planned an ALTER COLUMN ... TYPE on every run
-// (stokaro/ptah#3620). So the two are compared as names: the same bare name,
-// the same array depth, and the same schema, which the catalog reports as
-// udtSchema when its spelling leaves it out. A reported type whose schema
-// nothing says is not matched, because two schemas may each hold a type of
-// that name and moving a column between them is a change.
-//
-// A declared type without a schema, or with a modifier list, is left to the
-// comparison below, which is what that comparison is for.
-func sameQualifiedTypeName(declared, reported, udtSchema, dialect string) bool {
-	if !comparisonOf(dialect).QualifiedTypeNames {
-		return false
-	}
-	declared, reported = strings.TrimSpace(declared), strings.TrimSpace(reported)
-	if !strings.ContainsAny(declared, `."`) || strings.ContainsAny(declared+reported, "()") {
-		return false
-	}
-	declaredBase, declaredDepth := splitArrayDepth(declared)
-	reportedBase, reportedDepth := splitArrayDepth(reported)
-	if declaredDepth != reportedDepth {
-		return false
-	}
-	declaredSchema, declaredName := splitQualifiedTypeName(declaredBase)
-	reportedSchema, reportedName := splitQualifiedTypeName(reportedBase)
-	if reportedSchema == "" {
-		reportedSchema = udtSchema
-	}
-	if foldDomainPart(declaredName) != foldDomainPart(reportedName) {
-		return false
-	}
-	return declaredSchema == "" || foldDomainPart(declaredSchema) == foldDomainPart(reportedSchema)
-}
-
 // splitArrayDepth splits the trailing [] pairs off a type name.
 func splitArrayDepth(typeName string) (base string, depth int) {
 	for {
@@ -2117,8 +2094,9 @@ func splitArrayDepth(typeName string) (base string, depth int) {
 	}
 }
 
-// domainIdentity is what a domain IS: the schema that holds it and its own
-// name, both case-folded. An empty schema means "not said, and nothing here can
+// domainIdentity is what a domain IS on an engine outside the PostgreSQL
+// family, such as Oracle: the schema that holds it and its own name, both
+// case-folded; [createdTypeChange] compares the types of that family. An empty schema means "not said, and nothing here can
 // resolve it" -- never "the default schema", which is a value this type carries
 // spelled out.
 type domainIdentity struct {
@@ -2126,9 +2104,9 @@ type domainIdentity struct {
 	name   string
 }
 
-// foldDomainPart canonicalizes one half of an identity. PostgreSQL folds an
-// unquoted identifier to lower case on the way in, so the catalog spelling and
-// the spelling a schema author typed differ in case and name one domain.
+// foldDomainPart canonicalizes one half of an identity. The server folds an
+// unquoted identifier on the way in, so the catalog spelling and the spelling a
+// schema author typed differ in case and name one domain.
 func foldDomainPart(value string) string {
 	return strings.ToLower(unquoteIdentifier(value))
 }
@@ -2238,21 +2216,14 @@ func desiredDomainIdentities(
 // A qualified spelling says its own schema. An unqualified one is resolved
 // through the declaration when there is exactly one, and otherwise left with an
 // empty schema -- the search path decides it, and this comparator does not read
-// the search path. A built-in spelling remains in pg_catalog even when the
-// desired schema declares a domain of that name.
+// the search path.
 func desiredColumnDomainIdentity(
 	genType string,
 	desiredDomains map[string]domainIdentity,
-	target string,
 ) (domainIdentity, bool) {
 	schema, bare := splitQualifiedTypeName(strings.TrimSpace(genType))
 	identity := domainIdentity{schema: foldDomainPart(schema), name: foldDomainPart(bare)}
 	if identity.name == "" {
-		return identity, false
-	}
-	_, spelling := cutTypeQualifier(genType)
-	if (identity.schema == "" || identity.schema == "pg_catalog") && schemaprep.NamesBuiltInType(target, strings.TrimSpace(spelling)) {
-		identity.schema = "pg_catalog"
 		return identity, false
 	}
 	declared, isDomain := desiredDomains[identity.name]
@@ -2914,7 +2885,7 @@ func applyOwnedSequenceType(colDiff *difftypes.ColumnDiff, genCol schemamodel.Fi
 		return
 	}
 	keepsColumnType := integerSequenceType(dbCol.DataType) == declared
-	if keepsColumnType && !pgtypealias.IntegerWidens(held, declared) {
+	if keepsColumnType && !pgtypename.IntegerWidens(held, declared) {
 		return
 	}
 	colDiff.Changes["sequence_type"] = held + " -> " + declared
