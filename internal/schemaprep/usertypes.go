@@ -69,13 +69,18 @@ func declaredTypeSpelling(declared DeclaredUserTypes, targetPlatform string) fun
 		if len(types) == 0 {
 			return nil
 		}
-		return func(field schemamodel.Field) string { return types.Spelled(field.Type, field.TypeRawSQL) }
+		return func(field schemamodel.Field) string { return types.Spelled(typeSpelling(field)) }
 	}
 	scalars, arrays := declaredUserTypeQualifiers(declared, targetPlatform)
 	if len(scalars) == 0 && len(arrays) == 0 {
 		return nil
 	}
 	return func(field schemamodel.Field) string { return qualifyUserTypeReference(field.Type, scalars, arrays) }
+}
+
+// typeSpelling is the type of field with what wrote it.
+func typeSpelling(field schemamodel.Field) pgtypename.Spelling {
+	return pgtypename.Spelling{Text: field.Type, SQL: field.TypeRawSQL}
 }
 
 // postgresTypes are the names of declared, as a column's type resolves them.
@@ -96,7 +101,7 @@ func postgresTypes(declared DeclaredUserTypes) pgtypename.Declared {
 // ([EmitsStandaloneEnumDefinitions]).
 func SpelledEnumType(field schemamodel.Field, enum schemamodel.Enum, targetPlatform string) string {
 	if describe(targetPlatform).preparation.PostgresBuiltInTypes {
-		return pgtypename.Declared{declaredenum.Declaration(enum.Schema, enum.Name)}.Spelled(field.Type, field.TypeRawSQL)
+		return pgtypename.Declared{declaredenum.Declaration(enum.Schema, enum.Name)}.Spelled(typeSpelling(field))
 	}
 	if field.Type == enum.Name {
 		return enum.QualifiedName()

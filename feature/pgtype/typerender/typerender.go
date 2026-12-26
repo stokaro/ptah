@@ -91,10 +91,11 @@ func renderCreateDomain(ctx renderer.ExtensionContext, value *pgtype.CreateDomai
 	case value.Default != "":
 		statement += " DEFAULT " + defaultlit.Typed(value.BaseType, value.Default, sqlident.StringLiteral)
 	}
+	clauses := []string{statement}
 	for _, check := range value.Checks {
-		statement += " " + checkClause(ctx, check)
+		clauses = append(clauses, checkClause(ctx, check))
 	}
-	return []string{statement + ";"}, nil
+	return []string{strings.Join(clauses, " ") + ";"}, nil
 }
 
 // checkClause is one CHECK, under its name where it has one.

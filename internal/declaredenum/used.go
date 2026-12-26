@@ -51,7 +51,7 @@ func UsedByCatalog(enums []catalog.Enum, db *catalog.Database) []bool {
 	named := make(map[pgtypename.Declaration]bool)
 	spellings := routineTypes(db.Functions, func(f catalog.Function) (string, string) { return f.Parameters, f.Returns })
 	for _, spelling := range append(spellings, definitionTypes(db.FeatureObjects)...) {
-		if found, ok := declared.Find(spelling, true); ok {
+		if found, ok := declared.Find(pgtypename.Spelling{Text: spelling, SQL: true}); ok {
 			named[found] = true
 		}
 	}

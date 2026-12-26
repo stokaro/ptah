@@ -37,7 +37,7 @@ type Ref struct {
 
 // String is the spelling PostgreSQL reads as r.
 func (r Ref) String() string {
-	return Spell(r.Schema, r.Name) + r.Modifier + arrayMarker(r.Array)
+	return Spell(r.Schema, r.Name) + r.Modifier + arrayOf(r.Array).marker()
 }
 
 // QuotedString is [Ref.String] with every part of the name in quotes, as a
@@ -47,7 +47,7 @@ func (r Ref) QuotedString() string {
 	if r.Schema != "" {
 		spelling = quoted(r.Schema) + "." + spelling
 	}
-	return spelling + arrayMarker(r.Array)
+	return spelling + arrayOf(r.Array).marker()
 }
 
 // Spell is the SQL text that names the type name in schema, each part quoted

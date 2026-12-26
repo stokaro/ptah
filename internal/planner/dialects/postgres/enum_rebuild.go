@@ -115,22 +115,10 @@ func planEnumReleases(diff *difftypes.SchemaDiff, generated []generatedRebuild, 
 		if len(converted) == 0 || !tableDiff.Current.HasTable() {
 			continue
 		}
-		restated := make(map[string]bool)
-		for _, rebuild := range generated {
-			if rebuild.table != tableDiff.TableName {
-				continue
-			}
-			for _, index := range rebuild.indexes {
-				restated[index.Name] = true
-			}
-			for _, check := range rebuild.checks {
-				restated[check.Name] = true
-			}
-		}
+		restated := restatedReaders(tableDiff.TableName, generated)
 		released := releasedReaders{table: tableDiff.TableName}
-		keys := constraintBackedIndexNames(tableDiff.Current.Constraints)
-		for _, index := range tableDiff.Current.Indexes {
-			if index.IsPrimary || keys[index.Name] || restated[index.Name] || !comparesColumn(index, converted) {
+		for _, index := range indexesComparing(tableDiff, converted) {
+			if restated[index.Name] {
 				continue
 			}
 			if ref, removed := removedIndex(diff, tableDiff.TableName, index.Name, semantics); removed {
@@ -140,9 +128,8 @@ func planEnumReleases(diff *difftypes.SchemaDiff, generated []generatedRebuild, 
 				released.indexes = append(released.indexes, index)
 			}
 		}
-		for _, check := range tableDiff.Current.Constraints {
-			if check.Type != "CHECK" || check.CheckClause == nil || check.Inherited || restated[check.Name] ||
-				catalogfield.IsNotNullRow(check) || !readsAnyColumn(*check.CheckClause, converted) {
+		for _, check := range checksComparing(tableDiff, converted) {
+			if restated[check.Name] {
 				continue
 			}
 			if info, removed := removedConstraint(diff, tableDiff.TableName, check.Name, semantics); removed {
@@ -156,6 +143,43 @@ func planEnumReleases(diff *difftypes.SchemaDiff, generated []generatedRebuild, 
 		}
 	}
 	return releases
+}
+
+// restatedReaders names the indexes and the CHECK constraints of table that the
+// rebuild of a generated column drops and creates again.
+func restatedReaders(table string, generated []generatedRebuild) map[string]bool {
+	restated := make(map[string]bool)
+	for _, rebuild := range generated {
+		if rebuild.table != table {
+			continue
+		}
+		for _, index := range rebuild.indexes {
+			restated[index.Name] = true
+		}
+		for _, check := range rebuild.checks {
+			restated[check.Name] = true
+		}
+	}
+	return restated
+}
+
+// indexesComparing are the indexes of a table, other than the ones of its keys,
+// that have one of columns in an expression or in the predicate. A key that is
+// the column itself follows the column's type.
+func indexesComparing(table difftypes.TableDiff, columns []string) []catalog.Index {
+	keys := constraintBackedIndexNames(table.Current.Constraints)
+	return slices.DeleteFunc(slices.Clone(table.Current.Indexes), func(index catalog.Index) bool {
+		return index.IsPrimary || keys[index.Name] || !comparesColumn(index, columns)
+	})
+}
+
+// checksComparing are the CHECK constraints of a table itself that read one of
+// columns.
+func checksComparing(table difftypes.TableDiff, columns []string) []catalog.Constraint {
+	return slices.DeleteFunc(slices.Clone(table.Current.Constraints), func(check catalog.Constraint) bool {
+		return check.Type != "CHECK" || check.CheckClause == nil || check.Inherited || catalogfield.IsNotNullRow(check) ||
+			!readsAnyColumn(*check.CheckClause, columns)
+	})
 }
 
 // convertedColumns names the columns of tableDiff that go from the old type of
@@ -174,8 +198,8 @@ func convertedColumns(diff *difftypes.SchemaDiff, tableDiff difftypes.TableDiff,
 		if !retyped {
 			continue
 		}
-		held, isHeld := rebuilt.Find(before, false)
-		declared, isDeclared := rebuilt.Find(after, false)
+		held, isHeld := rebuilt.Find(pgtypename.Spelling{Text: before})
+		declared, isDeclared := rebuilt.Find(pgtypename.Spelling{Text: after})
 		if isHeld && isDeclared && held == declared {
 			names = append(names, column.ColumnName)
 		}
@@ -184,7 +208,7 @@ func convertedColumns(diff *difftypes.SchemaDiff, tableDiff difftypes.TableDiff,
 }
 
 // comparesColumn reports whether index has one of columns in an expression key
-// or in its predicate. A key that is the column itself follows the column's type.
+// or in its predicate.
 func comparesColumn(index catalog.Index, columns []string) bool {
 	return readsAnyColumn(index.Condition, columns) ||
 		slices.ContainsFunc(index.Parts, func(part catalog.IndexPart) bool { return readsAnyColumn(part.Expr, columns) })

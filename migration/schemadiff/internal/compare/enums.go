@@ -254,19 +254,19 @@ func enumValues(genEnum schemamodel.Enum, dbEnum catalog.Enum) (difftypes.EnumDi
 	enumDiff := difftypes.EnumDiff{
 		EnumName: genEnum.QualifiedName(), DeclaredValues: slices.Clone(genEnum.Values), HeldValues: slices.Clone(dbEnum.Values),
 	}
-	enumDiff.ValuesAdded = valuesIn(genEnum.Values, dbEnum.Values, false)
-	enumDiff.ValuesRemoved = valuesIn(dbEnum.Values, genEnum.Values, false)
-	kept := valuesIn(genEnum.Values, dbEnum.Values, true)
-	enumDiff.Reordered = !slices.Equal(kept, valuesIn(dbEnum.Values, genEnum.Values, true))
+	enumDiff.ValuesAdded = valuesWhere(genEnum.Values, func(value string) bool { return !slices.Contains(dbEnum.Values, value) })
+	enumDiff.ValuesRemoved = valuesWhere(dbEnum.Values, func(value string) bool { return !slices.Contains(genEnum.Values, value) })
+	kept := valuesWhere(genEnum.Values, func(value string) bool { return slices.Contains(dbEnum.Values, value) })
+	enumDiff.Reordered = !slices.Equal(kept, valuesWhere(dbEnum.Values, func(value string) bool { return slices.Contains(genEnum.Values, value) }))
 	return enumDiff, len(kept)
 }
 
-// valuesIn are the values, in order, that others holds, or the ones it does
-// not hold when held is false. It is nil where there are none.
-func valuesIn(values, others []string, held bool) []string {
+// valuesWhere are the values wanted accepts, in order, and nil where it accepts
+// none.
+func valuesWhere(values []string, wanted func(string) bool) []string {
 	var found []string
 	for _, value := range values {
-		if slices.Contains(others, value) == held {
+		if wanted(value) {
 			found = append(found, value)
 		}
 	}

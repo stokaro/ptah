@@ -12,6 +12,14 @@ type Declaration struct {
 // Declared are the types of one schema, which a column's type may name.
 type Declared []Declaration
 
+// Spelling is the text of a column's type and what wrote it. SQL marks a type
+// only SQL wrote. A Go annotation and a YAML document write the name of a
+// declared type as the declaration does, without SQL quotes.
+type Spelling struct {
+	Text string
+	SQL  bool
+}
+
 // Find returns the declaration spelling names, and false when it names none of
 // them or more than one.
 //
@@ -20,25 +28,23 @@ type Declared []Declaration
 // and searches pg_catalog first for money. A declared type of such a name is
 // reached through its schema alone.
 //
-// A spelling is SQL text. A Go annotation and a YAML document write the name
-// of a declared type as the declaration does, without SQL quotes, so a
-// spelling that is a declared name to the letter names that type as well:
-// type="Role" is the enum Role. Pass sqlText for a type only SQL wrote, which
-// reads Role as role.
+// A spelling is read as SQL text, and one that not only SQL wrote names the type
+// whose declared name it is to the letter as well: type="Role" is the enum Role,
+// where SQL reads Role as role.
 //
 // A name without a schema that several schemas declare names the one declared
 // without a schema, which is the schema the connection resolves the name to.
 // Among several schemas nothing says which is meant.
-func (d Declared) Find(spelling string, sqlText bool) (Declaration, bool) {
-	if BuiltIn(spelling) {
+func (d Declared) Find(spelling Spelling) (Declaration, bool) {
+	if BuiltIn(spelling.Text) {
 		return Declaration{}, false
 	}
-	if !sqlText {
-		if found, ok := d.byName(withoutArray(spelling)); ok {
+	if !spelling.SQL {
+		if found, ok := d.byName(withoutArray(spelling.Text)); ok {
 			return found, true
 		}
 	}
-	ref, ok := Parse(spelling)
+	ref, ok := Parse(spelling.Text)
 	if !ok {
 		return Declaration{}, false
 	}
@@ -56,12 +62,12 @@ func (d Declared) Find(spelling string, sqlText bool) (Declaration, bool) {
 // Resolve reads spelling as the type it names among d: with the declaration's
 // schema where the spelling gives none, and with the modifier list and the
 // array marker the spelling has. It answers false where [Declared.Find] does.
-func (d Declared) Resolve(spelling string, sqlText bool) (Ref, bool) {
-	found, ok := d.Find(spelling, sqlText)
+func (d Declared) Resolve(spelling Spelling) (Ref, bool) {
+	found, ok := d.Find(spelling)
 	if !ok {
 		return Ref{}, false
 	}
-	ref, parsed := Parse(d.Spelled(spelling, sqlText))
+	ref, parsed := Parse(d.Spelled(spelling))
 	if !parsed {
 		return Ref{}, false
 	}
@@ -98,17 +104,17 @@ func (d Declared) byName(name string) (Declaration, bool) {
 // needs in SQL. It is spelling itself where it names no declaration, and where
 // it is already that SQL text: a spelling with a schema of its own, or a name
 // whose declaration gives no schema and needs no quotes.
-func (d Declared) Spelled(spelling string, sqlText bool) string {
-	found, ok := d.Find(spelling, sqlText)
+func (d Declared) Spelled(spelling Spelling) string {
+	found, ok := d.Find(spelling)
 	if !ok {
-		return spelling
+		return spelling.Text
 	}
-	ref, suffix, parsed := parse(spelling)
+	ref, suffix, parsed := parse(spelling.Text)
 	if parsed && ref.Name == found.Name && (ref.Schema != "" || found.Schema == "" && (ref.Quoted || part(ref.Name) == ref.Name)) {
-		return spelling
+		return spelling.Text
 	}
-	if name := withoutArray(spelling); name == found.Name {
-		suffix = strings.TrimPrefix(strings.TrimSpace(spelling), name)
+	if name := withoutArray(spelling.Text); name == found.Name {
+		suffix = strings.TrimPrefix(strings.TrimSpace(spelling.Text), name)
 	}
 	return Spell(found.Schema, found.Name) + suffix
 }

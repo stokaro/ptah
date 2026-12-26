@@ -42,7 +42,7 @@ func TestDeclared_Spelled(t *testing.T) {
 		t.Run(test.label, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(declared.Spelled(test.spelling, test.sqlText), qt.Equals, test.want)
+			c.Assert(declared.Spelled(pgtypename.Spelling{Text: test.spelling, SQL: test.sqlText}), qt.Equals, test.want)
 		})
 	}
 }
@@ -66,7 +66,7 @@ func TestDeclared_Find(t *testing.T) {
 		t.Run(test.label, func(t *testing.T) {
 			c := qt.New(t)
 
-			found, ok := declared.Find(test.spelling, false)
+			found, ok := declared.Find(pgtypename.Spelling{Text: test.spelling})
 
 			c.Assert(ok, qt.Equals, test.found)
 			c.Assert(found, qt.Equals, test.want)

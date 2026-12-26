@@ -196,19 +196,20 @@ func judgesExpression(refused error) bool {
 // expression would take every later probe with it, reporting a whole schema as
 // uncomparable because one domain was.
 func askDomain(ctx context.Context, tx *sql.Tx, name string, probe DomainExpressionProbe) (answer DomainExpression, refused, err error) {
-	statement := fmt.Sprintf("CREATE DOMAIN %s AS %s\n", name, probe.BaseType)
+	var statement strings.Builder
+	fmt.Fprintf(&statement, "CREATE DOMAIN %s AS %s\n", name, probe.BaseType)
 	if probe.Default != "" {
-		statement += " DEFAULT " + probe.Default + "\n"
+		statement.WriteString(" DEFAULT " + probe.Default + "\n")
 	}
 	for i, check := range probe.Checks {
-		statement += fmt.Sprintf(" CONSTRAINT ptah_check_%05d CHECK (%s\n)", i, check)
+		fmt.Fprintf(&statement, " CONSTRAINT ptah_check_%05d CHECK (%s\n)", i, check)
 	}
 
 	const savepoint = "ptah_domain_probe"
 	if _, err := tx.ExecContext(ctx, "SAVEPOINT "+savepoint); err != nil {
 		return DomainExpression{}, nil, fmt.Errorf("resolve domain expressions: savepoint: %w", err)
 	}
-	if refused := probetext.Exec(ctx, tx, statement); refused != nil {
+	if refused := probetext.Exec(ctx, tx, statement.String()); refused != nil {
 		if _, rollbackErr := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+savepoint); rollbackErr != nil {
 			return DomainExpression{}, nil, fmt.Errorf(
 				"resolve domain expressions: roll back to savepoint after %q: %w",

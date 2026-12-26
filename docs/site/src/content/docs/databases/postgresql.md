@@ -3599,6 +3599,18 @@ gate. Reconciliation is deliberately conservative:
   carries can block it; when the change is what moves the reference, the create
   order and the drop order are not mirror images. Both orders come out of the
   same plan.
+- The name of a type is read as PostgreSQL reads it. An unquoted name folds to
+  lower case, so `"Role"` names the type `Role` and `Role` names `role`. A name
+  that PostgreSQL uses for a type of its own, such as `money` or `time`, names
+  that type even where the schema declares an enum called `money`. Name the
+  enum with its schema, `public.money`. In a Go annotation or a YAML document,
+  a column may also name a type as its declaration does, so `type="Role"` is
+  the enum declared as `Role`.
+- A read writes a type with the quotes its name needs, and with its schema
+  where the type is not in the schema of the connection. That covers a type of
+  an extension too: a column of a `citext` installed in `extensions` is written
+  `extensions.citext`. A declaration that names `citext` alone compares equal
+  to it.
 - Extension-owned enums, domains, composites and ranges are omitted from the schema.
   `CREATE EXTENSION` creates them. Declaring them independently causes a
   duplicate-object error. Ptah reads ownership from `pg_depend`; a similar name

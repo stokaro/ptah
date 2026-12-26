@@ -302,7 +302,7 @@ func placedEnumSpelling(enums []schemamodel.Enum, schema, targetPlatform string)
 	}
 	if describe(targetPlatform).preparation.PostgresBuiltInTypes {
 		types := postgresTypes(DeclaredUserTypes{Enums: placed})
-		return func(field schemamodel.Field) string { return types.Spelled(field.Type, field.TypeRawSQL) }
+		return func(field schemamodel.Field) string { return types.Spelled(typeSpelling(field)) }
 	}
 	names := make(map[string]string, len(placed))
 	for _, enum := range placed {

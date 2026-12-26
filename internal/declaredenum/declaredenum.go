@@ -50,16 +50,17 @@ func (e Enums) Named(field schemamodel.Field) *schemamodel.Enum {
 	if len(e.enums) == 0 {
 		return nil
 	}
-	return e.at(e.declared.Find(field.Type, field.TypeRawSQL))
+	return e.find(pgtypename.Spelling{Text: field.Type, SQL: field.TypeRawSQL})
 }
 
 // Referenced returns the enum a type written in SQL names, such as the type of
 // a routine's argument, and nil when it names none.
 func (e Enums) Referenced(spelling string) *schemamodel.Enum {
-	return e.at(e.declared.Find(spelling, true))
+	return e.find(pgtypename.Spelling{Text: spelling, SQL: true})
 }
 
-func (e Enums) at(found pgtypename.Declaration, ok bool) *schemamodel.Enum {
+func (e Enums) find(spelling pgtypename.Spelling) *schemamodel.Enum {
+	found, ok := e.declared.Find(spelling)
 	if !ok {
 		return nil
 	}

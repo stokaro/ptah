@@ -71,7 +71,9 @@ func withTable(diff *difftypes.SchemaDiff, conversion difftypes.TableDiff, seman
 }
 
 // withColumn is the changed columns of table with converted among them, or as
-// they are where the table's changes already take the column off the old type.
+// they are where the table's changes drop the column. A column they give another
+// type has that change already, and converted is the same one: it goes from the
+// held type to the declared one.
 func withColumn(table difftypes.TableDiff, converted difftypes.ColumnDiff, semantics identifier.Semantics) []difftypes.ColumnDiff {
 	column := semantics.ColumnIdentityKey(converted.ColumnName)
 	same := func(name string) bool { return semantics.ColumnIdentityKey(name) == column }
@@ -80,14 +82,11 @@ func withColumn(table difftypes.TableDiff, converted difftypes.ColumnDiff, seman
 	}
 	at := slices.IndexFunc(table.ColumnsModified, func(changed difftypes.ColumnDiff) bool { return same(changed.ColumnName) })
 	if at < 0 {
-		columns := append(table.ColumnsModified, converted)
+		columns := slices.Concat(table.ColumnsModified, []difftypes.ColumnDiff{converted})
 		slices.SortStableFunc(columns, func(a, b difftypes.ColumnDiff) int { return cmp.Compare(a.ColumnName, b.ColumnName) })
 		return columns
 	}
 	changed := table.ColumnsModified[at]
-	if changed.Changes["type"] != "" {
-		return table.ColumnsModified
-	}
 	changed.Changes = maps.Clone(changed.Changes)
 	if changed.Changes == nil {
 		changed.Changes = make(map[string]string, 1)
@@ -104,7 +103,7 @@ func withColumn(table difftypes.TableDiff, converted difftypes.ColumnDiff, seman
 // types. An object diff removes, or rebuilds without the enum, is none.
 func Blockers(diff *difftypes.SchemaDiff, enum difftypes.EnumDiff, semantics identifier.Semantics) []string {
 	names := enumName{declared: pgtypename.Declared{declaration(enum.EnumName)}}
-	blockers := names.types(diff)
+	var blockers []string
 	for _, routine := range diff.RoutinesKept {
 		if names.routine(routine.Parameters, routine.Returns) {
 			blockers = append(blockers, "function "+routine.Name)
@@ -115,7 +114,7 @@ func Blockers(diff *difftypes.SchemaDiff, enum difftypes.EnumDiff, semantics ide
 			blockers = append(blockers, "function "+routine.FunctionName)
 		}
 	}
-	return append(blockers, foreignKeys(diff, enum, semantics)...)
+	return slices.Concat(names.types(diff), blockers, foreignKeys(diff, enum, semantics))
 }
 
 // Refusal says why enum cannot be created again while blockers use it.
@@ -147,7 +146,7 @@ func declaration(name string) pgtypename.Declaration {
 
 func (n enumName) in(spellings []string) bool {
 	return slices.ContainsFunc(spellings, func(spelling string) bool {
-		_, ok := n.declared.Find(spelling, true)
+		_, ok := n.declared.Find(pgtypename.Spelling{Text: spelling, SQL: true})
 		return ok
 	})
 }

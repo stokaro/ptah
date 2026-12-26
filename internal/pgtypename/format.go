@@ -28,45 +28,49 @@ var catalogSpellings = map[string]string{
 //
 // The table was measured on PostgreSQL 16.16 by creating a domain over
 // each spelling and reading format_type of its base type.
-func Format(spelling string) string { return format(spelling, false) }
+func Format(spelling string) string { return formatter{}.format(spelling) }
 
 // WithoutModifier is [Format] for a place that keeps the type and not its
 // modifier, as the subtype of a range type and the argument of a routine do:
 // numeric for numeric(10,2) and character for char(3).
-func WithoutModifier(spelling string) string { return format(spelling, true) }
+func WithoutModifier(spelling string) string { return formatter{bare: true}.format(spelling) }
 
-func format(spelling string, bare bool) string {
+// formatter spells a type as format_type does, and without its modifier where
+// bare is set.
+type formatter struct{ bare bool }
+
+func (f formatter) format(spelling string) string {
 	formatCatalogType := formatCatalogType
-	if bare {
+	if f.bare {
 		formatCatalogType = unmodifiedCatalogType
 	}
 	if ref, ok := Parse(spelling); ok && (ref.Quoted || ref.Schema != "" || !BuiltIn(spelling)) {
 		name := ref.Name
 		if (ref.Schema != "" && ref.Schema != "pg_catalog") || !slices.Contains(catalogNames, name) {
-			if bare {
+			if f.bare {
 				ref.Modifier = ""
 			}
 			return ref.String()
 		}
-		return formatCatalogType(name, ref.Modifier) + arrayMarker(ref.Array)
+		return formatCatalogType(name, ref.Modifier) + arrayOf(ref.Array).marker()
 	}
 	words, modifier, array := splitWords(spelling)
 	if name, ok := serialNames[words]; ok {
-		return formatCatalogType(name, "") + arrayMarker(array)
+		return formatCatalogType(name, "") + arrayOf(array).marker()
 	}
 	if name, ok := grammarNames[words]; ok {
 		name, modifier = impliedModifier(words, name, modifier)
-		return formatCatalogType(name, modifier) + arrayMarker(array)
+		return formatCatalogType(name, modifier) + arrayOf(array).marker()
 	}
 	if slices.Contains(catalogNames, words) {
-		return formatCatalogType(words, modifier) + arrayMarker(array)
+		return formatCatalogType(words, modifier) + arrayOf(array).marker()
 	}
 	// An interval that keeps some of its fields, and text that is no type.
-	if bare {
+	if f.bare {
 		words, _, _ = strings.Cut(words, " ")
 		modifier = ""
 	}
-	return words + modifier + arrayMarker(array)
+	return words + modifier + arrayOf(array).marker()
 }
 
 // Same reports whether a declared type is the type the catalog reports as
@@ -157,8 +161,11 @@ func unmodifiedCatalogType(name, _ string) string {
 	return formatCatalogType(name, "")
 }
 
-func arrayMarker(array bool) string {
-	if array {
+// arrayOf says whether a type is an array of the type it is spelled after.
+type arrayOf bool
+
+func (a arrayOf) marker() string {
+	if a {
 		return "[]"
 	}
 	return ""

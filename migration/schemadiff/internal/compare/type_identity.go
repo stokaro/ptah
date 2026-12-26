@@ -129,7 +129,7 @@ func namedApart(current catalog.Column, currentType string) bool {
 // wantedTypeRef is the created type a desired column names, the zero value
 // where its type is a built-in one, and whether the desired schema declares it.
 func (t desiredTypes) wantedTypeRef(desired schemamodel.Field) (wanted pgtypename.Ref, declared bool) {
-	if wanted, declared = t.declared.Resolve(desired.Type, desired.TypeRawSQL); declared {
+	if wanted, declared = t.declared.Resolve(pgtypename.Spelling{Text: desired.Type, SQL: desired.TypeRawSQL}); declared {
 		return wanted, true
 	}
 	wanted, parsed := pgtypename.Parse(desired.Type)
