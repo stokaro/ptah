@@ -1195,7 +1195,10 @@ rule, and each is read with the spelling its column is declared in. So MySQL and
 MariaDB take `PRIMARY KEY (ID)` over a column `id`, and so does the reader. A
 primary key, `UNIQUE` or foreign key that names a column the table does not
 declare is refused, with the column it names. An expression in a primary key is
-refused too, except on ClickHouse, whose key is a list of expressions.
+refused too, except on ClickHouse, whose key is a list of expressions. There
+the column list takes a column or a function of one column, as in
+`PRIMARY KEY (toDate(ts), id)`. Write any other expression in the `ORDER BY`
+after the engine.
 
 **A name past the limit is cut where the server cuts it.** PostgreSQL and
 YugabyteDB keep the first 63 bytes of a longer name, quoted or not, ending on a

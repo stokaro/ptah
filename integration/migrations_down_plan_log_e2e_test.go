@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -69,6 +71,91 @@ func TestMigrationsDownPlanRecordsItsRollbackInTheLogE2E(t *testing.T) {
 	// assertion above measures a rollback entry rather than any entry at all.
 	c.Assert(attempts[1].Operation, qt.Equals, "up")
 	c.Assert(attempts[1].Outcome, qt.Equals, "applied")
+}
+
+// The dev database records its replay in the tables with the default names, so
+// each table the target keeps under a name of its own reads as one the rollback
+// drops. A table left out of the plan is still there afterwards, with every
+// entry it held (stokaro/ptah#8244).
+func TestMigrationsDownPlanKeepsTheTablesOfANamedHistoryE2E(t *testing.T) {
+	t.Run("SQLite", func(t *testing.T) {
+		c := qt.New(t)
+		checkNamedHistoryKept(c, sqliteScratchURL(c), sqliteScratchURL(c), "--migrations-table", "ops")
+	})
+	t.Run("PostgreSQL", func(t *testing.T) {
+		c := qt.New(t)
+		checkNamedHistoryKept(c, postgresScratchDevURL(c, "named_history"), postgresScratchDevURL(c, "named_history_dev"),
+			"--migrations-table", "ops")
+	})
+	t.Run("PostgreSQL, in a schema of its own", func(t *testing.T) {
+		c := qt.New(t)
+		checkNamedHistoryKept(c, postgresScratchDevURL(c, "named_history"), postgresScratchDevURL(c, "named_history_dev"),
+			"--migrations-table", "ops", "--migrations-schema", "history")
+	})
+}
+
+// A table of the user can have the name of the log in another schema, and the
+// rollback drops it with the migration that created it.
+func TestMigrationsDownPlanDropsATableNamedLikeTheLogE2E(t *testing.T) {
+	c := qt.New(t)
+	target, dev := postgresScratchDevURL(c, "named_history"), postgresScratchDevURL(c, "named_history_dev")
+	dir := c.TempDir()
+	c.Assert(os.Mkdir(filepath.Join(dir, "m"), 0o755), qt.IsNil)
+	for name, text := range map[string]string{
+		"0000000001_a.up.sql": "CREATE SCHEMA app;\n", "0000000001_a.down.sql": "DROP SCHEMA app;\n",
+		"0000000002_b.up.sql":   "CREATE TABLE app.ops_log (id INTEGER PRIMARY KEY);\n",
+		"0000000002_b.down.sql": "DROP TABLE app.ops_log;\n",
+	} {
+		c.Assert(os.WriteFile(filepath.Join(dir, "m", name), []byte(text), 0o600), qt.IsNil)
+	}
+	flags := []string{"--db-url", target, "--migrations-dir", "m", "--migrations-table", "ops", "--migrations-schema", "history"}
+	historyRun(c, clirun.Ptah, dir, slices.Concat([]string{"migrations", "up"}, flags)...)
+
+	down := historyRun(c, clirun.Ptah, dir, slices.Concat([]string{"migrations", "down"}, flags,
+		[]string{"--plan", "--shadow-db", dev, "--target", "1", "--confirm"})...)
+
+	c.Assert(down, qt.Matches, `(?s).*DROP TABLE (IF EXISTS )?"app"\."ops_log".*`)
+	c.Assert(down, qt.Not(qt.Contains), `"history"`)
+}
+
+// checkNamedHistoryKept applies two migrations and a repeatable one to target
+// and rolls the second back by a derived plan. history are the flags that name
+// the tables, the revision table ops among them.
+func checkNamedHistoryKept(c *qt.C, target, dev string, history ...string) {
+	c.Helper()
+	dir := c.TempDir()
+	c.Assert(os.Mkdir(filepath.Join(dir, "m"), 0o755), qt.IsNil)
+	for name, text := range map[string]string{
+		"0000000001_a.up.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);\n", "0000000001_a.down.sql": "DROP TABLE users;\n",
+		"0000000002_b.up.sql": "CREATE TABLE posts (id INTEGER PRIMARY KEY);\n", "0000000002_b.down.sql": "DROP TABLE posts;\n",
+		"R__rows.sql": "UPDATE users SET id = id;\n",
+	} {
+		c.Assert(os.WriteFile(filepath.Join(dir, "m", name), []byte(text), 0o600), qt.IsNil)
+	}
+	run := func(command string, args ...string) string {
+		return historyRun(c, clirun.Ptah, dir, slices.Concat([]string{"migrations", command, "--db-url", target}, history, args)...)
+	}
+	run("up", "--migrations-dir", "m")
+	// A rollback refuses a database that records a repeatable migration,
+	// and asks to remove the row. The table that held it stays.
+	c.Assert(os.Remove(filepath.Join(dir, "m", "R__rows.sql")), qt.IsNil)
+	run("repair", "--migrations-dir", "m", "--repeatable", "rows", "--force")
+
+	down := run("down", "--migrations-dir", "m", "--plan", "--shadow-db", dev, "--target", "1", "--confirm")
+
+	c.Assert(down, qt.Contains, "Derived rollback plan")
+	c.Assert(down, qt.Contains, `"posts"`)
+	c.Assert(down, qt.Not(qt.Contains), "ops")
+	c.Assert(down, qt.Not(qt.Contains), "The migration log lost")
+	var log []migrationLogJSONAttempt
+	c.Assert(json.Unmarshal([]byte(run("log", "--json")), &log), qt.IsNil)
+	var recorded []migrationLogJSONAttempt
+	for _, attempt := range log {
+		recorded = append(recorded, migrationLogJSONAttempt{Operation: attempt.Operation, Version: attempt.Version})
+	}
+	c.Assert(recorded, qt.Contains, migrationLogJSONAttempt{Operation: "up", Version: 1})
+	c.Assert(recorded, qt.Contains, migrationLogJSONAttempt{Operation: "up", Version: 2})
+	c.Assert(recorded, qt.Contains, migrationLogJSONAttempt{Operation: "down", Version: 2})
 }
 
 // migrationLogJSONAttempt is the shape `ptah migrations log --json` publishes,

@@ -66,6 +66,10 @@ func (e *RefusalError) Error() string {
 	case catalog.SelectionKindNotIncluded:
 		return head + fmt.Sprintf("--include selects no %s, so the read leaves them out and it is not known whether the %s holds any; "+
 			"%s, or %s", blocker.Object, noun, keep, selectAll)
+	case catalog.SelectionMigrationHistory:
+		return head + fmt.Sprintf("it would remove %s, which records the applied migrations; %s, "+
+			"or exclude the whole %s (--exclude %s) to leave it alone and drop it with a statement of your own",
+			blocker.Object, keep, noun, pattern)
 	case catalog.SelectionNotIncluded:
 		return head + fmt.Sprintf("it would remove %s, which --include does not select; %s, or %s", blocker.Object, keep, selectAll)
 	default:

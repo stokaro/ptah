@@ -182,6 +182,7 @@ own measurement conditions.
 | [A backslash on a `NO_BACKSLASH_ESCAPES` session](#a-backslash-on-a-no_backslash_escapes-session) | writes a literal for the session that runs it, so the server stores the declared value | stores four backslashes where the declaration holds one |
 | [A column change a row does not fit, on a MySQL session without a strict mode](#a-column-change-a-row-does-not-fit-on-a-mysql-session-without-a-strict-mode) | runs the plan under a strict mode, so the server refuses the change, the row keeps its value, and the run exits `1` naming the column | applies the change, the server rewrites the row, and the run exits `0` |
 | [A drop that would remove an excluded object](#a-drop-that-would-remove-an-excluded-object) | refuses `schema apply` and `migrate diff`, and warns on `schema diff`, naming the object | drops the table or the database with the object in it (v1.4.0) |
+| [The history table of the compared database](#the-history-table-of-the-compared-database) | leaves it out of `schema apply`, `schema diff` and `migrate diff` unless the other side declares it | drops the table, or its schema with `CASCADE`, and `migrate apply` then refuses the database (v1.4.0) |
 | [A type change that rounds stored values](#a-type-change-that-rounds-stored-values) | refuses a type change that rounds or cuts stored values while a row holds a value it would change, and names each column, unless `PTAH_ALLOW_VALUE_ROUNDING=1` | applies the change, the server rounds each value, and the run exits `0` |
 | [A statement marked `atlas:sensitive`](#a-statement-marked-atlassensitive) | runs it as written, and shows it with `***` in place of its values in every report, error and revision row | runs it, prints it in full, and stores it in full in `error_stmt` (v1.4.0) |
 | [A `primary_key` block label](#a-primary_key-block-label) | reads the label as the key's name, plans a rename where the server's name differs, and refuses a label or a SQL key name other than `PRIMARY` on MySQL and MariaDB | accepts the label and drops it, and applies a SQL key name as `PRIMARY` |
@@ -2637,6 +2638,38 @@ to keep; exclude the whole table or database instead.
 
 **Evidence.** `integration/excludedschema/blocked_removal_e2e_test.go` and
 `integration/excludedschema/mysql_e2e_test.go`
+
+## The history table of the compared database
+
+**Type.** Divergence: a defect not copied
+
+**Current boundary.** `migrate apply` records the applied migrations in
+`atlas_schema_revisions`. `ptah-compat` leaves that table out when it compares
+the database with a schema: `schema apply` and `schema diff` do not drop it, and
+`migrate diff --to <database>` does not write it into a migration. The schema of
+the same name leaves the comparison with it while it holds nothing else. A plan
+for a whole MySQL server that would drop a database with the table and other
+objects in it is refused. A schema that declares the table asks for it, and then
+the table is compared like any other. `schema inspect` lists it, as the binary
+does.
+
+Measured on 2026-12-26 with the community binary v1.4.0 on PostgreSQL 17. One
+migration creates table `q`, and the desired schema declares `q` and `r`:
+
+| URL | Binary, `schema apply --dry-run` | `ptah-compat` |
+| --- | --- | --- |
+| no `search_path` | `DROP SCHEMA "atlas_schema_revisions" CASCADE`, then `CREATE TABLE "public"."r"` | `CREATE TABLE "public"."r"` |
+| `search_path=public` | `CREATE TABLE "r"`, then `DROP TABLE "atlas_schema_revisions"` | `CREATE TABLE "r"` |
+
+After that plan ran, `migrate apply` with the binary exits `1` with `connected
+database is not clean`, because the history is gone.
+
+The binary offers `--exclude atlas_schema_revisions` for this. `ptah-compat`
+accepts the selector too, and it changes nothing.
+
+**Evidence.** `integration/history_tables_compare_e2e_test.go`
+
+**Tracking.** [`stokaro/ptah#7743`](https://github.com/stokaro/ptah/issues/7743)
 
 ## A MariaDB system-versioned table
 

@@ -203,6 +203,10 @@ func runSchemaDiff(cmd *cobra.Command, opts schemaDiffOptions) error {
 		return cmdutil.Fail(cmd, err)
 	}
 
+	historyTables, err := dbcli.HistoryTables(projectCfg)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	report, changes, err := atlasschema.DiffReportingChanges(cmd.Context(), atlasschema.DiffOptions{
 		Runtime:             runtime,
 		FromURLs:            opts.fromURLs,
@@ -213,6 +217,7 @@ func runSchemaDiff(cmd *cobra.Command, opts schemaDiffOptions) error {
 		ServerVersionFlag:   "--" + serverversion.FlagName,
 		Exclude:             exclude,
 		ExcludeSources:      excludeSources,
+		HistoryTables:       historyTables,
 		Schemas:             schemas,
 		Include:             include,
 		IncludeSource:       includeSource,

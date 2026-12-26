@@ -28,6 +28,7 @@ import (
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/schemavalidate"
@@ -70,6 +71,8 @@ type CompareOptions struct {
 	// warning about one that matched nothing; see
 	// [atlasfilter.ExcludeSources]. Nil names every selector as --exclude's.
 	ExcludeSources atlasfilter.ExcludeSources
+	// HistoryTables is [atlasschema.LiveSelection.HistoryTables].
+	HistoryTables revisiontable.Tables
 	// Diagnostics receives the warning for an Exclude selector that matched
 	// nothing. Nil writes no warning.
 	Diagnostics io.Writer
@@ -183,6 +186,7 @@ func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 		IncludeSource:  opts.IncludeSource,
 		Exclude:        opts.Exclude,
 		ExcludeSources: opts.ExcludeSources,
+		HistoryTables:  opts.HistoryTables,
 		Diagnostics:    opts.Diagnostics,
 	}
 	if err := selection.Validate(opts.Runtime.Selections()); err != nil {

@@ -193,9 +193,9 @@ const DefaultSQLNames = "'" + Atlas + "', '" + Ptah + "', '" + PtahLog + "', '" 
 // `migrations generate` after a tag plans a DROP for every recorded tag,
 // measured on SQLite.
 //
-// A reader leaves only [DefaultNames] out, because a reader does not know the
-// configuration. A caller that does, such as `migrations generate`, removes
-// these names from what it read with [Without].
+// A reader leaves only [NativeNames] out, because a reader does not know the
+// configuration. A comparison leaves these names out with the rule
+// ptah.run/internal/atlasfilter.HistoryTables.
 func Configured(format, table string) []string {
 	table = strings.TrimSpace(table)
 	if strings.EqualFold(strings.TrimSpace(format), "atlas") {
@@ -210,6 +210,30 @@ func Configured(format, table string) []string {
 	return []string{table, table + LogSuffix, table + RepeatableSuffix, Tags}
 }
 
+// Tables are bookkeeping tables by name and by the place they stand in, for a
+// comparison that leaves them out. A user's table can share a configured name
+// in another schema, and it is compared like any other.
+type Tables struct {
+	// Names are the tables, as [Configured] lists them.
+	Names []string
+	// Schemas are the schemas the names count in, where "" stands for the
+	// connection's own. Nil lets them count in every schema, for a run that
+	// cannot tell where the migrator writes.
+	Schemas []string
+}
+
+// ConfiguredIn returns the tables [Configured] lists for format and table,
+// where schema says: in the schema it names, or in the connection's own where
+// it is empty. The Atlas format puts them in [AtlasSchema] instead on a URL
+// that names neither, as [Schema] decides, so both count there.
+func ConfiguredIn(format, schema, table string) Tables {
+	schemas := []string{strings.TrimSpace(schema)}
+	if schemas[0] == "" && strings.EqualFold(strings.TrimSpace(format), "atlas") {
+		schemas = append(schemas, AtlasSchema)
+	}
+	return Tables{Names: Configured(format, table), Schemas: schemas}
+}
+
 // Without returns a copy of schema with the tables named in names removed,
 // together with their indexes, constraints, feature objects, and feature
 // coverage. Kind-wide knowledge and non-table feature subjects remain. Names compare
@@ -217,9 +241,7 @@ func Configured(format, table string) []string {
 //
 // A nil schema yields an empty one, and schema itself is not changed.
 func Without(schema *catalog.Database, names []string) *catalog.Database {
-	return WithoutTables(schema, func(table string) bool {
-		return slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, table) })
-	})
+	return WithoutTables(schema, foldedMatcher(names))
 }
 
 // WithoutOn is [Without] under the table name rules of the server info
@@ -234,12 +256,25 @@ func Without(schema *catalog.Database, names []string) *catalog.Database {
 // schema_migrations. Elsewhere names compare without regard to case, as
 // [Without] compares them.
 func WithoutOn(schema *catalog.Database, names []string, info catalog.ServerInfo) *catalog.Database {
+	return WithoutTables(schema, Matcher(names, info))
+}
+
+// Matcher returns the predicate [WithoutOn] removes tables by: whether the
+// server info describes reads a table's stored name as one of names.
+func Matcher(names []string, info catalog.ServerInfo) func(table string) bool {
 	semantics := info.IdentifierSemantics
 	apart := semantics.TableNames == identifier.ComparisonExact || semantics.UnquotedFold != ""
 	if !apart || info.NameFolding == catalog.NameFoldingFolds {
-		return Without(schema, names)
+		return foldedMatcher(names)
 	}
-	return WithoutTables(schema, func(table string) bool { return slices.Contains(names, table) })
+	return func(table string) bool { return slices.Contains(names, table) }
+}
+
+// foldedMatcher is a [Matcher] that compares without regard to case.
+func foldedMatcher(names []string) func(table string) bool {
+	return func(table string) bool {
+		return slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, table) })
+	}
 }
 
 // WithoutTables is [Without] for the tables named answers true for, given each

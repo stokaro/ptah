@@ -206,7 +206,7 @@ func applyOracleDeclaredRows(
 ) {
 	c.Helper()
 	plan := oracleDeclaredRowsPlan(c, ctx, conn, desired, table)
-	for _, statement := range atlasschema.SplitApplyStatements(atlasschema.FormatMigrationSQL(plan), conn.Info()) {
+	for _, statement := range atlasschema.SplitApplyStatements(atlasschema.FormatMigrationSQL(conn.Info().Dialect, plan), conn.Info()) {
 		_, err := conn.ExecContext(ctx, statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("statement: %s", statement))
 	}
