@@ -1577,7 +1577,7 @@ func deduplicateDatabase(
 		return table.QualifiedName()
 	})
 	r.Fields = deduplicateFields(r.Fields, resolver, resolveScope)
-	r.Indexes = deduplicateIndexes(r.Indexes, r.Tables)
+	r.Indexes = deduplicateIndexes(r.Indexes, r.IndexOwners())
 	// Qualified, not bare. A PostgreSQL enum lives in a schema, and public.mood
 	// and other.mood are two types: the bare key folded them into one and the
 	// second disappeared with no diagnostic, so `schema inspect` of a realm
@@ -1849,7 +1849,10 @@ func deduplicateSchemas(schemas []Schema) []Schema {
 	return deduplicated
 }
 
-func deduplicateIndexes(indexes []Index, tables []Table) []Index {
+// deduplicateIndexes keeps the first of the indexes that share a name and an
+// owner. owners is the relation of each index, in the order of indexes, and an
+// index whose owner is unknown is one of its struct.
+func deduplicateIndexes(indexes []Index, owners []string) []Index {
 	type identity struct {
 		tableName string
 		indexName string
@@ -1857,9 +1860,8 @@ func deduplicateIndexes(indexes []Index, tables []Table) []Index {
 
 	seen := make(map[identity]struct{}, len(indexes))
 	deduplicated := make([]Index, 0, len(indexes))
-	tableNames := ResolveIndexTableNames(indexes, tables)
 	for position, index := range indexes {
-		tableName := tableNames[position]
+		tableName := owners[position]
 		if tableName == "" {
 			tableName = index.StructName
 		}

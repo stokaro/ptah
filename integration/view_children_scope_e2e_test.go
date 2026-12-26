@@ -197,3 +197,38 @@ func TestExcludeKeepsASQLServerViewTriggerE2E(t *testing.T) {
 	c.Assert(held, qt.DeepEquals, []string{"trg_table ON t USER_TABLE AFTER", "trg_view ON v_t VIEW INSTEAD OF"})
 	c.Assert(sqlServerTriggerParents(c, database), qt.DeepEquals, held)
 }
+
+// TestSchemaApplyKeepsTheIndexOfEachNamesakeViewE2E applies a database to an
+// equal one, and a file to the database built from it. Two schemas hold a
+// materialized view of one name with an index of one name. Taken for one index,
+// the second is planned for `DROP INDEX`.
+func TestSchemaApplyKeepsTheIndexOfEachNamesakeViewE2E(t *testing.T) {
+	const views = `CREATE SCHEMA a; CREATE TABLE a.t (id int); CREATE MATERIALIZED VIEW a.mv AS SELECT id FROM a.t; CREATE UNIQUE INDEX mv_id ON a.mv (id);
+CREATE SCHEMA b; CREATE TABLE b.t (id int); CREATE MATERIALIZED VIEW b.mv AS SELECT id FROM b.t; CREATE UNIQUE INDEX mv_id ON b.mv (id);
+`
+	runs := []struct {
+		name string
+		args func(source, file string) []string
+	}{
+		{name: "a database, every object of both schemas", args: func(source, _ string) []string {
+			return []string{"--to", source, "--include", "a.*", "--include", "b.*"}
+		}},
+		{name: "a file, the second schema", args: func(_, file string) []string { return []string{"--schema-file", file, "--schemas", "b"} }},
+	}
+	for _, run := range runs {
+		t.Run(run.name, func(t *testing.T) {
+			c := qt.New(t)
+			target, source := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
+			declaredSchemaExec(c, target, views)
+			declaredSchemaExec(c, source, views)
+			args := append([]string{"schema", "apply", "--db-url", target, "--auto-approve"}, run.args(source, writeDeclaredSchemaFile(c, "schema.sql", views))...)
+
+			applied := runPtahIn(c, args...)
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(applied.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+			c.Assert(readScopeValue(c, target, "SELECT string_agg(schemaname || '.' || indexname, ',' ORDER BY schemaname) FROM pg_indexes WHERE indexname = 'mv_id'"),
+				qt.Equals, "a.mv_id,b.mv_id")
+		})
+	}
+}
