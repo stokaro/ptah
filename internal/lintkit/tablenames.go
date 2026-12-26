@@ -2,7 +2,6 @@ package lintkit
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 
 	"ptah.run/core/platform/descriptor"
@@ -23,6 +22,10 @@ type nameReading struct {
 	// home is the schema a bare name stands in, folded as a name is, and empty
 	// where the text of a file does not say which one that is.
 	home string
+	// searchPath says that a bare name is looked up along the schemas of a path.
+	searchPath bool
+	// unnamed says that no dialect is named.
+	unnamed bool
 }
 
 // temporaryNames are the names that make an object temporary, in upper case.
@@ -45,6 +48,8 @@ var nameReadings = descriptortable.New(func(described descriptor.Dialect) nameRe
 	names := described.Identifiers
 	reading := nameReading{
 		routinesIgnoreCase: described.Comparison.RoutineNamesFold,
+		searchPath:         described.Schemas.Selection == descriptor.SchemaSelectionSearchPath || described.Name == "",
+		unnamed:            described.Name == "",
 		temporary: temporaryNames{
 			schemaPrefix:   strings.ToUpper(described.TemporarySchemaPrefix),
 			database:       strings.ToUpper(described.TemporaryDatabase),
@@ -109,23 +114,17 @@ func (r nameReading) temporaryName(parts []string) bool {
 // bare name is looked up in first, whatever schema the session is in.
 func (n temporaryNames) ownSchema() bool { return len(n.schemas) > 0 || n.schemaPrefix != "" }
 
-// placedName is a name with the schema that a bare one stands in.
+// placedName is a name with the place a bare one stands in.
 type placedName struct {
 	// parts are the parts of the name as written, each folded, the object's own
 	// last.
 	parts []string
-	// home is the schema of a name that writes none: the engine's default one,
-	// or a name no schema has where the text does not say which it is.
+	// home is the schema of a name that writes none: the one of the session, or
+	// a key no schema has where the text does not say which it is.
 	home string
-}
-
-// place gives parts the schema a bare name stands in behind as many statements
-// that changed the schema of the session as moves counts ([MovesSessionSchema]).
-func (r nameReading) place(parts []string, moves int) placedName {
-	if moves == 0 && r.home != "" {
-		return placedName{parts: parts, home: r.home}
-	}
-	return placedName{parts: parts, home: "\x00" + strconv.Itoa(moves)}
+	// database is the database of a name that writes none, and empty in the one
+	// the file starts in ([Session]).
+	database string
 }
 
 // is reports whether the two names are surely one object's. A name without a
@@ -137,40 +136,22 @@ func (n placedName) is(other placedName) bool {
 	return slices.Equal(n.whole(), other.whole())
 }
 
-// whole are the parts of the name with its schema.
+// whole are the parts of the name with its schema, and with its database behind
+// a statement that changed the one of the session.
 func (n placedName) whole() []string {
-	last := len(n.parts) - 1
+	whole := slices.Clone(n.parts)
+	last := len(whole) - 1
 	switch {
 	case last == 0:
-		return []string{n.home, n.parts[0]}
-	case n.parts[last-1] == "":
+		whole = []string{n.home, whole[0]}
+	case whole[last-1] == "":
 		// SQL Server's db..users.
-		whole := slices.Clone(n.parts)
 		whole[last-1] = n.home
-		return whole
-	default:
-		return n.parts
 	}
-}
-
-// MovesSessionSchema reports a statement that changes the schema or the
-// database a name without one is looked up in.
-func MovesSessionSchema(w []string) bool {
-	if len(w) == 0 {
-		return false
+	if len(whole) == 2 && n.database != "" {
+		whole = append([]string{n.database}, whole...)
 	}
-	switch w[0] {
-	case "USE":
-		return true
-	case "SET", "RESET":
-		return ContainsWord(w, "SEARCH_PATH") || HasWordPrefix(w, "SET", "SCHEMA")
-	case "ALTER":
-		return HasWordPrefix(w, "ALTER", "SESSION") && ContainsWord(w, "CURRENT_SCHEMA")
-	case "SELECT":
-		return ContainsWord(w, "SET_CONFIG")
-	default:
-		return false
-	}
+	return whole
 }
 
 // sameName compares two folded names from their last part, as far as both go,
@@ -206,18 +187,17 @@ func TableNameOf(dialect string, ref TableReference) TableName {
 		parts = append(parts, reading.fold(part))
 	}
 	return TableName{
-		placedName: reading.place(parts, 0),
+		placedName: reading.place(parts, Session{}),
 		reading:    reading,
 		temporary:  reading.temporaryName(parts),
 		variable:   strings.HasPrefix(parts[len(parts)-1], "@"),
 	}
 }
 
-// Behind is this name in a statement behind as many statements that changed the
-// schema of the session as moves counts ([MovesSessionSchema]).
-func (n TableName) Behind(moves int) TableName {
+// In is this name in a statement that runs in session.
+func (n TableName) In(session Session) TableName {
 	if !n.IsZero() {
-		n.placedName = n.reading.place(n.parts, moves)
+		n.placedName = n.reading.place(n.parts, session)
 	}
 	return n
 }

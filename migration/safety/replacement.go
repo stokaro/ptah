@@ -35,7 +35,7 @@ type planStatement struct {
 func planStatements(statements []string, target string) []planStatement {
 	mode := lintscan.ForDialect(target)
 	var plan []planStatement
-	branches := 0
+	branches, texts := 0, 0
 	number := func(host []lintext.Branch) []lintext.Branch {
 		numbered := slices.Clone(host)
 		for i := range numbered {
@@ -45,8 +45,12 @@ func planStatements(statements []string, target string) []planStatement {
 	}
 	for index, text := range statements {
 		split := lintscan.Split(text, mode)
-		highest := branches
+		highest, before := branches, texts
 		for i := range split {
+			if split[i].Text != 0 {
+				split[i].Text += before
+				texts = max(texts, split[i].Text)
+			}
 			split[i].Branches = number(split[i].Branches)
 			for _, branch := range split[i].Branches {
 				highest = max(highest, branch.ID)
@@ -84,7 +88,7 @@ func dropsInPlan(statements []string, target string) []planDrops {
 	for i := range plan {
 		read = append(read, lintkit.ObjectStatement{Statement: &plan[i].statement, Partial: plan[i].partial})
 	}
-	objects := lintkit.ObjectsOf(target, read)
+	objects := lintkit.ObjectsOf(target, lintkit.Session{}, read)
 	decided := make([]planDrops, len(statements))
 	for i := range plan {
 		verdict, ok := dropVerdict(objects, i)

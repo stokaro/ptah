@@ -443,6 +443,13 @@ type Options struct {
 	DefaultSchemaAtStart string
 	SearchPathAtStart    []string
 
+	// SessionSchema is the schema in which the connection that runs the files
+	// creates a table written without one. It tells whether a file's `users` is
+	// the `public.users` that was there before. With it set, a file the run
+	// selects also starts where the selected files in front of it left the
+	// session. Empty takes the default schema of the engine for each file.
+	SessionSchema string
+
 	// BaselineDependents carries what reads each column in the state a version
 	// starts from, for the rule that reports a drop by naming what breaks.
 	//

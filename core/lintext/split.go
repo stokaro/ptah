@@ -76,6 +76,11 @@ type Statement struct {
 	// statement a SQL Server IF holds. A statement that surely runs has none.
 	// [Statement.RunsWith] compares two statements by them.
 	Branches []Branch `json:"branches,omitempty"`
+	// Text numbers the text the statement stands in, where that is one a SQL
+	// Server EXEC runs from a string literal, and is zero for a statement the
+	// source itself runs. The database a USE selects in such a text is that of
+	// the text alone.
+	Text int `json:"text,omitempty"`
 	// Comments are the comments directly above the statement, in order:
 	// those after the line the previous statement ends on, with no blank
 	// line between them and the statement. A host reads its suppression

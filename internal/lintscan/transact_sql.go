@@ -1,6 +1,7 @@
 package lintscan
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -33,8 +34,8 @@ func splitTransactSQL(sql string, mode Mode) []lintext.Statement {
 }
 
 // rangeReader reads the statements of one text out of what [sqlserverbatch]
-// finds in it, and numbers the branches they stand in.
-type rangeReader struct{ branches branchIDs }
+// finds in it, and numbers the branches and the EXEC texts they stand in.
+type rangeReader struct{ branches, texts branchIDs }
 
 // batch reads the pieces the migrator sends before looking inside
 // them. A semicolon after a routine's outer END closes its piece, so the next
@@ -111,7 +112,7 @@ func (r *rangeReader) piece(sql string, offset int, mode Mode, locations map[int
 		if stmt.SQL != source {
 			stmt.Runs, stmt.SQL = stmt.SQL, source
 		}
-		stmt.Branches = span.branches
+		stmt.Branches, stmt.Text = span.branches, span.execText
 		statements = append(statements, stmt)
 	}
 	return statements
@@ -150,6 +151,8 @@ type transactSQLRange struct {
 	anchor int
 	// branches are [lintext.Statement.Branches].
 	branches []lintext.Branch
+	// execText is [lintext.Statement.Text].
+	execText int
 	// jumps marks a GOTO, and label the place one jumps to.
 	jumps, label bool
 }
@@ -331,6 +334,7 @@ func (r *rangeReader) execRanges(stmt sqlserverbatch.Statement) ([]transactSQLRa
 	if err != nil || len(statements) == 0 {
 		return nil, false
 	}
+	number := r.texts.next()
 	inner := r.text(statements)
 	spans := make([]transactSQLRange, 0, len(inner))
 	for _, span := range inner {
@@ -341,6 +345,7 @@ func (r *rangeReader) execRanges(stmt sqlserverbatch.Statement) ([]transactSQLRa
 			text:     span.runs(literal.Text),
 			anchor:   stmt.Start,
 			branches: span.branches,
+			execText: cmp.Or(span.execText, number),
 		})
 	}
 	return spans, true

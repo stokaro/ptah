@@ -118,13 +118,11 @@ func (r nameReading) ofKind(kind objectKind, parts []string) []string {
 type objectReader struct {
 	w, source []string
 	names     nameReading
-	// moves is the number of the statements in front of this one that changed
-	// the schema of the session.
-	moves int
+	session   Session
 }
 
-func newObjectReader(dialect string, statement *lintext.Statement, moves int) objectReader {
-	reader := objectReader{w: statement.Words, source: statement.SourceWords, names: nameReadings.Get(dialect), moves: moves}
+func newObjectReader(dialect string, statement *lintext.Statement, session Session) objectReader {
+	reader := objectReader{w: statement.Words, source: statement.SourceWords, names: nameReadings.Get(dialect), session: session}
 	if len(reader.source) != len(reader.w) {
 		reader.source = reader.w
 	}
@@ -188,7 +186,7 @@ func (r objectReader) drop() (objectDrop, bool) {
 			return objectDrop{}, false
 		}
 		for i := range dropped.objects {
-			dropped.objects[i].table = r.names.place(table, r.moves)
+			dropped.objects[i].table = r.names.place(table, r.session)
 		}
 	}
 	for _, word := range []string{"CASCADE", "FORCE"} {
@@ -248,7 +246,7 @@ func (r objectReader) create() (objectCreate, bool) {
 	if kind.onTable {
 		if on := slices.Index(r.w[next:], cmp.Or(kind.createdOn, "ON")); on >= 0 {
 			table, _, _ := r.name(next + on + 1)
-			created.object.table = r.names.place(table, r.moves)
+			created.object.table = r.names.place(table, r.session)
 		}
 	}
 	if kind.name() == "MATERIALIZED VIEW" {
@@ -263,7 +261,7 @@ func (r objectReader) create() (objectCreate, bool) {
 // object is the object of kind that parts name.
 func (r objectReader) object(kind objectKind, parts []string) namedObject {
 	return namedObject{
-		placedName: r.names.place(r.names.ofKind(kind, parts), r.moves),
+		placedName: r.names.place(r.names.ofKind(kind, parts), r.session),
 		kind:       kind.name(),
 		temporary:  r.names.temporaryName(parts),
 	}

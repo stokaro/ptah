@@ -47,6 +47,10 @@ const (
 	unreadLinkedServer = "runs SQL on a linked server"
 )
 
+// builtText is the [lintext.Statement.Text] of a statement an EXEC builds. No
+// name in it is known for certain, so one number serves every such EXEC.
+const builtText = -1
+
 // Within returns the statements as they stand in a statement of a file, whose
 // branches host holds: inside those branches, with their own numbered above
 // last. It returns the highest number it gave, or last where it gave none.
@@ -179,7 +183,7 @@ func (m Mode) executed(text string) (Carried, bool) {
 		return carried, true
 	}
 	for _, stmt := range splitTransactSQL(known, m) {
-		stmt.Start, stmt.End, stmt.Line = 0, 0, 1
+		stmt.Start, stmt.End, stmt.Line, stmt.Text = 0, 0, 1, builtText
 		carried.Statements = append(carried.Statements, CarriedStatement{Statement: stmt, Partial: true})
 	}
 	return carried, true

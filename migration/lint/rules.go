@@ -1414,11 +1414,16 @@ func changesBehaviorAlone(stmt *Statement) bool {
 
 // objectsOf says which drops of file take away nothing from before it ran.
 func objectsOf(file *File) lintkit.Objects {
+	return lintkit.ObjectsOf(file.dialect, file.sessionStart, objectStatements(file))
+}
+
+// objectStatements are the statements of file as [lintkit.ObjectsOf] reads them.
+func objectStatements(file *File) []lintkit.ObjectStatement {
 	statements := make([]lintkit.ObjectStatement, 0, len(file.contract))
 	for i := range file.contract {
 		statements = append(statements, lintkit.ObjectStatement{Statement: &file.contract[i], Partial: file.Statements[i].partial})
 	}
-	return lintkit.ObjectsOf(file.dialect, statements)
+	return statements
 }
 
 // dropsSchema reports a DROP SCHEMA, or a DROP DATABASE on an engine where a

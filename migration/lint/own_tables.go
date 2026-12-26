@@ -22,9 +22,9 @@ type ownTables struct {
 	// moves into place holds the rows of the table the rebuild drops, so it is
 	// not the file's own.
 	swaps map[int]bool
-	// moves is, for each statement, how many statements up to it changed the
-	// schema a bare name is looked up in.
-	moves []int
+	// sessions is, for each statement, where the session looks up a name that
+	// leaves out its schema or its database.
+	sessions []lintkit.Session
 }
 
 // ownSpan is a stretch of a file in which name means a table the file made:
@@ -79,7 +79,7 @@ func (f *File) introducesName(index int, ref lintkit.TableReference) bool {
 
 // name is what the statement at index means by ref.
 func (t *ownTables) name(file *File, index int, ref lintkit.TableReference) lintkit.TableName {
-	return lintkit.TableNameOf(file.dialect, ref).Behind(t.moves[index])
+	return lintkit.TableNameOf(file.dialect, ref).In(t.sessions[index])
 }
 
 // at returns the span that covers name where the statement at index runs. A
@@ -130,21 +130,14 @@ func (s *ownSpan) mayBe(name lintkit.TableName) bool {
 // ownTablesOf reads the statements of file in order.
 func ownTablesOf(file *File) *ownTables {
 	tables := &ownTables{
-		spans: make(map[string][]ownSpan),
-		swaps: fileRebuilds(file).Renames,
-		moves: make([]int, len(file.Statements)),
+		spans:    make(map[string][]ownSpan),
+		swaps:    fileRebuilds(file).Renames,
+		sessions: lintkit.SessionsOf(file.dialect, file.sessionStart, objectStatements(file)),
 	}
-	moves := 0
 	for i := range file.Statements {
-		stmt := &file.Statements[i]
-		if lintkit.MovesSessionSchema(stmt.Words) {
-			moves++
+		if len(file.Statements[i].Words) > 0 {
+			tables.read(file, i)
 		}
-		tables.moves[i] = moves
-		if len(stmt.Words) == 0 {
-			continue
-		}
-		tables.read(file, i)
 	}
 	return tables
 }
@@ -289,7 +282,7 @@ func (t *ownTables) move(file *File, index int) {
 	}
 	for _, move := range moves {
 		var makers []int
-		from, to := move.from.Behind(t.moves[index]), move.to.Behind(t.moves[index])
+		from, to := move.from.In(t.sessions[index]), move.to.In(t.sessions[index])
 		span, owned := t.now(file, index, from)
 		temporary := owned && span.temporary
 		if owned {

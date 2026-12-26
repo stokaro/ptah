@@ -88,21 +88,6 @@ func TestTableName_Is(t *testing.T) {
 	}
 }
 
-// Behind a statement that changes the schema of the session, a name without a
-// schema stands in another one, and a name with a schema keeps its own.
-func TestTableName_Behind(t *testing.T) {
-	c := qt.New(t)
-	bare, full := tableName("postgres", "users"), tableName("postgres", "public.users")
-
-	c.Check(bare.Behind(1).Is(bare), qt.IsFalse)
-	c.Check(bare.Behind(1).Is(full), qt.IsFalse)
-	c.Check(bare.Behind(1).Is(bare.Behind(2)), qt.IsFalse)
-	c.Check(bare.Behind(1).Is(bare.Behind(1)), qt.IsTrue)
-	c.Check(bare.Behind(0).Is(full), qt.IsTrue)
-	c.Check(full.Behind(1).Is(full), qt.IsTrue)
-	c.Check(lintkit.TableName{}.Behind(1).IsZero(), qt.IsTrue)
-}
-
 // IsTemporary answers for a name and the one a statement gave a temporary table.
 func TestTableName_IsTemporary(t *testing.T) {
 	for _, test := range []struct {

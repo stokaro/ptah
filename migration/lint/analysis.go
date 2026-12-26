@@ -400,6 +400,9 @@ type File struct {
 	atStart lintkit.State
 	// dependents is what reads each column in that same starting state.
 	dependents baselineDependents
+	// sessionStart is where the session that runs the file stands when it
+	// starts; see [Options.SessionSchema].
+	sessionStart lintkit.Session
 	// split reports a file whose SQL is split into statements: an up or a
 	// down file. lineOffset is the line of Source its SQL starts on, which a
 	// statement's line in the SQL is moved by.
@@ -795,6 +798,8 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 	if err := attachStatements(files, split, opts, target, known, scope); err != nil {
 		return Analysis{}, err
 	}
+	startSessions(files, opts)
+	modelChanges(files, opts, scope)
 	markAloneOutsideATransaction(files, opts)
 	if err := measureRoutines(ctx, runtime, files, opts); err != nil {
 		return Analysis{}, err
@@ -1185,9 +1190,9 @@ func unjudgedStatements(files []File, split splitOutcome) []UnjudgedStatement {
 }
 
 // attachStatements gives each file that holds statements its share of a
-// split, reads the suppression directives above each statement, and models
-// an up file's schema changes. It refuses a directive naming a rule name or
-// category migration lint does not know, at the statement it sits above.
+// split and reads the suppression directives above each statement. It refuses a
+// directive naming a rule name or category migration lint does not know, at the
+// statement it sits above.
 func attachStatements(
 	files []File,
 	split splitOutcome,
@@ -1196,12 +1201,10 @@ func attachStatements(
 	known lintnames.Set,
 	scope schemaScope,
 ) error {
-	dialect, compatibility, unparsed := opts.Dialect, opts.Compatibility, opts.Unparsed
 	directive := func(comment string) ([]noLintTarget, error) {
-		return parseNoLintDirective(comment, compatibility, known, opts.AtlasSelectors)
+		return parseNoLintDirective(comment, opts.Compatibility, known, opts.AtlasSelectors)
 	}
 	mode := lintscan.ForDialect(target.Dialect)
-	opening := openingFile(files)
 	next := 0
 	for i := range files {
 		file := &files[i]
@@ -1218,7 +1221,7 @@ func attachStatements(
 			if err != nil {
 				return fmt.Errorf("%s: %w", file.Path, err)
 			}
-			attached.unparsed = unparsedReason(file, attached.SQL, dialect, unparsed)
+			attached.unparsed = unparsedReason(file, attached.SQL, opts.Dialect, opts.Unparsed)
 			if observed != nil {
 				attached.carrier, err = observed.carrier(statement, attached, directive)
 			} else {
@@ -1233,18 +1236,26 @@ func attachStatements(
 		file.awaitsObservation = file.Selected && observed.hidden()
 		file.reviewed = scope
 		file.expanded = expandedFile(file)
-		if !file.IsUp {
+	}
+	return nil
+}
+
+// modelChanges models the schema changes of each up file that holds statements.
+func modelChanges(files []File, opts Options, scope schemaScope) {
+	opening := openingFile(files)
+	for i := range files {
+		file := &files[i]
+		if !file.split || !file.IsUp {
 			continue
 		}
 		analyzed := file.analyzed()
-		changes := fileSchemaChanges(analyzed, dialect, scope, compatibility, opts.ChangeCount, i == opening)
+		changes := fileSchemaChanges(analyzed, opts.Dialect, scope, opts.Compatibility, opts.ChangeCount, i == opening)
 		analyzed.Changes, analyzed.scopeExcluded = changes.counted, changes.excluded
 		analyzed.stateDecided, analyzed.changed = changes.decided, changes.all
 		if file.expanded != nil {
 			file.expanded.changesOfHosts(file, changes)
 		}
 	}
-	return nil
 }
 
 // hostStatement is statement, at index in its file, in the form a rule reads.

@@ -59,8 +59,8 @@ type Objects struct {
 }
 
 // ObjectsOf reads the statements of a file or a plan written for dialect, in
-// the order they run.
-func ObjectsOf(dialect string, statements []ObjectStatement) Objects {
+// the order they run, whose session starts at start.
+func ObjectsOf(dialect string, start Session, statements []ObjectStatement) Objects {
 	reader := objectsReader{
 		statements: statements,
 		created:    make(map[string][]madeObject),
@@ -71,15 +71,12 @@ func ObjectsOf(dialect string, statements []ObjectStatement) Objects {
 			kept: make(map[int]Kept), kinds: make(map[int]string), reaching: make(map[int]string), unclear: make(map[int]bool),
 		},
 	}
-	moves := 0
+	sessions := SessionsOf(dialect, start, statements)
 	for i, statement := range statements {
-		if MovesSessionSchema(statement.Words) {
-			moves++
-		}
 		if statement.Partial {
 			continue
 		}
-		words := newObjectReader(dialect, statement.Statement, moves)
+		words := newObjectReader(dialect, statement.Statement, sessions[i])
 		if dropped, ok := words.drop(); ok {
 			reader.drop(i, dropped)
 		} else if created, ok := words.create(); ok {

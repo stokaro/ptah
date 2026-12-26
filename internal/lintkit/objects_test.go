@@ -15,7 +15,7 @@ func keptIn(dialect, sql string, index int) lintkit.Kept {
 	for i := range statements {
 		read = append(read, lintkit.ObjectStatement{Statement: &statements[i]})
 	}
-	return lintkit.ObjectsOf(dialect, read).Kept(index)
+	return lintkit.ObjectsOf(dialect, lintkit.Session{}, read).Kept(index)
 }
 
 // The first statement drops an object that the file creates again.
@@ -26,6 +26,8 @@ func TestObjectsOf_CreatedAgain(t *testing.T) {
 		{"a routine that is an aggregate", "postgres", "DROP ROUTINE f(int); CREATE AGGREGATE f(int) (SFUNC = int4pl, STYPE = int)"},
 		{"MariaDB's aggregate function", "mariadb",
 			"DROP FUNCTION f; CREATE AGGREGATE FUNCTION f(x INT) RETURNS INT BEGIN DECLARE CONTINUE HANDLER FOR NOT FOUND RETURN 1; END"},
+		{"a view behind another setting", "postgres",
+			"DROP VIEW v; SELECT set_config('app.tenant', '1', false); CREATE VIEW v AS SELECT 1"},
 		{"a definer named temp", "mysql", "DROP VIEW v; CREATE DEFINER=temp@localhost VIEW v AS SELECT 1"},
 		{"a view named function", "postgres", "DROP VIEW function; CREATE VIEW function AS SELECT 1"},
 		{"a view dropped twice", "postgres", "DROP VIEW IF EXISTS v; DROP VIEW IF EXISTS v; CREATE VIEW v AS SELECT 1"},
@@ -102,6 +104,12 @@ func TestObjectsOf_Lost(t *testing.T) {
 		{"a trigger of a table in another schema", "postgres",
 			"DROP TRIGGER t ON users; CREATE TRIGGER t AFTER INSERT ON app.users EXECUTE FUNCTION f()", 0},
 		{"a view behind a new search path", "postgres", "CREATE VIEW v AS SELECT 1; SET search_path = app; DROP VIEW v", 2},
+		{"a view behind a search path put back", "postgres",
+			"SET search_path TO app; CREATE VIEW v AS SELECT 1; RESET ALL; DROP VIEW v", 3},
+		{"a procedure of another database", "sqlserver",
+			"USE [app];\nGO\nDROP PROCEDURE dbo.p;\nGO\nUSE arch;\nGO\nCREATE PROCEDURE dbo.p AS SELECT 1 AS a;\nGO\n", 1},
+		{"a trigger of a table in another database", "sqlserver",
+			"DROP TRIGGER t;\nGO\nUSE arch;\nGO\nCREATE TRIGGER t ON dbo.users AFTER INSERT AS SELECT 1;\nGO\n", 0},
 		{"a view in another case on MySQL", "mysql", "DROP VIEW v; CREATE VIEW V AS SELECT 1", 0},
 		{"a quoted routine in another case", "postgres", `DROP FUNCTION "F"(); CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1'`, 0},
 		{"a user named like a mapping", "postgres", "CREATE USER MAPPING FOR a SERVER s; DROP USER mapping", 1},
@@ -137,7 +145,7 @@ func TestObjects_MayDropStoredRows(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			statements := written(test.dialect, test.sql)
-			objects := lintkit.ObjectsOf(test.dialect, []lintkit.ObjectStatement{{Statement: &statements[0]}, {Statement: &statements[1]}})
+			objects := lintkit.ObjectsOf(test.dialect, lintkit.Session{}, []lintkit.ObjectStatement{{Statement: &statements[0]}, {Statement: &statements[1]}})
 			c.Assert(objects.Kept(test.index), qt.Equals, test.kept)
 			c.Assert(objects.MayDropStoredRows(test.index), qt.Equals, test.want)
 		})
@@ -149,7 +157,7 @@ func TestObjects_MayDropStoredRows(t *testing.T) {
 func TestObjectsOf_APartlyReadStatement(t *testing.T) {
 	c := qt.New(t)
 	statements := written("sqlserver", "DROP VIEW v; CREATE VIEW v AS SELECT 1")
-	objects := lintkit.ObjectsOf("sqlserver", []lintkit.ObjectStatement{{Statement: &statements[0]}, {Statement: &statements[1], Partial: true}})
+	objects := lintkit.ObjectsOf("sqlserver", lintkit.Session{}, []lintkit.ObjectStatement{{Statement: &statements[0]}, {Statement: &statements[1], Partial: true}})
 	c.Assert(objects.Kept(0), qt.Equals, lintkit.NotKept)
 }
 
