@@ -309,9 +309,10 @@ it, so a golang-migrate file is `2_b.up.sql` in `--format` output and in the
 out-of-order refusal.
 
 The positional amount is a base-10 integer of at least `1`, and `--baseline`
-names a file by the exact version its name spells; both are refused with the
-pinned community binary's lines, such as `cannot apply '0' migration files` and
-`baseline version "01" not found`.
+names a file by the version its name spells or by the number of that version. Both
+are refused with the pinned community binary's lines, such as
+`cannot apply '0' migration files` and `baseline version "7" not found`. The second
+one goes on with the versions the directory holds.
 
 Honors the `-- atlas:checkpoint` file directive: a fresh database applies
 only the latest checkpoint plus post-checkpoint migrations, and a database
@@ -590,6 +591,10 @@ Each layout covers a different set of source files, matching Atlas:
 | `atlas`, `goose`, `liquibase`, `dbmate` | every top-level `*.sql`, ordered by name |
 | `golang-migrate` | every top-level `*.up.sql`. The down file of a pair is not covered, so editing it is invisible to `validate` |
 | `flyway` | the whole tree: `V` and `B` files, then `R` repeatables last. `U` undo files are dropped, and everything at or below the highest baseline is squashed |
+
+A file outside this set that the source tool runs, such as `2_b.up.pgsql` for
+golang-migrate, refuses `migrate apply`, `status`, `lint` and `import`; see
+[the list of such files](../../atlas/migrate-commands/#a-file-the-source-tool-runs-and-atlassum-does-not-cover).
 
 Format names are matched exactly, so `GOOSE` and `" goose "` are unknown
 formats rather than `goose`. A directory with nothing for the layout to cover —

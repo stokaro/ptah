@@ -27,6 +27,14 @@ func TestVisitNode_CreateTableEnclosesAnExpressionDefault(t *testing.T) {
 		{name: "an enclosed expression", columnType: "VARCHAR(30)", expression: "(1 + 2)", want: "`c` VARCHAR(30) DEFAULT (1 + 2)"},
 		{name: "a current-time function on a timestamp", columnType: "TIMESTAMP", expression: "CURRENT_TIMESTAMP", want: "`c` TIMESTAMP DEFAULT CURRENT_TIMESTAMP"},
 		{name: "a call to now on a datetime", columnType: "DATETIME", expression: "NOW()", want: "`c` DATETIME DEFAULT NOW()"},
+		{
+			name: "a current time with ON UPDATE", columnType: "DATETIME", expression: "current_timestamp  on update NOW()",
+			want: "`c` DATETIME DEFAULT current_timestamp  on update NOW()",
+		},
+		{
+			name: "a precision with ON UPDATE", columnType: "TIMESTAMP(3)", expression: "CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)",
+			want: "`c` TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)",
+		},
 		{name: "a number", columnType: "INT", expression: "-1", want: "`c` INT DEFAULT -1"},
 		{name: "a boolean", columnType: "BOOLEAN", expression: "true", want: "`c` BOOLEAN DEFAULT true"},
 		{name: "a quoted string", columnType: "VARCHAR(30)", expression: "'x'", want: "`c` VARCHAR(30) DEFAULT 'x'"},
@@ -45,6 +53,34 @@ func TestVisitNode_CreateTableEnclosesAnExpressionDefault(t *testing.T) {
 			got := renderNode(c, &ast.CreateTableNode{Name: "notes", Columns: []*ast.ColumnNode{column}})
 
 			c.Assert(got, qt.Contains, test.want)
+		})
+	}
+}
+
+// MariaDB refuses the words of a UUID and of an address without quotes (ERROR
+// 1064), and takes a call as an expression. A value already in quotes keeps them.
+func TestVisitNode_CreateTableQuotesAMariaDBValue(t *testing.T) {
+	tests := []struct {
+		name, columnType, value string
+		want                    string
+	}{
+		{name: "a UUID", columnType: "UUID", value: "d290f1ee-6c54-4b01-90e6-d701748f0851",
+			want: "`c` UUID DEFAULT 'd290f1ee-6c54-4b01-90e6-d701748f0851'"},
+		{name: "a UUID in quotes", columnType: "uuid", value: "'d290f1ee-6c54-4b01-90e6-d701748f0851'",
+			want: "`c` uuid DEFAULT 'd290f1ee-6c54-4b01-90e6-d701748f0851'"},
+		{name: "a call for a UUID", columnType: "uuid", value: "uuid()", want: "`c` uuid DEFAULT uuid()"},
+		{name: "an IPv4 address", columnType: "INET4", value: "127.0.0.1", want: "`c` INET4 DEFAULT '127.0.0.1'"},
+		{name: "an IPv6 address", columnType: "INET6", value: "::1", want: "`c` INET6 DEFAULT '::1'"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			column := ast.NewColumn("c", test.columnType)
+			column.Default = &ast.DefaultValue{Value: test.value, ValueSet: true}
+
+			got := renderNode(c, &ast.CreateTableNode{Name: "notes", Columns: []*ast.ColumnNode{column}})
+
+			c.Assert(got, qt.Contains, test.want+"\n")
 		})
 	}
 }

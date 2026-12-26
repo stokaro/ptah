@@ -23,10 +23,11 @@ ptah migrations import \
 | `--source-dir` | Directory holding the source tool's migrations (required). |
 | `--migrations-dir` | Output directory for the generated Ptah migrations (default `./migrations`). |
 | `--from` | Source tool. Auto-detected from the directory layout when omitted. |
-| `--dry-run` | Print the migrations that would be written without writing them. |
+| `--dry-run` | Print the migrations that would be written without writing them. An output directory that cannot take the import is refused as in the real run. |
 | `--allow-partial` | Import and write `ptah.sum` even though some source files were not converted. |
 | `--repeatables` | What a source repeatable migration becomes: `once` (default), a one-time migration ordered after the versioned ones, or `on-change`, a Ptah repeatable migration `R__<identity>.sql` that `ptah migrations up` runs again whenever its content changes. |
 | `--dialect` | Target dialect Liquibase typed changes such as `createTable` are rendered for. Refused for any other source tool. See [Typed changes](#typed-changes). |
+| `--flyway-no-placeholders` | Import `${name}` in a Flyway migration as plain text. For a project that sets `placeholderReplacement` to `false`. Flyway sources only. |
 | `--server-version` | Release line of that dialect's server, such as `17` or `10.11.6-MariaDB`, so the rendering follows what that release accepts. Requires `--dialect`. |
 
 The source tool is auto-detected; pass `--from` to be explicit or to disambiguate.
@@ -36,8 +37,8 @@ The source tool is auto-detected; pass `--from` to be explicit or to disambiguat
 | Tool | Status | Notes |
 | --- | --- | --- |
 | golang-migrate | **Supported** | `<version>_<name>.up.sql` / `.down.sql`; integer or timestamp versions. |
-| Goose | **Supported** | Single-file `<version>_<name>.sql` split by `-- +goose Up` / `-- +goose Down` (SQL only; `StatementBegin/End` directives are stripped, the exact line `-- +goose NO TRANSACTION` becomes `-- +ptah no_transaction` on both output directions, and Go-based migrations are rejected). |
-| Flyway | **Supported** | Versioned `V<version>__<desc>.sql` (dotted versions such as `V2.1` are supported), undo `U<version>__<desc>.sql` (paired to its versioned migration by version and imported as the down), and repeatable `R__<desc>.sql` (see `--repeatables`). |
+| Goose | **Supported** | Single-file `<version>_<name>.sql` split by `-- +goose Up` / `-- +goose Down`. SQL only; Go-based migrations are rejected. See [Goose specifics](#goose-specifics). |
+| Flyway | **Supported** | Versioned `V<version>__<desc>.sql` (dotted versions such as `V2.1` are supported), undo `U<version>__<desc>.sql` (paired to its versioned migration by version and imported as the down), and repeatable `R__<desc>.sql` (see `--repeatables`). A file with a `${name}` placeholder is refused. |
 | Liquibase | **Supported** | All four serializations: formatted SQL, XML, YAML and JSON. See [Liquibase specifics](#liquibase-specifics). |
 
 ## Behavior
@@ -65,12 +66,26 @@ The source tool is auto-detected; pass `--from` to be explicit or to disambiguat
   as a Ptah repeatable migration, `R__<identity>.sql`, which `ptah migrations up`
   runs again whenever its content changes. On an engine that does not run
   repeatable migrations, `up` refuses the directory.
+- **Flyway placeholders.** Flyway replaces `${name}` with a value from its
+  configuration before it runs a file. The file does not hold that value, so the
+  import refuses it, naming the file and each placeholder. A placeholder in a
+  comment counts, as it does in Flyway. Write in the value that ran. If the
+  project sets `placeholderReplacement` to `false`, pass
+  `--flyway-no-placeholders`, and the text imports as it is.
 - **Liquibase specifics.** All four serializations are read, and a changelog
   construct that cannot become a migration file is refused by name. See
   [Liquibase specifics](#liquibase-specifics) below.
+- **Goose and dbmate specifics.** A marker line is read as the source tool reads
+  it. A file whose markers do not say which direction a statement belongs to is
+  refused. See [Goose specifics](#goose-specifics) and
+  [dbmate specifics](#dbmate-specifics).
 - **No clobbering.** The import refuses to overwrite an existing migration file
   in the output directory — point `--migrations-dir` at an empty or new
   directory.
+- **A changed target is refused.** The import writes `ptah.sum` over the whole
+  output directory. If the directory has a `ptah.sum` and its files do not match
+  it, the import names the files and writes nothing. A new `ptah.sum` would
+  otherwise hide the change.
 - **Integrity.** After writing, `ptah.sum` is refreshed, so
   `ptah migrations validate` passes against the imported directory immediately.
 - **Every source file is accounted for.** See
@@ -117,20 +132,91 @@ only the top level, so point --source-dir at the directory that holds the migrat
 | File | Reason |
 | --- | --- |
 | Flyway `B<version>__<desc>.sql` | A baseline asserts a schema is already in place rather than describing a change to apply. Import the schema instead. |
-| Flyway callbacks (`afterMigrate__…`, `beforeEachMigrate__…`, …) | A callback runs around migrations rather than being one. |
+| Flyway callbacks (`afterMigrate.sql`, `beforeEachMigrate__…`, …) | A callback runs around migrations rather than being one. |
+| `<version>_<name>.up.<extension>` with an extension other than `.sql` | golang-migrate runs the file whatever its extension is. Rename it if it holds SQL. |
 | `<version>_<name>.sql` with no `-- +goose Up` | The name is a Goose migration's and the content is not, which is more likely a missing marker than a file that was never a migration. |
 | `<version>_<name>.sql` with no `-- migrate:up` | The same, for dbmate. |
 
 ### `ptah.sum` and partial imports
 
-An import that declined a file which could carry SQL — anything ending in
-`.sql`, in any case — is refused before `ptah.sum` is written. A checksum over
+An import that declined a file which could carry SQL is refused before `ptah.sum`
+is written. That is anything ending in `.sql`, in any case, and a golang-migrate
+migration with any extension. A checksum over
 the subset that survived would make the truncated directory validate clean, and
 nothing downstream could then establish that SQL had been lost.
 
 Pass `--allow-partial` to accept the declined set and import the rest; the
 declined files are still named. A declined file that cannot carry migration SQL
 (a `README`, a `.gitkeep`) is reported but does not block the import.
+
+## Goose specifics
+
+A line is an annotation where Goose reads one: a line that starts with `--` and
+holds `+goose`, in any letter case, with or without a blank after the dashes.
+`--+goose Down` and `-- +goose down` start the down section.
+
+- `StatementBegin` and `StatementEnd` are left out. The block between them is one
+  statement, so a semicolon is added at its end where the block has none.
+- `NO TRANSACTION` becomes `-- +ptah no_transaction` in both directions.
+- Between `ENVSUB ON` and `ENVSUB OFF`, Goose replaces `$NAME` and `${NAME}` with
+  a value from the environment. The file does not hold that value, so a reference
+  there is refused with the file, the line and the name. Write the value that ran
+  in its place. `$$` and `\$` stand for one dollar sign, and the import writes
+  it. Outside such a section `${NAME}` is plain text and stays.
+
+The import refuses these files, as Goose does, and names the file and the line:
+
+- an annotation Goose does not have, such as `-- +goose Dwon` or
+  `-- +goose Down extra`, and an indented annotation;
+- a second `Up` or a second `Down`, and SQL above the `Up`;
+- a block that does not end, and a section marker inside a block. The
+  `StatementEnd` above the marker is missing or misspelled there;
+- a file that starts with a byte order mark, which hides its first line from
+  Goose.
+
+An annotation with the prefix in another letter case, such as `-- +Goose Down`,
+is refused as well. Goose reads it as a comment and runs the lines under it with
+the section above.
+
+A comment above the `Up` is left out. Inside a block, a line that only resembles
+an annotation, such as an indented one in a function body, is text of the
+statement.
+
+## Flyway specifics
+
+`V2__add.sql.conf` beside `V2__add.sql` is the script configuration of that one
+migration, and the import reads these keys from it:
+
+| Key | Effect |
+| --- | --- |
+| `placeholderReplacement=false` | A `${name}` in that file is the text the database got, so it is kept. |
+| `executeInTransaction=false` | The migration gets `-- +ptah no_transaction`. |
+| `encoding=UTF-8`, `shouldExecute=true` | Nothing changes. |
+
+Another value of `encoding` or `shouldExecute` refuses the import, and so does a key
+Flyway does not have. With `shouldExecute`, Flyway can leave the migration out, by a
+condition over values the file does not hold.
+
+## dbmate specifics
+
+dbmate has two directives, `-- migrate:up` and `-- migrate:down`, with any run of
+blanks or none after the dashes. Any other line is text of its section, so
+`-- migrate: copy the rows` is a comment.
+
+- `transaction:false` on a directive becomes `-- +ptah no_transaction` in that
+  direction alone.
+- A file with several pairs of sections becomes one migration. Its up sections
+  run in file order, and its down sections in reverse, as dbmate runs them.
+- SQL above the first `-- migrate:up` is refused, and so are up and down sections
+  that do not take turns. dbmate refuses both.
+- A directive in capitals, or one with a blank in front, is refused with its
+  line. dbmate reads it as a comment and runs the lines under it with the section
+  above.
+- A file that ends in an up section imports without a rollback, although dbmate
+  refuses it. If a line of that section has the form of a directive and is none,
+  such as `-- migrate:down;`, `-- migrate:dwon` or `-- migrate:rollback`, the
+  import refuses the file with that line, because the lines under it may be the
+  rollback.
 
 ## Liquibase specifics
 
@@ -198,6 +284,62 @@ because an attribute nothing reads is an attribute dropped. A declaration the
 target cannot carry, such as `autoIncrement` on ClickHouse, refuses the
 conversion for the same reason.
 
+Where a schema is a database, as on MySQL, MariaDB and ClickHouse,
+`renameTable` with a `schemaName` writes the new name with that schema too. A
+bare name would move the table into the database the session uses.
+
+#### Column types
+
+A type may be a name from Liquibase's own vocabulary, such as `clob`,
+`datetime`, `number` or `java.sql.Types.TIMESTAMP_WITH_TIMEZONE`. Liquibase
+writes such a name as the type the database has, and so does the import:
+`clob` becomes `text` on PostgreSQL and `longtext` on MySQL. The types are the
+ones Liquibase 5.0.4 writes, except where the database reads the declared name
+as it stands.
+
+- `serial`, `bigserial`, `smallserial` and `int identity` become an integer
+  column with `autoIncrement`.
+- A name the database has no type for is refused with the column and the type:
+  `mediumint` on PostgreSQL, `xml` on CockroachDB, `bit(8)` on SQL Server.
+- An `unsigned` or `zerofill` integer becomes `NUMBER(38)` on Oracle, which
+  holds every value of it. Every other database without unsigned types refuses
+  it.
+- A length the database cannot use is adapted as Liquibase adapts it:
+  `datetime(7)` becomes `datetime(6)` on MySQL and MariaDB, `double(10)` becomes
+  `double`, and `geometry(Point,4326)` becomes `geometry` on SQL Server.
+- A type the database takes only with a length, such as `varchar` on MySQL, is
+  refused without one. `binary` on Oracle becomes `BLOB` instead.
+- Any other name is copied as it is written, because it may be a type of your
+  own.
+
+#### Column defaults
+
+- `defaultValueNumeric` and `defaultValueDate` hold a number or an ISO date,
+  time or timestamp, which stays a literal. Another value is an expression and
+  is written without quotes: `defaultValueDate="now()"` becomes
+  `DEFAULT now()`.
+- A number in another spelling is written in decimal: `0x10` becomes `16`, and
+  `1_000` becomes `1000`.
+- A time without seconds gets `:00`.
+- A value that is neither, such as `01/02/2024` or `1,000`, is refused.
+- A `defaultValueDate` with a time zone keeps its offset on a timestamp type
+  with a time zone: `timestamptz` on the PostgreSQL family, `datetimeoffset` on
+  SQL Server, `timestamp with time zone` on Oracle. On any other column it is
+  refused, because Liquibase converts the value to the zone of the machine it
+  runs on.
+- `CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP` is written on MySQL and
+  MariaDB, and refused elsewhere. Liquibase leaves the `ON UPDATE` out for a
+  database without it, so the column would stop following changes of its row.
+- `defaultValueBoolean` is `1` or `0` on a number and on a bit column.
+- `defaultValue` is text, with the quotes and the blanks at its ends that the
+  changelog has. The exceptions are Liquibase's: `NULL` on any column, a
+  function call such as `now()` on a numeric, timestamp or UUID column, the
+  outer quotes of a value on a large text column such as `clob`, and the words
+  for the current time on a timestamp column of SQLite (`CURRENT_TIMESTAMP`) and
+  Oracle (`SYSDATE` and `SYSTIMESTAMP` too).
+
+#### References to properties
+
 A property reference such as `${schema}` is refused wherever Liquibase fills
 one in: in formatted-SQL changesets and rollbacks, in every value of an XML,
 YAML or JSON changeset, and in a `sqlFile`'s content. Liquibase takes the value
@@ -230,6 +372,8 @@ and is wrong, which is worse than an import that did not happen.
 | `failOnError="false"`, `runOrder`, `runWith` other than `jdbc`, `runWithSpoolFile`, `objectQuotingStrategy` other than `LEGACY`, `endDelimiter` other than `;` | Each changes how Liquibase runs the changeset in a way a migration has no form for: it records a failed changeset as run, moves it in the order, runs it through a native client, quotes typed changes' names differently, or ends statements with a delimiter Ptah does not know. The message names the attribute and what it changes. |
 | A changeset attribute Ptah does not read | Liquibase may read it, so importing without it could change what runs. Remove it, or import the changeset by hand. |
 | A typed change without `--dialect` | It has no SQL until a database is chosen. Pass `--dialect`, or rewrite the changeset as a `sql` change. |
+| A SQL Server trigger or routine in a `sql` change, another change after it, and no `--dialect` | Only `GO` ends its body, so the next change would become part of it. Pass `--dialect sqlserver`, and the import writes the `GO`. |
+| A second document in a YAML changelog | Liquibase refuses the file as well. The changesets of that document would be left out. |
 | Any other change type (`loadData`, `customChange`, …) | It is not SQL text and Ptah does not render it. Rewrite the changeset as a `sql` change, or import it by hand. |
 
 The same attributes are refused in formatted SQL, where they follow `author:id`

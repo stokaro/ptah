@@ -426,10 +426,8 @@ type newConvertedFile struct {
 // be widened by accident into a directory the binary cannot read.
 //
 // Both are measured. `migrate new --dir-format golang-migrate` with no name
-// exits 0 there and writes `20260806071553.up.sql`; applying exactly that file
-// exits 1 here with `no importable migration files found` on golang-migrate,
-// goose, liquibase and dbmate, and on flyway records version
-// 5438407949371077319 where the community binary records 20260806071553. A name
+// exits 0 there and writes `20260806071553.up.sql`, which golang-migrate itself
+// passes over and applying refuses here by name. A name
 // holding a separator exits 1 on BOTH binaries — there with `open
 // .../20260806071901_add/col.up.sql: no such file or directory`, here before any
 // path is resolved.

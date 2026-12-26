@@ -83,7 +83,7 @@ func buildAtlasMigrateDownResult(opts MigrateDownResultOptions) (atlasMigrateDow
 	if opts.FS == nil {
 		return atlasMigrateDownResult{}, errors.New("migrate down format requires migration filesystem")
 	}
-	filesByVersion, err := atlasMigrateApplyFilesByVersion(opts.FS)
+	files, err := discoverAtlasMigrateApplyFiles(opts.FS)
 	if err != nil {
 		return atlasMigrateDownResult{}, err
 	}
@@ -95,7 +95,7 @@ func buildAtlasMigrateDownResult(opts MigrateDownResultOptions) (atlasMigrateDow
 	result := atlasMigrateDownResult{
 		atlasEnv: env,
 		Env:      env,
-		Planned:  atlasMigrateApplyPendingFiles(atlasMigrateApplyFiles{byVersion: filesByVersion}, opts.PlannedVersions, nil),
+		Planned:  atlasMigrateApplyPendingFiles(files, opts.PlannedVersions, nil),
 		Current:  atlasMigrateApplyVersionString(opts.CurrentVersion),
 		Target:   atlasMigrateDownTarget(opts),
 		Total:    len(opts.PlannedVersions),
@@ -104,7 +104,7 @@ func buildAtlasMigrateDownResult(opts MigrateDownResultOptions) (atlasMigrateDow
 		Error:    opts.ErrorText,
 	}
 	if opts.Reverted {
-		result.Reverted = atlasMigrateDownRevertedFiles(filesByVersion, opts)
+		result.Reverted = atlasMigrateDownRevertedFiles(files.byVersion, opts)
 	}
 	return result, nil
 }

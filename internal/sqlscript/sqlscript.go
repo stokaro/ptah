@@ -15,12 +15,15 @@
 package sqlscript
 
 import (
+	"slices"
 	"strings"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/sqlbatch"
 )
 
 // CommentOnly reports whether statement holds nothing but comments and
@@ -116,6 +119,108 @@ func StatementEnd(dialect, statement string) string {
 		return end
 	}
 	return Terminator(statement) + end
+}
+
+// Terminated returns text, a run of statements as its author wrote it, with
+// the statement at its end closed, so text written after it starts a statement
+// of its own. It adds [Terminator] where nothing closes that statement yet, and
+// returns text as it is where a semicolon, a batch separator line or a
+// terminator line already does, and where text holds only comments. An importer
+// that puts texts another tool ran one by one into one file asks it of each.
+//
+// text is read by dialect's rules. An empty dialect says the engine is not
+// known: the separator and terminator lines of every engine then count, since a
+// semicolon beside a `GO` or a `/` would make the line something else.
+func Terminated(dialect, text string) string {
+	if lastStatementEnd(dialect, text) != endOpen {
+		return text
+	}
+	body := strings.TrimRight(text, " \t\r\n")
+	return body + Terminator(body)
+}
+
+// Separated is [Terminated] with [BatchEnd] after it: text written after the
+// result starts a statement of its own on an engine whose routine bodies run
+// to the end of their batch too. A text whose last line already ends the batch
+// takes no second separator.
+func Separated(dialect, text string) string {
+	terminated := Terminated(dialect, text)
+	if lastStatementEnd(dialect, text) == endLine {
+		return terminated
+	}
+	return WithBatchEnd(dialect, terminated)
+}
+
+// statementEnd is what closes the last statement of a text.
+type statementEnd int
+
+const (
+	// endOpen is a statement nothing closes.
+	endOpen statementEnd = iota
+	// endSemicolon is a statement a semicolon closes, or no statement at all.
+	endSemicolon
+	// endLine is a statement a batch separator or a terminator line closes.
+	endLine
+)
+
+// lastStatementEnd reports what closes the last statement of text. Comments
+// after that point belong to no statement.
+func lastStatementEnd(dialect, text string) statementEnd {
+	lines := scriptLinesOf(dialect)
+	scanner := lexer.NewLexerWithOptions(text, dialectlexer.Options(dialect))
+	end, skippingLine := endSemicolon, false
+	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
+		switch {
+		case token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment:
+			skippingLine = skippingLine && !strings.ContainsAny(token.Value, "\r\n")
+		case skippingLine:
+			// The repeat count of a batch separator.
+		case token.Type == lexer.TokenSemicolon:
+			end = endSemicolon
+		case lines.standsAt(text, token):
+			end, skippingLine = endLine, true
+		default:
+			end = endOpen
+		}
+	}
+	return end
+}
+
+// scriptLines are the lines that close a statement without a semicolon.
+type scriptLines struct {
+	separators, terminators []string
+}
+
+// scriptLinesOf returns the lines of dialect, or those of every registered
+// dialect when dialect is empty.
+func scriptLinesOf(dialect string) scriptLines {
+	var described []descriptor.Dialect
+	if dialect == "" {
+		described = platform.Dialects().Dialects()
+	} else if found, ok := platform.Lookup(dialect); ok {
+		described = append(described, found)
+	}
+	var lines scriptLines
+	for _, one := range described {
+		if separator := one.Scripts.BatchSeparator; separator != "" {
+			lines.separators = append(lines.separators, separator)
+		}
+		if terminator := one.Scripts.TerminatorLine; terminator != "" {
+			lines.terminators = append(lines.terminators, terminator)
+		}
+	}
+	return lines
+}
+
+// standsAt reports whether token opens one of the lines in text.
+func (l scriptLines) standsAt(text string, token lexer.Token) bool {
+	if slices.ContainsFunc(l.separators, token.MatchIdentifierValue) {
+		_, alone := sqlbatch.SeparatorAt(text, token.Start, token.End)
+		return alone
+	}
+	return slices.ContainsFunc(l.terminators, func(terminator string) bool {
+		return sqlbatch.TerminatorLineAt(text, token.Start, terminator)
+	})
 }
 
 // plsqlBodies reports whether dialect's routine bodies are PL/SQL

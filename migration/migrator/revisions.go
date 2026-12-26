@@ -22,6 +22,7 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasretry"
+	"ptah.run/internal/atlastxmode"
 	"ptah.run/internal/clisurface"
 	"ptah.run/internal/dblock"
 	"ptah.run/internal/ddltx"
@@ -222,6 +223,12 @@ type ChecksumMismatchError struct {
 	// use of a feature rather than a sign of tampering. See
 	// [ConvertedFlywayRepeatableVersion].
 	ConvertedRepeatable bool
+	// Statements record the checksums the directory has now in every row it does
+	// not match, this one and the others, for a caller whose files describe what
+	// ran. They are complete SQL statements without a terminating semicolon. They
+	// are set for a revision table in the Atlas format, whose engine updates it
+	// with SQL, and nothing here runs them.
+	Statements []string
 	// versionLabel names Version as its file name spells it, for an Atlas
 	// file whose version is not a number; empty otherwise.
 	versionLabel string
@@ -230,7 +237,7 @@ type ChecksumMismatchError struct {
 func (e *ChecksumMismatchError) Error() string {
 	base := fmt.Sprintf("migration %d checksum mismatch: stored %s, current %s", versionText{number: e.Version, label: e.versionLabel}, e.Stored, e.Computed)
 	if !e.ConvertedRepeatable {
-		return base
+		return base + e.wayOut()
 	}
 	// The default sentence reads as tampering, and here it is not: a repeatable
 	// exists to be re-run when it changes, and editing one is the ordinary
@@ -241,6 +248,15 @@ func (e *ChecksumMismatchError) Error() string {
 			"so editing it is refused the way editing any applied migration is. "+
 			"Add a new versioned migration with the change, or re-import the source directory",
 		e.Description)
+}
+
+// wayOut says how to go on where Statements are known.
+func (e *ChecksumMismatchError) wayOut() string {
+	if len(e.Statements) == 0 {
+		return ""
+	}
+	return "; the file is not the one that was applied. Restore that file, or, if the present one describes what ran, " +
+		"record its checksum and run the command again:\n" + strings.Join(e.Statements, ";\n") + ";"
 }
 
 // RepairNothingAppliedError reports that a repair was asked to record a
@@ -364,19 +380,27 @@ func migrationChecksum(sqlText string) string {
 // ships one, and the hex SHA-256 of the up SQL otherwise. Every write path and
 // the verification path must use this same function so applied migrations keep
 // verifying.
+//
+// The up SQL of a migration converted from another tool's layout is hashed as its
+// source file writes it; see [WithAtlasRevisionSources].
 func migrationRevisionHash(migration *Migration) string {
-	if migration.Checksum == "" {
+	switch {
+	case migration.Checksum != "":
+		return normalizeAtlasRevisionHash(migration.Checksum)
+	case migration.sourceUpSQL != nil:
+		return migrationChecksum(*migration.sourceUpSQL)
+	default:
 		return migrationChecksum(migration.body(MigrationDirectionUp).Text)
 	}
-	return normalizeAtlasRevisionHash(migration.Checksum)
 }
 
 // revisionChecksumMatches reports whether a stored revision checksum matches
-// the migration. Rows written by ptah versions that predate storing the
-// atlas.sum hash under the ptah revision table format hold the hex SHA-256 of
-// the up SQL instead, so that legacy encoding is accepted too. The Atlas value
-// is a cumulative chain identity rather than a per-file digest, but both
-// candidates depend on the current migration bytes and reject an edit.
+// the migration. The hex SHA-256 of the SQL that runs is accepted beside the
+// recorded identity, with and without the header an import adds to it: a
+// directory applied in place and then converted with `migrate import` holds that
+// value in its rows. The Atlas value is a cumulative chain identity rather than a
+// per-file digest, but every candidate depends on the current migration bytes and
+// rejects an edit of a statement.
 func revisionChecksumMatches(stored string, migration *Migration) bool {
 	if stored == migrationRevisionHash(migration) {
 		return true
@@ -389,7 +413,12 @@ func revisionChecksumMatches(stored string, migration *Migration) bool {
 		stored == normalizeAtlasRevisionHash(migration.sourceRevisionHash) {
 		return true
 	}
-	return migration.Checksum != "" && stored == migrationChecksum(migration.body(MigrationDirectionUp).Text)
+	up := migration.body(MigrationDirectionUp).Text
+	if stored == migrationChecksum(up) {
+		return true
+	}
+	source, converted := atlastxmode.CutNone(up)
+	return converted && stored == migrationChecksum(source)
 }
 
 func normalizeAtlasRevisionHash(hash string) string {

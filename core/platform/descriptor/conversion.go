@@ -76,4 +76,21 @@ type Conversion struct {
 	// names every extension any of them installs: one a line does not install
 	// is never planned away either way.
 	ServerExtensions []string `json:"server_extensions,omitempty"`
+	// PortableTypes is the engine's type for each name a migration tool
+	// offers for any database, such as Liquibase's `clob` or `datetime`. The
+	// keys are [PortableTypeNames], and a value may hold one placeholder for
+	// the source's arguments, such as [PortableTypeArguments]; a value
+	// without one leaves the arguments out. An import refuses a name the map
+	// does not state, because the engine has no type for it. An empty map
+	// states nothing about any name, and an import then writes each one as
+	// the source does.
+	PortableTypes map[string]string `json:"portable_types,omitempty"`
+	// CurrentTimeWords are the words a migration tool writes as a function in
+	// the default of a timestamp column, such as CURRENT_TIMESTAMP, in capitals.
+	// An import takes any other word there for the text of the default.
+	CurrentTimeWords []string `json:"current_time_words,omitempty"`
+	// DefaultOnUpdate reports that a column default may carry an ON UPDATE
+	// clause, the time the engine writes into a row that changes. An import
+	// refuses a default with the clause where the engine has none.
+	DefaultOnUpdate bool `json:"default_on_update,omitempty"`
 }
