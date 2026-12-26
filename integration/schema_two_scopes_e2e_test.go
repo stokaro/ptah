@@ -171,20 +171,31 @@ func TestMigrateDiffBetweenTwoSchemaScopesE2E(t *testing.T) {
 }
 
 // TestSchemaApplyOfNamedSchemasBetweenTwoScopesE2E names the schemas of the
-// run. Two databases hold the same a.users and b.orders, and the URLs read
-// them at a and at b. A table the source reads at b is b's under --schemas, so
-// nothing changes. Named by the target's scope instead, b.orders of the source
-// stands for a.orders, and the plan drops the target's b.orders with its row.
+// run, over two databases that hold the same a.users and b.orders. Each URL
+// reads one schema, and a table the source holds in a named schema is that
+// schema's, so nothing changes. Read at the schema of its URL alone, or named
+// by the target's scope, the source has no b.orders, and the plan drops the
+// one of the target with its row. A source that has no schema of the name is
+// compared by the one its URL reads.
 func TestSchemaApplyOfNamedSchemasBetweenTwoScopesE2E(t *testing.T) {
+	cases := []struct {
+		name, desired, target, source, schemas string
+	}{
+		{name: "both schemas, read at one each", desired: twoScopesTarget, target: "a", source: "b", schemas: "a,b"},
+		{name: "the schema the source reads", desired: twoScopesTarget, target: "a", source: "b", schemas: "b"},
+		{name: "a schema neither reads", desired: twoScopesTarget, target: "a", source: "a", schemas: "b"},
+		{name: "both schemas, read at the same one", desired: twoScopesTarget, target: "a", source: "a", schemas: "a,b"},
+		{name: "a schema the source does not have", desired: twoScopesDesired, target: "a", source: "b", schemas: "a"},
+	}
 	for _, binary := range respelledPrograms {
-		for _, schemas := range []string{"a,b", "b"} {
-			t.Run(binary.name+"/"+schemas, func(t *testing.T) {
+		for _, tc := range cases {
+			t.Run(binary.name+"/"+tc.name, func(t *testing.T) {
 				c := qt.New(t)
-				scopes := newTwoScopes(c, dbtarget.PostgreSQL, twoScopesTarget)
+				scopes := newTwoScopes(c, dbtarget.PostgreSQL, tc.desired)
 
 				applied := clirun.Run(c, binary.program, clirun.Options{Dir: c.TempDir()}, "schema", "apply",
-					binary.urlFlag, planE2ESearchPath(c, scopes.target, "a"), "--to", planE2ESearchPath(c, scopes.desired, "b"),
-					binary.schemas, schemas, "--auto-approve")
+					binary.urlFlag, planE2ESearchPath(c, scopes.target, tc.target), "--to", planE2ESearchPath(c, scopes.desired, tc.source),
+					binary.schemas, tc.schemas, "--auto-approve")
 
 				c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 				c.Assert(applied.Stdout, qt.Contains, "Schema is synced, no changes to be made")

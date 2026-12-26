@@ -181,7 +181,7 @@ func TestSchemaApplyDropsWhatAModeStatesE2E(t *testing.T) {
 
 			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 			c.Assert(readScopeValue(c, database, "SELECT count(*)::text FROM pg_roles WHERE rolname = '"+role+"'"), qt.Equals, "1")
-			c.Assert(readScopeValue(c, database, "SELECT string_agg(relname, ',') FROM pg_class WHERE relnamespace = 'public'::regnamespace"), qt.Equals, "sq")
+			c.Assert(readScopeValue(c, database, "SELECT string_agg(relname, ',') FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname NOT LIKE 'ptah%'"), qt.Equals, "sq")
 		})
 	}
 }
@@ -204,10 +204,10 @@ func TestPlannersRefuseTheDropsAModeLeavesUndecidedE2E(t *testing.T) {
 			return append([]string{"migrations", "plan", "--db-url", database, "--schema-file", "desired.hcl"}, native...)
 		}},
 		{name: "ptah migrations generate", program: clirun.Ptah, args: func(database, _ string) []string {
-			return append([]string{"migrations", "generate", "--db-url", database, "--schema-file", "desired.hcl", "--output-dir", "out", "--name", "n"}, native...)
+			return append([]string{"migrations", "generate", "--db-url", database, "--schema-file", "desired.hcl", "--migrations-dir", "out", "--name", "n"}, native...)
 		}},
-		{name: "ptah-compat schema diff", program: clirun.Compat, args: func(database, _ string) []string {
-			return []string{"schema", "diff", "--env", "e", "--from", database, "--to", "file://desired.hcl"}
+		{name: "ptah-compat schema diff", program: clirun.Compat, args: func(database, dev string) []string {
+			return []string{"schema", "diff", "--env", "e", "--from", database, "--to", "file://desired.hcl", "--dev-url", dev}
 		}},
 		{name: "ptah-compat migrate diff", program: clirun.Compat, args: func(_, dev string) []string {
 			return []string{"migrate", "diff", "n", "--env", "e", "--dir", "file://out", "--dev-url", dev, "--to", "file://desired.hcl"}
@@ -349,7 +349,7 @@ func TestSchemaApplyOfOneTableWithoutItsTypesE2E(t *testing.T) {
 	const types = "CREATE DOMAIN dm AS int; CREATE TYPE cp AS (a int); CREATE TYPE en AS ENUM ('a');\n"
 	const held = types + "CREATE TABLE td (id int, d dm, c cp, e en); CREATE TABLE other (id int);"
 	const desired = types + "CREATE TABLE td (id int, d dm, c cp, e en, n text);\nCREATE TABLE more (id int);\n"
-	const readBack = `SELECT (SELECT string_agg(relname, ',' ORDER BY relname) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r')
+	const readBack = `SELECT (SELECT string_agg(relname, ',' ORDER BY relname) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND relname NOT LIKE 'ptah%')
 || ' ' || (SELECT string_agg(column_name, ',' ORDER BY ordinal_position) FROM information_schema.columns WHERE table_name = 'td')
 || ' ' || (SELECT string_agg(typname, ',' ORDER BY typname) FROM pg_type WHERE typname IN ('dm', 'cp', 'en'))`
 	runs := []struct {
@@ -364,7 +364,7 @@ func TestSchemaApplyOfOneTableWithoutItsTypesE2E(t *testing.T) {
 		{name: "ptah-compat", program: clirun.Compat, args: []string{"--include", "td"}, held: "other,td id,d,c,e,n cp,dm,en"},
 		{name: "ptah-compat with the include of the env", program: clirun.Compat, include: `include = ["td"]`, held: "other,td id,d,c,e,n cp,dm,en"},
 		{
-			name: "ptah with an exclusion of its own", program: clirun.Ptah, want: 1, held: "other,td id,d,c,e cp,dm,en",
+			name: "ptah with an exclusion of its own", program: clirun.Ptah, want: 2, held: "other,td id,d,c,e cp,dm,en",
 			args: []string{"--config", "atlas.hcl", "--schema-file", "desired.sql", "--include", "td", "--exclude", "*[type=domain]"},
 		},
 	}

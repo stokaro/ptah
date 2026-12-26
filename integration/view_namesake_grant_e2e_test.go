@@ -53,9 +53,9 @@ func TestSchemaApplyGrantsOnTheViewItNamesE2E(t *testing.T) {
 			file := writeDeclaredSchemaFile(c, "schema.sql", viewNamesakes+written.Replace(viewNamesakeChildren))
 			args := append(binary.args(database, dev, file), binary.schemas, "public,other")
 
-			applied := clirun.Run(c, binary.program, clirun.Options{Dir: c.TempDir()}, args...)
+			applied := clirun.Run(c, binary.program, trustedReplay(c), args...)
 			held := readScopeValue(c, database, written.Replace(viewNamesakeReadBack))
-			again := clirun.Run(c, binary.program, clirun.Options{Dir: c.TempDir()}, args...)
+			again := clirun.Run(c, binary.program, trustedReplay(c), args...)
 
 			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 			c.Assert(held, qt.Equals, "public.mv SELECT, public.v SELECT, tv ON public.v, public.mv_id")

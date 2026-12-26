@@ -75,8 +75,8 @@ func TestSelectionKeepsSQLiteChildrenWrittenInAnotherCaseE2E(t *testing.T) {
 	}{
 		{name: "the schema", flags: func(schemas string) []string { return []string{schemas, "main"} }},
 		{name: "include everything", flags: func(string) []string { return []string{"--include", "*"} }},
-		{name: "include the view", flags: func(string) []string { return []string{"--include", "v"} }},
-		{name: "include the table", flags: func(string) []string { return []string{"--include", "t"} }},
+		{name: "include the view and what it reads", flags: func(string) []string { return []string{"--include", "v", "--include", "t", "--include", "audit"} }},
+		{name: "include the tables", flags: func(string) []string { return []string{"--include", "t", "--include", "audit"} }},
 		{name: "exclude another table", flags: func(string) []string { return []string{"--exclude", "audit"} }},
 	}
 	for _, binary := range respelledPrograms {
@@ -139,7 +139,7 @@ func TestSelectionKeepsSQLServerChildrenWrittenInAnotherCaseE2E(t *testing.T) {
 		flags func(schemas string) []string
 	}{
 		{name: "the schema", flags: func(schemas string) []string { return []string{schemas, "dbo"} }},
-		{name: "include the view", flags: func(string) []string { return []string{"--include", "v"} }},
+		{name: "include the view and what it reads", flags: func(string) []string { return []string{"--include", "v", "--include", "t"} }},
 		{name: "exclude another table", flags: func(string) []string { return []string{"--exclude", "audit"} }},
 	}
 	for _, binary := range respelledPrograms {

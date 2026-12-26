@@ -45,7 +45,7 @@ func sqlServerScopeHeld(c *qt.C, db *sql.DB, counted ...string) string {
 	var held string
 	c.Assert(db.QueryRowContext(c.Context(), `SELECT STRING_AGG(name, ' ') WITHIN GROUP (ORDER BY name) FROM (
 		SELECT CAST(OBJECT_SCHEMA_NAME(object_id) + '.' + name AS varchar(max)) AS name FROM sys.objects WHERE type IN ('U', 'TR') AND name NOT LIKE 'ptah[_]%'
-		UNION ALL SELECT OBJECT_SCHEMA_NAME(object_id) + '.' + name FROM sys.indexes WHERE name LIKE 'ix[_]%') held`).Scan(&held), qt.IsNil)
+		UNION ALL SELECT OBJECT_SCHEMA_NAME(object_id) + '.' + name FROM sys.indexes WHERE name LIKE 'ix[_]%' AND OBJECTPROPERTY(object_id, 'IsUserTable') = 1) held`).Scan(&held), qt.IsNil)
 	for _, table := range counted {
 		var rows string
 		c.Assert(db.QueryRowContext(c.Context(), "SELECT CAST(COUNT(*) AS varchar) FROM "+table).Scan(&rows), qt.IsNil)

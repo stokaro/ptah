@@ -642,6 +642,7 @@ func resolveDesiredState(
 		SchemaScopeFlag:    schemaScopeFlag,
 		RequestedSchemas:   opts.Schemas,
 		UnrequestedSchemas: opts.UnrequestedSchemas,
+		CurrentSchema:      atlasschema.OneCurrentSchema(conn.Info()),
 		// A --to database, or a source replayed on the dev database, refuses
 		// the views its read holds no definition of as it becomes the desired
 		// schema; one the run leaves out is not the run's to refuse.

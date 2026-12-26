@@ -35,10 +35,16 @@ import (
 // orders of a `--to ...?search_path=b` under `--schemas b` stands for
 // "a"."orders", and the plan drops "b"."orders" of two equal databases.
 func PlaceInCurrentScope(current catalog.ServerInfo, desired atlassource.State) (atlassource.State, error) {
+	return placeInScope(OneCurrentSchema(current), desired, current.Dialect)
+}
+
+// OneCurrentSchema is the one schema a run over current is about, and empty
+// where current is read across the realm or the whole server.
+func OneCurrentSchema(current catalog.ServerInfo) string {
 	if ConnectionIsRealmScoped(current) || current.WholeServer {
-		return desired, nil
+		return ""
 	}
-	return placeInScope(current.Schema, desired, current.Dialect)
+	return current.Schema
 }
 
 // placeToScope is [PlaceInCurrentScope] for a diff, whose current side is a

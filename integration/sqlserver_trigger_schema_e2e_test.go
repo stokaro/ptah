@@ -40,15 +40,21 @@ func namesakeFile(c *qt.C, trigger string) string {
 		"CREATE SCHEMA app;\nGO\n"+namesakeTriggers[1]+";\nGO\n"+trigger+"\nGO\n")
 }
 
+// trustedReplay lets the compatibility binary rehearse a plan that creates or
+// drops a stored body on the dev database, which the test owns.
+func trustedReplay(c *qt.C) clirun.Options {
+	c.Helper()
+	return clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), "PTAH_TRUST_REPLAY_SQL=1")}
+}
+
 // triggersOnSQLServer is each trigger as "schema.name ON schema.table: SELECT
 // n", with the number its body selects.
 func triggersOnSQLServer(c *qt.C, db *sql.DB) string {
 	c.Helper()
 	var held string
-	c.Assert(db.QueryRowContext(c.Context(), `SELECT COALESCE(STRING_AGG(
-			OBJECT_SCHEMA_NAME(object_id) + '.' + name + ' ON ' + OBJECT_SCHEMA_NAME(parent_id) + '.' + OBJECT_NAME(parent_id)
-			+ ': ' + SUBSTRING(OBJECT_DEFINITION(object_id), CHARINDEX('SELECT', OBJECT_DEFINITION(object_id)), 8), ', ')
-			WITHIN GROUP (ORDER BY OBJECT_SCHEMA_NAME(object_id)), '') FROM sys.triggers`).Scan(&held), qt.IsNil)
+	c.Assert(db.QueryRowContext(c.Context(), `SELECT COALESCE(STRING_AGG(held, ', ') WITHIN GROUP (ORDER BY held), '') FROM (
+			SELECT OBJECT_SCHEMA_NAME(object_id) + '.' + name + ' ON ' + OBJECT_SCHEMA_NAME(parent_id) + '.' + OBJECT_NAME(parent_id)
+			+ ': ' + SUBSTRING(OBJECT_DEFINITION(object_id), CHARINDEX('SELECT', OBJECT_DEFINITION(object_id)), 8) AS held FROM sys.triggers) triggers`).Scan(&held), qt.IsNil)
 	return held
 }
 
@@ -63,7 +69,7 @@ func TestSchemaApplyDropsTheTriggerOfItsTableE2E(t *testing.T) {
 			dev, _ := declaredSQLServerDatabase(c)
 			declaredSQLServerExec(c, db, append(namesakeTriggers, namesakeTriggerOfApp)...)
 
-			applied := clirun.Run(c, binary.program, clirun.Options{Dir: c.TempDir()},
+			applied := clirun.Run(c, binary.program, trustedReplay(c),
 				append(binary.args(database, dev, namesakeFile(c, "")), binary.schemas, "app")...)
 
 			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
@@ -84,9 +90,9 @@ func TestSchemaApplyChangesTheTriggerOfItsTableE2E(t *testing.T) {
 			declaredSQLServerExec(c, db, append(namesakeTriggers, namesakeTriggerOfApp)...)
 			args := append(binary.args(database, dev, namesakeFile(c, namesakeTriggerOfAppChanged)), binary.schemas, "app")
 
-			applied := clirun.Run(c, binary.program, clirun.Options{Dir: c.TempDir()}, args...)
+			applied := clirun.Run(c, binary.program, trustedReplay(c), args...)
 			held := triggersOnSQLServer(c, db)
-			again := clirun.Run(c, binary.program, clirun.Options{Dir: c.TempDir()}, args...)
+			again := clirun.Run(c, binary.program, trustedReplay(c), args...)
 
 			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 			c.Assert(held, qt.Equals, "app.trx ON app.t: SELECT 3, dbo.trx ON dbo.z: SELECT 1")
@@ -110,7 +116,7 @@ func TestMigrationsDownDropsTheTriggerOfItsTableE2E(t *testing.T) {
 	}
 
 	run("generate", "--db-url", database, "--schema-file", namesakeFile(c, namesakeTriggerOfApp), "--schemas", "app",
-		"--output-dir", dir, "--name", "trigger")
+		"--migrations-dir", dir, "--name", "trigger")
 	run("up", "--db-url", database, "--migrations-dir", dir)
 	up := triggersOnSQLServer(c, db)
 	run("down", "--db-url", database, "--migrations-dir", dir, "--target", "0", "--confirm")

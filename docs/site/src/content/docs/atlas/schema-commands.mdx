@@ -1469,11 +1469,11 @@ it.
 :::
 
 `--schema` names schemas of both databases. The source is read at the named
-schemas where the list holds the schema its URL reads, or, on SQL Server,
-another schema the source holds. An object then has the same schema on both
-sides, and is not compared with an object of another one. Where the list names
-neither, the source keeps the one schema its URL reads, and the two are
-compared as one.
+schemas if it holds one of them. An object then has the same schema on both
+sides, and is not compared with an object of another one. If the source holds
+none of them, it keeps the one schema its URL reads, and the two are compared as
+one. It keeps that schema on the PostgreSQL family too if the list names only
+the schema `--url` pins and the source URL pins another one.
 
 Use `--tx-mode=file`, the default, to execute the generated plan in one
 transaction, or `--tx-mode=none` to execute statements without transaction
