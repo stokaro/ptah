@@ -428,13 +428,11 @@ func writtenLookupBatch(sql string) bool {
 // dropped from: `ALTER TABLE t RENAME TO t_old; CREATE TABLE t (...)` and an
 // ADD CONSTRAINT on t leave t_old without the constraint. A table is compared
 // by its last name component, and every rename and move counts, whichever
-// table it names: a rename reads several spellings, sp_rename among them, and
-// a wrong match only keeps a drop reported.
+// table it names: a rename reads several spellings, and a wrong match only keeps
+// a drop reported. SQL Server's sp_rename never gets here, because
+// [allowedBetweenDropAndAddBack] allows no EXEC of it.
 func replacesTable(stmt *Statement, table string) bool {
 	w := stmt.Words
-	if _, _, renamed := renameCall(stmt); renamed {
-		return true
-	}
 	switch {
 	case lintkit.HasWordPrefix(w, "ALTER", "SCHEMA") && lintkit.ContainsWord(w, "TRANSFER"):
 		return true

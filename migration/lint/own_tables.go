@@ -435,15 +435,19 @@ func renameCall(stmt *Statement) (arguments int, here, ok bool) {
 	if len(w) > at+2 && w[at] == "@" && w[at+2] == "=" {
 		at += 3
 	}
-	name, next := lintkit.TableRefAt(w, stmt.sourceWords, at)
-	if !strings.EqualFold(lastComponent(name.Normalized), "sp_rename") {
-		return 0, false, false
-	}
-	dots := 0
-	for _, word := range w[at:next] {
-		if word == "." {
-			dots++
+	// The name may leave parts out, in front of its first one too.
+	at = skipWords(w, at, ".")
+	procedure, dots := at, 0
+	for i := at; i+1 < len(w); i++ {
+		if w[i] == "." {
+			procedure, dots = i+1, dots+1
+		} else if w[i+1] != "." {
+			break
 		}
+	}
+	name, next := lintkit.TableRefAt(w, stmt.sourceWords, procedure)
+	if !strings.EqualFold(name.Normalized, "sp_rename") {
+		return 0, false, false
 	}
 	return next, dots < 2, true
 }
