@@ -32,6 +32,7 @@ import (
 	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/sqlident"
+	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/tableref"
 )
 
@@ -2740,12 +2741,12 @@ func (r *Renderer) renderCreatePolicy(node *ast.CreatePolicyNode) error {
 
 	// USING clause
 	if node.UsingExpression != "" {
-		r.w.WriteLinef("    USING (%s)", node.UsingExpression)
+		r.w.WriteLinef("    USING (%s)", sqlscript.Enclosed(node.UsingExpression))
 	}
 
 	// WITH CHECK clause
 	if node.WithCheckExpression != "" {
-		r.w.WriteLinef("    WITH CHECK (%s)", node.WithCheckExpression)
+		r.w.WriteLinef("    WITH CHECK (%s)", sqlscript.Enclosed(node.WithCheckExpression))
 	}
 
 	r.w.WriteLinef(";")
