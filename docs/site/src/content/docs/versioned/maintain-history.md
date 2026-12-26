@@ -227,15 +227,26 @@ migration is the oldest one in the directory.
 **One statement can commit a part of its work and then fail.** Outside a
 transaction these can: a `CALL` or an `EXEC` of a procedure, a `BEGIN ... END`
 or `TRY` block on SQL Server, two T-SQL statements with no semicolon between
-them, an Oracle block that calls a routine or runs a schema statement, and
-`INSERT OR FAIL` on SQLite. Where the server refused the statement before it ran
+them, an Oracle block that calls a routine or runs a schema statement, an
+`INSERT` on ClickHouse, and `INSERT OR FAIL` on SQLite. Where the server refused the statement before it ran
 any of it, because of a syntax error, a missing procedure or wrong arguments,
 the row says that the database kept nothing. Correct the file, and
 `ptah migrations up --allow-dirty` runs the statement again. Otherwise the row
 says that a part may have been committed, `up --allow-dirty` refuses it in every
 transaction mode, and the commands of the table end it, here without `--force`
-beside `--resume-from`. A row that the community `atlas` binary wrote says
-neither, so Ptah reads the statement and asks the same question.
+beside `--resume-from`.
+
+A row that another tool wrote, such as the community `atlas` binary, says
+neither, so Ptah reads the statement and the recorded error and asks the same
+question. Such a row counts no statement when one transaction held the file, so
+Ptah cannot say which one failed. The command it names then runs the file from
+the first statement that the row does not count.
+
+**On SQL Server a procedure or a trigger can end the transaction of the file.**
+What it committed, or wrote after its own `ROLLBACK`, stays when the file fails.
+Ptah puts a mark into the transaction and looks for it after a failure. Where
+such code ended the transaction, the outcome of the file is unknown, also when
+the procedure only rolled back and passed the error on.
 
 `direction` says which body left the row dirty, and repair follows it. Every
 example on this page is `direction=up`; for `direction=down` see
@@ -285,8 +296,9 @@ Fix the migration file (it is unapplied, so `edit` applies), re-hash, and
 repair. On a `direction=up` row, `--resume-from` executes the remaining up
 statements — here starting at the second — before marking the migration
 applied. Before any resume skips committed statements, Ptah verifies their
-source prefix. Editing the unapplied suffix is allowed; changing or losing the
-recorded prefix metadata fails closed. Resumed SQL marks and counts each
+source prefix. Editing the unapplied suffix is allowed, and a changed prefix is
+refused. Where the row has no hash of the prefix and the file changed, compare the
+statements that the row counts with the ones that ran, and add `--force`. Resumed SQL marks and counts each
 statement as the original `no_transaction` run does, so a second failure records its absolute progress instead
 of replaying statements that already committed.
 

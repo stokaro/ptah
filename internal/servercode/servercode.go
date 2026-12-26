@@ -13,6 +13,9 @@ package servercode
 
 import (
 	"errors"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
@@ -57,6 +60,14 @@ func Read(err error) (sqlState string, errorNumber int) {
 	return "", oracleErrorNumber(err)
 }
 
+// The codes [OutcomeOpen] names, by the engine that gives them.
+var (
+	openPostgres   = []string{"40003", "08007", "57P02", "XXA00"}
+	openMySQL      = []int{1053, 1105, 1180, 1181, 1598, 1927, 2006, 2013, 2055}
+	openClickHouse = []int{159, 209, 210, 319, 341, 394, 999}
+	openOracle     = []int{28, 1089, 1092, 2050, 2053, 2054, 3113, 3135, 12537, 25405}
+)
+
 // OutcomeOpen reports whether a server answered a statement with an error that
 // does not say whether the statement took effect. An error a server sends is
 // a refusal otherwise, and a caller may run the statement again after it; after
@@ -95,32 +106,51 @@ func OutcomeOpen(err error) bool {
 		return postgresOutcomeOpen(serverErr)
 	}
 	if serverErr, ok := errors.AsType[*mysqldriver.MySQLError](err); ok {
-		switch serverErr.Number {
-		case 1053, 1105, 1180, 1181, 1598, 1927, 2006, 2013, 2055:
-			return true
-		}
-		return false
+		return slices.Contains(openMySQL, int(serverErr.Number))
 	}
 	if serverErr, ok := errors.AsType[numberedError](err); ok {
 		return serverErr.SQLErrorClass() >= 20
 	}
 	if serverErr, ok := errors.AsType[*clickhousedriver.Exception](err); ok {
-		switch serverErr.Code {
-		case 159, 209, 210, 319, 341, 394, 999:
+		return slices.Contains(openClickHouse, int(serverErr.Code))
+	}
+	return slices.Contains(openOracle, oracleErrorNumber(err))
+}
+
+// The text in which each driver writes the code of its error.
+var (
+	writtenPostgres     = regexp.MustCompile(`\(SQLSTATE ([0-9A-Z]{5})\)`)
+	writtenPostgresLost = regexp.MustCompile(`FATAL: [^\n]*\(SQLSTATE 08[0-9A-Z]{3}\)`)
+	writtenMySQL        = regexp.MustCompile(`\bError (\d+)(?: \([0-9A-Z]{5}\))?: `)
+	writtenClickHouse   = regexp.MustCompile(`\bcode: (\d+), message: `)
+	writtenOracle       = regexp.MustCompile(`\bORA-(\d{5})\b`)
+)
+
+// WrittenOutcomeOpen is [OutcomeOpen] for the text of an error that is all that
+// is left of it, such as the one a revision row keeps. It finds the code where
+// the drivers of PostgreSQL, MySQL, ClickHouse and Oracle write it, anywhere in
+// text, so a text that quotes such an error is open too. The text of a SQL
+// Server error has neither a number nor a severity, and is never open.
+func WrittenOutcomeOpen(text string) bool {
+	for _, match := range writtenPostgres.FindAllStringSubmatch(text, -1) {
+		if slices.Contains(openPostgres, match[1]) {
 			return true
 		}
-		return false
 	}
-	switch oracleErrorNumber(err) {
-	case 28, 1089, 1092, 2050, 2053, 2054, 3113, 3135, 12537, 25405:
-		return true
-	}
-	return false
+	return writtenPostgresLost.MatchString(text) || writesOneOf(text, writtenMySQL, openMySQL) ||
+		writesOneOf(text, writtenClickHouse, openClickHouse) || writesOneOf(text, writtenOracle, openOracle)
+}
+
+// writesOneOf reports a number of open that written finds in text.
+func writesOneOf(text string, written *regexp.Regexp, open []int) bool {
+	return slices.ContainsFunc(written.FindAllStringSubmatch(text, -1), func(match []string) bool {
+		number, err := strconv.Atoi(match[1])
+		return err == nil && slices.Contains(open, number)
+	})
 }
 
 func postgresOutcomeOpen(serverErr *pgconn.PgError) bool {
-	switch serverErr.Code {
-	case "40003", "08007", "57P02", "XXA00":
+	if slices.Contains(openPostgres, serverErr.Code) {
 		return true
 	}
 	// The severity a server localizes has a second field that it does not,

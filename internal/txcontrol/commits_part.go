@@ -29,7 +29,10 @@ import (
 //     committed rows or ran a schema statement. A function that an expression of
 //     the block calls is not read;
 //   - an INSERT or an UPDATE with OR FAIL, which only SQLite has and which keeps
-//     the rows before the one that broke a constraint.
+//     the rows before the one that broke a constraint;
+//   - on an engine without transactions, a statement that keeps what it wrote
+//     before it failed (migratorext.Services.PartialWrites), such as an INSERT of
+//     several blocks on ClickHouse.
 func CommitsPart(statement, dialect string) bool {
 	if sqlserverbatch.Reads(dialect) {
 		read, err := sqlserverbatch.Read(statement)
@@ -48,6 +51,8 @@ func CommitsPart(statement, dialect string) bool {
 		return services.DoBlockCommits && commitsInDo.MatchString(statement)
 	case HasBlocks(dialect):
 		return blockCommitsPart(statement, options)
+	case services.PartialWrites != nil:
+		return services.PartialWrites.KeepsPart(tokens)
 	default:
 		return keepsRowsOnFailure(tokens)
 	}

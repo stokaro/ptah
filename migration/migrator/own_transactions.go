@@ -643,6 +643,12 @@ type unknownOutcomeError struct {
 }
 
 func (e *unknownOutcomeError) Error() string {
+	if e.failed.Unsaid {
+		return fmt.Sprintf(
+			"migration %s cannot resume automatically: the error of the statement that failed does not say whether it took "+
+				"effect, and the revision does not say what the database kept; inspect the database: %s%s",
+			e.failed.Version, e.failed.Endings(), e.surface.RepairNote())
+	}
 	return fmt.Sprintf(
 		"migration %s cannot resume automatically: the outcome of statement %d is unknown; inspect the database: %s%s",
 		e.failed.Version, e.failed.Index, e.failed.Endings(), e.surface.RepairNote())

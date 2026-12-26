@@ -4945,7 +4945,8 @@ cleanup never authorizes replay.
 Native repair uses the same direction, committed-prefix, and unknown-outcome
 checks as SQL-backed repair. A forced metadata repair replaces the exact record;
 a resumed rollback deletes it only after completing its down body. A resume over
-a statement with an unknown outcome requires force, which says that the operator
+a statement with an unknown outcome, or over a changed file whose row has no hash
+of the statements it counts, requires force, which says that the operator
 inspected the database. Checksum
 reconciliation reads the history and computes the shared projection inside a
 data transaction, then compares each complete prior record before replacing its

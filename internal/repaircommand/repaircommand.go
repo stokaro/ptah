@@ -226,6 +226,11 @@ type FailedStatement struct {
 	// Unknown reports that the outcome of the whole statement is unknown, so
 	// that a resume needs --force.
 	Unknown bool
+	// Unsaid reports that the row does not say what the database kept, because
+	// another tool or an older Ptah wrote it. A run in one transaction counts
+	// none of its statements, so the one that failed can come after Index, and
+	// the statement after Index is no place to go on from.
+	Unsaid bool
 	// Runner is the runner the repair needs for the file. A file that opens its
 	// own transactions, which [GolangMigrate] runs, cannot be resumed.
 	Runner Runner
@@ -236,7 +241,8 @@ type FailedStatement struct {
 // Endings returns the commands that end such a row, one for each answer the
 // operator can find in the database, as the last part of a sentence that asks
 // to inspect it. Only the operator can tell whether the statement has to run
-// again, so a refusal and a hint name both.
+// again, so a refusal and a hint name both. For an Unsaid row the answer is
+// about every statement the row does not count.
 func (s FailedStatement) Endings() string {
 	record := Reconciled(s.Version, s.Runner, s.Selection)
 	if s.Runner != DefaultRunner || s.Changed && s.Index > 1 {
@@ -248,6 +254,10 @@ func (s FailedStatement) Endings() string {
 	}
 	resume := func(from int) string {
 		return Repair(s.Version, fmt.Sprintf(" --resume-from %d%s", from, force), s.Runner, s.Selection)
+	}
+	if s.Unsaid {
+		return fmt.Sprintf("if it kept nothing of statement %d and of the ones after it, use %s to run the file from there; "+
+			"otherwise finish the file yourself, then use %s", s.Index, resume(s.Index), record)
 	}
 	rest := record
 	if s.Index < s.Total && !s.Changed {

@@ -117,6 +117,32 @@ func TestUnreadablePartialHashesNameAWayOutLive(t *testing.T) {
 	c.Assert(r.ledgerTotal(c), qt.Equals, int64(30))
 }
 
+// The same row over a corrected file: nothing shows that the statements it
+// counts are the ones that ran, so up refuses it. The repair it names runs the
+// rest of the file.
+func TestCorrectedFileWithoutPartialHashesResumesLive(t *testing.T) {
+	c := qt.New(t)
+	r := newRepeatableEngineTarget(c, t, repeatableOracle)
+	r.exec(c, "CREATE TABLE ledger (amount INTEGER PRIMARY KEY)")
+	failed := r.migrator(c, repairRecordMigrations).WithRevisionTableFormat(migrator.RevisionTableFormatAtlas)
+	c.Assert(failed.MigrateUp(c.Context()), qt.IsNotNil)
+	r.exec(c, "UPDATE "+failed.MigrationsTableIdentifier()+" SET partial_hashes = 'null'")
+	mig := r.migrator(c, fstest.MapFS{
+		"0000000001_ledger.up.sql": {Data: []byte("-- +ptah no_transaction\nINSERT INTO ledger VALUES (10);\n" +
+			"INSERT INTO ledger VALUES (3);\nINSERT INTO ledger VALUES (20);\n")},
+		"0000000001_ledger.down.sql": repairRecordMigrations["0000000001_ledger.down.sql"],
+	}).WithRevisionTableFormat(migrator.RevisionTableFormatAtlas)
+
+	refused := mig.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
+	err := mig.RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 1, ResumeFrom: 2, Force: true})
+
+	c.Assert(refused, qt.ErrorMatches, `(?s).*the row counts 1 of 3 statements as committed: compare them with what ran .*`+
+		`--resume-from 2 --force.*`)
+	c.Assert(err, qt.IsNil)
+	c.Assert(r.recordedRows(c, migrator.RevisionTableFormatAtlas), qt.DeepEquals, []recordedRow{{Applied: 3, Total: 3}})
+	c.Assert(r.ledgerTotal(c), qt.Equals, int64(33))
+}
+
 // A forced repair may resume a migration the revision table has no row for.
 // It writes the row before its first statement, with the statements the
 // operator says ran, so a resume that stops leaves what a run leaves.

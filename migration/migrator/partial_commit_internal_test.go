@@ -55,7 +55,7 @@ func TestAnsweredFailure(t *testing.T) {
 		row            []any
 		err            error
 		outcomeUnknown bool
-		ranNothing     bool
+		keptNothing    bool
 	}{
 		{
 			name: "rows written block by block", dialect: "clickhouse", statement: "INSERT INTO led SELECT number FROM numbers(5)",
@@ -63,14 +63,22 @@ func TestAnsweredFailure(t *testing.T) {
 		},
 		{
 			name: "a missing column of the query", dialect: "clickhouse", statement: "INSERT INTO led SELECT b FROM numbers(5)",
-			row: table, err: &clickhousedriver.Exception{Code: 47},
+			row: table, err: &clickhousedriver.Exception{Code: 47}, keptNothing: true,
 		},
 		{
-			name: "a CALL of a missing procedure", dialect: "mysql", statement: "CALL lr(1)", row: []any{"app"},
-			err: &mysqldriver.MySQLError{Number: 1305, Message: "PROCEDURE app.lr does not exist"}, ranNothing: true,
+			name: "a refused INSERT whose error leaves the outcome open", dialect: "clickhouse", statement: "INSERT INTO led SELECT 1",
+			row: table, err: &clickhousedriver.Exception{Code: 319}, outcomeUnknown: true,
 		},
 		{
-			name: "a CALL that calls a missing procedure", dialect: "mysql", statement: "CALL lr(1)", row: []any{"app"},
+			name: "a table, which needs no note", dialect: "clickhouse", statement: "CREATE TABLE led (v Int32) ENGINE = Memory",
+			row: table, err: &clickhousedriver.Exception{Code: 57},
+		},
+		{
+			name: "a CALL of a missing procedure", dialect: "mysql", statement: "CALL lr(1)", row: []any{"app", int64(1)},
+			err: &mysqldriver.MySQLError{Number: 1305, Message: "PROCEDURE app.lr does not exist"}, keptNothing: true,
+		},
+		{
+			name: "a CALL that calls a missing procedure", dialect: "mysql", statement: "CALL lr(1)", row: []any{"app", int64(1)},
 			err: &mysqldriver.MySQLError{Number: 1305, Message: "PROCEDURE app.missing does not exist"},
 		},
 		{
@@ -83,7 +91,7 @@ func TestAnsweredFailure(t *testing.T) {
 		},
 		{
 			name: "a CALL of a missing PostgreSQL procedure", dialect: "postgres", statement: "CALL lr(1)",
-			err: &pgconn.PgError{Code: "42883", Position: 6}, ranNothing: true,
+			err: &pgconn.PgError{Code: "42883", Position: 6}, keptNothing: true,
 		},
 		{name: "a comment", dialect: "mysql", statement: "-- nothing", err: errors.New("empty")},
 	}
@@ -95,16 +103,17 @@ func TestAnsweredFailure(t *testing.T) {
 				c.Context(), answeringSession{row: test.row}, builtin.Lookup(test.dialect), test.dialect, test.statement, test.err)
 
 			c.Assert(got.outcomeUnknown, qt.Equals, test.outcomeUnknown)
-			c.Assert(got.ranNothing, qt.Equals, test.ranNothing)
+			c.Assert(got.keptNothing, qt.Equals, test.keptNothing)
 			c.Assert(got, qt.ErrorIs, test.err)
 		})
 	}
 }
 
 func TestRemainsAfter(t *testing.T) {
-	answered := func(statement string, ranNothing bool) error {
-		return sentStatementError(&markedStatementError{err: errors.New("refused"), ranNothing: ranNothing}, statement, 1, 2)
+	answered := func(statement string, keptNothing bool) error {
+		return sentStatementError(&markedStatementError{err: errors.New("refused"), keptNothing: keptNothing}, statement, 1, 2)
 	}
+	crashed := sentStatementError(&pgconn.PgError{Code: "57P02"}, "INSERT INTO led VALUES (1)", 1, 2)
 	tests := []struct {
 		name    string
 		dialect string
@@ -147,6 +156,14 @@ func TestRemainsAfter(t *testing.T) {
 		{
 			name: "a statement that runs whole", dialect: "postgres", mode: MigrationTxModeNone,
 			failure: answered("INSERT INTO led VALUES (1)", false), want: remainsUnsaid,
+		},
+		{
+			name: "a ClickHouse INSERT that wrote nothing", dialect: "clickhouse", mode: MigrationTxModeNone,
+			failure: answered("INSERT INTO led VALUES (1)", true), want: remainsNothing,
+		},
+		{
+			name: "an error that leaves the outcome open, taken back with the transaction", dialect: "postgres",
+			mode: MigrationTxModeFile, failure: crashed, want: remainsNothing,
 		},
 		{
 			name: "a failure of no statement", dialect: "postgres", mode: MigrationTxModeNone,

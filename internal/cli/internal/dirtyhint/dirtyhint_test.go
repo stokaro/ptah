@@ -1,6 +1,7 @@
 package dirtyhint_test
 
 import (
+	"fmt"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -467,7 +468,8 @@ func TestRecoveryReadsAStatementThatCommitsAPart(t *testing.T) {
 			c := qt.New(t)
 			revision := migrator.MigrationRevision{
 				Version: 1, Applied: test.applied, Total: 3, Direction: test.direction, Dirty: true,
-				Error: "mssql: Invalid object name",
+				Error: "mssql: Invalid object name" +
+					" (the statement ran outside a transaction and may have committed part of its work)",
 			}
 
 			got := dirtyhint.Recovery(dirtyhint.Revision{
@@ -476,6 +478,56 @@ func TestRecoveryReadsAStatementThatCommitsAPart(t *testing.T) {
 				FileStatements:  test.fileStatements,
 				CommittedPart:   true,
 			})
+
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestRecoveryReadsARowWithoutANote does not name the statement after the
+// counted ones as the one that failed: a run in one transaction counts none.
+func TestRecoveryReadsARowWithoutANote(t *testing.T) {
+	const again = "if it kept nothing of statement 1 and of the ones after it, use 'ptah migrations repair --version 1 " +
+		"--resume-from 1%s' to run the file from there; otherwise finish the file yourself, then use " +
+		"'ptah migrations repair --version 1 --force'."
+	tests := []struct {
+		name          string
+		direction     migrator.MigrationDirection
+		recorded      string
+		committedPart bool
+		want          string
+	}{
+		{
+			name: "a statement that commits a part", direction: migrator.MigrationDirectionUp,
+			recorded: "mssql: Invalid object name", committedPart: true,
+			want: "This migration failed in a statement that can commit part of its work before it fails, and the revision " +
+				"does not say what the database kept. Inspect the database: " + fmt.Sprintf(again, ""),
+		},
+		{
+			name: "an error that leaves the outcome open", direction: migrator.MigrationDirectionUp,
+			recorded: "Error 1053 (08S01): Server shutdown in progress",
+			want: "The error of this migration does not say whether the statement took effect, and the revision does not say " +
+				"what the database kept. Inspect the database: " + fmt.Sprintf(again, " --force"),
+		},
+		{
+			name: "a rollback", direction: migrator.MigrationDirectionDown,
+			recorded: "mssql: Invalid object name", committedPart: true,
+			want: "This rollback failed in a statement that can commit part of its work before it fails, and the revision " +
+				"does not say what the database kept. Inspect the database: if it kept nothing of down statement 1 and of " +
+				"the ones after it, run 'ptah migrations repair --version 1 --resume-from 1' to run the down file from " +
+				"there; if you finished the rollback by hand, run 'ptah migrations set --version <previous>' (version 0 " +
+				"where this is the oldest migration in the directory); if you restored what the rollback reverted, run " +
+				"'ptah migrations repair --version 1 --force' to record the migration applied.",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			revision := migrator.MigrationRevision{
+				Version: 1, Total: 3, Direction: test.direction, Dirty: true, Error: test.recorded,
+			}
+
+			got := dirtyhint.Recovery(dirtyhint.Revision{Revision: &revision, CommittedPart: test.committedPart})
 
 			c.Assert(got, qt.Equals, test.want)
 		})

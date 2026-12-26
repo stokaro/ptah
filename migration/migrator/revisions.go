@@ -175,10 +175,34 @@ func (r MigrationRevision) RollbackLeftUnknown() bool {
 	return rollbackLeftUnknown(r.Error)
 }
 
+// LacksFailureNote reports a dirty row whose error says nothing about what the
+// database kept, neither of the failed statement nor of the transaction around
+// it. This version of Ptah adds that to every failure that leaves a doubt. So a
+// row whose outcome is in doubt ([MigrationRevision.StatementOutcomeUnknown],
+// [Migrator.RevisionMayHaveCommittedPart]) and that lacks the note was written by
+// another tool or an older Ptah. A run in one transaction counts none of its
+// statements, so the statement that failed can come after the one that follows
+// [MigrationRevision.Applied].
+func (r MigrationRevision) LacksFailureNote() bool {
+	return r.Dirty && r.Error != "" && !inFlightOutcomeUnknown(r.Error) && !rollbackLeftUnknown(r.Error) &&
+		!hasFailureNote(r.Error)
+}
+
 // unknownOutcomeRecorded reports whether a row's error says the row cannot tell
-// how far the migration got, in either of the two ways it can say so.
+// how far the migration got, in either of the two ways it can say so, or is a
+// server's error that leaves it open ([servercode.WrittenOutcomeOpen]). This
+// version of Ptah never records the last one alone: it adds what it knows of the
+// statement. So a row that has the error and nothing else comes from another
+// tool or an older Ptah, which did not judge it.
 func unknownOutcomeRecorded(recorded string) bool {
-	return inFlightOutcomeUnknown(recorded) || rollbackLeftUnknown(recorded)
+	return inFlightOutcomeUnknown(recorded) || rollbackLeftUnknown(recorded) ||
+		servercode.WrittenOutcomeOpen(recorded) && !hasFailureNote(recorded)
+}
+
+// hasFailureNote reports a recorded error that ends with what the failed
+// statement left ([statementRemains]).
+func hasFailureNote(recorded string) bool {
+	return strings.HasSuffix(recorded, keptNothingNote) || strings.HasSuffix(recorded, committedPartNote)
 }
 
 // inFlightOutcomeUnknown reports whether a row's error says one statement or
@@ -1803,6 +1827,9 @@ type upRetryPlan struct {
 	// committedPart says the failed statement of that row may have committed
 	// part of its work ([Migrator.RevisionMayHaveCommittedPart]).
 	committedPart bool
+	// unsaid says the row does not record what the failed statement left
+	// ([MigrationRevision.LacksFailureNote]).
+	unsaid bool
 	// resumeFrom is the 1-based index of the first statement this attempt runs.
 	// Everything below it was committed by the earlier attempt.
 	resumeFrom int
@@ -1857,7 +1884,7 @@ func (m *Migrator) planUpRetry(ctx context.Context, migration *Migration) (upRet
 		return upRetryPlan{}, err
 	}
 	if err := m.verifyCommittedPrefix(*revision, migration, MigrationDirectionUp, "resume automatically"); err != nil {
-		return upRetryPlan{}, err
+		return upRetryPlan{}, m.nameUnprovenPrefixRepair(ctx, err, *revision)
 	}
 	return upRetryPlan{
 		reuseRevision: true,
@@ -1867,6 +1894,7 @@ func (m *Migrator) planUpRetry(ctx context.Context, migration *Migration) (upRet
 		readChecksum:  revision.Checksum,
 		readError:     revision.Error != "",
 		committedPart: m.RevisionMayHaveCommittedPart(*revision),
+		unsaid:        revision.LacksFailureNote(),
 		resumeFrom:    resumeFrom,
 	}, nil
 }
@@ -1903,11 +1931,12 @@ func resumeStatementFor(
 			version: revision.VersionLabel(), runner: runner, selection: selection, surface: surface,
 		}
 	}
-	if inFlightOutcomeUnknown(revision.Error) {
+	if revision.StatementOutcomeUnknown() {
 		return 0, &unknownOutcomeError{
 			failed: repaircommand.FailedStatement{
 				Version: revision.VersionLabel(), Index: revision.Applied + 1, Total: revision.Total,
-				Changed: revision.Total != total, Unknown: true, Runner: runner, Selection: selection,
+				Changed: revision.Total != total, Unknown: true, Unsaid: revision.LacksFailureNote(),
+				Runner: runner, Selection: selection,
 			},
 			surface: surface,
 		}
@@ -2006,7 +2035,8 @@ func (m *Migrator) verifyCommittedPrefix(
 		if nativeFullChecksumMatches(revision.Checksum, migration, direction) {
 			return nil
 		}
-		return committedPrefixVerificationError(revision, operation, "the legacy native revision has no committed-prefix checksum and its full-file checksum changed")
+		return &unprovenPrefixError{revision: revision, operation: operation, reason: "the row has no checksum of its committed " +
+			"statements, and the checksum of the whole file changed"}
 	}
 	if stored != expected {
 		return committedPrefixVerificationError(revision, operation, "the already committed statement prefix changed")
@@ -2030,7 +2060,7 @@ func verifyAtlasCommittedPrefix(
 		if direction == MigrationDirectionUp && revision.Checksum != "" && revisionChecksumMatches(normalizeAtlasRevisionHash(revision.Checksum), migration) {
 			return nil
 		}
-		return committedPrefixVerificationError(revision, operation, noPartialHashes)
+		return &unprovenPrefixError{revision: revision, operation: operation, reason: noPartialHashes}
 	}
 	if len(revision.partialHashes) != revision.Applied {
 		return committedPrefixVerificationError(revision, operation, fmt.Sprintf(
@@ -2043,6 +2073,63 @@ func verifyAtlasCommittedPrefix(
 		return committedPrefixVerificationError(revision, operation, "the already committed statement prefix changed")
 	}
 	return nil
+}
+
+// unprovenPrefixError refuses to go on over a changed file where the row has no
+// hash of the statements it counts, so nothing shows whether they are still the
+// ones that ran. A hash that differs is another matter: it proves the change.
+type unprovenPrefixError struct {
+	revision  MigrationRevision
+	operation string
+	reason    string
+	// repair says what the operator, who can compare the statements, runs.
+	repair string
+}
+
+func (e *unprovenPrefixError) Error() string {
+	return fmt.Sprintf(
+		"migration %d cannot %s: %s; the row counts %d of %d statements as committed: compare them with what ran and "+
+			"inspect the database, then %s",
+		e.revision.versionText(), e.operation, e.reason, e.revision.Applied, e.revision.Total, e.repair)
+}
+
+// completedFlags end a row that counts every statement of its body.
+const completedFlags = "--force if the file holds what ran"
+
+// settleUnprovenPrefix lets a repair pass a row that proves nothing about the
+// statements it counts, where force says that the operator compared them.
+// Otherwise it names flags, the ones that end the row.
+func settleUnprovenPrefix(err error, force bool, flags string) error {
+	unproven, ok := errors.AsType[*unprovenPrefixError](err)
+	if !ok {
+		return err
+	}
+	if force {
+		return nil
+	}
+	unproven.repair = "rerun with " + flags
+	return unproven
+}
+
+// nameUnprovenPrefixRepair adds to the refusal of an automatic retry the
+// repairs that end the row.
+func (m *Migrator) nameUnprovenPrefixRepair(ctx context.Context, err error, revision MigrationRevision) error {
+	unproven, ok := errors.AsType[*unprovenPrefixError](err)
+	if !ok {
+		return err
+	}
+	surface := clisurface.From(ctx)
+	if revision.Applied == revision.Total {
+		unproven.repair = "use " + repaircommand.Reconciled(revision.VersionLabel(), m.repairRunner(revision), m.recoverySelection()) +
+			" if the file holds what ran" + surface.RepairNote()
+		return unproven
+	}
+	failed := repaircommand.FailedStatement{
+		Version: revision.VersionLabel(), Index: revision.Applied + 1, Total: revision.Total,
+		Unknown: true, Unsaid: true, Runner: m.repairRunner(revision), Selection: m.recoverySelection(),
+	}
+	unproven.repair = "go on: " + failed.Endings() + surface.RepairNote()
+	return unproven
 }
 
 func nativeFullChecksumMatches(stored string, migration *Migration, direction MigrationDirection) bool {
@@ -2906,7 +2993,7 @@ func preservesProgressWitnessUnknownOutcome(
 // ([ptah.run/internal/migratorext.Refusals],
 // [ptah.run/internal/migratorext.WholeStatements]).
 func failureLeftNothing(statement, dialect string, failure error) bool {
-	if marked, ok := errors.AsType[*markedStatementError](failure); ok && marked.ranNothing {
+	if marked, ok := errors.AsType[*markedStatementError](failure); ok && marked.keptNothing {
 		return true
 	}
 	tokens := significantSQLTokens(statement, dialect)
@@ -2960,12 +3047,14 @@ func preservesUnknownStatementOutcome(ctx context.Context, failure error, txMode
 // `transport/Unavailable ... error reading from server: EOF`, and the server
 // built the index all the same.
 //
-// ranNothing records that the server refused, before it ran any of it, a
-// statement that can commit a part of its work ([migratorext.Refusals]).
+// keptNothing records that the server's answer proves that nothing stayed of a
+// statement that can commit a part of its work: the server refused it before it
+// ran any of it ([migratorext.Refusals]), or before it wrote
+// ([migratorext.PartialWrites]).
 type markedStatementError struct {
 	err            error
 	outcomeUnknown bool
-	ranNothing     bool
+	keptNothing    bool
 }
 
 func (e *markedStatementError) Error() string { return e.err.Error() }
@@ -4065,7 +4154,7 @@ func (m *Migrator) repairUpMigration(
 		})
 	}
 	if revision != nil && revision.Dirty && revision.Applied == revision.Total && revision.Total > 0 {
-		return m.repairCompletedUpMigration(ctx, migration, revision, own)
+		return m.repairCompletedUpMigration(ctx, migration, revision, opts, own)
 	}
 	// What is left here would be recorded applied without running. Require an
 	// explicit force for an incomplete body, after the operator has reconciled
@@ -4118,9 +4207,11 @@ func (m *Migrator) repairCompletedUpMigration(
 	ctx context.Context,
 	migration *Migration,
 	revision *MigrationRevision,
+	opts RepairMigrationOptions,
 	own ownTransactionRun,
 ) error {
-	if err := m.verifyCommittedPrefix(*revision, migration, MigrationDirectionUp, "finalize the migration"); err != nil {
+	err := m.verifyCommittedPrefix(*revision, migration, MigrationDirectionUp, "finalize the migration")
+	if err := settleUnprovenPrefix(err, opts.Force, completedFlags); err != nil {
 		return err
 	}
 	if !m.needsPostgresIndexPostcheck(migration, MigrationDirectionUp) {
@@ -4150,8 +4241,9 @@ func (m *Migrator) resumeUpMigrationFrom(
 	revision *MigrationRevision,
 	opts RepairMigrationOptions,
 ) error {
+	flags := ""
 	if revision != nil {
-		flags := upRepairFlags("--force ", revision.Applied+1, revision.Total, ownTransactionRun{})
+		flags = upRepairFlags("--force ", *revision, ownTransactionRun{})
 		if err := refuseUnknownStatementOutcomeResume(migration, revision, opts, flags); err != nil {
 			return err
 		}
@@ -4160,7 +4252,8 @@ func (m *Migrator) resumeUpMigrationFrom(
 		return err
 	}
 	if revision != nil {
-		if err := m.verifyCommittedPrefix(*revision, migration, MigrationDirectionUp, "resume the migration"); err != nil {
+		err := m.verifyCommittedPrefix(*revision, migration, MigrationDirectionUp, "resume the migration")
+		if err := settleUnprovenPrefix(err, opts.Force, flags); err != nil {
 			return err
 		}
 	}
@@ -4196,6 +4289,11 @@ func refuseUnknownStatementOutcomeResume(
 			migration.versionText(),
 		)
 	}
+	if revision.LacksFailureNote() {
+		return fmt.Errorf(
+			"migration %d has an unknown outcome for the statement %q, so a resume could repeat it or skip it; "+
+				"inspect the database, then rerun with %s", migration.versionText(), revision.ErrorStatement, flags)
+	}
 	return fmt.Errorf(
 		"migration %d has an unknown outcome for statement %d of %d, %q, so a resume could repeat it or skip it; "+
 			"inspect the database, then rerun with %s",
@@ -4216,11 +4314,14 @@ func unknownOutcomeRepairError(migration *Migration, revision *MigrationRevision
 			migration.versionText(),
 		)
 	}
-	failed := revision.Applied + 1
+	statement := fmt.Sprintf("statement %d of %d", revision.Applied+1, revision.Total)
+	if revision.LacksFailureNote() {
+		statement = "the statement that failed"
+	}
 	return fmt.Errorf(
-		"migration %d has an unknown outcome for statement %d of %d; repair without --resume-from would record "+
+		"migration %d has an unknown outcome for %s; repair without --resume-from would record "+
 			"unverified SQL as applied without running it: inspect the database, then rerun with %s",
-		migration.versionText(), failed, revision.Total, upRepairFlags("--force ", failed, revision.Total, own),
+		migration.versionText(), statement, upRepairFlags("--force ", *revision, own),
 	)
 }
 

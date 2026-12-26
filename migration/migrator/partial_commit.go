@@ -10,17 +10,20 @@ import (
 	"ptah.run/internal/execoutcome"
 	"ptah.run/internal/migratorext"
 	"ptah.run/internal/repaircommand"
+	"ptah.run/internal/servercode"
 	"ptah.run/internal/sqlserverbatch"
 	"ptah.run/internal/txcontrol"
 )
 
 // A statement such as a CALL or a T-SQL block can commit a part of its work and
-// then fail (txcontrol.CommitsPart). Whether it kept something is known only
-// when it fails: from the transaction around it, or from the server's answer. A
-// failure record of such a statement ends with one of these notes, so that a
-// later command reads the answer from the row. The Atlas revision table has no
-// other column for it. A row with neither note comes from another tool or an
-// older Ptah and does not say; see [Migrator.RevisionMayHaveCommittedPart].
+// then fail (txcontrol.CommitsPart), and some errors of a server do not say
+// whether the statement took effect ([servercode.OutcomeOpen]). Whether the
+// database kept something is known only when the statement fails: from the
+// transaction around it, or from the server's answer. A failure record of such a
+// statement ends with one of these notes, so that a later command reads the
+// answer from the row. The Atlas revision table has no other column for it. A
+// row with neither note comes from another tool or an older Ptah and does not
+// say; see [Migrator.RevisionMayHaveCommittedPart] and [unknownOutcomeRecorded].
 const (
 	committedPartNote = " (the statement ran outside a transaction and may have committed part of its work)"
 	keptNothingNote   = " (the database kept nothing of the statement)"
@@ -30,11 +33,11 @@ const (
 type statementRemains uint8
 
 const (
-	// remainsUnsaid is a statement that runs whole or not at all, so its
-	// failure needs no note.
+	// remainsUnsaid is a statement that runs whole or not at all and that the
+	// server refused, so its failure needs no note.
 	remainsUnsaid statementRemains = iota
 	// remainsNothing is a statement that can commit a part of its work and did
-	// not.
+	// not, or one whose error leaves that open and that was taken back.
 	remainsNothing
 	// remainsPart is one that may have.
 	remainsPart
@@ -66,12 +69,16 @@ func (m *Migrator) failedStatementRemains(failure error, txMode MigrationTxMode)
 //
 // Outside a transaction it may have committed a part, unless it was not sent,
 // it ran in a transaction of the body that the failure took back, or the
-// server refused it before it ran ([migratorext.Refusals]). In the migration's
-// transaction it left nothing. The exception is a T-SQL batch whose rollback
-// did not succeed, because a procedure can end that transaction.
+// server's answer proves that nothing stayed ([migratorext.Refusals] and
+// [migratorext.PartialWrites]). In the migration's transaction it left nothing.
+// The exception is a T-SQL batch whose rollback did not succeed, because a
+// procedure can end that transaction.
 func remainsAfter(failure error, dialect string, txMode MigrationTxMode) statementRemains {
 	execErr, ok := errors.AsType[*MigrationExecutionError](failure)
-	if !ok || execErr.unit || !txcontrol.CommitsPart(execErr.Statement, dialect) {
+	if !ok || execErr.unit {
+		return remainsUnsaid
+	}
+	if !txcontrol.CommitsPart(execErr.Statement, dialect) && !servercode.WrittenOutcomeOpen(failure.Error()) {
 		return remainsUnsaid
 	}
 	if own, ok := errors.AsType[*committedProgressFailure](failure); ok && own.tookBack {
@@ -84,7 +91,7 @@ func remainsAfter(failure error, dialect string, txMode MigrationTxMode) stateme
 		}
 		return remainsPart
 	}
-	if marked, ran := errors.AsType[*markedStatementError](execErr.Err); !ran || marked.ranNothing {
+	if marked, ran := errors.AsType[*markedStatementError](execErr.Err); !ran || marked.keptNothing {
 		return remainsNothing
 	}
 	return remainsPart
@@ -93,7 +100,7 @@ func remainsAfter(failure error, dialect string, txMode MigrationTxMode) stateme
 // answeredFailure is the failure of statement, which ran on the session q
 // outside a transaction, with what the engine's rules say about it: whether its
 // outcome is unknown, and, for a statement that can commit a part of its work,
-// whether the server ran nothing of it.
+// whether the database kept nothing of it.
 func answeredFailure(
 	ctx context.Context, q migratorext.Queryer, services migratorext.Services, dialect, statement string, err error,
 ) *markedStatementError {
@@ -102,10 +109,15 @@ func answeredFailure(
 	if len(tokens) == 0 {
 		return failure
 	}
-	if writes := services.PartialWrites; writes != nil && writes.MayHaveKeptRows(ctx, q, tokens, len(statement), err) {
-		failure.outcomeUnknown = true
+	if !txcontrol.CommitsPart(statement, dialect) {
+		return failure
 	}
-	failure.ranNothing = services.Refusals != nil && txcontrol.CommitsPart(statement, dialect) &&
+	if writes := services.PartialWrites; writes != nil {
+		failure.outcomeUnknown = failure.outcomeUnknown || writes.MayHaveKeptRows(ctx, q, tokens, len(statement), err)
+		failure.keptNothing = !failure.outcomeUnknown
+		return failure
+	}
+	failure.keptNothing = services.Refusals != nil &&
 		services.Refusals.RanNothing(ctx, q, migratorext.FailedStatement{Text: statement, Tokens: tokens, Err: err})
 	return failure
 }
@@ -113,8 +125,9 @@ func answeredFailure(
 // RevisionMayHaveCommittedPart reports whether the failed statement of a dirty
 // revision may have committed part of its work: it is one that can commit
 // before it fails, such as a BEGIN ... END block on SQL Server, a CALL on
-// PostgreSQL, MySQL, MariaDB and Oracle, or an Oracle block that calls a
-// routine, and nothing shows that the database kept nothing of it.
+// PostgreSQL, MySQL, MariaDB and Oracle, an Oracle block that calls a routine,
+// or an INSERT on ClickHouse, and nothing shows that the database kept nothing
+// of it.
 //
 // A row this version of Ptah wrote says which of the two happened. Any other
 // row does not, so the recorded statement alone decides: a row that does not
@@ -166,6 +179,7 @@ func (m *Migrator) refusePartlyCommittedRerun(
 			Index:     plan.resumeFrom,
 			Total:     plan.readTotal,
 			Changed:   plan.readTotal != total,
+			Unsaid:    plan.unsaid,
 			Runner:    runner,
 			Selection: m.recoverySelection(),
 		},
@@ -183,6 +197,13 @@ type partlyCommittedResumeError struct {
 }
 
 func (e *partlyCommittedResumeError) Error() string {
+	if e.failed.Unsaid {
+		return fmt.Sprintf(
+			"migration %s cannot resume automatically: the statement that failed can commit part of its work before it "+
+				"fails, and the revision does not say what the database kept, so running the file again could repeat it; "+
+				"inspect the database: %s%s",
+			e.failed.Version, e.failed.Endings(), e.surface.RepairNote())
+	}
 	return fmt.Sprintf(
 		"migration %s cannot resume automatically: statement %d can commit part of its work before it fails, and "+
 			"the database may have kept some of it, so running it again could repeat that part; inspect the database: %s%s",
@@ -193,29 +214,39 @@ func (e *partlyCommittedResumeError) Error() string {
 // resume from, a file whose failed statement may have committed part of its
 // work.
 func partlyCommittedRepairError(migration *Migration, revision *MigrationRevision, own ownTransactionRun) error {
-	failed := revision.Applied + 1
+	const rest = "repair without --resume-from would mark the rest applied without running it: inspect the database, then rerun with"
+	if revision.LacksFailureNote() {
+		return fmt.Errorf(
+			"migration %d failed in a statement that can commit part of its work before it fails, and the revision does not "+
+				"say what the database kept; %s %s", migration.versionText(), rest, upRepairFlags("", *revision, own))
+	}
 	return fmt.Errorf(
-		"migration %d failed in statement %d of %d, which can commit part of its work before it fails; repair without "+
-			"--resume-from would mark the rest applied without running it: inspect the database, then rerun with %s",
-		migration.versionText(), failed, revision.Total, upRepairFlags("", failed, revision.Total, own))
+		"migration %d failed in statement %d of %d, which can commit part of its work before it fails; %s %s",
+		migration.versionText(), revision.Applied+1, revision.Total, rest, upRepairFlags("", *revision, own))
 }
 
 // upRepairFlags words the flags of the repairs that end an up migration that
-// stopped in statement failed of total, for a row that does not say what the
-// statement left. force is the flag a resume needs beside its own. A body that
-// opens its own transactions cannot be resumed.
-func upRepairFlags(force string, failed, total int, own ownTransactionRun) string {
+// stopped in the statement after the ones revision counts, for a row that does
+// not say what the statement left. force is the flag a resume needs beside its
+// own. A body that opens its own transactions cannot be resumed.
+func upRepairFlags(force string, revision MigrationRevision, own ownTransactionRun) string {
 	const record = "--force alone once you have finished the migration yourself"
 	if !own.blocks.Empty() {
 		return record
 	}
-	return resumeFlags(force, failed, total) + ", or with " + record
+	return resumeFlags(force, revision, revision.Total) + ", or with " + record
 }
 
-// resumeFlags words the flags of the repairs that resume a body that stopped in
-// statement failed of total: one that runs the statement again and, where a
-// statement comes after it, one that does not.
-func resumeFlags(force string, failed, total int) string {
+// resumeFlags words the flags of the repairs that resume a body of total
+// statements that stopped in the one after those revision counts: one that runs
+// the statement again and, where a statement comes after it, one that does not.
+// A row of another writer does not say that the statement is the one that failed
+// ([MigrationRevision.LacksFailureNote]), so nothing resumes after it.
+func resumeFlags(force string, revision MigrationRevision, total int) string {
+	failed := revision.Applied + 1
+	if revision.LacksFailureNote() {
+		return fmt.Sprintf("%s--resume-from %d if it kept nothing of statement %d and of the ones after it", force, failed, failed)
+	}
 	again := fmt.Sprintf("%s--resume-from %d if it kept nothing of the statement", force, failed)
 	if failed >= total {
 		return again

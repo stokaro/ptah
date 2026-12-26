@@ -294,12 +294,33 @@ func partialRollbackHint(dirty Revision) string {
 func partlyCommittedHint(dirty Revision) string {
 	revision := dirty.Revision
 	const reason = "which can commit part of its work before it fails, so the database may have kept some of it"
+	if revision.LacksFailureNote() {
+		return fmt.Sprintf("This %s failed in a statement that can commit part of its work before it fails, and the "+
+			"revision does not say what the database kept. Inspect the database: %s.", dirty.noun(), dirty.endings(""))
+	}
 	if revision.Direction == migrator.MigrationDirectionDown {
 		return fmt.Sprintf("This rollback failed in down statement %d of %d, %s. Inspect the database: %s.",
 			revision.Applied+1, revision.Total, reason, dirty.rollbackEndings(""))
 	}
 	return fmt.Sprintf("This migration failed in statement %d of %d, %s. Inspect the database: %s.",
 		revision.Applied+1, revision.Total, reason, dirty.failedStatement(false).Endings())
+}
+
+// noun is what the run that left the revision was.
+func (r Revision) noun() string {
+	if r.Revision.Direction == migrator.MigrationDirectionDown {
+		return "rollback"
+	}
+	return "migration"
+}
+
+// endings names what ends the revision for each answer the operator can find
+// in the database. force is " --force" where a resume needs it.
+func (r Revision) endings(force string) string {
+	if r.Revision.Direction == migrator.MigrationDirectionDown {
+		return r.rollbackEndings(force)
+	}
+	return r.failedStatement(force != "").Endings()
 }
 
 // failedStatement is the up statement the run stopped in, whose outcome is
@@ -311,6 +332,7 @@ func (r Revision) failedStatement(unknown bool) repaircommand.FailedStatement {
 		Total:     r.Revision.Total,
 		Changed:   r.fileChanged(),
 		Unknown:   unknown,
+		Unsaid:    r.Revision.LacksFailureNote(),
 		Runner:    r.runner(),
 		Selection: r.Selection,
 	}
@@ -330,6 +352,10 @@ func (r Revision) rollbackEndings(force string) string {
 		return fmt.Sprintf("if you finished the rollback by hand, run %s; %s", finished, restored)
 	}
 	resume := func(from int) string { return r.repair(fmt.Sprintf(" --resume-from %d%s", from, force)) }
+	if revision.LacksFailureNote() {
+		return fmt.Sprintf("if it kept nothing of down statement %d and of the ones after it, run %s to run the down file from "+
+			"there; if you finished the rollback by hand, run %s; %s", failed, resume(failed), finished, restored)
+	}
 	rest := finished
 	if failed < revision.Total && !r.fileChanged() {
 		rest = resume(failed+1) + " to run the remaining down statements"
@@ -418,6 +444,10 @@ func unknownUnitHint(dirty Revision) string {
 // database first, and a resume needs --force.
 func unknownStatementOutcomeHint(dirty Revision) string {
 	revision := dirty.Revision
+	if revision.LacksFailureNote() {
+		return fmt.Sprintf("The error of this %s does not say whether the statement took effect, and the revision does not say "+
+			"what the database kept. Inspect the database: %s.", dirty.noun(), dirty.endings(" --force"))
+	}
 	if revision.Direction == migrator.MigrationDirectionDown {
 		return fmt.Sprintf(
 			"Whether down statement %d of %d took effect is unknown, and nothing after it ran. Inspect the database: %s.",

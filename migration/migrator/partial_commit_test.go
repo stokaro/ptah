@@ -133,10 +133,35 @@ func TestPartlyCommittedStatement_FailurePath(t *testing.T) {
 				"UPDATE "+format.table+" SET error = 'UNIQUE constraint failed: led.v' WHERE error <> ''")
 			c.Assert(err, qt.IsNil)
 
-			c.Assert(run.retry(c, partialFixed), qt.ErrorMatches, `(?s).*statement 2 can commit part of its work before it fails.*`)
+			c.Assert(run.retry(c, partialFixed), qt.ErrorMatches,
+				`(?s).*the statement that failed can commit part of its work before it fails, and the revision does not say what `+
+					`the database kept, .* if it kept nothing of statement 2 and of the ones after it, use .*--resume-from 2.* to run `+
+					`the file from there; otherwise finish the file yourself, then use .*--force.*`)
+			c.Assert(run.with(c, partialFixed).RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 2}),
+				qt.ErrorMatches,
+				`migration 2 failed in a statement that can commit part of its work before it fails, and the revision does not `+
+					`say what the database kept; .* rerun with --resume-from 2 if it kept nothing of statement 2 and of the ones `+
+					`after it, or with --force alone .*`)
 			c.Assert(run.values(c), qt.DeepEquals, []int{1, 10})
 		})
 	}
+
+	t.Run("a row whose error leaves the outcome open", func(t *testing.T) {
+		c := qt.New(t)
+		run := newPartialRun(c, migrator.MigrationTxModeNone, migrator.RevisionTableFormatPtah)
+		failing := "INSERT INTO led VALUES (1);\nINSERT INTO missing VALUES (2);\n"
+		c.Assert(run.with(c, failing).MigrateUp(c.Context()), qt.IsNotNil)
+		_, err := run.conn.ExecContext(c.Context(),
+			"UPDATE schema_migrations SET error = 'Error 1053 (08S01): Server shutdown in progress' WHERE error <> ''")
+		c.Assert(err, qt.IsNil)
+		c.Assert(run.second(c).StatementOutcomeUnknown(), qt.IsTrue)
+
+		err = run.retry(c, "INSERT INTO led VALUES (1);\nINSERT INTO led VALUES (2);\n")
+
+		c.Assert(err, qt.ErrorMatches, `(?s).*cannot resume automatically: the error of the statement that failed does not say `+
+			`whether it took effect, and the revision does not say what the database kept; .*--resume-from 2 --force.*`)
+		c.Assert(run.values(c), qt.DeepEquals, []int{1})
+	})
 
 	t.Run("the first statement, plain repair", func(t *testing.T) {
 		c := qt.New(t)
@@ -167,6 +192,99 @@ func TestPartlyCommittedStatement_FailurePath(t *testing.T) {
 			`the statement, with --force to record it applied .*`)
 		c.Assert(run.second(c).Dirty, qt.IsTrue)
 	})
+}
+
+// TestRowWithoutANote_FileModeHappyPath fails in the second statement of a file
+// that one transaction wraps. The transaction took back every statement, so the
+// row counts none of them. Where the row does not say that, the refusal does not
+// name the first statement as the one that failed, and its command runs the file
+// from there.
+func TestRowWithoutANote_FileModeHappyPath(t *testing.T) {
+	for _, format := range partialFormats {
+		t.Run(format.name, func(t *testing.T) {
+			c := qt.New(t)
+			run := newPartialRun(c, migrator.MigrationTxModeFile, format.format)
+			c.Assert(run.with(c, partialFailing).MigrateUp(c.Context()), qt.IsNotNil)
+			_, err := run.conn.ExecContext(c.Context(),
+				"UPDATE "+format.table+" SET error = 'UNIQUE constraint failed: led.v' WHERE error <> ''")
+			c.Assert(err, qt.IsNil)
+			c.Assert(run.second(c).Applied, qt.Equals, 0)
+			refused := run.retry(c, partialFixed)
+			c.Assert(refused, qt.ErrorMatches, `(?s).* if it kept nothing of statement 1 and of the ones after it, use .*--resume-from 1.*`)
+			c.Assert(refused.Error(), qt.Not(qt.Contains), "--resume-from 2")
+
+			err = run.with(c, partialFixed).RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 2, ResumeFrom: 1})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(run.values(c), qt.DeepEquals, []int{1, 3, 10, 11})
+			c.Assert(run.second(c).Dirty, qt.IsFalse)
+		})
+	}
+}
+
+// TestCorrectedFileWithoutHashes_HappyPath corrects a file whose row has no hash
+// of the statements it counts. The refusal of up names a repair that runs the
+// rest of the file.
+func TestCorrectedFileWithoutHashes_HappyPath(t *testing.T) {
+	tests := []struct {
+		name, strip string
+		format      migrator.RevisionTableFormat
+	}{
+		{
+			name: "the Ptah table", format: migrator.RevisionTableFormatPtah,
+			strip: "UPDATE schema_migrations SET checksum = 'of the whole failed file' WHERE version = 2",
+		},
+		{
+			name: "the Atlas table", format: migrator.RevisionTableFormatAtlas,
+			strip: "UPDATE atlas_schema_revisions SET partial_hashes = NULL WHERE version = '2'",
+		},
+	}
+	const (
+		failing   = "INSERT INTO led VALUES (1);\nINSERT INTO led VALUES (1);\nINSERT INTO led VALUES (3);\n"
+		corrected = "INSERT INTO led VALUES (1);\nINSERT INTO led VALUES (2);\nINSERT INTO led VALUES (3);\n"
+	)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			run := newPartialRun(c, migrator.MigrationTxModeNone, test.format)
+			c.Assert(run.with(c, failing).MigrateUp(c.Context()), qt.IsNotNil)
+			stripped, err := run.conn.ExecContext(c.Context(), test.strip)
+			c.Assert(err, qt.IsNil)
+			rows, err := stripped.RowsAffected()
+			c.Assert(err, qt.IsNil)
+			c.Assert(rows, qt.Equals, int64(1))
+			repair := migrator.RepairMigrationOptions{Version: 2, ResumeFrom: 2}
+
+			c.Assert(run.retry(c, corrected), qt.ErrorMatches, `(?s).*migration 2 cannot resume automatically: .*; the row counts 1 of 3 `+
+				`statements as committed: compare them with what ran and inspect the database, then go on: .*--resume-from 2 --force.*`)
+			c.Assert(run.with(c, corrected).RepairMigration(c.Context(), repair), qt.ErrorMatches,
+				`(?s)migration 2 cannot resume the migration: .* then rerun with --force --resume-from 2 .*`)
+			c.Assert(run.values(c), qt.DeepEquals, []int{1})
+
+			repair.Force = true
+			c.Assert(run.with(c, corrected).RepairMigration(c.Context(), repair), qt.IsNil)
+			c.Assert(run.values(c), qt.DeepEquals, []int{1, 2, 3})
+			c.Assert(run.second(c).Dirty, qt.IsFalse)
+		})
+	}
+}
+
+// TestCorrectedFileWithAnotherHash_FailurePath changes a statement that ran. The
+// row proves the change, so no flag lets a resume pass.
+func TestCorrectedFileWithAnotherHash_FailurePath(t *testing.T) {
+	for _, format := range partialFormats {
+		t.Run(format.name, func(t *testing.T) {
+			c := qt.New(t)
+			run := newPartialRun(c, migrator.MigrationTxModeNone, format.format)
+			c.Assert(run.with(c, partialFailing).MigrateUp(c.Context()), qt.IsNotNil)
+
+			err := run.with(c, strings.Replace(partialFixed, "(1)", "(7)", 1)).
+				RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 2, ResumeFrom: 2, Force: true})
+
+			c.Assert(err, qt.ErrorMatches, `(?s).*the already committed statement prefix changed.*`)
+			c.Assert(run.values(c), qt.DeepEquals, []int{1, 10})
+		})
+	}
 }
 
 // TestPartlyCommittedStatement_RepairHappyPath ends the row the way each answer

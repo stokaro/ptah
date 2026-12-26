@@ -148,6 +148,38 @@ func TestOutcomeOpen_FailurePath(t *testing.T) {
 	}
 }
 
+// A revision row keeps the text of an error alone, as the engine's driver
+// writes it and a writer wraps it.
+func TestWrittenOutcomeOpen(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "CockroachDB's result is ambiguous", err: &pgconn.PgError{Severity: "ERROR", Code: "40003"}, want: true},
+		{name: "a server that crashed", err: &pgconn.PgError{Severity: "FATAL", Code: "57P02"}, want: true},
+		{name: "a pooler lost its server connection", err: &pgconn.PgError{Severity: "FATAL", Message: "server conn crashed?", Code: "08P01"}, want: true},
+		{name: "a protocol violation that keeps the session", err: &pgconn.PgError{Severity: "ERROR", Code: "08P01"}},
+		{name: "a PostgreSQL refusal", err: &pgconn.PgError{Severity: "ERROR", Code: "42P07"}},
+		{name: "MySQL shuts down", err: &mysqldriver.MySQLError{Number: 1053, SQLState: [5]byte{'0', '8', 'S', '0', '1'}}, want: true},
+		{name: "MySQL's unknown error without a SQLSTATE", err: &mysqldriver.MySQLError{Number: 1105}, want: true},
+		{name: "a MySQL refusal", err: &mysqldriver.MySQLError{Number: 1064}},
+		{name: "ClickHouse's canceled query", err: &clickhousedriver.Exception{Code: 394, Message: "Query was cancelled"}, want: true},
+		{name: "a ClickHouse refusal", err: &clickhousedriver.Exception{Code: 57}},
+		{name: "MySQL's error 394", err: &mysqldriver.MySQLError{Number: 394}},
+		{name: "SQL Server's killed session, whose text has no number", err: mssql.Error{Number: 596, Class: 21, Message: "Cannot continue"}},
+		{name: "Oracle's killed session", err: errors.New("ORA-00028: your session has been killed"), want: true},
+		{name: "an Oracle refusal", err: errors.New("ORA-00955: name is already used by an existing object")},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			text := fmt.Errorf("SQL execution failed: %w\nSQL: INSERT", test.err).Error()
+			c.Assert(servercode.WrittenOutcomeOpen(text), qt.Equals, test.want)
+		})
+	}
+}
+
 // Only the refusal of a duplicate key is a unique violation. A deadlock, a
 // refused privilege and a lost connection keep their own meaning, and a
 // number means what the engine that sent it says: ClickHouse's code 1 is not

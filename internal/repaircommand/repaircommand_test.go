@@ -161,6 +161,15 @@ func TestFailedStatementEndings_HappyPath(t *testing.T) {
 				"'ptah migrations repair --version 1 --resume-from 2 --force --revision-format atlas'",
 		},
 		{
+			name: "a row that does not say what the database kept",
+			failed: repaircommand.FailedStatement{
+				Version: "1", Index: 1, Total: 3, Unsaid: true, Selection: repaircommand.AtlasTable,
+			},
+			want: "if it kept nothing of statement 1 and of the ones after it, use 'ptah migrations repair --version 1 " +
+				"--resume-from 1 --revision-format atlas' to run the file from there; otherwise finish the file yourself, " +
+				"then use 'ptah migrations repair --version 1 --force --revision-format atlas'",
+		},
+		{
 			name:   "the first statement of a changed file",
 			failed: repaircommand.FailedStatement{Version: "1", Index: 1, Total: 2, Changed: true},
 			want: "if it kept nothing of statement 1, use 'ptah migrations repair --version 1 --resume-from 1' to run the " +

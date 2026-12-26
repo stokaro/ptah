@@ -51,7 +51,8 @@ func (m *Migrator) repairRolledBackMigration(
 		); err != nil {
 			return err
 		}
-		if err := scoped.verifyCommittedPrefix(*revision, migration, MigrationDirectionDown, "resume the rollback"); err != nil {
+		err := scoped.verifyCommittedPrefix(*revision, migration, MigrationDirectionDown, "resume the rollback")
+		if err := settleUnprovenPrefix(err, opts.Force, flags); err != nil {
 			return err
 		}
 		if err := scoped.resumeRollback(ctx, migration, revision, opts.ResumeFrom); err != nil {
@@ -103,7 +104,7 @@ func (m *Migrator) repairRolledBackMigrationWithoutResume(
 	own ownTransactionRun,
 ) error {
 	if revision.Applied == revision.Total {
-		return m.finalizeCompletedRollback(ctx, migration, revision, own)
+		return m.finalizeCompletedRollback(ctx, migration, revision, opts, own)
 	}
 	if !opts.Force && m.rollbackChangedSchema(revision) {
 		total := m.migrationStatementCount(migration.body(MigrationDirectionDown))
@@ -130,9 +131,11 @@ func (m *Migrator) finalizeCompletedRollback(
 	ctx context.Context,
 	migration *Migration,
 	revision *MigrationRevision,
+	opts RepairMigrationOptions,
 	own ownTransactionRun,
 ) error {
-	if err := m.verifyCommittedPrefix(*revision, migration, MigrationDirectionDown, "finalize the rollback"); err != nil {
+	err := m.verifyCommittedPrefix(*revision, migration, MigrationDirectionDown, "finalize the rollback")
+	if err := settleUnprovenPrefix(err, opts.Force, completedFlags); err != nil {
 		return err
 	}
 	if !m.needsPostgresIndexPostcheck(migration, MigrationDirectionDown) {
@@ -172,6 +175,12 @@ const rollbackEndings = "--force to record it applied if the schema it reverted 
 // partlyCommittedRollbackError refuses to guess how a rollback should end whose
 // failed statement may have committed part of its work.
 func partlyCommittedRollbackError(migration *Migration, revision *MigrationRevision, own ownTransactionRun, total int) error {
+	if revision.LacksFailureNote() {
+		return fmt.Errorf(
+			"migration %d stopped while rolling back in a statement that can commit part of its work before it fails, and the "+
+				"revision does not say what the database kept; inspect the database, then rerun with %s",
+			migration.versionText(), rollbackRepairFlags("", *revision, own, total))
+	}
 	return fmt.Errorf(
 		"migration %d stopped while rolling back in down statement %d of %d, which can commit part of its work before it "+
 			"fails; inspect the database, then rerun with %s",
@@ -187,7 +196,7 @@ func rollbackRepairFlags(force string, revision MigrationRevision, own ownTransa
 	if !own.blocks.Empty() || revision.Applied > 0 && revision.Total != total {
 		return rollbackEndings
 	}
-	return resumeFlags(force, revision.Applied+1, total) + ", with " + rollbackEndings
+	return resumeFlags(force, revision, total) + ", with " + rollbackEndings
 }
 
 // rollbackRepairNeedsDirectionError renders the refusal to guess how a
@@ -222,7 +231,7 @@ func rollbackRepairNeedsDirectionError(
 			revision.Applied+1,
 		)
 	}
-	if inFlightOutcomeUnknown(revision.Error) {
+	if revision.StatementOutcomeUnknown() {
 		return fmt.Errorf(
 			"migration %d stopped while rolling back and the outcome of %q is unknown; inspect the database, then rerun with %s",
 			migration.versionText(),
