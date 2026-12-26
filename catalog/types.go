@@ -532,6 +532,12 @@ type Database struct {
 	// ConnectedRoleSuperuser reports whether the PostgreSQL connection acts as
 	// the owner when it revokes an object's privileges.
 	ConnectedRoleSuperuser bool `json:"-"`
+	// RolesNotInherited names the roles the PostgreSQL connection's role is a
+	// member of without holding their rights, sorted: a member with NOINHERIT
+	// or a membership with INHERIT FALSE. The connection can give an object to
+	// one of them and may do nothing to the object afterward, unless it acts as
+	// the role with SET ROLE. Empty for a superuser.
+	RolesNotInherited []string `json:"-"`
 	// StoredNames reports that every name is the spelling the engine's catalog
 	// stores, which is what a live read reports, rather than the spelling a
 	// declaration wrote. It matters only on an engine whose descriptor states an

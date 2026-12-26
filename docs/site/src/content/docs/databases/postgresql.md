@@ -2256,11 +2256,35 @@ declaration. Right after each object it creates again, it writes:
   rights of that role, so a routine created again without the statement would run
   with the rights of the role that applies the plan.
 
-The change of owner is the last statement on the object, because the statements
-before it need the rights of the owner. The rules and the column defaults of all
-the views come after the last object the rebuild creates, since they can name
-one of them. A rule or a default that would hold a drop back leaves before the
-drops, with `DROP RULE` or `DROP DEFAULT`.
+The change of owner follows these statements, because they need the rights of the
+owner, and it comes before the next object. A materialized view is filled when it
+is created, and it reads a view with the rights of the view's owner. So it does
+not get rows that a row-level security policy hides from that owner.
+
+Some statements have to follow the change of owner:
+
+- A rule or a column default that names an object the rebuild creates later. It
+  comes after the last of these objects.
+- A privilege of the role that applies the plan. Before the change it is a part of
+  what the owner holds, and it would leave with the ownership.
+- A grant, an index or a trigger that the plan adds in a step of its own.
+
+A member of the owner role that does not inherit its rights may give the object
+away and may do nothing to it afterward. For such a role the plan runs these
+statements as the owner:
+
+```sql
+ALTER VIEW "public"."salaries" OWNER TO "payroll";
+SET ROLE "payroll";
+GRANT SELECT ON TABLE "public"."salaries" TO "deployer";
+RESET ROLE;
+```
+
+`RESET ROLE` returns to the role the session started with. The plan is written for
+the role that reads the database, so generate a migration as the role that runs it.
+
+A rule or a default that would hold a drop back leaves before the drops, with
+`DROP RULE` or `DROP DEFAULT`.
 
 PostgreSQL lets a role give a routine away only if it may `SET ROLE` to the new
 owner and the new owner has `CREATE` on the schema. Where it would refuse, an

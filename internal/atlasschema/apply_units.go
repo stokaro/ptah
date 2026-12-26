@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/capability"
@@ -32,7 +33,9 @@ import (
 // again where the batch runs, under the engine's scan lock, so no row written
 // after that read reaches the statement that converts its column; see
 // [roundingscan.Rescan.Run]. A batch with such a change runs on one pinned
-// session, which the lock, the read and the statements share.
+// session, which the lock, the read and the statements share. So does a batch
+// that changes the role of its session: without a transaction the pool could
+// run the statements after a SET ROLE on another connection, as another role.
 func applyUnits(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -61,12 +64,21 @@ func applyUnits(
 		if err := session.PreflightStoredValues(statements); err != nil {
 			return err
 		}
-		if len(rescan.Changes) == 0 {
+		if len(rescan.Changes) == 0 && !changesRole(statements) {
 			return settledUnitBatch(ctx, session, mode, prepared, statements, rescan)
 		}
 		return session.WithSessionOrCurrent(ctx, func(pinned *dbschema.DatabaseConnection) error {
 			return settledUnitBatch(ctx, pinned, mode, prepared, statements, rescan)
 		})
+	})
+}
+
+// changesRole reports whether one of statements makes its session act as
+// another role.
+func changesRole(statements []string) bool {
+	return slices.ContainsFunc(statements, func(statement string) bool {
+		words := strings.Fields(statement)
+		return len(words) > 2 && strings.EqualFold(words[0], "SET") && strings.EqualFold(words[1], "ROLE")
 	})
 }
 

@@ -34,6 +34,8 @@ type heldFacts struct {
 	ownersWithheld bool
 	// leftOut is the grants a selector took out of the description.
 	leftOut []catalog.Grant
+	// notInherited is the roles the connection belongs to without their rights.
+	notInherited []string
 }
 
 // planHeld plans the change from live, with the facts held beside it, to
@@ -42,7 +44,7 @@ func planHeld(c *qt.C, live rebuildState, held heldFacts, declared rebuildState)
 	c.Helper()
 	database := liveRebuild(live)
 	database.ViewParts, database.CreationPrivileges = held.parts, held.created
-	database.OutOfScope.Grants = held.leftOut
+	database.OutOfScope.Grants, database.RolesNotInherited = held.leftOut, held.notInherited
 	for i := range database.Functions {
 		function := &database.Functions[i]
 		function.Owner = held.routineOwners[function.Name+"("+*function.IdentityArguments+")"]
@@ -406,14 +408,15 @@ func TestViewRebuild_KeepsADefaultThatFitsTheNewType_HappyPath(t *testing.T) {
 	}
 }
 
-// TestViewRebuild_WritesTheOwnerLast_HappyPath pins the order of what follows
-// the CREATE. A rule and a default can name an object created after the view,
-// so they wait for the last one. Each statement needs the rights of the view's
-// owner, which the role that applies the plan can lack once it has given the
-// view away, so the change of owner comes behind them. Only the grant to that
-// role itself waits longer: before the change it is a part of what the owner
-// holds, and would leave with it.
-func TestViewRebuild_WritesTheOwnerLast_HappyPath(t *testing.T) {
+// TestViewRebuild_GivesAViewToItsOwnerBeforeTheNextObject_HappyPath pins the
+// order of what follows the CREATE. Each statement needs the rights of the
+// view's owner, which the role that applies the plan can lack once it has
+// given the view away, so the change of owner comes behind them. It comes
+// before the next object, which can read the view with the rights of whoever
+// owns it by then. Only the grant to the applying role itself follows it:
+// before the change it is a part of what the owner holds, and would leave with
+// it.
+func TestViewRebuild_GivesAViewToItsOwnerBeforeTheNextObject_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	grant := func(role string) rebuildGrant {
 		return rebuildGrant{role: role, privilege: "SELECT", objectType: "TABLE", object: "item_skus"}
@@ -431,23 +434,106 @@ func TestViewRebuild_WritesTheOwnerLast_HappyPath(t *testing.T) {
 	c.Assert(got, qt.DeepEquals, []string{
 		dropItemSkus, `DROP VIEW "item_twins"`, widenSKU, createItemSkus,
 		`COMMENT ON COLUMN "item_skus"."sku" IS 'code'`,
-		`REVOKE SELECT ON TABLE "item_skus" FROM "app"`,
-		`GRANT SELECT ON TABLE "item_skus" TO "ro"`,
-		"CREATE VIEW \"item_twins\" AS\nSELECT id, sku FROM items",
-		`REVOKE SELECT ON TABLE "item_twins" FROM "app"`,
-		`ALTER VIEW "item_twins" OWNER TO "low"`,
 		`ALTER VIEW "item_skus" ALTER COLUMN "sku" SET DEFAULT 'x'::text`,
 		"CREATE RULE keep_rows AS\n    ON DELETE TO public.item_skus DO INSTEAD NOTHING",
 		`COMMENT ON RULE "keep_rows" ON "item_skus" IS 'it''s kept'`,
+		`REVOKE SELECT ON TABLE "item_skus" FROM "app"`,
+		`GRANT SELECT ON TABLE "item_skus" TO "ro"`,
 		`ALTER VIEW "item_skus" OWNER TO "low"`,
 		`GRANT SELECT ON TABLE "item_skus" TO "applier"`,
+		"CREATE VIEW \"item_twins\" AS\nSELECT id, sku FROM items",
+		`REVOKE SELECT ON TABLE "item_twins" FROM "app"`,
+		`ALTER VIEW "item_twins" OWNER TO "low"`,
+	})
+}
+
+// TestViewRebuild_ActsAsAnOwnerItDoesNotInherit_HappyPath pins the statements
+// on a view that have to follow the change of owner, for a role that may SET
+// ROLE to the owner and does not hold its rights: the grant to that role, a
+// rule and a default that name an object the rebuild creates later, and what a
+// step of its own adds to a rebuilt view. Each of them runs as the owner, and a
+// role that holds the owner's rights needs no SET ROLE.
+func TestViewRebuild_ActsAsAnOwnerItDoesNotInherit_HappyPath(t *testing.T) {
+	grant := func(role, object string) rebuildGrant {
+		return rebuildGrant{role: role, privilege: "SELECT", objectType: "TABLE", object: object}
+	}
+	const (
+		createCounts = "CREATE MATERIALIZED VIEW \"sku_counts\" AS\nSELECT sku, count(*) AS n FROM item_skus GROUP BY sku"
+		give         = `ALTER VIEW "item_skus" OWNER TO "low"`
+		giveCounts   = `ALTER MATERIALIZED VIEW "sku_counts" OWNER TO "low"`
+		own          = `GRANT SELECT ON TABLE "item_skus" TO "applier"`
+		tiedDefault  = `ALTER VIEW "item_skus" ALTER COLUMN "sku" SET DEFAULT next_sku(NULL::sku_counts)`
+		index        = `CREATE INDEX "sku_counts_n" ON "sku_counts" ("n")`
+		added        = `GRANT SELECT ON TABLE "item_skus" TO "app"`
+		addedCounts  = `GRANT SELECT ON TABLE "sku_counts" TO "app"`
+		as           = `SET ROLE "low"`
+		reset        = `RESET ROLE`
+	)
+	parts := []catalog.ViewParts{{Schema: "public", Name: "item_skus",
+		Columns: []catalog.ViewColumn{{Name: "sku", Type: "text", Default: "next_sku(NULL::sku_counts)", DefaultReads: []catalog.ViewPartRead{{Schema: "public", Name: "sku_counts"}}}},
+		Attached: []catalog.ViewAttachment{{Kind: catalog.ViewRule, Schema: "public", Name: "log", Statement: "CREATE RULE log",
+			Reads: []catalog.ViewPartRead{{Schema: "public", Name: "sku_counts"}}}},
+	}}
+	live := rebuildState{skuType: liveSKU, objects: []rebuildObject{itemSkus, skuCounts}, roles: []string{"app"}, connected: "applier",
+		owners: map[string]string{"item_skus": "low", "sku_counts": "low"}, grants: []rebuildGrant{grant("applier", "item_skus")}}
+	declared := rebuildState{skuType: widenedSKU, objects: []rebuildObject{itemSkus, skuCounts}, roles: []string{"app"},
+		grants: []rebuildGrant{grant("app", "item_skus"), grant("app", "sku_counts")}, indexes: []rebuildIndex{{name: "sku_counts_n", relation: "sku_counts", column: "n"}}}
+	for _, test := range []struct {
+		name         string
+		notInherited []string
+		want         []string
+	}{
+		{name: "a member without its rights", notInherited: []string{"low", "other"}, want: []string{
+			createItemSkus, give, as, own, reset, createCounts, giveCounts,
+			as, tiedDefault, "CREATE RULE log", added, addedCounts, index, reset,
+		}},
+		{name: "a role with its rights", notInherited: []string{"other"}, want: []string{
+			createItemSkus, give, own, createCounts, giveCounts, tiedDefault, "CREATE RULE log", added, addedCounts, index,
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := planHeld(c, live, heldFacts{parts: parts, notInherited: test.notInherited}, declared)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got[slices.Index(got, createItemSkus):], qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestViewRebuild_GrantsARoutineToItselfAsTheOwner_HappyPath pins the
+// privileges of a routine that belongs to a role the applying one does not
+// inherit. The grant to another role comes before the change of owner, and the
+// grant to the applying role after it, as the owner.
+func TestViewRebuild_GrantsARoutineToItselfAsTheOwner_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	routine := rebuildRoutine{name: "sku_rows", parameters: "s item_skus", identity: "s item_skus", returns: "integer", language: "sql", body: "SELECT 1", security: "DEFINER"}
+	execute := func(role string) rebuildGrant {
+		return rebuildGrant{role: role, privilege: "EXECUTE", objectType: "FUNCTION", object: "sku_rows", arguments: "s item_skus"}
+	}
+	live := rebuildState{skuType: liveSKU, objects: []rebuildObject{itemSkus}, routines: []rebuildRoutine{routine}, connected: "applier",
+		grants: []rebuildGrant{execute("applier"), execute("app")}}
+	held := heldFacts{routineOwners: map[string]string{"sku_rows(s item_skus)": "low"}, notInherited: []string{"low"}}
+
+	got, err := planHeld(c, live, held, rebuildState{skuType: widenedSKU, objects: []rebuildObject{itemSkus}, routines: []rebuildRoutine{routine}})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got[slices.Index(got, createItemSkus)+2:], qt.DeepEquals, []string{
+		`GRANT EXECUTE ON FUNCTION "sku_rows"(s item_skus) TO "app"`,
+		`REVOKE EXECUTE ON FUNCTION "sku_rows"(s item_skus) FROM PUBLIC`,
+		`ALTER FUNCTION "sku_rows"(s item_skus) OWNER TO "low"`,
+		`SET ROLE "low"`, `GRANT EXECUTE ON FUNCTION "sku_rows"(s item_skus) TO "applier"`, "RESET ROLE",
 	})
 }
 
 // TestViewRebuild_TakesOffAPartThatHoldsADropBack_HappyPath pins the drops of
 // views that a rule and a default tie together. The rule on item_twins writes
 // to item_skus, which is dropped first, and the server would refuse that drop.
-// A part that names an object dropped after its view needs no statement.
+// A part that names an object dropped after its view needs no statement. On the
+// way back a part that names a view created later waits for it, and any other
+// part is written with its own view. A role that does not hold the rights of the
+// view's owner takes the parts off as the owner.
 // The drops keep their guard: the planner does not read what the statements
 // ahead of them remove.
 func TestViewRebuild_TakesOffAPartThatHoldsADropBack_HappyPath(t *testing.T) {
@@ -463,14 +549,19 @@ func TestViewRebuild_TakesOffAPartThatHoldsADropBack_HappyPath(t *testing.T) {
 			{Name: "sku", Type: "text", Default: "next_sku(NULL::item_skus)", DefaultReads: []catalog.ViewPartRead{{Schema: "public", Name: "item_skus"}}}}},
 	}}
 
-	got, err := planHeld(c, rebuildState{skuType: liveSKU, objects: views}, held, rebuildState{skuType: widenedSKU, objects: views})
+	live := rebuildState{skuType: liveSKU, objects: views, connected: "applier", owners: map[string]string{"item_skus": "applier", "item_twins": "applier"}}
+	got, err := planHeld(c, live, held, rebuildState{skuType: widenedSKU, objects: views})
+	live.owners, held.notInherited = map[string]string{"item_skus": "applier", "item_twins": "low"}, []string{"low"}
+	asLow, asLowErr := planHeld(c, live, held, rebuildState{skuType: widenedSKU, objects: views})
 
+	c.Assert(asLowErr, qt.IsNil)
+	c.Assert(asLow[:4], qt.DeepEquals, []string{`SET ROLE "low"`, `DROP RULE "to_skus" ON "item_twins"`, `ALTER VIEW "item_twins" ALTER COLUMN "sku" DROP DEFAULT`, "RESET ROLE"})
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.DeepEquals, []string{
 		`DROP RULE "to_skus" ON "item_twins"`, `ALTER VIEW "item_twins" ALTER COLUMN "sku" DROP DEFAULT`,
 		`DROP VIEW IF EXISTS "item_skus"`, `DROP VIEW IF EXISTS "item_twins"`, widenSKU, createItemSkus,
 		"CREATE VIEW \"item_twins\" AS\nSELECT id, sku FROM items",
-		"CREATE RULE to_twins", `ALTER VIEW "item_twins" ALTER COLUMN "sku" SET DEFAULT next_sku(NULL::item_skus)`, "CREATE RULE to_skus",
+		`ALTER VIEW "item_twins" ALTER COLUMN "sku" SET DEFAULT next_sku(NULL::item_skus)`, "CREATE RULE to_skus", "CREATE RULE to_twins",
 	})
 }
 
