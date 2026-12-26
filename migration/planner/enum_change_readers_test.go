@@ -100,7 +100,7 @@ func TestGenerateSchemaDiffSQL_RefusesAnEnumWhoseColumnIsRead_FailurePath(t *tes
 			got, err := enumPlan(c, declaredLevel([]string{"a", "b"}, test.declared...), test.held.database())
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-			c.Assert(err, qt.ErrorMatches, `(?s).*enum level loses 'c'.* stops it: `+test.want+`; take the enum .*`)
+			c.Assert(err, qt.ErrorMatches, `(?s).*enum level loses 'c'.* stops it: `+test.want+`; take the enum .* --exclude 'level\[type=enum\]'`)
 			c.Assert(got, qt.HasLen, 0)
 		})
 	}

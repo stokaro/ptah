@@ -1945,7 +1945,9 @@ enum, and names each object:
   of it. CockroachDB does not undo the statements of a plan together, so a
   refused conversion would leave the type renamed.
 
-Take the enum out of each of them in a migration of its own first.
+Take the enum out of each of them in a migration of its own first, or leave the
+enum as it is with `--exclude 'public.severity[type=enum]'`. `schema compare` and
+`schema diff` show such a change beside the others and say what stops it.
 
 The down file of a migration that adds a value takes the value out again the
 same way. Where one of the objects above uses the enum, the down file leaves the

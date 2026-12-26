@@ -206,6 +206,42 @@ func TestSchemaApplyLooksForRowsOfARemovedValueE2E_FailurePath(t *testing.T) {
 	}
 }
 
+// TestSchemaCompareShowsARefusedEnumChangeE2E compares a database whose enum has
+// another order, which a domain keeps from changing, and holds a table without a
+// declared column. The plan that would run is refused; a report shows both
+// differences, and what stops the first one.
+func TestSchemaCompareShowsARefusedEnumChangeE2E(t *testing.T) {
+	const objects = "CREATE DOMAIN d AS st; CREATE TABLE t (id int PRIMARY KEY, s st, e d"
+	target := func(c *qt.C) (database, schema string) {
+		return databaseBuiltFrom(c, "CREATE TYPE st AS ENUM ('a','b');"+objects+");"), writeSchemaSQL(c, "CREATE TYPE st AS ENUM ('b','a');"+objects+", added int);")
+	}
+	const refusal = "enum public.st changes the order of its values from ('a', 'b') to ('b', 'a'), so the plan creates the type again"
+
+	t.Run("schema compare", func(t *testing.T) {
+		c := qt.New(t)
+		database, schema := target(c)
+		out := runPtahNative(c, "schema", "compare", "--db-url", database, "--schema-file", schema)
+		c.Assert(out, qt.Contains, "enums_modified (1): public.st")
+		c.Assert(out, qt.Contains, `ADD COLUMN "added" int`)
+		c.Assert(out, qt.Contains, "Not planned (1):\n  "+refusal)
+	})
+	t.Run("schema diff", func(t *testing.T) {
+		c := qt.New(t)
+		database, schema := target(c)
+		out := runPtahNative(c, "schema", "diff", "--from", database, "--to", "file://"+filepath.ToSlash(schema))
+		c.Assert(out, qt.Contains, `ADD COLUMN "added" int`)
+		c.Assert(out, qt.Contains, "-- NOT PLANNED: "+refusal)
+	})
+	t.Run("schema apply", func(t *testing.T) {
+		c := qt.New(t)
+		database, schema := target(c)
+		out, err := runPtahNativeOutcome("schema", "apply", "--db-url", database, "--schema-file", schema, "--auto-approve")
+		c.Assert(err, qt.ErrorMatches, "(?s).*domain public.d; .* --exclude 'public.st\\[type=enum\\]'.*", qt.Commentf("%s", out))
+		runPtahNative(c, "schema", "apply", "--db-url", database, "--schema-file", schema, "--auto-approve", "--exclude", "public.st[type=enum]")
+		c.Assert(readStrings(c, database, enumTableQuery), qt.DeepEquals, []string{"added integer", "e d", "id integer", "s st"})
+	})
+}
+
 // TestSchemaApplyKeepsTheOrderOfEnumValuesE2E pins that the type holds its
 // values in the declared order. PostgreSQL compares an enum by that order, so a
 // value in another place changes what `s >= 'error'` reads.

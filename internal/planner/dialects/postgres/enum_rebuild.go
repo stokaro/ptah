@@ -10,7 +10,6 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/internal/catalogfield"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/pgtypename"
@@ -45,7 +44,7 @@ func withEnumConversions(diff *difftypes.SchemaDiff, target enumrebuild.Target) 
 			return nil, err
 		}
 		if len(blockers) > 0 {
-			return nil, fmt.Errorf("%w: %s", ptaherr.ErrUnsupportedFeature, enumrebuild.Refusal(enum, blockers))
+			return nil, enumrebuild.Refused(enum, blockers)
 		}
 	}
 	return enumrebuild.WithConversions(diff, difftypes.EnumDiff.Rebuilds, target.Semantics), nil

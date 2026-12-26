@@ -114,6 +114,11 @@ the SQL, so a difference your dialect has no statement for is still named. The
 SQL section then reads `Reconciling SQL: none.` and standard error names the
 categories the planner could not turn into statements.
 
+A plan that would run refuses some changes, such as an enum that loses a value
+while a domain is built from it. The report still names the category and plans the
+other changes. It lists the refused one under `Not planned`, with what stops it.
+`ptah schema diff` writes it as a comment that starts with `-- NOT PLANNED:`.
+
 Under `tables_modified` the report gives the old and new value of each changed
 column, such as `users.age: type: int8 -> int4`.
 

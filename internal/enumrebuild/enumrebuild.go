@@ -129,22 +129,29 @@ func Blockers(diff *difftypes.SchemaDiff, enum difftypes.EnumDiff, target Target
 	return blockers, nil
 }
 
-// Refusal says why enum cannot be created again while blockers use it.
-func Refusal(enum difftypes.EnumDiff, blockers []string) string {
-	return fmt.Sprintf("enum %s %s, so the plan creates the type again, and what uses the old type and cannot be converted stops it: %s; "+
-		"take the enum out of each of these in a migration of its own first", enum.EnumName, loss(enum), strings.Join(blockers, ", "))
+// Refused is the refusal of a plan that creates enum again while blockers use
+// it.
+func Refused(enum difftypes.EnumDiff, blockers []string) *RefusedError {
+	return &RefusedError{Enum: enum.EnumName, Reason: fmt.Sprintf(
+		"enum %s %s, so the plan creates the type again, and what uses the old type and cannot be converted stops it: %s; "+
+			"take the enum out of each of these in a migration of its own first, or leave the enum as it is with --exclude '%s[type=enum]'",
+		enum.EnumName, loss(enum), strings.Join(blockers, ", "), enum.EnumName)}
 }
 
 // loss says what an enum's change does to its values.
 func loss(enum difftypes.EnumDiff) string {
-	if len(enum.ValuesRemoved) == 0 {
-		return "changes the order of its values"
+	if len(enum.ValuesRemoved) > 0 {
+		return "loses " + quotedValues(enum.ValuesRemoved)
 	}
-	quoted := make([]string, 0, len(enum.ValuesRemoved))
-	for _, value := range enum.ValuesRemoved {
+	return fmt.Sprintf("changes the order of its values from (%s) to (%s)", quotedValues(enum.HeldValues), quotedValues(enum.DeclaredValues))
+}
+
+func quotedValues(values []string) string {
+	quoted := make([]string, 0, len(values))
+	for _, value := range values {
 		quoted = append(quoted, "'"+strings.ReplaceAll(value, "'", "''")+"'")
 	}
-	return "loses " + strings.Join(quoted, ", ")
+	return strings.Join(quoted, ", ")
 }
 
 // enumName is an enum as a signature or a definition may name it.
