@@ -1521,8 +1521,8 @@ A `search_path` of several schemas can find one name in two of them. With
 `a,public`, `sq` is `public.sq` in a source that has no `a.sq`, and `a.sq` in a
 target that has one. Where a definition of the named schemas uses such an object,
 its text would mean another one on the target. The run is refused then, and the
-message names the object. Give the URL of the target a `search_path` of one
-schema. Ptah makes this check only where the two sessions have different search
+message names the definition and both objects. Give the URL of the target a
+`search_path` of one schema, or exclude the definition. Ptah makes this check only where the two sessions have different search
 paths. Where they have the same one, read the plan for a name that the target
 holds in an earlier schema of the path than the source does.
 

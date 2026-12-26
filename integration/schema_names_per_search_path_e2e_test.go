@@ -190,16 +190,16 @@ CREATE VIEW b.v AS SELECT id FROM public.items;
 // schema, and in the session of the target the same text is the name of a. The
 // run is refused before it writes anything, and schema diff is refused too.
 func TestSchemaApplyRefusesANameTheTargetHidesE2E(t *testing.T) {
-	for _, hides := range []struct{ kind, name, shared, use, namesake string }{
-		{kind: "relation", name: "sq", shared: "CREATE SEQUENCE public.sq;", use: "CREATE TABLE b.t (id int DEFAULT nextval('public.sq'));", namesake: "CREATE SEQUENCE a.sq;"},
-		{kind: "relation", name: "items", shared: "CREATE TABLE public.items (id int);", use: "CREATE VIEW b.v AS SELECT id FROM public.items;", namesake: "CREATE TABLE a.items (id int);"},
-		{kind: "type", name: "mood", shared: "CREATE TYPE public.mood AS ENUM ('x');", use: "CREATE TABLE b.t (m public.mood);", namesake: "CREATE TYPE a.mood AS ENUM ('x', 'a');"},
-		{kind: "type", name: "comp", shared: "CREATE TYPE public.comp AS (i int);", use: "CREATE TABLE b.t (c public.comp);", namesake: "CREATE TYPE a.comp AS (i int, j int);"},
-		{kind: "function", name: "g", shared: "CREATE FUNCTION public.g(text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT $1'; CREATE FUNCTION a.g(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT $1';",
+	for _, hides := range []struct{ by, kind, name, shared, use, namesake string }{
+		{by: `column "id" of table "b"."t"`, kind: "relation", name: "sq", shared: "CREATE SEQUENCE public.sq;", use: "CREATE TABLE b.t (id int DEFAULT nextval('public.sq'));", namesake: "CREATE SEQUENCE a.sq;"},
+		{by: `view "b"."v"`, kind: "relation", name: "items", shared: "CREATE TABLE public.items (id int);", use: "CREATE VIEW b.v AS SELECT id FROM public.items;", namesake: "CREATE TABLE a.items (id int);"},
+		{by: `column "m" of table "b"."t"`, kind: "type", name: "mood", shared: "CREATE TYPE public.mood AS ENUM ('x');", use: "CREATE TABLE b.t (m public.mood);", namesake: "CREATE TYPE a.mood AS ENUM ('x', 'a');"},
+		{by: `column "c" of table "b"."t"`, kind: "type", name: "comp", shared: "CREATE TYPE public.comp AS (i int);", use: "CREATE TABLE b.t (c public.comp);", namesake: "CREATE TYPE a.comp AS (i int, j int);"},
+		{by: `view "b"."v"`, kind: "function", name: "g", shared: "CREATE FUNCTION public.g(text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT $1'; CREATE FUNCTION a.g(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT $1';",
 			use: "CREATE VIEW b.v AS SELECT public.g('k'::text) AS g;", namesake: "CREATE FUNCTION a.g(text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT ''a''';"},
-		{kind: "operator", name: "===", shared: "CREATE FUNCTION public.same(int, int) RETURNS bool LANGUAGE sql IMMUTABLE AS 'SELECT $1 = $2'; CREATE OPERATOR public.=== (LEFTARG = int, RIGHTARG = int, FUNCTION = public.same);",
+		{by: `view "b"."v"`, kind: "operator", name: "===", shared: "CREATE FUNCTION public.same(int, int) RETURNS bool LANGUAGE sql IMMUTABLE AS 'SELECT $1 = $2'; CREATE OPERATOR public.=== (LEFTARG = int, RIGHTARG = int, FUNCTION = public.same);",
 			use: "CREATE VIEW b.v AS SELECT 1 OPERATOR(public.===) 2 AS same;", namesake: "CREATE OPERATOR a.=== (LEFTARG = int, RIGHTARG = int, FUNCTION = public.same);"},
-		{kind: "text search configuration", name: "cfg", shared: "CREATE TEXT SEARCH CONFIGURATION public.cfg (COPY = simple);",
+		{by: `index "t_v" of table "b"."t"`, kind: "text search configuration", name: "cfg", shared: "CREATE TEXT SEARCH CONFIGURATION public.cfg (COPY = simple);",
 			use: "CREATE TABLE b.t (v text); CREATE INDEX t_v ON b.t USING gin (to_tsvector('public.cfg', v));", namesake: "CREATE TEXT SEARCH CONFIGURATION a.cfg (COPY = english);"},
 	} {
 		t.Run(hides.kind+" "+hides.name, func(t *testing.T) {
@@ -209,8 +209,8 @@ func TestSchemaApplyRefusesANameTheTargetHidesE2E(t *testing.T) {
 			declaredSchemaExec(c, target, schemas+hides.namesake)
 			declaredSchemaExec(c, source, schemas+hides.use)
 			targetURL, sourceURL := planE2ESearchPath(c, target, "a,public"), planE2ESearchPath(c, source, "b")
-			refusal := `with search_path "a,public", a definition of the source that uses the ` + hides.kind + ` "` + hides.name +
-				`" of schema "public" would use the one of schema "a" in the target`
+			refusal := `with search_path "a,public", the ` + hides.by + ` uses the ` + hides.kind + ` "public"."` + hides.name +
+				`" in the source and would use the ` + hides.kind + ` "a"."` + hides.name + `" in the target`
 
 			applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply",
 				"--db-url", targetURL, "--to", sourceURL, "--schemas", "b", "--auto-approve")
@@ -232,9 +232,11 @@ func TestSchemaApplyRefusesANameTheTargetHidesE2E(t *testing.T) {
 // namesake in public, which the text would name there.
 func TestSchemaApplyRefusesANameItDoesNotCreateE2E(t *testing.T) {
 	const aggregate = "CREATE AGGREGATE %.agg(int) (SFUNC = int4pl, STYPE = int);"
-	for _, lacks := range []struct{ name, schemas, shared, source string }{
-		{name: "a schema outside the run", schemas: "b", shared: "CREATE SEQUENCE public.sq;", source: "CREATE SEQUENCE a.sq; ALTER TABLE b.t ALTER id SET DEFAULT nextval('a.sq');"},
-		{name: "an aggregate", schemas: "a,b", shared: strings.ReplaceAll(aggregate, "%", "public"),
+	for _, lacks := range []struct{ name, schemas, shared, source, used string }{
+		{name: "a schema outside the run", schemas: "b", used: "sq", shared: "CREATE SEQUENCE public.sq;", source: "CREATE SEQUENCE a.sq; ALTER TABLE b.t ALTER id SET DEFAULT nextval('a.sq');"},
+		{name: "a text search configuration beside a table of its name", schemas: "a,b", used: "cfg", shared: "CREATE TEXT SEARCH CONFIGURATION public.cfg (COPY = simple);",
+			source: "CREATE TEXT SEARCH CONFIGURATION a.cfg (COPY = simple); CREATE TABLE a.cfg (id int); CREATE INDEX t_x ON b.t (to_tsvector('a.cfg', id::text));"},
+		{name: "an aggregate", schemas: "a,b", used: "agg", shared: strings.ReplaceAll(aggregate, "%", "public"),
 			source: strings.ReplaceAll(aggregate, "%", "a") + "CREATE VIEW b.v AS SELECT a.agg(id) AS sum FROM b.t;"},
 	} {
 		t.Run(lacks.name, func(t *testing.T) {
@@ -248,7 +250,7 @@ func TestSchemaApplyRefusesANameItDoesNotCreateE2E(t *testing.T) {
 				"--db-url", planE2ESearchPath(c, target, "a,public"), "--to", source, "--schemas", lacks.schemas, "--auto-approve")
 
 			c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, historyComment(applied))
-			c.Assert(applied.Stderr, qt.Contains, `of schema "a" would use the one of schema "public" in the target`, historyComment(applied))
+			c.Assert(applied.Stderr, qt.Contains, `"a"."`+lacks.used+`" in the source and would use the `, historyComment(applied))
 		})
 	}
 }
@@ -268,6 +270,12 @@ func TestSchemaApplyAllowsANamesakeNothingUsesE2E(t *testing.T) {
 			flags: []string{"--schemas", "b"}, wanted: synced},
 		{name: "a table the plan drops", target: "CREATE TABLE a.jobs (id int); CREATE TABLE public.jobs (id int);", source: "CREATE TABLE public.jobs (id int);",
 			flags: []string{"--schemas", "a,b"}, wanted: `DROP TABLE "a"."jobs"`},
+		{name: "a function a trigger runs", target: "CREATE FUNCTION a.stamp() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'; " + stampedTable, source: stampedTable,
+			flags: []string{"--schemas", "b"}, wanted: synced},
+		{name: "an aggregate and a rule", target: "CREATE TABLE a.jobs (id int); CREATE FUNCTION a.add(int, int) RETURNS int LANGUAGE sql AS 'SELECT 1'; " + unplanned, source: unplanned,
+			flags: []string{"--schemas", "b"}, wanted: synced},
+		{name: "a view an exclusion leaves out", target: hiddenJobs, source: usedJobs, flags: []string{"--schemas", "b", "--exclude", "b.v", "--exclude", "b.t.*[type=policy|index|check|trigger]"}, wanted: addedColumn},
+		{name: "views and parts left out by type", target: hiddenJobs, source: usedJobs, flags: []string{"--schemas", "b", "--exclude", "*[type=view]", "--exclude", "*.*[type=policy|index|check|trigger]"}, wanted: addedColumn},
 		{name: "a table a foreign key names", target: "CREATE TABLE a.jobs (id int PRIMARY KEY); " + jobReference, source: jobReference, flags: []string{"--schemas", "b,public"}, wanted: synced},
 	} {
 		t.Run(holds.name, func(t *testing.T) {
@@ -284,6 +292,27 @@ func TestSchemaApplyAllowsANamesakeNothingUsesE2E(t *testing.T) {
 		})
 	}
 }
+
+// stampedTable is a trigger of b that runs a function of public.
+const stampedTable = `CREATE FUNCTION public.stamp() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'; CREATE TABLE b.t (id int);
+CREATE TRIGGER tr BEFORE UPDATE ON b.t FOR EACH ROW EXECUTE FUNCTION public.stamp();`
+
+// unplanned are an aggregate and a rule of b, which no plan creates, over objects
+// of public.
+const unplanned = `CREATE FUNCTION public.add(int, int) RETURNS int LANGUAGE sql AS 'SELECT $1 + $2'; CREATE TABLE public.jobs (id int); CREATE TABLE b.t (id int);
+CREATE AGGREGATE b.total(int) (SFUNC = public.add, STYPE = int); CREATE RULE r AS ON DELETE TO b.t DO ALSO DELETE FROM public.jobs;`
+
+// usedJobs are a view, a policy, an index, a check and a trigger of b that use
+// objects of public, and hiddenJobs is a table of b without its last column beside
+// a namesake in a of what they use. addedColumn is the change of that table.
+const (
+	usedJobs = `CREATE TABLE public.jobs (id int); CREATE FUNCTION public.norm(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT $1';
+CREATE FUNCTION public.stamp() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'; CREATE TABLE b.t (id int, n text, CONSTRAINT ck CHECK (public.norm(id) > 0));
+CREATE VIEW b.v AS SELECT id FROM public.jobs; CREATE INDEX ix ON b.t (public.norm(id)); CREATE POLICY po ON b.t USING (EXISTS (SELECT 1 FROM public.jobs));
+CREATE TRIGGER tr BEFORE UPDATE ON b.t FOR EACH ROW WHEN (public.norm(NEW.id) > 0) EXECUTE FUNCTION public.stamp();`
+	hiddenJobs  = `CREATE TABLE public.jobs (id int); CREATE TABLE a.jobs (id int); CREATE FUNCTION a.norm(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT 0'; CREATE TABLE b.t (id int);`
+	addedColumn = `ALTER TABLE "b"."t" ADD COLUMN "n" text`
+)
 
 // textFormat is a function of public and a view of b that calls it.
 const textFormat = `CREATE FUNCTION public.fmt(text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT $1'; CREATE VIEW b.v AS SELECT public.fmt('k'::text) AS k;`
@@ -308,7 +337,7 @@ func TestMigrateDiffRefusesANameTheDirectoryHidesE2E(t *testing.T) {
 		"--dev-url", planE2ESearchPath(c, dev, "a,public"), "--to", source, "--schema", "b")
 
 	c.Assert(diffed.ExitCode, qt.Not(qt.Equals), 0, historyComment(diffed))
-	c.Assert(diffed.Stderr, qt.Contains, `uses the relation "sq" of schema "public" would use the one of schema "a" in the target`, historyComment(diffed))
+	c.Assert(diffed.Stderr, qt.Contains, `uses the relation "public"."sq" in the source and would use the relation "a"."sq" in the target`, historyComment(diffed))
 	written, err := filepath.Glob(filepath.Join(dir, "*.sql"))
 	c.Assert(err, qt.IsNil)
 	c.Assert(written, qt.HasLen, 1)

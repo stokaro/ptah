@@ -38,9 +38,13 @@ func (s server) query(query string, _ []driver.NamedValue) (dbtest.QueryResult, 
 		}
 		return dbtest.QueryResult{Columns: []string{"s"}, Rows: rows}, nil
 	}
-	columns := []string{"kind", "schema", "name", "aggregate", "arguments", "optional", "variadic", "extension"}
+	columns := []string{"kind", "type", "schema", "name", "arguments", "optional", "variadic", "extension"}
 	if strings.Contains(query, "FROM uses u") {
-		return dbtest.QueryResult{Columns: columns, Rows: s.used}, nil
+		rows := make([][]driver.Value, 0, len(s.used))
+		for _, used := range s.used {
+			rows = append(rows, append([]driver.Value{"materialized_view", "b", "v", "index", "v_ix"}, used...))
+		}
+		return dbtest.QueryResult{Columns: append([]string{"by", "in", "of", "part", "part name"}, columns...), Rows: rows}, nil
 	}
 	return dbtest.QueryResult{Columns: columns, Rows: s.names}, nil
 }
@@ -95,7 +99,7 @@ func TestPathOf_FailurePath(t *testing.T) {
 // held is a row for an object of kind and name in schema. arguments are the types
 // it takes, as "category name".
 func held(kind, schema, name string, arguments ...string) []driver.Value {
-	return []driver.Value{kind, schema, name, false, strings.Join(arguments, "\n"), int64(0), false, ""}
+	return []driver.Value{kind, "", schema, name, strings.Join(arguments, "\n"), int64(0), false, ""}
 }
 
 // with returns row with value in column at.
@@ -105,23 +109,33 @@ func with(row []driver.Value, at int, value driver.Value) []driver.Value {
 	return changed
 }
 
-// The columns of a row that a test changes.
+// The columns of a row that the tests change and read.
 const (
+	schemaColumn    = 2
+	nameColumn      = 3
 	optionalColumn  = 5
 	variadicColumn  = 6
 	extensionColumn = 7
 )
+
+// run is a selection that answers the same for every definition and object.
+func run(defines, creates bool) searchednames.Selection {
+	return searchednames.Selection{
+		Defines: func(searchednames.Definition) bool { return defines },
+		Creates: func(searchednames.Object) bool { return creates },
+	}
+}
 
 // conflictOf compares a source that uses used with a target on path.
 func conflictOf(c *qt.C, path []string, used []driver.Value, source, target [][]driver.Value, created bool) (searchednames.Conflict, bool) {
 	from := server{names: source, used: [][]driver.Value{used}}
 	names, err := searchednames.On(c.Context(), dbtest.Open(c, from.query).SQL, path)
 	c.Assert(err, qt.IsNil)
-	uses, err := searchednames.UsedIn(c.Context(), dbtest.Open(c, from.query).SQL, []string{"b"})
+	uses, err := searchednames.UsesIn(c.Context(), dbtest.Open(c, from.query).SQL, []string{"b"})
 	c.Assert(err, qt.IsNil)
 	there, err := searchednames.On(c.Context(), dbtest.Open(c, server{names: target}.query).SQL, path)
 	c.Assert(err, qt.IsNil)
-	return names.Using(uses, func(searchednames.Object) bool { return created }).Conflict(there)
+	return names.Using(uses, run(true, created)).Conflict(there)
 }
 
 // TestConflict_Found has one definition of the source that uses an object. Its
@@ -165,8 +179,8 @@ func TestConflict_Found(t *testing.T) {
 			conflict, found := conflictOf(c, []string{"a", "public"}, test.used, test.source, test.target, test.created)
 
 			c.Assert(found, qt.IsTrue)
-			c.Assert(conflict.Source.Schema, qt.Equals, test.used[1])
-			c.Assert(conflict.Source.Name, qt.Equals, test.used[2])
+			c.Assert(conflict.Source.Schema, qt.Equals, test.used[schemaColumn])
+			c.Assert(conflict.Source.Name, qt.Equals, test.used[nameColumn])
 			c.Assert(conflict.Target.Schema, qt.Equals, test.want)
 		})
 	}
@@ -221,7 +235,8 @@ func TestConflict_None(t *testing.T) {
 	}
 }
 
-// TestConflict_First returns the first by name of two conflicts.
+// TestConflict_First returns the first by name of two conflicts, and says which
+// definition and which object it is about.
 func TestConflict_First(t *testing.T) {
 	c := qt.New(t)
 	from := server{names: [][]driver.Value{held("relation", "public", "z"), held("relation", "public", "b")}}
@@ -229,16 +244,21 @@ func TestConflict_First(t *testing.T) {
 	there := server{names: [][]driver.Value{held("relation", "a", "z"), held("relation", "a", "b")}}
 	source, err := searchednames.On(t.Context(), dbtest.Open(t, from.query).SQL, []string{"a", "public"})
 	c.Assert(err, qt.IsNil)
-	used, err := searchednames.UsedIn(t.Context(), dbtest.Open(t, from.query).SQL, []string{"b"})
+	used, err := searchednames.UsesIn(t.Context(), dbtest.Open(t, from.query).SQL, []string{"b"})
 	c.Assert(err, qt.IsNil)
 	target, err := searchednames.On(t.Context(), dbtest.Open(t, there.query).SQL, []string{"a", "public"})
 	c.Assert(err, qt.IsNil)
 
-	conflict, found := source.Using(used, func(searchednames.Object) bool { return true }).Conflict(target)
+	conflict, found := source.Using(used, run(true, true)).Conflict(target)
 
 	c.Assert(found, qt.IsTrue)
 	c.Assert(conflict.Source.Name, qt.Equals, "b")
+	c.Assert(conflict.Source.String(), qt.Equals, `relation "public"."b"`)
+	c.Assert(conflict.By.String(), qt.Equals, `index "v_ix" of materialized view "b"."v"`)
+	c.Assert(searchednames.Definition{Type: "view", Schema: "b", Name: "v"}.String(), qt.Equals, `view "b"."v"`)
 	c.Assert(source.Path(), qt.DeepEquals, []string{"a", "public"})
+	_, found = source.Using(used, run(false, true)).Conflict(target)
+	c.Assert(found, qt.IsFalse)
 }
 
 func TestReadObjects_FailurePath(t *testing.T) {
@@ -246,8 +266,8 @@ func TestReadObjects_FailurePath(t *testing.T) {
 	failing := server{fails: "pg_catalog.pg_class", err: errors.New("refused")}
 
 	names, namesErr := searchednames.On(t.Context(), dbtest.Open(t, failing.query).SQL, []string{"a", "public"})
-	used, usedErr := searchednames.UsedIn(t.Context(), dbtest.Open(t, failing.query).SQL, []string{"b"})
-	none, noneErr := searchednames.UsedIn(t.Context(), dbtest.Open(t, failing.query).SQL, nil)
+	used, usedErr := searchednames.UsesIn(t.Context(), dbtest.Open(t, failing.query).SQL, []string{"b"})
+	none, noneErr := searchednames.UsesIn(t.Context(), dbtest.Open(t, failing.query).SQL, nil)
 
 	c.Assert(namesErr, qt.ErrorMatches, "read the names on the search path: refused")
 	c.Assert(names, qt.IsNil)
