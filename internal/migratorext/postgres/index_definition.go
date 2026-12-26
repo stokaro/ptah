@@ -15,6 +15,7 @@ const (
 	definitionProbeTable = "pg_temp.ptah_index_probe"
 	definitionProbeIndex = "pg_temp.ptah_index_probe_idx"
 
+	// insufficientPrivilege is the SQLSTATE of what the role may not do.
 	insufficientPrivilege = "42501"
 )
 

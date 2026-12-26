@@ -194,7 +194,7 @@ statements the row records as applied, and what the database holds afterward:
 | `CREATE TABLE`, then a failure | `failed`, 0 of 2, no table | `partial`, 1 of 2, the table | `partial`, 1 of 2, the table | `partial`, 1 of 2, the table |
 | `CREATE TABLE`, `INSERT` into it, then a failure | `failed`, 0 of 3, no table | `partial`, 2 of 3, the table and its row | `partial`, 1 of 3, the table and no row | `partial`, 2 of 3, the table and its row |
 | `INSERT`, `CREATE TABLE`, then a failure | `failed`, 0 of 3, nothing | `partial`, 2 of 3, the row and the table | `unknown`, 0 of 3, the table and no row | `partial`, 2 of 3, the row and the table |
-| `INSERT`, then a `CREATE TABLE` the server refuses | `failed`, 0 of 2, no row | `partial`, 1 of 2, the row | `failed`, 0 of 2, no row | `unknown`, 1 of 2, the row |
+| `INSERT`, then a `CREATE TABLE` the server refuses | `failed`, 0 of 2, no row | `partial`, 1 of 2, the row | `failed`, 0 of 2, no row | `partial`, 1 of 2, the row |
 | `INSERT`, then a failure | `failed`, 0 of 2, no row | `failed`, 0 of 2, no row | `failed`, 0 of 2, no row | `failed`, 0 of 2, no row |
 
 A `partial` row is resumed with `ptah migrations up --allow-dirty`, which skips the

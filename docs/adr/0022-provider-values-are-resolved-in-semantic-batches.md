@@ -801,9 +801,12 @@ The provider lock service described below establishes the host locking contract.
 
 Native repair replaces the exact stored record after the common migrator has
 checked direction, committed progress, source hashes, and recovery options.
-Resuming an unknown statement outcome is refused even with force. An operator
-can complete manual recovery without replaying SQL, or resume a confirmed
-prefix and let the common executor record the remaining progress. A completed
+Resuming an unknown statement outcome is refused without force. No stored record
+says whether that statement took effect, so force is the operator's answer after
+an inspection of the database, and the statement to resume from says which one.
+An operator can also complete manual recovery without replaying SQL, or resume a
+confirmed prefix and let the common executor record the remaining progress. A
+completed
 rollback removes its revision. Lost write acknowledgments remain unknown;
 repair does not repeat the write or mark an uncertain result successful.
 

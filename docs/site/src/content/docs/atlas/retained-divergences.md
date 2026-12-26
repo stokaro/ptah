@@ -796,17 +796,26 @@ pinned community binary v1.3.0   no such table: missing_table
 ptah-compat                      SQL logic error: no such table: missing_table (1)
 ```
 
-The column carries the error the database answered with and nothing else — no
-Ptah-authored prefix, and no repetition of the statement, which the adjacent
-`error_stmt` column already holds. Where Ptah rewrote the database's
-message, the column records the rewritten text: a role password the PostgreSQL
-writer took out of the server's message is recorded as `[secret]`, and a
-provider's failure is recorded with the outcome and reason the provider
-reported. `error_stmt` matches byte for byte, terminating semicolon included,
-except for a statement [marked `atlas:sensitive`](#a-statement-marked-atlassensitive).
-A statement carrying bytes that are not valid UTF-8 is the exception: those
-bytes are recorded as `\xFF` escapes, because the revision table's text
-columns hold UTF-8 and the MySQL family refuses anything else.
+The column carries the error the database answered with and does not repeat the
+statement, which the adjacent `error_stmt` column already holds. Ptah
+adds words of its own where the next run needs them: before an error that does
+not say whether the statement took effect, and after the error of a statement
+that can commit [part of its work](../../versioned/maintain-history/), to say
+whether it may have done so or kept nothing.
+
+Where Ptah rewrote the database's message, the column records the rewritten
+text: a role password the PostgreSQL writer took out of the server's message is
+recorded as `[secret]`, and a provider's failure is recorded with the outcome
+and reason the provider reported.
+
+`error_stmt` matches byte for byte, terminating semicolon included, with these
+exceptions. A statement
+[marked `atlas:sensitive`](#a-statement-marked-atlassensitive) is recorded without
+its values. Bytes that are not valid UTF-8 are recorded as `\xFF` escapes,
+because the revision table's text columns hold UTF-8 and the MySQL family
+refuses anything else. A text longer than 32 KiB is recorded with its start and
+the number of bytes left out, as `... (270112 more bytes)`: a MySQL `TEXT` column
+holds 64 KB, and ClickHouse limits the length of the write that records it.
 
 What is left is `modernc.org/sqlite`'s wording. Closing it would mean rewriting
 driver messages per driver and per dialect to match a different driver's

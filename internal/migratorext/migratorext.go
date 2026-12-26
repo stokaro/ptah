@@ -123,21 +123,69 @@ type RollbackEvidence struct {
 	// for, in order. A statement the server refused is not among them, and a
 	// statement an earlier attempt committed is not either.
 	Ran []string
+	// Held counts the leading statements of Ran after which the session was
+	// still in the marked transaction, so none of them ended it. It is zero on
+	// an engine without a [TransactionMark].
+	Held int
 	// Unanswered are the statements that may have run with no answer reaching
 	// the migrator: the one in flight when the connection broke or the context
 	// ended, or every statement of the body when the failure names none.
 	Unanswered []string
-	// SessionKnown reports that the body ran on a pinned session the driver can
-	// be asked about.
+	// SessionKnown reports that the body ran on a pinned session the driver was
+	// asked about. It is false on an engine with a [TransactionMark], which says
+	// more, and for a session that was lost.
 	SessionKnown bool
 	// OutsideTransaction reports that the server said the session held no
 	// transaction, and means nothing unless SessionKnown is true.
 	OutsideTransaction bool
+	// Refused is the statement the server answered with an error, or empty.
+	Refused string
+	// Unread reports that the body is Go code, whose statements the migrator
+	// does not see.
+	Unread bool
+	// Failure is what stopped the body, or nil when every statement ran.
+	Failure error
+	// Mark is what [TransactionMark] left in the transaction, and empty on an
+	// engine without one.
+	Mark string
+	// MarkState is what the session said of the marked transaction right before
+	// the rollback.
+	MarkState MarkState
+	// Session is the connection the transaction was opened on, for a mark that
+	// says something after the rollback.
+	Session Queryer
+}
+
+// MarkState is what a session says of the transaction [TransactionMark] marked.
+type MarkState uint8
+
+const (
+	// MarkUnread means the session did not answer, which is what it does once
+	// the server ended the transaction.
+	MarkUnread MarkState = iota
+	// MarkHeld means the session is in the marked transaction.
+	MarkHeld
+	// MarkReplaced means the session is in another transaction. Only code that
+	// ended the marked one and began this one leaves it so.
+	MarkReplaced
+)
+
+// TransactionMark tells the transaction the migrator opened for a body from one
+// that a statement of the body opened after it ended the first.
+type TransactionMark interface {
+	// Place leaves a mark in the transaction that tx runs in, and returns it.
+	Place(ctx context.Context, tx Queryer) (mark string, err error)
+	// State asks the session of tx about the transaction of mark.
+	State(ctx context.Context, tx Queryer, mark string) MarkState
+	// AskAfter reports whether to ask State right after statement ran: the
+	// statement can end the transaction around it, and later, the statements the
+	// file still runs, read nothing the question changes.
+	AskAfter(statement string, later []string) bool
 }
 
 // RollbackSurvivors reads what stays of a migration body after its transaction
 // rolled back, on an engine where a schema statement does not wait for the end
-// of the transaction around it.
+// of the transaction around it, or where a statement can end that transaction.
 type RollbackSurvivors interface {
 	// Kept returns how many leading statements of evidence.Ran stay in place,
 	// with every later one undone. known is false when what stayed is not a
@@ -211,6 +259,29 @@ type Services struct {
 	Timeouts Timeouts
 	// Checks adds to proving check assertions read-only. Nil adds nothing.
 	Checks Checks
+	// SessionEffects reads what the engine's own statements leave in the
+	// session, for a run that resumes a body no transaction wraps. Nil reads
+	// every statement by the words all engines share, which refuse a resume
+	// after a statement they do not know.
+	SessionEffects SessionEffects
+	// PartialWrites judges a failed statement that ran outside a transaction.
+	// Nil is an engine where a statement that failed left nothing, unless it
+	// runs several.
+	PartialWrites PartialWrites
+	// WholeStatements reads which refused statements left nothing, for a body
+	// whose schema statements commit the transaction around them. Nil knows
+	// none.
+	WholeStatements WholeStatements
+	// ProcedureCommits reports that a stored procedure called outside a
+	// transaction can commit part of what it does and then fail.
+	ProcedureCommits bool
+	// DoBlockCommits reports that DO runs a block of statements that can hold
+	// a COMMIT.
+	DoBlockCommits bool
+	// Refusals reads which answers to a statement that can commit a part of
+	// its work mean that the server ran none of it. Nil reads none, so such a
+	// statement counts as one that may have kept a part.
+	Refusals Refusals
 	// ReadOnlyChecks reports that the server enforces a read-only session,
 	// so a check runs in one and a statement past the static rules is still
 	// refused by something other than Ptah.
@@ -273,9 +344,30 @@ type Services struct {
 	// RollbackSurvivors reads what stays of a body after its transaction rolled
 	// back. Nil means the rollback takes the whole body.
 	RollbackSurvivors RollbackSurvivors
+	// TransactionMark marks the transaction of a body, for an engine where a
+	// statement can end that transaction and go on. Nil marks nothing.
+	TransactionMark TransactionMark
+	// SchemaOutlivesRollback reports that a schema statement can stay in place
+	// after the transaction around it rolled back.
+	SchemaOutlivesRollback bool
 	// RollbackResidue puts back what a rollback leaves of a body that a replay
 	// runs again without a transaction. Nil puts nothing back.
 	RollbackResidue RollbackResidue
+}
+
+// RollbackTookAll reports whether the rollback after failure undid every statement
+// of its transaction, for a caller that has the failure alone. It answers false
+// where a schema statement can stay, because the failure does not say which ones
+// did; a caller that knows what ran asks [RollbackSurvivors].
+func (s Services) RollbackTookAll(ctx context.Context, q Queryer, failure error) bool {
+	if s.SchemaOutlivesRollback {
+		return false
+	}
+	if s.RollbackSurvivors == nil {
+		return true
+	}
+	kept, known := s.RollbackSurvivors.Kept(ctx, q, RollbackEvidence{Failure: failure})
+	return known && kept == 0
 }
 
 // ContainsIdentifierSequence reports whether source holds the identifiers of

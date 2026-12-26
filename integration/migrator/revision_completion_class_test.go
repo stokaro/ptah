@@ -26,7 +26,7 @@ package migrator_test
 // INSERT, so it takes the one property of the revision table that separates
 // the two writes: completion assigns applied_at and failure does not, so
 // putting applied_at in the sorting key makes exactly the completion write
-// fail with CANNOT_UPDATE_COLUMN while the dirty-state write still lands.
+// fail with CANNOT_UPDATE_COLUMN while the progress writes still land.
 // Dropping the revision table would also fail the completion write, but it
 // destroys the dirty-state record this test exists to read.
 
@@ -71,6 +71,10 @@ func newRevisionCompletionNames(prefix string) revisionCompletionNames {
 type revisionCompletionTarget struct {
 	name  string
 	class ddltx.Class
+	// state is the state of the dirty revision, and failure a pattern of its
+	// error in which REVISIONS stands for the revision table.
+	state   string
+	failure string
 	// connect returns a live connection or skips the test.
 	connect func(t *testing.T) *dbschema.DatabaseConnection
 	// faultConn returns the connection the fault is installed and removed
@@ -98,16 +102,10 @@ func TestRevisionCompletionFailure_SQLiteTransactional(t *testing.T) {
 	runRevisionCompletionScenario(t, sqliteRevisionCompletionTarget(), retryAfterFixingTheRevisionWrite())
 }
 
-// ClickHouse recovers by repair rather than by the allow-dirty retry, and that
-// is a limitation rather than a property of the class: see
-// appliedAfterRevisionCompletionFailure.
-// The repair cases below take the other way out. Repair signs the migration off
-// as applied without running anything, so it belongs to the classes whose body
-// survived the failure and to no others -- which is what
+// The TestRevisionCompletionRepair_* cases take the other way out. Repair signs
+// the migration off as applied without running anything, so it belongs to the
+// classes whose body survived the failure and to no others -- which is what
 // TestRevisionCompletionRepair_CoversExactlyTheSurvivingBodyClasses pins.
-
-// ClickHouse has no separate repair case because its failure case above already
-// recovers by repair.
 
 // TestRevisionCompletionClasses_EveryClassIsCovered is the anti-silence guard.
 // A matrix that reads as complete while a whole class has no case is the
@@ -219,7 +217,7 @@ type revisionCompletionRecovery struct {
 // retryAfterFixingTheRevisionWrite is the automatic recovery. The dirty row is
 // reused and the run resumes at applied+1, which is the whole body on a
 // transactional target (nothing survived) and past the durable prefix on the
-// implicit-commit class.
+// others.
 func retryAfterFixingTheRevisionWrite() revisionCompletionRecovery {
 	return revisionCompletionRecovery{
 		name: "allow-dirty retry",
@@ -232,22 +230,14 @@ func retryAfterFixingTheRevisionWrite() revisionCompletionRecovery {
 // appliedAfterRevisionCompletionFailure is the progress a dirty revision
 // carries once the completion write has failed.
 //
-// Two of the three answers are the contract. A transactional target rolled the
-// body back with the revision, so zero is right. An implicit-commit target
-// reports the prefix its revision-row witness recorded, which for the
-// single-DDL bodies here is the whole body.
-//
-// The no-transaction answer is a characterization, not a contract, and it is
-// wrong. Every ClickHouse statement is durable the moment it runs, so the
-// revision should say the body is fully applied; Ptah records zero, because the
-// completion failure carries no statement index and nothing supplies one. The
-// consequence was measured live: an --allow-dirty retry resumes at applied+1,
-// re-issues the body's CREATE TABLE and fails with "table already exists", so
-// repair is the only recovery this class has today. The number is asserted so
-// that the fix has a test to flip rather than a silent behavior change; it is
-// not a statement that zero is correct. See the issue this file was added under.
+// A transactional target rolled the body back with the revision, so zero is
+// right. An implicit-commit target reports the prefix its revision-row witness
+// recorded, which for the single-DDL bodies here is the whole body. A target
+// with no transaction counts each statement after it ran, so it reports the
+// whole body too. A zero there would send the allow-dirty retry back over a
+// CREATE TABLE that already ran.
 func appliedAfterRevisionCompletionFailure(class ddltx.Class, total int) int {
-	if class == ddltx.ImplicitCommit {
+	if ddltx.BodySurvivesRevisionCompletionFailure(class) {
 		return total
 	}
 	return 0
@@ -299,7 +289,7 @@ func runRevisionCompletionScenario(
 	c.Assert(err, qt.IsNil)
 	c.Assert(status.DirtyRevision, qt.IsNotNil)
 	c.Assert(status.DirtyRevision.Version, qt.Equals, int64(1))
-	c.Assert(status.DirtyRevision.State, qt.Equals, "failed")
+	c.Assert(status.DirtyRevision.State, qt.Equals, target.state)
 	c.Assert(status.DirtyRevision.Total, qt.Equals, 1)
 	// The progress number is the load-bearing half of "an accurate dirty state":
 	// a retry resumes at applied+1, so a class whose body is already durable and
@@ -312,8 +302,10 @@ func runRevisionCompletionScenario(
 	// The diagnostic has to point at the metadata write. On the classes whose
 	// body survives, a dirty row next to a committed table is only readable
 	// correctly if the stored error names the revision table rather than the
-	// migration body. See docs/system_design.md.
-	c.Assert(status.DirtyRevision.Error, qt.Contains, names.revisions)
+	// migration body. See docs/system_design.md. A run without a transaction
+	// stores none: a row that counts every statement and names no failure is
+	// the record of a body that ran and was not signed off.
+	c.Assert(status.DirtyRevision.Error, qt.Matches, strings.ReplaceAll(target.failure, "REVISIONS", names.revisions))
 	c.Assert(status.DirtyRevision.Error, qt.Not(qt.Contains), names.body)
 
 	retryErr := mig.MigrateUp(ctx)
@@ -358,6 +350,8 @@ func sqliteRevisionCompletionTarget() revisionCompletionTarget {
 	return revisionCompletionTarget{
 		name:      "sqlite",
 		class:     ddltx.Transactional,
+		state:     "failed",
+		failure:   "(?s).*REVISIONS.*",
 		faultConn: reuseMigratorConnection,
 		connect: func(t *testing.T) *dbschema.DatabaseConnection {
 			c := qt.New(t)
@@ -416,6 +410,8 @@ func postgresRevisionCompletionTarget() revisionCompletionTarget {
 	return revisionCompletionTarget{
 		name:      "postgres",
 		class:     ddltx.Transactional,
+		state:     "failed",
+		failure:   "(?s).*REVISIONS.*",
 		faultConn: reuseMigratorConnection,
 		connect: func(t *testing.T) *dbschema.DatabaseConnection {
 			c := qt.New(t)
@@ -493,6 +489,8 @@ func mySQLFamilyRevisionCompletionTarget(
 	return revisionCompletionTarget{
 		name:      dialect,
 		class:     ddltx.ImplicitCommit,
+		state:     "failed",
+		failure:   "(?s).*REVISIONS.*",
 		faultConn: reuseMigratorConnection,
 		connect: func(t *testing.T) *dbschema.DatabaseConnection {
 			c := qt.New(t)
@@ -562,6 +560,7 @@ func clickHouseRevisionCompletionTarget() revisionCompletionTarget {
 	return revisionCompletionTarget{
 		name:      "clickhouse",
 		class:     ddltx.NoTransaction,
+		state:     "pending",
 		faultConn: reuseMigratorConnection,
 		connect: func(t *testing.T) *dbschema.DatabaseConnection {
 			c := qt.New(t)

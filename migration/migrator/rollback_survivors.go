@@ -10,12 +10,22 @@ import (
 )
 
 // rollbackLeftUnknownError is what a revision row records in place of the failure
-// when the rollback of the body's transaction left some statements in place and
-// no count of leading statements describes them.
-const rollbackLeftUnknownError = "the rollback of the migration's transaction left some statements in place and undid others"
+// when the rollback of the body's transaction may have left some statements in
+// place and no count of leading statements describes them.
+const rollbackLeftUnknownError = "the rollback of the migration's transaction may have left some statements in place"
 
-// rollbackLeftUnknownFailure is a failure whose rollback left statements in place
-// that the revision row cannot count. See [rollbackLeftUnknownError].
+// rollbackLeftSomeError is how a released Ptah spells [rollbackLeftUnknownError].
+// It is read and not written: a row whose outcome is unknown must not read as one
+// that kept nothing.
+const rollbackLeftSomeError = "the rollback of the migration's transaction left some statements in place and undid others"
+
+// rollbackLeftUnknown reports whether recorded, a row's error, is one of them.
+func rollbackLeftUnknown(recorded string) bool {
+	return recorded == rollbackLeftUnknownError || recorded == rollbackLeftSomeError
+}
+
+// rollbackLeftUnknownFailure is a failure whose rollback may have left statements
+// in place that the revision row cannot count. See [rollbackLeftUnknownError].
 type rollbackLeftUnknownFailure struct {
 	err error
 }
@@ -36,13 +46,81 @@ const (
 	bodyFinished
 )
 
+// bodyTransaction is the transaction the migrator opened for a body.
+type bodyTransaction struct {
+	// session is the connection the transaction was opened on, and conn runs
+	// statements in it.
+	session, conn *dbschema.DatabaseConnection
+	// mark is what the engine left in it; see [migratorext.TransactionMark].
+	mark string
+	// ran counts the statements that ran in the transaction, and held is that
+	// count when the mark was last read and still held: none of the statements
+	// up to there ended the transaction.
+	ran, held int
+}
+
+// markTransaction leaves the engine's mark in the transaction conn runs in, before
+// any statement of a body. A dry run and an engine without a mark leave nothing.
+func (m *Migrator) markTransaction(ctx context.Context, session, conn *dbschema.DatabaseConnection) (*bodyTransaction, error) {
+	transaction := &bodyTransaction{session: session, conn: conn}
+	service := m.services().TransactionMark
+	if service == nil || m.conn.Writer().IsDryRun() {
+		return transaction, nil
+	}
+	var err error
+	transaction.mark, err = service.Place(ctx, conn)
+	return transaction, err
+}
+
+// transactionWatchContextKey carries the [transactionWatch] of a body.
+type transactionWatchContextKey struct{}
+
+// transactionWatch counts the statements of one body that ran in transaction, and
+// reads the mark after the ones that can end it.
+type transactionWatch struct {
+	transaction *bodyTransaction
+	service     migratorext.TransactionMark
+	statements  []string
+}
+
+// withTransactionWatch has every statement of the body sqlText counted in
+// transaction. A transaction without a mark is not watched.
+func (m *Migrator) withTransactionWatch(ctx context.Context, transaction *bodyTransaction, sqlText string) context.Context {
+	service := m.services().TransactionMark
+	if service == nil || transaction.mark == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, transactionWatchContextKey{}, &transactionWatch{
+		transaction: transaction, service: service, statements: splitSQLStatementsForConnection(m.conn, sqlText),
+	})
+}
+
+// watchTransaction counts the statement of event, which ran, in the transaction
+// that ctx watches, if it watches one.
+func watchTransaction(ctx context.Context, event StatementEvent) {
+	watch, _ := ctx.Value(transactionWatchContextKey{}).(*transactionWatch)
+	if watch == nil {
+		return
+	}
+	transaction := watch.transaction
+	transaction.ran++
+	later := watch.statements[min(event.Index, len(watch.statements)):]
+	if watch.service.AskAfter(event.Statement, later) &&
+		watch.service.State(ctx, transaction.conn, transaction.mark) == migratorext.MarkHeld {
+		transaction.held = transaction.ran
+	}
+}
+
 // rollbackEvidence gathers what an engine's [migratorext.RollbackSurvivors] reads
 // about a body that is about to be rolled back. It has to run before the rollback
-// is sent, because the rollback ends the transaction whatever had happened to it,
-// and it sends nothing. An engine with no such service gets the zero value.
+// is sent, because the rollback ends the transaction whatever had happened to it.
+// An engine with no such service gets the zero value.
+//
+// A session that did not answer the last statement is not asked anything, since
+// it is gone or its transaction is being rolled back.
 func (m *Migrator) rollbackEvidence(
 	ctx context.Context,
-	session *dbschema.DatabaseConnection,
+	transaction *bodyTransaction,
 	cause error,
 	sqlText string,
 	stage bodyStage,
@@ -52,13 +130,28 @@ func (m *Migrator) rollbackEvidence(
 	}
 	statements := splitSQLStatementsForConnection(m.conn, sqlText)
 	ran, unanswered := statementsRan(cause, statements, migrationResumeFrom(ctx), stage)
-	outside, pinned := session.SessionOutsideTransaction(ctx)
-	return migratorext.RollbackEvidence{
-		Ran:                ran,
-		Unanswered:         unanswered,
-		SessionKnown:       pinned,
-		OutsideTransaction: outside,
+	evidence := migratorext.RollbackEvidence{
+		Ran:        ran,
+		Held:       transaction.held,
+		Unanswered: unanswered,
+		Unread:     stage != bodyNotStarted && sqlText == "",
+		Failure:    cause,
+		Mark:       transaction.mark,
+		Session:    transaction.session,
 	}
+	if failed, ok := errors.AsType[*MigrationExecutionError](cause); ok && failed.sent {
+		evidence.Refused = failed.Statement
+		if answerNeverArrived(failed.Err) {
+			return evidence
+		}
+	}
+	switch service := m.services().TransactionMark; {
+	case service == nil:
+		evidence.OutsideTransaction, evidence.SessionKnown = transaction.session.SessionOutsideTransaction(ctx)
+	case transaction.mark != "":
+		evidence.MarkState = service.State(ctx, transaction.conn, transaction.mark)
+	}
+	return evidence
 }
 
 // statementsRan splits the statements of a body at the point it stopped: the
@@ -129,7 +222,7 @@ func (m *Migrator) withRollbackSurvivors(ctx context.Context, failure error, evi
 // it stopped at. Each migration starts where its own plan says.
 func (m *Migrator) batchRollbackEvidence(
 	ctx context.Context,
-	session *dbschema.DatabaseConnection,
+	transaction *bodyTransaction,
 	finished []*Migration,
 	plans map[string]upRetryPlan,
 	current *Migration,
@@ -139,10 +232,11 @@ func (m *Migrator) batchRollbackEvidence(
 	if m.services().RollbackSurvivors == nil {
 		return migratorext.RollbackEvidence{}
 	}
-	evidence := m.rollbackEvidence(ctx, session, cause, current.UpSQL, stage)
+	evidence := m.rollbackEvidence(ctx, transaction, cause, current.UpSQL, stage)
 	var ran []string
 	for _, migration := range finished {
 		statements := splitSQLStatementsForConnection(m.conn, migration.UpSQL)
+		evidence.Unread = evidence.Unread || migration.UpSQL == ""
 		start := max(plans[migration.RevisionVersion()].resumeFrom-1, 0)
 		ran = append(ran, statements[min(start, len(statements)):]...)
 	}

@@ -339,8 +339,12 @@ func (p *parser) module(index int) bool {
 
 // namesProcedure reports a name at index, which as the first statement of a
 // batch the server runs as a procedure call: an unquoted name that starts no
-// statement, a bracketed or double-quoted one, or a temporary procedure's.
+// statement, a bracketed or double-quoted one, or a temporary procedure's. The
+// name may start with the dots of a left-out database and schema.
 func (p *parser) namesProcedure(index int) bool {
+	if p.op(index, ".") {
+		return p.afterName(index) > index
+	}
 	tok := p.tokens[index]
 	switch tok.Type {
 	case lexer.TokenString:

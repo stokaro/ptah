@@ -49,6 +49,11 @@ func CockroachDB() migratorext.Services {
 	services := Family()
 	services.Dialects = []string{platform.CockroachDB}
 	services.RollbackSurvivors = cockroachSurvivors{}
+	services.SchemaOutlivesRollback = true
+	// Measured on CockroachDB 26.4: a DO block that holds a COMMIT, or calls a
+	// procedure that does, is refused before it runs.
+	services.DoBlockCommits = false
+	services.Refusals = cockroachRefusals{}
 	return services
 }
 
@@ -59,6 +64,7 @@ func YugabyteDB() migratorext.Services {
 	services.Dialects = []string{platform.YugabyteDB}
 	services.Indexes = yugabyteIndexGuard
 	services.RollbackSurvivors = yugabyteSurvivors{}
+	services.SchemaOutlivesRollback = true
 	return services
 }
 
@@ -73,10 +79,14 @@ func YugabyteDB() migratorext.Services {
 // existing schema answers the same about the database.
 func Family() migratorext.Services {
 	return migratorext.Services{
-		Catalog:                    catalog{},
-		VersionColumn:              catalog{},
-		Owners:                     catalog{},
-		Timeouts:                   timeouts{},
+		Catalog:       catalog{},
+		VersionColumn: catalog{},
+		Owners:        catalog{},
+		Timeouts:      timeouts{},
+		// A procedure called outside a transaction may hold a COMMIT.
+		ProcedureCommits:           true,
+		DoBlockCommits:             true,
+		Refusals:                   refusals{},
 		ReadOnlyChecks:             true,
 		CreateChecksPrivilegeFirst: true,
 	}

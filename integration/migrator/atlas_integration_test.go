@@ -1656,6 +1656,9 @@ SELECT 1;
 	c.Assert(err, qt.IsNil)
 	mig = mig.WithRevisionTableFormat(migrator.RevisionTableFormatAtlas)
 
+	// A run reads the checks of all its files before it applies the first one,
+	// so the file with the inert guard needs a run of its own.
+	c.Assert(mig.MigrateUpWithOptions(ctx, migrator.MigrateUpOptions{TargetVersion: 1}), qt.IsNil)
 	c.Assert(mig.MigrateUp(ctx), qt.ErrorMatches, `.*checks/live.sql#1.*must be a read-only SELECT statement.*`)
 
 	current, err := mig.GetCurrentVersion(ctx)

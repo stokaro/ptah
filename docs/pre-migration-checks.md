@@ -77,9 +77,10 @@ Keys:
   therefore not reported as a misplaced directive.
 - A malformed check directive (missing `assert`, unknown key, unsupported
   `on_fail`, unsupported `phase` or `kind`, unterminated quote, multi-statement `assert`)
-  aborts the migration with nothing applied. That includes a directive whose
-  `phase=after` does not parse: the refusal is a property of the text, so it
-  lands before the body runs.
+  and an assertion that is not a read-only `SELECT` are refused before the run
+  changes anything, in either phase, whichever file of the run holds them. The
+  refusal is a property of the text, so an `up` reads every pending file for it
+  first, and a `down` every down file it is about to run.
 
 ## Execution semantics
 
@@ -201,8 +202,8 @@ defers those too, and names the versions it deferred on `stderr`.
   migration executed in the run observes exactly the state a real apply would
   give it, so it is evaluated; a postcondition asks about the state the body
   produces, and a dry run refuses to produce it. The run reports which versions
-  it deferred. The static verdict is not deferred: an assertion that is
-  malformed or write-shaped is refused in a preview too.
+  it deferred. The verdict on the text is not deferred: an assertion that is
+  malformed or not a `SELECT` is refused in a preview too.
 - **`ptah migrations baseline` evaluates neither phase and says so.** Baseline
   records migrations as applied without running their bodies, so there was no
   statement for a precondition to guard and no moment at which a postcondition
@@ -279,10 +280,18 @@ ALTER TABLE users ADD COLUMN email TEXT;
 Txtar checks follow the truthiness interpretation, the `--tx-mode all`
 refusal, and the `--skip-checks` bypass. They do not follow the direction rule:
 a `checks.sql` section is read from the up file and evaluated in both
-directions, so it guards the rollback as well as the forward migration. `ptah-compat migrate apply` has no
-`--skip-checks` flag (parity with Atlas, which has none either); it reads the
-`PTAH_SKIP_CHECKS` environment variable instead — see
-[Bypassing checks](#bypassing-checks).
+directions, so it guards the rollback as well as the forward migration. A
+`.down.sql` file can be an archive too, and its check files guard the rollback
+alone. `ptah-compat migrate apply` has no `--skip-checks` flag (parity with
+Atlas, which has none either); it reads the `PTAH_SKIP_CHECKS` environment
+variable instead — see [Bypassing checks](#bypassing-checks).
+
+A run refuses a pending pair of `.up.sql` and `.down.sql` files with a
+`down.sql` section before it changes anything. The rollback of such a pair is
+the `migration.sql` section, or the plain SQL, of the `.down.sql` file, so
+nothing would run the section. An applied `.up.sql` file can no longer change,
+so its section stops neither `status` nor the files after it, and a rollback
+warns that it does not run the section.
 
 The `#N` suffix counts only non-empty statements, so comment-only spans and
 stray separators (`;;`) do not consume a number: the third assertion you can

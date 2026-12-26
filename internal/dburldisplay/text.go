@@ -6,7 +6,6 @@ import (
 	"strings"
 	"unicode"
 
-	"ptah.run/core/platform"
 	"ptah.run/internal/secretmask"
 )
 
@@ -48,7 +47,17 @@ var sqlParameter = regexp.MustCompile(`^(?:\$[0-9]|\?|:[a-z_]|@)`)
 
 // addressSetting is a setting that makes the line a keyword/value connection
 // string: where to connect, or as whom.
-var addressSetting = regexp.MustCompile(`(?i)\b(?:host|hostaddr|server|data source|addr|address|dbname|database|user|username|uid|user id)\s*=`)
+var addressSetting = regexp.MustCompile(`(?i)\b(?:host|hostaddr|server|data source|addr|address|dbname|database|user|username|uid|user id)\s*=(?:[^=]|$)`)
+
+// excludedColumn is a column of the row an upsert could not insert.
+var excludedColumn = regexp.MustCompile(`(?i)^excluded\.`)
+
+// columnReference is a name in place of a value: a column of the row a trigger
+// reads, or a member whose own name, its last group, may name a secret.
+var columnReference = regexp.MustCompile("(?i)^(?:(?:new|old|inserted|deleted)\\.[\"`\\[]?[a-z_][a-z0-9_]*[\"`\\]]?|(?:[a-z_][a-z0-9_]*\\.)+([a-z_][a-z0-9_]*))(?:[\\s,;)]|$)")
+
+// call is a function call in place of a value.
+var call = regexp.MustCompile(`(?i)^[a-z_][a-z0-9_.]*\(`)
 
 // sentenceEnd is what a sentence puts after an address and is no part of it.
 const sentenceEnd = ".,;:!?)]}>'\"`"
@@ -229,7 +238,7 @@ func hideAddress(address string) string {
 			return address
 		}
 		var hidden hiddenText
-		hidden.rawQuery(query, noURLValuedParameter)
+		hidden.rawQuery(query, addressParameter)
 		secrets, pieces := hidden.parts()
 		return base + "?" + Hidden{secrets: secrets, pieces: pieces}.maskRepeats(query)
 	}
@@ -243,11 +252,17 @@ func hideAddress(address string) string {
 	if len(hidden.secrets) == 0 {
 		return address
 	}
-	if shown := hidden.maskRepeats(address); shown != address {
+	// maskRepeats leaves the name of a setting alone, and a password can hold
+	// what reads as one.
+	holdsASetting := slices.ContainsFunc(hidden.secrets, settingInside.MatchString)
+	if shown := hidden.maskRepeats(address); shown != address && !holdsASetting {
 		return shown
 	}
 	return Format(address)
 }
+
+// settingInside is the name of a setting inside a value, as in `s3cr&et=x`.
+var settingInside = regexp.MustCompile(`[\s?&;][A-Za-z0-9_.%+-]+=`)
 
 // givesNoPassword reports the address of an artifact, a file or a web page whose
 // authority gives no password. The authority ends at the first "/" there, so an
@@ -255,11 +270,13 @@ func hideAddress(address string) string {
 // `file:///tmp/a:b@c.sql`. A ":" that no port follows starts a password, which
 // may hold the "/" itself.
 //
-// The address of a database is not read this way. Its password may be digits up
-// to a "/", and `postgres://app:12/34@db/shop` then looks like a port and a path.
+// The address of a database is not read this way, nor one of a scheme this
+// package does not know, which a provider may serve. Its password may be digits
+// up to a "/", and `postgres://app:12/34@db/shop` then looks like a port and a
+// path.
 func givesNoPassword(address string) bool {
 	prefix, rest, found := cutScheme(address)
-	if !found || namesADatabase(strings.TrimSuffix(prefix, "://")) {
+	if !found || !namesNoDatabase(strings.TrimSuffix(prefix, "://")) {
 		return false
 	}
 	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
@@ -284,15 +301,17 @@ func withoutPath(address string) string {
 	return prefix + authority + "?" + query
 }
 
-// namesADatabase reports a scheme that addresses a database server, one of
-// several joined with a "+" or a ":" included, such as mysql+unix and
-// jdbc:postgresql.
-func namesADatabase(scheme string) bool {
-	names := strings.FieldsFunc(strings.ToLower(scheme), func(r rune) bool { return r == '+' || r == ':' })
-	return slices.ContainsFunc(names, func(name string) bool {
-		_, described := platform.Lookup(name)
-		return described && !fileSchemes.Get()[name]
-	})
+// otherSchemes are the schemes of what is no database: an artifact, a web page,
+// a repository, a file, an image a dev database starts from, and an env of a
+// project file.
+var otherSchemes = []string{"atlas", "azureblob", "docker", "env", "file", "git", "gs", "http", "https", "oci", "s3", "ssh"}
+
+// namesNoDatabase reports a scheme that addresses no database server. The first
+// of several that a "+" joins decides, as in git+https, and docker+postgres,
+// which names the image of a server.
+func namesNoDatabase(scheme string) bool {
+	name, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(scheme)), "+")
+	return slices.Contains(otherSchemes, name) || fileSchemes.Get()[name]
 }
 
 // hideSettings hides the password of each keyword/value connection string in
@@ -309,8 +328,7 @@ func hideSettings(text string) string {
 		var out strings.Builder
 		last := 0
 		for _, match := range passwordSetting.FindAllStringSubmatchIndex(line, -1) {
-			spaced := strings.ContainsAny(line[match[0]:match[2]], " \t")
-			if isPlaceholder(line[match[2]:match[3]]) || spaced && (sqlBefore.MatchString(line[:match[0]]) || sqlParameter.MatchString(line[match[2]:])) {
+			if isPlaceholder(line[match[2]:match[3]]) || isCode(line, match[0], match[2]) {
 				continue
 			}
 			out.WriteString(line[last:match[2]] + redactedPassword)
@@ -319,6 +337,25 @@ func hideSettings(text string) string {
 		lines[i] = out.String() + line[last:]
 	}
 	return strings.Join(lines, "")
+}
+
+// isCode reports that the password setting of line that starts at start, with
+// its value at value, is a comparison, or gives a name, a call or a parameter in
+// place of a password. A space beside the "=" is what code and SQL have, so
+// without one only the row of an upsert is told: `password=my.pw` is a password.
+func isCode(line string, start, value int) bool {
+	rest := line[value:]
+	if excludedColumn.MatchString(rest) {
+		return true
+	}
+	if !strings.ContainsAny(line[start:value], " \t") && !strings.HasPrefix(rest, "= ") {
+		return false
+	}
+	if rest[0] == '=' || sqlBefore.MatchString(line[:start]) || sqlParameter.MatchString(rest) || call.MatchString(rest) {
+		return true
+	}
+	name := columnReference.FindStringSubmatch(rest)
+	return name != nil && (name[1] == "" || secretmask.IsSecretParameter(name[1], ""))
 }
 
 // isPlaceholder reports what a display shows in place of a secret, which is no

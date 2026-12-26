@@ -804,7 +804,7 @@ func (p *FSMigrationProvider) loadAtlasUp(parts *atlasParts, migrationFile migra
 		return fmt.Errorf("failed to load Atlas migration %s: %w", migrationFile.Path, err)
 	}
 
-	// Atlas marks checkpoints with a first-line `-- atlas:checkpoint` file
+	// Atlas marks checkpoints with an `-- atlas:checkpoint` file
 	// directive rather than Ptah's `.checkpoint.` file-name marker. Detect it
 	// here — before the migration body is wired up — so the migrator applies
 	// the same bootstrap-or-skip semantics to externally produced Atlas
@@ -814,6 +814,9 @@ func (p *FSMigrationProvider) loadAtlasUp(parts *atlasParts, migrationFile migra
 		return err
 	}
 	parts.migration.IsCheckpoint = isCheckpoint
+	if !isCheckpoint {
+		parts.migration.checkpointComment = checkpointCommentFromSQL(sql)
+	}
 
 	if isAtlasDirectionalMigrationFile(migrationFile) {
 		up, err := migrationFuncFromSQLContentWithMetadata(migrationFile.Path, sql, p.hooks)
@@ -882,6 +885,7 @@ func setMigrationUp(migration *Migration, up sqlMigrationFile) {
 	migration.upRefuseByHooks = up.refuseByHooks
 	migration.UpSQL = up.sql
 	migration.atlasCheckFiles = up.checkFiles
+	migration.upStrayDown = up.strayDown
 	migration.UpTimeouts = up.timeouts
 	migration.upParsedTimeouts = up.timeouts
 	migration.upTimeoutsFromSQL = true
@@ -911,6 +915,8 @@ func setMigrationDown(migration *Migration, down sqlMigrationFile) {
 	migration.downRefuseInsideTransaction = down.refuseInsideTransaction
 	migration.downRefuseByHooks = down.refuseByHooks
 	migration.DownSQL = down.sql
+	migration.downCheckFiles = down.checkFiles
+	migration.downStrayDown = down.strayDown
 	migration.DownTimeouts = down.timeouts
 	migration.downParsedTimeouts = down.timeouts
 	migration.downTimeoutsFromSQL = true

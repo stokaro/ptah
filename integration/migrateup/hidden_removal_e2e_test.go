@@ -389,6 +389,8 @@ func TestMigrateUp_RefusesARemovalOnSQLServer(t *testing.T) {
 			leftovers: []string{"DROP TABLE dbo.{table}_new", "DROP TABLE tempdb.dbo.{table}"}},
 		{name: "a text that runs with no EXEC", setup: filled, held: countRows, before: 2, finding: "1 destructive/truncate-table",
 			up: "sp_executesql N'TRUNCATE TABLE dbo.{table}';"},
+		{name: "a text behind @statement", setup: filled, held: countRows, before: 2, finding: "1 destructive/truncate-table",
+			up: "EXEC dbo.sp_executesql @statement = N'TRUNCATE TABLE dbo.{table}';"},
 		{name: "a text of a quoted procedure", setup: filled, held: countRows, before: 2, finding: "1 destructive/truncate-table",
 			up: `EXEC "sp_executesql" N'TRUNCATE TABLE dbo.{table}';`},
 		{name: "a table renamed by a procedure behind dots", held: countRows, before: 2, finding: "4 destructive/truncate-table",

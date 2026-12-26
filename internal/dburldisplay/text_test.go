@@ -121,6 +121,31 @@ func TestFormatText_HappyPath(t *testing.T) {
 			want: "at 10:30 open app:***@corp(db)/shop",
 		},
 		{
+			name: "a password that reads as a name, a call or a comparison",
+			text: "host=db user=app password=my.secret_1 or user=app password=s3cr(et) or user=app password==s3cret",
+			want: "host=db user=app password=*** or user=app password=*** or user=app password=***",
+		},
+		{
+			name: "a password beside a column",
+			text: "SET user = excluded.user, password = 's3cr%et' and token",
+			want: "SET user = excluded.user, password = *** and token",
+		},
+		{
+			name: "a gRPC address whose password starts as a port",
+			text: "open grpcs://bob:12/s3cr%et@h/db and postgis://bob:12/s3cr@h/db",
+			want: "open grpcs://bob:***@h/db and postgis://bob:***@h/db",
+		},
+		{
+			name: "an address inside a web address",
+			text: "GET https://host:8080/a@b?contact=me@corp.com&next=https://bob:s3cr%et@h/x",
+			want: "GET https://host:8080/a@b?contact=me@corp.com&next=https://bob:***@h/x",
+		},
+		{
+			name: "a password that holds a setting",
+			text: "open postgres://bob:s3cr%et&word=x9%y@db/shop now",
+			want: "open postgres://bob:***@db/shop now",
+		},
+		{
 			name: "an environment assignment",
 			text: "export DATABASE_URL=app:s3cr/et@tcp(db:3306)/shop; run",
 			want: "export DATABASE_URL=app:***@tcp(db:3306)/shop; run",
@@ -153,6 +178,14 @@ func TestFormatText_KeepsATextWithNothingToHide(t *testing.T) {
 		"SELECT * FROM users WHERE user = 'x' AND password = $1",
 		"UPDATE users SET user = 'x', password = ? WHERE id = 1",
 		"SELECT 1 FROM users u WHERE user = 'x' AND (password = 'x' OR u.password = 'y')",
+		`if user == nil || password == "" {`,
+		`if user=="" || password=="x" {`,
+		`user = find(id); if password == cfg {`,
+		"INSERT INTO a (user, password) VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET user = excluded.user, password = excluded.password;",
+		`SET user=excluded.user,password=excluded."password" WHERE true`,
+		"SET NEW.user = OLD.user, password = NEW.password;",
+		"user = req.User, password = req.Auth.Password, host = h",
+		`user = "bob"; password = os.Getenv("DB_PASS")`,
 		"at time 10:30 meet a@b(c)",
 		"time 10:30 a@b(c)",
 		"PRIMARY KEY=id password=x",
@@ -166,6 +199,9 @@ func TestFormatText_KeepsATextWithNothingToHide(t *testing.T) {
 		"pull oci://localhost:5009/acme/app@" + digest + " as bob@h:1/x",
 		"it reads oci://ghcr.io/acme/app:v1@" + digest + ".",
 		"read file:///tmp/a:b@c/x.sql and s3://bucket/k:ey@v1, then stop",
+		"start docker+postgres://localhost:5009/ns/image:tag@" + digest + "/dev?search_path=public now",
+		"start docker+mysql://localhost:5009/ns/image:8@1/dev now",
+		"see https://host/schema.sql?contact=me@corp.com and git+https://host:8443/a.git?ref=v@1",
 	}
 	for _, text := range texts {
 		t.Run(text, func(t *testing.T) {

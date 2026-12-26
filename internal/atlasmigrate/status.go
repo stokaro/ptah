@@ -32,6 +32,10 @@ type StatusOptions struct {
 	// Identity ties the revision rows of a converted directory to its source
 	// files; see [ConvertedApplySource.Identity].
 	Identity SourceIdentity
+	// RevisionTypes says which converted migration is a baseline, so that the row
+	// of the migration it replaces is not compared with its text; see
+	// [ApplyOptions.RevisionTypes].
+	RevisionTypes map[int64]migrator.AtlasRevisionType
 	// RepeatableVersions lists the converted versions of repeatable files, whose
 	// change is no change of the history; see [ApplyOptions.RepeatableVersions].
 	RepeatableVersions []int64
@@ -88,6 +92,7 @@ func Status(ctx context.Context, conn *dbschema.DatabaseConnection, opts StatusO
 		migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas),
 		migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.AtlasEnv}),
 		migrator.WithAtlasRevisionVersions(opts.RevisionVersions),
+		migrator.WithAtlasRevisionTypes(opts.RevisionTypes),
 		migrator.WithAtlasRepeatableVersions(opts.RepeatableVersions),
 		// A revision named in a refusal reads as the community binary names it.
 		migrator.WithAtlasVerbatimDescriptions(),

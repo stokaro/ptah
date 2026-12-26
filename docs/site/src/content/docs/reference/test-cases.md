@@ -69,7 +69,7 @@ sets exactly one action:
 
 | Action | Value | Scope |
 | --- | --- | --- |
-| `migrate_to` | Non-negative integer version, `latest`, or `0` | Migration tests |
+| `migrate_to` | The version of a migration in the directory, `latest`, or `0` | Migration tests |
 | `apply_schema` | `true` | Additively converge the selected desired schema using the live target |
 | `seed` | Mapping with required `env`; optional `dir` overrides `--seed-dir` | Both |
 | `exec` | SQL string | Both |

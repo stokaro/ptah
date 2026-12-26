@@ -328,8 +328,8 @@ func (m *Migrator) DeleteMigrationTag(ctx context.Context, tag string) error {
 	if m.revisionTable().DeleteCountsKeys {
 		return m.deleteCountedMigrationTag(ctx, normalized)
 	}
-	query := sqlutil.Rebind(m.connectionDialect(),
-		fmt.Sprintf("DELETE FROM %s WHERE tag = ?", m.qualifiedMigrationTagsTable()))
+	query := sqlutil.Rebind(m.connectionDialect(), fmt.Sprintf("%sDELETE FROM %s WHERE tag = ?",
+		m.revisionTable().CountedWritePrefix, m.qualifiedMigrationTagsTable()))
 	result, err := m.conn.ExecContext(ctx, query, normalized)
 	if err != nil {
 		return fmt.Errorf("delete migration tag %q: %w", normalized, err)

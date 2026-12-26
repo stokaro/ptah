@@ -682,9 +682,7 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 		emit.Printf("Target version: %s\n", mig.VersionLabel(targetVersion))
 		emit.Println()
 
-		status, err := rollbackStatus(cmd.Context(), mig, emit, rollbackHint{
-			dialect: conn.Info().Dialect, selection: tagResolution.hintReading().Selection(),
-		})
+		status, err := rollbackStatus(cmd.Context(), mig, emit, tagResolution.hintReading().Selection())
 		if err != nil {
 			return err
 		}
@@ -1299,12 +1297,13 @@ type downNoopInputs struct {
 // already rolled back over it, and the branch that answers a database at or
 // below its target would report the rollback done. The refusal is the
 // migrator's, the one every run issues, so this branch and the rollback refuse
-// the same rows.
+// the same rows. Its recovery command carries selection, the flags that read
+// the directory and the revision table the rollback reads.
 func rollbackStatus(
 	ctx context.Context,
 	mig *migrator.Migrator,
 	emit cliobs.Emitter,
-	hint rollbackHint,
+	selection repaircommand.Selection,
 ) (*migrator.MigrationStatus, error) {
 	status, err := mig.GetMigrationStatus(ctx)
 	if err != nil {
@@ -1322,24 +1321,14 @@ func rollbackStatus(
 		return nil, fmt.Errorf("error reading the migration revisions: %w", err)
 	}
 	return nil, fmt.Errorf("error running down migrations: %w\n%s", err, dirtyhint.Recovery(dirtyhint.Revision{
-		Revision:                   &dirty.Revision,
-		Dialect:                    hint.dialect,
-		OwnTransactions:            mig.RevisionBodyOpensOwnTransactions(dirty.Revision),
-		FileStatements:             dirtyhint.FileStatements(mig, dirty.Revision),
-		FailedStatementRunsSeveral: mig.RevisionFailedStatementRunsSeveral(dirty.Revision),
-		NativeFormat:               mig.RevisionBodyFormat(dirty.Revision),
-		Selection:                  hint.selection,
-		Surface:                    clisurface.From(ctx),
+		Revision:        &dirty.Revision,
+		OwnTransactions: mig.RevisionBodyOpensOwnTransactions(dirty.Revision),
+		FileStatements:  dirtyhint.FileStatements(mig, dirty.Revision),
+		CommittedPart:   mig.RevisionMayHaveCommittedPart(dirty.Revision),
+		NativeFormat:    mig.RevisionBodyFormat(dirty.Revision),
+		Selection:       selection,
+		Surface:         clisurface.From(ctx),
 	}))
-}
-
-// rollbackHint is what the refusal of a dirty revision names beside the
-// revision: the dialect of the database, and the flags a recovery command
-// carries to read the directory and the revision table the rollback reads,
-// from the inputs its migrator was built from.
-type rollbackHint struct {
-	dialect   string
-	selection repaircommand.Selection
 }
 
 // finishDownAtOrBelowTarget answers the run whose database is already at or

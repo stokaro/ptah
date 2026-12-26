@@ -17,6 +17,10 @@ func TestRevisionCompletionFailure_MariaDBImplicitCommitLive(t *testing.T) {
 }
 
 func TestRevisionCompletionFailure_ClickHouseNoTransactionLive(t *testing.T) {
+	runRevisionCompletionScenario(t, clickHouseRevisionCompletionTarget(), retryAfterFixingTheRevisionWrite())
+}
+
+func TestRevisionCompletionRepair_ClickHouseNoTransactionLive(t *testing.T) {
 	runRevisionCompletionScenario(t, clickHouseRevisionCompletionTarget(), markAppliedAfterTheBodyCommitted())
 }
 

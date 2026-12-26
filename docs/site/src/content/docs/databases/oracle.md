@@ -1124,7 +1124,9 @@ leaves out.
 Each statement of a migration commits as it runs, under `--tx-mode file` as
 under `none`. Oracle commits before every schema statement, and Ptah opens no
 transaction around the body, so when a statement fails, the statements before
-it stay applied and the revision row counts them. See
+it stay applied and the revision row counts them. A statement that a lost
+connection or Ctrl-C cut off may have committed, so the row records its outcome
+as unknown and a retry does not run it again. See
 [what a failed body records](../../versioned/apply/). For the same reason
 `--tx-mode all` is refused.
 

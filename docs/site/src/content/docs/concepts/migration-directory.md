@@ -44,8 +44,8 @@ ptah.sum
 - **A checkpoint** is a special pair carrying a `.checkpoint` marker that
   fresh databases bootstrap from instead of replaying all of history — see
   [Checkpoints](../../versioned/checkpoints/). Atlas-format directories mark
-  checkpoints with a first-line `-- atlas:checkpoint` file directive instead,
-  which Ptah honors with the same bootstrap-or-skip semantics.
+  checkpoints with an `-- atlas:checkpoint` directive in the leading comment
+  block instead, with the same bootstrap-or-skip semantics.
 - **A repeatable migration** is a single file, `R__<identity>.sql`, with no
   version and no down half. `ptah migrations up` runs it after the versioned
   migrations and again whenever its content changes, and records it in a table
