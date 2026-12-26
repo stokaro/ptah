@@ -294,6 +294,7 @@ func (p *Planner) modifyExistingEnums(result []ast.Node, diff *difftypes.SchemaD
 
 		astNode := ast.NewAlterType(enumDiff.EnumName)
 		for _, addition := range enumValueAdditions(enumDiff) {
+			addition.IfNotExists = enumDiff.AddedValuesStay
 			astNode.AddOperation(addition)
 		}
 		result = append(result, astNode)

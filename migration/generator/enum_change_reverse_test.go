@@ -56,7 +56,7 @@ DROP TYPE "level__ptah_old"`, "\n"))
 
 // TestPlanBidirectionalSchemaDiff_KeepsAnAddedEnumValueADomainHolds pins that a
 // value nothing can take out again does not stop the migration. The rollback
-// leaves it and says so.
+// leaves it and says so, and the migration runs again on a type that has it.
 func TestPlanBidirectionalSchemaDiff_KeepsAnAddedEnumValueADomainHolds(t *testing.T) {
 	c := qt.New(t)
 	domain := pgtype.Ref(pgtype.DomainKind, "", "d")
@@ -71,7 +71,7 @@ func TestPlanBidirectionalSchemaDiff_KeepsAnAddedEnumValueADomainHolds(t *testin
 
 	forward, rollback := planEnumBothWays(c, desired, current)
 
-	c.Assert(forward, qt.Equals, "ALTER TYPE \"level\" ADD VALUE 'b';\n")
+	c.Assert(forward, qt.Equals, "ALTER TYPE \"level\" ADD VALUE IF NOT EXISTS 'b';\n")
 	c.Assert(rollback, qt.Equals, "-- WARNING: this rollback leaves the values [b] in enum level. Removing a value creates the type again, "+
 		"and PostgreSQL has no statement that gives these the new type: domain d\n")
 }

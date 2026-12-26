@@ -221,7 +221,8 @@ func TestSchemaApplyKeepsTheOrderOfEnumValuesE2E(t *testing.T) {
 
 // TestMigrationsGenerateEnumChangeRunsBothWaysE2E generates a migration that
 // changes an enum, applies it and rolls it back, and reads the enums and the
-// table back each time.
+// table back each time. It then runs again: a value the rollback leaves in the
+// type is no reason for the second run to fail.
 //
 // A plan that adds a value beside another change writes the addition to a file
 // of its own, whose rollback runs last. That rollback takes the value out again,
@@ -283,6 +284,8 @@ func TestMigrationsGenerateEnumChangeRunsBothWaysE2E(t *testing.T) {
 
 			c.Assert(readStrings(c, target, enumValuesQuery), qt.DeepEquals, test.rolledBack)
 			c.Assert(readStrings(c, target, enumTableQuery), qt.DeepEquals, held)
+			runPtahNative(c, "migrations", "up", "--db-url", target, "--migrations-dir", dir, "--allow-destructive")
+			c.Assert(readStrings(c, target, enumValuesQuery), qt.DeepEquals, test.after)
 		})
 	}
 }

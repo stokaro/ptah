@@ -1933,7 +1933,8 @@ DROP TYPE "public"."severity__ptah_old";
 
 The down file of a migration that adds a value takes the value out again the
 same way. Where one of the objects above uses the enum, the down file leaves the
-value in the type and says so in a comment.
+value in the type and says so in a comment, and the up file adds the value with
+`ADD VALUE IF NOT EXISTS`, so it can run again.
 
 ## Changing a materialized view
 

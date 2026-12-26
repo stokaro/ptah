@@ -2642,6 +2642,12 @@ type EnumDiff struct {
 	Schema    string   `json:"-"`
 	Namesakes []string `json:"-"`
 
+	// AddedValuesStay reports that the rollback of the change leaves ValuesAdded
+	// in the type, carried off the wire. The change then has to run on a type
+	// that holds them already, because a migration may run again after its
+	// rollback.
+	AddedValuesStay bool `json:"-"`
+
 	// Conversions are the tables that hold a column of the type or of an array
 	// of it, carried off the wire, each with the type change that converts
 	// those columns to the type created again.
@@ -2662,7 +2668,7 @@ func (d EnumDiff) Reverse() EnumDiff {
 	return EnumDiff{
 		EnumName: d.EnumName, ValuesAdded: slices.Clone(d.ValuesRemoved), ValuesRemoved: slices.Clone(d.ValuesAdded), Reordered: d.Reordered,
 		HeldValues: slices.Clone(d.DeclaredValues), DeclaredValues: slices.Clone(d.HeldValues),
-		Schema: d.Schema, Namesakes: slices.Clone(d.Namesakes),
+		Schema: d.Schema, Namesakes: slices.Clone(d.Namesakes), AddedValuesStay: false,
 	}
 }
 

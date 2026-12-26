@@ -25,30 +25,45 @@ func reverseEnumDiffs(enumDiffs []difftypes.EnumDiff) []difftypes.EnumDiff {
 	return reversed
 }
 
-// withRollbackConversions is forward, as its rollback reverses it: with the
-// columns converted of every enum the rollback creates again. A value the
-// forward change adds is one the rollback removes, which PostgreSQL has no
-// statement for, so the rollback converts columns the forward change leaves
-// alone.
+// enumPlans are the two readings of a diff its enum changes need.
+type enumPlans struct {
+	// forward is the diff the migration runs, and reversible the one its
+	// rollback reverses.
+	forward, reversible *difftypes.SchemaDiff
+	// notes say what the rollback leaves.
+	notes []ast.Node
+}
+
+// withRollbackConversions reads diff for both directions. The rollback creates
+// an enum again where the change adds a value: PostgreSQL has no statement that
+// removes one, so the rollback converts columns the change itself leaves alone.
 //
 // An added value stays where something that cannot be converted uses the enum,
-// and notes says so: the forward change is one the server takes, and a rollback
-// that names what it leaves is of more use than no migration at all. The value
-// that stays is one nothing in the database the rollback restores holds.
-func withRollbackConversions(forward *difftypes.SchemaDiff, semantics identifier.Semantics) (reversible *difftypes.SchemaDiff, notes []ast.Node) {
-	result := *forward
-	result.EnumsModified = slices.DeleteFunc(slices.Clone(forward.EnumsModified), func(enum difftypes.EnumDiff) bool {
-		if enum.Rebuilds() || len(enum.ValuesAdded) == 0 {
-			return false
+// and the notes say so: the change is one the server takes, and a rollback that
+// names what it leaves is of more use than no migration at all. The value that
+// stays is one nothing in the database the rollback restores holds. The change
+// then finds it in place when it runs again, so it is marked; see
+// [difftypes.EnumDiff.AddedValuesStay].
+func withRollbackConversions(diff *difftypes.SchemaDiff, semantics identifier.Semantics) enumPlans {
+	var notes []ast.Node
+	marked, result := *diff, *diff
+	marked.EnumsModified, result.EnumsModified = slices.Clone(diff.EnumsModified), nil
+	for i, enum := range diff.EnumsModified {
+		var blockers []string
+		if !enum.Rebuilds() && len(enum.ValuesAdded) > 0 {
+			blockers = enumrebuild.Blockers(diff, enum, semantics)
 		}
-		blockers := enumrebuild.Blockers(forward, enum, semantics)
 		if len(blockers) == 0 {
-			return false
+			result.EnumsModified = append(result.EnumsModified, enum)
+			continue
 		}
+		marked.EnumsModified[i].AddedValuesStay = true
 		notes = append(notes, ast.NewComment(fmt.Sprintf(
 			"WARNING: this rollback leaves the values [%s] in enum %s. Removing a value creates the type again, and PostgreSQL has no statement that gives these the new type: %s",
 			strings.Join(enum.ValuesAdded, ", "), enum.EnumName, strings.Join(blockers, ", "))))
-		return true
-	})
-	return enumrebuild.WithConversions(&result, func(enum difftypes.EnumDiff) bool { return enum.Reverse().Rebuilds() }, semantics), notes
+	}
+	return enumPlans{
+		forward: &marked, notes: notes,
+		reversible: enumrebuild.WithConversions(&result, func(enum difftypes.EnumDiff) bool { return enum.Reverse().Rebuilds() }, semantics),
+	}
 }
