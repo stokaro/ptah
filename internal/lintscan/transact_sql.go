@@ -324,7 +324,7 @@ func (r *rangeReader) held(stmt sqlserverbatch.Statement) ([]transactSQLRange, l
 // statement does; the lint rules read each back by its shape, among them the
 // rule that lets a constraint's add-back follow one.
 func (r *rangeReader) execRanges(stmt sqlserverbatch.Statement) ([]transactSQLRange, bool) {
-	if stmt.Kind != sqlserverbatch.Simple || lookupBatch(stmt.SQL) {
+	if stmt.Kind != sqlserverbatch.Simple && stmt.Kind != sqlserverbatch.Call || lookupBatch(stmt.SQL) {
 		return nil, false
 	}
 	literal, ok := sqlserverbatch.ExecLiteral(stmt.SQL)
@@ -335,7 +335,11 @@ func (r *rangeReader) execRanges(stmt sqlserverbatch.Statement) ([]transactSQLRa
 	if err != nil || len(statements) == 0 {
 		return nil, false
 	}
-	number, database := r.texts.next(), sqlserverbatch.ExecDatabase(stmt.SQL)
+	number := r.texts.next()
+	server, database := sqlserverbatch.ExecDatabase(stmt.SQL)
+	if server != "" {
+		database = server + "." + database
+	}
 	inner := r.text(statements)
 	spans := make([]transactSQLRange, 0, len(inner))
 	for _, span := range inner {
@@ -347,10 +351,20 @@ func (r *rangeReader) execRanges(stmt sqlserverbatch.Statement) ([]transactSQLRa
 			anchor:   stmt.Start,
 			branches: span.branches,
 			execText: cmp.Or(span.execText, number),
-			database: cmp.Or(span.database, database),
+			database: databaseOf(server, database, span.database),
 		})
 	}
 	return spans, true
+}
+
+// databaseOf is the database a text runs in where the EXEC around it names
+// outer, on server if that is not empty, and its own EXEC names inner. A database
+// that a text on another server names is one of that server.
+func databaseOf(server, outer, inner string) string {
+	if server != "" && inner != "" {
+		return outer + "." + inner
+	}
+	return cmp.Or(inner, outer)
 }
 
 // lookupBatch reports one of the lookup batches [execRanges] keeps whole.

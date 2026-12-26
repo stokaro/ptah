@@ -28,6 +28,7 @@ func TestLeaves(t *testing.T) {
 		{name: "a MERGE", text: "MERGE dbo.t AS t USING dbo.s AS s ON t.id = s.id WHEN MATCHED THEN DELETE;", want: []string{"MERGE dbo.t AS t USING dbo.s AS s ON t.id = s.id WHEN MATCHED THEN DELETE"}},
 		{name: "an EXEC of a literal", text: "EXEC(N'INSERT INTO dbo.t VALUES (1); COMMIT')", want: []string{"INSERT INTO dbo.t VALUES (1)", "COMMIT"}},
 		{name: "sp_executesql in a block", text: "BEGIN EXEC sp_executesql N'ROLLBACK', N'@p int', @p = 1; END", want: []string{"ROLLBACK"}},
+		{name: "sp_executesql with no EXEC", text: "sp_executesql N'ROLLBACK; SELECT 1'", want: []string{"ROLLBACK", "SELECT 1"}},
 		{name: "an EXEC of a literal the reader cannot read", text: "EXEC('BEGIN COMMIT')", want: []string{"BEGIN COMMIT"}},
 		{name: "an EXEC of a variable", text: "EXEC(@sql)", want: []string{"EXEC(@sql)"}},
 		{name: "an INSERT of the rows a literal returns", text: "INSERT INTO dbo.log (v) EXEC ('DROP TABLE dbo.x; SELECT 1');",

@@ -471,7 +471,9 @@ place does not match a name in another:
   database the session is already in, because a file does not say which one that is.
 - `EXEC other.sys.sp_executesql N'...'` runs its text in the database `other`, as if
   behind `USE other`. `EXEC other.sys.sp_rename` renames no table of the session's
-  database, and behind it the file counts no table as its own.
+  database, and behind it the file counts no table as its own. With the name of a
+  server in front, `EXEC srv.other.sys.sp_executesql N'...'`, the text is read too,
+  and its tables are not those of the session's database.
 - The same `SET search_path TO app` or `USE app` written again leads back to the
   same place.
 - In a file that creates, renames or drops a schema on PostgreSQL, CockroachDB or

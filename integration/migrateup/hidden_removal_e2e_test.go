@@ -170,6 +170,11 @@ func TestMigrateUp_RefusesARemovalOnPostgreSQL(t *testing.T) {
 			setup:     append([]string{"CREATE SCHEMA {table}_s"}, filled...),
 			up:        "SET search_path TO {table}_s;\nCREATE TABLE {table} (id INT);\nRESET ALL;\nTRUNCATE {table};",
 			leftovers: []string{"DROP SCHEMA {table}_s CASCADE"}},
+		{name: "a table beside one of a search path a block left", held: countRows, before: 2, finding: "4 destructive/truncate-table",
+			setup: append([]string{"CREATE SCHEMA {table}_s"}, filled...),
+			up: "SET search_path TO {table}_s;\nCREATE TABLE {table} (id INT);\n" +
+				"DO $$ BEGIN PERFORM \"pg_catalog\".\"set_config\"('search_path', 'public', false); END $$;\nTRUNCATE {table};",
+			leftovers: []string{"DROP SCHEMA {table}_s CASCADE"}},
 		{name: "a table beside one of the search path of an earlier file", held: countRows, before: 2, finding: "2 destructive/truncate-table",
 			setup: append([]string{"CREATE SCHEMA {table}_s"}, filled...), first: []string{"SET search_path TO {table}_s;"},
 			up:        "CREATE TABLE {table} (id INT);\nTRUNCATE public.{table};",
@@ -382,6 +387,15 @@ func TestMigrateUp_RefusesARemovalOnSQLServer(t *testing.T) {
 			up: "CREATE TABLE dbo.{table}_new (id INT);\nEXEC tempdb.sys.sp_rename 'dbo.{table}_new', '{table}';\n" +
 				"TRUNCATE TABLE dbo.{table};",
 			leftovers: []string{"DROP TABLE dbo.{table}_new", "DROP TABLE tempdb.dbo.{table}"}},
+		{name: "a text that runs with no EXEC", setup: filled, held: countRows, before: 2, finding: "1 destructive/truncate-table",
+			up: "sp_executesql N'TRUNCATE TABLE dbo.{table}';"},
+		{name: "a text of a quoted procedure", setup: filled, held: countRows, before: 2, finding: "1 destructive/truncate-table",
+			up: `EXEC "sp_executesql" N'TRUNCATE TABLE dbo.{table}';`},
+		{name: "a table renamed by a procedure behind dots", held: countRows, before: 2, finding: "4 destructive/truncate-table",
+			setup: filled,
+			up: "CREATE TABLE dbo.{table}_t (id INT);\nEXEC ..sp_rename 'dbo.{table}_t', '{table}_n';\nEXEC ..sp_rename 'dbo.{table}', '{table}_t';\n" +
+				"TRUNCATE TABLE dbo.{table}_t;\nEXEC sp_rename 'dbo.{table}_t', '{table}';",
+			leftovers: []string{"DROP TABLE dbo.{table}_n"}},
 		{name: "a table beside one an EXEC makes in another database", setup: filled, held: countRows, before: 2, finding: "2 destructive/truncate-table",
 			up:        "EXEC('USE tempdb; CREATE TABLE dbo.{table} (id INT)');\nTRUNCATE TABLE dbo.{table};",
 			leftovers: []string{"DROP TABLE tempdb.dbo.{table}"}},
@@ -449,4 +463,22 @@ func TestMigrateUp_RefusesARemovalOnSQLite(t *testing.T) {
 			refuseThenAllow(c, atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "app.db")), row)
 		})
 	}
+}
+
+// TestMigrateUp_RefusesARemovalBehindTheNameOfTheServer runs a text through a
+// procedure name of four parts. The server knows itself by its own name, so the
+// text empties the table of the session's database.
+func TestMigrateUp_RefusesARemovalBehindTheNameOfTheServer(t *testing.T) {
+	c := qt.New(t)
+	dbURL := dbtarget.URL(c, dbtarget.SQLServer)
+	conn, err := dbschema.ConnectToDatabase(c.Context(), dbURL)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
+	var place string
+	c.Assert(conn.QueryRowContext(c.Context(), "SELECT QUOTENAME(@@SERVERNAME) + '.' + QUOTENAME(DB_NAME())").Scan(&place), qt.IsNil)
+
+	refuseThenAllow(c, dbURL, removal{
+		setup: filled, held: countRows, before: 2, finding: "1 destructive/truncate-table",
+		up: "EXEC " + place + ".sys.sp_executesql N'TRUNCATE TABLE dbo.{table}';",
+	})
 }

@@ -128,7 +128,7 @@ func walk(statements []Statement, context leafContext, visit func(leaf string, c
 		case Schema:
 			visit(strings.TrimSuffix(statement.Head, ";"), context)
 			walk(statement.Statements, context, visit)
-		case Simple:
+		case Simple, Call:
 			leaf := strings.TrimSuffix(statement.SQL, ";")
 			if len(statement.Statements) > 0 {
 				visit(leaf, context)

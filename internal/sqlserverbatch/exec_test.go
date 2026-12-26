@@ -26,6 +26,12 @@ func TestExecText_HappyPath(t *testing.T) {
 		{name: "a literal another user runs", statement: "EXEC('DROP TABLE x') AS USER = 'app'", want: "DROP TABLE x"},
 		{name: "a literal with arguments", statement: "EXEC('SELECT ?', 1)", want: "SELECT ?"},
 		{name: "a qualified sp_executesql with @stmt", statement: "EXEC master.sys.sp_executesql @stmt = N'DROP TABLE dbo.x'", want: "DROP TABLE dbo.x"},
+		{name: "sp_executesql in double quotes", statement: `EXEC "sys"."sp_executesql" N'COMMIT'`, want: "COMMIT"},
+		{name: "sp_executesql with no EXEC", statement: "sp_executesql N'COMMIT'", want: "COMMIT"},
+		{name: "a qualified sp_executesql with no EXEC", statement: "app..sp_executesql @stmt = N'COMMIT';", want: "COMMIT"},
+		{name: "sp_executesql behind dots", statement: "EXEC ..sp_executesql N'COMMIT'", want: "COMMIT"},
+		{name: "sp_executesql of a named server", statement: "EXEC srv.app.sys.sp_executesql N'COMMIT'", want: "COMMIT"},
+		{name: "sp_executesql of a named server with no database", statement: "EXEC srv...sp_executesql N'COMMIT'", want: "COMMIT"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -46,12 +52,12 @@ func TestExecText_FailurePath(t *testing.T) {
 		{name: "a variable", statement: "EXEC(@sql)"},
 		{name: "a concatenation with a variable", statement: "EXEC(N'DROP TABLE ' + @name)"},
 		{name: "a linked server", statement: "EXEC(N'COMMIT') AT remote"},
-		{name: "sp_executesql of a linked server", statement: "EXEC remote.app.sys.sp_executesql N'COMMIT'"},
-		{name: "sp_executesql of a linked server with no database", statement: "EXEC remote...sp_executesql N'COMMIT'"},
 		{name: "sp_executesql of a variable", statement: "EXEC sp_executesql @sql"},
 		{name: "sp_executesql of a concatenation", statement: "EXEC sp_executesql N'DROP ' + N'TABLE dbo.x'"},
 		{name: "an N apart from its literal", statement: "EXEC(N 'COMMIT')"},
 		{name: "a procedure", statement: "EXEC dbo.seed N'COMMIT'"},
+		{name: "a procedure with no EXEC", statement: "dbo.seed N'COMMIT'"},
+		{name: "a text in parentheses with no EXEC", statement: "(N'COMMIT')"},
 		{name: "a statement that is no EXEC", statement: "SELECT N'COMMIT'"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -63,22 +69,28 @@ func TestExecText_FailurePath(t *testing.T) {
 	}
 }
 
-// TestExecDatabase reads the database in front of sp_executesql, where the text
-// runs.
+// TestExecDatabase reads the server and the database in front of sp_executesql,
+// where the text runs.
 func TestExecDatabase(t *testing.T) {
-	for _, test := range []struct{ name, statement, want string }{
-		{"a database", "EXEC arch.sys.sp_executesql N'COMMIT'", "arch"},
-		{"a database with no schema", "EXEC arch..sp_executesql N'COMMIT'", "arch"},
-		{"a database in brackets", "EXEC @rc = [Arch DB].[sys].[sp_executesql] N'COMMIT'", "[Arch DB]"},
-		{"a schema", "EXEC sys.sp_executesql N'COMMIT'", ""},
-		{"no schema", "EXEC sp_executesql N'COMMIT'", ""},
-		{"parentheses", "EXEC('COMMIT')", ""},
-		{"another procedure", "EXEC arch.dbo.seed N'COMMIT'", ""},
-		{"a statement that is no EXEC", "SELECT 1", ""},
+	for _, test := range []struct{ name, statement, server, database string }{
+		{"a database", "EXEC arch.sys.sp_executesql N'COMMIT'", "", "arch"},
+		{"a database with no schema", "EXEC arch..sp_executesql N'COMMIT'", "", "arch"},
+		{"a database in brackets", "EXEC @rc = [Arch DB].[sys].[sp_executesql] N'COMMIT'", "", "[Arch DB]"},
+		{"a database behind a dot", "EXEC .arch.sys.sp_executesql N'COMMIT'", "", "arch"},
+		{"a database with no EXEC", "arch.sys.sp_executesql N'COMMIT'", "", "arch"},
+		{"a server and a database", "EXEC [srv\\one].arch.sys.sp_executesql N'COMMIT'", "[srv\\one]", "arch"},
+		{"a server", "EXEC srv...sp_executesql N'COMMIT'", "srv", ""},
+		{"a schema", "EXEC sys.sp_executesql N'COMMIT'", "", ""},
+		{"no schema", "EXEC sp_executesql N'COMMIT'", "", ""},
+		{"parentheses", "EXEC('COMMIT')", "", ""},
+		{"another procedure", "EXEC arch.dbo.seed N'COMMIT'", "", ""},
+		{"a statement that is no EXEC", "SELECT 1", "", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlserverbatch.ExecDatabase(test.statement), qt.Equals, test.want)
+			server, database := sqlserverbatch.ExecDatabase(test.statement)
+			c.Assert(server, qt.Equals, test.server)
+			c.Assert(database, qt.Equals, test.database)
 		})
 	}
 }
