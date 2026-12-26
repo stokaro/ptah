@@ -2020,6 +2020,9 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		return nil, err
 	}
 	nodes = p.dropRemovedSchemas(nodes, diff)
+	// Over the scheduled plan: moving a statement earlier would shift the
+	// places the owners' operations join it at.
+	nodes = settleOwners(nodes, diff.ConnectedRole, diff.EffectiveIdentifierSemantics(p.targetDialect()))
 	if p.exact() {
 		// Over the scheduled plan, owner operations included, because what a
 		// guard is for depends on every statement before it.
@@ -2733,8 +2736,9 @@ func (p *Planner) modifiedFunctionNodes(fnDiff difftypes.FunctionDiff, diff *dif
 	}
 	// The drop took the routine's owner with it, and the owner decides whose
 	// rights the body runs with.
-	result = append(result, createdRoutine(diff, created, *fnDiff.CurrentSignature, semantics)...)
-	return append(result, changedRoutineGrants(fnDiff, diff, semantics)...)
+	nodes, restored := createdRoutine(diff, created, *fnDiff.CurrentSignature, semantics)
+	nodes = append(nodes, changedRoutineGrants(fnDiff, diff, semantics)...)
+	return append(result, ownerLast(nodes, restored, diff.ConnectedRole)...)
 }
 
 // replacementIsRefused reports whether PostgreSQL refuses this modification
@@ -3079,6 +3083,7 @@ func (p *Planner) addNewViewLikeObjects(
 		}
 	}
 	routineNodes := routines.nodes
+	var last []ast.Node
 	for _, view := range diff.ViewsAdded {
 		// The body travels WITH the change, so the dependency order this
 		// computes does not depend on finding the view again.
@@ -3107,11 +3112,11 @@ func (p *Planner) addNewViewLikeObjects(
 			continue
 		}
 		if node := p.viewLikeCreate(diff, object, semantics); node != nil {
-			result = append(result, keepHeldOwner(diff, object, node, semantics))
-			result = append(result, returnedView(diff, object, createdOwner(node), semantics)...)
+			created := returnedView(diff, object, node, semantics)
+			result, last = append(result, created.now...), append(last, created.last...)
 		}
 	}
-	return result
+	return append(result, last...)
 }
 
 // modifyExistingViews re-renders each modified view, choosing between

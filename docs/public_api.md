@@ -2775,7 +2775,7 @@ extensions. It refuses a hypertable the desired schema leaves ordinary, a
 changed partitioning column and a changed chunk interval, because TimescaleDB
 has no statement for the first two and Ptah plans none for the third. An
 aggregate whose name a common step also creates as a relation is refused.
-Aggregates are created after the ones their bodies name and dropped before them,
+Aggregates are created after the ones their bodies read and dropped before them,
 and a drop of one that another aggregate still reads is refused.
 
 A new table carries its hypertable facet on `CreateTableNode`, and the

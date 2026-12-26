@@ -190,7 +190,8 @@ type Parser struct {
 	declaredObject   bool
 	switchedAway     error
 	// oneDatabase is set by [WithOneDatabase]; see [Parser.databaseQualified].
-	oneDatabase bool
+	oneDatabase   bool
+	routineOwners bool
 	// singleBatch is set by [WithSingleBatch].
 	singleBatch bool
 

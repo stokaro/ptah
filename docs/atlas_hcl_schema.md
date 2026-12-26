@@ -173,10 +173,12 @@ current schema IR:
   PostgreSQL does not keep an alias list, storing `CREATE VIEW v (a, b) AS
   SELECT x, y` as `SELECT x AS a, y AS b`, so a rendered alias list would never
   match the view's own catalog row. A set operation takes the names in its first
-  branch, an item's own alias is replaced, and a label that is not a name in
-  lower case is written in quotes. A body whose select list cannot be read as
-  one item per declared column -- `SELECT *`, or a count that disagrees -- is
-  refused rather than rewritten, because a wrong split names the author's
+  branch, and an item's own alias is replaced. An item whose last word can be an
+  alias or a part of the expression is refused: write `AS` before the alias, or
+  put the expression in parentheses. A label that is not a name in lower case is
+  quoted the way the target dialect quotes a name. A body whose select list
+  cannot be read as one item per declared column -- `SELECT *`, or a count that
+  disagrees -- is refused rather than rewritten, because a wrong split names the author's
   columns wrongly and nothing downstream could report it. `depends_on` takes object references -- `[view.v, table.t]` --
   and orders this view after each one. The ordering already reads each body for
   the objects it names; a declared edge is for a dependency the body does not

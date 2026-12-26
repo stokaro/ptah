@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/objectlookup"
+	"ptah.run/internal/objectowner"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/tableref"
 	"ptah.run/migration/internal/generatedschema"
@@ -488,6 +489,62 @@ func grantsOnRemoved(
 		}
 	}
 	return granted
+}
+
+// defaultAccessOnRestored is the privileges default privileges give the tables
+// and sequences the rollback creates again, and the ones it takes the place of
+// did not hold. A role whose access to a removed table was revoked would have
+// it back with the table. The views the rollback creates are the planner's,
+// which weighs the same privileges for each view it creates again.
+//
+// The owner is left out, whose access needs no grant, and so is the connected
+// role, which owns the object the rollback creates.
+func defaultAccessOnRestored(diff *difftypes.SchemaDiff, current *catalog.Database, semantics identifier.Semantics) []difftypes.GrantRef {
+	if current == nil || len(diff.CurrentCreationPrivileges) == 0 {
+		return nil
+	}
+	tables := diff.TablesRemoved.Names()
+	var access []difftypes.GrantRef
+	for _, restored := range []struct {
+		objectType string
+		names      []string
+	}{
+		{objectType: "TABLE", names: tables},
+		{objectType: "SEQUENCE", names: slices.Concat(diff.SequencesRemoved.Names(), restoredColumnSequences(tables, current, semantics))},
+	} {
+		for _, name := range restored.names {
+			access = append(access, defaultAccess(diff, current, restored.objectType, name, semantics)...)
+		}
+	}
+	return access
+}
+
+// defaultAccess is the privileges default privileges give the object of
+// objectType named name that current does not report on it.
+func defaultAccess(diff *difftypes.SchemaDiff, current *catalog.Database, objectType, name string, semantics identifier.Semantics) []difftypes.GrantRef {
+	var access []difftypes.GrantRef
+	for _, given := range diff.CurrentCreationPrivileges {
+		inSchema := given.Schema == "" || given.Schema == cmp.Or(schemaOf(name), semantics.DefaultSchema)
+		if given.Withheld || given.ObjectType != objectType || !inSchema || given.Role == diff.ConnectedRole ||
+			ownsObject(current, given.Role, objectType, name, semantics) {
+			continue
+		}
+		ref := difftypes.GrantRef{Role: given.Role, Privilege: given.Privilege, ObjectType: objectType, ObjectName: name}
+		held := slices.ContainsFunc(slices.Concat(current.Grants, current.OutOfScope.Grants), func(grant catalog.Grant) bool {
+			return strings.EqualFold(strings.TrimSpace(grant.ObjectType), objectType) && grant.Role == given.Role && grant.Column == "" &&
+				strings.EqualFold(strings.TrimSpace(grant.Privilege), given.Privilege) && objectlookup.Same(grant.QualifiedTarget(), name, semantics)
+		})
+		if !held && !slices.Contains(access, ref) {
+			access = append(access, ref)
+		}
+	}
+	return access
+}
+
+func ownsObject(current *catalog.Database, role, objectType, name string, semantics identifier.Semantics) bool {
+	return slices.ContainsFunc(objectowner.Held(current), func(row catalog.ObjectOwner) bool {
+		return row.Owner == role && strings.EqualFold(row.Kind, objectType) && objectlookup.Same(catalog.QualifyTableName(row.Schema, row.Name), name, semantics)
+	})
 }
 
 // sameRelationGrant reports whether two privileges on a table or a sequence are

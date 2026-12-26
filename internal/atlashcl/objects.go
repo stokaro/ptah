@@ -475,7 +475,7 @@ func (p *parser) viewBodyWithDeclaredColumns(
 	if err != nil {
 		return "", err
 	}
-	aliased, err := viewcolumns.WithAliases(body, "", names)
+	aliased, err := viewcolumns.WithAliases(body, p.dialect, names)
 	if err != nil {
 		return "", p.blockError(block, "%s %q: %s", label, name, err.Error())
 	}
@@ -483,12 +483,13 @@ func (p *parser) viewBodyWithDeclaredColumns(
 }
 
 // viewColumnName is a column's label as an alias of the view's body: bare where
-// it is a name in lower case, and otherwise in the double quotes of the SQL
-// standard, since the file does not say which engine reads it.
-func viewColumnName(label string) string {
+// it is a name in lower case, and otherwise in the spelling of the target
+// dialect. MySQL reads `AS "UserId"` as a string, stores the name in backquotes
+// and would never compare equal to the declaration.
+func viewColumnName(dialect, label string) string {
 	for i, r := range label {
 		if r != '_' && (r < 'a' || r > 'z') && (i == 0 || r < '0' || r > '9') {
-			return sqlident.Quote("", label)
+			return sqlident.Ident(dialect, label)
 		}
 	}
 	return label
@@ -511,7 +512,7 @@ func (p *parser) viewColumnNames(block *hclsyntax.Block, label, name string) ([]
 		if err := p.rejectUnsupportedAttrs(nested, map[string]bool{"comment": true}, label+" column"); err != nil {
 			return nil, err
 		}
-		names = append(names, viewColumnName(nested.Labels[0]))
+		names = append(names, viewColumnName(p.dialect, nested.Labels[0]))
 	}
 	return names, nil
 }

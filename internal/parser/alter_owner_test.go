@@ -79,6 +79,32 @@ func TestParse_AlterOwnerTo_ManagedKind_HappyPath(t *testing.T) {
 	}
 }
 
+// The owner of a routine is no node in a schema document, which cannot manage
+// it, and one with its argument list for a caller that asks for it.
+func TestParse_AlterOwnerTo_RoutineOwners_HappyPath(t *testing.T) {
+	for _, test := range []struct {
+		name, sql string
+		options   []parser.Option
+		want      []ast.Node
+	}{
+		{name: "a document", sql: "ALTER FUNCTION app.f(a integer) OWNER TO low;", want: make([]ast.Node, 0)},
+		{name: "a function", sql: `ALTER FUNCTION "app"."f"(a integer, t "app"."v") OWNER TO "low";`, options: []parser.Option{parser.WithRoutineOwners()},
+			want: []ast.Node{&ast.AlterOwnerNode{Kind: "FUNCTION", Name: `"app"."f"`, Arguments: `a integer, t "app"."v"`, Owner: `"low"`}}},
+		{name: "a procedure without arguments", sql: "ALTER PROCEDURE p() OWNER TO low;", options: []parser.Option{parser.WithRoutineOwners()},
+			want: []ast.Node{&ast.AlterOwnerNode{Kind: "PROCEDURE", Name: "p", Owner: "low"}}},
+		{name: "a kind no caller asks for", sql: "ALTER SCHEMA app OWNER TO low;", options: []parser.Option{parser.WithRoutineOwners()}, want: make([]ast.Node, 0)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			statements, err := parser.NewParser(test.sql+"\n", append(test.options, parser.WithDialect("postgres"))...).Parse()
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(statements.Statements, qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // CockroachDB and YugabyteDB manage the owner of a view too, and read the
 // statement of no other kind.
 func TestParse_AlterOwnerTo_PostgresFamily_HappyPath(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/platform"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 )
@@ -15,6 +16,8 @@ import (
 type listToken struct {
 	lexer.Token
 	depth int
+	// doubleQuotedString says that the dialect reads "x" as a string.
+	doubleQuotedString bool
 }
 
 // word reports a token written without quotes: a keyword, a name or a number.
@@ -27,24 +30,31 @@ func (t listToken) quoted() bool {
 	return t.Type == lexer.TokenString || t.Type == lexer.TokenIdentifier && t.Value != "" && strings.ContainsAny(t.Value[:1], "\"`[")
 }
 
+// literal reports a string. The lexer gives a name in double quotes the same
+// type, and the dialect says which one it is.
+func (t listToken) literal() bool {
+	return t.Type == lexer.TokenString && (t.doubleQuotedString || !strings.HasPrefix(t.Value, `"`))
+}
+
+// number reports a token that starts a number.
+func (t listToken) number() bool {
+	return t.word() && t.Value[0] >= '0' && t.Value[0] <= '9'
+}
+
 // is reports the keyword word, in any letter case.
 func (t listToken) is(word string) bool {
 	return t.word() && strings.EqualFold(t.Value, word)
 }
 
-// names reports a token that can be an alias: a name, quoted or not. A string
-// in single quotes can be one on some servers and a literal on every one, as in
-// `DATE '2020-01-01'`, so it is not taken for one.
+// names reports a token that can be an alias: a name, quoted or not.
 func (t listToken) names() bool {
-	return isAliasIdentifier(t.Value)
+	return !t.literal() && isAliasIdentifier(t.Value)
 }
 
-// continues reports a word that can follow an expression only as a part of
-// it: PostgreSQL's keywords that are no column name without AS, such as the
-// ones that end `double precision` and `INTERVAL '1' DAY`, and the END of a
-// CASE.
-func (t listToken) continues() bool {
-	return t.word() && continuationWords[strings.ToUpper(t.Value)]
+// unit reports a word that is a unit of time, in the singular or the plural.
+func (t listToken) unit() bool {
+	word := strings.ToUpper(t.Value)
+	return t.word() && (unitWords[word] || unitWords[strings.TrimSuffix(word, "S")] || strings.HasPrefix(word, "SQL_TSI_"))
 }
 
 func wordSet(words string) map[string]bool {
@@ -55,19 +65,14 @@ func wordSet(words string) map[string]bool {
 	return set
 }
 
-var (
-	// continuationWords end an expression and never name it without AS.
-	continuationWords = wordSet("ARRAY CHAR CHARACTER DAY END HOUR ISNULL MINUTE MONTH NOTNULL PRECISION SECOND VARYING YEAR")
-	// operandFollows are the words after which an operand or a name of the
-	// expression follows, so what comes next is no alias.
-	operandFollows = wordSet("ALL AND ANY AT BETWEEN BINARY CASE COLLATE DISTINCT DIV ELSE ESCAPE FILTER FROM GLOB ILIKE IN IS LIKE " +
-		"MATCH MEMBER MOD NOT OF OR OVER PRIOR REGEXP RLIKE SIMILAR SOME SYMMETRIC THEN TO WHEN WITHIN XOR")
-	// literalWords are values, which stand where an operand does.
-	literalWords = wordSet("CURRENT_CATALOG CURRENT_DATE CURRENT_ROLE CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER DEFAULT FALSE " +
-		"LOCALTIME LOCALTIMESTAMP NULL SESSION_USER TRUE")
-	// listEnds are the words that end a select list at its top level.
-	listEnds = wordSet("EXCEPT FETCH FOR FROM GROUP HAVING INTERSECT INTO LIMIT OFFSET ORDER UNION WHERE WINDOW")
-)
+// clauseWords are the words that end a select list at its top level.
+var clauseWords = wordSet("EXCEPT FETCH FOR FROM GROUP HAVING INTERSECT INTO LIMIT MINUS OFFSET ORDER UNION WHERE WINDOW")
+
+// setOperators are the clause words that join another query.
+var setOperators = wordSet("EXCEPT INTERSECT MINUS UNION")
+
+// queryStarts are the words that can follow a set operator.
+var queryStarts = wordSet("ALL DISTINCT FROM SELECT TABLE VALUES WITH")
 
 // selectItem is one item of a select list: its tokens, and the text it is
 // written in, comments and white space included.
@@ -117,7 +122,7 @@ func readSelectList(body, dialect string) (selectList, error) {
 			add(token.Start)
 			item = selectItem{body: body, start: token.End}
 			continue
-		case token.depth == 0 && endsList(tokens, at):
+		case token.depth == 0 && endsList(tokens, first, at):
 			list.end = token.Start
 			add(token.Start)
 			return list, nil
@@ -132,6 +137,7 @@ func readSelectList(body, dialect string) (selectList, error) {
 // apart. A body whose parentheses do not pair is refused.
 func significantTokens(body, dialect string) (tokens []listToken, comments []lexer.Token, err error) {
 	scanner := lexer.NewLexerWithOptions(body, dialectlexer.Options(dialect))
+	described, _ := platform.Lookup(dialect)
 	depth := 0
 	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
 		switch token.Type {
@@ -148,7 +154,7 @@ func significantTokens(body, dialect string) (tokens []listToken, comments []lex
 		if depth < 0 {
 			return nil, nil, fmt.Errorf("%w: a parenthesis closes nothing", ErrUnreadableSelectList)
 		}
-		tokens = append(tokens, listToken{Token: token, depth: depth})
+		tokens = append(tokens, listToken{Token: token, depth: depth, doubleQuotedString: described.Comparison.DoubleQuotedStrings})
 		if operator && (token.Value == "(" || token.Value == "[") {
 			depth++
 		}
@@ -200,25 +206,36 @@ func afterQuantifier(tokens []listToken) int {
 }
 
 // endsList reports whether the token at, outside every parenthesis, is not part
-// of the select list but the start of what follows it.
-func endsList(tokens []listToken, at int) bool {
-	token := tokens[at]
+// of the select list, which starts at first, but the start of what follows it.
+//
+// A word that starts a clause is also a name on some server, such as MySQL's
+// column offset. So it starts one only after an operand and before something
+// that a clause holds. FROM is a name on none.
+func endsList(tokens []listToken, first, at int) bool {
+	token, previous := tokens[at], tokens[at-1]
 	if token.Type == lexer.TokenSemicolon {
 		return true
 	}
-	previous := tokens[at-1]
-	switch {
-	case !token.word() || previous.Value == ".":
+	if !token.word() || !clauseWords[strings.ToUpper(token.Value)] || previous.Value == "." {
 		return false
-	case token.is("FROM"):
+	}
+	if token.is("FROM") {
 		// `a IS DISTINCT FROM b` compares; the list goes on.
-		return !previous.is("DISTINCT")
+		return at == first || !previous.is("DISTINCT")
+	}
+	if at == first || at+1 == len(tokens) || !previous.word() && !previous.quoted() && previous.Value != ")" && previous.Value != "]" {
+		return false
+	}
+	next := tokens[at+1]
+	switch {
+	case next.Value == ",", next.Value == ".", next.is("FROM"), next.Type == lexer.TokenSemicolon:
+		return false
+	case setOperators[strings.ToUpper(token.Value)]:
+		// Oracle's `a MULTISET UNION b` is one expression.
+		return !previous.is("MULTISET") && (next.Value == "(" || queryStarts[strings.ToUpper(next.Value)])
 	case token.is("GROUP"):
 		// `percentile_cont(0.5) WITHIN GROUP (ORDER BY x)` is one expression.
 		return !previous.is("WITHIN")
-	case token.is("MINUS"):
-		// Oracle's EXCEPT, and an ordinary name elsewhere.
-		return at+1 < len(tokens) && (tokens[at+1].is("SELECT") || tokens[at+1].Value == "(")
 	}
-	return listEnds[strings.ToUpper(token.Value)]
+	return true
 }

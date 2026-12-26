@@ -913,7 +913,9 @@ func (p *Planner) dropRebuiltViewLikes(
 	for _, object := range deporder.ViewLikesForCreateIn(rebuild.replaceFirst, p.targetDialect(), semantics) {
 		result = appendNode(result, p.viewReplace(diff, object, semantics))
 	}
-	for _, object := range deporder.ViewLikesForDropIn(heldDefinitions(diff, rebuild.dropped()), p.targetDialect(), semantics) {
+	drops := deporder.ViewLikesForDropIn(heldDefinitions(diff, rebuild.dropped()), p.targetDialect(), semantics)
+	result = append(result, partsAheadOfDrops(diff, drops, semantics)...)
+	for _, object := range drops {
 		if object.Routine {
 			result = append(result, rebuild.routines[bareName(object.Name)].dropNodes()...)
 			continue
@@ -1012,6 +1014,7 @@ func (p *Planner) createRebuiltViewLikes(
 		recreated[viewLikeKey(object)] = true
 	}
 	replaced := rebuild.replaces()
+	var last []ast.Node
 	var revokedAhead []difftypes.GrantRef
 	if rebuildReadsRemovedColumn(diff, rebuild) {
 		revokedAhead = diff.GrantsRemoved
@@ -1021,30 +1024,39 @@ func (p *Planner) createRebuiltViewLikes(
 	for _, object := range deporder.ViewLikesForCreateIn(pending, p.targetDialect(), semantics) {
 		switch {
 		case object.Routine && rebuild.ownsRoutine(object.Name):
-			routine := rebuild.routines[bareName(object.Name)]
-			for _, overload := range routine.declared {
-				result = append(result, createdRoutine(diff, modelast.FromFunctionFor(overload, p.targetDialect()),
-					routine.heldArguments(overload, diff, semantics), semantics)...)
-			}
-			result = append(result, routine.privilegeNodes(diff, semantics)...)
+			result = append(result, p.recreatedRoutine(diff, rebuild.routines[bareName(object.Name)], semantics)...)
 		case object.Routine:
 			result = append(result, routines.nodes[object.Name]...)
 		case replaced.has(object):
 			result = appendNode(result, p.viewReplace(diff, object, semantics))
 		default:
-			node := keepHeldOwner(diff, object, p.viewLikeCreate(diff, object, semantics), semantics)
-			result = appendNode(result, node)
-			if !recreated.has(object) {
-				result = append(result, returnedView(diff, object, createdOwner(node), semantics)...)
+			node := p.viewLikeCreate(diff, object, semantics)
+			if node == nil {
 				continue
 			}
-			result = append(result, rebuiltIndexes(diff, object, semantics)...)
-			result = append(result, rebuiltTriggers(diff, object, semantics)...)
-			result = append(result, heldOnView(diff, object, semantics)...)
-			result = append(result, heldRelationPrivileges(diff, object, createdOwner(node), revokedAhead, semantics)...)
+			var created recreation
+			if recreated.has(object) {
+				created = recreatedView(diff, object, node, revokedAhead, semantics)
+			} else {
+				created = returnedView(diff, object, node, semantics)
+			}
+			result, last = append(result, created.now...), append(last, created.last...)
 		}
 	}
-	return result
+	return append(result, last...)
+}
+
+// recreatedRoutine is the statements that create the overloads of routine again
+// with the privileges and the owner each had.
+func (p *Planner) recreatedRoutine(diff *difftypes.SchemaDiff, routine rebuiltRoutine, semantics identifier.Semantics) []ast.Node {
+	var nodes []ast.Node
+	var restored []*ast.AlterOwnerNode
+	for _, overload := range routine.declared {
+		created, owner := createdRoutine(diff, modelast.FromFunctionFor(overload, p.targetDialect()),
+			routine.heldArguments(overload, diff, semantics), semantics)
+		nodes, restored = append(nodes, created...), append(restored, owner...)
+	}
+	return ownerLast(append(nodes, routine.privilegeNodes(diff, semantics)...), restored, diff.ConnectedRole)
 }
 
 // appendNode appends node to result unless it is nil.
@@ -1258,48 +1270,6 @@ func (p *Planner) viewReplace(diff *difftypes.SchemaDiff, object deporder.ViewLi
 		node.Owner = ""
 	}
 	return node.SetReplace()
-}
-
-// createdOwner is the role node, the CREATE of a view or a materialized view,
-// gives the object to, empty where it leaves it to the role that runs it.
-func createdOwner(node ast.Node) string {
-	switch created := node.(type) {
-	case *ast.CreateViewNode:
-		return created.Owner
-	case *ast.CreateMaterializedViewNode:
-		return created.Owner
-	}
-	return ""
-}
-
-// keepHeldOwner gives node, the CREATE of object, the owner the read reported
-// for object where its declaration names none. An object the plan adds for the
-// first time has no owner in the read, and node stays as it is. The CREATE
-// gives a view to the role that runs it, so without this a rebuild would move
-// an unmanaged view to whichever role applies the plan. The owner is restored
-// rather than decided: a declaration that names an owner keeps it, and an
-// object the role that read the database owns, or one whose owner the read
-// does not report, is created as it is.
-func keepHeldOwner(diff *difftypes.SchemaDiff, object deporder.ViewLike, node ast.Node, semantics identifier.Semantics) ast.Node {
-	kind := objectowner.View
-	if object.Materialized {
-		kind = objectowner.MaterializedView
-	}
-	held := heldOwner(diff, kind, object.Name, semantics)
-	if held == "" || held == diff.ConnectedRole {
-		return node
-	}
-	switch created := node.(type) {
-	case *ast.CreateViewNode:
-		if created.Owner == "" {
-			created.Owner, created.OwnerRestored = held, true
-		}
-	case *ast.CreateMaterializedViewNode:
-		if created.Owner == "" {
-			created.Owner, created.OwnerRestored = held, true
-		}
-	}
-	return node
 }
 
 // heldOwner is the owner the read reported for the object of kind named name,

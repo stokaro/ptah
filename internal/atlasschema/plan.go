@@ -1352,7 +1352,7 @@ func planSourceFingerprint(ctx context.Context,
 	if err != nil {
 		return "", err
 	}
-	held, err := heldStateSource(unreserved, bodies)
+	held, err := heldStateSource(unreserved, bodies, info.IdentifierSemantics)
 	if err != nil {
 		return "", err
 	}

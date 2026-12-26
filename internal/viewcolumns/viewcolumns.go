@@ -123,71 +123,44 @@ func (i selectItem) expressionEnd() (int, error) {
 	return i.bareAliasStart()
 }
 
-// bareAliasStart is the end of the item's expression where the item has no AS:
-// the token before the last one where the last one is an alias of its own, and
-// the item's end otherwise.
+// bareAliasStart is the end of the item's expression where the item has no AS.
 //
-// Two operands in a row are an expression and its alias, unless the second is
-// a word that goes on with the expression, as in `double precision`,
-// `INTERVAL '1' DAY` and `x IS NULL`. Where neither reading is certain the
-// item is refused.
+// A name after an expression can be its alias or a part of it, as in
+// `a IS JSON OBJECT` and `INTERVAL 1 WEEK`, and leaving out a part changes the
+// values the view returns. So the name goes only where the tokens before it
+// are an expression that nothing can go on with. An item that is an expression
+// to its end, and one that cannot end in an alias, stay whole. Any other item
+// is refused.
 func (i selectItem) bareAliasStart() (int, error) {
 	last := len(i.tokens) - 1
 	end := i.tokens[last].End
-	if last == 0 || !i.tokens[last].names() || i.tokens[last].continues() || !i.endsOperand(last-1) {
+	reader := expressionReader{body: i.body, tokens: i.tokens}
+	known := reader.expression()
+	alias := i.tokens[last]
+	if known && reader.at == len(i.tokens) || !alias.names() || !i.canFollow(last-1) || reader.unitless && alias.unit() {
 		return end, nil
 	}
-	if i.timeZone(last) {
-		return end, nil
+	if !known || reader.at != last || alias.word() && expressionWords[strings.ToUpper(alias.Value)] {
+		return 0, fmt.Errorf("%w: cannot tell the expression from its alias in %q; write AS before the alias, or put the expression in parentheses",
+			ErrUnreadableSelectList, i.text(i.tokens))
 	}
-	before := last - 1
-	if literalWords[strings.ToUpper(i.tokens[last].Value)] {
-		return 0, fmt.Errorf("%w: %s after an expression is no operator and no alias", ErrUnreadableSelectList, i.tokens[last].Value)
-	}
-	// Three operands in a row are not an expression and an alias, unless the
-	// first two are one type name, as in `x::double precision label`.
-	if before > 0 && i.tokens[before].word() && !i.tokens[before].continues() && !i.timeZone(before) &&
-		!i.tokens[before].is("END") && i.endsOperand(before-1) {
-		return 0, fmt.Errorf("%w: cannot tell the expression from its alias in %q", ErrUnreadableSelectList, i.text(i.tokens))
-	}
-	return i.tokens[before].End, nil
+	return i.tokens[last-1].End, nil
 }
 
-// endsOperand reports whether an expression can end at the item's token at.
-func (i selectItem) endsOperand(at int) bool {
-	token := i.tokens[at]
-	switch {
-	case token.Value == ")":
-		return !i.closesOperatorCall(at)
-	case token.Value == "]" || token.quoted():
-		return true
-	case !token.word():
+// canFollow reports whether an alias can follow the token at. After an operator
+// the next name is its operand.
+func (i selectItem) canFollow(at int) bool {
+	if at < 0 {
 		return false
 	}
-	return !operandFollows[strings.ToUpper(token.Value)] && !i.timeZoneOperator(at)
-}
-
-// closesOperatorCall reports whether the parenthesis at ends
-// `OPERATOR(schema.+)`, after which an operand follows.
-func (i selectItem) closesOperatorCall(at int) bool {
-	for open := at - 1; open > 0; open-- {
-		if i.tokens[open].Value == "(" && i.tokens[open].depth == 0 {
-			return i.tokens[open-1].is("OPERATOR")
-		}
+	token := i.tokens[at]
+	word := strings.ToUpper(token.Value)
+	switch {
+	case token.quoted(), token.Value == ")", token.Value == "]":
+		return true
+	default:
+		return token.word() && !infixWords[word] && !prefixWords[word] && !token.is("IS") && !token.is("COLLATE")
 	}
-	return false
-}
-
-// timeZone reports whether the token at ends the type `timestamp with time
-// zone`.
-func (i selectItem) timeZone(at int) bool {
-	return at >= 2 && i.tokens[at].is("ZONE") && i.tokens[at-1].is("TIME") && (i.tokens[at-2].is("WITH") || i.tokens[at-2].is("WITHOUT"))
-}
-
-// timeZoneOperator reports whether the token at ends the operator `AT TIME
-// ZONE`.
-func (i selectItem) timeZoneOperator(at int) bool {
-	return at >= 2 && i.tokens[at].is("ZONE") && i.tokens[at-1].is("TIME") && i.tokens[at-2].is("AT")
 }
 
 // isAliasIdentifier accepts one unquoted or quoted SQL identifier after AS.
