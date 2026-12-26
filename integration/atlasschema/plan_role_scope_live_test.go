@@ -4,6 +4,7 @@ package atlasschema_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -17,6 +18,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 	mysqldriver "github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"ptah.run/catalog"
 	"ptah.run/dbschema"
@@ -370,8 +372,17 @@ func (f *roleScopeFixture) revoke(edge roleScopeEdge) string {
 }
 
 func (f *roleScopeFixture) exec(ctx context.Context, statement string) error {
-	_, err := f.admin.ExecContext(ctx, statement)
-	return err
+	deadline := time.Now().Add(time.Minute)
+	for {
+		_, err := f.admin.ExecContext(ctx, statement)
+		// YugabyteDB can refuse a role change with "Restart read required" and
+		// change nothing. A membership that a subtest leaves behind for it makes
+		// the plan of every later one stale.
+		if refused, ok := errors.AsType[*pgconn.PgError](err); !ok || refused.Code != "40001" || time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // expand replaces each {short} in text with the fixture's role of that name.

@@ -143,7 +143,7 @@ func resolveOneDomainExpression(
 
 	const query = `
 		SELECT
-			COALESCE(t.typdefault, ''),
+			COALESCE(pg_get_expr(t.typdefaultbin, 0), t.typdefault, ''),
 			COALESCE((
 				SELECT string_agg(pg_get_expr(c.conbin, c.conrelid), ' AND ')
 				FROM pg_constraint c

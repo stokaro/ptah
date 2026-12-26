@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlitevirtual"
+	"ptah.run/internal/tablelookup"
 	"ptah.run/migration/internal/identifiervalidation"
 	"ptah.run/migration/schemadiff/internal/compare"
 )
@@ -221,7 +222,7 @@ func compareWithDatabaseInfoReportingUndecidedAdditions(
 	selected := scoped.target
 	info.Dialect = selected.Name()
 	merged.Dialect = info.Dialect
-	desired = schemaprep.BindQualifiedConstraintTables(desired, info.IdentifierSemantics.Normalize(info.Dialect).DefaultSchema)
+	desired = schemaprep.BindTableReferences(desired, tablelookup.SessionScopeOf(info.Dialect, info.IdentifierSemantics.Normalize(info.Dialect)))
 	// Resolved before any of the validations below can return, so a malformed
 	// drop toggle is reported on every SQLite comparison rather than only the
 	// ones that get far enough to classify a virtual table (stokaro/ptah#1028).
@@ -281,7 +282,7 @@ func compareWithDatabaseInfoReportingUndecidedAdditions(
 	// first describes the databases (stokaro/ptah#3789).
 	merged.ServerSchemas = merged.ServerSchemas || info.WholeServer
 	if merged.ServerSchemas && comparesServerDatabases(info.Dialect) {
-		if err := compare.RequireServerDatabases(desired); err != nil {
+		if err := schemaprep.RequireServerDatabases(desired); err != nil {
 			return nil, Diagnostics{}, err
 		}
 	}

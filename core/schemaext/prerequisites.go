@@ -36,6 +36,22 @@ type SchemaPlacement interface {
 	PlacementSchema(subject objectidentity.ID) string
 }
 
+// SchemaRenamer is a desired feature value that names a schema itself, beside
+// the identity of its object: an extension names the schema it installs into, a
+// synonym the schema of its alias and of its target, and a security policy the
+// schemas of the tables it binds. A host that compares the contents of one
+// schema with the contents of another renames that schema in the identities,
+// which it can read, and asks such a value for its own names.
+//
+// WithSchemaRenamed returns the identity subject and an independent copy of the
+// value, with each name either holds in the schema from held in the schema to.
+// A name without a schema, a name in another schema or another database, and
+// SQL text such as an expression stay as they are.
+type SchemaRenamer interface {
+	Value
+	WithSchemaRenamed(subject objectidentity.ID, from, to string) (objectidentity.ID, Value)
+}
+
 // SchemaInstallation is an observed feature value of an object that belongs
 // to the whole database while the database installed it into one schema, as
 // PostgreSQL installs an extension. A host whose work is confined to one

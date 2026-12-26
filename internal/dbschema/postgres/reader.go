@@ -26,6 +26,7 @@ import (
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/aclitem"
+	"ptah.run/internal/catalogfield"
 	"ptah.run/internal/pgcatalogview"
 	"ptah.run/internal/pgdefaultacl"
 	"ptah.run/internal/pgindexstorage"
@@ -225,12 +226,26 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 // ReadSchemaContext reads the complete database schema. On a realm-scoped
 // connection, a ctx carrying [readscope.Qualified] names the schema of every
 // object, the current schema's included. [readscope.FullyQualified] asks for
-// the same names on a connection scoped to one schema too.
+// the same names on a connection scoped to one schema too, and so does a read
+// that covers the dialect's default schema beside the current one
+// ([Reader.readsDefaultBesideCurrent]), unless ctx carries
+// [readscope.UnqualifiedCurrent].
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
-	if (r.realm && readscope.IsQualified(ctx) || readscope.IsFullyQualified(ctx)) && !r.qualified {
+	ambiguous := r.readsDefaultBesideCurrent() && !readscope.IsUnqualifiedCurrent(ctx)
+	if (r.realm && readscope.IsQualified(ctx) || readscope.IsFullyQualified(ctx) || ambiguous) && !r.qualified {
 		return r.qualifiedReader().readSchema(ctx)
 	}
 	return r.readSchema(ctx)
+}
+
+// readsDefaultBesideCurrent reports whether the read covers the dialect's default
+// schema and the current schema is another one. An object recorded without a
+// schema has the identity of one in the default schema wherever no server is
+// asked. With a users in the current schema a and one in public, a read that
+// names the second alone holds one table twice, and fails on it.
+func (r *Reader) readsDefaultBesideCurrent() bool {
+	dialectDefault := identifier.ForDialect(r.dialect).DefaultSchema
+	return r.schema != dialectDefault && slices.Contains(r.schemasToRead(), dialectDefault)
 }
 
 // readSchema reads the complete database schema, naming each object as
@@ -274,6 +289,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	if err := r.readUserTypesInto(ctx, schema); err != nil {
 		return nil, err
 	}
+	r.spellTypesOutsideTheRead(schema)
 
 	// Read indexes
 	indexes, err := r.readIndexes(ctx)
@@ -328,6 +344,32 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	r.enhanceTablesWithIndexes(schema.Tables, schema.Indexes)
 
 	return schema, nil
+}
+
+// spellTypesOutsideTheRead gives a column its type with the schema where the
+// type is in none of the schemas read and database holds another type of that
+// name.
+//
+// Where the search path finds b.mood, the server spells it mood. A read of
+// schema a alone holds a.mood and not b.mood, so the bare name of a column typed
+// b.mood would name the type it does not have: a comparison would find it equal
+// to one declared as a.mood, and a plan would build it with the values of
+// a.mood. A type the path does not find has its schema from the server already
+// ([Reader.typeOffThePath]).
+func (r *Reader) spellTypesOutsideTheRead(database *catalog.Database) {
+	held := catalogfield.TypeSchemas(database)
+	for i := range database.Tables {
+		for j := range database.Tables[i].Columns {
+			column := &database.Tables[i].Columns[j]
+			userType, ok := catalogfield.BareUserType(*column)
+			schemas := held[userType.Name]
+			if !ok || len(schemas) == 0 ||
+				slices.ContainsFunc(schemas, func(schema string) bool { return cmp.Or(schema, r.schema) == userType.Schema }) {
+				continue
+			}
+			column.FormattedType = userType.Qualified()
+		}
+	}
 }
 
 // readSequencesInto reads the standalone sequences into schema where the
@@ -911,6 +953,11 @@ func (r *Reader) constraintDefinitionExpr() string {
 // this a column holding those fields reads as holding all of them, a declaration of those
 // fields plans a change on every run, and one of plain `interval` over them plans none.
 //
+// An enum, a composite and a range are read bare: udt_name is their name, and a
+// column of one is declared by it. A type in a schema that neither the read nor
+// the session's search path covers takes format_type's spelling, which names the
+// schema ([Reader.typeOffThePath]).
+//
 // The expression it replaces reads format_type inside a CASE that only an array
 // or a domain column takes. That is not enough on a currentCatalog without the
 // function: the name is resolved before any row is, so a branch no row would
@@ -928,6 +975,7 @@ func (r *Reader) formattedTypeExpr() string {
 				WHEN data_type = 'ARRAY' AND col.crdb_sql_type LIKE 'STRING(%' THEN col.crdb_sql_type
 				WHEN data_type = 'ARRAY' OR col.domain_name IS NOT NULL
 				OR (data_type = 'USER-DEFINED' AND a.atttypmod <> -1)
+				OR (` + r.typeOffThePath() + `)
 				THEN format_type(a.atttypid, a.atttypmod)
 				ELSE ''
 			END AS formatted_type`
@@ -935,9 +983,26 @@ func (r *Reader) formattedTypeExpr() string {
 	return `CASE WHEN data_type = 'ARRAY' OR col.domain_name IS NOT NULL
 				OR (data_type = 'USER-DEFINED' AND a.atttypmod <> -1)
 				OR (data_type = 'interval' AND a.atttypmod <> -1 AND (a.atttypmod >> 16) & 32767 <> 32767)
+				OR (` + r.typeOffThePath() + `)
 				THEN format_type(a.atttypid, a.atttypmod)
 				ELSE ''
 			END AS formatted_type`
+}
+
+// typeOffThePath is the condition that a column's type is a user-defined one
+// whose bare name does not say which type it is: its schema is not read, and
+// the session's search path does not find it. Reported as kind, the type a.kind
+// of a column of b is another type wherever a statement that names kind runs: a
+// plan for a session on public builds the column with public.kind.
+//
+// A type an extension owns stays bare, since a declaration names it so whichever
+// schema the extension is installed in. The schemas read are the parameters
+// after the first, in the order of [Reader.schemasToRead].
+func (r *Reader) typeOffThePath() string {
+	return `data_type = 'USER-DEFINED' AND col.udt_schema NOT IN (` + postgresPlaceholdersFrom(2, len(r.schemasToRead())) + `)
+					AND NOT pg_type_is_visible(a.atttypid)
+					AND NOT EXISTS (SELECT 1 FROM pg_depend member WHERE member.classid = 'pg_type'::regclass
+						AND member.objid = a.atttypid AND member.deptype = 'e')`
 }
 
 // readColumnsForSchema reads all columns in a schema in one currentCatalog query and
@@ -1048,7 +1113,11 @@ func (r *Reader) readColumnsForSchema(ctx context.Context, schemaName string) (m
 		` + r.hiddenColumnFilter() + `
 		ORDER BY col.table_name, col.ordinal_position`
 
-	rows, err := r.db.QueryContext(ctx, columnsQuery, schemaName)
+	args := []any{schemaName}
+	if r.caps.Has(capability.PostgresCatalogFunctions) {
+		args = append(args, stringsToAny(r.schemasToRead())...)
+	}
+	rows, err := r.db.QueryContext(ctx, columnsQuery, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query columns: %w", err)
 	}
@@ -1489,7 +1558,10 @@ func (r *Reader) readDomainsForSchema(ctx context.Context, schemaName string) ([
 			t.typname AS domain_name,
 			` + r.domainBaseTypeExpr() + `,
 			t.typnotnull AS not_null,
-			COALESCE(t.typdefault, '') AS default_value,
+			-- typdefault is the text the creating session printed, and the names
+			-- in it have a schema or not as that session's search path said. The
+			-- parsed expression is printed for this session, as a CHECK is.
+			COALESCE(pg_get_expr(t.typdefaultbin, 0), t.typdefault, '') AS default_value,
 			` + r.domainCheckExpr() + `,
 			COALESCE((SELECT c.collname FROM pg_collation c
 				WHERE c.oid = t.typcollation AND c.collname <> 'default'), '') AS collation_name,

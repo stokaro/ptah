@@ -129,6 +129,13 @@ func TestIsQualified(t *testing.T) {
 	}
 }
 
+func TestIsUnqualifiedCurrent(t *testing.T) {
+	c := qt.New(t)
+
+	c.Assert(readscope.IsUnqualifiedCurrent(t.Context()), qt.IsFalse)
+	c.Assert(readscope.IsUnqualifiedCurrent(readscope.UnqualifiedCurrent(t.Context())), qt.IsTrue)
+}
+
 func TestNeeds(t *testing.T) {
 	tests := []struct {
 		name   string

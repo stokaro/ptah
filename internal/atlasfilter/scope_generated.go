@@ -50,31 +50,39 @@ func (s *scopeSelection) projectGenerated(db *schemamodel.Database) (*schemamode
 		_, ok := keptByStruct[field.StructName]
 		return ok
 	})
+	out.Views = keep(db.Views, func(view schemamodel.View) bool {
+		return s.selectedQualifiedName(typeList("view"), view.Name)
+	})
+	out.MaterializedViews = keep(db.MaterializedViews, func(view schemamodel.MaterializedView) bool {
+		return s.selectedQualifiedName(typeList("materialized_view"), view.Name)
+	})
+	// An index rides its table or its materialized view, and a trigger its
+	// table or its view, so both are asked of every kept relation. Asked of the
+	// tables alone, a selection of the whole schema drops the children of its
+	// views from both sides, and a declared one is never created. A constraint
+	// or a policy asks the same question: looked up among the kept tables, one
+	// of an unselected public.users finds a selected app.users by its bare name.
+	relationKept := s.generatedRelationKept(db, out)
 	out.Indexes = keep(db.Indexes, func(index schemamodel.Index) bool {
-		_, ok := generatedIndexTable(keptByStruct, index)
-		return ok
+		return relationKept(index.StructName, index.TableName)
 	})
 	out.Constraints = keep(db.Constraints, func(constraint schemamodel.Constraint) bool {
-		_, ok := generatedConstraintTable(keptByStruct, constraint)
-		return ok
+		return relationKept(constraint.StructName, constraint.Table)
 	})
 	out.Triggers = keepGeneratedTriggers(db.Triggers, func(trigger schemamodel.Trigger) bool {
-		_, ok := generatedObjectTable(keptByStruct, trigger.StructName, trigger.Table)
-		return ok
+		return relationKept(trigger.StructName, trigger.Table)
 	})
 	out.RLSPolicies = keep(db.RLSPolicies, func(policy schemamodel.RLSPolicy) bool {
-		_, ok := generatedObjectTable(keptByStruct, policy.StructName, policy.Table)
-		return ok
+		return relationKept(policy.StructName, policy.Table)
 	})
 	out.RLSEnabledTables = keep(db.RLSEnabledTables, func(table schemamodel.RLSEnabledTable) bool {
-		_, ok := generatedObjectTable(keptByStruct, table.StructName, table.Table)
-		return ok
+		return relationKept(table.StructName, table.Table)
 	})
 	out.ManagedData = keep(db.ManagedData, func(data schemamodel.ManagedData) bool {
-		return generatedTableNameKept(out.Tables, data.Table)
+		return relationKept("", tableref.Canonical(data.Schema, data.Table))
 	})
 
-	s.projectGeneratedTopLevel(db, out, features.roles)
+	s.projectGeneratedTopLevel(db, out, relationKept, features.roles)
 	s.projectGeneratedSupport(db, out)
 	extensionSchemas, err := s.projectExtensions(&out.FeatureObjects, &out.FeatureCoverage)
 	if err != nil {
@@ -89,19 +97,28 @@ func (s *scopeSelection) projectGenerated(db *schemamodel.Database) (*schemamode
 	return out, nil
 }
 
+// generatedRelationKept answers for a child of db, such as an index, a trigger
+// or a grant, whether out holds the table, view or materialized view it belongs
+// to, by the struct and the name the child writes.
+func (s *scopeSelection) generatedRelationKept(db, out *schemamodel.Database) func(structName, name string) bool {
+	declared, held := newGeneratedRelations(db, s.names), newGeneratedRelations(out, s.names)
+	return func(structName, name string) bool {
+		return held.declares(declared.owner(structName, name).table)
+	}
+}
+
 // projectGeneratedTopLevel selects independently includable top-level
-// resources: views, materialized views, functions, sequences, and roles.
-// Views, materialized views, and functions carry their schema in an optional
-// "schema." name prefix. Roles are database-scoped and skip the schema
-// universe. Extensions are projected after support objects, when the selection
-// knows whether a non-extension resource matched.
-func (s *scopeSelection) projectGeneratedTopLevel(db, out *schemamodel.Database, featureRoles []string) {
-	out.Views = keep(db.Views, func(view schemamodel.View) bool {
-		return s.selectedQualifiedName(typeList("view"), view.Name)
-	})
-	out.MaterializedViews = keep(db.MaterializedViews, func(view schemamodel.MaterializedView) bool {
-		return s.selectedQualifiedName(typeList("materialized_view"), view.Name)
-	})
+// resources: functions, sequences, and roles. projectGenerated selects views
+// and materialized views, before the indexes and triggers they own. Functions
+// carry their schema in an optional "schema." name prefix, as views do. Roles
+// are database-scoped and skip the schema universe. Extensions are projected
+// after support objects, when the selection knows whether a non-extension
+// resource matched.
+func (s *scopeSelection) projectGeneratedTopLevel(
+	db, out *schemamodel.Database,
+	relationKept func(structName, name string) bool,
+	featureRoles []string,
+) {
 	out.Functions = keep(db.Functions, func(function schemamodel.Function) bool {
 		return s.selectedQualifiedName(typeList("function"), function.Name)
 	})
@@ -109,17 +126,17 @@ func (s *scopeSelection) projectGeneratedTopLevel(db, out *schemamodel.Database,
 		if s.selected(typeList("sequence"), sequence.Schema, sequence.Name) {
 			return true
 		}
-		return generatedTableNameKept(out.Tables, sequenceOwnerReference(sequence.OwnedBy))
+		return relationKept("", sequenceOwnerReference(sequence.OwnedBy))
 	})
 	columnSequences := s.generatedColumnSequences(db, out)
 	out.Grants = keep(db.Grants, func(grant schemamodel.Grant) bool {
-		return s.generatedGrantSelected(out, columnSequences, grant)
+		return s.generatedGrantSelected(out, relationKept, columnSequences, grant)
 	})
 	out.RevokedGrants = keep(db.RevokedGrants, func(grant schemamodel.Grant) bool {
-		return s.generatedGrantSelected(out, columnSequences, grant)
+		return s.generatedGrantSelected(out, relationKept, columnSequences, grant)
 	})
 	out.DeniedGrants = keep(db.DeniedGrants, func(grant schemamodel.Grant) bool {
-		return s.generatedGrantSelected(out, columnSequences, grant)
+		return s.generatedGrantSelected(out, relationKept, columnSequences, grant)
 	})
 	out.Roles = keep(db.Roles, func(role schemamodel.Role) bool {
 		if s.selectedNames(typeList("role"), role.Name) {
@@ -174,6 +191,7 @@ func enumIdentity(schema, name string) (resolvedSchema, resolvedName string) {
 // --schema.
 func (s *scopeSelection) generatedGrantSelected(
 	out *schemamodel.Database,
+	relationKept func(structName, name string) bool,
 	columnSequences map[tableIdentity]struct{},
 	grant schemamodel.Grant,
 ) bool {
@@ -182,8 +200,7 @@ func (s *scopeSelection) generatedGrantSelected(
 		return s.selectedNames(typeList("role"), grant.Role)
 	case grant.OnTable != "":
 		schema, _ := splitQualified(grant.OnTable)
-		return generatedTableNameKept(out.Tables, grant.OnTable) || generatedViewNameKept(out, grant.OnTable) ||
-			s.grantedRelationSchemaSelected(schema)
+		return relationKept("", grant.OnTable) || s.grantedRelationSchemaSelected(schema)
 	case grant.OnSequence != "":
 		schema, name := splitQualified(grant.OnSequence)
 		return generatedSequenceNameKept(out.Sequences, grant.OnSequence) ||
@@ -262,45 +279,6 @@ func (s *scopeSelection) keepGeneratedSchemas(db, out *schemamodel.Database, sup
 		_, ok := owning[schema.Name]
 		return ok
 	})
-}
-
-// generatedTableNameKept reports whether name refers to one of the kept
-// tables, resolving unqualified references like table annotations do.
-func generatedTableNameKept(tables []schemamodel.Table, name string) bool {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return false
-	}
-	for _, table := range tables {
-		if tableMatchesName(table, name) {
-			return true
-		}
-	}
-	return false
-}
-
-// generatedViewNameKept reports whether name, the target a grant names as a
-// table, is a kept view or materialized view. A privilege names a view as it
-// names a table, and without this the selection keeps the view and drops
-// every grant on it, so a declared one is never planned. A view carries its
-// schema in its name; an unqualified target matches a view's bare name, as
-// [tableMatchesName] matches a table's.
-func generatedViewNameKept(out *schemamodel.Database, name string) bool {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return false
-	}
-	matches := func(spelled string) bool {
-		spelled = strings.TrimSpace(spelled)
-		if spelled == name {
-			return true
-		}
-		_, bare := splitQualified(spelled)
-		ref, ok := tableref.Parse(name)
-		return ok && !ref.Qualified && ref.Name == bare
-	}
-	return slices.ContainsFunc(out.Views, func(view schemamodel.View) bool { return matches(view.Name) }) ||
-		slices.ContainsFunc(out.MaterializedViews, func(view schemamodel.MaterializedView) bool { return matches(view.Name) })
 }
 
 // sequenceOwnerReference resolves an OWNED BY association ("table.column" or

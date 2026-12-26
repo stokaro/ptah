@@ -571,3 +571,32 @@ func TestSynonym_RefKeepsEveryByte(t *testing.T) {
 	c.Assert(synonym.Synonym{Schema: "b ", Name: "s", Target: "dbo.orders"}.Ref().Key(), qt.Not(qt.Equals), plain.Key())
 	c.Assert(plain.Schema.Source, qt.Equals, "b")
 }
+
+// TestDesiredSynonym_WithSchemaRenamed_HappyPath moves the alias and a target
+// of the same database in the renamed schema. A target of another schema,
+// another database or another server is another object, and one without a
+// schema names none.
+func TestDesiredSynonym_WithSchemaRenamed_HappyPath(t *testing.T) {
+	tests := []struct{ name, schema, target, wantSchema, wantTarget string }{
+		{name: "the alias and its target", schema: "b", target: "b.t", wantSchema: "a", wantTarget: "a.t"},
+		{name: "a target of another schema", schema: "b", target: "dbo.t", wantSchema: "a", wantTarget: "dbo.t"},
+		{name: "a target without a schema", schema: "b", target: "t", wantSchema: "a", wantTarget: "t"},
+		{name: "a target of another database", schema: "b", target: "sales.b.t", wantSchema: "a", wantTarget: "sales.b.t"},
+		{name: "a target of another server", schema: "b", target: "remote..b.t", wantSchema: "a", wantTarget: "remote..b.t"},
+		{name: "an alias of another schema", schema: "c", target: "b.t", wantSchema: "c", wantTarget: "a.t"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			declared := &synonym.DesiredSynonym{Synonym: synonym.Synonym{Schema: test.schema, Name: "s", Target: test.target}}
+			want := &synonym.DesiredSynonym{Synonym: synonym.Synonym{Schema: test.wantSchema, Name: "s", Target: test.wantTarget}}
+
+			ref, renamed := declared.WithSchemaRenamed(declared.Ref(), "b", "a")
+
+			c.Assert(ref, qt.DeepEquals, want.Ref())
+			c.Assert(renamed, qt.DeepEquals, schemaext.Value(want))
+			c.Assert(declared.Schema, qt.Equals, test.schema)
+			c.Assert(declared.Target, qt.Equals, test.target)
+		})
+	}
+}

@@ -2,7 +2,6 @@ package compare
 
 import (
 	"cmp"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -21,9 +20,9 @@ import (
 // ServerSchemas records on diff the databases a comparison of a whole MySQL or
 // MariaDB server creates, drops and changes: desired is the desired state,
 // current the read of the server, whose Schemas are the user databases it
-// holds. A database the desired state
-// puts a table or a sequence in is declared, whether or not a schema block
-// names it: a database dropped under the tables the plan creates in it would
+// holds. A database the desired state puts an object in is declared, whether or
+// not a schema block names it, as [schemaprep.ServerDatabases] lists them: a
+// database dropped under the objects the plan creates or keeps in it would
 // take them with it.
 //
 // The pinned community binary v1.3.0 plans the same three, measured on MySQL
@@ -251,34 +250,4 @@ func ServerRoutineCalls(diff *difftypes.SchemaDiff, desired *schemamodel.Databas
 	for i := range diff.ViewsModified {
 		qualify(&diff.ViewsModified[i].Desired)
 	}
-}
-
-// RequireServerDatabases refuses a desired state for a whole MySQL or MariaDB
-// server that holds a table or a sequence naming no database. Compared with a
-// server, such an object is created where the session selected no database,
-// which the server refuses, and the table it stands for in its database is
-// dropped. The pinned community binary v1.3.0 refuses an HCL table without a
-// schema for the same reason, measured on MySQL 8.4.11: `cannot extract
-// schema name for table "t"`.
-func RequireServerDatabases(desired *schemamodel.Database) error {
-	if desired == nil {
-		return nil
-	}
-	for _, table := range desired.Tables {
-		if strings.TrimSpace(table.Schema) == "" {
-			return serverObjectWithoutDatabase("table", table.Name)
-		}
-	}
-	for _, sequence := range desired.Sequences {
-		if strings.TrimSpace(sequence.Schema) == "" {
-			return serverObjectWithoutDatabase("sequence", sequence.Name)
-		}
-	}
-	return nil
-}
-
-func serverObjectWithoutDatabase(kind, name string) error {
-	return fmt.Errorf("the desired %s %q names no database, and a MySQL or MariaDB URL naming no database "+
-		"is compared as a whole server, database by database; declare the database the %s is in, "+
-		"or name a database in the URL", kind, name, kind)
 }

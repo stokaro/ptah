@@ -630,3 +630,37 @@ func TestFingerprint_FollowsTheBindings(t *testing.T) {
 	c.Assert(fingerprint(&mssqlschema.DesiredSecurityPolicy{Predicates: []mssqlschema.Predicate{
 		filter(invoices, "tenant_id"), block(orders, mssqlschema.AfterUpdate, "tenant_id")}, Enabled: &off}), qt.Not(qt.Equals), base)
 }
+
+// TestDesiredSecurityPolicy_WithSchemaRenamed_HappyPath moves the policy, the
+// tables it binds and its predicate functions out of the renamed schema, and
+// leaves what is in another one. A predicate left on b.t would secure a table
+// of another schema and leave a.t open.
+func TestDesiredSecurityPolicy_WithSchemaRenamed_HappyPath(t *testing.T) {
+	in := func(schema, table string) mssqlschema.Predicate {
+		return mssqlschema.Predicate{Type: mssqlschema.Filter, Arguments: []string{"[b]"},
+			Function: mssqlschema.ObjectName{Schema: schema, Name: "f"}, Table: mssqlschema.ObjectName{Schema: table, Name: "t"}}
+	}
+	tests := []struct {
+		name                 string
+		schema, wantSchema   string
+		predicates, wantRead []mssqlschema.Predicate
+	}{
+		{name: "everything in the schema", schema: "b", wantSchema: "a", predicates: []mssqlschema.Predicate{in("b", "b")}, wantRead: []mssqlschema.Predicate{in("a", "a")}},
+		{name: "a function of another schema", schema: "b", wantSchema: "a", predicates: []mssqlschema.Predicate{in("rls", "b")}, wantRead: []mssqlschema.Predicate{in("rls", "a")}},
+		{name: "a policy of another schema", schema: "rls", wantSchema: "rls", predicates: []mssqlschema.Predicate{in("rls", "b"), in("rls", "c")},
+			wantRead: []mssqlschema.Predicate{in("rls", "a"), in("rls", "c")}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			declared := &mssqlschema.DesiredSecurityPolicy{Predicates: test.predicates, Normalized: test.predicates}
+			before := declared.Copy()
+
+			ref, renamed := declared.WithSchemaRenamed(mssqlschema.SecurityPolicyRef(test.schema, "p"), "b", "a")
+
+			c.Assert(ref, qt.DeepEquals, mssqlschema.SecurityPolicyRef(test.wantSchema, "p"))
+			c.Assert(renamed, qt.DeepEquals, schemaext.Value(&mssqlschema.DesiredSecurityPolicy{Predicates: test.wantRead, Normalized: test.wantRead}))
+			c.Assert(declared, qt.DeepEquals, before)
+		})
+	}
+}

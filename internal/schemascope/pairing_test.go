@@ -402,6 +402,9 @@ func TestPairingOf_Exact(t *testing.T) {
 		{name: "a MySQL server that folds names", info: mysqlFolds, want: false},
 		{name: "a MySQL server whose folding no connection read", info: mysqlUnknown, want: false},
 		{name: "SQL Server", info: sqlServer, want: false},
+		{name: "SQLite", info: catalog.ServerInfo{Dialect: platform.SQLite}, want: false},
+		{name: "ClickHouse", info: catalog.ServerInfo{Dialect: platform.ClickHouse}, want: true},
+		{name: "Oracle, whose document spells a name as a statement does", info: catalog.ServerInfo{Dialect: platform.Oracle}, want: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -423,6 +426,35 @@ func TestTarget_Respell(t *testing.T) {
 
 		c.Assert(err, qt.IsNil)
 		c.Assert(got, qt.DeepEquals, salesDocument("Sales"))
+	})
+	t.Run("SQLite, which compares names without regard to case and is not asked", func(t *testing.T) {
+		c := qt.New(t)
+		target := schemascope.Target{Info: catalog.ServerInfo{Dialect: platform.SQLite}, Names: collation{err: errors.New("asked")}}
+
+		got, err := target.Respell(t.Context(), respelledView("V"), viewRead("v"))
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(got, qt.DeepEquals, respelledView("v"))
+	})
+	t.Run("a view only its children spell in another case", func(t *testing.T) {
+		c := qt.New(t)
+		target := schemascope.Target{Info: sqlServer, Names: collation{insensitive: true}}
+		desired := respelledView("V")
+		desired.Views[0].Name = "v"
+
+		got, err := target.Respell(t.Context(), desired, viewRead("v"))
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(got, qt.DeepEquals, respelledView("v"))
+	})
+	t.Run("a view under a case-sensitive collation", func(t *testing.T) {
+		c := qt.New(t)
+		target := schemascope.Target{Info: sqlServer, Names: collation{}}
+
+		got, err := target.Respell(t.Context(), respelledView("V"), viewRead("v"))
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(got, qt.DeepEquals, respelledView("V"))
 	})
 	t.Run("PostgreSQL", func(t *testing.T) {
 		c := qt.New(t)
@@ -460,4 +492,20 @@ func TestReadNames_SpellsARequestAsHeld(t *testing.T) {
 		c.Assert(err, qt.ErrorMatches, `database "Sales" and "sales" differ only in case, .*`)
 		c.Assert(got, qt.IsNil)
 	})
+}
+
+// respelledView is a document with a view, and a trigger, an index and a grant
+// that name it, each spelling it as name.
+func respelledView(name string) *schemamodel.Database {
+	return &schemamodel.Database{
+		Views:    []schemamodel.View{{Name: name, Body: "SELECT 1 AS id"}},
+		Triggers: []schemamodel.Trigger{{Name: "tv", Table: name}},
+		Indexes:  []schemamodel.Index{{Name: "iv", TableName: name}},
+		Grants:   []schemamodel.Grant{{Role: "r", Privileges: []string{"SELECT"}, OnTable: name}},
+	}
+}
+
+// viewRead is a read that found the view name.
+func viewRead(name string) *catalog.Database {
+	return &catalog.Database{Views: []catalog.View{{Name: name}}}
 }

@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/schemaclean"
+	"ptah.run/internal/schemamode"
 )
 
 // atlasSchemaCleanRuntime converts the inspected catalog and scopes the
@@ -45,8 +46,13 @@ type atlasSchemaCleanOptions struct {
 	// includeSource names the project file that set include; empty for a flag.
 	includeSource string
 	exclude       []string
+	// excludeSources names where the run read each exclude selector.
+	excludeSources atlasfilter.ExcludeSources
 	// schemas is the selected env's `schemas`; see [atlasSchemaCleanList].
 	schemas atlasSchemaCleanList
+	// undecided are the schema.mode settings the selected env leaves absent
+	// that a drop needs stated; see [schemamode.RefuseCleanup].
+	undecided []projectconfig.SchemaModeSetting
 }
 
 // scoped reports whether a selector narrowed the cleanup plan. A scoped run
@@ -140,7 +146,6 @@ func runAtlasSchemaClean(
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	var excludeSources atlasfilter.ExcludeSources
 	if loaded {
 		opts.url = dbcli.EffectiveString(
 			cmd,
@@ -155,7 +160,7 @@ func runAtlasSchemaClean(
 		// the destructive one too. Ignoring it here is the dangerous direction:
 		// an operator who excluded a table from their schema workflow would
 		// still watch this command drop it.
-		opts.exclude, excludeSources = effectiveAtlasExclude(cmd, opts.exclude, projectCfg)
+		opts.exclude, opts.excludeSources = effectiveAtlasExclude(cmd, opts.exclude, projectCfg)
 		// The env's include limits the destructive verb to the objects the env
 		// manages, as it limits the others.
 		opts.include, opts.includeSource, err = effectiveAtlasInclude(cmd, opts.include, projectCfg)
@@ -169,6 +174,7 @@ func runAtlasSchemaClean(
 			return cmdutil.Fail(cmd, err)
 		}
 		opts.schemas = atlasSchemaCleanList{names: names, origin: atlasEnvOrigin(projectCfg), env: projectCfg.EnvName}
+		opts.undecided = projectCfg.Schema.Mode.UndecidedSchemaObjects()
 	}
 	if policy.IsStrictCE() && formatOutput {
 		return failAtlasStrictCompatGate(cmd, "ptah-compat schema clean --format")
@@ -229,7 +235,10 @@ func runAtlasSchemaClean(
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	if err := unmatchedPolicy.handle(cmd.ErrOrStderr(), unmatched, excludeSources); err != nil {
+	if err := unmatchedPolicy.handle(cmd.ErrOrStderr(), unmatched, opts.excludeSources); err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	if err := schemamode.RefuseCleanup(opts.undecided, atlasSchemaCleanedObjects(plan)); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 	// A dry run is refused too: the refusal lists what the cleanup would
@@ -333,6 +342,7 @@ func narrowAtlasSchemaCleanPlan(
 		Include:               opts.include,
 		IncludeSource:         opts.includeSource,
 		Exclude:               opts.exclude,
+		ExcludeSources:        opts.excludeSources,
 		DefaultSchema:         conn.Info().Schema,
 		RealmRelativePatterns: atlasschema.ConnectionIsRealmScoped(conn.Info()),
 		Selections:            opts.runtime.Selections(),
