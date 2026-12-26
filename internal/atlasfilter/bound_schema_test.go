@@ -1,6 +1,7 @@
 package atlasfilter_test
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -45,148 +46,209 @@ func keptTableNames(db *catalog.Database) string {
 	return strings.Join(names, ",")
 }
 
-// boundSchemaRow is one selector on a connection to the database users, with the
-// tables of each side and the ones that stay.
+// boundSchemaRow is one selector on a connection to the schema shop_test, with
+// the tables of each side and the ones that stay.
 type boundSchemaRow struct {
 	name                       string
 	selector                   string
 	declared, read             []string
 	wantDeclared, wantRead     string
+	wantSchemas                int
 	folding                    catalog.NameFolding
 	everySchema, realmRelative bool
 }
 
-var boundSchemaRows = []boundSchemaRow{
-	{
-		name: "a table on both sides", selector: "users",
-		declared: []string{"users", "b"}, read: []string{"users", "b", "c"},
-		wantDeclared: "b", wantRead: "b,c",
-	},
-	{
-		name: "a table to create", selector: "users",
-		declared: []string{"users", "b"}, read: []string{"b", "c"},
-		wantDeclared: "b", wantRead: "b,c",
-	},
-	{
-		name: "a table to drop", selector: "users",
-		declared: []string{"b"}, read: []string{"users", "b", "c"},
-		wantDeclared: "b", wantRead: "b,c",
-	},
-	{
-		name: "a glob, which meets the qualified name of every table", selector: "u*",
-		declared: []string{"b"}, read: []string{"units", "b", "c"},
-		wantDeclared: "", wantRead: "",
-	},
-	{
-		name: "no such table", selector: "users",
-		declared: []string{"a"}, read: []string{"b"},
-		wantDeclared: "", wantRead: "",
-	},
-	{
-		name: "the schema by type", selector: "users[type=schema]",
-		declared: []string{"users", "b"}, read: []string{"users", "b", "c"},
-		wantDeclared: "", wantRead: "",
-	},
-	{
-		name: "names the server folds", selector: "Users", folding: catalog.NameFoldingFolds,
-		declared: []string{"users", "b"}, read: []string{"users", "b", "c"},
-		wantDeclared: "b", wantRead: "b,c",
-	},
-	{
-		name: "a connection to every schema", selector: "users", everySchema: true,
-		declared: []string{"users", "b"}, read: []string{"b", "c"},
-		wantDeclared: "", wantRead: "",
-	},
-	{
-		name: "patterns that count from the realm", selector: "users", realmRelative: true,
-		declared: []string{"users", "b"}, read: []string{"b", "c"},
-		wantDeclared: "", wantRead: "",
-	},
-}
-
-// TestExclusion_DecideBoundSchema gives both sides of a comparison one meaning
-// of a selector that is the name of the connected schema. Decided by each side
-// alone, the side without the table would lose everything it holds.
-func TestExclusion_DecideBoundSchema(t *testing.T) {
-	for _, test := range boundSchemaRows {
+// TestExclude_NamesTheBoundSchema_HappyPath filters both sides of a comparison
+// by a selector that matches the name of the connected schema. The two sides
+// hold different tables, and the selector has to mean the same on each.
+func TestExclude_NamesTheBoundSchema_HappyPath(t *testing.T) {
+	for _, test := range []boundSchemaRow{
+		{name: "the name", selector: "shop_test", declared: []string{"a"}, read: []string{"b"}},
+		{name: "the name by type", selector: "shop_test[type=schema]", declared: []string{"a", "shop_test"}, read: []string{"b"}},
+		{name: "a glob by type", selector: "*_test[type=schema]", declared: []string{"a"}, read: []string{"b"}},
+		{name: "everything", selector: "*", declared: []string{"a"}, read: []string{"b"}},
+		{name: "both types", selector: "shop_test[type=schema|table]", declared: []string{"a", "shop_test"}, read: []string{"b"}},
+		{name: "a glob over every qualified name", selector: "shop*", declared: []string{"a"}, read: []string{"b"}, wantSchemas: 1},
+		{
+			name: "a glob over tables", selector: "*_test", declared: []string{"a", "load_test"}, read: []string{"b", "unit_test"},
+			wantDeclared: "a", wantRead: "b", wantSchemas: 1,
+		},
+		{
+			name: "the table by type", selector: "shop_test[type=table]", declared: []string{"a", "shop_test"}, read: []string{"b"},
+			wantDeclared: "a", wantRead: "b", wantSchemas: 1,
+		},
+		{name: "a name the server folds", selector: "SHOP_test", folding: catalog.NameFoldingFolds, declared: []string{"a"}, read: []string{"b"}},
+		{name: "a glob on a connection to every schema", selector: "*_test", everySchema: true, declared: []string{"a"}, read: []string{"b"}},
+		{name: "a glob that counts from the realm", selector: "*_test", realmRelative: true, declared: []string{"a"}, read: []string{"b"}},
+		{name: "a table on a connection to every schema", selector: "shop_test", everySchema: true, declared: []string{"a", "shop_test"}, read: []string{"b"}},
+	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			exclusion, err := atlasfilter.NewExclusion(builtintest.Runtime(), []string{test.selector})
 			c.Assert(err, qt.IsNil)
-			declared, read := declaredNamed(test.declared...), readNamed(test.read...)
 			naming := atlasfilter.Naming{
-				DefaultSchema: "users", Dialect: "mysql", NameFolding: test.folding,
+				DefaultSchema: "shop_test", Dialect: "mysql", NameFolding: test.folding,
 				EverySchema: test.everySchema, RealmRelative: test.realmRelative,
 			}
 
-			naming.BoundSchema, err = exclusion.DecideBoundSchema(naming, declared, read)
+			read := readNamed(test.read...)
+			read.Schemas = []catalog.Schema{{Name: "shop_test"}}
 
-			c.Assert(err, qt.IsNil)
-			keptDeclared, _, err := exclusion.Desired(declared, naming)
+			keptDeclared, _, err := exclusion.Desired(declaredNamed(test.declared...), naming)
 			c.Assert(err, qt.IsNil)
 			keptRead, _, err := exclusion.Observed(read, naming)
 			c.Assert(err, qt.IsNil)
+
 			c.Assert(keptDeclaredNames(keptDeclared), qt.Equals, test.wantDeclared)
 			c.Assert(keptTableNames(keptRead), qt.Equals, test.wantRead)
+			c.Assert(keptRead.Schemas, qt.HasLen, test.wantSchemas)
 		})
 	}
 }
 
-// TestScope_DecideBoundSchema is the same decision for a caller with a scope.
-func TestScope_DecideBoundSchema(t *testing.T) {
+// TestExclude_ReportsAGlobThatMeetsTheBoundSchemaAlone names no object of the
+// schema, though the schema, its owner and a grant on it have a matching name.
+func TestExclude_ReportsAGlobThatMeetsTheBoundSchemaAlone(t *testing.T) {
+	for _, kind := range []string{"SCHEMA", "DATABASE"} {
+		t.Run(kind, func(t *testing.T) {
+			c := qt.New(t)
+			scope := atlasfilter.Scope{
+				Selections: selectext.None(), Exclude: []string{"*_test"}, DefaultSchema: "shop_test", Dialect: "postgres",
+			}
+			read := &catalog.Database{
+				Schemas:      []catalog.Schema{{Name: "shop_test"}},
+				Tables:       []catalog.Table{{Name: "b"}},
+				ObjectOwners: []catalog.ObjectOwner{{Kind: "schema", Name: "shop_test", Owner: "app"}},
+				Grants:       []catalog.Grant{{Role: "app", Privilege: "USAGE", ObjectType: kind, ObjectName: "shop_test"}},
+			}
+			declared := declaredNamed("b")
+			declared.Grants = []schemamodel.Grant{{Role: "app", Privileges: []string{"USAGE"}, OnSchema: "shop_test"}}
+
+			keptRead, readReport, err := atlasfilter.ExcludeDatabaseScopeReport(read, scope)
+			c.Assert(err, qt.IsNil)
+			keptDeclared, declaredReport, err := atlasfilter.ExcludeGeneratedScopeReport(declared, scope)
+			c.Assert(err, qt.IsNil)
+
+			c.Assert(atlasfilter.UnmatchedAcrossStates(readReport, declaredReport), qt.DeepEquals, []string{"*_test"})
+			c.Assert(keptRead.Grants, qt.HasLen, 1)
+			c.Assert(keptRead.ObjectOwners, qt.HasLen, 1)
+			c.Assert(keptDeclared.Grants, qt.HasLen, 1)
+		})
+	}
+}
+
+// TestExclude_KnowsTheBoundSchemaByAFoldedName reads the connected database under
+// another spelling of its name, on a server that folds names. A glob that means
+// tables does not turn to that spelling as to another schema.
+func TestExclude_KnowsTheBoundSchemaByAFoldedName(t *testing.T) {
+	c := qt.New(t)
+	read := &catalog.Database{Tables: []catalog.Table{{Schema: "shop_test", Name: "b"}, {Schema: "shop_test", Name: "unit_test"}}}
+
+	got, _, err := atlasfilter.ExcludeDatabaseScopeReport(read, atlasfilter.Scope{
+		Selections: selectext.None(), Exclude: []string{"*_test"}, DefaultSchema: "Shop_Test", Dialect: "mysql", NameFolding: catalog.NameFoldingFolds,
+	})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(keptTableNames(got), qt.Equals, "shop_test.b")
+}
+
+// TestExclude_NamesTheBoundSchema_FailurePath refuses a selector that names the
+// connected schema and an object in it, whichever side has the object.
+func TestExclude_NamesTheBoundSchema_FailurePath(t *testing.T) {
 	for _, test := range []struct {
-		name           string
-		declared, read []string
+		name     string
+		selector string
+		folding  catalog.NameFolding
+		read     *catalog.Database
+		kind     string
 	}{
-		{name: "a table to create", declared: []string{"users", "b"}, read: []string{"b", "c"}},
-		{name: "a table to drop", declared: []string{"b"}, read: []string{"users", "b", "c"}},
+		{name: "a table", selector: "users", read: readNamed("users", "b"), kind: "table"},
+		{name: "a table with its schema", selector: "users", read: &catalog.Database{Tables: []catalog.Table{{Schema: "users", Name: "users"}}}, kind: "table"},
+		{name: "a view", selector: "users", read: &catalog.Database{Views: []catalog.View{{Name: "users"}}}, kind: "view"},
+		{
+			name: "a materialized view", selector: "users", kind: "materialized_view",
+			read: &catalog.Database{MatViews: []catalog.MaterializedView{{Schema: "users", Name: "users"}}},
+		},
+		{name: "a name the server folds", selector: "Users", folding: catalog.NameFoldingFolds, read: readNamed("users"), kind: "table"},
+		{name: "the second name of the schema", selector: "app", read: readNamed("app"), kind: "table"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			declared, read := declaredNamed(test.declared...), readNamed(test.read...)
-			scope := atlasfilter.Scope{Selections: selectext.None(), Exclude: []string{"users"}, DefaultSchema: "users", Dialect: "mysql"}
+			exclusion, err := atlasfilter.NewExclusion(builtintest.Runtime(), []string{test.selector})
+			c.Assert(err, qt.IsNil)
 
-			decided, err := scope.DecideBoundSchema([]*schemamodel.Database{declared, nil}, []*catalog.Database{nil, read})
+			_, _, err = exclusion.Observed(test.read, atlasfilter.Naming{
+				DefaultSchema: "users", OtherNames: []string{"users", "app"}, Dialect: "mysql", NameFolding: test.folding,
+			})
 
-			c.Assert(err, qt.IsNil)
-			scope.BoundSchema = decided
-			keptDeclared, _, err := atlasfilter.ExcludeGeneratedScopeReport(declared, scope)
-			c.Assert(err, qt.IsNil)
-			keptRead, _, err := atlasfilter.ExcludeDatabaseScopeReport(read, scope)
-			c.Assert(err, qt.IsNil)
-			c.Assert(keptDeclaredNames(keptDeclared), qt.Equals, "b")
-			c.Assert(keptTableNames(keptRead), qt.Equals, "b,c")
+			var ambiguous *atlasfilter.AmbiguousExcludeError
+			c.Assert(err, qt.ErrorAs, &ambiguous)
+			c.Assert(*ambiguous, qt.Equals, atlasfilter.AmbiguousExcludeError{Selector: test.selector, Kind: test.kind})
 		})
 	}
 }
 
-// TestExcludeOfATableNamedAsTheSchema_OnAServerThatFoldsNames reads the
-// connected database under another spelling of its name. It is still the schema
-// of the connection, so the selector names the table.
-func TestExcludeOfATableNamedAsTheSchema_OnAServerThatFoldsNames(t *testing.T) {
-	c := qt.New(t)
-	read := &catalog.Database{Tables: []catalog.Table{{Schema: "users", Name: "users"}, {Schema: "users", Name: "b"}}}
+// TestExcludeDeclared_NamesTheBoundSchema_FailurePath is the refusal for the
+// objects of a declaration, which spells a schema in the name of a view.
+func TestExcludeDeclared_NamesTheBoundSchema_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		dialect  string
+		selector string
+		declared *schemamodel.Database
+		want     string
+	}{
+		{
+			name: "a bare name the catalog stores in capitals", dialect: "oracle", selector: "USERS", declared: declaredNamed("users"),
+			want: `the exclude selector "USERS" names the schema of the connection and a table in it: write "USERS[type=schema]" or "USERS[type=table]"`,
+		},
+		{
+			name: "a table", dialect: "postgres", selector: "users", declared: declaredNamed("users", "b"),
+			want: `the exclude selector "users" names the schema of the connection and a table in it: write "users[type=schema]" or "users[type=table]"`,
+		},
+		{
+			name: "a view", dialect: "postgres", selector: "users", declared: &schemamodel.Database{Views: []schemamodel.View{{Name: "users.users", Body: "SELECT 1"}}},
+			want: `the exclude selector "users" names the schema of the connection and a view in it: write "users[type=schema]" or "users[type=view]"`,
+		},
+		{
+			name: "a materialized view", dialect: "postgres", selector: "users", declared: &schemamodel.Database{MaterializedViews: []schemamodel.MaterializedView{{Name: "users", Body: "SELECT 1"}}},
+			want: `the exclude selector "users" names the schema of the connection and a materialized view in it: ` +
+				`write "users[type=schema]" or "users[type=materialized_view]"`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
 
-	got, _, err := atlasfilter.ExcludeDatabaseScopeReport(read, atlasfilter.Scope{
-		Selections: selectext.None(), Exclude: []string{"users"}, DefaultSchema: "Users", Dialect: "mysql", NameFolding: catalog.NameFoldingFolds,
-	})
+			_, _, err := atlasfilter.ExcludeGeneratedScopeReport(test.declared, atlasfilter.Scope{
+				Selections: selectext.None(), Exclude: []string{test.selector}, DefaultSchema: test.selector, Dialect: test.dialect,
+			})
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(keptTableNames(got), qt.Equals, "users.b")
+			c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(test.want))
+		})
+	}
 }
 
-// TestScopeDatabase_KeepsTheMeaningOfASelectorPastTheInclusion includes one table
-// and excludes another that has the name of the database. The inclusion takes
-// the excluded table out first, and its selector must not turn to the database.
-func TestScopeDatabase_KeepsTheMeaningOfASelectorPastTheInclusion(t *testing.T) {
+// TestExclude_NamesTheBoundSchemaBesideOtherObjectsOfItsName leaves the schema
+// out where only its owner, a grant, a role or an extension has its name, or a
+// table of another schema.
+func TestExclude_NamesTheBoundSchemaBesideOtherObjectsOfItsName(t *testing.T) {
 	c := qt.New(t)
+	read := withReadExtensions(&catalog.Database{
+		Schemas:      []catalog.Schema{{Name: "hstore"}},
+		Tables:       []catalog.Table{{Name: "keepme"}, {Schema: "other", Name: "hstore"}},
+		Roles:        []catalog.Role{{Name: "hstore"}},
+		ObjectOwners: []catalog.ObjectOwner{{Kind: "schema", Name: "hstore", Owner: "app"}},
+		Grants:       []catalog.Grant{{Role: "app", Privilege: "USAGE", ObjectType: "SCHEMA", ObjectName: "hstore"}},
+	}, installed{schema: "hstore", name: "hstore", version: "1.8"})
 
-	got, err := atlasfilter.ScopeDatabase(readNamed("users", "b", "c"), atlasfilter.Scope{
-		Selections: ownerSelections(), Include: []string{"b"}, Exclude: []string{"users"}, DefaultSchema: "users", Dialect: "mysql",
+	got, _, err := atlasfilter.ExcludeDatabaseScopeReport(read, atlasfilter.Scope{
+		Selections: ownerSelections(), Exclude: []string{"hstore"}, DefaultSchema: "hstore", Dialect: "postgres",
 	})
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(keptTableNames(got), qt.Equals, "b")
+	c.Assert(keptTableNames(got), qt.Equals, "")
+	c.Assert(got.Schemas, qt.HasLen, 0)
+	c.Assert(got.Grants, qt.HasLen, 0)
 }
 
 // TestExcludeSchemaThatOneSideDoesNotList filters the objects of a schema that
@@ -296,22 +358,4 @@ func TestExcludeDeclaredExtensionWithTheInstalledOne(t *testing.T) {
 			c.Assert(strings.Join(readExtensions(keptRead), ","), qt.Equals, test.wantRead)
 		})
 	}
-}
-
-// TestUnreadViewsKept_AsksTheWholeReadWhatASelectorNames excludes dbo from a
-// database that holds a table dbo. The view without a definition stays, though
-// no view has the name.
-func TestUnreadViewsKept_AsksTheWholeReadWhatASelectorNames(t *testing.T) {
-	c := qt.New(t)
-	read := &catalog.Database{
-		Tables:      []catalog.Table{{Schema: "dbo", Name: "dbo"}},
-		UnreadViews: []catalog.UnreadView{{Schema: "dbo", Name: "secret"}},
-	}
-
-	got, err := atlasfilter.UnreadViewsKept(read, atlasfilter.Scope{
-		Selections: ownerSelections(), Exclude: []string{"dbo"}, DefaultSchema: "dbo", Dialect: "sqlserver",
-	})
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(unreadViewNames(got), qt.DeepEquals, []string{"dbo.secret"})
 }

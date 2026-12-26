@@ -69,8 +69,6 @@ type States struct {
 	Current *catalog.Database
 	// Schemas are the schemas the database was read at.
 	Schemas []string
-	// BoundSchema is the decision both states were filtered under.
-	BoundSchema atlasfilter.BoundSchema
 }
 
 // Read reads the database conn is connected to and returns it beside desired
@@ -141,10 +139,6 @@ func Read(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schem
 	// which only the read can say; the first pass decided which schemas to
 	// read.
 	naming.LiveKeys = atlasfilter.KeysOf(current)
-	naming.BoundSchema, err = exclusion.DecideBoundSchema(naming, declared, current)
-	if err != nil {
-		return States{}, fmt.Errorf("apply exclude selectors: %w", err)
-	}
 	desired, desiredReport, err := exclusion.Desired(declared, naming)
 	if err != nil {
 		return States{}, fmt.Errorf("apply exclude selectors to the desired schema: %w", err)
@@ -163,5 +157,5 @@ func Read(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schem
 	if err != nil {
 		return States{}, err
 	}
-	return States{Desired: desired, Current: current, Schemas: schemas, BoundSchema: naming.BoundSchema}, nil
+	return States{Desired: desired, Current: current, Schemas: schemas}, nil
 }

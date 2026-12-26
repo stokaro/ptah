@@ -119,9 +119,6 @@ type Naming struct {
 	EverySchema bool
 	// OtherNames are further names of the schema DefaultSchema names.
 	OtherNames []string
-	// BoundSchema is [Scope.BoundSchema] for a caller that holds no Scope. A
-	// comparison decides it with [Exclusion.DecideBoundSchema].
-	BoundSchema BoundSchema
 }
 
 // ConnectionNaming is the Naming of a state read over the connection info
@@ -164,7 +161,7 @@ func (e Exclusion) Desired(db *schemamodel.Database, naming Naming) (*schemamode
 		return db, ExcludeReport{}, nil
 	}
 	return excludeGenerated(e.selections, db, e.patterns, naming.DefaultSchema,
-		generatedTarget{patternScope: naming.patternScope(), dialect: naming.Dialect, nameFolding: naming.NameFolding, bound: naming.bound()}, naming.LiveKeys, featureselect.Bindings{})
+		generatedTarget{patternScope: naming.patternScope(), dialect: naming.Dialect, nameFolding: naming.NameFolding, bound: naming.boundSchema()}, naming.LiveKeys, featureselect.Bindings{})
 }
 
 // Observed returns a copy of db without the objects the selectors name, as
@@ -173,7 +170,7 @@ func (e Exclusion) Observed(db *catalog.Database, naming Naming) (*catalog.Datab
 	if !e.Excludes() {
 		return db, ExcludeReport{}, nil
 	}
-	target := databaseTarget{dialect: naming.Dialect, nameFolding: naming.NameFolding, bound: naming.bound()}
+	target := databaseTarget{dialect: naming.Dialect, nameFolding: naming.NameFolding, bound: naming.boundSchema()}
 	if e.comparison != nil && naming.Dialect != "" {
 		rules, err := e.comparison.ComparisonRules(naming.Dialect)
 		if err != nil {

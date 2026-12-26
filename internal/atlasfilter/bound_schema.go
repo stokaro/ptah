@@ -1,8 +1,9 @@
 package atlasfilter
 
 import (
-	"context"
+	"fmt"
 	"slices"
+	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/identifier"
@@ -10,172 +11,125 @@ import (
 	"ptah.run/internal/mysqlname"
 )
 
-// BoundSchema says which exclude selectors are the name of the schema the
-// connection is bound to, on a run whose URL names one.
+// boundSchema is the names of the schema a connection is bound to, on a run
+// whose URL names one. It is empty on a run that covers every schema.
 //
-// There a selector names what is in the schema: in a database called users,
-// `users` is the table users, as in the community binary. A selector that names
-// nothing in the schema and is its name leaves out all of it, so that
-// `--exclude app` for the database app plans nothing. `app[type=schema]` always
-// means the schema, and has no part in this.
+// On such a run an exclude selector names what is in the schema. Three selectors
+// name the schema itself, with all it holds: one with the type schema, a literal
+// one that is the schema's name, and `*`. Another pattern that happens to match
+// the name does not: `*_test` means tables, also in the database shop_test.
 //
-// Which of the two a selector means depends on both sides of a comparison: a
-// table that only the document declares is a table to create, and the database
-// must not lose everything it holds because it has no such table yet. So a
-// caller that compares decides once, with [Scope.DecideBoundSchema] or
-// [Exclusion.DecideBoundSchema]. The zero value is undecided, and a projection
-// then decides by the one state it filters.
-type BoundSchema struct {
-	decided   bool
-	selectors []string
-}
+// The meaning depends on the selector and the connection alone. Each side of a
+// comparison is filtered by itself, and a plan is checked again when it is
+// applied, so a meaning that followed from the objects at hand would change from
+// one to the other. A literal selector that names an object of the schema too is
+// refused for that reason; see [AmbiguousExcludeError].
+type boundSchema []string
 
-// Equal reports whether b and other are the same decision.
-func (b BoundSchema) Equal(other BoundSchema) bool {
-	return b.decided == other.decided && slices.Equal(b.selectors, other.selectors)
-}
-
-type boundSchemaKey struct{}
-
-// WithBoundSchema returns a context carrying decision, for the check of a plan
-// that was made under it. The check sees the desired state without the excluded
-// objects, so it cannot tell that a selector named one of them. An undecided
-// value returns ctx.
-func WithBoundSchema(ctx context.Context, decision BoundSchema) context.Context {
-	if !decision.decided {
-		return ctx
+// boundSchema returns the schema the connection is bound to.
+func (n Naming) boundSchema() boundSchema {
+	if n.RealmRelative || n.EverySchema || n.DefaultSchema == "" {
+		return nil
 	}
-	return context.WithValue(ctx, boundSchemaKey{}, decision)
+	return append(boundSchema{n.DefaultSchema}, n.OtherNames...)
 }
 
-// BoundSchemaOf returns the decision ctx carries, or the undecided zero value.
-func BoundSchemaOf(ctx context.Context) BoundSchema {
-	decision, _ := ctx.Value(boundSchemaKey{}).(BoundSchema)
-	return decision
+func (s Scope) boundSchema() boundSchema {
+	return Naming{DefaultSchema: s.DefaultSchema, RealmRelative: s.RealmRelativePatterns}.boundSchema()
 }
 
-// boundRun is the schema the connection of a run is bound to: its names, none
-// on a run that covers every schema, and the decision about the selectors.
-type boundRun struct {
-	names    []string
-	decision BoundSchema
-}
-
-// decide returns b decided. Each of excluders filters one state of the run,
-// under the decision that no selector is the name of the schema, and a selector
-// that names an object there keeps that meaning. filters are the parsed
-// selectors, and fold the case the target stores a bare name in.
-func (b boundRun) decide(
-	filters []resourcePattern,
-	fold identifier.Fold,
-	excluders ...func(boundRun) (ExcludeReport, error),
-) (boundRun, error) {
-	if b.decision.decided {
-		return b, nil
-	}
-	var selectors []string
-	for _, pattern := range filters {
-		stored := pattern
-		stored.glob = fold.Apply(pattern.glob)
-		if len(pattern.types) == 0 && slices.ContainsFunc(b.names, func(name string) bool {
-			names := schemaNameCandidates(name)
-			return pattern.matches("schema", names...) || stored.matches("schema", names...)
-		}) {
-			selectors = append(selectors, pattern.raw)
-		}
-	}
-	b.decision = BoundSchema{decided: true}
-	for _, exclude := range excluders {
-		if len(selectors) == 0 {
-			break
-		}
-		report, err := exclude(b)
-		if err != nil {
-			return boundRun{}, err
-		}
-		selectors = slices.DeleteFunc(selectors, func(selector string) bool {
-			return !slices.Contains(report.Unmatched, selector)
-		})
-	}
-	b.decision.selectors = selectors
-	return b, nil
-}
-
-// has reports whether name is a name of the bound schema, as the target reads
-// names; see [resourcePattern.folded].
-func (b boundRun) has(name string, folded bool) bool {
-	return slices.ContainsFunc(b.names, func(bound string) bool {
+// has reports whether name is a name of the schema, as the target reads names;
+// see [resourcePattern.folded].
+func (b boundSchema) has(name string, folded bool) bool {
+	return slices.ContainsFunc(b, func(bound string) bool {
 		return bound == name || folded && mysqlname.Lowered(bound) == mysqlname.Lowered(name)
 	})
 }
 
-// DecideBoundSchema decides for the states of one comparison, each given as the
-// declaration or the read that is filtered under s; see [BoundSchema].
-func (s Scope) DecideBoundSchema(declared []*schemamodel.Database, read []*catalog.Database) (BoundSchema, error) {
-	filters, err := parsePatterns(s.Exclude, resolvedDepthScope(s.patternScopeSchema()), vocabulary{selections: s.Selections})
-	if err != nil {
-		// The projection refuses the selector and names the state it filters.
-		return BoundSchema{}, nil
-	}
-	foldPatterns(filters, s.NameFolding)
-	excluders := make([]func(boundRun) (ExcludeReport, error), 0, len(declared)+len(read))
-	for _, db := range declared {
-		excluders = append(excluders, func(bound boundRun) (ExcludeReport, error) {
-			_, report, err := ExcludeGeneratedScopeReport(db, s.withBoundSchema(bound.decision))
-			return report, err
-		})
-	}
-	for _, db := range read {
-		excluders = append(excluders, func(bound boundRun) (ExcludeReport, error) {
-			_, report, err := ExcludeDatabaseScopeReport(db, s.withBoundSchema(bound.decision))
-			return report, err
-		})
-	}
-	bound, err := s.bound().decide(filters, s.fold(), excluders...)
-	return bound.decision, err
+// canNameBoundSchema reports whether the pattern names the bound schema where it
+// matches its name; see [boundSchema].
+func (p resourcePattern) canNameBoundSchema() bool {
+	return len(p.types) > 0 || p.literal() || strings.Trim(p.glob, "*") == ""
 }
 
-func (s Scope) withBoundSchema(decision BoundSchema) Scope {
-	s.BoundSchema = decision
-	return s
+// literal reports whether the glob matches one name only.
+func (p resourcePattern) literal() bool { return !strings.ContainsAny(p.glob, `*?[\`) }
+
+// AmbiguousExcludeError refuses an exclude selector that is the name of the
+// connected schema and of an object in it. The community binary reads it as the
+// object. Read as the schema, it leaves out everything and the run reports a
+// synced schema. Read as the object where only one side of a comparison has it,
+// it leaves the other side whole and plans to drop what the user excluded.
+type AmbiguousExcludeError struct {
+	// Selector is the selector as written.
+	Selector string
+	// Kind is the type of the object, as a selector spells it.
+	Kind string
 }
 
-func (s Scope) bound() boundRun {
-	return Naming{DefaultSchema: s.DefaultSchema, RealmRelative: s.RealmRelativePatterns, BoundSchema: s.BoundSchema}.bound()
+func (e *AmbiguousExcludeError) Error() string {
+	return fmt.Sprintf("the exclude selector %q names the schema of the connection and a %s in it: write %q or %q",
+		e.Selector, strings.ReplaceAll(e.Kind, "_", " "), e.Selector+"[type=schema]", e.Selector+"[type="+e.Kind+"]")
 }
 
-// DecideBoundSchema is [Scope.DecideBoundSchema] for the declaration and the
-// read that e filters as naming says. A nil state decides nothing.
-func (e Exclusion) DecideBoundSchema(naming Naming, declared *schemamodel.Database, read *catalog.Database) (BoundSchema, error) {
-	if !e.Excludes() {
-		return BoundSchema{}, nil
-	}
-	filters, err := parsePatterns(e.patterns, resolvedDepthScope(naming.patternScope()), vocabulary{selections: e.selections})
-	if err != nil {
-		// The projection refuses the selector and names the state it filters.
-		return BoundSchema{}, nil
-	}
-	foldPatterns(filters, naming.NameFolding)
-	bound, err := naming.bound().decide(filters, unquotedFold(naming.Dialect),
-		func(bound boundRun) (ExcludeReport, error) {
-			naming.BoundSchema = bound.decision
-			_, report, err := e.Desired(declared, naming)
-			return report, err
-		},
-		func(bound boundRun) (ExcludeReport, error) {
-			naming.BoundSchema = bound.decision
-			_, report, err := e.Observed(read, naming)
-			return report, err
-		},
-	)
-	return bound.decision, err
+// relationName is one table or view of a state, for [boundSchema.refuse].
+type relationName struct {
+	kind, schema, name string
 }
 
-// bound is the schema the connection is bound to.
-func (n Naming) bound() boundRun {
-	bound := boundRun{decision: n.BoundSchema}
-	if !n.RealmRelative && !n.EverySchema && n.DefaultSchema != "" {
-		bound.names = append([]string{n.DefaultSchema}, n.OtherNames...)
+// refuse returns an [*AmbiguousExcludeError] for a selector of filters that names
+// both the schema and one of relations in it.
+func (b boundSchema) refuse(filters []resourcePattern, relations []relationName) error {
+	for _, pattern := range filters {
+		if len(pattern.types) > 0 || !pattern.literal() || !slices.ContainsFunc(b, func(name string) bool {
+			return pattern.matches("schema", schemaNameCandidates(name)...)
+		}) {
+			continue
+		}
+		for _, relation := range relations {
+			if (relation.schema == "" || b.has(relation.schema, pattern.folded)) && pattern.matches(relation.kind, relation.name) {
+				return &AmbiguousExcludeError{Selector: pattern.raw, Kind: relation.kind}
+			}
+		}
 	}
-	return bound
+	return nil
+}
+
+// readRelations lists the tables and views of a read.
+func readRelations(db *catalog.Database) []relationName {
+	relations := make([]relationName, 0, len(db.Tables)+len(db.Views)+len(db.MatViews))
+	for _, table := range db.Tables {
+		relations = append(relations, relationName{kind: "table", schema: table.Schema, name: table.Name})
+	}
+	for _, view := range db.Views {
+		relations = append(relations, relationName{kind: "view", schema: view.Schema, name: view.Name})
+	}
+	for _, view := range db.MatViews {
+		relations = append(relations, relationName{kind: "materialized_view", schema: view.Schema, name: view.Name})
+	}
+	return relations
+}
+
+// declaredRelations is [readRelations] for a declared state, whose names are
+// spelled as a statement on a target that folds a bare name to fold.
+func declaredRelations(db *schemamodel.Database, fold identifier.Fold) []relationName {
+	relations := make([]relationName, 0, len(db.Tables)+len(db.Views)+len(db.MaterializedViews))
+	add := func(kind, schema, name string) {
+		if fold != "" {
+			schema, name = storedSpelling(schema, fold), storedSpelling(name, fold)
+		}
+		relations = append(relations, relationName{kind: kind, schema: schema, name: name})
+	}
+	for _, table := range db.Tables {
+		add("table", table.Schema, table.Name)
+	}
+	for _, view := range db.Views {
+		schema, name := splitQualified(view.Name)
+		add("view", schema, name)
+	}
+	for _, view := range db.MaterializedViews {
+		schema, name := splitQualified(view.Name)
+		add("materialized_view", schema, name)
+	}
+	return relations
 }

@@ -131,20 +131,6 @@ func (s sharedSchema) namings(naming atlasfilter.Naming) []atlasfilter.Naming {
 	return namings
 }
 
-// boundSchema decides which selectors of exclusion are a name of the schema,
-// for the declaration and the replayed directory, either of which can be nil,
-// unless naming holds the decision; see [atlasfilter.BoundSchema]. It is decided
-// ahead of the first name: once an object is left out under one name, a selector
-// of it names nothing under the other.
-func (s sharedSchema) boundSchema(
-	exclusion atlasfilter.Exclusion,
-	declared *schemamodel.Database,
-	replayed *catalog.Database,
-	naming atlasfilter.Naming,
-) (atlasfilter.BoundSchema, error) {
-	return exclusion.DecideBoundSchema(s.namings(naming)[0], declared, replayed)
-}
-
 // excludeDesired is db without what exclusion names under a name of the schema.
 func (s sharedSchema) excludeDesired(
 	exclusion atlasfilter.Exclusion,
@@ -152,9 +138,6 @@ func (s sharedSchema) excludeDesired(
 	naming atlasfilter.Naming,
 ) (*schemamodel.Database, error) {
 	var err error
-	if naming.BoundSchema, err = s.boundSchema(exclusion, db, nil, naming); err != nil {
-		return nil, err
-	}
 	for _, naming := range s.namings(naming) {
 		if db, _, err = exclusion.Desired(db, naming); err != nil {
 			return nil, err
@@ -170,9 +153,6 @@ func (s sharedSchema) excludeObserved(
 	naming atlasfilter.Naming,
 ) (*catalog.Database, error) {
 	var err error
-	if naming.BoundSchema, err = s.boundSchema(exclusion, nil, db, naming); err != nil {
-		return nil, err
-	}
 	for _, naming := range s.namings(naming) {
 		if db, _, err = exclusion.Observed(db, naming); err != nil {
 			return nil, err

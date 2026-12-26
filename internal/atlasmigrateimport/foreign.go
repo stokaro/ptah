@@ -64,7 +64,7 @@ func CheckForeignRollbacks(migrations fs.FS, renamed map[string]string, layout F
 // comment inside the block ends the block early. golang-migrate and Flyway keep
 // it in a file of its own.
 func foreignRollback(name, sql string, layout Format) Format {
-	marked := withoutBlockComments(sql)
+	marked := markedLines(sql)
 	switch {
 	case layout != FormatGoose && goosesql.HasSection(marked) && runsRollback(marked, gooseSections()):
 		return FormatGoose
@@ -141,20 +141,40 @@ func dbmateSection(line string) markedSection {
 	}
 }
 
-// withoutBlockComments returns sql with the line breaks of each block comment in
-// its place, so that a marker inside one is no marker. A comment that MySQL or
-// MariaDB executes stays.
-func withoutBlockComments(sql string) string {
-	var kept strings.Builder
-	scanner := lexer.NewLexer(sql)
+// markedLines returns sql with every block comment and every string literal
+// blanked, line breaks apart, so that a marker inside one is no marker. A comment
+// that MySQL or MariaDB executes stays.
+//
+// Where a string ends depends on the server: 'C:\' is a whole one on PostgreSQL
+// and an open one on MySQL. A text is blanked only where both readings agree, so
+// that no reading hides the rollback of a real migration.
+func markedLines(sql string) string {
+	blanked := []byte(sql)
+	standard := blankedText(sql, lexer.Options{StandardStrings: true})
+	for i, hidden := range blankedText(sql, lexer.Options{}) {
+		if hidden && standard[i] {
+			blanked[i] = ' '
+		}
+	}
+	return string(blanked)
+}
+
+// blankedText reports, for each byte of sql, whether it stands in a block
+// comment or a string literal and is no line break.
+func blankedText(sql string, options lexer.Options) []bool {
+	hidden := make([]bool, len(sql))
+	scanner := lexer.NewLexerWithOptions(sql, options)
 	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
 		text := sql[token.Start:token.End]
-		if strings.HasPrefix(text, "/*") && !strings.HasPrefix(text, "/*!") && !strings.HasPrefix(text, "/*M!") {
-			text = strings.Repeat("\n", strings.Count(text, "\n"))
+		executed := strings.HasPrefix(text, "/*!") || strings.HasPrefix(text, "/*M!")
+		if token.Type != lexer.TokenString && (executed || !strings.HasPrefix(text, "/*")) {
+			continue
 		}
-		kept.WriteString(text)
+		for i := token.Start; i < token.End; i++ {
+			hidden[i] = sql[i] != '\n' && sql[i] != '\r'
+		}
 	}
-	return kept.String()
+	return hidden
 }
 
 // endsRollbackBlockEarly reports whether sql is a Liquibase changelog with a

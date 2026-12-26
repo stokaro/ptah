@@ -1038,13 +1038,12 @@ func (o ResolveOptions) convertibleRead(read *catalog.Database, info catalog.Ser
 		return read, nil
 	}
 	kept, err := atlasfilter.UnreadViewsKept(read, atlasfilter.Scope{
-		Include:               o.Include,
-		Exclude:               o.Exclude,
-		DefaultSchema:         cmp.Or(info.Schema, schemaselection.DialectDefault(info.Dialect)),
-		RealmRelativePatterns: atlasfilter.ConnectionNaming(info).RealmRelative,
-		Dialect:               info.Dialect,
-		NameFolding:           info.NameFolding,
-		Selections:            o.Runtime.Selections(),
+		Include:       o.Include,
+		Exclude:       o.Exclude,
+		DefaultSchema: cmp.Or(info.Schema, schemaselection.DialectDefault(info.Dialect)),
+		Dialect:       info.Dialect,
+		NameFolding:   info.NameFolding,
+		Selections:    o.Runtime.Selections(),
 	})
 	if err != nil {
 		return nil, err

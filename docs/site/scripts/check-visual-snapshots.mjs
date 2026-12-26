@@ -24,6 +24,10 @@ const themes = ['light', 'dark'];
 // A preview should leave enough of the current viewport for its caption and
 // actions. Readers who need every pixel already have the full-size action.
 const maximumPreviewViewportRatio = 0.72;
+// Chromium refuses to capture 2^17 pixels or more in one direction ("Screenshot
+// clip dimensions are too large"), and /atlas/retained-divergences/ reaches that
+// at mobile width. A taller page is captured down to here.
+const maximumCaptureHeight = 2 ** 17 - 1;
 
 function snapshotName(route, viewport, theme) {
   return `${route.name}-${viewport.name}-${theme}.png`;
@@ -192,6 +196,7 @@ async function main() {
           const geometry = await page.evaluate(() => ({
             title: document.title,
             documentWidth: document.documentElement.scrollWidth,
+            documentHeight: document.documentElement.scrollHeight,
             viewportWidth: document.documentElement.clientWidth,
           }));
           if (geometry.documentWidth > geometry.viewportWidth + 1) {
@@ -210,7 +215,16 @@ async function main() {
           // thousands of pixels tall -- measured 39322px for
           // /atlas/schema-commands/ at desktop width, which encodes in about 34
           // seconds. Timing that out would fail a page for being long.
-          await page.screenshot({ path: join(outputRoot, file), fullPage: true, timeout: 180_000 });
+          const captureHeight = Math.min(geometry.documentHeight, maximumCaptureHeight);
+          await page.screenshot({
+            path: join(outputRoot, file),
+            fullPage: true,
+            clip: { x: 0, y: 0, width: viewport.width, height: captureHeight },
+            timeout: 180_000,
+          });
+          if (captureHeight < geometry.documentHeight) {
+            console.log(`${entry.route} [${viewport.name}/${theme}] is ${geometry.documentHeight}px tall; captured the first ${captureHeight}px`);
+          }
           manifest.push({
             route: entry.route,
             viewport: viewport.name,
@@ -218,6 +232,8 @@ async function main() {
             width: viewport.width,
             height: viewport.height,
             title: geometry.title,
+            documentHeight: geometry.documentHeight,
+            captureHeight,
             proofs: proofs.filter(({ route }) => route === entry.route).map(({ primaryVisualId }) => primaryVisualId),
             file,
           });

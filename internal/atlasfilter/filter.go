@@ -73,8 +73,6 @@ type ExcludeReport struct {
 	// name as written, so on Oracle items names nothing where ITEMS names the
 	// table a bare items declares. Nil where no such spelling names anything.
 	Stored map[string]string
-	// BoundSchema is the decision the selectors were applied under.
-	BoundSchema BoundSchema
 }
 
 // ExcludeDatabaseReport is [ExcludeDatabaseWithDefaultSchema] plus the report.
@@ -86,7 +84,7 @@ func ExcludeDatabaseReport(
 	patterns []string,
 	defaultSchema string,
 ) (*catalog.Database, ExcludeReport, error) {
-	return excludeDatabase(selections, schema, patterns, defaultSchema, defaultSchema, databaseTarget{bound: Naming{DefaultSchema: defaultSchema}.bound()}, featureselect.Bindings{})
+	return excludeDatabase(selections, schema, patterns, defaultSchema, defaultSchema, databaseTarget{bound: Naming{DefaultSchema: defaultSchema}.boundSchema()}, featureselect.Bindings{})
 }
 
 // ExcludeDatabaseScopeReport is [ExcludeDatabaseReport] for a caller holding
@@ -102,7 +100,7 @@ func ExcludeDatabaseScopeReport(
 	scope Scope,
 ) (*catalog.Database, ExcludeReport, error) {
 	return excludeDatabase(scope.Selections, schema, scope.Exclude, scope.patternScopeSchema(), scope.DefaultSchema,
-		databaseTarget{dialect: scope.Dialect, foreignKeyIndexes: scope.ForeignKeyIndexes, nameFolding: scope.NameFolding, bound: scope.bound()}, scope.Bindings)
+		databaseTarget{dialect: scope.Dialect, foreignKeyIndexes: scope.ForeignKeyIndexes, nameFolding: scope.NameFolding, bound: scope.boundSchema()}, scope.Bindings)
 }
 
 // databaseTarget is what the database side of an exclusion reads about the
@@ -115,7 +113,7 @@ type databaseTarget struct {
 	// [foldPatterns].
 	nameFolding catalog.NameFolding
 	// bound is the schema the connection is bound to.
-	bound boundRun
+	bound boundSchema
 }
 
 func excludeDatabase(
@@ -142,13 +140,7 @@ func excludeDatabase(
 	// it changes the other; the comparison refuses a pair the selection
 	// keeps ([refuseFoldedNamesakes] holds only an inclusion to it).
 	foldPatterns(filters, target.nameFolding)
-	target.bound, err = target.bound.decide(filters, unquotedFold(target.dialect), func(bound boundRun) (ExcludeReport, error) {
-		target := target
-		target.bound = bound
-		_, report, err := excludeDatabase(selections, schema, patterns, patternScope, defaultSchema, target, bindings)
-		return report, err
-	})
-	if err != nil {
+	if err := target.bound.refuse(filters, readRelations(schema)); err != nil {
 		return nil, ExcludeReport{}, err
 	}
 
@@ -490,7 +482,7 @@ func ExcludeGeneratedReport(
 	patterns []string,
 	defaultSchema string,
 ) (*schemamodel.Database, ExcludeReport, error) {
-	return excludeGenerated(selections, schema, patterns, defaultSchema, generatedTarget{patternScope: defaultSchema, bound: Naming{DefaultSchema: defaultSchema}.bound()}, LiveKeys{}, featureselect.Bindings{})
+	return excludeGenerated(selections, schema, patterns, defaultSchema, generatedTarget{patternScope: defaultSchema, bound: Naming{DefaultSchema: defaultSchema}.boundSchema()}, LiveKeys{}, featureselect.Bindings{})
 }
 
 // ExcludeGeneratedScopeReport is [ExcludeDatabaseScopeReport] for the generated
@@ -502,7 +494,7 @@ func ExcludeGeneratedScopeReport(
 	return excludeGenerated(scope.Selections, schema, scope.Exclude, scope.DefaultSchema,
 		generatedTarget{
 			patternScope: scope.patternScopeSchema(), dialect: scope.Dialect, nameFolding: scope.NameFolding,
-			names: scope.relationNames(), bound: scope.bound(),
+			names: scope.relationNames(), bound: scope.boundSchema(),
 		}, scope.LiveKeys, scope.Bindings)
 }
 
@@ -517,7 +509,7 @@ type generatedTarget struct {
 	// names is [Scope.relationNames]; the zero value compares names as bytes.
 	names relationNames
 	// bound is the schema the connection is bound to.
-	bound boundRun
+	bound boundSchema
 }
 
 func excludeGenerated(
@@ -542,13 +534,7 @@ func excludeGenerated(
 		return schema, unfilteredReport(filters), nil
 	}
 	foldPatterns(filters, target.nameFolding)
-	target.bound, err = target.bound.decide(filters, unquotedFold(dialect), func(bound boundRun) (ExcludeReport, error) {
-		target := target
-		target.bound = bound
-		_, report, err := excludeGenerated(selections, schema, patterns, defaultSchema, target, liveKeys, bindings)
-		return report, err
-	})
-	if err != nil {
+	if err := target.bound.refuse(filters, declaredRelations(schema, unquotedFold(dialect))); err != nil {
 		return nil, ExcludeReport{}, err
 	}
 
@@ -1131,9 +1117,8 @@ type exclusionState struct {
 	// everySchemaExcluded records that a selector left every schema out; see
 	// [resourcePattern.leavesEverySchemaOut].
 	everySchemaExcluded bool
-	// bound is the schema the connection is bound to; see
-	// [exclusionState.matchesSchema].
-	bound boundRun
+	// bound is the schema the connection is bound to.
+	bound boundSchema
 	// excludedSequences mirrors excludedTables for sequences, so a grant on a
 	// sequence a selector removed leaves with it instead of naming an object
 	// the filtered schema no longer holds.
@@ -1809,8 +1794,7 @@ func (s *exclusionState) filterObjectOwners(
 		selector := strings.ReplaceAll(strings.ToLower(owner.Kind), " ", "_")
 		switch strings.ToUpper(owner.Kind) {
 		case descriptor.OwnerKindSchema:
-			named := s.matches(selector, schemaNameCandidates(owner.Name)...)
-			return !named && !s.schemaExcluded(owner.Name)
+			return !s.schemaExcluded(owner.Name)
 		case descriptor.OwnerKindTable, descriptor.OwnerKindView, descriptor.OwnerKindMaterializedView:
 			named := s.matches(selector, s.nameCandidates(owner.Schema, owner.Name)...)
 			return !named && !s.tableExcluded(owner.Schema, owner.Name) && !s.schemaExcluded(owner.Schema)
@@ -1902,7 +1886,11 @@ func (v vocabulary) objectGrantExcluded(excluded func(objectidentity.ID) bool, o
 
 func (s *exclusionState) filterGrants(grants []catalog.Grant, excluded func(objectidentity.ID) bool) []catalog.Grant {
 	return keep(grants, func(grant catalog.Grant) bool {
-		named := s.matches("grant", grant.QualifiedTarget(), grant.Role+"."+grant.QualifiedTarget())
+		schema := ""
+		if strings.EqualFold(grant.ObjectType, "SCHEMA") || strings.EqualFold(grant.ObjectType, "DATABASE") {
+			schema = grant.ObjectName
+		}
+		named := s.matchesGrant(schema, grant.QualifiedTarget(), grant.Role+"."+grant.QualifiedTarget())
 		if strings.EqualFold(grant.ObjectType, "TABLE") && s.tableExcluded(grant.Schema, grant.ObjectName) {
 			return false
 		}
@@ -2434,7 +2422,7 @@ func (s *exclusionState) filterGeneratedGrants(
 	excluded func(objectidentity.ID) bool,
 ) []schemamodel.Grant {
 	return keep(grants, func(grant schemamodel.Grant) bool {
-		named := s.matches("grant", generatedGrantTargets(grant)...)
+		named := s.matchesGrant(grant.OnSchema, generatedGrantTargets(grant)...)
 		if target := relations.named(grant.OnTable).table; s.tableExcluded(target.Schema, target.Name) {
 			return false
 		}
@@ -2626,13 +2614,26 @@ func (s *exclusionState) schemaExcluded(schema string) bool {
 	return excluded
 }
 
-// matchesSchema reports whether a selector names the schema name. The schema
-// the connection is bound to answers only to the selectors [BoundSchema] decided
-// on, and to one with the type schema.
+// matchesSchema reports whether a selector names the schema name. Fewer patterns
+// name the schema the connection is bound to; see [boundSchema].
 func (s *exclusionState) matchesSchema(name string) bool {
-	return s.matchesWhere(func(pattern resourcePattern) bool {
-		return len(pattern.types) > 0 || !s.bound.has(name, pattern.folded) || slices.Contains(s.bound.decision.selectors, pattern.raw)
-	}, []string{"schema"}, schemaNameCandidates(name)...)
+	return s.matchesWhere(s.canName(name), []string{"schema"}, schemaNameCandidates(name)...)
+}
+
+// matchesGrant reports whether a selector names a grant by names. schema is the
+// schema the grant is on, and empty for a grant on another object. A pattern that
+// means the tables of the bound schema does not meet the grants on it, or the
+// run would not say that the pattern names nothing.
+func (s *exclusionState) matchesGrant(schema string, names ...string) bool {
+	return s.matchesWhere(s.canName(schema), []string{"grant"}, names...)
+}
+
+// canName returns whether a pattern can name schema, for
+// [exclusionState.matchesWhere].
+func (s *exclusionState) canName(schema string) func(resourcePattern) bool {
+	return func(pattern resourcePattern) bool {
+		return !s.bound.has(schema, pattern.folded) || pattern.canNameBoundSchema()
+	}
 }
 
 // qualifiedSchemaExcluded is [exclusionState.schemaExcluded] for objects whose
@@ -3136,9 +3137,7 @@ func tableResourceTypes(table catalog.Table) []string {
 
 // report is the state's [ExcludeReport].
 func (s *exclusionState) report() ExcludeReport {
-	return ExcludeReport{
-		Unmatched: s.unmatchedSelectors(), Stored: s.storedSelectors(unquotedFold(s.dialect)), BoundSchema: s.bound.decision,
-	}
+	return ExcludeReport{Unmatched: s.unmatchedSelectors(), Stored: s.storedSelectors(unquotedFold(s.dialect))}
 }
 
 // leftWithoutColumns reports whether a selector left table without a column.
