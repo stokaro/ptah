@@ -185,34 +185,111 @@ CREATE VIEW b.v AS SELECT id FROM public.items;
 )
 
 // TestSchemaApplyRefusesANameTheTargetHidesE2E compares b with a target whose
-// schema a holds a namesake of an object of public that b names. The source has
+// schema a holds a namesake of an object of public that b uses. The source has
 // none, so read on the path a,public it prints the name of public without a
 // schema, and in the session of the target the same text is the name of a. The
-// run is refused before it writes anything.
+// run is refused before it writes anything, and schema diff is refused too.
 func TestSchemaApplyRefusesANameTheTargetHidesE2E(t *testing.T) {
-	for _, namesake := range []struct{ kind, name, create string }{
-		{kind: "relation", name: "sq", create: "CREATE SEQUENCE a.sq START 1000;"},
-		{kind: "type", name: "mood", create: "CREATE TYPE a.mood AS ENUM ('x', 'a');"},
-		{kind: "relation", name: "items", create: "CREATE TABLE a.items (id int);"},
+	for _, hides := range []struct{ kind, name, shared, use, namesake string }{
+		{kind: "relation", name: "sq", shared: "CREATE SEQUENCE public.sq;", use: "CREATE TABLE b.t (id int DEFAULT nextval('public.sq'));", namesake: "CREATE SEQUENCE a.sq;"},
+		{kind: "relation", name: "items", shared: "CREATE TABLE public.items (id int);", use: "CREATE VIEW b.v AS SELECT id FROM public.items;", namesake: "CREATE TABLE a.items (id int);"},
+		{kind: "type", name: "mood", shared: "CREATE TYPE public.mood AS ENUM ('x');", use: "CREATE TABLE b.t (m public.mood);", namesake: "CREATE TYPE a.mood AS ENUM ('x', 'a');"},
+		{kind: "type", name: "comp", shared: "CREATE TYPE public.comp AS (i int);", use: "CREATE TABLE b.t (c public.comp);", namesake: "CREATE TYPE a.comp AS (i int, j int);"},
+		{kind: "function", name: "g", shared: "CREATE FUNCTION public.g(text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT $1'; CREATE FUNCTION a.g(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT $1';",
+			use: "CREATE VIEW b.v AS SELECT public.g('k'::text) AS g;", namesake: "CREATE FUNCTION a.g(text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT ''a''';"},
+		{kind: "operator", name: "===", shared: "CREATE FUNCTION public.same(int, int) RETURNS bool LANGUAGE sql IMMUTABLE AS 'SELECT $1 = $2'; CREATE OPERATOR public.=== (LEFTARG = int, RIGHTARG = int, FUNCTION = public.same);",
+			use: "CREATE VIEW b.v AS SELECT 1 OPERATOR(public.===) 2 AS same;", namesake: "CREATE OPERATOR a.=== (LEFTARG = int, RIGHTARG = int, FUNCTION = public.same);"},
+		{kind: "text search configuration", name: "cfg", shared: "CREATE TEXT SEARCH CONFIGURATION public.cfg (COPY = simple);",
+			use: "CREATE TABLE b.t (v text); CREATE INDEX t_v ON b.t USING gin (to_tsvector('public.cfg', v));", namesake: "CREATE TEXT SEARCH CONFIGURATION a.cfg (COPY = english);"},
 	} {
-		for _, pin := range []string{"a", "b", "public"} {
-			t.Run(namesake.name+"/source pinned to "+pin, func(t *testing.T) {
-				c := qt.New(t)
-				target, source := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
-				declaredSchemaExec(c, target, hidden+namesake.create)
-				declaredSchemaExec(c, source, hidden+hiddenUsers)
+		t.Run(hides.kind+" "+hides.name, func(t *testing.T) {
+			c := qt.New(t)
+			target, source := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
+			schemas := "CREATE SCHEMA a; CREATE SCHEMA b;" + hides.shared
+			declaredSchemaExec(c, target, schemas+hides.namesake)
+			declaredSchemaExec(c, source, schemas+hides.use)
+			targetURL, sourceURL := planE2ESearchPath(c, target, "a,public"), planE2ESearchPath(c, source, "b")
+			refusal := `with search_path "a,public", a definition of the source that uses the ` + hides.kind + ` "` + hides.name +
+				`" of schema "public" would use the one of schema "a" in the target`
 
-				applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply",
-					"--db-url", planE2ESearchPath(c, target, "a,public"), "--to", planE2ESearchPath(c, source, pin), "--schemas", "b", "--auto-approve")
+			applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply",
+				"--db-url", targetURL, "--to", sourceURL, "--schemas", "b", "--auto-approve")
+			compared := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "diff",
+				"--from", targetURL, "--to", sourceURL, "--schemas", "b")
 
-				c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, historyComment(applied))
-				c.Assert(applied.Stderr, qt.Contains, `with search_path "a,public", the `+namesake.kind+` "`+namesake.name+
-					`" is the one of schema "public" in the source and of schema "a" in the target`, historyComment(applied))
-				c.Assert(readScopeValue(c, target, "SELECT count(*)::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'b'"), qt.Equals, "0")
-			})
-		}
+			c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, historyComment(applied))
+			c.Assert(applied.Stderr, qt.Contains, refusal, historyComment(applied))
+			c.Assert(compared.ExitCode, qt.Not(qt.Equals), 0, historyComment(compared))
+			c.Assert(compared.Stderr, qt.Contains, refusal, historyComment(compared))
+			c.Assert(readScopeValue(c, target, "SELECT count(*)::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'b'"), qt.Equals, "0")
+		})
 	}
 }
+
+// TestSchemaApplyRefusesANameItDoesNotCreateE2E applies b, whose definition uses
+// an object of a that the target lacks and the run does not create: a is no
+// schema of the run, or Ptah creates no object of that kind. The target has a
+// namesake in public, which the text would name there.
+func TestSchemaApplyRefusesANameItDoesNotCreateE2E(t *testing.T) {
+	const aggregate = "CREATE AGGREGATE %.agg(int) (SFUNC = int4pl, STYPE = int);"
+	for _, lacks := range []struct{ name, schemas, shared, source string }{
+		{name: "a schema outside the run", schemas: "b", shared: "CREATE SEQUENCE public.sq;", source: "CREATE SEQUENCE a.sq; ALTER TABLE b.t ALTER id SET DEFAULT nextval('a.sq');"},
+		{name: "an aggregate", schemas: "a,b", shared: strings.ReplaceAll(aggregate, "%", "public"),
+			source: strings.ReplaceAll(aggregate, "%", "a") + "CREATE VIEW b.v AS SELECT a.agg(id) AS sum FROM b.t;"},
+	} {
+		t.Run(lacks.name, func(t *testing.T) {
+			c := qt.New(t)
+			target, source := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
+			schemas := "CREATE SCHEMA a; CREATE SCHEMA b; CREATE TABLE b.t (id int);" + lacks.shared
+			declaredSchemaExec(c, target, schemas)
+			declaredSchemaExec(c, source, schemas+lacks.source)
+
+			applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply",
+				"--db-url", planE2ESearchPath(c, target, "a,public"), "--to", source, "--schemas", lacks.schemas, "--auto-approve")
+
+			c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, historyComment(applied))
+			c.Assert(applied.Stderr, qt.Contains, `of schema "a" would use the one of schema "public" in the target`, historyComment(applied))
+		})
+	}
+}
+
+// TestSchemaApplyAllowsANamesakeNothingUsesE2E has databases that hold one name
+// in two schemas of the path of the target, where no definition of the source
+// means another object there. The run goes ahead.
+func TestSchemaApplyAllowsANamesakeNothingUsesE2E(t *testing.T) {
+	const schemas = "CREATE SCHEMA a; CREATE SCHEMA b; "
+	const synced = "Schema is synced, no changes to be made"
+	for _, holds := range []struct {
+		name, target, source, wanted string
+		flags                        []string
+	}{
+		{name: "a table no definition uses", target: "CREATE TABLE a.jobs (id int);", source: "CREATE TABLE public.jobs (id int);", flags: []string{"--schemas", "b"}, wanted: synced},
+		{name: "a function of another argument", target: "CREATE FUNCTION a.fmt(int) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT $1'; " + textFormat, source: textFormat,
+			flags: []string{"--schemas", "b"}, wanted: synced},
+		{name: "a table the plan drops", target: "CREATE TABLE a.jobs (id int); CREATE TABLE public.jobs (id int);", source: "CREATE TABLE public.jobs (id int);",
+			flags: []string{"--schemas", "a,b"}, wanted: `DROP TABLE "a"."jobs"`},
+		{name: "a table a foreign key names", target: "CREATE TABLE a.jobs (id int PRIMARY KEY); " + jobReference, source: jobReference, flags: []string{"--schemas", "b,public"}, wanted: synced},
+	} {
+		t.Run(holds.name, func(t *testing.T) {
+			c := qt.New(t)
+			target, source := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
+			declaredSchemaExec(c, target, schemas+holds.target)
+			declaredSchemaExec(c, source, schemas+holds.source)
+			args := append([]string{"schema", "apply", "--db-url", planE2ESearchPath(c, target, "a,public"), "--to", source, "--dry-run"}, holds.flags...)
+
+			applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, args...)
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(applied.Stdout, qt.Contains, holds.wanted, historyComment(applied))
+		})
+	}
+}
+
+// textFormat is a function of public and a view of b that calls it.
+const textFormat = `CREATE FUNCTION public.fmt(text) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT $1'; CREATE VIEW b.v AS SELECT public.fmt('k'::text) AS k;`
+
+// jobReference is a table of public and a table of b whose foreign key names it.
+const jobReference = `CREATE TABLE public.jobs (id int PRIMARY KEY); CREATE TABLE b.t (job int REFERENCES public.jobs (id));`
 
 // TestMigrateDiffRefusesANameTheDirectoryHidesE2E is the refusal of
 // [TestSchemaApplyRefusesANameTheTargetHidesE2E] for a migration directory,
@@ -231,7 +308,7 @@ func TestMigrateDiffRefusesANameTheDirectoryHidesE2E(t *testing.T) {
 		"--dev-url", planE2ESearchPath(c, dev, "a,public"), "--to", source, "--schema", "b")
 
 	c.Assert(diffed.ExitCode, qt.Not(qt.Equals), 0, historyComment(diffed))
-	c.Assert(diffed.Stderr, qt.Contains, `the relation "sq" is the one of schema "public" in the source and of schema "a" in the target`, historyComment(diffed))
+	c.Assert(diffed.Stderr, qt.Contains, `uses the relation "sq" of schema "public" would use the one of schema "a" in the target`, historyComment(diffed))
 	written, err := filepath.Glob(filepath.Join(dir, "*.sql"))
 	c.Assert(err, qt.IsNil)
 	c.Assert(written, qt.HasLen, 1)
@@ -240,17 +317,18 @@ func TestMigrateDiffRefusesANameTheDirectoryHidesE2E(t *testing.T) {
 // TestSchemaApplyCreatesANamesakeOfPublicE2E applies a schema with a table and a
 // sequence whose names public has too, to a target that lacks them. The plan
 // creates them before what names them, and the search path of the target finds
-// them before those of public, so nothing is refused.
+// them before those of public, so nothing is refused. The selection leaves out a
+// table that nothing uses.
 func TestSchemaApplyCreatesANamesakeOfPublicE2E(t *testing.T) {
 	c := qt.New(t)
 	target, source := declaredSchemaTarget(c, dbtarget.PostgreSQL), declaredSchemaTarget(c, dbtarget.PostgreSQL)
 	declaredSchemaExec(c, target, hidden)
-	declaredSchemaExec(c, source, hidden+`CREATE SEQUENCE a.sq START 7; CREATE TABLE a.items (id int DEFAULT nextval('a.sq'));
+	declaredSchemaExec(c, source, hidden+`CREATE TABLE a.tmp_x (id int); CREATE SEQUENCE a.sq START 7; CREATE TABLE a.items (id int DEFAULT nextval('a.sq'));
 CREATE VIEW a.v AS SELECT id FROM a.items;`)
 	targetURL := planE2ESearchPath(c, target, "a,public")
 
 	applied := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply",
-		"--db-url", targetURL, "--to", source, "--schemas", "a", "--auto-approve")
+		"--db-url", targetURL, "--to", source, "--schemas", "a", "--exclude", "a.tmp_x", "--auto-approve")
 
 	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 	c.Assert(readScopeValue(c, planE2ESearchPath(c, target, "pg_catalog"),

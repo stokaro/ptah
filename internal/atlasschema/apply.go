@@ -1440,7 +1440,7 @@ func loadDesiredApplySchema(
 			return loadedDesired{}, err
 		}
 		if err := atlassource.RefuseHiddenNames(state.NamesThere, held); err != nil {
-			return loadedDesired{}, fmt.Errorf("load --to schema: %w", err)
+			return loadedDesired{}, err
 		}
 	}
 	state, err = PlaceInCurrentScope(conn.Info(), state)

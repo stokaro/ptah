@@ -1651,6 +1651,9 @@ func withResolvedDiffSources(
 	var useErr error
 	err := fromSet.ResolveHolding(ctx, opts, func(fromState atlassource.State, conn *dbschema.DatabaseConnection) error {
 		toState, err := resolveDiffSource(ctx, toSet, comparedWith(opts, fromState))
+		if err == nil {
+			err = refuseHiddenNames(fromState, toState)
+		}
 		if err != nil {
 			useErr = err
 			return nil
@@ -1723,6 +1726,9 @@ func withMaterializedFromSource(
 		if err != nil {
 			return err
 		}
+	}
+	if err := refuseHiddenNames(fromState, toState); err != nil {
+		return err
 	}
 	return use(fromState, toState, nil)
 }
@@ -1848,14 +1854,20 @@ func resolveDiffSources(
 			return atlassource.State{}, atlassource.State{}, err
 		}
 	}
-	// One side at most was read as the server of the other resolves names.
-	if err := errors.Join(
-		atlassource.RefuseHiddenNames(toState.NamesThere, fromState.Names),
-		atlassource.RefuseHiddenNames(toState.Names, fromState.NamesThere),
-	); err != nil {
+	if err := refuseHiddenNames(fromState, toState); err != nil {
 		return atlassource.State{}, atlassource.State{}, err
 	}
 	return fromState, toState, nil
+}
+
+// refuseHiddenNames is [atlassource.RefuseHiddenNames] for a diff, whose plan
+// brings the database of fromState to toState. One side at most was read as the
+// server of the other resolves names.
+func refuseHiddenNames(fromState, toState atlassource.State) error {
+	return errors.Join(
+		atlassource.RefuseHiddenNames(toState.NamesThere, fromState.Names),
+		atlassource.RefuseHiddenNames(toState.Names, fromState.NamesThere),
+	)
 }
 
 // comparedWith is opts for the side of a diff that is resolved after first and

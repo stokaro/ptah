@@ -3,6 +3,7 @@ package searchednames_test
 import (
 	"database/sql/driver"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,17 +14,17 @@ import (
 )
 
 // server answers for one database: its search_path setting, its user, the
-// schemas of the path it holds, and the names in its schemas as kind, name and
-// schema.
+// schemas of the path it holds, the objects in its schemas, and those its
+// definitions use.
 type server struct {
 	setting, user string
 	held          []string
-	names         [][]driver.Value
+	names, used   [][]driver.Value
 	fails         string
 	err           error
 }
 
-func (s server) query(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+func (s server) query(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
 	if s.fails != "" && strings.Contains(query, s.fails) {
 		return dbtest.QueryResult{}, s.err
 	}
@@ -37,17 +38,11 @@ func (s server) query(query string, args []driver.NamedValue) (dbtest.QueryResul
 		}
 		return dbtest.QueryResult{Columns: []string{"s"}, Rows: rows}, nil
 	}
-	asked := make(map[driver.Value]bool, len(args))
-	for _, arg := range args {
-		asked[arg.Value] = true
+	columns := []string{"kind", "schema", "name", "aggregate", "arguments", "optional", "variadic", "extension"}
+	if strings.Contains(query, "FROM uses u") {
+		return dbtest.QueryResult{Columns: columns, Rows: s.used}, nil
 	}
-	var rows [][]driver.Value
-	for _, row := range s.names {
-		if asked[row[2]] {
-			rows = append(rows, row)
-		}
-	}
-	return dbtest.QueryResult{Columns: []string{"kind", "name", "schema"}, Rows: rows}, nil
+	return dbtest.QueryResult{Columns: columns, Rows: s.names}, nil
 }
 
 func TestPathOf_HappyPath(t *testing.T) {
@@ -97,59 +92,167 @@ func TestPathOf_FailurePath(t *testing.T) {
 	}
 }
 
-// TestConflict reads one path in two databases. A name conflicts where both hold
-// it, each first in another schema of the path.
-func TestConflict(t *testing.T) {
-	inPublic := []driver.Value{"relation", "sq", "public"}
-	inA := []driver.Value{"relation", "sq", "a"}
+// held is a row for an object of kind and name in schema. arguments are the types
+// it takes, as "category name".
+func held(kind, schema, name string, arguments ...string) []driver.Value {
+	return []driver.Value{kind, schema, name, false, strings.Join(arguments, "\n"), int64(0), false, ""}
+}
+
+// with returns row with value in column at.
+func with(row []driver.Value, at int, value driver.Value) []driver.Value {
+	changed := slices.Clone(row)
+	changed[at] = value
+	return changed
+}
+
+// The columns of a row that a test changes.
+const (
+	optionalColumn  = 5
+	variadicColumn  = 6
+	extensionColumn = 7
+)
+
+// conflictOf compares a source that uses used with a target on path.
+func conflictOf(c *qt.C, path []string, used []driver.Value, source, target [][]driver.Value, created bool) (searchednames.Conflict, bool) {
+	from := server{names: source, used: [][]driver.Value{used}}
+	names, err := searchednames.On(c.Context(), dbtest.Open(c, from.query).SQL, path)
+	c.Assert(err, qt.IsNil)
+	uses, err := searchednames.UsedIn(c.Context(), dbtest.Open(c, from.query).SQL, []string{"b"})
+	c.Assert(err, qt.IsNil)
+	there, err := searchednames.On(c.Context(), dbtest.Open(c, server{names: target}.query).SQL, path)
+	c.Assert(err, qt.IsNil)
+	return names.Using(uses, func(searchednames.Object) bool { return created }).Conflict(there)
+}
+
+// TestConflict_Found has one definition of the source that uses an object. Its
+// text means another one on the target.
+func TestConflict_Found(t *testing.T) {
+	inPublic, inA := held("relation", "public", "sq"), held("relation", "a", "sq")
+	text, varchar := "S pg_catalog.text", "S pg_catalog.varchar"
 	tests := []struct {
 		name           string
-		path           []string
+		used           []driver.Value
 		source, target [][]driver.Value
-		created        []string
-		want           searchednames.Conflict
-		found          bool
+		created        bool
+		want           string
 	}{
-		{name: "the target hides it", path: []string{"a", "public"}, source: [][]driver.Value{inPublic}, target: [][]driver.Value{inPublic, inA},
-			want: searchednames.Conflict{Kind: "relation", Name: "sq", Source: "public", Target: "a"}, found: true},
-		{name: "the source hides it", path: []string{"a", "public"}, source: [][]driver.Value{inA, inPublic}, target: [][]driver.Value{inPublic},
-			want: searchednames.Conflict{Kind: "relation", Name: "sq", Source: "a", Target: "public"}, found: true},
-		{name: "the plan creates it first on the path", path: []string{"a", "public"}, source: [][]driver.Value{inA, inPublic}, target: [][]driver.Value{inPublic},
-			created: []string{"a"}},
-		{name: "the plan creates it behind the other", path: []string{"a", "public"}, source: [][]driver.Value{inPublic}, target: [][]driver.Value{inA},
-			created: []string{"public"}, want: searchednames.Conflict{Kind: "relation", Name: "sq", Source: "public", Target: "a"}, found: true},
-		{name: "both hide it", path: []string{"a", "public"}, source: [][]driver.Value{inPublic, inA}, target: [][]driver.Value{inA, inPublic}},
-		{name: "the hidden one is last on the path", path: []string{"public", "a"}, source: [][]driver.Value{inPublic}, target: [][]driver.Value{inA, inPublic}},
-		{name: "the target lacks it", path: []string{"a", "public"}, source: [][]driver.Value{inPublic}},
-		{name: "another kind has the name", path: []string{"a", "public"}, source: [][]driver.Value{inPublic}, target: [][]driver.Value{{"type", "sq", "a"}, inPublic}},
-		{name: "a path of one schema", path: []string{"a"}, source: [][]driver.Value{inPublic}, target: [][]driver.Value{inA}},
-		{name: "the first of two by name", path: []string{"a", "public"}, source: [][]driver.Value{{"relation", "z", "a"}, {"relation", "b", "a"}},
-			target: [][]driver.Value{{"relation", "z", "public"}, {"relation", "b", "public"}},
-			want:   searchednames.Conflict{Kind: "relation", Name: "b", Source: "a", Target: "public"}, found: true},
+		{name: "the target hides it", used: inPublic, source: [][]driver.Value{inPublic}, target: [][]driver.Value{inPublic, inA}, want: "a"},
+		{name: "the target hides what the plan creates", used: inPublic, source: [][]driver.Value{inPublic}, target: [][]driver.Value{inA}, created: true, want: "a"},
+		{name: "the target lacks it, and has one behind it", used: inA, source: [][]driver.Value{inA, inPublic}, target: [][]driver.Value{inPublic}, want: "public"},
+		{name: "a function of the same arguments", used: held("function", "public", "g", text),
+			source: [][]driver.Value{held("function", "public", "g", text)},
+			target: [][]driver.Value{held("function", "public", "g", text), held("function", "a", "g", text)}, want: "a"},
+		{name: "a function a call can mean as well", used: held("function", "a", "g", text),
+			source: [][]driver.Value{held("function", "a", "g", text)},
+			target: [][]driver.Value{held("function", "a", "g", text), held("function", "public", "g", varchar)}, want: "public"},
+		{name: "a function of any type", used: held("function", "a", "g", text),
+			source: [][]driver.Value{held("function", "a", "g", text)},
+			target: [][]driver.Value{held("function", "a", "g", text), held("function", "public", "g", "P pg_catalog.anyelement")}, want: "public"},
+		{name: "a function with a default", used: held("function", "a", "g", text),
+			source: [][]driver.Value{held("function", "a", "g", text)},
+			target: [][]driver.Value{held("function", "a", "g", text), with(held("function", "public", "g", varchar, text), optionalColumn, int64(1))}, want: "public"},
+		{name: "a variadic function", used: held("function", "a", "g", text),
+			source: [][]driver.Value{held("function", "a", "g", text)},
+			target: [][]driver.Value{held("function", "a", "g", text), with(held("function", "public", "g", "A pg_catalog._text"), variadicColumn, true)}, want: "public"},
+		{name: "both have the other function, and the target lacks the one used", used: held("function", "a", "g", text),
+			source: [][]driver.Value{held("function", "a", "g", text), held("function", "public", "g", varchar)},
+			target: [][]driver.Value{held("function", "public", "g", varchar)}, want: "public"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			source, err := searchednames.On(t.Context(), dbtest.Open(t, server{names: test.source}.query).SQL, test.path)
-			c.Assert(err, qt.IsNil)
-			target, err := searchednames.On(t.Context(), dbtest.Open(t, server{names: test.target}.query).SQL, test.path)
-			c.Assert(err, qt.IsNil)
 
-			conflict, found := source.CreatedIn(test.created).Conflict(target)
+			conflict, found := conflictOf(c, []string{"a", "public"}, test.used, test.source, test.target, test.created)
 
-			c.Assert(conflict, qt.Equals, test.want)
-			c.Assert(found, qt.Equals, test.found)
-			c.Assert(source.Path(), qt.DeepEquals, test.path)
+			c.Assert(found, qt.IsTrue)
+			c.Assert(conflict.Source.Schema, qt.Equals, test.used[1])
+			c.Assert(conflict.Source.Name, qt.Equals, test.used[2])
+			c.Assert(conflict.Target.Schema, qt.Equals, test.want)
 		})
 	}
 }
 
-func TestOn_FailurePath(t *testing.T) {
+// TestConflict_None has texts that mean on the target what they mean in the
+// source, or name an object with its schema.
+func TestConflict_None(t *testing.T) {
+	inPublic, inA := held("relation", "public", "sq"), held("relation", "a", "sq")
+	both := []string{"a", "public"}
+	number, text := "N pg_catalog.int4", "S pg_catalog.text"
+	tests := []struct {
+		name           string
+		path           []string
+		used           []driver.Value
+		source, target [][]driver.Value
+		created        bool
+	}{
+		{name: "the source hides it and prints its schema", path: both, used: inPublic, source: [][]driver.Value{inPublic, inA}, target: [][]driver.Value{inPublic, inA}},
+		{name: "it is outside the path and has its schema", path: both, used: held("relation", "x", "sq"), source: [][]driver.Value{inPublic}, target: [][]driver.Value{inA}},
+		{name: "the one of the target is behind it", path: both, used: inA, source: [][]driver.Value{inA}, target: [][]driver.Value{inA, inPublic}},
+		{name: "the plan creates it before the other", path: both, used: inA, source: [][]driver.Value{inA}, target: [][]driver.Value{inPublic}, created: true},
+		{name: "the target has none", path: both, used: inPublic, source: [][]driver.Value{inPublic}},
+		{name: "another object is hidden", path: both, used: inPublic, source: [][]driver.Value{inPublic, held("relation", "public", "jobs")},
+			target: [][]driver.Value{inPublic, held("relation", "a", "jobs")}},
+		{name: "another kind has the name", path: both, used: inPublic, source: [][]driver.Value{inPublic}, target: [][]driver.Value{inPublic, held("type", "a", "sq")}},
+		{name: "one extension in another schema", path: both, used: with(held("type", "public", "citext"), extensionColumn, "citext"),
+			source: [][]driver.Value{with(held("type", "public", "citext"), extensionColumn, "citext")},
+			target: [][]driver.Value{with(held("type", "a", "citext"), extensionColumn, "citext")}},
+		{name: "a function of another type", path: both, used: held("function", "public", "fmt", text),
+			source: [][]driver.Value{held("function", "public", "fmt", text)},
+			target: [][]driver.Value{held("function", "public", "fmt", text), held("function", "a", "fmt", number)}},
+		{name: "a function of more arguments", path: both, used: held("function", "public", "fmt", text),
+			source: [][]driver.Value{held("function", "public", "fmt", text)},
+			target: [][]driver.Value{held("function", "public", "fmt", text), held("function", "a", "fmt", text, text)}},
+		{name: "a function of another enum", path: both, used: held("function", "public", "fmt", "E public.mood"),
+			source: [][]driver.Value{held("function", "public", "fmt", "E public.mood")},
+			target: [][]driver.Value{held("function", "public", "fmt", "E public.mood"), held("function", "a", "fmt", "E a.color")}},
+		{name: "a function both have beside it", path: both, used: held("function", "public", "fmt", text),
+			source: [][]driver.Value{held("function", "public", "fmt", text), held("function", "a", "fmt", "S pg_catalog.varchar")},
+			target: [][]driver.Value{held("function", "public", "fmt", text), held("function", "a", "fmt", "S pg_catalog.varchar")}},
+		{name: "a path of one schema", path: []string{"a"}, used: inA, source: [][]driver.Value{inA}, target: [][]driver.Value{inPublic}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			_, found := conflictOf(c, test.path, test.used, test.source, test.target, test.created)
+
+			c.Assert(found, qt.IsFalse)
+		})
+	}
+}
+
+// TestConflict_First returns the first by name of two conflicts.
+func TestConflict_First(t *testing.T) {
+	c := qt.New(t)
+	from := server{names: [][]driver.Value{held("relation", "public", "z"), held("relation", "public", "b")}}
+	from.used = from.names
+	there := server{names: [][]driver.Value{held("relation", "a", "z"), held("relation", "a", "b")}}
+	source, err := searchednames.On(t.Context(), dbtest.Open(t, from.query).SQL, []string{"a", "public"})
+	c.Assert(err, qt.IsNil)
+	used, err := searchednames.UsedIn(t.Context(), dbtest.Open(t, from.query).SQL, []string{"b"})
+	c.Assert(err, qt.IsNil)
+	target, err := searchednames.On(t.Context(), dbtest.Open(t, there.query).SQL, []string{"a", "public"})
+	c.Assert(err, qt.IsNil)
+
+	conflict, found := source.Using(used, func(searchednames.Object) bool { return true }).Conflict(target)
+
+	c.Assert(found, qt.IsTrue)
+	c.Assert(conflict.Source.Name, qt.Equals, "b")
+	c.Assert(source.Path(), qt.DeepEquals, []string{"a", "public"})
+}
+
+func TestReadObjects_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	failing := server{fails: "pg_catalog.pg_class", err: errors.New("refused")}
 
-	names, err := searchednames.On(t.Context(), dbtest.Open(t, failing.query).SQL, []string{"a", "public"})
+	names, namesErr := searchednames.On(t.Context(), dbtest.Open(t, failing.query).SQL, []string{"a", "public"})
+	used, usedErr := searchednames.UsedIn(t.Context(), dbtest.Open(t, failing.query).SQL, []string{"b"})
+	none, noneErr := searchednames.UsedIn(t.Context(), dbtest.Open(t, failing.query).SQL, nil)
 
-	c.Assert(err, qt.ErrorMatches, "read the names on the search path: refused")
+	c.Assert(namesErr, qt.ErrorMatches, "read the names on the search path: refused")
 	c.Assert(names, qt.IsNil)
+	c.Assert(usedErr, qt.ErrorMatches, "read what the definitions use: refused")
+	c.Assert(used, qt.IsNil)
+	c.Assert(noneErr, qt.IsNil)
+	c.Assert(none, qt.IsNil)
 }

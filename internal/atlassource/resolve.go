@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"ptah.run/catalog"
@@ -314,7 +315,8 @@ type State struct {
 	// resolves names.
 	Server *catalog.ServerInfo
 	// Names is what the session the state was read on finds along its search
-	// path. It is nil on an engine that searches none.
+	// path. It is nil on an engine that searches none, and where the run named no
+	// schemas.
 	Names *searchednames.Names
 	// NamesThere is what the database of the state holds along the search path of
 	// [ResolveOptions.CurrentServer], where the read was made as that server
@@ -693,8 +695,7 @@ func (s Set) resolveDatabase(ctx context.Context, opts ResolveOptions, finish Ho
 	if err != nil {
 		return fmt.Errorf("convert %s database schema: %w", s.Flag, err)
 	}
-	searched, err := NamesSearchedBy(ctx, conn)
-	searched = opts.withCreatedNames(searched, read.names)
+	searched, err := opts.namesUsed(ctx, conn, &read)
 	if err != nil {
 		return fmt.Errorf("read %s database schema: %w", s.Flag, err)
 	}
@@ -900,8 +901,7 @@ func (s Set) DevState(ctx context.Context, conn *dbschema.DatabaseConnection, op
 	if err != nil {
 		return State{}, fmt.Errorf("convert dev database schema: %w", err)
 	}
-	searched, err := NamesSearchedBy(ctx, conn)
-	searched = opts.withCreatedNames(searched, read.names)
+	searched, err := opts.namesUsed(ctx, conn, &read)
 	if err != nil {
 		return State{}, fmt.Errorf("read dev database schema: %w", err)
 	}
@@ -1029,6 +1029,81 @@ func SearchedPath(ctx context.Context, conn *dbschema.DatabaseConnection) ([]str
 	return searchednames.PathOf(ctx, conn)
 }
 
+// namesUsed reads what the session of conn finds along its search path, and
+// what the definitions of the schemas the run names use of it. read.namesThere
+// has the latter too then. A run that names no schemas is compared by none.
+func (o ResolveOptions) namesUsed(ctx context.Context, conn *dbschema.DatabaseConnection, read *sourceRead) (*searchednames.Names, error) {
+	schemas := schemascope.UniqueNames(slices.Concat(o.Schemas, o.RequestedSchemas))
+	if len(schemas) == 0 {
+		return nil, nil
+	}
+	names, err := NamesSearchedBy(ctx, conn)
+	if err != nil || !names.Hiding() && !read.namesThere.Hiding() {
+		return names, err
+	}
+	used, err := searchednames.UsedIn(ctx, conn, schemas)
+	if err != nil {
+		return nil, err
+	}
+	created := o.createdBy(read, schemas)
+	if read.namesThere != nil {
+		read.namesThere = read.namesThere.Using(used, created)
+	}
+	if names != nil {
+		names = names.Using(used, created)
+	}
+	return names, nil
+}
+
+// createdBy reports whether a plan for schemas creates an object of read that
+// the target lacks: one of a kind the read describes, in one of the schemas,
+// that the selection of the run keeps. A selection the filter refuses keeps
+// nothing here, and the comparison reports the refusal.
+func (o ResolveOptions) createdBy(read *sourceRead, schemas []string) func(searchednames.Object) bool {
+	kept := sync.OnceValue(func() *catalog.Database {
+		selected, err := atlasfilter.ScopeDatabase(read.schema, atlasfilter.Scope{
+			Schemas:               schemas,
+			Include:               o.Include,
+			Exclude:               o.Exclude,
+			DefaultSchema:         read.info.Schema,
+			RealmRelativePatterns: read.realmScoped(),
+			Dialect:               read.info.Dialect,
+			NameFolding:           read.info.NameFolding,
+			Selections:            o.Runtime.Selections(),
+		})
+		if err != nil {
+			return &catalog.Database{}
+		}
+		return selected
+	})
+	return func(object searchednames.Object) bool { return describes(kept(), read.info.Schema, object) }
+}
+
+// describes reports whether database holds object. defaultSchema is the schema
+// of an object it holds without one.
+func describes(database *catalog.Database, defaultSchema string, object searchednames.Object) bool {
+	is := func(schema, name string) bool {
+		return cmp.Or(schema, defaultSchema) == object.Schema && name == object.Name
+	}
+	table := func(held catalog.Table) bool { return is(held.Schema, held.Name) }
+	switch object.Kind {
+	case searchednames.Relation:
+		return slices.ContainsFunc(database.Tables, table) ||
+			slices.ContainsFunc(database.Views, func(held catalog.View) bool { return is(held.Schema, held.Name) }) ||
+			slices.ContainsFunc(database.MatViews, func(held catalog.MaterializedView) bool { return is(held.Schema, held.Name) }) ||
+			slices.ContainsFunc(database.Sequences, func(held catalog.Sequence) bool { return is(held.Schema, held.Name) })
+	case searchednames.Function:
+		return !object.Aggregate && slices.ContainsFunc(database.Functions, func(held catalog.Function) bool { return is(held.Schema, held.Name) })
+	}
+	if slices.ContainsFunc(database.Enums, func(held catalog.Enum) bool { return is(held.Schema, held.Name) }) || slices.ContainsFunc(database.Tables, table) {
+		return true
+	}
+	features, err := database.FeatureObjects.All()
+	return err == nil && slices.ContainsFunc(features, func(held schemaext.Object) bool {
+		return held.Ref.Parent.Empty() && is(held.Ref.Schema.Source, held.Ref.Name.Source)
+	})
+}
+
 // readInOwnSchemas reads the schemas names on conn, for a run that names the
 // schemas it compares.
 //
@@ -1063,7 +1138,6 @@ func (o ResolveOptions) readInOwnSchemas(ctx context.Context, conn *dbschema.Dat
 		return sourceRead{}, err
 	}
 	there, err := searchednames.On(ctx, conn, current.IdentifierSemantics.SearchPath)
-	there = o.withCreatedNames(there, names)
 	return sourceRead{schema: schema, names: names, requested: true, info: named, namesThere: there}, err
 }
 
@@ -1098,23 +1172,13 @@ func (o ResolveOptions) resolvesNamesApart(ctx context.Context, conn *dbschema.D
 	return current, apart, nil
 }
 
-// withCreatedNames is names of a source read at schemas, with what a plan creates
-// of them. A run that selects objects can leave out one that another names, so
-// nothing is said to be created there.
-func (o ResolveOptions) withCreatedNames(names *searchednames.Names, schemas []string) *searchednames.Names {
-	if names == nil || len(o.Include) > 0 || len(o.Exclude) > 0 {
-		return names
-	}
-	return names.CreatedIn(schemas)
-}
-
-// RefuseHiddenNames refuses a comparison of two databases that find one name in
-// two schemas along the search path both were read with. source is the desired
-// state's, and target is that of the database its definitions run on. A
-// definition of the source names the object without a schema then, and the plan
-// would bind it to the other one: nextval('sq'), printed for public.sq, draws
-// from a.sq where the target has one before it on the path. Nil on either side,
-// which is a source read as its own session prints it, refuses nothing.
+// RefuseHiddenNames refuses a comparison of two databases where the text of a
+// definition means one object in the source and another one in the target.
+// source is what the desired state found along the search path both were read
+// with, and target is what the database its definitions run on finds there. The
+// text names no schema then: nextval('sq'), printed for public.sq, draws from
+// a.sq where the target has one before it on the path. Nil on either side, which
+// is a source read as its own session prints it, refuses nothing.
 func RefuseHiddenNames(source, target *searchednames.Names) error {
 	if source == nil || target == nil {
 		return nil
@@ -1123,11 +1187,10 @@ func RefuseHiddenNames(source, target *searchednames.Names) error {
 	if !found {
 		return nil
 	}
-	return fmt.Errorf("with search_path %s, the %s %s is the one of schema %s in the source and of schema %s in the target, "+
-		"so a definition of the source that names it would mean another object there; "+
-		"give the URL of the target a search_path of one schema",
-		strconv.Quote(strings.Join(target.Path(), ",")), conflict.Kind, strconv.Quote(conflict.Name),
-		strconv.Quote(conflict.Source), strconv.Quote(conflict.Target))
+	return fmt.Errorf("with search_path %s, a definition of the source that uses the %s %s of schema %s "+
+		"would use the one of schema %s in the target; give the URL of the target a search_path of one schema",
+		strconv.Quote(strings.Join(target.Path(), ",")), conflict.Source.Kind, strconv.Quote(conflict.Source.Name),
+		strconv.Quote(conflict.Source.Schema), strconv.Quote(conflict.Target.Schema))
 }
 
 // searchPathText is the search path of the session info describes, as an error
