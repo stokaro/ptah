@@ -1072,17 +1072,13 @@ func generatedIndexWithResolvedExpression(
 // indexKeyTarget splits what a key indexes into its column slot and its
 // expression slot, filling exactly one. That is the distinction #1246
 // established: an index on lower(name) and an index on a column literally
-// named "lower(name)" are different indexes. An expression is normalized the
+// named "lower(name)" are different indexes. An expression is compared the
 // way a check-constraint expression is, so spacing and keyword case do not
 // make a new index; a column goes through the dialect's identifier semantics.
-func indexKeyTarget(
-	name, expr string,
-	quoting normalize.Quoting,
-	semantics identifier.Semantics,
-) (column, expression string) {
+func indexKeyTarget(name, expr string, semantics identifier.Semantics) (column, expression string) {
 	trimmedExpr := strings.TrimSpace(expr)
 	if trimmedExpr != "" {
-		return "", normalizeCheckExpression(trimmedExpr, quoting)
+		return "", trimmedExpr
 	}
 	return semantics.ColumnIdentityKey(name), ""
 }
@@ -1142,9 +1138,10 @@ func ruledIndexKeysChanged(
 	}
 	for position, generatedPart := range generatedParts {
 		databasePart := databaseParts[position]
-		generatedColumn, generatedExpr := indexKeyTarget(generatedPart.Name, generatedPart.Expr, quoting, semantics)
-		databaseColumn, databaseExpr := indexKeyTarget(databasePart.Name, databasePart.Expr, quoting, semantics)
-		if generatedColumn != databaseColumn || generatedExpr != databaseExpr || generatedPart.Desc != databasePart.Desc {
+		generatedColumn, generatedExpr := indexKeyTarget(generatedPart.Name, generatedPart.Expr, semantics)
+		databaseColumn, databaseExpr := indexKeyTarget(databasePart.Name, databasePart.Expr, semantics)
+		if generatedColumn != databaseColumn || !sameCheckExpressions(generatedExpr, databaseExpr, quoting) ||
+			generatedPart.Desc != databasePart.Desc {
 			return true
 		}
 	}
@@ -1180,19 +1177,14 @@ func indexPredicateChanged(desired, database string, quoting normalize.Quoting, 
 	if checkExpressionHasUnsupportedRewrite(desired, database) {
 		return false
 	}
-	return normalizePredicate(desired, quoting, predicates) != normalizePredicate(database, quoting, predicates)
-}
-
-// normalizePredicate reduces an index predicate to a spelling-insensitive
-// comparison key. A target whose catalog decorates the predicate it stores
-// removes the decorations first, through predicates, its rule, so
-// user-authored predicates converge with introspected ones instead of
-// planning a replacement on every run.
-func normalizePredicate(value string, quoting normalize.Quoting, predicates schemacomparison.IndexPredicates) string {
+	// A target whose catalog decorates the predicate it stores removes the
+	// decorations first, through predicates, its rule, so user-authored
+	// predicates converge with introspected ones instead of planning a
+	// replacement on every run.
 	if predicates != nil {
-		value = predicates.Spelling(value)
+		desired, database = predicates.Spelling(desired), predicates.Spelling(database)
 	}
-	return normalizeCheckExpression(value, quoting)
+	return !sameCheckExpressions(desired, database, quoting)
 }
 
 // IndexRenames returns the renames [IndexesWithSemantics] plans for desired

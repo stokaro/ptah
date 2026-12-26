@@ -236,96 +236,25 @@ type GeneratedExpressions struct{}
 // the next byte only in an E'...' string, so `'p\'` is a whole string and the
 // text after it is read as SQL.
 func (GeneratedExpressions) Spelling(expression string) string {
-	return normalize.CatalogExpression(stripTypeCasts(expression), normalize.QuotingOf(platform.Postgres))
+	quoting := normalize.QuotingOf(platform.Postgres)
+	return normalize.CatalogExpression(stripTypeCasts(expression, quoting), quoting)
 }
 
 // stripTypeCasts removes every `::type` cast outside quoted text, the type's
 // own parenthesized arguments included.
-func stripTypeCasts(expression string) string {
+func stripTypeCasts(expression string, quoting normalize.Quoting) string {
 	var b strings.Builder
-	inString := false
-	inIdentifier := false
 	for i := 0; i < len(expression); i++ {
-		ch := expression[i]
-		if ch == '\'' && !inIdentifier {
-			b.WriteByte(ch)
-			if inString && i+1 < len(expression) && expression[i+1] == '\'' {
-				i++
-				b.WriteByte('\'')
-				continue
-			}
-			inString = !inString
-			continue
+		switch {
+		case expression[i] == '"' || quoting.OpensString(expression, i):
+			end := quoting.QuotedEnd(expression, i)
+			b.WriteString(expression[i : end+1])
+			i = end
+		case strings.HasPrefix(expression[i:], "::"):
+			i = normalize.CastEnd(expression, i) - 1
+		default:
+			b.WriteByte(expression[i])
 		}
-		if ch == '"' && !inString {
-			b.WriteByte(ch)
-			if inIdentifier && i+1 < len(expression) && expression[i+1] == '"' {
-				i++
-				b.WriteByte('"')
-				continue
-			}
-			inIdentifier = !inIdentifier
-			continue
-		}
-		if !inString && !inIdentifier && i+1 < len(expression) && ch == ':' && expression[i+1] == ':' {
-			i = skipTypeCast(expression, i)
-			i--
-			continue
-		}
-		b.WriteByte(ch)
 	}
 	return b.String()
-}
-
-// skipTypeCast returns the position after the cast that starts at
-// expression[start], the `::` included.
-func skipTypeCast(expression string, start int) int {
-	i := start + 2
-	for i < len(expression) {
-		if expression[i] == '"' {
-			// PostgreSQL prints its internal char type as ::"char".
-			// A quoted type name can also contain doubled quotes.
-			i++
-			for i < len(expression) {
-				if expression[i] == '"' {
-					i++
-					if i >= len(expression) || expression[i] != '"' {
-						break
-					}
-				}
-				i++
-			}
-			continue
-		}
-		if !isTypeCastCharacter(expression[i]) {
-			break
-		}
-		i++
-	}
-	if i >= len(expression) || expression[i] != '(' {
-		return i
-	}
-	depth := 0
-	for i < len(expression) {
-		switch expression[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return i + 1
-			}
-		}
-		i++
-	}
-	return i
-}
-
-// isTypeCastCharacter reports whether ch can be part of the type name a cast
-// names, a multi-word name such as `character varying` included.
-func isTypeCastCharacter(ch byte) bool {
-	return ch == ' ' || ch == '.' || ch == '_' ||
-		(ch >= '0' && ch <= '9') ||
-		(ch >= 'A' && ch <= 'Z') ||
-		(ch >= 'a' && ch <= 'z')
 }
