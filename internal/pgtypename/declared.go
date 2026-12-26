@@ -37,7 +37,8 @@ type Spelling struct {
 //
 // A name without a schema that several schemas declare names the one declared
 // without a schema, which is the schema the connection resolves the name to.
-// Among several schemas nothing says which is meant.
+// Among several schemas nothing says which is meant. A name with a schema that
+// no declaration has is the one declared without a schema as well.
 func (d Declared) Find(spelling Spelling) (Declaration, bool) {
 	if BuiltIn(spelling.Text) {
 		return Declaration{}, false
@@ -54,10 +55,11 @@ func (d Declared) Find(spelling Spelling) (Declaration, bool) {
 	if ref.Schema == "" {
 		return d.byName(ref.Name)
 	}
-	for _, declaration := range d {
-		if declaration.Name == ref.Name && (declaration.Schema == ref.Schema || declaration.Schema == "") {
-			return declaration, true
-		}
+	if exact := (Declaration{Schema: ref.Schema, Name: ref.Name}); slices.Contains(d, exact) {
+		return exact, true
+	}
+	if unplaced := (Declaration{Name: ref.Name}); slices.Contains(d, unplaced) {
+		return unplaced, true
 	}
 	return Declaration{}, false
 }

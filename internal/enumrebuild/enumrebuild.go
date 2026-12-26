@@ -102,7 +102,7 @@ func withColumn(table difftypes.TableDiff, converted difftypes.ColumnDiff, seman
 // converted column, which the server refuses while its two ends have different
 // types. An object diff removes, or rebuilds without the enum, is none.
 func Blockers(diff *difftypes.SchemaDiff, enum difftypes.EnumDiff, semantics identifier.Semantics) []string {
-	names := enumName{declared: pgtypename.Declared{declaration(enum.EnumName)}}
+	names := nameOf(enum, semantics)
 	var blockers []string
 	for _, routine := range diff.RoutinesKept {
 		if names.routine(routine.Parameters, routine.Returns) {
@@ -135,19 +135,32 @@ func loss(enum difftypes.EnumDiff) string {
 	return "loses " + strings.Join(quoted, ", ")
 }
 
-type enumName struct{ declared pgtypename.Declared }
+// enumName is an enum as a signature or a definition may name it.
+type enumName struct {
+	schema, name string
+	// bare reports that the name without a schema means the enum.
+	bare bool
+}
 
-func declaration(name string) pgtypename.Declaration {
-	if ref, ok := tableref.Parse(name); ok {
-		return pgtypename.Declaration{Schema: ref.Schema, Name: ref.Name}
+// nameOf is the name of enum. A name without a schema means the type of the
+// default schema where one has that name, and otherwise the enum: a database
+// that finds it in another schema has that schema in its search path.
+func nameOf(enum difftypes.EnumDiff, semantics identifier.Semantics) enumName {
+	ref, ok := tableref.Parse(enum.EnumName)
+	if !ok {
+		ref = tableref.Ref{Name: enum.EnumName}
 	}
-	return pgtypename.Declaration{Name: name}
+	schema := cmp.Or(enum.Schema, ref.Schema, semantics.DefaultSchema)
+	return enumName{schema: schema, name: ref.Name, bare: schema == semantics.DefaultSchema || !slices.Contains(enum.Namesakes, semantics.DefaultSchema)}
 }
 
 func (n enumName) in(spellings []string) bool {
 	return slices.ContainsFunc(spellings, func(spelling string) bool {
-		_, ok := n.declared.Find(pgtypename.Spelling{Text: spelling, SQL: true})
-		return ok
+		ref, ok := pgtypename.Parse(spelling)
+		if !ok || ref.Name != n.name || pgtypename.BuiltIn(spelling) {
+			return false
+		}
+		return ref.Schema == "" && n.bare || ref.Schema != "" && ref.Schema == n.schema
 	})
 }
 

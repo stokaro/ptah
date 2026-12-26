@@ -15,7 +15,7 @@ import (
 // enumValuesQuery is every enum with its values in the order the type holds
 // them, the type left over from an unfinished change among them.
 const enumValuesQuery = `SELECT t.typname || ' ' || string_agg(e.enumlabel, ',' ORDER BY e.enumsortorder)
-	FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid GROUP BY t.typname ORDER BY 1`
+	FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid GROUP BY t.oid, t.typname ORDER BY 1`
 
 // enumTableQuery is every column of the table t with its type. A migration run
 // keeps its history in tables of the same schema.
@@ -225,6 +225,13 @@ func TestMigrationsGenerateEnumChangeRunsBothWaysE2E(t *testing.T) {
 			want:       "CREATE TYPE st AS ENUM ('b','a','c'); CREATE TABLE t (id int PRIMARY KEY, s st);",
 			after:      []string{"st b,a,c"},
 			rolledBack: []string{"st a,b"}},
+		{name: "a value added to an enum whose namesake a routine and a domain use",
+			held: "CREATE SCHEMA x; CREATE TYPE x.st AS ENUM ('a','b'); CREATE TYPE st AS ENUM ('q'); CREATE DOMAIN d AS st; " +
+				"CREATE TABLE x.k (s x.st); CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION f(v st) RETURNS int LANGUAGE sql AS 'SELECT 1';",
+			want: "CREATE SCHEMA x; CREATE TYPE x.st AS ENUM ('a','b','c'); CREATE TYPE st AS ENUM ('q'); CREATE DOMAIN d AS st; " +
+				"CREATE TABLE x.k (s x.st); CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION f(v st) RETURNS int LANGUAGE sql AS 'SELECT 1';",
+			after:      []string{"st a,b,c", "st q"},
+			rolledBack: []string{"st a,b", "st q"}},
 		{name: "a value added to an enum a domain is built from",
 			held:       "CREATE TYPE st AS ENUM ('a','b'); CREATE DOMAIN d AS st; CREATE TABLE t (id int PRIMARY KEY, s d);",
 			want:       "CREATE TYPE st AS ENUM ('a','b','c'); CREATE DOMAIN d AS st; CREATE TABLE t (id int PRIMARY KEY, s d);",

@@ -2634,6 +2634,14 @@ type EnumDiff struct {
 	HeldValues     []string `json:"-"`
 	DeclaredValues []string `json:"-"`
 
+	// Schema is the schema the database holds the type in, and Namesakes are the
+	// schemas of the other types of its name on either side, carried off the
+	// wire. They say whether a signature or a definition that names the type
+	// without a schema means this one. A diff built by hand may leave them
+	// empty: the schema in EnumName counts then, or the default one.
+	Schema    string   `json:"-"`
+	Namesakes []string `json:"-"`
+
 	// Conversions are the tables that hold a column of the type or of an array
 	// of it, carried off the wire, each with the type change that converts
 	// those columns to the type created again.
@@ -2654,6 +2662,7 @@ func (d EnumDiff) Reverse() EnumDiff {
 	return EnumDiff{
 		EnumName: d.EnumName, ValuesAdded: slices.Clone(d.ValuesRemoved), ValuesRemoved: slices.Clone(d.ValuesAdded), Reordered: d.Reordered,
 		HeldValues: slices.Clone(d.DeclaredValues), DeclaredValues: slices.Clone(d.HeldValues),
+		Schema: d.Schema, Namesakes: slices.Clone(d.Namesakes),
 	}
 }
 

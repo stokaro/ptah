@@ -224,6 +224,69 @@ func TestGenerateSchemaDiffSQL_RefusesAnEnumItCannotConvert_FailurePath(t *testi
 	}
 }
 
+// namesakeLevels are the enum x.level, which loses a value, and the enum level of
+// the default schema, which a routine, a domain and a composite type name in the
+// spelling given.
+func namesakeLevels(spelling string) (desired *schemamodel.Database, current *catalog.Database) {
+	desired = &schemamodel.Database{
+		Schemas:   []schemamodel.Schema{{Name: "x"}},
+		Enums:     []schemamodel.Enum{{Schema: "x", Name: "level", Values: []string{"a", "b"}}, {Schema: "public", Name: "level", Values: []string{"q"}}},
+		Tables:    []schemamodel.Table{{StructName: "T", Schema: "x", Name: "t"}},
+		Fields:    []schemamodel.Field{{StructName: "T", Name: "l", Type: "x.level", Nullable: true}},
+		Functions: []schemamodel.Function{{Name: "f", Parameters: "v " + spelling, Returns: "integer", Language: "sql", Body: "SELECT 1"}},
+		FeatureObjects: must.Must(schemaext.NewObjects(
+			schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "d"), Value: &pgtype.DesiredDomain{BaseType: spelling}},
+			schemaext.Object{Ref: pgtype.Ref(pgtype.CompositeKind, "", "c"), Value: &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "v", Type: spelling}}}},
+		)),
+	}
+	table := heldLevel("t")
+	table.Schema, table.Columns = "x", table.Columns[1:]
+	table.Columns[0].UDTSchema = "x"
+	current = &catalog.Database{
+		Enums:     []catalog.Enum{{Schema: "x", Name: "level", Values: []string{"a", "b", "c"}}, {Name: "level", Values: []string{"q"}}},
+		Tables:    []catalog.Table{table},
+		Functions: []catalog.Function{{Name: "f", Parameters: "v " + spelling, Returns: "integer", Language: "sql", Body: "SELECT 1", Volatility: "VOLATILE", Security: "INVOKER", Kind: "FUNCTION"}},
+		FeatureObjects: must.Must(schemaext.NewObjects(
+			schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "d"), Value: &pgtype.ObservedDomain{BaseType: spelling}},
+			schemaext.Object{Ref: pgtype.Ref(pgtype.CompositeKind, "", "c"), Value: &pgtype.ObservedComposite{Attributes: []pgtype.Attribute{{Name: "v", Type: spelling}}}},
+		)),
+	}
+	return desired, current
+}
+
+// TestGenerateSchemaDiffSQL_RebuildsAnEnumBesideItsNamesake_HappyPath pins that
+// a use of another schema's enum of the same name stops no rebuild.
+func TestGenerateSchemaDiffSQL_RebuildsAnEnumBesideItsNamesake_HappyPath(t *testing.T) {
+	for _, spelling := range []string{"level", "public.level", "level[]"} {
+		t.Run(spelling, func(t *testing.T) {
+			c := qt.New(t)
+			desired, current := namesakeLevels(spelling)
+
+			got, err := enumPlan(c, desired, current)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, []string{
+				`ALTER TYPE "x"."level" RENAME TO "level__ptah_old";`, `CREATE TYPE "x"."level" AS ENUM ('a', 'b');`,
+				`ALTER TABLE "x"."t" ALTER COLUMN "l" TYPE x.level USING "l"::text::x.level;`, `DROP TYPE "x"."level__ptah_old";`,
+			})
+		})
+	}
+}
+
+// TestGenerateSchemaDiffSQL_RefusesAnEnumNamedWithItsSchema_FailurePath is the
+// control of the test above: each of the three names the enum that is created
+// again.
+func TestGenerateSchemaDiffSQL_RefusesAnEnumNamedWithItsSchema_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	desired, current := namesakeLevels("x.level")
+
+	got, err := enumPlan(c, desired, current)
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, `(?s).*enum x\.level loses 'c'.*: composite type c, domain d, function f; .*`)
+	c.Assert(got, qt.HasLen, 0)
+}
+
 // TestGenerateSchemaDiffSQL_RefusesAnEnumARoutineOrAKeyUses_FailurePath pins the
 // refusal for a routine whose signature names the enum and for a foreign key,
 // whose two columns would have different types while the first is converted.
