@@ -429,27 +429,39 @@ index, dropped statistics, a dropped temporary object, a dropped ClickHouse or
 SQL Server workload or resource, and these drops are not reported:
 
 - a drop that loses nothing, as the next section reads it;
-- an `IF EXISTS` drop of an object the dev database shows absent.
+- an `IF EXISTS` drop of a view, a materialized view, a type, a sequence or a
+  trigger that the dev database shows absent. A drop of another object, such as a
+  function, a domain, a policy, a role or a schema, is reported either way.
 
 ### A drop that loses nothing
 
-The gate of `ptah migrations up`, `ptah migrations lint` and the rating of a plan
-read two kinds of drop as harmless.
+The gate of `ptah migrations up` and `ptah migrations lint` read two kinds of drop
+as harmless.
 
 **An object that stores nothing of its own, and that the same file creates
 again.** This holds for a view, a synonym, a function, a procedure, an aggregate,
 a trigger, a rule, a policy, a publication, an event, an event trigger, a type, a
 domain, a text search configuration, a dictionary, and a ClickHouse materialized
 view with `TO`. A type is among them because a server
-refuses to drop one that a column uses. The names are compared as the engine
-folds them, and a schema may be missing on one side. Every name of a list has to
-be created again. A `CREATE` in a branch that may not run does not count.
+refuses to drop one that a column uses. Every name of a list has to be created
+again. A `CREATE` in a branch that may not run does not count.
 
 **An object that the same file created before the drop.** For a table this holds
 for a `DELETE`, a `TRUNCATE` and a dropped column or partition as well. The file
 is read with its renames, so a table that took the name of the created one is not
-exempt. A temporary table, SQL Server's `#t` and a table variable are never
-reported.
+exempt, and neither is a table that got the rows of another one, by `ATTACH
+PARTITION`, `INHERIT` or the `UNION` of a MySQL `MERGE` table. A temporary table,
+SQL Server's `#t` and a table variable are never reported.
+
+The names are compared as the engine folds them. A name without a schema is a name
+in the default schema: `users` is `public.users` on PostgreSQL, CockroachDB and
+YugabyteDB, `dbo.users` on SQL Server and `main.users` on SQLite. On another engine,
+and behind a `SET search_path` or a `USE`, it is no known schema, so
+`CREATE TABLE app.t` does not exempt `TRUNCATE t`. Write the name the same way in both
+statements.
+
+The rating of a plan reads both kinds too, but not for a table: it calls a removal
+from a table destructive also where the plan makes the table.
 
 These drops stay destructive although the file creates the object again:
 
