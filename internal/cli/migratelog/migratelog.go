@@ -24,6 +24,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/migrateflags"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
@@ -148,6 +149,10 @@ func runMigrateLog(cmd *cobra.Command, opts options) error {
 	attempts, err := mig.MigrationLog(cmd.Context(), opts.limit)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
+	}
+	for idx := range attempts {
+		// The recorded error quotes the statement that failed.
+		attempts[idx].Outcome.Error = dburldisplay.RedactRecordedText(cmd.Context(), attempts[idx].Outcome.Error)
 	}
 	if opts.jsonOutput {
 		return writeJSON(cmd.OutOrStdout(), attempts)

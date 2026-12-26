@@ -16,6 +16,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/internal/dbreset"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlrunner"
 )
@@ -110,7 +111,7 @@ func NewSQLServerWriterForRunner(runner sqlrunner.Runner, schema string) *Writer
 
 func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", sqlExpr, "args", args)
+		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
 		return nil
 	}
 	if w.db == nil {
@@ -147,7 +148,7 @@ func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args
 // A dry run counts zero.
 func (w *transactionWriter) ExecContext(ctx context.Context, sqlExpr string, args ...any) (sql.Result, error) {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", sqlExpr, "args", args)
+		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
 		return driver.RowsAffected(0), nil
 	}
 	w.mu.Lock()

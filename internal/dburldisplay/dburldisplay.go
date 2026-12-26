@@ -54,6 +54,11 @@ var assignmentName = regexp.MustCompile(`(?i)(?:^|[;&\s:])\s*([a-z_][a-z0-9_ ]*?
 // string, with where its value starts and ends.
 var keywordValuePair = regexp.MustCompile(`^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*('(?:[^'\\]|\\.)*'|(?:[^\s'\\]|\\.)*)`)
 
+// settingsURL is the start of SQL Server's JDBC address, which names its settings
+// after the host: `jdbc:sqlserver://db:1433;user=bob;password=...`. The Go driver
+// takes the same after `sqlserver://`.
+var settingsURL = regexp.MustCompile(`(?i)^(?:jdbc:)?sqlserver://[^;?@/]*;`)
+
 // serverOption is one run-time parameter in the value of libpq's `options`
 // setting, `-c name=value` or `--name=value`, at its start, after a space, or
 // after the quote a keyword/value string opens the setting with. Its value runs
@@ -347,8 +352,14 @@ func stopsAPassword(r rune) bool {
 
 // format renders dbURL for display, recording what it leaves out.
 func (h *hiddenText) format(dbURL string) string {
+	if name, digest := secretmask.CutDigest(dbURL); digest != "" {
+		return h.format(name) + digest
+	}
 	if keywords, ok := h.keywordValue(dbURL); ok {
 		return keywords
+	}
+	if head := settingsURL.FindString(dbURL); head != "" {
+		return head + h.assignments(dbURL[len(head):])
 	}
 	prefix, rest, hasScheme := cutScheme(dbURL)
 	if !hasScheme {

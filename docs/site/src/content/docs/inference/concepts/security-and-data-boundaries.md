@@ -33,6 +33,10 @@ What leaves the database:
   - for 48231 rows
 ```
 
+The text goes to that address and to no other. Ptah refuses a redirect to
+another scheme, host or port before it sends anything there, and the error names
+the address the endpoint points to.
+
 Read that section before authorizing a run against an endpoint you do not
 operate. It is the same information a data-protection review asks for.
 
@@ -59,7 +63,8 @@ model:
 
 The value is read at run time. What Ptah records — in the plan, in the run state,
 in published evidence — is the reference. A specification is a file you can
-commit.
+commit. If `credential` holds anything other than a reference, Ptah refuses the
+specification without repeating the value, because the value can be the key.
 
 `endpoint` is held to the same rule, because it reaches the same wire. A URL
 written with userinfo — `https://user:secret@api.example.com/v1` — becomes an

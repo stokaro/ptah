@@ -78,7 +78,7 @@ func remainsAfter(failure error, dialect string, txMode MigrationTxMode) stateme
 	if !ok || execErr.unit {
 		return remainsUnsaid
 	}
-	if !txcontrol.CommitsPart(execErr.Statement, dialect) && !servercode.WrittenOutcomeOpen(failure.Error()) {
+	if !txcontrol.CommitsPart(execErr.sentText(), dialect) && !servercode.WrittenOutcomeOpen(failure.Error()) {
 		return remainsUnsaid
 	}
 	if own, ok := errors.AsType[*committedProgressFailure](failure); ok && own.tookBack {

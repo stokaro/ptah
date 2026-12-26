@@ -11,6 +11,7 @@ import (
 	"ptah.run/internal/assistconfig"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/dburldisplay"
 )
 
 // Flag names, in one place because the help text and the diagnostics quote
@@ -193,7 +194,7 @@ func runList(cmd *cobra.Command, opts *providerOptions) error {
 		report.Profiles = append(report.Profiles, profileReport{
 			Name:       name,
 			Type:       string(profile.Type),
-			BaseURL:    profile.BaseURL,
+			BaseURL:    dburldisplay.FormatText(profile.BaseURL),
 			Model:      profile.Model,
 			Credential: profile.Credential,
 			Source:     source,
@@ -297,7 +298,7 @@ func runTest(cmd *cobra.Command, opts *providerOptions) error {
 	report := testReport{
 		Profile:       profile.Name,
 		Type:          string(profile.Type),
-		BaseURL:       profile.BaseURL,
+		BaseURL:       dburldisplay.FormatText(profile.BaseURL),
 		Model:         provider.Model(),
 		Reachable:     probe.Reachable,
 		Authenticated: probe.Authenticated,

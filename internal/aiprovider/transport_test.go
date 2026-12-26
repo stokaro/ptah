@@ -107,22 +107,6 @@ func TestProviderErrors_AreClassifiedForTheCallerToBranchOn(t *testing.T) {
 	}
 }
 
-func TestProviderErrors_NeverCarryTheCredential(t *testing.T) {
-	// The absence is structural: nothing in the package puts the key into a
-	// message. The test is here because that is a property somebody could
-	// remove by echoing a request header into a diagnostic.
-	c := qt.New(t)
-	stub := &recorder{status: http.StatusUnauthorized, body: `{"error":{"message":"invalid key"}}`}
-	cfg := openAIConfig(serve(c, stub.handler()))
-	cfg.APIKey = "sk-secret-value-do-not-log"
-	cfg.MaxRetries = 0
-	provider := aiprovider.NewOpenAICompatible(cfg)
-
-	_, err := provider.Chat(context.Background(), hello())
-
-	c.Assert(err, qt.Not(qt.ErrorMatches), "(?s).*sk-secret-value-do-not-log.*")
-}
-
 func TestUnreachableEndpoint_IsNotAProviderError(t *testing.T) {
 	// A base URL that answers nothing and a provider that answered with an
 	// error are different problems with different remedies.

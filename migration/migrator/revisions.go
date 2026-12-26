@@ -31,6 +31,7 @@ import (
 	"ptah.run/internal/migratorext/builtin"
 	"ptah.run/internal/repaircommand"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/sensitivesql"
 	"ptah.run/internal/servercode"
 	"ptah.run/internal/txcontrol"
 )
@@ -2679,7 +2680,7 @@ func (m *Migrator) markMigrationStatementInFlight(
 	ctx context.Context,
 	migration *Migration,
 	startedAt time.Time,
-	event StatementEvent,
+	statement recordedStatement,
 	direction MigrationDirection,
 ) error {
 	if m.conn.Writer().IsDryRun() {
@@ -2687,7 +2688,7 @@ func (m *Migrator) markMigrationStatementInFlight(
 	}
 	recordCtx, cancelRecord := durableRevisionWriteContext(ctx)
 	defer cancelRecord()
-	return m.markMigrationStatementInFlightOn(recordCtx, m.conn, migration, startedAt, event, direction)
+	return m.markMigrationStatementInFlightOn(recordCtx, m.conn, migration, startedAt, statement, direction)
 }
 
 func (m *Migrator) markMigrationStatementInFlightOn(
@@ -2695,34 +2696,34 @@ func (m *Migrator) markMigrationStatementInFlightOn(
 	conn *dbschema.DatabaseConnection,
 	migration *Migration,
 	startedAt time.Time,
-	event StatementEvent,
+	statement recordedStatement,
 	direction MigrationDirection,
 ) error {
-	if handled, err := m.markProviderStatementInFlight(ctx, conn, migration, startedAt, event, direction); handled {
+	if handled, err := m.markProviderStatementInFlight(ctx, conn, migration, startedAt, statement, direction); handled {
 		return err
 	}
 	query := sqlutil.Rebind(m.conn.Info().Dialect, m.failMigrationSQL())
-	statement := recordedText(event.Statement)
+	shown := recordedText(statement.shown)
 	if m.revisionTableFormat.isAtlas() {
 		return m.writeRevisionProgress(ctx, conn, migration, query, []any{
-			event.Index - 1,
-			event.Total,
+			statement.index - 1,
+			statement.total,
 			time.Since(startedAt).Nanoseconds(),
 			unknownStatementOutcomeError,
-			statement,
-			m.atlasDirtyPartialHashes(migration.body(direction), direction, event.Index-1, event.Total),
+			shown,
+			m.atlasDirtyPartialHashes(migration.body(direction), direction, statement.index-1, statement.total),
 			atlasOperatorVersionForMigration(migration, direction),
 			migration.RevisionVersion(),
 		})
 	}
 	return m.writeRevisionProgress(ctx, conn, migration, query, []any{
 		encodeRevisionState(migrationStatePending, direction),
-		event.Index - 1,
-		event.Total,
+		statement.index - 1,
+		statement.total,
 		unknownStatementOutcomeError,
-		statement,
+		shown,
 		time.Since(startedAt).Milliseconds(),
-		m.dirtyRevisionChecksum(migration, direction, event.Index-1),
+		m.dirtyRevisionChecksum(migration, direction, statement.index-1),
 		migration.Version,
 	})
 }
@@ -2742,10 +2743,11 @@ func (m *Migrator) withTransactionalProgressRecorder(
 	if !implicitCommitDialect(m.connectionDialect()) || conn.Writer().IsDryRun() {
 		return ctx
 	}
+	marks := m.marksOf(migration, direction)
 	return withStatementProgressRecorder(
 		ctx,
 		func(ctx context.Context, event StatementEvent) error {
-			return m.markMigrationStatementInFlightOn(ctx, conn, migration, startedAt, event, direction)
+			return m.markMigrationStatementInFlightOn(ctx, conn, migration, startedAt, recordedAs(event, marks), direction)
 		},
 		func(ctx context.Context, event StatementEvent) error {
 			return m.checkpointMigrationRevisionOn(ctx, conn, migration, startedAt, event, direction)
@@ -2826,7 +2828,7 @@ func (m *Migrator) failMigrationRevisionWithMode(
 	// so replacing that marker with an ordinary failure would make the next retry
 	// replay SQL whose outcome is unknowable.
 	if preservesUnknownStatementOutcome(ctx, failure, txMode) {
-		return m.recordUnknownOutcomeReason(ctx, migration, failure)
+		return m.recordUnknownOutcomeReason(ctx, migration, failure, direction)
 	}
 	recordCtx, cancelRecord := durableRevisionWriteContext(ctx)
 	defer cancelRecord()
@@ -2854,7 +2856,7 @@ func (m *Migrator) failMigrationRevisionWithMode(
 		}
 		if revision != nil {
 			if preservesProgressWitnessUnknownOutcome(failure, revision, m.connectionDialect()) {
-				return m.recordUnknownOutcomeReason(ctx, migration, failure)
+				return m.recordUnknownOutcomeReason(ctx, migration, failure, direction)
 			}
 			applied = revision.Applied
 		}
@@ -2906,7 +2908,7 @@ func (m *Migrator) failedRevisionStatement(failed failedRevision, applied int) (
 			failed.total,
 			time.Since(failed.startedAt).Nanoseconds(),
 			failed.errorText(func(failure error) string { return recordedText(atlasFailureError(failure)) }),
-			recordedText(atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement)),
+			recordedText(m.shownStatement(failed.body.Text, atlasFailureStatement(failed.body, m.grammar(), failed.failedIndex, failed.statement))),
 			m.atlasDirtyPartialHashes(failed.body, failed.direction, applied, failed.total),
 			atlasOperatorVersionForMigration(failed.migration, failed.direction),
 			failed.migration.RevisionVersion(),
@@ -2982,7 +2984,7 @@ func preservesProgressWitnessUnknownOutcome(
 	if execoutcome.Unknown(execErr.Err) {
 		return true
 	}
-	return !failureLeftNothing(execErr.Statement, dialect, execErr.Err)
+	return !failureLeftNothing(execErr.sentText(), dialect, execErr.Err)
 }
 
 // failureLeftNothing reports whether failure proves that statement, which ran
@@ -4386,7 +4388,10 @@ func (m *Migrator) resumeMigrationDirectionOnSession(
 	if revision != nil {
 		ran = revision.Applied
 	}
-	if err := m.resumeStatementsOnSession(boundedCtx, migration, statements, resumeFrom, ran, direction); err != nil {
+	resume := func(ctx context.Context, _ sensitivesql.Marks) error {
+		return m.resumeStatementsOnSession(ctx, migration, statements, resumeFrom, ran, direction)
+	}
+	if err := hidingSensitive(boundedCtx, m.connectionDialect(), migration.body(direction).Text, resume); err != nil {
 		return m.restoreTimeoutsAfterFailure(ctx, migration.Version, restoreTimeouts, err)
 	}
 	return m.restoreTimeouts(ctx, migration.Version, restoreTimeouts)
@@ -4491,11 +4496,13 @@ func (m *Migrator) failResumedMigrationDirection(
 	event StatementEvent,
 	direction MigrationDirection,
 ) error {
-	execErr := sentStatementError(fmt.Errorf("failed to execute SQL statement: %w", failure), event.Statement, event.Index, event.Total)
+	marks := m.marksOf(migration, direction)
+	execErr := sentStatementError(fmt.Errorf("failed to execute SQL statement: %w", marks.Error(failure)), event.Statement, event.Index, event.Total)
 	if migration.nativeFormat != "" {
 		execErr = sentStatementError(fmt.Errorf("failed to execute migration unit: %w", failure), event.Statement, event.Index, event.Total)
 		execErr.unit = true
 	}
+	execErr.hide(marks)
 	if direction == MigrationDirectionDown {
 		return m.failRollbackWithDirtyStateWithMode(
 			ctx,

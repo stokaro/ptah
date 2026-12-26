@@ -28,9 +28,10 @@ type statementLedger struct {
 func (m *Migrator) newStatementLedger(
 	migration *Migration, startedAt time.Time, direction MigrationDirection,
 ) *statementLedger {
+	marks := m.marksOf(migration, direction)
 	return &statementLedger{
 		mark: func(ctx context.Context, event StatementEvent) error {
-			return m.markMigrationStatementInFlight(ctx, migration, startedAt, event, direction)
+			return m.markMigrationStatementInFlight(ctx, migration, startedAt, recordedAs(event, marks), direction)
 		},
 		checkpoint: func(ctx context.Context, event StatementEvent) error {
 			return m.checkpointMigrationRevision(ctx, migration, startedAt, event, direction)

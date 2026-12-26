@@ -16,6 +16,7 @@ import (
 
 	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
+	"ptah.run/internal/sensitivesql"
 	"ptah.run/internal/sourcestatement"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
@@ -405,7 +406,19 @@ func atlasMigrateApplyWrittenStatements(body, dialect string) []string {
 	return sourcestatement.Each(body, dialect, atlasMigrateApplySplitStatements(body, dialect))
 }
 
+// atlasMigrateApplySplitStatements is the statements of a body as a report
+// lists them: without their comments, and without the values of a statement the
+// body marks with `-- atlas:sensitive`.
 func atlasMigrateApplySplitStatements(sql, dialect string) []string {
+	marks := sensitivesql.Of(sql, dialect)
+	statements := splitWithoutComments(sql, dialect)
+	for i, statement := range statements {
+		statements[i] = marks.Statement(statement)
+	}
+	return statements
+}
+
+func splitWithoutComments(sql, dialect string) []string {
 	if strings.TrimSpace(dialect) == "" {
 		normalized := sqlutil.NormalizeClientDelimiters(sql)
 		return sqlutil.SplitSQLStatements(sqlutil.StripComments(normalized))

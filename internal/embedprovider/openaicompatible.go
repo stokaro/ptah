@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"ptah.run/internal/httpguard"
 	"ptah.run/internal/secretmask"
 )
 
@@ -94,7 +95,7 @@ func NewOpenAICompatible(options OpenAICompatibleOptions) (Provider, error) {
 
 	client := options.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: options.Timeout}
+		client = &http.Client{Timeout: options.Timeout, CheckRedirect: httpguard.SameOrigin}
 	}
 	return &openAICompatible{options: options, client: client, host: parsed.Host}, nil
 }
@@ -174,7 +175,7 @@ func (p *openAICompatible) Embed(ctx context.Context, inputs []string) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
-	return p.decode(response, len(inputs))
+	return p.decode(response, len(inputs), token)
 }
 
 // post sends one request and returns its body, mapping the transport and status
@@ -199,8 +200,12 @@ func (p *openAICompatible) post(ctx context.Context, token string, body []byte) 
 		// endpoint (stokaro/ptah#2649 finding 10).
 		return nil, err
 	}
+	if errors.Is(err, httpguard.ErrRedirect) {
+		// The endpoint answered, and what it answered is not an embedding.
+		return nil, fmt.Errorf("%w: %w", ErrProvider, errors.Unwrap(err))
+	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrUnreachable, p.host, err)
+		return nil, fmt.Errorf("%w: %s: %w", ErrUnreachable, p.host, httpguard.RedactError(err))
 	}
 	defer func() { _ = response.Body.Close() }()
 
@@ -232,7 +237,10 @@ func (p *openAICompatible) post(ctx context.Context, token string, body []byte) 
 // that trusted the array would attribute vectors to the wrong rows -- which
 // produces a corpus that retrieves the wrong documents and looks entirely
 // healthy.
-func (p *openAICompatible) decode(payload []byte, inputs int) (Result, error) {
+//
+// The token is the one the request carried, which an error in the body may
+// quote.
+func (p *openAICompatible) decode(payload []byte, inputs int, token string) (Result, error) {
 	var decoded embeddingResponse
 	if err := json.Unmarshal(payload, &decoded); err != nil {
 		return Result{}, fmt.Errorf("%w: %s: decode response: %w", ErrInvalidResponse, p.host, err)
@@ -240,7 +248,7 @@ func (p *openAICompatible) decode(payload []byte, inputs int) (Result, error) {
 	// A provider error inside a nominal success is the case that looks like a
 	// working request until the vectors are read.
 	if decoded.Error != nil {
-		return Result{}, fmt.Errorf("%w: %s: %s", ErrProvider, p.host, decoded.Error.Message)
+		return Result{}, fmt.Errorf("%w: %s: %s", ErrProvider, p.host, firstLine(withoutToken(decoded.Error.Message, token)))
 	}
 
 	sorted := decoded.Data
@@ -286,8 +294,9 @@ func (p *openAICompatible) decode(payload []byte, inputs int) (Result, error) {
 // at the response end: a key must not appear in output.
 //
 // Applied to every quoted body rather than to the 401 branch alone. A 400 from
-// a gateway that validates the header itself carries the same risk, and a rule
-// that holds for one status class is one somebody has to remember.
+// a gateway that validates the header itself carries the same risk, and so does
+// an error object inside a 200: a rule that holds for one status class is one
+// somebody has to remember.
 //
 // The token is taken out as [secretmask.Mask] takes a secret out: a token of
 // five characters or more wherever it occurs, and a shorter one where it stands

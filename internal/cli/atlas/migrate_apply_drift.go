@@ -1,6 +1,7 @@
 package atlas
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/cli/internal/reporttext"
 	"ptah.run/internal/driftgate"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/migration/migrator"
@@ -114,7 +116,7 @@ func prepareAtlasApplyDrift(
 // reportAtlasApplyDrift tells a person what the declared drift check did, on
 // out, which is standard error: the apply's own report on standard output
 // stays the one the community binary writes.
-func reportAtlasApplyDrift(out io.Writer, drift *driftgate.Check) {
+func reportAtlasApplyDrift(ctx context.Context, out io.Writer, drift *driftgate.Check) {
 	if drift.Skipped() {
 		_, _ = fmt.Fprintln(out, "Drift check: skipped, because no migration has been applied to compare the database with")
 		return
@@ -127,7 +129,7 @@ func reportAtlasApplyDrift(out io.Writer, drift *driftgate.Check) {
 	case check.Outcome == migrator.DriftDrifted:
 		driftgate.WriteReport(out, *check, drift.OnDrift())
 	case drift.OnDrift() == driftgate.Continue:
-		driftgate.WriteUnavailable(out, *check)
+		driftgate.WriteUnavailable(out, *reporttext.DriftCheck(ctx, check))
 	}
 }
 

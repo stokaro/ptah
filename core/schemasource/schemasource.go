@@ -235,10 +235,11 @@ func run(ctx context.Context, cmd Command) ([]byte, error) {
 }
 
 func validateEnvironment(env []string) error {
-	for _, entry := range env {
+	for idx, entry := range env {
 		key, _, ok := strings.Cut(entry, "=")
 		if !ok || key == "" {
-			return fmt.Errorf("invalid schema command environment entry %q: expected KEY=VALUE", entry)
+			// The text can be a secret whose name was left out.
+			return fmt.Errorf("invalid schema command environment entry %d: expected KEY=VALUE", idx+1)
 		}
 		switch {
 		case strings.EqualFold(key, "PATH"):

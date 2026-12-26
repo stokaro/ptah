@@ -38,6 +38,7 @@ import (
 	"ptah.run/internal/cli/schema"
 	"ptah.run/internal/clisurface"
 	"ptah.run/internal/cmdforward"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/execpolicy"
 	"ptah.run/internal/fileurl"
 	"ptah.run/internal/rundiag"
@@ -617,7 +618,7 @@ func completeAtlasRootFlags(cmd *cobra.Command, _ []string, toComplete string) (
 // command it does not register, with the suggestions and the native pointer,
 // and returns the error at the compatibility exit code.
 func unknownAtlasRootCommand(cmd *cobra.Command, verb string) error {
-	unknownErr := fmt.Errorf("unknown command %q for %q", verb, "atlas")
+	unknownErr := dburldisplay.RedactRecordedError(cmd.Context(), fmt.Errorf("unknown command %q for %q", verb, "atlas"))
 	var diagnostic strings.Builder
 	fmt.Fprintf(&diagnostic, "%s: %s\n", cmdutil.ErrorPrefix(cmd), unknownErr)
 
@@ -705,7 +706,7 @@ func atlasCompletionShellArgs(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	unknownErr := fmt.Errorf("unknown command %q for %q", args[0], "atlas completion "+cmd.Name())
+	unknownErr := dburldisplay.RedactRecordedError(cmd.Context(), fmt.Errorf("unknown command %q for %q", args[0], "atlas completion "+cmd.Name()))
 	if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "%s: %s\n", cmdutil.ErrorPrefix(cmd), unknownErr); err != nil {
 		return exitcode.New(atlasErrorExitCode, fmt.Errorf("%w: write diagnostic: %w", unknownErr, err))
 	}

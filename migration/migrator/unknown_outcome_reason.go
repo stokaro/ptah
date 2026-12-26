@@ -16,9 +16,12 @@ import (
 // outcome of its statement or unit is unknown, so that the row does not blame
 // an interruption for what the provider or the server said. The row stays a
 // row of unknown outcome. A failure that carries no reason, such as a lost
-// connection or a canceled run, keeps the mark.
-func (m *Migrator) recordUnknownOutcomeReason(ctx context.Context, migration *Migration, failure error) error {
-	reason := unknownOutcomeReason(ctx, failure)
+// connection or a canceled run, keeps the mark. The reason does not show the
+// values of a statement the body of direction marks as sensitive.
+func (m *Migrator) recordUnknownOutcomeReason(
+	ctx context.Context, migration *Migration, failure error, direction MigrationDirection,
+) error {
+	reason := m.marksOf(migration, direction).Text(unknownOutcomeReason(ctx, failure))
 	if reason == "" {
 		return nil
 	}

@@ -15,6 +15,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
+
+	"ptah.run/internal/httpguard"
 )
 
 // defaultS3Region signs requests when neither the reference nor the AWS
@@ -141,7 +143,7 @@ func classifyS3(err error) error {
 	if err == nil {
 		return nil
 	}
-	err = redactURLQueries(err)
+	err = httpguard.RedactError(err)
 	var noSuchKey *types.NoSuchKey
 	var notFound *types.NotFound
 	if errors.As(err, &noSuchKey) || errors.As(err, &notFound) {
