@@ -1076,14 +1076,31 @@ func structTags(field schemamodel.Field, opts Options) string {
 	return " `" + strings.Join(tags, " ") + "`"
 }
 
+// sqlTypeToGoType maps a column's SQL type to the Go type written on its
+// generated struct field. Parenthesized widths and arguments are ignored while
+// keeping trailing modifiers so unsigned and zerofill select unsigned Go
+// integer types (in MySQL, zerofill implies unsigned). tinyint(1) maps to int8
+// rather than bool because MySQL's display width does not restrict the column
+// to 0 and 1.
 func sqlTypeToGoType(sqlType string) string {
-	normalized := strings.ToLower(strings.TrimSpace(sqlType))
-	if before, _, ok := strings.Cut(normalized, "("); ok {
-		normalized = strings.TrimSpace(before)
+	normalized, unsigned := normalizeSQLType(sqlType)
+	if unsigned {
+		switch normalized {
+		case "tinyint":
+			return "uint8"
+		case "smallint", "int2", "smallserial", "serial2":
+			return "uint16"
+		case "int", "integer", "int4", "serial", "serial4", "mediumint":
+			return "uint"
+		case "bigint", "int8", "bigserial", "serial8":
+			return "uint64"
+		}
 	}
 	switch normalized {
 	case "bool", "boolean":
 		return "bool"
+	case "tinyint":
+		return "int8"
 	case "smallint", "int2", "smallserial", "serial2":
 		return "int16"
 	case "int", "integer", "int4", "serial", "serial4", "mediumint":
@@ -1094,13 +1111,34 @@ func sqlTypeToGoType(sqlType string) string {
 		return "float32"
 	case "double", "double precision", "float8", "float":
 		return "float64"
-	case "bytea", "blob", "binary", "varbinary":
+	case "bytea", "blob", "tinyblob", "mediumblob", "longblob", "binary", "varbinary":
 		return "[]byte"
 	case "date", "time", "timestamp", "timestamp without time zone", "timestamp with time zone", "timestamptz", "datetime":
 		return "time.Time"
 	default:
 		return "string"
 	}
+}
+
+func normalizeSQLType(sqlType string) (name string, unsigned bool) {
+	normalized := strings.ToLower(strings.TrimSpace(sqlType))
+	if open := strings.IndexByte(normalized, '('); open >= 0 {
+		if closeIdx := strings.LastIndexByte(normalized, ')'); closeIdx > open {
+			normalized = normalized[:open] + " " + normalized[closeIdx+1:]
+		} else {
+			normalized = normalized[:open]
+		}
+	}
+	words := strings.Fields(normalized)
+	kept := words[:0]
+	for _, word := range words {
+		if word == "unsigned" || word == "zerofill" {
+			unsigned = true
+			continue
+		}
+		kept = append(kept, word)
+	}
+	return strings.Join(kept, " "), unsigned
 }
 
 func indexOwner(index schemamodel.Index) string {
