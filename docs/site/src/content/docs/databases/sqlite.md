@@ -173,29 +173,24 @@ answer with an action or an error:
   statement, as in SQLite. A key that is `DEFERRABLE INITIALLY DEFERRED`, or any
   key after `PRAGMA defer_foreign_keys = on`, needs it before the commit.
 
-A child row that an `INSERT` or `UPDATE` leaves without a parent is found before
-the commit and not after the statement. So a file can add the child row ahead of
-its parent, which SQLite allows only for a deferred key.
+A child row without a parent is found before the commit and not after the
+statement. So a file can add the child row ahead of its parent, which SQLite
+allows only for a deferred key.
 
 `REPLACE` and `OR REPLACE` delete the rows that conflict with the new one, and
 SQLite does not report which. Outside the pair, Ptah refuses them for a table
 while a row references it through a foreign key with an `ON DELETE` action. This
-holds for a new row without a conflict too, and for an `UPDATE OR REPLACE` that
-changes a column of a unique key. Where a unique index covers a generated
-column, an expression or a part of the rows, it holds for every
-`UPDATE OR REPLACE` of the table. A table with a key declared
-`ON CONFLICT REPLACE` needs no `REPLACE` in the statement. SQLite applies
-`REPLACE` to what the triggers of the statement write as well, so
-`REPLACE INTO child` is refused where a trigger of `child` updates a unique
-column of the parent. Write `ON CONFLICT DO UPDATE` instead, which keeps the row.
+holds for a new row without a conflict too, for an `UPDATE OR REPLACE` that can
+change a unique key, for a key declared `ON CONFLICT REPLACE`, and for what the
+triggers of a `REPLACE` write. Write `ON CONFLICT DO UPDATE` instead, which keeps
+the row.
 Without an `ON DELETE` action the statement is refused only when it leaves a row
 without its parent.
 
-While the unique index that a foreign key references is dropped, an `INSERT` or
-`DELETE` on the child is refused with `foreign key mismatch`, as in SQLite, and
-so is a statement that changes the key of either table or deletes from the
-parent. Create the index first. A write to a child whose parent table does not
-exist is refused in the same cases.
+While the unique index that a foreign key references is dropped, a statement that
+changes or deletes a key of the parent, or writes the rows of the child, is
+refused with `foreign key mismatch`, as in SQLite. Create the index first. A
+write to a child whose parent table does not exist is refused too.
 
 Ptah checks the tables of the connected schema. Outside the pair, a statement is
 refused when it changes a key in a temporary table or in a table of an attached
