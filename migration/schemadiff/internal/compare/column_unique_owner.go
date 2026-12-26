@@ -29,8 +29,15 @@ type columnKeys struct {
 //
 // The column's lifecycle creates and drops that one, so the constraint
 // comparison leaves it out; every other UNIQUE of the table stays in it and is
-// paired by name. Three conditions keep the rest in:
+// paired by name. These conditions keep the rest in:
 //
+//   - A UNIQUE that states more than a column's UNIQUE can is not the
+//     column's ([keyOutgrowsTheColumnFlag]). PostgreSQL takes a deferrable
+//     key neither for ON CONFLICT nor as the target of a foreign key, so it is
+//     planned for removal and the column's own key is added under its name.
+//     This holds where the server's name for a column's key is known. The
+//     column comparison reads the catalog's flag on the other engines, and
+//     would drop the key without adding one.
 //   - A UNIQUE over more than the column is a key of its own. Measured on
 //     MySQL 8.4.11 and 26.7.0, MariaDB 11.8.9 and 12.3.3 and PostgreSQL 18,
 //     `a int UNIQUE, b int, UNIQUE (a, b)` builds two keys. Read as the
@@ -81,7 +88,8 @@ func readColumnKeys(
 			continue
 		}
 		if _, byName := declared[newCatalogConstraintKey(constraint, dialect, semantics)]; byName ||
-			uniqueConstraintOwnedByDeclaredIndex(constraint, dialect, declaredIndexes, semantics) {
+			uniqueConstraintOwnedByDeclaredIndex(constraint, dialect, declaredIndexes, semantics) ||
+			named && keyOutgrowsTheColumnFlag(constraint) {
 			continue
 		}
 		candidates[column] = append(candidates[column], constraint)

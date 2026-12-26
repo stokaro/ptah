@@ -190,6 +190,92 @@ func TestCompare_AColumnPrimaryKeyAgainstADeferrableLiveKey(t *testing.T) {
 	})
 }
 
+// columnKeyPlan is the plan for table slots, whose id is the primary key and
+// whose pos is UNIQUE, each declared on its column, against a database that
+// holds keys. A second table references slots by pos where referenced is set.
+func columnKeyPlan(c *qt.C, keys []catalog.Constraint, referenced bool) []string {
+	c.Helper()
+	desired := deferralDesired(false, "")
+	desired.Tables[0].PrimaryKey = nil
+	desired.Fields[1].Unique = true
+	desired.Constraints = nil
+	desired.FeatureObjects = schemaext.Objects{}
+	if referenced {
+		desired.Tables = append(desired.Tables, schemamodel.Table{StructName: "C", Name: "child"})
+		desired.Fields = append(desired.Fields, schemamodel.Field{
+			StructName: "C", Name: "pos", Type: "INTEGER", Nullable: true, Foreign: "slots(pos)", ForeignKeyName: "child_pos_fkey",
+		})
+	}
+	current := deferralCurrent(false, "")
+	current.Constraints = keys
+	current.FeatureObjects = schemaext.Objects{}
+
+	plan, err := planner.GenerateSchemaDiffSQLStatements(
+		context.Background(), must.Must(builtin.New()),
+		must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, must.Must(builtin.New()))), platform.Postgres,
+	)
+	c.Assert(err, qt.IsNil)
+	return plan
+}
+
+// TestCompare_AColumnKeyAgainstALiveKeyThatStatesMore plans the plain key a
+// column declares against a live key of the same name that defers, carries an
+// INCLUDE payload or takes NULLs as equal: none of them is what the column
+// asks for, and PostgreSQL alters none of them in place. A foreign key to the
+// column follows the new key, since the server refuses one that references a
+// deferrable key.
+func TestCompare_AColumnKeyAgainstALiveKeyThatStatesMore(t *testing.T) {
+	primary := catalog.Constraint{Name: "slots_pkey", TableName: "slots", Type: "PRIMARY KEY", ColumnNames: []string{"id"}, ColumnName: "id"}
+	unique := catalog.Constraint{Name: "slots_pos_key", TableName: "slots", Type: "UNIQUE", ColumnNames: []string{"pos"}, ColumnName: "pos"}
+	deferrable, covering, nullsEqual, coveringPrimary := unique, unique, unique, primary
+	deferrable.Deferrable, deferrable.Initially = true, "immediate"
+	covering.IncludeColumns = []string{"r"}
+	nullsEqual.NullsDistinct = new(false)
+	coveringPrimary.IncludeColumns = []string{"r"}
+	replacedUnique := []string{
+		`ALTER TABLE "slots" DROP CONSTRAINT IF EXISTS "slots_pos_key"`,
+		"-- Add/modify columns for table: slots\n-- Modify column slots.pos: unique: false -> true\n" +
+			`ALTER TABLE "slots" ADD CONSTRAINT "slots_pos_key" UNIQUE ("pos")`,
+	}
+	for _, test := range []struct {
+		name       string
+		keys       []catalog.Constraint
+		referenced bool
+		want       []string
+	}{
+		{name: "a deferrable UNIQUE", keys: []catalog.Constraint{primary, deferrable}, want: replacedUnique},
+		{name: "a UNIQUE with a payload", keys: []catalog.Constraint{primary, covering}, want: replacedUnique},
+		{name: "a UNIQUE that takes NULLs as equal", keys: []catalog.Constraint{primary, nullsEqual}, want: replacedUnique},
+		{name: "a primary key with a payload", keys: []catalog.Constraint{coveringPrimary, unique}, want: []string{
+			`ALTER TABLE "slots" DROP CONSTRAINT IF EXISTS "slots_pkey"`,
+			`ALTER TABLE "slots" ADD PRIMARY KEY ("id")`,
+		}},
+		{name: "a deferrable UNIQUE a new foreign key references", keys: []catalog.Constraint{primary, deferrable}, referenced: true, want: []string{
+			"CREATE TABLE \"child\" (\n  \"pos\" INTEGER\n)", replacedUnique[0], replacedUnique[1],
+			`ALTER TABLE "child" ADD CONSTRAINT "child_pos_fkey" FOREIGN KEY ("pos") REFERENCES "slots"("pos")`,
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(columnKeyPlan(c, test.keys, test.referenced), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestCompare_AColumnKeyAgainstItsOwnLiveKey is the control: the keys the
+// server builds for the columns plan nothing.
+func TestCompare_AColumnKeyAgainstItsOwnLiveKey(t *testing.T) {
+	c := qt.New(t)
+
+	plan := columnKeyPlan(c, []catalog.Constraint{
+		{Name: "slots_pkey", TableName: "slots", Type: "PRIMARY KEY", ColumnNames: []string{"id"}, ColumnName: "id"},
+		{Name: "slots_pos_key", TableName: "slots", Type: "UNIQUE", ColumnNames: []string{"pos"}, ColumnName: "pos"},
+	}, false)
+
+	c.Assert(plan, qt.HasLen, 0)
+}
+
 // TestCompareSchemas_KeyDeferralPairsWithItself compares a document with
 // itself, as `schema diff` between two copies of one file does.
 func TestCompareSchemas_KeyDeferralPairsWithItself(t *testing.T) {
