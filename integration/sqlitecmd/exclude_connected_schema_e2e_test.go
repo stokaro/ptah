@@ -104,6 +104,44 @@ func TestSchemaApplyLeavesOutTheConnectedSchema(t *testing.T) {
 	}
 }
 
+// TestSchemaApplyLeavesOutTriggersOfAnExcludedRelation applies a file that
+// declares a trigger without declaring its table or view. Only the database
+// knows which relation the selector leaves alone.
+func TestSchemaApplyLeavesOutTriggersOfAnExcludedRelation(t *testing.T) {
+	tests := []struct {
+		name, live, trigger, selector string
+	}{
+		{
+			name: "table", live: "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+			trigger: "CREATE TRIGGER tr AFTER INSERT ON users BEGIN SELECT 1; END;", selector: "users[type=table]",
+		},
+		{
+			name: "view", live: "CREATE VIEW users AS SELECT 1 AS id;",
+			trigger: "CREATE TRIGGER tr INSTEAD OF INSERT ON users BEGIN SELECT 1; END;", selector: "users[type=view]",
+		},
+		{
+			name: "every schema", live: "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+			trigger: "CREATE TRIGGER tr AFTER INSERT ON users BEGIN SELECT 1; END;", selector: "*[type=schema]",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+			dbPath := filepath.Join(dir, "app.db")
+			seedSQLite(c, dbPath, test.live)
+			path := filepath.Join(dir, "schema.sql")
+			c.Assert(os.WriteFile(path, []byte(test.trigger), 0o600), qt.IsNil)
+
+			runNative(c, "schema", "apply", "--db-url", atlasurl.SQLiteURLFromPath(dbPath),
+				"--schema-file", path, "--exclude", test.selector, "--auto-approve")
+
+			c.Assert(numbersOf(c, dbPath, "SELECT count(*) FROM sqlite_schema WHERE name = 'users'"), qt.DeepEquals, []int{1})
+			c.Assert(numbersOf(c, dbPath, "SELECT count(*) FROM sqlite_schema WHERE type = 'trigger'"), qt.DeepEquals, []int{0})
+		})
+	}
+}
+
 // TestProjectExcludeLeavesOutTheConnectedSchema states the selector in the
 // project of each binary.
 func TestProjectExcludeLeavesOutTheConnectedSchema(t *testing.T) {

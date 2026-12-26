@@ -176,6 +176,43 @@ func TestScopeGenerated_KeepsTheChildrenOfAKeptView(t *testing.T) {
 	}
 }
 
+// TestScopeGenerated_ChildrenOfRelationsDeclaredOnlyInTheDatabase covers
+// declarations that name an existing relation without declaring it. A selector
+// of the wrong kind or schema leaves the child in the comparison.
+func TestScopeGenerated_ChildrenOfRelationsDeclaredOnlyInTheDatabase(t *testing.T) {
+	read := viewChildrenRead()
+	declared := &schemamodel.Database{
+		Indexes:  []schemamodel.Index{{Name: "users_id", TableName: "users"}, {Name: "mv_id", TableName: "mv"}},
+		Triggers: []schemamodel.Trigger{{Name: "users_ins", Table: "users"}, {Name: "v_ins", Table: "v"}},
+		Grants:   []schemamodel.Grant{{Role: "app", Privileges: []string{"SELECT"}, OnTable: "v"}},
+	}
+	for _, test := range []struct {
+		selector string
+		want     []string
+	}{
+		{selector: "users[type=table]", want: []string{"mv_id", "v_ins", "on v"}},
+		{selector: "v[type=view]", want: []string{"users_id", "mv_id", "users_ins"}},
+		{selector: "mv[type=materialized_view]", want: []string{"users_id", "users_ins", "v_ins", "on v"}},
+		{selector: "v[type=table]", want: []string{"users_id", "mv_id", "users_ins", "v_ins", "on v"}},
+		{selector: "other.v", want: []string{"users_id", "mv_id", "users_ins", "v_ins", "on v"}},
+		{selector: "public[type=schema]"},
+		{selector: "*[type=schema]"},
+	} {
+		t.Run(test.selector, func(t *testing.T) {
+			c := qt.New(t)
+			scope := atlasfilter.Scope{
+				Selections: ownerSelections(), DefaultSchema: "public", RealmRelativePatterns: true,
+				LiveKeys: atlasfilter.KeysOf(read), Exclude: []string{test.selector},
+			}
+
+			got, err := atlasfilter.ScopeGenerated(declared, scope)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(declaredViewChildren(got), qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // TestScopeDatabase_KeepsTheChildrenOfAKeptView is
 // [TestScopeGenerated_KeepsTheChildrenOfAKeptView] for the database side. Each
 // row expects the same children of both sides: one kept on this side alone is

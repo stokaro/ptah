@@ -152,8 +152,9 @@ func (p resourcePattern) open() bool {
 	return strings.ContainsAny(p.glob, `*?[\`) && !strings.HasSuffix(p.glob, "*")
 }
 
-// readObjects lists the objects of a read that a bare selector names.
-func readObjects(db *catalog.Database) []objectName {
+// readRelations lists the tables and views a read describes, with the kind
+// each one answers to in a selector.
+func readRelations(db *catalog.Database) []objectName {
 	var objects []objectName
 	for _, table := range db.Tables {
 		objects = append(objects, objectName{kind: "table", schema: table.Schema, name: table.Name})
@@ -164,6 +165,12 @@ func readObjects(db *catalog.Database) []objectName {
 	for _, view := range db.MatViews {
 		objects = append(objects, objectName{kind: "materialized_view", schema: view.Schema, name: view.Name})
 	}
+	return objects
+}
+
+// readObjects lists the objects of a read that a bare selector names.
+func readObjects(db *catalog.Database) []objectName {
+	objects := readRelations(db)
 	for _, function := range db.Functions {
 		objects = append(objects, objectName{kind: "function", schema: function.Schema, name: function.Name})
 	}

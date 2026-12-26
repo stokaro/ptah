@@ -2212,7 +2212,7 @@ func (s *exclusionState) filterGeneratedIndexes(
 		owner := relations.owner(index.StructName, index.TableName)
 		table := owner.table
 		named := s.matches("index", s.childNameCandidates(table.Schema, table.Name, index.Name)...)
-		if s.tableExcluded(table.Schema, table.Name) ||
+		if s.relationExcluded(owner) ||
 			owner.kind == declaredTable && s.generatedAnyColumnExcluded(table, generatedIndexColumns(index)) {
 			return false
 		}
@@ -2378,9 +2378,10 @@ func (s *exclusionState) filterGeneratedTriggers(
 	triggers []schemamodel.Trigger,
 ) []schemamodel.Trigger {
 	return keepGeneratedTriggers(triggers, func(trigger schemamodel.Trigger) bool {
-		table := relations.owner(trigger.StructName, trigger.Table).table
+		owner := relations.owner(trigger.StructName, trigger.Table)
+		table := owner.table
 		named := s.matches("trigger", s.childNameCandidates(table.Schema, table.Name, trigger.Name)...)
-		return !named && !s.tableExcluded(table.Schema, table.Name)
+		return !named && !s.relationExcluded(owner)
 	})
 }
 
@@ -2422,7 +2423,7 @@ func (s *exclusionState) filterGeneratedGrants(
 ) []schemamodel.Grant {
 	return keep(grants, func(grant schemamodel.Grant) bool {
 		named := s.matches("grant", generatedGrantTargets(grant)...)
-		if target := relations.named(grant.OnTable).table; s.tableExcluded(target.Schema, target.Name) {
+		if grant.OnTable != "" && s.relationExcluded(relations.named(grant.OnTable)) {
 			return false
 		}
 		if grant.OnObject != "" && (s.vocabulary.objectGrantExcluded(excluded, grant.ObjectKind, grant.OnObject) ||

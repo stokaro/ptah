@@ -110,7 +110,7 @@ func (r generatedRelations) declares(relation schemamodel.Table) bool {
 // owner returns the relation a child belongs to: the table of its struct, the
 // relation it names in full or in the default schema, and then the only relation
 // of the bare name it writes. A child whose owner the description does not declare
-// belongs to the relation it names, which no selector took out.
+// belongs to the relation it names, which the database may hold.
 func (r generatedRelations) owner(structName, name string) generatedRelation {
 	for _, position := range r.byStruct[structName] {
 		if held := r.relations[position]; r.names.matches(held.table, name) {
@@ -134,4 +134,31 @@ func (r generatedRelations) named(name string) generatedRelation {
 		return r.relations[position]
 	}
 	return generatedRelation{table: written}
+}
+
+// relationExcluded reports whether an index, trigger or grant leaves with its
+// relation. A file may declare a trigger on a table or view it does not
+// declare. Only the read can say which kind of relation a selector names
+// then. An excluded schema takes every child, even without a read.
+func (s *exclusionState) relationExcluded(owner generatedRelation) bool {
+	table := owner.table
+	if owner.kind != undeclared {
+		return s.tableExcluded(table.Schema, table.Name)
+	}
+	if s.schemaExcluded(table.Schema) {
+		return true
+	}
+	if s.liveKeys.read == nil {
+		return false
+	}
+	if s.fold != "" {
+		table.Schema, table.Name = storedSpelling(table.Schema, s.fold), storedSpelling(table.Name, s.fold)
+	}
+	key := s.names.identity(table)
+	for _, held := range s.liveKeys.read.relations {
+		if key == s.names.identity(schemamodel.Table{Schema: held.schema, Name: held.name}) {
+			return s.matches(held.kind, qualifiedNameCandidates(s.effectiveSchema(held.schema), held.name)...)
+		}
+	}
+	return false
 }
