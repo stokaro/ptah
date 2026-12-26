@@ -106,6 +106,37 @@ func TestExclude_NamesTheBoundSchema_HappyPath(t *testing.T) {
 	}
 }
 
+// TestExclude_ReportsAGlobThatMeetsTheBoundSchemaAlone names no object of the
+// schema, though the schema, its owner and a grant on it have a matching name.
+func TestExclude_ReportsAGlobThatMeetsTheBoundSchemaAlone(t *testing.T) {
+	for _, kind := range []string{"SCHEMA", "DATABASE"} {
+		t.Run(kind, func(t *testing.T) {
+			c := qt.New(t)
+			scope := atlasfilter.Scope{
+				Selections: selectext.None(), Exclude: []string{"*_test"}, DefaultSchema: "shop_test", Dialect: "postgres",
+			}
+			read := &catalog.Database{
+				Schemas:      []catalog.Schema{{Name: "shop_test"}},
+				Tables:       []catalog.Table{{Name: "b"}},
+				ObjectOwners: []catalog.ObjectOwner{{Kind: "schema", Name: "shop_test", Owner: "app"}},
+				Grants:       []catalog.Grant{{Role: "app", Privilege: "USAGE", ObjectType: kind, ObjectName: "shop_test"}},
+			}
+			declared := declaredNamed("b")
+			declared.Grants = []schemamodel.Grant{{Role: "app", Privileges: []string{"USAGE"}, OnSchema: "shop_test"}}
+
+			keptRead, readReport, err := atlasfilter.ExcludeDatabaseScopeReport(read, scope)
+			c.Assert(err, qt.IsNil)
+			keptDeclared, declaredReport, err := atlasfilter.ExcludeGeneratedScopeReport(declared, scope)
+			c.Assert(err, qt.IsNil)
+
+			c.Assert(atlasfilter.UnmatchedAcrossStates(readReport, declaredReport), qt.DeepEquals, []string{"*_test"})
+			c.Assert(keptRead.Grants, qt.HasLen, 1)
+			c.Assert(keptRead.ObjectOwners, qt.HasLen, 1)
+			c.Assert(keptDeclared.Grants, qt.HasLen, 1)
+		})
+	}
+}
+
 // TestExclude_KnowsTheBoundSchemaByAFoldedName reads the connected database under
 // another spelling of its name, on a server that folds names. A glob that means
 // tables does not turn to that spelling as to another schema.

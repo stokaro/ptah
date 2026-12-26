@@ -1763,8 +1763,7 @@ func (s *exclusionState) filterObjectOwners(
 		selector := strings.ReplaceAll(strings.ToLower(owner.Kind), " ", "_")
 		switch strings.ToUpper(owner.Kind) {
 		case descriptor.OwnerKindSchema:
-			named := s.matches(selector, schemaNameCandidates(owner.Name)...)
-			return !named && !s.schemaExcluded(owner.Name)
+			return !s.schemaExcluded(owner.Name)
 		case descriptor.OwnerKindTable, descriptor.OwnerKindView, descriptor.OwnerKindMaterializedView:
 			named := s.matches(selector, s.nameCandidates(owner.Schema, owner.Name)...)
 			return !named && !s.tableExcluded(owner.Schema, owner.Name) && !s.schemaExcluded(owner.Schema)
@@ -1856,7 +1855,11 @@ func (v vocabulary) objectGrantExcluded(excluded func(objectidentity.ID) bool, o
 
 func (s *exclusionState) filterGrants(grants []catalog.Grant, excluded func(objectidentity.ID) bool) []catalog.Grant {
 	return keep(grants, func(grant catalog.Grant) bool {
-		named := s.matches("grant", grant.QualifiedTarget(), grant.Role+"."+grant.QualifiedTarget())
+		schema := ""
+		if strings.EqualFold(grant.ObjectType, "SCHEMA") || strings.EqualFold(grant.ObjectType, "DATABASE") {
+			schema = grant.ObjectName
+		}
+		named := s.matchesGrant(schema, grant.QualifiedTarget(), grant.Role+"."+grant.QualifiedTarget())
 		if strings.EqualFold(grant.ObjectType, "TABLE") && s.tableExcluded(grant.Schema, grant.ObjectName) {
 			return false
 		}
@@ -2367,7 +2370,7 @@ func (s *exclusionState) filterGeneratedRoles(roles []schemamodel.Role) []schema
 
 func (s *exclusionState) filterGeneratedGrants(grants []schemamodel.Grant, excluded func(objectidentity.ID) bool) []schemamodel.Grant {
 	return keep(grants, func(grant schemamodel.Grant) bool {
-		named := s.matches("grant", generatedGrantTargets(grant)...)
+		named := s.matchesGrant(grant.OnSchema, generatedGrantTargets(grant)...)
 		if grant.OnTable != "" && generatedTableKeyExcluded(s, grant.OnTable) {
 			return false
 		}
@@ -2559,9 +2562,23 @@ func (s *exclusionState) schemaExcluded(schema string) bool {
 // matchesSchema reports whether a selector names the schema name. Fewer patterns
 // name the schema the connection is bound to; see [boundSchema].
 func (s *exclusionState) matchesSchema(name string) bool {
-	return s.matchesWhere(func(pattern resourcePattern) bool {
-		return !s.bound.has(name, pattern.folded) || pattern.canNameBoundSchema()
-	}, []string{"schema"}, schemaNameCandidates(name)...)
+	return s.matchesWhere(s.canName(name), []string{"schema"}, schemaNameCandidates(name)...)
+}
+
+// matchesGrant reports whether a selector names a grant by names. schema is the
+// schema the grant is on, and empty for a grant on another object. A pattern that
+// means the tables of the bound schema does not meet the grants on it, or the
+// run would not say that the pattern names nothing.
+func (s *exclusionState) matchesGrant(schema string, names ...string) bool {
+	return s.matchesWhere(s.canName(schema), []string{"grant"}, names...)
+}
+
+// canName returns whether a pattern can name schema, for
+// [exclusionState.matchesWhere].
+func (s *exclusionState) canName(schema string) func(resourcePattern) bool {
+	return func(pattern resourcePattern) bool {
+		return !s.bound.has(schema, pattern.folded) || pattern.canNameBoundSchema()
+	}
 }
 
 // qualifiedSchemaExcluded is [exclusionState.schemaExcluded] for objects whose
