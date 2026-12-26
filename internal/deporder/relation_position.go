@@ -22,7 +22,9 @@ type relationReads struct {
 // ClickHouse tests membership in a table, and so does a type after `::` or
 // after AS in a CAST, since on PostgreSQL a view's row type is a type of the
 // view's name. A name followed by an opening parenthesis, outside a type, is a
-// function, not a relation. A common table expression hides
+// function, not a relation. FROM in the arguments of a function, as in
+// `extract(hour FROM t)`, and in `a IS DISTINCT FROM b` stands before an
+// expression. A common table expression hides
 // a relation of its name from the end of its definition to the end of the
 // query that declares it, and from inside its definition too under WITH
 // RECURSIVE.
@@ -79,7 +81,12 @@ type relationFrame struct {
 	// started reports that this level has read a word or a parenthesis, so
 	// a WITH here is not the start of its query.
 	started bool
-	with    withState
+	// query reports that this level has read a word that starts a query or a
+	// statement, so a FROM here lists relations.
+	query bool
+	// last and beforeLast are the last two words this level has read.
+	last, beforeLast string
+	with             withState
 	// pending is the common table expression this level is declaring.
 	pending *commonTable
 	// defines is the common table expression whose definition this level
@@ -197,14 +204,17 @@ func (r *relationReader) name(span nameSpan) {
 	if r.withClause(frame, span, word) {
 		return
 	}
-	frame.started = true
+	inExpression := word == "from" && r.fromInExpression(frame)
+	frame.started, frame.query = true, frame.query || queryVerbs[word]
+	frame.last, frame.beforeLast = word, frame.last
 	switch {
+	case inExpression:
 	case frame.expectType:
 		frame.expectType = false
 		r.relations = append(r.relations, span)
 	case word == "as" && frame.cast:
 		frame.expectType = true
-	case word == "from" || word == "apply" || word == "join" || word == "straight_join":
+	case relationListStarts[word]:
 		frame.inFrom, frame.expectRelation, frame.expectBare = true, true, false
 	case word == "table":
 		frame.expectRelation, frame.expectBare = true, false
@@ -222,6 +232,17 @@ func (r *relationReader) name(span nameSpan) {
 	r.castNext = (word == "cast" || word == "try_cast") && r.followedByParenthesis(span.end)
 }
 
+// fromInExpression reports whether a FROM read next at frame's level belongs to
+// an expression: to an IS [NOT] DISTINCT FROM, or to the arguments of a
+// function, a level that holds no query. A FROM that opens its level starts a
+// query on the engines that write one that way.
+func (r *relationReader) fromInExpression(frame *relationFrame) bool {
+	if frame.last == "distinct" && (frame.beforeLast == "is" || frame.beforeLast == "not") {
+		return true
+	}
+	return len(r.frames) > 1 && frame.started && !frame.query && !frame.inFrom
+}
+
 // withClause reads span as part of a WITH clause at frame's level and reports
 // whether it did.
 func (r *relationReader) withClause(frame *relationFrame, span nameSpan, word string) bool {
@@ -230,7 +251,7 @@ func (r *relationReader) withClause(frame *relationFrame, span nameSpan, word st
 		if word != "with" || frame.started && !r.statements {
 			return false
 		}
-		frame.started, frame.with = true, withName
+		frame.started, frame.query, frame.with = true, true, withName
 	case withName:
 		switch word {
 		case "recursive":
@@ -349,6 +370,15 @@ func (r *relationReader) hidden(span nameSpan) bool {
 		}
 	}
 	return false
+}
+
+// relationListStarts are the words that a relation follows, and then others
+// after a comma.
+var relationListStarts = map[string]bool{"from": true, "apply": true, "join": true, "straight_join": true}
+
+// queryVerbs are the words that start a query or a statement with a FROM.
+var queryVerbs = map[string]bool{
+	"select": true, "delete": true, "update": true, "insert": true, "merge": true, "replace": true,
 }
 
 // relationClauseEnds are the words that end a FROM list, or start a part of a

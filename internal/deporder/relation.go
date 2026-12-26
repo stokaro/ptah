@@ -88,6 +88,18 @@ func ReferencesRelation(body, relation string, semantics identifier.Semantics) b
 	return namesRead(codeNames(body, ""), ref, sessionResolution(semantics))
 }
 
+// QueryReadsRelation is [ReferencesRelation] for a query, whose names count
+// only where a relation can appear, read with dialect's lexical rules: an output
+// column with the name of relation, an alias, and a common table expression that
+// hides it read nothing.
+func QueryReadsRelation(query, relation, dialect string, semantics identifier.Semantics) bool {
+	ref, ok := tableref.Parse(relation)
+	if !ok {
+		return false
+	}
+	return namesRead(relationsReadBy(query, dialect).names, ref, sessionResolution(semantics))
+}
+
 // resolution says where an unqualified name may be, for each side of a
 // pairing. The two differ: an object is created in one schema, while a name
 // is looked up along a path.

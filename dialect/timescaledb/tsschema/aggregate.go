@@ -2,6 +2,7 @@ package tsschema
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/objectidentity"
@@ -74,6 +75,17 @@ type ObservedContinuousAggregate struct {
 	// a declaration leaves them empty, because a body is not parsed for them.
 	HypertableSchema string `json:"hypertable_schema,omitempty"`
 	HypertableName   string `json:"hypertable_name,omitempty"`
+	// Reads names the other continuous aggregates this one reads, itself or
+	// through ordinary views, as the server's dependencies report them. A
+	// projection of a declaration leaves it empty, as it does HypertableName.
+	Reads []AggregateName `json:"reads,omitempty"`
+}
+
+// AggregateName names a continuous aggregate another one reads. Schema is
+// empty for the schema of an unscoped read.
+type AggregateName struct {
+	Schema string `json:"schema,omitempty"`
+	Name   string `json:"name"`
 }
 
 // Kind returns the continuous-aggregate model identity.
@@ -120,6 +132,7 @@ func (v *ObservedContinuousAggregate) Copy() *ObservedContinuousAggregate {
 	if v.MaterializedOnly != nil {
 		cloned.MaterializedOnly = new(*v.MaterializedOnly)
 	}
+	cloned.Reads = slices.Clone(v.Reads)
 	return &cloned
 }
 
@@ -141,7 +154,8 @@ func (v *ObservedContinuousAggregate) Equal(other schemaext.Value) bool {
 		return ok && v == nil && right == nil
 	}
 	return v.Definition == right.Definition && v.HypertableSchema == right.HypertableSchema &&
-		v.HypertableName == right.HypertableName && equalBool(v.MaterializedOnly, right.MaterializedOnly)
+		v.HypertableName == right.HypertableName && slices.Equal(v.Reads, right.Reads) &&
+		equalBool(v.MaterializedOnly, right.MaterializedOnly)
 }
 
 // Desired declares the observed definition and option. The catalog definition
@@ -265,7 +279,14 @@ func ValidateObservedContinuousAggregate(v *ObservedContinuousAggregate) error {
 	if FoldBody(v.Definition) == "" {
 		return modelError(ContinuousAggregateKind, schemaext.Observed, fmt.Errorf("%w: a continuous aggregate observation requires a definition", schemaext.ErrInvalidValue))
 	}
-	if err := validTexts("definition", v.Definition, "hypertable schema", v.HypertableSchema, "hypertable name", v.HypertableName); err != nil {
+	texts := []string{"definition", v.Definition, "hypertable schema", v.HypertableSchema, "hypertable name", v.HypertableName}
+	for _, read := range v.Reads {
+		if read.Name == "" {
+			return modelError(ContinuousAggregateKind, schemaext.Observed, fmt.Errorf("%w: a continuous aggregate that is read requires a name", schemaext.ErrInvalidValue))
+		}
+		texts = append(texts, "schema of an aggregate it reads", read.Schema, "name of an aggregate it reads", read.Name)
+	}
+	if err := validTexts(texts...); err != nil {
 		return modelError(ContinuousAggregateKind, schemaext.Observed, err)
 	}
 	return nil
