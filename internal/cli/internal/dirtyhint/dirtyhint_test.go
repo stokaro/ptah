@@ -98,10 +98,11 @@ func TestRecovery(t *testing.T) {
 				Version: 2,
 				Applied: 0,
 				Total:   3,
-				Error:   "the rollback of the migration's transaction left some statements in place and undid others",
+				Error:   "the rollback of the migration's transaction may have left some statements in place",
 			},
-			want: "The migration stopped, and the rollback of its transaction left some statements in place " +
-				"and undid others. Inspect the database and apply what is missing, then run 'ptah migrations " +
+			want: "The migration stopped, and the rollback of its transaction may have left some statements in place. " +
+				"Inspect the database. If nothing of the migration stayed, run 'ptah migrations repair --version 2 " +
+				"--resume-from 1 --force' to run it again. Otherwise apply what is missing, then run 'ptah migrations " +
 				"repair --version 2 --force' to record the migration applied -- rerunning it could repeat a statement " +
 				"that stayed.",
 		},
@@ -112,10 +113,11 @@ func TestRecovery(t *testing.T) {
 				Applied:   0,
 				Total:     3,
 				Direction: migrator.MigrationDirectionDown,
-				Error:     "the rollback of the migration's transaction left some statements in place and undid others",
+				Error:     "the rollback of the migration's transaction may have left some statements in place",
 			},
-			want: "The rollback stopped, and the rollback of its transaction left some statements in place and " +
-				"undid others. Inspect the database, then run 'ptah migrations repair --version 2 --force' to " +
+			want: "The rollback stopped, and the rollback of its transaction may have left some statements in place. " +
+				"Inspect the database. If nothing of the down migration stayed, run 'ptah migrations repair --version 2 " +
+				"--resume-from 1 --force' to run it again. Otherwise run 'ptah migrations repair --version 2 --force' to " +
 				"record the migration applied if you restored what the rollback reverted, or 'ptah migrations " +
 				"set --version <previous>' (version 0 where this is the oldest migration in the directory) if " +
 				"you finished the rollback by hand.",

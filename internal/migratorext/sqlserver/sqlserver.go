@@ -22,9 +22,10 @@ func Services() migratorext.Services {
 		Catalog:  catalog{},
 		Checks:   checks{},
 		Refusals: refusals{},
-		// DDL rolls back with the file's transaction, unless a procedure of the
-		// file ends that transaction.
+		// DDL rolls back with the file's transaction, unless a procedure or a
+		// trigger ends that transaction.
 		RollbackSurvivors: survivors{},
+		TransactionMark:   transactionMark{},
 		// T-SQL's BEGIN and END delimit a block; BEGIN TRAN opens a
 		// transaction.
 		BlockBegin: true,

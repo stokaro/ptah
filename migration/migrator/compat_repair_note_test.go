@@ -51,18 +51,20 @@ func TestMigrateUpAllowDirty_NamesWhoRunsTheRepair(t *testing.T) {
 		{
 			name:    "a rollback that left statements, ptah-compat",
 			surface: clisurface.Compat,
-			failure: "the rollback of the migration's transaction left some statements in place and undid others",
-			want: `(?s).*migration 2 cannot resume automatically: the rollback of its transaction left some ` +
-				`statements in place and undid others; inspect the database, then use ` +
-				`'ptah migrations repair --version 2 --force'` + compatRepairNote + `$`,
+			failure: "the rollback of the migration's transaction may have left some statements in place",
+			want: `(?s).*migration 2 cannot resume automatically: the rollback of its transaction may have left some ` +
+				`statements in place; inspect the database, then use 'ptah migrations repair --version 2 --resume-from 1 ` +
+				`--force' to run the migration again if nothing of it stayed, or 'ptah migrations repair --version 2 ` +
+				`--force' once you have finished it yourself` + compatRepairNote + `$`,
 		},
 		{
-			name:    "a rollback that left statements, ptah",
+			name:    "a rollback that left statements, recorded by a released ptah",
 			surface: clisurface.Native,
 			failure: "the rollback of the migration's transaction left some statements in place and undid others",
-			want: `(?s).*migration 2 cannot resume automatically: the rollback of its transaction left some ` +
-				`statements in place and undid others; inspect the database, then use ` +
-				`'ptah migrations repair --version 2 --force'$`,
+			want: `(?s).*migration 2 cannot resume automatically: the rollback of its transaction may have left some ` +
+				`statements in place; inspect the database, then use 'ptah migrations repair --version 2 --resume-from 1 ` +
+				`--force' to run the migration again if nothing of it stayed, or 'ptah migrations repair --version 2 ` +
+				`--force' once you have finished it yourself$`,
 		},
 	}
 	for _, test := range tests {

@@ -203,8 +203,8 @@ func repeatableRepair(identity, flags string, selection Selection) string {
 // Reconciled returns the repair command that records the migration applied
 // once the operator has reconciled the database by hand. It ends every row
 // whose recorded progress does not say what the database holds: a statement
-// whose outcome is unknown, a transaction whose rollback left some statements
-// in place and undid others, and a body whose statement count changed after
+// whose outcome is unknown, a transaction whose rollback may have left some
+// statements in place, and a body whose statement count changed after
 // the run. A plain repair refuses each of them, because it cannot show the
 // rest of the body ran, so the command carries --force.
 func Reconciled(version string, runner Runner, selection Selection) string {

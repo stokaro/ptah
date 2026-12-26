@@ -133,8 +133,32 @@ type RollbackEvidence struct {
 	// OutsideTransaction reports that the server said the session held no
 	// transaction, and means nothing unless SessionKnown is true.
 	OutsideTransaction bool
+	// Refused is the statement the server answered with an error, or empty.
+	Refused string
+	// Unread reports that the body is Go code, whose statements the migrator
+	// does not see.
+	Unread bool
 	// Failure is what stopped the body, or nil when every statement ran.
 	Failure error
+	// Mark is what [TransactionMark] left in the transaction, and empty on an
+	// engine without one.
+	Mark string
+	// MarkHolds reports that the session was still in the marked transaction
+	// right before the rollback.
+	MarkHolds bool
+	// Session is the session the body ran on, for a mark that says something
+	// after the rollback. It means nothing unless SessionKnown is true.
+	Session Queryer
+}
+
+// TransactionMark tells the transaction the migrator opened for a body from one
+// that a statement of the body opened after it ended the first.
+type TransactionMark interface {
+	// Place leaves a mark in the transaction that tx runs in, and returns it.
+	Place(ctx context.Context, tx Queryer) (mark string, err error)
+	// Holds reports whether tx still runs in the transaction of mark. It is
+	// false for a session that cannot answer.
+	Holds(ctx context.Context, tx Queryer, mark string) bool
 }
 
 // RollbackSurvivors reads what stays of a migration body after its transaction
@@ -298,6 +322,9 @@ type Services struct {
 	// RollbackSurvivors reads what stays of a body after its transaction rolled
 	// back. Nil means the rollback takes the whole body.
 	RollbackSurvivors RollbackSurvivors
+	// TransactionMark marks the transaction of a body, for an engine where a
+	// statement can end that transaction and go on. Nil marks nothing.
+	TransactionMark TransactionMark
 	// SchemaOutlivesRollback reports that a schema statement can stay in place
 	// after the transaction around it rolled back.
 	SchemaOutlivesRollback bool

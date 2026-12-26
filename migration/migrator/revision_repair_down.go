@@ -207,8 +207,9 @@ func rollbackRepairNeedsDirectionError(
 ) error {
 	if revision.RollbackLeftUnknown() {
 		return fmt.Errorf(
-			"migration %d stopped while rolling back and the rollback of its transaction left some statements in place "+
-				"and undid others; inspect the database, then rerun with "+rollbackEndings,
+			"migration %d stopped while rolling back and the rollback of its transaction may have left some statements in "+
+				"place; inspect the database, then rerun with --force --resume-from 1 to run the down migration again if "+
+				"nothing of it stayed, or with "+rollbackEndings,
 			migration.versionText(),
 		)
 	}

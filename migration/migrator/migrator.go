@@ -3287,6 +3287,12 @@ func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, mig
 		return nil, failure
 	}
 	txConn := body.WithExecutor(tx)
+	transaction, err := m.markTransaction(ctx, body, txConn)
+	if err != nil {
+		failure := fmt.Errorf("failed to begin tx-mode all transaction: %w", errors.Join(err, tx.Rollback()))
+		m.logBatchOutcome(ctx, started, MigrationLogFailed, failure)
+		return nil, failure
+	}
 	startedAt := make(map[string]time.Time, len(migrations))
 	for index, migration := range migrations {
 		key := migration.RevisionVersion()
@@ -3294,7 +3300,7 @@ func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, mig
 		plan := plans[key]
 		migrationCtx := withMigrationResume(ctx, plan.resumeFrom)
 		if err := m.applyUpMigrationInBatch(migrationCtx, txConn, tx, migration, startedAt[key]); err != nil {
-			evidence := m.batchRollbackEvidence(migrationCtx, body, migrations[:index], plans, migration, err, bodyStopped)
+			evidence := m.batchRollbackEvidence(migrationCtx, transaction, migrations[:index], plans, migration, err, bodyStopped)
 			err = migrationFailureAfterRollback(migration.Version, err, tx.Rollback(), tx)
 			if m.batchLeftStatements(ctx, evidence) {
 				err = &rollbackLeftUnknownFailure{err: err}
@@ -3317,7 +3323,7 @@ func (m *Migrator) applyUpMigrationsInSingleTransaction(ctx context.Context, mig
 	// there. A failed commit that left statements in place needs the row the
 	// other failed commit does not: the history says nothing of them otherwise.
 	lastCtx := withMigrationResume(ctx, plans[lastKey].resumeFrom)
-	evidence := m.batchRollbackEvidence(lastCtx, body, migrations[:len(migrations)-1], plans, last, nil, bodyFinished)
+	evidence := m.batchRollbackEvidence(lastCtx, transaction, migrations[:len(migrations)-1], plans, last, nil, bodyFinished)
 	if err := m.commitMigrationTransaction(tx, last.body(MigrationDirectionUp)); err != nil {
 		commitFailure := fmt.Errorf("failed to commit tx-mode all transaction: %w", err)
 		failure := error(newFailedMigrationError(last, commitFailure))

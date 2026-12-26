@@ -345,29 +345,94 @@ func TestRefusals_FailureInside(t *testing.T) {
 	}
 }
 
-// A rollback reports no error after a procedure ended the transaction, and the
-// failure of the body is what tells.
+// A rollback reports no error after a statement ended the transaction. The mark
+// tells whether something committed it, and what ran tells whether code was there
+// to write after it. committedRows is what the session answers about the mark.
 func TestSQLServerRollbackSurvivors(t *testing.T) {
+	conversion := tsqlError(mssql.Error{Number: 245, LineNo: 1})
 	tests := []struct {
-		name    string
-		failure error
-		known   bool
+		name          string
+		evidence      migratorext.RollbackEvidence
+		committedRows int64
+		known         bool
 	}{
-		{name: "a missing table", failure: tsqlError(mssql.Error{Number: 208}), known: true},
-		{name: "a failure of no server", failure: errors.New("stopped"), known: true},
-		{name: "a procedure that ended the transaction", failure: tsqlError(mssql.Error{Number: 208}, mssql.Error{Number: 266})},
+		{
+			name:  "the transaction was open until the rollback",
+			known: true,
+			evidence: migratorext.RollbackEvidence{
+				MarkHolds: true, Refused: "EXEC p", Failure: tsqlError(mssql.Error{Number: 547, ProcName: "p", LineNo: 3}),
+			},
+		},
+		{
+			name: "the server ended the transaction of plain statements", known: true,
+			evidence: migratorext.RollbackEvidence{
+				Ran:     []string{"INSERT INTO t VALUES (1)", "EXEC sp_rename 't', 'u'", "CREATE PROCEDURE p AS BEGIN COMMIT; THROW; END"},
+				Refused: "INSERT INTO u VALUES ('x')", Failure: conversion,
+			},
+		},
+		{
+			name: "something committed the transaction", committedRows: 1,
+			evidence: migratorext.RollbackEvidence{Refused: "INSERT INTO u VALUES ('x')", Failure: conversion},
+		},
+		{
+			name:     "a procedure was there to go on",
+			evidence: migratorext.RollbackEvidence{Refused: "EXEC p", Failure: tsqlError(mssql.Error{Number: 50001, ProcName: "p", LineNo: 4})},
+		},
+		{
+			name:     "a procedure ran before the statement that failed",
+			evidence: migratorext.RollbackEvidence{Ran: []string{"EXEC p"}, Refused: "INSERT INTO u VALUES ('x')", Failure: conversion},
+		},
+		{
+			name:     "a procedure did not answer",
+			evidence: migratorext.RollbackEvidence{Unanswered: []string{"EXEC p"}, Failure: errors.New("write: broken pipe")},
+		},
+		{
+			name: "a trigger ended the transaction",
+			evidence: migratorext.RollbackEvidence{
+				Refused: "INSERT INTO t VALUES (1)", Failure: tsqlError(mssql.Error{Number: 3609, LineNo: 1}),
+			},
+		},
+		{
+			name: "a trigger raised the error",
+			evidence: migratorext.RollbackEvidence{
+				Refused: "INSERT INTO t VALUES (1)", Failure: tsqlError(mssql.Error{Number: 50000, ProcName: "watch", LineNo: 2}),
+			},
+		},
+		{name: "Go code", evidence: migratorext.RollbackEvidence{Unread: true, Failure: conversion}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
+			db := dbtest.OpenOneConnection(c, func(string, []driver.NamedValue) (dbtest.QueryResult, error) {
+				return dbtest.QueryResult{Columns: []string{"rows"}, Rows: [][]driver.Value{{test.committedRows}}}, nil
+			})
+			test.evidence.Mark, test.evidence.SessionKnown, test.evidence.Session = "7", true, session{db.SQL}
 
-			kept, known := builtin.Lookup("sqlserver").RollbackSurvivors.Kept(
-				c.Context(), nil, migratorext.RollbackEvidence{Failure: test.failure})
+			kept, known := builtin.Lookup("sqlserver").RollbackSurvivors.Kept(c.Context(), nil, test.evidence)
 
 			c.Assert(kept, qt.Equals, 0)
 			c.Assert(known, qt.Equals, test.known)
 		})
 	}
+}
+
+// The mark is the number of the transaction, and it holds while the session
+// answers with the same one.
+func TestSQLServerTransactionMark(t *testing.T) {
+	c := qt.New(t)
+	id := int64(7)
+	db := dbtest.OpenOneConnection(c, func(string, []driver.NamedValue) (dbtest.QueryResult, error) {
+		return dbtest.QueryResult{Columns: []string{"id"}, Rows: [][]driver.Value{{id}}}, nil
+	})
+	marks := builtin.Lookup("sqlserver").TransactionMark
+
+	mark, err := marks.Place(c.Context(), session{db.SQL})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(mark, qt.Equals, "7")
+	c.Assert(marks.Holds(c.Context(), session{db.SQL}, mark), qt.IsTrue)
+	id = 8
+	c.Assert(marks.Holds(c.Context(), session{db.SQL}, mark), qt.IsFalse)
 }
 
 // A caller that has the failure alone learns whether the rollback undid the
@@ -385,6 +450,14 @@ func TestRollbackTookAll(t *testing.T) {
 		{
 			name: "a procedure that ended the transaction", dialect: "sqlserver",
 			failure: tsqlError(mssql.Error{Number: 208}, mssql.Error{Number: 266}),
+		},
+		{
+			name: "a trigger that ended the transaction", dialect: "sqlserver",
+			failure: tsqlError(mssql.Error{Number: 3609}),
+		},
+		{
+			name: "a refused rename", dialect: "sqlserver", want: true,
+			failure: tsqlError(mssql.Error{Number: 15248, ProcName: "sp_rename", LineNo: 401}),
 		},
 		{name: "schema statements that stay", dialect: "cockroachdb", failure: refused},
 		{name: "schema statements that stay", dialect: "yugabytedb", failure: refused},

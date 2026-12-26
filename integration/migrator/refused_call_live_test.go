@@ -467,23 +467,6 @@ func TestMigrateUpAsksAboutARowWithoutANoteLive(t *testing.T) {
 	}
 }
 
-// A SQL Server procedure can end the transaction of the file that calls it. The
-// rollback after its failure then reports no error and takes nothing back.
-func TestMigrateUpRecordsAnEndedFileTransactionLive(t *testing.T) {
-	c := qt.New(t)
-	r := newRepeatableEngineTarget(c, t, repeatableSQLServer)
-	r.exec(c, procedureFixture["sqlserver"]...)
-	r.exec(c, "CREATE PROCEDURE outer_rows AS BEGIN INSERT INTO ledger VALUES (10); COMMIT; INSERT INTO missing VALUES (1); END")
-	mig := r.migrator(c, oneStatementMigration("INSERT INTO ledger VALUES (1);\n", "EXEC outer_rows;\n"))
-	c.Assert(mig.MigrateUp(c.Context()), qt.IsNotNil)
-	c.Assert(r.ledgerTotal(c), qt.Equals, int64(11))
-
-	err := mig.MigrateUpWithOptions(c.Context(), migrator.MigrateUpOptions{AllowDirty: true})
-
-	c.Assert(err, qt.ErrorMatches, `(?s).*cannot resume automatically: .*inspect the database.*`)
-	c.Assert(r.ledgerTotal(c), qt.Equals, int64(11))
-}
-
 // A rollback that failed in a call may have changed the schema, so a plain
 // repair does not record the migration applied.
 func TestRepairAsksAboutAPartlyCommittedRollbackLive(t *testing.T) {

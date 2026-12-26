@@ -134,6 +134,7 @@ func servicesFor(conn *dbschema.DatabaseConnection) migratorext.Services {
 	if _, provider := providerSplitter(conn); provider {
 		services.Checks = nil
 		services.RollbackSurvivors = nil
+		services.TransactionMark = nil
 		services.RollbackResidue = nil
 	}
 	if conn != nil && !conn.Info().Provider.IsZero() {

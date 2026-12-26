@@ -306,20 +306,45 @@ func TestRepairUnknownOutcome_ForcedResumeHappyPath(t *testing.T) {
 	}
 }
 
-// TestRepairLeftUnknown_ForcedResumeFailurePath keeps the refusal for a
-// transaction whose rollback left some statements in place, because no
-// statement is the one to go on from.
-func TestRepairLeftUnknown_ForcedResumeFailurePath(t *testing.T) {
-	c := qt.New(t)
+// leftUnknownRun is a run whose failed row says that the rollback of its
+// transaction may have left some statements in place.
+func leftUnknownRun(c *qt.C) partialRun {
+	c.Helper()
 	run := newPartialRun(c, migrator.MigrationTxModeNone, migrator.RevisionTableFormatPtah)
 	c.Assert(run.with(c, partialFailing).MigrateUp(c.Context()), qt.IsNotNil)
-	_, err := run.conn.ExecContext(c.Context(), "UPDATE schema_migrations SET error = "+
-		"'the rollback of the migration''s transaction left some statements in place and undid others' WHERE error <> ''")
+	_, err := run.conn.ExecContext(c.Context(), "UPDATE schema_migrations SET applied = 0, error = "+
+		"'the rollback of the migration''s transaction may have left some statements in place' WHERE error <> ''")
 	c.Assert(err, qt.IsNil)
+	return run
+}
+
+// TestRepairLeftUnknown_ForcedResumeFailurePath keeps the refusal for a
+// transaction whose rollback may have left some statements in place, because no
+// later statement is the one to go on from.
+func TestRepairLeftUnknown_ForcedResumeFailurePath(t *testing.T) {
+	c := qt.New(t)
+	run := leftUnknownRun(c)
 
 	c.Assert(run.with(c, partialFixed).RepairMigration(c.Context(),
 		migrator.RepairMigrationOptions{Version: 2, ResumeFrom: 2, Force: true}), qt.ErrorMatches,
-		`migration 2 stopped and the rollback of its transaction left some statements in place .* omit --resume-from.*`)
+		`migration 2 stopped and the rollback of its transaction may have left some statements in place; .* omit --resume-from.*`)
+	c.Assert(run.with(c, partialFixed).RepairMigration(c.Context(),
+		migrator.RepairMigrationOptions{Version: 2, ResumeFrom: 1}), qt.ErrorMatches, `.* rerun with --force --resume-from 1 if nothing .*`)
 	c.Assert(run.with(c, partialFixed).RepairMigration(c.Context(), migrator.RepairMigrationOptions{Version: 2}),
-		qt.ErrorMatches, `migration 2 stopped and the rollback of its transaction left some statements in place .* rerun with --force`)
+		qt.ErrorMatches, `migration 2 stopped and the rollback of its transaction may have left some statements in place; .* or with --force alone .*`)
+}
+
+// TestRepairLeftUnknown_ForcedResumeHappyPath runs the whole file again once an
+// operator found that nothing of it stayed.
+func TestRepairLeftUnknown_ForcedResumeHappyPath(t *testing.T) {
+	c := qt.New(t)
+	run := leftUnknownRun(c)
+	_, err := run.conn.ExecContext(c.Context(), "DELETE FROM led")
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(run.with(c, partialFixed).RepairMigration(c.Context(),
+		migrator.RepairMigrationOptions{Version: 2, ResumeFrom: 1, Force: true}), qt.IsNil)
+
+	c.Assert(run.values(c), qt.DeepEquals, []int{1, 3, 10, 11})
+	c.Assert(run.second(c).Dirty, qt.IsFalse)
 }

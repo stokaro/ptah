@@ -154,7 +154,7 @@ func (r MigrationRevision) RevisionVersion() string {
 // migration got: the run was interrupted while a statement was executing, so
 // whether that statement committed was never recorded; the server answered the
 // statement with an error that leaves its outcome open; or the rollback of the
-// migration's transaction left some statements in place and undid others, as
+// migration's transaction may have left some statements in place, as
 // [MigrationRevision.RollbackLeftUnknown] reports.
 //
 // It separates a revision that says nothing reached the database from one that
@@ -166,17 +166,18 @@ func (r MigrationRevision) StatementOutcomeUnknown() bool {
 }
 
 // RollbackLeftUnknown reports the last cause [MigrationRevision.StatementOutcomeUnknown]
-// names: a schema statement of the migration stayed after its transaction rolled
-// back, and a statement ahead of it did not, so no count of leading statements
-// describes what the database holds.
+// names, where no count of leading statements describes what the database holds. A
+// schema statement of the migration stayed after its transaction rolled back, and a
+// statement ahead of it did not; or a procedure or a trigger ended the transaction
+// before the rollback.
 func (r MigrationRevision) RollbackLeftUnknown() bool {
-	return r.Error == rollbackLeftUnknownError
+	return rollbackLeftUnknown(r.Error)
 }
 
 // unknownOutcomeRecorded reports whether a row's error says the row cannot tell
 // how far the migration got, in either of the two ways it can say so.
 func unknownOutcomeRecorded(recorded string) bool {
-	return inFlightOutcomeUnknown(recorded) || recorded == rollbackLeftUnknownError
+	return inFlightOutcomeUnknown(recorded) || rollbackLeftUnknown(recorded)
 }
 
 // inFlightOutcomeUnknown reports whether a row's error says one statement or
@@ -4142,9 +4143,10 @@ func (m *Migrator) resumeUpMigrationFrom(
 // that already committed or skip SQL that never ran, and the row cannot say
 // which. The operator who looked at the database can, and says so with --force
 // beside the statement to resume from. A unit of a native format is resumed
-// from itself; see [resumesUnknownUnit]. A transaction whose rollback left some
-// statements in place has no statement to resume from, forced or not. flags
-// words the flags of the repairs that end the row.
+// from itself; see [resumesUnknownUnit]. A transaction whose rollback may have left
+// some statements in place is resumed, by force, from its first statement alone:
+// an operator can find that nothing stayed, and no other statement is a place to
+// go on from. flags words the flags of the repairs that end the row.
 func refuseUnknownStatementOutcomeResume(
 	migration *Migration, revision *MigrationRevision, opts RepairMigrationOptions, flags string,
 ) error {
@@ -4154,15 +4156,16 @@ func refuseUnknownStatementOutcomeResume(
 	if resumesUnknownUnit(migration, revision) {
 		return refuseResumeAwayFromUnknownUnit(migration, revision, opts.ResumeFrom)
 	}
+	if opts.Force && (opts.ResumeFrom == 1 || !revision.RollbackLeftUnknown()) {
+		return nil
+	}
 	if revision.RollbackLeftUnknown() {
 		return fmt.Errorf(
-			"migration %d stopped and the rollback of its transaction left some statements in place and undid others; "+
-				"inspect the database before repair and omit --resume-from, because no statement is the place to resume from",
+			"migration %d stopped and the rollback of its transaction may have left some statements in place; "+
+				"inspect the database, then rerun with --force --resume-from 1 if nothing of the migration stayed, or "+
+				"omit --resume-from, because no other statement is the place to resume from",
 			migration.versionText(),
 		)
-	}
-	if opts.Force {
-		return nil
 	}
 	return fmt.Errorf(
 		"migration %d has an unknown outcome for statement %d of %d, %q, so a resume could repeat it or skip it; "+
@@ -4173,13 +4176,14 @@ func refuseUnknownStatementOutcomeResume(
 
 // unknownOutcomeRepairError refuses to record applied, with neither --force nor
 // a statement to resume from, a file that stopped in a statement of unknown
-// outcome, or whose transaction left some statements in place.
+// outcome, or whose transaction may have left some statements in place.
 func unknownOutcomeRepairError(migration *Migration, revision *MigrationRevision, own ownTransactionRun) error {
 	if revision.RollbackLeftUnknown() {
 		return fmt.Errorf(
-			"migration %d stopped and the rollback of its transaction left some statements in place and undid others; "+
-				"repair would record unverified SQL as applied without running it: inspect the database, apply what is "+
-				"missing, then rerun with --force",
+			"migration %d stopped and the rollback of its transaction may have left some statements in place; "+
+				"repair would record unverified SQL as applied without running it: inspect the database, then rerun with "+
+				"--force --resume-from 1 if nothing of the migration stayed, or with --force alone once you have finished "+
+				"the migration yourself",
 			migration.versionText(),
 		)
 	}

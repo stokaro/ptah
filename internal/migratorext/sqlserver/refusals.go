@@ -151,26 +151,3 @@ func doesNotParse(ctx context.Context, q migratorext.Queryer, batch string, answ
 		return !slices.ContainsFunc(answers, func(one mssql.Error) bool { return one.Number == number })
 	})
 }
-
-// survivors reads what stays of a file whose transaction a procedure ended.
-type survivors struct{}
-
-// transactionCount is the error of a procedure that returned with another
-// number of open transactions than it was called with.
-const transactionCount = 266
-
-// Kept says that a rollback took the whole body, unless a statement of it ended
-// the transaction itself. Whether that statement committed what ran before it
-// or took it back is then not known.
-//
-// Measured on SQL Server 2022: a procedure that inserts a row, commits and then
-// fails leaves the row, and the rollback after it reports no error.
-func (survivors) Kept(_ context.Context, _ migratorext.Queryer, evidence migratorext.RollbackEvidence) (kept int, known bool) {
-	answer, ok := errors.AsType[mssql.Error](evidence.Failure)
-	if !ok {
-		return 0, true
-	}
-	return 0, answer.Number != transactionCount && !slices.ContainsFunc(answer.All, func(one mssql.Error) bool {
-		return one.Number == transactionCount
-	})
-}

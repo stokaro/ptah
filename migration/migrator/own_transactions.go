@@ -649,7 +649,7 @@ func (e *unknownOutcomeError) Error() string {
 }
 
 // rollbackLeftUnknownResumeError refuses to resume a migration whose transaction
-// rolled back and left statements in place that no count describes.
+// rolled back and may have left statements in place that no count describes.
 type rollbackLeftUnknownResumeError struct {
 	// version is the revision's version as [MigrationRevision.VersionLabel]
 	// names it.
@@ -664,9 +664,11 @@ type rollbackLeftUnknownResumeError struct {
 
 func (e *rollbackLeftUnknownResumeError) Error() string {
 	return fmt.Sprintf(
-		"migration %s cannot resume automatically: the rollback of its transaction left some statements in place and "+
-			"undid others; inspect the database, then use %s%s",
-		e.version, repaircommand.Reconciled(e.version, e.runner, e.selection), e.surface.RepairNote())
+		"migration %s cannot resume automatically: the rollback of its transaction may have left some statements in "+
+			"place; inspect the database, then use %s to run the migration again if nothing of it stayed, or %s once you "+
+			"have finished it yourself%s",
+		e.version, repaircommand.Repair(e.version, " --resume-from 1 --force", e.runner, e.selection),
+		repaircommand.Reconciled(e.version, e.runner, e.selection), e.surface.RepairNote())
 }
 
 // describeUnknownOutcome rewrites a refusal to resume after an unknown outcome

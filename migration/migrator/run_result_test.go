@@ -121,7 +121,7 @@ func TestNewRunResult_ClassifiesFromTheEvidence(t *testing.T) {
 				Direction: migrator.MigrationDirectionUp,
 				Plan:      &migrator.MigrationPlan{Versions: []int64{1}},
 				After: &migrator.MigrationStatus{
-					DirtyRevision: &migrator.MigrationRevision{Version: 1, Applied: 0, Total: 3, Error: "the rollback of the migration's transaction left some statements in place and undid others"},
+					DirtyRevision: &migrator.MigrationRevision{Version: 1, Applied: 0, Total: 3, Error: "the rollback of the migration's transaction may have left some statements in place"},
 				},
 				Err: runErr,
 			},

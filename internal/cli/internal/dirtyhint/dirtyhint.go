@@ -359,24 +359,28 @@ func completedBodyHint(dirty Revision) string {
 }
 
 // rollbackLeftUnknownHint is the hint for a row whose transaction rolled back and
-// left statements in place that no count describes: a schema statement stayed and
-// a statement ahead of it did not.
+// may have left statements in place that no count describes: a schema statement
+// stayed and a statement ahead of it did not, or a procedure or a trigger ended
+// the transaction before the rollback.
 func rollbackLeftUnknownHint(dirty Revision) string {
 	if dirty.Revision.Direction == migrator.MigrationDirectionDown {
 		return fmt.Sprintf(
-			"The rollback stopped, and the rollback of its transaction left some statements in place and "+
-				"undid others. Inspect the database, then run %s to "+
+			"The rollback stopped, and the rollback of its transaction may have left some statements in place. "+
+				"Inspect the database. If nothing of the down migration stayed, run %s to run it again. "+
+				"Otherwise run %s to "+
 				"record the migration applied if you restored what the rollback reverted, or %s "+
 				"(version 0 where this is the oldest migration in the directory) if you "+
 				"finished the rollback by hand.",
+			dirty.repair(" --resume-from 1 --force"),
 			dirty.reconciled(),
 			dirty.setPrevious(),
 		)
 	}
 	return fmt.Sprintf(
-		"The migration stopped, and the rollback of its transaction left some statements in place and undid "+
-			"others. Inspect the database and apply what is missing, then run %s "+
-			"to record the migration applied -- rerunning it could repeat a statement that stayed.",
+		"The migration stopped, and the rollback of its transaction may have left some statements in place. "+
+			"Inspect the database. If nothing of the migration stayed, run %s to run it again. Otherwise apply what "+
+			"is missing, then run %s to record the migration applied -- rerunning it could repeat a statement that stayed.",
+		dirty.repair(" --resume-from 1 --force"),
 		dirty.reconciled(),
 	)
 }
