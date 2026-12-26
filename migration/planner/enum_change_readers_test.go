@@ -18,6 +18,7 @@ import (
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/feature/pgtype"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -218,4 +219,63 @@ func indexedLevelPlan(c *qt.C, dialect string, caps capability.Capabilities, ind
 	diff, err := schemadiff.CompareWithDialect(c.Context(), declaredLevel([]string{"a", "b"}), current, dialect, runtime)
 	c.Assert(err, qt.IsNil)
 	return planner.GenerateSchemaDiffSQLWithOptions(c.Context(), runtime, diff, dialect, planext.Options{Capabilities: caps})
+}
+
+// usedDomain is a declaration and a database with the domain d, which a column
+// of t has through the array and the domain given as its type.
+func usedDomain(declared *pgtype.DesiredDomain, columnType string) (*schemamodel.Database, *catalog.Database) {
+	outer := &pgtype.ObservedDomain{BaseType: "d"}
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "T", Name: "t"}}, Fields: []schemamodel.Field{{StructName: "T", Name: "x", Type: columnType, Nullable: true}},
+		FeatureObjects: must.Must(schemaext.NewObjects(
+			schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "d"), Value: declared},
+			schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "outer_d"), Value: &pgtype.DesiredDomain{BaseType: "d"}},
+		)),
+	}
+	current := &catalog.Database{
+		Tables: []catalog.Table{{Name: "t", Type: "TABLE", Columns: []catalog.Column{{Name: "x", DataType: "text", FormattedType: columnType, UDTName: "text", IsNullable: "YES", OrdinalPosition: 1}}}},
+		FeatureObjects: must.Must(schemaext.NewObjects(
+			schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "d"), Value: &pgtype.ObservedDomain{BaseType: "text", Collate: "C", Collation: "C"}},
+			schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "outer_d"), Value: outer},
+		)),
+	}
+	return desired, current
+}
+
+// TestGenerateSchemaDiffSQL_RefusesARebuildOfAUsedType_FailurePath pins the
+// refusal of a change ALTER DOMAIN has no form for while a column has the type,
+// itself, as an array or through another domain. The server drops no such type.
+func TestGenerateSchemaDiffSQL_RefusesARebuildOfAUsedType_FailurePath(t *testing.T) {
+	tests := []struct {
+		name, column, want string
+		declared           *pgtype.DesiredDomain
+	}{
+		{name: "another collation", column: "d", declared: &pgtype.DesiredDomain{BaseType: "text", Collate: "POSIX"}, want: "domain d changes its COLLATE clause, "},
+		{name: "another base type of an array's domain", column: "d[]", declared: &pgtype.DesiredDomain{BaseType: "varchar(3)", Collate: "C"}, want: "domain d changes its base type, "},
+		{name: "a domain over the domain", column: "outer_d", declared: &pgtype.DesiredDomain{BaseType: "integer"}, want: "domain d changes its base type and its COLLATE clause, "},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired, current := usedDomain(test.declared, test.column)
+
+			got, err := enumPlan(c, desired, current)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, `(?s).*`+test.want+`.* a column has: t\.x; .* --exclude 'd\[type=domain\]'`)
+			c.Assert(got, qt.HasLen, 0)
+		})
+	}
+}
+
+// TestGenerateSchemaDiffSQL_PlansTheRebuildOfAnUnusedType_HappyPath is the
+// control: no column has the domain, and it is dropped and created again.
+func TestGenerateSchemaDiffSQL_PlansTheRebuildOfAnUnusedType_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	desired, current := usedDomain(&pgtype.DesiredDomain{BaseType: "text", Collate: "POSIX"}, "text")
+
+	got, err := enumPlan(c, desired, current)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.Contains, `CREATE DOMAIN "d" AS text COLLATE "POSIX";`)
 }

@@ -3577,13 +3577,18 @@ gate. Reconciliation is deliberately conservative:
   annotation takes `checks="<name>:(<expression>),<name>:(<expression>)"`.
 - A domain's `COLLATE` and the `COLLATE` of a composite type's attribute are
   read, compared and written, spelled as a [column's collation](#column-collations)
-  is. PostgreSQL has no statement that changes either, so Ptah drops the type and
-  creates it again, and PostgreSQL refuses the drop while a column uses it.
+  is. A declaration that states none does not remove the one the database holds:
+  the run says that it keeps the clause. PostgreSQL has no statement that changes
+  either, so another collation drops the type and creates it again.
 - A domain nullability change uses `ALTER DOMAIN ... SET NOT NULL` or
   `DROP NOT NULL`. A base-type change uses a non-`CASCADE` drop and recreation.
-  PostgreSQL refuses the drop while a column uses the domain. A domain's
-  `NOT NULL` belongs to the domain: a column typed by it reads as `NOT NULL`
-  only when the column states it.
+- PostgreSQL drops no type a column has. Ptah refuses a plan that would drop such
+  a type and create it again before the plan runs, and names the type, the clause
+  that changes and the columns. Give each column another type in a migration of
+  its own first. `schema compare` and `schema diff` show the change beside the
+  others.
+- A domain's `NOT NULL` belongs to the domain: a column typed by it reads as
+  `NOT NULL` only when the column states it.
 - A composite type's attributes are compared in order, by the name the
   catalog stores, so a quoted `"N"` and `n` are two attributes.
 - PostgreSQL 14 and later create a multirange type beside a range type.

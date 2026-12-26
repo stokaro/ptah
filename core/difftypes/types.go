@@ -1535,6 +1535,11 @@ type SchemaDiff struct {
 	//
 	// A reversal runs against the same database and carries the same owners.
 	CurrentOwners []OwnerRef `json:"-"`
+
+	// RebuiltTypeColumns are the columns of the database whose type a change in
+	// FeatureChanges drops and creates again. The server drops no type a column
+	// has, so a planner refuses such a change before its first statement.
+	RebuiltTypeColumns []TypeColumn `json:"-"`
 	// ConnectedAccount is the account the read of the database ran as,
 	// [ptah.run/catalog.Database.CurrentAccount]: on the MySQL family
 	// CURRENT_USER(), user@host. The database-aware comparison entry points of
@@ -2916,6 +2921,18 @@ const OptionsChange = "options"
 // and it keeps its definition, its rows and its privileges. A declaration that
 // names no owner never carries it.
 const OwnerChange = "owner"
+
+// TypeColumn is a column of the database whose type is Type, or is built from
+// it.
+type TypeColumn struct {
+	// Type is the subject of the change that creates the type again.
+	Type objectidentity.ID
+	// Table is the column's table, qualified by its schema as the read
+	// qualifies it.
+	Table string
+	// Column is the column's name.
+	Column string
+}
 
 // OwnerRef is the owner a read reported for one object.
 type OwnerRef struct {

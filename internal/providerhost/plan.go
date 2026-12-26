@@ -211,10 +211,12 @@ func (p commonPlanner) commonObjectSteps(diff *difftypes.SchemaDiff) (commonObje
 	// UnmanagedFeatures and UnvalidatedTarget are diagnostics a report prints
 	// beside its result: Ptah plans nothing for them on any target, so
 	// refusing them would refuse a plan that has nothing to do with them.
+	// RebuiltTypeColumns says which columns a changed type has, and the
+	// provider that owns the type reads the columns itself.
 	fields := []string{"TablePreparation", "IdentifierSemantics", "TablesAdded", "TablesRemoved", "TablesModified",
 		"DeclaredTables", "DeclaredSchemas", "HeldSchemas", "DeclaredForeignKeys", "DeclaredConstraintHosts", "ObservedConstraintHosts",
 		"DeclaredTableDependencies", "Features", "FeatureChanges", "CurrentDatabasePath", "CurrentNotDescribed", "CurrentOutOfScope", "Matched", "FeatureCounts",
-		"ConnectedAccount", "UnmanagedOwnerPrivileges", "UnmanagedRoleMemberships", "UnmanagedDenies", "UnmanagedFeatures", "UnvalidatedTarget"}
+		"ConnectedAccount", "UnmanagedOwnerPrivileges", "UnmanagedRoleMemberships", "UnmanagedDenies", "UnmanagedFeatures", "UnvalidatedTarget", "RebuiltTypeColumns"}
 	if p.commonObjects {
 		fields = append(fields, commonObjectFields...)
 	}

@@ -2048,6 +2048,10 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 		return nil, err
 	}
 
+	if err := refuseUsedTypeRebuilds(diff); err != nil {
+		return nil, err
+	}
+
 	// The columns of an enum that is created again change their type as any
 	// other column does, so every step below sees them; see
 	// [withEnumConversions].

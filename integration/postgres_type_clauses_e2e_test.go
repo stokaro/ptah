@@ -158,6 +158,43 @@ func TestMigrationsDownRestoresTheChecksOfADomainE2E(t *testing.T) {
 	c.Assert(readStrings(c, target, domainClausesQuery), qt.DeepEquals, held)
 }
 
+// TestSchemaApplyKeepsACollationTheDeclarationLeavesOutE2E compares a domain and
+// a composite type a table uses with a file that states no COLLATE. The server
+// has no ALTER for either clause and drops no type a column has, so reading the
+// omission as a change would stop every apply over such a database.
+func TestSchemaApplyKeepsACollationTheDeclarationLeavesOutE2E(t *testing.T) {
+	c := qt.New(t)
+	const table = "CREATE TABLE t (id int PRIMARY KEY, d dom, p pair);"
+	target := databaseBuiltFrom(c, `CREATE DOMAIN dom AS text COLLATE "C"; CREATE TYPE pair AS (a text COLLATE "C", b int);`+table)
+	schema := writeSchemaSQL(c, "CREATE DOMAIN dom AS text; CREATE TYPE pair AS (a text, b int);"+table)
+
+	out := runPtahNative(c, "schema", "apply", "--db-url", target, "--schema-file", schema, "--auto-approve")
+
+	c.Assert(out, qt.Contains, "Schema is synced")
+	c.Assert(out, qt.Contains, "domain public.dom: the declaration leaves out COLLATE C, and the plan keeps it")
+	c.Assert(out, qt.Contains, "composite type public.pair: the declaration leaves out COLLATE C of attribute a, and the plan keeps it")
+	c.Assert(readStrings(c, target, domainClausesQuery), qt.DeepEquals, []string{"dom C  "})
+}
+
+// TestSchemaApplyRefusesAnotherCollationOfAUsedTypeE2E_FailurePath states another
+// collation. The plan names the type, the clause and the column before it runs,
+// and the same change of a type no column has is made.
+func TestSchemaApplyRefusesAnotherCollationOfAUsedTypeE2E_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	const table = "CREATE TABLE t (id int PRIMARY KEY, d used);"
+	target := databaseBuiltFrom(c, `CREATE DOMAIN used AS text COLLATE "C"; CREATE DOMAIN free AS text COLLATE "C";`+table)
+	declare := func(used string) string {
+		return writeSchemaSQL(c, `CREATE DOMAIN used AS text COLLATE "`+used+`"; CREATE DOMAIN free AS text COLLATE "POSIX";`+table)
+	}
+
+	out, err := runPtahNativeOutcome("schema", "apply", "--db-url", target, "--schema-file", declare("POSIX"), "--auto-approve")
+
+	c.Assert(err, qt.ErrorMatches, "(?s).*domain public.used changes its COLLATE clause.* a column has: public.t.d; .*", qt.Commentf("%s", out))
+	c.Assert(readStrings(c, target, domainClausesQuery), qt.DeepEquals, []string{"free C  ", "used C  "})
+	runPtahNative(c, "schema", "apply", "--db-url", target, "--schema-file", declare("C"), "--auto-approve")
+	c.Assert(readStrings(c, target, domainClausesQuery), qt.DeepEquals, []string{"free POSIX  ", "used C  "})
+}
+
 // TestSchemaInspectNamesANoInheritClauseE2E reads a constraint that a table
 // inheriting from its table does not get. The description has no place for the
 // clause, so the read names it.
