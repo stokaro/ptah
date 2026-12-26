@@ -1,12 +1,14 @@
 package oracle_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/capability"
+	"ptah.run/engine/builtin"
 )
 
 // checkLookup is the block that drops the CHECK z IN ('a', 'b') of table T1,
@@ -334,4 +336,25 @@ func TestValidateConstraint_NamesAConstraintItCannotFind(t *testing.T) {
 			c.Assert(rendered, qt.Equals, test.want)
 		})
 	}
+}
+
+// TestDropConstraint_ComparesALongConditionInPLSQL finds a CHECK whose
+// condition is longer than the 4000 bytes ALL_CONSTRAINTS keeps in a VARCHAR2
+// column and a SQL literal holds. The block compares the whole condition with
+// the LONG column, and raises what the lookup of a short one raises.
+func TestDropConstraint_ComparesALongConditionInPLSQL(t *testing.T) {
+	c := qt.New(t)
+	condition := "a IN (" + strings.Repeat("'x', ", 1000) + "'y')"
+
+	sql, err := builtin.RenderSQL("oracle", &ast.AlterTableNode{Name: "T1", Operations: []ast.AlterOperation{
+		&ast.DropConstraintOperation{ConstraintName: "SYS_C1", GeneratedName: true, CheckExpression: condition},
+	}})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Not(qt.Contains), "search_condition_vc")
+	c.Assert(sql, qt.Contains, "  FOR held IN (SELECT c.constraint_name, c.search_condition\n  FROM all_constraints c\n")
+	c.Assert(sql, qt.Contains, "AND c.deferrable = 'NOT DEFERRABLE') LOOP\n")
+	c.Assert(sql, qt.Contains, "= '"+strings.ReplaceAll(condition, "'", "''")+"' THEN\n")
+	c.Assert(sql, qt.Contains, "        RAISE TOO_MANY_ROWS;\n")
+	c.Assert(sql, qt.Contains, "    RAISE NO_DATA_FOUND;\n")
 }
