@@ -604,11 +604,37 @@ func (p ViewParts) QualifiedName() string {
 // Clone returns a copy that shares no slice with p.
 func (p ViewParts) Clone() ViewParts {
 	p.Columns = slices.Clone(p.Columns)
+	for i := range p.Columns {
+		p.Columns[i].DefaultReads = slices.Clone(p.Columns[i].DefaultReads)
+	}
 	p.Attached = slices.Clone(p.Attached)
 	for i := range p.Attached {
 		p.Attached[i].Columns = slices.Clone(p.Attached[i].Columns)
+		p.Attached[i].Reads = slices.Clone(p.Attached[i].Reads)
 	}
 	return p
+}
+
+// ViewPartRead is one object outside the view that a part of the view names,
+// so the part cannot exist without it: a relation or one of its columns that a
+// rule reads or writes, or a routine that a column default calls.
+type ViewPartRead struct {
+	// Schema is the schema of the object, spelled as the relation's is.
+	Schema string `json:"schema,omitempty"`
+	// Name is the relation, or the routine where Routine is set.
+	Name string `json:"name"`
+	// Column is the relation's column, empty where the part names the
+	// relation as a whole.
+	Column string `json:"column,omitempty"`
+	// Routine reports that Name is a routine, and Arguments is then its
+	// argument list as the catalog identifies the overload by it.
+	Routine   bool   `json:"routine,omitempty"`
+	Arguments string `json:"arguments,omitempty"`
+}
+
+// QualifiedName returns the object's schema-qualified name.
+func (r ViewPartRead) QualifiedName() string {
+	return QualifyTableName(r.Schema, r.Name)
 }
 
 // ViewColumn is a view's column with settings of its own.
@@ -618,6 +644,11 @@ type ViewColumn struct {
 	// names no value, as ALTER VIEW ... ALTER COLUMN ... SET DEFAULT set it.
 	// Empty means the column has none.
 	Default string `json:"default,omitempty"`
+	// DefaultReads are the objects Default names, on a server that records
+	// them.
+	DefaultReads []ViewPartRead `json:"default_reads,omitempty"`
+	// Type is the column's type as the server prints it.
+	Type string `json:"type,omitempty"`
 	// Comment is the column's comment. Empty means it has none.
 	Comment string `json:"comment,omitempty"`
 }
@@ -641,10 +672,15 @@ type ViewAttachment struct {
 	// statistics have apart from the relation's, spelled as the relation's is.
 	Schema string `json:"schema,omitempty"`
 	Name   string `json:"name"`
-	// Columns are the relation's columns an index has as key columns, or
-	// extended statistics are kept on. An expression's columns are not among
-	// them, and a trigger or a rule names none.
+	// Columns are the relation's columns the object names: an index's key
+	// columns and the ones its expressions and its predicate read, the ones
+	// extended statistics are kept on, and the ones a rule reads through NEW
+	// or OLD. A server that records no dependencies gives an index's plain key
+	// columns alone.
 	Columns []string `json:"columns,omitempty"`
+	// Reads are the other objects the object names, on a server that records
+	// them: the relations a rule reads and writes, and their columns.
+	Reads []ViewPartRead `json:"reads,omitempty"`
 	// Statement creates the object as it stands, as the server prints it.
 	Statement string `json:"statement"`
 	// Comment is the object's comment. Empty means it has none.

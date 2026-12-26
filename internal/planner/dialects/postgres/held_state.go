@@ -11,7 +11,6 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/internal/deporder"
@@ -36,59 +35,212 @@ import (
 // object the plan adds for the first time has nothing in the read, and
 // nothing is written for it.
 
-// returnedView is what a rollback writes after the CREATE of object, a view or
-// a materialized view the forward change removed, whose owner is owner: what
-// the read reported on it. The reversed diff adds the object and the grants on
-// it, and carries the indexes and triggers that went with it only in the
-// schema it goes back to. An object the read did not report is new, and nothing
-// is written for it.
-func returnedView(diff *difftypes.SchemaDiff, object deporder.ViewLike, owner string, semantics identifier.Semantics) []ast.Node {
-	kind := objectowner.View
-	if object.Materialized {
-		kind = objectowner.MaterializedView
+// recreation is the statements that create one object again and put back what
+// the database held on it.
+type recreation struct {
+	// now is written in the object's place in the creation order.
+	now []ast.Node
+	// last is written after every object the step creates: the parts that can
+	// name another of them, and the change of owner behind them.
+	last []ast.Node
+}
+
+// recreatedView is the statements that create object, a view or a materialized
+// view, again with node and complete it. revokedAhead is what
+// [heldRelationPrivileges] says of it.
+//
+// A rule can write into a view that is created later, and a column's default
+// can call a routine that is, so both wait for the last object. The change of
+// owner is the last statement on the object: each statement before it needs the
+// rights of the owner, which the role that applies the plan can be allowed to
+// give away and not to use. PostgreSQL moves the privileges the role granted to
+// the new owner with it.
+func recreatedView(diff *difftypes.SchemaDiff, object deporder.ViewLike, node ast.Node, revokedAhead []difftypes.GrantRef, semantics identifier.Semantics) recreation {
+	restored := takeHeldOwner(diff, object, node, semantics)
+	owner := diff.ConnectedRole
+	if len(restored) > 0 {
+		owner = restored[0].Owner
 	}
-	if heldOwner(diff, kind, object.Name, semantics) == "" {
+	now := append([]ast.Node{node}, rebuiltIndexes(diff, object, semantics)...)
+	now = append(now, rebuiltTriggers(diff, object, semantics)...)
+	attached, last := heldOnView(diff, object, semantics)
+	now = append(now, attached...)
+	now = append(now, heldRelationPrivileges(diff, object, owner, revokedAhead, semantics)...)
+	if len(last) == 0 {
+		return recreation{now: ownerLast(now, restored, diff.ConnectedRole)}
+	}
+	now, handover := splitOwnGrants(now, restored, diff.ConnectedRole)
+	return recreation{now: now, last: append(last, handover...)}
+}
+
+// returnedView is [recreatedView] for a view or a materialized view the plan
+// adds. One the read reported is an object the forward change removed and this
+// plan, a rollback, creates again. The reversed diff adds the object and the
+// grants on it, and carries the indexes and triggers that went with it only in
+// the schema it goes back to. An object the read did not report is new, and
+// node alone creates it.
+func returnedView(diff *difftypes.SchemaDiff, object deporder.ViewLike, node ast.Node, semantics identifier.Semantics) recreation {
+	if heldOwner(diff, viewKind(object), object.Name, semantics) == "" {
+		return recreation{now: []ast.Node{node}}
+	}
+	return recreatedView(diff, object, node, nil, semantics)
+}
+
+func viewKind(object deporder.ViewLike) objectowner.Kind {
+	if object.Materialized {
+		return objectowner.MaterializedView
+	}
+	return objectowner.View
+}
+
+// takeHeldOwner takes the owner out of node, the CREATE of object, and answers
+// with the statement that gives the object to it, none where the role that runs
+// the CREATE is to own the object.
+//
+// The CREATE gives a view to the role that runs it, so an object whose
+// declaration names no owner goes back to the owner the read reported.
+// Otherwise a rebuild would move an unmanaged view to whichever role applies
+// the plan. That owner is restored rather than decided, and a declaration that
+// names one keeps it.
+func takeHeldOwner(diff *difftypes.SchemaDiff, object deporder.ViewLike, node ast.Node, semantics identifier.Semantics) []*ast.AlterOwnerNode {
+	kind := viewKind(object)
+	owner := ""
+	switch created := node.(type) {
+	case *ast.CreateViewNode:
+		owner, created.Owner = created.Owner, ""
+	case *ast.CreateMaterializedViewNode:
+		owner, created.Owner = created.Owner, ""
+	}
+	declared := owner != ""
+	if !declared {
+		owner = heldOwner(diff, kind, object.Name, semantics)
+	}
+	if owner == "" || !declared && owner == diff.ConnectedRole {
 		return nil
 	}
-	nodes := rebuiltIndexes(diff, object, semantics)
-	nodes = append(nodes, rebuiltTriggers(diff, object, semantics)...)
-	nodes = append(nodes, heldOnView(diff, object, semantics)...)
-	return append(nodes, heldRelationPrivileges(diff, object, owner, nil, semantics)...)
+	restored := ast.NewAlterOwner(string(kind), object.Name, owner)
+	restored.Restored = !declared
+	return []*ast.AlterOwnerNode{restored}
+}
+
+// ownerLast is nodes, the statements on an object the connected role has just
+// created, and then the statements that give it to another role.
+func ownerLast(nodes []ast.Node, restored []*ast.AlterOwnerNode, connected string) []ast.Node {
+	before, handover := splitOwnGrants(nodes, restored, connected)
+	return append(before, handover...)
+}
+
+// splitOwnGrants separates the statements of nodes that run before the object
+// changes hands from the ones that change it and run after it. A GRANT to the
+// connected role runs after: while the role owns the object the privilege is
+// part of what the owner holds, and it leaves with the ownership.
+func splitOwnGrants(nodes []ast.Node, restored []*ast.AlterOwnerNode, connected string) (before, handover []ast.Node) {
+	if len(restored) == 0 {
+		return nodes, nil
+	}
+	var own []ast.Node
+	for _, node := range nodes {
+		if grant, ok := node.(*ast.GrantPrivilegeNode); ok && grant.Role == connected {
+			own = append(own, node)
+			continue
+		}
+		before = append(before, node)
+	}
+	for _, owner := range restored {
+		handover = append(handover, owner)
+	}
+	return before, append(handover, own...)
+}
+
+// settleOwners moves each statement that gives an object back to its owner
+// behind the later statements of the plan on the object. A step that adds a
+// grant, an index or a trigger runs after the one that creates the object, and
+// needs the rights of the owner like the statements in it; see
+// [recreatedView]. A grant to the connected role follows the change of owner.
+func settleOwners(nodes []ast.Node, connected string, semantics identifier.Semantics) []ast.Node {
+	for at := 0; at < len(nodes); at++ {
+		owner, ok := nodes[at].(*ast.AlterOwnerNode)
+		if !ok || !owner.Restored {
+			continue
+		}
+		own := func(node ast.Node) bool {
+			grant, ok := node.(*ast.GrantPrivilegeNode)
+			return ok && grant.Role == connected && changesObject(node, owner, semantics)
+		}
+		last := at
+		for i := at + 1; i < len(nodes); i++ {
+			if changesObject(nodes[i], owner, semantics) && !own(nodes[i]) {
+				last = i
+			}
+		}
+		if last == at {
+			continue
+		}
+		moved := slices.Clone(nodes[at+1 : last+1])
+		grants := slices.DeleteFunc(slices.Clone(moved), func(node ast.Node) bool { return !own(node) })
+		moved = append(slices.DeleteFunc(moved, own), owner)
+		nodes = slices.Concat(nodes[:at], moved, grants, nodes[last+1:])
+		at--
+	}
+	return nodes
+}
+
+// changesObject reports whether node grants or revokes a privilege on the
+// object owner names, or adds an index or a trigger to it.
+func changesObject(node ast.Node, owner *ast.AlterOwnerNode, semantics identifier.Semantics) bool {
+	routine := owner.Kind == descriptor.OwnerKindFunction || owner.Kind == descriptor.OwnerKindProcedure
+	privilege := func(objectType, name, arguments string) bool {
+		return routineObjectTypes[strings.ToUpper(objectType)] == routine && (routine || strings.EqualFold(objectType, "TABLE")) &&
+			sameObject(name, owner.Name, semantics) && routineargs.InputTypes(arguments) == routineargs.InputTypes(owner.Arguments)
+	}
+	switch n := node.(type) {
+	case *ast.GrantPrivilegeNode:
+		return privilege(n.ObjectType, n.ObjectName, n.Arguments)
+	case *ast.RevokePrivilegeNode:
+		return privilege(n.ObjectType, n.ObjectName, n.Arguments)
+	case *ast.IndexNode:
+		return !routine && sameObject(n.Table, owner.Name, semantics)
+	case *ast.CreateTriggerNode:
+		return !routine && sameObject(n.Table, owner.Name, semantics)
+	}
+	return false
 }
 
 // heldOnView is the statements that put back, after the CREATE of object, what
 // the read reported on it beside its owner and privileges: column defaults and
 // comments, and the indexes, triggers, rules and statistics the declaration
-// does not write and the plan does not add, change or remove.
-func heldOnView(diff *difftypes.SchemaDiff, object deporder.ViewLike, semantics identifier.Semantics) []ast.Node {
+// does not write and the plan does not add, change or remove. The column
+// defaults and the rules are in last, as they can name an object created after
+// this one.
+func heldOnView(diff *difftypes.SchemaDiff, object deporder.ViewLike, semantics identifier.Semantics) (now, last []ast.Node) {
 	at := slices.IndexFunc(diff.CurrentViewParts, func(parts catalog.ViewParts) bool {
 		return parts.Materialized == object.Materialized && sameObject(parts.QualifiedName(), object.Name, semantics)
 	})
 	if at < 0 {
-		return nil
+		return nil, nil
 	}
 	held := diff.CurrentViewParts[at]
-	nodes := heldViewColumns(diff, object, held.Columns, semantics)
-	present := createdViewColumns(diff, object, semantics)
+	now, last = heldViewColumns(diff, object, held.Columns, semantics)
 	for _, part := range held.Attached {
-		if part.Statement == "" || attachmentPlanned(diff, object.Name, part, semantics) || missingColumn(part, present) != "" {
+		if part.Statement == "" || attachmentPlanned(diff, object.Name, part, semantics) {
 			continue
 		}
-		nodes = append(nodes, ast.NewRawSQL(strings.TrimRight(strings.TrimSpace(part.Statement), ";")+";"))
+		nodes := []ast.Node{ast.NewRawSQL(strings.TrimRight(strings.TrimSpace(part.Statement), ";") + ";")}
 		if part.Comment != "" {
 			nodes = append(nodes, ast.NewRawSQL(fmt.Sprintf("COMMENT ON %s %s IS %s;",
 				part.Kind, attachmentTarget(object.Name, part), quotePostgresLiteral(part.Comment))))
 		}
+		if part.Kind == catalog.ViewRule {
+			last = append(last, nodes...)
+			continue
+		}
+		now = append(now, nodes...)
 	}
-	return nodes
+	return now, last
 }
 
-// missingColumn is the first column part is on that the created view does not
+// missingColumn is the first column part names that the created view does not
 // have, empty where it has them all or the definition does not say.
-//
-// Extended statistics on such a column are left out, as the server drops the
-// ones on a table's column with the column. An index is refused before the
-// plan is written; see [refuseIndexesWithoutColumns].
 func missingColumn(part catalog.ViewAttachment, present func(string) columnState) string {
 	at := slices.IndexFunc(part.Columns, func(column string) bool { return present(column) == columnAbsent })
 	if at < 0 {
@@ -97,33 +249,42 @@ func missingColumn(part catalog.ViewAttachment, present func(string) columnState
 	return part.Columns[at]
 }
 
-// refuseIndexesWithoutColumns refuses a rebuild of a materialized view that
-// would leave out an index the plan does not remove, because the new
-// definition has no column the index is on. The schema does not declare the
-// index, so a selector or the skip policy keeps it, and the plan would delete
-// it without a word.
-func refuseIndexesWithoutColumns(diff *difftypes.SchemaDiff, rebuild viewRebuild, semantics identifier.Semantics) error {
-	for _, object := range rebuild.recreate {
-		if !object.Materialized {
-			continue
+// partsAheadOfDrops takes off the views of drops, which the plan drops in this
+// order, each rule and column default that names an object dropped before its
+// view. The order comes from the definitions of the objects, which say nothing
+// of a part, and a rule and a default can close a circle no order gets out of:
+// a rule on one view writes to another, whose default calls a routine that
+// takes the rows of the first. The rebuild writes the parts again; see
+// [recreatedView].
+func partsAheadOfDrops(diff *difftypes.SchemaDiff, drops []deporder.ViewLike, semantics identifier.Semantics) []ast.Node {
+	var nodes []ast.Node
+	for at, object := range drops {
+		gone := func(reads []catalog.ViewPartRead) bool {
+			return slices.ContainsFunc(reads, func(read catalog.ViewPartRead) bool {
+				return slices.ContainsFunc(drops[:at], func(dropped deporder.ViewLike) bool {
+					return dropped.Routine == read.Routine && (sameObject(dropped.Name, read.QualifiedName(), semantics) ||
+						read.Routine && bareName(dropped.Name) == bareName(read.QualifiedName()))
+				})
+			})
 		}
-		present := createdViewColumns(diff, object, semantics)
 		for _, held := range diff.CurrentViewParts {
-			if !held.Materialized || !sameObject(held.QualifiedName(), object.Name, semantics) {
+			if object.Routine || held.Materialized != object.Materialized || !sameObject(held.QualifiedName(), object.Name, semantics) {
 				continue
 			}
+			view := quotePostgresIdentifierPath(object.Name)
 			for _, part := range held.Attached {
-				column := missingColumn(part, present)
-				if part.Kind != catalog.ViewIndex || column == "" || attachmentPlanned(diff, object.Name, part, semantics) {
-					continue
+				if part.Kind == catalog.ViewRule && gone(part.Reads) {
+					nodes = append(nodes, ast.NewRawSQL(fmt.Sprintf("DROP RULE %s ON %s;", quotePostgresIdentifier(part.Name), view)))
 				}
-				return fmt.Errorf("%w: the plan drops materialized view %s and creates it again without column %s, "+
-					"and index %s, which the plan is to keep, is on that column. Keep the column, or drop the index first",
-					ptaherr.ErrUnsupportedFeature, object.Name, column, part.Name)
+			}
+			for _, column := range held.Columns {
+				if column.Default != "" && gone(column.DefaultReads) {
+					nodes = append(nodes, ast.NewRawSQL(fmt.Sprintf("ALTER VIEW %s ALTER COLUMN %s DROP DEFAULT;", view, quotePostgresIdentifier(column.Name))))
+				}
 			}
 		}
 	}
-	return nil
+	return nodes
 }
 
 // attachmentPlanned reports whether the plan accounts for part of the view
@@ -170,10 +331,11 @@ func attachmentTarget(view string, part catalog.ViewAttachment) string {
 // object the defaults and comments the read reported. A column the new
 // definition does not have is left out: it is gone, not lost. Where the
 // plan cannot tell whether the column is there, the statements run only if it
-// is, because a statement that names a missing column would stop the plan.
-func heldViewColumns(diff *difftypes.SchemaDiff, object deporder.ViewLike, held []catalog.ViewColumn, semantics identifier.Semantics) []ast.Node {
+// is, because a statement that names a missing column would stop the plan. The
+// defaults are in last; see [heldOnView].
+func heldViewColumns(diff *difftypes.SchemaDiff, object deporder.ViewLike, held []catalog.ViewColumn, semantics identifier.Semantics) (comments, last []ast.Node) {
 	if len(held) == 0 {
-		return nil
+		return nil, nil
 	}
 	present := createdViewColumns(diff, object, semantics)
 	kind := "VIEW"
@@ -181,30 +343,26 @@ func heldViewColumns(diff *difftypes.SchemaDiff, object deporder.ViewLike, held 
 		kind = "MATERIALIZED VIEW"
 	}
 	view := quotePostgresIdentifierPath(object.Name)
-	var nodes []ast.Node
-	for _, column := range held {
-		state := present(column.Name)
-		if state == columnAbsent {
-			continue
+	written := func(column, statement string) ast.Node {
+		if present(column) == columnUnknown {
+			statement = whereColumnExists(view, column, []string{statement})
 		}
-		var statements []string
-		if column.Default != "" {
-			statements = append(statements, fmt.Sprintf("ALTER %s %s ALTER COLUMN %s SET DEFAULT %s;",
-				kind, view, quotePostgresIdentifier(column.Name), column.Default))
+		return ast.NewRawSQL(statement)
+	}
+	for _, column := range held {
+		if present(column.Name) == columnAbsent {
+			continue
 		}
 		if column.Comment != "" {
-			statements = append(statements, fmt.Sprintf("COMMENT ON COLUMN %s.%s IS %s;",
-				view, quotePostgresIdentifier(column.Name), quotePostgresLiteral(column.Comment)))
+			comments = append(comments, written(column.Name, fmt.Sprintf("COMMENT ON COLUMN %s.%s IS %s;",
+				view, quotePostgresIdentifier(column.Name), quotePostgresLiteral(column.Comment))))
 		}
-		if state == columnUnknown {
-			nodes = append(nodes, ast.NewRawSQL(whereColumnExists(view, column.Name, statements)))
-			continue
-		}
-		for _, statement := range statements {
-			nodes = append(nodes, ast.NewRawSQL(statement))
+		if column.Default != "" {
+			last = append(last, written(column.Name, fmt.Sprintf("ALTER %s %s ALTER COLUMN %s SET DEFAULT %s;",
+				kind, view, quotePostgresIdentifier(column.Name), column.Default)))
 		}
 	}
-	return nodes
+	return comments, last
 }
 
 // columnState says whether a view the plan creates has a column.
@@ -302,7 +460,7 @@ func heldRelationPrivileges(diff *difftypes.SchemaDiff, object deporder.ViewLike
 	}
 	var nodes []ast.Node
 	for _, revoke := range surplusPrivileges(diff, grantTarget{objectType: "TABLE", name: object.Name},
-		cmp.Or(owner, diff.ConnectedRole), revokedAhead, onObject, semantics) {
+		owner, revokedAhead, onObject, semantics) {
 		nodes = append(nodes, revoke)
 	}
 	present := createdViewColumns(diff, object, semantics)
@@ -347,7 +505,9 @@ type grantTarget struct {
 // surplusPrivileges is the statements that take from created, an object the
 // plan has just created for owner, each privilege the server's default
 // privileges gave it and it did not hold, for every role but its owner.
-// onObject reports a grant on the object.
+// onObject reports a grant on the object. The connected role is left out too:
+// it owns the object until the plan gives it away, and its privileges leave
+// with the ownership.
 //
 // Default privileges are the usual way to grant every future table to a
 // reporting role, with the access to a sensitive one revoked afterwards. The
@@ -367,7 +527,7 @@ func surplusPrivileges(
 	var roles []string
 	revoked, options := make(map[string][]string), make(map[string][]string)
 	for _, given := range creationPrivileges(diff, created.objectType, created.name, semantics) {
-		if given.Withheld || given.Role == owner {
+		if given.Withheld || given.Role == owner || given.Role == diff.ConnectedRole {
 			continue
 		}
 		held, withOption := privilegeKept(diff, given.Role, given.Privilege, revokedAhead, onObject)
@@ -478,25 +638,26 @@ func changedCreationPrivileges(diff *difftypes.SchemaDiff) []catalog.CreationPri
 	return privileges
 }
 
-// createdRoutine is the CREATE of a routine followed by the statements that
-// give it back to the role that owned the routine it takes the place of, held
-// being the argument list the database identifies that one by. It is the
-// CREATE alone where the read reported no such routine, as for one the plan
-// adds, or where the role that owned it is the one that runs the plan.
+// createdRoutine is the CREATE of a routine, and the statement that gives it
+// back to the role that owned the routine it takes the place of, held being the
+// argument list the database identifies that one by. There is no such statement
+// where the read reported no such routine, as for one the plan adds, or where
+// the role that owned it is the one that runs the plan. The caller writes it
+// after the grants; see [ownerLast].
 //
 // The owner is restored rather than decided, as a view's is; see
-// [keepHeldOwner]. It decides whose rights the body of a SECURITY DEFINER
+// [takeHeldOwner]. It decides whose rights the body of a SECURITY DEFINER
 // routine runs with, so a routine that ran as a restricted role would
 // otherwise run as the role that applies the plan, for everyone who may
 // execute it.
-func createdRoutine(diff *difftypes.SchemaDiff, node *ast.CreateFunctionNode, held string, semantics identifier.Semantics) []ast.Node {
-	nodes := []ast.Node{node}
-	if owner := heldRoutineOwner(diff, node.Kind, node.Name, held, semantics); owner != "" && owner != diff.ConnectedRole {
-		restored := ast.NewAlterOwner(routineObjectType(node.Kind), node.Name, owner)
-		restored.Arguments, restored.Restored = routineargs.Signature(node.Parameters), true
-		nodes = append(nodes, restored)
+func createdRoutine(diff *difftypes.SchemaDiff, node *ast.CreateFunctionNode, held string, semantics identifier.Semantics) ([]ast.Node, []*ast.AlterOwnerNode) {
+	owner := heldRoutineOwner(diff, node.Kind, node.Name, held, semantics)
+	if owner == "" || owner == diff.ConnectedRole {
+		return []ast.Node{node}, nil
 	}
-	return nodes
+	restored := ast.NewAlterOwner(routineObjectType(node.Kind), node.Name, owner)
+	restored.Arguments, restored.Restored = routineargs.Signature(node.Parameters), true
+	return []ast.Node{node}, []*ast.AlterOwnerNode{restored}
 }
 
 // addedRoutine is the statements that create fn, a routine the plan adds. One
@@ -505,7 +666,7 @@ func createdRoutine(diff *difftypes.SchemaDiff, node *ast.CreateFunctionNode, he
 // default privileges gave it that it did not have. The grants on it are in the
 // reversed diff.
 func (p *Planner) addedRoutine(diff *difftypes.SchemaDiff, fn schemamodel.Function, semantics identifier.Semantics) []ast.Node {
-	nodes := createdRoutine(diff, modelast.FromFunctionFor(fn, p.targetDialect()), fn.Parameters, semantics)
+	nodes, restored := createdRoutine(diff, modelast.FromFunctionFor(fn, p.targetDialect()), fn.Parameters, semantics)
 	owner := heldRoutineOwner(diff, fn.Kind, fn.Name, fn.Parameters, semantics)
 	if owner == "" {
 		return nodes
@@ -516,7 +677,8 @@ func (p *Planner) addedRoutine(diff *difftypes.SchemaDiff, fn schemamodel.Functi
 	if public, _ := privilegeKept(diff, "PUBLIC", "EXECUTE", nil, onRoutine); public && publicExecuteWithheld(diff, fn.Name, semantics) {
 		nodes = append(nodes, ast.NewGrantPrivilege("PUBLIC", routineObjectType(fn.Kind), fn.Name, []string{"EXECUTE"}).SetArguments(arguments))
 	}
-	return append(nodes, surplusRoutinePrivileges(diff, fn, arguments, owner, onRoutine, semantics)...)
+	nodes = append(nodes, surplusRoutinePrivileges(diff, fn, arguments, owner, onRoutine, semantics)...)
+	return ownerLast(nodes, restored, diff.ConnectedRole)
 }
 
 // heldRoutineOwner is the owner the read reported for the overload of the

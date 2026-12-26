@@ -3,8 +3,8 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
+	"slices"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
@@ -108,6 +108,9 @@ func (r *Reader) readViewParts(ctx context.Context, schema *catalog.Database) er
 		if err := r.readViewRulesAndStatistics(ctx, schemaName, of); err != nil {
 			return err
 		}
+		if err := r.readViewPartDependencies(ctx, schemaName, of); err != nil {
+			return err
+		}
 	}
 	for _, view := range parts {
 		if len(view.Columns) > 0 || len(view.Attached) > 0 {
@@ -133,6 +136,7 @@ func indexKeyColumns(index catalog.Index) []string {
 func (r *Reader) readViewColumns(ctx context.Context, schemaName string, of map[viewID]*catalog.ViewParts) error {
 	const query = `
 		SELECT c.relname, a.attname,
+		       format_type(a.atttypid, a.atttypmod) AS column_type,
 		       COALESCE(pg_get_expr(d.adbin, d.adrelid), '') AS default_expression,
 		       COALESCE(col_description(c.oid, a.attnum::integer), '') AS comment
 		FROM pg_attribute a
@@ -148,7 +152,7 @@ func (r *Reader) readViewColumns(ctx context.Context, schemaName string, of map[
 	if err := r.eachRow(ctx, query, schemaName, func(rows *sql.Rows) error {
 		var name string
 		var column catalog.ViewColumn
-		if err := rows.Scan(&name, &column.Name, &column.Default, &column.Comment); err != nil {
+		if err := rows.Scan(&name, &column.Name, &column.Type, &column.Default, &column.Comment); err != nil {
 			return err
 		}
 		if view := of[viewID{schema: r.outputSchema(schemaName), name: name}]; view != nil {
@@ -172,8 +176,7 @@ func (r *Reader) readViewRulesAndStatistics(ctx context.Context, schemaName stri
 	const query = `
 		SELECT c.relname AS relation, 'RULE' AS kind, n.nspname AS object_schema, rule.rulename AS name,
 		       pg_get_ruledef(rule.oid) AS statement,
-		       COALESCE(obj_description(rule.oid, 'pg_rewrite'), '') AS comment,
-		       '[]' AS columns
+		       COALESCE(obj_description(rule.oid, 'pg_rewrite'), '') AS comment
 		FROM pg_rewrite rule
 		JOIN pg_class c ON c.oid = rule.ev_class
 		JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -181,9 +184,7 @@ func (r *Reader) readViewRulesAndStatistics(ctx context.Context, schemaName stri
 		UNION ALL
 		SELECT c.relname, 'STATISTICS', owner.nspname, stats.stxname,
 		       pg_get_statisticsobjdef(stats.oid),
-		       COALESCE(obj_description(stats.oid, 'pg_statistic_ext'), ''),
-		       COALESCE((SELECT json_agg(a.attname ORDER BY a.attnum)::text FROM pg_attribute a
-		                 WHERE a.attrelid = stats.stxrelid AND a.attnum = ANY (stats.stxkeys)), '[]')
+		       COALESCE(obj_description(stats.oid, 'pg_statistic_ext'), '')
 		FROM pg_statistic_ext stats
 		JOIN pg_class c ON c.oid = stats.stxrelid
 		JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -191,13 +192,10 @@ func (r *Reader) readViewRulesAndStatistics(ctx context.Context, schemaName stri
 		WHERE n.nspname = $1 AND c.relkind = 'm'
 		ORDER BY relation, kind, object_schema, name`
 	if err := r.eachRow(ctx, query, schemaName, func(rows *sql.Rows) error {
-		var name, columns string
+		var name string
 		var object catalog.ViewAttachment
-		if err := rows.Scan(&name, &object.Kind, &object.Schema, &object.Name, &object.Statement, &object.Comment, &columns); err != nil {
+		if err := rows.Scan(&name, &object.Kind, &object.Schema, &object.Name, &object.Statement, &object.Comment); err != nil {
 			return err
-		}
-		if err := json.Unmarshal([]byte(columns), &object.Columns); err != nil {
-			return fmt.Errorf("decode the columns of %s: %w", object.Name, err)
 		}
 		object.Schema = r.outputSchema(object.Schema)
 		if view := of[viewID{schema: r.outputSchema(schemaName), name: name}]; view != nil {
@@ -208,6 +206,109 @@ func (r *Reader) readViewRulesAndStatistics(ctx context.Context, schemaName stri
 		return fmt.Errorf("read view rules and statistics in schema %q: %w", schemaName, err)
 	}
 	return nil
+}
+
+// readViewPartDependencies adds what each part of the views in schemaName
+// names, from the server's own record of dependencies: the columns of the view
+// and every other relation, column and routine. The text of a statement would
+// answer for the plain cases only: an index on an expression, a predicate and a
+// rule name columns the text spells in their own way.
+//
+// Only PostgreSQL is asked, as for the rules. An object in pg_catalog is left
+// out: no plan removes one.
+func (r *Reader) readViewPartDependencies(ctx context.Context, schemaName string, of map[viewID]*catalog.ViewParts) error {
+	if r.dialect != platform.Postgres {
+		return nil
+	}
+	const query = `
+		WITH part AS (
+			SELECT 'INDEX' AS kind, 'pg_class'::regclass AS class, i.indexrelid AS id, i.indrelid AS relation, c.relname::text AS name
+			FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+			UNION ALL
+			SELECT 'RULE', 'pg_rewrite'::regclass, rule.oid, rule.ev_class, rule.rulename::text FROM pg_rewrite rule WHERE rule.rulename <> '_RETURN'
+			UNION ALL
+			SELECT 'STATISTICS', 'pg_statistic_ext'::regclass, stats.oid, stats.stxrelid, stats.stxname::text FROM pg_statistic_ext stats
+			UNION ALL
+			SELECT 'DEFAULT', 'pg_attrdef'::regclass, d.oid, d.adrelid, a.attname::text
+			FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+		)
+		SELECT DISTINCT v.relname::text AS relation, part.kind, part.name, dep.refobjid = v.oid AND dep.refclassid = 'pg_class'::regclass AS own,
+		       p.oid IS NOT NULL AS routine, COALESCE(tn.nspname, pn.nspname)::text AS object_schema, COALESCE(t.relname, p.proname)::text AS object,
+		       COALESCE(a.attname::text, '') AS object_column, COALESCE(a.attnum, 0) AS position,
+		       COALESCE(pg_get_function_identity_arguments(p.oid), '') AS arguments
+		FROM part
+		JOIN pg_class v ON v.oid = part.relation AND v.relkind IN ('v', 'm')
+		JOIN pg_namespace n ON n.oid = v.relnamespace
+		JOIN pg_depend dep ON dep.classid = part.class AND dep.objid = part.id
+		LEFT JOIN pg_class t ON dep.refclassid = 'pg_class'::regclass AND t.oid = dep.refobjid
+		LEFT JOIN pg_namespace tn ON tn.oid = t.relnamespace
+		LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = dep.refobjsubid AND a.attnum > 0
+		LEFT JOIN pg_proc p ON dep.refclassid = 'pg_proc'::regclass AND p.oid = dep.refobjid
+		LEFT JOIN pg_namespace pn ON pn.oid = p.pronamespace
+		WHERE n.nspname = $1
+		  AND COALESCE(tn.nspname, pn.nspname) <> 'pg_catalog'
+		ORDER BY relation, kind, name, own, routine, object_schema, object, position, arguments`
+	if err := r.eachRow(ctx, query, schemaName, func(rows *sql.Rows) error {
+		var relation, kind, name string
+		var own bool
+		var position int
+		var read catalog.ViewPartRead
+		if err := rows.Scan(&relation, &kind, &name, &own, &read.Routine, &read.Schema, &read.Name, &read.Column, &position, &read.Arguments); err != nil {
+			return err
+		}
+		view := of[viewID{schema: r.outputSchema(schemaName), name: relation}]
+		if view == nil {
+			return nil
+		}
+		read.Schema = r.outputSchema(read.Schema)
+		switch {
+		case kind == "DEFAULT" && own:
+			// A default names no column of its own view.
+		case kind == "DEFAULT":
+			noteDefaultRead(view, name, read)
+		case own:
+			notePartColumn(view, catalog.ViewAttachmentKind(kind), name, read.Column)
+		default:
+			notePartRead(view, catalog.ViewAttachmentKind(kind), name, read)
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("read what the parts of the views name in schema %q: %w", schemaName, err)
+	}
+	return nil
+}
+
+// noteDefaultRead records read among the objects the default of column names.
+func noteDefaultRead(view *catalog.ViewParts, column string, read catalog.ViewPartRead) {
+	at := slices.IndexFunc(view.Columns, func(held catalog.ViewColumn) bool { return held.Name == column })
+	if at >= 0 {
+		view.Columns[at].DefaultReads = append(view.Columns[at].DefaultReads, read)
+	}
+}
+
+// notePartRead records read, an object other than the view, on the part of view
+// that kind and name identify.
+func notePartRead(view *catalog.ViewParts, kind catalog.ViewAttachmentKind, name string, read catalog.ViewPartRead) {
+	if part := viewPart(view, kind, name); part != nil {
+		part.Reads = append(part.Reads, read)
+	}
+}
+
+// notePartColumn records column, one of the view's own, on the part of view
+// that kind and name identify. An empty column stands for the view as a whole.
+func notePartColumn(view *catalog.ViewParts, kind catalog.ViewAttachmentKind, name, column string) {
+	part := viewPart(view, kind, name)
+	if part != nil && column != "" && !slices.Contains(part.Columns, column) {
+		part.Columns = append(part.Columns, column)
+	}
+}
+
+func viewPart(view *catalog.ViewParts, kind catalog.ViewAttachmentKind, name string) *catalog.ViewAttachment {
+	at := slices.IndexFunc(view.Attached, func(part catalog.ViewAttachment) bool { return part.Kind == kind && part.Name == name })
+	if at < 0 {
+		return nil
+	}
+	return &view.Attached[at]
 }
 
 // eachRow runs query for one schema and calls visit for each row of its

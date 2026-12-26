@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -54,6 +55,10 @@ func planHeld(c *qt.C, live rebuildState, held heldFacts, declared rebuildState)
 }
 
 var (
+	// itemTwins is a view like itemSkus, which the rebuild creates after it.
+	itemTwins = rebuildObject{name: "item_twins", body: "SELECT id, sku FROM items"}
+	// skuCodes passes the column on from itemSkus under another name.
+	skuCodes = rebuildObject{name: "sku_codes", body: "SELECT sku AS code FROM item_skus"}
 	// skuState holds a view over the column whose type changes.
 	skuState = rebuildState{skuType: liveSKU, objects: []rebuildObject{itemSkus}}
 	widened  = rebuildState{skuType: widenedSKU, objects: []rebuildObject{itemSkus}}
@@ -120,8 +125,8 @@ func TestViewRebuild_PutsBackWhatOnlyTheReadHolds_HappyPath(t *testing.T) {
 			want: []string{
 				dropItemSkus, widenSKU, createItemSkus,
 				`COMMENT ON COLUMN "item_skus"."id" IS 'the item''s id'`,
-				`ALTER VIEW "item_skus" ALTER COLUMN "sku" SET DEFAULT 'none'::text`,
 				`COMMENT ON COLUMN "item_skus"."sku" IS 'code'`,
+				`ALTER VIEW "item_skus" ALTER COLUMN "sku" SET DEFAULT 'none'::text`,
 			},
 		},
 		{
@@ -199,8 +204,7 @@ func TestViewRebuild_PutsBackWhatOnlyTheReadHolds_HappyPath(t *testing.T) {
 				}},
 			declared: rebuildState{skuType: declaredSKU,
 				objects: []rebuildObject{{name: "sku_counts", body: "SELECT id FROM items", materialized: true}}},
-			held: heldFacts{parts: skuCountsParts([]catalog.ViewColumn{{Name: "sku", Comment: "code"}, {Name: "id", Comment: "key"}},
-				catalog.ViewAttachment{Kind: catalog.ViewStatistics, Name: "sku_id", Columns: []string{"sku", "id"}, Statement: "CREATE STATISTICS sku_id ON sku, id FROM sku_counts"})},
+			held: heldFacts{parts: skuCountsParts([]catalog.ViewColumn{{Name: "sku", Comment: "code"}, {Name: "id", Comment: "key"}})},
 			want: []string{
 				dropSkuCounts, "CREATE MATERIALIZED VIEW \"sku_counts\" AS\nSELECT id FROM items",
 				`COMMENT ON COLUMN "sku_counts"."id" IS 'key'`, `GRANT SELECT ("id") ON TABLE "sku_counts" TO "ro"`,
@@ -288,20 +292,183 @@ func TestViewRebuild_AsksTheServerForAColumnAStarMayLose_HappyPath(t *testing.T)
 	}
 }
 
-// TestViewRebuild_KeptIndexWithoutItsColumn_FailurePath refuses a rebuild that
-// would leave out an index nobody asked to remove, because the materialized
-// view no longer has the column it is on. The comparison does not list the
-// index, so the plan could only delete it in silence.
-func TestViewRebuild_KeptIndexWithoutItsColumn_FailurePath(t *testing.T) {
+// TestViewRebuild_RefusesAPartItCouldNotPutBack_FailurePath refuses a rebuild
+// that would lose a part of a view nobody asked to remove, or fail on the
+// server in the middle of the plan: a part on a column the new definition does
+// not have, a part that names what the plan removes, and a default that is no
+// value of the column's new type. The comparison does not list the part.
+func TestViewRebuild_RefusesAPartItCouldNotPutBack_FailurePath(t *testing.T) {
+	part := func(kind catalog.ViewAttachmentKind, name string, columns []string, reads ...catalog.ViewPartRead) catalog.ViewAttachment {
+		return catalog.ViewAttachment{Kind: kind, Schema: "public", Name: name, Columns: columns, Reads: reads, Statement: "CREATE " + string(kind) + " " + name}
+	}
+	countsWithoutN := rebuildState{skuType: declaredSKU, objects: []rebuildObject{itemSkus, {name: "sku_counts", body: "SELECT sku FROM item_skus", materialized: true}}}
+	integerSKU := rebuildState{skuType: "INTEGER", objects: []rebuildObject{itemSkus}}
+	withTwin := rebuildState{skuType: liveSKU, objects: []rebuildObject{itemSkus, itemTwins}}
+	for _, test := range []struct {
+		name           string
+		live, declared rebuildState
+		parts          []catalog.ViewParts
+		want           string
+	}{
+		{
+			name: "an index", live: skuCountsState, declared: countsWithoutN, parts: skuCountsParts(nil, skuCountsIndex),
+			want: "materialized view sku_counts and creates it again without column n, and index sku_counts_n, which the plan is to keep, names that column. " +
+				"Keep the column, or drop the index first",
+		},
+		{
+			name: "extended statistics", live: skuCountsState, declared: countsWithoutN, parts: skuCountsParts(nil, skuCountsStatistics),
+			want: "materialized view sku_counts and creates it again without column n, and statistics sku_n, which the plan is to keep, names that column. " +
+				"Keep the column, or drop the statistics first",
+		},
+		{
+			name: "a rule on a column", live: skuCountsState,
+			declared: rebuildState{skuType: widenedSKU, objects: []rebuildObject{{name: "item_skus", body: "SELECT id FROM items"}}},
+			parts:    itemSkusParts(nil, part(catalog.ViewRule, "log_sku", []string{"sku"})),
+			want: "view item_skus and creates it again without column sku, and rule log_sku, which the plan is to keep, names that column. " +
+				"Keep the column, or drop the rule first",
+		},
+		{
+			name: "a rule that writes to a view the plan removes", live: withTwin, declared: widened,
+			parts: itemSkusParts(nil, part(catalog.ViewRule, "log_sku", nil, catalog.ViewPartRead{Schema: "public", Name: "item_twins", Column: "sku"})),
+			want: "view item_skus and creates it again and removes public.item_twins, which rule log_sku on the view names. " +
+				"Keep what the rule names, or drop the rule first",
+		},
+		{
+			name: "a rule that writes to a column another view loses", live: withTwin,
+			declared: rebuildState{skuType: widenedSKU, objects: []rebuildObject{itemSkus, {name: "item_twins", body: "SELECT id FROM items"}}},
+			parts:    itemSkusParts(nil, part(catalog.ViewRule, "log_sku", nil, catalog.ViewPartRead{Schema: "public", Name: "item_twins", Column: "sku"})),
+			want: "view item_skus and creates it again and removes column sku of public.item_twins, which rule log_sku on the view names. " +
+				"Keep what the rule names, or drop the rule first",
+		},
+		{
+			name: "a default that calls a routine the plan removes",
+			live: rebuildState{skuType: liveSKU, objects: []rebuildObject{itemSkus},
+				routines: []rebuildRoutine{{name: "next_sku", parameters: "a integer", identity: "a integer", returns: "text", language: "sql", body: "SELECT 'x'"}}},
+			declared: widened,
+			parts: itemSkusParts([]catalog.ViewColumn{{Name: "sku", Type: "character varying(64)", Default: "next_sku(1)",
+				DefaultReads: []catalog.ViewPartRead{{Schema: "public", Name: "next_sku", Routine: true, Arguments: "a integer"}}}}),
+			want: "view item_skus and creates it again and removes routine public.next_sku(a integer), which the default next_sku(1) of its column sku names. " +
+				"Keep what the default names, or drop the default first",
+		},
+		{
+			name: "a default of another type", live: skuState, declared: integerSKU,
+			parts: itemSkusParts([]catalog.ViewColumn{{Name: "sku", Type: "character varying(64)", Default: "'5'::character varying"}}),
+			want: "view item_skus and creates it again with column sku of type INTEGER, and the default '5'::character varying of the column is no value of that type. " +
+				"Drop the default first, and set the new one after the change",
+		},
+		{
+			name: "a default of another type behind a view", live: rebuildState{skuType: liveSKU, objects: []rebuildObject{itemSkus, skuCodes}},
+			declared: rebuildState{skuType: "INTEGER", objects: []rebuildObject{itemSkus, skuCodes}},
+			parts: []catalog.ViewParts{{Schema: "public", Name: "sku_codes", Columns: []catalog.ViewColumn{
+				{Name: "code", Type: "character varying(64)", Default: "upper('a'::text)"}}}},
+			want: "view sku_codes and creates it again with column code of type INTEGER, and the default upper('a'::text) of the column is no value of that type. " +
+				"Drop the default first, and set the new one after the change",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := planHeld(c, test.live, heldFacts{parts: test.parts}, test.declared)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, `(?s).*the plan drops `+regexp.QuoteMeta(test.want))
+			c.Assert(got, qt.IsNil)
+		})
+	}
+}
+
+// TestViewRebuild_KeepsADefaultThatFitsTheNewType_HappyPath pins the defaults a
+// change of the column's type leaves in place, as PostgreSQL assigns their
+// value to the new type without a cast.
+func TestViewRebuild_KeepsADefaultThatFitsTheNewType_HappyPath(t *testing.T) {
+	for _, test := range []struct{ name, held, value, declared string }{
+		{name: "a wider string", held: "character varying(64)", value: "'none'::character varying", declared: widenedSKU},
+		{name: "a function to a wider string", held: "character varying(64)", value: "upper('a'::text)", declared: widenedSKU},
+		{name: "a number to a string", held: "integer", value: "5", declared: "TEXT"},
+		{name: "a boolean to a string", held: "boolean", value: "true", declared: "TEXT"},
+		{name: "an integer to a wider number", held: "integer", value: "5", declared: "NUMERIC(10,2)"},
+		{name: "a number of a string column to a number", held: "text", value: "5", declared: "INTEGER"},
+		{name: "a date of a string column to a date", held: "text", value: "'2020-01-01'::date", declared: "DATE"},
+		{name: "a function to a wider number", held: "integer", value: "length('a'::text)", declared: "BIGINT"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := planHeld(c, skuState, heldFacts{parts: itemSkusParts([]catalog.ViewColumn{{Name: "sku", Type: test.held, Default: test.value}})},
+				rebuildState{skuType: test.declared, objects: []rebuildObject{itemSkus}})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got[len(got)-1], qt.Equals, `ALTER VIEW "item_skus" ALTER COLUMN "sku" SET DEFAULT `+test.value)
+		})
+	}
+}
+
+// TestViewRebuild_WritesTheOwnerLast_HappyPath pins the order of what follows
+// the CREATE. A rule and a default can name an object created after the view,
+// so they wait for the last one. Each statement needs the rights of the view's
+// owner, which the role that applies the plan can lack once it has given the
+// view away, so the change of owner comes behind them. Only the grant to that
+// role itself waits longer: before the change it is a part of what the owner
+// holds, and would leave with it.
+func TestViewRebuild_WritesTheOwnerLast_HappyPath(t *testing.T) {
 	c := qt.New(t)
+	grant := func(role string) rebuildGrant {
+		return rebuildGrant{role: role, privilege: "SELECT", objectType: "TABLE", object: "item_skus"}
+	}
+	live := rebuildState{skuType: liveSKU, objects: []rebuildObject{itemSkus, itemTwins}, connected: "applier",
+		owners: map[string]string{"item_skus": "low", "item_twins": "low"}, grants: []rebuildGrant{grant("ro"), grant("applier")}}
+	held := heldFacts{
+		parts:   itemSkusParts([]catalog.ViewColumn{{Name: "sku", Comment: "code", Default: "'x'::text"}}, itemSkusRule),
+		created: []catalog.CreationPrivilege{{ObjectType: "TABLE", Role: "applier", Privilege: "SELECT"}, {ObjectType: "TABLE", Role: "app", Privilege: "SELECT"}},
+	}
 
-	got, err := planHeld(c, skuCountsState, heldFacts{parts: skuCountsParts(nil, skuCountsIndex)},
-		rebuildState{skuType: declaredSKU, objects: []rebuildObject{itemSkus, {name: "sku_counts", body: "SELECT sku FROM item_skus", materialized: true}}})
+	got, err := planHeld(c, live, held, rebuildState{skuType: widenedSKU, objects: []rebuildObject{itemSkus, itemTwins}})
 
-	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-	c.Assert(err, qt.ErrorMatches, `.*the plan drops materialized view sku_counts and creates it again without column n, `+
-		`and index sku_counts_n, which the plan is to keep, is on that column\. Keep the column, or drop the index first`)
-	c.Assert(got, qt.IsNil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.DeepEquals, []string{
+		dropItemSkus, `DROP VIEW "item_twins"`, widenSKU, createItemSkus,
+		`COMMENT ON COLUMN "item_skus"."sku" IS 'code'`,
+		`REVOKE SELECT ON TABLE "item_skus" FROM "app"`,
+		`GRANT SELECT ON TABLE "item_skus" TO "ro"`,
+		"CREATE VIEW \"item_twins\" AS\nSELECT id, sku FROM items",
+		`REVOKE SELECT ON TABLE "item_twins" FROM "app"`,
+		`ALTER VIEW "item_twins" OWNER TO "low"`,
+		`ALTER VIEW "item_skus" ALTER COLUMN "sku" SET DEFAULT 'x'::text`,
+		"CREATE RULE keep_rows AS\n    ON DELETE TO public.item_skus DO INSTEAD NOTHING",
+		`COMMENT ON RULE "keep_rows" ON "item_skus" IS 'it''s kept'`,
+		`ALTER VIEW "item_skus" OWNER TO "low"`,
+		`GRANT SELECT ON TABLE "item_skus" TO "applier"`,
+	})
+}
+
+// TestViewRebuild_TakesOffAPartThatHoldsADropBack_HappyPath pins the drops of
+// views that a rule and a default tie together. The rule on item_twins writes
+// to item_skus, which is dropped first, and the server would refuse that drop.
+// A part that names an object dropped after its view needs no statement.
+// The drops keep their guard: the planner does not read what the statements
+// ahead of them remove.
+func TestViewRebuild_TakesOffAPartThatHoldsADropBack_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	rule := func(name string, writes string) catalog.ViewAttachment {
+		return catalog.ViewAttachment{Kind: catalog.ViewRule, Schema: "public", Name: name, Statement: "CREATE RULE " + name,
+			Reads: []catalog.ViewPartRead{{Schema: "public", Name: writes, Column: "sku"}}}
+	}
+	views := []rebuildObject{itemSkus, itemTwins}
+	held := heldFacts{parts: []catalog.ViewParts{
+		{Schema: "public", Name: "item_skus", Attached: []catalog.ViewAttachment{rule("to_twins", "item_twins")}},
+		{Schema: "public", Name: "item_twins", Attached: []catalog.ViewAttachment{rule("to_skus", "item_skus")}, Columns: []catalog.ViewColumn{
+			{Name: "sku", Type: "text", Default: "next_sku(NULL::item_skus)", DefaultReads: []catalog.ViewPartRead{{Schema: "public", Name: "item_skus"}}}}},
+	}}
+
+	got, err := planHeld(c, rebuildState{skuType: liveSKU, objects: views}, held, rebuildState{skuType: widenedSKU, objects: views})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(got, qt.DeepEquals, []string{
+		`DROP RULE "to_skus" ON "item_twins"`, `ALTER VIEW "item_twins" ALTER COLUMN "sku" DROP DEFAULT`,
+		`DROP VIEW IF EXISTS "item_skus"`, `DROP VIEW IF EXISTS "item_twins"`, widenSKU, createItemSkus,
+		"CREATE VIEW \"item_twins\" AS\nSELECT id, sku FROM items",
+		"CREATE RULE to_twins", `ALTER VIEW "item_twins" ALTER COLUMN "sku" SET DEFAULT next_sku(NULL::item_skus)`, "CREATE RULE to_skus",
+	})
 }
 
 // TestViewRebuild_TakesBackWhatDefaultPrivilegesGive_HappyPath pins the
@@ -485,8 +652,8 @@ func TestViewRebuild_GivesARoutineBack_HappyPath(t *testing.T) {
 			want: []string{
 				`DROP FUNCTION "sku_rows"(s integer)`, `DROP FUNCTION IF EXISTS "sku_rows"(s item_skus)`, dropItemSkus, widenSKU, createItemSkus,
 				"CREATE FUNCTION \"sku_rows\"(s integer) RETURNS integer AS $$\nSELECT 1\n$$\nLANGUAGE sql STABLE",
-				`ALTER FUNCTION "sku_rows"(s integer) OWNER TO "other"`,
-				create, `ALTER FUNCTION "sku_rows"(s item_skus) OWNER TO "low"`,
+				create,
+				`ALTER FUNCTION "sku_rows"(s integer) OWNER TO "other"`, `ALTER FUNCTION "sku_rows"(s item_skus) OWNER TO "low"`,
 			},
 		},
 		{
@@ -527,9 +694,9 @@ func TestViewRebuild_GivesARoutineBack_HappyPath(t *testing.T) {
 			want: []string{
 				`DROP FUNCTION "sku_rows"(s integer)`,
 				"CREATE OR REPLACE FUNCTION \"sku_rows\"(s integer) RETURNS bigint AS $$\nSELECT 1\n$$\nLANGUAGE sql STABLE",
-				`ALTER FUNCTION "sku_rows"(s integer) OWNER TO "low"`,
 				`GRANT EXECUTE ON FUNCTION "sku_rows"(integer) TO PUBLIC`,
 				`REVOKE EXECUTE ON FUNCTION "sku_rows"(integer) FROM "ro"`,
+				`ALTER FUNCTION "sku_rows"(s integer) OWNER TO "low"`,
 			},
 		},
 	} {

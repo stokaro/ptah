@@ -2251,10 +2251,16 @@ declaration. Right after each object it creates again, it writes:
 - the owner of the object: the declared one, or the one the read reported where
   the declaration names none; see [View and materialized view
   owners](#view-and-materialized-view-owners). A routine has no declared owner,
-  so it always goes back to the role that owned it, with `ALTER FUNCTION ...
-  OWNER TO` or `ALTER PROCEDURE ... OWNER TO`. A `SECURITY DEFINER` body runs
-  with the rights of that role, so a routine created again without the statement
-  would run with the rights of the role that applies the plan.
+  so it goes back to the role that owned it, with `ALTER FUNCTION ... OWNER TO`
+  or `ALTER PROCEDURE ... OWNER TO`. A `SECURITY DEFINER` body runs with the
+  rights of that role, so a routine created again without the statement would run
+  with the rights of the role that applies the plan.
+
+The change of owner is the last statement on the object, because the statements
+before it need the rights of the owner. The rules and the column defaults of all
+the views come after the last object the rebuild creates, since they can name
+one of them. A rule or a default that would hold a drop back leaves before the
+drops, with `DROP RULE` or `DROP DEFAULT`.
 
 The object then holds the privileges it held before, and no others. A new
 object also gets what `ALTER DEFAULT PRIVILEGES` gives to every object the
@@ -2270,7 +2276,9 @@ REVOKE SELECT ON TABLE "public"."salaries" FROM "reader";
 
 The default privileges are the ones of the role that read the database. If
 another role runs a generated migration file, the default privileges of that
-role apply, and the file does not revoke them. A routine is executable by
+role apply, and the file does not revoke them. The file names the roles of the
+database it was generated from, in its `GRANT` and in its `REVOKE` statements, so
+a server without one of these roles refuses it. A routine is executable by
 `PUBLIC` when it is created, so the plan revokes that where `PUBLIC` could not
 execute the old one, and grants it where the default privileges withhold it.
 
@@ -2303,13 +2311,22 @@ What a rebuild does not keep:
   before a view or column it reads, so the later drop also needs no `CASCADE`;
 - a materialized view's rows and tablespace. `CREATE MATERIALIZED VIEW` runs
   the query again and puts the view in the default tablespace;
-- a comment, a default, a column privilege or extended statistics on a column
-  the new definition does not have.
+- a comment, a default or a column privilege on a column the new definition does
+  not have.
 
-The plan refuses a rebuild of a materialized view whose new definition does not
-have a column that an index is on, where the schema does not declare the index
-and the plan does not remove it. The refusal names the index and the column.
-Keep the column, or drop the index first.
+The plan refuses a rebuild that could not put back a part of the view, where the
+schema does not declare the part and the plan does not remove it. The refusal
+comes before the first statement and names the part:
+
+- an index, extended statistics or a rule that names a column the new definition
+  does not have, in an expression or a condition too. Keep the column, or drop
+  the part first;
+- a rule that reads or writes a table, a view or a column the plan removes, or a
+  column default that calls a routine the plan removes. Keep the object, or drop
+  the rule or the default first;
+- a column default that is no value of the type the column gets, such as
+  `'5'::character varying` for an `integer` column. Drop the default, and set the
+  new one after the change.
 
 The rollback of a migration that removes a view, a materialized view or a
 routine creates the object again and completes it in the same way. It also
