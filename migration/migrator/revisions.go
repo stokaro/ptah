@@ -2097,14 +2097,14 @@ func (e *unprovenPrefixError) Error() string {
 const completedFlags = "--force if the file holds what ran"
 
 // settleUnprovenPrefix lets a repair pass a row that proves nothing about the
-// statements it counts, where force says that the operator compared them.
+// statements it counts, where Force says that the operator compared them.
 // Otherwise it names flags, the ones that end the row.
-func settleUnprovenPrefix(err error, force bool, flags string) error {
+func settleUnprovenPrefix(err error, opts RepairMigrationOptions, flags string) error {
 	unproven, ok := errors.AsType[*unprovenPrefixError](err)
 	if !ok {
 		return err
 	}
-	if force {
+	if opts.Force {
 		return nil
 	}
 	unproven.repair = "rerun with " + flags
@@ -4211,7 +4211,7 @@ func (m *Migrator) repairCompletedUpMigration(
 	own ownTransactionRun,
 ) error {
 	err := m.verifyCommittedPrefix(*revision, migration, MigrationDirectionUp, "finalize the migration")
-	if err := settleUnprovenPrefix(err, opts.Force, completedFlags); err != nil {
+	if err := settleUnprovenPrefix(err, opts, completedFlags); err != nil {
 		return err
 	}
 	if !m.needsPostgresIndexPostcheck(migration, MigrationDirectionUp) {
@@ -4253,7 +4253,7 @@ func (m *Migrator) resumeUpMigrationFrom(
 	}
 	if revision != nil {
 		err := m.verifyCommittedPrefix(*revision, migration, MigrationDirectionUp, "resume the migration")
-		if err := settleUnprovenPrefix(err, opts.Force, flags); err != nil {
+		if err := settleUnprovenPrefix(err, opts, flags); err != nil {
 			return err
 		}
 	}

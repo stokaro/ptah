@@ -52,7 +52,7 @@ func (m *Migrator) repairRolledBackMigration(
 			return err
 		}
 		err := scoped.verifyCommittedPrefix(*revision, migration, MigrationDirectionDown, "resume the rollback")
-		if err := settleUnprovenPrefix(err, opts.Force, flags); err != nil {
+		if err := settleUnprovenPrefix(err, opts, flags); err != nil {
 			return err
 		}
 		if err := scoped.resumeRollback(ctx, migration, revision, opts.ResumeFrom); err != nil {
@@ -135,7 +135,7 @@ func (m *Migrator) finalizeCompletedRollback(
 	own ownTransactionRun,
 ) error {
 	err := m.verifyCommittedPrefix(*revision, migration, MigrationDirectionDown, "finalize the rollback")
-	if err := settleUnprovenPrefix(err, opts.Force, completedFlags); err != nil {
+	if err := settleUnprovenPrefix(err, opts, completedFlags); err != nil {
 		return err
 	}
 	if !m.needsPostgresIndexPostcheck(migration, MigrationDirectionDown) {
