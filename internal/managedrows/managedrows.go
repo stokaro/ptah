@@ -94,9 +94,11 @@ func ProjectOntoLive(columns []string, liveTable *catalog.Table, names identifie
 // A declared schema has to match, either the introspected schema or a blank one
 // when the declaration names the connection's default schema, because readers
 // blank the schema of default-schema tables (PostgreSQL public, SQLite main).
-// An omitted declared schema matches a uniquely named table, and otherwise the
-// one in the default schema; a bare name two other schemas share resolves to
-// neither, which is what the reference-data page promises.
+// An omitted declared schema matches the table the server finds for the bare
+// name: the first on the connection's search path, or the one in the default
+// schema. A table of that name in any other schema is not it, and a read of the
+// bare name would not reach it. Where the default schema is unknown, a uniquely
+// named table answers, and a name two schemas share resolves to neither.
 func LiveTable(current *catalog.Database, schema, table string, names identifier.Semantics) *catalog.Table {
 	if current == nil {
 		return nil
@@ -120,13 +122,19 @@ func LiveTable(current *catalog.Database, schema, table string, names identifier
 		return nil
 	}
 
-	if len(candidates) == 1 {
-		return candidates[0]
+	path := names.SearchPath
+	if len(path) == 0 {
+		path = []string{names.DefaultSchema}
 	}
-	for _, candidate := range candidates {
-		if inDefaultSchema(*candidate, names) {
-			return candidate
+	for _, schema := range path {
+		for _, candidate := range candidates {
+			if inDeclaredSchema(*candidate, schema, names) {
+				return candidate
+			}
 		}
+	}
+	if names.DefaultSchema == "" && len(candidates) == 1 {
+		return candidates[0]
 	}
 	return nil
 }
@@ -140,14 +148,6 @@ func inDeclaredSchema(candidate catalog.Table, declared string, names identifier
 		return names.TableIdentityKey(declared) == names.TableIdentityKey(names.DefaultSchema)
 	}
 	return names.TableIdentityKey(introspected) == names.TableIdentityKey(declared)
-}
-
-// inDefaultSchema answers whether candidate sits in the connection's default
-// schema, blank included for the reader that leaves it out.
-func inDefaultSchema(candidate catalog.Table, names identifier.Semantics) bool {
-	introspected := candidate.Schema
-	return introspected == "" ||
-		names.TableIdentityKey(introspected) == names.TableIdentityKey(names.DefaultSchema)
 }
 
 // liveColumnKeys indexes a live table's columns by their comparison key under

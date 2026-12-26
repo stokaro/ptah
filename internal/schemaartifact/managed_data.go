@@ -20,8 +20,8 @@ type managedDataDocument struct {
 	Sets []managedDataSet `json:"sets"`
 }
 
-// managedDataSet is one declaration: the rows one annotation owns in one
-// table, with the columns those rows declare.
+// managedDataSet is every row the schema declares for one table, with the
+// columns those rows declare.
 type managedDataSet struct {
 	Schema  string           `json:"schema,omitempty"`
 	Table   string           `json:"table"`
@@ -82,8 +82,55 @@ func (v *managedDataValue) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// encodeManagedData renders the declared row sets of db as the canonical
-// managed-data layer.
+// joinDeclarations returns one declaration per table, in the order of the first
+// one of each, holding the rows of every declaration that names the table.
+//
+// The layer holds one set per table, so rows split over several files travel as
+// one. Declarations that state different key columns are an error, because a
+// row cannot be matched on two keys. A schema left out and the default schema
+// spelled out stay two declarations: which schema is the default is known only
+// where the rows are applied, and they are joined there.
+func joinDeclarations(declarations []schemamodel.ManagedData) ([]schemamodel.ManagedData, error) {
+	joined := make([]schemamodel.ManagedData, 0, len(declarations))
+	index := make(map[[2]string]int, len(declarations))
+	for _, declaration := range declarations {
+		if err := requireRows(declaration); err != nil {
+			return nil, err
+		}
+		key := [2]string{declaration.Schema, strings.TrimSpace(declaration.Table)}
+		at, seen := index[key]
+		if !seen {
+			index[key] = len(joined)
+			declaration.Rows = slices.Clone(declaration.Rows)
+			joined = append(joined, declaration)
+			continue
+		}
+		into := &joined[at]
+		if !slices.Equal(slices.Sorted(slices.Values(into.Keys)), slices.Sorted(slices.Values(declaration.Keys))) {
+			return nil, fmt.Errorf(
+				"managed data for table %s is declared with key %s and with key %s; declarations of one table must have one key",
+				qualifiedTable(declaration.Schema, declaration.Table),
+				strings.Join(into.Keys, ","), strings.Join(declaration.Keys, ","),
+			)
+		}
+		into.Rows = append(into.Rows, declaration.Rows...)
+	}
+	return joined, nil
+}
+
+// requireRows refuses a declaration whose row file nothing has read.
+func requireRows(declaration schemamodel.ManagedData) error {
+	if declaration.Rows == nil {
+		return fmt.Errorf(
+			"managed data for table %s was never read from %s",
+			qualifiedTable(declaration.Schema, strings.TrimSpace(declaration.Table)), declaration.File,
+		)
+	}
+	return nil
+}
+
+// encodeManagedData renders the declared row sets of db, one per table, as the
+// canonical managed-data layer.
 //
 // The output is compact JSON with a trailing newline. Object members are
 // sorted by encoding/json, sets by schema and table, and rows keep the order
@@ -104,14 +151,6 @@ func encodeManagedData(db *schemamodel.Database) ([]byte, error) {
 		}
 		return sets[i].Table < sets[j].Table
 	})
-	for index := 1; index < len(sets); index++ {
-		if sets[index-1].Schema == sets[index].Schema && sets[index-1].Table == sets[index].Table {
-			return nil, fmt.Errorf(
-				"managed data declares table %s twice",
-				qualifiedTable(sets[index].Schema, sets[index].Table),
-			)
-		}
-	}
 	encoded, err := json.Marshal(managedDataDocument{Sets: sets})
 	if err != nil {
 		return nil, fmt.Errorf("render managed data layer: %w", err)
@@ -125,12 +164,6 @@ func managedSetFrom(declaration schemamodel.ManagedData) (managedDataSet, error)
 		return managedDataSet{}, fmt.Errorf("managed data declaration has no table")
 	}
 	qualified := qualifiedTable(declaration.Schema, table)
-	if declaration.Rows == nil {
-		return managedDataSet{}, fmt.Errorf(
-			"managed data for table %s was never read from %s",
-			qualified, declaration.File,
-		)
-	}
 	if len(declaration.Keys) == 0 {
 		return managedDataSet{}, fmt.Errorf("managed data for table %s declares no key column", qualified)
 	}

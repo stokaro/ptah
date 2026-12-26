@@ -296,6 +296,12 @@ func NodeRequiresNoTransaction(dialect string, node ast.Node) bool {
 // statements that must be applied outside the migrator's per-migration
 // transaction. An explicit owner requirement or a built-in descriptor rule
 // establishes this restriction; unknown metadata does not.
+//
+// The answer covers a transaction the schema writer opens. A SQLite plan that
+// rebuilds a table starts with PRAGMA foreign_keys = off, which SQLite ignores
+// inside a transaction opened with database/sql, and the rebuild then deletes
+// the rows that reference the table with ON DELETE CASCADE. See the package
+// documentation for how to run such a plan.
 func RequiresNoTransaction(dialect string, nodes []ast.Node) bool {
 	for _, node := range nodes {
 		if NodeRequiresNoTransaction(dialect, node) {
@@ -326,7 +332,9 @@ func RequiresNoTransaction(dialect string, nodes []ast.Node) bool {
 // to it, so each element is handed to the driver as-is. The statements are
 // ordered to respect database dependencies and are executed in order, on one
 // database session, to perform the migration: a MySQL or MariaDB plan that
-// replaces a trigger holds LOCK TABLES from one statement to a later one.
+// replaces a trigger holds LOCK TABLES from one statement to a later one. On
+// SQLite, run them in a transaction of the schema writer or in none, never in
+// one opened with database/sql; see [RequiresNoTransaction].
 //
 // # Statement Processing
 //
@@ -373,7 +381,8 @@ func GenerateSchemaDiffSQLStatements(ctx context.Context, runtime Runtime, diff 
 }
 
 // GenerateSchemaDiffSQLStatementsWithOptions generates individual SQL
-// statements using explicit planning options. It renders in
+// statements using explicit planning options, to be run as those of
+// [GenerateSchemaDiffSQLStatements] are. It renders in
 // [renderer.FormText]: an owner that can make a planned change only through a
 // native call refuses it with an error wrapping [renderer.ErrNativeSQL].
 func GenerateSchemaDiffSQLStatementsWithOptions(
@@ -623,10 +632,9 @@ func renderedPlan(
 //		log.Fatalf("Failed to write migration file: %v", err)
 //	}
 //
-//	// Or execute as a single transaction
-//	if _, err := db.Exec(sql); err != nil {
-//		log.Fatalf("Migration failed: %v", err)
-//	}
+// To run the plan rather than store it, use [GenerateSchemaDiffSQLStatements]
+// and a transaction of the schema writer. The whole text in one transaction
+// opened with database/sql loses rows on SQLite; see [RequiresNoTransaction].
 //
 // # See Also
 //

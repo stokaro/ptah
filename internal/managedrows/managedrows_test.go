@@ -93,7 +93,7 @@ func TestProjectOntoLive_FailurePath(t *testing.T) {
 }
 
 func TestLiveTable_HappyPath(t *testing.T) {
-	t.Run("a declaration with no schema matches wherever the reader put it", func(t *testing.T) {
+	t.Run("an omitted schema matches the table in the default schema", func(t *testing.T) {
 		c := qt.New(t)
 		c.Assert(managedrows.LiveTable(liveSettings(), "", "settings", postgresNames), qt.IsNotNil)
 	})
@@ -133,6 +133,19 @@ func TestLiveTable_HappyPath(t *testing.T) {
 		c.Assert(got, qt.IsNotNil)
 		c.Assert(got.Schema, qt.Equals, "public")
 	})
+
+	t.Run("an omitted schema takes the first table on the search path", func(t *testing.T) {
+		c := qt.New(t)
+		shared := &catalog.Database{Tables: []catalog.Table{
+			{Name: "settings", Schema: "reference"},
+			{Name: "settings", Schema: "public"},
+		}}
+		names := postgresNames.Clone()
+		names.DefaultSchema, names.SearchPath = "app", []string{"app", "public", "reference"}
+		got := managedrows.LiveTable(shared, "", "settings", names)
+		c.Assert(got, qt.IsNotNil)
+		c.Assert(got.Schema, qt.Equals, "public")
+	})
 }
 
 func TestLiveTable_FailurePath(t *testing.T) {
@@ -164,9 +177,15 @@ func TestLiveTable_FailurePath(t *testing.T) {
 		c.Assert(managedrows.LiveTable(liveOracleSettings(), "", "settings", postgresNames), qt.IsNil)
 	})
 
+	t.Run("a bare name is not the only table of that name in another schema", func(t *testing.T) {
+		// The server does not find that table for the bare name, so a read of
+		// it fails and a write goes elsewhere.
+		c := qt.New(t)
+		elsewhere := &catalog.Database{Tables: []catalog.Table{{Name: "settings", Schema: "reference"}}}
+		c.Assert(managedrows.LiveTable(elsewhere, "", "settings", postgresNames), qt.IsNil)
+	})
+
 	t.Run("a bare name two other schemas share resolves to neither", func(t *testing.T) {
-		// The reference-data page promises this: with no declared schema and no
-		// candidate in the default one, there is no answer to pick.
 		c := qt.New(t)
 		shared := &catalog.Database{Tables: []catalog.Table{
 			{Name: "settings", Schema: "reference"},

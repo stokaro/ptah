@@ -156,7 +156,7 @@ func Generate(ctx context.Context, conn *dbschema.DatabaseConnection, opts Optio
 		return "", "", nil
 	}
 
-	if err := checkPolicy(mergeByTable(inspected.changes), opts); err != nil {
+	if err := checkPolicy(inspected.changes, opts); err != nil {
 		return "", "", err
 	}
 
@@ -232,7 +232,7 @@ func Inspect(ctx context.Context, conn *dbschema.DatabaseConnection, opts Option
 	if err != nil {
 		return nil, err
 	}
-	return summarize(mergeByTable(inspected.changes)), nil
+	return summarize(inspected.changes), nil
 }
 
 // inspection is the read-and-diff half of the pipeline, shared by [Generate]
@@ -278,12 +278,23 @@ func inspect(ctx context.Context, conn *dbschema.DatabaseConnection, opts Option
 		return inspection{}, err
 	}
 
-	result := inspection{desired: db, diffs: make([]*datadiff.DataDiff, 0, len(managed))}
+	declared := make([]managedrows.Set, 0, len(managed))
 	for _, md := range managed {
-		desired, err := desiredRows(opts.rowRoots(), md)
+		rows, err := desiredRows(opts.rowRoots(), md)
 		if err != nil {
 			return inspection{}, err
 		}
+		declared = append(declared, managedrows.NewSet(md, rows))
+	}
+	// Joined before anything is compared: two declarations of one table
+	// compared one by one would each delete the rows of the other.
+	sets, err := managedrows.Join(declared, columnCatalog, conn.Info().IdentifierSemantics)
+	if err != nil {
+		return inspection{}, fmt.Errorf("datamigrate: %w", err)
+	}
+
+	result := inspection{desired: db, diffs: make([]*datadiff.DataDiff, 0, len(sets))}
+	for _, set := range sets {
 		// One comparison, shared with the data stage of `ptah schema plan`, so
 		// a rendered migration and a planned statement cannot disagree about
 		// which live table a declaration names, which of its columns are read,
@@ -292,8 +303,7 @@ func inspect(ctx context.Context, conn *dbschema.DatabaseConnection, opts Option
 		// and orderByDependency below orders the tables against each other.
 		diff, err := managedrows.Compare(ctx, conn, managedrows.Request{
 			Desired:           db,
-			Declaration:       md,
-			Rows:              desired,
+			Set:               set,
 			Live:              columnCatalog,
 			CatalogIsComplete: opts.Live != nil,
 			Intent:            want,
@@ -308,8 +318,8 @@ func inspect(ctx context.Context, conn *dbschema.DatabaseConnection, opts Option
 		}
 		result.diffs = append(result.diffs, diff)
 		result.changes = append(result.changes, tableChange{
-			schema:  md.Schema,
-			table:   md.Table,
+			schema:  set.Declaration.Schema,
+			table:   set.Declaration.Table,
 			inserts: len(diff.Inserts),
 			updates: len(diff.Updates),
 			deletes: len(diff.Deletes),
@@ -318,9 +328,7 @@ func inspect(ctx context.Context, conn *dbschema.DatabaseConnection, opts Option
 	return result, nil
 }
 
-// summarize turns the merged per-table volumes into the reportable [Summary].
-// It reads the merged list so a table two annotations both declare is one entry
-// with one set of counts, the way the gates already report it.
+// summarize turns the per-table volumes into the reportable [Summary].
 func summarize(changes []tableChange) *Summary {
 	summary := &Summary{Tables: make([]TableDrift, 0, len(changes))}
 	var inserts, updates, deletes int
@@ -360,28 +368,6 @@ type tableChange struct {
 // table when it has no schema), matching how the renderer qualifies the name.
 func (c tableChange) qualified() string {
 	return qualifiedName(c.schema, c.table)
-}
-
-// mergeByTable folds multiple change entries for the same schema-qualified table
-// into one, summing their volumes and preserving first-seen order. More than one
-// //ptah:schema:data annotation can target the same table, which would
-// otherwise make the gates report and count that table twice. Tables that share
-// a bare name across different schemas stay distinct.
-func mergeByTable(changes []tableChange) []tableChange {
-	merged := make([]tableChange, 0, len(changes))
-	index := make(map[string]int, len(changes))
-	for _, change := range changes {
-		key := change.qualified()
-		if i, ok := index[key]; ok {
-			merged[i].inserts += change.inserts
-			merged[i].updates += change.updates
-			merged[i].deletes += change.deletes
-			continue
-		}
-		index[key] = len(merged)
-		merged = append(merged, change)
-	}
-	return merged
 }
 
 // readColumnCatalog returns the introspected schema the column decisions are

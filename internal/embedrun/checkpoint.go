@@ -47,6 +47,17 @@ type BatchOutcome struct {
 	Unreconciled bool
 }
 
+// AddUsage counts the tokens the provider reported for outcome. A checkpoint
+// does it for the batch it records. A run that fails with requests answered and
+// nothing to commit yet does it on its own, because those tokens are spent.
+func (r *Run) AddUsage(outcome BatchOutcome) {
+	r.Progress.ProviderPromptTokens += outcome.PromptTokens
+	r.Progress.ProviderTotalTokens += outcome.TotalTokens
+	if outcome.UsageReported {
+		r.Progress.ProviderUsageBatches++
+	}
+}
+
 // Checkpoint records one completed batch and moves the resume point.
 //
 // A batch is complete only when every target write is committed, every
@@ -81,11 +92,7 @@ func (r *Run) Checkpoint(token int64, outcome BatchOutcome) error {
 	r.Progress.RowsEmbedded += outcome.RowsEmbedded
 	r.Progress.RowsSkipped += outcome.RowsSkipped
 	r.Progress.RowsDeleted += outcome.RowsDeleted
-	r.Progress.ProviderPromptTokens += outcome.PromptTokens
-	r.Progress.ProviderTotalTokens += outcome.TotalTokens
-	if outcome.UsageReported {
-		r.Progress.ProviderUsageBatches++
-	}
+	r.AddUsage(outcome)
 	r.Progress.BatchesCommitted++
 	// The retry count is per-batch: a batch that finally committed says nothing
 	// about the next one, and carrying its retries forward would make a run
