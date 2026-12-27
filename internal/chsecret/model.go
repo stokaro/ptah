@@ -18,9 +18,10 @@ import (
 // RevealIn returns held, a read of a ClickHouse database, with the secrets the
 // server hides in its definitions filled in from the definitions desired
 // states for the same objects ([Reveal]): the query of a view and of a
-// materialized view, the default and the computed expression of a column, and
-// the engine and the settings of a table, and the condition of a CHECK. It returns held for every other dialect and where
-// nothing is hidden, and never changes the read it is given.
+// materialized view, the engine and the settings of a table, the default and
+// the computed expression of a column, and the condition of a CHECK. It returns
+// held for every other dialect and where nothing is hidden, and never changes
+// the read it is given.
 //
 // Compared as the server prints it, a view with a password in its query differs
 // from its declaration on every run, and a plan that replaces it writes the

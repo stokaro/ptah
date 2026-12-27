@@ -653,9 +653,9 @@ func (r tableRow) engine() string { return chengine.Name(chengine.Stored(r.engin
 // two from disagreeing when an engine joins the reader.
 //
 // A table is read by the engine clause the server prints for it, on whatever
-// engine. The ones left out are a table created AS a table
-// function, for which the server prints no engine, and the engines whose table
-// is not the columns its statement declares; see [unreadReason].
+// engine. The ones left out are a table created AS a table function, for which
+// the server prints no engine, and the engines whose table is not the columns
+// its statement declares; see [unreadReason].
 const readTableEnginesPredicate = `
 	engine LIKE '%MergeTree'
 	OR engine_full != ''
