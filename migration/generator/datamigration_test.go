@@ -50,3 +50,41 @@ func TestWriteDataMigrationFiles(t *testing.T) {
 	_, _, err = generator.WriteDataMigrationFiles(dir, 2, "seed data", "x", "y")
 	c.Assert(err, qt.ErrorMatches, `migration files for version 2 already exist`)
 }
+
+func TestDataWriterRefusesChangedRollback(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	_, down, err := generator.WriteDataMigrationFiles(dir, 1, "first", "SELECT 1;", "SELECT 2;")
+	c.Assert(err, qt.IsNil)
+	before, err := os.ReadFile(filepath.Join(dir, "ptah.sum"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(down, []byte("SELECT 3;"), 0o600), qt.IsNil)
+	_, _, err = generator.WriteDataMigrationFiles(dir, 2, "second", "SELECT 1;", "SELECT 2;")
+	c.Assert(err, qt.ErrorMatches, "(?s).*changed: 0000000001_first.down.sql.*")
+	after, err := os.ReadFile(filepath.Join(dir, "ptah.sum"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(after, qt.DeepEquals, before)
+	files, err := os.ReadDir(dir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(files, qt.HasLen, 3)
+}
+
+func TestEmptyWriterRefusesChangedAtlasFile(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	opts := generator.EmptyMigrationOptions{OutputDir: dir, DirFormat: migrationfile.DirFormatAtlas, MigrationName: "first"}
+	first, err := generator.GenerateEmptyMigration(opts)
+	c.Assert(err, qt.IsNil)
+	before, err := os.ReadFile(filepath.Join(dir, "atlas.sum"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(first.Files[0].UpFile, []byte("SELECT 3;"), 0o600), qt.IsNil)
+	opts.MigrationName = "second"
+	_, err = generator.GenerateEmptyMigration(opts)
+	c.Assert(err, qt.ErrorMatches, "(?s).*changed: .*_first.sql.*")
+	after, err := os.ReadFile(filepath.Join(dir, "atlas.sum"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(after, qt.DeepEquals, before)
+	files, err := os.ReadDir(dir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(files, qt.HasLen, 2)
+}

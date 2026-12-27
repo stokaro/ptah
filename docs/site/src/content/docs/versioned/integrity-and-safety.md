@@ -98,6 +98,11 @@ noticed:
 | `generate --replay` | the current schema history, against `--dev-url` |
 | `generate --shadow-db` | prior history before candidate verification |
 
+`migrations create --dir-format atlas` and `migrations data` verify any
+existing sum before writing files. If the check fails, the directory stays
+unchanged. During recovery, `PTAH_ALLOW_UNVERIFIED_MIGRATION_DIR=1` permits
+these commands to replace a stale sum and reports which files changed.
+
 Each replaying command captures the migration directory once, verifies that
 snapshot, and executes those same bytes. A generation or checkpoint writer
 also compares the directory it is about to update with the authorized snapshot

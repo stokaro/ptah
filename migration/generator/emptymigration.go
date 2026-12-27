@@ -5,6 +5,7 @@ package generator
 
 import (
 	"fmt"
+	"io/fs"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,9 @@ type EmptyMigrationOptions struct {
 	// DirFormat selects the generated migration file layout. Empty generates
 	// Ptah paired up/down files.
 	DirFormat migrationfile.DirFormat
+	// AuthorizedMigrationsFS is the Atlas history verified by the caller.
+	// Without it the writer verifies any existing checksum itself.
+	AuthorizedMigrationsFS fs.FS
 }
 
 // GenerateEmptyMigration creates skeleton migration files for manual SQL
@@ -79,7 +83,7 @@ func GenerateEmptyMigration(opts EmptyMigrationOptions) (*MigrationFiles, error)
 	}
 	defer func() { _ = closeOutputRoot(root) }()
 
-	return writeEmptyMigration(root, outputDir, name, dirFormat)
+	return writeEmptyMigration(root, outputDir, name, dirFormat, opts.AuthorizedMigrationsFS)
 }
 
 // atlasVersionClock reads the wall clock an Atlas-layout version is stamped

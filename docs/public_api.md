@@ -5258,6 +5258,13 @@ cannot drop and replay a shadow database before reporting a malformed value.
 The checkpoint replay runs through the same dev replay guard as the
 `migration/shadow` entry points.
 
+`migration/generator.GenerateEmptyMigration` in Atlas format and
+`migration/generator.WriteDataMigrationFiles` verify any existing sum
+before writing. To supply an authorized history, set
+`EmptyMigrationOptions.AuthorizedMigrationsFS` or call
+`WriteDataMigrationFilesFromSnapshot`. The writer compares the directory
+against that snapshot before publishing the new sum.
+
 `migration/generator.PlanBidirectionalSchemaDiff` is the lower-level planning
 boundary for callers that already hold a schema diff. Its input binds the diff,
 desired and current schemas, normalized dialect capabilities, and concurrent
