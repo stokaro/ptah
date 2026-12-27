@@ -8,7 +8,7 @@ Standalone sequences are a PostgreSQL feature that Atlas keeps out of its open-s
 
 PostgreSQL creates an *implicit* sequence for every `SERIAL` / `BIGSERIAL` / `SMALLSERIAL` column and for identity columns (`GENERATED ... AS IDENTITY`). Those implicit sequences are owned by their column and are created and dropped automatically with it — you do not declare them.
 
-A *standalone* sequence is one you declare explicitly, typically to share a single number generator across several tables or to control a column default with `DEFAULT nextval(...)`. Ptah's introspection deliberately excludes implicit serial/identity sequences, so declaring a plain `SERIAL` column never produces a spurious standalone-sequence diff. A grant on an implicit sequence is read and compared all the same; the [roles guide](./POSTGRESQL_ROLES.md#sequence-grants) shows how to declare one.
+A *standalone* sequence is one you declare explicitly, typically to share a number generator across several tables or to control a column default with `DEFAULT nextval(...)`. Ptah describes the sequence separately when its name, type, or options differ from what `SERIAL` would create. Applying that description to an empty database reproduces those settings. A `SERIAL` declaration over a column that already draws from its own sequence reuses that sequence and keeps its counter. A grant on an owned sequence is read and compared either way. The [roles guide](./POSTGRESQL_ROLES.md#sequence-grants) shows how to declare one.
 
 ## Declaring a sequence
 
@@ -63,7 +63,7 @@ type Order struct {
 
 `owned_by="table.column"` ties the sequence's lifecycle to a column. Because a sequence referenced by a column default must be created *before* its table, while `OWNED BY` requires the table to already exist, Ptah emits the association as a separate `ALTER SEQUENCE ... OWNED BY` *after* the table is created — the same ordering `pg_dump` uses.
 
-> Note: PostgreSQL cannot distinguish a `SERIAL`-generated sequence from a manually created sequence when both are owned by a column *and* supply that column's default. A sequence in that exact shape is treated as the column's implicit sequence and is not tracked as standalone. A sequence that is merely consumed via `DEFAULT nextval(...)` (without `OWNED BY`), or that carries a lifecycle-only `OWNED BY` (whose owner column does not draw its default from it), is tracked normally.
+Ptah folds an owned sequence into `SERIAL` when it supplies the column's default and has the generated name and default options for the column's type. A renamed or tuned sequence is described with its actual name, `OWNED BY` association, and options. A sequence that serves a default without belonging to the column, or belongs to the column without serving its default, is also described separately.
 
 > Rollback note: changing an existing sequence's `owned_by` and then rolling back restores the previous owner only when the sequence declared an owner before the change; because Ptah manages only declared options, a rollback does not emit `OWNED BY NONE` to detach an ownership that a prior migration added.
 

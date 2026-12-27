@@ -259,9 +259,9 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 		return nil, err
 	}
 	s.excludeColumnSequences(schema.Tables)
-	s.markExcludedSequences(filtered.Tables)
 	filtered.Enums = s.filterEnums(filtered.Enums)
 	filtered.Sequences = s.filterSequences(filtered.Sequences)
+	s.markExcludedSequences(filtered.Tables, schema.Sequences)
 	// Constraints go before indexes: an index leaves with the constraint it
 	// enforces, so the constraints that left have to be known first.
 	var removedConstraints []catalog.Constraint

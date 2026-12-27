@@ -16,6 +16,7 @@ import (
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/precedence"
 	"ptah.run/internal/sqlident"
+	"ptah.run/internal/sqlreach"
 )
 
 // Written returns parts as they stand in the key ADD INDEX takes: an
@@ -41,12 +42,48 @@ func Written(parts []schemamodel.IndexPart) []string {
 	return written
 }
 
+// ReadParts recovers the column names from a catalog key consisting entirely
+// of identifiers. The server reports a tuple key as a comma-separated list.
+// A key with any expression is kept whole in the server's spelling.
+func ReadParts(expression string) []catalog.IndexPart {
+	tokens := sqlreach.SignificantTokens(expression, true, platform.ClickHouse)
+	if len(tokens)%2 == 0 {
+		return []catalog.IndexPart{{Expr: expression}}
+	}
+	parts := make([]catalog.IndexPart, 0, len(tokens)/2+1)
+	for position, token := range tokens {
+		if position%2 == 1 {
+			if !token.MatchOperatorValue(",") {
+				return []catalog.IndexPart{{Expr: expression}}
+			}
+			continue
+		}
+		name, ok := readColumn(token)
+		if !ok {
+			return []catalog.IndexPart{{Expr: expression}}
+		}
+		parts = append(parts, catalog.IndexPart{Name: name})
+	}
+	return parts
+}
+
+func readColumn(token lexer.Token) (string, bool) {
+	if token.Type != lexer.TokenIdentifier && (token.Type != lexer.TokenString || !strings.HasPrefix(token.Value, `"`)) {
+		return "", false
+	}
+	name, ok := chcolumn.UnquoteIdentifier(token.Value)
+	if !ok || name == "" {
+		return "", false
+	}
+	// A bare word such as NULL can change meaning when quoted as a column.
+	quoted := sqlident.Quote(platform.ClickHouse, name)
+	return name, chcolumn.ComparableIdentifier(token.Value) == chcolumn.ComparableIdentifier(quoted)
+}
+
 // Reported returns the key of an index a catalog describes, written as
-// [Written] writes it. The reader reports the server's key as one expression
-// part. A catalog projected from a declaration carries the declared parts, or
-// only the key columns where the declaration names no parts, and those are
-// column names. So a column named x-y compares as the same quoted name on
-// both sides, wherever the catalog came from.
+// [Written] writes it. A live read carries the parts from [ReadParts]. A
+// catalog projected from a declaration carries the declared parts, or only
+// column names when the declaration names no parts.
 func Reported(index catalog.Index) []string {
 	parts := make([]schemamodel.IndexPart, 0, max(len(index.Parts), len(index.Columns)))
 	for _, part := range index.Parts {

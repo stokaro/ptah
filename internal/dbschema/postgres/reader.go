@@ -3606,7 +3606,7 @@ func (r *Reader) readSequencesFromPgCatalog(ctx context.Context, schemaName stri
 		identitySequence = cockroachIdentitySequence
 	}
 	serialOptions := "true"
-	if r.dialect == platform.Postgres || r.dialect == platform.YugabyteDB {
+	if r.dialect == platform.Postgres {
 		serialOptions = postgresSerialOptions
 	}
 

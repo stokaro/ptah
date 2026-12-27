@@ -143,9 +143,9 @@ func TestSerialSequenceTypeE2E_RowsPastTheOldLimit(t *testing.T) {
 	c.Assert(catalogReadBack(c, database, []string{"SELECT id || n FROM app.t"}), qt.DeepEquals, [][]string{{"2147483647a", "2147483648b"}})
 }
 
-// TestSerialSequenceTypeE2E_DeclaredByAnotherDatabase takes the schema from a database. A column
-// created from it gets a sequence of the column's type, whatever type the source database's own
-// sequence was left with, and a database with the same leftover as the source compares equal.
+// TestSerialSequenceTypeE2E_DeclaredByAnotherDatabase takes the schema from a database.
+// A new table reproduces the type of a sequence the source describes explicitly. Existing
+// serial defaults reuse their sequences and still widen them for a SERIAL declaration.
 func TestSerialSequenceTypeE2E_DeclaredByAnotherDatabase(t *testing.T) {
 	const healthy = "CREATE TABLE t (id bigserial PRIMARY KEY, n text);"
 	const leftBehind = "CREATE TABLE t (id serial PRIMARY KEY, n text); ALTER TABLE t ALTER COLUMN id TYPE bigint;"
@@ -155,7 +155,7 @@ func TestSerialSequenceTypeE2E_DeclaredByAnotherDatabase(t *testing.T) {
 		target string
 		after  string
 	}{
-		{name: "an empty database", source: leftBehind, target: "SELECT 1;", after: "bigint over bigint to 9223372036854775807 at none"},
+		{name: "an empty database", source: leftBehind, target: "SELECT 1;", after: "bigint over integer to 2147483647 at none"},
 		{name: "a healthy sequence", source: leftBehind, target: healthy, after: "bigint over bigint to 9223372036854775807 at none"},
 		{name: "a sequence left behind as in the source", source: leftBehind, target: leftBehind, after: "bigint over integer to 2147483647 at none"},
 		{name: "a sequence left behind only in the target", source: healthy, target: leftBehind, after: "bigint over bigint to 9223372036854775807 at none"},

@@ -32,6 +32,24 @@ func columnSequenceDatabase() *catalog.Database {
 	}
 }
 
+func TestExclude_StandaloneSerialDefaultKeepsItsOwnership(t *testing.T) {
+	c := qt.New(t)
+	database := &catalog.Database{
+		Tables: []catalog.Table{{Name: "items", Columns: []catalog.Column{{
+			Name: "id", DataType: "bigint", DefaultSequence: "counter", ColumnDefault: new("nextval('counter'::regclass)"),
+		}}}},
+		Sequences: []catalog.Sequence{{Name: "counter", OwnedBy: "items.id", DataType: "integer"}},
+	}
+	filtered, err := atlasfilter.ExcludeDatabaseWithDefaultSchema(ownerSelections(), database, []string{"public.counter[type=sequence]"}, "public")
+	c.Assert(err, qt.IsNil)
+	c.Assert(filtered.Sequences, qt.HasLen, 0)
+	column := filtered.Tables[0].Columns[0]
+	c.Assert(column.OwnedSequence, qt.Equals, "counter")
+	c.Assert(column.OwnedSequenceExcluded, qt.IsTrue)
+	c.Assert(column.IsAutoIncrement, qt.IsTrue)
+	c.Assert(database.Tables[0].Columns[0].DefaultSequence, qt.Equals, "counter")
+}
+
 func columnSequenceDesired() *schemamodel.Database {
 	return &schemamodel.Database{
 		Tables: []schemamodel.Table{

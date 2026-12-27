@@ -7,6 +7,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/columnsequence"
+	"ptah.run/internal/pgname"
 	"ptah.run/internal/tableref"
 )
 
@@ -111,15 +112,47 @@ func (s *exclusionState) excludeColumnSequences(tables []catalog.Table) {
 // sequence a selector names ([catalog.Column.OwnedSequenceExcluded]). The table and the column
 // stay in the run, and the comparison changes the type of a serial column's sequence with the
 // column, so it has to be told that this one is not part of the run.
-func (s *exclusionState) markExcludedSequences(tables []catalog.Table) {
+func (s *exclusionState) markExcludedSequences(tables []catalog.Table, sequences []catalog.Sequence) {
+	standalone := make(map[tableIdentity]catalog.Sequence)
+	for _, sequence := range sequences {
+		schema := s.effectiveSchema(sequence.Schema)
+		if key, ok := sequenceIdentityKey(schema, sequence.Name); ok && s.sequenceExcluded(schema, sequence.Name) {
+			standalone[key] = sequence
+		}
+	}
 	for i := range tables {
 		for j := range tables[i].Columns {
 			column := &tables[i].Columns[j]
-			if column.OwnedSequence != "" && s.sequenceExcluded(tables[i].Schema, column.OwnedSequence) {
-				column.OwnedSequenceExcluded = true
+			if column.OwnedSequence != "" {
+				column.OwnedSequenceExcluded = s.sequenceExcluded(tables[i].Schema, column.OwnedSequence) || column.OwnedSequenceExcluded
+				continue
 			}
+			s.markExcludedOwnedDefault(tables[i], column, standalone)
 		}
 	}
+}
+
+// The standalone sequence disappears from the filtered catalog. Preserve the
+// proven ownership of a direct default so a SERIAL declaration keeps using it.
+func (s *exclusionState) markExcludedOwnedDefault(table catalog.Table, column *catalog.Column, sequences map[tableIdentity]catalog.Sequence) {
+	if column.DefaultSequence == "" || column.ColumnDefault == nil {
+		return
+	}
+	key, _ := sequenceIdentityKey(s.effectiveSchema(column.DefaultSequenceSchema), column.DefaultSequence)
+	sequence, found := sequences[key]
+	owner, owned := tableref.ParseColumn(sequence.OwnedBy)
+	if !found || !owned || s.names.key(owner.Table) != s.names.key(table.Name) || s.names.key(owner.Column) != s.names.key(column.Name) ||
+		s.effectiveSchema(cmp.Or(owner.Schema, sequence.Schema)) != s.effectiveSchema(table.Schema) {
+		return
+	}
+	if _, direct := pgname.NextvalSequence(*column.ColumnDefault); !direct {
+		return
+	}
+	column.OwnedSequence = sequence.Name
+	column.OwnedSequenceType = sequence.DataType
+	column.OwnedSequenceExcluded = true
+	column.IsAutoIncrement = true
+	column.DefaultSequenceSchema, column.DefaultSequence = "", ""
 }
 
 // excludeGeneratedColumnSequences is [exclusionState.excludeColumnSequences]

@@ -453,7 +453,9 @@ func (p *Planner) addNewTableColumns(
 
 			keyed = keyed && p.writesKeyWithAddedColumn(diff, primaryKey, semantics)
 			if keyed {
-				operations = append(operations, &ast.AddConstraintOperation{Constraint: p.primaryKeyAdditionNode(diff, primaryKey)})
+				var warnings []ast.Node
+				operations, warnings = p.addKeyWithColumn(diff, primaryKey, operations, keys)
+				result = append(result, warnings...)
 			}
 
 			if together {
@@ -1402,6 +1404,28 @@ func (p *Planner) writesKeyWithAddedColumn(diff *difftypes.SchemaDiff, add difft
 		return objectlookup.Same(table.TableName, add.TableName, semantics) &&
 			slices.ContainsFunc(table.ColumnsAdded, func(column schemamodel.Field) bool { return column.Primary })
 	})
+}
+
+// addKeyWithColumn moves a retained column's counter and key into the same
+// statement that adds their replacements. Each intermediate table would
+// otherwise have two counters or no primary key.
+func (p *Planner) addKeyWithColumn(diff *difftypes.SchemaDiff, add difftypes.ConstraintAdditionInfo, operations []ast.AlterOperation, keys autoIncrementKeys) ([]ast.AlterOperation, []ast.Node) {
+	operations = append(operations, &ast.AddConstraintOperation{Constraint: p.primaryKeyAdditionNode(diff, add)})
+	table := keys.tableKey(add.TableName)
+	if !keys.stopsWithPrimary[table] {
+		return operations, nil
+	}
+	for _, drop := range keyrelease.PrimaryKeysBehindAutoIncrement(diff, p.targetDialect()).Constraints {
+		if keys.tableKey(drop.TableName) != table {
+			continue
+		}
+		release := oneStatement(add.TableName, dropPrimaryKeyOperation(drop, p.capabilities()))
+		warnings := keys.withStart(add.TableName, release)
+		delete(keys.starts, table)
+		delete(keys.stopsWithPrimary, table)
+		return append(release.Operations, operations...), warnings
+	}
+	return operations, nil
 }
 
 func (p *Planner) removeColumns(

@@ -1,6 +1,7 @@
 package clickhouse
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
+	"ptah.run/internal/chindexkey"
 	"ptah.run/internal/chkey"
 	"ptah.run/internal/chrefresh"
 	"ptah.run/internal/chtype"
@@ -1073,17 +1075,17 @@ func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string, storage
 		if err != nil {
 			return nil, schemaext.Knowledge{}, fmt.Errorf("index %s on %s: %w", name, table, err)
 		}
-		// Columns[0] holds the whole key expression, which is what the common
-		// diff layer compares and what reports print for an expression index.
-		// The one part says it is an expression: the server reports a key in
-		// its own SQL, with a name that needs quotes quoted, so a read schema
-		// written back takes the key as it is rather than as one column name.
+		parts := chindexkey.ReadParts(expr)
+		columns := make([]string, len(parts))
+		for i, part := range parts {
+			columns[i] = cmp.Or(part.Name, part.Expr)
+		}
 		indexes = append(indexes, catalog.Index{
 			Facets:     settings,
 			Name:       name,
 			TableName:  table,
-			Columns:    []string{expr},
-			Parts:      []catalog.IndexPart{{Expr: expr}},
+			Columns:    columns,
+			Parts:      parts,
 			Definition: fmt.Sprintf("INDEX %s %s TYPE %s GRANULARITY %d", name, expr, idxType, granularity),
 		})
 	}

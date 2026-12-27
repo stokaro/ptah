@@ -478,8 +478,8 @@ func TestStrictCompatRefusesIgnoredProjectConfigConstructs(t *testing.T) {
 	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
 	configPath := filepath.Join(c.TempDir(), "atlas.hcl")
 	c.Assert(os.WriteFile(configPath, []byte(`env "local" {
-  url = "sqlite://file?mode=memory&_fk=1"
-  pro_option = "written"
+  url     = "sqlite://file?mode=memory&_fk=1"
+  project = "written"
 }
 `), 0o600), qt.IsNil)
 
@@ -494,7 +494,7 @@ func TestStrictCompatRefusesIgnoredProjectConfigConstructs(t *testing.T) {
 	c.Assert(code, qt.Equals, 1)
 	c.Assert(stdout, qt.Equals, "")
 	c.Assert(stderr, qt.Contains,
-		`Atlas Community Edition strict compatibility refuses ignored atlas.hcl attribute "pro_option"`)
+		`Atlas Community Edition strict compatibility refuses ignored atlas.hcl attribute "project"`)
 }
 
 func TestStrictCompatMatchesCommunityDynamicEnvTypeBoundary(t *testing.T) {

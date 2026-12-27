@@ -73,6 +73,8 @@ func TestRenderRefusesIndexKeyPartsItCannotReproduce(t *testing.T) {
 		{Name: "n", Prefix: "10"},
 		{Name: "n", Desc: true},
 		{Name: "n", NullsOrder: "FIRST"},
+		{Name: "first,second"},
+		{Name: " padded"},
 	}
 	for _, part := range tests {
 		c := qt.New(t)

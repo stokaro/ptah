@@ -3,6 +3,7 @@ package goschematogo
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
@@ -73,6 +74,8 @@ func unsupportedIndexPart(part schemamodel.IndexPart, indexOperator, commonOpera
 		return "a COLLATE, a HASH or an ASC of its own"
 	case part.Expr != "" || part.Name == "":
 		return "an expression instead of a column"
+	case strings.Contains(part.Name, ",") || strings.TrimSpace(part.Name) != part.Name:
+		return "a column name containing a comma or leading or trailing whitespace"
 	case part.Desc || part.NullsOrder != "":
 		return "DESC or explicit NULLS ordering"
 	case part.Prefix != "":

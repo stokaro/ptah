@@ -14,6 +14,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -176,10 +177,10 @@ func TestSQLServerComputedColumnConstraintsLiveE2E(t *testing.T) {
 	d AS (a * 4) PERSISTED CONSTRAINT positive_d CHECK (d > 0)
 );`
 	schema := writeSQLSchema(c, columns)
-	sqlText, err := runPtahNativeWithError("schema", "render", "--dialect", "sqlserver", "--schema-file", schema)
-	c.Assert(err, qt.IsNil, qt.Commentf("%s", sqlText))
-	for _, statement := range sqlutil.SplitSQLStatementsForDialect(sqlText, platform.SQLServer) {
-		_, err = db.ExecContext(ctx, statement)
+	rendered := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "render", "--dialect", "sqlserver", "--schema-file", schema)
+	c.Assert(rendered.ExitCode, qt.Equals, 0, historyComment(rendered))
+	for _, statement := range sqlutil.SplitSQLStatementsForDialect(rendered.Stdout, platform.SQLServer) {
+		_, err := db.ExecContext(ctx, statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
 	}
 	var constraints int
