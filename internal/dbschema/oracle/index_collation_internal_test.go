@@ -49,7 +49,8 @@ func TestReadIndexColumns_NamesTheColumnOfACollatedKey(t *testing.T) {
 
 // A descending key is listed under a hidden column whose expression is the
 // column's name in quotes. The key is the column's own, so the read names the
-// column, and an expression that only starts and ends with a name stays one.
+// column, and an expression that only starts and ends with a name stays one. So
+// does an ascending key whose expression the server reduced to a column.
 func TestReadIndexColumns_NamesTheColumnOfADescendingKey(t *testing.T) {
 	c := qt.New(t)
 
@@ -62,6 +63,7 @@ func TestReadIndexColumns_NamesTheColumnOfADescendingKey(t *testing.T) {
 	c.Assert(parts["CX_DESC"], qt.DeepEquals, []catalog.IndexPart{
 		{Name: "mixed Case", Desc: true},
 		{Expr: `"A"||"B"`, Desc: true},
+		{Expr: `"A"`},
 	})
 }
 
@@ -99,6 +101,7 @@ func answeringIndexCatalog(query string, _ []driver.NamedValue) (dbtest.QueryRes
 			{"CX_A", "T", "SYS_NC00004$", "ASC", int64(1), sortKey},
 			{"CX_DESC", "T", "SYS_NC00010$", "DESC", int64(1), `"mixed Case"`},
 			{"CX_DESC", "T", "SYS_NC00011$", "DESC", int64(2), `"A"||"B"`},
+			{"CX_DESC", "T", "SYS_NC00012$", "ASC", int64(3), `"A"`},
 			{"CX_AB", "T", "SYS_NC00004$", "ASC", int64(1), sortKey},
 			{"CX_AB", "T", "B", "ASC", int64(2), nil},
 			{"CX_B", "T", "B", "ASC", int64(1), nil},

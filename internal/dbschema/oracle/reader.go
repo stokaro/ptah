@@ -1004,7 +1004,7 @@ func (r *Reader) readIndexColumns(ctx context.Context, collations map[string]map
 		base, sort, sorted := oraclecollation.SortKeyColumn(column, expression.String)
 		if sorted && strings.EqualFold(collations[table][base], sort) {
 			part.Name = base
-		} else if name, whole := columnOf(expression.String); whole {
+		} else if name, whole := columnOf(expression.String); whole && part.Desc {
 			part.Name = name
 		} else if hidden := strings.HasPrefix(column, "SYS_NC") && strings.TrimSpace(expression.String) != ""; hidden {
 			// A function-based key is listed under a hidden column. The
@@ -1020,7 +1020,9 @@ func (r *Reader) readIndexColumns(ctx context.Context, collations map[string]map
 // columnOf names the column an expression is, where it is one column and
 // nothing else. A descending key is listed under a hidden column whose
 // expression is the column's name in quotes, as in "A", and the key is the
-// column's own.
+// column's own. An ascending key over a column is listed under the column, so
+// an ascending one with such an expression was declared as another one: Oracle
+// stores `CASE WHEN 1 = 1 THEN a END` as "A".
 func columnOf(expression string) (name string, ok bool) {
 	quoted := strings.TrimSpace(expression)
 	if len(quoted) < 3 || quoted[0] != '"' || strings.IndexByte(quoted[1:], '"') != len(quoted)-2 {
