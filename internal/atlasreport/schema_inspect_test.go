@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -450,4 +451,107 @@ func sampleSchemaInspectReport(c *qt.C) *atlasreport.SchemaInspectReport {
 		nil,
 		atlasreport.SchemaInspectReportOptions{DescribeSchemas: true},
 	)
+}
+
+func TestRenderSchemaInspect_SQLSplitUsesTheRelationSchema(t *testing.T) {
+	c := qt.New(t)
+	report := sampleSchemaInspectReport(c)
+	sql := `CREATE SCHEMA "app.data";
+CREATE TABLE "app.data"."own table" (id int);
+CREATE TABLE sessions (id int);
+ALTER TABLE ONLY "app.data"."own table" ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES sessions (id);
+ALTER TABLE "app.data"."own table" ENABLE ROW LEVEL SECURITY;
+CREATE INDEX IF NOT EXISTS idx ON "app.data"."own table" (id);
+CREATE POLICY pp ON "app.data"."own table" USING (true);
+COMMENT ON COLUMN "app.data"."own table".id IS 'column';
+COMMENT ON COLUMN sessions.id IS 'column';
+`
+	format := fmt.Sprintf(`{{ %q | split "schema" | write "out" }}`, sql)
+
+	output, err := atlasreport.RenderSchemaInspect(format, report)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(output.Files, qt.HasLen, 2)
+	files := make(map[string]string)
+	for _, file := range output.Files {
+		files[filepath.Base(file.Path)] = file.Data
+	}
+	c.Assert(files["app_data.sql"], qt.Equals, strings.Join([]string{
+		`CREATE SCHEMA "app.data";`,
+		`CREATE TABLE "app.data"."own table" (id int);`,
+		`ALTER TABLE ONLY "app.data"."own table" ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES sessions (id);`,
+		`ALTER TABLE "app.data"."own table" ENABLE ROW LEVEL SECURITY;`,
+		`CREATE INDEX IF NOT EXISTS idx ON "app.data"."own table" (id);`,
+		`CREATE POLICY pp ON "app.data"."own table" USING (true);`,
+		`COMMENT ON COLUMN "app.data"."own table".id IS 'column';`,
+	}, "\n\n")+"\n")
+	c.Assert(files["main.sql"], qt.Equals, "CREATE TABLE sessions (id int);\n\nCOMMENT ON COLUMN sessions.id IS 'column';\n")
+}
+
+func TestRenderSchemaInspect_HCLSplitKeepsADeclarationWithItsOwner(t *testing.T) {
+	tests := []struct {
+		mode, want string
+	}{
+		{mode: "schema", want: "app_data.hcl"},
+		{mode: "type", want: "tables.hcl"},
+	}
+	for _, test := range tests {
+		t.Run(test.mode, func(t *testing.T) {
+			c := qt.New(t)
+			report := sampleSchemaInspectReport(c)
+			hcl := `schema "public" {}
+schema "app.data" {}
+table "user settings" {
+  schema = schema["app.data"]
+}
+policy "access" {
+  on = table["user settings"]
+}
+trigger "touch" {
+  on = "\"app.data\".\"user settings\""
+}
+`
+			format := fmt.Sprintf(`{{ %q | split %q | write "out" }}`, hcl, test.mode)
+			output, err := atlasreport.RenderSchemaInspect(format, report)
+
+			c.Assert(err, qt.IsNil)
+			files := make(map[string]string)
+			for _, file := range output.Files {
+				files[filepath.Base(file.Path)] = file.Data
+			}
+			c.Assert(files[test.want], qt.Contains, "table \"user settings\"")
+			c.Assert(files[test.want], qt.Contains, "policy \"access\"")
+			c.Assert(files[test.want], qt.Contains, "trigger \"touch\"")
+			c.Assert(files["public.hcl"], qt.Not(qt.Contains), "policy \"access\"")
+			c.Assert(files["policies.hcl"], qt.Equals, "")
+		})
+	}
+}
+
+func TestRenderSchemaInspect_HCLSplitKeepsAReferencedTableQualified(t *testing.T) {
+	c := qt.New(t)
+	report := sampleSchemaInspectReport(c)
+	hcl := `schema "foreign.schema" {}
+schema "local" {}
+table "parent" {
+  schema = schema["foreign.schema"]
+}
+table "child" {
+  schema = schema.local
+  foreign_key "child_parent" {
+    columns = [column.parent_id]
+    ref_columns = [table.parent.column.id, table.parent.column.rev]
+  }
+}
+`
+	format := fmt.Sprintf(`{{ %q | split "schema" | write "out" }}`, hcl)
+
+	output, err := atlasreport.RenderSchemaInspect(format, report)
+
+	c.Assert(err, qt.IsNil)
+	files := make(map[string]string)
+	for _, file := range output.Files {
+		files[filepath.Base(file.Path)] = file.Data
+	}
+	c.Assert(files["local.hcl"], qt.Contains, `ref_columns = [table["foreign.schema"].parent.column.id, table["foreign.schema"].parent.column.rev]`)
 }

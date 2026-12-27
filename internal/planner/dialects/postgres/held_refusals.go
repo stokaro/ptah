@@ -56,10 +56,13 @@ type partCheck struct {
 }
 
 func (c partCheck) attachment(part catalog.ViewAttachment) error {
-	if part.Statement == "" || attachmentPlanned(c.diff, c.object.Name, part, c.semantics) {
+	if attachmentPlanned(c.diff, c.object.Name, part, c.semantics) {
 		return nil
 	}
 	kind := strings.ToLower(string(part.Kind))
+	if strings.TrimSpace(part.Statement) == "" {
+		return c.refuse(fmt.Sprintf("but no definition was read for %s %s, which the plan is to keep", kind, part.Name))
+	}
 	if column := missingColumn(part, c.present); column != "" {
 		return c.refuse(fmt.Sprintf("without column %s, and %s %s, which the plan is to keep, names that column. Keep the column, or drop the %s first",
 			column, kind, part.Name, kind))

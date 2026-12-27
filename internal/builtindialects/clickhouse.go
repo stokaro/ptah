@@ -360,6 +360,7 @@ func clickHouse() descriptor.Dialect {
 		Atlas: descriptor.Atlas{
 			DockerDrivers:  []string{"clickhouse"},
 			ModeExclusions: []descriptor.ModeExclusion{{Attribute: "policies", Exclude: "*[type=row_policy]"}},
+			HCL:            descriptor.AtlasHCL{StringTypeArguments: true},
 		},
 
 		// Grammar: how the shared DDL parser reads the engine's DDL.

@@ -152,6 +152,20 @@ func defaultNames(partitions []mysqlschema.PartitionDefinition) bool {
 //
 // Clause writes a bound as it is held, never in this form.
 func ComparableBound(p mysqlschema.Partitioning, values string) string {
+	items := comparableValues(p, values)
+	if p.Method == mysqlschema.PartitionList {
+		slices.Sort(items)
+	}
+	return strings.Join(items, ",")
+}
+
+// ComparableListValues returns the comparable values of a LIST partition.
+// Each tuple in a LIST COLUMNS bound is one value.
+func ComparableListValues(p mysqlschema.Partitioning, values string) []string {
+	return comparableValues(p, values)
+}
+
+func comparableValues(p mysqlschema.Partitioning, values string) []string {
 	bounded := p.Method == mysqlschema.PartitionRange || p.Method == mysqlschema.PartitionList
 	items := splitTopLevel(values)
 	for i, item := range items {
@@ -160,10 +174,7 @@ func ComparableBound(p mysqlschema.Partitioning, values string) string {
 			items[i] = wholeNumbers(items[i])
 		}
 	}
-	if p.Method == mysqlschema.PartitionList {
-		slices.Sort(items)
-	}
-	return strings.Join(items, ",")
+	return items
 }
 
 // wholeNumbers writes item, one value of a bound in comparable text, with

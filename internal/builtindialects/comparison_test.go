@@ -132,6 +132,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			TypeAffinity:                   true,
 			DefaultGeneratedKind:           "VIRTUAL",
 			NoTableComments:                true,
+			ViewChangeDropsTriggers:        true,
 			CollatedKeysRespelled:          true,
 		},
 		"sqlserver": {

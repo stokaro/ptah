@@ -90,6 +90,9 @@ func TestCollectMismatchesCoversEverySchemaDiffCategory(t *testing.T) {
 			ValuesAdded:   []string{"missing_value"},
 			ValuesRemoved: []string{"extra_value"},
 			Reordered:     true,
+		}, {
+			EnumName:  "reordered_enum",
+			Reordered: true,
 		}},
 		IndexesAdded:              difftypes.IndexChanges{{Index: schemamodel.Index{Name: "missing_index", Fields: []string{"email"}}, TableName: "users"}},
 		IndexesRemoved:            []difftypes.IndexRef{{TableName: "users", Name: "extra_index"}},

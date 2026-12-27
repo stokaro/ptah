@@ -39,8 +39,7 @@
 //
 // A comment is invisible to every reader of the document except Ptah -- the
 // pinned Atlas community binary reads a document carrying these lines at
-// exit 0 -- and the same grammar works in HCL (`//` or `#`) and in SQL (`--`),
-// so one encoding covers every serialized desired-state format.
+// exit 0. The grammar works in HCL (// or #), SQL (--), YAML (#), and DBML (//).
 //
 // Only the leading comment header is read, deliberately. A directive found
 // anywhere else in a file would let a table comment or a string literal
@@ -70,8 +69,8 @@ import (
 // document can name it.
 type Kind string
 
-// The kinds a description can decline to describe. Each one names a comparator
-// that consults coverage before planning an addition or a removal.
+// The kinds a description can decline to describe. Each one describes a
+// family the comparison knows about.
 const (
 	// Composite is a PostgreSQL composite type (CREATE TYPE ... AS (...)).
 	Composite Kind = "composite"
@@ -79,6 +78,10 @@ const (
 	Domain Kind = "domain"
 	// Extension is a PostgreSQL extension (CREATE EXTENSION).
 	Extension Kind = "extension"
+	// Index identifies an index by its owning relation and name.
+	Index Kind = "index"
+	// MaterializedView is a materialized view (CREATE MATERIALIZED VIEW).
+	MaterializedView Kind = "materialized_view"
 	// Policy is a PostgreSQL row-level security policy (CREATE POLICY).
 	Policy Kind = "policy"
 	// Range is a PostgreSQL range type (CREATE TYPE ... AS RANGE). It is not
@@ -99,12 +102,16 @@ const (
 	// It is accepted rather than refused so the closed list stays one list, but
 	// a reader meeting it should not conclude that a removal was suppressed.
 	Role Kind = "role"
+	// Routine is a stored function or procedure.
+	Routine Kind = "routine"
 	// Schema is a schema or namespace (CREATE SCHEMA). A schema recorded here
 	// also covers everything in it: an object in a schema nobody read is not
 	// described either.
 	Schema Kind = "schema"
 	// Sequence is a standalone sequence (CREATE SEQUENCE).
 	Sequence Kind = "sequence"
+	// Trigger identifies a trigger by its owning relation and name.
+	Trigger Kind = "trigger"
 )
 
 // The common kinds a read records for objects it met and did not describe.
@@ -140,10 +147,9 @@ const (
 // kinds is every common [Kind] the serialized directive grammar accepts, in
 // sorted order. An owner's kinds join it through a [Vocabulary].
 var kinds = []Kind{
-	Composite, Domain,
-	Extension, Grant, MaterializedViewOptions, ObjectOwner, Policy,
-	Role, RoleMembership, Schema, Sequence,
-	View,
+	Composite, Domain, Extension, Grant, Index, MaterializedView,
+	MaterializedViewOptions, ObjectOwner, Policy, Role, RoleMembership,
+	Routine, Schema, Sequence, Trigger, View,
 }
 
 // ParseKind resolves a serialized kind token against the common kinds alone,

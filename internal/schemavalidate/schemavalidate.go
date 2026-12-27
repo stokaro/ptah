@@ -108,7 +108,7 @@ func CollectWithOptions(
 	if err != nil {
 		return nil, err
 	}
-	problems := append(CollectIndexProblems(scoped, dialect), collectParentProblems(scoped, dialect)...)
+	problems := append(CollectColumnReferenceProblems(scoped, dialect), collectParentProblems(scoped, dialect)...)
 	target := selected.Name()
 	result, err := schemavalidation.Validate(ctx, service, schemavalidation.Request{
 		Target: target, Schema: scoped, Capabilities: caps,
@@ -123,7 +123,7 @@ func CollectWithOptions(
 	return problems, nil
 }
 
-// CollectTargetIndexProblems is [CollectIndexProblems] over database scoped to
+// CollectTargetColumnReferenceProblems is [CollectColumnReferenceProblems] over database scoped to
 // the target resolver selects for dialect, as a command that compares database
 // with a live target reads it. A nil database has no problems.
 //
@@ -135,7 +135,7 @@ func CollectWithOptions(
 // `schema apply` converts the whole desired schema before it selects, and that
 // conversion refuses an index without an owner as an invalid projection, so a
 // check after the selection would reach apply too late to name the fault.
-func CollectTargetIndexProblems(resolver schemaext.TargetResolver, database *schemamodel.Database, dialect string) ([]Problem, error) {
+func CollectTargetColumnReferenceProblems(resolver schemaext.TargetResolver, database *schemamodel.Database, dialect string) ([]Problem, error) {
 	selected, err := resolver.ResolveTarget(dialect)
 	if err != nil {
 		return nil, err
@@ -144,7 +144,7 @@ func CollectTargetIndexProblems(resolver schemaext.TargetResolver, database *sch
 	if err != nil || scoped == nil {
 		return nil, err
 	}
-	return CollectIndexProblems(scoped, selected.Name()), nil
+	return CollectColumnReferenceProblems(scoped, selected.Name()), nil
 }
 
 // CollectTargetForeignKeyReferenceProblems reports, in declaration order, every
@@ -178,18 +178,17 @@ func CollectTargetForeignKeyReferenceProblems(
 	return referencedkey.Problems(*scoped, selected.Name(), caps), nil
 }
 
-// CollectIndexProblems checks every index against the relation it belongs to.
-//
-// Validation and the command-line comparisons share this check. An index whose
-// owner resolves to nothing would otherwise fall back to the Go struct name
-// and render as `ON "Struct"`; the server would reject it at apply time. The
-// same is true of an index naming a column the table does not declare.
-func CollectIndexProblems(database *schemamodel.Database, dialect string) []Problem {
-	if len(database.Indexes) == 0 {
-		return nil
-	}
-	owners := database.IndexOwners()
+// CollectColumnReferenceProblems checks the local columns of indexes and keys
+// against the declared columns of their tables. View columns and tables that
+// inherit an uninspected definition are opaque.
+func CollectColumnReferenceProblems(database *schemamodel.Database, dialect string) []Problem {
 	columnsByTable := indexableColumns(database, dialect)
+	problems := collectIndexProblems(database, dialect, columnsByTable)
+	return append(problems, collectKeyColumnProblems(database, dialect, columnsByTable)...)
+}
+
+func collectIndexProblems(database *schemamodel.Database, dialect string, columnsByTable map[string][]string) []Problem {
+	owners := database.IndexOwners()
 	var problems []Problem
 	for position, index := range database.Indexes {
 		owner := owners[position]
@@ -221,6 +220,60 @@ func CollectIndexProblems(database *schemamodel.Database, dialect string) []Prob
 	return problems
 }
 
+// collectKeyColumnProblems checks both table-level keys and standalone
+// constraint declarations. Column-level flags already belong to a field.
+func collectKeyColumnProblems(database *schemamodel.Database, dialect string, columnsByTable map[string][]string) []Problem {
+	var problems []Problem
+	for _, table := range database.Tables {
+		names := make([]string, 0, len(table.PrimaryKey)+len(table.PrimaryKeyParts)+len(table.PrimaryKeyInclude))
+		if len(table.PrimaryKeyParts) == 0 {
+			names = append(names, table.PrimaryKey...)
+		}
+		for _, part := range table.PrimaryKeyParts {
+			names = append(names, part.Name)
+		}
+		names = append(names, table.PrimaryKeyInclude...)
+		owner := table.QualifiedName()
+		problems = append(problems, missingKeyColumns(names, columnsByTable[owner], Problem{
+			Dialect: dialect, Kind: "primary key", Object: table.PrimaryKeyName,
+		}, owner)...)
+	}
+	resolved := schemamodel.Database{Tables: database.Tables, Constraints: slices.Clone(database.Constraints)}
+	schemamodel.NormalizeTableScopedNames(&resolved)
+	for _, constraint := range resolved.Constraints {
+		kind := strings.ToLower(constraint.Type)
+		if kind != "primary key" && kind != "unique" {
+			continue
+		}
+		names := append(slices.Clone(constraint.Columns), constraint.IncludeColumns...)
+		problems = append(problems, missingKeyColumns(names, columnsByTable[constraint.Table], Problem{
+			Dialect: dialect, Kind: kind, Object: constraint.Name,
+		}, constraint.Table)...)
+	}
+	return problems
+}
+
+func missingKeyColumns(names, columns []string, key Problem, owner string) []Problem {
+	if columns == nil {
+		return nil
+	}
+	var problems []Problem
+	for _, column := range names {
+		if hasColumn(columns, column) {
+			continue
+		}
+		problem := key
+		problem.Message = fmt.Sprintf("names column %q, which table %q does not declare", column, owner) +
+			sqlident.NamesakeHint(key.Dialect, "column", column, columns)
+		problems = append(problems, problem)
+	}
+	return problems
+}
+
+func hasColumn(columns []string, name string) bool {
+	return slices.ContainsFunc(columns, func(column string) bool { return strings.EqualFold(column, name) })
+}
+
 // tableNames lists the name of every table, as the model spells it.
 func tableNames(tables []schemamodel.Table) []string {
 	names := make([]string, 0, len(tables))
@@ -241,9 +294,7 @@ func missingIndexColumns(
 ) []Problem {
 	var problems []Problem
 	for _, column := range indexColumnNames(index) {
-		if slices.ContainsFunc(columns, func(declared string) bool {
-			return strings.EqualFold(declared, column)
-		}) {
+		if hasColumn(columns, column) {
 			continue
 		}
 		problems = append(problems, Problem{

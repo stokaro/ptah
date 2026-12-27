@@ -623,16 +623,8 @@ func (r *Reader) buildIndexesForTable(
 		if indexColumns.needsDDLParsing || len(columns) == 0 || slices.ContainsFunc(extractIndexColumns(definition), keyCollates) {
 			columns = extractIndexColumns(definition)
 		}
-		constraintName := entry.name
-		if entry.origin == "u" && uniqueOrdinal < len(uniqueDefs) {
-			uniqueDef := uniqueDefs[uniqueOrdinal]
-			uniqueOrdinal++
-			if len(columns) == 0 {
-				columns = uniqueDef.columns
-			}
-			if uniqueDef.name != "" {
-				constraintName = uniqueDef.name
-			}
+		if entry.origin == "u" && len(columns) == 0 && uniqueOrdinal < len(uniqueDefs) {
+			columns = uniqueDefs[uniqueOrdinal].columns
 		}
 		index := catalog.Index{
 			Name:       entry.name,
@@ -649,16 +641,23 @@ func (r *Reader) buildIndexesForTable(
 		}
 		indexes = append(indexes, index)
 		if entry.origin == "u" {
-			if uniqueDef, ok := uniqueDefsByColumns[uniqueColumnsKey(columns)]; ok && uniqueDef.name != "" {
+			uniqueOrdinal++
+			constraintName := entry.name
+			uniqueDef, declared := uniqueDefsByColumns[uniqueColumnsKey(columns)]
+			if uniqueDef.name != "" {
 				constraintName = uniqueDef.name
 			}
+			// An unnamed UNIQUE is reported under its backing index name.
+			// Preserve that identity for selection and let comparison pair it
+			// with an unnamed declaration by its columns.
 			constraints = append(constraints, catalog.Constraint{
-				Name:        constraintName,
-				TableName:   tableName,
-				Schema:      r.outputSchema(),
-				Type:        "UNIQUE",
-				ColumnName:  first(columns),
-				ColumnNames: columns,
+				Name:          constraintName,
+				TableName:     tableName,
+				Schema:        r.outputSchema(),
+				Type:          "UNIQUE",
+				ColumnName:    first(columns),
+				ColumnNames:   columns,
+				GeneratedName: declared && uniqueDef.name == "",
 			})
 		}
 	}

@@ -45,3 +45,21 @@ func TestReader_NamedUniqueColumnsInAnotherCase(t *testing.T) {
 	c.Assert(b, qt.IsNotNil)
 	c.Assert(b.ColumnNames, qt.DeepEquals, []string{"b"})
 }
+
+func TestReader_UnnamedUniqueKeepsItsOwnIdentity(t *testing.T) {
+	c := qt.New(t)
+	db := openMemoryDB(t)
+	execSQL(t, db, `CREATE TABLE t (id integer, v integer,
+		PRIMARY KEY (ID, V), CONSTRAINT t_id UNIQUE (ID), UNIQUE (V))`)
+
+	schema, err := sqlite.NewSQLiteReader(db, "main").ReadSchemaContext(t.Context())
+	c.Assert(err, qt.IsNil)
+	unnamed := findConstraint(schema.Constraints, "sqlite_autoindex_t_3")
+	c.Assert(unnamed, qt.IsNotNil)
+	c.Assert(unnamed.ColumnNames, qt.DeepEquals, []string{"v"})
+	c.Assert(unnamed.GeneratedName, qt.IsTrue)
+	named := findConstraint(schema.Constraints, "t_id")
+	c.Assert(named, qt.IsNotNil)
+	c.Assert(named.ColumnNames, qt.DeepEquals, []string{"id"})
+	c.Assert(named.GeneratedName, qt.IsFalse)
+}

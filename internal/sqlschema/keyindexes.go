@@ -23,7 +23,10 @@ import (
 // and to know what `DROP FOREIGN KEY` leaves behind; see [keyIndex].
 type Document struct {
 	base *schemamodel.Database
-	keys keyIndexes
+	// checkCrossFile reports unguarded declarations of objects held by an
+	// earlier file in an ordered list or import chain.
+	checkCrossFile bool
+	keys           keyIndexes
 	// script is the owner whose grammar parsed the statements being
 	// converted, and nil for a document in the shared grammar; see
 	// [ConvertScript].

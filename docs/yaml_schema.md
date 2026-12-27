@@ -218,7 +218,7 @@ Columns support the same information as field annotations:
 | `api_type` | Contract-only type override shared by all three export targets. It must name a type Ptah maps or a declared enum. |
 | `api_expose` | Contract exposure: `read`, `write`, `read-write`, or `none`. |
 | `type` | SQL type or enum type name. |
-| `nullable` | Explicit nullability. Defaults to nullable unless `not_null` is true. |
+| `nullable` | Explicit nullability. Columns are nullable by default. |
 | `not_null` | Marks the column `NOT NULL`. |
 | `primary` | Marks the column as a primary key. |
 | `auto_increment` / `auto_inc` | Marks the column as auto-incrementing. |
@@ -228,7 +228,6 @@ Columns support the same information as field annotations:
 | `identity_options` | Raw PostgreSQL identity option clause. When set, it is rendered inside `AS IDENTITY (...)` instead of rebuilding options from `identity_start` and `identity_increment`. |
 | `unique` | Marks the column unique. |
 | `unique_expr` | Uniqueness over an expression. Not implemented; rendering refuses it rather than enforcing uniqueness on the column instead. |
-| `index` | Requests an index for the column. |
 | `generated` | Generated-column SQL expression. |
 | `generated_kind` | Generated-column kind: `STORED` or `VIRTUAL`, and on ClickHouse `MATERIALIZED`, `ALIAS` or `EPHEMERAL`. Only ClickHouse's `EPHEMERAL` stands without `generated`; any other kind without an expression is refused. |
 | `stored` | Convenience boolean for `generated_kind: STORED`. Ignored unless `generated` is set. |
@@ -242,6 +241,11 @@ Columns support the same information as field annotations:
 | `check_name` | Explicit column check constraint name. |
 | `comment` | Column comment. |
 | `platform` / `overrides` | Dialect-specific overrides. |
+
+Use one key from each pair on an entry. Columns accept `nullable` or
+`not_null`. Indexes accept `fields` or `columns` and `where` or
+`condition`. Functions accept `parameters` or `params`. Grants and
+revokes accept `privilege` or `privileges`.
 
 An explicit `default: ""` declares an empty string literal. Omitting `default`
 or setting it to YAML `null` declares no literal default.
@@ -258,6 +262,10 @@ earlier PostgreSQL lines and on YugabyteDB.
 
 If `enum` is provided and `type` is empty or `ENUM`, Ptah creates an enum named
 `enum_<struct_name>_<field_name>` and uses that generated type for the column.
+
+An enum sequence preserves each value, including a quoted empty string.
+Quote `null` to use it as a string value. A comma-separated scalar trims
+each value and skips empty parts.
 
 API names resolve from the target-specific key, then `api_name`, then the
 database name. GraphQL and Protobuf table values are stems that Ptah
@@ -287,6 +295,8 @@ Use `identity_options` when you need additional PostgreSQL sequence options
 such as `MINVALUE`, `MAXVALUE`, `CACHE`, or `NO CYCLE`.
 
 ## Indexes
+
+To index a column, declare the index under `tables.<table>.indexes`.
 
 Indexes can be table-local under `tables.<table>.indexes` or top-level under
 `indexes`.

@@ -479,7 +479,7 @@ func (w recordingWriter) EncodeAnnotations(_ context.Context, request annotation
 // an owner is handed, and in which order: each table and its primary key,
 // then the fields, indexes and constraints of each table's struct, then those
 // of a struct that declares no table.
-func TestRender_HandsAnOwnerEveryDeclarationOfItsModel(t *testing.T) {
+func TestRender_HandsAnOwnerEveryDeclarationOfItsModel_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	var handed []annotation.Slot
 	runtime := must.Must(engine.New(paintProvider("example.org/paint", recordingWriter{handed: &handed})))
@@ -494,7 +494,8 @@ func TestRender_HandsAnOwnerEveryDeclarationOfItsModel(t *testing.T) {
 
 	_, err := goschematogo.Render(c.Context(), db, goschematogo.Options{Annotations: runtime.Annotations(), SingleFile: true})
 
-	c.Assert(err, qt.IsNil)
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err.Error(), qt.Contains, `index "j" has no declared relation`)
 	rooms := annotation.Table{Schema: "app", Name: "rooms", Struct: "Room"}
 	loose := annotation.Table{Struct: "Loose"}
 	c.Assert(handed, qt.DeepEquals, []annotation.Slot{

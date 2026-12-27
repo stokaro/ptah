@@ -111,6 +111,79 @@ func TestDeclaredRowsConvergeLive(t *testing.T) {
 	c.Assert(declaredPlanSQL(plan), qt.DeepEquals, []string(nil))
 }
 
+func TestDeclaredRowsMatchNumericKeyLive(t *testing.T) {
+	c := qt.New(t)
+	ctx := c.Context()
+	conn, done := declaredRowsDatabase(c, ctx, "numeric_key")
+	defer done()
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "Tier", Name: "tiers"}},
+		Fields: []schemamodel.Field{
+			{StructName: "Tier", Name: "threshold", Type: "NUMERIC(10,2)"},
+			{StructName: "Tier", Name: "label", Type: "TEXT"},
+			{StructName: "Tier", Name: "note", Type: "TEXT", Nullable: true},
+		},
+		ManagedData: []schemamodel.ManagedData{{
+			StructName: "Tier",
+			Table:      "tiers",
+			Keys:       []string{"threshold"},
+			File:       "tiers.yaml",
+			Rows: []schemamodel.ManagedRow{{
+				"threshold": {Tag: "float", Text: "12.504"},
+				"label":     {Tag: "str", Text: "gold"},
+			}},
+		}},
+	}
+	schemamodel.Finalize(desired)
+	applyDeclaredRows(c, ctx, conn, desired)
+	_, err := conn.ExecContext(ctx, "UPDATE tiers SET note = 'keep this'")
+	c.Assert(err, qt.IsNil)
+
+	plan, err := atlasschema.PreparePlanFile(ctx, conn, atlasschema.PlanFileOptions{Desired: desired, Runtime: must.Must(builtin.New())})
+	c.Assert(err, qt.IsNil)
+	c.Assert(declaredPlanSQL(plan), qt.HasLen, 0)
+	desired.ManagedData[0].Rows[0]["label"] = schemamodel.ManagedValue{Tag: "str", Text: "platinum"}
+	applyDeclaredRows(c, ctx, conn, desired)
+
+	var label, note string
+	c.Assert(conn.QueryRowContext(ctx, "SELECT label, note FROM tiers WHERE threshold = 12.50").Scan(&label, &note), qt.IsNil)
+	c.Assert(label, qt.Equals, "platinum")
+	c.Assert(note, qt.Equals, "keep this")
+}
+
+func TestDeclaredRowsMatchSQLiteNumericAffinityKeyE2E(t *testing.T) {
+	c := qt.New(t)
+	ctx := c.Context()
+	fixture := newSQLiteCarryFixture(c, "CREATE TABLE tiers (threshold DECIMAL NOT NULL, note TEXT);"+
+		"INSERT INTO tiers VALUES ('18446744073709551615', 'keep this');", "")
+	conn, err := dbschema.ConnectToDatabase(ctx, fixture.url)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { conn.Close() })
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "Tier", Name: "tiers"}},
+		Fields: []schemamodel.Field{
+			{StructName: "Tier", Name: "threshold", Type: "DECIMAL"},
+			{StructName: "Tier", Name: "note", Type: "TEXT", Nullable: true},
+		},
+		ManagedData: []schemamodel.ManagedData{{
+			StructName: "Tier",
+			Table:      "tiers",
+			Keys:       []string{"threshold"},
+			File:       "tiers.yaml",
+			Rows:       []schemamodel.ManagedRow{{"threshold": {Tag: "str", Text: "18446744073709551615"}}},
+		}},
+	}
+	schemamodel.Finalize(desired)
+	plan, err := atlasschema.PreparePlanFile(ctx, conn, atlasschema.PlanFileOptions{Desired: desired, Runtime: must.Must(builtin.New())})
+	c.Assert(err, qt.IsNil)
+	c.Assert(declaredPlanSQL(plan), qt.HasLen, 0)
+	applyDeclaredRows(c, ctx, conn, desired)
+
+	var note string
+	c.Assert(fixture.db.QueryRowContext(ctx, "SELECT note FROM tiers").Scan(&note), qt.IsNil)
+	c.Assert(note, qt.Equals, "keep this")
+}
+
 // TestDeclaredRowsUpdateOneRowLive is the control for the test above: with one
 // declared value changed, the plan carries exactly the UPDATE that reaches it
 // and the engine applies it.
@@ -278,9 +351,9 @@ func declaredTypedSchema() *schemamodel.Database {
 				"label":   {Tag: "str", Text: "Retention window"},
 				"weight":  {Tag: "int", Text: "30"},
 				"enabled": {Tag: "bool", Text: "true"},
-				"amount":  {Tag: "str", Text: "12.50"},
-				"meta":    {Tag: "str", Text: `{"a": 1}`},
-				"ref":     {Tag: "str", Text: "11111111-2222-3333-4444-555555555555"},
+				"amount":  {Tag: "float", Text: "12.5"},
+				"meta":    {Tag: "str", Text: `{"a":1}`},
+				"ref":     {Tag: "str", Text: "{AAAAAAAA222233334444555555555555}"},
 			}},
 		}},
 	}

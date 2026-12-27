@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/rolepassword"
@@ -488,40 +489,45 @@ func (r *renderer) renderTriggers() {
 func (r *renderer) renderTrigger(trigger schemamodel.Trigger) {
 	trigger.Canonicalize()
 	path := TriggerDiagnosticPath(trigger.Table, trigger.Name)
-	if trigger.Table == "" || trigger.Body == "" {
-		r.warn(path, "trigger requires table and body for HCL schema export")
+	omit := func(message string) { r.omitRelationPart(coverage.Trigger, trigger.Table, trigger.Name, path, message) }
+	if trigger.Table == "" || (trigger.Body == "" && trigger.ExecuteFunction == "") {
+		omit("trigger requires table and body or function for HCL schema export")
 		return
 	}
 	timing, ok := triggerTimingBlock(trigger.Timing)
 	if !ok {
-		r.warn(path, "trigger timing cannot be represented in HCL schema output")
+		omit("trigger timing cannot be represented in HCL schema output")
 		return
 	}
 	events, ok := triggerEventAttrs(trigger.Event)
 	if !ok {
-		r.warn(path, "trigger event cannot be represented in HCL schema output")
+		omit("trigger event cannot be represented in HCL schema output")
 		return
 	}
 	// The trigger block has no attribute for either clause, and the trigger
 	// without it is another trigger: it fires on rows the condition excludes,
 	// or its function reads transition tables that no longer exist.
-	if trigger.When != "" {
-		r.warn(path, "trigger WHEN condition cannot be represented in HCL schema output")
+	if trigger.When != "" || trigger.WhenUnread {
+		omit("trigger WHEN condition cannot be represented in HCL schema output")
 		return
 	}
 	if trigger.OldTable != "" || trigger.NewTable != "" {
-		r.warn(path, "trigger transition tables cannot be represented in HCL schema output")
+		omit("trigger transition tables cannot be represented in HCL schema output")
 		return
 	}
 	// Nor for Oracle's row aliases and status: without the aliases the body
 	// names rows the trigger does not have, and without the status a disabled
 	// trigger fires.
 	if trigger.OldAlias != "" || trigger.NewAlias != "" {
-		r.warn(path, "trigger row aliases cannot be represented in HCL schema output")
+		omit("trigger row aliases cannot be represented in HCL schema output")
 		return
 	}
 	if trigger.Disabled {
-		r.warn(path, "a disabled trigger cannot be represented in HCL schema output")
+		omit("a disabled trigger cannot be represented in HCL schema output")
+		return
+	}
+	if len(trigger.FunctionArguments) > 0 {
+		omit("trigger function arguments cannot be represented in HCL schema output")
 		return
 	}
 	r.linef(`trigger %s {`, quote(trigger.Name))
@@ -554,7 +560,13 @@ func (r *renderer) renderTrigger(trigger schemamodel.Trigger) {
 	// `for = "BANANA"` is accepted just as readily. So there is no spelling of
 	// its own to match, only the requirement that the file evaluate.
 	r.stringAttr(1, "for", firstNonEmpty(trigger.ForEach, "ROW"))
-	r.stringAttr(1, "as", trigger.Body)
+	if trigger.ExecuteFunction != "" {
+		r.line("  execute {")
+		r.stringAttr(2, "function", trigger.ExecuteFunction)
+		r.line("  }")
+	} else {
+		r.stringAttr(1, "as", trigger.Body)
+	}
 	r.stringAttr(1, "comment", trigger.Comment)
 	r.line("}")
 	r.line("")

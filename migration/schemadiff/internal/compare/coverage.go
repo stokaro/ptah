@@ -124,11 +124,42 @@ func (c Coverage) PlansRemoval(kind coverage.Kind, schema string, names ...strin
 }
 
 // PlansRemovalIn is [Coverage.PlansRemoval] for an object whose kind the
-// not-described vocabulary has no family for -- an index, a constraint, a
-// trigger, a routine, an enum, or a column's table -- so only the schema that
-// owns it can be declined.
+// not-described vocabulary has no family for, such as a column or constraint.
 func (c Coverage) PlansRemovalIn(schema string) bool {
 	return c.PlansRemoval(coverage.Schema, schema)
+}
+
+// plansRelationPartRemoval matches a trigger or index omission against the
+// owning relation and the object's name under the target's identifier rules.
+// A name as short as the part's own name can be supplied manually. Exporters
+// include the owner so a similarly named object remains managed.
+func (c Coverage) plansRelationPartRemoval(kind coverage.Kind, schema, table, name string, semantics identifier.Semantics) bool {
+	return c.PlansRemovalIn(schema) && c.describesRelationPart(kind, schema, table, name, semantics)
+}
+
+func (c Coverage) describesRelationPart(kind coverage.Kind, schema, table, name string, semantics identifier.Semantics) bool {
+	nameKey := semantics.TableIdentityKey
+	if kind == coverage.Index {
+		nameKey = semantics.IndexIdentityKey
+	}
+	ownerKey := semantics.QualifiedTableIdentityKey(tableref.CanonicalExact(schema, table))
+	for _, record := range c.Desired.Objects {
+		if record.Kind != kind {
+			continue
+		}
+		if record.WholeKind() {
+			return false
+		}
+		if part, ok := tableref.ParseColumn(record.Name); ok {
+			if ownerKey == semantics.QualifiedTableIdentityKey(tableref.CanonicalExact(part.Schema, part.Table)) &&
+				nameKey(name) == nameKey(part.Column) {
+				return false
+			}
+		} else if part, ok := tableref.Parse(record.Name); ok && !part.Qualified && nameKey(name) == nameKey(part.Name) {
+			return false
+		}
+	}
+	return true
 }
 
 // removalCoverage is the coverage a comparator that is handed none reads its

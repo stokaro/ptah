@@ -1,11 +1,13 @@
 package goschema
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"log/slog"
 	"maps"
 	"path/filepath"
@@ -203,22 +205,26 @@ func parseDialectScope(kv map[string]string, ctx annotationErrorContext) ([]stri
 }
 
 func requireAttributes(kv map[string]string, ctx annotationErrorContext) error {
-	for _, key := range ctx.catalog.MissingRequiredAttributes(ctx.directive, kv) {
-		slog.Error("missing required annotation attribute",
-			"directive", ctx.directive,
-			"attribute", key,
-			"location", ctx.location,
-		)
-		return &ptaherr.ParseError{
-			File:      ctx.file,
-			Line:      ctx.line,
-			Directive: strings.TrimPrefix(ctx.directive, "//"),
-			Attribute: key,
-			Err:       ptaherr.ErrMissingRequiredAttribute,
-			Message:   fmt.Sprintf("missing required annotation attribute %q on %s at %s", key, ctx.directive, ctx.location),
-		}
+	if missing := ctx.catalog.MissingRequiredAttributes(ctx.directive, kv); len(missing) > 0 {
+		return missingAttribute(ctx, missing[0])
 	}
 	return nil
+}
+
+func missingAttribute(ctx annotationErrorContext, key string) error {
+	slog.Error("missing required annotation attribute",
+		"directive", ctx.directive,
+		"attribute", key,
+		"location", ctx.location,
+	)
+	return &ptaherr.ParseError{
+		File:      ctx.file,
+		Line:      ctx.line,
+		Directive: strings.TrimPrefix(ctx.directive, "//"),
+		Attribute: key,
+		Err:       ptaherr.ErrMissingRequiredAttribute,
+		Message:   fmt.Sprintf("missing required annotation attribute %q on %s at %s", key, ctx.directive, ctx.location),
+	}
 }
 
 func (s *schemaParseState) parseFieldComment(
@@ -356,25 +362,28 @@ func (s *schemaParseState) parseEmbeddedComment(comment *ast.Comment, field *ast
 	if err != nil {
 		return err
 	}
-	if err := validateAttributes(
-		kv,
-		s.annotationContext(comment, "//ptah:embedded", structName),
-	); err != nil {
+	if err := validateAttributes(kv, s.annotationContext(comment, "//ptah:embedded", structName)); err != nil {
 		return err
 	}
-
-	// Handle embedded fields - get the field type name
+	fieldType := field.Type
+	if pointer, ok := fieldType.(*ast.StarExpr); ok {
+		fieldType = pointer.X
+	}
 	var fieldTypeName string
-	if field.Type != nil {
-		switch t := field.Type.(type) {
-		case *ast.Ident:
-			// Value embedded field: BaseID
-			fieldTypeName = t.Name
-		case *ast.StarExpr:
-			// Pointer embedded field: *BaseID
-			if ident, ok := t.X.(*ast.Ident); ok {
-				fieldTypeName = ident.Name
-			}
+	if name, ok := fieldType.(*ast.Ident); ok {
+		fieldTypeName = name.Name
+	}
+	switch kv["mode"] {
+	case "json", "relation", "skip":
+	default:
+		position := s.fset.Position(comment.Slash)
+		if fieldTypeName == "" {
+			return inlineTypeError(position, types.ExprString(field.Type))
+		}
+		if s.inline != nil {
+			s.inline.references = append(s.inline.references, inlineTypeReference{
+				name: fieldTypeName, position: position, scope: s.packageScope,
+			})
 		}
 	}
 
@@ -875,40 +884,41 @@ func splitCSVAttribute(value string) []string {
 }
 
 type schemaParseState struct {
+	inline       *inlineTypes
+	packageScope packageScope
 	// annotations are the owners the caller selected, and catalog and kv
 	// read their directives beside the frontend's own.
 	annotations annotation.Set
 	// owners reads this file's owner declarations, and limits are the
 	// not-described declarations an owner reads rather than the frontend.
-	owners                *annotation.Reader
-	limits                []coverage.Object
-	catalog               annotationmeta.Catalog
-	kv                    parseutils.KeyValueParser
-	featureObjects        schemaext.Objects
-	featureCoverage       schemaext.Coverage
-	filename              string
-	fset                  *token.FileSet
-	tableNameToStructName map[string]string
-	globalEnumsMap        map[string]schemamodel.Enum
-	embeddedFields        []schemamodel.EmbeddedField
-	schemaFields          []schemamodel.Field
-	schemaIndexes         []schemamodel.Index
-	schemaConstraints     []schemamodel.Constraint
-	tableDirectives       []schemamodel.Table
-	functions             []schemamodel.Function
-	sequences             []schemamodel.Sequence
-	views                 []schemamodel.View
-	materializedViews     []schemamodel.MaterializedView
-	triggers              []schemamodel.Trigger
-	rlsPolicies           []rlsPolicyDeclaration
-	rlsEnabledTables      []rlsSwitchDeclaration
-	pendingFacets         []pendingFacet
-	roles                 []schemamodel.Role
-	grants                []schemamodel.Grant
-	revokedGrants         []schemamodel.Grant
-	managedData           []schemamodel.ManagedData
-	schemas               []schemamodel.Schema
-	notDescribed          []coverage.Object
+	owners            *annotation.Reader
+	limits            []coverage.Object
+	catalog           annotationmeta.Catalog
+	kv                parseutils.KeyValueParser
+	featureObjects    schemaext.Objects
+	featureCoverage   schemaext.Coverage
+	filename          string
+	fset              *token.FileSet
+	globalEnumsMap    map[string]schemamodel.Enum
+	embeddedFields    []schemamodel.EmbeddedField
+	schemaFields      []schemamodel.Field
+	schemaIndexes     []schemamodel.Index
+	schemaConstraints []schemamodel.Constraint
+	tableDirectives   []schemamodel.Table
+	functions         []schemamodel.Function
+	sequences         []schemamodel.Sequence
+	views             []schemamodel.View
+	materializedViews []schemamodel.MaterializedView
+	triggers          []schemamodel.Trigger
+	rlsPolicies       []rlsPolicyDeclaration
+	rlsEnabledTables  []rlsSwitchDeclaration
+	pendingFacets     []pendingFacet
+	roles             []schemamodel.Role
+	grants            []schemamodel.Grant
+	revokedGrants     []schemamodel.Grant
+	managedData       []schemamodel.ManagedData
+	schemas           []schemamodel.Schema
+	notDescribed      []coverage.Object
 }
 
 type structDeclaration struct {
@@ -927,14 +937,13 @@ type schemaCommentTarget struct {
 
 func newSchemaParseState(filename string, fset *token.FileSet, selection parseSelection) *schemaParseState {
 	return &schemaParseState{
-		annotations:           selection.annotations,
-		owners:                selection.annotations.Reader(),
-		catalog:               selection.catalog,
-		kv:                    parseutils.NewKeyValueParser(selection.catalog),
-		filename:              filename,
-		fset:                  fset,
-		tableNameToStructName: make(map[string]string),
-		globalEnumsMap:        make(map[string]schemamodel.Enum),
+		annotations:    selection.annotations,
+		owners:         selection.annotations.Reader(),
+		catalog:        selection.catalog,
+		kv:             parseutils.NewKeyValueParser(selection.catalog),
+		filename:       filename,
+		fset:           fset,
+		globalEnumsMap: make(map[string]schemamodel.Enum),
 	}
 }
 
@@ -1341,6 +1350,7 @@ func parseSource(filename string, source any, selection parseSelection) (schemam
 // parseSelection is the owners one parse reads and the directive catalog that
 // joins their directives to the frontend's own.
 type parseSelection struct {
+	inline      *inlineTypes
 	annotations annotation.Set
 	catalog     annotationmeta.Catalog
 }
@@ -1355,6 +1365,8 @@ func selectAnnotations(annotations annotation.Set) (parseSelection, error) {
 
 func parseFileAST(filename string, fset *token.FileSet, f *ast.File, selection parseSelection) (schemamodel.Database, error) {
 	state := newSchemaParseState(filename, fset, selection)
+	state.inline = selection.inline
+	state.packageScope = packageScope{directory: filepath.Dir(filename), name: f.Name.Name}
 	if err := state.processFileAST(f); err != nil {
 		return schemamodel.Database{}, err
 	}
@@ -1420,7 +1432,11 @@ func parseFileAST(filename string, fset *token.FileSet, f *ast.File, selection p
 // processFileAST processes the entire AST file.
 func (s *schemaParseState) processFileAST(f *ast.File) error {
 	structDecls := collectStructDeclarations(f)
-	s.mapTableDirectiveStructNames(structDecls)
+	if s.inline != nil {
+		for _, declared := range structDecls {
+			s.inline.record(declared.name, s.packageScope)
+		}
+	}
 
 	// Process all struct declarations
 	if err := s.processDeclarations(structDecls); err != nil {
@@ -1455,35 +1471,6 @@ func collectStructDeclarations(f *ast.File) []structDeclaration {
 		}
 	}
 	return structDecls
-}
-
-func (s *schemaParseState) mapTableDirectiveStructNames(structDecls []structDeclaration) {
-	for _, structDecl := range structDecls {
-		if structDecl.genDecl.Doc == nil {
-			continue
-		}
-		for _, comment := range structDecl.genDecl.Doc.List {
-			s.mapTableDirectiveStructName(comment, structDecl.name)
-		}
-	}
-}
-
-func (s *schemaParseState) mapTableDirectiveStructName(comment *ast.Comment, structName string) {
-	directive, ok := s.catalog.MatchCommentDirective(comment.Text)
-	if !ok || directive.Name != "ptah:schema:table" {
-		return
-	}
-	// A comment the parser refuses maps no name; parseTableComment reports
-	// the refusal when it reads the same comment.
-	kv, err := s.attributes(comment)
-	tableName := kv["name"]
-	if err != nil || tableName == "" {
-		return
-	}
-	s.tableNameToStructName[tableName] = structName
-	if schemaName := kv["schema"]; schemaName != "" {
-		s.tableNameToStructName[schemamodel.QualifyTableName(schemaName, tableName)] = structName
-	}
 }
 
 // processDeclarations processes all struct declarations in the file.
@@ -1595,7 +1582,7 @@ func (s *schemaParseState) parseFileScopedRLSPolicyComment(comment *ast.Comment)
 	if err != nil {
 		return err
 	}
-	ctx := s.annotationContext(comment, "//ptah:schema:rls:policy", kv["table"])
+	ctx := s.annotationContext(comment, "//ptah:schema:rls:policy", fmt.Sprintf("%s:%d", s.filename, s.fset.Position(comment.Slash).Line))
 	if err := validateAttributes(kv, ctx); err != nil {
 		return err
 	}
@@ -1605,13 +1592,17 @@ func (s *schemaParseState) parseFileScopedRLSPolicyComment(comment *ast.Comment)
 	}
 	policyName := kv["name"]
 	tableName := kv["table"]
-	if policyName == "" || tableName == "" {
-		return nil
+	if strings.TrimSpace(policyName) == "" {
+		return missingAttribute(ctx, "name")
 	}
-	structName, exists := s.tableNameToStructName[tableName]
-	if !exists {
-		return nil
+	if strings.TrimSpace(tableName) == "" {
+		return missingAttribute(ctx, "table")
 	}
+	tableIndex, err := s.ownerTable("", tableName, ctx, rlsPolicyDirective, "row-level security")
+	if err != nil {
+		return err
+	}
+	structName := s.tableDirectives[tableIndex].StructName
 
 	restrictive, err := rlsPolicyRestrictive(kv, ctx)
 	if err != nil {
@@ -1637,7 +1628,7 @@ func (s *schemaParseState) parseFileScopedRLSEnableComment(comment *ast.Comment)
 	if err != nil {
 		return err
 	}
-	ctx := s.annotationContext(comment, "//ptah:schema:rls:enable", kv["table"])
+	ctx := s.annotationContext(comment, "//ptah:schema:rls:enable", fmt.Sprintf("%s:%d", s.filename, s.fset.Position(comment.Slash).Line))
 	if err := validateAttributes(kv, ctx); err != nil {
 		return err
 	}
@@ -1646,13 +1637,14 @@ func (s *schemaParseState) parseFileScopedRLSEnableComment(comment *ast.Comment)
 		return err
 	}
 	tableName := kv["table"]
-	if tableName == "" {
-		return nil
+	if strings.TrimSpace(tableName) == "" {
+		return missingAttribute(ctx, "table")
 	}
-	structName, exists := s.tableNameToStructName[tableName]
-	if !exists {
-		return nil
+	tableIndex, err := s.ownerTable("", tableName, ctx, rlsEnableDirective, "row-level security")
+	if err != nil {
+		return err
 	}
+	structName := s.tableDirectives[tableIndex].StructName
 
 	s.rlsEnabledTables = append(s.rlsEnabledTables, rlsSwitchDeclaration{ctx: ctx, attributes: kv, enabled: schemamodel.RLSEnabledTable{
 		StructName: structName,
@@ -2096,27 +2088,60 @@ func (s *schemaParseState) parseTriggerComment(comment *ast.Comment, structName 
 	if err != nil {
 		return err
 	}
+	if strings.TrimSpace(kv["body"]) == "" && strings.TrimSpace(kv["execute_function"]) == "" {
+		return missingAttribute(ctx, "body")
+	}
+	var arguments []string
+	if raw, present := kv["function_arguments"]; present {
+		arguments, err = parseTriggerArguments(raw)
+		if err != nil {
+			return &ptaherr.ParseError{
+				File: ctx.file, Line: ctx.line, Directive: "ptah:schema:trigger", Attribute: "function_arguments",
+				Err:     ptaherr.ErrInvalidAttributeValue,
+				Message: fmt.Sprintf("%s at %s:%d: %v", ctx.directive, ctx.file, ctx.line, err),
+			}
+		}
+	}
 	trigger := schemamodel.Trigger{
-		StructName: structName,
-		Name:       kv["name"],
-		Table:      kv["table"],
-		Timing:     kv["timing"],
-		Event:      kv["event"],
-		ForEach:    kv["for"],
-		When:       kv["when"],
-		OldTable:   kv["old_table"],
-		NewTable:   kv["new_table"],
-		OldAlias:   kv["old_alias"],
-		NewAlias:   kv["new_alias"],
-		Disabled:   kv["disabled"] == "true",
-		SQLMode:    statedSQLMode(kv),
-		Body:       kv["body"],
-		Comment:    kv["comment"],
-		Dialects:   scope,
+		ExecuteFunction:   kv["execute_function"],
+		FunctionReference: kv["function_reference"],
+		FunctionArguments: arguments,
+		Follows:           kv["follows"],
+		StructName:        structName,
+		Name:              kv["name"],
+		Table:             kv["table"],
+		Timing:            kv["timing"],
+		Event:             kv["event"],
+		ForEach:           kv["for"],
+		When:              kv["when"],
+		OldTable:          kv["old_table"],
+		NewTable:          kv["new_table"],
+		OldAlias:          kv["old_alias"],
+		NewAlias:          kv["new_alias"],
+		Disabled:          kv["disabled"] == "true",
+		SQLMode:           statedSQLMode(kv),
+		Body:              kv["body"],
+		Comment:           kv["comment"],
+		Dialects:          scope,
 	}
 	trigger.Canonicalize()
 	s.triggers = append(s.triggers, trigger)
 	return nil
+}
+
+func parseTriggerArguments(raw string) ([]string, error) {
+	var values []*string
+	if err := json.Unmarshal([]byte(raw), &values); err != nil || values == nil {
+		return nil, errors.New("function_arguments must be a JSON array of strings")
+	}
+	result := make([]string, len(values))
+	for index, value := range values {
+		if value == nil {
+			return nil, errors.New("function_arguments must be a JSON array of strings")
+		}
+		result[index] = *value
+	}
+	return result, nil
 }
 
 func (s *schemaParseState) parseRLSPolicyComment(comment *ast.Comment, structName string) error {

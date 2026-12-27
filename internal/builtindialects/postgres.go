@@ -94,6 +94,7 @@ func postgres() descriptor.Dialect {
 			TimestampOffset: true,
 		},
 		ManagedData: descriptor.ManagedData{
+			FlexibleUUID:          true,
 			IdentityRefusesInsert: descriptor.IdentityInsertGeneratedAlways,
 			SequenceSeed:          postgresFamilySequenceSeed,
 			SharedSequenceSeed:    postgresFamilySharedSequenceSeed,
@@ -300,6 +301,7 @@ func postgres() descriptor.Dialect {
 			HCL: descriptor.AtlasHCL{
 				RefusedBlocks: []string{"extension", "policy", "sequence"},
 				ColumnTypes:   postgresAtlasColumnTypes(),
+				TypeAliases:   postgresAtlasTypeAliases(),
 			},
 		},
 
@@ -416,6 +418,27 @@ func postgresAtlasColumnTypes() []string {
 		"macaddr", "macaddr8", "money", "name", "numeric", "numrange", "oid", "path", "point", "polygon",
 		"real", "regclass", "serial", "smallint", "smallserial", "text", "time", "timestamp", "timestamptz", "timetz",
 		"tsquery", "tsrange", "tstzrange", "tsvector", "uuid", "varchar", "xml",
+	}
+}
+
+func postgresAtlasTypeAliases() map[string]string {
+	return map[string]string{
+		"bit_varying":       "bit varying",
+		"character_varying": "character varying",
+		"double_precision":  "double precision",
+		"year":              "interval year",
+		"month":             "interval month",
+		"day":               "interval day",
+		"hour":              "interval hour",
+		"minute":            "interval minute",
+		"second":            "interval second",
+		"year_to_month":     "interval year to month",
+		"day_to_hour":       "interval day to hour",
+		"day_to_minute":     "interval day to minute",
+		"day_to_second":     "interval day to second",
+		"hour_to_minute":    "interval hour to minute",
+		"hour_to_second":    "interval hour to second",
+		"minute_to_second":  "interval minute to second",
 	}
 }
 

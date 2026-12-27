@@ -34,6 +34,7 @@ import (
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/devlock"
 	"ptah.run/internal/dispatchwitness"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/featureselect"
 	"ptah.run/internal/invalidindex"
@@ -664,8 +665,8 @@ func loadPlacedDesiredApplySchema(
 	}
 	// Checked on the placed schema, so a fault names its table as the plan
 	// writes it, and ahead of the selection, as every comparing command checks
-	// it; see [schemavalidate.CollectTargetIndexProblems].
-	problems, err := schemavalidate.CollectTargetIndexProblems(opts.Runtime, desired, conn.Info().Dialect)
+	// it; see [schemavalidate.CollectTargetColumnReferenceProblems].
+	problems, err := schemavalidate.CollectTargetColumnReferenceProblems(opts.Runtime, desired, conn.Info().Dialect)
 	if err != nil {
 		return placedDesired{}, err
 	}
@@ -776,15 +777,8 @@ func computeApplyPlan(
 	info := conn.Info()
 	info.Capabilities = opts.renderCapabilities(info)
 	opts.Policy = opts.Policy.ForDialect(info.Dialect)
-	// The comparison is told what the diff policy will do to its answer; see
-	// [DiffPolicy.CompareOptions].
-	compareOpts := opts.Policy.CompareOptions()
-	// A plan applied now is written for this server, and a saved plan for a
-	// server nobody knows yet, as its statements are; see
-	// [config.CompareOptions.PlansForConnectedServer].
-	compareOpts.PlansForConnectedServer = !opts.forLater
-	withSecretRotation(compareOpts, opts.Policy)
-	if err := spellGeneratedColumnsOnDev(ctx, opts.DevURL, opts.Names.DevSource(), info.Dialect, compareOpts, desired, current); err != nil {
+	compareOpts, err := applyCompareOptions(ctx, opts, info.Dialect, desired, current)
+	if err != nil {
 		return applyComputation{}, err
 	}
 	compared, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(ctx, conn, desired, current, compareOpts, opts.Runtime)
@@ -834,8 +828,32 @@ func computeApplyPlan(
 	return computation, nil
 }
 
+// applyCompareOptions is what the comparison of an apply is asked beside the two
+// schemas. opts.Policy is the one of dialect.
+func applyCompareOptions(
+	ctx context.Context,
+	opts ApplyOptions,
+	dialect string,
+	desired *schemamodel.Database,
+	current *catalog.Database,
+) (*config.CompareOptions, error) {
+	// The comparison is told what the diff policy will do to its answer; see
+	// [DiffPolicy.CompareOptions].
+	compareOpts := opts.Policy.CompareOptions()
+	// A plan applied now is written for this server, and a saved plan for a
+	// server nobody knows yet, as its statements are; see
+	// [config.CompareOptions.PlansForConnectedServer].
+	compareOpts.PlansForConnectedServer = !opts.forLater
+	withSecretRotation(compareOpts, opts.Policy)
+	if err := opts.Policy.RequestReorder(compareOpts); err != nil {
+		return nil, err
+	}
+	return compareOpts, spellGeneratedColumnsOnDev(ctx, opts.DevURL, opts.Names.DevSource(), dialect, compareOpts, desired, current)
+}
+
 // planStatements renders the statements of diff, the comparison after the diff
-// policy, into c. A diff with no change plans none.
+// policy, into c. A diff with nothing for a plan to say plans none; see
+// [enumrebuild.Plans].
 func (c *applyComputation) planStatements(
 	ctx context.Context,
 	opts ApplyOptions,
@@ -844,7 +862,7 @@ func (c *applyComputation) planStatements(
 	desired *schemamodel.Database,
 	current *catalog.Database,
 ) error {
-	if !diff.HasChanges() || opts.roundingsOnly && len(c.roundings) == 0 {
+	if !enumrebuild.Plans(diff) || opts.roundingsOnly && len(c.roundings) == 0 {
 		return nil
 	}
 	// The planner is handed the comparison as it came back, with the

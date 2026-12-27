@@ -48,6 +48,10 @@ func withRollbackConversions(diff *difftypes.SchemaDiff, target enumrebuild.Targ
 	marked, result := *diff, *diff
 	marked.EnumsModified, result.EnumsModified = slices.Clone(diff.EnumsModified), nil
 	for i, enum := range diff.EnumsModified {
+		if enum.KeepsOrder() {
+			// The change leaves this order, so the rollback has none to take back.
+			enum.Reordered = false
+		}
 		var blockers []string
 		if !enum.Rebuilds() && len(enum.ValuesAdded) > 0 {
 			var err error

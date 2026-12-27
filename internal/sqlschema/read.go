@@ -1,6 +1,7 @@
 package sqlschema
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -89,6 +90,9 @@ type Options struct {
 	// leaves them unreported; the constraint is read as the later statement
 	// declares it either way.
 	Redeclared func(Redeclaration)
+	// CheckCrossFileDeclarations refuses a second unguarded CREATE of a
+	// table, view or index still held by an earlier file in the document.
+	CheckCrossFileDeclarations bool
 	// Source names the document, such as a file path, for a refusal of one of
 	// its `ptah:allow-not-valid` directives to point at; see
 	// [NotValidAllowances].
@@ -117,7 +121,11 @@ func ReadWith(
 	if !opts.Owners.Selected() {
 		return schemamodel.Database{}, nil, sqlext.ErrUnselected
 	}
+	data = bytes.TrimPrefix(data, []byte("\ufeff"))
 	if err := refuseFeatureCoverageHeader(data); err != nil {
+		return schemamodel.Database{}, nil, err
+	}
+	if err := refuseRenameDirectives(string(data), dialect); err != nil {
 		return schemamodel.Database{}, nil, err
 	}
 	if err := refuseUnreadableQuotedNames(data, dialect, opts.Source); err != nil {
@@ -242,6 +250,7 @@ func convert(
 	if err := takeEngineTypeNames(statements, parsed, dialect, opts.TypeNames); err != nil {
 		return schemamodel.Database{}, nil, locatedRefusal(parsed, err)
 	}
+	document.checkCrossFile = opts.CheckCrossFileDeclarations && document.base != nil
 	redeclared, err := document.followStoredNames(statements, dialect, opts.NameFolding, opts.StoredNames)
 	if err != nil {
 		return schemamodel.Database{}, nil, err

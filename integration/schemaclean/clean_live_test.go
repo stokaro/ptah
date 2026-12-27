@@ -48,6 +48,7 @@ var postgresCleanupFixture = []string{
 	`CREATE VIEW v_users AS SELECT id, email FROM users`,
 	`CREATE MATERIALIZED VIEW mv_users AS SELECT id FROM users`,
 	`CREATE FUNCTION f_touch() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END;'`,
+	`CREATE FUNCTION ptah_trigger_unattached() RETURNS int LANGUAGE sql AS 'SELECT 1'`,
 	`CREATE TRIGGER trg_users BEFORE INSERT ON users FOR EACH ROW EXECUTE FUNCTION f_touch()`,
 	`CREATE INDEX idx_users_email ON users (email)`,
 	`CREATE TABLE schema_migrations (version bigint PRIMARY KEY, dirty boolean)`,
@@ -186,7 +187,11 @@ func TestInspectNamesEveryObjectApplyDestroys_PostgresLive(t *testing.T) {
 func plannedObjectKeys(plan schemaclean.Plan) []string {
 	keys := make([]string, 0, len(plan.Objects))
 	for _, object := range plan.Objects {
-		keys = append(keys, object.Type+"|"+object.Name)
+		name := object.Name
+		if object.SelectorName != "" {
+			name = object.SelectorName
+		}
+		keys = append(keys, object.Type+"|"+name)
 	}
 	slices.Sort(keys)
 	return keys

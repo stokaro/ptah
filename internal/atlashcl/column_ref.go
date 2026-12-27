@@ -94,7 +94,7 @@ func (p *parser) tableColumnFromExprAt(expr hclsyntax.Expression, depth int) (ta
 // into DDL that the schema never asked for, the same class of silent damage
 // #1106 was filed about.
 func (p *parser) conditionalBranch(expr *hclsyntax.ConditionalExpr) (hclsyntax.Expression, bool) {
-	value, diags := expr.Condition.Value(p.refContext)
+	value, diags := expr.Condition.Value(p.ctx)
 	if diags.HasErrors() || !value.IsKnown() || value.IsNull() || value.Type() != cty.Bool {
 		return nil, false
 	}
@@ -102,98 +102,6 @@ func (p *parser) conditionalBranch(expr *hclsyntax.ConditionalExpr) (hclsyntax.E
 		return expr.TrueResult, true
 	}
 	return expr.FalseResult, true
-}
-
-// schemaVariableTypes maps an Atlas `variable` block's declared type to the cty
-// type its default has to carry.
-//
-// These three are the bare type keywords already measured to resolve on the
-// pinned community binary (see droppedBodyScope). A variable declared as
-// anything else stays out of scope, so a conditional that reads it is refused --
-// stricter than that binary, but not a new stricter position: every conditional
-// was refused before this file existed.
-var schemaVariableTypes = map[string]cty.Type{
-	"bool":   cty.Bool,
-	"int":    cty.Number,
-	"string": cty.String,
-}
-
-// columnRefContext is the evaluation context a conditional's condition is
-// decided in.
-//
-// It carries the file's own `variable` defaults under `var`, plus the same
-// function table a dropped body evaluates against. Ptah has no general
-// schema-file variable evaluation -- that is issue #926 -- and this does not add
-// one: nothing here reaches DDL. It decides which of two column references a
-// conditional selects, and both were written by the schema author.
-//
-// The admission rule for a variable is measured against the pinned binary, whose
-// exit code for the r4 fixture below moves with each part of it. All four
-// rejected shapes exit 1 there, so keeping them out of scope keeps Ptah from
-// planning a file that binary refuses:
-//
-//	variable "by_a" { type = bool, default = true }   -> 0, index on "a"
-//	variable "pick" { type = string, default = "a" }  -> 0, index on "a"
-//	variable "n"    { type = int, default = 1 }       -> 0, index on "a"
-//	variable "n"    { type = int, default = 1.5 }     -> 0, index on "b"
-//	variable "by_a" { default = true }                -> 1, `The argument "type" is required`
-//	variable "by_a" { type = bool }                   -> 1, `missing value for required variable`
-//	variable "by_a" { type = nonsense, default = true } -> 1, `There is no variable named "nonsense"`
-//	variable "by_a" { type = bool, default = "yes" }  -> 1, `a bool is required`
-//
-// The int rows are the pair that pins strict type EQUALITY as the rule rather
-// than an integer check: that binary accepts a fractional default under
-// `type = int` and lets `var.n == 1` come out false.
-func columnRefContext(body *hclsyntax.Body) *hcl.EvalContext {
-	return &hcl.EvalContext{
-		Variables: map[string]cty.Value{"var": cty.ObjectVal(schemaVariableDefaults(body))},
-		Functions: droppedBodyFunctions,
-	}
-}
-
-func schemaVariableDefaults(body *hclsyntax.Body) map[string]cty.Value {
-	values := make(map[string]cty.Value)
-	for _, block := range body.Blocks {
-		name, value, ok := schemaVariableDefault(block)
-		if !ok {
-			continue
-		}
-		values[name] = value
-	}
-	return values
-}
-
-func schemaVariableDefault(block *hclsyntax.Block) (name string, value cty.Value, ok bool) {
-	if block.Type != "variable" || len(block.Labels) != 1 || block.Body == nil {
-		return "", cty.NilVal, false
-	}
-	typeAttr := block.Body.Attributes["type"]
-	defaultAttr := block.Body.Attributes["default"]
-	if typeAttr == nil || defaultAttr == nil {
-		return "", cty.NilVal, false
-	}
-	want, known := declaredVariableType(typeAttr.Expr)
-	if !known {
-		return "", cty.NilVal, false
-	}
-	value, diags := defaultAttr.Expr.Value(nil)
-	if diags.HasErrors() || !value.IsKnown() || value.IsNull() || !value.Type().Equals(want) {
-		return "", cty.NilVal, false
-	}
-	return block.Labels[0], value, true
-}
-
-func declaredVariableType(expr hclsyntax.Expression) (cty.Type, bool) {
-	traversal, diags := hcl.AbsTraversalForExpr(expr)
-	if diags.HasErrors() || len(traversal) != 1 {
-		return cty.NilType, false
-	}
-	root, isRoot := traversal[0].(hcl.TraverseRoot)
-	if !isRoot {
-		return cty.NilType, false
-	}
-	want, known := schemaVariableTypes[root.Name]
-	return want, known
 }
 
 func quotedColumnName(raw string) string {

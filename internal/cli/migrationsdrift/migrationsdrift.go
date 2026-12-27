@@ -513,7 +513,7 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 		selection.Diagnostics = nil
 		selection.Unmatched = r.unmatched.record(excludeSources)
 	}
-	check := driftgate.New(driftgate.Options{
+	check, err := driftgate.New(driftgate.Options{
 		ShadowURL:         shadowURL,
 		Selection:         selection,
 		ConnectTimeout:    set.connectTimeout,
@@ -528,6 +528,9 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 
 		DiffPolicy: atlasschema.ProjectDiffPolicy(projectCfg),
 	})
+	if err != nil {
+		return result, err
+	}
 
 	var (
 		status *migrator.MigrationStatus
@@ -1004,6 +1007,10 @@ func writeText(w io.Writer, document Document) error {
 	check := document.Check
 	switch check.Outcome {
 	case migrator.DriftClean:
+		if len(check.NotPlanned) > 0 {
+			fmt.Fprintf(&b, "No drift to correct: the database matches the schema its %s, except for the order of enum values.\n", driftgate.AppliedMigrations(check))
+			break
+		}
 		fmt.Fprintf(&b, "No drift: the database matches the schema its %s.\n", driftgate.AppliedMigrations(check))
 	case migrator.DriftDrifted:
 		fmt.Fprintf(&b, "Drift: the database differs from the schema its %s:\n", driftgate.AppliedMigrations(check))
@@ -1017,6 +1024,9 @@ func writeText(w io.Writer, document Document) error {
 		for _, finding := range check.Findings {
 			fmt.Fprintf(&b, "  - %s\n", finding.Message)
 		}
+	}
+	for _, reason := range check.NotPlanned {
+		fmt.Fprintf(&b, "\nNot planned: %s.\n", reason)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
