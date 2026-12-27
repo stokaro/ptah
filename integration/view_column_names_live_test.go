@@ -54,6 +54,8 @@ func TestViewColumnNamesSurviveCatalogReadAndReplayE2E(t *testing.T) {
 				names[i] = strings.ToLower(name)
 			}
 			c.Assert(names, qt.DeepEquals, []string{"item_id", "quantity"})
+			c.Assert(rows.Next(), qt.IsFalse)
+			c.Assert(rows.Err(), qt.IsNil)
 		})
 	}
 }
