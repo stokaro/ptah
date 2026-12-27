@@ -182,6 +182,20 @@ func TestGenerateSchemaDiffSQL_RebuildsAnEnumAroundWhatUsesIt_HappyPath(t *testi
 			Constraints: []catalog.Constraint{{Name: "ck", TableName: "t", Type: "CHECK", CheckClause: &notB, NotValid: true}}},
 			want: []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, `ALTER TABLE "t" DROP CONSTRAINT "ck";`, convertLevel,
 				`ALTER TABLE "t" ADD CONSTRAINT "ck" CHECK ((l <> 'b'::level)) NOT VALID;`, dropLevel}},
+		{name: "a check that is not enforced, as the server writes it", desired: &schemamodel.Database{
+			Enums: declaredLevel([]string{"a", "b"}).Enums, Tables: declaredLevel(nil).Tables, Fields: declaredLevel(nil).Fields,
+			Constraints: []schemamodel.Constraint{{StructName: "T", Name: "ck", Type: "CHECK", Table: "t", CheckExpression: notB, NotEnforced: true}},
+		}, current: &catalog.Database{Tables: []catalog.Table{heldLevel("t")},
+			Constraints: []catalog.Constraint{{Name: "ck", TableName: "t", Type: "CHECK", CheckClause: &notB, NotEnforced: true, Definition: "CHECK (" + notB + ") NOT ENFORCED"}}},
+			want: []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, `ALTER TABLE "t" DROP CONSTRAINT "ck";`, convertLevel,
+				`ALTER TABLE "t" ADD CONSTRAINT "ck" CHECK ((l <> 'b'::level)) NOT ENFORCED;`, dropLevel}},
+		{name: "a check that is not enforced, from a reader that writes no definition", desired: &schemamodel.Database{
+			Enums: declaredLevel([]string{"a", "b"}).Enums, Tables: declaredLevel(nil).Tables, Fields: declaredLevel(nil).Fields,
+			Constraints: []schemamodel.Constraint{{StructName: "T", Name: "ck", Type: "CHECK", Table: "t", CheckExpression: notB, NotEnforced: true}},
+		}, current: &catalog.Database{Tables: []catalog.Table{heldLevel("t")},
+			Constraints: []catalog.Constraint{{Name: "ck", TableName: "t", Type: "CHECK", CheckClause: &notB, NotEnforced: true}}},
+			want: []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, `ALTER TABLE "t" DROP CONSTRAINT "ck";`, convertLevel,
+				`ALTER TABLE "t" ADD CONSTRAINT "ck" CHECK ((l <> 'b'::level)) NOT ENFORCED;`, dropLevel}},
 		{name: "a check that changes comes back as declared", desired: &schemamodel.Database{
 			Enums: declaredLevel([]string{"a", "b"}).Enums, Tables: declaredLevel(nil).Tables, Fields: declaredLevel(nil).Fields,
 			Constraints: []schemamodel.Constraint{{StructName: "T", Name: "ck", Type: "CHECK", Table: "t", CheckExpression: notB}},

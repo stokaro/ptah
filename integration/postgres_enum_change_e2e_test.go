@@ -109,6 +109,10 @@ func TestSchemaApplyConvertsWhatUsesAnEnumThatLosesAValueE2E(t *testing.T) {
 			want:  "CREATE TABLE t (id int PRIMARY KEY, s st, CONSTRAINT own CHECK (s <> 'b')); ALTER TABLE t ADD CONSTRAINT late CHECK (s <> 'a') NOT VALID;",
 			query: "SELECT conname || ' ' || pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 't'::regclass AND contype = 'c' ORDER BY 1",
 			fact:  []string{"late CHECK ((s <> 'a'::st)) NOT VALID", "own CHECK ((s <> 'b'::st)) NO INHERIT"}},
+		{name: "a check that is not enforced",
+			held:  "CREATE TABLE t (id int PRIMARY KEY, s st, CONSTRAINT ck CHECK (s <> 'a') NOT ENFORCED); INSERT INTO t VALUES (1, 'a');",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st, CONSTRAINT ck CHECK (s <> 'a') NOT ENFORCED);",
+			query: "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck'", fact: []string{"CHECK ((s <> 'a'::st)) NOT ENFORCED"}},
 		{name: "a routine the plan drops, beside an overload it keeps",
 			held: "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION f(x st) RETURNS int LANGUAGE sql AS 'SELECT 1'; CREATE PROCEDURE p(x st[]) LANGUAGE sql AS 'SELECT 1'; " +
 				"CREATE FUNCTION f(x text) RETURNS int LANGUAGE sql AS 'SELECT 1';",
