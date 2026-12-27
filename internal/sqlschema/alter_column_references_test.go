@@ -30,6 +30,8 @@ func TestColumnChangeRefusesReferencesItCannotRewrite(t *testing.T) {
 			"CREATE TABLE t (a int, b int); CREATE VIEW v AS SELECT t.* FROM t; ALTER TABLE t DROP COLUMN b;", "view v"},
 		{"view CTE star", platform.Postgres,
 			"CREATE TABLE t (a int, b int); CREATE VIEW v AS WITH q AS (SELECT * FROM t) SELECT q.a FROM q; ALTER TABLE t DROP COLUMN b;", "view v"},
+		{"view TABLE projection", platform.Postgres,
+			"CREATE TABLE t (a int, b int); CREATE VIEW v AS TABLE t; ALTER TABLE t DROP COLUMN b;", "view v"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

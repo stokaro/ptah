@@ -190,6 +190,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			GeneratedKeyIsColumnFlag:       true,
 			KeyOwnsNotNull:                 true,
 			RoutineNamesFold:               true,
+			SharedObjectNamespace:          descriptor.ObjectNamespace{Tables: true, Views: true},
 			ArgumentModeAfterName:          true,
 			MapsDeclaredTypes:              true,
 			SequenceStartIsNextValue:       true,

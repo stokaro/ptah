@@ -1051,9 +1051,7 @@ func (t alterTarget) removeNamedConstraint(name, kind string) bool {
 	for _, database := range t.databases {
 		before := len(database.Constraints) + len(database.Indexes)
 		database.Constraints = slices.DeleteFunc(database.Constraints, func(constraint schemamodel.Constraint) bool {
-			matches := constraint.Name == name || kind == "UNIQUE" && t.ownsUniqueConstraint(constraint, name)
-			if constraint.StructName != t.structName || !matches ||
-				(kind != "" && !strings.EqualFold(constraint.Type, kind)) {
+			if !t.matchesNamedConstraint(constraint, name, kind) {
 				return false
 			}
 			if constraint.Type == "UNIQUE" {
@@ -1087,6 +1085,11 @@ func (t alterTarget) removeNamedConstraint(name, kind string) bool {
 		}
 	}
 	return false
+}
+
+func (t alterTarget) matchesNamedConstraint(constraint schemamodel.Constraint, name, kind string) bool {
+	return constraint.StructName == t.structName && (kind == "" || strings.EqualFold(constraint.Type, kind)) &&
+		(constraint.Name == name || kind == "UNIQUE" && t.ownsUniqueConstraint(constraint, name))
 }
 
 // applyValidateConstraint validates a CHECK or foreign key the schema declares

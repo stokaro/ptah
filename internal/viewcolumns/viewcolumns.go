@@ -76,6 +76,9 @@ func ProjectsWildcard(body, dialect string) bool {
 		return false
 	}
 	for i, start := range tokens {
+		if start.is("TABLE") && (i == 0 || tableQueryBoundary(tokens[i-1])) {
+			return true
+		}
 		if !start.is("SELECT") {
 			continue
 		}
@@ -89,6 +92,13 @@ func ProjectsWildcard(body, dialect string) bool {
 		}
 	}
 	return false
+}
+
+func tableQueryBoundary(token listToken) bool {
+	if token.MatchOperatorValue("(") || token.MatchOperatorValue(")") {
+		return true
+	}
+	return token.word() && slices.Contains([]string{"UNION", "INTERSECT", "EXCEPT", "ALL", "DISTINCT"}, strings.ToUpper(token.Value))
 }
 
 func withAliases(body, dialect string, names []string, spell func(selectItem, int, string) string) (string, error) {

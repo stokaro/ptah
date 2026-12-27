@@ -394,7 +394,6 @@ func TestOrdinaryClickHouseReadRecordsUnsupportedLiveTables(t *testing.T) {
 	_, err = schemadiff.CompareWithDatabaseInfo(t.Context(), desired, schema,
 		catalog.ServerInfo{Schema: "analytics", Dialect: "clickhouse", Capabilities: capability.ForDialect("clickhouse"), IdentifierSemantics: semantics}, nil, runtime)
 	c.Assert(err, qt.ErrorMatches, ".*table.*k.*Kafka.*")
-
 }
 
 // A real read can keep the view for comparison but cannot reproduce a query
