@@ -42,7 +42,6 @@ func TestRender_RoutineAttributesRoundTrip(t *testing.T) {
 			c.Assert(function.Settings, qt.DeepEquals, []string{"app.tenant='x'", "search_path='pg_catalog', 'pg_temp'"})
 		})
 	}
-
 }
 
 // TestRender_RoutineSettingsWriteTheCatalogSpelling pins the document a routine

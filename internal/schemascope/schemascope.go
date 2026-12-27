@@ -507,9 +507,7 @@ func filterDependencies(in map[string][]string, keptTables relations) map[string
 		if !keptTables.holds(table) {
 			continue
 		}
-		out[table] = keep(deps, func(dep string) bool {
-			return keptTables.holds(dep)
-		})
+		out[table] = keep(deps, keptTables.holds)
 	}
 	return out
 }
