@@ -1888,7 +1888,6 @@ func registerRollbackSafety(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.pgDumpTo, pgDumpToFlag, "", "Directory where pg_dump writes a custom-format backup before rolling back migrations")
 	flags.StringVar(&opts.mySQLDumpTo, mySQLDumpToFlag, "", "Directory where mysqldump writes a SQL backup before rolling back migrations")
 	flags.StringVar(&opts.webhook, webhookFlag, "", "Webhook URL to POST migration metadata before rolling back migrations; must return HTTP 200")
-
 }
 
 func resolveRollbackSafety(cmd *cobra.Command, opts *options, projectCfg projectconfig.Config) error {
@@ -1912,18 +1911,18 @@ func resolveRollbackSafety(cmd *cobra.Command, opts *options, projectCfg project
 	return nil
 }
 
-func (resolved options) rollbackHooks(dbURL, dialect string, keyed bool) preflight.Options {
+func (o options) rollbackHooks(dbURL, dialect string, keyed bool) preflight.Options {
 	return preflight.Options{
 		Direction:          preflight.DirectionDown,
 		DatabaseURL:        dbURL,
 		DisplayDatabaseURL: dburldisplay.Format(dbURL),
 		Dialect:            dialect,
 		KeyedByPosition:    keyed,
-		Command:            resolved.preDownHook,
-		CommandOrigin:      resolved.preDownHookOrigin,
-		PostgresDumpDir:    resolved.pgDumpTo,
-		MySQLDumpDir:       resolved.mySQLDumpTo,
-		WebhookURL:         resolved.webhook,
+		Command:            o.preDownHook,
+		CommandOrigin:      o.preDownHookOrigin,
+		PostgresDumpDir:    o.pgDumpTo,
+		MySQLDumpDir:       o.mySQLDumpTo,
+		WebhookURL:         o.webhook,
 	}
 }
 
