@@ -1252,15 +1252,8 @@ func (r *Reader) readViews(ctx context.Context, dbName, dialect string, columns 
 			read.views = append(read.views, view)
 			continue
 		}
-		output := columns[view.Name]
-		names := make([]string, len(output))
-		for i, column := range output {
-			names[i] = column.Name
-		}
-		if named, err := viewcolumns.WithCatalogNames(view.Body, dialect, names); err != nil {
+		if view.Body, err = namedViewQuery(view.Body, dialect, columns[view.Name]); err != nil {
 			read.unnamed = append(read.unnamed, viewcolumns.Unnamed("", view.Name, err))
-		} else {
-			view.Body = named
 		}
 		read.views = append(read.views, view)
 	}
@@ -1268,6 +1261,26 @@ func (r *Reader) readViews(ctx context.Context, dbName, dialect string, columns 
 		return viewRead{}, err
 	}
 	return read, nil
+}
+
+// namedViewQuery is query, the one the server stores for a view, with the names
+// of the view's columns in it. MySQL keeps the names of a column list beside
+// the query. MariaDB 11.8.9 writes them into it, `(select id AS n from t) union
+// ...` for a view v (n), and ignores the list where the query takes no name. An
+// error says why a name cannot be written, and query then comes back as stored.
+func namedViewQuery(query, dialect string, columns []catalog.Column) (string, error) {
+	if dialect == platform.MariaDB {
+		return query, nil
+	}
+	names := make([]string, len(columns))
+	for i, column := range columns {
+		names[i] = column.Name
+	}
+	named, err := viewcolumns.WithCatalogNames(query, dialect, names)
+	if err != nil {
+		return query, err
+	}
+	return named, nil
 }
 
 // routineRead is what [Reader.readFunctions] finds.
