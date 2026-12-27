@@ -779,13 +779,13 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 	})
 }
 
-func (opts atlasSchemaApplyOptions) simulation(statements []string) atlasschema.SimulateOptions {
+func (o atlasSchemaApplyOptions) simulation(statements []string) atlasschema.SimulateOptions {
 	return atlasschema.SimulateOptions{
-		DevURL:              opts.devURL,
-		TargetURL:           opts.url,
-		DesiredURLs:         opts.toURLs,
+		DevURL:              o.devURL,
+		TargetURL:           o.url,
+		DesiredURLs:         o.toURLs,
 		Statements:          statements,
-		DevServerDisposable: opts.devServerDisposable,
+		DevServerDisposable: o.devServerDisposable,
 	}
 }
 
