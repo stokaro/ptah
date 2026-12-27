@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"ptah.run/internal/fsnapshot"
+	"ptah.run/internal/projectedvolume"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -34,7 +35,11 @@ var metadataFiles = map[string]struct{}{
 // community binary refuses (stokaro/ptah#991). Narrowing this to entry.Type()
 // would reopen it.
 func Capture(fsys fs.FS) (fsnapshot.Snapshot, error) {
-	snapshot, err := fsnapshot.CaptureMatching(fsys, func(name string, _ fs.DirEntry) bool {
+	visible, err := projectedvolume.Visible(fsys)
+	if err != nil {
+		return fsnapshot.Snapshot{}, fmt.Errorf("capture migration directory: %w", err)
+	}
+	snapshot, err := fsnapshot.CaptureMatching(visible, func(name string, _ fs.DirEntry) bool {
 		return Covers(name)
 	})
 	if err != nil {

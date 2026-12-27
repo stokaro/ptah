@@ -318,11 +318,13 @@ pre-v1 compatibility is not owed.
 
 `core/manageddata.LoadRowValues` reads a managed-data YAML file while retaining
 scalar spelling and tags in `schemamodel.ManagedRow`. `LoadRows` reads resolved Go
-values for row comparison. Both bound the read by their `rootDir` argument and
-refuse a file outside it with `ErrOutsideRoot`, because a declaration's path is
-data. `ResolveRows` resolves carried declarations without opening a file. The schema model owns the data types; this parser package owns
-YAML interpretation and source-file access. Captured schema contracts therefore
-do not import a parser to carry a declaration.
+values for row comparison. Both accept one YAML document and bound the read
+by their `rootDir` argument. A file outside it returns `ErrOutsideRoot`.
+`ResolveRows` resolves carried declarations without opening a file. It and
+`LoadRows` refuse unquoted numbers whose SQL spelling would change. The schema
+model owns the data types. The parser package owns YAML interpretation and
+source-file access. Captured schema contracts can carry rows without importing
+the YAML parser.
 
 `core/annotation` is the contract between the Go annotation frontend,
 `core/goschema`, and the feature owners. `Attribute.AllowEmpty` lets a required

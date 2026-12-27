@@ -132,15 +132,15 @@ func TestReadTableRows_BinaryColumnKeepsItsBytes(t *testing.T) {
 	conn, err := dbschema.ConnectToDatabase(ctx, "sqlite:///:memory:")
 	c.Assert(err, qt.IsNil)
 	t.Cleanup(func() { dbschema.CloseAndWarn(conn) })
-	_, err = conn.ExecContext(ctx, "CREATE TABLE payloads (code TEXT PRIMARY KEY, payload BLOB NOT NULL)")
+	_, err = conn.ExecContext(ctx, "CREATE TABLE payloads (code TEXT PRIMARY KEY, payload BLOB NOT NULL, document JSONB, value UUID)")
 	c.Assert(err, qt.IsNil)
-	_, err = conn.ExecContext(ctx, "INSERT INTO payloads (code, payload) VALUES ('alpha', X'5cff41')")
+	_, err = conn.ExecContext(ctx, "INSERT INTO payloads VALUES ('alpha', X'5cff41', X'0001', 'plain')")
 	c.Assert(err, qt.IsNil)
 
-	rows, err := dbschema.ReadTableRows(ctx, conn, "", "payloads", []string{"code", "payload"})
+	rows, err := dbschema.ReadTableRows(ctx, conn, "", "payloads", []string{"code", "payload", "document", "value"})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(rows, qt.DeepEquals, []map[string]any{
-		{"code": "alpha", "payload": []byte{0x5c, 0xff, 0x41}},
+		{"code": "alpha", "payload": []byte{0x5c, 0xff, 0x41}, "document": []byte{0, 1}, "value": "plain"},
 	})
 }

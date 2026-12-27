@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/url"
 	"os"
@@ -33,6 +34,7 @@ import (
 	"ptah.run/internal/featureselect"
 	"ptah.run/internal/fileurl"
 	"ptah.run/internal/pathguard"
+	"ptah.run/internal/projectedvolume"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/schemamerge"
 	"ptah.run/internal/schemaprep"
@@ -786,7 +788,7 @@ func loadSchemaDir(ctx context.Context, dir string, opts Options) (*schemamodel.
 	}
 	if format == schemaDirFormatSQL && readsAsLoad(opts) {
 		var script sqlScript
-		if err := script.addDir(dir, names); err != nil {
+		if err := script.addDir(names); err != nil {
 			return nil, err
 		}
 		return script.read(ctx, opts)
@@ -796,7 +798,7 @@ func loadSchemaDir(ctx context.Context, dir string, opts Options) (*schemamodel.
 	document := sqlschema.NewDocument(merged)
 	var settings []atlashcl.TableSetting
 	opts.deferTableSettings = func(setting atlashcl.TableSetting) { settings = append(settings, setting) }
-	if err := readSchemaDirInto(ctx, dir, names, format, opts, merged, document); err != nil {
+	if err := readSchemaDirInto(ctx, names, format, opts, merged, document); err != nil {
 		return nil, err
 	}
 	if err := atlashcl.AttachTableSettings(merged, settings); err != nil {
@@ -811,16 +813,16 @@ func loadSchemaDir(ctx context.Context, dir string, opts Options) (*schemamodel.
 // load read before it. The directory's own files are checked against each
 // other by its ledger; see schemadir_order.go.
 func readSchemaDirInto(ctx context.Context,
-	dir string, names []string, format schemaDirFormat, opts Options,
+	files []schemaDirFile, format schemaDirFormat, opts Options,
 	merged *schemamodel.Database, document *sqlschema.Document,
 ) error {
 	ledger := newDirDeclarations(opts.Dialect, opts.NameFolding)
-	for _, name := range names {
-		db, statements, err := loadSchemaDirEntry(ctx, filepath.Join(dir, name), opts, document)
+	for _, file := range files {
+		db, statements, err := loadSchemaDirEntry(ctx, file.path, opts, document)
 		if err != nil {
 			return err
 		}
-		if err := ledger.admit(name, fileDeclarations(name, db, statements, format)); err != nil {
+		if err := ledger.admit(file.name, fileDeclarations(file.name, db, statements, format)); err != nil {
 			return err
 		}
 		if err := schemamerge.Append(merged, db); err != nil {
@@ -832,20 +834,20 @@ func readSchemaDirInto(ctx context.Context,
 
 // schemaDirFiles returns the files of a schema directory in the order they are
 // read, and their format, refusing a directory [loadSchemaDir] does not read.
-func schemaDirFiles(dir string) ([]string, schemaDirFormat, error) {
-	if _, err := os.Stat(filepath.Join(dir, atlasSumFileName)); err == nil {
+func schemaDirFiles(dir string) ([]schemaDirFile, schemaDirFormat, error) {
+	listing, err := listSchemaDir(dir)
+	if err != nil {
+		return nil, 0, err
+	}
+	if listing.hasAtlasSum {
 		return nil, 0, fmt.Errorf(
 			"%q is a migration directory (it contains %s), not a schema directory",
 			filepath.Base(dir), atlasSumFileName,
 		)
 	}
-	listing, err := listSchemaDir(dir)
-	if err != nil {
-		return nil, 0, err
-	}
 	sqlNames, hclNames, subdirNames := listing.sql, listing.hcl, listing.subdirs
 	if len(sqlNames) > 0 && len(hclNames) > 0 {
-		return nil, 0, fmt.Errorf("ambiguous schema: both SQL and HCL files found: %q, %q", sqlNames[0], hclNames[0])
+		return nil, 0, fmt.Errorf("ambiguous schema: both SQL and HCL files found: %q, %q", sqlNames[0].name, hclNames[0].name)
 	}
 	names := sqlNames
 	format := schemaDirFormatSQL
@@ -862,33 +864,47 @@ func schemaDirFiles(dir string) ([]string, schemaDirFormat, error) {
 	return names, format, nil
 }
 
+// schemaDirFile records the public name and the filesystem path to read.
+type schemaDirFile struct {
+	name string
+	path string
+}
+
 // schemaDirListing is a schema directory's entries, split the way
 // [loadSchemaDir] reads them. Each list is in filename order, which is the
 // order the files are merged in.
 type schemaDirListing struct {
-	sql     []string
-	hcl     []string
-	subdirs []string
+	sql         []schemaDirFile
+	hcl         []schemaDirFile
+	subdirs     []string
+	hasAtlasSum bool
 }
 
 // listSchemaDir reads dir and sorts its entries into [schemaDirListing]. A
 // file with any other extension is left out.
 func listSchemaDir(dir string) (schemaDirListing, error) {
-	entries, err := os.ReadDir(dir)
+	visible, err := projectedvolume.Visible(os.DirFS(dir))
 	if err != nil {
 		return schemaDirListing{}, fmt.Errorf("read schema directory: %w", err)
 	}
-	var listing schemaDirListing
+	entries, err := fs.ReadDir(visible, ".")
+	if err != nil {
+		return schemaDirListing{}, fmt.Errorf("read schema directory: %w", err)
+	}
+	_, sumErr := fs.Stat(visible, atlasSumFileName)
+	listing := schemaDirListing{hasAtlasSum: sumErr == nil}
 	for _, entry := range entries {
 		if entry.IsDir() {
 			listing.subdirs = append(listing.subdirs, entry.Name())
 			continue
 		}
-		switch strings.ToLower(filepath.Ext(entry.Name())) {
+		name := entry.Name()
+		file := schemaDirFile{name: name, path: filepath.Join(dir, filepath.FromSlash(projectedvolume.SourcePath(visible, name)))}
+		switch strings.ToLower(filepath.Ext(name)) {
 		case dirSQLExtension:
-			listing.sql = append(listing.sql, entry.Name())
+			listing.sql = append(listing.sql, file)
 		case dirHCLExtension:
-			listing.hcl = append(listing.hcl, entry.Name())
+			listing.hcl = append(listing.hcl, file)
 		}
 	}
 	return listing, nil
@@ -904,14 +920,11 @@ func listSchemaDir(dir string) (schemaDirListing, error) {
 // that cannot be read answers false; the loader refuses each of those itself
 // when it is reached.
 func IsHCLSchemaDir(dir string) bool {
-	if _, err := os.Stat(filepath.Join(dir, atlasSumFileName)); err == nil {
-		return false
-	}
 	listing, err := listSchemaDir(dir)
 	if err != nil {
 		return false
 	}
-	return len(listing.hcl) > 0 && len(listing.sql) == 0
+	return !listing.hasAtlasSum && len(listing.hcl) > 0 && len(listing.sql) == 0
 }
 
 // atlasSumFileName is the marker that makes a directory a migration directory
@@ -1041,7 +1054,7 @@ func loadSourceInto(ctx context.Context, source Source, opts Options, merged *sc
 			return err
 		}
 		if format == schemaDirFormatSQL {
-			return readSchemaDirInto(ctx, resolved, names, format, opts, merged, document)
+			return readSchemaDirInto(ctx, names, format, opts, merged, document)
 		}
 	}
 	if !isDir && strings.EqualFold(filepath.Ext(resolved), dirSQLExtension) {
