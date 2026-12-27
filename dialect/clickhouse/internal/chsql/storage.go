@@ -42,7 +42,7 @@ func Changed(a, b *chschema.ObservedTable) []Clause {
 		{OrderBy, SameKey(a.OrderBy, b.OrderBy)},
 		{SampleBy, SameExpression(a.SampleBy, b.SampleBy)},
 		{TTL, SameTTL(a.TTL, b.TTL)},
-		{Settings, sameSettings(a.Settings, b.Settings)},
+		{Settings, sameSettings(a.Settings, b.Settings) || onlyUnprintedSettings(a, b)},
 	} {
 		if !clause.same {
 			changed = append(changed, clause.name)

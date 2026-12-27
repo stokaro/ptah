@@ -60,7 +60,7 @@ func scopedViewQuery(plain, materialized string) dbtest.QueryHandler {
 		if err == nil && strings.Contains(query, "engine = 'View'") {
 			result.Rows[0][1] = plain
 		}
-		if err == nil && strings.Contains(query, "engine = 'MaterializedView'") && !strings.Contains(query, "engine LIKE '%MergeTree'") {
+		if err == nil && strings.Contains(query, "engine = 'MaterializedView'") && !strings.Contains(query, "engine_full, partition_key") {
 			result.Rows[0][1] = materialized
 		}
 		return result, err

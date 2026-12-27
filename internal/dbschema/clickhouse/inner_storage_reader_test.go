@@ -41,7 +41,7 @@ func storageReaderQuery(storage []catalogRow, tables []string) dbtest.QueryHandl
 		switch {
 		case strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil"):
 			return storageQuery("analytics", storage...).result, nil
-		case strings.Contains(query, "engine LIKE '%MergeTree'"):
+		case strings.Contains(query, "engine_full, partition_key"):
 			rows := make([][]driver.Value, 0, len(tables))
 			for _, table := range tables {
 				rows = append(rows, []driver.Value{

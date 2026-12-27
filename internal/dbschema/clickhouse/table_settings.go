@@ -15,6 +15,7 @@ import (
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chengine"
 	"ptah.run/internal/chkey"
+	"ptah.run/internal/chsecret"
 )
 
 // serverDefaults reads the server facts the observation of a table or of a
@@ -46,7 +47,8 @@ type tableName struct {
 // A table of a Replicated engine also records the server's replica defaults
 // ([chschema.ReplicaDefaults]), which a declaration of the bare engine takes.
 func observedTableSettings(name tableName, engineFull, sortingKey, primaryKey, partitionKey, samplingKey string, types map[string]string, server serverDefaults) (schemaext.Facets, error) {
-	clauses := chengine.Stored(engineFull)
+	// 24.10 prints a password that 26.12 hides, as in Redis('h:1', 0, 'pw').
+	clauses := chengine.Stored(chsecret.Hide(engineFull))
 	settings := clauses.Settings
 	if chresolve.IsMergeTree(clauses.Engine) && chkey.DependsOnServerNullableKey(settings, sortingKey, types) {
 		on, err := server.nullableKey()

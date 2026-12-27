@@ -3,12 +3,15 @@ package chsecret
 import (
 	"cmp"
 	"slices"
+	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	semantic "ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
 )
 
@@ -16,7 +19,7 @@ import (
 // server hides in its definitions filled in from the definitions desired
 // states for the same objects ([Reveal]): the query of a view and of a
 // materialized view, the default and the computed expression of a column, and
-// the condition of a CHECK. It returns held for every other dialect and where
+// the engine and the settings of a table, and the condition of a CHECK. It returns held for every other dialect and where
 // nothing is hidden, and never changes the read it is given.
 //
 // Compared as the server prints it, a view with a password in its query differs
@@ -43,6 +46,7 @@ func RevealIn(dialect string, desired *schemamodel.Database, held *catalog.Datab
 	revealed.Tables = slices.Clone(held.Tables)
 	for i := range revealed.Tables {
 		table := &revealed.Tables[i]
+		table.Facets = revealEngine(table.Facets, stated.engines[builder.TableParts(table.Schema, table.Name).Key()])
 		table.Columns = slices.Clone(table.Columns)
 		for j := range table.Columns {
 			column := &table.Columns[j]
@@ -76,13 +80,29 @@ func HiddenIn(read *catalog.Database) []string {
 	for _, table := range read.Tables {
 		if slices.ContainsFunc(table.Columns, func(column catalog.Column) bool {
 			return hidesPointer(column.ColumnDefault) || hidesPointer(column.GeneratedExpression)
-		}) || slices.ContainsFunc(read.Constraints, func(constraint catalog.Constraint) bool {
+		}) || engineHides(table.Facets) || slices.ContainsFunc(read.Constraints, func(constraint catalog.Constraint) bool {
 			return constraint.Schema == table.Schema && constraint.TableName == table.Name && hidesPointer(constraint.CheckClause)
 		}) {
 			names = append(names, "table "+catalog.QualifyTableName(table.Schema, table.Name))
 		}
 	}
 	return names
+}
+
+// engine is what a declaration writes for the engine and the settings of a
+// table.
+type engine struct{ name, settings string }
+
+// statedEngine is the engine table declares: in its typed settings, in the
+// platform settings of a source that has no types for them, or as the common
+// attribute.
+func statedEngine(table schemamodel.Table) engine {
+	overrides := table.Overrides[platform.ClickHouse]
+	stated := engine{name: cmp.Or(overrides["engine"], table.Engine), settings: overrides["settings"]}
+	if storage, found, err := schemaext.FacetAs[*chschema.DesiredTable](table.Facets, chschema.TableKind); err == nil && found {
+		stated = engine{name: cmp.Or(storage.Engine.Value, stated.name), settings: cmp.Or(storage.Settings.Value, stated.settings)}
+	}
+	return stated
 }
 
 type checkKey struct {
@@ -94,11 +114,13 @@ type checkKey struct {
 type definitions struct {
 	views, columns map[objectidentity.Key]string
 	checks         map[checkKey]string
+	engines        map[objectidentity.Key]engine
 }
 
 func statedDefinitions(desired *schemamodel.Database, builder objectidentity.Builder) definitions {
 	stated := definitions{
 		views: make(map[objectidentity.Key]string), columns: make(map[objectidentity.Key]string), checks: make(map[checkKey]string),
+		engines: make(map[objectidentity.Key]engine),
 	}
 	for _, view := range desired.Views {
 		stated.views[builder.SchemaScoped(objectidentity.KindView, view.Name).Key()] = view.Body
@@ -108,6 +130,7 @@ func statedDefinitions(desired *schemamodel.Database, builder objectidentity.Bui
 	}
 	for _, table := range desired.Tables {
 		key := builder.TableParts(table.Schema, table.Name).Key()
+		stated.engines[key] = statedEngine(table)
 		for _, field := range schemamodel.StructFields(desired.EmbeddedFields, desired.Fields, table.StructName) {
 			stated.columns[builder.ColumnParts(table.Schema, table.Name, field.Name).Key()] = cmp.Or(field.GeneratedExpression, field.DefaultExpr)
 			if field.Check != "" {
@@ -132,3 +155,26 @@ func revealPointer(held *string, declared string) *string {
 }
 
 func hidesPointer(text *string) bool { return text != nil && Hides(*text) }
+
+// engineHides reports whether the engine or a setting of a table, as facets
+// observes them, has a hidden secret.
+func engineHides(facets schemaext.Facets) bool {
+	storage, found, err := schemaext.FacetAs[*chschema.ObservedTable](facets, chschema.TableKind)
+	return err == nil && found && strings.Contains(storage.Engine+storage.Settings, Hidden)
+}
+
+// revealEngine is facets with the hidden secrets of the table's engine and
+// settings filled in from declared.
+func revealEngine(facets schemaext.Facets, declared engine) schemaext.Facets {
+	storage, found, err := schemaext.FacetAs[*chschema.ObservedTable](facets, chschema.TableKind)
+	if err != nil || !found || !engineHides(facets) {
+		return facets
+	}
+	storage.Engine = Reveal(storage.Engine, declared.name)
+	storage.Settings = revealSettings(storage.Settings, declared.settings)
+	revealed, err := facets.Replace(storage)
+	if err != nil {
+		return facets
+	}
+	return revealed
+}

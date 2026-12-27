@@ -56,6 +56,34 @@ func Reveal(held, declared string) string {
 	return apply(held, edits)
 }
 
+// revealSettings is held, the settings of a table as the catalog returns them,
+// with each hidden value replaced by the one declared gives the same setting:
+// kafka_sasl_password = '[HIDDEN]' takes the password of the declaration. A
+// setting declared leaves out stays hidden.
+func revealSettings(held, declared string) string {
+	have, want := settingValues(held), settingValues(declared)
+	var edits []edit
+	for name, hidden := range have {
+		if stated, found := want[name]; found && strings.Contains(hidden.Value, Hidden) && fits(hidden.Value, stated.Value) {
+			edits = append(edits, edit{start: hidden.Start, end: hidden.End, text: stated.Value})
+		}
+	}
+	return apply(held, edits)
+}
+
+// settingValues returns the string each setting of list has, by its name.
+func settingValues(list string) map[string]lexer.Token {
+	tokens := chengine.Tokens(list)
+	values := make(map[string]lexer.Token)
+	for index, token := range tokens {
+		name, ok := identifier(token)
+		if ok && next(tokens, index, "=") && index+2 < len(tokens) && tokens[index+2].Type == lexer.TokenString {
+			values[name] = tokens[index+2]
+		}
+	}
+	return values
+}
+
 // WithStandIns returns query, a query as the catalog returns it, in a form that
 // can be asked for its columns: the hidden arguments of an encryption are
 // replaced by values of their type, which are not constant, so the server

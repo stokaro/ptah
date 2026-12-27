@@ -17,6 +17,7 @@ import (
 	"ptah.run/core/schemapreparation"
 	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/dialect/clickhouse/internal/chsql"
 	"ptah.run/internal/chkey"
 	"ptah.run/internal/schemaprep"
 )
@@ -52,7 +53,7 @@ func (Service) PrepareTables(ctx context.Context, request schemapreparation.Requ
 		if err := schemaprep.RefuseGroupedTupleColumns(request.Target, request.Tables[i].Desired.Table.Name, request.Tables[i].Desired.Fields); err != nil {
 			return schemapreparation.Result{}, err
 		}
-		if err := prepareTable(&request.Tables[i]); err != nil {
+		if err := prepareTable(&request.Tables[i], request.Identifiers.DefaultSchema); err != nil {
 			return schemapreparation.Result{}, err
 		}
 		if err := prepareIndexes(&request.Tables[i], request.Identifiers); err != nil {
@@ -84,7 +85,7 @@ func untypedKey(declaration schemacapture.TableDeclaration) (orderBy, primaryKey
 	return orderBy, primaryKey, settings
 }
 
-func prepareTable(table *schemapreparation.Table) error {
+func prepareTable(table *schemapreparation.Table, database string) error {
 	names := make([]string, 0, len(table.Desired.Fields))
 	for _, field := range table.Desired.Fields {
 		names = append(names, field.Name)
@@ -113,6 +114,11 @@ func prepareTable(table *schemapreparation.Table) error {
 		})
 		if err != nil {
 			return err
+		}
+		// A table the server holds has the name of its database in place of the
+		// call. A new table keeps the call, so the plan names no database.
+		if table.CurrentKnowledge.State != schemaext.Absent {
+			resolved.Prepared.Engine.Value = chsql.WithDatabase(resolved.Prepared.Engine.Value, database)
 		}
 		facets, err := schemaext.NewFacets(&resolved.Prepared)
 		if err != nil {

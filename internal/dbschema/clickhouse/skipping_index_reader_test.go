@@ -24,7 +24,7 @@ import (
 
 func parameterizedIndexQuery(indexType string, granularity uint64) dbtest.QueryHandler {
 	return func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
-		if strings.Contains(query, "engine LIKE '%MergeTree'") {
+		if strings.Contains(query, "engine_full, partition_key") {
 			return settingsReaderQuery("MergeTree ORDER BY id")(query, args)
 		}
 		if !strings.Contains(query, "FROM system.data_skipping_indices") {
@@ -48,7 +48,7 @@ var errNoFullType = errors.New("missing columns: 'type_full'")
 // withoutFullTypeQuery answers like a server without the type_full column.
 func withoutFullTypeQuery(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
 	switch {
-	case strings.Contains(query, "engine LIKE '%MergeTree'"):
+	case strings.Contains(query, "engine_full, partition_key"):
 		return settingsReaderQuery("MergeTree ORDER BY id")(query, args)
 	case strings.Contains(query, "FROM system.data_skipping_indices") && strings.Contains(query, "type_full"):
 		return dbtest.QueryResult{}, errNoFullType

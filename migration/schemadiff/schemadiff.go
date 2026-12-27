@@ -193,6 +193,7 @@ func compareReportingUndecidedAdditions(
 	// takes the ones the database holds, before anything reads the
 	// declaration.
 	desired = compare.HeldMaterializedViewOptions(desired, database, identifierSemantics)
+	database, keptTables := compare.WithoutKeptTables(desired, database, opts.Dialect, identifierSemantics)
 	// A table whose drop the selection blocks leaves the comparison with all
 	// its parts before anything pairs them: the table preparation, the owned
 	// features and every comparator below see the database without it.
@@ -262,7 +263,7 @@ func compareReportingUndecidedAdditions(
 		return nil, Diagnostics{}, err
 	}
 	diff.SkippedFeatures = featureResult.Skipped
-	diff.UnmanagedFeatures = featureResult.Unmanaged
+	diff.UnmanagedFeatures = slices.Concat(keptTables, featureResult.Unmanaged)
 	diff.FeatureCounts = featureResult.Counts
 	compare.RebuiltTypeColumns(database, diff, opts.Dialect, identifierSemantics)
 

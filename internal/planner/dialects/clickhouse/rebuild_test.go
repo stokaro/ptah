@@ -797,7 +797,7 @@ func TestRebuild_EngineThatKeepsTheRowsElsewhere(t *testing.T) {
 		{
 			name:   "the declaration writes the rows to another server",
 			change: func(f *rebuildFixture) { f.after.Engine.Value = "MySQL('db:3306', 'app', 'events', 'u', 'p')" },
-			engine: `MySQL\('db:3306', 'app', 'events', 'u', 'p'\)`,
+			engine: `MySQL\('db:3306', 'app', 'events', 'u', '\[HIDDEN\]'\)`,
 		},
 		{
 			name: "the table reads its rows from another server",
@@ -827,6 +827,85 @@ func TestRebuild_EngineThatKeepsTheRowsElsewhere(t *testing.T) {
 			})
 		}
 	}
+}
+
+// ClickHouse changes the columns of a table with ALTER TABLE on some engines
+// alone. On another one, a plan that adds, drops or modifies a column is refused
+// by the names of the table, the columns and the engine, and a table that stores
+// its rows here is created again when asked.
+func TestRebuild_EngineThatTakesNoColumnChange(t *testing.T) {
+	addsColumn := func(f *rebuildFixture) {
+		f.fields = append(f.fields, schemamodel.Field{Name: "z", StructName: "Event", Type: "Int32"})
+	}
+	tests := []struct {
+		name, engine string
+		change       func(*rebuildFixture)
+		want         string
+	}{
+		{name: "an added column", engine: "Kafka('h', 't', 'g', 'CSV')", change: addsColumn, want: "z"},
+		{name: "a dropped column", engine: "URL('http://h/', 'CSV')", change: func(f *rebuildFixture) { f.fields = f.fields[:2] }, want: "ver"},
+		{name: "a modified column", engine: "Join(ANY, LEFT, id)", change: func(f *rebuildFixture) { f.fields[2].Type = "UInt64" }, want: "ver"},
+		{name: "two columns", engine: "Set", change: func(f *rebuildFixture) { addsColumn(f); f.fields[2].Type = "UInt64" }, want: "ver, z"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := onEngine(test.engine)
+			test.change(f)
+
+			statements, err := f.plan(c, allowRebuild())
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err.Error(), qt.Contains, "the columns of events change ("+test.want+"): ClickHouse has no ALTER TABLE that changes the columns of a table of the engine ")
+			c.Assert(statements, qt.IsNil)
+		})
+	}
+	t.Run("rows stored here", func(t *testing.T) {
+		c := qt.New(t)
+		f := onEngine("Log")
+		addsColumn(f)
+
+		statements, err := f.plan(c, allowRebuild())
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(statements, qt.Contains, "EXCHANGE TABLES `events` AND `ptah_rebuild_events`")
+	})
+}
+
+// The engines that take ALTER TABLE for a column get it, and every engine takes
+// a comment.
+func TestAlterColumns_OnAnEngineOutsideTheMergeTreeFamily(t *testing.T) {
+	for _, engine := range []string{"Distributed('c', 'db', 't')", "Buffer('db', 't', 1, 1, 1, 1, 1, 1, 1)", "Merge('db', '^t')", "Null", "Memory"} {
+		t.Run(engine, func(t *testing.T) {
+			c := qt.New(t)
+			f := onEngine(engine)
+			f.fields = append(f.fields, schemamodel.Field{Name: "z", StructName: "Event", Type: "Int32"})
+
+			statements, err := f.plan(c, allowRebuild())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(statements, qt.DeepEquals, []string{"ALTER TABLE `events` ADD COLUMN `z` Int32"})
+		})
+	}
+	t.Run("a comment on Kafka", func(t *testing.T) {
+		c := qt.New(t)
+		f := onEngine("Kafka('h', 't', 'g', 'CSV')")
+		f.fields[1].Comment = "the name"
+
+		statements, err := f.plan(c, allowRebuild())
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(statements, qt.DeepEquals, []string{"ALTER TABLE `events` COMMENT COLUMN `name` 'the name'"})
+	})
+}
+
+// onEngine is a fixture whose table is on engine, with no key.
+func onEngine(engine string) *rebuildFixture {
+	f := newRebuildFixture()
+	f.before = &chschema.ObservedTable{Engine: engine}
+	f.after = f.before.Desired()
+	f.current[0].IsPrimaryKey = false
+	return f
 }
 
 // Every engine that stores its rows here is rebuilt when asked.

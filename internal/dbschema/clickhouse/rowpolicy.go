@@ -48,10 +48,11 @@ import (
 // while one without it is refused system.row_policies (code 497).
 //
 // A policy on a relation the read does not hold as a table -- a view, a
-// materialized view, a dictionary, a table whose engine the read leaves out
-// such as Null or Distributed, or Ptah's own bookkeeping table -- has no table
-// in the description to be compared beside, and it is not a policy on a
-// dropped table either. It is recorded as unrepresentable, so the comparison
+// materialized view, a dictionary, or Ptah's own bookkeeping table -- has no
+// table in the description to be compared beside, and it is not a policy on a
+// dropped table either. A table a plan keeps where nothing declares it
+// ([catalog.Table.KeptUndeclared]), such as one on Null or Distributed, counts
+// as one of these. The policy is recorded as unrepresentable, so the comparison
 // keeps it and reports it rather than dropping it. Whether a relation of the
 // name exists is asked of system.tables, which lists dictionaries too, and
 // only when some policy's table is not one the read holds.

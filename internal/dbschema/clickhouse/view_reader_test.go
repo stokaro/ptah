@@ -40,7 +40,7 @@ func clickHouseViewReaderQuery(
 		return dbtest.QueryResult{
 			Columns: []string{"table", "name", "expr", "type_full", "granularity"},
 		}, nil
-	case strings.Contains(query, "engine LIKE '%MergeTree'"):
+	case strings.Contains(query, "engine_full, partition_key"):
 		return dbtest.QueryResult{Columns: []string{
 			"name", "comment", "sorting_key", "primary_key",
 			"engine_full", "partition_key", "sampling_key", "create_table_query",
@@ -126,7 +126,7 @@ func clickHouseMaterializedViewReaderFailureQuery(
 	args []driver.NamedValue,
 ) (dbtest.QueryResult, error) {
 	if strings.Contains(query, "engine = 'MaterializedView'") &&
-		!strings.Contains(query, "engine LIKE '%MergeTree'") &&
+		!strings.Contains(query, "engine_full, partition_key") &&
 		!strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil") {
 		return dbtest.QueryResult{}, fmt.Errorf("catalog unavailable")
 	}
@@ -224,7 +224,7 @@ func clickHouseRefreshableViewReaderQuery(
 	// that alone answered the TABLE read with a view's columns. It went
 	// unnoticed because the two column counts happened to agree; they stopped
 	// agreeing the moment the table read asked for one more (stokaro/ptah#2198).
-	case strings.Contains(query, "engine LIKE '%MergeTree'"):
+	case strings.Contains(query, "engine_full, partition_key"):
 		return clickHouseViewReaderQuery(query, args)
 	case strings.Contains(query, "FROM system.view_refreshes"):
 		return dbtest.QueryResult{
@@ -293,7 +293,7 @@ func matViewSubject(name string) objectidentity.ID {
 // REFRESH clause this reader cannot read.
 func unreadableRefreshQuery(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
 	switch {
-	case strings.Contains(query, "engine LIKE '%MergeTree'"):
+	case strings.Contains(query, "engine_full, partition_key"):
 		return clickHouseViewReaderQuery(query, args)
 	case strings.Contains(query, "FROM system.view_refreshes"):
 		return dbtest.QueryResult{Columns: []string{"view"}, Rows: [][]driver.Value{{"scheduled"}}}, nil

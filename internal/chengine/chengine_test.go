@@ -452,3 +452,36 @@ func TestIsEngine(t *testing.T) {
 		})
 	}
 }
+
+// TestEngineFacts pins the name of an engine as the server and a declaration
+// write it, whether its rows are on the server, and whether ALTER TABLE changes
+// its columns.
+func TestEngineFacts(t *testing.T) {
+	tests := []struct {
+		engine, name   string
+		stores, alters bool
+	}{
+		{engine: "MergeTree", name: "MergeTree", stores: true, alters: true},
+		{engine: "ReplicatedReplacingMergeTree('/p', '{replica}', ver)", name: "ReplicatedReplacingMergeTree", stores: true, alters: true},
+		{engine: "Memory", name: "Memory", stores: true, alters: true},
+		{engine: "Log", name: "Log", stores: true},
+		{engine: "tinylog", name: "tinylog", stores: true},
+		{engine: "StripeLog", name: "StripeLog", stores: true},
+		{engine: "`Null`", name: "Null", alters: true},
+		{engine: "Distributed('c', 'db', 't')", name: "Distributed", alters: true},
+		{engine: "Buffer ('db', 't')", name: "Buffer", alters: true},
+		{engine: "Merge('db', '^t')", name: "Merge", alters: true},
+		{engine: "Kafka", name: "Kafka"},
+		{engine: "Join(ANY, LEFT, id)", name: "Join"},
+		{engine: "EmbeddedRocksDB", name: "EmbeddedRocksDB"},
+		{engine: "", name: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.engine, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(chengine.Name(test.engine), qt.Equals, test.name)
+			c.Assert(chengine.StoresRows(test.engine), qt.Equals, test.stores)
+			c.Assert(chengine.AltersColumns(test.engine), qt.Equals, test.alters)
+		})
+	}
+}
