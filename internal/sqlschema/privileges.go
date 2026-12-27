@@ -189,7 +189,7 @@ func appendGrant(database *schemamodel.Database, node *ast.GrantPrivilegeNode, s
 // SELECT and TRIGGER and leaves ALTER, DROP and INDEX held, measured on MySQL
 // 8.4.13. The comparison matches it against whatever the database reports on
 // the object, so the list is never needed.
-func appendRevoke(database *schemamodel.Database, node *ast.RevokePrivilegeNode, sourcePlatform string) error {
+func appendRevoke(database, base *schemamodel.Database, node *ast.RevokePrivilegeNode, sourcePlatform string) error {
 	role, err := normalizeGrantee(sourcePlatform, node.Role)
 	if err != nil {
 		return err
@@ -210,11 +210,12 @@ func appendRevoke(database *schemamodel.Database, node *ast.RevokePrivilegeNode,
 			return err
 		}
 	}
-	if err := refuseColumnRevokeUnderTableGrant(database, revoked, statement, privileges); err != nil {
+	held := grantsBeforeRevoke(database, base)
+	if err := refuseColumnRevokeUnderTableGrant(held, revoked, statement, privileges); err != nil {
 		return err
 	}
 	revokesAll := slices.Contains(privileges, allPrivileges)
-	if !revokesAll && privilegefold.HeldAsAll(database.Grants, revoked.Role, revoked) {
+	if !revokesAll && privilegefold.HeldAsAll(held.Grants, revoked.Role, revoked) {
 		return fmt.Errorf(
 			"REVOKE ON %s FROM %s follows a GRANT ALL on it, which this schema keeps as ALL rather than as the "+
 				"privileges ALL names on a given server, so it cannot take one privilege out of it; "+
@@ -232,6 +233,18 @@ func appendRevoke(database *schemamodel.Database, node *ast.RevokePrivilegeNode,
 	revoked.Privileges = privileges
 	privilegefold.Merge(database, &schemamodel.Database{RevokedGrants: []schemamodel.Grant{revoked}})
 	return nil
+}
+
+// grantsBeforeRevoke includes earlier files in the document. Apply this
+// file's edits to a copy so a REVOKE ALL here can clear an earlier GRANT ALL
+// without changing the model the caller will merge into.
+func grantsBeforeRevoke(database, base *schemamodel.Database) *schemamodel.Database {
+	if base == nil || len(base.Grants) == 0 {
+		return database
+	}
+	held := &schemamodel.Database{Grants: slices.Clone(base.Grants)}
+	privilegefold.Merge(held, database)
+	return held
 }
 
 // appendDeny records a DENY ([schemamodel.Database.DeniedGrants]), one

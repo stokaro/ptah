@@ -3178,7 +3178,7 @@ names the form:
 
 - a statement whose privileges name different column lists, such as
   `GRANT SELECT (a), UPDATE (a, b) ON t`: write one statement per list;
-- a column `REVOKE` of a privilege the file grants on the whole table, which
+- a column `REVOKE` of a privilege granted on the whole table, which
   covers every column and which a column revoke does not take away. The table
   is matched as in the grant-option case below;
 - `ON ALL TABLES IN SCHEMA`, which applies to whatever objects exist when it
@@ -3199,6 +3199,10 @@ names the form:
 - a `REVOKE` of one privilege after `GRANT ALL` on a table, because the members
   of a table's `ALL` depend on the server version. Name the privileges in the
   `GRANT` instead.
+
+The checks for a column revoke under a table grant and for a partial
+revoke after `GRANT ALL` include grants from earlier files in a SQL schema
+directory. The error names the file containing the revoke.
 
 A privilege on a function or procedure is modeled for PostgreSQL, MySQL and
 MariaDB; the other renderers refuse the statement by name. Column privileges are modeled for
