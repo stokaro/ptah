@@ -177,6 +177,11 @@ func runList(cmd *cobra.Command, opts *providerOptions) error {
 		return cmdutil.Fail(cmd, err)
 	}
 
+	if config.Default != "" {
+		if _, err := config.Select(""); err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
+	}
 	report := listReport{
 		ConfigPath: config.Path,
 		Default:    config.Default,

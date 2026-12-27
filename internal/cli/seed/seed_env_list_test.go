@@ -101,3 +101,26 @@ func TestSeedWithoutAProtectedListRuns_HappyPath(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(seededUsers(c, dbURL), qt.Equals, 1)
 }
+
+func TestSeedAdditionalEnvironmentPreservesDefaults_FailurePath(t *testing.T) {
+	for _, tt := range []struct {
+		name, env string
+		flags     []string
+	}{
+		{"flag", "prod", []string{"--protected-env", "staging"}},
+		{"environment", "production", nil},
+		{"extra", "staging", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			envbooltest.Unset("PTAH_ALLOW_PROD")(t)
+			t.Setenv("PTAH_PROTECTED_ENV", "staging")
+			dbURL, seeds := seedProject(c)
+			cmd := root.NewRootCommand()
+			cmd.SetArgs(append([]string{"seed", "--db-url", dbURL, "--seeds-dir", seeds, "--env", tt.env}, tt.flags...))
+			err := cmd.Execute()
+			c.Assert(err, qt.ErrorMatches, `refusing to seed protected environment "`+tt.env+`" without --allow-prod`)
+			c.Assert(seededUsers(c, dbURL), qt.Equals, 0)
+		})
+	}
+}

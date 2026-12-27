@@ -49,11 +49,17 @@ edited one.
 With --provider-config, an executable provider runs each file through its seed
 service and records it in a ledger of its own instead of schema_seeds.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// A string array flag replaces its defaults on the first input.
+			// The CLI can add protected environments. Only --allow-prod bypasses them.
+			environments := protectedEnvs
+			if cmd.Flags().Changed("protected-env") {
+				environments = append(seeder.DefaultProtectedEnvs(), protectedEnvs...)
+			}
 			return runSeed(cmd.Context(), runOptions{
 				dbURL:             dbURL,
 				seedsDir:          seedsDir,
 				env:               env,
-				protectedEnvs:     protectedEnvs,
+				protectedEnvs:     environments,
 				protectedTables:   protectedTables,
 				force:             force,
 				idempotent:        idempotent,

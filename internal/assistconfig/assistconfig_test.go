@@ -472,3 +472,37 @@ func TestDefaultPath_ReportsAHomeDirectoryItCannotResolve(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `resolve the home directory: \$HOME is not defined`)
 	c.Assert(path, qt.Equals, "")
 }
+
+func TestLoad_MissingEnvironmentPath_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	path := filepath.Join(c.TempDir(), "gateway.yaml")
+	opts := assistconfig.Options{Environ: environ(map[string]string{
+		"PTAH_ASSIST_CONFIG": path, "OPENAI_API_KEY": "test-key",
+	})}
+	config, err := assistconfig.Load(opts)
+	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+	c.Assert(err.Error(), qt.Contains, "PTAH_ASSIST_CONFIG")
+	c.Assert(err.Error(), qt.Contains, path)
+	c.Assert(config, qt.IsNil)
+}
+
+func TestSelect_ProfilePrecedence_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	config, err := assistconfig.Load(writeConfig(c, twoProfiles, map[string]string{"PTAH_ASSIST_PROFILE": "local"}))
+	c.Assert(err, qt.IsNil)
+	c.Assert(config.Default, qt.Equals, "local")
+	p, err := config.Select("")
+	c.Assert(err, qt.IsNil)
+	c.Assert(p.Name, qt.Equals, "local")
+	p, err = config.Select("work")
+	c.Assert(err, qt.IsNil)
+	c.Assert(p.Name, qt.Equals, "work")
+}
+
+func TestSelect_UnknownEnvironmentProfile_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	config, err := assistconfig.Load(writeConfig(c, twoProfiles, map[string]string{"PTAH_ASSIST_PROFILE": "missing"}))
+	c.Assert(err, qt.IsNil)
+	_, err = config.Select("")
+	c.Assert(err, qt.ErrorIs, assistconfig.ErrUnknownProfile)
+}
