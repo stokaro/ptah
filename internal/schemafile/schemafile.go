@@ -218,6 +218,9 @@ type Options struct {
 	// files. Unexported for the reason collect is.
 	deferTableSettings func(atlashcl.TableSetting)
 
+	// orderedSQL reads one explicit file list or import chain as a script.
+	orderedSQL bool
+
 	// schemaNames are the names a file of this load may use beside its own,
 	// from the source it belongs to; see [ShareSchemaNames]. Unexported for
 	// the reason collect is.
@@ -1030,7 +1033,8 @@ func LoadSources(ctx context.Context, sources []Source, opts Options) (*schemamo
 			return loadSourcesAsLoad(ctx, sources, opts)
 		}
 		merged := &schemamodel.Database{}
-		document := sqlschema.NewOrderedDocument(merged)
+		document := sqlschema.NewDocument(merged)
+		opts.orderedSQL = true
 		for _, source := range sources {
 			if err := loadSourceInto(ctx, source, source.apply(opts), merged, document); err != nil {
 				return nil, err
@@ -1168,11 +1172,12 @@ func readSQLFile(
 	// process, so the parse bounds the read.
 	db, statements, err := sqlschema.ReadWith(ctx, data, opts.Dialect, earlier, sqlschema.Options{
 		Owners: opts.SQL, Vocabulary: opts.CoverageVocabulary, Relations: opts.Relations,
-		StoredNames: storedNameReporter(ctx, opts.Notices, "schema file "+path),
-		Redeclared:  redeclarationReporter(ctx, opts.Notices, "schema file "+path),
-		Source:      "schema file " + path,
-		NameFolding: opts.NameFolding,
-		TypeNames:   opts.SQLTypeNames,
+		StoredNames:                storedNameReporter(ctx, opts.Notices, "schema file "+path),
+		Redeclared:                 redeclarationReporter(ctx, opts.Notices, "schema file "+path),
+		Source:                     "schema file " + path,
+		CheckCrossFileDeclarations: opts.orderedSQL,
+		NameFolding:                opts.NameFolding,
+		TypeNames:                  opts.SQLTypeNames,
 	})
 	if err != nil {
 		return nil, nil, sqlFileRefusal(path, err)

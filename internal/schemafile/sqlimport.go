@@ -225,7 +225,8 @@ func loadSQLFileTree(ctx context.Context, resolved string, opts Options) (*schem
 		return loadSQLFile(ctx, resolved, opts)
 	}
 	merged := &schemamodel.Database{}
-	reads := sqlschema.NewOrderedDocument(merged)
+	reads := sqlschema.NewDocument(merged)
+	opts.orderedSQL = true
 	if err := loadSQLWithImports(ctx, resolved, opts, merged, reads); err != nil {
 		return nil, err
 	}

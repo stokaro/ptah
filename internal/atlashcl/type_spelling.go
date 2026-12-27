@@ -28,17 +28,33 @@ func typeSyntaxFor(dialect string) typeSyntax {
 func (p *parser) typeSpelling(attr *hclsyntax.Attribute) string {
 	switch expr := attr.Expr.(type) {
 	case *hclsyntax.ScopeTraversalExpr:
-		if len(expr.Traversal) == 1 {
-			if alias, ok := p.typeSyntax.aliases[expr.Traversal.RootName()]; ok {
-				return alias
-			}
+		if alias := p.typeAlias(expr); alias != "" {
+			return alias
 		}
 	case *hclsyntax.FunctionCallExpr:
 		if expr.Name != sqlFuncName {
+			if text, ok, _ := p.evaluatedText(expr); ok {
+				return text
+			}
 			return p.typeCallSpelling(expr)
 		}
 	}
 	return p.exprString(attr)
+}
+
+// An HCL type alias names an exact dialect type. A portable rewrite would
+// otherwise change the declaration, for example double precision into REAL
+// on SQLite.
+func (p *parser) typeAlias(expr hclsyntax.Expression) string {
+	switch expr := expr.(type) {
+	case *hclsyntax.ScopeTraversalExpr:
+		if len(expr.Traversal) == 1 {
+			return p.typeSyntax.aliases[expr.Traversal.RootName()]
+		}
+	case *hclsyntax.FunctionCallExpr:
+		return p.typeSyntax.aliases[expr.Name]
+	}
+	return ""
 }
 
 func (p *parser) typeCallSpelling(call *hclsyntax.FunctionCallExpr) string {

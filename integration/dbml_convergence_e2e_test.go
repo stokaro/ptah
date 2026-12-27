@@ -187,5 +187,6 @@ func TestDBMLNullDefaultStoresSQLNullE2E(t *testing.T) {
 	runPtahNative(c, "schema", "apply", "--db-url", database, "--schema-file", path, "--auto-approve")
 	execSQLiteStatements(c, database, "INSERT INTO defaults (id) VALUES (1)")
 
-	c.Assert(catalogReadBack(c, database, []string{"SELECT quote(a), quote(b) FROM defaults"}), qt.DeepEquals, [][]string{{"NULL", "'null'"}})
+	held := catalogReadBack(c, database, []string{"SELECT quote(a) FROM defaults", "SELECT quote(b) FROM defaults"})
+	c.Assert(held, qt.DeepEquals, [][]string{{"NULL"}, {"'null'"}})
 }

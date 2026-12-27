@@ -115,12 +115,6 @@ func NewDocument(base *schemamodel.Database) *Document {
 	return &Document{base: base}
 }
 
-// NewOrderedDocument starts a document whose later files cannot redeclare
-// tables, views or indexes that the script has not dropped.
-func NewOrderedDocument(base *schemamodel.Database) *Document {
-	return &Document{base: base, checkCrossFile: true}
-}
-
 // keyIndex is one index a MySQL-family server built for a foreign key rather
 // than for a declaration of the document.
 //

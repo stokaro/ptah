@@ -477,7 +477,11 @@ type parser struct {
 func (p *parser) walk(body *hclsyntax.Body) error {
 	p.emitting = true
 	walkErr := p.parseBody(body)
-	walkErr = earliestError(walkErr, p.textValueErr)
+	if p.textValueErr != nil {
+		// A required text reader can report its value as missing after an
+		// evaluation failed. Keep the diagnostic for the expression itself.
+		walkErr = p.textValueErr
+	}
 	p.emitting = false
 	// The owners read the blocks the walk claimed even when the walk was
 	// refused: an owner's refusal of an earlier block is the document's
@@ -967,6 +971,7 @@ func (p *parser) parseColumn(structName string, block *hclsyntax.Block) (schemam
 		APIExpose:           apiExpose,
 		Type:                columnType,
 		TypeRawSQL:          typeRawSQL,
+		TypeIsDeclaredText:  p.typeAlias(typeAttr.Expr) != "",
 		Nullable:            flags.nullable,
 		AutoInc:             flags.autoIncrement || identity.generation != "",
 		IdentityGeneration:  identity.generation,
@@ -2524,6 +2529,9 @@ func (p *parser) optionalRefName(attr *hclsyntax.Attribute) string {
 	if attr == nil {
 		return ""
 	}
+	if compoundValue(attr.Expr) || mustEvaluate(attr.Expr) {
+		return p.exprString(attr)
+	}
 	if value, ok := p.sqlRawExprValue(attr.Expr); ok {
 		return value
 	}
@@ -2635,6 +2643,9 @@ func (p *parser) tableOptionProperty(block *hclsyntax.Block, name string) (strin
 func (p *parser) optionalRawExpr(attr *hclsyntax.Attribute) string {
 	if attr == nil {
 		return ""
+	}
+	if compoundValue(attr.Expr) {
+		return p.exprString(attr)
 	}
 	if value, ok := p.sqlRawExprValue(attr.Expr); ok {
 		return value

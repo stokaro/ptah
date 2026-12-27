@@ -808,14 +808,11 @@ func (p *parser) parseRoleMembership(block *hclsyntax.Block) (string, schemamode
 		name  string
 		field **bool
 	}{{"admin", &options.Admin}, {"inherit", &options.Inherit}, {"set", &options.Set}} {
-		if block.Body.Attributes[option.name] == nil {
-			continue
-		}
-		value, err := p.optionalBool(block, option.name, roleMembershipBlock, false)
+		value, err := p.optionalBoolPtr(block, option.name, roleMembershipBlock)
 		if err != nil {
 			return "", schemamodel.RoleMembershipOptions{}, err
 		}
-		*option.field = &value
+		*option.field = value
 	}
 	return group, options, nil
 }

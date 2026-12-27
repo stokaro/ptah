@@ -90,6 +90,49 @@ table "t" {
 }`, expression)
 }
 
+func TestSchemaTextReadersPreserveEvaluationErrors(t *testing.T) {
+	rows := []struct{ name, document string }{
+		{"check condition", `
+table "t" {
+  column "a" { type = int }
+  check "minimum" { expr = "a > ${missing.min}" }
+}`},
+		{"view body", `view "v" { as = "SELECT ${missing.value}" }`},
+		{"schema reference", `table "t" { schema = "app_${missing.name}" }`},
+		{"raw attribute", `
+table "t" {
+  column "a" { type = int }
+  index "i" {
+    on {
+      column = column.a
+      prefix = missing.length + 1
+    }
+  }
+}`},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			db, err := atlashcl.Parse(t.Context(), []byte(row.document), "schema.hcl")
+			c.Assert(err, qt.ErrorMatches, `(?s).*schema\.hcl:.*There is no variable named "missing".*`)
+			c.Assert(db, qt.IsNil)
+		})
+	}
+}
+
+func TestSchemaAttributeUsesResolvedString(t *testing.T) {
+	c := qt.New(t)
+	db, err := atlashcl.Parse(t.Context(), []byte(`
+locals { tenant = "acme" }
+table "t" {
+  schema = "app_${local.tenant}"
+  column "a" { type = int }
+}`), "schema.hcl")
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Tables, qt.HasLen, 1)
+	c.Assert(db.Tables[0].Schema, qt.Equals, "app_acme")
+}
+
 func TestNullSchemaBooleansUseTheAbsentValue(t *testing.T) {
 	rows := []struct{ name, expr string }{
 		{"literal", "null"}, {"variable", "var.flag"}, {"local", "local.flag"},
@@ -137,6 +180,7 @@ func TestSchemaTypeSpelling(t *testing.T) {
 		{"postgres", `second(1)`, "interval second(1)"},
 		{"postgres", `day_to_second(4)`, "interval day to second(4)"},
 		{"postgres", `sql("double_precision")`, "double_precision"},
+		{"postgres", `lower("INT")`, "int"},
 		{"yugabytedb", `character_varying(10)`, "character varying(10)"},
 		{"sqlite", `character_varying(12)`, "character varying(12)"},
 		{"sqlite", `double_precision`, "double precision"},
