@@ -218,6 +218,34 @@ func TestSchemaApplyChangesAMySQLTablePartitionsE2E(t *testing.T) {
 	}
 }
 
+func TestSchemaApplyRetainsRowsWhenRenamingAndMergingListPartitionsE2E(t *testing.T) {
+	const prefix = "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) PARTITION BY LIST (id) "
+	for _, engine := range partitionEngines {
+		t.Run(engine.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, engine.engine)
+			name, database := scratch.builtFrom(c, prefix+"(PARTITION a VALUES IN (1, 2), PARTITION b VALUES IN (3, 4));"+
+				"INSERT INTO sales VALUES (1), (2), (3), (4)")
+
+			renamed := writeDeclaredSchemaFile(c, "rename.sql", prefix+"(PARTITION aa VALUES IN (1, 2), PARTITION bb VALUES IN (3, 4));")
+			result := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", renamed, "--auto-approve")
+			c.Assert(result.ExitCode, qt.Equals, 0, historyComment(result))
+			c.Assert(result.Stdout, qt.Contains, "REORGANIZE PARTITION `a`, `b`", historyComment(result))
+			c.Assert(scratch.partitionsOf(c, name), qt.Equals, "aa:1,2,bb:3,4")
+
+			merged := writeDeclaredSchemaFile(c, "merge.sql", prefix+"(PARTITION bb VALUES IN (1, 2, 3, 4));")
+			result = runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", merged, "--auto-approve")
+			c.Assert(result.ExitCode, qt.Equals, 0, historyComment(result))
+			c.Assert(result.Stdout, qt.Contains, "REORGANIZE PARTITION `aa`, `bb`", historyComment(result))
+			c.Assert(scratch.partitionsOf(c, name), qt.Equals, "bb:1,2,3,4")
+			var values string
+			c.Assert(scratch.admin.QueryRowContext(c.Context(),
+				"SELECT GROUP_CONCAT(id ORDER BY id) FROM `"+name+"`.sales").Scan(&values), qt.IsNil)
+			c.Assert(values, qt.Equals, "1,2,3,4")
+		})
+	}
+}
+
 // TestSchemaApplyRefusesAnUnmodeledMySQLPartitionFormE2E applies a table whose
 // partitioning has subpartitions, a form the model does not hold, to an
 // empty MySQL and MariaDB database. The apply refuses it by name, and the

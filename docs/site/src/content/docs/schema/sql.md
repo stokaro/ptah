@@ -1200,6 +1200,9 @@ the column list takes a column or a function of one column, as in
 `PRIMARY KEY (toDate(ts), id)`. Write any other expression in the `ORDER BY`
 after the engine.
 
+On SQLite, an unnamed `UNIQUE` constraint matches the live key by its columns.
+SQLite's internal `sqlite_autoindex_...` name remains available for selection.
+
 **A name past the limit is cut where the server cuts it.** PostgreSQL and
 YugabyteDB keep the first 63 bytes of a longer name, quoted or not, ending on a
 character boundary, and print a notice. The reader records the object under the

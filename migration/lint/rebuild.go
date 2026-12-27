@@ -1,6 +1,8 @@
 package lint
 
 import (
+	"context"
+	"fmt"
 	"slices"
 
 	"ptah.run/core/lintext"
@@ -39,8 +41,19 @@ func fileRebuilds(file *File) lintkit.RebuildSteps {
 		}
 		return steps
 	}
+	if file.rebuildChanges != nil {
+		for drop, change := range file.rebuildChanges {
+			if !change.UnknownColumns && len(change.LostColumns) == 0 {
+				steps.Drops[drop] = true
+				for _, rename := range change.Renames {
+					steps.Renames[rename] = true
+				}
+			}
+		}
+		return steps
+	}
 	if !rebuildsJudged(file) {
-		return lintkit.Rebuilds(file.contract, baselineColumns(file))
+		return lintkit.Rebuilds(file.dialect, file.sessionStart, file.contract, baselineColumns(file))
 	}
 	for i := range file.Statements {
 		if file.Statements[i].hasEffect(lintext.FactRebuildDrop) {
@@ -68,9 +81,9 @@ func fileRebuilds(file *File) lintkit.RebuildSteps {
 // [lintkit.RebuildChanges], and its drop stays reported where the binary,
 // which compares schemas and not rows, folds it.
 func atlasRebuildChanges(file *File) map[int]lintkit.RebuildChange {
-	changes := lintkit.RebuildChanges(file.contract, baselineColumns(file))
+	changes := lintkit.RebuildChanges(file.dialect, file.sessionStart, file.contract, baselineColumns(file))
 	folded := make(map[int]lintkit.RebuildChange, len(changes))
-	for _, replacement := range lintkit.AtlasReplacements(file.contract, file.baseline) {
+	for _, replacement := range lintkit.AtlasReplacements(file.dialect, file.sessionStart, file.contract, file.baseline) {
 		if change, ok := changes[replacement.Drop]; ok && change.Create == replacement.Create {
 			folded[replacement.Drop] = change
 		}
@@ -116,5 +129,31 @@ func rebuildBaselineSubjects(file *File) []int {
 	if file.compatibility == CompatibilityProfileAtlas && !lintOf(file.dialect).AtlasRebuildColumnDiff {
 		return nil
 	}
-	return lintkit.RebuildCandidates(file.contract)
+	return lintkit.RebuildCandidates(file.dialect, file.sessionStart, file.contract)
+}
+
+// readPendingRebuilds follows the selected SQLite migrations in application
+// order. The target is read only when a file needs to prove its copy.
+func readPendingRebuilds(ctx context.Context, files []File, opts Options) error {
+	if !lintOf(opts.Dialect).TrackPendingRebuildColumns || opts.ReadRebuildColumnsAtStart == nil {
+		return nil
+	}
+	ordered := inRunOrder(files)
+	if !slices.ContainsFunc(ordered, func(file *File) bool {
+		return file.Selected && file.IsUp && len(lintkit.RebuildCandidates(file.dialect, file.sessionStart, file.analyzed().contract)) != 0
+	}) {
+		return nil
+	}
+	columns, err := opts.ReadRebuildColumnsAtStart(ctx)
+	if err != nil {
+		return fmt.Errorf("read the target's columns before checking pending table rebuilds: %w", err)
+	}
+	state := lintkit.NewPendingRebuildState(opts.Dialect, columns)
+	for _, file := range ordered {
+		if file.Selected && file.IsUp {
+			analyzed := file.analyzed()
+			analyzed.rebuildChanges = state.Read(analyzed.contract)
+		}
+	}
+	return nil
 }

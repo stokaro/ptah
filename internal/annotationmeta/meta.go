@@ -724,7 +724,7 @@ var directives = []Directive{
 		Scopes:      []Scope{ScopeStruct},
 		Attributes: []Attribute{
 			attr("name", "Trigger name.", valueString, true, false),
-			attr("table", "Target table.", valueString, true, false),
+			attr("table", "Target relation.", valueString, true, false),
 			attr("timing", "Trigger timing, such as BEFORE or AFTER.", valueString, true, false),
 			attr("event", "Trigger event, such as INSERT or UPDATE.", valueString, true, false),
 			attr("for", "Trigger granularity; defaults to ROW.", valueString, false, false),
@@ -740,7 +740,11 @@ var directives = []Directive{
 			attr("disabled", "Creates the trigger disabled, so that it does not fire. Oracle.", valueBoolean, false, true),
 			attr("sql_mode", "The sql_mode the trigger runs with on MySQL and MariaDB, which create it under that mode. "+
 				"Omitted leaves the mode the server holds; an empty value is the mode that names no mode.", valueString, false, false),
-			attr("body", "Trigger body SQL.", valueSQL, true, false),
+			attr("body", "Trigger body SQL. Required when execute_function is absent.", valueSQL, false, false),
+			attr("execute_function", "Name of the function the trigger runs. PostgreSQL family.", valueString, false, false),
+			attr("function_reference", "Name of the function that holds an inline body. PostgreSQL family.", valueString, false, false),
+			attr("function_arguments", "JSON array of text arguments passed to the function. PostgreSQL family.", valueString, false, false),
+			attr("follows", "Trigger that runs immediately before this trigger. MySQL and MariaDB.", valueString, false, false),
 			attr("comment", "Trigger comment.", valueString, false, false),
 			dialectsAttr(),
 		},

@@ -137,7 +137,11 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	}
 	result = append(result, modifiedTables...)
 	result = append(result, p.addViews(diff, semantics)...)
-	result = append(result, p.modifyViews(diff, semantics)...)
+	modifiedViews, err := p.modifyViews(diff, semantics)
+	if err != nil {
+		return nil, err
+	}
+	result = append(result, modifiedViews...)
 	addedTriggers, movedTriggers := p.addTriggers(diff, rebuilds, semantics)
 	result = append(result, addedTriggers...)
 	result = append(result, p.modifyTriggers(diff, rebuilds, semantics)...)
@@ -147,7 +151,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	}
 	result = append(result, addedIndexes...)
 	result = append(result, p.removeIndexes(diff, rebuilds)...)
-	result = append(result, p.removeTriggers(diff)...)
+	result = append(result, p.removeTriggers(diff, semantics)...)
 	result = append(result, movedTriggers...)
 	result = append(result, p.removeViews(diff)...)
 	result = append(result, p.removeTables(diff)...)
@@ -734,12 +738,12 @@ func (p *Planner) rebuildTable(
 		return nil, err
 	}
 	nodes = append(nodes, kept...)
-	triggers, err := p.recreateTableTriggers(*table, declared.Triggers)
+	triggers, err := recreateTriggers("table", table.QualifiedName(), declared.Triggers)
 	if err != nil {
 		return nil, err
 	}
 	nodes = append(nodes, triggers...)
-	carriedTriggers, err := carryTriggers(*table, carried.triggers, dropped, semantics)
+	carriedTriggers, err := carryTriggers("table", table.QualifiedName(), table.Name, carried.triggers, dropped, semantics)
 	if err != nil {
 		return nil, err
 	}
@@ -1044,23 +1048,19 @@ func indexKeyColumns(index catalog.Index) []string {
 	return columns
 }
 
-// recreateTableTriggers renders the triggers the rebuild has to put back.
-// They arrive already filtered to this table.
-func (p *Planner) recreateTableTriggers(table schemamodel.Table, triggers []schemamodel.Trigger) ([]ast.Node, error) {
+// recreateTriggers renders the declared triggers a replacement has to put back.
+func recreateTriggers(kind, relation string, triggers []schemamodel.Trigger) ([]ast.Node, error) {
 	var nodes []ast.Node
 	for _, trigger := range triggers {
-		{
-			if triggerBodyContainsCreateTrigger(trigger.Body) {
-				return nil, unsupportedFeaturef(
-					"rebuilding table %s cannot recreate trigger %s: its body is itself a CREATE TRIGGER "+
-						"statement, so recreating it would nest one trigger inside another. Declare the body as "+
-						"the statements the trigger runs, without the CREATE TRIGGER header",
-					table.QualifiedName(),
-					trigger.Name,
-				)
-			}
-			nodes = append(nodes, modelast.FromTrigger(trigger))
+		if triggerBodyContainsCreateTrigger(trigger.Body) {
+			return nil, unsupportedFeaturef(
+				"rebuilding %s %s cannot recreate trigger %s: its body is itself a CREATE TRIGGER "+
+					"statement, so recreating it would nest one trigger inside another. Declare the body as "+
+					"the statements the trigger runs, without the CREATE TRIGGER header",
+				kind, relation, trigger.Name,
+			)
 		}
+		nodes = append(nodes, modelast.FromTrigger(trigger))
 	}
 	return nodes, nil
 }
@@ -1213,8 +1213,15 @@ func (p *Planner) addViews(
 func (p *Planner) modifyViews(
 	diff *difftypes.SchemaDiff,
 	semantics identifier.Semantics,
-) []ast.Node {
+) ([]ast.Node, error) {
 	var result []ast.Node
+	changed := make(map[string]bool, len(diff.TriggersAdded)+len(diff.TriggersModified))
+	for _, trigger := range diff.TriggersAdded {
+		changed[triggerNameKey(trigger.TriggerName, trigger.TableName, semantics)] = true
+	}
+	for _, trigger := range diff.TriggersModified {
+		changed[triggerNameKey(trigger.TriggerName, trigger.TableName, semantics)] = true
+	}
 	// The view this change leaves behind travels WITH it, in the direction
 	// being planned: the declaration going up, the database's own view coming
 	// down (stokaro/ptah#2315). A change carrying none is skipped, which is
@@ -1224,8 +1231,49 @@ func (p *Planner) modifyViews(
 			continue
 		}
 		result = append(result, modelast.FromView(viewDiff.Desired).SetReplace())
+		triggers, err := restoreViewTriggers(viewDiff.Desired.Name, diff, changed, semantics)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, triggers...)
 	}
-	return result
+	return result, nil
+}
+
+// restoreViewTriggers puts back what DROP VIEW took implicitly. Added and
+// modified triggers already have steps of their own, and removed triggers
+// are absent from the declaration.
+func restoreViewTriggers(view string, diff *difftypes.SchemaDiff, changed map[string]bool, semantics identifier.Semantics) ([]ast.Node, error) {
+	key := semantics.QualifiedTableIdentityKey(view)
+	var held []catalog.Trigger
+	for _, trigger := range diff.CurrentOutOfScope.Triggers {
+		if semantics.QualifiedTableIdentityKey(trigger.QualifiedTable()) == key {
+			held = append(held, trigger)
+		}
+	}
+	var declared []schemamodel.Trigger
+	for _, trigger := range diff.DeclaredTriggers {
+		if semantics.QualifiedTableIdentityKey(trigger.Table) != key || changed[triggerNameKey(trigger.Name, trigger.Table, semantics)] {
+			continue
+		}
+		// In a rollback a captured trigger can also appear in the prior
+		// schema. Prefer the catalog statement, which retains its clauses.
+		if slices.ContainsFunc(held, func(candidate catalog.Trigger) bool {
+			return semantics.TableIdentityKey(candidate.Name) == semantics.TableIdentityKey(trigger.Name)
+		}) {
+			continue
+		}
+		declared = append(declared, trigger)
+	}
+	nodes, err := recreateTriggers("view", view, declared)
+	if err != nil {
+		return nil, err
+	}
+	carried, err := carryTriggers("view", view, view, held, nil, semantics)
+	if err != nil {
+		return nil, err
+	}
+	return append(nodes, carried...), nil
 }
 
 func (p *Planner) removeViews(diff *difftypes.SchemaDiff) []ast.Node {
@@ -1297,15 +1345,24 @@ func freedTriggerNames(diff *difftypes.SchemaDiff, semantics identifier.Semantic
 // triggerNameKey is the key of the trigger name on table, in the schema of
 // its table, compared as SQLite compares names: in either ASCII letter case.
 func triggerNameKey(name, table string, semantics identifier.Semantics) string {
-	if ref, ok := tableref.Parse(table); ok && ref.Qualified {
-		name = ref.Schema + "." + name
-	}
-	return semantics.QualifiedTableIdentityKey(name)
+	ref, _ := tableref.Parse(table)
+	return semantics.QualifiedTableIdentityKey(tableref.CanonicalExact(ref.Schema, name))
 }
 
-func (p *Planner) removeTriggers(diff *difftypes.SchemaDiff) []ast.Node {
+func (p *Planner) removeTriggers(diff *difftypes.SchemaDiff, semantics identifier.Semantics) []ast.Node {
+	replacedViews := make(map[string]bool, len(diff.ViewsModified))
+	for _, view := range diff.ViewsModified {
+		if view.Desired.Name != "" {
+			replacedViews[semantics.QualifiedTableIdentityKey(view.Desired.Name)] = true
+		}
+	}
 	result := make([]ast.Node, 0, len(diff.TriggersRemoved))
 	for _, ref := range diff.TriggersRemoved {
+		// DROP VIEW already removed the trigger. An explicit DROP after the
+		// replacement would fail if its existence guard was omitted.
+		if replacedViews[semantics.QualifiedTableIdentityKey(ref.TableName)] {
+			continue
+		}
 		result = append(result, ast.NewDropTrigger(ref.TriggerName, ref.TableName).SetIfExists())
 	}
 	return result

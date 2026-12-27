@@ -25,7 +25,7 @@ func TestComputeWithOptionsMySQLDateTime(t *testing.T) {
 		{"driver location", "mysql", "DATETIME", "2026-01-02T03:04:05Z", time.Date(2026, 1, 2, 3, 4, 5, 0, zone), 0},
 		{"another wall clock", "mysql", "DATETIME", "2026-01-02T03:04:05Z", []byte("2026-01-02 04:04:05"), 1},
 		{"text remains text", "mysql", "TEXT", "2026-01-02T03:04:05Z", []byte("2026-01-02 03:04:05"), 1},
-		{"other dialect remains unchanged", "postgres", "TIMESTAMP", "2026-01-02T03:04:05Z", []byte("2026-01-02 03:04:05"), 1},
+		{"PostgreSQL timestamp without time zone", "postgres", "TIMESTAMP", "2026-01-02T03:04:05Z", []byte("2026-01-02 03:04:05"), 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -456,7 +456,8 @@ func TestDecodeHeader_FailurePath(t *testing.T) {
 		{
 			name:     "unknown kind",
 			document: "// ptah:not-described publication\n",
-			wantErr:  `unknown coverage kind "publication": valid kinds are composite, domain, extension, grant, materialized_view_options, object_owner, policy, role, role_membership, schema, sequence, view`,
+			wantErr: `unknown coverage kind "publication": valid kinds are composite, domain, extension, grant, index, materialized_view, ` +
+				`materialized_view_options, object_owner, policy, role, role_membership, routine, schema, sequence, trigger, view`,
 		},
 		{
 			name:     "no kind",

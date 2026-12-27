@@ -198,7 +198,7 @@ the parent itself. Where it fires it replaces `locking/create-index`, and with t
 hand `locking/create-index` also leaves `CREATE INDEX ... ON ONLY` a partitioned parent alone,
 because that creates the parent's index without reading a row.
 
-`destructive/drop-table` recognizes a table rebuild from the text: a new table, a copy of every
+`destructive/drop-table` recognizes a table rebuild from the text: a new permanent table, a copy of every
 row of the old one into it, and the copy renamed over the old name, as
 `migrations generate` writes one for SQLite, and for YDB through its provider,
 with `--allow-table-rebuild`. On YDB the steps may have the copy's index settings,
@@ -514,7 +514,7 @@ and a migration file states only the new definition:
 | A new `TTL` on ClickHouse | The statement does not say which rows are past their time. |
 | A changed or dropped foreign key or primary key on MySQL and MariaDB. The prompt leaves out a primary key that one `ALTER TABLE` drops and adds back. | `DROP FOREIGN KEY` and `DROP PRIMARY KEY` say which protection goes, and lint reports each as an error of the `integrity` category. Name that category under `gate` in `.ptah-lint.yaml`, and `up` refuses them too. |
 | A changed or dropped `UNIQUE` constraint on MySQL and MariaDB | `DROP INDEX` does not say that the index guards a constraint. |
-| A SQLite table rebuild | The file copies every row before it drops the old table, and the gate reads the copy. |
+| A SQLite table rebuild | The file copies every row into a permanent table before it drops the old table. The gate verifies that the copy preserves the original columns. |
 
 `DROP CONSTRAINT` does not say what the constraint guards, so `up` refuses it on
 every engine.

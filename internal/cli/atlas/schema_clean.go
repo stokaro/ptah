@@ -274,8 +274,7 @@ func runAtlasSchemaClean(
 	switch {
 	case len(plan.Changes) == 0:
 		// Nothing to confirm. A confirmation prompt is the price of a
-		// destructive act, and there is no act here: the plan is empty, so the
-		// apply below is a no-op either way.
+		// destructive act, so an empty plan skips both confirmation and apply.
 		//
 		// It is also the community binary's behavior, measured on an empty
 		// SQLite database with no --auto-approve and no terminal: it prints
@@ -310,8 +309,10 @@ func runAtlasSchemaClean(
 		return nil
 	}
 
-	if err := applyAtlasSchemaClean(cmd, opts, policy, conn, plan); err != nil {
-		return cmdutil.Fail(cmd, err)
+	if len(plan.Changes) > 0 {
+		if err := applyAtlasSchemaClean(cmd, opts, policy, conn, plan); err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
 	}
 	if formatOutput {
 		rendered, err := renderAtlasSchemaCleanFormat(opts, conn, plan, true)

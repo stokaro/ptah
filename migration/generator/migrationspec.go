@@ -166,27 +166,9 @@ func planGeneratedMigrationSpecs(
 	//
 	// A plan with no enum additions produces exactly the two files it produced
 	// before: the leading group has no changes and is skipped.
-	enumGroups := splitEnumValueAdditionDiff(owners.rest)
-	indexGroups := splitConcurrentIndexDiff(
-		enumGroups.transactional,
-		bidirectional.Forward.ConcurrentIndexRefs,
-		bidirectional.Forward.ConcurrentIndexDropRefs,
-	)
-	// A validation of a constraint the database already holds NOT VALID comes
-	// out of what is left and goes last, in a file of its own: its scan then
-	// commits apart from every other statement.
-	validationGroups := splitConstraintValidationDiff(indexGroups.transactional)
-	ordered := []struct {
-		diff   *difftypes.SchemaDiff
-		suffix string
-	}{
-		{owners.leading, "_autocommit"},
-		{enumGroups.noTransaction, "_enum_values"},
-		{validationGroups.transactional, "_transactional"},
-		{indexGroups.noTransaction, "_concurrent_indexes"},
-		{validationGroups.noTransaction, "_constraint_validations"},
-		{owners.trailing, "_autocommit_removals"},
-	}
+	ordered := []migrationDiffGroup{{owners.leading, "_autocommit"}}
+	ordered = append(ordered, migrationDiffGroups(bidirectional, owners.rest)...)
+	ordered = append(ordered, migrationDiffGroup{owners.trailing, "_autocommit_removals"})
 
 	specs := make([]generatedMigrationSpec, 0, len(ordered))
 	allAssessments := make([]safety.StatementAssessment, 0)

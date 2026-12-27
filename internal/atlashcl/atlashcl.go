@@ -2150,6 +2150,9 @@ func (p *parser) rejectUnsupportedEnumAttrs(block *hclsyntax.Block) error {
 }
 
 func (p *parser) rejectUnsupportedTableAttrs(block *hclsyntax.Block) error {
+	if block.Body.Attributes["renamed_from"] != nil {
+		return p.blockError(block, "table renamed_from requires an explicit rename migration")
+	}
 	allowed := map[string]bool{
 		"schema":         true,
 		"api_name":       true,
@@ -2197,6 +2200,9 @@ func (p *parser) rejectUnsupportedPrimaryKeyOnAttrs(block *hclsyntax.Block) erro
 // the owner of column attributes reads. An owner attribute named as one of
 // this package's is refused too: the column would read it twice.
 func (p *parser) rejectUnsupportedColumnAttrs(block *hclsyntax.Block) error {
+	if block.Body.Attributes["renamed_from"] != nil {
+		return p.blockError(block, "column renamed_from requires an explicit rename migration")
+	}
 	supported := columnAttributeNames()
 	if shape, owned := p.owners.Lookup(hclext.ColumnAttributes, "column"); owned {
 		for _, attribute := range shape.Block.Attributes {

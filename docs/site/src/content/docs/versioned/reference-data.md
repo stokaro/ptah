@@ -262,9 +262,9 @@ What the plan carries is decided by what the declaration owns:
   or without `parseTime` and does not depend on the connection's `loc` setting.
   A declared RFC 3339 value is written in the SQL form the column accepts,
   without its offset. In a text column both timestamp spellings stay separate
-  values. A declared number or boolean is compared the same way with the text
-  a driver returns for a numeric column, which is how the Oracle driver reads
-  `NUMBER`: `30` meets `"30"` and `true` meets `"1"`. On YDB each value is
+  values. Keys and managed columns use their column type to compare driver
+  values. For example, a decimal key of `12.5` matches `12.50`, and a boolean
+  matches the numeric value its driver returns. On YDB each value is
   compared in its column's type, so a declared `12.50` meets the `12.5` a
   `Decimal` stores, and an upper-case UUID the lower-case one.
 

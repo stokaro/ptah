@@ -604,7 +604,7 @@ type User struct {
 	}
 }
 
-func TestExport_FailurePath_CleanupRejectsFileScopedRLSWithoutExportedObject(t *testing.T) {
+func TestExport_FailurePath_CleanupRejectsFileScopedRLSForAnUndeclaredTable(t *testing.T) {
 	c := qt.New(t)
 	root := t.TempDir()
 	source := filepath.Join(root, "model.go")
@@ -628,8 +628,9 @@ const placeholder = 0
 		Cleanup:     true,
 	})
 
-	c.Assert(err, qt.ErrorIs, goannotationcleanup.ErrUnexportedAnnotation)
-	c.Assert(err.Error(), qt.Contains, "did not produce a schema object")
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidAttributeValue)
+	c.Assert(err.Error(), qt.Contains, `table "ghosts" is not declared in this file`)
+	c.Assert(err.Error(), qt.Contains, "//ptah:schema:rls:policy at model.go:6")
 	c.Assert(result, qt.DeepEquals, goannotationexport.Result{})
 	assertFileBytes(c, source, sourceData)
 	assertFileBytes(c, output, outputData)

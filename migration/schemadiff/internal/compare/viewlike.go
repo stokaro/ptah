@@ -31,7 +31,6 @@ type viewLikeFamily[LA ~[]D, LM ~[]M, D, C, M any] struct {
 	// Kind is the identity namespace the semantics-aware walk matches in.
 	Kind objectidentity.Kind
 
-	// CoverageKind is empty for families without a coverage vocabulary.
 	CoverageKind coverage.Kind
 
 	Desired  func(*schemamodel.Database) []D
@@ -87,9 +86,10 @@ var materializedViewFamily = viewLikeFamily[
 	difftypes.MaterializedViewChanges, []difftypes.MaterializedViewDiff,
 	schemamodel.MaterializedView, catalog.MaterializedView, difftypes.MaterializedViewDiff,
 ]{
-	Kind:    objectidentity.KindMatView,
-	Desired: func(desired *schemamodel.Database) []schemamodel.MaterializedView { return desired.MaterializedViews },
-	Current: func(current *catalog.Database) []catalog.MaterializedView { return current.MatViews },
+	Kind:         objectidentity.KindMatView,
+	CoverageKind: coverage.MaterializedView,
+	Desired:      func(desired *schemamodel.Database) []schemamodel.MaterializedView { return desired.MaterializedViews },
+	Current:      func(current *catalog.Database) []catalog.MaterializedView { return current.MatViews },
 	Added: func(diff *difftypes.SchemaDiff) *difftypes.MaterializedViewChanges {
 		return &diff.MaterializedViewsAdded
 	},

@@ -117,8 +117,8 @@ Each directive attaches to one of three places in Go source:
   blank `_ int` placeholder field inside the struct.
 - **file** — a detached comment line anywhere in a Go file, separated from
   declarations by blank lines (row-level security directives only). The named
-  `table` must be declared in the same file; a file-scoped RLS comment naming
-  a table from another file is silently ignored.
+  `table` must be declared in the same file. A detached policy also needs a
+  `name`. Ptah reports missing attributes and tables with the file and line.
 
 A blank line between a comment and the field below it detaches the comment, and
 so does writing it after a field on the field's line, inside a struct nested in
@@ -401,6 +401,10 @@ Controls how an embedded Go field contributes schema objects.
 | `type` | No | Generated column type for json or relation embedding. |
 
 Platform overrides: yes.
+
+An inline field takes a struct type or a pointer to one. Declare that struct
+in the same Go package and give it a name unique across the schema root. An
+inline field whose type cannot be resolved reports the file and line.
 
 For relation embedding, set `type` to the referenced column's physical type.
 When it is omitted, Ptah uses a conservative numeric or string heuristic,
@@ -867,21 +871,28 @@ Declares a database trigger.
 
 | Attribute | Required | Description |
 | --- | --- | --- |
-| `body` | Yes | Trigger body SQL. |
+| `body` | No | Trigger body SQL. Required when `execute_function` is absent. |
 | `comment` | No | Trigger comment. |
 | `dialects` | No | Comma-separated target dialects this object belongs to; omitted means every dialect. See [Scoping an object to dialects](#scoping-an-object-to-dialects). |
 | `disabled` | No | Creates the trigger disabled, so that it does not fire. Oracle. |
 | `event` | Yes | Trigger event, such as INSERT or UPDATE. |
+| `execute_function` | No | Name of the function the trigger runs. PostgreSQL family. |
+| `follows` | No | Trigger that runs immediately before this trigger. MySQL and MariaDB. |
 | `for` | No | Trigger granularity; defaults to ROW. |
+| `function_arguments` | No | JSON array of text arguments passed to the function. PostgreSQL family. |
+| `function_reference` | No | Name of the function that holds an inline body. PostgreSQL family. |
 | `name` | Yes | Trigger name. |
 | `new_alias` | No | Name the body and the WHEN condition give the new row (REFERENCING NEW AS name). Oracle. |
 | `new_table` | No | Transition table holding the rows after the change (REFERENCING NEW TABLE). PostgreSQL family. |
 | `old_alias` | No | Name the body and the WHEN condition give the old row (REFERENCING OLD AS name). Oracle. |
 | `old_table` | No | Transition table holding the rows before the change (REFERENCING OLD TABLE). PostgreSQL family. |
 | `sql_mode` | No | The sql_mode the trigger runs with on MySQL and MariaDB, which create it under that mode. Omitted leaves the mode the server holds; an empty value is the mode that names no mode. |
-| `table` | Yes | Target table. |
+| `table` | Yes | Target table or view. |
 | `timing` | Yes | Trigger timing, such as BEFORE or AFTER. |
 | `when` | No | WHEN condition; the trigger fires only where it is true. PostgreSQL family and Oracle. |
+
+Write `function_arguments` as a quoted JSON array of strings. For example,
+`function_arguments="[\"first\",\"two, words\"]"` passes two arguments.
 
 ### `//ptah:schema:view`
 
