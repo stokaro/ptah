@@ -91,8 +91,8 @@
 //
 //   - Here: some live table is one the desired side does not name, which is
 //     exactly the comparator's removal set.
-//   - Afterwards, in [ValidatePlannedChanges]: the diff removes or rebuilds
-//     something.
+//   - Afterwards, in [ValidatePlannedChanges]: the diff removes, rebuilds,
+//     or renames something.
 //   - Where a rollback is planned beside the migration, in
 //     [ValidatePlannedRollback]: the REVERSED diff does. Reversal turns changes
 //     SQLite performs in place into changes it does not, so an up file that is
@@ -692,19 +692,17 @@ func refuseUncreatableAdditions(wanted []Table, registered sqlitemodule.Set) err
 // thoroughly as dropping it outright. Answering that here means a second copy
 // of the comparator's rules, free to drift from the rules that actually decide.
 //
-// So it is asked afterwards, of the comparator's own answer. A diff that drops
-// or rebuilds nothing cannot destroy the module's storage, whatever Ptah
-// believes that storage to be, and a diff that drops or rebuilds something in a
-// database Ptah cannot classify might be destroying it.
+// So it is asked afterwards, of the comparator's own answer. A diff that drops,
+// rebuilds, or renames something might damage the storage of a module Ptah
+// cannot classify.
 //
 // The set is destructive-change rather than "anything changed", and the
 // difference is a whole class of change: `ALTER TABLE ... ADD COLUMN` is a
 // statement SQLite has, so a table whose only change is added columns is
 // neither dropped nor rebuilt and is not counted, and neither is a table that
-// only GAINS an index or a trigger. What is counted beside a drop and a rebuild
-// is a removal from a table: an index dropped or replaced on it, a trigger
-// dropped or replaced on it. Those reach the plan without the table being
-// touched, and Ptah can no more tell whose index it is than whose table it is.
+// only GAINS an index or a trigger. Beside table drops, rebuilds, and table or
+// column renames, the guard counts indexes and triggers dropped or replaced
+// on a table. Ptah can no more tell whose index it is than whose table it is.
 // See [tablesTouchedBy], which asks the planner's own rebuild predicate rather
 // than a second spelling of it.
 //
@@ -925,7 +923,7 @@ func refusePlanTouchingUnclassifiedStorage(
 			" is loaded, so Ptah cannot tell that module's private storage from ordinary tables, and"+
 			" dropping or rebuilding one of them destroys the index it belongs to, while dropping or"+
 			" replacing an index or trigger one of them carries removes machinery the module may be"+
-			" the one maintaining;"+
+			" the one maintaining, and renaming a table or column can break the module's storage references;"+
 			" this build registers %s;"+
 			" apply this change with a build that registers %s, or set %s=1 to plan it against tables"+
 			" Ptah cannot vouch for",
@@ -942,8 +940,8 @@ func refusePlanTouchingUnclassifiedStorage(
 	)
 }
 
-// tablesTouchedBy lists the tables the diff would drop, rebuild, or strip an
-// object from, in a stable order.
+// tablesTouchedBy lists the tables the diff would drop, rebuild, rename, or
+// change by removing an object or renaming a column, in a stable order.
 //
 // It has to be a SUPERSET of what the SQLite planner acts on, and the planner
 // derives its rebuild set from more than the obvious two fields. Beside
@@ -1103,6 +1101,16 @@ func tablesTouchedBy(diff *difftypes.SchemaDiff, makes created, policy Policy) [
 			continue
 		}
 		kept = append(kept, name)
+	}
+	// A rename can break the module's own references to its storage. The new
+	// name is relevant even in a rollback whose renames run after other changes.
+	// Neither endpoint is a table creation or a drop filtered by policy.
+	for _, rename := range planned.Renames {
+		if rename.Table == "" {
+			kept = append(kept, rename.From, rename.To)
+		} else {
+			kept = append(kept, rename.Table)
+		}
 	}
 	slices.Sort(kept)
 	return slices.Compact(kept)

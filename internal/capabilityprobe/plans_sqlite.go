@@ -2,9 +2,49 @@ package capabilityprobe
 
 import (
 	"context"
+	"fmt"
 
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 )
+
+func withSQLiteRenameUpdatesForeignKeys(p plan, dialect string) plan {
+	const key = capability.SQLiteRenameUpdatesForeignKeys
+	if dialect != platform.SQLite {
+		p.undecided[key] = "the key describes SQLite's table rename with PRAGMA foreign_keys and PRAGMA legacy_alter_table off"
+		return p
+	}
+	p.experiments = append(p.experiments, experiment{
+		decides: []capability.Capability{key},
+		setup: []string{
+			"CREATE TABLE rtfk_parent (id INTEGER PRIMARY KEY)",
+			"CREATE TABLE rtfk_child (parent_id INTEGER REFERENCES rtfk_parent (id))",
+		},
+		decide: func(ctx context.Context, s *session) (verdicts, []Attempt) {
+			foreignKeys, readForeignKeys := s.query(ctx, "PRAGMA foreign_keys")
+			legacyAlter, readLegacyAlter := s.query(ctx, "PRAGMA legacy_alter_table")
+			attempts := []Attempt{readForeignKeys, readLegacyAlter}
+			if !readForeignKeys.Accepted || !readLegacyAlter.Accepted {
+				return verdicts{key: cannotDecide("could not read the initial SQLite rename settings")}, attempts
+			}
+			rename, renamed := s.runAll(ctx, []string{
+				"PRAGMA foreign_keys = OFF",
+				"PRAGMA legacy_alter_table = OFF",
+				"ALTER TABLE rtfk_parent RENAME TO rtfk_renamed",
+			})
+			attempts = append(attempts, rename...)
+			count, read := s.query(ctx, `SELECT COUNT(*) FROM pragma_foreign_key_list('rtfk_child') WHERE "table" = 'rtfk_renamed'`)
+			restoreForeignKeys := s.exec(ctx, fmt.Sprintf("PRAGMA foreign_keys = %d", foreignKeys))
+			restoreLegacyAlter := s.exec(ctx, fmt.Sprintf("PRAGMA legacy_alter_table = %d", legacyAlter))
+			attempts = append(attempts, read, restoreForeignKeys, restoreLegacyAlter)
+			if !renamed || !read.Accepted || !restoreForeignKeys.Accepted || !restoreLegacyAlter.Accepted {
+				return verdicts{key: cannotDecide("could not measure the foreign-key target after the rename")}, attempts
+			}
+			return verdicts{key: decided(count == 1)}, attempts
+		},
+	})
+	return p
+}
 
 // sqlitePlan is the statement table for SQLite.
 //

@@ -47,6 +47,7 @@ func TestStoredQuotedNot_PresetValues(t *testing.T) {
 		"YugabyteDB24":   true,
 		"YugabyteDB25":   true,
 		"SQLite324":      true,
+		"SQLite325":      true,
 		"SQLite352":      true,
 		"SQLite3":        true,
 		"SQLServer2022":  true,

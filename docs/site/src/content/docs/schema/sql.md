@@ -95,6 +95,32 @@ stays where it is. A `GO` line on SQL Server and a `/` line on Oracle end the
 statement before them too. Under a declared delimiter, a semicolon does not:
 write the delimiter before the next `DELIMITER` line.
 
+## Rename a table or column
+
+Put `-- atlas:renamed_from old_name` on its own line before the new table or
+column definition. Use an unqualified SQL identifier. Quote it as you would
+in a statement if the old name requires quoting.
+
+```sql
+-- atlas:renamed_from contacts
+CREATE TABLE public.customers (
+  -- atlas:renamed_from address
+  email text NOT NULL
+);
+```
+
+Preview the change before applying it.
+
+```bash
+ptah schema apply --db-url "$DATABASE_URL" --schema-file schema.sql --dry-run
+```
+
+The plan uses `ALTER TABLE ... RENAME TO` and `ALTER TABLE ... RENAME COLUMN`
+when the old names exist and the new names are free. The database keeps the
+rows in place. The same hints work when generating a migration from the
+declaration. See [HCL schema renames](../hcl/#rename-a-table-or-column) for the
+block syntax, supported databases and how Ptah handles name conflicts.
+
 ## Render it
 
 ```bash

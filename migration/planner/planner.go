@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
@@ -20,6 +21,7 @@ import (
 	"ptah.run/internal/planner/notnullname"
 	"ptah.run/internal/planshape"
 	"ptah.run/internal/txrequire"
+	"ptah.run/migration/internal/renameprojection"
 )
 
 // ErrInvalidPlan reports a plan a planner built in breach of the planning
@@ -162,31 +164,20 @@ func GenerateSchemaDiffASTWithOptions(
 	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
 		return nil, wrapPlanError(dialect, err)
 	}
-	semantics := diff.EffectiveIdentifierSemantics(dialect)
-	if diff != nil &&
-		diff.IdentifierSemantics != nil &&
-		!diff.IdentifierSemantics.IsZero() &&
-		!diff.IdentifierSemantics.Equal(semantics) {
-		return nil, wrapPlanError(
-			dialect,
-			fmt.Errorf(
-				"%w: invalid identifier semantics snapshot",
-				ptaherr.ErrInvalidSchemaDiff,
-			),
-		)
-	}
-	if offlinenames.IgnoresCatalog(semantics, dialect) {
-		return nil, wrapPlanError(
-			dialect,
-			fmt.Errorf(
-				"%w: the identifier semantics compare table names by the %q rule, and %s compares names under "+
-					"the database collation; plan with the semantics a connection resolved, or with none",
-				ptaherr.ErrInvalidSchemaDiff, semantics.TableNames, dialect,
-			),
-		)
+	semantics, err := planningIdentifierSemantics(diff, dialect)
+	if err != nil {
+		return nil, wrapPlanError(dialect, err)
 	}
 	diff, omitted := omitSkippedChanges(diff, opts.SkipChangeKinds, dialect)
 	opts.SkipChangeKinds = nil
+	if err := renameprojection.RefuseRoundedValues(diff, semantics); err != nil {
+		return nil, wrapPlanError(dialect, err)
+	}
+	renames, err := declaredRenames(diff, dialect, opts)
+	if err != nil {
+		return nil, wrapPlanError(dialect, err)
+	}
+	diff = renames.ordinary
 	if err := refuseGrantsOnRemovedRelations(diff, semantics, dialect); err != nil {
 		return nil, wrapPlanError(dialect, err)
 	}
@@ -219,6 +210,7 @@ func GenerateSchemaDiffASTWithOptions(
 		// the plan emits carries the request, and the dialect planners build
 		// them in a dozen places. A pass over the result cannot miss one.
 		nodes = requestOnlineAlter(nodes, dialect, opts.CapabilitiesFor(dialect))
+		renames.nodes = requestOnlineAlter(renames.nodes, dialect, opts.CapabilitiesFor(dialect))
 	}
 	if opts.OmitNullBackfill {
 		// After the dialect planner for the reason the online request is:
@@ -239,6 +231,7 @@ func GenerateSchemaDiffASTWithOptions(
 		// this itself, once it has merged what it merges.
 		nodes = notnullname.Free(nodes, diff)
 	}
+	nodes = renames.placeAround(nodes)
 	if err := requireIsolatedOwnerOperations(nodes); err != nil {
 		return nil, wrapPlanError(dialect, err)
 	}
@@ -246,6 +239,26 @@ func GenerateSchemaDiffASTWithOptions(
 		return nil, wrapPlanError(dialect, err)
 	}
 	return slices.Concat(omitted, skippedComments(diff), nodes), nil
+}
+
+// planningIdentifierSemantics validates that the name rules used by the
+// planner's checks agree with the dialect's catalog.
+func planningIdentifierSemantics(diff *difftypes.SchemaDiff, dialect string) (identifier.Semantics, error) {
+	semantics := diff.EffectiveIdentifierSemantics(dialect)
+	if diff != nil &&
+		diff.IdentifierSemantics != nil &&
+		!diff.IdentifierSemantics.IsZero() &&
+		!diff.IdentifierSemantics.Equal(semantics) {
+		return identifier.Semantics{}, fmt.Errorf("%w: invalid identifier semantics snapshot", ptaherr.ErrInvalidSchemaDiff)
+	}
+	if offlinenames.IgnoresCatalog(semantics, dialect) {
+		return identifier.Semantics{}, fmt.Errorf(
+			"%w: the identifier semantics compare table names by the %q rule, and %s compares names under "+
+				"the database collation; plan with the semantics a connection resolved, or with none",
+			ptaherr.ErrInvalidSchemaDiff, semantics.TableNames, dialect,
+		)
+	}
+	return semantics, nil
 }
 
 // skippedComments writes one comment ahead of the plan for each object the

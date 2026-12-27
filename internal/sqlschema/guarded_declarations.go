@@ -46,7 +46,7 @@ import (
 // appendGuardedCreateTable converts node unless the server skips it.
 func appendGuardedCreateTable(database *schemamodel.Database, document *Document, node *ast.CreateTableNode, sourcePlatform string) error {
 	if skipsCreateTable(database, document, node, sourcePlatform) {
-		return nil
+		return document.refuseSkippedRename(node)
 	}
 	if document.checkCrossFile && !sharesTableNames(sourcePlatform) && !cutsNames(sourcePlatform) &&
 		resolveTable([]*schemamodel.Database{document.base}, ToTable(node, sourcePlatform).QualifiedName(), sourcePlatform) != nil {

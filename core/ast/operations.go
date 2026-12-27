@@ -582,6 +582,9 @@ func (op *RenameColumnOperation) alterOperation() {}
 type RenameTableOperation struct {
 	// NewName is the new table name.
 	NewName string
+	// PreserveReferences asks the target to move references to the new name
+	// even when the session is configured for legacy rename behavior.
+	PreserveReferences bool
 }
 
 // Accept implements the Node interface for RenameTableOperation.

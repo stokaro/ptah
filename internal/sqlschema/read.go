@@ -125,9 +125,6 @@ func ReadWith(
 	if err := refuseFeatureCoverageHeader(data); err != nil {
 		return schemamodel.Database{}, nil, err
 	}
-	if err := refuseRenameDirectives(string(data), dialect); err != nil {
-		return schemamodel.Database{}, nil, err
-	}
 	if err := refuseUnreadableQuotedNames(data, dialect, opts.Source); err != nil {
 		return schemamodel.Database{}, nil, err
 	}
@@ -236,8 +233,13 @@ func convert(
 	if document.base != nil {
 		options = append(options, parser.WithDeclared(document.base.FeatureObjects))
 	}
-	parsed := parser.NewParser(string(data), options...)
+	source := string(data)
+	parsed := parser.NewParser(source, options...)
 	statements, err := parsed.ParseContext(ctx)
+	if err != nil {
+		return schemamodel.Database{}, nil, err
+	}
+	renames, err := readRenames(source, dialect, opts.Source, parsed, statements)
 	if err != nil {
 		return schemamodel.Database{}, nil, err
 	}
@@ -256,8 +258,9 @@ func convert(
 		return schemamodel.Database{}, nil, err
 	}
 	document.redeclared = opts.Redeclared
+	document.renames = renames
 	database, err := convertStatements(ctx, statements, parsed, dialect, document, owners, relations)
-	document.redeclared = nil
+	document.redeclared, document.renames = nil, nil
 	if err != nil {
 		return schemamodel.Database{}, nil, locatedRefusal(parsed, err)
 	}

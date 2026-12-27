@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlext"
@@ -361,6 +362,7 @@ func applyModifyColumn(
 		return nil
 	}
 	replacement.Primary = replacement.Primary || field.Primary
+	replacement.RenamedFrom = field.RenamedFrom
 	target.keepColumnKey(database, field, &replacement)
 	if isMySQLFamily(sourcePlatform) {
 		if err := target.keepModifiedColumnConstraints(database, field, &replacement); err != nil {
@@ -467,6 +469,10 @@ func applyDropColumn(target alterTarget, operation *ast.DropColumnOperation) err
 		}
 		return fmt.Errorf("ALTER TABLE %s DROP COLUMN %s names a column the table does not declare",
 			target.written, operation.ColumnName)
+	}
+	if field.RenamedFrom != "" {
+		return fmt.Errorf("%w: ALTER TABLE %s DROP COLUMN %s discards an %s declaration",
+			ptaherr.ErrUnsupportedFeature, target.written, operation.ColumnName, renameDirective)
 	}
 	if target.isPrimaryKeyColumn(field) {
 		return fmt.Errorf("ALTER TABLE %s DROP COLUMN %s: the column is in the primary key",

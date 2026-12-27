@@ -500,6 +500,9 @@ func (p *parser) walk(body *hclsyntax.Body) error {
 }
 
 func (p *parser) parseBody(body *hclsyntax.Body) error {
+	if attr := body.Attributes[renameAttribute]; attr != nil {
+		return misplacedRenameAttribute(attr)
+	}
 	for _, block := range body.Blocks {
 		if block.Type == dynamicBlockType {
 			if err := p.expandDynamic(block, p.parseTopLevelBlock); err != nil {
@@ -686,6 +689,10 @@ func (p *parser) parseTable(block *hclsyntax.Block) error {
 	if err != nil {
 		return err
 	}
+	renamedFrom, err := p.renamedFrom(block)
+	if err != nil {
+		return err
+	}
 
 	checks, err := p.stringListAttr(block, "checks")
 	if err != nil {
@@ -721,16 +728,17 @@ func (p *parser) parseTable(block *hclsyntax.Block) error {
 	}
 
 	table := schemamodel.Table{
-		StructName: schemamodel.QualifyTableName(labels.schema, labels.name),
-		Name:       labels.name,
-		Schema:     labels.schema,
-		APIName:    apiName,
-		APINames:   apiNames,
-		Engine:     p.optionalString(block.Body.Attributes["engine"]),
-		Collate:    p.optionalString(block.Body.Attributes["collate"]),
-		Comment:    p.optionalString(block.Body.Attributes["comment"]),
-		Checks:     checks,
-		CustomSQL:  customSQL,
+		StructName:  schemamodel.QualifyTableName(labels.schema, labels.name),
+		Name:        labels.name,
+		RenamedFrom: renamedFrom,
+		Schema:      labels.schema,
+		APIName:     apiName,
+		APINames:    apiNames,
+		Engine:      p.optionalString(block.Body.Attributes["engine"]),
+		Collate:     p.optionalString(block.Body.Attributes["collate"]),
+		Comment:     p.optionalString(block.Body.Attributes["comment"]),
+		Checks:      checks,
+		CustomSQL:   customSQL,
 		Overrides: atlasProperties(overrides, tableProperties, map[string]string{
 			"auto_increment": p.optionalString(block.Body.Attributes["auto_increment"]),
 			"charset":        p.optionalString(block.Body.Attributes["charset"]),
@@ -913,6 +921,10 @@ func (p *parser) parseColumn(structName string, block *hclsyntax.Block) (schemam
 	if err := p.rejectUnsupportedColumnAttrs(block); err != nil {
 		return schemamodel.Field{}, err
 	}
+	renamedFrom, err := p.renamedFrom(block)
+	if err != nil {
+		return schemamodel.Field{}, err
+	}
 	// Once, here, rather than in each of the two body walks below: they both
 	// iterate the same blocks, so leaving the gate in their default arms would
 	// report a dropped name twice.
@@ -968,6 +980,7 @@ func (p *parser) parseColumn(structName string, block *hclsyntax.Block) (schemam
 		StructName:          structName,
 		FieldName:           name,
 		Name:                name,
+		RenamedFrom:         renamedFrom,
 		APIName:             apiName,
 		APINames:            apiNames,
 		APIType:             apiType,
@@ -2170,11 +2183,9 @@ func (p *parser) rejectUnsupportedEnumAttrs(block *hclsyntax.Block) error {
 }
 
 func (p *parser) rejectUnsupportedTableAttrs(block *hclsyntax.Block) error {
-	if block.Body.Attributes["renamed_from"] != nil {
-		return p.blockError(block, "table renamed_from requires an explicit rename migration")
-	}
 	allowed := map[string]bool{
 		"schema":         true,
+		renameAttribute:  true,
 		"api_name":       true,
 		"openapi_name":   true,
 		"graphql_name":   true,
@@ -2220,9 +2231,6 @@ func (p *parser) rejectUnsupportedPrimaryKeyOnAttrs(block *hclsyntax.Block) erro
 // the owner of column attributes reads. An owner attribute named as one of
 // this package's is refused too: the column would read it twice.
 func (p *parser) rejectUnsupportedColumnAttrs(block *hclsyntax.Block) error {
-	if block.Body.Attributes["renamed_from"] != nil {
-		return p.blockError(block, "column renamed_from requires an explicit rename migration")
-	}
 	supported := columnAttributeNames()
 	if shape, owned := p.owners.Lookup(hclext.ColumnAttributes, "column"); owned {
 		for _, attribute := range shape.Block.Attributes {
@@ -2240,6 +2248,7 @@ func (p *parser) rejectUnsupportedColumnAttrs(block *hclsyntax.Block) error {
 func columnAttributeNames() map[string]bool {
 	return map[string]bool{
 		"type":           true,
+		renameAttribute:  true,
 		"api_name":       true,
 		"openapi_name":   true,
 		"graphql_name":   true,
@@ -2580,6 +2589,19 @@ func (p *parser) stringAttr(block *hclsyntax.Block, name, label string) (string,
 		return "", p.blockError(block, "%s attribute %q must be a string", label, name)
 	}
 	return textOf(value), nil
+}
+
+const renameAttribute = "renamed_from"
+
+func (p *parser) renamedFrom(block *hclsyntax.Block) (string, error) {
+	name, err := p.stringAttr(block, renameAttribute, block.Type)
+	if err != nil {
+		return "", err
+	}
+	if block.Body.Attributes[renameAttribute] != nil && (name == "" || strings.ContainsRune(name, 0)) {
+		return "", p.blockError(block, "%s attribute %q must name a nonempty identifier without NUL characters", block.Type, renameAttribute)
+	}
+	return name, nil
 }
 
 func (p *parser) targetNames(block *hclsyntax.Block, label string) (schemamodel.TargetNames, error) {

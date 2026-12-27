@@ -68,6 +68,8 @@ type Parser struct {
 	// statementStarts is where the statement each top-level node came from
 	// begins in the text; see [Parser.StatementStart].
 	statementStarts map[ast.Node]int
+	// columnStarts records where a CREATE TABLE column declaration begins.
+	columnStarts map[*ast.ColumnNode]int
 	// columnTypeStarts is where the type of each column definition begins in
 	// the text; see [Parser.ColumnTypeStart].
 	columnTypeStarts map[*ast.ColumnNode]int
@@ -3176,7 +3178,14 @@ func (p *Parser) parseTableElement(table *ast.CreateTableNode) error {
 
 	// Otherwise, parse as column definition. The column adds itself to the
 	// table before its constraints are read; see parseColumnDefinitionAfterName.
-	_, err := p.parseColumnDefinition(table)
+	start := p.current.Start
+	column, err := p.parseColumnDefinition(table)
+	if err == nil {
+		if p.columnStarts == nil {
+			p.columnStarts = make(map[*ast.ColumnNode]int)
+		}
+		p.columnStarts[column] = start
+	}
 	return err
 }
 
@@ -6546,6 +6555,17 @@ func (p *Parser) StatementStart(node ast.Node) (int, bool) {
 	start, found := p.statementStarts[node]
 	return start, found
 }
+
+// ColumnStart returns the offset of a column declaration in a CREATE TABLE
+// body. It does not report positions for ALTER TABLE column operations.
+func (p *Parser) ColumnStart(column *ast.ColumnNode) (int, bool) {
+	start, found := p.columnStarts[column]
+	return start, found
+}
+
+// SourceOffset translates a parser offset back to the original input, which
+// can differ when a script specifies client delimiters.
+func (p *Parser) SourceOffset(offset int) int { return p.origins.Of(offset) }
 
 func (p *Parser) recordColumnTypeStart(column *ast.ColumnNode, start int) {
 	if p.columnTypeStarts == nil {

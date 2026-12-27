@@ -36,6 +36,9 @@ func SplitMigrationPlan(
 	if len(nodes.noTransaction) == 0 || len(nodes.transactional) == 0 && !opts.SingleStatementAutocommit {
 		return []MigrationPlanPart{{Plan: full}}, nil
 	}
+	if err := refuseSplitDeclaredRenames(full.Forward.Diff); err != nil {
+		return nil, err
+	}
 	if len(nodes.transactional) > 0 && containsUnsplittableNoTransactionNode(nodes.noTransaction) {
 		return nil, txrequire.UnsplittableMixError(nodes.noTransaction)
 	}

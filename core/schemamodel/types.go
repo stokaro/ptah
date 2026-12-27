@@ -217,6 +217,8 @@ type Field struct {
 	StructName string           // Name of the Go struct this field belongs to
 	FieldName  string           // Name of the Go struct field
 	Name       string           // Database column name
+	// RenamedFrom is the prior stored name in this table, when the declaration requests a rename.
+	RenamedFrom string `json:",omitempty"`
 	// APIName is the name this column carries in an exported API schema, when
 	// that is meant to differ from the column name. Empty leaves the exporters
 	// deriving it from Name as they always have.
@@ -739,6 +741,8 @@ type Table struct {
 	Facets     schemaext.Facets `json:"facets,omitzero"`
 	StructName string           // Name of the Go struct this table represents
 	Name       string           // Database table name
+	// RenamedFrom is the prior stored name in this schema, when the declaration requests a rename.
+	RenamedFrom string `json:",omitempty"`
 	// APIName is the name this table carries in an exported API schema, when
 	// that differs from the table name. Empty leaves the exporters deriving it
 	// from Name as they always have.

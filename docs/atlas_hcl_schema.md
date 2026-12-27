@@ -313,9 +313,9 @@ same as the real names in every one of those positions, which is what makes this
 a general "drop names I do not model" policy rather than support for any
 particular name. The tolerance therefore covers every position, not a shortlist.
 
-The loader refuses `renamed_from` on a table or column in either mode.
-It also refuses the SQL directive `-- atlas:renamed_from`. Apply a migration
-with an explicit rename before updating the schema declaration.
+Both modes read `renamed_from` on table and column blocks. The corresponding
+SQL declaration puts `-- atlas:renamed_from old_name` on its own line before
+the `CREATE TABLE` statement or column definition. See [HCL schema renames](site/src/content/docs/schema/hcl.md#rename-a-table-or-column).
 
 Three other limits are deliberate.
 

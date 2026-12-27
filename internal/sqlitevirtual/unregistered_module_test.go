@@ -571,6 +571,31 @@ func TestValidatePlannedChangesRefusesAChangeItCannotVouchFor(t *testing.T) {
 			},
 		},
 		{
+			name:     "renaming a table counts both its source and destination",
+			dialect:  "sqlite",
+			env:      envbooltest.Unset(sqlitevirtual.AllowUnregisteredModuleEnvVar),
+			database: holdingFTS4,
+			diff: &difftypes.SchemaDiff{Renames: []difftypes.DeclaredRename{
+				{From: "main.docs_content", To: "main.moved_content"},
+			}},
+			policy:          sqlitevirtual.Policy{SkipDropTable: true},
+			wantErr:         true,
+			wantUnsupported: true,
+			wantContains:    []string{`the plan changes "main.docs_content", "main.moved_content"`},
+		},
+		{
+			name:     "renaming a column counts its owning table",
+			dialect:  "sqlite",
+			env:      envbooltest.Unset(sqlitevirtual.AllowUnregisteredModuleEnvVar),
+			database: holdingFTS4,
+			diff: &difftypes.SchemaDiff{Renames: []difftypes.DeclaredRename{
+				{Table: "docs_content", From: "c0title", To: "title"},
+			}},
+			wantErr:         true,
+			wantUnsupported: true,
+			wantContains:    []string{`the plan changes "docs_content"`},
+		},
+		{
 			// THE ROW THE ADD-COLUMN FINDING ADDED. `ALTER TABLE t ADD COLUMN c`
 			// is a statement SQLite has, so the planner emits it in place and
 			// drops or rebuilds nothing -- see TestPlannerAddsColumnsAndIndexes
@@ -1135,6 +1160,26 @@ func TestValidatePlannedRollbackRefusesADestructiveRollback(t *testing.T) {
 				"turns an added column into a removed one",
 				sqlitevirtual.AllowUnregisteredModuleEnvVar,
 			},
+		},
+		{
+			name:     "inverse renames count both table names beside the ordinary changes",
+			dialect:  "sqlite",
+			env:      envbooltest.Unset(sqlitevirtual.AllowUnregisteredModuleEnvVar),
+			database: holdingFTS4,
+			forward: &difftypes.SchemaDiff{Renames: []difftypes.DeclaredRename{
+				{From: "main.docs_content", To: "main.moved_content"},
+				{Table: "main.moved_content", From: "c0title", To: "title"},
+			}},
+			reverse: &difftypes.SchemaDiff{
+				RenamesAfterChanges: true,
+				Renames: []difftypes.DeclaredRename{
+					{Table: "main.moved_content", From: "title", To: "c0title"},
+					{From: "main.moved_content", To: "main.docs_content"},
+				},
+			},
+			wantErr:         true,
+			wantUnsupported: true,
+			wantContains:    []string{`the rollback generated beside this migration changes "main.docs_content", "main.moved_content"`},
 		},
 		{
 			// THE CONTROL FOR THE CREATION SET, and the row that fails if the

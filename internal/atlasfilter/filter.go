@@ -592,6 +592,9 @@ func excludeGenerated(
 	state.schemaExcluded(defaultSchema)
 	filtered.Schemas = state.filterGeneratedSchemas(filtered.Schemas)
 	filtered.Tables = state.filterGeneratedTables(filtered.Tables)
+	if err := state.refuseExcludedRenameTargets(schema); err != nil {
+		return nil, ExcludeReport{}, err
+	}
 	// Views go with the tables here too: which relations left has to be known
 	// before the first index or trigger is judged.
 	filtered.Views = state.filterGeneratedViews(filtered.Views)

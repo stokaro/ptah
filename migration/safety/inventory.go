@@ -92,7 +92,7 @@ type objectKind struct {
 // Every category [ClassifySchemaDiff] reports either belongs to one of these
 // kinds or names something that is not a kind of object:
 //
-//   - stem_modified, indexes_renamed and constraints_validated count the
+//   - stem_modified, stem_renamed and constraints_validated count the
 //     pairs of a kind that differ, and the plan changes in place. They are
 //     already counted on both sides.
 //   - unique_protections_removed counts index removals a UNIQUE constraint
