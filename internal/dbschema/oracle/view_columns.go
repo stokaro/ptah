@@ -2,6 +2,7 @@ package oracle
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,13 +42,13 @@ func (r *Reader) nameViewColumns(ctx context.Context, schema *catalog.Database) 
 	var unnamed []catalog.UnmodeledObject
 	for i := range schema.Views {
 		view := &schema.Views[i]
-		if view.Body, err = withColumnNames(view.Body, columns[view.Name], viewColumnNames); err != nil {
+		if view.Body, err = withColumnNames(view.Body, columns[view.Name], givenToView); err != nil {
 			unnamed = append(unnamed, unnamedColumns("view", "view", view.Name, err))
 		}
 	}
 	for i := range schema.MatViews {
 		view := &schema.MatViews[i]
-		if view.Body, err = withColumnNames(view.Body, columns[view.Name], materializedViewColumnNames); err != nil {
+		if view.Body, err = withColumnNames(view.Body, columns[view.Name], givenToMaterializedView); err != nil {
 			unnamed = append(unnamed, unnamedColumns("materialized view", "materialized_view", view.Name, err))
 		}
 	}
@@ -83,29 +84,34 @@ func (r *Reader) readViewColumns(ctx context.Context) (map[string][]string, erro
 // expression has no name. The names go into the query as aliases, which is what
 // the SQL parser makes of a declared column list.
 //
-// A query that gives its columns the same names itself is returned as it is. A
-// query the names cannot be written into is too, and err says why. columns is
-// what the catalog holds of the view, and empty where it holds nothing, and own
-// gives the names the first query of the view has for them.
-func withColumnNames(query string, columns []string, own func(first string, columns []string) ([]string, error)) (string, error) {
+// The query is returned as it is where nothing proves that it gives its columns
+// other names, which given decides for each column. A name written where the
+// author wrote none makes every plan replace the view. A query whose select list
+// cannot be read proves nothing, such as one with a star, which the server
+// keeps in a materialized view. Where the names are others and cannot be written
+// into the query, err says why. columns is what the catalog holds of the view,
+// and empty where it holds nothing.
+func withColumnNames(query string, columns []string, given func(item viewcolumns.Column, held string, position int) bool) (string, error) {
 	if len(columns) == 0 {
 		return query, nil
 	}
 	start, end, err := viewcolumns.FirstQuery(query, platform.Oracle)
 	if err != nil {
-		return query, err
+		return query, nil
 	}
 	first := query[start:end]
-	named, err := own(first, columns)
-	if err != nil {
-		return query, err
-	}
-	if slices.Equal(named, columns) {
+	items, err := viewcolumns.Columns(first, platform.Oracle)
+	if err != nil || len(items) != len(columns) {
 		return query, nil
 	}
 	names := make([]string, len(columns))
+	renamed := false
 	for position, column := range columns {
 		names[position] = sqlident.ModelIdent(platform.Oracle, sqlident.CatalogName(platform.Oracle, column))
+		renamed = renamed || given(items[position], column, position)
+	}
+	if !renamed {
+		return query, nil
 	}
 	aliased, err := viewcolumns.WithAliases(first, platform.Oracle, names)
 	if err != nil {
@@ -114,56 +120,49 @@ func withColumnNames(query string, columns []string, own func(first string, colu
 	return query[:start] + aliased + query[end:], nil
 }
 
-// viewColumnNames are the names the first query of a view gives its columns, as
-// the catalog stores them, and empty for an expression that has none. columns
-// are the names the view holds, which decide between the steps of a path into
-// a document.
-func viewColumnNames(first string, columns []string) ([]string, error) {
-	items, err := viewcolumns.Columns(first, platform.Oracle)
-	if err != nil {
-		return nil, err
+// givenToView reports that held, the name of a view's column, is not the one
+// the query gives it, so it comes from the column list of the statement. A view
+// takes a name from no other place: Oracle refuses one whose query leaves a
+// column without a name. Where the text of item does not say which of its words
+// is the name, held is the list's only where it is none of them.
+func givenToView(item viewcolumns.Column, held string, _ int) bool {
+	switch {
+	case item.Unnamed:
+		return true
+	case item.Name != "":
+		return !sqlident.SameName(platform.Oracle, item.Name, held)
+	default:
+		return !oneOf(item.Words, held)
 	}
-	names := make([]string, len(items))
-	for position, item := range items {
-		names[position] = sqlident.StoredName(platform.Oracle, item.Name)
-		if position < len(columns) && slices.ContainsFunc(item.Steps, func(step string) bool {
-			return sqlident.StoredName(platform.Oracle, step) == columns[position]
-		}) {
-			names[position] = columns[position]
-		}
-	}
-	return names, nil
 }
 
-// materializedViewColumnNames is [viewColumnNames] for a materialized view,
-// where Oracle names an expression without an alias itself, which it refuses in
-// a view. Such an expression has the name the view holds where Oracle chose it.
-func materializedViewColumnNames(first string, columns []string) ([]string, error) {
-	names, err := viewColumnNames(first, columns)
-	if err != nil || len(names) != len(columns) {
-		return names, err
+// givenToMaterializedView is [givenToView] for a materialized view, where Oracle
+// names an expression without an alias itself. A name with a character no bare
+// name has, such as COUNT(*), is taken for one Oracle chose.
+func givenToMaterializedView(item viewcolumns.Column, held string, position int) bool {
+	if item.Name != "" {
+		return !sqlident.SameName(platform.Oracle, item.Name, held)
 	}
-	items, err := viewcolumns.Columns(first, platform.Oracle)
-	if err != nil {
-		return nil, err
-	}
-	for position, name := range names {
-		if name == "" && serverColumnName(columns[position], items[position].Text, position) {
-			names[position] = columns[position]
-		}
-	}
-	return names, nil
+	return bareColumnName.MatchString(held) && !chosenByServer(held, item.Text, position) && (item.Unnamed || !oneOf(item.Words, held))
 }
 
-// serverColumnName reports the name Oracle gives the column of an expression at
-// position. Measured on 23.26.4, it is the first 30 characters of the text in
-// upper case and without white space, as NVL(B,'X') for `NVL(b, 'x')`, and
-// COL$3 for the third item where the text has a double quote in it.
-func serverColumnName(column, expression string, position int) bool {
+// oneOf reports that held is the stored name of one of words.
+func oneOf(words []string, held string) bool {
+	return slices.ContainsFunc(words, func(word string) bool { return sqlident.SameName(platform.Oracle, word, held) })
+}
+
+// bareColumnName matches a stored name that a statement can write without
+// quotes.
+var bareColumnName = regexp.MustCompile(`^\p{L}[\p{L}\p{N}_$#]*$`)
+
+// chosenByServer reports the name Oracle gives the column of an expression at
+// position. Measured on 23.26.4, it is the first 30 bytes of the text in upper
+// case and without white space, as NVL(B,'X') for `NVL(b, 'x')`, and COL$3 for
+// the third item where the text has a double quote in it.
+func chosenByServer(held, expression string, position int) bool {
 	const kept = 30
-	start := []rune(expression)
-	start = start[:min(len(start), kept)]
-	return column == strings.ToUpper(strings.Join(strings.Fields(string(start)), "")) || column == "COL$"+strconv.Itoa(position+1)
+	start := strings.ToValidUTF8(expression[:min(len(expression), kept)], "")
+	return strings.EqualFold(held, strings.Join(strings.Fields(start), "")) || held == "COL$"+strconv.Itoa(position+1)
 }
 
 // unnamedColumns records a view whose column names could not be written into

@@ -421,8 +421,9 @@ func (s syntax) trailingOperatorClass(tokens []lexer.Token) (string, int) {
 	if len(tokens) < 2 || !isPostgresKeySpelling(tokens[0]) {
 		return "", 0
 	}
-	// The last word of a longer key is an operand there, as b is in `a || b`.
-	if s.grammar.BareExpressions && len(tokens) > 2 {
+	// The last word of a longer key is an operand there, as b is in `a || b`, and
+	// the letters behind a number are a part of it, as in 1e3.
+	if s.grammar.BareExpressions && (len(tokens) > 2 || s.constant(tokens[0])) {
 		return "", 0
 	}
 	last := len(tokens) - 1

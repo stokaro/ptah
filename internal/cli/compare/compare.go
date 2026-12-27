@@ -52,6 +52,7 @@ import (
 	"ptah.run/internal/unmodelednote"
 	"ptah.run/internal/unreadtables"
 	"ptah.run/internal/urlname"
+	"ptah.run/internal/viewrename"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -413,6 +414,7 @@ func writeComparison(
 ) {
 	undecidednote.Report(ctx, errOut, undecided, "the database", "the desired schema")
 	reportSkipped(errOut, diff)
+	viewrename.Report(errOut, diff, dialect)
 	categories := diffreport.CategoriesFor(diff, dialect)
 	switch {
 	case len(categories) == 0 && (!undecided.Empty() || columnsUndecided(diff)):

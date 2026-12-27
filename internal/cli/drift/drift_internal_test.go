@@ -211,6 +211,32 @@ func TestWriteJSONReportCarriesTheUndecidedObjects(t *testing.T) {
   },`)
 }
 
+// TestWriteReportNamesAnUndecidedExpression names an index whose expression
+// nobody could decide in each format. It is no finding, and the run passes.
+func TestWriteReportNamesAnUndecidedExpression(t *testing.T) {
+	const reason = "index IX on T has an expression that could not be compared: the server stores its own spelling of it, " +
+		"and the declared text does not say whether it is another expression"
+	tests := []struct{ format, want string }{
+		{format: formatText, want: "No schema drift found, but an expression could not be compared"},
+		{format: formatText, want: "\nNot planned:\n- " + reason + "\n"},
+		{format: formatJSON, want: "\"not_planned\": [\n    \"" + reason + "\"\n  ]"},
+		{format: formatJSON, want: "\"failed\": false"},
+		{format: formatGitHubActions, want: "::notice title=Ptah expression not planned::" + reason + "\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.format, func(t *testing.T) {
+			c := qt.New(t)
+			result := &schemaops.CompareResult{Diff: &difftypes.SchemaDiff{UndecidedExpressions: []difftypes.UndecidedExpression{{Index: true, Name: "IX on T"}}}}
+			var buf bytes.Buffer
+
+			err := writeReport(t.Context(), &buf, test.format, assessDrift(result, severityAll, true, nil), schemaext.Registry{})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(buf.String(), qt.Contains, test.want)
+		})
+	}
+}
+
 // resultHolding is a comparison that found nothing, over a read that holds
 // objects of a kind nothing compares.
 func resultHolding(objects ...catalog.UnmodeledObject) *schemaops.CompareResult {

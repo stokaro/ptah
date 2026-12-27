@@ -125,7 +125,7 @@ func TestCompareOracleIndex_PlansWhatTheTextsProve(t *testing.T) {
 		{name: "another function", declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Expr: "LOWER(name)"}, {Name: "id", Desc: true}}}, wantReplaced: 1},
 		{
 			name:          "a text the server may have rewritten",
-			declared:      schemamodel.Index{Parts: []schemamodel.IndexPart{{Expr: "UPPER(name || '')"}, {Name: "id", Desc: true}}},
+			declared:      schemamodel.Index{Parts: []schemamodel.IndexPart{{Expr: "UPPER(TO_CHAR(name))"}, {Name: "id", Desc: true}}},
 			wantUndecided: []difftypes.UndecidedExpression{{Index: true, Name: "IX on ITEMS"}},
 		},
 	}

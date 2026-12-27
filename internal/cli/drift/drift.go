@@ -36,6 +36,7 @@ import (
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
 	"ptah.run/internal/unreadtables"
+	"ptah.run/internal/viewrename"
 	"ptah.run/migration/safety"
 	"ptah.run/migration/schemadiff"
 )
@@ -195,9 +196,10 @@ type driftReport struct {
 	// NotPlanned names each PostgreSQL enum whose values stand in another order
 	// than the schema declares, with both orders and how to ask for the change. A
 	// plan leaves such an order as it is, so it is no finding: Drift and Failed
-	// say nothing about it, and the exit code does not move. It is absent when
-	// there is none, and when the run asked for the change, which makes the
-	// order a finding.
+	// say nothing about it, and the exit code does not move. An order is absent
+	// when the run asked for the change, which makes it a finding. Behind the
+	// orders it names each index and generated column whose expression the
+	// comparison could not decide, which no plan changes either.
 	NotPlanned []string `json:"not_planned,omitempty"`
 	// ManagedData names the declared reference tables whose live rows differ,
 	// in counts. It is absent when every declared row is in place, so the
@@ -326,6 +328,7 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 	schemascope.WarnUndescribed(cmd.ErrOrStderr(), result.Undescribed)
 	atlasschema.ReportUndecidedExpressions(cmd.ErrOrStderr(), result.Diff.UndecidedExpressions)
 	unreadtables.ReportDeclared(cmd.ErrOrStderr(), result.Diff.KeptTablesDeclared)
+	viewrename.Report(cmd.ErrOrStderr(), result.Diff, result.Dialect)
 	// The report counts the replaced index, and only this says that its
 	// definition is the declared one.
 	invalidindex.ReportReplaced(cmd.ErrOrStderr(), result.Diff.InvalidIndexesReplaced)
@@ -390,7 +393,7 @@ func assessDrift(
 		Inventory:        safety.Inventory(result.Diff),
 		Undecided:        result.Undecided,
 		NotCompared:      result.NotCompared(),
-		NotPlanned:       enumrebuild.KeptOrders(result.Diff),
+		NotPlanned:       slices.Concat(enumrebuild.KeptOrders(result.Diff), atlasschema.UndecidedExpressionReasons(result.Diff.UndecidedExpressions)),
 		ManagedData:      driftedManagedData(result.DataDrift),
 		Diff:             result.Diff,
 		UnmatchedExclude: result.UnmatchedExclude,
@@ -603,16 +606,19 @@ func textHeadline(report driftReport) string {
 }
 
 // remark is what a report without drift has to say all the same, as a clause: an
-// object the read could not check, one that nothing compares, or an enum in
-// another order. It is empty for a database shown to match.
+// object the read could not check, one that nothing compares, an enum in another
+// order, or an expression nobody could decide. It is empty for a database shown
+// to match.
 func (r driftReport) remark() string {
 	switch {
 	case !r.Undecided.Empty():
 		return undecidednote.Summary(r.Undecided)
 	case len(r.NotCompared) > 0:
 		return unmodelednote.Summary(r.NotCompared)
-	case len(r.NotPlanned) > 0:
+	case len(enumrebuild.KeptOrders(r.Diff)) > 0:
 		return "an enum has its values in another order"
+	case len(r.NotPlanned) > 0:
+		return "an expression could not be compared"
 	default:
 		return ""
 	}
@@ -653,7 +659,8 @@ func writeNotComparedSection(w io.Writer, objects []catalog.UnmodeledObject) err
 }
 
 // writeNotPlannedSection prints one line per enum the database holds in another
-// order. No plan changes the order, so the report is where a reader learns of it.
+// order and per expression nobody could decide. No plan changes either, so the
+// report is where a reader learns of it.
 func writeNotPlannedSection(w io.Writer, kept []string) error {
 	if len(kept) == 0 {
 		return nil
@@ -743,8 +750,13 @@ func writeGitHubActionsReport(w io.Writer, report driftReport) error {
 			return err
 		}
 	}
-	for _, reason := range report.NotPlanned {
-		if _, err := fmt.Fprintf(w, "::notice title=Ptah enum order not planned::%s\n", escapeWorkflowCommand(reason)); err != nil {
+	orders := len(enumrebuild.KeptOrders(report.Diff))
+	for position, reason := range report.NotPlanned {
+		subject := "enum order"
+		if position >= orders {
+			subject = "expression"
+		}
+		if _, err := fmt.Fprintf(w, "::notice title=Ptah %s not planned::%s\n", subject, escapeWorkflowCommand(reason)); err != nil {
 			return err
 		}
 	}

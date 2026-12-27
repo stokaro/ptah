@@ -29,6 +29,7 @@ import (
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/unreadtables"
+	"ptah.run/internal/viewrename"
 	"ptah.run/migration/diffpolicy"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/schemadiff"
@@ -628,6 +629,7 @@ func compareForPlan(
 	atlasschema.ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
 	atlasschema.ReportUndecidedExpressions(opts.Diagnostics, diff.UndecidedExpressions)
 	unreadtables.ReportDeclared(opts.Diagnostics, diff.KeptTablesDeclared)
+	viewrename.Report(opts.Diagnostics, diff, conn.Info().Dialect)
 	diff, kept := enumrebuild.KeepOrder(diff)
 	enumrebuild.ReportKept(opts.Diagnostics, kept)
 	if opts.OnNotPlanned != nil && len(kept) > 0 {

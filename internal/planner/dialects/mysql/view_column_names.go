@@ -22,7 +22,7 @@ var viewColumnNames = descriptortable.New(func(described descriptor.Dialect) des
 // query leaves a column without a name or gives two columns one, where the
 // server refuses the statement ([descriptor.Dialect.ViewColumnNames]). The
 // statement would stop the plan half way, with the tables before it changed. A
-// query whose select list cannot be read is left to the server.
+// query whose text leaves a doubt is left to the server.
 func (p *Planner) refuseUnnamedViewColumns(diff *difftypes.SchemaDiff) error {
 	rule := viewColumnNames.Get(p.targetDialect())
 	for _, view := range diff.ViewsAdded {
@@ -77,6 +77,8 @@ func (p *Planner) refuseViewColumns(noun, name, body string, rule descriptor.Vie
 		if column.Name == "" {
 			continue
 		}
+		// A name the catalog would hold in another spelling is left to the
+		// server, which alone says whether two of them are one.
 		stored := sqlident.StoredName(dialect, column.Name)
 		if first, repeated := seen[stored]; repeated {
 			return refusal(fmt.Sprintf("columns %d and %d of its query are both named %s", first+1, position+1, stored), rule.Repeated)
@@ -86,10 +88,8 @@ func (p *Planner) refuseViewColumns(noun, name, body string, rule descriptor.Vie
 	return nil
 }
 
-// isUnnamed reports an expression without an alias, or a word that is one.
+// isUnnamed reports an expression whose text proves that it has no name, or a
+// word that is an expression.
 func isUnnamed(column viewcolumns.Column, rule descriptor.ViewColumnNames) bool {
-	if column.Name == "" {
-		return len(column.Steps) == 0
-	}
-	return column.Name == column.Text && slices.Contains(rule.Expressions, strings.ToUpper(column.Name))
+	return column.Unnamed || column.Name == column.Text && slices.Contains(rule.Expressions, strings.ToUpper(column.Name))
 }

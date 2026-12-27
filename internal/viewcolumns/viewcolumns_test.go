@@ -53,6 +53,24 @@ func TestWithAliases_HappyPath(t *testing.T) {
 			want:  "SELECT 1 AS one, 2 AS two",
 		},
 		{
+			name:  "DISTINCT right before a parenthesis",
+			body:  "SELECT DISTINCT(a), (b) FROM t",
+			names: []string{"x", "y"},
+			want:  "SELECT DISTINCT(a) AS x, (b) AS y FROM t",
+		},
+		{
+			name:  "SELECT UNIQUE",
+			body:  "SELECT UNIQUE a, UNIQUE.b FROM t",
+			names: []string{"x", "y"},
+			want:  "SELECT UNIQUE a AS x, UNIQUE.b AS y FROM t",
+		},
+		{
+			name:  "SELECT and a parenthesis",
+			body:  "SELECT(a) FROM t",
+			names: []string{"x"},
+			want:  "SELECT (a) AS x FROM t",
+		},
+		{
 			name:  "SELECT DISTINCT",
 			body:  "SELECT DISTINCT a, b FROM t",
 			names: []string{"x", "y"},

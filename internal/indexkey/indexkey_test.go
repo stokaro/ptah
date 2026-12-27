@@ -159,6 +159,8 @@ func TestRead_Oracle(t *testing.T) {
 		{name: "a column", element: `"mC" DESC`, want: indexkey.Key{Column: `"mC"`, Desc: true}, suffixed: true},
 		{name: "a column named like the direction", element: `"DESC"`, want: indexkey.Key{Column: `"DESC"`}},
 		{name: "a number", element: "1.5", want: indexkey.Key{Expr: "1.5"}},
+		{name: "a number with an exponent", element: "1e3", want: indexkey.Key{Expr: "1e3"}},
+		{name: "a number with a suffix", element: "2d DESC", want: indexkey.Key{Expr: "2d", Desc: true}, suffixed: true},
 		{name: "a number and a direction", element: "0 DESC", want: indexkey.Key{Expr: "0", Desc: true}, suffixed: true},
 		{name: "NULL", element: "null", want: indexkey.Key{Expr: "null"}},
 		{name: "a column named by a number", element: `"1" DESC`, want: indexkey.Key{Column: `"1"`, Desc: true}, suffixed: true},

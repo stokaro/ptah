@@ -26,7 +26,12 @@ func TestCompareKeys(t *testing.T) {
 		{name: "another direction", declared: schemamodel.IndexPart{Name: "a", Desc: true}, held: catalog.IndexPart{Name: "A"}, want: different},
 		{name: "a column with a time zone", declared: schemamodel.IndexPart{Name: "tz"}, held: catalog.IndexPart{Name: "TZ", StoredExpr: `SYS_EXTRACT_UTC("TZ")`}, want: same},
 		{name: "its stored spelling", declared: schemamodel.IndexPart{Expr: "SYS_EXTRACT_UTC(tz)"}, held: catalog.IndexPart{Name: "TZ", StoredExpr: `SYS_EXTRACT_UTC("TZ")`}, want: same},
-		{name: "a column the server wraps in a call of its own", declared: schemamodel.IndexPart{Name: "tz"}, held: catalog.IndexPart{Expr: `SYS_EXTRACT_UTC("TZ")`}, want: undecided},
+		{name: "a call the author wrote around the column", declared: schemamodel.IndexPart{Name: "ts"}, held: catalog.IndexPart{Expr: `SYS_EXTRACT_UTC("TS")`}, want: different},
+		{name: "a format the author wrote", declared: schemamodel.IndexPart{Name: "d"}, held: catalog.IndexPart{Expr: `TO_CHAR("D",'YYYY-MM')`}, want: different},
+		{name: "a sort the author wrote", declared: schemamodel.IndexPart{Name: "b"}, held: catalog.IndexPart{Expr: `NLSSORT("B",'nls_sort=''BINARY_CI''')`}, want: different},
+		{name: "a column with a letter outside ASCII", declared: schemamodel.IndexPart{Name: "höhe"}, held: catalog.IndexPart{Name: "HÖHE"}, want: same},
+		{name: "such a column in an expression", declared: schemamodel.IndexPart{Expr: "NVL(höhe, 0)"}, held: catalog.IndexPart{Expr: `NVL("HÖHE",0)`}, want: same},
+		{name: "such a column in quotes", declared: schemamodel.IndexPart{Expr: `NVL("höhe", 0)`}, held: catalog.IndexPart{Expr: `NVL("HÖHE",0)`}, want: different},
 		{name: "a function the author wrote", declared: schemamodel.IndexPart{Name: "b"}, held: catalog.IndexPart{Expr: `UPPER("B")`}, want: different},
 		{name: "an operator the author wrote", declared: schemamodel.IndexPart{Name: "a"}, held: catalog.IndexPart{Expr: `ABS("A"+1)`}, want: different},
 		{name: "the expression of a virtual column", declared: schemamodel.IndexPart{Expr: "price * qty"}, held: catalog.IndexPart{Name: "TOTAL", StoredExpr: `"PRICE"*"QTY"`}, want: same},
@@ -63,15 +68,15 @@ func TestCompareKeys(t *testing.T) {
 // TestCompareKeys_OneOfSeveral answers for a whole index: one key that differs
 // makes the index another one, and one that nobody can decide leaves it open.
 func TestCompareKeys_OneOfSeveral(t *testing.T) {
-	declared := storedexpr.DeclaredKeys(schemamodel.Index{Fields: []string{"tz", "b", "0"}}, "oracle")
+	declared := storedexpr.DeclaredKeys(schemamodel.Index{Parts: []schemamodel.IndexPart{{Name: "tz"}, {Expr: "TO_CHAR(b)"}, {Name: "0"}}}, "oracle")
 	tests := []struct {
 		name string
 		held []catalog.IndexPart
 		want storedexpr.Verdict
 	}{
-		{name: "the same", held: []catalog.IndexPart{{Name: "TZ"}, {Name: "B"}, {Expr: "0"}}, want: storedexpr.Same},
-		{name: "one open", held: []catalog.IndexPart{{Expr: `SYS_EXTRACT_UTC("TZ")`}, {Name: "B"}, {Expr: "0"}}, want: storedexpr.Undecided},
-		{name: "one open and one another", held: []catalog.IndexPart{{Expr: `SYS_EXTRACT_UTC("TZ")`}, {Name: "C"}, {Expr: "0"}}, want: storedexpr.Different},
+		{name: "the same", held: []catalog.IndexPart{{Name: "TZ"}, {Expr: `TO_CHAR("B")`}, {Expr: "0"}}, want: storedexpr.Same},
+		{name: "one open", held: []catalog.IndexPart{{Name: "TZ"}, {Expr: `"B"`}, {Expr: "0"}}, want: storedexpr.Undecided},
+		{name: "one open and one another", held: []catalog.IndexPart{{Name: "C"}, {Expr: `"B"`}, {Expr: "0"}}, want: storedexpr.Different},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

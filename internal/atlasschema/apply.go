@@ -67,6 +67,7 @@ import (
 	"ptah.run/internal/unreadtables"
 	"ptah.run/internal/urlname"
 	"ptah.run/internal/valuecontext"
+	"ptah.run/internal/viewrename"
 	"ptah.run/migration/diffpolicy"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/planner"
@@ -385,8 +386,10 @@ type ApplyRuntimePlan struct {
 	// without a schema in, empty for none; an edited statement's unqualified
 	// table is read there.
 	placed string
-	// undecided is what [ApplyRuntimePlan.Undecided] returns.
-	undecided schemadiff.Diagnostics
+	// undecided is what [ApplyRuntimePlan.Undecided] returns, and notPlanned
+	// what [ApplyRuntimePlan.NotPlanned] does.
+	undecided  schemadiff.Diagnostics
+	notPlanned []string
 	// seed reads what the target holds outside current, which the dev
 	// database simulation adds where the rehearsed statements need it.
 	seed rehearsalSeed
@@ -515,6 +518,8 @@ type applyComputation struct {
 	// undecided are the declared objects the comparison withheld because the
 	// read did not describe their kind; see [ApplyRuntimePlan.Undecided].
 	undecided schemadiff.Diagnostics
+	// notPlanned is [ApplyRuntimePlan.NotPlanned].
+	notPlanned []string
 	// dataStatements reconcile declared rows. They are kept apart from the DDL
 	// so a plan can record the severity this package assigns them: a SQL
 	// analyzer reads a DELETE of a reference row as safe, which is true about
@@ -804,6 +809,7 @@ func computeApplyPlan(
 	// empty plan says nothing about it.
 	unmodelednote.Report(ctx, opts.Diagnostics, "the database", current)
 	computation.undecided = undecided
+	computation.notPlanned = UndecidedExpressionReasons(compared.UndecidedExpressions)
 	if err := opts.Policy.ReviewOtherDialects(opts.Diagnostics, compared, info.Dialect, info.Capabilities); err != nil {
 		return applyComputation{}, err
 	}
@@ -978,6 +984,7 @@ func reviewApplyDiff(
 	ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
 	ReportUndecidedExpressions(opts.Diagnostics, diff.UndecidedExpressions)
 	unreadtables.ReportDeclared(opts.Diagnostics, diff.KeptTablesDeclared)
+	viewrename.Report(opts.Diagnostics, diff, info.Dialect)
 	return nil
 }
 
@@ -1681,7 +1688,7 @@ func PrepareApply(
 		current:   computation.rehearsed,
 		placed:    computation.naming.schema,
 		seed:      newRehearsalSeed(conn.Info(), opts.Runtime.Selections(), planning.Schemas, planning.Include, slices.Concat(planning.Exclude, computation.historyLeftOut)),
-		undecided: computation.undecided,
+		undecided: computation.undecided, notPlanned: computation.notPlanned,
 		rehearsal: nativeRehearsal{
 			planning:   planning,
 			desiredFor: opts.DesiredFor,
@@ -1769,6 +1776,13 @@ func (p ApplyRuntimePlan) Statements() ([]string, error) {
 // that the target matches the desired schema.
 func (p ApplyRuntimePlan) Undecided() schemadiff.Diagnostics {
 	return p.undecided.Clone()
+}
+
+// NotPlanned says of each index and generated column whose expression the
+// comparison could not decide why the plan holds no statement for it
+// ([UndecidedExpressionReasons]).
+func (p ApplyRuntimePlan) NotPlanned() []string {
+	return slices.Clone(p.notPlanned)
 }
 
 // Units returns the complete prepared batch with independent native payloads.
@@ -2105,6 +2119,17 @@ func ReportUnvalidated(diagnostics io.Writer, target string) {
 	}
 	_, _ = fmt.Fprintf(diagnostics, "warning: the %s engine offers no schema validation, so nothing checked the declaration "+
 		"as a whole before planning; the engine refuses an object it cannot hold only when the plan runs\n", target)
+}
+
+// UndecidedExpressionReasons says of each of objects, in order, why nothing is
+// planned for it, as a report lists it under not_planned.
+func UndecidedExpressionReasons(objects []difftypes.UndecidedExpression) []string {
+	var reasons []string
+	for _, object := range objects {
+		reasons = append(reasons, object.String()+" has an expression that could not be compared: the server stores its own spelling of it, "+
+			"and the declared text does not say whether it is another expression")
+	}
+	return reasons
 }
 
 // ReportUndecidedExpressions writes one line that names the generated columns

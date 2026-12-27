@@ -107,7 +107,7 @@ func CompareKey(declared, held Key, dialect string) Verdict {
 		return Compare(declared.Expression, held.text(dialect), dialect)
 	}
 	if held.Column != "" {
-		if sqlident.StoredName(dialect, declared.Column) == sqlident.StoredName(dialect, held.Column) {
+		if sameColumn(declared.Column, held.Column, dialect) {
 			return Same
 		}
 		return Different
@@ -115,22 +115,33 @@ func CompareKey(declared, held Key, dialect string) Verdict {
 	if constant(declared.Column, dialect) {
 		return Compare(declared.Column, held.Expression, dialect)
 	}
-	return compareColumn(sqlident.StoredName(dialect, declared.Column), words(held.Expression, dialect))
+	return compareColumn(declared.Column, words(held.Expression, dialect), dialect)
+}
+
+// sameColumn reports that two columns, as a schema model names them, are one.
+func sameColumn(declared, held, dialect string) bool {
+	return sqlident.SameName(dialect, declared, sqlident.StoredName(dialect, held))
 }
 
 // compareColumn compares a declared column with an expression the catalog
 // holds. The server keeps an index over TO_CHAR(b) as one over the expression
 // "B" where b is a text, and a schema file written from the read names the
-// column: the two order the rows alike.
-func compareColumn(column string, held []word) Verdict {
-	switch {
-	case len(held) == 1 && held[0].kind == quotedName && held[0].text == column:
+// column: the two order the rows alike. A key over a column that the server
+// spells as a call of its own has the name of the column in the read.
+func compareColumn(column string, held []word, dialect string) Verdict {
+	if len(held) == 1 && held[0].kind == quotedName && sqlident.SameName(dialect, column, held[0].text) {
 		return Same
-	case wraps(held, column):
-		return Undecided
-	default:
-		return Different
 	}
+	return Different
+}
+
+// NamesColumn reports that expression, declared or stored, reads column, which
+// is a name as a schema model holds it.
+func NamesColumn(expression, column, dialect string) bool {
+	stored := word{kind: quotedName, text: sqlident.StoredName(dialect, column)}
+	return slices.ContainsFunc(words(expression, dialect), func(w word) bool {
+		return isColumn(w) && !w.qualifies && (sameWord(w, stored) || sqlident.SameName(dialect, column, w.text))
+	})
 }
 
 // text is the expression the catalog holds for the key.
@@ -151,20 +162,4 @@ func (k Key) text(dialect string) string {
 func constant(name, dialect string) bool {
 	read := words(name, dialect)
 	return len(read) == 1 && (read[0].kind == number || read[0].keyword("NULL"))
-}
-
-// wraps reports an expression that only passes column to functions, each of
-// which the server may have put around it: it stores a key over some columns
-// as a call of its own, such as SYS_EXTRACT_UTC("TZ") and NLSSORT("C",'...').
-func wraps(read []word, column string) bool {
-	named := false
-	for _, w := range read {
-		switch {
-		case w.kind == quotedName && w.text == column:
-			named = true
-		case w.kind == quotedName, w.calls && w.keyword(keptFunctions...), w.compares(), w.calculates():
-			return false
-		}
-	}
-	return named && slices.ContainsFunc(read, func(w word) bool { return w.calls })
 }

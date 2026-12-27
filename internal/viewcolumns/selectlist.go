@@ -328,7 +328,7 @@ func afterQuantifier(tokens []listToken) int {
 			at++
 			group()
 		}
-	case is("ALL"):
+	case is("ALL"), startsWithUnique(tokens[at:]):
 		at++
 	}
 	// TOP is a name on every other engine, and never one before a number.

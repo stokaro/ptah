@@ -693,10 +693,12 @@ and the table has no such index until the second one ends.
 
 A key can be an expression without parentheses, such as `UPPER(name) DESC`.
 Oracle stores a rewrite of it, as it does for a [virtual column](#virtual-columns).
-Ptah plans a new index where the two texts prove another expression: another
-column, function, operator or value. Where they prove nothing, as for
-`CASE WHEN status IN (1, 2) THEN id END`, it plans nothing and names the index as
-one with an expression it could not compare. Such an index does not make
+Ptah plans a new index where the two texts are two expressions: another column,
+function, format, operator or value. Oracle writes some constructs in other
+words, such as `IN (1, 2)` as two comparisons, a date literal as a call of
+`TO_DATE`, and `CONCAT` as `||`. Where one of those may explain the difference, as
+for `CASE WHEN status IN (1, 2) THEN id END`, Ptah plans nothing and names the
+index as one with an expression it could not compare. Such an index does not make
 `schema compare --exit-code` exit 1. To settle it, declare the expression as
 `ptah schema inspect` prints it.
 
@@ -712,6 +714,12 @@ names from there and writes them into the query, as
 `SELECT id AS X, b AS Y FROM t`. A view whose names cannot be written into its
 query is named as one with a property the read does not describe; see
 [Properties the read names and does not describe](#properties-the-read-names-and-does-not-describe).
+
+A schema file that states the query without the names declares a view with the
+names of the query, and a plan for it replaces the view. A warning then names
+the columns the view has and the ones it gets. A file that an earlier version of
+Ptah wrote with `schema inspect` is one of these. Inspect the database again
+after an upgrade, before you apply such a file.
 
 Oracle creates no view with an expression that has no name, or with two columns
 of one name. A plan that creates or replaces such a view is refused before its

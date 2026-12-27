@@ -69,6 +69,7 @@ import (
 	"ptah.run/internal/unreadtables"
 	"ptah.run/internal/urlname"
 	"ptah.run/internal/valuecontext"
+	"ptah.run/internal/viewrename"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -1016,6 +1017,7 @@ func diffResolvedStates(
 	ReportUnvalidated(opts.Diagnostics, compared.UnvalidatedTarget)
 	ReportUndecidedExpressions(opts.Diagnostics, compared.UndecidedExpressions)
 	unreadtables.ReportDeclared(opts.Diagnostics, compared.KeptTablesDeclared)
+	viewrename.Report(opts.Diagnostics, compared, dialect)
 	diff, err := reviewedDiff(opts, dialect, compared, to, fromSide.database, virtualPolicy, capabilities, fromState, toState)
 	if err != nil {
 		return comparedDiff{}, err

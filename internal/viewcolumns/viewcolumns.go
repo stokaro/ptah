@@ -73,7 +73,13 @@ func WithAliases(body, dialect string, names []string) (string, error) {
 		if i > 0 {
 			rewritten.WriteString(",")
 		}
-		rewritten.WriteString(item.named(body, end, name))
+		text := item.named(body, end, name)
+		if i == 0 && list.start > len("SELECT") && item.tokens[0].Start == list.start {
+			// DISTINCT(a) stays as it is written, so the view a server keeps
+			// by its text is not another one for a space.
+			text = strings.TrimSpace(text)
+		}
+		rewritten.WriteString(text)
 	}
 	if suffix := strings.TrimSpace(body[list.end:]); suffix != "" {
 		separate(&rewritten)
@@ -205,7 +211,9 @@ func belongsToExpression(word string) bool {
 	return infixWords[word] || openingWords[word] || expressionWords[word]
 }
 
-// isAliasIdentifier accepts one unquoted or quoted SQL identifier after AS.
+// isAliasIdentifier accepts one unquoted or quoted SQL identifier after AS. The
+// lexer keeps a # in a name only where the dialect does, as Oracle and SQL
+// Server do.
 // A suffix this reader cannot identify is refused instead of being discarded.
 func isAliasIdentifier(alias string) bool {
 	if alias == "" {
@@ -224,7 +232,7 @@ func isAliasIdentifier(alias string) bool {
 			}
 			continue
 		}
-		if r != '_' && r != '$' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+		if r != '_' && r != '$' && r != '#' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
 			return false
 		}
 	}
