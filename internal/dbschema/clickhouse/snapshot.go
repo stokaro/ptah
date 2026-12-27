@@ -148,13 +148,17 @@ func subjectPart(record schemaext.SubjectCoverage) string {
 	return fmt.Sprintf("the %s of %s", record.Kind, record.Subject)
 }
 
-// unmodeledPart is the part an object the read does not describe at all
-// leaves out: a dictionary, or an object of an engine the read leaves out.
-func unmodeledPart(name, engine string) unreadPart {
-	if engine == "Dictionary" {
+// unmodeledPart names the object once. The detailed read distinguishes
+// CREATE DICTIONARY from a table with ENGINE = Dictionary. Both report the
+// same engine in the list of objects, which supplies the fallback reason.
+func unmodeledPart(name, engine, reason string) unreadPart {
+	if reason == dictionaryReason || (reason == "" && engine == "Dictionary") {
 		return unreadPart{part: "the dictionary " + name, reason: "Ptah does not model dictionaries"}
 	}
-	return unreadPart{part: "the object " + name, reason: "Ptah does not model the " + engine + " engine"}
+	if reason == "" {
+		reason = "Ptah does not model the " + engine + " engine"
+	}
+	return unreadPart{part: "the object " + name, reason: reason}
 }
 
 // kindPart is the part a kind-wide claim leaves unknown.

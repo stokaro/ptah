@@ -161,6 +161,20 @@ func unmodeledObjectsQuery(query string, args []driver.NamedValue) (dbtest.Query
 	return settingsReaderQuery("MergeTree ORDER BY id")(query, args)
 }
 
+// A dictionary and a table that reads it both report the Dictionary engine.
+// Only the detailed read sees the CREATE statement that tells them apart.
+func dictionaryObjectsQuery(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	if strings.Contains(query, "SELECT name, engine FROM system.tables") {
+		return dbtest.QueryResult{Columns: []string{"name", "engine"}, Rows: [][]driver.Value{
+			{"d", "Dictionary"}, {"t", "Dictionary"},
+		}}, nil
+	}
+	return tablesOf(
+		[]driver.Value{"d", "", "", "", "", "", "", "CREATE DICTIONARY analytics.d (id UInt64) PRIMARY KEY id SOURCE(NULL()) LAYOUT(FLAT())"},
+		engineRow("t", "Dictionary(analytics.d)"),
+	)(query, args)
+}
+
 // A snapshot read refuses an object the database holds in a form Ptah does
 // not model, and one it does not model at all, naming each: written from the
 // read, the file would create the view with Ptah's storage and leave the
@@ -182,6 +196,12 @@ func TestSnapshotReadRefusesWhatPtahDoesNotModel_FailurePath(t *testing.T) {
 			handler: securedViewsQuery("SQL SECURITY OWNER "),
 			wantErr: `clickhouse: a snapshot of the database would leave out what the read could not establish: ` +
 				`the security clause of view user_counts \(.* mode "OWNER" .*\) and the security clause of view active_users \(.*\)`,
+		},
+		{
+			name:    "a dictionary and a table that reads it",
+			handler: dictionaryObjectsQuery,
+			wantErr: `clickhouse: a snapshot of the database would leave out what the read could not establish: ` +
+				`the dictionary d \(Ptah does not model dictionaries\) and the object t \(Ptah does not read a table of the engine Dictionary\)`,
 		},
 		{
 			name:    "a dictionary and an object of an engine the read leaves out",

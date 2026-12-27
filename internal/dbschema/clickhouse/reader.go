@@ -205,9 +205,8 @@ func (r *Reader) recordUnmodeledObjects(ctx context.Context, schema *catalog.Dat
 			continue
 		}
 		engine := engines[name]
-		part := unmodeledPart(name, engine)
 		reason, recorded := unread[name]
-		part.reason = cmp.Or(reason, part.reason)
+		part := unmodeledPart(name, engine, reason)
 		parts = append(parts, part)
 		if !recorded && engine != "Dictionary" && !strings.HasSuffix(engine, "View") {
 			schema.UnreadTables = append(schema.UnreadTables, catalog.UnreadTable{
@@ -704,6 +703,8 @@ const readTableEnginesPredicate = `
 	AND engine NOT IN ('Alias', 'Dictionary', 'TimeSeries')
 `
 
+const dictionaryReason = "it is a dictionary, which Ptah does not model"
+
 // unreadReason says why the read leaves out the table of row, which is no view,
 // and is empty for a table [readTableEnginesPredicate] takes. Without a record, a
 // declaration of such a table reads as one the database lacks, and the plan
@@ -712,7 +713,7 @@ func unreadReason(row tableRow) string {
 	engine := row.engine()
 	switch {
 	case strings.HasPrefix(row.createQuery, "CREATE DICTIONARY"):
-		return "it is a dictionary, which Ptah does not model"
+		return dictionaryReason
 	case slices.Contains([]string{"Alias", "Dictionary", "TimeSeries"}, engine):
 		return fmt.Sprintf("Ptah does not read a table of the engine %s", engine)
 	case engine == "" && !statesEngine(row.createQuery):
