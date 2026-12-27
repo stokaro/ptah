@@ -104,7 +104,7 @@ func TestGenerateSchemaDiffSQL_RefusesAnEnumWhoseColumnIsRead_FailurePath(t *tes
 		{name: "an expression of a partition key", held: readersOf{facets: []schemaext.Value{&pgtable.ObservedPartition{Type: "RANGE", Parts: []pgtable.PartitionPart{{Expr: compares}}}}},
 			want: "the partition key of table t"},
 		{name: "an exclusion constraint", held: readersOf{objects: []schemaext.Object{levelExclusion(compares)}}, want: "exclusion constraint apart of table t"},
-		{name: "an index of one partition", held: readersOf{indexes: []catalog.Index{levelIndex("t1", "alone", "", false)}}, want: "index alone of partition t1"},
+		{name: "an index of one partition", held: readersOf{indexes: []catalog.Index{levelIndex("t1", "alone", "", "")}}, want: "index alone of partition t1"},
 		{name: "a CHECK of one partition", held: readersOf{constraints: []catalog.Constraint{{Name: "ck", TableName: "t1", Type: "CHECK", CheckClause: new(compares)}}},
 			want: "CHECK constraint ck of partition t1"},
 		{name: "a generated column", held: readersOf{column: []catalog.Column{{Name: "g", DataType: "USER-DEFINED", UDTName: "level", IsNullable: "YES", OrdinalPosition: 3,
@@ -217,7 +217,7 @@ func TestGenerateSchemaDiffSQL_ConvertsAKeyTheServerConverts_HappyPath(t *testin
 		index         catalog.Index
 	}{
 		{name: "an index key on 26.4", caps: capability.CockroachDB264(), index: catalog.Index{Name: "by_l", TableName: "t", Columns: []string{"l"}}},
-		{name: "a predicate on 25.4", caps: capability.CockroachDB25(), index: levelIndex("t", "open", "", false)},
+		{name: "a predicate on 25.4", caps: capability.CockroachDB25(), index: levelIndex("t", "open", "", "")},
 		{name: "another column on 25.4", caps: capability.CockroachDB25(), index: catalog.Index{Name: "by_id", TableName: "t", Columns: []string{"id"}}},
 		{name: "the primary key on PostgreSQL", dialect: platform.Postgres, caps: capability.Postgres16(),
 			index: catalog.Index{Name: "t_pkey", TableName: "t", Columns: []string{"l"}, IsPrimary: true, IsUnique: true}},

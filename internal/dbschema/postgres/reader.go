@@ -2228,6 +2228,13 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			EXISTS (
 				SELECT 1 FROM pg_inherits inh WHERE inh.inhrelid = i.oid
 			) as partition_attached,
+			-- The parent's index it is attached to, as its schema and its name.
+			COALESCE((
+				SELECT json_build_array(parent_schema.nspname, parent.relname)::text FROM pg_inherits inh
+				JOIN pg_class parent ON parent.oid = inh.inhparent
+				JOIN pg_namespace parent_schema ON parent_schema.oid = parent.relnamespace
+				WHERE inh.inhrelid = i.oid
+			), '') as parent_index,
 			` + r.indexHashesFirstKeyExpr() + ` as index_hashes_first_key
 		FROM pg_index ix
 		JOIN pg_class i ON i.oid = ix.indexrelid
@@ -2252,7 +2259,7 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			&row.keyTexts, &row.keyAttnums, &row.keyOpclasses, &row.keyOptions, &row.keyHidden, &row.keyCollations,
 			&row.includeColumns, &row.method, &row.storageParams, &row.requiredExtensions,
 			&row.comment,
-			&row.predicate, &row.isPrimary, &row.isUnique, &row.isInvalid, &row.partitionAttached, &row.hashesFirstKey,
+			&row.predicate, &row.isPrimary, &row.isUnique, &row.isInvalid, &row.partitionAttached, &row.parentIndex, &row.hashesFirstKey,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan index: %w", err)
@@ -2263,6 +2270,13 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			return nil, err
 		}
 		index.Schema = r.outputSchema(row.schemaName)
+		if row.parentIndex != "" {
+			var parent [2]string
+			if err := json.Unmarshal([]byte(row.parentIndex), &parent); err != nil {
+				return nil, fmt.Errorf("read the parent of index %s: %w", row.indexName, err)
+			}
+			index.ParentIndex = catalog.QualifyTableName(r.outputSchema(parent[0]), parent[1])
+		}
 
 		indexes = append(indexes, index)
 	}
@@ -2330,6 +2344,9 @@ type postgresIndexRow struct {
 	// partitionAttached is the pg_inherits attachment of this index relation
 	// to an index on the partitioned parent.
 	partitionAttached bool
+	// parentIndex is the schema and the name of that index, as a JSON array, and
+	// empty for an index attached to none.
+	parentIndex string
 	// hashesFirstKey reports that the server builds the first key of an index
 	// on this table as a hash key where a statement says nothing; see
 	// indexHashesFirstKeyExpr.

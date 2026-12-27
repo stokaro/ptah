@@ -1462,6 +1462,12 @@ type Index struct {
 	// relations) set this; everything else leaves it false.
 	PartitionAttached bool `json:"partition_attached,omitempty"`
 
+	// ParentIndex is the index this one is attached to, qualified by its schema as
+	// the read qualifies it. Two indexes of a partitioned table may be alike, and
+	// then nothing else tells which copy belongs to which. A plan that creates
+	// such an index again reads it. It is a reader-only fact and never serialized.
+	ParentIndex string `json:"-"`
+
 	// Invalid reports an index the server keeps and does not use:
 	// pg_index.indisvalid false, which a CREATE INDEX CONCURRENTLY leaves behind
 	// when it fails and sets while it runs. Queries pass over such an index, and

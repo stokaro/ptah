@@ -73,8 +73,8 @@ func declaredLevel(values []string, more ...schemamodel.Field) *schemamodel.Data
 
 // levelIndex is a unique partial index over the enum level, as the catalog holds
 // it on a partitioned table, on a partition, or as a copy.
-func levelIndex(table, name, comment string, attached bool) catalog.Index {
-	return catalog.Index{Name: name, TableName: table, Columns: []string{"id"}, IsUnique: true, Method: "btree", Condition: "(l = 'a'::level)", Comment: comment, PartitionAttached: attached,
+func levelIndex(table, name, comment, parent string) catalog.Index {
+	return catalog.Index{Name: name, TableName: table, Columns: []string{"id"}, IsUnique: true, Method: "btree", Condition: "(l = 'a'::level)", Comment: comment, PartitionAttached: parent != "", ParentIndex: parent,
 		Definition: "CREATE UNIQUE INDEX " + pgtypename.Spell("", name) + " ON ONLY public." + table + " USING btree (id) WHERE (l = 'a'::level)"}
 }
 
@@ -200,7 +200,7 @@ func TestGenerateSchemaDiffSQL_RebuildsAnEnumAroundWhatUsesIt_HappyPath(t *testi
 			want:    []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, convertLevel, dropLevel}},
 		{name: "an index of a partitioned table comes back with its copies", desired: indexed,
 			current: &catalog.Database{Tables: []catalog.Table{heldLevel("t"), partition, deeper}, Indexes: []catalog.Index{
-				levelIndex("t", "l_open", "", false), levelIndex("t1", "own name", "one", true), levelIndex("t1a", "t1a_id_idx", "", true),
+				levelIndex("t", "l_open", "", ""), levelIndex("t1", "own name", "one", "l_open"), levelIndex("t1a", "t1a_id_idx", "", "own name"),
 				{Name: "t1_alone", TableName: "t1", Columns: []string{"id"}, Definition: "CREATE INDEX t1_alone ON public.t1 USING btree (id)", Method: "btree"},
 			}},
 			want: []string{guardLevel("level", guardColumn("t", "l")), renameLevel, createLevel, `DROP INDEX "l_open";`, convertLevel,

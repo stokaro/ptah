@@ -162,19 +162,25 @@ COMMENT ON CONSTRAINT "prices_search_present" ON "public"."prices" IS 'present';
 // The index of a partitioned table is written with ON ONLY by the server, and an
 // index created that way is invalid and has no copy on a partition. The rebuild
 // creates the copies first, each under its own name, and lets the index of the
-// table take them over. A copy of an index the rebuild does not touch, and an
+// table take them over. Two indexes of the table are alike here, and each
+// restores its own copies alone. A copy of an index the rebuild does not touch, and an
 // index of one partition alone, are left alone.
 func TestPlanner_GeneratedColumnRebuildOfAPartitionedTable_HappyPath(t *testing.T) {
 	c := qt.New(t)
-	index := func(table, name string, column string, attached bool) catalog.Index {
-		return catalog.Index{Name: name, TableName: table, Schema: "public", Columns: []string{column}, Method: "gin", PartitionAttached: attached,
+	index := func(table, name, column, parent string) catalog.Index {
+		return catalog.Index{Name: name, TableName: table, Schema: "public", Columns: []string{column}, Method: "gin", PartitionAttached: parent != "", ParentIndex: parent,
 			Definition: "CREATE INDEX " + name + " ON ONLY public." + table + " USING gin (" + column + ")"}
 	}
-	diff := pricesRetype([]catalog.Index{index("prices", "prices_search", "search_vector", false), index("prices", "prices_nickname", "nickname", false)},
+	diff := pricesRetype([]catalog.Index{
+		index("prices", "prices_search", "search_vector", ""), index("prices", "prices_twin", "search_vector", ""), index("prices", "prices_nickname", "nickname", ""),
+	},
 		nil, []string{"id", "nickname", "search_vector"}, nil)
 	diff.TablesModified[0].Current.PartitionIndexes = []catalog.Index{
-		index("prices_2026_01", "january", "search_vector", true), index("prices_2026", "prices_2026_search", "search_vector", true),
-		index("prices_2026", "prices_2026_nickname", "nickname", true), index("prices_2026", "alone", "nickname", false),
+		index("prices_2026_01", "january", "search_vector", "public.prices_2026_search"),
+		index("prices_2026_01", "january_twin", "search_vector", "public.prices_2026_twin"),
+		index("prices_2026", "prices_2026_search", "search_vector", "public.prices_search"),
+		index("prices_2026", "prices_2026_twin", "search_vector", "public.prices_twin"),
+		index("prices_2026", "prices_2026_nickname", "nickname", "public.prices_nickname"), index("prices_2026", "alone", "nickname", ""),
 	}
 
 	sql, err := planPrices(c, platform.Postgres, diff)
@@ -184,6 +190,9 @@ func TestPlanner_GeneratedColumnRebuildOfAPartitionedTable_HappyPath(t *testing.
 		`CREATE INDEX january ON "public"."prices_2026_01" USING gin (search_vector);`,
 		`CREATE INDEX prices_2026_search ON "public"."prices_2026" USING gin (search_vector);`,
 		`CREATE INDEX prices_search ON "public"."prices" USING gin (search_vector);`,
+		`CREATE INDEX january_twin ON "public"."prices_2026_01" USING gin (search_vector);`,
+		`CREATE INDEX prices_2026_twin ON "public"."prices_2026" USING gin (search_vector);`,
+		`CREATE INDEX prices_twin ON "public"."prices" USING gin (search_vector);`,
 	})
 }
 
