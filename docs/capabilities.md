@@ -514,10 +514,10 @@ older. `MariaDB1011()` covers the
 supported MariaDB lines (10.6+ through 12.x); the exact measured lines are
 10.11, 11.4, 11.8, and 12.3. `MariaDBLegacy()` is the
 conservative floor `ForServerVersion` assigns to pre-10.2 servers.
-`Postgres17()` covers PostgreSQL 17–18; `Postgres16()` covers 14–16;
-`Postgres13()` covers 13 (no `CREATE OR REPLACE TRIGGER` and no `SPGIST`
-indexes with `INCLUDE` columns). `Postgres12()` also disables `ALTER COLUMN
-DROP EXPRESSION`.
+`Postgres18()` covers PostgreSQL 18–19, `Postgres17()` covers 17,
+`Postgres16()` covers 15–16, and `Postgres14()` covers 14. `Postgres13()`
+has neither `CREATE OR REPLACE TRIGGER` nor `SPGIST` indexes with `INCLUDE`
+columns. `Postgres12()` also disables `ALTER COLUMN DROP EXPRESSION`.
 
 Every ladder is data. A dialect's descriptor, in
 `internal/builtindialects/<engine>.go` for a built-in engine, names its default
