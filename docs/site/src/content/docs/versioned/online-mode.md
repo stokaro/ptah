@@ -50,6 +50,16 @@ Two rules carry it, each proving a different thing.
   `ALGORITHM=INSTANT`. That is a stronger answer than a list, because the
   server decides rather than a model of it.
 
+PostgreSQL takes the strongest lock required by any clause of an
+`ALTER TABLE`. Ptah checks every clause. Keep `VALIDATE CONSTRAINT`
+separate from other changes, even in a migration without a transaction.
+Adding a serial column rewrites existing rows. `CREATE TABLE ... PARTITION OF`
+can scan the default partition. Ptah refuses both operations in online mode.
+
+A new table with a foreign key briefly blocks writes on the referenced table.
+If a validation follows in the same transaction, `online/lock-held-across-scan`
+reports that the lock lasts through the scan.
+
 The property says nothing about scans under a lock that blocks nobody.
 PostgreSQL's `VALIDATE CONSTRAINT` reads the whole table under `SHARE UPDATE
 EXCLUSIVE`, which blocks neither readers nor writers, and it is the second half

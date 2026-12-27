@@ -19,9 +19,30 @@ func definerRoutineWithoutSearchPathRule() lintkit.Rule {
 			AppliesToDown: true,
 		},
 		Statement: func(_ *lintkit.File, stmt *lintext.Statement) (bool, string) {
-			header, ok := lintkit.RoutineHeaderWords(stmt.Words)
-			if !ok || !lintkit.ContainsWord(header, "DEFINER") || lintkit.ContainsWord(header, "SET") {
+			words := stmt.Words
+			alter := lintkit.HasWordPrefix(words, "ALTER", "FUNCTION") ||
+				lintkit.HasWordPrefix(words, "ALTER", "PROCEDURE") ||
+				lintkit.HasWordPrefix(words, "ALTER", "ROUTINE")
+			if _, create := lintkit.RoutineDefinitionKind(words); !create && !alter {
 				return false, ""
+			}
+			// A quoted body is one token. Options may follow it. An
+			// unquoted SQL body consumes the rest of the statement.
+			for i, word := range words {
+				if word == "BEGIN" || word == "RETURN" {
+					words = words[:i]
+					break
+				}
+			}
+			if !lintkit.HasWordSeq(words, "SECURITY", "DEFINER") ||
+				lintkit.HasWordSeq(words, "SET", "SEARCH_PATH", "=") ||
+				lintkit.HasWordSeq(words, "SET", "SEARCH_PATH", "TO") ||
+				lintkit.HasWordSeq(words, "SET", "SEARCH_PATH", "FROM", "CURRENT") {
+				return false, ""
+			}
+			if alter {
+				return true, "this statement sets SECURITY DEFINER without setting search_path. " +
+					"The existing routine may already pin it. Check its settings or add SET search_path = pg_catalog, pg_temp"
 			}
 			return true, "a SECURITY DEFINER routine resolves unqualified names through the caller's search_path; " +
 				"add SET search_path = pg_catalog, pg_temp so the caller cannot decide what it reads"

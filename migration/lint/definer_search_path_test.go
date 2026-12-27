@@ -1,6 +1,7 @@
 package lint_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -143,6 +144,32 @@ func TestAnalyzeFS_APinnedRoutineStaysInTheChangeModel(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(analysis.Files()[0].Changes, qt.HasLen, 1,
 				qt.Commentf("changes: %#v", analysis.Files()[0].Changes))
+		})
+	}
+}
+
+func TestAnalyzeFS_PostgresDefinerOptions(t *testing.T) {
+	for _, row := range []struct {
+		sql  string
+		want bool
+	}{
+		{"CREATE FUNCTION f() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql SECURITY DEFINER;", true},
+		{"CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER SET work_mem = '8MB' AS $$ SELECT 1 $$;", true},
+		{"CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER AS $$ SELECT 1 $$ SET search_path = pg_catalog;", false},
+		{"CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog RETURN 1;", false},
+		{"ALTER FUNCTION f() SECURITY DEFINER;", true},
+		{"ALTER PROCEDURE p() SECURITY DEFINER SET work_mem = '8MB';", true},
+		{"ALTER ROUTINE r() SECURITY DEFINER;", true},
+		{"ALTER ROUTINE r() SECURITY DEFINER SET search_path FROM CURRENT;", false},
+	} {
+		t.Run(row.sql, func(t *testing.T) {
+			c := qt.New(t)
+			analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), routineFS(row.sql+"\n"), lint.Options{
+				DirFormat: migrationfile.DirFormatAtlas,
+				Dialect:   "postgres",
+			})
+			c.Assert(err, qt.IsNil)
+			c.Assert(slices.Contains(findingRules(analysis.Findings()), "security/definer-without-search-path"), qt.Equals, row.want)
 		})
 	}
 }
