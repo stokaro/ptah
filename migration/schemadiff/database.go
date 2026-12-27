@@ -20,7 +20,6 @@ import (
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/internal/chsecret"
 	"ptah.run/internal/dbexprprobe"
 	"ptah.run/internal/exprkey"
 	"ptah.run/internal/modelast"
@@ -171,7 +170,6 @@ func CompareWithDatabaseReportingUndecidedAdditions(
 	// Before anything is asked of the server: it spells a CHECK and a default
 	// from the declaration it is shown, and its answer decides the comparison.
 	desired = withComparedFields(desired, database, target.Name(), info.IdentifierSemantics.Normalize(info.Dialect))
-	database = chsecret.RevealIn(target.Name(), desired, database, info.IdentifierSemantics.Normalize(info.Dialect))
 	semantics, err := resolveComparisonIdentifiers(ctx, conn, desired, database, target)
 	if err != nil {
 		return nil, Diagnostics{}, fmt.Errorf("compare schemas: %w", err)

@@ -12,6 +12,7 @@ import (
 
 	"ptah.run/internal/dbschema/clickhouse"
 	"ptah.run/internal/dbschema/dbtest"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/serverdiag"
 )
@@ -87,7 +88,8 @@ func TestSnapshotReadRefusesAViewWithACredential_FailurePath(t *testing.T) {
 // TestWriterExecuteSQL_HidesACredentialInAFailure_FailurePath runs a statement
 // the server refuses. 24.10 quotes the statement in its answer, so the message
 // and the server's own field both lose the credential, and the chain keeps the
-// server's error.
+// server's error. The command the statement belongs to hides it as well, in a text
+// of its own.
 func TestWriterExecuteSQL_HidesACredentialInAFailure_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	const statement = "CREATE VIEW v AS SELECT nosuch FROM s3('http://h/x.csv', 'K', 'S3cretKey', 'CSV', 'id UInt64')"
@@ -95,10 +97,13 @@ func TestWriterExecuteSQL_HidesACredentialInAFailure_FailurePath(t *testing.T) {
 	refusal := errors.New("Unknown identifier nosuch in " + statement + ", key S3cretKey")
 	db := dbtest.OpenWithExec(t, clickHouseViewReaderQuery, func(string, []driver.NamedValue) (driver.Result, error) { return nil, refusal })
 
-	err := clickhouse.NewClickHouseWriter(db.SQL, "analytics").ExecuteSQL(t.Context(), statement)
+	ctx := dburldisplay.WithErrorRedaction(t.Context())
+
+	err := clickhouse.NewClickHouseWriter(db.SQL, "analytics").ExecuteSQL(ctx, statement)
 
 	c.Assert(err, qt.ErrorIs, refusal)
 	c.Assert(err.Error(), qt.Equals, "clickhouse: SQL execution failed: Unknown identifier nosuch in "+shown+", key [HIDDEN]\nSQL: "+shown)
+	c.Assert(dburldisplay.RedactRecordedText(ctx, "the plan stopped at "+statement), qt.Equals, "the plan stopped at "+shown)
 	var redactor serverdiag.Redactor
 	c.Assert(errors.As(err, &redactor), qt.IsTrue)
 	c.Assert(redactor.RedactServerText("the key S3cretKey"), qt.Equals, "the key [HIDDEN]")
