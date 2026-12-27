@@ -115,7 +115,7 @@ func TestViewDefinitions_ACheckOptionInTheQuery(t *testing.T) {
 		name, body, reported string
 		want                 map[string]string
 	}{
-		{name: "the held level", body: query + " WITH CHECK OPTION", reported: "CASCADED", want: map[string]string{}},
+		{name: "the held level", body: query + " WITH CHECK OPTION", reported: "CASCADED", want: make(map[string]string)},
 		{name: "another level", body: query + " WITH LOCAL CHECK OPTION", reported: "CASCADED", want: map[string]string{"with_check": "CASCADED -> LOCAL"}},
 		{name: "words in a string", body: "SELECT 'with check option' AS s FROM t", reported: "CASCADED",
 			want: map[string]string{"body": query + " -> SELECT 'with check option' AS s FROM t", "with_check": "CASCADED -> NONE"}},

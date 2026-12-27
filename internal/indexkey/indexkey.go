@@ -101,9 +101,6 @@ func Read(element, dialect string) (keys []Key, suffixed, ok bool) {
 		return keys, suffixed, true
 	case isBalancedGroup(head):
 		key.Expr = strings.TrimSpace(element[head[0].End:head[len(head)-1].Start])
-		if name, ok := written.columnInParentheses(head); ok {
-			key.Column, key.Expr, suffixed = name, "", true
-		}
 		if inner, ok := written.insideParentheses(element, head); ok {
 			key.Column, key.Expr, key.Collation = inner.Column, inner.Expr, cmp.Or(key.Collation, inner.Collation)
 			suffixed = true
@@ -123,13 +120,12 @@ type syntax struct {
 }
 
 // columnInParentheses is the column group holds in one pair of parentheses or
-// more and nothing beside it, on a dialect with [descriptor.IndexGrammar]
-// BareExpressions, where the server stores `(a)` as the column a.
-func (s syntax) columnInParentheses(group []lexer.Token) (name string, ok bool) {
+// more and nothing beside it.
+func columnInParentheses(group []lexer.Token) (name string, ok bool) {
 	for isBalancedGroup(group) {
 		group = group[1 : len(group)-1]
 	}
-	if !s.grammar.BareExpressions || len(group) != 1 {
+	if len(group) != 1 {
 		return "", false
 	}
 	return columnReference(group)
@@ -139,9 +135,14 @@ func (s syntax) columnInParentheses(group []lexer.Token) (name string, ok bool) 
 // server stores another key than an expression of that text. PostgreSQL takes a
 // COLLATE that applies to the whole of the expression out of it, as the
 // collation of the key, unless the key names another one after the
-// parentheses, and `(a)` is the column a. ok is false where neither holds, and
-// the key is then the expression as written.
+// parentheses, and `(a)` is the column a. Oracle too stores `(a)` as the
+// column. ok is false where neither holds, and the key is then the expression as
+// written.
 func (s syntax) insideParentheses(element string, group []lexer.Token) (key Key, ok bool) {
+	if s.grammar.BareExpressions {
+		name, named := columnInParentheses(group)
+		return Key{Column: name}, named
+	}
 	if !s.grammar.KeyClauses {
 		return Key{}, false
 	}
