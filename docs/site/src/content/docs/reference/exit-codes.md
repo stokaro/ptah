@@ -28,14 +28,10 @@ Native Ptah commands use exit codes as a public scripting contract:
 | `128+N` | Interrupted. A signal canceled the command, which exited with the shell convention of 128 plus the signal number: `130` for SIGINT (Ctrl-C), `143` for SIGTERM. |
 | `3+` | Reserved apart from the signal statuses above. Do not rely on these codes until Ptah documents a specific use. |
 
-This four-level contract applies to native Ptah commands. The Atlas-compatible
-surfaces intentionally use Atlas CE's narrower process contract: `0` for
-success and help, and `1` for command, usage, validation, and runtime failures.
-`ptah-compat migrate drift`, which the community binary lacks, exits `2` for a
-run that could not decide. An internal panic
-recovered by Ptah's process boundary still exits `2`. An interrupt is a runtime
-failure there as well, so a canceled `ptah-compat` command exits `1` rather
-than reporting a signal status.
+`ptah-compat` follows Atlas CE. Success and help return `0`. Command, usage,
+validation and runtime failures return `1`, including interruptions. A recovered
+panic returns `2`. The Ptah extension `ptah-compat migrate drift` also returns
+`2` when it cannot decide whether the schema has drifted.
 
 Common gates:
 
