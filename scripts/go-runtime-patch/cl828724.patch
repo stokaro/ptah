@@ -1,4 +1,4 @@
-From 72349a7eee6ca520070f0ba07512719ebcd1bd39 Mon Sep 17 00:00:00 2001
+From ca77e37ae3d66ba4ef25ae25cbac78a84edf319a Mon Sep 17 00:00:00 2001
 From: Chris Fink <chris@cxjxf.com>
 Date: Mon, 07 Sep 2026 07:44:09 -0400
 Subject: [PATCH] runtime: size the Windows exception stack reserve from the host
@@ -8,12 +8,14 @@ kernel pushes an EXCEPTION_RECORD and a CONTEXT below SP, and ntdll and
 sigtramp run there until sigtrampgo switches to g0. stackSystem reserves
 4 KiB for this. But the CONTEXT holds the extended CPU state the OS
 enabled: 1.6 KiB on most CPUs, 3.2 KiB with AVX-512 and 11.3 KiB with
-AMX. On AMX hosts the frame overruns the stack and corrupts the
-heap.
+AMX. On AMX hosts the frame overruns the stack and corrupts the heap.
 
 Make stackSystem, stackGuard and fixedStack variables. On Windows,
 osinit sets stackSystem to the CONTEXT size InitializeContext reports
-plus 2 KiB for the rest of the dispatch, and never below the old 4 KiB.
+plus room for the rest of the dispatch, and never below the old 4 KiB.
+That room is 2 KiB, or 2688 bytes before Server 2019, because Server
+2016 uses more stack there.
+
 Assembly can only read constants, so the code that sets up g0 reads
 stackGuardStatic, which has the old stackGuard value. The assembled code
 does not change.
@@ -278,7 +280,7 @@ index f44e24b..dce3434 100644
 +	return gp.stack.hi - gp.stack.lo
 +}
 diff --git a/src/runtime/os_windows.go b/src/runtime/os_windows.go
-index 59ca989..19124e8 100644
+index 59ca989..7cb1fe4 100644
 --- a/src/runtime/os_windows.go
 +++ b/src/runtime/os_windows.go
 @@ -39,6 +39,7 @@
@@ -306,7 +308,7 @@ index 59ca989..19124e8 100644
  
  	initHighResTimer()
  	timeBeginPeriodRetValue = osRelax(false)
-@@ -503,6 +507,46 @@
+@@ -503,6 +507,52 @@
  	stdcall(_SetProcessPriorityBoost, windows.CurrentProcess, 1)
  }
  
@@ -316,10 +318,16 @@ index 59ca989..19124e8 100644
 +// with the extended CPU state the OS enabled: under 2 KiB on most CPUs,
 +// over 11 KiB with AMX. See issue 81238.
 +func exceptionStackReserve() uintptr {
-+	// The EXCEPTION_RECORD, the kernel's alignment, and the frames below
-+	// the CONTEXT until sigtrampgo switches to g0. Before sigtramp these
-+	// measure up to 913 bytes on amd64, 1087 on arm64 and 309 on 386.
-+	const dispatchOverhead = 2048
++	// The rest of the dispatch, until sigtrampgo switches to g0. On amd64
++	// this measures 1305 bytes on Server 2019 and 2537 on Server 2016, so
++	// versions before Server 2019 (10.0.17763) get more.
++	dispatchOverhead := uintptr(2048)
++	info := windows.OSVERSIONINFOW{}
++	info.OSVersionInfoSize = uint32(unsafe.Sizeof(info))
++	stdcall(_RtlGetVersion, uintptr(unsafe.Pointer(&info)))
++	if info.BuildNumber < 17763 {
++		dispatchOverhead = 2688
++	}
 +
 +	n, errno := initializeContextSize(windows.CONTEXT_ALL | windows.CONTEXT_XSTATE)
 +	switch {
@@ -332,7 +340,7 @@ index 59ca989..19124e8 100644
 +		// No extended state.
 +		n, errno = initializeContextSize(windows.CONTEXT_ALL)
 +	}
-+	if errno != 0 {
++	if errno != 0 || n == 0 {
 +		print("runtime: InitializeContext failed; errno=", errno, "\n")
 +		throw("InitializeContext failed")
 +	}
