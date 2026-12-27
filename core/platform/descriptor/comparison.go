@@ -238,6 +238,15 @@ type Comparison struct {
 	// names of their own. A declared and a stored body are compared with those
 	// spellings read alike.
 	ViewExpressionsRewritten bool `json:"view_expressions_rewritten,omitempty"`
+	// AggregateNamesColumn reports that a select-list expression that is one
+	// call of an aggregate gives its column the name of the function, so
+	// count(id) and count(id) AS count are one view. A server without it names
+	// the column after the text of the expression.
+	AggregateNamesColumn bool `json:"aggregate_names_column,omitempty"`
+	// ViewCommentsDropped reports that the server stores a view's query without
+	// the comments the statement that creates it holds, so a comment in a
+	// declared query is no part of what the two sides compare.
+	ViewCommentsDropped bool `json:"view_comments_dropped,omitempty"`
 	// ViewCastBinaryCollation reports that the server writes BINARY after the
 	// character set it names in a view's CAST to CHAR, where the session that
 	// creates the view has a binary collation, as MariaDB stores

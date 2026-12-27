@@ -185,7 +185,7 @@ func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) er
 		return fmt.Errorf("no database connection")
 	}
 	if _, err := w.db.ExecContext(ctx, sqlExpr, args...); err != nil {
-		return fmt.Errorf("clickhouse: SQL execution failed: %w\nSQL: %s", err, sqlExpr)
+		return withoutCredentials(ctx, fmt.Errorf("clickhouse: SQL execution failed: %w\nSQL: %s", err, sqlExpr), sqlExpr)
 	}
 	return nil
 }

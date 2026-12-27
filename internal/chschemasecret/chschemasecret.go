@@ -1,4 +1,9 @@
-package chsecret
+// Package chschemasecret finds the secrets of ClickHouse integrations in the
+// canonical HCL of a schema that is about to be published. It knows which blocks
+// of the document hold ClickHouse SQL, and [ptah.run/internal/chsecret] reads
+// that SQL. It is a package of its own because it links an HCL parser, which the
+// planner and the comparison, the other callers of chsecret, may not.
+package chschemasecret
 
 import (
 	"fmt"
@@ -12,10 +17,11 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/internal/chengine"
+	"ptah.run/internal/chsecret"
 )
 
-// FindInSchema returns the first literal secret in a published schema: its
-// place, as [Find] names one, and the owner it stands in, such as `table "q"`.
+// Find returns the first literal secret in a published schema: its
+// place, as [chsecret.Find] names one, and the owner it stands in, such as `table "q"`.
 // Both are "" when it finds none, and neither repeats the secret.
 //
 // source is the canonical HCL of the schema, and checks its release checks. It
@@ -27,7 +33,7 @@ import (
 // have a table called settings or a function called remote, so the queries of a
 // schema of another engine are not searched. dialect is the one the caller read
 // the schema with, or "", and then the engines of the tables tell.
-func FindInSchema(source, checks []byte, dialect string) (place, owner string, err error) {
+func Find(source, checks []byte, dialect string) (place, owner string, err error) {
 	file, diagnostics := hclsyntax.ParseConfig(source, "schema.hcl", hcl.InitialPos)
 	if diagnostics.HasErrors() {
 		return "", "", fmt.Errorf("read canonical schema HCL: %w", diagnostics)
@@ -49,7 +55,7 @@ func FindInSchema(source, checks []byte, dialect string) (place, owner string, e
 // the same name.
 var sharedEngines = []string{"memory", "merge", "s3"}
 
-// querySearch is how the queries of a schema are searched: [Find] for one of
+// querySearch is how the queries of a schema are searched: [chsecret.Find] for one of
 // ClickHouse, which is one read as ClickHouse, one with a table of an engine
 // that ClickHouse alone has, or one with no table that could tell. A schema with
 // only a table such as `engine = Memory` may be of MySQL, so there a call counts
@@ -59,7 +65,7 @@ func querySearch(blocks hclsyntax.Blocks, dialect string) func(sql string) strin
 	none := func(string) string { return "" }
 	if dialect != "" {
 		if platform.NormalizeDialect(dialect) == platform.ClickHouse {
-			return Find
+			return chsecret.Find
 		}
 		return none
 	}
@@ -74,13 +80,13 @@ func querySearch(blocks hclsyntax.Blocks, dialect string) func(sql string) strin
 		switch {
 		case slices.ContainsFunc(block.Body.Blocks, isClickHouse), strings.Contains(engine, "("),
 			chengine.IsEngine(name) && !slices.Contains(sharedEngines, strings.ToLower(name)):
-			return Find
+			return chsecret.Find
 		case chengine.IsEngine(name):
-			search = findTableFunction
+			search = chsecret.FindTableFunction
 		}
 	}
 	if tables == 0 {
-		return Find
+		return chsecret.Find
 	}
 	return search
 }
@@ -108,7 +114,7 @@ func quoted(labels []string) []string {
 func secretIn(block *hclsyntax.Block, search func(sql string) string) string {
 	switch block.Type {
 	case "table":
-		if place := Find(textOf(block.Body.Attributes["engine"])); place != "" {
+		if place := chsecret.Find(textOf(block.Body.Attributes["engine"])); place != "" {
 			return place
 		}
 		for _, nested := range block.Body.Blocks {
@@ -133,9 +139,9 @@ func secretInOverride(override *hclsyntax.Block) string {
 	value := textOf(override.Body.Attributes["value"])
 	switch strings.Join(override.Labels, " ") {
 	case "engine":
-		return Find(value)
+		return chsecret.Find(value)
 	case "settings":
-		return FindSettings(value)
+		return chsecret.FindSettings(value)
 	}
 	return ""
 }

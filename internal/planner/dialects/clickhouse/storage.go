@@ -129,6 +129,7 @@ func (p *Planner) scheduleStorage(ctx context.Context, runtime featureplan.Runti
 	if err != nil {
 		return nil, err
 	}
+	early, moved := dropsAheadOfColumns(builder, request.Tables, phases.indexes, indexSteps, steps)
 	steps = append(steps, indexSteps...)
 	request.CommonSteps = steps
 	features, err := featurehost.Plan(ctx, runtime, request, names)
@@ -137,7 +138,8 @@ func (p *Planner) scheduleStorage(ctx context.Context, runtime featureplan.Runti
 	}
 	tableBound, detached := featureSteps(features.Contributions, diff.FeatureChanges)
 	security, tableBound := securitySteps(features.Contributions, tableBound)
-	middle = append(middle, tableBound...)
+	middle = slices.Concat(middle, tableBound, moved)
+	common.Dependencies = append(common.Dependencies, early...)
 	// These surrounding phases retain their order. Their footprints remain
 	// unknown until each object family contributes its own graph metadata;
 	// the ones known so far are the replacement of a materialized view, whose
@@ -172,9 +174,13 @@ func (p *Planner) scheduleStorage(ctx context.Context, runtime featureplan.Runti
 		}
 	}
 	// Index operations keep their sequence after the other objects: a
-	// replacement drops before it adds, and removals follow additions.
+	// replacement drops before it adds, and removals follow additions. The
+	// ones [dropsAheadOfColumns] moved run before those objects.
 	previous := last
 	for _, step := range indexSteps {
+		if slices.Contains(moved, step.ID) {
+			continue
+		}
 		common.Dependencies = append(common.Dependencies, plangraph.Dependency{Before: previous, After: step.ID})
 		previous = step.ID
 	}

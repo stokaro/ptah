@@ -20,6 +20,8 @@ import (
 	"ptah.run/dialect/clickhouse/chplan"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
+	"ptah.run/internal/chengine"
+	"ptah.run/internal/chsecret"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableref"
@@ -111,7 +113,7 @@ func (p *Planner) planRebuilds(diff *difftypes.SchemaDiff) (tableRebuilds, error
 					"The copy would read rows from somewhere else, write them somewhere else, or drop them. "+
 					"Ptah copies rows only between engines that store them here: a MergeTree engine that is not replicated or shared, Memory, Log, StripeLog, and TinyLog as the new engine. "+
 					"Create the table again by hand.",
-					strings.Join(reasons, "; "), table.TableName, engine),
+					strings.Join(reasons, "; "), table.TableName, chsecret.Hide(engine)),
 			}
 		}
 		if engine, counted := countedEngine(table); !counted {
@@ -154,6 +156,9 @@ func (p *Planner) planRebuilds(diff *difftypes.SchemaDiff) (tableRebuilds, error
 // one would report the same change (stokaro/ptah#4104).
 func recreationReasons(table *difftypes.TableDiff) []string {
 	var reasons []string
+	if limit, fixed := fixedColumns(table); fixed {
+		reasons = append(reasons, limit)
+	}
 	columnKey := false
 	for _, column := range table.ColumnsModified {
 		if change, moved := column.Changes["primary_key"]; moved {
@@ -177,6 +182,29 @@ func recreationReasons(table *difftypes.TableDiff) []string {
 		}
 	}
 	return reasons
+}
+
+// fixedColumns names the columns the change adds, drops or modifies in a table
+// whose engine takes no such ALTER TABLE ([chengine.AltersColumns]). A change of
+// a column's comment alone is one every engine takes. A changed engine has a
+// limit of its own, which names the engines.
+func fixedColumns(table *difftypes.TableDiff) (string, bool) {
+	engines := tableEngines(table)
+	if len(engines) == 0 || chengine.AltersColumns(engines[0]) {
+		return "", false
+	}
+	changed := slices.Concat(table.ColumnsAdded.Names(), table.ColumnsRemoved.Names())
+	for _, column := range table.ColumnsModified {
+		if len(column.Changes) > 0 {
+			changed = append(changed, column.ColumnName)
+		}
+	}
+	if len(changed) == 0 {
+		return "", false
+	}
+	slices.Sort(changed)
+	return fmt.Sprintf("the columns of %s change (%s): ClickHouse has no ALTER TABLE that changes the columns of a table of the engine %s",
+		table.TableName, strings.Join(slices.Compact(changed), ", "), chengine.Name(engines[0])), true
 }
 
 // rebuildTable plans the statements that create a table again and keep its
@@ -682,10 +710,7 @@ func replicatedEngine(table *difftypes.TableDiff) (string, bool) {
 // reason.
 func unstoredEngine(table *difftypes.TableDiff) (string, bool) {
 	for _, engine := range tableEngines(table) {
-		switch name := engineName(engine); {
-		case name == "MEMORY", name == "LOG", name == "TINYLOG", name == "STRIPELOG":
-		case strings.HasSuffix(name, "MERGETREE"):
-		default:
+		if !chengine.StoresRows(engine) {
 			return engine, false
 		}
 	}

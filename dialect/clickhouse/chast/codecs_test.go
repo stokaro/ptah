@@ -91,7 +91,8 @@ func keyOperation() *chast.AlterStorage {
 	after.OrderBy.Value = "a, k"
 	return &chast.AlterStorage{Change: chdiff.Table{Before: before, After: after}, Columns: []chast.Column{
 		{Name: "k", Type: "Int32", Comment: "key"},
-		{Name: "note", Type: "String", Value: "DEFAULT", Expression: "'n'"},
+		{Name: "note", Type: "String", Value: "DEFAULT", Expression: "'n'", Codec: "ZSTD(9)", TTL: "ts + INTERVAL 1 DAY"},
+		{Name: "raw", Type: "String", Value: "EPHEMERAL"},
 	}}
 }
 
@@ -121,7 +122,7 @@ func TestStorageCodecRefusesColumnsTheKeyDoesNotNeed(t *testing.T) {
 			want: "adds columns only with a new sorting-key expression"},
 		{name: "a value on a key column", change: func(op *chast.AlterStorage) { op.Columns[0].Value, op.Columns[0].Expression = "MATERIALIZED", "a + 1" },
 			want: "refuses a MATERIALIZED value"},
-		{name: "an unknown value kind", change: func(op *chast.AlterStorage) { op.Columns[1].Value = "EPHEMERAL" }, want: `value kind "EPHEMERAL"`},
+		{name: "an unknown value kind", change: func(op *chast.AlterStorage) { op.Columns[1].Value = "PERSISTED" }, want: `value kind "PERSISTED"`},
 		{name: "an expression without a kind", change: func(op *chast.AlterStorage) { op.Columns[1].Value = "" }, want: "an expression without DEFAULT"},
 		{name: "a column without a type", change: func(op *chast.AlterStorage) { op.Columns[1].Type = "" }, want: "requires a name and a type"},
 		{name: "a column twice", change: func(op *chast.AlterStorage) { op.Columns[1] = op.Columns[0] }, want: "adds column k twice"},
@@ -146,7 +147,7 @@ func TestStorageCodecRefusesMalformedColumnLists(t *testing.T) {
 	for _, data := range []string{
 		`{"change":` + change + `,"columns":[]}`,
 		`{"change":` + change + `,"columns":null}`,
-		`{"change":` + change + `,"columns":[{"name":"k","type":"Int32","codec":"ZSTD"}]}`,
+		`{"change":` + change + `,"columns":[{"name":"k","type":"Int32","statistics":"tdigest"}]}`,
 	} {
 		t.Run(data, func(t *testing.T) {
 			c := qt.New(t)

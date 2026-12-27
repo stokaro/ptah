@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/dialectlexer"
@@ -23,8 +24,12 @@ import (
 // that differs from the table's is a change, and so is a bare declaration
 // against a table whose path or replica is not the server's default. Without
 // replica defaults on current the engines compare by tokens alone.
+//
+// An engine outside the MergeTree family compares its arguments as the server
+// stores them: Distributed(c, db, t) is Distributed('c', 'db', 't').
 func SameEngine(current *chschema.ObservedTable, declared string) bool {
-	if slices.Equal(engineTokens(current.Engine), engineTokens(declared)) {
+	if slices.Equal(engineTokens(current.Engine), engineTokens(declared)) ||
+		!chresolve.IsMergeTree(declared) && slices.Equal(storedArguments(current.Engine), storedArguments(declared)) {
 		return true
 	}
 	defaults := current.ReplicaDefaults
@@ -65,6 +70,30 @@ func engineTokens(engine string) []string {
 		}
 		for enclosesKey(argument) && len(splitArguments(argument[1:len(argument)-1])) == 1 {
 			argument = argument[1 : len(argument)-1]
+		}
+		result = append(result, argument...)
+	}
+	return append(result, ")")
+}
+
+// storedArguments returns the tokens of an engine outside the MergeTree family
+// with each argument that is one name as the string the server stores for it.
+// Measured on 24.10 and 26.12, Distributed(default, db, t) reads back as
+// Distributed('default', 'db', 't') and File(CSV) as File('CSV').
+func storedArguments(engine string) []string {
+	tokens := engineTokens(engine)
+	if len(tokens) < 3 || !enclosesKey(tokens[1:]) {
+		return tokens
+	}
+	result := []string{tokens[0], "("}
+	for i, argument := range splitArguments(tokens[2 : len(tokens)-1]) {
+		if i > 0 {
+			result = append(result, ",")
+		}
+		if len(argument) == 1 && !literal(argument) {
+			if name, ok := chcolumn.UnquoteIdentifier(argument[0]); ok {
+				argument = []string{chcolumn.StringLiteral(name)}
+			}
 		}
 		result = append(result, argument...)
 	}

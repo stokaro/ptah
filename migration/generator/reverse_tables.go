@@ -471,7 +471,7 @@ func grantsOnRemoved(
 	}
 	var granted []difftypes.GrantRef
 	for _, grant := range slices.Concat(current.Grants, current.OutOfScope.Grants) {
-		if !strings.EqualFold(strings.TrimSpace(grant.ObjectType), objectType) || grant.Implicit || grant.IsPartialRevoke ||
+		if !strings.EqualFold(strings.TrimSpace(grant.ObjectType), objectType) || grant.Implicit || grant.IsPartialRevoke || grant.Wildcard ||
 			strings.EqualFold(grant.Role, grant.GrantedBy) ||
 			!objectlookup.Contains(names, grant.QualifiedTarget(), semantics) {
 			continue

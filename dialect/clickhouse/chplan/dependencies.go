@@ -214,7 +214,14 @@ func addedColumn(common featureplan.CommonStep, created plangraph.Effect, use ke
 	if mapping.Notice != "" {
 		notes = append(notes, fmt.Sprintf("CLICKHOUSE: column %q %s", column.Name, mapping.Notice))
 	}
-	return chast.Column{Name: column.Name, Type: mapping.Type, Value: keyword, Expression: expression, Comment: column.Comment}, notes, nil
+	storage, err := chschema.Column(column.Facets)
+	if err != nil {
+		return chast.Column{}, nil, fmt.Errorf("column %q: %w", column.Name, err)
+	}
+	return chast.Column{
+		Name: column.Name, Type: mapping.Type, Value: keyword, Expression: expression, Comment: column.Comment,
+		Codec: storage.Codec, TTL: storage.TTL,
+	}, notes, nil
 }
 
 // withEffects appends each extra effect whose subject effects does not name
@@ -250,11 +257,17 @@ func capturedColumns(request featureplan.Request, table featureplan.Table) []str
 // storageDependencies orders the storage operation against the common column
 // operations it does not take over. A column a new sorting key, sampling key
 // or TTL uses is added before it and cannot be removed or modified; a column
-// only the old clauses use is removed or modified after it.
-func storageDependencies(request featureplan.Request, table featureplan.Table, before, after *chschema.ObservedTable, id plangraph.StepID, claimed []plangraph.StepID) ([]plangraph.Dependency, []plangraph.Effect, error) {
+// only the old clauses use is removed or modified after it. A column the TTL of
+// an added column reads is modified before it, since the server checks the TTL
+// against the type the column has when the statement runs.
+func storageDependencies(request featureplan.Request, table featureplan.Table, before, after *chschema.ObservedTable, id plangraph.StepID, additions additions) ([]plangraph.Dependency, []plangraph.Effect, error) {
 	columns := capturedColumns(request, table)
 	previous := referencedColumns(columns, before.OrderBy, before.SampleBy, before.TTL)
 	desired := referencedColumns(columns, after.OrderBy, after.SampleBy, after.TTL)
+	expiring := make(map[string]bool)
+	for _, column := range additions.columns {
+		maps.Copy(expiring, chkey.ReferencedColumns(column.TTL, columns))
+	}
 	var edges []plangraph.Dependency
 	var effects []plangraph.Effect
 	builder := objectidentity.NewBuilder(request.Identifiers)
@@ -264,7 +277,7 @@ func storageDependencies(request featureplan.Request, table featureplan.Table, b
 		}
 	}
 	for _, common := range request.CommonSteps {
-		if common.Parent.Key() != table.Subject.Key() || slices.Contains(claimed, common.ID) || common.ColumnMetadataOnly {
+		if common.Parent.Key() != table.Subject.Key() || slices.Contains(additions.steps, common.ID) || common.ColumnMetadataOnly {
 			// A comment or a default changes nothing the storage clauses
 			// read, so the step runs on either side of the change.
 			continue
@@ -283,8 +296,11 @@ func storageDependencies(request featureplan.Request, table featureplan.Table, b
 				if usesColumn(request, table, desired, effect.Subject) {
 					return nil, nil, fmt.Errorf("%w: column %q is used by the table's storage clauses after the change; its %s cannot be scheduled", ptaherr.ErrUnsupportedFeature, name, effect.Action)
 				}
-				if usesColumn(request, table, previous, effect.Subject) {
+				switch {
+				case usesColumn(request, table, previous, effect.Subject):
 					edges = append(edges, plangraph.Dependency{Before: id, After: common.ID})
+				case usesColumn(request, table, expiring, effect.Subject):
+					edges = append(edges, plangraph.Dependency{Before: common.ID, After: id})
 				}
 			}
 		}

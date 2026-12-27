@@ -753,6 +753,7 @@ func mysqlComparison() descriptor.Comparison {
 		ViewPredicatesAsIntegers:       true,
 		ViewJoinsParenthesized:         true,
 		ViewExpressionsRewritten:       true,
+		ViewCommentsDropped:            true,
 		ViewSQLSecurity:                true,
 		AutoIncrementFlag:              true,
 		// MySQL 26.10 stores the default (2 * 3 + 1) as ((2 * 3) + 1).

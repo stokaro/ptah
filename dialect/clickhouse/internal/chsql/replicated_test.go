@@ -123,11 +123,42 @@ func TestSameEngine_StoredSpelling(t *testing.T) {
 		{name: "two columns and two arguments", stored: "SummingMergeTree((v, n))", written: "SummingMergeTree(v, n)"},
 		{name: "another column", stored: "SummingMergeTree(v)", written: "SummingMergeTree((n))"},
 		{name: "another engine", stored: "`Null`", written: "Memory"},
+		{name: "names stored as strings", stored: "Distributed('default', 'db', 't', cityHash64(id))", written: "Distributed(default, `db`, t, cityHash64(id))", want: true},
+		{name: "a format stored as a string", stored: "File('CSV')", written: "File(CSV)", want: true},
+		{name: "keywords stored as written", stored: "Join(ANY, LEFT, id)", written: "Join(ANY, LEFT, id)", want: true},
+		{name: "another table", stored: "Distributed('default', 'db', 't')", written: "Distributed(default, db, u)"},
+		{name: "a number and a string", stored: "Redis('h', 0)", written: "Redis('h', '0')"},
+		{name: "a column and a string of a MergeTree engine", stored: "ReplacingMergeTree('v')", written: "ReplacingMergeTree(v)"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(chsql.SameEngine(&chschema.ObservedTable{Engine: test.stored}, test.written), qt.Equals, test.want)
+		})
+	}
+}
+
+// TestSameTable_SettingsTheServerDoesNotPrint pins the settings of a table on
+// S3, which 26.12 leaves out of system.tables: their absence is no change, and a
+// value it prints is compared.
+func TestSameTable_SettingsTheServerDoesNotPrint(t *testing.T) {
+	tests := []struct {
+		name, engine, stored, declared string
+		want                           bool
+	}{
+		{name: "a setting left out on S3", engine: "S3('http://h/x', 'CSV')", declared: "s3_truncate_on_insert = 1", want: true},
+		{name: "one left out and one printed on S3", engine: "S3('http://h/x', 'CSV')", stored: "input_format_allow_errors_num = 1", declared: "input_format_allow_errors_num = 1, s3_truncate_on_insert = 1", want: true},
+		{name: "another value on S3", engine: "S3('http://h/x', 'CSV')", stored: "input_format_allow_errors_num = 1", declared: "input_format_allow_errors_num = 2"},
+		{name: "a setting the declaration leaves out on S3", engine: "S3('http://h/x', 'CSV')", stored: "input_format_allow_errors_num = 1"},
+		{name: "a setting left out on File", engine: "File('CSV')", declared: "engine_file_truncate_on_insert = 1"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			same := chsql.SameTable(&chschema.ObservedTable{Engine: test.engine, Settings: test.stored}, &chschema.ObservedTable{Engine: test.engine, Settings: test.declared})
+
+			c.Assert(same, qt.Equals, test.want)
 		})
 	}
 }

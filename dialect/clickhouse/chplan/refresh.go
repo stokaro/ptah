@@ -3,16 +3,21 @@ package chplan
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/featureplan"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chdiff"
+	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/chrefresh"
+	"ptah.run/internal/sqlident"
 )
 
 // RefreshService plans changes to the refresh schedules of materialized views.
@@ -90,14 +95,41 @@ func planRefreshChange(request featureplan.Request, record schemaext.ChangeRecor
 			ptaherr.ErrUnsupportedFeature, record.Subject)
 	}
 	contribution.Owner = "ptah.run/clickhouse"
-	operation := &chast.ModifyRefresh{Schedule: change.After.Schedule}
+	operation, notes, err := modifyRefresh(request, record.Subject, change.After.Schedule)
+	if err != nil {
+		return contribution, plan, err
+	}
 	id := plangraph.StepID{Owner: contribution.Owner, Name: fmt.Sprintf("refresh/%d", position)}
 	contribution.Steps = []plangraph.Step[featureplan.Operation]{{
-		ID: id, Payload: featureplan.Operation{Role: ast.AlterExtension, Parent: record.Subject, Payload: operation},
+		ID: id, Payload: featureplan.Operation{Role: ast.AlterExtension, Parent: record.Subject, Payload: operation, Notes: notes},
 		Effects:     []plangraph.Effect{{Subject: record.Subject, Action: plangraph.Alter}},
 		Transaction: plangraph.TransactionForbidden, Impact: operation.Effect(),
 	}}
 	plan.Strategy = "change the refresh schedule in place; the view keeps its rows"
 	plan.Steps = []plangraph.StepID{id}
 	return contribution, plan, nil
+}
+
+// modifyRefresh is the MODIFY REFRESH that sets schedule on view. A target
+// without [capability.RefreshDependencyDatabase] stores a dependency as it is
+// written and matches one without a database to no view, so the view never
+// refreshes again. There the statement names the view's database, and a note
+// says so: a migration file that holds it changes the right view in that
+// database alone.
+func modifyRefresh(request featureplan.Request, view objectidentity.ID, schedule chschema.Schedule) (*chast.ModifyRefresh, []string, error) {
+	database := view.Schema.Source
+	if request.Capabilities.Has(capability.RefreshDependencyDatabase) || database == "" ||
+		!slices.ContainsFunc(schedule.DependsOn, func(dependency string) bool {
+			_, _, qualified := chrefresh.SplitDependency(dependency)
+			return !qualified
+		}) {
+		return &chast.ModifyRefresh{Schedule: schedule}, nil, nil
+	}
+	qualified, err := chrefresh.Canonical(&schedule, database)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", schemaext.ErrInvalidValue, err)
+	}
+	return &chast.ModifyRefresh{Schedule: *qualified}, []string{fmt.Sprintf(
+		"CLICKHOUSE: DEPENDS ON names the database %s, because this server stores a name without one as it is and the view then waits for good; "+
+			"change it to run this statement in another database", sqlident.Quote(platform.ClickHouse, database))}, nil
 }

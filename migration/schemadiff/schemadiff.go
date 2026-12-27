@@ -24,6 +24,7 @@ import (
 	"ptah.run/core/schemaproperties"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/core/selectext"
+	"ptah.run/internal/chsecret"
 	"ptah.run/internal/clickhouserbac"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/foreignkeyscope"
@@ -120,6 +121,15 @@ func CompareReportingUndecidedAdditionsFor(
 	return compareReportingUndecidedAdditions(ctx, desired, database, opts, caps, 0, runtime, nil)
 }
 
+// optionSemantics are the identifier rules opts names, or the ones its dialect
+// has by itself.
+func optionSemantics(opts *config.CompareOptions) identifier.Semantics {
+	if opts.IdentifierSemantics != nil {
+		return opts.IdentifierSemantics.Normalize(opts.Dialect)
+	}
+	return identifier.ForDialect(opts.Dialect)
+}
+
 // compareReportingUndecidedAdditions is [CompareReportingUndecidedAdditions]
 // with the target's capabilities, which decide what the comparison can expect
 // a read to report. Nil takes the dialect's default preset, which is all an
@@ -153,6 +163,9 @@ func compareReportingUndecidedAdditions(
 	if err := refuseUnreadViews(database, opts.Dialect); err != nil {
 		return nil, Diagnostics{}, err
 	}
+	// Before anything reads a definition: a password the server hides is not a
+	// difference.
+	database = chsecret.RevealIn(opts.Dialect, desired, database, optionSemantics(opts))
 	if caps.Len() == 0 {
 		caps = capability.ForDialect(opts.Dialect)
 	}
@@ -186,6 +199,7 @@ func compareReportingUndecidedAdditions(
 	// takes the ones the database holds, before anything reads the
 	// declaration.
 	desired = compare.HeldMaterializedViewOptions(desired, database, identifierSemantics)
+	database, keptTables := compare.WithoutKeptTables(desired, database, opts.Dialect, identifierSemantics)
 	// A table whose drop the selection blocks leaves the comparison with all
 	// its parts before anything pairs them: the table preparation, the owned
 	// features and every comparator below see the database without it.
@@ -255,7 +269,7 @@ func compareReportingUndecidedAdditions(
 		return nil, Diagnostics{}, err
 	}
 	diff.SkippedFeatures = featureResult.Skipped
-	diff.UnmanagedFeatures = featureResult.Unmanaged
+	diff.UnmanagedFeatures = slices.Concat(keptTables, featureResult.Unmanaged)
 	diff.FeatureCounts = featureResult.Counts
 	compare.RebuiltTypeColumns(database, diff, opts.Dialect, identifierSemantics)
 

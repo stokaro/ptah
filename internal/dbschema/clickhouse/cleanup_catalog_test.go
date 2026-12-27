@@ -20,10 +20,9 @@ const unreadCleanupObjectsQuery = `
 	  AND is_temporary = 0
 	  AND NOT (
 	engine LIKE '%MergeTree'
-	OR engine = 'Memory'
-	OR engine = 'Log'
-	OR engine = 'TinyLog'
-	OR engine = 'StripeLog'
+	OR engine_full != ''
+	AND engine NOT LIKE '%View'
+	AND engine NOT IN ('Alias', 'Dictionary', 'TimeSeries')
 )
 	  AND engine NOT IN ('View', 'MaterializedView')
 	ORDER BY name

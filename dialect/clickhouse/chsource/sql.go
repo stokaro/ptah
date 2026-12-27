@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -213,7 +214,7 @@ func readClaim(target string, claim sqlext.Claim) (sqlext.Value, error) {
 	tokens := newSQLTokens(target, claim)
 	switch claim.Pattern {
 	case sqlSkippingIndex:
-		index, err := tokens.skippingIndex()
+		index, err := tokens.skippingIndex(listedIndex)
 		if err != nil {
 			return sqlext.Value{}, err
 		}
@@ -226,7 +227,7 @@ func readClaim(target string, claim sqlext.Claim) (sqlext.Value, error) {
 		return sqlext.Value{Index: &sqlext.Index{Name: index.Name, Expression: index.Expression, Facets: facets}}, nil
 	case sqlAddSkippingIndex:
 		tokens.next() // ADD
-		index, err := tokens.skippingIndex()
+		index, err := tokens.skippingIndex(addedIndex)
 		if err != nil {
 			return sqlext.Value{}, err
 		}
@@ -285,6 +286,8 @@ type sqlTokens struct {
 	offset int
 	tokens []lexer.Token
 	pos    int
+	// named is the token after the name of the index being read.
+	named int
 }
 
 func newSQLTokens(target string, claim sqlext.Claim) *sqlTokens {
@@ -423,56 +426,141 @@ func (t *sqlTokens) projection(table string) error {
 		ptaherr.ErrUnsupportedFeature, table, name))
 }
 
+// indexClause is the clause that declares a skipping index, as a message names
+// it.
+type indexClause string
+
+const (
+	// listedIndex stands in the list of a CREATE TABLE.
+	listedIndex indexClause = "INDEX"
+	// addedIndex is an operation of an ALTER TABLE.
+	addedIndex indexClause = "ADD INDEX"
+)
+
 // skippingIndex reads `INDEX <name> <expression> TYPE <type> [GRANULARITY
-// <n>]`.
+// <n>]`, the form an index has in a table's list. The operation of an ALTER
+// TABLE also takes `IF NOT EXISTS` before the name
+// and `FIRST` or `AFTER <name>` at the end. Neither changes what the index is,
+// so neither reaches the result: a name the table already declares keeps its
+// first index, and Ptah compares no order of indexes.
 //
 // The expression and the type are both kept as source text: an expression is
 // arbitrary, and a type carries its own parameters -- `set(100)`,
 // `bloom_filter(0.01)`, `tokenbf_v1(256, 2, 0)` -- so neither survives being
-// rebuilt from tokens. GRANULARITY is optional and, when present, a positive
-// unsigned 64-bit number; a missing one is zero here, which the operation
-// reads as ClickHouse defines it: one granule.
-func (t *sqlTokens) skippingIndex() (*chast.AddSkippingIndex, error) {
+// rebuilt from tokens. TYPE ends the expression only where an operand has ended,
+// so a column named type is a column: `INDEX i type TYPE minmax`. GRANULARITY is
+// optional and, when present, a positive unsigned 64-bit number; a missing one
+// is zero here, which the operation reads as ClickHouse defines it: one granule.
+func (t *sqlTokens) skippingIndex(clause indexClause) (*chast.AddSkippingIndex, error) {
 	t.next() // INDEX
+	if err := t.ifNotExists(clause); err != nil {
+		return nil, err
+	}
 	name, err := t.identifier()
 	if err != nil {
-		return nil, fmt.Errorf("expected an index name after ADD INDEX: %w", err)
+		return nil, fmt.Errorf("expected an index name after %s: %w", clause, err)
 	}
-	expression, start := t.expression(func() bool { return t.keyword("TYPE") })
-	if expression == "" {
-		return nil, ptaherr.At(start, fmt.Errorf("expected an indexed expression after ADD INDEX %s", name))
-	}
+	t.named = t.pos
 	t.skipWhitespace()
-	if !t.keyword("TYPE") {
+	opensWithType := t.keyword("TYPE")
+	expression, start := t.expression(func() bool { return t.keyword("TYPE") && t.afterOperand() })
+	t.skipWhitespace()
+	typed := t.keyword("TYPE")
+	if expression == "" || opensWithType && !typed {
+		return nil, ptaherr.At(start, fmt.Errorf("expected an indexed expression after %s %s", clause, name))
+	}
+	if !typed {
 		token := t.current()
 		return nil, fmt.Errorf("expected TYPE after the expression of index %s: %w", name,
 			ptaherr.At(t.position(token), fmt.Errorf("expected %s, got %s", lexer.TokenIdentifier, token.Type)))
 	}
 	t.pos++
-	indexType, typeStart := t.expression(func() bool { return t.keyword("GRANULARITY") })
+	indexType, typeStart := t.expression(func() bool { return t.keyword("GRANULARITY") || t.keyword("FIRST") || t.keyword("AFTER") })
 	if indexType == "" {
 		return nil, ptaherr.At(typeStart, fmt.Errorf("expected an index type after TYPE"))
 	}
 	operation := &chast.AddSkippingIndex{Name: name, Expression: expression, IndexType: indexType}
 	t.skipWhitespace()
-	if !t.keyword("GRANULARITY") {
-		return operation, nil
+	if t.keyword("GRANULARITY") {
+		t.pos++
+		granularity, err := t.identifier()
+		if err != nil {
+			return nil, fmt.Errorf("expected a value after GRANULARITY on index %s: %w", name, err)
+		}
+		parsed, err := strconv.ParseUint(granularity, 10, 64)
+		if err != nil || parsed == 0 {
+			return nil, fmt.Errorf("GRANULARITY on index %s must be a positive number, got %q", name, granularity)
+		}
+		operation.Granularity = parsed
 	}
-	t.pos++
-	granularity, err := t.identifier()
-	if err != nil {
-		return nil, fmt.Errorf("expected a value after GRANULARITY on index %s: %w", name, err)
+	if err := t.indexPosition(clause, name); err != nil {
+		return nil, err
 	}
-	parsed, err := strconv.ParseUint(granularity, 10, 64)
-	if err != nil || parsed == 0 {
-		return nil, fmt.Errorf("GRANULARITY on index %s must be a positive number, got %q", name, granularity)
-	}
-	operation.Granularity = parsed
 	t.skipWhitespace()
 	if token := t.current(); token.Type != lexer.TokenEOF {
 		return nil, ptaherr.At(t.position(token), fmt.Errorf("unexpected %q after index %s", token.Value, name))
 	}
 	return operation, nil
+}
+
+// ifNotExists steps over an IF NOT EXISTS in front of an index name. The name
+// if is legal, so IF alone is a name. A table's list takes no IF NOT EXISTS: the
+// server reads IF as the name there and refuses the rest.
+func (t *sqlTokens) ifNotExists(clause indexClause) error {
+	t.skipWhitespace()
+	from := t.pos
+	for _, word := range []string{"IF", "NOT", "EXISTS"} {
+		t.skipWhitespace()
+		if !t.keyword(word) {
+			t.pos = from
+			return nil
+		}
+		t.pos++
+	}
+	if clause == listedIndex {
+		return ptaherr.At(t.position(t.tokens[from]), fmt.Errorf("the column list of a table takes no IF NOT EXISTS before the name of an INDEX"))
+	}
+	return nil
+}
+
+// indexPosition steps over the FIRST or AFTER <name> that ends an ADD INDEX. It
+// leaves the cursor where it is for an index in a table's list, which has no
+// position to state.
+func (t *sqlTokens) indexPosition(clause indexClause, name string) error {
+	t.skipWhitespace()
+	switch {
+	case clause == listedIndex:
+	case t.keyword("FIRST"):
+		t.pos++
+	case t.keyword("AFTER"):
+		t.pos++
+		if _, err := t.identifier(); err != nil {
+			return fmt.Errorf("expected an index name after AFTER on index %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// operandWords are the word operators, after which an operand follows.
+var operandWords = []string{"AND", "OR", "NOT", "LIKE", "ILIKE", "IN", "BETWEEN", "DIV", "MOD", "REGEXP", "INTERVAL", "CASE", "WHEN", "THEN", "ELSE"}
+
+// afterOperand reports whether the token before the cursor ends an operand: a
+// name, a literal or a closing bracket. A word at the cursor is then a clause
+// keyword or an operator, and otherwise an operand.
+func (t *sqlTokens) afterOperand() bool {
+	for i := t.pos - 1; i >= 0; i-- {
+		switch token := t.tokens[i]; token.Type {
+		case lexer.TokenWhitespace, lexer.TokenComment, lexer.TokenUnknown:
+			continue
+		case lexer.TokenOperator:
+			return token.Value == ")" || token.Value == "]"
+		case lexer.TokenIdentifier:
+			return i >= t.named && !slices.ContainsFunc(operandWords, func(word string) bool { return strings.EqualFold(word, token.Value) })
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 // viewStorage reads the storage clause of a materialized view, `ENGINE [=]

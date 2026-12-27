@@ -133,7 +133,7 @@ func unreadableViewStorage(objects ...[]driver.Value) dbtest.QueryHandler {
 		switch {
 		case strings.Contains(query, "SELECT name, engine FROM system.tables"):
 			return dbtest.QueryResult{Columns: []string{"name", "engine"}, Rows: objects}, nil
-		case strings.Contains(query, "engine LIKE '%MergeTree'"):
+		case strings.Contains(query, "engine_full, partition_key"):
 			return clickHouseViewReaderQuery(query, args)
 		case strings.Contains(query, "engine = 'MaterializedView'"):
 			return dbtest.QueryResult{Columns: []string{"name", "as_select", "comment", "create_table_query"}, Rows: [][]driver.Value{

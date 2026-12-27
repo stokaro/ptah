@@ -175,7 +175,8 @@ func yugabyteDB() descriptor.Dialect {
 			QuotedNamesKeepCase: true,
 			// A condition is stored in PostgreSQL's groups and spelling,
 			// measured on 2024.2.9.1 and 2026.1.2.0.
-			OperatorPrecedence: "postgres-operators",
+			OperatorPrecedence:   "postgres-operators",
+			AggregateNamesColumn: true,
 
 			DeclaredSchemas:    true,
 			TimePrecision:      descriptor.TimePrecision{Compared: true, Default: 6},

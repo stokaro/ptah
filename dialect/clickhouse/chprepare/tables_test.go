@@ -91,3 +91,41 @@ func TestPrepareTables_RefusesDuplicateRepresentations(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
 	c.Assert(result, qt.DeepEquals, schemapreparation.Result{})
 }
+
+// TestPrepareTables_ReadsAnEngineInTheWordsOfTheTable pins the engine of a table
+// the server holds in the text of the read where the declaration names the same
+// database in another way, and as declared for another engine and for a new
+// table, so a plan that creates one names no database.
+func TestPrepareTables_ReadsAnEngineInTheWordsOfTheTable(t *testing.T) {
+	tests := []struct {
+		name, declared, held string
+		knowledge            schemaext.KnowledgeState
+		want                 string
+	}{
+		{name: "the name of the database", declared: "Merge('app', '^t')", held: "Merge(currentDatabase(), '^t')", knowledge: schemaext.Complete, want: "Merge(currentDatabase(), '^t')"},
+		{name: "the call", declared: "Merge(currentDatabase(), '^t')", held: "Merge('app', '^t')", knowledge: schemaext.Complete, want: "Merge('app', '^t')"},
+		{name: "another database", declared: "Merge('other', '^t')", held: "Merge(currentDatabase(), '^t')", knowledge: schemaext.Complete, want: "Merge('other', '^t')"},
+		{name: "a new table", declared: "Merge(currentDatabase(), '^t')", held: "Merge('app', '^t')", knowledge: schemaext.Absent, want: "Merge(currentDatabase(), '^t')"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			semantics := identifier.ForDialect("clickhouse")
+			semantics.DefaultSchema = "app"
+			request := typedKeyRequest(chschema.Setting{}, "")
+			request.Identifiers = semantics
+			request.Tables[0].CurrentKnowledge.State = test.knowledge
+			request.Tables[0].Desired.Table.Facets = must.Must(schemaext.NewFacets(&chschema.DesiredTable{
+				Engine: chschema.Setting{State: chschema.Explicit, Value: test.declared},
+			}))
+			request.Tables[0].Current.Table.Facets = must.Must(schemaext.NewFacets(&chschema.ObservedTable{Engine: test.held}))
+
+			result, err := (chprepare.Service{}).PrepareTables(t.Context(), request)
+
+			c.Assert(err, qt.IsNil)
+			resolved, _, err := schemaext.FacetAs[*chschema.DesiredTable](result.Tables[0].ResolvedFacets[0].Values, chschema.TableKind)
+			c.Assert(err, qt.IsNil)
+			c.Assert(resolved.Engine.Value, qt.Equals, test.want)
+		})
+	}
+}

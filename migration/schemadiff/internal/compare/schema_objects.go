@@ -1076,7 +1076,7 @@ func materializedViewDefinitions(
 // schema; read as one, an unchanged declaration reports drift.
 func normalizedBodiesEqual(desired, held, dialect, databaseSchema string) bool {
 	canonical, joined := canonicalizeNormalizedSQLBodyReading(desired, dialect)
-	if canonical == canonicalizeNormalizedSQLBody(held, dialect) {
+	if sameNormalizedBodies(canonical, canonicalizeNormalizedSQLBody(held, dialect), dialect) {
 		return true
 	}
 
@@ -1091,8 +1091,10 @@ func normalizedBodiesEqual(desired, held, dialect, databaseSchema string) bool {
 	// relation is the query: a readback of select u.id over the same join
 	// returns NULL where u has no row.
 	kept := keptQualifiers{authored: singlePartQualifierNames(desired, quoting), joined: joined}
-	return orderByGivenNames(canonicalizeNormalizedSQLBody(stripSinglePartQualifiers(canonical, kept, dialect), dialect), dialect) ==
-		orderByGivenNames(canonicalizeNormalizedSQLBody(stripSQLQualifiers(held, databaseSchema, kept, dialect), dialect), dialect)
+	return sameNormalizedBodies(
+		orderByGivenNames(canonicalizeNormalizedSQLBody(stripSinglePartQualifiers(canonical, kept, dialect), dialect), dialect),
+		orderByGivenNames(canonicalizeNormalizedSQLBody(stripSQLQualifiers(held, databaseSchema, kept, dialect), dialect), dialect),
+		dialect)
 }
 
 // declaredBodies is what a view-like comparison knows about a declared body
@@ -1142,7 +1144,9 @@ func declaredBodyEqual(generatedBody, databaseBody, dialect, databaseSchema stri
 		return bodies.rules.QueryEqual(generatedBody, databaseBody)
 	}
 	cast := castSessionOf(dialect, bodies.session)
-	local := normalizeSQLBody(localViewBody(generatedBody, dialect, databaseSchema), dialect, cast)
+	generated := withoutComments(generatedBody, dialect)
+	databaseBody = withoutServerNames(databaseBody, generated, dialect)
+	local := normalizeSQLBody(localViewBody(generated, dialect, databaseSchema), dialect, cast)
 	held := normalizeSQLBody(localViewBody(databaseBody, dialect, databaseSchema), dialect, cast)
 	if normalizedBodiesEqual(local, held, dialect, databaseSchema) {
 		return true
@@ -1192,9 +1196,10 @@ func normalizeSQLBody(body, dialect string, cast castSession) string {
 	body = strings.TrimSpace(body)
 	body = strings.TrimSuffix(body, ";")
 	body = strings.TrimSpace(body)
+	body = commentsAsLiterals(body, dialect)
 	body = normalizeSQLCaseAndIdentifierQuotes(body, quoting)
 	body = foldViewCalls(body, dialect, cast)
-	body = stripDefaultAggregateAliases(body, quoting)
+	body = stripDefaultAggregateAliases(body, dialect)
 	body = collapseWhitespaceOutsideQuotedSQL(body, quoting)
 	body = normalizeCommaSpacingOutsideQuotedSQL(body, quoting)
 	return strings.TrimSpace(body)
@@ -1209,12 +1214,12 @@ func canonicalizeNormalizedSQLBody(body, dialect string) string {
 // the [joinedColumns] of the USING lists its join fold reads.
 func canonicalizeNormalizedSQLBodyReading(body, dialect string) (string, joinedColumns) {
 	quoting := normalize.QuotingOf(dialect)
-	body = stripDefaultColumnAliases(body, quoting)
+	body = stripDefaultColumnAliases(body, dialect)
 	// The joins are folded before a comparison loses its parentheses, which
 	// would leave on(a = b) as ona = b.
 	folded, joined := foldViewJoins(body, dialect)
 	body = collapseWhitespaceOutsideQuotedSQL(folded, quoting)
-	body = stripSimpleComparisonParentheses(body, quoting)
+	body = stripSimpleComparisonParentheses(body, dialect)
 	body = collapseWhitespaceOutsideQuotedSQL(body, quoting)
 	body = foldViewExpressions(body, dialect)
 	if comparisonOf(dialect).ViewPredicatesAsIntegers {
@@ -1228,32 +1233,6 @@ func normalizeMySQLBooleanViewPredicates(body string, quoting normalize.Quoting)
 	body = replaceSQLLiteralOutsideSingleQuotedSQL(body, "= false", "= 0", quoting)
 	body = replaceSQLLiteralOutsideSingleQuotedSQL(body, " = true", " = 1", quoting)
 	return replaceSQLLiteralOutsideSingleQuotedSQL(body, "= true", "= 1", quoting)
-}
-
-func stripDefaultAggregateAliases(body string, quoting normalize.Quoting) string {
-	return replaceMatchesOutsideQuotedSQL(body, defaultAggregateAliasPattern, quoting, func(match string) string {
-		parts := defaultAggregateAliasPattern.FindStringSubmatch(match)
-		if len(parts) != 4 || parts[1] != parts[3] {
-			return match
-		}
-		return parts[1] + "(" + parts[2] + ")"
-	})
-}
-
-func stripDefaultColumnAliases(body string, quoting normalize.Quoting) string {
-	return replaceMatchesOutsideQuotedSQL(body, defaultColumnAliasPattern, quoting, func(match string) string {
-		parts := defaultColumnAliasPattern.FindStringSubmatch(match)
-		if len(parts) != 3 || parts[1] != parts[2] {
-			return match
-		}
-		return parts[1]
-	})
-}
-
-func stripSimpleComparisonParentheses(body string, quoting normalize.Quoting) string {
-	return replaceMatchesOutsideQuotedSQL(body, simpleComparisonParenthesesPattern, quoting, func(match string) string {
-		return simpleComparisonParenthesesPattern.ReplaceAllString(match, "$1")
-	})
 }
 
 // withTargetDefaults reads an attribute a routine leaves out as the target's,

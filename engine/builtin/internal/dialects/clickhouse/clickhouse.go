@@ -239,9 +239,8 @@ func refuseKeyTTL(node *ast.CreateTableNode, names []string, spec tableEngineSpe
 	return chschema.RefuseKeyTTL(withTTL, names, spec.orderBy, spec.primaryKey, spec.partitionBy)
 }
 
-// columnStorage is the CODEC and TTL clauses a column declares, each after a
-// space, in the order the server prints them after the comment. ClickHouse
-// 24.10 refuses a COMMENT written after a TTL with a syntax error.
+// columnStorage is the CODEC and TTL clauses a column declares, as
+// [chcolumn.StorageClauses] writes them.
 func columnStorage(caps capability.Capabilities, col *ast.ColumnNode) (string, error) {
 	storage, err := chschema.Column(col.Facets)
 	if err != nil {
@@ -250,14 +249,7 @@ func columnStorage(caps capability.Capabilities, col *ast.ColumnNode) (string, e
 	if err := chkey.RefuseNullSafeComparison(caps, fmt.Sprintf("the TTL of column %q", col.Name), storage.TTL); err != nil {
 		return "", err
 	}
-	var clauses strings.Builder
-	if storage.Codec != "" {
-		clauses.WriteString(" CODEC(" + storage.Codec + ")")
-	}
-	if storage.TTL != "" {
-		clauses.WriteString(" TTL " + storage.TTL)
-	}
-	return clauses.String(), nil
+	return chcolumn.StorageClauses(storage.Codec, storage.TTL), nil
 }
 
 // unknownKind refuses a generated kind ClickHouse has no clause for, such as

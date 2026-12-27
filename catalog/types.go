@@ -793,6 +793,14 @@ type Table struct {
 	// comparison reads them: a table rebuild carries them into the new table.
 	// A reader for another engine leaves it empty.
 	Projections []Projection `json:"projections,omitempty"`
+	// KeptUndeclared is the reader's reason to keep the table where the desired
+	// state does not declare it, in one line a report prints after its name, such
+	// as the engine of a ClickHouse table that stores no rows. A comparison then
+	// plans no drop and reports the table as unmanaged. It is empty for a table a
+	// plan drops when the desired state leaves it out. It is a fact about the
+	// read and never serialized, so a table that is in one document and not in
+	// another is dropped.
+	KeptUndeclared string `json:"-"`
 	// Assumptions are the ASSUME constraints of a ClickHouse table, in the
 	// order the server's CREATE TABLE lists them. The server checks no row
 	// against one; the optimizer takes it as true. No declaration states one
@@ -2614,6 +2622,14 @@ type Grant struct {
 	// it. A description leaves it out, since no statement it prints creates
 	// the object.
 	UndescribedObject bool `json:"undescribed_object,omitempty"`
+
+	// Wildcard marks a ClickHouse grant on every table, or every database,
+	// whose name begins with the name in the row, as `GRANT SELECT ON
+	// app.logs_* TO r` leaves it. The row is not a grant on an object of that
+	// name, which may not exist. Ptah does not manage the shape: a description
+	// leaves the row out, a comparison plans nothing for it, and a comparison
+	// that manages the role is refused.
+	Wildcard bool `json:"wildcard,omitempty"`
 }
 
 // OwnerDefault reports whether the row is a privilege an object's owner holds

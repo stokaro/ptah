@@ -7,14 +7,12 @@ import (
 	"strings"
 )
 
-var (
-	defaultAggregateAliasPattern       = regexp.MustCompile(`\b(count|sum|avg|min|max)\(([^)]*)\)\s+as\s+([a-z_][a-z0-9_]*)\b`)
-	defaultColumnAliasPattern          = regexp.MustCompile(`\b([a-z_][a-z0-9_]*)\s+as\s+([a-z_][a-z0-9_]*)\b`)
-	simpleComparisonParenthesesPattern = regexp.MustCompile(
-		`\(([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*\s*` +
-			`(?:=|<>|!=|<=|>=|<|>|like|is(?:\s+not)?)\s*` +
-			`(?:[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*|[0-9]+(?:\.[0-9]+)?|'[^']*'|true|false|null))\)`,
-	)
+// simpleComparisonPattern is a comparison of two plain operands in parentheses,
+// in a body whose case is folded.
+var simpleComparisonPattern = regexp.MustCompile(
+	`^\(\s*[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*\s*` +
+		`(?:=|<>|!=|<=|>=|<|>|like|is(?:\s+not)?)\s*` +
+		`(?:[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*|[0-9]+(?:\.[0-9]+)?|'[^']*'|true|false|null)\s*\)$`,
 )
 
 func nonEmptyNames(names []string) []string {

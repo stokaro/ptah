@@ -377,8 +377,8 @@ Other commands that read a dev database report those parts as unknown, and a
 comparison leaves them undecided.
 
 The same rule covers what the read holds but Ptah does not model. A dictionary,
-or a table whose engine the read leaves out, such as `Kafka`, would be left out
-of the file. The checkpoint refuses and names each one:
+or a table the read leaves out, such as one created `AS` a table function, would
+be left out of the file. The checkpoint refuses and names each one:
 
 ```text
 error: checkpoint generation failed: read shadow schema: clickhouse: a snapshot of the database would leave out what the read could not establish: the dictionary d (Ptah does not model dictionaries)
@@ -1474,6 +1474,46 @@ created bare: measured on 26.11, the two report the same `engine_full` and the
 same `create_table_query`. The bare engine names the same path and replica on
 the server that was read, so the written form creates the same table there.
 
+### Tables of other engines
+
+Ptah reads a table on every engine by the clause the server prints for it:
+`Distributed`, `Buffer`, `Merge`, `Null`, `Kafka`, `Join`, `EmbeddedRocksDB`,
+`Redis`, `URL`, `S3` and the rest. A schema that declares one settles after its
+first apply. The comparison takes the arguments as the server stores them:
+`Distributed(default, currentDatabase(), t)` is
+`Distributed('default', 'app', 't')` in the database `app`. A read writes
+`currentDatabase()` for the database it reads, so two databases of one schema
+compare as equal, and an export fits a database of another name.
+
+What a plan changes depends on the engine, measured on 24.10 and 26.12:
+
+- A column is added, dropped or modified on `Distributed`, `Buffer`, `Merge`,
+  `Null`, and `Memory`. On another engine outside the MergeTree family the server
+  has no such `ALTER TABLE`, and Ptah refuses the change and names the table, the
+  columns and the engine.
+- A comment changes on every engine.
+- A change of the engine, its arguments or its settings is refused.
+  [Creating a table again](#creating-a-table-again) covers the engines that keep
+  their rows on the server.
+
+A table of an engine that keeps no rows on the server is often an address or a
+queue that someone made beside the schema. So Ptah never drops one because the
+schema leaves it out. It plans nothing and names the table:
+
+```text title="Report"
+UNMANAGED: table app.events_queue: the schema does not declare it, and Ptah drops no table of the engine Kafka for that reason; declare the table, or drop it by hand
+```
+
+ClickHouse 26.12 does not print `s3_truncate_on_insert` and the other settings of
+the storage itself for a table of `S3`, `GCS` or `HDFS`, so a changed value is not
+seen there. A password in an engine follows the rules of
+[a credential in a query](#a-credential-in-a-query).
+
+Ptah does not read a table created `AS` a table function, for which the server
+states no engine, a table of the `Alias`, `Dictionary` or `TimeSeries` engine, or
+a dictionary. `ptah schema inspect` names each on standard error, and a
+declaration of a table by that name is refused with the reason.
+
 ### The NULL-safe comparison in a stored expression
 
 ClickHouse evaluates `a <=> b`, `a IS NOT DISTINCT FROM b` and
@@ -1547,7 +1587,15 @@ the stronger rating and a reason for each clause.
 
 The TTL statement names the type the server holds, because 24.10 refuses
 `MODIFY COLUMN c TTL ...` without one, so it runs before a change of the
-column's type. A codec fits some types and not others: both release lines refuse
+column's type.
+
+The server also resolves the columns the TTL reads. A TTL over a column the same
+plan adds, or whose type it changes, is therefore set after that step, and an old
+TTL goes before a column it reads is dropped or changes its type. Added and
+dropped columns follow the same rule: a column whose default or TTL reads another
+one is added after it and dropped before it.
+
+A codec fits some types and not others: both release lines refuse
 `T64` on a `String` with code 431, in `CREATE TABLE` and in a `MODIFY COLUMN`
 that changes the type. So when the type changes too, Ptah removes the codec the
 server holds before the type change and sets the declared codec after it. A codec
@@ -2237,6 +2285,9 @@ Place the index inside the `CREATE TABLE` column list:
 INDEX idx_e_payload payload TYPE bloom_filter(0.01) GRANULARITY 64
 ```
 
+An `ALTER TABLE ... ADD INDEX` in the file declares the same index. Its
+`IF NOT EXISTS`, `FIRST`, and `AFTER <index>` are read and not compared.
+
 </TabItem>
 <TabItem label="YAML">
 
@@ -2311,7 +2362,10 @@ ClickHouse changes neither setting in place. A changed type or granularity is
 planned as `ALTER TABLE ... DROP INDEX`, then `ADD INDEX` with the declared key
 expression and settings. A key with several parts is written as a tuple,
 including one the server reports as a bare list, `a, b`, for `INDEX i (a, b)`.
-The pair runs around a change to a column either expression reads. When the
+
+The pair runs around a change to a column either expression reads. The server
+drops no index with its column and refuses a `DROP COLUMN` an index still reads,
+so a removed or replaced index goes before a column it reads. When the
 plan already rebuilds the index for another reason, that rebuild carries the new
 settings and no second pair is planned. `ADD INDEX` indexes data written
 afterwards; existing parts have no index data until a separate
@@ -2341,7 +2395,13 @@ stored `CAST(a, 'Int32')` are one key.
 Database inspection reads the type with its parameters, from the `type_full`
 column, and the granularity from `system.data_skipping_indices`. A server whose
 catalog has no `type_full` column is refused with a message that names the
-column; every release line Ptah tests has it. An account the server refuses
+column; every release line Ptah tests has it.
+
+The read leaves out the `auto_minmax_index_*` indexes that the server adds by
+itself for a table with an `add_minmax_index_for_*` setting. The table's
+`CREATE TABLE` does not list them, and the server refuses a declaration of one.
+
+An account the server refuses
 `system.data_skipping_indices` to reads the database all the same, with the
 skipping indexes unknown and a reason saying the account may not read the
 table. A SQL, HCL, DBML or Go export of that read is refused, naming the table
@@ -2768,6 +2828,13 @@ before adopting them:
   supported` and 26.9 answers `Changing APPEND or INCREMENTAL is not supported`.
   That drop empties the view, and the plan reports it as destructive.
 
+  A dependency declared without a database stays that way in the statement from
+  26.11, so a migration applies to a database of any name. An older server
+  stores the name as `MODIFY REFRESH` writes it and matches it to no view, and
+  the changed view then waits for good. For such a server the statement names
+  the database it was planned against, and a comment above it says so. Change
+  the name when you run that migration on a database with another name.
+
   `OFFSET`, `RANDOMIZE FOR`, `DEPENDS ON` and `APPEND` are carried too, each
   at most once and in that order, as the server takes them. `OFFSET` belongs to
   `EVERY` alone, and an interval mixing calendar units with clock ones is
@@ -3088,6 +3155,38 @@ An export to HCL leaves the clause out. A warning on stderr says that the
 document lacks details, and `PTAH_LOG_LEVEL=debug` lists them. An export to Go
 annotations refuses a view that has the clause.
 
+### A credential in a query
+
+A query can hold the credentials of an integration, as in
+`postgresql('h:5432', 'db', 't', 'user', 'password')`, or the key of an
+`encrypt()` call. ClickHouse prints `[HIDDEN]` in place of the secret when it
+returns the query, and Ptah compares the rest:
+
+- A view that differs from its declaration only in the hidden text plans
+  nothing, so a changed password is not seen. Drop and create the view to change
+  one.
+- A change to another part of the query plans the declared query, with its
+  credential.
+- A read logs a warning that names each such view. `ptah schema inspect` writes
+  `[HIDDEN]` into its output, and ClickHouse takes that text for the password, so
+  write the credential in before you run the output. A checkpoint is refused.
+
+The same holds for a column default and a `CHECK` that call such a function.
+ClickHouse 24.10 prints the login of an address, as in
+`url('http://user:password@host/')`, and Ptah hides it as later versions do.
+
+An error, a log line of a migration run and a row of the revision table show the
+statement with `[HIDDEN]`. The SQL that `ptah schema apply` and
+`ptah schema plan` write for review holds the credential of the declaration,
+because it is the SQL that runs. To keep a credential out of both, create a
+[named collection](https://clickhouse.com/docs/operations/named-collections) on
+the server and name it in the query:
+
+```sql
+CREATE VIEW remote_orders AS
+SELECT id FROM postgresql(orders_db, table = 'orders');
+```
+
 ## Roles and grants
 
 Roles and grants complete the render, plan, apply, introspect, and diff cycle.
@@ -3170,7 +3269,7 @@ access control:
 | Role membership of a user | A user is not managed, so `GRANT <role> TO <user>` is not modeled. Role-in-role membership is: see below. |
 | Quotas, settings profiles | Outside the schema model entirely; a declaration cannot express them and a read does not report them. |
 | Column-scoped grants | `GRANT SELECT(id) ON db.t` is refused when declared and excluded when read. Grants are managed at database and table scope. |
-| Wildcard and global scopes | `*.*` and a wildcard database are refused. Such a grant reaches objects no declared schema describes. |
+| Wildcard and global scopes | `*.*`, `db.prefix_*` and `db*.*` are refused when declared. Such a grant reaches objects no declared schema describes. See below for one the server holds. |
 | Privilege names the server rewrites | `ALL`, `CREATE`, `DROP`, `SYSTEM`, `SYSTEM FLUSH`, `ACCESS MANAGEMENT`, `SHOW ACCESS`, `SHOW FILESYSTEM CACHES`, and — at table scope only — `SHOW` and `ALTER`. See below. |
 
 Five refusals arrive before anything on the server changes, and the reason for
@@ -3232,13 +3331,22 @@ Three more boundaries shape what a run does:
   declaration cannot express an exception, so on a managed role Ptah refuses
   instead of comparing equal and reporting convergence. Remove the partial
   revoke, or stop declaring the role.
+- **A wildcard grant fails the comparison.** `GRANT SELECT ON db.logs_* TO r`
+  reaches every table whose name begins with `logs_`. Ptah refuses to compare a
+  managed role that holds one and names the grant. On a role the schema does not
+  declare, Ptah leaves it alone. A description leaves it out, with a note.
+  ClickHouse 24.10 stores the grant without marking it. There Ptah plans nothing
+  for a grant on a table name the database does not have, and warns about it. A
+  wildcard grant whose prefix is also the full name of a table reads as a grant
+  on that table on 24.10.
 - **A revoke under a database grant fails the comparison.** After
   `GRANT SELECT ON db.* TO r`, a declared `REVOKE ALL ON db.t FROM r` has no
   row on `db.t` to take, and taking `db.t` out of the database grant would leave
   a partial revoke. Ptah refuses the revoke, for any role, unless the plan
   removes the database grant, as it does for a role the schema creates and
-  does not grant that privilege on `db`. Revoke on `db.*`, or grant per table. A grant on
-  `*.*` is outside the read, so a revoke under one is not seen.
+  does not grant that privilege on `db`. Revoke on `db.*`, or grant per table.
+  A revoke on a table that a wildcard grant covers is refused the same way. A
+  grant on `*.*` is outside the read, so a revoke under one is not seen.
 - **An account that may not read the access catalog still gets a read.**
   Reading `system.roles` and `system.grants` needs a privilege reading a table
   does not, and an account holding only `SELECT`, `SHOW TABLES` and
@@ -3522,9 +3630,9 @@ error: statement 1 cannot be rehearsed on the dev database: it drops ClickHouse 
 Drop the policy on the target with the statement the refusal names, then apply.
 
 A policy written `ON db.*` applies to every table of a database, and Ptah does
-not model it. Nor does Ptah read a view, a materialized view, a dictionary, a
-`Null` or `Distributed` table, or its own bookkeeping tables as tables. A policy
-on any of these is kept while its relation remains: the plan changes nothing
+not model it. Nor does Ptah compare a policy on a view, a materialized view, a
+dictionary, a table that keeps no rows on the server, such as a `Null` or
+`Distributed` one, or its own bookkeeping tables. A policy on any of these is kept while its relation remains: the plan changes nothing
 for it and reports it as a policy the comparison could not decide. A schema
 written from the database leaves it out too, and says so: a SQL export in a
 comment, an HCL export in its header, and `ptah introspect` on standard error.
