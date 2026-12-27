@@ -93,11 +93,8 @@ type DataDiff struct {
 //     the columns present in the desired row (the managed columns) are compared,
 //     so columns that exist only in the live row never trigger an update.
 //
-// Two desired rows that share a composite key are an error naming both by their
-// position in desired, counted from 1, because only one of them could be
-// written. If two live rows
-// share one, the later one in input order wins; keys should be chosen so this
-// does not occur.
+// A repeated key in either input is an error. Applying or rolling back by
+// that key could affect several live rows while restoring only one of them.
 func Compute(schema, table string, keys []string, desired, live []Row) (*DataDiff, error) {
 	return ComputeWithOptions(schema, table, keys, desired, live, ComputeOptions{})
 }
@@ -179,10 +176,7 @@ func wallClockDateTimeType(declaredType string) bool {
 	return declared == "DATETIME" || strings.HasPrefix(declared, "DATETIME(")
 }
 
-// indexByKey builds a map from composite-key string to row. side ("desired" or
-// "live") makes missing-key errors point at the offending input. Two desired
-// rows of one key are an error: only one of them can be written, and either
-// choice would drop the values of the other in silence.
+// indexByKey checks both inputs before any change can be planned.
 func indexByKey(keys []string, rows []Row, side string, comparison columnComparison) (map[string]Row, error) {
 	out := make(map[string]Row, len(rows))
 	for i, row := range rows {
@@ -190,7 +184,10 @@ func indexByKey(keys []string, rows []Row, side string, comparison columnCompari
 		if err != nil {
 			return nil, fmt.Errorf("datadiff: %s row %d: %w", side, i+1, err)
 		}
-		if _, seen := out[k]; seen && side == "desired" {
+		if _, seen := out[k]; seen {
+			if side == "live" {
+				return nil, fmt.Errorf("datadiff: two live rows share the key %s", describeKey(keys, row))
+			}
 			return nil, fmt.Errorf("datadiff: two desired rows declare the key %s", describeKey(keys, row))
 		}
 		out[k] = row

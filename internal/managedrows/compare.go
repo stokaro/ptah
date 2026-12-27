@@ -290,10 +290,12 @@ func declarationShape(
 	if desired == nil {
 		return nil, nil
 	}
-	for _, table := range desired.Tables {
-		if table.StructName == declaration.StructName || table.Name == declaration.Table {
-			return dataorder.SelfReferences(desired, table), dataorder.ColumnTypes(desired, table)
-		}
+	// Use the same qualified lookup as insert ordering. An annotation can
+	// name a table other than its holder, and a bare name can be ambiguous.
+	rank := dataorder.New(desired).Rank(declaration.Schema, declaration.Table)
+	if rank == dataorder.Unknown {
+		return nil, nil
 	}
-	return nil, nil
+	table := desired.Tables[rank]
+	return dataorder.SelfReferences(desired, table), dataorder.ColumnTypes(desired, table)
 }
