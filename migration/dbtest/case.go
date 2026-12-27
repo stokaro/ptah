@@ -234,9 +234,9 @@ type Assertion struct {
 	// the message. It is what an expected-failure step means when the author
 	// named no expectation for the text.
 	ExpectAnyError bool `yaml:"expect_any_error"`
-	// Match asserts that the first column of the first row of Query, formatted
-	// the way Scalar formats it, is matched by this regular expression. The
-	// pattern is unanchored.
+	// Match searches the rendered result with an unanchored regular expression
+	// when ResultLayout is set. Otherwise it searches the first value as
+	// formatted by Scalar.
 	Match string `yaml:"match"`
 	// True asserts that Query returns a single value the driver reports as
 	// true. It is the boolean assertion: a false value is a test failure rather
@@ -250,8 +250,8 @@ type Assertion struct {
 	// Values are formatted the way Scalar formats one, and the layout decides
 	// what surrounds them; see ResultLayout.
 	ResultSet *string `yaml:"result_set"`
-	// ResultLayout selects how ResultSet renders a result. The zero value is
-	// [ResultLayoutCSV].
+	// ResultLayout selects how ResultSet and Match render a result. The zero
+	// value selects [ResultLayoutCSV] for ResultSet and one value for Match.
 	ResultLayout ResultLayout `yaml:"result_layout"`
 	// Message is appended to the failure detail of a True assertion, so an
 	// author can say what the boolean meant. It is ignored by every other
@@ -603,8 +603,8 @@ func (a *Assertion) validate() error {
 	// A layout beside any other condition is an instruction nothing reads, and
 	// a reader who wrote one expects it to have decided something.
 	if a.ResultLayout != "" {
-		if a.ResultSet == nil {
-			return fmt.Errorf("result_layout applies to result_set, which is not set")
+		if a.ResultSet == nil && a.Match == "" {
+			return fmt.Errorf("result_layout applies to result_set or match")
 		}
 		if !validResultLayout(a.ResultLayout) {
 			return fmt.Errorf("result_layout must be %q or %q, got %q",
