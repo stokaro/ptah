@@ -87,7 +87,8 @@ func renderStorage(ctx renderer.ExtensionContext, op *chast.AlterStorage) ([]str
 	if slices.Contains(changed, chsql.OrderBy) {
 		var clauses []string
 		for _, column := range op.Columns {
-			clauses = append(clauses, "ADD COLUMN "+chcolumn.Definition(column.Name, column.Type, column.Value, column.Expression, column.Comment))
+			clauses = append(clauses, "ADD COLUMN "+chcolumn.Definition(column.Name, column.Type, column.Value, column.Expression, column.Comment)+
+				chcolumn.StorageClauses(column.Codec, column.TTL))
 		}
 		clauses = append(clauses, "MODIFY ORDER BY "+chsql.KeyExpression(after.OrderBy))
 		statements = append(statements, fmt.Sprintf("ALTER TABLE %s %s;", table, strings.Join(clauses, ", ")))
@@ -161,6 +162,9 @@ func refuseStorageNullSafe(caps capability.Capabilities, table string, op *chast
 	}
 	for _, column := range op.Columns {
 		if err := chkey.RefuseNullSafeComparison(caps, fmt.Sprintf("the %s expression of column %q", column.Value, column.Name), column.Expression); err != nil {
+			return err
+		}
+		if err := chkey.RefuseNullSafeComparison(caps, fmt.Sprintf("the TTL of column %q", column.Name), column.TTL); err != nil {
 			return err
 		}
 	}

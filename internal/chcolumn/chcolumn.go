@@ -212,6 +212,21 @@ func TypeDefault(typ string) string {
 	return "defaultValueOfTypeName(" + StringLiteral(typ) + ")"
 }
 
+// StorageClauses returns the CODEC and TTL clauses of a column, each after a
+// space, in the order the server prints them, and "" for a column with neither.
+// They follow the comment of a [Definition]: ClickHouse 24.10 refuses a COMMENT
+// written after a TTL with a syntax error.
+func StorageClauses(codec, ttl string) string {
+	var clauses strings.Builder
+	if codec != "" {
+		clauses.WriteString(" CODEC(" + codec + ")")
+	}
+	if ttl != "" {
+		clauses.WriteString(" TTL " + ttl)
+	}
+	return clauses.String()
+}
+
 // Definition joins a column definition as CREATE TABLE and ADD COLUMN take it:
 // the name quoted by [sqlident.Quote], the type, the clause [Clause] writes
 // for keyword and expression, and the comment when it is not empty.

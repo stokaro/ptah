@@ -1547,7 +1547,11 @@ the stronger rating and a reason for each clause.
 
 The TTL statement names the type the server holds, because 24.10 refuses
 `MODIFY COLUMN c TTL ...` without one, so it runs before a change of the
-column's type. A codec fits some types and not others: both release lines refuse
+column's type. The server also resolves the columns the TTL reads. A TTL over a
+column the same plan adds, or whose type it changes, is therefore set after that
+step, and an old TTL goes before a column it reads is dropped or changes its
+type. Added and dropped columns follow the same rule: a column whose default or
+TTL reads another one is added after it and dropped before it. A codec fits some types and not others: both release lines refuse
 `T64` on a `String` with code 431, in `CREATE TABLE` and in a `MODIFY COLUMN`
 that changes the type. So when the type changes too, Ptah removes the codec the
 server holds before the type change and sets the declared codec after it. A codec
@@ -2311,7 +2315,9 @@ ClickHouse changes neither setting in place. A changed type or granularity is
 planned as `ALTER TABLE ... DROP INDEX`, then `ADD INDEX` with the declared key
 expression and settings. A key with several parts is written as a tuple,
 including one the server reports as a bare list, `a, b`, for `INDEX i (a, b)`.
-The pair runs around a change to a column either expression reads. When the
+The pair runs around a change to a column either expression reads. The server
+drops no index with its column and refuses a `DROP COLUMN` an index still reads,
+so a removed or replaced index goes before a column it reads. When the
 plan already rebuilds the index for another reason, that rebuild carries the new
 settings and no second pair is planned. `ADD INDEX` indexes data written
 afterwards; existing parts have no index data until a separate

@@ -35,14 +35,19 @@ type AlterStorage struct {
 
 // Column is one column an [AlterStorage] operation adds. Type is the
 // ClickHouse type as written, after any Nullable wrap. Value is DEFAULT,
-// MATERIALIZED or ALIAS and Expression its expression; both are empty for a
-// column that declares neither. An empty Comment writes no COMMENT.
+// MATERIALIZED, ALIAS or EPHEMERAL and Expression its expression; both are
+// empty for a column that declares neither, and an EPHEMERAL column may state
+// no expression. An empty Comment writes no COMMENT. Codec is the list inside
+// CODEC(...) and TTL the expression after TTL, each empty for a column without
+// the clause.
 type Column struct {
 	Name       string `json:"name"`
 	Type       string `json:"type"`
 	Value      string `json:"value,omitempty"`
 	Expression string `json:"expression,omitempty"`
 	Comment    string `json:"comment,omitempty"`
+	Codec      string `json:"codec,omitempty"`
+	TTL        string `json:"ttl,omitempty"`
 }
 
 // Kind returns the stable operation identity.
@@ -106,14 +111,15 @@ func (c Column) validate() error {
 	switch c.Value {
 	case "":
 		if c.Expression != "" {
-			return fmt.Errorf("%w: column %s has an expression without DEFAULT, MATERIALIZED or ALIAS", schemaext.ErrInvalidValue, c.Name)
+			return fmt.Errorf("%w: column %s has an expression without DEFAULT, MATERIALIZED, ALIAS or EPHEMERAL", schemaext.ErrInvalidValue, c.Name)
 		}
 	case "DEFAULT", "MATERIALIZED", "ALIAS":
 		if strings.TrimSpace(c.Expression) == "" {
 			return fmt.Errorf("%w: column %s names %s without an expression", schemaext.ErrInvalidValue, c.Name, c.Value)
 		}
+	case "EPHEMERAL":
 	default:
-		return fmt.Errorf("%w: column %s has value kind %q; expected DEFAULT, MATERIALIZED or ALIAS", schemaext.ErrInvalidValue, c.Name, c.Value)
+		return fmt.Errorf("%w: column %s has value kind %q; expected DEFAULT, MATERIALIZED, ALIAS or EPHEMERAL", schemaext.ErrInvalidValue, c.Name, c.Value)
 	}
 	return nil
 }

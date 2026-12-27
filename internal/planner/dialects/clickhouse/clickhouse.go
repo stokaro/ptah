@@ -262,53 +262,45 @@ func (p *Planner) modifyExistingTables(result []ast.Node, diff *difftypes.Schema
 		// The column travels WITH the change, on both paths: an addition carries
 		// the column it adds and a modification carries the column it renders
 		// (stokaro/ptah#2315). There is no lookup left to fail.
-		for _, column := range td.ColumnsAdded {
-			col := modelast.FromField(column, diff.DeclaredUserTypes.Enums, platform.ClickHouse)
-			result = append(result, &ast.AlterTableNode{
-				Name:       td.TableName,
-				Operations: []ast.AlterOperation{&ast.AddColumnOperation{Column: col}},
-			})
+		changes, err := orderedColumnChanges(&td, diff.DeclaredUserTypes.Enums)
+		if err != nil {
+			return nil, fmt.Errorf("change the columns of %s: %w", td.TableName, err)
 		}
-
-		for _, colDiff := range td.ColumnsModified {
-			if colDiff.Desired.Name == "" {
-				return nil, fmt.Errorf("%w: the diff carries no column definition for %s.%s", ptaherr.ErrInvalidSchemaDiff, td.TableName, colDiff.ColumnName)
-			}
-			result = appendColumnComment(result, td.TableName, colDiff)
-			if colDiff.CommentChange != nil && len(colDiff.Changes) == 0 {
-				continue
-			}
-			col := modelast.FromField(colDiff.Desired, diff.DeclaredUserTypes.Enums, platform.ClickHouse)
-			// The previous default is what lets the renderer remove one: a
-			// MODIFY COLUMN that names only a type keeps the default the column
-			// had (stokaro/ptah#4030).
-			previousDefault, defaultChanged := columnchange.PreviousDefault(colDiff)
-			result = append(result, &ast.AlterTableNode{
-				Name: td.TableName,
-				Operations: []ast.AlterOperation{&ast.ModifyColumnOperation{
-					Column:                col,
-					PreviousType:          columnchange.PreviousType(colDiff),
-					TypeNarrows:           colDiff.TypeNarrows,
-					TypeNarrowingKnown:    colDiff.PreviousType != "",
-					PreviousNullable:      previousColumnNullable(colDiff.Changes["nullable"]),
-					HasPreviousNullable:   colDiff.Changes["nullable"] != "",
-					PreviousDefault:       previousDefault,
-					HasPreviousDefault:    defaultChanged,
-					PreviousGeneratedKind: colDiff.PreviousGeneratedKind,
-					Changed:               columnchange.Properties(colDiff),
-					HasChanged:            true,
-				}},
-			})
-		}
-
-		for _, column := range td.ColumnsRemoved {
-			result = append(result, &ast.AlterTableNode{
-				Name:       td.TableName,
-				Operations: []ast.AlterOperation{&ast.DropColumnOperation{ColumnName: column.Name}},
-			})
-		}
+		result = append(result, changes...)
 	}
 	return result, nil
+}
+
+// modifiedColumn returns the statements that change one column the table keeps.
+func modifiedColumn(table string, change difftypes.ColumnDiff, enums []schemamodel.Enum) ([]ast.Node, error) {
+	if change.Desired.Name == "" {
+		return nil, fmt.Errorf("%w: the diff carries no column definition for %s.%s", ptaherr.ErrInvalidSchemaDiff, table, change.ColumnName)
+	}
+	nodes := appendColumnComment(nil, table, change)
+	if change.CommentChange != nil && len(change.Changes) == 0 {
+		return nodes, nil
+	}
+	col := modelast.FromField(change.Desired, enums, platform.ClickHouse)
+	// The previous default is what lets the renderer remove one: a
+	// MODIFY COLUMN that names only a type keeps the default the column
+	// had (stokaro/ptah#4030).
+	previousDefault, defaultChanged := columnchange.PreviousDefault(change)
+	return append(nodes, &ast.AlterTableNode{
+		Name: table,
+		Operations: []ast.AlterOperation{&ast.ModifyColumnOperation{
+			Column:                col,
+			PreviousType:          columnchange.PreviousType(change),
+			TypeNarrows:           change.TypeNarrows,
+			TypeNarrowingKnown:    change.PreviousType != "",
+			PreviousNullable:      previousColumnNullable(change.Changes["nullable"]),
+			HasPreviousNullable:   change.Changes["nullable"] != "",
+			PreviousDefault:       previousDefault,
+			HasPreviousDefault:    defaultChanged,
+			PreviousGeneratedKind: change.PreviousGeneratedKind,
+			Changed:               columnchange.Properties(change),
+			HasChanged:            true,
+		}},
+	}), nil
 }
 
 func (p *Planner) addNewIndexes(
