@@ -77,13 +77,13 @@ func TestAtlasRebaseBumpsOntoASecondThatExists(t *testing.T) {
 		"29991231235959_future.sql": "CREATE TABLE future (id int);\n",
 	})
 
-	first, _, err := migrateops.Rebase(dir, 20200101000000, migrationfile.DirFormatAtlas)
+	first, _, err := migrateops.Rebase(dir, "20200101000000", migrationfile.DirFormatAtlas, migrationfile.AtlasTemplateData{})
 	c.Assert(err, qt.IsNil)
 	c.Assert(first, qt.Equals, int64(30000101000000))
 	assertNamedInstant(c, dir, "users", first)
 	validates(c, dir, migrationfile.DirFormatAtlas)
 
-	second, _, err := migrateops.Rebase(dir, 29991231235959, migrationfile.DirFormatAtlas)
+	second, _, err := migrateops.Rebase(dir, "29991231235959", migrationfile.DirFormatAtlas, migrationfile.AtlasTemplateData{})
 	c.Assert(err, qt.IsNil)
 	c.Assert(second, qt.Equals, int64(30000101000001))
 	assertNamedInstant(c, dir, "future", second)
@@ -109,7 +109,7 @@ func TestAtlasRebaseStampsTheCalendarSecond(t *testing.T) {
 		"2_second.sql": "CREATE TABLE two (id int);\n",
 	})
 
-	version, _, err := migrateops.Rebase(dir, 1, migrationfile.DirFormatAtlas)
+	version, _, err := migrateops.Rebase(dir, "1", migrationfile.DirFormatAtlas, migrationfile.AtlasTemplateData{})
 	c.Assert(err, qt.IsNil)
 	c.Assert(strconv.FormatInt(version, 10), qt.HasLen, 14, qt.Commentf("version %d is not a fourteen-digit stamp", version))
 	assertNamedInstant(c, dir, "init", version)
@@ -127,7 +127,7 @@ func TestPtahRebaseKeepsTheTenDigitVersion(t *testing.T) {
 	c := qt.New(t)
 	dir := ptahFixture(t)
 
-	version, _, err := migrateops.Rebase(dir, 1, migrationfile.DirFormatPtah)
+	version, _, err := migrateops.Rebase(dir, "1", migrationfile.DirFormatPtah, migrationfile.AtlasTemplateData{})
 	c.Assert(err, qt.IsNil)
 	c.Assert(version > 3, qt.IsTrue, qt.Commentf("version %d must outrank the previous max 3", version))
 	c.Assert(version <= int64(9999999999), qt.IsTrue, qt.Commentf("version %d does not fit the ten-digit paired name", version))

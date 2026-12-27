@@ -4789,6 +4789,10 @@ renders Atlas SQL templates. The migrator engine builds on this package;
 linters, importers, and compatibility tooling use it without importing the
 engine.
 
+`migration/migrator.AtlasCheckpointFromSQL` checks the leading comment
+block of rendered Atlas SQL for a checkpoint. File maintenance tools can use
+the same rule as the migrator to protect a snapshot from being moved.
+
 `migration/migrator` exposes `WithStatementObserver` for tools that need to
 audit successful filesystem-migration execution without replacing the
 interceptor, splitter, directive, or transaction path. Observers receive

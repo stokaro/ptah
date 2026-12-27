@@ -33,7 +33,7 @@ func (e *AtlasCheckpointTxtarConflictError) Error() string {
 	)
 }
 
-// atlasCheckpointFromSQL reports whether sql is an Atlas checkpoint migration:
+// AtlasCheckpointFromSQL reports whether sql is an Atlas checkpoint migration:
 // one of the lines of its leading comment block is the checkpoint directive.
 // The block begins at the first line of the file and ends at the first line
 // that is not a comment, so a blank line above the directive takes it out.
@@ -54,7 +54,7 @@ func (e *AtlasCheckpointTxtarConflictError) Error() string {
 //
 // A file that declares both the checkpoint and the txtar directive is refused
 // with an [AtlasCheckpointTxtarConflictError].
-func atlasCheckpointFromSQL(path, sql string) (bool, error) {
+func AtlasCheckpointFromSQL(path, sql string) (bool, error) {
 	checkpoint, declared, txtar := false, false, false
 	inBlock := true
 	for line := range strings.Lines(sql) {

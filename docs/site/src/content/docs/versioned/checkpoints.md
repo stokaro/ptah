@@ -280,11 +280,11 @@ nothing a transaction would have kept.
 named `<version>_<description>.sql` whose **first line** is the
 `-- atlas:checkpoint` directive, with `atlas.sum` refreshed rather than
 `ptah.sum`. The version is a UTC timestamp (`20060102150405`), as Atlas writes
-it, raised to one above the newest migration in the directory whenever that is
-higher. Subdirectories count: the replay and the reader both descend into them,
-so a nested migration dated after the timestamp would otherwise sort *after* a
-checkpoint whose body already contains its SQL, and a fresh database would run
-both. A checkpoint the migrator would refuse in transaction mode `file` carries
+it. Ptah raises the timestamp to exceed the largest version number and
+sort after the last file by name. For example, a timestamp starting with
+`2` sorts before `3_b.sql`. An explicit `--version` must also sort after
+the files the checkpoint covers. If no numeric version can follow the last
+name, Ptah refuses to write the checkpoint. A checkpoint the migrator would refuse in transaction mode `file` carries
 `-- atlas:txmode none` on the line after the checkpoint directive. There is no
 down body — the Atlas format is up-only, so an Atlas-format checkpoint is not
 reversible. See

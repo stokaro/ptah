@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/migrateread"
+	"ptah.run/internal/migrateops"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -73,11 +73,11 @@ func runShow(cmd *cobra.Command, opts *options) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	requested, err := parseVersions(opts.versions)
+	dir, err := opts.read.Resolve(cmd.Context(), cmd.ErrOrStderr())
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	dir, err := opts.read.Resolve(cmd.Context(), cmd.ErrOrStderr())
+	requested, err := parseVersions(opts.versions, dir.Files)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
@@ -105,16 +105,16 @@ func parseDirection(value string) (string, error) {
 
 // parseVersions parses the requested versions in the order they were given and
 // drops a repeat, so naming one version twice prints it once.
-func parseVersions(values []string) ([]int64, error) {
+func parseVersions(values []string, files []migrationfile.File) ([]string, error) {
 	if len(values) == 0 {
 		return nil, fmt.Errorf("--version is required")
 	}
-	versions := make([]int64, 0, len(values))
-	seen := make(map[int64]struct{}, len(values))
+	versions := make([]string, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
 	for _, value := range values {
-		version, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
-		if err != nil || version <= 0 {
-			return nil, fmt.Errorf("invalid --version %q: must be a positive integer", value)
+		version, err := migrateops.ResolveVersion(files, strings.TrimSpace(value))
+		if err != nil {
+			return nil, err
 		}
 		if _, duplicate := seen[version]; duplicate {
 			continue
@@ -134,7 +134,7 @@ func parseVersions(values []string) ([]int64, error) {
 // pipeline downstream has already begun consuming.
 func read(
 	dir migrateread.Directory,
-	requested []int64,
+	requested []string,
 	direction string,
 ) ([]string, error) {
 	bodies := make([]string, 0, len(requested))
@@ -161,13 +161,13 @@ func read(
 // version written without a reverse are different mistakes.
 func selectFile(
 	dir migrateread.Directory,
-	version int64,
+	version string,
 	direction string,
 ) (migrationfile.File, error) {
 	var matched, selected migrationfile.File
 	found, chosen := false, false
 	for _, file := range dir.Files {
-		if file.Repeatable || file.Version != version {
+		if file.Repeatable || file.RevisionVersion() != version {
 			continue
 		}
 		matched, found = file, true
@@ -177,11 +177,11 @@ func selectFile(
 	}
 	if !found {
 		return migrationfile.File{}, fmt.Errorf(
-			"migration version %d not found in %s", version, dir.Display)
+			"migration version %s not found in %s", version, dir.Display)
 	}
 	if !chosen {
 		return migrationfile.File{}, fmt.Errorf(
-			"migration version %d in %s has no %s migration (found %s)",
+			"migration version %s in %s has no %s migration (found %s)",
 			version, dir.Display, direction, matched.Path)
 	}
 	return selected, nil

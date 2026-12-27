@@ -11,7 +11,9 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
 	"github.com/spf13/cobra"
+	"ptah.run/internal/atlasurl"
 
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/migratecheckpoint"
@@ -823,4 +825,20 @@ func TestMigrateCheckpointCommand_ExcludesOnlyWhatTheFlagNames(t *testing.T) {
 			c.Assert(created, qt.DeepEquals, row.want)
 		})
 	}
+}
+
+func TestCheckpointAfterShortAtlasNames(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	writeMigrationFiles(c, dir, map[string]string{"10_a.sql": "CREATE TABLE a(id int);", "3_b.sql": "CREATE TABLE b(id int);"})
+	args := []string{"--shadow-db", atlasurl.SQLiteURLFromPath(filepath.Join(t.TempDir(), "shadow.db")), "--migrations-dir", dir, "--dir-format", "atlas", "--dialect", "sqlite"}
+	_, err := runCheckpoint(append(args, "--version", "11")...)
+	c.Assert(err, qt.ErrorMatches, ".*sorts before 3_b.sql.*")
+	out, err := runCheckpoint(args...)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	files, err := os.ReadDir(dir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(files, qt.HasLen, 4)
+	c.Assert(files[1].Name(), qt.Equals, "3_b.sql")
+	c.Assert(files[2].Name(), qt.Matches, "[0-9]+_checkpoint.sql")
 }
