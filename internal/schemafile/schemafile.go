@@ -652,9 +652,13 @@ func dbmlCannotExpress() []coverage.Kind {
 		coverage.Composite,
 		coverage.Domain,
 		coverage.Extension,
+		coverage.MaterializedView,
 		coverage.Policy,
 		coverage.Role,
+		coverage.Routine,
 		coverage.Sequence,
+		coverage.Trigger,
+		coverage.View,
 	}
 }
 

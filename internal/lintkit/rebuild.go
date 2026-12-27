@@ -7,6 +7,8 @@ import (
 	"unicode/utf8"
 
 	"ptah.run/core/lintext"
+	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 )
 
 // A table rebuild replaces a table with a copy that holds its rows: a new
@@ -73,10 +75,11 @@ type Columns func(index int, table string) ([]string, bool)
 // no column. columns says what the old table holds; nil knows no table, and
 // a copy is then a rebuild only when it writes each column it names from
 // the old column of the same name.
-func Rebuilds(statements []lintext.Statement, columns Columns) RebuildSteps {
+func Rebuilds(dialect string, start Session, statements []lintext.Statement, columns Columns) RebuildSteps {
+	reader := newRebuildReader(dialect, start, statements)
 	steps := RebuildSteps{Drops: make(map[int]bool), Renames: make(map[int]bool)}
 	for i := range statements {
-		rebuild, copied, ok := matchRebuild(statements, i)
+		rebuild, copied, ok := reader.match(i)
 		if !ok || copyLoses(i, copied, columns) {
 			continue
 		}
@@ -91,10 +94,11 @@ func Rebuilds(statements []lintext.Statement, columns Columns) RebuildSteps {
 // RebuildCandidates returns, in order, the DROP TABLE statements that end the
 // steps of a table rebuild, whatever its copy writes: the drops the old
 // table's columns decide, which [Rebuilds] keeps or reports.
-func RebuildCandidates(statements []lintext.Statement) []int {
+func RebuildCandidates(dialect string, start Session, statements []lintext.Statement) []int {
+	reader := newRebuildReader(dialect, start, statements)
 	var drops []int
 	for i := range statements {
-		if rebuild, _, ok := matchRebuild(statements, i); ok {
+		if rebuild, _, ok := reader.match(i); ok {
 			drops = append(drops, rebuild.drop)
 		}
 	}
@@ -107,6 +111,9 @@ type RebuildChange struct {
 	Create      int
 	LostColumns []string
 	Renames     []int
+	// UnknownColumns says the apply could not establish which columns the
+	// original table holds, so it cannot approve the replacement.
+	UnknownColumns bool
 }
 
 // RebuildChanges reports complete table replacements with known old columns.
@@ -114,17 +121,18 @@ type RebuildChange struct {
 // whose values the copy does not write into the column of the same name, in
 // the order columns reports them. An unknown old table is omitted because the
 // copy alone cannot establish whether it loses a column.
-func RebuildChanges(statements []lintext.Statement, columns Columns) map[int]RebuildChange {
+func RebuildChanges(dialect string, start Session, statements []lintext.Statement, columns Columns) map[int]RebuildChange {
+	reader := newRebuildReader(dialect, start, statements)
 	changes := make(map[int]RebuildChange)
 	if columns == nil {
 		return changes
 	}
 	for i := range statements {
-		match, copied, ok := matchRebuild(statements, i)
+		match, copied, ok := reader.match(i)
 		if !ok {
 			continue
 		}
-		known, ok := columns(i, copied.from)
+		known, ok := columns(i, copied.from.Normalized)
 		if !ok {
 			continue
 		}
@@ -164,10 +172,11 @@ type AtlasReplacement struct {
 // between the CREATE and the DROP, where [Rebuilds] requires a full copy. A
 // match says what the summary counts and which drop the analyzer folds into
 // a table change, never whether a row was lost.
-func AtlasReplacements(statements []lintext.Statement, baseline State) []AtlasReplacement {
+func AtlasReplacements(dialect string, start Session, statements []lintext.Statement, baseline State) []AtlasReplacement {
+	reader := newRebuildReader(dialect, start, statements)
 	var replacements []AtlasReplacement
 	for create := range statements {
-		if replacement, ok := atlasReplacementAt(statements, create, baseline); ok {
+		if replacement, ok := reader.atlasReplacementAt(create, baseline); ok {
 			replacements = append(replacements, replacement)
 		}
 	}
@@ -183,12 +192,13 @@ func AtlasReplacements(statements []lintext.Statement, baseline State) []AtlasRe
 // name in any case, so `ALTER TABLE NEW_USERS RENAME TO users` still renames
 // new_users, but `RENAME TO USERS` leaves a table the analyzer does not
 // recognize as users.
-func atlasReplacementAt(statements []lintext.Statement, create int, baseline State) (AtlasReplacement, bool) {
+func (r rebuildReader) atlasReplacementAt(create int, baseline State) (AtlasReplacement, bool) {
+	statements := r.statements
 	replacement := AtlasReplacement{Create: create, Drop: create + 2, Rename: create + 3}
 	if replacement.Rename >= len(statements) {
 		return AtlasReplacement{}, false
 	}
-	scratch := CreatedTable(statements[create].Words, statements[create].SourceWords)
+	scratch := permanentScratch(r.dialect, &statements[create])
 	table, ok := strings.CutPrefix(spelledName(scratch), atlasReplacementPrefix)
 	if !ok || table == "" {
 		return AtlasReplacement{}, false
@@ -198,7 +208,9 @@ func atlasReplacementAt(statements []lintext.Statement, create int, baseline Sta
 		return AtlasReplacement{}, false
 	}
 	from, to, ok := tableRenameOf(&statements[replacement.Rename])
-	if !ok || !sameTableRef(from.Normalized, scratch.Normalized) || spelledName(to) != table {
+	if !ok || !r.name(replacement.Rename, from).Is(r.name(create, scratch)) ||
+		!r.name(replacement.Rename, from).Renamed(r.name(replacement.Rename, to)).Is(r.name(replacement.Drop, dropped)) ||
+		spelledName(to) != table {
 		return AtlasReplacement{}, false
 	}
 	replacement.Table = dropped.Name
@@ -228,41 +240,105 @@ type rebuildMatch struct {
 	renames []int
 }
 
-// matchRebuild reports whether the statements from index on have the steps
-// of a rebuild, in either order, and returns its copy. Whether the copy loses
-// a column is the caller's question.
-func matchRebuild(statements []lintext.Statement, index int) (rebuildMatch, tableCopy, bool) {
-	scratch := CreatedTableRef(statements[index].Words)
-	if scratch == "" {
+// rebuildReader resolves table names in the session of each step. A same-named
+// table in another schema or a temporary table is not proof of a rebuild.
+type rebuildReader struct {
+	dialect    string
+	statements []lintext.Statement
+	sessions   []Session
+	temporary  map[string][]rebuildTemporaryName
+}
+
+type rebuildTemporaryName struct {
+	index int
+	name  TableName
+}
+
+func newRebuildReader(dialect string, start Session, statements []lintext.Statement) rebuildReader {
+	objects := make([]ObjectStatement, len(statements))
+	for i := range statements {
+		objects[i].Statement = &statements[i]
+	}
+	reader := rebuildReader{
+		dialect: dialect, statements: statements, sessions: SessionsOf(dialect, start, objects),
+		temporary: make(map[string][]rebuildTemporaryName),
+	}
+	for i := range statements {
+		stmt := &statements[i]
+		name := reader.name(i, CreatedTable(stmt.Words, stmt.SourceWords))
+		if !name.IsZero() && CreatesTemporaryTable(dialect, stmt.Words, name) {
+			reader.temporary[name.Last()] = append(reader.temporary[name.Last()], rebuildTemporaryName{i, name})
+		}
+	}
+	return reader
+}
+
+func (r rebuildReader) mayBeTemporary(index int, name TableName) bool {
+	return name.Temporary() || !name.IsZero() && slices.ContainsFunc(r.temporary[name.Last()], func(table rebuildTemporaryName) bool {
+		return table.index < index && name.IsTemporary(table.name)
+	})
+}
+
+func (r rebuildReader) name(index int, ref TableReference) TableName {
+	return TableNameOf(r.dialect, ref).In(r.sessions[index])
+}
+
+func permanentScratch(dialect string, stmt *lintext.Statement) TableReference {
+	ref := CreatedTable(stmt.Words, stmt.SourceWords)
+	name := TableNameOf(dialect, ref)
+	// Even an engine that keeps a GLOBAL TEMPORARY definition does not keep
+	// that table's rows after the session.
+	if name.Variable() || CreatesTemporaryTable("", stmt.Words, name) || CreatesTableIfNotExists(stmt.Words) {
+		return TableReference{}
+	}
+	return ref
+}
+
+// match reports whether the statements from index on have the steps of a
+// rebuild, in either order, and returns its copy.
+func (r rebuildReader) match(index int) (rebuildMatch, tableCopy, bool) {
+	create := &r.statements[index]
+	scratch := r.name(index, permanentScratch(r.dialect, create))
+	if scratch.IsZero() {
 		return rebuildMatch{}, tableCopy{}, false
 	}
-	steps := rebuildSteps(statements, index)
+	steps := r.stepsAfter(index)
 	if len(steps) < 3 {
 		return rebuildMatch{}, tableCopy{}, false
 	}
-	copied, ok := tableCopyOf(&statements[steps[0]])
-	if !ok || !sameTableRef(copied.into, scratch) || sameTableRef(copied.from, scratch) {
+	copied, ok := tableCopyOf(r.dialect, &r.statements[steps[0]])
+	old := r.name(steps[0], copied.from)
+	into := r.name(steps[0], copied.into)
+	if !ok || !into.Is(scratch) || old.Is(scratch) || r.mayBeTemporary(steps[0], old) || r.mayBeTemporary(steps[0], into) {
 		return rebuildMatch{}, tableCopy{}, false
 	}
 	if len(copied.columns) == 0 {
 		// An INSERT that names no column fills the scratch table's columns in
 		// the order its CREATE TABLE declares them.
-		copied.columns = createdColumns(&statements[index])
+		copied.columns = copied.createdColumns(create)
 	}
-	match, ok := sqliteSwap(statements, steps[1:], scratch, copied.from)
+	match, ok := r.sqliteSwap(steps[1:], scratch, old)
 	if !ok {
-		match, ok = ydbSwap(statements, steps[1:], scratch, copied.from)
+		match, ok = r.ydbSwap(steps[1:], scratch, old)
 	}
-	return match, copied, ok
+	if !ok {
+		return rebuildMatch{}, tableCopy{}, false
+	}
+	drop := r.statements[match.drop]
+	if !create.RunsWith(drop) || !r.statements[steps[0]].RunsWith(drop) ||
+		slices.ContainsFunc(match.renames, func(rename int) bool { return !r.statements[rename].RunsWith(drop) }) {
+		return rebuildMatch{}, tableCopy{}, false
+	}
+	return match, copied, true
 }
 
-// rebuildSteps are the indexes of the four statements after the one at
+// stepsAfter returns the indexes of the four statements after the one at
 // index, past what a YDB rebuild writes beside its steps, or fewer at the
 // end of the file.
-func rebuildSteps(statements []lintext.Statement, index int) []int {
+func (r rebuildReader) stepsAfter(index int) []int {
 	var steps []int
-	for i := index + 1; i < len(statements) && len(steps) < 4; i++ {
-		if !rebuildAside(&statements[i]) {
+	for i := index + 1; i < len(r.statements) && len(steps) < 4; i++ {
+		if !rebuildAside(r.dialect, &r.statements[i]) {
 			steps = append(steps, i)
 		}
 	}
@@ -271,37 +347,41 @@ func rebuildSteps(statements []lintext.Statement, index int) []int {
 
 // sqliteSwap matches SQLite's order at steps: the old table is dropped, then
 // the copy takes its name.
-func sqliteSwap(statements []lintext.Statement, steps []int, scratch, old string) (rebuildMatch, bool) {
-	dropped, ok := singleDroppedTable(&statements[steps[0]])
-	if !ok || !sameTableRef(dropped.Normalized, old) {
+func (r rebuildReader) sqliteSwap(steps []int, scratch, old TableName) (rebuildMatch, bool) {
+	drop, rename := steps[0], steps[1]
+	dropped, ok := singleDroppedTable(&r.statements[drop])
+	if !ok || !r.name(drop, dropped).Is(old) {
 		return rebuildMatch{}, false
 	}
-	from, to, ok := tableRenameOf(&statements[steps[1]])
-	if !ok || !sameTableRef(from.Normalized, scratch) || !sameTableRef(to.Normalized, old) {
+	if !r.renames(rename, scratch, old) {
 		return rebuildMatch{}, false
 	}
-	return rebuildMatch{drop: steps[0], renames: []int{steps[1]}}, true
+	return rebuildMatch{drop: drop, renames: []int{rename}}, true
 }
 
 // ydbSwap matches YDB's order at steps: the old table is moved aside, the
 // copy takes its name, and the old table is dropped under the name it was
 // moved to.
-func ydbSwap(statements []lintext.Statement, steps []int, scratch, old string) (rebuildMatch, bool) {
+func (r rebuildReader) ydbSwap(steps []int, scratch, old TableName) (rebuildMatch, bool) {
 	if len(steps) < 3 {
 		return rebuildMatch{}, false
 	}
-	aside, replaced, ok := tableRenameOf(&statements[steps[0]])
-	if !ok || !sameTableRef(aside.Normalized, old) {
+	first, second, drop := steps[0], steps[1], steps[2]
+	aside, replaced, ok := tableRenameOf(&r.statements[first])
+	if !ok || !r.name(first, aside).Is(old) || !r.renames(second, scratch, old) {
 		return rebuildMatch{}, false
 	}
-	from, to, ok := tableRenameOf(&statements[steps[1]])
-	if !ok || !sameTableRef(from.Normalized, scratch) || !sameTableRef(to.Normalized, old) {
+	dropped, ok := singleDroppedTable(&r.statements[drop])
+	if !ok || !r.name(drop, dropped).Is(old.Renamed(r.name(first, replaced))) {
 		return rebuildMatch{}, false
 	}
-	if dropped, ok := singleDroppedTable(&statements[steps[2]]); !ok || !sameTableRef(dropped.Normalized, replaced.Normalized) {
-		return rebuildMatch{}, false
-	}
-	return rebuildMatch{drop: steps[2], renames: []int{steps[0], steps[1]}}, true
+	return rebuildMatch{drop: drop, renames: []int{first, second}}, true
+}
+
+func (r rebuildReader) renames(index int, source, target TableName) bool {
+	from, to, ok := tableRenameOf(&r.statements[index])
+	name := r.name(index, from)
+	return ok && name.Is(source) && name.Renamed(r.name(index, to)).Is(target)
 }
 
 // rebuildAside reports a statement a rebuild writes beside its steps. Those a
@@ -313,11 +393,12 @@ func ydbSwap(statements []lintext.Statement, steps []int, scratch, old string) (
 // its own. A SQLite rebuild writes a row into sqlite_sequence, SQLite's own
 // table of AUTOINCREMENT marks, between the copy's CREATE TABLE and the copy;
 // it moves no table and writes no row of the table rebuilt.
-func rebuildAside(stmt *lintext.Statement) bool {
+func rebuildAside(dialect string, stmt *lintext.Statement) bool {
 	w := stmt.Words
-	if HasWordPrefix(w, "INSERT", "INTO") {
+	if dialect == platform.SQLite && HasWordPrefix(w, "INSERT", "INTO") {
 		into, _ := TableRefAt(w, stmt.SourceWords, 2)
-		return sameTableRef(into.Normalized, "SQLITE_SEQUENCE")
+		name := TableNameOf(dialect, into)
+		return !name.IsZero() && name.Last() == "sqlite_sequence"
 	}
 	if HasWordPrefix(w, "ALTER", "TOPIC") {
 		return true
@@ -344,7 +425,8 @@ func rebuildAside(stmt *lintext.Statement) bool {
 // tableCopy is an INSERT INTO ... SELECT ... FROM that copies every row of one
 // table.
 type tableCopy struct {
-	into, from string
+	dialect    string
+	into, from TableReference
 	// alias is the name the SELECT gives the copied table, folded; empty when
 	// it gives none.
 	alias string
@@ -365,7 +447,7 @@ type tableCopy struct {
 // another: `INSERT INTO s [(columns)] SELECT ... FROM t [[AS] alias]`, with
 // nothing after the table but its alias, so no WHERE, join, grouping or limit
 // leaves a row behind, and no DISTINCT folds two rows into one.
-func tableCopyOf(stmt *lintext.Statement) (tableCopy, bool) {
+func tableCopyOf(dialect string, stmt *lintext.Statement) (tableCopy, bool) {
 	w := stmt.Words
 	if !HasWordPrefix(w, "INSERT", "INTO") {
 		return tableCopy{}, false
@@ -374,8 +456,8 @@ func tableCopyOf(stmt *lintext.Statement) (tableCopy, bool) {
 	if into.Normalized == "" {
 		return tableCopy{}, false
 	}
-	copied := tableCopy{into: into.Normalized}
-	copied.columns, j = copyColumns(w, j)
+	copied := tableCopy{dialect: dialect, into: into}
+	copied.columns, j = copied.copyColumns(stmt, j)
 	if j >= len(w) || w[j] != "SELECT" || (j+1 < len(w) && (w[j+1] == "DISTINCT" || w[j+1] == "ALL")) {
 		return tableCopy{}, false
 	}
@@ -393,62 +475,58 @@ func tableCopyOf(stmt *lintext.Statement) (tableCopy, bool) {
 
 // copyColumns reads the column list an INSERT names at w[j], folded, and
 // returns the index past it. A statement that names none returns none.
-func copyColumns(w []string, j int) ([]string, int) {
+func (c tableCopy) copyColumns(stmt *lintext.Statement, j int) ([]string, int) {
+	w := stmt.Words
 	if j >= len(w) || w[j] != "(" {
 		return nil, j
 	}
 	var columns []string
 	for j++; j < len(w) && w[j] != ")"; j++ {
 		if w[j] != "," {
-			columns = append(columns, NormalizeIdent(w[j]))
+			column, next, ok := IdentifierAt(w, stmt.SourceWords, j)
+			if !ok {
+				return nil, j
+			}
+			columns = append(columns, c.sqlColumn(column))
+			j = next - 1
 		}
 	}
 	return columns, j + 1
 }
 
-// createdColumns reads the columns a CREATE TABLE statement declares, folded,
-// in order: the first word of each element of its body that opens no table
-// constraint. It returns none where the body cannot be read that way: no body,
-// as in CREATE TABLE ... AS SELECT, or an element that starts with no name.
-func createdColumns(stmt *lintext.Statement) []string {
-	w := stmt.Words
-	_, open := createdTableAt(w, stmt.SourceWords)
-	if open == 0 || open >= len(w) || w[open] != "(" {
+// createdColumns reads the names a CREATE TABLE declares, in order.
+func (c tableCopy) createdColumns(stmt *lintext.Statement) []string {
+	elements, ok := tableElements(stmt)
+	if !ok {
 		return nil
 	}
 	var columns []string
-	depth := 0
-	for k := open; k < len(w); k++ {
-		switch w[k] {
-		case "(":
-			depth++
-			if depth > 1 {
-				continue
-			}
-		case ")":
-			depth--
-			if depth == 0 {
-				return columns
-			}
-			continue
-		case ",":
-			if depth > 1 {
-				continue
-			}
-		default:
-			continue
-		}
-		// k opens the body or ends an element at depth one: an element starts
-		// after it.
-		column, ok := tableElementColumn(stmt, k+1)
+	for _, element := range elements {
+		column, _, ok := tableElementColumn(stmt, element[0])
 		if !ok {
 			return nil
 		}
-		if column != "" {
-			columns = append(columns, column)
+		if column.Normalized != "" {
+			columns = append(columns, c.sqlColumn(column))
 		}
 	}
-	return nil
+	return columns
+}
+
+// sqlColumn and storedColumn normalize the corresponding spellings. SQLite
+// folds ASCII case but may hold two differently cased non-ASCII names.
+func (c tableCopy) sqlColumn(ref TableReference) string {
+	if c.dialect == platform.SQLite {
+		return sqliteSQLName(ref.Name)
+	}
+	return ref.Normalized
+}
+
+func (c tableCopy) storedColumn(name string) string {
+	if c.dialect == platform.SQLite {
+		return identifier.ComparisonASCIIInsensitive.IdentityKey(name)
+	}
+	return NormalizeIdent(name)
 }
 
 // ColumnDefinition is one column a CREATE TABLE statement declares.
@@ -472,14 +550,13 @@ func CreatedColumnDefinitions(stmt *lintext.Statement) []ColumnDefinition {
 	w := stmt.Words
 	var definitions []ColumnDefinition
 	for _, element := range elements {
-		column, ok := tableElementColumn(stmt, element[0])
+		name, next, ok := tableElementColumn(stmt, element[0])
 		if !ok || element[0] >= element[1] {
 			return nil
 		}
-		if column == "" {
+		if name.Normalized == "" {
 			continue
 		}
-		name, next, _ := IdentifierAt(w, stmt.SourceWords, element[0])
 		definition := ColumnDefinition{Column: name}
 		depth := 0
 		for k := next; k < element[1]; k++ {
@@ -531,25 +608,25 @@ func tableElements(stmt *lintext.Statement) ([][2]int, bool) {
 // tableElementColumn reads the CREATE TABLE element at w[k]: the column it
 // declares, folded, or "" for a table constraint. It reports false for an
 // element that starts with no name.
-func tableElementColumn(stmt *lintext.Statement, k int) (string, bool) {
+func tableElementColumn(stmt *lintext.Statement, k int) (TableReference, int, bool) {
 	w := stmt.Words
 	if k >= len(w) {
-		return "", false
+		return TableReference{}, k, false
 	}
 	switch w[k] {
 	case "CONSTRAINT", "PRIMARY", "FOREIGN", "CHECK", "UNIQUE", "EXCLUDE",
 		"PERIOD", "INDEX", "KEY", "FULLTEXT", "SPATIAL":
-		return "", true
+		return TableReference{}, k, true
 	}
-	column, _, ok := IdentifierAt(w, stmt.SourceWords, k)
-	return column.Normalized, ok
+	return IdentifierAt(w, stmt.SourceWords, k)
 }
 
 // copySource is the table a copy's SELECT reads, folded, the alias it gives
 // it, and where its FROM is.
 type copySource struct {
-	table, alias string
-	at           int
+	table TableReference
+	alias string
+	at    int
 }
 
 // copiedTable reads the table the SELECT from w[j] on reads: the one after
@@ -566,7 +643,7 @@ func copiedTable(stmt *lintext.Statement, j int) (copySource, bool) {
 		case depth == 0 && w[j] == "FROM":
 			from, next := TableRefAt(w, stmt.SourceWords, j+1)
 			alias, end := tableAlias(stmt, next)
-			return copySource{table: from.Normalized, alias: alias, at: j}, from.Normalized != "" && end == len(w)
+			return copySource{table: from, alias: alias, at: j}, from.Normalized != "" && end == len(w)
 		}
 	}
 	return copySource{}, false
@@ -635,9 +712,7 @@ func selectItems(w []string, j, end int) [][2]int {
 // another one.
 //
 // A name compares as the copy's column list compares with the old table's
-// columns, without its quotes and in one case. A table holding two columns
-// whose names differ only in case, which PostgreSQL allows, is read as
-// holding one.
+// columns.
 func (c tableCopy) carried(stmt *lintext.Statement, start, end int) string {
 	// The item's words alone, so that nothing read here runs into the next
 	// item or past the FROM.
@@ -671,7 +746,7 @@ func (c tableCopy) firstArgument(w, sourceWords []string, open int) (string, int
 // the table or its alias, and returns it, folded, and the index past it; ""
 // where the words there are anything else.
 func (c tableCopy) columnAt(w, sourceWords []string, k int) (string, int) {
-	var parts []string
+	var qualifiers []string
 	for {
 		if k >= len(w) || !columnWord(w[k]) {
 			return "", k
@@ -680,17 +755,15 @@ func (c tableCopy) columnAt(w, sourceWords []string, k int) (string, int) {
 		if !ok {
 			return "", k
 		}
-		parts = append(parts, part.Normalized)
-		k = next
-		if k >= len(w) || w[k] != "." {
-			break
+		if next >= len(w) || w[next] != "." {
+			if len(qualifiers) > 0 && !c.names(strings.Join(qualifiers, ".")) {
+				return "", next
+			}
+			return c.sqlColumn(part), next
 		}
-		k++
+		qualifiers = append(qualifiers, part.Normalized)
+		k = next + 1
 	}
-	if qualifier := strings.Join(parts[:len(parts)-1], "."); qualifier != "" && !c.names(qualifier) {
-		return "", k
-	}
-	return parts[len(parts)-1], k
 }
 
 // columnWord reports whether a word in a SELECT list can name a column: not
@@ -713,7 +786,7 @@ func (c tableCopy) names(qualifier string) bool {
 	if c.alias != "" {
 		return qualifier == c.alias
 	}
-	return sameTableRef(qualifier, c.from)
+	return sameTableRef(qualifier, c.from.Normalized)
 }
 
 // itemAlias reports whether the words of an item from w[k] on are nothing or
@@ -757,7 +830,7 @@ func (c tableCopy) starKept(known []string) []string {
 	}
 	var kept []string
 	for i, column := range c.columns {
-		if NormalizeIdent(known[i]) == column {
+		if c.storedColumn(known[i]) == column {
 			kept = append(kept, column)
 		}
 	}
@@ -773,7 +846,7 @@ func (c tableCopy) lost(known []string) []string {
 	}
 	var lost []string
 	for _, column := range known {
-		if !slices.Contains(kept, NormalizeIdent(column)) {
+		if !slices.Contains(kept, c.storedColumn(column)) {
 			lost = append(lost, column)
 		}
 	}
@@ -789,7 +862,7 @@ func (c tableCopy) lost(known []string) []string {
 // where.
 func copyLoses(index int, copied tableCopy, columns Columns) bool {
 	if columns != nil {
-		if known, ok := columns(index, copied.from); ok {
+		if known, ok := columns(index, copied.from.Normalized); ok {
 			return len(copied.lost(known)) > 0
 		}
 	}
@@ -826,9 +899,7 @@ func tableRenameOf(stmt *lintext.Statement) (from, to TableReference, ok bool) {
 	return table, target, true
 }
 
-// sameTableRef reports whether two folded references name one table: equal,
-// or equal in their last component when one of them names no schema, the
-// comparison destructive/drop-table's own exemption makes.
+// sameTableRef matches a folded name with a possibly abbreviated qualifier.
 func sameTableRef(a, b string) bool {
 	return RefersToCreated(map[string]bool{b: true}, a)
 }

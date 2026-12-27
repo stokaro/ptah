@@ -5,7 +5,10 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/coverage"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/atlashclrender"
 	"ptah.run/internal/builtintest"
 )
@@ -69,6 +72,14 @@ func TestRender_LeavesOutATriggerItCannotSpell(t *testing.T) {
 				Message: "a disabled trigger cannot be represented in HCL schema output",
 			},
 		},
+		{
+			name:    "a trigger function argument",
+			trigger: schemamodel.Trigger{Event: "UPDATE", ExecuteFunction: "app.audit", FunctionArguments: []string{"x"}},
+			want: atlashclrender.Diagnostic{
+				Severity: atlashclrender.SeverityWarning, Path: `triggers["t"]["trg"]`,
+				Message: "trigger function arguments cannot be represented in HCL schema output",
+			},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -85,6 +96,30 @@ func TestRender_LeavesOutATriggerItCannotSpell(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(result.Diagnostics, qt.DeepEquals, []atlashclrender.Diagnostic{test.want})
 			c.Assert(string(result.Data), qt.Not(qt.Contains), `trigger "trg"`)
+			c.Assert(result.NotDescribed.Objects, qt.DeepEquals, []coverage.Object{{
+				Kind: coverage.Trigger, Name: "t.trg", Reason: coverage.Unsupported, Provenance: coverage.DerivedFromFact,
+			}})
+			c.Assert(string(result.Data), qt.Contains, `// ptah:not-described trigger reason=unsupported provenance=derived-from-fact "t.trg"`)
 		})
 	}
+}
+
+func TestRenderInspected_TriggerFunctionBinding(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{Name: "t", StructName: "T"}},
+		Triggers: []schemamodel.Trigger{{
+			Name: "trg", Table: "t", Timing: "AFTER", Event: "INSERT", ExecuteFunction: "app.audit",
+		}},
+	}
+	result, err := atlashclrender.RenderInspected(db, "public", atlashclrender.Options{
+		Dialect: platform.Postgres, HCL: builtintest.Runtime().HCL(),
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Diagnostics, qt.HasLen, 0)
+	c.Assert(string(result.Data), qt.Contains, `function = "app.audit"`)
+	read, err := atlashcl.Parse(t.Context(), result.Data, "schema.hcl")
+	c.Assert(err, qt.IsNil)
+	c.Assert(read.Triggers, qt.HasLen, 1)
+	c.Assert(read.Triggers[0].ExecuteFunction, qt.Equals, "app.audit")
 }

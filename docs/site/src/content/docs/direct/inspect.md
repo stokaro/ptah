@@ -148,6 +148,11 @@ Generated 1 Go file(s) in .../models
 Imported 1 table(s), 3 field(s), 0 enum(s)
 ```
 
+Indexes on views and materialized views and triggers on views appear in the
+same Go file as their views. PostgreSQL trigger annotations keep the called
+function and its arguments. MySQL and MariaDB trigger annotations keep
+execution order.
+
 Each table becomes one struct, in a file named after the table. Two tables can
 derive the same Go name and file name: PostgreSQL keeps `"Docs"` and `docs`
 apart, and both derive the struct `Docs` and the file `<schema>_docs.go`. The

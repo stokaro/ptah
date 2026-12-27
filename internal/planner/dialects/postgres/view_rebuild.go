@@ -1077,7 +1077,8 @@ func rebuiltIndexes(diff *difftypes.SchemaDiff, object deporder.ViewLike, semant
 	var nodes []ast.Node
 	for _, declaration := range diff.DeclaredIndexes {
 		if !sameObject(declaration.TableName, object.Name, semantics) || slices.ContainsFunc(diff.IndexesAdded, func(added difftypes.IndexChange) bool {
-			return strings.EqualFold(added.Index.Name, declaration.Index.Name) && sameObject(added.TableName, declaration.TableName, semantics)
+			return semantics.IndexIdentityKey(added.Index.Name) == semantics.IndexIdentityKey(declaration.Index.Name) &&
+				sameObject(added.TableName, declaration.TableName, semantics)
 		}) {
 			continue
 		}
@@ -1099,7 +1100,7 @@ func rebuiltTriggers(diff *difftypes.SchemaDiff, object deporder.ViewLike, seman
 	}
 	planned := func(name, table string) bool {
 		same := func(trigger, on string) bool {
-			return strings.EqualFold(trigger, name) && sameObject(on, table, semantics)
+			return semantics.TableIdentityKey(trigger) == semantics.TableIdentityKey(name) && sameObject(on, table, semantics)
 		}
 		return slices.ContainsFunc(diff.TriggersAdded, func(ref difftypes.TriggerRef) bool { return same(ref.TriggerName, ref.TableName) }) ||
 			slices.ContainsFunc(diff.TriggersModified, func(change difftypes.TriggerDiff) bool { return same(change.TriggerName, change.TableName) })

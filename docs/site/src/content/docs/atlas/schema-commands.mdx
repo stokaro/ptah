@@ -353,6 +353,10 @@ export), `"schema"` (one file per schema), and `"type"` (one file per object
 type), plus an optional file-extension argument. An empty SQL export writes
 `main.sql` in every mode and keeps any coverage directives.
 
+In a per-schema export, a table's indexes, constraints, triggers, and
+row-level security declarations go in its schema's file. In a per-type HCL
+export, a trigger or policy goes in the same file as its target relation.
+
 ```bash
 ptah-compat schema inspect \
   --url "$DATABASE_URL" \
@@ -807,6 +811,16 @@ carries the fact itself, in its header:
 
 A comparator reading that document has three states for an object instead of
 two: present, absent, and **not described**. Only the middle one is a removal.
+
+HCL inspection also records omitted triggers and indexes by name, including
+triggers with clauses HCL cannot express and indexes on materialized views.
+Each line identifies the schema, owning relation, and object. For example,
+the following line keeps `audit_update` on `public.items` while other triggers
+remain under the document's control.
+
+```hcl
+// ptah:not-described trigger reason=unsupported provenance=derived-from-fact "public.items.audit_update"
+```
 
 One limit needs no line. A `materialized` block has no attribute for a
 PostgreSQL materialized view's storage parameters, so the reader records each
@@ -2413,6 +2427,8 @@ dependency order for known relationships, including views before tables and
 tables before their implicit PostgreSQL `SERIAL` or identity sequences.
 PostgreSQL reads live catalog depth to drop a dependent view or materialized
 view before another selected view of the same kind.
+It lists functions managed by cleanup even when schema inspection omits their
+definitions. An empty plan performs no cleanup.
 
 Whether a failed scoped plan undoes its earlier drops depends on the server:
 

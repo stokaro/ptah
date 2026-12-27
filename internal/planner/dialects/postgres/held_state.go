@@ -304,7 +304,7 @@ func attachmentPlanned(diff *difftypes.SchemaDiff, view string, part catalog.Vie
 			})
 	case catalog.ViewTrigger:
 		same := func(name, table string) bool {
-			return strings.EqualFold(name, part.Name) && sameObject(table, view, semantics)
+			return semantics.TableIdentityKey(name) == semantics.TableIdentityKey(part.Name) && sameObject(table, view, semantics)
 		}
 		named := func(ref difftypes.TriggerRef) bool { return same(ref.TriggerName, ref.TableName) }
 		return slices.ContainsFunc(diff.DeclaredTriggers, func(trigger schemamodel.Trigger) bool { return same(trigger.Name, trigger.Table) }) ||

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/descriptortable"
 )
 
@@ -15,6 +16,9 @@ type nameReading struct {
 	foldsBare string
 	// ignoresCase says that two names that differ in case are one.
 	ignoresCase bool
+	// asciiFold keeps distinct non-ASCII names in case-insensitive dialects
+	// such as SQLite, which folds only the ASCII letters.
+	asciiFold bool
 	// routinesIgnoreCase says it of the name of a routine.
 	routinesIgnoreCase bool
 	// temporary says which names are the session's own.
@@ -66,6 +70,7 @@ var nameReadings = descriptortable.New(func(described descriptor.Dialect) nameRe
 	case described.Comparison.QuotedNamesKeepCase:
 		reading.foldsBare = "lower"
 	default:
+		reading.asciiFold = names.TableNames == string(identifier.ComparisonASCIIInsensitive)
 		reading.ignoresCase = described.Name == "" ||
 			slices.Contains([]string{"ascii_case_insensitive", "catalog_unknown"}, names.TableNames)
 	}
@@ -84,7 +89,9 @@ func (r nameReading) fold(part string) string {
 		part = strings.ReplaceAll(part[1:len(part)-1], closing+closing, closing)
 	}
 	switch {
-	case r.ignoresCase, r.foldsBare == "lower" && !quoted:
+	case r.asciiFold, r.foldsBare == "lower" && !quoted:
+		return identifier.FoldLower.Apply(part)
+	case r.ignoresCase:
 		return strings.ToLower(part)
 	case r.foldsBare == "upper" && !quoted:
 		return strings.ToUpper(part)

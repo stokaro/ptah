@@ -1747,9 +1747,10 @@ transition tables, or a PostgreSQL `WHEN` condition; SQLite and Oracle keep
 a `WHEN` of their own grammar in the trigger body.
 
 `schema inspect` in HCL writes each event as an attribute of the timing block,
-so `INSERT OR UPDATE` is `insert = true` and `update = true`. It leaves out a
-trigger with `UPDATE OF` columns, a condition or transition tables, and says
-so, because the HCL trigger block has no attribute for them.
+so `INSERT OR UPDATE` is `insert = true` and `update = true`. It records the
+name of each trigger it omits because HCL cannot express its `UPDATE OF`
+column list, condition, transition tables, or function arguments. Applying
+the exported document keeps the triggers named in that header.
 
 ## Changing a column type under a view
 

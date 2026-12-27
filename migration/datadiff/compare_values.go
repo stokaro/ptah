@@ -1,0 +1,255 @@
+package datadiff
+
+import (
+	"encoding/json"
+	"math"
+	"math/big"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func (c columnComparison) typedValue(column string, value any) (string, bool) {
+	if c.wallClockDateTime(column) {
+		return dateTimeWallClock(value)
+	}
+	declared := strings.ToUpper(strings.TrimSpace(c.types[column]))
+	base, _, _ := strings.Cut(declared, "(")
+	base = strings.TrimSpace(base)
+	switch base {
+	case "DATE", "TIMESTAMP", "TIMESTAMP WITHOUT TIME ZONE", "TIMESTAMP WITH TIME ZONE", "TIMESTAMPTZ":
+		return c.temporalValue(declared, base, value)
+	case "BOOLEAN", "BOOL", "TINYINT":
+		if base != "TINYINT" || declared == "TINYINT(1)" {
+			return c.booleanValue(value)
+		}
+	case "DECIMAL", "DEC", "NUMERIC", "NUMBER":
+		return decimalComparison(value, declared, c.dialect)
+	case "REAL", "DOUBLE PRECISION", "DOUBLE", "FLOAT4", "FLOAT8", "FLOAT":
+		return floatComparison(value, c.floatBits(declared, base))
+	case "CHAR", "CHARACTER", "NCHAR":
+		if c.dialect != "sqlite" {
+			text, ok := textValue(value)
+			return strings.TrimRight(text, " "), ok
+		}
+	case "JSONB", "JSON":
+		if c.dialect != "sqlite" && (base == "JSONB" || c.dialect == "mysql") {
+			return jsonComparison(value)
+		}
+	case "UUID":
+		if c.dialect != "sqlite" {
+			text, ok := textValue(value)
+			return strings.ToLower(text), ok
+		}
+	}
+	return "", false
+}
+
+func (c columnComparison) temporalValue(declared, base string, value any) (string, bool) {
+	if c.dialect == "sqlite" {
+		return "", false
+	}
+	moment, ok := momentValue(value)
+	if !ok {
+		return "", false
+	}
+	switch {
+	case base == "DATE" && c.dialect != "oracle":
+		return moment.Format("2006-01-02"), true
+	case base == "TIMESTAMPTZ" || strings.Contains(declared, "WITH TIME ZONE") ||
+		(base == "TIMESTAMP" && c.dateTimeWallClock):
+		return moment.UTC().Format(time.RFC3339Nano), true
+	default:
+		// A timestamp without a time zone and Oracle DATE hold a wall clock.
+		return dateTimeWallClock(moment)
+	}
+}
+
+func momentValue(value any) (time.Time, bool) {
+	if moment, ok := value.(time.Time); ok {
+		return moment, true
+	}
+	if text, ok := textValue(value); ok {
+		return parseMoment(text)
+	}
+	return time.Time{}, false
+}
+
+func (c columnComparison) booleanValue(value any) (string, bool) {
+	text, ok := textValue(value)
+	if !ok {
+		text, _ = numericText(value)
+	}
+	acceptsBooleanText := c.dialect != "sqlite" && !c.dateTimeWallClock
+	switch strings.ToLower(strings.TrimSpace(text)) {
+	case "1":
+		return "1", true
+	case "0":
+		return "0", true
+	case "t", "true":
+		return "1", acceptsBooleanText
+	case "f", "false":
+		return "0", acceptsBooleanText
+	default:
+		return "", false
+	}
+}
+
+func decimalComparison(value any, declared, dialect string) (string, bool) {
+	text, ok := textValue(value)
+	if !ok {
+		text, ok = numericText(value)
+	}
+	if !ok {
+		return "", false
+	}
+	decimal, ok := decimalDigits(strings.TrimSpace(text))
+	if !ok || decimal == "0" || dialect == "sqlite" || dialect == "" {
+		return decimal, ok
+	}
+	if scale, fixed := decimalScale(declared); fixed {
+		return roundDecimal(decimal, scale), true
+	}
+	return decimal, true
+}
+
+func decimalScale(declared string) (int64, bool) {
+	_, args, found := strings.Cut(declared, "(")
+	if !found {
+		return 0, false
+	}
+	args, _, _ = strings.Cut(args, ")")
+	_, scale, explicitScale := strings.Cut(args, ",")
+	if !explicitScale {
+		_, err := strconv.ParseUint(strings.TrimSpace(args), 10, 32)
+		return 0, err == nil
+	}
+	result, err := strconv.ParseInt(strings.TrimSpace(scale), 10, 32)
+	return result, err == nil
+}
+
+// roundDecimal simulates the precision of a fixed-scale database column.
+// The input is canonical and has no leading or trailing coefficient zeros.
+// Shift the exponent without allocating any leading or trailing zeros.
+func roundDecimal(decimal string, scale int64) string {
+	coefficient, writtenExponent, _ := strings.Cut(decimal, "e")
+	exponent, _ := strconv.ParseInt(writtenExponent, 10, 64)
+	if exponent+scale >= 0 {
+		return decimal
+	}
+	digits := strings.TrimPrefix(coefficient, "-")
+	kept := int64(len(digits)) + exponent + scale
+	if kept < 0 {
+		return "0"
+	}
+	rounded := new(big.Int)
+	if kept > 0 {
+		rounded.SetString(digits[:kept], 10)
+	}
+	if digits[kept] >= '5' {
+		rounded.Add(rounded, big.NewInt(1))
+	}
+	if coefficient[0] == '-' {
+		rounded.Neg(rounded)
+	}
+	result, _ := decimalDigits(rounded.String() + "e" + strconv.FormatInt(-scale, 10))
+	return result
+}
+
+var decimalSpelling = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE]([+-]?[0-9]+))?$`)
+
+// decimalDigits compares exact decimals without expanding the exponent or
+// rounding large integers and fixed-point values to a float.
+func decimalDigits(text string) (string, bool) {
+	match := decimalSpelling.FindStringSubmatchIndex(text)
+	if match == nil {
+		return "", false
+	}
+	var exponent int64
+	if match[2] >= 0 {
+		var err error
+		exponent, err = strconv.ParseInt(text[match[2]:match[3]], 10, 32)
+		if err != nil {
+			return "", false
+		}
+		text = text[:match[2]-1]
+	}
+	sign := ""
+	if rest, negative := strings.CutPrefix(text, "-"); negative {
+		text, sign = rest, "-"
+	}
+	whole, fraction, _ := strings.Cut(strings.TrimPrefix(text, "+"), ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		return "0", true
+	}
+	trimmed := strings.TrimRight(digits, "0")
+	exponent += int64(len(digits) - len(trimmed) - len(fraction))
+	return sign + trimmed + "e" + strconv.FormatInt(exponent, 10), true
+}
+
+func (c columnComparison) floatBits(declared, base string) int {
+	if base == "FLOAT4" || (base == "REAL" && !c.dateTimeWallClock && c.dialect != "sqlite") {
+		return 32
+	}
+	if base == "FLOAT" && c.dialect != "sqlite" && c.dialect != "oracle" {
+		parameters, hasParameters := strings.CutPrefix(declared, "FLOAT(")
+		precision, err := strconv.Atoi(strings.TrimSuffix(parameters, ")"))
+		if (!hasParameters && c.dateTimeWallClock) || (hasParameters && err == nil && precision > 0 && precision <= 24) {
+			return 32
+		}
+	}
+	return 64
+}
+
+func floatComparison(value any, bits int) (string, bool) {
+	text, ok := textValue(value)
+	if !ok {
+		text, ok = numericText(value)
+	}
+	if !ok || !decimalSpelling.MatchString(strings.TrimSpace(text)) {
+		return "", false
+	}
+	number, err := strconv.ParseFloat(strings.TrimSpace(text), bits)
+	if err != nil || math.IsInf(number, 0) {
+		return "", false
+	}
+	if number == 0 {
+		return "0", true
+	}
+	return strconv.FormatFloat(number, 'g', -1, bits), true
+}
+
+func jsonComparison(value any) (string, bool) {
+	text, ok := textValue(value)
+	if !ok || !json.Valid([]byte(text)) {
+		return "", false
+	}
+	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder.UseNumber()
+	var document any
+	if err := decoder.Decode(&document); err != nil {
+		return "", false
+	}
+	encoded, err := json.Marshal(normalizeJSONNumbers(document))
+	return string(encoded), err == nil
+}
+
+func normalizeJSONNumbers(value any) any {
+	switch typed := value.(type) {
+	case json.Number:
+		if canonical, ok := decimalDigits(string(typed)); ok {
+			return json.Number(canonical)
+		}
+	case map[string]any:
+		for name, child := range typed {
+			typed[name] = normalizeJSONNumbers(child)
+		}
+	case []any:
+		for i, child := range typed {
+			typed[i] = normalizeJSONNumbers(child)
+		}
+	}
+	return value
+}

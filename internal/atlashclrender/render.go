@@ -347,6 +347,7 @@ type renderer struct {
 	// documented is the description's own record of what it does not
 	// describe, as the document carries it; see [DocumentedLimits].
 	documented coverage.Set
+	omissions  []coverage.Object
 	// owners are the feature owners whose objects this render writes,
 	// ownerBlocks the blocks they wrote, ownerHeader the lines they write in
 	// the header, and slots what they add to this writer's own blocks; see
@@ -823,7 +824,8 @@ func (r *renderer) renderTables() {
 		)
 	}
 	for _, index := range r.layout.orphanIndexes {
-		r.warn("index "+index.Name, "index cannot be rendered because the target table is absent from the exported schema")
+		r.omitRelationPart(coverage.Index, index.TableName, index.Name, "index "+index.Name,
+			"index cannot be rendered because the target table is absent from the exported schema")
 	}
 	for _, constraint := range r.layout.orphanConstraints {
 		r.warn("constraint "+constraint.Name, "constraint cannot be rendered because the target table is absent from the exported schema")

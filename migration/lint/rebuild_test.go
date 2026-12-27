@@ -1,6 +1,7 @@
 package lint_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -419,6 +420,32 @@ func TestTableRebuild_ReportsAColumnMadeNotNull(t *testing.T) {
 				return !strings.HasSuffix(site, ":rewrite/set-not-null")
 			})
 			c.Assert(got, qt.CmpEquals(cmpopts.EquateEmpty()), test.want)
+		})
+	}
+}
+
+func TestTableRebuild_RejectsTemporaryCopiesAndNamesakes(t *testing.T) {
+	const copySQL = "INSERT INTO users_new (id, email) SELECT id, email FROM %s;\n"
+	const swap = "DROP TABLE users;\nALTER TABLE users_new RENAME TO users;\n"
+	tests := []struct {
+		name, dialect, declaration, copied string
+	}{
+		{"SQLite temporary copy", "sqlite", "CREATE TEMPORARY TABLE users_new", "users"},
+		{"PostgreSQL global temporary copy", "postgres", "CREATE GLOBAL TEMP TABLE users_new", "users"},
+		{"MySQL temporary copy", "mysql", "CREATE TEMPORARY TABLE users_new", "users"},
+		{"PostgreSQL table in another schema", "postgres", "CREATE TABLE users_new", "staging.users"},
+		{"PostgreSQL quoted namesake", "postgres", "CREATE TABLE users_new", `"Users"`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			sql := test.declaration + "(id INTEGER, email TEXT);\n" + fmt.Sprintf(copySQL, test.copied) + swap
+			got := destructiveSites(c, rebuildCase{
+				dialect: test.dialect,
+				first:   "CREATE TABLE users (id INTEGER, email TEXT);",
+				second:  sql,
+			})
+			c.Assert(got, qt.Contains, "0000000002_change.up.sql:3:destructive/drop-table")
 		})
 	}
 }

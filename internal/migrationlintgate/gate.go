@@ -129,6 +129,8 @@ type Pending struct {
 	// ([lint.Options.GeneratedAtStart]). Empty leaves every drop of a column
 	// the migration adds back as generated reported.
 	GeneratedAtStart []lintext.BaselineColumn
+	// ReadRebuildColumnsAtStart is [lint.Options.ReadRebuildColumnsAtStart].
+	ReadRebuildColumnsAtStart func(context.Context) ([]lintext.BaselineColumn, error)
 	// ConstraintsAtStart is the named constraints the target reports before
 	// the first pending version runs, under that version
 	// ([lint.Options.ConstraintsAtStart]). Empty leaves every drop of a
@@ -312,6 +314,7 @@ func AnalyzePending(
 	}
 	options := policy.options(pathPrefix)
 	options.GeneratedAtStart = pending.GeneratedAtStart
+	options.ReadRebuildColumnsAtStart = pending.ReadRebuildColumnsAtStart
 	options.ConstraintsAtStart = pending.ConstraintsAtStart
 	options.DefaultSchemaAtStart = pending.DefaultSchemaAtStart
 	options.SearchPathAtStart = pending.SearchPathAtStart

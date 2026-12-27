@@ -389,7 +389,7 @@ func carriedConstraint(constraint catalog.Constraint, table string) schemamodel.
 }
 
 // carryTriggers creates the triggers out of scope again from the statement
-// SQLite stored for each. DROP TABLE takes a table's triggers with it.
+// SQLite stored for each. Dropping a table or view takes its triggers with it.
 //
 // SQLite resolves the columns a trigger's body names when the trigger fires,
 // not when it is created, so a trigger that reads a column the rebuilt table
@@ -397,24 +397,24 @@ func carriedConstraint(constraint catalog.Constraint, table string) schemamodel.
 // trigger is refused by name, as a CHECK that reads a dropped column is. A
 // name the trigger writes into another table's column list, or qualifies with
 // another table, belongs to that table and is left alone (see references.go).
-func carryTriggers(table schemamodel.Table, triggers []catalog.Trigger, dropped map[string]bool, semantics identifier.Semantics) ([]ast.Node, error) {
+func carryTriggers(kind, qualified, name string, triggers []catalog.Trigger, dropped map[string]bool, semantics identifier.Semantics) ([]ast.Node, error) {
 	nodes := make([]ast.Node, 0, len(triggers))
 	for _, trigger := range triggers {
 		definition := strings.TrimRight(strings.TrimSpace(trigger.Definition), ";")
 		if definition == "" {
 			return nil, unsupportedFeaturef(
-				"rebuilding table %s cannot keep trigger %s as it is: an exclude selector keeps it out of scope, "+
-					"and the read kept no statement to create it again from. Exclude the whole table, or declare the trigger",
-				table.QualifiedName(), trigger.Name)
+				"rebuilding %s %s cannot keep trigger %s as it is: the read kept no statement to create it again from. "+
+					"Exclude the whole %s, or declare the trigger",
+				kind, qualified, trigger.Name, kind)
 		}
 		for _, column := range slices.Sorted(maps.Keys(dropped)) {
-			reference := relationReference{table: table.Name, column: column, onTable: true, semantics: semantics}
+			reference := relationReference{table: name, column: column, onTable: true, semantics: semantics}
 			if reference.triggerReads(definition, "") {
 				return nil, unsupportedFeaturef(
 					"rebuilding table %s cannot keep trigger %s as it is: an exclude selector keeps it out of scope, "+
 						"and its statement reads column %s, which the rebuilt table drops. Keep the column, or exclude "+
 						"the whole table",
-					table.QualifiedName(), trigger.Name, column)
+					qualified, trigger.Name, column)
 			}
 		}
 		nodes = append(nodes, ast.NewRawSQL(definition+";"))

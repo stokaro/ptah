@@ -526,13 +526,20 @@ func (r *Reader) readColumns(ctx context.Context) (map[string][]catalog.Column, 
 	return columns, rows.Err()
 }
 
-// constraintQuery reads the four constraint kinds Ptah renders.
-//
-// The C rows are filtered on GENERATED, and that filter is load-bearing: Oracle
-// records a NOT NULL column as a CHECK constraint named SYS_C0012345 with the
-// condition `"N" IS NOT NULL`. Reading those back as check constraints would
-// make every NOT NULL column look like a constraint the declaration never
-// wrote, and the comparison would plan a drop for each one on every run.
+// columnNotNullCondition is the canonical condition Oracle stores for a
+// column NOT NULL constraint whether the server or the declaration names it.
+// Other CHECK conditions stay in the constraint inventory.
+const columnNotNullCondition = `NVL(c.search_condition_vc, ' ') = '"' || col.column_name || '" IS NOT NULL'
+  AND EXISTS (
+    SELECT 1
+    FROM all_tab_cols tcol
+    WHERE tcol.owner = c.owner AND tcol.table_name = c.table_name
+      AND tcol.column_name = col.column_name AND tcol.nullable = 'N'
+  )`
+
+// constraintQuery reads the four constraint kinds Ptah renders. The column
+// already carries its NOT NULL, so including the catalog's duplicate CHECK
+// representation would let the comparison drop the column's constraint.
 const constraintQuery = `
 SELECT c.constraint_name,
        c.constraint_type,
@@ -554,13 +561,12 @@ JOIN all_cons_columns col
 WHERE c.owner = :1
   AND c.table_name NOT LIKE 'BIN$%'
   AND c.constraint_type IN ('P', 'U', 'R', 'C')
-  AND NOT (c.constraint_type = 'C' AND c.generated = 'GENERATED NAME'
-           AND REGEXP_LIKE(c.search_condition_vc, '^"[^"]+" IS NOT NULL$'))
+  AND NOT (c.constraint_type = 'C' AND (` + columnNotNullCondition + `))
 ORDER BY c.table_name, c.constraint_name, col.position`
 
 // statedNotNullQuery reads the columns that hold a NOT NULL constraint of their
 // own, by any name: the generated one Oracle gives `NOT NULL` and a name the
-// declaration chose. constraintQuery leaves the generated rows out, so this is
+// declaration chose. constraintQuery leaves those rows out, so this is
 // the only place the catalog says a key column's NOT NULL is more than its
 // key's.
 const statedNotNullQuery = `
@@ -571,7 +577,7 @@ JOIN all_cons_columns col
 WHERE c.owner = :1
   AND c.table_name NOT LIKE 'BIN$%'
   AND c.constraint_type = 'C'
-  AND REGEXP_LIKE(c.search_condition_vc, '^"[^"]+" IS NOT NULL$')`
+  AND ` + columnNotNullCondition
 
 // readStatedNotNull answers, per table, the columns that hold a NOT NULL
 // constraint of their own.

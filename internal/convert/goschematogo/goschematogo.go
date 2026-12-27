@@ -4,6 +4,7 @@ package goschematogo
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"go/build"
 	"go/format"
@@ -125,6 +126,9 @@ func Render(requestContext context.Context, db *schemamodel.Database, opts Optio
 	}
 	if err := ctx.refuseRepeatedAttributes(); err != nil {
 		return nil, err
+	}
+	if ctx.unplacedRelationError != nil {
+		return nil, ctx.unplacedRelationError
 	}
 	if opts.SingleFile {
 		file, err := ctx.renderSingleFile()
@@ -260,16 +264,21 @@ type renderContext struct {
 	ownerDirectives map[ownerPlace][]string
 	ownerAttributes map[ownerSlot][]attr
 	// fieldTypes are the Go types the owners give fields of their target.
-	fieldTypes         map[annotationext.Slot]annotationext.FieldType
-	db                 *schemamodel.Database
-	opts               Options
-	enumsByName        map[string]schemamodel.Enum
-	fieldsByTable      map[string][]schemamodel.Field
-	indexesByTable     map[string][]schemamodel.Index
-	constraintsByTable map[string][]schemamodel.Constraint
-	rlsByTable         map[string][]schemamodel.RLSPolicy
-	rlsEnabledByTable  map[string][]schemamodel.RLSEnabledTable
-	triggersByTable    map[string][]schemamodel.Trigger
+	fieldTypes            map[annotationext.Slot]annotationext.FieldType
+	db                    *schemamodel.Database
+	opts                  Options
+	enumsByName           map[string]schemamodel.Enum
+	fieldsByTable         map[string][]schemamodel.Field
+	indexesByTable        map[string][]schemamodel.Index
+	constraintsByTable    map[string][]schemamodel.Constraint
+	rlsByTable            map[string][]schemamodel.RLSPolicy
+	rlsEnabledByTable     map[string][]schemamodel.RLSEnabledTable
+	triggersByTable       map[string][]schemamodel.Trigger
+	tableIndexStructs     []string
+	viewIndexes           []int
+	viewIndexTables       map[int]annotationext.Table
+	viewTriggers          []schemamodel.Trigger
+	unplacedRelationError error
 	// enumTypes and tableTypes are the names of the Go types the source
 	// declares, by the name of the enum or the table; see [renderContext.claimTypeNames].
 	enumTypes  map[string]string
@@ -298,9 +307,6 @@ func newRenderContext(db *schemamodel.Database, opts Options) *renderContext {
 	for _, field := range db.Fields {
 		ctx.fieldsByTable[field.StructName] = append(ctx.fieldsByTable[field.StructName], field)
 	}
-	for _, index := range db.Indexes {
-		ctx.indexesByTable[indexOwner(index)] = append(ctx.indexesByTable[indexOwner(index)], index)
-	}
 	for _, constraint := range db.Constraints {
 		ctx.constraintsByTable[constraintOwner(constraint)] = append(ctx.constraintsByTable[constraintOwner(constraint)], constraint)
 	}
@@ -310,12 +316,65 @@ func newRenderContext(db *schemamodel.Database, opts Options) *renderContext {
 	for _, table := range db.RLSEnabledTables {
 		ctx.rlsEnabledByTable[table.StructName] = append(ctx.rlsEnabledByTable[table.StructName], table)
 	}
-	for _, trigger := range db.Triggers {
-		ctx.triggersByTable[trigger.Table] = append(ctx.triggersByTable[trigger.Table], trigger)
-	}
+	ctx.placeRelationObjects()
 	ctx.enumTypes, ctx.tableTypes = ctx.claimTypeNames()
 	ctx.typeNames = ctx.sourceTypeNames()
 	return ctx
+}
+
+// placeRelationObjects locates indexes and triggers before rendering their
+// declarations. A view has no Go model for columns, so its dependencies
+// belong to the same marker struct as the view itself.
+func (ctx *renderContext) placeRelationObjects() {
+	db := ctx.db
+	tables := make(map[string]string, len(db.Tables))
+	for _, table := range db.Tables {
+		tables[table.QualifiedName()] = table.StructName
+	}
+	views := make(map[string]bool, len(db.Views)+len(db.MaterializedViews))
+	for _, view := range db.Views {
+		views[view.Name] = true
+	}
+	for _, view := range db.MaterializedViews {
+		views[view.Name] = true
+	}
+
+	ctx.tableIndexStructs = make([]string, len(db.Indexes))
+	ctx.viewIndexTables = make(map[int]annotationext.Table)
+	for position, relation := range db.IndexOwners() {
+		index := db.Indexes[position]
+		if view, ok := tableref.Parse(relation); ok && views[relation] {
+			ctx.viewIndexes = append(ctx.viewIndexes, position)
+			ctx.viewIndexTables[position] = annotationext.Table{Schema: view.Schema, Name: view.Name, Struct: schemaObjectsType}
+			continue
+		}
+		structName, found := tables[relation]
+		if !found {
+			if ctx.unplacedRelationError == nil {
+				ctx.unplacedRelationError = fmt.Errorf("%w: index %q has no declared relation for %q", ptaherr.ErrUnsupportedFeature, index.Name, index.TableName)
+			}
+			structName = indexOwner(index)
+		}
+		ctx.tableIndexStructs[position] = structName
+		ctx.indexesByTable[structName] = append(ctx.indexesByTable[structName], index)
+	}
+	for _, trigger := range db.Triggers {
+		switch {
+		case views[trigger.Table]:
+			ctx.viewTriggers = append(ctx.viewTriggers, trigger)
+		case relationDeclared(tables, trigger.Table):
+			ctx.triggersByTable[trigger.Table] = append(ctx.triggersByTable[trigger.Table], trigger)
+		default:
+			if ctx.unplacedRelationError == nil {
+				ctx.unplacedRelationError = fmt.Errorf("%w: trigger %q has no declared relation for %q", ptaherr.ErrUnsupportedFeature, trigger.Name, trigger.Table)
+			}
+		}
+	}
+}
+
+func relationDeclared(tables map[string]string, name string) bool {
+	_, found := tables[name]
+	return found
 }
 
 // Go types the source hangs directives off that belong to no table: the enums,
@@ -576,6 +635,9 @@ func (ctx *renderContext) writeGlobalObjects(w *sourceWriter) {
 		w.writeComment(annotation("ptah:schema:matview", append(attrs, dialectsAttr(view.Dialects))...))
 	}
 	ctx.writeOwnerDirectives(w, ownerPlace{placement: annotationext.AfterViews})
+	for _, trigger := range ctx.viewTriggers {
+		w.writeComment(triggerAnnotation(trigger))
+	}
 	for _, role := range sortedRoles(ctx.db.Roles) {
 		w.writeComment(roleAnnotation(role, ctx.ownerAttrs(roleAnnotationSlot(role), annotationext.WithOwnAttributes)))
 	}
@@ -588,9 +650,24 @@ func (ctx *renderContext) writeGlobalObjects(w *sourceWriter) {
 	// Owners write their privilege declarations in owner-name order.
 	ctx.writeOwnerDirectives(w, ownerPlace{placement: annotationext.AfterPrivileges})
 	if ctx.hasGlobalObjects() {
-		w.writeLine("type " + schemaObjectsType + " struct{}")
+		ctx.writeSchemaObjectsStruct(w)
 		w.writeLine("")
 	}
+}
+
+func (ctx *renderContext) writeSchemaObjectsStruct(w *sourceWriter) {
+	if len(ctx.viewIndexes) == 0 {
+		w.writeLine("type " + schemaObjectsType + " struct{}")
+		return
+	}
+	w.writeLine("type " + schemaObjectsType + " struct {")
+	for _, position := range ctx.viewIndexes {
+		index, table := ctx.db.Indexes[position], ctx.viewIndexTables[position]
+		index.TableName = table.QualifiedName()
+		w.writeComment("\t" + annotation("ptah:schema:index", ctx.indexDirectiveAttrs(index, table)...))
+		w.writeLine("\t_ struct{}")
+	}
+	w.writeLine("}")
 }
 
 func (ctx *renderContext) writeTable(w *sourceWriter, table schemamodel.Table) {
@@ -688,6 +765,13 @@ func (ctx *renderContext) refuseRepeatedAttributes() error {
 				return fmt.Errorf("%w: the Go annotation of %s would write attribute %q twice: a platform property and an owner's setting both spell it",
 					ptaherr.ErrUnsupportedFeature, directive.slot, name)
 			}
+		}
+	}
+	for _, position := range ctx.viewIndexes {
+		index, table := ctx.db.Indexes[position], ctx.viewIndexTables[position]
+		if name, repeated := repeatedAttr(ctx.indexDirectiveAttrs(index, table)); repeated {
+			return fmt.Errorf("%w: the Go annotation of index %q would write attribute %q twice: a platform property and an owner's setting both spell it",
+				ptaherr.ErrUnsupportedFeature, index.Name, name)
 		}
 	}
 	return nil
@@ -987,6 +1071,7 @@ func rlsPolicyAnnotation(policy schemamodel.RLSPolicy) string {
 }
 
 func triggerAnnotation(trigger schemamodel.Trigger) string {
+	arguments, _ := json.Marshal(trigger.FunctionArguments)
 	return annotation("ptah:schema:trigger",
 		attr{name: "name", value: trigger.Name, set: true},
 		attr{name: "table", value: trigger.Table, set: true},
@@ -1000,7 +1085,11 @@ func triggerAnnotation(trigger schemamodel.Trigger) string {
 		attr{name: "new_alias", value: trigger.NewAlias, set: trigger.NewAlias != ""},
 		attr{name: "disabled", value: "true", set: trigger.Disabled},
 		sqlModeAttr(trigger.SQLMode),
-		attr{name: "body", value: trigger.Body, set: true},
+		attr{name: "body", value: trigger.Body, set: trigger.Body != ""},
+		attr{name: "execute_function", value: trigger.ExecuteFunction, set: trigger.ExecuteFunction != ""},
+		attr{name: "function_reference", value: trigger.FunctionReference, set: trigger.FunctionReference != ""},
+		attr{name: "function_arguments", value: string(arguments), set: len(trigger.FunctionArguments) > 0},
+		attr{name: "follows", value: trigger.Follows, set: trigger.Follows != ""},
 		attr{name: "comment", value: trigger.Comment, set: trigger.Comment != ""},
 		dialectsAttr(trigger.Dialects),
 	)
