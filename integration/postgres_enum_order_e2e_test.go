@@ -10,6 +10,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/enumrebuild"
 )
 
@@ -314,4 +315,21 @@ func TestSchemaApplyRatesTheTablesAnEnumRebuildWritesAgainE2E(t *testing.T) {
 		c.Assert(out, qt.Contains, "warning: the type is created again, so the statement writes every row of the table again and holds an ACCESS EXCLUSIVE lock\n"+
 			`  ALTER TABLE "public"."`+table+`" ALTER COLUMN "s" TYPE`)
 	}
+}
+
+// TestStrictCompatNamesNoRequestItRefusesE2E reads the note under the strict
+// policy of ptah-compat. The policy refuses the variable, so the note names the
+// order and no way to ask for it.
+func TestStrictCompatNamesNoRequestItRefusesE2E(t *testing.T) {
+	c := qt.New(t)
+	t.Setenv("PTAH_ATLAS_STRICT_COMPAT", "1")
+	dev, _ := scratchReplayDatabase(c)
+	schema := writeSchemaSQL(c, declaredOrder+orderedTable+");")
+
+	out, err := runCompatVerbWithPolicy(atlascompatpolicy.StrictCE(), "schema", "apply", "--url", heldOrderDatabase(c),
+		"--to", "file://"+filepath.ToSlash(schema), "--dev-url", dev, "--auto-approve")
+
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "NOT PLANNED: enum public.st has its values in the order ('low', 'high', 'medium')")
+	c.Assert(out, qt.Not(qt.Contains), "PTAH_POSTGRES_ENUM_REORDER")
 }
