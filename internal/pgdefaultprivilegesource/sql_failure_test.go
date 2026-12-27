@@ -42,6 +42,9 @@ func TestSQL_InvalidOrUnsupportedSyntaxIsRefused(t *testing.T) {
 
 func TestSQL_UnmodeledIntentKeepsSyntaxButRefusesSchemaLoading(t *testing.T) {
 	tests := []struct{ name, text, reason string }{
+		{"session grantor", "ALTER DEFAULT PRIVILEGES FOR ROLE CURRENT_USER GRANT SELECT ON TABLES TO reader;", "name the role"},
+		{"session role", "ALTER DEFAULT PRIVILEGES FOR ROLE CURRENT_ROLE GRANT SELECT ON TABLES TO reader;", "name the role"},
+		{"session grantee", alterDefault + "GRANT SELECT ON TABLES TO SESSION_USER;", "name the role"},
 		{"option without grant", alterDefault + "REVOKE GRANT OPTION FOR SELECT ON TABLES FROM reader;", "this schema does not grant"},
 		{"individual revoke under all", alterDefault + "GRANT ALL ON TABLES TO reader;\n" + alterDefault + "REVOKE SELECT ON TABLES FROM reader;", "server-specific privilege set"},
 		{"individual option under all", alterDefault + "GRANT ALL ON TABLES TO reader WITH GRANT OPTION;\n" + alterDefault + "REVOKE GRANT OPTION FOR SELECT ON TABLES FROM reader;", "server-specific privilege set"},

@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/featureselect"
 	"ptah.run/internal/indexbacking"
 	"ptah.run/internal/mysqlname"
+	"ptah.run/internal/pgname"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableref"
@@ -1144,10 +1145,11 @@ type exclusionState struct {
 	// or the target states no fold. storedMatched[i] records that it named
 	// an object, which [ExcludeReport.Stored] reports for a selector that
 	// named nothing as written.
-	storedGlobs     []string
-	storedMatched   []bool
-	excludedTables  map[tableIdentity]struct{}
-	excludedColumns map[columnIdentity]struct{}
+	storedGlobs          []string
+	storedMatched        []bool
+	excludedTables       map[tableIdentity]struct{}
+	excludedColumns      map[columnIdentity]struct{}
+	excludedCheckColumns map[tableIdentity][]string
 	// excludedSchemas holds the answer of the selectors for each schema asked
 	// about. Every object that lives in an excluded one leaves with it, the way
 	// a column leaves with its table: the pinned binary drops the whole schema
@@ -1230,6 +1232,7 @@ func newExclusionState(patterns []resourcePattern, defaultSchema string, words v
 		matched:                matched,
 		excludedTables:         make(map[tableIdentity]struct{}),
 		excludedColumns:        make(map[columnIdentity]struct{}),
+		excludedCheckColumns:   make(map[tableIdentity][]string),
 		excludedSchemas:        make(map[string]bool),
 		everySchemaExcluded:    slices.ContainsFunc(patterns, resourcePattern.leavesEverySchemaOut),
 		excludedSequences:      make(map[tableIdentity]struct{}),
@@ -2032,6 +2035,9 @@ func (s *exclusionState) filterGeneratedFields(
 		}
 		if s.generatedFieldExcluded(table, field.Name) {
 			s.excludeColumn(table.Schema, table.Name, field.Name)
+			if key, ok := tableIdentityKey(table.Schema, table.Name); ok {
+				s.excludedCheckColumns[key] = append(s.excludedCheckColumns[key], field.Name)
+			}
 			continue
 		}
 		if s.generatedForeignTableExcluded(table.Schema, field.Foreign) {
@@ -2051,7 +2057,28 @@ func (s *exclusionState) filterGeneratedFields(
 		}
 		result = append(result, field)
 	}
+	// A column CHECK may read a later field, so wait until all excluded
+	// columns are known.
+	for i := range result {
+		field := &result[i]
+		if s.excludedCheck(tables[field.StructName], field.Check) {
+			field.Check, field.CheckName = "", ""
+			field.CheckNameDerived, field.CheckNotEnforced = false, false
+		}
+	}
 	return result
+}
+
+var postgresChecks = descriptortable.New(func(d descriptor.Dialect) bool {
+	return d.Comparison.ExpressionProbes == "pg-catalog"
+})
+
+func (s *exclusionState) excludedCheck(table schemamodel.Table, expression string) bool {
+	if expression == "" || len(s.excludedCheckColumns) == 0 || !postgresChecks.Get(s.dialect) {
+		return false
+	}
+	key, ok := tableIdentityKey(table.Schema, table.Name)
+	return ok && pgname.CheckReadsAny(table.Name, expression, s.excludedCheckColumns[key])
 }
 
 // columnUniqueNameCandidates are the names a selector can name a column's own
@@ -2296,7 +2323,7 @@ func (s *exclusionState) keepGeneratedConstraint(relations generatedRelations, c
 	if s.tableExcluded(table.Schema, table.Name) {
 		return false
 	}
-	if s.generatedAnyColumnExcluded(table, generatedConstraintColumns(constraint)) {
+	if s.generatedAnyColumnExcluded(table, generatedConstraintColumns(constraint)) || s.excludedCheck(table, constraint.CheckExpression) {
 		return false
 	}
 	if s.generatedForeignTableExcluded(table.Schema, constraint.ForeignTable) ||

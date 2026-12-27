@@ -250,6 +250,9 @@ func routineBlock(function schemamodel.Function) string {
 }
 
 func (r *renderer) renderFunction(function schemamodel.Function) {
+	// slotRequest keys the attributes by the catalog spelling. Canonicalizing
+	// parameters can change DEFAULT, OUT and VARIADIC to lowercase.
+	slot := routineSlot(function)
 	function.Canonicalize()
 	block := routineBlock(function)
 	if function.Body == "" {
@@ -294,7 +297,6 @@ func (r *renderer) renderFunction(function schemamodel.Function) {
 	r.renderFunctionArgs(function)
 	r.stringAttr(1, "security", function.Security)
 	r.stringAttr(1, "volatility", function.Volatility)
-	slot := routineSlot(function)
 	owned := r.ownerSlot(slot, function.Facets)
 	r.slotOthers(1, owned, slot.Kind)
 	r.renderRoutineSettings(function.Settings)

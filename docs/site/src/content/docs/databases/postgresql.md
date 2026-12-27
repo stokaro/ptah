@@ -886,6 +886,11 @@ column's key and adds the other one after the table, or adds the column's key
 after the table where the other one is the primary key. How the comparison
 reads the pair is described with the other `UNIQUE` rules below.
 
+When a `--exclude` pattern removes a column, Ptah also leaves out each
+`CHECK` that reads it. This applies to checks declared on the table and
+checks declared on another column. An `--include` pattern that selects a table
+keeps the enums and domains its columns use, including quoted names.
+
 A `CHECK` is named `<table>_<column>_check` when its condition names exactly one
 column of the table, and `<table>_check` when it names none or more than one.
 It makes no difference whether the `CHECK` is written on the column or on the
@@ -2477,7 +2482,8 @@ statement in a `DO` block that runs it only if the new view has the column.
 A comment is part of each `CREATE`, and a routine keeps its language,
 volatility, `SECURITY DEFINER`, `STRICT`, `LEAKPROOF`, `PARALLEL` and `SET`
 settings, because it is created from its declaration. A routine is dropped
-without `CASCADE`.
+without `CASCADE`. HCL inspection preserves `strict`, `leakproof` and `parallel`
+for functions with default values, output parameters and variadic parameters.
 
 A view the plan changes with `CREATE OR REPLACE VIEW` is not dropped. When its
 definition in the database reads a dropped object and its new one does not, the
@@ -3083,6 +3089,11 @@ grantee. In Go the same declaration is the `revoked` attribute of
 `//ptah:schema:defaultprivilege`, in HCL the `revoked` attribute of a
 `default_privilege` block, and in YAML the `revoked` key of a
 `default_privileges` entry.
+
+Name the grantor and grantee explicitly. Ptah refuses `CURRENT_USER`,
+`CURRENT_ROLE` and `SESSION_USER` in default privilege declarations because
+the session can change between planning and rollback. In YAML,
+`grantee: public` and `grantee: PUBLIC` both name everyone.
 
 For `ptah-compat` schema commands, excluding a schema, grantor, or grantee
 also excludes its default privileges. With `--include`, schema-scoped defaults

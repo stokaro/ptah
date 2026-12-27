@@ -108,3 +108,13 @@ func TestSources_ReadAQuotedSchemaWithItsBytes(t *testing.T) {
 		c.Assert(must.Must(pgdefaultprivilege.IdentityOf(objects[0].Ref)).Schema, qt.Equals, "app ")
 	}
 }
+
+func TestYAMLDefaultPrivilegesPublicSpelling(t *testing.T) {
+	c := qt.New(t)
+	const prefix = "default_privileges:\n  reader:\n    for_role: owner\n    object_type: TABLES\n    privileges: [SELECT]\n    grantee: "
+	lower, err := yamlschema.Parse(t.Context(), yamlOwners, []byte(prefix+"public\n"))
+	c.Assert(err, qt.IsNil)
+	upper, err := yamlschema.Parse(t.Context(), yamlOwners, []byte(prefix+"PUBLIC\n"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(lower.FeatureObjects.Equal(upper.FeatureObjects), qt.IsTrue)
+}
