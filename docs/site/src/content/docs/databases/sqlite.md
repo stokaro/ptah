@@ -40,6 +40,9 @@ Use forward slashes in the Windows file URI. The `file:` portion keeps the
 drive-letter colon out of the URL host and lets reserved filename characters
 be percent-encoded without changing the selected file.
 
+Use `sqlite://app.db?mode=ro` to prevent writes or `mode=rw` to open an
+existing file without creating it. SQLite URI options also work on plain paths.
+
 Ptah adds `_pragma=foreign_keys(1)` unless the URL already supplies a
 `foreign_keys` pragma, so declared foreign keys are enforced by default.
 An in-memory database, `sqlite://:memory:` or a URL with `mode=memory`, is
@@ -240,8 +243,12 @@ ends. `ptah migrations up` puts it back after each file, in every `--tx-mode`,
 so a file that sets the pragma does not change how the renames of the next file
 treat views and triggers.
 
+A rebuild copies only writable columns. SQLite computes generated values from
+the new expressions. When dropping related tables, Ptah drops children first
+and refuses a foreign key cycle between the tables.
+
 A table with an `AUTOINCREMENT` key keeps its high-water mark through a rebuild.
-SQLite holds the mark in `sqlite_sequence`. The copy sets the new table's mark to
+The copy matches the table name in `sqlite_sequence` without regard to ASCII case. The copy sets the new table's mark to
 the largest key it copies, and the drop deletes the old table's mark, so a key
 handed out and then deleted would be handed out again: with rows 1 to 3 and row
 3 deleted, the next row would get 3. Where the live table and the rebuilt table
@@ -249,7 +256,7 @@ both have `AUTOINCREMENT`, declared or kept out of scope by a selector, the plan
 writes this statement between the new table's `CREATE TABLE` and the copy:
 
 ```sql
-INSERT INTO sqlite_sequence (name, seq) SELECT 'new_kinds', seq FROM sqlite_sequence WHERE name = 'kinds';
+INSERT INTO sqlite_sequence (name, seq) SELECT 'new_kinds', seq FROM sqlite_sequence WHERE name = 'kinds' COLLATE NOCASE;
 ```
 
 The statement reads the mark when it runs, inside the plan's transaction. The

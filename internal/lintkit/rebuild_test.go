@@ -205,9 +205,9 @@ func TestRebuilds_SkipsTheRowThatKeepsTheAutoincrementMark(t *testing.T) {
 		want          map[int]bool
 	}{
 		{name: "the mark", want: map[int]bool{3: true},
-			between: "INSERT INTO sqlite_sequence (name, seq) SELECT 'users_tmp', seq FROM sqlite_sequence WHERE name = 'users'"},
+			between: "INSERT INTO sqlite_sequence (name, seq) SELECT 'users_tmp', seq FROM sqlite_sequence WHERE name = 'users' COLLATE NOCASE"},
 		{name: "the mark of a table in a schema", want: map[int]bool{3: true},
-			between: `INSERT INTO "aux".sqlite_sequence (name, seq) SELECT 'users_tmp', seq FROM "aux".sqlite_sequence WHERE name = 'users'`},
+			between: `INSERT INTO "aux".sqlite_sequence (name, seq) SELECT 'users_tmp', seq FROM "aux".sqlite_sequence WHERE name = 'users' COLLATE NOCASE`},
 		{name: "a row of the table rebuilt", want: make(map[int]bool),
 			between: "INSERT INTO users (id, name) VALUES (9, 'z')"},
 	}

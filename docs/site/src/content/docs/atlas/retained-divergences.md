@@ -1278,7 +1278,7 @@ A rebuild copies the rows into a new table, drops the old table, which deletes
 its mark, and renames the new one, whose mark is the largest key the copy wrote.
 The binary writes the rebuild in those four statements, and a deleted key at the
 top comes back. `ptah-compat` writes
-`INSERT INTO sqlite_sequence (name, seq) SELECT 'new_kinds', seq FROM sqlite_sequence WHERE name = 'kinds';`
+`INSERT INTO sqlite_sequence (name, seq) SELECT 'new_kinds', seq FROM sqlite_sequence WHERE name = 'kinds' COLLATE NOCASE;`
 between the `CREATE TABLE` and the copy, under the comment
 `-- Keep the AUTOINCREMENT high-water mark of "kinds"`, wherever the live table
 and the new one both have `AUTOINCREMENT`. A key a selector keeps out of scope

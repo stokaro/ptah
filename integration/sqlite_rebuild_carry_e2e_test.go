@@ -509,3 +509,62 @@ func TestSQLiteRebuildKeepsTheAutoincrementMarkE2E(t *testing.T) {
 		})
 	}
 }
+
+func TestSQLiteRebuildCaseAndGeneratedValuesE2E(t *testing.T) {
+	for _, test := range []struct {
+		name, live, desired, insert, query, want string
+	}{
+		{
+			name: "case of the sequence name", live: strings.Replace(sqliteSerialLive, "TABLE kinds", "TABLE Kinds", 1),
+			desired: "CREATE TABLE kinds (id INTEGER PRIMARY KEY AUTOINCREMENT, name text); CREATE TABLE other (x int);",
+			insert:  "INSERT INTO kinds (name) VALUES ('d')", query: "SELECT max(id) FROM kinds", want: "4",
+		},
+		{
+			name:    "recompute a generated column",
+			live:    "CREATE TABLE kinds (a INTEGER, b INTEGER GENERATED ALWAYS AS (a*2) STORED, extra TEXT); INSERT INTO kinds(a) VALUES (9);",
+			desired: "CREATE TABLE kinds (a INTEGER, b INTEGER GENERATED ALWAYS AS (a*3) STORED);",
+			insert:  "SELECT 1", query: "SELECT b FROM kinds", want: "27",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := newSQLiteCarryFixture(c, test.live, test.desired)
+			applied := runPtahIn(c, "schema", "apply", "--db-url", f.url, "--schema-file", f.schema, "--auto-approve")
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			c.Assert(f.scalar(c, test.insert, test.query), qt.Equals, test.want)
+			again := runPtahIn(c, "schema", "apply", "--db-url", f.url, "--schema-file", f.schema, "--dry-run")
+			c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
+			c.Assert(again.Stdout, qt.Contains, "Schema is synced")
+		})
+	}
+}
+
+func TestSQLiteURIReadOnlyOptionsE2E(t *testing.T) {
+	for _, query := range []string{"mode=ro", "immutable=1"} {
+		t.Run(query, func(t *testing.T) {
+			c := qt.New(t)
+			f := newSQLiteCarryFixture(c, "CREATE TABLE a (id INTEGER);", "CREATE TABLE a (id INTEGER); CREATE TABLE b (id INTEGER);")
+			result := runPtahIn(c, "schema", "apply", "--db-url", f.url+"?"+query, "--schema-file", f.schema, "--auto-approve")
+			c.Assert(result.ExitCode, qt.Equals, 2, historyComment(result))
+			c.Assert(result.Stderr, qt.Contains, "readonly", historyComment(result))
+			c.Assert(f.scalar(c, "SELECT 1", "SELECT count(*) FROM sqlite_schema WHERE name='b'"), qt.Equals, "0")
+		})
+	}
+}
+
+func TestSQLiteDropReferencedTablesE2E(t *testing.T) {
+	c := qt.New(t)
+	f := newSQLiteCarryFixture(c, "CREATE TABLE a (id INTEGER PRIMARY KEY); CREATE TABLE z (p INTEGER REFERENCES a(id)); INSERT INTO a VALUES (1); INSERT INTO z VALUES (1);", "CREATE TABLE kept (id INTEGER);")
+	result := runPtahIn(c, "schema", "apply", "--db-url", f.url, "--schema-file", f.schema, "--auto-approve")
+	c.Assert(result.ExitCode, qt.Equals, 0, historyComment(result))
+	c.Assert(f.scalar(c, "SELECT 1", "SELECT count(*) FROM sqlite_schema WHERE name IN ('a','z')"), qt.Equals, "0")
+}
+
+func TestSQLiteDropCycleRefusedE2E(t *testing.T) {
+	c := qt.New(t)
+	f := newSQLiteCarryFixture(c, "CREATE TABLE a (id INTEGER PRIMARY KEY, b INTEGER REFERENCES b(id)); CREATE TABLE b (id INTEGER PRIMARY KEY, a INTEGER REFERENCES a(id));", "CREATE TABLE kept (id INTEGER);")
+	result := runPtahIn(c, "schema", "apply", "--db-url", f.url, "--schema-file", f.schema, "--auto-approve")
+	c.Assert(result.ExitCode, qt.Equals, 2, historyComment(result))
+	c.Assert(result.Stderr, qt.Contains, "foreign key cycle", historyComment(result))
+	c.Assert(f.scalar(c, "SELECT 1", "SELECT count(*) FROM sqlite_schema WHERE name IN ('a','b')"), qt.Equals, "2")
+}

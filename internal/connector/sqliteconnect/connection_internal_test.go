@@ -171,6 +171,6 @@ func TestParseDatabaseURL_KeepsTheQueryOfAWindowsPath(t *testing.T) {
 	// what this pins; that the requested one survives at all is.
 	dsn := convertSQLiteURL(`sqlite://C:\tmp\app.db?mode=ro`)
 	c.Assert(strings.Count(dsn, "?"), qt.Equals, 1)
-	c.Assert(dsn, qt.Contains, `C:\tmp\app.db?`)
+	c.Assert(dsn, qt.Contains, `file:C:%5Ctmp%5Capp.db?`)
 	c.Assert(dsn, qt.Contains, "mode=ro")
 }

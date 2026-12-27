@@ -17,7 +17,7 @@ import (
 
 // keepSequence is the statement that gives the rebuilt users the high-water
 // mark the live one holds, and the copy that follows it.
-const keepSequence = "INSERT INTO sqlite_sequence (name, seq) SELECT 'new_users', seq FROM sqlite_sequence WHERE name = 'users';\n" +
+const keepSequence = "INSERT INTO sqlite_sequence (name, seq) SELECT 'new_users', seq FROM sqlite_sequence WHERE name = 'users' COLLATE NOCASE;\n" +
 	"INSERT INTO \"new_users\" ("
 
 // usersWithSerial declares users(id, email) with id an AUTOINCREMENT key when
