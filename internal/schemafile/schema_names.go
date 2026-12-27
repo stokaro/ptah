@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"ptah.run/internal/atlashcl"
-
 	"github.com/zclconf/go-cty/cty"
+
+	"ptah.run/internal/atlashcl"
 )
 
 // ShareSchemaNames returns a copy of sources in which each source holds the

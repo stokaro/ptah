@@ -820,7 +820,7 @@ func atlasSchemaApplyProjectFileSources(
 ) (toURLs []string, toSources []schemafile.Source, err error) {
 	if cmd.Flags().Changed("to") || cmd.Flags().Changed(atlasFileFlagName) {
 		if strings.TrimSpace(opts.planURL) != "" {
-			return opts.toURLs, atlasProjectSchemaFileSources(projectCfg, opts.toURLs, false), nil
+			return opts.toURLs, atlasProjectSchemaFileSources(projectCfg, opts.toURLs, nil), nil
 		}
 		return opts.toURLs, nil, nil
 	}
@@ -841,7 +841,7 @@ func atlasSchemaApplyProjectFileSources(
 	if err != nil {
 		return nil, nil, fmt.Errorf("atlas.hcl schema.src: %w", err)
 	}
-	return urls, atlasProjectSchemaFileSources(projectCfg, urls, true), nil
+	return urls, atlasProjectSchemaFileSources(projectCfg, urls, projectCfg.SchemaSourceVars), nil
 }
 
 // atlasSchemaFileSourceURLs reads the URL back out of each source, for the one

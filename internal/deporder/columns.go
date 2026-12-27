@@ -10,16 +10,16 @@ import (
 // ColumnsForAdd orders additions after other added columns their generation
 // or default expression reads, preserving the order of independent columns.
 func ColumnsForAdd(columns []schemamodel.Field, dialect string, semantics identifier.Semantics) []schemamodel.Field {
-	return columnsByDependency(columns, dialect, semantics, false)
+	return columnsByDependency(columns, dialect, semantics, StableTopologicalSort)
 }
 
 // ColumnsForDrop drops the generated and defaulted columns ahead of the
 // removed columns their expressions read.
 func ColumnsForDrop(columns []schemamodel.Field, dialect string, semantics identifier.Semantics) []schemamodel.Field {
-	return columnsByDependency(columns, dialect, semantics, true)
+	return columnsByDependency(columns, dialect, semantics, StableReverseDependencySort)
 }
 
-func columnsByDependency(columns []schemamodel.Field, dialect string, semantics identifier.Semantics, dropping bool) []schemamodel.Field {
+func columnsByDependency(columns []schemamodel.Field, dialect string, semantics identifier.Semantics, order func([]string, map[string][]string) []string) []schemamodel.Field {
 	if len(columns) < 2 {
 		return columns
 	}
@@ -53,12 +53,8 @@ func columnsByDependency(columns []schemamodel.Field, dialect string, semantics 
 	if len(dependencies) == 0 {
 		return columns
 	}
-	order := StableTopologicalSort(names, dependencies)
-	if dropping {
-		order = StableReverseDependencySort(names, dependencies)
-	}
 	result := make([]schemamodel.Field, 0, len(columns))
-	for _, name := range order {
+	for _, name := range order(names, dependencies) {
 		result = append(result, fields[name])
 	}
 	return result

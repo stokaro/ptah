@@ -472,8 +472,8 @@ func runAtlasMigrateDiff(
 
 func migrateDiffJSONFormat(value string) bool {
 	value, open := strings.CutPrefix(strings.TrimSpace(value), "{{")
-	value, close := strings.CutSuffix(value, "}}")
-	return open && close && slices.Equal(strings.Fields(value), []string{"json", "."})
+	value, closed := strings.CutSuffix(value, "}}")
+	return open && closed && slices.Equal(strings.Fields(value), []string{"json", "."})
 }
 
 func writeMigrateDiffPreview(cmd *cobra.Command, dir string, artifacts []atlasmigrate.PublicationArtifact) error {

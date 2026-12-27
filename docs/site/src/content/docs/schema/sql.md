@@ -1150,13 +1150,13 @@ Ptah reads these guards together and follows quoted account names even when
 they contain spaces. Inside a guard, a comment or a quoted value in the
 trigger body can contain `*/`. An unresolved guarded definition reports its
 object and position. The stand-in is dropped and the view after it stays.
-The `DEFINER` of a trigger or a view is not kept,
-as it is not for a routine: a plan creates the object as the account that runs
-it. `ALGORITHM=UNDEFINED` lets the server choose, as a view without the clause
-does; another algorithm is refused, since the schema keeps none. A guard of
-this kind whose effect cannot be told, such as one on a version after 50700,
-is refused rather than stepped over. A `SET sql_mode` in a guard sets the mode
-of the routines and triggers after it; see
+
+A plan creates a trigger, view or routine as the account that runs the plan.
+`ALGORITHM=UNDEFINED` lets the server choose, as a view without the clause does.
+The reader refuses another algorithm or a guard it cannot resolve, such as a
+trigger guarded on MySQL version 50700 or later.
+
+A `SET sql_mode` in a guard sets the mode of the routines and triggers after it. See
 [stored program SQL modes](../../databases/mysql/#stored-program-sql-modes).
 The guards inside a `CREATE DATABASE` or `CREATE SCHEMA` are read where the
 server runs them, so ``CREATE DATABASE /*!32312 IF NOT EXISTS*/ `dv` /*!40100
@@ -1307,12 +1307,14 @@ On other engines the reader skips a `CREATE TABLE`, `CREATE SEQUENCE`,
 whose name the file already declares, as the server skips it. A table or a sequence of the
 statement's own kind holds the name, and so does any object of a kind that
 shares the tables' namespace, listed below: on MySQL a `CREATE TABLE IF NOT
-EXISTS t` after a view `t` is skipped, as the server skips it with Note 1050. An
-index does not hold a table's name on CockroachDB, because CockroachDB names an
-index per table. MySQL, MariaDB and SQL Server hold one routine per name, so a
+EXISTS t` after a view `t` is skipped, as the server skips it with Note 1050.
+CockroachDB names indexes per table.
+
+MySQL, MariaDB and SQL Server hold one routine per name, so a
 `CREATE OR REPLACE` or `CREATE OR ALTER` replaces the routine of its name,
 whatever arguments either takes. MariaDB drops a routine's comment on `OR
 REPLACE`, so only the replacement's comment stays there.
+
 MariaDB routine names compare without case. MariaDB trigger names follow
 the connected server's `lower_case_table_names`. Oracle replacement follows
 the stored name, including the case of quoted names. SQL Server replacement

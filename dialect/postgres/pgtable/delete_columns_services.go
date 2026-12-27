@@ -115,7 +115,7 @@ func compareDeleteColumns(request schemaext.FacetComparisonRequest, owner schema
 func compareKnownDeleteColumns(request schemaext.FacetComparisonRequest, subject objectidentity.ID,
 	desired *DesiredDeleteColumns, current *ObservedDeleteColumns, declared, observed *schemaext.ConstraintContext,
 ) (*DeleteColumnsChange, string, error) {
-	if reason := deleteColumnsKnowledgeLimit(request, subject, desired != nil); reason != "" {
+	if reason := deleteColumnsKnowledgeLimit(request, subject, desired); reason != "" {
 		return nil, reason, nil
 	}
 	if desired == nil && !describesDeleteColumns(request.Desired.Coverage, subject) {
@@ -204,10 +204,10 @@ func describesDeleteColumns(coverage schemaext.Coverage, subject objectidentity.
 		return false
 	}
 }
-func deleteColumnsKnowledgeLimit(request schemaext.FacetComparisonRequest, subject objectidentity.ID, declared bool) string {
+func deleteColumnsKnowledgeLimit(request schemaext.FacetComparisonRequest, subject objectidentity.ID, desired *DesiredDeleteColumns) string {
 	for i, coverage := range []schemaext.Coverage{request.Desired.Coverage, request.Current.Coverage} {
 		knowledge := coverage.Lookup(DeleteColumnsKind, subject)
-		if i == 0 && declared && knowledge.State == schemaext.Uninspected {
+		if i == 0 && desired != nil && knowledge.State == schemaext.Uninspected {
 			continue
 		}
 		if !coverage.SelectKinds([]schemaext.Kind{DeleteColumnsKind}).IsZero() && (knowledge.State == schemaext.Uninspected || knowledge.State == schemaext.Unrepresentable) {

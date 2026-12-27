@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/internal/pgdefaultacl"
 	"ptah.run/internal/pgprivilege"
@@ -48,8 +49,9 @@ type delta struct {
 // calculate compares grants and built-in revocations after source knowledge
 // establishes the inputs. Removal authority comes from a declared grantor or
 // identity, or an explicit revoke. A grantee never supplies that authority.
-func calculate(desired []declaration, database []observedRow, roles []string, semantics identifier.Semantics, implicitRemovals bool) delta {
+func calculate(desired []declaration, database []observedRow, roles []string, semantics identifier.Semantics, knowledge schemaext.Knowledge) delta {
 	diff := new(delta)
+	implicitRemovals := !unknown(knowledge)
 
 	declared, declaredObjects := declaredRights(desired, semantics)
 

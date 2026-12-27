@@ -200,7 +200,7 @@ func unsupportedKeyClause(ddl string) string {
 
 func collatedConstraintKey(part string) bool {
 	scanner := ddlScanner{text: part}
-	if !scanner.keyword("UNIQUE") && !(scanner.keyword("PRIMARY") && scanner.keyword("KEY")) {
+	if !scanner.keyword("UNIQUE") && (!scanner.keyword("PRIMARY") || !scanner.keyword("KEY")) {
 		return false
 	}
 	return indexKeyword(balancedParenthesized(part[scanner.pos:]), "COLLATE") >= 0
@@ -1740,7 +1740,7 @@ func indexKeyword(value, keyword string) int {
 
 // findDDLKeywords finds consecutive, unquoted words outside parentheses,
 // returning offsets in the original SQL. Comments can separate the words.
-func findDDLKeywords(value string, first string, rest ...string) (start, end int) {
+func findDDLKeywords(value, first string, rest ...string) (start, end int) {
 	for i, depth := 0, 0; i < len(value); {
 		if next := skipQuotedOrComment(value, i); next != i {
 			i = next
@@ -1754,7 +1754,9 @@ func findDDLKeywords(value string, first string, rest ...string) (start, end int
 		default:
 			if isDDLIdentifierByte(value[i]) {
 				word := i
-				for i++; i < len(value) && isDDLIdentifierByte(value[i]); i++ {
+				i++
+				for i < len(value) && isDDLIdentifierByte(value[i]) {
+					i++
 				}
 				if depth == 0 && len(value[word:i]) == len(first) && strings.EqualFold(value[word:i], first) {
 					scanner := ddlScanner{text: value, pos: i}

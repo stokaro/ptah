@@ -59,9 +59,13 @@ func LoadCollection(opts LoadOptions) ([]Config, error) {
 		ptahSource = explicitPtahConfig
 	}
 
-	ptah, err := loadPtahFile(ptahPath, opts.EnvName, ptahSource, true)
+	ptah, err := loadPtahFile(ptahPath, opts.EnvName, ptahSource, allowUnmatchedPtahEnv)
 	if err != nil {
 		return nil, err
+	}
+	atlasSource := discoveredAtlasConfig
+	if opts.AtlasPath != "" {
+		atlasSource = explicitAtlasConfig
 	}
 	atlas, err := loadAtlasFileCollection(atlasPath, AtlasLoadOptions{
 		Context:           opts.Context,
@@ -69,7 +73,7 @@ func LoadCollection(opts LoadOptions) ([]Config, error) {
 		Vars:              opts.AtlasVars,
 		Verb:              opts.Verb,
 		AllowUnmatchedEnv: true,
-	}, opts.AtlasPath != "")
+	}, atlasSource)
 	if err != nil {
 		return nil, err
 	}

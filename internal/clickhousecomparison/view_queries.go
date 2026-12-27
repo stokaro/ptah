@@ -2,6 +2,7 @@ package clickhousecomparison
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"ptah.run/core/platform"
@@ -52,7 +53,7 @@ func sameViewTokens(declared, held []lexer.Token) bool {
 	}
 	for i, actual := range held {
 		wanted := declared[i]
-		if wanted != actual && !(wanted.Type == lexer.TokenString && redactedLiteral(actual)) {
+		if wanted != actual && (wanted.Type != lexer.TokenString || !redactedLiteral(actual)) {
 			return false
 		}
 	}
@@ -62,12 +63,7 @@ func sameViewTokens(declared, held []lexer.Token) bool {
 // HasRedactedLiteral recognizes the placeholder ClickHouse returns for a
 // literal it withholds from SHOW and SELECT over system tables.
 func HasRedactedLiteral(body string) bool {
-	for _, token := range sqlreach.SignificantTokens(body, true, platform.ClickHouse) {
-		if redactedLiteral(token) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(sqlreach.SignificantTokens(body, true, platform.ClickHouse), redactedLiteral)
 }
 
 func redactedLiteral(token lexer.Token) bool {

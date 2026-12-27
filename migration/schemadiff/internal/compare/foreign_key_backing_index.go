@@ -57,7 +57,7 @@ func ForeignKeyBackingIndexesLeaving(
 			ref := difftypes.IndexRef{Name: backing.Name, TableName: backing.QualifiedTableName()}
 			identity := indexscope.IdentityKeyWithSemantics(semantics, ref)
 			_, isDeclared := declared[identity]
-			if isDeclared || tableLeaves(diff, ref.TableName, semantics) || addedForeignKeyUses(diff, backing, semantics, described.IndexNaming.DescendingCovers) ||
+			if isDeclared || tableLeaves(diff, ref.TableName, semantics) || addedForeignKeyUses(diff, backing, semantics, described.IndexNaming) ||
 				columnsLeave(diff, backing, semantics) ||
 				slices.ContainsFunc(diff.IndexesRemoved, func(other difftypes.IndexRef) bool {
 					return indexscope.IdentityKeyWithSemantics(semantics, other) == identity
@@ -123,7 +123,7 @@ func ForeignKeyBackingIndexesTakenOver(
 			ref := difftypes.IndexRef{Name: backing.Name, TableName: backing.QualifiedTableName()}
 			identity := indexscope.IdentityKeyWithSemantics(semantics, ref)
 			_, isDeclared := declared[identity]
-			if isDeclared || takenOver[identity] || (keyLeaves && !removedIndexes[identity]) || addedForeignKeyShares(diff, backing, semantics, described.IndexNaming.DescendingCovers) {
+			if isDeclared || takenOver[identity] || (keyLeaves && !removedIndexes[identity]) || addedForeignKeyShares(diff, backing, semantics, described.IndexNaming) {
 				continue
 			}
 			if !removedIndexes[identity] {
@@ -214,7 +214,7 @@ func indexServes(index schemamodel.Index, columns []string, described descriptor
 	}
 	for position, column := range columns {
 		part := index.Parts[position]
-		if mysqlindex.ForeignKeyColumn(part.Name, part.Expr, part.Prefix, part.Desc, described.IndexNaming.DescendingCovers) != column {
+		if mysqlindex.ForeignKeyColumn(catalog.IndexPart{Name: part.Name, Expr: part.Expr, Prefix: part.Prefix, Desc: part.Desc}, described.IndexNaming) != column {
 			return false
 		}
 	}
@@ -224,8 +224,8 @@ func indexServes(index schemamodel.Index, columns []string, described descriptor
 // addedForeignKeyShares reports whether a foreign key the plan adds is over the leading
 // columns of index, or over columns index leads. The server stands the first on index,
 // and builds the second an index of its own that takes the place of one it built.
-func addedForeignKeyShares(diff *difftypes.SchemaDiff, index catalog.Index, semantics identifier.Semantics, descendingCovers bool) bool {
-	parts, known := mysqlindex.ForeignKeyColumns(index, descendingCovers)
+func addedForeignKeyShares(diff *difftypes.SchemaDiff, index catalog.Index, semantics identifier.Semantics, naming descriptor.IndexNaming) bool {
+	parts, known := mysqlindex.ForeignKeyColumns(index, naming)
 	if !known {
 		return false
 	}
@@ -296,7 +296,7 @@ func ForeignKeyIndexesStaying(database *catalog.Database, diff *difftypes.Schema
 			tableLeaves(diff, key.QualifiedTableName(), semantics) {
 			continue
 		}
-		under := indexesUnder(database, key, semantics, described.IndexNaming.DescendingCovers)
+		under := indexesUnder(database, key, semantics, described.IndexNaming)
 		if len(under) == 0 || !allOf(under, leaves) || planAddsIndexUnder(diff, key, described, semantics) {
 			continue
 		}
@@ -373,11 +373,11 @@ func liveIndexes(database *catalog.Database) []catalog.Index {
 }
 
 // indexesUnder returns the indexes of key's table that begin with key's columns.
-func indexesUnder(database *catalog.Database, key catalog.Constraint, semantics identifier.Semantics, descendingCovers bool) []catalog.Index {
+func indexesUnder(database *catalog.Database, key catalog.Constraint, semantics identifier.Semantics, naming descriptor.IndexNaming) []catalog.Index {
 	table := semantics.QualifiedTableIdentityKey(key.QualifiedTableName())
 	var indexes []catalog.Index
 	for _, index := range liveIndexes(database) {
-		if semantics.QualifiedTableIdentityKey(index.QualifiedTableName()) == table && startsWith(index, key.ColumnNamesOrDefault(), descendingCovers) {
+		if semantics.QualifiedTableIdentityKey(index.QualifiedTableName()) == table && startsWith(index, key.ColumnNamesOrDefault(), naming) {
 			indexes = append(indexes, index)
 		}
 	}
@@ -432,8 +432,8 @@ func keptKeyIndexName(database *catalog.Database, key catalog.Constraint, descri
 
 // startsWith reports whether columns lead index, so a foreign key over them can
 // stand on it.
-func startsWith(index catalog.Index, columns []string, descendingCovers bool) bool {
-	parts, known := mysqlindex.ForeignKeyColumns(index, descendingCovers)
+func startsWith(index catalog.Index, columns []string, naming descriptor.IndexNaming) bool {
+	parts, known := mysqlindex.ForeignKeyColumns(index, naming)
 	return known && len(columns) > 0 && len(columns) <= len(parts) && slices.Equal(parts[:len(columns)], columns)
 }
 
@@ -465,7 +465,7 @@ func ForeignKeysTakingOverIndexes(database *catalog.Database, diff *difftypes.Sc
 			unique := removedUniques[constraintIdentity(ref.TableName, ref.Name, semantics)]
 			if _, handled := taken[ref]; handled || replaced.Contains(ref) || (!unique && !removed.Contains(ref)) ||
 				semantics.QualifiedTableIdentityKey(key.TableName) != semantics.QualifiedTableIdentityKey(ref.TableName) ||
-				!startsWith(index, key.Columns, described.IndexNaming.DescendingCovers) {
+				!startsWith(index, key.Columns, described.IndexNaming) {
 				continue
 			}
 			key.Replaces = append(key.Replaces, ref)
@@ -505,11 +505,11 @@ func tableLeaves(diff *difftypes.SchemaDiff, table string, semantics identifier.
 // addedForeignKeyUses reports whether a foreign key the plan adds starts with the
 // columns of index. The server builds it on that index rather than a new one, so the
 // index's drop would answer that a foreign key needs it.
-func addedForeignKeyUses(diff *difftypes.SchemaDiff, index catalog.Index, semantics identifier.Semantics, descendingCovers bool) bool {
+func addedForeignKeyUses(diff *difftypes.SchemaDiff, index catalog.Index, semantics identifier.Semantics, naming descriptor.IndexNaming) bool {
 	return slices.ContainsFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
 		return strings.EqualFold(add.Type, "FOREIGN KEY") &&
 			semantics.QualifiedTableIdentityKey(add.TableName) == semantics.QualifiedTableIdentityKey(index.QualifiedTableName()) &&
-			startsWith(index, add.Columns, descendingCovers)
+			startsWith(index, add.Columns, naming)
 	})
 }
 

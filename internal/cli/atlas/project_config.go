@@ -1700,16 +1700,16 @@ func atlasProjectSourceURLs(flag string, urls []string) map[string][]string {
 // [ptah.run/internal/atlassource.ClassifySet] -- where every other verb
 // picks the scope up -- is not on their path. The caller decides provenance by
 // where it calls this, exactly as it does for [atlasProjectSourceURLs].
-func atlasProjectSchemaFileSources(cfg projectconfig.Config, urls []string, fromProject bool) []schemafile.Source {
+func atlasProjectSchemaFileSources(cfg projectconfig.Config, urls []string, scope func(string) (map[string]string, bool)) []schemafile.Source {
 	projectVars := cfg.SchemaVariables()
-	if !fromProject && len(projectVars) == 0 {
+	if scope == nil && len(projectVars) == 0 {
 		return nil
 	}
 	sources := make([]schemafile.Source, 0, len(urls))
 	for _, rawURL := range urls {
 		source := schemafile.Source{URL: rawURL, ProjectVars: projectVars}
-		if fromProject {
-			source.VarValues, source.VarsScoped = cfg.SchemaSourceVars(rawURL)
+		if scope != nil {
+			source.VarValues, source.VarsScoped = scope(rawURL)
 		}
 		sources = append(sources, source)
 	}

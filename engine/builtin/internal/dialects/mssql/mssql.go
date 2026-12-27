@@ -178,19 +178,24 @@ func namedTableKey(table *ast.CreateTableNode, constraint *ast.ConstraintNode) *
 // does, except the primary key of a table whose key name the server chose
 // ([ast.CreateTableNode.PrimaryKeyServerNamed]), which is written with no name.
 func renderCreatedColumn(table *ast.CreateTableNode, column *ast.ColumnNode) (string, error) {
-	storedKey := column != nil && column.GeneratedExpression != "" &&
-		slices.ContainsFunc(table.Constraints, func(constraint *ast.ConstraintNode) bool {
-			return constraint != nil && constraint.Type == ast.PrimaryKeyConstraint && slices.Contains(constraint.Columns, column.Name)
+	var tableKeyColumns []string
+	if column != nil && column.GeneratedExpression != "" {
+		key := slices.IndexFunc(table.Constraints, func(constraint *ast.ConstraintNode) bool {
+			return constraint != nil && constraint.Type == ast.PrimaryKeyConstraint
 		})
-	if table.PrimaryKeyServerNamed {
-		return renderColumn(column, storedKey)
+		if key >= 0 {
+			tableKeyColumns = table.Constraints[key].Columns
+		}
 	}
-	return renderColumnOf(table.Name, column, storedKey)
+	if table.PrimaryKeyServerNamed {
+		return renderColumn(column, tableKeyColumns)
+	}
+	return renderColumnOf(table.Name, column, tableKeyColumns)
 }
 
 // renderColumnOf writes a column of a table, with the name of the primary key it declares.
-func renderColumnOf(table string, column *ast.ColumnNode, storedKey bool) (string, error) {
-	line, err := renderColumn(column, storedKey)
+func renderColumnOf(table string, column *ast.ColumnNode, tableKeyColumns []string) (string, error) {
+	line, err := renderColumn(column, tableKeyColumns)
 	if err != nil || column == nil || !column.Primary {
 		return line, err
 	}
@@ -319,7 +324,7 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 	for _, operation := range node.Operations {
 		switch op := operation.(type) {
 		case *ast.AddColumnOperation:
-			line, err := renderColumnOf(node.Name, op.Column, false)
+			line, err := renderColumnOf(node.Name, op.Column, nil)
 			if err != nil {
 				return fmt.Errorf("render added column %s: %w", op.Column.Name, err)
 			}
@@ -1444,7 +1449,7 @@ func (r *Renderer) notSupported(feature, name string) {
 	r.sink.Record(renderdiag.Omission{Reason: renderdiag.ReasonUnsupported, Commented: true, Kind: feature, Name: name})
 }
 
-func renderColumn(column *ast.ColumnNode, storedKey bool) (string, error) {
+func renderColumn(column *ast.ColumnNode, tableKeyColumns []string) (string, error) {
 	if column == nil {
 		return "", fmt.Errorf("nil column")
 	}
@@ -1452,7 +1457,7 @@ func renderColumn(column *ast.ColumnNode, storedKey bool) (string, error) {
 		return "", err
 	}
 	if column.GeneratedExpression != "" {
-		return renderGeneratedColumn(column, storedKey)
+		return renderGeneratedColumn(column, tableKeyColumns)
 	}
 	parts := []string{"  " + escapeIdentifier(column.Name), columnTypeFor(column)}
 	collate, err := collateClause(column)
@@ -1656,12 +1661,12 @@ func renderIdentity(column *ast.ColumnNode) string {
 //
 // Any other kind is refused: SQL Server has no clause for it, and writing the
 // column either way would build another column than the one declared.
-func renderGeneratedColumn(column *ast.ColumnNode, storedKey bool) (string, error) {
+func renderGeneratedColumn(column *ast.ColumnNode, tableKeyColumns []string) (string, error) {
 	parts := []string{"  " + escapeIdentifier(column.Name), "AS (" + column.GeneratedExpression + ")"}
 	switch strings.ToUpper(strings.TrimSpace(column.GeneratedKind)) {
 	case "", "STORED", "PERSISTED":
 		parts = append(parts, "PERSISTED")
-		if (column.Primary || storedKey) && !column.Nullable {
+		if !column.Nullable && (column.Primary || slices.Contains(tableKeyColumns, column.Name)) {
 			parts = append(parts, "NOT NULL")
 		}
 	case "VIRTUAL":

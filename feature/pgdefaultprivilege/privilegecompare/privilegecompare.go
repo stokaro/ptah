@@ -114,7 +114,7 @@ func comparePair(p pair, roles []string, request schemaext.ObjectComparisonReque
 			observed = append(observed, observedRow{entry: privilegeEntry(p.identity, pgdefaultprivilege.Grant{Privilege: revoked}), Revoked: true})
 		}
 	}
-	difference := calculate(desired, observed, roles, request.Identifiers, implicitRemovals)
+	difference := calculate(desired, observed, roles, request.Identifiers, desiredKnowledge)
 	before := p.observed.Copy()
 	if before == nil {
 		before = &pgdefaultprivilege.Observed{}

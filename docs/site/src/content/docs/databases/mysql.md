@@ -2485,11 +2485,13 @@ routine back the same way. It drops the routine the up file created, creates it
 again with the body, the `SQL SECURITY` mode, the deterministic flag, the data
 access (`NO SQL`, `CONTAINS SQL`, `READS SQL DATA` or `MODIFIES SQL DATA`), the
 `COMMENT` and the `sql_mode` the database it was planned against held, under
-the name the schema gives it, and grants the same rows of `mysql.procs_priv` again. A parameter or a result
-in another character set or collation than the database's is written with its
-`CHARSET` and `COLLATE`, and a parameter name that needs quoting, such as a
-reserved word, is written between backquotes. Routine comparison uses the
-connected database's character set defaults and recognizes the server's
+the name the schema gives it, and grants the same rows of `mysql.procs_priv` again.
+
+A parameter or result with its own character set or collation is written with
+`CHARSET` and `COLLATE`. A parameter name that needs quoting, such as a reserved
+word, is written between backquotes.
+
+Routine comparison uses the connected database's character set defaults and recognizes the server's
 spellings for type aliases, decimal scale, and character, bit and binary
 lengths. A dump's explicit default `CHARSET` therefore compares equal to an
 omitted clause. Precision, collation changes and spaces inside enum members

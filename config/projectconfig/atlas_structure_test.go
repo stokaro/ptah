@@ -592,7 +592,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
   }
 }
 `,
-			ignored: []string{},
+			ignored: make([]string, 0),
 		},
 		{
 			name: "diff skip bool given null",
@@ -605,7 +605,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
   }
 }
 `,
-			ignored: []string{},
+			ignored: make([]string, 0),
 		},
 		{
 			name: "diff skip nonsense name given an object",
@@ -629,7 +629,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
   }
 }
 `,
-			ignored: []string{},
+			ignored: make([]string, 0),
 		},
 		{
 			name: "lint review given null",
@@ -640,7 +640,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
   }
 }
 `,
-			ignored: []string{},
+			ignored: make([]string, 0),
 		},
 		{
 			name: "lint nonsense name given an object",
@@ -748,7 +748,7 @@ env "local" {
   }
 }
 `,
-			ignored: []string{},
+			ignored: make([]string, 0),
 		},
 		// `diff { skip { drop_column } }` and `drop_index` are DECODED, which
 		// is why the rows above ask about `add_column` instead: a name Ptah's
@@ -782,7 +782,7 @@ env "local" {
   baseline = [1, 2]
 }
 `,
-			ignored: []string{},
+			ignored: make([]string, 0),
 		},
 		{
 			name: "baseline in the lint scope",
@@ -835,7 +835,7 @@ env "local" {
   }
 }
 `,
-			ignored: []string{},
+			ignored: make([]string, 0),
 		},
 		{
 			name: "env migration exclude given null",
@@ -847,7 +847,7 @@ env "local" {
   }
 }
 `,
-			ignored: []string{},
+			ignored: make([]string, 0),
 		},
 		{
 			name: "exclude outside the migration scope",

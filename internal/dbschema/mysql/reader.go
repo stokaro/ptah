@@ -797,7 +797,7 @@ func (r *Reader) readColumnsByTable(
 		if err != nil {
 			return nil, err
 		}
-		unread = append(unread, protectedColumnAttributes(tableName, col.Name, extra.String, srsID.Valid)...)
+		unread = append(unread, protectedColumnAttributes(tableName, col.Name, extra.String, srsID)...)
 		if col.ColumnType != "" {
 			col.DataType = col.ColumnType
 		}

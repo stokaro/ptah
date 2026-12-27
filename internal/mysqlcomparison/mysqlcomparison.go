@@ -39,9 +39,9 @@ func Rules(dialect string) schemacomparison.Rules {
 // platform.Lookup each time costs more than building them.
 var foreignKeyIndexes = descriptortable.New(func(described descriptor.Dialect) ForeignKeyIndexes {
 	return ForeignKeyIndexes{
-		numbersKeys:      described.ForeignKeyNaming == descriptor.ForeignKeyNamingTableNumbered,
-		nameRules:        described.ForeignKeyNameRules,
-		descendingCovers: described.IndexNaming.DescendingCovers,
+		numbersKeys: described.ForeignKeyNaming == descriptor.ForeignKeyNamingTableNumbered,
+		nameRules:   described.ForeignKeyNameRules,
+		indexNaming: described.IndexNaming,
 	}
 })
 
@@ -195,9 +195,9 @@ type ForeignKeyIndexes struct {
 	// nameRules is the descriptor's ForeignKeyNameRules: which other names
 	// the server gives a key written without one.
 	nameRules descriptor.ForeignKeyNameRules
-	// descendingCovers is the descriptor's IndexNaming.DescendingCovers: an
+	// indexNaming supplies the dialect's DescendingCovers property: an
 	// index whose leading parts descend can still back a key.
-	descendingCovers bool
+	indexNaming descriptor.IndexNaming
 }
 
 // BackingIndexes returns the index the server built for key, where it built
@@ -362,7 +362,7 @@ func (f ForeignKeyIndexes) indexCoversForeignKey(
 	columns []string,
 	semantics identifier.Semantics,
 ) bool {
-	return indexBacksForeignKey(index, table, columns, semantics, f.descendingCovers)
+	return indexBacksForeignKey(index, table, columns, semantics, f.indexNaming)
 }
 
 // indexBacksForeignKey reports whether one index could serve a foreign key on
@@ -372,12 +372,12 @@ func indexBacksForeignKey(
 	table string,
 	columns []string,
 	semantics identifier.Semantics,
-	descendingCovers bool,
+	indexNaming descriptor.IndexNaming,
 ) bool {
 	if !strings.EqualFold(strings.TrimSpace(index.QualifiedTableName()), strings.TrimSpace(table)) {
 		return false
 	}
-	parts, known := mysqlindex.ForeignKeyColumns(index, descendingCovers)
+	parts, known := mysqlindex.ForeignKeyColumns(index, indexNaming)
 	if !known || len(parts) < len(columns) {
 		return false
 	}

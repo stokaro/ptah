@@ -146,13 +146,15 @@ func resolveAtlasSchemaPlanTransitionConfig(
 			"%s does not support atlas.hcl %s desired state yet; pass --to explicitly", verb, expanded)
 	}
 	fromProject := loaded && !cmd.Flags().Changed("to") && len(projectCfg.SchemaSources) > 0
+	var scope func(string) (map[string]string, bool)
 	if fromProject {
 		in.toURLs, err = atlasProjectConfigSchemaURLs(cmd, in.toURLs)
 		if err != nil {
 			return in, policy, fmt.Errorf("atlas.hcl schema.src: %w", err)
 		}
+		scope = projectCfg.SchemaSourceVars
 	}
-	in.toSources = atlasProjectSchemaFileSources(projectCfg, in.toURLs, fromProject)
+	in.toSources = atlasProjectSchemaFileSources(projectCfg, in.toURLs, scope)
 	return in, policy, nil
 }
 

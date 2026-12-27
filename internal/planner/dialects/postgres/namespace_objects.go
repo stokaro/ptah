@@ -1,6 +1,8 @@
 package postgres
 
 import (
+	"strings"
+
 	"ptah.run/core/ast"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgtype"
@@ -21,7 +23,7 @@ func namespaceCreation(node ast.Node) namespaceObject {
 	case *ast.IndexNode:
 		return namespaceObject{space: "relation", kind: "index", name: indexNamespaceName(node.Name, node.Table)}
 	case *ast.CreateFunctionNode:
-		return routineNamespace(node.IsProcedure(), node.Name, node.Parameters)
+		return routineNamespace(node.Kind, node.Name, node.Parameters)
 	case *ast.EnumNode:
 		return namespaceObject{space: "type", kind: "enum", name: node.Name}
 	case *ast.ExtensionStatement:
@@ -51,29 +53,29 @@ func namespaceRemoval(node ast.Node) ([]namespaceObject, ast.Node) {
 		for _, name := range node.TableNames() {
 			objects = append(objects, namespaceObject{space: "relation", kind: "table", name: name})
 		}
-		copy := *node
-		copy.Cascade = false
-		return objects, &copy
+		restricted := *node
+		restricted.Cascade = false
+		return objects, &restricted
 	case *ast.DropViewNode:
-		copy := *node
-		copy.Cascade = false
-		return []namespaceObject{{space: "relation", kind: "view", name: node.Name}}, &copy
+		restricted := *node
+		restricted.Cascade = false
+		return []namespaceObject{{space: "relation", kind: "view", name: node.Name}}, &restricted
 	case *ast.DropMaterializedViewNode:
-		copy := *node
-		copy.Cascade = false
-		return []namespaceObject{{space: "relation", kind: "materialized view", name: node.Name}}, &copy
+		restricted := *node
+		restricted.Cascade = false
+		return []namespaceObject{{space: "relation", kind: "materialized view", name: node.Name}}, &restricted
 	case *ast.DropSequenceNode:
-		copy := *node
-		copy.Cascade = false
-		return []namespaceObject{{space: "relation", kind: "sequence", name: tableref.Canonical(node.Schema, node.Name)}}, &copy
+		restricted := *node
+		restricted.Cascade = false
+		return []namespaceObject{{space: "relation", kind: "sequence", name: tableref.Canonical(node.Schema, node.Name)}}, &restricted
 	case *ast.DropIndexNode:
-		copy := *node
-		copy.Cascade = false
-		return []namespaceObject{{space: "relation", kind: "index", name: indexNamespaceName(node.Name, node.Table)}}, &copy
+		restricted := *node
+		restricted.Cascade = false
+		return []namespaceObject{{space: "relation", kind: "index", name: indexNamespaceName(node.Name, node.Table)}}, &restricted
 	case *ast.DropTypeNode:
-		copy := *node
-		copy.Cascade = false
-		return []namespaceObject{{space: "type", kind: "enum", name: node.Name}}, &copy
+		restricted := *node
+		restricted.Cascade = false
+		return []namespaceObject{{space: "type", kind: "enum", name: node.Name}}, &restricted
 	case *ast.DropFunctionNode:
 		return routineNamespaceRemoval(node)
 	case *ast.ExtensionStatement:
@@ -89,28 +91,28 @@ func namespaceTypeRemoval(node *ast.ExtensionStatement) ([]namespaceObject, ast.
 		return nil, nil
 	}
 	kinds := map[schemaext.Kind]string{pgtype.DomainKind: "domain", pgtype.CompositeKind: "composite type", pgtype.RangeKind: "range type"}
-	copy, operation := *node, *drop
+	restricted, operation := *node, *drop
 	operation.Cascade = false
-	copy.Payload = &operation
-	return []namespaceObject{{space: "type", kind: kinds[drop.Target.Kind], name: drop.Target.QualifiedName()}}, &copy
+	restricted.Payload = &operation
+	return []namespaceObject{{space: "type", kind: kinds[drop.Target.Kind], name: drop.Target.QualifiedName()}}, &restricted
 }
 
 func routineNamespaceRemoval(node *ast.DropFunctionNode) ([]namespaceObject, ast.Node) {
 	var objects []namespaceObject
 	for _, target := range node.Targets() {
 		if target.Parameters != nil {
-			objects = append(objects, routineNamespace(node.IsProcedure(), target.Name, *target.Parameters))
+			objects = append(objects, routineNamespace(node.Kind, target.Name, *target.Parameters))
 		}
 	}
-	copy := *node
-	copy.Cascade = false
-	return objects, &copy
+	restricted := *node
+	restricted.Cascade = false
+	return objects, &restricted
 }
 
-func routineNamespace(procedure bool, name, arguments string) namespaceObject {
-	kind := "function"
-	if procedure {
-		kind = "procedure"
+func routineNamespace(kind, name, arguments string) namespaceObject {
+	kind = strings.ToLower(strings.TrimSpace(kind))
+	if kind != "procedure" {
+		kind = "function"
 	}
 	return namespaceObject{space: "routine", kind: kind, name: name, arguments: routineargs.InputTypes(arguments)}
 }

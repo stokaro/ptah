@@ -136,7 +136,7 @@ func comparePersistence(request schemaext.FacetComparisonRequest, owner schemaex
 	if !owner.Desired || !owner.Current || !request.Includes(PersistenceKind, owner.Subject) {
 		return nil, "", nil
 	}
-	if reason := persistenceKnowledgeLimit(request, owner.Subject, desired != nil); reason != "" {
+	if reason := persistenceKnowledgeLimit(request, owner.Subject, desired); reason != "" {
 		return nil, reason, nil
 	}
 	if desired == nil && !describesPersistence(request.Desired.Coverage, owner.Subject) {
@@ -199,10 +199,10 @@ func (PersistenceService) ReverseChanges(ctx context.Context, request schemaext.
 	return completedPersistence(ctx, result)
 }
 
-func persistenceKnowledgeLimit(request schemaext.FacetComparisonRequest, subject objectidentity.ID, declared bool) string {
+func persistenceKnowledgeLimit(request schemaext.FacetComparisonRequest, subject objectidentity.ID, desired *DesiredPersistence) string {
 	for i, coverage := range []schemaext.Coverage{request.Desired.Coverage, request.Current.Coverage} {
 		knowledge := coverage.Lookup(PersistenceKind, subject)
-		if i == 0 && declared && knowledge.State == schemaext.Uninspected {
+		if i == 0 && desired != nil && knowledge.State == schemaext.Uninspected {
 			continue
 		}
 		explicit := !coverage.SelectKinds([]schemaext.Kind{PersistenceKind}).IsZero()

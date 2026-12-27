@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -40,15 +41,15 @@ type columnAttribute struct {
 	table, column, option string
 }
 
-func protectedColumnAttributes(table, column, extra string, hasSRID bool) []columnAttribute {
+func protectedColumnAttributes(table, column, extra string, srid sql.NullInt64) []columnAttribute {
 	var attributes []columnAttribute
-	for _, word := range strings.Fields(extra) {
+	for word := range strings.FieldsSeq(extra) {
 		if strings.EqualFold(word, "INVISIBLE") {
 			attributes = append(attributes, columnAttribute{table: table, column: column, option: "INVISIBLE"})
 			break
 		}
 	}
-	if hasSRID {
+	if srid.Valid {
 		attributes = append(attributes, columnAttribute{table: table, column: column, option: "SRID"})
 	}
 	return attributes

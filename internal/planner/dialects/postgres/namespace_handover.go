@@ -45,7 +45,8 @@ func releaseNamespaceNames(nodes []ast.Node, diff *difftypes.SchemaDiff, dialect
 				continue
 			}
 			if len(objects) != 1 || namesakeHasReader(diff, old, dialect, semantics) || hasNamesakeRevoke(nodes[creation.position:at], old, semantics) {
-				return nil, fmt.Errorf("%w: cannot release %s %s ahead of creating %s %s while the old object has dependent operations; make the change in two migrations", ptaherr.ErrUnsupportedFeature, old.kind, old.name, creation.object.kind, creation.object.name)
+				return nil, fmt.Errorf("%w: cannot release %s %s ahead of creating %s %s while the old object has dependent operations; make the change in two migrations",
+					ptaherr.ErrUnsupportedFeature, old.kind, old.name, creation.object.kind, creation.object.name)
 			}
 			before[creation.position] = append(before[creation.position], restrict)
 			moved[at] = true

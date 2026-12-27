@@ -133,13 +133,20 @@ func LoadAtlasFileCollectionWithOptions(
 	path string,
 	opts AtlasLoadOptions,
 ) ([]Config, error) {
-	return loadAtlasFileCollection(path, opts, false)
+	return loadAtlasFileCollection(path, opts, discoveredAtlasConfig)
 }
+
+type atlasConfigSource uint8
+
+const (
+	discoveredAtlasConfig atlasConfigSource = iota
+	explicitAtlasConfig
+)
 
 func loadAtlasFileCollection(
 	path string,
 	opts AtlasLoadOptions,
-	required bool,
+	source atlasConfigSource,
 ) ([]Config, error) {
 	// A missing atlas.hcl returns an empty collection below without ever
 	// reaching ParseAtlasFSCollectionWithOptions, so the resolve that entry
@@ -154,7 +161,7 @@ func loadAtlasFileCollection(
 		return nil, fmt.Errorf("resolve atlas config path %s: %w", path, err)
 	}
 	root, err := os.OpenRoot(filepath.Dir(absolute))
-	if errors.Is(err, fs.ErrNotExist) && !required {
+	if errors.Is(err, fs.ErrNotExist) && source == discoveredAtlasConfig {
 		return []Config{{}}, nil
 	}
 	if err != nil {
@@ -162,7 +169,7 @@ func loadAtlasFileCollection(
 	}
 	raw, err := fs.ReadFile(root.FS(), filepath.Base(absolute))
 	switch {
-	case errors.Is(err, fs.ErrNotExist) && !required:
+	case errors.Is(err, fs.ErrNotExist) && source == discoveredAtlasConfig:
 		return []Config{{}}, root.Close()
 	case err != nil:
 		return nil, errors.Join(
@@ -646,37 +653,7 @@ func (p atlasParser) parseCollection(body *hclsyntax.Body, opts AtlasLoadOptions
 		return nil, err
 	}
 
-	// CE's tolerance covers unknown ATTRIBUTES as well as blocks -- measured,
-	// and the point stokaro/ptah#1014 left open. Evaluation happens after the
-	// selected data-source dependency graph is available, so a top-level value
-	// can reference data without making every declaration eager.
-	for _, name := range sortedAttributeNames(body.Attributes) {
-		attr := body.Attributes[name]
-		value, diags := attr.Expr.Value(p.ctx)
-		if diags.HasErrors() {
-			return nil, p.evaluationFailed(name, attr, diags)
-		}
-		if err := checkAtlasToleratedValue(atlasTopLevelScope, name, attr, value); err != nil {
-			return nil, err
-		}
-		p.noteIgnored("attribute", name, ignoredConstructPath(atlasTopLevelScope, name), attr.NameRange, value)
-	}
-	// Exporters are top-level and env-independent: an exporter names an output
-	// format, and a format does not change because a different database was
-	// selected. Parsing them into base means every env instance inherits the
-	// same set through Merge (stokaro/ptah#1620).
-	for _, block := range blocks.exporters {
-		if err := p.parseAtlasExporterBlock(block, &base); err != nil {
-			return nil, err
-		}
-	}
-	if err := p.parseSingleAtlasBlock(blocks.globalDiff, &base, p.parseDiff); err != nil {
-		return nil, err
-	}
-	if err := p.parseDialectDiffs(blocks.dialectDiff, &base); err != nil {
-		return nil, err
-	}
-	if err := p.parseSingleAtlasBlock(blocks.globalLint, &base, p.parseLint); err != nil {
+	if err := p.parseAtlasBase(body, blocks, &base); err != nil {
 		return nil, err
 	}
 	// With no matching env, only the file's top-level settings apply.
@@ -713,6 +690,40 @@ func (p atlasParser) parseCollection(body *hclsyntax.Body, opts AtlasLoadOptions
 		configs[i].IgnoredConstructs = slices.Clone(ignored)
 	}
 	return configs, nil
+}
+
+func (p atlasParser) parseAtlasBase(body *hclsyntax.Body, blocks atlasTopBlocks, base *Config) error {
+	// CE's tolerance covers unknown ATTRIBUTES as well as blocks -- measured,
+	// and the point stokaro/ptah#1014 left open. Evaluation happens after the
+	// selected data-source dependency graph is available, so a top-level value
+	// can reference data without making every declaration eager.
+	for _, name := range sortedAttributeNames(body.Attributes) {
+		attr := body.Attributes[name]
+		value, diags := attr.Expr.Value(p.ctx)
+		if diags.HasErrors() {
+			return p.evaluationFailed(name, attr, diags)
+		}
+		if err := checkAtlasToleratedValue(atlasTopLevelScope, name, attr, value); err != nil {
+			return err
+		}
+		p.noteIgnored("attribute", name, ignoredConstructPath(atlasTopLevelScope, name), attr.NameRange, value)
+	}
+	// Exporters are top-level and env-independent: an exporter names an output
+	// format, and a format does not change because a different database was
+	// selected. Parsing them into base means every env instance inherits the
+	// same set through Merge (stokaro/ptah#1620).
+	for _, block := range blocks.exporters {
+		if err := p.parseAtlasExporterBlock(block, base); err != nil {
+			return err
+		}
+	}
+	if err := p.parseSingleAtlasBlock(blocks.globalDiff, base, p.parseDiff); err != nil {
+		return err
+	}
+	if err := p.parseDialectDiffs(blocks.dialectDiff, base); err != nil {
+		return err
+	}
+	return p.parseSingleAtlasBlock(blocks.globalLint, base, p.parseLint)
 }
 
 func mergeAtlasEnv(base, instance Config) Config {

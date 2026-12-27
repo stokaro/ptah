@@ -360,11 +360,11 @@ func commonTableScopes(tokens []lexer.Token, start int, dialect string) map[stri
 			first++
 		}
 		for position := first; position < len(tokens) && isSchemaNameToken(tokens[position]); {
-			close, ok := commonTableDefinition(tokens, position)
+			end, ok := commonTableDefinition(tokens, position)
 			if !ok {
 				break
 			}
-			visible := close + 1
+			visible := end + 1
 			if recursive {
 				visible = first
 			}
@@ -372,11 +372,11 @@ func commonTableScopes(tokens []lexer.Token, start int, dialect string) map[stri
 			if names == nil {
 				names = make(map[string][]tableNameScope)
 			}
-			names[name] = append(names[name], tableNameScope{start: visible, end: queryEnd(tokens, close+1)})
-			if !followedBy(tokens, close, ",") {
+			names[name] = append(names[name], tableNameScope{start: visible, end: queryEnd(tokens, end+1)})
+			if !followedBy(tokens, end, ",") {
 				break
 			}
-			position = close + 2
+			position = end + 2
 		}
 	}
 	return names
@@ -400,8 +400,8 @@ func commonTableDefinition(tokens []lexer.Token, name int) (int, bool) {
 	if next >= len(tokens) || !tokens[next].MatchOperatorValue("(") {
 		return 0, false
 	}
-	close := closingParenthesis(tokens, next)
-	return close, tokens[close].MatchOperatorValue(")")
+	end := closingParenthesis(tokens, next)
+	return end, tokens[end].MatchOperatorValue(")")
 }
 
 func queryEnd(tokens []lexer.Token, start int) int {
