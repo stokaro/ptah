@@ -5547,20 +5547,12 @@ func (r *Reader) readDefaultPrivilegesForSchema(
 // granted privilege, which is the grain aclexplode answers. identity carries
 // the row's grantor, schema and object type.
 //
-// A reserved grantee is left out through [pgreservedrole.Is], the Go spelling of
-// the exclusion every role read renders in SQL, so a default privilege held by
-// a pg_ role is left out of the description exactly as an ordinary grant to it
-// is. The prefix test is a plain one: pgbouncer, pgadmin and pgpool are
-// ordinary user roles and stay. The GRANTOR is not filtered, because the
-// bootstrap superuser is the ordinary grantor of a default privilege --
-// excluding it there would empty this read on a stock server.
+// The description leaves the entries of a reserved grantee out; see
+// [describedDefaults].
 func explodeDefaultPrivileges(identity defaultPrivilegeRow, items []aclitem.Item) []defaultPrivilegeRow {
 	var privileges []defaultPrivilegeRow
 	for _, item := range items {
 		grantee := pgdefaultacl.GranteeName(item)
-		if pgreservedrole.Is(grantee) {
-			continue
-		}
 		for _, privilege := range item.Privileges {
 			entry := identity
 			entry.Grantee = grantee
@@ -5739,8 +5731,32 @@ func (r *Reader) readRoleManagedObjects(ctx context.Context, schema *catalog.Dat
 	if err != nil {
 		return fmt.Errorf("failed to read undescribed default privileges: %w", err)
 	}
-	schema.CreationPrivileges = creationPrivileges(schema.ConnectedRole, slices.Concat(global, defaultPrivileges))
-	return r.recordDefaultPrivilegeObjects(schema, slices.Concat(global, defaultPrivileges), slices.Concat(undescribed, ownerUndescribed))
+	defaults := slices.Concat(global, defaultPrivileges)
+	schema.CreationPrivileges = creationPrivileges(schema.ConnectedRole, creationDefaults(defaults))
+	return r.recordDefaultPrivilegeObjects(schema, describedDefaults(defaults), slices.Concat(undescribed, ownerUndescribed))
+}
+
+// creationDefaults are the rows a plan that creates an object again reads. The
+// read of an enum names every role that may use it, a reserved one among them,
+// and so do the defaults of a new type. The read of a grant leaves such a role
+// out, so of any other object the defaults for it stay out as well: a plan
+// would take them for more than the object had.
+func creationDefaults(rows []defaultPrivilegeRow) []defaultPrivilegeRow {
+	return slices.DeleteFunc(slices.Clone(rows), func(row defaultPrivilegeRow) bool {
+		return row.ObjectType != "TYPES" && pgreservedrole.Is(row.Grantee)
+	})
+}
+
+// describedDefaults are rows without the ones of a reserved grantee, which
+// [pgreservedrole.Is] knows, the Go spelling of the exclusion every role read
+// renders in SQL: a default privilege held by a pg_ role is left out of the
+// description exactly as an ordinary grant to it is. The prefix test is a plain
+// one: pgbouncer, pgadmin and pgpool are ordinary user roles and stay. The
+// GRANTOR is not filtered, because the bootstrap superuser is the ordinary
+// grantor of a default privilege -- excluding it there would empty this read on
+// a stock server.
+func describedDefaults(rows []defaultPrivilegeRow) []defaultPrivilegeRow {
+	return slices.DeleteFunc(slices.Clone(rows), func(row defaultPrivilegeRow) bool { return pgreservedrole.Is(row.Grantee) })
 }
 
 // readGlobalDefaultPrivileges reads what ALTER DEFAULT PRIVILEGES established
@@ -5835,9 +5851,6 @@ func globalDefaultPrivileges(identity defaultPrivilegeRow, deltas []pgdefaultacl
 	var privileges []defaultPrivilegeRow
 	for _, delta := range deltas {
 		grantee := pgdefaultacl.GranteeName(aclitem.Item{Grantee: delta.Grantee})
-		if pgreservedrole.Is(grantee) {
-			continue
-		}
 		entry := identity
 		entry.Grantee = grantee
 		entry.Privilege = delta.Privilege
