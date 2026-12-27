@@ -36,9 +36,9 @@ func TestObjectStorageMigrationsUpE2E(t *testing.T) {
 	reference := s3TestRoot(c, endpoint) + "/app:prod" + s3Query(endpoint)
 	work := c.TempDir()
 
-	migrations := writeMigrationDirectory(c, "CREATE TABLE users (id INTEGER PRIMARY KEY);")
+	migrations := writeNativeMigrationDirectory(c, "CREATE TABLE users (id INTEGER PRIMARY KEY);")
 	pushed, err := runInDir(ctx, work, binaries.ptah, nil,
-		"migrations", "push", reference, "--migrations-dir", migrations, "--dir-format", "ptah")
+		"migrations", "push", reference, "--migrations-dir", migrations, "--dir-format", "ptah", "--verify-sum")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", pushed))
 
 	database := filepath.Join(c.TempDir(), "up.db")
@@ -179,7 +179,7 @@ func TestObjectStorageExplicitDirBackupE2E(t *testing.T) {
 	work := c.TempDir()
 	env := []string{"PTAH_ATLAS_REGISTRY=", "PTAH_ATLAS_REGISTRY_PLAIN_HTTP=1"}
 
-	migrations := writeMigrationDirectory(c, "CREATE TABLE users (id INTEGER PRIMARY KEY);")
+	migrations := writeCompatMigrationDirectory(c, "CREATE TABLE users (id INTEGER PRIMARY KEY);")
 	pushed, err := runInDir(ctx, work, binaries.ptah, nil,
 		"migrations", "push", namespace+"/app:prod", "--migrations-dir", migrations, "--dir-format", "ptah",
 		"--plain-http", "--backup", backupRepository)
