@@ -96,9 +96,8 @@ The SQLite renderer and planner support:
 - Column and constraint changes ALTER TABLE cannot express, through a
   generated table-rebuild plan: create a rebuilt table in its desired shape,
   copy the retained columns, swap it in, and recreate the desired indexes and
-  triggers when their metadata round-trips safely. A trigger belongs to the
-  same table whether it includes the `main` qualifier or uses different ASCII
-  letter case. One rebuild covers column
+  triggers when their metadata round-trips safely. A trigger can name its table
+  `users` as `main.users` or `USERS`. One rebuild covers column
   drops, column type, nullability, collation, default and
   generated-expression changes, a key column that gains or loses `AUTOINCREMENT`, added and removed table
   constraints (including enum-backed `CHECK`
@@ -547,10 +546,8 @@ a plan drops.
 
 ## Rebuild-required changes
 
-Ptah's rebuild planning is intentionally conservative: where it cannot prove
-the rebuild is safe, it reports an explicit rebuild-required error instead of
-emitting unsafe or partial SQL. Changes that still report as rebuild-required
-are:
+Where Ptah cannot prove that a rebuild is safe, it reports a rebuild-required
+error instead of writing unsafe or partial SQL. These changes report it:
 
 - Adding a column, without any other change to the same table, in a shape
   SQLite cannot apply in place — a primary key, unique, or `AUTOINCREMENT`
