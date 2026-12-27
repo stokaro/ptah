@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/config"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/exprkey"
@@ -34,15 +35,15 @@ func TestCompareOracleExpression_NamesTheOneItCannotDecide(t *testing.T) {
 		name     string
 		declared string
 		held     string
-		want     []string
+		want     []difftypes.UndecidedExpression
 	}{
-		{name: "another expression", declared: "price * qty * 2", held: `"PRICE"*"QTY"`, want: []string{"generated column items.total"}},
+		{name: "another expression", declared: "price * qty * 2", held: `"PRICE"*"QTY"`, want: []difftypes.UndecidedExpression{{Name: "items.total"}}},
 		{name: "parentheses the server adds", declared: "CASE WHEN qty > 0 AND qty < 10 THEN 1 ELSE 0 END",
 			held: `CASE  WHEN ("QTY">0 AND "QTY"<10) THEN 1 ELSE 0 END`},
 		{name: "a construct the server writes in other words", declared: "CASE WHEN qty BETWEEN 1 AND 9 THEN 1 ELSE 0 END",
-			held: `CASE  WHEN ("QTY">=1 AND "QTY"<=9) THEN 1 ELSE 0 END`, want: []string{"generated column items.total"}},
-		{name: "a literal in another case", declared: "price || 'eur'", held: `"PRICE"||'EUR'`, want: []string{"generated column items.total"}},
-		{name: "a name in lower case", declared: `"price" * qty`, held: `"PRICE"*"QTY"`, want: []string{"generated column items.total"}},
+			held: `CASE  WHEN ("QTY">=1 AND "QTY"<=9) THEN 1 ELSE 0 END`, want: []difftypes.UndecidedExpression{{Name: "items.total"}}},
+		{name: "a literal in another case", declared: "price || 'eur'", held: `"PRICE"||'EUR'`, want: []difftypes.UndecidedExpression{{Name: "items.total"}}},
+		{name: "a name in lower case", declared: `"price" * qty`, held: `"PRICE"*"QTY"`, want: []difftypes.UndecidedExpression{{Name: "items.total"}}},
 		{name: "the stored spelling of names", declared: "price * qty", held: `"PRICE"*"QTY"`},
 		{name: "a call", declared: "(round(Price / 3, 2))", held: `ROUND("PRICE"/3,2)`},
 		{name: "a comment and a line break", declared: "price /* net */\n  * qty", held: `"PRICE"*"QTY"`},
@@ -69,11 +70,11 @@ func TestCompareOracleExpression_ADevAnswerDecides(t *testing.T) {
 		name        string
 		answer      config.GeneratedExpression
 		wantChanged bool
-		want        []string
+		want        []difftypes.UndecidedExpression
 	}{
 		{name: "the same expression", answer: config.GeneratedExpression{Expression: `"PRICE"*"QTY"`, Resolved: true}},
 		{name: "another expression", answer: config.GeneratedExpression{Expression: `"PRICE"*"QTY"*2`, Resolved: true}, wantChanged: true},
-		{name: "a declaration the server refused", want: []string{"generated column items.total"}},
+		{name: "a declaration the server refused", want: []difftypes.UndecidedExpression{{Name: "items.total"}}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -116,7 +117,7 @@ func TestCompareOracleIndex_PlansWhatTheTextsProve(t *testing.T) {
 		name          string
 		declared      schemamodel.Index
 		wantReplaced  int
-		wantUndecided []string
+		wantUndecided []difftypes.UndecidedExpression
 	}{
 		{name: "the held index", declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Expr: "UPPER(name)"}, {Name: "id", Desc: true}}}},
 		{name: "unique", declared: schemamodel.Index{Unique: true, Parts: []schemamodel.IndexPart{{Expr: "UPPER(name)"}, {Name: "id", Desc: true}}}, wantReplaced: 1},
@@ -125,7 +126,7 @@ func TestCompareOracleIndex_PlansWhatTheTextsProve(t *testing.T) {
 		{
 			name:          "a text the server may have rewritten",
 			declared:      schemamodel.Index{Parts: []schemamodel.IndexPart{{Expr: "UPPER(name || '')"}, {Name: "id", Desc: true}}},
-			wantUndecided: []string{"index IX on ITEMS"},
+			wantUndecided: []difftypes.UndecidedExpression{{Index: true, Name: "IX on ITEMS"}},
 		},
 	}
 	for _, test := range tests {

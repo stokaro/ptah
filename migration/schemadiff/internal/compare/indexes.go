@@ -654,13 +654,14 @@ func appendIndexDifferences(
 			appendKeptIndexCommentChange(diff, comparison, databaseEntry.ref, generatedEntry.index.Comment, databaseEntry.index.Comment)
 		}
 		if exists && indexExpressionUndecided(generatedEntry.index, databaseEntry.index, comparison.dialect) {
-			diff.UndecidedExpressions = append(diff.UndecidedExpressions, "index "+databaseEntry.ref.Name+" on "+databaseEntry.ref.TableName)
+			diff.UndecidedExpressions = append(diff.UndecidedExpressions,
+				difftypes.UndecidedExpression{Index: true, Name: databaseEntry.ref.Name + " on " + databaseEntry.ref.TableName})
 		}
 	}
 	slices.SortFunc(diff.InvalidIndexesReplaced, func(a, b difftypes.IndexRef) int {
 		return cmp.Or(strings.Compare(a.TableName, b.TableName), strings.Compare(a.Name, b.Name))
 	})
-	slices.Sort(diff.UndecidedExpressions)
+	sortUndecidedExpressions(diff.UndecidedExpressions)
 	slices.SortFunc(diff.IndexVisibilityChanged, func(a, b difftypes.IndexVisibilityChange) int {
 		return cmp.Or(strings.Compare(a.TableName, b.TableName), strings.Compare(a.Name, b.Name))
 	})

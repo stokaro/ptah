@@ -684,8 +684,13 @@ Oracle stores a rewrite of it, as it does for a [virtual column](#virtual-column
 Ptah plans a new index where the two texts prove another expression: another
 column, function, operator or value. Where they prove nothing, as for
 `CASE WHEN status IN (1, 2) THEN id END`, it plans nothing and names the index as
-one with an expression it could not compare. To settle it, declare the
-expression as `ptah schema inspect` prints it.
+one with an expression it could not compare. Such an index does not make
+`schema compare --exit-code` exit 1. To settle it, declare the expression as
+`ptah schema inspect` prints it.
+
+Oracle lists some keys by another name than the statement gave them. An index
+over the expression of a virtual column is listed by that column, so
+`ptah schema inspect` prints the column. Ptah reads both spellings as one key.
 
 ## Column names of a view
 

@@ -779,6 +779,23 @@ func (d OwnerPrivilegeDeviation) Note() string {
 		strings.ToLower(d.ObjectType), d.Object, d.Owner, strings.Join(d.Missing, ", "))
 }
 
+// UndecidedExpression names one object of [SchemaDiff.UndecidedExpressions].
+type UndecidedExpression struct {
+	// Index reports an index. The object is a generated column otherwise.
+	Index bool
+	// Name is the object as a report names it: `items.total` for a column, and
+	// `IX_TOTAL on ITEMS` for an index.
+	Name string
+}
+
+// String is the object with its kind, such as "generated column items.total".
+func (e UndecidedExpression) String() string {
+	if e.Index {
+		return "index " + e.Name
+	}
+	return "generated column " + e.Name
+}
+
 // SchemaDiff represents comprehensive differences between two database schemas.
 //
 // This structure captures all types of schema changes that can occur between a target
@@ -859,14 +876,13 @@ type SchemaDiff struct {
 	// beside its result. Like UnmanagedFeatures it is not on the wire.
 	UnvalidatedTarget string `json:"-"`
 	// UndecidedExpressions names, in order, the generated columns and the
-	// indexes whose expression the comparison could not decide, such as
-	// "generated column items.total" and "index IX_TOTAL on ITEMS": the
-	// target stores its own spelling of an expression, as Oracle does, and no
-	// server said how it spells the declared one. Each may hold another
-	// expression than the declaration states. They are diagnostics, not
-	// changes: Ptah plans nothing for them, and a report names them beside
-	// its result. Like UnmanagedFeatures it is not on the wire.
-	UndecidedExpressions []string `json:"-"`
+	// indexes whose expression the comparison could not decide: the target
+	// stores its own spelling of an expression, as Oracle does, and no server
+	// said how it spells the declared one. Each may hold another expression
+	// than the declaration states. They are diagnostics, not changes: Ptah
+	// plans nothing for them, and a report names them beside its result. Like
+	// UnmanagedFeatures it is not on the wire.
+	UndecidedExpressions []UndecidedExpression `json:"-"`
 	// IdentifierSemantics records live catalog identifier rules used to produce
 	// this diff. It is absent for dialect-only comparisons, whose planners use
 	// conservative offline defaults.

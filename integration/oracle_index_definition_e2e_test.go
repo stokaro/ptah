@@ -14,7 +14,8 @@ import (
 	"ptah.run/internal/clirun"
 )
 
-const indexedOracleTable = "CREATE TABLE t (id NUMBER(10) PRIMARY KEY, a NUMBER(10), b VARCHAR2(20), d DATE);\n"
+const indexedOracleTable = "CREATE TABLE t (id NUMBER(10) PRIMARY KEY, a NUMBER(10), b VARCHAR2(20), d DATE, tz TIMESTAMP WITH TIME ZONE, " +
+	"total NUMBER GENERATED ALWAYS AS (a * id) VIRTUAL);\n"
 
 // TestSchemaApplyOracleIndexDefinitionChangeE2E changes an index and keeps its
 // name. Oracle changes no key, direction or uniqueness of an index in place,
@@ -53,8 +54,12 @@ func TestSchemaApplyOracleIndexDefinitionChangeE2E(t *testing.T) {
 
 // TestSchemaCompareOracleUnchangedIndexE2E compares a schema with the indexes
 // Oracle holds for its own statements. The server stores each expression in
-// its own words. None is planned as a change: where the two texts do not settle
-// it, the command names the index instead.
+// its own words, and it lists some keys by another name than the declaration:
+// one over a TIMESTAMP WITH TIME ZONE column by a hidden column, one over the
+// expression of a virtual column by that column, and one over the expression of
+// an extended statistic by the statistic. None is planned as a change: where the
+// two texts do not settle it, the command names the index and --exit-code does
+// not count it.
 func TestSchemaCompareOracleUnchangedIndexE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
@@ -66,9 +71,20 @@ func TestSchemaCompareOracleUnchangedIndexE2E(t *testing.T) {
 		"CREATE INDEX i5 ON t ((a + id) - 1)",
 		"CREATE INDEX i6 ON t (NVL(a, -1) DESC, id)",
 		"CREATE UNIQUE INDEX i7 ON t (CASE WHEN a > 0 AND a < 9 THEN id END)",
+		"CREATE INDEX i9 ON t (tz)",
+		"CREATE INDEX i10 ON t (tz DESC, a)",
+		"CREATE INDEX i11 ON t (b, 1)",
+		"CREATE INDEX i12 ON t (b, 0, a)",
+		"CREATE INDEX i13 ON t (id, -1.50)",
+		"CREATE INDEX i14 ON t (a * id)",
+		"CREATE INDEX i15 ON t (LOWER(b))",
 	}
 	open := "CREATE INDEX i8 ON t (CASE WHEN a IN (1, 2) THEN id END)"
-	runOracleStatements(c, account, append([]string{strings.TrimSuffix(indexedOracleTable, ";\n"), open}, settled...))
+	runOracleStatements(c, account, append([]string{
+		strings.TrimSuffix(indexedOracleTable, ";\n"),
+		"DECLARE n VARCHAR2(200); BEGIN n := DBMS_STATS.CREATE_EXTENDED_STATS(USER, 'T', '(LOWER(B))'); END;",
+		open,
+	}, settled...))
 	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
 	schema := writeDeclaredSchema(c, indexedOracleTable+strings.Join(settled, ";\n")+";\n"+open+";\n")
 
@@ -78,8 +94,8 @@ func TestSchemaCompareOracleUnchangedIndexE2E(t *testing.T) {
 	roundTrip := clirun.Run(c, clirun.Ptah, options, "schema", "compare", "--db-url", account.url,
 		"--schema-file", writeDeclaredSchema(c, inspected.Stdout), "--exit-code")
 
-	c.Assert(compared.ExitCode, qt.Equals, 1, qt.Commentf("stderr:\n%s", compared.Stderr))
-	c.Assert(compared.Stdout, qt.Contains, "No differences planned, but 1 expression could not be compared:\n  index I8 on T\n")
+	c.Assert(compared.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", compared.Stdout, compared.Stderr))
+	c.Assert(compared.Stdout, qt.Contains, "No schema differences detected, but 1 expression could not be compared:\n  index I8 on T\n")
 	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", planned.Stderr))
 	c.Assert(planned.Stdout, qt.Not(qt.Contains), "INDEX")
 	c.Assert(planned.Stderr, qt.Contains, "warning: expression not compared: index I8 on T;")

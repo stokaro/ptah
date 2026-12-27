@@ -111,7 +111,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL (required). Example: postgres://localhost:5432/dbname")
 	flags.StringVar(&opts.devURL, devURLFlag, "", "Dev database URL, used to ask the target engine how it spells a declared generated-column expression. "+
 		"Only Oracle needs one; every other engine stores the expression it was given. Defaults to dev in the project file")
-	flags.BoolVar(&opts.exitOnDiff, exitCodeFlag, false, "Exit with 1 when the schema diff is non-empty, or when a declared object or an expression could not be decided")
+	flags.BoolVar(&opts.exitOnDiff, exitCodeFlag, false, "Exit with 1 when the schema diff is non-empty, or when a declared object or the expression of a generated column could not be decided")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	flags.String(dbcli.ConfigFlagName, "", "Path to a ptah.yaml config file (default: ./ptah.yaml when present)")
 	dbcli.RegisterProjectEnvFlag(flags)
@@ -415,9 +415,12 @@ func writeComparison(
 	reportSkipped(errOut, diff)
 	categories := diffreport.CategoriesFor(diff, dialect)
 	switch {
-	case len(categories) == 0 && (!undecided.Empty() || len(diff.UndecidedExpressions) > 0):
+	case len(categories) == 0 && (!undecided.Empty() || columnsUndecided(diff)):
 		fmt.Fprintf(out, "No differences planned, but %s:\n", undecidedSummary(diff, undecided))
 		writeUndecided(out, undecided)
+		writeUndecidedExpressions(out, diff.UndecidedExpressions)
+	case len(categories) == 0 && len(diff.UndecidedExpressions) > 0:
+		fmt.Fprintf(out, "No schema differences detected, but %s:\n", undecidedSummary(diff, undecided))
 		writeUndecidedExpressions(out, diff.UndecidedExpressions)
 	case len(categories) == 0 && len(unmodeled) > 0:
 		fmt.Fprintf(out, "No schema differences detected, but %s:\n", unmodelednote.Summary(unmodeled))
@@ -510,6 +513,14 @@ func writeUndecided(out io.Writer, undecided schemadiff.Diagnostics) {
 	}
 }
 
+// columnsUndecided reports a generated column whose expression the comparison
+// could not decide. An index whose expression it could not decide does not
+// count: a dev database answers for a column, and nothing answers for an index
+// that has not changed.
+func columnsUndecided(diff *difftypes.SchemaDiff) bool {
+	return slices.ContainsFunc(diff.UndecidedExpressions, func(object difftypes.UndecidedExpression) bool { return !object.Index })
+}
+
 // undecidedSummary says what the comparison could not decide: the objects it
 // withheld and the expressions it left out.
 func undecidedSummary(diff *difftypes.SchemaDiff, undecided schemadiff.Diagnostics) string {
@@ -525,7 +536,7 @@ func undecidedSummary(diff *difftypes.SchemaDiff, undecided schemadiff.Diagnosti
 
 // writeUndecidedExpressions names each generated column and index whose
 // expression the comparison could not decide.
-func writeUndecidedExpressions(out io.Writer, objects []string) {
+func writeUndecidedExpressions(out io.Writer, objects []difftypes.UndecidedExpression) {
 	for _, object := range objects {
 		fmt.Fprintf(out, "  %s\n", object)
 	}
@@ -546,14 +557,14 @@ func pluralize(singular, plural string, count int) string {
 // cannot say it exists. Exiting 0 would tell a pipeline the database matches
 // when nothing checked that it does. It is the same expected negative result a
 // difference is -- the check ran and the database is not proven to match -- not
-// a command failure, so it takes 1 rather than 2. An expression the comparison
-// could not decide is the same: the database may hold another one than the
-// declared one.
+// a command failure, so it takes 1 rather than 2. The expression of a generated
+// column the comparison could not decide is the same: the database may hold
+// another one than the declared one.
 func nonEmptyDiffExitCode(diff *difftypes.SchemaDiff, undecided schemadiff.Diagnostics) error {
 	if diff.HasChanges() {
 		return exitcode.New(1, errors.New("schema diff is non-empty"))
 	}
-	if !undecided.Empty() || len(diff.UndecidedExpressions) > 0 {
+	if !undecided.Empty() || columnsUndecided(diff) {
 		return exitcode.New(1, errors.New(undecidedSummary(diff, undecided)))
 	}
 	return nil

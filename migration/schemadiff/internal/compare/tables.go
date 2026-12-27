@@ -1,7 +1,6 @@
 package compare
 
 import (
-	"slices"
 	"sort"
 	"strings"
 
@@ -161,7 +160,7 @@ type TableContext struct {
 	// the comparison left out ([generatedExpressionUndecided]), which
 	// [TablesAndColumnsWithTableContext] sets and hands to the diff. Nil
 	// collects none.
-	undecidedExpressions *[]string
+	undecidedExpressions *[]difftypes.UndecidedExpression
 }
 
 // TablesAndColumnsWithTableContext is [TablesAndColumnsWithSemantics] told
@@ -323,7 +322,7 @@ func TablesAndColumnsWithTableContext(
 		}
 	}
 
-	slices.Sort(diff.UndecidedExpressions)
+	sortUndecidedExpressions(diff.UndecidedExpressions)
 
 	// A table in a schema one side never read is not a table that side says is
 	// gone. Widening the schema reader without this made applying a database's

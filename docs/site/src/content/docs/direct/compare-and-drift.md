@@ -136,11 +136,11 @@ On Oracle the report also names each
 expression it could not compare.
 
 The command exits `0` whether or not differences exist; add `--exit-code` to
-exit `1` on a non-empty diff, for a script. Every category counts toward that
-check, including one whose SQL the dialect cannot produce. An undecided object
-and a virtual column not compared count too: a comparison that could not look
-proves nothing. Another
-[enum order](../../databases/postgresql/#values-in-another-order) does not count.
+exit `1` on a non-empty diff. Every category counts, including one whose SQL the
+dialect cannot produce. An undecided object and a virtual column not compared
+count too: a comparison that could not look proves nothing. An index not
+compared and another
+[enum order](../../databases/postgresql/#values-in-another-order) do not count.
 
 ## Drift: the difference as a check
 

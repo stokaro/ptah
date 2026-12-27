@@ -2109,13 +2109,17 @@ func ReportUnvalidated(diagnostics io.Writer, target string) {
 // and the indexes whose expression a comparison could not decide
 // ([difftypes.SchemaDiff.UndecidedExpressions]), so that a synced result does
 // not read as if the expressions agreed. Without one it writes nothing.
-func ReportUndecidedExpressions(diagnostics io.Writer, objects []string) {
+func ReportUndecidedExpressions(diagnostics io.Writer, objects []difftypes.UndecidedExpression) {
 	if diagnostics == nil || len(objects) == 0 {
 		return
 	}
+	names := make([]string, 0, len(objects))
+	for _, object := range objects {
+		names = append(names, object.String())
+	}
 	_, _ = fmt.Fprintf(diagnostics, "warning: expression not compared: %s; the server stores its own spelling of an expression, so the declared one "+
 		"may differ from the one it holds; declare the expression as `ptah schema inspect` prints it, or, for a generated column, "+
-		"give `ptah schema compare` a dev database to ask\n", strings.Join(objects, ", "))
+		"give `ptah schema compare` a dev database to ask\n", strings.Join(names, ", "))
 }
 
 // ReportUnmanagedRoleMemberships writes one line for each membership between

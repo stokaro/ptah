@@ -72,9 +72,9 @@ Undecided (2):
 func TestWriteComparisonReportsAnUndecidedExpression(t *testing.T) {
 	c := qt.New(t)
 	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
-	diff := &difftypes.SchemaDiff{UndecidedExpressions: []string{"generated column items.total"}}
+	diff := &difftypes.SchemaDiff{UndecidedExpressions: []difftypes.UndecidedExpression{{Name: "items.total"}}}
 
-	writeComparison(c.Context(), stdout, stderr, diff, schemadiff.Diagnostics{}, nil, nil, "oracle")
+	writeComparison(c.Context(), stdout, stderr, diff, schemadiff.Diagnostics{}, nil, nil, nil, "oracle")
 
 	c.Assert(stdout.String(), qt.Equals, `No differences planned, but 1 expression could not be compared:
   generated column items.total
@@ -84,6 +84,22 @@ func TestWriteComparisonReportsAnUndecidedExpression(t *testing.T) {
 	c.Assert(nonEmptyDiffExitCode(&difftypes.SchemaDiff{}, schemadiff.Diagnostics{}), qt.IsNil)
 }
 
+// An index whose expression nobody could decide is named, and --exit-code does
+// not count it: nothing says that it changed, and no dev database can say so.
+func TestWriteComparisonReportsAnUndecidedIndex(t *testing.T) {
+	c := qt.New(t)
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	diff := &difftypes.SchemaDiff{UndecidedExpressions: []difftypes.UndecidedExpression{{Index: true, Name: "IX on ITEMS"}}}
+
+	writeComparison(c.Context(), stdout, stderr, diff, schemadiff.Diagnostics{}, nil, nil, nil, "oracle")
+
+	c.Assert(stdout.String(), qt.Equals, `No schema differences detected, but 1 expression could not be compared:
+  index IX on ITEMS
+`)
+	c.Assert(stderr.String(), qt.Contains, "warning: expression not compared: index IX on ITEMS;")
+	c.Assert(nonEmptyDiffExitCode(diff, schemadiff.Diagnostics{}), qt.IsNil)
+}
+
 // Beside a difference and a withheld object, each limit has its own list.
 func TestWriteComparisonReportsUndecidedExpressionsBesideTheRest(t *testing.T) {
 	c := qt.New(t)
@@ -91,10 +107,10 @@ func TestWriteComparisonReportsUndecidedExpressionsBesideTheRest(t *testing.T) {
 	withheld := schemadiff.Diagnostics{Common: []coverage.Object{undecidedRole("reporter")}}
 	diff := &difftypes.SchemaDiff{
 		TablesAdded:          difftypes.TableChanges{{Name: "users"}},
-		UndecidedExpressions: []string{"generated column items.total", "index IX on ITEMS"},
+		UndecidedExpressions: []difftypes.UndecidedExpression{{Name: "items.total"}, {Index: true, Name: "IX on ITEMS"}},
 	}
 
-	writeComparison(c.Context(), stdout, stderr, diff, withheld, nil, []string{"CREATE TABLE users (id INT);\n"}, "oracle")
+	writeComparison(c.Context(), stdout, stderr, diff, withheld, nil, []string{"CREATE TABLE users (id INT);\n"}, nil, "oracle")
 
 	c.Assert(stdout.String(), qt.Contains, `Undecided (1):
   role "reporter"

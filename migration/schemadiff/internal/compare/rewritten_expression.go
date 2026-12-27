@@ -1,10 +1,12 @@
 package compare
 
 import (
+	"slices"
 	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/config"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/storedexpr"
 )
@@ -31,7 +33,11 @@ func (c TableContext) recordUndecidedExpression(table schemamodel.Table, genCol 
 		!generatedExpressionUndecided(genCol, dbCol, dialect, resolvedExpression(c.Generated, dialect, table.Schema, table.Name, genCol.Name)) {
 		return
 	}
-	*c.undecidedExpressions = append(*c.undecidedExpressions, "generated column "+table.QualifiedName()+"."+genCol.Name)
+	*c.undecidedExpressions = append(*c.undecidedExpressions, difftypes.UndecidedExpression{Name: table.QualifiedName() + "." + genCol.Name})
+}
+
+func sortUndecidedExpressions(objects []difftypes.UndecidedExpression) {
+	slices.SortFunc(objects, func(a, b difftypes.UndecidedExpression) int { return strings.Compare(a.String(), b.String()) })
 }
 
 // indexExpressionUndecided reports an index on both sides with a key the
