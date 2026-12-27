@@ -51,6 +51,7 @@ func TestSameParameters_FailurePath(t *testing.T) {
 		{"@a float(24)", "@a float(25)"},
 		{"@a dbo.int", "@a dbo.integer"},
 		{"@a int = 5", "@a int"},
+		{"@a varchar(10) = 'X'", "@a varchar(10) = 'x'"},
 	} {
 		t.Run(row.declared+" beside "+row.held, func(t *testing.T) {
 			c := qt.New(t)
@@ -80,6 +81,26 @@ func TestSameResult(t *testing.T) {
 		t.Run(row.declared+" beside "+row.held, func(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(tsqlsignature.SameResult(row.declared, row.held), qt.Equals, row.want)
+		})
+	}
+}
+
+// TestSameResult_ReadsAStringAsWritten compares result tables that differ in
+// letter case. A keyword and a name are one in any case. A string is a value, and
+// a name in quotes is the author's own.
+func TestSameResult_ReadsAStringAsWritten(t *testing.T) {
+	const held = "@r TABLE (x varchar(10) DEFAULT 'a', [Y] int)"
+	for _, row := range []struct {
+		name, declared string
+		want           bool
+	}{
+		{name: "keywords and names", declared: "@R table (X VARCHAR(10) default 'a', [Y] INT)", want: true},
+		{name: "a string", declared: "@r TABLE (x varchar(10) DEFAULT 'A', [Y] int)"},
+		{name: "a name in quotes", declared: "@r TABLE (x varchar(10) DEFAULT 'a', [y] int)"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(tsqlsignature.SameResult(row.declared, held), qt.Equals, row.want)
 		})
 	}
 }

@@ -6,6 +6,7 @@
 package tsqlsignature
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -33,7 +34,7 @@ func SameParameters(declared, held string) bool {
 // no single type, `table` or `@r table (...)`, is compared by its words.
 func SameResult(declared, held string) bool {
 	left, right := words(declared), words(held)
-	if strings.EqualFold(strings.Join(left, " "), strings.Join(right, " ")) {
+	if sameWords(left, right) {
 		return true
 	}
 	if len(left) == 0 || len(right) == 0 || left[0] == "@" || right[0] == "@" {
@@ -205,6 +206,16 @@ func unquoted(name string) string {
 	return name
 }
 
+// sameWords reports whether two texts are one, word by word. A keyword and a
+// name are one in any letter case. A string is not: DEFAULT 'a' and DEFAULT 'A'
+// are two values. Neither is a name in quotes, whose case the author chose.
 func sameWords(left, right []string) bool {
-	return strings.EqualFold(strings.Join(left, " "), strings.Join(right, " "))
+	return slices.EqualFunc(left, right, func(a, b string) bool {
+		return a == b || !quoted(a) && !quoted(b) && strings.EqualFold(a, b)
+	})
+}
+
+// quoted reports a string, a string with the N prefix, or a name in quotes.
+func quoted(word string) bool {
+	return strings.ContainsAny(word, `'"[`)
 }
