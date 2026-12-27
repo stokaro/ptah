@@ -32,7 +32,10 @@ func sqlite() descriptor.Dialect {
 			// H. CREATE TRIGGER IF NOT EXISTS h on u creates nothing.
 			Triggers: descriptor.TriggerNames{Namespace: "schema"},
 		},
-		Placeholder: descriptor.PlaceholderQuestion,
+		// sqlite_schema holds the statement, with the names in its header and
+		// not in the query.
+		ViewColumnNames: descriptor.ViewColumnNames{ListedApart: true},
+		Placeholder:     descriptor.PlaceholderQuestion,
 
 		// sqlite_version() answers a bare dotted version, so no banner names
 		// SQLite. RENAME COLUMN arrived in 3.25, renaming tables started

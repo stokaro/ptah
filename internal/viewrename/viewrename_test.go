@@ -35,6 +35,10 @@ func TestReport_NamesAViewWhoseColumnsAreRenamed(t *testing.T) {
 			want: "warning: view V changes in nothing but the names of its columns, from (n) to (COUNT(*))" + advice},
 		{name: "a materialized view", dialect: "oracle", diff: materialized,
 			want: "warning: materialized view M changes in nothing but the names of its columns, from (x) to (a)" + advice},
+		{name: "a query as MySQL stores it", dialect: "mysql", diff: changed("select count(0) AS `c` from `t`", "select count(0) AS `COUNT(*)` from `t`"),
+			want: "warning: view V changes in nothing but the names of its columns, from (`c`) to (`COUNT(*)`)" + advice},
+		{name: "SQLite", dialect: "sqlite", diff: changed(`SELECT id AS "the id" FROM t`, "SELECT id FROM t"),
+			want: `warning: view V changes in nothing but the names of its columns, from ("the id") to (id)` + advice},
 		{name: "a WITH clause", dialect: "oracle", diff: changed("WITH w AS (SELECT a FROM t) SELECT a AS n FROM w", "WITH w AS (SELECT a FROM t) SELECT a FROM w"),
 			want: "warning: view V changes in nothing but the names of its columns, from (n) to (a)" + advice},
 	}
@@ -58,6 +62,7 @@ func TestReport_SaysNothing(t *testing.T) {
 		{name: "another change beside it", dialect: "oracle", diff: changed("SELECT id AS x FROM t", "SELECT id FROM t", "check_option")},
 		{name: "a query it cannot read", dialect: "oracle", diff: changed("SELECT * FROM t", "SELECT id FROM t")},
 		{name: "no held query", dialect: "oracle", diff: changed("", "SELECT id FROM t")},
+		{name: "MariaDB, which writes the list into the query", dialect: "mariadb", diff: changed("select `t`.`id` AS `x` from `t`", "select `t`.`id` AS `id` from `t`")},
 		{name: "a server that keeps the names in the query", dialect: "postgres", diff: changed("SELECT id AS x FROM t", "SELECT id FROM t")},
 		{name: "no change", dialect: "oracle", diff: &difftypes.SchemaDiff{}},
 		{name: "no diff", dialect: "oracle"},
