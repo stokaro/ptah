@@ -4,8 +4,10 @@
 package manageddata
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -57,21 +59,16 @@ var ErrOutsideRoot = pathguard.ErrOutsideRoot
 // makes the declarative data model testable; the later data-diff phase consumes
 // the returned rows to compute row-level changes.
 //
-// An empty, null, or whitespace-only file yields no rows and no error. A missing
-// or unreadable file, or malformed YAML, is returned as a wrapped error that
-// names the resolved path and target table.
+// An empty, null, or whitespace-only file yields no rows and no error. A
+// file must contain at most one YAML document. Unsafe numeric conversions
+// return an error naming the table, row, and column.
 func LoadRows(rootDir string, md schemamodel.ManagedData) ([]map[string]any, error) {
-	path, content, err := readRowFile(rootDir, md)
+	rows, err := LoadRowValues(rootDir, md)
 	if err != nil {
 		return nil, err
 	}
-
-	var rows []map[string]any
-	if err := yaml.Unmarshal(content, &rows); err != nil {
-		return nil, fmt.Errorf("parse managed data file %q for table %q: %w", path, md.Table, err)
-	}
-
-	return rows, nil
+	md.Rows = rows
+	return ResolveRows(md)
 }
 
 // LoadRowValues reads the YAML row-data file referenced by md and
@@ -84,16 +81,15 @@ func LoadRows(rootDir string, md schemamodel.ManagedData) ([]map[string]any, err
 // live row set.
 //
 // An empty, null, or whitespace-only file yields no rows and no error. A
-// nested structure, an anchor alias, a non-scalar column name and a repeated
-// column are refused by name: each of them would publish a row whose meaning
-// depends on who read it.
+// second document is refused. A nested structure, an anchor alias, a
+// non-scalar column name, and a repeated column are also refused.
 func LoadRowValues(rootDir string, md schemamodel.ManagedData) ([]schemamodel.ManagedRow, error) {
 	path, content, err := readRowFile(rootDir, md)
 	if err != nil {
 		return nil, err
 	}
-	var document yaml.Node
-	if err := yaml.Unmarshal(content, &document); err != nil {
+	document, err := decodeRowDocument(content)
+	if err != nil {
 		return nil, fmt.Errorf("parse managed data file %q for table %q: %w", path, md.Table, err)
 	}
 	if document.Kind == 0 || len(document.Content) == 0 {
@@ -121,6 +117,26 @@ func LoadRowValues(rootDir string, md schemamodel.ManagedData) ([]schemamodel.Ma
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+func decodeRowDocument(content []byte) (yaml.Node, error) {
+	decoder := yaml.NewDecoder(bytes.NewReader(content))
+	var document yaml.Node
+	if err := decoder.Decode(&document); err != nil {
+		if errors.Is(err, io.EOF) {
+			return yaml.Node{}, nil
+		}
+		return yaml.Node{}, err
+	}
+	var extra yaml.Node
+	switch err := decoder.Decode(&extra); {
+	case errors.Is(err, io.EOF):
+		return document, nil
+	case err != nil:
+		return yaml.Node{}, err
+	default:
+		return yaml.Node{}, errors.New("multiple YAML documents are not supported")
+	}
 }
 
 // readRowFile is the one read of a row file both loaders share, so no caller of
@@ -164,13 +180,11 @@ func readRowFile(rootDir string, md schemamodel.ManagedData) (string, []byte, er
 // and read the file through LoadRows, so the two answer alike about the
 // same declaration.
 //
-// Each value resolves the way the YAML scalar that declared it resolves, which
-// is what makes the two loaders agree: `007` under an int tag is the number 7
-// and under a string tag is the three characters, and a timestamp is a
-// time.Time either way. A nil md.Rows returns no rows and no error — nothing
-// has read the declaration, and it is the file that holds the answer. A value
-// whose text does not resolve under its own tag is an error naming the table,
-// the row and the column.
+// Each value resolves by its YAML scalar tag. Numbers whose SQL spelling
+// would differ from their declaration must be quoted. A timestamp resolves
+// to time.Time. A nil md.Rows returns no rows and no error because the
+// declaration has not been read. An invalid value is reported with its
+// table, row, and column.
 func ResolveRows(md schemamodel.ManagedData) ([]map[string]any, error) {
 	if md.Rows == nil {
 		return nil, nil
@@ -193,14 +207,8 @@ func ResolveRows(md schemamodel.ManagedData) ([]map[string]any, error) {
 	return rows, nil
 }
 
-// resolveManagedValue turns one declared scalar into the Go value the YAML
-// resolver would have produced for it.
-//
-// A string keeps its text, because that is what quoting it said. Every other
-// tag is resolved by handing the text back to the YAML resolver rather than by
-// parsing it here: the resolver owns which texts are integers and which layouts
-// are timestamps, and a second list of those rules would answer differently the
-// first time the first one moved.
+// resolveManagedValue keeps string text and delegates typed scalars to YAML.
+// Numeric values must keep their spelling through SQL literal rendering.
 func resolveManagedValue(value schemamodel.ManagedValue) (any, error) {
 	if value.Null {
 		return nil, nil
@@ -213,7 +221,15 @@ func resolveManagedValue(value schemamodel.ManagedValue) (any, error) {
 		if err := yaml.Unmarshal([]byte(value.Text), &resolved); err != nil {
 			return nil, fmt.Errorf("%q is tagged %q and does not parse as one: %w", value.Text, value.Tag, err)
 		}
-		if got := managedValueTag(resolved); got != value.Tag {
+		got := managedValueTag(resolved)
+		if got == "int" || got == "float" {
+			// SQL renders an integer in base 10 and a float using Go's
+			// shortest round-trip decimal spelling, as fmt.Sprint does.
+			if printed := fmt.Sprint(resolved); value.Text != printed {
+				return nil, fmt.Errorf("number %q would be rendered as %q in SQL; quote the value to preserve its digits", value.Text, printed)
+			}
+		}
+		if got != value.Tag {
 			return nil, fmt.Errorf("%q is tagged %q and resolves as %q", value.Text, value.Tag, got)
 		}
 		return resolved, nil

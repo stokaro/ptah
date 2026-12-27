@@ -34,6 +34,7 @@ import (
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/cli/internal/valuerounding"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/migrationstate"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/planartifact"
@@ -328,8 +329,8 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	if err := schemascope.RefuseOutsideTargetDatabase(info, result); err != nil {
 		return err
 	}
-	compareOpts := dbcli.CompareOptionsIgnoringExtensions(cmd, opts.ignoreExtensions, projectCfg, nil)
-	if err := secretrotation.Apply(cmd, compareOpts); err != nil {
+	compareOpts, err := planCompareOptions(cmd, opts, projectCfg)
+	if err != nil {
 		return err
 	}
 	diff, undecided, err := comparePlannedSchemas(cmd.Context(), conn, result, dbSchema, compareOpts, runtime)
@@ -402,7 +403,7 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 		return err
 	}
 
-	if !diff.HasChanges() {
+	if !enumrebuild.Plans(diff) {
 		return nil
 	}
 
@@ -526,6 +527,17 @@ func renderSafetyReport(w io.Writer, format string, assessments []safety.Stateme
 	default:
 		return fmt.Errorf("unsupported report format %q", format)
 	}
+}
+
+// planCompareOptions is what the comparison of a plan is asked beside the two
+// schemas: the extensions to leave alone, the order of an enum to change and the
+// secrets to rotate.
+func planCompareOptions(cmd *cobra.Command, opts *options, projectCfg projectconfig.Config) (*config.CompareOptions, error) {
+	compareOpts := dbcli.CompareOptionsIgnoringExtensions(cmd, opts.ignoreExtensions, projectCfg, nil)
+	if err := enumrebuild.RequestReorder(compareOpts); err != nil {
+		return nil, err
+	}
+	return compareOpts, secretrotation.Apply(cmd, compareOpts)
 }
 
 // comparePlannedSchemas compares desired with current for a plan, and refuses

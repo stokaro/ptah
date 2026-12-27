@@ -120,6 +120,9 @@ func ReadWith(
 	if err := refuseFeatureCoverageHeader(data); err != nil {
 		return schemamodel.Database{}, nil, err
 	}
+	if err := refuseRenameDirectives(string(data), dialect); err != nil {
+		return schemamodel.Database{}, nil, err
+	}
 	if err := refuseUnreadableQuotedNames(data, dialect, opts.Source); err != nil {
 		return schemamodel.Database{}, nil, err
 	}

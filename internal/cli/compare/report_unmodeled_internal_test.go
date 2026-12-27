@@ -77,7 +77,7 @@ Not compared (1):
 			c := qt.New(t)
 			var stdout, stderr bytes.Buffer
 
-			writeComparison(c.Context(), &stdout, &stderr, test.diff, test.undecided, test.unmodeled, test.statements, "mysql")
+			writeComparison(c.Context(), &stdout, &stderr, test.diff, test.undecided, test.unmodeled, test.statements, nil, "mysql")
 
 			c.Assert(stdout.String(), qt.Equals, test.want)
 		})

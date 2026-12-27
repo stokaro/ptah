@@ -17,6 +17,11 @@ import (
 // first release that checks SET rather than membership on the new owner.
 const firstVersionCheckingSet = 160000
 
+// holdsYugabyteAdmin is the condition that the connection holds the rights of
+// yb_db_admin, the YugabyteDB role that gives an object to any role.
+const holdsYugabyteAdmin = `EXISTS (SELECT 1 FROM pg_catalog.pg_roles admin
+	WHERE admin.rolname = 'yb_db_admin' AND pg_has_role(current_user, admin.oid, 'USAGE'))`
+
 // OwnerTransfers asks the server which roles this connection may not give an
 // object to with ALTER ... OWNER TO. The server checks a role privilege on the
 // new owner: SET on PostgreSQL 16 and later, membership before 16. CockroachDB
@@ -25,34 +30,36 @@ const firstVersionCheckingSet = 160000
 // version. A superuser, and on CockroachDB a member of admin, holds both on
 // every role. The server also requires the new owner to hold CREATE on the
 // object's schema, which a PostgreSQL superuser is exempt from and a
-// CockroachDB admin is not.
+// CockroachDB admin is not. YugabyteDB answers as the PostgreSQL release it is
+// built on, and exempts a member of yb_db_admin from both checks, which
+// pg_has_role does not report.
 //
-// A writer for YugabyteDB, or one built without a dialect, asks nothing and
-// answers an empty privilege: what YugabyteDB requires is not measured, and a
-// statement the server refuses there fails as it runs.
+// A writer built without a dialect asks nothing and answers an empty privilege:
+// a statement the server refuses there fails as it runs.
 func (w *PostgreSQLWriter) OwnerTransfers(ctx context.Context) (objectowner.Transfers, error) {
 	if w.db == nil {
 		return objectowner.Transfers{}, fmt.Errorf("no database connection")
 	}
-	if w.dialect != platform.Postgres && w.dialect != platform.CockroachDB {
+	if w.dialect != platform.Postgres && w.dialect != platform.CockroachDB && w.dialect != platform.YugabyteDB {
 		return objectowner.Transfers{}, nil
 	}
 	var answer objectowner.Transfers
-	var superuser bool
+	var superuser, admin bool
 	var version int
-	err := w.db.QueryRowContext(ctx, `SELECT rolname, rolsuper, current_setting('server_version_num')::integer
-		FROM pg_catalog.pg_roles WHERE rolname = current_user`,
-	).Scan(&answer.Connected, &superuser, &version)
+	err := w.db.QueryRowContext(ctx, `SELECT rolname, rolsuper, current_setting('server_version_num')::integer,
+			$1::boolean AND `+holdsYugabyteAdmin+`
+		FROM pg_catalog.pg_roles WHERE rolname = current_user`, w.dialect == platform.YugabyteDB,
+	).Scan(&answer.Connected, &superuser, &version, &admin)
 	if err != nil {
 		return objectowner.Transfers{}, fmt.Errorf("read the privilege an owner change requires: %w", err)
 	}
-	answer.SchemaExempt = superuser && w.dialect == platform.Postgres
+	answer.SchemaExempt = admin || superuser && w.dialect != platform.CockroachDB
 	answer.Privilege = "MEMBER"
-	if w.dialect == platform.Postgres && version >= firstVersionCheckingSet {
+	if w.dialect != platform.CockroachDB && version >= firstVersionCheckingSet {
 		answer.Privilege = "SET"
 	}
-	rows, err := w.db.QueryContext(ctx, `SELECT rolname FROM pg_catalog.pg_roles WHERE NOT pg_has_role(current_user, oid, $1::text)`,
-		answer.Privilege)
+	rows, err := w.db.QueryContext(ctx, `SELECT rolname FROM pg_catalog.pg_roles WHERE NOT $2::boolean AND NOT pg_has_role(current_user, oid, $1::text)`,
+		answer.Privilege, admin)
 	if err != nil {
 		return objectowner.Transfers{}, fmt.Errorf("read the roles the connection may not give an object to: %w", err)
 	}

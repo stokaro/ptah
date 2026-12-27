@@ -33,6 +33,10 @@ type Service struct {
 	connector.Base
 }
 
+// HoldsBytes keeps values the driver scans as bytes. Both SQLite drivers
+// return a string for TEXT and []byte for BLOB, regardless of column type.
+func (Service) HoldsBytes(string) bool { return true }
+
 // libSQLDriver is the database/sql name the libsql driver registers.
 const libSQLDriver = "libsql"
 

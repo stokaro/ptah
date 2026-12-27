@@ -347,6 +347,20 @@ func (g *ReplayGuard) TransactionBoundaries(statements []string) ([]int, error) 
 	return reader.TransactionBoundaries(statements)
 }
 
+// RoleStatements returns the indexes of the statements of one migration file,
+// or of one plan, with which it acts as the owner of an object it has given
+// away, or nil when the dialect's guard reads none. A run accepts each of them
+// without [ReplayGuard.ValidateStatement], and
+// [ReplayGuard.RewriteStatement] gives it a statement that does nothing in its
+// place; see [replay.RoleGuard].
+func (g *ReplayGuard) RoleStatements(statements []string) []int {
+	reader, ok := g.guard.(replay.RoleGuard)
+	if !ok {
+		return nil
+	}
+	return reader.RoleStatements(statements)
+}
+
 // DevReplayRealm is how much of the dev server reached through info a run may
 // change: the whole server when the run owns it, every user database of a
 // MySQL-family server whose URL named no database, and the dev database

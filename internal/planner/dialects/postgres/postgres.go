@@ -21,6 +21,7 @@ import (
 	"ptah.run/core/schemavalidation"
 	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/deporder"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/objectlookup"
@@ -268,8 +269,8 @@ func (p *Planner) addNewEnums(result []ast.Node, diff *difftypes.SchemaDiff) []a
 }
 
 // modifyExistingEnums adds the values an enum gains, each at its place in the
-// declared order, and creates again the enum that loses a value or changes the
-// order of its values; see [withEnumConversions].
+// declared order, and creates again the enum [difftypes.EnumDiff.Rebuilds] names;
+// see [withEnumConversions]. A comment names the order it leaves as it is.
 func (p *Planner) modifyExistingEnums(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	for _, enumDiff := range diff.EnumsModified {
@@ -292,8 +293,16 @@ func (p *Planner) modifyExistingEnums(result []ast.Node, diff *difftypes.SchemaD
 			continue
 		}
 
+		if enumDiff.KeepsOrder() {
+			result = append(result, ast.NewComment("NOT PLANNED: "+enumrebuild.OrderKept(enumDiff)))
+		}
+		additions := enumValueAdditions(enumDiff)
+		if len(additions) == 0 {
+			continue
+		}
 		astNode := ast.NewAlterType(enumDiff.EnumName)
-		for _, addition := range enumValueAdditions(enumDiff) {
+		for _, addition := range additions {
+			addition.IfNotExists = enumDiff.AddedValuesStay
 			astNode.AddOperation(addition)
 		}
 		result = append(result, astNode)
@@ -305,7 +314,8 @@ func (p *Planner) modifyExistingEnums(result []ast.Node, diff *difftypes.SchemaD
 // where the declaration has it: ahead of the first value the type holds, after
 // the value declared ahead of it, or at the end, which needs no place. A value
 // added just before is a value the type holds, so several new values next to
-// each other keep their order.
+// each other keep their order. The type may hold its values in another order, and
+// a value declared last goes to the end then too.
 func enumValueAdditions(enumDiff difftypes.EnumDiff) []*ast.AddEnumValueOperation {
 	additions := make([]*ast.AddEnumValueOperation, 0, len(enumDiff.ValuesAdded))
 	if len(enumDiff.DeclaredValues) == 0 {
@@ -324,7 +334,7 @@ func enumValueAdditions(enumDiff difftypes.EnumDiff) []*ast.AddEnumValueOperatio
 		case i == 0 && len(held) > 0:
 			addition.SetBefore(held[0])
 			at = 0
-		case i > 0:
+		case i > 0 && slices.ContainsFunc(enumDiff.DeclaredValues[i+1:], func(later string) bool { return slices.Contains(held, later) }):
 			at = slices.Index(held, enumDiff.DeclaredValues[i-1]) + 1
 			if at < len(held) {
 				addition.SetAfter(enumDiff.DeclaredValues[i-1])
@@ -885,6 +895,11 @@ func (p *Planner) addForeignKeyConstraintsForNewColumns(
 // seeded counts the columns the plan seeds each sequence from; see
 // [seededSequences].
 //
+// createdAgain names the columns whose type the plan creates again; see
+// [convertedColumns]. Such a column keeps its type by name, however the server
+// and the declaration spell it: an array the server lists as st[] is declared
+// as public.st[].
+//
 // The columns' comment transitions are returned apart from the statements; see
 // [Planner.addAndModifyTableColumns].
 func (p *Planner) modifyExistingTableColumns(
@@ -893,6 +908,7 @@ func (p *Planner) modifyExistingTableColumns(
 	vocabulary difftypes.UserTypeVocabulary,
 	removedSequences []schemamodel.Sequence,
 	seeded sequenceSeeds,
+	createdAgain []string,
 ) (_, comments []ast.Node) {
 	columns := len(result)
 	var narrowed, widened []ast.Node
@@ -959,11 +975,15 @@ func (p *Planner) modifyExistingTableColumns(
 		if changed.Any() {
 			columnNode, _ := columnNodeFor(colDiff, vocabulary)
 			columnNode.EnumType = columnNode.EnumType || domainOverEnum(colDiff.Desired.Type, vocabulary)
+			previousType := columnchange.PreviousType(colDiff)
+			if slices.Contains(createdAgain, colDiff.ColumnName) {
+				previousType = columnNode.Type
+			}
 			result = append(result, &ast.AlterTableNode{
 				Name: tableDiff.TableName,
 				Operations: []ast.AlterOperation{&ast.ModifyColumnOperation{
 					Column:                columnNode,
-					PreviousType:          columnchange.PreviousType(colDiff),
+					PreviousType:          previousType,
 					TypeNarrows:           colDiff.TypeNarrows,
 					TypeNarrowingKnown:    colDiff.PreviousType != "",
 					PreviousNullable:      previousColumnNullable(colDiff.Changes["nullable"]),
@@ -1528,7 +1548,7 @@ func (p *Planner) addAndModifyTableColumns(result []ast.Node, diff *difftypes.Sc
 			result, added = p.addNewTableColumns(result, tableDiff, diff.DeclaredTables, diff.DeclaredUserTypes, semantics)
 
 			// Modify existing columns
-			result, modified = p.modifyExistingTableColumns(result, tableDiff, diff.DeclaredUserTypes, diff.SequencesRemoved, seeds)
+			result, modified = p.modifyExistingTableColumns(result, tableDiff, diff.DeclaredUserTypes, diff.SequencesRemoved, seeds, convertedColumns(diff, tableDiff, semantics))
 
 			// The column comments follow all of the table's column statements,
 			// the columns the table holds first, as the community binary writes
@@ -2020,9 +2040,9 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		return nil, err
 	}
 	nodes = p.dropRemovedSchemas(nodes, diff)
-	// Over the scheduled plan: moving a statement earlier would shift the
+	// Over the scheduled plan: another statement earlier would shift the
 	// places the owners' operations join it at.
-	nodes = settleOwners(nodes, diff.ConnectedRole, diff.EffectiveIdentifierSemantics(p.targetDialect()))
+	nodes = laterStepsAsOwner(diff, nodes, diff.EffectiveIdentifierSemantics(p.targetDialect()))
 	if p.exact() {
 		// Over the scheduled plan, owner operations included, because what a
 		// guard is for depends on every statement before it.
@@ -2085,10 +2105,14 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 		return nil, err
 	}
 
+	if err := refuseUsedTypeRebuilds(diff); err != nil {
+		return nil, err
+	}
+
 	// The columns of an enum that is created again change their type as any
 	// other column does, so every step below sees them; see
 	// [withEnumConversions].
-	if diff, err = withEnumConversions(diff, semantics); err != nil {
+	if diff, err = withEnumConversions(diff, enumrebuild.Target{Semantics: semantics, Capabilities: p.capabilities()}); err != nil {
 		return nil, err
 	}
 
@@ -2128,6 +2152,12 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 		withoutTableChanges.TablesModified = nil
 		withoutTableChanges.TablesAdded = nil
 		earlyForeignKeys = &withoutTableChanges
+	}
+
+	// A row that holds a value an enum loses stops the plan ahead of every
+	// change.
+	for _, guard := range removedValueGuards(diff, semantics) {
+		result = append(result, ast.NewRawSQL(guard))
 	}
 
 	// 0. Create the schemas this migration adds objects to, before anything is
@@ -2179,6 +2209,7 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// them: a table, a column, a type or a routine created before an enum is
 	// created again would name the old type.
 	result = p.modifyExistingEnums(result, diff)
+	enumsChanged := len(result)
 
 	// 3c. Feature operations of the type phase that create a type, change one
 	// in place or rebuild one join the plan here: after the enums and the
@@ -2417,7 +2448,9 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// 16. Remove enums after domains that may use them, and the old type of an
 	// enum created again at step 3b.
 	result = p.removeEnums(result, diff)
+	addressHeldRoutines(result[enumsChanged:], diff, semantics)
 	result = dropReplacedEnums(result, diff, semantics)
+	result = restoreEnumAccess(result, diff, semantics)
 
 	prerequisites.Removal = len(result)
 	windows.Prerequisites = prerequisites
@@ -2737,7 +2770,7 @@ func (p *Planner) modifiedFunctionNodes(fnDiff difftypes.FunctionDiff, diff *dif
 	// rights the body runs with.
 	nodes, restored := createdRoutine(diff, created, *fnDiff.CurrentSignature, semantics)
 	nodes = append(nodes, changedRoutineGrants(fnDiff, diff, semantics)...)
-	return append(result, ownerLast(nodes, restored, diff.ConnectedRole)...)
+	return append(result, ownerLast(diff, nodes, restored, semantics)...)
 }
 
 // replacementIsRefused reports whether PostgreSQL refuses this modification
@@ -3103,7 +3136,8 @@ func (p *Planner) addNewViewLikeObjects(
 	// spelling -- `"analytics"."base"` -- matches no declaration, gains no
 	// dependency edge, and is created AFTER the view that reads it, so the plan
 	// renders cleanly and fails when it runs.
-	for _, object := range deporder.ViewLikesForCreateIn(objects, p.targetDialect(), diff.EffectiveIdentifierSemantics(p.targetDialect())) {
+	ordered := deporder.ViewLikesForCreateIn(objects, p.targetDialect(), semantics)
+	for at, object := range ordered {
 		if object.Routine {
 			// Every overload of the name and its replacement statements, once.
 			result = append(result, routineNodes[object.Name]...)
@@ -3111,7 +3145,7 @@ func (p *Planner) addNewViewLikeObjects(
 			continue
 		}
 		if node := p.viewLikeCreate(diff, object, semantics); node != nil {
-			created := returnedView(diff, object, node, semantics)
+			created := returnedView(diff, object, node, ordered[at+1:], semantics)
 			result, last = append(result, created.now...), append(last, created.last...)
 		}
 	}

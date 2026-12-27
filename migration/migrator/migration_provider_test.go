@@ -460,6 +460,31 @@ func TestDiscoverMigrationFiles_AtlasRepeatableStaysVisible(t *testing.T) {
 	c.Assert(files[1].RevisionVersion(), qt.Equals, "3R")
 }
 
+func TestPtahMigrationKeepsLiteralTemplateBraces(t *testing.T) {
+	c := qt.New(t)
+	ctx := context.Background()
+	fsys := fstest.MapFS{
+		"0000000001_mail.up.sql":   {Data: []byte(`INSERT INTO mail VALUES ('Welcome to {{ .Env }}'), ('{{ if true }}x{{ end }}');`)},
+		"0000000001_mail.down.sql": {Data: []byte(`INSERT INTO mail VALUES ('Rollback {{ . }}');`)},
+	}
+	interceptor := &recordingInterceptor{}
+	provider, err := migrator.NewFSMigrationProvider(fsys,
+		migrator.WithMigrationDirFormat(migrationfile.DirFormatPtah),
+		migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: "prod"}),
+		migrator.WithStatementInterceptor(interceptor))
+	c.Assert(err, qt.IsNil)
+	migrations := provider.Migrations()
+	c.Assert(migrations, qt.HasLen, 1)
+
+	c.Assert(migrations[0].Up(ctx, nil), qt.IsNil)
+	c.Assert(migrations[0].Down(ctx, nil), qt.IsNil)
+
+	c.Assert(interceptor.statements, qt.DeepEquals, []string{
+		"INSERT INTO mail VALUES ('Welcome to {{ .Env }}'), ('{{ if true }}x{{ end }}')",
+		"INSERT INTO mail VALUES ('Rollback {{ . }}')",
+	})
+}
+
 func TestNewFSMigrationProvider_AtlasTemplateMigrations(t *testing.T) {
 	c := qt.New(t)
 

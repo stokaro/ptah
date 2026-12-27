@@ -24,6 +24,10 @@ exits with the statuses of `ptah migrations drift`, an interrupt included:
 signal stopped it, so a pipeline that reads `1` as drift does not read a check
 that never ran as drift.
 
+A PostgreSQL enum whose values only stand in another order is reported and does
+not count for status `1`, unless `PTAH_POSTGRES_ENUM_REORDER=1` asks Ptah to
+correct the order.
+
 ## Why a Command Failed
 
 Exit code `2` does not say why a command failed. When the reason is that the

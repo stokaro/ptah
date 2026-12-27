@@ -469,7 +469,8 @@ type viewOwnerTransfer struct {
 	// the schema declares.
 	body, owners string
 	// refusal is what Ptah reports on each engine, by engine name: the
-	// server checks SET on PostgreSQL 18 and membership on CockroachDB.
+	// server checks SET on PostgreSQL 18, and membership on CockroachDB and on
+	// YugabyteDB, which is built on PostgreSQL 15.
 	refusal map[string]string
 	// owner is who owns my_docs before and after the refused apply.
 	owner string
@@ -522,6 +523,13 @@ const (
 	refusalSET     = `the server requires the SET privilege on the new owner, and "{applier}" lacks it`
 	refusalMember  = `the server requires membership in the new owner, and "{applier}" is not a member`
 	refusalWaysOut = `or declare the owner the view should have, one "{applier}" may give it to`
+	// refusalDeclaredMember and refusalRebuiltMember are what a server that
+	// checks membership gets for a declared owner and for one given back.
+	refusalDeclaredMember = `ALTER VIEW "public"."my_docs" OWNER TO "{owner}" gives the view to role "{owner}", which connected role ` +
+		`"{applier}" may not give an object to: ` + refusalMember + `; run GRANT "{owner}" TO "{applier}", ` + refusalWaysOut
+	refusalRebuiltMember = `ALTER VIEW "public"."my_docs" OWNER TO "{other}" gives the view to role "{other}", which connected role ` +
+		`"{applier}" may not give an object to: ` + refusalMember + `; "{other}" owns the view now, and the plan gives it back ` +
+		`after it creates the view again; run GRANT "{other}" TO "{applier}", ` + refusalWaysOut
 )
 
 var viewOwnerTransfers = []viewOwnerTransfer{
@@ -530,42 +538,45 @@ var viewOwnerTransfers = []viewOwnerTransfer{
 		held: map[string][]string{
 			"postgresql":  {"ALTER VIEW my_docs OWNER TO {applier}"},
 			"cockroachdb": {"ALTER VIEW my_docs OWNER TO {applier}"},
+			"yugabytedb":  {"ALTER VIEW my_docs OWNER TO {applier}"},
 		},
 		body:   viewOwnerBody,
 		owners: "ALTER VIEW my_docs OWNER TO {owner};\n",
 		refusal: map[string]string{
 			"postgresql": `ALTER VIEW "public"."my_docs" OWNER TO "{owner}" gives the view to role "{owner}", which connected role ` +
 				`"{applier}" may not give an object to: ` + refusalSET + `; run GRANT "{owner}" TO "{applier}" WITH SET TRUE, ` + refusalWaysOut,
-			"cockroachdb": `ALTER VIEW "public"."my_docs" OWNER TO "{owner}" gives the view to role "{owner}", which connected role ` +
-				`"{applier}" may not give an object to: ` + refusalMember + `; run GRANT "{owner}" TO "{applier}", ` + refusalWaysOut,
+			"cockroachdb": refusalDeclaredMember,
+			"yugabytedb":  refusalDeclaredMember,
 		},
 		owner: "my_docs={applier}",
 		code:  "owner-transfer",
 		refused: map[string]viewOwnerRefusal{
 			"postgresql":  {Statement: `ALTER VIEW "public"."my_docs" OWNER TO "{owner}"`, Kind: "VIEW", Role: "{owner}", Connected: "{applier}", Privilege: "SET"},
 			"cockroachdb": {Statement: `ALTER VIEW "public"."my_docs" OWNER TO "{owner}"`, Kind: "VIEW", Role: "{owner}", Connected: "{applier}", Privilege: "MEMBER"},
+			"yugabytedb":  {Statement: `ALTER VIEW "public"."my_docs" OWNER TO "{owner}"`, Kind: "VIEW", Role: "{owner}", Connected: "{applier}", Privilege: "MEMBER"},
 		},
 	},
 	{
 		// The applier may drop the view: through its membership in {other}
 		// on PostgreSQL, which INHERIT grants and SET FALSE does not extend
 		// to giving an object to {other}, and through the DROP privilege on
-		// CockroachDB, where it is no member at all. The server accepts the
-		// DROP VIEW and the CREATE VIEW and refuses the ALTER VIEW ... OWNER
-		// TO that gives the view back.
+		// CockroachDB, where it is no member at all. YugabyteDB lets the owner
+		// of the schema drop it. The server accepts the DROP VIEW and the
+		// CREATE VIEW and refuses the ALTER VIEW ... OWNER TO that gives the
+		// view back.
 		name: "an owner a rebuild gives back",
 		held: map[string][]string{
 			"postgresql":  {"ALTER VIEW my_docs OWNER TO {other}", "GRANT {other} TO {applier} WITH INHERIT TRUE, SET FALSE"},
 			"cockroachdb": {"ALTER VIEW my_docs OWNER TO {other}", "GRANT DROP ON my_docs TO {applier}"},
+			"yugabytedb":  {"ALTER VIEW my_docs OWNER TO {other}", "ALTER SCHEMA public OWNER TO {applier}"},
 		},
 		body: viewOwnerNarrow,
 		refusal: map[string]string{
 			"postgresql": `ALTER VIEW "public"."my_docs" OWNER TO "{other}" gives the view to role "{other}", which connected role ` +
 				`"{applier}" may not give an object to: ` + refusalSET + `; "{other}" owns the view now, and the plan gives it back ` +
 				`after it creates the view again; run GRANT "{other}" TO "{applier}" WITH SET TRUE, ` + refusalWaysOut,
-			"cockroachdb": `ALTER VIEW "public"."my_docs" OWNER TO "{other}" gives the view to role "{other}", which connected role ` +
-				`"{applier}" may not give an object to: ` + refusalMember + `; "{other}" owns the view now, and the plan gives it back ` +
-				`after it creates the view again; run GRANT "{other}" TO "{applier}", ` + refusalWaysOut,
+			"cockroachdb": refusalRebuiltMember,
+			"yugabytedb":  refusalRebuiltMember,
 		},
 		owner: "my_docs={other}",
 		code:  "owner-transfer",
@@ -574,27 +585,32 @@ var viewOwnerTransfers = []viewOwnerTransfer{
 				Privilege: "SET", Holds: true},
 			"cockroachdb": {Statement: `ALTER VIEW "public"."my_docs" OWNER TO "{other}"`, Kind: "VIEW", Role: "{other}", Connected: "{applier}",
 				Privilege: "MEMBER", Holds: true},
+			"yugabytedb": {Statement: `ALTER VIEW "public"."my_docs" OWNER TO "{other}"`, Kind: "VIEW", Role: "{other}", Connected: "{applier}",
+				Privilege: "MEMBER", Holds: true},
 		},
 	},
 	{
 		// The applier may give the view to {other}, and {other} may not own
-		// an object in public: neither engine gives the PUBLIC role CREATE
-		// there in this fixture.
+		// an object in public: no engine gives the PUBLIC role CREATE there in
+		// this fixture.
 		name: "an owner that may not create in the schema",
 		held: map[string][]string{
 			"postgresql":  {"ALTER VIEW my_docs OWNER TO {other}", "GRANT {other} TO {applier} WITH INHERIT TRUE, SET TRUE"},
 			"cockroachdb": {"ALTER VIEW my_docs OWNER TO {other}", "REVOKE CREATE ON SCHEMA public FROM public", "GRANT {other} TO {applier}"},
+			"yugabytedb":  {"ALTER VIEW my_docs OWNER TO {other}", "GRANT {other} TO {applier}"},
 		},
 		body: viewOwnerNarrow,
 		refusal: map[string]string{
 			"postgresql":  refusalNoCreate,
 			"cockroachdb": refusalNoCreate,
+			"yugabytedb":  refusalNoCreate,
 		},
 		owner: "my_docs={other}",
 		code:  "owner-schema-privilege",
 		refused: map[string]viewOwnerRefusal{
 			"postgresql":  {Statement: `ALTER VIEW "public"."my_docs" OWNER TO "{other}"`, Kind: "VIEW", Role: "{other}", Schema: "public", Holds: true},
 			"cockroachdb": {Statement: `ALTER VIEW "public"."my_docs" OWNER TO "{other}"`, Kind: "VIEW", Role: "{other}", Schema: "public", Holds: true},
+			"yugabytedb":  {Statement: `ALTER VIEW "public"."my_docs" OWNER TO "{other}"`, Kind: "VIEW", Role: "{other}", Schema: "public", Holds: true},
 		},
 	},
 }
@@ -615,7 +631,7 @@ const refusalNoCreate = `ALTER VIEW "public"."my_docs" OWNER TO "{other}" gives 
 // keeps its oid and its owner. The --json document says refused rather than
 // failed, with the code and the owner a caller acts on.
 func TestSchemaApplyRefusesAnOwnerTheConnectionMayNotGiveE2E(t *testing.T) {
-	for _, engine := range viewOwnerEngines[:2] {
+	for _, engine := range viewOwnerEngines {
 		for _, transfer := range viewOwnerTransfers {
 			t.Run(engine.name+"/"+transfer.name, func(t *testing.T) {
 				c := qt.New(t)
@@ -670,7 +686,7 @@ func TestSchemaApplyRefusesAnOwnerTheConnectionMayNotGiveOnADevDatabaseE2E(t *te
 
 // TestSchemaApplyGivesBackAnOwnerTheConnectionMayGiveE2E is the control for
 // the refusals: an applier the server lets give my_docs to {other}, through
-// SET on PostgreSQL and membership on CockroachDB, with {other} able to
+// SET on PostgreSQL and membership on the other two, with {other} able to
 // create in public, rebuilds the view, and the rebuilt view keeps its owner,
 // so the reader sees what {other} sees.
 func TestSchemaApplyGivesBackAnOwnerTheConnectionMayGiveE2E(t *testing.T) {
@@ -678,8 +694,9 @@ func TestSchemaApplyGivesBackAnOwnerTheConnectionMayGiveE2E(t *testing.T) {
 		"postgresql": {"ALTER VIEW my_docs OWNER TO {other}", "GRANT {other} TO {applier} WITH INHERIT TRUE, SET TRUE",
 			"GRANT CREATE ON SCHEMA public TO {other}"},
 		"cockroachdb": {"ALTER VIEW my_docs OWNER TO {other}", "GRANT {other} TO {applier}"},
+		"yugabytedb":  {"ALTER VIEW my_docs OWNER TO {other}", "GRANT {other} TO {applier}", "GRANT CREATE ON SCHEMA public TO {other}"},
 	}
-	for _, engine := range viewOwnerEngines[:2] {
+	for _, engine := range viewOwnerEngines {
 		t.Run(engine.name, func(t *testing.T) {
 			c := qt.New(t)
 			applier := newViewOwnerApplier(c, engine)

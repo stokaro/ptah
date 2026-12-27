@@ -76,7 +76,8 @@ func TestAFormatThatCannotExpressAKindSaysSoAndSaysWhy(t *testing.T) {
 			contents: "Table users {\n  id integer [pk]\n}\n",
 			want: unsupportedRecords(
 				coverage.Composite, coverage.Domain, coverage.Extension,
-				coverage.Policy, coverage.Role, coverage.Sequence),
+				coverage.MaterializedView, coverage.Policy, coverage.Role, coverage.Routine,
+				coverage.Sequence, coverage.Trigger, coverage.View),
 		},
 	}
 
@@ -113,7 +114,8 @@ func TestAFormatRecordsNoKindOfAnOwnerTheLoadDidNotSelect(t *testing.T) {
 			name: "DBML", file: "schema.dbml", contents: "Table users {\n  id integer [pk]\n}\n",
 			want: unsupportedRecords(
 				coverage.Composite, coverage.Domain, coverage.Extension,
-				coverage.Policy, coverage.Role, coverage.Sequence),
+				coverage.MaterializedView, coverage.Policy, coverage.Role, coverage.Routine,
+				coverage.Sequence, coverage.Trigger, coverage.View),
 		},
 	}
 

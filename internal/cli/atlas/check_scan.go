@@ -93,5 +93,6 @@ func (r atlasPlanningRequests) applyTo(policy atlasschema.DiffPolicy) atlasschem
 	policy.SkipCheckScan = r.skipCheckScan
 	policy.AllowValueRounding = r.allowValueRounding
 	policy.ValueRoundingRequest = atlasValueRoundingEnvVar + "=1"
+	policy.HidesReorderRequest = r.compat.IsStrictCE()
 	return policy
 }

@@ -89,8 +89,8 @@ call. They are different columns, and Ptah keeps them different.
 ## What it cannot
 
 DBML describes tables, columns, enums, indexes, checks and references,
-composite keys included. It has no syntax for views, functions, triggers,
-sequences, domains, composite types, ranges, policies, roles, extensions,
+composite keys included. It has no syntax for views, materialized views,
+functions, procedures, triggers, sequences, domains, composite types, ranges, policies, roles, extensions,
 synonyms, extended properties, hypertables, continuous aggregates or virtual
 tables. Inside the keys it does write, it has no spelling for an EXCLUDE
 constraint, DEFERRABLE, MATCH FULL or PARTIAL, NOT ENFORCED, INCLUDE columns or
@@ -121,10 +121,9 @@ OpenAPI, GraphQL, and Protobuf; Ptah derives the contract from persistence
 names and types.
 
 That has a consequence worth understanding before you apply a DBML document to
-an existing database: **Ptah records those families as not described**, so a
-sequence or a policy the database already holds is left alone rather than read
-as something the document asked to remove. Silence in a format that cannot speak
-is not intent.
+an existing database. Ptah records the unsupported families as **not described**.
+An existing view, materialized view, function, procedure, trigger, sequence,
+or policy is kept when its declaration is absent from the document.
 
 Going the other way, an export names what it left behind:
 

@@ -960,9 +960,9 @@ A plan changes the partitions of a table that exists in place:
 | Change | Statement |
 | --- | --- |
 | A `RANGE` partition added after the last one, or a `LIST` partition added | `ADD PARTITION` |
-| A `RANGE` or `LIST` partition removed | `DROP PARTITION`, which deletes its rows |
-| A span of `RANGE` partitions with other bounds, or `LIST` values that move | `REORGANIZE PARTITION ... INTO` |
-| The method, the key, or the `HASH` and `KEY` partitions change | `PARTITION BY`, which rewrites the table |
+| A `RANGE` partition or a `LIST` partition whose values are all removed | `DROP PARTITION`, which deletes its rows |
+| A span of `RANGE` partitions with other bounds, or `LIST` values that move, including a partition rename or merge | `REORGANIZE PARTITION ... INTO` |
+| The method, the key, or the `HASH` and `KEY` partitions change, or a changing `LIST` partition retains only some values | `PARTITION BY`, which rewrites the table and requires every row to fit the new layout |
 | The partitioning removed | `REMOVE PARTITIONING`, which rewrites the table |
 
 A partitioning change can stand beside another change of the same table,
@@ -3345,6 +3345,11 @@ online_ddl:
   tool: ghost
   threshold_rows: 1000000
 ```
+
+Ptah refuses an `ALTER TABLE` routed to gh-ost if it adds a primary or unique
+key, including a key declared inline on a column. gh-ost can skip rows that
+violate the new key. Use `-- +ptah online_ddl_tool=none` to let the database
+apply and validate the statement directly.
 
 A tool-routed migration runs on the tool's own connections and is not atomic:
 keep online-DDL migrations minimal, ideally one `ALTER` per file. The

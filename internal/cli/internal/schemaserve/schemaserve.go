@@ -31,6 +31,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/internal/schemaops"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemadoc"
@@ -106,8 +107,11 @@ type observation struct {
 	// They are not findings, so a page with no finding says what it did not
 	// cover rather than that the database matches.
 	NotCompared []catalog.UnmodeledObject
-	Err         error
-	Schema      *schemaSnapshot
+	// NotPlanned names each enum whose values stand in another order, which no
+	// plan changes. It is not a finding either.
+	NotPlanned []string
+	Err        error
+	Schema     *schemaSnapshot
 }
 
 // schemaSnapshot is the declared schema as the page renders it, resolved with
@@ -235,6 +239,7 @@ func observationOf(result *schemaops.CompareResult, at time.Time) observation {
 		Highest:     safety.Highest(findings),
 		Undecided:   result.Undecided,
 		NotCompared: result.NotCompared(),
+		NotPlanned:  enumrebuild.KeptOrders(result.Diff),
 	}
 }
 

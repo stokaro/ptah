@@ -3119,7 +3119,7 @@
           "additionalProperties": false,
           "properties": {
             "body": {
-              "description": "Trigger body SQL.",
+              "description": "Trigger body SQL. Required when execute_function is absent.",
               "type": "string"
             },
             "comment": {
@@ -3143,8 +3143,24 @@
               "description": "Trigger event, such as INSERT or UPDATE.",
               "type": "string"
             },
+            "execute_function": {
+              "description": "Name of the function the trigger runs. PostgreSQL family.",
+              "type": "string"
+            },
+            "follows": {
+              "description": "Trigger that runs immediately before this trigger. MySQL and MariaDB.",
+              "type": "string"
+            },
             "for": {
               "description": "Trigger granularity; defaults to ROW.",
+              "type": "string"
+            },
+            "function_arguments": {
+              "description": "JSON array of text arguments passed to the function. PostgreSQL family.",
+              "type": "string"
+            },
+            "function_reference": {
+              "description": "Name of the function that holds an inline body. PostgreSQL family.",
               "type": "string"
             },
             "name": {
@@ -3172,7 +3188,7 @@
               "type": "string"
             },
             "table": {
-              "description": "Target table.",
+              "description": "Target relation.",
               "type": "string"
             },
             "timing": {
@@ -3185,7 +3201,6 @@
             }
           },
           "required": [
-            "body",
             "event",
             "name",
             "table",

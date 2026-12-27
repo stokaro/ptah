@@ -84,6 +84,10 @@ func TestSchemaApplyKeyColumnCaseE2E_SQLite(t *testing.T) {
 	tests := []struct{ name, sql string }{
 		{name: "a one-column primary key", sql: "CREATE TABLE t (id integer NOT NULL, PRIMARY KEY (ID));\n"},
 		{
+			name: "a composite key and an unnamed UNIQUE",
+			sql:  "CREATE TABLE t (id integer, v integer, PRIMARY KEY (ID, V), UNIQUE (V));\n",
+		},
+		{
 			name: "a composite key and a named UNIQUE",
 			sql:  "CREATE TABLE t (id integer, v integer, PRIMARY KEY (ID, V), CONSTRAINT t_v UNIQUE (V));\n",
 		},

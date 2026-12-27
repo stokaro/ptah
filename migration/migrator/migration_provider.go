@@ -14,6 +14,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlashash"
+	"ptah.run/internal/projectedvolume"
 	"ptah.run/internal/repaircommand"
 	"ptah.run/migration/migrationfile"
 )
@@ -373,7 +374,11 @@ func (p *FSMigrationProvider) atlasRevisionDescription(migrationFile migrationfi
 // have both up and down files. Returns an error if the filesystem cannot be scanned
 // or if any migrations are incomplete.
 func NewFSMigrationProvider(fsys fs.FS, opts ...FSProviderOption) (*FSMigrationProvider, error) {
-	p := &FSMigrationProvider{fsys: fsys}
+	visible, err := projectedvolume.Visible(fsys)
+	if err != nil {
+		return nil, fmt.Errorf("failed to scan migrations directory: %w", err)
+	}
+	p := &FSMigrationProvider{fsys: visible}
 	for _, opt := range opts {
 		opt(p)
 	}
@@ -553,19 +558,20 @@ func (p *FSMigrationProvider) loadPtah(files []migrationfile.File) error {
 			}
 			continue
 		}
+		raw, err := fs.ReadFile(p.fsys, migrationFile.Path)
+		if err != nil {
+			return fmt.Errorf("failed to read %s migration %s: %w", migrationFile.Direction, migrationFile.Path, err)
+		}
+		sql := migrationfile.SQLText(string(raw))
+		body, err := migrationFuncFromSQLContentWithMetadata(migrationFile.Path, sql, p.hooks)
+		if err != nil {
+			return fmt.Errorf("failed to load %s migration %s: %w", migrationFile.Direction, migrationFile.Path, err)
+		}
 		switch migrationFile.Direction {
 		case "up":
-			up, err := migrationFuncFromSQLFilenameWithMetadata(migrationFile.Path, p.fsys, p.hooks, nil)
-			if err != nil {
-				return fmt.Errorf("failed to load up migration %s: %w", migrationFile.Path, err)
-			}
-			setMigrationUp(migration, up)
+			setMigrationUp(migration, body)
 		case "down":
-			down, err := migrationFuncFromSQLFilenameWithMetadata(migrationFile.Path, p.fsys, p.hooks, nil)
-			if err != nil {
-				return fmt.Errorf("failed to load down migration %s: %w", migrationFile.Path, err)
-			}
-			setMigrationDown(migration, down)
+			setMigrationDown(migration, body)
 		default:
 			return fmt.Errorf("invalid migration direction: %s", migrationFile.Direction)
 		}
@@ -799,7 +805,7 @@ func (p *FSMigrationProvider) loadAtlasFile(parts *atlasParts, migrationFile mig
 }
 
 func (p *FSMigrationProvider) loadAtlasUp(parts *atlasParts, migrationFile migrationfile.File) error {
-	sql, err := readSQLMigrationFile(p.fsys, migrationFile.Path, p.atlasTemplateData)
+	sql, _, err := migrationfile.RenderAtlasTemplateSQL(p.fsys, migrationFile.Path, p.atlasTemplateData)
 	if err != nil {
 		return fmt.Errorf("failed to load Atlas migration %s: %w", migrationFile.Path, err)
 	}
@@ -857,7 +863,11 @@ func duplicateAtlasMigrationError(direction, previousPath string, migrationFile 
 }
 
 func (p *FSMigrationProvider) loadAtlasDown(parts *atlasParts, migrationFile migrationfile.File) error {
-	down, err := migrationFuncFromSQLFilenameWithMetadata(migrationFile.Path, p.fsys, p.hooks, p.atlasTemplateData)
+	sql, _, err := migrationfile.RenderAtlasTemplateSQL(p.fsys, migrationFile.Path, p.atlasTemplateData)
+	if err != nil {
+		return fmt.Errorf("failed to load Atlas migration %s: %w", migrationFile.Path, err)
+	}
+	down, err := migrationFuncFromSQLContentWithMetadata(migrationFile.Path, sql, p.hooks)
 	if err != nil {
 		return fmt.Errorf("failed to load Atlas migration %s: %w", migrationFile.Path, err)
 	}

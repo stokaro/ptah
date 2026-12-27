@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dbschema"
 	"ptah.run/internal/convert/dbschematogo"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/internal/shadowdb"
@@ -56,6 +57,11 @@ type BaselineVerifyOptions struct {
 	// CompareOptions tunes the schema comparison; nil selects
 	// config.DefaultCompareOptions.
 	CompareOptions *config.CompareOptions
+	// OnNotPlanned receives a line for each enum of the target whose values
+	// stand in another order than the migrations give them, where
+	// CompareOptions do not ask for the order, at most once. Such an order does
+	// not fail the verification, because no plan changes it.
+	OnNotPlanned func([]string)
 	// Schemas scopes both introspections to the named schemas; empty reads
 	// the connection's default scope. On PostgreSQL the named non-public
 	// schemas are also dropped from the shadow database before the replay, so
@@ -211,6 +217,9 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 			fmt.Sprintf("replayed shadow identifier semantics do not match target %s catalog semantics", opts.Dialect),
 			nil,
 		)
+	}
+	if kept := enumrebuild.KeptOrders(diff); opts.OnNotPlanned != nil && len(kept) > 0 {
+		opts.OnNotPlanned(kept)
 	}
 	return baselineMatchError(diff, undecided)
 }

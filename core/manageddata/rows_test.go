@@ -125,6 +125,54 @@ func TestLoadRowValues_FailurePath(t *testing.T) {
 	}
 }
 
+func TestLoadRows_RejectsAdditionalYAMLDocuments(t *testing.T) {
+	tests := []struct {
+		name, contents, message string
+	}{
+		{"second row list", "- code: US\n---\n- code: CZ\n", "multiple YAML documents"},
+		{"empty first document", "---\n# no rows here\n---\n- code: CZ\n", "multiple YAML documents"},
+		{"empty second document", "- code: US\n---\n", "multiple YAML documents"},
+		{"malformed second document", "- code: US\n---\n- code: [\n", "yaml:"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			writeRowFile(c, dir, "countries.yaml", test.contents)
+			md := schemamodel.ManagedData{Table: "countries", File: "countries.yaml"}
+
+			rows, err := manageddata.LoadRows(dir, md)
+			c.Assert(err, qt.ErrorMatches, `parse managed data file ".*countries.yaml" for table "countries": .*`+test.message+`.*`)
+			c.Assert(rows, qt.IsNil)
+
+			values, err := manageddata.LoadRowValues(dir, md)
+			c.Assert(err, qt.ErrorMatches, `parse managed data file ".*countries.yaml" for table "countries": .*`+test.message+`.*`)
+			c.Assert(values, qt.IsNil)
+		})
+	}
+}
+
+func TestResolveRows_RejectsNumbersThatChangeSpelling(t *testing.T) {
+	for _, number := range []string{"01234", "08234", "0x1F", "1.10", "90071992547409931.25", "100000000000000000000000001"} {
+		t.Run(number, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			writeRowFile(c, dir, "countries.yaml", "- code: US\n  amount: "+number+"\n")
+			md := schemamodel.ManagedData{Table: "countries", File: "countries.yaml"}
+
+			rows, err := manageddata.LoadRows(dir, md)
+			c.Assert(err, qt.ErrorMatches, `.*table "countries", row 1, column "amount": .*quote.*`)
+			c.Assert(rows, qt.IsNil)
+
+			md.Rows, err = manageddata.LoadRowValues(dir, md)
+			c.Assert(err, qt.IsNil)
+			resolved, err := manageddata.ResolveRows(md)
+			c.Assert(err, qt.ErrorMatches, `.*table "countries", row 1, column "amount": .*quote.*`)
+			c.Assert(resolved, qt.IsNil)
+		})
+	}
+}
+
 func TestLoadRowValues_MissingFile(t *testing.T) {
 	c := qt.New(t)
 
@@ -146,11 +194,11 @@ func TestLoadRowValues_MissingFile(t *testing.T) {
 func TestResolveRows_AnswersLikeTheFileLoader(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()
-	writeRowFile(c, dir, "countries.yaml", `
+	writeRowFile(c, dir, "countries.yaml", `---
 - code: NO
-  zero: 007
+  rank: 7
   quoted: "007"
-  rate: 1.0
+  rate: 1.5
   since: 2020-01-01
   active: true
   retired: null
@@ -174,9 +222,9 @@ func TestResolveRows_AnswersLikeTheFileLoader(t *testing.T) {
 	// The comparison above holds for an empty pair too, so the fixture's own
 	// values are named here: a resolver that answered a string for every column
 	// would still have to produce these.
-	c.Assert(resolved[0]["zero"], qt.Equals, 7)
+	c.Assert(resolved[0]["rank"], qt.Equals, 7)
 	c.Assert(resolved[0]["quoted"], qt.Equals, "007")
-	c.Assert(resolved[0]["rate"], qt.Equals, 1.0)
+	c.Assert(resolved[0]["rate"], qt.Equals, 1.5)
 	c.Assert(resolved[0]["active"], qt.IsTrue)
 	c.Assert(resolved[0]["retired"], qt.IsNil)
 	c.Assert(resolved[0]["since"], qt.Equals, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))

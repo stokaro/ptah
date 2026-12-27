@@ -7,8 +7,10 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/config"
 	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/migration/schemadiff"
@@ -46,6 +48,34 @@ func TestCompare_NotInspectedNeverBecomesAbsent(t *testing.T) {
 			current: func(db *catalog.Database) { db.Sequences = []catalog.Sequence{{Name: "s"}} },
 			removed: func(d *difftypes.SchemaDiff) int { return len(d.SequencesRemoved) },
 		},
+		{
+			name:    "view",
+			kind:    coverage.View,
+			current: func(db *catalog.Database) { db.Views = []catalog.View{{Name: "public_view", Body: "SELECT 1"}} },
+			removed: func(d *difftypes.SchemaDiff) int { return len(d.ViewsRemoved) },
+		},
+		{
+			name:    "materialized view",
+			kind:    coverage.MaterializedView,
+			current: func(db *catalog.Database) { db.MatViews = []catalog.MaterializedView{{Name: "m", Body: "SELECT 1"}} },
+			removed: func(d *difftypes.SchemaDiff) int { return len(d.MaterializedViewsRemoved) },
+		},
+		{
+			name: "routines",
+			kind: coverage.Routine,
+			current: func(db *catalog.Database) {
+				db.Functions = []catalog.Function{{Name: "f", Kind: "FUNCTION"}, {Name: "p", Kind: "PROCEDURE"}}
+			},
+			removed: func(d *difftypes.SchemaDiff) int { return len(d.FunctionsRemoved) + len(d.ProceduresRemoved) },
+		},
+		{
+			name: "trigger",
+			kind: coverage.Trigger,
+			current: func(db *catalog.Database) {
+				db.Triggers = []catalog.Trigger{{Name: "inert", Table: "t", Event: "INSERT", Timing: "AFTER"}}
+			},
+			removed: func(d *difftypes.SchemaDiff) int { return len(d.TriggersRemoved) },
+		},
 		// No role row, deliberately. compare/roles.go documents RolesRemoved as
 		// "always empty (roles are not automatically removed for safety)", so a
 		// row for it would assert that nothing is withheld from a family that
@@ -77,4 +107,37 @@ func TestCompare_NotInspectedNeverBecomesAbsent(t *testing.T) {
 				qt.Commentf("a kind the description does not describe is not a kind to drop"))
 		})
 	}
+}
+
+func TestCompare_ScopedRelationPartOmissions(t *testing.T) {
+	c := qt.New(t)
+	desired := &schemamodel.Database{NotDescribed: coverage.Set{}.With(
+		coverage.Object{Kind: coverage.Trigger, Name: `public."items.today".log`},
+		coverage.Object{Kind: coverage.Index, Name: `public."items.today".kept`},
+	)}
+	current := &catalog.Database{
+		Triggers: []catalog.Trigger{
+			{Name: "log", Schema: "public", Table: "items.today"},
+			{Name: "Log", Schema: "public", Table: "items.today"},
+			{Name: "log", Schema: "app", Table: "items.today"},
+			{Name: "log", Schema: "public", Table: "other"},
+		},
+		Indexes: []catalog.Index{
+			{Name: "kept", Schema: "public", TableName: "items.today", Columns: []string{"id"}},
+			{Name: "Kept", Schema: "public", TableName: "items.today", Columns: []string{"id"}},
+			{Name: "kept", Schema: "app", TableName: "items.today", Columns: []string{"id"}},
+		},
+	}
+	planned, err := schemadiff.CompareWithOptions(t.Context(), desired, current,
+		&config.CompareOptions{Dialect: platform.Postgres}, must.Must(builtin.New()))
+	c.Assert(err, qt.IsNil)
+	c.Assert(planned.TriggersRemoved, qt.DeepEquals, []difftypes.TriggerRef{
+		{TriggerName: "log", TableName: `app."items.today"`},
+		{TriggerName: "Log", TableName: `public."items.today"`},
+		{TriggerName: "log", TableName: "public.other"},
+	})
+	c.Assert(planned.IndexRemovals(), qt.ContentEquals, []difftypes.IndexRef{
+		{Name: "Kept", TableName: `public."items.today"`},
+		{Name: "kept", TableName: `app."items.today"`},
+	})
 }

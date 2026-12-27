@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/envbool"
+	"ptah.run/internal/tableref"
 )
 
 // Top-level HCL block spellings an inspected render can emit. Only the ones a
@@ -184,7 +185,7 @@ var blockCoverageKinds = map[string]coverage.Kind{
 // document describes everything Ptah models and claims so by carrying no
 // record.
 func (r *renderer) notDescribed() coverage.Set {
-	set := r.documented
+	set := r.documented.With(r.omissions...)
 	if !r.omitAtlasRefusedBlocks {
 		return set
 	}
@@ -200,6 +201,18 @@ func (r *renderer) notDescribed() coverage.Set {
 		})
 	}
 	return set
+}
+
+func (r *renderer) omitRelationPart(kind coverage.Kind, relation, name, path, message string) {
+	r.warn(path, message)
+	owner, valid := tableref.Parse(relation)
+	if !valid || name == "" {
+		return
+	}
+	r.omissions = append(r.omissions, coverage.Object{
+		Kind: kind, Name: tableref.Column(r.schemaFor(owner.Schema), owner.Name, name),
+		Reason: coverage.Unsupported, Provenance: coverage.DerivedFromFact,
+	})
 }
 
 // DocumentedLimits is the description's own record of what it does not

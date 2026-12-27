@@ -649,15 +649,6 @@ func convertTriggers(database *schemamodel.Database, dbTriggers []catalog.Trigge
 		// The generated name is the discriminator, and it is the same one the
 		// reverse conversion uses to fold a body back in.
 		//
-		// The body is KEPT beside the reference. The Atlas HCL surface has no
-		// way to name a function a trigger runs and refuses a trigger without a
-		// body -- measured, `schema inspect` answers
-		// `trigger requires table and body for HCL schema export` and omits it,
-		// after which applying the document plans a DROP of the trigger it just
-		// described. The native SQL description uses the reference and the HCL
-		// one keeps falling back to the body, which is the surface's existing
-		// limit rather than a new one.
-		//
 		// A generated function keeps the reference the read gave it, so a
 		// statement made from the description creates and drops the function
 		// the database holds rather than whichever one a bare FunctionName

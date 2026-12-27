@@ -140,7 +140,8 @@ func RestoredOwnerReason(reason string) string {
 // [AssessRenderedWithCapabilities] reports as destructive.
 //
 // A verdict is a column modification the classifier rates Destructive, a dropped
-// default, or a change of the collation alone, which the words of a TYPE or MODIFY
+// default, the conversion to a type created again under the same name, or a change
+// of the collation alone, which the words of a TYPE or MODIFY
 // clause cannot tell from a collation the column keeps. A statement whose words write
 // a COLLATE that the node keeps gets a Safe verdict saying so, which [Fold] puts in
 // place of the reading of those words. A warning that only says a column changes
@@ -203,7 +204,7 @@ func columnVerdict(node ast.Node) (StatementAssessment, bool) {
 			continue
 		}
 		severity, reason := classifyModifyColumn(modify)
-		if severity == Destructive || reason == dropDefaultReason || reason == collationChangeReason {
+		if severity == Destructive || reason == dropDefaultReason || reason == collationChangeReason || reason == typeCreatedAgainReason {
 			raiseAssessment(&verdict, StatementAssessment{Severity: severity, Reason: reason})
 		}
 	}

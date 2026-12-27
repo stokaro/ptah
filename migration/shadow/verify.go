@@ -590,6 +590,8 @@ func assertSchemaMatches(
 			err,
 		)
 	}
+	// The candidates leave an enum in its order unless somebody asked for the
+	// other one, and such an order is no change.
 	if !diff.HasChanges() {
 		return nil
 	}

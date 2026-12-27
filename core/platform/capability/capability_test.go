@@ -181,6 +181,7 @@ func TestPresets_AllValid_AndCoverEveryRegisteredCapability(t *testing.T) {
 		"CockroachDB25":  capability.CockroachDB25(),
 		"CockroachDB26":  capability.CockroachDB26(),
 		"CockroachDB263": capability.CockroachDB263(),
+		"CockroachDB264": capability.CockroachDB264(),
 		"YugabyteDB25":   capability.YugabyteDB25(),
 		"SQLServer2022":  capability.SQLServer2022(),
 	}
@@ -622,11 +623,11 @@ func TestResolveServerVersionReportsSaturation(t *testing.T) {
 		},
 		{
 			"cockroachdb 26.4 selects the measured 26.4 line",
-			"postgres", "CockroachDB CCL v26.4.0 (x86_64-pc-linux-gnu)", capability.CockroachDB263(), true, false, "26.4",
+			"postgres", "CockroachDB CCL v26.4.0 (x86_64-pc-linux-gnu)", capability.CockroachDB264(), true, false, "26.4",
 		},
 		{
 			"cockroachdb 26.5 saturates above the measured 26.4 line",
-			"postgres", "CockroachDB CCL v26.5.0 (x86_64-pc-linux-gnu)", capability.CockroachDB263(), false, true, "26.4",
+			"postgres", "CockroachDB CCL v26.5.0 (x86_64-pc-linux-gnu)", capability.CockroachDB264(), false, true, "26.4",
 		},
 		{
 			"cockroachdb 25.4 selects its measured preset",

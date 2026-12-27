@@ -117,13 +117,11 @@ func (ctx *renderContext) addOwnerIndexes(indexes []annotationext.EncodedIndex) 
 //
 // So is a collation or a sharding of a key, which no annotation writes either.
 func (ctx *renderContext) refuseUnclaimedOptions(claimed map[annotationext.Slot][]string) error {
-	for _, structName := range slices.Sorted(maps.Keys(ctx.indexesByTable)) {
-		for _, index := range ctx.indexesByTable[structName] {
-			for _, part := range index.Parts {
-				if part.Collation != "" || part.Sharding != "" && !part.Desc {
-					return fmt.Errorf("%w: index %q has a key with a COLLATE, a HASH or an ASC of its own, which a Go annotation cannot represent",
-						ptaherr.ErrUnsupportedFeature, index.Name)
-				}
+	for _, index := range ctx.db.Indexes {
+		for _, part := range index.Parts {
+			if part.Collation != "" || part.Sharding != "" && !part.Desc {
+				return fmt.Errorf("%w: index %q has a key with a COLLATE, a HASH or an ASC of its own, which a Go annotation cannot represent",
+					ptaherr.ErrUnsupportedFeature, index.Name)
 			}
 		}
 	}
@@ -324,7 +322,7 @@ func (ctx *renderContext) collectOwnerSlots() ownerSlots {
 			}
 		}
 		for i := range db.Indexes {
-			if indexOwner(db.Indexes[i]) == name {
+			if _, global := ctx.viewIndexTables[i]; !global && ctx.tableIndexStructs[i] == name {
 				collected.addIndex(annotationext.Slot{Directive: indexDirective, Table: table, Name: db.Indexes[i].Name}, &db.Indexes[i])
 			}
 		}
@@ -333,6 +331,10 @@ func (ctx *renderContext) collectOwnerSlots() ownerSlots {
 				collected.addConstraint(table, &db.Constraints[i])
 			}
 		}
+	}
+	for _, position := range ctx.viewIndexes {
+		index, table := &db.Indexes[position], ctx.viewIndexTables[position]
+		collected.addIndex(annotationext.Slot{Directive: indexDirective, Table: table, Name: index.Name}, index)
 	}
 	views := make([]int, 0, len(db.MaterializedViews))
 	for i := range db.MaterializedViews {

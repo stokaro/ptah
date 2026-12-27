@@ -7,8 +7,10 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/internal/devclean/replay"
+	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/pgsystemschema"
+	"ptah.run/internal/pgtypeaccess"
 	"ptah.run/internal/sqlreach"
 )
 
@@ -36,7 +38,18 @@ func (p protection) withScope(scope replay.Scope) protection {
 // that a server the run owns, or trust, lifts answers to the protected
 // namespaces alone ([protection.refuseServerWideStatement]), and any other to
 // [protection.refuseReplayStatement].
+//
+// A block that gives a type back is read for the statements inside it, each
+// judged as if it stood alone; see [pgtypeaccess.Read].
 func (p protection) judge(stmt string, tokens []lexer.Token, scope replay.Scope) error {
+	if statements, ok := pgtypeaccess.Read(tokens); ok {
+		for _, statement := range statements {
+			if err := p.judge(statement, replay.Tokens(statement, dialectlexer.Options(p.dialect)), scope); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if scope.Server && postgresServerWideOperation(stmt, tokens, scope) != "" ||
 		scope.TrustedSQL && postgresUnconfinedOperation(stmt, tokens) != "" {
 		return p.refuseServerWideStatement(tokens)

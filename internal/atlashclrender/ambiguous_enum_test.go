@@ -1,6 +1,7 @@
 package atlashclrender_test
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"testing"
@@ -271,6 +272,37 @@ func TestFinalizeKeepsTwoSchemaEnums(t *testing.T) {
 			schemamodel.Finalize(db)
 
 			c.Assert(db.Enums, qt.HasLen, test.want)
+		})
+	}
+}
+
+// TestRenderInspected_ATypeOfASchemaLeftOutIsNoEnumReference pins what a read of
+// one schema writes for a column whose type is in another. The document holds
+// an enum of the same name, and a reference to it would name a type with other
+// values.
+func TestRenderInspected_ATypeOfASchemaLeftOutIsNoEnumReference(t *testing.T) {
+	tests := []struct {
+		name, dialect, enumSchema, column, want string
+	}{
+		{name: "another schema", dialect: "postgres", column: "app.mood", want: `type = sql("app.mood")`},
+		{name: "another schema on CockroachDB", dialect: "cockroachdb", column: "app.mood", want: `type = sql("app.mood")`},
+		{name: "another schema beside a schema the enum states", enumSchema: "public", column: "app.mood", want: `type = sql("app.mood")`},
+		{name: "the enum's schema", column: "public.mood", want: "type = enum.mood"},
+		{name: "no schema", enumSchema: "public", column: "mood", want: "type = enum.mood"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := &schemamodel.Database{
+				Enums:  []schemamodel.Enum{{Name: "mood", Schema: test.enumSchema, Values: []string{"x"}}},
+				Tables: []schemamodel.Table{{StructName: "T", Name: "t"}},
+				Fields: []schemamodel.Field{{StructName: "T", Name: "c", Type: test.column}},
+			}
+
+			rendered, err := atlashclrender.RenderInspected(database, "public", atlashclrender.Options{HCL: builtintest.Runtime().HCL(), Dialect: cmp.Or(test.dialect, "postgres")})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(renderedLinesWithPrefix(string(rendered.Data), "type ="), qt.DeepEquals, []string{test.want})
 		})
 	}
 }

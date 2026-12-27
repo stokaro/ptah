@@ -9,13 +9,13 @@ import (
 )
 
 // ExampleResolveRows resolves carried artifact rows without opening a source
-// file. A string and an integer with the same source text remain distinct.
+// file. A quoted code keeps its leading zeros.
 func ExampleResolveRows() {
 	declaration := schemamodel.ManagedData{
 		Table: "countries",
 		Rows: []schemamodel.ManagedRow{{
 			"code": {Tag: "str", Text: "007"},
-			"rank": {Tag: "int", Text: "007"},
+			"rank": {Tag: "int", Text: "7"},
 		}},
 	}
 	rows, err := manageddata.ResolveRows(declaration)

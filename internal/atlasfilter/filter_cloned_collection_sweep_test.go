@@ -327,6 +327,14 @@ func clonedCollectionRows() []clonedCollectionRow {
 				s.CreationPrivileges = append(s.CreationPrivileges, catalog.CreationPrivilege{ObjectType: "TABLE", Role: "future_reader", Privilege: "SELECT"})
 			},
 		},
+		{
+			// Not filtered: a plan that gives a view back to the role has to act
+			// as it, whatever a selection says of the role.
+			field: "RolesNotInherited", present: "report_owner", absent: "nosuch_report_owner",
+			seed: func(s *catalog.Database) {
+				s.RolesNotInherited = append(s.RolesNotInherited, "report_owner")
+			},
+		},
 	}
 }
 

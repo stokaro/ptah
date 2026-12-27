@@ -1297,12 +1297,12 @@ type SchemaDiff struct {
 	// read: a rollback recreates a table of that database too.
 	CurrentNotDescribed coverage.Set `json:"-"`
 
-	// CurrentOutOfScope is what an exclude selector took out of the tables
-	// the read this plan runs against kept in scope -- columns, indexes,
-	// constraints and triggers, as the read reported them -- carried once for
-	// the whole diff and off the wire.
+	// CurrentOutOfScope holds the database parts the desired state leaves
+	// unmanaged, including columns, indexes, constraints and triggers taken
+	// out by an exclude selector. It also holds an undescribed trigger that
+	// SQLite will have to restore after replacing its view.
 	//
-	// A comparison never reads these parts, so no entry above names one. A
+	// The comparison plans no changes to these parts. A
 	// plan that writes a table anew to change it, as SQLite's does, writes
 	// it from the declaration, which the selector left without them, and
 	// the copy would drop each one without a word. This is how such a
@@ -1555,6 +1555,10 @@ type SchemaDiff struct {
 	ConnectedRole string `json:"-"`
 	// ConnectedRoleSuperuser means a PostgreSQL REVOKE runs as the object owner.
 	ConnectedRoleSuperuser bool `json:"-"`
+	// RolesNotInherited is [catalog.Database.RolesNotInherited] of the read.
+	// The PostgreSQL planner acts as one of these roles, with SET ROLE, for a
+	// statement on an object it has given to the role.
+	RolesNotInherited []string `json:"-"`
 	// CurrentOwners is the owner the read reported for each view,
 	// materialized view and routine, changed or not, carried once for the whole
 	// diff and off the wire. A view without a declared owner is unmanaged, and
@@ -1570,6 +1574,11 @@ type SchemaDiff struct {
 	//
 	// A reversal runs against the same database and carries the same owners.
 	CurrentOwners []OwnerRef `json:"-"`
+
+	// RebuiltTypeColumns are the columns of the database whose type a change in
+	// FeatureChanges drops and creates again. The server drops no type a column
+	// has, so a planner refuses such a change before its first statement.
+	RebuiltTypeColumns []TypeColumn `json:"-"`
 	// ConnectedAccount is the account the read of the database ran as,
 	// [ptah.run/catalog.Database.CurrentAccount]: on the MySQL family
 	// CURRENT_USER(), user@host. The database-aware comparison entry points of
@@ -1759,6 +1768,12 @@ func (d *SchemaDiff) EffectiveIdentifierSemantics(dialect string) identifier.Sem
 // The method itself is the full set; the list above names the groups rather
 // than each individual field.
 //
+// An enum whose values only stand in another order is no change unless the
+// comparison asked for the order; see [EnumDiff.OrderAlone]. No plan changes such
+// an order, so a caller that applies until there are no changes would not end
+// otherwise. The two schemas are not equal then, and
+// [SchemaDiff.EnumsKeepingOrder] says which enums differ.
+//
 // # Example Usage
 //
 //	runtime, err := builtin.New()
@@ -1868,7 +1883,20 @@ func (d *SchemaDiff) hasTableChanges() bool {
 func (d *SchemaDiff) hasEnumChanges() bool {
 	return len(d.EnumsAdded) > 0 ||
 		len(d.EnumsRemoved) > 0 ||
-		len(d.EnumsModified) > 0
+		slices.ContainsFunc(d.EnumsModified, func(enum EnumDiff) bool { return !enum.OrderAlone() })
+}
+
+// EnumsKeepingOrder are the modified enums whose values stand in another order
+// than the declaration has and stay in it; see [EnumDiff.KeepsOrder]. A caller
+// that reports no changes names them, because the two schemas are not equal.
+func (d *SchemaDiff) EnumsKeepingOrder() []EnumDiff {
+	var kept []EnumDiff
+	for _, enum := range d.EnumsModified {
+		if enum.KeepsOrder() {
+			kept = append(kept, enum)
+		}
+	}
+	return kept
 }
 
 // hasIndexChanges returns true if there are any index-related changes
@@ -2648,8 +2676,8 @@ type ObjectCommentChange struct {
 //
 // PostgreSQL compares and sorts an enum by the order of its values, so the
 // order is part of the type. It has a statement that adds a value at a place
-// in the order, and none that removes a value or moves one: a type that loses
-// or moves a value is created again, and every column of the type is converted;
+// in the order, and none that removes a value or moves one: to lose or move a
+// value a type is created again, and every column of the type is converted;
 // see [EnumDiff.Rebuilds]. MySQL and MariaDB keep the values in the type of
 // each column and report no EnumDiff of their own.
 type EnumDiff struct {
@@ -2668,9 +2696,15 @@ type EnumDiff struct {
 	// the declaration.
 	Reordered bool `json:"reordered,omitempty"`
 
-	// RebuildMayChangeAccess carries the catalog's warning into both the
-	// forward plan and a rollback that would remove an added value.
-	RebuildMayChangeAccess bool `json:"-"`
+	// RebuildForOrder asks a plan to create the type again for its order alone,
+	// carried off the wire; see [ptah.run/config.CompareOptions].RebuildReorderedEnums.
+	// Without it a plan leaves the order as it is and says so in a comment.
+	RebuildForOrder bool `json:"-"`
+
+	// ReorderRequest is how the caller asks for RebuildForOrder, carried off the
+	// wire, which the note about an order left as it is names. Empty names no
+	// way to ask.
+	ReorderRequest string `json:"-"`
 
 	// HeldValues and DeclaredValues are all values of each side in order,
 	// carried off the wire. They say where an added value goes, and a reversal
@@ -2678,6 +2712,25 @@ type EnumDiff struct {
 	// then goes to the end of the type.
 	HeldValues     []string `json:"-"`
 	DeclaredValues []string `json:"-"`
+
+	// Schema is the schema the database holds the type in, and Namesakes are the
+	// schemas of the other types of its name on either side, carried off the
+	// wire. They say whether a signature or a definition that names the type
+	// without a schema means this one. A diff built by hand may leave them
+	// empty: the schema in EnumName counts then, or the default one.
+	Schema    string   `json:"-"`
+	Namesakes []string `json:"-"`
+
+	// Access is who owns the type and who may use it, carried off the wire. A
+	// plan that creates the type again gives the new one the same owner and
+	// privileges. Nil says nothing about either.
+	Access *catalog.TypeAccess `json:"-"`
+
+	// AddedValuesStay reports that the rollback of the change leaves ValuesAdded
+	// in the type, carried off the wire. The change then has to run on a type
+	// that holds them already, because a migration may run again after its
+	// rollback.
+	AddedValuesStay bool `json:"-"`
 
 	// Conversions are the tables that hold a column of the type or of an array
 	// of it, carried off the wire, each with the type change that converts
@@ -2689,17 +2742,31 @@ type EnumDiff struct {
 	Conversions []TableDiff `json:"-"`
 }
 
-// Rebuilds reports whether the change needs the type created again: it loses a
-// value, or the values both sides hold change their order.
-func (d EnumDiff) Rebuilds() bool { return len(d.ValuesRemoved) > 0 || d.Reordered }
+// Rebuilds reports whether a plan creates the type again: it loses a value, or
+// its values change their order and somebody asked for that change.
+func (d EnumDiff) Rebuilds() bool {
+	return len(d.ValuesRemoved) > 0 || d.Reordered && d.RebuildForOrder
+}
+
+// KeepsOrder reports whether a plan leaves the values in another order than the
+// declaration has: the type is not created again, and no other statement moves
+// a value.
+func (d EnumDiff) KeepsOrder() bool { return d.Reordered && !d.Rebuilds() }
+
+// OrderAlone reports whether the order [EnumDiff.KeepsOrder] is about is all that
+// differs, so that a plan has nothing to do for the enum.
+func (d EnumDiff) OrderAlone() bool { return d.KeepsOrder() && len(d.ValuesAdded) == 0 }
 
 // Reverse is the change that takes the type back, without Conversions: which
-// columns the type has then depends on what else is taken back.
+// columns the type has then depends on what else is taken back. A type that
+// loses a value is created again in the declared order, so its reverse brings
+// the held order back, whether or not somebody asked for a change of order.
 func (d EnumDiff) Reverse() EnumDiff {
 	return EnumDiff{
 		EnumName: d.EnumName, ValuesAdded: slices.Clone(d.ValuesRemoved), ValuesRemoved: slices.Clone(d.ValuesAdded), Reordered: d.Reordered,
+		RebuildForOrder: d.RebuildForOrder || len(d.ValuesRemoved) > 0, ReorderRequest: d.ReorderRequest,
 		HeldValues: slices.Clone(d.DeclaredValues), DeclaredValues: slices.Clone(d.HeldValues),
-		RebuildMayChangeAccess: d.RebuildMayChangeAccess,
+		Schema: d.Schema, Namesakes: slices.Clone(d.Namesakes), Access: d.Access, AddedValuesStay: false,
 	}
 }
 
@@ -2947,6 +3014,18 @@ const OptionsChange = "options"
 // and it keeps its definition, its rows and its privileges. A declaration that
 // names no owner never carries it.
 const OwnerChange = "owner"
+
+// TypeColumn is a column of the database whose type is Type, or is built from
+// it.
+type TypeColumn struct {
+	// Type is the subject of the change that creates the type again.
+	Type objectidentity.ID
+	// Table is the column's table, qualified by its schema as the read
+	// qualifies it.
+	Table string
+	// Column is the column's name.
+	Column string
+}
 
 // OwnerRef is the owner a read reported for one object.
 type OwnerRef struct {

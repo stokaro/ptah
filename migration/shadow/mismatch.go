@@ -396,7 +396,7 @@ func collectEnumAndIndexMismatches(diff *difftypes.SchemaDiff) []Mismatch {
 			message := fmt.Sprintf("extra enum value %s.%s", enum.EnumName, value)
 			mismatches = append(mismatches, Mismatch{Kind: "extra_enum_value", Object: enum.EnumName + "." + value, Message: message})
 		}
-		if enum.Reordered {
+		if enum.Reordered && !enum.KeepsOrder() {
 			message := fmt.Sprintf("enum values in another order %s", enum.EnumName)
 			mismatches = append(mismatches, Mismatch{Kind: "enum_value_order", Object: enum.EnumName, Message: message})
 		}

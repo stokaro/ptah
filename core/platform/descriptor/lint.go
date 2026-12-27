@@ -35,6 +35,13 @@ type Lint struct {
 	// column-drop finding rather than a table-drop finding, which needs a dev
 	// baseline, and the summary counts the replacement as one schema change.
 	AtlasRebuildColumnDiff bool `json:"atlas_rebuild_column_diff,omitempty"`
+	// TrackPendingRebuildColumns enables checking the live column list and
+	// following table and column changes in earlier pending migrations.
+	TrackPendingRebuildColumns bool `json:"track_pending_rebuild_columns,omitempty"`
+	// RebuildSequenceTable is an internal table that stores autoincrement
+	// counters. An insert into it can accompany a rebuild without writing
+	// any row to the rebuilt table.
+	RebuildSequenceTable string `json:"rebuild_sequence_table,omitempty"`
 	// DropListKinds reports that an ALTER TABLE DROP drops a constraint
 	// unless COLUMN is written, and that each name of a DROP list drops what
 	// the item before it drops: `DROP x` drops the constraint x, and `DROP

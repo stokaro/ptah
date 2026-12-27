@@ -2150,6 +2150,9 @@ func (p *parser) rejectUnsupportedEnumAttrs(block *hclsyntax.Block) error {
 }
 
 func (p *parser) rejectUnsupportedTableAttrs(block *hclsyntax.Block) error {
+	if block.Body.Attributes["renamed_from"] != nil {
+		return p.blockError(block, "table renamed_from requires an explicit rename migration")
+	}
 	allowed := map[string]bool{
 		"schema":         true,
 		"api_name":       true,
@@ -2197,6 +2200,9 @@ func (p *parser) rejectUnsupportedPrimaryKeyOnAttrs(block *hclsyntax.Block) erro
 // the owner of column attributes reads. An owner attribute named as one of
 // this package's is refused too: the column would read it twice.
 func (p *parser) rejectUnsupportedColumnAttrs(block *hclsyntax.Block) error {
+	if block.Body.Attributes["renamed_from"] != nil {
+		return p.blockError(block, "column renamed_from requires an explicit rename migration")
+	}
 	supported := columnAttributeNames()
 	if shape, owned := p.owners.Lookup(hclext.ColumnAttributes, "column"); owned {
 		for _, attribute := range shape.Block.Attributes {
@@ -2788,7 +2794,13 @@ func (p *parser) typeReferenceName(expr hclsyntax.Expression) (string, bool) {
 	ref := pgtypename.Ref{Schema: parts[len(parts)-2], Name: parts[len(parts)-1]}
 	if ref.Schema != "" {
 		ref.Schema = p.schemaOf(ref.Schema)
-	} else if traversal.RootName() == "enum" {
+	}
+	if !p.postgresTypeNames() {
+		// Such an engine writes the values of an enum into the column, and
+		// finds them by the name the reference has.
+		return tableref.Canonical(ref.Schema, ref.Name), true
+	}
+	if ref.Schema == "" && traversal.RootName() == "enum" {
 		// PostgreSQL resolves even "money" to pg_catalog.money. Only the
 		// enum's schema distinguishes enum.money from that built-in type.
 		ref.Schema = p.enumSchema(ref.Name)
@@ -2797,6 +2809,12 @@ func (p *parser) typeReferenceName(expr hclsyntax.Expression) (string, bool) {
 		return ref.QuotedString(), true
 	}
 	return ref.String(), true
+}
+
+// postgresTypeNames reports whether the document's target reads a type name as
+// PostgreSQL does. A document read for no target yet is read for that one.
+func (p *parser) postgresTypeNames() bool {
+	return p.dialect == "" || schemaprep.HasPostgresTypeNames(p.dialect)
 }
 
 // columnTypeName returns the column's type and whether it was written with
