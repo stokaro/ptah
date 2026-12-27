@@ -428,6 +428,9 @@ func TestWithAliases_NamesTheQueryBehindAWithClause_HappyPath(t *testing.T) {
 		{dialect: "sqlserver", body: "WITH c AS (SELECT a FROM t) SELECT a FROM c", want: "WITH c AS (SELECT a FROM t) SELECT a AS n FROM c"},
 		{dialect: "postgres", body: "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c), d AS (SELECT 2) SELECT x FROM c",
 			want: "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c), d AS (SELECT 2) SELECT x AS n FROM c"},
+		{dialect: "mysql", body: "WITH c AS (SELECT a FROM t) SELECT a FROM c UNION SELECT 2", want: "WITH c AS (SELECT a FROM t) SELECT a AS n FROM c UNION SELECT 2"},
+		{dialect: "postgres", body: "WITH RECURSIVE c(x) AS (SELECT 1) SEARCH DEPTH FIRST BY x SET o SELECT x FROM c",
+			want: "WITH RECURSIVE c(x) AS (SELECT 1) SEARCH DEPTH FIRST BY x SET o SELECT x AS n FROM c"},
 	} {
 		t.Run(row.dialect, func(t *testing.T) {
 			c := qt.New(t)
@@ -437,5 +440,28 @@ func TestWithAliases_NamesTheQueryBehindAWithClause_HappyPath(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.Equals, row.want)
 		})
+	}
+}
+
+// TestWithAliases_NamesTheQueryBehindAWithClause_FailurePath refuses a body whose
+// first branch is not the SELECT that follows the WITH clause. The first branch
+// names the columns of the view, and names written into another branch are lost.
+func TestWithAliases_NamesTheQueryBehindAWithClause_FailurePath(t *testing.T) {
+	for _, dialect := range []string{"sqlserver", "postgres", "mysql", "mariadb", "sqlite", "clickhouse"} {
+		for _, body := range []string{
+			"WITH c AS (SELECT 1 AS x) (SELECT x FROM c) UNION ALL SELECT 2 AS y",
+			"WITH c AS (SELECT 1 AS x), d (y) AS (SELECT 2) (SELECT x FROM c) UNION ALL SELECT 2 AS y",
+			"WITH c AS (SELECT 1 AS x) VALUES (1) UNION ALL SELECT 2 AS y",
+			"WITH c AS (SELECT 1 AS x) TABLE c UNION ALL SELECT 2 AS y",
+		} {
+			t.Run(dialect+": "+body, func(t *testing.T) {
+				c := qt.New(t)
+
+				got, err := viewcolumns.WithAliases(body, dialect, []string{"n"})
+
+				c.Assert(err, qt.ErrorIs, viewcolumns.ErrUnreadableSelectList)
+				c.Assert(got, qt.Equals, "")
+			})
+		}
 	}
 }
