@@ -21,6 +21,29 @@ const atlasGapDroppedTableMessageTail = "application versions already deployed a
 	"that lands even on an empty table, which no backup mitigates; deploy code that no longer reads it " +
 	"first, then drop it in a later release"
 
+func TestAnalyzeFSDialectAliasesRunTheCanonicalRules(t *testing.T) {
+	for _, dialect := range []string{"postgres", "postgresql", "pgx", "Postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			files := fstest.MapFS{
+				"1_index.up.sql":   {Data: []byte("CREATE INDEX users_age ON users (age);\n")},
+				"1_index.down.sql": {Data: []byte("DROP INDEX users_age;\n")},
+			}
+
+			analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), files, lint.Options{Dialect: dialect})
+
+			c.Assert(err, qt.IsNil)
+			c.Check(analysis.Target().Dialect, qt.Equals, "postgres")
+			names := make([]string, 0, len(analysis.Findings()))
+			for _, finding := range analysis.Findings() {
+				names = append(names, finding.Rule)
+			}
+			c.Check(names, qt.Contains, "locking/create-index")
+			c.Check(names, qt.Contains, "locking/drop-index")
+		})
+	}
+}
+
 func TestAnalyzeFS_VersionSelectionPreservesCompleteSnapshot(t *testing.T) {
 	c := qt.New(t)
 	fsys := fixture(map[string]string{

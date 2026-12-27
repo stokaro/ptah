@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/lexer"
 )
 
 // Parse reads a partitioning clause: the text after PARTITION BY, or the
@@ -46,6 +47,11 @@ func ParseForEngine(text, engine string) (mysqlschema.Partitioning, error) {
 }
 
 func parse(s *scanner) (mysqlschema.Partitioning, error) {
+	text, err := partitionWithoutComments(s.text)
+	if err != nil {
+		return mysqlschema.Partitioning{}, err
+	}
+	s.text = text
 	if s.peekWords("PARTITION", "BY") {
 		s.word()
 		s.word()
@@ -58,6 +64,29 @@ func parse(s *scanner) (mysqlschema.Partitioning, error) {
 		return mysqlschema.Partitioning{}, &Error{Offset: 0, Err: err}
 	}
 	return p, nil
+}
+
+// partitionWithoutComments masks comments before the parser reads groups and
+// lists. The offsets still point into the written clause.
+func partitionWithoutComments(text string) (string, error) {
+	var masked []byte
+	scan := lexer.NewLexerWithOptions(text, partitionLexing)
+	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
+		if strings.HasPrefix(token.Value, "/*!") || strings.HasPrefix(token.Value, "/*M!") {
+			return "", &Error{Offset: token.Start, Err: Refusal("a version-guarded comment inside PARTITION BY")}
+		}
+		if token.Type != lexer.TokenComment {
+			continue
+		}
+		if masked == nil {
+			masked = []byte(text)
+		}
+		blank(masked, token.Start, token.End)
+	}
+	if masked != nil {
+		return string(masked), nil
+	}
+	return text, nil
 }
 
 func (s *scanner) partitioning() (mysqlschema.Partitioning, error) {
@@ -381,9 +410,6 @@ func (s *scanner) group() (string, error) {
 	start := s.skip()
 	if start >= len(s.text) || s.text[start] != '(' {
 		return "", s.fail(start, "expected (")
-	}
-	if strings.Contains(s.text[start:], "/*!") {
-		return "", s.refuse(start+strings.Index(s.text[start:], "/*!"), "a version-guarded comment inside PARTITION BY")
 	}
 	depth := 0
 	for i := start; i < len(s.text); {

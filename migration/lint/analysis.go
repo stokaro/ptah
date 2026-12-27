@@ -13,7 +13,9 @@ import (
 	"strings"
 
 	"ptah.run/core/lintext"
+	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
 	"ptah.run/internal/filetx"
 	"ptah.run/internal/fsnapshot"
@@ -652,8 +654,21 @@ func cloneFindings(findings []Finding) []Finding {
 // reading migration files. Apply gates should call it before any early return
 // or bypass that can skip analysis. A nil runtime is an error.
 func ValidateOptions(runtime lintext.Runtime, opts Options) error {
+	opts.Dialect = canonicalRuleDialect(runtime, opts.Dialect)
 	_, _, err := validateOptions(runtime, opts)
 	return err
+}
+
+func canonicalRuleDialect(runtime lintext.Runtime, dialect string) string {
+	if dialect == "" {
+		return ""
+	}
+	if resolver, ok := runtime.(schemaext.TargetResolver); ok {
+		if target, err := resolver.ResolveTarget(dialect); err == nil {
+			return target.Name()
+		}
+	}
+	return cmp.Or(platform.NormalizeDialect(dialect), dialect)
 }
 
 func validateOptions(runtime lintext.Runtime, opts Options) (migrationfile.DirFormat, []Rule, error) {
@@ -702,6 +717,8 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 	if ctx == nil || runtime == nil {
 		return Analysis{}, errors.New("lint analysis requires a context and an engine runtime")
 	}
+	opts.Dialect = canonicalRuleDialect(runtime, opts.Dialect)
+	opts.Target.Dialect = canonicalRuleDialect(runtime, opts.Target.Dialect)
 	dirFormat, rules, err := validateOptions(runtime, opts)
 	if err != nil {
 		return Analysis{}, err

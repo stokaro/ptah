@@ -115,7 +115,7 @@ func appendTokens(server Server, tokens []lexer.Token, text string, offset int) 
 		case lexer.TokenWhitespace, lexer.TokenSemicolon:
 			continue
 		case lexer.TokenComment:
-			run, err := readComment(server, token.Value)
+			run, err := readComment(server, token.Value, false)
 			if err != nil {
 				return nil, err
 			}
@@ -140,8 +140,15 @@ type executed struct {
 	at   int
 }
 
+// DumpComment reads the body of an executable comment that a dump lexer
+// already delimited as SQL. Ordinary comments inside that body are allowed.
+func DumpComment(server Server, comment string) (int, bool, error) {
+	run, err := readComment(server, comment, true)
+	return run.at, run.runs, err
+}
+
 // readComment decides what server does with comment; see [Tokens].
-func readComment(server Server, comment string) (executed, error) {
+func readComment(server Server, comment string, dump bool) (executed, error) {
 	marker := "/*!"
 	if !strings.HasPrefix(comment, marker) {
 		marker = "/*M!"
@@ -153,7 +160,7 @@ func readComment(server Server, comment string) (executed, error) {
 	switch {
 	case !closed:
 		return executed{}, unreadable(comment, "it does not close")
-	case strings.Contains(body, "/*"):
+	case !dump && strings.Contains(body, "/*"):
 		return executed{}, unreadable(comment, "it holds another comment")
 	}
 	digits := len(body) - len(strings.TrimLeft(body, "0123456789"))

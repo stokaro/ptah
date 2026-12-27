@@ -282,13 +282,40 @@ func (i inlining) inlinable(table *ast.CreateTableNode, constraint *ast.Constrai
 	}
 	target := constraint.Reference.Table
 	if tableKey(target) == tableKey(table.Name) {
-		return true
+		return hasInlineReferenceKey(table, constraint.Reference.ReferencedColumns())
 	}
 	if i.deferred || i.altered[bare(target)] {
 		return false
 	}
-	at, _ := createdAt(i.created, target)
+	at, isNew := createdAt(i.created, target)
+	if isNew && len(nameParts(target)) == 1 && at == i.created[tableKey(table.Name)] {
+		return hasInlineReferenceKey(table, constraint.Reference.ReferencedColumns())
+	}
 	return at <= i.created[tableKey(table.Name)]
+}
+
+// hasInlineReferenceKey reports whether the referenced columns are covered
+// by a key inside CREATE TABLE. A standalone index is created later.
+func hasInlineReferenceKey(table *ast.CreateTableNode, columns []string) bool {
+	var primary []string
+	for _, column := range table.Columns {
+		if column.Primary {
+			primary = append(primary, column.Name)
+		}
+		if column.Unique && len(columns) == 1 && column.Name == columns[0] {
+			return true
+		}
+	}
+	if len(primary) > 0 && (len(columns) == 0 || slices.Equal(primary, columns)) {
+		return true
+	}
+	return slices.ContainsFunc(table.Constraints, func(key *ast.ConstraintNode) bool {
+		if key.Deferrable || key.Type != ast.PrimaryKeyConstraint && key.Type != ast.UniqueConstraint ||
+			slices.ContainsFunc(key.ColumnParts, func(part ast.ConstraintColumn) bool { return part.Prefix != "" || part.Expr != "" || part.Desc }) {
+			return false
+		}
+		return (key.Type == ast.PrimaryKeyConstraint && len(columns) == 0) || slices.Equal(key.Columns, columns)
+	})
 }
 
 // sortConstraints orders a table's constraints as a catalog read lists them: the

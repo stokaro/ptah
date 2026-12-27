@@ -346,6 +346,7 @@ func compareReportingUndecidedAdditions(
 	compare.ForeignKeyBackingIndexesLeaving(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyBackingIndexesTakenOver(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyIndexesStaying(database, diff, opts.Dialect, identifierSemantics)
+	compare.ForeignKeysTakingOverIndexes(database, diff, opts.Dialect, identifierSemantics)
 	compare.ConstraintComments(desired, database, diff, opts, caps, identifierSemantics, rules.Constraints)
 
 	// The declaration of every table those constraints name, for a target that

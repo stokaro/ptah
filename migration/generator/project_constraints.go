@@ -6,6 +6,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacapture"
 	"ptah.run/internal/constraintscope"
@@ -18,8 +19,10 @@ import (
 // addedColumnConstraints describes. Key creation and removal need the
 // target's backing-index and column-state effects as well; the selected
 // constraint service completes those effects before publication.
-func projectConstraints(diff *difftypes.SchemaDiff, table schemacapture.TableObservation, columns []catalog.Constraint, semantics identifier.Semantics) ([]catalog.Constraint, error) {
-	p := constraintProjection{table: table.Table, semantics: semantics}
+func projectConstraints(diff *difftypes.SchemaDiff, table schemacapture.TableObservation, columns []catalog.Constraint, semantics identifier.Semantics, dialect string) ([]catalog.Constraint, error) {
+	p := constraintProjection{
+		table: table.Table, semantics: semantics, constraintsChangeByRebuild: constraintsChangeByRebuild(dialect),
+	}
 	for _, constraint := range table.Constraints {
 		if !p.owns(constraint.QualifiedTableName()) {
 			return nil, fmt.Errorf("cannot project constraint %q captured under another table", constraint.Name)
@@ -68,10 +71,16 @@ func addedColumnConstraints(table difftypes.TableDiff, dialect string) []catalog
 	return constraints
 }
 
+func constraintsChangeByRebuild(dialect string) bool {
+	described, ok := platform.Lookup(dialect)
+	return ok && described.Comparison.ConstraintChangesRebuild
+}
+
 type constraintProjection struct {
-	table       catalog.Table
-	semantics   identifier.Semantics
-	constraints []catalog.Constraint
+	table                      catalog.Table
+	semantics                  identifier.Semantics
+	constraintsChangeByRebuild bool
+	constraints                []catalog.Constraint
 }
 
 func (p *constraintProjection) owns(table string) bool {
@@ -125,10 +134,10 @@ func (p *constraintProjection) add(changes difftypes.ConstraintAdditions) error 
 		if err := p.checkIdentity(change.TableName, change.Name, change.Identity); err != nil {
 			return err
 		}
-		if change.Name == "" || (change.Type == "CHECK" && change.CheckExpression == "") {
+		if (change.Name == "" && !p.constraintsChangeByRebuild) || (change.Type == "CHECK" && change.CheckExpression == "") {
 			return fmt.Errorf("cannot project incomplete constraint %q", change.Name)
 		}
-		if p.conflicts(change.Name) {
+		if change.Name != "" && p.conflicts(change.Name) {
 			return fmt.Errorf("cannot project conflicting addition of constraint %q", change.Name)
 		}
 		constraint, err := projectedConstraintDefinition(change, p.table)

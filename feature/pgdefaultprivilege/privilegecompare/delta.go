@@ -48,7 +48,7 @@ type delta struct {
 // calculate compares grants and built-in revocations after source knowledge
 // establishes the inputs. Removal authority comes from a declared grantor or
 // identity, or an explicit revoke. A grantee never supplies that authority.
-func calculate(desired []declaration, database []observedRow, roles []string, semantics identifier.Semantics) delta {
+func calculate(desired []declaration, database []observedRow, roles []string, semantics identifier.Semantics, implicitRemovals bool) delta {
 	diff := new(delta)
 
 	declared, declaredObjects := declaredRights(desired, semantics)
@@ -78,7 +78,7 @@ func calculate(desired []declaration, database []observedRow, roles []string, se
 			ref.WithOption = ref.WithOption || previous.WithOption
 		}
 		current.described[key] = ref
-		if managedGrantors[key.object.grantor] || declaredObjects[key.object] || revokes(revoked, key) {
+		if (implicitRemovals && (managedGrantors[key.object.grantor] || declaredObjects[key.object])) || revokes(revoked, key) {
 			removable[key] = ref
 		}
 	}
@@ -91,7 +91,7 @@ func calculate(desired []declaration, database []observedRow, roles []string, se
 	}
 	planBuiltinRevokes(desired, semantics, current, diff)
 	for key, ref := range current.revoked {
-		owned := managedGrantors[key.object.grantor] || declaredObjects[key.object]
+		owned := implicitRemovals && (managedGrantors[key.object.grantor] || declaredObjects[key.object])
 		if !owned || revokes(revoked, key) || declaredDefaultPrivilege(key, declared) {
 			continue
 		}

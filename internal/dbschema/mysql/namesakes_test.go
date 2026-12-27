@@ -40,9 +40,9 @@ func (s namesakeServer) answer(query string, args []driver.NamedValue) (dbtest.Q
 		}
 		return result, nil
 	case strings.Contains(query, "TABLE_TYPE IN ('BASE TABLE'"):
-		result := dbtest.QueryResult{Columns: []string{"TABLE_NAME", "TABLE_TYPE", "TABLE_COMMENT", "TABLE_COLLATION", "ROW_FORMAT"}}
+		result := dbtest.QueryResult{Columns: []string{"TABLE_NAME", "TABLE_TYPE", "TABLE_COMMENT", "TABLE_COLLATION", "ROW_FORMAT", "ENGINE", "CREATE_OPTIONS"}}
 		for _, table := range s.tables[args[0].Value.(string)] {
-			result.Rows = append(result.Rows, []driver.Value{table, "BASE TABLE", "", "utf8mb4_0900_ai_ci", "Dynamic"})
+			result.Rows = append(result.Rows, []driver.Value{table, "BASE TABLE", "", "utf8mb4_0900_ai_ci", "Dynamic", "", ""})
 		}
 		return result, nil
 	case strings.Contains(query, "FROM information_schema.COLUMNS") && strings.Contains(query, "COLUMN_COMMENT"):

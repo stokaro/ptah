@@ -227,6 +227,24 @@ func TestNormalizeType_ResolvesAliasesAndStripsTheDisplayWidth(t *testing.T) {
 		{name: "decimal precision is meaning", in: "decimal(10,2)", want: "decimal(10,2)"},
 		{name: "text has no parentheses", in: "text", want: "text"},
 		{name: "enum members are meaning", in: "enum('a','b')", want: "enum('a','b')"},
+		{name: "decimal spaces", in: "DECIMAL(10, 2)", want: "decimal(10,2)"},
+		{name: "decimal defaults", in: "DECIMAL", want: "decimal(10,0)"},
+		{name: "decimal scale default", in: "DECIMAL(12)", want: "decimal(12,0)"},
+		{name: "character default width", in: "CHAR", want: "char(1)"},
+		{name: "bit default width", in: "BIT", want: "bit(1)"},
+		{name: "binary default width", in: "BINARY", want: "binary(1)"},
+		{name: "enum member space", in: "ENUM(' A ', 'b')", want: "enum(' A ','b')"},
+		{name: "length spaces", in: "VARCHAR( 20 )", want: "varchar(20)"},
+		{name: "signed is the default", in: "INT SIGNED", want: "int"},
+		{name: "datetime width zero", in: "DATETIME(0)", want: "datetime"},
+		{name: "year display width", in: "YEAR(4)", want: "year"},
+		{name: "small float precision", in: "FLOAT(10)", want: "float"},
+		{name: "large float precision", in: "FLOAT(30)", want: "double"},
+		{name: "float4", in: "FLOAT4", want: "float"},
+		{name: "float8", in: "FLOAT8", want: "double"},
+		{name: "long", in: "LONG", want: "mediumtext"},
+		{name: "char varying", in: "CHAR VARYING(10)", want: "varchar(10)"},
+		{name: "serial", in: "SERIAL", want: "bigint unsigned"},
 		{name: "surrounding space is trimmed", in: "  int(11)  ", want: "int"},
 		{name: "empty stays empty", in: "", want: ""},
 	}
@@ -235,6 +253,29 @@ func TestNormalizeType_ResolvesAliasesAndStripsTheDisplayWidth(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			c.Check(mysqlroutine.NormalizeType(test.in), qt.Equals, test.want)
+		})
+	}
+}
+
+func TestNormalizeType_UsesCatalogCharsetFacts(t *testing.T) {
+	facts := mysqlroutine.TypeFacts{
+		Database: mysqlroutine.Collation{Charset: "utf8mb4", Collation: "utf8mb4_0900_ai_ci"},
+		DefaultCollations: map[string]string{
+			"utf8mb4": "utf8mb4_0900_ai_ci", "utf8mb3": "utf8mb3_general_ci", "latin1": "latin1_swedish_ci",
+		},
+		CharsetAliases: map[string]string{"utf8": "utf8mb3"},
+	}
+	for _, test := range []struct{ in, want string }{
+		{"VARCHAR(20) CHARSET utf8mb4", "varchar(20)"},
+		{"VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci", "varchar(20)"},
+		{"VARCHAR(20) CHARSET utf8mb4 COLLATE utf8mb4_bin", "varchar(20) charset utf8mb4 collate utf8mb4_bin"},
+		{"VARCHAR(20) CHARACTER SET utf8", "varchar(20) charset utf8mb3"},
+		{"VARCHAR(20) CHARACTER SET 'latin1'", "varchar(20) charset latin1"},
+		{"TEXT(100)", "text"},
+		{"TEXT(100) CHARACTER SET latin1", "tinytext charset latin1"},
+	} {
+		t.Run(test.in, func(t *testing.T) {
+			qt.New(t).Assert(mysqlroutine.NormalizeTypeWithFacts(test.in, facts), qt.Equals, test.want)
 		})
 	}
 }

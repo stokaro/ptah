@@ -2,10 +2,15 @@ package mysql
 
 import (
 	"slices"
+	"strconv"
+	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/internal/constraintscope"
+	"ptah.run/internal/indexscope"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/planner/columnchange"
 	"ptah.run/internal/planner/keyrelease"
@@ -55,6 +60,83 @@ func (p *Planner) behindTheirKeys(
 		}
 	}
 	return now, later
+}
+
+// releaseIncompatibleIndexes frees a column from a removed spatial or
+// full-text index and from an index that cannot hold its new width or type.
+// The replacement is created after the type change using the regular index
+// phase. An index still needed by a foreign key or counter keeps its ordering.
+func (p *Planner) releaseIncompatibleIndexes(diff *difftypes.SchemaDiff, droppedKeys map[constraintHostKey]struct{}, keys autoIncrementKeys) keyrelease.Releases {
+	if !p.isMySQLFamily() {
+		return keyrelease.Releases{}
+	}
+	var release keyrelease.Releases
+	removed := indexscope.NewConflictSetWithSemantics(keys.semantics, diff.IndexRemovals())
+	taken := diff.IndexesTakenOver()
+	for _, table := range diff.TablesModified {
+		for _, index := range table.Current.Indexes {
+			ref := difftypes.IndexRef{Name: index.Name, TableName: table.TableName}
+			if _, handled := taken[ref]; handled || !removed.Contains(ref) || index.IsPrimary || indexHeldByForeignKey(diff, index, droppedKeys, keys) || indexHoldsCounter(diff, table, index, keys) {
+				continue
+			}
+			if slices.ContainsFunc(table.ColumnsModified, func(column difftypes.ColumnDiff) bool {
+				return keys.lists(index.Columns, column.ColumnName) && indexRejectsColumnChange(diff, table.TableName, index, column, keys)
+			}) {
+				release.Indexes = append(release.Indexes, slices.Collect(removed.Matches(ref))...)
+			}
+		}
+	}
+	return release
+}
+
+func indexRejectsColumnChange(diff *difftypes.SchemaDiff, table string, index catalog.Index, column difftypes.ColumnDiff, keys autoIncrementKeys) bool {
+	_, typeChanges := column.Changes["type"]
+	_, nullableChanges := column.Changes["nullable"]
+	switch mysqlindex.KindOf(index.Method) {
+	case mysqlindex.Spatial:
+		return typeChanges || nullableChanges
+	case mysqlindex.FullText:
+		return typeChanges
+	}
+	if typeChanges && largeVarchar(column.Desired.Type) {
+		return true
+	}
+	return becomesLong(column) && keys.addsAKeyOver(diff, table, column.ColumnName)
+}
+
+func largeVarchar(dataType string) bool {
+	base, width, _ := strings.Cut(strings.ToLower(dataType), "(")
+	if base != "varchar" && base != "varbinary" {
+		return false
+	}
+	width, _, _ = strings.Cut(width, ")")
+	length, err := strconv.Atoi(strings.TrimSpace(width))
+	return err == nil && length > 768
+}
+
+func indexHeldByForeignKey(diff *difftypes.SchemaDiff, index catalog.Index, dropped map[constraintHostKey]struct{}, keys autoIncrementKeys) bool {
+	onTable := keys.tableKey(index.QualifiedTableName())
+	covers := func(table string, columns []string) bool {
+		return keys.tableKey(table) == onTable && len(columns) > 0 && len(columns) <= len(index.Columns) &&
+			slices.EqualFunc(columns, index.Columns[:len(columns)], keys.sameColumn)
+	}
+	return slices.ContainsFunc(diff.DeclaredForeignKeys, func(fk difftypes.ForeignKeyDeclaration) bool {
+		_, released := dropped[constraintscope.Identity(keys.semantics, fk.TableName, fk.Name)]
+		columns := fk.ForeignColumns
+		if len(columns) == 0 && fk.ForeignColumn != "" {
+			columns = []string{fk.ForeignColumn}
+		}
+		return !released && (covers(fk.TableName, fk.Columns) || covers(fk.ForeignTable, columns))
+	}) || slices.ContainsFunc(diff.CurrentOutOfScope.Constraints, func(fk catalog.Constraint) bool {
+		return fk.Type == "FOREIGN KEY" && (covers(fk.QualifiedTableName(), fk.ColumnNamesOrDefault()) ||
+			covers(fk.QualifiedForeignTableName(), fk.ForeignColumnsOrDefault()))
+	})
+}
+
+func indexHoldsCounter(diff *difftypes.SchemaDiff, table difftypes.TableDiff, index catalog.Index, keys autoIncrementKeys) bool {
+	return len(index.Columns) > 0 && slices.ContainsFunc(table.Current.Table.Columns, func(column catalog.Column) bool {
+		return column.IsAutoIncrement && keys.sameColumn(column.Name, index.Columns[0]) && !keys.keepsAKey(diff, &table, column.Name)
+	})
 }
 
 // becomesLong reports a change that gives a column a type no key holds whole.

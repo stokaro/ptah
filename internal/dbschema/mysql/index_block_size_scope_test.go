@@ -38,10 +38,10 @@ func (s *blockSizeServer) answer(query string, _ []driver.NamedValue) (dbtest.Qu
 		return dbtest.QueryResult{Columns: []string{"VERSION()"}, Rows: [][]driver.Value{{dbtest.MariaDBVersion}}}, nil
 	case strings.Contains(query, "TABLE_TYPE IN ('BASE TABLE'"):
 		return dbtest.QueryResult{
-			Columns: []string{"TABLE_NAME", "TABLE_TYPE", "TABLE_COMMENT", "TABLE_COLLATION", "ROW_FORMAT"},
+			Columns: []string{"TABLE_NAME", "TABLE_TYPE", "TABLE_COMMENT", "TABLE_COLLATION", "ROW_FORMAT", "ENGINE", "CREATE_OPTIONS"},
 			Rows: [][]driver.Value{
-				{"keep", "BASE TABLE", "", "utf8mb4_uca1400_ai_ci", "Dynamic"},
-				{"other", "BASE TABLE", "", "utf8mb4_uca1400_ai_ci", "Dynamic"},
+				{"keep", "BASE TABLE", "", "utf8mb4_uca1400_ai_ci", "Dynamic", "", ""},
+				{"other", "BASE TABLE", "", "utf8mb4_uca1400_ai_ci", "Dynamic", "", ""},
 			},
 		}, nil
 	case strings.Contains(query, "FROM information_schema.STATISTICS s"):

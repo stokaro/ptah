@@ -897,11 +897,13 @@ Read the columns as follows.
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
 | `--atlas-env` | `string` | — | `PTAH_ATLAS_ENV` | — |
+| `--config` | `string` | — | `PTAH_CONFIG` | — |
 | `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
 | `--down-file` | `string` | — | `PTAH_DOWN_FILE` | — |
 | `--editor` | `string` | — | `PTAH_EDITOR` | — |
+| `--env` | `string` | — | `PTAH_ENV` | — |
 | `--force` | `bool` | `false` | `PTAH_FORCE` | — |
 | `--migrations-dir` | `string` | `./migrations` | `PTAH_MIGRATIONS_DIR` | — |
 | `--migrations-engine` | `string` | — | `PTAH_MIGRATIONS_ENGINE` | — |
@@ -912,6 +914,7 @@ Read the columns as follows.
 | `--provider-exchanges` | `string` | — | — | — |
 | `--revision-format` | `string` | `ptah` | `PTAH_REVISION_FORMAT` | — |
 | `--up-file` | `string` | — | `PTAH_UP_FILE` | — |
+| `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
 | `--version` | `string` | — | `PTAH_VERSION` | — |
 
 </div>
@@ -1158,9 +1161,11 @@ Read the columns as follows.
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
 | `--atlas-env` | `string` | — | `PTAH_ATLAS_ENV` | — |
+| `--config` | `string` | — | `PTAH_CONFIG` | — |
 | `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
+| `--env` | `string` | — | `PTAH_ENV` | — |
 | `--force` | `bool` | `false` | `PTAH_FORCE` | — |
 | `--migrations-dir` | `string` | `./migrations` | `PTAH_MIGRATIONS_DIR` | — |
 | `--migrations-engine` | `string` | — | `PTAH_MIGRATIONS_ENGINE` | — |
@@ -1170,6 +1175,7 @@ Read the columns as follows.
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
 | `--revision-format` | `string` | `ptah` | `PTAH_REVISION_FORMAT` | — |
+| `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
 | `--version` | `string` | — | `PTAH_VERSION` | — |
 
 </div>
@@ -1211,9 +1217,11 @@ Read the columns as follows.
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
 | `--atlas-env` | `string` | — | `PTAH_ATLAS_ENV` | — |
+| `--config` | `string` | — | `PTAH_CONFIG` | — |
 | `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
+| `--env` | `string` | — | `PTAH_ENV` | — |
 | `--force` | `bool` | `false` | `PTAH_FORCE` | — |
 | `--migrations-dir` | `string` | `./migrations` | `PTAH_MIGRATIONS_DIR` | — |
 | `--migrations-engine` | `string` | — | `PTAH_MIGRATIONS_ENGINE` | — |
@@ -1223,6 +1231,7 @@ Read the columns as follows.
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
 | `--revision-format` | `string` | `ptah` | `PTAH_REVISION_FORMAT` | — |
+| `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
 | `--version` | `string` | — | `PTAH_VERSION` | — |
 
 </div>

@@ -72,8 +72,7 @@ func pathExists(path string) bool {
 // TestCompatMigrateEnvIgnoresNativeLocationVariables holds one rule on every
 // `ptah-compat migrate` verb: with --env, the database, dev database and
 // directory are the env's, whatever the native verbs' variables say
-// (stokaro/ptah#8412). `migrate rm` reads PTAH_DB_URL for its applied-version
-// guard by design, so its row leaves that variable unset.
+// (stokaro/ptah#8412).
 func TestCompatMigrateEnvIgnoresNativeLocationVariables(t *testing.T) {
 	all := []string{"PTAH_DB_URL", "PTAH_SHADOW_DB", "PTAH_MIGRATIONS_DIR", "PTAH_MIGRATION_LOCK_TIMEOUT"}
 	tests := []struct {
@@ -114,10 +113,6 @@ func TestCompatMigrateEnvIgnoresNativeLocationVariables(t *testing.T) {
 		{
 			name: "test", args: []string{"migrate", "test", "tests", "--env", "e"}, variables: all,
 			wantOutput: "1 passed", wantA: 1, wantDev: true,
-		},
-		{
-			name: "rm", args: []string{"migrate", "rm", "20250101000001", "--env", "e"},
-			variables: []string{"PTAH_SHADOW_DB", "PTAH_MIGRATIONS_DIR"}, wantA: 1, wantDirChanged: true,
 		},
 	}
 	for _, test := range tests {

@@ -162,9 +162,10 @@ func (p *Parser) applySequenceOwnedBy(sequence *ast.CreateSequenceNode) error {
 	if err != nil {
 		return err
 	}
-	if !strings.EqualFold(owner, "NONE") {
-		sequence.SetOwnedBy(owner)
+	if strings.EqualFold(owner, "NONE") {
+		owner = "NONE"
 	}
+	sequence.SetOwnedBy(owner)
 	return nil
 }
 

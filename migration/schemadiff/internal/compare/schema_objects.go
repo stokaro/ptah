@@ -239,7 +239,8 @@ func functionsWithDialect(
 		// matched and silently keep it (stokaro/ptah#1722).
 		matchedDatabaseFunctions[routineKeyWithKind(databaseFunction.Kind, databaseFunction.QualifiedName())] = struct{}{}
 		diff.Matched.Functions++
-		functionComparison := functionDefinitions(generatedFunction, databaseFunction, dialect, arguments, routines, caps)
+		typeFacts := routineTypeFacts(database, databaseFunction.Schema, dialect)
+		functionComparison := functionDefinitions(generatedFunction, databaseFunction, dialect, arguments, routines, caps, typeFacts)
 		if len(functionComparison.Changes) > 0 {
 			diff.FunctionsModified = append(diff.FunctionsModified, functionComparison)
 			continue
@@ -315,7 +316,8 @@ func FunctionsWithSemantics(
 		}
 		diff.Matched.Functions += len(pairs)
 		for _, pair := range pairs {
-			functionComparison := functionDefinitions(pair.declared, pair.recorded, dialect, arguments, routines, caps)
+			typeFacts := routineTypeFacts(database, pair.recorded.Schema, dialect)
+			functionComparison := functionDefinitions(pair.declared, pair.recorded, dialect, arguments, routines, caps, typeFacts)
 			if len(functionComparison.Changes) > 0 {
 				diff.FunctionsModified = append(diff.FunctionsModified, functionComparison)
 				continue
@@ -663,7 +665,28 @@ func FunctionDefinitionsWithDialect(
 	dbFunction catalog.Function,
 	dialect string,
 ) difftypes.FunctionDiff {
-	return functionDefinitions(genFunction, dbFunction, dialect, nil, nil, capability.Capabilities{})
+	return functionDefinitions(genFunction, dbFunction, dialect, nil, nil, capability.Capabilities{}, mysqlroutine.TypeFacts{})
+}
+
+func routineTypeFacts(database *catalog.Database, schema, dialect string) mysqlroutine.TypeFacts {
+	if comparisonOf(dialect).RoutineTypeAliases != "mysqlroutine" {
+		return mysqlroutine.TypeFacts{}
+	}
+	facts := mysqlroutine.TypeFacts{
+		DefaultCollations: database.CharsetDefaultCollations,
+		CharsetAliases:    database.CharsetAliases,
+	}
+	if schema == "" || schema == database.CurrentDatabase {
+		facts.Database = mysqlroutine.Collation{Charset: database.CurrentCharset, Collation: database.CurrentCollate}
+		return facts
+	}
+	for _, current := range database.Schemas {
+		if current.Name == schema {
+			facts.Database = mysqlroutine.Collation{Charset: current.Charset, Collation: current.Collate}
+			break
+		}
+	}
+	return facts
 }
 
 // functionDefinitions is [FunctionDefinitionsWithDialect] with the argument
@@ -677,6 +700,7 @@ func functionDefinitions(
 	arguments map[string]config.RoutineArguments,
 	routines schemacomparison.Routines,
 	caps capability.Capabilities,
+	typeFacts mysqlroutine.TypeFacts,
 ) difftypes.FunctionDiff {
 	// The key is the declaration as the caller holds it, before the folding
 	// below, because that is the text the resolver was given.
@@ -724,10 +748,10 @@ func functionDefinitions(
 	// After Canonicalize, not before: it lowercases Returns and Parameters, and
 	// the synonym table this resolves is keyed on the lowercase spelling.
 	if comparisonOf(dialect).RoutineTypeAliases == "mysqlroutine" {
-		genFunction.Returns = mysqlroutine.NormalizeType(genFunction.Returns)
-		genFunction.Parameters = mysqlroutine.NormalizeParameterList(genFunction.Parameters)
-		dbFunction.Returns = mysqlroutine.NormalizeType(dbFunction.Returns)
-		dbFunction.Parameters = mysqlroutine.NormalizeParameterList(dbFunction.Parameters)
+		genFunction.Returns = mysqlroutine.NormalizeTypeWithFacts(genFunction.Returns, typeFacts)
+		genFunction.Parameters = mysqlroutine.NormalizeParameterListWithFacts(genFunction.Parameters, typeFacts)
+		dbFunction.Returns = mysqlroutine.NormalizeTypeWithFacts(dbFunction.Returns, typeFacts)
+		dbFunction.Parameters = mysqlroutine.NormalizeParameterListWithFacts(dbFunction.Parameters, typeFacts)
 	}
 
 	// The argument mode is folded on both sides, and only here. IN is the

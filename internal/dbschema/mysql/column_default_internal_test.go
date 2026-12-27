@@ -24,7 +24,7 @@ var columnsColumns = []string{
 	"TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "COLUMN_TYPE", "IS_NULLABLE",
 	"COLUMN_DEFAULT", "CHARACTER_MAXIMUM_LENGTH", "NUMERIC_PRECISION",
 	"NUMERIC_SCALE", "ORDINAL_POSITION", "CHARACTER_SET_NAME",
-	"COLLATION_NAME", "EXTRA", "GENERATION_EXPRESSION", "COLUMN_COMMENT",
+	"COLLATION_NAME", "EXTRA", "GENERATION_EXPRESSION", "COLUMN_COMMENT", "SRS_ID",
 }
 
 // TestReadColumns_SeparatesNoDefaultFromADefaultOfNull pins which answers mean
@@ -115,7 +115,7 @@ func TestReadColumns_SeparatesNoDefaultFromADefaultOfNull(t *testing.T) {
 			}
 			reader := NewMySQLReader(columnsDB(c, [][]driver.Value{row}).SQL, "app")
 
-			columnsByTable, err := reader.readColumnsByTable(t.Context(), "app", test.literals, expressionsEscaped)
+			columnsByTable, err := reader.readColumnsByTable(t.Context(), "app", "app", sessionAccount{version: "8.0.46", mariaDB: test.literals == literalsQuoted})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(columnsByTable["customers"], qt.HasLen, 1)
@@ -137,7 +137,7 @@ func columnsDB(c *qt.C, rows [][]driver.Value) *dbtest.DB {
 			strings.Contains(query, "GENERATION_EXPRESSION") &&
 			strings.Contains(query, "COLUMN_COMMENT")
 		c.Assert(queried, qt.IsTrue, qt.Commentf("query: %s", query))
-		return dbtest.QueryResult{Columns: columnsColumns, Rows: rows}, nil
+		return dbtest.QueryResult{Columns: columnsColumns, Rows: appendColumnValues(rows, nil)}, nil
 	})
 }
 

@@ -263,6 +263,9 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	schema.Schemas = schemas
 
 	// Read tables
+	if err := r.refuseUserHiddenColumns(ctx); err != nil {
+		return nil, err
+	}
 	tables, err := r.readTables(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read tables: %w", err)
@@ -3597,6 +3600,11 @@ func (r *Reader) readSequencesFromPgCatalog(ctx context.Context, schemaName stri
 	if r.dialect == platform.CockroachDB {
 		identitySequence = cockroachIdentitySequence
 	}
+	serialOptions := "true"
+	if r.dialect == platform.Postgres || r.dialect == platform.YugabyteDB {
+		serialOptions = postgresSerialOptions
+	}
+
 	query := `
 		SELECT
 			n.nspname AS schema_name,
@@ -3630,7 +3638,7 @@ func (r *Reader) readSequencesFromPgCatalog(ctx context.Context, schemaName stri
 				-- replay with ERROR: relation "s" does not exist. See
 				-- stokaro/ptah#1242, and #657 for the rest of this rule.
 				WHEN owner_col_type.typtype = 'd' THEN false
-				ELSE EXISTS (
+				ELSE (` + serialOptions + `) AND EXISTS (
 					SELECT 1
 					FROM pg_attrdef ad
 					JOIN pg_depend dd ON dd.classid = 'pg_attrdef'::regclass

@@ -12,6 +12,8 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/hashicorp/hcl/v2/hclwrite"
 	"github.com/zclconf/go-cty/cty"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
@@ -19,6 +21,7 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/uniquename"
 )
 
 // Split modes mirror the documented Atlas schema inspect split strategies:
@@ -325,7 +328,7 @@ func splitSchemaInspectSQL(sqlText string, opts schemaInspectSplitOptions) (sche
 	statements := sqlutil.SplitSQLStatements(sqlText)
 	// Require a recognizable schema statement in a nonempty document. JSON
 	// and Mermaid output must not become an object file.
-	if !anyRecognizedSQLStatement(statements) {
+	if !anyRecognizedSQLStatement(statements, opts.Dialect) {
 		return schemaInspectArchive{}, fmt.Errorf("split requires hcl or sql schema output")
 	}
 	// Schema and type modes produce flat single-level files; only the
@@ -344,9 +347,9 @@ func splitSchemaInspectSQL(sqlText string, opts schemaInspectSplitOptions) (sche
 	return schemaInspectArchive{Files: append([]schemaInspectArchiveFile{sqlMainFile(imports)}, files...)}, nil
 }
 
-func anyRecognizedSQLStatement(statements []string) bool {
+func anyRecognizedSQLStatement(statements []string, dialect string) bool {
 	for _, statement := range statements {
-		if kind, _ := sqlStatementKindAndName(statement); kind != "" {
+		if kind, _ := sqlStatementKindAndName(statement, dialect); kind != "" {
 			return true
 		}
 	}
@@ -355,11 +358,22 @@ func anyRecognizedSQLStatement(statements []string) bool {
 
 func perObjectSQLFiles(statements []string, opts schemaInspectSplitOptions) []schemaInspectArchiveFile {
 	files := make([]schemaInspectArchiveFile, 0, len(statements))
-	for index, statement := range statements {
-		files = append(files, schemaInspectArchiveFile{
-			Path: sqlStatementPath(statement, index+1, opts.Extension),
-			Data: ensureTrailingSemicolon(statement),
-		})
+	paths := newArchivePaths()
+	objects := make(map[string]string)
+	for i, statement := range statements {
+		kind, name := sqlStatementKindAndName(statement, opts.Dialect)
+		output := fmt.Sprintf("objects/%04d%s", i+1, opts.Extension)
+		if kind != "" {
+			key := kind + "/" + name
+			output = objects[key]
+			if output == "" {
+				output = paths.claim(kind + "/" + sanitizeSchemaInspectFileName(name) + opts.Extension)
+				objects[key] = output
+			}
+		} else {
+			output = paths.claim(output)
+		}
+		files = append(files, schemaInspectArchiveFile{Path: output, Data: ensureTrailingSemicolon(statement)})
 	}
 	return files
 }
@@ -378,9 +392,9 @@ func groupSQLStatements(statements []string, opts schemaInspectSplitOptions) []s
 
 func sqlGroupKey(statement string, opts schemaInspectSplitOptions) string {
 	if opts.Mode == splitModeSchema {
-		return sanitizeSchemaInspectFileName(sqlStatementSchema(statement, opts))
+		return sqlStatementSchema(statement, opts)
 	}
-	if kind, _ := sqlStatementKindAndName(statement); kind != "" {
+	if kind, _ := sqlStatementKindAndName(statement, opts.Dialect); kind != "" {
 		return kind
 	}
 	return "objects"
@@ -394,32 +408,28 @@ func sqlMainFile(imports []string) schemaInspectArchiveFile {
 	return schemaInspectArchiveFile{Path: "main.sql", Data: data.String()}
 }
 
-func sqlStatementPath(statement string, index int, extension string) string {
-	kind, name := sqlStatementKindAndName(statement)
-	if kind == "" {
-		return fmt.Sprintf("objects/%04d%s", index, extension)
-	}
-	return kind + "/" + sanitizeSchemaInspectFileName(name) + extension
-}
-
-func sqlStatementKindAndName(statement string) (kind, name string) {
-	fields := strings.Fields(sqlutil.StripComments(statement))
-	if len(fields) < 3 || !strings.EqualFold(fields[0], "CREATE") {
+func sqlStatementKindAndName(statement, dialect string) (kind, name string) {
+	tokens, words := splitSQLTokens(statement, dialect)
+	if len(tokens) < 3 || !tokens[0].MatchIdentifierValue("CREATE") {
 		return "", ""
 	}
-	offset := sqlCreateObjectOffset(fields)
-	if offset >= len(fields) {
+	offset := sqlCreateObjectOffset(words)
+	if offset >= len(words) {
 		return "", ""
 	}
-	kind = sqlCreateKind(fields[offset])
+	kind = sqlCreateKind(words[offset])
 	if kind == "" {
 		return "", ""
 	}
-	nameIndex := sqlCreateNameIndex(fields, offset)
-	if nameIndex >= len(fields) {
+	nameIndex := sqlCreateNameIndex(words, offset)
+	if nameIndex >= len(words) {
 		return "", ""
 	}
-	return kind, trimSQLIdentifier(fields[nameIndex])
+	ref, ok := tableref.Parse(sqlName(tokens, nameIndex, 2))
+	if !ok {
+		return "", ""
+	}
+	return kind, tableref.CanonicalExact(ref.Schema, ref.Name)
 }
 
 func sqlCreateObjectOffset(fields []string) int {
@@ -479,12 +489,6 @@ func isSQLCreateNameModifier(field string) bool {
 	return strings.EqualFold(field, "CONCURRENTLY")
 }
 
-func trimSQLIdentifier(value string) string {
-	trimmed := strings.Trim(value, "`\"[]")
-	trimmed = strings.TrimSuffix(trimmed, "(")
-	return strings.Trim(trimmed, "`\"[]")
-}
-
 // ensureTrailingSemicolon ends an executable statement with a semicolon. A
 // statement that is only comments gets none; see [sqlscript].
 func ensureTrailingSemicolon(statement string) string {
@@ -504,9 +508,10 @@ func splitSchemaInspectHCL(hclText string, opts schemaInspectSplitOptions) (sche
 		return groupHCLBlocks(blocks, opts), nil
 	}
 	files := make([]schemaInspectArchiveFile, 0, len(blocks))
+	paths := newArchivePaths()
 	for position, block := range blocks {
 		files = append(files, schemaInspectArchiveFile{
-			Path: hclGroupKey(opts, block, position) + opts.Extension,
+			Path: paths.claim(hclGroupKey(opts, block, position) + opts.Extension),
 			Data: strings.TrimSpace(block.Text) + "\n",
 		})
 	}
@@ -585,7 +590,7 @@ func hclGroupKey(opts schemaInspectSplitOptions, block schemaInspectHCLBlock, po
 	if schema == "" {
 		schema = opts.DefaultSchema
 	}
-	return sanitizeSchemaInspectFileName(schema)
+	return schema
 }
 
 func hclRelationType(kind string) bool {
@@ -661,9 +666,10 @@ func (g *archiveGrouper) append(key, data string) {
 
 func (g *archiveGrouper) files() []schemaInspectArchiveFile {
 	files := make([]schemaInspectArchiveFile, 0, len(g.order))
+	paths := newArchivePaths()
 	for _, key := range g.order {
 		files = append(files, schemaInspectArchiveFile{
-			Path: key + g.extension,
+			Path: paths.claim(sanitizeSchemaInspectFileName(key) + g.extension),
 			Data: strings.Join(g.parts[key], "\n"),
 		})
 	}
@@ -805,6 +811,24 @@ func hclBlockDir(kind string) string {
 	default:
 		return ""
 	}
+}
+
+type archivePaths struct {
+	used map[string]bool
+	fold cases.Caser
+}
+
+func newArchivePaths() archivePaths {
+	return archivePaths{used: make(map[string]bool), fold: cases.Fold()}
+}
+
+func (p archivePaths) claim(filename string) string {
+	extension := path.Ext(filename)
+	base := strings.TrimSuffix(filename, extension)
+	key := func(name string) string { return p.fold.String(norm.NFC.String(name + extension)) }
+	available := uniquename.Next(base, func(candidate string) bool { return p.used[key(candidate)] })
+	p.used[key(available)] = true
+	return available + extension
 }
 
 func validateUniqueSchemaInspectArchivePaths(archive schemaInspectArchive) error {

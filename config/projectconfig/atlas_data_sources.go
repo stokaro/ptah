@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
+	"math/big"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -480,12 +482,18 @@ func renderAtlasTemplateDirectory(
 		return nil, err
 	}
 	templates := template.New("template_dir").Option("missingkey=error")
+	templatePaths := make(map[string]string, len(paths))
 	for _, filePath := range paths {
 		relative, err := filepath.Rel(dir, filePath)
 		if err != nil {
 			return nil, err
 		}
 		relative = filepath.ToSlash(relative)
+		name := filepath.Base(relative)
+		if previous, exists := templatePaths[name]; exists {
+			return nil, fmt.Errorf("duplicate template name %q in %s and %s", name, previous, relative)
+		}
+		templatePaths[name] = relative
 		if err := atlasCheckSandboxedFSPath(fsys, filePath); err != nil {
 			return nil, fmt.Errorf("read %s: %w", relative, err)
 		}
@@ -493,7 +501,7 @@ func renderAtlasTemplateDirectory(
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", relative, err)
 		}
-		_, err = templates.New(filepath.Base(relative)).Parse(string(raw))
+		_, err = templates.New(name).Parse(string(raw))
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", relative, err)
 		}
@@ -558,7 +566,7 @@ func atlasTemplateVariableToGo(value cty.Value) (any, error) {
 	case cty.String:
 		return atlasTemplateStringList(value), nil
 	case cty.Number:
-		return atlasTemplateNumberList(value), nil
+		return atlasTemplateNumberList(value)
 	case cty.Bool:
 		return atlasTemplateBoolList(value), nil
 	default:
@@ -567,7 +575,18 @@ func atlasTemplateVariableToGo(value cty.Value) (any, error) {
 }
 
 func atlasNumberToGo(value cty.Value) (any, error) {
-	number, _ := value.AsBigFloat().Float64()
+	precise := value.AsBigFloat()
+	if precise.IsInt() {
+		number, accuracy := precise.Int64()
+		if accuracy != big.Exact {
+			return nil, fmt.Errorf("integer is outside the signed 64-bit range")
+		}
+		return number, nil
+	}
+	number, _ := precise.Float64()
+	if math.IsInf(number, 0) || number == 0 {
+		return nil, fmt.Errorf("number is outside the float64 range")
+	}
 	return number, nil
 }
 
@@ -581,15 +600,21 @@ func atlasTemplateStringList(value cty.Value) []string {
 	return values
 }
 
-func atlasTemplateNumberList(value cty.Value) []float64 {
-	values := make([]float64, 0, value.LengthInt())
+func atlasTemplateNumberList(value cty.Value) ([]any, error) {
+	values := make([]any, 0, value.LengthInt())
 	iterator := value.ElementIterator()
 	for iterator.Next() {
 		_, item := iterator.Element()
-		number, _ := item.AsBigFloat().Float64()
+		if item.IsNull() || !item.IsKnown() {
+			return nil, atlasTemplateVariableTypeError(item.Type().FriendlyName())
+		}
+		number, err := atlasNumberToGo(item)
+		if err != nil {
+			return nil, err
+		}
 		values = append(values, number)
 	}
-	return values
+	return values, nil
 }
 
 func atlasTemplateBoolList(value cty.Value) []bool {

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"ptah.run/config/projectconfig"
 )
@@ -107,7 +108,7 @@ func TestParseAtlas_EnvDiffBlockReplacesTheTopLevelOne(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			policy := cfg.Diff.ForDialect(test.dialect)
-			c.Assert(policy.Skip, qt.DeepEquals, test.wantSkip)
+			c.Assert(policy.Skip, qt.CmpEquals(cmpopts.EquateComparable(projectconfig.DiffSkipConfig{})), test.wantSkip)
 			c.Assert(policy.ConcurrentIndex, qt.DeepEquals, test.wantCI)
 		})
 	}

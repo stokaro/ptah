@@ -55,6 +55,19 @@ func TestOpenCommentReportsTheFile(t *testing.T) {
 	}
 }
 
+func TestOpenCommentReportsAnUnclosedFlatComment(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "mariadb"} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			findings := lintedFindings(c, map[string]string{
+				"1_load.sql": "CREATE TABLE a (id int);\n/* missing closing delimiter\nCREATE TABLE b (id int);\n",
+			}, dialect, lint.CompatibilityProfileNative)
+			c.Assert(locatedRules(findings), qt.DeepEquals, []string{"1_load.sql:2 correctness/syntax-error"})
+			c.Assert(findings[0].Severity, qt.Equals, lint.SeverityError)
+		})
+	}
+}
+
 // A line comment ends at a line feed alone on ClickHouse and MySQL, so in a
 // file whose lines end in a carriage return alone the first line comment runs
 // to the end of the file, and the finding names the carriage return.

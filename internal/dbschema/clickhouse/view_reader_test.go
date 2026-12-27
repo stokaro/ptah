@@ -152,7 +152,7 @@ func TestReaderReadSchema_LoadsPlainViews(t *testing.T) {
 	// The count is asserted rather than ignored because it is what would catch
 	// the reader issuing one statement per role, per policy, or per plain view
 	// (stokaro/ptah#1025).
-	c.Assert(db.QueryCount(), qt.Equals, 12)
+	c.Assert(db.QueryCount(), qt.Equals, 13)
 	c.Assert(schema.Views, qt.DeepEquals, []catalog.View{{
 		Name:        "active_users",
 		Body:        "SELECT id, name FROM users WHERE active = true",

@@ -155,9 +155,13 @@ func plsqlControls(statement string, options lexer.Options, services migratorext
 	}
 }
 
-// anonymousBlock reports whether tokens, a PL/SQL statement's significant
-// tokens, are an anonymous block's.
+// anonymousBlock reports whether a PL/SQL statement starts with BEGIN or
+// DECLARE, optionally preceded by labels.
 func anonymousBlock(tokens []lexer.Token) bool {
+	for len(tokens) >= 5 && tokens[0].MatchOperatorValue("<") && tokens[1].MatchOperatorValue("<") &&
+		plsqlName(tokens[2]) != "" && tokens[3].MatchOperatorValue(">") && tokens[4].MatchOperatorValue(">") {
+		tokens = tokens[5:]
+	}
 	return len(tokens) > 0 && matchesAny(tokens[0], "BEGIN", "DECLARE")
 }
 

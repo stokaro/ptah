@@ -121,6 +121,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		"mysql":   mysqlFamily,
 		"mariadb": mariaDB,
 		"sqlite": {
+			ConstraintChangesRebuild:       true,
 			TypeAttributes:                 descriptor.TypeAttributes{Collation: true, Nullability: true},
 			ForeignKeyMatchesKeyInAnyOrder: true,
 			VerbatimTableNames:             true,

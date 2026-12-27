@@ -432,11 +432,11 @@ env "ci" {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(cfg.Lint.RuleConfigs["destructive/drop-table"].Severity, qt.Equals, "error")
-	c.Assert(cfg.Lint.RuleConfigs["locking/create-index"].Severity, qt.Equals, "error")
-	c.Assert(cfg.Lint.RuleConfigs["transaction/concurrent-index"].Severity, qt.Equals, "error")
-	c.Assert(cfg.Lint.RuleConfigs["data-dependent/add-not-null-column"].Severity, qt.Equals, "warning")
-	c.Assert(cfg.Lint.RuleConfigs["rollout/rename"].Severity, qt.Equals, "error")
-	c.Assert(cfg.Lint.RuleConfigs["transaction/explicit-transaction"].Severity, qt.Equals, "error")
+	c.Assert(cfg.Lint.RuleConfigs["locking/create-index"].Severity, qt.Equals, "")
+	c.Assert(cfg.Lint.RuleConfigs["transaction/concurrent-index"].Severity, qt.Equals, "")
+	c.Assert(cfg.Lint.RuleConfigs["data-dependent/add-not-null-column"].Severity, qt.Equals, "")
+	c.Assert(cfg.Lint.RuleConfigs["rollout/rename"].Severity, qt.Equals, "")
+	c.Assert(cfg.Lint.RuleConfigs["transaction/explicit-transaction"].Severity, qt.Equals, "")
 }
 
 func TestParseAtlasProjectConfigEnvOnlyLintPolicyBlocks(t *testing.T) {

@@ -34,6 +34,7 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/schemaexport"
 	"ptah.run/internal/schemaexportloss"
 )
 
@@ -80,7 +81,7 @@ func Render(ctx context.Context, db *schemamodel.Database, opts Options, runtime
 	if db == nil {
 		return Result{}, fmt.Errorf("schema database is nil")
 	}
-	b := &builder{db: db, opts: opts}
+	b := &builder{db: db, opts: opts, indexes: schemaexport.IndexesByTable(db)}
 	if metadata := b.selectedExportMetadata(); len(metadata) > 0 {
 		return Result{}, exportMetadataError(metadata)
 	}
@@ -121,8 +122,9 @@ func exportMetadataError(metadata []schemamodel.ExportMetadata) error {
 }
 
 type builder struct {
-	db   *schemamodel.Database
-	opts Options
+	db      *schemamodel.Database
+	opts    Options
+	indexes map[string][]schemamodel.Index
 }
 
 func (b *builder) selectedExportMetadata() []schemamodel.ExportMetadata {

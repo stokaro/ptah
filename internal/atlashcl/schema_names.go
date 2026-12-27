@@ -142,7 +142,7 @@ func ReadSchemaNames(ctx context.Context, data []byte, filename string, opts Opt
 		return SchemaNames{}, err
 	}
 	p := parser{requestCtx: ctx, src: data, filename: filename, sourceDir: filepath.Dir(filename)}
-	if p.ctx, err = newEvalContext(body, opts.Vars, opts.VarValues, p.printLine); err != nil {
+	if p.ctx, err = newEvalContext(body, opts.Vars, opts.VarValues, opts.ProjectVars, p.printLine); err != nil {
 		return SchemaNames{}, err
 	}
 	if err := p.readSchemaNames(body); err != nil {

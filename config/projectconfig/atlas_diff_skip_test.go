@@ -131,7 +131,7 @@ env "local" {
 	}
 }
 
-// TestParseAtlasDiffSkipReportsAnUnmodeledName_HappyPath is the control for the
+// TestParseAtlasDiffSkipKeepsGuardedChangeKinds is the control for the
 // test above.
 //
 // The community binary decodes fifteen diff.skip names and Ptah's policy models
@@ -139,7 +139,7 @@ env "local" {
 // a project author learns the setting does nothing here, and accepting it
 // silently is the direction the compatibility policy forbids. Without this row,
 // "decode every name" would satisfy every case above.
-func TestParseAtlasDiffSkipReportsAnUnmodeledName_HappyPath(t *testing.T) {
+func TestParseAtlasDiffSkipKeepsGuardedChangeKinds(t *testing.T) {
 	rows := []struct {
 		name string
 		attr string
@@ -166,7 +166,8 @@ func TestParseAtlasDiffSkipReportsAnUnmodeledName_HappyPath(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(cfg.Diff.SkipChangeKinds(), qt.HasLen, 0)
-			c.Assert(ignoredAtlasNames(cfg), qt.Contains, row.attr)
+			c.Assert(cfg.Diff.Skip.GuardedSkips()[row.attr], qt.Equals, projectconfig.ConfigBool{Set: true, Value: true})
+			c.Assert(ignoredAtlasNames(cfg), qt.Not(qt.Contains), row.attr)
 		})
 	}
 }

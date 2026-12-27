@@ -35,6 +35,7 @@ type pgSequenceCatalog struct {
 	// ownerColumnTypeCategory is pg_type.typtype for the owning column's type:
 	// "b" for a base type such as integer, "d" for a domain.
 	ownerColumnTypeCategory string
+	increment               int64
 }
 
 // serialSequenceCatalog is `id SERIAL PRIMARY KEY`: the sequence is owned by an
@@ -46,6 +47,7 @@ func serialSequenceCatalog() pgSequenceCatalog {
 		ownedColumn:                   "id",
 		ownerDefaultDrawsFromSequence: true,
 		ownerColumnTypeCategory:       "b",
+		increment:                     1,
 	}
 }
 
@@ -96,7 +98,7 @@ func serveSequenceQuery(catalog pgSequenceCatalog, query string) (dbtest.QueryRe
 		},
 		Rows: [][]driver.Value{{
 			"public", catalog.name, "bigint",
-			int64(1), int64(1), int64(1), int64(9223372036854775807), int64(1), false,
+			int64(1), catalog.increment, int64(1), int64(9223372036854775807), int64(1), false,
 			"public", "t", catalog.ownedColumn, nil, implicit,
 		}},
 	}, nil
@@ -120,7 +122,25 @@ func sequenceIsImplicit(catalog pgSequenceCatalog, query string) (bool, error) {
 	if asksForDomains && catalog.ownerColumnTypeCategory == "d" {
 		return false, nil
 	}
+	if strings.Contains(body, "s.seqincrement = 1") && catalog.increment != 1 {
+		return false, nil
+	}
+	if strings.Contains(body, "c.relname = owner_tbl.relname") && catalog.name != "t_id_seq" {
+		return false, nil
+	}
 	return catalog.ownerDefaultDrawsFromSequence, nil
+}
+
+func tunedSerialSequenceCatalog() pgSequenceCatalog {
+	sequence := serialSequenceCatalog()
+	sequence.increment = 4
+	return sequence
+}
+
+func renamedSerialSequenceCatalog() pgSequenceCatalog {
+	sequence := serialSequenceCatalog()
+	sequence.name = "custom_counter"
+	return sequence
 }
 
 // TestReadSequencesForSchema_DomainBackedSequenceIsStandalone pins which
@@ -149,6 +169,14 @@ func TestReadSequencesForSchema_DomainBackedSequenceIsStandalone(t *testing.T) {
 			name:      "SERIAL backing sequence stays hidden",
 			catalog:   serialSequenceCatalog,
 			wantNames: nil,
+		},
+		{
+			name: "owned sequence with a custom increment stays reported", catalog: tunedSerialSequenceCatalog,
+			wantNames: []string{"t_id_seq"},
+		},
+		{
+			name: "owned sequence with a custom name stays reported", catalog: renamedSerialSequenceCatalog,
+			wantNames: []string{"custom_counter"},
 		},
 		{
 			name:      "lifecycle-only owned sequence stays reported",

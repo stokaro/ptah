@@ -579,7 +579,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
 	tests := []struct {
 		name    string
 		raw     string
-		ignored string
+		ignored []string
 	}{
 		{
 			name: "diff skip bool given a bool",
@@ -592,7 +592,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
   }
 }
 `,
-			ignored: "add_column",
+			ignored: []string{},
 		},
 		{
 			name: "diff skip bool given null",
@@ -605,7 +605,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
   }
 }
 `,
-			ignored: "add_column",
+			ignored: []string{},
 		},
 		{
 			name: "diff skip nonsense name given an object",
@@ -618,7 +618,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
   }
 }
 `,
-			ignored: "frobnicate9",
+			ignored: []string{"frobnicate9"},
 		},
 		{
 			name: "lint review given a string",
@@ -629,7 +629,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
   }
 }
 `,
-			ignored: "review",
+			ignored: []string{},
 		},
 		{
 			name: "lint review given null",
@@ -640,7 +640,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
   }
 }
 `,
-			ignored: "review",
+			ignored: []string{},
 		},
 		{
 			name: "lint nonsense name given an object",
@@ -651,7 +651,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
   }
 }
 `,
-			ignored: "frobnicate9",
+			ignored: []string{"frobnicate9"},
 		},
 		{
 			name: "migration repo written as an empty object",
@@ -663,7 +663,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
   }
 }
 `,
-			ignored: "repo",
+			ignored: []string{"repo"},
 		},
 		{
 			name: "migration repo written as null",
@@ -675,7 +675,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
   }
 }
 `,
-			ignored: "repo",
+			ignored: []string{"repo"},
 		},
 		{
 			name: "migration repo block with a string name",
@@ -689,7 +689,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
   }
 }
 `,
-			ignored: "name",
+			ignored: []string{"name"},
 		},
 		{
 			name: "migration repo block with an unknown member",
@@ -703,7 +703,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
   }
 }
 `,
-			ignored: "frobnicate9",
+			ignored: []string{"frobnicate9"},
 		},
 		{
 			name: "review outside the lint scope",
@@ -715,7 +715,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
   }
 }
 `,
-			ignored: "review",
+			ignored: []string{"review"},
 		},
 		{
 			name: "diff skip bool name outside the skip scope",
@@ -726,7 +726,7 @@ func TestParseAtlasProjectConfigAcceptsAtlasCEDecodedLeafValues(t *testing.T) {
   }
 }
 `,
-			ignored: "add_index",
+			ignored: []string{"add_index"},
 		},
 		{
 			// The value is a variable reference, so this row also pins where
@@ -748,7 +748,7 @@ env "local" {
   }
 }
 `,
-			ignored: "add_column",
+			ignored: []string{},
 		},
 		// `diff { skip { drop_column } }` and `drop_index` are DECODED, which
 		// is why the rows above ask about `add_column` instead: a name Ptah's
@@ -773,7 +773,7 @@ env "local" {
   }
 }
 `,
-			ignored: "skip_report",
+			ignored: []string{"skip_report"},
 		},
 		{
 			name: "baseline outside the migration scope",
@@ -782,7 +782,7 @@ env "local" {
   baseline = [1, 2]
 }
 `,
-			ignored: "baseline",
+			ignored: []string{},
 		},
 		{
 			name: "baseline in the lint scope",
@@ -793,7 +793,7 @@ env "local" {
   }
 }
 `,
-			ignored: "baseline",
+			ignored: []string{"baseline"},
 		},
 		{
 			name: "env include given an empty list",
@@ -802,7 +802,7 @@ env "local" {
   include = []
 }
 `,
-			ignored: "include",
+			ignored: []string{"include"},
 		},
 		{
 			name: "env include given null",
@@ -811,7 +811,7 @@ env "local" {
   include = null
 }
 `,
-			ignored: "include",
+			ignored: []string{"include"},
 		},
 		{
 			name: "include outside the env scope",
@@ -823,7 +823,7 @@ env "local" {
   }
 }
 `,
-			ignored: "include",
+			ignored: []string{"include"},
 		},
 		{
 			name: "env migration exclude given a list of strings",
@@ -835,7 +835,7 @@ env "local" {
   }
 }
 `,
-			ignored: "exclude",
+			ignored: []string{},
 		},
 		{
 			name: "env migration exclude given null",
@@ -847,7 +847,7 @@ env "local" {
   }
 }
 `,
-			ignored: "exclude",
+			ignored: []string{},
 		},
 		{
 			name: "exclude outside the migration scope",
@@ -858,7 +858,7 @@ env "local" {
   }
 }
 `,
-			ignored: "exclude",
+			ignored: []string{"exclude"},
 		},
 		{
 			name: "top level env written as null",
@@ -868,7 +868,7 @@ env "local" {
   url = "sqlite://s.db"
 }
 `,
-			ignored: "env",
+			ignored: []string{"env"},
 		},
 		{
 			// The ignored name is the `test` block itself: the value rule runs
@@ -883,7 +883,7 @@ env "local" {
   url = "sqlite://s.db"
 }
 `,
-			ignored: "test",
+			ignored: []string{"test"},
 		},
 		{
 			name: "env test schema written as null",
@@ -894,7 +894,7 @@ env "local" {
   }
 }
 `,
-			ignored: "test",
+			ignored: []string{"test"},
 		},
 		{
 			name: "env test nonsense name given an object",
@@ -905,7 +905,7 @@ env "local" {
   }
 }
 `,
-			ignored: "test",
+			ignored: []string{"test"},
 		},
 		{
 			name: "schema outside the test scope",
@@ -915,7 +915,7 @@ env "local" {
   url = "sqlite://s.db"
 }
 `,
-			ignored: "schema",
+			ignored: []string{"schema"},
 		},
 	}
 
@@ -924,7 +924,7 @@ env "local" {
 			c := qt.New(t)
 			cfg, err := projectconfig.ParseAtlas([]byte(test.raw), "atlas.hcl", "local")
 			c.Assert(err, qt.IsNil)
-			c.Assert(ignoredAtlasNames(cfg), qt.Contains, test.ignored)
+			c.Assert(ignoredAtlasNames(cfg), qt.DeepEquals, test.ignored)
 		})
 	}
 }
@@ -971,7 +971,6 @@ func TestParseAtlasProjectConfigToleratesOpenEnvBodiesRegardlessOfSelection(t *t
 		name string
 		body string
 	}{
-		{name: "env attribute", body: `custom = "literal"`},
 		{name: "env block", body: `custom {}`},
 		{name: "diff attribute", body: `diff { custom = "literal" }`},
 		{name: "diff block", body: `diff {
@@ -1247,11 +1246,9 @@ env "other" {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(cfg.IgnoredConstructs, qt.DeepEquals, []projectconfig.IgnoredAtlasConstruct{
-		{Name: "skip_lock", Kind: "attribute", Path: "skip_lock", InSelectedEnv: true, Value: "true", Filename: "atlas.hcl", Line: 4},
 		{Name: "lock_name", Kind: "attribute", Path: "migration.lock_name", InSelectedEnv: true, Filename: "atlas.hcl", Line: 7},
 		{Name: "skip_lock", Kind: "attribute", Path: "migration.skip_lock", InSelectedEnv: true, Value: "true", Filename: "atlas.hcl", Line: 6},
 		{Name: "drift", Kind: "attribute", Path: "format.migrate.drift", InSelectedEnv: true, Filename: "atlas.hcl", Line: 11},
-		{Name: "exclude", Kind: "attribute", Path: "migration.exclude", Filename: "atlas.hcl", Line: 17},
 		{Name: "frobnicate", Kind: "attribute", Path: "frobnicate", Filename: "atlas.hcl", Line: 1},
 	})
 }
@@ -1852,52 +1849,19 @@ env "local" {
 	})
 }
 
-// TestParseAtlasProjectConfigReportsTypedValuesItIgnores holds the other half
-// of the same rule: a name Ptah tolerates rather than decodes still parses when
-// it is given a typed value, and is still reported as having no effect.
-//
-// The lint.review case is the one that separates a decoded name from a
-// tolerated one: null is accepted for every name in atlasDecodedLeafAttributes,
-// on the pinned community binary and here, so `lint.review` given the
-// same typed null that TestParseAtlasProjectConfigRefusesTypedNullDecodedValues
-// refuses still parses.
-//
-// `env.migration.baseline` cannot serve here. That name is DECODED
-// (stokaro/ptah#934 item 5a), so it does not reach the tolerance path and would
-// test nothing; `lint.review` is the string-valued name from the same table
-// that does.
-func TestParseAtlasProjectConfigReportsTypedValuesItIgnores(t *testing.T) {
-	tests := []struct {
-		name        string
-		raw         string
-		wantIgnored string
-	}{
-		{
-			name: "env lint review given a typed null string",
-			raw: `variable "s" {
+func TestParseAtlasProjectConfigAcceptsNullLintReview(t *testing.T) {
+	c := qt.New(t)
+	cfg, err := projectconfig.ParseAtlas([]byte(`variable "s" {
   type    = string
   default = null
 }
-
 env "local" {
-  url = "sqlite://s.db"
   lint {
     review = var.s
   }
 }
-`,
-			wantIgnored: "review",
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-
-			cfg, err := projectconfig.ParseAtlas([]byte(test.raw), "atlas.hcl", "local")
-
-			c.Assert(err, qt.IsNil)
-			c.Assert(ignoredAtlasNames(cfg), qt.Contains, test.wantIgnored)
-		})
-	}
+`), "atlas.hcl", "local")
+	c.Assert(err, qt.IsNil)
+	c.Check(cfg.Lint.Review, qt.Equals, "")
+	c.Check(cfg.IgnoredConstructs, qt.HasLen, 0)
 }

@@ -542,9 +542,9 @@ func URLNames(cmd *cobra.Command, targetFlag, devFlag, devURL string) urlname.Na
 // it. A malformed --schemas value is the error. The live URL is checked
 // against that effective selection before connecting, as [ParseSchemasForURLs]
 // checks a flag value on a verb that reads no project configuration.
-func EffectiveSchemas(cmd *cobra.Command, flagValue string, project projectconfig.Value[[]string], address string) ([]string, error) {
+func EffectiveSchemas(cmd *cobra.Command, flagValue string, project projectconfig.Value[[]string], addresses ...string) ([]string, error) {
 	joined := projectconfig.Value[string]{Value: JoinSchemas(project.Value), Present: project.Present}
-	return ParseSchemasForURLs(EffectiveString(cmd, SchemasFlagName, flagValue, joined), address)
+	return ParseSchemasForURLs(EffectiveString(cmd, SchemasFlagName, flagValue, joined), addresses...)
 }
 
 // ResolveExternalSchemaCommands resolves the external-command schema source for

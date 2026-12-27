@@ -36,10 +36,9 @@ ignore_extensions:
   - pg_trgm
 ```
 
-Both add to the defaults rather than replacing them, which matches
-`WithAdditionalIgnoredExtensions` below; `plpgsql` stays ignored either way. A
-flag on the command line wins over the file, and `PTAH_IGNORE_EXTENSION` binds
-the flag as it does every other native flag. The variable holds a list separated
+The default protections, including `plpgsql`, always apply to these commands.
+`--ignore-extension` and its `PTAH_IGNORE_EXTENSION` binding add names to the
+project list. The variable holds a list separated
 by commas, such as `PTAH_IGNORE_EXTENSION=pg_trgm,citext`. `ptah schema apply`
 and `ptah migrations generate` refuse it when it is empty, since an empty value
 read as unset could drop an extension.

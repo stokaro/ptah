@@ -41,6 +41,7 @@ import (
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/execpolicy"
 	"ptah.run/internal/fileurl"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rundiag"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/migrator"
@@ -1043,9 +1044,11 @@ func atlasMigrateEditVerb() atlasVerb {
 			nativeName: "version",
 			mapValue:   atlasMigrateVersionValue,
 		}},
-		prefixArgs:      atlasMigrateMaintPrefixArgs(),
-		nativeOnlyFlags: append(atlasMigrateMaintNativeOnlyFlags(), "down-file", "editor", "up-file"),
-		flags:           atlasMigrateMaintFlags(),
+		prefixArgs:          atlasMigrateMaintPrefixArgs(),
+		nativeOnlyFlags:     append(atlasMigrateMaintNativeOnlyFlags(), "down-file", "editor", "up-file"),
+		flags:               atlasMigrateMaintFlags(),
+		nativeProjectConfig: true,
+		projectConfig:       applyAtlasMigrateMaintProjectConfig,
 	}
 }
 
@@ -1067,9 +1070,11 @@ func atlasMigrateRebaseVerb() atlasVerb {
 			mapValue:   atlasMigrateVersionValue,
 			variadic:   true,
 		}},
-		prefixArgs:      atlasMigrateMaintPrefixArgs(),
-		nativeOnlyFlags: atlasMigrateMaintNativeOnlyFlags(),
-		flags:           atlasMigrateMaintFlags(),
+		prefixArgs:          atlasMigrateMaintPrefixArgs(),
+		nativeOnlyFlags:     atlasMigrateMaintNativeOnlyFlags(),
+		flags:               atlasMigrateMaintFlags(),
+		nativeProjectConfig: true,
+		projectConfig:       applyAtlasMigrateMaintProjectConfig,
 	}
 }
 
@@ -1088,9 +1093,11 @@ func atlasMigrateRmVerb() atlasVerb {
 			nativeName: "version",
 			mapValue:   atlasMigrateVersionValue,
 		}},
-		prefixArgs:      atlasMigrateMaintPrefixArgs(),
-		nativeOnlyFlags: atlasMigrateMaintNativeOnlyFlags(),
-		flags:           atlasMigrateMaintFlags(),
+		prefixArgs:          atlasMigrateMaintPrefixArgs(),
+		nativeOnlyFlags:     atlasMigrateMaintNativeOnlyFlags(),
+		flags:               atlasMigrateMaintFlags(),
+		nativeProjectConfig: true,
+		projectConfig:       applyAtlasMigrateMaintProjectConfig,
 	}
 }
 
@@ -1178,6 +1185,25 @@ func atlasMigrateMaintFlags() []atlasargs.Flag {
 		atlasMigrationsDirFlag(),
 		atlasMigrateDirFormatFlag("dir-format"),
 	}
+}
+
+func applyAtlasMigrateMaintProjectConfig(
+	flags []atlasargs.Flag,
+	args []string,
+	project atlasProject,
+	projectFlags atlasProjectFlagValues,
+) (mappedArgs, nativeArgs []string, err error) {
+	mappedArgs, nativeArgs, err = applyAtlasProjectConfigToArgs(flags, args, project, projectFlags)
+	if err != nil {
+		return nil, nil, err
+	}
+	if project.Config.DatabaseURL != "" {
+		// A selected environment pins the database whose history the guard reads.
+		nativeArgs = append(nativeArgs, "--db-url", project.Config.DatabaseURL,
+			"--migrations-schema", project.Config.Migration.RevisionsSchema,
+			"--migrations-table", revisiontable.Atlas)
+	}
+	return mappedArgs, nativeArgs, nil
 }
 
 // atlasMigrateMaintPrefixArgs are the native flags every forwarded edit,
@@ -1928,6 +1954,9 @@ func resolveAtlasVerbProject(
 		}
 	}
 	if !selected.loaded {
+		if verb.nativeProjectConfig {
+			resolved.context = dbcli.WithProjectConfig(resolved.context, projectconfig.Config{})
+		}
 		// With no project the verb's applier still runs: schema test forwards
 		// --var to the HCL schema file it loads, which needs no project file.
 		if verb.projectConfig == nil {

@@ -366,6 +366,7 @@ use the columns of the existing table named by `//ptah:schema:data`.
 | `enum` | No | Comma-separated enum values. |
 | `foreign` | No | Foreign key reference in table(column) form. A table written without a schema is read as the engine reads one in SQL: PostgreSQL, CockroachDB, YugabyteDB and SQL Server read it in the session's default schema, so a key to a table of another schema names it, `app.users`. |
 | `foreign_key_name` | No | Explicit foreign key constraint name. |
+| `collate` | No | Column collation. |
 | `generated` | No | Generated column expression. |
 | `generated_kind` | No | Generated column kind: STORED or VIRTUAL, on SQL Server also PERSISTED, and on ClickHouse MATERIALIZED, ALIAS or EPHEMERAL. Only ClickHouse's EPHEMERAL stands without `generated`; any other kind without an expression is refused. |
 | `identity_generation` | No | SQL identity generation mode. |
@@ -1059,6 +1060,9 @@ holding anything but lower-case letters and digits. See
 [YDB users, groups and permissions](https://github.com/stokaro/ptah-ydb-plugin#common-objects).
 
 ### `//ptah:schema:grant`
+
+Use one target attribute per grant or revoke. To name table `t` in schema
+`app`, write `on_table="app.t"`.
 
 Declares database grants.
 

@@ -74,7 +74,9 @@ func unguarded(ddl string) string {
 
 func blank(b []byte, from, to int) {
 	for i := from; i < to; i++ {
-		b[i] = ' '
+		if b[i] != '\n' && b[i] != '\r' {
+			b[i] = ' '
+		}
 	}
 }
 

@@ -30,6 +30,7 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 	// a table, measured on PostgreSQL 19, CockroachDB v26.4.1, YugabyteDB
 	// 2026.1.2 and Oracle 23.26.3. No switch preceded it.
 	postgresFamily := descriptor.Conversion{
+		PrimaryKeyNames:           true,
 		OwnedSequences:            true,
 		SequenceGrantsByName:      true,
 		ImplicitRoutineGrants:     true,
@@ -43,6 +44,7 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 	// which holds what PostgreSQL does, and on CockroachDB v25.4 and v26.4.2,
 	// which gives PUBLIC CREATE as well and no comment.
 	postgres := postgresFamily
+	postgres.ConstraintComments = true
 	postgres.DefaultSchemaUsage = true
 	postgres.DefaultSchemaComment = "standard public schema"
 	cockroach := postgresFamily
@@ -52,6 +54,7 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 	// on 2024.2.9.1, which installs pg_stat_statements, and 2026.1.2, which
 	// installs postgres_fdw as well.
 	yugabyte := postgres
+	yugabyte.ConstraintComments = false
 	yugabyte.ServerExtensions = []string{"pg_stat_statements", "postgres_fdw"}
 	mysqlFamily := descriptor.Conversion{
 		PropertyShortcuts:    true,

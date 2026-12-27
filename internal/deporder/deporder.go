@@ -177,8 +177,8 @@ func NormalizeTypeReference(reference string) string {
 }
 
 // StableTopologicalSort returns nodes ordered so dependencies come first while
-// preserving caller order for otherwise independent nodes. Cycles degrade
-// deterministically by appending remaining nodes in caller order.
+// preserving caller order for otherwise independent nodes. The members of a
+// cycle keep caller order and precede the nodes that depend on the cycle.
 func StableTopologicalSort(nodes []string, dependencies map[string][]string) []string {
 	index := indexNodes(nodes)
 	inDegree := make(map[string]int, len(index))
@@ -241,10 +241,15 @@ func StableTopologicalSort(nodes []string, dependencies map[string][]string) []s
 	for _, node := range result {
 		seen[node] = struct{}{}
 	}
+	var remaining []string
 	for _, node := range nodes {
 		if _, ok := seen[node]; !ok {
-			result = append(result, node)
+			remaining = append(remaining, node)
 		}
+	}
+	// The inverse edges give a dependency-first order of the remaining groups.
+	for _, group := range StableReverseDependencyGroups(remaining, dependents) {
+		result = append(result, group...)
 	}
 	return result
 }
@@ -522,6 +527,8 @@ func GeneratedSelfReferencingForeignKeys(
 				FieldName: field.Name, Foreign: field.Foreign,
 				ForeignKeyName: field.ForeignKeyName,
 				OnDelete:       field.OnDelete, OnUpdate: field.OnUpdate,
+				Deferrable: field.Deferrable, Initially: field.Initially,
+				Match: field.ForeignKeyMatch, NotEnforced: field.ForeignKeyNotEnforced,
 			})
 	})
 

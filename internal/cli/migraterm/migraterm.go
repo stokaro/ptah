@@ -36,7 +36,7 @@ is passed; without --db-url it warns that applied state was not verified.`,
 }
 
 func runRm(cmd *cobra.Command, opts *migratemaint.Options) error {
-	r, err := opts.Resolve()
+	r, err := opts.Resolve(cmd)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}

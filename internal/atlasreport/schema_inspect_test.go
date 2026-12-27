@@ -555,3 +555,31 @@ table "child" {
 	}
 	c.Assert(files["local.hcl"], qt.Contains, `ref_columns = [table["foreign.schema"].parent.column.id, table["foreign.schema"].parent.column.rev]`)
 }
+
+func TestRenderSchemaInspectSplitClaimsDistinctPortablePaths(t *testing.T) {
+	tests := []struct {
+		name, format string
+		want         []string
+	}{
+		{
+			name:   "quoted SQL names with case and space variants",
+			format: `{{ "CREATE TABLE \"Users\" (id int); CREATE TABLE users (id int); CREATE TABLE \"order items\" (id int); CREATE TABLE \"order lines\" (id int);" | split }}`,
+			want:   []string{"./tables/Users.sql", "./tables/users2.sql", "./tables/order_items.sql", "./tables/order_lines.sql"},
+		},
+		{
+			name:   "HCL table labels that sanitize to the same spelling",
+			format: `{{ "table \"a b\" {}\ntable \"a_b\" {}\n" | split }}`,
+			want:   []string{"-- tables/a_b.hcl --", "-- tables/a_b2.hcl --"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			output, err := atlasreport.RenderSchemaInspect(test.format, sampleSchemaInspectReport(c))
+			c.Assert(err, qt.IsNil)
+			for _, name := range test.want {
+				c.Assert(output.Text, qt.Contains, name)
+			}
+		})
+	}
+}

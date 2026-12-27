@@ -52,6 +52,7 @@ type atlasProjectFlagValues struct {
 	emptyEnv      string
 	emptyEnvValue string
 	vars          []string
+	mergePtahEnv  bool
 }
 
 // readsProject reports whether the invocation reads a project file at all.
@@ -448,6 +449,8 @@ func atlasProjectLoadOptions(
 		// lone `env "prod" { url = nosuch() }` named this way exits 0.
 		EnvName:              flags.envName,
 		Vars:                 flags.vars,
+		AllowUnmatchedEnv:    flags.mergePtahEnv,
+		RequireEnv:           true,
 		RejectListMapForEach: policy.IsStrictCE(),
 		// The pinned community binary has no handler for this data source and
 		// refuses a project that declares one, referenced or not.
@@ -469,7 +472,8 @@ func atlasProjectLoadOptions(
 		// The community binary reads only `name` from a migration repo
 		// block; the default surface reads the storage `url` and `backup`
 		// name for an atlas:// migration directory.
-		IgnoreRepoStorage: policy.IsStrictCE(),
+		IgnoreRepoStorage:         policy.IsStrictCE(),
+		IgnoreVersionedExtensions: policy.IsStrictCE(),
 		// The community binary reads a migration directory from a local
 		// path or atlas:// only; the default surface pulls an oci://,
 		// s3://, gs:// or azureblob:// one.
@@ -540,6 +544,7 @@ func openMergedProjectConfigWithPolicy(
 	policy atlascompatpolicy.Policy,
 	verbPath string,
 ) (selectedAtlasProject, error) {
+	flags.mergePtahEnv = true
 	project, loaded, err := openAtlasProjectWithPolicy(ctx, flags, policy, verbPath)
 	if err != nil || !loaded {
 		return selectedAtlasProject{}, err
@@ -547,7 +552,7 @@ func openMergedProjectConfigWithPolicy(
 	if flags.envName == "" {
 		return selectedAtlasProject{project: project, targetConfig: project.Config, loaded: true}, nil
 	}
-	ptah, err := projectconfig.LoadPtahFile(projectconfig.PtahFileName, flags.envName)
+	ptah, err := projectconfig.LoadPtahForAtlas(projectconfig.PtahFileName, flags.envName, project.Config)
 	if err != nil {
 		closeErr := project.Close()
 		return selectedAtlasProject{}, errors.Join(err, closeErr)
@@ -1695,15 +1700,18 @@ func atlasProjectSourceURLs(flag string, urls []string) map[string][]string {
 // [ptah.run/internal/atlassource.ClassifySet] -- where every other verb
 // picks the scope up -- is not on their path. The caller decides provenance by
 // where it calls this, exactly as it does for [atlasProjectSourceURLs].
-func atlasProjectSchemaFileSources(cfg projectconfig.Config, urls []string) []schemafile.Source {
+func atlasProjectSchemaFileSources(cfg projectconfig.Config, urls []string, fromProject bool) []schemafile.Source {
+	projectVars := cfg.SchemaVariables()
+	if !fromProject && len(projectVars) == 0 {
+		return nil
+	}
 	sources := make([]schemafile.Source, 0, len(urls))
 	for _, rawURL := range urls {
-		values, scoped := cfg.SchemaSourceVars(rawURL)
-		sources = append(sources, schemafile.Source{
-			URL:        rawURL,
-			VarValues:  values,
-			VarsScoped: scoped,
-		})
+		source := schemafile.Source{URL: rawURL, ProjectVars: projectVars}
+		if fromProject {
+			source.VarValues, source.VarsScoped = cfg.SchemaSourceVars(rawURL)
+		}
+		sources = append(sources, source)
 	}
 	return sources
 }

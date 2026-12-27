@@ -222,6 +222,9 @@ END;`,
 		// Oracle stores a generated column's expression in a form of its own
 		// (stokaro/ptah#1915).
 		Comparison: descriptor.Comparison{
+			// Oracle commits DDL and revokes privileges in the removal phase. A
+			// table and view cannot trade this name safely in one migration.
+			SharedObjectNamespace: descriptor.ObjectNamespace{Tables: true, Views: true},
 			// Measured on Oracle Free 23.26: an account granted REFERENCES on
 			// another account's table creates a foreign key into it, and the
 			// read reports the key with that account's name.

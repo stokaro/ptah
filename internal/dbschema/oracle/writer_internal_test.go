@@ -69,5 +69,6 @@ func TestCleanupObjectQuery_ListsDomains(t *testing.T) {
 // answered ORA-00942 and stopped the cleanup.
 func TestCleanupObjectQuery_LeavesAMaterializedViewsTableToTheView(t *testing.T) {
 	c := qt.New(t)
-	c.Assert(cleanupObjectQuery, qt.Contains, "SELECT 1 FROM user_mviews m WHERE m.mview_name = o.object_name")
+	c.Assert(cleanupObjectQuery, qt.Contains, "m.container_name = t.table_name")
+	c.Assert(cleanupObjectQuery, qt.Contains, "m.build_mode <> 'PREBUILT'")
 }

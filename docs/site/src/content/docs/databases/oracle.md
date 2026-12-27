@@ -850,9 +850,9 @@ at the closing form of its delimiter followed by a quote, so a semicolon or an
 apostrophe inside it ends nothing. The brackets `[]`, `{}`, `()` and `<>` close
 with their mates, and any other delimiter closes with itself.
 
-An anonymous block, a statement that starts with `BEGIN`, or with `DECLARE`
-and a declaration section, is one statement that ends at the semicolon after
-its outermost `END`. It is sent whole, so a migration may hold one. A block
+An anonymous block starts with `BEGIN` or `DECLARE`, optionally preceded by
+labels such as `<<backfill>>`. Ptah sends the whole block, including the
+semicolon after its outermost `END`. A block
 that would end the transaction the migrator holds is refused, as a `COMMIT`
 statement is. Ptah reads a block in a transactional file this way:
 
@@ -1339,6 +1339,18 @@ same name is refused with the same reason, because the comparison would
 otherwise take the global temporary table for that table. A grant on the table
 is kept as reading context: a declared grant it holds is not planned again, and
 the plan does not revoke it because the declaration leaves it out.
+
+The catalog also reports tables it cannot describe because of an invisible
+column, a `DEFAULT ON NULL` column, a bitmap index, partitioning, external
+storage or index-organized storage. Their names are reserved during
+comparison. Oracle's own storage tables for nested columns, materialized
+view logs and secondary indexes are omitted with their dependent catalog
+rows.
+
+Inspection reports routines with parameter defaults, `PIPELINED` or
+`RESULT_CACHE`, materialized views with unmodeled build, refresh or rewrite
+options, and sequences with `ORDER`, `SESSION`, `SCALE` or `KEEP`.
+Comparison refuses a declaration of one of those reported objects.
 
 ## Physical attributes
 

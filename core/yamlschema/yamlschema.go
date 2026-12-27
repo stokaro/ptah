@@ -87,6 +87,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/yamlext"
 	"ptah.run/internal/dialectscope"
+	"ptah.run/internal/grantsource"
 	"ptah.run/internal/matviewrefresh"
 	"ptah.run/internal/mysqlviewsecurity"
 	"ptah.run/internal/objectowner"
@@ -1626,6 +1627,16 @@ func (d document) addRevokes(db *schemamodel.Database) error {
 // buildGrant reads the part a grant and a revoke share: the role, the
 // privileges and the target.
 func buildGrant(kind, key string, spec revokeSpec) (schemamodel.Grant, error) {
+	targets := spec.byAttribute()
+	targets["on_table"], targets["on_schema"], targets["on_sequence"] = string(spec.OnTable), string(spec.OnSchema), string(spec.OnSequence)
+	targets["on_function"], targets["on_procedure"] = string(spec.OnFunction), string(spec.OnProcedure)
+	first, second := grantsource.ConflictingTargets(func(attribute string) bool {
+		return attribute == "on_database" && spec.OnDatabase || strings.TrimSpace(targets[attribute]) != ""
+	})
+	if second != "" {
+		return schemamodel.Grant{}, fmt.Errorf("%s %q names a target with both %s and %s; a %s names one object",
+			kind, key, first, second, kind)
+	}
 	privileges := cleanStrings(spec.Privilege)
 	if len(privileges) == 0 {
 		privileges = cleanStrings(spec.Privileges)
@@ -1661,19 +1672,11 @@ func buildGrant(kind, key string, spec revokeSpec) (schemamodel.Grant, error) {
 		}
 		grant.OnRoutine, grant.RoutineArguments, grant.RoutineKind = name, arguments, routine.kind
 	}
-	targets := spec.byAttribute()
-	var named string
 	for _, object := range schemamodel.GrantObjectKinds() {
-		value := strings.TrimSpace(targets[object.Attribute])
-		if value == "" {
-			continue
+		if value := strings.TrimSpace(targets[object.Attribute]); value != "" {
+			grant.OnObject, grant.ObjectKind = value, object.Kind
+			break
 		}
-		if named != "" {
-			return schemamodel.Grant{}, fmt.Errorf("%s %q names a target with both %s and %s; a %s names one object",
-				kind, key, named, object.Attribute, kind)
-		}
-		named = object.Attribute
-		grant.OnObject, grant.ObjectKind = value, object.Kind
 	}
 	grant.Canonicalize()
 	return grant, nil

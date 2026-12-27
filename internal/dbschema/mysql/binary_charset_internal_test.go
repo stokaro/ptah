@@ -51,7 +51,7 @@ func TestReadColumns_ReadsABinaryEnumOrSet(t *testing.T) {
 			}
 			reader := NewMySQLReader(columnsDB(c, [][]driver.Value{row}).SQL, "app")
 
-			columnsByTable, err := reader.readColumnsByTable(t.Context(), "app", literalsUnquoted, expressionsEscaped)
+			columnsByTable, err := reader.readColumnsByTable(t.Context(), "app", "app", sessionAccount{version: "8.0.46"})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(columnsByTable["c"], qt.HasLen, 1)

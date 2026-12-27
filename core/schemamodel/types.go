@@ -2119,4 +2119,8 @@ type SelfReferencingFK struct {
 	ForeignKeyName string // Name of the foreign key constraint (e.g., "fk_users_parent")
 	OnDelete       string // ON DELETE action (CASCADE, SET NULL, RESTRICT, NO ACTION)
 	OnUpdate       string // ON UPDATE action (CASCADE, SET NULL, RESTRICT, NO ACTION)
+	Deferrable     bool   // Whether the check can be deferred
+	Initially      string // Default check timing when deferrable
+	Match          string // MATCH type, empty for MATCH SIMPLE
+	NotEnforced    bool   // Whether the server keeps the key without checking it
 }

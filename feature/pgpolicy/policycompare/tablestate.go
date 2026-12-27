@@ -80,11 +80,11 @@ func compareTableState(request schemaext.FacetComparisonRequest, owner schemaext
 	if !owner.Desired || !owner.Current {
 		return nil
 	}
-	if stateLimited(request.Desired.Coverage, owner.Subject) {
+	desiredKnowledge := request.Desired.Coverage.Lookup(pgpolicy.TableStateKind, owner.Subject)
+	if stateLimited(request.Desired.Coverage, owner.Subject) && (desired == nil || desiredKnowledge.State == schemaext.Unrepresentable) {
 		undecidedState(result, owner.Subject, "the desired source could not describe this table's row-security switches")
 		return nil
 	}
-	desiredKnowledge := request.Desired.Coverage.Lookup(pgpolicy.TableStateKind, owner.Subject)
 	currentKnowledge := request.Current.Coverage.Lookup(pgpolicy.TableStateKind, owner.Subject)
 	// A declaration that names the table's policies and not its switches
 	// requests the owner's default, which keeps the switches the table has

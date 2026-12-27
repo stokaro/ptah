@@ -57,9 +57,9 @@ func (v visibleCatalog) answer(query string, args []driver.NamedValue) (dbtest.Q
 	case strings.Contains(query, "TABLE_TYPE IN ('BASE TABLE'"):
 		rows := make([][]driver.Value, 0, len(v.tables))
 		for _, table := range v.tables {
-			rows = append(rows, []driver.Value{table, "BASE TABLE", "", "utf8mb4_0900_ai_ci", "Dynamic"})
+			rows = append(rows, []driver.Value{table, "BASE TABLE", "", "utf8mb4_0900_ai_ci", "Dynamic", "", ""})
 		}
-		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "TABLE_TYPE", "TABLE_COMMENT", "TABLE_COLLATION", "ROW_FORMAT"}, Rows: rows}, nil
+		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "TABLE_TYPE", "TABLE_COMMENT", "TABLE_COLLATION", "ROW_FORMAT", "ENGINE", "CREATE_OPTIONS"}, Rows: rows}, nil
 	case strings.Contains(query, "FROM information_schema.COLUMNS") && strings.Contains(query, "COLUMN_COMMENT"):
 		return fakeViewColumns(v.views, "id"), nil
 	case strings.Contains(query, "FROM information_schema.VIEWS"):
@@ -210,13 +210,13 @@ func triggerRow(name string, body any) []driver.Value {
 func fakeViewColumns(views [][]driver.Value, name string) dbtest.QueryResult {
 	rows := make([][]driver.Value, 0, len(views))
 	for _, view := range views {
-		rows = append(rows, []driver.Value{view[0], name, "int", "int", "NO", nil, nil, int64(10), int64(0), int64(1), nil, nil, "", nil, ""})
+		rows = append(rows, []driver.Value{view[0], name, "int", "int", "NO", nil, nil, int64(10), int64(0), int64(1), nil, nil, "", nil, "", nil})
 	}
 	return dbtest.QueryResult{
 		Columns: []string{
 			"TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "COLUMN_TYPE", "IS_NULLABLE", "COLUMN_DEFAULT",
 			"CHARACTER_MAXIMUM_LENGTH", "NUMERIC_PRECISION", "NUMERIC_SCALE", "ORDINAL_POSITION",
-			"CHARACTER_SET_NAME", "COLLATION_NAME", "EXTRA", "GENERATION_EXPRESSION", "COLUMN_COMMENT",
+			"CHARACTER_SET_NAME", "COLLATION_NAME", "EXTRA", "GENERATION_EXPRESSION", "COLUMN_COMMENT", "SRS_ID",
 		},
 		Rows: rows,
 	}

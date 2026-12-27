@@ -2,9 +2,11 @@ package atlas
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 	"time"
 
@@ -315,6 +317,10 @@ func runAtlasMigrateDiff(
 	if formatConfigured && strings.TrimSpace(opts.format) == "" {
 		return cmdutil.Fail(cmd, fmt.Errorf("--format must not be empty"))
 	}
+	jsonPreview := opts.dryRun && !opts.policy.IsStrictCE() && migrateDiffJSONFormat(opts.format)
+	if jsonPreview {
+		opts.format = ""
+	}
 	format := atlasreport.NormalizeMigrateDiffFormat(opts.format)
 	if err := atlasreport.ValidateMigrateDiffTemplate(format); err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -396,6 +402,7 @@ func runAtlasMigrateDiff(
 		Policy:                    policy,
 		Qualifier:                 qualifier,
 		DryRun:                    opts.dryRun,
+		PreviewFiles:              jsonPreview,
 		Diagnostics:               cmd.ErrOrStderr(),
 		Vars:                      schemaVars,
 		IgnoreUnknownHCLNames:     opts.policy.IgnoreUnknownHCLNames(),
@@ -430,6 +437,16 @@ func runAtlasMigrateDiff(
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	if jsonPreview {
+		dir := localDir.Path
+		if project.isVirtualMigrationDir(localDir) {
+			dir = project.migrationDisplay
+		}
+		if err := writeMigrateDiffPreview(cmd, dir, diffResult.PreviewFiles); err != nil {
+			return cmdutil.Fail(cmd, err)
+		}
+		return nil
+	}
 	if message := nothingToWrite(diffResult); message != "" {
 		fmt.Fprintln(cmd.OutOrStdout(), message)
 		return nil
@@ -451,6 +468,27 @@ func runAtlasMigrateDiff(
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Updated migration checksum: %s\n", diffResult.SumPath)
 	return nil
+}
+
+func migrateDiffJSONFormat(value string) bool {
+	value, open := strings.CutPrefix(strings.TrimSpace(value), "{{")
+	value, close := strings.CutSuffix(value, "}}")
+	return open && close && slices.Equal(strings.Fields(value), []string{"json", "."})
+}
+
+func writeMigrateDiffPreview(cmd *cobra.Command, dir string, artifacts []atlasmigrate.PublicationArtifact) error {
+	type file struct {
+		Name    string
+		Content string
+	}
+	files := make([]file, 0, len(artifacts))
+	for _, artifact := range artifacts {
+		files = append(files, file{Name: artifact.Name, Content: string(artifact.Contents)})
+	}
+	return json.NewEncoder(cmd.OutOrStdout()).Encode(struct {
+		Files []file
+		Dir   string
+	}{Files: files, Dir: dir})
 }
 
 // applyAtlasMigrateDiffProjectConfig fills the options a selected atlas.hcl env

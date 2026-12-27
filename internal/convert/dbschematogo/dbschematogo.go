@@ -889,7 +889,10 @@ func primaryKeysByTable(dbSchema *catalog.Database, dialect string) map[string]t
 func keptPrimaryKeyName(constraint catalog.Constraint, dialect string) string {
 	described, _ := platform.Lookup(dialect)
 	if !described.Conversion.PrimaryKeyNames || constraint.GeneratedName ||
-		strings.TrimSpace(constraint.Name) == "" || constraint.Name == constraint.TableName+"_pkey" {
+		strings.TrimSpace(constraint.Name) == "" {
+		return ""
+	}
+	if constraint.Name == constraint.TableName+"_pkey" && (!described.Conversion.ConstraintComments || constraint.Comment == "") {
 		return ""
 	}
 	return constraint.Name
@@ -1085,9 +1088,6 @@ func convertConstraint(dbConstraint catalog.Constraint, tableStructNames map[str
 	case "UNIQUE":
 	case "CHECK":
 		if dbConstraint.CheckClause == nil || strings.TrimSpace(*dbConstraint.CheckClause) == "" {
-			return schemamodel.Constraint{}, false
-		}
-		if catalogfield.IsNotNullRow(dbConstraint) {
 			return schemamodel.Constraint{}, false
 		}
 	default:
@@ -1586,15 +1586,16 @@ func withoutPartitionCopies(database *catalog.Database) *catalog.Database {
 	return &filtered
 }
 
-// tableStorageOverrides preserves compression needed to replay MySQL index hints.
+// tableStorageOverrides records an explicit row format, including the
+// compression needed to replay MySQL index hints in older snapshots.
 func tableStorageOverrides(table catalog.Table) map[string]map[string]string {
-	if !strings.EqualFold(table.RowFormat, "Compressed") {
+	if table.RowFormat == "" || !table.RowFormatExplicit && !strings.EqualFold(table.RowFormat, "Compressed") {
 		return nil
 	}
 	overrides := make(map[string]map[string]string)
 	for _, described := range platform.Dialects().Dialects() {
 		if described.Conversion.RowFormatProperty {
-			overrides[described.Name] = map[string]string{"row_format": "COMPRESSED"}
+			overrides[described.Name] = map[string]string{"row_format": strings.ToUpper(table.RowFormat)}
 		}
 	}
 	return overrides

@@ -105,7 +105,7 @@ func TestRender_IndexKeyClauses_FailurePath(t *testing.T) {
 				goschematogo.Options{Annotations: builtintest.Annotations(), SingleFile: true})
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-			c.Assert(err, qt.ErrorMatches, `.*index "docs_body" has a key with a COLLATE, a HASH or an ASC of its own, which a Go annotation cannot represent`)
+			c.Assert(err, qt.ErrorMatches, `.*index "docs_body" has a key 1 \("body"\) with a COLLATE, a HASH or an ASC of its own, which a Go annotation cannot represent`)
 			c.Assert(files, qt.IsNil)
 		})
 	}

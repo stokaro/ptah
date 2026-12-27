@@ -21,10 +21,8 @@ func (b *builder) omittedStorage() []string {
 				counts["the engine's own types under a portable name"]++
 			}
 		}
-		for _, index := range b.db.Indexes {
-			if index.StructName == table.StructName {
-				schemaexportloss.CountIndexStorage(counts, index)
-			}
+		for _, index := range b.indexes[table.QualifiedName()] {
+			schemaexportloss.CountIndexStorage(counts, index)
 		}
 	}
 	return schemaexportloss.Descriptions(counts)

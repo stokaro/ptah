@@ -1471,6 +1471,7 @@ func tableNameOf(base *schemamodel.Database, structName string) string {
 func (d *Document) followStoredNames(
 	statements *ast.StatementList, dialect string, folding catalog.NameFolding, notice func(StoredName),
 ) (pending, err error) {
+	d.nameFolding = folding
 	if statements == nil || (!cutsNames(dialect) && !sharesTableNames(dialect) && !followsTriggers(dialect)) {
 		return nil, nil
 	}

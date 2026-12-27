@@ -209,13 +209,13 @@ func (s sequenceDefaultCatalog) answer(query string, args []driver.NamedValue) (
 		return s.sequenceCatalog.answer(query, args)
 	}
 	row := func(name, value string, position int64) []driver.Value {
-		return []driver.Value{"child", name, "int", "int(11)", "YES", value, nil, int64(10), int64(0), position, nil, nil, "", nil, ""}
+		return []driver.Value{"child", name, "int", "int(11)", "YES", value, nil, int64(10), int64(0), position, nil, nil, "", nil, "", nil}
 	}
 	return dbtest.QueryResult{
 		Columns: []string{
 			"TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "COLUMN_TYPE", "IS_NULLABLE", "COLUMN_DEFAULT",
 			"CHARACTER_MAXIMUM_LENGTH", "NUMERIC_PRECISION", "NUMERIC_SCALE", "ORDINAL_POSITION",
-			"CHARACTER_SET_NAME", "COLLATION_NAME", "EXTRA", "GENERATION_EXPRESSION", "COLUMN_COMMENT",
+			"CHARACTER_SET_NAME", "COLLATION_NAME", "EXTRA", "GENERATION_EXPRESSION", "COLUMN_COMMENT", "SRS_ID",
 		},
 		Rows: [][]driver.Value{
 			row("id", "nextval(`fx`.`s`)", 1),

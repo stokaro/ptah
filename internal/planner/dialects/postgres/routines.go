@@ -204,12 +204,13 @@ func (p *Planner) relationRoutines(
 			add(fnDiff.Desired, p.modifiedFunctionNodes(fnDiff, diff))
 		}
 	}
-	routines.tableSteps = deporder.TablesWithRoutinesForCreate(
+	routines.tableSteps = deporder.TablesWithRoutinesForCreateIn(
 		tableCreations(diff),
 		declarations,
 		diff.DeclaredFunctions.Dependencies,
 		p.targetDialect(),
 		ResolvesBodyAtCreate,
+		diff.EffectiveIdentifierSemantics(p.targetDialect()),
 	)
 	return routines
 }

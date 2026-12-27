@@ -273,6 +273,8 @@ func postgres() descriptor.Dialect {
 		// TABLE s1` grant on a sequence s1, which the read reports as a
 		// sequence grant, measured on 19.
 		Conversion: descriptor.Conversion{
+			PrimaryKeyNames:           true,
+			ConstraintComments:        true,
 			OwnedSequences:            true,
 			SequenceGrantsByName:      true,
 			ImplicitRoutineGrants:     true,
@@ -332,9 +334,10 @@ func postgres() descriptor.Dialect {
 			Statements: descriptor.StatementGrammar{Extensions: true, UserTypes: true, GrantTargetLists: true, SearchPath: true},
 			Forms:      postgresStatementForms(),
 			Routines: descriptor.RoutineGrammar{
-				Body:                   descriptor.RoutineQuotedBody,
-				TriggerConditions:      true,
-				DefaultDoBlockLanguage: descriptor.DoBlocksPLpgSQL,
+				Body:                      descriptor.RoutineQuotedBody,
+				TriggerConditions:         true,
+				StatementTriggerByDefault: true,
+				DefaultDoBlockLanguage:    descriptor.DoBlocksPLpgSQL,
 			},
 		},
 

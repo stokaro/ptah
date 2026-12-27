@@ -860,19 +860,17 @@ attributes, for MySQL and MariaDB alike. An engine or a character set that is
 not a name of letters, digits and underscores, and an auto-increment value
 that is not a whole number, is refused where it is written.
 
-The engine and the auto-increment value apply when the table is created. A
-read reports neither, so a plan never changes them on a table that exists. A
-read reports the table's default collation, which names its character set, so
-a plan changes the default character set of a table that exists through its
-collation; see [Column collations](#column-collations). Another target leaves
-the auto-increment value and the character set out, as it leaves out any other
-target's properties.
+The engine and the starting auto-increment value apply when a table is
+created. Inspection keeps a non-default engine and an explicitly set
+`ROW_FORMAT` so a copy uses the same storage. A read also keeps the default
+collation and the character set it names. HCL table blocks omit a character
+set or collation already stated by their schema block.
 
-A description of a read keeps the table's character set and collation, so SQL
-written from it creates the table as the server holds it. In HCL a table
-leaves out the ones its schema block states, as the Atlas community binary
-writes them; SQL writes both on every table, and JSON lists both on every
-table.
+Inspection names storage options that it cannot describe, such as a table's
+`KEY_BLOCK_SIZE`, `COMPRESSION` or `STATS_PERSISTENT`. A read of a selected
+table with an `INVISIBLE` or `SRID` column is refused, because a later
+`MODIFY COLUMN` would remove the attribute. Exclude that table to read the
+rest of the database.
 
 ## A database's character set
 
@@ -961,6 +959,9 @@ read` and `ptah-compat schema inspect` write it back. The server stores an
 expression and a bound in its own spelling, so the comparison reads both
 without letter case, backticks and white space outside quoted literals:
 `YEAR(created)` compares equal to the `year(`created`)` the server reports.
+The comparison also reads equivalent parentheses, `MOD(a, b)` and `a % b`,
+and `DAY(d)` and `DAYOFMONTH(d)` as the same expression. Comments between
+partition keywords and within partition expressions do not affect the layout.
 
 The bound of a `RANGE` or `LIST` partition that is not a `COLUMNS` form must be
 a whole number, `NULL` in a list, or `MAXVALUE`, because the server stores an
@@ -2487,8 +2488,14 @@ access (`NO SQL`, `CONTAINS SQL`, `READS SQL DATA` or `MODIFIES SQL DATA`), the
 the name the schema gives it, and grants the same rows of `mysql.procs_priv` again. A parameter or a result
 in another character set or collation than the database's is written with its
 `CHARSET` and `COLLATE`, and a parameter name that needs quoting, such as a
-reserved word, is written between backquotes. Some of what the routine held
-does not come back:
+reserved word, is written between backquotes. Routine comparison uses the
+connected database's character set defaults and recognizes the server's
+spellings for type aliases, decimal scale, and character, bit and binary
+lengths. A dump's explicit default `CHARSET` therefore compares equal to an
+omitted clause. Precision, collation changes and spaces inside enum members
+remain significant.
+
+Some of what the routine held does not come back:
 
 - The `CREATE` writes no `DEFINER`, so the account that runs the down file
   becomes the routine's definer.
@@ -3054,6 +3061,9 @@ with nothing but white space and comments in between. Inside an open statement,
 a line that starts with `delimiter`, such as a column named `delimiter`, is
 part of that statement. Under a declared delimiter a semicolon does not end it,
 so write the delimiter before the next `DELIMITER` line.
+
+`DELIMITER` takes its first argument. For example, `DELIMITER '$$' -- routine`
+selects `$$`. An Atlas `-- atlas:delimiter` directive takes the rest of the line.
 
 After a `DELIMITER` line, such as `DELIMITER //`, the delimiter it declares
 ends the statement wherever it stands, as it does in the `mysql` and `mariadb`

@@ -1,10 +1,14 @@
 package atlascodes_test
 
 import (
+	"fmt"
+	"maps"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/config/projectconfig"
 	"ptah.run/internal/atlascodes"
 )
 
@@ -49,13 +53,15 @@ func TestSuppressedBy(t *testing.T) {
 		{name: "destructive analyzer", selector: "destructive", want: []string{
 			"data-dependent/alter-column-type", "dependency/drop-column-in-use", "destructive/clear-column", "destructive/delete-rows",
 			"destructive/drop-column", "destructive/drop-object", "destructive/drop-partition", "destructive/drop-system-versioning",
-			"destructive/drop-table", "destructive/remove-enum-value", "destructive/truncate-table", "integrity/drop-check",
-			"integrity/drop-foreign-key", "integrity/drop-not-null", "integrity/drop-primary-key", "integrity/drop-untyped-constraint",
+			"destructive/drop-table", "destructive/remove-enum-value", "destructive/truncate-table", "integrity/drop-not-null",
 			"security/disable-row-level-security", "security/no-force-row-level-security",
+		}},
+		{name: "constraint drops analyzer", selector: "condrop", want: []string{
+			"integrity/drop-foreign-key", "integrity/drop-check", "integrity/drop-primary-key", "integrity/drop-untyped-constraint",
 		}},
 		{name: "data dependent analyzer", selector: "data_depend", want: []string{
 			"correctness/immutable-calls-volatile", "data-dependent/add-not-null-column", "data-dependent/add-unique-index",
-			"data-dependent/set-not-null", "locking/set-not-null", "rewrite/set-not-null",
+			"data-dependent/rebuild-index-as-unique", "data-dependent/set-not-null", "locking/set-not-null", "rewrite/set-not-null",
 		}},
 		{name: "concurrent index analyzer", selector: "concurrent_index", want: []string{"locking/create-index", "transaction/concurrent-index"}},
 		{name: "incompatible analyzer", selector: "incompatible", want: []string{"rollout/drop-column", "rollout/drop-table", "rollout/rename"}},
@@ -73,6 +79,23 @@ func TestSuppressedBy(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 			c.Assert(atlascodes.SuppressedBy(row.selector), qt.DeepEquals, row.want)
+		})
+	}
+}
+
+func TestAnalyzerSeverityAndSuppressionCoverTheSameRules(t *testing.T) {
+	for _, analyzer := range []string{"concurrent_index", "condrop", "data_depend", "destructive", "incompatible", "nestedtx"} {
+		t.Run(analyzer, func(t *testing.T) {
+			c := qt.New(t)
+			project := fmt.Appendf(nil, "lint {\n  %s {\n    error = true\n  }\n}\n", analyzer)
+			cfg, err := projectconfig.ParseAtlas(project, "atlas.hcl", "")
+			c.Assert(err, qt.IsNil)
+			suppressed := atlascodes.SuppressedBy(analyzer)
+			slices.Sort(suppressed)
+			c.Check(slices.Sorted(maps.Keys(cfg.Lint.RuleConfigs)), qt.DeepEquals, suppressed)
+			for _, rule := range cfg.Lint.RuleConfigs {
+				c.Check(rule.Severity, qt.Equals, "error")
+			}
 		})
 	}
 }

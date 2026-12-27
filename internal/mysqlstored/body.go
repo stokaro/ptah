@@ -151,7 +151,7 @@ func (r *headRead) collect(text string, offset int, inComment bool) error {
 		case lexer.TokenWhitespace, lexer.TokenSemicolon:
 			continue
 		case lexer.TokenComment:
-			run, err := readComment(r.server, token.Value)
+			run, err := readComment(r.server, token.Value, false)
 			if err != nil {
 				return err
 			}

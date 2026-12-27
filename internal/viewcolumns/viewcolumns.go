@@ -67,6 +67,30 @@ func WithCatalogNames(body, dialect string, names []string) (string, error) {
 	})
 }
 
+// ProjectsWildcard reports whether a query block expands a star into the
+// current columns of its source. A subquery or CTE may depend on those
+// columns even when the outer query selects only one of them.
+func ProjectsWildcard(body, dialect string) bool {
+	tokens, _, err := significantTokens(body, dialect)
+	if err != nil {
+		return false
+	}
+	for i, start := range tokens {
+		if !start.is("SELECT") {
+			continue
+		}
+		end := len(body)
+		if boundary := slices.IndexFunc(tokens[i+1:], func(token listToken) bool { return token.depth < start.depth }); boundary >= 0 {
+			end = tokens[i+1+boundary].Start
+		}
+		list, err := readSelectList(body[start.Start:end], dialect)
+		if err == nil && slices.ContainsFunc(list.items, selectItem.expands) {
+			return true
+		}
+	}
+	return false
+}
+
 func withAliases(body, dialect string, names []string, spell func(selectItem, int, string) string) (string, error) {
 	body = strings.TrimSpace(body)
 	list, err := readSelectList(body, dialect)

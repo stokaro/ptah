@@ -10,8 +10,8 @@
 // DATA_DEFAULT_VC and no DOMAIN_NAME -- both answer ORA-00904 -- while 23.26 has
 // them. A reader written against the newer catalog fails on the older line at
 // its very first column query, so the LONG column DATA_DEFAULT is what is read
-// here. SEARCH_CONDITION_VC and TEXT_VC exist on both, and are used, because the
-// LONG columns beside them are considerably worse to read.
+// here. View text and CHECK conditions are read as LONG as well: the
+// companion VARCHAR2 columns truncate definitions beyond 4000 bytes.
 package oracle
 
 import (
@@ -29,6 +29,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/internal/builtindialects"
 	lockbuiltin "ptah.run/internal/dblockext/builtin"
 	"ptah.run/internal/oraclecollation"
 	"ptah.run/internal/readscope"
@@ -118,13 +119,19 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 // would not show the account: DBA_ROLES needs a privileged account
 // ([Reader.readRolesInto]).
 func snapshotRefusal(schema *catalog.Database) error {
-	record, ok := schema.NotDescribed.Limit(coverage.Role)
-	if !ok || record.Reason != coverage.NotInspected {
-		return nil
+	var parts []readscope.UnreadPart
+	if record, ok := schema.NotDescribed.Limit(coverage.Role); ok && record.Reason == coverage.NotInspected {
+		parts = append(parts, readscope.UnreadPart{
+			Part: "the roles and their grants", Reason: "the account may not read DBA_ROLES", Grant: "SELECT on SYS.DBA_ROLES",
+		})
 	}
-	return readscope.SnapshotIncomplete("oracle", []readscope.UnreadPart{{
-		Part: "the roles and their grants", Reason: "the account may not read DBA_ROLES", Grant: "SELECT on SYS.DBA_ROLES",
-	}})
+	for _, object := range schema.UnmodeledObjects {
+		parts = append(parts, readscope.UnreadPart{Part: object.Kind + " " + object.Name, Reason: object.Reason})
+	}
+	for _, table := range schema.UnreadTables {
+		parts = append(parts, readscope.UnreadPart{Part: table.Identity.String(), Reason: table.Reason})
+	}
+	return readscope.SnapshotIncomplete("oracle", parts)
 }
 
 // readSchema is [Reader.ReadSchemaContext] without the snapshot refusal.
@@ -141,6 +148,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		return nil, fmt.Errorf("oracle: read tables: %w", err)
 	}
 	schema.Tables = reportedTables.tables
+	schema.UnreadTables = reportedTables.unread
 
 	constraints, generatedKeys, err := r.readConstraints(ctx)
 	if err != nil {
@@ -167,12 +175,12 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// table of the user's.
 	schema = revisiontable.WithoutTables(schema, revisiontable.IsNative)
 	schema = revisiontable.WithoutTables(schema, isLockTable)
-	schema = withoutGlobalTemporaryTables(schema, r.schema, reportedTables.temporary)
+	schema = onlyDescribedTableObjects(schema)
 	if err := r.readPhysicalAttributes(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: read physical attributes: %w", err)
 	}
 
-	sequences, err := r.readSequences(ctx)
+	sequences, err := r.readSequences(ctx, schema)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: read sequences: %w", err)
 	}
@@ -185,7 +193,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	schema.Views = views
 	schema.UnreadViews = unreadViews
 
-	matViews, err := r.readMaterializedViews(ctx)
+	matViews, err := r.readMaterializedViews(ctx, schema)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: read materialized views: %w", err)
 	}
@@ -194,6 +202,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	if err := r.readTriggers(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: read triggers: %w", err)
 	}
+	keepDescribedOracleTriggers(schema)
 
 	if err := r.readSynonyms(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: read synonyms: %w", err)
@@ -202,7 +211,6 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	if err := r.readRolesInto(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: %w", err)
 	}
-	markGlobalTemporaryGrants(schema, reportedTables.temporary)
 
 	if r.caps.Has(capability.DomainTypes) {
 		if err := r.readDomains(ctx, schema); err != nil {
@@ -224,12 +232,14 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// asking for one kind and not the other would mean a second query for the
 	// same view. A target declaring neither key is not asked at all.
 	if r.caps.Has(capability.Functions) || r.caps.Has(capability.Procedures) {
-		functions, err := r.readFunctions(ctx)
+		functions, err := r.readFunctions(ctx, schema)
 		if err != nil {
 			return nil, fmt.Errorf("oracle: read functions: %w", err)
 		}
 		schema.Functions = functions
 	}
+
+	keepUnmodeledOracleGrants(schema)
 
 	stated, err := r.readStatedNotNull(ctx)
 	if err != nil {
@@ -291,28 +301,42 @@ func isLockTable(table string) bool {
 }
 
 const tableQuery = `
-SELECT t.table_name, NVL(c.comments, ' '), t.temporary
+SELECT t.table_name, NVL(c.comments, ' '),
+       CASE
+         WHEN t.temporary = 'Y' THEN 'Y'
+         WHEN t.partitioned = 'YES' THEN 'a partitioned table'
+         WHEN t.iot_type = 'IOT' THEN 'an index-organized table'
+         WHEN EXISTS (SELECT 1 FROM all_external_tables et
+                      WHERE et.owner = t.owner AND et.table_name = t.table_name)
+           THEN 'an external table'
+         WHEN EXISTS (SELECT 1 FROM all_tab_cols tc
+                      WHERE tc.owner = t.owner AND tc.table_name = t.table_name
+                        AND tc.user_generated = 'YES' AND tc.hidden_column = 'YES')
+           THEN 'an invisible column'
+         WHEN EXISTS (SELECT 1 FROM all_tab_cols tc
+                      WHERE tc.owner = t.owner AND tc.table_name = t.table_name
+                        AND tc.default_on_null = 'YES' AND tc.identity_column = 'NO')
+           THEN 'a DEFAULT ON NULL column'
+         WHEN EXISTS (SELECT 1 FROM all_indexes i
+                      WHERE i.table_owner = t.owner AND i.table_name = t.table_name
+                        AND i.index_type IN ('BITMAP', 'FUNCTION-BASED BITMAP'))
+           THEN 'a bitmap index'
+         ELSE 'N'
+       END
 FROM all_tables t
 LEFT JOIN all_tab_comments c
        ON c.owner = t.owner AND c.table_name = t.table_name
 WHERE t.owner = :1
-  AND NOT EXISTS (
-        SELECT 1 FROM all_mviews m
-        WHERE m.owner = t.owner AND m.container_name = t.table_name)
-  AND t.dropped = 'NO'
+  AND t.dropped = 'NO'` + builtindialects.OracleStandaloneTablePredicate + `
 ORDER BY t.table_name`
 
-// tableRead also holds the catalog columns of views, which share the tables'
-// column query and are attached when their definitions are read.
+// tableRead also holds view column names, returned by the same column query.
 type tableRead struct {
-	tables    []catalog.Table
-	temporary []string
-	columns   map[string][]catalog.Column
+	tables  []catalog.Table
+	unread  []catalog.UnreadTable
+	columns map[string][]catalog.Column
 }
 
-// readTables reads the schema's tables with their columns, and names the
-// global temporary tables among them, which ALL_TABLES lists with TEMPORARY
-// 'Y'; see [withoutGlobalTemporaryTables].
 func (r *Reader) readTables(ctx context.Context) (tableRead, error) {
 	rows, err := r.db.QueryContext(ctx, tableQuery, r.schema)
 	if err != nil {
@@ -320,85 +344,88 @@ func (r *Reader) readTables(ctx context.Context) (tableRead, error) {
 	}
 	defer rows.Close()
 
-	var tables []catalog.Table
-	var temporary []string
+	semantics := identifier.ForDialect(platform.Oracle)
+	semantics.DefaultSchema = r.schema
+	builder := objectidentity.NewBuilder(semantics)
+	var read tableRead
 	for rows.Next() {
 		var table catalog.Table
-		var comment, isTemporary string
-		if err := rows.Scan(&table.Name, &comment, &isTemporary); err != nil {
+		var comment, option string
+		if err := rows.Scan(&table.Name, &comment, &option); err != nil {
 			return tableRead{}, err
+		}
+		if option != "N" {
+			read.unread = append(read.unread, catalog.UnreadTable{
+				Identity: builder.TablePartsVerbatim("", table.Name),
+				Reason:   unmodeledTableReason(option),
+			})
+			continue
 		}
 		table.Type = "TABLE"
 		table.Comment = strings.TrimSpace(comment)
-		tables = append(tables, table)
-		if isTemporary == "Y" {
-			temporary = append(temporary, table.Name)
-		}
+		read.tables = append(read.tables, table)
 	}
 	if err := rows.Err(); err != nil {
 		return tableRead{}, err
 	}
 
-	columns, err := r.readColumns(ctx)
+	read.columns, err = r.readColumns(ctx)
 	if err != nil {
 		return tableRead{}, err
 	}
-	for i := range tables {
-		tables[i].Columns = columns[tables[i].Name]
+	for i := range read.tables {
+		read.tables[i].Columns = read.columns[read.tables[i].Name]
 	}
-	return tableRead{tables: tables, temporary: temporary, columns: columns}, nil
+	return read, nil
 }
 
-// globalTemporaryReason is what a report prints after the name of a global
-// temporary table the read leaves out.
-const globalTemporaryReason = "a global temporary table, whose definition Oracle keeps in the schema and whose " +
-	"rows belong to each session; Ptah does not model such a table"
-
-// withoutGlobalTemporaryTables records the global temporary tables named
-// temporary as tables the read found and does not describe, and leaves them
-// out of schema with their indexes and constraints.
-//
-// Each identity is bound to account, the schema the read describes, as the
-// connection binds a name that names no schema. A comparison checks an unread
-// table against that binding, so an identity without the account matches no
-// declaration and is refused as invalid.
-//
-// Measured on Oracle 23.26.4: ALL_TABLES lists a table CREATE GLOBAL
-// TEMPORARY TABLE created with TEMPORARY 'Y' and DURATION SYS$SESSION or
-// SYS$TRANSACTION. Ptah renders no such table and a schema file cannot
-// declare one. Described as a table, `ptah db read` prints it as a plain
-// CREATE TABLE, which creates a permanent table, and a declared permanent
-// table of its name compares equal to it. Recorded as unread, a plan leaves it
-// alone and a declaration at its name is refused with the reason.
-func withoutGlobalTemporaryTables(schema *catalog.Database, account string, temporary []string) *catalog.Database {
-	if len(temporary) == 0 {
-		return schema
+func unmodeledTableReason(option string) string {
+	if option == "Y" {
+		return "a global temporary table, whose definition Oracle keeps in the schema and whose " +
+			"rows belong to each session; Ptah does not model such a table"
 	}
-	semantics := identifier.ForDialect(platform.Oracle)
-	semantics.DefaultSchema = account
-	builder := objectidentity.NewBuilder(semantics)
-	for _, name := range temporary {
-		schema.UnreadTables = append(schema.UnreadTables, catalog.UnreadTable{
-			Identity: builder.TablePartsVerbatim("", name),
-			Reason:   globalTemporaryReason,
-		})
-	}
-	return revisiontable.WithoutTables(schema, func(table string) bool {
-		return slices.Contains(temporary, table)
-	})
+	return "the table has " + option + ", which Ptah does not describe"
 }
 
-// markGlobalTemporaryGrants marks a grant on one of the global temporary
-// tables named temporary as a grant on an object the read does not describe.
-// Unmarked, a grant on such a table that the declaration leaves out is planned
-// as a REVOKE, although the declaration cannot name the table at all.
-func markGlobalTemporaryGrants(schema *catalog.Database, temporary []string) {
+// onlyDescribedTableObjects removes indexes and constraints of a table that
+// the table catalog excluded, such as a view log or a nested collection.
+func onlyDescribedTableObjects(schema *catalog.Database) *catalog.Database {
+	described := make(map[string]bool, len(schema.Tables))
+	for _, table := range schema.Tables {
+		described[table.Name] = true
+	}
+	return revisiontable.WithoutTables(schema, func(name string) bool { return !described[name] })
+}
+
+// keepUnmodeledOracleGrants prevents a comparison from revoking privileges
+// on an object that the catalog reports but cannot describe.
+func keepUnmodeledOracleGrants(schema *catalog.Database) {
+	type objectKey struct{ kind, name string }
+	unread := make(map[objectKey]bool, len(schema.UnreadTables)+len(schema.UnmodeledObjects))
+	for _, table := range schema.UnreadTables {
+		unread[objectKey{"TABLE", table.Identity.Name.Source}] = true
+	}
+	for _, object := range schema.UnmodeledObjects {
+		unread[objectKey{strings.ToUpper(object.Kind), object.Name}] = true
+	}
 	for i := range schema.Grants {
 		grant := &schema.Grants[i]
-		if grant.ObjectType == "TABLE" && slices.Contains(temporary, grant.ObjectName) {
+		if unread[objectKey{grant.ObjectType, grant.ObjectName}] {
 			grant.UndescribedObject = true
 		}
 	}
+}
+
+// A trigger on an unread table has no described parent. Leave it with the
+// table so a schema comparison cannot remove it independently.
+func keepDescribedOracleTriggers(schema *catalog.Database) {
+	unread := make(map[string]bool, len(schema.UnreadTables))
+	for _, table := range schema.UnreadTables {
+		unread[table.Identity.Name.Source] = true
+	}
+	schema.Triggers = slices.DeleteFunc(schema.Triggers, func(trigger catalog.Trigger) bool {
+		return unread[trigger.Table]
+	})
 }
 
 // columnQuery reads every column of the schema in one statement.
@@ -556,7 +583,7 @@ SELECT c.constraint_name,
        c.constraint_type,
        c.generated,
        c.table_name,
-       NVL(c.search_condition_vc, ' '),
+       c.search_condition,
        NVL(c.r_owner, ' '),
        NVL(c.r_constraint_name, ' '),
        NVL(c.delete_rule, ' '),
@@ -652,7 +679,7 @@ func (r *Reader) readConstraints(ctx context.Context) ([]catalog.Constraint, map
 			kind       string
 			desired    string
 			table      string
-			condition  string
+			condition  sql.NullString
 			refOwner   string
 			refName    string
 			deleteRule string
@@ -667,6 +694,9 @@ func (r *Reader) readConstraints(ctx context.Context) ([]catalog.Constraint, map
 			&deleteRule, &deferrable, &deferred, &status, &validated, &columnName, &position); err != nil {
 			return nil, nil, err
 		}
+		if kind == "C" && strings.TrimSpace(condition.String) == "" {
+			return nil, nil, fmt.Errorf("CHECK %q on table %q has no readable condition", name, table)
+		}
 		if carriedOnColumns(desired, kind, deferrable) {
 			generatedKeys[name] = true
 		}
@@ -678,7 +708,7 @@ func (r *Reader) readConstraints(ctx context.Context) ([]catalog.Constraint, map
 				generated:  desired,
 				kind:       kind,
 				table:      table,
-				condition:  condition,
+				condition:  condition.String,
 				refOwner:   refOwner,
 				refName:    refName,
 				deleteRule: deleteRule,
@@ -999,7 +1029,14 @@ func (r *Reader) readIndexColumns(ctx context.Context, collations map[string]map
 // ALL_TAB_IDENTITY_COLS.SEQUENCE_NAME names exactly those, which is a fact
 // about ownership rather than the ISEQ$$_ prefix, which is a naming convention.
 const sequenceQuery = `
-SELECT s.sequence_name, s.min_value, s.max_value, s.increment_by, s.cycle_flag, s.cache_size,
+SELECT s.sequence_name, s.min_value, s.max_value, s.increment_by,
+	       CASE
+	         WHEN s.order_flag = 'Y' THEN 'ORDER'
+	         WHEN s.session_flag = 'Y' THEN 'SESSION'
+	         WHEN s.scale_flag = 'Y' THEN 'SCALE'
+	         WHEN s.keep_value = 'Y' THEN 'KEEP'
+	         ELSE s.cycle_flag
+	       END, s.cache_size,
 	       -- Oracle keeps no START WITH. last_number is the next value the
 	       -- sequence will issue, rounded UP to the end of the cached block, so
 	       -- for an unused sequence it IS the declared start and for a used one
@@ -1014,7 +1051,7 @@ WHERE s.sequence_owner = :1
         WHERE i.owner = s.sequence_owner AND i.sequence_name = s.sequence_name)
 ORDER BY s.sequence_name`
 
-func (r *Reader) readSequences(ctx context.Context) ([]catalog.Sequence, error) {
+func (r *Reader) readSequences(ctx context.Context, schema *catalog.Database) ([]catalog.Sequence, error) {
 	rows, err := r.db.QueryContext(ctx, sequenceQuery, r.schema)
 	if err != nil {
 		return nil, err
@@ -1035,6 +1072,10 @@ func (r *Reader) readSequences(ctx context.Context) ([]catalog.Sequence, error) 
 		if err := rows.Scan(&sequence.Name, &minValue, &maxValue, &increment, &cycle, &cache, &lastNumber); err != nil {
 			return nil, err
 		}
+		if cycle != "Y" && cycle != "N" {
+			noteUnsupportedOption(schema, "sequence", sequence.Name, cycle)
+			continue
+		}
 		sequence.MinValue = numberPointer(minValue)
 		sequence.MaxValue = numberPointer(maxValue)
 		sequence.Increment = numberPointer(increment)
@@ -1047,7 +1088,7 @@ func (r *Reader) readSequences(ctx context.Context) ([]catalog.Sequence, error) 
 }
 
 const viewQuery = `
-SELECT v.view_name, NVL(v.text_vc, ' ')
+SELECT v.view_name, v.text
 FROM all_views v
 WHERE v.owner = :1
 ORDER BY v.view_name`
@@ -1067,16 +1108,20 @@ func (r *Reader) readViews(ctx context.Context, columns map[string][]catalog.Col
 	var unread []catalog.UnreadView
 	for rows.Next() {
 		var view catalog.View
-		var body string
+		var body sql.NullString
 		if err := rows.Scan(&view.Name, &body); err != nil {
 			return nil, nil, err
+		}
+		if strings.TrimSpace(body.String) == "" {
+			unread = append(unread, catalog.UnreadView{Schema: r.schema, Name: view.Name, Reason: "Oracle returned no view text"})
+			continue
 		}
 		output := columns[view.Name]
 		names := make([]string, len(output))
 		for i, column := range output {
 			names[i] = column.Name
 		}
-		view.Body, err = viewcolumns.WithCatalogNames(body, "oracle", names)
+		view.Body, err = viewcolumns.WithCatalogNames(body.String, "oracle", names)
 		if err != nil {
 			unread = append(unread, catalog.UnreadView{Schema: r.schema, Name: view.Name, Reason: err.Error()})
 			continue
@@ -1092,12 +1137,19 @@ func (r *Reader) readViews(ctx context.Context, columns map[string][]catalog.Col
 // expression is of data type CHAR, which is incompatible with expected data
 // type LONG. That is the same shape DATA_DEFAULT has in columnQuery above.
 const matViewQuery = `
-SELECT m.mview_name, m.query
+SELECT m.mview_name, m.query,
+       CASE
+         WHEN m.build_mode <> 'IMMEDIATE' THEN 'BUILD ' || m.build_mode
+         WHEN m.refresh_mode <> 'DEMAND' THEN 'REFRESH ON ' || m.refresh_mode
+         WHEN m.refresh_method <> 'FORCE' THEN 'REFRESH ' || m.refresh_method
+         WHEN m.rewrite_enabled = 'Y' THEN 'ENABLE QUERY REWRITE'
+         ELSE ' '
+       END
 FROM all_mviews m
 WHERE m.owner = :1
 ORDER BY m.mview_name`
 
-func (r *Reader) readMaterializedViews(ctx context.Context) ([]catalog.MaterializedView, error) {
+func (r *Reader) readMaterializedViews(ctx context.Context, schema *catalog.Database) ([]catalog.MaterializedView, error) {
 	rows, err := r.db.QueryContext(ctx, matViewQuery, r.schema)
 	if err != nil {
 		return nil, err
@@ -1108,8 +1160,13 @@ func (r *Reader) readMaterializedViews(ctx context.Context) ([]catalog.Materiali
 	for rows.Next() {
 		var view catalog.MaterializedView
 		var body sql.NullString
-		if err := rows.Scan(&view.Name, &body); err != nil {
+		var option string
+		if err := rows.Scan(&view.Name, &body, &option); err != nil {
 			return nil, err
+		}
+		if strings.TrimSpace(option) != "" {
+			noteUnsupportedOption(schema, "materialized view", view.Name, option)
+			continue
 		}
 		view.Body = strings.TrimSpace(body.String)
 		views = append(views, view)

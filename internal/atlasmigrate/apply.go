@@ -222,13 +222,8 @@ func PrepareApply(ctx context.Context, conn *dbschema.DatabaseConnection, opts A
 
 	var assumedAppliedVersions []int64
 	var assumedAppliedKeys []string
-	if opts.BaselineVersion > 0 {
-		if opts.DryRun {
-			assumedAppliedVersions, assumedAppliedKeys, err = applyBaselineVersions(mig, opts.BaselineVersion)
-			if err != nil {
-				return ApplyPlan{}, err
-			}
-		} else if err := mig.BaselineWithOptions(ctx, migrator.BaselineOptions{Version: opts.BaselineVersion}); err != nil {
+	if opts.BaselineVersion > 0 && !opts.DryRun {
+		if err := mig.BaselineIfEmpty(ctx, opts.BaselineVersion); err != nil {
 			return ApplyPlan{}, fmt.Errorf("error baselining migrations: %w", err)
 		}
 	}
@@ -236,6 +231,12 @@ func PrepareApply(ctx context.Context, conn *dbschema.DatabaseConnection, opts A
 	snapshot, err := mig.GetMigrationStatusSnapshot(ctx)
 	if err != nil {
 		return ApplyPlan{}, fmt.Errorf("error getting migration status: %w", err)
+	}
+	if opts.BaselineVersion > 0 && opts.DryRun && len(snapshot.Revisions) == 0 {
+		assumedAppliedVersions, assumedAppliedKeys, err = applyBaselineVersions(mig, opts.BaselineVersion)
+		if err != nil {
+			return ApplyPlan{}, err
+		}
 	}
 	status := snapshot.Status
 	plannedCurrentVersion := statusCurrentAfterAssumedApplied(status.CurrentVersion, assumedAppliedVersions)

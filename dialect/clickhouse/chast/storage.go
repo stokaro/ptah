@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chdiff"
+	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/internal/chsql"
 	"ptah.run/internal/chkey"
 )
@@ -35,14 +36,16 @@ type AlterStorage struct {
 
 // Column is one column an [AlterStorage] operation adds. Type is the
 // ClickHouse type as written, after any Nullable wrap. Value is DEFAULT,
-// MATERIALIZED or ALIAS and Expression its expression; both are empty for a
-// column that declares neither. An empty Comment writes no COMMENT.
+// MATERIALIZED, ALIAS or EPHEMERAL and Expression its expression. EPHEMERAL
+// can omit an expression. Empty Comment, Codec and TTL omit their clauses.
 type Column struct {
 	Name       string `json:"name"`
 	Type       string `json:"type"`
 	Value      string `json:"value,omitempty"`
 	Expression string `json:"expression,omitempty"`
 	Comment    string `json:"comment,omitempty"`
+	Codec      string `json:"codec,omitempty"`
+	TTL        string `json:"ttl,omitempty"`
 }
 
 // Kind returns the stable operation identity.
@@ -106,14 +109,18 @@ func (c Column) validate() error {
 	switch c.Value {
 	case "":
 		if c.Expression != "" {
-			return fmt.Errorf("%w: column %s has an expression without DEFAULT, MATERIALIZED or ALIAS", schemaext.ErrInvalidValue, c.Name)
+			return fmt.Errorf("%w: column %s has an expression without a value kind", schemaext.ErrInvalidValue, c.Name)
 		}
 	case "DEFAULT", "MATERIALIZED", "ALIAS":
 		if strings.TrimSpace(c.Expression) == "" {
 			return fmt.Errorf("%w: column %s names %s without an expression", schemaext.ErrInvalidValue, c.Name, c.Value)
 		}
+	case "EPHEMERAL":
 	default:
-		return fmt.Errorf("%w: column %s has value kind %q; expected DEFAULT, MATERIALIZED or ALIAS", schemaext.ErrInvalidValue, c.Name, c.Value)
+		return fmt.Errorf("%w: column %s has value kind %q; expected DEFAULT, MATERIALIZED, ALIAS or EPHEMERAL", schemaext.ErrInvalidValue, c.Name, c.Value)
+	}
+	if c.Codec != "" || c.TTL != "" {
+		return chschema.ValidateDesiredColumn(&chschema.DesiredColumn{Codec: c.Codec, TTL: c.TTL})
 	}
 	return nil
 }

@@ -14,6 +14,7 @@ import (
 	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/chkey"
 )
 
 // ColumnService plans changes to the CODEC and TTL of columns a table keeps.
@@ -141,6 +142,9 @@ func planColumnChange(request featureplan.Request, record schemaext.ChangeRecord
 		for _, common := range altering {
 			contribution.Dependencies = append(contribution.Dependencies, plangraph.Dependency{Before: id, After: common})
 		}
+		if first.Change.TTLChanges() {
+			contribution.Dependencies = append(contribution.Dependencies, columnTTLDependencies(request, table, record.Subject, change, id)...)
+		}
 	}
 	if last != nil {
 		id := step(fmt.Sprintf("column/%d/codec", position), last)
@@ -150,6 +154,34 @@ func planColumnChange(request featureplan.Request, record schemaext.ChangeRecord
 	}
 	plan.Strategy = "change the column's codec or TTL in place; the column keeps its values"
 	return contribution, plan, nil
+}
+
+// columnTTLDependencies orders a TTL around changes to the other columns it
+// reads. The column that owns the TTL has its own ordering because setting a
+// TTL also names that column's type.
+func columnTTLDependencies(request featureplan.Request, table featureplan.Table, column objectidentity.ID, change *chdiff.Column, id plangraph.StepID) []plangraph.Dependency {
+	columns := capturedColumns(request, table)
+	before := chkey.ReferencedColumns(change.Before.TTL, columns)
+	after := chkey.ReferencedColumns(change.After.TTL, columns)
+	var dependencies []plangraph.Dependency
+	for _, common := range request.CommonSteps {
+		if common.Parent.Key() != table.Subject.Key() || common.ColumnMetadataOnly {
+			continue
+		}
+		for _, effect := range common.Effects {
+			if !columnOf(effect.Subject, table.Subject) || effect.Subject.Key() == column.Key() {
+				continue
+			}
+			reads := usesColumn(request, table, after, effect.Subject)
+			switch {
+			case reads && (effect.Action == plangraph.Create || effect.Action == plangraph.Alter):
+				dependencies = append(dependencies, plangraph.Dependency{Before: common.ID, After: id})
+			case !reads && (effect.Action == plangraph.Drop || effect.Action == plangraph.Alter) && usesColumn(request, table, before, effect.Subject):
+				dependencies = append(dependencies, plangraph.Dependency{Before: id, After: common.ID})
+			}
+		}
+	}
+	return dependencies
 }
 
 // commonAlters lists the common steps that alter column, and reports whether

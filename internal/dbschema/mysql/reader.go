@@ -522,7 +522,7 @@ func (r *Reader) readDatabase(
 	}
 
 	// Read tables
-	tables, columns, err := r.readTables(ctx, dbName, account.defaultLiterals(), account.expressions())
+	tables, columns, storageNotes, err := r.readTables(ctx, dbName, current, account)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read tables: %w", err)
 	}
@@ -609,6 +609,7 @@ func (r *Reader) readDatabase(
 		return nil, err
 	}
 	schema.UnmodeledObjects = append(schema.UnmodeledObjects, partitioned...)
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, storageNotes...)
 
 	// Reconcile per-column flags after all catalog metadata is loaded.
 	// information_schema.STATISTICS carries primary-key membership even when
@@ -651,17 +652,18 @@ func carryPrimaryKeyMethod(schema *catalog.Database) {
 // queries.
 func (r *Reader) readTables(
 	ctx context.Context,
-	dbName string,
-	literals defaultLiterals,
-	expressions expressionForm,
-) ([]catalog.Table, map[string][]catalog.Column, error) {
-	columnsByTable, err := r.readColumnsByTable(ctx, dbName, literals, expressions)
+	dbName, current string,
+	account sessionAccount,
+) ([]catalog.Table, map[string][]catalog.Column, []catalog.UnmodeledObject, error) {
+	columnsByTable, err := r.readColumnsByTable(ctx, dbName, current, account)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to read columns: %w", err)
+		return nil, nil, nil, fmt.Errorf("failed to read columns: %w", err)
 	}
 
 	query := `
-		SELECT TABLE_NAME, TABLE_TYPE, COALESCE(TABLE_COMMENT, ''), COALESCE(TABLE_COLLATION, ''), COALESCE(ROW_FORMAT, '')
+		SELECT TABLE_NAME, TABLE_TYPE, COALESCE(TABLE_COMMENT, ''), COALESCE(TABLE_COLLATION, ''), COALESCE(ROW_FORMAT, ''),
+		       CASE WHEN LOWER(ENGINE) <> LOWER(@@default_storage_engine) THEN ENGINE ELSE '' END,
+		       COALESCE(CREATE_OPTIONS, '')
 		FROM information_schema.TABLES
 		WHERE ` + mysqlname.SameDatabase("TABLE_SCHEMA", "?") + `
 		AND TABLE_TYPE IN ('BASE TABLE', '` + systemVersionedTableType + `')
@@ -670,28 +672,31 @@ func (r *Reader) readTables(
 
 	rows, err := r.db.QueryContext(ctx, query, mysqlname.BindList(dbName, 1)...)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer rows.Close()
 
 	var tables []catalog.Table
+	var notes []catalog.UnmodeledObject
 	for rows.Next() {
 		var table catalog.Table
-		if err := rows.Scan(&table.Name, &table.Type, &table.Comment, &table.Collate, &table.RowFormat); err != nil {
-			return nil, nil, err
+		var engine, options string
+		if err := rows.Scan(&table.Name, &table.Type, &table.Comment, &table.Collate, &table.RowFormat, &engine, &options); err != nil {
+			return nil, nil, nil, err
 		}
 		table.Charset = charsetOfCollation(table.Collate)
-		if table.Facets, err = mysqlschema.WithObservedTable(table.Facets, table.Charset); err != nil {
-			return nil, nil, fmt.Errorf("table %s: %w", table.Name, err)
+		if table.Facets, err = mysqlschema.WithObservedStorage(table.Facets, table.Charset, engine); err != nil {
+			return nil, nil, nil, fmt.Errorf("table %s: %w", table.Name, err)
 		}
+		notes = append(notes, noteTableStorage(&table, options)...)
 		table.Columns = inheritTableCollation(columnsByTable[table.Name], table.Collate)
 		tables = append(tables, table)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
-	return tables, columnsByTable, nil
+	return tables, columnsByTable, notes, nil
 }
 
 // inheritTableCollation leaves a column's Collate empty where it is the
@@ -724,10 +729,13 @@ func charsetOfCollation(collation string) string {
 
 func (r *Reader) readColumnsByTable(
 	ctx context.Context,
-	dbName string,
-	literals defaultLiterals,
-	expressions expressionForm,
+	dbName, current string,
+	account sessionAccount,
 ) (map[string][]catalog.Column, error) {
+	srs := "NULL"
+	if !account.mariaDB && hasRoles(account.version) {
+		srs = "SRS_ID"
+	}
 	query := `
 		SELECT
 			TABLE_NAME,
@@ -744,7 +752,8 @@ func (r *Reader) readColumnsByTable(
 			COLLATION_NAME,
 			EXTRA,
 			GENERATION_EXPRESSION,
-			COLUMN_COMMENT
+			COLUMN_COMMENT,
+			` + srs + `
 		FROM information_schema.COLUMNS
 		WHERE ` + mysqlname.SameDatabase("TABLE_SCHEMA", "?") + `
 		AND TABLE_NAME NOT IN (` + revisiontable.NativeSQLNames + `)
@@ -757,6 +766,7 @@ func (r *Reader) readColumnsByTable(
 	defer rows.Close()
 
 	columnsByTable := make(map[string][]catalog.Column)
+	var unread []columnAttribute
 	for rows.Next() {
 		var col catalog.Column
 		var tableName string
@@ -764,6 +774,7 @@ func (r *Reader) readColumnsByTable(
 		var characterMaxLength, numericPrecision, numericScale sql.NullInt64
 		var charset, collate, extra, generatedExpression sql.NullString
 		var comment sql.NullString
+		var srsID sql.NullInt64
 
 		err := rows.Scan(
 			&tableName,
@@ -781,10 +792,12 @@ func (r *Reader) readColumnsByTable(
 			&extra,
 			&generatedExpression,
 			&comment,
+			&srsID,
 		)
 		if err != nil {
 			return nil, err
 		}
+		unread = append(unread, protectedColumnAttributes(tableName, col.Name, extra.String, srsID.Valid)...)
 		if col.ColumnType != "" {
 			col.DataType = col.ColumnType
 		}
@@ -797,8 +810,8 @@ func (r *Reader) readColumnsByTable(
 
 		if err := applyMySQLColumnMetadata(
 			&col,
-			literals,
-			expressions,
+			account.defaultLiterals(),
+			account.expressions(),
 			defaultValue,
 			characterMaxLength,
 			numericPrecision,
@@ -816,6 +829,9 @@ func (r *Reader) readColumnsByTable(
 		return nil, err
 	}
 
+	if err := refuseProtectedColumnAttributes(ctx, account.dialect(), dbName, current, unread); err != nil {
+		return nil, err
+	}
 	return columnsByTable, nil
 }
 
@@ -915,7 +931,13 @@ func mysqlUpdateExpression(extra string) string {
 	if index < 0 {
 		return ""
 	}
-	return strings.TrimSpace(extra[index+len(keyword):])
+	value := strings.TrimSpace(extra[index+len(keyword):])
+	for _, attribute := range []string{" INVISIBLE", " DEFAULT_GENERATED", " STORED GENERATED", " VIRTUAL GENERATED"} {
+		if until := strings.Index(strings.ToUpper(value), attribute); until >= 0 {
+			value = value[:until]
+		}
+	}
+	return value
 }
 
 // isAbsentColumnDefault reports whether the catalog's answer means "no default"

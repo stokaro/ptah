@@ -377,6 +377,11 @@ func Build(ctx context.Context, opts Options, projectCfg projectconfig.Config) (
 	if err != nil {
 		return Report{}, err
 	}
+	if cfg.RequiresOnline() && dialect != "" {
+		if err := lint.ValidateOnlineDialect(dialect); err != nil {
+			return Report{}, fmt.Errorf("online: %w", err)
+		}
+	}
 	declared, err := declaredTarget(opts, cfg, dialect)
 	if err != nil {
 		return Report{}, err

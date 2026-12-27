@@ -292,7 +292,7 @@ func reverseSchemaDiffWithPrior(
 		// DROP also resolves only one host; the 2nd host's re-add then collides
 		// with its still-present old constraint (Postgres 42710, MySQL 1826)
 		// and the rollback aborts half-applied.
-		ConstraintsRemoved:           reverseConstraintRemovals(diff, schema, semantics),
+		ConstraintsRemoved:           reverseConstraintRemovals(diff, schema, semantics, dialect),
 		ForeignKeysRemovedWithTables: reverseForeignKeyRemovals(diff, schema, dialect),
 		ConstraintsAdded:             reverseConstraintAdditions(diff, dbSchema, semantics),
 		// A comment transition carries both of its states, as an object's

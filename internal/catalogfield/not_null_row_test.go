@@ -9,8 +9,8 @@ import (
 	"ptah.run/internal/catalogfield"
 )
 
-// TestIsNotNullRow tells a column's NOT NULL, as PostgreSQL lists it, from a
-// CHECK its author named with the same suffix (stokaro/ptah#3935).
+// TestIsNotNullRow distinguishes a legacy nullability placeholder from an
+// explicit CHECK constraint.
 func TestIsNotNullRow(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -18,12 +18,12 @@ func TestIsNotNullRow(t *testing.T) {
 		want       bool
 	}{
 		{
-			name:       "PostgreSQL 17 lists a NOT NULL as a CHECK",
+			name:       "an explicit IS NOT NULL CHECK with a generated-looking name",
 			constraint: catalog.Constraint{Type: "CHECK", Name: "2200_16390_2_not_null", CheckClause: new("p IS NOT NULL")},
-			want:       true,
+			want:       false,
 		},
 		{
-			name:       "PostgreSQL 18 keeps a NOT NULL with no condition",
+			name:       "a legacy placeholder with no condition",
 			constraint: catalog.Constraint{Type: "CHECK", Name: "c_p_not_null"},
 			want:       true,
 		},

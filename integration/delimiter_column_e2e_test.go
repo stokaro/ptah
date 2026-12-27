@@ -127,7 +127,7 @@ func TestMigrationsUpReadsADelimiterLineAfterAUseCommandE2E(t *testing.T) {
 			name, _ := scratch.database(c, "delimuse")
 			database := replaceMySQLDatabaseName(c, scratch.adminURL, name)
 			dir := writeDelimiterMigration(c, "use "+name+engine.comment+"\n"+
-				"DELIMITER //\n"+
+				"DELIMITER '//' -- procedure delimiter\n"+
 				"CREATE PROCEDURE p()\nBEGIN\n  SELECT 1;\nEND //\n"+
 				"DELIMITER ;\n")
 

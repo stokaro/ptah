@@ -46,7 +46,7 @@ var rowPolicyColumns = []string{
 // answerRowPolicies answers the row policy read with rows, and every other
 // statement as a database of views and one MergeTree table, orders, does.
 func answerRowPolicies(rows [][]driver.Value, refusal error) dbtest.QueryHandler {
-	return answerRowPolicyRelations(rows, refusal, nil, errors.New("the read asked which relations exist"))
+	return answerRowPolicyRelations(rows, refusal, [][]driver.Value{{"orders", "MergeTree"}}, nil)
 }
 
 // answerRowPolicyRelations is [answerRowPolicies] with the relations of the

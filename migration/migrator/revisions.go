@@ -3095,6 +3095,26 @@ func (m *Migrator) BaselineWithOptions(ctx context.Context, opts BaselineOptions
 	})
 }
 
+// BaselineIfEmpty records a bootstrap baseline only while the revision
+// history is empty. The history check and write share the migration lock.
+func (m *Migrator) BaselineIfEmpty(ctx context.Context, version int64) error {
+	return m.withMigrationLock(ctx, "baseline", func(ctx context.Context) error {
+		revisions, err := m.GetRevisions(ctx)
+		if err != nil {
+			return err
+		}
+		for _, revision := range revisions {
+			if revision.Dirty {
+				return &DirtyMigrationError{Revision: revision}
+			}
+		}
+		if len(revisions) > 0 {
+			return nil
+		}
+		return m.baselineLocked(ctx, BaselineOptions{Version: version})
+	})
+}
+
 func (m *Migrator) baselineLocked(ctx context.Context, opts BaselineOptions) error {
 	if opts.Version <= 0 {
 		return fmt.Errorf("baseline version must be greater than zero")

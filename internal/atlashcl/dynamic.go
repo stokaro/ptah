@@ -69,6 +69,9 @@ func (p *parser) expandDynamic(block *hclsyntax.Block, emit func(*hclsyntax.Bloc
 		if err != nil {
 			return err
 		}
+		if err := p.validateDynamicContent(content.Body); err != nil {
+			return err
+		}
 		if err := emit(&hclsyntax.Block{
 			Type:            desired,
 			Labels:          labels,
@@ -82,6 +85,16 @@ func (p *parser) expandDynamic(block *hclsyntax.Block, emit func(*hclsyntax.Bloc
 		}
 	}
 	return nil
+}
+
+func (p *parser) validateDynamicContent(body *hclsyntax.Body) error {
+	emitting := p.emitting
+	p.emitting = false
+	defer func() { p.emitting = emitting }()
+	if err := p.rejectMalformedSQLRawExprs(body); err != nil {
+		return err
+	}
+	return p.rejectUnresolvedExprs(body)
 }
 
 // dynamicIteratorName answers which root name the generated body reads its

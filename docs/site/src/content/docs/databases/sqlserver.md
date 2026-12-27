@@ -1814,9 +1814,10 @@ as computed on read and `AS (expr) PERSISTED` as stored.
 SQL Server stores the expression rewritten: `amount + 1` is stored as
 `([amount]+(1))`. A comparison against a connected database creates the
 declared column in a temporary table, reads back how the server stores it,
-and compares the two stored forms. The type and nullability of a computed
-column are the ones SQL Server derives from the expression, so Ptah writes
-neither and compares neither.
+and compares the two stored forms. SQL Server derives the type and
+nullability from the expression. Ptah renders `PRIMARY KEY`, `UNIQUE` and
+`CHECK` on computed columns and writes `NOT NULL` for a non-null persisted
+primary key. A computed column's `CHECK` requires `PERSISTED`.
 
 The temporary table is created inside a transaction that is rolled back, and a
 CHECK is asked the same way. T-SQL needs no semicolon between two statements,

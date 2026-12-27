@@ -624,12 +624,6 @@ func TestCompatMigrateDrift_FailurePathRefusesASettingItDoesNotCarryOut(t *testi
 				`a migration being applied is not reported as drift`,
 		},
 		{
-			name: "migration.exclude",
-			body: "migration {\n    dir     = \"file://migrations\"\n    exclude = [\"main.t2\"]\n  }",
-			wantErr: `atlas migrate drift reads the env's migration.exclude, set at settings.hcl:6, but Ptah does ` +
-				`not read it yet; pass the patterns with --exclude, which takes precedence`,
-		},
-		{
 			name: "migration.lock_name",
 			body: "migration {\n    dir       = \"file://migrations\"\n    lock_name = \"custom\"\n  }",
 			wantErr: `atlas migrate drift reads the env's migration.lock_name, set at settings.hcl:6, but Ptah does ` +

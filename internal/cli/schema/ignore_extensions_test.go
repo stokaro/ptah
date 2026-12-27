@@ -37,10 +37,11 @@ func TestSchemaDiffIgnoresExtensions_HappyPath(t *testing.T) {
 			lacks: []string{"DROP EXTENSION"},
 		},
 		{
-			name:    "a flag replaces the key",
+			name:    "a flag adds to the key",
 			project: "ignore_extensions: [pg_trgm]\n",
 			args:    []string{"--ignore-extension", "hstore"},
-			has:     []string{"ADD COLUMN", drop},
+			has:     []string{"ADD COLUMN"},
+			lacks:   []string{"DROP EXTENSION"},
 		},
 	}
 

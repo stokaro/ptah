@@ -28,7 +28,16 @@ import (
 // DETERMINISTIC is reported for a procedure too, not only for a function, so
 // the volatility a declaration states survives the round trip on both kinds.
 const routineQuery = `
-SELECT p.object_name, p.object_type, p.authid, p.deterministic
+SELECT p.object_name, p.object_type,
+       CASE
+         WHEN p.pipelined = 'YES' THEN 'PIPELINED'
+         WHEN p.result_cache = 'YES' THEN 'RESULT_CACHE'
+         WHEN EXISTS (SELECT 1 FROM all_arguments a
+                      WHERE a.owner = p.owner AND a.object_name = p.object_name
+                        AND a.package_name IS NULL AND a.defaulted = 'Y')
+           THEN 'a parameter default'
+         ELSE p.authid
+       END, p.deterministic
 FROM all_procedures p
 WHERE p.owner = :1
   AND p.object_type IN ('FUNCTION', 'PROCEDURE')
@@ -90,7 +99,7 @@ ORDER BY s.name, s.type, s.line`
 // reports DEFAULTED = 'Y' and never the value. A routine created with one
 // therefore reads back without it and would be replanned on every run, which is
 // why the renderer refuses that shape up front instead.
-func (r *Reader) readFunctions(ctx context.Context) ([]catalog.Function, error) {
+func (r *Reader) readFunctions(ctx context.Context, schema *catalog.Database) ([]catalog.Function, error) {
 	parameters, returns, err := r.readRoutineArguments(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read routine arguments: %w", err)
@@ -111,6 +120,10 @@ func (r *Reader) readFunctions(ctx context.Context) ([]catalog.Function, error) 
 		var name, objectType, authID, deterministic string
 		if err := rows.Scan(&name, &objectType, &authID, &deterministic); err != nil {
 			return nil, err
+		}
+		if authID != "CURRENT_USER" && authID != "DEFINER" {
+			noteUnsupportedOption(schema, strings.ToLower(objectType), name, authID)
+			continue
 		}
 		key := routineKey{name: name, objectType: objectType}
 		functions = append(functions, catalog.Function{
@@ -219,4 +232,10 @@ func routineKind(objectType string) string {
 		return schemamodel.FunctionKindProcedure
 	}
 	return ""
+}
+
+func noteUnsupportedOption(schema *catalog.Database, kind, name, option string) {
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, catalog.UnmodeledObject{
+		Kind: kind, Name: name, Reason: "the Oracle object declares " + option + ", which Ptah does not model",
+	})
 }

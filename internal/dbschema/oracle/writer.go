@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
+	"ptah.run/internal/builtindialects"
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/deferral"
@@ -137,8 +138,10 @@ FROM user_objects o
 WHERE o.object_type IN ('TABLE', 'VIEW', 'MATERIALIZED VIEW', 'SEQUENCE', 'SYNONYM', 'TRIGGER', 'TYPE', 'DOMAIN')
   AND o.object_name NOT LIKE 'BIN$%'
   AND o.generated = 'N'
-  AND NOT (o.object_type = 'TABLE' AND EXISTS (
-        SELECT 1 FROM user_mviews m WHERE m.mview_name = o.object_name))
+  AND (o.object_type <> 'TABLE' OR EXISTS (
+        SELECT 1 FROM all_tables t
+        WHERE t.owner = USER AND t.table_name = o.object_name
+          AND t.dropped = 'NO'` + builtindialects.OracleStandaloneTablePredicate + `))
 ORDER BY CASE o.object_type
            WHEN 'TRIGGER' THEN 1
            WHEN 'MATERIALIZED VIEW' THEN 2

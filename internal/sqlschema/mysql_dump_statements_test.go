@@ -97,6 +97,20 @@ func TestRead_MySQLDumpStatements_HappyPath(t *testing.T) {
 			wantTriggers: []string{"tr: SET NEW.n = 1 (none)"}},
 		{name: "a gated statement that is neither stays stepped over", dialect: "mysql",
 			sql: "CREATE TABLE t (id int PRIMARY KEY, n int);\n/*!40000 ALTER TABLE `t` DISABLE KEYS */;\n"},
+		{name: "quoted definer and comment before the trigger body", dialect: "mysql",
+			sql: "CREATE TABLE t (id int PRIMARY KEY, n int);\nDELIMITER ;;\n" +
+				"/*!50003 CREATE*/ /*!50017 DEFINER=`app owner`@`local host`*/ " +
+				"/*!50003 TRIGGER tr BEFORE INSERT ON t FOR EACH ROW /* audit */ SET NEW.n = 1 */;;\nDELIMITER ;\n",
+			wantTriggers: []string{"tr: SET NEW.n = 1 (none)"}},
+		{name: "string holding a comment end in a native MariaDB dump", dialect: "mariadb",
+			sql: "CREATE TABLE t (id int PRIMARY KEY, n varchar(32));\nDELIMITER ;;\n" +
+				"/*M!50003 CREATE DEFINER=`app owner`@`local host` TRIGGER tr BEFORE INSERT ON t FOR EACH ROW SET NEW.n = '*/5' */;;\n" +
+				"DELIMITER ;\n",
+			wantTriggers: []string{"tr: SET NEW.n = '*/5' (none)"}},
+		{name: "quoted view definer", dialect: "mysql",
+			sql: "CREATE TABLE t (id int PRIMARY KEY);\n/*!50001 CREATE ALGORITHM=UNDEFINED */ " +
+				"/*!50013 DEFINER=`app owner`@`local host` SQL SECURITY INVOKER */ /*!50001 VIEW v AS SELECT id FROM t */;",
+			wantViews: []string{"v: SELECT id FROM t"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -124,7 +138,14 @@ func TestRead_MySQLDumpStatements_FailurePath(t *testing.T) {
 		{name: "a gate on a version the reader cannot tell",
 			sql:     "CREATE TABLE t (id int PRIMARY KEY, n int);\n/*!80000 CREATE TRIGGER tr BEFORE INSERT ON t FOR EACH ROW SET NEW.n = 1 */;\n",
 			wantIs:  parser.ErrUnreadGatedStatement,
-			wantErr: `(?s).*the executable comment "/\*!80000 CREATE TRIGGER tr .*" defines a trigger or a view, and whether the server runs it is not known.*`},
+			wantErr: `(?s).*the executable comments define a TRIGGER "tr" whose definition or server version cannot be resolved.*`},
+		{name: "an unknown gate split ahead of the object",
+			sql: "CREATE TABLE t (id int);\n/*!80030 CREATE*/ /*!50017 DEFINER=`app owner`@`localhost`*/ " +
+				"/*!50003 TRIGGER tr BEFORE INSERT ON t FOR EACH ROW SET NEW.id = 1 */;\n",
+			wantIs: parser.ErrUnreadGatedStatement, wantErr: `(?s).*executable comments define a TRIGGER.*`},
+		{name: "an unread routine split over several comments",
+			sql:    "/*!50003 CREATE*/ /*!50020 DEFINER=`app owner`@`localhost`*/ /*!50003 PROCEDURE p() SELECT 1 */;",
+			wantIs: parser.ErrUnreadGatedStatement, wantErr: `(?s).*executable comments define a PROCEDURE.*`},
 		{name: "an algorithm the model cannot keep",
 			sql:     "CREATE TABLE t (id int PRIMARY KEY);\nCREATE ALGORITHM=MERGE VIEW v AS SELECT id FROM t;\n",
 			wantIs:  ptaherr.ErrUnsupportedFeature,

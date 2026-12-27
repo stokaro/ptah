@@ -245,6 +245,14 @@ func (w *Writer) DropAllTables(ctx context.Context) (resultErr error) {
 		}
 	}()
 
+	for _, table := range tables {
+		if table.TemporalType == 2 {
+			qualified := quoteQualified(table.Schema, table.Name)
+			if err := tx.ExecuteSQL(ctx, "ALTER TABLE "+qualified+" SET (SYSTEM_VERSIONING = OFF)"); err != nil {
+				return fmt.Errorf("sqlserver: disable system versioning on %s: %w", qualified, err)
+			}
+		}
+	}
 	for _, fk := range foreignKeys {
 		qualified := quoteQualified(fk.Schema, fk.Table)
 		constraint := quoteIdent(fk.Name)
@@ -1503,9 +1511,14 @@ func (w *Writer) rejectExternalForeignKeys(foreignKeys []foreignKey) error {
 	)
 }
 
-func (w *Writer) listTables(ctx context.Context) ([]catalog.Table, error) {
+type cleanupTable struct {
+	Schema, Name string
+	TemporalType int
+}
+
+func (w *Writer) listTables(ctx context.Context) ([]cleanupTable, error) {
 	rows, err := w.db.QueryContext(ctx, `
-		SELECT s.name, t.name
+		SELECT s.name, t.name, COALESCE(t.temporal_type, 0)
 		FROM sys.tables AS t
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
 		WHERE t.is_ms_shipped = 0
@@ -1517,10 +1530,10 @@ func (w *Writer) listTables(ctx context.Context) ([]catalog.Table, error) {
 	}
 	defer rows.Close()
 
-	var tables []catalog.Table
+	var tables []cleanupTable
 	for rows.Next() {
-		var table catalog.Table
-		if err := rows.Scan(&table.Schema, &table.Name); err != nil {
+		var table cleanupTable
+		if err := rows.Scan(&table.Schema, &table.Name, &table.TemporalType); err != nil {
 			return nil, fmt.Errorf("sqlserver: scan table name: %w", err)
 		}
 		tables = append(tables, table)

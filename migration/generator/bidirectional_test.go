@@ -50,6 +50,23 @@ func TestPlanBidirectionalSchemaDiff_MySQLForeignKeyBackingIndexes(t *testing.T)
 			},
 			wantRemove: []difftypes.IndexRef{{Name: "fk_tenant", TableName: "a.b"}},
 		},
+		{
+			name: "a column-prefix index cannot cover the key",
+			prior: []catalog.Index{{Name: "idx_tenant", TableName: "orders", Columns: []string{"tenant_id"},
+				Parts: []catalog.IndexPart{{Name: "tenant_id", Prefix: "5"}}}},
+			wantRemove: []difftypes.IndexRef{{Name: "fk_tenant", TableName: "a.b"}, {Name: "fk_tenant", TableName: "orders"}},
+		},
+		{
+			name: "a descending part cannot cover the key on MySQL",
+			prior: []catalog.Index{{Name: "idx_tenant", TableName: "orders", Columns: []string{"tenant_id"},
+				Parts: []catalog.IndexPart{{Name: "tenant_id", Desc: true}}}},
+			wantRemove: []difftypes.IndexRef{{Name: "fk_tenant", TableName: "a.b"}, {Name: "fk_tenant", TableName: "orders"}},
+		},
+		{
+			name:       "a full-text index cannot cover the key",
+			prior:      []catalog.Index{{Name: "idx_tenant", TableName: "orders", Method: "FULLTEXT", Columns: []string{"tenant_id"}}},
+			wantRemove: []difftypes.IndexRef{{Name: "fk_tenant", TableName: "a.b"}, {Name: "fk_tenant", TableName: "orders"}},
+		},
 	}
 
 	for _, tt := range tests {

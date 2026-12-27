@@ -510,7 +510,7 @@ func (l *Lexer) nextSQLToken() Token {
 			return l.scanLineComment()
 		case ch == '/' && l.peekNext() == '*':
 			if l.isExecutableBlockComment() {
-				return l.scanBlockToken(TokenUnknown)
+				return l.scanExecutableComment()
 			}
 			return l.scanBlockComment()
 		case isIdentifierStart(ch):
@@ -975,6 +975,29 @@ func (l *Lexer) scanBlockToken(tokenType TokenType) Token {
 	}
 
 	return l.emit(tokenType)
+}
+
+// scanExecutableComment finds an active dump comment's closing marker in
+// SQL, where a string, identifier, or ordinary comment can contain */.
+// Keep an opaque token for version guards and for incomplete fragments.
+func (l *Lexer) scanExecutableComment() Token {
+	prefix := len("/*!")
+	if !strings.HasPrefix(l.input[l.pos:], "/*!") {
+		prefix = len("/*M!")
+	}
+	options := l.opts
+	options.ExecutableComments = ExecutableCommentsNone
+	body := NewLexerWithOptions(l.input[l.pos+prefix:], options)
+	for body.pos < len(body.input) {
+		if strings.HasPrefix(body.input[body.pos:], "*/") {
+			l.pos += prefix + body.pos + len("*/")
+			return l.emit(TokenUnknown)
+		}
+		if body.NextToken().Type == TokenEOF {
+			break
+		}
+	}
+	return l.scanBlockToken(TokenUnknown)
 }
 
 // scanIdentifier scans an identifier or keyword

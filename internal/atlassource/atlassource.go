@@ -40,6 +40,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zclconf/go-cty/cty"
+
 	"ptah.run/config/projectconfig"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
@@ -100,6 +102,7 @@ const (
 
 // Source is one classified desired-state URL.
 type Source struct {
+	projectVars map[string]cty.Value
 	// Raw is the URL as given (or as expanded from atlas.hcl).
 	Raw string
 	// Kind is the classified source kind.
@@ -537,7 +540,11 @@ func ClassifySet(flag string, rawURLs []string, env ProjectEnv, databaseTargets 
 // project sources -- and native Ptah, which passes a zero ProjectEnv -- keeps
 // flag-variable precedence by construction.
 func withProjectVarScope(source Source, env ProjectEnv, flag string) Source {
-	if !env.Loaded || source.Kind != KindLocalFile || !env.SuppliedSource(flag, source.Raw) {
+	if !env.Loaded || source.Kind != KindLocalFile {
+		return source
+	}
+	source.projectVars = env.Config.SchemaVariables()
+	if !env.SuppliedSource(flag, source.Raw) {
 		return source
 	}
 	values, scoped := env.Config.SchemaSourceVars(source.Raw)
@@ -807,9 +814,6 @@ func expandEnv(source Source, env ProjectEnv, databaseTargets map[string]string)
 	if !env.Loaded {
 		return nil, errors.New("env:// desired-state references require an evaluated atlas.hcl project configuration; pass --config and --env to select one")
 	}
-	if err := ValidateEnvAttr(source.EnvAttr); err != nil {
-		return nil, err
-	}
 	switch source.EnvAttr {
 	case "src", "schema.src":
 		return expandEnvSchemaSources(source, env, databaseTargets)
@@ -820,10 +824,19 @@ func expandEnv(source Source, env ProjectEnv, databaseTargets map[string]string)
 	case "migration", "migration.dir":
 		return expandEnvMigrationDir(env)
 	default:
-		// Unreachable while EnvAttrs and this switch agree; ValidateEnvAttr has
-		// already rejected everything else. Kept fail-closed so an attribute
-		// added to EnvAttrs alone cannot silently expand to nothing.
-		return nil, ValidateEnvAttr(source.EnvAttr)
+		value, found := env.Config.SchemaEnvAttribute(source.EnvAttr)
+		if !found {
+			return nil, ValidateEnvAttr(source.EnvAttr)
+		}
+		if value.Type() != cty.String || value.IsNull() || !value.IsKnown() {
+			return nil, fmt.Errorf("env://%s must resolve to a string", source.EnvAttr)
+		}
+		expanded, err := classifyEnvValue(value.AsString(), env.BaseDir, databaseTargets, env.schemaStorage())
+		if err != nil {
+			return nil, err
+		}
+		expanded.projectVars = env.Config.SchemaVariables()
+		return []Source{expanded}, nil
 	}
 }
 
@@ -852,6 +865,7 @@ func expandEnvSchemaSources(source Source, env ProjectEnv, databaseTargets map[s
 		// resolved path, because the project file is the only layer that knows
 		// which data source produced which entry.
 		source.VarValues, source.VarsScoped = env.Config.SchemaSourceVars(value)
+		source.projectVars = env.Config.SchemaVariables()
 		sources = append(sources, source)
 	}
 	return sources, nil

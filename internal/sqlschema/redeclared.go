@@ -50,13 +50,13 @@ func (r Redeclaration) String() string {
 
 // rememberDropped keeps the table constraint name names, before a DROP
 // removes it, for a later ADD of the name to be compared with.
-func (t alterTarget) rememberDropped(name string) {
+func (t alterTarget) rememberDropped(name, kind string) {
 	if t.document == nil {
 		return
 	}
 	for _, database := range t.databases {
 		for _, constraint := range database.Constraints {
-			if constraint.StructName == t.structName && constraint.Name == name {
+			if constraint.StructName == t.structName && constraint.Name == name && (kind == "" || strings.EqualFold(constraint.Type, kind)) {
 				if t.document.dropped == nil {
 					t.document.dropped = make(map[string]schemamodel.Constraint)
 				}

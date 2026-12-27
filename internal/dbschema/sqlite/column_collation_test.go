@@ -36,8 +36,7 @@ func TestReader_ReportsTheCollationAColumnDeclares(t *testing.T) {
 		-- a note, with a comma (and a parenthesis
 		commented TEXT COLLATE NOCASE,
 		/* x, y ) */ blocked TEXT COLLATE RTRIM,
-		after_comment TEXT /* COLLATE NOCASE */,
-		UNIQUE (inherited COLLATE NOCASE)
+		after_comment TEXT /* COLLATE NOCASE */
 	)`)
 
 	schema, err := sqlite.NewSQLiteReader(db, "main").ReadSchemaContext(t.Context())

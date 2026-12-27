@@ -923,6 +923,9 @@ type RoutineGrammar struct {
 	// TriggerConditions reports that a trigger takes a WHEN condition in
 	// parentheses and a REFERENCING clause naming its transition tables.
 	TriggerConditions bool `json:"trigger_conditions,omitempty"`
+	// StatementTriggerByDefault reports that a trigger without a FOR clause
+	// runs once per statement.
+	StatementTriggerByDefault bool `json:"statement_trigger_by_default,omitempty"`
 	// TriggerStatementBody reports that a trigger's body may be one statement
 	// rather than a BEGIN ... END block.
 	TriggerStatementBody bool `json:"trigger_statement_body,omitempty"`
@@ -936,7 +939,7 @@ type RoutineGrammar struct {
 	// Trigger is how CREATE TRIGGER is written: [TriggerTransactSQL], or empty
 	// for the order the other engines share, `CREATE TRIGGER name {BEFORE |
 	// AFTER | INSTEAD OF} events ON table`. TriggerConditions,
-	// TriggerStatementBody and TriggerNameSchema refine that order, so a
+	// StatementTriggerByDefault, TriggerStatementBody and TriggerNameSchema refine that order, so a
 	// registry refuses each of them beside [TriggerTransactSQL].
 	Trigger string `json:"trigger,omitempty"`
 	// DefaultDoBlockLanguage is the language of a DO block that writes no
@@ -1173,6 +1176,8 @@ func validateRoutineGrammar(grammar Grammar) error {
 		switch {
 		case grammar.Routines.TriggerConditions:
 			return fmt.Errorf("trigger conditions are stated, and trigger grammar %q reads no WHEN or REFERENCING", trigger)
+		case grammar.Routines.StatementTriggerByDefault:
+			return fmt.Errorf("a default statement trigger level is stated, and trigger grammar %q reads its own level", trigger)
 		case grammar.Routines.TriggerStatementBody:
 			return fmt.Errorf("a one-statement trigger body is stated, and trigger grammar %q reads its own body", trigger)
 		case grammar.Routines.TriggerNameSchema:

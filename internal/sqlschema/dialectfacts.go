@@ -55,6 +55,8 @@ type readingFacts struct {
 	// routines is the routine grammar the dialect writes its routines in,
 	// which says how a routine node's header converts.
 	routines string
+	// doubleQuotedStrings distinguishes literals from quoted identifiers.
+	doubleQuotedStrings bool
 	// typesNamedForEngine is the descriptor's Comparison.MapsPortableTypes.
 	// Its renderer writes a portable type name as a type of the engine's own,
 	// and a type named for the engine as it stands, so a read that takes the
@@ -76,6 +78,9 @@ type readingFacts struct {
 	// descriptor's Comparison.PrimaryKeyUnnamed: such a key is no named
 	// constraint over columns.
 	keyExpressions bool
+	// primaryKeyLeavesNotNull reports that a primary key sets an independent
+	// NOT NULL that survives dropping the key.
+	primaryKeyLeavesNotNull bool
 	// indexNamesPerTable reports that an index name is unique within its
 	// table rather than its schema, so two tables of a schema may each have an
 	// index of one name; see [indexCommentTarget].
@@ -146,30 +151,32 @@ func factsOf(sourcePlatform string) readingFacts {
 		databaseIsSchema: described.Schemas.Selection == descriptor.SchemaSelectionDatabase ||
 			described.Schemas.ConnectedDatabaseOnly,
 
-		createdTypeNames:      described.Comparison.QualifiedTypeNames,
-		defaultSchema:         described.DefaultSchema,
-		temporarySchema:       described.TemporarySchema,
-		temporarySchemaPrefix: described.TemporarySchemaPrefix,
-		temporaryTablePrefix:  described.TemporaryTablePrefix,
-		temporaryDatabase:     described.TemporaryDatabase,
-		tableNamespace:        described.Identifiers.TableNamespace,
-		triggerNames:          described.Identifiers.Triggers,
-		foldsUnquoted:         described.Identifiers.UnquotedFold != "",
-		indexNames:            identifier.Comparison(described.Identifiers.IndexNames),
-		constraintNaming:      described.ConstraintNaming,
-		foreignKeyNaming:      described.ForeignKeyNaming,
-		foreignKeyNameRules:   described.ForeignKeyNameRules,
-		identifierLimit:       described.IdentifierLimit,
-		columns:               described.Columns,
-		statements:            described.Statements,
-		grammarDrops:          described.Grammar.Forms.Drops,
-		routines:              described.Grammar.Routines.Body,
-		serialOwnsSequence:    described.Comparison.SerialOwnsSequence,
-		ownedSequences:        described.Conversion.OwnedSequences,
-		serialDefault:         described.Comparison.SerialDefault,
-		keyExpressions:        described.Comparison.PrimaryKeyUnnamed,
-		typesNamedForEngine:   described.Comparison.MapsPortableTypes,
-		indexNamesPerTable:    identifier.IndexNamespace(described.Identifiers.IndexNamespace) == identifier.IndexNamespaceTable,
+		createdTypeNames:        described.Comparison.QualifiedTypeNames,
+		defaultSchema:           described.DefaultSchema,
+		temporarySchema:         described.TemporarySchema,
+		temporarySchemaPrefix:   described.TemporarySchemaPrefix,
+		temporaryTablePrefix:    described.TemporaryTablePrefix,
+		temporaryDatabase:       described.TemporaryDatabase,
+		tableNamespace:          described.Identifiers.TableNamespace,
+		triggerNames:            described.Identifiers.Triggers,
+		foldsUnquoted:           described.Identifiers.UnquotedFold != "",
+		indexNames:              identifier.Comparison(described.Identifiers.IndexNames),
+		constraintNaming:        described.ConstraintNaming,
+		foreignKeyNaming:        described.ForeignKeyNaming,
+		foreignKeyNameRules:     described.ForeignKeyNameRules,
+		identifierLimit:         described.IdentifierLimit,
+		columns:                 described.Columns,
+		statements:              described.Statements,
+		grammarDrops:            described.Grammar.Forms.Drops,
+		routines:                described.Grammar.Routines.Body,
+		doubleQuotedStrings:     described.Comparison.DoubleQuotedStrings,
+		serialOwnsSequence:      described.Comparison.SerialOwnsSequence,
+		ownedSequences:          described.Conversion.OwnedSequences,
+		serialDefault:           described.Comparison.SerialDefault,
+		keyExpressions:          described.Comparison.PrimaryKeyUnnamed,
+		primaryKeyLeavesNotNull: !described.Comparison.PrimaryKeyNullable && !described.Comparison.KeyOwnsNotNull,
+		typesNamedForEngine:     described.Comparison.MapsPortableTypes,
+		indexNamesPerTable:      identifier.IndexNamespace(described.Identifiers.IndexNamespace) == identifier.IndexNamespaceTable,
 
 		grantOptionRevokedWithPrivilege: described.GrantOptionRevokedWithPrivilege,
 		sequenceGrantsByName:            described.Conversion.SequenceGrantsByName,

@@ -35,6 +35,9 @@ import (
 
 // Options configures HCL schema parsing.
 type Options struct {
+	// ProjectVars contains typed values from the selected project environment.
+	// They override flag values for files without a data-source scope.
+	ProjectVars map[string]cty.Value
 	// Dialect selects the default model for scoped owner blocks. An explicit
 	// block dialect takes precedence. Empty uses the owner set's default.
 	Dialect string
@@ -206,7 +209,7 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 	// The evaluation context is built from the file's own variable and locals
 	// blocks, so it has to exist before any attribute is read -- including the
 	// sql() arguments the next guard evaluates.
-	evalCtx, err := newEvalContext(body, opts.Vars, opts.VarValues, p.printLine)
+	evalCtx, err := newEvalContext(body, opts.Vars, opts.VarValues, opts.ProjectVars, p.printLine)
 	if err != nil {
 		return nil, err
 	}
@@ -2535,7 +2538,7 @@ func (p *parser) optionalRefName(attr *hclsyntax.Attribute) string {
 	if attr == nil {
 		return ""
 	}
-	if compoundValue(attr.Expr) || mustEvaluate(attr.Expr) {
+	if compoundValue(attr.Expr) || p.mustEvaluate(attr.Expr) {
 		return p.exprString(attr)
 	}
 	if value, ok := p.sqlRawExprValue(attr.Expr); ok {
@@ -2659,7 +2662,7 @@ func (p *parser) optionalRawExpr(attr *hclsyntax.Attribute) string {
 	// A var. or local. reference resolves here too. Everything else this helper
 	// reads -- `on = table.users`, `to = [role.app]`, a bare argument type --
 	// is a reference spelled as source text and stays one.
-	if mustEvaluate(attr.Expr) {
+	if p.mustEvaluate(attr.Expr) {
 		if text, ok, _ := p.evaluatedText(attr.Expr); ok {
 			return text
 		}
@@ -2727,7 +2730,7 @@ func (p *parser) evaluatedText(expr hclsyntax.Expression) (string, bool, hcl.Dia
 	if value.Type() == cty.String {
 		return textOf(value), true, nil
 	}
-	if !mustEvaluate(expr) && !compoundValue(expr) {
+	if !p.mustEvaluate(expr) && !compoundValue(expr) {
 		return "", false, nil
 	}
 	converted, err := convert.Convert(value, cty.String)

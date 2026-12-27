@@ -80,6 +80,31 @@ func TestMigrateApplyHonorsProjectBaseline(t *testing.T) {
 	}
 }
 
+func TestMigrateApplyIgnoresBaselineOnManagedDatabase(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	t.Chdir(root)
+	atlastest.WriteAtlasApplyProjectMigration(c, "migrations", "1_create_first.sql", "CREATE TABLE baseline_first (id INTEGER);\n")
+	atlastest.WriteAtlasApplyProjectMigration(c, "migrations", "2_create_second.sql", "CREATE TABLE baseline_second (id INTEGER);\n")
+	atlastest.WriteAtlasApplyProjectSum(c, "migrations")
+	dbPath := filepath.Join(root, "apply.db")
+	writeAtlasApplyBaselineProjectConfig(c, dbPath, "    baseline = \"1\"\n")
+	output, err := atlastest.RunCompatOutput("migrate", "apply", "--env", "local")
+	c.Assert(err, qt.IsNil, qt.Commentf("first apply:\n%s", output))
+	c.Check(atlastest.SqliteTableCount(c, dbPath, "baseline_second"), qt.Equals, 1)
+	atlastest.WriteAtlasApplyProjectMigration(c, "migrations", "3_create_third.sql", "CREATE TABLE baseline_third (id INTEGER);\n")
+	atlastest.WriteAtlasApplyProjectSum(c, "migrations")
+
+	output, err = atlastest.RunCompatOutput("migrate", "apply", "--env", "local", "--baseline", "3", "--dry-run")
+	c.Assert(err, qt.IsNil)
+	c.Check(output, qt.Contains, "CREATE TABLE baseline_third")
+	c.Check(atlastest.SqliteTableCount(c, dbPath, "baseline_third"), qt.Equals, 0)
+
+	output, err = atlastest.RunCompatOutput("migrate", "apply", "--env", "local")
+	c.Assert(err, qt.IsNil, qt.Commentf("second apply:\n%s", output))
+	c.Check(atlastest.SqliteTableCount(c, dbPath, "baseline_third"), qt.Equals, 1)
+}
+
 // TestMigrateApplyBaselineFlagWinsOverProject keeps the precedence the merge
 // helper is built on: --baseline is what the caller typed, so it overrides the
 // project file. Measured on the pinned binary, byte-identical on both:

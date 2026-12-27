@@ -71,6 +71,51 @@ func TestSchemaApplyPlanFileExecutesPlannedSQL(t *testing.T) {
 	c.Assert(atlastest.SqliteTableCount(c, dbPath, "users"), qt.Equals, 1)
 }
 
+func TestCompatSchemaApplyRefusesABlankPlan(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		env  string
+		want string
+	}{
+		{name: "flag", args: []string{"--plan", " "}, env: "ignored.plan.json", want: `.*--plan must not be empty.*`},
+		{name: "environment", env: "", want: `.*PTAH_PLAN.*empty.*`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			t.Setenv("PTAH_PLAN", test.env)
+			c.Assert(os.WriteFile("wanted.sql", []byte("CREATE TABLE unreviewed (id INTEGER);"), 0o600), qt.IsNil)
+
+			_, err := atlastest.RunCompatOutput(append([]string{"schema", "apply", "--url", "sqlite://unopened.db",
+				"--to", "file://wanted.sql", "--auto-approve"}, test.args...)...)
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			_, err = os.Stat("unopened.db")
+			c.Check(os.IsNotExist(err), qt.IsTrue)
+		})
+	}
+}
+
+func TestCompatSchemaApplyReviewPolicyRefusesAutoApproval(t *testing.T) {
+	for _, review := range []string{`ERROR`, `"WARNING"`, `ALWAYS`} {
+		t.Run(review, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			c.Assert(os.WriteFile("wanted.sql", []byte("CREATE TABLE requires_review (id INTEGER);"), 0o600), qt.IsNil)
+			c.Assert(os.WriteFile("atlas.hcl", []byte("lint {\n  review = "+review+"\n}\n"), 0o600), qt.IsNil)
+
+			_, err := atlastest.RunCompatOutput("schema", "apply", "--config", "file://atlas.hcl", "--url", "sqlite://unopened.db",
+				"--to", "file://wanted.sql", "--auto-approve")
+
+			c.Assert(err, qt.ErrorMatches, `.*auto-approve is not allowed when a lint policy is set to "(ERROR|WARNING|ALWAYS)".*`)
+			_, err = os.Stat("unopened.db")
+			c.Check(os.IsNotExist(err), qt.IsTrue)
+		})
+	}
+}
+
 func TestSchemaApplyPlanFileRefusesStaleTarget(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()

@@ -117,10 +117,9 @@ func TestFunctionDefinitions_AGenuinelyDifferentParameterTypeIsStillAChange(t *t
 	}
 }
 
-// TestFunctionDefinitions_TheAliasFoldIsPostgresOnly keeps the rule where it
-// was measured. `float8` is not a MySQL type, and mapping it there would answer
-// a different question than the caller asked.
-func TestFunctionDefinitions_TheAliasFoldIsPostgresOnly(t *testing.T) {
+// TestFunctionDefinitions_Float8IsAServerAlias covers an alias shared by
+// PostgreSQL and MySQL, with the type each stores.
+func TestFunctionDefinitions_Float8IsAServerAlias(t *testing.T) {
 	c := qt.New(t)
 
 	diff := compare.FunctionDefinitionsWithDialect(
@@ -129,5 +128,5 @@ func TestFunctionDefinitions_TheAliasFoldIsPostgresOnly(t *testing.T) {
 		platform.MySQL,
 	)
 
-	c.Assert(diff.Changes["parameters"], qt.Not(qt.Equals), "")
+	c.Assert(diff.Changes["parameters"], qt.Equals, "")
 }

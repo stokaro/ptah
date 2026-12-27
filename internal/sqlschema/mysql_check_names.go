@@ -145,7 +145,7 @@ func refuseCheckNameDroppedLater(target alterTarget, derived string) error {
 func droppedConstraintNames(operations []ast.AlterOperation, sourcePlatform string) []string {
 	var dropped []string
 	for _, operation := range operations {
-		if drop, ok := operation.(*ast.DropConstraintOperation); ok && drop.ConstraintName != "" {
+		if drop, ok := operation.(*ast.DropConstraintOperation); ok && drop.ConstraintName != "" && !drop.Unique && !drop.ForeignKey {
 			dropped = append(dropped, normalizeSQLIdentifier(sourcePlatform, drop.ConstraintName))
 		}
 	}
@@ -179,6 +179,10 @@ func addedCheckNames(operations []ast.AlterOperation, sourcePlatform string) []s
 			}
 			if name := addedColumnCheckName(typed.Column, sourcePlatform); name != "" {
 				names = append(names, name)
+			}
+		case *ast.ModifyColumnOperation:
+			if typed.Column != nil && typed.Column.Check != "" && typed.Column.CheckName != "" {
+				names = append(names, normalizeSQLIdentifier(sourcePlatform, typed.Column.CheckName))
 			}
 		}
 	}

@@ -97,6 +97,25 @@ func TestParse_ObjectGrants_FailurePath(t *testing.T) {
 	c.Assert(db, qt.IsNil)
 }
 
+func TestParse_GrantTargetConflict_FailurePath(t *testing.T) {
+	for _, test := range []struct{ collection, targets, names string }{
+		{"grants", "on_table: t\n    on_schema: s", "on_table and on_schema"},
+		{"grants", "on_function: f(int)\n    on_procedure: p(int)", "on_function and on_procedure"},
+		{"revokes", "on_database: true\n    on_topic: app.events", "on_database and on_topic"},
+	} {
+		t.Run(test.names, func(t *testing.T) {
+			c := qt.New(t)
+			document := test.collection + ":\n  choice:\n    role: r\n    privileges: [SELECT]\n    " + test.targets + "\n"
+
+			db, err := yamlschema.Parse(t.Context(), noOwners, []byte(document))
+
+			c.Assert(err, qt.IsNotNil)
+			c.Check(err.Error(), qt.Contains, test.names)
+			c.Check(db, qt.IsNil)
+		})
+	}
+}
+
 // TestParse_MemberOptions_HappyPath reads the options a membership states, in
 // the spelling the Go annotations use.
 func TestParse_MemberOptions_HappyPath(t *testing.T) {

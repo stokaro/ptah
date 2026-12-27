@@ -2,6 +2,7 @@ package atlas
 
 import (
 	"os"
+	"slices"
 	"strings"
 
 	"ptah.run/config/projectconfig"
@@ -71,7 +72,7 @@ func atlasMigrateDiffExcludeFromEnv(policy atlascompatpolicy.Policy) ([]string, 
 // when there are any, and the patterns a disabled `schema.mode` implies are
 // added either way.
 func atlasMigrateDiffExclude(fromEnv []string, cfg projectconfig.Config) []string {
-	values := cfg.Exclude
+	values := slices.Concat(cfg.Exclude, cfg.Migration.Exclude)
 	if len(fromEnv) > 0 {
 		values = fromEnv
 	}

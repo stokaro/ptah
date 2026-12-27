@@ -294,35 +294,66 @@ func adoptionReportFor(config projectconfig.Config) AdoptionReport {
 	return report
 }
 
-// carriedConstructs classifies the settings Ptah acts on.
-//
-// A setting the file does not set is not a construct: adoption is about what
-// the project declares, and an absent target database is not something to
-// carry, rewrite or refuse.
+// Native classifications use the settings reported by the project loader,
+// including explicitly empty settings. New settings need an explicit verdict.
+var exactProjectSettings = []string{
+	"check.migrate_apply.drift", "diff",
+	"database.ignore_extensions",
+	"external_schema.env", "external_schema.format", "external_schema.program", "external_schema.working_dir",
+	"lint.analyzers", "lint.dialect", "lint.disabled_rules", "lint.git.base", "lint.git.dir", "lint.latest", "lint.naming", "lint.rules",
+	"migration.connect_timeout", "migration.exec_order", "migration.format", "migration.lock_timeout", "migration.log",
+	"migration.migration_lock_name", "migration.migration_lock_timeout", "migration.mysqldump_to", "migration.pg_dump_to",
+	"migration.pre_down_hook", "migration.pre_up_hook", "migration.revision_format", "migration.revisions_schema", "migration.revisions_table",
+	"migration.runner", "migration.statement_timeout", "migration.to_version", "migration.tx_mode", "migration.webhook",
+	"online_ddl.args", "online_ddl.fallback", "online_ddl.threshold_rows", "online_ddl.tool",
+	"schema.mode", "schema.repo.name", "schema.variables", "schema_apply.log",
+}
+
+var adoptionDisplayNames = map[string]string{
+	"database.url":     "database url",
+	"database.dev_url": "dev url",
+	"database.exclude": "exclude",
+	"database.include": "include",
+	"database.schemas": "schemas",
+	"schema.sources":   "schema sources",
+}
+
+var atlasOnlyProjectSettings = map[string]string{
+	"exporter":           "the Atlas exporter template is used by ptah-compat",
+	"format":             "Atlas command templates apply to ptah-compat output",
+	"lint.review":        "the review policy applies to ptah-compat schema apply",
+	"migration.baseline": "run ptah migrations baseline with the project's revision format before native apply",
+	"migration.exclude":  "use the native command's object selection when generating migrations",
+	"migration.repo":     "use the native storage URL for the migration directory",
+	"schema.repo":        "use the native storage URL for the desired schema",
+}
+
 func carriedConstructs(config projectconfig.Config) []Construct {
-	settings := []struct {
-		name  string
-		value string
-	}{
-		{name: "database url", value: config.DatabaseURL},
-		{name: "dev url", value: config.DevURL},
-		{name: "schema sources", value: strings.Join(config.SchemaSources, ", ")},
-		{name: "schemas", value: strings.Join(config.Schemas, ", ")},
-		{name: "exclude", value: strings.Join(config.Exclude, ", ")},
-		{name: "include", value: strings.Join(config.Include, ", ")},
-		{name: "exporter", value: config.ExporterName},
-	}
-	constructs := make([]Construct, 0, len(settings)+1)
+	settings := config.DeclaredSettings()
+	constructs := make([]Construct, 0, len(settings))
 	for _, setting := range settings {
-		if setting.value == "" {
+		if setting == "migration.dir" {
+			if migration, ok := migrationDirConstruct(config); ok {
+				constructs = append(constructs, migration)
+			}
 			continue
 		}
-		constructs = append(constructs, Construct{Name: setting.name, Class: classExact})
-	}
-	if migration, ok := migrationDirConstruct(config); ok {
-		constructs = append(constructs, migration)
+		constructs = append(constructs, projectSettingConstruct(setting))
 	}
 	return constructs
+}
+
+func projectSettingConstruct(setting string) Construct {
+	if name, ok := adoptionDisplayNames[setting]; ok {
+		return Construct{Name: name, Class: classExact}
+	}
+	if detail, ok := atlasOnlyProjectSettings[setting]; ok {
+		return Construct{Name: setting, Class: classCompatOnly, Detail: detail}
+	}
+	if slices.Contains(exactProjectSettings, setting) {
+		return Construct{Name: setting, Class: classExact}
+	}
+	return Construct{Name: setting, Class: classUnsupported, Detail: "native behavior has no adoption classification"}
 }
 
 // migrationDirConstruct classifies `migration.dir`, which is the one carried
@@ -336,17 +367,20 @@ func migrationDirConstruct(config projectconfig.Config) (Construct, bool) {
 	if strings.TrimSpace(config.Migration.Dir) == "" {
 		return Construct{}, false
 	}
-	source, registered := config.MigrationDirectorySource(config.Migration.Dir)
-	if !registered || !atlasregistry.IsReference(source.Path) {
+	reference := config.Migration.Dir
+	if source, registered := config.MigrationDirectorySource(reference); registered {
+		reference = source.Path
+	}
+	if !atlasregistry.IsReference(reference) {
 		return Construct{Name: "migration dir", Class: classExact}, true
 	}
 	construct := Construct{
 		Name:   "migration dir",
 		Class:  classCompatOnly,
-		Detail: nativeReferenceFor(source.Path),
+		Detail: nativeReferenceFor(reference),
 	}
-	if resolved, err := atlasregistry.Resolve(source.Path); err == nil {
-		construct.Current = source.Path
+	if resolved, err := atlasregistry.Resolve(reference); err == nil {
+		construct.Current = reference
 		construct.Native = resolved.Location
 	}
 	return construct, true

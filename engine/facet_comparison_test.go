@@ -291,24 +291,32 @@ func facetCoverage(registry schemaext.Registry, representation schemaext.Represe
 }
 
 func TestFacetComparisonRespectsSubjectLimitsOverConcreteValues(t *testing.T) {
-	for _, side := range []schemaext.Representation{schemaext.Desired, schemaext.Observed} {
-		for _, state := range []schemaext.KnowledgeState{schemaext.Uninspected, schemaext.Unrepresentable} {
-			t.Run(string(side)+"/"+string(state), func(t *testing.T) {
-				c := qt.New(t)
-				runtime := mustRuntime(c, facetProvider(facetComparisonFunc(func(_ context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-					return facetReply(request), nil
-				})))
-				request := facetRequest()
-				states := map[schemaext.Representation]*schemaext.FacetState{schemaext.Desired: &request.Desired, schemaext.Observed: &request.Current}
-				states[side].Coverage = facetCoverage(runtime.Codecs(), side, schemaext.Complete, schemaext.SubjectCoverage{
-					Kind: conversionFirst, Subject: request.Owners[0].Subject, Knowledge: schemaext.Knowledge{State: state, Reason: "partial settings"},
-				})
-				result, err := runtime.CompareFacets(t.Context(), request)
-				c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
-				c.Assert(result.Complete, qt.IsFalse)
-				c.Assert(result.Changes, qt.HasLen, 0)
+	for _, test := range []struct {
+		side    schemaext.Representation
+		state   schemaext.KnowledgeState
+		wantErr error
+		changes int
+	}{
+		{schemaext.Desired, schemaext.Uninspected, nil, 1},
+		{schemaext.Desired, schemaext.Unrepresentable, schemaext.ErrInvalidValue, 0},
+		{schemaext.Observed, schemaext.Uninspected, schemaext.ErrInvalidValue, 0},
+		{schemaext.Observed, schemaext.Unrepresentable, schemaext.ErrInvalidValue, 0},
+	} {
+		t.Run(string(test.side)+"/"+string(test.state), func(t *testing.T) {
+			c := qt.New(t)
+			runtime := mustRuntime(c, facetProvider(facetComparisonFunc(func(_ context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
+				return facetReply(request), nil
+			})))
+			request := facetRequest()
+			states := map[schemaext.Representation]*schemaext.FacetState{schemaext.Desired: &request.Desired, schemaext.Observed: &request.Current}
+			states[test.side].Coverage = facetCoverage(runtime.Codecs(), test.side, schemaext.Complete, schemaext.SubjectCoverage{
+				Kind: conversionFirst, Subject: request.Owners[0].Subject, Knowledge: schemaext.Knowledge{State: test.state, Reason: "partial settings"},
 			})
-		}
+			result, err := runtime.CompareFacets(t.Context(), request)
+			c.Assert(err, qt.ErrorIs, test.wantErr)
+			c.Assert(result.Complete, qt.Equals, test.wantErr == nil)
+			c.Assert(result.Changes, qt.HasLen, test.changes)
+		})
 	}
 }
 

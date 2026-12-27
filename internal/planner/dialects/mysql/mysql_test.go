@@ -275,7 +275,7 @@ func TestPlanner_GenerateMigrationAST_TablesModified(t *testing.T) {
 				},
 			},
 			expected: func(nodes []ast.Node) bool {
-				if len(nodes) != 2 {
+				if len(nodes) != 3 {
 					return false
 				}
 
@@ -285,13 +285,14 @@ func TestPlanner_GenerateMigrationAST_TablesModified(t *testing.T) {
 					return false
 				}
 
-				// Second should be ALTER TABLE with two operations
+				// The column is added in its own ALTER TABLE statement.
 				alterNode, ok := nodes[1].(*ast.AlterTableNode)
-				if !ok {
+				foreignKey, foreignAlter := nodes[2].(*ast.AlterTableNode)
+				if !ok || !foreignAlter {
 					return false
 				}
 
-				if alterNode.Name != "posts" || len(alterNode.Operations) != 2 {
+				if alterNode.Name != "posts" || len(alterNode.Operations) != 1 || foreignKey.Name != "posts" || len(foreignKey.Operations) != 1 {
 					return false
 				}
 
@@ -304,8 +305,8 @@ func TestPlanner_GenerateMigrationAST_TablesModified(t *testing.T) {
 					return false
 				}
 
-				// Second operation should be ADD CONSTRAINT
-				addConstraintOp, ok := alterNode.Operations[1].(*ast.AddConstraintOperation)
+				// The foreign key waits for all referenced columns and keys.
+				addConstraintOp, ok := foreignKey.Operations[0].(*ast.AddConstraintOperation)
 				if !ok {
 					return false
 				}

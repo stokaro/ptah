@@ -3,9 +3,10 @@
 //
 // [Load] and [LoadCollection] are the entry points for the common case: each
 // reads the ptah.yaml and atlas.hcl named by its options (or the conventional
-// files when a path is empty) and merges them with the documented precedence
-// -- atlas.hcl beats ptah.yaml. The Parse functions read a single format from
-// bytes, and [Merge] combines two parsed configs under the same precedence.
+// files when a path is empty) and merges them with the documented precedence.
+// An explicit path takes precedence over a conventional file, and atlas.hcl
+// takes precedence when neither path was supplied. The Parse functions read a
+// single format from bytes, and [Merge] gives precedence to its second config.
 //
 // An atlas.hcl env whose for_each expands over several values selects several
 // independent config instances. The collection functions -- [LoadCollection],
@@ -21,6 +22,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
@@ -56,6 +59,10 @@ const (
 // file formats into this shape; command code should consume this type instead
 // of branching on the original file format.
 type Config struct {
+	// sourceFile is the path of a single parsed file, including an empty one.
+	sourceFile string
+	// schemaVariables holds extra attributes of the selected Atlas env.
+	schemaVariables map[string]cty.Value
 	// IgnoredConstructs lists the atlas.hcl names that were accepted and not
 	// acted on, under Atlas CE's unknown-name policy.
 	//
@@ -150,6 +157,56 @@ type Config struct {
 	// compositeSchemas holds the evaluated atlas.hcl `data "composite_schema"`
 	// blocks by name. Read through [Config.CompositeSchema].
 	compositeSchemas map[string]CompositeSchema
+}
+
+// SchemaVariables returns a copy of the input variables the selected Atlas
+// environment supplies to unscoped HCL schema files.
+func (c Config) SchemaVariables() map[string]cty.Value {
+	return maps.Clone(c.schemaVariables)
+}
+
+// SchemaEnvAttribute reads one extra Atlas environment attribute.
+func (c Config) SchemaEnvAttribute(name string) (cty.Value, bool) {
+	value, found := c.schemaVariables[name]
+	return value, found
+}
+
+// DeclaredSettings returns the effective project settings supplied by files.
+// Inferred values and selection metadata are omitted. Related diff, output,
+// and lint-rule settings are reported under their common setting name.
+func (c Config) DeclaredSettings() []string {
+	settings := make(map[string]bool, len(c.presence))
+	for field := range c.presence {
+		name := string(field)
+		switch {
+		case field == fieldEnvName || strings.HasPrefix(name, "default:"):
+			continue
+		case field == fieldDiffSkip:
+			name = "diff"
+		case strings.HasPrefix(name, "format."):
+			name = "format"
+		case strings.HasPrefix(name, lintRuleConfigFieldPrefix):
+			name = "lint.rules"
+		}
+		settings[name] = true
+	}
+	mode := c.Schema.Mode
+	for name, declared := range map[string]bool{
+		"check.migrate_apply.drift": c.PreApplyDrift != nil,
+		"diff":                      c.Diff.Skip != (DiffSkipConfig{}) || c.Diff.ConcurrentIndex != (DiffConcurrentIndexConfig{}) || c.Diff.OnlineAlter.Set || len(c.Diff.AllowRecreate)+len(c.Diff.Dialects) != 0,
+		"exporter":                  c.ExporterName != "" || len(c.exporters) != 0,
+		"migration.log":             c.Migration.Log.Set,
+		"migration.repo":            c.Migration.Repo != nil,
+		"schema.mode":               len(mode.ExcludePatterns())+len(mode.Engines) != 0,
+		"schema.repo":               c.Schema.Repo.Storage != nil,
+		"schema.variables":          len(c.schemaVariables) != 0,
+		"schema_apply.log":          c.SchemaApply.Log.Set,
+	} {
+		if declared {
+			settings[name] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(settings))
 }
 
 // SchemaSourceVars reports the variable values scoped to one desired-state
@@ -298,6 +355,7 @@ const (
 	// migration names on purpose: StringField is an exported iota enum, and
 	// inserting into the middle would renumber every constant after it.
 	StringMigrationBaseline
+	StringMigrationToVersion
 	// StringMigrationRunner is appended for the same reason.
 	StringMigrationRunner
 	// StringMigrationMigrationLockName is appended for the same reason.
@@ -334,6 +392,8 @@ const (
 	fieldMigrationMySQLDumpTo      configField = "migration.mysqldump_to"
 	fieldMigrationWebhook          configField = "migration.webhook"
 	fieldMigrationBaseline         configField = "migration.baseline"
+	fieldMigrationToVersion        configField = "migration.to_version"
+	fieldMigrationExclude          configField = "migration.exclude"
 	fieldMigrationRunner           configField = "migration.runner"
 	fieldOnlineDDLTool             configField = "online_ddl.tool"
 	fieldOnlineDDLThresholdRows    configField = "online_ddl.threshold_rows"
@@ -342,6 +402,8 @@ const (
 	fieldLintDialect               configField = "lint.dialect"
 	fieldLintDisabledRules         configField = "lint.disabled_rules"
 	fieldLintRuleConfigs           configField = "lint.rules"
+	fieldLintAnalyzers             configField = "lint.analyzers"
+	fieldLintReview                configField = "lint.review"
 	fieldLintNaming                configField = "lint.naming"
 	fieldLintLatest                configField = "lint.latest"
 	fieldLintGitBase               configField = "lint.git.base"
@@ -451,6 +513,10 @@ var stringFieldDescriptors = [stringFieldCount]stringFieldDescriptor{
 	StringMigrationBaseline: {
 		presence: fieldMigrationBaseline,
 		value:    func(c Config) string { return c.Migration.Baseline },
+	},
+	StringMigrationToVersion: {
+		presence: fieldMigrationToVersion,
+		value:    func(c Config) string { return c.Migration.ToVersion },
 	},
 	StringMigrationRunner: {
 		presence: fieldMigrationRunner,
@@ -830,6 +896,10 @@ type MigrationConfig struct {
 	// applied before running the pending ones, the config spelling of its
 	// --baseline flag.
 	Baseline string
+	// ToVersion limits migration application to the named version.
+	ToVersion string
+	// Exclude names objects outside the scope of versioned migration comparisons.
+	Exclude []string
 	// Runner is the tool the migration directory is written for, which
 	// decides who opens the transaction each file runs in: "ptah", whose
 	// migrator wraps each file, or "golang-migrate", which opens none. Empty
@@ -896,6 +966,8 @@ type LintConfig struct {
 	Latest        *int
 	GitBase       string
 	GitDir        string
+	// Review requires interactive approval for compatibility schema apply.
+	Review string
 	// Naming is the `lint { naming { } }` block: the naming convention the
 	// NM rules enforce, in the project-file spelling of the same model
 	// .ptah-lint.yaml carries under `naming`.
@@ -1023,6 +1095,23 @@ type DiffSkipConfig struct {
 	// everything in it. Cleanup is unaffected: `schema clean` drops every
 	// schema with the setting on, as the community binary does.
 	DropSchema ConfigBool
+	guarded    [len(atlasGuardedSkipAttributes)]ConfigBool
+}
+
+// GuardedSkips returns the explicitly set skip names whose matching changes
+// require a refusal instead of an omission.
+func (s DiffSkipConfig) GuardedSkips() map[string]ConfigBool {
+	var values map[string]ConfigBool
+	for i, value := range s.guarded {
+		if !value.Set {
+			continue
+		}
+		if values == nil {
+			values = make(map[string]ConfigBool)
+		}
+		values[atlasGuardedSkipAttributes[i]] = value
+	}
+	return values
 }
 
 // SkipChangeKinds returns the change kinds this policy skips, in the canonical
@@ -1306,6 +1395,13 @@ func appendDisabledMode(patterns []string, option ConfigBool, pattern string) []
 // (stokaro/ptah#1620).
 func Merge(base, override Config) Config {
 	result := base
+	result.schemaVariables = maps.Clone(base.schemaVariables)
+	if len(override.schemaVariables) > 0 {
+		if result.schemaVariables == nil {
+			result.schemaVariables = make(map[string]cty.Value)
+		}
+		maps.Copy(result.schemaVariables, override.schemaVariables)
+	}
 	// Exporters are copied rather than shared, so an env instance cannot write
 	// into the map the base and its siblings are reading (stokaro/ptah#1620).
 	result.exporters = mergeExporters(base.exporters, override.exporters)
@@ -1685,6 +1781,20 @@ func mergeMigration(
 		overridePresence,
 		resultPresence,
 	)
+	result.ToVersion = mergeStringValue(
+		base.ToVersion,
+		override.ToVersion,
+		fieldMigrationToVersion,
+		overridePresence,
+		resultPresence,
+	)
+	result.Exclude = mergeStringSliceValue(
+		base.Exclude,
+		override.Exclude,
+		fieldMigrationExclude,
+		overridePresence,
+		resultPresence,
+	)
 	result.Runner = mergeStringValue(
 		base.Runner,
 		override.Runner,
@@ -1815,6 +1925,13 @@ func mergeLint(
 		base.Dialect,
 		override.Dialect,
 		fieldLintDialect,
+		overridePresence,
+		resultPresence,
+	)
+	result.Review = mergeStringValue(
+		base.Review,
+		override.Review,
+		fieldLintReview,
 		overridePresence,
 		resultPresence,
 	)
@@ -2028,12 +2145,17 @@ func mergeDiff(base, override DiffConfig, written configPresence) DiffConfig {
 }
 
 func mergeSkip(base, override DiffSkipConfig) DiffSkipConfig {
+	var guarded [len(atlasGuardedSkipAttributes)]ConfigBool
+	for i, value := range base.guarded {
+		guarded[i] = mergeBool(value, override.guarded[i])
+	}
 	return DiffSkipConfig{
 		DropTable:  mergeBool(base.DropTable, override.DropTable),
 		DropColumn: mergeBool(base.DropColumn, override.DropColumn),
 		DropIndex:  mergeBool(base.DropIndex, override.DropIndex),
 		DropEnum:   mergeBool(base.DropEnum, override.DropEnum),
 		DropSchema: mergeBool(base.DropSchema, override.DropSchema),
+		guarded:    guarded,
 	}
 }
 

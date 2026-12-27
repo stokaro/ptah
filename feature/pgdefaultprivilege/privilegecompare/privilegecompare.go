@@ -76,7 +76,13 @@ func (Service) CompareObjects(ctx context.Context, request schemaext.ObjectCompa
 // changed the identity without knowing whether the database holds it.
 func comparePair(p pair, roles []string, request schemaext.ObjectComparisonRequest, result *schemaext.ObjectComparisonResult, count *schemaext.ObjectCount) bool {
 	desiredKnowledge := pairKnowledge(request.Desired.Coverage, p, request)
-	if unknown(desiredKnowledge) {
+	implicitRemovals := !unknown(desiredKnowledge)
+	// An explicitly stated grant or revoke is known even when a companion
+	// source or not-described header leaves the surrounding ACL incomplete.
+	partialDeclaration := desiredKnowledge.State == schemaext.Uninspected && p.desired != nil &&
+		len(p.desired.Privileges)+len(p.desired.Revoked) != 0 &&
+		!request.Desired.Coverage.SelectKinds([]schemaext.Kind{pgdefaultprivilege.DefaultPrivilegeKind}).IsZero()
+	if !implicitRemovals && !partialDeclaration {
 		if p.desired != nil {
 			result.Undecided = append(result.Undecided, schemaext.UndecidedChange{Kind: pgdefaultprivilege.DefaultPrivilegeKind, Subject: p.ref,
 				Reason: "desired default privileges are not established: " + desiredKnowledge.Reason})
@@ -108,7 +114,7 @@ func comparePair(p pair, roles []string, request schemaext.ObjectComparisonReque
 			observed = append(observed, observedRow{entry: privilegeEntry(p.identity, pgdefaultprivilege.Grant{Privilege: revoked}), Revoked: true})
 		}
 	}
-	difference := calculate(desired, observed, roles, request.Identifiers)
+	difference := calculate(desired, observed, roles, request.Identifiers, implicitRemovals)
 	before := p.observed.Copy()
 	if before == nil {
 		before = &pgdefaultprivilege.Observed{}

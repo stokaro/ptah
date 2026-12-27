@@ -87,6 +87,9 @@ func EffectiveDriftExclude(
 	if declared := config.PreApplyDrift; declared != nil && declared.ExcludeSet {
 		config.Exclude, config.ExcludeOrigin = declared.Exclude, declared.Origin()
 	}
+	if len(config.Migration.Exclude) != 0 {
+		config.Exclude = slices.Concat(config.Exclude, config.Migration.Exclude)
+	}
 	return EffectiveExclude(cmd, flagName, flagValues, config, selections)
 }
 

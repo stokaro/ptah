@@ -101,7 +101,7 @@ func withValidations(operations []ast.AlterOperation) []ast.AlterOperation {
 	rewritten := make([]ast.AlterOperation, 0, len(operations))
 	for _, operation := range operations {
 		add, ok := operation.(*ast.AddConstraintOperation)
-		if !ok || !validatesSeparately(add.Constraint) {
+		if !ok || add.ValidateOnAdd || !validatesSeparately(add.Constraint) {
 			rewritten = append(rewritten, operation)
 			continue
 		}

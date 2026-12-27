@@ -248,11 +248,11 @@ func TestParse_DefaultOperatorPerDialect_HappyPath(t *testing.T) {
 		},
 		{
 			name: "MySQL, a gate after the parentheses", dialect: "mysql",
-			column: "n int DEFAULT (5 - 2) /*!80023 INVISIBLE */ NOT NULL", wantExpression: "(5 - 2)",
+			column: "n int DEFAULT (5 - 2) /*!80023 UNKNOWN_OPTION */ NOT NULL", wantExpression: "(5 - 2)",
 		},
 		{
 			name: "MariaDB, a gate after the parentheses", dialect: "mariadb",
-			column: "n int DEFAULT (5 - 2) /*M!100301 INVISIBLE */ NOT NULL", wantExpression: "(5 - 2)",
+			column: "n int DEFAULT (5 - 2) /*M!100301 UNKNOWN_OPTION */ NOT NULL", wantExpression: "(5 - 2)",
 		},
 		// PostgreSQL reads a version gate as a comment, so it ends nothing:
 		// the NOT NULL after it is still the column's.

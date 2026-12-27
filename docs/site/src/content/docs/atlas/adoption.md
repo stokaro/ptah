@@ -70,13 +70,13 @@ using one is no longer a project Atlas reads.
 
 ### Both files, if you want both
 
-Native `ptah` reads `ptah.yaml` and `atlas.hcl` when both are present, and
-merges them. Where the two name the same setting, **`atlas.hcl` wins**.
+Native `ptah` reads `ptah.yaml` and `atlas.hcl` when both are present and
+merges them. A file named with `--config` wins over discovery. When both
+files are discovered, `atlas.hcl` wins where their settings overlap.
 `ptah-compat` reads a project file only when `--env` or `--config` names one,
-as the community binary does, and merges `ptah.yaml` in only for
-`migrate down --env`. That makes an
-incremental move possible in either direction: settings Ptah alone needs can go
-in `ptah.yaml` while `atlas.hcl` stays authoritative for everything it declares.
+as the community binary does. Its `migrate down --env` and `migrate drift --env`
+commands also merge settings from `ptah.yaml`. The env can be declared in
+either file for these commands.
 [Configuration](../../reference/configuration/) has the full precedence table,
 flags and environment variables included.
 
@@ -94,8 +94,8 @@ Every construct the project file declares is put in one of three classes:
 | Class | Meaning |
 | --- | --- |
 | `exact` | Ptah acts on it and it means the same in a native Ptah project. Nothing to do. |
-| `compat-only` | Ptah acts on it, but the spelling is Atlas's and a native equivalent exists. |
-| `unsupported` | Ptah read the name and acts on nothing. |
+| `compat-only` | An Atlas setting or reference needs a native equivalent or an explicit migration step. |
+| `unsupported` | An unrecognized setting or one whose native behavior has no adoption classification. |
 
 A project with nothing in the last two classes is **native-ready**: it can be
 operated by native Ptah as it stands, without its file being rewritten. That is

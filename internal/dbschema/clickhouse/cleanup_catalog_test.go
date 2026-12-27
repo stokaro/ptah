@@ -24,6 +24,7 @@ const unreadCleanupObjectsQuery = `
 	OR engine = 'Log'
 	OR engine = 'TinyLog'
 	OR engine = 'StripeLog'
+	OR engine = 'Null'
 )
 	  AND engine NOT IN ('View', 'MaterializedView')
 	ORDER BY name

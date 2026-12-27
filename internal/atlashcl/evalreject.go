@@ -62,7 +62,7 @@ func (p *parser) collectUnresolvedExprs(body *hclsyntax.Body, out []unresolvedEx
 	for _, block := range body.Blocks {
 		// variable and locals bodies built the evaluation context; re-checking
 		// them here would evaluate a type constraint as if it were a value.
-		if block.Type == variableBlockType || block.Type == localsBlockType {
+		if block.Type == variableBlockType || block.Type == localsBlockType || block.Type == dynamicBlockType {
 			continue
 		}
 		out = p.collectUnresolvedExprs(block.Body, out)
@@ -73,7 +73,7 @@ func (p *parser) collectUnresolvedExprs(body *hclsyntax.Body, out []unresolvedEx
 func (p *parser) appendUnresolvedExpr(name string, attr *hclsyntax.Attribute, out []unresolvedExpr) []unresolvedExpr {
 	target, wrapped := sqlCallArgument(attr.Expr)
 	if slices.Contains(typeAttrNames, name) {
-		if wrapped || !usesEvalNamespace(attr.Expr) {
+		if wrapped || !p.usesEvalNamespace(attr.Expr) {
 			return out
 		}
 		rng := attr.Expr.Range()
@@ -85,7 +85,7 @@ func (p *parser) appendUnresolvedExpr(name string, attr *hclsyntax.Attribute, ou
 			),
 		})
 	}
-	if !mustEvaluate(target) {
+	if !p.mustEvaluate(target) && !p.dynamicTextTraversal(name, target) {
 		return out
 	}
 	err := p.unresolvedExprError(target)
@@ -111,13 +111,13 @@ func (p *parser) unresolvedExprError(expr hclsyntax.Expression) error {
 		if !ok {
 			continue
 		}
-		if !isEvalNamespace(root.Name) {
+		if !p.isEvalNamespace(root.Name) {
 			if p.declaresSchemaRoot(root.Name) {
 				return p.schemaReferenceNotAValueError(root.Name, root.SrcRange)
 			}
 			continue
 		}
-		if _, bound := p.ctx.Variables[root.Name]; !bound {
+		if !evalRootBound(p.ctx, root.Name) {
 			return p.unknownVariableError(root.Name, root.SrcRange)
 		}
 	}
@@ -125,6 +125,24 @@ func (p *parser) unresolvedExprError(expr hclsyntax.Expression) error {
 		return p.evaluationFailed(diags)
 	}
 	return nil
+}
+
+func evalRootBound(ctx *hcl.EvalContext, name string) bool {
+	for ; ctx != nil; ctx = ctx.Parent() {
+		if _, exists := ctx.Variables[name]; exists {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *parser) dynamicTextTraversal(name string, expr hclsyntax.Expression) bool {
+	if len(p.dynamicIterators) == 0 || (name != "comment" && name != "default") {
+		return false
+	}
+	return slices.ContainsFunc(hclsyntax.Variables(expr), func(traversal hcl.Traversal) bool {
+		return len(traversal) > 1
+	})
 }
 
 // declaresSchemaRoot reports whether name is the `schema.` reference root and
@@ -187,8 +205,8 @@ func sqlCallArgument(expr hclsyntax.Expression) (hclsyntax.Expression, bool) {
 // Everything else keeps the source-text path: a bare traversal names a schema
 // object or a type keyword, and a tuple of traversals (`columns = [column.c]`)
 // names columns.
-func mustEvaluate(expr hclsyntax.Expression) bool {
-	if usesEvalNamespace(expr) {
+func (p *parser) mustEvaluate(expr hclsyntax.Expression) bool {
+	if p.usesEvalNamespace(expr) {
 		// ...unless the same expression also reaches a namespace this context
 		// does not bind. `column = var.by_a ? column.a : column.b` mixes the two
 		// resolvers: `var` comes from here, `column` from the schema-object
@@ -200,7 +218,9 @@ func mustEvaluate(expr hclsyntax.Expression) bool {
 		//
 		// Ownership, not tolerance: an expression naming a schema object is the
 		// object resolver's, and it still refuses one that names nothing.
-		return !usesNonEvalTraversal(expr)
+		return !slices.ContainsFunc(hclsyntax.Variables(expr), func(traversal hcl.Traversal) bool {
+			return !p.isEvalNamespace(traversal.RootName())
+		})
 	}
 	call, ok := expr.(*hclsyntax.FunctionCallExpr)
 	return ok && call.Name != sqlFuncName
@@ -223,28 +243,13 @@ func compoundValue(expr hclsyntax.Expression) bool {
 	}
 }
 
-// usesEvalNamespace reports whether expr reads var. or local. anywhere.
-func usesEvalNamespace(expr hclsyntax.Expression) bool {
-	for _, traversal := range hclsyntax.Variables(expr) {
-		if isEvalNamespace(traversal.RootName()) {
-			return true
-		}
-	}
-	return false
+// usesEvalNamespace reports whether expr reads a variable, local or iterator.
+func (p *parser) usesEvalNamespace(expr hclsyntax.Expression) bool {
+	return slices.ContainsFunc(hclsyntax.Variables(expr), func(traversal hcl.Traversal) bool {
+		return p.isEvalNamespace(traversal.RootName())
+	})
 }
 
-func isEvalNamespace(name string) bool {
-	return name == varNamespace || name == localNamespace
-}
-
-// usesNonEvalTraversal reports whether expr reads a traversal root the
-// evaluation context does not bind -- `column`, `table`, `enum`, `schema` and
-// the other schema-object namespaces.
-func usesNonEvalTraversal(expr hclsyntax.Expression) bool {
-	for _, traversal := range hclsyntax.Variables(expr) {
-		if !isEvalNamespace(traversal.RootName()) {
-			return true
-		}
-	}
-	return false
+func (p *parser) isEvalNamespace(name string) bool {
+	return name == varNamespace || name == localNamespace || p.dynamicIteratorRoot(name)
 }

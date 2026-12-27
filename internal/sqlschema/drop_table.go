@@ -238,6 +238,9 @@ func removeTable(target alterTarget) {
 	maps.DeleteFunc(target.document.serialSequences, func(column serialColumn, _ string) bool {
 		return column.table == target.structName
 	})
+	maps.DeleteFunc(target.document.columnUniqueKeys, func(key columnKeyName, _ bool) bool {
+		return key.table == target.structName
+	})
 	for _, database := range target.databases {
 		database.Tables = slices.DeleteFunc(database.Tables, func(table schemamodel.Table) bool {
 			return table.StructName == target.structName

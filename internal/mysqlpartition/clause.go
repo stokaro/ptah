@@ -6,8 +6,14 @@ import (
 	"strconv"
 	"strings"
 
+	"ptah.run/core/platform"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/lexer"
+	"ptah.run/internal/precedence"
 )
+
+var partitionLexing = dialectlexer.Options(platform.MySQL)
 
 // Clause writes p as the text after PARTITION BY: the method, what it
 // partitions by, the count of HASH and KEY partitions, and the partition
@@ -90,7 +96,11 @@ func quoteList(names []string) string {
 // The result is for comparison only; Clause does not write it.
 func Comparable(p mysqlschema.Partitioning) mysqlschema.Partitioning {
 	p = p.Copy()
-	p.Expr = ComparableText(p.Expr)
+	if grouped, ok := precedence.Canonical(p.Expr, precedence.MySQLOperators, partitionLexing); ok {
+		p.Expr = grouped
+	} else {
+		p.Expr = ComparableText(p.Expr)
+	}
 	for i, column := range p.Columns {
 		p.Columns[i] = strings.ToLower(column)
 	}
@@ -213,15 +223,19 @@ func wholeNumber(text string) string {
 	return sign + digits
 }
 
-// ComparableText is SQL text without letter case, backticks and white space
-// outside quoted literals. A quoted literal keeps its bytes.
+// ComparableText folds letter case, backticks and whitespace outside quoted
+// literals. It gives each quoted string one spelling without changing its value.
 func ComparableText(text string) string {
 	var b strings.Builder
 	for i := 0; i < len(text); {
 		switch c := text[i]; c {
 		case '\'', '"':
 			end := quotedEnd(text, i)
-			b.WriteString(text[i:end])
+			literal := text[i:end]
+			if decoded, ok := lexer.StringValue(literal, partitionLexing); ok {
+				literal = "'" + strings.NewReplacer(`\`, `\\`, "'", "''").Replace(decoded) + "'"
+			}
+			b.WriteString(literal)
 			i = end
 		case '`', ' ', '\t', '\n', '\r':
 			i++

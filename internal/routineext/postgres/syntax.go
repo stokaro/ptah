@@ -116,11 +116,8 @@ func parsePostgresRoutineHeader(sql string, tokens []lexer.Token, keyword string
 }
 
 // parsePostgresRoutineClauses reads the SECURITY and SET clauses of a routine
-// header, between its parameter list and its body, as the CREATE FUNCTION path
-// reads them: the mode upper-cased, and each setting as `name=value` or `name
-// FROM CURRENT`. Read nowhere else, a
-// procedure declared SECURITY DEFINER became one that runs with its caller's
-// rights, and its search_path was dropped.
+// header on either side of a quoted body. It records the mode in upper case
+// and each setting as `name=value` or `name FROM CURRENT`.
 func parsePostgresRoutineClauses(tokens []lexer.Token, keyword string) (security string, settings []string, err error) {
 	start := postgresRoutineParametersEnd(tokens, keyword)
 	if start == -1 {
@@ -128,7 +125,11 @@ func parsePostgresRoutineClauses(tokens []lexer.Token, keyword string) (security
 	}
 	for i := nextPostgresRoutineToken(tokens, start); i != -1; i = nextPostgresRoutineToken(tokens, i+1) {
 		switch {
-		case tokens[i].MatchIdentifierValue("AS"), tokens[i].MatchIdentifierValue("BEGIN"):
+		case tokens[i].MatchIdentifierValue("AS"):
+			if body := nextPostgresRoutineToken(tokens, i+1); body != -1 && tokens[body].Type == lexer.TokenString {
+				i = body
+			}
+		case tokens[i].MatchIdentifierValue("BEGIN"):
 			return security, settings, nil
 		case tokens[i].MatchIdentifierValue("EXTERNAL"):
 			// The SQL standard's spelling of SECURITY, read as the CREATE
@@ -405,7 +406,7 @@ func EndsSetting(value string) bool {
 	switch strings.ToUpper(value) {
 	case "SET", "AS", "LANGUAGE", "SECURITY", "IMMUTABLE", "STABLE", "VOLATILE",
 		"RETURNS", "RETURN", "BEGIN", "STRICT", "PARALLEL", "COST", "ROWS",
-		"WINDOW", "LEAKPROOF", "CALLED", "EXTERNAL":
+		"WINDOW", "LEAKPROOF", "NOT", "CALLED", "EXTERNAL":
 		return true
 	default:
 		return false

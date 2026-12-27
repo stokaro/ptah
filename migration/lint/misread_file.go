@@ -4,7 +4,6 @@ import (
 	"errors"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/sqlutil"
 )
 
@@ -30,17 +29,12 @@ func misreadFileRules() []Rule {
 	}}
 }
 
-// misreadDialects are the analyzed dialects where a comment or a routine can
-// run past the place a reader expects it to end: block comments nest, so a /*
-// inside one needs a */ of its own; a line comment ends at a line feed alone,
-// so a carriage return does not end it; or a routine's body is Transact-SQL,
-// which runs to the end of its batch.
+// misreadDialects lists the analyzed dialects. An unclosed block comment can
+// swallow statements on each of them.
 func misreadDialects() []string {
 	var names []string
 	for _, described := range platform.Dialects().Dialects() {
-		lexical := described.Lexical
-		if described.Lint.Analyzed && (lexical.NestedComments || lexical.LineCommentsEndAtLineFeed ||
-			described.Scripts.Bodies == descriptor.BodiesTransactSQL) {
+		if described.Lint.Analyzed {
 			names = append(names, described.Name)
 		}
 	}
@@ -51,10 +45,9 @@ func misreadDialects() []string {
 // line comment with a carriage return no line feed follows, or leaves untold
 // where a SQL Server routine's body ends, at the line and column `migrations
 // up` names when it refuses the file before its first statement
-// ([sqlutil.VerifyCommentsEnd], [sqlutil.VerifyRoutineBodiesEnd]). A /* inside
-// a comment, such as the glob in `/* load files logs/*.csv */`, opens a comment
-// of its own, so every statement after it is comment text the server never
-// runs, and the split shows lint none of them. ptah-compat does not report it:
+// ([sqlutil.VerifyCommentsEnd], [sqlutil.VerifyRoutineBodiesEnd]). An unclosed
+// comment hides the statements after it from both the server and the splitter.
+// ptah-compat does not report it:
 // the community binary has no such check, and its lint output keeps the
 // community shape.
 func checkMisreadFile(file *File) []Finding {

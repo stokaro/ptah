@@ -6,10 +6,13 @@ import (
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/sqlext"
 	"ptah.run/internal/columnkey"
+	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/lexer"
 	"ptah.run/internal/mysqlcheck"
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/pgname"
@@ -359,7 +362,33 @@ func applyModifyColumn(
 	}
 	replacement.Primary = replacement.Primary || field.Primary
 	target.keepColumnKey(database, field, &replacement)
+	if isMySQLFamily(sourcePlatform) {
+		if err := target.keepModifiedColumnConstraints(database, field, &replacement); err != nil {
+			return err
+		}
+	}
 	*field = replacement
+	return nil
+}
+
+// keepModifiedColumnConstraints keeps the foreign key and MySQL's numbered
+// CHECK when MODIFY replaces a column. MariaDB replaces its column CHECK.
+func (t alterTarget) keepModifiedColumnConstraints(database *schemamodel.Database, field, replacement *schemamodel.Field) error {
+	if replacement.Check != "" {
+		if err := nameAddedMySQLFamilyCheck(&replacement.CheckName, replacement, t); err != nil {
+			return err
+		}
+	}
+	if factsOf(t.sourcePlatform).checkNaming == descriptor.CheckNamingTableNumbered && field.Check != "" {
+		constraint, _ := movedColumnConstraint(*t.table, field, field.CheckName)
+		database.Constraints = append(database.Constraints, constraint)
+	}
+	if replacement.Foreign == "" {
+		replacement.Foreign, replacement.ForeignKeyName = field.Foreign, field.ForeignKeyName
+		replacement.OnDelete, replacement.OnUpdate = field.OnDelete, field.OnUpdate
+		replacement.Deferrable, replacement.Initially = field.Deferrable, field.Initially
+		replacement.ForeignKeyMatch, replacement.ForeignKeyNotEnforced = field.ForeignKeyMatch, field.ForeignKeyNotEnforced
+	}
 	return nil
 }
 
@@ -448,10 +477,18 @@ func applyDropColumn(target alterTarget, operation *ast.DropColumnOperation) err
 			target.written, operation.ColumnName, reference)
 	}
 	name := field.Name
+	target.updateColumnGrants(name, "")
 	delete(target.document.serialSequences, serialColumn{table: target.structName, column: name})
 	for _, database := range target.databases {
 		database.Sequences = slices.DeleteFunc(database.Sequences, func(sequence schemamodel.Sequence) bool {
 			return target.ownsSequence(sequence, field)
+		})
+		database.Constraints = slices.DeleteFunc(database.Constraints, func(constraint schemamodel.Constraint) bool {
+			if !target.promotedColumnUnique(constraint, name) {
+				return false
+			}
+			delete(target.document.columnUniqueKeys, columnKeyName{target.structName, constraint.Name})
+			return true
 		})
 	}
 	for _, database := range target.databases {
@@ -489,13 +526,25 @@ func applyRenameColumn(target alterTarget, operation *ast.RenameColumnOperation)
 		return fmt.Errorf("ALTER TABLE %s RENAME COLUMN %s TO %s: the table already declares %s",
 			target.written, operation.OldName, operation.NewName, operation.NewName)
 	}
-	if reference := columnReference(target, field.Name); reference != "" {
+	var reference string
+	if expressionMentions(target, field.Check, field.Name) {
+		reference = fmt.Sprintf("check constraint on column %s", field.Name)
+	} else {
+		reference = columnReference(target, field.Name)
+	}
+	if reference != "" {
 		return fmt.Errorf(
 			"ALTER TABLE %s RENAME COLUMN %s: %s names the column, and a schema file keeps its text; "+
 				"declare the column under its new name",
 			target.written, operation.OldName, reference)
 	}
 	oldName, newName := field.Name, normalizeSQLIdentifier(target.sourcePlatform, operation.NewName)
+	keyName := ""
+	if field.Unique && field.UniqueExpr == "" {
+		taken := columnkey.Taken(target.sourcePlatform, target.databases, *target.table)
+		keyName, _ = columnkey.Name(target.sourcePlatform, target.table.Name, field.Name, taken)
+	}
+	target.updateColumnGrants(oldName, newName)
 	target.keepSerialSequence(field, newName)
 	var owned []*schemamodel.Sequence
 	for _, database := range target.databases {
@@ -504,8 +553,17 @@ func applyRenameColumn(target alterTarget, operation *ast.RenameColumnOperation)
 				owned = append(owned, &database.Sequences[i])
 			}
 		}
+		for i := range database.Constraints {
+			constraint := &database.Constraints[i]
+			if target.promotedColumnUnique(*constraint, oldName) {
+				constraint.Columns = []string{newName}
+			}
+		}
 	}
 	field.Name = newName
+	if keyName != "" {
+		target.keyAsConstraint(target.databases[0], field, keyName)
+	}
 	for _, sequence := range owned {
 		sequence.OwnedBy = ownerReference(target.table.Name, newName)
 	}
@@ -533,17 +591,19 @@ func applyRenameColumn(target alterTarget, operation *ast.RenameColumnOperation)
 // through, a statement SQLite refuses, and the render keeps a CHECK over a
 // column the document no longer declares.
 //
-// Expressions are searched by identifier, so a CHECK, an index expression or a
-// generated column that mentions the name counts even inside a string literal.
-// That errs toward refusing. Views, policies, triggers and routine bodies are
-// not searched: PostgreSQL refuses to drop a column a view depends on, and a
-// rendered view over a dropped column fails the same way.
+// Expressions are searched for identifier tokens.
 func columnReference(target alterTarget, column string) string {
+	if reference := tableFacetColumnReference(target, column); reference != "" {
+		return reference
+	}
 	for _, database := range target.databases {
 		if reference := ownedConstraintColumnReference(target, database, column); reference != "" {
 			return reference
 		}
 		for _, constraint := range database.Constraints {
+			if target.promotedColumnUnique(constraint, column) {
+				continue
+			}
 			if reference := constraintColumnReference(target, constraint, column); reference != "" {
 				return reference
 			}
@@ -558,8 +618,29 @@ func columnReference(target alterTarget, column string) string {
 				return reference
 			}
 		}
+		if reference := queryColumnReference(target, database, column); reference != "" {
+			return reference
+		}
 	}
 	return ""
+}
+
+type columnKeyName struct{ table, name string }
+
+// An inline UNIQUE still follows its own column after the reader moves it
+// to a named table constraint to keep the key's established name.
+func (t alterTarget) promotedColumnUnique(constraint schemamodel.Constraint, column string) bool {
+	return t.ownsUniqueConstraint(constraint, constraint.Name) && len(constraint.Columns) == 1 &&
+		t.document.columnUniqueKeys[columnKeyName{t.structName, constraint.Name}] &&
+		t.reachesColumn(constraint.Columns[0], column)
+}
+
+func (t alterTarget) renamePromotedColumnKey(from, to string) {
+	old := columnKeyName{t.structName, from}
+	if t.document.columnUniqueKeys[old] {
+		delete(t.document.columnUniqueKeys, old)
+		t.document.columnUniqueKeys[columnKeyName{t.structName, to}] = true
+	}
 }
 
 func constraintColumnReference(target alterTarget, constraint schemamodel.Constraint, column string) string {
@@ -631,12 +712,11 @@ func expressionMentions(target alterTarget, expression, column string) bool {
 	if expression == "" || column == "" {
 		return false
 	}
-	isIdentifierByte := func(r rune) bool {
-		return r == '_' || r == '$' || r == '"' || r == '`' ||
-			(r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
-	}
-	for _, token := range strings.FieldsFunc(expression, func(r rune) bool { return !isIdentifierByte(r) }) {
-		if target.reachesColumn(normalizeSQLIdentifier(target.sourcePlatform, token), column) {
+	options := dialectlexer.Options(target.sourcePlatform)
+	options.DoubleQuotedNames = !factsOf(target.sourcePlatform).doubleQuotedStrings
+	scan := lexer.NewLexerWithOptions(expression, options)
+	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
+		if token.Type == lexer.TokenIdentifier && target.reachesColumn(normalizeSQLIdentifier(target.sourcePlatform, token.Value), column) {
 			return true
 		}
 	}
@@ -645,8 +725,8 @@ func expressionMentions(target alterTarget, expression, column string) bool {
 
 // applyDropConstraint removes the constraint an ALTER TABLE ... DROP names.
 //
-// A name is looked for wherever the model keeps one: a table constraint or
-// index, the primary key, and the foreign key and CHECK a column carries. A
+// A name is matched within the kind the statement drops: a table constraint
+// or index, the primary key, and the foreign key and CHECK a column carries. A
 // column's own UNIQUE is found by the name the server gives it, as the
 // comparison finds it; see [alterTarget.columnWithKey]. `DROP INDEX b` on
 // MySQL and MariaDB and `DROP CONSTRAINT c_b_key` on PostgreSQL drop the key
@@ -670,13 +750,14 @@ func applyDropConstraint(target alterTarget, operation *ast.DropConstraintOperat
 		return nil
 	}
 	name := normalizeSQLIdentifier(target.sourcePlatform, operation.ConstraintName)
-	target.rememberDropped(name)
+	kind := droppedConstraintKind(operation)
+	target.rememberDropped(name, kind)
 	if operation.ForeignKey {
 		if target.removeForeignKey(name) {
 			target.keepKeyIndexes(name)
 			return nil
 		}
-	} else if key := target.holdsForeignKey(name); target.removeNamedConstraint(name) {
+	} else if key := kind == "" && target.holdsForeignKey(name); target.removeNamedConstraint(name, kind) {
 		if key {
 			target.keepKeyIndexes(name)
 		}
@@ -700,6 +781,21 @@ func applyDropConstraint(target alterTarget, operation *ast.DropConstraintOperat
 	return fmt.Errorf(
 		"ALTER TABLE %s DROP CONSTRAINT %s names a constraint this schema does not declare by that name",
 		target.written, operation.ConstraintName)
+}
+
+// droppedConstraintKind identifies a named drop that selects one kind of
+// constraint. DROP INDEX selects UNIQUE constraints as well as indexes.
+func droppedConstraintKind(operation *ast.DropConstraintOperation) string {
+	switch {
+	case operation.ForeignKey:
+		return "FOREIGN KEY"
+	case operation.Check:
+		return "CHECK"
+	case operation.Unique:
+		return "UNIQUE"
+	default:
+		return ""
+	}
 }
 
 // applyRenameConstraint renames a constraint the schema declares by name,
@@ -813,6 +909,10 @@ func (t alterTarget) nameColumnKey(database *schemamodel.Database, field *schema
 // is free.
 func (t alterTarget) keyAsConstraint(database *schemamodel.Database, field *schemamodel.Field, name string) {
 	field.Unique = false
+	if t.document.columnUniqueKeys == nil {
+		t.document.columnUniqueKeys = make(map[columnKeyName]bool)
+	}
+	t.document.columnUniqueKeys[columnKeyName{t.structName, name}] = true
 	database.Constraints = append(database.Constraints, schemamodel.Constraint{
 		StructName: t.structName,
 		Name:       name,
@@ -892,6 +992,7 @@ func (t alterTarget) renameIndex(from, to string) {
 		}
 		for i := range database.Constraints {
 			if t.ownsUniqueConstraint(database.Constraints[i], from) {
+				t.renamePromotedColumnKey(database.Constraints[i].Name, to)
 				database.Constraints[i].Name = to
 				return
 			}
@@ -902,7 +1003,8 @@ func (t alterTarget) renameIndex(from, to string) {
 // ownsUniqueConstraint reports whether constraint is a UNIQUE of the table
 // named name.
 func (t alterTarget) ownsUniqueConstraint(constraint schemamodel.Constraint, name string) bool {
-	return constraint.StructName == t.structName && strings.EqualFold(constraint.Type, "UNIQUE") && constraint.Name == name
+	return constraint.StructName == t.structName && strings.EqualFold(constraint.Type, "UNIQUE") &&
+		sameIndexName(t.sourcePlatform, constraint.Name, name)
 }
 
 func (t alterTarget) hasPrimaryField() bool {
@@ -917,6 +1019,19 @@ func (t alterTarget) hasPrimaryField() bool {
 }
 
 func (t alterTarget) clearPrimaryKey() {
+	keepNotNull := factsOf(t.sourcePlatform).primaryKeyLeavesNotNull
+	for _, database := range t.databases {
+		for i := range database.Fields {
+			field := &database.Fields[i]
+			if field.StructName != t.structName {
+				continue
+			}
+			if keepNotNull && t.isPrimaryKeyColumn(field) {
+				field.Nullable = false
+			}
+			field.Primary = false
+		}
+	}
 	t.table.PrimaryKey, t.table.PrimaryKeyName = nil, ""
 	t.table.PrimaryKeyParts, t.table.PrimaryKeyInclude = nil, nil
 	t.table.PrimaryKeyDeferrable, t.table.PrimaryKeyInitially = false, ""
@@ -924,30 +1039,33 @@ func (t alterTarget) clearPrimaryKey() {
 	t.table.PrimaryKeyMethod = ""
 	t.table.PrimaryKeyComment = ""
 	t.table.PrimaryKeyFacets = schemaext.Facets{}
-	for _, database := range t.databases {
-		for i := range database.Fields {
-			if database.Fields[i].StructName == t.structName {
-				database.Fields[i].Primary = false
-			}
-		}
-	}
 }
 
 // removeNamedConstraint removes the object that carries name, and reports
 // whether there was one.
-func (t alterTarget) removeNamedConstraint(name string) bool {
-	if t.table.PrimaryKeyName == name {
+func (t alterTarget) removeNamedConstraint(name, kind string) bool {
+	if kind == "" && t.table.PrimaryKeyName == name {
 		t.clearPrimaryKey()
 		return true
 	}
 	for _, database := range t.databases {
 		before := len(database.Constraints) + len(database.Indexes)
 		database.Constraints = slices.DeleteFunc(database.Constraints, func(constraint schemamodel.Constraint) bool {
-			return constraint.StructName == t.structName && constraint.Name == name
+			matches := constraint.Name == name || kind == "UNIQUE" && t.ownsUniqueConstraint(constraint, name)
+			if constraint.StructName != t.structName || !matches ||
+				(kind != "" && !strings.EqualFold(constraint.Type, kind)) {
+				return false
+			}
+			if constraint.Type == "UNIQUE" {
+				delete(t.document.columnUniqueKeys, columnKeyName{t.structName, constraint.Name})
+			}
+			return true
 		})
-		database.Indexes = slices.DeleteFunc(database.Indexes, func(index schemamodel.Index) bool {
-			return t.ownsIndex(index) && index.Name == name
-		})
+		if kind == "UNIQUE" {
+			database.Indexes = slices.DeleteFunc(database.Indexes, func(index schemamodel.Index) bool {
+				return t.ownsIndex(index) && sameIndexName(t.sourcePlatform, index.Name, name)
+			})
+		}
 		if len(database.Constraints)+len(database.Indexes) != before {
 			return true
 		}
@@ -956,13 +1074,13 @@ func (t alterTarget) removeNamedConstraint(name string) bool {
 			if field.StructName != t.structName {
 				continue
 			}
-			if field.Foreign != "" && field.ForeignKeyName == name {
+			if kind == "" && field.Foreign != "" && field.ForeignKeyName == name {
 				field.Foreign, field.ForeignKeyName, field.OnDelete, field.OnUpdate = "", "", "", ""
 				field.Deferrable, field.Initially = false, ""
 				field.ForeignKeyMatch, field.ForeignKeyNotEnforced = "", false
 				return true
 			}
-			if field.Check != "" && field.CheckName == name {
+			if kind != "UNIQUE" && field.Check != "" && field.CheckName == name {
 				field.Check, field.CheckName, field.CheckNotEnforced = "", "", false
 				return true
 			}
@@ -1139,6 +1257,9 @@ func (t alterTarget) renameNamedConstraint(from, to string) bool {
 	for _, database := range t.databases {
 		for i := range database.Constraints {
 			if database.Constraints[i].StructName == t.structName && database.Constraints[i].Name == from {
+				if database.Constraints[i].Type == "UNIQUE" {
+					t.renamePromotedColumnKey(from, to)
+				}
 				database.Constraints[i].Name = to
 				return true
 			}

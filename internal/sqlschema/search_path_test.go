@@ -23,6 +23,18 @@ func TestRead_SearchPath_HappyPath(t *testing.T) {
 		qualified string
 	}{
 		{
+			name: "a bare drop index follows the path",
+			document: "CREATE SCHEMA a; CREATE TABLE public.t (id int); CREATE INDEX i ON public.t (id);\n" +
+				"SET search_path TO a; CREATE TABLE t (id int); CREATE INDEX i ON t (id); DROP INDEX i;",
+			qualified: "CREATE SCHEMA a; CREATE TABLE public.t (id int); CREATE INDEX i ON public.t (id);\n" +
+				"CREATE TABLE a.t (id int);",
+		},
+		{
+			name:      "a sequence default in a schema with a dollar sign",
+			document:  "CREATE SCHEMA app$prod; SET search_path TO app$prod; CREATE SEQUENCE s; CREATE TABLE t (id int DEFAULT nextval('s'));",
+			qualified: "CREATE SCHEMA app$prod; CREATE SEQUENCE app$prod.s; CREATE TABLE app$prod.t (id int DEFAULT nextval('app$prod.s'));",
+		},
+		{
 			name: "a path of one schema",
 			document: "CREATE SCHEMA a;\nSET search_path TO a;\n" +
 				"CREATE TABLE t (id int PRIMARY KEY);\n" +

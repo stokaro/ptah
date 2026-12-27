@@ -498,12 +498,13 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 		WithLogger(r.observability.Logger()).
 		WithObserver(r.observability.Observer())
 
-	metadataTables := revisiontable.Configured(string(set.revisionFormat), opts.migrationsTable)
+	metadataTables := revisiontable.ConfiguredIn(string(set.revisionFormat), opts.migrationsSchema, opts.migrationsTable)
 	include, includeSource, err := dbcli.EffectiveInclude(cmd, "", nil, projectCfg, runtime.Selections())
 	if err != nil {
 		return result, err
 	}
 	selection := atlasschema.LiveSelection{
+		Schemas: projectCfg.Schemas,
 		Include: include, IncludeSource: includeSource,
 		Exclude: exclude, ExcludeSources: excludeSources, Diagnostics: cmd.ErrOrStderr(),
 	}

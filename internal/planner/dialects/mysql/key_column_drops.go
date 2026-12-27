@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemamodel"
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/planner/keyrelease"
 )
@@ -47,6 +48,7 @@ type keyColumnDrop struct {
 	// operations are the drops the statement holds for columns: each column, after the
 	// indexes it has to share a statement with ([autoIncrementKeys.droppedWith]).
 	operations []ast.AlterOperation
+	support    []ast.AlterOperation
 }
 
 // keyColumnDropsOf answers diff's columns of this kind on the MySQL family, and none on
@@ -89,10 +91,28 @@ func (p *Planner) keyColumnDropsOf(diff *difftypes.SchemaDiff, released keyrelea
 				continue
 			}
 			drop.replaced = added
+			if !added {
+				drop.support = p.counterKeyBeforeColumnDrop(diff, table, key, keys, taken)
+			}
 			drops.byTable[drops.tableKey(table.TableName)] = drop
 		}
 	}
 	return drops
+}
+
+// counterKeyBeforeColumnDrop puts the replacement support for a surviving
+// counter in the statement that drops its old primary key and a key column.
+func (p *Planner) counterKeyBeforeColumnDrop(diff *difftypes.SchemaDiff, table difftypes.TableDiff, key difftypes.ConstraintRemovalInfo, keys autoIncrementKeys, taken *takeoverLedger) []ast.AlterOperation {
+	for _, column := range table.Current.Table.Columns {
+		if !column.IsAutoIncrement || !keys.startsWith(key.Columns, column.Name) || keys.keepsAKey(diff, &table, column.Name) ||
+			slices.ContainsFunc(table.ColumnsRemoved, func(field schemamodel.Field) bool { return keys.sameColumn(field.Name, column.Name) }) {
+			continue
+		}
+		p.gainAutoIncrementKey(keys, diff, table.TableName, column.Name)
+		support, _ := keys.gainedBy(table.TableName, column.Name, taken)
+		return support
+	}
+	return nil
 }
 
 // primaryKeysUnderColumnDrops answers the removed primary keys that go ahead of the
@@ -151,7 +171,7 @@ func (d keyColumnDrops) droppedWith(table, column string, caps capability.Capabi
 	if !ok || drop.replaced || !d.sameColumn(drop.columns[0], column) {
 		return nil
 	}
-	return []ast.AlterOperation{dropPrimaryKeyOperation(drop.key, caps)}
+	return append([]ast.AlterOperation{dropPrimaryKeyOperation(drop.key, caps)}, drop.support...)
 }
 
 // keysDroppedWithColumns keys the primary keys the column drops hold, which the

@@ -365,6 +365,7 @@ has no lint pass to skip, so --skip-lint changes nothing there.`,
 	dbcli.RefuseEmptyListEnv(flags, "exclude", dbcli.OmittedExclude)
 	dbcli.RefuseEmptyListEnv(flags, "include", dbcli.OmittedInclude)
 	flags.StringVar(&opts.planURL, "plan", "", "URL to a pre-planned migration (e.g., file://<name>"+atlasschema.PlanFileSuffixHCL+" or file://<name>"+atlasschema.PlanFileSuffix+")")
+	dbcli.RefuseEmptyValueEnv(flags, "plan", "compute a new plan")
 	flags.BoolVar(&opts.edit, "edit", false, "Open the generated SQL in an editor")
 	registerAtlasLockTimeoutFlag(flags, &opts.lockTimeout, "Timeout for acquiring the database lock; zero or less tries it once")
 	if !policy.IsStrictCE() {
@@ -481,6 +482,9 @@ func classifiedAtlasApplyTo(ctx context.Context, opts atlasSchemaApplyOptions, p
 }
 
 func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error {
+	if cmd.Flags().Changed("plan") && strings.TrimSpace(opts.planURL) == "" {
+		return cmdutil.Fail(cmd, fmt.Errorf("--plan must not be empty"))
+	}
 	// Before the first early return, so a malformed value fails every apply.
 	requests, err := resolveAtlasPlanningRequests()
 	if err != nil {
@@ -498,6 +502,9 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 	projectCfg, loaded, err := loadAtlasProjectConfigForCommand(cmd)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
+	}
+	if opts.autoApprove && !opts.dryRun && projectCfg.Lint.Review != "" {
+		return cmdutil.Fail(cmd, fmt.Errorf("auto-approve is not allowed when a lint policy is set to %q", projectCfg.Lint.Review))
 	}
 	if loaded {
 		if err := opts.policy.ValidateSchemaApplyConfig(projectCfg); err != nil {
@@ -812,6 +819,9 @@ func atlasSchemaApplyProjectFileSources(
 	projectCfg projectconfig.Config,
 ) (toURLs []string, toSources []schemafile.Source, err error) {
 	if cmd.Flags().Changed("to") || cmd.Flags().Changed(atlasFileFlagName) {
+		if strings.TrimSpace(opts.planURL) != "" {
+			return opts.toURLs, atlasProjectSchemaFileSources(projectCfg, opts.toURLs, false), nil
+		}
 		return opts.toURLs, nil, nil
 	}
 	if len(projectCfg.SchemaSources) == 0 {
@@ -831,7 +841,7 @@ func atlasSchemaApplyProjectFileSources(
 	if err != nil {
 		return nil, nil, fmt.Errorf("atlas.hcl schema.src: %w", err)
 	}
-	return urls, atlasProjectSchemaFileSources(projectCfg, urls), nil
+	return urls, atlasProjectSchemaFileSources(projectCfg, urls, true), nil
 }
 
 // atlasSchemaFileSourceURLs reads the URL back out of each source, for the one

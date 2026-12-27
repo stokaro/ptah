@@ -71,6 +71,7 @@ func TestSplitSQLStatements_KeepsAnOracleAnonymousBlockWhole(t *testing.T) {
 	const declare = "DECLARE\n  n NUMBER := 3;\n  PROCEDURE p IS BEGIN NULL; END;\nBEGIN\n  p;\n  INSERT INTO anon_t VALUES (n);\nEND;"
 	const nested = "BEGIN\n  BEGIN\n    NULL;\n  EXCEPTION WHEN OTHERS THEN NULL;\n  END;\n  IF 1 = 1 THEN NULL; END IF;\nEND;"
 	const refresh = "BEGIN DBMS_MVIEW.REFRESH('MV'); END;"
+	const labeled = "<<outer_block>> <<inner_block>>\nDECLARE\n  n NUMBER := 3;\nBEGIN\n  INSERT INTO anon_t VALUES (n);\nEND inner_block;"
 	tests := []struct {
 		name string
 		sql  string
@@ -80,6 +81,7 @@ func TestSplitSQLStatements_KeepsAnOracleAnonymousBlockWhole(t *testing.T) {
 		{name: "BEGIN and a terminator line", sql: begin + "\n/\nCREATE TABLE t (id NUMBER);", want: []string{begin, "CREATE TABLE t (id NUMBER)"}},
 		{name: "DECLARE", sql: declare + "\nCREATE TABLE t (id NUMBER);", want: []string{declare, "CREATE TABLE t (id NUMBER)"}},
 		{name: "a nested block", sql: nested + "\nCREATE TABLE t (id NUMBER);", want: []string{nested, "CREATE TABLE t (id NUMBER)"}},
+		{name: "two labels before DECLARE", sql: labeled + "\n/\nCREATE TABLE t (id NUMBER);", want: []string{labeled, "CREATE TABLE t (id NUMBER)"}},
 		{name: "the refresh Ptah renders", sql: refresh + "\nDROP TABLE t;", want: []string{refresh, "DROP TABLE t"}},
 	}
 	for _, test := range tests {

@@ -21,6 +21,9 @@ func TestParse_HappyPath(t *testing.T) {
 		{name: "atlas form", line: "-- atlas:delimiter $$", wantDelimiter: "$$", wantForm: clientdelimiter.Atlas},
 		{name: "atlas form in upper case", line: "-- ATLAS:DELIMITER //", wantDelimiter: "//", wantForm: clientdelimiter.Atlas},
 		{name: "quoted delimiter", line: `DELIMITER "$$"`, wantDelimiter: "$$", wantForm: clientdelimiter.Client},
+		{name: "trailing comment", line: "DELIMITER $$ -- change", wantDelimiter: "$$", wantForm: clientdelimiter.Client},
+		{name: "quoted delimiter before trailing text", line: `DELIMITER '$$' trailing`, wantDelimiter: "$$", wantForm: clientdelimiter.Client},
+		{name: "atlas keeps the entire argument", line: "-- atlas:delimiter $$ -- change", wantDelimiter: "$$ -- change", wantForm: clientdelimiter.Atlas},
 		{name: "escaped newlines", line: `-- atlas:delimiter \n\n`, wantDelimiter: "\n\n", wantForm: clientdelimiter.Atlas},
 		{name: "restoring the semicolon", line: "DELIMITER ;", wantDelimiter: ";", wantForm: clientdelimiter.Client},
 	}

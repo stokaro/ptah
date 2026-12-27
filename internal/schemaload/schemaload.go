@@ -716,6 +716,7 @@ func (o Options) schemaFileOptions() schemafile.Options {
 		Relations:          o.relations(),
 		Vars:               o.Vars,
 		VarValues:          o.VarValues,
+		ProjectVars:        o.ProjectEnv.Config.SchemaVariables(),
 		Notices:            o.notices(),
 		SQLTypeNames:       o.SQLTypeNames,
 		// HCL tolerance is off here, so an unknown HCL name is refused and

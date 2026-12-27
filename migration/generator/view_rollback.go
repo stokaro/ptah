@@ -25,6 +25,9 @@ func refuseUnrestorableViews(
 	dialect string,
 	runtime schemaext.TargetResolver,
 ) error {
+	if err := refuseIncompleteViewRollback(diff, current, dialect); err != nil {
+		return err
+	}
 	if len(diff.ViewsRemoved)+len(diff.MaterializedViewsRemoved) == 0 || current.FeatureCoverage.IsZero() {
 		return nil
 	}
@@ -54,6 +57,43 @@ func refuseUnrestorableViews(
 		return fmt.Errorf("%w: cannot plan the rollback of removing %s: its %q could not be captured (%s); "+
 			"restoring it would omit that setting. Keep the view or write migration SQL that restores its complete definition",
 			ptaherr.ErrUnsupportedFeature, view, record.Kind, record.Knowledge.Reason)
+	}
+	return nil
+}
+
+// refuseIncompleteViewRollback checks every view a rollback would recreate
+// against the catalog's records of incomplete definitions.
+func refuseIncompleteViewRollback(diff *difftypes.SchemaDiff, current *catalog.Database, dialect string) error {
+	if len(current.UnmodeledObjects) == 0 {
+		return nil
+	}
+	ids := objectidentity.NewBuilder(diff.EffectiveIdentifierSemantics(dialect))
+	recreated := make(map[objectidentity.Key]bool)
+	record := func(kind objectidentity.Kind, name string) {
+		recreated[ids.SchemaScoped(kind, name).Key()] = true
+	}
+	for _, view := range diff.ViewsRemoved {
+		record(objectidentity.KindView, view.Name)
+	}
+	for _, view := range diff.ViewsModified {
+		record(objectidentity.KindView, view.ViewName)
+	}
+	for _, view := range diff.MaterializedViewsRemoved {
+		record(objectidentity.KindMatView, view.Name)
+	}
+	for _, view := range diff.MaterializedViewsModified {
+		if view.Replaces() {
+			record(objectidentity.KindMatView, view.ViewName)
+		}
+	}
+	for _, object := range current.UnmodeledObjects {
+		if !object.DefinitionIncomplete {
+			continue
+		}
+		view := ids.SchemaScopedParts(objectidentity.Kind(object.Kind), object.Schema, object.Name)
+		if recreated[view.Key()] {
+			return fmt.Errorf("%w: cannot plan the rollback of %s: %s", ptaherr.ErrUnsupportedFeature, view, object.Reason)
+		}
 	}
 	return nil
 }

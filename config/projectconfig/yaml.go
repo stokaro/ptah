@@ -123,13 +123,23 @@ type yamlMigrateGenerateConfig struct {
 // empty envName selects none. A missing file returns an empty config, and so
 // does a file that sets nothing; see [ParsePtah].
 func LoadPtahFile(path, envName string) (Config, error) {
-	return loadPtahFile(path, envName, discoveredPtahConfig)
+	return loadPtahFile(path, envName, discoveredPtahConfig, false)
+}
+
+// LoadPtahForAtlas loads the optional YAML settings to merge under an Atlas
+// project. The named environment may come from either file.
+func LoadPtahForAtlas(path, envName string, atlas Config) (Config, error) {
+	ptah, err := loadPtahFile(path, envName, discoveredPtahConfig, true)
+	if err != nil {
+		return Config{}, err
+	}
+	return ptah, requireProjectEnv(envName, ptah, atlas)
 }
 
 // loadPtahFile reads the config file at path. source carries how the path was
 // chosen: an explicit --config path must exist, and is the only case in which a
 // diagnostic may blame that flag; a discovered ./ptah.yaml is optional.
-func loadPtahFile(path, envName string, source ptahConfigSource) (Config, error) {
+func loadPtahFile(path, envName string, source ptahConfigSource, allowUnmatchedEnv bool) (Config, error) {
 	raw, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) && source == discoveredPtahConfig:
@@ -138,7 +148,11 @@ func loadPtahFile(path, envName string, source ptahConfigSource) (Config, error)
 		return Config{}, fmt.Errorf("failed to read ptah config %s: %w", path, err)
 	}
 
-	return parsePtah(raw, path, envName, source)
+	cfg, err := parsePtah(raw, path, envName, source, allowUnmatchedEnv)
+	if err == nil {
+		cfg.sourceFile = path
+	}
+	return cfg, err
 }
 
 // ParsePtah parses Ptah's strict YAML project config from data. Strict means
@@ -160,10 +174,10 @@ func loadPtahFile(path, envName string, source ptahConfigSource) (Config, error)
 // through [OnlineDDLConfig.Validate], so a malformed policy fails at parse
 // time rather than at migration execution.
 func ParsePtah(data []byte, filename, envName string) (Config, error) {
-	return parsePtah(data, filename, envName, discoveredPtahConfig)
+	return parsePtah(data, filename, envName, discoveredPtahConfig, false)
 }
 
-func parsePtah(data []byte, filename, envName string, source ptahConfigSource) (Config, error) {
+func parsePtah(data []byte, filename, envName string, source ptahConfigSource, allowUnmatchedEnv bool) (Config, error) {
 	if filename == "" {
 		filename = PtahFileName
 	}
@@ -181,7 +195,7 @@ func parsePtah(data []byte, filename, envName string, source ptahConfigSource) (
 	if err := refuseLaterDocuments(decoder, filename, source); err != nil {
 		return Config{}, err
 	}
-	cfg, err := selectPtahEnv(doc, filename, envName)
+	cfg, err := selectPtahEnv(doc, filename, envName, allowUnmatchedEnv)
 	if err != nil {
 		return Config{}, err
 	}
@@ -245,7 +259,7 @@ func documentSettings(document *yaml.Node) (int, bool) {
 // empty envName selects no env, however many the document declares: an env's
 // values apply only to a run that names it, so a lone env is not taken for the
 // project default.
-func selectPtahEnv(doc yamlDocument, filename, envName string) (Config, error) {
+func selectPtahEnv(doc yamlDocument, filename, envName string, allowUnmatchedEnv bool) (Config, error) {
 	base, err := doc.yamlSettings.projectConfig()
 	if err != nil {
 		return Config{}, err
@@ -256,6 +270,9 @@ func selectPtahEnv(doc yamlDocument, filename, envName string) (Config, error) {
 	}
 	env, ok := doc.Env[envName]
 	if !ok {
+		if allowUnmatchedEnv {
+			return base, nil
+		}
 		return Config{}, fmt.Errorf("ptah env %q not found", envName)
 	}
 	selected, err := env.projectConfig()

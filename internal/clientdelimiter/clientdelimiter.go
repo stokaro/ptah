@@ -29,20 +29,22 @@ const (
 // A directive is alone on its line; surrounding whitespace is ignored. Both
 // spellings are matched case-insensitively and need whitespace between the
 // keyword and the delimiter. The delimiter may be wrapped in single or double
-// quotes, which are stripped, and the escapes \n, \r and \t are expanded. A
-// line naming no delimiter is not a directive.
+// quotes, which are stripped, and the escapes \n, \r and \t are expanded.
+// The MySQL client takes the first argument and ignores trailing text. The
+// Atlas form takes the rest of the line. A line naming no delimiter is not
+// a directive.
 func Parse(line string) (delimiter string, form Form, ok bool) {
-	if delimiter, ok := parseAfter(line, "DELIMITER"); ok {
+	if delimiter, ok := parseAfter(line, "DELIMITER", Client); ok {
 		return delimiter, Client, true
 	}
-	if delimiter, ok := parseAfter(line, "-- atlas:delimiter"); ok {
+	if delimiter, ok := parseAfter(line, "-- atlas:delimiter", Atlas); ok {
 		return delimiter, Atlas, true
 	}
 	return "", 0, false
 }
 
 // parseAfter reads the delimiter that follows keyword at the start of line.
-func parseAfter(line, keyword string) (string, bool) {
+func parseAfter(line, keyword string, form Form) (string, bool) {
 	trimmed := strings.TrimSpace(line)
 	if len(trimmed) < len(keyword) || !strings.EqualFold(trimmed[:len(keyword)], keyword) {
 		return "", false
@@ -55,9 +57,26 @@ func parseAfter(line, keyword string) (string, bool) {
 	if delimiter == "" {
 		return "", false
 	}
+	if form == Client {
+		delimiter = clientArgument(delimiter)
+	}
 	delimiter = stripQuotes(delimiter)
 	delimiter = strings.NewReplacer(`\n`, "\n", `\r`, "\r", `\t`, "\t").Replace(delimiter)
 	return delimiter, true
+}
+
+// clientArgument keeps a quoted argument whole, even if it contains space.
+func clientArgument(text string) string {
+	if text[0] == '\'' || text[0] == '"' {
+		if end := strings.IndexByte(text[1:], text[0]); end >= 0 {
+			return text[:end+2]
+		}
+		return text
+	}
+	if end := strings.IndexAny(text, " \t\r\n"); end >= 0 {
+		return text[:end]
+	}
+	return text
 }
 
 func isBoundary(ch byte) bool {

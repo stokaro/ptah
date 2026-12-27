@@ -425,6 +425,7 @@ func reverseConstraintRemovals(
 	diff *difftypes.SchemaDiff,
 	schema *schemamodel.Database,
 	semantics identifier.Semantics,
+	dialect string,
 ) difftypes.ConstraintRemovals {
 	if schema == nil {
 		return nil
@@ -448,17 +449,26 @@ func reverseConstraintRemovals(
 	var infos difftypes.ConstraintRemovals
 	seen := make(map[tableMemberKey]struct{})
 	handled := make(map[string]struct{})
+	rebuild := constraintsChangeByRebuild(dialect)
 	for _, add := range diff.ConstraintsAdded {
 		if add.TableName == "" {
 			continue
 		}
-		infos = appendConstraintRemovalInfo(infos, seen, generatedNameRemoval(add, diff.ConstraintsRemoved, difftypes.ConstraintRemovalInfo{
+		removal := generatedNameRemoval(add, diff.ConstraintsRemoved, difftypes.ConstraintRemovalInfo{
 			Name: add.Name, TableName: add.TableName, Type: add.Type, Columns: slices.Clone(add.Columns),
 			// Carried, not re-derived: this record IS the forward addition,
 			// turned around. Deriving it again would be a second answer to a
 			// question the comparator already answered.
 			Identity: add.Identity,
-		}))
+		})
+		if add.Name == "" && rebuild {
+			// The rollback rebuilds this table using its prior declaration.
+			// Retain the transition even when there is no name to look up.
+			removal.CheckExpression = add.CheckExpression
+			infos = append(infos, removal)
+		} else {
+			infos = appendConstraintRemovalInfo(infos, seen, removal)
+		}
 		handled[add.Name] = struct{}{}
 	}
 	infos = appendAddedTableForeignKeyRemovals(infos, seen, diff.TablesAdded, schema)

@@ -82,9 +82,9 @@ func TestParseCreateTrigger_PostgresEventForms_HappyPath(t *testing.T) {
 			want: parsedTrigger{Event: "DELETE", ForEach: "STATEMENT", Function: "f"},
 		},
 		{
-			name: "no for clause is a row trigger",
+			name: "no for clause is a statement trigger",
 			sql:  `CREATE TRIGGER t AFTER DELETE ON x EXECUTE FUNCTION f();`,
-			want: parsedTrigger{Event: "DELETE", ForEach: "ROW", Function: "f"},
+			want: parsedTrigger{Event: "DELETE", ForEach: "STATEMENT", Function: "f"},
 		},
 		{
 			name: "when",

@@ -448,11 +448,16 @@ refuse:
 - `DROP NOT NULL` or `DROP COLUMN` on a primary key column;
 - a missing column or constraint, or a name already held.
 
-Dropping or renaming a column that an index, a constraint, an expression or
-another table's foreign key still names is refused too, naming that object.
-PostgreSQL drops or follows the object with the column, but the schema file
-keeps its text. Drop the object first, or declare the column under its final
-name.
+Dropping or renaming a column that an index, a constraint, a partition key,
+a view, a policy, a trigger or another table's foreign key still names can
+be refused with the name of the dependent object. Drop the object first or
+declare the column under its final name. Column grants follow the column
+through a rename and end when the column is dropped. A rename also keeps the
+generated name of the column's own unique key on PostgreSQL, MySQL and MariaDB.
+
+Line comments between index key parts, routine parameters and routine header
+clauses are ignored when the statement is rendered. Comments inside a stored
+routine body stay part of the body.
 
 ## Declare view options
 
@@ -1118,11 +1123,10 @@ On PostgreSQL, CockroachDB, YugabyteDB, SQL Server and ClickHouse a block
 comment may hold another, as `/* a /* b */ c */`, and reads as one comment to
 its own `*/`, as the server reads it. The same holds for a migration body, which
 `migrations up` splits into statements by these rules. The other dialects end a
-comment at the first `*/`. A file that ends inside a block comment on one of
-these dialects is refused, as a schema file and as a migration body, with the
-line where the open comment begins: a `/*` inside a comment, such as the glob
-in `/* logs/*.csv */`, needs a `*/` of its own, so every statement after it
-would be comment text.
+comment at the first `*/`. Ptah refuses a schema file or migration body that
+ends inside a block comment and reports where the open comment begins. Where
+comments nest, a `/*` inside a comment, such as the glob in `/* logs/*.csv */`,
+needs a `*/` of its own.
 
 **A version-guarded span is stepped over, except where it holds a key's
 options, a database's defaults, a trigger, a view or a `SET`.** `mysqldump` writes
@@ -1142,8 +1146,11 @@ a view after a stand-in view and a `DROP VIEW`:
 /*!50001 VIEW `v` AS select `t`.`id` AS `id` from `t` */;
 ```
 
-Such a statement is read as the server runs it, so the stand-in is dropped
-and the view after it stays. The `DEFINER` of a trigger or a view is not kept,
+Ptah reads these guards together and follows quoted account names even when
+they contain spaces. Inside a guard, a comment or a quoted value in the
+trigger body can contain `*/`. An unresolved guarded definition reports its
+object and position. The stand-in is dropped and the view after it stays.
+The `DEFINER` of a trigger or a view is not kept,
 as it is not for a routine: a plan creates the object as the account that runs
 it. `ALGORITHM=UNDEFINED` lets the server choose, as a view without the clause
 does; another algorithm is refused, since the schema keeps none. A guard of
@@ -1306,6 +1313,10 @@ index per table. MySQL, MariaDB and SQL Server hold one routine per name, so a
 `CREATE OR REPLACE` or `CREATE OR ALTER` replaces the routine of its name,
 whatever arguments either takes. MariaDB drops a routine's comment on `OR
 REPLACE`, so only the replacement's comment stays there.
+MariaDB routine names compare without case. MariaDB trigger names follow
+the connected server's `lower_case_table_names`. Oracle replacement follows
+the stored name, including the case of quoted names. SQL Server replacement
+uses the default case-insensitive lookup for declared objects.
 
 The other engines cut no long names, but they refuse a second object under a
 name the tables of the schema share with other kinds of object. The reader

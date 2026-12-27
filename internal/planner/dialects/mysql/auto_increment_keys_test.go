@@ -466,10 +466,7 @@ func TestAUniqueKeyOfAnAutoIncrementColumn_HappyPath(t *testing.T) {
 				ConstraintsAdded:   difftypes.ConstraintAdditions{primaryKeyOver("v")},
 			},
 			want: []string{
-				"ALTER TABLE `t` MODIFY COLUMN `id` int NOT NULL;",
-				"ALTER TABLE `t` DROP PRIMARY KEY;",
-				"ALTER TABLE `t` MODIFY COLUMN `id` int NOT NULL;",
-				"ALTER TABLE `t` ADD PRIMARY KEY (`v`);",
+				"ALTER TABLE `t` DROP PRIMARY KEY, MODIFY COLUMN `id` int NOT NULL, ADD PRIMARY KEY (`v`);",
 				"ALTER TABLE `t` DROP INDEX `sq`;",
 			},
 		},
@@ -503,10 +500,7 @@ func TestAUniqueKeyOfAnAutoIncrementColumn_HappyPath(t *testing.T) {
 				ConstraintsAdded:   difftypes.ConstraintAdditions{primaryKeyOver("v")},
 			},
 			want: []string{
-				"ALTER TABLE `t` MODIFY COLUMN `id` int NOT NULL;",
-				"ALTER TABLE `t` DROP PRIMARY KEY;",
-				"ALTER TABLE `t` MODIFY COLUMN `id` int NOT NULL;",
-				"ALTER TABLE `t` ADD PRIMARY KEY (`v`);",
+				"ALTER TABLE `t` DROP PRIMARY KEY, MODIFY COLUMN `id` int NOT NULL, ADD PRIMARY KEY (`v`);",
 				"DROP INDEX `t_id` ON `t`;",
 			},
 		},
