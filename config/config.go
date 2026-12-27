@@ -30,6 +30,10 @@ type CompareOptions struct {
 	// DESCRIPTION claims, so a removal is withheld and a declaration is still
 	// honored.
 	//
+	// A nil slice keeps the default exclusion of plpgsql. Use a non-nil
+	// empty slice or call [WithIgnoredExtensions] without arguments to
+	// manage every extension, including plpgsql.
+	//
 	// Common extensions to ignore include:
 	// - plpgsql: Default procedural language, usually pre-installed
 	// - adminpack: Administrative functions, often pre-installed
@@ -521,14 +525,15 @@ func DefaultCompareOptions() *CompareOptions {
 }
 
 // WithIgnoredExtensions returns a new CompareOptions with the specified ignored extensions.
-// This completely replaces the default ignored extensions list.
+// This completely replaces the default ignored extensions list. Calling it
+// without arguments explicitly selects management of all extensions.
 //
 // Example:
 //
 //	opts := config.WithIgnoredExtensions("plpgsql", "adminpack", "pg_stat_statements")
 func WithIgnoredExtensions(extensions ...string) *CompareOptions {
 	return &CompareOptions{
-		IgnoredExtensions: extensions,
+		IgnoredExtensions: append([]string{}, extensions...),
 	}
 }
 
@@ -558,8 +563,9 @@ func (c *CompareOptions) Exclusions() []schemaext.Exclusion {
 	if c == nil {
 		return nil
 	}
-	exclusions := make([]schemaext.Exclusion, 0, len(c.IgnoredExtensions))
-	for _, name := range c.IgnoredExtensions {
+	names := c.ignoredExtensions()
+	exclusions := make([]schemaext.Exclusion, 0, len(names))
+	for _, name := range names {
 		exclusions = append(exclusions, schemaext.Exclusion{Kind: coverage.Extension, Name: name})
 	}
 	return exclusions
@@ -577,5 +583,12 @@ func (c *CompareOptions) Exclusions() []schemaext.Exclusion {
 // answer is [CompareOptions.IgnoredExtensions]: neither a removal nor a
 // creation is planned.
 func (c *CompareOptions) IsExtensionIgnored(extensionName string) bool {
-	return slices.Contains(c.IgnoredExtensions, extensionName)
+	return slices.Contains(c.ignoredExtensions(), extensionName)
+}
+
+func (c *CompareOptions) ignoredExtensions() []string {
+	if c.IgnoredExtensions == nil {
+		return DefaultCompareOptions().IgnoredExtensions
+	}
+	return c.IgnoredExtensions
 }

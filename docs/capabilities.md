@@ -521,7 +521,8 @@ supported MariaDB lines (10.6+ through 12.x); the exact measured lines are
 10.11, 11.4, 11.8, and 12.3. `MariaDBLegacy()` is the
 conservative floor `ForServerVersion` assigns to pre-10.2 servers.
 `Postgres18()` covers PostgreSQL 18–19, `Postgres17()` covers 17,
-`Postgres16()` covers 15–16, and `Postgres14()` covers 14. `Postgres13()`
+`Postgres16()` covers 16, `Postgres15()` covers 15, and `Postgres14()` covers 14.
+`Postgres13()`
 has neither `CREATE OR REPLACE TRIGGER` nor `SPGIST` indexes with `INCLUDE`
 columns. `Postgres12()` also disables `ALTER COLUMN DROP EXPRESSION`.
 

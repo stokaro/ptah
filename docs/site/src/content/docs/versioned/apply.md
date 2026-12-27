@@ -68,6 +68,11 @@ Expected output on standard output:
 
 ## Preview with a dry run
 
+For a PostgreSQL dump with table data, use `pg_dump --inserts`.
+`ptah migrations up` and `ptah-compat migrate apply` refuse
+`COPY ... FROM STDIN` before running the migration. That command needs a
+client to stream the rows over the connection.
+
 On a fresh target, `--dry-run` prints every statement that would execute,
 without touching the database:
 

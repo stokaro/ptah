@@ -1,6 +1,7 @@
 package pgtable
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -40,6 +41,7 @@ func (PersistenceService) PlanFeatures(ctx context.Context, request featureplan.
 		result.Changes = append(result.Changes, featureplan.ChangePlan{Subject: record.Subject, Kind: PersistenceChangeKind,
 			Strategy: "change table persistence in place", Steps: []plangraph.StepID{contribution.Steps[0].ID}})
 	}
+	orderPersistence(request, result.Contributions)
 	if len(request.ParentKinds) == 0 {
 		return completedPersistence(ctx, result)
 	}
@@ -57,6 +59,43 @@ func (PersistenceService) PlanFeatures(ctx context.Context, request featureplan.
 		result.Parents = append(result.Parents, featureplan.ParentPlan{Subject: table.Subject, Kind: PersistenceKind, Action: table.Action, Strategy: strategy})
 	}
 	return completedPersistence(ctx, result)
+}
+
+// A logged table cannot reference an unlogged table. Change the child
+// first when removing logging, and the parent first when restoring it.
+// The graph scheduler reports cycles with the table names in each step.
+func orderPersistence(request featureplan.Request, changes []plangraph.Contribution[featureplan.Operation]) {
+	if len(changes) < 2 {
+		return
+	}
+	tables := make(map[objectidentity.Key]int, len(changes))
+	for i, change := range changes {
+		tables[change.Steps[0].Payload.Parent.Key()] = i
+	}
+	names := objectidentity.NewBuilder(request.Identifiers)
+	for _, table := range request.Tables {
+		i, changed := tables[table.Subject.Key()]
+		if !changed {
+			continue
+		}
+		child := changes[i].Steps[0]
+		for _, fk := range table.Current.Constraints {
+			if fk.ForeignTable == nil {
+				continue
+			}
+			schema := cmp.Or(fk.ForeignSchema, table.Current.Table.Schema)
+			j, linked := tables[names.TablePartsVerbatim(schema, *fk.ForeignTable).Key()]
+			if !linked || i == j {
+				continue
+			}
+			parent := changes[j].Steps[0]
+			before, after := parent.ID, child.ID
+			if persistenceDesiredUnlogged(child.Payload.Payload.(*AlterPersistence).Change.After) {
+				before, after = child.ID, parent.ID
+			}
+			changes[i].Dependencies = append(changes[i].Dependencies, plangraph.Dependency{Before: before, After: after})
+		}
+	}
 }
 
 func planPersistence(request featureplan.Request, record schemaext.ChangeRecord, index int) (plangraph.Contribution[featureplan.Operation], error) {

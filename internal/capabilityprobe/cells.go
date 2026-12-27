@@ -293,7 +293,7 @@ func (c Cell) String() string {
 var Cells = []Cell{
 	// PostgreSQL: five supported majors (postgresql.org/support/versioning,
 	// read 2026-08-09 — 18.4, 17.10, 16.14, 15.18, 14.23; the project does not
-	// use the term LTS). Postgres16's own doc covers 15 and 16; 14 has its own
+	// use the term LTS). The 15 and 16 membership grammars differ. 14 has its own
 	// preset because UNIQUE ... NULLS [NOT] DISTINCT arrived in 15.
 	//
 	// Re-read 2026-11-20: 19 was released on 2026-11-19, the Supported column
@@ -329,7 +329,7 @@ var Cells = []Cell{
 	},
 	{
 		Dialect: platform.Postgres, Line: "15",
-		Preset: capability.Postgres16, PresetName: "Postgres16",
+		Preset: capability.Postgres15, PresetName: "Postgres15",
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "postgres:15",
 	},
 	{

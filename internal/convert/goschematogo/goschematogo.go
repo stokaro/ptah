@@ -1005,24 +1005,14 @@ func constraintAnnotation(constraint schemamodel.Constraint, owned []attr) strin
 // A procedure returns nothing, so the returns attribute is left to the function
 // arm rather than emitted and ignored.
 func functionAnnotation(function schemamodel.Function, owned ...attr) string {
+	directive := "ptah:schema:function"
 	if function.IsProcedure() {
-		return annotation("ptah:schema:procedure",
-			attr{name: "name", value: function.Name, set: true},
-			attr{name: "params", value: function.Parameters, set: function.Parameters != ""},
-			attr{name: "language", value: function.Language, set: function.Language != ""},
-			attr{name: "security", value: function.Security, set: function.Security != ""},
-			attr{name: "volatility", value: function.Volatility, set: function.Volatility != ""},
-			attr{name: "data_access", value: function.DataAccess, set: function.DataAccess != ""},
-			sqlModeAttr(function.SQLMode),
-			attr{name: "body", value: function.Body, set: true},
-			attr{name: "comment", value: function.Comment, set: function.Comment != ""},
-			dialectsAttr(function.Dialects),
-		)
+		directive = "ptah:schema:procedure"
 	}
-	return annotation("ptah:schema:function", append([]attr{
+	return annotation(directive, append([]attr{
 		{name: "name", value: function.Name, set: true},
 		{name: "params", value: function.Parameters, set: function.Parameters != ""},
-		{name: "returns", value: function.Returns, set: function.Returns != ""},
+		{name: "returns", value: function.Returns, set: !function.IsProcedure() && function.Returns != ""},
 		{name: "language", value: function.Language, set: function.Language != ""},
 		{name: "security", value: function.Security, set: function.Security != ""},
 		{name: "volatility", value: function.Volatility, set: function.Volatility != ""},

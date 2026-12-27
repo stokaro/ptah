@@ -628,6 +628,7 @@ var directives = []Directive{
 			attr("data_access", "SQL data access on MySQL and MariaDB: NO SQL, CONTAINS SQL, READS SQL DATA or MODIFIES SQL DATA. Omitted means the one the volatility implies.", valueString, false, false),
 			attr("sql_mode", "The sql_mode the procedure runs with on MySQL and MariaDB, which create it under that mode. "+
 				"Omitted leaves the mode the server holds; an empty value is the mode that names no mode.", valueString, false, false),
+			attr("settings", "Routine configuration settings, `name=value`, separated by `;`; pin `search_path` on a DEFINER routine.", valueString, false, false),
 			attr("body", "Procedure body SQL.", valueSQL, false, false),
 			attr("comment", "Procedure comment.", valueString, false, false),
 			dialectsAttr(),

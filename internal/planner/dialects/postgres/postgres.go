@@ -988,7 +988,7 @@ func (p *Planner) modifyExistingTableColumns(
 					PreviousIdentity:      columnchange.PreviousIdentity(colDiff),
 					SeedsSequence:         serialSequencePath(tableDiff.TableName, colDiff),
 					SharesSeededSequence:  seeded.shared(tableDiff.TableName, colDiff),
-					DropsSequence:         sequenceGivingWayToIdentity(tableDiff.TableName, colDiff, removedSequences),
+					DropsSequence:         sequenceGivingWayToIdentity(tableDiff.TableName, colDiff, removedSequences, seeded.semantics.DefaultSchema),
 					Changed:               changed,
 					HasChanged:            true,
 					NotNullConstraintName: p.addedNotNullName(colDiff),
@@ -1036,17 +1036,19 @@ func ownedSequenceTypeChange(table string, colDiff difftypes.ColumnDiff) (change
 // gives the column an identity, and is empty otherwise. Left until the removals, it
 // holds the name the identity's sequence takes, and pg_get_serial_sequence answers
 // with it rather than with the one that fills the column.
-func sequenceGivingWayToIdentity(table string, colDiff difftypes.ColumnDiff, removed []schemamodel.Sequence) string {
+func sequenceGivingWayToIdentity(table string, colDiff difftypes.ColumnDiff, removed []schemamodel.Sequence, defaultSchema string) string {
 	if _, changed := colDiff.Changes["identity"]; !changed || colDiff.Desired.IdentityGeneration == "" {
 		return ""
 	}
-	bare := table
-	if ref, ok := tableref.Parse(table); ok {
-		bare = ref.Name
+	ref, ok := tableref.Parse(table)
+	if !ok {
+		return ""
 	}
 	for _, sequence := range removed {
 		owner, ok := tableref.ParseColumn(sequence.OwnedBy)
-		if ok && owner.Table == bare && owner.Column == colDiff.ColumnName {
+		// The catalog omits the owner schema when the sequence shares it.
+		if ok && owner.Table == ref.Name && owner.Column == colDiff.ColumnName &&
+			cmp.Or(owner.Schema, sequence.Schema, defaultSchema) == cmp.Or(ref.Schema, defaultSchema) {
 			return sequence.QualifiedName()
 		}
 	}
@@ -3098,10 +3100,11 @@ func (p *Planner) alterKeptSequenceOwners(
 // target schema. It runs after table removal so a table that draws a column
 // default from the sequence is gone first.
 func (p *Planner) removeSequences(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
+	defaultSchema := diff.EffectiveIdentifierSemantics(p.targetDialect()).DefaultSchema
 	gone := make(map[string]bool)
 	for _, tableDiff := range diff.TablesModified {
 		for _, colDiff := range tableDiff.ColumnsModified {
-			gone[sequenceGivingWayToIdentity(tableDiff.TableName, colDiff, diff.SequencesRemoved)] = true
+			gone[sequenceGivingWayToIdentity(tableDiff.TableName, colDiff, diff.SequencesRemoved, defaultSchema)] = true
 		}
 	}
 	for _, sequence := range diff.SequencesRemoved {

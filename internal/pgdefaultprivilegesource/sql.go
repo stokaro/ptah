@@ -6,7 +6,6 @@ import (
 
 	"ptah.run/core/coverage"
 	"ptah.run/core/platform"
-	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
 	"ptah.run/feature/pgdefaultprivilege"
@@ -63,9 +62,9 @@ func (privilegeSQL) ParseSQL(ctx context.Context, request sqlext.Request) (sqlex
 }
 
 func sqlDeclaration(known schemaext.Objects, operation *pgdefaultprivilege.Operation) (sqlext.Value, schemaext.Objects, error) {
-	ref, err := pgdefaultprivilege.Ref(operation.Identity, identifier.ForDialect("postgres"))
+	ref, err := declaredRef(operation.Identity)
 	if err != nil {
-		return sqlext.Value{}, schemaext.Objects{}, err
+		return sqlext.Value{Statement: operation, UnmodeledReason: err.Error()}, known, nil
 	}
 	object, found, err := known.Get(ref)
 	if err != nil {

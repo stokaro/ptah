@@ -22,9 +22,14 @@ const (
 // routineSession connects to a SQL Server that records what it is sent.
 func routineSession(c *qt.C) (*dbschema.DatabaseConnection, *metadataSession) {
 	c.Helper()
-	session := &metadataSession{dialect: "sqlserver"}
+	return bodySession(c, "sqlserver")
+}
+
+func bodySession(c *qt.C, dialect string) (*dbschema.DatabaseConnection, *metadataSession) {
+	c.Helper()
+	session := &metadataSession{dialect: dialect}
 	ctx, err := dbschema.WithNativeConnections(c.Context(), map[string]dbschema.NativeRegistration{
-		"routines": {Target: "sqlserver", Connector: session},
+		"routines": {Target: dialect, Connector: session},
 	})
 	c.Assert(err, qt.IsNil)
 	conn, err := dbschema.ConnectToDatabase(ctx, "routines://database")
@@ -203,4 +208,31 @@ func TestRepeatableUp_BodyMisread_FailurePath(t *testing.T) {
 			c.Assert(owner.record.claims, qt.Equals, 0)
 		})
 	}
+}
+
+func TestMigrateUp_PostgresRefusesCopyFromStdinBeforeExecution(t *testing.T) {
+	c := qt.New(t)
+	conn, session := bodySession(c, "postgres")
+	mig, err := migrator.NewFSMigrator(conn, routineFiles(map[string]string{
+		"0000000001_dump.up.sql":   "CREATE TABLE t(id int);\n-- rows\ncopy public.t (id) from /* input */ stdin;\n1\n2\n\\.\n",
+		"0000000001_dump.down.sql": "DROP TABLE t;\n",
+	}))
+	c.Assert(err, qt.IsNil)
+	err = mig.WithoutMigrationLock().WithTransactionMode(migrator.MigrationTxModeNone).MigrateUp(c.Context())
+	c.Assert(err, qt.ErrorMatches, "(?s).*0000000001_dump[.]up[.]sql.*statement 2.*COPY.*FROM STDIN.*pg_dump --inserts.*")
+	c.Assert(session.statements, qt.Equals, 0)
+	c.Assert(session.history, qt.HasLen, 0)
+}
+
+func TestMigrateUp_PostgresCopyOtherSources(t *testing.T) {
+	c := qt.New(t)
+	conn, session := bodySession(c, "postgres")
+	mig, err := migrator.NewFSMigrator(conn, routineFiles(map[string]string{
+		"0000000001_copy.up.sql":   "SELECT 'COPY t FROM STDIN'; COPY t FROM 'stdin'; COPY (SELECT * FROM stdin) TO '/tmp/output';",
+		"0000000001_copy.down.sql": "SELECT 1;",
+	}))
+	c.Assert(err, qt.IsNil)
+	err = mig.WithoutMigrationLock().WithTransactionMode(migrator.MigrationTxModeNone).MigrateUp(c.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(session.statements, qt.Equals, 3)
 }

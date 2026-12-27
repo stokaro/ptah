@@ -44,6 +44,10 @@ func TestOnlineMode_PostgresProvesTheMeasuredSet(t *testing.T) {
 	}{
 		{name: "concurrent index build", sql: "CREATE INDEX CONCURRENTLY idx ON users (email);"},
 		{name: "concurrent index drop", sql: "DROP INDEX CONCURRENTLY idx;"},
+		{name: "optional column keyword", sql: "ALTER TABLE users ADD nickname text;"},
+		{name: "alter without column keyword", sql: "ALTER TABLE users ALTER tier SET DEFAULT 1;"},
+		{name: "two validations", sql: "ALTER TABLE users VALIDATE CONSTRAINT a, VALIDATE CONSTRAINT b;"},
+		{name: "foreign key alone", sql: "CREATE TABLE child (id int REFERENCES parent (id));"},
 		{name: "plain column addition", sql: "ALTER TABLE users ADD COLUMN nickname text;"},
 		{name: "column addition with a default", sql: "ALTER TABLE users ADD COLUMN tier text DEFAULT 'free';"},
 		{name: "column drop", sql: "ALTER TABLE users DROP COLUMN nickname;"},
@@ -75,6 +79,14 @@ func TestOnlineMode_PostgresReportsEverythingElse(t *testing.T) {
 		{name: "blocking index build", sql: "CREATE INDEX idx ON users (email);"},
 		{name: "blocking index drop", sql: "DROP INDEX idx;"},
 		{name: "not null added", sql: "ALTER TABLE users ALTER COLUMN tier SET NOT NULL;"},
+		{name: "partition", sql: "CREATE TABLE part PARTITION OF users FOR VALUES FROM (1) TO (10);"},
+		{name: "mixed validation", sql: "ALTER TABLE users DROP COLUMN b, VALIDATE CONSTRAINT c;"},
+		{name: "validation first", sql: "ALTER TABLE users VALIDATE CONSTRAINT c, ADD CHECK (id > 0) NOT VALID;"},
+		{name: "serial", sql: "ALTER TABLE users ADD COLUMN n serial;"},
+		{name: "small serial", sql: "ALTER TABLE users ADD n smallserial;"},
+		{name: "big serial", sql: "ALTER TABLE users ADD COLUMN IF NOT EXISTS n bigserial;"},
+		{name: "type without column keyword", sql: "ALTER TABLE users ALTER id TYPE bigint, DROP COLUMN b;"},
+		{name: "unknown clause", sql: "ALTER TABLE users DROP COLUMN b, CLUSTER ON i;"},
 		{name: "type change", sql: "ALTER TABLE users ALTER COLUMN id TYPE bigint;"},
 		{name: "constraint added with its scan", sql: "ALTER TABLE users ADD CONSTRAINT ck CHECK (id > 0);"},
 		{name: "primary key added", sql: "ALTER TABLE users ADD CONSTRAINT pk PRIMARY KEY (id) NOT VALID;"},
@@ -401,4 +413,10 @@ func TestOnlineMode_StandaloneLintHonorsTheSameSelection(t *testing.T) {
 	c.Assert(slices.ContainsFunc(report.Findings, func(finding lint.Finding) bool {
 		return finding.Rule == "online/unproven"
 	}), qt.IsTrue, qt.Commentf("findings: %v", rulesOf(report.Findings)))
+}
+
+func TestOnlineMode_PostgresForeignKeyLockAcrossValidation(t *testing.T) {
+	c := qt.New(t)
+	const sql = "CREATE TABLE child (id int REFERENCES parent (id));\nALTER TABLE users VALIDATE CONSTRAINT c;"
+	c.Assert(onlineRuleCodes(c, "postgres", sql), qt.DeepEquals, []string{"online/lock-held-across-scan"})
 }

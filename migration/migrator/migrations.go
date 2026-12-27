@@ -1424,7 +1424,7 @@ func refuseSQL(conn *dbschema.DatabaseConnection, sql string) error {
 	if err := grammar.refuse(body); err != nil {
 		return err
 	}
-	return grammar.refuseAmbiguousRoutine(body)
+	return grammar.refuseIncompleteScript(body)
 }
 
 // executeSQLStatements splits SQL into individual statements and executes them

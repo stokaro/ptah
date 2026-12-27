@@ -32,6 +32,7 @@ func TestStoredQuotedNot_PresetValues(t *testing.T) {
 		"Postgres12":     true,
 		"Postgres13":     true,
 		"Postgres14":     true,
+		"Postgres15":     true,
 		"Postgres16":     true,
 		"Postgres17":     true,
 		"Postgres18":     true,

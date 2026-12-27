@@ -8,6 +8,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/featureplan"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemacapture"
@@ -102,4 +103,24 @@ func TestPersistencePlanning_RefusesUnloggedPartitionedTable(t *testing.T) {
 	c.Assert(result.Err(request), qt.ErrorMatches, `.*: PostgreSQL partitioned table app\.cache cannot be UNLOGGED`)
 	c.Assert(result.Contributions, qt.HasLen, 0)
 	c.Assert(result.Parents, qt.HasLen, 0)
+}
+
+func TestPersistencePlanning_RefusesForeignKeyCycleByName(t *testing.T) {
+	c := qt.New(t)
+	request := persistencePlan()
+	peer := request.Tables[0].Clone()
+	peer.Subject = objectidentity.NewBuilder(request.Identifiers).TableParts("app", "peer")
+	peer.Current.Table.Name = "peer"
+	peer.Desired.Table.Name = "peer"
+	peer.Current.Constraints = []catalog.Constraint{{Type: "FOREIGN KEY", ForeignTable: new("cache")}}
+	request.Tables[0].Current.Constraints = []catalog.Constraint{{Type: "FOREIGN KEY", ForeignTable: new("peer")}}
+	request.Tables = append(request.Tables, peer)
+	request.Changes = append(request.Changes, schemaext.ChangeRecord{Subject: peer.Subject, Value: request.Changes[0].Value})
+	result, err := (pgtable.PersistenceService{}).PlanFeatures(t.Context(), request)
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Err(request), qt.IsNil)
+	plan, err := plangraph.Schedule(t.Context(), result.Contributions...)
+	c.Assert(err, qt.ErrorIs, plangraph.ErrCycle)
+	c.Assert(err, qt.ErrorMatches, "(?s).*cache.*peer.*")
+	c.Assert(plan.Steps, qt.HasLen, 0)
 }

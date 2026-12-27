@@ -46,7 +46,7 @@ func CompareOptionsIgnoringExtensions(
 	if base != nil {
 		clone := *base
 		opts = &clone
-		if len(base.IgnoredExtensions) == 0 {
+		if base.IgnoredExtensions == nil {
 			opts.IgnoredExtensions = config.DefaultCompareOptions().IgnoredExtensions
 		}
 	}

@@ -318,7 +318,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 			"MariaDB it does not ask the server to apply it without blocking writes, so the server was never given the chance to refuse",
 	},
 	"online/lock-held-across-scan": {
-		Summary: "a statement validates a constraint behind a lock an earlier statement in the same transaction took, so the scan runs with readers and writers waiting",
+		Summary: "a statement validates a constraint behind a lock an earlier statement in the same transaction took, so the scan can block writes",
 	},
 	"destructive/truncate-table": {
 		Summary: "TRUNCATE deletes every row in the table",
@@ -435,7 +435,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary: "adding an identity column can rewrite existing rows",
 	},
 	"security/definer-without-search-path": {
-		Summary: "a SECURITY DEFINER routine that does not pin search_path resolves unqualified names through the caller's",
+		Summary: "a statement sets SECURITY DEFINER without SET search_path. An existing routine may already pin it",
 	},
 	"naming/identifier-too-long": {
 		Summary:    "a name longer than the 63 bytes PostgreSQL keeps, which the server cuts with a notice and stores under its first bytes",

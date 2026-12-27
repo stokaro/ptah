@@ -68,37 +68,37 @@ func postgresHeldLockFindings(file *lintkit.File) []lintext.Violation {
 	var findings []lintext.Violation
 	locked := false
 	for index, stmt := range file.Statements {
-		switch {
-		case postgresStatementValidatesAConstraint(stmt.Words):
-			if !locked {
-				continue
+		if lintkit.IsAlterTable(stmt.Words) {
+			scans, blocks := postgresAlterLocks(stmt.Words)
+			if locked && scans {
+				findings = append(findings, lintext.Violation{
+					Statement: index,
+					Message: "an earlier statement in this migration took a lock that blocks writes. " +
+						"PostgreSQL holds it until commit, including during this validation scan. " +
+						"Run the validation in a separate transaction or use no_transaction",
+				})
 			}
-			findings = append(findings, lintext.Violation{Statement: index, Message: "an earlier statement in this migration took an ACCESS EXCLUSIVE lock, and " +
-				"PostgreSQL holds it until the transaction commits, so this validation scans the " +
-				"table with every reader and writer waiting; put the constraint and its validation " +
-				"in a migration of their own marked no_transaction"})
-		case postgresStatementTakesAccessExclusive(stmt.Words):
+			locked = locked || blocks
+		}
+		// A foreign key takes SHARE ROW EXCLUSIVE on the referenced table.
+		if lintkit.CreatedTableRef(stmt.Words) != "" && slices.Contains(stmt.Words, "REFERENCES") {
 			locked = true
 		}
 	}
 	return findings
 }
 
-// postgresStatementValidatesAConstraint reports the one allowlisted statement
-// that scans the table.
-func postgresStatementValidatesAConstraint(words []string) bool {
-	return lintkit.IsAlterTable(words) && lintkit.HasWordSeq(words, "VALIDATE", "CONSTRAINT")
-}
-
-// postgresStatementTakesAccessExclusive reports a statement that takes the
-// lock PostgreSQL keeps to commit.
-//
-// Every ALTER TABLE takes it, including the catalog-only forms this mode
-// proves: what makes them online is that they hold it for an instant, which
-// stops being true once something long-running follows them in the same
-// transaction.
-func postgresStatementTakesAccessExclusive(words []string) bool {
-	return lintkit.IsAlterTable(words) && !postgresStatementValidatesAConstraint(words)
+// postgresAlterLocks classifies the entire statement. PostgreSQL takes the
+// strongest lock any clause needs before it runs a validation scan.
+func postgresAlterLocks(words []string) (scans, blocks bool) {
+	for _, i := range lintkit.ClauseStarts(words) {
+		if lintkit.HasWordPrefix(words[i:], "VALIDATE", "CONSTRAINT") {
+			scans = true
+		} else {
+			blocks = true
+		}
+	}
+	return scans, blocks
 }
 
 // postgresStatementIsOnline reports whether the statement belongs to the set
@@ -118,8 +118,11 @@ func postgresStatementIsOnline(words []string) bool {
 		return slices.Contains(words, "CONCURRENTLY")
 	case lintkit.IsAlterTable(words):
 		return postgresAlterIsOnline(words)
-	case lintkit.HasWordPrefix(words, "CREATE", "TABLE"),
-		lintkit.HasWordPrefix(words, "CREATE", "SCHEMA"),
+	case lintkit.HasWordPrefix(words, "CREATE", "TABLE"):
+		// Attaching a partition can scan the default partition under
+		// ACCESS EXCLUSIVE. A plain foreign key only locks briefly.
+		return !lintkit.HasWordSeq(words, "PARTITION", "OF")
+	case lintkit.HasWordPrefix(words, "CREATE", "SCHEMA"),
 		lintkit.HasWordPrefix(words, "CREATE", "TYPE"),
 		lintkit.HasWordPrefix(words, "COMMENT", "ON"):
 		// Nothing that exists is locked: the object is new, or the change is a
@@ -130,86 +133,46 @@ func postgresStatementIsOnline(words []string) bool {
 	}
 }
 
-// postgresAlterIsOnline decides one ALTER TABLE by the clause it carries.
-//
-// A statement carrying more than one recognized clause is online only when
-// every one of them is, which is why this reads the whole word sequence rather
-// than stopping at the first match.
 func postgresAlterIsOnline(words []string) bool {
-	clauses := postgresAlterClauses(words)
-	if len(clauses) == 0 {
+	if scans, blocks := postgresAlterLocks(words); scans {
+		return !blocks
+	}
+	for _, i := range lintkit.ClauseStarts(words) {
+		if !postgresCatalogClause(words[i:lintkit.ClauseEnd(words, i)]) {
+			return false
+		}
+	}
+	return true
+}
+
+// postgresCatalogClause accepts only known catalog edits. Anchor each test
+// at the clause head so a keyword in a default cannot prove another clause.
+func postgresCatalogClause(clause []string) bool {
+	if len(clause) < 2 {
 		return false
 	}
-	return !slices.Contains(clauses, false)
-}
-
-// postgresAlterClauses answers for each recognized clause of an ALTER TABLE,
-// and returns nothing when the statement carries a clause it cannot name --
-// which is the unrecognized case, reported rather than assumed safe.
-func postgresAlterClauses(words []string) []bool {
-	var verdicts []bool
-	for index, word := range words {
-		verdict, recognized := postgresAlterClauseAt(words, index, word)
-		if !recognized {
-			continue
-		}
-		verdicts = append(verdicts, verdict)
-	}
-	if len(verdicts) == 0 {
-		return nil
-	}
-	return verdicts
-}
-
-// postgresAlterClauseAt answers for the clause starting at index, if one does.
-//
-// The measurements behind each answer are PostgreSQL's documented lock levels
-// for the form, confirmed on 18.6 for the two that carry the pair this mode
-// generates: ADD CONSTRAINT ... NOT VALID leaves relfilenode unchanged and
-// convalidated false, and VALIDATE CONSTRAINT takes ShareUpdateExclusiveLock.
-func postgresAlterClauseAt(words []string, index int, word string) (online, recognized bool) {
-	switch word {
+	switch clause[0] {
 	case "ADD":
-		return postgresAddClauseIsOnline(words, index), true
+		if lintkit.AddsCheckConstraint(clause) || lintkit.AddsForeignKey(clause) {
+			return postgresConstraintDeclinesItsScan(clause)
+		}
+		start, end, ok := lintkit.AddColumnClause(clause, 0)
+		return ok && start < end && clause[1] != "EXCLUDE" && postgresAddColumnIsCatalogOnly(clause[start:end])
 	case "DROP":
-		// DROP COLUMN and DROP CONSTRAINT are catalog edits; the column's data
-		// is reclaimed later by VACUUM. What they break is deployed code,
-		// which is the BC family's subject and not a lock.
-		return postgresWordAfter(words, index, "COLUMN", "CONSTRAINT", "DEFAULT", "NOT"), true
-	case "SET":
-		// SET DEFAULT is a catalog edit. SET NOT NULL scans the table under
-		// ACCESS EXCLUSIVE, and the form that does not is a three-step
-		// sequence this mode does not yet generate.
-		return postgresWordAfter(words, index, "DEFAULT"), true
-	case "VALIDATE":
-		return postgresWordAfter(words, index, "CONSTRAINT"), true
-	case "ALTER":
-		// ALTER COLUMN ... TYPE rewrites the table. The clause words that
-		// follow decide, so this only recognizes the ones that are answered
-		// elsewhere in this switch.
-		return false, postgresAlterColumnRewrites(words, index)
+		return clause[1] == "COLUMN" || clause[1] == "CONSTRAINT"
 	case "RENAME":
-		// A rename is a catalog edit under ACCESS EXCLUSIVE held for the
-		// statement alone.
-		return true, true
-	default:
-		return false, false
-	}
-}
-
-// postgresAddClauseIsOnline answers for ADD COLUMN and ADD CONSTRAINT.
-func postgresAddClauseIsOnline(words []string, index int) bool {
-	switch {
-	case postgresWordAfter(words, index, "COLUMN"):
-		return postgresAddColumnIsCatalogOnly(words[index:])
-	case postgresWordAfter(words, index, "CONSTRAINT"), postgresWordAfter(words, index, "CHECK"),
-		postgresWordAfter(words, index, "FOREIGN"):
-		// A catalog edit only when the constraint is one whose cost is a scan
-		// AND the statement declines it. A primary key or a unique constraint
-		// builds an index under ACCESS EXCLUSIVE, which NOT VALID says nothing
-		// about -- PostgreSQL refuses the clause there, and a classifier that
-		// read the words alone would call the refused statement online.
-		return postgresConstraintDeclinesItsScan(words[index:lintkit.ClauseEnd(words, index)])
+		return true
+	case "ALTER":
+		rest := clause[1:]
+		if rest[0] == "COLUMN" {
+			rest = rest[1:]
+		}
+		if len(rest) == 0 || !lintkit.IdentLike(rest[0]) {
+			return false
+		}
+		return lintkit.HasWordPrefix(rest[1:], "SET", "DEFAULT") ||
+			lintkit.HasWordPrefix(rest[1:], "DROP", "DEFAULT") ||
+			lintkit.HasWordPrefix(rest[1:], "DROP", "NOT", "NULL")
 	default:
 		return false
 	}
@@ -238,7 +201,7 @@ func postgresConstraintDeclinesItsScan(clause []string) bool {
 //
 // PostgreSQL 11 and newer store a column's default in the catalog and read it
 // for the rows that predate it, so a plain addition with a constant default is
-// free. Three shapes are not, and each rewrites every row under ACCESS
+// free. The following additions can scan or rewrite every row under ACCESS
 // EXCLUSIVE:
 //
 //   - a constraint, which is the constraint's cost rather than the column's;
@@ -249,6 +212,11 @@ func postgresConstraintDeclinesItsScan(clause []string) bool {
 //     carrying one is refused rather than judged: `now()` would be safe and
 //     `random()` would not, and this reads the text.
 func postgresAddColumnIsCatalogOnly(words []string) bool {
+	// Serial types imply a nextval default that runs for each row.
+	switch words[0] {
+	case "SMALLSERIAL", "SERIAL", "BIGSERIAL", "SERIAL2", "SERIAL4", "SERIAL8":
+		return false
+	}
 	if lintkit.HasWordSeq(words, "NOT", "NULL") || lintkit.HasWordSeq(words, "PRIMARY", "KEY") ||
 		slices.Contains(words, "UNIQUE") || slices.Contains(words, "REFERENCES") ||
 		slices.Contains(words, "CHECK") || slices.Contains(words, "GENERATED") {
@@ -267,20 +235,4 @@ func postgresDefaultIsConstant(words []string) bool {
 	// A call is a name followed by an opening parenthesis, which is what
 	// separates `DEFAULT 0` and `DEFAULT 'free'` from `DEFAULT random()`.
 	return !slices.Contains(words[index:], "(")
-}
-
-// postgresAlterColumnRewrites reports whether an ALTER COLUMN clause names a
-// type change, which rewrites the table.
-func postgresAlterColumnRewrites(words []string, index int) bool {
-	return postgresWordAfter(words, index, "COLUMN") && slices.Contains(words[index:], "TYPE")
-}
-
-// postgresWordAfter reports whether any of want follows index, skipping the
-// optional keyword PostgreSQL allows between the two.
-func postgresWordAfter(words []string, index int, want ...string) bool {
-	next := index + 1
-	if next >= len(words) {
-		return false
-	}
-	return slices.Contains(want, words[next])
 }

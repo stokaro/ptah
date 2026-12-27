@@ -3606,7 +3606,7 @@ func buildMariaDB102() Capabilities {
 	return MariaDB1011().With(InstantAddColumnAnyPosition, false)
 }
 
-// Postgres16 is the preset for PostgreSQL 14–16.
+// Postgres16 is the preset for PostgreSQL 16.
 //
 // Object kinds, measured live on PostgreSQL 17: all four create at exit 0
 // (with CREATE NONSENSE VIEW refused at exit 1 as the control), and each is
@@ -3882,27 +3882,22 @@ func buildPostgres18() Capabilities {
 		With(VirtualGeneratedColumns, true)
 }
 
+// Postgres15 is the PostgreSQL 15 preset. A membership supports ADMIN
+// OPTION. The INHERIT and SET options require PostgreSQL 16.
+func Postgres15() Capabilities { return presetPostgres15() }
+
+var presetPostgres15 = sync.OnceValue(func() Capabilities {
+	return Postgres16().With(RoleMembershipInheritSet, false)
+})
+
 // Postgres14 is the preset for the PostgreSQL 14 line.
-//
-// It has everything Postgres16 has except the one clause that arrived after
-// it: PostgreSQL grew UNIQUE ... NULLS [NOT] DISTINCT in 15. CREATE OR REPLACE
-// TRIGGER and SP-GiST INCLUDE columns are the two Postgres13 lacks and 14 has,
-// which is why 14 cannot simply take that preset either.
-//
-// The line existed without a preset of its own until the capability probe
-// measured it: postgres-14 answered `preset says true, server does false` for
-// unique_nulls_distinct_clause, on master, because the ladder sent every major
-// at or above 14 to Postgres16 (stokaro/ptah#2820).
 func Postgres14() Capabilities { return presetPostgres14() }
 
 var presetPostgres14 = sync.OnceValue(buildPostgres14)
 
 // buildPostgres14 builds the [Postgres14] set; the preset builds it once and shares it.
 func buildPostgres14() Capabilities {
-	return Postgres16().
-		// PostgreSQL grew the INHERIT and SET options of a membership in 16.
-		// Measured on 14.25: syntax error at or near "inherit".
-		With(RoleMembershipInheritSet, false).
+	return Postgres15().
 		With(UniqueNullsDistinctClause, false).
 		// PostgreSQL grew the ON DELETE SET NULL (columns) list in 15 as well.
 		// Measured on 14.24: syntax error at or near "(" (stokaro/ptah#3562).
@@ -5708,6 +5703,7 @@ func NamedPresets() []NamedPreset {
 		{"Postgres12", Postgres12()},
 		{"Postgres13", Postgres13()},
 		{"Postgres14", Postgres14()},
+		{"Postgres15", Postgres15()},
 		{"Postgres16", Postgres16()},
 		{"Postgres17", Postgres17()},
 		{"Postgres18", Postgres18()},
