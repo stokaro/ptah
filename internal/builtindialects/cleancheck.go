@@ -1,13 +1,17 @@
 package builtindialects
 
+// SQLiteUserName filters catalog rows by the literal prefix, independent of the
+// connection's case_sensitive_like setting. Both prefixes include the underscore.
+const SQLiteUserName = "lower(substr(name, 1, 7))" + sqliteUserPrefixes
+
+// SQLiteUserTable applies SQLiteUserName to sqlite_schema aliased as m in a pragma join.
+const SQLiteUserTable = "lower(substr(m.name, 1, 7))" + sqliteUserPrefixes
+
+const sqliteUserPrefixes = " NOT IN ('sqlite_', 'libsql_')"
+
 // The catalog queries a clean check lists a dev database's base tables with,
 // on the engines whose URL selects no schema. None binds a parameter.
 const (
-	// sqliteCleanTables reads sqlite_master. The ESCAPE clause matters: in
-	// LIKE, `_` matches any single character, so an unescaped 'sqlite_%'
-	// would also hide a user table named `sqliteXthing` and under-report the
-	// database.
-	//
 	// rowid is the catalog's order, the order the tables were created in,
 	// and the first table in it is the one the pinned binary names when it
 	// refuses a dev database: with `zzz_t` created before `aaa_t` it names
@@ -15,13 +19,12 @@ const (
 	sqliteCleanTables = "\n\t\t\tSELECT name" +
 		"\n\t\t\tFROM sqlite_master" +
 		"\n\t\t\tWHERE type = 'table'" +
-		"\n\t\t\t  AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'" +
+		"\n\t\t\t  AND " + SQLiteUserName +
 		"\n\t\t\tORDER BY rowid"
 	// sqliteSeedTables is the table list a seed's --protected-table fence
 	// reads. SQLite has no information_schema, so without it the fence fails
-	// with "no such table" before it can refuse anything. The ESCAPE clause is
-	// there for the reason sqliteCleanTables gives.
-	sqliteSeedTables = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'"
+	// with "no such table" before it can refuse anything.
+	sqliteSeedTables = "SELECT name FROM sqlite_master WHERE type = 'table' AND " + SQLiteUserName
 	// oracleSeedTables is the same list on Oracle, which has no
 	// information_schema either: without it a fenced seed run fails with
 	// ORA-00942 before it can refuse anything. It reads the session's current

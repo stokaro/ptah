@@ -103,3 +103,21 @@ func TestReader_RecordsAForeignKeysDeferral(t *testing.T) {
 		})
 	}
 }
+
+func TestSQLiteForeignKeysUseStoredNames(t *testing.T) {
+	c := qt.New(t)
+	db := openFileSQLiteDB(t)
+	_, err := db.ExecContext(c.Context(), `CREATE TABLE Parent (Id INTEGER PRIMARY KEY);
+    CREATE TABLE child (Parent_Id INT, CONSTRAINT fk_ref FOREIGN KEY (PARENT_ID)
+      REFERENCES PARENT(ID) DEFERRABLE INITIALLY DEFERRED)`)
+	c.Assert(err, qt.IsNil)
+	schema, err := sqlite.NewSQLiteReader(db, "main").ReadSchemaContext(c.Context())
+	c.Assert(err, qt.IsNil)
+	key := onlyForeignKey(c, schema.Constraints)
+	c.Assert(key.Name, qt.Equals, "fk_ref")
+	c.Assert(key.Deferrable, qt.IsTrue)
+	c.Assert(key.Initially, qt.Equals, "DEFERRED")
+	c.Assert(key.ColumnNames, qt.DeepEquals, []string{"Parent_Id"})
+	c.Assert(*key.ForeignTable, qt.Equals, "Parent")
+	c.Assert(key.ForeignColumns, qt.DeepEquals, []string{"Id"})
+}

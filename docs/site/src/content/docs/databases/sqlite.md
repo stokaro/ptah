@@ -326,8 +326,11 @@ case above is turned away.
 An index `diff.skip: [drop_index]` keeps goes back on the rebuilt table in the
 text the catalog holds, so a collation or an expression key stays as written.
 
-Introspection ignores SQLite system objects (names starting with `sqlite_`)
-and Ptah's own revision table.
+Inspection and cleanup reserve the table prefixes `sqlite_` and `libsql_`.
+A name such as `libsqldata` remains a user table. Inspection also omits
+Ptah's revision table. Foreign keys keep the stored table and column names
+even if a clause uses a different ASCII case. A key without a matching clause
+stops inspection because SQLite omits deferral from its foreign key catalog.
 
 ## Virtual tables
 
