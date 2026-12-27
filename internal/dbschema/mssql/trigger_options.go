@@ -71,9 +71,8 @@ const executeAsOwner = -2
 // nothing. A read that only reports ([readscope.Report]) names each trigger and
 // refuses none.
 //
-// A trigger whose definition the connection may not see is no refusal, since it
-// says nothing about what the trigger states. It is read without a body, and
-// named among the objects Ptah does not model.
+// A missing definition alone warrants a warning. The catalog can still
+// report a disabled trigger or an option even when the body is hidden.
 func (r *Reader) refuseTriggerOptions(ctx context.Context, schema *catalog.Database) error {
 	if !readscope.Needs(ctx, readscope.Triggers) {
 		return nil
@@ -91,17 +90,20 @@ func (r *Reader) refuseTriggerOptions(ctx context.Context, schema *catalog.Datab
 			&options.encrypted, &options.hidden, &options.principalID, &options.principal); err != nil {
 			return fmt.Errorf("sqlserver: read trigger options: %w", err)
 		}
+		reason := options.refusal()
 		if options.hidden && !options.encrypted {
 			schema.UnmodeledObjects = append(schema.UnmodeledObjects, catalog.UnmodeledObject{
 				Kind: "trigger body", Schema: r.outputSchema(options.schema), Name: options.table + "." + options.name, Table: options.table,
 				Reason: "the connection lacks VIEW DEFINITION on the trigger, so it is read without its body",
 			})
-			continue
+			if reason == "" {
+				continue
+			}
 		}
 		partials = append(partials, readscope.Partial{
 			Object:  readscope.Object{Kind: readscope.Triggers, Schema: options.schema, Table: options.table, Name: options.name},
 			Subject: fmt.Sprintf("trigger %q on table %q", options.schema+"."+options.name, options.schema+"."+options.table),
-			States:  options.refusal(),
+			States:  reason,
 			// A selector counts a trigger's parts from its table, and is refused
 			// with a schema in front.
 			Selectors: []string{options.table + "." + options.name},

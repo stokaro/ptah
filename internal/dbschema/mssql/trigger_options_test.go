@@ -48,6 +48,9 @@ func TestReader_RefusesATriggerItCannotWriteBack_FailurePath(t *testing.T) {
 		{name: "a principal", options: []driver.Value{false, false, int64(0), int64(0), int64(5), "runner"}, want: "is created WITH EXECUTE AS 'runner', .*"},
 		{name: "replication", options: []driver.Value{false, true, int64(0), int64(0), nil, nil}, want: "is created NOT FOR REPLICATION, .*"},
 		{name: "a disabled trigger", options: []driver.Value{true, false, int64(0), int64(0), nil, nil}, want: "is disabled, .*"},
+		{name: "disabled with a hidden body", options: []driver.Value{true, false, int64(0), int64(1), nil, nil}, want: "is disabled, .*"},
+		{name: "replication with a hidden body", options: []driver.Value{false, true, int64(0), int64(1), nil, nil}, want: "is created NOT FOR REPLICATION, .*"},
+		{name: "owner with a hidden body", options: []driver.Value{false, false, int64(0), int64(1), int64(-2), nil}, want: "is created WITH EXECUTE AS OWNER, .*"},
 		{name: "encryption", options: []driver.Value{false, false, int64(1), int64(1), nil, nil}, want: "is created WITH ENCRYPTION, .*"},
 	}
 	for _, test := range tests {

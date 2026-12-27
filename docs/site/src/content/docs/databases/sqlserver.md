@@ -2291,15 +2291,16 @@ block's `END`. `ptah schema apply` and `ptah migrations up` end such a body at
 that semicolon, as [Scripts and batches](#scripts-and-batches) says, and would
 run the rest on its own. Put the whole body inside one `BEGIN ... END` block.
 
-A header clause that Ptah does not model is refused by name rather than
-dropped, because a trigger read without the clause would compare equal to one
-that has it. A schema file is refused, and so is a read of a database that keeps
-such a trigger; leave the trigger out of the run with `--exclude t.tr`, or its
-table with `--exclude t`, to work with the rest. A disabled trigger is refused in the same way when a database is read,
-because Ptah does not write a trigger's status on SQL Server. The commands that
-write no SQL from the read refuse neither; see [Temporal tables](#temporal-tables)
-for the list. A trigger the connection lacks `VIEW DEFINITION` on is read without
-its body, and a warning names it. Measured on SQL Server 2025:
+Ptah refuses a trigger with an unsupported header clause in a schema file
+or a database read. It also refuses a disabled trigger because it cannot
+restore that state. Leave out the trigger with `--exclude t.tr` or its table
+with `--exclude t`. Commands that only report on the database continue.
+See [Temporal tables](#temporal-tables) for the list.
+
+If the connection lacks `VIEW DEFINITION`, Ptah warns that it cannot read
+the trigger body. It still checks the state and options the catalog shows.
+
+Measured on SQL Server 2025:
 
 | Clause | What SQL Server records | Ptah |
 | --- | --- | --- |
