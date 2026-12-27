@@ -3232,6 +3232,10 @@ So write the credential into a copied schema before you apply it to another serv
 that the migration replaces or drops: a view, a column, a constraint or a table. The
 down file says to restore it by hand, and the command warns about it.
 
+If the rollback must rebuild a table whose definition has a hidden part,
+Ptah refuses to generate the migration. The rebuild needs the full definition
+to create the copy before it can move rows and swap tables.
+
 An error, a log line of a migration run and a row of the revision table show the
 statement with `[HIDDEN]`. The SQL that `ptah schema apply` and
 `ptah schema plan` write for review holds the credential of the declaration,

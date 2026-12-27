@@ -53,13 +53,14 @@ func withoutHiddenViews(reverse *difftypes.SchemaDiff, dialect string) []string 
 // withoutMaskedNodes takes out of nodes, the statements of a rollback, each one that
 // would write a definition the server returned with a part hidden: a table with a
 // password in its engine, or a column whose default calls encrypt(). It returns a
-// note for each, like [withoutHiddenViews]. A ClickHouse plan changes one thing with
-// each node, so the rest of the rollback stays. current is what the rollback restores,
-// and nothing is rendered where the server hides nothing in it.
+// note for each, like [withoutHiddenViews]. A rebuild needs its copy table
+// for the INSERT, EXCHANGE and DROP that follow. Refuse that rollback as a
+// whole if the copy would have a masked definition.
 func withoutMaskedNodes(
 	ctx context.Context,
 	service renderer.Service,
 	nodes []ast.Node,
+	reverse *difftypes.SchemaDiff,
 	current *catalog.Database,
 	dialect string,
 	caps capability.Capabilities,
@@ -85,6 +86,11 @@ func withoutMaskedNodes(
 		if object == "" {
 			kept = append(kept, node)
 			continue
+		}
+		// Only a table that the rollback adds can be restored by hand.
+		// The planner creates a rebuild copy under a separate name.
+		if create, ok := node.(*ast.CreateTableNode); ok && !slices.Contains(reverse.TablesAdded.Names(), create.Name) {
+			return nil, nil, fmt.Errorf("%w: cannot rebuild %s because ClickHouse hides part of its definition. Write the rollback by hand", chsecret.ErrMasked, object)
 		}
 		notes = append(notes, fmt.Sprintf("this rollback does not restore a definition of %s: ClickHouse hides a part of it, so restore it by hand", object))
 	}

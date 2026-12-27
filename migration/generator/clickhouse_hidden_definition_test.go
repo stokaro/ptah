@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/engine"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/chsecret"
 	"ptah.run/internal/rundiag"
@@ -72,20 +73,7 @@ func TestClickHouseRollbackOfAHiddenQuery(t *testing.T) {
 func TestClickHouseRollbackOfAHiddenColumnAndTable(t *testing.T) {
 	c := qt.New(t)
 	runtime := must.Must(builtin.New())
-	storage := must.Must(schemaext.NewFacets(&chschema.ObservedTable{Engine: "MergeTree", OrderBy: "id", PrimaryKey: "id"}))
-	id := catalog.Column{Name: "id", DataType: "UInt64", UDTName: "UInt64", IsNullable: "NO", IsPrimaryKey: true}
-	sealed := catalog.Column{Name: "e", DataType: "String", UDTName: "String", IsNullable: "NO", ColumnDefault: new("encrypt('aes-128-ecb', '[HIDDEN]')")}
-	current := &catalog.Database{Tables: []catalog.Table{
-		{Name: "kept", Type: "TABLE", Columns: []catalog.Column{id, sealed}, Facets: storage},
-		{Name: "gone", Type: "TABLE", Columns: []catalog.Column{id, sealed}, Facets: storage},
-	}}
-	models := runtime.Codecs().Definitions()
-	model := models[slices.IndexFunc(models, func(v schemaext.CodecIdentity) bool {
-		return v.Kind == chschema.TableKind && v.Representation == schemaext.Observed
-	})]
-	current.FeatureCoverage = must.Must(schemaext.NewCoverage(schemaext.Observed, []schemaext.KindCoverage{
-		{Model: model, Knowledge: schemaext.GlobalKnowledge(schemaext.Knowledge{State: schemaext.Complete})},
-	}, nil))
+	current := hiddenColumnTables(runtime)
 	desired := &schemamodel.Database{
 		Tables: []schemamodel.Table{{Name: "kept", StructName: "Kept", Engine: "MergeTree"}},
 		Fields: []schemamodel.Field{
@@ -156,4 +144,49 @@ func TestClickHouseIncompleteViewRollback_FailurePath(t *testing.T) {
 	c.Assert(plan, qt.IsNil)
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, ".*cannot plan the rollback of view v: incomplete query")
+}
+
+func hiddenColumnTables(runtime *engine.Runtime) *catalog.Database {
+	storage := must.Must(schemaext.NewFacets(&chschema.ObservedTable{Engine: "MergeTree", OrderBy: "id", PrimaryKey: "id"}))
+	id := catalog.Column{Name: "id", DataType: "UInt64", UDTName: "UInt64", IsNullable: "NO", IsPrimaryKey: true}
+	sealed := catalog.Column{Name: "e", DataType: "String", UDTName: "String", IsNullable: "NO", ColumnDefault: new("encrypt('aes-128-ecb', '[HIDDEN]')")}
+	current := &catalog.Database{Tables: []catalog.Table{
+		{Name: "kept", Type: "TABLE", Columns: []catalog.Column{id, sealed}, Facets: storage},
+		{Name: "gone", Type: "TABLE", Columns: []catalog.Column{id, sealed}, Facets: storage},
+	}}
+	models := runtime.Codecs().Definitions()
+	model := models[slices.IndexFunc(models, func(v schemaext.CodecIdentity) bool {
+		return v.Kind == chschema.TableKind && v.Representation == schemaext.Observed
+	})]
+	current.FeatureCoverage = must.Must(schemaext.NewCoverage(schemaext.Observed, []schemaext.KindCoverage{
+		{Model: model, Knowledge: schemaext.GlobalKnowledge(schemaext.Knowledge{State: schemaext.Complete})},
+	}, nil))
+	return current
+}
+
+// A reverse rebuild needs its CREATE before it can copy rows and swap tables.
+// A manual restoration note cannot stand in for that creation.
+func TestClickHouseRollbackRefusesAMaskedRebuild_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	runtime := must.Must(builtin.New())
+	current := hiddenColumnTables(runtime)
+	current.Tables = current.Tables[:1]
+	storage := (&chschema.ObservedTable{Engine: "ReplacingMergeTree", OrderBy: "id", PrimaryKey: "id"}).Desired()
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{Name: "kept", StructName: "Kept", Facets: must.Must(schemaext.NewFacets(storage))}},
+		Fields: []schemamodel.Field{
+			{Name: "id", StructName: "Kept", Type: "UInt64", Primary: true},
+			{Name: "e", StructName: "Kept", Type: "String"},
+		},
+	}
+	diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, current, "clickhouse", runtime))
+
+	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), generator.BidirectionalSchemaPlanOptions{
+		Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: "clickhouse",
+		Policy: generator.BidirectionalPlanPolicy{AllowTableRebuild: true},
+	})
+
+	c.Assert(err, qt.ErrorIs, chsecret.ErrMasked)
+	c.Assert(err, qt.ErrorMatches, ".*rebuild.*ptah_rebuild_kept.*")
+	c.Assert(plan, qt.IsNil)
 }

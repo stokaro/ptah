@@ -388,7 +388,7 @@ func planBidirectionalSchemaDiffWithRefs(
 	if err != nil {
 		return nil, fmt.Errorf("error planning reverse migration: %w", err)
 	}
-	reverseNodes, masked, err := withoutMaskedNodes(ctx, opts.Runtime, reverseNodes, opts.CurrentSchema, dialect, caps)
+	reverseNodes, masked, err := withoutMaskedNodes(ctx, opts.Runtime, reverseNodes, reverseDiff, opts.CurrentSchema, dialect, caps)
 	if err != nil {
 		return nil, fmt.Errorf("error planning reverse migration: %w", err)
 	}
