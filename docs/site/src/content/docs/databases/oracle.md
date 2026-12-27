@@ -1415,6 +1415,35 @@ otherwise take the global temporary table for that table. A grant on the table
 is kept as reading context: a declared grant it holds is not planned again, and
 the plan does not revoke it because the declaration leaves it out.
 
+## Properties the read names and does not describe
+
+Some properties of an object have no place in the schema model. The read
+describes the object without them and names each one, as it names a trigger it
+cannot hold. No comparison sees such a property, and SQL written from the read
+creates the object without it.
+
+| Object | Property |
+| --- | --- |
+| Table | `PARTITION BY`, `ORGANIZATION INDEX`, `ORGANIZATION EXTERNAL`, `CLUSTER` |
+| Column | `INVISIBLE` (the column itself is left out), `DEFAULT ON NULL` |
+| Index | a type other than a B-tree, such as `BITMAP`, `REVERSE` or a domain index, and partitions |
+| Sequence | `ORDER`, `SESSION`, `SCALE`, `KEEP` |
+| View | the column names, where they cannot be written into its query |
+| Materialized view | `BUILD`, `REFRESH`, `ENABLE QUERY REWRITE`, `FOR UPDATE`, `ON PREBUILT TABLE` |
+| Function or procedure | a default value of a parameter, `NOCOPY`, and each header clause but `AUTHID` and `DETERMINISTIC` |
+
+`schema compare` lists them on standard output, and every other command that
+reads the database prints one warning:
+
+```text
+warning: sequence option "AUDIT_SEQ" in the database is left out: Ptah does not model ORDER, so no comparison sees it, and SQL written from this read creates the sequence without it
+```
+
+A changed query of a materialized view is a `DROP MATERIALIZED VIEW` and a
+`CREATE MATERIALIZED VIEW`, and a changed body of a routine is a
+`CREATE OR REPLACE`. Both write the object without the property, so apply such a
+change by hand where the property matters.
+
 ## Physical attributes
 
 A SQL schema file may write `PCTFREE` and `INITRANS` after the column list of

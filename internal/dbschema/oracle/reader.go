@@ -228,11 +228,17 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// asking for one kind and not the other would mean a second query for the
 	// same view. A target declaring neither key is not asked at all.
 	if r.caps.Has(capability.Functions) || r.caps.Has(capability.Procedures) {
-		functions, err := r.readFunctions(ctx)
+		functions, unmodeled, err := r.readFunctions(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("oracle: read functions: %w", err)
 		}
 		schema.Functions = functions
+		if !readscope.IsAuthored(ctx) {
+			schema.UnmodeledObjects = append(schema.UnmodeledObjects, unmodeled...)
+		}
+	}
+	if err := r.readUnmodeledProperties(ctx, schema); err != nil {
+		return nil, fmt.Errorf("oracle: read unmodeled properties: %w", err)
 	}
 
 	stated, err := r.readStatedNotNull(ctx)

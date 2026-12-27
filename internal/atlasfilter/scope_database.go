@@ -336,7 +336,7 @@ func (s *scopeSelection) unmodeledKept(kept map[tableIdentity]struct{}, object c
 	}
 	names := s.nameCandidates(object.Schema, object.Name)
 	return slices.ContainsFunc(s.selectors, func(selector resourcePattern) bool {
-		return selector.matches(object.Kind, names...)
+		return selector.matches(cmp.Or(object.PropertyOf, object.Kind), names...)
 	})
 }
 

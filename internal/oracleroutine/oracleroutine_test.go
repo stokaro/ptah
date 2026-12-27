@@ -341,3 +341,29 @@ func TestArgument_KeepsAQuotedTypeAsWritten(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(oracleroutine.Argument("B", "IN", `"MyColl"`), qt.Equals, `b in "MyColl"`)
 }
+
+// TestUnmodeledClauses reads each clause the schema model has no place for out
+// of a header, and nothing out of a comment, a literal, a quoted name or the
+// body. The texts are what ALL_SOURCE holds on Oracle 23.26.4.
+func TestUnmodeledClauses(t *testing.T) {
+	tests := []struct {
+		name, source string
+		want         []string
+	}{
+		{name: "the clauses the model holds", source: "FUNCTION f(p IN NUMBER) RETURN NUMBER DETERMINISTIC AUTHID CURRENT_USER IS BEGIN RETURN p; END;"},
+		{name: "a default", source: "FUNCTION tax(p IN NUMBER, rate IN NUMBER DEFAULT 0.2, r2 NUMBER := 1) RETURN NUMBER IS BEGIN RETURN p; END;",
+			want: []string{"a default value of a parameter"}},
+		{name: "PIPELINED", source: "FUNCTION pf(p IN NUMBER) RETURN nums PIPELINED IS BEGIN PIPE ROW(p); RETURN; END;", want: []string{"PIPELINED"}},
+		{name: "several clauses", source: "FUNCTION f(p IN OUT NOCOPY VARCHAR2) RETURN NUMBER RESULT_CACHE\nPARALLEL_ENABLE ACCESSIBLE BY (tax) AS BEGIN RETURN 1; END;",
+			want: []string{"NOCOPY", "RESULT_CACHE", "PARALLEL_ENABLE", "ACCESSIBLE BY"}},
+		{name: "a comment and a quoted name", source: "FUNCTION f(\"DEFAULT\" IN NUMBER /* := 1 */) RETURN NUMBER -- PIPELINED\nIS BEGIN RETURN 1; END;"},
+		{name: "a word of the body", source: "PROCEDURE p IS x NUMBER DEFAULT 1; y NUMBER := 2; BEGIN NULL; END;"},
+		{name: "a text without a header end", source: "FUNCTION f(p NUMBER DEFAULT 1) RETURN NUMBER"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(oracleroutine.UnmodeledClauses(test.source), qt.DeepEquals, test.want)
+		})
+	}
+}
