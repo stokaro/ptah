@@ -6,16 +6,16 @@ import (
 	qt "github.com/frankban/quicktest"
 )
 
-// CockroachDB's built-in types keep their spelling in a plan. The same
-// unquoted name can be a user-defined type on PostgreSQL.
+// TestRead_ColumnTypeSpelling holds that a column type reaches the plan as the
+// file writes it. The comparison folds it on its own.
 func TestRead_ColumnTypeSpelling(t *testing.T) {
 	for _, test := range []struct{ dialect, declared, want string }{
 		{"cockroachdb", "STRING(20)", "STRING(20)"},
 		{"cockroachdb", "STRING[]", "STRING[]"},
 		{"cockroachdb", "BYTES", "BYTES"},
-		{"cockroachdb", "App.Mood", "app.mood"},
-		{"cockroachdb", "App.STRING", "app.string"},
-		{"postgres", "STRING", "string"},
+		{"cockroachdb", "App.Mood", "App.Mood"},
+		{"cockroachdb", "App.STRING", "App.STRING"},
+		{"postgres", "STRING", "STRING"},
 		{"postgres", `"Mood"`, `"Mood"`},
 	} {
 		t.Run(test.dialect+"/"+test.declared, func(t *testing.T) {

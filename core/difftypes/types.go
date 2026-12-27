@@ -1555,6 +1555,10 @@ type SchemaDiff struct {
 	ConnectedRole string `json:"-"`
 	// ConnectedRoleSuperuser means a PostgreSQL REVOKE runs as the object owner.
 	ConnectedRoleSuperuser bool `json:"-"`
+	// RolesNotInherited is [catalog.Database.RolesNotInherited] of the read.
+	// The PostgreSQL planner acts as one of these roles, with SET ROLE, for a
+	// statement on an object it has given to the role.
+	RolesNotInherited []string `json:"-"`
 	// CurrentOwners is the owner the read reported for each view,
 	// materialized view and routine, changed or not, carried once for the whole
 	// diff and off the wire. A view without a declared owner is unmanaged, and
@@ -1570,6 +1574,11 @@ type SchemaDiff struct {
 	//
 	// A reversal runs against the same database and carries the same owners.
 	CurrentOwners []OwnerRef `json:"-"`
+
+	// RebuiltTypeColumns are the columns of the database whose type a change in
+	// FeatureChanges drops and creates again. The server drops no type a column
+	// has, so a planner refuses such a change before its first statement.
+	RebuiltTypeColumns []TypeColumn `json:"-"`
 	// ConnectedAccount is the account the read of the database ran as,
 	// [ptah.run/catalog.Database.CurrentAccount]: on the MySQL family
 	// CURRENT_USER(), user@host. The database-aware comparison entry points of
@@ -2668,16 +2677,31 @@ type EnumDiff struct {
 	// the declaration.
 	Reordered bool `json:"reordered,omitempty"`
 
-	// RebuildMayChangeAccess carries the catalog's warning into both the
-	// forward plan and a rollback that would remove an added value.
-	RebuildMayChangeAccess bool `json:"-"`
-
 	// HeldValues and DeclaredValues are all values of each side in order,
 	// carried off the wire. They say where an added value goes, and a reversal
 	// exchanges them. A diff built by hand may leave them empty: an added value
 	// then goes to the end of the type.
 	HeldValues     []string `json:"-"`
 	DeclaredValues []string `json:"-"`
+
+	// Schema is the schema the database holds the type in, and Namesakes are the
+	// schemas of the other types of its name on either side, carried off the
+	// wire. They say whether a signature or a definition that names the type
+	// without a schema means this one. A diff built by hand may leave them
+	// empty: the schema in EnumName counts then, or the default one.
+	Schema    string   `json:"-"`
+	Namesakes []string `json:"-"`
+
+	// Access is who owns the type and who may use it, carried off the wire. A
+	// plan that creates the type again gives the new one the same owner and
+	// privileges. Nil says nothing about either.
+	Access *catalog.TypeAccess `json:"-"`
+
+	// AddedValuesStay reports that the rollback of the change leaves ValuesAdded
+	// in the type, carried off the wire. The change then has to run on a type
+	// that holds them already, because a migration may run again after its
+	// rollback.
+	AddedValuesStay bool `json:"-"`
 
 	// Conversions are the tables that hold a column of the type or of an array
 	// of it, carried off the wire, each with the type change that converts
@@ -2699,7 +2723,7 @@ func (d EnumDiff) Reverse() EnumDiff {
 	return EnumDiff{
 		EnumName: d.EnumName, ValuesAdded: slices.Clone(d.ValuesRemoved), ValuesRemoved: slices.Clone(d.ValuesAdded), Reordered: d.Reordered,
 		HeldValues: slices.Clone(d.DeclaredValues), DeclaredValues: slices.Clone(d.HeldValues),
-		RebuildMayChangeAccess: d.RebuildMayChangeAccess,
+		Schema: d.Schema, Namesakes: slices.Clone(d.Namesakes), Access: d.Access, AddedValuesStay: false,
 	}
 }
 
@@ -2947,6 +2971,18 @@ const OptionsChange = "options"
 // and it keeps its definition, its rows and its privileges. A declaration that
 // names no owner never carries it.
 const OwnerChange = "owner"
+
+// TypeColumn is a column of the database whose type is Type, or is built from
+// it.
+type TypeColumn struct {
+	// Type is the subject of the change that creates the type again.
+	Type objectidentity.ID
+	// Table is the column's table, qualified by its schema as the read
+	// qualifies it.
+	Table string
+	// Column is the column's name.
+	Column string
+}
 
 // OwnerRef is the owner a read reported for one object.
 type OwnerRef struct {

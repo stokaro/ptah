@@ -34,11 +34,18 @@ var (
 		"SIMILAR TO", "SOUNDS LIKE", "SUBMULTISET OF")
 	// prefixWords are the operators written before their operand.
 	prefixWords = wordSet("ALL ANY BINARY CONNECT_BY_ROOT DISTINCT EXISTS NEW NOT PRIOR SOME UNIQUE VARIADIC")
+	// openingWords are the words of an expression after which an operand is
+	// due, other than its operators.
+	openingWords = wordSet("CASE COLLATE ELSE IS THEN WHEN")
+	// rowTests are the words that start a test of the operand before them.
+	rowTests = wordSet("IS ISNULL NOT NOTNULL")
+	// valueOf are the words in front of the name of a sequence.
+	valueOf = phrases("NEXT VALUE FOR", "PREVIOUS VALUE FOR")
 	// predicates are what follows IS or IS NOT and completes the test, the
 	// longest one that fits first.
 	predicates = phrases("NULL", "TRUE", "FALSE", "UNKNOWN", "DOCUMENT", "NAN", "INFINITE", "EMPTY", "PRESENT", "DANGLING", "A SET",
 		"NORMALIZED", "NFC NORMALIZED", "NFD NORMALIZED", "NFKC NORMALIZED", "NFKD NORMALIZED")
-	jsonKinds       = phrases("VALUE", "ARRAY", "OBJECT", "SCALAR", "STRICT", "LAX")
+	jsonKinds       = phrases("FORMAT JSON", "VALUE", "ARRAY", "OBJECT", "SCALAR", "STRICT", "LAX")
 	jsonUniqueness  = phrases("WITH UNIQUE", "WITH UNIQUE KEYS", "WITHOUT UNIQUE", "WITHOUT UNIQUE KEYS")
 	postfixTests    = phrases("ISNULL", "NOTNULL", "NOT NULL", "AT LOCAL")
 	callClauses     = phrases("FILTER", "WITHIN GROUP", "KEEP")
@@ -51,8 +58,8 @@ var (
 		"MINUTE_MICROSECOND MINUTE_SECOND SECOND_MICROSECOND YEAR_MONTH")
 	// expressionWords are words that belong to an expression wherever they
 	// stand, so one that is left over is a rule this reader lacks.
-	expressionWords = wordSet("CURRENT_CATALOG CURRENT_DATE CURRENT_ROLE CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER DEFAULT ELSE END FALSE IS " +
-		"KEYS LOCALTIME LOCALTIMESTAMP NORMALIZED NOT NULL NULLS PRECISION SESSION_USER THEN TO TRUE UNIQUE UNKNOWN VARYING WHEN WITH WITHOUT ZONE")
+	expressionWords = wordSet("CURRENT_CATALOG CURRENT_DATE CURRENT_ROLE CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER DEFAULT END FALSE " +
+		"KEYS LOCALTIME LOCALTIMESTAMP NORMALIZED NOT NULL NULLS PRECISION SESSION_USER TO TRUE UNIQUE UNKNOWN VARYING WITH WITHOUT ZONE")
 	// numberPattern is a number as the engines write one, with whatever
 	// letters and digits run on: a suffix such as Oracle's 1.5f is part of the
 	// number, and a server that reads `1one` as a number and a name gets it
@@ -146,8 +153,16 @@ func (r *expressionReader) startsOperand(n int) bool {
 	case token.Value == "(", token.Value == "[", token.quoted(), r.pointsAtNumber(n):
 		return true
 	default:
-		return token.word() && !token.is("IS") && !infixWords[strings.ToUpper(token.Value)]
+		return token.word() && !token.is("IS") && !r.reserved(n)
 	}
+}
+
+// reserved reports whether the word n places on is no operand: an operator, or
+// a word that only ever starts a clause. An operator that a group follows is a
+// function, such as MySQL's `MOD(a, 2)`.
+func (r *expressionReader) reserved(n int) bool {
+	word := strings.ToUpper(r.token(n).Value)
+	return r.token(n).word() && (infixWords[word] && r.token(n+1).Value != "(" || clauseWords[word] && !clauseNames[word])
 }
 
 // prefixes reads the operators in front of an operand. A name that is also a
@@ -158,8 +173,9 @@ func (r *expressionReader) prefixes() {
 	}
 }
 
-// operand reads one operand: a number, a string, a name, a call, a group, CASE
-// or INTERVAL.
+// operand reads one operand: a number, a string, a name, a call, a group, CASE,
+// INTERVAL or the next value of a sequence. An operator is no operand, so a
+// column with the name of one is a doubt.
 func (r *expressionReader) operand() bool {
 	token := r.token(0)
 	switch {
@@ -175,6 +191,14 @@ func (r *expressionReader) operand() bool {
 		return r.caseExpression()
 	case token.is("INTERVAL") && (r.startsOperand(1) || r.token(1).Value == "-"):
 		return r.interval()
+	case r.phrase(valueOf):
+		r.path()
+		r.window()
+	case token.is("COLLATION") && r.token(1).is("FOR") && r.token(2).Value == "(":
+		r.at += 2
+		r.group()
+	case r.reserved(0):
+		return false
 	case token.word(), token.names():
 		r.name()
 	default:
@@ -204,13 +228,23 @@ func (r *expressionReader) literals() {
 // of a type: `f(x) OVER w`, `ARRAY[1]`, `DATE '2020-01-01'`, `x'1F'`.
 func (r *expressionReader) name() {
 	r.path()
-	switch {
-	case r.token(0).literal():
+	if r.token(0).literal() {
 		r.literals()
-	case r.opens("("):
-		r.group()
-		r.callClauses()
+		return
 	}
+	r.arguments()
+}
+
+// arguments reads the arguments of a call and its clauses, if the name before
+// is called. ClickHouse writes two groups, as in `quantile(0.5)(a)`.
+func (r *expressionReader) arguments() {
+	if !r.opens("(") {
+		return
+	}
+	for r.opens("(") {
+		r.group()
+	}
+	r.callClauses()
 }
 
 // path reads a name and each further name after a point.
@@ -221,6 +255,10 @@ func (r *expressionReader) path() {
 		if r.token(0).number() {
 			r.number()
 			continue
+		}
+		if r.token(0).Value == ":" {
+			// ClickHouse's `json.path.:Int64` names the type of a path.
+			r.at++
 		}
 		r.at++
 	}
@@ -357,13 +395,14 @@ func (r *expressionReader) postfixes() bool {
 	}
 }
 
-// field reads what follows the point of `(row).field`.
+// field reads what follows the point of `(row).field` and of a method call.
 func (r *expressionReader) field() {
 	if r.token(0).number() {
 		r.number()
 		return
 	}
 	r.path()
+	r.arguments()
 }
 
 // casts reports whether the next tokens are the `::` of a cast.
@@ -405,7 +444,9 @@ func (r *expressionReader) predicate() bool {
 	switch {
 	case r.token(0).is("JSON"):
 		r.at++
-		r.phrase(jsonKinds)
+		for r.phrase(jsonKinds) {
+			continue
+		}
 		r.optionalGroup()
 		r.phrase(jsonUniqueness)
 		return true

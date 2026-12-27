@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"slices"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -119,7 +120,8 @@ func (p *Planner) settleGuards(nodes []ast.Node, diff *difftypes.SchemaDiff) {
 // harmlessRawStatements holds the raw statements diff makes a plan write that remove
 // no object a later drop names:
 //
-//   - the statements that rename an enum and create it again, and the ones that
+//   - the queries that look for rows with a value an enum loses, the statements
+//     that rename an enum and create it again, and the ones that
 //     bring back the indexes and CHECK constraints its conversions release; see
 //     [withEnumConversions];
 //   - the column a removed primary key moves to on CockroachDB; see
@@ -137,7 +139,7 @@ func (p *Planner) harmlessRawStatements(diff *difftypes.SchemaDiff) map[string]b
 		}
 	}
 	converted := enumrebuild.WithConversions(diff, difftypes.EnumDiff.Rebuilds, semantics)
-	for _, statement := range planEnumReleases(converted, nil, semantics).restatements() {
+	for _, statement := range slices.Concat(removedValueGuards(converted, semantics), planEnumReleases(converted, nil, semantics).restatements()) {
 		statements[statement] = true
 	}
 	for _, info := range diff.ConstraintsRemoved {

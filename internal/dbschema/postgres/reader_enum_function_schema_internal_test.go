@@ -27,8 +27,8 @@ import (
 func enumFunctionCatalog(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
 	if strings.Contains(query, "pg_enum") {
 		return dbtest.QueryResult{
-			Columns: []string{"enum_name", "enum_value", "type_comment", "rebuild_may_change_access"},
-			Rows:    [][]driver.Value{{"color", "r", "", false}},
+			Columns: []string{"enum_name", "enum_value", "type_comment", "type_access"},
+			Rows:    [][]driver.Value{{"color", "r", "", ""}},
 		}, nil
 	}
 	if !strings.Contains(query, "pg_get_function_identity_arguments(p.oid)") {

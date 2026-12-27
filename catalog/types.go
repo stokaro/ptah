@@ -386,6 +386,11 @@ type Database struct {
 	// never compared, and a filter keeps it.
 	ColumnDependents []ColumnDependent `json:"-"`
 
+	// ColumnReadersRead reports that the read asked the server which policies and
+	// triggers read a column, so one ColumnDependents does not hold reads none.
+	// When it is false, the text of such an object is all there is.
+	ColumnReadersRead bool `json:"-"`
+
 	// SchemaRemovalBlockers maps a schema name, as the read spells it, to one
 	// object a selection left outside the description that the schema holds.
 	// Dropping the schema would remove the object too, so a comparison does
@@ -532,6 +537,12 @@ type Database struct {
 	// ConnectedRoleSuperuser reports whether the PostgreSQL connection acts as
 	// the owner when it revokes an object's privileges.
 	ConnectedRoleSuperuser bool `json:"-"`
+	// RolesNotInherited names the roles the PostgreSQL connection's role is a
+	// member of without holding their rights, sorted: a member with NOINHERIT
+	// or a membership with INHERIT FALSE. The connection can give an object to
+	// one of them and may do nothing to the object afterward, unless it acts as
+	// the role with SET ROLE. Empty for a superuser.
+	RolesNotInherited []string `json:"-"`
 	// StoredNames reports that every name is the spelling the engine's catalog
 	// stores, which is what a live read reports, rather than the spelling a
 	// declaration wrote. It matters only on an engine whose descriptor states an
@@ -1249,9 +1260,9 @@ type Enum struct {
 	Values []string `json:"values"`
 	// Comment is the type's own comment, as obj_description reports it.
 	Comment string `json:"comment,omitempty"`
-	// RebuildMayChangeAccess reports that creating this enum again could
-	// change its owner or the privileges on it.
-	RebuildMayChangeAccess bool `json:"rebuild_may_change_access,omitempty"`
+	// Access is who owns the type and who may use it, nil from a reader that
+	// does not ask. It is a reader-only fact and never serialized.
+	Access *TypeAccess `json:"-"`
 }
 
 // QualifiedName returns schema.name when Schema is set, or Name otherwise.
@@ -1457,6 +1468,12 @@ type Index struct {
 	// relations) set this; everything else leaves it false.
 	PartitionAttached bool `json:"partition_attached,omitempty"`
 
+	// ParentIndex is the index this one is attached to, qualified by its schema as
+	// the read qualifies it. Two indexes of a partitioned table may be alike, and
+	// then nothing else tells which copy belongs to which. A plan that creates
+	// such an index again reads it. It is a reader-only fact and never serialized.
+	ParentIndex string `json:"-"`
+
 	// Invalid reports an index the server keeps and does not use:
 	// pg_index.indisvalid false, which a CREATE INDEX CONCURRENTLY leaves behind
 	// when it fails and sets while it runs. Queries pass over such an index, and
@@ -1564,6 +1581,13 @@ type Constraint struct {
 	// false, because VALIDATE CONSTRAINT refuses it.
 	NotValid    bool    `json:"not_valid,omitempty"`
 	CheckClause *string `json:"check_clause"` // For CHECK constraints
+	// Definition is what follows the name of a CHECK constraint in the statement
+	// that adds it, as the server writes it: the expression with the clauses the
+	// fields above do not name, such as PostgreSQL's NO INHERIT. A plan that has
+	// to take the constraint out of the way and bring it back as it was writes
+	// it. Empty for any other constraint and from a reader that does not ask for
+	// it. It is a reader-only fact and never serialized.
+	Definition string `json:"-"`
 	// ColumnLevelCheck identifies a MariaDB CHECK whose catalog LEVEL is
 	// Column. Its column is ColumnName; DROP CONSTRAINT cannot remove it.
 	ColumnLevelCheck bool `json:"column_level_check,omitempty"`

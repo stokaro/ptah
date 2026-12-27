@@ -148,7 +148,8 @@ func TestCompareTypes_FindsChanges(t *testing.T) {
 		Normalized: &pgtype.NormalizedDomain{Unanswered: "permission denied"}}
 	collated := &pgtype.DesiredDomain{BaseType: "text", Collate: "C"}
 	collatedHeld := &pgtype.ObservedDomain{BaseType: "text", Collate: "C", Collation: "C"}
-	uncollated := &pgtype.DesiredDomain{BaseType: "text"}
+	otherCollate := &pgtype.DesiredDomain{BaseType: "text", Collate: "POSIX"}
+	uncollated := &pgtype.DesiredDomain{BaseType: "varchar(20)"}
 	everything := &pgtype.DesiredDomain{BaseType: "integer", NotNull: true, Comment: "mail"}
 
 	a := pgtype.Attribute{Name: "a", Type: "integer"}
@@ -206,8 +207,10 @@ func TestCompareTypes_FindsChanges(t *testing.T) {
 			want: &pgtype.DomainChange{Before: text, After: unanswered, Differs: []string{pgtype.DiffCheck}}},
 		{name: "a domain's collation", declarations: values(collated), observations: values(text),
 			want: &pgtype.DomainChange{Before: text, After: collated, Differs: []string{pgtype.DiffCollate}}},
-		{name: "a collation the declaration leaves out", declarations: values(uncollated), observations: values(collatedHeld),
-			want: &pgtype.DomainChange{Before: collatedHeld, After: uncollated, Differs: []string{pgtype.DiffCollate}}},
+		{name: "another collation", declarations: values(otherCollate), observations: values(collatedHeld),
+			want: &pgtype.DomainChange{Before: collatedHeld, After: otherCollate, Differs: []string{pgtype.DiffCollate}}},
+		{name: "another base type, and with it a collation the declaration leaves out", declarations: values(uncollated), observations: values(collatedHeld),
+			want: &pgtype.DomainChange{Before: collatedHeld, After: uncollated, Differs: []string{pgtype.DiffBaseType, pgtype.DiffCollate}}},
 		{name: "a domain's comment", declarations: values(commented), observations: values(text),
 			want: &pgtype.DomainChange{Before: text, After: commented, Differs: []string{pgtype.DiffComment}}},
 		{name: "a domain's differences, sorted", declarations: values(everything), observations: values(text),
@@ -420,6 +423,40 @@ func TestCompareTypes_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorIs, test.is)
 			c.Assert(err, qt.ErrorMatches, test.want)
 			c.Assert(result.Complete, qt.IsFalse)
+		})
+	}
+}
+
+// TestRuntimeCompareObjects_ReportsACollationTheDeclarationLeavesOut pins that a
+// declaration without a COLLATE clause removes none. The report names the
+// clause the database keeps, since nothing else says the two sides differ.
+func TestRuntimeCompareObjects_ReportsACollationTheDeclarationLeavesOut(t *testing.T) {
+	tests := []struct {
+		name                     string
+		declaration, observation schemaext.Value
+		want                     []string
+	}{
+		{name: "a domain", declaration: &pgtype.DesiredDomain{BaseType: "text"}, observation: &pgtype.ObservedDomain{BaseType: "text", Collate: "C", Collation: "C"},
+			want: []string{"the declaration leaves out COLLATE C, and the plan keeps it"}},
+		{name: "two attributes", declaration: &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "a", Type: "text"}, {Name: "b", Type: "text"}}},
+			observation: &pgtype.ObservedComposite{Attributes: []pgtype.Attribute{{Name: "a", Type: "text", Collate: "C"}, {Name: "b", Type: "text", Collate: "POSIX"}}},
+			want:        []string{"the declaration leaves out COLLATE C of attribute a and COLLATE POSIX of attribute b, and the plan keeps it"}},
+		{name: "a stated collation", declaration: &pgtype.DesiredDomain{BaseType: "text", Collate: "C"}, observation: &pgtype.ObservedDomain{BaseType: "text", Collate: "C", Collation: "C"}},
+		{name: "no collation", declaration: &pgtype.DesiredDomain{BaseType: "text"}, observation: &pgtype.ObservedDomain{BaseType: "text"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			result, err := newRuntime(c).CompareObjects(t.Context(), comparisonOf(values(test.declaration), values(test.observation)))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Changes, qt.HasLen, 0)
+			var reasons []string
+			for _, object := range result.Unmanaged {
+				reasons = append(reasons, object.Reason)
+			}
+			c.Assert(reasons, qt.DeepEquals, test.want)
 		})
 	}
 }

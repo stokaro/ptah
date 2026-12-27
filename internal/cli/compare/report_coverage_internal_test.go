@@ -38,6 +38,7 @@ import (
 var nonCategoryFields = map[string]string{
 	"ConnectedRole":              "the role that read the live database, carried to prevent a REVOKE from silently leaving another grantor's privilege; it is planning context, not a schema change",
 	"ConnectedRoleSuperuser":     "the PostgreSQL connection's privilege level decides whether it can revoke a grant made by the object's owner; it is planning context, not a schema change",
+	"RolesNotInherited":          "the roles the PostgreSQL connection belongs to without their rights, which decide whether a statement on an object given to one runs under SET ROLE; it is planning context, not a schema change",
 	"ConnectedAccount":           "the account that read the live database, which a replacement makes a MySQL view's definer; the planner refuses to hand a view to it from another definer, so it is planning context, not a schema change",
 	"TablePreparation":           "source and prepared comparison provenance, not a schema change",
 	"IdentifierSemantics":        "records the live catalog identifier rules the diff was produced under, not a difference between the two schemas",
@@ -63,6 +64,7 @@ var nonCategoryFields = map[string]string{
 	"CurrentOwners":              "the owner the read of the database reported for each view and materialized view, carried so a plan that rebuilds a view can give it back to that owner. It is an input to planning rather than a difference: an owner that differs from a declared one is the owner change of a modified view, and reporting this would print every owner the database holds as though it had changed",
 	"CurrentViewParts":           "what the read of the database found on each view beside its definition, carried so a plan that drops a view and creates it again can put it back. It is an input to planning rather than a difference: reporting it would print every column comment and trigger of every view as though it had changed",
 	"CurrentCreationPrivileges":  "what the default privileges of the connected role give an object it creates, carried so a plan that creates a view again can take back what the view did not hold. It is an input to planning rather than a difference: a changed default privilege is a change of its own feature object",
+	"RebuiltTypeColumns":         "the columns of the database whose type a change creates again, carried so a plan can refuse the change. It is an input to planning: the change of the type is reported on its own",
 	"DeclaredIndexes":            "every declared index, carried so a plan that drops a materialized view and creates it again can create its indexes again -- usually indexes this diff does not touch. It is an input to planning rather than a difference, and reporting it would print every index in the document as though it had changed",
 	"DeclaredTriggers":           "every declared trigger, carried so a plan that drops a view and creates it again can create its triggers again. It is an input to planning rather than a difference, and reporting it would print every trigger in the document as though it had changed",
 	"RoutinesKept":               "the declared routines the database holds unchanged, carried so a plan that drops a view and creates it again can do the same with a routine that uses the view's row type. They are what did not change, and reporting them would print them as though they had",
@@ -109,7 +111,7 @@ func TestWriteComparisonReportsEveryDiffCategory(t *testing.T) {
 			stdout := &bytes.Buffer{}
 			stderr := &bytes.Buffer{}
 
-			writeComparison(c.Context(), stdout, stderr, diff, schemadiff.Diagnostics{}, nil, nil, "postgres")
+			writeComparison(c.Context(), stdout, stderr, diff, schemadiff.Diagnostics{}, nil, nil, nil, "postgres")
 
 			c.Assert(stdout.String(), qt.Contains, diffCategoryJSONName(field)+" (1):")
 			c.Assert(stdout.String(), qt.Contains, "Reconciling SQL: none.")
@@ -170,7 +172,7 @@ func TestWriteComparisonReportsNoDifferences(t *testing.T) {
 	stdout := &bytes.Buffer{}
 	stderr := &bytes.Buffer{}
 
-	writeComparison(c.Context(), stdout, stderr, &difftypes.SchemaDiff{}, schemadiff.Diagnostics{}, nil, nil, "postgres")
+	writeComparison(c.Context(), stdout, stderr, &difftypes.SchemaDiff{}, schemadiff.Diagnostics{}, nil, nil, nil, "postgres")
 
 	c.Assert(stdout.String(), qt.Equals, "No schema differences detected.\n")
 	c.Assert(stderr.String(), qt.Equals, "")
@@ -188,7 +190,7 @@ func TestWriteComparisonPrintsCategoriesAndSQL(t *testing.T) {
 	stdout := &bytes.Buffer{}
 	stderr := &bytes.Buffer{}
 
-	writeComparison(c.Context(), stdout, stderr, diff, schemadiff.Diagnostics{}, nil, []string{"ALTER TABLE \"other\".\"secured\" ENABLE ROW LEVEL SECURITY;\n"}, "postgres")
+	writeComparison(c.Context(), stdout, stderr, diff, schemadiff.Diagnostics{}, nil, []string{"ALTER TABLE \"other\".\"secured\" ENABLE ROW LEVEL SECURITY;\n"}, nil, "postgres")
 
 	c.Assert(stdout.String(), qt.Equals, `Differences detected (2 categories):
   rls_enabled_tables_added (1): other.secured
@@ -210,7 +212,7 @@ func TestWriteComparisonSeparatesPlannedStatements(t *testing.T) {
 		"ALTER TOPIC `orders/feed` ADD CONSUMER `archiver`;\n",
 	}
 
-	writeComparison(c.Context(), &stdout, &stderr, diff, schemadiff.Diagnostics{}, nil, statements, "ydb")
+	writeComparison(c.Context(), &stdout, &stderr, diff, schemadiff.Diagnostics{}, nil, statements, nil, "ydb")
 
 	c.Assert(stdout.String(), qt.Equals, "Differences detected (1 category):\n"+
 		"  tables_added (1): orders\n\n"+
@@ -234,7 +236,7 @@ func TestWriteComparison_WritesAColumnsValuesUnderItsTable(t *testing.T) {
 		}},
 	}
 
-	writeComparison(c.Context(), &stdout, &stderr, diff, schemadiff.Diagnostics{}, nil, []string{"ALTER TABLE \"t\" ALTER COLUMN \"k\" TYPE int4;\n"}, "postgres")
+	writeComparison(c.Context(), &stdout, &stderr, diff, schemadiff.Diagnostics{}, nil, []string{"ALTER TABLE \"t\" ALTER COLUMN \"k\" TYPE int4;\n"}, nil, "postgres")
 
 	c.Assert(stdout.String(), qt.Equals, `Differences detected (2 categories):
   tables_added (1): fresh
@@ -315,7 +317,7 @@ func TestWriteComparisonWritesASkippedObjectBesideNoDifferences(t *testing.T) {
 		Subject: objectidentity.ID{Kind: "example.org/extension", Name: objectidentity.Part{Source: "pg_trgm", Normalized: "pg_trgm"}},
 		Label:   "PostgreSQL extension", Target: "mysql"}}}
 
-	writeComparison(c.Context(), stdout, stderr, diff, schemadiff.Diagnostics{}, nil, nil, "mysql")
+	writeComparison(c.Context(), stdout, stderr, diff, schemadiff.Diagnostics{}, nil, nil, nil, "mysql")
 
 	c.Assert(stdout.String(), qt.Equals, "No schema differences detected.\n")
 	c.Assert(stderr.String(), qt.Equals, "MYSQL: PostgreSQL extension pg_trgm is not supported by this target; skipped.\n")

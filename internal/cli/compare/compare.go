@@ -36,6 +36,7 @@ import (
 	"ptah.run/internal/dbexprprobe"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devreach"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/genexprprobe"
 	"ptah.run/internal/invalidindex"
 	"ptah.run/internal/omissionnote"
@@ -334,17 +335,18 @@ func compareCommand(cmd *cobra.Command, opts *options) error {
 	}
 	// The SQL is printed and run later, on a session nobody knows yet, so it
 	// is written for the default sql_mode; see [backslashmode.ForLater].
-	plan, err := planner.GenerateSchemaDiffTextPlan(
-		cmd.Context(), runtime,
-		diff, info.Dialect, planext.Options{
-			Capabilities:        backslashmode.ForLater(info.Capabilities),
-			AllowTableRebuild:   rebuild,
-			RecreateMovedTables: recreateMoved,
-			SkipCheckScan:       skipCheckScan,
-			Statements:          planstyle.Statements,
-		},
-	)
-
+	plan, refused, err := enumrebuild.Shown(diff, func(diff *difftypes.SchemaDiff) (planner.RenderedPlan, error) {
+		return planner.GenerateSchemaDiffTextPlan(
+			cmd.Context(), runtime,
+			diff, info.Dialect, planext.Options{
+				Capabilities:        backslashmode.ForLater(info.Capabilities),
+				AllowTableRebuild:   rebuild,
+				RecreateMovedTables: recreateMoved,
+				SkipCheckScan:       skipCheckScan,
+				Statements:          planstyle.Statements,
+			},
+		)
+	})
 	if err != nil {
 		return fmt.Errorf("error generating schema diff SQL: %w", err)
 	}
@@ -353,7 +355,7 @@ func compareCommand(cmd *cobra.Command, opts *options) error {
 	if err != nil {
 		return fmt.Errorf("error generating schema diff SQL: %w", err)
 	}
-	writeComparison(cmd.Context(), out, cmd.ErrOrStderr(), diff, undecided, unmodelednote.NotCompared(result, dbSchema), statements, info.Dialect)
+	writeComparison(cmd.Context(), out, cmd.ErrOrStderr(), diff, undecided, unmodelednote.NotCompared(result, dbSchema), statements, refused, info.Dialect)
 
 	if opts.exitOnDiff {
 		return nonEmptyDiffExitCode(diff, undecided)
@@ -402,6 +404,7 @@ func writeComparison(
 	undecided schemadiff.Diagnostics,
 	unmodeled []catalog.UnmodeledObject,
 	statements []string,
+	refused []*enumrebuild.RefusedError,
 	dialect string,
 ) {
 	undecidednote.Report(ctx, errOut, undecided, "the database", "the desired schema")
@@ -419,7 +422,7 @@ func writeComparison(
 		fmt.Fprintln(out, "No schema differences detected.")
 		return
 	default:
-		writeDifferences(out, errOut, categories, statements, dialect)
+		writeDifferences(out, errOut, categories, statements, refused, dialect)
 		if !undecided.Empty() {
 			fmt.Fprintln(out)
 			fmt.Fprintf(out, "Undecided (%d):\n", undecided.Count())
@@ -445,7 +448,12 @@ func writeUnmodeled(out io.Writer, unmodeled []catalog.UnmodeledObject) {
 // modified tables it writes the old and new value of each changed column. That
 // is the report's to say: the statements are the ones a migration would run, and
 // they hold the new value only.
-func writeDifferences(out, errOut io.Writer, categories []diffreport.Category, statements []string, dialect string) {
+//
+// A difference the planner refuses is among the categories, and the refusal
+// follows the statements of the others.
+func writeDifferences(
+	out, errOut io.Writer, categories []diffreport.Category, statements []string, refused []*enumrebuild.RefusedError, dialect string,
+) {
 	fmt.Fprintf(out, "Differences detected (%d %s):\n", len(categories), pluralize("category", "categories", len(categories)))
 	for _, category := range categories {
 		fmt.Fprintf(out, "  %s (%d): %s\n", category.Name, category.Count(), strings.Join(category.Objects, ", "))
@@ -455,20 +463,27 @@ func writeDifferences(out, errOut io.Writer, categories []diffreport.Category, s
 	}
 	fmt.Fprintln(out)
 
-	if strings.TrimSpace(strings.Join(statements, "")) == "" {
+	planned := strings.TrimSpace(strings.Join(statements, "")) != ""
+	if planned {
+		fmt.Fprintln(out, "Reconciling SQL:")
+		for _, statement := range statements {
+			fmt.Fprintln(out, strings.TrimRight(statement, "\r\n"))
+		}
+	} else {
 		fmt.Fprintln(out, "Reconciling SQL: none.")
+	}
+	if len(refused) > 0 {
+		fmt.Fprintf(out, "\nNot planned (%d):\n", len(refused))
+		for _, change := range refused {
+			fmt.Fprintf(out, "  %s\n", change.Reason)
+		}
+	} else if !planned {
 		fmt.Fprintf(
 			errOut,
 			"warning: the %s planner produced no statements for %s; the differences above cannot be reconciled by this dialect's planner\n",
 			dialect,
 			strings.Join(diffreport.Names(categories), ", "),
 		)
-		return
-	}
-
-	fmt.Fprintln(out, "Reconciling SQL:")
-	for _, statement := range statements {
-		fmt.Fprintln(out, strings.TrimRight(statement, "\r\n"))
 	}
 }
 

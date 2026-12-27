@@ -1,6 +1,7 @@
 package difftypes
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -9,6 +10,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacapture"
+	"ptah.run/core/schemaext"
 	"ptah.run/internal/tableidentity"
 )
 
@@ -21,6 +23,7 @@ func TableObservationFor(current *catalog.Database, table catalog.Table, dialect
 	if current == nil {
 		return result
 	}
+	result.ColumnReadersRead = current.ColumnReadersRead
 	parent := tableidentity.Subject(table.Schema, table.Name, dialect, semantics)
 	result.Grants, result.GrantsDescribed = tableGrants(current, parent, dialect, semantics), current.NotDescribed.Describes(coverage.Grant)
 	result.OwnedObjects = current.FeatureObjects.ForParent(parent)
@@ -35,6 +38,7 @@ func TableObservationFor(current *catalog.Database, table catalog.Table, dialect
 			result.Constraints = append(result.Constraints, constraint.Clone())
 		}
 	}
+	result.PartitionIndexes, result.PartitionConstraints = partitionReaders(current, parent, dialect, semantics)
 	for _, trigger := range current.Triggers {
 		if tableidentity.Subject(trigger.Schema, trigger.Table, dialect, semantics).Key() == parent.Key() {
 			result.Triggers = append(result.Triggers, trigger)
@@ -53,6 +57,53 @@ func TableObservationFor(current *catalog.Database, table catalog.Table, dialect
 		}
 	}
 	return result
+}
+
+// partitionReaders are the indexes and the constraints of the partitions of
+// table, at every level, the ones of the deepest partitions first.
+func partitionReaders(current *catalog.Database, table objectidentity.ID, dialect string, semantics identifier.Semantics) ([]catalog.Index, []catalog.Constraint) {
+	children := make(map[objectidentity.Key][]objectidentity.Key)
+	for _, held := range current.Tables {
+		if schema, name, found := schemaext.ParentTableOf(held.Facets); found {
+			parent := tableidentity.Subject(schema, name, dialect, semantics).Key()
+			children[parent] = append(children[parent], tableidentity.Subject(held.Schema, held.Name, dialect, semantics).Key())
+		}
+	}
+	depths := make(map[objectidentity.Key]int)
+	level := children[table.Key()]
+	for depth := 1; len(level) > 0; depth++ {
+		var next []objectidentity.Key
+		for _, partition := range level {
+			depths[partition] = depth
+			next = append(next, children[partition]...)
+		}
+		level = next
+	}
+	if len(depths) == 0 {
+		return nil, nil
+	}
+	depth := func(schema, name string) int {
+		return depths[tableidentity.Subject(schema, name, dialect, semantics).Key()]
+	}
+	var indexes []catalog.Index
+	for _, index := range current.Indexes {
+		if depth(index.Schema, index.TableName) > 0 {
+			indexes = append(indexes, index.Clone())
+		}
+	}
+	var constraints []catalog.Constraint
+	for _, constraint := range current.Constraints {
+		if depth(constraint.Schema, constraint.TableName) > 0 {
+			constraints = append(constraints, constraint.Clone())
+		}
+	}
+	slices.SortStableFunc(indexes, func(a, b catalog.Index) int {
+		return cmp.Compare(depth(b.Schema, b.TableName), depth(a.Schema, a.TableName))
+	})
+	slices.SortStableFunc(constraints, func(a, b catalog.Constraint) int {
+		return cmp.Compare(depth(b.Schema, b.TableName), depth(a.Schema, a.TableName))
+	})
+	return indexes, constraints
 }
 
 // tableGrants are the rows of current's grants whose object is the table

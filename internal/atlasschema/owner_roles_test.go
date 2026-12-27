@@ -81,6 +81,14 @@ func TestOwnerTransferError_Error(t *testing.T) {
 				`and the plan gives it back after it creates the function again; its body runs with the rights of that role, ` +
 				`so run GRANT "low" TO "app" WITH SET TRUE, or apply the plan as a role that may give the function back`,
 		},
+		{
+			name: "an owner a rollback gives back",
+			err: &atlasschema.OwnerTransferError{Statement: `ALTER VIEW "v" OWNER TO "low"`, Kind: "VIEW", Role: "low",
+				Connected: "app", Privilege: "SET", Rollback: true},
+			want: `ALTER VIEW "v" OWNER TO "low" gives the view to role "low", which connected role "app" may not give an object to: ` +
+				`the server requires the SET privilege on the new owner, and "app" lacks it; "low" owned the view before the migration, ` +
+				`so run GRANT "low" TO "app" WITH SET TRUE, or roll back as a role that may give the view back`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -119,6 +127,13 @@ func TestOwnerSchemaError_Error(t *testing.T) {
 				`"Audit Team", which holds no CREATE privilege on schema "Sales": the server requires it of the new owner; ` +
 				`run GRANT CREATE ON SCHEMA "Sales" TO "Audit Team", or declare the owner the materialized view should have, ` +
 				`one that holds it`,
+		},
+		{
+			name: "an owner a rollback gives back",
+			err:  &atlasschema.OwnerSchemaError{Statement: `ALTER VIEW "v" OWNER TO "low"`, Kind: "VIEW", Role: "low", Schema: "public", Rollback: true},
+			want: `ALTER VIEW "v" OWNER TO "low" gives the view to role "low", which holds no CREATE privilege on schema "public": ` +
+				`the server requires it of the new owner; "low" owned the view before the migration, so run ` +
+				`GRANT CREATE ON SCHEMA "public" TO "low", or roll back as a role that may give the view back`,
 		},
 	}
 	for _, test := range tests {

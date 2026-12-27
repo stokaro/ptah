@@ -60,6 +60,7 @@ func TestScopeDatabaseKeepsCoverage(t *testing.T) {
 				CharsetAliases:           map[string]string{"utf8": "utf8mb4"},
 				ConnectedRole:            "app",
 				ConnectedRoleSuperuser:   true,
+				RolesNotInherited:        []string{"own"},
 				PublicIsRole:             true,
 				RoutineWideGrantsUnread:  true,
 				UnreadRoles:              []catalog.UnreadRole{{Name: "legacy", Cause: "it is a login"}},
@@ -86,6 +87,7 @@ func TestScopeDatabaseKeepsCoverage(t *testing.T) {
 			c.Assert(got.CharsetAliases, qt.DeepEquals, map[string]string{"utf8": "utf8mb4"})
 			c.Assert(got.ConnectedRole, qt.Equals, "app")
 			c.Assert(got.ConnectedRoleSuperuser, qt.IsTrue)
+			c.Assert(got.RolesNotInherited, qt.DeepEquals, []string{"own"})
 			c.Assert(got.PublicIsRole, qt.IsTrue)
 			c.Assert(got.RoutineWideGrantsUnread, qt.IsTrue)
 			c.Assert(got.UnreadRoles, qt.DeepEquals, []catalog.UnreadRole{{Name: "legacy", Cause: "it is a login"}})

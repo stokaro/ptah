@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/internal/devclean/replay"
+	"ptah.run/internal/pgtypeaccess"
 )
 
 func TestValidatePostgresReplayStatement_HappyPath(t *testing.T) {
@@ -478,6 +479,48 @@ func TestValidatePostgresReplayStatement_FailurePath(t *testing.T) {
 			tokens := replay.Tokens(test.statement, lexerOptions())
 			err := validatePostgresReplayStatement(test.dialect, sessionNames{}, tokens, replay.Scope{})
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
+		})
+	}
+}
+
+// typeAccessBlock is the block a rebuilt enum ends with, for the type path
+// names.
+func typeAccessBlock(path string) string {
+	return pgtypeaccess.Block(path, []pgtypeaccess.Step{{Action: pgtypeaccess.GrantUsage, Role: "web"}, {Action: pgtypeaccess.SetOwner, Role: "own"}})
+}
+
+// TestValidate_TypeAccessBlock_HappyPath judges the statements of the block a
+// rebuilt enum ends with as if each stood alone. A plan holds the block wherever
+// the enum has an owner or privileges of its own, so a guard that refused it
+// would refuse the rehearsal of the plan.
+func TestValidate_TypeAccessBlock_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	err := guard{dialect: platform.Postgres}.Validate(typeAccessBlock(`"app"."st"`), replay.Scope{})
+
+	c.Assert(err, qt.IsNil)
+}
+
+// TestValidate_TypeAccessBlock_FailurePath pins that the block opens no way
+// around the guard.
+func TestValidate_TypeAccessBlock_FailurePath(t *testing.T) {
+	tests := []struct{ name, statement, want string }{
+		{name: "a type of the server", statement: typeAccessBlock(`"pg_catalog"."st"`), want: `.*protected namespace "PG_CATALOG" mutation.*`},
+		{name: "a block somebody else wrote", statement: "DO $$ BEGIN GRANT USAGE ON TYPE app.st TO web; END $$", want: ".*DO sublanguage.*"},
+		{name: "a second statement behind a quote in a comment", want: ".*DO sublanguage.*",
+			statement: typeAccessBlock(`st TO web /* " */; CREATE ROLE outside; GRANT USAGE ON TYPE st /* " */`)},
+		{name: "a second statement behind a quote in a string", want: ".*DO sublanguage.*",
+			statement: typeAccessBlock(`st TO web; SELECT '"'; CREATE ROLE outside; GRANT USAGE ON TYPE st /* " */`)},
+		{name: "a second statement behind a quote in a dollar string", want: ".*DO sublanguage.*",
+			statement: typeAccessBlock(`st TO web /* " */; PERFORM $x$ " $x$; CREATE ROLE outside; GRANT USAGE ON TYPE st /* " */`)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			err := guard{dialect: platform.Postgres}.Validate(test.statement, replay.Scope{})
+
+			c.Assert(err, qt.ErrorMatches, "(?i)"+test.want)
 		})
 	}
 }

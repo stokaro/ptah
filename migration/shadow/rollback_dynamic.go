@@ -16,6 +16,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/devcollation"
 	"ptah.run/internal/devlock"
+	"ptah.run/internal/objectowner"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rollbacklimit"
 	"ptah.run/internal/roundingscan"
@@ -170,7 +171,7 @@ func (p DynamicRollbackPlan) Apply(ctx context.Context, conn *dbschema.DatabaseC
 		if err := session.PreflightStoredValues(statements); err != nil {
 			return fmt.Errorf("apply derived rollback statements: %w", err)
 		}
-		if len(rescan.Changes) == 0 {
+		if len(rescan.Changes) == 0 && !objectowner.ActsAsARole(statements) {
 			return rescan.Run(ctx, session, nil, statements, len(statements), run)
 		}
 		return session.WithSessionOrCurrent(ctx, func(pinned *dbschema.DatabaseConnection) error {
