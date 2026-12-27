@@ -760,6 +760,9 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 		}); err != nil {
 			return "", err
 		}
+		if err := plan.CheckStatements(cmd.Context(), statements); err != nil {
+			return "", fmt.Errorf("apply schema changes: %w", err)
+		}
 		if opts.dryRun {
 			return "", nil
 		}
@@ -1062,10 +1065,10 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		}); err != nil {
 			return "", err
 		}
+		if err := atlasschema.CheckApplyStatements(cmd.Context(), conn, statements); err != nil {
+			return "", fmt.Errorf("apply schema changes: %w", err)
+		}
 		if opts.dryRun {
-			if err := atlasschema.CheckApplyStatements(cmd.Context(), conn, statements); err != nil {
-				return "", fmt.Errorf("apply schema changes: %w", err)
-			}
 			return "", nil
 		}
 

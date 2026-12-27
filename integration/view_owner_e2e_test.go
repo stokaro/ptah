@@ -758,3 +758,29 @@ func TestSchemaApplyRatesAnOwnerItGivesBackE2E(t *testing.T) {
 		}
 	}
 }
+
+func TestCompatSchemaApplyChecksOwnerBeforeApprovalE2E(t *testing.T) {
+	c := qt.New(t)
+	engine, transfer := viewOwnerEngines[0], viewOwnerTransfers[1]
+	applier := newViewOwnerApplier(c, engine)
+	target := newViewOwnerTarget(c, engine, applier.statements(slices.Concat(viewOwnerApplierGrants, transfer.held[engine.name]))...)
+	objects := target.objectIDs(c)
+	dev := postgresScratchDevURL(c, "ptah_view_owner_compat_dev")
+	file := target.schemaFile(c, transfer.body, transfer.owners)
+	args := []string{"schema", "apply", "--url", applier.url(c, target), "--dev-url", dev, "--to", "file://" + filepath.ToSlash(file)}
+	for _, row := range []struct {
+		name  string
+		flags []string
+	}{
+		{"dry run", []string{"--dry-run"}},
+		{"interactive", nil},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			got := clirun.Run(c, clirun.Compat, clirun.Options{Dir: c.TempDir(), Stdin: "no\n"}, slices.Concat(args, row.flags)...)
+			c.Assert(got.ExitCode, qt.Equals, 1, qt.Commentf("%s\n%s", got.Stdout, got.Stderr))
+			c.Assert(got.Stderr, qt.Contains, target.expand(applier.expand(transfer.refusal[engine.name])))
+			c.Assert(target.objectIDs(c), qt.DeepEquals, objects)
+		})
+	}
+}
