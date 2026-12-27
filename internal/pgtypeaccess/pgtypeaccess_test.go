@@ -80,6 +80,8 @@ func TestRead_FailurePath(t *testing.T) {
 		{name: "a statement in a branch", text: strings.Replace(block, "    ELSE\n", "    ELSE\n        PERFORM pg_sleep(1);\n", 1)},
 		{name: "another condition", text: strings.Replace(block, "NOT EXISTS (SELECT 1", "NOT EXISTS (SELECT dblink_exec('x')", 1)},
 		{name: "another warning", text: strings.Replace(block, "does not exist on this server", "is gone", 1)},
+		{name: "a name without quotes", text: pgtypeaccess.Block("app.st", everyStep)},
+		{name: "a comment in the place of the name", text: pgtypeaccess.Block(`st TO web /* " */; CREATE ROLE x; GRANT USAGE ON TYPE st /* " */`, everyStep[2:3])},
 		{name: "a block without a step", text: pgtypeaccess.Block(`"st"`, nil)},
 		{name: "a language", text: strings.Replace(block, "DO ", "DO LANGUAGE plpython3u ", 1)},
 		{name: "no block", text: `GRANT USAGE ON TYPE "st" TO "web"`},

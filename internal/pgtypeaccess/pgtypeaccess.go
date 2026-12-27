@@ -65,7 +65,8 @@ func (s Step) Statement(path string) string {
 	return action.before + path + action.between + sqlident.Quote("postgres", s.Role) + action.after
 }
 
-// Block is the DO block that runs steps on the type path names, in order. Each
+// Block is the DO block that runs steps on the type path names, in order. The
+// path has quotes around each part, as [Read] asks for. Each
 // one runs where its role exists. The owner changes where the role that runs the
 // block may give the type away: the server asks for SET on the new owner, or
 // for membership before PostgreSQL 16, and, except of a superuser, for CREATE of
@@ -109,6 +110,12 @@ func NotGivenBack(object, owner string) string {
 // step matches one step of a block, with the statement it runs.
 var step = regexp.MustCompile(`(?m)^        ((?:GRANT|REVOKE|ALTER TYPE) (?:[^;"]|"(?:[^"]|"")*")+);$`)
 
+// quotedPath is a type name as a plan writes it: each part in quotes, with a
+// schema or without one. Any other text in its place could hold a comment or a
+// string, where a quote means nothing to the server and a semicolon behind it
+// ends the statement.
+var quotedPath = regexp.MustCompile(`^"(?:[^"]|"")+"(?:\."(?:[^"]|"")+")?$`)
+
 // Read answers with the statements of a block [Block] wrote, given as the tokens
 // of the DO statement, and false for any other statement.
 func Read(tokens []lexer.Token) ([]string, bool) {
@@ -149,7 +156,7 @@ func readStatement(statement string) (path string, read Step, ok bool) {
 		}
 		role := rest[at+len(parts.between):]
 		read = Step{Action: action, Role: sqlident.UnquoteDoubleQuoted(role)}
-		if path = rest[:at]; read.Statement(path) == statement {
+		if path = rest[:at]; quotedPath.MatchString(path) && read.Statement(path) == statement {
 			return path, read, true
 		}
 	}

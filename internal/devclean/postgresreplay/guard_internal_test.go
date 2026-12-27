@@ -507,6 +507,12 @@ func TestValidate_TypeAccessBlock_FailurePath(t *testing.T) {
 	tests := []struct{ name, statement, want string }{
 		{name: "a type of the server", statement: typeAccessBlock(`"pg_catalog"."st"`), want: `.*protected namespace "PG_CATALOG" mutation.*`},
 		{name: "a block somebody else wrote", statement: "DO $$ BEGIN GRANT USAGE ON TYPE app.st TO web; END $$", want: ".*DO sublanguage.*"},
+		{name: "a second statement behind a quote in a comment", want: ".*DO sublanguage.*",
+			statement: typeAccessBlock(`st TO web /* " */; CREATE ROLE outside; GRANT USAGE ON TYPE st /* " */`)},
+		{name: "a second statement behind a quote in a string", want: ".*DO sublanguage.*",
+			statement: typeAccessBlock(`st TO web; SELECT '"'; CREATE ROLE outside; GRANT USAGE ON TYPE st /* " */`)},
+		{name: "a second statement behind a quote in a dollar string", want: ".*DO sublanguage.*",
+			statement: typeAccessBlock(`st TO web /* " */; PERFORM $x$ " $x$; CREATE ROLE outside; GRANT USAGE ON TYPE st /* " */`)},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
