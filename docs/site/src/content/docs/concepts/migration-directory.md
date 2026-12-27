@@ -14,11 +14,9 @@ overlaps: []
 disposition: keep
 ---
 
-A migration directory is versioned schema history as files: every change is an
-ordered pair of files that lives in your repository, sealed by an
-integrity file, while each target database records which versions it has
-applied. The directory says what *can* run; the database says what *has* run;
-everything the versioned workflow does is derived from the difference.
+The migration directory records schema changes in your repository. Each
+target database records which versions it has applied. Ptah compares
+the two to find pending work.
 
 ## How Ptah models it
 
@@ -35,12 +33,10 @@ ptah.sum
 
 - **Versions order execution.** Generated and manually created migrations use
   a timestamp; imported migrations keep their source tool's versions.
-- **Every version has both directions.** Ptah refuses to register a directory
-  with a missing up or down half — rollback support is part of the migration
-  contract, not an optional extra.
-- **`ptah.sum` is the integrity file**: a hash of the directory and every
-  migration file, committed alongside them, so out-of-band edits are detected
-  before they are applied.
+- **Each version needs both directions.** Ptah refuses a directory with
+  a missing up or down file.
+- **`ptah.sum`** hashes the directory and its migration files. Commit it
+  with them so Ptah detects edits before applying them.
 - **A checkpoint** is a special pair carrying a `.checkpoint` marker that
   fresh databases bootstrap from instead of replaying all of history — see
   [Checkpoints](../../versioned/checkpoints/). Atlas-format directories mark
@@ -73,18 +69,16 @@ not declare refuses the directory by name, as does a near miss such as
 [Migrations in the engine's own format](../../extend/executable-providers/#migrations-in-the-engines-own-format)
 gives the full rules, and how lint and the data-safety gate treat such a file.
 
-Applied versions are recorded in a **revision table** in the target database
-(`schema_migrations` by default). Pending work is the set of directory
-versions not present in that table, so a migration merged below the current
-version is still detected; how it is treated is an execution-order policy on
-[Apply migrations](../../versioned/apply/).
+The target's **revision table** (`schema_migrations` by default) records
+applied versions. Ptah detects pending files even below the current
+version. See [Apply migrations](../../versioned/apply/) for execution
+order policies.
 
-When comparing the schema, `schema compare` and `schema drift` use the
-project's `migration.revisions_table` and `migration.revision_format`
-to recognize Ptah's own history. For `migrations baseline`, pass the
-matching `--migrations-table` or `--revision-format` when you check
-against Go entities. A history table that belongs to another tool is
-still an ordinary table in the comparison unless you exclude it.
+`schema compare` and `schema drift` recognize Ptah's history through
+`migration.revisions_table` and `migration.revision_format`.
+For `migrations baseline` against Go entities, pass the matching
+`--migrations-table` or `--revision-format`. Comparisons include
+other tools' history tables unless you exclude them.
 
 ## Directory formats
 

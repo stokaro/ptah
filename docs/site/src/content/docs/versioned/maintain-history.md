@@ -19,16 +19,12 @@ owns:
   - cli-ptah-migrations-set
 ---
 
-Review feedback, a merge race, or a failed deploy means a migration has to
-change after it was written. This page shows the four maintenance verbs —
-`edit`, `rebase`, `rm`, and `repair` — that modify history while keeping
-`ptah.sum` true and applied history protected.
+Use `edit`, `rebase` and `rm` to change pending migrations and update
+`ptah.sum`. Use `repair` to recover from a failed migration.
 
-The rule all four enforce: **applied history is immutable**. With `--db-url`
-set, each verb checks the revision table and refuses to touch a migration
-the database has already run, unless you override with `--force`. The check
-reads the table and creates none: a database with no history has nothing
-applied.
+**Protect applied history.** Pass `--db-url` so Ptah checks the revision
+table without creating one. Ptah treats a missing table as empty and
+refuses changes to applied versions unless you pass `--force`.
 
 A failed migration still needs its files for recovery. With a database URL,
 `rm` and `rebase` also refuse dirty revisions, even if the revision records
@@ -42,9 +38,7 @@ as it appears in the file name. For example, `--version 01` selects
 spelling. You can also name a version such as `v1`. The corresponding
 `ptah-compat migrate` commands accept the version or the file name.
 
-Prerequisites: a migration directory sealed with `ptah migrations hash`. The
-examples use a directory where version `1` is applied and versions `2` and
-`3` are not:
+Seal the directory with `ptah migrations hash`. The examples start here.
 
 ```text
 0000000001_init.up.sql        (applied)
@@ -58,10 +52,9 @@ ptah.sum
 
 ## Edit a migration
 
-`ptah migrations edit` opens a version's up/down pair and rewrites `ptah.sum`
-afterward, so the edit and the re-hash cannot drift apart. Interactively it
-uses `$VISUAL`, then `$EDITOR` (or `--editor`); in scripts, `--up-file` and
-`--down-file` replace a half non-interactively:
+`ptah migrations edit` opens the up/down pair in `--editor`, `$VISUAL`
+or `$EDITOR`, in that order. In scripts, replace either half with
+`--up-file` or `--down-file`. Both methods update `ptah.sum`.
 
 ```bash
 ptah migrations edit \
@@ -92,10 +85,9 @@ deliberate decision to make the directory disagree with deployed databases.
 
 ## Move a migration to the end (rebase)
 
-Two branches each added a migration; the merge landed yours below a version
-that is already applied elsewhere. Instead of hand-renaming files,
-`ptah migrations rebase` re-timestamps a pending migration to the end of
-history and rewrites `ptah.sum`:
+If a merge leaves a pending migration below an applied version,
+`ptah migrations rebase` gives it the latest timestamp and updates
+`ptah.sum`.
 
 ```bash
 ptah migrations rebase \
@@ -122,43 +114,31 @@ In an Atlas directory, the new version must sort after the last file and
 exceed the largest version number. If no suitable timestamp exists,
 `rebase` refuses the move before renaming any file.
 
-The pair keeps its description and content; only the version changes, so the
-migration now applies after everything else. A migration that is already
-last is refused (exit `2`):
+Only the version changes. Rebasing the last migration fails (exit `2`).
 
 ```text
 error: migration version 1785255952 is already last; rebase would not move it
 ```
 
-Rebase complements the `--exec-order` policies on
-[Apply migrations](../apply/): rebase fixes the directory once, execution
-policy decides how an unfixed out-of-order migration is treated at run time.
+Rebase changes file order permanently. For runtime policies, see
+`--exec-order` in [Apply migrations](../apply/).
 
 ### Applied is not the same as published
 
-Rebase refuses a migration that the target database has already applied. That
-check reads one database, and it is the only one Ptah can make: nothing in the
-directory records where else the migration has been.
+**Rebase only local, unpublished migrations.** Ptah checks applied
+versions on the selected database. It cannot detect publication or
+deployments elsewhere.
 
-A migration that has been pushed to a registry is one of those places. The
-[OCI artifact](../../operate/oci-registry/) is immutable, so renumbering the
-local files does not rewrite it -- it produces a directory whose migration
-identities disagree with an artifact someone may already be deploying.
-Re-hashing afterwards and passing `--verify-sum` does not catch this either:
-both prove the directory agrees with its own integrity file, which the
-renumbered directory does.
+Renumbering local files leaves the published
+[OCI artifact](../../operate/oci-registry/) unchanged. The same migration
+then has different versions in each copy. Rehashing and `--verify-sum`
+check only the local directory against its own integrity file.
 
-So rebase only what is still local. No single command answers "has this
-version been published": `ptah oci tags` lists the tags a repository carries,
-and which versions each one contains takes pulling that reference with
-`ptah migrations pull` and reading the directory. In practice the pipeline
-knows -- a version is published once its branch has merged and the publish job
-has run -- and that is the line to rebase behind.
-
-There is no mechanism that refuses a rebase because a version was published.
-[Deliver a schema change](../../operate/deliver/) states the same boundary from
-the delivery side: regeneration belongs before the publication step, and
-promotion reuses a reviewed artifact rather than rebuilding one.
+Check whether the publish job ran after merge. To inspect published
+versions, list tags with `ptah oci tags`, pull each reference with
+`ptah migrations pull` and read its directory. Regenerate migrations
+before publication and promote the reviewed artifact unchanged. See
+[Deliver a schema change](../../operate/deliver/).
 
 ## Delete a migration (rm)
 
@@ -210,26 +190,23 @@ This migration stopped after 1 of 2 statements. Run 'ptah migrations repair --ve
 The row keeps the first 32 KiB of a longer statement or error and says how many
 bytes it leaves out. A resume reads its statements from the file.
 
-**The hint reads the row, because each shape wants a different verb.**
-`applied=1/2` is the one above: the migration changed the database and the rest
-of it has to run or be run by hand. `applied=0/N` means no statement reached the
-database, which a transaction that rolled back and a run that never got its lock
-both leave, and there the answer is `ptah migrations up --allow-dirty` rather
-than a repair. Repair refuses that row instead of recording a migration that
-never ran, and `--force` is how an operator who applied it themselves overrides
-the refusal.
+**Read the failure message alongside the count.** At `applied=1/2`,
+resume or finish by hand. At `applied=0/N` after a complete rollback
+or a failed lock attempt, retry with `ptah migrations up --allow-dirty`.
+Repair refuses to record a migration that never ran. Override with
+`--force` only if you applied it yourself.
 
 That reading of `applied=0/N` holds on every engine. On ClickHouse, Oracle and
 YDB a statement stays from the moment it ran, so Ptah marks each one before it
 runs, and that mark counts the ones before it. On MySQL and MariaDB a rollback keeps the DDL and
 undoes the DML, so there too the row counts statement by statement.
 
-A run that died while a statement was executing, or before the next record, can
-read `applied=0/N` too, and the hint reads the recorded failure to tell it apart. The row does not say
-whether that statement took effect, and nothing after it ran. A rerun could
-repeat it, so `ptah migrations up --allow-dirty` refuses the row, and
-`ptah migrations repair --resume-from` needs `--force`. Inspect the database,
-then run the command that fits what you find in it:
+An interruption during a statement or before the next record can also
+leave `applied=0/N`. The failure message flags an unknown outcome.
+That statement may have taken effect. Nothing after it ran.
+`ptah migrations up --allow-dirty` refuses a retry and
+`ptah migrations repair --resume-from` requires `--force`. Inspect the
+database before choosing a command.
 
 | The statement | Command |
 | --- | --- |
