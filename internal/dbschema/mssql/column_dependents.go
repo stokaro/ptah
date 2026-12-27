@@ -34,8 +34,9 @@ func (r *Reader) recordViews(ctx context.Context, schema *catalog.Database) erro
 // readColumnDependents reads the objects that read columns of a table and
 // stand in the way of an ALTER COLUMN of them, where nothing else in the read
 // records it ([catalog.ColumnDependent]): statistics made with CREATE
-// STATISTICS, the columns the WHERE of filtered statistics reads, and views
-// and functions created WITH SCHEMABINDING. Measured on SQL Server 2025, the
+// STATISTICS, the columns the WHERE of filtered statistics reads, an index of a
+// kind the read only names ([Reader.readUnmodeledIndexes]), and views and
+// functions created WITH SCHEMABINDING. Measured on SQL Server 2025, the
 // server answers an ALTER COLUMN under any of them with Msg 5074 and Msg 4922,
 // after the plan has started. Statistics the server creates for an index or on
 // its own are left out: the index is read, and an automatic statistics object
@@ -87,6 +88,15 @@ func (r *Reader) readColumnDependents(ctx context.Context) ([]catalog.ColumnDepe
 		JOIN sys.tables AS t ON t.object_id = st.object_id` + tables + `
 		  AND st.user_created = 1
 		  AND st.has_filter = 1
+		UNION ALL
+		SELECT s.name, t.name, N'` + string(catalog.ColumnDependentIndex) + `', i.name, c.name, ic.index_column_id
+		FROM sys.indexes AS i
+		JOIN sys.index_columns AS ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+		JOIN sys.columns AS c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+		JOIN sys.tables AS t ON t.object_id = i.object_id` + tables + `
+		  AND i.type NOT IN (0, ` + modeledIndexTypes + `)
+		  AND i.is_hypothetical = 0
+		  AND i.name IS NOT NULL
 		UNION ALL
 		SELECT s.name, t.name,
 			CASE WHEN o.type = 'V' THEN N'` + string(catalog.ColumnDependentSchemaBoundView) + `'

@@ -3138,6 +3138,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	windows.Dependent = len(result)
 	rebuiltAhead, otherIndexes := p.splitIndexAdditions(diff, uniquesRebuilt, autoIncrement)
 	result = p.addNewIndexes(result, diff, rebuiltAhead, uniquesRebuilt, autoIncrement)
+	columnDrops, diff = p.dropWithReaders(diff, columnDrops, &handovers)
 	result = append(result, columnDrops...)
 
 	// 5. Add new indexes

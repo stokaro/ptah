@@ -24,6 +24,13 @@ import (
 // table dbo.nokey that has no primary key.
 func sqlServerTableChange(c *qt.C, held, desired []schemamodel.Field, constraints ...schemamodel.Constraint) (*generator.BidirectionalSchemaPlan, error) {
 	c.Helper()
+	return sqlServerChange(c, held, schemamodel.Database{Fields: desired, Constraints: constraints})
+}
+
+// sqlServerChange is [sqlServerTableChange] for a desired schema that adds more
+// than fields and constraints.
+func sqlServerChange(c *qt.C, held []schemamodel.Field, added schemamodel.Database) (*generator.BidirectionalSchemaPlan, error) {
+	c.Helper()
 	runtime := must.Must(builtin.New())
 	tables := []schemamodel.Table{{Name: "users", Schema: "dbo", StructName: "User"}, {Name: "p", Schema: "dbo", StructName: "P"},
 		{Name: "nokey", Schema: "dbo", StructName: "NoKey"}}
@@ -31,7 +38,8 @@ func sqlServerTableChange(c *qt.C, held, desired []schemamodel.Field, constraint
 		{Name: "x", StructName: "NoKey", Type: "INT"}}
 	current, err := goschematodb.ToDBSchema(c.Context(), &schemamodel.Database{Tables: tables, Fields: slices.Concat(kept, held)}, platform.SQLServer, runtime)
 	c.Assert(err, qt.IsNil)
-	declared := &schemamodel.Database{Tables: tables, Fields: slices.Concat(kept, desired), Constraints: constraints}
+	declared := &added
+	declared.Tables, declared.Fields = tables, slices.Concat(kept, added.Fields)
 	caps := capability.SQLServer2022()
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), declared, current, catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime)
 	c.Assert(err, qt.IsNil)
@@ -139,4 +147,50 @@ func TestPlanBidirectionalSchemaDiff_SQLServerDropsANamedKeyOnce(t *testing.T) {
 	c.Assert(rendered(c, plan.Reverse), qt.DeepEquals, []string{
 		"ALTER TABLE [dbo].[nokey] DROP CONSTRAINT IF EXISTS [pk_nokey];", "ALTER TABLE [dbo].[nokey] DROP COLUMN [id];",
 	})
+}
+
+// TestPlanBidirectionalSchemaDiff_SQLServerDropsReadersFirst rolls back a column
+// with the views and functions the same change added over it. The down file drops
+// each one ahead of what it reads, and the column last. A function that reads one
+// added column and that the CHECK of another calls goes behind that CHECK.
+func TestPlanBidirectionalSchemaDiff_SQLServerDropsReadersFirst(t *testing.T) {
+	const drop = "ALTER TABLE [dbo].[users] DROP "
+	view := func(name, body string) schemamodel.View {
+		return schemamodel.View{Name: name, Body: body, Attributes: []string{"SCHEMABINDING"}}
+	}
+	function := func(name, body string) schemamodel.Function {
+		return schemamodel.Function{Name: name, Parameters: "@a int", Returns: "int", Language: "sql", Body: body}
+	}
+	column := schemamodel.Field{Name: "n", StructName: "User", Type: "INT", Nullable: true}
+	calling := schemamodel.Field{Name: "m", StructName: "User", Type: "INT", Nullable: true, Check: "dbo.g(m) > 0"}
+	tests := []struct {
+		name  string
+		added schemamodel.Database
+		down  []string
+	}{
+		{name: "a view", added: schemamodel.Database{Fields: []schemamodel.Field{column}, Views: []schemamodel.View{view("dbo.v", "SELECT id, n FROM dbo.users")}},
+			down: []string{"DROP VIEW IF EXISTS [dbo].[v];", drop + "COLUMN [n];"}},
+		{name: "a function", added: schemamodel.Database{Fields: []schemamodel.Field{column},
+			Functions: []schemamodel.Function{function("dbo.f", "BEGIN RETURN (SELECT MAX(n) FROM dbo.users) END")}},
+			down: []string{"DROP FUNCTION IF EXISTS [dbo].[f];", drop + "COLUMN [n];"}},
+		{name: "a view over a function over a view", added: schemamodel.Database{Fields: []schemamodel.Field{column},
+			Views:     []schemamodel.View{view("dbo.z", "SELECT id, n FROM dbo.users"), view("dbo.a", "SELECT id, dbo.f(id) AS m FROM dbo.p")},
+			Functions: []schemamodel.Function{function("dbo.f", "BEGIN RETURN (SELECT MAX(n) FROM dbo.z WHERE id = @a) END")}},
+			down: []string{"DROP VIEW IF EXISTS [dbo].[a];", "DROP FUNCTION IF EXISTS [dbo].[f];", "DROP VIEW IF EXISTS [dbo].[z];", drop + "COLUMN [n];"}},
+		{name: "a function the CHECK of another added column calls", added: schemamodel.Database{Fields: []schemamodel.Field{column, calling},
+			Views:     []schemamodel.View{view("dbo.v", "SELECT id, dbo.g(n) AS q FROM dbo.users")},
+			Functions: []schemamodel.Function{function("dbo.g", "BEGIN RETURN (SELECT MAX(n) FROM dbo.users WHERE id = @a) END")}},
+			down: []string{"DROP VIEW IF EXISTS [dbo].[v];", drop + "CONSTRAINT [users_m_check];", "DROP FUNCTION IF EXISTS [dbo].[g];",
+				drop + "COLUMN [m];", drop + "COLUMN [n];"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			plan, err := sqlServerChange(c, nil, test.added)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(rendered(c, plan.Reverse), qt.DeepEquals, test.down)
+		})
+	}
 }
