@@ -119,6 +119,7 @@ type atlasMigrateDownFormatOptions struct {
 	migrationsEngine string
 
 	flagSet *pflag.FlagSet
+	config  projectconfig.Config
 	// rawDir preserves the pre-resolution --dir value for the report's Env.Dir.
 	rawDir string
 	// dirOptions preserve the live atlas.hcl root for contained project paths.
@@ -171,11 +172,15 @@ func runAtlasMigrateDownFormat(
 		return err
 	}
 	opts.migrationsEngine = migrationsEngine
-	loadedProject, err := applyAtlasMigrateDownFormatProjectConfig(cmd.Context(), cmd.ErrOrStderr(), opts, project)
+	loadedProject, err := applyAtlasMigrateDownFormatProjectConfig(cmd.Context(), cmd.ErrOrStderr(), opts, project, compatibilityPolicy)
 	if err != nil {
 		return err
 	}
 	defer closeAtlasProject(&loadedProject, &runErr)
+	safety, err := migratedown.ResolveRollbackSafety(cmd.Context(), atlasNativeEnvPrefix, opts.config, opts.dryRun)
+	if err != nil {
+		return err
+	}
 	if strings.TrimSpace(opts.format) == "" {
 		return fmt.Errorf("--format must not be empty")
 	}
@@ -280,6 +285,9 @@ func runAtlasMigrateDownFormat(
 	}
 
 	plan, err := atlasmigrate.PrepareDown(cmd.Context(), conn, atlasmigrate.DownOptions{
+		Timeouts:         safety.Timeouts,
+		Preflight:        safety.Hook(opts.url, conn.Info().Dialect, cmd.ErrOrStderr()),
+		AtlasEnv:         opts.config.EnvName,
 		MigrationsEngine: opts.migrationsEngine,
 		Dir:              dir,
 		FS:               source.FileSystem,
@@ -324,6 +332,7 @@ func runAtlasMigrateDownFormat(
 
 		providerOptions := []migrator.FSProviderOption{
 			migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas),
+			migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.config.EnvName}),
 			migrator.WithAtlasVerbatimDescriptions(),
 		}
 		if ownTransactions {
@@ -596,23 +605,26 @@ func applyAtlasMigrateDownFormatProjectConfig(
 	diagnostics io.Writer,
 	opts *atlasMigrateDownFormatOptions,
 	projectArgs atlasProjectArgValues,
+	policy atlascompatpolicy.Policy,
 ) (
 	project atlasProject,
 	returnErr error,
 ) {
 	// Same rule as resolveAtlasVerbProject: only -c and --env name a project
 	// file; --var supplies values to one and opens none.
-	project, loaded, err := openAtlasProject(ctx, projectArgs.flags)
+	selected, err := openMergedProjectConfigWithPolicy(ctx, projectArgs.flags, policy, "migrate down")
 	if err != nil {
 		return atlasProject{}, err
 	}
-	if !loaded {
+	if !selected.loaded {
 		return atlasProject{}, nil
 	}
+	project = selected.project
 	defer closeAtlasProjectOnError(&project, &returnErr)
-	cfg := project.Config
+	cfg := selected.targetConfig
+	opts.config = cfg
 	if err := dbcli.ReportIgnoredAtlasConstructs(ctx, diagnostics, cfg); err != nil {
-		return atlasProject{}, err
+		return project, err
 	}
 	opts.url = atlasDownEffective(
 		opts.flagSet,
@@ -648,6 +660,13 @@ func applyAtlasMigrateDownFormatProjectConfig(
 	}
 	migrationDir := cfg.StringValue(projectconfig.StringMigrationDir)
 	if !opts.flagSet.Changed("dir") && migrationDir.Present {
+		if !project.Config.StringValue(projectconfig.StringMigrationDir).Present {
+			// The Ptah file belongs to the working directory. An explicit Atlas
+			// project path must not reinterpret a relative directory from that file.
+			opts.rawDir = migrationDir.Value
+			opts.dir = migrationDir.Value
+			return project, nil
+		}
 		dir, err := project.resolveProjectMigrationDir(migrationDir.Value)
 		if err != nil {
 			return project, fmt.Errorf("atlas.hcl migration.dir: %w", err)
@@ -720,6 +739,7 @@ func resolveAtlasDownFormatTag(
 	}
 	resolver, err := migrator.NewFSMigrator(conn, migrations,
 		migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas),
+		migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.config.EnvName}),
 		migrator.WithAtlasVerbatimDescriptions(),
 	)
 	if err != nil {

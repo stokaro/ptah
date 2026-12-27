@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -11,6 +12,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/atlasurl"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/migrator"
 )
@@ -326,4 +328,82 @@ func auditAfterANewRow(c *qt.C, dir, name string) []string {
 	}
 	c.Assert(rows.Err(), qt.IsNil)
 	return got
+}
+
+func bootstrapHistory(c *qt.C, sql string) string {
+	c.Helper()
+	dir := c.TempDir()
+	writeFile(c, filepath.Join(dir, "0000000001_sample.up.sql"), sql)
+	writeFile(c, filepath.Join(dir, "0000000001_sample.down.sql"), "-- no rollback\n")
+	return dir
+}
+
+func replayBootstrap(c *qt.C, up, down string) *dbschema.DatabaseConnection {
+	c.Helper()
+	dir := c.TempDir()
+	writeFile(c, filepath.Join(dir, "0000000002_snapshot.checkpoint.up.sql"), up)
+	writeFile(c, filepath.Join(dir, "0000000002_snapshot.checkpoint.down.sql"), down)
+	ctx := context.Background()
+	conn, err := dbschema.ConnectToDatabase(ctx, atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "fresh.db")))
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
+	_, err = conn.ExecContext(ctx, "PRAGMA foreign_keys = ON")
+	c.Assert(err, qt.IsNil)
+	mig, err := migrator.NewFSMigrator(conn, os.DirFS(dir))
+	c.Assert(err, qt.IsNil)
+	c.Assert(mig.MigrateUp(ctx), qt.IsNil, qt.Commentf("%s", up))
+	return conn
+}
+
+func TestCheckpointBootstrapRecomputesGeneratedColumns(t *testing.T) {
+	c := qt.New(t)
+	history := bootstrapHistory(c, "CREATE TABLE r(id int primary key, a int, b int generated always as (a*2) stored);\nINSERT INTO r(id,a) VALUES (1,1),(2,2);\n")
+	up, down := generateSQLiteCheckpoint(c, history, "r")
+	c.Assert(up, qt.Contains, `INSERT INTO "r" ("a", "id")`)
+	fresh := replayBootstrap(c, up, down)
+	rows, err := dbschema.ReadTableRows(t.Context(), fresh, "", "r", []string{"id", "a", "b"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(rows, qt.HasLen, 2)
+	correct, err := fresh.QueryContext(t.Context(), "SELECT id FROM r WHERE b=a*2 AND id=a")
+	c.Assert(err, qt.IsNil)
+	defer correct.Close()
+	c.Assert(correct.Next(), qt.IsTrue)
+	c.Assert(correct.Next(), qt.IsTrue)
+	c.Assert(correct.Err(), qt.IsNil)
+}
+
+func TestCheckpointBootstrapOrdersForeignKeys(t *testing.T) {
+	c := qt.New(t)
+	history := bootstrapHistory(c, `CREATE TABLE reg(id int PRIMARY KEY);
+ CREATE TABLE cty(id int PRIMARY KEY,r int REFERENCES reg(id));
+ INSERT INTO reg VALUES (1);
+ INSERT INTO cty VALUES (1,1);
+ CREATE TABLE cat(id int PRIMARY KEY,parent int REFERENCES cat(id));
+ INSERT INTO cat VALUES (3,null),(10,3);
+ `)
+	up, down := generateSQLiteCheckpoint(c, history, "cty", "reg", "cat")
+	c.Assert(strings.Index(up, `INSERT INTO "reg"`) < strings.Index(up, `INSERT INTO "cty"`), qt.IsTrue, qt.Commentf("%s", up))
+	c.Assert(strings.Index(up, "VALUES (3, NULL)") < strings.Index(up, "VALUES (10, 3)"), qt.IsTrue, qt.Commentf("%s", up))
+	again, _ := generateSQLiteCheckpoint(c, history, "cty", "reg", "cat")
+	_, first, found := strings.Cut(up, generator.BootstrapDataMarker)
+	c.Assert(found, qt.IsTrue)
+	_, second, _ := strings.Cut(again, generator.BootstrapDataMarker)
+	c.Assert(first, qt.Equals, second)
+	fresh := replayBootstrap(c, up, down)
+	rows, err := dbschema.ReadTableRows(t.Context(), fresh, "", "cat", []string{"id", "parent"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(rows, qt.HasLen, 2)
+}
+
+func TestCheckpointBootstrapRefusesRowCycle(t *testing.T) {
+	c := qt.New(t)
+	history := bootstrapHistory(c, `CREATE TABLE cat(id int PRIMARY KEY,parent int REFERENCES cat(id));
+ INSERT INTO cat VALUES (3,null),(10,3);
+ UPDATE cat SET parent=10 WHERE id=3;
+ `)
+	_, _, err := generator.GenerateCheckpointFromShadow(t.Context(), generator.CheckpointFromShadowOptions{
+		Runtime: must.Must(builtin.New()), ShadowDatabaseURL: atlasurl.SQLiteURLFromPath(filepath.Join(t.TempDir(), "shadow.db")),
+		MigrationsDir: history, Dialect: "sqlite", DataTables: []string{"cat"},
+	})
+	c.Assert(err, qt.ErrorMatches, ".*cat.*cycle.*")
 }

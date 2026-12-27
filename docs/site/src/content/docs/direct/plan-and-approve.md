@@ -100,6 +100,10 @@ names the file instead and saves it without `--save`, and the directory it
 names has to exist already. `--dry-run` prints the same document to stdout and
 writes nothing.
 
+A saved plan contains one JSON object. Ptah accepts a leading UTF-8 byte order
+mark. Use the exact field names at every level. Duplicate names, different
+capitalization and trailing content cause an error before execution.
+
 The file is what a reviewer reads:
 
 ```json

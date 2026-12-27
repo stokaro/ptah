@@ -1041,3 +1041,27 @@ func TestGenerate_MultiTableProtectedNamesOnlyProtectedTable(t *testing.T) {
 	c.Assert(err.Error(), qt.Contains, "protected table(s) countries")
 	c.Assert(err.Error(), qt.Not(qt.Contains), "regions")
 }
+
+func TestGenerateRefusesAmbiguousRowKeys(t *testing.T) {
+	for _, test := range []struct{ name, declared, live, side string }{
+		{"duplicate live rows", "- {code: a, name: A}\n", "('z','old one'),('z','old two')", "live rows share the key code=z"},
+		{"duplicate declarations", "- {code: a, name: A}\n- {code: a, name: B}\n", "('z','old')", "desired rows declare the key code=a"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			conn, err := dbschema.ConnectToDatabase(t.Context(), "sqlite:///:memory:")
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
+			_, err = conn.ExecContext(t.Context(), "CREATE TABLE regions (code text NOT NULL, name text)")
+			c.Assert(err, qt.IsNil)
+			_, err = conn.ExecContext(t.Context(), "INSERT INTO regions VALUES "+test.live)
+			c.Assert(err, qt.IsNil)
+			root := t.TempDir()
+			writeRegionsFixture(t, root, test.declared)
+			up, down, err := datamigrate.Generate(t.Context(), conn, datamigrate.Options{Annotations: builtintest.Annotations(), RootDir: root, AllowDestructive: true})
+			c.Assert(err, qt.ErrorMatches, "(?s).*regions.*"+test.side)
+			c.Assert(up, qt.Equals, "")
+			c.Assert(down, qt.Equals, "")
+		})
+	}
+}

@@ -79,6 +79,13 @@ versions not present in that table, so a migration merged below the current
 version is still detected; how it is treated is an execution-order policy on
 [Apply migrations](../../versioned/apply/).
 
+When comparing the schema, `schema compare` and `schema drift` use the
+project's `migration.revisions_table` and `migration.revision_format`
+to recognize Ptah's own history. For `migrations baseline`, pass the
+matching `--migrations-table` or `--revision-format` when you check
+against Go entities. A history table that belongs to another tool is
+still an ordinary table in the comparison unless you exclude it.
+
 ## Directory formats
 
 Ptah reads its native split-file layout and supported Atlas-format

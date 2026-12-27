@@ -30,6 +30,18 @@ the database has already run, unless you override with `--force`. The check
 reads the table and creates none: a database with no history has nothing
 applied.
 
+A failed migration still needs its files for recovery. With a database URL,
+`rm` and `rebase` also refuse dirty revisions, even if the revision records
+zero completed statements or the last statement's outcome is unknown.
+Inspect the database and use `ptah migrations repair`. You can still use
+`edit` to correct the SQL of a dirty migration.
+
+In an Atlas directory, give `show`, `edit`, `rm` and `rebase` the version
+as it appears in the file name. For example, `--version 01` selects
+`01_b.sql` even beside `1_a.sql`. A numeric shorthand must match only one
+spelling. You can also name a version such as `v1`. The corresponding
+`ptah-compat migrate` commands accept the version or the file name.
+
 Prerequisites: a migration directory sealed with `ptah migrations hash`. The
 examples use a directory where version `1` is applied and versions `2` and
 `3` are not:
@@ -100,6 +112,15 @@ Rebased migration 2 to 1785255952
   ./migrations/1785255952_add_posts.up.sql
 Wrote ./migrations/ptah.sum
 ```
+
+A checkpoint captures the schema at its position. To move it, remove it
+and create a fresh checkpoint. If you move an ordinary migration past a
+checkpoint, check that the snapshot does not already contain the change.
+Otherwise a fresh database will apply it twice.
+
+In an Atlas directory, the new version must sort after the last file and
+exceed the largest version number. If no suitable timestamp exists,
+`rebase` refuses the move before renaming any file.
 
 The pair keeps its description and content; only the version changes, so the
 migration now applies after everything else. A migration that is already

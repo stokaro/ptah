@@ -185,7 +185,12 @@ func parseReference(raw string) (Reference, error) {
 	if repository == "" {
 		return Reference{}, fmt.Errorf("atlasregistry: %q names no repository", artifactstore.RedactReference(raw))
 	}
-	tag, immutable, err := referenceTag(parsed.Query(), raw)
+	query, err := url.ParseQuery(parsed.RawQuery)
+	if err != nil {
+		// A parse error can quote part of the supplied value.
+		return Reference{}, fmt.Errorf("atlasregistry: cannot decode the tag or version query")
+	}
+	tag, immutable, err := referenceTag(query, raw)
 	if err != nil {
 		return Reference{}, err
 	}
@@ -405,6 +410,14 @@ func referenceTag(query url.Values, raw string) (tag string, immutable bool, err
 				"atlasregistry: %q carries the query parameter %q, which has no documented meaning here; "+
 					"the supported forms are %s<repository>, ?tag=<tag> and ?version=<version>",
 				artifactstore.RedactQuery(raw), name, Scheme)
+		}
+	}
+	for _, name := range []string{"tag", "version"} {
+		if len(query[name]) > 1 {
+			return "", false, fmt.Errorf("atlasregistry: %s is repeated", name)
+		}
+		if query.Has(name) && strings.TrimSpace(query.Get(name)) == "" {
+			return "", false, fmt.Errorf("atlasregistry: %s is empty", name)
 		}
 	}
 	tagValue := strings.TrimSpace(query.Get("tag"))

@@ -40,9 +40,6 @@ func TestParseAtlasTxtarSQLCapturesNamedChecksInArchiveOrder(t *testing.T) {
 -- checks/users.sql --
 SELECT 1;
 
--- schema.sql --
-CREATE TABLE ignored (id int);
-
 -- checks/roles.sql --
 SELECT 2;
 

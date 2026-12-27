@@ -338,3 +338,35 @@ func stripGeneratedOn(sql string) string {
 	}
 	return b.String()
 }
+
+func TestBootstrapChoosesDefaultSchema(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{Schema: "app", Name: "r", StructName: "AppR"}, {Schema: "public", Name: "r", StructName: "PublicR"}},
+		Fields: []schemamodel.Field{{StructName: "AppR", Name: "y", Primary: true}, {StructName: "PublicR", Name: "id", Primary: true}, {StructName: "PublicR", Name: "extra"}},
+	}
+	shape, err := bootstrapColumns("postgresql", db, "public", "", "r")
+	c.Assert(err, qt.IsNil)
+	c.Assert(shape.keys, qt.DeepEquals, []string{"id"})
+	c.Assert(shape.columns, qt.DeepEquals, []string{"extra", "id"})
+	shadow := &catalog.Database{Tables: []catalog.Table{{Schema: "app", Name: "r"}, {Schema: "public", Name: "r"}}}
+	c.Assert(shadowTable(shadow, "public", "", "r"), qt.Equals, &shadow.Tables[1])
+	db.Tables = db.Tables[:1]
+	shadow.Tables = shadow.Tables[:1]
+	_, err = bootstrapColumns("postgresql", db, "public", "", "r")
+	c.Assert(err, qt.ErrorMatches, ".*r.*schema.table.*")
+	c.Assert(shadowTable(shadow, "public", "", "r"), qt.IsNil)
+	shape, err = bootstrapColumns("postgresql", db, "public", "app", "r")
+	c.Assert(err, qt.IsNil)
+	c.Assert(shape.keys, qt.DeepEquals, []string{"y"})
+}
+
+func TestBootstrapRefusesGeneratedPrimaryKey(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{Name: "r", StructName: "R", PrimaryKey: []string{"b"}}},
+		Fields: []schemamodel.Field{{StructName: "R", Name: "a"}, {StructName: "R", Name: "b", GeneratedExpression: "a*2"}},
+	}
+	_, err := bootstrapColumns("sqlite", db, "", "", "r")
+	c.Assert(err, qt.ErrorMatches, ".*r.*generated.*b.*primary key.*")
+}

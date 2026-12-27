@@ -60,3 +60,11 @@ func TestCompute_ACompositeKeySharingOneColumn_HappyPath(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Inserts, qt.HasLen, 2)
 }
+
+func TestComputeRefusesRepeatedLiveKey(t *testing.T) {
+	c := qt.New(t)
+	live := []datadiff.Row{{"tenant": 1, "code": "z", "name": "one"}, {"tenant": 2, "code": "z", "name": "two"}, {"tenant": 1, "code": "z", "name": "three"}}
+	diff, err := datadiff.Compute("", "regions", []string{"tenant", "code"}, nil, live)
+	c.Assert(err, qt.ErrorMatches, "datadiff: two live rows share the key tenant=1, code=z")
+	c.Assert(diff, qt.IsNil)
+}

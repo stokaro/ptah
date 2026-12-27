@@ -1236,24 +1236,17 @@ func atlasMigrateMaintNativeOnlyFlags() []string {
 
 // atlasMigrateVersionValue maps an Atlas {name | version} positional onto the
 // native --version value: a bare version passes through, and a migration file
-// name (for example 20060102150405_name.sql) contributes its leading version
-// digits.
+// name (for example 20060102150405_name.sql) contributes its exact version.
 func atlasMigrateVersionValue(value string) (string, error) {
 	version := strings.TrimSpace(value)
 	if strings.Contains(version, "...") {
 		return "", fmt.Errorf("Atlas accepts version ranges, but Ptah does not implement range selection yet")
 	}
-	digits := version
-	if i := strings.IndexFunc(version, func(r rune) bool { return r < '0' || r > '9' }); i >= 0 {
-		if version[i] != '_' {
-			return "", fmt.Errorf("cannot determine a migration version from %q", value)
-		}
-		digits = version[:i]
-	}
-	if digits == "" {
+	token, _, _ := strings.Cut(strings.TrimSuffix(version, ".sql"), "_")
+	if token == "" {
 		return "", fmt.Errorf("cannot determine a migration version from %q", value)
 	}
-	return digits, nil
+	return token, nil
 }
 
 // atlasSchemaTestVerb forwards `atlas schema test` to the native

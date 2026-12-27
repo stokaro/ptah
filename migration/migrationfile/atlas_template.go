@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"text/template"
+	"text/template/parse"
 )
 
 // A dot action cannot start with an ellipsis: prompts can contain literal {{ ... }}.
@@ -50,22 +51,25 @@ func RenderAtlasTemplateSQL(fsys fs.FS, filename string, data any) (sql string, 
 		return text, false, nil
 	}
 
-	renderedSQL, err := renderAtlasTemplateSQL(fsys, filename, data)
+	renderedSQL, err := renderAtlasTemplateSQL(fsys, filename, text, data)
 	if err != nil {
 		return "", false, err
 	}
 	return renderedSQL, true, nil
 }
 
-func renderAtlasTemplateSQL(fsys fs.FS, filename string, data any) (string, error) {
+func renderAtlasTemplateSQL(fsys fs.FS, filename, source string, data any) (string, error) {
 	rootName := path.Clean(filename)
-	tmpl := template.New(rootName).Option("missingkey=zero")
-
-	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, walkErr error) error {
+	tmpl, err := template.New(rootName).Option("missingkey=zero").Parse(source)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse SQL template %s: %w", filename, err)
+	}
+	shared := make(map[string][]*template.Template)
+	err = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if d.IsDir() || !strings.EqualFold(path.Ext(p), ".sql") {
+		if d.IsDir() || p == rootName || !strings.EqualFold(path.Ext(p), ".sql") {
 			return nil
 		}
 		raw, err := fs.ReadFile(fsys, p)
@@ -73,16 +77,16 @@ func renderAtlasTemplateSQL(fsys fs.FS, filename string, data any) (string, erro
 			return fmt.Errorf("failed to read SQL template %s: %w", p, err)
 		}
 		text := SQLText(string(raw))
-		if path.Clean(p) != rootName && !LooksAtlasTemplateSQL(text) {
+		if !LooksAtlasTemplateSQL(text) {
 			return nil
 		}
-
-		name := path.Clean(p)
-		if name != rootName {
-			name = atlasTemplateReferenceName(name)
-		}
-		if _, err := tmpl.New(name).Parse(text); err != nil {
+		peer, err := template.New(atlasTemplateReferenceName(p)).Parse(text)
+		if err != nil {
 			return fmt.Errorf("failed to parse SQL template %s: %w", p, err)
+		}
+		for _, def := range peer.Templates() {
+			def.Tree.ParseName = p
+			shared[def.Name()] = append(shared[def.Name()], def)
 		}
 		return nil
 	})
@@ -90,6 +94,9 @@ func renderAtlasTemplateSQL(fsys fs.FS, filename string, data any) (string, erro
 		return "", err
 	}
 
+	if err := bindSharedTemplates(tmpl, shared); err != nil {
+		return "", err
+	}
 	var out bytes.Buffer
 	if err := tmpl.ExecuteTemplate(&out, rootName, atlasTemplateData(data)); err != nil {
 		return "", fmt.Errorf("failed to render SQL template %s: %w", filename, err)
@@ -106,4 +113,55 @@ func atlasTemplateData(data any) any {
 		return data
 	}
 	return AtlasTemplateData{}
+}
+
+// Only references reachable from the selected migration need a unique owner.
+// An unrelated migration may define its own block with the same name.
+func bindSharedTemplates(root *template.Template, shared map[string][]*template.Template) error {
+	seen := map[string]bool{root.Name(): true}
+	pending := []*parse.ListNode{root.Tree.Root}
+	for len(pending) > 0 {
+		list := pending[0]
+		pending = pending[1:]
+		if list == nil {
+			continue
+		}
+		for _, node := range list.Nodes {
+			switch n := node.(type) {
+			case *parse.TemplateNode:
+				if seen[n.Name] {
+					continue
+				}
+				seen[n.Name] = true
+				def, err := resolveTemplate(root, n.Name, shared[n.Name])
+				if err != nil {
+					return err
+				}
+				if def != nil {
+					pending = append(pending, def.Tree.Root)
+				}
+			case *parse.IfNode:
+				pending = append(pending, n.List, n.ElseList)
+			case *parse.RangeNode:
+				pending = append(pending, n.List, n.ElseList)
+			case *parse.WithNode:
+				pending = append(pending, n.List, n.ElseList)
+			}
+		}
+	}
+	return nil
+}
+
+func resolveTemplate(root *template.Template, name string, shared []*template.Template) (*template.Template, error) {
+	if local := root.Lookup(name); local != nil {
+		return local, nil
+	}
+	switch len(shared) {
+	case 0:
+		return nil, nil // ExecuteTemplate reports missing references only when executed.
+	case 1:
+		return root.AddParseTree(name, shared[0].Tree)
+	default:
+		return nil, fmt.Errorf("SQL template %s: %q is defined by both %s and %s", root.Name(), name, shared[0].Tree.ParseName, shared[1].Tree.ParseName)
+	}
 }

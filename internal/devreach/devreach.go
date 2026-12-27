@@ -162,9 +162,9 @@ func reach(
 		if err != nil {
 			return Facts{}, err
 		}
-		_, tag, tagged := strings.Cut(spec.Image, ":")
+		tag := spec.ServerVersion()
 		resolution := capability.ResolveServerVersion(dialect, tag)
-		if !tagged || !resolution.Recognized {
+		if tag == "" || !resolution.Recognized {
 			return Facts{}, nil
 		}
 		return Facts{Capabilities: resolution.Capabilities}, nil

@@ -62,11 +62,11 @@ func TestRebaseClockIsTheCalendarSecondOnAtlas(t *testing.T) {
 	freezeRebaseClock(t)
 
 	dir := writeFixture(t, migrationfile.DirFormatAtlas, map[string]string{
-		"1_init.sql":   "CREATE TABLE init (id int);\n",
-		"2_second.sql": "CREATE TABLE two (id int);\n",
+		"10_init.sql":   "CREATE TABLE init (id int);\n",
+		"11_second.sql": "CREATE TABLE two (id int);\n",
 	})
 
-	version, _, err := Rebase(dir, 1, migrationfile.DirFormatAtlas)
+	version, _, err := Rebase(dir, "10", migrationfile.DirFormatAtlas, migrationfile.AtlasTemplateData{})
 	c.Assert(err, qt.IsNil)
 	c.Assert(version, qt.Equals, int64(20260809094307))
 
@@ -91,7 +91,7 @@ func TestRebaseClockIsTheEpochOnPtah(t *testing.T) {
 		"0000000002_second.down.sql": "DROP TABLE b;\n",
 	})
 
-	version, _, err := Rebase(dir, 1, migrationfile.DirFormatPtah)
+	version, _, err := Rebase(dir, "1", migrationfile.DirFormatPtah, migrationfile.AtlasTemplateData{})
 	c.Assert(err, qt.IsNil)
 	c.Assert(version, qt.Equals, int64(1786268587))
 

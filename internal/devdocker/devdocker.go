@@ -611,3 +611,20 @@ func splitDockerSegments(urlPath string, found engine) (tag, database string, er
 	}
 	return tag, database, nil
 }
+
+// ServerVersion returns the server release named by the image tag, if known.
+// The registry port and the digest also use colons.
+func (s Spec) ServerVersion() string {
+	reference, _, _ := strings.Cut(s.Image, "@")
+	image, tag, ok := strings.Cut(path.Base(reference), ":")
+	if !ok || tag == "" {
+		return ""
+	}
+	if s.engine.ServerVersion != nil {
+		return s.engine.ServerVersion(image, tag)
+	}
+	if image != path.Base(s.engine.Image) || tag[0] < '0' || tag[0] > '9' {
+		return ""
+	}
+	return tag
+}

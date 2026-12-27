@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"path/filepath"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/migratesum"
+	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/migrationversion"
 	"ptah.run/internal/pathguard"
@@ -174,6 +176,7 @@ func writeEmptyMigration(
 	root *pathguard.OpenedDirectory,
 	outputDir, name string,
 	dirFormat migrationfile.DirFormat,
+	snapshot fs.FS,
 ) (*MigrationFiles, error) {
 	writer, err := bindMigrationOutputDir(root, outputDir)
 	if err != nil {
@@ -183,7 +186,7 @@ func writeEmptyMigration(
 	if err := writer.Create(); err != nil {
 		return nil, fmt.Errorf("failed to create output directory: %w", err)
 	}
-	files, err := writeEmptyMigrationFiles(writer, name, dirFormat)
+	files, err := writeEmptyMigrationFiles(writer, name, dirFormat, snapshot)
 	if err != nil {
 		return nil, err
 	}
@@ -197,13 +200,18 @@ func writeEmptyMigrationFiles(
 	writer *atlasmigrate.MigrationWriter,
 	name string,
 	dirFormat migrationfile.DirFormat,
+	snapshot fs.FS,
 ) (*MigrationFiles, error) {
 	names, err := migrationDirNames(writer)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read output directory: %w", err)
 	}
 	if dirFormat == migrationfile.DirFormatAtlas {
-		return writeEmptyAtlasMigration(writer, names, name)
+		authorized, err := bindAppendHistory(writer, snapshot, dirFormat)
+		if err != nil {
+			return nil, err
+		}
+		return writeEmptyAtlasMigration(writer, names, name, authorized)
 	}
 	return writeEmptyPtahMigration(writer, names, name)
 }
@@ -216,6 +224,7 @@ func writeEmptyAtlasMigration(
 	writer *atlasmigrate.MigrationWriter,
 	names []string,
 	name string,
+	authorized authorizedMigrationState,
 ) (*MigrationFiles, error) {
 	version, err := firstFreeAtlasVersion(names, nextAtlasMigrationVersion())
 	if err != nil {
@@ -237,7 +246,7 @@ func writeEmptyAtlasMigration(
 		if err != nil {
 			return nil, fmt.Errorf("failed to write atlas migration file: %w", err)
 		}
-		if err := publishMigrationDirSum(writer, migrationfile.DirFormatAtlas); err != nil {
+		if err := publishAuthorizedMigrationDirSum(writer, migrationfile.DirFormatAtlas, authorized, map[string][]byte{fileName: {}}); err != nil {
 			return nil, errors.Join(
 				fmt.Errorf("failed to write atlas migration checksum: %w", err),
 				writer.Remove(fileName),
@@ -416,7 +425,7 @@ func writeRootedMigrationPair(
 		return "", "", fmt.Errorf("failed to create output directory: %w", err)
 	}
 	defer func() { err = errors.Join(err, writer.Close()) }()
-	authorized, err := bindAuthorizedMigrations(writer, authorizedMigrationsFS)
+	authorized, err := bindAppendHistory(writer, authorizedMigrationsFS, migrationfile.DirFormatPtah)
 	if err != nil {
 		return "", "", err
 	}
@@ -474,6 +483,27 @@ func writeRootedMigrationPair(
 type authorizedMigrationState struct {
 	enabled  bool
 	snapshot fsnapshot.Snapshot
+}
+
+// bindAppendHistory verifies prior bytes before the first write. A hashed
+// directory must still match those bytes when the writer publishes the sum.
+func bindAppendHistory(writer *atlasmigrate.MigrationWriter, authorized fs.FS, format migrationfile.DirFormat) (authorizedMigrationState, error) {
+	if authorized != nil || !writer.Exists() {
+		return bindAuthorizedMigrations(writer, authorized)
+	}
+	fsys, err := writer.FS()
+	if err != nil {
+		return authorizedMigrationState{}, err
+	}
+	snapshot, err := migrationsnapshot.Capture(fsys)
+	if err != nil {
+		return authorizedMigrationState{}, err
+	}
+	hashed, err := migrationintegrity.VerifyForAppend(snapshot, format, migrationintegrity.Policy{}, io.Discard)
+	if err != nil || !hashed {
+		return authorizedMigrationState{}, err
+	}
+	return authorizedMigrationState{enabled: true, snapshot: snapshot}, nil
 }
 
 func bindAuthorizedMigrations(

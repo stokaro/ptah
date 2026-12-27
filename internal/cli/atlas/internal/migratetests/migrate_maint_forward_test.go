@@ -132,12 +132,12 @@ func TestCompatCommand_MigrateEditRejectsUnparsableVersion(t *testing.T) {
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs([]string{"migrate", "edit", "nope.sql", "--dir", "file://" + t.TempDir()})
+	cmd.SetArgs([]string{"migrate", "edit", "_nope.sql", "--dir", "file://" + t.TempDir()})
 
 	err := cmd.Execute()
 
 	c.Assert(err, qt.ErrorMatches,
-		`atlas migrate edit version argument: cannot determine a migration version from "nope.sql"`)
+		`atlas migrate edit version argument: cannot determine a migration version from "_nope.sql"`)
 }
 
 func TestCompatCommand_MigrateMaintRejectsNativeOnlyFlags(t *testing.T) {
@@ -347,4 +347,27 @@ func TestNewCompatCommand_MigrateMaintResolvesAtRoot(t *testing.T) {
 			c.Assert(out.String(), qt.Contains, "--dir")
 		})
 	}
+}
+
+func TestCompatMaintenancePreservesAtlasSpelling(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	for _, file := range []string{"1_a.sql", "01_b.sql", "v1_c.sql"} {
+		c.Assert(os.WriteFile(filepath.Join(dir, file), []byte("SELECT 1;"), 0o600), qt.IsNil)
+	}
+	_, sumErr := migratesum.WriteWithFormat(dir, migrationfile.DirFormatAtlas)
+	c.Assert(sumErr, qt.IsNil)
+	for _, args := range [][]string{{"show", "v1"}, {"rm", "01_b.sql"}, {"rm", "v1"}} {
+		cmd := atlas.NewCompatCommand("atlas")
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs([]string{"migrate", args[0], args[1], "--dir", "file://" + dir})
+		c.Assert(cmd.Execute(), qt.IsNil, qt.Commentf("%s", out.String()))
+	}
+	_, err := os.Stat(filepath.Join(dir, "1_a.sql"))
+	c.Assert(err, qt.IsNil)
+	entries, err := os.ReadDir(dir)
+	c.Assert(err, qt.IsNil)
+	c.Assert(entries, qt.HasLen, 2)
 }

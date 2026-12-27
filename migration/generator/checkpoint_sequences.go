@@ -138,7 +138,7 @@ func drawsFromNextval(columnDefault string) bool {
 func shadowTable(shadow *catalog.Database, defaultSchema, schema, table string) *catalog.Table {
 	for i := range shadow.Tables {
 		candidate := &shadow.Tables[i]
-		if candidate.Name == table && (schema == "" || sameSchema(candidate.Schema, schema, defaultSchema)) {
+		if candidate.Name == table && sameSchema(candidate.Schema, schema, defaultSchema) {
 			return candidate
 		}
 	}

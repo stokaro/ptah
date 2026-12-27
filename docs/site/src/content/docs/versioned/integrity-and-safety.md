@@ -98,6 +98,11 @@ noticed:
 | `generate --replay` | the current schema history, against `--dev-url` |
 | `generate --shadow-db` | prior history before candidate verification |
 
+`migrations create --dir-format atlas` and `migrations data` verify any
+existing sum before writing files. If the check fails, the directory stays
+unchanged. During recovery, `PTAH_ALLOW_UNVERIFIED_MIGRATION_DIR=1` permits
+these commands to replace a stale sum and reports which files changed.
+
 Each replaying command captures the migration directory once, verifies that
 snapshot, and executes those same bytes. A generation or checkpoint writer
 also compares the directory it is about to update with the authorized snapshot
@@ -250,10 +255,15 @@ ptah migrations up \
 error: migration sum verification failed: ptah.sum not found; run `ptah migrations hash` to create it
 ```
 
-That flag is the only thing on the native surface that rejects a never-hashed
-directory; a hashed one is always verified with or without it.
+A hashed directory must match its integrity file. Choosing
+`--dir-format atlas` when the directory carries only `ptah.sum` fails.
+The same applies to `--dir-format ptah` with only `atlas.sum`.
 
-It is registered on `migrations up`, `down`, `status` and `push`. The
+`migrations ls --verify-sum` and `migrations show --verify-sum` check a
+present sum even if every migration file is missing. Listing a new directory
+with neither a sum nor migration files returns an empty list.
+
+`--verify-sum` also applies to `migrations up`, `down`, `status` and `push`. The
 requirement is the same on each — carry a sum, and match it — but the subject
 is not. On `up`, `down` and `status` it is the directory the run pulled, so
 those three also print the resolved digest and the `@sha256:` reference that

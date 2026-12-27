@@ -3,6 +3,8 @@ package migratetests_test
 import (
 	"bytes"
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,6 +13,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/atlas"
 	"ptah.run/internal/cli/atlas/internal/atlastest"
 	"ptah.run/internal/testutils"
@@ -647,4 +650,62 @@ func TestCompatCommandDirectExecutionRefreshesContextAcrossRootReuse(t *testing.
 	// through the cause (docs/exit_codes.md).
 	c.Assert(err, qt.ErrorMatches, `canceled`)
 	c.Assert(err, qt.ErrorIs, context.Canceled)
+}
+
+func TestFormattedRollbackHonorsPreflight(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }))
+	t.Cleanup(server.Close)
+	for _, test := range []struct {
+		name, env, value, reason string
+		format                   []string
+	}{
+		{"shell", "PTAH_PRE_DOWN_HOOK", testutils.FailingHookCommand("abort-down", 9), "abort-down", []string{"--format", "{{ .Target }}"}},
+		{"implicit format", "PTAH_PRE_DOWN_HOOK", testutils.FailingHookCommand("abort-down", 9), "abort-down", nil},
+		{"statement timeout", "PTAH_STATEMENT_TIMEOUT", "bogus", "bogus", nil},
+		{"webhook", "PTAH_WEBHOOK", server.URL, "webhook", nil},
+		{"postgres backup", "PTAH_PG_DUMP_TO", t.TempDir(), "(?i:postgres|pg_dump)", nil},
+		{"mysql backup", "PTAH_MYSQLDUMP_TO", t.TempDir(), "(?i:mysql)", nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			migrations := filepath.Join(dir, "migrations")
+			db := filepath.Join(dir, "target.db")
+			writeMigrateDownFixture(c, migrations, db)
+			t.Setenv(test.env, test.value)
+			t.Setenv("PTAH_FORMAT", "{{ .Target }}")
+			cmd := atlas.NewCompatCommand("atlas")
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs(append([]string{"migrate", "down", "--to-version", "1", "--url", atlasurl.SQLiteURLFromPath(db), "--dir", "file://" + filepath.ToSlash(migrations)}, test.format...))
+			err := cmd.Execute()
+			c.Assert(err, qt.ErrorMatches, "(?s).*"+test.reason+".*", qt.Commentf("%s", out.String()))
+			c.Assert(atlastest.SqliteTableCount(c, db, "down_fmt_audit"), qt.Equals, 1)
+		})
+	}
+}
+
+func TestFormattedRollbackMergesPtahSettings(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	db := filepath.Join(dir, "target.db")
+	writeMigrateDownFixture(c, filepath.Join(dir, "migrations"), db)
+	c.Assert(os.Mkdir("project", 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join("project", "atlas.hcl"), []byte("env \"local\" {}\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile("ptah.yaml", []byte(`env:
+  local:
+    url: `+strconv.Quote(atlasurl.SQLiteURLFromPath(db))+`
+    migration:
+      dir: ./migrations
+      pre_down_hook: `+strconv.Quote(testutils.FailingHookCommand("snapshot-hook", 8))+"\n"), 0o600), qt.IsNil)
+	cmd := atlas.NewCompatCommand("atlas")
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"migrate", "down", "--config", "project/atlas.hcl", "--env", "local", "--to-version", "1", "--format", "{{ .Target }}"})
+	err := cmd.Execute()
+	c.Assert(err, qt.ErrorMatches, "(?s).*exit status 8.*snapshot-hook.*", qt.Commentf("%s", out.String()))
+	c.Assert(atlastest.SqliteTableCount(c, db, "down_fmt_audit"), qt.Equals, 1)
 }

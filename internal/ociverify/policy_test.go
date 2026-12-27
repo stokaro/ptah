@@ -27,6 +27,7 @@ artifact_types:
 require_annotations:
   - org.opencontainers.image.revision
 require_signature: true
+---
 `)
 
 	policy, err := ociverify.LoadPolicy(path)
@@ -73,6 +74,21 @@ func TestLoadPolicy_FailurePath(t *testing.T) {
 			name:     "an empty annotation name",
 			contents: "version: 1\nrequire_annotations:\n  - \"\"\n",
 			match:    `.*require_annotations contains an empty name`,
+		},
+		{
+			name:     "signature types without a requirement",
+			contents: "version: 1\nrequire_digest_pin: true\nsignature_artifact_types: [custom]\n",
+			match:    ".*signature_artifact_types requires require_signature.*",
+		},
+		{
+			name:     "blank signature type",
+			contents: "version: 1\nrequire_signature: true\nsignature_artifact_types: [' ']\n",
+			match:    ".*signature_artifact_types contains an empty type",
+		},
+		{
+			name:     "a later requirement after an empty document",
+			contents: "version: 1\nrequire_digest_pin: true\n---\n---\nrequire_signature: true\n",
+			match:    ".*more than one document.*",
 		},
 		{
 			name:     "an empty artifact type",

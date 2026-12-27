@@ -214,3 +214,16 @@ func TestMigrateDataCommand_RequiresDBURL(t *testing.T) {
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(out, qt.Contains, "a database URL is required")
 }
+
+func TestMigrateDataCommand_RefusesDrift(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	root := t.TempDir()
+	writeRegionsFixture(t, root, desiredRows)
+	args := []string{"--root-dir", root, "--db-url", seedLiveDB(t, [][2]string{{"CZ", "Czech Republic"}}), "--migrations-dir", dir, "--allow-destructive"}
+	_, err := runData(args...)
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_data.down.sql"), []byte("SELECT 1;"), 0o600), qt.IsNil)
+	_, err = runData(args...)
+	c.Assert(err, qt.ErrorMatches, "(?s).*changed: 0000000001_data.down.sql.*")
+}

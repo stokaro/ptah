@@ -4789,6 +4789,10 @@ renders Atlas SQL templates. The migrator engine builds on this package;
 linters, importers, and compatibility tooling use it without importing the
 engine.
 
+`migration/migrator.AtlasCheckpointFromSQL` checks the leading comment
+block of rendered Atlas SQL for a checkpoint. File maintenance tools can use
+the same rule as the migrator to protect a snapshot from being moved.
+
 `migration/migrator` exposes `WithStatementObserver` for tools that need to
 audit successful filesystem-migration execution without replacing the
 interceptor, splitter, directive, or transaction path. Observers receive
@@ -5187,7 +5191,11 @@ than an error. `VerifyReport.Verdict` reduces a run to one word and never
 reports an empty run as verified.
 
 `migration/generator.PlanMigration` performs loading, diff planning, safety
-checks, and optional shadow verification without publishing files. Its
+checks, and optional shadow verification without publishing files.
+If the plan contains only comments, `PlanMigration` and `GenerateMigration`
+return a `*generator.NotesOnlyError`. The `Notes` field holds the rendered
+comments in order. A matching schema returns a nil result and nil error.
+The
 `MigrationPlan.WriteFiles` method publishes the validated artifacts once. The
 plan records the migration-directory snapshot used during planning and refuses
 publication with `generator.ErrMigrationDirectoryChanged` if that history
@@ -5257,6 +5265,13 @@ connecting to or mutating a shadow database. The checkpoint path therefore
 cannot drop and replay a shadow database before reporting a malformed value.
 The checkpoint replay runs through the same dev replay guard as the
 `migration/shadow` entry points.
+
+`migration/generator.GenerateEmptyMigration` in Atlas format and
+`migration/generator.WriteDataMigrationFiles` verify any existing sum
+before writing. To supply an authorized history, set
+`EmptyMigrationOptions.AuthorizedMigrationsFS` or call
+`WriteDataMigrationFilesFromSnapshot`. The writer compares the directory
+against that snapshot before publishing the new sum.
 
 `migration/generator.PlanBidirectionalSchemaDiff` is the lower-level planning
 boundary for callers that already hold a schema diff. Its input binds the diff,

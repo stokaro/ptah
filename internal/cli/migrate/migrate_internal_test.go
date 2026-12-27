@@ -11,8 +11,10 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/spf13/cobra"
 
 	"ptah.run/core/coverage"
+	"ptah.run/migration/generator"
 	"ptah.run/migration/safety"
 	"ptah.run/migration/schemadiff"
 )
@@ -96,4 +98,17 @@ func TestReportNothingToGenerate(t *testing.T) {
 			c.Assert(out.String(), qt.Equals, test.want)
 		})
 	}
+}
+
+func TestGenerateReportsManualMigrationWithoutSQL(t *testing.T) {
+	c := qt.New(t)
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	const warning = "-- WARNING: Generated column t.b changed, manual migration required."
+	err := (&generateOutcome{}).report(cmd, "postgres://localhost/example", "change", nil, &generator.NotesOnlyError{Notes: []string{warning}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(out.String(), qt.Equals, warning+"\nNo statements planned, but the plan holds the notes above, so the schema is not synced.\n")
 }

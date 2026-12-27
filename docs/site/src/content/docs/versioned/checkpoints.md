@@ -179,6 +179,12 @@ renamed, or a reference value later retired, and a checkpoint that carried
 today's declarations would hand a fresh database values that no migration after
 it was written against.
 
+A bare table name selects the shadow connection's default schema. If only
+another schema has that table, name it as `schema.table`. Ptah uses the
+same table for the columns, primary key, sequence counters and rows.
+Generated columns stay out of the inserts so the database recomputes them.
+Ptah refuses a generated column in the primary key.
+
 SQLite checkpoints keep a stored BLOB as a hexadecimal SQL literal, including
 when the column is declared as `JSONB`, `UUID`, or another type.
 
@@ -187,9 +193,10 @@ The statements are `INSERT`s after the schema, in the same file, introduced by a
 data says so in its own bytes. The triggers come after the rows, as a dump
 orders them: a trigger created first fires on each carried row, and an
 `AFTER INSERT` trigger that writes to another carried table fails on that
-table's key or writes the row twice. Row order is sorted rather than whatever the
-database returned, because a checkpoint whose bytes change between runs is one
-whose checksum nobody can reproduce.
+table's key or writes the row twice. Ptah orders parent tables before children, even when
+you list a child first. Within a table it sorts the rows and places each
+referenced parent before its children. A cycle among the listed tables
+or between distinct rows of one table stops checkpoint generation.
 
 A binary column is written as a hexadecimal literal in the engine's own
 spelling: `'\x5cff41'::bytea` on PostgreSQL and CockroachDB,
@@ -280,11 +287,11 @@ nothing a transaction would have kept.
 named `<version>_<description>.sql` whose **first line** is the
 `-- atlas:checkpoint` directive, with `atlas.sum` refreshed rather than
 `ptah.sum`. The version is a UTC timestamp (`20060102150405`), as Atlas writes
-it, raised to one above the newest migration in the directory whenever that is
-higher. Subdirectories count: the replay and the reader both descend into them,
-so a nested migration dated after the timestamp would otherwise sort *after* a
-checkpoint whose body already contains its SQL, and a fresh database would run
-both. A checkpoint the migrator would refuse in transaction mode `file` carries
+it. Ptah raises the timestamp to exceed the largest version number and
+sort after the last file by name. For example, a timestamp starting with
+`2` sorts before `3_b.sql`. An explicit `--version` must also sort after
+the files the checkpoint covers. If no numeric version can follow the last
+name, Ptah refuses to write the checkpoint. A checkpoint the migrator would refuse in transaction mode `file` carries
 `-- atlas:txmode none` on the line after the checkpoint directive. There is no
 down body — the Atlas format is up-only, so an Atlas-format checkpoint is not
 reversible. See

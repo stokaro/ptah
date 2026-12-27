@@ -46,6 +46,10 @@ is the same grammar a pre-migration check uses, so versioned migrations and
 direct schema changes express a requirement the same way rather than growing
 two spellings for one idea.
 
+The `check` keyword is case-sensitive. If a directive says `chek` or `Check`,
+verification stops before any assertion runs and reports the file and directive.
+You can include migration settings such as `lock_timeout=5s` beside a check.
+
 ## Run them
 
 ```bash

@@ -134,6 +134,8 @@ Useful controls:
   of a pull request rather than all of history. Atlas-format repeatables keep
   their string keys (`R` or `<number>R`), and bare `R` sorts after numeric
   files. `--git-base <branch>` selects the changeset from Git instead.
+  Git's path quoting settings do not affect selection. Names can include
+  non-ASCII characters in the file or in a parent directory.
 - `--fail-on error` (default) fails only on error-severity findings;
   `--fail-on any` fails on warnings too; `--fail-on none` always exits `0`.
 - `--format json`, `--format sarif`, `--format github-actions`, and

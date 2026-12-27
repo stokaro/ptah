@@ -154,7 +154,11 @@ database is the exception, as it is on the Atlas CLI.
 
 Two kinds of URL are read without a connection in such a run. A docker URL,
 `docker://` or `docker+<engine>://`, is read for the server its tag names, and
-no container is started. When a selected
+no container is started. A registry port and an image digest do not supply a
+server version. In an extension tag such as `0.8.0-pg17`, `pg17` selects
+PostgreSQL 17. If the tag gives no server version, Ptah uses the dialect default.
+
+When a selected
 [executable provider](../../extend/executable-providers/) provisions the URL's
 engine, only the engine is read, and the provider is asked for no database. A
 URL whose engine is not the target's is refused. A `sqlite://` URL or a file

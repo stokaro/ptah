@@ -204,3 +204,20 @@ func TestResolve_RefusesAnOCIReference(t *testing.T) {
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(err.Error(), qt.Contains, "is not an atlas:// reference")
 }
+
+func TestResolve_RejectsInvalidSelectors(t *testing.T) {
+	for _, tc := range []struct{ query, want string }{
+		{"tag=", "tag is empty"}, {"version", "version is empty"}, {"tag=%20", "tag is empty"},
+		{"tag=SECRET%zz", "cannot decode"}, {"tag=SECRET;x", "cannot decode"},
+		{"tag=SECRET&tag=b", "tag is repeated"}, {"version=a&version=SECRET", "version is repeated"},
+		{"tag=&version=SECRET", "tag is empty"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			c := qt.New(t)
+			t.Setenv(atlasregistry.NamespaceEnvVar, "ghcr.io/acme")
+			_, err := atlasregistry.Resolve("atlas://app?" + tc.query)
+			c.Assert(err, qt.ErrorMatches, ".*"+tc.want+".*")
+			c.Assert(err.Error(), qt.Not(qt.Contains), "SECRET")
+		})
+	}
+}

@@ -238,3 +238,25 @@ func TestVerify_FailurePath(t *testing.T) {
 		c.Assert(err, qt.ErrorMatches, `unsupported --format "yaml" \(want text or json\)`)
 	})
 }
+
+func TestVerify_UnknownDirectiveRefusesWholeFile(t *testing.T) {
+	for _, name := range []string{"chek", "Check"} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			body := tierBackfill + "-- +ptah " + name + " name=typo assert=\"SELECT false\"\n"
+			checks := writeChecks(c, c.TempDir(), "assert.sql", body)
+			out, err := runVerify(c, "--db-url", fixture(c, "free"), "--checks", checks)
+			c.Assert(err, qt.ErrorMatches, ".*assert.sql: invalid .*directive .*"+name+".*")
+			c.Assert(exitcode.Code(err, 2), qt.Equals, 2)
+			c.Assert(out, qt.Equals, "")
+		})
+	}
+}
+
+func TestVerify_ValidMigrationDirectives(t *testing.T) {
+	c := qt.New(t)
+	checks := writeChecks(c, c.TempDir(), "assert.sql", "-- +ptah no_transaction lock_timeout=5s\n"+tierBackfill)
+	out, err := runVerify(c, "--db-url", fixture(c, "free"), "--checks", checks)
+	c.Assert(err, qt.IsNil)
+	c.Assert(out, qt.Contains, "Verdict: verified")
+}

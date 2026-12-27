@@ -120,6 +120,12 @@ and diffs them by key:
   columns;
 - a live row with no desired match → `DELETE`.
 
+Each key must identify at most one row in each input. A repeated key on either side stops generation, even with
+`--allow-destructive`. Otherwise a single delete could remove several rows
+and its rollback could restore only one. Choose a key that distinguishes
+those rows. For a table declared in several schemas, specify the schema
+so Ptah uses that table's column types and foreign keys.
+
 It writes an ordinary migration pair (`NNNNNNNNNN_data.up.sql` / `.down.sql`) and
 refreshes `ptah.sum`, so the data migration applies and rolls back like any other.
 `--dry-run` prints the SQL instead of writing files; a run with no drift writes

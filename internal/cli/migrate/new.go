@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -11,6 +12,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/editor"
 	"ptah.run/internal/migrateops"
+	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/pathguard"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/migrationfile"
@@ -54,6 +56,10 @@ refreshes atlas.sum afterwards for Atlas-format directories.`,
 }
 
 func migrateNewCommand(cmd *cobra.Command, args []string, dirFormatValue string) error {
+	policy, err := migrationintegrity.Resolve()
+	if err != nil {
+		return err
+	}
 	migrationsDir, err := cmd.Flags().GetString(newMigrationsDirFlag)
 	if err != nil {
 		return err
@@ -95,10 +101,18 @@ func migrateNewCommand(cmd *cobra.Command, args []string, dirFormatValue string)
 		return fmt.Errorf("invalid migrations directory: %w", err)
 	}
 
+	var authorized fs.FS
+	if dirFormat == migrationfile.DirFormatAtlas {
+		authorized, err = migrationintegrity.AuthorizeAppend(migrationsDir, dirFormat, policy, cmd.ErrOrStderr())
+		if err != nil {
+			return err
+		}
+	}
 	files, err := generator.GenerateEmptyMigration(generator.EmptyMigrationOptions{
-		MigrationName: name,
-		OutputDir:     migrationsDir,
-		DirFormat:     dirFormat,
+		AuthorizedMigrationsFS: authorized,
+		MigrationName:          name,
+		OutputDir:              migrationsDir,
+		DirFormat:              dirFormat,
 	})
 	if err != nil {
 		return err

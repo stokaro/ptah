@@ -6,6 +6,8 @@ package pgdocker
 import (
 	"fmt"
 	"net/url"
+	"regexp"
+	"strings"
 
 	"ptah.run/internal/devdocker/dockerengine"
 )
@@ -20,6 +22,7 @@ func Engines() []dockerengine.Engine {
 		{
 			Name:            "postgres",
 			Image:           "postgres",
+			ServerVersion:   serverVersion,
 			Port:            "5432",
 			Params:          params(),
 			Env:             env,
@@ -34,6 +37,7 @@ func Engines() []dockerengine.Engine {
 		{
 			Name:           "pgvector",
 			Image:          "pgvector/pgvector",
+			ServerVersion:  serverVersion,
 			Port:           "5432",
 			Params:         params(),
 			Env:            env,
@@ -47,10 +51,11 @@ func Engines() []dockerengine.Engine {
 		// URL's database itself, which leaves it empty: `CREATE EXTENSION postgis`
 		// succeeds there.
 		{
-			Name:   "postgis",
-			Image:  "postgis/postgis",
-			Port:   "5432",
-			Params: params(),
+			Name:          "postgis",
+			Image:         "postgis/postgis",
+			ServerVersion: serverVersion,
+			Port:          "5432",
+			Params:        params(),
 			Env: func(_, password string) []string {
 				return []string{"POSTGRES_PASSWORD=" + password}
 			},
@@ -88,4 +93,17 @@ func connectURL(hostPort, database, password, query string) string {
 // than being silently overruled.
 func params() map[string]string {
 	return map[string]string{"sslmode": "disable"}
+}
+
+var postgresRelease = regexp.MustCompile(`(?:^|-)pg([0-9]+)(?:$|-)`)
+
+func serverVersion(image, tag string) string {
+	if match := postgresRelease.FindStringSubmatch(tag); match != nil {
+		return match[1]
+	}
+	if (image == "postgres" || image == "postgis") && tag != "" && tag[0] >= '0' && tag[0] <= '9' {
+		version, _, _ := strings.Cut(tag, "-")
+		return version
+	}
+	return ""
 }

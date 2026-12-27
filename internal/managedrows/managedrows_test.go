@@ -7,6 +7,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemamodel"
+	"ptah.run/dbschema"
 	"ptah.run/internal/managedrows"
 )
 
@@ -201,4 +203,36 @@ func TestLiveTable_FailurePath(t *testing.T) {
 		blanked := &catalog.Database{Tables: []catalog.Table{{Name: "settings"}}}
 		c.Assert(managedrows.LiveTable(blanked, "reference", "settings", postgresNames), qt.IsNil)
 	})
+}
+
+func TestCompareSelectsQualifiedTableShape(t *testing.T) {
+	plain := schemamodel.Table{Schema: "aa", Name: "nodes", StructName: "Plain"}
+	tree := schemamodel.Table{Schema: "zz", Name: "nodes", StructName: "Tree"}
+	for _, test := range []struct {
+		name   string
+		tables []schemamodel.Table
+	}{
+		{"plain first", []schemamodel.Table{plain, tree}},
+		{"tree first", []schemamodel.Table{tree, plain}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			conn, err := dbschema.ConnectToDatabase(t.Context(), "sqlite:///:memory:")
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
+			db := &schemamodel.Database{Tables: test.tables, Fields: []schemamodel.Field{
+				{Name: "parent", Type: "TEXT", StructName: "Plain"},
+				{Name: "at", Type: "VARCHAR(40)", StructName: "Plain"},
+				{Name: "parent", Type: "TEXT", StructName: "Tree", Foreign: "zz.nodes(code)"},
+				{Name: "at", Type: "DATETIME", StructName: "Tree"},
+			}}
+			declaration := schemamodel.ManagedData{Schema: "zz", Table: "nodes", StructName: "Tree", Keys: []string{"code"}}
+			rows := []map[string]any{{"code": "a_kid", "parent": "z_top"}, {"code": "z_top", "parent": nil}}
+			diff, err := managedrows.Compare(t.Context(), conn, managedrows.Request{Desired: db, Set: managedrows.NewSet(declaration, rows), Live: &catalog.Database{}, CatalogIsComplete: true, Intent: managedrows.Plan})
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.ColumnTypes["at"], qt.Equals, "DATETIME")
+			c.Assert(diff.Inserts, qt.HasLen, 2)
+			c.Assert(diff.Inserts[0]["code"], qt.Equals, "z_top")
+		})
+	}
 }

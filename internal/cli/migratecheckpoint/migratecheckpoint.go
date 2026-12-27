@@ -11,7 +11,6 @@ import (
 	"path"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -561,41 +560,30 @@ func resolveCheckpointVersion(explicit, migrationsDir string, dirFormat migratio
 	if err != nil {
 		return 0, err
 	}
-	if keyedByPosition(dirFormat, files) {
-		if err := refuseCheckpointBeforeAFile(files, version); err != nil {
-			return 0, err
-		}
+	if dirFormat != migrationfile.DirFormatAtlas {
+		return version, nil
 	}
-	return version, nil
-}
-
-// refuseCheckpointBeforeAFile refuses a checkpoint whose file name sorts before
-// an existing file, in an Atlas directory whose files run under their
-// positions in file-name order. There the name decides where the checkpoint
-// runs, not its number: 10_checkpoint.sql runs before 1_b.sql, and a
-// timestamped checkpoint before v1_x.sql, so a fresh database would start at
-// the checkpoint and then run a migration it already squashed. A repeatable
-// migration is not squashed into a checkpoint, so its name decides nothing.
-//
-// The refusal names the last file in file-name order, and the smallest change
-// of its leading number that sorts after it. A checkpoint file name starts
-// with the number, so after a name that starts with a letter, or with nothing
-// but nines before its underscore, no number sorts, and the refusal says so.
-func refuseCheckpointBeforeAFile(files []migrationfile.File, version int64) error {
-	last := ""
+	var last string
+	var latest int64
 	for _, file := range files {
-		if name := filepath.Base(filepath.FromSlash(file.Path)); !file.Repeatable && name > last {
-			last = name
+		if !file.Repeatable {
+			last = max(last, file.Path)
+			latest = max(latest, file.Version)
 		}
 	}
-	if last < strconv.FormatInt(version, 10)+"_" {
-		return nil
+	if next, ok := migrationversion.AtlasAfter(last, version); ok && (explicit == "" || next == version) {
+		return next, nil
 	}
 	advice := "and no number sorts after it, since a checkpoint file name starts with its version"
-	if next, ok := versionAfter(last); ok {
-		advice = fmt.Sprintf("such as %s", next)
+	if migrationfile.AtlasKeyedByPosition(files) {
+		latest = 0
 	}
-	return fmt.Errorf(
+	if floor, err := migrationversion.Advance(latest, migrationfile.DirFormatAtlas); err == nil {
+		if next, ok := migrationversion.AtlasAfter(last, floor); ok {
+			advice = fmt.Sprintf("such as %d", next)
+		}
+	}
+	return 0, fmt.Errorf(
 		"a checkpoint at version %d sorts before %s, the last file in file-name order, and this Atlas directory runs "+
 			"its files in that order, so the checkpoint would run before a migration it squashes; "+
 			"a checkpoint version must sort after %s, %s",
@@ -603,35 +591,12 @@ func refuseCheckpointBeforeAFile(files []migrationfile.File, version int64) erro
 	)
 }
 
-// keyedByPosition reports that files, read in dirFormat, run under their
-// positions in file-name order, where a checkpoint's name decides where it
-// runs.
+// keyedByPosition identifies histories where the row key is independent of
+// the number in the file name.
 func keyedByPosition(dirFormat migrationfile.DirFormat, files []migrationfile.File) bool {
 	return dirFormat == migrationfile.DirFormatAtlas && migrationfile.AtlasKeyedByPosition(files)
 }
 
-// versionAfter returns the number closest to the leading digits of name whose
-// checkpoint file name sorts after name: the digits with the rightmost digit
-// below nine raised by one and the rest dropped, as 11 for 10_b.sql and 3 for
-// 29_c.sql. A number never starts with a zero, so after 0012_a.sql it is 1.
-func versionAfter(name string) (string, bool) {
-	digits := name[:len(name)-len(strings.TrimLeft(name, "0123456789"))]
-	for i := len(digits) - 1; i >= 0; i-- {
-		next := digits[:i] + string(digits[i]+1)
-		if digits[i] < '9' && next[0] != '0' {
-			return next, true
-		}
-	}
-	return "", false
-}
-
-// checkpointVersion is the version resolveCheckpointVersion checks, read from
-// the flag or derived from the newest file of files.
-//
-// Where the files run under their positions in file-name order, an explicit
-// version is not compared with the highest number: 10 is the highest number
-// in 1_x, 2_x, 10_x and v1_x, and it is not the last file, which
-// [refuseCheckpointBeforeAFile] names instead.
 func checkpointVersion(explicit, migrationsDir string, dirFormat migrationfile.DirFormat, files []migrationfile.File) (int64, error) {
 	var latest int64
 	for _, file := range files {
