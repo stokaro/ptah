@@ -7,6 +7,7 @@ package generator
 import (
 	"reflect"
 	"regexp"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -48,24 +49,18 @@ func TestSplitEnumValueAdditionDiff_MovesOnlyTheAdditions(t *testing.T) {
 func TestSplitEnumValueAdditionDiff_KeepsWhatTheReadReported(t *testing.T) {
 	diff := reverseCoverageDiff()
 	leading := reflect.ValueOf(splitEnumValueAdditionDiff(diff).noTransaction).Elem()
-	reported := regexp.MustCompile(`^(Connected|Current|RolesNotInherited)`)
-	held := 0
-	for i := range leading.NumField() {
-		field := leading.Type().Field(i)
-		if !reported.MatchString(field.Name) {
-			continue
-		}
-		held++
+	names := regexp.MustCompile(`^(Connected|Current|RolesNotInherited)`)
+	reported := slices.DeleteFunc(reflect.VisibleFields(leading.Type()), func(field reflect.StructField) bool { return !names.MatchString(field.Name) })
+	qt.New(t).Assert(len(reported) > 10, qt.IsTrue)
+	for _, field := range reported {
 		t.Run(field.Name, func(t *testing.T) {
 			c := qt.New(t)
-			want := reflect.ValueOf(diff).Elem().Field(i)
+			want := reflect.ValueOf(diff).Elem().FieldByIndex(field.Index)
 
 			c.Assert(want.IsZero(), qt.IsFalse, qt.Commentf("the fixture leaves the field empty"))
-			c.Assert(reflect.DeepEqual(leading.Field(i).Interface(), want.Interface()), qt.IsTrue)
+			c.Assert(reflect.DeepEqual(leading.FieldByIndex(field.Index).Interface(), want.Interface()), qt.IsTrue)
 		})
 	}
-	c := qt.New(t)
-	c.Assert(held > 10, qt.IsTrue)
 }
 
 // TestSplitConstraintValidationDiff_MovesOnlyTheValidations is the control for
