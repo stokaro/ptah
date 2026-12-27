@@ -1551,6 +1551,11 @@ func appendHeldObjectNames(names []string, database *catalog.Database) []string 
 	for _, trigger := range database.Triggers {
 		named(trigger.Schema, trigger.Table, trigger.Name)
 	}
+	// A privilege may be on an object the read does not list, such as a table
+	// a selection left out, and one on a schema names it as its object.
+	for _, grant := range database.Grants {
+		named(grant.Schema, grant.ObjectName, grant.Column)
+	}
 	return names
 }
 
@@ -1638,15 +1643,17 @@ func appendGeneratedIdentifierNames(
 	for _, constraint := range desired.Constraints {
 		names = append(names, constraint.Name)
 	}
-	// A grant names its table and columns as the grant declaration spells
-	// them, which need not be how the table and its fields are declared. Left
-	// out, such a name has no answer from the server and keeps its spelling, so
-	// a column grant on NAME never matches the name column the catalog reports
-	// and every plan grants and revokes it again.
-	for _, grant := range desired.Grants {
-		if grant.OnTable != "" {
-			names = appendQualifiedIdentifier(names, grant.OnTable)
+	// A grant, a revoke and a deny name their target and columns as the
+	// declaration spells them, which need not be how the table and its fields
+	// are declared. Left out, such a name has no answer from the server and
+	// keeps its spelling: a column grant on NAME never matches the name column
+	// the catalog reports and every plan grants and revokes it again, and a
+	// revoke from dbo.ORDERS finds no privilege on dbo.Orders to take away.
+	for _, grant := range slices.Concat(desired.Grants, desired.RevokedGrants, desired.DeniedGrants) {
+		for _, target := range nonEmpty(grant.OnTable, grant.OnSequence, grant.OnRoutine) {
+			names = appendQualifiedIdentifier(names, target)
 		}
+		names = append(names, nonEmpty(grant.OnSchema)...)
 		names = append(names, grant.Columns...)
 	}
 	return names
