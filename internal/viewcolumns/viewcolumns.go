@@ -161,14 +161,12 @@ func (i selectItem) bareAliasStart() (int, error) {
 	known := reader.expression()
 	alias := i.tokens[last]
 	if i.transactSQL && known && last > 0 && alias.literal() && i.tokens[last-1].End < alias.Start {
-		switch previous := i.tokens[last-1]; {
-		case reader.at == last:
-			// `f(a) 'n'` names the column n. Only a string the expression has
-			// no place for is that alias: `a AT TIME ZONE 'UTC'` ends in none.
-			return previous.End, nil
-		case previous.names() && (last == 1 || i.tokens[last-2].Value == ".") && !typedLiteralWords[strings.ToUpper(previous.Value)]:
-			// The expression reader takes `a 'n'` for a typed literal, such as
-			// DATE '2020-01-01'.
+		// `f(a) 'n'` names the column n. Only a string the expression has no place
+		// for is that alias: `a AT TIME ZONE 'UTC'` ends in none.
+		if reader.at == last {
+			return i.tokens[last-1].End, nil
+		}
+		if i.namesBeforeString() {
 			return 0, fmt.Errorf("%w: cannot tell the expression from its alias in %q; write AS before the alias",
 				ErrUnreadableSelectList, i.text(i.tokens))
 		}
@@ -181,6 +179,15 @@ func (i selectItem) bareAliasStart() (int, error) {
 			ErrUnreadableSelectList, i.text(i.tokens))
 	}
 	return i.tokens[last-1].End, nil
+}
+
+// namesBeforeString reports an item that is a column name and a string, as in
+// `a 'n'` and `t.a 'n'`. The expression reader takes it for a typed literal, such
+// as DATE '2020-01-01', which only the words of [typedLiteralWords] begin.
+func (i selectItem) namesBeforeString() bool {
+	last := len(i.tokens) - 1
+	name := i.tokens[last-1]
+	return name.names() && (last == 1 || i.tokens[last-2].Value == ".") && !typedLiteralWords[strings.ToUpper(name.Value)]
 }
 
 // typedLiteralWords are the words a string behind them makes one literal with.

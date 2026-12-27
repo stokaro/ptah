@@ -135,20 +135,20 @@ func TestReadViews_CarriesTheAttributes(t *testing.T) {
 	db := dbtest.Open(t, answeringABoundView)
 	reader := NewSQLServerReader(db.SQL, "shop")
 
-	views, unread, _, err := reader.readViews(t.Context())
+	read, err := reader.readViews(t.Context())
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(unread, qt.HasLen, 0)
-	c.Assert(views, qt.HasLen, 2)
-	c.Assert(views[0].Name, qt.Equals, "bound_orders")
-	c.Assert(views[0].Attributes, qt.DeepEquals, []string{"SCHEMABINDING"})
+	c.Assert(read.unread, qt.HasLen, 0)
+	c.Assert(read.views, qt.HasLen, 2)
+	c.Assert(read.views[0].Name, qt.Equals, "bound_orders")
+	c.Assert(read.views[0].Attributes, qt.DeepEquals, []string{"SCHEMABINDING"})
 	// The body still comes out whole, so a reader that took the attributes by
 	// cutting the definition in the wrong place would fail here.
-	c.Assert(views[0].Body, qt.Equals, "SELECT id, total FROM shop.orders")
+	c.Assert(read.views[0].Body, qt.Equals, "SELECT id, total FROM shop.orders")
 	// And the plain view beside it carries none, which is what keeps this from
 	// passing on a reader that attaches the same clause to everything.
-	c.Assert(views[1].Name, qt.Equals, "plain_orders")
-	c.Assert(views[1].Attributes, qt.IsNil)
+	c.Assert(read.views[1].Name, qt.Equals, "plain_orders")
+	c.Assert(read.views[1].Attributes, qt.IsNil)
 }
 
 // answeringABoundView is a server holding one schema-bound view and one plain

@@ -202,24 +202,33 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		return nil, err
 	}
 
-	policies, err := r.readSecurityPolicies(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("sqlserver: read security policies: %w", err)
-	}
-	// The extended properties are already recorded, so the policies join them
-	// rather than replace them.
-	if schema.FeatureObjects, err = schema.FeatureObjects.Merge(policies.described); err != nil {
-		return nil, fmt.Errorf("sqlserver: record security policies: %w", err)
-	}
-	if schema.PlanningContextObjects, err = schema.PlanningContextObjects.Merge(policies.undescribed); err != nil {
-		return nil, fmt.Errorf("sqlserver: record security policies: %w", err)
-	}
-	if schema.FeatureCoverage, err = schema.FeatureCoverage.Combine(policies.coverage); err != nil {
-		return nil, fmt.Errorf("sqlserver: record security policies: %w", err)
+	if err := r.recordSecurityPolicies(ctx, schema); err != nil {
+		return nil, err
 	}
 
 	reconcileColumnFlags(schema)
 	return schema, nil
+}
+
+// recordSecurityPolicies reads the security policies into schema, with those the
+// read cannot describe and what it says about its coverage of them.
+func (r *Reader) recordSecurityPolicies(ctx context.Context, schema *catalog.Database) error {
+	policies, err := r.readSecurityPolicies(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlserver: read security policies: %w", err)
+	}
+	// The extended properties are already recorded, so the policies join them
+	// rather than replace them.
+	if schema.FeatureObjects, err = schema.FeatureObjects.Merge(policies.described); err != nil {
+		return fmt.Errorf("sqlserver: record security policies: %w", err)
+	}
+	if schema.PlanningContextObjects, err = schema.PlanningContextObjects.Merge(policies.undescribed); err != nil {
+		return fmt.Errorf("sqlserver: record security policies: %w", err)
+	}
+	if schema.FeatureCoverage, err = schema.FeatureCoverage.Combine(policies.coverage); err != nil {
+		return fmt.Errorf("sqlserver: record security policies: %w", err)
+	}
+	return nil
 }
 
 // recordPropertiesAndStorage reads the extended properties and the storage
@@ -947,6 +956,14 @@ func (r *Reader) readChecks(ctx context.Context) ([]catalog.Constraint, error) {
 	return constraints, nil
 }
 
+// viewRead is what a read of the views holds: the views, those it holds no
+// definition of, and a note for each view whose column names it cannot write.
+type viewRead struct {
+	views   []catalog.View
+	unread  []catalog.UnreadView
+	unnamed []catalog.UnmodeledObject
+}
+
 // readViews reads the views the connected database declares, and those it
 // holds no definition of.
 //
@@ -963,7 +980,7 @@ func (r *Reader) readChecks(ctx context.Context) ([]catalog.Constraint, error) {
 // such as one that selects a star, keeps the query as the server stores it, and
 // is named among the objects Ptah does not model: SQL written from the read
 // gives its columns other names.
-func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.UnreadView, []catalog.UnmodeledObject, error) {
+func (r *Reader) readViews(ctx context.Context) (viewRead, error) {
 	query := `
 		SELECT s.name, v.name, OBJECT_DEFINITION(v.object_id), ISNULL(OBJECTPROPERTY(v.object_id, 'IsEncrypted'), 0)
 		FROM sys.views AS v
@@ -973,19 +990,17 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.Unrea
 		ORDER BY s.name, v.name`
 	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(query), r.schemaArgs()...)
 	if err != nil {
-		return nil, nil, nil, err
+		return viewRead{}, err
 	}
 	defer rows.Close()
 
-	var views []catalog.View
-	var unread []catalog.UnreadView
-	var unnamed []catalog.UnmodeledObject
+	var read viewRead
 	for rows.Next() {
 		var view catalog.View
 		var definition sql.NullString
 		var encrypted int
 		if err := rows.Scan(&view.Schema, &view.Name, &definition, &encrypted); err != nil {
-			return nil, nil, nil, err
+			return viewRead{}, err
 		}
 		if !definition.Valid {
 			reason := hiddenViewReason
@@ -995,7 +1010,7 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.Unrea
 			// The schema as the server names it, never elided: the record is
 			// printed in notes and refusals, where a bare name reads as a view
 			// of no schema.
-			unread = append(unread, catalog.UnreadView{
+			read.unread = append(read.unread, catalog.UnreadView{
 				Schema: view.Schema, ReadSchema: r.outputSchema(view.Schema), Name: view.Name, Reason: reason,
 			})
 			continue
@@ -1013,17 +1028,17 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.Unrea
 			view.CheckOption = "CASCADED"
 		}
 		if view.Body, err = namedViewBody(view.Body, body); err != nil {
-			unnamed = append(unnamed, catalog.UnmodeledObject{
+			read.unnamed = append(read.unnamed, catalog.UnmodeledObject{
 				Kind: "view column list", Schema: view.Schema, Name: view.Name,
 				Reason: fmt.Sprintf(unnamedViewReason, err),
 			})
 		}
-		views = append(views, view)
+		read.views = append(read.views, view)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, nil, err
+		return viewRead{}, err
 	}
-	return views, unread, unnamed, nil
+	return read, nil
 }
 
 // The reasons the read holds no names of a view's columns, and those it holds no

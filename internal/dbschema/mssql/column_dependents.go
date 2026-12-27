@@ -14,15 +14,15 @@ import (
 // among its unread views, and the column dependents
 // ([Reader.readColumnDependents]), schema-bound views among them.
 func (r *Reader) recordViews(ctx context.Context, schema *catalog.Database) error {
-	views, unread, unnamed, err := r.readViews(ctx)
+	read, err := r.readViews(ctx)
 	if err != nil {
 		return fmt.Errorf("sqlserver: read views: %w", err)
 	}
-	if err := r.readUnreadViewReads(ctx, unread); err != nil {
+	if err := r.readUnreadViewReads(ctx, read.unread); err != nil {
 		return fmt.Errorf("sqlserver: read the columns of views with no definition: %w", err)
 	}
-	schema.Views, schema.UnreadViews = views, unread
-	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unnamed...)
+	schema.Views, schema.UnreadViews = read.views, read.unread
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, read.unnamed...)
 	dependents, err := r.readColumnDependents(ctx)
 	if err != nil {
 		return fmt.Errorf("sqlserver: read column dependents: %w", err)

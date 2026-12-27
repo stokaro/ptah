@@ -733,7 +733,7 @@ func (r *Renderer) omitSequenceOwner(name, owner string) {
 	if owner == "" {
 		return
 	}
-	r.omit(renderdiag.Omission{Kind: "sequence", Name: name, Property: "OWNED BY", Detail: owner},
+	r.omitf(renderdiag.Omission{Kind: "sequence", Name: name, Property: "OWNED BY", Detail: owner},
 		"sequence %q declares OWNED BY %q, which T-SQL has no clause for; the association is not made.", name, owner)
 }
 
@@ -1207,7 +1207,7 @@ func (r *Renderer) renderGrantPrivilege(node *ast.GrantPrivilegeNode) error {
 	if len(unsupported) > 0 {
 		names := strings.Join(unsupported, ", ")
 		grant := fmt.Sprintf("%s ON %s TO %s", names, grantTargetIdentifier(node.ObjectType, node.ObjectName), granteeIdentifier(node.Role))
-		r.omit(renderdiag.Omission{Kind: "grant", Name: grant},
+		r.omitf(renderdiag.Omission{Kind: "grant", Name: grant},
 			"grant to %q names %s, which T-SQL has no privilege for; schema access there is a permission on the schema's objects.",
 			node.Role, names)
 	}
@@ -1469,16 +1469,16 @@ func (r *Renderer) renderRawSQL(node *ast.RawSQLNode) error {
 func (r *Renderer) notSupported(feature, name string) {
 	omission := renderdiag.Omission{Kind: feature, Name: name}
 	if name == "" {
-		r.omit(omission, "%s is not generated for this target; skipped.", feature)
+		r.omitf(omission, "%s is not generated for this target; skipped.", feature)
 		return
 	}
-	r.omit(omission, "%s %q is not generated for this target; skipped.", feature, name)
+	r.omitf(omission, "%s %q is not generated for this target; skipped.", feature, name)
 }
 
-// omit writes a comment that says what the target does not hold, and records
+// omitf writes a comment that says what the target does not hold, and records
 // the omission, so that `schema validate --no-skipped` and the warnings of a
 // plan name it as well. A comment alone reaches only the reader of the SQL.
-func (r *Renderer) omit(omission renderdiag.Omission, format string, args ...any) {
+func (r *Renderer) omitf(omission renderdiag.Omission, format string, args ...any) {
 	r.w.WriteLinef("-- SQLSERVER: "+format, args...)
 	omission.Reason, omission.Commented = renderdiag.ReasonUnsupported, true
 	r.sink.Record(omission)

@@ -209,29 +209,18 @@ func ReadGeneratedDrop(stmt string) (GeneratedDrop, bool) {
 		return GeneratedDrop{}, false
 	}
 	drop.TwinsKept, drop.Twins = kept, most-1
-	if foreignKey {
-		if drop.Columns, drop.Referenced, ok = readForeignKeyLookup(inner); !ok {
-			return GeneratedDrop{}, false
-		}
+	switch {
+	case foreignKey:
+		drop.Columns, drop.Referenced, ok = readForeignKeyLookup(inner)
+		drop.State = readConstraintState(inner)
+	case unique:
+		drop.Columns, ok = readColumnLookup(inner)
+	case !drop.PrimaryKey:
+		drop.Definition, ok = declaredLiteral(inner, "definition")
+		drop.State = readConstraintState(inner)
 	}
-	if unique {
-		listed, found := declaredLiteral(inner, "columns")
-		if drop.Columns, ok = parseQuotedList(listed); !found || !ok {
-			return GeneratedDrop{}, false
-		}
-	}
-	if !drop.PrimaryKey && !unique {
-		if !foreignKey {
-			drop.Definition, ok = declaredLiteral(inner, "definition")
-			if !ok {
-				return GeneratedDrop{}, false
-			}
-		}
-		disabled, hasDisabled := bitAfter(inner, "is_disabled")
-		untrusted, hasUntrusted := bitAfter(inner, "is_not_trusted")
-		if hasDisabled && hasUntrusted {
-			drop.State = &ConstraintState{Disabled: disabled, Untrusted: untrusted}
-		}
+	if !ok {
+		return GeneratedDrop{}, false
 	}
 	if !sameStatement(stmt, drop.Statement()) {
 		return GeneratedDrop{}, false
@@ -243,8 +232,7 @@ func ReadGeneratedDrop(stmt string) (GeneratedDrop, bool) {
 // tokens are inner looks a key up by: the columns @columns lists and the
 // table @referenced names.
 func readForeignKeyLookup(inner []lexer.Token) (columns, referenced []string, ok bool) {
-	listed, found := declaredLiteral(inner, "columns")
-	if columns, ok = parseQuotedList(listed); !found || !ok {
+	if columns, ok = readColumnLookup(inner); !ok {
 		return nil, nil, false
 	}
 	named, found := declaredLiteral(inner, "referenced")
@@ -252,6 +240,25 @@ func readForeignKeyLookup(inner []lexer.Token) (columns, referenced []string, ok
 		return nil, nil, false
 	}
 	return columns, referenced, true
+}
+
+// readColumnLookup reads the columns @columns lists in the batch whose tokens are
+// inner.
+func readColumnLookup(inner []lexer.Token) ([]string, bool) {
+	listed, found := declaredLiteral(inner, "columns")
+	columns, ok := parseQuotedList(listed)
+	return columns, found && ok
+}
+
+// readConstraintState reads the state the batch whose tokens are inner looks a
+// constraint up by, or nil where it names none.
+func readConstraintState(inner []lexer.Token) *ConstraintState {
+	disabled, hasDisabled := bitAfter(inner, "is_disabled")
+	untrusted, hasUntrusted := bitAfter(inner, "is_not_trusted")
+	if !hasDisabled || !hasUntrusted {
+		return nil
+	}
+	return &ConstraintState{Disabled: disabled, Untrusted: untrusted}
 }
 
 // declaredLiteral reads the N'...' literal the first DECLARE of @variable in

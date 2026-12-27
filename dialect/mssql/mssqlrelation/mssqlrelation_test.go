@@ -48,3 +48,24 @@ func TestDescribeRelations_NamesTheTableOfABarePolicy(t *testing.T) {
 		})
 	}
 }
+
+// TestDescribeRelations_NamesTheTableOfAnUnreadArgument describes a bare policy
+// whose argument is an expression to a connection whose default schema is app.
+// The reason the relations are incomplete names the table in app.
+func TestDescribeRelations_NamesTheTableOfAnUnreadArgument(t *testing.T) {
+	c := qt.New(t)
+	ref, policy, err := mssqlpolicysource.Attributes{Name: "p", Table: "t", Using: "rls.fn(n + 1)"}.Policy()
+	c.Assert(err, qt.IsNil)
+	semantics := identifier.ForDialect(platform.SQLServer)
+	semantics.DefaultSchema = "app"
+
+	result, err := mssqlrelation.Service{}.DescribeRelations(t.Context(), schemaext.RelationRequest{
+		Target: platform.SQLServer, Representation: schemaext.Desired, Identifiers: semantics,
+		Values: []schemaext.RelationValue{{Subject: schemaext.RelationSubject{Kind: mssqlschema.SecurityPolicyKind, Placement: schemaext.ObjectPlacement, Subject: ref}, Value: &policy}},
+	})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Values, qt.HasLen, 1)
+	c.Assert(result.Values[0].Complete, qt.IsFalse)
+	c.Assert(result.Values[0].Reason, qt.Contains, "of the predicate on [app].[t] is an expression")
+}

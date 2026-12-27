@@ -2861,6 +2861,21 @@ func (p *Planner) validateMigrationDiff(diff *difftypes.SchemaDiff) (keyrelease.
 	return p.clusteredKeysReleased(diff)
 }
 
+// refuseUnplannable refuses, before a statement is planned, a change the target
+// has no statement for.
+func (p *Planner) refuseUnplannable(diff *difftypes.SchemaDiff) error {
+	if err := p.rejectUniqueIncludeConstraints(diff); err != nil {
+		return err
+	}
+	if err := refuseLostSQLSecurity(diff); err != nil {
+		return err
+	}
+	if err := refuseForeignViewDefiner(diff, p.targetDialect()); err != nil {
+		return err
+	}
+	return p.refuseSequenceRetyping(diff)
+}
+
 // GenerateMigrationAST generates MySQL-specific migration AST statements from schema differences.
 //
 // This method transforms the schema differences captured in the SchemaDiff into executable
@@ -2955,16 +2970,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	}
 	var result []ast.Node
 
-	if err := p.rejectUniqueIncludeConstraints(diff); err != nil {
-		return nil, err
-	}
-	if err := refuseLostSQLSecurity(diff); err != nil {
-		return nil, err
-	}
-	if err := refuseForeignViewDefiner(diff, p.targetDialect()); err != nil {
-		return nil, err
-	}
-	if err := p.refuseSequenceRetyping(diff); err != nil {
+	if err := p.refuseUnplannable(diff); err != nil {
 		return nil, err
 	}
 
