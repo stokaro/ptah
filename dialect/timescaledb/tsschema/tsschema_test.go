@@ -45,6 +45,8 @@ func TestCodecs_RoundTripEveryModel(t *testing.T) {
 			value: &tsschema.DesiredContinuousAggregate{Body: "SELECT 1"}},
 		{name: "an observed aggregate", representation: schemaext.Observed,
 			value: &tsschema.ObservedContinuousAggregate{Definition: "SELECT 1;", MaterializedOnly: new(true), HypertableSchema: "public", HypertableName: "readings"}},
+		{name: "an observed aggregate that reads others", representation: schemaext.Observed,
+			value: &tsschema.ObservedContinuousAggregate{Definition: "SELECT 1;", HypertableName: "readings", Reads: []tsschema.AggregateName{{Schema: "public", Name: "hourly"}, {Name: "daily"}}}},
 	}
 
 	for _, test := range tests {
@@ -85,6 +87,9 @@ func TestCodecs_RefuseWhatTheModelCannotHold(t *testing.T) {
 		{name: "an aggregate with a normalized key it does not have", codec: tsschema.ContinuousAggregateCodecs()[0], input: `{"body":"SELECT 1","normalized":{"body":"x","extra":1}}`},
 		{name: "an observation without a definition", codec: tsschema.ContinuousAggregateCodecs()[1], input: `{"hypertable_name":"readings"}`},
 		{name: "an observation with a declaration's key", codec: tsschema.ContinuousAggregateCodecs()[1], input: `{"definition":"SELECT 1","body":"SELECT 1"}`},
+		{name: "an observation that reads an aggregate without a name", codec: tsschema.ContinuousAggregateCodecs()[1], input: `{"definition":"SELECT 1","reads":[{"schema":"public"}]}`},
+		{name: "an observation that reads an aggregate with an empty name", codec: tsschema.ContinuousAggregateCodecs()[1], input: `{"definition":"SELECT 1","reads":[{"name":""}]}`},
+		{name: "an observation that reads an aggregate spelled in another case", codec: tsschema.ContinuousAggregateCodecs()[1], input: `{"definition":"SELECT 1","reads":[{"Name":"hourly"}]}`},
 	}
 
 	for _, test := range tests {
@@ -105,17 +110,22 @@ func TestCodecs_RefuseWhatTheModelCannotHold(t *testing.T) {
 func TestValues_CloneIsIndependent(t *testing.T) {
 	c := qt.New(t)
 	original := &tsschema.DesiredContinuousAggregate{Body: "SELECT 1", MaterializedOnly: new(true), Normalized: &tsschema.NormalizedBody{Body: "SELECT 1"}}
-	observed := &tsschema.ObservedContinuousAggregate{Definition: "SELECT 1", MaterializedOnly: new(true)}
+	observed := &tsschema.ObservedContinuousAggregate{Definition: "SELECT 1", MaterializedOnly: new(true), Reads: []tsschema.AggregateName{{Name: "hourly"}}}
 
 	clone := original.Clone().(*tsschema.DesiredContinuousAggregate)
 	*clone.MaterializedOnly = false
 	clone.Normalized.Body = "changed"
 	observedClone := observed.Clone().(*tsschema.ObservedContinuousAggregate)
 	*observedClone.MaterializedOnly = false
+	observedClone.Reads[0].Name = "daily"
 
 	c.Assert(*original.MaterializedOnly, qt.IsTrue)
 	c.Assert(original.Normalized.Body, qt.Equals, "SELECT 1")
 	c.Assert(*observed.MaterializedOnly, qt.IsTrue)
+	c.Assert(observed.Reads, qt.DeepEquals, []tsschema.AggregateName{{Name: "hourly"}})
+	*observedClone.MaterializedOnly = true
+	c.Assert(observed.Equal(observedClone), qt.IsFalse)
+	c.Assert(observed.Equal(observed.Clone()), qt.IsTrue)
 	c.Assert(original.Equal(clone), qt.IsFalse)
 	c.Assert(original.Equal(original.Clone()), qt.IsTrue)
 }

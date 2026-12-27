@@ -2022,9 +2022,9 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		return nil, err
 	}
 	nodes = p.dropRemovedSchemas(nodes, diff)
-	// Over the scheduled plan: moving a statement earlier would shift the
+	// Over the scheduled plan: another statement earlier would shift the
 	// places the owners' operations join it at.
-	nodes = settleOwners(nodes, diff.ConnectedRole, diff.EffectiveIdentifierSemantics(p.targetDialect()))
+	nodes = laterStepsAsOwner(diff, nodes, diff.EffectiveIdentifierSemantics(p.targetDialect()))
 	if p.exact() {
 		// Over the scheduled plan, owner operations included, because what a
 		// guard is for depends on every statement before it.
@@ -2753,7 +2753,7 @@ func (p *Planner) modifiedFunctionNodes(fnDiff difftypes.FunctionDiff, diff *dif
 	// rights the body runs with.
 	nodes, restored := createdRoutine(diff, created, *fnDiff.CurrentSignature, semantics)
 	nodes = append(nodes, changedRoutineGrants(fnDiff, diff, semantics)...)
-	return append(result, ownerLast(nodes, restored, diff.ConnectedRole)...)
+	return append(result, ownerLast(diff, nodes, restored, semantics)...)
 }
 
 // replacementIsRefused reports whether PostgreSQL refuses this modification
@@ -3119,7 +3119,8 @@ func (p *Planner) addNewViewLikeObjects(
 	// spelling -- `"analytics"."base"` -- matches no declaration, gains no
 	// dependency edge, and is created AFTER the view that reads it, so the plan
 	// renders cleanly and fails when it runs.
-	for _, object := range deporder.ViewLikesForCreateIn(objects, p.targetDialect(), diff.EffectiveIdentifierSemantics(p.targetDialect())) {
+	ordered := deporder.ViewLikesForCreateIn(objects, p.targetDialect(), semantics)
+	for at, object := range ordered {
 		if object.Routine {
 			// Every overload of the name and its replacement statements, once.
 			result = append(result, routineNodes[object.Name]...)
@@ -3127,7 +3128,7 @@ func (p *Planner) addNewViewLikeObjects(
 			continue
 		}
 		if node := p.viewLikeCreate(diff, object, semantics); node != nil {
-			created := returnedView(diff, object, node, semantics)
+			created := returnedView(diff, object, node, ordered[at+1:], semantics)
 			result, last = append(result, created.now...), append(last, created.last...)
 		}
 	}

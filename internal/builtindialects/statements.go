@@ -52,6 +52,13 @@ func postgresCarriers() []string {
 	return []string{descriptor.CarrierExplainAnalyze, descriptor.CarrierPrepareAs}
 }
 
+// plannedOwnerKinds are the kinds of [viewOwnerKinds] and the two of a routine. A
+// kind left out here is refused in a schema file, and a plan's statement of it is
+// not checked before the plan runs.
+func plannedOwnerKinds() []string {
+	return append(viewOwnerKinds(), descriptor.OwnerKindFunction, descriptor.OwnerKindProcedure)
+}
+
 // viewOwnerKinds are the kinds whose owner the PostgreSQL family manages: each server
 // changes the owner of a view and a materialized view with ALTER ... OWNER TO and
 // reports it in pg_class.relowner.
@@ -61,7 +68,8 @@ func viewOwnerKinds() []string {
 
 // yugabyteStatementForms is PostgreSQL's, without a list of views, materialized views
 // or sequences: YugabyteDB 2026.1 answers `DROP multiple objects not supported yet`.
-// Of the OWNER TO forms it reads the ones of the kinds whose owner it manages.
+// Of the OWNER TO forms it reads the ones Ptah writes: of the kinds whose owner it
+// manages and of a routine, which a plan gives back to its owner.
 func yugabyteStatementForms() descriptor.StatementForms {
 	return descriptor.StatementForms{
 		Drops: []descriptor.Drop{
@@ -75,7 +83,7 @@ func yugabyteStatementForms() descriptor.StatementForms {
 		},
 		Operations:    []string{postgresTruncate, savepointForm, releaseForm, postgresLock},
 		Carriers:      postgresCarriers(),
-		OwnerTo:       viewOwnerKinds(),
+		OwnerTo:       plannedOwnerKinds(),
 		ManagedOwners: viewOwnerKinds(),
 	}
 }
@@ -83,7 +91,7 @@ func yugabyteStatementForms() descriptor.StatementForms {
 // cockroachStatementForms is PostgreSQL's less what CockroachDB 26.3 refuses:
 // CASCADE on a routine or a type answers `unimplemented`, TRUNCATE takes no IDENTITY
 // clause, and LOCK TABLE answers `is not supported`. Of the OWNER TO forms it reads
-// the ones of the kinds whose owner it manages.
+// the ones YugabyteDB's reads; CockroachDB 26.4 takes them too.
 func cockroachStatementForms() descriptor.StatementForms {
 	return descriptor.StatementForms{
 		Drops: []descriptor.Drop{
@@ -98,7 +106,7 @@ func cockroachStatementForms() descriptor.StatementForms {
 		Operations:       []string{"TRUNCATE [TABLE] [ONLY] <names> [CASCADE|RESTRICT]", savepointForm, releaseForm},
 		UnreadStatements: []string{"UPSERT"},
 		Carriers:         postgresCarriers(),
-		OwnerTo:          viewOwnerKinds(),
+		OwnerTo:          plannedOwnerKinds(),
 		ManagedOwners:    viewOwnerKinds(),
 	}
 }

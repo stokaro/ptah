@@ -5709,11 +5709,8 @@ func (r *Reader) readRoleManagedObjects(ctx context.Context, schema *catalog.Dat
 		return err
 	}
 
-	// The superuser bit decides whether a REVOKE runs as the object's owner.
-	if err := r.db.QueryRowContext(ctx, `SELECT rolname, rolsuper FROM pg_roles WHERE rolname = current_user`).Scan(
-		&schema.ConnectedRole, &schema.ConnectedRoleSuperuser,
-	); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("failed to read the connected role: %w", err)
+	if err := r.readConnectedRole(ctx, schema); err != nil {
+		return err
 	}
 
 	owners, err := r.readObjectOwners(ctx)
@@ -5741,6 +5738,43 @@ func (r *Reader) readRoleManagedObjects(ctx context.Context, schema *catalog.Dat
 	}
 	schema.CreationPrivileges = creationPrivileges(schema.ConnectedRole, slices.Concat(global, defaultPrivileges))
 	return r.recordDefaultPrivilegeObjects(schema, slices.Concat(global, defaultPrivileges), slices.Concat(undescribed, ownerUndescribed))
+}
+
+// readConnectedRole reads the role of the connection and what it may do for
+// others. The superuser bit decides whether a REVOKE runs as the object's owner.
+func (r *Reader) readConnectedRole(ctx context.Context, schema *catalog.Database) error {
+	if err := r.db.QueryRowContext(ctx, `SELECT rolname, rolsuper FROM pg_roles WHERE rolname = current_user`).Scan(
+		&schema.ConnectedRole, &schema.ConnectedRoleSuperuser,
+	); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("failed to read the connected role: %w", err)
+	}
+	var err error
+	schema.RolesNotInherited, err = r.readRolesNotInherited(ctx)
+	return err
+}
+
+// readRolesNotInherited reads the roles the connection's role is a member of
+// without their rights; see [catalog.Database.RolesNotInherited].
+func (r *Reader) readRolesNotInherited(ctx context.Context) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT rolname FROM pg_catalog.pg_roles
+		WHERE pg_has_role(current_user, oid, 'MEMBER') AND NOT pg_has_role(current_user, oid, 'USAGE')
+		ORDER BY rolname`)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the roles the connection does not inherit: %w", err)
+	}
+	defer rows.Close()
+	var roles []string
+	for rows.Next() {
+		var role string
+		if err := rows.Scan(&role); err != nil {
+			return nil, fmt.Errorf("failed to read the roles the connection does not inherit: %w", err)
+		}
+		roles = append(roles, role)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read the roles the connection does not inherit: %w", err)
+	}
+	return roles, nil
 }
 
 // readGlobalDefaultPrivileges reads what ALTER DEFAULT PRIVILEGES established

@@ -138,9 +138,18 @@ func TestPlanner_PlacesTimescaleOperationsInTheCommonOrder(t *testing.T) {
 					Value: &tsdiff.ContinuousAggregate{ReadBy: []string{"public.z_daily"},
 						Before: observedAggregate("SELECT time_bucket('1 hour', time) AS bucket FROM readings GROUP BY 1")},
 				},
-				aggregateChange("public", "z_daily", observedAggregate("SELECT time_bucket('1 day', bucket) FROM a_hourly GROUP BY 1"), nil),
+				aggregateChange("public", "z_daily", &tsschema.ObservedContinuousAggregate{Definition: "SELECT time_bucket('1 day', bucket) FROM (a_hourly h JOIN devices d ON (d.id = h.id)) GROUP BY 1",
+					HypertableSchema: "_timescaledb_internal", HypertableName: "_materialized_hypertable_2", Reads: []tsschema.AggregateName{{Schema: "public", Name: "a_hourly"}}}, nil),
 			}},
 			want: []string{"drop:public.z_daily", "drop:public.a_hourly"},
+		},
+		{
+			name: "a dropped aggregate that another dropped one names and does not read",
+			diff: &difftypes.SchemaDiff{FeatureChanges: []schemaext.ChangeRecord{
+				aggregateChange("public", "a_hourly", observedAggregate("SELECT time_bucket('1 hour', time) AS bucket FROM readings GROUP BY 1"), nil),
+				aggregateChange("public", "z_daily", observedAggregate("SELECT time_bucket('1 day', time) AS a_hourly FROM readings GROUP BY 1"), nil),
+			}},
+			want: []string{"drop:public.a_hourly", "drop:public.z_daily"},
 		},
 		{
 			// A name both bodies mention is no cycle: the order never places

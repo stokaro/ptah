@@ -105,7 +105,9 @@ func TestPlanBidirectionalSchemaDiff_GrantsBackWhatARemovedRelationHeld(t *testi
 // comments and the rule and the index that existed on it, and without the
 // access default privileges give a new view. A selector left the index out of
 // the comparison, so only the read knows of it. The view goes back to its owner
-// after the last statement that needs the owner's rights, the grant included.
+// before the rollback creates the materialized view, which could read it with
+// the rights of whoever owns it by then. The grant is a step of its own, so it
+// runs as the owner where the role that rolls back does not hold its rights.
 func TestPlanBidirectionalSchemaDiff_ReturnsARemovedViewWhole(t *testing.T) {
 	c := qt.New(t)
 	tables, fields, table := matViewOrderTable()
@@ -128,21 +130,24 @@ func TestPlanBidirectionalSchemaDiff_ReturnsARemovedViewWhole(t *testing.T) {
 			}},
 		},
 		CreationPrivileges: []catalog.CreationPrivilege{{ObjectType: "TABLE", Role: "ro", Privilege: "SELECT"}},
+		RolesNotInherited:  []string{"app"},
 	}
 
 	down := rollbackStatements(c, &schemamodel.Database{Tables: tables, Fields: fields}, current)
 
-	c.Assert(statementsWith(down, `"v"`, `"mv"`, "public.mv", "keep"), qt.DeepEquals, []string{
+	c.Assert(statementsWith(down, `"v"`, `"mv"`, "public.mv", "keep", "ROLE"), qt.DeepEquals, []string{
 		"CREATE VIEW \"public\".\"v\" AS\nSELECT id FROM t",
 		`COMMENT ON COLUMN "public"."v"."id" IS 'key'`,
+		`ALTER VIEW "public"."v" ALTER COLUMN "id" SET DEFAULT 7`,
+		"CREATE RULE keep AS ON DELETE TO public.v DO INSTEAD NOTHING",
 		`REVOKE SELECT ON TABLE "public"."v" FROM "ro"`,
+		`ALTER VIEW "public"."v" OWNER TO "app"`,
 		"CREATE MATERIALIZED VIEW \"public\".\"mv\" AS\nSELECT id FROM t",
 		"CREATE INDEX mv_id ON public.mv USING btree (id)",
 		`REVOKE SELECT ON TABLE "public"."mv" FROM "ro"`,
-		`ALTER VIEW "public"."v" ALTER COLUMN "id" SET DEFAULT 7`,
-		"CREATE RULE keep AS ON DELETE TO public.v DO INSTEAD NOTHING",
+		`SET ROLE "app"`,
 		`GRANT SELECT ON TABLE "public"."v" TO "reader"`,
-		`ALTER VIEW "public"."v" OWNER TO "app"`,
+		"RESET ROLE",
 	})
 }
 
@@ -168,8 +173,8 @@ func TestPlanBidirectionalSchemaDiff_ReturnsARemovedRoutineToItsOwner(t *testing
 		want            []string
 	}{
 		{name: "one PUBLIC may execute", grants: grant("PUBLIC", true), want: []string{toPublic, notRO, owner}},
-		{name: "one only app may execute", grants: grant("app", false), want: []string{notRO, notPublic, toApp, owner}},
-		{name: "one whose grants a selector left out", leftOut: grant("app", false), want: []string{notRO, notPublic, toApp, owner}},
+		{name: "one only app may execute", grants: grant("app", false), want: []string{notRO, owner, notPublic, toApp}},
+		{name: "one whose grants a selector left out", leftOut: grant("app", false), want: []string{notRO, owner, notPublic, toApp}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

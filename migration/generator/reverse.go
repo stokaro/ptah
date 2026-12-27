@@ -92,6 +92,7 @@ func reverseSchemaDiffWithPrior(
 		IdentifierSemantics:    cloneIdentifierSemantics(diff.IdentifierSemantics),
 		ConnectedRole:          diff.ConnectedRole,
 		ConnectedRoleSuperuser: diff.ConnectedRoleSuperuser,
+		RolesNotInherited:      slices.Clone(diff.RolesNotInherited),
 		// The account the read ran as. With each view's definer, which the
 		// reversed entry carries too, it decides the down migration's view
 		// definers on the terms it decided the up migration's.

@@ -1555,6 +1555,10 @@ type SchemaDiff struct {
 	ConnectedRole string `json:"-"`
 	// ConnectedRoleSuperuser means a PostgreSQL REVOKE runs as the object owner.
 	ConnectedRoleSuperuser bool `json:"-"`
+	// RolesNotInherited is [catalog.Database.RolesNotInherited] of the read.
+	// The PostgreSQL planner acts as one of these roles, with SET ROLE, for a
+	// statement on an object it has given to the role.
+	RolesNotInherited []string `json:"-"`
 	// CurrentOwners is the owner the read reported for each view,
 	// materialized view and routine, changed or not, carried once for the whole
 	// diff and off the wire. A view without a declared owner is unmanaged, and
