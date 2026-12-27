@@ -47,6 +47,7 @@ var notChanges = map[string]string{
 	"CurrentOwners":                "a planner input off the wire: the owner of every view and routine the read reported, which a view rebuild gives back",
 	"CurrentViewParts":             "a planner input off the wire: what exists on each view the read reported, which a view rebuild puts back",
 	"CurrentCreationPrivileges":    "a planner input off the wire: what default privileges give a new object, which a view rebuild takes back",
+	"RolesNotInherited":            "a planner input off the wire: the roles the connection belongs to without their rights, which a rebuild acts as",
 	"RebuiltTypeColumns":           "a planner input off the wire: the columns whose type a change creates again, which the planner refuses the change over",
 	"DeclaredIndexes":              "a planner input off the wire: every index the declaration holds, which a view rebuild puts back",
 	"DeclaredTriggers":             "a planner input off the wire: every trigger the declaration holds, which a view rebuild puts back",
