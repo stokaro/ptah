@@ -693,34 +693,54 @@ var readingFunctions = strings.Fields("FROM_TZ NEW_TIME NEXT_DAY NLSSORT NLS_INI
 
 // settled reports an expression each word of which the server stores as it is.
 func settled(read []word) bool {
-	var open []bool // Whether each open parenthesis holds arguments.
-	for i, w := range read {
-		if w.is("(") {
-			open = append(open, i > 0 && read[i-1].calls)
-		}
-		if w.is(")") && len(open) > 0 {
-			open = open[:len(open)-1]
-		}
-		switch {
-		case w.is(",") && (len(open) == 0 || !open[len(open)-1]):
-			// A list of columns compared with a list of values.
-			return false
-		case w.kind == otherText:
-			return false
-		case w.kind == symbol && !w.is("(", ")", ",", ".") && !w.compares() && !w.calculates():
-			return false
-		case (w.calculates() || w.compares()) && i > 0 && i+1 < len(read) && isConstant(read[i-1]) && isConstant(read[i+1]):
-			// The server stores the value.
-			return false
-		case w.calls && w.kind == bareName:
-			if !isStoredWhole(read, i) {
-				return false
-			}
-		case w.keyword(rewrittenWords...):
+	if comparesRows(read) {
+		return false
+	}
+	for at := range read {
+		if isWrittenAnotherWay(read, at) {
 			return false
 		}
 	}
 	return true
+}
+
+// isWrittenAnotherWay reports that the server may store the word at position
+// as another one.
+func isWrittenAnotherWay(read []word, at int) bool {
+	w := read[at]
+	switch {
+	case w.kind == otherText:
+		return true
+	case w.kind == symbol:
+		return !w.is("(", ")", ",", ".") && !w.compares() && !w.calculates() || joinsConstants(read, at)
+	case w.calls && w.kind == bareName:
+		return !isStoredWhole(read, at)
+	}
+	return w.keyword(rewrittenWords...)
+}
+
+// joinsConstants reports an operator between two constants, of which the server
+// stores the value.
+func joinsConstants(read []word, at int) bool {
+	operates := read[at].calculates() || read[at].compares()
+	return operates && at > 0 && at+1 < len(read) && isConstant(read[at-1]) && isConstant(read[at+1])
+}
+
+// comparesRows reports a comma outside the arguments of a call, as in a list of
+// columns compared with a list of values.
+func comparesRows(read []word) bool {
+	var called []bool // Whether each open parenthesis holds arguments.
+	for i, w := range read {
+		switch {
+		case w.is("("):
+			called = append(called, i > 0 && read[i-1].calls)
+		case w.is(")") && len(called) > 0:
+			called = called[:len(called)-1]
+		case w.is(",") && (len(called) == 0 || !called[len(called)-1]):
+			return true
+		}
+	}
+	return false
 }
 
 // isStoredWhole reports a call of a function of the server that keeps its name

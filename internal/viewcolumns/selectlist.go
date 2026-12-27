@@ -245,12 +245,6 @@ func significantTokens(body, dialect string) (tokens []listToken, comments []lex
 	return tokens, comments, nil
 }
 
-// startsValue reports a token that can only start an expression behind a word
-// that is no name.
-func (t listToken) startsValue() bool {
-	return t.quoted() || t.Value == "(" || t.word() && !t.startsClause() && !t.is("AS")
-}
-
 // afterQuantifier is the index of the first token of the list, past a DISTINCT
 // or ALL that follows SELECT, the expressions of a DISTINCT ON, and SQL
 // Server's TOP.
@@ -274,8 +268,7 @@ func afterQuantifier(tokens []listToken) int {
 			at++
 			group()
 		}
-	case is("ALL"), is("UNIQUE") && at+1 < len(tokens) && tokens[at+1].startsValue():
-		// Oracle reads SELECT UNIQUE as SELECT DISTINCT.
+	case is("ALL"), startsWithUnique(tokens[at:]):
 		at++
 	}
 	// TOP is a name on every other engine, and never one before a number.

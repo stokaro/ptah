@@ -45,6 +45,16 @@ func FirstQuery(body, dialect string) (start, end int, err error) {
 	return 0, 0, fmt.Errorf("%w: no SELECT keyword", ErrUnreadableSelectList)
 }
 
+// startsWithUnique reports a select list that starts with UNIQUE, which Oracle
+// reads as DISTINCT, and not with a column of that name: an expression follows.
+func startsWithUnique(list []listToken) bool {
+	if len(list) < 2 || !list[0].is("UNIQUE") {
+		return false
+	}
+	next := list[1]
+	return next.quoted() || next.Value == "(" || next.word() && !next.startsClause() && !next.is("AS")
+}
+
 // Column is what one item of a view's select list says about the name of its
 // column where the view names no columns. At most one of Name and Unnamed is
 // set. Neither is where the text alone does not prove it, and then only the

@@ -265,7 +265,10 @@ func SameName(dialect, written, stored string) bool {
 	if spellingOf(dialect).fold == "" || strings.HasPrefix(written, `"`) {
 		return false
 	}
-	return strings.EqualFold(written, stored) || strings.ToUpper(written) == stored
+	// An equal fold is not enough: the upper case of ı is I, whose lower case
+	// is i.
+	upper := strings.ToUpper(written)
+	return upper == stored || strings.EqualFold(written, stored)
 }
 
 // ModelIdent returns the spelling a statement of dialect needs to name the
