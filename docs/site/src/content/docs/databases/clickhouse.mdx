@@ -3389,15 +3389,21 @@ Three more boundaries shape what a run does:
   declaration cannot express an exception, so on a managed role Ptah refuses
   instead of comparing equal and reporting convergence. Remove the partial
   revoke, or stop declaring the role.
-- **A wildcard grant fails the comparison.** `GRANT SELECT ON db.logs_* TO r`
-  reaches every table whose name begins with `logs_`. Ptah refuses to compare a
-  managed role that holds one and names the grant. On a role the schema does not
-  declare, Ptah leaves it alone. A description leaves it out, with a note.
-  `ptah schema security` reports it under its own name, `logs_*`.
-  ClickHouse 24.10 stores the grant without marking it. There Ptah plans nothing
-  for a grant on a table name the database does not have, and warns about it. A
-  wildcard grant whose prefix is also the full name of a table reads as a grant
-  on that table on 24.10.
+- **A marked wildcard grant on a table prefix stops comparison.**
+  `GRANT SELECT ON db.logs_* TO r` reaches every table whose name begins with
+  `logs_`. When `system.grants` marks the pattern, Ptah names it and refuses
+  to compare a managed role that holds it. Ptah leaves an undeclared role
+  alone. A description omits the grant with a note. `ptah schema security`
+  reports the pattern as `logs_*`.
+
+  ClickHouse 24.10 stores the prefix without marking it. Ptah warns and plans
+  nothing for the grant if the table name does not exist. If a table has the
+  same name as the prefix, the grant reads as a grant on that table.
+
+  The read selects the current database by its exact name. A grant on
+  `app*.*` therefore falls outside a read of `app1`. On 24.10, a read of
+  `app` can treat that grant as one on `app.*`. Check database prefixes with
+  `SHOW GRANTS` before applying changes to such a role.
 - **A revoke under a database grant fails the comparison.** After
   `GRANT SELECT ON db.* TO r`, a declared `REVOKE ALL ON db.t FROM r` has no
   row on `db.t` to take, and taking `db.t` out of the database grant would leave
