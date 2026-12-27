@@ -44,18 +44,6 @@ func IsSQLSource(path string) (bool, error) {
 // for a dialect whose documents an owner's grammar reads.
 type sqlScript struct {
 	files []sqlext.SourceFile
-	// dirs are the schema directories among the files. Each is checked on
-	// its own, as [loadSchemaDir] checks one, that a later file does not
-	// declare again what an earlier one did.
-	dirs []scriptDir
-}
-
-// scriptDir is one schema directory of a [sqlScript].
-type scriptDir struct {
-	// first is the index of the directory's first file.
-	first int
-	// names are the directory's files, as its check names them.
-	names []string
 }
 
 // addTree adds a SQL schema file and everything it imports, in the order the
@@ -70,7 +58,6 @@ func (s *sqlScript) addTree(resolved string) error {
 // addDir adds the files of a SQL schema directory, names, as [schemaDirFiles]
 // lists them. A directory entry imports nothing, as in [loadSchemaDir].
 func (s *sqlScript) addDir(files []schemaDirFile) error {
-	group := scriptDir{first: len(s.files), names: make([]string, 0, len(files))}
 	for _, file := range files {
 		resolved, isDir, err := statSchemaPath(file.path)
 		if err != nil {
@@ -84,14 +71,12 @@ func (s *sqlScript) addDir(files []schemaDirFile) error {
 			return fmt.Errorf("read SQL schema file: %w", err)
 		}
 		s.files = append(s.files, sqlext.SourceFile{Path: resolved, Text: string(data)})
-		group.names = append(group.names, file.name)
 	}
-	s.dirs = append(s.dirs, group)
 	return nil
 }
 
-// read reads the script in one call to the owner, and checks each schema
-// directory among its files.
+// read reads the script in one call to the owner and checks declarations
+// across all its files.
 func (s *sqlScript) read(ctx context.Context, opts Options) (*schemamodel.Database, error) {
 	root, err := sourceDatabasePath(ctx, opts)
 	if err != nil {
@@ -107,12 +92,10 @@ func (s *sqlScript) read(ctx context.Context, opts Options) (*schemamodel.Databa
 	if err != nil {
 		return nil, err
 	}
-	for _, dir := range s.dirs {
-		ledger := newDirDeclarations(opts.Dialect, opts.NameFolding)
-		for i, name := range dir.names {
-			if err := ledger.admit(name, load.Files[dir.first+i]); err != nil {
-				return nil, err
-			}
+	ledger := newDirDeclarations(opts.Dialect, opts.NameFolding)
+	for _, file := range load.Files {
+		if err := ledger.admit(filepath.Base(file.Path), file); err != nil {
+			return nil, err
 		}
 	}
 	database := load.Database
@@ -171,8 +154,7 @@ func loadSourcesAsLoad(ctx context.Context, sources []Source, opts Options) (*sc
 			return nil, err
 		}
 	}
-	schemamodel.Finalize(merged)
-	return merged, nil
+	return finalizeSources(merged)
 }
 
 // addSource adds source to the script when it is SQL, a file or a schema

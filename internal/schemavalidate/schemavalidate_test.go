@@ -281,7 +281,7 @@ func TestCollect_AnIndexOnAPartOfANestedColumn(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			problems, err := schemavalidate.CollectTargetIndexProblems(must.Must(builtin.New()), schema(test.column), "clickhouse")
+			problems, err := schemavalidate.CollectTargetColumnReferenceProblems(must.Must(builtin.New()), schema(test.column), "clickhouse")
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(messages(problems), qt.DeepEquals, test.want)

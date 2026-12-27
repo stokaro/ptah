@@ -359,8 +359,10 @@ stays ignored. A flag on the command line wins over the file.
 
 #### Or say it in the schema itself
 
-A serialized desired schema — HCL, or SQL — can carry the statement instead, as
-a directive in its leading comment header:
+Write the directive in the schema file's leading comment header. Use
+`//` or `#` in HCL, `--` in SQL, `#` in YAML, or `//` in DBML.
+Blank lines and leading block comments in HCL, SQL, and DBML can precede
+the directive.
 
 ```hcl illustration
 // ptah:not-described extension "pg_trgm"
@@ -368,21 +370,16 @@ a directive in its leading comment header:
 schema "public" {}
 ```
 
-A schema built from Go annotations says it with an annotation instead, because
-it is not a document and has no header to carry a directive:
+Go schemas use an annotation:
 
 ```go illustration
 //ptah:schema:notdescribed kind="extension" name="pg_trgm"
 type _ struct{}
 ```
 
-The two are neighboring statements rather than one. The directive and the
-annotation limit what the **description** claims, so a removal is withheld and a
-declaration is still honored, and the limit travels with the schema: push it to
-a registry and whoever pulls it reads the same one. The flag says this **run**
-manages the extension in neither direction, whatever either side says, which is
-what a reader who received their schema as third-party software needs and cannot
-get by editing it.
+The directive and annotation suppress removal while honoring declarations.
+The limit travels with the schema through a registry. The flag leaves the
+extension unmanaged for the current run.
 
 Dropping the name makes the directive cover every extension:
 `// ptah:not-described extension`. [What a document says it does not

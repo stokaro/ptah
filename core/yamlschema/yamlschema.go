@@ -81,6 +81,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"ptah.run/core/coverage"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
@@ -171,10 +172,16 @@ func parseDocument(ctx context.Context, owners yamlext.Set, data []byte, filenam
 		return nil, err
 	}
 
+	header, err := coverage.DecodeHeader(string(data), coverage.Vocabulary{}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("parse YAML schema coverage header: %w", err)
+	}
+
 	db, err := doc.toDatabase(ctx, owners, data, filename)
 	if err != nil {
 		return nil, err
 	}
+	db.NotDescribed = db.NotDescribed.Merge(header)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -256,7 +263,6 @@ type fieldSpec struct {
 	IdentityOptions    stringScalar  `yaml:"identity_options"`
 	Unique             bool          `yaml:"unique"`
 	UniqueExpr         stringScalar  `yaml:"unique_expr"`
-	Index              bool          `yaml:"index"`
 	Generated          stringScalar  `yaml:"generated"`
 	GeneratedKind      stringScalar  `yaml:"generated_kind"`
 	Stored             bool          `yaml:"stored"`
@@ -552,6 +558,9 @@ type revokeSpec struct {
 type platformSpec map[string]map[string]stringScalar
 
 func (d document) toDatabase(ctx context.Context, owners yamlext.Set, data []byte, filename string) (*schemamodel.Database, error) {
+	if err := checkSourceValues(data); err != nil {
+		return nil, err
+	}
 	db := &schemamodel.Database{
 		Dependencies:               make(map[string][]string),
 		FunctionDependencies:       make(map[string][]string),
@@ -1752,8 +1761,8 @@ func declaredName(what, value string) (string, error) {
 // ' sad'. Trimmed, a declaration of a live enum would differ from it, and the
 // plan would rebuild the type with a cast the stored ' sad' cannot pass. The
 // one-line form "happy, sad" is a list an author typed, where the space after a
-// comma is layout, so its parts lose the space around them. An empty value
-// declares nothing and is left out.
+// comma is layout, so its parts lose the space around them and an empty part
+// is left out. A quoted empty string in a sequence declares a value.
 type enumValueList []string
 
 // UnmarshalYAML reads a sequence or a comma-separated scalar, as [stringList]
@@ -1767,7 +1776,7 @@ func (l *enumValueList) UnmarshalYAML(value *yaml.Node) error {
 		*l = cleanStrings(values)
 		return nil
 	}
-	*l = slices.DeleteFunc([]string(values), func(item string) bool { return item == "" })
+	*l = enumValueList(values)
 	return nil
 }
 

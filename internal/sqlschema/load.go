@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/sqlext"
 	"ptah.run/internal/schemamerge"
 	"ptah.run/internal/sqldecl"
+	"slices"
 )
 
 // Load is what [ReadLoad] reads from the documents of one load.
@@ -49,7 +50,10 @@ func ReadLoad(ctx context.Context, request sqlext.GrammarRequest, opts Options) 
 	if !ok {
 		return Load{}, fmt.Errorf("no SQL owner reads %s documents as a load", dialect)
 	}
-	for _, file := range request.Files {
+	request.Files = slices.Clone(request.Files)
+	for i := range request.Files {
+		file := &request.Files[i]
+		file.Text = strings.TrimPrefix(file.Text, "\ufeff")
 		if err := refuseFeatureCoverageHeader([]byte(file.Text)); err != nil {
 			return Load{}, &sqlext.FileError{Path: file.Path, Err: err}
 		}

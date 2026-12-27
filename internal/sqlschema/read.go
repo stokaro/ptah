@@ -1,6 +1,7 @@
 package sqlschema
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -117,6 +118,7 @@ func ReadWith(
 	if !opts.Owners.Selected() {
 		return schemamodel.Database{}, nil, sqlext.ErrUnselected
 	}
+	data = bytes.TrimPrefix(data, []byte("\ufeff"))
 	if err := refuseFeatureCoverageHeader(data); err != nil {
 		return schemamodel.Database{}, nil, err
 	}

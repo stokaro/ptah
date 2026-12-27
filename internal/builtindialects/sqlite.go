@@ -182,6 +182,13 @@ func sqlite() descriptor.Dialect {
 			HCL: descriptor.AtlasHCL{
 				TableProperties: []string{"strict", "without_rowid"},
 				ColumnTypes:     sqliteAtlasColumnTypes(),
+				TypeAliases: map[string]string{
+					"character_varying": "character varying",
+					"double_precision":  "double precision",
+					"native_character":  "native character",
+					"unsigned_big_int":  "unsigned big int",
+					"varying_character": "varying character",
+				},
 			},
 		},
 

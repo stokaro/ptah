@@ -259,9 +259,8 @@ func compareCommand(cmd *cobra.Command, opts *options) error {
 		return err
 	}
 	// Refused as `schema apply` refuses it, on the placed schema and ahead of
-	// the selection: the server would refuse the CREATE INDEX the comparison
-	// plans. See [schemavalidate.CollectTargetIndexProblems].
-	problems, err := schemavalidate.CollectTargetIndexProblems(runtime, result, conn.Info().Dialect)
+	// the selection: an index or key cannot name an undeclared column. See [schemavalidate.CollectTargetColumnReferenceProblems].
+	problems, err := schemavalidate.CollectTargetColumnReferenceProblems(runtime, result, conn.Info().Dialect)
 	if err != nil {
 		return err
 	}

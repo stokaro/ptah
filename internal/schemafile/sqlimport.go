@@ -51,7 +51,7 @@ const maxSQLImportDepth = 32
 // searched for anywhere.
 func sqlImportPaths(data []byte) ([]string, error) {
 	var paths []string
-	for index, line := range strings.Split(string(data), "\n") {
+	for index, line := range strings.Split(strings.TrimPrefix(string(data), "\ufeff"), "\n") {
 		trimmed := strings.TrimSpace(strings.TrimSuffix(line, "\r"))
 		rest, ok := strings.CutPrefix(trimmed, "--")
 		if !ok {
@@ -129,10 +129,9 @@ func hasDriveLetter(value string) bool {
 // document over the same model, which carries what the model cannot; see
 // [sqlschema.Document].
 func loadSQLWithImports(ctx context.Context,
-	root, path string, opts Options, visited map[string]struct{}, depth int,
-	document *schemamodel.Database, reads *sqlschema.Document,
+	path string, opts Options, document *schemamodel.Database, reads *sqlschema.Document,
 ) error {
-	return walkSQLImports(root, path, visited, depth, func(path string, data []byte) error {
+	return walkSQLImports(filepath.Dir(path), path, make(map[string]struct{}), 0, func(path string, data []byte) error {
 		own, _, err := readSQLFile(ctx, path, data, opts, reads)
 		if err != nil {
 			return err
@@ -226,8 +225,8 @@ func loadSQLFileTree(ctx context.Context, resolved string, opts Options) (*schem
 		return loadSQLFile(ctx, resolved, opts)
 	}
 	merged := &schemamodel.Database{}
-	reads := sqlschema.NewDocument(merged)
-	if err := loadSQLWithImports(ctx, filepath.Dir(resolved), resolved, opts, make(map[string]struct{}), 0, merged, reads); err != nil {
+	reads := sqlschema.NewOrderedDocument(merged)
+	if err := loadSQLWithImports(ctx, resolved, opts, merged, reads); err != nil {
 		return nil, err
 	}
 	schemamodel.Finalize(merged)

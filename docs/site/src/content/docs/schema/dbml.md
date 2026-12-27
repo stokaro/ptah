@@ -68,6 +68,7 @@ part of what it says, and the others carry no order to preserve.
 | a column, with its type | a column |
 | `pk`, `increment`, `unique`, `not null` | the matching column property |
 | `default: 'text'` | a literal default |
+| `default: null` | no default, so an omitted value is SQL `NULL` for a nullable column |
 | ``default: `expr` `` | an expression default |
 | `note:` and `Note:` | a column or table comment |
 | `Indexes { … }` with `unique`, `type`, `name` | an index |
@@ -84,7 +85,8 @@ key `PRIMARY`.
 
 A **literal default and an expression default stay apart** in both directions.
 `default: 'now()'` is the six-character string; ``default: `now()` `` is the
-call. They are different columns, and Ptah keeps them different.
+call. For a default containing the four characters `null`, write
+`default: 'null'`.
 
 ## What it cannot
 
@@ -176,16 +178,15 @@ warning: schema file /path/to/schema.dbml:1:1: project describes the diagram
 rather than the database, and is not applied
 ```
 
-`Project` and `TableGroup` are in that group. So are `Records`, and for a
-sharper reason: they are seed rows, and Ptah has
-[reference data](../../versioned/reference-data/) with its own declaration, keys
-and safety gates. Turning diagram rows into rows a migration writes would apply
-data nobody asked to have applied, so Ptah reports the block and leaves it —
-once per block, not once per row.
+`Project`, `TableGroup`, and top-level `Note` use blocks delimited by braces.
+`Records` uses the same delimiters and contains seed rows. To manage those
+rows, declare them as [reference data](../../versioned/reference-data/).
+Ptah emits one diagnostic per seed block.
 
 ## Diagnostics
 
-A syntax or binding error names the file, the line and the column:
+Ptah rejects an unterminated block comment and a declaration missing its
+required block. A syntax or binding error names the file, line, and column.
 
 ```console
 $ ptah schema validate --schema-file ./schema.dbml --dialect postgres

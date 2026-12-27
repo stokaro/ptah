@@ -664,8 +664,8 @@ func loadPlacedDesiredApplySchema(
 	}
 	// Checked on the placed schema, so a fault names its table as the plan
 	// writes it, and ahead of the selection, as every comparing command checks
-	// it; see [schemavalidate.CollectTargetIndexProblems].
-	problems, err := schemavalidate.CollectTargetIndexProblems(opts.Runtime, desired, conn.Info().Dialect)
+	// it; see [schemavalidate.CollectTargetColumnReferenceProblems].
+	problems, err := schemavalidate.CollectTargetColumnReferenceProblems(opts.Runtime, desired, conn.Info().Dialect)
 	if err != nil {
 		return placedDesired{}, err
 	}

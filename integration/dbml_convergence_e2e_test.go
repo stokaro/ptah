@@ -10,6 +10,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/root"
 )
 
@@ -168,4 +169,23 @@ func TestTheCrossFormatComparisonCanFailE2E(t *testing.T) {
 
 	c.Assert(compared, qt.Contains, "comments",
 		qt.Commentf("the cross-format comparison reported nothing for a real difference"))
+}
+
+func TestDBMLNullDefaultStoresSQLNullE2E(t *testing.T) {
+	c := qt.New(t)
+	dir := c.TempDir()
+	path := filepath.Join(dir, "defaults.dbml")
+	database := atlasurl.SQLiteURLFromPath(filepath.Join(dir, "defaults.db"))
+	document := `Table defaults {
+  id INTEGER [pk]
+  a TEXT [default: null]
+  b TEXT [default: 'null']
+}
+`
+	c.Assert(os.WriteFile(path, []byte(document), 0o600), qt.IsNil)
+
+	runPtahNative(c, "schema", "apply", "--db-url", database, "--schema-file", path, "--auto-approve")
+	execSQLiteStatements(c, database, "INSERT INTO defaults (id) VALUES (1)")
+
+	c.Assert(catalogReadBack(c, database, []string{"SELECT quote(a), quote(b) FROM defaults"}), qt.DeepEquals, [][]string{{"NULL", "'null'"}})
 }

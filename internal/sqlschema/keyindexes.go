@@ -23,7 +23,10 @@ import (
 // and to know what `DROP FOREIGN KEY` leaves behind; see [keyIndex].
 type Document struct {
 	base *schemamodel.Database
-	keys keyIndexes
+	// checkCrossFile reports unguarded declarations of objects held by an
+	// earlier file in an ordered list or import chain.
+	checkCrossFile bool
+	keys           keyIndexes
 	// script is the owner whose grammar parsed the statements being
 	// converted, and nil for a document in the shared grammar; see
 	// [ConvertScript].
@@ -110,6 +113,12 @@ func (d *Document) ownerStatement(statement *ast.ExtensionStatement) (parser.Own
 // [ReadOnto]. A nil base starts an empty document.
 func NewDocument(base *schemamodel.Database) *Document {
 	return &Document{base: base}
+}
+
+// NewOrderedDocument starts a document whose later files cannot redeclare
+// tables, views or indexes that the script has not dropped.
+func NewOrderedDocument(base *schemamodel.Database) *Document {
+	return &Document{base: base, checkCrossFile: true}
 }
 
 // keyIndex is one index a MySQL-family server built for a foreign key rather

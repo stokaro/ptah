@@ -671,10 +671,20 @@ func loadDBMLFile(ctx context.Context, resolved string, opts Options) (*schemamo
 	if err != nil {
 		return nil, fmt.Errorf("read schema file %s: %w", resolved, err)
 	}
-	return dbmlparse.Parse(string(contents), dbmlparse.Options{
+	text := string(contents)
+	header, err := coverage.DecodeHeader(text, coverage.Vocabulary{}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("read DBML schema coverage header in %s: %w", resolved, err)
+	}
+	database, err := dbmlparse.Parse(text, dbmlparse.Options{
 		File:         resolved,
 		OnDiagnostic: dbmlLossReporter(ctx, opts.ReportIgnored),
 	})
+	if err != nil {
+		return nil, err
+	}
+	database.NotDescribed = database.NotDescribed.Merge(header)
+	return database, nil
 }
 
 // dbmlLossReporter adapts the parser's diagnostics onto the loader's writer,
@@ -810,8 +820,8 @@ func loadSchemaDir(ctx context.Context, dir string, opts Options) (*schemamodel.
 
 // readSchemaDirInto reads the files of a schema directory, names in the order
 // [schemaDirFiles] gives them, onto merged, each against document, what the
-// load read before it. The directory's own files are checked against each
-// other by its ledger; see schemadir_order.go.
+// load read before it. The directory's own files are also checked against
+// each other by its ledger.
 func readSchemaDirInto(ctx context.Context,
 	files []schemaDirFile, format schemaDirFormat, opts Options,
 	merged *schemamodel.Database, document *sqlschema.Document,
@@ -1020,15 +1030,24 @@ func LoadSources(ctx context.Context, sources []Source, opts Options) (*schemamo
 			return loadSourcesAsLoad(ctx, sources, opts)
 		}
 		merged := &schemamodel.Database{}
-		document := sqlschema.NewDocument(merged)
+		document := sqlschema.NewOrderedDocument(merged)
 		for _, source := range sources {
 			if err := loadSourceInto(ctx, source, source.apply(opts), merged, document); err != nil {
 				return nil, err
 			}
 		}
-		schemamodel.Finalize(merged)
-		return merged, nil
+		return finalizeSources(merged)
 	})
+}
+
+// finalizeSources checks definitions that straddle document formats before
+// finalization deduplicates them.
+func finalizeSources(database *schemamodel.Database) (*schemamodel.Database, error) {
+	if err := schemamodel.ValidateEnumDefinitions(database.Enums); err != nil {
+		return nil, err
+	}
+	schemamodel.Finalize(database)
+	return database, nil
 }
 
 // loadSourceInto preserves both source-list order and each SQL entry point's
@@ -1058,7 +1077,7 @@ func loadSourceInto(ctx context.Context, source Source, opts Options, merged *sc
 		}
 	}
 	if !isDir && strings.EqualFold(filepath.Ext(resolved), dirSQLExtension) {
-		if err := loadSQLWithImports(ctx, filepath.Dir(resolved), resolved, opts, make(map[string]struct{}), 0, merged, document); err != nil {
+		if err := loadSQLWithImports(ctx, resolved, opts, merged, document); err != nil {
 			return err
 		}
 		_, err := withFormatLimits(merged, resolved, opts.CoverageVocabulary)

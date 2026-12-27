@@ -223,6 +223,9 @@ options follow in parentheses: an option list as written, such as
 builds every identity column `NOT NULL`, so one declared without `NOT NULL`
 compares equal to the column Oracle built.
 
+An HCL `identity {}` block declares `ALWAYS`. Set `generated = BY_DEFAULT`
+to allow explicit values. Ptah refuses `on_null` in HCL.
+
 A plan compares the identity of a column that exists with the one the
 declaration builds, and changes it in place:
 

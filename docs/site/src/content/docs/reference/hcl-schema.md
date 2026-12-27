@@ -430,10 +430,20 @@ override before it provisions the throwaway database.
 
 Attribute values are evaluated. A function call resolves against the function
 set, a `var.` or `local.` reference resolves against the blocks above, and
-anything that will not resolve is an error rather than the expression's own
-source text. References that name schema objects — `schema.app`, `column.state`,
-`enum.status` — and type expressions such as `text` or `varchar(255)` are read
-as written and are not evaluated, so a `var.` reference in a `type` is rejected.
+an unresolved expression in a text attribute reports an error at its source
+position. Boolean attributes treat `null` as omitted, including when a variable
+or local supplies it. A conditional column reference such as
+`var.by_state ? column.state : column.id` uses the resolved variable values to
+select the column.
+
+References such as `schema.app`, `column.state`, and `enum.status` identify
+schema objects. Type expressions such as `text` or `varchar(255)` use the
+selected dialect's type syntax, so `var.` references in a `type` are refused.
+PostgreSQL accepts aliases such as
+`character_varying(255)` and `day_to_second(4)`. SQLite accepts aliases such as
+`double_precision` and `varying_character(255)`. ClickHouse type constructors
+take HCL strings such as `DateTime64(3, "UTC")`, which render as SQL string
+literals. Use `sql("...")` for verbatim SQL type text.
 
 ## Go annotation parity
 
