@@ -57,11 +57,11 @@ func TestParameterDefaults(t *testing.T) {
 		{name: "comments", source: "PROCEDURE p(a NUMBER := 1 -- the first\n, b NUMBER /* := 5 */, c NUMBER DEFAULT /* c */ 1 +--one\n2) IS BEGIN NULL; END;",
 			want: map[string]string{"A": "1", "C": "1 + \n2"}},
 		{name: "NULL", source: "PROCEDURE p(a IN VARCHAR2 DEFAULT NULL) AS BEGIN NULL; END;", want: map[string]string{"A": "NULL"}},
-		{name: "a parameter named defaulted", source: "PROCEDURE p(defaulted NUMBER) IS BEGIN NULL; END;", want: map[string]string{}},
-		{name: "no parameters", source: "PROCEDURE p IS x NUMBER := f(y => 1); BEGIN NULL; END;", want: map[string]string{}},
-		{name: "a function without parameters", source: "FUNCTION f RETURN NUMBER RESULT_CACHE RELIES_ON (t) IS x NUMBER DEFAULT 1; BEGIN RETURN 1; END;", want: map[string]string{}},
-		{name: "a wrapped text", source: "PROCEDURE p wrapped \na000000\nabcd(x := 1)\n", want: map[string]string{}},
-		{name: "conditional compilation", source: "PROCEDURE p(a NUMBER := $IF DBMS_DB_VERSION.VERSION > 20 $THEN 1 $ELSE 2 $END) IS BEGIN NULL; END;", want: map[string]string{}},
+		{name: "a parameter named defaulted", source: "PROCEDURE p(defaulted NUMBER) IS BEGIN NULL; END;", want: make(map[string]string)},
+		{name: "no parameters", source: "PROCEDURE p IS x NUMBER := f(y => 1); BEGIN NULL; END;", want: make(map[string]string)},
+		{name: "a function without parameters", source: "FUNCTION f RETURN NUMBER RESULT_CACHE RELIES_ON (t) IS x NUMBER DEFAULT 1; BEGIN RETURN 1; END;", want: make(map[string]string)},
+		{name: "a wrapped text", source: "PROCEDURE p wrapped \na000000\nabcd(x := 1)\n", want: make(map[string]string)},
+		{name: "conditional compilation", source: "PROCEDURE p(a NUMBER := $IF DBMS_DB_VERSION.VERSION > 20 $THEN 1 $ELSE 2 $END) IS BEGIN NULL; END;", want: make(map[string]string)},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

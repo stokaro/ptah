@@ -690,6 +690,19 @@ func routineTypeFacts(database *catalog.Database, schema, dialect string) mysqlr
 	return facts
 }
 
+// comparableRoutineParameters accounts for an omitted IN mode. PostgreSQL
+// prints it before a procedure argument but omits it for a function. PL/SQL
+// places the mode after the name and allows both DEFAULT and :=.
+func comparableRoutineParameters(declared, held, dialect string) (string, string) {
+	if !comparisonOf(dialect).ArgumentModeAfterName {
+		return foldArgumentMode(declared), foldArgumentMode(held)
+	}
+	if oracleroutine.SameParameters(declared, held) {
+		return held, held
+	}
+	return declared, held
+}
+
 // functionDefinitions is [FunctionDefinitionsWithDialect] with the argument
 // lists a server spelled, nil when none did, the target's routine rules, nil
 // for a target with none, and the capabilities of the target the plan is
@@ -755,28 +768,9 @@ func functionDefinitions(
 		dbFunction.Parameters = mysqlroutine.NormalizeParameterListWithFacts(dbFunction.Parameters, typeFacts)
 	}
 
-	// The argument mode is folded on both sides, and only here. IN is the
-	// default, so `n integer` and `IN n integer` are the same argument -- but
-	// PostgreSQL prints the mode for a procedure's arguments and omits it for a
-	// function's, measured on 18.4:
-	//
-	//	pg_get_function_arguments(procedure) -> IN n integer
-	//	pg_get_function_arguments(function)  -> n integer
-	//
-	// so a declaration written the ordinary way never converged against a
-	// procedure. The fold also settles the CASE of the modes it keeps, which
-	// the two sides spell differently; see [foldArgumentMode].
-	//
-	// PL/SQL writes the mode AFTER the name -- `p IN NUMBER` -- where the fold,
-	// which cuts a leading `in `, never reaches it. The mode a parameter leaves
-	// out is the same one, and a default value has two spellings, so its two
-	// lists are read word by word instead.
-	if !comparisonOf(dialect).ArgumentModeAfterName {
-		genFunction.Parameters = foldArgumentMode(genFunction.Parameters)
-		dbFunction.Parameters = foldArgumentMode(dbFunction.Parameters)
-	} else if oracleroutine.SameParameters(genFunction.Parameters, dbFunction.Parameters) {
-		genFunction.Parameters = dbFunction.Parameters
-	}
+	genFunction.Parameters, dbFunction.Parameters = comparableRoutineParameters(
+		genFunction.Parameters, dbFunction.Parameters, dialect,
+	)
 
 	// A PostgreSQL type has aliases, and the two sides do not use the same
 	// ones: `float8` is what a server accepts and `double precision` is what
