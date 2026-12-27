@@ -91,8 +91,9 @@ declaration and the next plan has no rename to apply.
 
 Ptah plans these renames on PostgreSQL, SQLite, MySQL and MariaDB
 versions that support the required `ALTER TABLE` statements. SQLite table
-renames require SQLite 3.26 or later to update incoming foreign keys. Keep both names
-within any include or exclude selection. If both names already exist, or Ptah
+renames require SQLite 3.26 or later to update incoming foreign keys.
+
+Keep both names within any include or exclude selection. If both names already exist, or Ptah
 cannot safely plan the rename with existing dependencies, it reports an error.
 Apply renames before reconciling managed rows on the affected table. A rename
 can also be blocked by a view or routine that reads the old name, or by a
