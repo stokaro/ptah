@@ -608,7 +608,7 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `data-dependent/add-unique-index` | a unique index built over existing rows fails on the first duplicate, and a failed CONCURRENTLY build leaves an invalid index behind | both | `MF101` |
 | `data-dependent/alter-column-type` | a column type change can truncate or reject existing values and may rewrite the table under a lock; a clause that restates the column's current type, as the dev database records it, is not reported | both | — |
 | `data-dependent/rebuild-index-as-unique` | an index dropped and rebuilt as unique fails on the first duplicate and leaves the table without it | both | `MF102` |
-| `dependency/drop-column-in-use` | a column a view or routine still reads is dropped, and the finding names what breaks; a dropped view or a simple replacement that omits the column is left out, even with MySQL view options; a view whose definition and dependency records could not be read is named as one the rule cannot judge | both | — |
+| `dependency/drop-column-in-use` | a column a view or routine still reads is dropped, and the finding names what breaks; a dropped view or a simple replacement that omits the column is left out, even with MySQL view options. a view whose definition and dependency records could not be read is named as one the rule cannot judge | both | — |
 | `destructive/clear-column` | ClickHouse's CLEAR COLUMN sets every value of a column back to its default, in the table or in one partition, and no rollback restores them | both | — |
 | `destructive/delete-rows` | a DELETE with no WHERE clause, or with one true for every row, removes every row it reaches; a MERGE with a DELETE arm, and MariaDB's ALTER IGNORE TABLE with a new key, remove rows too | both | — |
 | `destructive/drop-column` | DROP COLUMN destroys the column and every value stored in it; an IF EXISTS drop of a column the dev database shows absent is not reported | both | `DS103` |
@@ -737,13 +737,13 @@ Neither apply gate reports even that much, so a rule listed below is not by itse
 | `locking/replace-primary-key` | replacing a primary key builds the new unique index under an ACCESS EXCLUSIVE lock | both | `PG312` |
 | `naming/identifier-collision` | a name PostgreSQL cuts to a name already in use where it refuses the second declaration, so the migration fails when it runs | native only | — |
 | `naming/identifier-too-long` | a name longer than the 63 bytes PostgreSQL keeps, which the server cuts with a notice and stores under its first bytes | native only | — |
-| `online/lock-held-across-scan` | a statement validates a constraint behind a lock an earlier statement in the same transaction took, so the scan runs with readers and writers waiting | both | — |
+| `online/lock-held-across-scan` | a statement validates a constraint behind a lock an earlier statement in the same transaction took, so the scan can block writes | both | — |
 | `rewrite/add-identity-column` | adding an identity column can rewrite existing rows | both | `PG310` |
 | `rewrite/set-access-method` | changing a table's access method rewrites the table | both | `PG311` |
 | `rewrite/set-persistence` | changing LOGGED or UNLOGGED rewrites the table under heavyweight locks | both | `PG307` |
 | `rewrite/volatile-default` | a volatile DEFAULT on an added column rewrites or evaluates every existing row | both | `PG302` |
 | `rollout/weaken-replica-identity` | REPLICA IDENTITY FULL or NOTHING changes what logical replication can carry for the table | both | `PG314` |
-| `security/definer-without-search-path` | a SECURITY DEFINER routine that does not pin search_path resolves unqualified names through the caller's | both | — |
+| `security/definer-without-search-path` | a statement sets SECURITY DEFINER without SET search_path. An existing routine may already pin it | both | — |
 | `security/vulnerable-extension` | `CREATE EXTENSION` or `ALTER EXTENSION ... UPDATE` installs an extension, at the version it names or the dev database's default and with what `CASCADE` adds, that a reviewed advisory affects on the dev database's server | native only | — |
 | `transaction/add-enum-value` | ALTER TYPE ... ADD VALUE cannot run inside a transaction before PostgreSQL 12, and the value stays unusable in the same transaction after it | both | — |
 | `transaction/concurrent-index` | CONCURRENTLY cannot run inside the migration's transaction | both | `PG103` |

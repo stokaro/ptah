@@ -241,7 +241,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 	},
 	"dependency/drop-column-in-use": {
 		Summary: "a column a view or routine still reads is dropped, and the finding names what breaks; " +
-			"a view dropped or rebuilt with a plain projection before the column drop is left out; " +
+			"a dropped view or a simple replacement that omits the column is left out, even with MySQL view options. " +
 			"a view whose definition and dependency records could not be read is named as one the rule cannot judge",
 		YDB:     YDBNeedsDevDatabase,
 		YDBNote: "what reads a column comes from a dev database replay",
@@ -544,7 +544,8 @@ var migrationRuleMeta = map[string]ruleMeta{
 	},
 	"rewrite/in-place-column-change": {
 		Summary: "a column change the dev database shows the engine applies without rewriting the table, info only: on PostgreSQL an ALTER COLUMN TYPE applied as a " +
-			"catalog edit with no rebuild or scan, and on MySQL and MariaDB a MODIFY, CHANGE or CONVERT InnoDB applies in place, with the algorithm",
+			"catalog edit with no rebuild or scan, and on MySQL and MariaDB a MODIFY, CHANGE or CONVERT InnoDB applies in place. " +
+			"Moving a column can rebuild the table. Dropping AUTO_INCREMENT or a generated expression rules out this finding",
 	},
 	"locking/add-foreign-key": {
 		Summary: "adding a foreign key validates existing rows and can copy or lock the table and block writes, on both tables on PostgreSQL",
