@@ -31,22 +31,44 @@ func TestCompareTypes_LeavesWhatAgrees(t *testing.T) {
 	}{
 		{name: "an alias of a domain's base type", declaration: &pgtype.DesiredDomain{BaseType: "VARCHAR(20)"},
 			observation: &pgtype.ObservedDomain{BaseType: "character varying(20)"}},
-		{name: "a CHECK and a default no server spelled", declaration: &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> ''", Default: "x"},
+		{name: "a CHECK and a default no server spelled", declaration: &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> ''"}}, Default: "x"},
 			observation: &pgtype.ObservedDomain{BaseType: "text", Check: "(VALUE <> 'y'::text)", Default: "'y'::text"}},
-		{name: "a CHECK in the server's spelling", declaration: &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> ''",
-			Normalized: &pgtype.NormalizedDomain{Check: check}},
+		{name: "a CHECK in the server's spelling", declaration: &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> ''"}},
+			Normalized: &pgtype.NormalizedDomain{Checks: []pgtype.NormalizedExpression{{SQL: check}}}},
 			observation: &pgtype.ObservedDomain{BaseType: "text", Check: check, Checks: []pgtype.DomainCheck{{Name: "t_check", Expression: check}}}},
-		{name: "a named CHECK under its name", declaration: &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> ''", CheckName: "filled",
-			Normalized: &pgtype.NormalizedDomain{Check: check}},
+		{name: "a named CHECK under its name", declaration: &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Name: "filled", Expression: "VALUE <> ''"}},
+			Normalized: &pgtype.NormalizedDomain{Checks: []pgtype.NormalizedExpression{{SQL: check}}}},
 			observation: &pgtype.ObservedDomain{BaseType: "text", Check: check, Checks: []pgtype.DomainCheck{{Name: "filled", Expression: check}}}},
-		{name: "a named CHECK, the constraints not listed", declaration: &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> ''",
-			CheckName: "filled", Normalized: &pgtype.NormalizedDomain{Check: check}},
+		{name: "a named CHECK, the constraints not listed", declaration: &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Name: "filled", Expression: "VALUE <> ''"}}, Normalized: &pgtype.NormalizedDomain{Checks: []pgtype.NormalizedExpression{{SQL: check}}}},
 			observation: &pgtype.ObservedDomain{BaseType: "text", Check: check}},
 		{name: "a CHECK in the server's spelling, the constraints not listed", declaration: &pgtype.DesiredDomain{BaseType: "text",
-			Check: "VALUE <> ''", Normalized: &pgtype.NormalizedDomain{Check: check}},
+			Checks: []pgtype.DomainCheck{{Expression: "VALUE <> ''"}}, Normalized: &pgtype.NormalizedDomain{Checks: []pgtype.NormalizedExpression{{SQL: check}}}},
 			observation: &pgtype.ObservedDomain{BaseType: "text", Check: check}},
+		{name: "several CHECK constraints in another order", declaration: &pgtype.DesiredDomain{BaseType: "text",
+			Checks:     []pgtype.DomainCheck{{Name: "low", Expression: "VALUE > 'a'"}, {Expression: "VALUE <> ''"}},
+			Normalized: &pgtype.NormalizedDomain{Checks: []pgtype.NormalizedExpression{{SQL: "(VALUE > 'a'::text)"}, {SQL: check}}}},
+			observation: &pgtype.ObservedDomain{BaseType: "text", Check: check + " AND (VALUE > 'a'::text)",
+				Checks: []pgtype.DomainCheck{{Name: "filled", Expression: check}, {Name: "low", Expression: "(VALUE > 'a'::text)"}}}},
+		{name: "one expression under two names, one declared", declaration: &pgtype.DesiredDomain{BaseType: "text",
+			Checks:     []pgtype.DomainCheck{{Expression: "VALUE <> ''"}, {Name: "a", Expression: "VALUE <> ''"}},
+			Normalized: &pgtype.NormalizedDomain{Checks: []pgtype.NormalizedExpression{{SQL: check}, {SQL: check}}}},
+			observation: &pgtype.ObservedDomain{BaseType: "text", Check: check,
+				Checks: []pgtype.DomainCheck{{Name: "a", Expression: check}, {Name: "b", Expression: check}}}},
+		{name: "a server that did not answer, over the text as declared", declaration: &pgtype.DesiredDomain{BaseType: "text", DefaultExpr: "'x'::text",
+			Checks: []pgtype.DomainCheck{{Name: "t_check", Expression: check}}, Normalized: &pgtype.NormalizedDomain{Unanswered: "permission denied"}},
+			observation: &pgtype.ObservedDomain{BaseType: "text", Default: "'x'::text", Check: check, Checks: []pgtype.DomainCheck{{Name: "t_check", Expression: check}}}},
+		{name: "a collation in pg_catalog", declaration: &pgtype.DesiredDomain{BaseType: "text", Collate: `"pg_catalog"."C"`},
+			observation: &pgtype.ObservedDomain{BaseType: "text", Collate: "C", Collation: "C"}},
+		{name: "a collation the base type has", declaration: &pgtype.DesiredDomain{BaseType: "text", Collate: "default"},
+			observation: &pgtype.ObservedDomain{BaseType: "text"}},
+		{name: "an attribute's collation", declaration: &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "a", Type: "text", Collate: "C"}, {Name: "b", Type: "name", Collate: "C"}}},
+			observation: &pgtype.ObservedComposite{Attributes: []pgtype.Attribute{{Name: "a", Type: "text", Collate: "C"}, {Name: "b", Type: "name"}}}},
+		{name: "the multirange name the server gives", declaration: &pgtype.DesiredRange{Subtype: "integer", MultirangeTypeName: "public.t_multirange"},
+			observation: &pgtype.ObservedRange{Subtype: "integer"}},
+		{name: "a multirange name the declaration leaves out", declaration: &pgtype.DesiredRange{Subtype: "integer"},
+			observation: &pgtype.ObservedRange{Subtype: "integer", MultirangeTypeName: "many"}},
 		{name: "a default in the server's spelling", declaration: &pgtype.DesiredDomain{BaseType: "text", Default: "x",
-			Normalized: &pgtype.NormalizedDomain{Default: "'x'::text"}},
+			Normalized: &pgtype.NormalizedDomain{Default: pgtype.NormalizedExpression{SQL: "'x'::text"}}},
 			observation: &pgtype.ObservedDomain{BaseType: "text", Default: "'x'::text"}},
 		{name: "a CHECK and a default the declaration leaves out", declaration: &pgtype.DesiredDomain{BaseType: "text",
 			Normalized: &pgtype.NormalizedDomain{}},
@@ -81,6 +103,23 @@ func TestCompareTypes_LeavesWhatAgrees(t *testing.T) {
 	}
 }
 
+// TestCompareTypes_IsUndecidedWhereTheServerDidNotAnswer pins that a domain is
+// not called unchanged when its server was asked for the CHECK and did not
+// answer: the text differs, and nothing says whether the constraint does.
+func TestCompareTypes_IsUndecidedWhereTheServerDidNotAnswer(t *testing.T) {
+	c := qt.New(t)
+	declared := &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> ''"}},
+		Normalized: &pgtype.NormalizedDomain{Unanswered: "permission denied for schema private"}}
+	held := &pgtype.ObservedDomain{BaseType: "text", Check: "(VALUE <> 'x'::text)", Checks: []pgtype.DomainCheck{{Name: "t_check", Expression: "(VALUE <> 'x'::text)"}}}
+
+	result, err := newRuntime(c).CompareObjects(t.Context(), comparisonOf(values(declared), values(held)))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Changes, qt.HasLen, 0)
+	c.Assert(result.Undecided, qt.HasLen, 1)
+	c.Assert(result.Undecided[0].Reason, qt.Matches, "whether its CHECK constraints and its default are the declared ones was not established: permission denied for schema private")
+}
+
 // TestCompareTypes_FindsChanges pins each difference, the attribute delta
 // ALTER TYPE can reach and the lists it cannot, a creation and a drop.
 func TestCompareTypes_FindsChanges(t *testing.T) {
@@ -92,14 +131,24 @@ func TestCompareTypes_FindsChanges(t *testing.T) {
 	defaulted := &pgtype.ObservedDomain{BaseType: "text", Default: "'x'::text"}
 	integer := &pgtype.DesiredDomain{BaseType: "integer"}
 	notNull := &pgtype.DesiredDomain{BaseType: "text", NotNull: true}
-	otherCheck := &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> 'a'", Normalized: &pgtype.NormalizedDomain{Check: "(VALUE <> 'a'::text)"}}
-	renamedCheck := &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> ''", CheckName: "filled", Normalized: &pgtype.NormalizedDomain{Check: check}}
-	renamedUnspelled := &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> ''", CheckName: "filled"}
-	sameCheck := &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> ''", Normalized: &pgtype.NormalizedDomain{Check: check}}
-	joined := &pgtype.DesiredDomain{BaseType: "text", Check: "VALUE <> '' AND VALUE <> 'x'",
-		Normalized: &pgtype.NormalizedDomain{Check: twoChecks.Check}}
-	otherDefault := &pgtype.DesiredDomain{BaseType: "text", Default: "y", Normalized: &pgtype.NormalizedDomain{Default: "'y'::text"}}
+	otherCheck := &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> 'a'"}}, Normalized: &pgtype.NormalizedDomain{Checks: []pgtype.NormalizedExpression{{SQL: "(VALUE <> 'a'::text)"}}}}
+	renamedCheck := &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Name: "filled", Expression: "VALUE <> ''"}}, Normalized: &pgtype.NormalizedDomain{Checks: []pgtype.NormalizedExpression{{SQL: check}}}}
+	renamedUnspelled := &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Name: "filled", Expression: "VALUE <> ''"}}}
+	sameCheck := &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> ''"}}, Normalized: &pgtype.NormalizedDomain{Checks: []pgtype.NormalizedExpression{{SQL: check}}}}
+	joined := &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> '' AND VALUE <> 'x'"}},
+		Normalized: &pgtype.NormalizedDomain{Checks: []pgtype.NormalizedExpression{{SQL: twoChecks.Check}}}}
+	otherDefault := &pgtype.DesiredDomain{BaseType: "text", Default: "y", Normalized: &pgtype.NormalizedDomain{Default: pgtype.NormalizedExpression{SQL: "'y'::text"}}}
 	commented := &pgtype.DesiredDomain{BaseType: "text", Comment: "mail"}
+	refusedCheck := &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Expression: check}},
+		Normalized: &pgtype.NormalizedDomain{Checks: []pgtype.NormalizedExpression{{Refused: "no such function"}}}}
+	refusedDefault := &pgtype.DesiredDomain{BaseType: "text", DefaultExpr: "'x'::text",
+		Normalized: &pgtype.NormalizedDomain{Default: pgtype.NormalizedExpression{Refused: "no such sequence"}}}
+	unasked := &pgtype.DesiredDomain{BaseType: "text", Default: "x", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> ''"}}}
+	unanswered := &pgtype.DesiredDomain{BaseType: "text", Checks: []pgtype.DomainCheck{{Expression: "VALUE <> ''"}},
+		Normalized: &pgtype.NormalizedDomain{Unanswered: "permission denied"}}
+	collated := &pgtype.DesiredDomain{BaseType: "text", Collate: "C"}
+	collatedHeld := &pgtype.ObservedDomain{BaseType: "text", Collate: "C", Collation: "C"}
+	uncollated := &pgtype.DesiredDomain{BaseType: "text"}
 	everything := &pgtype.DesiredDomain{BaseType: "integer", NotNull: true, Comment: "mail"}
 
 	a := pgtype.Attribute{Name: "a", Type: "integer"}
@@ -110,6 +159,7 @@ func TestCompareTypes_FindsChanges(t *testing.T) {
 	removed := &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{a}}
 	replaced := &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{a, cc}}
 	moved := &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{b, a}}
+	collatedAttribute := &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{a, {Name: "b", Type: "text", Collate: "C"}}}
 	inserted := &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{a, cc, b}}
 	retyped := &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "a", Type: "bigint"}, b}}
 	insertedRetyped := &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "a", Type: "bigint"}, b, cc}}
@@ -119,6 +169,7 @@ func TestCompareTypes_FindsChanges(t *testing.T) {
 	numeric := &pgtype.ObservedRange{Subtype: "numeric", Collation: "POSIX", Canonical: "span_canonical"}
 	otherSubtype := &pgtype.DesiredRange{Subtype: "int8"}
 	otherCollation := &pgtype.DesiredRange{Subtype: "numeric", Collation: "C"}
+	otherMultirange := &pgtype.DesiredRange{Subtype: "numeric", MultirangeTypeName: "many"}
 	cleared := &pgtype.DesiredRange{Subtype: "numeric", Cleared: []string{pgtype.RangeCanonical}}
 	commentedRange := &pgtype.DesiredRange{Subtype: "numeric", Comment: "span"}
 	tests := []struct {
@@ -145,6 +196,18 @@ func TestCompareTypes_FindsChanges(t *testing.T) {
 			want: &pgtype.DomainChange{Before: text, After: sameCheck, Differs: []string{pgtype.DiffCheck}}},
 		{name: "a domain's default in the server's spelling", declarations: values(otherDefault), observations: values(defaulted),
 			want: &pgtype.DomainChange{Before: defaulted, After: otherDefault, Differs: []string{pgtype.DiffDefault}}},
+		{name: "a CHECK the server refused", declarations: values(refusedCheck), observations: values(checked),
+			want: &pgtype.DomainChange{Before: checked, After: refusedCheck, Differs: []string{pgtype.DiffCheck}}},
+		{name: "a default the server refused", declarations: values(refusedDefault), observations: values(defaulted),
+			want: &pgtype.DomainChange{Before: defaulted, After: refusedDefault, Differs: []string{pgtype.DiffDefault}}},
+		{name: "a CHECK and a default the domain lacks, no server asked", declarations: values(unasked), observations: values(text),
+			want: &pgtype.DomainChange{Before: text, After: unasked, Differs: []string{pgtype.DiffCheck, pgtype.DiffDefault}}},
+		{name: "a CHECK the domain lacks, a server that did not answer", declarations: values(unanswered), observations: values(text),
+			want: &pgtype.DomainChange{Before: text, After: unanswered, Differs: []string{pgtype.DiffCheck}}},
+		{name: "a domain's collation", declarations: values(collated), observations: values(text),
+			want: &pgtype.DomainChange{Before: text, After: collated, Differs: []string{pgtype.DiffCollate}}},
+		{name: "a collation the declaration leaves out", declarations: values(uncollated), observations: values(collatedHeld),
+			want: &pgtype.DomainChange{Before: collatedHeld, After: uncollated, Differs: []string{pgtype.DiffCollate}}},
 		{name: "a domain's comment", declarations: values(commented), observations: values(text),
 			want: &pgtype.DomainChange{Before: text, After: commented, Differs: []string{pgtype.DiffComment}}},
 		{name: "a domain's differences, sorted", declarations: values(everything), observations: values(text),
@@ -162,6 +225,8 @@ func TestCompareTypes_FindsChanges(t *testing.T) {
 			want: &pgtype.CompositeChange{Before: ab, After: moved, Differs: []string{pgtype.DiffAttributes}}},
 		{name: "an attribute inserted before the last", declarations: values(inserted), observations: values(ab),
 			want: &pgtype.CompositeChange{Before: ab, After: inserted, Differs: []string{pgtype.DiffAttributes}}},
+		{name: "an attribute's collation", declarations: values(collatedAttribute), observations: values(ab),
+			want: &pgtype.CompositeChange{Before: ab, After: collatedAttribute, Differs: []string{pgtype.DiffAttributes}}},
 		{name: "an attribute of another type", declarations: values(retyped), observations: values(ab),
 			want: &pgtype.CompositeChange{Before: ab, After: retyped, Differs: []string{pgtype.DiffAttributes}}},
 		{name: "an attribute of another type beside one appended", declarations: values(insertedRetyped), observations: values(ab),
@@ -172,6 +237,8 @@ func TestCompareTypes_FindsChanges(t *testing.T) {
 			want: &pgtype.RangeChange{Before: numeric, After: otherSubtype, Differs: []string{pgtype.DiffSubtype}}},
 		{name: "a range attribute the declaration states", declarations: values(otherCollation), observations: values(numeric),
 			want: &pgtype.RangeChange{Before: numeric, After: otherCollation, Differs: []string{pgtype.RangeCollation}}},
+		{name: "a multirange name", declarations: values(otherMultirange), observations: values(numeric),
+			want: &pgtype.RangeChange{Before: numeric, After: otherMultirange, Differs: []string{pgtype.RangeMultirangeTypeName}}},
 		{name: "a range attribute the declaration clears", declarations: values(cleared), observations: values(numeric),
 			want: &pgtype.RangeChange{Before: numeric, After: cleared, Differs: []string{pgtype.RangeCanonical}}},
 		{name: "a range type's comment", declarations: values(commentedRange), observations: values(numeric),

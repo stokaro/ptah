@@ -73,7 +73,7 @@ func TestGenerateSchemaDiffSQL_AnEnumRemovalConvertsTheColumnsTheComparisonFound
 	// The conversion, and the default put back around it. Without the carried
 	// column the plan renames and recreates the type and leaves the column
 	// pointing at the renamed one, which no longer exists under that name.
-	c.Assert(sql, qt.Contains, `ALTER TABLE "wf2315_tickets" ALTER COLUMN "state" TYPE "wf2315_state"`,
+	c.Assert(sql, qt.Contains, `ALTER TABLE "wf2315_tickets" ALTER COLUMN "state" TYPE wf2315_state USING "state"::text::wf2315_state`,
 		qt.Commentf("plan:\n%s", sql))
 	c.Assert(sql, qt.Contains, `ALTER COLUMN "state" DROP DEFAULT`, qt.Commentf("plan:\n%s", sql))
 	c.Assert(sql, qt.Contains, `ALTER COLUMN "state" SET DEFAULT 'open'`, qt.Commentf("plan:\n%s", sql))

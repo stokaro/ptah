@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemacapture"
+	"ptah.run/internal/pgname"
 )
 
 // constraintFact is what a constraint covers. A statement that drops one names it
@@ -297,7 +298,7 @@ func (f *planFacts) readColumn(table string, column *ast.ColumnNode, stated stat
 	if column.Unique {
 		// The server names it: PostgreSQL after the table and the column, the MySQL family
 		// after the column.
-		for _, name := range []string{unqualified(table) + "_" + column.Name + "_key", column.Name} {
+		for _, name := range []string{pgname.Unique(unqualified(table), []string{column.Name}, nil, nil), column.Name} {
 			stated.constraint(constraintFact{kind: ast.UniqueConstraint, table: table, name: name, columns: []string{column.Name}})
 		}
 	}

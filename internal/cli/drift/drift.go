@@ -30,6 +30,7 @@ import (
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/featurejson"
+	"ptah.run/internal/invalidindex"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
@@ -315,6 +316,9 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 	undecidednote.Report(cmd.Context(), cmd.ErrOrStderr(), result.Undecided, "the database", "the desired schema")
 	schemascope.WarnUndescribed(cmd.ErrOrStderr(), result.Undescribed)
 	atlasschema.ReportUndecidedExpressions(cmd.ErrOrStderr(), result.Diff.UndecidedExpressions)
+	// The report counts the replaced index, and only this says that its
+	// definition is the declared one.
+	invalidindex.ReportReplaced(cmd.ErrOrStderr(), result.Diff.InvalidIndexesReplaced)
 	report := assessDrift(result, opts.severity, opts.useExitCode, ignoredTables)
 
 	// The report is the answer, not a diagnostic, so it goes to stdout whether

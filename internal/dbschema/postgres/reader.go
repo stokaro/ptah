@@ -27,10 +27,13 @@ import (
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/aclitem"
 	"ptah.run/internal/catalogfield"
+	"ptah.run/internal/indexkey"
 	"ptah.run/internal/pgcatalogview"
+	"ptah.run/internal/pgcollation"
 	"ptah.run/internal/pgdefaultacl"
-	"ptah.run/internal/pgindexstorage"
+	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgreservedrole"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rolescope"
@@ -289,6 +292,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	if err := r.readUserTypesInto(ctx, schema); err != nil {
 		return nil, err
 	}
+	r.nameDescribedColumnTypes(schema)
 	r.spellTypesOutsideTheRead(schema)
 
 	// Read indexes
@@ -388,13 +392,17 @@ func (r *Reader) readSequencesInto(ctx context.Context, schema *catalog.Database
 }
 
 // readPublicationsAndUnmodeled reads the publications, which belong to the
-// whole database rather than to a schema, and then the objects of the kinds
-// Ptah does not model.
+// whole database rather than to a schema, then the objects of the kinds Ptah
+// does not model, and last what a DROP takes with a view or a routine, which
+// includes the indexes and triggers the reads before it found.
 func (r *Reader) readPublicationsAndUnmodeled(ctx context.Context, schema *catalog.Database) error {
 	if err := r.readPublicationObjects(ctx, schema); err != nil {
 		return err
 	}
-	return r.readUnmodeledObjects(ctx, schema)
+	if err := r.readUnmodeledObjects(ctx, schema); err != nil {
+		return err
+	}
+	return r.readHeldState(ctx, schema)
 }
 
 // readSchemas reports the schemas this read covered.
@@ -768,12 +776,84 @@ func (r *Reader) declaredCollationExpr() string {
 	if !described.Columns.Collations {
 		return "CASE " + inherited + " ELSE " + bare + " END"
 	}
-	quoted := func(name string) string { return `'"' || replace(` + name + `, '"', '""') || '"'` }
 	return "CASE " + inherited +
 		` WHEN attcollns.nspname IS NOT NULL AND attcollns.nspname <> 'pg_catalog' THEN ` +
-		quoted("attcollns.nspname") + ` || '.' || ` + quoted("attcoll.collname") +
-		` WHEN strpos(` + bare + `, '"') > 0 THEN ` + quoted(bare) +
+		quotedNameExpr("attcollns.nspname") + ` || '.' || ` + quotedNameExpr("attcoll.collname") +
+		` WHEN strpos(` + bare + `, '"') > 0 THEN ` + quotedNameExpr(bare) +
 		" ELSE " + bare + " END"
+}
+
+// quotedNameExpr is a projection of name as a quoted identifier.
+func quotedNameExpr(name string) string { return `'"' || replace(` + name + `, '"', '""') || '"'` }
+
+// typeCollationExpr projects the collation of a type's or an attribute's
+// COLLATE clause in the spelling [pgcollation.Name.Model] writes, empty where
+// collation is the one of typ, the type it is over.
+func typeCollationExpr(collation, typ string) string {
+	return `COALESCE((
+				SELECT CASE WHEN colln.nspname <> 'pg_catalog' THEN ` + quotedNameExpr("colln.nspname") + ` || '.' || ` + quotedNameExpr("coll.collname") + `
+					WHEN strpos(coll.collname, '"') > 0 THEN ` + quotedNameExpr("coll.collname") + `
+					ELSE coll.collname END
+				FROM pg_collation coll
+				JOIN pg_namespace colln ON colln.oid = coll.collnamespace
+				WHERE coll.oid = ` + collation + `
+				  AND coll.oid <> (SELECT over.typcollation FROM pg_type over WHERE over.oid = ` + typ + `)
+			), '') AS declared_collation`
+}
+
+// bareTypeSchemaExpr projects the schema of the type format_type prints without
+// one, which is any type the search path finds, an array's element type for an
+// array. It is empty for a type of pg_catalog and for one that is printed with
+// its schema. [Reader.namedType] reads it.
+func (r *Reader) bareTypeSchemaExpr(typ string) string {
+	if !r.caps.Has(capability.PostgresCatalogFunctions) {
+		return "'' AS type_schema"
+	}
+	return `COALESCE((
+				SELECT bare_schema.nspname
+				FROM pg_type held_type
+				JOIN pg_type bare_type ON bare_type.oid =
+					CASE WHEN held_type.typcategory = 'A' AND held_type.typelem <> 0 THEN held_type.typelem ELSE held_type.oid END
+				JOIN pg_namespace bare_schema ON bare_schema.oid = bare_type.typnamespace
+				WHERE held_type.oid = ` + typ + `
+				  AND bare_schema.nspname <> 'pg_catalog'
+				  AND pg_type_is_visible(bare_type.oid)
+			), '') AS type_schema`
+}
+
+// multirangeNameExpr projects the schema and the name of a range type's
+// multirange type, both empty on a server without them. PostgreSQL 13 has no
+// pg_range.rngmultitypid, and a query that names a missing column fails, so the
+// column is read out of the row by its name.
+func (r *Reader) multirangeNameExpr() string {
+	if !r.caps.Has(capability.RangeTypes) {
+		return "'' AS multirange_schema, '' AS multirange_name"
+	}
+	read := func(column string) string {
+		return `COALESCE((
+				SELECT ` + column + `
+				FROM pg_type multi
+				JOIN pg_namespace multin ON multin.oid = multi.typnamespace
+				WHERE multi.oid::text = to_jsonb(rng) ->> 'rngmultitypid'
+			), '')`
+	}
+	return read("multin.nspname") + " AS multirange_schema, " + read("multi.typname") + " AS multirange_name"
+}
+
+// namedType is spelled, which format_type printed, with schema in front where a
+// description of this connection does not find the type by its bare name.
+// schema is the one the type is in, and empty for a type of pg_catalog and for
+// one that is printed with its schema.
+//
+// A search path of several schemas finds a type of the second one by its bare
+// name too, and a description reads a bare name in the connection's schema.
+func (r *Reader) namedType(schema, spelled string) string {
+	ref, ok := pgtypename.Parse(spelled)
+	if schema == "" || schema == r.schema || schema == "pg_catalog" || !ok || ref.Schema != "" {
+		return spelled
+	}
+	ref.Schema = schema
+	return ref.String()
 }
 
 // notNullConstraintNameExpr reads the name PostgreSQL 18 keeps for a column's
@@ -953,10 +1033,13 @@ func (r *Reader) constraintDefinitionExpr() string {
 // this a column holding those fields reads as holding all of them, a declaration of those
 // fields plans a change on every run, and one of plain `interval` over them plans none.
 //
-// An enum, a composite and a range are read bare: udt_name is their name, and a
-// column of one is declared by it. A type in a schema that neither the read nor
-// the session's search path covers takes format_type's spelling, which names the
-// schema ([Reader.typeOffThePath]).
+// A bpchar without a length is read the same way. information_schema calls it
+// character and reports no length, and the type character without a length is
+// character(1): a document that says so refuses every longer value the column
+// holds.
+//
+// A type outside the schemas read and the search path needs its schema.
+// [Reader.typeOffThePath] asks the server for that spelling.
 //
 // The expression it replaces reads format_type inside a CASE that only an array
 // or a domain column takes. That is not enough on a currentCatalog without the
@@ -982,6 +1065,7 @@ func (r *Reader) formattedTypeExpr() string {
 	}
 	return `CASE WHEN data_type = 'ARRAY' OR col.domain_name IS NOT NULL
 				OR (data_type = 'USER-DEFINED' AND a.atttypmod <> -1)
+				OR (data_type = 'character' AND a.atttypmod = -1)
 				OR (data_type = 'interval' AND a.atttypmod <> -1 AND (a.atttypmod >> 16) & 32767 <> 32767)
 				OR (` + r.typeOffThePath() + `)
 				THEN format_type(a.atttypid, a.atttypmod)
@@ -1160,6 +1244,8 @@ func (r *Reader) readColumnsForSchema(ctx context.Context, schemaName string) (m
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan column: %w", err)
 		}
+		col.FormattedType = r.userTypeSpelling(col)
+		col.NumericScale = r.signedNumericScale(col.NumericScale)
 		if generatedExpression != "" {
 			col.GeneratedExpression = &generatedExpression
 			col.GeneratedKind = postgresGeneratedKind(generatedKind)
@@ -1199,6 +1285,74 @@ func (r *Reader) readColumnsForSchema(ctx context.Context, schemaName string) (m
 		return nil, err
 	}
 	return columnsByTable, nil
+}
+
+// signedNumericScale is the scale of a numeric column as it was declared.
+// PostgreSQL 15 and later take a negative scale, numeric(5,-2) for a value
+// rounded to hundreds, and keep it as an 11-bit two's complement field of the
+// type modifier. information_schema prints that field without its sign, 2046
+// for -2. No declared scale is above 1000, so a larger value is a negative one.
+func (r *Reader) signedNumericScale(reported *int) *int {
+	const signBit, fieldSize = 1024, 2048
+	if reported == nil || *reported < signBit || r.dialect == platform.CockroachDB {
+		return reported
+	}
+	return new(*reported - fieldSize)
+}
+
+// userTypeSpelling is the spelling of a column whose type is an enum, a
+// composite, a range or an extension's type, where udt_name alone does not say
+// it: the name needs quotes, the type is outside the schema the read describes
+// by bare names, or a built-in type hides it. The query fills FormattedType for
+// a type with a modifier, an array and a domain, and that spelling gets the
+// schema too where the search path let the server leave it out; see
+// [Reader.namedType].
+//
+// A type of the connection's own schema stays bare, as format_type prints it;
+// see [Reader.nameDescribedColumnTypes] for a read that names every schema.
+func (r *Reader) userTypeSpelling(col catalog.Column) string {
+	schema := col.UDTSchema
+	if col.DomainName != "" {
+		schema = col.DomainSchema
+	}
+	if col.FormattedType != "" || !strings.EqualFold(col.DataType, "USER-DEFINED") || col.UDTName == "" {
+		return r.namedType(schema, col.FormattedType)
+	}
+	schema = ""
+	if col.UDTSchema != r.schema || pgtypename.BuiltIn(pgtypename.Spell("", col.UDTName)) {
+		schema = col.UDTSchema
+	}
+	if spelled := pgtypename.Spell(schema, col.UDTName); spelled != col.UDTName {
+		return spelled
+	}
+	return ""
+}
+
+// nameDescribedColumnTypes names the schema of each column's type that schema
+// describes as an object, in a read that names the schema of every object:
+// two of its schemas may hold a type of one name, and the bare name says
+// neither. A type no object describes, such as citext, stays bare where the
+// connection finds it by that name.
+func (r *Reader) nameDescribedColumnTypes(schema *catalog.Database) {
+	if !r.qualified {
+		return
+	}
+	described := make(map[pgtypename.Declaration]bool, len(schema.Enums))
+	for _, enum := range schema.Enums {
+		described[pgtypename.Declaration{Schema: enum.Schema, Name: enum.Name}] = true
+	}
+	for _, defined := range schemaext.DefinedTypes(schema.FeatureObjects) {
+		described[pgtypename.Declaration{Schema: defined.ID.Schema.Source, Name: defined.ID.Name.Source}] = true
+	}
+	for i := range schema.Tables {
+		for j := range schema.Tables[i].Columns {
+			column := &schema.Tables[i].Columns[j]
+			if column.DomainName == "" && strings.EqualFold(column.DataType, "USER-DEFINED") &&
+				described[pgtypename.Declaration{Schema: column.UDTSchema, Name: column.UDTName}] {
+				column.FormattedType = pgtypename.Spell(column.UDTSchema, column.UDTName)
+			}
+		}
+	}
 }
 
 // cockroachNextvalDefault is a nextval default as CockroachDB prints it: the
@@ -1338,6 +1492,19 @@ func (r *Reader) readEnums(ctx context.Context) ([]catalog.Enum, error) {
 	return enums, nil
 }
 
+// enumAccessExpr checks whether a fresh type could get another owner or
+// different privileges. Even a type with no stored ACL can gain privileges
+// from defaults the owner set after creating it.
+func (r *Reader) enumAccessExpr() string {
+	if r.dialect != platform.Postgres || !r.caps.Has(capability.CatalogDefaultPrivileges) {
+		return "false"
+	}
+	return `t.typacl IS NOT NULL OR pg_catalog.pg_get_userbyid(t.typowner) <> current_user
+			OR EXISTS (SELECT 1 FROM pg_catalog.pg_default_acl d
+				WHERE d.defaclrole = t.typowner AND d.defaclobjtype = 'T'
+				AND d.defaclnamespace IN (0, t.typnamespace))`
+}
+
 func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]catalog.Enum, error) {
 	// enumsortorder is ordered BY and deliberately not selected. It is a float4,
 	// not an integer: initial members take 1..n, and a value added with BEFORE
@@ -1355,11 +1522,12 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 		SELECT
 			t.typname AS enum_name,
 			e.enumlabel AS enum_value,
-			` + r.typeCommentExpr() + `
+			` + r.typeCommentExpr() + `,
+			` + r.enumAccessExpr() + ` AS rebuild_may_change_access
 		FROM pg_type t
 		JOIN pg_enum e ON t.oid = e.enumtypid
 		JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
-		WHERE n.nspname = $1
+		WHERE n.nspname = $1` + r.extensionOwnedTypeFilter() + `
 		ORDER BY t.typname, e.enumsortorder`
 
 	rows, err := r.db.QueryContext(ctx, enumsQuery, schemaName)
@@ -1371,6 +1539,7 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 	enumMap := make(map[string][]string)
 	// The comment is the type's, so every row of one enum carries the same one.
 	enumComments := make(map[string]string)
+	access := make(map[string]bool)
 	// The order the rows arrive in, which the query's ORDER BY already fixed.
 	// Ranging enumMap to build the result discarded it, so two reads of one
 	// unchanged schema returned the enum TYPES in different orders while the
@@ -1380,11 +1549,13 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 	var enumOrder []string
 	for rows.Next() {
 		var enumName, enumValue, comment string
-		err := rows.Scan(&enumName, &enumValue, &comment)
+		var changesAccess bool
+		err := rows.Scan(&enumName, &enumValue, &comment, &changesAccess)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan enum: %w", err)
 		}
 		enumComments[enumName] = comment
+		access[enumName] = changesAccess
 
 		if _, seen := enumMap[enumName]; !seen {
 			enumOrder = append(enumOrder, enumName)
@@ -1415,9 +1586,10 @@ func (r *Reader) readEnumsForSchema(ctx context.Context, schemaName string) ([]c
 			// connection's own schema, named otherwise. Filters rebuild the
 			// qualified spelling from the connection's default, which is what
 			// makes `--exclude app.color` reach this enum (stokaro/ptah#933).
-			Schema:  r.outputSchema(schemaName),
-			Values:  values,
-			Comment: enumComments[name],
+			Schema:                 r.outputSchema(schemaName),
+			Values:                 values,
+			Comment:                enumComments[name],
+			RebuildMayChangeAccess: access[name],
 		})
 	}
 
@@ -1480,8 +1652,8 @@ func (r *Reader) readUserTypesInto(ctx context.Context, schema *catalog.Database
 
 // extensionOwnedTypeExclusion is the correlated NOT EXISTS that keeps a type an
 // extension owns out of a description. It is written once and shared by the
-// domain, composite and range reads because the three ask the same question of
-// the same currentCatalog and three copies drift.
+// enum, domain, composite and range reads because they ask the same question
+// of the same catalog and copies of it drift.
 //
 // The predicate correlates on `t`, which every one of those queries spells for
 // its pg_type row.
@@ -1517,6 +1689,17 @@ const extensionOwnedTypeExclusion = `
 			  AND extdep.objid = t.oid
 			  AND extdep.deptype = 'e'
 		)`
+
+// extensionOwnedTypeFilter is [extensionOwnedTypeExclusion] for a read that
+// also runs on a target without pg_depend, where it filters nothing: the
+// relation is resolved before any row is, and a target without it has no
+// extension to own a type.
+func (r *Reader) extensionOwnedTypeFilter() string {
+	if !r.caps.Has(capability.CatalogDependencies) {
+		return ""
+	}
+	return extensionOwnedTypeExclusion
+}
 
 // typeCommentExpr renders the projection carrying a domain's, a composite's or
 // a range's own comment, correlated on the query's pg_type row `t`, or a
@@ -1557,6 +1740,8 @@ func (r *Reader) readDomainsForSchema(ctx context.Context, schemaName string) ([
 			n.nspname AS schema_name,
 			t.typname AS domain_name,
 			` + r.domainBaseTypeExpr() + `,
+			` + r.bareTypeSchemaExpr("t.typbasetype") + `,
+			` + typeCollationExpr("t.typcollation", "t.typbasetype") + `,
 			t.typnotnull AS not_null,
 			-- typdefault is the text the creating session printed, and the names
 			-- in it have a schema or not as that session's search path said. The
@@ -1581,12 +1766,13 @@ func (r *Reader) readDomainsForSchema(ctx context.Context, schemaName string) ([
 	var domains []domainRow
 	for rows.Next() {
 		var domain pgtype.ObservedDomain
-		var rawSchema, name string
+		var rawSchema, name, baseSchema string
 		if err := rows.Scan(
-			&rawSchema, &name, &domain.BaseType, &domain.NotNull, &domain.Default, &domain.Check, &domain.Collation, &domain.Comment,
+			&rawSchema, &name, &domain.BaseType, &baseSchema, &domain.Collate, &domain.NotNull, &domain.Default, &domain.Check, &domain.Collation, &domain.Comment,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan domain for schema %s: %w", schemaName, err)
 		}
+		domain.BaseType = r.namedType(baseSchema, domain.BaseType)
 		domains = append(domains, domainRow{ref: pgtype.RefWith(identifier.ForDialect(r.dialect), pgtype.DomainKind, r.outputSchema(rawSchema), name), value: domain})
 	}
 	if err := rows.Err(); err != nil {
@@ -1675,6 +1861,8 @@ func (r *Reader) readCompositesForSchema(ctx context.Context, schemaName string)
 			t.typname AS type_name,
 			a.attname AS field_name,
 			format_type(a.atttypid, a.atttypmod) AS field_type,
+			` + r.bareTypeSchemaExpr("a.atttypid") + `,
+			` + typeCollationExpr("a.attcollation", "a.atttypid") + `,
 			a.attnum,
 			` + r.typeCommentExpr() + `
 		FROM pg_type t
@@ -1695,9 +1883,10 @@ func (r *Reader) readCompositesForSchema(ctx context.Context, schemaName string)
 	order := make([]key, 0)
 	byName := make(map[key]*pgtype.ObservedComposite)
 	for rows.Next() {
-		var rawSchema, typeName, fieldName, fieldType, comment string
+		var rawSchema, typeName, fieldType, fieldSchema, comment string
 		var attNum int
-		if err := rows.Scan(&rawSchema, &typeName, &fieldName, &fieldType, &attNum, &comment); err != nil {
+		var field pgtype.Attribute
+		if err := rows.Scan(&rawSchema, &typeName, &field.Name, &fieldType, &fieldSchema, &field.Collate, &attNum, &comment); err != nil {
 			return nil, fmt.Errorf("failed to scan composite type for schema %s: %w", schemaName, err)
 		}
 		k := key{r.outputSchema(rawSchema), typeName}
@@ -1707,7 +1896,8 @@ func (r *Reader) readCompositesForSchema(ctx context.Context, schemaName string)
 			byName[k] = composite
 			order = append(order, k)
 		}
-		composite.Attributes = append(composite.Attributes, pgtype.Attribute{Name: fieldName, Type: fieldType})
+		field.Type = r.namedType(fieldSchema, fieldType)
+		composite.Attributes = append(composite.Attributes, field)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to read composite types for schema %s: %w", schemaName, err)
@@ -1748,12 +1938,14 @@ func (r *Reader) readRangesForSchema(ctx context.Context, schemaName string) ([]
 			n.nspname AS schema_name,
 			t.typname AS range_name,
 			format_type(rng.rngsubtype, NULL) AS subtype,
+			` + r.bareTypeSchemaExpr("rng.rngsubtype") + `,
 			COALESCE(CASE WHEN opcns.nspname = 'pg_catalog' THEN quote_ident(opc.opcname)
                 ELSE quote_ident(opcns.nspname) || '.' || quote_ident(opc.opcname) END, '') AS subtype_opclass,
 			COALESCE(CASE WHEN collns.nspname = 'pg_catalog' THEN quote_ident(coll.collname)
                 ELSE quote_ident(collns.nspname) || '.' || quote_ident(coll.collname) END, '') AS collation_name,
 			COALESCE(NULLIF(rng.rngcanonical, 0)::regproc::text, '') AS canonical,
 			COALESCE(NULLIF(rng.rngsubdiff, 0)::regproc::text, '') AS subtype_diff,
+			` + r.multirangeNameExpr() + `,
 			` + r.typeCommentExpr() + `
 		FROM pg_type t
 		JOIN pg_namespace n ON n.oid = t.typnamespace
@@ -1775,18 +1967,25 @@ func (r *Reader) readRangesForSchema(ctx context.Context, schemaName string) ([]
 	var ranges []schemaext.Object
 	for rows.Next() {
 		var rangeType pgtype.ObservedRange
-		var rawSchema, name string
+		var rawSchema, name, subtypeSchema, multirangeSchema, multirange string
 		if err := rows.Scan(
 			&rawSchema,
 			&name,
 			&rangeType.Subtype,
+			&subtypeSchema,
 			&rangeType.SubtypeOpClass,
 			&rangeType.Collation,
 			&rangeType.Canonical,
 			&rangeType.SubtypeDiff,
+			&multirangeSchema,
+			&multirange,
 			&rangeType.Comment,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan range type for schema %s: %w", schemaName, err)
+		}
+		rangeType.Subtype = r.namedType(subtypeSchema, rangeType.Subtype)
+		if multirange != "" && (multirange != pgname.Multirange(name) || multirangeSchema != rawSchema) {
+			rangeType.MultirangeTypeName = pgtypename.Spell(r.outputSchema(multirangeSchema), multirange)
 		}
 		object, err := pgtype.ObservedObject(pgtype.RefWith(identifier.ForDialect(r.dialect), pgtype.RangeKind, r.outputSchema(rawSchema), name), &rangeType)
 		if err != nil {
@@ -1959,6 +2158,8 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			-- Which keys are CockroachDB's hidden shard column; see
 			-- indexKeyHiddenExpr.
 			` + r.indexKeyHiddenExpr() + ` as index_key_hidden,
+			-- The collation of each key; see indexKeyCollationsExpr.
+			` + r.indexKeyCollationsExpr() + ` as index_key_collations,
 			-- INCLUDE payload columns are the keys past indnkeyatts. They are
 			-- absent from indclass and indoption, which cover key columns
 			-- only, so they are read separately rather than filtered out of
@@ -1984,9 +2185,7 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			-- PostgreSQL 17.10, CREATE INDEX ... USING brin (ts)
 			-- WITH (pages_per_range = 32) stores {pages_per_range=32}, and an
 			-- index rebuilt without it summarizes 128 pages per range instead of
-			-- 32 -- a different index that psql accepts at exit 0. Only the
-			-- parameters the whole model can carry back out again are kept; see
-			-- postgresIndexStorageParams. See #1242.
+			-- 32 -- a different index that psql accepts at exit 0. See #1242.
 			COALESCE(array_to_json(i.reloptions)::text, '[]') as index_storage_params,
 			-- The extensions this index resolves to, from the resolved operator
 			-- class OIDs and the access method OID rather than from either
@@ -2006,6 +2205,10 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			` + r.indexPredicateExpr() + `,
 			ix.indisprimary,
 			ix.indisunique,
+			-- The index of a partitioned table is relkind 'I', and the server
+			-- keeps it invalid until every partition has a copy attached.
+			-- Only an index of relkind 'i' is left invalid by a failed build.
+			NOT ix.indisvalid AND i.relkind = 'i' as index_invalid,
 			-- Whether this index is a partition's copy of an index on its
 			-- partitioned parent. PostgreSQL records the attachment in
 			-- pg_inherits over index relations, the same currentCatalog that records
@@ -2022,7 +2225,8 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 			-- addressable and leaves the one that is not.
 			EXISTS (
 				SELECT 1 FROM pg_inherits inh WHERE inh.inhrelid = i.oid
-			) as partition_attached
+			) as partition_attached,
+			` + r.indexHashesFirstKeyExpr() + ` as index_hashes_first_key
 		FROM pg_index ix
 		JOIN pg_class i ON i.oid = ix.indexrelid
 		JOIN pg_class t ON t.oid = ix.indrelid
@@ -2043,10 +2247,10 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 		var row postgresIndexRow
 		err := rows.Scan(
 			&row.schemaName, &row.tableName, &row.indexName, &row.indexDef,
-			&row.keyTexts, &row.keyAttnums, &row.keyOpclasses, &row.keyOptions, &row.keyHidden,
+			&row.keyTexts, &row.keyAttnums, &row.keyOpclasses, &row.keyOptions, &row.keyHidden, &row.keyCollations,
 			&row.includeColumns, &row.method, &row.storageParams, &row.requiredExtensions,
 			&row.comment,
-			&row.predicate, &row.isPrimary, &row.isUnique, &row.partitionAttached,
+			&row.predicate, &row.isPrimary, &row.isUnique, &row.isInvalid, &row.partitionAttached, &row.hashesFirstKey,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan index: %w", err)
@@ -2065,6 +2269,19 @@ func (r *Reader) readIndexesForSchema(ctx context.Context, schemaName string) ([
 	}
 
 	return indexes, nil
+}
+
+// indexHashesFirstKeyExpr answers whether YugabyteDB builds the first key of an
+// index on the row's table as a hash key where a statement names no direction.
+// Measured on 2026.1.2: it does, unless the table is colocated or in a
+// tablegroup, or yb_use_hash_splitting_by_default is off. No other engine has
+// hash keys.
+func (r *Reader) indexHashesFirstKeyExpr() string {
+	if r.dialect != platform.YugabyteDB {
+		return `false`
+	}
+	return `(COALESCE(current_setting('yb_use_hash_splitting_by_default', true), 'on') <> 'off'
+				AND NOT COALESCE((SELECT properties.is_colocated FROM yb_table_properties(t.oid) properties), false))`
 }
 
 // postgresIndexRow is one row of the index introspection query. Each field
@@ -2087,6 +2304,9 @@ type postgresIndexRow struct {
 	// keyHidden is the JSON array of per-key hidden-column flags, or an empty
 	// array on a target without hidden columns. See indexKeyHiddenExpr.
 	keyHidden string
+	// keyCollations is the JSON array of per-key collations, or an empty array
+	// on a target whose keys name none. See indexKeyCollationsExpr.
+	keyCollations string
 	// includeColumns is the JSON array of INCLUDE payload column texts.
 	includeColumns string
 	// method is pg_am.amname.
@@ -2102,9 +2322,16 @@ type postgresIndexRow struct {
 	predicate string
 	isPrimary bool
 	isUnique  bool
+	// isInvalid is a false pg_index.indisvalid on an index that is not the
+	// parent of a partitioned table's.
+	isInvalid bool
 	// partitionAttached is the pg_inherits attachment of this index relation
 	// to an index on the partitioned parent.
 	partitionAttached bool
+	// hashesFirstKey reports that the server builds the first key of an index
+	// on this table as a hash key where a statement says nothing; see
+	// indexHashesFirstKeyExpr.
+	hashesFirstKey bool
 }
 
 // catalogOnlyAccessMethods maps the access-method names a PostgreSQL-wire server
@@ -2161,6 +2388,7 @@ func accessMethodSpelling(dialect, amname string) string {
 // buildPostgresIndex maps one introspection row onto the dialect-neutral index
 // model. It does not set Schema, which needs the reader's output-schema policy.
 func buildPostgresIndex(dialect string, row postgresIndexRow) (catalog.Index, error) {
+	printed := indexkey.ReadDefinition(row.indexDef, dialect)
 	index := catalog.Index{
 		Name:              row.indexName,
 		TableName:         row.tableName,
@@ -2169,12 +2397,13 @@ func buildPostgresIndex(dialect string, row postgresIndexRow) (catalog.Index, er
 		Comment:           row.comment,
 		IsUnique:          row.isUnique,
 		IsPrimary:         row.isPrimary,
+		Invalid:           row.isInvalid,
 		Method:            accessMethodSpelling(dialect, row.method),
-		NullsDistinct:     postgresNullsDistinctFromDefinition(row.indexDef),
+		NullsDistinct:     printed.NullsDistinct,
 		PartitionAttached: row.partitionAttached,
 	}
 
-	columns, err := parsePostgresIndexColumns(row.keyTexts, row.indexDef)
+	columns, err := parsePostgresIndexColumns(row.keyTexts, row.indexDef, dialect)
 	if err != nil {
 		return catalog.Index{}, fmt.Errorf("failed to parse index columns for %s: %w", row.indexName, err)
 	}
@@ -2206,6 +2435,12 @@ func buildPostgresIndex(dialect string, row postgresIndexRow) (catalog.Index, er
 		return catalog.Index{}, fmt.Errorf("failed to parse index key options for %s: %w", row.indexName, err)
 	}
 
+	collations, err := decodePostgresKeyList[postgresKeyCollation](row.keyCollations, len(index.Parts))
+	if err != nil {
+		return catalog.Index{}, fmt.Errorf("failed to parse index key collations for %s: %w", row.indexName, err)
+	}
+	applyPrintedIndexKeys(index.Parts, printed.Keys, dialect, collations, row.hashesFirstKey)
+
 	index.StorageParams, err = postgresIndexStorageParams(row.storageParams)
 	if err != nil {
 		return catalog.Index{}, fmt.Errorf("failed to parse index storage parameters for %s: %w", row.indexName, err)
@@ -2234,20 +2469,10 @@ func postgresIndexStorageParams(value string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Which parameters are recorded is decided by the weakest surface they have
-	// to survive, not by what the currentCatalog holds; [pgindexstorage] carries that
-	// rule and the switch that widens it (stokaro/ptah#2183).
-	carryEverything, err := pgindexstorage.CarryAll()
-	if err != nil {
-		return nil, err
-	}
 	params := make(map[string]string)
 	for _, entry := range entries {
 		name, paramValue, found := strings.Cut(entry, "=")
 		if !found {
-			continue
-		}
-		if !pgindexstorage.Records(name, carryEverything) {
 			continue
 		}
 		params[name] = paramValue
@@ -2346,6 +2571,84 @@ func applyPostgresIndexOpclasses(parts []catalog.IndexPart, opclassesJSON string
 	return parts, nil
 }
 
+// indexKeyCollationsExpr projects the collation of each key, which
+// pg_index.indcollation holds, for a target whose keys name one. A key of a
+// type without a collation has none.
+func (r *Reader) indexKeyCollationsExpr() string {
+	described, _ := platform.Lookup(r.dialect)
+	if !described.Grammar.Indexes.KeyClauses {
+		return `'[]'`
+	}
+	return `COALESCE((
+				SELECT json_agg(
+					json_build_object('schema', COALESCE(collns.nspname::text, ''), 'name', COALESCE(coll.collname::text, ''))
+					ORDER BY keys.ordinality
+				)::text
+				FROM unnest(ix.indcollation) WITH ORDINALITY AS keys(colloid, ordinality)
+				LEFT JOIN pg_collation coll ON coll.oid = keys.colloid
+				LEFT JOIN pg_namespace collns ON collns.oid = coll.collnamespace
+				WHERE keys.ordinality <= ix.indnkeyatts
+			), '[]')`
+}
+
+// postgresKeyCollation is the collation of one index key as the catalog holds
+// it. Both are empty for a key of a type without one.
+type postgresKeyCollation struct {
+	Schema string `json:"schema"`
+	Name   string `json:"name"`
+}
+
+// model is the spelling the schema model holds: the name alone for a collation
+// PostgreSQL ships.
+func (c postgresKeyCollation) model() string {
+	name := pgcollation.Name{Schema: c.Schema, Name: c.Name}
+	if c.Schema == "pg_catalog" {
+		name.Schema = ""
+	}
+	return name.Model()
+}
+
+// applyPrintedIndexKeys attaches what pg_get_indexdef alone says about each key
+// of the index: whether the key's collation is the one of its column or
+// expression, which it then does not print, and no catalog column holds the
+// collation of an expression; the schema of an operator class the search path
+// does not reach; and on YugabyteDB whether the key is hashed. hashesFirst
+// reports that the server hashes the first key where a statement says nothing.
+//
+// The keys are read by the reader of a schema file, so a file that holds the
+// printed text gives the same keys. A definition that does not read as the keys
+// the catalog lists adds nothing.
+func applyPrintedIndexKeys(
+	parts []catalog.IndexPart, printed []string, dialect string, collations []postgresKeyCollation, hashesFirst bool,
+) {
+	var keys []indexkey.Key
+	for _, element := range printed {
+		read, _, ok := indexkey.Read(element, dialect)
+		if !ok {
+			return
+		}
+		keys = append(keys, read...)
+	}
+	if len(keys) != len(parts) {
+		return
+	}
+	for position := range parts {
+		part, key := &parts[position], keys[position]
+		if collations != nil && collations[position].Name != "" {
+			part.Collation, part.CollationImplied = collations[position].model(), key.Collation == ""
+			if part.CollationImplied && part.Collation == "default" {
+				part.Collation, part.CollationImplied = "", false
+			}
+		}
+		if part.Operator != "" && strings.ContainsAny(key.Operator, `."`) {
+			part.Operator = key.Operator
+		}
+		part.Sharding = key.Sharding
+		part.ShardingImplied = key.Sharding != "" &&
+			(key.Sharding == catalog.IndexShardingHash) == (position == 0 && hashesFirst)
+	}
+}
+
 // PostgreSQL's per-key index option bits, from pg_index.indoption.
 const (
 	postgresIndexOptionDesc       = 1
@@ -2417,9 +2720,9 @@ func decodePostgresKeyList[T any](value string, keyCount int) ([]T, error) {
 	return decoded, nil
 }
 
-func parsePostgresIndexColumns(value, indexDef string) ([]string, error) {
+func parsePostgresIndexColumns(value, indexDef, dialect string) ([]string, error) {
 	if strings.TrimSpace(value) == "" || strings.TrimSpace(value) == "[]" {
-		return extractPostgresIndexColumns(indexDef), nil
+		return indexkey.ReadDefinition(indexDef, dialect).Keys, nil
 	}
 	var columns []string
 	if err := json.Unmarshal([]byte(value), &columns); err != nil {
@@ -2459,37 +2762,6 @@ func parsePostgresIndexParts(columns []string, attnumsJSON string) ([]catalog.In
 		parts[position] = catalog.IndexPart{Name: key}
 	}
 	return parts, nil
-}
-
-func extractPostgresIndexColumns(indexDef string) []string {
-	start := strings.Index(indexDef, "(")
-	if start == -1 {
-		return nil
-	}
-	depth := 0
-	for i := start; i < len(indexDef); i++ {
-		switch indexDef[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return splitPostgresIndexColumns(indexDef[start+1 : i])
-			}
-		}
-	}
-	return nil
-}
-
-func splitPostgresIndexColumns(value string) []string {
-	if strings.TrimSpace(value) == "" {
-		return nil
-	}
-	columns := strings.Split(value, ",")
-	for i, col := range columns {
-		columns[i] = strings.TrimSpace(col)
-	}
-	return columns
 }
 
 // readConstraints reads the constraints represented by the common model.
@@ -2713,8 +2985,9 @@ func (r *Reader) readBasicConstraintsForSchema(ctx context.Context, schemaName s
 		if checkClause != "" {
 			constraint.CheckClause = &checkClause
 		}
-		constraint.NullsDistinct = postgresNullsDistinctFromDefinition(constraintDefinition)
-		constraint.IncludeColumns = postgresIncludeColumnsFromDefinition(constraintDefinition)
+		printed := indexkey.ReadDefinition(constraintDefinition, r.dialect)
+		constraint.NullsDistinct = printed.NullsDistinct
+		constraint.IncludeColumns = printed.Include
 		constraint.HashShardBuckets = hashShardBuckets(r.dialect, constraintDefinition)
 		constraint.NotEnforced = postgresNotEnforcedFromDefinition(constraintDefinition)
 		constraint.WithoutOverlaps, constraint.Period = postgresTemporalFromDefinition(constraint.Type, constraintDefinition)
@@ -2763,12 +3036,7 @@ func cockroachUniqueIndexOnly(dialect, constraintType, definition string) bool {
 	if !strings.HasPrefix(strings.ToUpper(trimmed), "UNIQUE") {
 		return false
 	}
-	keys := strings.TrimSpace(trimmed[len("UNIQUE"):])
-	end := closingParenthesis(keys)
-	if !strings.HasPrefix(keys, "(") || end < 0 {
-		return false
-	}
-	for _, key := range splitPostgresIndexColumns(keys[1:end]) {
+	for _, key := range indexkey.ReadDefinition(trimmed, dialect).Keys {
 		if strings.HasSuffix(strings.ToUpper(strings.TrimSpace(key)), " DESC") {
 			return true
 		}
@@ -2790,43 +3058,6 @@ func cockroachUniqueIndexOnly(dialect, constraintType, definition string) bool {
 // cannot come from text the user wrote.
 func postgresNotValidFromDefinition(definition string) bool {
 	return strings.HasSuffix(strings.TrimSpace(definition), " NOT VALID")
-}
-
-func postgresNullsDistinctFromDefinition(definition string) *bool {
-	upper := strings.ToUpper(definition)
-	if strings.Contains(upper, "NULLS NOT DISTINCT") {
-		return new(false)
-	}
-	if strings.Contains(upper, "NULLS DISTINCT") {
-		return new(true)
-	}
-	return nil
-}
-
-func postgresIncludeColumnsFromDefinition(definition string) []string {
-	upper := strings.ToUpper(definition)
-	index := strings.Index(upper, "INCLUDE")
-	if index < 0 {
-		return nil
-	}
-	remaining := definition[index+len("INCLUDE"):]
-	remaining = strings.TrimSpace(remaining)
-	if !strings.HasPrefix(remaining, "(") {
-		return nil
-	}
-	depth := 0
-	for i := range remaining {
-		switch remaining[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				return unquotePostgresIdentifiers(splitPostgresIndexColumns(remaining[1:i]))
-			}
-		}
-	}
-	return nil
 }
 
 // closingParenthesis returns the index of the parenthesis that closes the one
@@ -2920,21 +3151,6 @@ func closingParenthesis(text string) int {
 		}
 	}
 	return -1
-}
-
-func unquotePostgresIdentifiers(identifiers []string) []string {
-	for i, name := range identifiers {
-		identifiers[i] = unquotePostgresIdentifier(name)
-	}
-	return identifiers
-}
-
-func unquotePostgresIdentifier(name string) string {
-	trimmed := strings.TrimSpace(name)
-	if len(trimmed) < 2 || trimmed[0] != '"' || trimmed[len(trimmed)-1] != '"' {
-		return trimmed
-	}
-	return strings.ReplaceAll(trimmed[1:len(trimmed)-1], `""`, `"`)
 }
 
 // installedExtension is one row of pg_extension, as the extension owner
@@ -3917,6 +4133,7 @@ func (r *Reader) readTriggersForSchema(ctx context.Context, schemaName string) (
 		// server without pg_get_triggerdef leaves it unread, and the trigger
 		// says so.
 		trigger.When = triggerdef.When(definition)
+		trigger.Definition = definition
 		trigger.WhenUnread = !r.caps.Has(capability.CatalogTriggerDefinitions)
 		trigger.Schema = r.outputSchema(trigger.Schema)
 		// The function can be in any schema, as a referenced table can, and a
@@ -5524,6 +5741,7 @@ func (r *Reader) readRoleManagedObjects(ctx context.Context, schema *catalog.Dat
 	if err != nil {
 		return fmt.Errorf("failed to read undescribed default privileges: %w", err)
 	}
+	schema.CreationPrivileges = creationPrivileges(schema.ConnectedRole, slices.Concat(global, defaultPrivileges))
 	return r.recordDefaultPrivilegeObjects(schema, slices.Concat(global, defaultPrivileges), slices.Concat(undescribed, ownerUndescribed))
 }
 

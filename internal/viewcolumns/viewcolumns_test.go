@@ -92,7 +92,93 @@ func TestWithAliases_HappyPath(t *testing.T) {
 			name:  "a quoted identifier holding a comma",
 			body:  `SELECT "a,b", c FROM t`,
 			names: []string{"weird", "c"},
-			want:  `SELECT "a,b" AS weird, c AS c`,
+			want:  `SELECT "a,b" AS weird, c AS c FROM t`,
+		},
+		{
+			name:  "the first branch of a set operation names the columns",
+			body:  "SELECT 1 UNION ALL SELECT 2",
+			names: []string{"n"},
+			want:  "SELECT 1 AS n UNION ALL SELECT 2",
+		},
+		{
+			name:  "a set operation whose second branch alone reads a relation",
+			body:  "SELECT 1 UNION ALL SELECT a FROM t",
+			names: []string{"n"},
+			want:  "SELECT 1 AS n UNION ALL SELECT a FROM t",
+		},
+		{
+			name:  "WHERE without FROM",
+			body:  "SELECT 1 WHERE true",
+			names: []string{"n"},
+			want:  "SELECT 1 AS n WHERE true",
+		},
+		{
+			name:  "IS DISTINCT FROM is a comparison",
+			body:  "SELECT a IS DISTINCT FROM b, c FROM t",
+			names: []string{"n", "m"},
+			want:  "SELECT a IS DISTINCT FROM b AS n, c AS m FROM t",
+		},
+		{
+			name:  "an ordered-set aggregate",
+			body:  "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY a) FILTER (WHERE a > 0), b FROM t",
+			names: []string{"n", "m"},
+			want:  "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY a) FILTER (WHERE a > 0) AS n, b AS m FROM t",
+		},
+		{
+			name:  "a column named like a clause",
+			body:  `SELECT t.offset, "from" FROM t`,
+			names: []string{"n", "m"},
+			want:  `SELECT t.offset AS n, "from" AS m FROM t`,
+		},
+		{
+			name:  "a line comment after each item",
+			body:  "SELECT a, -- first, FROM\n b -- second\n FROM t",
+			names: []string{"n", "m"},
+			want:  "SELECT a AS n, -- first, FROM\n b AS m -- second\n FROM t",
+		},
+		{
+			name:  "a line comment before the separator",
+			body:  "SELECT 1 -- first\n, 2",
+			names: []string{"n", "m"},
+			want:  "SELECT 1 AS n -- first\n, 2 AS m",
+		},
+		{
+			name:  "a comment between an expression and its alias",
+			body:  "SELECT a /* the old name */ AS b, c FROM t",
+			names: []string{"n", "m"},
+			want:  "SELECT a AS n, c AS m FROM t",
+		},
+		{
+			name:  "aliases without AS",
+			body:  `SELECT a foo, b "Bar", f(x) baz, 1 one, CASE WHEN a THEN b END cased FROM t`,
+			names: []string{"n", "m", "k", "i", "j"},
+			want:  "SELECT a AS n, b AS m, f(x) AS k, 1 AS i, CASE WHEN a THEN b END AS j FROM t",
+		},
+		{
+			name:  "expressions whose last words are no alias",
+			body:  "SELECT a::double precision, INTERVAL '1' DAY, b IS NULL, a AND b, c COLLATE \"C\", d AT TIME ZONE z, e::timestamp with time zone FROM t",
+			names: []string{"n1", "n2", "n3", "n4", "n5", "n6", "n7"},
+			want: "SELECT a::double precision AS n1, INTERVAL '1' DAY AS n2, b IS NULL AS n3, a AND b AS n4, c COLLATE \"C\" AS n5, " +
+				"d AT TIME ZONE z AS n6, e::timestamp with time zone AS n7 FROM t",
+		},
+		{
+			name:  "the same expressions with an alias of their own",
+			body:  "SELECT a::double precision x, INTERVAL '1' DAY y, b IS NULL z, d AT TIME ZONE z w, sum(v) OVER win total, a OPERATOR(pg_catalog.+) b FROM t WINDOW win AS ()",
+			names: []string{"n1", "n2", "n4", "n5", "n6", "n7"},
+			want: "SELECT a::double precision AS n1, INTERVAL '1' DAY AS n2, b IS NULL AS n4, d AT TIME ZONE z AS n5, sum(v) OVER win AS n6, " +
+				"a OPERATOR(pg_catalog.+) b AS n7 FROM t WINDOW win AS ()",
+		},
+		{
+			name:  "DISTINCT ON",
+			body:  "SELECT DISTINCT ON (a, b) a, c foo FROM t",
+			names: []string{"n", "m"},
+			want:  "SELECT DISTINCT ON (a, b) a AS n, c AS m FROM t",
+		},
+		{
+			name:  "a dollar-quoted string that holds a clause",
+			body:  "SELECT $$ FROM, x $$, b FROM t",
+			names: []string{"n", "m"},
+			want:  "SELECT $$ FROM, x $$ AS n, b AS m FROM t",
 		},
 		{
 			name:  "no columns declared leaves the body alone",
@@ -106,10 +192,10 @@ func TestWithAliases_HappyPath(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, err := viewcolumns.WithAliases(row.body, row.names)
+			got, err := viewcolumns.WithAliases(row.body, "postgres", row.names)
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(got, qt.Contains, row.want)
+			c.Assert(got, qt.Equals, row.want)
 		})
 	}
 }
@@ -134,13 +220,17 @@ func TestWithAliases_FailurePath(t *testing.T) {
 		{name: "not a select at all", body: "TABLE t", names: []string{"x"}},
 		{name: "an empty name", body: "SELECT a FROM t", names: []string{"  "}},
 		{name: "unreadable existing alias", body: "SELECT a AS old + extra FROM t", names: []string{"x"}},
+		{name: "three operands in a row", body: "SELECT a b c FROM t", names: []string{"x"}},
+		{name: "a value where an alias would stand", body: "SELECT a NULL FROM t", names: []string{"x"}},
+		{name: "a parenthesis that is not closed", body: "SELECT f(a FROM t", names: []string{"x"}},
+		{name: "an empty item", body: "SELECT a, FROM t", names: []string{"x", "y"}},
 	}
 
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got, err := viewcolumns.WithAliases(row.body, row.names)
+			got, err := viewcolumns.WithAliases(row.body, "postgres", row.names)
 
 			c.Assert(err, qt.ErrorIs, viewcolumns.ErrUnreadableSelectList)
 			c.Assert(got, qt.Equals, "")

@@ -1,0 +1,269 @@
+//go:build integration
+
+package integration_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
+)
+
+// enumValuesQuery is every enum with its values in the order the type holds
+// them, the type left over from an unfinished change among them.
+const enumValuesQuery = `SELECT t.typname || ' ' || string_agg(e.enumlabel, ',' ORDER BY e.enumsortorder)
+	FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid GROUP BY t.typname ORDER BY 1`
+
+// enumTableQuery is every column of the table t with its type. A migration run
+// keeps its history in tables of the same schema.
+const enumTableQuery = `SELECT attname || ' ' || format_type(atttypid, atttypmod)
+	FROM pg_attribute WHERE attrelid = 't'::regclass AND attnum > 0 AND NOT attisdropped ORDER BY 1`
+
+// The held enum loses the value c, and with it the type is created again.
+const (
+	heldEnum     = "CREATE TYPE st AS ENUM ('a','b','c');\n"
+	declaredEnum = "CREATE TYPE st AS ENUM ('a','b');\n"
+)
+
+// TestSchemaApplyConvertsWhatUsesAnEnumThatLosesAValueE2E removes a value from
+// an enum other objects use, reads the enum and one more fact back, and
+// compares again.
+//
+// PostgreSQL has no statement that removes a value, so the plan renames the
+// type, creates it again and converts the columns that hold it. What the plan
+// must follow is what the database holds: a column the same plan adds has the
+// new type already, one it drops or retypes needs no conversion, and what reads
+// a converted column has to leave before and come back after.
+func TestSchemaApplyConvertsWhatUsesAnEnumThatLosesAValueE2E(t *testing.T) {
+	tests := []struct {
+		name string
+		held string
+		want string
+		// query reads one fact about the object, and fact is its answer.
+		query string
+		fact  []string
+	}{
+		{name: "a column with a default and rows",
+			held:  "CREATE TABLE t (id int PRIMARY KEY, s st NOT NULL DEFAULT 'a'); INSERT INTO t VALUES (1, 'b');",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st NOT NULL DEFAULT 'a');",
+			query: "SELECT s::text || ' ' || (SELECT column_default FROM information_schema.columns WHERE column_name = 's') FROM t", fact: []string{"b 'a'::st"}},
+		{name: "a new table",
+			held:  "CREATE TABLE t (id int PRIMARY KEY, s st);",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE TABLE t2 (id int PRIMARY KEY, s st);",
+			query: "SELECT 't2' FROM pg_class WHERE relname = 't2'", fact: []string{"t2"}},
+		{name: "a new column",
+			held:  "CREATE TABLE t (id int PRIMARY KEY, s st);",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st, s2 st);",
+			query: "SELECT udt_name FROM information_schema.columns WHERE column_name = 's2'", fact: []string{"st"}},
+		{name: "a removed table",
+			held:  "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE TABLE t2 (id int PRIMARY KEY, s st);",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st);",
+			query: "SELECT count(*)::text FROM pg_class WHERE relname = 't2'", fact: []string{"0"}},
+		{name: "a column that becomes text",
+			held:  "CREATE TABLE t (id int PRIMARY KEY, s st, k st);",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s text, k st);",
+			query: "SELECT udt_name FROM information_schema.columns WHERE table_name = 't' ORDER BY ordinal_position", fact: []string{"int4", "text", "st"}},
+		{name: "an array with a default and rows",
+			held:  "CREATE TABLE t (id int PRIMARY KEY, s st[] NOT NULL DEFAULT '{a}'); INSERT INTO t VALUES (1, '{a,b}');",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st[] NOT NULL DEFAULT '{a}');",
+			query: "SELECT s::text FROM t", fact: []string{"{a,b}"}},
+		{name: "a default the declaration drops",
+			held:  "CREATE TABLE t (id int PRIMARY KEY, s st DEFAULT 'c');",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st);",
+			query: "SELECT COALESCE(column_default, 'none') FROM information_schema.columns WHERE column_name = 's'", fact: []string{"none"}},
+		{name: "a removed domain",
+			held:  "CREATE DOMAIN d AS st; CREATE TABLE t (id int PRIMARY KEY, s st, k d);",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st);",
+			query: "SELECT count(*)::text FROM pg_type WHERE typname = 'd'", fact: []string{"0"}},
+		{name: "a view and a materialized view",
+			held:  "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE VIEW v AS SELECT id, s FROM t; CREATE MATERIALIZED VIEW m AS SELECT id, s FROM t;",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE VIEW v AS SELECT id, s FROM t; CREATE MATERIALIZED VIEW m AS SELECT id, s FROM t;",
+			query: "SELECT relname FROM pg_class WHERE relkind IN ('v','m') AND relnamespace = 'public'::regnamespace ORDER BY 1", fact: []string{"m", "v"}},
+		{name: "a stored generated column",
+			held:  "CREATE TABLE t (id int PRIMARY KEY, s st, g boolean GENERATED ALWAYS AS (s = 'a') STORED); INSERT INTO t VALUES (1, 'a');",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st, g boolean GENERATED ALWAYS AS (s = 'a') STORED);",
+			query: "SELECT g::text FROM t", fact: []string{"true"}},
+		{name: "a partial index with a comment",
+			held:  "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE INDEX i ON t (id) WHERE s = 'a'; COMMENT ON INDEX i IS 'open';",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE INDEX i ON t (id) WHERE s = 'a'; COMMENT ON INDEX i IS 'open';",
+			query: "SELECT indexdef || ' ' || obj_description('i'::regclass) FROM pg_indexes WHERE indexname = 'i'",
+			fact:  []string{"CREATE INDEX i ON public.t USING btree (id) WHERE (s = 'a'::st) open"}},
+		{name: "a partial index that stops naming the value",
+			held:  "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE INDEX i ON t (id) WHERE s = 'c';",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE INDEX i ON t (id) WHERE s = 'b';",
+			query: "SELECT indexdef FROM pg_indexes WHERE indexname = 'i'", fact: []string{"CREATE INDEX i ON public.t USING btree (id) WHERE (s = 'b'::st)"}},
+		{name: "a check",
+			held:  "CREATE TABLE t (id int PRIMARY KEY, s st, CONSTRAINT ck CHECK (s <> 'b'));",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st, CONSTRAINT ck CHECK (s <> 'b'));",
+			query: "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck'", fact: []string{"CHECK ((s <> 'b'::st))"}},
+		{name: "a check that stops naming the value",
+			held:  "CREATE TABLE t (id int PRIMARY KEY, s st, CONSTRAINT ck CHECK (s <> 'c'));",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st, CONSTRAINT ck CHECK (s <> 'b'));",
+			query: "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck'", fact: []string{"CHECK ((s <> 'b'::st))"}},
+		{name: "a new routine",
+			held:  "CREATE TABLE t (id int PRIMARY KEY, s st);",
+			want:  "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION f(x st) RETURNS st LANGUAGE sql AS 'SELECT x';",
+			query: "SELECT f('b')::text", fact: []string{"b"}},
+		{name: "a partitioned table",
+			held:  "CREATE TABLE t (id int, s st) PARTITION BY LIST (id); CREATE TABLE t1 PARTITION OF t FOR VALUES IN (1); INSERT INTO t VALUES (1, 'b');",
+			want:  "CREATE TABLE t (id int, s st) PARTITION BY LIST (id); CREATE TABLE t1 PARTITION OF t FOR VALUES IN (1);",
+			query: "SELECT s::text FROM t1", fact: []string{"b"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := databaseBuiltFrom(c, heldEnum+test.held)
+			schema := writeSchemaSQL(c, declaredEnum+test.want)
+
+			runPtahNative(c, "schema", "apply", "--db-url", target, "--schema-file", schema, "--auto-approve")
+			again := runPtahNative(c, "schema", "apply", "--db-url", target, "--schema-file", schema, "--dry-run")
+
+			c.Assert(readStrings(c, target, enumValuesQuery), qt.DeepEquals, []string{"st a,b"})
+			c.Assert(readStrings(c, target, test.query), qt.DeepEquals, test.fact)
+			c.Assert(again, qt.Contains, "Schema is synced")
+		})
+	}
+}
+
+// TestSchemaApplyRefusesAnEnumItCannotConvertE2E_FailurePath removes a value
+// from an enum something else is built from. PostgreSQL has no statement that
+// gives a domain, a composite type, a routine or a foreign key the new type, so
+// the plan is refused before its first statement, and the refusal names the
+// object.
+func TestSchemaApplyRefusesAnEnumItCannotConvertE2E_FailurePath(t *testing.T) {
+	tests := []struct {
+		name, objects, want string
+	}{
+		{name: "a domain", objects: "CREATE DOMAIN d AS st; CREATE TABLE t (id int PRIMARY KEY, s d);", want: "domain public.d"},
+		{name: "a composite type", objects: "CREATE TYPE pair AS (x st, y int); CREATE TABLE t (id int PRIMARY KEY, s pair);", want: "composite type public.pair"},
+		{name: "a routine", objects: "CREATE FUNCTION f(x st) RETURNS int LANGUAGE sql AS 'SELECT 1';", want: "function public.f"},
+		{name: "a foreign key", objects: "CREATE TABLE p (s st PRIMARY KEY); CREATE TABLE t (id int PRIMARY KEY, s st REFERENCES p (s));",
+			want: "foreign key t_s_fkey of table public.t"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := databaseBuiltFrom(c, heldEnum+test.objects)
+
+			run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply", "--db-url", target,
+				"--schema-file", writeSchemaSQL(c, declaredEnum+test.objects), "--auto-approve")
+
+			c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(run.Stderr, qt.Contains, "enum public.st loses 'c'")
+			c.Assert(run.Stderr, qt.Contains, test.want)
+			c.Assert(readStrings(c, target, enumValuesQuery), qt.DeepEquals, []string{"st a,b,c"})
+		})
+	}
+}
+
+// Recreating the enum would give PUBLIC back the USAGE privilege the owner
+// revoked. Check both the order and the actual privileges after the refusal.
+func TestSchemaApplyRefusesToRestoreRevokedEnumAccessE2E(t *testing.T) {
+	c := qt.New(t)
+	target := databaseBuiltFrom(c, heldEnum+"REVOKE USAGE ON TYPE st FROM PUBLIC;")
+	schema := writeSchemaSQL(c, "CREATE TYPE st AS ENUM ('b','a','c');")
+
+	run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply", "--db-url", target,
+		"--schema-file", schema, "--auto-approve")
+
+	c.Assert(run.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(run.Stderr, qt.Contains, "cannot preserve the owner and privileges of enum public.st")
+	c.Assert(readStrings(c, target, enumValuesQuery), qt.DeepEquals, []string{"st a,b,c"})
+	c.Assert(readStrings(c, target, `SELECT p.privilege_type FROM pg_type t,
+		aclexplode(COALESCE(t.typacl, acldefault('T', t.typowner))) p
+		WHERE t.oid = 'st'::regtype AND p.grantee = 0`), qt.HasLen, 0)
+}
+
+// TestSchemaApplyKeepsTheOrderOfEnumValuesE2E pins that the type holds its
+// values in the declared order. PostgreSQL compares an enum by that order, so a
+// value in another place changes what `s >= 'error'` reads.
+func TestSchemaApplyKeepsTheOrderOfEnumValuesE2E(t *testing.T) {
+	tests := []struct {
+		name, held, want string
+		values           []string
+	}{
+		{name: "a value ahead of the first and one between two", held: "'info','error'", want: "'debug','info','warning','error'", values: []string{"sev debug,info,warning,error"}},
+		{name: "several values at the end", held: "'low'", want: "'low','medium','high','urgent'", values: []string{"sev low,medium,high,urgent"}},
+		{name: "several values at the start", held: "'z'", want: "'a','b','z'", values: []string{"sev a,b,z"}},
+		{name: "the same values in another order", held: "'low','medium','high'", want: "'high','medium','low'", values: []string{"sev high,medium,low"}},
+		{name: "a value in the place of another", held: "'a','b'", want: "'a','z'", values: []string{"sev a,z"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			table := "); CREATE TABLE t (id int PRIMARY KEY, s sev);"
+			target := databaseBuiltFrom(c, "CREATE TYPE sev AS ENUM ("+test.held+table)
+			schema := writeSchemaSQL(c, "CREATE TYPE sev AS ENUM ("+test.want+table)
+
+			runPtahNative(c, "schema", "apply", "--db-url", target, "--schema-file", schema, "--auto-approve")
+			again := runPtahNative(c, "schema", "apply", "--db-url", target, "--schema-file", schema, "--dry-run")
+
+			c.Assert(readStrings(c, target, enumValuesQuery), qt.DeepEquals, test.values)
+			c.Assert(again, qt.Contains, "Schema is synced")
+		})
+	}
+}
+
+// TestMigrationsGenerateEnumChangeRunsBothWaysE2E generates a migration that
+// changes an enum, applies it and rolls it back, and reads the enums and the
+// table back each time.
+//
+// A plan that adds a value beside another change writes the addition to a file
+// of its own, whose rollback runs last. That rollback takes the value out again,
+// so it converts the columns the database holds then.
+func TestMigrationsGenerateEnumChangeRunsBothWaysE2E(t *testing.T) {
+	tests := []struct {
+		name, held, want string
+		// after is what the enums hold once the migration ran, and rolledBack
+		// once it is taken back.
+		after, rolledBack []string
+	}{
+		{name: "one enum gains a value and another loses one",
+			held:       "CREATE TYPE color AS ENUM ('red'); CREATE TYPE st AS ENUM ('a','b'); CREATE TABLE t (id int PRIMARY KEY, s st NOT NULL DEFAULT 'a', c color);",
+			want:       "CREATE TYPE color AS ENUM ('red','blue'); CREATE TYPE st AS ENUM ('a'); CREATE TABLE t (id int PRIMARY KEY, s st NOT NULL DEFAULT 'a', c color);",
+			after:      []string{"color red,blue", "st a"},
+			rolledBack: []string{"color red", "st a,b"}},
+		{name: "a value added to an enum an array and a view use",
+			held: "CREATE TYPE st AS ENUM ('a','b'); CREATE TABLE t (id int PRIMARY KEY, s st, ss st[] NOT NULL DEFAULT '{a}'); " +
+				"CREATE VIEW v AS SELECT id, s FROM t;",
+			want: "CREATE TYPE st AS ENUM ('a','b','c'); CREATE TABLE t (id int PRIMARY KEY, s st, ss st[] NOT NULL DEFAULT '{a}'); " +
+				"CREATE VIEW v AS SELECT id, s FROM t;",
+			after:      []string{"st a,b,c"},
+			rolledBack: []string{"st a,b"}},
+		{name: "a value added beside a new column and a retyped one",
+			held:       "CREATE TYPE st AS ENUM ('a','b'); CREATE TABLE t (id int PRIMARY KEY, s st, r st);",
+			want:       "CREATE TYPE st AS ENUM ('a','b','c'); CREATE TABLE t (id int PRIMARY KEY, s st, r text, extra st);",
+			after:      []string{"st a,b,c"},
+			rolledBack: []string{"st a,b"}},
+		{name: "another order beside a removed column",
+			held:       "CREATE TYPE st AS ENUM ('a','b'); CREATE TABLE t (id int PRIMARY KEY, s st, r st DEFAULT 'b');",
+			want:       "CREATE TYPE st AS ENUM ('b','a','c'); CREATE TABLE t (id int PRIMARY KEY, s st);",
+			after:      []string{"st b,a,c"},
+			rolledBack: []string{"st a,b"}},
+		{name: "a value added to an enum a domain is built from",
+			held:       "CREATE TYPE st AS ENUM ('a','b'); CREATE DOMAIN d AS st; CREATE TABLE t (id int PRIMARY KEY, s d);",
+			want:       "CREATE TYPE st AS ENUM ('a','b','c'); CREATE DOMAIN d AS st; CREATE TABLE t (id int PRIMARY KEY, s d);",
+			after:      []string{"st a,b,c"},
+			rolledBack: []string{"st a,b,c"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := databaseBuiltFrom(c, test.held)
+			held := readStrings(c, target, enumTableQuery)
+			dir := filepath.Join(c.TempDir(), "migrations")
+			c.Assert(os.MkdirAll(dir, 0o750), qt.IsNil)
+
+			runPtahNative(c, "migrations", "generate", "--db-url", target, "--migrations-dir", dir, "--schema-file", writeSchemaSQL(c, test.want), "--name", "enum")
+			runPtahNative(c, "migrations", "up", "--db-url", target, "--migrations-dir", dir, "--allow-destructive")
+			c.Assert(readStrings(c, target, enumValuesQuery), qt.DeepEquals, test.after)
+			runPtahNative(c, "migrations", "down", "--db-url", target, "--migrations-dir", dir, "--target", "0", "--confirm")
+
+			c.Assert(readStrings(c, target, enumValuesQuery), qt.DeepEquals, test.rolledBack)
+			c.Assert(readStrings(c, target, enumTableQuery), qt.DeepEquals, held)
+		})
+	}
+}

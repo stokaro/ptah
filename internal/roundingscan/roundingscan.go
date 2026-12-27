@@ -274,14 +274,14 @@ func (s *typeScanner) brackets() bool {
 	return true
 }
 
-// argument reads a number, a quoted name, or a type of its own.
+// argument reads a number, which may be negative as the scale of
+// numeric(5,-2) is, a quoted name, or a type of its own.
 func (s *typeScanner) argument(depth int) bool {
 	switch {
+	case s.next('-'):
+		return s.digits()
 	case s.at < len(s.text) && isTypeDigit(s.text[s.at]):
-		for s.at < len(s.text) && isTypeDigit(s.text[s.at]) {
-			s.at++
-		}
-		return true
+		return s.digits()
 	case s.next('\''):
 		for s.at < len(s.text) && strings.IndexByte(quotedTypeName, s.text[s.at]) >= 0 {
 			s.at++
@@ -290,6 +290,15 @@ func (s *typeScanner) argument(depth int) bool {
 	default:
 		return s.typ(depth)
 	}
+}
+
+// digits reads one digit or more.
+func (s *typeScanner) digits() bool {
+	start := s.at
+	for s.at < len(s.text) && isTypeDigit(s.text[s.at]) {
+		s.at++
+	}
+	return s.at > start
 }
 
 // quotedTypeName is what a quoted name in a type may hold besides letters and

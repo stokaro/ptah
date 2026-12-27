@@ -441,6 +441,25 @@ type Database struct {
 	// description, so it is never serialized.
 	OutOfScope TableParts `json:"-"`
 
+	// ViewParts holds what the server keeps on each view and materialized view
+	// the read describes beside its definition, options, owner and
+	// privileges, one entry per relation that has any; see [ViewParts].
+	//
+	// A DROP takes all of it, whatever a selection leaves out of this
+	// description, so a filter keeps every entry: a plan that drops a view
+	// and creates it again reads here what it has to put back. It is a fact
+	// about the read, not part of the description, so it is never serialized.
+	ViewParts []ViewParts `json:"-"`
+
+	// CreationPrivileges is what the server's default privileges change on an
+	// object the role that ran the read creates, on an engine that has them:
+	// PostgreSQL's ALTER DEFAULT PRIVILEGES. A plan applied through the same
+	// connection creates objects as that role, so an object it drops and
+	// creates again starts with these privileges, and the plan takes back the
+	// ones the object did not hold. A filter keeps them: the server applies
+	// them whatever a selection leaves out. Never serialized.
+	CreationPrivileges []CreationPrivilege `json:"-"`
+
 	// DatabasePath is the absolute path of the database this read describes,
 	// such as /local, on a target whose statements name some objects by an
 	// absolute path rather than relative to the connection: YDB, whose ALTER
@@ -554,11 +573,147 @@ type TableParts struct {
 	Constraints []Constraint `json:"constraints,omitempty"`
 	Triggers    []Trigger    `json:"triggers,omitempty"`
 	Views       []View       `json:"views,omitempty"`
+	// Grants are the privileges a selector took out of the description on an
+	// object the description keeps. A DROP of the object takes them too.
+	Grants []Grant `json:"grants,omitempty"`
+}
+
+// ViewParts is what a server keeps on one view or materialized view beside
+// its definition, options, owner and privileges, and what a DROP of it takes
+// that a CREATE from the declaration does not bring back.
+type ViewParts struct {
+	// Schema and Name are the relation, spelled as [View.Schema] and
+	// [View.Name] spell it.
+	Schema string `json:"schema,omitempty"`
+	Name   string `json:"name"`
+	// Materialized separates a materialized view from a view.
+	Materialized bool `json:"materialized,omitempty"`
+	// Columns are the columns with a default or a comment of their own, in
+	// the relation's column order.
+	Columns []ViewColumn `json:"columns,omitempty"`
+	// Attached are the objects that exist on the relation: a materialized
+	// view's indexes and extended statistics, and a view's triggers and rules.
+	Attached []ViewAttachment `json:"attached,omitempty"`
+}
+
+// QualifiedName returns the relation's schema-qualified name.
+func (p ViewParts) QualifiedName() string {
+	return QualifyTableName(p.Schema, p.Name)
+}
+
+// Clone returns a copy that shares no slice with p.
+func (p ViewParts) Clone() ViewParts {
+	p.Columns = slices.Clone(p.Columns)
+	for i := range p.Columns {
+		p.Columns[i].DefaultReads = slices.Clone(p.Columns[i].DefaultReads)
+	}
+	p.Attached = slices.Clone(p.Attached)
+	for i := range p.Attached {
+		p.Attached[i].Columns = slices.Clone(p.Attached[i].Columns)
+		p.Attached[i].Reads = slices.Clone(p.Attached[i].Reads)
+	}
+	return p
+}
+
+// ViewPartRead is one object outside the view that a part of the view names,
+// so the part cannot exist without it: a relation or one of its columns that a
+// rule reads or writes, or a routine that a column default calls.
+type ViewPartRead struct {
+	// Schema is the schema of the object, spelled as the relation's is.
+	Schema string `json:"schema,omitempty"`
+	// Name is the relation, or the routine where Routine is set.
+	Name string `json:"name"`
+	// Column is the relation's column, empty where the part names the
+	// relation as a whole.
+	Column string `json:"column,omitempty"`
+	// Routine reports that Name is a routine, and Arguments is then its
+	// argument list as the catalog identifies the overload by it.
+	Routine   bool   `json:"routine,omitempty"`
+	Arguments string `json:"arguments,omitempty"`
+}
+
+// QualifiedName returns the object's schema-qualified name.
+func (r ViewPartRead) QualifiedName() string {
+	return QualifyTableName(r.Schema, r.Name)
+}
+
+// ViewColumn is a view's column with settings of its own.
+type ViewColumn struct {
+	Name string `json:"name"`
+	// Default is the expression an INSERT through the view stores where it
+	// names no value, as ALTER VIEW ... ALTER COLUMN ... SET DEFAULT set it.
+	// Empty means the column has none.
+	Default string `json:"default,omitempty"`
+	// DefaultReads are the objects Default names, on a server that records
+	// them.
+	DefaultReads []ViewPartRead `json:"default_reads,omitempty"`
+	// Type is the column's type as the server prints it.
+	Type string `json:"type,omitempty"`
+	// Comment is the column's comment. Empty means it has none.
+	Comment string `json:"comment,omitempty"`
+}
+
+// ViewAttachmentKind is a kind of object that exists on a view or a
+// materialized view, spelled as COMMENT ON spells it.
+type ViewAttachmentKind string
+
+// The kinds of object [ViewParts.Attached] holds.
+const (
+	ViewIndex      ViewAttachmentKind = "INDEX"
+	ViewTrigger    ViewAttachmentKind = "TRIGGER"
+	ViewRule       ViewAttachmentKind = "RULE"
+	ViewStatistics ViewAttachmentKind = "STATISTICS"
+)
+
+// ViewAttachment is one object on a view or a materialized view.
+type ViewAttachment struct {
+	Kind ViewAttachmentKind `json:"kind"`
+	// Schema is the schema of the object itself, which only extended
+	// statistics have apart from the relation's, spelled as the relation's is.
+	Schema string `json:"schema,omitempty"`
+	Name   string `json:"name"`
+	// Columns are the relation's columns the object names: an index's key
+	// columns and the ones its expressions and its predicate read, the ones
+	// extended statistics are kept on, and the ones a rule reads through NEW
+	// or OLD. A server that records no dependencies gives an index's plain key
+	// columns alone.
+	Columns []string `json:"columns,omitempty"`
+	// Reads are the other objects the object names, on a server that records
+	// them: the relations a rule reads and writes, and their columns.
+	Reads []ViewPartRead `json:"reads,omitempty"`
+	// Statement creates the object as it stands, as the server prints it.
+	Statement string `json:"statement"`
+	// Comment is the object's comment. Empty means it has none.
+	Comment string `json:"comment,omitempty"`
+}
+
+// CreationPrivilege is one privilege the server's default privileges add to
+// an object the connected role creates, or take from what such an object
+// holds by default.
+type CreationPrivilege struct {
+	// Schema limits it to objects of one schema, named as the server names it
+	// whichever schema the connection resolves names in. Empty means every
+	// schema.
+	Schema string `json:"schema,omitempty"`
+	// ObjectType is the kind of object, as a grant names its target: TABLE,
+	// which covers a view and a materialized view, SEQUENCE, FUNCTION, which
+	// covers a procedure, TYPE or SCHEMA.
+	ObjectType string `json:"object_type"`
+	// Role is the grantee, PUBLIC for every role.
+	Role string `json:"role"`
+	// Privilege is one privilege, such as SELECT.
+	Privilege string `json:"privilege"`
+	// WithOption reports WITH GRANT OPTION.
+	WithOption bool `json:"with_option,omitempty"`
+	// Withheld marks a privilege the new object would hold by default and
+	// does not, such as PUBLIC's EXECUTE on a routine.
+	Withheld bool `json:"withheld,omitempty"`
 }
 
 // IsEmpty reports whether p holds no part.
 func (p TableParts) IsEmpty() bool {
-	return len(p.Tables) == 0 && len(p.Indexes) == 0 && len(p.Constraints) == 0 && len(p.Triggers) == 0 && len(p.Views) == 0
+	return len(p.Tables) == 0 && len(p.Indexes) == 0 && len(p.Constraints) == 0 && len(p.Triggers) == 0 && len(p.Views) == 0 &&
+		len(p.Grants) == 0
 }
 
 // VirtualTable identifies one SQLite virtual table and the module that owns
@@ -1094,6 +1249,9 @@ type Enum struct {
 	Values []string `json:"values"`
 	// Comment is the type's own comment, as obj_description reports it.
 	Comment string `json:"comment,omitempty"`
+	// RebuildMayChangeAccess reports that creating this enum again could
+	// change its owner or the privileges on it.
+	RebuildMayChangeAccess bool `json:"rebuild_may_change_access,omitempty"`
 }
 
 // QualifiedName returns schema.name when Schema is set, or Name otherwise.
@@ -1115,8 +1273,30 @@ type IndexPart struct {
 	//
 	// A parameterised class is carried even when it is the type's default,
 	// because the class name is the only place its parameters can hang.
+	//
+	// A class in a schema the connection's search path does not reach is
+	// written with that schema, `extensions.gin_trgm_ops`: the bare name names
+	// no class there.
 	Operator string `json:"operator,omitempty"`
-	Desc     bool   `json:"desc,omitempty"`
+	// Collation is the collation this key orders by, where it is not the
+	// default of the database: the name as the catalog holds it, such as C,
+	// or the schema and the name, each in double quotes, for one outside
+	// pg_catalog. Read from pg_index.indcollation on PostgreSQL and YugabyteDB.
+	Collation string `json:"collation,omitempty"`
+	// CollationImplied reports that Collation is the one of the key's column
+	// or expression, which the key takes without naming it. A key under the
+	// default collation of the database reports neither.
+	CollationImplied bool `json:"collation_implied,omitempty"`
+	Desc             bool `json:"desc,omitempty"`
+	// Sharding is how YugabyteDB splits the index by this key:
+	// [IndexShardingHash] or [IndexShardingRange]. A hash key serves an
+	// equality and no range or order. Empty on every other engine.
+	Sharding string `json:"sharding,omitempty"`
+	// ShardingImplied reports that the server gives the key this sharding
+	// where a declaration states none: a hash on the first key, unless the
+	// table is colocated or the server's default says otherwise, and a range on
+	// the others.
+	ShardingImplied bool `json:"sharding_implied,omitempty"`
 	// NullsOrder is an explicit NULLS ordering for this key: "FIRST", "LAST",
 	// or empty when the key uses the direction's default. PostgreSQL defaults
 	// to NULLS LAST for ASC and NULLS FIRST for DESC, so only the deviating
@@ -1130,6 +1310,12 @@ type IndexPart struct {
 	// that cannot be applied (stokaro/ptah#2112).
 	Prefix string `json:"prefix,omitempty"`
 }
+
+// The values of IndexPart.Sharding.
+const (
+	IndexShardingHash  = "HASH"
+	IndexShardingRange = "RANGE"
+)
 
 // Index NULLS ordering spellings for IndexPart.NullsOrder.
 const (
@@ -1211,12 +1397,10 @@ type Index struct {
 	// StorageParams carries the index's WITH (...) storage parameters, keyed by
 	// parameter name with the value as the server spells it.
 	//
-	// A reader records only the parameters the rest of the model can carry back
-	// out again. A parameter recorded here but dropped by one of the surfaces
-	// the model passes through would make every such index differ from its own
-	// inspected document forever, and the rebuild that difference plans would
-	// drop the parameter it was meant to protect. See #1242 and
-	// docs/conformance.md for the ones a PostgreSQL reader deliberately omits.
+	// A PostgreSQL reader records every parameter the server holds. A document
+	// that has no place for one leaves it out and says so
+	// ([ptah.run/core/schemamodel.IndexUnstated]), so a comparison does not
+	// take the silence for a request to drop the parameter.
 	StorageParams map[string]string `json:"storage_params,omitempty"`
 
 	// Requires names the objects this index cannot be built without, under a
@@ -1272,6 +1456,15 @@ type Index struct {
 	// Only readers that can ask the catalog (pg_inherits over index
 	// relations) set this; everything else leaves it false.
 	PartitionAttached bool `json:"partition_attached,omitempty"`
+
+	// Invalid reports an index the server keeps and does not use:
+	// pg_index.indisvalid false, which a CREATE INDEX CONCURRENTLY leaves behind
+	// when it fails and sets while it runs. Queries pass over such an index, and
+	// a unique one may accept duplicates, so a comparison plans a declared one
+	// for a rebuild. The index of a partitioned table is not reported here: the
+	// server keeps it invalid until every partition has a copy attached, which
+	// is no failed build.
+	Invalid bool `json:"invalid,omitempty"`
 
 	// HashShardBuckets is the bucket count of a CockroachDB index built USING
 	// HASH, and 0 for every other index. See [Constraint.HashShardBuckets] for
@@ -1804,11 +1997,22 @@ type Function struct {
 	// ([capability.RoutineReplacementResetsDefiner]), recreating a routine of
 	// another definer silently changes the principal its body runs as, which
 	// the comparison refuses with [Database.CurrentAccount].
-	Definer    string `json:"-"`
-	Returns    string `json:"returns"`    // Return type (e.g., "VOID", "TEXT")
-	Language   string `json:"language"`   // Function language (e.g., "plpgsql", "sql")
-	Security   string `json:"security"`   // Security context (e.g., "DEFINER", "INVOKER")
-	Volatility string `json:"volatility"` // Function volatility (e.g., "STABLE", "IMMUTABLE", "VOLATILE")
+	Definer string `json:"-"`
+	// Owner is the role that owns the routine, where a reader records it:
+	// PostgreSQL's pg_proc.proowner, whose rights a SECURITY DEFINER body runs
+	// with. Empty where the reader records none. It is a reader-only execution
+	// fact and no declaration: a plan that drops the routine and creates it
+	// again gives it back to this role, because the CREATE gives it to the
+	// role that runs the plan.
+	Owner string `json:"-"`
+	// OwnerWithheld reports that the server would refuse to give the routine
+	// back to Owner through the connection that read it: the connection may
+	// not SET ROLE to Owner, or Owner holds no CREATE privilege on the schema.
+	OwnerWithheld bool   `json:"-"`
+	Returns       string `json:"returns"`    // Return type (e.g., "VOID", "TEXT")
+	Language      string `json:"language"`   // Function language (e.g., "plpgsql", "sql")
+	Security      string `json:"security"`   // Security context (e.g., "DEFINER", "INVOKER")
+	Volatility    string `json:"volatility"` // Function volatility (e.g., "STABLE", "IMMUTABLE", "VOLATILE")
 	// DataAccess is the SQL data access the routine states where its
 	// volatility does not imply it: NO SQL, CONTAINS SQL, READS SQL DATA or
 	// MODIFIES SQL DATA. Only the MySQL family reader sets it; empty means the
@@ -1997,11 +2201,11 @@ type Trigger struct {
 	// enabled trigger, and every reader that reads no status reports it.
 	Disabled bool `json:"disabled,omitempty"`
 
-	// Definition is the statement that created the trigger, as the server
-	// stores it, on an engine that keeps one: SQLite's sqlite_schema.sql. A
-	// plan that has to create the trigger again exactly as it stands, because
-	// it is out of scope, runs it. Empty from a reader that does not keep one.
-	// It is a reader-only fact and never serialized.
+	// Definition is the statement that creates the trigger, as the server
+	// stores it or prints it back: SQLite's sqlite_schema.sql and PostgreSQL's
+	// pg_get_triggerdef. A plan that has to create the trigger again exactly as
+	// it stands, because it is out of scope, runs it. Empty from a reader that
+	// does not keep one. It is a reader-only fact and never serialized.
 	Definition string `json:"-"`
 
 	// ExecuteFunction is the name of the function the trigger runs, as the

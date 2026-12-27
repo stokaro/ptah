@@ -142,7 +142,7 @@ func TestGenerateSchemaDiffSQLStatementsWithOptions_AnEnumRebuildMakesNoGuardNec
 
 			got := stylePlan(c, change.declared, change.held, opts)
 
-			c.Assert(drops(got), qt.DeepEquals, append([]string{`DROP TYPE "status__ptah_old"`}, tt.want...), qt.Commentf("%q", got))
+			c.Assert(drops(got), qt.DeepEquals, append(tt.want, `DROP TYPE "status__ptah_old"`), qt.Commentf("%q", got))
 		})
 	}
 }
@@ -152,7 +152,11 @@ func TestGenerateSchemaDiffSQLStatementsWithOptions_AnEnumRebuildMakesNoGuardNec
 // ahead of them.
 func enumRebuildDiff() *difftypes.SchemaDiff {
 	return &difftypes.SchemaDiff{
-		EnumsModified:     []difftypes.EnumDiff{{EnumName: "status", ValuesRemoved: []string{"b"}, Usages: []difftypes.EnumColumnUsage{{Table: "t", Column: "s"}}}},
+		EnumsModified: []difftypes.EnumDiff{{EnumName: "status", ValuesRemoved: []string{"b"},
+			Conversions: []difftypes.TableDiff{{TableName: "t", ColumnsModified: []difftypes.ColumnDiff{{
+				ColumnName: "s", Desired: schemamodel.Field{Name: "s", Type: "status", Nullable: true},
+				PreviousType: "status", Changes: map[string]string{"type": "status -> status"},
+			}}}}}},
 		DeclaredUserTypes: difftypes.UserTypeVocabulary{Enums: []schemamodel.Enum{{Name: "status", Values: []string{"a"}}}},
 		IndexesRemoved:    []difftypes.IndexRef{{Name: "i", TableName: "t"}},
 		TablesRemoved:     difftypes.TableRemovals{{Name: "archive"}},
@@ -180,7 +184,7 @@ func TestGenerateSchemaDiffSQLStatementsWithOptions_AnEnumRebuildMakesNoGuardNec
 				planext.Options{Capabilities: capability.ForDialect(test.dialect), Statements: planext.StatementStyleExact})
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(drops(got), qt.DeepEquals, []string{`DROP TYPE "status__ptah_old"`, "DROP INDEX " + test.index, `DROP TABLE "archive"`}, qt.Commentf("%q", got))
+			c.Assert(drops(got), qt.DeepEquals, []string{"DROP INDEX " + test.index, `DROP TABLE "archive"`, `DROP TYPE "status__ptah_old"`}, qt.Commentf("%q", got))
 		})
 	}
 }

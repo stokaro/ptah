@@ -118,13 +118,13 @@ func (r Result) Diagnostic(file string) string {
 // one.
 func Analyze(dialect string, caps capability.Capabilities, statements []Statement) Result {
 	findings := make([]Finding, 0)
-	created := make(map[string]bool)
+	var created []typeName
 	pending := make(map[string]string)
 	for _, statement := range statements {
 		words := tokenize(dialect, statement.SQL)
 		sourceWords := tokenizeSource(dialect, statement.SQL)
-		if typeName := createdType(words); typeName != "" {
-			created[typeName] = true
+		if name, ok := createdType(words, sourceWords); ok {
+			created = append(created, name)
 		}
 		if concurrentIndex(words) && concurrentIndexesAllowed(caps) {
 			findings = append(findings, concurrentIndexFinding(statement))

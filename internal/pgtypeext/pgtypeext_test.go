@@ -8,54 +8,35 @@ import (
 	"ptah.run/internal/pgtypeext"
 )
 
-// TestBaseTypeName_ReducesADeclarationToTheNameACatalogUses pins the reduction
-// the lookup depends on.
-func TestBaseTypeName_ReducesADeclarationToTheNameACatalogUses(t *testing.T) {
-	tests := []struct {
-		name     string
-		declared string
-		want     string
-	}{
-		{name: "a modifier", declared: "vector(384)", want: "vector"},
-		{name: "spacing inside the modifier", declared: "vector( 384 )", want: "vector"},
-		{name: "surrounding spacing", declared: "  vector  ", want: "vector"},
-		{name: "upper case", declared: "VECTOR(384)", want: "vector"},
-		{name: "an array", declared: "vector(384)[]", want: "vector"},
-		{name: "a bare array", declared: "hstore[]", want: "hstore"},
-		{name: "no modifier at all", declared: "citext", want: "citext"},
-		// Not reduced: a longer name is a different type, and trimming toward a
-		// known one would make an unrelated extension undroppable.
-		{name: "a longer name", declared: "vector_id", want: "vector_id"},
-		{name: "a prefixed name", declared: "myvector", want: "myvector"},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			c.Assert(pgtypeext.BaseTypeName(test.declared), qt.Equals, test.want)
-		})
-	}
-}
-
 // TestExtensionFor_AnswersForADeclaredColumnType is the lookup itself.
 func TestExtensionFor_AnswersForADeclaredColumnType(t *testing.T) {
 	tests := []struct {
-		name     string
-		declared string
-		want     string
+		name       string
+		declared   string
+		want       string
+		wantSchema string
 	}{
 		{name: "a vector column", declared: "vector(384)", want: "vector"},
+		{name: "spacing around the modifier", declared: "  vector( 384 ) ", want: "vector"},
 		{name: "half precision", declared: "halfvec(384)", want: "vector"},
 		{name: "sparse", declared: "sparsevec(384)", want: "vector"},
 		{name: "a key-value column", declared: "HSTORE", want: "hstore"},
+		{name: "a schema", declared: "extensions.citext", want: "citext", wantSchema: "extensions"},
+		{name: "a schema and a modifier", declared: "public.vector(384)", want: "vector", wantSchema: "public"},
+		{name: "quotes", declared: `"citext"`, want: "citext"},
+		{name: "a quoted schema", declared: `"My Ext"."citext"[]`, want: "citext", wantSchema: "My Ext"},
+		{name: "an array", declared: "vector(384)[]", want: "vector"},
+		{name: "an array with a bound", declared: "citext[3]", want: "citext"},
+		{name: "an array of two dimensions", declared: "citext[][]", want: "citext"},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			extension, found := pgtypeext.ExtensionFor(test.declared)
+			extension, schema, found := pgtypeext.ExtensionFor(test.declared)
 			c.Assert(found, qt.IsTrue)
 			c.Assert(extension, qt.Equals, test.want)
+			c.Assert(schema, qt.Equals, test.wantSchema)
 		})
 	}
 }
@@ -74,12 +55,14 @@ func TestExtensionFor_ACoreTypeNamesNoExtension(t *testing.T) {
 		{name: "a number", declared: "BIGINT"},
 		{name: "a longer name", declared: "vector_id"},
 		{name: "a prefixed name", declared: "myvector"},
+		{name: "a quoted name in another letter case", declared: `"Citext"`},
+		{name: "text that is no type name", declared: "citext; DROP TABLE t"},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			extension, found := pgtypeext.ExtensionFor(test.declared)
+			extension, _, found := pgtypeext.ExtensionFor(test.declared)
 			c.Assert(found, qt.IsFalse)
 			c.Assert(extension, qt.Equals, "")
 		})
@@ -97,7 +80,9 @@ func TestTypes_EveryEntryIsInTheFormTheLookupProduces(t *testing.T) {
 
 	c.Assert(claimed, qt.Not(qt.HasLen), 0)
 	for typeName, extension := range claimed {
-		c.Assert(typeName, qt.Equals, pgtypeext.BaseTypeName(typeName))
+		answered, _, found := pgtypeext.ExtensionFor(typeName)
+		c.Assert(found, qt.IsTrue)
+		c.Assert(answered, qt.Equals, extension)
 		c.Assert(extension, qt.Not(qt.Equals), "")
 	}
 }

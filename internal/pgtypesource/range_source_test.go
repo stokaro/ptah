@@ -104,7 +104,7 @@ COMMENT ON TYPE "App"."Span" IS 'it''s a range';`, schema: "App", typeName: "Spa
 
 func TestRangeSQLRefusesUnknownAndDuplicateOptions(t *testing.T) {
 	for _, test := range []struct{ name, text, want string }{
-		{name: "unknown", text: `CREATE TYPE span AS RANGE (SUBTYPE = numeric, MULTIRANGE_TYPE_NAME = spans);`, want: `.*unsupported range option "multirange_type_name".*`},
+		{name: "unknown", text: `CREATE TYPE span AS RANGE (SUBTYPE = numeric, MULTIRANGE = spans);`, want: `.*unsupported range option "multirange".*`},
 		{name: "duplicate", text: `CREATE TYPE span AS RANGE (SUBTYPE = numeric, SUBTYPE = int4);`, want: `.*range option "subtype" is declared more than once.*`},
 		{name: "missing subtype", text: `CREATE TYPE span AS RANGE (SUBTYPE_DIFF = numeric_sub);`, want: `.*range type requires a subtype.*`},
 		{name: "empty option", text: `CREATE TYPE span AS RANGE (SUBTYPE = );`, want: `.*expected a value for range option "subtype".*`},

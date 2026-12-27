@@ -45,14 +45,14 @@ func TestNormalizeObjects_PreparesTheStatementThatCarriesTheClauses(t *testing.T
 		policies = append(policies, statement)
 		return driver.RowsAffected(0), nil
 	})
-	declared := &pgpolicy.DesiredPolicy{Using: new("owner_name = current_user"), WithCheck: new("owner_name <> ''")}
+	declared := &pgpolicy.DesiredPolicy{Using: new("owner_name = current_user -- own rows"), WithCheck: new("owner_name <> ''")}
 
 	_, _ = policyprobe.Service{}.NormalizeObjects(t.Context(), escapingRequest(scriptedSession{db: db.SQL}, declared))
 
 	created := policyStatements(policies)
 	c.Assert(created, qt.HasLen, 1)
-	c.Assert(created[0], qt.Contains, "USING (owner_name = current_user\n)")
-	c.Assert(created[0], qt.Contains, "WITH CHECK (owner_name <> ''\n)")
+	c.Assert(created[0], qt.Contains, "USING (owner_name = current_user -- own rows\n)")
+	c.Assert(created[0], qt.Contains, "WITH CHECK (owner_name <> '')")
 	c.Assert(policyStatements(db.Prepared()), qt.DeepEquals, created)
 }
 

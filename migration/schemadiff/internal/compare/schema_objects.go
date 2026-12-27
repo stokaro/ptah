@@ -20,7 +20,7 @@ import (
 	"ptah.run/internal/mysqlviewsecurity"
 	"ptah.run/internal/normalize"
 	"ptah.run/internal/oracleroutine"
-	"ptah.run/internal/pgtypealias"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/routinebody"
 	"ptah.run/internal/routinesetting"
@@ -456,7 +456,7 @@ func canonicalizePostgresRoutineType(typeName string) string {
 		base = strings.TrimSpace(strings.TrimSuffix(base, "[]"))
 		suffix.WriteString("[]")
 	}
-	if canonical, ok := pgtypealias.Alias(base); ok {
+	if canonical, ok := pgtypename.FormatName(base); ok {
 		base = canonical
 	}
 	return base + suffix.String()

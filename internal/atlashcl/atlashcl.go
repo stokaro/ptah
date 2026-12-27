@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/constraintkind"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/pgindexstorage"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/temporalkeys"
@@ -1114,7 +1115,7 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 	if err := p.rejectUnsupportedIndexAttrs(block); err != nil {
 		return schemamodel.Index{}, err
 	}
-	storageParams, err := p.parseIndexStorageParams(block)
+	storageParams, unstated, err := p.parseIndexStorage(block)
 	if err != nil {
 		return schemamodel.Index{}, err
 	}
@@ -1155,9 +1156,25 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 		Comment:        p.optionalString(block.Body.Attributes["comment"]),
 		IncludeColumns: include,
 		StorageParams:  storageParams,
+		Unstated:       unstated,
 		Overrides:      atlasProperties(overrides, indexProperties, map[string]string{"parser": parserName}),
 		TableName:      tableName,
 	}, nil
+}
+
+// parseIndexStorage reads the storage parameters of an index block, and names
+// the clauses the block has no attribute for. Where
+// PTAH_POSTGRES_INDEX_STORAGE_PARAMS is on, a document states every storage
+// parameter in storage_params, and one it leaves out is one the index has not.
+func (p *parser) parseIndexStorage(block *hclsyntax.Block) (map[string]string, schemamodel.IndexUnstated, error) {
+	unstated := schemamodel.UnstatedIndexClauses()
+	params, err := p.parseIndexStorageParams(block)
+	if err != nil {
+		return nil, unstated, err
+	}
+	carriesStorage, err := pgindexstorage.CarryAll()
+	unstated.StorageParams = !carriesStorage
+	return params, unstated, err
 }
 
 func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Block) (schemamodel.Constraint, error) {
@@ -1219,6 +1236,10 @@ func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Bloc
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
+	deferrable, initially, err := p.parseDeferral(block, "constraint")
+	if err != nil {
+		return schemamodel.Constraint{}, err
+	}
 	constraint := schemamodel.Constraint{
 		StructName:      table.StructName,
 		Name:            block.Labels[0],
@@ -1237,6 +1258,8 @@ func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Bloc
 		WithoutOverlaps: withoutOverlaps,
 		Period:          period,
 		Disabled:        disabled,
+		Deferrable:      deferrable,
+		Initially:       initially,
 	}
 	if err := temporalkeys.CheckConstraint(constraint); err != nil {
 		return schemamodel.Constraint{}, p.blockError(block, "%v", err)
@@ -1418,20 +1441,10 @@ func (p *parser) parseIndexStorageParams(block *hclsyntax.Block) (map[string]str
 	// `storage_params` is Ptah's own attribute, for the parameters an
 	// Atlas-compatible document has no slot for. Reading it needs the same
 	// switch that writes it, and the document is REFUSED rather than read
-	// without one.
-	//
-	// Reading it unconditionally was the first attempt and it is worse than it
-	// looks: the reader does not record these parameters with the switch off,
-	// so the desired model would carry `m` and `fillfactor` while the live one
-	// did not, the comparator would see two different maps, and every such
-	// index would be dropped and recreated on every apply -- forever, and
-	// immediately after a successful rebuild. Measured on PostgreSQL 17 with
-	// pgvector 0.8.6: three indexes, three DROP/CREATE pairs, on a database
-	// that had just been applied to.
-	//
-	// Failing closed with the variable named is the honest answer: the document
-	// says something Ptah is configured not to carry, and silently carrying
-	// half of it is what produces the loop (stokaro/ptah#2183).
+	// without one: with the switch off a document's silence about a parameter
+	// leaves a live one alone ([schemamodel.IndexUnstated]), so a parameter
+	// taken out of storage_params would stay on the server without a word
+	// (stokaro/ptah#2183).
 	if attr := block.Body.Attributes["storage_params"]; attr != nil {
 		carryEverything, err := pgindexstorage.CarryAll()
 		if err != nil {
@@ -1439,8 +1452,8 @@ func (p *parser) parseIndexStorageParams(block *hclsyntax.Block) (map[string]str
 		}
 		if !carryEverything {
 			return nil, p.blockError(block,
-				"index sets storage_params, which needs %s=true; without it the parameters would be "+
-					"declared and not read back, and the index would be dropped and recreated on every apply",
+				"index sets storage_params, which needs %s=true; without it a document states no storage "+
+					"parameter but page_per_range, and one taken out of storage_params would stay on the index",
 				pgindexstorage.EnvVar)
 		}
 		extra, err := p.indexStorageParamsMap(block, attr)
@@ -1792,7 +1805,7 @@ func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error)
 	if err := p.rejectUnsupportedForeignKeyAttrs(block); err != nil {
 		return foreignKeySpec{}, err
 	}
-	deferrable, initially, err := p.parseForeignKeyDeferral(block)
+	deferrable, initially, err := p.parseDeferral(block, "foreign_key")
 	if err != nil {
 		return foreignKeySpec{}, err
 	}
@@ -1864,28 +1877,31 @@ func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error)
 	return spec, nil
 }
 
-// parseForeignKeyDeferral reads the two attributes that decide when a foreign
-// key is checked.
+// parseDeferral reads the two attributes that decide when a foreign_key or a
+// constraint block's constraint is checked. kind is the block, as an error
+// names it.
 //
-// `initially` implies `deferrable`, because INITIALLY DEFERRED on a constraint
-// that is not deferrable is not a thing an engine accepts, and a file writing
-// only the timing plainly means the check to be deferrable. The reverse is not
-// implied: `deferrable = true` alone is legal and means the check CAN be
-// deferred while still running immediately by default.
-func (p *parser) parseForeignKeyDeferral(block *hclsyntax.Block) (deferrable bool, initially string, err error) {
-	deferrable, err = p.boolAttr(block, "deferrable", "foreign_key", false)
-	if err != nil {
-		return false, "", err
-	}
+// A timing alone implies deferrable. An explicit false allows only immediate
+// checks. Omit that timing from the model because the renderer takes any
+// timing on a foreign key to mean DEFERRABLE.
+func (p *parser) parseDeferral(block *hclsyntax.Block, kind string) (deferrable bool, initially string, err error) {
 	initially = strings.ToLower(strings.TrimSpace(p.optionalString(block.Body.Attributes["initially"])))
 	switch initially {
 	case "", "deferred", "immediate":
 	default:
 		return false, "", p.blockError(block,
-			"foreign_key %q initially %q is neither deferred nor immediate", block.Labels[0], initially)
+			"%s %q initially %q is neither deferred nor immediate", kind, block.Labels[0], initially)
 	}
-	if initially != "" {
-		deferrable = true
+	deferrable, err = p.boolAttr(block, "deferrable", kind, initially != "")
+	if err != nil {
+		return false, "", err
+	}
+	if !deferrable {
+		if initially == "deferred" {
+			return false, "", p.blockError(block,
+				"%s %q cannot be initially deferred with deferrable = false", kind, block.Labels[0])
+		}
+		return false, "", nil
 	}
 	return deferrable, initially, nil
 }
@@ -2284,6 +2300,8 @@ func (p *parser) rejectUnsupportedConstraintAttrs(block *hclsyntax.Block) error 
 		"on_update":        true,
 		"comment":          true,
 		"disabled":         true,
+		"deferrable":       true,
+		"initially":        true,
 	}, "constraint")
 }
 
@@ -2506,7 +2524,7 @@ func (p *parser) typeAttrString(attr *hclsyntax.Attribute) string {
 	if attr == nil {
 		return ""
 	}
-	if name, ok := p.typeReferenceName(p.rawExpr(attr)); ok {
+	if name, ok := p.typeReferenceName(attr.Expr); ok {
 		return name
 	}
 	return p.exprString(attr)
@@ -2738,29 +2756,47 @@ func (p *parser) declaresType(block string) bool {
 	}) || p.owners.DeclaresType(block)
 }
 
-// typeReferenceName resolves the raw text of a type position that names a
+// typeReferenceName resolves an expression of a type position that names a
 // type as `<block>.<label>` or `<block>.<schema>.<label>`, where block
-// declares types, to the type's name, after its schema where it has one. A
-// label that is no identifier stands as an index, `<block>["<label>"]`, which
-// is how this package's renderer writes it. It reports false for any other
-// text, which is then read as the type it spells. Every type position reads a
-// reference through it: a column's `type`, the type attributes of this
-// package's own blocks, and an owner's [hclext.TypeName] attribute.
+// declares types, to the type's name in SQL: after its schema where the
+// reference has one, and quoted where the label needs it, as "Role" does. A
+// label that is no HCL identifier is an index, as in `enum["My Enum"]`. It
+// reports false for any other expression, which is then read as the type it
+// spells. Every type position reads a reference through it: a column's `type`,
+// the type attributes of this package's own blocks, and an owner's
+// [hclext.TypeName] attribute.
 //
-// The name is taken from the text rather than looked up among the declared
-// objects so that resolution does not depend on block order, nor on the file
-// of a schema directory that declares the type, since each file is read on
-// its own. A name no block declares is left to the engine, which reports an
-// unknown type against the name the document wrote. A schema is the label of
-// its block, and the type is in the schema the block names.
-func (p *parser) typeReferenceName(raw string) (string, bool) {
-	block, _, _ := strings.Cut(raw, ".")
-	block, _, _ = strings.Cut(block, "[")
-	block = strings.TrimSpace(block)
-	if !p.declaresType(block) {
+// The name is taken from the expression rather than looked up among the
+// declared objects so that resolution does not depend on block order, nor on
+// the file of a schema directory that declares the type, since each file is
+// read on its own. A name no block declares is left to the engine, which
+// reports an unknown type against the name the document wrote. A schema is the
+// label of its block, and the type is in the schema the block names.
+func (p *parser) typeReferenceName(expr hclsyntax.Expression) (string, bool) {
+	traversal, diags := hcl.AbsTraversalForExpr(expr)
+	if diags.HasErrors() || len(traversal) < 2 || len(traversal) > 3 || !p.declaresType(traversal.RootName()) {
 		return "", false
 	}
-	return p.traversalObjectRefName(raw, block)
+	parts := []string{""}
+	for _, step := range traversal[1:] {
+		part, ok := traversalPart(step)
+		if !ok {
+			return "", false
+		}
+		parts = append(parts, part)
+	}
+	ref := pgtypename.Ref{Schema: parts[len(parts)-2], Name: parts[len(parts)-1]}
+	if ref.Schema != "" {
+		ref.Schema = p.schemaOf(ref.Schema)
+	} else if traversal.RootName() == "enum" {
+		// PostgreSQL resolves even "money" to pg_catalog.money. Only the
+		// enum's schema distinguishes enum.money from that built-in type.
+		ref.Schema = p.enumSchema(ref.Name)
+	}
+	if ref.Schema == "" && pgtypename.BuiltIn(ref.String()) {
+		return ref.QuotedString(), true
+	}
+	return ref.String(), true
 }
 
 // columnTypeName returns the column's type and whether it was written with
@@ -2773,8 +2809,7 @@ func (p *parser) typeReferenceName(raw string) (string, bool) {
 // refuses the bare identifier Ptah would otherwise write back
 // ("Unknown column.type; There is no type named \"USER_DEFINED\"").
 func (p *parser) columnTypeName(block *hclsyntax.Block, attr *hclsyntax.Attribute) (string, bool, error) {
-	rawType := p.rawExpr(attr)
-	if typeName, ok := p.typeReferenceName(rawType); ok {
+	if typeName, ok := p.typeReferenceName(attr.Expr); ok {
 		return typeName, false, nil
 	}
 	_, rawSQL := p.sqlRawExprValue(attr.Expr)

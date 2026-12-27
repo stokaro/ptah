@@ -626,7 +626,7 @@ func TestEnumValues_HappyPath(t *testing.T) {
 			},
 			expected: difftypes.EnumDiff{
 				EnumName:      "status_enum",
-				ValuesAdded:   []string{"archived", "pending"},
+				ValuesAdded:   []string{"pending", "archived"},
 				ValuesRemoved: nil,
 			},
 		},
@@ -658,9 +658,33 @@ func TestEnumValues_HappyPath(t *testing.T) {
 			},
 			expected: difftypes.EnumDiff{
 				EnumName:      "priority_enum",
-				ValuesAdded:   []string{"critical", "high"},
+				ValuesAdded:   []string{"high", "critical"},
 				ValuesRemoved: []string{"urgent"},
 			},
+		},
+		{
+			name:     "a value added ahead of the ones held",
+			genEnum:  schemamodel.Enum{Name: "sev", Values: []string{"debug", "info", "warning", "error"}},
+			dbEnum:   catalog.Enum{Name: "sev", Values: []string{"info", "error"}},
+			expected: difftypes.EnumDiff{EnumName: "sev", ValuesAdded: []string{"debug", "warning"}},
+		},
+		{
+			name:     "values in another order",
+			genEnum:  schemamodel.Enum{Name: "level", Values: []string{"high", "medium", "low"}},
+			dbEnum:   catalog.Enum{Name: "level", Values: []string{"low", "medium", "high"}},
+			expected: difftypes.EnumDiff{EnumName: "level", Reordered: true},
+		},
+		{
+			name:     "the order of the values both hold beside a removed one",
+			genEnum:  schemamodel.Enum{Name: "level", Values: []string{"low", "high"}},
+			dbEnum:   catalog.Enum{Name: "level", Values: []string{"low", "medium", "high"}},
+			expected: difftypes.EnumDiff{EnumName: "level", ValuesRemoved: []string{"medium"}},
+		},
+		{
+			name:     "the same values in the same order",
+			genEnum:  schemamodel.Enum{Name: "level", Values: []string{"low", "high"}},
+			dbEnum:   catalog.Enum{Name: "level", Values: []string{"low", "high"}},
+			expected: difftypes.EnumDiff{EnumName: "level"},
 		},
 	}
 
@@ -673,6 +697,7 @@ func TestEnumValues_HappyPath(t *testing.T) {
 			c.Assert(result.EnumName, qt.Equals, tt.expected.EnumName)
 			c.Assert(result.ValuesAdded, qt.DeepEquals, tt.expected.ValuesAdded)
 			c.Assert(result.ValuesRemoved, qt.DeepEquals, tt.expected.ValuesRemoved)
+			c.Assert(result.Reordered, qt.Equals, tt.expected.Reordered)
 		})
 	}
 }

@@ -37,8 +37,8 @@ func exclusionIndexCatalog() dbtest.QueryHandler {
 	return func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
 		if strings.Contains(query, "FROM pg_index ix") {
 			return dbtest.QueryResult{
-				Columns: []string{"schema", "table", "name", "definition", "keys", "attnums", "opclasses", "options", "hidden", "include", "method", "storage", "requires", "comment", "predicate", "primary", "unique", "attached"},
-				Rows:    [][]driver.Value{{args[0].Value, "slots", "slots_index", "CREATE INDEX slots_index ON slots USING btree (r)", `["r"]`, `[1]`, `[]`, `[0]`, `[]`, `[]`, "btree", `[]`, `[]`, "Index metadata", "", false, false, false}},
+				Columns: []string{"schema", "table", "name", "definition", "keys", "attnums", "opclasses", "options", "hidden", "collations", "include", "method", "storage", "requires", "comment", "predicate", "primary", "unique", "invalid", "attached", "hashes"},
+				Rows:    [][]driver.Value{{args[0].Value, "slots", "slots_index", "CREATE INDEX slots_index ON slots USING btree (r)", `["r"]`, `[1]`, `[]`, `[0]`, `[]`, `[]`, `[]`, "btree", `[]`, `[]`, "Index metadata", "", false, false, false, false, false}},
 			}, nil
 		}
 		result, err := base(query, args)

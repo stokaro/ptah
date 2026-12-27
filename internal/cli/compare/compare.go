@@ -37,6 +37,7 @@ import (
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devreach"
 	"ptah.run/internal/genexprprobe"
+	"ptah.run/internal/invalidindex"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/providerurl"
@@ -639,4 +640,5 @@ func reportSkipped(errOut io.Writer, diff *difftypes.SchemaDiff) {
 	atlasschema.ReportUnmanagedFeatures(errOut, diff.UnmanagedFeatures)
 	atlasschema.ReportUnvalidated(errOut, diff.UnvalidatedTarget)
 	atlasschema.ReportUndecidedExpressions(errOut, diff.UndecidedExpressions)
+	invalidindex.ReportReplaced(errOut, diff.InvalidIndexesReplaced)
 }

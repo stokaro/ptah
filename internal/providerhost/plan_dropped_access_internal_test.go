@@ -123,3 +123,94 @@ func TestPlanCommonObjects_GrantsOnAViewDroppedToCreateAgain(t *testing.T) {
 	c.Assert(plan.before, qt.DeepEquals, []ast.Node{ast.NewDropView("main.recent")})
 	c.Assert(plan.after, qt.DeepEquals, []ast.Node{modelast.FromView(recentQueryChange[0].Desired), grantNode(readerOn("main.recent"), false)})
 }
+
+// completeSemantics are the identifier rules an engine declares: every kind of
+// name compared exactly, and main as the default schema. Rules that leave a
+// kind out are replaced by ones with no default schema.
+func completeSemantics() *identifier.Semantics {
+	return &identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonExact, ColumnNames: identifier.ComparisonExact,
+		IndexNames: identifier.ComparisonExact, IndexNamespace: identifier.IndexNamespaceTable}
+}
+
+// A view and a materialized view the plan drops to create again are given back
+// the entries the read reports, under the name the read gives them: the
+// declaration may leave out the default schema. An entry whose grant option the
+// plan takes back is granted without it, since the drop took the entry and no
+// revocation is written.
+func TestPlanCommonObjects_GrantsAgainWhatADroppedObjectHeld(t *testing.T) {
+	recent := schemamodel.View{Name: "recent", Body: "SELECT id FROM items WHERE id > 0"}
+	totals := schemamodel.MaterializedView{Name: "totals", Body: "SELECT count(*) FROM items WHERE id > 0"}
+	view := []difftypes.ViewDiff{{ViewName: "recent", PreviousBody: "SELECT id FROM items", Desired: recent}}
+	materialized := []difftypes.MaterializedViewDiff{{ViewName: "totals", PreviousBody: "SELECT count(*) FROM items", Desired: totals}}
+	grantable := func(object string) difftypes.GrantRef {
+		grant := readerOn(object)
+		grant.WithOption = true
+		return grant
+	}
+	for _, test := range []struct {
+		name string
+		diff difftypes.SchemaDiff
+		want []ast.Node
+	}{
+		{name: "a view the declaration names without its schema", diff: difftypes.SchemaDiff{ViewsModified: view,
+			CurrentGrants: []difftypes.GrantRef{readerOn("main.recent")}},
+			want: []ast.Node{modelast.FromView(recent), grantNode(readerOn("main.recent"), false)}},
+		{name: "an entry the plan grants under the other name", diff: difftypes.SchemaDiff{ViewsModified: view,
+			CurrentGrants: []difftypes.GrantRef{readerOn("main.recent")}, GrantsAdded: []difftypes.GrantRef{readerOn("recent")}},
+			want: []ast.Node{modelast.FromView(recent), grantNode(readerOn("recent"), false)}},
+		{name: "a view whose entry loses its grant option", diff: difftypes.SchemaDiff{ViewsModified: view,
+			CurrentGrants: []difftypes.GrantRef{grantable("main.recent")}, GrantOptionsRevoked: []difftypes.GrantRef{grantable("recent")}},
+			want: []ast.Node{modelast.FromView(recent), grantNode(readerOn("main.recent"), false)}},
+		{name: "a materialized view whose entry loses its grant option", diff: difftypes.SchemaDiff{MaterializedViewsModified: materialized,
+			CurrentGrants: []difftypes.GrantRef{grantable("main.totals")}, GrantOptionsRevoked: []difftypes.GrantRef{grantable("main.totals")}},
+			want: []ast.Node{modelast.FromMaterializedView(totals), grantNode(readerOn("main.totals"), false)}},
+		{name: "a grant option the plan keeps", diff: difftypes.SchemaDiff{ViewsModified: view,
+			CurrentGrants: []difftypes.GrantRef{grantable("main.recent")}},
+			want: []ast.Node{modelast.FromView(recent), grantNode(readerOn("main.recent"), true)}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			test.diff.IdentifierSemantics = completeSemantics()
+
+			plan, err := commonPlannerFor(false).planCommonObjects(&test.diff)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(plan.after, qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// Views and materialized views are one graph: each is created after what it
+// reads and dropped before it, whichever kind the two are, and a materialized
+// view that reads another one is no exception.
+func TestPlanCommonObjects_OrdersBothKindsOfViewTogether(t *testing.T) {
+	report := schemamodel.View{Name: "report", Body: "SELECT id FROM totals"}
+	top := schemamodel.MaterializedView{Name: "a_top", Body: "SELECT id FROM main.totals"}
+	totals := schemamodel.MaterializedView{Name: "totals", Body: "SELECT id FROM base"}
+	base := schemamodel.View{Name: "base", Body: "SELECT id FROM items"}
+	for _, test := range []struct {
+		name          string
+		diff          difftypes.SchemaDiff
+		before, after []ast.Node
+	}{
+		{name: "created", diff: difftypes.SchemaDiff{ViewsAdded: difftypes.ViewChanges{report, base}, MaterializedViewsAdded: difftypes.MaterializedViewChanges{top, totals}},
+			after: []ast.Node{modelast.FromView(base), modelast.FromMaterializedView(totals), modelast.FromView(report), modelast.FromMaterializedView(top)}},
+		{name: "dropped", diff: difftypes.SchemaDiff{ViewsRemoved: difftypes.ViewChanges{base, report}, MaterializedViewsRemoved: difftypes.MaterializedViewChanges{totals, top}},
+			before: []ast.Node{ast.NewDropView("report"), ast.NewDropMaterializedView("a_top"), ast.NewDropMaterializedView("totals"), ast.NewDropView("base")}},
+		{name: "changed", diff: difftypes.SchemaDiff{MaterializedViewsModified: []difftypes.MaterializedViewDiff{
+			{ViewName: "totals", PreviousBody: totals.Body, Desired: totals}, {ViewName: "a_top", PreviousBody: top.Body, Desired: top}}},
+			before: []ast.Node{ast.NewDropMaterializedView("a_top"), ast.NewDropMaterializedView("totals")},
+			after:  []ast.Node{modelast.FromMaterializedView(totals), modelast.FromMaterializedView(top)}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			test.diff.IdentifierSemantics = completeSemantics()
+
+			plan, err := commonPlannerFor(false).planCommonObjects(&test.diff)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(plan.before, qt.DeepEquals, test.before)
+			c.Assert(plan.after, qt.DeepEquals, test.after)
+		})
+	}
+}

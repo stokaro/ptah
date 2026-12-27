@@ -138,7 +138,7 @@ func TestPostgresCreatedIndexNames(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(postgresCreatedIndexNames(tt.sql), qt.DeepEquals, tt.want)
+			c.Assert(postgresIndexGuard.createdIndexNames(tt.sql), qt.DeepEquals, tt.want)
 		})
 	}
 }
@@ -148,7 +148,7 @@ func TestPostgresConditionalCreatedIndexNames(t *testing.T) {
 	sqlText := "CREATE INDEX idx_transient ON members (email);\n" +
 		"CREATE INDEX IF NOT EXISTS idx_guarded ON members (email);"
 
-	c.Assert(postgresConditionalCreatedIndexNames(sqlText), qt.DeepEquals, []migratorext.IndexRef{{
+	c.Assert(postgresIndexGuard.conditionalCreatedIndexNames(sqlText), qt.DeepEquals, []migratorext.IndexRef{{
 		Table:       "members",
 		Name:        "idx_guarded",
 		IfNotExists: true,
@@ -181,9 +181,96 @@ func TestPostgresUnconditionalConcurrentIndexNames(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(postgresUnconditionalConcurrentIndexNames(tt.sql), qt.DeepEquals, tt.want)
+			c.Assert(postgresIndexGuard.unconditionalConcurrentIndexNames(tt.sql), qt.DeepEquals, tt.want)
 		})
 	}
+}
+
+// TestYugabyteUnconditionalConcurrentIndexNames holds the builds that leave an
+// unusable index behind on YugabyteDB: every one but NONCONCURRENTLY, since a
+// plain CREATE INDEX builds concurrently there.
+func TestYugabyteUnconditionalConcurrentIndexNames(t *testing.T) {
+	index := []migratorext.IndexRef{{Table: "members", Name: "idx_members_email"}}
+	tests := []struct {
+		name string
+		sql  string
+		want []migratorext.IndexRef
+	}{
+		{name: "a concurrent build", sql: "CREATE UNIQUE INDEX CONCURRENTLY idx_members_email ON members (email);", want: index},
+		{name: "a plain build", sql: "CREATE UNIQUE INDEX idx_members_email ON members (email);", want: index},
+		{name: "a nonconcurrent build", sql: "CREATE UNIQUE INDEX NONCONCURRENTLY idx_members_email ON members (email);"},
+		{name: "a guarded build", sql: "CREATE UNIQUE INDEX IF NOT EXISTS idx_members_email ON members (email);"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(yugabyteIndexGuard.unconditionalConcurrentIndexNames(tt.sql), qt.DeepEquals, tt.want)
+		})
+	}
+}
+
+// TestYugabyteConditionalCreatedIndexNames_ReadsANonconcurrentBuild reads past
+// the keyword only YugabyteDB has. PostgreSQL reads the same word as the name.
+func TestYugabyteConditionalCreatedIndexNames_ReadsANonconcurrentBuild(t *testing.T) {
+	c := qt.New(t)
+
+	got := yugabyteIndexGuard.conditionalCreatedIndexNames("CREATE INDEX NONCONCURRENTLY IF NOT EXISTS i ON t (a);")
+
+	c.Assert(got, qt.DeepEquals, []migratorext.IndexRef{{Table: "t", Name: "i", IfNotExists: true}})
+	c.Assert(postgresIndexGuard.createdIndexNames("CREATE INDEX nonconcurrently ON t (a);"), qt.DeepEquals,
+		[]migratorext.IndexRef{{Table: "t", Name: "nonconcurrently"}})
+}
+
+// TestYugabyteRefusalsOfferTheDropAlone pins the remedy in each refusal:
+// YugabyteDB has no REINDEX, so none of them names it.
+func TestYugabyteRefusalsOfferTheDropAlone(t *testing.T) {
+	unusable := []unusableIndex{{Schema: "public", Name: "i", Ready: true}}
+	const named = `YugabyteDB reports index "public"."i" (indisvalid=false, indisready=true) unusable`
+	tests := []struct {
+		name string
+		got  error
+		want string
+	}{
+		{
+			name: "apply", got: yugabyteIndexGuard.unusableIndexApplyError(1, unusable),
+			want: "migration 1 cannot be applied: " + named +
+				", and CREATE INDEX ... IF NOT EXISTS finds the name taken and skips it rather than rebuilding it, " +
+				"so this run would record the migration applied over a constraint that is not enforced; " +
+				"drop the index, then run the migration again",
+		},
+		{
+			name: "repair", got: yugabyteIndexGuard.unusableIndexStateError(1, unusable, repairRefusal.UnusableOutcome, repairRefusal.RetryAction),
+			want: "migration 1 cannot be repaired: " + named +
+				", so recording the migration applied would report a constraint that is not enforced; " +
+				"drop the index and rerun the migration, then repair again",
+		},
+		{
+			name: "a name already taken", got: yugabyteIndexGuard.unusableHolderError(errors.New("already exists"), unusable),
+			want: "already exists\n" + named + ", as a failed concurrent build leaves it, and it holds the name; " +
+				"drop the index and run the migration again",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(tt.got.Error(), qt.Equals, tt.want)
+		})
+	}
+}
+
+// TestYugabyteSameDefinition_AcceptsTheUsableIndex holds that the guard asks
+// YugabyteDB nothing: an index on a temporary table is another kind of index
+// there, and comparing with one would refuse every migration whose index
+// already exists.
+func TestYugabyteSameDefinition_AcceptsTheUsableIndex(t *testing.T) {
+	c := qt.New(t)
+	queryer := &failingQueryer{}
+
+	same, err := yugabyteIndexGuard.SameDefinition(t.Context(), queryer, "CREATE INDEX IF NOT EXISTS i ON t (a)", migratorext.IndexState{})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(same, qt.IsTrue)
+	c.Assert(queryer.reads, qt.Equals, 0)
 }
 
 func TestPostgresDroppedIndexNames(t *testing.T) {
@@ -256,7 +343,7 @@ func TestExplainBuildFailure_LeavesOtherFailuresAlone(t *testing.T) {
 			c := qt.New(t)
 			queryer := &failingQueryer{}
 
-			got := indexGuard{}.ExplainBuildFailure(t.Context(), queryer, test.statement, test.failure)
+			got := postgresIndexGuard.ExplainBuildFailure(t.Context(), queryer, test.statement, test.failure)
 
 			c.Assert(got, qt.Equals, test.failure)
 			c.Assert(queryer.reads, qt.Equals, test.reads)
@@ -287,7 +374,7 @@ func TestUnusableHolderError(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := unusableHolderError(failure, test.unusable)
+			got := postgresIndexGuard.unusableHolderError(failure, test.unusable)
 
 			c.Assert(got, qt.ErrorIs, failure)
 			c.Assert(got.Error(), qt.Equals, test.want)
@@ -341,7 +428,7 @@ func TestUnusableIndexRepairError(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			err := unusableIndexStateError(1785756328, tt.unusable, repairRefusal.UnusableOutcome, repairRefusal.RetryAction)
+			err := postgresIndexGuard.unusableIndexStateError(1785756328, tt.unusable, repairRefusal.UnusableOutcome, repairRefusal.RetryAction)
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(err.Error(), qt.Equals, tt.want)
 		})
@@ -399,7 +486,7 @@ func TestUnusableIndexApplyError(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			err := unusableIndexApplyError(1785756328, tt.unusable)
+			err := postgresIndexGuard.unusableIndexApplyError(1785756328, tt.unusable)
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(err.Error(), qt.Equals, tt.want)
 		})
@@ -409,7 +496,7 @@ func TestUnusableIndexApplyError(t *testing.T) {
 func TestUnusableIndexRollbackError(t *testing.T) {
 	c := qt.New(t)
 
-	err := unusableIndexStateError(1785756328, []unusableIndex{{
+	err := postgresIndexGuard.unusableIndexStateError(1785756328, []unusableIndex{{
 		Schema: "public",
 		Name:   "idx_members_email",
 	}}, rollbackRefusal.UnusableOutcome, rollbackRefusal.RetryAction)

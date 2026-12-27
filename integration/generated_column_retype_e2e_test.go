@@ -76,6 +76,17 @@ const (
 		"CREATE UNIQUE INDEX labels_pkey ON public.labels USING btree (id)"
 	labelsConstraints = "labels_a_b CHECK ((a <> b)) | a NO"
 	labelsAfter       = "character varying(100) | " + labelsIndexes + " | " + labelsConstraints + " | APPLE apple | b default"
+
+	// The table of a schema whose name holds a dot, with a comment on the
+	// index the rebuild restates.
+	dottedColumns = " g integer GENERATED ALWAYS AS (a + 1) STORED);\n" +
+		"CREATE INDEX ig ON \"s.x\".t (g);\nCOMMENT ON INDEX \"s.x\".ig IS 'on g';\n"
+	dottedTable    = "CREATE SCHEMA \"s.x\";\nCREATE TABLE \"s.x\".t (id integer PRIMARY KEY, a integer," + dottedColumns
+	dottedDesired  = "CREATE SCHEMA \"s.x\";\nCREATE TABLE \"s.x\".t (id integer PRIMARY KEY, a bigint," + dottedColumns
+	dottedReadBack = `SELECT format_type(a.atttypid, a.atttypmod)
+		|| ' | ' || (SELECT string_agg(indexname, ',' ORDER BY indexname) FROM pg_indexes WHERE schemaname = 's.x')
+		|| ' | ' || COALESCE(obj_description('"s.x".ig'::regclass, 'pg_class'), '')
+		FROM pg_attribute a WHERE a.attrelid = '"s.x".t'::regclass AND a.attname = 'a'`
 )
 
 // newGeneratedRetypeFixture is a database holding the table and its row, and a
@@ -132,6 +143,13 @@ var generatedRetypeRows = []struct {
 		desired:  labelsDesired,
 		readBack: labelsReadBack,
 		want:     labelsAfter,
+	},
+	{
+		name:     "a schema whose name holds a dot",
+		live:     dottedTable,
+		desired:  dottedDesired,
+		readBack: dottedReadBack,
+		want:     "bigint | ig,t_pkey | on g",
 	},
 }
 
@@ -207,6 +225,15 @@ var generatedRetypeRefusals = []struct {
 			"CREATE INDEX user_search_index ON public.prices USING gin (search_vector) WHERE id > 0;\n" +
 			"COMMENT ON COLUMN public.prices.search_vector IS 'search';\n",
 		want: `column "note" of relation "prices" contains null values (SQLSTATE 23502)`,
+	},
+	{
+		name:     "an index outside the scope in a schema whose name holds a dot",
+		live:     dottedTable + "CREATE INDEX handmade ON \"s.x\".t (g) WHERE g > 3;\n",
+		readBack: dottedReadBack,
+		before:   "integer | handmade,ig,t_pkey | on g",
+		desired:  dottedDesired,
+		flags:    []string{"--exclude", "*.t.handmade"},
+		want:     "dropping it would take index \"s.x\".handmade, which the plan does not restate",
 	},
 }
 
@@ -302,4 +329,28 @@ func TestMigrationsUpAppliesAGeneratedColumnRebuildE2E(t *testing.T) {
 
 	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
 	c.Assert(fixture.read(c, generatedRetypeReadBack), qt.Equals, generatedRetypeAfter)
+}
+
+// TestMigrationsUpRefusesARebuildThatWouldDropAnUnreadIndexE2E generates the
+// migration from one database and runs it on another, which lacks an index the
+// migration restates and holds one the migration does not name. The guard
+// refuses the run naming that index, and the table stays as it was.
+func TestMigrationsUpRefusesARebuildThatWouldDropAnUnreadIndexE2E(t *testing.T) {
+	c := qt.New(t)
+	fixture := newGeneratedRetypeFixture(c, generatedRetypeDesired)
+	dir := c.TempDir()
+	generated := runPtahIn(c, "migrations", "generate", "--db-url", fixture.database, "--schema-file", fixture.schema,
+		"--migrations-dir", dir, "--name", "retype")
+	c.Assert(generated.ExitCode, qt.Equals, 0, historyComment(generated))
+	drifted := newGeneratedRetypeFixture(c, generatedRetypeDesired)
+	execPostgresFamilySQL(c, c.Context(), drifted.database, "DROP INDEX public.prices_search;\n"+
+		"CREATE INDEX handmade ON public.prices USING gin (search_vector) WHERE id > 3;\n")
+	before := drifted.read(c, generatedRetypeReadBack)
+
+	applied := runPtahIn(c, "migrations", "up", "--db-url", drifted.database, "--migrations-dir", dir)
+
+	c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, historyComment(applied))
+	c.Assert(applied.Stderr, qt.Contains, "dropping it would take index handmade, which the plan does not restate")
+	c.Assert(before, qt.Contains, "CREATE INDEX handmade ON public.prices")
+	c.Assert(drifted.read(c, generatedRetypeReadBack), qt.Equals, before)
 }

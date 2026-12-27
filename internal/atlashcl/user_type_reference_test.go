@@ -121,7 +121,7 @@ table "t" {
 }
 `,
 			read: firstFieldType,
-			want: "my mood",
+			want: `"my mood"`,
 		},
 		{
 			name: "column enum of a named schema by index",
@@ -134,7 +134,7 @@ table "t" {
 }
 `,
 			read: firstFieldType,
-			want: `my app."my.mood"`,
+			want: `"my app"."my.mood"`,
 		},
 		{
 			// A bare type keyword is not a reference and must survive

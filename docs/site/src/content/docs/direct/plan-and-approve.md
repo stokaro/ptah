@@ -301,6 +301,14 @@ membership's `INHERIT` and `SET` options; changing a relevant option makes the
 plan stale. An `ADMIN`-only edge with both options false leaves an unrelated
 plan valid.
 
+A plan that drops a PostgreSQL view or routine and creates it again also writes
+back what the database held on it. For such a plan `from_fingerprint` covers what
+is on the objects the plan drops: the column defaults and comments of a view, the
+indexes, triggers, rules and statistics on it, the grants an `--exclude`
+selector leaves out, and the owner of a routine. It also covers the default
+privileges of the role that runs the plan. A change to one of them makes the
+plan stale, and a change on any other view does not.
+
 `from_fingerprint` leaves out the storage Ptah keeps for itself. On a built-in
 engine that is the tables Ptah keeps its own records in (the native revision
 table and its log, migration tags, the schema apply log and the seed ledger)

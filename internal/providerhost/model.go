@@ -148,7 +148,10 @@ func (t *target) commonSchema(schema *schemamodel.Database) ([]ast.Node, error) 
 	if len(ordered) != len(creations) {
 		return nil, fmt.Errorf("provider schema contains duplicate tables")
 	}
-	before, after := commonObjectCreations(schema, t.engine.GetId())
+	before, after, err := t.commonObjectCreations(schema)
+	if err != nil {
+		return nil, err
+	}
 	nodes := make([]ast.Node, 0, len(namespaces)+len(before)+len(ordered)+len(after))
 	nodes = append(append(nodes, namespaces...), before...)
 	for _, creation := range ordered {
@@ -176,7 +179,15 @@ func (t *target) commonSchema(schema *schemamodel.Database) ([]ast.Node, error) 
 // roles it joins, where the YDB engine built into Ptah at 74de0b65b wrote
 // `ALTER GROUP ... ADD USER` right after the CREATE USER statements. A
 // comment travels with the object it belongs to.
-func commonObjectCreations(schema *schemamodel.Database, dialect string) (before, after []ast.Node) {
+//
+// Views and materialized views are ordered together by what they read, under
+// the engine's identifier rules: `main.base` names a view declared as base where
+// main is the default schema.
+func (t *target) commonObjectCreations(schema *schemamodel.Database) (before, after []ast.Node, err error) {
+	semantics, err := identifierRules(t.engine.GetIdentifiers(), t.engine.GetDefaultSchema())
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, role := range schema.Roles {
 		before = append(before, modelast.FromRole(role))
 	}
@@ -188,15 +199,13 @@ func commonObjectCreations(schema *schemamodel.Database, dialect string) (before
 	for _, sequence := range schema.Sequences {
 		before = append(before, modelast.FromSequence(sequence))
 	}
-	after = viewReplacement{dialect: dialect}.created(&difftypes.SchemaDiff{ViewsAdded: schema.Views})
-	for _, view := range schema.MaterializedViews {
-		after = append(after, modelast.FromMaterializedView(view))
-	}
+	after = viewReplacement{dialect: t.engine.GetId()}.created(&difftypes.SchemaDiff{IdentifierSemantics: &semantics,
+		ViewsAdded: schema.Views, MaterializedViewsAdded: schema.MaterializedViews})
 	for _, grant := range schema.Grants {
 		after = append(after, modelast.FromGrant(grant))
 	}
 	for _, grant := range schema.RevokedGrants {
 		after = append(after, modelast.FromRevokedGrant(grant))
 	}
-	return before, after
+	return before, after, nil
 }

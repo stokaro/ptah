@@ -7,13 +7,16 @@ import (
 	"strings"
 
 	"ptah.run/core/ast"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/dialect/sqlite/sqlitetable"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/internal/grantrefusal"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
+	"ptah.run/internal/collatedkey"
 	"ptah.run/internal/defaultlit"
+	"ptah.run/internal/indexkey"
 	"ptah.run/internal/normalize"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/sqlident"
@@ -923,12 +926,28 @@ func renderIndexParts(parts []ast.IndexPart) []string {
 		if part.Expr != "" {
 			spec = part.Expr
 		}
+		if part.Desc && part.Expr != "" && !separatesDirection(spec) {
+			spec = "(" + spec + ")"
+		}
 		if part.Desc {
 			spec += " DESC"
 		}
 		rendered = append(rendered, spec)
 	}
 	return rendered
+}
+
+// separatesDirection reports whether a direction written after the expression of
+// a key is read apart from it, as a direction of the key: the expression stands
+// in parentheses, or is a column under a COLLATE. SQLite keeps the text of a
+// CREATE INDEX, and a read takes the direction after any other expression for a
+// part of the expression.
+func separatesDirection(expression string) bool {
+	if _, collated := collatedkey.Read(platform.SQLite, expression); collated {
+		return true
+	}
+	_, _, separate := indexkey.Read(expression, platform.SQLite)
+	return separate
 }
 
 // escapeIdentifier quotes one stored name. A quote character the name holds is

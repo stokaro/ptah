@@ -24,6 +24,7 @@ import (
 	"ptah.run/internal/matviewrefresh"
 	"ptah.run/internal/mysqlviewsecurity"
 	"ptah.run/internal/routinesetting"
+	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/triggerdef"
 	"ptah.run/internal/viewcolumns"
@@ -459,6 +460,10 @@ const viewColumnBlock = "column"
 // costs nothing a caller can observe: the two statements create one view
 // (stokaro/ptah#3172).
 //
+// A label is the column's name as the server is to store it, so one an engine
+// would fold or could not read bare is written quoted: `AS UserId` names the
+// column userid on PostgreSQL.
+//
 // A `type` inside the block is refused rather than dropped. A view's column
 // types are derived by the server from the body, so a declaration stating one
 // is a claim Ptah can neither render nor check, and accepting it would be the
@@ -470,11 +475,24 @@ func (p *parser) viewBodyWithDeclaredColumns(
 	if err != nil {
 		return "", err
 	}
-	aliased, err := viewcolumns.WithAliases(body, names)
+	aliased, err := viewcolumns.WithAliases(body, p.dialect, names)
 	if err != nil {
 		return "", p.blockError(block, "%s %q: %s", label, name, err.Error())
 	}
 	return aliased, nil
+}
+
+// viewColumnName is a column's label as an alias of the view's body: bare where
+// it is a name in lower case, and otherwise in the spelling of the target
+// dialect. MySQL reads `AS "UserId"` as a string, stores the name in backquotes
+// and would never compare equal to the declaration.
+func viewColumnName(dialect, label string) string {
+	for i, r := range label {
+		if r != '_' && (r < 'a' || r > 'z') && (i == 0 || r < '0' || r > '9') {
+			return sqlident.Ident(dialect, label)
+		}
+	}
+	return label
 }
 
 // viewColumnNames reads a view's `column` blocks in the order they were
@@ -494,7 +512,7 @@ func (p *parser) viewColumnNames(block *hclsyntax.Block, label, name string) ([]
 		if err := p.rejectUnsupportedAttrs(nested, map[string]bool{"comment": true}, label+" column"); err != nil {
 			return nil, err
 		}
-		names = append(names, nested.Labels[0])
+		names = append(names, viewColumnName(p.dialect, nested.Labels[0]))
 	}
 	return names, nil
 }
@@ -1551,8 +1569,10 @@ func (p *parser) rejectUnsupportedSequenceAttrs(block *hclsyntax.Block) error {
 // type is written as a bare keyword (`type = bigint`), which has no string value
 // to evaluate, and it can also carry Atlas's sql() escape hatch -- issue #1106.
 func (p *parser) functionArgType(attr *hclsyntax.Attribute) string {
-	if name, ok := p.typeReferenceName(p.optionalRawExpr(attr)); ok {
-		return name
+	if attr != nil {
+		if name, ok := p.typeReferenceName(attr.Expr); ok {
+			return name
+		}
 	}
 	return p.optionalRawExpr(attr)
 }

@@ -28,10 +28,9 @@ func scopedEnumSchema(enumName string) *schemamodel.Database {
 // TestFilterGeneratedWithDefaultSchema_KeepsAnEnumWhateverItIsCalled pins that a
 // scoped desired schema keeps the enum a kept column references.
 //
-// keepReferencedGeneratedEnums collected referenced types only when the type name
-// began with "enum_", so a declared enum named e.g. "status_kind" was dropped
-// from the scoped schema while the column that names it stayed. The CREATE TYPE
-// was then never emitted and the run died, rather than merely under-generating:
+// A scope that keeps only types spelled "enum_*" drops an enum called
+// "status_kind" while the column that names it stays. The CREATE TYPE is then
+// never emitted and the run stops, rather than merely under-generating:
 //
 //	ptah schema test --root-dir . --dir tests --schema public --db-url postgres://...
 //	error: apply desired schema: ERROR: type "status_kind" does not exist
@@ -54,6 +53,40 @@ func TestFilterGeneratedWithDefaultSchema_KeepsAnEnumWhateverItIsCalled(t *testi
 			got, err := schemascope.FilterGeneratedWithDefaultSchema(t.Context(), selectext.None(), scopedEnumSchema(test.enum), []string{"public"}, "public")
 			c.Assert(err, qt.IsNil)
 
+			c.Assert(got.Enums, qt.HasLen, 1)
+			c.Assert(got.Enums[0].Name, qt.Equals, test.enum)
+		})
+	}
+}
+
+// TestFilterGeneratedWithDefaultSchema_KeepsAnEnumInEverySpelling pins that the
+// scope reads the name a kept column or routine writes rather than its text: an
+// array, a schema or quotes name the same enum, and a routine needs its type as
+// a column does.
+func TestFilterGeneratedWithDefaultSchema_KeepsAnEnumInEverySpelling(t *testing.T) {
+	tests := []struct {
+		name       string
+		enum       string
+		columnType string
+		functions  []schemamodel.Function
+	}{
+		{name: "an array", enum: "mood", columnType: "mood[]"},
+		{name: "a schema", enum: "mood", columnType: "public.mood"},
+		{name: "quotes", enum: "Tag", columnType: `"Tag"`},
+		{name: "a schema and quotes on an array", enum: "Tag", columnType: `"public"."Tag"[]`},
+		{name: "a routine alone", enum: "lone", columnType: "text",
+			functions: []schemamodel.Function{{Name: "public.f", Parameters: "x lone", Returns: "integer"}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := scopedEnumSchema(test.enum)
+			db.Fields[1].Type = test.columnType
+			db.Functions = test.functions
+
+			got, err := schemascope.FilterGeneratedWithDefaultSchema(t.Context(), selectext.None(), db, []string{"public"}, "public")
+
+			c.Assert(err, qt.IsNil)
 			c.Assert(got.Enums, qt.HasLen, 1)
 			c.Assert(got.Enums[0].Name, qt.Equals, test.enum)
 		})

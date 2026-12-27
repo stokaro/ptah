@@ -61,7 +61,7 @@ func TestSameDefinitionNamesTheTemporaryPrivilegeItNeeds(t *testing.T) {
 	c := qt.New(t)
 	state := migratorext.IndexState{TargetSchema: "public", TargetTable: "members", Name: "members_email_key"}
 
-	_, err := indexGuard{}.SameDefinition(context.Background(), refusingQueryer{sqlState: insufficientPrivilege},
+	_, err := postgresIndexGuard.SameDefinition(context.Background(), refusingQueryer{sqlState: insufficientPrivilege},
 		"CREATE UNIQUE INDEX IF NOT EXISTS members_email_key ON members (email)", state)
 
 	c.Assert(err, qt.ErrorMatches, `(?s).*"public"."members_email_key".*needs the TEMPORARY privilege on the database.*`)

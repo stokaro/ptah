@@ -30,9 +30,16 @@ import (
 func commonObjectTarget(kinds ...protocol.CommonObjectSupport_Kind) *target {
 	return &target{
 		engine: &protocol.Engine{Id: "fixture", DefaultSchema: "main", Features: []string{provider.CommonObjectsFeature, provider.CommonTableIdentityFeature,
-			provider.PasswordInputsFeature}, CommonObjects: &protocol.CommonObjectSupport{Kinds: kinds}},
+			provider.PasswordInputsFeature}, CommonObjects: &protocol.CommonObjectSupport{Kinds: kinds}, Identifiers: exactIdentifierRules()},
 		host: &Host{description: &protocol.Description{Features: []string{provider.CommonObjectsFeature, provider.PasswordInputsFeature}}},
 	}
+}
+
+// exactIdentifierRules are the rules of an engine that compares every name as
+// it is written.
+func exactIdentifierRules() *protocol.IdentifierRules {
+	return &protocol.IdentifierRules{TableNames: protocol.IdentifierRules_EXACT, ColumnNames: protocol.IdentifierRules_EXACT,
+		IndexNames: protocol.IdentifierRules_EXACT, IndexNamespace: protocol.IdentifierRules_TABLE}
 }
 
 // passwordInput is the input the wire names for the password of role.
@@ -280,8 +287,9 @@ func TestDeclaredCommonObjects_FailurePath(t *testing.T) {
 
 // TestCommonSchemaPlacesCommonObjectsAroundTables creates the roles and then
 // the memberships before the tables, as a built-in engine's render does, sets
-// a table's comments after its creation, and creates the views, in dependency
-// order, the grants and the revocations after the tables. The YDB engine
+// a table's comments after its creation, and creates the views and materialized
+// views, each after the ones it reads, the grants and the revocations after the
+// tables. The YDB engine
 // built into Ptah at 74de0b65b wrote `ALTER GROUP ... ADD USER` right after
 // its CREATE USER statements in the same way.
 func TestCommonSchemaPlacesCommonObjectsAroundTables(t *testing.T) {
@@ -291,7 +299,12 @@ func TestCommonSchemaPlacesCommonObjectsAroundTables(t *testing.T) {
 		Fields: []schemamodel.Field{{StructName: "Item", Name: "id", Type: "INTEGER", Primary: true, Comment: "the key"}},
 		Views: []schemamodel.View{
 			{Name: "summary", Body: "SELECT * FROM recent", DependsOn: []string{"recent"}},
+			{Name: "a_report", Body: "SELECT id FROM main.totals"},
 			{Name: "recent", Body: "SELECT id FROM items"},
+		},
+		MaterializedViews: []schemamodel.MaterializedView{
+			{Name: "a_top", Body: "SELECT id FROM totals"},
+			{Name: "totals", Body: "SELECT id FROM recent"},
 		},
 		Roles:         []schemamodel.Role{{Name: "reader", MemberOf: []string{"readers"}}, {Name: "readers", Group: true}},
 		Grants:        []schemamodel.Grant{{Role: "reader", Privileges: []string{"SELECT"}, OnTable: "items"}},
@@ -310,6 +323,9 @@ func TestCommonSchemaPlacesCommonObjectsAroundTables(t *testing.T) {
 		commentStep("items", "id", "the key"),
 		ast.NewCreateView("recent").SetBody("SELECT id FROM items"),
 		ast.NewCreateView("summary").SetBody("SELECT * FROM recent"),
+		ast.NewCreateMaterializedView("totals").SetBody("SELECT id FROM recent"),
+		ast.NewCreateView("a_report").SetBody("SELECT id FROM main.totals"),
+		ast.NewCreateMaterializedView("a_top").SetBody("SELECT id FROM totals"),
 		ast.NewGrantPrivilege("reader", "TABLE", "items", []string{"SELECT"}),
 		ast.NewRevokePrivilege("readers", "TABLE", "items", []string{"DELETE"}),
 	})

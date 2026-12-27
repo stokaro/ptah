@@ -594,6 +594,8 @@ Declares a PostgreSQL domain type.
 | --- | --- | --- |
 | `check` | No | CHECK constraint expression (uses VALUE). |
 | `check_name` | No | Name of the CHECK constraint. Needs `check`. Omitted, or `<domain>_check`, leaves the name to PostgreSQL. A PostgreSQL-family domain only. |
+| `checks` | No | Comma-separated name:(expression) list, for a domain with several CHECK constraints. A PostgreSQL-family domain only. |
+| `collate` | No | Collation of the domain's values, as the catalog names it, such as C. A PostgreSQL-family domain only. |
 | `comment` | No | Domain comment. |
 | `default` | No | Literal DEFAULT value. |
 | `default_expr` | No | DEFAULT expression. |
@@ -611,7 +613,7 @@ Declares a PostgreSQL composite type.
 | --- | --- | --- |
 | `comment` | No | Composite type comment. |
 | `dialects` | No | Comma-separated target dialects this object belongs to; omitted means every dialect. See [Scoping an object to dialects](#scoping-an-object-to-dialects). |
-| `fields` | Yes | Comma-separated name:type field list. |
+| `fields` | Yes | Comma-separated name:type field list. A type may end in COLLATE and a collation. |
 | `name` | Yes | Composite type name. |
 | `schema` | No | Target schema/namespace. |
 
@@ -625,6 +627,7 @@ Declares a PostgreSQL range type.
 | `collation` | No | Collation for the subtype. |
 | `comment` | No | Range type comment. |
 | `dialects` | No | Comma-separated target dialects this object belongs to; omitted means every dialect. See [Scoping an object to dialects](#scoping-an-object-to-dialects). |
+| `multirange_type_name` | No | Name of the multirange type PostgreSQL 14 and later create beside the range type. |
 | `name` | Yes | Range type name. |
 | `schema` | No | Target schema/namespace. |
 | `subtype` | Yes | Element subtype the range is built over. |

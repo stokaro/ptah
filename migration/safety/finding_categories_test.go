@@ -64,6 +64,7 @@ func TestFindingCategories_IsSortedAndRanked(t *testing.T) {
 func classifierRows() []*difftypes.SchemaDiff {
 	rows := []*difftypes.SchemaDiff{
 		{RLSForceChanged: difftypes.RLSForceChanges{schemamodel.RLSEnabledTable{Forced: true}}},
+		{EnumsModified: []difftypes.EnumDiff{{EnumName: "level", Reordered: true}}},
 		{TablesModified: []difftypes.TableDiff{{ColumnsModified: []difftypes.ColumnDiff{
 			{Changes: map[string]string{"type": "vector(3) -> vector(4)"}},
 		}}}},

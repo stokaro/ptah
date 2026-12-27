@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/tableref"
 )
 
@@ -343,8 +344,15 @@ func typeNameReferenced(referenced map[string]struct{}, schema, name string) boo
 }
 
 // normalizeTypeReference folds a column type spelling to a comparable form:
-// lowercase, without array suffixes or type parameters.
+// lowercase, without quotes, array suffixes or type parameters.
 func normalizeTypeReference(value string) string {
+	if ref, ok := pgtypename.Parse(value); ok {
+		name := strings.ToLower(ref.Name)
+		if ref.Schema == "" {
+			return name
+		}
+		return strings.ToLower(ref.Schema) + "." + name
+	}
 	value = strings.ToLower(strings.TrimSpace(value))
 	value = strings.TrimSuffix(value, "[]")
 	value, _, _ = strings.Cut(value, "(")

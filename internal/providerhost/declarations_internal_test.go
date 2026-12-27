@@ -34,7 +34,7 @@ func TestDeclarationCaptureRetainsCompleteAuthoredTables(t *testing.T) {
 
 func TestAuthoredParentContextKeepsIndexesAndTriggers(t *testing.T) {
 	c := qt.New(t)
-	target := &target{host: &Host{}, engine: &protocol.Engine{Id: "fixture", DefaultSchema: "main"}}
+	target := &target{host: &Host{}, engine: &protocol.Engine{Id: "fixture", DefaultSchema: "main", Identifiers: exactIdentifierRules()}}
 	schema := &schemamodel.Database{Tables: []schemamodel.Table{{Name: "records", Schema: "main", StructName: "Record"}}, Fields: []schemamodel.Field{{StructName: "Record", Name: "id", Type: "INTEGER"}}, Indexes: []schemamodel.Index{{TableName: "records", Name: "by_id", Fields: []string{"id"}}}, Triggers: []schemamodel.Trigger{{Table: "records", Name: "audit", Body: "SELECT 1"}}}
 	creation, err := target.authoredCreationContext(renderer.SchemaRequest{Target: "fixture", Schema: schema, Identifiers: identifier.Semantics{DefaultSchema: "main", TableNames: identifier.ComparisonExact}})
 	c.Assert(err, qt.IsNil)

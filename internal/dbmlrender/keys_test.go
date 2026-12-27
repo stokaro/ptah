@@ -172,7 +172,7 @@ func TestRender_KeysReadBack(t *testing.T) {
 	c.Assert(ref.ForeignKeyName, qt.Equals, "two_ref_a")
 	c.Assert(ref.Check, qt.Equals, "ref > 0")
 	c.Assert(read.Indexes, qt.DeepEquals, []schemamodel.Index{
-		{StructName: "ch", Name: "ch_ab_uq", Fields: []string{"a", "b"}, Unique: true},
+		{StructName: "ch", Name: "ch_ab_uq", Fields: []string{"a", "b"}, Unique: true, Unstated: schemamodel.UnstatedIndexClauses()},
 	})
 }
 

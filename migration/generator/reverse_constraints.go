@@ -312,6 +312,28 @@ func priorConstraintAddition(removed difftypes.ConstraintRemovalInfo, current ca
 	}, true
 }
 
+// restoreForeignKeySettings gives each foreign key in additions, the
+// constraints a rollback adds back, the settings owners keep on it, in the form
+// prior, the pre-change declaration, gives them, such as the columns its ON
+// DELETE SET NULL is limited to. A key added back without that list sets every
+// referencing column where the prior key set some.
+func restoreForeignKeySettings(additions difftypes.ConstraintAdditions, prior *schemamodel.Database, semantics identifier.Semantics) {
+	if prior == nil {
+		return
+	}
+	for i, addition := range additions {
+		if addition.Type != "FOREIGN KEY" {
+			continue
+		}
+		for _, constraint := range prior.Constraints {
+			if constraint.Name == addition.Name &&
+				semantics.QualifiedTableIdentityKey(constraint.Table) == semantics.QualifiedTableIdentityKey(addition.TableName) {
+				additions[i].Facets = constraint.Facets
+			}
+		}
+	}
+}
+
 // foreignKeyAdditionFromDBConstraint builds a ConstraintAdditionInfo carrying the
 // full FK body from an introspected database FOREIGN KEY constraint. The
 // referential actions come straight from the pre-change DB, so the down
@@ -328,10 +350,8 @@ func foreignKeyAdditionFromDBConstraint(
 		Type:      "FOREIGN KEY",
 		OnDelete:  derefString(dbFK.DeleteRule),
 		OnUpdate:  derefString(dbFK.UpdateRule),
-		// The down migration restores the list too, or it would set every
-		// referencing column where the prior key set some.
-		// And the comment the dropped key carried, which the statement that
-		// adds it back writes.
+		// The comment the dropped key carried, which the statement that adds it
+		// back writes.
 		Comment: dbFK.Comment,
 		// And how the prior key checked its rows: a key added back without its
 		// deferral, MATCH type or enforcement is not the key that was dropped

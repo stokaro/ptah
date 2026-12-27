@@ -301,18 +301,16 @@ func TestPostgreSQLIndexAttributes_StorageParametersSurviveTheRead(t *testing.T)
 	})
 }
 
-// TestPostgreSQLIndexAttributes_UnrepresentableStorageParameterIsDropped is the
-// other side of the decision. fillfactor has no slot on any surface downstream,
-// so recording it would make this index differ from its own inspected document
-// on every run. Dropping it is the decision, and this test is where it is
-// written down rather than merely happening.
-func TestPostgreSQLIndexAttributes_UnrepresentableStorageParameterIsDropped(t *testing.T) {
+// TestPostgreSQLIndexAttributes_AStorageParameterHCLHasNoAttributeForIsRead reads
+// fillfactor, which a SQL file spells and the HCL document below does not. The
+// document says that it cannot, and the comparison leaves the index alone.
+func TestPostgreSQLIndexAttributes_AStorageParameterHCLHasNoAttributeForIsRead(t *testing.T) {
 	dsn := skipIfNoPostgreSQL(t)
 	c := qt.New(t)
 
 	index := findLiveIndex(c, readIndexAttributeIndexes(c, dsn), "i_storage_unrepresentable")
 
-	c.Assert(index.StorageParams, qt.IsNil)
+	c.Assert(index.StorageParams, qt.DeepEquals, map[string]string{"fillfactor": "70"})
 }
 
 // TestPostgreSQLIndexAttributes_ApplyingItsOwnDescriptionChangesNothing closes
@@ -326,9 +324,9 @@ func TestPostgreSQLIndexAttributes_UnrepresentableStorageParameterIsDropped(t *t
 //
 // This is the guard the storage-parameter comparison needs in particular. That
 // comparison is what makes a dropped parameter visible, and it is also what
-// would make an unrepresentable one churn forever -- which is why the reader
-// records only what the whole chain can write, and why the fillfactor index
-// below is part of the fixture rather than a separate one.
+// would make one HCL has no attribute for churn forever, unless the index read
+// from the document says so -- which is why the fillfactor index is part of the
+// fixture rather than a separate one.
 func TestPostgreSQLIndexAttributes_ApplyingItsOwnDescriptionChangesNothing(t *testing.T) {
 	dsn := skipIfNoPostgreSQL(t)
 

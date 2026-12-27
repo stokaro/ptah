@@ -34,7 +34,7 @@ var postgresFunctionNames = func() map[string]struct{} {
 // compared: which of two functions of one name a call binds depends on the
 // types of the call's arguments, which a reader of the text does not know.
 func NamesBuiltInFunction(dialect, name string) bool {
-	if builtInTypeNamesFor(dialect) == nil {
+	if !describe(dialect).preparation.PostgresBuiltInTypes {
 		return false
 	}
 	_, found := postgresFunctionNames[name]

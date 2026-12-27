@@ -224,3 +224,63 @@ func TestAnalyze_TheCapabilityIsWhatDecides(t *testing.T) {
 
 	c.Assert(result.RequiresAutocommit(), qt.IsTrue)
 }
+
+// TestAnalyze_ReadsTheWholeTypeName pins which statements name one type. The
+// first word of a qualified name is the schema, and read as the type, every
+// type of a schema is one: a plan that creates "public"."a" and uses a value
+// it adds to "public"."b" passed the check, and PostgreSQL 16.16 refused it
+// with `unsafe use of new value "y" of enum type b`.
+func TestAnalyze_ReadsTheWholeTypeName(t *testing.T) {
+	tests := []struct {
+		name string
+		sql  []string
+		// want is the type the refusal names, as the statement writes it.
+		want string
+	}{
+		{name: "another type of the same schema",
+			sql:  []string{`CREATE TYPE "public"."a" AS ENUM ('1')`, `ALTER TYPE "public"."b" ADD VALUE 'y'`},
+			want: `pre-existing enum type "public"."b",`},
+		{name: "a type of the same name in another schema",
+			sql:  []string{"CREATE TYPE app.b AS ENUM ('1')", "ALTER TYPE public.b ADD VALUE 'y'"},
+			want: "pre-existing enum type public.b,"},
+		{name: "a type of another letter case",
+			sql:  []string{`CREATE TYPE "B" AS ENUM ('1')`, "ALTER TYPE b ADD VALUE IF NOT EXISTS 'y'"},
+			want: "pre-existing enum type b,"},
+		{name: "a dot in a quoted name",
+			sql:  []string{"CREATE TYPE app.b AS ENUM ('1')", `ALTER TYPE "app.b" ADD VALUE 'y'`},
+			want: `pre-existing enum type "app.b",`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			result := analyze(append(test.sql, "CREATE TABLE t (m text DEFAULT 'y')")...)
+
+			c.Assert(result.Findings, qt.HasLen, 1)
+			c.Assert(result.Findings[0].Reason, qt.Equals, txrequire.ReasonEnumValueUsed)
+			c.Assert(result.Findings[0].Message, qt.Contains, test.want)
+		})
+	}
+}
+
+// TestAnalyze_ATypeTheFileCreatesUnderAnotherSpelling is the control: the two
+// statements name one type, or may name one, so the file is not refused.
+func TestAnalyze_ATypeTheFileCreatesUnderAnotherSpelling(t *testing.T) {
+	tests := []struct {
+		name, create, alter string
+	}{
+		{name: "quotes", create: `CREATE TYPE "public"."b" AS ENUM ('1')`, alter: "ALTER TYPE public.b ADD VALUE 'y'"},
+		{name: "a bare name in upper case", create: "CREATE TYPE B AS ENUM ('1')", alter: "ALTER TYPE b ADD VALUE 'y'"},
+		{name: "a schema on the second name alone", create: "CREATE TYPE b AS ENUM ('1')", alter: "ALTER TYPE public.b ADD VALUE 'y'"},
+		{name: "a schema on the first name alone", create: "CREATE TYPE public.b AS ENUM ('1')", alter: "ALTER TYPE b ADD VALUE 'y'"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			result := analyze(test.create, test.alter, "CREATE TABLE t (m b DEFAULT 'y')")
+
+			c.Assert(result.RequiresAutocommit(), qt.IsFalse)
+		})
+	}
+}

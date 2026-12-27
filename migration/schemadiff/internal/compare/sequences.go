@@ -17,7 +17,7 @@ import (
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/objectlookup"
-	"ptah.run/internal/pgtypealias"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/tableref"
 )
 
@@ -338,7 +338,7 @@ func serialSequenceType(declared string) string {
 // columnType, a serial type or the integer type it stores: smallint, integer or
 // bigint, the three types a sequence has. It is empty for any other type.
 func integerSequenceType(columnType string) string {
-	switch canonical := pgtypealias.Canonical(columnType); canonical {
+	switch canonical := pgtypename.Format(columnType); canonical {
 	case "smallint", "integer", "bigint":
 		return canonical
 	case "auto_increment":

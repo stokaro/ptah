@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"ptah.run/core/objectidentity"
@@ -19,9 +20,11 @@ const (
 	DiffBaseType = "base_type"
 	// DiffNotNull is a domain's NOT NULL.
 	DiffNotNull = "not_null"
-	// DiffCheck is a domain's CHECK, compared in the server's spelling only,
-	// and its name where the declaration gives one.
+	// DiffCheck is a domain's CHECK constraints, compared one by one in the
+	// server's spelling, and by name where the declaration gives one.
 	DiffCheck = "check"
+	// DiffCollate is a domain's COLLATE clause.
+	DiffCollate = "collate"
 	// DiffDefault is a domain's default, compared in the server's spelling
 	// only.
 	DiffDefault = "default"
@@ -51,7 +54,7 @@ func ChangeKinds() []schemaext.Kind {
 
 // differences each kind's change may name.
 var (
-	domainDifferences    = []string{DiffBaseType, DiffNotNull, DiffCheck, DiffDefault, DiffComment}
+	domainDifferences    = []string{DiffBaseType, DiffCollate, DiffNotNull, DiffCheck, DiffDefault, DiffComment}
 	compositeDifferences = []string{DiffAttributes, DiffComment}
 	rangeDifferences     = append([]string{DiffSubtype}, append(RangeAttributes(), DiffComment)...)
 )
@@ -506,9 +509,10 @@ func nonNull(data json.RawMessage) json.RawMessage {
 	return data
 }
 
-// RebuildsType reports whether the domain changes its base type.
+// RebuildsType reports whether the domain changes its base type or its
+// collation, for which ALTER DOMAIN has no form.
 func (v *DomainChange) RebuildsType() bool {
-	return v != nil && v.Before != nil && v.After != nil && v.Differ(DiffBaseType)
+	return v != nil && v.Before != nil && v.After != nil && (v.Differ(DiffBaseType) || v.Differ(DiffCollate))
 }
 
 // RebuildsType reports whether the composite has no in-place attribute delta.
@@ -521,24 +525,65 @@ func (v *RangeChange) RebuildsType() bool {
 	return v != nil && v.Before != nil && v.After != nil && slices.ContainsFunc(v.Differs, func(name string) bool { return name != DiffComment })
 }
 
-// ReplacementCheck names the CHECK an in-place change of the domain named
-// domain adds. A name the declaration gives wins. Otherwise reusing a sole
-// constraint's name preserves its identity, and replacing a set, or adding the
-// first constraint, uses the name PostgreSQL gives an unnamed CHECK of the
-// domain, `<domain>_check` cut to 63 bytes. A read of the catalog takes that
-// name for no name, so a format that cannot spell a CHECK name still describes
-// the domain. The reverse plan uses the same answer before it can inspect the
-// changed catalog.
-func (v *DomainChange) ReplacementCheck(domain string) DomainCheck {
-	if v.After == nil || v.After.Check == "" {
-		return DomainCheck{}
+// CheckDelta returns the constraints that take the domain named domain from
+// Before to After in place: the ones to drop, by name, and the ones to add. Both
+// are empty where the two sides hold the same ones. A declared CHECK is the held one with its expression, in the
+// server's spelling where the server gave one, and with its name where the
+// declaration states a name. One the server refused is none of them.
+//
+// Every added constraint has a name, so a reverse plan can drop it before it
+// can read the changed catalog. A name the declaration gives wins. Otherwise a
+// constraint that replaces the only one the domain holds keeps its name, and
+// any other gets the first free name PostgreSQL gives an unnamed CHECK of the
+// domain: `<domain>_check` cut to 63 bytes, then `<domain>_check1`.
+func (v *DomainChange) CheckDelta(domain string) (dropped []string, added []DomainCheck) {
+	if v == nil || v.Before == nil || v.After == nil {
+		return nil, nil
 	}
+	kept, missing := v.After.matchChecks(v.Before.Checks)
+	names := make(map[string]bool, len(v.Before.Checks)+len(missing))
+	for i, check := range v.Before.Checks {
+		if kept[i] {
+			names[check.Name] = true
+		} else {
+			dropped = append(dropped, check.Name)
+		}
+	}
+	for _, index := range missing {
+		names[v.After.Checks[index].Name] = true
+	}
+	for _, index := range missing {
+		check := v.After.Checks[index]
+		switch {
+		case check.Name != "":
+		case len(v.Before.Checks) == 1 && len(v.After.Checks) == 1:
+			check.Name = v.Before.Checks[0].Name
+		default:
+			check.Name = freeCheckName(domain, names)
+		}
+		names[check.Name] = true
+		added = append(added, check)
+	}
+	return dropped, added
+}
+
+// ChecksAfter are the constraints the domain named domain holds once an
+// in-place change ran, in the order of their names, which is the order the
+// server checks them in.
+func (v *DomainChange) ChecksAfter(domain string) []DomainCheck {
+	dropped, added := v.CheckDelta(domain)
+	checks := slices.DeleteFunc(slices.Clone(v.Before.Checks), func(check DomainCheck) bool { return slices.Contains(dropped, check.Name) })
+	checks = append(checks, added...)
+	slices.SortFunc(checks, func(a, b DomainCheck) int { return strings.Compare(a.Name, b.Name) })
+	return checks
+}
+
+// freeCheckName is the name PostgreSQL gives an unnamed CHECK of domain where
+// taken are the names its constraints have.
+func freeCheckName(domain string, taken map[string]bool) string {
 	name := pgname.Object(domain, "", "check")
-	switch {
-	case v.After.CheckName != "":
-		name = v.After.CheckName
-	case v.Before != nil && len(v.Before.Checks) == 1:
-		name = v.Before.Checks[0].Name
+	for i := 1; taken[name]; i++ {
+		name = pgname.Object(domain, "", "check"+strconv.Itoa(i))
 	}
-	return DomainCheck{Name: name, Expression: v.After.Check}
+	return name
 }

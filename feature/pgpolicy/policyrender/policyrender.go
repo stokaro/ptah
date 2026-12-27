@@ -23,6 +23,7 @@ import (
 	"ptah.run/core/sqlutil"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/internal/sqlident"
+	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/tableref"
 )
 
@@ -174,12 +175,15 @@ func CreateStatement(name, table string, policy *pgpolicy.DesiredPolicy) string 
 	return policyClauses([]string{strings.Join(head, " ")}, policy)
 }
 
+// policyClauses adds the policy's clauses to lines. An expression may end in a
+// line comment, whatever source declares it, so each closing parenthesis is
+// written where the comment cannot take it in.
 func policyClauses(lines []string, policy *pgpolicy.DesiredPolicy) string {
 	if policy.Using != nil {
-		lines = append(lines, "    USING ("+*policy.Using+")")
+		lines = append(lines, "    USING ("+sqlscript.Enclosed(*policy.Using)+")")
 	}
 	if policy.WithCheck != nil {
-		lines = append(lines, "    WITH CHECK ("+*policy.WithCheck+")")
+		lines = append(lines, "    WITH CHECK ("+sqlscript.Enclosed(*policy.WithCheck)+")")
 	}
 	return strings.Join(lines, "\n") + "\n;"
 }

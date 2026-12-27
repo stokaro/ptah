@@ -13,7 +13,10 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/feature/pgextension"
 	"ptah.run/internal/atlassource"
+	"ptah.run/internal/pgtypeext"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/schemaprep"
 )
 
@@ -133,6 +136,7 @@ func WithCurrentPlacement(
 		}
 	}
 	kept := *desired
+	extensions := make(map[string]extensionPlacement)
 	objects, err := desired.FeatureObjects.All()
 	if err != nil {
 		return nil, err
@@ -147,13 +151,46 @@ func WithCurrentPlacement(
 		if !ok || schema == "" || schema == declared {
 			continue
 		}
+		if object.Ref.Kind == objectidentity.Kind(pgextension.ExtensionKind) {
+			extensions[pgextension.Name(object.Ref)] = extensionPlacement{source: declared, target: schema}
+		}
 		object.Ref, object.Value = renamer.WithSchemaRenamed(object.Ref, declared, schema)
 		if kept.FeatureObjects, err = kept.FeatureObjects.Replace(object); err != nil {
 			return nil, fmt.Errorf("keep %s in schema %q: %w", object.Ref.Path(), schema, err)
 		}
 	}
+	kept.Fields = placedExtensionColumns(desired.Fields, extensions, scope)
 	kept.Grants = append(slices.Clone(desired.Grants), createdRightsLeftOut(desired, current, scope, dialect)...)
 	return &kept, nil
+}
+
+type extensionPlacement struct {
+	source, target string
+}
+
+// placedExtensionColumns names an extension's types where the target keeps
+// the extension. A source may spell a column x.hstore even though the target
+// has no schema x. A namesake outside the installation schema is a different
+// type and keeps its spelling.
+func placedExtensionColumns(fields []schemamodel.Field, extensions map[string]extensionPlacement, scope string) []schemamodel.Field {
+	if len(extensions) == 0 {
+		return fields
+	}
+	providers := pgtypeext.Types()
+	placed := slices.Clone(fields)
+	for i, field := range fields {
+		ref, ok := pgtypename.Parse(field.Type)
+		if !ok {
+			continue
+		}
+		installation, found := extensions[providers[ref.Name]]
+		if !found || cmp.Or(ref.Schema, scope) != installation.source {
+			continue
+		}
+		ref.Schema = installation.target
+		placed[i].Type = ref.String()
+	}
+	return placed
 }
 
 // createdRightsLeftOut is a grant for each right the server gives PUBLIC on the

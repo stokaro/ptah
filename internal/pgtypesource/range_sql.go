@@ -126,7 +126,7 @@ func (t *rangeTokens) create() (sqlext.Value, error) {
 		}
 		name = strings.ToLower(name)
 		switch name {
-		case "subtype", pgtype.RangeSubtypeOpClass, pgtype.RangeCollation, pgtype.RangeCanonical, pgtype.RangeSubtypeDiff:
+		case "subtype", pgtype.RangeSubtypeOpClass, pgtype.RangeCollation, pgtype.RangeCanonical, pgtype.RangeSubtypeDiff, pgtype.RangeMultirangeTypeName:
 		default:
 			return sqlext.Value{}, ptaherr.At(start, fmt.Errorf("unsupported range option %q", name))
 		}
@@ -153,7 +153,8 @@ func (t *rangeTokens) create() (sqlext.Value, error) {
 		return sqlext.Value{}, err
 	}
 	declared := &pgtype.DesiredRange{Subtype: attributes["subtype"], SubtypeOpClass: attributes[pgtype.RangeSubtypeOpClass],
-		Collation: attributes[pgtype.RangeCollation], Canonical: attributes[pgtype.RangeCanonical], SubtypeDiff: attributes[pgtype.RangeSubtypeDiff]}
+		Collation: attributes[pgtype.RangeCollation], Canonical: attributes[pgtype.RangeCanonical], SubtypeDiff: attributes[pgtype.RangeSubtypeDiff],
+		MultirangeTypeName: attributes[pgtype.RangeMultirangeTypeName]}
 	object, err := pgtype.DesiredObject(ref, declared)
 	if err != nil {
 		return sqlext.Value{}, err

@@ -161,6 +161,11 @@ type ModifyColumnOperation struct {
 	// SeedsSequence names the sequence a plain column takes as its default, which
 	// the PostgreSQL family moves past the values the column holds.
 	SeedsSequence string
+	// SharesSeededSequence reports that the same plan seeds the sequence from
+	// another column too, so the statement never moves it below the value it
+	// has: the columns are seeded one after another, and the last one may hold
+	// the lower values.
+	SharesSeededSequence bool
 	// OmitNullBackfill asks for SET NOT NULL without filling the column's
 	// NULL rows from its declared default first, so the statement fails on a
 	// NULL row as it does when the column declares no default. It leaves out the

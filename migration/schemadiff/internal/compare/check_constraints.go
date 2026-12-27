@@ -1,6 +1,8 @@
 package compare
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -10,8 +12,10 @@ import (
 )
 
 // normalizeCheckExpression folds a condition for comparison: whitespace and
-// backticks outside strings go, letters outside strings are lowered, and a
-// cast or a character set introducer on a literal is dropped.
+// backticks outside strings go, letters outside strings are lowered, a
+// character set introducer on a literal is dropped, and so is a cast on a
+// literal where it cannot change the value ([checkExpressionNormalizer.skipLiteralCast]).
+// A double-quoted name keeps its case where quoting says that quotes do.
 //
 // Where a string ends is quoting's question, and a string is kept whole. On a
 // dialect whose strings read backslash escapes, a string is compared by the
@@ -22,21 +26,62 @@ import (
 // Elsewhere a string is compared as written. PostgreSQL stores `t <> 'p\'` as a
 // comparison with the two-byte string p\, outside an E'...' string.
 func normalizeCheckExpression(expr string, quoting normalize.Quoting) string {
-	expr = trimBalancedCheckParens(strings.TrimSpace(expr), quoting)
-
-	normalizer := checkExpressionNormalizer{expr: expr, quoting: quoting}
-	return canonicalizeCheckSetMembership(normalizer.normalize())
+	return foldCheckExpression(expr, quoting, nil).text
 }
 
-// normalizeCheckCondition is [normalizeCheckExpression] for the CHECK
-// comparison on dialect, which keeps the case of a name where the dialect's
-// names keep theirs ([checkWordFoldOf]).
-func normalizeCheckCondition(expr, dialect string) string {
-	quoting := normalize.QuotingOf(dialect)
-	expr = trimBalancedCheckParens(strings.TrimSpace(expr), quoting)
+// sameCheckExpressions reports whether two conditions are one once
+// [normalizeCheckExpression] folds both, and neither casts a string the other
+// casts to another type.
+func sameCheckExpressions(left, right string, quoting normalize.Quoting) bool {
+	return foldCheckExpression(left, quoting, nil).same(foldCheckExpression(right, quoting, nil))
+}
 
-	normalizer := checkExpressionNormalizer{expr: expr, quoting: quoting, foldWord: checkWordFoldOf(dialect)}
-	return canonicalizeCheckSetMembership(normalizer.normalize())
+// sameCheckConditions is [sameCheckExpressions] for the CHECK comparison on
+// dialect, which keeps the case of a name where the dialect's names keep
+// theirs ([checkWordFoldOf]).
+func sameCheckConditions(left, right, dialect string) bool {
+	quoting, foldWord := normalize.QuotingOf(dialect), checkWordFoldOf(dialect)
+	return foldCheckExpression(left, quoting, foldWord).same(foldCheckExpression(right, quoting, foldWord))
+}
+
+// foldedCondition is a condition folded for comparison, and the casts the fold
+// took off its strings.
+type foldedCondition struct {
+	text string
+	// casts holds one type per occurrence of a string, empty for an uncast
+	// occurrence. A membership test may list distinct strings in any order.
+	casts map[string][]string
+}
+
+func foldCheckExpression(expr string, quoting normalize.Quoting, foldWord func(string) bool) foldedCondition {
+	expr = trimBalancedCheckParens(strings.TrimSpace(expr), quoting)
+	normalizer := checkExpressionNormalizer{expr: expr, quoting: quoting, foldWord: foldWord}
+	return foldedCondition{text: canonicalizeCheckSetMembership(normalizer.normalize()), casts: normalizer.casts}
+}
+
+// same reports whether two folded conditions are one. A server prints a cast
+// on every string it stores, to the type the string took from the expression
+// around it. A length or precision can change the value, so it must match
+// even where only one side writes a cast. Two casts of one string
+// to two types are two values: '5'::numeric / 2 is 2.5 and '5'::integer / 2
+// is 2.
+func (c foldedCondition) same(other foldedCondition) bool {
+	if c.text != other.text {
+		return false
+	}
+	for literal, types := range c.casts {
+		if !slices.EqualFunc(types, other.casts[literal], sameLiteralCast) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameLiteralCast(left, right string) bool {
+	if left == "" || right == "" {
+		return !strings.Contains(left, "(") && !strings.Contains(right, "(")
+	}
+	return normalize.SameCastType(left, right)
 }
 
 type checkExpressionNormalizer struct {
@@ -47,6 +92,11 @@ type checkExpressionNormalizer struct {
 	// foldWord, when set, is the one word test: a word it accepts is lowered
 	// and every other word keeps its case. Nil lowers every letter.
 	foldWord func(word string) bool
+	// literal is the string or the number written last with nothing but white
+	// space after it, and empty where something else was written since.
+	literal string
+	// casts collects [foldedCondition.casts].
+	casts map[string][]string
 }
 
 func (n *checkExpressionNormalizer) normalize() string {
@@ -64,20 +114,21 @@ func (n *checkExpressionNormalizer) writeNext() {
 	if unicode.IsSpace(rune(ch)) || ch == '`' {
 		return
 	}
-	if n.writeWord() {
+	if n.writeNumber() {
 		return
 	}
-	if n.foldWord == nil && ch >= 'A' && ch <= 'Z' {
-		ch += 'a' - 'A'
+	n.literal = ""
+	if n.writeQuotedName() || n.writeWord() {
+		return
 	}
 	n.builder.WriteByte(ch)
 }
 
-// writeWord writes the word that starts at pos, lowered where foldWord
-// accepts it and as written where it does not, and leaves pos on its last
-// byte. It writes nothing when foldWord is nil or no word starts at pos.
+// writeWord writes the word that starts at pos and leaves pos on its last
+// byte. A word is lowered where foldWord accepts it and written as it stands
+// where it does not; a nil foldWord lowers its ASCII letters.
 func (n *checkExpressionNormalizer) writeWord() bool {
-	if n.foldWord == nil || !isCheckWordStart(n.expr[n.pos]) || (n.pos > 0 && isCheckWordByte(n.expr[n.pos-1])) {
+	if !isCheckWordStart(n.expr[n.pos]) {
 		return false
 	}
 	end := n.pos
@@ -85,12 +136,55 @@ func (n *checkExpressionNormalizer) writeWord() bool {
 		end++
 	}
 	word := n.expr[n.pos:end]
-	if n.foldWord(word) {
+	switch {
+	case n.foldWord == nil:
+		word = lowerASCIILetters(word)
+	case n.foldWord(word):
 		word = strings.ToLower(word)
 	}
 	n.builder.WriteString(word)
 	n.pos = end - 1
 	return true
+}
+
+// writeNumber writes the number that starts at pos, in lower case, and leaves
+// pos on its last byte. A digit inside a name never starts one: writeWord
+// takes the whole name.
+func (n *checkExpressionNormalizer) writeNumber() bool {
+	if ch := n.expr[n.pos]; ch < '0' || ch > '9' {
+		return false
+	}
+	end := n.pos
+	for end < len(n.expr) && (isCheckWordByte(n.expr[end]) || n.expr[end] == '.') {
+		end++
+	}
+	n.literal = lowerASCIILetters(n.expr[n.pos:end])
+	n.builder.WriteString(n.literal)
+	n.pos = end - 1
+	return true
+}
+
+// writeQuotedName writes the name in double quotes that opens at pos as it
+// stands, and leaves pos on its closing quote, on a dialect whose quotes keep
+// a name's case.
+func (n *checkExpressionNormalizer) writeQuotedName() bool {
+	if n.expr[n.pos] != '"' || !n.quoting.QuotedNamesKeepCase {
+		return false
+	}
+	end := n.quoting.QuotedEnd(n.expr, n.pos)
+	n.builder.WriteString(n.expr[n.pos : end+1])
+	n.pos = end
+	return true
+}
+
+// lowerASCIILetters lowers the ASCII letters of text and leaves every other byte.
+func lowerASCIILetters(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, text)
 }
 
 // isCheckWordStart reports a byte a name or a keyword may start with: an
@@ -119,12 +213,14 @@ func (n *checkExpressionNormalizer) writeString() bool {
 	n.pos = end
 	if n.quoting.BackslashEscapes {
 		if value, read := lexer.StringValue(literal, backslashStrings); read {
-			n.builder.WriteByte('\'')
-			n.builder.WriteString(strings.ReplaceAll(value, "'", "''"))
-			n.builder.WriteByte('\'')
-			return true
+			literal = "'" + strings.ReplaceAll(value, "'", "''") + "'"
 		}
 	}
+	n.literal = literal
+	if n.casts == nil {
+		n.casts = make(map[string][]string)
+	}
+	n.casts[literal] = append(n.casts[literal], "")
 	n.builder.WriteString(literal)
 	return true
 }
@@ -137,16 +233,48 @@ func (n *checkExpressionNormalizer) skipCharsetIntroducer(ch byte) bool {
 	return true
 }
 
+// skipLiteralCast passes over the cast at pos and leaves pos on its last
+// byte, where the cast is on a literal and says nothing a comparison has to
+// read. A cast on a string is recorded in casts: PostgreSQL prints
+// kind = 'a' as kind = 'a'::text. A cast on a number is passed over only where
+// it leaves the number as it is ([castKeepsNumber]); PostgreSQL prints a cast it
+// adds to a number around parentheses, (5)::numeric, so a cast right after a
+// number is one an author wrote. Everything after the type name is part of the
+// expression, and a cast on anything but a literal is too.
 func (n *checkExpressionNormalizer) skipLiteralCast(ch byte) bool {
-	if ch != ':' || n.pos+1 >= len(n.expr) || n.expr[n.pos+1] != ':' || !checkCastFollowsLiteral(n.expr, n.pos) {
+	if ch != ':' || n.literal == "" || !strings.HasPrefix(n.expr[n.pos:], "::") {
 		return false
 	}
-	n.pos += 2
-	for n.pos < len(n.expr) && isCheckCastChar(rune(n.expr[n.pos])) {
-		n.pos++
+	end := normalize.CastEnd(n.expr, n.pos)
+	name := strings.TrimSpace(n.expr[n.pos+len("::") : end])
+	switch {
+	case name == "":
+		return false
+	case n.literal[0] != '\'':
+		if !castKeepsNumber(n.literal, name) {
+			return false
+		}
+	default:
+		types := n.casts[n.literal]
+		types[len(types)-1] = name
 	}
-	n.pos--
+	// A second cast acts on the result of the first, not on the literal.
+	n.literal = ""
+	n.pos = end - 1
 	return true
+}
+
+// castKeepsNumber reports whether a cast of number to the type name gives the
+// value and the type PostgreSQL reads number as anyway: integer for digits
+// alone that fit one, and numeric for a number with a point or an exponent. A
+// cast to any other type can change what the expression around it computes, as
+// 5::numeric / 2 differs from 5 / 2.
+func castKeepsNumber(number, name string) bool {
+	if strings.ContainsAny(number, ".e") {
+		return normalize.SameCastType(name, "numeric")
+	}
+	_, err := strconv.ParseInt(number, 10, 32)
+	return err == nil && normalize.SameCastType(name, "integer")
 }
 
 // checkCharsetIntroducerFollows reports whether expr holds a character set
@@ -219,21 +347,6 @@ func checkOuterParensWrap(expr string, quoting normalize.Quoting) bool {
 		}
 	}
 	return depth == 0
-}
-
-func isCheckCastChar(ch rune) bool {
-	return unicode.IsLetter(ch) || unicode.IsDigit(ch) || ch == '_' || ch == '[' || ch == ']' || ch == '.'
-}
-
-func checkCastFollowsLiteral(expr string, castIndex int) bool {
-	for i := castIndex - 1; i >= 0; i-- {
-		ch := expr[i]
-		if unicode.IsSpace(rune(ch)) {
-			continue
-		}
-		return ch == '\'' || (ch >= '0' && ch <= '9')
-	}
-	return false
 }
 
 func checkExpressionHasUnsupportedRewrite(desired, database string) bool {

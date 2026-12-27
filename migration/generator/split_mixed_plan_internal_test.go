@@ -1,9 +1,8 @@
 package generator
 
 // White-box testing required: splitEnumValueAdditionDiff decides what travels
-// into the leading no_transaction file, and the decision is not visible in the
-// published migrations -- a removal that wrongly moved would produce a file
-// carrying only a warning comment, which reads as an ordinary empty result.
+// into the leading no_transaction file, and what an entry carries there is not
+// visible in the published migrations until a rollback fails on a server.
 
 import (
 	"testing"
@@ -14,35 +13,31 @@ import (
 )
 
 // TestSplitEnumValueAdditionDiff_MovesOnlyTheAdditions is the control for the
-// half of the split that decides what travels.
+// half of the split that decides what travels: an enum that only gains values,
+// with everything its change carries.
 //
-// A removal stays behind deliberately: PostgreSQL cannot execute one, so the
-// planner writes a warning comment for it, and moving that comment into a
-// no_transaction file of its own would separate it from the change it
-// documents while producing a migration that does nothing.
+// An enum that also loses a value or changes its order stays whole. The plan
+// creates such a type again with every declared value, so a file that added a
+// value to it first would change a type the next file replaces.
 func TestSplitEnumValueAdditionDiff_MovesOnlyTheAdditions(t *testing.T) {
 	c := qt.New(t)
-
+	columns := []difftypes.TableDiff{{TableName: "users", ColumnsModified: []difftypes.ColumnDiff{{ColumnName: "s"}}}}
+	added := difftypes.EnumDiff{EnumName: "color", ValuesAdded: []string{"blue"}, HeldValues: []string{"red"},
+		DeclaredValues: []string{"red", "blue"}, Conversions: columns}
+	mixed := difftypes.EnumDiff{EnumName: "status", ValuesAdded: []string{"archived"}, ValuesRemoved: []string{"draft"}, Conversions: columns}
+	reordered := difftypes.EnumDiff{EnumName: "level", ValuesAdded: []string{"none"}, Reordered: true}
 	diff := &difftypes.SchemaDiff{
-		TablesAdded: difftypes.TableChanges{{Name: "users"}},
-		EnumsModified: []difftypes.EnumDiff{{
-			EnumName:      "status",
-			ValuesAdded:   []string{"archived"},
-			ValuesRemoved: []string{"draft"},
-		}},
+		TablesAdded:   difftypes.TableChanges{{Name: "users"}},
+		EnumsModified: []difftypes.EnumDiff{added, mixed, reordered},
 	}
 
 	groups := splitEnumValueAdditionDiff(diff)
 
-	c.Assert(groups.noTransaction.EnumsModified, qt.HasLen, 1)
-	c.Assert(groups.noTransaction.EnumsModified[0].ValuesAdded, qt.DeepEquals, []string{"archived"})
-	c.Assert(groups.noTransaction.EnumsModified[0].ValuesRemoved, qt.IsNil)
+	c.Assert(groups.noTransaction.EnumsModified, qt.DeepEquals, []difftypes.EnumDiff{added})
 	c.Assert(groups.noTransaction.TablesAdded, qt.IsNil)
-
-	c.Assert(groups.transactional.EnumsModified, qt.HasLen, 1)
-	c.Assert(groups.transactional.EnumsModified[0].ValuesRemoved, qt.DeepEquals, []string{"draft"})
-	c.Assert(groups.transactional.EnumsModified[0].ValuesAdded, qt.IsNil)
+	c.Assert(groups.transactional.EnumsModified, qt.DeepEquals, []difftypes.EnumDiff{mixed, reordered})
 	c.Assert(groups.transactional.TablesAdded.Names(), qt.DeepEquals, []string{"users"})
+	c.Assert(diff.EnumsModified, qt.HasLen, 3, qt.Commentf("the input is left as it was"))
 }
 
 // TestSplitConstraintValidationDiff_MovesOnlyTheValidations is the control for

@@ -308,6 +308,25 @@ func clonedCollectionRows() []clonedCollectionRow {
 				})
 			},
 		},
+		{
+			// Not filtered: a DROP of the view takes the rule whatever a
+			// selection leaves out, and a plan that creates the view again puts
+			// it back.
+			field: "ViewParts", present: "active_users.keep_rows", absent: "active_users.nosuch_rule",
+			seed: func(s *catalog.Database) {
+				s.ViewParts = append(s.ViewParts, catalog.ViewParts{Name: "active_users", Attached: []catalog.ViewAttachment{{
+					Kind: catalog.ViewRule, Name: "keep_rows", Statement: "CREATE RULE keep_rows AS ON DELETE TO active_users DO INSTEAD NOTHING",
+				}}})
+			},
+		},
+		{
+			// Not filtered: the server applies its default privileges to every
+			// object the plan creates.
+			field: "CreationPrivileges", present: "future_reader", absent: "nosuch_future_reader",
+			seed: func(s *catalog.Database) {
+				s.CreationPrivileges = append(s.CreationPrivileges, catalog.CreationPrivilege{ObjectType: "TABLE", Role: "future_reader", Privilege: "SELECT"})
+			},
+		},
 	}
 }
 

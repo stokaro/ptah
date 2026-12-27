@@ -76,3 +76,59 @@ func TestCompare_DropsAnExtensionNothingNeeds(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(extensionChanges(diff), qt.DeepEquals, []*pgextension.Change{{Before: &pgextension.ObservedExtension{Schema: "public", Version: "2.30.2"}}})
 }
+
+// withCitextIn is a database that holds the citext extension in schema and
+// nothing else, read by a reader that describes every extension.
+func withCitextIn(schema string) *catalog.Database {
+	return &catalog.Database{
+		FeatureObjects: must.Must(schemaext.NewObjects(must.Must(pgextension.ObservedObject(pgextension.Ref("citext"),
+			pgextension.ObservedExtension{Schema: schema, Version: "1.6"})))),
+		FeatureCoverage: must.Must(pgextension.CompleteCoverage(schemaext.Observed)),
+	}
+}
+
+// accountsTyped is a desired schema with one column of columnType, which
+// claims to describe every extension while it declares none.
+func accountsTyped(columnType string) *schemamodel.Database {
+	return &schemamodel.Database{
+		Tables:          []schemamodel.Table{{StructName: "Account", Name: "accounts"}},
+		Fields:          []schemamodel.Field{{StructName: "Account", Name: "email", Type: columnType, Nullable: true}},
+		FeatureCoverage: must.Must(pgextension.CompleteCoverage(schemaext.Desired)),
+	}
+}
+
+// TestCompare_KeepsTheExtensionAColumnTypeNeeds holds the rule to every way a
+// column spells an extension's type. Read as another word, the plan drops the
+// extension the column uses, and the server refuses it.
+func TestCompare_KeepsTheExtensionAColumnTypeNeeds(t *testing.T) {
+	for _, columnType := range []string{
+		"citext", "CITEXT", "citext[]", "extensions.citext", `"extensions"."citext"`, `"citext"`, "citext[3]", "extensions.citext[][]",
+	} {
+		t.Run(columnType, func(t *testing.T) {
+			c := qt.New(t)
+
+			diff, err := schemadiff.CompareWithOptions(t.Context(), accountsTyped(columnType), withCitextIn("extensions"),
+				&config.CompareOptions{Dialect: "postgres"}, builtintest.Runtime())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(extensionChanges(diff), qt.HasLen, 0)
+		})
+	}
+}
+
+// TestCompare_DropsTheExtensionATypeOfItsNameDoesNotNeed is the control: a
+// type of that name in another schema, or in another letter case, is not the
+// extension's.
+func TestCompare_DropsTheExtensionATypeOfItsNameDoesNotNeed(t *testing.T) {
+	for _, columnType := range []string{"app.citext", `"Citext"`, "citext_like"} {
+		t.Run(columnType, func(t *testing.T) {
+			c := qt.New(t)
+
+			diff, err := schemadiff.CompareWithOptions(t.Context(), accountsTyped(columnType), withCitextIn("extensions"),
+				&config.CompareOptions{Dialect: "postgres"}, builtintest.Runtime())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(extensionChanges(diff), qt.HasLen, 1)
+		})
+	}
+}

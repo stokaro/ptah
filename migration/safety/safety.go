@@ -1466,11 +1466,13 @@ func assessOwnerChange(node ast.Node, assessment StatementAssessment) StatementA
 	return assessment
 }
 
-// restoresOwner reports whether node gives a view it creates again back to
-// the role that owned it before the plan dropped it. Nothing changes hands:
-// the role that owned the view owns it again.
+// restoresOwner reports whether node gives a view or a routine the plan
+// creates again back to the role that owned it before the plan dropped it.
+// Nothing changes hands: the role that owned the object owns it again.
 func restoresOwner(node ast.Node) bool {
 	switch n := node.(type) {
+	case *ast.AlterOwnerNode:
+		return n.Restored
 	case *ast.CreateViewNode:
 		return n.Owner != "" && n.OwnerRestored
 	case *ast.CreateMaterializedViewNode:
@@ -1747,8 +1749,9 @@ const (
 	revokeMembershipReason = "removing a member from a role takes away the privileges it held through the role"
 	ownerReason            = "OWNER TO gives the object to another role: the role that owned it loses an owner's privileges, " +
 		"and a view then reads its tables with the new owner's privileges"
-	restoreOwnerReason = "OWNER TO gives the view the plan creates again back to the role that owned it before the drop, " +
-		"which the declaration does not name: the view reads its tables with that role's privileges, as it did before"
+	restoreOwnerReason = "OWNER TO gives the object the plan creates again back to the role that owned it before the drop, " +
+		"which the declaration does not name: a view reads its tables, and a SECURITY DEFINER routine runs, " +
+		"with that role's privileges, as before"
 )
 
 // rlsForceDirections counts the FORCE changes that turn the flag on and off.

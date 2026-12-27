@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/declaredenum"
 	"ptah.run/internal/schemaexport"
 	"ptah.run/internal/tableref"
 )
@@ -74,6 +75,7 @@ type relation struct {
 
 // build resolves the document model from a declared schema.
 func build(db *schemamodel.Database, opts Options) document {
+	db = declaredenum.NameColumns(db)
 	selected := schemaexport.SelectTables(db, schemaexport.Options{
 		IncludeTables: opts.IncludeTables,
 		ExcludeTables: opts.ExcludeTables,

@@ -118,6 +118,20 @@ func reverseAggregate(record schemaext.ChangeRecord, change *tsdiff.ContinuousAg
 		}
 		reversed.After = before
 	}
+	if change.Before != nil && change.After != nil {
+		// The definition is the server's own spelling of the body, so a
+		// rollback that changes the body too is told apart from one that sets
+		// the option alone.
+		reversed.After.Normalized = &tsschema.NormalizedBody{Body: change.Before.Definition}
+	}
+	if change.SetsOption() {
+		// The forward change keeps the definition the server holds.
+		after := change.Before.Copy()
+		after.MaterializedOnly = new(*change.After.MaterializedOnly)
+		reversed.Before, projection.Value = after, after.Clone()
+		return schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: reversed},
+			ForwardState: []schemaext.ProjectedValue{projection}, Strategy: "set the previous materialized_only of the continuous aggregate in place"}, nil
+	}
 	var strategy string
 	switch {
 	case change.Before == nil:
@@ -127,7 +141,7 @@ func reverseAggregate(record schemaext.ChangeRecord, change *tsdiff.ContinuousAg
 	default:
 		strategy = "replace the continuous aggregate with its captured definition"
 	}
-	limitations := []string{"A continuous aggregate is recreated WITH NO DATA; its materialized history is rebuilt only by a refresh."}
+	limitations := []string{"A continuous aggregate is recreated WITH NO DATA; its materialized history is rebuilt only by a refresh, which cannot restore a period whose raw rows are gone."}
 	if change.Before == nil {
 		limitations = []string{"Dropping the continuous aggregate discards its materialized data."}
 	}

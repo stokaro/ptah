@@ -25,6 +25,7 @@ import (
 	"ptah.run/internal/columnsequence"
 	"ptah.run/internal/convert/features"
 	"ptah.run/internal/defaultlit"
+	"ptah.run/internal/indexkey"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/schemaprep"
@@ -168,6 +169,13 @@ func describeDatabase(ctx context.Context, db *schemamodel.Database, prepared []
 	// server facts.
 	effective := *db
 	effective.Fields = schemaprep.ComparedFields(db.Fields, dialect, facts.CharsetAliases, facts.CharsetDefaultCollations)
+	// The type of a column is SQL text on the current side, so a name a Go
+	// annotation or a YAML document writes without quotes is written with them.
+	if described, found := platform.Lookup(dialect); found && described.Comparison.QualifiedTypeNames {
+		effective.Fields = schemaprep.QualifyFieldUserTypes(effective.Fields, schemaprep.DeclaredUserTypes{
+			Enums: db.Enums, Defined: schemaext.DefinedTypes(db.FeatureObjects),
+		}, dialect)
+	}
 	db = &effective
 	// A document converted to stand for a database holds what the target's
 	// reader would report, such as the unique index YDB holds for a UNIQUE
@@ -500,7 +508,7 @@ func toDBIndexes(
 	readBack schemaprojection.ReadBack,
 ) []catalog.Index {
 	out := make([]catalog.Index, 0, len(indexes))
-	for _, index := range indexes {
+	for _, index := range indexkey.ReadTexts(indexes, dialect) {
 		tableName, schema := indexTable(index.StructName, index.TableName, tables)
 		out = append(out, catalog.Index{
 			Facets:         index.Facets,
@@ -577,6 +585,8 @@ func toDBIndexParts(parts []schemamodel.IndexPart, fields []string, indexOperato
 			Operator:   operator,
 			Prefix:     part.Prefix,
 			Desc:       part.Desc,
+			Collation:  part.Collation,
+			Sharding:   part.Sharding,
 			NullsOrder: part.NullsOrder,
 		}
 	}

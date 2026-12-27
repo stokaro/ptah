@@ -86,7 +86,7 @@ func TestScopeDiffStatePreservesGeneratedDomainDependencies(t *testing.T) {
 	domain, found, err := got.schema.FeatureObjects.Get(pgtype.Ref(pgtype.DomainKind, "doms", "positive"))
 	c.Assert(err, qt.IsNil)
 	c.Assert(found, qt.IsTrue)
-	c.Assert(domain.Value, qt.DeepEquals, &pgtype.DesiredDomain{BaseType: "integer", Check: "VALUE > 0"})
+	c.Assert(domain.Value, qt.DeepEquals, &pgtype.DesiredDomain{BaseType: "integer", Checks: []pgtype.DomainCheck{{Expression: "VALUE > 0"}}})
 }
 
 func TestScopeDiffStatePreservesQualifiedDatabaseFunctionIdentity(t *testing.T) {

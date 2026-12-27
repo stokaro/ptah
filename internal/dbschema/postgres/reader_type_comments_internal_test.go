@@ -38,17 +38,17 @@ func commentedTypeServer(tb interface{ Cleanup(func()) }, caps capability.Capabi
 		case strings.Contains(query, "t.typtype = 'd'"):
 			return dbtest.QueryResult{
 				Columns: typeColumns("d"),
-				Rows:    [][]driver.Value{{"public", "d", "integer", false, "", "", "", comment}},
+				Rows:    [][]driver.Value{{"public", "d", "integer", "", "", false, "", "", "", comment}},
 			}, nil
 		case strings.Contains(query, "t.typtype = 'c'"):
 			return dbtest.QueryResult{
 				Columns: typeColumns("c"),
-				Rows:    [][]driver.Value{{"public", "c", "n", "integer", int64(1), comment}},
+				Rows:    [][]driver.Value{{"public", "c", "n", "integer", "", "", int64(1), comment}},
 			}, nil
 		default:
 			return dbtest.QueryResult{
 				Columns: typeColumns("r"),
-				Rows:    [][]driver.Value{{"public", "r", "integer", "int4_ops", "", "", "", comment}},
+				Rows:    [][]driver.Value{{"public", "r", "integer", "", "int4_ops", "", "", "", "public", "r_multirange", comment}},
 			}, nil
 		}
 	})

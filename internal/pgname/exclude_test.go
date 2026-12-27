@@ -49,6 +49,13 @@ func TestExclude(t *testing.T) {
 		{name: "a cast to a type with a modifier", table: "p2", elements: "('2000-01-01'::timestamp(3) with time zone) WITH =", want: "p2_timestamptz_excl"},
 		{name: "a cast of a cast", table: "n9", elements: "(1::boolean::int) WITH =", taken: []string{"n9_int8_excl"}, want: "n9_int4_excl"},
 		{name: "a cast of a function", table: "m7", elements: "(lower(t)::varchar) WITH =", want: "m7_lower_excl"},
+		{name: "CAST of a column with no parentheses around it", table: "t", elements: "CAST(a AS text) WITH =", want: "t_a_excl"},
+		{name: "CAST of a constant with none", table: "t", elements: "CAST(1 AS bigint) WITH =", want: "t_int8_excl"},
+		{name: "a test of a normal form", table: "t", elements: "(name IS NORMALIZED) WITH =", want: "t_is_normalized_excl"},
+		{name: "a test of a named normal form", table: "t", elements: "(name || 'x' IS NFC NORMALIZED) WITH =", want: "t_is_normalized_excl"},
+		{name: "the negation of such a test", table: "t", elements: "(name IS NOT NORMALIZED) WITH =", want: "t_expr_excl"},
+		{name: "such a test under NOT", table: "t", elements: "(NOT name IS NORMALIZED) WITH =", want: "t_expr_excl"},
+		{name: "a column named after the word", table: "t", elements: "(normalized) WITH =", want: "t_normalized_excl"},
 		{name: "CAST of a column", table: "n4", elements: "(CAST(r AS text)) WITH =", want: "n4_r_excl"},
 		{name: "COALESCE", table: "m3", elements: "(coalesce(r, s)) WITH =", want: "m3_coalesce_excl"},
 		{name: "NULLIF", table: "m8", elements: "(nullif(r, 0)) WITH =", want: "m8_nullif_excl"},
@@ -76,6 +83,57 @@ func TestExclude(t *testing.T) {
 			})
 
 			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestExclude_NamesTheOutermostConstruct names an EXCLUDE over one element.
+// Every row is the name PostgreSQL 16.16 gave the element in CREATE TABLE t,
+// read back from pg_constraint. An operator has no name, whatever the names of
+// its operands are, and a cast, a COLLATE, a subscript, an ARRAY or a CASE names
+// the expression only where it is all of it.
+func TestExclude_NamesTheOutermostConstruct(t *testing.T) {
+	tests := []struct{ element, want string }{
+		{element: "(a::text || name)", want: "expr"},
+		{element: "(name || a::text)", want: "expr"},
+		{element: "(a::int4 + 1)", want: "expr"},
+		{element: "(a::text = '1')", want: "expr"},
+		{element: `(name COLLATE "C" || 'x')`, want: "expr"},
+		{element: "(arr[1] + 1)", want: "expr"},
+		{element: "(ARRAY[a] || b)", want: "expr"},
+		{element: "(CASE WHEN a>0 THEN 1 ELSE 2 END + 1)", want: "expr"},
+		{element: "(-a::int)", want: "expr"},
+		{element: "(NOT (a > 1))", want: "expr"},
+		{element: "(a IS NULL)", want: "expr"},
+		{element: "(a IN (1,2))", want: "expr"},
+		{element: "(name LIKE 'x%')", want: "expr"},
+		{element: "(a BETWEEN 1 AND 2)", want: "expr"},
+		{element: "(a OPERATOR(pg_catalog.+) 1)", want: "expr"},
+		{element: "(coalesce(a, 1) + 1)", want: "expr"},
+		{element: "trim(name)", want: "btrim"},
+		{element: "trim(both from name)", want: "btrim"},
+		{element: "trim('x' from name)", want: "btrim"},
+		{element: "trim(leading from name)", want: "ltrim"},
+		{element: "trim(trailing from name)", want: "rtrim"},
+		{element: "(trim(name)::varchar)", want: "btrim"},
+		{element: "(ts AT TIME ZONE 'UTC')", want: "timezone"},
+		{element: `("at")`, want: "at"},
+		{element: `(a::text COLLATE "C")`, want: "a"},
+		{element: "((a + 1)::text)", want: "text"},
+		{element: `((a + 1)::text COLLATE "C")`, want: "text"},
+		{element: "(CASE WHEN a>0 THEN 1 ELSE 2 END::text)", want: "text"},
+		{element: `(CASE WHEN a::int > 0 THEN name COLLATE "C" ELSE 'x' END)`, want: "case"},
+		{element: "((ARRAY[a, b])[1])", want: "array"},
+		{element: "((arr)[1])", want: "arr"},
+		{element: "(name::varchar(10))", want: "name"},
+		{element: "((name || 'x')::varchar(10))", want: "varchar"},
+		{element: "(extract(year from ts))", want: "extract"},
+		{element: "(position('a' in name))", want: "position"},
+	}
+	for _, test := range tests {
+		t.Run(test.element, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(pgname.Exclude("t", test.element+" WITH =", nil), qt.Equals, "t_"+test.want+"_excl")
 		})
 	}
 }

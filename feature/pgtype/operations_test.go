@@ -36,11 +36,11 @@ func TestOperationCodecs_HappyPath(t *testing.T) {
 		wire      string
 	}{
 		{name: "a domain creation", operation: &pgtype.CreateDomain{Target: target(pgtype.DomainKind, "app", "qty"), BaseType: "int", NotNull: true},
-			wire: `{"target":{"kind":"ptah.run/pgtype/domain","schema":"app","name":"qty"},"base_type":"int","not_null":true,` +
-				`"default":"","default_expr":"","check":"","check_name":""}`},
+			wire: `{"target":{"kind":"ptah.run/pgtype/domain","schema":"app","name":"qty"},"base_type":"int","collate":"","not_null":true,` +
+				`"default":"","default_expr":"","checks":null}`},
 		{name: "a domain alteration, its empty list written null",
-			operation: &pgtype.AlterDomain{Target: target(pgtype.DomainKind, "", "qty"), DropChecks: make([]string, 0), AddCheck: "VALUE = 1"},
-			wire: `{"target":{"kind":"ptah.run/pgtype/domain","schema":"","name":"qty"},"drop_checks":null,"add_check":"VALUE = 1","check_name":"",` +
+			operation: &pgtype.AlterDomain{Target: target(pgtype.DomainKind, "", "qty"), DropChecks: make([]string, 0), AddChecks: []pgtype.DomainCheck{{Expression: "VALUE = 1"}}},
+			wire: `{"target":{"kind":"ptah.run/pgtype/domain","schema":"","name":"qty"},"drop_checks":null,"add_checks":[{"name":"","expression":"VALUE = 1"}],` +
 				`"set_default":"","drop_default":false,"not_null":null}`},
 		{name: "a composite type alteration",
 			operation: &pgtype.AlterComposite{Target: target(pgtype.CompositeKind, "", "addr"), Drop: []string{"zip"},
@@ -49,7 +49,7 @@ func TestOperationCodecs_HappyPath(t *testing.T) {
 				`"add":[{"name":"postcode","type":"text"}]}`},
 		{name: "a range type creation", operation: &pgtype.CreateRange{Target: target(pgtype.RangeKind, "", "fr"), Subtype: "float8"},
 			wire: `{"target":{"kind":"ptah.run/pgtype/range","schema":"","name":"fr"},"subtype":"float8","subtype_opclass":"",` +
-				`"collation":"","canonical":"","subtype_diff":""}`},
+				`"collation":"","canonical":"","subtype_diff":"","multirange_type_name":""}`},
 		{name: "a drop", operation: &pgtype.Drop{Target: target(pgtype.CompositeKind, "", "addr"), IfExists: true, Cascade: true},
 			wire: `{"target":{"kind":"ptah.run/pgtype/composite","schema":"","name":"addr"},"if_exists":true,"cascade":true}`},
 		{name: "a drop before a rebuild", operation: &pgtype.Drop{Target: target(pgtype.CompositeKind, "", "addr"), Rebuild: true},
@@ -122,7 +122,7 @@ func TestOperationCodecs_FailurePath(t *testing.T) {
 		wire string
 	}{
 		{name: "an empty constraint list", kind: pgtype.AlterDomainKind,
-			wire: `{"target":{"kind":"ptah.run/pgtype/domain","schema":"","name":"x"},"drop_checks":[],"add_check":"VALUE = 1","check_name":"",` +
+			wire: `{"target":{"kind":"ptah.run/pgtype/domain","schema":"","name":"x"},"drop_checks":[],"add_checks":[{"name":"","expression":"VALUE = 1"}],` +
 				`"set_default":"","drop_default":false,"not_null":null}`},
 		{name: "a missing key", kind: pgtype.DropKind, wire: `{"target":{"kind":"ptah.run/pgtype/domain","schema":"","name":"x"}}`},
 		{name: "a target without its schema", kind: pgtype.DropKind,
@@ -236,7 +236,7 @@ func TestOperations_ReportTheirEffectAndChange(t *testing.T) {
 	}{
 		{name: "a domain creation", operation: &pgtype.CreateDomain{Target: target(pgtype.DomainKind, "", "qty"), BaseType: "int"},
 			impact: schemaext.Additive, action: ast.ExtensionAdd},
-		{name: "a domain alteration", operation: &pgtype.AlterDomain{Target: target(pgtype.DomainKind, "", "qty"), AddCheck: "VALUE = 1"},
+		{name: "a domain alteration", operation: &pgtype.AlterDomain{Target: target(pgtype.DomainKind, "", "qty"), AddChecks: []pgtype.DomainCheck{{Expression: "VALUE = 1"}}},
 			impact: schemaext.Behavioral, action: ast.ExtensionModify},
 		{name: "an added attribute", operation: &pgtype.AlterComposite{Target: target(pgtype.CompositeKind, "", "qty"),
 			Add: []pgtype.Attribute{{Name: "a", Type: "int"}}}, impact: schemaext.Additive, action: ast.ExtensionModify},

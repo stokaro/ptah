@@ -25,7 +25,7 @@ func userTypeOrderDatabase() schemamodel.Database {
 		FeatureObjects: must.Must(schemaext.NewObjects(
 			schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "d_comp"), Value: &pgtype.DesiredDomain{BaseType: "addr"}},
 			schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "d_range"), Value: &pgtype.DesiredDomain{BaseType: "myrange"}},
-			schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "d_int"), Value: &pgtype.DesiredDomain{BaseType: "integer", Check: "VALUE > 0"}},
+			schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "d_int"), Value: &pgtype.DesiredDomain{BaseType: "integer", Checks: []pgtype.DomainCheck{{Expression: "VALUE > 0"}}}},
 			schemaext.Object{Ref: pgtype.Ref(pgtype.CompositeKind, "", "addr"),
 				Value: &pgtype.DesiredComposite{Attributes: []pgtype.Attribute{{Name: "street", Type: "text"}}}},
 			schemaext.Object{Ref: pgtype.Ref(pgtype.CompositeKind, "", "measure"),

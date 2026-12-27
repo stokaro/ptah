@@ -119,6 +119,39 @@ func TestPlanner_PlacesTimescaleOperationsInTheCommonOrder(t *testing.T) {
 			},
 			want: []string{"drop matview:daily", "drop:hourly"},
 		},
+		{
+			// An aggregate can read another one. The comparison lists them by
+			// name, and the daily rollup sorts before the hourly aggregate it
+			// reads.
+			name: "a created aggregate that reads another created one",
+			diff: &difftypes.SchemaDiff{FeatureChanges: []schemaext.ChangeRecord{
+				aggregateChange("public", "a_daily", nil, declaredAggregate("SELECT time_bucket('1 day', bucket) FROM z_hourly GROUP BY 1")),
+				aggregateChange("public", "z_hourly", nil, declaredAggregate("SELECT time_bucket('1 hour', time) AS bucket FROM readings GROUP BY 1")),
+			}},
+			want: []string{"create:public.z_hourly", "create:public.a_daily"},
+		},
+		{
+			name: "a dropped aggregate that another dropped one reads",
+			diff: &difftypes.SchemaDiff{FeatureChanges: []schemaext.ChangeRecord{
+				{
+					Subject: aggregateChange("public", "a_hourly", nil, nil).Subject,
+					Value: &tsdiff.ContinuousAggregate{ReadBy: []string{"public.z_daily"},
+						Before: observedAggregate("SELECT time_bucket('1 hour', time) AS bucket FROM readings GROUP BY 1")},
+				},
+				aggregateChange("public", "z_daily", observedAggregate("SELECT time_bucket('1 day', bucket) FROM a_hourly GROUP BY 1"), nil),
+			}},
+			want: []string{"drop:public.z_daily", "drop:public.a_hourly"},
+		},
+		{
+			// A name both bodies mention is no cycle: the order never places
+			// an aggregate before one it reads, and keeps the rest as listed.
+			name: "two created aggregates that name each other",
+			diff: &difftypes.SchemaDiff{FeatureChanges: []schemaext.ChangeRecord{
+				aggregateChange("", "a", nil, declaredAggregate("SELECT 1 AS b FROM b")),
+				aggregateChange("", "b", nil, declaredAggregate("SELECT 1 AS a FROM a")),
+			}},
+			want: []string{"create:a", "create:b"},
+		},
 	}
 
 	for _, test := range tests {
@@ -129,6 +162,42 @@ func TestPlanner_PlacesTimescaleOperationsInTheCommonOrder(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(timescaleOrder(nodes), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// TestPlanner_RefusesToReplaceAnAggregateAnotherReads replaces and drops an
+// aggregate that a daily rollup reads. The server refuses the drop while the
+// reader exists, and a replacement is one step, so the plan names the reader
+// before anything runs.
+func TestPlanner_RefusesToReplaceAnAggregateAnotherReads(t *testing.T) {
+	const hourly, daily = "SELECT time_bucket('1 hour', time) AS bucket FROM readings GROUP BY 1", "SELECT time_bucket('1 day', bucket) FROM hourly GROUP BY 1"
+	replaced := &tsdiff.ContinuousAggregate{Before: observedAggregate(hourly), ReadBy: []string{"public.daily"},
+		After: declaredAggregate("SELECT time_bucket('2 hours', time) AS bucket FROM readings GROUP BY 1")}
+	subject := aggregateChange("public", "hourly", nil, nil).Subject
+	for _, test := range []struct {
+		name    string
+		changes []schemaext.ChangeRecord
+	}{
+		{name: "a replacement under a reader the plan drops", changes: []schemaext.ChangeRecord{
+			aggregateChange("public", "daily", observedAggregate(daily), nil), {Subject: subject, Value: replaced}}},
+		{name: "a replacement under a reader the plan keeps", changes: []schemaext.ChangeRecord{{Subject: subject, Value: replaced}}},
+		{name: "a drop under a reader the plan keeps", changes: []schemaext.ChangeRecord{{Subject: subject,
+			Value: &tsdiff.ContinuousAggregate{Before: observedAggregate(hourly), ReadBy: []string{"public.daily"}}}}},
+		{name: "a drop under a reader whose option the plan sets", changes: []schemaext.ChangeRecord{
+			{Subject: subject, Value: &tsdiff.ContinuousAggregate{Before: observedAggregate(hourly), ReadBy: []string{"public.daily"}}},
+			aggregateChange("public", "daily", &tsschema.ObservedContinuousAggregate{Definition: daily, HypertableName: "readings", MaterializedOnly: new(true)},
+				&tsschema.DesiredContinuousAggregate{Body: daily, MaterializedOnly: new(false)})}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			nodes, err := postgres.New().GenerateMigrationAST(context.Background(), must.Must(builtin.New()), &difftypes.SchemaDiff{
+				FeatureChanges: test.changes})
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, `(?s).*the plan drops continuous aggregate public\.hourly.*continuous aggregate public\.daily reads it.*`)
+			c.Assert(nodes, qt.IsNil)
 		})
 	}
 }

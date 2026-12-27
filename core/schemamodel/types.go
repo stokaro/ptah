@@ -381,6 +381,30 @@ type Field struct {
 	GeneratedFromEmbedded bool
 }
 
+// IndexUnstated names the parts of a PostgreSQL index a source cannot spell. A
+// comparison leaves a live index as it is there: a Go annotation or an HCL
+// document written from a database that holds the part would otherwise plan a
+// rebuild that drops it. The zero value is a source that can spell all of them,
+// such as SQL, where an absent clause asks for an index without it.
+type IndexUnstated struct {
+	// StorageParams reports that the source has no place for a storage
+	// parameter other than pages_per_range.
+	StorageParams bool
+	// Collations reports that the source has no place for the collation of a
+	// key.
+	Collations bool
+	// Sharding reports that the source has no place for HASH, or for an ASC that
+	// is not the same as saying nothing, on a key of a YugabyteDB index.
+	Sharding bool
+}
+
+// UnstatedIndexClauses is what a source that names the columns of an index, and
+// has no clause for the rest of a key, leaves unstated: Go annotations, YAML,
+// DBML and HCL.
+func UnstatedIndexClauses() IndexUnstated {
+	return IndexUnstated{StorageParams: true, Collations: true, Sharding: true}
+}
+
 // IndexPart represents one column or expression inside an index definition.
 type IndexPart struct {
 	Name     string // Column name
@@ -388,11 +412,30 @@ type IndexPart struct {
 	Operator string // PostgreSQL operator class for this part
 	Prefix   string // MySQL index prefix length
 	Desc     bool   // Whether this part is ordered DESC
+	// Collation is the collation this part orders by on PostgreSQL and
+	// YugabyteDB, where it names one with COLLATE: the name as the catalog
+	// holds it, such as C, or the schema and the name, each in double quotes,
+	// such as "app"."MixedCase". Empty is the collation of the column or the
+	// expression.
+	Collation string
+	// Sharding is how YugabyteDB splits the index by this part, where the part
+	// says so: [IndexShardingHash] for HASH and [IndexShardingRange] for ASC or
+	// DESC. Empty leaves it to the server, which hashes the first part and
+	// orders the others.
+	Sharding string
 	// NullsOrder is an explicit NULLS ordering for this part: "FIRST",
 	// "LAST", or empty for the direction's default (NULLS LAST for ASC,
 	// NULLS FIRST for DESC on PostgreSQL).
 	NullsOrder string
 }
+
+// The values of IndexPart.Sharding, matching
+// [ptah.run/core/ast.IndexShardingHash] and
+// [ptah.run/catalog.IndexShardingHash].
+const (
+	IndexShardingHash  = "HASH"
+	IndexShardingRange = "RANGE"
+)
 
 // Index NULLS ordering spellings for IndexPart.NullsOrder, matching
 // [ptah.run/core/ast.NullsOrderFirst] and
@@ -523,6 +566,9 @@ type Index struct {
 	// TableName is the cross-table association (overrides StructName-based
 	// resolution when set).
 	TableName string
+	// Unstated names what the source this index came from has no place for, so
+	// its silence about it is no request to change a live index.
+	Unstated IndexUnstated
 
 	// Requires names the objects this index cannot be built without, under a
 	// common kind, so the model names them without importing their owners:

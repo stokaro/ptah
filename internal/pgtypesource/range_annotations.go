@@ -57,7 +57,7 @@ func rangeAnnotationObject(declaration annotation.Declaration) (schemaext.Object
 	}
 	value := &pgtype.DesiredRange{Subtype: strings.TrimSpace(attrs["subtype"]), SubtypeOpClass: optionalRangeValue(attrs["subtype_opclass"]),
 		Collation: optionalRangeValue(attrs["collation"]), Canonical: optionalRangeValue(attrs["canonical"]), SubtypeDiff: optionalRangeValue(attrs["subtype_diff"]),
-		Comment: strings.TrimSpace(attrs["comment"]), StructName: declaration.Struct}
+		MultirangeTypeName: optionalRangeValue(attrs["multirange_type_name"]), Comment: strings.TrimSpace(attrs["comment"]), StructName: declaration.Struct}
 	for _, key := range pgtype.RangeAttributes() {
 		if text, present := attrs[key]; present && strings.TrimSpace(text) == "" {
 			value.Cleared = append(value.Cleared, key)

@@ -1,6 +1,8 @@
 package atlasfilter
 
 import (
+	"strings"
+
 	"ptah.run/catalog"
 	"ptah.run/internal/tableref"
 )
@@ -33,6 +35,22 @@ func (s *exclusionState) noteTablesOutOfScope(tables []string) {
 func (s *exclusionState) noteRemovalBlockers(blockers []catalog.RemovalBlocker) {
 	for _, blocker := range blockers {
 		s.matches(blocker.Kind, s.nameCandidates(blocker.Schema, blocker.Name)...)
+	}
+}
+
+// noteHeldState asks the patterns about what the database holds beside the
+// description and a filter keeps whole: the objects that exist on a view, by the
+// names their kinds go by, and the roles default privileges reach. A pattern
+// that names a rule of a view or extended statistics matches something, though
+// no other list holds it.
+func (s *exclusionState) noteHeldState(views []catalog.ViewParts, privileges []catalog.CreationPrivilege) {
+	for _, view := range views {
+		for _, part := range view.Attached {
+			s.matches(strings.ToLower(string(part.Kind)), s.childNameCandidates(view.Schema, view.Name, part.Name)...)
+		}
+	}
+	for _, privilege := range privileges {
+		s.matches("role", privilege.Role)
 	}
 }
 

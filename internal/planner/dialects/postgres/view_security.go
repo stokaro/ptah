@@ -21,6 +21,9 @@ func (p *Planner) refuseViewChanges(diff *difftypes.SchemaDiff, rebuild viewRebu
 	if err := p.refusePoliciesLostToCascade(diff, rebuild); err != nil {
 		return err
 	}
+	if err := refuseUnrestorableParts(diff, rebuild, semantics); err != nil {
+		return err
+	}
 	return refuseUnrebuildable(diff, rebuild, semantics)
 }
 

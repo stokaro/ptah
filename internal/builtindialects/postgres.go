@@ -319,7 +319,7 @@ func postgres() descriptor.Dialect {
 				NotValid:     true,
 				Match:        descriptor.Match{Clause: true},
 			},
-			Indexes:    descriptor.IndexGrammar{Alter: descriptor.AlterIndexRename},
+			Indexes:    descriptor.IndexGrammar{Alter: descriptor.AlterIndexRename, KeyClauses: true},
 			AlterTable: descriptor.AlterTableGrammar{KeyUsingIndex: true, AddNotNull: true},
 			// Measured on PostgreSQL 19: after SET search_path TO a, CREATE
 			// TABLE t creates a.t, and after SET search_path TO missing, b it

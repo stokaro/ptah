@@ -2,6 +2,7 @@ package planshape_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -393,6 +394,65 @@ func TestApply_AUniqueColumnTakesTheTablesCase_HappyPath(t *testing.T) {
 
 	c.Assert(table.Constraints, qt.HasLen, 1)
 	c.Assert(table.Constraints[0].Name, qt.Equals, "Users_code_key")
+}
+
+// TestApply_AUniqueColumnTakesTheServersName_HappyPath names the keys of a
+// table's unique columns as PostgreSQL names them in the original statement: a
+// name past 63 bytes is fitted part by part, so the keys of two columns stay
+// apart, and one the plan holds already is numbered. The keys are listed by
+// name.
+func TestApply_AUniqueColumnTakesTheServersName_HappyPath(t *testing.T) {
+	const long = "customer_subscription_billing_contact_preferences_audit"
+	unique := func(name string) *ast.ColumnNode {
+		column := nullable(name, "text")
+		column.Unique = true
+		return column
+	}
+	tests := []struct {
+		name  string
+		table *ast.CreateTableNode
+		after []ast.Node
+		want  []string
+	}{
+		{
+			name:  "a long table name",
+			table: ast.NewCreateTable(long).AddColumn(unique("customer_email")).AddColumn(unique("customer_phone")),
+			want: []string{
+				"customer_subscription_billing_contact_prefer_customer_email_key",
+				"customer_subscription_billing_contact_prefer_customer_phone_key",
+			},
+		},
+		{
+			name:  "two long columns that fit to one name",
+			table: ast.NewCreateTable("t").AddColumn(unique(strings.Repeat("c", 58) + "aa")).AddColumn(unique(strings.Repeat("c", 58) + "bb")),
+			want:  []string{"t_" + strings.Repeat("c", 56) + "_key1", "t_" + strings.Repeat("c", 57) + "_key"},
+		},
+		{
+			name:  "a name an index of the plan holds",
+			table: ast.NewCreateTable("app.t").AddColumn(unique("x")),
+			after: []ast.Node{ast.NewIndex("t_x_key", "app.t", "y")},
+			want:  []string{"t_x_key1"},
+		},
+		{
+			name:  "a name an index of another schema holds",
+			table: ast.NewCreateTable("app.t").AddColumn(unique("x")),
+			after: []ast.Node{ast.NewIndex("t_x_key", "public.t", "y")},
+			want:  []string{"t_x_key"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			planshape.Apply(platform.Postgres, append([]ast.Node{test.table}, test.after...), nil)
+
+			names := make([]string, 0, len(test.table.Constraints))
+			for _, constraint := range test.table.Constraints {
+				names = append(names, constraint.Name)
+			}
+			c.Assert(names, qt.DeepEquals, test.want)
+		})
+	}
 }
 
 // TestApply_LeavesAnEngineTheBinaryHasNoDriverFor_FailurePath returns the plan as

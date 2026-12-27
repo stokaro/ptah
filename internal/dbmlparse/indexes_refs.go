@@ -43,7 +43,7 @@ func (p *parser) indexes(table *schemamodel.Table) error {
 // settings. primary reports an entry marked `pk`, whose columns and name are
 // the table's primary key.
 func (p *parser) index(structName string) (index schemamodel.Index, primary bool, err error) {
-	index = schemamodel.Index{StructName: structName}
+	index = schemamodel.Index{StructName: structName, Unstated: schemamodel.UnstatedIndexClauses()}
 	switch {
 	case p.isPunct("("):
 		if err := p.advance(); err != nil {

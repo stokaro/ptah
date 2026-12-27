@@ -3,6 +3,7 @@ package dbexprprobe
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -25,10 +26,11 @@ type IndexExpressionProbe struct {
 	Schema string
 	// Columns are the columns of the table the index is on, from the LIVE read.
 	Columns []CheckProbeColumn
-	// Expression is what the index is over, empty for an index over plain
-	// columns. Parts is what those plain columns are.
-	Expression string
-	Parts      []string
+	// Expressions are the keys of the index that are expressions, in key
+	// order. Empty for an index over plain columns, and Parts is then what
+	// those columns are.
+	Expressions []string
+	Parts       []string
 	// Predicate is the declared WHERE clause, empty for a full index.
 	Predicate string
 	// Object names the index in a warning, such as `index idx_lower_code on
@@ -71,28 +73,30 @@ func resolveOneIndexExpression(
 	index int,
 	probe IndexExpressionProbe,
 ) (config.IndexExpression, error) {
-	expression := strings.TrimSpace(probe.Expression)
 	predicate := strings.TrimSpace(probe.Predicate)
-	if (expression == "" && predicate == "") || len(probe.Columns) == 0 {
+	if (len(probe.Expressions) == 0 && predicate == "") || len(probe.Columns) == 0 {
 		return config.IndexExpression{}, nil
 	}
 
 	relation := newProbeRelation(probe.Table, "ptah_index_probe", index)
-	over := ownSchemaStripped(expression, probe.Schema, probe.Table)
-	if over == "" {
-		over = strings.Join(quoteProbeParts(probe.Parts), ", ")
+	where := ownSchemaStripped(predicate, probe.Schema, probe.Table)
+	keys := quoteProbeParts(probe.Parts)
+	fragments := []string{strings.Join(keys, ", "), where}
+	if len(probe.Expressions) > 0 {
+		keys, fragments = keys[:0], fragments[1:]
+		for _, expression := range probe.Expressions {
+			over := ownSchemaStripped(strings.TrimSpace(expression), probe.Schema, probe.Table)
+			fragments = append(fragments, over)
+			keys = append(keys, "("+over+"\n)")
+		}
 	}
-	if strings.TrimSpace(over) == "" {
+	if len(keys) == 0 {
 		return config.IndexExpression{}, nil
 	}
-	where := ownSchemaStripped(predicate, probe.Schema, probe.Table)
-	if err := probetext.Fragments(dialect, over, where); err != nil {
+	if err := probetext.Fragments(dialect, fragments...); err != nil {
 		return config.IndexExpression{}, err
 	}
-	create := fmt.Sprintf("CREATE INDEX ptah_index_probe_idx ON %s ((%s\n))", relation.name, over)
-	if expression == "" {
-		create = fmt.Sprintf("CREATE INDEX ptah_index_probe_idx ON %s (%s\n)", relation.name, over)
-	}
+	create := fmt.Sprintf("CREATE INDEX ptah_index_probe_idx ON %s (%s\n)", relation.name, strings.Join(keys, ", "))
 	if predicate != "" {
 		create += fmt.Sprintf(" WHERE (%s\n)", where)
 	}
@@ -101,32 +105,35 @@ func resolveOneIndexExpression(
 		create,
 	)
 
-	// The expression is read with `pg_get_indexdef` per key, and the predicate
+	// Each expression is read with `pg_get_indexdef` for its key, and the predicate
 	// with `pg_get_expr`, because that is what the reader asks of a live index.
 	// The two print the same tree differently: measured on 17.11,
 	// `pg_get_expr(indexprs, …)` answers `lower((code)::text)` and
 	// `pg_get_indexdef(oid, 1, true)` answers `lower(code::text)`, and a probe
 	// that used the first would put a paren between two spellings of one index.
 	const query = `
-		SELECT COALESCE(pg_get_indexdef(i.indexrelid, 1, true), ''),
+		SELECT COALESCE((
+		           SELECT json_agg(pg_get_indexdef(i.indexrelid, keys.position::integer, true) ORDER BY keys.position)::text
+		           FROM generate_series(1, $2::integer) AS keys(position)
+		       ), '[]'),
 		       COALESCE(pg_get_expr(i.indpred, i.indrelid), '')
 		FROM pg_index i
 		WHERE i.indrelid = $1::regclass`
 
+	// A probe over plain columns has column names for keys, which offer no
+	// replacement for anything the declaration holds.
 	var answer config.IndexExpression
+	var spelled string
 	ok, err := runProbe(ctx, tx, "resolve index expressions", probe.Key, "ptah_index_probe", postgresSavepoints,
 		statements, func(ctx context.Context, tx *sql.Tx) error {
-			return tx.QueryRowContext(ctx, query, relation.regclass).
-				Scan(&answer.Expression, &answer.Predicate)
+			return tx.QueryRowContext(ctx, query, relation.regclass, len(probe.Expressions)).
+				Scan(&spelled, &answer.Predicate)
 		})
 	if err != nil || !ok {
 		return config.IndexExpression{}, err
 	}
-	if expression == "" {
-		// The probe indexed plain columns, so the first key is a column name
-		// rather than an expression. Reporting it as one would offer a
-		// replacement for a declaration that has nothing to replace.
-		answer.Expression = ""
+	if err := json.Unmarshal([]byte(spelled), &answer.Expressions); err != nil {
+		return config.IndexExpression{}, fmt.Errorf("resolve index expressions: read the keys of %s: %w", probe.Object, err)
 	}
 	answer.Resolved = true
 	return answer, nil

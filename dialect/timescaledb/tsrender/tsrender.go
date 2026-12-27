@@ -149,8 +149,14 @@ func renderHypertable(_ renderer.ExtensionContext, value *tsast.CreateHypertable
 // MATERIALIZED VIEW to drop a continuous aggregate.` A replacement is the drop
 // followed by the creation, because `CREATE OR REPLACE MATERIALIZED VIEW` is
 // `syntax error at or near "MATERIALIZED"` (all measured on 2.29.2).
+//
+// A change of the option alone is ALTER MATERIALIZED VIEW ... SET, which keeps
+// the materialized data; see [tsdiff.ContinuousAggregate.SetsOption].
 func renderAggregate(_ renderer.ExtensionContext, value *tsast.ContinuousAggregate) ([]string, error) {
 	name := qualifiedIdentifier(value.Schema, value.Name)
+	if value.Change.SetsOption() {
+		return []string{fmt.Sprintf("ALTER MATERIALIZED VIEW %s SET (timescaledb.materialized_only = %t);", name, *value.Change.After.MaterializedOnly)}, nil
+	}
 	var statements []string
 	if value.Change.Before != nil {
 		statements = append(statements, "DROP MATERIALIZED VIEW IF EXISTS "+name+";")

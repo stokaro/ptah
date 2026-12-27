@@ -1,13 +1,15 @@
 package pgtype
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
-	"ptah.run/internal/pgtypealias"
+	"ptah.run/internal/pgcollation"
+	"ptah.run/internal/pgtypename"
 )
 
 // DesiredComposite declares a composite type: an ordered list of named,
@@ -37,6 +39,10 @@ type ObservedComposite struct {
 type Attribute struct {
 	Name string `json:"name"`
 	Type string `json:"type"`
+	// Collate is the collation of the attribute's COLLATE clause, spelled as
+	// [DesiredDomain.Collate] is, and empty where the attribute takes its
+	// type's.
+	Collate string `json:"collate,omitempty"`
 }
 
 // Kind returns the composite type model identity.
@@ -58,11 +64,12 @@ func (v *ObservedComposite) DefinedType(ref objectidentity.ID) schemaext.Defined
 }
 
 // WithReferences returns an independent copy of the declaration with the type
-// of each attribute replaced by respell's answer for it.
+// and the collation of each attribute replaced by respell's answers for them.
 func (v *DesiredComposite) WithReferences(respell func(string) string) schemaext.Value {
 	copied := v.Copy()
 	for i := range copied.Attributes {
-		copied.Attributes[i].Type = respell(copied.Attributes[i].Type)
+		attribute := &copied.Attributes[i]
+		attribute.Type, attribute.Collate = respell(attribute.Type), respelledCollation(attribute.Collate, respell)
 	}
 	return copied
 }
@@ -179,7 +186,8 @@ func validAttributes(attributes []Attribute) error {
 		if strings.TrimSpace(attribute.Name) == "" || strings.TrimSpace(attribute.Type) == "" {
 			return fmt.Errorf("%w: a composite type attribute has a name and a type", schemaext.ErrInvalidValue)
 		}
-		if err := validTexts("composite type", "attribute name", attribute.Name, "attribute type", attribute.Type); err != nil {
+		if err := validTexts("composite type", "attribute name", attribute.Name, "attribute type", attribute.Type,
+			"attribute collation", attribute.Collate); err != nil {
 			return err
 		}
 		if seen[attribute.Name] {
@@ -188,6 +196,44 @@ func validAttributes(attributes []Attribute) error {
 		seen[attribute.Name] = true
 	}
 	return nil
+}
+
+// SameAttribute reports whether a declared attribute is the held one: the same
+// name in the same letter case, the same type under every spelling PostgreSQL
+// reads as that type, and the same collation. A held type whose spelling names
+// no schema is in defaultSchema, or in a schema nothing says when that is empty.
+func SameAttribute(declared, held Attribute, defaultSchema string) bool {
+	inherited := ""
+	if ref, ok := pgtypename.Parse(held.Type); ok && ref.Name == "name" {
+		inherited = "C"
+	}
+	return declared.Name == held.Name && pgtypename.Same(declared.Type, held.Type, defaultSchema) &&
+		SameCollation(declared.Collate, held.Collate, inherited)
+}
+
+// SameCollation reports whether a declared COLLATE clause is what the catalog
+// holds: held, the clause a read reports, empty where the object takes the
+// collation of its type. inherited is that collation, empty for the database's
+// default. A clause that names it states what the type gives anyway, and the
+// catalog does not record it.
+func SameCollation(declared, held, inherited string) bool {
+	if declared == "" || held == "" {
+		return declared == held || held == "" && collationName(declared) == cmp.Or(inherited, "default")
+	}
+	want, err := pgcollation.Read(declared)
+	if err != nil {
+		return false
+	}
+	read, err := pgcollation.Read(held)
+	return err == nil && pgcollation.Same(want, read)
+}
+
+func collationName(declared string) string {
+	read, err := pgcollation.Read(declared)
+	if err != nil {
+		return ""
+	}
+	return read.Name
 }
 
 // AttributeDelta returns the attributes to add and the names to drop that
@@ -205,15 +251,15 @@ func validAttributes(attributes []Attribute) error {
 // `cannot alter type "addr" because column "uses_addr.a" uses it`
 // (stokaro/ptah#1717). Lists that agree return nothing as well.
 func AttributeDelta(declared, held []Attribute) (added []Attribute, removed []string) {
-	declaredTypes := make(map[string]string, len(declared))
+	declaredByName := make(map[string]Attribute, len(declared))
 	declaredOrder := make([]string, 0, len(declared))
 	for _, attribute := range declared {
-		declaredTypes[attribute.Name] = pgtypealias.Canonical(attribute.Type)
+		declaredByName[attribute.Name] = attribute
 		declaredOrder = append(declaredOrder, attribute.Name)
 	}
-	heldTypes := make(map[string]string, len(held))
+	heldNames := make(map[string]bool, len(held))
 	for _, attribute := range held {
-		heldTypes[attribute.Name] = pgtypealias.Canonical(attribute.Type)
+		heldNames[attribute.Name] = true
 	}
 
 	// The list ALTER TYPE would leave behind: the attributes kept, in
@@ -221,18 +267,18 @@ func AttributeDelta(declared, held []Attribute) (added []Attribute, removed []st
 	reached := make([]string, 0, len(declared))
 	for _, attribute := range held {
 		name := attribute.Name
-		declaredType, kept := declaredTypes[name]
+		wanted, kept := declaredByName[name]
 		if !kept {
 			removed = append(removed, attribute.Name)
 			continue
 		}
-		if declaredType != heldTypes[name] {
+		if !SameAttribute(wanted, attribute, "") {
 			return nil, nil
 		}
 		reached = append(reached, name)
 	}
 	for _, attribute := range declared {
-		if _, kept := heldTypes[attribute.Name]; !kept {
+		if !heldNames[attribute.Name] {
 			added = append(added, attribute)
 			reached = append(reached, attribute.Name)
 		}
