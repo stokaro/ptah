@@ -41,9 +41,9 @@ func Find(sql string) string {
 	return find(sql, func([]lexer.Token, int) bool { return true })
 }
 
-// findTableFunction is [Find] for the calls that stand where a query names a
+// FindTableFunction is [Find] for the calls that stand where a query names a
 // table: after FROM, JOIN or IN.
-func findTableFunction(sql string) string {
+func FindTableFunction(sql string) string {
 	return find(sql, func(tokens []lexer.Token, index int) bool {
 		return index > 0 && slices.ContainsFunc([]string{"FROM", "JOIN", "IN"}, tokens[index-1].MatchIdentifierValue)
 	})

@@ -113,18 +113,23 @@ func TestReaderReadSchema_RecordsATableItDoesNotRead(t *testing.T) {
 	}
 }
 
-// A policy on a table a plan keeps undeclared is kept with it.
-func TestReaderReadSchema_KeepsThePolicyOfATableOfAnotherEngine(t *testing.T) {
-	c := qt.New(t)
-	policies := answerRowPolicyRelations([][]driver.Value{{"p", "dist", "id = 1", uint8(0), uint8(1), make([]string, 0), make([]string, 0)}}, nil,
-		[][]driver.Value{{"dist", "Distributed"}}, nil)
-	tables := tablesOf(engineRow("dist", "Distributed('default', 'analytics', 'l')"))
-	db := dbtest.OpenOneConnection(t, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+// withRowPolicy answers the reader's queries as tables does, for a database with
+// the row policy p on the table name of engine.
+func withRowPolicy(name, engine string, tables dbtest.QueryHandler) dbtest.QueryHandler {
+	policies := answerRowPolicyRelations([][]driver.Value{{"p", name, "id = 1", uint8(0), uint8(1), make([]string, 0), make([]string, 0)}}, nil,
+		[][]driver.Value{{name, engine}}, nil)
+	return func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
 		if strings.Contains(query, "engine_full, partition_key") || strings.Contains(query, "SELECT table, name, type") {
 			return tables(query, args)
 		}
 		return policies(query, args)
-	})
+	}
+}
+
+// A policy on a table a plan keeps undeclared is kept with it.
+func TestReaderReadSchema_KeepsThePolicyOfATableOfAnotherEngine(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.OpenOneConnection(t, withRowPolicy("dist", "Distributed", tablesOf(engineRow("dist", "Distributed('default', 'analytics', 'l')"))))
 
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 

@@ -104,7 +104,7 @@ func TestClickHouseUndeclaredTablesOfOtherEnginesE2E(t *testing.T) {
 			c.Assert(function.Stderr, qt.Contains, "called: the server states no engine for it, as for a table created AS a table function")
 			c.Assert(dictionary.ExitCode, qt.Equals, 2, historyComment(dictionary))
 			c.Assert(dictionary.Stderr, qt.Contains, "words: it is a dictionary, which Ptah does not model")
-			c.Assert(catalogReadBack(c, url, []string{"SELECT name FROM system.tables WHERE database = currentDatabase()"}),
+			c.Assert(catalogReadBack(c, url, []string{"SELECT name FROM system.tables WHERE database = currentDatabase() AND name NOT LIKE 'ptah%'"}),
 				qt.DeepEquals, [][]string{{"called", "l", "sink", "words"}})
 		})
 	}

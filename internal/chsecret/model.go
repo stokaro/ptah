@@ -11,7 +11,6 @@ import (
 	semantic "ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
 )
 
@@ -94,14 +93,41 @@ func HiddenIn(read *catalog.Database) []string {
 // table.
 type engine struct{ name, settings string }
 
+// engineText is a table facet of the ClickHouse owner that states an engine.
+// The comparison links no dialect package, so the owner's types meet it here.
+type engineText interface {
+	EngineText() (engine, settings string)
+}
+
+// observedEngine is the owner's observation of a table.
+type observedEngine interface {
+	engineText
+	WithEngineText(engine, settings string) schemaext.Value
+}
+
+// engineOf returns the facet of facets that is a T.
+func engineOf[T engineText](facets schemaext.Facets) (storage T, found bool) {
+	values, err := facets.Values()
+	if err != nil {
+		return storage, false
+	}
+	for _, value := range values {
+		if storage, found = value.(T); found {
+			return storage, true
+		}
+	}
+	return storage, false
+}
+
 // statedEngine is the engine table declares: in its typed settings, in the
 // platform settings of a source that has no types for them, or as the common
 // attribute.
 func statedEngine(table schemamodel.Table) engine {
 	overrides := table.Overrides[platform.ClickHouse]
 	stated := engine{name: cmp.Or(overrides["engine"], table.Engine), settings: overrides["settings"]}
-	if storage, found, err := schemaext.FacetAs[*chschema.DesiredTable](table.Facets, chschema.TableKind); err == nil && found {
-		stated = engine{name: cmp.Or(storage.Engine.Value, stated.name), settings: cmp.Or(storage.Settings.Value, stated.settings)}
+	if storage, found := engineOf[engineText](table.Facets); found {
+		name, settings := storage.EngineText()
+		stated = engine{name: cmp.Or(name, stated.name), settings: cmp.Or(settings, stated.settings)}
 	}
 	return stated
 }
@@ -160,20 +186,23 @@ func hidesPointer(text *string) bool { return text != nil && Hides(*text) }
 // engineHides reports whether the engine or a setting of a table, as facets
 // observes them, has a hidden secret.
 func engineHides(facets schemaext.Facets) bool {
-	storage, found, err := schemaext.FacetAs[*chschema.ObservedTable](facets, chschema.TableKind)
-	return err == nil && found && strings.Contains(storage.Engine+storage.Settings, Hidden)
+	storage, found := engineOf[observedEngine](facets)
+	if !found {
+		return false
+	}
+	name, settings := storage.EngineText()
+	return strings.Contains(name+settings, Hidden)
 }
 
 // revealEngine is facets with the hidden secrets of the table's engine and
 // settings filled in from declared.
 func revealEngine(facets schemaext.Facets, declared engine) schemaext.Facets {
-	storage, found, err := schemaext.FacetAs[*chschema.ObservedTable](facets, chschema.TableKind)
-	if err != nil || !found || !engineHides(facets) {
+	storage, found := engineOf[observedEngine](facets)
+	if !found || !engineHides(facets) {
 		return facets
 	}
-	storage.Engine = Reveal(storage.Engine, declared.name)
-	storage.Settings = revealSettings(storage.Settings, declared.settings)
-	revealed, err := facets.Replace(storage)
+	name, settings := storage.EngineText()
+	revealed, err := facets.Replace(storage.WithEngineText(Reveal(name, declared.name), revealSettings(settings, declared.settings)))
 	if err != nil {
 		return facets
 	}

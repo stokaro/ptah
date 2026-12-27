@@ -167,6 +167,24 @@ func (v *DesiredTable) Observed() (*ObservedTable, error) {
 	}, nil
 }
 
+// EngineText returns the declared text of the engine and of the settings, which
+// may hold the credentials of an integration. A setting left out is "".
+func (v *DesiredTable) EngineText() (engine, settings string) {
+	return v.Engine.Value, v.Settings.Value
+}
+
+// EngineText returns the text of the engine and of the settings as the server
+// reports them, with its mark in place of a credential.
+func (v *ObservedTable) EngineText() (engine, settings string) { return v.Engine, v.Settings }
+
+// WithEngineText returns a copy of the observation with another text of the
+// engine and of the settings. The receiver is not modified.
+func (v *ObservedTable) WithEngineText(engine, settings string) schemaext.Value {
+	changed := *v
+	changed.Engine, changed.Settings = engine, settings
+	return &changed
+}
+
 type tableProperty struct {
 	name    string
 	setting Setting

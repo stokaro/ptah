@@ -186,27 +186,31 @@ func TestSkippingIndexReaderWithoutTheFullTypeColumn_FailurePath(t *testing.T) {
 	c.Assert(schema, qt.IsNil)
 }
 
+// serverAddedIndexQuery answers the reader's queries for a table that declares
+// one skipping index and has another one that a setting of the table makes.
+func serverAddedIndexQuery(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	const engine = "MergeTree ORDER BY id SETTINGS add_minmax_index_for_numeric_columns = 1"
+	switch {
+	case strings.Contains(query, "engine_full, partition_key"):
+		result, err := settingsReaderQuery(engine)(query, args)
+		result.Rows[0][7] = "CREATE TABLE default.events (`id` UInt64, INDEX declared id TYPE set(1) GRANULARITY 1) ENGINE = " + engine
+		return result, err
+	case strings.Contains(query, "FROM system.data_skipping_indices"):
+		return dbtest.QueryResult{Columns: []string{"table", "name", "expr", "type_full", "granularity"}, Rows: [][]driver.Value{
+			{"events", "auto_minmax_index_id", "id", "minmax", uint64(1)},
+			{"events", "declared", "id", "set(1)", uint64(1)},
+		}}, nil
+	}
+	return clickHouseIndexPresentReaderQuery(query, args)
+}
+
 // The server adds a skipping index by itself for each column a setting such as
 // add_minmax_index_for_numeric_columns covers, and lists it in
 // system.data_skipping_indices beside the declared ones. The CREATE TABLE it
 // prints has the declared ones alone, and those are what the read returns.
 func TestSkippingIndexReaderLeavesOutTheIndexesTheServerAdds(t *testing.T) {
 	c := qt.New(t)
-	const engine = "MergeTree ORDER BY id SETTINGS add_minmax_index_for_numeric_columns = 1"
-	db := dbtest.OpenOneConnection(t, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
-		switch {
-		case strings.Contains(query, "engine_full, partition_key"):
-			result, err := settingsReaderQuery(engine)(query, args)
-			result.Rows[0][7] = "CREATE TABLE default.events (`id` UInt64, INDEX declared id TYPE set(1) GRANULARITY 1) ENGINE = " + engine
-			return result, err
-		case strings.Contains(query, "FROM system.data_skipping_indices"):
-			return dbtest.QueryResult{Columns: []string{"table", "name", "expr", "type_full", "granularity"}, Rows: [][]driver.Value{
-				{"events", "auto_minmax_index_id", "id", "minmax", uint64(1)},
-				{"events", "declared", "id", "set(1)", uint64(1)},
-			}}, nil
-		}
-		return clickHouseIndexPresentReaderQuery(query, args)
-	})
+	db := dbtest.OpenOneConnection(t, serverAddedIndexQuery)
 
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(t.Context())
 
