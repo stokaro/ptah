@@ -1732,7 +1732,7 @@ func (r *Renderer) renderColumn(column *ast.ColumnNode) (string, error) {
 	var parts []string
 
 	// Handle PostgreSQL-specific type conversions using current enum context
-	columnType, err := r.processFieldType(column.Type, r.currentEnums)
+	columnType, err := r.processFieldType(r.columnCreationType(column), r.currentEnums)
 	if err != nil {
 		return "", err
 	}
@@ -1821,7 +1821,7 @@ func (r *Renderer) renderAddColumnClause(table string, op *ast.AddColumnOperatio
 	}
 	// Remove the leading spaces from column rendering for ALTER
 	line = strings.TrimPrefix(line, "  ")
-	if addColumnNeedsRowValue(column) {
+	if r.addColumnNeedsRowValue(column) {
 		name, relation := commentFragment(r.escapeIdentifier(column.Name)), commentFragment(r.escapeQualifiedIdentifier(table))
 		if column.EnumType || pgtypename.BuiltIn(column.Type) {
 			r.w.WriteLinef("-- %s: ADD COLUMN %s fails if %s holds any row; the column is NOT NULL and declares no default to fill it with.",
@@ -1858,11 +1858,11 @@ func (r *Renderer) writeAddColumnWithPrimaryKey(table string, op *ast.AddColumnO
 // Measured on PostgreSQL 17.11 and 18.6 and CockroachDB 26.1.8 over a table with one
 // row, a declared default, an identity and a generated column fill it, and on
 // PostgreSQL a serial too. A primary key column is NOT NULL whatever its flag says.
-func addColumnNeedsRowValue(column *ast.ColumnNode) bool {
+func (r *Renderer) addColumnNeedsRowValue(column *ast.ColumnNode) bool {
 	if column == nil || (column.Nullable && !column.Primary) {
 		return false
 	}
-	if notnullfill.DeclaresDefault(column) || column.GeneratedExpression != "" || generatesItsOwnValues(column) {
+	if notnullfill.DeclaresDefault(column) || column.GeneratedExpression != "" || r.generatesItsOwnValues(column) {
 		return false
 	}
 	return true
@@ -1953,21 +1953,29 @@ func serialStorageType(typeName string) string {
 	return cmp.Or(pgtypename.SerialInteger(typeName), typeName)
 }
 
-// generatesItsOwnValues reports whether this renderer wrote something that
-// makes the server assign the column's value.
-//
-// The flag alone does not say: this target spells generation two ways and reads
-// neither off `AutoInc`. A sequence-backed type carries it -- `SERIAL` is a type
-// whose default draws from a sequence -- and an identity clause carries it,
-// which is the branch renderColumn takes on IdentityGeneration. A column with
-// neither is rendered as a plain integer, so a declaration that it generates its
-// own values reached the output nowhere and is reported as lost.
-//
-// It is one predicate rather than a condition repeated at the record and at the
-// render, because the two would agree until somebody taught renderColumn a third
-// spelling (stokaro/ptah#2983).
-func generatesItsOwnValues(column *ast.ColumnNode) bool {
-	return sequenceBackedType(column.Type) || column.IdentityGeneration != ""
+// columnCreationType selects the serial spelling when the flag requests
+// generation on an integer. CREATE and ADD use it, as do the warnings
+// about omitted generation and missing values for existing rows.
+// ALTER COLUMN TYPE takes the storage type even for serial columns.
+func (r *Renderer) columnCreationType(column *ast.ColumnNode) string {
+	if !column.AutoInc || column.IdentityGeneration != "" || column.GeneratedExpression != "" ||
+		notnullfill.DeclaresDefault(column) || !r.capabilities().Has(capability.SerialColumns) || sequenceBackedType(column.Type) {
+		return column.Type
+	}
+	switch pgtypename.Format(column.Type) {
+	case "smallint":
+		return "SMALLSERIAL"
+	case "integer":
+		return "SERIAL"
+	case "bigint":
+		return "BIGSERIAL"
+	default:
+		return column.Type
+	}
+}
+
+func (r *Renderer) generatesItsOwnValues(column *ast.ColumnNode) bool {
+	return sequenceBackedType(r.columnCreationType(column)) || column.IdentityGeneration != ""
 }
 
 func sequenceBackedType(fieldType string) bool {
@@ -2360,7 +2368,7 @@ func (r *Renderer) recordLostColumnProperties(node *ast.CreateTableNode) {
 			renderdiag.ColumnName(node.Name, column.Name),
 			renderdiag.ColumnProperties{
 				Collate:       lostCollation,
-				AutoIncrement: column.AutoInc && !generatesItsOwnValues(column),
+				AutoIncrement: column.AutoInc && !r.generatesItsOwnValues(column),
 				// The one remedy in this group. It matters more than it looks:
 				// the table-level AUTO_INCREMENT option already tells the
 				// author to move the start onto identity_start, and on a column

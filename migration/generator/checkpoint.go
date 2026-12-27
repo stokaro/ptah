@@ -93,6 +93,7 @@ func generateCheckpointWithDatabaseQualified(
 	runtime Runtime,
 	conn *dbschema.DatabaseConnection,
 	schema *schemamodel.Database,
+	initialGrants []catalog.Grant,
 	qualifier string,
 	triggersLast bool,
 ) (checkpointBodies, error) {
@@ -103,6 +104,7 @@ func generateCheckpointWithDatabaseQualified(
 	if err != nil {
 		return checkpointBodies{}, fmt.Errorf("generate checkpoint: %w", err)
 	}
+	empty.Grants = initialGrants
 	diff, err := schemadiff.CompareWithDatabase(ctx, conn, schema, empty, nil, runtime)
 	if err != nil {
 		return checkpointBodies{}, fmt.Errorf("generate checkpoint: %w", err)
@@ -582,13 +584,14 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 	heldRoles := preexisting.LeaveOutRoles(shadowConn.Info().Dialect, historyText(migrations), held, shadowRead.schema)
 	logingrants.Report(opts.Diagnostics, shadowRead.schema)
 	preexisting.Report(opts.Diagnostics, slices.Concat(shadowRead.leftOut.LeftOut(), heldRoles))
-	return renderCheckpointShadow(ctx, shadowConn, opts, shadowRead.schema, shadowRead.withheld)
+	return renderCheckpointShadow(ctx, shadowConn, opts, shadowRead)
 }
 
 type checkpointShadowRead struct {
-	schema   *catalog.Database
-	leftOut  *readscope.HeldObjects
-	withheld coverage.Set
+	initialGrants []catalog.Grant
+	schema        *catalog.Database
+	leftOut       *readscope.HeldObjects
+	withheld      coverage.Set
 }
 
 func readCheckpointShadow(
@@ -619,7 +622,17 @@ func readCheckpointShadow(
 	if len(opts.DataTables) > 0 && !access.Describes(coverage.Policy) {
 		return checkpointShadowRead{}, fmt.Errorf("checkpoint generation failed: cannot carry reference rows when the shadow account cannot inspect row policies")
 	}
-	return checkpointShadowRead{schema: schema, leftOut: leftOut, withheld: access}, nil
+	read := checkpointShadowRead{schema: schema, leftOut: leftOut, withheld: access}
+	// Missing catalog access gives no evidence that a grant was revoked.
+	if !access.Describes(coverage.Grant) {
+		return read, nil
+	}
+	initial, _, err := exclusion.Observed(held, atlasfilter.NativeNaming(conn.Info()))
+	if err != nil {
+		return checkpointShadowRead{}, fmt.Errorf("checkpoint generation failed: filter the shadow schema before replay: %w", err)
+	}
+	read.initialGrants = initialPublicGrants(initial)
+	return read, nil
 }
 
 // reportUnmodeled names the objects of schema, the replayed schema, that no
@@ -636,8 +649,9 @@ func reportUnmodeled(ctx context.Context, diagnostics io.Writer, schema, held *c
 
 func renderCheckpointShadow(
 	ctx context.Context, shadowConn *dbschema.DatabaseConnection, opts CheckpointFromShadowOptions,
-	shadowSchema *catalog.Database, withheld coverage.Set,
+	read checkpointShadowRead,
 ) (upSQL, downSQL string, err error) {
+	shadowSchema, withheld := read.schema, read.withheld
 	// The snapshot keeps a record of a kind the provider cannot read on this
 	// engine at all, so the file leaves out every object of the kind the
 	// history creates; the note and the header say so (unreadkinds).
@@ -651,10 +665,12 @@ func renderCheckpointShadow(
 	if err != nil {
 		return "", "", fmt.Errorf("capture checkpoint schema: %w", err)
 	}
+	recordPublicRevokes(goSchema, read.initialGrants)
 	bodies, err := generateCheckpointWithDatabaseQualified(
 		ctx, opts.Runtime,
 		shadowConn,
 		goSchema,
+		read.initialGrants,
 		opts.SchemaQualifier,
 		len(opts.DataTables) > 0,
 	)
@@ -732,4 +748,36 @@ func markCheckpointFileMode(
 		return upSQL, downSQL, nil
 	}
 	return withNoTransactionDirective(upSQL), withNoTransactionDirective(downSQL), nil
+}
+
+// initialPublicGrants keeps the schema privileges PUBLIC already held on
+// the shadow database. A checkpoint that adds them unconditionally would
+// restore access a target administrator chose to remove.
+func initialPublicGrants(initial *catalog.Database) []catalog.Grant {
+	var result []catalog.Grant
+	for _, grant := range initial.Grants {
+		if grant.ObjectType == "SCHEMA" && grant.Role == "PUBLIC" && !grant.Implicit && !grant.Denied && !grant.IsPartialRevoke && !grant.UndescribedObject {
+			result = append(result, grant)
+		}
+	}
+	return result
+}
+
+// PUBLIC has no role declaration to manage all its privileges. Declare
+// the missing ones as explicit revokes so the down file restores them.
+func recordPublicRevokes(schema *schemamodel.Database, initial []catalog.Grant) {
+	type right struct{ schema, privilege string }
+	held := make(map[right]bool)
+	for _, grant := range schema.Grants {
+		if grant.Role == "PUBLIC" && grant.OnSchema != "" {
+			for _, privilege := range grant.Privileges {
+				held[right{grant.OnSchema, privilege}] = true
+			}
+		}
+	}
+	for _, grant := range initial {
+		if !held[right{grant.ObjectName, grant.Privilege}] {
+			schema.RevokedGrants = append(schema.RevokedGrants, schemamodel.Grant{Role: grant.Role, OnSchema: grant.ObjectName, Privileges: []string{grant.Privilege}})
+		}
+	}
 }

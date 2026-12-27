@@ -396,7 +396,10 @@ func projectFileError(filename string, block *hclsyntax.Block) error {
 }
 
 type parser struct {
-	requestCtx context.Context
+	// roleExternal records both declarations so a managed block cannot
+	// override an external reference, in either document order.
+	roleExternal map[string]bool
+	requestCtx   context.Context
 	// redeclarations is how the document treats an object it declares
 	// twice; see [resolveRedeclarationPolicy].
 	redeclarations redeclarationPolicy

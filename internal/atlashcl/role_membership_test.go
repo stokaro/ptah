@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/feature/pgpolicy"
 	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/builtintest"
 )
@@ -166,4 +167,41 @@ role "app" {
 	c.Assert(db.Roles, qt.HasLen, 2)
 	c.Assert(db.Roles[1].MemberOf, qt.DeepEquals, []string{"reader"})
 	c.Assert(db.Roles[1].MemberOptions, qt.IsNil)
+}
+
+func TestParse_ExternalRoleReferences(t *testing.T) {
+	c := qt.New(t)
+	db, err := parseRoles(c, "schema \"public\" {}\n"+
+		"role \"admin\" { external = true }\n"+
+		"role \"member\" { member_of = [role.admin] }\n"+
+		"table \"users\" {\n  schema = schema.public\n  column \"id\" { type = integer }\n}\n"+
+		"permission {\n to = role.admin\n for = table.users\n privileges = [SELECT]\n}\n"+
+		"policy \"read\" {\n on = table.users\n to = [role.admin]\n using = \"true\"\n}\n")
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Roles, qt.HasLen, 1)
+	c.Assert(db.Roles[0].Name, qt.Equals, "member")
+	c.Assert(db.Roles[0].MemberOf, qt.DeepEquals, []string{"admin"})
+	c.Assert(db.Grants[0].Role, qt.Equals, "admin")
+	c.Assert(ownerPolicies(c, db)["public.users.read"].Roles, qt.DeepEquals, []pgpolicy.RoleSelector{{Name: "admin"}})
+}
+
+func TestParse_RefuseToManageAnExternalRole(t *testing.T) {
+	c := qt.New(t)
+	_, err := parseRoles(c, "role \"admin\" {\n external = true\n login = true\n}")
+	c.Assert(err, qt.ErrorMatches, "(?s).*external role.*")
+}
+
+func TestParse_RefuseMixedRoleOwnership(t *testing.T) {
+	const managed = "role \"admin\" {}\n"
+	const external = "role \"admin\" {external=true}\n"
+	for _, tc := range []struct{ name, doc string }{
+		{"managed first", managed + external},
+		{"external first", external + managed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := parseRoles(c, tc.doc)
+			c.Assert(err, qt.ErrorMatches, "(?s).*cannot be both external and managed.*")
+		})
+	}
 }
