@@ -896,7 +896,12 @@ func (r *Reader) readChecks(ctx context.Context) ([]catalog.Constraint, error) {
 // empty one, and a plan would drop it or replace it with a definition nobody
 // can recover. A comparison refuses a read that still holds one after the run's
 // selection; a read that only reports, or a cleanup, goes on.
-func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.UnreadView, error) {
+//
+// A view created with a column list whose names cannot be written into its query,
+// such as one that selects a star, keeps the query as the server stores it, and
+// is named among the objects Ptah does not model: SQL written from the read
+// gives its columns other names.
+func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.UnreadView, []catalog.UnmodeledObject, error) {
 	query := `
 		SELECT s.name, v.name, OBJECT_DEFINITION(v.object_id), ISNULL(OBJECTPROPERTY(v.object_id, 'IsEncrypted'), 0)
 		FROM sys.views AS v
@@ -906,18 +911,19 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.Unrea
 		ORDER BY s.name, v.name`
 	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(query), r.schemaArgs()...)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer rows.Close()
 
 	var views []catalog.View
 	var unread []catalog.UnreadView
+	var unnamed []catalog.UnmodeledObject
 	for rows.Next() {
 		var view catalog.View
 		var definition sql.NullString
 		var encrypted int
 		if err := rows.Scan(&view.Schema, &view.Name, &definition, &encrypted); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if !definition.Valid {
 			reason := hiddenViewReason
@@ -938,21 +944,31 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.Unrea
 		// Attributes -- read before Body is overwritten, because both come from
 		// the same text. See [viewBody] and [viewAttributes].
 		view.Attributes = viewAttributes(view.Body)
-		view.Body = viewBody(view.Body)
 		view.Schema = r.outputSchema(view.Schema)
 		view.CheckOption = "NONE"
+		body, checked := splitCheckOption(viewBody(view.Body))
+		if checked {
+			view.CheckOption = "CASCADED"
+		}
+		if view.Body, err = namedViewBody(view.Body, body); err != nil {
+			unnamed = append(unnamed, catalog.UnmodeledObject{
+				Kind: "view column list", Schema: view.Schema, Name: view.Name,
+				Reason: fmt.Sprintf(unnamedViewReason, err),
+			})
+		}
 		views = append(views, view)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return views, unread, nil
+	return views, unread, unnamed, nil
 }
 
-// The reasons the read holds no definition of a view: it is created WITH
-// ENCRYPTION, which no connection reads, or the connection lacks VIEW
-// DEFINITION on it.
+// The reasons the read holds no names of a view's columns, and those it holds no
+// definition of a view: it is created WITH ENCRYPTION, which no connection
+// reads, or the connection lacks VIEW DEFINITION on it.
 const (
+	unnamedViewReason   = "Ptah cannot write the names of its column list into its query (%v), so SQL written from this read gives its columns other names"
 	encryptedViewReason = "it is created WITH ENCRYPTION, and the server answers no definition of it"
 	hiddenViewReason    = "the connection lacks VIEW DEFINITION on it, so the server answers no definition of it; grant VIEW DEFINITION on it to read it"
 )

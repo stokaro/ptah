@@ -115,6 +115,9 @@ func (i selectItem) expressionEnd() (int, error) {
 	at := slices.IndexFunc(i.tokens, func(token listToken) bool { return token.depth == 0 && token.is("AS") })
 	if at >= 0 {
 		alias := i.tokens[at+1:]
+		if i.transactSQL && at > 0 && len(alias) == 1 && alias[0].literal() {
+			return i.tokens[at-1].End, nil
+		}
 		if at == 0 || len(alias) == 0 || !isAliasIdentifier(i.text(alias)) {
 			return 0, fmt.Errorf("%w: existing AS alias cannot be read", ErrUnreadableSelectList)
 		}
@@ -157,6 +160,19 @@ func (i selectItem) bareAliasStart() (int, error) {
 	reader := expressionReader{body: i.body, tokens: i.tokens}
 	known := reader.expression()
 	alias := i.tokens[last]
+	if i.transactSQL && known && last > 0 && alias.literal() && i.tokens[last-1].End < alias.Start {
+		switch previous := i.tokens[last-1]; {
+		case reader.at == last:
+			// `f(a) 'n'` names the column n. Only a string the expression has
+			// no place for is that alias: `a AT TIME ZONE 'UTC'` ends in none.
+			return previous.End, nil
+		case previous.names() && (last == 1 || i.tokens[last-2].Value == ".") && !typedLiteralWords[strings.ToUpper(previous.Value)]:
+			// The expression reader takes `a 'n'` for a typed literal, such as
+			// DATE '2020-01-01'.
+			return 0, fmt.Errorf("%w: cannot tell the expression from its alias in %q; write AS before the alias",
+				ErrUnreadableSelectList, i.text(i.tokens))
+		}
+	}
 	if known && reader.at == len(i.tokens) || last == 0 || !alias.names() || !i.tokens[last-1].endsOperand() || reader.unitless && alias.unit() {
 		return end, nil
 	}
@@ -166,6 +182,9 @@ func (i selectItem) bareAliasStart() (int, error) {
 	}
 	return i.tokens[last-1].End, nil
 }
+
+// typedLiteralWords are the words a string behind them makes one literal with.
+var typedLiteralWords = wordSet("DATE INTERVAL TIME TIMESTAMP")
 
 // belongsToExpression reports a word that is no alias wherever it stands: an
 // operator, and a word this reader has a rule for only in some places, so one

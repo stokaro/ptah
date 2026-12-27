@@ -140,7 +140,7 @@ func TestReadViews_CarriesTheBodyRatherThanTheStatement(t *testing.T) {
 	db := dbtest.Open(t, answeringOneView)
 	reader := NewSQLServerReader(db.SQL, "shop")
 
-	views, unread, err := reader.readViews(t.Context())
+	views, unread, _, err := reader.readViews(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(unread, qt.HasLen, 0)
@@ -159,7 +159,7 @@ func TestReadViews_RecordsAViewItHoldsNoDefinitionOf(t *testing.T) {
 	db := dbtest.Open(t, answeringUnreadableViews)
 	reader := NewSQLServerReader(db.SQL, "shop")
 
-	views, unread, err := reader.readViews(t.Context())
+	views, unread, _, err := reader.readViews(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(views, qt.HasLen, 1)

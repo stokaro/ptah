@@ -14,7 +14,7 @@ import (
 // among its unread views, and the column dependents
 // ([Reader.readColumnDependents]), schema-bound views among them.
 func (r *Reader) recordViews(ctx context.Context, schema *catalog.Database) error {
-	views, unread, err := r.readViews(ctx)
+	views, unread, unnamed, err := r.readViews(ctx)
 	if err != nil {
 		return fmt.Errorf("sqlserver: read views: %w", err)
 	}
@@ -22,6 +22,7 @@ func (r *Reader) recordViews(ctx context.Context, schema *catalog.Database) erro
 		return fmt.Errorf("sqlserver: read the columns of views with no definition: %w", err)
 	}
 	schema.Views, schema.UnreadViews = views, unread
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unnamed...)
 	dependents, err := r.readColumnDependents(ctx)
 	if err != nil {
 		return fmt.Errorf("sqlserver: read column dependents: %w", err)

@@ -135,7 +135,7 @@ func TestReadViews_CarriesTheAttributes(t *testing.T) {
 	db := dbtest.Open(t, answeringABoundView)
 	reader := NewSQLServerReader(db.SQL, "shop")
 
-	views, unread, err := reader.readViews(t.Context())
+	views, unread, _, err := reader.readViews(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(unread, qt.HasLen, 0)
