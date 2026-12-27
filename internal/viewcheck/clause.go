@@ -45,14 +45,39 @@ func Trailing(tokens []lexer.Token) (end int, withCheck, local bool) {
 // of dialect with the clause in its text, and reports whether the view has one
 // and whether it is the LOCAL level.
 func Split(body, dialect string) (query string, withCheck, local bool) {
-	lexr := lexer.NewLexerWithOptions(body, dialectlexer.Options(dialect))
-	var tokens []lexer.Token
-	for token := lexr.NextToken(); token.Type != lexer.TokenEOF; token = lexr.NextToken() {
-		tokens = append(tokens, token)
-	}
+	tokens := tokensOf(body, dialect)
 	end, withCheck, local := Trailing(tokens)
 	if !withCheck {
 		return body, false, false
 	}
 	return strings.TrimSpace(body[:tokens[end].Start]), true, local
+}
+
+// WithoutName returns body, the query of a view of dialect that ends in WITH
+// CHECK OPTION CONSTRAINT name, without the name Oracle takes there, and
+// reports whether body ends so.
+func WithoutName(body, dialect string) (unnamed string, named bool) {
+	tokens := tokensOf(body, dialect)
+	words := make([]int, 0, 2) // the name, CONSTRAINT
+	for i := len(tokens) - 1; i >= 0 && len(words) < cap(words); i-- {
+		if tokens[i].Type != lexer.TokenWhitespace && tokens[i].Type != lexer.TokenComment {
+			words = append(words, i)
+		}
+	}
+	if len(words) < 2 || !tokens[words[1]].MatchIdentifierValue("CONSTRAINT") {
+		return body, false
+	}
+	if _, withCheck, _ := Trailing(tokens[:words[1]]); !withCheck {
+		return body, false
+	}
+	return strings.TrimSpace(body[:tokens[words[1]].Start]), true
+}
+
+func tokensOf(body, dialect string) []lexer.Token {
+	lexr := lexer.NewLexerWithOptions(body, dialectlexer.Options(dialect))
+	var tokens []lexer.Token
+	for token := lexr.NextToken(); token.Type != lexer.TokenEOF; token = lexr.NextToken() {
+		tokens = append(tokens, token)
+	}
+	return tokens
 }

@@ -873,7 +873,7 @@ func viewDefinitions(genView schemamodel.View, dbView catalog.View, dialect stri
 		PreviousOptions: slices.Clone(dbView.Options),
 	}
 
-	genView = withCheckOptionApart(genView, dbView, dialect)
+	genView, dbView = withCheckOptionsApart(genView, dbView, dialect)
 	if !declaredBodyEqual(genView.Body, dbView.Body, dialect, dbView.Schema, bodies) {
 		viewDiff.Changes["body"] = fmt.Sprintf("%s -> %s", strings.TrimSpace(dbView.Body), strings.TrimSpace(genView.Body))
 	}

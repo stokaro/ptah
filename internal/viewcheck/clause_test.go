@@ -35,3 +35,25 @@ func TestSplit(t *testing.T) {
 		})
 	}
 }
+
+func TestWithoutName(t *testing.T) {
+	tests := []struct {
+		name, body, want string
+		named            bool
+	}{
+		{name: "a name", body: "SELECT id FROM t WITH CHECK OPTION CONSTRAINT v_ck", want: "SELECT id FROM t WITH CHECK OPTION", named: true},
+		{name: "a quoted name and a comment", body: "SELECT id FROM t WITH CHECK OPTION CONSTRAINT \"vCk\" -- rows", want: "SELECT id FROM t WITH CHECK OPTION", named: true},
+		{name: "no name", body: "SELECT id FROM t WITH CHECK OPTION", want: "SELECT id FROM t WITH CHECK OPTION"},
+		{name: "READ ONLY with a name", body: "SELECT id FROM t WITH READ ONLY CONSTRAINT v_ro", want: "SELECT id FROM t WITH READ ONLY CONSTRAINT v_ro"},
+		{name: "an alias", body: "SELECT id constraint x FROM t", want: "SELECT id constraint x FROM t"},
+		{name: "nothing", body: "", want: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, named := viewcheck.WithoutName(test.body, "oracle")
+			c.Assert(got, qt.Equals, test.want)
+			c.Assert(named, qt.Equals, test.named)
+		})
+	}
+}

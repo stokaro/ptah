@@ -62,18 +62,27 @@ func heldMaterializedView(current *catalog.Database, name string, semantics iden
 	return catalog.MaterializedView{}, false
 }
 
-// withCheckOptionApart is declared with the check option its query ends in taken
-// out of the query, where held is a view with a check option. A read holds the
-// option apart, and the SQL parser does too, but a source that keeps the
-// query as a text, such as an HCL `as`, may state the clause at its end. Both
-// create one view, so the two are compared in the form the read gives. The
-// plan still writes the declaration as it is.
-func withCheckOptionApart(declared schemamodel.View, held catalog.View, dialect string) schemamodel.View {
-	if declared.WithCheck || !sqlutil.CheckOptionRequestsCheck(held.CheckOption) {
-		return declared
+// withCheckOptionsApart returns two views with the check option a query ends in
+// taken out of the query, where the other view states one. A read holds the
+// option apart, and the SQL parser does too, but a source that keeps the query
+// as a text, such as an HCL `as`, may state the clause at its end. Both create
+// one view, so the two are compared in the form the read gives. The plan still
+// writes the declaration as it is.
+//
+// An option whose constraint has a name of the author's stays in the query a
+// read of Oracle gives, name included. A declaration that names none is no
+// statement about the name, so the held one is compared without it.
+func withCheckOptionsApart(declared schemamodel.View, held catalog.View, dialect string) (schemamodel.View, catalog.View) {
+	query, inQuery, local := viewcheck.Split(declared.Body, dialect)
+	if !declared.WithCheck && !inQuery {
+		return declared, held
 	}
-	if query, withCheck, local := viewcheck.Split(declared.Body, dialect); withCheck {
+	if unnamed, named := viewcheck.WithoutName(held.Body, dialect); named {
+		held.Body, _, _ = viewcheck.Split(unnamed, dialect)
+		held.CheckOption = "CASCADED"
+	}
+	if !declared.WithCheck && sqlutil.CheckOptionRequestsCheck(held.CheckOption) {
 		declared.Body, declared.WithCheck, declared.LocalCheck = query, true, local
 	}
-	return declared
+	return declared, held
 }

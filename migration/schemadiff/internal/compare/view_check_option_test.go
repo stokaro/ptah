@@ -134,3 +134,33 @@ func TestViewDefinitions_ACheckOptionInTheQuery(t *testing.T) {
 		}
 	}
 }
+
+// TestViewDefinitions_AnOptionTheAuthorNamed compares views with an option
+// whose constraint has a name, which a read of Oracle keeps in the query. A
+// declaration without a name matches it, and one with another name does not.
+func TestViewDefinitions_AnOptionTheAuthorNamed(t *testing.T) {
+	const query = "SELECT id FROM t WHERE id > 0"
+	tests := []struct {
+		name     string
+		declared schemamodel.View
+		changed  bool
+	}{
+		{name: "apart from the query", declared: schemamodel.View{Name: "v", Body: query, WithCheck: true}},
+		{name: "in the query", declared: schemamodel.View{Name: "v", Body: query + " WITH CHECK OPTION"}},
+		{name: "the same name", declared: schemamodel.View{Name: "v", Body: query + " WITH CHECK OPTION CONSTRAINT V_CK"}},
+		{name: "another name", declared: schemamodel.View{Name: "v", Body: query + " WITH CHECK OPTION CONSTRAINT V_CK2"}, changed: true},
+		{name: "another query", declared: schemamodel.View{Name: "v", Body: "SELECT a FROM t", WithCheck: true}, changed: true},
+		{name: "no option", declared: schemamodel.View{Name: "v", Body: query}, changed: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			held := catalog.View{Name: "v", Body: query + " WITH CHECK OPTION CONSTRAINT V_CK"}
+
+			diff := compare.ViewDefinitionsWithDialect(test.declared, held, "oracle")
+
+			c.Assert(len(diff.Changes) > 0, qt.Equals, test.changed, qt.Commentf("%v", diff.Changes))
+			c.Assert(diff.PreviousBody, qt.Equals, held.Body)
+		})
+	}
+}
