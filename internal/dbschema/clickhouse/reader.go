@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chkey"
 	"ptah.run/internal/chrefresh"
+	"ptah.run/internal/chsecret"
 	"ptah.run/internal/chtype"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/precedence"
@@ -107,12 +108,24 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 // a part of the database as not inspected; see [snapshotRefusal].
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
 	schema, err := r.readSchema(ctx)
-	if err != nil || !readscope.IsSnapshot(ctx) {
-		return schema, err
+	if err != nil {
+		return nil, err
+	}
+	hidden := chsecret.HiddenIn(schema)
+	if !readscope.IsSnapshot(ctx) {
+		if len(hidden) > 0 {
+			slog.Warn("clickhouse: the server hides a credential in the definitions of these objects and returns "+chsecret.Hidden+
+				" in its place, so a changed credential is not seen, and a description or a rollback written from this read holds "+
+				chsecret.Hidden+" instead of it; "+chsecret.Hint, "database", r.schema, "objects", hidden)
+		}
+		return schema, nil
 	}
 	unmodeled, err := r.unmodeledObjects(ctx, schema)
 	if err != nil {
 		return nil, err
+	}
+	for _, name := range hidden {
+		unmodeled = append(unmodeled, unreadPart{part: "the credential in " + name, reason: "the server hides it; " + chsecret.Hint})
 	}
 	if err := snapshotRefusal(ctx, schema, unmodeled); err != nil {
 		return nil, err

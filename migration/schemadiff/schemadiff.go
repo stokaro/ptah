@@ -24,6 +24,7 @@ import (
 	"ptah.run/core/schemaproperties"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/core/selectext"
+	"ptah.run/internal/chsecret"
 	"ptah.run/internal/clickhouserbac"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/foreignkeyscope"
@@ -153,6 +154,13 @@ func compareReportingUndecidedAdditions(
 	if err := refuseUnreadViews(database, opts.Dialect); err != nil {
 		return nil, Diagnostics{}, err
 	}
+	// Before anything reads a definition: a password the server hides is not a
+	// difference.
+	names := identifier.ForDialect(opts.Dialect)
+	if opts.IdentifierSemantics != nil {
+		names = opts.IdentifierSemantics.Normalize(opts.Dialect)
+	}
+	database = chsecret.RevealIn(opts.Dialect, desired, database, names)
 	if caps.Len() == 0 {
 		caps = capability.ForDialect(opts.Dialect)
 	}
