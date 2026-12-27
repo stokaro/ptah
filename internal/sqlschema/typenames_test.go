@@ -203,3 +203,54 @@ func TestReadWith_OwnTypeNames_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+// TestReadWith_OwnTypeNamesInATypeChange_HappyPath reads a column whose type an
+// ALTER COLUMN states. The mark follows the type the column ends with, so the
+// column is the one a CREATE TABLE of the final type declares.
+func TestReadWith_OwnTypeNamesInATypeChange_HappyPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		dialect  string
+		document string
+		want     declaredText
+	}{
+		{
+			name:    "to a type of ClickHouse's own",
+			dialect: platform.ClickHouse,
+			document: "CREATE TABLE t (j Int32) ENGINE = MergeTree ORDER BY tuple();\n" +
+				"ALTER TABLE t ALTER COLUMN j TYPE JSON;",
+			want: declaredText{Name: "j", Type: "JSON", TypeIsDeclaredText: true},
+		},
+		{
+			name:    "to a type of ClickHouse's own, with arguments",
+			dialect: platform.ClickHouse,
+			document: "CREATE TABLE t (j JSON) ENGINE = MergeTree ORDER BY tuple();\n" +
+				"ALTER TABLE t ALTER COLUMN j TYPE JSON(max_dynamic_paths = 4);",
+			want: declaredText{Name: "j", Type: "JSON(max_dynamic_paths = 4)", TypeIsDeclaredText: true},
+		},
+		{
+			name:    "from a type of ClickHouse's own to a portable name",
+			dialect: platform.ClickHouse,
+			document: "CREATE TABLE t (j JSON) ENGINE = MergeTree ORDER BY tuple();\n" +
+				"ALTER TABLE t ALTER COLUMN j TYPE TEXT;",
+			want: declaredText{Name: "j", Type: "TEXT"},
+		},
+		{
+			name:     "JSON on an engine that reads it as the portable name",
+			dialect:  platform.Postgres,
+			document: "CREATE TABLE t (j text);\nALTER TABLE t ALTER COLUMN j TYPE JSON;",
+			want:     declaredText{Name: "j", Type: "JSON"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			database, _, err := sqlschema.ReadWith(c.Context(), []byte(test.document), test.dialect, nil,
+				sqlschema.Options{Owners: builtintest.Runtime().SQL()})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(declaredTexts(database), qt.DeepEquals, []declaredText{test.want})
+		})
+	}
+}
