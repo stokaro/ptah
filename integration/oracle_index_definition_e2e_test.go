@@ -12,6 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/clirun"
+	"ptah.run/internal/dbtarget"
 )
 
 const indexedOracleTable = "CREATE TABLE t (id NUMBER(10) PRIMARY KEY, a NUMBER(10), b VARCHAR2(20), d DATE, tz TIMESTAMP WITH TIME ZONE, " +
@@ -86,12 +87,9 @@ func TestSchemaApplyOracleTypeChangeUnderIndexE2E(t *testing.T) {
 
 // TestSchemaCompareOracleUnchangedIndexE2E compares a schema with the indexes
 // Oracle holds for its own statements. The server stores each expression in
-// its own words, and it lists some keys by another name than the declaration:
-// one over a TIMESTAMP WITH TIME ZONE column by a hidden column, one over the
-// expression of a virtual column by that column, and one over the expression of
-// an extended statistic by the statistic. None is planned as a change: where the
-// two texts do not settle it, the command names the index and --exit-code does
-// not count it.
+// its own words, and lists a key over a TIMESTAMP WITH TIME ZONE column by a
+// hidden column. None is planned as a change: where the two texts do not settle
+// it, the command names the index and --exit-code does not count it.
 func TestSchemaCompareOracleUnchangedIndexE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
@@ -108,15 +106,9 @@ func TestSchemaCompareOracleUnchangedIndexE2E(t *testing.T) {
 		"CREATE INDEX i11 ON t (b, 1)",
 		"CREATE INDEX i12 ON t (b, 0, a)",
 		"CREATE INDEX i13 ON t (id, -1.50)",
-		"CREATE INDEX i14 ON t (a * id)",
-		"CREATE INDEX i15 ON t (LOWER(b))",
 	}
 	open := "CREATE INDEX i8 ON t (CASE WHEN a IN (1, 2) THEN id END)"
-	runOracleStatements(c, account, append([]string{
-		strings.TrimSuffix(indexedOracleTable, ";\n"),
-		"DECLARE n VARCHAR2(200); BEGIN n := DBMS_STATS.CREATE_EXTENDED_STATS(USER, 'T', '(LOWER(B))'); END;",
-		open,
-	}, settled...))
+	runOracleStatements(c, account, append([]string{strings.TrimSuffix(indexedOracleTable, ";\n"), open}, settled...))
 	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
 	schema := writeDeclaredSchema(c, indexedOracleTable+strings.Join(settled, ";\n")+";\n"+open+";\n")
 
@@ -133,6 +125,35 @@ func TestSchemaCompareOracleUnchangedIndexE2E(t *testing.T) {
 	c.Assert(planned.Stderr, qt.Contains, "warning: expression not compared: index I8 on T;")
 	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))
 	c.Assert(roundTrip.ExitCode, qt.Equals, 0, qt.Commentf("schema:\n%s\nstdout:\n%s", inspected.Stdout, roundTrip.Stdout))
+}
+
+// TestSchemaCompareOracleIndexOnASharedExpressionE2E compares indexes over an
+// expression that another object of the table has too. Oracle 23 lists the key
+// by the virtual column of that expression, or by the name of the extended
+// statistic, and Oracle 21 creates no index beside such a virtual column
+// (ORA-54018).
+func TestSchemaCompareOracleIndexOnASharedExpressionE2E(t *testing.T) {
+	c := qt.New(t)
+	account := newOracleRoutineAccountOn(c, dbtarget.OracleAdmin23, "CREATE VIEW")
+	indexes := []string{"CREATE INDEX i1 ON t (a * id)", "CREATE INDEX i2 ON t (a * id, d)", "CREATE INDEX i3 ON t (LOWER(b))"}
+	runOracleStatements(c, account, append([]string{
+		strings.TrimSuffix(indexedOracleTable, ";\n"),
+		"DECLARE n VARCHAR2(200); BEGIN n := DBMS_STATS.CREATE_EXTENDED_STATS(USER, 'T', '(LOWER(B))'); END;",
+	}, indexes...))
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	declared := indexedOracleTable + strings.Join(indexes, ";\n") + ";\n"
+
+	compared := clirun.Run(c, clirun.Ptah, options, "schema", "compare", "--db-url", account.url, "--schema-file", writeDeclaredSchema(c, declared), "--exit-code")
+	named := clirun.Run(c, clirun.Ptah, options, "schema", "compare", "--db-url", account.url,
+		"--schema-file", writeDeclaredSchema(c, strings.Replace(declared, "(a * id)", "(total)", 1)), "--exit-code")
+	changed := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url,
+		"--schema-file", writeDeclaredSchema(c, strings.Replace(declared, "(a * id)", "(a + id)", 1)), "--dry-run")
+
+	c.Assert(oracleTexts(c, account.owner, "SELECT column_name FROM user_ind_columns WHERE index_name = 'I1'"), qt.DeepEquals, []string{"TOTAL"})
+	c.Assert(compared.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", compared.Stdout, compared.Stderr))
+	c.Assert(compared.Stdout, qt.Contains, "No schema differences detected.")
+	c.Assert(named.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", named.Stdout, named.Stderr))
+	c.Assert(changed.Stdout, qt.Contains, "CREATE INDEX i1 ON t (a + id);")
 }
 
 // oracleIndexKeys lists the keys the server holds for an index, each with the
