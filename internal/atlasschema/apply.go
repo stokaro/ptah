@@ -863,13 +863,17 @@ func (c *applyComputation) planStatements(
 	desired *schemamodel.Database,
 	current *catalog.Database,
 ) error {
+	diagnostics := opts.Diagnostics
+	if diagnostics == nil {
+		diagnostics = rundiag.Stream(ctx)
+	}
 	for _, index := range desired.Indexes {
 		if omitted, ok := renderdiag.OmittedIndexPredicate(info.Dialect, index.Name, index.Condition); ok {
 			c.omissions = append(c.omissions, omitted.ForTarget(info.Dialect))
 		}
 	}
 	if !enumrebuild.Plans(diff) || opts.roundingsOnly && len(c.roundings) == 0 {
-		omissionnote.Report(ctx, rundiag.Stream(ctx), c.omissions)
+		omissionnote.Report(ctx, diagnostics, c.omissions)
 		return nil
 	}
 	// The planner is handed the comparison as it came back, with the
@@ -907,7 +911,7 @@ func (c *applyComputation) planStatements(
 			c.omissions = append(c.omissions, omission)
 		}
 	}
-	omissionnote.Report(ctx, rundiag.Stream(ctx), c.omissions)
+	omissionnote.Report(ctx, diagnostics, c.omissions)
 	effects := planeffect.Target{
 		Current:       current,
 		DefaultSchema: defaultSchemaOf(info),

@@ -92,7 +92,18 @@ func TestPlanBidirectionalSchemaDiff_DroppedConstraintComesBackWithItsComment(t 
 				Name: test.constraint.Name, TableName: "app.orders", Type: test.constraint.Type,
 			}}}
 
-			_, sql := planConstraintCommentRollback(c, diff, &catalog.Database{Constraints: []catalog.Constraint{test.constraint}})
+			current := &catalog.Database{
+				Tables: []catalog.Table{
+					{Schema: "app", Name: "orders", Columns: []catalog.Column{
+						{Name: "total", DataType: "integer"}, {Name: "code", DataType: "integer"}, {Name: "customer_id", DataType: "integer"},
+					}},
+					{Schema: "app", Name: "customers", Columns: []catalog.Column{
+						{Name: "id", DataType: "integer", IsPrimaryKey: true},
+					}},
+				},
+				Constraints: []catalog.Constraint{test.constraint},
+			}
+			_, sql := planConstraintCommentRollback(c, diff, current)
 
 			c.Assert(sql, qt.Contains, test.want, qt.Commentf("rollback:\n%s", sql))
 		})

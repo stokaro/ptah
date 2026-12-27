@@ -17,7 +17,7 @@ func TestParse_DropsStoredExpressionOnPostgres13(t *testing.T) {
 	nodes, err := parser.NewParser(alterDropExpression, parser.WithDialect(platform.Postgres),
 		parser.WithCapabilities(capability.Postgres13())).Parse()
 	c.Assert(err, qt.IsNil)
-	c.Check(nodes, qt.HasLen, 1)
+	c.Check(nodes.Statements, qt.HasLen, 1)
 }
 
 func TestParse_RefusesToDropStoredExpressionOnPostgres12(t *testing.T) {
@@ -26,5 +26,5 @@ func TestParse_RefusesToDropStoredExpressionOnPostgres12(t *testing.T) {
 		parser.WithCapabilities(capability.Postgres12())).Parse()
 	c.Assert(err, qt.IsNotNil)
 	c.Check(err.Error(), qt.Contains, "DROP EXPRESSION requires PostgreSQL 13 or later")
-	c.Check(nodes, qt.HasLen, 0)
+	c.Check(nodes, qt.IsNil)
 }

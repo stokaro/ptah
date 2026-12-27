@@ -241,8 +241,11 @@ func (s *Sink) RecordLostProperty(kind, name, property, value string) {
 // OmittedIndexPredicate describes the predicate a target leaves out of a
 // partial index. An unchanged index has the same omission when planned.
 func OmittedIndexPredicate(dialect, name, condition string) (Omission, bool) {
+	if strings.TrimSpace(condition) == "" {
+		return Omission{}, false
+	}
 	target, _ := platform.Lookup(dialect)
-	if !target.Comparison.OmitsIndexPredicates || strings.TrimSpace(condition) == "" {
+	if !target.Comparison.OmitsIndexPredicates {
 		return Omission{}, false
 	}
 	return PropertyOmission(IndexKind, name, ConditionProperty, condition), true

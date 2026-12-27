@@ -51,11 +51,11 @@ func TestPlanBidirectionalSchemaDiff_MySQLRestoresUniqueKeyParts(t *testing.T) {
 	for _, row := range []struct {
 		name, before, after, down string
 	}{
-		{name: "expression", before: ", UNIQUE KEY u ((lower(a)))", down: "UNIQUE INDEX `u` ((lower(a)))"},
+		{name: "expression", before: ", UNIQUE KEY u ((lower(a)))", down: "CREATE UNIQUE INDEX `u` ON `t` ((lower(a)))"},
 		{name: "expression replacement", before: ", UNIQUE KEY u ((b+1))", after: ", UNIQUE KEY u ((b+2))", down: "UNIQUE INDEX `u` ((b+1))"},
 		{name: "prefix replacement", before: ", UNIQUE KEY u (b, a(5))", after: ", UNIQUE KEY u (b, a(6))", down: "UNIQUE INDEX `u` (`b`, `a` (5))"},
 		{name: "replace prefix with a constraint", before: ", UNIQUE KEY u (a(5))", after: ", CONSTRAINT u UNIQUE (a)", down: "UNIQUE INDEX `u` (`a` (5))"},
-		{name: "direction and options", before: ", UNIQUE KEY u (b DESC) INVISIBLE COMMENT 'cc'", down: "UNIQUE INDEX `u` (`b` DESC) COMMENT 'cc' INVISIBLE"},
+		{name: "direction and options", before: ", UNIQUE KEY u (b DESC) INVISIBLE COMMENT 'cc'", down: "CREATE UNIQUE INDEX `u` ON `t` (`b` DESC) COMMENT 'cc' INVISIBLE"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
