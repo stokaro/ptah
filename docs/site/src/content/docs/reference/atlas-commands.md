@@ -130,6 +130,24 @@ rename.
 `ptah-compat script query`, `script exec` and `script loop` run one `script`
 block from `--file` against `--url`. `--run` names the block when the file
 declares more than one of that kind. Strict mode removes the group.
+Ptah rejects unknown attributes and nested blocks with the file and line
+before connecting. Put `expect_rows` on an `exec` step and `use` or an inline
+`mask` on a `query` step.
+
+Each `columns` entry in a script mask matches a result column by name or glob
+without regard to case. For example, `*_enc` matches `phone_enc`. Ptah rejects
+invalid patterns before connecting. If any entry matches no column, the query
+fails before it prints rows.
+
+A `condition` reads the first column of the first row. A nonzero number,
+including a decimal sent as text, is true. The text values `true`, `t`, `yes`,
+`y` and `on` are true regardless of case. Zero, `false`, `f`, `no`, `n`, `off`
+and an empty result are false. `NULL` or an unreadable value fails the command.
+
+In a loop, put guards before `do`. They run once before the first page.
+Put all other steps inside `do`, where they run once per batch. If a batch
+condition fails after a page commits, the command reports the batch and
+exits with an error.
 
 ## Security commands
 

@@ -18,6 +18,9 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/embedeval"
+	"ptah.run/internal/embedpg"
+	"ptah.run/internal/embedspec"
 )
 
 // TestInferenceEvaluateE2E runs an evaluation corpus against a live generation
@@ -671,4 +674,38 @@ func manyTopicCorpus() string {
 			index, query)
 	}
 	return document
+}
+
+// A pool of one makes each indexed search reuse the preceding exact search's
+// session. Keep nondefault settings so a blanket RESET cannot pass.
+func TestInferenceSearchRestoresPlannerLive(t *testing.T) {
+	c := qt.New(t)
+	ctx := c.Context()
+	dbURL := dbtarget.URL(t, dbtarget.TimescaleDB)
+	admin, err := sql.Open("pgx", dbURL)
+	c.Assert(err, qt.IsNil)
+	defer admin.Close()
+	name := fmt.Sprintf("ptah_eval_pool_%d", time.Now().UnixNano())
+	createE2EDatabase(c, ctx, admin, name)
+	defer dropE2EDatabase(c, context.Background(), admin, name)
+	db, err := sql.Open("pgx", replaceDatabaseName(c, dbURL, name))
+	c.Assert(err, qt.IsNil)
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	seedEvaluationArticles(c, ctx, db)
+	spec, err := embedspec.Load(writeCLISpec(c, "http://127.0.0.1:9"))
+	c.Assert(err, qt.IsNil)
+	searcher, err := embedpg.NewSearcher(db, spec.Spec)
+	c.Assert(err, qt.IsNil)
+	_, err = db.ExecContext(ctx, "SET enable_seqscan = off")
+	c.Assert(err, qt.IsNil)
+	for _, id := range []string{"first", "second"} {
+		result, err := searcher.Search(ctx, embedeval.Case{ID: id}, []float32{1, 0, 0, 0}, 2)
+		c.Assert(err, qt.IsNil)
+		c.Assert(result.Err, qt.Equals, "")
+		var settings string
+		c.Assert(db.QueryRowContext(ctx, `SELECT concat_ws(',',current_setting('enable_indexscan'),
+  current_setting('enable_indexonlyscan'),current_setting('enable_bitmapscan'),current_setting('enable_seqscan'))`).Scan(&settings), qt.IsNil)
+		c.Assert(settings, qt.Equals, "on,on,on,off")
+	}
 }

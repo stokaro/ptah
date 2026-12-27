@@ -14,6 +14,7 @@ package integration_test
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 
@@ -413,4 +414,54 @@ func indexNameOf(c *qt.C, spec embedgen.Spec) string {
 	objects, err := spec.TargetObjects()
 	c.Assert(err, qt.IsNil)
 	return objects.Index.Name
+}
+
+func TestEnsureIndex_LongNamesLive(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	db, table := targetColumnsDatabase(c, ctx, withVector)
+	long := strings.Repeat("a", 63)
+	_, err := db.ExecContext(ctx, "ALTER TABLE "+table+" RENAME TO "+long)
+	c.Assert(err, qt.IsNil)
+	first := indexedSpec(c, long)
+	second := indexedSpec(c, long)
+	second.Target.Column = "embedding_v2"
+	outbox, err := embedpg.NewOutbox(db, first)
+	c.Assert(err, qt.IsNil)
+	c.Assert(outbox.InstallForIsolatedSource(ctx), qt.IsNil)
+	for _, spec := range []embedgen.Spec{first, second} {
+		c.Assert(embedpg.EnsureTarget(ctx, db, spec), qt.IsNil)
+		outcome, err := embedpg.EnsureIndex(ctx, db, spec)
+		c.Assert(err, qt.IsNil)
+		c.Assert(outcome, qt.Equals, embedbackend.IndexBuilt)
+		structure, err := embedpg.ReadStructure(ctx, db, spec, "")
+		c.Assert(err, qt.IsNil)
+		c.Assert(structure.IndexValid, qt.IsTrue)
+	}
+	c.Assert(embedpg.RetireIndex(ctx, db, registryRowFor(first)), qt.IsNil)
+	_, valid, definition := indexInCatalog(c, ctx, db, second)
+	c.Assert(valid, qt.IsTrue)
+	c.Assert(definition, qt.Contains, "embedding_v2")
+}
+
+func TestEnsureIndex_WrongColumnLive(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	db, table := targetColumnsDatabase(c, ctx, withVector)
+	spec := indexedSpec(c, table)
+	c.Assert(embedpg.EnsureTarget(ctx, db, spec), qt.IsNil)
+	_, err := db.ExecContext(ctx, "ALTER TABLE "+table+" ADD COLUMN other vector(4)")
+	c.Assert(err, qt.IsNil)
+	_, err = db.ExecContext(ctx, "CREATE INDEX "+indexNameOf(c, spec)+" ON "+table+" USING hnsw (other vector_cosine_ops)")
+	c.Assert(err, qt.IsNil)
+	_, err = embedpg.EnsureIndex(ctx, db, spec)
+	c.Assert(err, qt.ErrorMatches, ".*different table or column.*")
+	structure, err := embedpg.ReadStructure(ctx, db, spec, "")
+	c.Assert(err, qt.IsNil)
+	c.Assert(structure.IndexExists, qt.IsFalse)
+	err = embedpg.RetireIndex(ctx, db, registryRowFor(spec))
+	c.Assert(err, qt.ErrorMatches, ".*different table or column.*")
+	_, valid, definition := indexInCatalog(c, ctx, db, spec)
+	c.Assert(valid, qt.IsTrue)
+	c.Assert(definition, qt.Contains, "other")
 }

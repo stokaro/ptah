@@ -41,6 +41,9 @@ type TargetWrite struct {
 	// a set whose first chunk is unchanged and whose fourth is not must not
 	// read as the same work arriving again.
 	Ordinal int
+	// Reread marks a row the current catch-up worker found in scope
+	// through the source filter. A retried backfill has no such proof.
+	Reread bool
 }
 
 // WriteKind is what a target write does to the row.
@@ -84,11 +87,15 @@ func ResolveWrite(
 			"target write: the row belongs to generation %s and the write is for %s",
 			existing.Generation, incoming.Generation)
 	}
-	// A tombstone is terminal within a generation until the source says
-	// otherwise with a NEWER version. Without that rule, a retry of an update
-	// issued before the delete recreates a row the source no longer has.
-	if existing.Kind == WriteTombstone && !newerVersion(incoming.Version, existing.Version, order) {
-		return *existing, false, nil
+	// A fresh read can prove reentry even when a filter change did not
+	// advance the version. Late answers still need a newer version.
+	if existing.Kind == WriteTombstone {
+		if incoming.Reread && incoming.Kind != WriteTombstone {
+			return incoming, true, nil
+		}
+		if !newerVersion(incoming.Version, existing.Version, order) {
+			return *existing, false, nil
+		}
 	}
 	if olderOrEqual(incoming.Version, existing.Version, order) && incoming.InputHash == existing.InputHash {
 		// The same work arriving again. Harmless, and doing nothing is what

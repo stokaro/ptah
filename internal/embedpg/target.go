@@ -336,8 +336,20 @@ func writeKey(key []string) string {
 
 func (t *Target) applyWrite(ctx context.Context, transaction *sql.Tx, write embedrun.TargetWrite) error {
 	query, arguments := t.upsertStatement(write)
-	if _, err := transaction.ExecContext(ctx, query, arguments...); err != nil {
+	result, err := transaction.ExecContext(ctx, query, arguments...)
+	if err != nil {
 		return fmt.Errorf("write %v: %w", write.Key, err)
+	}
+	// A deleted source can take its target with it. An embedding, however,
+	// must reach a row before this transaction can advance its checkpoint.
+	if write.Kind == embedrun.WriteUpsert {
+		n, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("count vector writes for %v: %w", write.Key, err)
+		}
+		if n == 0 {
+			return fmt.Errorf("write %v: no target row received the vector in %s", write.Key, t.qualifiedTable())
+		}
 	}
 	return nil
 }

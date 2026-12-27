@@ -146,9 +146,9 @@ func parseIteratorQuery(
 // hclsyntax stores them in a map, and Go randomizes map iteration, so a caller
 // that ranged over it would get a different order on every run. Anything
 // positional read that way is a bug that reproduces one run in N.
-func attributeNamesInSourceOrder(block *hclsyntax.Block) []string {
-	attributes := make([]*hclsyntax.Attribute, 0, len(block.Body.Attributes))
-	for _, attr := range block.Body.Attributes {
+func attributeNamesInSourceOrder(body *hclsyntax.Body) []string {
+	attributes := make([]*hclsyntax.Attribute, 0, len(body.Attributes))
+	for _, attr := range body.Attributes {
 		attributes = append(attributes, attr)
 	}
 	slices.SortFunc(attributes, func(a, b *hclsyntax.Attribute) int {

@@ -488,9 +488,8 @@ func (m *Memory) movePointer(
 		eligibilityNotAfter:      eligibilityNotAfter,
 		recordCommittedTimestamp: committed != nil,
 	}
-	if pointer.Previous != expectedActive {
-		return fmt.Errorf("%w: pointer previous generation %q does not match expected active generation %q",
-			ErrConflict, pointer.Previous, expectedActive)
+	if err := pointer.ValidateMove(expectedActive); err != nil {
+		return err
 	}
 
 	m.mu.Lock()
@@ -949,4 +948,16 @@ func (m *Memory) hasActivePointer(identity string) bool {
 		}
 	}
 	return false
+}
+
+// ValidateMove keeps a repeated cutover from replacing the rollback target
+// with the active generation or changing either maintenance window.
+func (p Pointer) ValidateMove(expectedActive string) error {
+	if p.Previous != expectedActive {
+		return fmt.Errorf("%w: pointer previous generation %q does not match expected active generation %q", ErrConflict, p.Previous, expectedActive)
+	}
+	if p.Active != "" && p.Active == expectedActive {
+		return fmt.Errorf("%w: queries already read generation %s", ErrConflict, p.Active)
+	}
+	return nil
 }

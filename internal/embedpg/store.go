@@ -838,9 +838,8 @@ func (s *Store) movePointer(
 		eligibilityNotAfter:     eligibilityNotAfter,
 		committed:               committed,
 	}
-	if pointer.Previous != expectedActive {
-		return fmt.Errorf("%w: pointer previous generation %q does not match expected active generation %q",
-			embedstore.ErrConflict, pointer.Previous, expectedActive)
+	if err := pointer.ValidateMove(expectedActive); err != nil {
+		return err
 	}
 	tx, err := s.begin(ctx)
 	if err != nil {

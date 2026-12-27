@@ -20,20 +20,17 @@ package seeder
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/go-sql-driver/mysql"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"ptah.run/core/dataext"
 	"ptah.run/core/platform"
@@ -46,9 +43,11 @@ import (
 	"ptah.run/internal/projectedvolume"
 	"ptah.run/internal/protectedtable"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/servercode"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqliterebuild"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/txcontrol"
 )
 
 const (
@@ -263,7 +262,11 @@ func ValidateOptions(opts Options) error {
 // it is absent, and applies each seed selected for opts.Env (see [Select]) in
 // [Discover] order, each file in its own transaction -- except on ClickHouse,
 // where seeds run without one, so a failed file there can leave its earlier
-// statements applied. On YDB a file runs in one serializable transaction
+// statements applied. A transactional file cannot control the transaction.
+// On MySQL and MariaDB, DDL can commit earlier changes. Idempotent mode
+// refuses such files before the first statement. The run also stops before
+// applying any file if the ledger collation merges distinct seed paths.
+// On YDB a file runs in one serializable transaction
 // together with the row that records it, run again when YDB aborts it for a
 // conflicting transaction, and a file holding a statement YDB runs only
 // outside a transaction -- a scheme statement, or BATCH UPDATE and BATCH
@@ -323,6 +326,11 @@ func Apply(ctx context.Context, conn *dbschema.DatabaseConnection, fsys fs.FS, o
 		return nil, err
 	}
 
+	if owned == nil {
+		if err := checkSeedPaths(ctx, conn, selected, applied); err != nil {
+			return nil, err
+		}
+	}
 	for _, seed := range selected {
 		if !opts.Force {
 			stored, recorded := applied[seed.Path]
@@ -373,6 +381,9 @@ func applySeed(ctx context.Context, conn *dbschema.DatabaseConnection, fsys fs.F
 		return applySeedWithoutTransaction(ctx, conn, seed, statements, opts)
 	}
 
+	if err := checkSeedStatements(statements, described.Name, opts); err != nil {
+		return fmt.Errorf("apply seed %s: %w", seed.Filename, err)
+	}
 	tx, err := sqliterebuild.BeginDataTransaction(ctx, conn, statements)
 	if err != nil {
 		return fmt.Errorf("begin seed transaction %s: %w", seed.Filename, err)
@@ -931,33 +942,43 @@ func savepointStatements(dialect string) seedSavepoint {
 	}
 }
 
-// IsConflictError reports whether err looks like a duplicate-key conflict —
-// the failure [Options.Idempotent] tolerates. An error a seed service wraps
-// around dataext.ErrKeyConflict is one, which is how YDB's seed service and
-// an executable provider's report it; PostgreSQL (SQLSTATE 23505) and
-// MySQL/MariaDB (error 1062) are recognized through their driver error types
-// with [errors.As]; any other error falls back to a case-insensitive match on
-// the usual duplicate-key message wordings.
+// IsConflictError reports a duplicate key identified by a driver code or a
+// seed service's [dataext.ErrKeyConflict]. Error text can include the SQL
+// itself, so "ON DUPLICATE KEY" cannot identify the cause of a failure.
 func IsConflictError(err error) bool {
-	if errors.Is(err, dataext.ErrKeyConflict) {
-		return true
-	}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		return true
-	}
+	return errors.Is(err, dataext.ErrKeyConflict) || servercode.UniqueViolation(err)
+}
 
-	var mysqlErr *mysql.MySQLError
-	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 {
-		return true
-	}
+// A DELETE by seed_path must never remove a different file's ledger row.
+// Check paths across the selected files and the existing ledger before
+// running any seed, including when Force bypasses checksum checks.
+type seedPathChecker interface {
+	CheckSeedPaths(ctx context.Context, q migratorext.Queryer, table string, paths []string) error
+}
 
-	if errors.Is(err, sql.ErrNoRows) {
-		return false
+func checkSeedPaths(ctx context.Context, conn *dbschema.DatabaseConnection, selected []SeedFile, applied map[string]string) error {
+	checker, ok := builtin.Lookup(conn.Info().Dialect).Catalog.(seedPathChecker)
+	if !ok {
+		return nil
 	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "duplicate key") ||
-		strings.Contains(msg, "duplicate entry") ||
-		strings.Contains(msg, "unique constraint") ||
-		strings.Contains(msg, "unique violation")
+	paths := slices.Collect(maps.Keys(applied))
+	for _, seed := range selected {
+		if _, recorded := applied[seed.Path]; !recorded {
+			paths = append(paths, seed.Path)
+		}
+	}
+	slices.Sort(paths)
+	return checker.CheckSeedPaths(ctx, conn, trackerTable(conn), paths)
+}
+
+func checkSeedStatements(statements []string, dialect string, opts Options) error {
+	for i, stmt := range statements {
+		if txcontrol.Controls(stmt, dialect) {
+			return fmt.Errorf("statement %d controls transaction state. Remove the transaction control and let Ptah manage the transaction", i+1)
+		}
+		if opts.Idempotent && txcontrol.MayEndSavepoint(stmt, dialect) {
+			return fmt.Errorf("statement %d may commit implicitly and discard the --idempotent savepoint. Move schema changes to a migration", i+1)
+		}
+	}
+	return nil
 }

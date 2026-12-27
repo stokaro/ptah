@@ -114,6 +114,9 @@ func atlasVariables(
 			return nil, fmt.Errorf("%s:%d: `variable` needs exactly one label (its name), got %d",
 				filename, block.TypeRange.Start.Line, len(block.Labels))
 		}
+		if err := atlasRejectNested(block, filename); err != nil {
+			return nil, err
+		}
 		name := block.Labels[0]
 		if err := atlasRejectUnknownAttrs(block, filename, "default", "type"); err != nil {
 			return nil, err

@@ -2,6 +2,9 @@ package atlasscript
 
 import (
 	"fmt"
+	"path"
+	"slices"
+	"strings"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
@@ -92,6 +95,11 @@ func parseMaskBody(block *hclsyntax.Block) (datamask.Mask, error) {
 		if listErr != nil {
 			return datamask.Mask{}, listErr
 		}
+		for _, pattern := range columns {
+			if _, err := matchesColumn(pattern, ""); err != nil {
+				return datamask.Mask{}, &ParseError{Range: attr.SrcRange, Message: fmt.Sprintf("invalid column pattern %q: %v", pattern, err)}
+			}
+		}
 		mask.Columns = columns
 	}
 	return mask, nil
@@ -165,4 +173,34 @@ func maskReferences(attr *hclsyntax.Attribute) ([]string, error) {
 		names = append(names, step.Name)
 	}
 	return names, nil
+}
+
+func matchesColumn(pattern, column string) (bool, error) {
+	return path.Match(strings.ToLower(strings.TrimSpace(pattern)), strings.ToLower(strings.TrimSpace(column)))
+}
+
+// Resolve script patterns once per result. Dataset masks use literal names
+// and share datamask.Set, so keep the glob syntax local to scripts.
+func bindMasks(masks datamask.Set, columns []string) (datamask.Set, error) {
+	bound := slices.Clone(masks)
+	for i, mask := range masks {
+		var names []string
+		for _, pattern := range mask.Columns {
+			start := len(names)
+			for _, column := range columns {
+				ok, err := matchesColumn(pattern, column)
+				if err != nil {
+					return nil, fmt.Errorf("column pattern %q: %w", pattern, err)
+				}
+				if ok {
+					names = append(names, column)
+				}
+			}
+			if len(names) == start {
+				return nil, fmt.Errorf("mask column %q matches no result column", pattern)
+			}
+		}
+		bound[i].Columns = names
+	}
+	return bound, nil
 }

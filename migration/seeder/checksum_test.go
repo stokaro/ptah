@@ -148,3 +148,27 @@ func TestApply_HappyPathTracksProjectedSeedsByVisibleName(t *testing.T) {
 	c.Assert(next.Skipped[0].Path, qt.Equals, seedPath)
 	c.Assert(countCountries(c, conn), qt.Equals, 1)
 }
+
+func TestApply_TransactionControl_FailurePath(t *testing.T) {
+	for _, control := range []string{"COMMIT", "BEGIN", "ROLLBACK", "SAVEPOINT bad"} {
+		t.Run(control, func(t *testing.T) {
+			c := qt.New(t)
+			conn := openSeedTarget(c)
+			_, err := seeder.Apply(c.Context(), conn, seedsWith(firstSeed+" /* end */ "+control+";"), devOptions())
+			c.Assert(err, qt.ErrorMatches, `.*statement 2.*controls transaction state.*`)
+			c.Assert(countCountries(c, conn), qt.Equals, 0)
+		})
+	}
+}
+
+func TestApply_DuplicateTextInSQL_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	conn := openSeedTarget(c)
+	opts := devOptions()
+	opts.Idempotent = true
+	_, err := seeder.Apply(c.Context(), conn, seedsWith("INSERT INTO nowhere VALUES ('duplicate key');"), opts)
+	c.Assert(err, qt.ErrorMatches, `(?s).*no such table.*`)
+	var records int
+	c.Assert(conn.QueryRowContext(c.Context(), "SELECT count(*) FROM schema_seeds").Scan(&records), qt.IsNil)
+	c.Assert(records, qt.Equals, 0)
+}

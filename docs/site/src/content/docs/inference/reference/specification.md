@@ -69,13 +69,14 @@ changed row through the same condition — so a row that stops matching is
 tombstoned on the next catch-up rather than kept, and a row that never matched
 is never sent to the provider even when a write to it produced an outbox event.
 
-There is a case the condition does not reach. A row leaves scope through a
-column the outbox does not watch — `UPDATE articles SET published = false`, where
-`published` is neither a key, an input field, nor the version — and that write
-produces no event at all, so the vector the backfill gave it stays until
-something else about the row changes. Put the filter's columns among the input
-fields, or expect to re-run the backfill, if a row leaving scope has to lose its
-vector promptly.
+On PostgreSQL the outbox watches columns the filter references. If the row
+matches again, catch-up restores its vector even when the version has not
+changed or the strategy is `input_hash`. An answer from a backfill that was
+already in flight cannot override the tombstone without a newer version.
+
+PostgreSQL renders key values as text for the outbox, backfill, catch-up and
+verification. The scan still orders keys by their column types. A date key, for
+example, uses the database's date spelling throughout.
 
 `version_strategy` accepts:
 

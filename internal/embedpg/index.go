@@ -50,18 +50,20 @@ func EnsureIndex(ctx context.Context, db indexDatabase, spec embedgen.Spec) (emb
 	// that PostgreSQL will not use, so asking only whether it EXISTS would
 	// report a generation ready while every query over it is a sequential scan
 	// over the whole corpus.
-	present, valid, err := indexState(ctx, db, name)
+	state, err := indexState(ctx, db, spec.Target.Schema, spec.Target.Table, spec.Target.Column, name)
 	if err != nil {
 		return "", err
 	}
-	if present && valid {
+	if state.wrongTarget {
+		return "", fmt.Errorf("index %s belongs to a different table or column", name)
+	}
+	if state.valid {
 		return embedbackend.IndexAlreadyValid, nil
 	}
 	outcome := embedbackend.IndexBuilt
-	if present {
-		// #nosec G201 -- a derived index name, through quoteIdentifier.
+	if state.present {
 		if _, err := db.ExecContext(ctx,
-			"DROP INDEX "+quoteIdentifier(name)); err != nil {
+			"DROP INDEX "+qualify(spec.Target.Schema, name)); err != nil {
 			return "", fmt.Errorf("drop the invalid index %s: %w", name, err)
 		}
 		outcome = embedbackend.IndexRebuilt
@@ -84,28 +86,37 @@ func EnsureIndex(ctx context.Context, db indexDatabase, spec embedgen.Spec) (emb
 	return outcome, nil
 }
 
-// indexState reports whether an index exists and whether it is usable.
-func indexState(
-	ctx context.Context, db indexDatabase, name string,
-) (present, valid bool, err error) {
-	const query = `SELECT i.indisvalid
-		FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid
-		WHERE ic.relname = $1`
-	switch scanErr := db.QueryRowContext(ctx, query, name).Scan(&valid); {
-	case errors.Is(scanErr, sql.ErrNoRows):
-		return false, false, nil
-	case scanErr != nil:
-		return false, false, fmt.Errorf("read the index %s: %w", name, scanErr)
-	}
-	return true, valid, nil
+// catalogIndex records whether the named index belongs to the target and is usable.
+type catalogIndex struct {
+	present, valid, wrongTarget bool
+	method, operatorClass       string
 }
 
-// createIndexStatement renders the build.
-//
-// CONCURRENTLY, because the table is one an application is reading and writing
-// while this runs, and a plain build takes a lock that stops both for as long
-// as it takes to index a corpus. It is why this cannot be inside a transaction
-// and why the outcome has to be read back afterwards.
+// indexState checks the same binding for build, verification and retirement.
+// A name alone cannot establish that an index belongs to this generation.
+func indexState(ctx context.Context, db queryRower, schema, table, column, name string) (catalogIndex, error) {
+	const query = `SELECT am.amname, i.indisvalid,
+		COALESCE((SELECT opc.opcname FROM pg_opclass opc WHERE opc.oid = i.indclass[0]), ''),
+		NOT EXISTS (SELECT 1 FROM pg_attribute a
+			WHERE a.attrelid = i.indrelid AND a.attrelid = to_regclass($2)
+			AND i.indnkeyatts = 1 AND a.attnum = i.indkey[0] AND a.attname = $3 AND NOT a.attisdropped)
+		FROM pg_index i
+		JOIN pg_class ic ON ic.oid = i.indexrelid
+		JOIN pg_am am ON am.oid = ic.relam
+		WHERE i.indexrelid = to_regclass($1)`
+	var state catalogIndex
+	err := db.QueryRowContext(ctx, query, qualify(schema, name), qualify(schema, table), column).
+		Scan(&state.method, &state.valid, &state.operatorClass, &state.wrongTarget)
+	if errors.Is(err, sql.ErrNoRows) {
+		return catalogIndex{}, nil
+	}
+	if err != nil {
+		return catalogIndex{}, fmt.Errorf("read the index %s: %w", name, err)
+	}
+	state.present = true
+	return state, nil
+}
+
 func createIndexStatement(spec embedgen.Spec, name, operatorClass string) (string, error) {
 	options, err := indexWithClause(spec.Target.IndexOptions)
 	if err != nil {

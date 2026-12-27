@@ -31,13 +31,18 @@ func TestTruthy_ReadsTheShapesEnginesReport(t *testing.T) {
 		{name: "the byte f", value: []byte("f"), want: false},
 		{name: "the string true", value: "true", want: true},
 		{name: "the string false", value: "false", want: false},
-		{name: "a NULL", value: nil, want: false},
+		{name: "uint8", value: uint8(1), want: true},
+		{name: "uint64", value: uint64(0), want: false},
+		{name: "decimal", value: []byte("6.00"), want: true},
+		{name: "zero decimal", value: []byte("-0.000e5"), want: false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(truthy(test.value), qt.Equals, test.want)
+			got, err := truthy(test.value)
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.Equals, test.want)
 		})
 	}
 }
@@ -54,6 +59,7 @@ func TestTruthy_AnUnrecognizedShapeIsNotSatisfied(t *testing.T) {
 		name  string
 		value any
 	}{
+		{name: "a NULL", value: nil},
 		{name: "a timestamp", value: time.Unix(0, 0)},
 		{name: "a struct", value: struct{ N int }{N: 1}},
 		{name: "a slice of something else", value: []int{1}},
@@ -66,7 +72,9 @@ func TestTruthy_AnUnrecognizedShapeIsNotSatisfied(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(truthy(test.value), qt.IsFalse,
+			got, err := truthy(test.value)
+			c.Assert(err, qt.ErrorMatches, "cannot read .* as a boolean")
+			c.Assert(got, qt.IsFalse,
 				qt.Commentf("%T read as satisfied, so a guard on it would not stop anything", test.value))
 		})
 	}

@@ -73,7 +73,7 @@ type pageShape struct {
 // because a type nobody declared is a conversion nobody can check.
 func parseColumns(block *hclsyntax.Block) ([]Column, error) {
 	columns := make([]Column, 0, len(block.Body.Attributes))
-	for _, name := range attributeNamesInSourceOrder(block) {
+	for _, name := range attributeNamesInSourceOrder(block.Body) {
 		attr := block.Body.Attributes[name]
 		traversal, ok := attr.Expr.(*hclsyntax.ScopeTraversalExpr)
 		typeName := ""

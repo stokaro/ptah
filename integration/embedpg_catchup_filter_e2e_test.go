@@ -415,3 +415,67 @@ func outboxRowsFor(
 	c.Assert(db.QueryRowContext(ctx, query, `["`+id+`"]`).Scan(&count), qt.IsNil)
 	return count
 }
+
+func TestEmbedPGCatchUpFilterReentryLive(t *testing.T) {
+	for _, tc := range []struct {
+		strategy embedgen.VersionStrategy
+		field    string
+	}{
+		{embedgen.VersionInputHash, ""},
+		{embedgen.VersionMonotonic, "updated_at"},
+	} {
+		t.Run(string(tc.strategy), func(t *testing.T) {
+			c := qt.New(t)
+			ctx := t.Context()
+			db, _ := freshEmptyInferenceDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_reentry")
+			spec := filteredLiveSpec()
+			spec.Source.VersionStrategy = tc.strategy
+			spec.Source.VersionField = tc.field
+			seedFilteredArticles(c, ctx, db, spec)
+			engine, outbox, source := aFilteredCatchUpEngine(c, ctx, db, spec)
+			_, _, err := engine.Backfill(ctx, filterRunID)
+			c.Assert(err, qt.IsNil)
+			for _, published := range []bool{false, true} {
+				_, err = db.ExecContext(ctx, `UPDATE articles SET published = $1 WHERE id = 1`, published)
+				c.Assert(err, qt.IsNil)
+				_, _, err = engine.CatchUp(ctx, filterRunID, outbox, source)
+				c.Assert(err, qt.IsNil)
+				var present bool
+				c.Assert(db.QueryRowContext(ctx, `SELECT embedding IS NOT NULL FROM articles WHERE id = 1`).Scan(&present), qt.IsNil)
+				c.Assert(present, qt.Equals, published)
+			}
+		})
+	}
+}
+
+func TestEmbedPGCanonicalKeyTextLive(t *testing.T) {
+	c := qt.New(t)
+	ctx := t.Context()
+	db, _ := freshEmptyInferenceDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_text_keys")
+	spec := filteredLiveSpec()
+	spec.Source.KeyFields = []string{"id", "day", "code"}
+	seedFilteredArticles(c, ctx, db, spec)
+	_, err := db.ExecContext(ctx, `ALTER TABLE articles ADD COLUMN day date DEFAULT '2026-01-02', ADD COLUMN code char(6) DEFAULT 'A'`)
+	c.Assert(err, qt.IsNil)
+	_, err = db.ExecContext(ctx, `UPDATE articles SET id = 10, published = true WHERE id = 3`)
+	c.Assert(err, qt.IsNil)
+	engine, outbox, source := aFilteredCatchUpEngine(c, ctx, db, spec)
+	finished, _, err := engine.Backfill(ctx, filterRunID)
+	c.Assert(err, qt.IsNil)
+	c.Assert(finished.Cursor, qt.DeepEquals, []string{"10", "2026-01-02", "A"})
+	c.Assert(vectorsIn(c, ctx, db, "articles"), qt.Equals, 3)
+
+	_, err = db.ExecContext(ctx, `UPDATE articles SET title = 'updated', updated_at = '8' WHERE id = 2`)
+	c.Assert(err, qt.IsNil)
+	finished, _, err = engine.CatchUp(ctx, filterRunID, outbox, source)
+	c.Assert(err, qt.IsNil)
+	var changed bool
+	c.Assert(db.QueryRowContext(ctx, `SELECT embedding IS NOT NULL AND embedding_source_version = '8' FROM articles WHERE id = 2`).Scan(&changed), qt.IsNil)
+	c.Assert(changed, qt.IsTrue)
+	write := embedrun.TargetWrite{
+		Key: []string{"99", "2026-01-02", "A"}, Generation: spec.Identity().Digest,
+		Kind: embedrun.WriteUpsert, Vector: []float32{1, 2, 3, 4},
+	}
+	err = engine.Target.Commit(ctx, []embedrun.TargetWrite{write}, finished)
+	c.Assert(err, qt.ErrorMatches, ".*99.*no target row.*")
+}

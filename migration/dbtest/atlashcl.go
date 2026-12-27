@@ -107,6 +107,13 @@ func ParseAtlasTestCases(
 				filename, block.TypeRange.Start.Line, blockKind,
 				AtlasTestKindSchema, AtlasTestKindMigrate, AtlasTestKindPlan)
 		}
+		// Check before filtering and expansion. An empty for_each must not
+		// hide a check no step can run.
+		for _, step := range block.Body.Blocks {
+			if err := atlasRejectNested(step, filename); err != nil {
+				return nil, err
+			}
+		}
 		if blockKind != kind {
 			// Its NAMES are still checked. A malformed document is malformed
 			// whichever verb reads it, and skipping the block outright meant a
@@ -317,10 +324,10 @@ func atlasExecStep(step *hclsyntax.Block, scope atlasScope) (Step, error) {
 	if err := atlasRejectUnknownAttrs(step, scope.filename, "sql", "output", "match", "format"); err != nil {
 		return Step{}, err
 	}
-	if hasLayout && !hasOutput {
+	if hasLayout && !hasOutput && !hasMatch {
 		// A layout decides how a result is rendered for comparison, so without
 		// something to compare it against it is an instruction nothing reads.
-		return Step{}, fmt.Errorf("%s:%d: `exec` takes `format` with `output`",
+		return Step{}, fmt.Errorf("%s:%d: `exec` takes `format` with `output` or `match`",
 			scope.filename, step.TypeRange.Start.Line)
 	}
 	// Both would be two assertions on one statement, and silently honoring one
@@ -348,7 +355,11 @@ func atlasExecStep(step *hclsyntax.Block, scope atlasScope) (Step, error) {
 		}}, nil
 	}
 	if hasMatch {
-		return Step{Assert: &Assertion{Query: sql, Match: match}}, nil
+		// HCL matches the rendered result even when format is omitted.
+		if !hasLayout {
+			resultLayout = ResultLayoutCSV
+		}
+		return Step{Assert: &Assertion{Query: sql, Match: match, ResultLayout: resultLayout}}, nil
 	}
 	return Step{Exec: sql}, nil
 }
@@ -594,4 +605,12 @@ var atlasStepKinds = map[string]bool{
 	"exec": true, "catch": true, "assert": true, "log": true,
 	"cleanup": true, "external": true, "migrate": true,
 	"schema": true, "apply": true,
+}
+
+func atlasRejectNested(block *hclsyntax.Block, filename string) error {
+	if len(block.Body.Blocks) == 0 {
+		return nil
+	}
+	first := block.Body.Blocks[0]
+	return fmt.Errorf("%s:%d: unsupported block %q inside %q", filename, first.TypeRange.Start.Line, first.Type, block.Type)
 }

@@ -45,8 +45,8 @@ export PTAH_ASSIST_MODEL=gpt-4o-mini
 ptah assist provider test
 ```
 
-`PTAH_ASSIST_PROFILE` selects among several profiles;
-`--provider-profile` overrides it. `provider list` reports where each profile
+`--provider-profile` takes precedence over `PTAH_ASSIST_PROFILE`. Both override
+`default` in the file. An unknown profile name stops the command. `provider list` reports where each profile
 came from but does not resolve or print credentials.
 
 An exported empty key is a configuration error rather than an absent profile.
@@ -55,7 +55,8 @@ An empty optional base URL or `OLLAMA_HOST` is treated as absent.
 ## Write a profile
 
 Profiles live in `~/.ptah/assist.yaml`. Set `PTAH_ASSIST_CONFIG` to use another
-file in a container or CI job.
+file in a container or CI job. The home file is optional. If the file named by
+`PTAH_ASSIST_CONFIG` is missing, Ptah stops before selecting a provider.
 
 ```yaml
 default: local

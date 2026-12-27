@@ -325,6 +325,13 @@ and expected answers that you write.
 
 The numbers carry the query parameters they were taken under, because recall at
 one `ivfflat.probes` setting is not comparable to recall at another.
+On PostgreSQL each case uses the session's planner settings for its indexed
+search. Only the exhaustive search changes them, within its own transaction.
+
+A missing required key or a failed score threshold exits 1. A provider or
+search failure on either generation exits 2, even with
+`--require-every-case=false`. The command prints the candidate report, names
+the failed cases and skips comparison of incomplete results.
 
 ## `pause`
 
@@ -349,8 +356,8 @@ goes on.
 So a backfill that was running will fail at its next commit, saying the run has a
 newer fencing token. That is the pause working.
 
-The reason is required, and `status` prints it. A paused run whose reason is
-empty is one nobody can act on.
+The reason is required. Until you run `resume`, `backfill` and `catchup` stop
+before contacting the provider and print that reason. `status` also prints it.
 
 ## `resume`
 
@@ -424,7 +431,9 @@ they do. See [Run in Kubernetes](../../guides/run-in-kubernetes/).
 
 ## `cutover`
 
-Makes the new generation the one queries read.
+Makes the new generation the one queries read. A repeated cutover to the
+active generation is refused. It preserves the previous generation and both
+maintenance windows.
 
 | Flag | Meaning |
 | --- | --- |
@@ -433,7 +442,7 @@ Makes the new generation the one queries read.
 | `--plan-file` | Path to write the refused plan to, so it can be signed |
 | `--approval` | Path to a plan file signed with `ptah schema approve` |
 | `--allowed-signers` | OpenSSH allowed_signers file listing approvers |
-| `--signer` | Require the approval to belong to this principal |
+| `--signer` | Require this principal on a signed plan. Requires `--approval`, including when set through `PTAH_SIGNER` |
 | `--stabilize-for` | How long the previous generation stays a way back; zero leaves no rollback |
 | `--publish-evidence` | OCI reference to publish this run's record to |
 | `--attach-to` | OCI reference of the release this record is about |
@@ -511,7 +520,7 @@ Destroys a generation. This cannot be undone.
 | `--plan-file` | Path to write the refused plan to, so it can be signed |
 | `--approval` | Path to a plan file signed with `ptah schema approve` |
 | `--allowed-signers` | OpenSSH allowed_signers file listing approvers |
-| `--signer` | Require the approval to belong to this principal |
+| `--signer` | Require this principal on a signed plan. Requires `--approval`, including when set through `PTAH_SIGNER` |
 | `--publish-evidence` | OCI reference to publish the retirement record to |
 | `--attach-to` | OCI reference of the release this record is about |
 | `--evidence-file` | Path to write the retirement record to as JSON |

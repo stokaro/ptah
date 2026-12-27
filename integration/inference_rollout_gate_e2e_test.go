@@ -78,6 +78,7 @@ func TestInferenceRolloutGateE2E(t *testing.T) {
 	assertTheGateOpensWhenTheStateIsThere(c, ctx, binary, specPath, dbName)
 	assertTheSecretIsNotInTheProcessArguments(c, ctx, binary, specPath, dbName)
 	assertAToleranceExitsOneAndAMissingCorpusExitsTwo(c, ctx, binary, specPath, dbName)
+	assertEvaluationOutagesExitTwo(c, ctx, binary, specPath, dbName)
 }
 
 // assertAFindingExitsOneAndABrokenRunExitsTwo holds `verify` to the documented
@@ -224,4 +225,29 @@ func runPtahForStatusWithEnv(
 	// Something other than the process refusing: report it as the failure it
 	// is rather than as a status the gate could act on.
 	return string(output) + "\n" + err.Error(), -1
+}
+
+func assertEvaluationOutagesExitTwo(c *qt.C, ctx context.Context, binary, specPath, dbURL string) {
+	c.Helper()
+	dead := httptest.NewServer(http.NotFoundHandler())
+	dead.Close()
+	unavailable := writeCLISpec(c, dead.URL)
+	corpus := writeCorpus(c, `version: 1
+default_k: 1
+cases:
+  - id: outage
+    query: "pricing"
+    required: ["1"]
+`)
+	identity := generationIdentityOf(c, ctx, specPath, dbURL)
+	for _, args := range [][]string{
+		{"--spec", unavailable, "--require-every-case=false"},
+		{"--spec", specPath, "--baseline", identity, "--baseline-spec", unavailable},
+	} {
+		output, code := runPtahForStatus(ctx, binary, append([]string{"inference", "evaluate", "--db-url", dbURL, "--corpus", corpus}, args...)...)
+		c.Assert(code, qt.Equals, 2, qt.Commentf("%s", output))
+		c.Assert(output, qt.Contains, "against corpus")
+		c.Assert(output, qt.Contains, "outage")
+		c.Assert(output, qt.Contains, "unreachable")
+	}
 }

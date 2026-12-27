@@ -166,7 +166,10 @@ func runSelectedScript(
 		_, err := atlasscript.RunExec(ctx, conn, script, runOpts)
 		return reportScriptResult(cmd, err)
 	case atlasscript.KindLoop:
-		_, err := atlasscript.RunLoop(ctx, conn, script, runOpts)
+		outcome, err := atlasscript.RunLoop(ctx, conn, script, runOpts)
+		if outcome.Batches > 0 && errors.Is(err, atlasscript.ErrConditionFalse) {
+			return failAtlasCommand(cmd, err)
+		}
 		return reportScriptResult(cmd, err)
 	default:
 		return failAtlasCommand(cmd, fmt.Errorf("unsupported script kind %q", script.Kind))

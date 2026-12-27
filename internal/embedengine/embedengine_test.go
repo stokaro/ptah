@@ -676,3 +676,14 @@ func stealAfterLastCommit(c *qt.C, h *harness) func() {
 		c.Assert(h.store.SaveRun(context.Background(), stored), qt.IsNil)
 	}
 }
+
+func TestBackfill_PausedRun_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	h := newHarness(c, defaultBounds())
+	runs := embedengine.Runs{Store: h.store, Worker: "scheduler"}
+	_, err := runs.Pause(c.Context(), "run-1", "budget")
+	c.Assert(err, qt.IsNil)
+	_, _, err = h.engine.Backfill(c.Context(), "run-1")
+	c.Assert(err, qt.ErrorMatches, ".*paused.*budget.*resume.*")
+	c.Assert(h.provider.calls, qt.HasLen, 0)
+}
