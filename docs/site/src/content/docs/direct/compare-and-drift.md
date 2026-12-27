@@ -109,15 +109,12 @@ ALTER TABLE "users" ADD COLUMN "created_at" TIMESTAMP;
 ```
 
 A category has the same name here as in machine-readable output: the field name
-of the schema diff. The list comes from the comparison result rather than from
-the SQL, so a difference your dialect has no statement for is still named. The
-SQL section then reads `Reconciling SQL: none.` and standard error names the
-categories the planner could not turn into statements.
+of the schema diff. A difference your dialect has no statement for is still
+named. The SQL section then reads `Reconciling SQL: none.` and standard error
+names those categories.
 
-A plan that would run refuses some changes, such as an enum that loses a value
-while a domain is built from it. The report still names the category and plans the
-other changes. It lists the refused one under `Not planned`, with what stops it.
-`ptah schema diff` writes it as a comment that starts with `-- NOT PLANNED:`.
+A change that an apply would refuse stands under `Not planned`, with what stops
+it. `ptah schema diff` writes it as a `-- NOT PLANNED:` comment.
 
 Under `tables_modified` the report gives the old and new value of each changed
 column, such as `users.age: type: int8 -> int4`.
