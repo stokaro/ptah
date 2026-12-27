@@ -27,17 +27,21 @@ import (
 //
 // desired is never changed. It is returned as it is where nothing is split, and
 // a dialect that stores a Nested column whole, or has none, splits nothing. The
-// result has no embedded fields: they are expanded first, and the expanded ones
-// belong to their table, because a second expansion would put the whole column
-// back in place of its parts.
+// result retains the materialized columns. Discarding the embeddings and their
+// source-only fields keeps re-expansion from restoring a whole column in place
+// of its parts.
 func NestedColumnsApart(desired *schemamodel.Database, dialect string, held func(schemamodel.Field) []string) *schemamodel.Database {
-	if !describe(dialect).splitsNestedColumns {
+	if desired == nil || !describe(dialect).splitsNestedColumns {
 		return desired
 	}
-	fields := schemamodel.ProcessEmbeddedFields(desired.EmbeddedFields, desired.Fields)
+	fields := FieldsWithEmbeddedMaterializations(desired)
+	embeddedOnly := schemamodel.EmbeddedOnlyFieldOwners(desired)
 	split := make([]schemamodel.Field, 0, len(fields))
 	apart := false
 	for _, field := range fields {
+		if embeddedOnly[field.StructName] {
+			continue
+		}
 		parts := nestedParts(desired.Tables, field, dialect, held)
 		if parts == nil {
 			split = append(split, field)
@@ -54,6 +58,7 @@ func NestedColumnsApart(desired *schemamodel.Database, dialect string, held func
 	}
 	result := *desired
 	result.Fields, result.EmbeddedFields = split, nil
+	result.EmbeddedSources = schemamodel.EmbeddedSources{}
 	return &result
 }
 

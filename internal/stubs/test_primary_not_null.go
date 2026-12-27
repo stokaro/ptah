@@ -1,13 +1,13 @@
 package stubs
 
-//ptah:schema:table name="primary_not_null_test"
+//ptah:schema:table name="primary_not_null_test" primary_key="id,alt_id"
 type PrimaryNotNullTest struct {
-	// Primary key with explicit not_null (should only show PRIMARY KEY)
-	//ptah:schema:field name="id" type="SERIAL" primary not_null
+	// Primary key column with explicit not_null.
+	//ptah:schema:field name="id" type="SERIAL" not_null
 	ID int `db:"id"`
 
-	// Primary key with explicit not_null="true" (should only show PRIMARY KEY)
-	//ptah:schema:field name="alt_id" type="INTEGER" primary="true" not_null="true"
+	// Primary key column with explicit not_null="true".
+	//ptah:schema:field name="alt_id" type="INTEGER" not_null="true"
 	AltID int `db:"alt_id"`
 
 	// Non-primary field with not_null (should show NOT NULL)

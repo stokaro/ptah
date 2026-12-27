@@ -192,13 +192,28 @@ const searchPathWithTempLast = `SELECT set_config('search_path', CASE
 // above print identically on the probe table and on the real one.
 //
 // Without a table name the probe keeps a numbered one.
-func newProbeRelation(table, prefix string, index int) probeRelation {
+func newProbeRelation(table, prefix string, index int, dialect string) probeRelation {
+	var setup []string
+	if on := temporaryTablesOn(dialect); on != "" {
+		setup = append(setup, on)
+	}
 	if strings.TrimSpace(table) == "" {
 		name := fmt.Sprintf("%s_%d", prefix, index)
-		return probeRelation{name: name, regclass: "pg_temp." + name}
+		return probeRelation{name: name, regclass: "pg_temp." + name, setup: setup}
 	}
 	name := "pg_temp." + quoteCheckProbeIdentifier(table)
-	return probeRelation{name: name, regclass: name, setup: []string{searchPathWithTempLast}}
+	return probeRelation{name: name, regclass: name, setup: append(setup, searchPathWithTempLast)}
+}
+
+// temporaryTablesOn enables a server's temporary-table setting in the
+// probe's transaction. Rolling back its savepoint also rolls back the setting.
+func temporaryTablesOn(dialect string) string {
+	described, _ := platform.Lookup(dialect)
+	setting := described.Comparison.TemporaryTablesSetting
+	if setting == "" {
+		return ""
+	}
+	return "SELECT set_config('" + setting + "', 'on', true)"
 }
 
 // ownSchemaStripped is expression as the probe table can read it. The probe

@@ -181,6 +181,12 @@ SQL:
   writes the drop and the add as two statements. Primary-key replacements
   also use one `ALTER TABLE` so `AUTO_INCREMENT` and incoming foreign keys
   keep their supporting index.
+- Inspection preserves primary-key prefix lengths and descending parts.
+  Plans that would change a key with these options report the unsupported
+  change before writing SQL.
+- MySQL and MariaDB create a full index when a shared schema declares a
+  partial index. Apply reports the omitted predicate, and a repeated apply
+  recognizes the full index.
 - A column's `AUTO_INCREMENT` is compared, and a change is written as
   `MODIFY COLUMN`. A key column is restated `NOT NULL` without `PRIMARY KEY`,
   because both engines refuse a `MODIFY COLUMN ... PRIMARY KEY` on a table that
@@ -205,6 +211,16 @@ SQL:
   expression that holds
   `CASE`, `LIKE ... ESCAPE`, `IS UNKNOWN` or a qualified name is compared as
   written.
+- MySQL wraps date and time functions on `DATE`, `TIME` and `YEAR` in
+  parentheses. It also wraps non-NULL defaults on `TEXT`, `BLOB`, `JSON`
+  and spatial columns. These forms require MySQL 8.0.13 or later. A plan for
+  an older server refuses the column before running any DDL.
+- MySQL can make an ordinary column `STORED` or make a `STORED` column
+  ordinary. Switching between generated kinds or changing between an
+  ordinary column and `VIRTUAL` requires an explicit migration. The plan
+  reports a [`generated-kind` refusal](../../direct/apply/#refusal-codes).
+  MariaDB omits nullability clauses on generated columns and reports a
+  declared `NOT NULL` as an omission.
 - A string default is not an expression default, even where its characters
   spell the expression. `DEFAULT '1 + 2'` stores five characters and
   `DEFAULT (1 + 2)` stores 3, so a plan between the two changes the column in

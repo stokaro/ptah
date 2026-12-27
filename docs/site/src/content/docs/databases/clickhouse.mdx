@@ -2216,6 +2216,11 @@ carries it onto the new table; see [Creating a table again](#creating-a-table-ag
 
 ## Data-skipping indexes
 
+MergeTree settings in the `add_minmax_index_for_*` family create automatic
+indexes. Inspection records the table settings and leaves the generated indexes
+to ClickHouse. Apply warns when a schema supplies a partial-index predicate and
+compares the data-skipping index as ClickHouse stores it.
+
 A data-skipping index declares its type and granularity as ClickHouse settings
 of the index. SQL uses `TYPE` and `GRANULARITY`; YAML and HCL use the index's
 `platform` group for `clickhouse`. Go annotations use

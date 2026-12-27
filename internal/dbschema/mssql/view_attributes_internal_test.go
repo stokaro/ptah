@@ -12,6 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/dbschema/dbtest"
+	"ptah.run/internal/parser"
 )
 
 // TestViewAttributes_ReadsTheHeadersWithClause pins what a view carries besides
@@ -20,7 +21,7 @@ import (
 // SQL Server writes `CREATE VIEW name [(columns)] [WITH attribute [,...]] AS`.
 // The attributes are part of what the view IS -- SCHEMABINDING binds it to the
 // tables it names, so they cannot be altered under it, and an indexed view
-// requires it -- and viewBody cuts the header off. Nothing kept them, so a
+// requires it -- and the body has no header. Nothing kept them, so a
 // replayed view came back unbound. Measured on SQL Server 2025:
 //
 //	v_bound  IsSchemaBound=1   ->   v_bound  IsSchemaBound=0
@@ -79,18 +80,11 @@ func TestViewAttributes_ReadsTheHeadersWithClause(t *testing.T) {
 			want:       []string{"SCHEMABINDING"},
 		},
 		{
-			// The comment rule viewBody already follows, on the other half of
+			// The comment rule the parser already follows, on the other half of
 			// the same header (stokaro/ptah#2115).
 			name:       "a comment in the header holding the keyword",
 			definition: "CREATE VIEW dbo.v /* WITH ENCRYPTION was considered */ WITH SCHEMABINDING AS SELECT 1 AS one",
 			want:       []string{"SCHEMABINDING"},
-		},
-		{
-			// Nothing to split on. Carrying no attributes is right: the reader
-			// cannot say where the header ended.
-			name:       "no header-level AS",
-			definition: "SELECT id FROM dbo.t",
-			want:       nil,
 		},
 	}
 
@@ -98,7 +92,9 @@ func TestViewAttributes_ReadsTheHeadersWithClause(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(viewAttributes(test.definition), qt.DeepEquals, test.want)
+			definition, err := parser.ReadViewDefinition(test.definition, "sqlserver")
+			c.Assert(err, qt.IsNil)
+			c.Assert(definition.Attributes, qt.DeepEquals, test.want)
 		})
 	}
 }
@@ -113,8 +109,9 @@ func TestViewAttributes_AndViewBodySplitAtTheSamePlace(t *testing.T) {
 	c := qt.New(t)
 	definition := "CREATE VIEW dbo.v (a) WITH SCHEMABINDING, VIEW_METADATA AS SELECT id AS a FROM dbo.t"
 
-	attributes := viewAttributes(definition)
-	body := viewBody(definition)
+	parsed, err := parser.ReadViewDefinition(definition, "sqlserver")
+	c.Assert(err, qt.IsNil)
+	attributes, body := parsed.Attributes, parsed.Body
 
 	c.Assert(attributes, qt.DeepEquals, []string{"SCHEMABINDING", "VIEW_METADATA"})
 	c.Assert(body, qt.Equals, "SELECT id AS a FROM dbo.t")
@@ -124,10 +121,10 @@ func TestViewAttributes_AndViewBodySplitAtTheSamePlace(t *testing.T) {
 }
 
 // TestReadViews_CarriesTheAttributes is the half the helper table cannot reach:
-// that readViews actually uses what viewAttributes returns.
+// that readViews uses the parsed attributes.
 //
-// Written after the mutation that deletes the call from the reader survived
-// every other assertion in this file -- each of them hands viewAttributes a
+// Written after the mutation that drops the attributes from the reader survived
+// every other assertion in this file -- each of them hands the parser a
 // definition directly, so none of them can tell whether anything calls it
 // (stokaro/ptah#2125).
 func TestReadViews_CarriesTheAttributes(t *testing.T) {

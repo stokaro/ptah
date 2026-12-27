@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/indexkey"
 	"ptah.run/internal/normalize"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/triggerdef"
@@ -785,10 +786,11 @@ func mapColumnType(column *ast.ColumnNode) string {
 	if idx := strings.Index(base, "("); idx >= 0 {
 		base = strings.TrimSpace(base[:idx])
 	}
-	switch base {
-	case "BOOLEAN", "BOOL":
+	if pgtypename.SerialInteger(base) != "" {
 		return "INTEGER"
-	case "SERIAL", "BIGSERIAL", "SMALLSERIAL", "AUTO_INCREMENT":
+	}
+	switch base {
+	case "BOOLEAN", "BOOL", "AUTO_INCREMENT":
 		return "INTEGER"
 	case "VARCHAR", "CHARACTER VARYING", "CHAR", "CHARACTER", "TEXT", "CITEXT", "ENUM":
 		return "TEXT"

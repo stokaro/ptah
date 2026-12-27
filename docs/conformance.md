@@ -1452,12 +1452,10 @@ key handed to it already structured. A parameter list is re-spelled the way the
 catalog reports it, `name(a=1, b=2)`, because that is the spelling it is
 compared against; `siglen='64'` and `siglen=64` are one parameter.
 
-Two deliberate limits. The conversion is all-or-nothing per key list: an element
-it does not fully understand — a MySQL prefix length, a backtick- or
-bracket-quoted key — leaves the whole list on the legacy path exactly as before,
-rather than being half-converted. And an operator class is read only where one
-can exist: the key it follows has to be spelled the PostgreSQL-family way, bare
-or double-quoted.
+The converter reads each key independently when one key has a suffix. MySQL
+and MariaDB use the same typed key parts for standalone and table indexes,
+including prefix lengths and directions. The operator class syntax belongs to
+PostgreSQL and compatible targets.
 
 On PostgreSQL and YugabyteDB the element also takes a `COLLATE` before the
 operator class, and either name may carry its schema:

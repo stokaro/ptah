@@ -126,6 +126,14 @@ type Indexes interface {
 	RenameCarries(kind schemaext.Kind) bool
 }
 
+// UniqueKeyIndexes is an optional extension to Indexes for an engine that
+// reports one unique key through both an index and an equivalent constraint.
+type UniqueKeyIndexes interface {
+	// NeedsIndexKeyParts reports whether the index has key parts that are
+	// incomplete in the corresponding catalog constraint.
+	NeedsIndexKeyParts(catalog.Index) bool
+}
+
 // IndexDefinitions compares the index definitions of a target whose index the
 // shared comparison of uniqueness and keys cannot read, such as an index that
 // has no uniqueness or whose key is a single expression.

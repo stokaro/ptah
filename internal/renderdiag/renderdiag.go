@@ -33,6 +33,9 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"ptah.run/core/platform"
+	"ptah.run/core/renderer"
 )
 
 // Reason names why a declaration did not reach the output.
@@ -233,6 +236,27 @@ func (s *Sink) RecordLostProperty(kind, name, property, value string) {
 		return
 	}
 	s.Record(PropertyOmission(kind, name, property, value))
+}
+
+// OmittedIndexPredicate describes the predicate a target leaves out of a
+// partial index. An unchanged index has the same omission when planned.
+func OmittedIndexPredicate(dialect, name, condition string) (Omission, bool) {
+	if strings.TrimSpace(condition) == "" {
+		return Omission{}, false
+	}
+	target, _ := platform.Lookup(dialect)
+	if !target.Comparison.OmitsIndexPredicates {
+		return Omission{}, false
+	}
+	return PropertyOmission(IndexKind, name, ConditionProperty, condition), true
+}
+
+// ForTarget adds the target name to an omission collected by a renderer.
+func (o Omission) ForTarget(dialect string) renderer.Omission {
+	return renderer.Omission{
+		Dialect: dialect, Reason: string(o.Reason), Kind: o.Kind, Name: o.Name,
+		Property: o.Property, Detail: o.Detail, Remedy: o.Remedy, Commented: o.Commented,
+	}
 }
 
 // Identity clause properties a target can decline to carry.

@@ -269,6 +269,12 @@ func applyAlterColumn(target alterTarget, operation *ast.AlterColumnOperation) e
 		}
 	case ast.AlterColumnDropDefault:
 		field.Default, field.DefaultSet, field.DefaultExpr = "", false, ""
+	case ast.AlterColumnDropExpression:
+		if !strings.EqualFold(field.GeneratedKind, "STORED") && field.GeneratedKind != "" || field.GeneratedExpression == "" {
+			return fmt.Errorf("ALTER TABLE %s ALTER COLUMN %s DROP EXPRESSION requires a stored generated column",
+				target.written, operation.ColumnName)
+		}
+		field.GeneratedExpression, field.GeneratedKind = "", ""
 	case ast.AlterColumnSetNotNull:
 		return applySetNotNull(target, field, operation)
 	case ast.AlterColumnDropNotNull:

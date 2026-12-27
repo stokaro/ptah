@@ -86,34 +86,39 @@ func TestFieldsForTable_DirectAndEmbeddedFields(t *testing.T) {
 	c.Assert(got, qt.DeepEquals, []schemamodel.Field{
 		{StructName: "User", FieldName: "ID", Name: "id", Type: "BIGINT"},
 		{
-			StructName: "User",
-			FieldName:  "CreatedAt",
-			Name:       "ts_created_at",
-			Type:       "TIMESTAMP",
+			StructName:            "User",
+			FieldName:             "CreatedAt",
+			Name:                  "ts_created_at",
+			GeneratedFromEmbedded: true,
+			Type:                  "TIMESTAMP",
 		},
 		{
-			StructName: "User",
-			FieldName:  "Actor",
-			Name:       "ts_audit_actor",
-			Type:       "VARCHAR(64)",
+			StructName:            "User",
+			FieldName:             "Actor",
+			Name:                  "ts_audit_actor",
+			GeneratedFromEmbedded: true,
+			Type:                  "VARCHAR(64)",
 		},
 		{
-			StructName: "User",
-			FieldName:  "Metadata",
-			Name:       "metadata",
-			Type:       "JSONB",
-			Nullable:   true,
-			Comment:    "User metadata",
+			StructName:            "User",
+			FieldName:             "Metadata",
+			Name:                  "metadata",
+			GeneratedFromEmbedded: true,
+			Type:                  "JSONB",
+			Nullable:              true,
+			Comment:               "User metadata",
 		},
 		{
-			StructName: "User",
-			FieldName:  "CompanyID",
-			Name:       "company_id",
-			Type:       "INTEGER",
-			Foreign:    "companies(id)",
-			OnDelete:   "CASCADE",
-			OnUpdate:   "NO ACTION",
-			Comment:    "Owning company",
+			StructName:            "User",
+			FieldName:             "Company",
+			ForeignKeyName:        "fk_user_company_id",
+			Name:                  "company_id",
+			GeneratedFromEmbedded: true,
+			Type:                  "INTEGER",
+			Foreign:               "companies(id)",
+			OnDelete:              "CASCADE",
+			OnUpdate:              "NO ACTION",
+			Comment:               "Owning company",
 			Overrides: map[string]map[string]string{
 				"mysql":   {"type": "INT"},
 				"mariadb": {"type": "INT"},
@@ -149,10 +154,38 @@ func TestFieldsForTable_UnspecifiedModeIsInline(t *testing.T) {
 
 	c.Assert(got, qt.DeepEquals, []schemamodel.Field{
 		{
-			StructName: "User",
-			FieldName:  "City",
-			Name:       "billing_city",
-			Type:       "VARCHAR(128)",
+			StructName:            "User",
+			FieldName:             "City",
+			Name:                  "billing_city",
+			GeneratedFromEmbedded: true,
+			Type:                  "VARCHAR(128)",
 		},
 	})
+}
+
+func TestFieldsForTable_UsesTheSameEmbeddedColumnsAsFinalization(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		embedded schemamodel.EmbeddedField
+	}{
+		{"prefixed relation", schemamodel.EmbeddedField{Mode: "relation", Prefix: "x_", Field: "owner_id", Ref: "nodes(id)", Nullable: true}},
+		{"incomplete relation", schemamodel.EmbeddedField{Mode: "relation"}},
+		{"default JSON name", schemamodel.EmbeddedField{Mode: "json", EmbeddedTypeName: "Meta"}},
+		{"prefixed JSON name", schemamodel.EmbeddedField{Mode: "json", Name: "data", Prefix: "x_"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			table := schemamodel.Table{StructName: "Node", Name: "nodes"}
+			tc.embedded.StructName = table.StructName
+			raw := &schemamodel.Database{
+				Tables:         []schemamodel.Table{table},
+				Fields:         []schemamodel.Field{{StructName: "Node", Name: "id", Type: "INTEGER", Primary: true}},
+				EmbeddedFields: []schemamodel.EmbeddedField{tc.embedded},
+			}
+			finalized, err := schemamodel.Merge(raw)
+			c.Assert(err, qt.IsNil)
+			c.Check(generatedschema.FieldsForTable(raw, table), qt.DeepEquals, finalized.Fields)
+			c.Check(generatedschema.FieldsForTable(finalized, table), qt.DeepEquals, finalized.Fields)
+		})
+	}
 }

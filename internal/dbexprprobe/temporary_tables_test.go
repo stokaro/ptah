@@ -107,6 +107,36 @@ func TestResolveCheckExpressions_TurnsOnTemporaryTablesWhereTheServerNeedsThem(t
 	}
 }
 
+func TestResolveIndexExpressions_EnablesCockroachDBTemporaryTables(t *testing.T) {
+	c := qt.New(t)
+	const stored = "(code != 'C:x'::text)"
+	db := dbtest.OpenWithExec(c, func(string, []driver.NamedValue) (dbtest.QueryResult, error) {
+		return dbtest.QueryResult{Columns: []string{"keys", "predicate"}, Rows: [][]driver.Value{{"[]", stored}}}, nil
+	}, requireCockroachDBTemporaryTables())
+	session := dialectSession{scriptedSession: scriptedSession{db: db.SQL}, dialect: platform.CockroachDB}
+
+	got, err := dbexprprobe.ResolveIndexExpressions(t.Context(), session, []dbexprprobe.IndexExpressionProbe{{
+		Key: "k", Table: "t", Columns: []dbexprprobe.CheckProbeColumn{{Name: "code", Type: "text"}},
+		Parts: []string{"code"}, Predicate: "code <> 'C:x'",
+	}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(got["k"].Resolved, qt.IsTrue)
+	c.Assert(got["k"].Predicate, qt.Equals, stored)
+}
+
+func requireCockroachDBTemporaryTables() dbtest.ExecHandler {
+	enabled := false
+	return func(statement string, _ []driver.NamedValue) (driver.Result, error) {
+		if statement == "SELECT set_config('experimental_enable_temp_tables', 'on', true)" {
+			enabled = true
+		}
+		if strings.HasPrefix(statement, "CREATE TEMPORARY TABLE") && !enabled {
+			return nil, sqlStateError{message: "temporary tables are disabled", state: "XCEXF"}
+		}
+		return driver.RowsAffected(0), nil
+	}
+}
+
 // sqlStateError is a server's refusal carrying a SQLSTATE, as the pgx driver
 // reports one.
 type sqlStateError struct{ message, state string }

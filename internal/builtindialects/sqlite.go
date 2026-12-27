@@ -235,7 +235,7 @@ func sqlite() descriptor.Dialect {
 			// SQLite 3.54 creates `CREATE INDEX main.i ON t` on main.t, and
 			// answers `cannot create a TEMP index on non-TEMP table "t"` to
 			// `CREATE INDEX temp.i ON t` where only main holds t.
-			Indexes: descriptor.IndexGrammar{NameSchema: true},
+			Indexes: descriptor.IndexGrammar{NameSchema: true, KeyCalls: true},
 		},
 
 		// Clean checks: what internal/migrateclean reads. Measured against

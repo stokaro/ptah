@@ -220,3 +220,41 @@ func TestCompareTemporalColumn_AnEngineThatDoesNotCompareAPrecision(t *testing.T
 		})
 	}
 }
+
+func TestCompareColumnTypes_RetainsEngineTypeSemantics(t *testing.T) {
+	tests := []struct {
+		name, dialect, first, second string
+		wantChange                   bool
+	}{
+		{"Oracle local timestamp", "oracle", "TIMESTAMP(6)", "TIMESTAMP(6) WITH LOCAL TIME ZONE", true},
+		{"Oracle two zoned timestamps", "oracle", "TIMESTAMP WITH TIME ZONE", "TIMESTAMP WITH LOCAL TIME ZONE", true},
+		{"Oracle the default local precision", "oracle", "TIMESTAMP(6) WITH LOCAL TIME ZONE", "TIMESTAMP WITH LOCAL TIME ZONE", false},
+		{"Oracle national character set", "oracle", "VARCHAR2(20 CHAR)", "NVARCHAR2(20)", true},
+		{"MySQL unsigned decimal", "mysql", "decimal(10,2)", "decimal(10,2) unsigned", true},
+		{"MySQL zerofill decimal", "mysql", "decimal(10,2) unsigned", "decimal(10,2) unsigned zerofill", true},
+		{"MariaDB unsigned float", "mariadb", "float", "float unsigned", true},
+		{"PostgreSQL interval array", "postgres", "interval", "interval[]", true},
+		{"PostgreSQL money", "postgres", "money", "numeric(19,2)", true},
+		{"SQL Server money", "sqlserver", "money", "decimal(19,4)", true},
+		{"SQL Server smallmoney", "sqlserver", "smallmoney", "decimal(10,4)", true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			for _, pair := range [][2]string{{test.first, test.second}, {test.second, test.first}} {
+				diff, err := schemadiff.CompareWithDialect(c.Context(), temporalDeclaration(pair[1]),
+					heldTemporalColumn(pair[0]), test.dialect, builtintest.Runtime())
+
+				c.Assert(err, qt.IsNil)
+				c.Assert(diff.HasChanges(), qt.Equals, test.wantChange, qt.Commentf("%s -> %s", pair[0], pair[1]))
+				var changedTypes []string
+				for _, table := range diff.TablesModified {
+					for _, column := range table.ColumnsModified {
+						changedTypes = append(changedTypes, column.Changes["type"])
+					}
+				}
+				c.Assert((len(changedTypes) == 1 && changedTypes[0] != ""), qt.Equals, test.wantChange)
+			}
+		})
+	}
+}

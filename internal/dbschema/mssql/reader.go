@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/internal/mssqlkey"
+	"ptah.run/internal/parser"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlrunner"
 )
@@ -132,11 +133,9 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	}
 	schema.Tables = tables
 
-	indexes, err := r.readIndexes(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("sqlserver: read indexes: %w", err)
+	if err := r.recordIndexes(ctx, schema); err != nil {
+		return nil, err
 	}
-	schema.Indexes = indexes
 
 	constraints, err := r.readConstraints(ctx)
 	if err != nil {
@@ -571,6 +570,21 @@ func recordColumnCollation(column *catalog.Column, effective, database string) {
 	}
 }
 
+func (r *Reader) recordIndexes(ctx context.Context, schema *catalog.Database) error {
+	indexes, err := r.readIndexes(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlserver: read indexes: %w", err)
+	}
+	schema.Indexes = indexes
+
+	unmodeledIndexes, err := r.readUnmodeledIndexes(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlserver: read unmodeled indexes: %w", err)
+	}
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unmodeledIndexes...)
+	return nil
+}
+
 func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {
 	query := `
 		SELECT s.name, t.name, i.name, i.is_unique, i.is_primary_key, c.name, ic.is_included_column, ic.is_descending_key, COALESCE(i.filter_definition, ''),
@@ -587,6 +601,7 @@ func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {
 		WHERE t.is_ms_shipped = 0
 		  AND i.is_hypothetical = 0
 		  AND i.name IS NOT NULL
+		  AND i.type IN (1, 2)
 		  AND i.is_primary_key = 0
 		  AND i.is_unique_constraint = 0
 		  AND (ic.key_ordinal > 0 OR ic.is_included_column = 1)
@@ -655,6 +670,41 @@ func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {
 		indexes = append(indexes, *indexByKey[key])
 	}
 	return indexes, nil
+}
+
+// readUnmodeledIndexes records kinds stored outside the rowstore index
+// model. Their key ordinals do not describe an ordinary index.
+func (r *Reader) readUnmodeledIndexes(ctx context.Context) ([]catalog.UnmodeledObject, error) {
+	query := `
+		SELECT s.name, t.name, i.name, i.type_desc
+		FROM sys.indexes AS i
+		JOIN sys.objects AS t ON t.object_id = i.object_id AND t.type IN ('U', 'V')
+		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
+		WHERE t.is_ms_shipped = 0
+		  AND i.is_hypothetical = 0
+		  AND i.name IS NOT NULL
+		  AND i.type NOT IN (0, 1, 2)
+		  AND t.name NOT IN (` + revisiontable.DefaultSQLNames + `)
+		  AND (` + schemaPredicatePlaceholder + `)
+		ORDER BY s.name, t.name, i.name`
+	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(query), r.schemaArgs()...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var objects []catalog.UnmodeledObject
+	for rows.Next() {
+		var schema, table, name, kind string
+		if err := rows.Scan(&schema, &table, &name, &kind); err != nil {
+			return nil, err
+		}
+		objects = append(objects, catalog.UnmodeledObject{
+			Kind: "index", Schema: r.outputSchema(schema), Table: table, Name: name,
+			Reason: fmt.Sprintf("Ptah does not model %s indexes", kind),
+		})
+	}
+	return objects, rows.Err()
 }
 
 func (r *Reader) readConstraints(ctx context.Context) ([]catalog.Constraint, error) {
@@ -931,15 +981,20 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.Unrea
 			})
 			continue
 		}
-		view.Body = definition.String
-		// OBJECT_DEFINITION hands back the whole CREATE statement. The body is
-		// what belongs in Body, and the header's WITH clause is what belongs in
-		// Attributes -- read before Body is overwritten, because both come from
-		// the same text. See [viewBody] and [viewAttributes].
-		view.Attributes = viewAttributes(view.Body)
-		view.Body = viewBody(view.Body)
+		parsed, err := parser.ReadViewDefinition(definition.String, "sqlserver")
+		if err != nil {
+			unread = append(unread, catalog.UnreadView{
+				Schema: view.Schema, ReadSchema: r.outputSchema(view.Schema), Name: view.Name, Reason: err.Error(),
+			})
+			continue
+		}
+		view.Attributes = parsed.Attributes
+		view.Body = parsed.Body
 		view.Schema = r.outputSchema(view.Schema)
 		view.CheckOption = "NONE"
+		if parsed.WithCheck {
+			view.CheckOption = "CASCADED"
+		}
 		views = append(views, view)
 	}
 	if err := rows.Err(); err != nil {

@@ -193,6 +193,7 @@ func measuredLines() map[string]measuredLine {
 				capability.XMLType:          {true, "ACCEPTED CREATE TABLE xmlt (c XML)"},
 			},
 			carried: map[capability.Capability]string{
+				capability.DropStoredGeneratedExpression:   "this run predates the DROP EXPRESSION probe",
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,
 				capability.StandardStringSize:              sessionModeCarried,
@@ -409,6 +410,7 @@ func measuredLines() map[string]measuredLine {
 				capability.XMLType:                            {false, "REFUSED CREATE TABLE xmlt (c XML) -> Error 1064 (42000)"},
 			},
 			carried: map[capability.Capability]string{
+				capability.DropStoredGeneratedExpression:   "this run predates the DROP EXPRESSION probe",
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,
 				capability.StandardStringSize:              sessionModeCarried,
@@ -625,6 +627,7 @@ func measuredLines() map[string]measuredLine {
 				capability.XMLType:                            {false, "REFUSED CREATE TABLE xmlt (c XML) -> Error 4161 (HY000): Unknown data type: 'XML'"},
 			},
 			carried: map[capability.Capability]string{
+				capability.DropStoredGeneratedExpression:   "this run predates the DROP EXPRESSION probe",
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,
 				capability.StandardStringSize:              sessionModeCarried,

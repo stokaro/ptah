@@ -337,7 +337,7 @@ func indexColumnNames(index schemamodel.Index) []string {
 // it may name on dialect, embedded fields and a parent's columns included. A nil
 // list means the declarations do not state them.
 func indexableColumns(database *schemamodel.Database, dialect string) map[string][]string {
-	fields := schemamodel.WithParentColumns(database.Tables, schemamodel.ProcessEmbeddedFields(database.EmbeddedFields, database.Fields))
+	fields := schemamodel.WithParentColumns(database.Tables, schemaprep.FieldsWithEmbeddedMaterializations(database))
 	byStruct := make(map[string][]string, len(database.Tables))
 	for _, field := range fields {
 		byStruct[field.StructName] = append(byStruct[field.StructName], schemaprep.ReadableColumns([]schemamodel.Field{field}, dialect)...)

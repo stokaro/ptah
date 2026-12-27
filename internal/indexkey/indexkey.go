@@ -104,7 +104,7 @@ func Read(element, dialect string) (keys []Key, suffixed, ok bool) {
 			key.Column, key.Expr, key.Collation = inner.Column, inner.Expr, cmp.Or(key.Collation, inner.Collation)
 			suffixed = true
 		}
-	case written.grammar.KeyClauses && isCall(head):
+	case (written.grammar.KeyClauses || written.grammar.KeyCalls) && isCall(head):
 		key.Expr = element[head[0].Start:head[len(head)-1].End]
 	default:
 		return nil, false, false

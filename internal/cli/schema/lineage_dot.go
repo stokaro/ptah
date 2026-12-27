@@ -31,6 +31,7 @@ import (
 func writeLineageDOT(w io.Writer, document lineageDocument) error {
 	graph := newLineageGraph()
 	graph.addViewEdges(document.Edges)
+	graph.addViewReads(document.Reads)
 	graph.addUndecidedViews(document.Undecided)
 	graph.addRoutineEdges(document.Routines.Edges)
 	graph.addRoutineReads(document.Routines.Reads)
@@ -104,6 +105,18 @@ func (g *lineageGraph) addViewEdges(edges []schemalineage.Edge) {
 		g.table(edge.FromTable)
 		g.consumer(edge.ToView, kind)
 		g.edge(edge.FromTable, edge.ToView, edge.FromColumn+" → "+edge.ToColumn, "")
+	}
+}
+
+func (g *lineageGraph) addViewReads(reads []schemalineage.ViewRead) {
+	for _, read := range reads {
+		kind := "view"
+		if read.Materialized {
+			kind = "materialized view"
+		}
+		g.table(read.Table)
+		g.consumer(read.ByView, kind)
+		g.edge(read.Table, read.ByView, read.Column, "style=dotted")
 	}
 }
 

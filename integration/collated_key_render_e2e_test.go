@@ -32,11 +32,13 @@ var collatedKeyRenders = []struct {
 		name:    "mysql",
 		dialect: "mysql",
 		document: collatedKeyRenderTable + "CREATE INDEX i1 ON t (\"code\" COLLATE NOCASE DESC);\n" +
-			"CREATE INDEX i2 ON t (code COLLATE NOCASE ASC);\nCREATE INDEX i3 ON t (`code` COLLATE /*x*/ NOCASE);\n",
+			"CREATE INDEX i2 ON t (code COLLATE NOCASE ASC);\nCREATE INDEX i3 ON t (`code` COLLATE /*x*/ NOCASE);\n" +
+			"CREATE INDEX i4 ON t (code(5) DESC, id COLLATE NOCASE);\n",
 		want: []string{
 			"CREATE INDEX `i1` ON `t` ((\"code\" COLLATE NOCASE DESC));",
 			"CREATE INDEX `i2` ON `t` ((code COLLATE NOCASE ASC));",
 			"CREATE INDEX `i3` ON `t` ((`code` COLLATE /*x*/ NOCASE));",
+			"CREATE INDEX `i4` ON `t` (`code` (5) DESC, (id COLLATE NOCASE));",
 		},
 	},
 	{

@@ -67,6 +67,11 @@ ptah db read --db-url "sqlite://$PWD/app.db" >schema.sql
 sqlite3 restored.db <schema.sql
 ```
 
+An inspected view keeps its output column names, including names supplied in a
+`CREATE VIEW` column list. Ptah writes them as aliases in the view query when
+the database reports them separately. If the names cannot be mapped to the
+query's select items, the read reports the view by name as unread.
+
 On SQL Server, a `GO` line follows each statement and ends its batch, so
 `sqlcmd -i schema.sql` runs the output as written. See
 [SQL Server scripts and batches](../../databases/sqlserver/#scripts-and-batches).

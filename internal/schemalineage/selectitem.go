@@ -144,7 +144,7 @@ func plainColumn(expression []lexer.Token, source sourceRef) (string, bool) {
 		// so filtering literals downstream left it reporting a source column
 		// named "1" -- the first fix for this missed exactly this shape.
 		if expression[0].Type == lexer.TokenIdentifier && !isClauseKeyword(expression[0]) &&
-			!isNumericLiteral(unquote(expression[0].Value)) {
+			(isQuotedIdentifier(expression[0]) || !isNumericLiteral(expression[0].Value)) {
 			return unquote(expression[0].Value), true
 		}
 	case 3:
@@ -170,26 +170,36 @@ func referencedColumns(expression []lexer.Token, source sourceRef) []string {
 		if token.Type != lexer.TokenIdentifier || isClauseKeyword(token) {
 			continue
 		}
+		name := unquote(token.Value)
+		if isLiteralKeyword(token) || (!isQuotedIdentifier(token) && isNumericLiteral(name)) {
+			continue
+		}
 		if i+1 < len(expression) && expression[i+1].MatchOperatorValue("(") {
 			continue // a function name
 		}
 		if i+1 < len(expression) && expression[i+1].MatchOperatorValue(".") {
 			continue // a qualifier; the part after the dot is the column
 		}
-		name := unquote(token.Value)
 		if i > 0 && expression[i-1].MatchOperatorValue(".") {
+			if i < 2 || expression[i-2].Type != lexer.TokenIdentifier {
+				continue
+			}
 			qualifier := unquote(expression[i-2].Value)
 			if !sameName(qualifier, source.alias) && !sameName(qualifier, source.table) {
 				continue
 			}
 		}
-		if isLiteralKeyword(token) || isNumericLiteral(name) || seen[lowerName(name)] {
+		if seen[lowerName(name)] {
 			continue
 		}
 		seen[lowerName(name)] = true
 		columns = append(columns, name)
 	}
 	return columns
+}
+
+func isQuotedIdentifier(token lexer.Token) bool {
+	return token.Value != unquote(token.Value)
 }
 
 func isLiteralKeyword(token lexer.Token) bool {

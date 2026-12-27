@@ -133,7 +133,9 @@ Go roots also keep separate type namespaces:
 - Source-local embedded helper types are scoped per root, including nested
   helpers, so two roots may each define a `Metadata` helper without either
   table receiving the other root's fields.
-- A single recursively scanned root remains one type namespace.
+- A single recursively scanned root remains one type namespace. An inline
+  helper name must be unique across that root. If two packages declare the
+  helper name, the diagnostic gives both locations.
 - Managed-data annotations retain the absolute directory of their declaring Go
   source, so equal relative `file=` paths in different roots load the correct
   row files after the merge. A row file has to stay inside one of the roots.

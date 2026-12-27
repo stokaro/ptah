@@ -84,7 +84,11 @@ func planGeneratedRebuilds(diff *difftypes.SchemaDiff, semantics identifier.Sema
 			continue
 		}
 		for _, column := range tableDiff.Current.Table.Columns {
-			if column.GeneratedExpression == nil {
+			leavesGeneration := slices.ContainsFunc(tableDiff.ColumnsModified, func(change difftypes.ColumnDiff) bool {
+				return dropsGeneratedExpression(change) &&
+					semantics.ColumnIdentityKey(change.ColumnName) == semantics.ColumnIdentityKey(column.Name)
+			})
+			if column.GeneratedExpression == nil || leavesGeneration {
 				continue
 			}
 			reads := slices.DeleteFunc(slices.Clone(retyped), func(name string) bool {

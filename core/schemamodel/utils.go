@@ -217,7 +217,7 @@ func insertSortedTableComponent(queue []int, componentIndex int, components [][]
 // The analysis process:
 //  1. Initializes empty dependency lists for all tables
 //  2. Scans all fields for foreign key references (field.Foreign attribute)
-//  3. Scans embedded fields with relation mode for references (embedded.Ref attribute)
+//  3. Expands any embedded columns not yet present and scans them for references
 //  4. Scans table-level FOREIGN KEY constraints
 //  5. Extracts referenced table names from foreign key specifications
 //  6. Maps each table to its list of dependencies
@@ -235,7 +235,6 @@ func insertSortedTableComponent(queue []int, componentIndex int, components [][]
 func BuildDependencyGraph(r *Database) {
 	resetDependencyMaps(r)
 	analyzeFieldForeignKeys(r)
-	analyzeEmbeddedFieldRelations(r)
 	analyzeConstraintForeignKeys(r)
 	analyzeFacetParents(r)
 	analyzeDeclaredTableDependencies(r)
@@ -743,17 +742,18 @@ func resetDependencyMaps(r *Database) {
 	}
 }
 
-// analyzeFieldForeignKeys analyzes foreign key relationships from regular fields
+// analyzeFieldForeignKeys reads finalized columns and materializes any missing
+// embedded columns for callers holding a raw declaration.
 func analyzeFieldForeignKeys(r *Database) {
-	for _, field := range r.Fields {
+	analyze := func(field Field) {
 		if field.Foreign == "" {
-			continue
+			return
 		}
 
 		refTable, _, _ := strings.Cut(field.Foreign, "(")
 		table := findTableByStructName(r.Tables, field.StructName)
 		if table == nil {
-			continue
+			return
 		}
 
 		processForeignKeyDependency(r, *table, refTable, &SelfReferencingFK{
@@ -764,28 +764,17 @@ func analyzeFieldForeignKeys(r *Database) {
 			OnUpdate:       field.OnUpdate,
 		})
 	}
-}
-
-// analyzeEmbeddedFieldRelations analyzes foreign key relationships from embedded fields
-func analyzeEmbeddedFieldRelations(r *Database) {
-	for _, embedded := range r.EmbeddedFields {
-		if embedded.Mode != "relation" || embedded.Ref == "" {
-			continue
+	for _, field := range r.Fields {
+		analyze(field)
+	}
+	if len(r.EmbeddedFields) == 0 {
+		return
+	}
+	materialized := fieldKeySet(r.Fields)
+	for _, field := range ProcessEmbeddedFields(r.EmbeddedFields, r.Fields) {
+		if _, present := materialized[fieldKeyFor(field)]; !present {
+			analyze(field)
 		}
-
-		refTable, _, _ := strings.Cut(embedded.Ref, "(")
-		table := findTableByStructName(r.Tables, embedded.StructName)
-		if table == nil {
-			continue
-		}
-
-		processForeignKeyDependency(r, *table, refTable, &SelfReferencingFK{
-			FieldName:      embedded.Field,
-			Foreign:        embedded.Ref,
-			ForeignKeyName: generateForeignKeyName(table.Name, embedded.Field),
-			OnDelete:       embedded.OnDelete,
-			OnUpdate:       embedded.OnUpdate,
-		})
 	}
 }
 

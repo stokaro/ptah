@@ -22,7 +22,7 @@
               "type": "string"
             },
             "mode": {
-              "description": "Embedding mode: inline, json, or relation.",
+              "description": "Embedding mode. Accepts inline, json, relation, or skip. Defaults to inline.",
               "type": "string"
             },
             "name": {
@@ -2782,7 +2782,7 @@
               "type": "string"
             },
             "checks": {
-              "description": "Comma-separated table-level check expressions.",
+              "description": "Comma-separated table-level check expressions. Commas in parentheses or quoted text stay in the expression.",
               "type": "string"
             },
             "collate": {

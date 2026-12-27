@@ -131,7 +131,7 @@ func New() *Planner {
 }
 
 // NewWithCapabilities returns a planner for a specific capability set — e.g.
-// capability.Postgres13() for a PostgreSQL 12/13 target, or a set resolved
+// capability.Postgres12() for a PostgreSQL 12 target, or a set resolved
 // from a live server via capability.ForServerVersion. The set is expected to
 // be valid (capability.Capabilities.Validate); presets always are. The set is
 // cloned, so later mutations by the caller cannot affect the planner. A nil
@@ -911,6 +911,7 @@ func (p *Planner) modifyExistingTableColumns(
 	createdAgain []string,
 ) (_, comments []ast.Node) {
 	columns := len(result)
+	result = appendDroppedGeneratedExpressions(result, tableDiff)
 	var narrowed, widened []ast.Node
 	for _, colDiff := range tableDiff.ColumnsModified {
 		// A comment is not part of ALTER TABLE on PostgreSQL, so it is a
@@ -924,16 +925,12 @@ func (p *Planner) modifyExistingTableColumns(
 		// expression's statement does not carry.
 		comments = appendColumnComment(comments, tableDiff.TableName, colDiff)
 		if isGeneratedColumnChange(colDiff) {
-			node, ok := columnNodeFor(colDiff, vocabulary)
-			if !ok {
-				result = append(result, missingColumnDefinition(tableDiff.TableName, colDiff))
+			var planned bool
+			result, planned = p.planColumnGeneration(result, tableDiff.TableName, colDiff, vocabulary)
+			if !planned {
 				continue
 			}
-			result = p.modifyGeneratedColumnExpression(result, tableDiff.TableName, colDiff, node)
-			// The expression is one change of the column. The others, such as
-			// NOT NULL and its name, take the path every column's changes
-			// take: the expression's statement carries none of them, and
-			// without them the next comparison plans them on their own.
+			// The expression's statement carries none of the other changes.
 			colDiff = withoutGeneratedChange(colDiff)
 		}
 
@@ -1354,6 +1351,19 @@ func appendColumnComment(result []ast.Node, table string, colDiff difftypes.Colu
 	})
 }
 
+func (p *Planner) planColumnGeneration(
+	result []ast.Node, table string, column difftypes.ColumnDiff, vocabulary difftypes.UserTypeVocabulary,
+) ([]ast.Node, bool) {
+	if dropsGeneratedExpression(column) {
+		return result, true
+	}
+	node, ok := columnNodeFor(column, vocabulary)
+	if !ok {
+		return append(result, missingColumnDefinition(table, column)), false
+	}
+	return p.modifyGeneratedColumnExpression(result, table, column, node), true
+}
+
 func (p *Planner) modifyGeneratedColumnExpression(
 	result []ast.Node,
 	tableName string,
@@ -1402,6 +1412,24 @@ func (p *Planner) modifyGeneratedColumnExpression(
 		)),
 		alterNode,
 	)
+}
+
+// appendDroppedGeneratedExpressions releases expressions before changing
+// any of the columns they depend on.
+func appendDroppedGeneratedExpressions(result []ast.Node, tableDiff difftypes.TableDiff) []ast.Node {
+	for _, column := range tableDiff.ColumnsModified {
+		if dropsGeneratedExpression(column) {
+			result = append(result, &ast.AlterTableNode{Name: tableDiff.TableName, Operations: []ast.AlterOperation{
+				&ast.AlterColumnOperation{ColumnName: column.ColumnName, Action: ast.AlterColumnDropExpression},
+			}})
+		}
+	}
+	return result
+}
+
+func dropsGeneratedExpression(column difftypes.ColumnDiff) bool {
+	return isGeneratedColumnChange(column) && strings.EqualFold(column.PreviousGeneratedKind, "STORED") &&
+		strings.TrimSpace(column.Desired.GeneratedExpression) == "" && column.Desired.GeneratedKind == ""
 }
 
 func isGeneratedColumnChange(colDiff difftypes.ColumnDiff) bool {
@@ -2126,7 +2154,7 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	diff = withoutRebuiltColumnChanges(diff, generatedRebuilds, semantics)
 	// A rebuilt generated column is added back as declared, kind included, so
 	// only a column the plan keeps can ask for a kind it cannot be given.
-	if err := refuseGeneratedKindChanges(p.targetDialect(), diff); err != nil {
+	if err := schemaprecondition.RefuseGeneratedKindChanges(p.targetDialect(), p.capabilities(), diff); err != nil {
 		return nil, err
 	}
 

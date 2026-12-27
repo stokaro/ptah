@@ -72,6 +72,12 @@ type Indexes struct {
 	dialect string
 }
 
+// NeedsIndexKeyParts recognizes the keys that STATISTICS describes more
+// accurately than the redundant UNIQUE row in TABLE_CONSTRAINTS.
+func (Indexes) NeedsIndexKeyParts(index catalog.Index) bool {
+	return mysqlindex.HasKeyPartOptions(index)
+}
+
 // OptionsEqual reports whether a MySQL or MariaDB index has the access method,
 // the comment, and each key part the prefix length, declared for it.
 //

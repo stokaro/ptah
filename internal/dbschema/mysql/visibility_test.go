@@ -60,6 +60,8 @@ func (v visibleCatalog) answer(query string, args []driver.NamedValue) (dbtest.Q
 			rows = append(rows, []driver.Value{table, "BASE TABLE", "", "utf8mb4_0900_ai_ci", "Dynamic"})
 		}
 		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "TABLE_TYPE", "TABLE_COMMENT", "TABLE_COLLATION", "ROW_FORMAT"}, Rows: rows}, nil
+	case strings.Contains(query, "FROM information_schema.COLUMNS") && strings.Contains(query, "COLUMN_COMMENT"):
+		return fakeViewColumns(v.views, "id"), nil
 	case strings.Contains(query, "FROM information_schema.VIEWS"):
 		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "VIEW_DEFINITION", "CHECK_OPTION", "SECURITY_TYPE", "DEFINER", "CURRENT_USER()"}, Rows: v.views}, nil
 	case strings.Contains(query, "FROM information_schema.TRIGGERS"):
@@ -203,12 +205,29 @@ func triggerRow(name string, body any) []driver.Value {
 	return []driver.Value{name, "child", "BEFORE", "INSERT", "ROW", body}
 }
 
+// fakeViewColumns supplies the output names of the fake views with their
+// existing catalog columns projection.
+func fakeViewColumns(views [][]driver.Value, name string) dbtest.QueryResult {
+	rows := make([][]driver.Value, 0, len(views))
+	for _, view := range views {
+		rows = append(rows, []driver.Value{view[0], name, "int", "int", "NO", nil, nil, int64(10), int64(0), int64(1), nil, nil, "", nil, ""})
+	}
+	return dbtest.QueryResult{
+		Columns: []string{
+			"TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "COLUMN_TYPE", "IS_NULLABLE", "COLUMN_DEFAULT",
+			"CHARACTER_MAXIMUM_LENGTH", "NUMERIC_PRECISION", "NUMERIC_SCALE", "ORDINAL_POSITION",
+			"CHARACTER_SET_NAME", "COLLATION_NAME", "EXTRA", "GENERATION_EXPRESSION", "COLUMN_COMMENT",
+		},
+		Rows: rows,
+	}
+}
+
 // fullCatalog holds one object of each kind, each readable.
 func fullCatalog() visibleCatalog {
 	return visibleCatalog{
 		selected: "fx",
 		tables:   []string{"child", "parent"},
-		views:    [][]driver.Value{{"v_child", "select 1", "NONE", "DEFINER", "app@%", "app@%"}},
+		views:    [][]driver.Value{{"v_child", "select 1 AS id", "NONE", "DEFINER", "app@%", "app@%"}},
 		triggers: [][]driver.Value{triggerRow("trg_child", "SET NEW.n = 1")},
 		routines: [][]driver.Value{procedureRow("p_noop", "SELECT 1")},
 	}

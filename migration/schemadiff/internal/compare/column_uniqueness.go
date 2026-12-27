@@ -88,7 +88,7 @@ func readColumnUniqueness(
 	semantics identifier.Semantics,
 ) columnUniqueness {
 	byIndex := make(map[columnIdentity]struct{})
-	collectGeneratedUniqueIndexColumns(byIndex, desired, semantics)
+	collectGeneratedUniqueIndexColumns(byIndex, desired, dialect, semantics)
 	byConstraint := make(map[columnIdentity]struct{})
 	collectGeneratedUniqueConstraintColumns(byConstraint, desired, semantics)
 	uniqueness := columnUniqueness{
@@ -144,10 +144,15 @@ func (u columnUniqueness) compared(
 func collectGeneratedUniqueIndexColumns(
 	columns map[columnIdentity]struct{},
 	desired *schemamodel.Database,
+	dialect string,
 	semantics identifier.Semantics,
 ) {
 	owners := schemamodel.ResolveIndexTableNames(desired.Indexes, desired.Tables)
+	omitsIndexPredicates := comparisonOf(dialect).OmitsIndexPredicates
 	for position, index := range desired.Indexes {
+		if omitsIndexPredicates {
+			index.Condition = ""
+		}
 		column, ok := singleGeneratedUniqueIndexColumn(index)
 		if !ok || owners[position] == "" {
 			continue
@@ -202,7 +207,7 @@ func singleGeneratedUniqueIndexColumn(index schemamodel.Index) (string, bool) {
 		return "", false
 	}
 	if len(index.Parts) > 0 {
-		if len(index.Parts) != 1 || index.Parts[0].Name == "" || index.Parts[0].Expr != "" {
+		if len(index.Parts) != 1 || index.Parts[0].Name == "" || index.Parts[0].Expr != "" || index.Parts[0].Prefix != "" {
 			return "", false
 		}
 		return index.Parts[0].Name, true

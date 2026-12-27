@@ -153,9 +153,7 @@ func compareReportingUndecidedAdditions(
 	if err := refuseUnreadViews(database, opts.Dialect); err != nil {
 		return nil, Diagnostics{}, err
 	}
-	if caps.Len() == 0 {
-		caps = capability.ForDialect(opts.Dialect)
-	}
+	caps = comparisonCapabilities(opts.Dialect, caps)
 	// The rules the target gives the shared comparison; a comparison without
 	// a target has none.
 	var rules schemacomparison.Rules
@@ -193,6 +191,7 @@ func compareReportingUndecidedAdditions(
 	// A key the desired schema declares into a table an exclude selector left
 	// out is compared as the key the server holds, not added again.
 	database = compare.WithDeclaredKeysOutOfScope(desired, database, opts.Dialect, identifierSemantics)
+	database = compare.WithIndexOwnedUniqueKeys(database, identifierSemantics, rules.Indexes)
 	// The feature comparison runs before the index comparison, and reads a
 	// renamed index under the name the plan gives it. The renames read the
 	// index kinds the tables' preparation states, as the index comparison does.
@@ -341,6 +340,9 @@ func compareReportingUndecidedAdditions(
 		return nil, Diagnostics{}, err
 	}
 	compare.ConstraintsWithRules(desired, database, diff, opts, identifierSemantics, rules.Constraints)
+	if err := compare.CheckPrimaryKeyParts(desired, database, diff, opts.Dialect, identifierSemantics); err != nil {
+		return nil, Diagnostics{}, err
+	}
 	compare.ForeignKeyBackingIndexesLeaving(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyBackingIndexesTakenOver(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyIndexesStaying(database, diff, opts.Dialect, identifierSemantics)
@@ -523,6 +525,9 @@ func validateDeclaredBeforeComparison(
 	if desired == nil {
 		return nil
 	}
+	if err := schemamodel.ValidateFieldHosts(desired); err != nil {
+		return err
+	}
 	if err := validateUnqualifiedNames(desired, info); err != nil {
 		return err
 	}
@@ -608,10 +613,7 @@ func validateDeclaredBeforeComparison(
 	// table: the plan would find nothing under the table's name to take, or
 	// fail on a table it creates. The memberships that pass a grant on are the
 	// ones the plan keeps or grants, as the comparison plans them.
-	caps := info.Capabilities
-	if caps.Len() == 0 {
-		caps = capability.ForDialect(info.Dialect)
-	}
+	caps := comparisonCapabilities(info.Dialect, info.Capabilities)
 	semantics := info.IdentifierSemantics.Normalize(info.Dialect)
 	if err := grantcover.Validate(info.Dialect, desired, database, grantcover.Target{
 		AllPrivileges: targetAllPrivileges(info.Dialect), Semantics: semantics, Memberships: membershipplan.Read(desired, semantics, caps),
@@ -763,10 +765,7 @@ func ValidateDesiredSchema(ctx context.Context, service schemavalidation.Runtime
 	); err != nil {
 		return &RefusalError{cause: err}
 	}
-	caps := info.Capabilities
-	if caps.Len() == 0 {
-		caps = capability.ForDialect(info.Dialect)
-	}
+	caps := comparisonCapabilities(info.Dialect, info.Capabilities)
 	// A column does not carry the schema of the user type it names, only the
 	// declaration does (stokaro/ptah#1138).
 	target := selected.Name()
@@ -1123,6 +1122,13 @@ func loweringSemantics(opts *config.CompareOptions) identifier.Semantics {
 		return identifier.ForDialect(opts.Dialect)
 	}
 	return opts.IdentifierSemantics.Normalize(opts.Dialect)
+}
+
+func comparisonCapabilities(dialect string, caps capability.Capabilities) capability.Capabilities {
+	if caps.Len() == 0 {
+		return capability.ForDialect(dialect)
+	}
+	return caps
 }
 
 // routineCapabilities is caps for the routine comparison. A plan written for

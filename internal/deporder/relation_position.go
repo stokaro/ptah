@@ -204,32 +204,50 @@ func (r *relationReader) name(span nameSpan) {
 	if r.withClause(frame, span, word) {
 		return
 	}
-	inExpression := word == "from" && r.fromInExpression(frame)
+	if word != "from" || !r.fromInExpression(frame) {
+		r.recordName(frame, span, word)
+	}
 	frame.started, frame.query = true, frame.query || queryVerbs[word]
 	frame.last, frame.beforeLast = word, frame.last
+	r.castNext = (word == "cast" || word == "try_cast") && r.followedByParenthesis(span.end)
+}
+
+// recordName updates the frame for a word in a query or relation position.
+func (r *relationReader) recordName(frame *relationFrame, span nameSpan, word string) {
+	queryStart := startsNestedQuery(frame, word)
 	switch {
-	case inExpression:
 	case frame.expectType:
 		frame.expectType = false
 		r.relations = append(r.relations, span)
 	case word == "as" && frame.cast:
 		frame.expectType = true
+	case frame.expectRelation && (word == "only" || word == "lateral"):
+	case frame.expectRelation && !queryStart:
+		r.recordSource(frame, span)
+	case queryStart && (word == "select" || word == "values"):
+		frame.inFrom, frame.expectRelation, frame.expectBare = false, false, false
 	case relationListStarts[word]:
 		frame.inFrom, frame.expectRelation, frame.expectBare = true, true, false
 	case word == "table":
 		frame.expectRelation, frame.expectBare = true, false
 	case word == "in":
 		frame.expectBare = true
-	case (word == "only" || word == "lateral") && frame.expectRelation:
 	case relationClauseEnds[word]:
 		frame.inFrom, frame.expectRelation, frame.expectBare = false, false, false
 	case frame.expectRelation || frame.expectBare:
-		frame.expectRelation, frame.expectBare = false, false
-		if !r.followedByParenthesis(span.end) {
-			r.relations = append(r.relations, span)
-		}
+		r.recordSource(frame, span)
 	}
-	r.castNext = (word == "cast" || word == "try_cast") && r.followedByParenthesis(span.end)
+}
+
+func startsNestedQuery(frame *relationFrame, word string) bool {
+	return !frame.started && (queryVerbs[word] || word == "values" || word == "from" || word == "table")
+}
+
+func (r *relationReader) recordSource(frame *relationFrame, span nameSpan) {
+	frame.expectRelation, frame.expectBare = false, false
+	if !r.followedByParenthesis(span.end) {
+		r.relations = append(r.relations, span)
+	}
 }
 
 // fromInExpression reports whether a FROM read next at frame's level belongs to

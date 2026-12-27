@@ -280,6 +280,8 @@ func comparisonRules(name string) schemacomparison.Rules {
 		rules = clickhousecomparison.Rules()
 	case platform.YugabyteDB:
 		rules = yugabytecomparison.Rules()
+	case platform.Oracle:
+		rules.IndexDefinitions = oracledata.IndexDefinitions{}
 	}
 	rules.Routines = routineDefaults(name)
 	return rules

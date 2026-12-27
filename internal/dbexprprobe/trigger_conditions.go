@@ -82,7 +82,7 @@ func resolveOneTriggerCondition(
 		return config.TriggerCondition{}, err
 	}
 
-	relation := newProbeRelation(probe.Table, "ptah_trigger_probe", index)
+	relation := newProbeRelation(probe.Table, "ptah_trigger_probe", index, dialect)
 	function := fmt.Sprintf("pg_temp.ptah_trigger_probe_fn_%d", index)
 	statements := relation.statements(
 		fmt.Sprintf("CREATE TEMPORARY TABLE %s (%s)", relation.name, checkProbeColumnList(probe.Columns)),

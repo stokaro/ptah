@@ -38,6 +38,14 @@ type Edge struct {
 	Materialized bool `json:"materialized,omitempty"`
 }
 
+// ViewRead is one source column read by a view outside its select list.
+type ViewRead struct {
+	Table        string `json:"table"`
+	Column       string `json:"column"`
+	ByView       string `json:"by_view"`
+	Materialized bool   `json:"materialized,omitempty"`
+}
+
 // Undecided records a view body this package could not fully resolve, and why.
 //
 // It names the view rather than a column because the whole body is what went
@@ -52,6 +60,7 @@ type Undecided struct {
 // Result is the derived lineage plus what could not be derived.
 type Result struct {
 	Edges     []Edge      `json:"edges"`
+	Reads     []ViewRead  `json:"reads,omitempty"`
 	Undecided []Undecided `json:"undecided,omitempty"`
 }
 
@@ -98,6 +107,16 @@ func DeriveForDialect(db *schemamodel.Database, dialect string) Result {
 		}
 		return a.FromColumn < b.FromColumn
 	})
+	sort.Slice(result.Reads, func(i, j int) bool {
+		a, b := result.Reads[i], result.Reads[j]
+		if a.ByView != b.ByView {
+			return a.ByView < b.ByView
+		}
+		if a.Table != b.Table {
+			return a.Table < b.Table
+		}
+		return a.Column < b.Column
+	})
 	sort.Slice(result.Undecided, func(i, j int) bool {
 		return result.Undecided[i].View < result.Undecided[j].View
 	})
@@ -106,6 +125,7 @@ func DeriveForDialect(db *schemamodel.Database, dialect string) Result {
 
 func (r *Result) absorb(other Result) {
 	r.Edges = append(r.Edges, other.Edges...)
+	r.Reads = append(r.Reads, other.Reads...)
 	r.Undecided = append(r.Undecided, other.Undecided...)
 }
 

@@ -35,6 +35,11 @@ func TestVisitNode_CreateTableEnclosesAnExpressionDefault(t *testing.T) {
 			name: "a precision with ON UPDATE", columnType: "TIMESTAMP(3)", expression: "CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)",
 			want: "`c` TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)",
 		},
+		{name: "a date function", columnType: "DATE", expression: "CURRENT_DATE", want: "`c` DATE DEFAULT (CURRENT_DATE)"},
+		{name: "arithmetic around a timestamp call", columnType: "TIMESTAMP", expression: "NOW() + (1 - 1)",
+			want: "`c` TIMESTAMP DEFAULT (NOW() + (1 - 1))"},
+		{name: "a time function", columnType: "TIME", expression: "CURRENT_TIME", want: "`c` TIME DEFAULT (CURRENT_TIME)"},
+		{name: "a timestamp function on a year", columnType: "YEAR", expression: "CURRENT_TIMESTAMP", want: "`c` YEAR DEFAULT (CURRENT_TIMESTAMP)"},
 		{name: "a number", columnType: "INT", expression: "-1", want: "`c` INT DEFAULT -1"},
 		{name: "a boolean", columnType: "BOOLEAN", expression: "true", want: "`c` BOOLEAN DEFAULT true"},
 		{name: "a quoted string", columnType: "VARCHAR(30)", expression: "'x'", want: "`c` VARCHAR(30) DEFAULT 'x'"},
@@ -78,9 +83,10 @@ func TestVisitNode_CreateTableQuotesAMariaDBValue(t *testing.T) {
 			column := ast.NewColumn("c", test.columnType)
 			column.Default = &ast.DefaultValue{Value: test.value, ValueSet: true}
 
-			got := renderNode(c, &ast.CreateTableNode{Name: "notes", Columns: []*ast.ColumnNode{column}})
+			renderer := mysqllike.NewWithCapabilities("mariadb", &bufwriter.Writer{}, capability.ForDialect("mariadb"))
+			c.Assert(renderer.VisitNode(&ast.CreateTableNode{Name: "notes", Columns: []*ast.ColumnNode{column}}), qt.IsNil)
 
-			c.Assert(got, qt.Contains, test.want+"\n")
+			c.Assert(renderer.GetOutput(), qt.Contains, test.want+"\n")
 		})
 	}
 }

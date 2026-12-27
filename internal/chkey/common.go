@@ -23,13 +23,13 @@ func CommonColumns(declaration schemacapture.TableDeclaration) []string {
 	if len(columns) > 0 {
 		return columns
 	}
-	if tableLevel {
-		for _, part := range table.PrimaryKeyParts {
-			columns = append(columns, part.Name)
-		}
-		if len(columns) > 0 {
-			return columns
-		}
+	for _, part := range table.PrimaryKeyParts {
+		columns = append(columns, part.Name)
+	}
+	if len(columns) > 0 {
+		return columns
+	}
+	if len(table.PrimaryKey) > 0 {
 		return slices.Clone(table.PrimaryKey)
 	}
 	for _, constraint := range declaration.Constraints {

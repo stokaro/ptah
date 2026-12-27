@@ -194,6 +194,8 @@ names every missing column the run reads: `seed_path`, `checksum` and
 - [Column collations](#column-collations) in table creation, inspection, and
   migration plans.
 - Filtered indexes (see below).
+- Inspection reports columnstore, XML and spatial indexes as unmodeled. Index
+  comparison leaves them in place.
 - Views and triggers rendered from raw SQL definitions. A SQL schema file
   declares a trigger in T-SQL's own order (see [Triggers](#triggers)).
 - Synonyms: declared, rendered, introspected from `sys.synonyms`, and diffed,

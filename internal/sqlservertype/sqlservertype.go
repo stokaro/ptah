@@ -660,7 +660,7 @@ func (d Declaration) Unicode() bool {
 // type, as for [BareNumber].
 func (d Declaration) StringLiteral(value string) string {
 	quoted := strings.TrimSpace(value)
-	if !strings.HasPrefix(quoted, "'") || !strings.HasSuffix(quoted, "'") {
+	if !defaultlit.IsQuotedString(quoted) {
 		quoted = "'" + strings.ReplaceAll(value, "'", "''") + "'"
 	}
 	if d.Unicode() {
