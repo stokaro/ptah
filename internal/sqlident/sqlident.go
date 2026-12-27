@@ -265,7 +265,7 @@ func SameName(dialect, written, stored string) bool {
 	if spellingOf(dialect).fold == "" || strings.HasPrefix(written, `"`) {
 		return false
 	}
-	return strings.EqualFold(written, stored) || strings.ToUpper(written) == strings.ToUpper(stored)
+	return strings.EqualFold(written, stored) || strings.ToUpper(written) == stored
 }
 
 // ModelIdent returns the spelling a statement of dialect needs to name the
