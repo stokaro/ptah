@@ -194,6 +194,9 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		return nil, fmt.Errorf("sqlserver: read triggers: %w", err)
 	}
 	schema.Triggers = triggers
+	if err := r.refuseTriggerOptions(ctx); err != nil {
+		return nil, err
+	}
 
 	if err := r.recordFunctions(ctx, schema); err != nil {
 		return nil, err
@@ -1640,9 +1643,8 @@ func (r *Reader) readTriggers(ctx context.Context) ([]catalog.Trigger, error) {
 	// is stable rather than a function of row order.
 	//
 	// OBJECT_DEFINITION is NULL for an encrypted trigger. ISNULL keeps the read
-	// from failing on one; what it leaves is an empty body, which the
-	// comparator reports rather than a statement that would recreate the
-	// trigger empty.
+	// from failing on one, which [Reader.refuseTriggerOptions] refuses by name
+	// where the run keeps it.
 	//
 	// A DML trigger's parent is a table or a view, and an INSTEAD OF trigger is
 	// how a view takes writes. Joined to sys.tables alone, a view's trigger was
