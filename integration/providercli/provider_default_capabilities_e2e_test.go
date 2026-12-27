@@ -124,28 +124,26 @@ func TestProviderRendersWithAReleaseLinesCapabilities_FailurePath(t *testing.T) 
 // best-effort, as a built-in dialect's server is.
 func TestProviderDatabaseCapabilitiesReportTheDeclaredLine_HappyPath(t *testing.T) {
 	for _, test := range []struct {
-		version string
-		want    []string
+		version          string
+		transactionalDDL string
+		want             []string
 	}{
-		{"2.1.7", []string{
+		{"2.1.7", "unsupported", []string{
 			"Server version:     2.1.7\n",
 			"Capability preset:  Fixture 2.1 (fixture-defaults)\n",
 			"Preset source:      version-ladder\n",
 			"Support level:      best-effort\n",
 			"Release line:       2.1\n",
-			"  transactional_ddl                       unsupported\n",
 		}},
-		{"1.4.2", []string{
+		{"1.4.2", "supported", []string{
 			"Capability preset:  Fixture 1.4 (fixture-defaults)\n",
 			"Release line:       1.4\n",
-			"  transactional_ddl                       supported\n",
 		}},
-		{"3.0", []string{
+		{"3.0", "unsupported", []string{
 			"Capability preset:  (unnamed, resolved for fixture-defaults)\n",
 			"Preset source:      newer-than-measured\n",
 			"Release line:       none\n",
 			"Note: fixture-defaults 3.0 is newer than the newest measured release line 2.1; capabilities were planned as 2.1\n",
-			"  transactional_ddl                       unsupported\n",
 		}},
 	} {
 		t.Run(test.version, func(t *testing.T) {
@@ -161,6 +159,8 @@ func TestProviderDatabaseCapabilitiesReportTheDeclaredLine_HappyPath(t *testing.
 			for _, line := range test.want {
 				c.Assert(out, qt.Contains, line)
 			}
+			// The longest capability key determines the space between columns.
+			c.Assert(out, qt.Matches, `(?sm).*^  transactional_ddl +`+test.transactionalDDL+`$.*`)
 		})
 	}
 }
