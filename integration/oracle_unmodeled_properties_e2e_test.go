@@ -57,5 +57,5 @@ func TestSchemaInspectOracleUnmodeledPropertiesE2E(t *testing.T) {
 	c.Assert(compared.Stdout, qt.Contains, "No schema differences detected, but ")
 	c.Assert(selected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", selected.Stderr))
 	c.Assert(selected.Stderr, qt.Contains, `table partitioning "PARTS"`)
-	c.Assert(selected.Stderr, qt.Not(qt.Matches), `(?s).*(DOCS|"TAX"|"PF"|"S1"|"MV).*`)
+	c.Assert(selected.Stderr, qt.Not(qt.Matches), `(?s).*"(DOCS|TAX|PF|S1|MV).*`)
 }
