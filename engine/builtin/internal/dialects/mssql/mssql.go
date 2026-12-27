@@ -1485,15 +1485,11 @@ func renderColumn(column *ast.ColumnNode) (string, error) {
 	if column == nil {
 		return "", fmt.Errorf("nil column")
 	}
-	if column.GeneratedExpression != "" {
-		generated, err := renderGeneratedColumn(column)
-		if err != nil {
-			return "", err
-		}
-		return "  " + escapeIdentifier(column.Name) + " " + generated, nil
-	}
 	if err := refusePrimaryKeyBesideUnique(column); err != nil {
 		return "", err
+	}
+	if column.GeneratedExpression != "" {
+		return renderComputedColumn(column)
 	}
 	parts := []string{"  " + escapeIdentifier(column.Name), columnTypeFor(column)}
 	collate, err := collateClause(column)
@@ -1521,6 +1517,12 @@ func renderColumn(column *ast.ColumnNode) (string, error) {
 		}
 	}
 	appendDefault(&parts, column)
+	return withColumnRules(parts, column)
+}
+
+// withColumnRules joins parts, a column up to its default, with the CHECK and
+// the foreign key the column declares.
+func withColumnRules(parts []string, column *ast.ColumnNode) (string, error) {
 	if column.Check != "" {
 		if column.CheckName != "" {
 			parts = append(parts, "CONSTRAINT", escapeIdentifier(column.CheckName), "CHECK", "("+column.Check+")")
@@ -1535,6 +1537,42 @@ func renderColumn(column *ast.ColumnNode) (string, error) {
 		parts = append(parts, renderInlineForeignKey(column.ForeignKey))
 	}
 	return strings.Join(parts, " "), nil
+}
+
+// renderComputedColumn writes a computed column with the constraints it
+// declares. The server derives its type and its nullability from the
+// expression, so neither is written.
+//
+// Measured on SQL Server 2022, UNIQUE is accepted on a computed column of either
+// kind, and a primary key, a CHECK or a foreign key on one that is not PERSISTED
+// is refused, with Msg 1711, 8183 and 1764. Such a column is refused here by
+// name: written without the constraint, the table accepts rows the schema
+// forbids.
+func renderComputedColumn(column *ast.ColumnNode) (string, error) {
+	generated, err := renderGeneratedColumn(column)
+	if err != nil {
+		return "", err
+	}
+	if strings.EqualFold(strings.TrimSpace(column.GeneratedKind), "VIRTUAL") {
+		rules := []struct {
+			name     string
+			declared bool
+		}{{"a primary key", column.Primary}, {"a CHECK", column.Check != ""}, {"a foreign key", column.ForeignKey != nil}}
+		for _, rule := range rules {
+			if rule.declared {
+				return "", unsupportedFeaturef("computed column %q declares %s, which SQL Server takes on a PERSISTED computed column alone; "+
+					"declare the column STORED", column.Name, rule.name)
+			}
+		}
+	}
+	parts := []string{"  " + escapeIdentifier(column.Name), generated}
+	switch {
+	case column.Primary:
+		parts = append(parts, "PRIMARY KEY")
+	case column.Unique:
+		parts = append(parts, "UNIQUE")
+	}
+	return withColumnRules(parts, column)
 }
 
 // collateClause is the COLLATE clause of a column that declares a collation,
