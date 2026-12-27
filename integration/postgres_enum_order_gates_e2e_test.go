@@ -183,3 +183,53 @@ func TestMigrationsDriftBringsTheOrderOfAnEnumBackE2E(t *testing.T) {
 	c.Assert(out, qt.Contains, "CREATE TYPE \"st\" AS ENUM ('low', 'medium', 'high');")
 	c.Assert(readStrings(c, history, enumValuesQuery), qt.DeepEquals, []string{"st low,high,medium"})
 }
+
+// orderTestRun is a `migrations test` run whose case migrates a new database and
+// applies the entities, where the migrations leave the enum in another order.
+// objects are created beside the table.
+func orderTestRun(c *qt.C, objects string) (string, error) {
+	c.Helper()
+	migrations := directoryOf(c, map[string]string{
+		"0000000001_init.up.sql":   "CREATE TYPE enum_t_s AS ENUM ('low','high','medium'); CREATE TABLE t (id integer PRIMARY KEY, s enum_t_s NOT NULL); " + objects + "\n",
+		"0000000001_init.down.sql": "SELECT 1;\n",
+	})
+	cases := directoryOf(c, map[string]string{"order.yaml": `cases:
+  - name: apply after migrate
+    steps:
+      - migrate_to: latest
+      - apply_schema: true
+      - assert:
+          query: "SELECT string_agg(enumlabel, ',' ORDER BY enumsortorder) FROM pg_enum"
+          scalar: "low,high,medium"
+`})
+	target, _ := scratchReplayDatabase(c)
+	return runPtahNativeOutcome("migrations", "test", "--db-url", target, "--dir", cases, "--migrations-dir", migrations,
+		"--root-dir", directoryOf(c, map[string]string{"models.go": orderEntities}))
+}
+
+// TestApplySchemaStepLeavesTheOrderOfAnEnumE2E runs an apply_schema step over a
+// database with another order. The step follows the rule of `schema apply`: it
+// leaves the order and names it, also where a function that uses the enum would
+// refuse the type created again.
+func TestApplySchemaStepLeavesTheOrderOfAnEnumE2E(t *testing.T) {
+	c := qt.New(t)
+
+	out, err := orderTestRun(c, "CREATE FUNCTION rank(v enum_t_s) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT 1';")
+
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(out, qt.Contains, "desired schema already applied; not planned: enum enum_t_s has its values in the order ('low', 'high', 'medium')")
+}
+
+// TestApplySchemaStepChangesTheOrderOfAnEnumOnRequestE2E asks for the order, so
+// the assertion of the case, which reads the held one, fails.
+func TestApplySchemaStepChangesTheOrderOfAnEnumOnRequestE2E(t *testing.T) {
+	c := qt.New(t)
+	t.Setenv(enumrebuild.ReorderEnvVar, "1")
+
+	out, err := orderTestRun(c, "")
+
+	c.Assert(err, qt.IsNotNil)
+	c.Assert(out, qt.Contains, "desired schema applied")
+	c.Assert(out, qt.Contains, "low,medium,high")
+	c.Assert(out, qt.Not(qt.Contains), "not planned")
+}

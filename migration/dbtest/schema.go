@@ -21,6 +21,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/engine"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/readscope"
 	"ptah.run/migration/planner"
@@ -114,6 +115,11 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 	if err := validateCasesForRun(opts.Cases, opts.SeedDir); err != nil {
 		return nil, fmt.Errorf("invalid test cases: %w", err)
 	}
+	// An apply_schema step owns the variable, and a malformed value fails a run
+	// without one too.
+	if err := enumrebuild.CheckRequest(); err != nil {
+		return nil, err
+	}
 	if !opts.AllowExternalCommands {
 		if err := refuseExternalSteps(opts.Cases); err != nil {
 			return nil, err
@@ -154,7 +160,7 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 		if schema == nil {
 			return nil
 		}
-		_, err := applyDesiredSchema(ctx, conn, schema, opts.Runtime)
+		_, _, err := applyDesiredSchema(ctx, conn, schema, opts.Runtime)
 		return err
 	}
 	run := func(ctx context.Context, target caseTarget, c Case) (CaseResult, error) {
@@ -215,35 +221,38 @@ func casesUseStepKind(cases []Case, want stepKind) bool {
 
 // applyDesiredSchema converges the connected throwaway database to schema using
 // live catalog identifier semantics and server capabilities. It reports whether
-// any DDL was required. Connection-aware splitting is necessary because some
-// drivers execute only the first statement in a multi-statement string.
+// any DDL was required, and names each enum it leaves in another order, as
+// `schema apply` does under the same variable. Connection-aware splitting is
+// necessary because some drivers execute only the first statement in a
+// multi-statement string.
 func applyDesiredSchema(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
 	schema *schemamodel.Database,
 	runtime engine.SchemaRuntime,
-) (bool, error) {
+) (applied bool, notPlanned []string, err error) {
 	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
-		return false, err
+		return false, nil, err
+	}
+	compareOpts := config.DefaultCompareOptions()
+	if err := enumrebuild.RequestReorder(compareOpts); err != nil {
+		return false, nil, err
 	}
 	current, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), conn, nil)
 	if err != nil {
-		return false, fmt.Errorf("inspect test database before applying desired schema: %w", err)
+		return false, nil, fmt.Errorf("inspect test database before applying desired schema: %w", err)
 	}
 	info := conn.Info()
-	// The database belongs to the test, so a table written again costs nobody
-	// anything, and the test reads the order it declares.
-	compareOpts := config.DefaultCompareOptions()
-	compareOpts.RebuildReorderedEnums = true
 	diff, err := schemadiff.CompareWithDatabase(ctx, conn, schema, current, compareOpts, runtime)
 	if err != nil {
-		return false, fmt.Errorf("compare desired schema with test database: %w", err)
+		return false, nil, fmt.Errorf("compare desired schema with test database: %w", err)
 	}
 	if err := preserveUnmanagedObjects(ctx, diff, info.Dialect, runtime.Selections()); err != nil {
-		return false, err
+		return false, nil, err
 	}
+	diff, notPlanned = enumrebuild.KeepOrder(diff)
 	if !diff.HasChanges() {
-		return false, nil
+		return false, notPlanned, nil
 	}
 
 	sql, err := planner.GenerateSchemaDiffSQLWithOptions(
@@ -255,7 +264,7 @@ func applyDesiredSchema(
 	)
 
 	if err != nil {
-		return false, fmt.Errorf("plan desired schema for dialect %q: %w", info.Dialect, err)
+		return false, nil, fmt.Errorf("plan desired schema for dialect %q: %w", info.Dialect, err)
 	}
 	// One session, because a MySQL-family plan that replaces a trigger holds
 	// LOCK TABLES across statements, and on a pool the next statement can wait
@@ -279,9 +288,9 @@ func applyDesiredSchema(
 		return nil
 	})
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
-	return true, nil
+	return true, notPlanned, nil
 }
 
 // preserveUnmanagedObjects makes apply_schema additive. A migration test may
