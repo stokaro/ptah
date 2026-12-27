@@ -1340,6 +1340,8 @@ so the next insert does not collide with a row. A `SERIAL` column and an identit
 generated `BY DEFAULT` compare equal: each draws from a sequence and takes a value
 an insert names. An identity generated `ALWAYS` refuses that value, so against a
 `SERIAL` column the plan replaces one with the other, in both directions.
+When replacing `SERIAL` with an identity, Ptah drops the old sequence for
+that schema, table and column before it sets the new counter.
 
 A plan rates these by what an insert does next, and no row is lost by any of them.
 `DROP IDENTITY` is destructive, because the server drops the sequence with it, as
@@ -1427,7 +1429,12 @@ table there, and the render reports the flag as a property it left out.
 
 A table that changes between logged and unlogged is planned as
 `ALTER TABLE ... SET UNLOGGED` or `SET LOGGED`, and a rollback writes the
-opposite. PostgreSQL rewrites the table to do it, under a lock that blocks
+opposite. When a foreign key connects tables that both change, Ptah makes
+the referencing table unlogged first and restores logging on the referenced
+table first. A cycle prevents either order. The plan names the tables in
+the cycle so you can remove a key before changing persistence.
+
+PostgreSQL rewrites the table to do it, under a lock that blocks
 readers and writers, and the `rewrite/set-persistence` lint rule reports the statement in a
 migration that contains one.
 
