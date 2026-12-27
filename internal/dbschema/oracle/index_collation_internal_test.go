@@ -11,6 +11,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/catalog"
 	"ptah.run/internal/dbschema/dbtest"
 )
 
@@ -46,6 +47,24 @@ func TestReadIndexColumns_NamesTheColumnOfACollatedKey(t *testing.T) {
 	c.Assert(parts["CX_FN"][0].Expr, qt.Equals, `UPPER("B")`)
 }
 
+// A descending key is listed under a hidden column whose expression is the
+// column's name in quotes. The key is the column's own, so the read names the
+// column, and an expression that only starts and ends with a name stays one.
+func TestReadIndexColumns_NamesTheColumnOfADescendingKey(t *testing.T) {
+	c := qt.New(t)
+
+	db := dbtest.Open(t, answeringIndexCatalog)
+	reader := &Reader{db: db.SQL, schema: "APP"}
+
+	parts, err := reader.readIndexColumns(t.Context(), held)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(parts["CX_DESC"], qt.DeepEquals, []catalog.IndexPart{
+		{Name: "mixed Case", Desc: true},
+		{Expr: `"A"||"B"`, Desc: true},
+	})
+}
+
 // A user-written NLSSORT over a column that holds another collation lists the
 // same expression as the key over a collated column. Mapping it to the column
 // would read it as a plain index and hide the function from the comparison, so
@@ -67,7 +86,7 @@ func TestReadIndexColumns_KeepsAnNLSSortOverAColumnWithAnotherCollation(t *testi
 	c.Assert(parts["NS_OTHER"][0].Expr, qt.Equals, `NLSSORT("A",'nls_sort=''BINARY_AI''')`)
 }
 
-// answeringIndexCatalog answers the key parts of six indexes, and refuses a
+// answeringIndexCatalog answers the key parts of seven indexes, and refuses a
 // projection that does not read the expression of a key part.
 func answeringIndexCatalog(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
 	if !contains(query, "all_ind_expressions") || !contains(query, "ie.column_expression") {
@@ -78,6 +97,8 @@ func answeringIndexCatalog(query string, _ []driver.NamedValue) (dbtest.QueryRes
 		Columns: []string{"INDEX_NAME", "TABLE_NAME", "COLUMN_NAME", "DESCEND", "COLUMN_POSITION", "COLUMN_EXPRESSION"},
 		Rows: [][]driver.Value{
 			{"CX_A", "T", "SYS_NC00004$", "ASC", int64(1), sortKey},
+			{"CX_DESC", "T", "SYS_NC00010$", "DESC", int64(1), `"mixed Case"`},
+			{"CX_DESC", "T", "SYS_NC00011$", "DESC", int64(2), `"A"||"B"`},
 			{"CX_AB", "T", "SYS_NC00004$", "ASC", int64(1), sortKey},
 			{"CX_AB", "T", "B", "ASC", int64(2), nil},
 			{"CX_B", "T", "B", "ASC", int64(1), nil},

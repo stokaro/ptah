@@ -363,6 +363,10 @@ END;`,
 				OneForeignKeyPerReference: true,
 			},
 			Keys: descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}},
+			// Oracle Free 23.26 takes UPPER(b) DESC and a + b DESC as keys,
+			// reads (a) as the column a, and answers ORA-00907 to a word after
+			// a column and to NULLS LAST after DESC.
+			Indexes: descriptor.IndexGrammar{BareExpressions: true},
 			// ADD takes a parenthesized list of columns and constraints,
 			// mixed and in any order. Measured on Oracle Free 23.26.4:
 			// ADD (c NUMBER), ADD (d NUMBER, e VARCHAR2(10) NOT NULL) and

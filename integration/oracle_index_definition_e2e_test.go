@@ -1,0 +1,109 @@
+//go:build integration
+
+package integration_test
+
+import (
+	"cmp"
+	"database/sql"
+	"strings"
+	"testing"
+	"time"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
+)
+
+const indexedOracleTable = "CREATE TABLE t (id NUMBER(10) PRIMARY KEY, a NUMBER(10), b VARCHAR2(20), d DATE);\n"
+
+// TestSchemaApplyOracleIndexDefinitionChangeE2E changes an index and keeps its
+// name. Oracle changes no key, direction or uniqueness of an index in place,
+// so the plan drops the index and creates it, the server holds the declared
+// one, and a second run plans nothing.
+func TestSchemaApplyOracleIndexDefinitionChangeE2E(t *testing.T) {
+	tests := []struct {
+		name  string
+		index string
+		want  []string
+	}{
+		{name: "unique", index: "CREATE UNIQUE INDEX ix ON t (a)", want: []string{"UNIQUE A ASC"}},
+		{name: "another column", index: "CREATE INDEX ix ON t (d)", want: []string{"NONUNIQUE D ASC"}},
+		{name: "a column more", index: "CREATE INDEX ix ON t (a, b)", want: []string{"NONUNIQUE A ASC", "NONUNIQUE B ASC"}},
+		{name: "a descending key", index: "CREATE INDEX ix ON t (a DESC)", want: []string{`NONUNIQUE "A" DESC`}},
+		{name: "an expression", index: "CREATE INDEX ix ON t (UPPER(b) DESC, a)", want: []string{`NONUNIQUE UPPER("B") DESC`, "NONUNIQUE A ASC"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
+			runOracleStatements(c, account, []string{strings.TrimSuffix(indexedOracleTable, ";\n"), "CREATE INDEX ix ON t (a)"})
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+			schema := writeDeclaredSchema(c, indexedOracleTable+test.index+";\n")
+
+			applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--schema-file", schema, "--auto-approve")
+			second := clirun.Run(c, clirun.Ptah, options, "schema", "compare", "--db-url", account.url, "--schema-file", schema, "--exit-code")
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", applied.Stderr))
+			c.Assert(oracleIndexKeys(c, account.owner, "IX"), qt.DeepEquals, test.want)
+			c.Assert(second.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", second.Stdout, second.Stderr))
+			c.Assert(second.Stdout, qt.Contains, "No schema differences detected.")
+		})
+	}
+}
+
+// TestSchemaCompareOracleUnchangedIndexE2E compares a schema with the indexes
+// Oracle holds for its own statements. The server stores each expression in
+// its own words. None is planned as a change: where the two texts do not settle
+// it, the command names the index instead.
+func TestSchemaCompareOracleUnchangedIndexE2E(t *testing.T) {
+	c := qt.New(t)
+	account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
+	settled := []string{
+		"CREATE INDEX i1 ON t (a DESC, b)",
+		"CREATE INDEX i2 ON t (UPPER(b))",
+		"CREATE INDEX i3 ON t (TRUNC(d, 'MM'))",
+		"CREATE INDEX i4 ON t (CASE WHEN b = 'open' THEN id END)",
+		"CREATE INDEX i5 ON t ((a + id) - 1)",
+		"CREATE INDEX i6 ON t (NVL(a, -1) DESC, id)",
+		"CREATE UNIQUE INDEX i7 ON t (CASE WHEN a > 0 AND a < 9 THEN id END)",
+	}
+	open := "CREATE INDEX i8 ON t (CASE WHEN a IN (1, 2) THEN id END)"
+	runOracleStatements(c, account, append([]string{strings.TrimSuffix(indexedOracleTable, ";\n"), open}, settled...))
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	schema := writeDeclaredSchema(c, indexedOracleTable+strings.Join(settled, ";\n")+";\n"+open+";\n")
+
+	compared := clirun.Run(c, clirun.Ptah, options, "schema", "compare", "--db-url", account.url, "--schema-file", schema, "--exit-code")
+	planned := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--schema-file", schema, "--dry-run")
+	inspected := clirun.Run(c, clirun.Ptah, options, "schema", "inspect", "--db-url", account.url, "--format", "sql")
+	roundTrip := clirun.Run(c, clirun.Ptah, options, "schema", "compare", "--db-url", account.url,
+		"--schema-file", writeDeclaredSchema(c, inspected.Stdout), "--exit-code")
+
+	c.Assert(compared.ExitCode, qt.Equals, 1, qt.Commentf("stderr:\n%s", compared.Stderr))
+	c.Assert(compared.Stdout, qt.Contains, "No differences planned, but 1 expression could not be compared:\n  index I8 on T\n")
+	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", planned.Stderr))
+	c.Assert(planned.Stdout, qt.Not(qt.Contains), "INDEX")
+	c.Assert(planned.Stderr, qt.Contains, "warning: expression not compared: index I8 on T;")
+	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))
+	c.Assert(roundTrip.ExitCode, qt.Equals, 0, qt.Commentf("schema:\n%s\nstdout:\n%s", inspected.Stdout, roundTrip.Stdout))
+}
+
+// oracleIndexKeys lists the keys the server holds for an index, each with the
+// uniqueness of the index, its column or expression and its direction.
+func oracleIndexKeys(c *qt.C, owner *sql.DB, index string) []string {
+	c.Helper()
+	rows, err := owner.QueryContext(c.Context(), "SELECT i.uniqueness, ic.column_name, ic.descend, ie.column_expression "+
+		"FROM user_indexes i JOIN user_ind_columns ic ON ic.index_name = i.index_name "+
+		"LEFT JOIN user_ind_expressions ie ON ie.index_name = ic.index_name AND ie.column_position = ic.column_position "+
+		"WHERE i.index_name = :1 ORDER BY ic.column_position", index)
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Check(rows.Close(), qt.IsNil) }()
+	var keys []string
+	for rows.Next() {
+		var uniqueness, column, direction string
+		var expression sql.NullString
+		c.Assert(rows.Scan(&uniqueness, &column, &direction, &expression), qt.IsNil)
+		keys = append(keys, uniqueness+" "+cmp.Or(expression.String, column)+" "+direction)
+	}
+	c.Assert(rows.Err(), qt.IsNil)
+	return keys
+}

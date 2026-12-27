@@ -34,6 +34,7 @@ import (
 	"ptah.run/internal/mssqlroutineprep"
 	"ptah.run/internal/mysqlcomparison"
 	mysqlrules "ptah.run/internal/mysqlroutine"
+	"ptah.run/internal/oraclecomparison"
 	"ptah.run/internal/oracledata"
 	"ptah.run/internal/oraclephysical"
 	"ptah.run/internal/oracleroutine"
@@ -280,6 +281,8 @@ func comparisonRules(name string) schemacomparison.Rules {
 		rules = clickhousecomparison.Rules()
 	case platform.YugabyteDB:
 		rules = yugabytecomparison.Rules()
+	case platform.Oracle:
+		rules = oraclecomparison.Rules()
 	}
 	rules.Routines = routineDefaults(name)
 	return rules

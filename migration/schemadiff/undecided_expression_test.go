@@ -106,3 +106,50 @@ func TestCompareExpression_AnotherEngineDecidesByTheText(t *testing.T) {
 	c.Assert(diff.HasChanges(), qt.IsTrue)
 	c.Assert(diff.UndecidedExpressions, qt.HasLen, 0)
 }
+
+// TestCompareOracleIndex_PlansWhatTheTextsProve compares an index of one name.
+// Another uniqueness, key or direction, or an expression that is certainly
+// another one, is a replacement. An expression the server may have rewritten
+// is no change, and the diff names the index.
+func TestCompareOracleIndex_PlansWhatTheTextsProve(t *testing.T) {
+	tests := []struct {
+		name          string
+		declared      schemamodel.Index
+		wantReplaced  int
+		wantUndecided []string
+	}{
+		{name: "the held index", declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Expr: "UPPER(name)"}, {Name: "id", Desc: true}}}},
+		{name: "unique", declared: schemamodel.Index{Unique: true, Parts: []schemamodel.IndexPart{{Expr: "UPPER(name)"}, {Name: "id", Desc: true}}}, wantReplaced: 1},
+		{name: "another direction", declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Expr: "UPPER(name)"}, {Name: "id"}}}, wantReplaced: 1},
+		{name: "another function", declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Expr: "LOWER(name)"}, {Name: "id", Desc: true}}}, wantReplaced: 1},
+		{
+			name:          "a text the server may have rewritten",
+			declared:      schemamodel.Index{Parts: []schemamodel.IndexPart{{Expr: "UPPER(name || '')"}, {Name: "id", Desc: true}}},
+			wantUndecided: []string{"index IX on ITEMS"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			test.declared.StructName, test.declared.Name = "Item", "ix"
+			desired := &schemamodel.Database{
+				Tables:  []schemamodel.Table{{StructName: "Item", Name: "items"}},
+				Fields:  []schemamodel.Field{{StructName: "Item", Name: "id", Type: "NUMBER(10)", Nullable: true}, {StructName: "Item", Name: "name", Type: "VARCHAR2(10)", Nullable: true}},
+				Indexes: []schemamodel.Index{test.declared},
+			}
+			current := &catalog.Database{
+				Tables: []catalog.Table{{Name: "ITEMS", Columns: []catalog.Column{
+					{Name: "ID", DataType: "NUMBER(10)", IsNullable: "YES"}, {Name: "NAME", DataType: "VARCHAR2(10)", IsNullable: "YES"},
+				}}},
+				Indexes: []catalog.Index{{Name: "IX", TableName: "ITEMS", Parts: []catalog.IndexPart{{Expr: `UPPER("NAME")`}, {Name: "ID", Desc: true}}}},
+			}
+
+			diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "oracle", builtintest.Runtime())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.IndexesAdded, qt.HasLen, test.wantReplaced)
+			c.Assert(diff.IndexesRemoved, qt.HasLen, test.wantReplaced)
+			c.Assert(diff.UndecidedExpressions, qt.DeepEquals, test.wantUndecided)
+		})
+	}
+}

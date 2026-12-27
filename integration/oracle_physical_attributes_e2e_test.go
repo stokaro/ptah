@@ -19,8 +19,9 @@ import (
 // oraclePhysicalSteps are the schema files TestOraclePhysicalAttributesE2E
 // applies in turn: one that creates a table and an index with PCTFREE and
 // INITRANS, one that changes both values of the table, one that changes both
-// values of the index and nothing else of its table, and one that leaves them
-// out, which declares the server's defaults. Each step names the values the catalog
+// values of the index and nothing else of its table, one that changes the keys
+// of the index beside its values, which replaces it, and one that leaves the
+// values out, which declares the server's defaults. Each step names the values the catalog
 // holds after it, and the statement its plan writes.
 var oraclePhysicalSteps = []struct {
 	name   string
@@ -51,8 +52,15 @@ var oraclePhysicalSteps = []struct {
 		table: [2]int{25, 6}, index: [2]int{12, 5},
 	},
 	{
+		name: "the index's keys and its values",
+		schema: "CREATE TABLE pa_t (id NUMBER PRIMARY KEY, name VARCHAR2(40)) PCTFREE 25 INITRANS 6;\n" +
+			"CREATE INDEX pa_t_name ON pa_t (name, id) PCTFREE 14 INITRANS 4;\n",
+		plan:  "Planned schema changes:\nDROP INDEX PA_T_NAME;\nCREATE INDEX pa_t_name ON pa_t (name, id) PCTFREE 14 INITRANS 4;\n",
+		table: [2]int{25, 6}, index: [2]int{14, 4},
+	},
+	{
 		name:   "the defaults",
-		schema: "CREATE TABLE pa_t (id NUMBER PRIMARY KEY, name VARCHAR2(40));\nCREATE INDEX pa_t_name ON pa_t (name);\n",
+		schema: "CREATE TABLE pa_t (id NUMBER PRIMARY KEY, name VARCHAR2(40));\nCREATE INDEX pa_t_name ON pa_t (name, id);\n",
 		plan:   "ALTER TABLE pa_t MOVE ONLINE PCTFREE 10 INITRANS 1;",
 		table:  [2]int{10, 1}, index: [2]int{10, 2},
 	},

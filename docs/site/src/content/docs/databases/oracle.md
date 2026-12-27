@@ -665,7 +665,23 @@ No differences planned, but 1 expression could not be compared:
 
 `schema apply`, `schema plan`, `schema diff`, `schema drift` and
 `migrations generate` do not ask. They plan nothing for such a column, and a
-warning on standard error names it.
+warning on standard error names it. An expression declared as `ptah schema
+inspect` prints it needs no dev database.
+
+## Indexes
+
+Ptah compares an index of one name by its uniqueness and by its keys, their
+order and their direction. Oracle changes none of these in place, so a changed
+index is a `DROP INDEX` and a `CREATE INDEX`. The two statements commit apart,
+and the table has no such index until the second one ends.
+
+A key can be an expression without parentheses, such as `UPPER(name) DESC`.
+Oracle stores a rewrite of it, as it does for a [virtual column](#virtual-columns).
+Ptah plans a new index where the two texts prove another expression: another
+column, function, operator or value. Where they prove nothing, as for
+`CASE WHEN status IN (1, 2) THEN id END`, it plans nothing and names the index as
+one with an expression it could not compare. To settle it, declare the
+expression as `ptah schema inspect` prints it.
 
 ## Views with a check option
 

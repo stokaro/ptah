@@ -22,3 +22,21 @@ func generatedExpressionUndecided(genCol schemamodel.Field, dbCol catalog.Column
 		dbCol.GeneratedExpression != nil && strings.TrimSpace(*dbCol.GeneratedExpression) != "" &&
 		storedexpr.Compare(genCol.GeneratedExpression, *dbCol.GeneratedExpression, dialect) != storedexpr.Same
 }
+
+// indexExpressionUndecided reports an index on both sides with a key whose two
+// expressions may be one, on a target that stores a rewrite of an expression.
+// The rules of such a target take the index as unchanged, and a report has to
+// say that a key was not compared.
+func indexExpressionUndecided(desired schemamodel.Index, database catalog.Index, dialect string) bool {
+	declared, held := effectiveGeneratedIndexParts(desired), effectiveDatabaseIndexParts(database)
+	if !generatedExpressionIsRewritten(dialect) || len(declared) != len(held) {
+		return false
+	}
+	for position, part := range declared {
+		if strings.TrimSpace(part.Expr) != "" && strings.TrimSpace(held[position].Expr) != "" &&
+			storedexpr.Compare(part.Expr, held[position].Expr, dialect) == storedexpr.Undecided {
+			return true
+		}
+	}
+	return false
+}

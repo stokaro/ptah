@@ -74,7 +74,8 @@ func Read(element, dialect string) (keys []Key, suffixed, ok bool) {
 	// A COLLATE on a dialect that takes none as a clause of the key, anywhere
 	// in the element, keeps the element's text, where a reader can still see
 	// the clause.
-	if !written.grammar.KeyClauses && slices.ContainsFunc(tokens, func(token lexer.Token) bool { return token.MatchIdentifierValue("COLLATE") }) {
+	if !written.grammar.KeyClauses && !written.grammar.BareExpressions &&
+		slices.ContainsFunc(tokens, func(token lexer.Token) bool { return token.MatchIdentifierValue("COLLATE") }) {
 		return nil, false, false
 	}
 	key, head, read := written.trailingClauses(tokens)
@@ -100,12 +101,15 @@ func Read(element, dialect string) (keys []Key, suffixed, ok bool) {
 		return keys, suffixed, true
 	case isBalancedGroup(head):
 		key.Expr = strings.TrimSpace(element[head[0].End:head[len(head)-1].Start])
+		if name, ok := written.columnInParentheses(head); ok {
+			key.Column, key.Expr, suffixed = name, "", true
+		}
 		if inner, ok := written.insideParentheses(element, head); ok {
 			key.Column, key.Expr, key.Collation = inner.Column, inner.Expr, cmp.Or(key.Collation, inner.Collation)
 			suffixed = true
 		}
-	case written.grammar.KeyClauses && isCall(head):
-		key.Expr = element[head[0].Start:head[len(head)-1].End]
+	case written.grammar.KeyClauses && isCall(head), written.grammar.BareExpressions && len(head) > 0:
+		key.Expr = textOf(element, head)
 	default:
 		return nil, false, false
 	}
@@ -116,6 +120,19 @@ func Read(element, dialect string) (keys []Key, suffixed, ok bool) {
 type syntax struct {
 	dialect string
 	grammar descriptor.IndexGrammar
+}
+
+// columnInParentheses is the column group holds in one pair of parentheses or
+// more and nothing beside it, on a dialect with [descriptor.IndexGrammar]
+// BareExpressions, where the server stores `(a)` as the column a.
+func (s syntax) columnInParentheses(group []lexer.Token) (name string, ok bool) {
+	for isBalancedGroup(group) {
+		group = group[1 : len(group)-1]
+	}
+	if !s.grammar.BareExpressions || len(group) != 1 {
+		return "", false
+	}
+	return columnReference(group)
 }
 
 // insideParentheses reads what group, a key in parentheses, indexes, where the
@@ -388,6 +405,10 @@ func trailingSortDirection(tokens []lexer.Token) (desc bool, consumed int) {
 // `tsvector_ops(siglen=64)` and rebuild the index forever.
 func (s syntax) trailingOperatorClass(tokens []lexer.Token) (string, int) {
 	if len(tokens) < 2 || !isPostgresKeySpelling(tokens[0]) {
+		return "", 0
+	}
+	// The last word of a longer key is an operand there, as b is in `a || b`.
+	if s.grammar.BareExpressions && len(tokens) > 2 {
 		return "", 0
 	}
 	last := len(tokens) - 1

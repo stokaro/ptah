@@ -43,7 +43,7 @@ func TestComparisonRules_EachTargetRegistersItsOwnersRules(t *testing.T) {
 		"sqlserver":   {"Constraints", "IndexDefinitions", "IndexPredicates", "GeneratedExpressions", "Routines"},
 		"cockroachdb": {"Indexes", "Routines"},
 		"yugabytedb":  {"Indexes", "Routines"},
-		"oracle":      {"Routines"},
+		"oracle":      {"IndexDefinitions", "Routines"},
 	}
 	runtime := must.Must(builtin.New())
 	described := builtindialects.Descriptors()
