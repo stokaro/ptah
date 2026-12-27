@@ -69,7 +69,13 @@ func WithAliases(body, dialect string, names []string) (string, error) {
 		if i > 0 {
 			rewritten.WriteString(",")
 		}
-		rewritten.WriteString(item.named(body, end, name))
+		text := item.named(body, end, name)
+		if i == 0 && list.start > len("SELECT") && item.tokens[0].Start == list.start {
+			// DISTINCT(a) stays as it is written, so the view a server keeps
+			// by its text is not another one for a space.
+			text = strings.TrimSpace(text)
+		}
+		rewritten.WriteString(text)
 	}
 	if suffix := strings.TrimSpace(body[list.end:]); suffix != "" {
 		separate(&rewritten)
