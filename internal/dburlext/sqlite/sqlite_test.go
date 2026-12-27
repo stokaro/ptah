@@ -76,7 +76,7 @@ func TestSameDatabase_FailurePath(t *testing.T) {
 		parsed *url.URL
 	}{
 		{name: "an escape in a file URI", parsed: &url.URL{Scheme: "sqlite", Opaque: "file:%zz"}},
-		{name: "an escape in the name of a database in memory", parsed: &url.URL{Scheme: "sqlite", Path: "/a%zz", RawQuery: "mode=memory"}},
+		{name: "an escape in the name of a database in memory", parsed: &url.URL{Scheme: "sqlite", Opaque: "/a%zz", RawQuery: "mode=memory"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -146,6 +146,7 @@ func TestSameDatabase_AgreesWithTheDriver(t *testing.T) {
 		{name: "cache=shared on an unnamed URI", left: "sqlite:file:?cache=shared", right: "sqlite:file:?cache=shared"},
 		{name: "a repeated cache that ends shared", left: "sqlite://x?mode=memory&cache=private&cache=shared", right: "sqlite://x?mode=memory&cache=private&cache=shared"},
 		{name: "a repeated cache that ends private", left: "sqlite://x?mode=memory&cache=shared&cache=private", right: "sqlite://x?mode=memory&cache=shared&cache=private"},
+		{name: "a literal percent escape in a parsed path", left: "sqlite:///a%252Db?mode=memory&cache=shared", right: "sqlite:///a-b?mode=memory&cache=shared"},
 		{name: "a percent escape in a name without file:", left: "sqlite:a%2Db?mode=memory&cache=shared", right: "sqlite:a-b?mode=memory&cache=shared"},
 	}
 	for _, test := range tests {

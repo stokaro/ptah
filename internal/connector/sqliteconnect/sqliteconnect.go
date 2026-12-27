@@ -161,7 +161,7 @@ func convertSQLiteURL(dbURL string) string {
 	if !hasSQLiteForeignKeysPragma(query) {
 		query.Add("_pragma", "foreign_keys(1)")
 	}
-	dsn = sqliteURI(dsn, query)
+	dsn = sqliteURI(dsn, parsed, query)
 	if encoded := query.Encode(); encoded != "" {
 		dsn += "?" + encoded
 	}
@@ -171,9 +171,14 @@ func convertSQLiteURL(dbURL string) string {
 // sqliteURI keeps plain paths for driver-only options. SQLite itself sees
 // URI options only on file: names. Escape the decoded path exactly once so
 // a percent sign or a query delimiter cannot select a different database.
-func sqliteURI(dsn string, query url.Values) string {
+func sqliteURI(dsn string, parsed *url.URL, query url.Values) string {
 	if strings.HasPrefix(dsn, "file:") || dsn == ":memory:" {
 		return dsn
+	}
+	// An opaque name retains the URL escapes that a parsed path has
+	// already lost. SQLite decodes them when it opens a named memory URI.
+	if parsed.Opaque != "" && query.Get("mode") == "memory" {
+		return "file:" + dsn
 	}
 	if slices.ContainsFunc([]string{"mode", "cache", "immutable", "nolock", "psow", "vfs", "modeof"}, query.Has) {
 		return "file:" + (&url.URL{Path: dsn}).EscapedPath()
