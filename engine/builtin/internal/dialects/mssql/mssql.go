@@ -708,10 +708,7 @@ func (r *Renderer) renderCreateSequence(node *ast.CreateSequenceNode) error {
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)
 	}
-	if node.OwnedBy != "" {
-		r.w.WriteLinef("-- SQLSERVER: sequence %q declares OWNED BY %q, which T-SQL has no clause for; "+
-			"the association is not made.", node.Name, node.OwnedBy)
-	}
+	r.omitSequenceOwner(node.Name, node.OwnedBy)
 	statement := strings.Join(append(
 		[]string{"CREATE SEQUENCE", sequenceIdentifier(node.Name, node.Schema)},
 		sequenceOptions(node.AsType, node.Start, node.Increment, node.MinValue, node.MaxValue,
@@ -725,6 +722,16 @@ func (r *Renderer) renderCreateSequence(node *ast.CreateSequenceNode) error {
 		"ON sc.schema_id = sq.schema_id WHERE %s)", sequenceGuardCondition(node.Name, node.Schema))
 	r.w.WriteLinef("    EXEC(%s);", escapeStringLiteral(statement))
 	return nil
+}
+
+// omitSequenceOwner names the OWNED BY association of the sequence name, which
+// T-SQL has no clause for. It writes nothing for a sequence that declares none.
+func (r *Renderer) omitSequenceOwner(name, owner string) {
+	if owner == "" {
+		return
+	}
+	r.omit(renderdiag.Omission{Kind: "sequence", Name: name, Property: "OWNED BY", Detail: owner},
+		"sequence %q declares OWNED BY %q, which T-SQL has no clause for; the association is not made.", name, owner)
 }
 
 // renderAlterSequence renders a T-SQL ALTER SEQUENCE, and refuses by name the
@@ -744,10 +751,7 @@ func (r *Renderer) renderAlterSequence(node *ast.AlterSequenceNode) error {
 		r.w.WriteLinef("-- SQLSERVER: sequence %q cannot change its type in place; "+
 			"ALTER SEQUENCE refuses AS, so this needs a drop and a create.", node.Name)
 	}
-	if node.OwnedBy != "" {
-		r.w.WriteLinef("-- SQLSERVER: sequence %q declares OWNED BY %q, which T-SQL has no clause for; "+
-			"the association is not made.", node.Name, node.OwnedBy)
-	}
+	r.omitSequenceOwner(node.Name, node.OwnedBy)
 	options := sequenceOptions("", nil, node.Increment, node.MinValue, node.MaxValue, node.Cache, node.Cycle)
 	kept := options
 	if node.Start != nil {
@@ -1198,9 +1202,11 @@ func (r *Renderer) renderGrantPrivilege(node *ast.GrantPrivilegeNode) error {
 	}
 	privileges, unsupported := splitTSQLPrivileges(node.Privileges)
 	if len(unsupported) > 0 {
-		r.w.WriteLinef("-- SQLSERVER: grant to %q names %s, which T-SQL has no privilege for; "+
-			"schema access there is a permission on the schema's objects.",
-			node.Role, strings.Join(unsupported, ", "))
+		names := strings.Join(unsupported, ", ")
+		grant := fmt.Sprintf("%s ON %s TO %s", names, grantTargetIdentifier(node.ObjectType, node.ObjectName), granteeIdentifier(node.Role))
+		r.omit(renderdiag.Omission{Kind: "grant", Name: grant},
+			"grant to %q names %s, which T-SQL has no privilege for; schema access there is a permission on the schema's objects.",
+			node.Role, names)
 	}
 	if len(privileges) == 0 {
 		return nil
@@ -1458,13 +1464,21 @@ func (r *Renderer) renderRawSQL(node *ast.RawSQLNode) error {
 // reached this renderer, so a false diagnostic was invisible. Now every declared
 // object arrives here (stokaro/ptah#929 item 5).
 func (r *Renderer) notSupported(feature, name string) {
+	omission := renderdiag.Omission{Kind: feature, Name: name}
 	if name == "" {
-		r.w.WriteLinef("-- SQLSERVER: %s is not generated for this target; skipped.", feature)
-		r.sink.Record(renderdiag.Omission{Reason: renderdiag.ReasonUnsupported, Commented: true, Kind: feature})
+		r.omit(omission, "%s is not generated for this target; skipped.", feature)
 		return
 	}
-	r.w.WriteLinef("-- SQLSERVER: %s %q is not generated for this target; skipped.", feature, name)
-	r.sink.Record(renderdiag.Omission{Reason: renderdiag.ReasonUnsupported, Commented: true, Kind: feature, Name: name})
+	r.omit(omission, "%s %q is not generated for this target; skipped.", feature, name)
+}
+
+// omit writes a comment that says what the target does not hold, and records
+// the omission, so that `schema validate --no-skipped` and the warnings of a
+// plan name it as well. A comment alone reaches only the reader of the SQL.
+func (r *Renderer) omit(omission renderdiag.Omission, format string, args ...any) {
+	r.w.WriteLinef("-- SQLSERVER: "+format, args...)
+	omission.Reason, omission.Commented = renderdiag.ReasonUnsupported, true
+	r.sink.Record(omission)
 }
 
 func renderColumn(column *ast.ColumnNode) (string, error) {
