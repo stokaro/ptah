@@ -310,7 +310,7 @@ func TestGenerateSchemaDiffSQL_NamesAnOwnerItCannotRestore_HappyPath(t *testing.
 	c := qt.New(t)
 	runtime := must.Must(builtin.New())
 	current := &catalog.Database{ConnectedRole: "deployer", Tables: []catalog.Table{heldLevel("t")},
-		Enums: []catalog.Enum{{Name: "level", Values: []string{"b", "a"}, Access: &catalog.TypeAccess{Owner: "App", OwnerWithheld: true}}}}
+		Enums: []catalog.Enum{{Name: "level", Values: []string{"a", "b", "c"}, Access: &catalog.TypeAccess{Owner: "App", OwnerWithheld: true}}}}
 	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), declaredLevel([]string{"a", "b"}), current, platform.Postgres, runtime))
 
 	sql, err := planner.GenerateSchemaDiffSQL(c.Context(), runtime, diff, platform.Postgres)

@@ -113,6 +113,15 @@ type CompareOptions struct {
 	// plans nothing. Leave it false for text written for later.
 	PlansForConnectedServer bool
 
+	// RebuildReorderedEnums asks a plan made from the comparison to change the
+	// order of the values of a PostgreSQL enum. PostgreSQL moves no value of a
+	// type, so the plan creates the type again, writes every table with a column
+	// of it again and holds an ACCESS EXCLUSIVE lock on each. When it is false,
+	// the comparison reports another order as a difference, and the plan leaves
+	// the type as it is and says so. An enum that loses a value is created again
+	// either way, in the declared order.
+	RebuildReorderedEnums bool
+
 	// DesiredGrantsComplete says the desired state was read from a server, so
 	// it holds every grant on what it describes. A grant only the database
 	// holds is then a removal, whoever holds it. A declaration says nothing

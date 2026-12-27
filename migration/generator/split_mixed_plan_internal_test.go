@@ -18,7 +18,7 @@ import (
 // half of the split that decides what travels: an enum that only gains values,
 // with everything its change carries.
 //
-// An enum that also loses a value or changes its order stays whole. The plan
+// An enum that also loses a value or is asked to change its order stays whole. The plan
 // creates such a type again with every declared value, so a file that added a
 // value to it first would change a type the next file replaces.
 func TestSplitEnumValueAdditionDiff_MovesOnlyTheAdditions(t *testing.T) {
@@ -27,7 +27,7 @@ func TestSplitEnumValueAdditionDiff_MovesOnlyTheAdditions(t *testing.T) {
 	added := difftypes.EnumDiff{EnumName: "color", ValuesAdded: []string{"blue"}, HeldValues: []string{"red"},
 		DeclaredValues: []string{"red", "blue"}, Conversions: columns}
 	mixed := difftypes.EnumDiff{EnumName: "status", ValuesAdded: []string{"archived"}, ValuesRemoved: []string{"draft"}, Conversions: columns}
-	reordered := difftypes.EnumDiff{EnumName: "level", ValuesAdded: []string{"none"}, Reordered: true}
+	reordered := difftypes.EnumDiff{EnumName: "level", ValuesAdded: []string{"none"}, Reordered: true, RebuildForOrder: true}
 	diff := &difftypes.SchemaDiff{
 		TablesAdded:   difftypes.TableChanges{{Name: "users"}},
 		EnumsModified: []difftypes.EnumDiff{added, mixed, reordered},

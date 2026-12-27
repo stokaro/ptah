@@ -34,6 +34,7 @@ import (
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/devdocker"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationname"
 	"ptah.run/internal/migrationreplay"
@@ -870,10 +871,8 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	loadDesired, loadShadowDesired := desiredLoaders(cmd, runtime, rootDirs, schemaFiles, commands, shadowDB)
 
 	generateOpts := generator.GenerateMigrationOptions{
-		Runtime: runtime,
-		CompareOptions: dbcli.CompareOptionsIgnoringExtensions(
-			cmd, scope.ignoreExtensions, projectCfg, nil,
-		),
+		Runtime:                runtime,
+		CompareOptions:         dbcli.CompareOptionsIgnoringExtensions(cmd, scope.ignoreExtensions, projectCfg, nil),
 		DatabaseURL:            targetURL,
 		MigrationName:          name,
 		OutputDir:              migrationsDir,
@@ -893,7 +892,9 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	}
 	scope.selectIn(&generateOpts)
 	outcome := &generateOutcome{current: "the database"}
-	generateOpts.OnUndecided = outcome.collect
+	if err := outcome.follow(&generateOpts); err != nil {
+		return err
+	}
 	var files *generator.MigrationFiles
 	if replay {
 		outcome.current = "the replayed migration directory"
@@ -938,6 +939,20 @@ type generateOutcome struct {
 	// the replayed directory.
 	current   string
 	undecided schemadiff.Diagnostics
+	// notPlanned are the differences the files leave as they are.
+	notPlanned []string
+}
+
+// follow has the run of opts report to o, and reads whether the run is to change
+// the order of an enum.
+func (o *generateOutcome) follow(opts *generator.GenerateMigrationOptions) error {
+	opts.OnUndecided, opts.OnNotPlanned = o.collect, o.leave
+	return enumrebuild.RequestReorder(opts.CompareOptions)
+}
+
+// leave is [generator.GenerateMigrationOptions.OnNotPlanned].
+func (o *generateOutcome) leave(reasons []string) {
+	o.notPlanned = slices.Clone(reasons)
 }
 
 // collect is [generator.GenerateMigrationOptions.OnUndecided].
@@ -958,7 +973,7 @@ func (o *generateOutcome) report(
 		return err
 	}
 	if files == nil {
-		reportNothingToGenerate(cmd.OutOrStdout(), targetURL, o.undecided)
+		reportNothingToGenerate(cmd.OutOrStdout(), targetURL, o.undecided, len(o.notPlanned))
 		return nil
 	}
 	stem := migrationname.PairedDescription(name)
@@ -978,13 +993,20 @@ func (o *generateOutcome) report(
 // answers `Schema is synced, no changes to be made.` and `migrations plan`
 // answers that it has no executable statements (stokaro/ptah#2083).
 //
-// It says the schema is synced only when the comparison withheld nothing. With
-// an undecided object the read did not look at something the desired schema
-// declares, and "synced" would claim a check that did not run.
-func reportNothingToGenerate(out io.Writer, targetURL string, undecided schemadiff.Diagnostics) {
+// It says the schema is synced only when the comparison withheld nothing and the
+// plan left no difference as it is. With an undecided object the read did not
+// look at something the desired schema declares, and "synced" would claim a check
+// that did not run. notPlanned counts the differences left, which a warning
+// above has named.
+func reportNothingToGenerate(out io.Writer, targetURL string, undecided schemadiff.Diagnostics, notPlanned int) {
 	if !undecided.Empty() {
 		fmt.Fprintf(out, "No migration files generated for %s, but %s.\n",
 			dburldisplay.Format(targetURL), undecidednote.Summary(undecided))
+		return
+	}
+	if notPlanned > 0 {
+		fmt.Fprintf(out, "No migration files generated for %s, but the schema is not synced: see the warnings above.\n",
+			dburldisplay.Format(targetURL))
 		return
 	}
 	fmt.Fprintf(out, "Schema is synced with %s, no migration files generated.\n",

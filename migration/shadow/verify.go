@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/devcollation"
 	"ptah.run/internal/devlock"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemascope"
 	"ptah.run/migration/internal/shadowdb"
@@ -590,7 +591,9 @@ func assertSchemaMatches(
 			err,
 		)
 	}
-	if !diff.HasChanges() {
+	// The candidates leave an enum in its order unless somebody asked for the
+	// other one, so what they build may differ from the declaration in it.
+	if diff, _ = enumrebuild.KeepOrder(diff); !diff.HasChanges() {
 		return nil
 	}
 	return newSchemaMismatchError(diff)

@@ -15,6 +15,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/enumrebuild"
 )
 
 // namesakeEnums are two enums of one name, and a table with a column of each.
@@ -76,6 +77,7 @@ func TestSchemaInspectKeepsATypeOfASchemaLeftOutE2E(t *testing.T) {
 // its statements are not undone together, so the plan is refused there before it
 // changes anything.
 func TestSchemaApplyConvertsAnIndexedEnumColumnWhereTheServerDoesE2E(t *testing.T) {
+	t.Setenv(enumrebuild.ReorderEnvVar, "1")
 	const table = " CREATE TABLE t (id INT8 PRIMARY KEY, s st DEFAULT 'a'); CREATE INDEX by_s ON t (s);"
 	const values = "SELECT string_agg(enumlabel, ',' ORDER BY enumsortorder) FROM pg_enum"
 	build := func(c *qt.C, engine dbtarget.Engine) (database, schema string) {

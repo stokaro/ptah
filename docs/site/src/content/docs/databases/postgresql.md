@@ -1924,8 +1924,8 @@ which covers a composite or range type too.
 ## Changing the values of an enum
 
 PostgreSQL compares an enum by the order of its values: with `info` ahead of
-`error`, `WHERE severity > 'info'` finds the errors. Ptah compares that order,
-and gives the type the order the schema file declares.
+`error`, `WHERE severity > 'info'` finds the errors. Ptah compares that order
+too.
 
 A new value is added at its place with `ALTER TYPE ... ADD VALUE`:
 
@@ -1934,9 +1934,9 @@ ALTER TYPE "public"."severity" ADD VALUE 'debug' BEFORE 'info';
 ALTER TYPE "public"."severity" ADD VALUE 'warning' AFTER 'info';
 ```
 
-PostgreSQL has no statement that removes a value or moves one. For either
-change Ptah renames the type, creates it again as declared, converts every
-column that has it, and drops the old type at the end of the plan:
+PostgreSQL has no statement that removes a value. For that change Ptah renames
+the type, creates it again as declared, converts every column that has it, and
+drops the old type at the end of the plan:
 
 ```sql
 ALTER TYPE "public"."severity" RENAME TO "severity__ptah_old";
@@ -1959,7 +1959,8 @@ DROP TYPE "public"."severity__ptah_old";
   server without those roles. A `REVOKE` from `PUBLIC` always runs. On
   CockroachDB the new type gets the owner alone, and a server without that role
   refuses the statement.
-- `ALTER COLUMN ... TYPE` writes the table again and locks it.
+- `ALTER COLUMN ... TYPE` writes the table again and holds an `ACCESS EXCLUSIVE`
+  lock on it. The plan rating names each table.
 - A plan that removes a value starts with a query for the rows that hold it. If
   there is one, the query fails with the names of the columns, and nothing has
   changed yet. Change those rows first.
@@ -1989,6 +1990,25 @@ The down file of a migration that adds a value takes the value out again the
 same way. Where one of the objects above uses the enum, the down file leaves the
 value in the type and says so in a comment, and the up file adds the value with
 `ADD VALUE IF NOT EXISTS`, so it can run again.
+
+### Values in another order
+
+PostgreSQL has no statement that moves a value either. A tool that adds every new
+value at the end leaves another order than the file has, so the order may differ
+with no edit of the schema. A plan leaves such a type as it is, runs every other
+change, and names the enum with both orders:
+
+```text
+-- NOT PLANNED: enum public.severity has its values in the order ('info', 'error', 'warning'), and the schema declares ('info', 'warning', 'error'). ...
+```
+
+The command exits as it does without the difference, and does not say that the
+schema is synced. `schema drift` rates the difference a warning. A value the enum
+gains is still added at its place.
+
+Set `PTAH_POSTGRES_ENUM_REORDER=1` to change the order. `ptah` and `ptah-compat`
+read it. The plan then creates the type again as described above, and it is
+refused for the same reasons.
 
 ## Changing a materialized view
 

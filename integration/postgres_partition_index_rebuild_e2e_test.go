@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/enumrebuild"
 )
 
 // partitionIndexesQuery is every index of p and its partitions with its table, the
@@ -76,6 +78,7 @@ func declaredPartitions(c *qt.C, want, index string) string {
 // written, that statement leaves the table with an index the server does not
 // enforce and its partitions with none, and reports no error.
 func TestSchemaApplyKeepsTheIndexesOfPartitionsE2E(t *testing.T) {
+	t.Setenv(enumrebuild.ReorderEnvVar, "1")
 	for _, test := range partitionedRebuilds {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
@@ -97,6 +100,7 @@ func TestSchemaApplyKeepsTheIndexesOfPartitionsE2E(t *testing.T) {
 // migration and takes them back, and adds a value to an enum, whose rollback
 // alone creates the type again.
 func TestMigrationsKeepTheIndexesOfPartitionsBothWaysE2E(t *testing.T) {
+	t.Setenv(enumrebuild.ReorderEnvVar, "1")
 	added := partitionedRebuilds[0]
 	added.name, added.want = "an enum that gains a value", "CREATE TYPE st AS ENUM ('a','b','c'); CREATE TABLE p (id int, k int, s st) PARTITION BY RANGE (k);"
 	for _, test := range append(slices.Clip(partitionedRebuilds), added) {

@@ -269,8 +269,8 @@ func (p *Planner) addNewEnums(result []ast.Node, diff *difftypes.SchemaDiff) []a
 }
 
 // modifyExistingEnums adds the values an enum gains, each at its place in the
-// declared order, and creates again the enum that loses a value or changes the
-// order of its values; see [withEnumConversions].
+// declared order, and creates again the enum [difftypes.EnumDiff.Rebuilds] names;
+// see [withEnumConversions]. A comment names the order it leaves as it is.
 func (p *Planner) modifyExistingEnums(result []ast.Node, diff *difftypes.SchemaDiff) []ast.Node {
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	for _, enumDiff := range diff.EnumsModified {
@@ -293,8 +293,15 @@ func (p *Planner) modifyExistingEnums(result []ast.Node, diff *difftypes.SchemaD
 			continue
 		}
 
+		if enumDiff.KeepsOrder() {
+			result = append(result, ast.NewComment("NOT PLANNED: "+enumrebuild.OrderKept(enumDiff)))
+		}
+		additions := enumValueAdditions(enumDiff)
+		if len(additions) == 0 {
+			continue
+		}
 		astNode := ast.NewAlterType(enumDiff.EnumName)
-		for _, addition := range enumValueAdditions(enumDiff) {
+		for _, addition := range additions {
 			addition.IfNotExists = enumDiff.AddedValuesStay
 			astNode.AddOperation(addition)
 		}
@@ -307,7 +314,8 @@ func (p *Planner) modifyExistingEnums(result []ast.Node, diff *difftypes.SchemaD
 // where the declaration has it: ahead of the first value the type holds, after
 // the value declared ahead of it, or at the end, which needs no place. A value
 // added just before is a value the type holds, so several new values next to
-// each other keep their order.
+// each other keep their order. The type may hold its values in another order, and
+// a value declared last goes to the end then too.
 func enumValueAdditions(enumDiff difftypes.EnumDiff) []*ast.AddEnumValueOperation {
 	additions := make([]*ast.AddEnumValueOperation, 0, len(enumDiff.ValuesAdded))
 	if len(enumDiff.DeclaredValues) == 0 {
@@ -326,7 +334,7 @@ func enumValueAdditions(enumDiff difftypes.EnumDiff) []*ast.AddEnumValueOperatio
 		case i == 0 && len(held) > 0:
 			addition.SetBefore(held[0])
 			at = 0
-		case i > 0:
+		case i > 0 && slices.ContainsFunc(enumDiff.DeclaredValues[i+1:], func(later string) bool { return slices.Contains(held, later) }):
 			at = slices.Index(held, enumDiff.DeclaredValues[i-1]) + 1
 			if at < len(held) {
 				addition.SetAfter(enumDiff.DeclaredValues[i-1])

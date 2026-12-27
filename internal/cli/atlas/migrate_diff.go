@@ -434,6 +434,10 @@ func runAtlasMigrateDiff(
 		fmt.Fprintln(cmd.OutOrStdout(), "The migration directory is synced with the desired state, no changes to be made")
 		return nil
 	}
+	if diffResult.NotPlanned > 0 {
+		fmt.Fprintln(cmd.OutOrStdout(), "No migration file written, but the migration directory is not synced with the desired state: see the warnings above")
+		return nil
+	}
 	if opts.dryRun {
 		fmt.Fprint(cmd.OutOrStdout(), diffResult.SQL)
 		return nil

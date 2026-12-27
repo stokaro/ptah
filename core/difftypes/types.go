@@ -2657,8 +2657,8 @@ type ObjectCommentChange struct {
 //
 // PostgreSQL compares and sorts an enum by the order of its values, so the
 // order is part of the type. It has a statement that adds a value at a place
-// in the order, and none that removes a value or moves one: a type that loses
-// or moves a value is created again, and every column of the type is converted;
+// in the order, and none that removes a value or moves one: to lose or move a
+// value a type is created again, and every column of the type is converted;
 // see [EnumDiff.Rebuilds]. MySQL and MariaDB keep the values in the type of
 // each column and report no EnumDiff of their own.
 type EnumDiff struct {
@@ -2676,6 +2676,11 @@ type EnumDiff struct {
 	// Reordered reports that values both sides hold stand in another order in
 	// the declaration.
 	Reordered bool `json:"reordered,omitempty"`
+
+	// RebuildForOrder asks a plan to create the type again for its order alone,
+	// carried off the wire; see [ptah.run/config.CompareOptions].RebuildReorderedEnums.
+	// Without it a plan leaves the order as it is and says so in a comment.
+	RebuildForOrder bool `json:"-"`
 
 	// HeldValues and DeclaredValues are all values of each side in order,
 	// carried off the wire. They say where an added value goes, and a reversal
@@ -2713,16 +2718,24 @@ type EnumDiff struct {
 	Conversions []TableDiff `json:"-"`
 }
 
-// Rebuilds reports whether the change needs the type created again: it loses a
-// value, or the values both sides hold change their order.
-func (d EnumDiff) Rebuilds() bool { return len(d.ValuesRemoved) > 0 || d.Reordered }
+// Rebuilds reports whether a plan creates the type again: it loses a value, or
+// its values change their order and somebody asked for that change.
+func (d EnumDiff) Rebuilds() bool {
+	return len(d.ValuesRemoved) > 0 || d.Reordered && d.RebuildForOrder
+}
+
+// KeepsOrder reports whether a plan leaves the values in another order than the
+// declaration has: the type is not created again, and no other statement moves
+// a value.
+func (d EnumDiff) KeepsOrder() bool { return d.Reordered && !d.Rebuilds() }
 
 // Reverse is the change that takes the type back, without Conversions: which
 // columns the type has then depends on what else is taken back.
 func (d EnumDiff) Reverse() EnumDiff {
 	return EnumDiff{
 		EnumName: d.EnumName, ValuesAdded: slices.Clone(d.ValuesRemoved), ValuesRemoved: slices.Clone(d.ValuesAdded), Reordered: d.Reordered,
-		HeldValues: slices.Clone(d.DeclaredValues), DeclaredValues: slices.Clone(d.HeldValues),
+		RebuildForOrder: d.RebuildForOrder,
+		HeldValues:      slices.Clone(d.DeclaredValues), DeclaredValues: slices.Clone(d.HeldValues),
 		Schema: d.Schema, Namesakes: slices.Clone(d.Namesakes), Access: d.Access, AddedValuesStay: false,
 	}
 }

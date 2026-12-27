@@ -44,7 +44,14 @@ func (e *RefusedError) without(diff *difftypes.SchemaDiff) *difftypes.SchemaDiff
 // Shown plans diff for a report nobody runs. A change plan refuses as a
 // [RefusedError] is left out of the plan, and its refusal is among refused, so
 // the report shows it beside every other change. Any other error stops it.
+//
+// A change of order nobody asked for is among refused as well; see
+// [KeepOrder].
 func Shown[T any](diff *difftypes.SchemaDiff, plan func(*difftypes.SchemaDiff) (T, error)) (planned T, refused []*RefusedError, err error) {
+	diff, kept := KeepOrder(diff)
+	for _, reason := range kept {
+		refused = append(refused, &RefusedError{Reason: reason})
+	}
 	for {
 		planned, err = plan(diff)
 		stopped, ok := errors.AsType[*RefusedError](err)
