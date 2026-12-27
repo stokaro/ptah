@@ -5855,6 +5855,9 @@ in place of a dialect's name:
   trigger under a name the namespace holds is refused.
 - `Preparation`: how a declared schema is prepared for the engine: enum
   columns, rewritten types, and the names of unnamed constraints.
+- `Comparison.ViewChangeDropsTriggers`: a change to a view's query requires
+  recreating its triggers, including undeclared triggers the source leaves
+  unmanaged.
 - `Query`: how `core/query` spells what engines spell differently.
 - `Scripts`: how a script is cut into statements, including the grammar of
   the bodies that hold statements of their own (`Bodies`) and a line that
@@ -6068,6 +6071,11 @@ connection reaches. The descriptor says which engines need which
 service (`Literals.ByOwner`, `ManagedData.TypedRows`, `Seeds.ByOwner`), and each
 package refuses such an engine when it is given none, rather than write its
 rows the generic way.
+
+For built-in managed-row comparison, `ManagedData` describes how the engine
+stores a `DATE` with clock fields, a decimal `FLOAT`, and canonical `JSON`.
+It also declares which UUID inputs allow alternate punctuation. Comparison
+uses the same rules for managed columns and row keys.
 
 `migration/generator.GenerateCheckpointFromShadow` preserves the same live
 semantics when a replayed history is rendered as a checkpoint: the render goes

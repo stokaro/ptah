@@ -19,6 +19,8 @@ type nameReading struct {
 	// asciiFold keeps distinct non-ASCII names in case-insensitive dialects
 	// such as SQLite, which folds only the ASCII letters.
 	asciiFold bool
+	// asciiColumns says that column names fold only ASCII case.
+	asciiColumns bool
 	// routinesIgnoreCase says it of the name of a routine.
 	routinesIgnoreCase bool
 	// temporary says which names are the session's own.
@@ -52,6 +54,7 @@ var nameReadings = descriptortable.New(func(described descriptor.Dialect) nameRe
 	names := described.Identifiers
 	reading := nameReading{
 		routinesIgnoreCase: described.Comparison.RoutineNamesFold,
+		asciiColumns:       names.UnquotedFold == "" && names.ColumnNames == string(identifier.ComparisonASCIIInsensitive),
 		searchPath:         described.Schemas.Selection == descriptor.SchemaSelectionSearchPath || described.Name == "",
 		unnamed:            described.Name == "",
 		temporary: temporaryNames{
@@ -83,18 +86,28 @@ var nameReadings = descriptortable.New(func(described descriptor.Dialect) nameRe
 
 // fold is the name part spells, as the dialect compares it, without quotes.
 func (r nameReading) fold(part string) string {
+	part, quoted := unquoteName(part)
+	if !quoted {
+		return identifier.Fold(r.foldsBare).Apply(r.foldStored(part))
+	}
+	return r.foldStored(part)
+}
+
+func unquoteName(part string) (string, bool) {
 	quoted := len(part) >= 2 && strings.ContainsRune("\"`[", rune(part[0]))
 	if quoted {
 		closing := part[len(part)-1:]
 		part = strings.ReplaceAll(part[1:len(part)-1], closing+closing, closing)
 	}
+	return part, quoted
+}
+
+func (r nameReading) foldStored(part string) string {
 	switch {
-	case r.asciiFold, r.foldsBare == "lower" && !quoted:
+	case r.asciiFold:
 		return identifier.FoldLower.Apply(part)
 	case r.ignoresCase:
 		return strings.ToLower(part)
-	case r.foldsBare == "upper" && !quoted:
-		return strings.ToUpper(part)
 	default:
 		return part
 	}

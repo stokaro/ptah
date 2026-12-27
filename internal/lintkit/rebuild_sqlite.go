@@ -5,61 +5,65 @@ import (
 
 	"ptah.run/core/lintext"
 	"ptah.run/core/platform"
-	"ptah.run/core/platform/identifier"
 )
 
-// SQLiteRebuildState tracks the table columns an apply can prove before it
+// PendingRebuildState tracks the table columns an apply can prove before it
 // executes any pending SQL. It never uses an unrecognized table shape to
 // establish that a replacement is safe.
-type SQLiteRebuildState struct {
-	tables map[sqliteTable][]sqliteColumn
+type PendingRebuildState struct {
+	rebuildColumnNames
+	dialect         string
+	names           nameReading
+	temporarySchema string
+	tables          map[rebuildTable][]rebuildColumn
 }
 
-type sqliteTable struct {
+type rebuildTable struct {
 	schema, name string
 }
 
-type sqliteColumn struct {
+type rebuildColumn struct {
 	name      string
 	generated bool
 }
 
-// NewSQLiteRebuildState starts with the target's columns in catalog order.
-func NewSQLiteRebuildState(baseline []lintext.BaselineColumn) *SQLiteRebuildState {
-	state := &SQLiteRebuildState{tables: make(map[sqliteTable][]sqliteColumn)}
+// NewPendingRebuildState starts with the target's columns in catalog order.
+func NewPendingRebuildState(dialect string, baseline []lintext.BaselineColumn) *PendingRebuildState {
+	names := nameReadings.Get(dialect)
+	described, _ := platform.Lookup(dialect)
+	state := &PendingRebuildState{
+		rebuildColumnNames: rebuildColumnNames(names.asciiColumns),
+		dialect:            dialect, names: names, temporarySchema: names.foldStored(described.TemporarySchema),
+		tables: make(map[rebuildTable][]rebuildColumn),
+	}
 	for _, column := range baseline {
-		table := sqliteTable{schema: identifier.FoldLower.Apply(column.Schema), name: identifier.FoldLower.Apply(column.Table)}
+		table := rebuildTable{schema: names.foldStored(column.Schema), name: names.foldStored(column.Table)}
 		if table.schema == "" {
-			table.schema = "main"
+			table.schema = names.home
 		}
-		state.tables[table] = append(state.tables[table], sqliteColumn{identifier.FoldLower.Apply(column.Name), column.Generated})
+		state.tables[table] = append(state.tables[table], rebuildColumn{state.storedColumn(column.Name), column.Generated})
 	}
 	return state
 }
 
-// RequiresSQLiteRebuildState reports whether these statements have a
-// replacement that needs the columns of the original table.
-func RequiresSQLiteRebuildState(statements []lintext.Statement) bool {
-	return len(RebuildCandidates(platform.SQLite, Session{}, statements)) != 0
-}
-
 // Read checks the replacements of a pending file and advances the state for
 // the next pending file. The result is keyed by the DROP TABLE's index.
-func (s *SQLiteRebuildState) Read(statements []lintext.Statement) map[int]RebuildChange {
-	reader := newRebuildReader(platform.SQLite, Session{}, statements)
+func (s *PendingRebuildState) Read(statements []lintext.Statement) map[int]RebuildChange {
+	reader := newRebuildReader(s.dialect, Session{}, statements)
 	changes := make(map[int]RebuildChange)
 	for i := range statements {
 		if match, copied, ok := reader.match(i); ok {
-			columns := s.tables[s.lookup(copied.from)]
-			shadowed := s.lookup(copied.into).schema == "temp" || s.lookup(copied.from).schema == "temp"
+			old := s.lookup(copied.from)
+			columns := s.tables[old]
+			shadowed := s.temporarySchema != "" && (s.lookup(copied.into).schema == s.temporarySchema || old.schema == s.temporarySchema)
 			change := RebuildChange{Create: i, Renames: match.renames, UnknownColumns: len(columns) == 0 || shadowed}
 			var known []string
 			for _, column := range columns {
 				known = append(known, column.name)
 			}
-			target := sqliteCreatedColumns(&statements[i])
+			target := s.createdColumns(&statements[i])
 			change.LostColumns = slices.DeleteFunc(copied.lost(known), func(name string) bool {
-				hasGenerated := func(column sqliteColumn) bool { return column.name == name && column.generated }
+				hasGenerated := func(column rebuildColumn) bool { return column.name == name && column.generated }
 				return slices.ContainsFunc(columns, hasGenerated) && slices.ContainsFunc(target, hasGenerated)
 			})
 			changes[match.drop] = change
@@ -69,10 +73,10 @@ func (s *SQLiteRebuildState) Read(statements []lintext.Statement) map[int]Rebuil
 	return changes
 }
 
-func (s *SQLiteRebuildState) lookup(ref TableReference) sqliteTable {
-	table := sqliteTableOf(ref)
-	if len(splitName(ref.Name)) == 1 {
-		temp := sqliteTable{schema: "temp", name: table.name}
+func (s *PendingRebuildState) lookup(ref TableReference) rebuildTable {
+	table := s.tableOf(ref)
+	if s.temporarySchema != "" && len(splitName(ref.Name)) == 1 {
+		temp := rebuildTable{schema: s.temporarySchema, name: table.name}
 		if _, exists := s.tables[temp]; exists {
 			return temp
 		}
@@ -80,27 +84,23 @@ func (s *SQLiteRebuildState) lookup(ref TableReference) sqliteTable {
 	return table
 }
 
-func sqliteTableOf(ref TableReference) sqliteTable {
+func (s *PendingRebuildState) tableOf(ref TableReference) rebuildTable {
 	parts := splitName(ref.Name)
-	table := sqliteTable{schema: "main", name: sqliteSQLName(parts[len(parts)-1])}
+	table := rebuildTable{schema: s.names.home, name: s.names.fold(parts[len(parts)-1])}
 	if len(parts) > 1 {
-		table.schema = sqliteSQLName(parts[len(parts)-2])
+		table.schema = s.names.fold(parts[len(parts)-2])
 	}
 	return table
 }
 
-func sqliteSQLName(name string) string {
-	return nameReadings.Get(platform.SQLite).fold(name)
-}
-
-func (s *SQLiteRebuildState) apply(stmt *lintext.Statement) {
+func (s *PendingRebuildState) apply(stmt *lintext.Statement) {
 	w := stmt.Words
 	switch {
 	case HasWordPrefix(w, "PRAGMA") && ContainsWord(w, "WRITABLE_SCHEMA"):
 		clear(s.tables)
 	case HasWordPrefix(w, "ATTACH"), HasWordPrefix(w, "DETACH"):
 		for table := range s.tables {
-			if table.schema != "main" && table.schema != "temp" {
+			if table.schema != s.names.home && table.schema != s.temporarySchema {
 				delete(s.tables, table)
 			}
 		}
@@ -116,18 +116,18 @@ func (s *SQLiteRebuildState) apply(stmt *lintext.Statement) {
 		if ref.Normalized == "" {
 			return
 		}
-		table := sqliteTableOf(ref)
-		if CreatesTemporaryTable(platform.SQLite, w, TableNameOf(platform.SQLite, ref)) {
-			table.schema = "temp"
+		table := s.tableOf(ref)
+		if CreatesTemporaryTable(s.dialect, w, TableNameOf(s.dialect, ref)) {
+			table.schema = s.temporarySchema
 		}
 		if CreatesTableIfNotExists(w) {
 			return
 		}
-		s.tables[table] = sqliteCreatedColumns(stmt)
+		s.tables[table] = s.createdColumns(stmt)
 	}
 }
 
-func (s *SQLiteRebuildState) alter(stmt *lintext.Statement) {
+func (s *PendingRebuildState) alter(stmt *lintext.Statement) {
 	w := stmt.Words
 	ref := AlterTableReference(w, stmt.SourceWords)
 	table := s.lookup(ref)
@@ -137,7 +137,7 @@ func (s *SQLiteRebuildState) alter(stmt *lintext.Statement) {
 	}
 	if _, to, ok := tableRenameOf(stmt); ok {
 		delete(s.tables, table)
-		table.name = sqliteTableOf(to).name
+		table.name = s.tableOf(to).name
 		s.tables[table] = columns
 		return
 	}
@@ -159,13 +159,13 @@ func (s *SQLiteRebuildState) alter(stmt *lintext.Statement) {
 		}
 		name, _, ok := IdentifierAt(w, stmt.SourceWords, at)
 		if ok {
-			s.tables[table] = append(columns, sqliteColumn{sqliteSQLName(name.Name), HasWordSeq(w[at:], "AS", "(")})
+			s.tables[table] = append(columns, rebuildColumn{s.sqlColumn(name), HasWordSeq(w[at:], "AS", "(")})
 			return
 		}
 	case HasWordPrefix(clause, "DROP", "COLUMN"):
 		name, _, ok := IdentifierAt(w, stmt.SourceWords, start+2)
 		if ok {
-			s.tables[table] = slices.DeleteFunc(columns, func(c sqliteColumn) bool { return c.name == sqliteSQLName(name.Name) })
+			s.tables[table] = slices.DeleteFunc(columns, func(c rebuildColumn) bool { return c.name == s.sqlColumn(name) })
 			return
 		}
 	case HasWordPrefix(clause, "RENAME"):
@@ -177,8 +177,8 @@ func (s *SQLiteRebuildState) alter(stmt *lintext.Statement) {
 		to, _, renamed := IdentifierAt(w, stmt.SourceWords, next+1)
 		if ok && renamed && HasWordPrefix(w[next:], "TO") {
 			for i := range columns {
-				if columns[i].name == sqliteSQLName(from.Name) {
-					columns[i].name = sqliteSQLName(to.Name)
+				if columns[i].name == s.sqlColumn(from) {
+					columns[i].name = s.sqlColumn(to)
 				}
 			}
 			return
@@ -188,12 +188,12 @@ func (s *SQLiteRebuildState) alter(stmt *lintext.Statement) {
 	s.tables[table] = nil
 }
 
-func sqliteCreatedColumns(stmt *lintext.Statement) []sqliteColumn {
+func (s *PendingRebuildState) createdColumns(stmt *lintext.Statement) []rebuildColumn {
 	elements, ok := tableElements(stmt)
 	if !ok {
 		return nil
 	}
-	var columns []sqliteColumn
+	var columns []rebuildColumn
 	for _, element := range elements {
 		name, next, ok := tableElementColumn(stmt, element[0])
 		if !ok {
@@ -201,7 +201,7 @@ func sqliteCreatedColumns(stmt *lintext.Statement) []sqliteColumn {
 		}
 		if name.Normalized != "" {
 			generated := HasWordSeq(stmt.Words[next:element[1]], "AS", "(")
-			columns = append(columns, sqliteColumn{sqliteSQLName(name.Name), generated})
+			columns = append(columns, rebuildColumn{s.sqlColumn(name), generated})
 		}
 	}
 	return columns

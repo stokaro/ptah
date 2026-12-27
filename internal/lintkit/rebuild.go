@@ -35,7 +35,7 @@ import (
 // rebuild. The statements a YDB rebuild writes beside its steps are skipped,
 // because each writes no row and moves no table, and so is the row a SQLite
 // rebuild writes into sqlite_sequence to keep the old table's AUTOINCREMENT
-// mark (see [rebuildAside]).
+// mark (see [rebuildReader.rebuildAside]).
 //
 // A copy that keeps every row still loses a column whose values it does not
 // write into the column of the same name. The INSERT pairs its columns with
@@ -243,10 +243,11 @@ type rebuildMatch struct {
 // rebuildReader resolves table names in the session of each step. A same-named
 // table in another schema or a temporary table is not proof of a rebuild.
 type rebuildReader struct {
-	dialect    string
-	statements []lintext.Statement
-	sessions   []Session
-	temporary  map[string][]rebuildTemporaryName
+	dialect       string
+	statements    []lintext.Statement
+	sessions      []Session
+	temporary     map[string][]rebuildTemporaryName
+	sequenceTable string
 }
 
 type rebuildTemporaryName struct {
@@ -259,8 +260,10 @@ func newRebuildReader(dialect string, start Session, statements []lintext.Statem
 	for i := range statements {
 		objects[i].Statement = &statements[i]
 	}
+	described, _ := platform.Lookup(dialect)
 	reader := rebuildReader{
-		dialect: dialect, statements: statements, sessions: SessionsOf(dialect, start, objects),
+		sequenceTable: nameReadings.Get(dialect).fold(described.Lint.RebuildSequenceTable),
+		dialect:       dialect, statements: statements, sessions: SessionsOf(dialect, start, objects),
 		temporary: make(map[string][]rebuildTemporaryName),
 	}
 	for i := range statements {
@@ -338,7 +341,7 @@ func (r rebuildReader) match(index int) (rebuildMatch, tableCopy, bool) {
 func (r rebuildReader) stepsAfter(index int) []int {
 	var steps []int
 	for i := index + 1; i < len(r.statements) && len(steps) < 4; i++ {
-		if !rebuildAside(r.dialect, &r.statements[i]) {
+		if !r.rebuildAside(&r.statements[i]) {
 			steps = append(steps, i)
 		}
 	}
@@ -393,12 +396,12 @@ func (r rebuildReader) renames(index int, source, target TableName) bool {
 // its own. A SQLite rebuild writes a row into sqlite_sequence, SQLite's own
 // table of AUTOINCREMENT marks, between the copy's CREATE TABLE and the copy;
 // it moves no table and writes no row of the table rebuilt.
-func rebuildAside(dialect string, stmt *lintext.Statement) bool {
+func (r rebuildReader) rebuildAside(stmt *lintext.Statement) bool {
 	w := stmt.Words
-	if dialect == platform.SQLite && HasWordPrefix(w, "INSERT", "INTO") {
+	if r.sequenceTable != "" && HasWordPrefix(w, "INSERT", "INTO") {
 		into, _ := TableRefAt(w, stmt.SourceWords, 2)
-		name := TableNameOf(dialect, into)
-		return !name.IsZero() && name.Last() == "sqlite_sequence"
+		name := TableNameOf(r.dialect, into)
+		return !name.IsZero() && name.Last() == r.sequenceTable
 	}
 	if HasWordPrefix(w, "ALTER", "TOPIC") {
 		return true
@@ -425,7 +428,7 @@ func rebuildAside(dialect string, stmt *lintext.Statement) bool {
 // tableCopy is an INSERT INTO ... SELECT ... FROM that copies every row of one
 // table.
 type tableCopy struct {
-	dialect    string
+	rebuildColumnNames
 	into, from TableReference
 	// alias is the name the SELECT gives the copied table, folded; empty when
 	// it gives none.
@@ -456,7 +459,7 @@ func tableCopyOf(dialect string, stmt *lintext.Statement) (tableCopy, bool) {
 	if into.Normalized == "" {
 		return tableCopy{}, false
 	}
-	copied := tableCopy{dialect: dialect, into: into}
+	copied := tableCopy{rebuildColumnNames: rebuildColumnNames(nameReadings.Get(dialect).asciiColumns), into: into}
 	copied.columns, j = copied.copyColumns(stmt, j)
 	if j >= len(w) || w[j] != "SELECT" || (j+1 < len(w) && (w[j+1] == "DISTINCT" || w[j+1] == "ALL")) {
 		return tableCopy{}, false
@@ -513,18 +516,21 @@ func (c tableCopy) createdColumns(stmt *lintext.Statement) []string {
 	return columns
 }
 
-// sqlColumn and storedColumn normalize the corresponding spellings. SQLite
-// folds ASCII case but may hold two differently cased non-ASCII names.
-func (c tableCopy) sqlColumn(ref TableReference) string {
-	if c.dialect == platform.SQLite {
-		return sqliteSQLName(ref.Name)
+// rebuildColumnNames applies either ASCII-only folding or the legacy
+// normalization to each column spelling used by a rebuild.
+type rebuildColumnNames bool
+
+func (n rebuildColumnNames) sqlColumn(ref TableReference) string {
+	if n {
+		name, _ := unquoteName(ref.Name)
+		return identifier.FoldLower.Apply(name)
 	}
 	return ref.Normalized
 }
 
-func (c tableCopy) storedColumn(name string) string {
-	if c.dialect == platform.SQLite {
-		return identifier.ComparisonASCIIInsensitive.IdentityKey(name)
+func (n rebuildColumnNames) storedColumn(name string) string {
+	if n {
+		return identifier.FoldLower.Apply(name)
 	}
 	return NormalizeIdent(name)
 }

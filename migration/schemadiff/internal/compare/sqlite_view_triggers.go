@@ -6,13 +6,12 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
-	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 )
 
-// carryUndescribedSQLiteViewTriggers gives a view replacement the definitions
-// that SQLite would drop with the old view and the desired source omits.
-func carryUndescribedSQLiteViewTriggers(
+// carryUndescribedViewTriggers gives a view replacement the definitions it
+// would drop with the old view that the desired source omits.
+func carryUndescribedViewTriggers(
 	dialect string,
 	semantics identifier.Semantics,
 	cov Coverage,
@@ -20,7 +19,7 @@ func carryUndescribedSQLiteViewTriggers(
 	diff *difftypes.SchemaDiff,
 	paired []bool,
 ) {
-	if dialect != platform.SQLite || len(diff.ViewsModified) == 0 || cov.Desired.IsZero() {
+	if !comparisonOf(dialect).ViewChangeDropsTriggers || len(diff.ViewsModified) == 0 || cov.Desired.IsZero() {
 		return
 	}
 	views := make(map[string]bool, len(diff.ViewsModified))

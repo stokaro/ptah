@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"ptah.run/core/lintext"
-	"ptah.run/core/platform"
 	"ptah.run/internal/lintkit"
 )
 
@@ -136,20 +135,20 @@ func rebuildBaselineSubjects(file *File) []int {
 // readPendingRebuilds follows the selected SQLite migrations in application
 // order. The target is read only when a file needs to prove its copy.
 func readPendingRebuilds(ctx context.Context, files []File, opts Options) error {
-	if opts.Dialect != platform.SQLite || opts.ReadRebuildColumnsAtStart == nil {
+	if !lintOf(opts.Dialect).TrackPendingRebuildColumns || opts.ReadRebuildColumnsAtStart == nil {
 		return nil
 	}
 	ordered := inRunOrder(files)
 	if !slices.ContainsFunc(ordered, func(file *File) bool {
-		return file.Selected && file.IsUp && lintkit.RequiresSQLiteRebuildState(file.analyzed().contract)
+		return file.Selected && file.IsUp && len(lintkit.RebuildCandidates(file.dialect, file.sessionStart, file.analyzed().contract)) != 0
 	}) {
 		return nil
 	}
 	columns, err := opts.ReadRebuildColumnsAtStart(ctx)
 	if err != nil {
-		return fmt.Errorf("read the target's columns before checking pending SQLite table rebuilds: %w", err)
+		return fmt.Errorf("read the target's columns before checking pending table rebuilds: %w", err)
 	}
-	state := lintkit.NewSQLiteRebuildState(columns)
+	state := lintkit.NewPendingRebuildState(opts.Dialect, columns)
 	for _, file := range ordered {
 		if file.Selected && file.IsUp {
 			analyzed := file.analyzed()

@@ -1523,7 +1523,8 @@ type startState struct {
 // it back, as SQL Server refuses ALTER COLUMN under a CHECK.
 func startStateOf(conn *dbschema.DatabaseConnection) func(context.Context, int64) (startState, error) {
 	generatedToo := conn.Info().Dialect == platform.Postgres
-	readColumns := conn.Info().Dialect == platform.SQLite
+	described, _ := platform.Lookup(conn.Info().Dialect)
+	readColumns := described.Lint.TrackPendingRebuildColumns
 	return func(ctx context.Context, version int64) (startState, error) {
 		schema, err := conn.Reader().ReadSchemaContext(ctx)
 		if err != nil {

@@ -133,7 +133,7 @@ func TriggersWithSemanticsAndConditions(
 		recreateAfter(desired, database, matched, created, modifiedAt, diff, semantics)
 	}
 	cov := removalCoverage(desired, semantics)
-	carryUndescribedSQLiteViewTriggers(dialect, semantics, cov, database.Triggers, diff, paired)
+	carryUndescribedViewTriggers(dialect, semantics, cov, database.Triggers, diff, paired)
 	for index, trigger := range database.Triggers {
 		if paired[index] || !cov.plansRelationPartRemoval(coverage.Trigger, trigger.Schema, trigger.Table, trigger.Name, semantics) {
 			continue

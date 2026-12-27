@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 )
 
 // Row is a single table row keyed by column name. It matches the shape returned
@@ -119,7 +120,7 @@ func ComputeWithOptions(schema, table string, keys []string, desired, live []Row
 	}
 	described, _ := platform.Lookup(options.Dialect)
 	comparison := columnComparison{
-		types: options.ColumnTypes, dialect: described.Name, dateTimeWallClock: described.ManagedData.DateTimeWallClock,
+		types: options.ColumnTypes, storage: described.ManagedData, typeAffinity: described.Comparison.TypeAffinity,
 	}
 
 	desiredByKey, err := indexByKey(keys, desired, "desired", comparison)
@@ -164,13 +165,13 @@ func ComputeWithOptions(schema, table string, keys []string, desired, live []Row
 }
 
 type columnComparison struct {
-	types             map[string]string
-	dialect           string
-	dateTimeWallClock bool
+	types        map[string]string
+	storage      descriptor.ManagedData
+	typeAffinity bool
 }
 
 func (c columnComparison) wallClockDateTime(column string) bool {
-	return c.dateTimeWallClock && wallClockDateTimeType(c.types[column])
+	return c.storage.DateTimeWallClock && wallClockDateTimeType(c.types[column])
 }
 
 func wallClockDateTimeType(declaredType string) bool {

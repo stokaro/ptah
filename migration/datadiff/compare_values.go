@@ -18,8 +18,8 @@ func (c columnComparison) typedValue(column string, value any) (string, bool) {
 		return dateTimeWallClock(value)
 	}
 	declared := strings.ToUpper(strings.TrimSpace(c.types[column]))
-	if c.dialect == "sqlite" {
-		return sqliteTypedValue(declared, value)
+	if c.typeAffinity {
+		return affinityValue(declared, value)
 	}
 	base, _, _ := strings.Cut(declared, "(")
 	base = strings.TrimSpace(base)
@@ -31,14 +31,17 @@ func (c columnComparison) typedValue(column string, value any) (string, bool) {
 			return c.booleanValue(value)
 		}
 	case "DECIMAL", "DEC", "NUMERIC", "NUMBER":
-		return decimalComparison(value, declared, c.dialect)
+		return decimalComparison(value, declared)
 	case "REAL", "DOUBLE PRECISION", "DOUBLE", "FLOAT4", "FLOAT8", "FLOAT":
+		if base == "FLOAT" && c.storage.DecimalFloat {
+			return decimalComparison(value, "")
+		}
 		return floatComparison(value, c.floatBits(declared, base))
 	case "CHAR", "CHARACTER", "NCHAR":
 		text, ok := textValue(value)
 		return strings.TrimRight(text, " "), ok
 	case "JSONB", "JSON":
-		if base == "JSONB" || c.dialect == "mysql" {
+		if base == "JSONB" || c.storage.CanonicalJSON {
 			return jsonComparison(value)
 		}
 	case "UUID":
@@ -47,7 +50,7 @@ func (c columnComparison) typedValue(column string, value any) (string, bool) {
 	return "", false
 }
 
-func sqliteTypedValue(declared string, value any) (string, bool) {
+func affinityValue(declared string, value any) (string, bool) {
 	// SQLite's STRICT tables leave ANY values as given. The column type
 	// alone cannot establish that an ANY value is coerced on write.
 	if declared == "ANY" {
@@ -93,7 +96,7 @@ func (c columnComparison) uuidValue(value any) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if c.dialect != "postgres" {
+	if !c.storage.FlexibleUUID {
 		return strings.ToLower(text), true
 	}
 	// PostgreSQL accepts braces and permits hyphens after any group of four
@@ -125,10 +128,10 @@ func (c columnComparison) temporalValue(declared, base string, value any) (strin
 		return "", false
 	}
 	switch {
-	case base == "DATE" && c.dialect != "oracle":
+	case base == "DATE" && !c.storage.DateIncludesTime:
 		return moment.Format("2006-01-02"), true
 	case base == "TIMESTAMPTZ" || strings.Contains(declared, "WITH TIME ZONE") ||
-		(base == "TIMESTAMP" && c.dateTimeWallClock):
+		(base == "TIMESTAMP" && c.storage.DateTimeWallClock):
 		return moment.UTC().Format(time.RFC3339Nano), true
 	default:
 		// A timestamp without a time zone and Oracle DATE hold a wall clock.
@@ -151,7 +154,7 @@ func (c columnComparison) booleanValue(value any) (string, bool) {
 	if !ok {
 		text, _ = numericText(value)
 	}
-	acceptsBooleanText := !c.dateTimeWallClock
+	acceptsBooleanText := !c.storage.DateTimeWallClock
 	switch strings.ToLower(strings.TrimSpace(text)) {
 	case "1":
 		return "1", true
@@ -166,7 +169,7 @@ func (c columnComparison) booleanValue(value any) (string, bool) {
 	}
 }
 
-func decimalComparison(value any, declared, dialect string) (string, bool) {
+func decimalComparison(value any, declared string) (string, bool) {
 	text, ok := textValue(value)
 	if !ok {
 		text, ok = numericText(value)
@@ -175,7 +178,7 @@ func decimalComparison(value any, declared, dialect string) (string, bool) {
 		return "", false
 	}
 	decimal, ok := decimalDigits(strings.TrimSpace(text))
-	if !ok || decimal == "0" || dialect == "" {
+	if !ok || decimal == "0" {
 		return decimal, ok
 	}
 	if scale, fixed := decimalScale(declared); fixed {
@@ -260,13 +263,13 @@ func decimalDigits(text string) (string, bool) {
 }
 
 func (c columnComparison) floatBits(declared, base string) int {
-	if base == "FLOAT4" || (base == "REAL" && !c.dateTimeWallClock) {
+	if base == "FLOAT4" || (base == "REAL" && !c.storage.DateTimeWallClock) {
 		return 32
 	}
-	if base == "FLOAT" && c.dialect != "oracle" {
+	if base == "FLOAT" {
 		parameters, hasParameters := strings.CutPrefix(declared, "FLOAT(")
 		precision, err := strconv.Atoi(strings.TrimSuffix(parameters, ")"))
-		if (!hasParameters && c.dateTimeWallClock) || (hasParameters && err == nil && precision > 0 && precision <= 24) {
+		if (!hasParameters && c.storage.DateTimeWallClock) || (hasParameters && err == nil && precision > 0 && precision <= 24) {
 			return 32
 		}
 	}
