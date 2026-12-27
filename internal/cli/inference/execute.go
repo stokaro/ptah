@@ -338,6 +338,17 @@ func buildEngine(
 	if err != nil {
 		return nil, nil, err
 	}
+	// Refuse before backfill changes phase. The worker also checks the
+	// run returned by its claim in case a pause races this read.
+	run, err := opened.store.Run(ctx, options.runID)
+	if err != nil {
+		opened.close()
+		return nil, nil, err
+	}
+	if err := run.CheckPause(); err != nil {
+		opened.close()
+		return nil, nil, err
+	}
 	provider, err := buildProvider(opened, options.timeout, options.batchSize)
 	if err != nil {
 		opened.close()

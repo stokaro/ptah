@@ -475,3 +475,12 @@ func (r Run) DescribesGeneration(identity string) error {
 		ErrGeneration, r.ID,
 		embeddigest.Short(r.GenerationIdentity), embeddigest.Short(identity))
 }
+
+// CheckPause stops a new worker before it reads any rows or contacts a provider.
+// The operator can still claim the run to resume it or change the pause reason.
+func (r Run) CheckPause() error {
+	if r.Status == StatusPaused {
+		return fmt.Errorf("run %s is paused: %s. Run ptah inference resume before starting work", r.ID, r.FailureDetail)
+	}
+	return nil
+}

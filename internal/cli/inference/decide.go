@@ -318,6 +318,9 @@ func runCutover(
 	runID string, authorization approvalOptions,
 	stabilizeFor time.Duration, accepting []string, evidence evidenceOptions,
 ) error {
+	if err := authorization.checkSigner(); err != nil {
+		return err
+	}
 	report, run, err := verify(ctx, options, runID)
 	if err != nil {
 		return err
@@ -585,6 +588,9 @@ func reachPhase(
 
 // runRetire decides and destroys.
 func runRetire(ctx context.Context, out io.Writer, options retireOptions) error {
+	if err := options.approval.checkSigner(); err != nil {
+		return err
+	}
 	if options.generation == "" {
 		return fmt.Errorf("--generation is required")
 	}

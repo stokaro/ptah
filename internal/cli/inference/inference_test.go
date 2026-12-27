@@ -215,3 +215,19 @@ policy:
 	c.Assert(os.WriteFile(path, []byte(document), 0o600), qt.IsNil)
 	return path
 }
+
+func TestSignerRequiresSignedPlan_FailurePath(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{"cutover", []string{"cutover", "--run-id", "r", "--signer", "alice"}},
+		{"retire", []string{"retire", "--generation", "g", "--approve", "123", "--approver", "bob", "--signer", "alice"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := runInference(c, tt.args...)
+			c.Assert(err, qt.ErrorMatches, ".*--signer.*--approval.*signed plan.*")
+		})
+	}
+}

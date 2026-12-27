@@ -226,3 +226,12 @@ func expandPlanDigest(plan planIdentity, digest string) string {
 func (p planIdentity) short() string {
 	return shortDigest(p.digest)
 }
+
+// A named signer is a requirement even when policy allows a typed approval.
+// An allowed-signers path alone only selects the file for signature checks.
+func (o approvalOptions) checkSigner() error {
+	if o.signer != "" && strings.TrimSpace(o.approvalFile) == "" {
+		return fmt.Errorf("--signer requires --approval with a signed plan")
+	}
+	return nil
+}
