@@ -138,7 +138,9 @@ The command exits `0` whether or not differences exist; add `--exit-code` to
 exit `1` on a non-empty diff when a script needs the answer as a status code.
 Every category counts toward that check, including one whose SQL the dialect
 cannot produce. An undecided object counts too: a comparison that could not
-look is not proof that nothing drifted.
+look proves nothing.
+Another [enum order](../../databases/postgresql/#values-in-another-order) does not
+count.
 
 ## Drift: the difference as a check
 

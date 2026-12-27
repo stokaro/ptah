@@ -150,7 +150,9 @@ func TestGenerateSchemaDiffSQL_LeavesTheOrderOfAnEnum_HappyPath(t *testing.T) {
 			desired := declaredLevel(test.declared)
 			desired.FeatureObjects = must.Must(schemaext.NewObjects(schemaext.Object{Ref: pgtype.Ref(pgtype.DomainKind, "", "d"), Value: &pgtype.DesiredDomain{BaseType: "level"}}))
 
-			got, err := comparedPlan(c, desired, current, config.DefaultCompareOptions())
+			options := config.DefaultCompareOptions()
+			options.ReorderRequest = "ASK=1"
+			got, err := comparedPlan(c, desired, current, options)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.HasLen, 1)

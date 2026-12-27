@@ -303,6 +303,11 @@ type DriftCheck struct {
 	// Findings are the differences a drifted check found, or the objects an
 	// unable check could not compare. Each names an object, never a row.
 	Findings []DriftFinding `json:"findings,omitempty"`
+	// NotPlanned is a line for each enum whose values stand in another order in
+	// the database than the applied history gives them, where nobody asked for
+	// the order. Such an order is not drift, because no plan changes it. It is
+	// absent when there is none.
+	NotPlanned []string `json:"not_planned,omitempty"`
 	// UnmatchedExclude are the exclude selectors that matched no object in the
 	// database or in the replayed history, as written, in the order the run's
 	// warning about them names them. Such a selector left nothing out of the

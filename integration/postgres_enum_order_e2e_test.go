@@ -270,8 +270,8 @@ func TestReportsNameTheOrderOfAnEnumE2E(t *testing.T) {
 		{name: "schema diff", want: "-- NOT PLANNED: enum public.st", run: func(target, _, schema string) (string, error) {
 			return runPtahNativeOutcome("schema", "diff", "--from", target, "--to", "file://"+filepath.ToSlash(schema))
 		}},
-		{name: "schema drift", want: "enum_values_modified: 1 (warning)", run: func(target, _, schema string) (string, error) {
-			return runPtahNativeOutcome("schema", "drift", "--db-url", target, "--schema-file", schema, "--severity", "destructive")
+		{name: "schema drift", want: "No schema drift found, but an enum has its values in another order.", run: func(target, _, schema string) (string, error) {
+			return runPtahNativeOutcome("schema", "drift", "--db-url", target, "--schema-file", schema)
 		}},
 		{name: "schema plan", want: "NOT PLANNED: enum public.st", run: func(target, _, schema string) (string, error) {
 			return runPtahNativeOutcome("schema", "plan", "--db-url", target, "--schema-file", schema, "--dry-run")

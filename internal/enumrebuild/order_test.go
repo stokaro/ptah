@@ -26,6 +26,7 @@ func TestRequestReorder_HappyPath(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(opts.RebuildReorderedEnums, qt.Equals, test.want)
+			c.Assert(opts.ReorderRequest, qt.Equals, "PTAH_POSTGRES_ENUM_REORDER=1")
 		})
 	}
 }
@@ -41,6 +42,7 @@ func TestRequestReorder_FailurePath(t *testing.T) {
 			err := enumrebuild.RequestReorder(&config.CompareOptions{})
 
 			c.Assert(err, qt.ErrorMatches, `invalid boolean value ".*" for PTAH_POSTGRES_ENUM_REORDER`)
+			c.Assert(enumrebuild.CheckRequest(), qt.ErrorMatches, `invalid boolean value ".*" for PTAH_POSTGRES_ENUM_REORDER`)
 		})
 	}
 }
@@ -50,7 +52,7 @@ func TestRequestReorder_FailurePath(t *testing.T) {
 // whose order somebody asked for, stays whole.
 func TestKeepOrder(t *testing.T) {
 	c := qt.New(t)
-	order := difftypes.EnumDiff{EnumName: "a", Reordered: true, HeldValues: []string{"x", "y"}, DeclaredValues: []string{"y", "x"}}
+	order := difftypes.EnumDiff{EnumName: "a", Reordered: true, ReorderRequest: "ASK=1", HeldValues: []string{"x", "y"}, DeclaredValues: []string{"y", "x"}}
 	gains := difftypes.EnumDiff{EnumName: "b", Reordered: true, ValuesAdded: []string{"z"}, HeldValues: []string{"x", "y"}, DeclaredValues: []string{"y", "z", "x"}}
 	loses := difftypes.EnumDiff{EnumName: "c", Reordered: true, ValuesRemoved: []string{"z"}}
 	asked := difftypes.EnumDiff{EnumName: "d", Reordered: true, RebuildForOrder: true}
@@ -62,8 +64,21 @@ func TestKeepOrder(t *testing.T) {
 	added.Reordered = false
 	c.Assert(got.EnumsModified, qt.DeepEquals, []difftypes.EnumDiff{added, loses, asked})
 	c.Assert(kept, qt.DeepEquals, []string{enumrebuild.OrderKept(order), enumrebuild.OrderKept(gains)})
-	c.Assert(kept[0], qt.Matches, `enum a has its values in the order \('x', 'y'\), and the schema declares \('y', 'x'\)\. .* Set PTAH_POSTGRES_ENUM_REORDER=1 to plan it`)
+	c.Assert(kept[0], qt.Matches, `enum a has its values in the order \('x', 'y'\), and the schema declares \('y', 'x'\)\. .* Set ASK=1 to plan it`)
+	c.Assert(kept[1], qt.Matches, `enum b .* and locks those tables`, qt.Commentf("a caller with no way to ask names none"))
 	c.Assert(diff.EnumsModified, qt.DeepEquals, []difftypes.EnumDiff{order, gains, loses, asked}, qt.Commentf("the input is left as it was"))
+}
+
+// TestPlans pins which diff a plan says something about: a change, or an order it
+// leaves as it is.
+func TestPlans(t *testing.T) {
+	c := qt.New(t)
+	order := &difftypes.SchemaDiff{EnumsModified: []difftypes.EnumDiff{{Reordered: true}}}
+	added := &difftypes.SchemaDiff{EnumsModified: []difftypes.EnumDiff{{ValuesAdded: []string{"x"}}}}
+
+	c.Assert(enumrebuild.Plans(order), qt.IsTrue)
+	c.Assert(enumrebuild.Plans(added), qt.IsTrue)
+	c.Assert(enumrebuild.Plans(&difftypes.SchemaDiff{}), qt.IsFalse)
 }
 
 func TestReportKept(t *testing.T) {

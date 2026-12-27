@@ -1768,6 +1768,12 @@ func (d *SchemaDiff) EffectiveIdentifierSemantics(dialect string) identifier.Sem
 // The method itself is the full set; the list above names the groups rather
 // than each individual field.
 //
+// An enum whose values only stand in another order is no change unless the
+// comparison asked for the order; see [EnumDiff.OrderAlone]. No plan changes such
+// an order, so a caller that applies until there are no changes would not end
+// otherwise. The two schemas are not equal then, and
+// [SchemaDiff.EnumsKeepingOrder] says which enums differ.
+//
 // # Example Usage
 //
 //	runtime, err := builtin.New()
@@ -1877,7 +1883,20 @@ func (d *SchemaDiff) hasTableChanges() bool {
 func (d *SchemaDiff) hasEnumChanges() bool {
 	return len(d.EnumsAdded) > 0 ||
 		len(d.EnumsRemoved) > 0 ||
-		len(d.EnumsModified) > 0
+		slices.ContainsFunc(d.EnumsModified, func(enum EnumDiff) bool { return !enum.OrderAlone() })
+}
+
+// EnumsKeepingOrder are the modified enums whose values stand in another order
+// than the declaration has and stay in it; see [EnumDiff.KeepsOrder]. A caller
+// that reports no changes names them, because the two schemas are not equal.
+func (d *SchemaDiff) EnumsKeepingOrder() []EnumDiff {
+	var kept []EnumDiff
+	for _, enum := range d.EnumsModified {
+		if enum.KeepsOrder() {
+			kept = append(kept, enum)
+		}
+	}
+	return kept
 }
 
 // hasIndexChanges returns true if there are any index-related changes
@@ -2682,6 +2701,11 @@ type EnumDiff struct {
 	// Without it a plan leaves the order as it is and says so in a comment.
 	RebuildForOrder bool `json:"-"`
 
+	// ReorderRequest is how the caller asks for RebuildForOrder, carried off the
+	// wire, which the note about an order left as it is names. Empty names no
+	// way to ask.
+	ReorderRequest string `json:"-"`
+
 	// HeldValues and DeclaredValues are all values of each side in order,
 	// carried off the wire. They say where an added value goes, and a reversal
 	// exchanges them. A diff built by hand may leave them empty: an added value
@@ -2729,6 +2753,10 @@ func (d EnumDiff) Rebuilds() bool {
 // a value.
 func (d EnumDiff) KeepsOrder() bool { return d.Reordered && !d.Rebuilds() }
 
+// OrderAlone reports whether the order [EnumDiff.KeepsOrder] is about is all that
+// differs, so that a plan has nothing to do for the enum.
+func (d EnumDiff) OrderAlone() bool { return d.KeepsOrder() && len(d.ValuesAdded) == 0 }
+
 // Reverse is the change that takes the type back, without Conversions: which
 // columns the type has then depends on what else is taken back. A type that
 // loses a value is created again in the declared order, so its reverse brings
@@ -2736,8 +2764,8 @@ func (d EnumDiff) KeepsOrder() bool { return d.Reordered && !d.Rebuilds() }
 func (d EnumDiff) Reverse() EnumDiff {
 	return EnumDiff{
 		EnumName: d.EnumName, ValuesAdded: slices.Clone(d.ValuesRemoved), ValuesRemoved: slices.Clone(d.ValuesAdded), Reordered: d.Reordered,
-		RebuildForOrder: d.RebuildForOrder || len(d.ValuesRemoved) > 0,
-		HeldValues:      slices.Clone(d.DeclaredValues), DeclaredValues: slices.Clone(d.HeldValues),
+		RebuildForOrder: d.RebuildForOrder || len(d.ValuesRemoved) > 0, ReorderRequest: d.ReorderRequest,
+		HeldValues: slices.Clone(d.DeclaredValues), DeclaredValues: slices.Clone(d.HeldValues),
 		Schema: d.Schema, Namesakes: slices.Clone(d.Namesakes), Access: d.Access, AddedValuesStay: false,
 	}
 }

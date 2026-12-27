@@ -114,9 +114,10 @@ than the schema declares, and names the enum with both orders. PostgreSQL moves
 no value of a type, so the change creates the type again and writes every table
 with a column of it again under an `ACCESS EXCLUSIVE` lock. The order may differ
 with no edit of the schema, so an unattended apply must not make that change on
-its own. Set it to `1` and the plan makes it. Native `ptah` reads the variable
-as well, because both binaries plan the change the same way. An enum that loses a
-value is created again without it. See
+its own, and no drift check fails on the order. Set it to `1` and the plan makes
+the change, and every check counts the order as a difference. Native `ptah` reads
+the variable as well, because both binaries plan the change the same way. An enum
+that loses a value is created again without it. See
 [Values in another order](../../databases/postgresql/#values-in-another-order).
 
 ## `PTAH_SQLITE_ALLOW_VIRTUAL_TABLE_DROP`

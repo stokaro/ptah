@@ -122,6 +122,11 @@ type CompareOptions struct {
 	// either way, in the declared order.
 	RebuildReorderedEnums bool
 
+	// ReorderRequest is how the caller asks for RebuildReorderedEnums, such as
+	// an environment variable. The note about an order left as it is names it.
+	// Empty names no way to ask.
+	ReorderRequest string
+
 	// DesiredGrantsComplete says the desired state was read from a server, so
 	// it holds every grant on what it describes. A grant only the database
 	// holds is then a removal, whoever holds it. A declaration says nothing

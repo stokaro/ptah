@@ -2002,13 +2002,17 @@ change, and names the enum with both orders:
 -- NOT PLANNED: enum public.severity has its values in the order ('info', 'error', 'warning'), and the schema declares ('info', 'warning', 'error'). ...
 ```
 
-The command exits as it does without the difference, and does not say that the
-schema is synced. `schema drift` rates the difference a warning. A value the enum
-gains is still added at its place.
+Every command names such an enum, and none fails because of it. The exit code of
+`schema drift`, `schema compare --exit-code`, `migrations drift`,
+`migrations baseline` and `migrations up --check-drift` says whether there is
+something to do, and an apply leaves the order alone. A value the enum gains is
+still added at its place. A plan that removes a value creates the type in the
+declared order, and its rollback brings the held order back.
 
 Set `PTAH_POSTGRES_ENUM_REORDER=1` to change the order. `ptah` and `ptah-compat`
-read it. The plan then creates the type again as described above, and it is
-refused for the same reasons.
+read it. The order is then a difference as any other: the commands above count
+it, and the plan creates the type again as described above. The plan is refused
+for the same reasons.
 
 ## Changing a materialized view
 

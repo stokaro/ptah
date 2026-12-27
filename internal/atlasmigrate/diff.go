@@ -35,7 +35,6 @@ import (
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/devlock"
 	"ptah.run/internal/devqualifier"
-	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationreplay"
@@ -941,7 +940,7 @@ func compareReplayedState(
 	}
 	compareOpts := policy.CompareOptions()
 	compareOpts.ReplayedCurrent = true
-	if err := enumrebuild.RequestReorder(compareOpts); err != nil {
+	if err := policy.RequestReorder(compareOpts); err != nil {
 		return replayedComparison{}, err
 	}
 	diff, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(

@@ -15,6 +15,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/convert/dbschematogo"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlitevirtual"
@@ -100,6 +101,10 @@ type AppliedResult struct {
 	// decide on: the target read could not describe it, or the target differs
 	// in a setting that no statement changes in place. The message says which.
 	Undecided []Mismatch `json:"undecided,omitempty"`
+	// NotPlanned is a line for each enum of the target whose values stand in
+	// another order than the history gives them, where CompareOptions do not ask
+	// for the order. Such an order is not drift, because no plan changes it.
+	NotPlanned []string `json:"not_planned,omitempty"`
 	// Diff is the change that brings the target to the schema its applied
 	// history produces, which Drift itemizes. It is nil when Drift is empty.
 	// It is not serialized: its owner changes encode only through the
@@ -236,6 +241,7 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 	if diff.HasChanges() {
 		result.Drift, result.Diff = collectMismatches(diff), diff
 	}
+	result.NotPlanned = enumrebuild.KeptOrders(diff)
 	result.Undecided = undecidedMismatches(undecided)
 	return result, nil
 }

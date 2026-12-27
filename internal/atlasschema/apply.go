@@ -845,14 +845,15 @@ func applyCompareOptions(
 	// [config.CompareOptions.PlansForConnectedServer].
 	compareOpts.PlansForConnectedServer = !opts.forLater
 	withSecretRotation(compareOpts, opts.Policy)
-	if err := enumrebuild.RequestReorder(compareOpts); err != nil {
+	if err := opts.Policy.RequestReorder(compareOpts); err != nil {
 		return nil, err
 	}
 	return compareOpts, spellGeneratedColumnsOnDev(ctx, opts.DevURL, opts.Names.DevSource(), dialect, compareOpts, desired, current)
 }
 
 // planStatements renders the statements of diff, the comparison after the diff
-// policy, into c. A diff with no change plans none.
+// policy, into c. A diff with nothing for a plan to say plans none; see
+// [enumrebuild.Plans].
 func (c *applyComputation) planStatements(
 	ctx context.Context,
 	opts ApplyOptions,
@@ -861,7 +862,7 @@ func (c *applyComputation) planStatements(
 	desired *schemamodel.Database,
 	current *catalog.Database,
 ) error {
-	if !diff.HasChanges() || opts.roundingsOnly && len(c.roundings) == 0 {
+	if !enumrebuild.Plans(diff) || opts.roundingsOnly && len(c.roundings) == 0 {
 		return nil
 	}
 	// The planner is handed the comparison as it came back, with the

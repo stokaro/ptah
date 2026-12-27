@@ -1137,9 +1137,10 @@ func routineCapabilities(caps capability.Capabilities, opts *config.CompareOptio
 }
 
 // askForEnumOrder has the plan of diff change the order of an enum's values
-// where opts ask for it; see [config.CompareOptions.RebuildReorderedEnums].
+// where opts ask for it, and name how to ask where they do not; see
+// [config.CompareOptions.RebuildReorderedEnums].
 func askForEnumOrder(diff *difftypes.SchemaDiff, opts *config.CompareOptions) {
 	for i := range diff.EnumsModified {
-		diff.EnumsModified[i].RebuildForOrder = opts.RebuildReorderedEnums
+		diff.EnumsModified[i].RebuildForOrder, diff.EnumsModified[i].ReorderRequest = opts.RebuildReorderedEnums, opts.ReorderRequest
 	}
 }

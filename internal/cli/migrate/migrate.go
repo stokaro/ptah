@@ -403,7 +403,7 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 		return err
 	}
 
-	if !diff.HasChanges() {
+	if !enumrebuild.Plans(diff) {
 		return nil
 	}
 
