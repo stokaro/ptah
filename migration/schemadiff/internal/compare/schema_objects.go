@@ -693,7 +693,7 @@ func routineTypeFacts(database *catalog.Database, schema, dialect string) mysqlr
 // comparableRoutineParameters accounts for an omitted IN mode. PostgreSQL
 // prints it before a procedure argument but omits it for a function. PL/SQL
 // places the mode after the name and allows both DEFAULT and :=.
-func comparableRoutineParameters(declared, held, dialect string) (string, string) {
+func comparableRoutineParameters(declared, held, dialect string) (normalizedDeclared, normalizedHeld string) {
 	if !comparisonOf(dialect).ArgumentModeAfterName {
 		return foldArgumentMode(declared), foldArgumentMode(held)
 	}
