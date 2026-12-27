@@ -288,6 +288,28 @@ type bootstrapShape struct {
 	counters []sequenceCounter
 }
 
+func bootstrapSource(schema *schemamodel.Database, defaultSchema, tableSchema, table string) (*schemamodel.Table, error) {
+	qualified := catalog.QualifyTableName(tableSchema, table)
+	if schema == nil {
+		return nil, fmt.Errorf("checkpoint generation failed: no shadow schema to read %s from", qualified)
+	}
+	elsewhere := false
+	for i := range schema.Tables {
+		candidate := &schema.Tables[i]
+		if candidate.Name != table {
+			continue
+		}
+		if sameSchema(candidate.Schema, tableSchema, defaultSchema) {
+			return candidate, nil
+		}
+		elsewhere = true
+	}
+	if elsewhere && tableSchema == "" {
+		return nil, fmt.Errorf("checkpoint generation failed: bootstrap table %s does not exist in the default schema, specify schema.table", qualified)
+	}
+	return nil, fmt.Errorf("checkpoint generation failed: bootstrap table %s does not exist at this version", qualified)
+}
+
 // bootstrapColumns names what is read, what identifies a row, and which
 // sequences the rows have to move.
 //
@@ -310,49 +332,20 @@ func bootstrapColumns(
 	schema *schemamodel.Database,
 	defaultSchema, tableSchema, table string,
 ) (bootstrapShape, error) {
-	qualified := table
-	if tableSchema != "" {
-		qualified = tableSchema + "." + table
+	qualified := catalog.QualifyTableName(tableSchema, table)
+	source, err := bootstrapSource(schema, defaultSchema, tableSchema, table)
+	if err != nil {
+		return bootstrapShape{}, err
 	}
-	if schema == nil {
-		return bootstrapShape{}, fmt.Errorf("checkpoint generation failed: no shadow schema to read %s from", qualified)
-	}
-	structName := ""
-	found := false
-	elsewhere := false
-	// A key the read writes as a declaration of the table, rather than as a
-	// flag on its column, names its columns here: a composite key, and a
-	// SQL Server key whose name the description keeps.
-	var tableKey []string
-	for _, candidate := range schema.Tables {
-		if candidate.Name != table {
-			continue
-		}
-		if !sameSchema(candidate.Schema, tableSchema, defaultSchema) {
-			elsewhere = true
-			continue
-		}
-		structName = candidate.StructName
-		tableKey = candidate.PrimaryKey
-		found = true
-		break
-	}
-	if !found && elsewhere && tableSchema == "" {
-		return bootstrapShape{}, fmt.Errorf("checkpoint generation failed: bootstrap table %s does not exist in the default schema, specify schema.table", qualified)
-	}
-	if !found {
-		return bootstrapShape{}, fmt.Errorf(
-			"checkpoint generation failed: bootstrap table %s does not exist at this version",
-			qualified,
-		)
-	}
+	// The table declaration carries composite keys and named SQL Server keys.
+	tableKey := source.PrimaryKey
 	described, _ := platform.Lookup(dialect)
 	var columns, keys, refused []string
 	var counters []sequenceCounter
 	// Fields carry the struct they were declared on rather than the table name,
 	// which is how a schema read back from a database links them.
 	for _, field := range schema.Fields {
-		if field.StructName != structName {
+		if field.StructName != source.StructName {
 			continue
 		}
 		if field.GeneratedExpression != "" {

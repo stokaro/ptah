@@ -109,23 +109,11 @@ func planGeneratedMigrationSpecs(
 	if len(upNodes) == 0 {
 		return nil, nil, nil
 	}
-	requiresNoTransaction := bidirectional.Forward.RequiresNoTransaction
-	if !requiresNoTransaction {
-		spec, assessments, err := buildGeneratedMigrationSpec(ctx, runtime, generatedMigrationSpecOptions{
-			Plan:                 bidirectional,
-			Qualifier:            qualifier,
-			Version:              version,
-			Name:                 migrationName,
-			AllowValueRounding:   policy.AllowValueRounding,
-			ValueRoundingRequest: policy.ValueRoundingRequest,
-		})
-		if err != nil || spec.UpSQL == "" {
-			return nil, assessments, err
-		}
-		return withSkipComments([]generatedMigrationSpec{spec}, skipped), assessments, nil
+	// Only a mix of transactional and autocommit statements needs a split.
+	var nodeGroups splitMigrationNodes
+	if bidirectional.Forward.RequiresNoTransaction {
+		nodeGroups = splitNoTransactionNodes(info.Dialect, upNodes)
 	}
-
-	nodeGroups := splitNoTransactionNodes(info.Dialect, upNodes)
 	if len(nodeGroups.transactional) == 0 {
 		spec, assessments, err := buildGeneratedMigrationSpec(ctx, runtime, generatedMigrationSpecOptions{
 			Plan:                 bidirectional,
@@ -207,14 +195,23 @@ func planGeneratedMigrationSpecs(
 		allAssessments = append(allAssessments, assessments...)
 		version++
 	}
-	if len(notes) > 0 {
-		if len(specs) == 0 {
-			return nil, nil, &NotesOnlyError{Notes: notes}
-		}
-		// Keep the notes with the first executable group, after its directives.
-		specs[0].UpSQL += "\n" + strings.Join(notes, "\n") + "\n"
+	if err := attachPlannerNotes(specs, notes); err != nil {
+		return nil, nil, err
 	}
 	return withSkipComments(specs, skipped), allAssessments, nil
+}
+
+// Keep the notes with the first executable group, after its directives.
+// Without a file to carry them, return the notes directly to the caller.
+func attachPlannerNotes(specs []generatedMigrationSpec, notes []string) error {
+	if len(notes) == 0 {
+		return nil
+	}
+	if len(specs) == 0 {
+		return &NotesOnlyError{Notes: notes}
+	}
+	specs[0].UpSQL += "\n" + strings.Join(notes, "\n") + "\n"
+	return nil
 }
 
 func bidirectionalPlanPolicy(policy DiffPolicy) BidirectionalPlanPolicy {
