@@ -96,7 +96,7 @@ CREATE TABLE users (
 );
 ```
 
-The comparison shows the change the database is missing:
+The comparison shows the missing change:
 
 ```text
 === SCHEMA COMPARISON ===
@@ -116,8 +116,8 @@ names those categories.
 A change that an apply would refuse stands under `Not planned`, with what stops
 it. `ptah schema diff` writes it as a `-- NOT PLANNED:` comment.
 
-Under `tables_modified` the report gives the old and new value of each changed
-column, such as `users.age: type: int8 -> int4`.
+`tables_modified` gives the old and new value of each changed column, such as
+`users.age: type: int8 -> int4`.
 
 A declared object the database read could not look at is named too. When the
 account may not read a catalog, the comparison cannot tell whether a declared
