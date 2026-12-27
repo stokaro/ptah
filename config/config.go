@@ -532,9 +532,9 @@ func DefaultCompareOptions() *CompareOptions {
 //
 //	opts := config.WithIgnoredExtensions("plpgsql", "adminpack", "pg_stat_statements")
 func WithIgnoredExtensions(extensions ...string) *CompareOptions {
-	return &CompareOptions{
-		IgnoredExtensions: append([]string{}, extensions...),
-	}
+	ignored := make([]string, len(extensions))
+	copy(ignored, extensions)
+	return &CompareOptions{IgnoredExtensions: ignored}
 }
 
 // WithAdditionalIgnoredExtensions returns a new CompareOptions that includes the default

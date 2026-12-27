@@ -168,7 +168,7 @@ func TestIgnoredExtension_LiteralOptions(t *testing.T) {
 		{"unset", &config.CompareOptions{}, nil},
 		{"dialect", &config.CompareOptions{Dialect: "postgres"}, nil},
 		{"skip table drops", &config.CompareOptions{SkipTableDrops: true}, nil},
-		{"empty list", &config.CompareOptions{IgnoredExtensions: []string{}}, []string{"plpgsql"}},
+		{"empty list", &config.CompareOptions{IgnoredExtensions: make([]string, 0)}, []string{"plpgsql"}},
 		{"manage all", config.WithIgnoredExtensions(), []string{"plpgsql"}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
