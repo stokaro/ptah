@@ -6,8 +6,6 @@ import (
 	"fmt"
 
 	"ptah.run/catalog"
-	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/internal/readscope"
 )
 
@@ -69,14 +67,15 @@ const executeAsOwner = -2
 // leaves the clause out, and the next change of its body creates one that runs
 // as the caller; a disabled one is described as a trigger that fires. The SQL
 // parser refuses the same options in a schema file. A trigger the run's
-// selectors leave out ([readscope.Keeps]) stops nothing, and neither does any
-// trigger of a read that only reports ([readscope.Report]).
+// selectors leave out, alone or with its table ([readscope.Settle]), stops
+// nothing. A read that only reports ([readscope.Report]) names each trigger and
+// refuses none.
 //
 // A trigger whose definition the connection may not see is no refusal, since it
 // says nothing about what the trigger states. It is read without a body, and
 // named among the objects Ptah does not model.
 func (r *Reader) refuseTriggerOptions(ctx context.Context, schema *catalog.Database) error {
-	if !readscope.Needs(ctx, readscope.Triggers) || readscope.IsReport(ctx) {
+	if !readscope.Needs(ctx, readscope.Triggers) {
 		return nil
 	}
 	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(triggerOptionsQuery), r.schemaArgs()...)
@@ -85,8 +84,7 @@ func (r *Reader) refuseTriggerOptions(ctx context.Context, schema *catalog.Datab
 	}
 	defer rows.Close()
 
-	scope := readscope.Read{Dialect: platform.SQLServer, Current: r.schema, DevNamesMatch: true}
-	var refusals []error
+	var partials []readscope.Partial
 	for rows.Next() {
 		var options triggerOptions
 		if err := rows.Scan(&options.schema, &options.table, &options.name, &options.disabled, &options.notForReplication,
@@ -100,19 +98,27 @@ func (r *Reader) refuseTriggerOptions(ctx context.Context, schema *catalog.Datab
 			})
 			continue
 		}
-		scope.Objects = append(scope.Objects, readscope.Object{
-			Kind: readscope.Triggers, Schema: options.schema, Table: options.table, Name: options.name,
+		partials = append(partials, readscope.Partial{
+			Object:  readscope.Object{Kind: readscope.Triggers, Schema: options.schema, Table: options.table, Name: options.name},
+			Subject: fmt.Sprintf("trigger %q on table %q", options.schema+"."+options.name, options.schema+"."+options.table),
+			States:  options.refusal(),
+			// A selector counts a trigger's parts from its table, and is refused
+			// with a schema in front.
+			Selectors: []string{options.table + "." + options.name},
 		})
-		refusals = append(refusals, fmt.Errorf("%w: trigger %q on table %q %s; leave the trigger out of the run with --exclude",
-			ptaherr.ErrUnsupportedFeature, options.schema+"."+options.name, options.schema+"."+options.table, options.refusal()))
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("sqlserver: read trigger options: %w", err)
 	}
-	for position, kept := range readscope.Keeps(ctx, scope) {
-		if kept {
-			return refusals[position]
-		}
+	noted, err := readscope.Settle(ctx, r.selectable(schema), partials)
+	if err != nil {
+		return err
+	}
+	for _, partial := range noted {
+		schema.UnmodeledObjects = append(schema.UnmodeledObjects, catalog.UnmodeledObject{
+			Kind: "trigger option", Schema: r.outputSchema(partial.Object.Schema), Name: partial.Object.Table + "." + partial.Object.Name,
+			Table: partial.Object.Table, Reason: "the trigger " + partial.States,
+		})
 	}
 	return nil
 }

@@ -7,8 +7,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ptaherr"
+	"ptah.run/engine/builtin"
+	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/dbschema/mssql"
 	"ptah.run/internal/readscope"
@@ -100,4 +104,98 @@ func TestReader_NamesATriggerWhoseBodyItMayNotRead(t *testing.T) {
 	c.Assert(live.UnmodeledObjects, qt.HasLen, 1)
 	c.Assert(live.UnmodeledObjects[0].Kind, qt.Equals, "trigger body")
 	c.Assert(live.UnmodeledObjects[0].Name, qt.Equals, "t.tr")
+}
+
+// answeringATriggerBesideTables is [answeringTrigger] on a server that lists the
+// tables t and other, with a disabled trigger tr on t.
+func answeringATriggerBesideTables(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	if strings.Contains(query, "COALESCE(ep.value, '')") && strings.Contains(query, "FROM sys.tables AS t") && !strings.Contains(query, "sys.columns") {
+		return dbtest.QueryResult{Columns: []string{"schema_name", "name", "comment"},
+			Rows: [][]driver.Value{{"dbo", "other", ""}, {"dbo", "t", ""}}}, nil
+	}
+	return answeringTrigger(true, false, int64(0), int64(0), nil, nil)(query, args)
+}
+
+// TestReader_LeavesATriggerOutWithItsTable reads under the selectors of a run.
+// One that leaves the table out leaves the trigger out with it, and so does one
+// that keeps another table alone.
+func TestReader_LeavesATriggerOutWithItsTable(t *testing.T) {
+	selections := must.Must(builtin.New()).Selections()
+	for _, test := range []struct {
+		name             string
+		exclude, include []string
+	}{
+		{name: "the table", exclude: []string{"t"}},
+		{name: "the table with its schema", exclude: []string{"dbo.t"}},
+		{name: "the trigger", exclude: []string{"t.tr"}},
+		{name: "another table kept", include: []string{"other"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := dbtest.Open(t, answeringATriggerBesideTables)
+
+			_, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchemaContext(atlasfilter.ReadScope(t.Context(), selections, test.exclude, test.include))
+
+			c.Assert(err, qt.IsNil)
+		})
+	}
+}
+
+// TestReader_KeepsATriggerASelectorDoesNotName_FailurePath still refuses the
+// trigger where the selectors leave out something else.
+func TestReader_KeepsATriggerASelectorDoesNotName_FailurePath(t *testing.T) {
+	for _, exclude := range []string{"other", "t.another"} {
+		t.Run(exclude, func(t *testing.T) {
+			c := qt.New(t)
+			db := dbtest.Open(t, answeringATriggerBesideTables)
+			ctx := atlasfilter.ReadScope(t.Context(), must.Must(builtin.New()).Selections(), []string{exclude}, nil)
+
+			_, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchemaContext(ctx)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+		})
+	}
+}
+
+// TestReader_SaysHowToLeaveATriggerOut ends the refusal with what the run's
+// command offers: its flag, the project file it reads, or nothing.
+func TestReader_SaysHowToLeaveATriggerOut(t *testing.T) {
+	const refusal = `.*trigger "dbo\.tr" on table "dbo\.t" is disabled, and Ptah does not write the status of a trigger on SQL Server`
+	for _, test := range []struct {
+		name, advice string
+		mark         func(context.Context) context.Context
+	}{
+		{name: "a flag", advice: `; leave it out of the run with --exclude 't\.tr'`, mark: readscope.LeaveOutWithFlag},
+		{name: "a project file", advice: `; leave it out of the run: add "t\.tr" to exclude in atlas\.hcl`,
+			mark: func(ctx context.Context) context.Context { return readscope.LeaveOutWithSetting(ctx, "atlas.hcl") }},
+		{name: "no way", mark: func(ctx context.Context) context.Context { return ctx }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := dbtest.Open(t, answeringTrigger(true, false, int64(0), int64(0), nil, nil))
+
+			_, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchemaContext(test.mark(t.Context()))
+
+			c.Assert(err, qt.ErrorMatches, refusal+test.advice)
+		})
+	}
+}
+
+// TestReader_NamesATriggerInAReport goes on in a read that only reports, and
+// names what the trigger states, so that a verification says what it did not
+// compare.
+func TestReader_NamesATriggerInAReport(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, answeringTrigger(true, false, int64(0), int64(0), nil, nil))
+	ctx, noted := readscope.Noting(t.Context())
+
+	live, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchemaContext(ctx)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(live.UnmodeledObjects, qt.DeepEquals, []catalog.UnmodeledObject{{
+		Kind: "trigger option", Name: "t.tr", Table: "t",
+		Reason: "the trigger is disabled, and Ptah does not write the status of a trigger on SQL Server",
+	}})
+	c.Assert(noted.Partials(), qt.HasLen, 1)
+	c.Assert(noted.Partials()[0].Object, qt.Equals, readscope.Object{Kind: readscope.Triggers, Schema: "dbo", Table: "t", Name: "tr"})
 }

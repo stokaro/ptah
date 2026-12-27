@@ -34,10 +34,10 @@ func answeringMarked(mark string, columns []string, rows ...[]driver.Value) dbte
 // indexes, a columnstore index has no key column, and a plan drops it.
 func TestReader_NamesAnIndexOfAnotherKind(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, answeringMarked("i.type NOT IN", []string{"schema_name", "table_name", "name", "type_desc"},
+	db := dbtest.Open(t, answeringMarked("i.name, i.type_desc", []string{"schema_name", "table_name", "name", "type_desc"},
 		[]driver.Value{"dbo", "t", "ix_cs", "NONCLUSTERED COLUMNSTORE"},
 		[]driver.Value{"sales", "t", "ix_g", "SPATIAL"}))
-	const reason = "Ptah does not model an index of this kind, so no plan changes it and SQL written from this read leaves it out"
+	const reason = "Ptah does not model an index of this kind, so SQL written from this read leaves it out, and only a drop of its table removes it"
 
 	live, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchema()
 
@@ -60,17 +60,19 @@ func TestReader_RefusesASystemVersionedTable_FailurePath(t *testing.T) {
 		row     []driver.Value
 		wantErr string
 	}{
-		{name: "the table", row: []driver.Value{"dbo", "price", int64(2), nil, nil},
-			wantErr: `.*table "dbo\.price" is system-versioned \(SYSTEM_VERSIONING = ON\), which Ptah does not model; .*--exclude`},
+		{name: "the table", row: []driver.Value{"dbo", "price", int64(2), "dbo", "price_history"},
+			wantErr: `.*table "dbo\.price" is system-versioned \(SYSTEM_VERSIONING = ON\), which Ptah does not model; ` +
+				`leave it out of the run with --exclude 'dbo\.price' --exclude 'dbo\.price_history'`},
 		{name: "its history", row: []driver.Value{"hist", "price_log", int64(1), "dbo", "price"},
-			wantErr: `.*table "hist\.price_log" holds the history of the system-versioned table "dbo\.price", which Ptah does not model; .*--exclude`},
+			wantErr: `.*table "hist\.price_log" holds the history of the system-versioned table "dbo\.price", which Ptah does not model; ` +
+				`leave it out of the run with --exclude 'hist\.price_log' --exclude 'dbo\.price'`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, answeringMarked("t.temporal_type", temporalColumns, test.row))
 
-			live, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchema()
+			live, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchemaContext(readscope.LeaveOutWithFlag(t.Context()))
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
@@ -172,4 +174,35 @@ func TestWriter_ListsObjectsWhereTablesHaveNoLedgerType(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(objects, qt.HasLen, 0)
+}
+
+// TestReader_RefusesASnapshotWithoutAnIndex_FailurePath refuses the snapshot a
+// checkpoint is made of where a table has a columnstore index. The checkpoint
+// replaces the migration that creates the index, and nothing would create it. An
+// XML index is named and stops nothing.
+func TestReader_RefusesASnapshotWithoutAnIndex_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, answeringMarked("i.name, i.type_desc", []string{"schema_name", "table_name", "name", "type_desc"},
+		[]driver.Value{"dbo", "t", "ix_x", "XML"}, []driver.Value{"dbo", "t", "ix_cs", "NONCLUSTERED COLUMNSTORE"}))
+	ctx := readscope.LeaveOutWithFlag(readscope.Snapshot(t.Context()))
+
+	live, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchemaContext(ctx)
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, `.*nonclustered columnstore index "dbo\.t\.ix_cs" cannot be written, `+
+		`and what is written from this read would lack it; leave it out of the run with --exclude 'dbo\.t'`)
+	c.Assert(live, qt.IsNil)
+}
+
+// TestReader_SnapshotsBesideAnXMLIndex_HappyPath goes on beside an index whose
+// loss the reader names in a warning.
+func TestReader_SnapshotsBesideAnXMLIndex_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, answeringMarked("i.name, i.type_desc", []string{"schema_name", "table_name", "name", "type_desc"},
+		[]driver.Value{"dbo", "t", "ix_x", "XML"}))
+
+	live, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchemaContext(readscope.Snapshot(t.Context()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(live.UnmodeledObjects, qt.HasLen, 1)
 }

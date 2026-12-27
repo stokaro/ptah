@@ -521,7 +521,8 @@ func (r *Reader) readDatabase(
 	if err != nil {
 		return nil, fmt.Errorf("failed to read tables: %w", err)
 	}
-	if err := refuseSystemVersionedTables(ctx, account.dialect(), dbName, current, tables); err != nil {
+	versioned, err := settleSystemVersionedTables(ctx, account.dialect(), dbName, current, tables)
+	if err != nil {
 		return nil, err
 	}
 	schema.Tables = localColumnDefaults(tables, account.dialect(), current)
@@ -594,10 +595,11 @@ func (r *Reader) readDatabase(
 		return nil, err
 	}
 
-	schema.UnmodeledObjects, err = r.readEvents(ctx, account, dbName)
+	events, err := r.readEvents(ctx, account, dbName)
 	if err != nil {
 		return nil, err
 	}
+	schema.UnmodeledObjects = slices.Concat(versioned, events)
 	partitioned, err := r.readPartitions(ctx, account.dialect(), dbName, current, schema)
 	if err != nil {
 		return nil, err

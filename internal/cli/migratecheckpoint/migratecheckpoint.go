@@ -17,6 +17,7 @@ import (
 
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasurl"
+	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/editor"
@@ -65,6 +66,7 @@ type options struct {
 	migrationLockTimeout string
 	dataTables           []string
 	migrationsEngine     string
+	exclude              []string
 }
 
 // NewMigrateCheckpointCommand returns the `checkpoint` command.
@@ -111,6 +113,11 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.editor, editorFlag, "", "Editor command used with --edit (defaults to $VISUAL, then $EDITOR)")
 	flags.StringVar(&opts.migrationLockTimeout, migrationLockTimeoutFlag, "", "Maximum time to wait for the shadow database's migration advisory lock during the replay (for example 10s). Empty waits indefinitely.")
 	flags.StringArrayVar(&opts.dataTables, dataTableFlag, nil, "Reference table whose rows the checkpoint carries, as table or schema.table (repeatable); the rows are read at the checkpoint's own version")
+	flags.StringArrayVar(&opts.exclude, dbcli.ExcludeFlagName, nil, "Schema objects to exclude from the checkpoint (Atlas-style selectors)")
+	// Explicit-only. PTAH_EXCLUDE keeps objects out of a plan, and a checkpoint
+	// that leaves one out replaces the migrations that create it: every database
+	// built from the checkpoint lacks it.
+	_ = cmdflags.DisableEnvBinding(flags, dbcli.ExcludeFlagName)
 	dbcli.RegisterSchemasFlag(flags, &opts.schemas)
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	dbcli.RegisterShadowMigrationsEngineFlag(flags, &opts.migrationsEngine)
@@ -240,6 +247,7 @@ func migrateCheckpointCommand(cmd *cobra.Command, _ []string, opts *options) err
 		Trust:                dbcli.ShadowReplayTrust(cmd.Context()),
 		Diagnostics:          cmd.ErrOrStderr(),
 		MigrationsEngine:     opts.migrationsEngine,
+		Exclude:              opts.exclude,
 	})
 	if err != nil {
 		return err

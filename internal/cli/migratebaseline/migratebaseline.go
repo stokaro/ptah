@@ -375,6 +375,7 @@ func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
 			Trust:             opts.trust,
 			MigrationsEngine:  opts.migrationsEngine,
 			CompareOptions:    compareOpts,
+			Diagnostics:       opts.diagnostics,
 			OnNotPlanned:      func(kept []string) { enumrebuild.ReportKept(opts.diagnostics, kept) },
 		})
 		handler.kind = "shadow"

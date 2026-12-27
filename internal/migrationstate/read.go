@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/tablelookup"
+	"ptah.run/internal/unmodelednote"
 )
 
 // Request is what narrows the two states [Read] returns. The zero value reads
@@ -148,6 +149,7 @@ func Read(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schem
 		return States{}, fmt.Errorf("apply exclude selectors to the database schema: %w", atlasfilter.NameSource(err, request.ExcludeSources))
 	}
 	atlasfilter.ReportUnmatched(request.Diagnostics, request.ExcludeSources, desiredReport, currentReport)
+	unmodelednote.Report(ctx, request.Diagnostics, "the database", current)
 	current, err = history.Observed(current, historyTables)
 	if err != nil {
 		return States{}, fmt.Errorf("leave out the migration history tables: %w", err)

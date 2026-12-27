@@ -15,7 +15,7 @@ import (
 // systemVersionedRefusal is the refusal a read of a database holding the
 // system-versioned table sv gives, after the database name.
 const systemVersionedRefusal = `.sv" is system-versioned (WITH SYSTEM VERSIONING), which Ptah does not model; ` +
-	"leave the table out of the run with --exclude"
+	"leave it out of the run with --exclude 'sv'"
 
 // systemVersionedDatabase holds the system-versioned table sv, whose one row
 // was updated once so its history holds two versions, beside the ordinary
