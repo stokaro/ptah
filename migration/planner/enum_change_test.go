@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/config"
+	"ptah.run/core/ast"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
@@ -463,4 +464,39 @@ func TestGenerateSchemaDiffSQL_RebuildsAnEnumADroppedDomainUses_HappyPath(t *tes
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.Contains, renameLevel)
 	c.Assert(got[len(got)-1], qt.Equals, dropLevel)
+}
+
+// TestGenerateSchemaDiffAST_AColumnOfATypeCreatedAgain pins that the operation
+// says the column keeps its type, however the server and the schema spell it. The
+// rating of a plan reads the statement that writes the table again from that.
+func TestGenerateSchemaDiffAST_AColumnOfATypeCreatedAgain(t *testing.T) {
+	tests := []struct {
+		name   string
+		column catalog.Column
+		field  string
+	}{
+		{name: "the type", column: catalog.Column{DataType: "USER-DEFINED", UDTName: "level"}, field: "level"},
+		{name: "an array", column: catalog.Column{DataType: "ARRAY", UDTName: "_level", ColumnType: "level[]"}, field: "public.level[]"},
+		{name: "an array of two dimensions", column: catalog.Column{DataType: "ARRAY", UDTName: "_level", ColumnType: "level[]"}, field: "public.level[][]"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			runtime := must.Must(builtin.New())
+			test.column.Name, test.column.IsNullable, test.column.OrdinalPosition = "l", "YES", 1
+			current := &catalog.Database{Tables: []catalog.Table{{Name: "t", Type: "TABLE", Columns: []catalog.Column{test.column}}},
+				Enums: []catalog.Enum{{Name: "level", Values: []string{"a", "b", "c"}}}}
+			desired := declaredLevel([]string{"a", "b"})
+			desired.Fields = []schemamodel.Field{{StructName: "T", Name: "l", Type: test.field, Nullable: true}}
+			diff := must.Must(schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, runtime))
+
+			nodes, err := planner.GenerateSchemaDiffAST(c.Context(), runtime, diff, platform.Postgres)
+
+			c.Assert(err, qt.IsNil)
+			at := slices.IndexFunc(nodes, func(node ast.Node) bool { _, ok := node.(*ast.AlterTableNode); return ok })
+			modify := nodes[at].(*ast.AlterTableNode).Operations[0].(*ast.ModifyColumnOperation)
+			c.Assert(modify.Changed, qt.Equals, ast.ColumnProperties{Type: true})
+			c.Assert(modify.PreviousType, qt.Equals, modify.Column.Type)
+		})
+	}
 }

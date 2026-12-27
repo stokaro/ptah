@@ -895,6 +895,11 @@ func (p *Planner) addForeignKeyConstraintsForNewColumns(
 // seeded counts the columns the plan seeds each sequence from; see
 // [seededSequences].
 //
+// createdAgain names the columns whose type the plan creates again; see
+// [convertedColumns]. Such a column keeps its type by name, however the server
+// and the declaration spell it: an array the server lists as st[] is declared
+// as public.st[].
+//
 // The columns' comment transitions are returned apart from the statements; see
 // [Planner.addAndModifyTableColumns].
 func (p *Planner) modifyExistingTableColumns(
@@ -903,6 +908,7 @@ func (p *Planner) modifyExistingTableColumns(
 	vocabulary difftypes.UserTypeVocabulary,
 	removedSequences []schemamodel.Sequence,
 	seeded sequenceSeeds,
+	createdAgain []string,
 ) (_, comments []ast.Node) {
 	columns := len(result)
 	var narrowed, widened []ast.Node
@@ -969,11 +975,15 @@ func (p *Planner) modifyExistingTableColumns(
 		if changed.Any() {
 			columnNode, _ := columnNodeFor(colDiff, vocabulary)
 			columnNode.EnumType = columnNode.EnumType || domainOverEnum(colDiff.Desired.Type, vocabulary)
+			previousType := columnchange.PreviousType(colDiff)
+			if slices.Contains(createdAgain, colDiff.ColumnName) {
+				previousType = columnNode.Type
+			}
 			result = append(result, &ast.AlterTableNode{
 				Name: tableDiff.TableName,
 				Operations: []ast.AlterOperation{&ast.ModifyColumnOperation{
 					Column:                columnNode,
-					PreviousType:          columnchange.PreviousType(colDiff),
+					PreviousType:          previousType,
 					TypeNarrows:           colDiff.TypeNarrows,
 					TypeNarrowingKnown:    colDiff.PreviousType != "",
 					PreviousNullable:      previousColumnNullable(colDiff.Changes["nullable"]),
@@ -1538,7 +1548,7 @@ func (p *Planner) addAndModifyTableColumns(result []ast.Node, diff *difftypes.Sc
 			result, added = p.addNewTableColumns(result, tableDiff, diff.DeclaredTables, diff.DeclaredUserTypes, semantics)
 
 			// Modify existing columns
-			result, modified = p.modifyExistingTableColumns(result, tableDiff, diff.DeclaredUserTypes, diff.SequencesRemoved, seeds)
+			result, modified = p.modifyExistingTableColumns(result, tableDiff, diff.DeclaredUserTypes, diff.SequencesRemoved, seeds, convertedColumns(diff, tableDiff, semantics))
 
 			// The column comments follow all of the table's column statements,
 			// the columns the table holds first, as the community binary writes

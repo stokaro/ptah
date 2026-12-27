@@ -301,14 +301,16 @@ func TestReportsNameTheOrderOfAnEnumE2E(t *testing.T) {
 // person approves: each converted table is named with what the statement does.
 func TestSchemaApplyRatesTheTablesAnEnumRebuildWritesAgainE2E(t *testing.T) {
 	c := qt.New(t)
-	target := databaseBuiltFrom(c, heldEnum+"CREATE TABLE t (id int PRIMARY KEY, s st); CREATE TABLE u (id int PRIMARY KEY, s st DEFAULT 'a');")
-	schema := writeSchemaSQL(c, declaredEnum+"CREATE TABLE t (id int PRIMARY KEY, s st); CREATE TABLE u (id int PRIMARY KEY, s st DEFAULT 'a');")
+	const tables = "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE TABLE u (id int PRIMARY KEY, s st DEFAULT 'a'); " +
+		"CREATE TABLE v (id int PRIMARY KEY, s st[] NOT NULL DEFAULT '{}'); CREATE TABLE w (id int PRIMARY KEY, s st[][]);"
+	target := databaseBuiltFrom(c, heldEnum+tables)
+	schema := writeSchemaSQL(c, declaredEnum+tables)
 
 	out, err := runPtahNativeOutcome("schema", "apply", "--db-url", target, "--schema-file", schema)
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(out, qt.Contains, "Plan rating: destructive")
-	for _, table := range []string{"t", "u"} {
+	for _, table := range []string{"t", "u", "v", "w"} {
 		c.Assert(out, qt.Contains, "warning: the type is created again, so the statement writes every row of the table again and holds an ACCESS EXCLUSIVE lock\n"+
 			`  ALTER TABLE "public"."`+table+`" ALTER COLUMN "s" TYPE`)
 	}
