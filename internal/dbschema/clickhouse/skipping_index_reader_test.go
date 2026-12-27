@@ -86,7 +86,7 @@ func TestSkippingIndexReaderLeavesAutomaticMinmaxIndexesToTableSettings(t *testi
 
 func automaticMinmaxCatalog(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
 	switch {
-	case strings.Contains(query, "engine LIKE '%MergeTree'"):
+	case strings.Contains(query, "engine_full, partition_key"):
 		return settingsReaderQuery("MergeTree ORDER BY id SETTINGS add_minmax_index_for_numeric_columns = 1")(query, args)
 	case strings.Contains(query, "FROM system.data_skipping_indices"):
 		result, err := parameterizedIndexQuery("minmax", 1)(query, args)

@@ -1145,7 +1145,7 @@ func declaredBodyEqual(generatedBody, databaseBody, dialect, databaseSchema stri
 	}
 	cast := castSessionOf(dialect, bodies.session)
 	generated := withoutComments(generatedBody, dialect)
-	databaseBody = withoutServerNames(databaseBody, generated, dialect)
+	databaseBody = withoutServerNames(withoutComments(databaseBody, dialect), generated, dialect)
 	local := normalizeSQLBody(localViewBody(generated, dialect, databaseSchema), dialect, cast)
 	held := normalizeSQLBody(localViewBody(databaseBody, dialect, databaseSchema), dialect, cast)
 	if normalizedBodiesEqual(local, held, dialect, databaseSchema) {
