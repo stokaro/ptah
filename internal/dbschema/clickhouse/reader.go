@@ -835,33 +835,13 @@ func (r *Reader) readMaterializedViews(ctx context.Context, dbName string, table
 func localDependencies(dependencies []string, database string) []string {
 	local := make([]string, 0, len(dependencies))
 	for _, dependency := range dependencies {
-		qualifier, name, found := cutQualifier(dependency)
+		qualifier, name, found := chrefresh.SplitDependency(dependency)
 		if decoded, ok := chcolumn.UnquoteIdentifier(qualifier); found && ok && decoded == database {
 			dependency = name
 		}
 		local = append(local, dependency)
 	}
 	return local
-}
-
-// cutQualifier splits a written name at its first dot outside backquotes and
-// double quotes. Inside a quoted part a backslash escapes the next character,
-// as the server writes `a\`b`.
-func cutQualifier(written string) (qualifier, name string, found bool) {
-	var quote byte
-	for i := 0; i < len(written); i++ {
-		switch c := written[i]; {
-		case quote != 0 && c == '\\':
-			i++
-		case quote != 0 && c == quote:
-			quote = 0
-		case quote == 0 && (c == '`' || c == '"'):
-			quote = c
-		case quote == 0 && c == '.':
-			return written[:i], written[i+1:], true
-		}
-	}
-	return "", written, false
 }
 
 // readMaterializedViewRows lists the materialized views of dbName with the

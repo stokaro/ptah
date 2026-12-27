@@ -2777,6 +2777,13 @@ before adopting them:
   supported` and 26.9 answers `Changing APPEND or INCREMENTAL is not supported`.
   That drop empties the view, and the plan reports it as destructive.
 
+  A dependency declared without a database stays that way in the statement from
+  26.11, so a migration applies to a database of any name. An older server
+  stores the name as `MODIFY REFRESH` writes it and matches it to no view, and
+  the changed view then waits for good. For such a server the statement names
+  the database it was planned against, and a comment above it says so. Change
+  the name when you run that migration on a database with another name.
+
   `OFFSET`, `RANDOMIZE FOR`, `DEPENDS ON` and `APPEND` are carried too, each
   at most once and in that order, as the server takes them. `OFFSET` belongs to
   `EVERY` alone, and an interval mixing calendar units with clock ones is

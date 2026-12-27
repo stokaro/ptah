@@ -66,12 +66,12 @@ func TestStoredQuotedNot_PresetValues(t *testing.T) {
 	}
 }
 
-// TestClickHouse2611_DiffersFromClickHouse2510InOneKey pins the step: the
+// TestClickHouse2611_DiffersFromClickHouse2510InTwoKeys pins the step: the
 // 26.11 preset is the 25.10 preset with a quoted not kept in a stored
-// expression, and nothing else.
-func TestClickHouse2611_DiffersFromClickHouse2510InOneKey(t *testing.T) {
+// expression and the dependency of a MODIFY REFRESH resolved, and nothing else.
+func TestClickHouse2611_DiffersFromClickHouse2510InTwoKeys(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(capability.ClickHouse2611(), qt.DeepEquals,
-		capability.ClickHouse2510().With(capability.StoredQuotedNot, true))
+		capability.ClickHouse2510().With(capability.StoredQuotedNot, true).With(capability.RefreshDependencyDatabase, true))
 	c.Assert(capability.ClickHouse2510().Has(capability.StoredQuotedNot), qt.IsFalse)
 }
