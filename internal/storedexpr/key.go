@@ -112,6 +112,9 @@ func CompareKey(declared, held Key, dialect string) Verdict {
 		}
 		return Different
 	}
+	if constant(declared.Column, dialect) {
+		return Compare(declared.Column, held.Expression, dialect)
+	}
 	return compareColumn(sqlident.StoredName(dialect, declared.Column), words(held.Expression, dialect))
 }
 
@@ -140,6 +143,14 @@ func (k Key) text(dialect string) string {
 	default:
 		return sqlident.Quote(dialect, sqlident.UnquoteDoubleQuoted(k.Column))
 	}
+}
+
+// constant reports a name that is a constant where a key takes one, as in
+// `(b, 1)`, the usual way to index the rows where b is NULL. A source that
+// reads a list of names gives it as a name.
+func constant(name, dialect string) bool {
+	read := words(name, dialect)
+	return len(read) == 1 && (read[0].kind == number || read[0].keyword("NULL"))
 }
 
 // wraps reports an expression that only passes column to functions, each of

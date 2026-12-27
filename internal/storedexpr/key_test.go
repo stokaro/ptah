@@ -32,13 +32,19 @@ func TestCompareKeys(t *testing.T) {
 		{name: "the expression of a virtual column", declared: schemamodel.IndexPart{Expr: "price * qty"}, held: catalog.IndexPart{Name: "TOTAL", StoredExpr: `"PRICE"*"QTY"`}, want: same},
 		{name: "a virtual column", declared: schemamodel.IndexPart{Name: "total"}, held: catalog.IndexPart{Name: "TOTAL", StoredExpr: `"PRICE"*"QTY"`}, want: same},
 		{name: "another expression than the virtual column's", declared: schemamodel.IndexPart{Expr: "price + qty"}, held: catalog.IndexPart{Name: "TOTAL", StoredExpr: `"PRICE"*"QTY"`}, want: different},
+		{name: "a number", declared: schemamodel.IndexPart{Name: "1"}, held: catalog.IndexPart{Expr: "1"}, want: same},
+		{name: "a number written another way", declared: schemamodel.IndexPart{Name: "1.50"}, held: catalog.IndexPart{Expr: "1.5"}, want: same},
+		{name: "a negative number", declared: schemamodel.IndexPart{Expr: "-1"}, held: catalog.IndexPart{Expr: "(-1)"}, want: same},
+		{name: "another number", declared: schemamodel.IndexPart{Name: "1"}, held: catalog.IndexPart{Expr: "2"}, want: different},
 		{name: "a column named by a number", declared: schemamodel.IndexPart{Name: "1"}, held: catalog.IndexPart{Name: "1"}, want: same},
+		{name: "NULL", declared: schemamodel.IndexPart{Name: "NULL"}, held: catalog.IndexPart{Expr: "NULL"}, want: same},
+		{name: "a text", declared: schemamodel.IndexPart{Expr: "'N/A'"}, held: catalog.IndexPart{Expr: "'N/A'"}, want: same},
 		{name: "a column for a constant", declared: schemamodel.IndexPart{Name: "a"}, held: catalog.IndexPart{Expr: "1"}, want: different},
+		{name: "a condition over constants, descending", declared: schemamodel.IndexPart{Expr: "CASE WHEN 1 = 1 THEN a END", Desc: true}, held: catalog.IndexPart{Name: "A", Desc: true}, want: undecided},
+		{name: "a conversion to the type of the column", declared: schemamodel.IndexPart{Expr: "TO_CHAR(b)"}, held: catalog.IndexPart{Expr: `"B"`}, want: undecided},
 		{name: "a column the catalog holds as an expression", declared: schemamodel.IndexPart{Expr: `"B"`}, held: catalog.IndexPart{Expr: `"B"`}, want: same},
 		{name: "a call the server stores whole", declared: schemamodel.IndexPart{Expr: "NVL(b, b)"}, held: catalog.IndexPart{Expr: `"B"`}, want: different},
 		{name: "a function of the user", declared: schemamodel.IndexPart{Expr: "f(b)"}, held: catalog.IndexPart{Name: "B"}, want: different},
-		{name: "a condition over constants, descending", declared: schemamodel.IndexPart{Expr: "CASE WHEN 1 = 1 THEN a END", Desc: true}, held: catalog.IndexPart{Name: "A", Desc: true}, want: undecided},
-		{name: "a conversion to the type of the column", declared: schemamodel.IndexPart{Expr: "TO_CHAR(b)"}, held: catalog.IndexPart{Expr: `"B"`}, want: undecided},
 		{name: "an expression over a descending column", declared: schemamodel.IndexPart{Expr: "a + 1", Desc: true}, held: catalog.IndexPart{Name: "A", Desc: true}, want: different},
 		{name: "a column written as an expression", declared: schemamodel.IndexPart{Expr: `"A"`}, held: catalog.IndexPart{Name: "A"}, want: same},
 	}
@@ -55,15 +61,15 @@ func TestCompareKeys(t *testing.T) {
 // TestCompareKeys_OneOfSeveral answers for a whole index: one key that differs
 // makes the index another one, and one that nobody can decide leaves it open.
 func TestCompareKeys_OneOfSeveral(t *testing.T) {
-	declared := storedexpr.DeclaredKeys(schemamodel.Index{Fields: []string{"tz", "b"}}, "oracle")
+	declared := storedexpr.DeclaredKeys(schemamodel.Index{Fields: []string{"tz", "b", "0"}}, "oracle")
 	tests := []struct {
 		name string
 		held []catalog.IndexPart
 		want storedexpr.Verdict
 	}{
-		{name: "the same", held: []catalog.IndexPart{{Name: "TZ"}, {Name: "B"}}, want: storedexpr.Same},
-		{name: "one open", held: []catalog.IndexPart{{Expr: `SYS_EXTRACT_UTC("TZ")`}, {Name: "B"}}, want: storedexpr.Undecided},
-		{name: "one open and one another", held: []catalog.IndexPart{{Expr: `SYS_EXTRACT_UTC("TZ")`}, {Name: "C"}}, want: storedexpr.Different},
+		{name: "the same", held: []catalog.IndexPart{{Name: "TZ"}, {Name: "B"}, {Expr: "0"}}, want: storedexpr.Same},
+		{name: "one open", held: []catalog.IndexPart{{Expr: `SYS_EXTRACT_UTC("TZ")`}, {Name: "B"}, {Expr: "0"}}, want: storedexpr.Undecided},
+		{name: "one open and one another", held: []catalog.IndexPart{{Expr: `SYS_EXTRACT_UTC("TZ")`}, {Name: "C"}, {Expr: "0"}}, want: storedexpr.Different},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

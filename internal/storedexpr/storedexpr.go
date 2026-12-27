@@ -14,6 +14,7 @@
 package storedexpr
 
 import (
+	"math/big"
 	"slices"
 	"strings"
 
@@ -118,7 +119,22 @@ func (w word) keyword(texts ...string) bool {
 // same reports one word in two spellings: a bare name and a quoted one of the
 // name the catalog stores are one.
 func (w word) same(other word) bool {
+	if w.kind == number && other.kind == number {
+		return sameNumber(w.text, other.text)
+	}
 	return w.text == other.text && (w.kind == other.kind || w.name() && other.name())
+}
+
+// sameNumber reports two numerals of one value: an index whose key equals a
+// key another index of the table has is stored by that one's text, so 1.50 may
+// be stored as 1.5.
+func sameNumber(left, right string) bool {
+	if left == right {
+		return true
+	}
+	a, okA := new(big.Rat).SetString(left)
+	b, okB := new(big.Rat).SetString(right)
+	return okA && okB && a.Cmp(b) == 0
 }
 
 func (w word) compares() bool { return w.is("=", "<>", "<", ">", "<=", ">=") }
