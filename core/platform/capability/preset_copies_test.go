@@ -19,6 +19,7 @@ func TestPresets_NoCallerChangesAnotherCallersSet(t *testing.T) {
 		name   string
 		preset func() capability.Capabilities
 	}{
+		{name: "Postgres15", preset: capability.Postgres15},
 		{name: "Postgres16", preset: capability.Postgres16},
 		{name: "CockroachDB23", preset: capability.CockroachDB23},
 		{name: "MySQL8013", preset: capability.MySQL8013},

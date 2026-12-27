@@ -152,7 +152,11 @@ if err != nil {
 // Result: ignores ["plpgsql", "adminpack", "pg_stat_statements"]
 ```
 
-### Manage All Extensions
+### Manage all extensions
+
+Leaving `IgnoredExtensions` nil in a `config.CompareOptions` literal keeps
+the default exclusion of `plpgsql`. Set the field to a non-nil empty slice
+or call `config.WithIgnoredExtensions()` to manage every extension.
 
 ```go
 // Don't ignore any extensions (manage everything)

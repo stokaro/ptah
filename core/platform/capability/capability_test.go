@@ -172,6 +172,7 @@ func TestPresets_AllValid_AndCoverEveryRegisteredCapability(t *testing.T) {
 		"MariaDBLegacy":  capability.MariaDBLegacy(),
 		"Postgres17":     capability.Postgres17(),
 		"Postgres18":     capability.Postgres18(),
+		"Postgres15":     capability.Postgres15(),
 		"Postgres16":     capability.Postgres16(),
 		"Postgres12":     capability.Postgres12(),
 		"Postgres13":     capability.Postgres13(),
