@@ -1529,9 +1529,11 @@ differ. After reading it, Ptah also asks both servers which database each
 session selected and refuses before the dev database is cleaned when the
 answers match, which catches a connection pooler serving one database under
 two names. Repeated `--schema` values filter both sides of the comparison and the
-generated output.
+generated output. The filter keeps sequences in the selected schemas. An
+unqualified table reference uses the default schema. Selecting `other`
+does not move an index or grant from `public.t` to `other.t`.
 
-They do not narrow the [dev database
+The filters do not narrow the [dev database
 realm](../../concepts/database-urls-and-dev-databases/) replayed and cleaned
 by Ptah.
 

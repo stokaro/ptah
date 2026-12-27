@@ -559,3 +559,42 @@ func dbGrantTarget(grant catalog.Grant) string {
 	}
 	return "table:" + grant.QualifiedTarget()
 }
+
+func TestFilterGeneratedWithDefaultSchema_SequenceScope(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{Sequences: []schemamodel.Sequence{
+		{Name: "counter"}, {Schema: "public", Name: "explicit"}, {Schema: "other", Name: "counter"},
+	}}
+	got, err := schemascope.FilterGeneratedWithDefaultSchema(t.Context(), selectext.None(), db, []string{"public"}, "public")
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.Sequences, qt.DeepEquals, db.Sequences[:2])
+}
+
+func TestFilterDatabaseWithDefaultSchema_SequenceScope(t *testing.T) {
+	c := qt.New(t)
+	db := &catalog.Database{Sequences: []catalog.Sequence{
+		{Name: "counter"}, {Schema: "public", Name: "explicit"}, {Schema: "other", Name: "counter"},
+	}}
+	got, err := schemascope.FilterDatabaseWithDefaultSchema(t.Context(), selectext.None(), db, []string{"public"}, "public")
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.Sequences, qt.DeepEquals, db.Sequences[:2])
+}
+
+func TestFilterGeneratedWithDefaultSchema_ChildReferences(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables:           []schemamodel.Table{{Name: "t", StructName: "Base"}, {Name: "t", Schema: "other", StructName: "Other"}},
+		Indexes:          []schemamodel.Index{{Name: "ix", TableName: "t"}, {Name: "qualified", TableName: "public.t"}, {Name: "keep", TableName: "other.t"}},
+		Grants:           []schemamodel.Grant{{Role: "app", OnTable: "t"}, {Role: "app", OnTable: "other.t"}},
+		Triggers:         []schemamodel.Trigger{{Name: "x", Table: "t"}, {Name: "y", Table: "other.t"}},
+		RLSEnabledTables: []schemamodel.RLSEnabledTable{{Table: "t"}, {Table: "other.t"}},
+		Dependencies:     map[string][]string{"t": {"other.t"}, "other.t": {"t", "other.t"}},
+	}
+	got, err := schemascope.FilterGeneratedWithDefaultSchema(t.Context(), selectext.None(), db, []string{"other"}, "public")
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.Indexes, qt.DeepEquals, db.Indexes[2:])
+	c.Assert(got.Grants, qt.DeepEquals, db.Grants[1:])
+	c.Assert(got.Triggers, qt.DeepEquals, db.Triggers[1:])
+	c.Assert(got.RLSEnabledTables, qt.DeepEquals, db.RLSEnabledTables[1:])
+	c.Assert(got.Dependencies, qt.DeepEquals, map[string][]string{"other.t": {"other.t"}})
+}

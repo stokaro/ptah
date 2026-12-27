@@ -65,14 +65,14 @@ func FilterGeneratedWithDefaultSchema(
 
 	filtered := *db
 	keptStructs := make(map[string]struct{})
-	keptTables := make(map[string]schemamodel.Table)
-	keptRelations := newRelations()
+	keptTables := newRelations(defaultSchema)
+	keptRelations := newRelations(defaultSchema)
 	filtered.Tables = keep(db.Tables, func(table schemamodel.Table) bool {
 		if !schemaAllowed(allowed, effectiveSchema(table.Schema, defaultSchema)) {
 			return false
 		}
 		keptStructs[table.StructName] = struct{}{}
-		keptTables[table.QualifiedName()] = table
+		keptTables.add(table.QualifiedName(), table.Name)
 		keptRelations.add(table.QualifiedName(), table.Name)
 		return true
 	})
@@ -98,6 +98,9 @@ func FilterGeneratedWithDefaultSchema(
 	})
 	filtered.Functions = keep(db.Functions, func(function schemamodel.Function) bool {
 		return generatedNamedObjectAllowed(allowed, keptStructs, function.StructName, function.Name, defaultSchema)
+	})
+	filtered.Sequences = keep(db.Sequences, func(sequence schemamodel.Sequence) bool {
+		return schemaAllowed(allowed, effectiveSchema(sequence.Schema, defaultSchema))
 	})
 	filtered.Views = keep(db.Views, func(view schemamodel.View) bool {
 		if !generatedNamedObjectAllowed(allowed, keptStructs, view.StructName, view.Name, defaultSchema) {
@@ -126,10 +129,10 @@ func FilterGeneratedWithDefaultSchema(
 		return keptRelations.holds(trigger.Table)
 	})
 	filtered.RLSPolicies = keep(db.RLSPolicies, func(policy schemamodel.RLSPolicy) bool {
-		return tableReferenceAllowed(keptTables, policy.Table)
+		return keptTables.holds(policy.Table)
 	})
 	filtered.RLSEnabledTables = keep(db.RLSEnabledTables, func(table schemamodel.RLSEnabledTable) bool {
-		return tableReferenceAllowed(keptTables, table.Table)
+		return keptTables.holds(table.Table)
 	})
 	// A table's feature children, such as its row-level security policies,
 	// follow the table. An object with no parent stays: an extension is a
@@ -138,7 +141,7 @@ func FilterGeneratedWithDefaultSchema(
 	// schema.
 	var err error
 	filtered.FeatureObjects, filtered.FeatureCoverage, err = filterFeatureScopes(ctx, selections, db.FeatureObjects, db.FeatureCoverage, schemas, func(ref objectidentity.ID) bool {
-		return ref.Parent.Empty() || tableReferenceAllowed(keptTables, childTable(ref))
+		return ref.Parent.Empty() || keptTables.holds(childTable(ref))
 	})
 	if err != nil {
 		return nil, err
@@ -190,13 +193,13 @@ func FilterDatabaseWithDefaultSchema(
 	}
 
 	filtered := *db
-	keptTables := make(map[string]struct{})
-	keptRelations := newRelations()
+	keptTables := newRelations(defaultSchema)
+	keptRelations := newRelations(defaultSchema)
 	filtered.Tables = keep(db.Tables, func(table catalog.Table) bool {
 		if !schemaAllowed(allowed, effectiveSchema(table.Schema, defaultSchema)) {
 			return false
 		}
-		keptTables[table.QualifiedName()] = struct{}{}
+		keptTables.add(table.QualifiedName(), table.Name)
 		keptRelations.add(table.QualifiedName(), table.Name)
 		return true
 	})
@@ -209,6 +212,9 @@ func FilterDatabaseWithDefaultSchema(
 		}
 		return constraint.ForeignSchema == "" ||
 			schemaAllowed(allowed, effectiveSchema(constraint.ForeignSchema, defaultSchema))
+	})
+	filtered.Sequences = keep(db.Sequences, func(sequence catalog.Sequence) bool {
+		return schemaAllowed(allowed, effectiveSchema(sequence.Schema, defaultSchema))
 	})
 	filtered.Views = keep(db.Views, func(view catalog.View) bool {
 		if !schemaAllowed(allowed, effectiveSchema(view.Schema, defaultSchema)) {
@@ -227,17 +233,17 @@ func FilterDatabaseWithDefaultSchema(
 	// A trigger rides its relation, which is a view for an INSTEAD OF trigger.
 	filtered.Triggers = keep(db.Triggers, func(trigger catalog.Trigger) bool {
 		return schemaAllowed(allowed, effectiveSchema(trigger.Schema, defaultSchema)) &&
-			tableKeyAllowed(keptRelations.qualified, trigger.QualifiedTable())
+			keptRelations.holds(trigger.QualifiedTable())
 	})
 	filtered.RLSPolicies = keep(db.RLSPolicies, func(policy catalog.RLSPolicy) bool {
-		return dbTableReferenceAllowed(keptTables, policy.Table)
+		return keptTables.holds(policy.Table)
 	})
 	// Every extension stays, for the database-wide identity reason the
 	// declared projection gives. Filtering only one side invents additions or
 	// removals when a selected object uses an extension placed elsewhere.
 	var err error
 	filtered.FeatureObjects, filtered.FeatureCoverage, err = filterFeatureScopes(ctx, selections, db.FeatureObjects, db.FeatureCoverage, schemas, func(ref objectidentity.ID) bool {
-		return ref.Parent.Empty() || dbTableReferenceAllowed(keptTables, childTable(ref))
+		return ref.Parent.Empty() || keptTables.holds(childTable(ref))
 	})
 	if err != nil {
 		return nil, err
@@ -286,12 +292,12 @@ func keep[T any](items []T, shouldKeep func(T) bool) []T {
 
 func generatedStructOrTableAllowed(
 	keptStructs map[string]struct{},
-	keptTables map[string]schemamodel.Table,
+	keptTables relations,
 	structName,
 	tableName string,
 ) bool {
 	if strings.TrimSpace(tableName) != "" {
-		return tableReferenceAllowed(keptTables, tableName)
+		return keptTables.holds(tableName)
 	}
 	if _, ok := keptStructs[structName]; ok {
 		return true
@@ -318,39 +324,19 @@ func childTable(ref objectidentity.ID) string {
 	return schemamodel.QualifyTableName(ref.Schema.Authored(), ref.Parent.Source)
 }
 
-func tableReferenceAllowed(keptTables map[string]schemamodel.Table, tableName string) bool {
-	tableName = strings.TrimSpace(tableName)
-	if tableName == "" {
-		return false
-	}
-	if _, ok := keptTables[tableName]; ok {
-		return true
-	}
-	ref, ok := tableref.Parse(tableName)
-	if !ok || ref.Qualified {
-		return false
-	}
-	for _, table := range keptTables {
-		if table.Name == ref.Name {
-			return true
-		}
-	}
-	return false
-}
-
-func foreignTableAllowed(keptTables map[string]schemamodel.Table, foreignTable string) bool {
+func foreignTableAllowed(keptTables relations, foreignTable string) bool {
 	foreignTable = strings.TrimSpace(foreignTable)
 	if foreignTable == "" {
 		return true
 	}
-	return tableReferenceAllowed(keptTables, foreignTable)
+	return keptTables.holds(foreignTable)
 }
 
-func stripOutOfScopeFieldFKs(fields []schemamodel.Field, keptTables map[string]schemamodel.Table) []schemamodel.Field {
+func stripOutOfScopeFieldFKs(fields []schemamodel.Field, keptTables relations) []schemamodel.Field {
 	out := append([]schemamodel.Field(nil), fields...)
 	for i := range out {
 		refTable := foreignReferenceTable(out[i].Foreign)
-		if refTable == "" || tableReferenceAllowed(keptTables, refTable) {
+		if refTable == "" || keptTables.holds(refTable) {
 			continue
 		}
 		out[i].Foreign = ""
@@ -458,17 +444,21 @@ func dbGrantAllowed(
 // which selects the schemas it read, plans it again on every run
 // (stokaro/ptah#5047, stokaro/ptah#5016, stokaro/ptah#5015).
 type relations struct {
-	qualified map[string]struct{}
-	names     map[string]struct{}
+	defaultSchema string
+	qualified     map[string]struct{}
+	names         map[string]struct{}
 }
 
-func newRelations() relations {
-	return relations{qualified: make(map[string]struct{}), names: make(map[string]struct{})}
+func newRelations(defaultSchema string) relations {
+	return relations{defaultSchema: defaultSchema, qualified: make(map[string]struct{}), names: make(map[string]struct{})}
 }
 
 // add records a kept relation by its qualified name and its bare name.
 func (r relations) add(qualified, name string) {
 	r.qualified[qualified] = struct{}{}
+	if r.defaultSchema != "" && qualified == schemamodel.QualifyTableName("", name) {
+		r.qualified[schemamodel.QualifyTableName(r.defaultSchema, name)] = struct{}{}
+	}
 	r.names[name] = struct{}{}
 }
 
@@ -498,47 +488,27 @@ func (r relations) holds(reference string) bool {
 	if !ok || ref.Qualified {
 		return false
 	}
+	// With a known default, an unqualified reference can only reach
+	// that schema, even when a selected table has the same bare name.
+	if r.defaultSchema != "" {
+		_, ok = r.qualified[schemamodel.QualifyTableName(r.defaultSchema, ref.Name)]
+		return ok
+	}
 	_, ok = r.names[ref.Name]
 	return ok
 }
 
-func tableKeyAllowed(keptTables map[string]struct{}, tableName string) bool {
-	tableName = strings.TrimSpace(tableName)
-	if tableName == "" {
-		return false
-	}
-	_, ok := keptTables[tableName]
-	return ok
-}
-
-func dbTableReferenceAllowed(keptTables map[string]struct{}, tableName string) bool {
-	if tableKeyAllowed(keptTables, tableName) {
-		return true
-	}
-	ref, ok := tableref.Parse(tableName)
-	if !ok || ref.Qualified {
-		return false
-	}
-	for keptTable := range keptTables {
-		keptRef, valid := tableref.Parse(keptTable)
-		if valid && keptRef.Name == ref.Name {
-			return true
-		}
-	}
-	return false
-}
-
-func filterDependencies(in map[string][]string, keptTables map[string]schemamodel.Table) map[string][]string {
+func filterDependencies(in map[string][]string, keptTables relations) map[string][]string {
 	if in == nil {
 		return nil
 	}
 	out := make(map[string][]string, len(in))
 	for table, deps := range in {
-		if !tableReferenceAllowed(keptTables, table) {
+		if !keptTables.holds(table) {
 			continue
 		}
 		out[table] = keep(deps, func(dep string) bool {
-			return tableReferenceAllowed(keptTables, dep)
+			return keptTables.holds(dep)
 		})
 	}
 	return out
@@ -566,14 +536,14 @@ func filterNamedDependencies(
 
 func filterSelfReferencingForeignKeys(
 	in map[string][]schemamodel.SelfReferencingFK,
-	keptTables map[string]schemamodel.Table,
+	keptTables relations,
 ) map[string][]schemamodel.SelfReferencingFK {
 	if in == nil {
 		return nil
 	}
 	out := make(map[string][]schemamodel.SelfReferencingFK, len(in))
 	for table, refs := range in {
-		if tableReferenceAllowed(keptTables, table) {
+		if keptTables.holds(table) {
 			out[table] = refs
 		}
 	}
