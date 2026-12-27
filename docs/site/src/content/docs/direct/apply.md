@@ -567,6 +567,7 @@ the saved SQL plan format.
 | `units` | The planned operations in order. Each entry has `sql` or a `native` summary with its kind, subject, severity, reason, and access assessment, and [`effects`](../../reference/statement-effects/) where Ptah describes it |
 | `annotations` | Non-executable notes with `text` and a zero-based `before` position in `units`. A position equal to the unit count is a trailing note |
 | `undecided` | The declared objects the comparison could not check; see [Undecided objects](#undecided-objects). Absent with `--plan` |
+| `not_planned` | A sentence for each index and generated column whose expression the comparison could not decide, as on [Oracle](../../databases/oracle/#indexes). Absent with `--plan` |
 | `command` | `schema apply` |
 | `refusal` | Why the apply refused; see below |
 | `error` | The failure, for `refused`, `failed` and `unknown`: `message`, printed on standard error, and `kind` when the target database could not be opened or the account cannot see what the command reads there |

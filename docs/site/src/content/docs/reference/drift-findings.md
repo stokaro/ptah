@@ -41,6 +41,8 @@ no finding either, because an apply leaves the order as it is. The report names
 it under `not_planned`. With `PTAH_POSTGRES_ENUM_REORDER=1` it counts as
 `enum_values_modified`; see
 [Values in another order](../../databases/postgresql/#values-in-another-order).
+An index or a generated column whose expression the comparison could not decide
+is in the same list; see [Indexes](../../databases/oracle/#indexes) on Oracle.
 
 The categories are not disjoint: a change that has a category of its own, such
 as a removal that takes a UNIQUE constraint's enforcement with it, is counted
