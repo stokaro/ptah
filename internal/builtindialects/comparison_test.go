@@ -150,7 +150,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			DefaultGeneratedKind:           "PERSISTED",
 			StoredGeneratedKind:            "PERSISTED",
 			GeneratedColumnTypesDerived:    true,
-			RoutineTypeAliases:             "tsql",
+			RoutineTypeAliases:             "tsqlsignature",
 			RespelledIndexReplaced:         true,
 			ViewChangeDropsIndexes:         true,
 			PrimaryKeyRenames:              true,

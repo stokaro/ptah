@@ -200,8 +200,9 @@ type Comparison struct {
 	// RoutineTypeAliases is the alias table a routine's parameter and return
 	// types are compared through: "mysqlroutine" (internal/mysqlroutine's
 	// synonyms), "pg-aliases" (the type aliases PostgreSQL accepts and
-	// reports back under another name) or "tsql" (internal/tsqlsignature's
-	// comparison of a T-SQL signature), or empty for none.
+	// reports back under another name) or
+	// "tsqlsignature" (internal/tsqlsignature's comparison of a T-SQL
+	// signature), or empty for none.
 	RoutineTypeAliases string `json:"routine_type_aliases,omitempty"`
 	// RoutineCommentCharacteristic reports that a routine's comment is a
 	// characteristic of the statement that creates it, as MySQL's COMMENT

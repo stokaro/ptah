@@ -327,7 +327,7 @@ END`,
 			GeneratedColumnTypesDerived: true,
 			// Measured on SQL Server 2022: a parameter declared integer or
 			// datetime2(7) reads back as int and datetime2.
-			RoutineTypeAliases: "tsql",
+			RoutineTypeAliases: "tsqlsignature",
 			// An index renamed only in case is rebuilt under the declared spelling.
 			RespelledIndexReplaced: true,
 			// Measured on SQL Server 2025 (17.0.5065.9): CREATE OR ALTER VIEW

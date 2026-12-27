@@ -769,7 +769,7 @@ func functionDefinitions(
 	// A T-SQL signature is compared as a whole rather than folded: a type written
 	// without its schema equals the held one whatever its schema is, which no
 	// fold of one side alone can say.
-	if comparisonOf(dialect).RoutineTypeAliases == "tsql" {
+	if comparisonOf(dialect).RoutineTypeAliases == "tsqlsignature" {
 		if tsqlsignature.SameParameters(genFunction.Parameters, dbFunction.Parameters) {
 			genFunction.Parameters = dbFunction.Parameters
 		}
