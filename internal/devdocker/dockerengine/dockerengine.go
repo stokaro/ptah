@@ -21,6 +21,9 @@ type Engine struct {
 	Name string
 	// Image is the container image, without a tag.
 	Image string
+	// ServerVersion reads a server version from a tag that can also
+	// name an extension version. An empty result leaves the default.
+	ServerVersion func(image, tag string) string
 	// Port is the port the server listens on inside the container.
 	Port string
 	// Params are the connection parameters the provisioned URL needs by

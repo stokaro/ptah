@@ -459,3 +459,35 @@ func TestSchemaFingerprintIsDeterministicOverContent(t *testing.T) {
 func targetErr(_ atlasschema.PlanFile, err error) error {
 	return err
 }
+
+func TestDecodePlanJSON_RejectsAmbiguousMembers(t *testing.T) {
+	const prefix = `{"format_version":1,"dialect":"sqlite","from_fingerprint":"sha256:ab","statements":[{"sql":"SELECT 1"}]`
+	for _, tc := range []struct{ name, contents string }{
+		{"duplicate", prefix + `,"statements":[{"sql":"SELECT 2"}]}`},
+		{"case", prefix + `,"STATEMENTS":[{"sql":"SELECT 2"}]}`},
+		{"unicode folding", prefix + `,"ſtatements":[{"sql":"SELECT 2"}]}`},
+		{"nested duplicate", strings.Replace(prefix, `"sql"`, `"sql":"SELECT 2","sql"`, 1) + "}"},
+		{"nested case", strings.Replace(prefix, `"sql"`, `"SQL"`, 1) + "}"},
+		{"another document", prefix + "}{}"},
+		{"trailing garbage", prefix + "} junk"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			plan, digest, err := atlasschema.DecodePlanFile([]byte(tc.contents), "bad.plan.json")
+			c.Assert(err, qt.ErrorMatches, "parse plan file bad.plan.json: .*")
+			c.Assert(digest, qt.Equals, "")
+			c.Assert(plan.Statements, qt.IsNil)
+		})
+	}
+}
+
+func TestDecodePlanJSON_LeadingByteOrderMark(t *testing.T) {
+	c := qt.New(t)
+	body := `{"format_version":1,"dialect":"sqlite","from_fingerprint":"sha256:ab","statements":[{"sql":"SELECT 1"}]}`
+	plan, digest, err := atlasschema.DecodePlanFile([]byte("\ufeff"+body), "app.plan.json")
+	c.Assert(err, qt.IsNil)
+	c.Assert(plan.StatementSQL(), qt.DeepEquals, []string{"SELECT 1"})
+	_, plain, err := atlasschema.DecodePlanFile([]byte(body), "app.plan.json")
+	c.Assert(err, qt.IsNil)
+	c.Assert(digest, qt.Not(qt.Equals), plain)
+}

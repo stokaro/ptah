@@ -1139,6 +1139,10 @@ func (e *BackslashModeError) Unwrap() error { return e.Err }
 // decodePlanJSON parses and validates the native format_version-1 JSON plan
 // document.
 func decodePlanJSON(contents []byte, path string) (PlanFile, error) {
+	contents = bytes.TrimPrefix(contents, utf8BOM)
+	if err := validatePlanJSON(contents); err != nil {
+		return PlanFile{}, fmt.Errorf("parse plan file %s: %w", path, err)
+	}
 	decoder := json.NewDecoder(bytes.NewReader(contents))
 	decoder.DisallowUnknownFields()
 	var plan PlanFile

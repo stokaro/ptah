@@ -81,3 +81,51 @@ func TestLoad_SchemaNamedInAnotherFile(t *testing.T) {
 		})
 	}
 }
+
+func TestLoad_HCLSchemaVariableScope(t *testing.T) {
+	const projectVars = `vars = { tbl_comment = "from project" }`
+	const fallback = `default = "file default"`
+	for _, tc := range []struct {
+		name, defaultValue, scope, expected string
+		vars                                []string
+	}{
+		{"project overrides default", fallback, projectVars, "from project", nil},
+		{"project supplies required variable", "", projectVars, "from project", nil},
+		{"project excludes run variables", fallback, projectVars, "from project", []string{"tbl_comment=leaked"}},
+		{"empty project scope excludes run variables", fallback, "", "file default", []string{"tbl_comment=leaked"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+			schema := `variable "tbl_comment" {
+  type = string
+  ` + tc.defaultValue + `
+}
+schema "public" {}
+table "t" {
+  schema = schema.public
+  comment = var.tbl_comment
+  column "id" { type = int }
+}
+`
+			project := `data "hcl_schema" "app" {
+  path = "s.hcl"
+  ` + tc.scope + `
+}
+env "local" { src = data.hcl_schema.app.url }
+`
+			c.Assert(os.WriteFile(filepath.Join(dir, "s.hcl"), []byte(schema), 0o600), qt.IsNil)
+			configPath := filepath.Join(dir, "atlas.hcl")
+			c.Assert(os.WriteFile(configPath, []byte(project), 0o600), qt.IsNil)
+			config, err := projectconfig.Load(projectconfig.LoadOptions{AtlasPath: configPath, EnvName: "local"})
+			c.Assert(err, qt.IsNil)
+			db, err := schemaload.Load(schemaload.Options{
+				SchemaFiles: []string{"env://src"}, EnvSelectorFlag: "env", Dialect: "postgres", Vars: tc.vars,
+				Owners: builtintest.Runtime(), ProjectEnv: atlassource.ProjectEnv{Loaded: true, Config: config, BaseDir: dir},
+			})
+			c.Assert(err, qt.IsNil)
+			c.Assert(db.Tables, qt.HasLen, 1)
+			c.Assert(db.Tables[0].Comment, qt.Equals, tc.expected)
+		})
+	}
+}

@@ -238,6 +238,8 @@ ptah migrations pull \
 
 The destination path must be absent. Ptah stages the captured files and
 renames them into place so a failed pull does not leave a partial directory.
+Git and HTTPS pulls use the same publication rule. A killed process can leave
+a temporary directory beside the destination.
 Any existing file, symlink, or directory, including an empty directory, is
 rejected without being overwritten, including one that appears during the pull.
 
