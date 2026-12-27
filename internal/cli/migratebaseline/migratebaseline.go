@@ -28,10 +28,12 @@ import (
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationsnapshot"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/undecidednote"
+	"ptah.run/internal/unmodelednote"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
@@ -384,7 +386,8 @@ func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
 
 	fmt.Printf("No --shadow-db provided; using weaker entity drift verification against the Go entities under --%s %q.\n",
 		rootDirFlag, opts.rootDir)
-	result, err := schemaops.Compare(ctx, schemaops.CompareOptions{
+	// Like the replay, this verification writes no SQL from what it reads.
+	result, err := schemaops.Compare(readscope.Report(ctx), schemaops.CompareOptions{
 		Runtime:        opts.runtime,
 		RootDirs:       []string{opts.rootDir},
 		DatabaseURL:    opts.dbURL,
@@ -400,6 +403,7 @@ func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
 		return handler.handle(noEntitiesError(opts.rootDir))
 	}
 	undecidednote.Report(ctx, opts.diagnostics, result.Undecided, "the database", "the entities")
+	unmodelednote.Report(ctx, opts.diagnostics, "the database", result.Database)
 	enumrebuild.ReportKept(opts.diagnostics, enumrebuild.KeptOrders(result.Diff))
 	return handler.handle(entityDriftError(result))
 }

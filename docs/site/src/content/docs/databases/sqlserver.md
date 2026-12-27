@@ -1851,8 +1851,7 @@ The refusal names the way out of the command that refuses:
 The commands that write no SQL from the read go on without it:
 `ptah schema stats`, `ptah schema lineage`, `ptah schema security`,
 `ptah migrations up`, `ptah migrations lint` and
-`ptah migrations baseline --shadow-db`. The last one names the table in a
-warning. `ptah migrations down --plan` goes on too, and refuses a plan that would
+`ptah migrations baseline`. The last one names the table in a warning. `ptah migrations down --plan` goes on too, and refuses a plan that would
 drop, create or change the table. `ptah-compat schema clean` turns versioning off
 before it drops the tables.
 

@@ -1033,8 +1033,7 @@ unsupported feature: table "app.sv" is system-versioned (WITH SYSTEM VERSIONING)
 A run whose `--exclude` or `--include` leaves the table out reads the rest of
 the database. The table, its rows and its history stay as they are. The refusal
 names `--exclude` only on a command that has it. The commands that write no SQL
-from the read, such as `ptah schema stats` and `ptah migrations baseline
---shadow-db`, go on.
+from the read, such as `ptah schema stats` and `ptah migrations baseline`, go on.
 
 The community binary leaves such a table out of what it reads without a word,
 so `ptah-compat` is stricter here, deliberately. The measurement is under

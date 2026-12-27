@@ -90,6 +90,24 @@ func TestSQLServerVerifiesBesideASystemVersionedTableE2E(t *testing.T) {
 	c.Assert(sqlServerColumnTexts(c, database, sqlServerTablesBesidePtahs), qt.DeepEquals, []string{"price", "price_history"})
 }
 
+// TestSQLServerBaselinesAgainstEntitiesBesideADisabledTriggerE2E adopts a database
+// by its Go entities, which declare the trigger. The verification names the
+// status it did not compare.
+func TestSQLServerBaselinesAgainstEntitiesBesideADisabledTriggerE2E(t *testing.T) {
+	c := qt.New(t)
+	database := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int NOT NULL)", "CREATE TRIGGER dbo.tr ON dbo.t AFTER INSERT AS SELECT 1", "DISABLE TRIGGER dbo.tr ON dbo.t")
+	migrations := sqlServerMigrationFiles(c, map[string]string{"0000000001_t.up.sql": "CREATE TABLE dbo.t (id int NOT NULL);\n", "0000000001_t.down.sql": "DROP TABLE dbo.t;\n"})
+	models := c.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(models, "m.go"), []byte("package m\n\n//ptah:schema:table name=\"t\"\n"+
+		"//ptah:schema:trigger name=\"tr\" table=\"t\" timing=\"AFTER\" event=\"INSERT\" for=\"STATEMENT\" body=\"SELECT 1\"\ntype T struct {\n"+
+		"\t//ptah:schema:field name=\"id\" type=\"INT\" not_null=\"true\"\n\tID int\n}\n"), 0o600), qt.IsNil)
+
+	baselined := runPtahIn(c, "migrations", "baseline", "--db-url", database, "--root-dir", models, "--migrations-dir", migrations, "--version", "1")
+
+	c.Assert(baselined.ExitCode, qt.Equals, 0, historyComment(baselined))
+	c.Assert(baselined.Stderr, qt.Contains, `trigger option "t.tr" in the database`)
+}
+
 // TestSQLServerRefusesADerivedRollbackOfASystemVersionedTableE2E derives a
 // rollback that drops the table. The server refuses the drop with Msg 13552, so
 // the plan is refused before its first statement, which would drop dbo.w.
