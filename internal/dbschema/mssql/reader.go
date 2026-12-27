@@ -9,12 +9,14 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlrunner"
+	"ptah.run/internal/viewcheck"
 )
 
 const schemaPredicatePlaceholder = "/* ptah:schema-predicate */"
@@ -1023,7 +1025,7 @@ func (r *Reader) readViews(ctx context.Context) (viewRead, error) {
 		view.Attributes = viewAttributes(view.Body)
 		view.Schema = r.outputSchema(view.Schema)
 		view.CheckOption = "NONE"
-		body, checked := splitCheckOption(viewBody(view.Body))
+		body, checked, _ := viewcheck.Split(viewBody(view.Body), platform.SQLServer)
 		if checked {
 			view.CheckOption = "CASCADED"
 		}

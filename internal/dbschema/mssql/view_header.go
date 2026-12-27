@@ -76,31 +76,6 @@ func viewBody(definition string) string {
 	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(definition[header.body:]), ";"))
 }
 
-// splitCheckOption takes the WITH CHECK OPTION clause off the query of a view
-// and reports whether it ends in one. The clause is a property of the view, and
-// left in its query it equals no declaration, so every plan replaces the view.
-// Only the last three words of the query are the clause: a string, a quoted name
-// or a comment that holds them is not.
-func splitCheckOption(body string) (query string, checked bool) {
-	scanner := lexer.NewLexerWithOptions(body, dialectlexer.Options(platform.SQLServer))
-	var words []lexer.Token
-	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			words = append(words, token)
-		}
-	}
-	if len(words) < 3 {
-		return body, false
-	}
-	clause := words[len(words)-3:]
-	for i, word := range []string{"WITH", "CHECK", "OPTION"} {
-		if !clause[i].MatchIdentifierValue(word) {
-			return body, false
-		}
-	}
-	return strings.TrimSpace(body[:clause[0].Start]), true
-}
-
 // namedViewBody writes the names of the header's column list into body, the
 // query of the view definition creates: `CREATE VIEW v (n) AS SELECT id` is
 // `SELECT id AS n`, which is what the SQL parser makes of the same statement. A
