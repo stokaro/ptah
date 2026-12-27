@@ -106,11 +106,24 @@ func parseSQLServerRoutineOptions(sql string, tokens []lexer.Token, kind ast.Rou
 // sqlServerRoutineSignatureStart returns the index of the routine's name, the
 // first token a header option can follow.
 func sqlServerRoutineSignatureStart(tokens []lexer.Token, kind ast.RoutineKind) int {
-	keywordIdx := findSQLServerRoutineKeyword(tokens, strings.ToUpper(string(kind)), 0)
-	if keywordIdx == -1 && kind == ast.RoutineKindProcedure {
-		keywordIdx = findSQLServerRoutineKeyword(tokens, "PROC", 0)
+	return sqlServerRoutineKindKeyword(tokens, kind) + 1
+}
+
+// sqlServerRoutineKindKeyword returns the index of the word behind CREATE that
+// names the routine's kind, or -1. A procedure is written PROC or PROCEDURE, and
+// the first of the two is that word: looked for one after the other, the
+// PROCEDURE of a DROP PROCEDURE in the body of a CREATE PROC is found instead,
+// and the procedure takes the name and the empty body that follow it.
+func sqlServerRoutineKindKeyword(tokens []lexer.Token, kind ast.RoutineKind) int {
+	word := findSQLServerRoutineKeyword(tokens, strings.ToUpper(string(kind)), 0)
+	if kind != ast.RoutineKindProcedure {
+		return word
 	}
-	return keywordIdx + 1
+	short := findSQLServerRoutineKeyword(tokens, "PROC", 0)
+	if word == -1 || short != -1 && short < word {
+		return short
+	}
+	return word
 }
 
 // sqlServerRoutineOptionList splits the WITH list between start and end at its
@@ -185,10 +198,7 @@ func parseSQLServerRoutineHeader(
 	kind ast.RoutineKind,
 	asIdx int,
 ) (name, parameters, returns string) {
-	keywordIdx := findSQLServerRoutineKeyword(tokens, strings.ToUpper(string(kind)), 0)
-	if keywordIdx == -1 && kind == ast.RoutineKindProcedure {
-		keywordIdx = findSQLServerRoutineKeyword(tokens, "PROC", 0)
-	}
+	keywordIdx := sqlServerRoutineKindKeyword(tokens, kind)
 	if keywordIdx == -1 {
 		return "", "", ""
 	}

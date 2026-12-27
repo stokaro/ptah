@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/routinesetting"
 	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/tsqlsignature"
 	"ptah.run/internal/viewoptions"
 )
 
@@ -763,6 +764,18 @@ func functionDefinitions(
 	if comparisonOf(dialect).RoutineTypeAliases == "pg-aliases" {
 		genFunction.Parameters = canonicalizePostgresArguments(genFunction.Parameters)
 		dbFunction.Parameters = canonicalizePostgresArguments(dbFunction.Parameters)
+	}
+
+	// A T-SQL signature is compared as a whole rather than folded: a type written
+	// without its schema equals the held one whatever its schema is, which no
+	// fold of one side alone can say.
+	if comparisonOf(dialect).RoutineTypeAliases == "tsql" {
+		if tsqlsignature.SameParameters(genFunction.Parameters, dbFunction.Parameters) {
+			genFunction.Parameters = dbFunction.Parameters
+		}
+		if tsqlsignature.SameResult(genFunction.Returns, dbFunction.Returns) {
+			genFunction.Returns = dbFunction.Returns
+		}
 	}
 
 	// Compare parameters
