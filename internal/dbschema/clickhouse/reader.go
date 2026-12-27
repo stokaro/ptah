@@ -193,7 +193,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		return nil, err
 	}
 	server := r.serverDefaults(ctx)
-	tables, constraints, err := r.readTables(ctx, dbName, storage, server)
+	read, err := r.readTables(ctx, dbName, storage, server)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read tables: %w", err)
 	}
@@ -201,6 +201,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read indexes: %w", err)
 	}
+	indexes = withoutImplicitIndexes(indexes, read.indexes)
 	views, securityLimits, err := r.readViews(ctx, dbName)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read views: %w", err)
@@ -216,8 +217,8 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// Schema_Migrations is a table of the user's, and [Reader.unmodeledObjects]
 	// subtracts the same exact names.
 	schema := revisiontable.WithoutTables(&catalog.Database{
-		Tables:      tables,
-		Constraints: constraints,
+		Tables:      read.tables,
+		Constraints: read.constraints,
 		Indexes:     indexes,
 		Views:       views,
 		MatViews:    matViews,
@@ -530,17 +531,16 @@ func (r *Reader) resolveDatabaseName(ctx context.Context) (string, error) {
 // forever once the driver refuses it: database/sql closes the connection and
 // waits for the open rows to release it. Measured on 26.11: a read of
 // system.server_settings inside the loop over the rows hung one apply in three.
-func (r *Reader) readTables(ctx context.Context, dbName string, storage viewTables, server serverDefaults) ([]catalog.Table, []catalog.Constraint, error) {
+func (r *Reader) readTables(ctx context.Context, dbName string, storage viewTables, server serverDefaults) (tableRead, error) {
 	columnsByTable, err := r.readColumnsByTable(ctx, dbName)
 	if err != nil {
-		return nil, nil, fmt.Errorf("clickhouse: read columns: %w", err)
+		return tableRead{}, fmt.Errorf("clickhouse: read columns: %w", err)
 	}
 	listed, err := r.listTables(ctx, dbName, storage)
 	if err != nil {
-		return nil, nil, err
+		return tableRead{}, err
 	}
-	var tables []catalog.Table
-	var constraints []catalog.Constraint
+	read := tableRead{indexes: make(map[string][]string, len(listed))}
 	for _, row := range listed {
 		t := catalog.Table{Name: row.name, Type: "TABLE", Comment: row.comment}
 		t.Columns = columnsByTable[row.name]
@@ -550,16 +550,27 @@ func (r *Reader) readTables(ctx context.Context, dbName string, storage viewTabl
 		}
 		t.Facets, err = observedTableSettings(tableName{database: dbName, table: row.name}, row.engineFull, row.sortingKey, row.primaryKey, row.partitionKey, row.samplingKey, types, server)
 		if err != nil {
-			return nil, nil, fmt.Errorf("table %q: %w", row.name, err)
+			return tableRead{}, fmt.Errorf("table %q: %w", row.name, err)
 		}
-		checks, err := withTableElements(&t, row.createQuery)
+		checks, indexes, err := withTableElements(&t, row.createQuery)
 		if err != nil {
-			return nil, nil, fmt.Errorf("table %q: %w", row.name, err)
+			return tableRead{}, fmt.Errorf("table %q: %w", row.name, err)
 		}
-		tables = append(tables, t)
-		constraints = append(constraints, checks...)
+		read.tables = append(read.tables, t)
+		read.constraints = append(read.constraints, checks...)
+		read.indexes[row.name] = indexes
 	}
-	return tables, constraints, nil
+	return read, nil
+}
+
+// tableRead is what one read of the tables of a database establishes.
+type tableRead struct {
+	tables []catalog.Table
+	// constraints are the CHECK constraints of the tables.
+	constraints []catalog.Constraint
+	// indexes names, for each table, the skipping indexes its CREATE TABLE
+	// lists.
+	indexes map[string][]string
 }
 
 // tableRow is one row of the read of system.tables.

@@ -134,11 +134,32 @@ func TestParseTableElements_ReadsConstraints(t *testing.T) {
 func TestWithTableElements_NamesTheTableOfEachCheck(t *testing.T) {
 	c := qt.New(t)
 	table := catalog.Table{Name: "m", Columns: []catalog.Column{{Name: "id"}, {Name: "v"}}}
-	checks, err := withTableElements(&table, "CREATE TABLE a6336c.m (`id` UInt64, `v` Int32, CONSTRAINT c1 CHECK v > 0, "+
+	checks, _, err := withTableElements(&table, "CREATE TABLE a6336c.m (`id` UInt64, `v` Int32, CONSTRAINT c1 CHECK v > 0, "+
 		"CONSTRAINT a1 ASSUME v < 10) ENGINE = MergeTree ORDER BY id")
 	c.Assert(err, qt.IsNil)
 	c.Assert(checks, qt.DeepEquals, []catalog.Constraint{{Name: "c1", TableName: "m", Type: "CHECK", CheckClause: new("v > 0")}})
 	c.Assert(table.Assumptions, qt.DeepEquals, []catalog.Assumption{{Name: "a1", Expression: "v < 10"}})
+}
+
+// An index the server adds for an add_minmax_index_for_* setting is in the
+// index catalog and not in the table's statement. A declared index that begins
+// with the same words, on a table without the setting, is in both.
+func TestWithoutImplicitIndexes_KeepsWhatTheStatementLists(t *testing.T) {
+	c := qt.New(t)
+	adds := catalog.Table{Name: "adds", Columns: []catalog.Column{{Name: "id"}, {Name: "n"}}}
+	_, addsStated, err := withTableElements(&adds, "CREATE TABLE app.adds (`id` UInt64, `n` Int32, INDEX x n TYPE minmax GRANULARITY 2) "+
+		"ENGINE = MergeTree ORDER BY id SETTINGS add_minmax_index_for_numeric_columns = 1, index_granularity = 8192")
+	c.Assert(err, qt.IsNil)
+	declares := catalog.Table{Name: "declares", Columns: []catalog.Column{{Name: "id"}, {Name: "n"}}}
+	_, declaresStated, err := withTableElements(&declares, "CREATE TABLE app.declares (`id` UInt64, `n` Int32, "+
+		"INDEX `auto_minmax_index_n` n TYPE set(3) GRANULARITY 4) ENGINE = MergeTree ORDER BY id")
+	c.Assert(err, qt.IsNil)
+
+	kept := withoutImplicitIndexes([]catalog.Index{
+		{Name: "x", TableName: "adds"}, {Name: "auto_minmax_index_id", TableName: "adds"}, {Name: "auto_minmax_index_n", TableName: "declares"},
+	}, map[string][]string{"adds": addsStated, "declares": declaresStated})
+
+	c.Assert(kept, qt.DeepEquals, []catalog.Index{{Name: "x", TableName: "adds"}, {Name: "auto_minmax_index_n", TableName: "declares"}})
 }
 
 func TestParseTableElements_FailurePath(t *testing.T) {

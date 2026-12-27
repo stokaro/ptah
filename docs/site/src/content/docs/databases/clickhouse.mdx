@@ -2341,7 +2341,10 @@ stored `CAST(a, 'Int32')` are one key.
 Database inspection reads the type with its parameters, from the `type_full`
 column, and the granularity from `system.data_skipping_indices`. A server whose
 catalog has no `type_full` column is refused with a message that names the
-column; every release line Ptah tests has it. An account the server refuses
+column; every release line Ptah tests has it. The read leaves out the
+`auto_minmax_index_*` indexes that the server adds by itself for a table with
+an `add_minmax_index_for_*` setting. The table's `CREATE TABLE` does not list
+them, and the server refuses a declaration of one. An account the server refuses
 `system.data_skipping_indices` to reads the database all the same, with the
 skipping indexes unknown and a reason saying the account may not read the
 table. A SQL, HCL, DBML or Go export of that read is refused, naming the table

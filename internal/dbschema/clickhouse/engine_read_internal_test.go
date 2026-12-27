@@ -25,7 +25,8 @@ func TestReadTables_CarriesEveryEngineClause(t *testing.T) {
 	db := dbtest.OpenOneConnection(t, engineTableServer)
 	reader := NewClickHouseReader(db.SQL, "default")
 
-	tables, _, err := reader.readTables(t.Context(), "default", viewTables{}, reader.serverDefaults(t.Context()))
+	read, err := reader.readTables(t.Context(), "default", viewTables{}, reader.serverDefaults(t.Context()))
+	tables := read.tables
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(tables, qt.HasLen, 1)
@@ -124,7 +125,8 @@ func TestReadTables_StatesTheServerDefaultOfAllowNullableKey(t *testing.T) {
 			db := dbtest.OpenOneConnection(t, nullableKeyServer(test.serverDefault))
 			reader := NewClickHouseReader(db.SQL, "default")
 
-			tables, _, err := reader.readTables(t.Context(), "default", viewTables{}, reader.serverDefaults(t.Context()))
+			read, err := reader.readTables(t.Context(), "default", viewTables{}, reader.serverDefaults(t.Context()))
+			tables := read.tables
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(tables, qt.HasLen, 1)
