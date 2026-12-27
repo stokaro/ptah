@@ -302,12 +302,11 @@ renderings genuinely differ, so an author who wrote `tabel` and was given CSV
 would have their assertion checked against a layout they did not ask for and be
 told it held.
 
-`match` tests the first value against an unanchored regular expression. Writing
-`output` and `match` together is refused rather than resolved, so a typo in one
-cannot leave the other unchecked, and `format` without `output` is refused for
-the same reason: it would be an instruction nothing reads. An empty
-`format = ""` is refused too — naming no `format` selects the default, but
-writing the attribute says the author expected it to decide something.
+In `.test.hcl`, `match` searches the whole rendered result with an unanchored
+regular expression. Choose `output` or `match`. Either takes `format`. Ptah
+rejects an empty `format` and a `format` without either check. In YAML,
+`match` searches the first value unless you set `result_layout` to `csv` or
+`table`.
 
 ### What a report marks
 
@@ -345,6 +344,8 @@ summary line therefore always states four numbers:
 4 cases, 2 passed, 1 failed, 1 skipped
 ```
 
+Ptah rejects nested blocks in a step or `variable` declaration, even in a
+test of another kind. The error names the block, file and line.
 An unknown step, an unknown attribute, a `test` block without exactly two
 labels, and a `schema` or `apply` step outside a plan case are each refused by
 name rather than ignored. Step order is significant and is preserved, so an

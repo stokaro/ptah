@@ -195,3 +195,12 @@ func TestMigrateDownJSONWithoutConfirmation_FailurePath(t *testing.T) {
 	c.Assert(statusErr, qt.IsNil)
 	c.Assert(decodeRunDocument(c, statusOut).Status.CurrentVersion, qt.Equals, int64(2))
 }
+
+func TestMigrateDown_EnvironmentCannotApproveRollback(t *testing.T) {
+	c := qt.New(t)
+	dir, dbPath := twoMigrationDir(c, childDownSQL)
+	t.Setenv("PTAH_CONFIRM", "1")
+	_, err := runDownThroughRoot("--db-url", atlasurl.SQLiteURLFromPath(dbPath), "--migrations-dir", dir, "--target", "0", "--json")
+	c.Assert(err, qt.ErrorMatches, "(?s).*--json needs --confirm or --dry-run.*")
+	c.Assert(downCurrentVersion(c, dbPath), qt.Equals, int64(2))
+}

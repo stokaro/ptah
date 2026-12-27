@@ -15,6 +15,7 @@ import (
 
 	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/cli/atlas"
+	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationartifact"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/migration/migrationfile"
@@ -40,7 +41,7 @@ func TestOCIRegistryAtlasReferenceE2E(t *testing.T) {
 	c.Setenv(atlasregistry.NamespaceEnvVar, registry)
 	c.Setenv(atlasregistry.PlainHTTP.Name(), "1")
 
-	first := writeMigrationDirectory(c, "CREATE TABLE users (id INTEGER PRIMARY KEY);")
+	first := writeCompatMigrationDirectory(c, "CREATE TABLE users (id INTEGER PRIMARY KEY);")
 	pushed, err := migrationartifact.PushDirectory(ctx, migrationartifact.DirectoryPushOptions{
 		Reference: ociReference,
 		Directory: first,
@@ -88,7 +89,7 @@ func TestOCIRegistryAtlasReferenceE2E(t *testing.T) {
 	// 5. A tag MOVES and a version does not. Pushing a second directory to the
 	// same tag changes what the tag resolves to, and leaves the version
 	// pointing at the first bytes.
-	second := writeMigrationDirectory(c,
+	second := writeCompatMigrationDirectory(c,
 		"CREATE TABLE users (id INTEGER PRIMARY KEY);",
 		"CREATE TABLE orders (id INTEGER PRIMARY KEY);",
 	)
@@ -112,9 +113,25 @@ func TestOCIRegistryAtlasReferenceE2E(t *testing.T) {
 	c.Assert(stillFirst.Descriptor.Digest.String(), qt.Equals, pushed.Descriptor.Digest.String())
 }
 
-// writeMigrationDirectory writes one up/down pair per statement and returns the
-// directory, hashed so a push accepts it.
-func writeMigrationDirectory(c *qt.C, statements ...string) string {
+// The publisher stores the same up/down pairs for both consumers. The
+// native command verifies ptah.sum and ptah-compat requires atlas.sum.
+func writeNativeMigrationDirectory(c *qt.C, statements ...string) string {
+	c.Helper()
+	dir := writeMigrationPairs(c, statements...)
+	_, err := migratesum.WriteWithFormat(dir, migrationfile.DirFormatPtah)
+	c.Assert(err, qt.IsNil)
+	return dir
+}
+
+func writeCompatMigrationDirectory(c *qt.C, statements ...string) string {
+	c.Helper()
+	dir := writeMigrationPairs(c, statements...)
+	out := runCompatMigrateStatus(c, []string{"migrate", "hash", "--dir", "file://" + filepath.ToSlash(dir)})
+	c.Assert(out, qt.Not(qt.Contains), "Error")
+	return dir
+}
+
+func writeMigrationPairs(c *qt.C, statements ...string) string {
 	c.Helper()
 	dir := c.TB.TempDir()
 	for i, statement := range statements {
@@ -124,8 +141,6 @@ func writeMigrationDirectory(c *qt.C, statements ...string) string {
 		c.Assert(os.WriteFile(up, []byte(statement+"\n"), 0o600), qt.IsNil)
 		c.Assert(os.WriteFile(down, []byte("SELECT 1;\n"), 0o600), qt.IsNil)
 	}
-	out := runCompatMigrateStatus(c, []string{"migrate", "hash", "--dir", "file://" + filepath.ToSlash(dir)})
-	c.Assert(out, qt.Not(qt.Contains), "Error")
 	return dir
 }
 

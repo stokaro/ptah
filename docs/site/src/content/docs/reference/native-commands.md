@@ -495,6 +495,9 @@ the constraint `room_slot` on `rooms`, and `public.rooms.room_slot` names it
 where the run covers every schema. `[type=index]` names it as well, since the
 index that enforces the constraint carries its name.
 
+Excluding a column of a composite primary key keeps the whole key out of the
+comparison. Ptah does not plan a shorter key on the remaining columns.
+
 `--exclude` names a primary key, a `UNIQUE` constraint and a `CHECK` constraint
 through their table in the same way. `--exclude
 'kinds.kinds_code_key[type=constraint]'` keeps the unique constraint
@@ -872,6 +875,12 @@ So the observation is supplied rather than read. `--role-usage <file>` takes a
 JSON list of what something else saw — an audit stream, `pg_stat_statements`, a
 proxy log. Without the flag `ROL01` reports itself skipped; with it, every grant
 to a named role on an object absent from the list is reported.
+
+Use `function` or `procedure` as the kind for a routine. Include its argument
+types in the name, such as `app.copy(integer)` or `wipe()`, so each overload
+has a separate usage record. `PRV03` reports every `PUBLIC` grant the
+reader returns, including default `EXECUTE` privileges visible in PostgreSQL
+routine grants.
 
 The severity is `warning` rather than `error` because the signal is a window,
 and a window is evidence of absence only for as long as it covers — a quarterly

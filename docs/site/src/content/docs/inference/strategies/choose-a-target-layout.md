@@ -56,17 +56,19 @@ target:
 
 `prepare` creates `article_vectors`: the key columns, taken from the source
 relation so their types are whatever the application declared, a primary key
-over them, and a foreign key back to `articles` with `ON DELETE CASCADE`. Rows
-arrive as the backfill runs. Deleting a source row takes its vectors with it.
+over them and the chunk ordinal, and a foreign key back to `articles` with
+`ON DELETE CASCADE` and `ON UPDATE CASCADE`. Rows arrive as the backfill runs.
+Vectors follow source key changes and disappear when the source row is deleted.
 
-**What it makes easy.** The source table is untouched, and there is nothing to
-set up: `SELECT *` on the source stays what it was, and a generation is
+**What it makes easy.** The source table keeps its columns. A generation is
 destroyed by dropping one relation. `ptah inference retire` does exactly that —
 and refuses unless the relation carries the comment Ptah wrote when it created
 it, so a target pointed at a table you maintain is never dropped by a
 retirement.
 
-**What it costs.** A join on every search.
+**What it costs.** Every search needs a join. On PostgreSQL the foreign key
+prevents a plain `TRUNCATE articles` while the target exists. If you intend to
+empty both tables, include both in the same `TRUNCATE` statement.
 
 On YDB the table has no foreign key, because YDB has none: `prepare` creates it
 keyed by the source key, with the source's column types, and the chunk ordinal,
@@ -108,9 +110,10 @@ corpus.
 The ordinal orders the chunks; it does not identify them. Text that gains a
 sentence moves every boundary after it, so a re-embedding replaces the row's
 **whole set** rather than matching chunk against chunk — including removing the
-rows a shorter text no longer produces. Verification follows the same unit: a
-source row is covered when its stored rows are exactly the set its current text
-implies, and a key holding rows its set does not declare is a blocking finding.
+rows a shorter text no longer produces. Verification computes the expected
+chunk count from the current text. It checks the ordinals, generation, input
+hash and source version of each stored chunk. Missing, surplus or stale chunks
+block cutover.
 
 ## A table of its own, maintained by you
 
@@ -125,9 +128,11 @@ target:
 
 Without `layout: own_table` the target table is yours. Ptah adds its five
 columns to the relation you name and writes with `UPDATE ... WHERE <key>`, so
-the table must already have a row per source row, keyed the same way: a missing
-row is a row that gets no vector rather than a row that gets created. Retiring
-the generation drops those five columns and leaves the relation.
+the table must already have a row per source row, keyed the same way. On
+PostgreSQL a vector write fails if it finds no matching row. If a source key
+changes, create the matching target row before running catch-up. The outbox
+records both keys so that catch-up clears the old vector and writes the new
+one. Retiring the generation drops those five columns and leaves the relation.
 
 Choose it when the sidecar table is one your application already writes to, or
 when it carries columns of its own beside the vector.

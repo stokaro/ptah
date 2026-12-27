@@ -945,7 +945,7 @@ func appendPrivilegeDeclaration(
 			return true, err
 		}
 		resolved.ObjectType = kind
-		return true, appendRevoke(database, &resolved, sourcePlatform)
+		return true, appendRevoke(database, document.base, &resolved, sourcePlatform)
 	case *ast.DenyPrivilegeNode:
 		resolved := *node
 		kind, err := declaredTargetKind(database, document.base, "DENY", node.ObjectType, node.ObjectName, node.Columns, sourcePlatform)

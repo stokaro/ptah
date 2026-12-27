@@ -569,18 +569,6 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 	return opts, nil
 }
 
-// commandLogWriter is the stream structured logs go to.
-//
-// Human output and JSON output do not share a stream: a JSON run's logs belong
-// on stdout with the records a consumer parses, while a human run keeps them on
-// stderr so the report on stdout stays pipeable.
-func commandLogWriter(cmd *cobra.Command, logFormat string) io.Writer {
-	if logFormat == "json" {
-		return cmd.OutOrStdout()
-	}
-	return cmd.ErrOrStderr()
-}
-
 func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Document) error {
 	// --limit and --to-version select different prefixes of the pending list and
 	// neither outranks the other, so the pair is refused here rather than deep
@@ -625,7 +613,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 		LogFormat:   opts.logFormat,
 		LogLevel:    opts.logLevel,
 		MetricsAddr: opts.metricsAddr,
-		LogWriter:   commandLogWriter(cmd, opts.logFormat),
+		LogWriter:   cliobs.OutputMode{LogFormat: opts.logFormat, JSONDocument: opts.jsonOutput}.LogWriter(cmd.OutOrStdout(), cmd.ErrOrStderr()),
 	})
 	if err != nil {
 		return err
@@ -730,8 +718,8 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 	// Online-DDL routing: `-- +ptah online_ddl_tool=...` directives always
 	// work; the ptah.yaml online_ddl section adds automatic routing of
 	// ALTERs on tables above the configured row threshold.
-	onlineCfg := projectCfg.OnlineDDL
-	interceptor := onlineddl.New(onlineCfg).WithDryRun(opts.dryRun)
+	interceptor := onlineddl.New(projectCfg.OnlineDDL).WithDryRun(opts.dryRun).
+		WithOutput(cliobs.NewOutputWriter(humanOutput(cmd, opts), runtime, "online DDL output"))
 
 	mig, err := newUpMigrator(upMigratorOptions{
 		conn:             conn,
@@ -775,7 +763,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 		mig:       mig,
 		settings:  settings,
 		status:    status,
-		onlineCfg: onlineCfg,
+		onlineCfg: projectCfg.OnlineDDL,
 		dbURL:     dbURL,
 		dialect:   conn.Info().Dialect,
 		dir:       migrationsDir,

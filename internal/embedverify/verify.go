@@ -25,6 +25,8 @@ type SourceRow struct {
 	// Skipped marks a row the specification declined to embed, which is a
 	// deliberate gap rather than missing coverage.
 	Skipped bool
+	// ExpectedChunks counts the vectors implied by this row's current input.
+	ExpectedChunks int
 }
 
 // TargetRow is one row of the generation being verified.
@@ -351,31 +353,25 @@ type corpusWalk struct {
 	tombstones     int
 	skippedTargets int
 	skipped        int
-	// The walk's unit is one SOURCE KEY, not one position. A key holding a set
-	// of chunks arrives as several positions, and every question below is
-	// asked once about the key: whether it is covered, whether its source row
-	// was counted, whether its stored rows form a set.
-	//
-	// currentKey is the key being folded and haveKey says whether there is
-	// one. countedSource and pendingSource hold the key's source row, seen at
-	// most once however many stored rows stand beside it. firstTarget is the
-	// stored row coverage is decided against, and nextOrdinal is what the next
-	// stored row of this key must carry.
+	// Count the source once per key and check each target as it arrives.
+	// Consecutive ordinals alone cannot reveal missing or surplus tails.
 	currentKey    string
 	haveKey       bool
 	countedSource bool
 	pendingSource SourceRow
-	firstTarget   *TargetRow
+	haveTarget    bool
+	missingChunk  bool
 	nextOrdinal   int
 	brokenSet     bool
 
-	malformedSets   keySample
-	missing         keySample
-	stale           keySample
-	wrongGeneration keySample
-	unexpected      keySample
-	missingPayload  keySample
-	wrongDimension  keySample
+	malformedSets    keySample
+	wrongChunkCounts keySample
+	missing          keySample
+	stale            keySample
+	wrongGeneration  keySample
+	unexpected       keySample
+	missingPayload   keySample
+	wrongDimension   keySample
 }
 
 // take folds one position of the walk in.
@@ -410,12 +406,11 @@ func (w *corpusWalk) take(pair Pair) {
 		w.takeTargetShape(*pair.Target)
 		w.takeOrdinal(*pair.Target)
 		w.takeVector(*pair.Target)
+		w.haveTarget = true
 		if pair.Source == nil {
 			w.takeOutOfScope(*pair.Target)
-		}
-		if w.firstTarget == nil {
-			stored := *pair.Target
-			w.firstTarget = &stored
+		} else {
+			w.takeCoverage(*pair.Source, *pair.Target)
 		}
 	}
 }
@@ -431,17 +426,18 @@ func (p Pair) key() string {
 	return p.Target.Key
 }
 
-// closeSet answers the questions that are about a whole set, and resets.
-//
-// Coverage is one of them, and it is decided against the set's FIRST stored
-// row. Every member of a set carries the same generation, version and input
-// hash -- they are facts about the source row -- so the first is the set's
-// answer rather than a sample of it.
+// closeSet checks the length of a contiguous set against the current text.
 func (w *corpusWalk) closeSet() {
-	if w.countedSource {
-		w.takeCoverage(w.pendingSource, w.firstTarget)
+	if w.countedSource && !w.pendingSource.Skipped {
+		expected := w.pendingSource.ExpectedChunks
+		switch {
+		case !w.haveTarget || w.missingChunk:
+			w.missing.add(w.pendingSource.Key)
+		case !w.brokenSet && expected > 0 && w.nextOrdinal != expected:
+			w.wrongChunkCounts.add(w.pendingSource.Key)
+		}
 	}
-	w.countedSource, w.firstTarget = false, nil
+	w.countedSource, w.haveTarget, w.missingChunk = false, false, false
 	w.nextOrdinal, w.brokenSet = 0, false
 }
 
@@ -489,18 +485,10 @@ func (w *corpusWalk) takeTargetShape(row TargetRow) {
 }
 
 // takeCoverage decides what one in-scope source row's stored row says.
-func (w *corpusWalk) takeCoverage(row SourceRow, found *TargetRow) {
-	if found == nil {
-		if !row.Skipped {
-			w.missing.add(row.Key)
-		}
-		return
-	}
-	switch classifyRow(w.expectation, row, *found) {
+func (w *corpusWalk) takeCoverage(row SourceRow, found TargetRow) {
+	switch classifyRow(w.expectation, row, found) {
 	case rowMissing:
-		if !row.Skipped {
-			w.missing.add(row.Key)
-		}
+		w.missingChunk = true
 	case rowWrongGeneration:
 		w.wrongGeneration.add(row.Key)
 	case rowStale:
@@ -559,6 +547,10 @@ func (w *corpusWalk) report(report *Report) {
 	if w.malformedSets.total > 0 {
 		report.addf(LayerCoverage, Blocking, w.malformedSets.total, w.malformedSets.kept,
 			"%d source keys hold rows their chunk set does not declare", w.malformedSets.total)
+	}
+	if w.wrongChunkCounts.total > 0 {
+		report.addf(LayerCoverage, Blocking, w.wrongChunkCounts.total, w.wrongChunkCounts.kept,
+			"%d source keys have a different chunk count than their current text requires", w.wrongChunkCounts.total)
 	}
 	reportCoverage(report, w.missing, w.stale, w.wrongGeneration)
 	if w.sourceRows == 0 {

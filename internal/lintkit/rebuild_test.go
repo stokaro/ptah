@@ -205,9 +205,9 @@ func TestRebuilds_SkipsTheRowThatKeepsTheAutoincrementMark(t *testing.T) {
 		want          map[int]bool
 	}{
 		{name: "the mark", want: map[int]bool{3: true},
-			between: "INSERT INTO sqlite_sequence (name, seq) SELECT 'users_tmp', seq FROM sqlite_sequence WHERE name = 'users'"},
+			between: "INSERT INTO sqlite_sequence (name, seq) SELECT 'users_tmp', seq FROM sqlite_sequence WHERE name = 'users' COLLATE NOCASE"},
 		{name: "the mark of a table in a schema", want: map[int]bool{3: true},
-			between: `INSERT INTO "aux".sqlite_sequence (name, seq) SELECT 'users_tmp', seq FROM "aux".sqlite_sequence WHERE name = 'users'`},
+			between: `INSERT INTO "aux".sqlite_sequence (name, seq) SELECT 'users_tmp', seq FROM "aux".sqlite_sequence WHERE name = 'users' COLLATE NOCASE`},
 		{name: "a row of the table rebuilt", want: make(map[int]bool),
 			between: "INSERT INTO users (id, name) VALUES (9, 'z')"},
 	}
@@ -286,4 +286,26 @@ func FuzzRebuilds(f *testing.F) {
 
 		c.Assert(slices.DeleteFunc(kept, func(drop int) bool { return slices.Contains(candidates, drop) }), qt.HasLen, 0)
 	})
+}
+
+func TestRebuilds_ConflictPolicy(t *testing.T) {
+	tests := []struct {
+		policy string
+		want   map[int]bool
+	}{
+		{policy: "IGNORE", want: make(map[int]bool)},
+		{policy: "REPLACE", want: make(map[int]bool)},
+		{policy: "FAIL", want: map[int]bool{2: true}},
+		{policy: "ROLLBACK", want: map[int]bool{2: true}},
+		{policy: "ABORT", want: map[int]bool{2: true}},
+	}
+	for _, test := range tests {
+		t.Run(test.policy, func(t *testing.T) {
+			c := qt.New(t)
+			file := lintscan.Split("CREATE TABLE users_tmp (id int, name text UNIQUE ON /* policy */ CONFLICT "+test.policy+"); "+
+				"INSERT INTO users_tmp (id, name) SELECT id, name FROM users; "+
+				"DROP TABLE users; ALTER TABLE users_tmp RENAME TO users;", lintscan.ForDialect("sqlite"))
+			c.Assert(lintkit.Rebuilds("sqlite", lintkit.Session{}, file, columnsOf(usersColumns)).Drops, qt.DeepEquals, test.want)
+		})
+	}
 }

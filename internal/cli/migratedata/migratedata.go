@@ -16,6 +16,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/datamigrate"
+	"ptah.run/internal/migrationintegrity"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/migrationfile"
 )
@@ -96,6 +97,10 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 }
 
 func migrateDataCommand(cmd *cobra.Command, opts *options) error {
+	policy, err := migrationintegrity.Resolve()
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	ctx := cmd.Context()
 	out := cmd.OutOrStdout()
 
@@ -159,7 +164,11 @@ func migrateDataCommand(cmd *cobra.Command, opts *options) error {
 		return nil
 	}
 
-	upPath, downPath, err := generator.WriteDataMigrationFiles(opts.migrationsDir, version, opts.description, upSQL, downSQL)
+	authorized, err := migrationintegrity.AuthorizeAppend(opts.migrationsDir, migrationfile.DirFormatPtah, policy, cmd.ErrOrStderr())
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	upPath, downPath, err := generator.WriteDataMigrationFilesFromSnapshot(opts.migrationsDir, version, opts.description, upSQL, downSQL, authorized)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}

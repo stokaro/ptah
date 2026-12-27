@@ -77,6 +77,10 @@ and transaction mode.
 
 ### Planning before publication
 
+If the plan contains only comments, `PlanMigration` and `GenerateMigration`
+return a `*generator.NotesOnlyError`. Read its `Notes` for the manual steps.
+A matching schema returns a nil result and nil error.
+
 `GenerateMigration` plans and writes in one call. Use `PlanMigration` when a
 caller must finish database cleanup or another pre-publication step before any
 migration file appears:

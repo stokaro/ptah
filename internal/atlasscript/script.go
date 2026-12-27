@@ -37,6 +37,8 @@ const (
 type Script struct {
 	Kind Kind
 	Name string
+	// Guards are the conditions a loop checks before opening the iterator.
+	Guards []Step
 	// Steps are the body's steps in the order they were written, which is the
 	// order they run. A script is a sequence, so the slice is the program.
 	Steps []Step
@@ -139,6 +141,9 @@ func Parse(data []byte, filename string) ([]Script, error) {
 		return nil, &ParseError{Message: "the document is not HCL native syntax"}
 	}
 
+	if err := validateSettings(body, "document"); err != nil {
+		return nil, err
+	}
 	masks, err := parseMaskBlocks(body)
 	if err != nil {
 		return nil, err
@@ -206,16 +211,6 @@ func parseScriptBlock(block *hclsyntax.Block, masks map[string]datamask.Mask) (S
 	}
 	script.Iterator = iterator
 
-	scope, shape := scopeConstant, pageShape{}
-	if kind == KindLoop && iterator != nil {
-		scope, shape = scopeBody, pageShape{cursor: iterator.Cursor, batch: iterator.Batch}
-	}
-	steps, err := parseSteps(block.Body, masks, scope, shape)
-	if err != nil {
-		return Script{}, err
-	}
-	script.Steps = steps
-
 	// The pairing is checked here rather than at run time, because a script
 	// with the wrong shape is wrong before it reaches a database. A loop with
 	// no iterator would run its body once over everything -- which for a body
@@ -236,6 +231,14 @@ func parseScriptBlock(block *hclsyntax.Block, masks map[string]datamask.Mask) (S
 		}
 	}
 
+	if kind == KindLoop {
+		script.Guards, script.Steps, err = parseLoopBody(block.Body, masks, pageShape{cursor: iterator.Cursor, batch: iterator.Batch})
+	} else {
+		script.Steps, err = parseSteps(block.Body, masks, scopeConstant, pageShape{})
+	}
+	if err != nil {
+		return Script{}, err
+	}
 	if len(script.Steps) == 0 {
 		return Script{}, &ParseError{
 			Range:   block.DefRange(),

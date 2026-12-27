@@ -516,6 +516,17 @@ func applySchema(
 	// Resolved before the project file is read, so a malformed declaration
 	// fails every apply and not only one whose desired state is a migration
 	// directory.
+	if opts.requireApproval && strings.TrimSpace(opts.planPath) == "" {
+		return "", fmt.Errorf("--%s requires --%s", applyRequireApprovalFlag, applyPlanFlag)
+	}
+	if !opts.requireApproval {
+		for _, name := range []string{approvalSignerFlag, approvalAllowedSignersFlag} {
+			if cmd.Flags().Changed(name) {
+				return "", fmt.Errorf("--%s requires --%s", name, applyRequireApprovalFlag)
+			}
+		}
+	}
+
 	devServerDisposable, err := devdocker.DisposableServerDeclared()
 	if err != nil {
 		return "", err
@@ -746,6 +757,7 @@ func runSchemaApplyOnLockedSession(
 		return "", err
 	}
 	plan, err := atlasschema.PrepareApply(ctx, conn, atlasschema.ApplyRuntimeOptions{
+		RecheckTarget:       !opts.dryRun && !opts.autoApprove,
 		Runtime:             opts.runtime,
 		ProjectRoots:        opts.rowRoots,
 		DevURL:              opts.devURL,
@@ -858,6 +870,11 @@ func runSchemaApplyOnLockedSession(
 		return atlasschema.ApplyOutcomeCanceled, nil
 	}
 
+	if !opts.autoApprove {
+		if err := plan.RecheckTarget(ctx, statements); err != nil {
+			return "", err
+		}
+	}
 	if err := plan.ExecuteSQL(run.dispatching(ctx, conn), sqlText); err != nil {
 		return "", fmt.Errorf("apply schema changes: %w", err)
 	}
@@ -1018,6 +1035,12 @@ func runSchemaApplyPlanFileOnLockedSession(
 		return atlasschema.ApplyOutcomeCanceled, nil
 	}
 
+	if !opts.autoApprove {
+		plan, err = atlasschema.VerifyPlanTarget(ctx, conn, plan, opts.runtime)
+		if err != nil {
+			return "", err
+		}
+	}
 	conn.SchemaWriter().SetDryRun(false)
 	if err := plan.Execute(run.dispatching(ctx, conn), conn, txMode); err != nil {
 		return "", fmt.Errorf("apply schema changes: %w", err)

@@ -16,10 +16,10 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/backslashmode"
+	"ptah.run/internal/lexer"
 	"ptah.run/internal/sqlreach"
 	"ptah.run/internal/sqlsafety"
 	"ptah.run/internal/tableref"
-	"ptah.run/migration/safety"
 )
 
 // ErrRemovalBlocked is the sentinel every refusal in this package wraps: a
@@ -150,14 +150,8 @@ func RefuseStatements(statements []string, current *catalog.Database, info catal
 					}
 				}
 			}
-			for _, dropped := range droppedTables(statement, info.Dialect) {
-				for _, table := range tables {
-					if sameTable(semantics, info.Schema, dropped, table.ref) {
-						return &RefusalError{Removal: difftypes.BlockedRemoval{
-							Kind: difftypes.BlockedTable, Name: table.name, BlockedBy: table.blocker,
-						}}
-					}
-				}
+			if err := refuseTableDrops(statement, info, tables); err != nil {
+				return err
 			}
 		}
 	}
@@ -185,24 +179,59 @@ func blockedTables(current *catalog.Database) []blockedTable {
 	return tables
 }
 
-// droppedTables returns the tables a DROP TABLE statement names, each as its
-// schema, empty where the statement does not qualify it, and its name.
-func droppedTables(statement, dialect string) [][2]string {
-	var tables [][2]string
-	for _, target := range safety.StatementTargets(statement, dialect) {
-		if target.Action != "DROP TABLE" && target.Action != "DROP TABLE IF EXISTS" {
-			continue
-		}
-		for _, parts := range target.Objects {
-			switch len(parts) {
-			case 1:
-				tables = append(tables, [2]string{"", parts[0]})
-			case 2:
-				tables = append(tables, [2]string{parts[0], parts[1]})
-			}
-		}
+// droppedTables reads the whole name list. A statement summary can omit
+// identifiers it cannot display, which would let an excluded child be dropped.
+func droppedTables(statement string, info catalog.ServerInfo) ([][2]string, error) {
+	escapes := backslashmode.Escapes(sqlreach.DialectUsesBackslashEscapes(info.Dialect), info.Capabilities)
+	tokens := sqlreach.SignificantTokens(statement, escapes, info.Dialect)
+	if len(tokens) < 2 || !tokens[0].MatchIdentifierValue("DROP") {
+		return nil, nil
 	}
-	return tables
+	tokens = tokens[1:]
+	if tokens[0].MatchIdentifierValue("TEMPORARY") {
+		tokens = tokens[1:]
+	}
+	if len(tokens) == 0 || (!tokens[0].MatchIdentifierValue("TABLE") && !tokens[0].MatchIdentifierValue("TABLES")) {
+		return nil, nil
+	}
+	tokens = tokens[1:]
+	if len(tokens) >= 2 && tokens[0].MatchIdentifierValue("IF") && tokens[1].MatchIdentifierValue("EXISTS") {
+		tokens = tokens[2:]
+	}
+	var tables [][2]string
+	for {
+		ref, rest, ok := tableName(tokens)
+		if !ok {
+			return nil, fmt.Errorf("cannot read the full DROP TABLE list: %w", ErrRemovalBlocked)
+		}
+		tables = append(tables, [2]string{ref.Schema, ref.Name})
+		if len(rest) == 0 || rest[0].Value != "," {
+			return tables, nil
+		}
+		tokens = rest[1:]
+	}
+}
+
+// tableName joins contiguous tokens because an unquoted name can begin with
+// a digit. Quoted parts, including embedded dots, are decoded by tableref.
+func tableName(tokens []lexer.Token) (tableref.Ref, []lexer.Token, bool) {
+	var name strings.Builder
+	var rest []lexer.Token
+	for i, t := range tokens {
+		if t.Value == "," || t.Type == lexer.TokenSemicolon {
+			rest = tokens[i:]
+			break
+		}
+		if i > 0 && tokens[i-1].Value != "." && t.Value != "." && tokens[i-1].End < t.Start {
+			if !t.MatchIdentifierValue("CASCADE") && !t.MatchIdentifierValue("RESTRICT") && !t.MatchIdentifierValue("PURGE") {
+				return tableref.Ref{}, nil, false
+			}
+			break
+		}
+		name.WriteString(t.Value)
+	}
+	ref, ok := tableref.Parse(name.String())
+	return ref, rest, ok
 }
 
 // sameTable reports whether a and b name one table under semantics, a part
@@ -226,4 +255,24 @@ func droppedSchema(statement string, info catalog.ServerInfo) (string, bool) {
 	}
 	ref, ok := tableref.Parse(tokens[name].Value)
 	return ref.Name, ok && !ref.Qualified
+}
+
+func refuseTableDrops(statement string, info catalog.ServerInfo, tables []blockedTable) error {
+	if len(tables) == 0 {
+		return nil
+	}
+	drops, err := droppedTables(statement, info)
+	if err != nil {
+		return err
+	}
+	for _, dropped := range drops {
+		for _, table := range tables {
+			if sameTable(info.IdentifierSemantics, info.Schema, dropped, table.ref) {
+				return &RefusalError{Removal: difftypes.BlockedRemoval{
+					Kind: difftypes.BlockedTable, Name: table.name, BlockedBy: table.blocker,
+				}}
+			}
+		}
+	}
+	return nil
 }

@@ -30,6 +30,9 @@ func TestServer_HappyPath(t *testing.T) {
 		devURL string
 	}{
 		{name: "no URL", devURL: ""},
+		{name: "registry port only", devURL: "docker+postgres://localhost:5000/postgres/dev"},
+		{name: "digest only", devURL: "docker+postgres://_/postgres@sha256:1234567890123456789012345678901234567890123456789012345678901234/dev"},
+		{name: "extension version only", devURL: "docker+postgres://_/timescale/timescaledb:2.17.2/dev"},
 		{name: "a URL of spaces", devURL: "   "},
 		{name: "a docker URL whose tag no release line matches", devURL: "docker://postgres/latest/dev"},
 		{name: "a docker URL with no tag", devURL: "docker://postgres"},
@@ -264,4 +267,22 @@ func TestServer_ProviderDocker_FailurePath(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `--dev-url dialect "fixture" does not match --url dialect "postgres"`)
 	c.Assert(got.Len(), qt.Equals, 0)
+}
+
+func TestServer_DockerImageVersions(t *testing.T) {
+	for _, tc := range []struct{ url, version string }{
+		{"docker://postgres/17/dev", "17"},
+		{"docker://pgvector/pg17/dev", "17"},
+		{"docker://pgvector/0.8.0-pg17/dev", "17"},
+		{"docker+postgres://_/timescale/timescaledb:2.17.2-pg17/dev", "17"},
+		{"docker://postgis/16-3.4/dev", "16"},
+		{"docker+postgres://localhost:5000/postgres:12/dev", "12"},
+	} {
+		t.Run(tc.url, func(t *testing.T) {
+			c := qt.New(t)
+			got, err := devreach.Server(t.Context(), "postgres", urlname.Names{}, tc.url, 0)
+			c.Assert(err, qt.IsNil)
+			c.Assert(got.Equal(capability.ResolveServerVersion("postgres", tc.version).Capabilities), qt.IsTrue)
+		})
+	}
 }

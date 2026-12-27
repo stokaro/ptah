@@ -156,7 +156,16 @@ func TestInferenceATargetTableOfItsOwnFollowsASourceDeleteE2E(t *testing.T) {
 	runInference(c, ctx, "backfill", "--spec", spec, "--db-url", dbName, "--run-id", "cascade")
 	c.Assert(rowsIn(c, ctx, db, ownedTargetTable), qt.Equals, 3)
 
-	_, err := db.ExecContext(ctx, `DELETE FROM articles WHERE id = 2`)
+	_, err := db.ExecContext(ctx, `UPDATE articles SET id = 20 WHERE id = 2`)
+	c.Assert(err, qt.IsNil)
+	var follows bool
+	c.Assert(db.QueryRowContext(ctx, `SELECT embedding IS NOT NULL FROM article_embeddings WHERE id = 20`).Scan(&follows), qt.IsNil)
+	c.Assert(follows, qt.IsTrue)
+	runInference(c, ctx, "catchup", "--spec", spec, "--db-url", dbName, "--run-id", "cascade")
+	verified := runInference(c, ctx, "verify", "--spec", spec, "--db-url", dbName, "--run-id", "cascade")
+	c.Assert(verified, qt.Contains, "every deterministic layer passed")
+
+	_, err = db.ExecContext(ctx, `DELETE FROM articles WHERE id = 20`)
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(rowsIn(c, ctx, db, ownedTargetTable), qt.Equals, 2)
@@ -233,6 +242,13 @@ func freshSourceOnlyDatabase(
 	c *qt.C, ctx context.Context, dbURL, prefix string,
 ) (*sql.DB, string) {
 	c.Helper()
+	db, dbName := freshEmptyInferenceDatabase(c, ctx, dbURL, prefix)
+	seedCLIArticles(c, ctx, db)
+	return db, dbName
+}
+
+func freshEmptyInferenceDatabase(c *qt.C, ctx context.Context, dbURL, prefix string) (*sql.DB, string) {
+	c.Helper()
 	adminDB, err := sql.Open("pgx", dbURL)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { adminDB.Close() })
@@ -246,7 +262,6 @@ func freshSourceOnlyDatabase(
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { db.Close() })
 
-	seedCLIArticles(c, ctx, db)
 	return db, dbName
 }
 

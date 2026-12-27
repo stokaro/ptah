@@ -22,6 +22,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/internal/defaultlit"
+	"ptah.run/internal/deporder"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/normalize"
@@ -154,7 +155,11 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	result = append(result, p.removeTriggers(diff, semantics)...)
 	result = append(result, movedTriggers...)
 	result = append(result, p.removeViews(diff)...)
-	result = append(result, p.removeTables(diff)...)
+	removed, err := p.removeTables(diff, semantics)
+	if err != nil {
+		return nil, err
+	}
+	result = append(result, removed...)
 	result = withRebuildForeignKeySession(result, rebuilds)
 	if p.statements == planext.StatementStyleExact {
 		// A raw statement here is a pragma, a copy of a table's rows or a rename
@@ -900,6 +905,10 @@ func rebuildCopiedColumns(
 		if field.StructName != table.StructName {
 			continue
 		}
+		if strings.TrimSpace(field.GeneratedExpression) != "" {
+			// SQLite computes the destination value even if the source column was writable.
+			continue
+		}
 		if added[field.Name] {
 			if err := validateRebuiltAddedColumn(table, field); err != nil {
 				return nil, err
@@ -1185,16 +1194,27 @@ func (p *Planner) removeIndexes(diff *difftypes.SchemaDiff, rebuilds tableRebuil
 	return result
 }
 
-func (p *Planner) removeTables(diff *difftypes.SchemaDiff) []ast.Node {
-	result := make([]ast.Node, 0, len(diff.TablesRemoved))
-	for _, tableName := range diff.TablesRemoved.Names() {
+func (p *Planner) removeTables(diff *difftypes.SchemaDiff, semantics identifier.Semantics) ([]ast.Node, error) {
+	references := diff.TablesRemoved.ObservedReferences(semantics)
+	ordered := deporder.TableDropOrderWithObservedDependencies(diff.TablesRemoved.Names(), nil, nil, references)
+	// An unresolved cycle keeps input order. Refuse it before executing any
+	// drops, since SQLite checks child rows when it drops their parent.
+	seen := make(map[string]bool, len(ordered))
+	result := make([]ast.Node, 0, len(ordered))
+	for _, tableName := range ordered {
+		for _, parent := range references[tableName] {
+			if seen[parent] {
+				return nil, fmt.Errorf("cannot drop SQLite tables %q and %q in a foreign key cycle: remove the constraint first", tableName, parent)
+			}
+		}
+		seen[tableName] = true
 		drop := ast.NewDropTable(tableName).SetIfExists()
 		if p.statements != planext.StatementStyleExact {
 			drop.SetComment("WARNING: This will delete all data!")
 		}
 		result = append(result, drop)
 	}
-	return result
+	return result, nil
 }
 
 func (p *Planner) addViews(

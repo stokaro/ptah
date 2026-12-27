@@ -93,11 +93,11 @@ func TestDiscoverReturnsReadErrors(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `scan seeds: boom`)
 }
 
-func TestIsConflictErrorMatchesPortableMessages(t *testing.T) {
+func TestIsConflictErrorRejectsUnclassifiedMessages(t *testing.T) {
 	c := qt.New(t)
 
-	c.Assert(IsConflictError(errors.New(`SQL execution failed: ERROR: duplicate key value violates unique constraint "users_email_key"`)), qt.IsTrue)
-	c.Assert(IsConflictError(errors.New(`Error 1062: Duplicate entry 'a@example.com' for key 'users.email'`)), qt.IsTrue)
+	c.Assert(IsConflictError(errors.New(`SQL execution failed: ERROR: duplicate key value violates unique constraint "users_email_key"`)), qt.IsFalse)
+	c.Assert(IsConflictError(errors.New(`Error 1062: Duplicate entry 'a@example.com' for key 'users.email'`)), qt.IsFalse)
 	c.Assert(IsConflictError(errors.New("syntax error near INSERT")), qt.IsFalse)
 }
 

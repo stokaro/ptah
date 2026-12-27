@@ -295,17 +295,17 @@ func TestCopyStatement_KeepsTheSequenceOfTheOldTable(t *testing.T) {
 		{
 			name:      "a plain table",
 			statement: sqliterebuild.CopyStatement{New: "new_t", Old: "t"},
-			want:      `INSERT INTO sqlite_sequence (name, seq) SELECT 'new_t', seq FROM sqlite_sequence WHERE name = 't';`,
+			want:      `INSERT INTO sqlite_sequence (name, seq) SELECT 'new_t', seq FROM sqlite_sequence WHERE name = 't' COLLATE NOCASE;`,
 		},
 		{
 			name:      "a table in a schema",
 			statement: sqliterebuild.CopyStatement{New: "aux.new_t", Old: "aux.t"},
-			want:      `INSERT INTO "aux".sqlite_sequence (name, seq) SELECT 'new_t', seq FROM "aux".sqlite_sequence WHERE name = 't';`,
+			want:      `INSERT INTO "aux".sqlite_sequence (name, seq) SELECT 'new_t', seq FROM "aux".sqlite_sequence WHERE name = 't' COLLATE NOCASE;`,
 		},
 		{
 			name:      "a name holding a quote",
 			statement: sqliterebuild.CopyStatement{New: "new_it's", Old: "it's"},
-			want:      `INSERT INTO sqlite_sequence (name, seq) SELECT 'new_it''s', seq FROM sqlite_sequence WHERE name = 'it''s';`,
+			want:      `INSERT INTO sqlite_sequence (name, seq) SELECT 'new_it''s', seq FROM sqlite_sequence WHERE name = 'it''s' COLLATE NOCASE;`,
 		},
 	}
 	for _, test := range tests {

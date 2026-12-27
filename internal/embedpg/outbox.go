@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"ptah.run/internal/embedcatchup"
-	"ptah.run/internal/embeddigest"
 	"ptah.run/internal/embedgen"
 	"ptah.run/internal/embedstore"
 )
@@ -66,9 +65,12 @@ func NewOutbox(db outboxDatabase, spec embedgen.Spec) (*Outbox, error) {
 // `b_c` cannot fold onto one name -- the same reason a key's components are
 // length-prefixed everywhere else in the lifecycle.
 func (o *Outbox) TableName() string {
-	return embedstore.TablePrefix + "outbox_" +
-		sanitizeIdentifier(o.spec.Source.Table) + "_" +
-		embeddigest.Short(SourceIdentity(o.spec.Source.Schema, o.spec.Source.Table))
+	return o.objectName("")
+}
+
+func (o *Outbox) objectName(suffix string) string {
+	return embedgen.ObjectName(embedstore.TablePrefix+"outbox_"+sanitizeIdentifier(o.spec.Source.Table),
+		SourceIdentity(o.spec.Source.Schema, o.spec.Source.Table), suffix)
 }
 
 // SourceIdentity is what identifies the source a run reads and an outbox
@@ -90,7 +92,7 @@ func SourceIdentity(schema, table string) string {
 
 // FunctionName is what this outbox's trigger function is called.
 func (o *Outbox) FunctionName() string {
-	return o.TableName() + "_capture"
+	return o.objectName("_capture")
 }
 
 // TriggerNames are what the triggers on the source table are called.
@@ -101,7 +103,7 @@ func (o *Outbox) FunctionName() string {
 // that -- but a WHEN clause referring to OLD cannot sit on a trigger that also
 // fires for INSERT.
 func (o *Outbox) TriggerNames() []string {
-	return []string{o.TableName() + "_write", o.TableName() + "_update"}
+	return []string{o.objectName("_write"), o.objectName("_update")}
 }
 
 // installForSpecs installs one source-level outbox for every live generation
@@ -340,6 +342,10 @@ func (o *Outbox) createFunction() string {
 			ELSE
 				captured_key := to_jsonb(ARRAY[%s]);
 				captured_version := %s;
+				IF TG_OP = 'UPDATE' AND to_jsonb(ARRAY[%s]) IS DISTINCT FROM captured_key THEN
+					INSERT INTO %s (xact, row_key, operation, source_version)
+					VALUES (pg_current_xact_id()::text::bigint, to_jsonb(ARRAY[%s])::text, 'delete', %s);
+				END IF;
 			END IF;
 			INSERT INTO %s (xact, row_key, operation, source_version)
 			VALUES (pg_current_xact_id()::text::bigint, captured_key::text, lower(TG_OP), captured_version);
@@ -349,6 +355,8 @@ func (o *Outbox) createFunction() string {
 		quoteIdentifier(o.FunctionName()),
 		o.keyExpression("OLD"), o.versionExpression("OLD"),
 		o.keyExpression("NEW"), o.versionExpression("NEW"),
+		o.keyExpression("OLD"), quoteIdentifier(o.TableName()),
+		o.keyExpression("OLD"), o.versionExpression("OLD"),
 		quoteIdentifier(o.TableName()))
 }
 

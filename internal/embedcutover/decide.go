@@ -92,6 +92,9 @@ func AssessReadiness(plan Plan, policy Policy, observed Observed) Readiness {
 // the caller. It is deliberately unsettled, so [Decide] can add to it.
 func decideState(plan Plan, policy Policy, observed Observed) Decision {
 	decision := Decision{PlanDigest: plan.Digest()}
+	if plan.Generation != "" && plan.Generation == observed.ActivePointer {
+		decision.refusef("queries already read generation %s", plan.Generation)
+	}
 	decideEvidence(&decision, plan, policy)
 	decideDrift(&decision, plan, observed)
 	decideStaleness(&decision, plan, policy, observed)

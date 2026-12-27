@@ -485,3 +485,20 @@ func (w *lineLogWriter) logLine(line string) {
 	}
 	w.logger.Info(w.msg, "output", line)
 }
+
+// OutputMode selects the streams for migration logs and run documents.
+type OutputMode struct {
+	// LogFormat is the requested log encoding.
+	LogFormat string
+	// JSONDocument reserves standard output for one machine-readable document.
+	JSONDocument bool
+}
+
+// LogWriter reserves stdout for a command's document. A command without a
+// document can stream JSON log records there instead.
+func (mode OutputMode) LogWriter(stdout, stderr io.Writer) io.Writer {
+	if mode.LogFormat == logFormatJSON && !mode.JSONDocument {
+		return stdout
+	}
+	return stderr
+}

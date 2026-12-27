@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"ptah.run/internal/fsdurable"
 	"ptah.run/internal/gitsource"
 	"ptah.run/internal/httpsource"
 	"ptah.run/internal/pathguard"
@@ -164,36 +165,54 @@ func WriteFile(files []sourcecontent.File, out string) (string, error) {
 // WriteDirectory writes the selected files under a new directory at out, at
 // their paths relative to the selected directory, and returns its absolute
 // path. Nothing of it is left behind when a file cannot be written.
-func WriteDirectory(files []sourcecontent.File, out string) (written string, err error) {
+func WriteDirectory(files []sourcecontent.File, out string) (string, error) {
+	return writeDirectory(files, out, create)
+}
+
+func writeDirectory(files []sourcecontent.File, out string, write func(*os.Root, string, []byte) error) (written string, err error) {
 	output, err := absent(out)
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(output, 0o700); err != nil {
-		return "", fmt.Errorf("create the output directory: %w", err)
+	parent := filepath.Dir(output)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return "", fmt.Errorf("create the output parent: %w", err)
 	}
-	defer func() {
-		if err != nil {
-			_ = os.RemoveAll(output)
-		}
-	}()
-	root, err := os.OpenRoot(output)
+	staging, err := os.MkdirTemp(parent, "."+filepath.Base(output)+".tmp-*")
 	if err != nil {
-		return "", fmt.Errorf("open the output directory: %w", err)
+		return "", fmt.Errorf("stage the output directory: %w", err)
 	}
-	defer func() { _ = root.Close() }()
+	defer os.RemoveAll(staging)
+	root, err := os.OpenRoot(staging)
+	if err != nil {
+		return "", fmt.Errorf("open the staging directory: %w", err)
+	}
+	if err := writeFiles(root, files, write); err != nil {
+		_ = root.Close()
+		return "", err
+	}
+	if err := root.Close(); err != nil {
+		return "", fmt.Errorf("close the staging directory: %w", err)
+	}
+	if err := fsdurable.MoveDirNoReplace(staging, output); err != nil {
+		return "", fmt.Errorf("install the output directory: %w", err)
+	}
+	return output, nil
+}
+
+func writeFiles(root *os.Root, files []sourcecontent.File, write func(*os.Root, string, []byte) error) error {
 	for _, file := range files {
 		name := filepath.FromSlash(file.Path)
 		if dir := filepath.Dir(name); dir != "." {
 			if err := root.MkdirAll(dir, 0o700); err != nil {
-				return "", fmt.Errorf("create %s: %w", dir, err)
+				return fmt.Errorf("create %s: %w", dir, err)
 			}
 		}
-		if err := create(root, name, file.Data); err != nil {
-			return "", err
+		if err := write(root, name, file.Data); err != nil {
+			return err
 		}
 	}
-	return output, nil
+	return nil
 }
 
 // absent resolves out and refuses one that exists: a pull never writes over

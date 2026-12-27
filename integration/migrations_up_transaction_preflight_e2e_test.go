@@ -179,3 +179,29 @@ func TestAtlasMigrateApplyRefusesTheConcurrentIndexBeforeTheFirstFileE2E(t *test
 		})
 	}
 }
+
+func TestMigrationsUpMySQLAutocommitPreflightE2E(t *testing.T) {
+	scratch := newMySQLScratch(qt.New(t))
+	statements := []string{
+		"/*!40101 SET AUTOCOMMIT=0 */",
+		"SET `autocommit`=0",
+		"SET @@`autocommit`=0",
+		"/*!40101 START TRANSACTION */",
+	}
+	for _, statement := range statements {
+		t.Run(statement, func(t *testing.T) {
+			c := qt.New(t)
+			database, target := scratch.builtAs(c, "autocommit", "CREATE TABLE t (a INT)")
+			dir := runnerMigrations(c, map[string]string{
+				"0000000001_body.up.sql":   "INSERT INTO t VALUES (1);\n" + statement + ";\nINSERT INTO t VALUES (2);\n",
+				"0000000001_body.down.sql": "SELECT 1;\n",
+			})
+			got := migrationsUp(c, dir, target, "--tx-mode", "none")
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(got.Stderr, qt.Contains, "controls transaction state")
+			var rows int
+			c.Assert(scratch.admin.QueryRowContext(c.Context(), "SELECT COUNT(*) FROM `"+database+"`.t").Scan(&rows), qt.IsNil)
+			c.Assert(rows, qt.Equals, 0)
+		})
+	}
+}

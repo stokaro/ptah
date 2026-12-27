@@ -17,6 +17,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/spf13/cobra"
 
+	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/cli/internal/cmdadapter"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/migrationsource"
@@ -124,11 +125,11 @@ func TestAtlasProjectCaptureLocalPreservesProjectRoot(t *testing.T) {
   }
 }
 `), 0o600), qt.IsNil)
-	project, _, err := openAtlasProject(context.Background(), atlasProjectFlagValues{
+	project, _, err := openAtlasProjectWithPolicy(context.Background(), atlasProjectFlagValues{
 		configPath:  "file://" + filepath.ToSlash(filepath.Join(projectDir, "atlas.hcl")),
 		configNamed: true,
 		envName:     "local",
-	})
+	}, atlascompatpolicy.Full(), "")
 	c.Assert(err, qt.IsNil)
 
 	preservedDir := filepath.Join(parentDir, "preserved")
@@ -189,7 +190,7 @@ func TestAtlasMigrateDownFormatPreservesProjectRoot(t *testing.T) {
 			envName:     "local",
 		},
 		changed: true,
-	})
+	}, atlascompatpolicy.Full())
 	c.Assert(err, qt.IsNil)
 
 	preservedDir := filepath.Join(parentDir, "preserved")

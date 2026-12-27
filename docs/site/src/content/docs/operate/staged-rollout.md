@@ -238,7 +238,7 @@ revision table with `ptah migrations status`:
 | --- | --- |
 | Every migration of the release applied | Counts the target as succeeded and does not run it, whatever was recorded |
 | A dirty revision row | Records `failed`, `partial` or `unknown` as the row says, and does not run it |
-| Nothing readable | Records `unknown`, and does not run it |
+| Nothing readable | Keeps a recorded `failed` or `partial` status, otherwise records `unknown`. Reports the read error and skips the target |
 | Pending migrations after a recorded `failed` or `partial` | Runs it again only with `--retry-failed` |
 | Pending migrations after any other status, `unknown` included | Runs it again |
 

@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/sqlite/sqlitetable"
+	"ptah.run/internal/builtindialects"
 	"ptah.run/internal/collatedkey"
 	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/dialectlexer"
@@ -101,7 +102,7 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		return nil, err
 	}
 
-	foreignKeysByTable, err := r.readForeignKeysByTable(ctx, sqliteCatalog.tableDDLByName, skipped)
+	foreignKeysByTable, err := r.readForeignKeysByTable(ctx, sqliteCatalog.tableDDLByName, columnsByTable, skipped)
 	if err != nil {
 		return nil, err
 	}
@@ -309,7 +310,7 @@ func (r *Reader) readSchemaCatalog(ctx context.Context) (sqliteSchemaCatalog, er
 		SELECT type, name, tbl_name, sql
 		FROM %s
 		WHERE type IN ('table', 'index', 'view', 'trigger')
-		  AND NOT (type = 'table' AND name LIKE 'sqlite\_%%' ESCAPE '\')
+		  AND (type != 'table' OR `+builtindialects.SQLiteUserName+`)
 		  AND NOT (type IN ('table', 'view') AND name IN (`+revisiontable.NativeSQLNames+`))
 		ORDER BY type, tbl_name, name
 	`, r.schemaObject("sqlite_schema"))
@@ -471,7 +472,7 @@ func (r *Reader) readColumnsByTable(ctx context.Context, skipped []string) (map[
 		FROM %s AS m
 		JOIN pragma_table_xinfo(m.name, ?) AS x
 		WHERE m.type = 'table'
-		  AND m.name NOT LIKE 'sqlite\_%%' ESCAPE '\'
+		  AND `+builtindialects.SQLiteUserTable+`
 		  AND m.name NOT IN (`+revisiontable.NativeSQLNames+`)%s
 		ORDER BY m.name, x.cid
 	`, r.schemaObject("sqlite_schema"), exclusion)
@@ -642,7 +643,7 @@ func (r *Reader) readIndexEntriesByTable(ctx context.Context, skipped []string) 
 		FROM %s AS m
 		JOIN pragma_index_list(m.name, ?) AS il
 		WHERE m.type = 'table'
-		  AND m.name NOT LIKE 'sqlite\_%%' ESCAPE '\'
+		  AND `+builtindialects.SQLiteUserTable+`
 		  AND m.name NOT IN (`+revisiontable.NativeSQLNames+`)%s
 		ORDER BY m.name, il.seq
 	`, r.schemaObject("sqlite_schema"), exclusion)
@@ -777,7 +778,7 @@ func (r *Reader) readIndexColumnsByIndex(ctx context.Context, skipped []string) 
 		JOIN pragma_index_list(m.name, ?) AS il
 		JOIN pragma_index_xinfo(il.name, ?) AS ix
 		WHERE m.type = 'table'
-		  AND m.name NOT LIKE 'sqlite\_%%' ESCAPE '\'
+		  AND `+builtindialects.SQLiteUserTable+`
 		  AND m.name NOT IN (`+revisiontable.NativeSQLNames+`)%s
 		ORDER BY il.name, ix.seqno
 	`, r.schemaObject("sqlite_schema"), exclusion)
@@ -996,6 +997,7 @@ func primaryKeyConstraint(tableName, schema string, columns []catalog.Column, dd
 
 func (r *Reader) readForeignKeysByTable(ctx context.Context,
 	tableDDLByName map[string]string,
+	columnsByTable map[string][]catalog.Column,
 	skipped []string,
 ) (map[string][]catalog.Constraint, error) {
 	exclusion, exclusionArguments := excludeTablesFilter(skipped)
@@ -1004,7 +1006,7 @@ func (r *Reader) readForeignKeysByTable(ctx context.Context,
 		FROM %s AS m
 		JOIN pragma_foreign_key_list(m.name, ?) AS fk
 		WHERE m.type = 'table'
-		  AND m.name NOT LIKE 'sqlite\_%%' ESCAPE '\'
+		  AND `+builtindialects.SQLiteUserTable+`
 		  AND m.name NOT IN (`+revisiontable.NativeSQLNames+`)%s
 		ORDER BY m.name, fk.id, fk.seq
 	`, r.schemaObject("sqlite_schema"), exclusion)
@@ -1014,6 +1016,9 @@ func (r *Reader) readForeignKeysByTable(ctx context.Context,
 	}
 	defer rows.Close()
 
+	// The pragma returns the spelling in REFERENCES. Resolve it to the
+	// stored names before linking the constraint to its parent.
+	names := storedNames(columnsByTable)
 	groupsByTable := make(map[string]map[int]*catalog.Constraint)
 	for rows.Next() {
 		var (
@@ -1030,6 +1035,9 @@ func (r *Reader) readForeignKeysByTable(ctx context.Context,
 		if err := rows.Scan(&tableName, &id, &seq, &refTable, &from, &to, &onUpdate, &onDelete, &match); err != nil {
 			return nil, fmt.Errorf("sqlite: scan foreign key: %w", err)
 		}
+		refTable = names.table(refTable)
+		from = names.column(tableName, from)
+		to.String = names.column(refTable, to.String)
 		groups := groupsByTable[tableName]
 		if groups == nil {
 			groups = make(map[int]*catalog.Constraint)
@@ -1076,7 +1084,9 @@ func (r *Reader) readForeignKeysByTable(ctx context.Context,
 		constraints := make([]catalog.Constraint, 0, len(ids))
 		for _, id := range ids {
 			constraint := groups[id]
-			applyForeignKeyDetail(constraint, details)
+			if !applyForeignKeyDetail(constraint, details) {
+				return nil, fmt.Errorf("sqlite: cannot match foreign key on %q (%s) to its CREATE TABLE clause", tableName, strings.Join(constraint.ColumnNames, ", "))
+			}
 			if constraint.Name == "" {
 				constraint.Name = schemaprep.GenerateForeignKeyName(tableName, strings.Join(constraint.ColumnNames, "_"))
 				constraint.GeneratedName = true
@@ -1094,9 +1104,9 @@ func (r *Reader) readForeignKeysByTable(ctx context.Context,
 func applyForeignKeyDetail(
 	constraint *catalog.Constraint,
 	details map[foreignKeySignature]foreignKeyDetail,
-) {
+) bool {
 	if constraint.ForeignTable == nil {
-		return
+		return false
 	}
 	detail, found := details[foreignKeySignature{
 		columns:        strings.Join(constraint.ColumnNames, ","),
@@ -1104,13 +1114,14 @@ func applyForeignKeyDetail(
 		foreignColumns: strings.Join(constraint.ForeignColumns, ","),
 	}.folded()]
 	if !found {
-		return
+		return false
 	}
 	if detail.name != "" {
 		constraint.Name = detail.name
 	}
 	constraint.Deferrable = detail.deferrable
 	constraint.Initially = detail.initially
+	return true
 }
 
 func normalizeSQLiteAction(action string) string {
@@ -1810,4 +1821,39 @@ func parseTriggerDDL(name, table, schema, ddl string) catalog.Trigger {
 		trigger.ForEach = strings.ToUpper(ddl[matches[8]:matches[9]])
 	}
 	return trigger
+}
+
+// SQLite reports the spelling in REFERENCES even when the catalog uses
+// different ASCII case. Keep names outside the inspected scope verbatim.
+type foreignKeyNames struct {
+	tables  map[string]string
+	columns map[tableColumnKey]string
+}
+
+func storedNames(columnsByTable map[string][]catalog.Column) foreignKeyNames {
+	fold := identifier.ComparisonASCIIInsensitive.IdentityKey
+	tables := make(map[string]string, len(columnsByTable))
+	columns := make(map[tableColumnKey]string)
+	for name, list := range columnsByTable {
+		tables[fold(name)] = name
+		for _, col := range list {
+			columns[tableColumnKey{name, fold(col.Name)}] = col.Name
+		}
+	}
+
+	return foreignKeyNames{tables: tables, columns: columns}
+}
+
+func (n foreignKeyNames) table(raw string) string {
+	if name, ok := n.tables[identifier.ComparisonASCIIInsensitive.IdentityKey(raw)]; ok {
+		return name
+	}
+	return raw
+}
+
+func (n foreignKeyNames) column(table, raw string) string {
+	if name, ok := n.columns[tableColumnKey{table, identifier.ComparisonASCIIInsensitive.IdentityKey(raw)}]; ok {
+		return name
+	}
+	return raw
 }

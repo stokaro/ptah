@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/migratorext"
 	"ptah.run/internal/migratorext/builtin"
 	"ptah.run/internal/plsqllabel"
+	"ptah.run/internal/sqlsafety"
 	"ptah.run/internal/sqlserverbatch"
 )
 
@@ -76,6 +77,9 @@ var blocksByDialect = descriptortable.New(func(described descriptor.Dialect) blo
 // it does.
 func Controls(statement, dialect string) bool {
 	options := dialectlexer.Options(dialect)
+	if options.ExecutableComments != lexer.ExecutableCommentsNone {
+		statement = sqlsafety.SQLForAssessment(statement, dialect)
+	}
 	services := builtin.Lookup(dialect)
 	if sqlserverbatch.Reads(dialect) {
 		if read, err := sqlserverbatch.Read(statement); err == nil {
@@ -125,8 +129,8 @@ func compoundControls(tokens []lexer.Token, services migratorext.Services) bool 
 	return false
 }
 
-// setsTransaction is [isSet] for the statement at the start of tokens, up to
-// its semicolon.
+// setsTransaction checks one SET statement, including the first statement
+// of a compound body. A quoted MySQL system variable keeps its backticks.
 func setsTransaction(tokens []lexer.Token, services migratorext.Services) bool {
 	if !tokens[0].MatchIdentifierValue("SET") {
 		return false
@@ -135,7 +139,8 @@ func setsTransaction(tokens []lexer.Token, services migratorext.Services) bool {
 		if token.Type == lexer.TokenSemicolon {
 			return false
 		}
-		if token.MatchIdentifierValue("TRANSACTION") || services.AutocommitControl && token.MatchIdentifierValue("AUTOCOMMIT") {
+		if token.MatchIdentifierValue("TRANSACTION") || token.MatchIdentifierValue("IMPLICIT_TRANSACTIONS") ||
+			services.AutocommitControl && (token.MatchIdentifierValue("AUTOCOMMIT") || token.MatchIdentifierValue("`autocommit`")) {
 			return true
 		}
 	}
@@ -371,7 +376,7 @@ func controls(statement string, options lexer.Options, services migratorext.Serv
 	if len(tokens) == 0 {
 		return false
 	}
-	return isPrimary(tokens, services) || isSet(statement, options, tokens, services)
+	return isPrimary(tokens, services) || setsTransaction(tokens, services)
 }
 
 // significantTokens tokenizes source and drops whitespace and comments.
@@ -422,19 +427,6 @@ func isPrimary(tokens []lexer.Token, services migratorext.Services) bool {
 		return len(tokens) > 1 && matchesAny(tokens[1], "TRAN", "TRANSACTION", "DISTRIBUTED")
 	}
 	return false
-}
-
-// isSet reports a SET statement that changes the transaction's characteristics
-// or the session's autocommit mode.
-func isSet(statement string, options lexer.Options, tokens []lexer.Token, services migratorext.Services) bool {
-	if !tokens[0].MatchIdentifierValue("SET") {
-		return false
-	}
-	if migratorext.ContainsIdentifierSequence(statement, options, "TRANSACTION") ||
-		migratorext.ContainsIdentifierSequence(statement, options, "IMPLICIT_TRANSACTIONS") {
-		return true
-	}
-	return services.AutocommitControl && migratorext.ContainsIdentifierSequence(statement, options, "AUTOCOMMIT")
 }
 
 func matchesAny(token lexer.Token, keywords ...string) bool {

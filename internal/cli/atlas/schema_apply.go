@@ -751,14 +751,11 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 		// The dev database rehearses the exact ordered statements that would be
 		// applied — including edited SQL — and a failed rehearsal refuses the
 		// apply before the target is touched.
-		if err := plan.SimulateOnDev(cmd.Context(), atlasschema.SimulateOptions{
-			DevURL:              opts.devURL,
-			TargetURL:           opts.url,
-			DesiredURLs:         opts.toURLs,
-			Statements:          statements,
-			DevServerDisposable: opts.devServerDisposable,
-		}); err != nil {
+		if err := plan.SimulateOnDev(cmd.Context(), opts.simulation(statements)); err != nil {
 			return "", err
+		}
+		if err := plan.CheckStatements(cmd.Context(), statements); err != nil {
+			return "", fmt.Errorf("apply schema changes: %w", err)
 		}
 		if opts.dryRun {
 			return "", nil
@@ -780,6 +777,16 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 		}
 		return "Schema apply completed successfully.", nil
 	})
+}
+
+func (o atlasSchemaApplyOptions) simulation(statements []string) atlasschema.SimulateOptions {
+	return atlasschema.SimulateOptions{
+		DevURL:              o.devURL,
+		TargetURL:           o.url,
+		DesiredURLs:         o.toURLs,
+		Statements:          statements,
+		DevServerDisposable: o.devServerDisposable,
+	}
 }
 
 // atlasSchemaApplyDesiredSources is the desired state of a run, as sources.
@@ -1062,10 +1069,10 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		}); err != nil {
 			return "", err
 		}
+		if err := atlasschema.CheckApplyStatements(cmd.Context(), conn, statements); err != nil {
+			return "", fmt.Errorf("apply schema changes: %w", err)
+		}
 		if opts.dryRun {
-			if err := atlasschema.CheckApplyStatements(cmd.Context(), conn, statements); err != nil {
-				return "", fmt.Errorf("apply schema changes: %w", err)
-			}
 			return "", nil
 		}
 

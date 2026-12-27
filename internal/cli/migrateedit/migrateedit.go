@@ -59,7 +59,7 @@ func runEdit(cmd *cobra.Command, opts *migratemaint.Options, inputs *editInputs)
 		return cmdutil.Fail(cmd, err)
 	}
 	dir, version, format := r.Dir, r.Version, r.Format
-	if err := opts.Guard(cmd.Context(), cmd.OutOrStdout(), version, format); err != nil {
+	if err := opts.Guard(cmd.Context(), cmd.OutOrStdout(), version, format, migratemaint.Edit); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 	upPath, downPath, err := migrateops.LocatePair(dir, version, format)
@@ -83,7 +83,7 @@ func runEdit(cmd *cobra.Command, opts *migratemaint.Options, inputs *editInputs)
 		return cmdutil.Fail(cmd, err)
 	}
 	out := cmd.OutOrStdout()
-	fmt.Fprintf(out, "Edited migration %d\n", version)
+	fmt.Fprintf(out, "Edited migration %s\n", version)
 	fmt.Fprintf(out, "Wrote %s/%s\n", dir, res.SumFile)
 	return nil
 }

@@ -255,16 +255,12 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 		projectCfg.StringValue(projectconfig.StringMigrationConnectTimeout),
 	)
 
-	logWriter := cmd.ErrOrStderr()
-	if opts.logFormat == "json" && !opts.jsonOutput {
-		logWriter = cmd.OutOrStdout()
-	}
 	runtime, err := cliobs.Start(context.WithoutCancel(cmd.Context()), cliobs.Options{
 		Command:     "migrations.status",
 		LogFormat:   opts.logFormat,
 		LogLevel:    opts.logLevel,
 		MetricsAddr: opts.metricsAddr,
-		LogWriter:   logWriter,
+		LogWriter:   cliobs.OutputMode{LogFormat: opts.logFormat, JSONDocument: opts.jsonOutput}.LogWriter(cmd.OutOrStdout(), cmd.ErrOrStderr()),
 	})
 	if err != nil {
 		return err

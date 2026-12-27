@@ -759,3 +759,32 @@ func TestAnalyze_GrantedTablesLeaveOtherObjectsOut_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+func TestAnalyze_RoutineGrants(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Roles: []schemamodel.Role{{Name: "left"}, {Name: "right"}, {Name: "unused"}},
+		Grants: []schemamodel.Grant{
+			{Role: "PUBLIC", Privileges: []string{"EXECUTE"}, OnRoutine: "wipe", RoutineKind: "PROCEDURE"},
+			{Role: "unused", Privileges: []string{"EXECUTE"}, OnRoutine: "app.copy", RoutineArguments: "integer"},
+			{Role: "left", Privileges: []string{"EXECUTE"}, OnRoutine: "app.copy", RoutineArguments: "integer"},
+			{Role: "left", Privileges: []string{"EXECUTE"}, OnRoutine: "app.copy", RoutineArguments: "text"},
+			{Role: "right", Privileges: []string{"EXECUTE"}, OnRoutine: "app.copy", RoutineArguments: "integer"},
+			{Role: "right", Privileges: []string{"EXECUTE"}, OnRoutine: "app.copy", RoutineArguments: "text"},
+		},
+	}
+	report := schemasecurity.Analyze(db, schemasecurity.Options{
+		RoleObjectUsage: []schemasecurity.RoleObjectUsage{
+			{Role: "left", Kind: "function", Name: "app.copy(integer)"},
+			{Role: "right", Kind: "function", Name: "app.copy(integer)"},
+			{Role: "right", Kind: "function", Name: "app.copy(text)"},
+			{Role: "unused", Kind: "function", Name: "app.copy(integer)"},
+		},
+		RoleMemberships: []schemasecurity.RoleMembership{{Role: "left", Member: "app"}, {Role: "right", Member: "app"}},
+	})
+	c.Assert(codes(report), qt.DeepEquals, []string{"PRV03", "ROL01", "ROL03", "ROL04"})
+	c.Assert(report.Findings[0].Subject, qt.Equals, schemasecurity.Subject{Kind: "procedure", Name: "wipe()"})
+	c.Assert(report.Findings[1].Subject, qt.Equals, schemasecurity.Subject{Kind: "function", Name: "app.copy(text)"})
+	c.Assert(report.Findings[2].Detail.Privileges, qt.DeepEquals, []string{"EXECUTE ON function app.copy(integer)", "EXECUTE ON function app.copy(text)"})
+	c.Assert(report.Findings[3].Detail.Privileges, qt.DeepEquals, []string{"EXECUTE ON function app.copy(integer)"})
+}

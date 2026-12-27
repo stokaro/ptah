@@ -1804,8 +1804,9 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 		r.w.WriteLinef(
 			"-- %s: CREATE FUNCTION %s declares language %s, which this target does not run; skipped.",
 			r.dialectUpper, escapeIdentifier(node.Name), language)
-		r.w.WriteLinef(
-			"--   If this body is SQL, declare language=\"sql\" or no language.")
+		const remedy = `If this body is SQL, declare language="sql" or no language.`
+		r.w.WriteLinef("--   %s", remedy)
+		r.sink.Record(renderdiag.Omission{Kind: "CREATE FUNCTION", Name: node.Name, Reason: renderdiag.ReasonUnsupported, Commented: true, Remedy: remedy})
 		return nil
 	}
 	// Both refusals happen before anything is written. A value this target

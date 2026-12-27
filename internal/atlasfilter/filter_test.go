@@ -576,7 +576,7 @@ func TestExcludeGenerated_ColumnFilterRemovesDependentObjects(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(generatedFieldNames(got.Fields), qt.DeepEquals, []string{"User.id"})
-	c.Assert(got.Tables[0].PrimaryKey, qt.DeepEquals, []string{"id"})
+	c.Assert(got.Tables[0].PrimaryKey, qt.HasLen, 0)
 	c.Assert(generatedIndexNames(got.Indexes), qt.DeepEquals, make([]string, 0))
 	c.Assert(generatedConstraintNames(got.Constraints), qt.DeepEquals, make([]string, 0))
 }

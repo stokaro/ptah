@@ -161,37 +161,47 @@ func TestPlan_PostgreSQL16_HappyPath(t *testing.T) {
 	})
 }
 
-func TestPlan_PostgreSQL14_HappyPath(t *testing.T) {
-	t.Run("the admin option is granted in place", func(t *testing.T) {
-		c := qt.New(t)
-		roles := rolesWith(schemamodel.RoleMembershipOptions{Admin: new(true)})
-		got, err := planMemberships(t, platform.Postgres, capability.Postgres14(), roles, edge(false, nil, nil))
-		c.Assert(err, qt.IsNil)
-		c.Assert(got, qt.DeepEquals, []string{`GRANT "readers" TO "app" WITH ADMIN OPTION;`})
-	})
-	t.Run("the admin option is withdrawn without losing the membership", func(t *testing.T) {
-		c := qt.New(t)
-		got, err := planMemberships(t, platform.Postgres, capability.Postgres14(), plainRoles(), edge(true, nil, nil))
-		c.Assert(err, qt.IsNil)
-		c.Assert(got, qt.DeepEquals, []string{`REVOKE ADMIN OPTION FOR "readers" FROM "app";`})
-	})
-	t.Run("a membership with no option declared and none held plans nothing", func(t *testing.T) {
-		c := qt.New(t)
-		got, err := planMemberships(t, platform.Postgres, capability.Postgres14(), plainRoles(), edge(false, nil, nil))
-		c.Assert(err, qt.IsNil)
-		c.Assert(got, qt.HasLen, 0)
-	})
+func TestPlan_PostgreSQLBefore16_HappyPath(t *testing.T) {
+	for _, version := range []string{"14.25", "15.19"} {
+		t.Run(version, func(t *testing.T) {
+			caps := capability.ResolveServerVersion(platform.Postgres, version).Capabilities
+			t.Run("the admin option is granted in place", func(t *testing.T) {
+				c := qt.New(t)
+				roles := rolesWith(schemamodel.RoleMembershipOptions{Admin: new(true)})
+				got, err := planMemberships(t, platform.Postgres, caps, roles, edge(false, nil, nil))
+				c.Assert(err, qt.IsNil)
+				c.Assert(got, qt.DeepEquals, []string{`GRANT "readers" TO "app" WITH ADMIN OPTION;`})
+			})
+			t.Run("the admin option is withdrawn without losing the membership", func(t *testing.T) {
+				c := qt.New(t)
+				got, err := planMemberships(t, platform.Postgres, caps, plainRoles(), edge(true, nil, nil))
+				c.Assert(err, qt.IsNil)
+				c.Assert(got, qt.DeepEquals, []string{`REVOKE ADMIN OPTION FOR "readers" FROM "app";`})
+			})
+			t.Run("a membership with no option declared and none held plans nothing", func(t *testing.T) {
+				c := qt.New(t)
+				got, err := planMemberships(t, platform.Postgres, caps, plainRoles(), edge(false, nil, nil))
+				c.Assert(err, qt.IsNil)
+				c.Assert(got, qt.HasLen, 0)
+			})
+		})
+	}
 }
 
-func TestPlan_PostgreSQL14_FailurePath(t *testing.T) {
-	t.Run("an inherit option is refused rather than dropped", func(t *testing.T) {
-		c := qt.New(t)
-		roles := rolesWith(schemamodel.RoleMembershipOptions{Inherit: new(false)})
-		got, err := planMemberships(t, platform.Postgres, capability.Postgres14(), roles, nil)
-		c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-		c.Assert(err, qt.ErrorMatches, `the schema states the inherit or set option of its membership in a role: member "app", which requires target capability role_membership_inherit_set, .*`)
-		c.Assert(got, qt.IsNil)
-	})
+func TestPlan_PostgreSQLBefore16_FailurePath(t *testing.T) {
+	for _, version := range []string{"14.25", "15.19"} {
+		t.Run(version, func(t *testing.T) {
+			caps := capability.ResolveServerVersion(platform.Postgres, version).Capabilities
+			t.Run("an inherit option is refused rather than dropped", func(t *testing.T) {
+				c := qt.New(t)
+				roles := rolesWith(schemamodel.RoleMembershipOptions{Inherit: new(false)})
+				got, err := planMemberships(t, platform.Postgres, caps, roles, nil)
+				c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+				c.Assert(err, qt.ErrorMatches, `the schema states the inherit or set option of its membership in a role: member "app", which requires target capability role_membership_inherit_set, .*`)
+				c.Assert(got, qt.IsNil)
+			})
+		})
+	}
 }
 
 func TestPlan_MySQL84_HappyPath(t *testing.T) {

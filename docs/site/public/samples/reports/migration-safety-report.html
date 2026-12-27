@@ -175,7 +175,7 @@ td.stmt pre { color: var(--text-dim); }
 <td><span class="tag safe">safe</span></td>
 <td class="name">sqlite_sequence</td>
 <td class="comment">nothing Ptah reads in the statement removes data or tightens a constraint</td>
-<td class="stmt"><pre>INSERT INTO sqlite_sequence (name, seq) SELECT &#39;new_products&#39;, seq FROM sqlite_sequence WHERE name = &#39;products&#39;</pre></td>
+<td class="stmt"><pre>INSERT INTO sqlite_sequence (name, seq) SELECT &#39;new_products&#39;, seq FROM sqlite_sequence WHERE name = &#39;products&#39; COLLATE NOCASE</pre></td>
 </tr>
 
 <tr>

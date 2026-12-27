@@ -131,12 +131,16 @@ func locate(parsed *url.URL) (location, error) {
 	}
 	uri := fileURI
 	if memoryMode && !unnamed && !fileURI {
-		// The connector spells this name as a URI.
-		decoded, err := unescapeURIName(name)
-		if err != nil {
-			return location{}, err
+		// The connector re-escapes a parsed path. Only an opaque
+		// name reaches the driver with the caller's escapes intact.
+		uri = true
+		if parsed.Opaque != "" {
+			decoded, err := unescapeURIName(name)
+			if err != nil {
+				return location{}, err
+			}
+			name = decoded
 		}
-		name, uri = decoded, true
 	}
 	if uri && name != "" && lastValue(query, "cache") == "shared" {
 		return location{memory: true, shared: name}, nil

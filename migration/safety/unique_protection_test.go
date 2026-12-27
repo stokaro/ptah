@@ -95,3 +95,24 @@ func TestClassify_DropOfAPlainIndexStaysAWarning(t *testing.T) {
 	c.Assert(assessments[0].Severity, qt.Equals, safety.Warning)
 	c.Assert(safety.HasDestructiveAssessment(assessments), qt.IsFalse)
 }
+
+func TestColumnVerdicts_RemovedKey(t *testing.T) {
+	tests := []struct {
+		name string
+		node ast.Node
+		want safety.Severity
+	}{
+		{name: "unique index", node: ast.NewDropIndex("k").SetTable("t").SetEnforcesUniqueConstraint(), want: safety.Destructive},
+		{name: "ordinary index", node: ast.NewDropIndex("k").SetTable("t"), want: safety.Warning},
+		{name: "constraint", node: &ast.AlterTableNode{Name: "t", Operations: []ast.AlterOperation{&ast.DropConstraintOperation{ConstraintName: "k"}}}, want: safety.Destructive},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, err := safety.ColumnVerdicts([]ast.Node{test.node}, []int{0}, []string{"ALTER TABLE t DROP INDEX k"})
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.HasLen, 1)
+			c.Assert(got[0].Severity, qt.Equals, test.want)
+		})
+	}
+}

@@ -1503,3 +1503,17 @@ func TestMemory_MaintenanceAndAbandonmentHaveNoPartialOutcome(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(generation.MaintainedUntil.IsZero() || !run.Terminal(), qt.IsTrue)
 }
+
+func TestMemory_RepeatCutover_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	store := embedstore.NewMemory()
+	_, err := store.RegisterGeneration(c.Context(), aGeneration())
+	c.Assert(err, qt.IsNil)
+	pointer := embedstore.Pointer{TargetSchema: "public", TargetTable: "articles", Active: "gen-1", CutOverAt: at}
+	c.Assert(store.MovePointer(c.Context(), pointer, ""), qt.IsNil)
+	pointer.Previous = pointer.Active
+	c.Assert(store.MovePointer(c.Context(), pointer, pointer.Active), qt.ErrorIs, embedstore.ErrConflict)
+	got, err := store.Pointer(c.Context(), "public", "articles")
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.Previous, qt.Equals, "")
+}

@@ -3376,6 +3376,11 @@ online_ddl:
   threshold_rows: 1000000
 ```
 
+Comments between the keywords or around the table name do not change routing.
+With an explicit tool directive, an unreadable target or missing clause stops the
+migration. With `--json`, tool output goes to standard error. With `--log-format json`,
+each line becomes a log record.
+
 Ptah refuses an `ALTER TABLE` routed to gh-ost if it adds a primary or unique
 key, including a key declared inline on a column. gh-ost can skip rows that
 violate the new key. Use `-- +ptah online_ddl_tool=none` to let the database

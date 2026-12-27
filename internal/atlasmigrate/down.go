@@ -51,6 +51,10 @@ type DownOptions struct {
 	// transaction around a file runs it, as golang-migrate does; see
 	// [migrator.WithOwnTransactions] and [ApplyOptions.OwnTransactions].
 	OwnTransactions bool
+	// Timeouts applies the same statement limits to a formatted rollback.
+	Timeouts migrationfile.Timeouts
+	// Preflight builds the locked rollback hook with the revision key mode.
+	Preflight func(keyedByPosition bool) migrator.PreMigrationHook
 }
 
 // DownPlan is the selected Atlas migrate down work prepared from the migration
@@ -121,6 +125,7 @@ func PrepareDown(ctx context.Context, conn *dbschema.DatabaseConnection, opts Do
 		WithMigrationsEngine(opts.MigrationsEngine).
 		WithMigrationLockTimeout(opts.MigrationLockTimeout).
 		WithSkipChecks(opts.SkipChecks).
+		WithDefaultTimeouts(opts.Timeouts).
 		WithValueRounding(opts.ValueRounding).
 		WithLogger(compatMigratorLogger())
 
@@ -225,6 +230,11 @@ func (p DownPlan) Execute(ctx context.Context) (DownResult, error) {
 		}
 		if err := refuseOwners(ctx, plan); err != nil {
 			return err
+		}
+		if p.opts.Preflight != nil && len(plan.Versions) > 0 {
+			if err := p.opts.Preflight(p.mig.KeyedByPosition())(ctx, plan); err != nil {
+				return err
+			}
 		}
 		executionStarted = len(plan.Versions) > 0
 		return nil

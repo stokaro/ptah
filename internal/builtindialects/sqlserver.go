@@ -550,7 +550,7 @@ END`,
 		CreateTags: `IF NOT EXISTS (SELECT * FROM sys.objects WHERE object_id = OBJECT_ID({object}) AND type = 'U')
 BEGIN
     CREATE TABLE {table} (
-        tag NVARCHAR(255) NOT NULL PRIMARY KEY,
+        tag NVARCHAR(255) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY,
         version BIGINT NOT NULL,
         recorded_at DATETIME2 NOT NULL
     )
@@ -635,8 +635,9 @@ END`,
 		RowLock:            "table-hint",
 		Update:             updateRevision,
 		Respell:            respellRevision(),
+		TagMatch:           "tag COLLATE Latin1_General_100_BIN2 = ?",
 		UpsertTag: "MERGE {table} AS target USING (SELECT ? AS tag, ? AS version, ? AS recorded_at) AS source" +
-			" ON target.tag = source.tag" +
+			" ON target.tag COLLATE Latin1_General_100_BIN2 = source.tag" +
 			" WHEN MATCHED THEN UPDATE SET version = source.version, recorded_at = source.recorded_at" +
 			" WHEN NOT MATCHED THEN INSERT (tag, version, recorded_at)" +
 			" VALUES (source.tag, source.version, source.recorded_at);",

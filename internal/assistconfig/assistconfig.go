@@ -46,7 +46,7 @@ import (
 // ConfigEnvVar names the file to read instead of the default location.
 const ConfigEnvVar = "PTAH_ASSIST_CONFIG"
 
-// ProfileEnvVar names the profile to use when nothing else selects one.
+// ProfileEnvVar overrides the default in the file unless a command names a profile.
 const ProfileEnvVar = "PTAH_ASSIST_PROFILE"
 
 // ModelEnvVar names the model for a profile that does not state one, which is
@@ -171,8 +171,15 @@ func (o Options) lookup(name string) (string, bool) {
 // PTAH_ASSIST_CONFIG overrides it, which is what a container, a CI job, or a
 // second profile set uses.
 func DefaultPath(opts Options) (string, error) {
+	path, _, err := defaultPath(opts)
+	return path, err
+}
+
+// Only the home file is optional. Losing a mounted configuration can otherwise
+// send a question to a provider selected from the environment.
+func defaultPath(opts Options) (path string, explicitPath bool, err error) {
 	if explicit, set := opts.lookup(ConfigEnvVar); set && explicit != "" {
-		return explicit, nil
+		return explicit, true, nil
 	}
 	homeDir := opts.HomeDir
 	if homeDir == nil {
@@ -180,25 +187,24 @@ func DefaultPath(opts Options) (string, error) {
 	}
 	home, err := homeDir()
 	if err != nil {
-		return "", fmt.Errorf("resolve the home directory: %w", err)
+		return "", false, fmt.Errorf("resolve the home directory: %w", err)
 	}
-	return filepath.Join(home, DirName, FileName), nil
+	return filepath.Join(home, DirName, FileName), false, nil
 }
 
 // Load reads the operator's profiles, and derives what the environment already
 // describes.
 //
-// A missing file is not an error. An operator who exported a provider key and
-// nothing else should reach a working `ptah assist provider test` without
-// writing configuration first, which is what every tool in this space does.
+// An operator who exported a provider key and nothing else can use `ptah assist provider test` without writing the home file.
 func Load(opts Options) (*Config, error) {
 	path := opts.Path
+	var required bool
 	if path == "" {
-		resolved, err := DefaultPath(opts)
+		resolved, explicit, err := defaultPath(opts)
 		if err != nil {
 			return nil, err
 		}
-		path = resolved
+		path, required = resolved, explicit
 	}
 
 	config := &Config{
@@ -209,9 +215,11 @@ func Load(opts Options) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	if required && !found {
+		return nil, fmt.Errorf("%s: %s: %w", ConfigEnvVar, path, os.ErrNotExist)
+	}
 	if found {
 		config.Path = path
-		config.Default = file.Default
 		for name, profile := range file.Profiles {
 			profile.Name = name
 			if err := profile.validate(); err != nil {
@@ -228,9 +236,7 @@ func Load(opts Options) (*Config, error) {
 		config.profiles[derived.Name] = derived
 		config.derived[derived.Name] = true
 	}
-	if config.Default == "" {
-		config.Default = defaultName(opts, config)
-	}
+	config.Default = defaultName(opts, file.Default, config)
 	return config, nil
 }
 
@@ -263,14 +269,17 @@ func readFile(path string) (File, bool, error) {
 	return file, true, nil
 }
 
-// defaultName picks the profile to use when the file named none.
+// defaultName resolves the default shown by provider list and used by Select.
 //
 // The environment wins over a guess, and a single profile is not a guess. Two
 // profiles with no default is a question only the operator can answer, so it
 // stays unanswered rather than being resolved alphabetically.
-func defaultName(opts Options, config *Config) string {
+func defaultName(opts Options, fileDefault string, config *Config) string {
 	if selected, set := opts.lookup(ProfileEnvVar); set && selected != "" {
 		return selected
+	}
+	if fileDefault != "" {
+		return fileDefault
 	}
 	if len(config.profiles) == 1 {
 		for name := range config.profiles {

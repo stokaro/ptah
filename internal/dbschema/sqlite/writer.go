@@ -14,6 +14,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
+	"ptah.run/internal/builtindialects"
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/revisiontable"
@@ -495,7 +496,7 @@ func (w *Writer) CleanupReferences(ctx context.Context, q dbreset.Querier, dropp
 	query := `SELECT DISTINCT m.name, fk."table"
 		FROM ` + sqlident.Quote(platform.SQLite, w.cleanupSchema()) + `.sqlite_schema AS m
 		JOIN pragma_foreign_key_list(m.name, ?) AS fk
-		WHERE m.type = 'table'
+		WHERE m.type = 'table' AND ` + builtindialects.SQLiteUserTable + `
 		ORDER BY m.name, fk."table"`
 	rows, err := q.QueryContext(ctx, query, w.cleanupSchema())
 	if err != nil {
@@ -597,7 +598,7 @@ func listSchemaObjects(ctx context.Context, conn *sql.Conn, schema string) ([]st
 		-- Escaped: LIKE reads a bare _ as a single-character wildcard, so
 		-- 'sqlite_%' also matches user objects such as sqlitedata. SQLite
 		-- reserves the prefix WITH the underscore (stokaro/ptah#1291).
-		WHERE name NOT LIKE 'sqlite\_%' ESCAPE '\'
+		WHERE ` + builtindialects.SQLiteUserName + `
 		ORDER BY type, name
 	`
 	rows, err := conn.QueryContext(ctx, query)
@@ -705,7 +706,7 @@ func (w *Writer) listCleanupObjects(
 		FROM pragma_table_list
 		WHERE schema = ?
 		  AND type IN ('table', 'view', 'virtual')
-		  AND name NOT LIKE 'sqlite\_%' ESCAPE '\'
+		  AND ` + builtindialects.SQLiteUserName + `
 		  AND (? OR name NOT IN (` + revisiontable.NativeSQLNames + `))
 		ORDER BY CASE type WHEN 'view' THEN 0 ELSE 1 END, name
 	`

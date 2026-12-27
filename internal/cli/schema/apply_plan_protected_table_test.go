@@ -143,3 +143,29 @@ func TestSchemaApplyWithoutAPlanRefusesAProtectedTable(t *testing.T) {
 		})
 	}
 }
+
+func TestSchemaApplyRefusesUnusedApprovalOptions(t *testing.T) {
+	for _, test := range []struct {
+		name, env, value, want string
+		args                   []string
+	}{
+		{"approval", "PTAH_REQUIRE_APPROVAL", "true", "--require-approval requires --plan", []string{"--require-approval"}},
+		{"principal", "PTAH_SIGNER", "reviewer", "--signer requires --require-approval", []string{"--signer", "reviewer"}},
+		{"list", "PTAH_ALLOWED_SIGNERS", "allowed", "--allowed-signers requires --require-approval", []string{"--allowed-signers", "allowed"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, _, flagErr := runApplyThroughRoot(test.args...)
+			c.Assert(flagErr, qt.ErrorMatches, "(?s).*"+test.want+".*")
+			t.Setenv(test.env, test.value)
+			_, _, envErr := runApplyThroughRoot()
+			c.Assert(envErr, qt.ErrorMatches, "(?s).*"+test.want+".*")
+		})
+	}
+}
+
+func TestSchemaApplyRefusesSignerWithoutVerificationOfSavedPlan(t *testing.T) {
+	c := qt.New(t)
+	_, _, err := runApplyThroughRoot("--plan", "unsigned", "--signer", "reviewer")
+	c.Assert(err, qt.ErrorMatches, "(?s).*--signer requires --require-approval.*")
+}

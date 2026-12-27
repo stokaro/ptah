@@ -100,6 +100,10 @@ names the file instead and saves it without `--save`, and the directory it
 names has to exist already. `--dry-run` prints the same document to stdout and
 writes nothing.
 
+A saved plan contains one JSON object. Ptah accepts a leading UTF-8 byte order
+mark. Use the exact field names at every level. Duplicate names, different
+capitalization and trailing content cause an error before execution.
+
 The file is what a reviewer reads:
 
 ```json
@@ -119,6 +123,10 @@ The file is what a reviewer reads:
   ]
 }
 ```
+
+The plan and the confirmation prompt rate a removed uniqueness guarantee as
+destructive. On MySQL and MariaDB the SQL can say `DROP INDEX` for both a
+unique key and an ordinary index. The plan uses the key from the comparison.
 
 A statement that a feature owner's operation renders is marked `owned` and
 records the owner's verdict when it is higher than what the SQL text says,
@@ -243,6 +251,11 @@ table holds any rows, which decides whether an index is built concurrently.
 Writing rows to a table that already holds some keeps the plan valid; the first
 row in an empty table makes it stale.
 
+`ptah schema plan` reads the target before comparison and checks it again
+before saving. It also checks the declared row values it compared. If either
+fingerprint changed, the command refuses to save a stale plan. Run it again
+and review the new statements.
+
 When the desired schema declares reference rows and the plan reads a table that
 holds them, the plan also records `managed_rows` -- each table, its key columns
 and the managed columns it read -- and `rows_fingerprint`, a digest of the rows
@@ -308,6 +321,10 @@ indexes, triggers, rules and statistics on it, the grants an `--exclude`
 selector leaves out, and the owner of a routine. It also covers the default
 privileges of the role that runs the plan. A change to one of them makes the
 plan stale, and a change on any other view does not.
+
+If a selection protects a column or another part of a table, applying a saved
+plan checks every name in a `DROP TABLE` list. A protected table or an
+unreadable list stops the apply.
 
 `from_fingerprint` leaves out the storage Ptah keeps for itself. On a built-in
 engine that is the tables Ptah keeps its own records in (the native revision
@@ -793,7 +810,9 @@ Plan approved by reviewer@example.com
 ```
 
 `--auto-approve` answers the interactive confirmation prompt. It has no effect
-on the signature check, which `--require-approval` turns on.
+on the signature check. With `--require-approval` or `PTAH_REQUIRE_APPROVAL=true`,
+you must supply `--plan`. The `--signer` and `--allowed-signers` options require
+`--require-approval` even when you set them through the environment.
 
 :::caution
 `--plan` on its own executes an unapproved plan and exits `0` without
@@ -985,6 +1004,8 @@ skips the scan. The statements are read under these rules:
 - A MySQL or MariaDB executable comment is read as the SQL it holds, whatever
   server version it names, since the plan may run on a server that runs it. A
   `/*M!` comment is read on MariaDB only, as MySQL skips it.
+- On ClickHouse, Ptah checks each operation even when parentheses surround it.
+  An operation without a leading keyword stops the plan.
 - A conversion of a column the database does not hold refuses the plan, unless an
   earlier statement creates the table or adds the column. A table or column created
   `IF NOT EXISTS` that the database already holds keeps its values, so a later

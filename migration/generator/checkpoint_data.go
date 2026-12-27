@@ -1,6 +1,7 @@
 package generator
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path"
@@ -17,6 +18,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/autoincrement"
 	"ptah.run/internal/backslashmode"
+	"ptah.run/internal/dataorder"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/sqlident"
 	"ptah.run/migration/datadiff"
@@ -72,6 +74,10 @@ func renderBootstrapData(
 		}
 		carried = append(carried, bootstrapTable{name: name, schema: tableSchema, table: table, shape: shape})
 	}
+	carried, err = orderBootstrapTables(shadow, conn.Info().Schema, carried)
+	if err != nil {
+		return "", err
+	}
 	shared, err := sharedSequenceSeeds(conn.Info().Dialect, shadow, conn.Info().Schema, carried)
 	if err != nil {
 		return "", err
@@ -93,6 +99,7 @@ func renderBootstrapData(
 type bootstrapTable struct {
 	name, schema, table string
 	shape               bootstrapShape
+	self, omitted       []catalog.Constraint
 }
 
 func renderBootstrapTable(
@@ -112,7 +119,24 @@ func renderBootstrapTable(
 	if err != nil {
 		return "", fmt.Errorf("checkpoint generation failed: read bootstrap rows for %s: %w", name, err)
 	}
+	for _, fk := range carried.omitted {
+		needed, err := dataorder.HasReference(rows, fk)
+		if err != nil {
+			return "", fmt.Errorf("checkpoint generation failed: check bootstrap rows for %s: %w", name, err)
+		}
+		if needed {
+			parent := fk.QualifiedForeignTableName()
+			if fk.ForeignSchema == conn.Info().Schema {
+				parent = *fk.ForeignTable
+			}
+			return "", fmt.Errorf("checkpoint generation failed: bootstrap table %s needs parent rows for foreign key %s, add --data-table %s", name, fk.Name, parent)
+		}
+	}
 	sortBootstrapRows(rows, columns)
+	rows, err = dataorder.ReferencedRows(rows, carried.self)
+	if err != nil {
+		return "", fmt.Errorf("checkpoint generation failed: order bootstrap rows for %s: %w", name, err)
+	}
 	// The rows are read through the shadow's session and run later, by a
 	// session nobody knows yet, so they are written for the default sql_mode;
 	// see [backslashmode.ForLater].
@@ -264,6 +288,28 @@ type bootstrapShape struct {
 	counters []sequenceCounter
 }
 
+func bootstrapSource(schema *schemamodel.Database, defaultSchema, tableSchema, table string) (*schemamodel.Table, error) {
+	qualified := catalog.QualifyTableName(tableSchema, table)
+	if schema == nil {
+		return nil, fmt.Errorf("checkpoint generation failed: no shadow schema to read %s from", qualified)
+	}
+	elsewhere := false
+	for i := range schema.Tables {
+		candidate := &schema.Tables[i]
+		if candidate.Name != table {
+			continue
+		}
+		if sameSchema(candidate.Schema, tableSchema, defaultSchema) {
+			return candidate, nil
+		}
+		elsewhere = true
+	}
+	if elsewhere && tableSchema == "" {
+		return nil, fmt.Errorf("checkpoint generation failed: bootstrap table %s does not exist in the default schema, specify schema.table", qualified)
+	}
+	return nil, fmt.Errorf("checkpoint generation failed: bootstrap table %s does not exist at this version", qualified)
+}
+
 // bootstrapColumns names what is read, what identifies a row, and which
 // sequences the rows have to move.
 //
@@ -286,44 +332,26 @@ func bootstrapColumns(
 	schema *schemamodel.Database,
 	defaultSchema, tableSchema, table string,
 ) (bootstrapShape, error) {
-	qualified := table
-	if tableSchema != "" {
-		qualified = tableSchema + "." + table
+	qualified := catalog.QualifyTableName(tableSchema, table)
+	source, err := bootstrapSource(schema, defaultSchema, tableSchema, table)
+	if err != nil {
+		return bootstrapShape{}, err
 	}
-	if schema == nil {
-		return bootstrapShape{}, fmt.Errorf("checkpoint generation failed: no shadow schema to read %s from", qualified)
-	}
-	structName := ""
-	found := false
-	// A key the read writes as a declaration of the table, rather than as a
-	// flag on its column, names its columns here: a composite key, and a
-	// SQL Server key whose name the description keeps.
-	var tableKey []string
-	for _, candidate := range schema.Tables {
-		if candidate.Name != table {
-			continue
-		}
-		if tableSchema != "" && !sameSchema(candidate.Schema, tableSchema, defaultSchema) {
-			continue
-		}
-		structName = candidate.StructName
-		tableKey = candidate.PrimaryKey
-		found = true
-		break
-	}
-	if !found {
-		return bootstrapShape{}, fmt.Errorf(
-			"checkpoint generation failed: bootstrap table %s does not exist at this version",
-			qualified,
-		)
-	}
+	// The table declaration carries composite keys and named SQL Server keys.
+	tableKey := source.PrimaryKey
 	described, _ := platform.Lookup(dialect)
 	var columns, keys, refused []string
 	var counters []sequenceCounter
 	// Fields carry the struct they were declared on rather than the table name,
 	// which is how a schema read back from a database links them.
 	for _, field := range schema.Fields {
-		if field.StructName != structName {
+		if field.StructName != source.StructName {
+			continue
+		}
+		if field.GeneratedExpression != "" {
+			if field.Primary || slices.Contains(tableKey, field.Name) {
+				return bootstrapShape{}, fmt.Errorf("checkpoint generation failed: bootstrap table %s uses generated column %s in its primary key", qualified, field.Name)
+			}
 			continue
 		}
 		columns = append(columns, field.Name)
@@ -387,10 +415,7 @@ func sortBootstrapRows(rows []map[string]any, columns []string) {
 // sameSchema reports whether recorded, the schema a read recorded for a table,
 // is the schema named, where a blank recorded schema is defaultSchema.
 func sameSchema(recorded, named, defaultSchema string) bool {
-	if recorded == "" {
-		recorded = defaultSchema
-	}
-	return recorded == named
+	return cmp.Or(recorded, defaultSchema) == cmp.Or(named, defaultSchema)
 }
 
 // splitTableName reads a "schema.table" or "table" spelling. Only the first dot
@@ -401,4 +426,74 @@ func splitTableName(name string) (schema, table string) {
 		return before, after
 	}
 	return "", trimmed
+}
+
+// A REFERENCES clause without a column list targets the primary key.
+// Resolve it before rendering so both the schema and the row order use
+// the declared key order. The keys in bootstrapShape are sorted by name.
+func resolveCheckpointReferences(shadow *catalog.Database, defaultSchema string) *catalog.Database {
+	type identity struct{ schema, table string }
+	primary := make(map[identity][]string)
+	for _, key := range shadow.Constraints {
+		if key.Type == "PRIMARY KEY" {
+			primary[identity{cmp.Or(key.Schema, defaultSchema), key.TableName}] = key.ColumnNamesOrDefault()
+		}
+	}
+	result := shadow
+	for i, fk := range shadow.Constraints {
+		if fk.ForeignTable == nil || len(fk.ForeignColumnsOrDefault()) != 0 {
+			continue
+		}
+		columns := primary[identity{cmp.Or(fk.ForeignSchema, defaultSchema), *fk.ForeignTable}]
+		if len(columns) == 0 || len(columns) != len(fk.ColumnNamesOrDefault()) {
+			continue
+		}
+		if result == shadow {
+			copyOfShadow := *shadow
+			copyOfShadow.Constraints = slices.Clone(shadow.Constraints)
+			result = &copyOfShadow
+		}
+		result.Constraints[i].ForeignColumns = slices.Clone(columns)
+		result.Constraints[i].ForeignColumn = &result.Constraints[i].ForeignColumns[0]
+	}
+	return result
+}
+
+// orderBootstrapTables uses the live constraints, including composite keys.
+// A dependency on the same table is a row ordering problem instead.
+func orderBootstrapTables(shadow *catalog.Database, defaultSchema string, tables []bootstrapTable) ([]bootstrapTable, error) {
+	type identity struct{ schema, name string }
+	index := make(map[identity]int, len(tables))
+	for i, t := range tables {
+		id := identity{cmp.Or(t.schema, defaultSchema), t.table}
+		if _, ok := index[id]; ok {
+			return nil, fmt.Errorf("checkpoint generation failed: duplicate bootstrap table %s", t.name)
+		}
+		index[id] = i
+	}
+	parents := make([][]int, len(tables))
+	for _, fk := range shadow.Constraints {
+		if fk.ForeignTable == nil || fk.NotEnforced || fk.Disabled {
+			continue
+		}
+		child, ok := index[identity{cmp.Or(fk.Schema, defaultSchema), fk.TableName}]
+		if !ok {
+			continue
+		}
+		parent, ok := index[identity{cmp.Or(fk.ForeignSchema, defaultSchema), *fk.ForeignTable}]
+		if !ok {
+			tables[child].omitted = append(tables[child].omitted, fk)
+			continue
+		}
+		if child == parent {
+			tables[child].self = append(tables[child].self, fk)
+			continue
+		}
+		parents[child] = append(parents[child], parent)
+	}
+	ordered, cycle := dataorder.ParentsFirst(tables, parents)
+	if cycle >= 0 {
+		return nil, fmt.Errorf("checkpoint generation failed: bootstrap table %s is in a foreign key cycle", tables[cycle].name)
+	}
+	return ordered, nil
 }

@@ -1799,7 +1799,11 @@ command line already, and a variable is where a job keeps a password.
 Error: PTAH_VAR: field 1 of variable override 1 is not name=value; an override is a CSV record
 ```
 
-It also carries the same scope. `schema test` forwards to a native runner, and
+Native `--schema-file env://src` reads the `vars` of each `data "hcl_schema"`
+block. A block without `vars` uses the schema file's defaults. Run-wide
+`--var` values do not override the block.
+
+`PTAH_VAR` also carries the same scope. `schema test` forwards to a native runner, and
 a `data.hcl_schema` block that declares no `vars` refuses the run's values
 whether they were spelled `--var` or `PTAH_VAR` — the variable is read once, by
 this surface, and the native command receives only what the scope decided. A

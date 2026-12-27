@@ -5,6 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
+	"reflect"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/hcl/v2"
@@ -144,11 +148,10 @@ func runCondition(ctx context.Context, tx Execer, step Step, opts RunOptions, ev
 
 	satisfied := false
 	if rows.Next() {
-		var value any
-		if err := rows.Scan(&value); err != nil {
-			return fmt.Errorf("condition %q: scan: %w", step.Name, err)
+		satisfied, err = conditionValue(rows)
+		if err != nil {
+			return fmt.Errorf("condition %q (%s:%d): %w", step.Name, step.Range.Filename, step.Range.Start.Line, err)
 		}
-		satisfied = truthy(value)
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("condition %q: %w", step.Name, err)
@@ -165,38 +168,65 @@ func runCondition(ctx context.Context, tx Execer, step Step, opts RunOptions, ev
 	return nil
 }
 
-// truthy reads a condition's value the way SQL engines report one.
-//
-// Engines disagree about what a boolean column comes back as -- a bool, an
-// int64, or the bytes "t"/"f" -- so the reading is over the shapes rather than
-// over one type. A value nobody recognizes is false: a guard that cannot be
-// read must not be treated as satisfied.
-func truthy(value any) bool {
-	switch typed := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return typed
-	case int64:
-		return typed != 0
-	case float64:
-		return typed != 0
-	case []byte:
-		return truthyString(string(typed))
-	case string:
-		return truthyString(typed)
-	default:
-		return false
+// conditionValue reads the first column and discards any explanation beside it.
+func conditionValue(rows *sql.Rows) (bool, error) {
+	cols, err := rows.Columns()
+	if err != nil {
+		return false, err
 	}
+	if len(cols) == 0 {
+		return false, fmt.Errorf("condition returned no columns")
+	}
+	holders := make([]any, len(cols))
+	var first any
+	holders[0] = &first
+	for i := 1; i < len(holders); i++ {
+		holders[i] = new(any)
+	}
+	if err := rows.Scan(holders...); err != nil {
+		return false, fmt.Errorf("scan: %w", err)
+	}
+	return truthy(first)
 }
 
-func truthyString(value string) bool {
-	switch value {
-	case "t", "true", "TRUE", "True", "1", "y", "yes":
-		return true
-	default:
-		return false
+// Numeric text can exceed floating-point range. Only the mantissa determines
+// whether a valid decimal is zero.
+var decimalCondition = regexp.MustCompile(`^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
+
+// An invalid guard stops the command. Reporting it as a false condition would
+// tell automation that the script completed successfully.
+func truthy(value any) (bool, error) {
+	var text string
+	switch v := value.(type) {
+	case nil:
+		return false, fmt.Errorf("cannot read NULL as a boolean")
+	case bool:
+		return v, nil
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return !reflect.ValueOf(v).IsZero(), nil
+	case float32, float64:
+		n := reflect.ValueOf(v).Float()
+		if !math.IsNaN(n) && !math.IsInf(n, 0) {
+			return n != 0, nil
+		}
+	case interface{ Sign() int }:
+		return v.Sign() != 0, nil
+	case string:
+		text = v
+	case []byte:
+		text = string(v)
 	}
+	text = strings.ToLower(strings.TrimSpace(text))
+	switch text {
+	case "t", "true", "y", "yes", "on":
+		return true, nil
+	case "f", "false", "n", "no", "off":
+		return false, nil
+	}
+	if match := decimalCondition.FindStringSubmatch(text); match != nil {
+		return strings.ContainsAny(match[1], "123456789"), nil
+	}
+	return false, fmt.Errorf("cannot read %T as a boolean", value)
 }
 
 func runExecStep(

@@ -109,7 +109,10 @@ func runSchemaValidate(cmd *cobra.Command, opts schemaValidateOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	dialects := schemavalidate.Dialects(opts.dialects, runtime)
+	dialects, err := schemavalidate.Dialects(opts.dialects, runtime)
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	if len(dialects) == 0 {
 		return cmdutil.Fail(cmd, fmt.Errorf(
 			"--%s is required: validation is per target, and a declaration valid for one dialect can be invalid for another",

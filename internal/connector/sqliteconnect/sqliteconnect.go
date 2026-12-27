@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 
 	_ "github.com/tursodatabase/libsql-client-go/libsql" // registers the libsql driver a libsql:// URL opens
@@ -160,45 +161,31 @@ func convertSQLiteURL(dbURL string) string {
 	if !hasSQLiteForeignKeysPragma(query) {
 		query.Add("_pragma", "foreign_keys(1)")
 	}
-	dsn = sqliteURIForMemory(dsn, query)
+	dsn = sqliteURI(dsn, parsed, query)
 	if encoded := query.Encode(); encoded != "" {
 		dsn += "?" + encoded
 	}
 	return dsn
 }
 
-// sqliteURIForMemory prefixes a named in-memory database with `file:`, which is
-// what makes SQLite read the query as URI parameters at all.
-//
-// Without it `mode=memory` is not ignored so much as never seen: the whole
-// string is taken as a filename, so `sqlite://dev?mode=memory` -- the form this
-// repository's own tests, help text and docs use -- opens a FILE named
-// `dev?mode=memory` in the working directory and leaves it there.
-//
-// Measured against modernc.org/sqlite v1.57.0:
-//
-//	dev?mode=memory       -> a file appears
-//	file:dev?mode=memory  -> no file
-//
-// The second problem is the worse one. A dev database exists to be empty, and a
-// persistent one carries the previous run's state into the next plan -- which
-// produces a wrong answer that looks like a right one (stokaro/ptah#1819).
-//
-// Only the memory case is rewritten. A plain path stays a plain path, because
-// `file:` there would change how a name containing `?` or `#` is read.
-func sqliteURIForMemory(dsn string, query url.Values) string {
-	if !strings.EqualFold(query.Get("mode"), "memory") {
-		return dsn
-	}
+// sqliteURI keeps plain paths for driver-only options. SQLite itself sees
+// URI options only on file: names. Escape the decoded path exactly once so
+// a percent sign or a query delimiter cannot select a different database.
+func sqliteURI(dsn string, parsed *url.URL, query url.Values) string {
 	if strings.HasPrefix(dsn, "file:") || dsn == ":memory:" {
 		return dsn
 	}
-	return "file:" + dsn
+	// An opaque name retains the URL escapes that a parsed path has
+	// already lost. SQLite decodes them when it opens a named memory URI.
+	if parsed.Opaque != "" && query.Get("mode") == "memory" {
+		return "file:" + dsn
+	}
+	if slices.ContainsFunc([]string{"mode", "cache", "immutable", "nolock", "psow", "vfs", "modeof"}, query.Has) {
+		return "file:" + (&url.URL{Path: dsn}).EscapedPath()
+	}
+	return dsn
 }
 
-// refuseRepeatedMode refuses a data source that gives mode more than once,
-// which SQLite reads by its last value and [isSQLiteMemoryDSN] by its first. A
-// query the parser refuses is left to the driver, which reports it.
 func refuseRepeatedMode(dsn string) error {
 	_, rawQuery, _ := strings.Cut(dsn, "?")
 	query, err := url.ParseQuery(rawQuery)

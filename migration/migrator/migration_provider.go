@@ -815,7 +815,7 @@ func (p *FSMigrationProvider) loadAtlasUp(parts *atlasParts, migrationFile migra
 	// here — before the migration body is wired up — so the migrator applies
 	// the same bootstrap-or-skip semantics to externally produced Atlas
 	// checkpoint directories.
-	isCheckpoint, err := atlasCheckpointFromSQL(migrationFile.Path, sql)
+	isCheckpoint, err := AtlasCheckpointFromSQL(migrationFile.Path, sql)
 	if err != nil {
 		return err
 	}

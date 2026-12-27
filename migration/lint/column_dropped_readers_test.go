@@ -46,6 +46,9 @@ func TestColumnDroppedWithReaders_UsesTheViewAtTheDropStatement(t *testing.T) {
 			sql:  "DROP VIEW active_users; CREATE VIEW active_users AS SELECT name FROM users; ALTER TABLE users DROP COLUMN email;",
 		},
 		{
+			name: "replacement with an unreadable name", sql: "DROP VIEW active_users; CREATE VIEW AS SELECT name FROM users; ALTER TABLE users DROP COLUMN email;", want: 1,
+		},
+		{
 			name: "view remains dropped",
 			sql:  "DROP VIEW active_users; ALTER TABLE users DROP COLUMN email;",
 		},
@@ -263,4 +266,30 @@ func TestColumnDroppedWithReaders_NamesEachUndecidedViewOnce(t *testing.T) {
 		"cannot judge whether dropping email breaks view dbo.ve: its definition is encrypted",
 		"cannot judge whether dropping email breaks view dbo.vh: its definition is hidden",
 	})
+}
+
+func TestColumnDroppedWithReaders_MySQLViewOptions(t *testing.T) {
+	tests := []struct {
+		header, projection string
+		want               int
+	}{
+		{"ALGORITHM=MERGE", "email", 1},
+		{"SQL SECURITY INVOKER", "email", 1},
+		{"DEFINER=CURRENT_USER", "email", 1},
+		{"OR REPLACE ALGORITHM=MERGE", "email", 1},
+		{"ALGORITHM=MERGE DEFINER=`owner`@`localhost` SQL SECURITY DEFINER", "name", 0},
+		{"SQL SECURITY INVOKER", "name", 0},
+	}
+	for _, test := range tests {
+		t.Run(test.header+" "+test.projection, func(t *testing.T) {
+			c := qt.New(t)
+			sql := "DROP VIEW active_users; CREATE " + test.header + " VIEW active_users AS SELECT " + test.projection + " FROM users; ALTER TABLE users DROP COLUMN email;"
+			analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), fixture(map[string]string{"1_drop.sql": sql}), lint.Options{
+				Dialect: "mysql", DirFormat: migrationfile.DirFormatAtlas,
+				BaselineDependents: []lintext.BaselineDependent{{Version: 1, Table: "users", Column: "email", Dependent: "active_users", Kind: "view"}},
+			})
+			c.Assert(err, qt.IsNil)
+			c.Assert(messagesFor(analysis, "dependency/drop-column-in-use"), qt.HasLen, test.want)
+		})
+	}
 }

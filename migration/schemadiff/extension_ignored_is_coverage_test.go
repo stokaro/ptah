@@ -158,3 +158,25 @@ func TestIgnoredExtension_DefaultStillCoversPlpgsql(t *testing.T) {
 
 	c.Assert(extensionChanges(diff), qt.HasLen, 0)
 }
+
+func TestIgnoredExtension_LiteralOptions(t *testing.T) {
+	for _, row := range []struct {
+		name string
+		opts *config.CompareOptions
+		want []string
+	}{
+		{"unset", &config.CompareOptions{}, nil},
+		{"dialect", &config.CompareOptions{Dialect: "postgres"}, nil},
+		{"skip table drops", &config.CompareOptions{SkipTableDrops: true}, nil},
+		{"empty list", &config.CompareOptions{IgnoredExtensions: make([]string, 0)}, []string{"plpgsql"}},
+		{"manage all", config.WithIgnoredExtensions(), []string{"plpgsql"}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			c := qt.New(t)
+			diff := must.Must(schemadiff.CompareWithDatabaseInfo(t.Context(), declaringOwnerExtensions(),
+				holdingOwnerExtensions("pg_catalog", "plpgsql"), catalog.ServerInfo{Dialect: "postgres"}, row.opts, must.Must(builtin.New())))
+			_, dropped := installedAndDropped(diff)
+			c.Assert(dropped, qt.DeepEquals, row.want)
+		})
+	}
+}

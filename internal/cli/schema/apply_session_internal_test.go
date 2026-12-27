@@ -475,3 +475,49 @@ func writeApplySessionFile(c *qt.C, dir, name, content string) string {
 	c.Assert(os.WriteFile(path, []byte(content), 0o600), qt.IsNil)
 	return path
 }
+
+// changeOnConfirmation makes the competing edit exactly when the CLI reads
+// the operator's answer, without depending on timing or a background process.
+type changeOnConfirmation struct {
+	c     *qt.C
+	path  string
+	input *strings.Reader
+}
+
+func (r *changeOnConfirmation) Read(p []byte) (int, error) {
+	if r.input == nil {
+		seedApplySessionSQLite(r.c, r.path, `ALTER TABLE legacy ADD COLUMN payload TEXT; INSERT INTO legacy VALUES (1,'keep')`)
+		r.input = strings.NewReader("YES\n")
+	}
+	return r.input.Read(p)
+}
+
+func TestSchemaApplyRefusesChangesDuringConfirmation(t *testing.T) {
+	for _, mode := range []string{"computed", "saved"} {
+		t.Run(mode, func(t *testing.T) {
+			c := qt.New(t)
+			dir := t.TempDir()
+			target := filepath.Join(dir, "target.db")
+			seedApplySessionSQLite(c, target, "CREATE TABLE users (id INTEGER PRIMARY KEY); CREATE TABLE legacy (id INTEGER PRIMARY KEY);")
+			desired := writeApplySessionFile(c, dir, "desired.sql", "CREATE TABLE users (id INTEGER PRIMARY KEY);")
+			plan := filepath.Join(dir, "plan.json")
+			out, err := runApplySessionCommand("plan", "--db-url", "sqlite://"+target, "--schema-file", desired, "--output", plan)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			args := map[string][]string{"computed": {"--schema-file", desired}, "saved": {"--plan", plan}}
+			cmd := NewSchemaCommand()
+			var output bytes.Buffer
+			cmd.SetOut(&output)
+			cmd.SetErr(&output)
+			cmd.SetArgs(append([]string{"apply", "--db-url", "sqlite://" + target}, args[mode]...))
+			cmd.SetIn(&changeOnConfirmation{c: c, path: target})
+			err = cmd.Execute()
+			var stale *atlasschema.StalePlanError
+			c.Assert(err, qt.ErrorAs, &stale, qt.Commentf("%s", output.String()))
+			c.Assert(output.String(), qt.Contains, "Type 'YES'")
+			conn := openApplySessionSQLite(c, target)
+			var payload string
+			c.Assert(conn.QueryRowContext(t.Context(), "SELECT payload FROM legacy WHERE id = 1").Scan(&payload), qt.IsNil)
+			c.Assert(payload, qt.Equals, "keep")
+		})
+	}
+}

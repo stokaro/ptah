@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgdefaultprivilege"
@@ -24,7 +25,10 @@ const Key = "default_privileges"
 // an empty grant/revoke pair is refused. Empty schema means the global default.
 // Target names are normalized separately from the PostgreSQL object identity.
 func Declare(identity pgdefaultprivilege.Identity, grants, grantable, revoked []string, comment string, targets []string) (schemaext.Object, error) {
-	ref, err := pgdefaultprivilege.Ref(identity, identifier.ForDialect("postgres"))
+	if strings.EqualFold(identity.Grantee, "PUBLIC") {
+		identity.Grantee = "PUBLIC"
+	}
+	ref, err := declaredRef(identity)
 	if err != nil {
 		return schemaext.Object{}, err
 	}
@@ -76,4 +80,16 @@ func names(values []string) []string {
 	}
 	slices.Sort(result)
 	return slices.Compact(result)
+}
+
+// A session keyword changes meaning with the connection. A comparison and
+// its rollback both need the name that the catalog reports.
+func declaredRef(identity pgdefaultprivilege.Identity) (objectidentity.ID, error) {
+	for _, name := range []string{identity.Grantor, identity.Grantee} {
+		switch strings.ToUpper(name) {
+		case "CURRENT_USER", "CURRENT_ROLE", "SESSION_USER":
+			return objectidentity.ID{}, fmt.Errorf("%w: default privileges cannot use %s, name the role explicitly", schemaext.ErrInvalidValue, name)
+		}
+	}
+	return pgdefaultprivilege.Ref(identity, identifier.ForDialect("postgres"))
 }

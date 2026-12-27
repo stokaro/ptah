@@ -197,10 +197,9 @@ type ObjectOwner struct {
 type RoleObjectUsage struct {
 	// Role is the role observed using the object.
 	Role string
-	// Kind is the object kind, matching what a grant names: table, schema, or
-	// sequence.
+	// Kind matches the grant target, such as table, function, or procedure.
 	Kind string
-	// Name is the object's name.
+	// Name includes the argument types for a routine, such as f(integer).
 	Name string
 }
 
@@ -918,6 +917,10 @@ func grantTarget(databasePath string, grant schemamodel.Grant) (name, kind strin
 		return grant.OnSchema, "schema"
 	case strings.TrimSpace(grant.OnSequence) != "":
 		return grant.OnSequence, "sequence"
+	case strings.TrimSpace(grant.OnRoutine) != "":
+		// TargetKey keeps the routine kind and overload signature together.
+		routineKind, signature, _ := strings.Cut(grant.TargetKey(), " ")
+		return signature, strings.ToLower(routineKind)
 	case strings.TrimSpace(grant.OnObject) != "":
 		return grant.OnObject, strings.ToLower(strings.Join(strings.Fields(grant.ObjectKind), " "))
 	default:

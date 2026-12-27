@@ -138,7 +138,24 @@ func (m *Migrator) RecordMigrationTag(ctx context.Context, tag string, version i
 	if _, err := m.conn.ExecContext(ctx, statement, args...); err != nil {
 		return fmt.Errorf("record migration tag %q: %w", normalized, err)
 	}
+	// A guarded upsert on a case-insensitive table can leave a different
+	// spelling unchanged. Only the exact name proves the tag was recorded.
+	if m.revisionTable().TagMatch != "" {
+		if _, err := m.readMigrationTag(ctx, normalized); err != nil {
+			if errors.Is(err, ErrMigrationTagNotFound) {
+				return fmt.Errorf("cannot record migration tag %q with this spelling: check the collation of the tag column", normalized)
+			}
+			return err
+		}
+	}
 	return nil
+}
+
+func (m *Migrator) tagMatch() string {
+	if predicate := m.revisionTable().TagMatch; predicate != "" {
+		return predicate
+	}
+	return "tag = ?"
 }
 
 func (m *Migrator) upsertMigrationTagSQL() string {
@@ -222,9 +239,13 @@ func (m *Migrator) resolveMigrationTag(ctx context.Context, tag string) (int64, 
 	if !exists {
 		return 0, fmt.Errorf("%w: %q", ErrMigrationTagNotFound, normalized)
 	}
+	return m.readMigrationTag(ctx, normalized)
+}
+
+func (m *Migrator) readMigrationTag(ctx context.Context, normalized string) (int64, error) {
 	var version int64
 	query := sqlutil.Rebind(m.connectionDialect(),
-		fmt.Sprintf("SELECT version FROM %s%s WHERE tag = ?", m.qualifiedMigrationTagsTable(), m.revisionTable().TagReadSuffix))
+		fmt.Sprintf("SELECT version FROM %s%s WHERE %s", m.qualifiedMigrationTagsTable(), m.revisionTable().TagReadSuffix, m.tagMatch()))
 	switch err := m.conn.QueryRowContext(ctx, query, normalized).Scan(&version); {
 	case errors.Is(err, sql.ErrNoRows):
 		return 0, fmt.Errorf("%w: %q", ErrMigrationTagNotFound, normalized)
@@ -328,8 +349,8 @@ func (m *Migrator) DeleteMigrationTag(ctx context.Context, tag string) error {
 	if m.revisionTable().DeleteCountsKeys {
 		return m.deleteCountedMigrationTag(ctx, normalized)
 	}
-	query := sqlutil.Rebind(m.connectionDialect(), fmt.Sprintf("%sDELETE FROM %s WHERE tag = ?",
-		m.revisionTable().CountedWritePrefix, m.qualifiedMigrationTagsTable()))
+	query := sqlutil.Rebind(m.connectionDialect(), fmt.Sprintf("%sDELETE FROM %s WHERE %s",
+		m.revisionTable().CountedWritePrefix, m.qualifiedMigrationTagsTable(), m.tagMatch()))
 	result, err := m.conn.ExecContext(ctx, query, normalized)
 	if err != nil {
 		return fmt.Errorf("delete migration tag %q: %w", normalized, err)

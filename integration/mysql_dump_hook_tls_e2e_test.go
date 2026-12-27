@@ -62,6 +62,15 @@ func TestMySQLDumpHookE2E_TheBackupComesFromAVerifiedServer(t *testing.T) {
 	c := qt.New(t)
 	server := startTLSMySQL(c)
 	installMySQLDump(c, server)
+	for _, statement := range []string{
+		"GRANT SHOW_ROUTINE ON *.* TO '" + tlsMySQLUser + "'@'%'",
+		"CREATE PROCEDURE ptah_tls.backup_probe() SELECT 1",
+		"CREATE FUNCTION ptah_tls.backup_value() RETURNS INT DETERMINISTIC RETURN 1",
+		"CREATE EVENT ptah_tls.backup_event ON SCHEDULE EVERY 1 DAY DISABLE DO SELECT 1",
+	} {
+		_, err := server.admin.ExecContext(c.Context(), statement)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
+	}
 	tests := []struct {
 		name  string
 		query string
@@ -80,6 +89,10 @@ func TestMySQLDumpHookE2E_TheBackupComesFromAVerifiedServer(t *testing.T) {
 			backup, err := os.ReadFile(results[0].Artifact)
 			c.Assert(err, qt.IsNil)
 			c.Assert(string(backup), qt.Contains, "CREATE TABLE `tls_probe`")
+			c.Assert(string(backup), qt.Contains, "PROCEDURE `backup_probe`(")
+			c.Assert(string(backup), qt.Contains, "FUNCTION `backup_value`(")
+			c.Assert(string(backup), qt.Contains, "EVENT `backup_event` ON SCHEDULE")
+			c.Assert(string(backup), qt.Not(qt.Contains), "SET @@GLOBAL.GTID_PURGED")
 			info, err := os.Stat(results[0].Artifact)
 			c.Assert(err, qt.IsNil)
 			c.Assert(info.Mode().Perm(), qt.Equals, os.FileMode(0o600))

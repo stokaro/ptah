@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationversion"
 	"ptah.run/migration/migrationfile"
+	"ptah.run/migration/migrator"
 )
 
 // Result reports the outcome of a maintenance operation for CLI display.
@@ -27,11 +28,13 @@ type Result struct {
 	Files []string
 	// SumFile is the integrity file name that was rewritten.
 	SumFile string
+	// Checkpoint names a snapshot the rebased migration moved past.
+	Checkpoint string
 }
 
 // Remove deletes every file belonging to version (its up and down pair) from dir
 // and rewrites the integrity file. It errors if the version is not present.
-func Remove(dir string, version int64, format migrationfile.DirFormat) (*Result, error) {
+func Remove(dir, version string, format migrationfile.DirFormat) (*Result, error) {
 	format, err := resolveFormat(dir, format)
 	if err != nil {
 		return nil, err
@@ -41,7 +44,7 @@ func Remove(dir string, version int64, format migrationfile.DirFormat) (*Result,
 		return nil, err
 	}
 	if len(matched) == 0 {
-		return nil, fmt.Errorf("migration version %d not found in %s", version, dir)
+		return nil, fmt.Errorf("migration version %s not found in %s", version, dir)
 	}
 
 	removed := make([]string, 0, len(matched))
@@ -61,7 +64,7 @@ func Remove(dir string, version int64, format migrationfile.DirFormat) (*Result,
 // rewrites the integrity file. It returns the new version. Because it changes the
 // version, it is only valid for an unapplied migration (the caller enforces that
 // with EnsureNotApplied).
-func Rebase(dir string, version int64, format migrationfile.DirFormat) (newVersion int64, _ *Result, err error) {
+func Rebase(dir, version string, format migrationfile.DirFormat, data migrationfile.AtlasTemplateData) (newVersion int64, _ *Result, err error) {
 	format, err = resolveFormat(dir, format)
 	if err != nil {
 		return 0, nil, err
@@ -71,21 +74,33 @@ func Rebase(dir string, version int64, format migrationfile.DirFormat) (newVersi
 		return 0, nil, err
 	}
 	if len(matched) == 0 {
-		return 0, nil, fmt.Errorf("migration version %d not found in %s", version, dir)
+		return 0, nil, fmt.Errorf("migration version %s not found in %s", version, dir)
 	}
 
+	checkpoint, err := checkRebaseCheckpoints(dir, all, matched[0].RevisionVersion(), data)
+	if err != nil {
+		return 0, nil, err
+	}
 	maxVersion := int64(0)
 	for _, f := range all {
 		if f.Version > maxVersion {
 			maxVersion = f.Version
 		}
 	}
-	if version == maxVersion {
-		return 0, nil, fmt.Errorf("migration version %d is already last; rebase would not move it", version)
+	if matched[0].RevisionVersion() == all[len(all)-1].RevisionVersion() {
+		return 0, nil, fmt.Errorf("migration version %s is already last; rebase would not move it", version)
 	}
 	newVersion, err = rebaseVersion(maxVersion, format)
 	if err != nil {
 		return 0, nil, err
+	}
+
+	if format == migrationfile.DirFormatAtlas {
+		last := all[len(all)-1].Path
+		var ok bool
+		if newVersion, ok = migrationversion.AtlasAfter(last, newVersion); !ok {
+			return 0, nil, fmt.Errorf("cannot rebase version %s after %s in Atlas file name order", version, last)
+		}
 	}
 
 	// Plan every rename and validate the new names before touching any file, so a
@@ -96,7 +111,7 @@ func Rebase(dir string, version int64, format migrationfile.DirFormat) (newVersi
 	touched := make([]string, 0, len(matched))
 	for _, f := range matched {
 		oldRel := filepath.FromSlash(f.Path)
-		newName, err := swapVersion(filepath.Base(oldRel), newVersion)
+		newName, err := swapVersion(filepath.Base(oldRel), f, newVersion)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -105,6 +120,9 @@ func Rebase(dir string, version int64, format migrationfile.DirFormat) (newVersi
 		}
 		// Keep the migration in its subdirectory (if any); only the version changes.
 		newRel := filepath.Join(filepath.Dir(oldRel), newName)
+		if format == migrationfile.DirFormatAtlas && filepath.ToSlash(newRel) <= all[len(all)-1].Path {
+			return 0, nil, fmt.Errorf("rebased name %s must sort after %s", newRel, all[len(all)-1].Path)
+		}
 		if _, statErr := os.Stat(filepath.Join(dir, newRel)); statErr == nil {
 			return 0, nil, fmt.Errorf("rebased name %q already exists in %s", newRel, dir)
 		}
@@ -118,6 +136,9 @@ func Rebase(dir string, version int64, format migrationfile.DirFormat) (newVersi
 	}
 	slices.Sort(touched)
 	res, err := rehash(dir, format, touched)
+	if err == nil {
+		res.Checkpoint = checkpoint
+	}
 	return newVersion, res, err
 }
 
@@ -231,7 +252,7 @@ func fileExists(path string) bool {
 // LocatePair returns the up and down file paths (under dir) for version. Either
 // path is empty when that direction is absent. It errors if the version has no
 // files. It is used by the edit command to find the pair to open or overwrite.
-func LocatePair(dir string, version int64, format migrationfile.DirFormat) (upPath, downPath string, err error) {
+func LocatePair(dir, version string, format migrationfile.DirFormat) (upPath, downPath string, err error) {
 	format, err = resolveFormat(dir, format)
 	if err != nil {
 		return "", "", err
@@ -241,7 +262,7 @@ func LocatePair(dir string, version int64, format migrationfile.DirFormat) (upPa
 		return "", "", err
 	}
 	if len(matched) == 0 {
-		return "", "", fmt.Errorf("migration version %d not found in %s", version, dir)
+		return "", "", fmt.Errorf("migration version %s not found in %s", version, dir)
 	}
 	for _, f := range matched {
 		p := filepath.Join(dir, filepath.FromSlash(f.Path))
@@ -257,16 +278,16 @@ func LocatePair(dir string, version int64, format migrationfile.DirFormat) (upPa
 // EnsureNotApplied returns an error when version is present in applied, so a
 // maintenance operation never rewrites already-applied history. The caller skips
 // this check when the operator passes --force.
-func EnsureNotApplied(applied []int64, version int64) error {
+func EnsureNotApplied(applied []string, version string) error {
 	if slices.Contains(applied, version) {
-		return fmt.Errorf("migration version %d is already applied; refusing to modify applied history (use --force to override)", version)
+		return fmt.Errorf("migration version %s is already applied; refusing to modify applied history (use --force to override)", version)
 	}
 	return nil
 }
 
 // versionedFiles returns the versioned files matching version and all versioned
 // files in dir. Repeatable (non-versioned) migrations are ignored.
-func versionedFiles(dir string, version int64, format migrationfile.DirFormat) (matched, all []migrationfile.File, err error) {
+func versionedFiles(dir, version string, format migrationfile.DirFormat) (matched, all []migrationfile.File, err error) {
 	if info, statErr := os.Stat(dir); statErr != nil || !info.IsDir() {
 		return nil, nil, fmt.Errorf("migrations directory %s is not accessible", dir)
 	}
@@ -277,12 +298,16 @@ func versionedFiles(dir string, version int64, format migrationfile.DirFormat) (
 	if err != nil {
 		return nil, nil, err
 	}
+	version, err = ResolveVersion(files, version)
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, f := range files {
 		if f.Repeatable {
 			continue
 		}
 		all = append(all, f)
-		if f.Version == version {
+		if f.RevisionVersion() == version {
 			matched = append(matched, f)
 		}
 	}
@@ -303,7 +328,10 @@ func rehash(dir string, format migrationfile.DirFormat, touched []string) (*Resu
 // swapVersion replaces the leading numeric run of a migration file name with
 // newVersion, preserving the original digit width so the file keeps its format's
 // version layout (Ptah's fixed 10 digits, or an Atlas timestamp's width).
-func swapVersion(base string, newVersion int64) (string, error) {
+func swapVersion(base string, file migrationfile.File, newVersion int64) (string, error) {
+	if file.Format == migrationfile.DirFormatAtlas {
+		return strconv.FormatInt(newVersion, 10) + base[len(file.RevisionVersion()):], nil
+	}
 	i := 0
 	for i < len(base) && base[i] >= '0' && base[i] <= '9' {
 		i++
@@ -329,4 +357,73 @@ func validateName(name string, format migrationfile.DirFormat) error {
 		return err
 	}
 	return nil
+}
+
+// ResolveVersion prefers the file's exact version. A numeric shorthand can
+// stand for a padded number only if every matching file spells it the same way.
+// In particular, a repair must be able to remove 01 without also removing 1.
+func ResolveVersion(files []migrationfile.File, value string) (string, error) {
+	var atlas bool
+	for _, file := range files {
+		if !file.Repeatable && file.RevisionVersion() == value {
+			return value, nil
+		}
+		atlas = atlas || file.Format == migrationfile.DirFormatAtlas
+	}
+	number, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || number <= 0 {
+		if atlas && value != "" {
+			return value, nil
+		}
+		return "", fmt.Errorf("invalid --version %q: must be a positive integer", value)
+	}
+	var match string
+	for _, file := range files {
+		if file.Repeatable || file.Version != number {
+			continue
+		}
+		spelling := file.RevisionVersion()
+		if match != "" && match != spelling {
+			return "", fmt.Errorf("ambiguous migration version %q, specify %q or %q exactly", value, match, spelling)
+		}
+		match = spelling
+	}
+	if match == "" {
+		return value, nil
+	}
+	return match, nil
+}
+
+// A checkpoint can never move forward because its snapshot cannot contain
+// later changes. A merge can place a pending migration below a checkpoint that
+// lacks it, so let that migration cross the snapshot with a warning.
+func checkRebaseCheckpoints(dir string, files []migrationfile.File, version string, data migrationfile.AtlasTemplateData) (string, error) {
+	var crossed string
+	seen := false
+	for _, file := range files {
+		selected := file.RevisionVersion() == version
+		seen = seen || selected
+		if !seen || file.Direction == "down" {
+			continue
+		}
+		checkpoint := file.IsCheckpoint
+		if file.Format == migrationfile.DirFormatAtlas {
+			sql, _, err := migrationfile.RenderAtlasTemplateSQL(os.DirFS(dir), file.Path, data)
+			if err != nil {
+				return "", err
+			}
+			checkpoint, err = migrator.AtlasCheckpointFromSQL(file.Path, sql)
+			if err != nil {
+				return "", err
+			}
+		}
+		if !checkpoint {
+			continue
+		}
+		if selected {
+			return "", fmt.Errorf("cannot rebase checkpoint %s, remove it and create a new checkpoint after the later migrations", file.Path)
+		}
+		crossed = file.Path
+	}
+	return crossed, nil
 }

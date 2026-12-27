@@ -519,3 +519,34 @@ func TestPrepareSourceOptions_FailurePath_AnEngineTheRunDoesNotServe(t *testing.
 		})
 	}
 }
+
+func TestBuild_GitBasePreservesQuotedPaths(t *testing.T) {
+	for _, tc := range []struct{ dir, file string }{
+		{"mig", "2_café.sql"}, {"données", "2_drop.sql"},
+	} {
+		t.Run(tc.dir, func(t *testing.T) {
+			c := qt.New(t)
+			repo := t.TempDir()
+			dir := filepath.Join(repo, tc.dir)
+			c.Assert(os.Mkdir(dir, 0o700), qt.IsNil)
+			runGit(c, repo, "init")
+			runGit(c, repo, "config", "commit.gpgsign", "false")
+			runGit(c, repo, "config", "core.quotePath", "true")
+			runGit(c, repo, "config", "user.email", "ptah@example.com")
+			runGit(c, repo, "config", "user.name", "Ptah Test")
+			writeLintTestFile(c, dir, "1_create.sql", "CREATE TABLE users (id int);\n")
+			runGit(c, repo, "add", ".")
+			runGit(c, repo, "commit", "-m", "baseline")
+			writeLintTestFile(c, dir, tc.file, "DROP TABLE users;\n")
+			runGit(c, repo, "add", ".")
+			runGit(c, repo, "commit", "-m", "drop")
+			report, err := migrationlintreport.Build(t.Context(), migrationlintreport.Options{
+				Runtime: selectedRuntime(c), Dir: dir, DirFormat: string(migrationfile.DirFormatAtlas), Dialect: "sqlite",
+				GitBase: "HEAD~1", GitDir: dir, FailOn: migrationlintreport.FailOnNone,
+				Changed: migrationlintreport.ChangedOptions{GitBase: true, GitDir: true},
+			}, projectconfig.Config{})
+			c.Assert(err, qt.IsNil)
+			c.Assert(report.Versions, qt.DeepEquals, []int64{2})
+		})
+	}
+}

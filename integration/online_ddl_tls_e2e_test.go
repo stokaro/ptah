@@ -3,12 +3,16 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // installOnlineDDLTool puts a program called name first on PATH, which writes
@@ -18,7 +22,7 @@ func installOnlineDDLTool(c *qt.C, name string) string {
 	dir := c.TempDir()
 	started := filepath.Join(dir, "started")
 	program := filepath.Join(dir, name)
-	c.Assert(os.WriteFile(program, []byte("#!/bin/sh\necho \"$@\" > '"+started+"'\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(program, []byte("#!/bin/sh\necho tool-progress\necho tool-diagnostic >&2\necho \"$@\" > '"+started+"'\n"), 0o600), qt.IsNil)
 	c.Assert(os.Chmod(program, 0o700), qt.IsNil) // #nosec G302 -- the program has to be executable
 	c.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return started
@@ -65,5 +69,61 @@ func TestMigrationsUpThresholdRoutingUnderTLSE2E(t *testing.T) {
 			_, err := os.Stat(started)
 			c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 		})
+	}
+}
+
+func TestOnlineDDLToolOutputE2E(t *testing.T) {
+	scratch := newMySQLScratch(qt.New(t))
+	tests := []struct {
+		name       string
+		flags      []string
+		structured bool
+	}{
+		{name: "document", flags: []string{"--json"}},
+		{name: "log records", structured: true, flags: []string{"--json", "--log-format", "json"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			_, target := scratch.builtAs(c, "online_output", "CREATE TABLE u (id INT PRIMARY KEY)")
+			started := installOnlineDDLTool(c, "gh-ost")
+			const directive = "-- +ptah no_transaction\n-- +ptah online_ddl_tool=ghost\n"
+			dir := runnerMigrations(c, map[string]string{
+				"0000000001_bio.up.sql":   directive + "ALTER /* large */ TABLE u ADD COLUMN bio TEXT;\n",
+				"0000000001_bio.down.sql": directive + "ALTER TABLE /* large */ u ADD COLUMN note TEXT;\n",
+			})
+			up := migrationsUp(c, dir, target, test.flags...)
+			checkToolDocument(c, up)
+			statusArgs := []string{"migrations", "status", "--db-url", target, "--migrations-dir", dir}
+			status := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()}, append(statusArgs, test.flags...)...)
+			c.Assert(status.ExitCode, qt.Equals, 0)
+			c.Assert(json.Valid([]byte(status.Stdout)), qt.IsTrue)
+			args := []string{"migrations", "down", "--db-url", target, "--migrations-dir", dir, "--target", "0", "--confirm"}
+			down := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: environmentWithoutPtahVariables()}, append(args, test.flags...)...)
+			checkToolDocument(c, down)
+			argv, err := os.ReadFile(started)
+			c.Assert(err, qt.IsNil)
+			c.Assert(string(argv), qt.Contains, "--table=u ")
+			c.Assert(string(argv), qt.Contains, "--alter=ADD COLUMN note TEXT")
+			checkToolRecords(c, up.Stderr, test.structured)
+			checkToolRecords(c, down.Stderr, test.structured)
+		})
+	}
+}
+
+func checkToolDocument(c *qt.C, result clirun.Result) {
+	c.Helper()
+	c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s %s", result.Stdout, result.Stderr))
+	c.Assert(json.Valid([]byte(result.Stdout)), qt.IsTrue, qt.Commentf("%s", result.Stdout))
+	c.Assert(result.Stderr, qt.Contains, "tool-progress")
+	c.Assert(result.Stderr, qt.Contains, "tool-diagnostic")
+}
+
+func checkToolRecords(c *qt.C, logs string, structured bool) {
+	c.Helper()
+	for line := range strings.SplitSeq(strings.TrimSpace(logs), "\n") {
+		if strings.Contains(line, "tool-") {
+			c.Assert(json.Valid([]byte(line)), qt.Equals, structured, qt.Commentf("%s", line))
+		}
 	}
 }

@@ -145,3 +145,63 @@ func TestParseAtlasTestCases_StepRefusals_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestParseAtlasTestCases_NestedBlocks_FailurePath(t *testing.T) {
+	for _, tt := range []struct{ name, document, want string }{
+		{"variable", "variable \"v\" {\n default=1\n validation { condition=false }\n}\n", `3: .*validation.*`},
+		{"migrate", "test \"migrate\" \"a\" {\n migrate {\n to=\"1\"\n expect \"profile\" {}\n }\n}", `4: .*expect.*`},
+		{"another kind", "test \"schema\" \"a\" {\n exec {\n sql=\"SELECT 1\"\n bogus {}\n }\n}", `4: .*bogus.*`},
+		{"empty iteration", "test \"migrate\" \"a\" {\n for_each=[]\n assert {\n sql=\"SELECT 1\"\n bogus {}\n }\n}", `5: .*bogus.*`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			cases, err := dbtest.ParseAtlasTestCases([]byte(tt.document), "s.test.hcl", dbtest.AtlasTestKindMigrate)
+			c.Assert(err, qt.ErrorMatches, `.*s\.test\.hcl:`+tt.want)
+			c.Assert(cases, qt.IsNil)
+		})
+	}
+}
+
+func TestAtlasAssert_RequiresOneValue_FailurePath(t *testing.T) {
+	for _, tt := range []struct{ name, query, want string }{
+		{"rows", "SELECT 1 UNION ALL SELECT 0", "more than one row"},
+		{"columns", "SELECT 1, 0", "2 columns"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			doc := `test "migrate" "a" {
+ assert {sql="` + tt.query + `"}
+}`
+			cases, err := dbtest.ParseAtlasTestCases([]byte(doc), "s.test.hcl", dbtest.AtlasTestKindMigrate)
+			c.Assert(err, qt.IsNil)
+			report, err := dbtest.RunMigrationTest(c.Context(), dbtest.Options{Runtime: selectedRuntime(c), Cases: cases})
+			c.Assert(err, qt.IsNil)
+			c.Assert(report.Failed(), qt.IsTrue)
+			c.Assert(report.Cases[0].Steps[0].Detail, qt.Contains, tt.want)
+		})
+	}
+}
+
+func TestAtlasMatch_UsesRenderedResult_HappyPath(t *testing.T) {
+	for _, tt := range []struct{ name, format, pattern string }{
+		{"default", "", "needle"},
+		{"csv", `format="csv"`, "2,second"},
+		{"table", `format="table"`, "header"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			doc := `test "migrate" "a" {
+ exec {
+  sql="SELECT 1 AS a,'needle' AS header UNION ALL SELECT 2,'second'"
+  match="` + tt.pattern + `"
+  ` + tt.format + `
+ }
+}`
+			cases, err := dbtest.ParseAtlasTestCases([]byte(doc), "s.test.hcl", dbtest.AtlasTestKindMigrate)
+			c.Assert(err, qt.IsNil)
+			report, err := dbtest.RunMigrationTest(c.Context(), dbtest.Options{Runtime: selectedRuntime(c), Cases: cases})
+			c.Assert(err, qt.IsNil)
+			c.Assert(report.Failed(), qt.IsFalse)
+		})
+	}
+}

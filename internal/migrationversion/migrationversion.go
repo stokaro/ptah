@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"ptah.run/migration/migrationfile"
@@ -270,4 +271,34 @@ func formatLabel(format migrationfile.DirFormat) string {
 		return string(migrationfile.DirFormatAtlas)
 	}
 	return string(migrationfile.DirFormatPtah)
+}
+
+// AtlasAfter returns a writable version at least as large as floor that sorts
+// after last in Atlas file order. A short version such as 3 sorts after every
+// stamp starting with 3 because the underscore sorts after all the digits.
+// Raise the first differing digit and keep enough places for the numeric floor.
+func AtlasAfter(last string, floor int64) (int64, bool) {
+	digits := strconv.FormatInt(floor, 10)
+	if digits+"_" > last {
+		return floor, true
+	}
+	end := len(last) - len(strings.TrimLeft(last, "0123456789"))
+	for i := end - 1; i >= 0; i-- {
+		if last[i] == '9' {
+			continue
+		}
+		prefix := last[:i] + string(last[i]+1)
+		if prefix[0] == '0' {
+			continue
+		}
+		candidate, err := strconv.ParseInt(prefix+strings.Repeat("0", max(0, len(digits)-len(prefix))), 10, 64)
+		if err != nil || candidate < floor {
+			continue
+		}
+		stamp, err := Writable(candidate, migrationfile.DirFormatAtlas)
+		if err == nil && strconv.FormatInt(stamp, 10)+"_" > last {
+			return stamp, true
+		}
+	}
+	return 0, false
 }

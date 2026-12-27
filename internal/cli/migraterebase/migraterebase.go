@@ -12,6 +12,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/migratemaint"
 	"ptah.run/internal/migrateops"
+	"ptah.run/migration/migrationfile"
 )
 
 // NewMigrateRebaseCommand returns the migrations rebase command.
@@ -44,15 +45,18 @@ func runRebase(cmd *cobra.Command, opts *migratemaint.Options) error {
 		return cmdutil.Fail(cmd, err)
 	}
 	dir, version, format := r.Dir, r.Version, r.Format
-	if err := opts.Guard(cmd.Context(), cmd.OutOrStdout(), version, format); err != nil {
+	if err := opts.Guard(cmd.Context(), cmd.OutOrStdout(), version, format, migratemaint.RemoveOrRename); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	newVersion, res, err := migrateops.Rebase(dir, version, format)
+	newVersion, res, err := migrateops.Rebase(dir, version, format, migrationfile.AtlasTemplateData{Env: opts.AtlasEnv})
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	if res.Checkpoint != "" {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: migration %s moved past checkpoint %s. Verify that the checkpoint does not already contain this change.\n", version, res.Checkpoint)
+	}
 	out := cmd.OutOrStdout()
-	fmt.Fprintf(out, "Rebased migration %d to %d\n", version, newVersion)
+	fmt.Fprintf(out, "Rebased migration %s to %d\n", version, newVersion)
 	for _, f := range res.Files {
 		fmt.Fprintf(out, "  %s/%s\n", dir, f)
 	}

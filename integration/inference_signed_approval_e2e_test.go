@@ -325,3 +325,10 @@ func writeUnapprovedCLISpec(c *qt.C, endpoint string) string {
 	c.Assert(os.WriteFile(path, []byte(document), 0o600), qt.IsNil) // #nosec G703 -- the path is c.TempDir() plus a constant name
 	return path
 }
+
+func TestInferenceSignerEnvironmentNeedsSignedPlanE2E(t *testing.T) {
+	c := qt.New(t)
+	t.Setenv("PTAH_SIGNER", "alice")
+	_, err := runInferenceCommand(c.Context(), "retire", "--generation", "g", "--approve", "123", "--approver", "bob")
+	c.Assert(err, qt.ErrorMatches, ".*--signer.*--approval.*signed plan.*")
+}

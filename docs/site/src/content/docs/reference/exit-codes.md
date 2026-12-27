@@ -28,14 +28,10 @@ Native Ptah commands use exit codes as a public scripting contract:
 | `128+N` | Interrupted. A signal canceled the command, which exited with the shell convention of 128 plus the signal number: `130` for SIGINT (Ctrl-C), `143` for SIGTERM. |
 | `3+` | Reserved apart from the signal statuses above. Do not rely on these codes until Ptah documents a specific use. |
 
-This four-level contract applies to native Ptah commands. The Atlas-compatible
-surfaces intentionally use Atlas CE's narrower process contract: `0` for
-success and help, and `1` for command, usage, validation, and runtime failures.
-`ptah-compat migrate drift`, which the community binary lacks, exits `2` for a
-run that could not decide. An internal panic
-recovered by Ptah's process boundary still exits `2`. An interrupt is a runtime
-failure there as well, so a canceled `ptah-compat` command exits `1` rather
-than reporting a signal status.
+`ptah-compat` follows Atlas CE. Success and help return `0`. Command, usage,
+validation and runtime failures return `1`, including interruptions. A recovered
+panic returns `2`. The Ptah extension `ptah-compat migrate drift` also returns
+`2` when it cannot decide whether the schema has drifted.
 
 Common gates:
 
@@ -334,7 +330,7 @@ root-level command spellings are removed instead of preserved.
 | `ptah inference pause` | Run paused at its last checkpoint. | Not used. | Usage error, no reason given, connection failure, or a run that cannot be paused from its current state. |
 | `ptah inference resume` | Paused run returned to running. | Not used. | Usage error, connection failure, or a run that is not paused. |
 | `ptah inference verify` | Every deterministic layer passed. | One or more blocking findings. | Usage error, connection failure, or a read failure. |
-| `ptah inference evaluate` | Retrieval measured and within every configured tolerance. | A configured retrieval tolerance was exceeded, or a required case was not answered. | Usage error, connection failure, an unreadable corpus, or a provider failure. |
+| `ptah inference evaluate` | Retrieval measured and within every configured tolerance. | A retrieval score failed a configured threshold, or a required key was missing. | Usage error, connection failure, an unreadable corpus, or a provider or search failure on the candidate or baseline. |
 | `ptah inference status` | Status printed, including a generation that is not ready. | The generation is not verified and cutover-ready when `--require-ready` is set. | Usage error, an invalid `--format` value, connection failure, or a read failure. |
 | `ptah inference cutover` | Pointer moved to the generation. | Not used. | Usage error, connection failure, a refused cutover, a missing or mismatched approval, or a pointer move that failed. |
 | `ptah inference rollback` | Pointer moved back to the previous generation. | Not used. | Usage error, connection failure, a previous generation that is not eligible, or a pointer move that failed. |

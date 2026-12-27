@@ -126,6 +126,11 @@ the same way: with no amount, version or tag it rolls back the last applied
 migration, and `ptah-compat migrate down 2` rolls back up to two, as the
 [Atlas documentation](https://atlasgo.io/versioned/down) describes.
 
+Tag names distinguish case and accents. On MySQL, MariaDB and SQL Server,
+`Release` and `release` can point to different versions. If an existing tag
+table treats them as equal, Ptah refuses the second spelling and keeps the
+first tag's version. Use the exact spelling with `--to-tag`.
+
 Check where the database is first:
 
 ```console
@@ -154,27 +159,22 @@ The following 1 migration(s) will be rolled back: [1785255953]
 Are you sure you want to continue? Type 'YES' to confirm:
 ```
 
-With `--plan`, the run derives the rollback before it asks and prints it above
-the prompt. Deriving it resets the dev database, replays the directory into it
-up to the target version and empties it again, so a declined prompt still costs
-that replay, and a `docker://` dev URL starts its container before the prompt
-too. A plan the run refuses is refused before the prompt.
+With `--plan`, Ptah derives and prints the rollback before asking.
+It resets the dev database, replays through the target version and
+empties it again. Even if you decline, the replay runs and a `docker://`
+URL starts its container. An invalid plan fails before the prompt.
 
-The run holds no lock while it waits for your answer, so another runner can
-apply or roll back a migration in that time. Once you answer, the run takes the
-migration lock and reads the applied migrations again. When the ones above the
-target are still the ones the plan was derived for, it runs the pre-flight
-hooks and then the statements it printed; the plan is not derived again. When
-they changed, it refuses before any statement runs and asks you to run the
-command again; see [Failure modes](#failure-modes). A change made outside the
-migrations, such as a table another tool creates, leaves the applied migrations
-as they were, so the printed statements run. On a dialect that takes no
-migration lock, such as SQLite, the applied migrations are still read again
-before the statements run, and nothing stops another runner from changing them
-while they run.
+Ptah waits without a lock. After confirmation it takes the migration
+lock and rereads applied versions. If the migrations above the target
+changed, Ptah asks you to retry before running any SQL. See
+[Failure modes](#failure-modes). Otherwise it runs pre-flight hooks
+and executes the printed plan without recalculating it. Changes outside
+migration history, such as a table created by another tool, do not stop
+execution. On engines without a migration lock, such as SQLite, Ptah
+still rereads history but cannot prevent concurrent changes during
+execution.
 
-Type `YES` to proceed. Pass `--confirm` where there is no terminal to answer,
-which is what the run below does:
+Type `YES` to proceed. Without a terminal, pass `--confirm`.
 
 <Tabs syncKey="shell">
 <TabItem label="Bash">
@@ -443,34 +443,28 @@ restore from a backup.
 
 ## What a failed rollback leaves behind
 
-Both `ptah migrations down` and `ptah-compat migrate down` record the failure
-and record that it was a rollback. The revision row for the failing version is
-marked failed with
-`error=<message>`, `applied` becomes the number of down statements that
-completed — `0` when the first one fails, or when the dialect rolled the whole
-body back — and the row carries `direction=down`. So:
+`ptah migrations down` and `ptah-compat migrate down` mark the failing
+revision with `error=<message>` and `direction=down`. The `applied` count
+records completed down statements. It is `0` if the first statement
+fails or the entire transaction rolls back.
 
-- `ptah migrations status` reports `Status: ❌ Dirty migration state detected`,
-  names the version, and prints `direction=down` on the
-  `Dirty Migration:` line.
-- `ptah migrations repair` has a row to act on, and follows its direction.
-- A later `ptah migrations up` refuses to run over the unfinished rollback
-  instead of stacking new work on unknown state.
-- A later `ptah migrations down` refuses it too, whatever its target, and
-  names the command that ends the row. The dirty row is not applied, so the
-  version already reads as the target of the failed rollback, and a rollback
-  that read only the version would report itself done.
+- `ptah migrations status` reports `Status: ❌ Dirty migration state detected`
+  and lists the version and `direction=down` on the `Dirty Migration:` line.
+- `ptah migrations repair` follows the recorded direction.
+- Both `ptah migrations up` and `ptah migrations down` refuse to proceed.
+  The dirty version counts as unapplied, so the current version may
+  already match the rollback target. Even then, `down` names the command
+  to resolve the dirty row.
 
 ### The document a rollback leaves
 
-`ptah migrations down --json` prints the document
-[`ptah migrations up --json` prints](../apply/#the-evidence-a-run-leaves), with
-`"command": "migrations down"` and `"direction": "down"`. The document is
-standard output, and everything written for a person goes to standard error,
-the output of a pre-flight hook included. `--json` needs `--confirm` or
-`--dry-run`: a program reading the document cannot answer the confirmation
-prompt, so a run with neither is refused before it connects, and its document
-says `failed`. A rollback whose second down file failed:
+`ptah migrations down --json` writes the
+[apply report](../apply/#the-evidence-a-run-leaves) to standard output
+with `"command": "migrations down"` and `"direction": "down"`. Messages
+and pre-flight hook output go to standard error. Pass `--confirm` or
+`--dry-run`. Without either, Ptah reports `failed` before connecting.
+
+Here the second down file failed.
 
 ```json
 {

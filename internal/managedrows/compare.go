@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -113,6 +114,9 @@ type Request struct {
 type Read struct {
 	Columns   []string
 	Performed bool
+	// Rows preserves the database spelling for the source fingerprint,
+	// before the dialect converts values for comparison.
+	Rows []map[string]any
 }
 
 // Compare answers what stands between a declaration and the rows the database
@@ -165,7 +169,10 @@ func Compare(
 			return nil, fmt.Errorf("read declared rows of %s: %w", qualified, err)
 		}
 		if req.Read != nil {
-			*req.Read = Read{Columns: slices.Clone(columns), Performed: true}
+			*req.Read = Read{Columns: slices.Clone(columns), Performed: true, Rows: make([]map[string]any, len(live))}
+			for i, row := range live {
+				req.Read.Rows[i] = maps.Clone(row)
+			}
 		}
 	}
 
@@ -290,10 +297,12 @@ func declarationShape(
 	if desired == nil {
 		return nil, nil
 	}
-	for _, table := range desired.Tables {
-		if table.StructName == declaration.StructName || table.Name == declaration.Table {
-			return dataorder.SelfReferences(desired, table), dataorder.ColumnTypes(desired, table)
-		}
+	// Use the same qualified lookup as insert ordering. An annotation can
+	// name a table other than its holder, and a bare name can be ambiguous.
+	rank := dataorder.New(desired).Rank(declaration.Schema, declaration.Table)
+	if rank == dataorder.Unknown {
+		return nil, nil
 	}
-	return nil, nil
+	table := desired.Tables[rank]
+	return dataorder.SelfReferences(desired, table), dataorder.ColumnTypes(desired, table)
 }

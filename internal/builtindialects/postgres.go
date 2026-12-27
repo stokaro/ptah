@@ -38,8 +38,8 @@ func postgres() descriptor.Dialect {
 		// carries first: "PostgreSQL 16.3 (Debian ...)". Every major up to the
 		// newest measured one is credited to its own line. Postgres13 adds DROP
 		// EXPRESSION for a stored generated column. Postgres14 is the
-		// first with CREATE OR REPLACE TRIGGER, Postgres16 the first with the
-		// PostgreSQL 15 grammar, and Postgres18 differs from Postgres17 by the
+		// first with CREATE OR REPLACE TRIGGER, Postgres16 adds membership
+		// INHERIT and SET options, and Postgres18 differs from Postgres17 by the
 		// named NOT NULL constraint a live 18 persists (stokaro/ptah#2161).
 		// PostgreSQL 19 is a line of its own planned as Postgres18: measured on
 		// 19.0, it agreed with Postgres18 on all 131 decided rows.
@@ -52,7 +52,8 @@ func postgres() descriptor.Dialect {
 				Steps: []descriptor.VersionStep{
 					{Min: "13", Preset: "Postgres13"},
 					{Min: "14", Preset: "Postgres14"},
-					{Min: "15", Preset: "Postgres16"},
+					{Min: "15", Preset: "Postgres15"},
+					{Min: "16", Preset: "Postgres16"},
 					{Min: "17", Preset: "Postgres17"},
 					{Min: "18", Preset: "Postgres18"},
 					{Min: "19", Preset: "Postgres18"},

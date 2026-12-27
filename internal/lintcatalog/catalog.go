@@ -240,9 +240,8 @@ var migrationRuleMeta = map[string]ruleMeta{
 		YDBNote: "`DROP TABLE`",
 	},
 	"dependency/drop-column-in-use": {
-		Summary: "a column a view or routine still reads is dropped, and the finding names what breaks; " +
-			"a view dropped or rebuilt with a plain projection before the column drop is left out; " +
-			"a view whose definition and dependency records could not be read is named as one the rule cannot judge",
+		Summary: "a dropped column still has readers. Lists affected views and routines and flags unreadable views. " +
+			"Excludes views dropped or replaced without that column, including simple MySQL projections with view options",
 		YDB:     YDBNeedsDevDatabase,
 		YDBNote: "what reads a column comes from a dev database replay",
 	},
@@ -318,7 +317,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 			"MariaDB it does not ask the server to apply it without blocking writes, so the server was never given the chance to refuse",
 	},
 	"online/lock-held-across-scan": {
-		Summary: "a statement validates a constraint behind a lock an earlier statement in the same transaction took, so the scan runs with readers and writers waiting",
+		Summary: "a statement validates a constraint behind a lock an earlier statement in the same transaction took, so the scan can block writes",
 	},
 	"destructive/truncate-table": {
 		Summary: "TRUNCATE deletes every row in the table",
@@ -435,7 +434,7 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary: "adding an identity column can rewrite existing rows",
 	},
 	"security/definer-without-search-path": {
-		Summary: "a SECURITY DEFINER routine that does not pin search_path resolves unqualified names through the caller's",
+		Summary: "a statement sets SECURITY DEFINER without SET search_path. An existing routine may already pin it",
 	},
 	"naming/identifier-too-long": {
 		Summary:    "a name longer than the 63 bytes PostgreSQL keeps, which the server cuts with a notice and stores under its first bytes",
@@ -543,8 +542,8 @@ var migrationRuleMeta = map[string]ruleMeta{
 		Summary: "a column type change the engine cannot apply in place rewrites the table: PostgreSQL rewrites it and its indexes when it cannot prove the change safe, and InnoDB copies it and blocks writes",
 	},
 	"rewrite/in-place-column-change": {
-		Summary: "a column change the dev database shows the engine applies without rewriting the table, info only: on PostgreSQL an ALTER COLUMN TYPE applied as a " +
-			"catalog edit with no rebuild or scan, and on MySQL and MariaDB a MODIFY, CHANGE or CONVERT InnoDB applies in place, with the algorithm",
+		Summary: "the dev database shows a PostgreSQL catalog edit or an in-place InnoDB change on MySQL or MariaDB. " +
+			"Excludes column moves and the loss of AUTO_INCREMENT or a generated expression",
 	},
 	"locking/add-foreign-key": {
 		Summary: "adding a foreign key validates existing rows and can copy or lock the table and block writes, on both tables on PostgreSQL",

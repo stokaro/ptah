@@ -221,8 +221,11 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	// --json decides what standard output is, so it belongs to the invocation:
 	// an environment that exported PTAH_JSON for another verb's document would
 	// otherwise turn every rollback there into a JSON run.
-	if err := cmdflags.DisableEnvBinding(flags, jsonFlag); err != nil {
-		panic(err)
+	// A shell profile cannot grant permission to roll back a database.
+	for _, name := range []string{confirmFlag, jsonFlag} {
+		if err := cmdflags.DisableEnvBinding(flags, name); err != nil {
+			panic(err)
+		}
 	}
 	migraterun.RegisterServerDetailsFlag(flags, &opts.serverDetails)
 	flags.StringVar(&opts.execOrder, execOrderFlag, string(migrator.ExecOrderLinear), "Execution order policy for pending migrations below the current version: linear, linear-skip, or non-linear")
@@ -231,11 +234,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 		"refused against a dialect that takes no such lock")
 	migratelock.RegisterNameFlag(flags, &opts.migrationLockName)
 	flags.StringVar(&opts.lockTimeout, lockTimeoutFlag, "", "Default per-migration lock timeout, such as 3s or 500ms")
-	flags.StringVar(&opts.statementTimeout, statementTimeoutFlag, "", "Default per-migration statement timeout, such as 30s or 2m")
-	flags.StringVar(&opts.preDownHook, preDownHookFlag, "", "Shell command to run before rolling back migrations; aborts unless it exits 0")
-	flags.StringVar(&opts.pgDumpTo, pgDumpToFlag, "", "Directory where pg_dump writes a custom-format backup before rolling back migrations")
-	flags.StringVar(&opts.mySQLDumpTo, mySQLDumpToFlag, "", "Directory where mysqldump writes a SQL backup before rolling back migrations")
-	flags.StringVar(&opts.webhook, webhookFlag, "", "Webhook URL to POST migration metadata before rolling back migrations; must return HTTP 200")
+	registerRollbackSafety(cmd, opts)
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	flags.BoolVar(
 		&opts.verifySum,
@@ -348,16 +347,6 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 		return opts, err
 	}
 	opts.lockTimeout = effectiveString(lockTimeoutFlag, opts.lockTimeout, projectconfig.StringMigrationLockTimeout)
-	opts.statementTimeout = effectiveString(
-		statementTimeoutFlag,
-		opts.statementTimeout,
-		projectconfig.StringMigrationStatementTimeout,
-	)
-	opts.preDownHook = effectiveString(preDownHookFlag, opts.preDownHook, projectconfig.StringMigrationPreDownHook)
-	opts.preDownHookOrigin = dbcli.ConfiguredHookOrigin(cmd, preDownHookFlag, "ptah.yaml migration.pre_down_hook", projectCfg.StringValue(projectconfig.StringMigrationPreDownHook))
-	opts.pgDumpTo = effectiveString(pgDumpToFlag, opts.pgDumpTo, projectconfig.StringMigrationPostgresDumpTo)
-	opts.mySQLDumpTo = effectiveString(mySQLDumpToFlag, opts.mySQLDumpTo, projectconfig.StringMigrationMySQLDumpTo)
-	opts.webhook = effectiveString(webhookFlag, opts.webhook, projectconfig.StringMigrationWebhook)
 	opts.migrationsSchema = effectiveString(
 		dbcli.MigrationsSchemaFlagName,
 		opts.migrationsSchema,
@@ -378,12 +367,8 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 		opts.connectTimeout,
 		projectconfig.StringMigrationConnectTimeout,
 	)
-	if !opts.dryRun {
-		if err := dbcli.AuthorizeConfiguredHook(cmd.Context(), opts.preDownHookOrigin); err != nil {
-			return opts, err
-		}
-	}
-	return opts, nil
+	err = resolveRollbackSafety(cmd, &opts, projectCfg)
+	return opts, err
 }
 
 // rollbackSettingValues carries the flag strings one rollback parses, so the
@@ -629,7 +614,8 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 	conn.SchemaWriter().SetDryRun(opts.dryRun)
 
 	mig, err := newDownMigrator(downMigratorSpec{
-		conn: conn, migrationsFS: migrationsFS, emit: emit, projectCfg: projectCfg, opts: opts, resolved: resolvedOpts,
+		toolOutput: cliobs.NewOutputWriter(humanOutput(cmd, opts), runtime, "online DDL output"),
+		conn:       conn, migrationsFS: migrationsFS, emit: emit, projectCfg: projectCfg, opts: opts, resolved: resolvedOpts,
 		settings: settings, runtime: runtime, dirFormat: dirFormat, revisionFormat: revisionFormat,
 		migrationsSchema: migrationsSchema, migrationsTable: migrationsTable,
 	})
@@ -843,6 +829,7 @@ func rollbackPrompts(opts *options) bool {
 
 // downMigratorSpec is what the rollback's migrator is built from.
 type downMigratorSpec struct {
+	toolOutput       io.Writer
 	conn             *dbschema.DatabaseConnection
 	migrationsFS     fs.FS
 	emit             cliobs.Emitter
@@ -860,7 +847,7 @@ type downMigratorSpec struct {
 // newDownMigrator builds the migrator that reads the history and rolls it
 // back, under the lock name and timeout the run resolved.
 func newDownMigrator(spec downMigratorSpec) (*migrator.Migrator, error) {
-	interceptor := downOnlineDDLInterceptor(spec.emit, spec.projectCfg, spec.opts.dryRun)
+	interceptor := downOnlineDDLInterceptor(spec.emit, spec.projectCfg, spec.opts.dryRun).WithOutput(spec.toolOutput)
 	mig, err := migrator.NewFSMigrator(
 		spec.conn,
 		spec.migrationsFS,
@@ -1455,16 +1442,12 @@ func verifyRollbackOnShadow(
 }
 
 func startObservability(cmd *cobra.Command, opts *options) (*cliobs.Runtime, error) {
-	logWriter := cmd.ErrOrStderr()
-	if opts.logFormat == "json" {
-		logWriter = cmd.OutOrStdout()
-	}
 	runtime, err := cliobs.Start(context.WithoutCancel(cmd.Context()), cliobs.Options{
 		Command:     "migrations.down",
 		LogFormat:   opts.logFormat,
 		LogLevel:    opts.logLevel,
 		MetricsAddr: opts.metricsAddr,
-		LogWriter:   logWriter,
+		LogWriter:   cliobs.OutputMode{LogFormat: opts.logFormat, JSONDocument: opts.jsonOutput}.LogWriter(cmd.OutOrStdout(), cmd.ErrOrStderr()),
 	})
 	if err != nil {
 		return nil, err
@@ -1893,16 +1876,87 @@ func downPreflightHook(
 	resolved options,
 	emit cliobs.Emitter,
 ) migrator.PreMigrationHook {
-	return dbcli.LockedMigrationPreflightHook(opts.dryRun, preflight.Options{
+	return dbcli.LockedMigrationPreflightHook(opts.dryRun, resolved.rollbackHooks(dbURL, conn.Info().Dialect, keyed), emit, cliobs.NewOutputWriter(humanOutput(cmd, opts), runtime, "pre-flight output"))
+}
+
+// Keep the native command and a caller that renders its own report on the
+// same flag bindings, precedence rules and program permission checks.
+func registerRollbackSafety(cmd *cobra.Command, opts *options) {
+	flags := cmd.Flags()
+	flags.StringVar(&opts.statementTimeout, statementTimeoutFlag, "", "Default per-migration statement timeout, such as 30s or 2m")
+	flags.StringVar(&opts.preDownHook, preDownHookFlag, "", "Shell command to run before rolling back migrations; aborts unless it exits 0")
+	flags.StringVar(&opts.pgDumpTo, pgDumpToFlag, "", "Directory where pg_dump writes a custom-format backup before rolling back migrations")
+	flags.StringVar(&opts.mySQLDumpTo, mySQLDumpToFlag, "", "Directory where mysqldump writes a SQL backup before rolling back migrations")
+	flags.StringVar(&opts.webhook, webhookFlag, "", "Webhook URL to POST migration metadata before rolling back migrations; must return HTTP 200")
+}
+
+func resolveRollbackSafety(cmd *cobra.Command, opts *options, projectCfg projectconfig.Config) error {
+	effectiveString := func(flagName, flagValue string, field projectconfig.StringField) string {
+		return dbcli.EffectiveString(cmd, flagName, flagValue, projectCfg.StringValue(field))
+	}
+	opts.statementTimeout = effectiveString(
+		statementTimeoutFlag,
+		opts.statementTimeout,
+		projectconfig.StringMigrationStatementTimeout,
+	)
+	opts.preDownHook = effectiveString(preDownHookFlag, opts.preDownHook, projectconfig.StringMigrationPreDownHook)
+	opts.preDownHookOrigin = dbcli.ConfiguredHookOrigin(cmd, preDownHookFlag, "ptah.yaml migration.pre_down_hook", projectCfg.StringValue(projectconfig.StringMigrationPreDownHook))
+	opts.pgDumpTo = effectiveString(pgDumpToFlag, opts.pgDumpTo, projectconfig.StringMigrationPostgresDumpTo)
+	opts.mySQLDumpTo = effectiveString(mySQLDumpToFlag, opts.mySQLDumpTo, projectconfig.StringMigrationMySQLDumpTo)
+	opts.webhook = effectiveString(webhookFlag, opts.webhook, projectconfig.StringMigrationWebhook)
+
+	if !opts.dryRun {
+		return dbcli.AuthorizeConfiguredHook(cmd.Context(), opts.preDownHookOrigin)
+	}
+	return nil
+}
+
+func (o options) rollbackHooks(dbURL, dialect string, keyed bool) preflight.Options {
+	return preflight.Options{
 		Direction:          preflight.DirectionDown,
 		DatabaseURL:        dbURL,
 		DisplayDatabaseURL: dburldisplay.Format(dbURL),
-		Dialect:            conn.Info().Dialect,
+		Dialect:            dialect,
 		KeyedByPosition:    keyed,
-		Command:            resolved.preDownHook,
-		CommandOrigin:      resolved.preDownHookOrigin,
-		PostgresDumpDir:    resolved.pgDumpTo,
-		MySQLDumpDir:       resolved.mySQLDumpTo,
-		WebhookURL:         resolved.webhook,
-	}, emit, cliobs.NewOutputWriter(humanOutput(cmd, opts), runtime, "pre-flight output"))
+		Command:            o.preDownHook,
+		CommandOrigin:      o.preDownHookOrigin,
+		PostgresDumpDir:    o.pgDumpTo,
+		MySQLDumpDir:       o.mySQLDumpTo,
+		WebhookURL:         o.webhook,
+	}
+}
+
+// RollbackSafety carries the same preflight actions and statement timeout
+// for a rollback whose caller owns the report.
+type RollbackSafety struct {
+	Timeouts migrationfile.Timeouts
+	opts     options
+}
+
+// ResolveRollbackSafety reads the native rollback settings that have no flag
+// on the reporting surface. The caller owns the advisory lock timeout.
+func ResolveRollbackSafety(ctx context.Context, prefix string, cfg projectconfig.Config, dryRun bool) (RollbackSafety, error) {
+	cmd := &cobra.Command{}
+	cmd.SetContext(ctx)
+	safety := RollbackSafety{opts: options{dryRun: dryRun}}
+	registerRollbackSafety(cmd, &safety.opts)
+	if err := cmdflags.InitializeEnv(prefix, cmd); err != nil {
+		return RollbackSafety{}, err
+	}
+	if err := resolveRollbackSafety(cmd, &safety.opts, cfg); err != nil {
+		return RollbackSafety{}, err
+	}
+	timeouts, err := migrateflags.ParseMigrationTimeouts("", safety.opts.statementTimeout)
+	if err != nil {
+		return RollbackSafety{}, err
+	}
+	safety.Timeouts = timeouts
+	return safety, nil
+}
+
+// Hook keeps diagnostics and hook output off the report stream.
+func (s RollbackSafety) Hook(dbURL, dialect string, out io.Writer) func(bool) migrator.PreMigrationHook {
+	return func(keyed bool) migrator.PreMigrationHook {
+		return dbcli.LockedMigrationPreflightHook(s.opts.dryRun, s.opts.rollbackHooks(dbURL, dialect, keyed), cliobs.NewEmitter(out, nil), out)
+	}
 }

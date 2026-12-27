@@ -3,6 +3,7 @@ package embedgen
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/embeddigest"
@@ -176,7 +177,7 @@ func (s Spec) indexName() string {
 // One function, so a name that is created and a name that is dropped cannot
 // come from two derivations.
 func IndexName(table, column, identity string) string {
-	return fmt.Sprintf("%s_%s_%s_idx", table, column, embeddigest.Short(identity))
+	return ObjectName(table+"_"+column, identity, "_idx")
 }
 
 // ForeignKeyName is the name of the constraint tying an owned target relation
@@ -187,7 +188,18 @@ func IndexName(table, column, identity string) string {
 // is a constraint nothing can find. The generation's short identity is in it
 // because two generations over one source each own a relation.
 func ForeignKeyName(table, column, identity string) string {
-	return fmt.Sprintf("%s_%s_%s_fkey", table, column, embeddigest.Short(identity))
+	return ObjectName(table+"_"+column, identity, "_fkey")
+}
+
+// ObjectName keeps the digest and role suffix when PostgreSQL would truncate
+// a generated name at 63 bytes. Only the readable prefix can lose characters.
+func ObjectName(prefix, identity, suffix string) string {
+	tail := "_" + embeddigest.Short(identity) + suffix
+	for len(prefix)+len(tail) > 63 && len(prefix) > 0 {
+		_, width := utf8.DecodeLastRuneInString(prefix)
+		prefix = prefix[:len(prefix)-width]
+	}
+	return prefix + tail
 }
 
 // ColumnComment is what Ptah writes on a generation's vector column: the

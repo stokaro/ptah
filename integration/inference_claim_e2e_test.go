@@ -56,6 +56,15 @@ func TestInferenceClaimE2E(t *testing.T) {
 	// expiry holds a lease that never looks lapsed, and `status` prints it.
 	runInference(c, ctx, "prepare",
 		"--spec", specPath, "--db-url", dbName, "--run-id", cliRunID, "--worker", "worker-a")
+	runInference(c, ctx, "pause", "--spec", specPath, "--db-url", dbName, "--run-id", cliRunID, "--reason", "budget")
+	for _, verb := range []string{"backfill", "catchup"} {
+		_, workErr := runInferenceExpectingFailure(c, ctx, verb, "--spec", specPath, "--db-url", dbName, "--run-id", cliRunID)
+		c.Assert(workErr, qt.ErrorMatches, ".*paused.*budget.*resume.*")
+	}
+	var phase string
+	c.Assert(db.QueryRowContext(ctx, `SELECT phase FROM ptah_embedding_run WHERE id=$1`, cliRunID).Scan(&phase), qt.IsNil)
+	c.Assert(phase, qt.Equals, "boundary_captured")
+	runInference(c, ctx, "resume", "--spec", specPath, "--db-url", dbName, "--run-id", cliRunID)
 	prepared, preparedExpiry := leaseOf(c, ctx, db, cliRunID)
 	c.Assert(prepared > 0, qt.IsTrue)
 	c.Assert(preparedExpiry.After(time.Now().UTC()), qt.IsTrue,

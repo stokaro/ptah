@@ -5,6 +5,7 @@ package generator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -108,23 +109,11 @@ func planGeneratedMigrationSpecs(
 	if len(upNodes) == 0 {
 		return nil, nil, nil
 	}
-	requiresNoTransaction := bidirectional.Forward.RequiresNoTransaction
-	if !requiresNoTransaction {
-		spec, assessments, err := buildGeneratedMigrationSpec(ctx, runtime, generatedMigrationSpecOptions{
-			Plan:                 bidirectional,
-			Qualifier:            qualifier,
-			Version:              version,
-			Name:                 migrationName,
-			AllowValueRounding:   policy.AllowValueRounding,
-			ValueRoundingRequest: policy.ValueRoundingRequest,
-		})
-		if err != nil || spec.UpSQL == "" {
-			return nil, assessments, err
-		}
-		return withSkipComments([]generatedMigrationSpec{spec}, skipped), assessments, nil
+	// Only a mix of transactional and autocommit statements needs a split.
+	var nodeGroups splitMigrationNodes
+	if bidirectional.Forward.RequiresNoTransaction {
+		nodeGroups = splitNoTransactionNodes(info.Dialect, upNodes)
 	}
-
-	nodeGroups := splitNoTransactionNodes(info.Dialect, upNodes)
 	if len(nodeGroups.transactional) == 0 {
 		spec, assessments, err := buildGeneratedMigrationSpec(ctx, runtime, generatedMigrationSpecOptions{
 			Plan:                 bidirectional,
@@ -175,6 +164,7 @@ func planGeneratedMigrationSpecs(
 
 	specs := make([]generatedMigrationSpec, 0, len(ordered))
 	allAssessments := make([]safety.StatementAssessment, 0)
+	var notes []string
 	for _, group := range ordered {
 		if !group.diff.HasChanges() {
 			continue
@@ -191,6 +181,10 @@ func planGeneratedMigrationSpecs(
 			AllowValueRounding:   policy.AllowValueRounding,
 			ValueRoundingRequest: policy.ValueRoundingRequest,
 		})
+		if note, ok := errors.AsType[*NotesOnlyError](err); ok {
+			notes = append(notes, note.Notes...)
+			continue
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -201,7 +195,23 @@ func planGeneratedMigrationSpecs(
 		allAssessments = append(allAssessments, assessments...)
 		version++
 	}
+	if err := attachPlannerNotes(specs, notes); err != nil {
+		return nil, nil, err
+	}
 	return withSkipComments(specs, skipped), allAssessments, nil
+}
+
+// Keep the notes with the first executable group, after its directives.
+// Without a file to carry them, return the notes directly to the caller.
+func attachPlannerNotes(specs []generatedMigrationSpec, notes []string) error {
+	if len(notes) == 0 {
+		return nil
+	}
+	if len(specs) == 0 {
+		return &NotesOnlyError{Notes: notes}
+	}
+	specs[0].UpSQL += "\n" + strings.Join(notes, "\n") + "\n"
+	return nil
 }
 
 func bidirectionalPlanPolicy(policy DiffPolicy) BidirectionalPlanPolicy {
@@ -464,7 +474,10 @@ func renderGeneratedMigrationSQL(
 		return "", "", err
 	}
 	all := slices.Concat(statements, tailStatements)
-	if len(all) == 0 || !hasActualSQLStatements(all) {
+	if !hasActualSQLStatements(all) {
+		if len(all) > 0 {
+			return "", "", &NotesOnlyError{Notes: all}
+		}
 		return "", "", nil
 	}
 	header := fmt.Sprintf("-- Migration generated from schema differences\n-- Generated on: %s\n-- Direction: %s\n\n",
@@ -572,4 +585,16 @@ func leftOut(ctx context.Context, omissions []renderer.Omission) string {
 		return ""
 	}
 	return strings.Join(comments, "\n") + "\n\n"
+}
+
+// NotesOnlyError reports changes with planner notes but no executable SQL.
+// [PlanMigration] and [GenerateMigration] return no files for such a plan.
+type NotesOnlyError struct {
+	// Notes contains the rendered comments in plan order.
+	Notes []string
+}
+
+// Error reports why the migration has no statements to write.
+func (e *NotesOnlyError) Error() string {
+	return "no executable migration statements:\n" + strings.Join(e.Notes, "\n")
 }

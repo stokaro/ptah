@@ -67,33 +67,14 @@ func readIndexInto(
 	if !objects.HasIndex {
 		return structure, nil
 	}
-	// indisvalid is the column this whole function exists to reach: an index
-	// that exists and is not valid is one PostgreSQL will not use, and a
-	// generation whose index is invalid answers queries by sequential scan --
-	// correctly, and far too slowly to cut over to.
-	// Resolved through to_regclass for the same reason the column read is: an
-	// index lives in its table's schema, and matching relname alone let another
-	// schema's like-named index answer for this generation's.
-	const query = `SELECT am.amname, i.indisvalid,
-			COALESCE((SELECT opc.opcname FROM pg_opclass opc WHERE opc.oid = i.indclass[0]), '')
-		FROM pg_index i
-		JOIN pg_class ic ON ic.oid = i.indexrelid
-		JOIN pg_am am ON am.oid = ic.relam
-		WHERE i.indexrelid = to_regclass($1)`
-	var method, operatorClass string
-	var valid bool
-	err = db.QueryRowContext(ctx, query,
-		qualify(spec.Target.Schema, objects.Index.Name)).Scan(&method, &valid, &operatorClass)
-	if err == sql.ErrNoRows {
-		return structure, nil
+	state, err := indexState(ctx, db, spec.Target.Schema, spec.Target.Table, spec.Target.Column, objects.Index.Name)
+	if err != nil || state.wrongTarget {
+		return structure, err
 	}
-	if err != nil {
-		return structure, fmt.Errorf("read index %s: %w", objects.Index.Name, err)
-	}
-	structure.IndexExists = true
-	structure.IndexMethod = method
-	structure.IndexValid = valid
-	structure.OperatorClass = operatorClass
+	structure.IndexExists = state.present
+	structure.IndexMethod = state.method
+	structure.IndexValid = state.valid
+	structure.OperatorClass = state.operatorClass
 	return structure, nil
 }
 
@@ -706,10 +687,11 @@ func sourceVerificationRow(
 			fmt.Errorf("canonicalize %v for verification: %w", key, err)
 	}
 	return embedverify.SourceRow{
-		Key:       embedverify.KeyIdentity(key...),
-		Version:   version,
-		InputHash: spec.SourceInputHash(input),
-		Skipped:   input.Skipped,
+		Key:            embedverify.KeyIdentity(key...),
+		Version:        version,
+		InputHash:      spec.SourceInputHash(input),
+		Skipped:        input.Skipped,
+		ExpectedChunks: len(set.Chunks),
 	}, nil
 }
 
@@ -785,49 +767,29 @@ func GenerationIndexExists(
 	// wrong one would put a claim in the plan about somebody else's object
 	// (stokaro/ptah#2629). An empty schema means the connection's own
 	// search_path, which is what a single-schema installation has.
-	const query = `SELECT EXISTS (
-		SELECT 1 FROM pg_class ic
-		JOIN pg_index i ON i.indexrelid = ic.oid
-		JOIN pg_namespace n ON n.oid = ic.relnamespace
-		WHERE ic.relname = $1
-		  AND n.nspname = COALESCE(NULLIF($2, ''), current_schema()))`
-	var exists bool
-	err := db.QueryRowContext(ctx, query, name, generation.TargetSchema).Scan(&exists)
+	state, err := indexState(ctx, db, generation.TargetSchema, generation.TargetTable, generation.TargetColumn, name)
 	if err != nil {
-		return false, fmt.Errorf("read index %s: %w", name, err)
+		return false, err
 	}
-	return exists, nil
+	if state.wrongTarget {
+		return false, fmt.Errorf("index %s belongs to a different table or column", name)
+	}
+	return state.present, nil
 }
 
-// RetireIndex drops a generation's index and leaves its vectors.
-//
-// The index goes first and the columns second, because dropping a column takes
-// its index with it and a failure between the two would otherwise leave the
-// index gone and the column there -- a generation that is neither retired nor
-// usable.
-//
-// It takes the registry row and no specification. Taking the caller's spec with
-// only Target.Column swapped in bakes a digest from a hybrid that is no
-// generation at all, because Target.Column is an identity field: the DROP then
-// matches nothing, the index survives, and with --drop-column=false -- the only
-// mode in which dropping the index IS the operation -- the verb reports the
-// generation gone at exit 0 (stokaro/ptah#2642).
-//
-// There is no HasIndex gate, and its absence is deliberate. Whether the retired
-// generation built an index is a fact about THAT generation, and the registry
-// does not record it; such a gate would consult the current specification's
-// index method, which answers about a different generation. `IF EXISTS` is the
-// honest form of the same question, asked of the server.
 type contextExecer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
+// RetireIndex checks the registry row's table and column before removing
+// its index. The specification supplied for retirement may name a replacement.
 func RetireIndex(
-	ctx context.Context, db contextExecer, generation embedstore.Generation,
+	ctx context.Context, db relationInspector, generation embedstore.Generation,
 ) error {
-	// An index lives in its table's schema, so the DROP names it there. Left
-	// bare it resolved through search_path, which dropped a like-named index
-	// belonging to another schema's generation (stokaro/ptah#2629).
+	present, err := GenerationIndexExists(ctx, db, generation)
+	if err != nil || !present {
+		return err
+	}
 	name := qualify(generation.TargetSchema, GenerationIndexName(generation))
 	// #nosec G201 -- a generated index name, through qualify and quoteIdentifier.
 	drop := fmt.Sprintf("DROP INDEX IF EXISTS %s", name)

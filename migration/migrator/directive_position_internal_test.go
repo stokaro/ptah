@@ -36,7 +36,7 @@ func TestDirectivePositionForLoaderOwnedDirectives(t *testing.T) {
 			directive: "-- atlas:checkpoint",
 			honored:   directiveplacement.InsideLeadingComments(),
 			observe: func(sql string) (bool, error) {
-				return atlasCheckpointFromSQL("1_x.sql", sql)
+				return AtlasCheckpointFromSQL("1_x.sql", sql)
 			},
 		},
 		{

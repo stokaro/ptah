@@ -541,8 +541,8 @@ func TestNewFSMigrationProvider_AtlasTxtarSectionsAndDirectives(t *testing.T) {
 -- keep this marker-like SQL comment --
 CREATE TABLE users (id INT PRIMARY KEY);
 
--- schema.sql --
-SELECT 'ptah_extra_section_sentinel';
+-- checks.sql --
+SELECT 1;
 
 -- down.sql --
 -- +ptah statement_timeout=30s

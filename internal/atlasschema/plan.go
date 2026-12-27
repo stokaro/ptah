@@ -436,26 +436,12 @@ func PreparePlanFileReportingUndecided(
 		return PlanFile{}, schemadiff.Diagnostics{}, err
 	}
 
-	scope := planReadScope{
-		schemas:          schemascope.Union(schemascope.UniqueNames(opts.Schemas), nil),
-		schemasBeyondURL: computation.schemasBeyondURL,
-	}
-	// A selection is read as itself, so nothing beyond the URL needs carrying.
-	if len(scope.schemas) > 0 {
-		scope.schemasBeyondURL = nil
-	}
-	from, err := planSourceSchema(ctx, conn, computation, scope, opts.Exclude, opts.Runtime)
-	if err != nil {
-		return PlanFile{}, schemadiff.Diagnostics{}, err
-	}
+	scope := computation.snapshot.scope
 	toFingerprint, err := schemafingerprint.Desired(ctx, opts.Runtime, computation.desired)
 	if err != nil {
 		return PlanFile{}, schemadiff.Diagnostics{}, fmt.Errorf("fingerprint desired schema: %w", err)
 	}
-	rowsFingerprint, err := managedRowsFingerprint(ctx, conn, computation.rowSets)
-	if err != nil {
-		return PlanFile{}, schemadiff.Diagnostics{}, err
-	}
+	rowsFingerprint := computation.snapshot.rowsFingerprint
 
 	statements, destructive, err := classifyComputedUnits(ctx, opts.Runtime, computation, conn.Info().Dialect)
 	if err != nil {
@@ -476,7 +462,7 @@ func PreparePlanFileReportingUndecided(
 		return declared.severity == safety.Destructive
 	})
 
-	fromFingerprint, err := planSourceFingerprint(ctx, from, conn.Info(), statements, opts.Runtime)
+	fromFingerprint, err := computation.snapshot.verify(ctx, conn, statements, opts.Runtime)
 	if err != nil {
 		return PlanFile{}, schemadiff.Diagnostics{}, fmt.Errorf("fingerprint current schema: %w", err)
 	}
@@ -502,7 +488,7 @@ func PreparePlanFileReportingUndecided(
 		SchemasBeyondURL: scope.schemasBeyondURL,
 		Scope:            new(planScopeOf(conn.Info())),
 		PlacedSchema:     computation.naming.schema,
-		ManagedRows:      computation.rowSets,
+		ManagedRows:      computation.snapshot.rowSets,
 		RowsFingerprint:  rowsFingerprint,
 		Roundings:        roundings,
 		// A plan computed with the request records no rounding, so the request
@@ -563,41 +549,54 @@ func classifyComputedUnits(
 	return statements, destructive, nil
 }
 
-// planSourceSchema is the target state a plan's from-fingerprint describes.
-//
-// It has to be the read [VerifyPlanTarget] will make when the plan is used,
-// which [planTargetState] owns. A read of the connection's own default schema
-// is not that read. The statements a plan records write every schema its desired
-// state names, and a fingerprint of the connected schema alone accepted a plan
-// after the table it was about to create had been created in another one.
-// Measured on PostgreSQL 17 against a database holding `public.a` and an empty
-// `extra`, planning a document that adds `extra.b`: verification returned nil
-// after `CREATE TABLE extra.b`, and the plan's own `CREATE TABLE "extra"."b"`
-// then failed with SQLSTATE 42P07 (stokaro/ptah#3285).
-//
-// The planning read is not reused, for two reasons. It may name a schema the
-// verification read has no reason to name, such as one the plan creates on a
-// realm-scoped URL; and computeApplyPlan subtracts the exclusion through a
-// different path from the one the verifier takes. A plan whose read was the
-// connection's own default has neither difference, so its planning read stands,
-// unless the plan left a migration history table out of it: the verification
-// reads that table, since a plan file does not say which tables were left out.
-func planSourceSchema(ctx context.Context,
-	conn *dbschema.DatabaseConnection,
-	computation applyComputation,
-	scope planReadScope,
-	exclude []string,
-	runtime selectext.Runtime,
-) (*catalog.Database, error) {
-	if computation.readScope == nil && len(computation.historyLeftOut) == 0 {
-		return computation.current, nil
-	}
-	return planTargetState(ctx, conn, scope, exclude, runtime)
+// planSnapshot brackets comparison with the same reads as verification.
+// The comparison itself can use a wider scope or omit history tables. Using
+// its filtered catalog as a saved fingerprint would disagree with apply.
+type planSnapshot struct {
+	scope           planReadScope
+	exclude         []string
+	before          *catalog.Database
+	rowSets         []PlanRowSet
+	rowsFingerprint string
 }
 
-// planReadScope is what a saved plan records about the schemas its source
-// fingerprint covers: [PlanFile.Schemas] and [PlanFile.SchemasBeyondURL]. At
-// most one of them is set.
+func (s *planSnapshot) capture(
+	ctx context.Context, conn *dbschema.DatabaseConnection, schemas, beyond []string,
+	runtime selectext.Runtime,
+) error {
+	s.scope.schemas = schemascope.Union(schemascope.UniqueNames(schemas), nil)
+	if len(s.scope.schemas) == 0 {
+		s.scope.schemasBeyondURL = beyond
+	}
+	var err error
+	s.before, err = planTargetState(ctx, conn, s.scope, s.exclude, runtime)
+	return err
+}
+
+func (s *planSnapshot) verify(
+	ctx context.Context, conn *dbschema.DatabaseConnection, statements []PlanStatement,
+	runtime PlanTargetRuntime,
+) (string, error) {
+	before, err := planSourceFingerprint(ctx, s.before, conn.Info(), statements, runtime)
+	if err != nil {
+		return "", err
+	}
+	current, err := planTargetState(ctx, conn, s.scope, s.exclude, runtime)
+	if err != nil {
+		return "", err
+	}
+	plan := PlanFile{
+		Statements: statements, FromFingerprint: before,
+		ManagedRows: s.rowSets, RowsFingerprint: s.rowsFingerprint,
+	}
+	if err := verifyPlanFingerprints(ctx, conn, plan, current, runtime); err != nil {
+		return "", err
+	}
+	return before, nil
+}
+
+// planReadScope records either the explicit selection or the additional
+// schemas a read at the connection URL would miss.
 type planReadScope struct {
 	// schemas is the explicit selection, read as itself.
 	schemas []string
@@ -1139,6 +1138,10 @@ func (e *BackslashModeError) Unwrap() error { return e.Err }
 // decodePlanJSON parses and validates the native format_version-1 JSON plan
 // document.
 func decodePlanJSON(contents []byte, path string) (PlanFile, error) {
+	contents = bytes.TrimPrefix(contents, utf8BOM)
+	if err := validatePlanJSON(contents); err != nil {
+		return PlanFile{}, fmt.Errorf("parse plan file %s: %w", path, err)
+	}
 	decoder := json.NewDecoder(bytes.NewReader(contents))
 	decoder.DisallowUnknownFields()
 	var plan PlanFile
@@ -1195,9 +1198,19 @@ func VerifyPlanTarget(ctx context.Context, conn *dbschema.DatabaseConnection, pl
 	if err := schemaremoval.RefuseStatements(plan.StatementSQL(), current, conn.Info()); err != nil {
 		return PlanFile{}, err
 	}
+	if err := verifyPlanFingerprints(ctx, conn, plan, current, runtime); err != nil {
+		return PlanFile{}, err
+	}
+	return plan.readStatementRoundings(ctx, conn, current)
+}
+
+func verifyPlanFingerprints(
+	ctx context.Context, conn *dbschema.DatabaseConnection, plan PlanFile,
+	current *catalog.Database, runtime PlanTargetRuntime,
+) error {
 	fingerprint, err := planSourceFingerprint(ctx, current, conn.Info(), plan.Statements, runtime)
 	if err != nil {
-		return PlanFile{}, fmt.Errorf("fingerprint current schema: %w", err)
+		return fmt.Errorf("fingerprint current schema: %w", err)
 	}
 	if fingerprint != plan.FromFingerprint {
 		stale := &StalePlanError{
@@ -1212,20 +1225,20 @@ func VerifyPlanTarget(ctx context.Context, conn *dbschema.DatabaseConnection, pl
 			stale.PlanScope = plan.Scope.describe(dialect)
 			stale.DatabaseScope = planScopeOf(conn.Info()).describe(dialect)
 		}
-		return PlanFile{}, stale
+		return stale
 	}
 	rows, err := managedRowsFingerprint(ctx, conn, plan.ManagedRows)
 	if err != nil {
-		return PlanFile{}, err
+		return err
 	}
 	if rows != plan.RowsFingerprint {
-		return PlanFile{}, &StalePlanError{
+		return &StalePlanError{
 			PlanFingerprint:     plan.RowsFingerprint,
 			DatabaseFingerprint: rows,
 			Rows:                true,
 		}
 	}
-	return plan.readStatementRoundings(ctx, conn, current)
+	return nil
 }
 
 // ReadPlanStatements reads the column type changes the statements of plan
@@ -1388,20 +1401,32 @@ func defaultPlanName(fromFingerprint, toFingerprint, rowsFingerprint string) str
 // encoded as JSON, whose map keys are sorted, so two reads of unchanged rows
 // through one build agree byte for byte. No sets means no rows fingerprint.
 func managedRowsFingerprint(ctx context.Context, conn *dbschema.DatabaseConnection, sets []PlanRowSet) (string, error) {
-	if len(sets) == 0 {
-		return "", nil
-	}
-	type readSet struct {
-		PlanRowSet
-		Rows []map[string]any `json:"rows"`
-	}
-	read := make([]readSet, 0, len(sets))
+	read := make([]planRowRead, 0, len(sets))
 	for _, set := range sets {
 		qualified := schemamodel.QualifyTableName(set.Schema, set.Table)
 		rows, err := dbschema.ReadKeyedTableRows(ctx, conn, set.Schema, set.Table, set.Columns, set.Keys)
 		if err != nil {
 			return "", fmt.Errorf("fingerprint declared rows of %s: %w", qualified, err)
 		}
+		read = append(read, planRowRead{PlanRowSet: set, Rows: rows})
+	}
+	return fingerprintRowReads(read)
+}
+
+// planRowRead never leaves the planning process. Only the column selection
+// and digest belong in a saved plan.
+type planRowRead struct {
+	PlanRowSet
+	Rows []map[string]any `json:"rows"`
+}
+
+func fingerprintRowReads(read []planRowRead) (string, error) {
+	if len(read) == 0 {
+		return "", nil
+	}
+	for index, set := range read {
+		rows := set.Rows
+		qualified := schemamodel.QualifyTableName(set.Schema, set.Table)
 		keyed := make([]string, len(rows))
 		for i, row := range rows {
 			values := make([]any, len(set.Keys))
@@ -1425,7 +1450,7 @@ func managedRowsFingerprint(ctx context.Context, conn *dbschema.DatabaseConnecti
 		for i, index := range order {
 			sorted[i] = rows[index]
 		}
-		read = append(read, readSet{PlanRowSet: set, Rows: sorted})
+		read[index].Rows = sorted
 	}
 	payload, err := json.Marshal(read)
 	if err != nil {

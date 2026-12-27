@@ -44,7 +44,10 @@ func reconcileTarget(state *TargetState, target Target, status *migrator.Migrati
 	recorded := state.Status
 	switch {
 	case err != nil:
-		state.Status = TargetUnknown
+		// An unreadable table cannot clear a recorded failure's retry requirement.
+		if recorded != TargetFailed && recorded != TargetPartial {
+			state.Status = TargetUnknown
+		}
 		state.Note = fmt.Sprintf("a resumed run could not read the revision table, so the target does not run until it can: %s",
 			redact(target, err.Error()))
 	case status.DirtyRevision != nil:

@@ -82,6 +82,18 @@ func checkColumn(table, expression string, columns []string) (string, bool) {
 
 // newCheckReader is the reader of expression, a CHECK on table whose column
 // names are columns.
+// CheckReadsAny reports whether a PostgreSQL CHECK expression reads any
+// of the given columns. Selection and implicit names must agree on which
+// identifiers denote columns, including around casts and function calls.
+func CheckReadsAny(table, expression string, columns []string) bool {
+	if len(columns) == 0 || expression == "" {
+		return false
+	}
+	reader := newCheckReader(table, expression, columns)
+	reader.read()
+	return len(reader.found) > 0
+}
+
 func newCheckReader(table, expression string, columns []string) *checkReader {
 	declared := make(map[string]bool, len(columns))
 	for _, column := range columns {

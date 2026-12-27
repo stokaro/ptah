@@ -1020,3 +1020,71 @@ func TestClaimsStatement(t *testing.T) {
 		})
 	}
 }
+
+func TestExecuteStatement_CommentsInTheTarget(t *testing.T) {
+	tests := []struct {
+		name, stmt string
+		directives map[string]string
+	}{
+		{name: "before TABLE", stmt: "ALTER /* large */ TABLE u ADD COLUMN x int", directives: map[string]string{DirectiveTool: ToolGhost}},
+		{name: "before the table name", stmt: "ALTER TABLE /* large */ u ADD COLUMN x int", directives: map[string]string{DirectiveTool: ToolGhost}},
+		{name: "row threshold", stmt: "ALTER TABLE /* large */ u ADD COLUMN x int"},
+		{name: "qualified", stmt: "ALTER TABLE shop /* large */ . `u` ADD COLUMN x int"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var ran []invocation
+			e := testExecutor(Config{Tool: ToolGhost, ThresholdRows: 100}, &ran, nil, 900, nil)
+			handled, err := e.executeStatement(c.Context(), mysqlConn(), test.stmt, test.directives)
+			c.Assert(err, qt.IsNil)
+			c.Assert(handled, qt.IsTrue)
+			c.Assert(ran, qt.HasLen, 1)
+			c.Assert(ran[0].args, qt.Contains, "--table=u")
+			c.Assert(ran[0].args, qt.Contains, "--alter=ADD COLUMN x int")
+		})
+	}
+}
+
+func TestExecuteStatement_ExplicitToolRequiresReadableTarget(t *testing.T) {
+	c := qt.New(t)
+	var ran []invocation
+	e := testExecutor(Config{}, &ran, nil, 0, nil)
+	_, err := e.executeStatement(c.Context(), mysqlConn(), "ALTER TABLE /* unknown */ .x ADD COLUMN a int", map[string]string{DirectiveTool: ToolGhost})
+	c.Assert(err, qt.ErrorMatches, "cannot read the ALTER TABLE target and clause for online_ddl_tool")
+	c.Assert(ran, qt.HasLen, 0)
+}
+
+func TestExecuteStatement_ExecutableHeader(t *testing.T) {
+	tests := []struct{ name, stmt string }{
+		{name: "conditional keyword", stmt: "ALTER /*!40101 TABLE */ u ADD COLUMN x int"},
+		{name: "conditional schema", stmt: "ALTER TABLE /*!80000 shop. */ u ADD COLUMN x int"},
+		{name: "conditional name", stmt: "ALTER TABLE shop /*!80000 .u */ ADD COLUMN x int"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var ran []invocation
+			e := testExecutor(Config{}, &ran, nil, 0, nil)
+			_, err := e.executeStatement(c.Context(), mysqlConn(), test.stmt, map[string]string{DirectiveTool: ToolGhost})
+			c.Assert(err, qt.ErrorMatches, "cannot read the ALTER TABLE target and clause for online_ddl_tool")
+			c.Assert(ran, qt.HasLen, 0)
+		})
+	}
+}
+
+func TestAlterTable_ExecutableClause(t *testing.T) {
+	tests := []struct{ dialect, clause string }{
+		{dialect: "mysql", clause: "/*!80000 ADD COLUMN x int, */ ADD COLUMN y int"},
+		{dialect: "mariadb", clause: "/*M!100300 ADD COLUMN x int, */ ADD COLUMN y int"},
+	}
+	for _, test := range tests {
+		t.Run(test.dialect, func(t *testing.T) {
+			c := qt.New(t)
+			target, ok := alterTable("ALTER TABLE u "+test.clause, test.dialect)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(target.Table, qt.Equals, "u")
+			c.Assert(target.Clause, qt.Equals, test.clause)
+		})
+	}
+}

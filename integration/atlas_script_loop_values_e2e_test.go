@@ -426,10 +426,13 @@ END $$`, claim, queue))
 
 	out, err := runCompatVerb("script", "loop", "--url", databaseURL, "--file", script)
 
-	// The third call finds the queue empty, and its NULL fails the condition,
-	// which ends the run with nothing to do.
-	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	// CALL returns a row even when the queue is empty. Its NULL key fails
+	// the third batch's condition after the first two have committed.
+	c.Assert(err, qt.ErrorMatches, `(?s).*loop "call" batch 3: condition "claimed".*condition is not satisfied`, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, `batch 3: condition "claimed"`)
+	c.Assert(out, qt.Not(qt.Contains), "Nothing to do.")
+	c.Assert(strings.Count(out, "-- tx commit"), qt.Equals, 2)
+	c.Assert(strings.Count(out, "-- tx rollback"), qt.Equals, 1)
 	var remaining int
 	c.Assert(conn.QueryRowContext(c.Context(), "SELECT count(*) FROM "+queue).Scan(&remaining), qt.IsNil)
 	c.Assert(remaining, qt.Equals, 0, qt.Commentf("%s", out))
@@ -481,4 +484,29 @@ func TestCompatScriptLoopPurgesOnlySelectedDatesE2E(t *testing.T) {
 	var kept string
 	c.Assert(conn.QueryRowContext(c.Context(), "SELECT group_concat(id) FROM ev").Scan(&kept), qt.IsNil)
 	c.Assert(kept, qt.Equals, "4,5,6")
+}
+
+func TestCompatScriptNumericGuardE2E(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		engine dbtarget.Engine
+		sql    string
+	}{
+		{"postgres", dbtarget.PostgreSQL, "SELECT 5::numeric"},
+		{"mysql", dbtarget.MySQL, "SELECT CAST(5 AS DECIMAL(5,2))"},
+		{"clickhouse", dbtarget.ClickHouse, "SELECT toUInt64(5)"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			script := filepath.Join(c.TempDir(), "guard.hcl")
+			body := `script "exec" "check" {
+ condition "positive" { sql = "` + tt.sql + `" }
+ output { message = "guard passed" }
+}`
+			c.Assert(os.WriteFile(script, []byte(body), 0o600), qt.IsNil)
+			out, err := runCompatVerb("script", "exec", "--url", dbtarget.URL(c, tt.engine), "--file", script)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(out, qt.Contains, "guard passed")
+		})
+	}
 }

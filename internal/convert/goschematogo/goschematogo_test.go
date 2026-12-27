@@ -1,9 +1,14 @@
 package goschematogo_test
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -654,4 +659,37 @@ func TestRenderStatedEmptyMemberOfRoundTripThroughParser(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 
 	c.Assert(after.Roles, qt.DeepEquals, before.Roles)
+}
+
+func TestRenderColumnNameWithBacktick(t *testing.T) {
+	c := qt.New(t)
+	const name = "tick`name"
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{Name: "t", StructName: "T"}},
+		Fields: []schemamodel.Field{{Name: name, StructName: "T", FieldName: "Value", Type: "TEXT"}},
+	}
+	files, err := goschematogo.Render(c.Context(), db, goschematogo.Options{
+		Annotations: builtintest.Annotations(), SingleFile: true, AddDBTags: true, AddJSONTags: true,
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(files, qt.HasLen, 1)
+	f, err := parser.ParseFile(token.NewFileSet(), "models.go", files[0].Data, 0)
+	c.Assert(err, qt.IsNil)
+	tags := renderedFieldTags(f)
+	c.Assert(tags, qt.HasLen, 1)
+	tag := reflect.StructTag(tags[0])
+	c.Assert(tag.Get("db"), qt.Equals, name)
+	c.Assert(tag.Get("json"), qt.Equals, name)
+}
+
+func renderedFieldTags(f *ast.File) []string {
+	var tags []string
+	ast.Inspect(f, func(node ast.Node) bool {
+		field, ok := node.(*ast.Field)
+		if ok && field.Tag != nil {
+			tags = append(tags, must.Must(strconv.Unquote(field.Tag.Value)))
+		}
+		return true
+	})
+	return tags
 }

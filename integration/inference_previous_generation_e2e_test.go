@@ -94,6 +94,11 @@ func TestInferencePreviousGenerationE2E(t *testing.T) {
 		"--spec", first, "--db-url", dbName, "--run-id", "prevgen-1",
 		"--batch-rows", "10", "--maintain-for", "24h")
 
+	repeated, repeatErr := runInferenceExpectingFailure(c, ctx, "cutover",
+		"--spec", second, "--db-url", dbName, "--run-id", "prevgen-2",
+		"--approve", cutoverDigestFor(c, ctx, second, dbName, "prevgen-2"), "--approver", "an operator")
+	c.Assert(repeatErr, qt.IsNotNil)
+	c.Assert(repeated, qt.Contains, "queries already read")
 	assertRetireRefusesToDestroyTheWayBack(c, ctx, second, dbName, older)
 	assertRollbackWorksWithTheCurrentSpec(c, ctx, db, second, dbName, older)
 }

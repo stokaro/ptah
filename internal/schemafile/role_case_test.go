@@ -177,3 +177,23 @@ func TestLoadAll_DialectNeutralRoleNamesKeepTheirCase(t *testing.T) {
 		DefaultGrantor: "App_A", DefaultGrantee: "App_A", Policy: "App_A, CURRENT_USER",
 	})
 }
+
+func TestLoadAll_DirectoryRefusesRevokesHiddenByGrants(t *testing.T) {
+	for _, row := range []struct {
+		grant, revoke, reason string
+	}{
+		{"ALL", "DELETE", "follows a GRANT ALL"},
+		{"SELECT", "SELECT (c)", "on the whole table"},
+	} {
+		t.Run(row.grant, func(t *testing.T) {
+			c := qt.New(t)
+			dir := c.TempDir()
+			writeSchemaFile(c, dir, "1.sql", "CREATE TABLE t(id int PRIMARY KEY,c int); GRANT "+row.grant+" ON t TO app;")
+			writeSchemaFile(c, dir, "2.sql", "REVOKE "+row.revoke+" ON t FROM app;")
+			runtime := builtintest.Runtime()
+			db, err := schemafile.LoadAll(c.Context(), []string{dir}, schemafile.Options{YAML: runtime.YAML(), SQL: runtime.SQL(), HCL: runtime.HCL(), Dialect: "postgres"})
+			c.Assert(err, qt.ErrorMatches, "(?s).*2[.]sql.*"+row.reason+".*")
+			c.Assert(db, qt.IsNil)
+		})
+	}
+}

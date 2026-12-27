@@ -152,7 +152,7 @@ func TestProviderList_SaysWhatToDoWhenNothingIsConfigured(t *testing.T) {
 	// exported is the answer most of them need.
 	c := qt.New(t)
 
-	out, err := execute(c, filepath.Join(c.TempDir(), "absent.yaml"), "provider", "list")
+	out, err := execute(c, configHome(c, ""), "provider", "list")
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(out, qt.Contains, "No provider profiles are configured")
@@ -260,7 +260,7 @@ func TestProviderList_AnExportedEmptyKeyIsAConfigurationErrorRatherThanSilence(t
 	c := qt.New(t)
 	clearEnv(c, "PTAH_ASSIST_PROFILE", "PTAH_ASSIST_MODEL",
 		"OPENAI_BASE_URL", "ANTHROPIC_API_KEY", "OLLAMA_HOST")
-	c.Setenv("PTAH_ASSIST_CONFIG", filepath.Join(c.TempDir(), "absent.yaml"))
+	c.Setenv("PTAH_ASSIST_CONFIG", configHome(c, ""))
 	c.Setenv("OPENAI_API_KEY", "")
 
 	cmd := assist.NewCommand()

@@ -68,6 +68,11 @@ Expected output on standard output:
 
 ## Preview with a dry run
 
+For a PostgreSQL dump with table data, use `pg_dump --inserts`.
+`ptah migrations up` and `ptah-compat migrate apply` refuse
+`COPY ... FROM STDIN` before running the migration. That command needs a
+client to stream the rows over the connection.
+
 On a fresh target, `--dry-run` prints every statement that would execute,
 without touching the database:
 
@@ -1140,7 +1145,8 @@ and pipelines share a directory:
   session-local effect cannot be classified safely.
   A `none` body cannot contain top-level transaction-control statements such as
   `BEGIN`, `COMMIT`, `ROLLBACK`, savepoint commands, MySQL or MariaDB
-  `SET autocommit`, or SQL Server `SET IMPLICIT_TRANSACTIONS`. Ptah validates
+  `SET autocommit`, or SQL Server `SET IMPLICIT_TRANSACTIONS`. The check reads
+  executable comments and recognizes `autocommit` in backticks. Ptah validates
   the complete body and pins its physical session before changing revision
   metadata, so either failure leaves a new version absent and preserves an
   existing dirty row unchanged.
@@ -1395,6 +1401,15 @@ A backup is named `ptah_pre_v<current>_to_v<target>_<UTC time>.dump`, or
 (mode `0600`), also in a directory that others can enter. A backup that fails is
 removed. `mysqldump` is held to the TLS of the database URL, as
 [Tools Ptah starts](../../databases/mysql/#tools-ptah-starts) lists.
+
+The MySQL hook passes `--single-transaction --routines --events`. InnoDB can
+accept writes during the dump. Tables without transactions can be inconsistent
+with each other. Check the backup account's privileges. A missing `EVENT`
+privilege can stop the run, but a successful dump can omit routines the
+account cannot see. On MySQL, check `SHOW_ROUTINE` and inspect the backup.
+With MySQL's client, the hook sets `--set-gtid-purged=OFF`. A backup of one
+database excludes the server's transaction history and needs no global flush
+to capture that history.
 
 In an Atlas directory whose files run under their positions in file-name order,
 the numbers are positions, which name no migration outside the run, so the

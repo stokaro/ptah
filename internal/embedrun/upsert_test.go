@@ -425,3 +425,25 @@ func TestResolveWrite_AVersionTheStrategyCannotReadOrdersNothing(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(ordered, qt.IsFalse)
 }
+
+func TestResolveWrite_FilterReentry(t *testing.T) {
+	for _, tc := range []struct {
+		order   embedrun.VersionOrder
+		version string
+	}{
+		{embedrun.OrderUnknown, ""},
+		{embedrun.OrderTimestamp, "2026-01-02T03:04:05Z"},
+		{embedrun.OrderNumeric, "7"},
+	} {
+		t.Run(string(tc.order), func(t *testing.T) {
+			c := qt.New(t)
+			existing := write(embedrun.WriteTombstone, tc.version, "")
+			incoming := write(embedrun.WriteUpsert, tc.version, "restored")
+			incoming.Reread = true
+			got, changed, err := embedrun.ResolveWrite(&existing, incoming, tc.order)
+			c.Assert(err, qt.IsNil)
+			c.Assert(changed, qt.IsTrue)
+			c.Assert(got, qt.DeepEquals, incoming)
+		})
+	}
+}

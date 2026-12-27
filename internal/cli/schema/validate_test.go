@@ -197,3 +197,20 @@ func TestSchemaValidateReadsPortableTypesForSQLServer(t *testing.T) {
 	c.Assert(code, qt.Equals, 0)
 	c.Assert(out, qt.Equals, "")
 }
+
+func TestSchemaValidateRefusesUnknownTargets(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		args []string
+	}{
+		{"alone", []string{"--dialect", "mysqll"}},
+		{"mixed", []string{"--dialect", "postgres", "--dialect", "mysqll"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			out, err := runSchema("", append([]string{"validate"}, test.args...)...)
+			c.Assert(exitcode.Code(err, 2), qt.Equals, 2)
+			c.Assert(err, qt.ErrorMatches, `(?s).*invalid --dialect value "mysqll".*`, qt.Commentf("%s", out))
+		})
+	}
+}

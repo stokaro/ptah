@@ -32,6 +32,7 @@ func TestWorkloadEntities_PresetValues(t *testing.T) {
 		"Postgres12":     false,
 		"Postgres13":     false,
 		"Postgres14":     false,
+		"Postgres15":     false,
 		"Postgres16":     false,
 		"Postgres17":     false,
 		"Postgres18":     false,

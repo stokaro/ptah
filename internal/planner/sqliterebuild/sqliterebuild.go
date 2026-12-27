@@ -131,7 +131,7 @@ func (s CopyStatement) KeepSequence() string {
 		newName = ref.Name
 	}
 	return "INSERT INTO " + sequence + " (name, seq) SELECT " + quotedText(newName) + ", seq FROM " + sequence +
-		" WHERE name = " + quotedText(oldName) + ";"
+		" WHERE name = " + quotedText(oldName) + " COLLATE NOCASE;"
 }
 
 // ReadSequenceStatement reports whether statement is one

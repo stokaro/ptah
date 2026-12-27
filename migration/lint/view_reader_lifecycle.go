@@ -44,8 +44,10 @@ func viewReleasedBefore(statements []Statement, defaultSchema, name, column stri
 			released = true
 			continue
 		}
-		created, body := createdView(statement)
-		if inSchema(defaultSchema, created) == name {
+		created, body, view := createdView(statement)
+		if view && created == "" {
+			released = false
+		} else if inSchema(defaultSchema, created) == name {
 			// A replacement is trusted only after the file removed the baseline
 			// view. Otherwise the original dependency may still stand.
 			released = released && viewBodyExcludesColumn(body, column)
@@ -75,35 +77,28 @@ func droppedView(statement *Statement, defaultSchema, name string) bool {
 	return false
 }
 
-func createdView(statement *Statement) (name string, body []string) {
+func createdView(statement *Statement) (name string, body []string, view bool) {
 	w := statement.Words
 	if len(w) == 0 || w[0] != "CREATE" {
-		return "", nil
+		return "", nil, false
 	}
-	at := 1
-	if lintkit.HasWordPrefix(w[at:], "OR", "REPLACE") {
-		at += 2
+	at, kind := lintkit.CreatedObjectKind(w)
+	if kind != "VIEW" {
+		return "", nil, false
 	}
-	if at < len(w) && (w[at] == "TEMP" || w[at] == "TEMPORARY") {
-		at++
-	}
-	if at >= len(w) || w[at] != "VIEW" {
-		return "", nil
-	}
-	at++
 	if lintkit.HasWordPrefix(w[at:], "IF", "NOT", "EXISTS") {
 		at += 3
 	}
 	ref, next := lintkit.TableRefAt(w, statement.sourceWords, at)
-	if ref.Normalized == "" {
-		return "", nil
+	if ref.Normalized == "" || at >= len(w) || w[at] == "AS" {
+		return "", nil, true
 	}
 	for at = next; at < len(w); at++ {
 		if w[at] == "AS" {
-			return ref.Normalized, w[at+1:]
+			return ref.Normalized, w[at+1:], true
 		}
 	}
-	return ref.Normalized, nil
+	return ref.Normalized, nil, true
 }
 
 // viewBodyExcludesColumn proves absence only for a plain projection from one

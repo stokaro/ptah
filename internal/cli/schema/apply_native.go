@@ -64,6 +64,11 @@ func applyNativeSchemaPlan(
 	if !approved {
 		return atlasschema.ApplyOutcomeCanceled, nil
 	}
+	if !opts.autoApprove {
+		if err := plan.RecheckTarget(ctx, nil); err != nil {
+			return "", err
+		}
+	}
 	if err := plan.Execute(run.dispatching(ctx, conn)); err != nil {
 		return "", fmt.Errorf("apply schema changes: %w", err)
 	}
@@ -106,6 +111,16 @@ func runSchemaApplyNativePlanFile(
 	}
 	if !approved {
 		return atlasschema.ApplyOutcomeCanceled, nil
+	}
+	if !opts.autoApprove {
+		plan, err = atlasschema.VerifyPlanTarget(ctx, conn, plan, opts.runtime)
+		if err != nil {
+			return "", err
+		}
+		execution, err = plan.ExecutionPlan(ctx, conn, opts.runtime)
+		if err != nil {
+			return "", err
+		}
 	}
 	conn.SchemaWriter().SetDryRun(false)
 	if err := execution.Execute(run.dispatching(ctx, conn), conn, txMode); err != nil {

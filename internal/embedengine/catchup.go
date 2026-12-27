@@ -165,6 +165,9 @@ func (e *Engine) resolveChanges(
 	if err != nil {
 		return nil, embedrun.BatchOutcome{}, err
 	}
+	for i := range writes {
+		writes[i].Reread = true
+	}
 	tombstones := tombstonesFor(collapsed, rows, e.Spec.Identity().Digest)
 	writes = append(writes, tombstones...)
 

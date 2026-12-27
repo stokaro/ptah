@@ -40,10 +40,10 @@ Read the columns as follows.
 - **Default** is the value the flag holds when nothing sets one, in the
   spelling the flag parser reports.
 - **Environment variable** is what the flag reads when it is not typed on the
-  command line, and an em dash means it reads none. Approval is where the
-  column earns its place: no `--auto-approve` and no
-  `--allow-database-inspect` the native binary registers reads a variable, so
-  nothing a script exports can approve a `ptah` run. That is a rule about the
+  command line, and an em dash means it reads none. The native binary
+  takes `--auto-approve`, `--confirm` and `--allow-database-inspect`
+  only from the command line. Nothing a script exports can approve a `ptah` run.
+  That is a rule about the
   native surface rather than about the spelling — the compatibility
   surface's `ptah-compat schema plan` verbs do bind one — so read the row
   rather than the flag name. The variable of a repeatable flag is a
@@ -816,7 +816,7 @@ Read the columns as follows.
 | `--atlas-project-config` | `string` | — | `PTAH_ATLAS_PROJECT_CONFIG` | hidden |
 | `--atlas-project-var` | `stringArray` | `[]` | `PTAH_ATLAS_PROJECT_VAR` | hidden |
 | `--config` | `string` | — | `PTAH_CONFIG` | — |
-| `--confirm` | `bool` | `false` | `PTAH_CONFIRM` | — |
+| `--confirm` | `bool` | `false` | — | — |
 | `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |

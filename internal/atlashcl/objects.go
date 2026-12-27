@@ -696,6 +696,18 @@ func (p *parser) parseRole(block *hclsyntax.Block) error {
 	if err := p.rejectUnsupportedRoleAttrs(block); err != nil {
 		return err
 	}
+	external, err := p.roleIsExternal(block, name)
+	if err != nil {
+		return err
+	}
+	if external {
+		if len(block.Body.Attributes) > 1 || len(block.Body.Blocks) != 0 {
+			return p.blockError(block, "an external role cannot declare role attributes or memberships")
+		}
+		// References resolve against the HCL block labels. Only managed roles
+		// belong in the desired role list, which also owns membership changes.
+		return nil
+	}
 	attrs, err := p.parseRoleBoolAttrs(block)
 	if err != nil {
 		return err
@@ -738,6 +750,21 @@ func (p *parser) parseRole(block *hclsyntax.Block) error {
 		MemberOptions:  memberOptions,
 	})
 	return nil
+}
+
+func (p *parser) roleIsExternal(block *hclsyntax.Block, name string) (bool, error) {
+	external, err := p.optionalBool(block, "external", "role", false)
+	if err != nil {
+		return false, err
+	}
+	if p.roleExternal == nil {
+		p.roleExternal = make(map[string]bool)
+	}
+	if previous, exists := p.roleExternal[name]; exists && previous != external {
+		return false, p.blockError(block, "role %q cannot be both external and managed", name)
+	}
+	p.roleExternal[name] = external
+	return external, nil
 }
 
 // roleMembershipBlock is the block that states the options a role's membership
@@ -1270,6 +1297,7 @@ func (p *parser) rejectUnsupportedRoleAttrs(block *hclsyntax.Block) error {
 		"comment":     true,
 		"group":       true,
 		"member_of":   true,
+		"external":    true,
 	}, "role")
 }
 

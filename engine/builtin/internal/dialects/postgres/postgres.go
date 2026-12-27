@@ -1146,7 +1146,7 @@ func (r *Renderer) writeColumnOperation(tableName string, operation ast.AlterOpe
 	switch op := operation.(type) {
 	case *ast.ModifyColumnOperation:
 		// PostgreSQL uses different syntax for modifying columns
-		r.renderPostgreSQLModifyColumn(tableName, op)
+		return r.renderPostgreSQLModifyColumn(tableName, op)
 	case *ast.DropColumnOperation:
 		dropSQL := fmt.Sprintf("ALTER TABLE %s DROP COLUMN", table)
 		if op.IfExists {
@@ -1732,7 +1732,7 @@ func (r *Renderer) renderColumn(column *ast.ColumnNode) (string, error) {
 	var parts []string
 
 	// Handle PostgreSQL-specific type conversions using current enum context
-	columnType, err := r.processFieldType(column.Type, r.currentEnums)
+	columnType, err := r.processFieldType(r.columnCreationType(column), r.currentEnums)
 	if err != nil {
 		return "", err
 	}
@@ -1821,7 +1821,7 @@ func (r *Renderer) renderAddColumnClause(table string, op *ast.AddColumnOperatio
 	}
 	// Remove the leading spaces from column rendering for ALTER
 	line = strings.TrimPrefix(line, "  ")
-	if addColumnNeedsRowValue(column) {
+	if r.addColumnNeedsRowValue(column) {
 		name, relation := commentFragment(r.escapeIdentifier(column.Name)), commentFragment(r.escapeQualifiedIdentifier(table))
 		if column.EnumType || pgtypename.BuiltIn(column.Type) {
 			r.w.WriteLinef("-- %s: ADD COLUMN %s fails if %s holds any row; the column is NOT NULL and declares no default to fill it with.",
@@ -1858,11 +1858,11 @@ func (r *Renderer) writeAddColumnWithPrimaryKey(table string, op *ast.AddColumnO
 // Measured on PostgreSQL 17.11 and 18.6 and CockroachDB 26.1.8 over a table with one
 // row, a declared default, an identity and a generated column fill it, and on
 // PostgreSQL a serial too. A primary key column is NOT NULL whatever its flag says.
-func addColumnNeedsRowValue(column *ast.ColumnNode) bool {
+func (r *Renderer) addColumnNeedsRowValue(column *ast.ColumnNode) bool {
 	if column == nil || (column.Nullable && !column.Primary) {
 		return false
 	}
-	if notnullfill.DeclaresDefault(column) || column.GeneratedExpression != "" || generatesItsOwnValues(column) {
+	if notnullfill.DeclaresDefault(column) || column.GeneratedExpression != "" || r.generatesItsOwnValues(column) {
 		return false
 	}
 	return true
@@ -1953,21 +1953,36 @@ func serialStorageType(typeName string) string {
 	return cmp.Or(pgtypename.SerialInteger(typeName), typeName)
 }
 
-// generatesItsOwnValues reports whether this renderer wrote something that
-// makes the server assign the column's value.
-//
-// The flag alone does not say: this target spells generation two ways and reads
-// neither off `AutoInc`. A sequence-backed type carries it -- `SERIAL` is a type
-// whose default draws from a sequence -- and an identity clause carries it,
-// which is the branch renderColumn takes on IdentityGeneration. A column with
-// neither is rendered as a plain integer, so a declaration that it generates its
-// own values reached the output nowhere and is reported as lost.
-//
-// It is one predicate rather than a condition repeated at the record and at the
-// render, because the two would agree until somebody taught renderColumn a third
-// spelling (stokaro/ptah#2983).
-func generatesItsOwnValues(column *ast.ColumnNode) bool {
-	return sequenceBackedType(column.Type) || column.IdentityGeneration != ""
+// columnCreationType selects the serial spelling when the flag requests
+// generation on an integer. CREATE and ADD use it, as do the warnings
+// about omitted generation and missing values for existing rows.
+// ALTER COLUMN TYPE takes the storage type even for serial columns.
+func (r *Renderer) columnCreationType(column *ast.ColumnNode) string {
+	if !column.AutoInc || column.IdentityGeneration != "" || column.GeneratedExpression != "" ||
+		notnullfill.DeclaresDefault(column) || !r.capabilities().Has(capability.SerialColumns) || sequenceBackedType(column.Type) {
+		return column.Type
+	}
+	// Only infer a serial type where comparison also plans the sequence
+	// for a plain integer. YugabyteDB accepts an explicit SERIAL, but its
+	// comparison does not infer a sequence from the flag.
+	described, _ := platform.Lookup(r.dialect)
+	if !described.Comparison.SerialOwnsSequence {
+		return column.Type
+	}
+	switch pgtypename.Format(column.Type) {
+	case "smallint":
+		return "SMALLSERIAL"
+	case "integer":
+		return "SERIAL"
+	case "bigint":
+		return "BIGSERIAL"
+	default:
+		return column.Type
+	}
+}
+
+func (r *Renderer) generatesItsOwnValues(column *ast.ColumnNode) bool {
+	return sequenceBackedType(r.columnCreationType(column)) || column.IdentityGeneration != ""
 }
 
 func sequenceBackedType(fieldType string) bool {
@@ -2236,7 +2251,7 @@ func (r *Renderer) writeTableOptionsSkipped(table string, options map[string]str
 // default-only change, and so does this (stokaro/ptah#3645). An operation that
 // does not say which properties changed restates every one, which is what a
 // parsed `ALTER TABLE ... MODIFY` asks for.
-func (r *Renderer) renderPostgreSQLModifyColumn(tableName string, op *ast.ModifyColumnOperation) {
+func (r *Renderer) renderPostgreSQLModifyColumn(tableName string, op *ast.ModifyColumnOperation) error {
 	column := op.Column
 	changed := ast.ColumnProperties{Type: true, Nullability: true, Default: true}
 	if op.HasChanged {
@@ -2252,8 +2267,10 @@ func (r *Renderer) renderPostgreSQLModifyColumn(tableName string, op *ast.Modify
 	if identityLeaves {
 		r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s DROP IDENTITY;", r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(column.Name))
 	}
-	if changesTypeClause(changed) && !r.writeColumnTypeChange(tableName, column, op.PreviousType) {
-		return
+	if changesTypeClause(changed) {
+		if err := r.writeColumnTypeChange(tableName, column, op.PreviousType); err != nil {
+			return err
+		}
 	}
 	if changed.Nullability {
 		r.writeColumnNullabilityChange(tableName, op)
@@ -2271,8 +2288,9 @@ func (r *Renderer) renderPostgreSQLModifyColumn(tableName string, op *ast.Modify
 		r.w.WriteLinef("DROP SEQUENCE %s;", r.escapeQualifiedIdentifier(op.DropsSequence))
 	}
 	if changed.Identity && !identityLeaves {
-		r.writeColumnIdentityChange(tableName, op)
+		return r.writeColumnIdentityChange(tableName, op)
 	}
+	return nil
 }
 
 // movesDefaultAroundTheCast reports whether a column modification drops the
@@ -2293,26 +2311,24 @@ func movesDefaultAroundTheCast(op *ast.ModifyColumnOperation, changed ast.Column
 // next row would collide with one the table holds, so the statement after it moves
 // the sequence past them. A table with no row at or past the start has nothing to
 // collide with, and an identity that counts down starts below the values it holds.
-func (r *Renderer) writeColumnIdentityChange(tableName string, op *ast.ModifyColumnOperation) {
+func (r *Renderer) writeColumnIdentityChange(tableName string, op *ast.ModifyColumnOperation) error {
 	column := op.Column
 	table, name := r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(column.Name)
 	if op.PreviousIdentity != "" {
 		generation, err := renderIdentityGeneration(column.IdentityGeneration)
 		if err != nil {
-			r.w.WriteLinef("-- %s: %s", r.dialectUpper, err.Error())
-			return
+			return err
 		}
 		r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s SET GENERATED %s;", table, name, generation)
-		return
+		return nil
 	}
 	identity, err := r.renderIdentity(column)
 	if err != nil {
-		r.w.WriteLinef("-- %s: %s", r.dialectUpper, err.Error())
-		return
+		return err
 	}
 	r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s ADD %s;", table, name, identity)
 	if op.OmitNullBackfill || strings.HasPrefix(strings.TrimSpace(column.IdentityIncrement), "-") {
-		return
+		return nil
 	}
 	start := strings.TrimSpace(column.IdentityStart)
 	if start == "" {
@@ -2320,6 +2336,7 @@ func (r *Renderer) writeColumnIdentityChange(tableName string, op *ast.ModifyCol
 	}
 	r.w.WriteLinef("SELECT setval(pg_get_serial_sequence(%s, %s), max(%s)) FROM %s HAVING max(%s) >= %s;",
 		r.escapeValue(table), r.escapeValue(column.Name), name, table, name, start)
+	return nil
 }
 
 // writeSequenceSeed moves a column's new sequence past the values the column holds. A
@@ -2358,7 +2375,7 @@ func (r *Renderer) recordLostColumnProperties(node *ast.CreateTableNode) {
 			renderdiag.ColumnName(node.Name, column.Name),
 			renderdiag.ColumnProperties{
 				Collate:       lostCollation,
-				AutoIncrement: column.AutoInc && !generatesItsOwnValues(column),
+				AutoIncrement: column.AutoInc && !r.generatesItsOwnValues(column),
 				// The one remedy in this group. It matters more than it looks:
 				// the table-level AUTO_INCREMENT option already tells the
 				// author to move the start onto identity_start, and on a column
@@ -2403,12 +2420,11 @@ func changesTypeClause(changed ast.ColumnProperties) bool {
 // writeColumnTypeChange writes the TYPE clause of a column modification, and
 // reports whether the type could be rendered at all. previousType is the type
 // the column holds, where the plan knows it.
-func (r *Renderer) writeColumnTypeChange(tableName string, column *ast.ColumnNode, previousType string) bool {
+func (r *Renderer) writeColumnTypeChange(tableName string, column *ast.ColumnNode, previousType string) error {
 	// Process the column type with enum support
 	columnType, err := r.processFieldType(column.Type, r.currentEnums)
 	if err != nil {
-		r.w.WriteLinef("-- %s: %s", r.dialectUpper, err.Error())
-		return false
+		return err
 	}
 
 	// Change the column type. An enum target needs an explicit USING cast:
@@ -2431,8 +2447,7 @@ func (r *Renderer) writeColumnTypeChange(tableName string, column *ast.ColumnNod
 	castType := targetType
 	collation, err := r.columnCollationClause(column)
 	if err != nil {
-		r.w.WriteLinef("-- %s: %s", r.dialectUpper, err.Error())
-		return false
+		return err
 	}
 	if collation != "" {
 		targetType += " " + collation
@@ -2440,7 +2455,7 @@ func (r *Renderer) writeColumnTypeChange(tableName string, column *ast.ColumnNod
 	r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s TYPE %s%s;",
 		r.escapeQualifiedIdentifier(tableName), r.escapeIdentifier(column.Name), targetType,
 		r.typeChangeUsing(column, previousType, targetType, castType))
-	return true
+	return nil
 }
 
 // typeChangeUsing is the USING clause of an ALTER COLUMN ... TYPE that gives

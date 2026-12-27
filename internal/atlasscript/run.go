@@ -148,6 +148,11 @@ func runQueryStep(
 		return Result{}, fmt.Errorf("query %q: read columns: %w", step.Name, err)
 	}
 
+	masks, err := bindMasks(step.Masks, columns)
+	if err != nil {
+		return Result{}, fmt.Errorf("query %q: %w", step.Name, err)
+	}
+
 	result := Result{Columns: columns, Rows: make([][]string, 0)}
 	for rows.Next() {
 		values := make([]any, len(columns))
@@ -160,7 +165,7 @@ func runQueryStep(
 		}
 		masked := make([]string, len(columns))
 		for index, column := range columns {
-			masked[index] = step.Masks.Apply(column, renderValue(values[index]))
+			masked[index] = masks.Apply(column, renderValue(values[index]))
 		}
 		result.Rows = append(result.Rows, masked)
 	}

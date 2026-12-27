@@ -17,16 +17,10 @@ owns:
   - dialect-sqlite
 ---
 
-SQLite is the engine to reach for when you want Ptah without a database
-daemon: the quick start, most documentation examples, and the declarative
-test runner's default databases all use it. Ptah uses a pure-Go driver, so no
-CGO is required. SQLite's migration semantics differ deliberately from the
-server engines — this page covers what renders natively and which changes
-require a table rebuild.
+Ptah uses a pure-Go SQLite driver. You can run the examples without CGO or a
+database server.
 
 ## URLs
-
-These URL forms are accepted:
 
 ```bash
 sqlite://relative.db
@@ -40,24 +34,21 @@ Use forward slashes in the Windows file URI. The `file:` portion keeps the
 drive-letter colon out of the URL host and lets reserved filename characters
 be percent-encoded without changing the selected file.
 
-Ptah adds `_pragma=foreign_keys(1)` unless the URL already supplies a
-`foreign_keys` pragma, so declared foreign keys are enforced by default.
-An in-memory database, `sqlite://:memory:` or a URL with `mode=memory`, is
-held on one open connection, because a second connection to a private
-in-memory database opens a new, empty one. So is a `file:` URI with no name,
-such as `sqlite:file:?cache=shared`, which SQLite opens as a temporary database
-of its own for each connection. A database file is read through a
-pool of connections, and the pragmas the URL names apply to each of them.
+Use `sqlite://app.db?mode=ro` to prevent writes or `mode=rw` to open an
+existing file without creating it. SQLite URI options also work on plain paths.
 
-Two in-memory databases are one database only when both URLs open one
-shared-cache name, such as `sqlite:file:memdb1?mode=memory&cache=shared` twice.
-Any other in-memory database is private to its connection, so two opens of
-`sqlite://dev?mode=memory` are two databases. A dev database in memory beside a
-target in memory is therefore accepted, and a dev URL that opens the target's
-shared-cache name is refused, as one that names the target's file is. SQLite
-applies the last value of a parameter given twice, so `cache` is read by its
-last value; a URL that gives `mode` twice is refused as an invalid SQLite
-database URL.
+Ptah adds `_pragma=foreign_keys(1)` unless you supply a `foreign_keys` pragma.
+File databases use a connection pool. Each connection gets the URL's pragmas.
+
+Ptah keeps one connection open for `sqlite://:memory:`, `mode=memory` and
+unnamed temporary databases such as `sqlite:file:?cache=shared`. Each new
+connection would open a separate database.
+
+Two in-memory URLs share a database only if both use the same shared-cache
+name, as in `sqlite:file:memdb1?mode=memory&cache=shared`. Ptah refuses a dev
+URL that shares the target's name and cache or opens its file. Opening
+`sqlite://dev?mode=memory` twice gives two private databases. SQLite uses
+the last `cache` value. Ptah refuses a repeated `mode`.
 
 ## What renders natively
 
@@ -240,8 +231,12 @@ ends. `ptah migrations up` puts it back after each file, in every `--tx-mode`,
 so a file that sets the pragma does not change how the renames of the next file
 treat views and triggers.
 
+A rebuild copies only writable columns. SQLite computes generated values from
+the new expressions. When dropping related tables, Ptah drops children first
+and refuses a foreign key cycle between the tables.
+
 A table with an `AUTOINCREMENT` key keeps its high-water mark through a rebuild.
-SQLite holds the mark in `sqlite_sequence`. The copy sets the new table's mark to
+The copy matches the table name in `sqlite_sequence` without regard to ASCII case. The copy sets the new table's mark to
 the largest key it copies, and the drop deletes the old table's mark, so a key
 handed out and then deleted would be handed out again: with rows 1 to 3 and row
 3 deleted, the next row would get 3. Where the live table and the rebuilt table
@@ -249,7 +244,7 @@ both have `AUTOINCREMENT`, declared or kept out of scope by a selector, the plan
 writes this statement between the new table's `CREATE TABLE` and the copy:
 
 ```sql
-INSERT INTO sqlite_sequence (name, seq) SELECT 'new_kinds', seq FROM sqlite_sequence WHERE name = 'kinds';
+INSERT INTO sqlite_sequence (name, seq) SELECT 'new_kinds', seq FROM sqlite_sequence WHERE name = 'kinds' COLLATE NOCASE;
 ```
 
 The statement reads the mark when it runs, inside the plan's transaction. The
@@ -319,8 +314,11 @@ case above is turned away.
 An index `diff.skip: [drop_index]` keeps goes back on the rebuilt table in the
 text the catalog holds, so a collation or an expression key stays as written.
 
-Introspection ignores SQLite system objects (names starting with `sqlite_`)
-and Ptah's own revision table.
+Inspection and cleanup reserve the table prefixes `sqlite_` and `libsql_`.
+A name such as `libsqldata` remains a user table. Inspection also omits
+Ptah's revision table. Foreign keys keep the stored table and column names
+even if a clause uses a different ASCII case. A key without a matching clause
+stops inspection because SQLite omits deferral from its foreign key catalog.
 
 ## Virtual tables
 

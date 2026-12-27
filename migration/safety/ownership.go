@@ -128,7 +128,7 @@ func RestoredOwnerReason(reason string) string {
 	return reason
 }
 
-// ColumnVerdicts returns, for each statement of a plan, what a column modification
+// ColumnVerdicts returns, for each statement of a plan, what a column or key change
 // establishes that the statement's words cannot say, and a zero assessment for any
 // other statement.
 //
@@ -145,8 +145,8 @@ func RestoredOwnerReason(reason string) string {
 // clause cannot tell from a collation the column keeps. A statement whose words write
 // a COLLATE that the node keeps gets a Safe verdict saying so, which [Fold] puts in
 // place of the reading of those words. A warning that only says a column changes
-// stays out, since a statement reports that by being there, and so does every other
-// operation an ALTER TABLE holds.
+// stays out, since a statement reports that by being there. A DROP INDEX can
+// remove a unique constraint. Only the planned key says which protection goes.
 // A node that renders several statements gives its verdict only to one that changes the
 // column's type or restates its definition, as [AssessRenderedWithCapabilities] does. A
 // node holding an owner operation is left to [OwnerVerdicts].
@@ -170,6 +170,12 @@ func ColumnVerdicts(nodes []ast.Node, statementNodes []int, statements []string)
 	for i, index := range statementNodes {
 		if index == -1 {
 			continue
+		}
+		if rendered[index] == 1 {
+			if verdict, ok := removedKeyVerdict(nodes[index]); ok {
+				verdicts[i] = verdict
+				continue
+			}
 		}
 		verdict, established := columnVerdict(nodes[index])
 		switch {
@@ -209,4 +215,28 @@ func columnVerdict(node ast.Node) (StatementAssessment, bool) {
 		}
 	}
 	return verdict, verdict.Severity != ""
+}
+
+// removedKeyVerdict uses the same classification as the migration plan.
+// Other drops, including a view replaced in this plan, need the surrounding
+// statements to decide whether anything is lost.
+func removedKeyVerdict(node ast.Node) (StatementAssessment, bool) {
+	if ast.PlacementOf(node) != ast.NoExtension {
+		return StatementAssessment{}, false
+	}
+	switch n := node.(type) {
+	case *ast.DropIndexNode:
+		if n != nil {
+			return assessNode(node), true
+		}
+	case *ast.AlterTableNode:
+		if n != nil {
+			for _, op := range n.Operations {
+				if _, drops := op.(*ast.DropConstraintOperation); drops {
+					return assessNode(node), true
+				}
+			}
+		}
+	}
+	return StatementAssessment{}, false
 }

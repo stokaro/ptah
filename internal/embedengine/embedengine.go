@@ -145,6 +145,9 @@ func (e *Engine) claim(ctx context.Context, runID string) (embedrun.Run, int64, 
 	// run was not prepared for either resumed a finished run and embedded
 	// nothing, or wrote a foreign generation's identity into this run's column
 	// (stokaro/ptah#2637).
+	if err := run.CheckPause(); err != nil {
+		return embedrun.Run{}, 0, err
+	}
 	if err := run.DescribesGeneration(e.Spec.Identity().Digest); err != nil {
 		return embedrun.Run{}, 0, err
 	}

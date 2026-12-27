@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/schemaartifact"
+	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
 )
 
@@ -126,7 +127,13 @@ func loadChecksFile(path, dialect string) ([]sourcedCheck, error) {
 // parseChecks turns one source into checks that name where they came from,
 // whether that is a path or a pinned artifact reference.
 func parseChecks(source []byte, origin, dialect string) ([]sourcedCheck, error) {
-	parsed, err := migrator.ParseChecks(string(source), dialect)
+	// ParseChecks leaves other migration directives to the migration reader.
+	// Run its validation here too so a misspelled check cannot disappear.
+	sql := string(source)
+	if _, err := migrationfile.ParseTimeoutsForDialect(sql, dialect); err != nil {
+		return nil, fmt.Errorf("checks file %s: %w", origin, err)
+	}
+	parsed, err := migrator.ParseChecks(sql, dialect)
 	if err != nil {
 		return nil, fmt.Errorf("checks file %s: %w", origin, err)
 	}

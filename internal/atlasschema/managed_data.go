@@ -76,7 +76,7 @@ func managedDataStatements(
 	current *catalog.Database,
 	projectRoots []string,
 	protected protectedtable.Set,
-) ([]dataStatement, []PlanRowSet, error) {
+) ([]dataStatement, []planRowRead, error) {
 	if conn == nil || desired == nil || len(desired.ManagedData) == 0 {
 		return nil, nil, nil
 	}
@@ -119,7 +119,7 @@ func managedDataStatements(
 	// covered names every row set this plan read, in the order it read them. A
 	// saved plan records it, so applying the plan can read the same rows again
 	// and refuse when they moved (stokaro/ptah#3378).
-	var covered []PlanRowSet
+	var covered []planRowRead
 	for _, set := range sets {
 		declaration := set.Declaration
 		planned, read, err := managedDataDiff(ctx, conn, caps, services, set, desired, current)
@@ -127,12 +127,12 @@ func managedDataStatements(
 			return nil, nil, err
 		}
 		if read.Performed {
-			covered = append(covered, PlanRowSet{
+			covered = append(covered, planRowRead{PlanRowSet: PlanRowSet{
 				Schema:  declaration.Schema,
 				Table:   declaration.Table,
 				Keys:    slices.Clone(declaration.Keys),
 				Columns: read.Columns,
-			})
+			}, Rows: read.Rows})
 		}
 		// A fenced table is read the same way the migration body reads it, and
 		// only where this plan would change it: an entry on a table the

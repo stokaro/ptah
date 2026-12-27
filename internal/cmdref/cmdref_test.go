@@ -207,7 +207,7 @@ func approvalRows(nodes []agentsurface.Node) []flagRow {
 	rows := make([]flagRow, 0, len(nodes))
 	for _, node := range nodes {
 		for _, flag := range node.Flags {
-			if flag.Name == "auto-approve" || flag.Name == "allow-database-inspect" {
+			if flag.Name == "confirm" || flag.Name == "auto-approve" || flag.Name == "allow-database-inspect" {
 				rows = append(rows, flagRow{command: node.Name, flag: flag})
 			}
 		}
@@ -219,7 +219,7 @@ func approvalRows(nodes []agentsurface.Node) []flagRow {
 // claim the page's environment-variable paragraph makes.
 //
 // The paragraph it replaced made the claim about every binary: "Every
-// `--auto-approve` and every `--allow-database-inspect` is one of those:
+// `--auto-approve`, `--confirm` and `--allow-database-inspect` is one of those:
 // approval is not something a script can grant by exporting a variable." The
 // same page's rows contradicted it four times over, so the claim is now about
 // the native surface, where it holds and where cmdflags.DisableEnvBinding is
@@ -273,7 +273,7 @@ func TestFlagsPage_SaysBothHalves(t *testing.T) {
 	})
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(page, qt.Contains, "no `--auto-approve` and no")
+	c.Assert(page, qt.Contains, "`--auto-approve`, `--confirm`")
 	c.Assert(page, qt.Contains, "surface's `ptah-compat schema plan` verbs do bind one")
 	c.Assert(page, qt.Contains,
 		"**`ptah-compat schema plan`**\n\n<div class=\"ptah-wide-table\">\n\n| Flag | Type | Default | Environment variable | Notes |\n")

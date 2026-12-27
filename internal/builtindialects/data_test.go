@@ -58,7 +58,7 @@ func TestDescriptors_DataAgreesWithTheRetiredSwitches(t *testing.T) {
 			literals: descriptor.Literals{BinaryPrefix: "X'", BinarySuffix: "'", TimestampOffset: true},
 			seeds: descriptor.Seeds{
 				Transactional: true,
-				TablesQuery:   `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\_%' ESCAPE '\'`,
+				TablesQuery:   `SELECT name FROM sqlite_master WHERE type = 'table' AND lower(substr(name, 1, 7)) NOT IN ('sqlite_', 'libsql_')`,
 			},
 			savepoint: portableSavepoint,
 		},

@@ -17,13 +17,9 @@ owns:
   - cli-ptah-migrations-lint
 ---
 
-Some SQL is legal and still wrong to run against a database people depend on.
-Ptah reports those statements before they run. You define which findings block
-a release and carry that policy into the apply-time destructive gate.
-
-Prerequisites: a migration directory (see
-[Generate migrations](../generate/)). Whether that directory is the one you
-reviewed is a separate question, answered by
+[Generate a migration directory](../generate/) and define which SQL
+findings block a release. The destructive gate enforces your policy at
+apply time. To check that the files match what you reviewed, see
 [Integrity and safety](../integrity-and-safety/).
 
 `ptah migrations lint` reports dropped tables and columns, lock-heavy DDL, and
@@ -51,14 +47,10 @@ meaning, dialects, surface, and origin.
 
 ## Which server the run plans against
 
-Whether a DDL statement is safe against a live database is decided by the
-server version at least as often as by the statement. `ADD COLUMN` with a
-non-volatile default rewrites the table on PostgreSQL 10 and edits the catalog
-on 11. `DROP COLUMN` copies the table on MySQL 8.0.28 and is `INSTANT` on
-8.0.29. A rule that fires on every version is noise on the new ones; one that
-stays quiet is wrong on the old ones.
-
-`--server-version` names that server:
+The server version affects DDL costs. `ADD COLUMN` with a non-volatile
+default rewrites the table on PostgreSQL 10 and edits the catalog on 11.
+`DROP COLUMN` copies the table on MySQL 8.0.28 and is `INSTANT` on
+8.0.29. Use `--server-version` to select the applicable rules.
 
 ```bash
 ptah migrations lint --dir ./migrations --dialect postgres --server-version 17
@@ -134,6 +126,8 @@ Useful controls:
   of a pull request rather than all of history. Atlas-format repeatables keep
   their string keys (`R` or `<number>R`), and bare `R` sorts after numeric
   files. `--git-base <branch>` selects the changeset from Git instead.
+  Git's path quoting settings do not affect selection. Names can include
+  non-ASCII characters in the file or in a parent directory.
 - `--fail-on error` (default) fails only on error-severity findings;
   `--fail-on any` fails on warnings too; `--fail-on none` always exits `0`.
 - `--format json`, `--format sarif`, `--format github-actions`, and

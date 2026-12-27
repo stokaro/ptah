@@ -47,7 +47,7 @@ func TestRemove(t *testing.T) {
 	c := qt.New(t)
 	dir := ptahFixture(t)
 
-	res, err := migrateops.Remove(dir, 2, migrationfile.DirFormatAuto)
+	res, err := migrateops.Remove(dir, "2", migrationfile.DirFormatAuto)
 	c.Assert(err, qt.IsNil)
 	c.Assert(res.SumFile, qt.Equals, "ptah.sum")
 	c.Assert(res.Files, qt.DeepEquals, []string{"0000000002_second.down.sql", "0000000002_second.up.sql"})
@@ -63,7 +63,7 @@ func TestRemove(t *testing.T) {
 func TestRemoveNotFound(t *testing.T) {
 	c := qt.New(t)
 	dir := ptahFixture(t)
-	_, err := migrateops.Remove(dir, 99, migrationfile.DirFormatAuto)
+	_, err := migrateops.Remove(dir, "99", migrationfile.DirFormatAuto)
 	c.Assert(err, qt.ErrorMatches, `migration version 99 not found in .*`)
 }
 
@@ -74,7 +74,7 @@ func TestAutoRejectsAmbiguousBothSums(t *testing.T) {
 	c := qt.New(t)
 	dir := ptahFixture(t) // writes ptah.sum
 	c.Assert(os.WriteFile(filepath.Join(dir, "atlas.sum"), []byte("h1:x\n"), 0o600), qt.IsNil)
-	_, err := migrateops.Remove(dir, 2, migrationfile.DirFormatAuto)
+	_, err := migrateops.Remove(dir, "2", migrationfile.DirFormatAuto)
 	c.Assert(err, qt.ErrorMatches, `both ptah.sum and atlas.sum exist.*`)
 }
 
@@ -94,7 +94,7 @@ func TestAutoDetectsAtlasWithoutSum(t *testing.T) {
 		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(sql), 0o600), qt.IsNil)
 	}
 	// No sum file at all — auto must detect atlas from the 14-digit names.
-	res, err := migrateops.Remove(dir, 20230101120000, migrationfile.DirFormatAuto)
+	res, err := migrateops.Remove(dir, "20230101120000", migrationfile.DirFormatAuto)
 	c.Assert(err, qt.IsNil)
 	c.Assert(res.SumFile, qt.Equals, "atlas.sum")
 	validates(c, dir, migrationfile.DirFormatAtlas)
@@ -104,7 +104,7 @@ func TestRebaseMovesToEnd(t *testing.T) {
 	c := qt.New(t)
 	dir := ptahFixture(t)
 
-	newVersion, res, err := migrateops.Rebase(dir, 1, migrationfile.DirFormatAuto)
+	newVersion, res, err := migrateops.Rebase(dir, "1", migrationfile.DirFormatAuto, migrationfile.AtlasTemplateData{})
 	c.Assert(err, qt.IsNil)
 	c.Assert(newVersion > 3, qt.IsTrue, qt.Commentf("new version %d must exceed the previous max 3", newVersion))
 	c.Assert(res.SumFile, qt.Equals, "ptah.sum")
@@ -122,7 +122,7 @@ func TestRebaseMovesToEnd(t *testing.T) {
 func TestRebaseAlreadyLast(t *testing.T) {
 	c := qt.New(t)
 	dir := ptahFixture(t)
-	_, _, err := migrateops.Rebase(dir, 3, migrationfile.DirFormatAuto)
+	_, _, err := migrateops.Rebase(dir, "3", migrationfile.DirFormatAuto, migrationfile.AtlasTemplateData{})
 	c.Assert(err, qt.ErrorMatches, `migration version 3 is already last.*`)
 }
 
@@ -144,13 +144,13 @@ func TestRehashAfterEdit(t *testing.T) {
 
 func TestEnsureNotApplied_Refused(t *testing.T) {
 	c := qt.New(t)
-	c.Assert(migrateops.EnsureNotApplied([]int64{1, 2}, 2), qt.ErrorMatches, `migration version 2 is already applied.*`)
+	c.Assert(migrateops.EnsureNotApplied([]string{"1", "2"}, "2"), qt.ErrorMatches, `migration version 2 is already applied.*`)
 }
 
 func TestEnsureNotApplied_Allowed(t *testing.T) {
 	c := qt.New(t)
-	c.Assert(migrateops.EnsureNotApplied([]int64{1}, 2), qt.IsNil)
-	c.Assert(migrateops.EnsureNotApplied(nil, 2), qt.IsNil)
+	c.Assert(migrateops.EnsureNotApplied([]string{"1"}, "2"), qt.IsNil)
+	c.Assert(migrateops.EnsureNotApplied(nil, "2"), qt.IsNil)
 }
 
 // TestAtlasRoundTrip proves the operations keep an atlas.sum directory consistent.
@@ -169,7 +169,7 @@ func TestAtlasRoundTrip(t *testing.T) {
 	_, err := migratesum.WriteWithFormat(dir, migrationfile.DirFormatAtlas)
 	c.Assert(err, qt.IsNil)
 
-	res, err := migrateops.Remove(dir, 20230101120000, migrationfile.DirFormatAtlas)
+	res, err := migrateops.Remove(dir, "20230101120000", migrationfile.DirFormatAtlas)
 	c.Assert(err, qt.IsNil)
 	c.Assert(res.SumFile, qt.Equals, "atlas.sum")
 	validates(c, dir, migrationfile.DirFormatAtlas)
@@ -192,7 +192,7 @@ func TestAtlasRebase(t *testing.T) {
 	_, err := migratesum.WriteWithFormat(dir, migrationfile.DirFormatAtlas)
 	c.Assert(err, qt.IsNil)
 
-	newVersion, res, err := migrateops.Rebase(dir, 20230101120000, migrationfile.DirFormatAtlas)
+	newVersion, res, err := migrateops.Rebase(dir, "20230101120000", migrationfile.DirFormatAtlas, migrationfile.AtlasTemplateData{})
 	c.Assert(err, qt.IsNil)
 	c.Assert(newVersion > 20230102120000, qt.IsTrue)
 	c.Assert(res.SumFile, qt.Equals, "atlas.sum")

@@ -187,3 +187,24 @@ func TestMigrateNewCommandEditWithoutEditorFails(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `no editor configured: set \$EDITOR or \$VISUAL, or pass --editor`)
 }
+
+func TestMigrateCreateAtlas_ExplicitRecoveryOverridesDrift(t *testing.T) {
+	c := qt.New(t)
+	dir := c.TempDir()
+	path := filepath.Join(dir, "1_original.sql")
+	c.Assert(os.WriteFile(path, []byte("SELECT 1;"), 0o600), qt.IsNil)
+	var out bytes.Buffer
+	create := func(name string) error {
+		cmd := migrate.NewMigrateCreateCommand()
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs([]string{name, "--migrations-dir", dir, "--dir-format", "atlas"})
+		return cmd.Execute()
+	}
+	c.Assert(create("initial"), qt.IsNil)
+	c.Assert(os.WriteFile(path, []byte("SELECT 2;"), 0o600), qt.IsNil)
+	c.Assert(create("refused"), qt.ErrorMatches, "(?s).*changed: 1_original.sql.*")
+	t.Setenv("PTAH_ALLOW_UNVERIFIED_MIGRATION_DIR", "1")
+	c.Assert(create("recovered"), qt.IsNil)
+	c.Assert(out.String(), qt.Contains, "rewriting atlas.sum over unverified changes")
+}

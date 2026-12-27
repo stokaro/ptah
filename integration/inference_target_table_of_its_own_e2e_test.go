@@ -54,7 +54,17 @@ func TestInferenceVerifiesAGenerationWhoseVectorsLiveInTheirOwnTableE2E(t *testi
 	spec := writeCLISpecWithTargetTable(c, endpoint.URL, twoRelationTargetTable)
 	runInference(c, ctx, "prepare", "--spec", spec, "--db-url", dbName, "--run-id", "own-table")
 	runInference(c, ctx, "backfill", "--spec", spec, "--db-url", dbName, "--run-id", "own-table")
+	_, err := db.ExecContext(ctx, `UPDATE articles SET id = 10 WHERE id = 1`)
+	c.Assert(err, qt.IsNil)
+	_, err = db.ExecContext(ctx, `INSERT INTO article_vectors (id) VALUES (10)`)
+	c.Assert(err, qt.IsNil)
 	runInference(c, ctx, "catchup", "--spec", spec, "--db-url", dbName, "--run-id", "own-table")
+	var retired, moved bool
+	c.Assert(db.QueryRowContext(ctx, `SELECT embedding IS NULL AND embedding_state = 'tombstone'
+		FROM article_vectors WHERE id = 1`).Scan(&retired), qt.IsNil)
+	c.Assert(retired, qt.IsTrue)
+	c.Assert(db.QueryRowContext(ctx, `SELECT embedding IS NOT NULL FROM article_vectors WHERE id = 10`).Scan(&moved), qt.IsNil)
+	c.Assert(moved, qt.IsTrue)
 
 	// The vectors are in the other table, which is what the specification asked
 	// for. Asserted before the verification so a fixture that quietly wrote
@@ -62,7 +72,7 @@ func TestInferenceVerifiesAGenerationWhoseVectorsLiveInTheirOwnTableE2E(t *testi
 	c.Assert(vectorsIn(c, ctx, db, twoRelationTargetTable), qt.Equals, 3)
 
 	verified := runInference(c, ctx, "verify", "--spec", spec, "--db-url", dbName, "--run-id", "own-table")
-	c.Assert(verified, qt.Contains, "3 source rows, 3 target rows")
+	c.Assert(verified, qt.Contains, "3 source rows, 4 target rows")
 	c.Assert(verified, qt.Contains, "every deterministic layer passed")
 
 	status := runInference(c, ctx, "status", "--spec", spec, "--db-url", dbName, "--run-id", "own-table")

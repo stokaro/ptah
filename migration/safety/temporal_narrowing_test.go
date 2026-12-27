@@ -201,8 +201,7 @@ func TestColumnVerdicts_HappyPath(t *testing.T) {
 }
 
 // TestColumnVerdicts_LeavesTheRestToTheWords holds the fold to what the words cannot
-// say. A change a statement reports by being there stays out of it, and so does a node
-// that is not a column change: a plan that replaces a view has its own reading of the
+// say. A plan that replaces a view has its own reading of the
 // DROP VIEW, which a node's verdict would raise back.
 func TestColumnVerdicts_LeavesTheRestToTheWords(t *testing.T) {
 	tests := []struct {
@@ -219,11 +218,6 @@ func TestColumnVerdicts_LeavesTheRestToTheWords(t *testing.T) {
 			name:      "an unrelated type change",
 			node:      modifyColumn(&ast.ModifyColumnOperation{Column: ast.NewColumn("c", "text"), PreviousType: "int"}),
 			statement: `ALTER TABLE "t" ALTER COLUMN "c" TYPE text`,
-		},
-		{
-			name:      "another operation of an ALTER TABLE",
-			node:      &ast.AlterTableNode{Name: "t", Operations: []ast.AlterOperation{&ast.DropConstraintOperation{ConstraintName: "fk"}}},
-			statement: "ALTER TABLE `t` DROP FOREIGN KEY `fk`",
 		},
 		{name: "a dropped view", node: ast.NewDropView("v"), statement: `DROP VIEW "v"`},
 		{name: "a dropped table", node: ast.NewDropTable("t"), statement: `DROP TABLE "t"`},

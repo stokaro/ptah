@@ -218,7 +218,7 @@ func TestObjectStorageNativePushPullE2E(t *testing.T) {
 			c := qt.New(t)
 			reference := test.reference
 			work := c.TempDir()
-			migrations := writeMigrationDirectory(c, "CREATE TABLE users (id INTEGER PRIMARY KEY);")
+			migrations := writeNativeMigrationDirectory(c, "CREATE TABLE users (id INTEGER PRIMARY KEY);")
 
 			pushed, err := runInDir(ctx, work, binaries.ptah, nil,
 				"migrations", "push", reference,
@@ -242,7 +242,7 @@ func TestObjectStorageNativePushPullE2E(t *testing.T) {
 
 			// A version is written once: the same version over other content
 			// is refused by the store's conditional write.
-			other := writeMigrationDirectory(c, "CREATE TABLE accounts (id INTEGER PRIMARY KEY);")
+			other := writeNativeMigrationDirectory(c, "CREATE TABLE accounts (id INTEGER PRIMARY KEY);")
 			again, err := runInDir(ctx, work, binaries.ptah, nil,
 				"migrations", "push", reference,
 				"--migrations-dir", other, "--dir-format", "ptah", "--version", "20260101000000")
@@ -269,7 +269,7 @@ func TestObjectStorageAtlasRepoE2E(t *testing.T) {
 	backupOnly := strings.Replace(backup, "/registry?", "/registry/app:backup-only?", 1)
 	work := c.TempDir()
 
-	migrations := writeMigrationDirectory(c, "CREATE TABLE users (id INTEGER PRIMARY KEY);")
+	migrations := writeCompatMigrationDirectory(c, "CREATE TABLE users (id INTEGER PRIMARY KEY);")
 	pushed, err := runInDir(ctx, work, binaries.ptah, nil,
 		"migrations", "push", strings.Replace(primary, "/registry?", "/registry/app:prod?", 1),
 		"--migrations-dir", migrations, "--dir-format", "ptah",
@@ -371,7 +371,7 @@ func TestOCIRepoURLE2E(t *testing.T) {
 	namespace := "oci://" + registry + "/" + uniqueBucketName(c)
 	work := c.TempDir()
 
-	migrations := writeMigrationDirectory(c, "CREATE TABLE users (id INTEGER PRIMARY KEY);")
+	migrations := writeCompatMigrationDirectory(c, "CREATE TABLE users (id INTEGER PRIMARY KEY);")
 	pushed, err := runInDir(ctx, work, binaries.ptah, nil,
 		"migrations", "push", namespace+"/app:prod",
 		"--migrations-dir", migrations, "--dir-format", "ptah", "--plain-http")

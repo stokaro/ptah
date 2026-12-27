@@ -86,3 +86,20 @@ func TestWriterDropAllTables_DropsUserObjectsNamedSqliteSomething(t *testing.T) 
 		})
 	}
 }
+
+func TestLibSQLMetadataSurvivesCleanup(t *testing.T) {
+	c := qt.New(t)
+	db := openFileSQLiteDB(t)
+	_, err := db.ExecContext(c.Context(), `CREATE TABLE libsql_vector_meta_shadow (id INTEGER);
+    CREATE TABLE libsql_wasm_func_table (id INTEGER);
+    CREATE TABLE libsqldata (id INTEGER)`)
+	c.Assert(err, qt.IsNil)
+	schema, err := sqlite.NewSQLiteReader(db, "main").ReadSchemaContext(c.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(schema.Tables, qt.HasLen, 1)
+	c.Assert(schema.Tables[0].Name, qt.Equals, "libsqldata")
+	c.Assert(sqlite.NewSQLiteWriter(db, "main").DropAllTables(c.Context()), qt.IsNil)
+	var kept string
+	c.Assert(db.QueryRowContext(c.Context(), `SELECT group_concat(name) FROM (SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name)`).Scan(&kept), qt.IsNil)
+	c.Assert(kept, qt.Equals, "libsql_vector_meta_shadow,libsql_wasm_func_table")
+}

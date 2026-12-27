@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/internal/mysqlroutine"
+	"ptah.run/internal/renderdiag"
 )
 
 // SQL Server hosts scalar and table-valued functions, and the header it needs
@@ -62,8 +63,9 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 		r.w.WriteLinef(
 			"-- SQLSERVER: CREATE FUNCTION %s declares language %s, which this target does not run; skipped.",
 			escapeIdentifier(node.Name), language)
-		r.w.WriteLinef(
-			"--   If this body is T-SQL, declare language=\"sql\" or no language.")
+		const remedy = `If this body is T-SQL, declare language="sql" or no language.`
+		r.w.WriteLinef("--   %s", remedy)
+		r.sink.Record(renderdiag.Omission{Kind: "CREATE FUNCTION", Name: node.Name, Reason: renderdiag.ReasonUnsupported, Commented: true, Remedy: remedy})
 		return nil
 	}
 	clause, err := withClause(node)

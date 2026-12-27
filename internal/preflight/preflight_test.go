@@ -235,23 +235,25 @@ func TestMySQLDumpParsesTCPURLAndKeepsPasswordOutOfArgs(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(results[0].Artifact, qt.Equals,
 		filepath.Join(dumpDir, "ptah_pre_v2_to_v5_20260721T000000.000000000Z.sql"))
-	c.Assert(runner.calls, qt.HasLen, 1)
-	c.Assert(runner.calls[0].Name, qt.Equals, "mysqldump")
-	c.Assert(runner.calls[0].Args, qt.DeepEquals, []string{
+	c.Assert(runner.calls, qt.HasLen, 2)
+	c.Assert(runner.calls[0].Args, qt.DeepEquals, []string{"--version"})
+	c.Assert(runner.calls[1].Name, qt.Equals, "mysqldump")
+	c.Assert(runner.calls[1].Args, qt.DeepEquals, []string{
 		"--result-file",
-		results[0].Artifact,
+		results[0].Artifact, "--single-transaction", "--routines", "--events",
 		"--protocol=TCP",
 		"--host",
 		"db.internal",
 		"--port",
 		"3307",
+		"--set-gtid-purged=OFF",
 		"--user",
 		"app",
 		"shop",
 	})
-	c.Assert(strings.Join(runner.calls[0].Args, " "), qt.Not(qt.Contains), "secret")
-	c.Assert(runner.calls[0].Env, qt.Contains, "MYSQL_PWD=secret")
-	c.Assert(strings.Join(runner.calls[0].Env, "\n"), qt.Not(qt.Contains), "PTAH_DB_URL=")
+	c.Assert(strings.Join(runner.calls[1].Args, " "), qt.Not(qt.Contains), "secret")
+	c.Assert(runner.calls[1].Env, qt.Contains, "MYSQL_PWD=secret")
+	c.Assert(strings.Join(runner.calls[1].Env, "\n"), qt.Not(qt.Contains), "PTAH_DB_URL=")
 }
 
 func TestMySQLDumpAcceptsURLWithoutUserInfo(t *testing.T) {
@@ -272,20 +274,22 @@ func TestMySQLDumpAcceptsURLWithoutUserInfo(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(results, qt.HasLen, 1)
-	c.Assert(runner.calls, qt.HasLen, 1)
+	c.Assert(runner.calls, qt.HasLen, 2)
+	c.Assert(runner.calls[0].Args, qt.DeepEquals, []string{"--version"})
 	// The port is the driver's default, named because mysqldump is pointed at
 	// the server the migration connects to rather than at its own default.
-	c.Assert(runner.calls[0].Args, qt.DeepEquals, []string{
+	c.Assert(runner.calls[1].Args, qt.DeepEquals, []string{
 		"--result-file",
-		results[0].Artifact,
+		results[0].Artifact, "--single-transaction", "--routines", "--events",
 		"--protocol=TCP",
 		"--host",
 		"db.internal",
 		"--port",
 		"3306",
+		"--set-gtid-purged=OFF",
 		"shop",
 	})
-	c.Assert(runner.calls[0].Env, qt.HasLen, 0)
+	c.Assert(runner.calls[1].Env, qt.HasLen, 0)
 }
 
 func TestPostgresDumpNormalizesPostgresWireSchemes(t *testing.T) {

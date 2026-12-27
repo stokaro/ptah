@@ -193,7 +193,8 @@ capability set a dialect stands for, for example `--dialect postgres
 Structural validation asks whether the schema is sound. It does not ask whether
 the target keeps everything the schema declares, and those are different
 questions: a table carrying `ENGINE=InnoDB` is sound, and PostgreSQL renders no
-table engine at all. `--no-skipped` adds the second question.
+table engine at all. With `--no-skipped`, validation also fails when the
+target skips a routine written in a language it cannot run.
 
 ```bash
 ptah schema validate --schema-file schema.sql --dialect postgres --no-skipped
@@ -202,19 +203,16 @@ ptah schema validate --schema-file schema.sql --dialect postgres --no-skipped
 Expected output includes:
 
 ```text
-postgres: column "users.id": auto-increment would be skipped; declare the column type as SERIAL or BIGSERIAL, or give it an identity clause with identity_generation
 postgres: table "users": table option AUTO_INCREMENT=100 would be skipped; declare the start on the key column with identity_start
 postgres: table "users": table option CHARSET=utf8mb4 would be skipped
 postgres: table "users": table option COLLATE=utf8mb4_bin would be skipped
 postgres: table "users": table option ENGINE=InnoDB would be skipped
-5 problems
+4 problems
 ```
 
-The first line is the one to read first. `id INT NOT NULL AUTO_INCREMENT`
-renders on PostgreSQL as `"id" INT PRIMARY KEY NOT NULL`, so the key generates
-nothing and every insert has to supply one. It is also what makes the line below
-it usable: moving the start onto `identity_start` is advice about a key this
-target was not generating until the column itself is fixed.
+PostgreSQL renders `id INT NOT NULL AUTO_INCREMENT` as
+`"id" SERIAL PRIMARY KEY NOT NULL`. Inserts can omit the key. To start at
+100, declare an identity column with `identity_start`.
 
 Each lost declaration is one line, so fixing some of them shortens the report
 rather than leaving it unchanged. A remedy is printed only where one works on
@@ -312,14 +310,12 @@ declared with `PARTITION BY` or the `partition_by` platform property (see
 refuses it too. SQLite and Oracle report a schema and a role as unsupported objects
 outright, so they name the loss already and add no second line about a property.
 
-A generated key reports the values it loses, not the spelling. Every target
-writes a key some way, so `AUTO_INCREMENT` in place of `GENERATED ALWAYS AS
-IDENTITY` is not a finding; a declared `identity_start` that the target drops
-is. Two targets write no key at all for a column that declares one, and they
-report that on its own line: ClickHouse has no generated column, and PostgreSQL
-generates through a sequence-backed type or an identity clause and reads the
-flag nowhere, so a plain `INTEGER` marked auto-increment is a column whose
-values the caller has to supply.
+Ptah reports a key setting when the target loses its effect. PostgreSQL
+writes an auto-increment integer as `SMALLSERIAL`, `SERIAL` or `BIGSERIAL`
+according to its width. The first insert can omit the key. A table option
+such as `AUTO_INCREMENT=100` still needs an explicit identity start.
+PostgreSQL reports an auto-increment flag on an unsupported type such
+as `text`. ClickHouse reports the flag on any type.
 
 The rest of a column's properties are reported wherever the target drops them:
 

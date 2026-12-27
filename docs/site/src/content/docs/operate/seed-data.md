@@ -118,6 +118,11 @@ environment and the table is absent, and leaves an existing table in place. It
 holds the same columns on every engine: `seed_path`, `env`, `checksum` and
 `applied_at`.
 
+On MySQL and MariaDB, Ptah checks the ledger's `seed_path` collation before
+applying any file. If the collation treats different selected or recorded paths
+as equal, the run stops and lists the conflicting paths. Use distinct names or
+a binary collation that preserves the existing ledger records.
+
 The table is Ptah's own bookkeeping, as `schema_migrations` is: a schema read
 leaves it out, so `schema apply` and `migrations generate` never plan its
 removal, and a declaration does not manage a table of that name. A provider
@@ -171,9 +176,9 @@ error: refusing to seed protected environment "prod" without --allow-prod
 ```
 
 The command exits with code 2 (see [Exit codes](../../reference/exit-codes/)).
-Adjust the protected set with repeatable `--protected-env` flags, or give
-`PTAH_PROTECTED_ENV` the names separated by commas, and add
-repeatable `--protected-table` flags, or a comma-separated
+Add protected names with repeatable `--protected-env` flags or a comma-separated
+`PTAH_PROTECTED_ENV`. Both keep `prod` and `production` protected.
+Use repeatable `--protected-table` flags, or a comma-separated
 `PTAH_PROTECTED_TABLE`, to require `--allow-prod` whenever a named
 table exists in the target, whatever the seed files write. An entry names the
 table alone or qualified by the connection's schema, such as `public.accounts`,
@@ -216,13 +221,19 @@ migrations: the rows the old file wrote are already in the database, and the new
 file says what changes about them. `--force` re-applies the edited file and
 records its new checksum.
 
+Ptah manages the transaction for each transactional seed file. Leave out
+statements such as `BEGIN` and `COMMIT`. On MySQL and MariaDB, schema statements
+can commit earlier rows even when the file fails. With `--idempotent`, use
+direct data statements. Ptah rejects files that could end the savepoint before
+it runs their first statement.
+
 ## Re-run seeds
 
 - `--force` re-runs seeds that are already recorded in `schema_seeds`, and is
   what gets past the checksum refusal above. Plain `INSERT` statements then hit
   duplicate-key errors on tables with primary or unique keys.
 - `--idempotent` treats a duplicate-key conflict as already-applied data,
-  using a per-file savepoint, so `--force --idempotent` re-runs cleanly over
+  using the driver error code or provider conflict report. It uses a per-file\n  savepoint, so `--force --idempotent` re-runs cleanly over
   existing rows. The savepoint is spelled for the engine: SQL Server gets
   `SAVE TRANSACTION` and `ROLLBACK TRANSACTION`, Oracle gets `SAVEPOINT` and
   `ROLLBACK TO SAVEPOINT`, and neither has a statement that releases one. YDB
