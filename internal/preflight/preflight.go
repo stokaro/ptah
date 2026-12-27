@@ -234,7 +234,7 @@ func (r Runner) runMySQLDump(ctx context.Context, opts Options) (Result, error) 
 	if err != nil {
 		return Result{}, err
 	}
-	tlsArgs, err := r.mysqlDumpTLSArgs(ctx, opts, server)
+	clientArgs, err := r.mysqlDumpClientArgs(ctx, opts, server)
 	if err != nil {
 		return Result{}, err
 	}
@@ -243,7 +243,7 @@ func (r Runner) runMySQLDump(ctx context.Context, opts Options) (Result, error) 
 		return Result{}, err
 	}
 
-	args, extraEnv := mysqlDumpCommand(server, tlsArgs, path)
+	args, extraEnv := mysqlDumpCommand(server, clientArgs, path)
 	return r.runDump(ctx, opts, mysqlDumpProgram, path, args, extraEnv)
 }
 
@@ -540,16 +540,13 @@ func mysqlDumpServer(dbURL string) (atlasurl.MySQLURL, error) {
 	return parsed, nil
 }
 
-// mysqlDumpTLSArgs holds mysqldump to the TLS the database URL demands, or
+// mysqlDumpClientArgs holds mysqldump to the TLS the database URL demands, or
 // refuses the hook where the program on PATH cannot be held to it. Without
 // these options mysqldump verifies no certificate and continues in plaintext
 // when the server offers no TLS, so the password and the rows would reach a
 // server the migration itself refuses.
-func (r Runner) mysqlDumpTLSArgs(ctx context.Context, opts Options, server atlasurl.MySQLURL) ([]string, error) {
+func (r Runner) mysqlDumpClientArgs(ctx context.Context, opts Options, server atlasurl.MySQLURL) ([]string, error) {
 	demand := server.TLS()
-	if demand == atlasurl.MySQLTLSOptional {
-		return nil, nil
-	}
 	if demand == atlasurl.MySQLTLSVerified && server.CAFile() == "" {
 		return nil, errors.New("the database URL verifies the server against the certificate authorities of the system, " +
 			"and mysqldump verifies it only against a file it is given; name the PEM file of the authorities with ssl-ca " +
@@ -560,30 +557,39 @@ func (r Runner) mysqlDumpTLSArgs(ctx context.Context, opts Options, server atlas
 		return nil, hookError(opts.Direction, mysqlDumpProgram, err, sanitizeHookOutput(version, opts))
 	}
 	mariaDB := strings.Contains(version, "MariaDB")
+	// The dump contains one database. It cannot restore server-wide GTIDs.
+	// Asking for those also makes a transactional dump flush tables on
+	// MySQL, which takes a global privilege. MariaDB lacks this option.
+	var args []string
+	if !mariaDB {
+		args = append(args, "--set-gtid-purged=OFF")
+	}
 	switch {
+	case demand == atlasurl.MySQLTLSOptional:
+		return args, nil
 	case demand == atlasurl.MySQLTLSVerified && mariaDB:
 		return []string{"--ssl", "--ssl-verify-server-cert", "--ssl-ca", server.CAFile()}, nil
 	case demand == atlasurl.MySQLTLSVerified:
-		return []string{"--ssl-mode=VERIFY_IDENTITY", "--ssl-ca", server.CAFile()}, nil
+		return append(args, "--ssl-mode=VERIFY_IDENTITY", "--ssl-ca", server.CAFile()), nil
 	case mariaDB:
 		return nil, errors.New("the database URL refuses an unencrypted connection with tls=skip-verify, and the mysqldump on PATH " +
 			"is MariaDB's, which has no option for that and continues in plaintext when the server offers no TLS; " +
 			"verify the server with ssl-ca, use the mysqldump of MySQL, or remove the hook")
 	default:
-		return []string{"--ssl-mode=REQUIRED"}, nil
+		return append(args, "--ssl-mode=REQUIRED"), nil
 	}
 }
 
 // mysqlDumpCommand points mysqldump at the server and the database the
 // migration connects to.
-func mysqlDumpCommand(parsed atlasurl.MySQLURL, tlsArgs []string, outputPath string) (args, env []string) {
+func mysqlDumpCommand(parsed atlasurl.MySQLURL, clientArgs []string, outputPath string) (args, env []string) {
 	args = []string{"--result-file", outputPath, "--single-transaction", "--routines", "--events"}
 	if host, port, tcp := parsed.HostPort(); tcp {
 		args = append(args, "--protocol=TCP", "--host", host, "--port", port)
 	} else {
 		args = append(args, "--protocol=SOCKET", "--socket", parsed.Address())
 	}
-	args = append(args, tlsArgs...)
+	args = append(args, clientArgs...)
 	if user := parsed.User(); user != "" {
 		args = append(args, "--user", user)
 	}

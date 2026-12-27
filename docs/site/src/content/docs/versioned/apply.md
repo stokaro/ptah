@@ -626,12 +626,6 @@ that reaches CockroachDB reads `cockroachdb`. A caller that holds migrations
 written for one engine compares it with the engine it expected before it acts
 on the rest of the document.
 
-The MySQL hook passes `--single-transaction --routines --events`. InnoDB can
-accept writes during the dump. Tables without transactions can be inconsistent
-with each other. Check the backup account's privileges. A missing `EVENT`
-privilege can stop the run, but a successful dump can omit routines the
-account cannot see. On MySQL, check `SHOW_ROUTINE` and inspect the backup.
-
 In an Atlas directory whose files run under their positions in file-name order,
 because a version such as `00` or `v1` is not a decimal number above zero, the
 numbers the migrator works with are positions. A position moves when a file is
@@ -1407,6 +1401,15 @@ A backup is named `ptah_pre_v<current>_to_v<target>_<UTC time>.dump`, or
 (mode `0600`), also in a directory that others can enter. A backup that fails is
 removed. `mysqldump` is held to the TLS of the database URL, as
 [Tools Ptah starts](../../databases/mysql/#tools-ptah-starts) lists.
+
+The MySQL hook passes `--single-transaction --routines --events`. InnoDB can
+accept writes during the dump. Tables without transactions can be inconsistent
+with each other. Check the backup account's privileges. A missing `EVENT`
+privilege can stop the run, but a successful dump can omit routines the
+account cannot see. On MySQL, check `SHOW_ROUTINE` and inspect the backup.
+With MySQL's client, the hook sets `--set-gtid-purged=OFF`. A backup of one
+database excludes the server's transaction history and needs no global flush
+to capture that history.
 
 In an Atlas directory whose files run under their positions in file-name order,
 the numbers are positions, which name no migration outside the run, so the

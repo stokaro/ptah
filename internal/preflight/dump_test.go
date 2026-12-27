@@ -116,11 +116,11 @@ func TestMySQLDump_CarriesTheTLSOfTheAddress(t *testing.T) {
 	}{
 		{
 			name: "a CA bundle, MySQL", version: mysqlVersion, query: "?ssl-ca=/etc/mysql/my%20ca.pem",
-			want: []string{"--ssl-mode=VERIFY_IDENTITY", "--ssl-ca", "/etc/mysql/my ca.pem"},
+			want: []string{"--set-gtid-purged=OFF", "--ssl-mode=VERIFY_IDENTITY", "--ssl-ca", "/etc/mysql/my ca.pem"},
 		},
 		{
 			name: "a CA bundle and tls=true, MySQL", version: mysqlVersion, query: "?tls=true&ssl-ca=/ca.pem",
-			want: []string{"--ssl-mode=VERIFY_IDENTITY", "--ssl-ca", "/ca.pem"},
+			want: []string{"--set-gtid-purged=OFF", "--ssl-mode=VERIFY_IDENTITY", "--ssl-ca", "/ca.pem"},
 		},
 		{
 			name: "a CA bundle, MariaDB", version: mariadbVersion, query: "?ssl-ca=/ca.pem",
@@ -128,11 +128,12 @@ func TestMySQLDump_CarriesTheTLSOfTheAddress(t *testing.T) {
 		},
 		{
 			name: "encryption alone, MySQL", version: mysqlVersion, query: "?tls=skip-verify",
-			want: []string{"--ssl-mode=REQUIRED"},
+			want: []string{"--set-gtid-purged=OFF", "--ssl-mode=REQUIRED"},
 		},
-		{name: "no demand", version: mysqlVersion, query: ""},
-		{name: "TLS where the server has it", version: mysqlVersion, query: "?tls=preferred"},
-		{name: "TLS off", version: mysqlVersion, query: "?tls=false"},
+		{name: "no demand, MariaDB", version: mariadbVersion},
+		{name: "no demand", version: mysqlVersion, query: "", want: []string{"--set-gtid-purged=OFF"}},
+		{name: "TLS where the server has it", version: mysqlVersion, query: "?tls=preferred", want: []string{"--set-gtid-purged=OFF"}},
+		{name: "TLS off", version: mysqlVersion, query: "?tls=false", want: []string{"--set-gtid-purged=OFF"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

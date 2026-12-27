@@ -140,7 +140,7 @@ func TestMySQLDumpReachesTheServerTheURLNames(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(results, qt.HasLen, 1)
 			c.Assert(name, qt.Equals, "mysqldump")
-			wantArgs := append(append([]string{"--result-file", results[0].Artifact, "--single-transaction", "--routines", "--events"}, test.wantAddress...), "--user", "app", "shop")
+			wantArgs := append(append([]string{"--result-file", results[0].Artifact, "--single-transaction", "--routines", "--events"}, test.wantAddress...), "--set-gtid-purged=OFF", "--user", "app", "shop")
 			c.Assert(args, qt.DeepEquals, wantArgs)
 			c.Assert(env, qt.DeepEquals, []string{"MYSQL_PWD=pw-value"})
 			c.Assert(filepath.Dir(results[0].Artifact), qt.Equals, dumpDir)
