@@ -84,6 +84,30 @@ func TestInferenceEmbedsASourceRowAsASetOfChunksE2E(t *testing.T) {
 	c.Assert(verified, qt.Contains, "3 source rows")
 	c.Assert(verified, qt.Contains, "every deterministic layer passed")
 	c.Assert(verified, qt.Not(qt.Contains), "hold rows their chunk set does not declare")
+
+	for _, statement := range []string{
+		`DELETE FROM article_chunks WHERE id = 1 AND embedding_chunk_ordinal > 0`,
+		`UPDATE article_chunks SET embedding_input_hash = 'other' WHERE id = 2 AND embedding_chunk_ordinal = 1`,
+		`INSERT INTO article_chunks (id, embedding, embedding_generation, embedding_input_hash,
+			embedding_source_version, embedding_state, embedding_chunk_ordinal)
+		 SELECT id, embedding, embedding_generation, embedding_input_hash, embedding_source_version,
+			embedding_state, embedding_chunk_ordinal + 1
+		 FROM article_chunks WHERE id = 3 ORDER BY embedding_chunk_ordinal DESC LIMIT 1`,
+	} {
+		_, err := db.ExecContext(ctx, statement)
+		c.Assert(err, qt.IsNil)
+	}
+	broken, err := runInferenceExpectingFailure(c, ctx, "verify", "--spec", spec, "--db-url", dbName, "--run-id", "chunked")
+	c.Assert(err, qt.IsNotNil, qt.Commentf("%s", broken))
+	c.Assert(broken, qt.Contains, "2 source keys have a different chunk count")
+	c.Assert(broken, qt.Contains, "keys: 1, 3")
+	c.Assert(broken, qt.Contains, "keys: 2")
+	_, err = runInferenceExpectingFailure(c, ctx, "status", "--spec", spec, "--db-url", dbName, "--run-id", "chunked", "--require-ready")
+	c.Assert(err, qt.IsNotNil)
+	digest := planDigestOfRun(c, ctx, spec, dbName, "chunked")
+	_, err = runInferenceExpectingFailure(c, ctx, "cutover", "--spec", spec, "--db-url", dbName,
+		"--run-id", "chunked", "--approve", digest, "--approver", "an operator")
+	c.Assert(err, qt.IsNotNil)
 }
 
 // TestInferenceStoresEveryChunkAcrossRequestsE2E sends two texts per request,

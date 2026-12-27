@@ -183,6 +183,7 @@ func pairOf(spec embedgen.Spec, row *protocol.EmbeddingVerificationRow) (embedve
 	}
 	pair.Source = &embedverify.SourceRow{
 		Key: identity, Version: source.GetVersion(), InputHash: spec.SourceInputHash(set.Whole), Skipped: set.Whole.Skipped,
+		ExpectedChunks: len(set.Chunks),
 	}
 	return pair, nil
 }

@@ -35,6 +35,11 @@ target:
 failing — every query over that generation is then a sequential scan, which is
 what its author asked for.
 
+On PostgreSQL, Ptah shortens the readable part of a long index or outbox name
+to fit 63 bytes. The digest and suffix stay intact. Building, verifying and
+retiring an index also check the table and vector column it covers. An index
+on another column cannot satisfy the check or be dropped by retirement.
+
 ## Which method
 
 | Method | Build | Query | Choose when |

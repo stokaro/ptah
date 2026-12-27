@@ -1,7 +1,9 @@
 package embedgen_test
 
 import (
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	qt "github.com/frankban/quicktest"
 
@@ -75,5 +77,18 @@ func indexableSpec() embedgen.Spec {
 			Schema: "public", Table: "articles", Column: "embedding",
 			Representation: "vector", Metric: embedgen.MetricCosine, IndexMethod: "hnsw",
 		},
+	}
+}
+
+func TestIndexName_RetainsTheDigestAndSuffix(t *testing.T) {
+	c := qt.New(t)
+	name := strings.Repeat("界", 21)
+	for _, n := range []string{
+		embedgen.IndexName(name, "embedding", "123456789abc"),
+		embedgen.ForeignKeyName(name, "embedding", "123456789abc"),
+	} {
+		c.Assert(len(n) <= 63, qt.IsTrue, qt.Commentf("%s", n))
+		c.Assert(utf8.ValidString(n), qt.IsTrue)
+		c.Assert(n, qt.Contains, "_123456789abc_")
 	}
 }

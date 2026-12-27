@@ -110,9 +110,10 @@ corpus.
 The ordinal orders the chunks; it does not identify them. Text that gains a
 sentence moves every boundary after it, so a re-embedding replaces the row's
 **whole set** rather than matching chunk against chunk — including removing the
-rows a shorter text no longer produces. Verification follows the same unit: a
-source row is covered when its stored rows are exactly the set its current text
-implies, and a key holding rows its set does not declare is a blocking finding.
+rows a shorter text no longer produces. Verification computes the expected
+chunk count from the current text. It checks the ordinals, generation, input
+hash and source version of each stored chunk. Missing, surplus or stale chunks
+block cutover.
 
 ## A table of its own, maintained by you
 

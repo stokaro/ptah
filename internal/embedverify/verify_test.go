@@ -1023,3 +1023,29 @@ func TestRenderKey_ShowsACompositeKeyAsATuple(t *testing.T) {
 		})
 	}
 }
+
+func TestVerify_ChunkCoverageAndFreshness(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		expected                    int
+		gen, hash, version, finding string
+	}{
+		{"missing tail", 3, generation, "hash-1", "7", "1 source keys have a different chunk count than their current text requires"},
+		{"surplus tail", 1, generation, "hash-1", "7", "1 source keys have a different chunk count than their current text requires"},
+		{"later generation", 2, "other", "hash-1", "7", "1 target rows belong to another generation"},
+		{"later hash", 2, generation, "other", "7", "1 target rows were computed from a source state that has since changed"},
+		{"later version", 2, generation, "hash-1", "6", "1 target rows were computed from a source state that has since changed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := qt.New(t)
+			expectation, structure, source, target, state := healthy()
+			source[0].ExpectedChunks = tc.expected
+			second := target[0]
+			second.Generation, second.InputHash, second.Version, second.Ordinal = tc.gen, tc.hash, tc.version, 1
+			target = slices.Insert(target, 1, second)
+			report := verify(c, expectation, structure, source, target, state)
+			c.Assert(report.Passed(), qt.IsFalse)
+			c.Assert(summaries(report), qt.Contains, tc.finding)
+		})
+	}
+}
