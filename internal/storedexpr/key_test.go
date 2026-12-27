@@ -40,6 +40,7 @@ func TestCompareKeys(t *testing.T) {
 		{name: "NULL", declared: schemamodel.IndexPart{Name: "NULL"}, held: catalog.IndexPart{Expr: "NULL"}, want: same},
 		{name: "a text", declared: schemamodel.IndexPart{Expr: "'N/A'"}, held: catalog.IndexPart{Expr: "'N/A'"}, want: same},
 		{name: "a column for a constant", declared: schemamodel.IndexPart{Name: "a"}, held: catalog.IndexPart{Expr: "1"}, want: different},
+		{name: "a condition over constants, ascending", declared: schemamodel.IndexPart{Expr: "DECODE(1, 1, a, c)"}, held: catalog.IndexPart{Name: "A"}, want: undecided},
 		{name: "a condition over constants, descending", declared: schemamodel.IndexPart{Expr: "CASE WHEN 1 = 1 THEN a END", Desc: true}, held: catalog.IndexPart{Name: "A", Desc: true}, want: undecided},
 		{name: "a conversion to the type of the column", declared: schemamodel.IndexPart{Expr: "TO_CHAR(b)"}, held: catalog.IndexPart{Expr: `"B"`}, want: undecided},
 		{name: "a column the catalog holds as an expression", declared: schemamodel.IndexPart{Expr: `"B"`}, held: catalog.IndexPart{Expr: `"B"`}, want: same},
@@ -47,6 +48,7 @@ func TestCompareKeys(t *testing.T) {
 		{name: "a function of the user", declared: schemamodel.IndexPart{Expr: "f(b)"}, held: catalog.IndexPart{Name: "B"}, want: different},
 		{name: "an expression over a descending column", declared: schemamodel.IndexPart{Expr: "a + 1", Desc: true}, held: catalog.IndexPart{Name: "A", Desc: true}, want: different},
 		{name: "a column written as an expression", declared: schemamodel.IndexPart{Expr: `"A"`}, held: catalog.IndexPart{Name: "A"}, want: same},
+		{name: "a sign that changes nothing", declared: schemamodel.IndexPart{Expr: "+a"}, held: catalog.IndexPart{Name: "A"}, want: same},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -60,12 +60,19 @@ func Compare(declared, stored, dialect string) Verdict {
 	return Undecided
 }
 
-// isDeclaration reports names in read and none in quotes, which the server
-// writes around each column.
+// isDeclaration reports a column without quotes in read and no name in quotes,
+// which the server writes around each column.
 func isDeclaration(read []word) bool {
-	return slices.ContainsFunc(read, func(w word) bool { return w.kind == bareName && !w.calls }) &&
+	return slices.ContainsFunc(read, func(w word) bool { return w.kind == bareName && !w.calls && !slices.Contains(expressionWords, w.text) }) &&
 		!slices.ContainsFunc(read, func(w word) bool { return w.kind == quotedName })
 }
+
+// expressionWords are the words an expression over constants alone may hold,
+// so that they are no column: the server stores `CAST(1 AS NUMBER(5))` as it is.
+var expressionWords = strings.Fields("AND AS AT BINARY_DOUBLE BINARY_FLOAT BLOB BOOLEAN BOTH BYTE CASE CHAR CHARACTER CLOB COLLATE DATE DAY DEC " +
+	"DECIMAL DOUBLE ELSE END ESCAPE FALSE FLOAT FROM HOUR INT INTEGER INTERVAL IS JSON LEADING LIKE LOCAL MINUTE MONTH NATIONAL NCHAR NCLOB NOT " +
+	"NULL NUMBER NUMERIC NVARCHAR2 OR PRECISION RAW REAL SECOND SMALLINT THEN TIME TIMESTAMP TO TRAILING TRUE USING VARCHAR VARCHAR2 VARYING VECTOR " +
+	"WHEN WITH YEAR ZONE")
 
 // reducesToColumn reports an expression the server may store as a column alone:
 // a condition over constants, as `CASE WHEN 1 = 1 THEN a END`, and a conversion
@@ -181,7 +188,19 @@ func words(expression, dialect string) []word {
 		}
 		read = append(read, next)
 	}
-	return withoutRedundantGroups(plainFormats(searchedCases(read)))
+	return withoutRedundantGroups(plainFormats(searchedCases(withoutPlusSigns(read))))
+}
+
+// withoutPlusSigns removes each + that is a sign, which the server drops.
+func withoutPlusSigns(read []word) []word {
+	kept := make([]word, 0, len(read))
+	for i, w := range read {
+		if w.is("+") && operatorBinding(read, i) == sign {
+			continue
+		}
+		kept = append(kept, w)
+	}
+	return kept
 }
 
 func startsNumber(value string) bool { return value != "" && value[0] >= '0' && value[0] <= '9' }
@@ -412,10 +431,11 @@ func loosest(read []word) binding {
 // namesAnotherColumn reports a column of the stored expression that the
 // declared one does not name. The server quotes every column it stores. A
 // quoted name with arguments, or with a dot behind it, is a function or its
-// account, and one behind COLLATE is the collation of a column.
+// account, one behind COLLATE is the collation of a column, and one that starts
+// with SYS_ is a column the server keeps for another, as for an XMLTYPE.
 func namesAnotherColumn(want, held []word) bool {
 	for i, stored := range held {
-		if stored.kind != quotedName || stored.calls || stored.qualifies || i > 0 && held[i-1].keyword("COLLATE") {
+		if stored.kind != quotedName || stored.calls || stored.qualifies || strings.HasPrefix(stored.text, "SYS_") || i > 0 && held[i-1].keyword("COLLATE") {
 			continue
 		}
 		if !slices.ContainsFunc(want, func(declared word) bool { return declared.name() && declared.text == stored.text }) {
@@ -428,16 +448,19 @@ func namesAnotherColumn(want, held []word) bool {
 // keptFunctions are functions the server stores by the name they were called
 // by, and calls in no expression that did not call them. TO_CHAR, TO_NUMBER,
 // TO_DATE and NLSSORT are not among them: the server adds each where it
-// converts or sorts a value.
+// converts or sorts a value. TRANSLATE is not either: TRANSLATE(a USING
+// CHAR_CS) is stored as a call of CSCONVERT.
 var keptFunctions = []string{
 	"ABS", "ASCII", "BITAND", "CEIL", "CHR", "COALESCE", "DECODE", "FLOOR", "GREATEST", "INITCAP", "INSTR", "LEAST", "LENGTH",
 	"LOWER", "LPAD", "LTRIM", "MOD", "NVL", "NVL2", "POWER", "REPLACE", "ROUND", "RPAD", "RTRIM", "SIGN", "SOUNDEX", "SQRT",
-	"SUBSTR", "TRANSLATE", "TRIM", "TRUNC", "UPPER",
+	"SUBSTR", "TRIM", "TRUNC", "UPPER",
 }
 
 // callsAnotherFunction reports a function of [keptFunctions] that one
-// expression calls and the other does not. A declared call over constants
-// alone proves nothing, since the server stores its value.
+// expression calls and the other does not. A declared call that the stored
+// expression lacks proves nothing where it is over constants alone, since the
+// server stores its value, or beside a condition, whose other branch the server
+// may have dropped.
 func callsAnotherFunction(want, held []word) bool {
 	calls := func(read []word, name string) bool {
 		return slices.ContainsFunc(read, func(w word) bool { return w.calls && w.keyword(name) })
@@ -446,6 +469,9 @@ func callsAnotherFunction(want, held []word) bool {
 		if stored.calls && stored.keyword(keptFunctions...) && !calls(want, stored.text) {
 			return true
 		}
+	}
+	if conditional(want) {
+		return false
 	}
 	for i, declared := range want {
 		if i > 0 && want[i-1].is(".") {
