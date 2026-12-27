@@ -340,6 +340,10 @@ func (o *Outbox) createFunction() string {
 			ELSE
 				captured_key := to_jsonb(ARRAY[%s]);
 				captured_version := %s;
+				IF TG_OP = 'UPDATE' AND to_jsonb(ARRAY[%s]) IS DISTINCT FROM captured_key THEN
+					INSERT INTO %s (xact, row_key, operation, source_version)
+					VALUES (pg_current_xact_id()::text::bigint, to_jsonb(ARRAY[%s])::text, 'delete', %s);
+				END IF;
 			END IF;
 			INSERT INTO %s (xact, row_key, operation, source_version)
 			VALUES (pg_current_xact_id()::text::bigint, captured_key::text, lower(TG_OP), captured_version);
@@ -349,6 +353,8 @@ func (o *Outbox) createFunction() string {
 		quoteIdentifier(o.FunctionName()),
 		o.keyExpression("OLD"), o.versionExpression("OLD"),
 		o.keyExpression("NEW"), o.versionExpression("NEW"),
+		o.keyExpression("OLD"), quoteIdentifier(o.TableName()),
+		o.keyExpression("OLD"), o.versionExpression("OLD"),
 		quoteIdentifier(o.TableName()))
 }
 

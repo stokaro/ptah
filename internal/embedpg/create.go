@@ -208,10 +208,8 @@ func ensureOwnedTableKey(ctx context.Context, transaction *sql.Tx, table, keyLis
 
 // ensureOwnedTableReference ties the relation to the source rows its keys name.
 //
-// ON DELETE CASCADE, so the application deleting a source row takes that row's
-// vectors with it rather than leaving a vector addressed by a key nothing has.
-// The alternative, refusing the delete, would be Ptah standing in the way of
-// the application's own writes.
+// Vectors follow source key updates and disappear on source deletes. Both
+// cascades let the application keep writing its own rows.
 //
 // It does not make the coverage check that reports rows outside the
 // generation's source scope unreachable, which is the reason to say what
@@ -241,7 +239,7 @@ func ensureOwnedTableReference(
 	// #nosec G201 -- relation, column and constraint names from the
 	// specification, through qualify, quoteIdentifier and embedgen.ForeignKeyName.
 	statement := fmt.Sprintf(
-		"ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s) ON DELETE CASCADE",
+		"ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s) ON DELETE CASCADE ON UPDATE CASCADE",
 		table, quoteIdentifier(name), keyList, source, keyList)
 	if _, err := transaction.ExecContext(ctx, statement); err != nil {
 		return fmt.Errorf(

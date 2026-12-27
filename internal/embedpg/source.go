@@ -130,7 +130,9 @@ func (s *Source) scanQuery(after []string, limit int) (string, []any, error) {
 		return "", nil, fmt.Errorf("a scan limit of %d would read the whole table into memory", limit)
 	}
 	keys := quoteAll(s.spec.Source.KeyFields)
-	columns := append([]string(nil), keys...)
+	// Only the returned key is text. Keep native ordering and cursor
+	// comparison, even when the projection has the same column name.
+	columns := castToText(keys)
 	columns = append(columns, quoteAll(s.spec.Source.InputFields)...)
 	columns = append(columns, quoteAll(s.versionColumns())...)
 
@@ -162,7 +164,7 @@ func (s *Source) scanQuery(after []string, limit int) (string, []any, error) {
 	if len(conditions) > 0 {
 		query += " WHERE " + strings.Join(conditions, " AND ")
 	}
-	query += fmt.Sprintf(" ORDER BY %s LIMIT $%d", strings.Join(keys, ", "), len(arguments))
+	query += fmt.Sprintf(" ORDER BY %s LIMIT $%d", s.keyOrder(keys), len(arguments))
 	return query, arguments, nil
 }
 
@@ -254,7 +256,7 @@ func (s *Source) Current(ctx context.Context, keys [][]string) ([]embedgen.Row, 
 // deleted, and the right one: in both cases the generation should not carry it.
 func (s *Source) currentQuery(keys [][]string) (string, []any, error) {
 	keyColumns := quoteAll(s.spec.Source.KeyFields)
-	columns := append([]string(nil), keyColumns...)
+	columns := castToText(keyColumns)
 	columns = append(columns, quoteAll(s.spec.Source.InputFields)...)
 	columns = append(columns, quoteAll(s.versionColumns())...)
 
@@ -284,12 +286,20 @@ func (s *Source) currentQuery(keys [][]string) (string, []any, error) {
 	// interpolates it.
 	query := fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s",
 		strings.Join(columns, ", "), s.qualifiedTable(),
-		strings.Join(conditions, " AND "), strings.Join(keyColumns, ", "))
+		strings.Join(conditions, " AND "), s.keyOrder(keyColumns))
 	return query, arguments, nil
 }
 
-// castToText renders the key columns as text, so a key carried as strings
-// compares against a column of any type.
+// keyOrder qualifies each column so ORDER BY uses the original type.
+func (s *Source) keyOrder(keys []string) string {
+	order := make([]string, len(keys))
+	for i, key := range keys {
+		order[i] = quoteIdentifier(s.spec.Source.Table) + "." + key
+	}
+	return strings.Join(order, ", ")
+}
+
+// castToText renders keys the same way in scans, writes and outbox events.
 func castToText(columns []string) []string {
 	cast := make([]string, len(columns))
 	for index, column := range columns {
