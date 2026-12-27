@@ -287,8 +287,8 @@ func TestStatementObserver_AtlasSingleAndTxtarReportSectionSources(t *testing.T)
 CREATE TABLE atlas_archive (id INTEGER PRIMARY KEY);
 INSERT INTO atlas_archive (id) VALUES (1);
 
--- schema.sql --
-THIS SECTION MUST NOT EXECUTE;
+-- checks.sql --
+SELECT 1;
 
 -- down.sql --
 -- +ptah source=txtar_down

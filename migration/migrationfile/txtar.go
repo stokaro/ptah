@@ -68,6 +68,9 @@ func ParseAtlasTxtar(filename, sql string) (AtlasTxtar, bool, error) {
 		if !isMarker {
 			if !sawSection {
 				trimmed := strings.TrimSpace(line)
+				if txtarHeaderDirective(trimmed) {
+					return AtlasTxtar{}, true, fmt.Errorf("invalid Atlas txtar migration %s: directive on line %d before the first section, move it into migration.sql or down.sql", filename, lineNumber+1)
+				}
 				if trimmed == "" || strings.HasPrefix(trimmed, "--") {
 					continue
 				}
@@ -81,9 +84,8 @@ func ParseAtlasTxtar(filename, sql string) (AtlasTxtar, bool, error) {
 		}
 
 		sawSection = true
-		currentSection = ""
 		if !isAtlasTxtarSQLSection(section) && !isAtlasTxtarCheckSection(section) {
-			continue
+			return AtlasTxtar{}, true, fmt.Errorf("invalid Atlas txtar migration %s: unknown section %q, expected migration.sql, down.sql, checks.sql or checks/*.sql", filename, section)
 		}
 		if _, exists := sections[section]; exists {
 			return AtlasTxtar{}, true, fmt.Errorf("invalid Atlas txtar migration %s: duplicate %s section", filename, section)
@@ -181,4 +183,13 @@ func looksAtlasTxtarFileSection(section string) bool {
 		return false
 	}
 	return strings.ContainsAny(section, `./\`)
+}
+
+func txtarHeaderDirective(line string) bool {
+	if line == AtlasTxtarDirective {
+		return false
+	}
+	comment, ok := strings.CutPrefix(line, "--")
+	comment = strings.TrimSpace(comment)
+	return ok && (strings.HasPrefix(comment, "atlas:") || strings.HasPrefix(comment, "+ptah") || strings.HasPrefix(comment, "ptah:"))
 }

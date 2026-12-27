@@ -130,6 +130,9 @@ believing they have a gate. An unknown field or an unknown version is refused
 too, because a gate that silently ignores rules it does not understand is worse
 than no gate.
 
+Place all policy settings in one YAML document. Each `signature_artifact_types`
+entry must be nonempty and requires `require_signature: true`.
+
 Every requirement is evaluated rather than stopping at the first failure, so a
 pipeline being fixed gets the whole list instead of one violation per run.
 

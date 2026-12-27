@@ -53,3 +53,32 @@ func TestRenderAtlasTemplateSQL_DotActionsStillRender(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderAtlasTemplateSQL_LocalDefinitionsWin(t *testing.T) {
+	c := qt.New(t)
+	fsys := fstest.MapFS{
+		"1_a.sql": {Data: []byte(`{{define "cols"}}id int, a text{{end}}CREATE TABLE a ({{template "cols" .}});`)},
+	}
+	before, _, err := migrationfile.RenderAtlasTemplateSQL(fsys, "1_a.sql", nil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(before, qt.Equals, "CREATE TABLE a (id int, a text);")
+	fsys["2_b.sql"] = &fstest.MapFile{Data: []byte(`{{define "cols"}}id int, b text{{end}}CREATE TABLE b ({{template "cols" .}});`)}
+	after, _, err := migrationfile.RenderAtlasTemplateSQL(fsys, "1_a.sql", nil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(after, qt.Equals, before)
+	second, _, err := migrationfile.RenderAtlasTemplateSQL(fsys, "2_b.sql", nil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(second, qt.Equals, "CREATE TABLE b (id int, b text);")
+}
+
+func TestRenderAtlasTemplateSQL_AmbiguousSharedDefinition(t *testing.T) {
+	c := qt.New(t)
+	fsys := fstest.MapFS{
+		"1_a.sql": {Data: []byte(`{{define "cols"}}a{{end}}`)},
+		"2_b.sql": {Data: []byte(`{{define "cols"}}b{{end}}`)},
+		"3_c.sql": {Data: []byte(`{{template "cols" .}}`)},
+	}
+	got, _, err := migrationfile.RenderAtlasTemplateSQL(fsys, "3_c.sql", nil)
+	c.Assert(err, qt.ErrorMatches, ".*cols.*1_a.sql.*2_b.sql.*")
+	c.Assert(got, qt.Equals, "")
+}

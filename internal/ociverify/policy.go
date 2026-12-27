@@ -4,7 +4,9 @@
 package ociverify
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -74,6 +76,22 @@ func LoadPolicy(path string) (Policy, error) {
 	if err := decoder.Decode(&policy); err != nil {
 		return Policy{}, fmt.Errorf("parse the verification policy %s: %w", path, err)
 	}
+	for {
+		var next yaml.Node
+		err := decoder.Decode(&next)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return Policy{}, fmt.Errorf("parse the verification policy %s: %w", path, err)
+		}
+		for _, node := range next.Content {
+			if node.Kind == yaml.ScalarNode && node.Tag == "!!null" || node.Kind == yaml.MappingNode && len(node.Content) == 0 {
+				continue
+			}
+			return Policy{}, fmt.Errorf("verification policy %s holds more than one document at line %d", path, node.Line)
+		}
+	}
 	if err := policy.Validate(); err != nil {
 		return Policy{}, fmt.Errorf("verification policy %s: %w", path, err)
 	}
@@ -84,6 +102,14 @@ func LoadPolicy(path string) (Policy, error) {
 func (p Policy) Validate() error {
 	if p.Version != PolicyVersion {
 		return fmt.Errorf("unsupported version %d: expected %d", p.Version, PolicyVersion)
+	}
+	if p.SignatureArtifactTypes != nil && !p.RequireSignature {
+		return fmt.Errorf("signature_artifact_types requires require_signature: true")
+	}
+	for _, artifactType := range p.SignatureArtifactTypes {
+		if strings.TrimSpace(artifactType) == "" {
+			return fmt.Errorf("signature_artifact_types contains an empty type")
+		}
 	}
 	if p.blank() {
 		return fmt.Errorf(

@@ -125,7 +125,13 @@ ignores the MySQL `50700`-`99999` band whatever its own version is, and treats
 higher numbers as MariaDB versions.
 
 A failure aborts before any body statement, matching Atlas's
-enforcement point. Ptah ignores unrelated embedded files.
+enforcement point. Ptah refuses unknown sections. Put transaction modes and
+timeouts inside `migration.sql` or `down.sql`. A directive between
+`-- atlas:txtar` and the first section causes an error.
+
+A SQL template uses its own named definitions first. When a migration refers
+to a block defined in another file, exactly one file must supply it. If two
+files define that block, Ptah reports both paths.
 
 Create an Atlas-style migration:
 
