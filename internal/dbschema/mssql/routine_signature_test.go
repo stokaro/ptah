@@ -106,7 +106,7 @@ func TestReader_ReadsTheDefaultOfAParameter(t *testing.T) {
 		{name: "a function", objectType: "FN", want: "@a int, @b varchar(20) = NULL output",
 			definition: "CREATE FUNCTION dbo.r (@a int, @b varchar(20) = NULL) RETURNS int AS BEGIN DECLARE @a2 int = 5; RETURN @a END"},
 		{name: "none in the header", objectType: "P ", want: "@a int, @b varchar(20) output",
-			definition: "CREATE PROCEDURE dbo.r @a int, @b varchar(20) OUTPUT AS DECLARE @a2 int = 5, @b2 int = 6; SELECT @a"},
+			definition: "CREATE PROCEDURE dbo.r @a int, @b varchar(20) OUTPUT AS SELECT @a = 6, @b = 'z', @a = 7"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
