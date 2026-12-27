@@ -120,6 +120,10 @@ The file is what a reviewer reads:
 }
 ```
 
+The plan and the confirmation prompt rate a removed uniqueness guarantee as
+destructive. On MySQL and MariaDB the SQL can say `DROP INDEX` for both a
+unique key and an ordinary index. The plan uses the key from the comparison.
+
 A statement that a feature owner's operation renders is marked `owned` and
 records the owner's verdict when it is higher than what the SQL text says,
 because the text of such a statement says little about its effect. The text of

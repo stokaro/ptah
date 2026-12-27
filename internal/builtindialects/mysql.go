@@ -470,7 +470,12 @@ func mysqlFamilyRevisionTable(logInsertPrefix string) descriptor.RevisionTable {
     partial_hashes JSON NULL,
     operator_version VARCHAR(255) NOT NULL
 ){engine} DEFAULT CHARSET=utf8mb4`,
-		CreateTags:        createTags + " ENGINE=InnoDB",
+		CreateTags: `CREATE TABLE IF NOT EXISTS {table} (
+    tag VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL PRIMARY KEY,
+    version BIGINT NOT NULL,
+    recorded_at TIMESTAMP NOT NULL
+) ENGINE=InnoDB`,
+		TagMatch:          "CAST(tag AS BINARY) = CAST(? AS BINARY)",
 		CreateLog:         createLog,
 		CreateApplyLog:    mysqlCreateApplyLog,
 		CreateRepeatables: mysqlCreateRepeatables,
@@ -504,7 +509,11 @@ error_stmt = '',
 hash = VALUES(hash),
 partial_hashes = VALUES(partial_hashes),
 operator_version = VALUES(operator_version)`,
-		UpsertTag:   upsertTagOnDuplicateKey,
+		// With a case-insensitive key, a different spelling can select the
+		// duplicate branch. Leave that row intact even during concurrent writes.
+		UpsertTag: "INSERT INTO {table} (tag, version, recorded_at) VALUES (?, ?, ?)" +
+			" ON DUPLICATE KEY UPDATE version = IF(CAST(tag AS BINARY) = CAST(VALUES(tag) AS BINARY), VALUES(version), version)," +
+			" recorded_at = IF(CAST(tag AS BINARY) = CAST(VALUES(tag) AS BINARY), VALUES(recorded_at), recorded_at)",
 		VersionCast: "SIGNED",
 		// A hexadecimal binary literal is independent of sql_mode. Escaping a
 		// backslash as `\\` works under MySQL's default mode but changes the

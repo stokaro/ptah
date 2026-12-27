@@ -172,6 +172,11 @@ type RevisionTable struct {
 	// binds the tag, the version and, unless TagServerTime is set, the time.
 	// Its one template placeholder is {table}.
 	UpsertTag string `json:"upsert_tag"`
+	// TagMatch is the exact comparison of the tag column with one bound
+	// name. Empty uses tag = ?. A table with a case-insensitive collation
+	// needs this for lookups and deletes even if new tables use binary keys.
+	TagMatch string `json:"tag_match,omitempty"`
+
 	// TagServerTime makes tag writes and tombstones take their ordering time
 	// from the server. It avoids client clock skew when a replacing table
 	// decides which write is current. The SQL binds no time in this mode.

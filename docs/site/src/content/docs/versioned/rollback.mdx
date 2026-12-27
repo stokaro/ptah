@@ -126,6 +126,11 @@ the same way: with no amount, version or tag it rolls back the last applied
 migration, and `ptah-compat migrate down 2` rolls back up to two, as the
 [Atlas documentation](https://atlasgo.io/versioned/down) describes.
 
+Tag names distinguish case and accents. On MySQL, MariaDB and SQL Server,
+`Release` and `release` can point to different versions. If an existing tag
+table treats them as equal, Ptah refuses the second spelling and keeps the
+first tag's version. Use the exact spelling with `--to-tag`.
+
 Check where the database is first:
 
 ```console
