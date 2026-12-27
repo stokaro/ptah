@@ -193,7 +193,8 @@ capability set a dialect stands for, for example `--dialect postgres
 Structural validation asks whether the schema is sound. It does not ask whether
 the target keeps everything the schema declares, and those are different
 questions: a table carrying `ENGINE=InnoDB` is sound, and PostgreSQL renders no
-table engine at all. `--no-skipped` adds the second question.
+table engine at all. With `--no-skipped`, validation also fails when the
+target skips a routine written in a language it cannot run.
 
 ```bash
 ptah schema validate --schema-file schema.sql --dialect postgres --no-skipped

@@ -6,6 +6,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/oracleroutine"
+	"ptah.run/internal/renderdiag"
 )
 
 // Oracle hosts standalone functions and procedures, and the header it needs is
@@ -59,8 +60,9 @@ func (r *Renderer) renderCreateFunction(node *ast.CreateFunctionNode) error {
 		r.w.WriteLinef(
 			"-- ORACLE: CREATE FUNCTION %s declares language %s, which this target does not run; skipped.",
 			escapeIdentifier(node.Name), language)
-		r.w.WriteLinef(
-			"--   If this body is PL/SQL, declare language=\"plsql\" or no language.")
+		const remedy = `If this body is PL/SQL, declare language="plsql" or no language.`
+		r.w.WriteLinef("--   %s", remedy)
+		r.sink.Record(renderdiag.Omission{Kind: "CREATE FUNCTION", Name: node.Name, Reason: renderdiag.ReasonUnsupported, Commented: true, Remedy: remedy})
 		return nil
 	}
 	determinism, err := oracleroutine.DeterminismClause(node.Volatility)

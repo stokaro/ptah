@@ -60,12 +60,17 @@ func TestRefuseStatements_ProtectsExcludedObjectsFromSavedSchemaDrops(t *testing
 // refused, whichever way the statement spells the table.
 func TestRefuseStatements_ProtectsExcludedChildrenFromSavedTableDrops(t *testing.T) {
 	for _, test := range []struct {
-		name, dialect, connected, sql string
-		comparison                    identifier.Comparison
+		name, dialect, connected, sql, table string
+		comparison                           identifier.Comparison
 	}{
 		{name: "qualified", dialect: "mysql", sql: "DROP TABLE `app`.`u`"},
 		{name: "in the connection's schema", dialect: "mysql", connected: "app", sql: "DROP TABLE `u`"},
 		{name: "if exists", dialect: "postgres", sql: `DROP TABLE IF EXISTS "app"."u"`},
+		{name: "unicode", dialect: "postgres", sql: "DROP TABLE app.клиенты", table: "клиенты"},
+		{name: "leading digit", dialect: "mysql", sql: "DROP TABLE app.1orders", table: "1orders"},
+		{name: "keyword", dialect: "mysql", sql: "DROP TABLE app.after", table: "after"},
+		{name: "mixed", dialect: "mysql", sql: "DROP TABLE app.u, app.клиенты"},
+		{name: "plural", dialect: "mysql", connected: "app", sql: "DROP TABLES u"},
 		{name: "second of a list", dialect: "postgres", sql: `DROP TABLE app.v, app.u CASCADE`},
 		{name: "bracketed", dialect: "sqlserver", sql: "DROP TABLE [app].[u]"},
 		{name: "folded", dialect: "mysql", sql: "DROP TABLE APP.U", comparison: identifier.ComparisonASCIIInsensitive},
@@ -76,10 +81,15 @@ func TestRefuseStatements_ProtectsExcludedChildrenFromSavedTableDrops(t *testing
 				Dialect: test.dialect, Schema: test.connected, IdentifierSemantics: identifier.Semantics{TableNames: test.comparison},
 			}
 
-			err := schemaremoval.RefuseStatements([]string{test.sql}, protectedTable(), info)
+			db := protectedTable()
+			if test.table != "" {
+				db.Tables[0].Name = test.table
+				db.TableRemovalBlockers = map[string]catalog.SelectionBlocker{"app." + test.table: db.TableRemovalBlockers["app.u"]}
+			}
+			err := schemaremoval.RefuseStatements([]string{test.sql}, db, info)
 
 			c.Assert(err, qt.ErrorIs, schemaremoval.ErrRemovalBlocked)
-			c.Assert(err, qt.ErrorMatches, `cannot drop table "app.u": it would remove column app.u.c, which the selection excludes; .*`)
+			c.Assert(err, qt.ErrorMatches, `cannot drop table "app.[^"]+": it would remove column app.u.c, which the selection excludes; .*`)
 		})
 	}
 }
@@ -282,4 +292,11 @@ func TestReport_WritesNothingWithoutABlockedDrop(t *testing.T) {
 	schemaremoval.Report(nil, &difftypes.SchemaDiff{RemovalsBlocked: []difftypes.BlockedRemoval{{Kind: difftypes.BlockedTable, Name: "db.u"}}})
 
 	c.Assert(out.String(), qt.Equals, "")
+}
+
+func TestRefuseStatementsRejectsAnUnreadableTableList(t *testing.T) {
+	c := qt.New(t)
+	info := catalog.ServerInfo{Dialect: "mysql", Schema: "app"}
+	err := schemaremoval.RefuseStatements([]string{"DROP TABLE v, a.b.c"}, protectedTable(), info)
+	c.Assert(err, qt.ErrorIs, schemaremoval.ErrRemovalBlocked)
 }

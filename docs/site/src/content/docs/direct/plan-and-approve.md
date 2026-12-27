@@ -309,6 +309,10 @@ selector leaves out, and the owner of a routine. It also covers the default
 privileges of the role that runs the plan. A change to one of them makes the
 plan stale, and a change on any other view does not.
 
+If a selection protects a column or another part of a table, applying a saved
+plan checks every name in a `DROP TABLE` list. A protected table or an
+unreadable list stops the apply.
+
 `from_fingerprint` leaves out the storage Ptah keeps for itself. On a built-in
 engine that is the tables Ptah keeps its own records in (the native revision
 table and its log, migration tags, the schema apply log and the seed ledger)
