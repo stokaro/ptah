@@ -348,7 +348,6 @@ func (r *Reader) readServer(ctx context.Context, account sessionAccount) (*catal
 		server.Indexes = append(server.Indexes, part.Indexes...)
 		server.Constraints = append(server.Constraints, part.Constraints...)
 		server.Views = append(server.Views, part.Views...)
-		server.UnreadViews = append(server.UnreadViews, part.UnreadViews...)
 		server.Triggers = append(server.Triggers, part.Triggers...)
 		server.Functions = append(server.Functions, part.Functions...)
 		server.CurrentAccount = cmp.Or(server.CurrentAccount, part.CurrentAccount)
@@ -451,9 +450,6 @@ func inDatabase(part *catalog.Database, database string) {
 		if constraint.ForeignTable != nil {
 			constraint.ForeignSchema = cmp.Or(constraint.ForeignSchema, database)
 		}
-	}
-	for i := range part.UnreadViews {
-		part.UnreadViews[i].ReadSchema = database
 	}
 	for i := range part.Views {
 		part.Views[i].Schema = cmp.Or(part.Views[i].Schema, database)
@@ -566,7 +562,6 @@ func (r *Reader) readDatabase(
 		return nil, fmt.Errorf("failed to read views: %w", err)
 	}
 	schema.Views = localViewBodies(views.views, account.dialect(), current)
-	schema.UnreadViews = views.unread
 
 	triggers, err := r.readTriggers(ctx, dbName)
 	if err != nil {
@@ -605,7 +600,7 @@ func (r *Reader) readDatabase(
 	if err != nil {
 		return nil, err
 	}
-	schema.UnmodeledObjects = slices.Concat(versioned, events)
+	schema.UnmodeledObjects = slices.Concat(versioned, events, views.unnamed)
 	partitioned, err := r.readPartitions(ctx, account.dialect(), dbName, current, schema)
 	if err != nil {
 		return nil, err
@@ -1216,8 +1211,9 @@ func enhanceTablesWithPrimaryKeys(tables []catalog.Table, constraints []catalog.
 
 // viewRead is what [Reader.readViews] finds.
 type viewRead struct {
-	views  []catalog.View
-	unread []catalog.UnreadView
+	views []catalog.View
+	// unnamed notes each view whose column names the read cannot write.
+	unnamed []catalog.UnmodeledObject
 	// currentAccount is the account the connection runs as, CURRENT_USER(),
 	// which the same query reports beside each view's DEFINER, as
 	// [Reader.readFunctions] does beside each routine's. It is empty when the
@@ -1261,10 +1257,10 @@ func (r *Reader) readViews(ctx context.Context, dbName, dialect string, columns 
 		for i, column := range output {
 			names[i] = column.Name
 		}
-		view.Body, err = viewcolumns.WithCatalogNames(view.Body, dialect, names)
-		if err != nil {
-			read.unread = append(read.unread, catalog.UnreadView{Schema: dbName, Name: view.Name, Reason: err.Error()})
-			continue
+		if named, err := viewcolumns.WithCatalogNames(view.Body, dialect, names); err != nil {
+			read.unnamed = append(read.unnamed, viewcolumns.Unnamed("", view.Name, err))
+		} else {
+			view.Body = named
 		}
 		read.views = append(read.views, view)
 	}

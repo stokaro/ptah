@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlrunner"
 	"ptah.run/internal/viewcheck"
+	"ptah.run/internal/viewcolumns"
 )
 
 const schemaPredicatePlaceholder = "/* ptah:schema-predicate */"
@@ -1067,10 +1068,7 @@ func (r *Reader) readViews(ctx context.Context) (viewRead, error) {
 			view.CheckOption = "CASCADED"
 		}
 		if view.Body, err = namedViewBody(view.Body, body); err != nil {
-			read.unnamed = append(read.unnamed, catalog.UnmodeledObject{
-				Kind: "view column list", Schema: view.Schema, Name: view.Name,
-				Reason: fmt.Sprintf(unnamedViewReason, err),
-			})
+			read.unnamed = append(read.unnamed, viewcolumns.Unnamed(view.Schema, view.Name, err))
 		}
 		read.views = append(read.views, view)
 	}
@@ -1080,11 +1078,10 @@ func (r *Reader) readViews(ctx context.Context) (viewRead, error) {
 	return read, nil
 }
 
-// The reasons the read holds no names of a view's columns, and those it holds no
-// definition of a view: it is created WITH ENCRYPTION, which no connection
-// reads, or the connection lacks VIEW DEFINITION on it.
+// The reasons the read holds no definition of a view: it is created WITH
+// ENCRYPTION, which no connection reads, or the connection lacks VIEW
+// DEFINITION on it.
 const (
-	unnamedViewReason   = "Ptah cannot write the names of its column list into its query (%v), so SQL written from this read gives its columns other names"
 	encryptedViewReason = "it is created WITH ENCRYPTION, and the server answers no definition of it"
 	hiddenViewReason    = "the connection lacks VIEW DEFINITION on it, so the server answers no definition of it; grant VIEW DEFINITION on it to read it"
 )
