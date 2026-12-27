@@ -105,6 +105,6 @@ func TestWriterExecuteSQL_HidesACredentialInAFailure_FailurePath(t *testing.T) {
 	c.Assert(err.Error(), qt.Equals, "clickhouse: SQL execution failed: Unknown identifier nosuch in "+shown+", key [HIDDEN]\nSQL: "+shown)
 	c.Assert(dburldisplay.RedactRecordedText(ctx, "the plan stopped at "+statement), qt.Equals, "the plan stopped at "+shown)
 	var redactor serverdiag.Redactor
-	c.Assert(errors.As(err, &redactor), qt.IsTrue)
+	c.Assert(err, qt.ErrorAs, &redactor)
 	c.Assert(redactor.RedactServerText("the key S3cretKey"), qt.Equals, "the key [HIDDEN]")
 }

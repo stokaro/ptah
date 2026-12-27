@@ -1481,7 +1481,9 @@ Ptah reads a table on every engine by the clause the server prints for it:
 `Redis`, `URL`, `S3` and the rest. A schema that declares one settles after its
 first apply. The comparison takes the arguments as the server stores them:
 `Distributed(default, currentDatabase(), t)` is
-`Distributed('default', 'app', 't')` in the database `app`.
+`Distributed('default', 'app', 't')` in the database `app`. A read writes
+`currentDatabase()` for the database it reads, so two databases of one schema
+compare as equal, and an export fits a database of another name.
 
 What a plan changes depends on the engine, measured on 24.10 and 26.12:
 

@@ -52,6 +52,15 @@ func TestClickHouseTablesOfOtherEnginesE2E(t *testing.T) {
 			c.Assert(exported.Stdout+exported.Stderr, qt.Not(qt.Contains), "S3cret")
 			c.Assert(apply(exported.Stdout), qt.Equals, synced)
 
+			// Another database made from the same file holds its own name where
+			// this one holds its own, and the two are one schema.
+			other := createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			second := runPtahIn(c, "schema", "apply", "--db-url", other, "--schema-file", writtenSchema(c, exported.Stdout), "--auto-approve")
+			c.Assert(second.ExitCode, qt.Equals, 0, historyComment(second))
+			compared := runPtahIn(c, "schema", "diff", "--from", url, "--to", other)
+			c.Assert(compared.ExitCode, qt.Equals, 0, historyComment(compared))
+			c.Assert(compared.Stdout, qt.Equals, "Schemas are synced, no changes to be made.\n")
+
 			wider := strings.NewReplacer("dist (", "dist (z Int32 DEFAULT 5, ", "buf (", "buf (z Int32, ",
 				"merged (", "merged (z Int32, ", "sink (", "sink (z Int32, ").Replace(otherEngineTables)
 			c.Assert(apply(wider), qt.Not(qt.Equals), synced)

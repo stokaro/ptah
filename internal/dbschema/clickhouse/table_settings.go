@@ -44,11 +44,15 @@ type tableName struct {
 // each column to its type, and server reads the server's merge_tree default,
 // which only such a table needs.
 //
+// An engine that names the table's own database reads with currentDatabase() in
+// its place ([chengine.WithoutDatabase]), as a view's query reads without it.
+//
 // A table of a Replicated engine also records the server's replica defaults
 // ([chschema.ReplicaDefaults]), which a declaration of the bare engine takes.
 func observedTableSettings(name tableName, engineFull, sortingKey, primaryKey, partitionKey, samplingKey string, types map[string]string, server serverDefaults) (schemaext.Facets, error) {
 	// 24.10 prints a password that 26.12 hides, as in Redis('h:1', 0, 'pw').
 	clauses := chengine.Stored(chsecret.Hide(engineFull))
+	clauses.Engine = chengine.WithoutDatabase(clauses.Engine, name.database)
 	settings := clauses.Settings
 	if chresolve.IsMergeTree(clauses.Engine) && chkey.DependsOnServerNullableKey(settings, sortingKey, types) {
 		on, err := server.nullableKey()

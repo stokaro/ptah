@@ -8,7 +8,6 @@ import (
 	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
-	"ptah.run/internal/chengine"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 )
@@ -99,22 +98,6 @@ func storedArguments(engine string) []string {
 		result = append(result, argument...)
 	}
 	return append(result, ")")
-}
-
-// WithDatabase is engine, a declared engine outside the MergeTree family, with
-// the name of database where it calls currentDatabase(): the server evaluates
-// the call when it creates the table and stores the name.
-func WithDatabase(engine, database string) string {
-	if database == "" || chresolve.IsMergeTree(engine) || !strings.Contains(engine, "currentDatabase") {
-		return engine
-	}
-	tokens := chengine.Tokens(engine)
-	for i := len(tokens) - 3; i >= 0; i-- {
-		if tokens[i].Value == "currentDatabase" && tokens[i+1].Value == "(" && tokens[i+2].Value == ")" {
-			engine = engine[:tokens[i].Start] + chcolumn.StringLiteral(database) + engine[tokens[i+2].End:]
-		}
-	}
-	return engine
 }
 
 // DeclaredEngine is the engine a declaration of current's table writes: the

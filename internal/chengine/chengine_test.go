@@ -485,3 +485,32 @@ func TestEngineFacts(t *testing.T) {
 		})
 	}
 }
+
+// TestEngineDatabase pins the database an engine names: read, the name of the
+// table's own database is the call, and compared, the call is the name. Any
+// other text stays.
+func TestEngineDatabase(t *testing.T) {
+	tests := []struct{ name, stored, read, named string }{
+		{name: "Distributed", stored: "Distributed('c', 'app', 't', rand())", read: "Distributed('c', currentDatabase(), 't', rand())", named: "Distributed('c', 'app', 't', rand())"},
+		{name: "Buffer", stored: "Buffer('app', 't', 16, 10)", read: "Buffer(currentDatabase(), 't', 16, 10)", named: "Buffer('app', 't', 16, 10)"},
+		{name: "Merge", stored: "Merge('app', '^t')", read: "Merge(currentDatabase(), '^t')", named: "Merge('app', '^t')"},
+		{name: "a cluster of that name", stored: "Distributed('app', 'other', 'app')", read: "Distributed('app', 'other', 'app')", named: "Distributed('app', 'other', 'app')"},
+		{name: "a pattern", stored: "Merge(REGEXP('app'), 't')", read: "Merge(REGEXP('app'), 't')", named: "Merge(REGEXP('app'), 't')"},
+		{name: "the address of another server", stored: "MySQL('h', 'app', 't', 'u', 'p')", read: "MySQL('h', 'app', 't', 'u', 'p')", named: "MySQL('h', 'app', 't', 'u', 'p')"},
+		{name: "a string that holds the call", stored: "Merge('other', 'currentDatabase()')", read: "Merge('other', 'currentDatabase()')", named: "Merge('other', 'currentDatabase()')"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(chengine.WithoutDatabase(test.stored, "app"), qt.Equals, test.read)
+			c.Assert(chengine.WithDatabase(test.read, "app"), qt.Equals, test.named)
+			c.Assert(chengine.WithoutDatabase(test.stored, ""), qt.Equals, test.stored)
+			c.Assert(chengine.WithDatabase(test.read, ""), qt.Equals, test.read)
+		})
+	}
+	t.Run("a name that needs an escape", func(t *testing.T) {
+		c := qt.New(t)
+		c.Assert(chengine.WithDatabase("Merge(currentDatabase ( ), 't')", `a'b\c`), qt.Equals, `Merge('a''b\\c', 't')`)
+		c.Assert(chengine.WithoutDatabase(`Merge('a\'b\\c', 't')`, `a'b\c`), qt.Equals, "Merge(currentDatabase(), 't')")
+	})
+}

@@ -18,6 +18,7 @@ import (
 	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/internal/chsql"
+	"ptah.run/internal/chengine"
 	"ptah.run/internal/chkey"
 	"ptah.run/internal/schemaprep"
 )
@@ -85,14 +86,21 @@ func untypedKey(declaration schemacapture.TableDeclaration) (orderBy, primaryKey
 	return orderBy, primaryKey, settings
 }
 
-// engineOnServer is a declared engine as the server stores it for a table it
-// holds: with the name of database in place of currentDatabase(). A new table
-// keeps the call, so the plan that creates it names no database.
-func engineOnServer(engine string, held schemaext.Knowledge, database string) string {
-	if held.State == schemaext.Absent {
+// engineOnServer is a declared engine outside the MergeTree family in the words
+// of held, the storage of the table, where the two differ only in how they name
+// database: a declaration may name the database the table is in, and the read
+// writes currentDatabase() for it. held is nil for a new table and for one that
+// was not read, and the engine then stays as declared.
+func engineOnServer(engine string, held *chschema.ObservedTable, database string) string {
+	if held == nil || chresolve.IsMergeTree(engine) {
 		return engine
 	}
-	return chsql.WithDatabase(engine, database)
+	named := *held
+	named.Engine = chengine.WithDatabase(held.Engine, database)
+	if chsql.SameEngine(&named, chengine.WithDatabase(engine, database)) {
+		return held.Engine
+	}
+	return engine
 }
 
 func prepareTable(table *schemapreparation.Table, database string) error {
@@ -125,7 +133,7 @@ func prepareTable(table *schemapreparation.Table, database string) error {
 		if err != nil {
 			return err
 		}
-		resolved.Prepared.Engine.Value = engineOnServer(resolved.Prepared.Engine.Value, table.CurrentKnowledge, database)
+		resolved.Prepared.Engine.Value = engineOnServer(resolved.Prepared.Engine.Value, observed, database)
 		facets, err := schemaext.NewFacets(&resolved.Prepared)
 		if err != nil {
 			return err

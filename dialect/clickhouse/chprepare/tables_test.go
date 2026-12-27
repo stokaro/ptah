@@ -92,17 +92,20 @@ func TestPrepareTables_RefusesDuplicateRepresentations(t *testing.T) {
 	c.Assert(result, qt.DeepEquals, schemapreparation.Result{})
 }
 
-// TestPrepareTables_ResolvesTheDatabaseOfAnEngine pins the engine of a table the
-// server holds with the name of the connection's database, and the one of a new
-// table with the call, so a plan that creates it names no database.
-func TestPrepareTables_ResolvesTheDatabaseOfAnEngine(t *testing.T) {
+// TestPrepareTables_ReadsAnEngineInTheWordsOfTheTable pins the engine of a table
+// the server holds in the text of the read where the declaration names the same
+// database in another way, and as declared for another engine and for a new
+// table, so a plan that creates one names no database.
+func TestPrepareTables_ReadsAnEngineInTheWordsOfTheTable(t *testing.T) {
 	tests := []struct {
-		name      string
-		knowledge schemaext.KnowledgeState
-		want      string
+		name, declared, held string
+		knowledge            schemaext.KnowledgeState
+		want                 string
 	}{
-		{name: "a held table", knowledge: schemaext.Complete, want: "Merge('app', '^t')"},
-		{name: "a new table", knowledge: schemaext.Absent, want: "Merge(currentDatabase(), '^t')"},
+		{name: "the name of the database", declared: "Merge('app', '^t')", held: "Merge(currentDatabase(), '^t')", knowledge: schemaext.Complete, want: "Merge(currentDatabase(), '^t')"},
+		{name: "the call", declared: "Merge(currentDatabase(), '^t')", held: "Merge('app', '^t')", knowledge: schemaext.Complete, want: "Merge('app', '^t')"},
+		{name: "another database", declared: "Merge('other', '^t')", held: "Merge(currentDatabase(), '^t')", knowledge: schemaext.Complete, want: "Merge('other', '^t')"},
+		{name: "a new table", declared: "Merge(currentDatabase(), '^t')", held: "Merge('app', '^t')", knowledge: schemaext.Absent, want: "Merge(currentDatabase(), '^t')"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -113,8 +116,9 @@ func TestPrepareTables_ResolvesTheDatabaseOfAnEngine(t *testing.T) {
 			request.Identifiers = semantics
 			request.Tables[0].CurrentKnowledge.State = test.knowledge
 			request.Tables[0].Desired.Table.Facets = must.Must(schemaext.NewFacets(&chschema.DesiredTable{
-				Engine: chschema.Setting{State: chschema.Explicit, Value: "Merge(currentDatabase(), '^t')"},
+				Engine: chschema.Setting{State: chschema.Explicit, Value: test.declared},
 			}))
+			request.Tables[0].Current.Table.Facets = must.Must(schemaext.NewFacets(&chschema.ObservedTable{Engine: test.held}))
 
 			result, err := (chprepare.Service{}).PrepareTables(t.Context(), request)
 

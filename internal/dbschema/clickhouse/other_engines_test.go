@@ -60,7 +60,7 @@ func TestReaderReadSchema_ReadsATableOfEveryEngine(t *testing.T) {
 		keys    []bool
 		kept    string
 	}{
-		{storage: chschema.ObservedTable{Engine: "Distributed('default', 'analytics', 'l')", Settings: "fsync_after_insert = 1"}, keys: []bool{false, false}, kept: "Distributed"},
+		{storage: chschema.ObservedTable{Engine: "Distributed('default', currentDatabase(), 'l')", Settings: "fsync_after_insert = 1"}, keys: []bool{false, false}, kept: "Distributed"},
 		{storage: chschema.ObservedTable{Engine: "Redis('h:1', 0, '[HIDDEN]')", PrimaryKey: "id"}, keys: []bool{true, false}, kept: "Redis"},
 		{storage: chschema.ObservedTable{Engine: "Log"}, keys: []bool{false, false}},
 		{storage: chschema.ObservedTable{Engine: "S3('http://h/x', 'CSV')", PartitionBy: "id"}, keys: []bool{false, false}, kept: "S3"},

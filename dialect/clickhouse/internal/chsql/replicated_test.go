@@ -162,20 +162,3 @@ func TestSameTable_SettingsTheServerDoesNotPrint(t *testing.T) {
 		})
 	}
 }
-
-// TestWithDatabase pins currentDatabase() of a declared engine as the name the
-// server stores for it.
-func TestWithDatabase(t *testing.T) {
-	tests := []struct{ name, engine, database, want string }{
-		{name: "a call", engine: "Distributed(c, currentDatabase(), t)", database: "a'b", want: "Distributed(c, 'a''b', t)"},
-		{name: "two calls", engine: "Merge(currentDatabase(), currentDatabase ( ))", database: "app", want: "Merge('app', 'app')"},
-		{name: "a string", engine: "Merge('currentDatabase()', 't')", database: "app", want: "Merge('currentDatabase()', 't')"},
-		{name: "no database", engine: "Merge(currentDatabase(), 't')", want: "Merge(currentDatabase(), 't')"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			c.Assert(chsql.WithDatabase(test.engine, test.database), qt.Equals, test.want)
-		})
-	}
-}
