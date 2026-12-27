@@ -516,6 +516,17 @@ func applySchema(
 	// Resolved before the project file is read, so a malformed declaration
 	// fails every apply and not only one whose desired state is a migration
 	// directory.
+	if opts.requireApproval && strings.TrimSpace(opts.planPath) == "" {
+		return "", fmt.Errorf("--%s requires --%s", applyRequireApprovalFlag, applyPlanFlag)
+	}
+	if !opts.requireApproval {
+		for _, name := range []string{approvalSignerFlag, approvalAllowedSignersFlag} {
+			if cmd.Flags().Changed(name) {
+				return "", fmt.Errorf("--%s requires --%s", name, applyRequireApprovalFlag)
+			}
+		}
+	}
+
 	devServerDisposable, err := devdocker.DisposableServerDeclared()
 	if err != nil {
 		return "", err

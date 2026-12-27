@@ -406,8 +406,8 @@ func indexName(index schemamodel.Index, position int) string {
 // Dialects normalizes and de-duplicates the dialects a run validates against,
 // preserving the order they were given in. A name no built-in dialect has is
 // kept as the target served resolves it to, which is how an engine an
-// executable provider serves is named; a name neither knows is left out.
-func Dialects(requested []string, served schemaext.TargetResolver) []string {
+// executable provider serves is named; an unknown name fails the entire request.
+func Dialects(requested []string, served schemaext.TargetResolver) ([]string, error) {
 	out := make([]string, 0, len(requested))
 	for _, dialect := range requested {
 		name := strings.TrimSpace(dialect)
@@ -417,12 +417,15 @@ func Dialects(requested []string, served schemaext.TargetResolver) []string {
 				normalized = selected.Name()
 			}
 		}
-		if normalized == "" || slices.Contains(out, normalized) {
+		if normalized == "" {
+			return nil, fmt.Errorf("invalid --dialect value %q: unknown target", dialect)
+		}
+		if slices.Contains(out, normalized) {
 			continue
 		}
 		out = append(out, normalized)
 	}
-	return out
+	return out, nil
 }
 
 // declaredOwner names the relation an index meant, for a diagnostic about an

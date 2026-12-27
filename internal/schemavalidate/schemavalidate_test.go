@@ -198,7 +198,7 @@ func TestCollect_ANilSchemaIsReportedRatherThanPanicking(t *testing.T) {
 func TestDialects_NormalizesAndDeduplicatesPreservingOrder(t *testing.T) {
 	c := qt.New(t)
 
-	got := schemavalidate.Dialects([]string{"postgres", " mysql ", "postgres", "", "mysql", "nosuch"}, must.Must(builtin.New()))
+	got := must.Must(schemavalidate.Dialects([]string{"postgres", " mysql ", "postgres", "mysql"}, must.Must(builtin.New())))
 
 	c.Assert(got, qt.DeepEquals, []string{"postgres", "mysql"})
 }
@@ -215,7 +215,7 @@ func (servedFixture) ResolveTarget(string) (schemaext.TargetSelection, error) {
 func TestDialects_KeepsATargetTheRuntimeServes(t *testing.T) {
 	c := qt.New(t)
 
-	got := schemavalidate.Dialects([]string{"fix", "postgres", "fixture"}, servedFixture{})
+	got := must.Must(schemavalidate.Dialects([]string{"fix", "postgres", "fixture"}, servedFixture{}))
 
 	c.Assert(got, qt.DeepEquals, []string{"fixture", "postgres"})
 }

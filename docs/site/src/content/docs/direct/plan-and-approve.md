@@ -793,7 +793,9 @@ Plan approved by reviewer@example.com
 ```
 
 `--auto-approve` answers the interactive confirmation prompt. It has no effect
-on the signature check, which `--require-approval` turns on.
+on the signature check. With `--require-approval` or `PTAH_REQUIRE_APPROVAL=true`,
+you must supply `--plan`. The `--signer` and `--allowed-signers` options require
+`--require-approval` even when you set them through the environment.
 
 :::caution
 `--plan` on its own executes an unapproved plan and exits `0` without
