@@ -121,7 +121,8 @@ func (a Attributes) Policy() (objectidentity.ID, mssqlschema.DesiredSecurityPoli
 }
 
 // ref is the policy's identity: the schema its name is qualified with, or its
-// table's.
+// table's. Where neither is written the identity says so, and a comparison
+// gives it the default schema of the connection, where the server creates it.
 func (a Attributes) ref() (objectidentity.ID, error) {
 	name, ok := tableref.Parse(a.Name)
 	if !ok {
@@ -130,9 +131,6 @@ func (a Attributes) ref() (objectidentity.ID, error) {
 	schema := name.Schema
 	if !name.Qualified {
 		schema = a.TableSchema
-	}
-	if schema == "" {
-		schema = DefaultSchema
 	}
 	ref := mssqlschema.SecurityPolicyRef(schema, name.Name)
 	if err := mssqlschema.ValidateSecurityPolicyRef(ref); err != nil {

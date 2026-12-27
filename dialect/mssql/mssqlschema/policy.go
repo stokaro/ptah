@@ -80,10 +80,10 @@ type DesiredSecurityPolicy struct {
 	StructName string `json:"struct_name,omitempty"`
 	// ResolveTableSchema reports that the declaration wrote no schema for the
 	// tables its predicates bind. Each predicate names its table in dbo, the
-	// schema a read reports for a database owner's table, and a comparison
-	// reads it there. The renderer reads the schema of that one table when
-	// the statement runs. A policy that binds several tables requires
-	// explicit schemas.
+	// default schema of a database owner, and a comparison reads it in the
+	// default schema of the connection ([DesiredSecurityPolicy.ResolvedIn]).
+	// The renderer reads the schema of that one table when the statement
+	// runs. A policy that binds several tables requires explicit schemas.
 	ResolveTableSchema bool `json:"resolve_table_schema,omitempty"`
 	// ResolveSchema reports that the declaration wrote no schema for the
 	// policy either, so a statement that names the policy names it in the
@@ -123,6 +123,52 @@ func (*DesiredSecurityPolicy) HoldsSchemaName() bool { return true }
 // HoldsSchemaName reports true, as for
 // [DesiredSecurityPolicy.HoldsSchemaName].
 func (*ObservedSecurityPolicy) HoldsSchemaName() bool { return true }
+
+// IdentifierNames returns the names of the tables the predicates bind and of the
+// functions they call, which a comparison pairs with the held ones under the
+// database's collation.
+func (v *DesiredSecurityPolicy) IdentifierNames() []string {
+	if v == nil {
+		return nil
+	}
+	return predicateNames(v.Predicates)
+}
+
+// IdentifierNames returns the names an observation holds, as for
+// [DesiredSecurityPolicy.IdentifierNames].
+func (v *ObservedSecurityPolicy) IdentifierNames() []string {
+	if v == nil {
+		return nil
+	}
+	return predicateNames(v.Predicates)
+}
+
+func predicateNames(predicates []Predicate) []string {
+	names := make([]string, 0, 4*len(predicates))
+	for _, predicate := range predicates {
+		names = append(names, predicate.Table.Schema, predicate.Table.Name, predicate.Function.Schema, predicate.Function.Name)
+	}
+	return names
+}
+
+// ResolvedIn returns the declaration as a connection whose default schema is
+// schema reads it: the table its predicates bind is in that schema where the
+// declaration wrote none ([DesiredSecurityPolicy.ResolveTableSchema]). A
+// declaration that wrote the schema, and an empty schema, return v itself.
+// Otherwise the result is a copy that still says the schema was not written,
+// so a statement made of it reads the schema when it runs.
+func (v *DesiredSecurityPolicy) ResolvedIn(schema string) *DesiredSecurityPolicy {
+	if v == nil || !v.ResolveTableSchema || schema == "" {
+		return v
+	}
+	resolved := v.Copy()
+	for _, predicates := range [][]Predicate{resolved.Predicates, resolved.Normalized} {
+		for i := range predicates {
+			predicates[i].Table.Schema = schema
+		}
+	}
+	return resolved
+}
 
 // Clone returns an independent declaration. A nil receiver remains typed nil.
 func (v *DesiredSecurityPolicy) Clone() schemaext.Value { return v.Copy() }

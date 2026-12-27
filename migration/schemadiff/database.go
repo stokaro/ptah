@@ -127,6 +127,7 @@ func resolveComparisonIdentifiers(
 	if err != nil {
 		return identifier.Semantics{}, err
 	}
+	names = appendFeatureObjectNames(names, info.Dialect, desired.FeatureObjects, database.FeatureObjects)
 	return resolver.ResolveIdentifierSemantics(ctx, names)
 }
 
@@ -1416,6 +1417,7 @@ func collectIdentifierNames(
 	names = append(names, identifiervalidation.HeldDerivedConstraintNames(database, dialect)...)
 	names = appendConstraintNamesPastHeldObjects(names, desired, database, dialect)
 	names = appendRoleNames(names, desired, database, dialect)
+	names = appendPrivilegeTargetNames(names, desired, database, dialect)
 	return appendSequenceReferenceNames(names, desired, database, dialect)
 }
 
@@ -1506,6 +1508,37 @@ func appendRoleNames(names []string, desired *schemamodel.Database, database *ca
 	return names
 }
 
+// appendPrivilegeTargetNames adds the names every declared GRANT, REVOKE and
+// DENY and every held privilege gives its target and columns, on a dialect
+// that leaves the comparison of names to its catalog
+// ([offlinenames.Unanswered]).
+//
+// A privilege statement spells its target on its own, and a held privilege may
+// be on an object the read does not list. Without these names a DENY on
+// dbo.ORDERS is planned on every run beside the one a case-insensitive
+// database holds on dbo.Orders, a grant on a schema is revoked and granted
+// again, and a REVOKE finds nothing to take away.
+func appendPrivilegeTargetNames(names []string, desired *schemamodel.Database, database *catalog.Database, dialect string) []string {
+	if !offlinenames.Unanswered(identifier.ForDialect(dialect)) {
+		return names
+	}
+	if desired != nil {
+		for _, grant := range slices.Concat(desired.Grants, desired.RevokedGrants, desired.DeniedGrants) {
+			for _, target := range nonEmpty(grant.OnTable, grant.OnSequence, grant.OnRoutine) {
+				names = appendQualifiedIdentifier(names, target)
+			}
+			names = append(names, nonEmpty(grant.OnSchema)...)
+			names = append(names, grant.Columns...)
+		}
+	}
+	if database != nil {
+		for _, grant := range database.Grants {
+			names = append(names, nonEmpty(grant.Schema, grant.ObjectName, grant.Column)...)
+		}
+	}
+	return names
+}
+
 // appendDeclaredObjectNames adds the names of the views, materialized views,
 // routines, sequences and triggers desired declares, as
 // [identifiervalidation.ObjectNames] lists them.
@@ -1550,11 +1583,6 @@ func appendHeldObjectNames(names []string, database *catalog.Database) []string 
 	}
 	for _, trigger := range database.Triggers {
 		named(trigger.Schema, trigger.Table, trigger.Name)
-	}
-	// A privilege may be on an object the read does not list, such as a table
-	// a selection left out, and one on a schema names it as its object.
-	for _, grant := range database.Grants {
-		named(grant.Schema, grant.ObjectName, grant.Column)
 	}
 	return names
 }
@@ -1643,17 +1671,15 @@ func appendGeneratedIdentifierNames(
 	for _, constraint := range desired.Constraints {
 		names = append(names, constraint.Name)
 	}
-	// A grant, a revoke and a deny name their target and columns as the
-	// declaration spells them, which need not be how the table and its fields
-	// are declared. Left out, such a name has no answer from the server and
-	// keeps its spelling: a column grant on NAME never matches the name column
-	// the catalog reports and every plan grants and revokes it again, and a
-	// revoke from dbo.ORDERS finds no privilege on dbo.Orders to take away.
-	for _, grant := range slices.Concat(desired.Grants, desired.RevokedGrants, desired.DeniedGrants) {
-		for _, target := range nonEmpty(grant.OnTable, grant.OnSequence, grant.OnRoutine) {
-			names = appendQualifiedIdentifier(names, target)
+	// A grant names its table and columns as the grant declaration spells
+	// them, which need not be how the table and its fields are declared. Left
+	// out, such a name has no answer from the server and keeps its spelling, so
+	// a column grant on NAME never matches the name column the catalog reports
+	// and every plan grants and revokes it again.
+	for _, grant := range desired.Grants {
+		if grant.OnTable != "" {
+			names = appendQualifiedIdentifier(names, grant.OnTable)
 		}
-		names = append(names, nonEmpty(grant.OnSchema)...)
 		names = append(names, grant.Columns...)
 	}
 	return names
@@ -1700,6 +1726,33 @@ func appendQualifiedIdentifier(names []string, value string) []string {
 		return append(names, ref.Name)
 	}
 	return append(names, ref.Schema, ref.Name)
+}
+
+// appendFeatureObjectNames adds the schema and the name of every feature object
+// that holds a name in its schema's object namespace, on a dialect that leaves
+// the comparison of names to its catalog ([offlinenames.Unanswered]). An object
+// pairs by its identity, so without the held spelling a security policy
+// declared as rls.Tenancy and held as rls.tenancy is dropped and created again.
+// A name the value of an object already gave is not asked about twice.
+func appendFeatureObjectNames(names []string, dialect string, sides ...schemaext.Objects) []string {
+	if !offlinenames.Unanswered(identifier.ForDialect(dialect)) {
+		return names
+	}
+	asked := make(map[string]bool, len(names))
+	for _, name := range names {
+		asked[name] = true
+	}
+	for _, side := range sides {
+		for _, ref := range schemaext.SchemaNames(side) {
+			for _, name := range nonEmpty(ref.Schema.Source, ref.Name.Source) {
+				if !asked[name] {
+					asked[name] = true
+					names = append(names, name)
+				}
+			}
+		}
+	}
+	return names
 }
 
 // appendObjectIdentifierNames includes the names feature objects carry, such
