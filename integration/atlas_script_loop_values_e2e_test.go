@@ -482,3 +482,28 @@ func TestCompatScriptLoopPurgesOnlySelectedDatesE2E(t *testing.T) {
 	c.Assert(conn.QueryRowContext(c.Context(), "SELECT group_concat(id) FROM ev").Scan(&kept), qt.IsNil)
 	c.Assert(kept, qt.Equals, "4,5,6")
 }
+
+func TestCompatScriptNumericGuardE2E(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		engine dbtarget.Engine
+		sql    string
+	}{
+		{"postgres", dbtarget.PostgreSQL, "SELECT 5::numeric"},
+		{"mysql", dbtarget.MySQL, "SELECT CAST(5 AS DECIMAL(5,2))"},
+		{"clickhouse", dbtarget.ClickHouse, "SELECT toUInt64(5)"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			script := filepath.Join(c.TempDir(), "guard.hcl")
+			body := `script "exec" "check" {
+ condition "positive" { sql = "` + tt.sql + `" }
+ output { message = "guard passed" }
+}`
+			c.Assert(os.WriteFile(script, []byte(body), 0o600), qt.IsNil)
+			out, err := runCompatVerb("script", "exec", "--url", dbtarget.URL(c, tt.engine), "--file", script)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(out, qt.Contains, "guard passed")
+		})
+	}
+}

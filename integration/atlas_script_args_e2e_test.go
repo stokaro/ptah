@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -128,4 +129,16 @@ func TestCompatScriptLoopRefusesTheBareCursorInABodyE2E(t *testing.T) {
 	c.Assert(out, qt.Contains, "args element cursor.id names the cursor the way only the iterator's next query does: "+
 		"inside do it is iterator.keyset.cursor.id, the last row of the page")
 	c.Assert(itemPrices(c, path), qt.DeepEquals, []int64{0, 0})
+}
+
+func TestCompatScriptLoopGuardRunsOnceE2E(t *testing.T) {
+	c := qt.New(t)
+	path := scriptArgsDatabase(c)
+	script := filepath.Join(c.TempDir(), "script.hcl")
+	body := strings.Replace(scriptArgsLoop, "iterator", `condition "empty" { sql = "SELECT SUM(price) = 0 FROM items" }
+ iterator`, 1)
+	c.Assert(os.WriteFile(script, []byte(body), 0o600), qt.IsNil)
+	out, err := runCompatVerb("script", "loop", "--url", atlasurl.SQLiteURLFromPath(path), "--file", script)
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Assert(itemPrices(c, path), qt.DeepEquals, []int64{100, 100})
 }

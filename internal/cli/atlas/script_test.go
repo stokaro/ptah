@@ -197,3 +197,25 @@ script "exec" "guarded" {
 	c.Assert(code, qt.Equals, 0)
 	c.Assert(stderr, qt.Contains, "Nothing to do.")
 }
+
+func TestAtlasScript_BatchConditionAfterCommit_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	dbURL, file := scriptFixture(c, `script "loop" "partial" {
+ iterator "keyset" {
+  cursor { id = int }
+  init { sql="SELECT 1 AS id" }
+  next { sql="SELECT 2 AS id" }
+ }
+ do {
+  condition "first" {
+   sql="SELECT ? = 1"
+   args=[iterator.keyset.cursor.id]
+  }
+  exec { sql="CREATE TABLE committed(id integer)" }
+ }
+}`)
+	_, stderr, code := runScript(c, "script", "loop", "--quiet", "--url", dbURL, "--file", file)
+	c.Assert(code, qt.Equals, 1)
+	c.Assert(stderr, qt.Contains, "batch 2")
+	c.Assert(stderr, qt.Not(qt.Contains), "Nothing to do.")
+}

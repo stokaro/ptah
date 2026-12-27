@@ -58,6 +58,12 @@ func RunLoop(ctx context.Context, db Transactor, script Script, opts RunOptions)
 	reportf(opts.Report, "Executing script %q (%s:%d):\n",
 		script.Name, script.Range.Filename, script.Range.Start.Line)
 
+	if len(script.Guards) != 0 {
+		if err := checkGuards(ctx, db, script.Guards, opts); err != nil {
+			return LoopOutcome{}, err
+		}
+	}
+
 	maxBatches := opts.MaxBatches
 	if maxBatches <= 0 {
 		maxBatches = DefaultMaxBatches
@@ -327,3 +333,18 @@ func runBatch(
 
 // assertTransactor keeps the interface a *sql.DB satisfies from drifting.
 var _ Transactor = (*sql.DB)(nil)
+
+// checkGuards closes its transaction before the iterator requests a connection.
+func checkGuards(ctx context.Context, db Transactor, guards []Step, opts RunOptions) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("open guard transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, guard := range guards {
+		if err := runCondition(ctx, tx, guard, opts, constantContext()); err != nil {
+			return err
+		}
+	}
+	return tx.Rollback()
+}
