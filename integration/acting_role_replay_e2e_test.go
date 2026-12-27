@@ -100,6 +100,24 @@ func TestGeneratedRoleChangeReplaysE2E(t *testing.T) {
 	c.Assert(target.copiedTitles(c), qt.DeepEquals, []string{"open"})
 }
 
+// TestMigrationsDownReturnsAViewToAnOwnerItDoesNotInheritE2E removes a view and
+// a materialized view filled from it, and rolls back as a member of the view's
+// owner that does not hold the owner's rights. The materialized view needs the
+// privilege of that role on the view, so the rollback grants it first. The
+// rows, the owners and the access lists are as they were.
+func TestMigrationsDownReturnsAViewToAnOwnerItDoesNotInheritE2E(t *testing.T) {
+	c := qt.New(t)
+	target, address := actingTarget(c, "")
+	before := target.state(c)
+	target.url = address
+
+	down := target.upAndDown(c, target.names.Replace(heldStateSchema("10")+securedPolicy))
+
+	c.Assert(down, qt.Contains, target.names.Replace(`-- The view public.titles belonged to role "{low}". The role that runs this statement needs the right to SET ROLE to "{low}"`))
+	c.Assert(target.state(c), qt.DeepEquals, before)
+	c.Assert(target.copiedTitles(c), qt.DeepEquals, []string{"open"})
+}
+
 // TestMigrationsDownRefusesAnOwnerItMayNotGiveBackE2E removes a view of another
 // role, which the owner of the schema may do, and rolls back as a role that may
 // not give the view back. The rollback is refused before its first statement,

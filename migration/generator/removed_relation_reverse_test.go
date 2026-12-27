@@ -115,8 +115,10 @@ func TestPlanBidirectionalSchemaDiff_GrantsBackWhatARemovedRelationHeld(t *testi
 // access default privileges give a new view. A selector left the index out of
 // the comparison, so only the read knows of it. The view goes back to its owner
 // before the rollback creates the materialized view, which could read it with
-// the rights of whoever owns it by then. The grant is a step of its own, so it
-// runs as the owner where the role that rolls back does not hold its rights.
+// the rights of whoever owns it by then. The grants are a step of their own, so
+// they run as the owner where the role that rolls back does not hold its rights,
+// and the one to that role comes before the materialized view, which the role
+// could not fill without it.
 func TestPlanBidirectionalSchemaDiff_ReturnsARemovedViewWhole(t *testing.T) {
 	c := qt.New(t)
 	tables, fields, table := matViewOrderTable()
@@ -129,6 +131,7 @@ func TestPlanBidirectionalSchemaDiff_ReturnsARemovedViewWhole(t *testing.T) {
 			{Kind: "materialized view", Schema: "public", Name: "mv", Owner: "migrator"},
 		},
 		Grants: []catalog.Grant{
+			{Role: "migrator", Privilege: "SELECT", ObjectType: "TABLE", Schema: "public", ObjectName: "v", GrantedBy: "app"},
 			{Role: "reader", Privilege: "SELECT", ObjectType: "TABLE", Schema: "public", ObjectName: "v", GrantedBy: "app"},
 		},
 		ConnectedRole: "migrator",
@@ -153,6 +156,9 @@ func TestPlanBidirectionalSchemaDiff_ReturnsARemovedViewWhole(t *testing.T) {
 		"CREATE RULE keep AS ON DELETE TO public.v DO INSTEAD NOTHING",
 		`REVOKE SELECT ON TABLE "public"."v" FROM "ro"`,
 		givenBack("view public.v", "app", `ALTER VIEW "public"."v" OWNER TO "app"`),
+		`SET ROLE "app"`,
+		`GRANT SELECT ON TABLE "public"."v" TO "migrator"`,
+		"RESET ROLE",
 		"CREATE MATERIALIZED VIEW \"public\".\"mv\" AS\nSELECT id FROM t",
 		"CREATE INDEX mv_id ON public.mv USING btree (id)",
 		`REVOKE SELECT ON TABLE "public"."mv" FROM "ro"`,

@@ -187,11 +187,13 @@ func asOwner(diff *difftypes.SchemaDiff, owner string, nodes []ast.Node) []ast.N
 // the plan has given away before it as [asOwner] writes it. A step that adds a
 // grant, an index or a trigger runs after the one that creates the object. The
 // change of owner cannot wait for it: an object created in between can read
-// this one.
+// this one. That object also needs the grants the step gives the applying role,
+// so they come first; see [ownGrantsBehindOwner].
 func laterStepsAsOwner(diff *difftypes.SchemaDiff, nodes []ast.Node, semantics identifier.Semantics) []ast.Node {
 	if len(diff.RolesNotInherited) == 0 {
 		return nodes
 	}
+	nodes = ownGrantsBehindOwner(diff, nodes, semantics)
 	var given []*ast.AlterOwnerNode
 	var result []ast.Node
 	acting := false
@@ -211,6 +213,39 @@ func laterStepsAsOwner(diff *difftypes.SchemaDiff, nodes []ast.Node, semantics i
 		result = append(result, written...)
 	}
 	return joinRoles(result)
+}
+
+// ownGrantsBehindOwner is nodes with each grant to the applying role on an
+// object the plan has given away moved up to the change of owner, for an owner
+// whose rights the role does not hold. Once the object belongs to such an
+// owner, the grant is all the role has on it, and the next object the plan
+// creates can read it: the rollback of a removed view and of a materialized
+// view on it creates both, and grants the privileges the first one held in a
+// step after them.
+//
+// A grant stays where a revoke of the role on the object stands between the
+// two.
+func ownGrantsBehindOwner(diff *difftypes.SchemaDiff, nodes []ast.Node, semantics identifier.Semantics) []ast.Node {
+	for at := 0; at < len(nodes); at++ {
+		owner, ok := nodes[at].(*ast.AlterOwnerNode)
+		if !ok || !slices.Contains(diff.RolesNotInherited, owner.Owner) {
+			continue
+		}
+		var behind, rest []ast.Node
+		revoked := false
+		for _, node := range nodes[at+1:] {
+			revoke, isRevoke := node.(*ast.RevokePrivilegeNode)
+			revoked = revoked || isRevoke && revoke.Role == diff.ConnectedRole && changesObject(node, owner, semantics)
+			grant, isGrant := node.(*ast.GrantPrivilegeNode)
+			if isGrant && !revoked && grant.Role == diff.ConnectedRole && changesObject(node, owner, semantics) {
+				behind = append(behind, node)
+				continue
+			}
+			rest = append(rest, node)
+		}
+		nodes = slices.Concat(nodes[:at+1], behind, rest)
+	}
+	return nodes
 }
 
 // joinRoles takes out each RESET ROLE with the SET ROLE after it, where the
