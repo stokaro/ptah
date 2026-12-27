@@ -8,6 +8,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/config"
+	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/capability"
@@ -252,7 +253,7 @@ func functionsWithDialect(
 		if _, ok := matchedDatabaseFunctions[routineKeyWithKind(fn.Kind, fn.QualifiedName())]; ok {
 			continue
 		}
-		if !cov.PlansRemovalIn(fn.Schema) {
+		if !cov.PlansRemoval(coverage.Routine, fn.Schema, fn.QualifiedName(), fn.Name) {
 			continue
 		}
 		if strings.EqualFold(strings.TrimSpace(fn.Kind), "procedure") {
@@ -327,7 +328,7 @@ func FunctionsWithSemantics(
 	for identity, recorded := range databaseFunctions {
 		_, _, removed := pairRoutineOverloads(generatedFunctions[identity], recorded)
 		for _, routine := range removed {
-			if !cov.PlansRemovalIn(routine.Schema) {
+			if !cov.PlansRemoval(coverage.Routine, routine.Schema, routine.QualifiedName(), routine.Name) {
 				continue
 			}
 			// The kind travels with the removal because it cannot be recovered

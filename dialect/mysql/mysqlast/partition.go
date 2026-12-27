@@ -154,9 +154,10 @@ func (v *AlterPartitioning) SQL() string {
 //     last one are added with ADD PARTITION, partitions removed are dropped
 //     with DROP PARTITION, and a span that changes otherwise is reorganized
 //     into the declared partitions with REORGANIZE PARTITION.
-//   - LIST partitions are compared by name. Removed ones are dropped first;
-//     then partitions whose values change are reorganized together with the
-//     added ones, or the added ones are added where none changes.
+//   - LIST partitions that change or whose values move are reorganized.
+//     A removed partition is dropped only when none of its values are
+//     declared. Partial coverage is handled by repartitioning, which refuses
+//     a table with rows that the new partitioning cannot hold.
 func PartitionChanges(before, after *mysqlschema.Partitioning) []*AlterPartitioning {
 	switch {
 	case before == nil && after == nil:
@@ -216,36 +217,54 @@ func listChanges(before, after mysqlschema.Partitioning) []*AlterPartitioning {
 	for _, partition := range before.Partitions {
 		held[strings.ToLower(partition.Name)] = partition
 	}
-	declared := make(map[string]bool, len(after.Partitions))
-	var changed, written []mysqlschema.PartitionDefinition
-	var added []mysqlschema.PartitionDefinition
+	declared := make(map[string]mysqlschema.PartitionDefinition, len(after.Partitions))
+	declaredValues := make(map[string]bool)
+	var written []mysqlschema.PartitionDefinition
 	for _, partition := range after.Partitions {
-		declared[strings.ToLower(partition.Name)] = true
+		declared[strings.ToLower(partition.Name)] = partition
+		for _, value := range mysqlpartition.ComparableListValues(after, partition.Values) {
+			declaredValues[value] = true
+		}
 		current, found := held[strings.ToLower(partition.Name)]
-		switch {
-		case !found:
-			added = append(added, partition)
-		case !sameDefinition(after, current, partition):
-			changed = append(changed, current)
+		if !found || !sameDefinition(after, current, partition) {
 			written = append(written, partition)
 		}
 	}
-	var dropped []string
+	var moved, dropped []string
 	for _, partition := range before.Partitions {
-		if !declared[strings.ToLower(partition.Name)] {
+		target, stays := declared[strings.ToLower(partition.Name)]
+		if stays && sameDefinition(after, partition, target) {
+			continue
+		}
+		values := mysqlpartition.ComparableListValues(before, partition.Values)
+		retained := 0
+		for _, value := range values {
+			if declaredValues[value] {
+				retained++
+			}
+		}
+		switch {
+		case !stays && retained == 0:
 			dropped = append(dropped, partition.Name)
+		case retained != len(values):
+			return []*AlterPartitioning{repartition(after)}
+		default:
+			moved = append(moved, partition.Name)
 		}
 	}
 	var result []*AlterPartitioning
+	switch {
+	case len(moved) > 0:
+		result = append(result, &AlterPartitioning{Action: ReorganizePartition, Partitioning: new(after.Copy()),
+			Names: moved, Partitions: written})
+	case len(written) > 0:
+		result = append(result, &AlterPartitioning{Action: AddPartition, Partitioning: new(after.Copy()), Partitions: written})
+	}
+	// Install the new bounds before dropping legacy values. If the server
+	// treats two differently written values as equal (such as under a column
+	// collation), the overlap must fail before any partition is dropped.
 	if len(dropped) > 0 {
 		result = append(result, &AlterPartitioning{Action: DropPartition, Names: dropped})
-	}
-	switch {
-	case len(changed) > 0:
-		result = append(result, &AlterPartitioning{Action: ReorganizePartition, Partitioning: new(after.Copy()),
-			Names: names(changed), Partitions: append(written, added...)})
-	case len(added) > 0:
-		result = append(result, &AlterPartitioning{Action: AddPartition, Partitioning: new(after.Copy()), Partitions: added})
 	}
 	return result
 }

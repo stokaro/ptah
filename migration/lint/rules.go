@@ -291,6 +291,10 @@ func tableDroppedRule() Rule {
 					}
 					continue
 				}
+				if change, checked := file.rebuildChanges[i]; checked {
+					findings = append(findings, rebuildDropFindings(file.Path, stmt, change)...)
+					continue
+				}
 				if tables, loses := lostTables(file, i); loses {
 					findings = append(findings, tableDroppedFindings(file.Path, stmt, tables)...)
 				}
@@ -298,6 +302,19 @@ func tableDroppedRule() Rule {
 			return append(findings, tableRenamedFindings(file)...)
 		},
 	}
+}
+
+func rebuildDropFindings(path string, stmt *Statement, change lintkit.RebuildChange) []Finding {
+	tables, _ := lintkit.DroppedTables(stmt.Words, stmt.sourceWords)
+	findings := tableDroppedFindings(path, stmt, tables)
+	for i, table := range tables {
+		message := fmt.Sprintf("rebuilding table %s drops data from columns %s", table.Name, strings.Join(change.LostColumns, ", "))
+		if change.UnknownColumns {
+			message = fmt.Sprintf("cannot verify that rebuilding table %s preserves every column", table.Name)
+		}
+		findings[i].Message = message + "; " + tableDroppedAdvice
+	}
+	return findings
 }
 
 // exchangedTables reads ClickHouse's EXCHANGE TABLES a AND b, which swaps the
@@ -1941,12 +1958,12 @@ func notNullRebuildCopies(file *File) []rebuildCopy {
 	}
 	var copies []rebuildCopy
 	if file.compatibility == CompatibilityProfileAtlas {
-		for _, replacement := range lintkit.AtlasReplacements(file.contract, file.baseline) {
+		for _, replacement := range lintkit.AtlasReplacements(file.dialect, file.sessionStart, file.contract, file.baseline) {
 			copies = append(copies, rebuildCopy{create: replacement.Create, drop: replacement.Drop})
 		}
 		return copies
 	}
-	for drop, change := range lintkit.RebuildChanges(file.contract, baselineColumns(file)) {
+	for drop, change := range lintkit.RebuildChanges(file.dialect, file.sessionStart, file.contract, baselineColumns(file)) {
 		copies = append(copies, rebuildCopy{create: change.Create, drop: drop})
 	}
 	slices.SortFunc(copies, func(a, b rebuildCopy) int { return a.create - b.create })
@@ -1963,7 +1980,7 @@ func notNullRebuildSubjects(file *File) []int {
 		return nil
 	}
 	if file.compatibility != CompatibilityProfileAtlas {
-		return lintkit.RebuildCandidates(file.contract)
+		return lintkit.RebuildCandidates(file.dialect, file.sessionStart, file.contract)
 	}
 	var creates []int
 	for _, copied := range notNullRebuildCopies(file) {

@@ -453,13 +453,14 @@ func TestMarkKeyColumns_LeavesOtherColumnsUnmarked(t *testing.T) {
 }
 
 // TestStatedNotNullQuery_ReadsEveryNotNullConstraint holds the query to both
-// kinds of name: constraintQuery leaves the generated NOT NULL rows out, so
+// kinds of name: constraintQuery leaves the NOT NULL rows out, so
 // this is the only read that sees them, and a name the declaration chose is a
 // NOT NULL of the column's own as well.
 func TestStatedNotNullQuery_ReadsEveryNotNullConstraint(t *testing.T) {
 	c := qt.New(t)
 
-	c.Assert(statedNotNullQuery, qt.Contains, `IS NOT NULL$')`)
+	c.Assert(statedNotNullQuery, qt.Contains, columnNotNullCondition)
 	c.Assert(statedNotNullQuery, qt.Contains, "c.table_name NOT LIKE 'BIN$%'")
 	c.Assert(statedNotNullQuery, qt.Not(qt.Contains), "GENERATED")
+	c.Assert(constraintQuery, qt.Contains, "AND NOT (c.constraint_type = 'C' AND ("+columnNotNullCondition+"))")
 }

@@ -960,9 +960,9 @@ A plan changes the partitions of a table that exists in place:
 | Change | Statement |
 | --- | --- |
 | A `RANGE` partition added after the last one, or a `LIST` partition added | `ADD PARTITION` |
-| A `RANGE` or `LIST` partition removed | `DROP PARTITION`, which deletes its rows |
-| A span of `RANGE` partitions with other bounds, or `LIST` values that move | `REORGANIZE PARTITION ... INTO` |
-| The method, the key, or the `HASH` and `KEY` partitions change | `PARTITION BY`, which rewrites the table |
+| A `RANGE` partition or a `LIST` partition whose values are all removed | `DROP PARTITION`, which deletes its rows |
+| A span of `RANGE` partitions with other bounds, or `LIST` values that move, including a partition rename or merge | `REORGANIZE PARTITION ... INTO` |
+| The method, the key, or the `HASH` and `KEY` partitions change, or a changing `LIST` partition retains only some values | `PARTITION BY`, which rewrites the table and requires every row to fit the new layout |
 | The partitioning removed | `REMOVE PARTITIONING`, which rewrites the table |
 
 A partitioning change can stand beside another change of the same table,

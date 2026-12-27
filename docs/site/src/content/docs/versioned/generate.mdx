@@ -193,6 +193,11 @@ The shadow check reads each selector as the plan read it: on MySQL and MariaDB,
 `appdb.audit_log` names the table in the target database `appdb` and the table
 the replay created in the shadow database.
 
+On SQLite, replacing a view recreates its declared triggers and carries
+excluded triggers from their stored definitions in either migration direction.
+Ptah refuses the replacement if it cannot recover an excluded trigger's
+definition.
+
 `*[type=policy]` leaves every policy out, and with them the row-security
 switch of each table: a migration that kept the policies and disabled row
 security would show every row they hide. A selector that names one policy

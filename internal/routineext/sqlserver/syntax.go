@@ -40,12 +40,16 @@ func leadingSpace(text string) int {
 func parseSQLServerRoutineSQL(sql, dialect string, kind ast.RoutineKind) (*ast.RoutineNode, []routineext.OptionSpan, error) {
 	tokens := newSQLServerRoutineTokenizer(sql).tokens()
 	routine := ast.NewRoutine(sql, dialect, kind)
-	asIdx := findSQLServerRoutineBodyBoundary(tokens, kind)
-	headerEnd, options, err := parseSQLServerRoutineOptions(sql, tokens, kind, asIdx)
+	nameIdx := sqlServerRoutineNameIndex(tokens, kind)
+	if nameIdx == -1 {
+		return routine, nil, nil
+	}
+	asIdx := findSQLServerRoutineBodyBoundary(tokens, kind, nameIdx)
+	headerEnd, options, err := parseSQLServerRoutineOptions(sql, tokens, nameIdx, asIdx)
 	if err != nil {
 		return nil, nil, err
 	}
-	routine.Name, routine.Parameters, routine.Returns = parseSQLServerRoutineHeader(sql, tokens, kind, headerEnd)
+	routine.Name, routine.Parameters, routine.Returns = parseSQLServerRoutineHeader(sql, tokens, kind, nameIdx, headerEnd)
 	for _, option := range options {
 		routine.Options = append(routine.Options, ast.RoutineOption{Text: option.Text})
 	}
@@ -57,14 +61,13 @@ func parseSQLServerRoutineSQL(sql, dialect string, kind ast.RoutineKind) (*ast.R
 // signature and the AS that opens its body: a WITH list, such as `WITH
 // RECOMPILE, EXECUTE AS OWNER`, and FOR REPLICATION. It returns where the
 // signature ends and each option. A header with neither ends at asIdx.
-func parseSQLServerRoutineOptions(sql string, tokens []lexer.Token, kind ast.RoutineKind, asIdx int) (headerEnd int, options []routineext.OptionSpan, err error) {
+func parseSQLServerRoutineOptions(sql string, tokens []lexer.Token, nameIdx, asIdx int) (headerEnd int, options []routineext.OptionSpan, err error) {
 	if asIdx == -1 {
 		return -1, nil, nil
 	}
-	start := sqlServerRoutineSignatureStart(tokens, kind)
 	withIdx, forIdx := -1, -1
 	depth := 0
-	for i := start; i < asIdx; i++ {
+	for i := nameIdx; i < asIdx; i++ {
 		switch {
 		case tokens[i].MatchOperatorValue("["):
 			i = sqlServerRoutineBracketEnd(tokens, i)
@@ -103,27 +106,30 @@ func parseSQLServerRoutineOptions(sql string, tokens []lexer.Token, kind ast.Rou
 	return headerEnd, options, nil
 }
 
-// sqlServerRoutineSignatureStart returns the index of the routine's name, the
-// first token a header option can follow.
-func sqlServerRoutineSignatureStart(tokens []lexer.Token, kind ast.RoutineKind) int {
-	return sqlServerRoutineKindKeyword(tokens, kind) + 1
-}
-
-// sqlServerRoutineKindKeyword returns the index of the word behind CREATE that
-// names the routine's kind, or -1. A procedure is written PROC or PROCEDURE, and
-// the first of the two is that word: looked for one after the other, the
-// PROCEDURE of a DROP PROCEDURE in the body of a CREATE PROC is found instead,
-// and the procedure takes the name and the empty body that follow it.
-func sqlServerRoutineKindKeyword(tokens []lexer.Token, kind ast.RoutineKind) int {
-	word := findSQLServerRoutineKeyword(tokens, strings.ToUpper(string(kind)), 0)
-	if kind != ast.RoutineKindProcedure {
-		return word
+// sqlServerRoutineNameIndex finds the name after CREATE [OR ALTER] and its
+// routine keyword. Later tokens can belong to the signature or the body.
+func sqlServerRoutineNameIndex(tokens []lexer.Token, kind ast.RoutineKind) int {
+	createIdx := nextSQLServerRoutineToken(tokens, 0)
+	if createIdx == -1 || !tokens[createIdx].MatchIdentifierValue("CREATE") {
+		return -1
 	}
-	short := findSQLServerRoutineKeyword(tokens, "PROC", 0)
-	if word == -1 || short != -1 && short < word {
-		return short
+	keywordIdx := nextSQLServerRoutineToken(tokens, createIdx+1)
+	if keywordIdx != -1 && tokens[keywordIdx].MatchIdentifierValue("OR") {
+		alterIdx := nextSQLServerRoutineToken(tokens, keywordIdx+1)
+		if alterIdx == -1 || !tokens[alterIdx].MatchIdentifierValue("ALTER") {
+			return -1
+		}
+		keywordIdx = nextSQLServerRoutineToken(tokens, alterIdx+1)
 	}
-	return word
+	if keywordIdx == -1 {
+		return -1
+	}
+	keyword := tokens[keywordIdx]
+	if keyword.MatchIdentifierValue(strings.ToUpper(string(kind))) ||
+		kind == ast.RoutineKindProcedure && keyword.MatchIdentifierValue("PROC") {
+		return nextSQLServerRoutineToken(tokens, keywordIdx+1)
+	}
+	return -1
 }
 
 // sqlServerRoutineOptionList splits the WITH list between start and end at its
@@ -196,17 +202,8 @@ func parseSQLServerRoutineHeader(
 	sql string,
 	tokens []lexer.Token,
 	kind ast.RoutineKind,
-	asIdx int,
+	nameIdx, asIdx int,
 ) (name, parameters, returns string) {
-	keywordIdx := sqlServerRoutineKindKeyword(tokens, kind)
-	if keywordIdx == -1 {
-		return "", "", ""
-	}
-
-	nameIdx := nextSQLServerRoutineToken(tokens, keywordIdx+1)
-	if nameIdx == -1 {
-		return "", "", ""
-	}
 	openParamsIdx := findSQLServerRoutineOperator(tokens, "(", nameIdx+1, asIdx)
 	if kind == ast.RoutineKindProcedure && asIdx != -1 {
 		if paramsIdx := findSQLServerRoutineOperator(tokens, "@", nameIdx+1, asIdx); paramsIdx != -1 &&
@@ -234,13 +231,13 @@ func parseSQLServerRoutineHeader(
 // findSQLServerRoutineBodyBoundary finds the AS that opens the body, or a
 // function's BEGIN or RETURN when its optional AS is absent. It skips the AS
 // in EXECUTE AS and a parameter's optional AS, as in @a AS INT.
-func findSQLServerRoutineBodyBoundary(tokens []lexer.Token, kind ast.RoutineKind) int {
+func findSQLServerRoutineBodyBoundary(tokens []lexer.Token, kind ast.RoutineKind, nameIdx int) int {
 	if kind == ast.RoutineKindFunction {
-		if returnsIdx := findSQLServerRoutineKeyword(tokens, "RETURNS", 0); returnsIdx != -1 {
+		if returnsIdx := findSQLServerRoutineKeyword(tokens, "RETURNS", nameIdx+1); returnsIdx != -1 {
 			return findSQLServerRoutineBodyBoundaryFrom(tokens, returnsIdx+1, true)
 		}
 	}
-	return findSQLServerRoutineBodyBoundaryFrom(tokens, sqlServerRoutineSignatureStart(tokens, kind), false)
+	return findSQLServerRoutineBodyBoundaryFrom(tokens, nameIdx, false)
 }
 
 func findSQLServerRoutineBodyBoundaryFrom(tokens []lexer.Token, startIdx int, optionalAS bool) int {

@@ -233,6 +233,31 @@ func TestApplyDiffPolicy_SkipDropTableFiltersOnlyDroppedTableRemovals(t *testing
 	})
 }
 
+// TestDiffPolicy_RequestReorder pins what the note about an order left as it is
+// may advise: the variable, and nothing where the caller's policy refuses it.
+func TestDiffPolicy_RequestReorder(t *testing.T) {
+	tests := []struct {
+		name   string
+		policy atlasschema.DiffPolicy
+		want   string
+	}{
+		{name: "a policy that takes the request", want: "PTAH_POSTGRES_ENUM_REORDER=1"},
+		{name: "a policy that refuses it", policy: atlasschema.DiffPolicy{HidesReorderRequest: true}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			opts := test.policy.CompareOptions()
+
+			err := test.policy.RequestReorder(opts)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(opts.ReorderRequest, qt.Equals, test.want)
+			c.Assert(opts.RebuildReorderedEnums, qt.IsFalse)
+		})
+	}
+}
+
 func TestDiffPolicy_AllowsTableRebuild(t *testing.T) {
 	tests := []struct {
 		name    string

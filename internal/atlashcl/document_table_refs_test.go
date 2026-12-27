@@ -133,7 +133,7 @@ func TestParseReadsForeignKeySchemaOffTheReferencedBlock(t *testing.T) {
 				atlashcl.Options{Dialect: test.dialect, HCL: hclext.None()})
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(fieldByName(db.Fields, "posts", "author_id").Foreign, qt.Equals, test.want,
+			c.Assert(fieldByName(db.Fields, "public.posts", "author_id").Foreign, qt.Equals, test.want,
 				qt.Commentf("%s", test.why))
 		})
 	}
@@ -164,7 +164,7 @@ schema "billing" {
 `), "schema.hcl")
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(fieldByName(db.Fields, "posts", "author_id").Foreign, qt.Equals, "users(id)")
+	c.Assert(fieldByName(db.Fields, "public.posts", "author_id").Foreign, qt.Equals, "users(id)")
 }
 
 // TestParseReadsManagedDataSchemaOffTheReferencedBlock covers the other

@@ -275,7 +275,7 @@ func Execute(ctx context.Context, conn *dbschema.DatabaseConnection, opts Option
 	if err != nil {
 		return Plan{}, err
 	}
-	if opts.DryRun {
+	if opts.DryRun || len(plan.Changes) == 0 {
 		return plan, nil
 	}
 	if err := Apply(ctx, conn); err != nil {

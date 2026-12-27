@@ -321,6 +321,11 @@ func TestViewRebuild_RefusesAPartItCouldNotPutBack_FailurePath(t *testing.T) {
 				"Keep the column, or drop the index first",
 		},
 		{
+			name: "an unread trigger definition", live: skuState, declared: widened,
+			parts: itemSkusParts(nil, catalog.ViewAttachment{Kind: catalog.ViewTrigger, Name: "unread"}),
+			want:  "view item_skus and creates it again but no definition was read for trigger unread, which the plan is to keep",
+		},
+		{
 			name: "extended statistics", live: skuCountsState, declared: countsWithoutN, parts: skuCountsParts(nil, skuCountsStatistics),
 			want: "materialized view sku_counts and creates it again without column n, and statistics sku_n, which the plan is to keep, names that column. " +
 				"Keep the column, or drop the statistics first",

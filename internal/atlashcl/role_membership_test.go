@@ -143,3 +143,27 @@ func TestParse_RoleMembershipBlock_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestNullRoleMembershipOptionsAreOmitted(t *testing.T) {
+	c := qt.New(t)
+	db, err := parseRoles(c, `
+variable "flag" {
+  type = bool
+  default = null
+}
+locals { flag = var.flag }
+role "reader" {}
+role "app" {
+  membership {
+    role    = role.reader
+    admin   = null
+    inherit = var.flag
+    set     = local.flag
+  }
+}
+`)
+	c.Assert(err, qt.IsNil)
+	c.Assert(db.Roles, qt.HasLen, 2)
+	c.Assert(db.Roles[1].MemberOf, qt.DeepEquals, []string{"reader"})
+	c.Assert(db.Roles[1].MemberOptions, qt.IsNil)
+}

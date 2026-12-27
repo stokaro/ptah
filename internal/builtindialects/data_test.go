@@ -44,11 +44,15 @@ func TestDescriptors_DataAgreesWithTheRetiredSwitches(t *testing.T) {
 		seeds:       descriptor.Seeds{Transactional: true, TablesQuery: mysqlTables},
 		savepoint:   portableSavepoint,
 	}
+	postgres := postgresFamily
+	postgres.managedData.FlexibleUUID = true
+	mysql := mysqlFamily
+	mysql.managedData.CanonicalJSON = true
 	want := map[string]data{
-		platform.Postgres:    postgresFamily,
+		platform.Postgres:    postgres,
 		platform.CockroachDB: postgresFamily,
 		platform.YugabyteDB:  postgresFamily,
-		platform.MySQL:       mysqlFamily,
+		platform.MySQL:       mysql,
 		platform.MariaDB:     mysqlFamily,
 		platform.SQLite: {
 			literals: descriptor.Literals{BinaryPrefix: "X'", BinarySuffix: "'", TimestampOffset: true},
@@ -74,7 +78,11 @@ func TestDescriptors_DataAgreesWithTheRetiredSwitches(t *testing.T) {
 				NumericBool: true, BinaryPrefix: "HEXTORAW('", BinarySuffix: "')",
 				TimestampPrefix: "TIMESTAMP ", TimestampOffset: true, ByOwner: true,
 			},
-			managedData: descriptor.ManagedData{IdentityRefusesInsert: descriptor.IdentityInsertGeneratedAlways},
+			managedData: descriptor.ManagedData{
+				DateIncludesTime:      true,
+				DecimalFloat:          true,
+				IdentityRefusesInsert: descriptor.IdentityInsertGeneratedAlways,
+			},
 			seeds: descriptor.Seeds{
 				Transactional: true,
 				TablesQuery: "SELECT t.table_name FROM all_tables t WHERE t.owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') " +

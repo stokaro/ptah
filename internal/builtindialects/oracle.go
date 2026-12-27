@@ -34,6 +34,9 @@ func oracle() descriptor.Dialect {
 	return descriptor.Dialect{
 		Name:    "oracle",
 		Aliases: []string{"oracledb"},
+		Atlas: descriptor.Atlas{
+			HCL: descriptor.AtlasHCL{IdentityDefaultsToAlways: true},
+		},
 		Identifiers: descriptor.Identifiers{
 			IndexNamespace: "schema",
 			// Measured on Oracle Free 23.26: a table, a view, a materialized
@@ -143,6 +146,8 @@ func oracle() descriptor.Dialect {
 			ByOwner:         true,
 		},
 		ManagedData: descriptor.ManagedData{
+			DateIncludesTime:      true,
+			DecimalFloat:          true,
 			IdentityRefusesInsert: descriptor.IdentityInsertGeneratedAlways,
 		},
 		// Oracle accepts CREATE TABLE IF NOT EXISTS on 23 and refuses it on 21

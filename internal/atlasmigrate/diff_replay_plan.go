@@ -16,6 +16,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/atlassource"
 	"ptah.run/internal/devclean"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/schemamode"
 	"ptah.run/internal/searchednames"
 	"ptah.run/migration/migrationfile"
@@ -48,6 +49,9 @@ type replayedDiffPlan struct {
 	contents []MigrationFileContent
 	synced   bool
 	checks   *difftypes.SchemaDiff
+	// notPlanned counts the differences left as they are where nothing else
+	// is to be planned. The directory is not synced then.
+	notPlanned int
 }
 
 // planWithDevCheckSpellings plans the files. Where they would write a CHECK
@@ -135,14 +139,17 @@ func (p replayedDiffPlanner) plan(
 				return err
 			}
 			atlasschema.ReportOmitted(opts.Diagnostics, omitted)
+			diff, kept := enumrebuild.KeepOrder(diff)
 			if !diff.HasChanges() {
-				planned.synced = true
+				enumrebuild.ReportKept(opts.Diagnostics, kept)
+				planned.synced, planned.notPlanned = len(kept) == 0, len(kept)
 				return nil
 			}
 			if p.probeChecks && len(atlascheckform.Plan(p.conn.Info().Dialect, p.desired, diff)) > 0 {
 				planned.checks = diff
 				return nil
 			}
+			enumrebuild.ReportKept(opts.Diagnostics, kept)
 			respelled := *diff
 			spellings.Respell(&respelled)
 			files, err := planDiffFileContents(ctx, &respelled, selected, current, p.selection.info, p.format, opts)

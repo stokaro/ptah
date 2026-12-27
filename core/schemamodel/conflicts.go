@@ -291,7 +291,7 @@ func validateDuplicateSchemaObjectDefinitions(r *Database) error {
 		validator.fields,
 		validator.indexes,
 		validator.constraints,
-		validator.enums,
+		func() error { return ValidateEnumDefinitions(validator.database.Enums) },
 		validator.embeddedFields,
 		validator.functions,
 		validator.sequences,
@@ -383,13 +383,18 @@ func (v compositeDefinitionValidator) constraints() error {
 	)
 }
 
-func (v compositeDefinitionValidator) enums() error {
+// ValidateEnumDefinitions checks for different definitions of one
+// schema-qualified enum before its duplicate declarations are collapsed.
+func ValidateEnumDefinitions(enums []Enum) error {
 	return validateNamedDefinitions(
-		v.database.Enums,
-		func(enum Enum) string { return enum.Name },
-		func(enum Enum) Enum { return enum },
-		func(enum Enum, _ string) error {
-			return fmt.Errorf("conflicting enum %q definitions", enum.Name)
+		enums,
+		Enum.QualifiedName,
+		func(enum Enum) Enum {
+			enum.Name, enum.Schema = enum.QualifiedName(), ""
+			return enum
+		},
+		func(_ Enum, name string) error {
+			return fmt.Errorf("conflicting enum %q definitions", name)
 		},
 	)
 }

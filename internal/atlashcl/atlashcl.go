@@ -20,6 +20,7 @@ import (
 
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
+	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
@@ -186,13 +187,13 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 		db:              &schemamodel.Database{},
 		tolerant:        opts.IgnoreUnknownNames,
 		recordIgnored:   opts.RecordIgnored,
-		refContext:      columnRefContext(body),
 		declaredSchemas: schemaBlockLabels(body),
 		schemaNames:     opts.SchemaNames.Clone(),
 		vocabulary:      opts.CoverageVocabulary,
 		owners:          opts.HCL.ForDialect(cmp.Or(opts.Dialect, opts.HCL.Dialect())),
 		dialect:         cmp.Or(opts.Dialect, opts.HCL.Dialect()),
 	}
+	p.typeSyntax = typeSyntaxFor(p.owners.Dialect())
 	// Classify before validating the schema body. A file carrying a project-file
 	// marker is the wrong kind of file, and that verdict must not depend on
 	// whether some unrelated block later in the file also happens to be invalid.
@@ -409,16 +410,17 @@ type parser struct {
 
 	// ctx carries the var. and local. namespaces and the function set every
 	// attribute is evaluated against. It is never nil once Parse has built it.
-	ctx *hcl.EvalContext
+	ctx        *hcl.EvalContext
+	typeSyntax typeSyntax
+	// textValueErr records the first failure to evaluate a compound expression
+	// read by a text attribute during the body walk.
+	textValueErr error
 
 	// tolerant enables the unknown-name policy described on Options.
 	tolerant bool
 	// recordIgnored receives the names dropped under that policy. Nil discards
 	// them.
 	recordIgnored func(IgnoredName)
-	// refContext decides a conditional inside a column reference. Built once
-	// from the file's own `variable` blocks -- see columnRefContext.
-	refContext *hcl.EvalContext
 	// declaredSchemas holds the labels of the file's top-level `schema`
 	// blocks, collected before the walk so a dropped body can name one that is
 	// declared further down -- see droppedSchemaRoot.
@@ -475,6 +477,11 @@ type parser struct {
 func (p *parser) walk(body *hclsyntax.Body) error {
 	p.emitting = true
 	walkErr := p.parseBody(body)
+	if p.textValueErr != nil {
+		// A required text reader can report its value as missing after an
+		// evaluation failed. Keep the diagnostic for the expression itself.
+		walkErr = p.textValueErr
+	}
 	p.emitting = false
 	// The owners read the blocks the walk claimed even when the walk was
 	// refused: an owner's refusal of an earlier block is the document's
@@ -711,7 +718,7 @@ func (p *parser) parseTable(block *hclsyntax.Block) error {
 	}
 
 	table := schemamodel.Table{
-		StructName: hclTableStructName(labels.schema, labels.name),
+		StructName: schemamodel.QualifyTableName(labels.schema, labels.name),
 		Name:       labels.name,
 		Schema:     labels.schema,
 		APIName:    apiName,
@@ -730,28 +737,9 @@ func (p *parser) parseTable(block *hclsyntax.Block) error {
 		DependsOn: p.objectRefListAttr(block, "depends_on"),
 	}
 
-	fieldsStart := len(p.db.Fields)
-	unlabeledCheckOrdinal := 0
-	for _, nested := range block.Body.Blocks {
-		if nested.Type == dynamicBlockType {
-			if err := p.expandDynamic(nested, func(desired *hclsyntax.Block) error {
-				if desired.Type == "check" && len(desired.Labels) == 0 {
-					unlabeledCheckOrdinal++
-				}
-				return p.parseTableBlock(&table, fieldsStart, unlabeledCheckOrdinal, desired)
-			}); err != nil {
-				return err
-			}
-			continue
-		}
-		if nested.Type == "check" && len(nested.Labels) == 0 {
-			unlabeledCheckOrdinal++
-		}
-		if err := p.parseTableBlock(&table, fieldsStart, unlabeledCheckOrdinal, nested); err != nil {
-			return err
-		}
+	if err := p.parseTableChildren(&table, block); err != nil {
+		return err
 	}
-	markPrimaryFields(p.db.Fields[fieldsStart:], table.PrimaryKey)
 	if err := p.rejectUnsupportedTableAttrs(block); err != nil {
 		return err
 	}
@@ -760,13 +748,49 @@ func (p *parser) parseTable(block *hclsyntax.Block) error {
 	return p.claimOwnerTable(block, len(p.db.Tables)-1)
 }
 
-func hclTableStructName(schema, name string) string {
-	switch strings.ToLower(schema) {
-	case "", "main", "public":
-		return tableref.Canonical("", name)
-	default:
-		return tableref.Canonical(schema, name)
+func (p *parser) parseTableChildren(table *schemamodel.Table, block *hclsyntax.Block) error {
+	fieldsStart := len(p.db.Fields)
+	unlabeledCheckOrdinal := 0
+	var foreignKeys []foreignKeySpec
+	parseNested := func(nested *hclsyntax.Block) error {
+		switch nested.Type {
+		case "check":
+			if len(nested.Labels) == 0 {
+				unlabeledCheckOrdinal++
+			}
+		case "foreign_key":
+			spec, err := p.parseForeignKey(nested)
+			if err != nil {
+				return err
+			}
+			if err := p.requireForeignKeyLocalColumns(fieldsStart, nested, spec); err != nil {
+				return err
+			}
+			p.recordForeignKey(*table, spec.name)
+			foreignKeys = append(foreignKeys, spec)
+			return nil
+		}
+		return p.parseTableBlock(table, unlabeledCheckOrdinal, nested)
 	}
+	for _, nested := range block.Body.Blocks {
+		if nested.Type == dynamicBlockType {
+			if err := p.expandDynamic(nested, parseNested); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := parseNested(nested); err != nil {
+			return err
+		}
+	}
+	// The catalog adapter gives the column the first eligible key by name.
+	// Use the same order here, so the shape does not depend on file order.
+	slices.SortStableFunc(foreignKeys, func(a, b foreignKeySpec) int { return strings.Compare(a.name, b.name) })
+	for _, spec := range foreignKeys {
+		p.applyForeignKey(*table, fieldsStart, spec)
+	}
+	markPrimaryFields(p.db.Fields[fieldsStart:], table.PrimaryKey)
+	return nil
 }
 
 type tableLabels struct {
@@ -790,7 +814,7 @@ func (p *parser) tableLabels(block *hclsyntax.Block) (tableLabels, error) {
 	}
 }
 
-func (p *parser) parseTableBlock(table *schemamodel.Table, fieldsStart, unlabeledCheckOrdinal int, block *hclsyntax.Block) error {
+func (p *parser) parseTableBlock(table *schemamodel.Table, unlabeledCheckOrdinal int, block *hclsyntax.Block) error {
 	switch block.Type {
 	case "column":
 		field, err := p.parseColumn(table.StructName, block)
@@ -838,17 +862,6 @@ func (p *parser) parseTableBlock(table *schemamodel.Table, fieldsStart, unlabele
 		constraint.Table = table.QualifiedName()
 		p.db.Constraints = append(p.db.Constraints, constraint)
 		return p.claimOwnerKey(block, table, len(p.db.Constraints)-1, constraint.Name, constraint.Type, constraint.Columns)
-	case "foreign_key":
-		spec, err := p.parseForeignKey(block)
-		if err != nil {
-			return err
-		}
-		// Recorded before it is applied, because applying a single-column key
-		// writes it onto a field where a second application is invisible.
-		p.recordForeignKey(*table, spec.name)
-		if err := p.applyForeignKey(*table, fieldsStart, block, spec); err != nil {
-			return err
-		}
 	case "check":
 		constraint, err := p.parseCheck(table.StructName, table.Name, unlabeledCheckOrdinal, block)
 		if err != nil {
@@ -958,6 +971,7 @@ func (p *parser) parseColumn(structName string, block *hclsyntax.Block) (schemam
 		APIExpose:           apiExpose,
 		Type:                columnType,
 		TypeRawSQL:          typeRawSQL,
+		TypeIsDeclaredText:  p.typeAlias(typeAttr.Expr) != "",
 		Nullable:            flags.nullable,
 		AutoInc:             flags.autoIncrement || identity.generation != "",
 		IdentityGeneration:  identity.generation,
@@ -1072,6 +1086,9 @@ func (p *parser) parseIdentityColumn(block *hclsyntax.Block) (identityColumnSpec
 			return identityColumnSpec{}, p.blockError(identityBlock, "unsupported identity generated value %q", desired)
 		}
 		generation = "BY_DEFAULT"
+		if dialect, ok := platform.Lookup(p.dialect); ok && dialect.Atlas.HCL.IdentityDefaultsToAlways {
+			generation = "ALWAYS"
+		}
 	}
 	return identityColumnSpec{
 		generation: generation,
@@ -1124,7 +1141,7 @@ func (p *parser) parseIndex(structName, tableName string, block *hclsyntax.Block
 	if err != nil {
 		return schemamodel.Index{}, err
 	}
-	nullsDistinct, err := p.optionalBlockBoolPtr(block, "nulls_distinct", "index")
+	nullsDistinct, err := p.optionalBoolPtr(block, "nulls_distinct", "index")
 	if err != nil {
 		return schemamodel.Index{}, err
 	}
@@ -1194,7 +1211,7 @@ func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Bloc
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
-	nullsDistinct, err := p.optionalBlockBoolPtr(block, "nulls_distinct", "constraint")
+	nullsDistinct, err := p.optionalBoolPtr(block, "nulls_distinct", "constraint")
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
@@ -1222,17 +1239,17 @@ func (p *parser) parseConstraint(table *schemamodel.Table, block *hclsyntax.Bloc
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
-	withoutOverlaps, err := p.boolAttr(block, "without_overlaps", "constraint", false)
+	withoutOverlaps, err := p.optionalBool(block, "without_overlaps", "constraint", false)
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
-	period, err := p.boolAttr(block, "period", "constraint", false)
+	period, err := p.optionalBool(block, "period", "constraint", false)
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
 	// A CHECK or foreign key that does not fit its Atlas block is written
 	// here, disabled or not; the renderer refuses the state on any other kind.
-	disabled, err := p.boolAttr(block, "disabled", "constraint", false)
+	disabled, err := p.optionalBool(block, "disabled", "constraint", false)
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
@@ -1399,7 +1416,7 @@ func (p *parser) parseUnique(structName, tableName string, block *hclsyntax.Bloc
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
-	nullsDistinct, err := p.optionalBlockBoolPtr(block, "nulls_distinct", "unique")
+	nullsDistinct, err := p.optionalBoolPtr(block, "nulls_distinct", "unique")
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
@@ -1538,7 +1555,7 @@ func (p *parser) parseIndexParts(onBlocks []*hclsyntax.Block) ([]string, []schem
 		if columnAttr != nil && exprAttr != nil {
 			return nil, nil, p.blockError(nested, "index on block cannot set both column and expr")
 		}
-		desc, err := p.optionalIndexOnBool(nested, "desc", false)
+		desc, err := p.optionalBool(nested, "desc", "index on", false)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1592,11 +1609,11 @@ func (p *parser) parseIndexParts(onBlocks []*hclsyntax.Block) ([]string, []schem
 // Setting both to true is refused rather than resolved: a key has one NULLS
 // ordering, and picking one of the two for the author would be a guess.
 func (p *parser) indexPartNullsOrder(block *hclsyntax.Block) (string, error) {
-	first, err := p.optionalIndexOnBool(block, "nulls_first", false)
+	first, err := p.optionalBool(block, "nulls_first", "index on", false)
 	if err != nil {
 		return "", err
 	}
-	last, err := p.optionalIndexOnBool(block, "nulls_last", false)
+	last, err := p.optionalBool(block, "nulls_last", "index on", false)
 	if err != nil {
 		return "", err
 	}
@@ -1715,7 +1732,7 @@ func (p *parser) primaryKeyMethod(block *hclsyntax.Block) string {
 // PostgreSQL does not build, so the file is refused rather than read as one key
 // or the other (stokaro/ptah#6330). owner names the block in a refusal.
 func (p *parser) temporalKey(block *hclsyntax.Block, kind, owner string, plain ...string) (bool, error) {
-	withoutOverlaps, err := p.boolAttr(block, "without_overlaps", kind, false)
+	withoutOverlaps, err := p.optionalBool(block, "without_overlaps", kind, false)
 	if err != nil {
 		return false, err
 	}
@@ -1809,11 +1826,11 @@ func (p *parser) parseForeignKey(block *hclsyntax.Block) (foreignKeySpec, error)
 	if err != nil {
 		return foreignKeySpec{}, err
 	}
-	period, err := p.boolAttr(block, "period", "foreign_key", false)
+	period, err := p.optionalBool(block, "period", "foreign_key", false)
 	if err != nil {
 		return foreignKeySpec{}, err
 	}
-	disabled, err := p.boolAttr(block, "disabled", "foreign_key", false)
+	disabled, err := p.optionalBool(block, "disabled", "foreign_key", false)
 	if err != nil {
 		return foreignKeySpec{}, err
 	}
@@ -1892,7 +1909,7 @@ func (p *parser) parseDeferral(block *hclsyntax.Block, kind string) (deferrable 
 		return false, "", p.blockError(block,
 			"%s %q initially %q is neither deferred nor immediate", kind, block.Labels[0], initially)
 	}
-	deferrable, err = p.boolAttr(block, "deferrable", kind, initially != "")
+	deferrable, err = p.optionalBool(block, "deferrable", kind, initially != "")
 	if err != nil {
 		return false, "", err
 	}
@@ -1906,59 +1923,59 @@ func (p *parser) parseDeferral(block *hclsyntax.Block, kind string) (deferrable 
 	return deferrable, initially, nil
 }
 
-func (p *parser) applyForeignKey(table schemamodel.Table, fieldsStart int, block *hclsyntax.Block, spec foreignKeySpec) error {
-	if err := p.requireForeignKeyLocalColumns(fieldsStart, block, spec); err != nil {
-		return err
-	}
-	// A column's reference has no room for the disabled state, so a disabled
-	// key stays a constraint of the table, as a read describes it.
-	if len(spec.columns) > 1 || spec.disabled {
-		p.pendingForeignRefs = append(p.pendingForeignRefs, pendingForeignRef{
-			field:      -1,
-			constraint: len(p.db.Constraints),
-			owner:      table,
-			table:      spec.foreignTable,
-		})
-		p.db.Constraints = append(p.db.Constraints, schemamodel.Constraint{
-			StructName:     table.StructName,
-			Name:           spec.name,
-			Type:           "FOREIGN KEY",
-			Table:          table.QualifiedName(),
-			Columns:        spec.columns,
-			ForeignTable:   spec.foreignTable,
-			ForeignColumn:  spec.foreignColumns[0],
-			ForeignColumns: spec.foreignColumns,
-			OnDelete:       spec.onDelete,
-			OnUpdate:       spec.onUpdate,
-			Deferrable:     spec.deferrable,
-			Initially:      spec.initially,
-			Period:         spec.period,
-			Disabled:       spec.disabled,
-		})
-		return nil
+func (p *parser) applyForeignKey(table schemamodel.Table, fieldsStart int, spec foreignKeySpec) {
+	// A column carries at most one key, with no room for disabled state.
+	if len(spec.columns) == 1 && !spec.disabled {
+		for i := fieldsStart; i < len(p.db.Fields); i++ {
+			field := &p.db.Fields[i]
+			if field.Name != spec.columns[0] {
+				continue
+			}
+			// A repeated declaration of the same named key still replaces it
+			// when the document elects to merge redeclarations.
+			sameNamedKey := spec.name != "" && field.ForeignKeyName == spec.name
+			if field.Foreign != "" && !sameNamedKey {
+				continue
+			}
+			field.Foreign = spec.foreignTable + "(" + spec.foreignColumns[0] + ")"
+			field.ForeignKeyName = spec.name
+			field.OnDelete = spec.onDelete
+			field.OnUpdate = spec.onUpdate
+			field.Deferrable = spec.deferrable
+			field.Initially = spec.initially
+			p.pendingForeignRefs = append(p.pendingForeignRefs, pendingForeignRef{
+				field:      i,
+				constraint: -1,
+				owner:      table,
+				table:      spec.foreignTable,
+				column:     spec.foreignColumns[0],
+			})
+			return
+		}
 	}
 
-	for i := fieldsStart; i < len(p.db.Fields); i++ {
-		field := &p.db.Fields[i]
-		if field.Name != spec.columns[0] {
-			continue
-		}
-		field.Foreign = spec.foreignTable + "(" + spec.foreignColumns[0] + ")"
-		field.ForeignKeyName = spec.name
-		field.OnDelete = spec.onDelete
-		field.OnUpdate = spec.onUpdate
-		field.Deferrable = spec.deferrable
-		field.Initially = spec.initially
-		p.pendingForeignRefs = append(p.pendingForeignRefs, pendingForeignRef{
-			field:      i,
-			constraint: -1,
-			owner:      table,
-			table:      spec.foreignTable,
-			column:     spec.foreignColumns[0],
-		})
-		return nil
-	}
-	return nil
+	p.pendingForeignRefs = append(p.pendingForeignRefs, pendingForeignRef{
+		field:      -1,
+		constraint: len(p.db.Constraints),
+		owner:      table,
+		table:      spec.foreignTable,
+	})
+	p.db.Constraints = append(p.db.Constraints, schemamodel.Constraint{
+		StructName:     table.StructName,
+		Name:           spec.name,
+		Type:           "FOREIGN KEY",
+		Table:          table.QualifiedName(),
+		Columns:        spec.columns,
+		ForeignTable:   spec.foreignTable,
+		ForeignColumn:  spec.foreignColumns[0],
+		ForeignColumns: spec.foreignColumns,
+		OnDelete:       spec.onDelete,
+		OnUpdate:       spec.onUpdate,
+		Deferrable:     spec.deferrable,
+		Initially:      spec.initially,
+		Period:         spec.period,
+		Disabled:       spec.disabled,
+	})
 }
 
 func (p *parser) requireForeignKeyLocalColumns(fieldsStart int, block *hclsyntax.Block, spec foreignKeySpec) error {
@@ -1989,7 +2006,7 @@ func (p *parser) parseCheck(
 	if expr == "" {
 		return schemamodel.Constraint{}, p.blockError(block, "check requires expr")
 	}
-	disabled, err := p.boolAttr(block, "disabled", "check", false)
+	disabled, err := p.optionalBool(block, "disabled", "check", false)
 	if err != nil {
 		return schemamodel.Constraint{}, err
 	}
@@ -2150,6 +2167,9 @@ func (p *parser) rejectUnsupportedEnumAttrs(block *hclsyntax.Block) error {
 }
 
 func (p *parser) rejectUnsupportedTableAttrs(block *hclsyntax.Block) error {
+	if block.Body.Attributes["renamed_from"] != nil {
+		return p.blockError(block, "table renamed_from requires an explicit rename migration")
+	}
 	allowed := map[string]bool{
 		"schema":         true,
 		"api_name":       true,
@@ -2197,6 +2217,9 @@ func (p *parser) rejectUnsupportedPrimaryKeyOnAttrs(block *hclsyntax.Block) erro
 // the owner of column attributes reads. An owner attribute named as one of
 // this package's is refused too: the column would read it twice.
 func (p *parser) rejectUnsupportedColumnAttrs(block *hclsyntax.Block) error {
+	if block.Body.Attributes["renamed_from"] != nil {
+		return p.blockError(block, "column renamed_from requires an explicit rename migration")
+	}
 	supported := columnAttributeNames()
 	if shape, owned := p.owners.Lookup(hclext.ColumnAttributes, "column"); owned {
 		for _, attribute := range shape.Block.Attributes {
@@ -2250,6 +2273,10 @@ func (p *parser) rejectUnsupportedGeneratedColumnAttrs(block *hclsyntax.Block) e
 func (p *parser) rejectUnsupportedIdentityColumnAttrs(block *hclsyntax.Block) error {
 	if err := p.rejectNestedBlocks(block, "column identity"); err != nil {
 		return err
+	}
+	// Dropping on_null changes the generation rules for explicit NULL values.
+	if block.Body.Attributes["on_null"] != nil {
+		return p.blockError(block, "unsupported column identity attribute %q", "on_null")
 	}
 	return p.rejectUnsupportedAttrs(block, map[string]bool{
 		"generated": true,
@@ -2508,6 +2535,9 @@ func (p *parser) optionalRefName(attr *hclsyntax.Attribute) string {
 	if attr == nil {
 		return ""
 	}
+	if compoundValue(attr.Expr) || mustEvaluate(attr.Expr) {
+		return p.exprString(attr)
+	}
 	if value, ok := p.sqlRawExprValue(attr.Expr); ok {
 		return value
 	}
@@ -2527,7 +2557,7 @@ func (p *parser) typeAttrString(attr *hclsyntax.Attribute) string {
 	if name, ok := p.typeReferenceName(attr.Expr); ok {
 		return name
 	}
-	return p.exprString(attr)
+	return p.typeSpelling(attr)
 }
 
 func (p *parser) optionalString(attr *hclsyntax.Attribute) string {
@@ -2605,57 +2635,23 @@ func (p *parser) optionalBoolPtr(block *hclsyntax.Block, name, label string) (*b
 	return &written, nil
 }
 
-func (p *parser) optionalTableBool(block *hclsyntax.Block, name string, fallback bool) (bool, error) {
-	attr := block.Body.Attributes[name]
-	if attr == nil {
-		return fallback, nil
-	}
-	value, diags := attr.Expr.Value(p.ctx)
-	if diags.HasErrors() || value.Type() != cty.Bool {
-		return false, p.blockError(block, "table attribute %q must be a bool", name)
-	}
-	return value.True(), nil
-}
-
 // tableOptionProperty reads a boolean table attribute as the platform property
 // value its owner decodes: "true" when the attribute is true, and empty when it
 // is false or absent, so a table that leaves the option off states nothing.
 func (p *parser) tableOptionProperty(block *hclsyntax.Block, name string) (string, error) {
-	on, err := p.optionalTableBool(block, name, false)
+	on, err := p.optionalBool(block, name, "table", false)
 	if err != nil || !on {
 		return "", err
 	}
 	return "true", nil
 }
 
-func (p *parser) optionalIndexOnBool(block *hclsyntax.Block, name string, fallback bool) (bool, error) {
-	attr := block.Body.Attributes[name]
-	if attr == nil {
-		return fallback, nil
-	}
-	value, diags := attr.Expr.Value(p.ctx)
-	if diags.HasErrors() || value.Type() != cty.Bool {
-		return false, p.blockError(block, "index on attribute %q must be a bool", name)
-	}
-	return value.True(), nil
-}
-
-func (p *parser) optionalBlockBoolPtr(block *hclsyntax.Block, name, label string) (*bool, error) {
-	attr := block.Body.Attributes[name]
-	if attr == nil {
-		return nil, nil
-	}
-	value, diags := attr.Expr.Value(p.ctx)
-	if diags.HasErrors() || value.Type() != cty.Bool {
-		return nil, p.blockError(block, "%s attribute %q must be a bool", label, name)
-	}
-	result := value.True()
-	return &result, nil
-}
-
 func (p *parser) optionalRawExpr(attr *hclsyntax.Attribute) string {
 	if attr == nil {
 		return ""
+	}
+	if compoundValue(attr.Expr) {
+		return p.exprString(attr)
 	}
 	if value, ok := p.sqlRawExprValue(attr.Expr); ok {
 		return value
@@ -2664,7 +2660,7 @@ func (p *parser) optionalRawExpr(attr *hclsyntax.Attribute) string {
 	// reads -- `on = table.users`, `to = [role.app]`, a bare argument type --
 	// is a reference spelled as source text and stays one.
 	if mustEvaluate(attr.Expr) {
-		if text, ok := p.evaluatedText(attr.Expr); ok {
+		if text, ok, _ := p.evaluatedText(attr.Expr); ok {
 			return text
 		}
 	}
@@ -2701,8 +2697,17 @@ func (p *parser) exprString(attr *hclsyntax.Attribute) string {
 	if value, ok := p.sqlRawExprValue(attr.Expr); ok {
 		return value
 	}
-	if text, ok := p.evaluatedText(attr.Expr); ok {
+	text, ok, diags := p.evaluatedText(attr.Expr)
+	if ok {
 		return text
+	}
+	if compoundValue(attr.Expr) {
+		err := p.expressionError(attr.Expr, "attribute %q must evaluate to a string, number, or bool", attr.Name)
+		if diags.HasErrors() {
+			err = &sourceError{start: attr.Expr.Range().Start, err: p.evaluationFailed(diags)}
+		}
+		p.textValueErr = earliestError(p.textValueErr, err)
+		return ""
 	}
 	return p.rawExpr(attr)
 }
@@ -2712,26 +2717,24 @@ func (p *parser) exprString(attr *hclsyntax.Attribute) string {
 //
 // A string result is taken whatever the expression was, which is what the nil
 // evaluation context already did for a quoted literal. A number or bool result
-// is taken only for an expression [mustEvaluate] claims -- `var.n`, `max(1,2)`
-// -- because for a plain numeric literal the source text and the formatted
-// value can differ (`1.50` formats as `1.5`) and the source text is what every
-// existing schema was written against.
-func (p *parser) evaluatedText(expr hclsyntax.Expression) (string, bool) {
+// is taken for computed values. A plain numeric literal keeps its spelling,
+// such as 1.50 instead of 1.5.
+func (p *parser) evaluatedText(expr hclsyntax.Expression) (string, bool, hcl.Diagnostics) {
 	value, diags := expr.Value(p.ctx)
 	if diags.HasErrors() || value.IsNull() || !value.IsKnown() {
-		return "", false
+		return "", false, diags
 	}
 	if value.Type() == cty.String {
-		return textOf(value), true
+		return textOf(value), true, nil
 	}
-	if !mustEvaluate(expr) {
-		return "", false
+	if !mustEvaluate(expr) && !compoundValue(expr) {
+		return "", false, nil
 	}
 	converted, err := convert.Convert(value, cty.String)
 	if err != nil {
-		return "", false
+		return "", false, nil
 	}
-	return textOf(converted), true
+	return textOf(converted), true, nil
 }
 
 // ownTypeBlocks are the shapes of this package's own blocks whose labels name
@@ -2824,8 +2827,10 @@ func (p *parser) columnTypeName(block *hclsyntax.Block, attr *hclsyntax.Attribut
 	if typeName, ok := p.typeReferenceName(attr.Expr); ok {
 		return typeName, false, nil
 	}
-	_, rawSQL := p.sqlRawExprValue(attr.Expr)
-	typ := p.exprString(attr)
+	typ, rawSQL := p.sqlRawExprValue(attr.Expr)
+	if !rawSQL {
+		typ = p.typeSpelling(attr)
+	}
 	unsigned, err := p.optionalBool(block, "unsigned", "column", false)
 	if err != nil {
 		return "", false, err

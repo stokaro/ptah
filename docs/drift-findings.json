@@ -140,7 +140,7 @@
     {
       "category": "enum_values_modified",
       "severities": [
-        "destructive"
+        "warning"
       ],
       "bare": true,
       "qualified": false

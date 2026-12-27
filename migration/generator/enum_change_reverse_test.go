@@ -1,6 +1,7 @@
 package generator_test
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -97,6 +98,32 @@ func TestPlanBidirectionalSchemaDiff_KeepsEnumAccessOnRollback(t *testing.T) {
 	c.Assert(rollback, qt.Contains, "REVOKE USAGE ON TYPE \"level\" FROM PUBLIC;\n"+pgtypeaccess.Block(`"level"`, []pgtypeaccess.Step{
 		{Action: pgtypeaccess.RevokeUsage, Role: "ro"}, {Action: pgtypeaccess.SetOwner, Role: "app"},
 	})+";\n")
+}
+
+// TestPlanBidirectionalSchemaDiff_LeavesTheOrderBothWays pins the plan of an enum
+// whose order nobody asked to change. The change says so once. Its rollback has
+// no order to take back, and says nothing.
+func TestPlanBidirectionalSchemaDiff_LeavesTheOrderBothWays(t *testing.T) {
+	tests := []struct {
+		name, statement, rollback string
+		declared                  []string
+	}{
+		{name: "the order alone", declared: []string{"a", "b", "c"}},
+		{name: "a value beside it", declared: []string{"a", "n", "b", "c"}, statement: "ALTER TYPE \"level\" ADD VALUE 'n' AFTER 'a';\n",
+			rollback: "ALTER TYPE \"level\" RENAME TO \"level__ptah_old\";\nCREATE TYPE \"level\" AS ENUM ('a', 'c', 'b');\nDROP TYPE \"level__ptah_old\";\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			current := &catalog.Database{Enums: []catalog.Enum{{Name: "level", Values: []string{"a", "c", "b"}}}}
+			desired := &schemamodel.Database{Enums: []schemamodel.Enum{{Name: "level", Values: test.declared}}}
+
+			forward, rollback := planEnumBothWays(c, desired, current)
+
+			c.Assert(forward, qt.Matches, "-- NOT PLANNED: enum level [^\n]*\n"+regexp.QuoteMeta(test.statement))
+			c.Assert(rollback, qt.Equals, test.rollback)
+		})
+	}
 }
 
 func planEnumBothWays(c *qt.C, desired *schemamodel.Database, current *catalog.Database) (forward, rollback string) {

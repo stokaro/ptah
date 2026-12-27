@@ -51,7 +51,7 @@ type MigrationFileContent struct {
 	// Statements rather than from SQL, writes it after the changeset line.
 	Checks string
 	// DownSQL is the complete rollback file content, rendered exactly as SQL
-	// is. It is empty when the run planned no reverse — which is every run on
+	// is. It is empty when this file has no reverse — which is every run on
 	// the native Atlas layout, whose migration files carry no rollback half at
 	// all, and any run whose caller supplied no
 	// [DiffOptions.PlanBidirectional].
@@ -256,54 +256,6 @@ func renderMigrationFileContent(
 	return MigrationFileContent{SQL: sql, Statements: statements}, nil
 }
 
-// attachReversePlan records the reverse of the whole plan on the LAST file of
-// it that has a rollback to give (see [reverseOwner]), and renders that reverse the same way the forward half was rendered.
-//
-// The last file, and not each file, because a rollback runs newest-first: the
-// files of one diff run are staged at consecutive versions, so the last one is
-// the first to be undone and undoing it has to undo the whole run. Splitting
-// the reverse across the files of a plan would require knowing which forward
-// statement each reverse statement answers, which the planner does not report —
-// it plans the reverse of the run, in reverse dependency order, as one set.
-//
-// A plan that produced no reverse leaves every file's DownSQL empty, which is
-// what the native Atlas layout wants in every case: its migration files carry
-// no rollback half.
-func attachReversePlan(
-	contents []MigrationFileContent,
-	dialect string,
-	reverse []Statement,
-	format FileFormat,
-	requiresNoTransaction bool,
-) ([]MigrationFileContent, error) {
-	if len(contents) == 0 || len(reverse) == 0 {
-		return contents, nil
-	}
-	sql, err := renderMigrationDiffSQL(dialect, reverse, format)
-	if err != nil {
-		return nil, err
-	}
-	last := reverseOwner(contents)
-	contents[last].DownSQL = sql
-	contents[last].ReverseStatements = reverse
-	contents[last].ReverseNoTransaction = requiresNoTransaction
-	return contents, nil
-}
-
-// reverseOwner picks the file that carries the rollback of the run.
-//
-// It is the last file, except for the validations that end a run: they have no
-// rollback of their own, and a rollback of one step that ran the whole reverse
-// would undo statements from files the migrator still records as applied.
-func reverseOwner(contents []MigrationFileContent) int {
-	for i := range slices.Backward(contents) {
-		if !strings.HasPrefix(contents[i].NameSuffix, validationSuffix) {
-			return i
-		}
-	}
-	return len(contents) - 1
-}
-
 // validateForeignTransactionMode refuses a foreign artifact unless its source
 // format can represent the planned execution requirement. Goose is the one
 // proven foreign format here: `-- +goose NO TRANSACTION` governs its whole file,
@@ -387,7 +339,7 @@ func runsAlone(statements []Statement) bool {
 // it holds one statement (see [validateGolangMigrateTransactionMode]), so a
 // group of concurrent index builds or constraint validations becomes one
 // migration per statement, at consecutive versions, in the order the group
-// listed them. The file that ends the run keeps the rollback.
+// listed them. The caller must supply a separate rollback for each file.
 func splitNoTransactionStatements(contents []MigrationFileContent, dialect string, format FileFormat) ([]MigrationFileContent, error) {
 	split := make([]MigrationFileContent, 0, len(contents))
 	for _, content := range contents {

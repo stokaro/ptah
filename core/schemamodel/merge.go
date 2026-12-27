@@ -188,7 +188,7 @@ func finalizeAccumulatedDatabase(result *Database) error {
 // uses its stable database identity, with
 // schema-qualified names where applicable, table-qualified names for fields,
 // indexes, constraints, triggers, and RLS objects, and global names for objects
-// such as extensions, functions, enums, and roles. Identical definitions
+// such as extensions and roles. Identical definitions
 // collapse to one; definitions with the same identity but different desired
 // properties return a descriptive conflict error. Parser-only Go struct and
 // field names do not make otherwise identical definitions conflict.

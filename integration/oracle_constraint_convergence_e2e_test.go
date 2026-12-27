@@ -13,6 +13,30 @@ import (
 	qt "github.com/frankban/quicktest"
 )
 
+func TestOracleNamedNotNullConvergesE2E(t *testing.T) {
+	c := qt.New(t)
+	ctx := c.Context()
+	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
+	runAsAccount(c, ctx, conn, []string{
+		"CREATE TABLE people (email VARCHAR2(200) CONSTRAINT people_email_nn NOT NULL, " +
+			"qty NUMBER(10), CONSTRAINT qty_pos CHECK (qty > 0))",
+	})
+	schema := writeDeclaredSchema(c, "CREATE TABLE people (email VARCHAR2(200) NOT NULL, "+
+		"qty NUMBER(10), CONSTRAINT qty_pos CHECK (qty > 0));\n")
+
+	applied := runPtahIn(c, "schema", "apply", "--db-url", dbURL, "--schema-file", schema, "--auto-approve")
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+	c.Assert(applied.Stdout, qt.Contains, "Schema is synced")
+	c.Assert(accountNames(c, ctx, conn,
+		`SELECT constraint_name FROM user_constraints WHERE table_name = 'PEOPLE' ORDER BY 1`),
+		qt.DeepEquals, []string{"PEOPLE_EMAIL_NN", "QTY_POS"})
+
+	inspected := runPtahIn(c, "schema", "inspect", "--db-url", dbURL, "--format", "sql")
+	c.Assert(inspected.ExitCode, qt.Equals, 0, historyComment(inspected))
+	c.Assert(strings.Count(inspected.Stdout, "NOT NULL"), qt.Equals, 1)
+	c.Assert(inspected.Stdout, qt.Contains, "CHECK (qty > 0)")
+}
+
 // TestOracleUnnamedCheckE2E applies a file holding an unnamed table-level
 // CHECK, which Oracle names itself SYS_C<n> and keeps as written in
 // user_constraints.search_condition. The second plan and a comparison of the

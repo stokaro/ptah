@@ -189,6 +189,12 @@ func applyColumnSettings(field *schemamodel.Field, settings []setting, schema st
 // difference decides what the column does: 'now()' is a six-character string
 // and `now()` is a call.
 func applyDefault(field *schemamodel.Field, entry setting) {
+	if entry.kind == tokenWord && strings.EqualFold(entry.value, "null") {
+		field.Default = ""
+		field.DefaultExpr = ""
+		field.DefaultSet = false
+		return
+	}
 	if entry.kind == tokenExpr {
 		field.DefaultExpr = entry.value
 		return

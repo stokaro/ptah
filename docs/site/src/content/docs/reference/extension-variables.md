@@ -49,6 +49,7 @@ community CLI does on the same input.
 | [`PTAH_ATLAS_INSPECT_ALL_BLOCKS`](#ptah_atlas_inspect_all_blocks) | Emit every PostgreSQL block, unreferenced ones included |
 | [`PTAH_POSTGRES_INSPECT_ALL_ROLES`](#ptah_postgres_inspect_all_roles) | Describe every role on the server |
 | [`PTAH_ALLOW_RESERVED_ROLE_NAMES`](#ptah_allow_reserved_role_names) | Plan a reserved role name |
+| [`PTAH_POSTGRES_ENUM_REORDER`](#ptah_postgres_enum_reorder) | Create a PostgreSQL enum again to change the order of its values |
 | [`PTAH_SQLITE_ALLOW_VIRTUAL_TABLE_DROP`](#ptah_sqlite_allow_virtual_table_drop) | Plan a virtual-table drop |
 | [`PTAH_SQLITE_ALLOW_UNREGISTERED_VIRTUAL_MODULE`](#ptah_sqlite_allow_unregistered_virtual_module) | Compare an unregistered module's storage |
 | [`PTAH_ALLOW_TABLE_REBUILD`](#ptah_allow_table_rebuild) | Plan a change the target cannot make in place as a table rebuild |
@@ -105,6 +106,19 @@ SQLSTATE 42939 or 42710. Set it to `1` and the declaration is planned instead,
 as it was before the refusal existed. That is worth having on a cluster
 bootstrapped under a name other than `postgres`, where `CREATE ROLE "postgres"`
 succeeds.
+
+## `PTAH_POSTGRES_ENUM_REORDER`
+
+By default, a plan leaves a PostgreSQL enum whose values stand in another order
+than the schema declares, and names the enum with both orders. PostgreSQL moves
+no value of a type, so the change creates the type again and writes every table
+with a column of it again under an `ACCESS EXCLUSIVE` lock. The order may differ
+with no edit of the schema, so an unattended apply must not make that change on
+its own, and no drift check fails on the order. Set it to `1` and the plan makes
+the change, and every check counts the order as a difference. Native `ptah` reads
+the variable as well, because both binaries plan the change the same way. An enum
+that loses a value is created again without it. See
+[Values in another order](../../databases/postgresql/#values-in-another-order).
 
 ## `PTAH_SQLITE_ALLOW_VIRTUAL_TABLE_DROP`
 

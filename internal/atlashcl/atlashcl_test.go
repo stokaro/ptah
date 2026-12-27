@@ -96,7 +96,7 @@ table "public" "users" {
 	c.Assert(db.Tables[0].Name, qt.Equals, "users")
 	c.Assert(db.Fields, qt.HasLen, 2)
 	c.Assert(db.Indexes, qt.HasLen, 1)
-	c.Assert(db.Indexes[0].StructName, qt.Equals, "users")
+	c.Assert(db.Indexes[0].StructName, qt.Equals, "public.users")
 	c.Assert(db.Indexes[0].Fields, qt.DeepEquals, []string{"email"})
 }
 
@@ -818,7 +818,7 @@ table "posts" {
 	c.Assert(db.Tables, qt.HasLen, 2)
 	posts := tableByName(db.Tables, "posts")
 	c.Assert(posts.PrimaryKey, qt.DeepEquals, []string{"tenant_id", "id"})
-	ownerID := fieldByName(db.Fields, "posts", "owner_id")
+	ownerID := fieldByName(db.Fields, "main.posts", "owner_id")
 	c.Assert(ownerID.Foreign, qt.Equals, "main.users(id)")
 	c.Assert(ownerID.ForeignKeyName, qt.Equals, "owner_id")
 	c.Assert(db.Dependencies["main.posts"], qt.DeepEquals, []string{"main.users"})

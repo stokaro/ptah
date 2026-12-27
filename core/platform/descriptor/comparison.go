@@ -427,6 +427,11 @@ type Comparison struct {
 	// changes, is then dropped ahead of the change and created after it,
 	// rather than kept.
 	ViewChangeDropsIndexes bool `json:"view_change_drops_indexes,omitempty"`
+	// ViewChangeDropsTriggers reports that the plan changes a view's query
+	// by dropping the view and creating it again, which also removes its
+	// triggers. The comparison carries the stored definitions of any
+	// undescribed triggers so the plan can put them back.
+	ViewChangeDropsTriggers bool `json:"view_change_drops_triggers,omitempty"`
 	// CollatedKeysRespelled reports that an index key written as a column and
 	// a COLLATE, `code COLLATE NOCASE`, is that column under that collation,
 	// and that a double-quoted, a bracketed, a backquoted and a bare name are

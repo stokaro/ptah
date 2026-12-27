@@ -18,6 +18,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/concurrentindex"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/schemamode"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/diffpolicy"
@@ -71,6 +72,10 @@ type DiffPolicy struct {
 	// refusal of a change only a rebuild can make names it. Empty names the
 	// native flag. See [ptah.run/core/planext.Options.TableRebuildRequest].
 	TableRebuildRequest string
+	// HidesReorderRequest leaves out how to ask for the order of an enum's values,
+	// for a caller that refuses the request, as the strict policy of the
+	// compatibility surface does; see [DiffPolicy.RequestReorder].
+	HidesReorderRequest bool
 	// RecreateMovedTables plans a table declared in another schema than the
 	// one the database holds it in, under the same name, as a drop and a
 	// create; see [ptah.run/core/planext.Options.RecreateMovedTables]. The
@@ -408,6 +413,16 @@ func (p DiffPolicy) CompareOptions() *config.CompareOptions {
 		}
 	}
 	return opts
+}
+
+// RequestReorder reads into opts whether the run asks for the declared order of an
+// enum's values, and how the note about an order left as it is says to ask.
+func (p DiffPolicy) RequestReorder(opts *config.CompareOptions) error {
+	err := enumrebuild.RequestReorder(opts)
+	if p.HidesReorderRequest {
+		opts.ReorderRequest = ""
+	}
+	return err
 }
 
 // virtualTablePolicy is the policy as the SQLite virtual-table guard reads it,

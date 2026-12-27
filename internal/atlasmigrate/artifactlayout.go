@@ -296,11 +296,10 @@ func liquibaseChangesetAttributes(content MigrationFileContent) string {
 // carrying the whole migration and every rollback line for it, and the
 // difference is deliberate.
 //
-// Pairing forward statement i with reverse statement i would be a guess. Ptah
-// plans the reverse of the RUN — [DiffOptions.PlanBidirectional] answers the
-// whole forward and reverse plan, ordered by reverse dependency
-// — so the two lists are not index-aligned and need not even be the same
-// length: one added table with two indexes reverses into one DROP TABLE.
+// Ptah plans the rollback of the migration in reverse dependency order.
+// A forward statement has no required one-to-one pairing with a reverse
+// statement. For example, a table and its two indexes can be removed with
+// one DROP TABLE.
 // Emitting a changeset per forward statement would therefore attach some
 // statement's rollback to a different statement, and rolling back a single
 // changeset would run SQL that does not undo it. One changeset per migration is

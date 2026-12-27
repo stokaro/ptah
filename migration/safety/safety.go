@@ -1062,6 +1062,10 @@ func classifyModifyColumn(op *ast.ModifyColumnOperation) (Severity, string) {
 	if op.PreviousType != "" && !sameType(op.PreviousType, op.Column.Type) {
 		return Warning, fmt.Sprintf("column type changes from %s to %s", op.PreviousType, op.Column.Type)
 	}
+	// Only a type that is created again under its name is changed to itself.
+	if op.PreviousType != "" && op.HasChanged && op.Changed.Type {
+		return Warning, typeCreatedAgainReason
+	}
 	// A modification that says which properties it changes is judged by
 	// those. Judged by the column alone, every NOT NULL column reads as a SET
 	// NOT NULL, and a plan whose only statement is SET DEFAULT is reported as
@@ -1105,6 +1109,11 @@ func lostByModification(op *ast.ModifyColumnOperation) string {
 	}
 	return ""
 }
+
+// typeCreatedAgainReason is why the conversion of a column to a type of the same
+// name is a warning. [ColumnVerdicts] reports it, because the words of the
+// statement do not say that it writes the whole table.
+const typeCreatedAgainReason = "the type is created again, so the statement writes every row of the table again and holds an ACCESS EXCLUSIVE lock"
 
 // classifyDefaultChange judges a modification that changes only the default.
 // Neither direction touches a stored row; dropping one changes what an INSERT

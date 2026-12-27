@@ -8,6 +8,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/config"
+	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
@@ -132,8 +133,9 @@ func TriggersWithSemanticsAndConditions(
 		recreateAfter(desired, database, matched, created, modifiedAt, diff, semantics)
 	}
 	cov := removalCoverage(desired, semantics)
+	carryUndescribedViewTriggers(dialect, semantics, cov, database.Triggers, diff, paired)
 	for index, trigger := range database.Triggers {
-		if paired[index] || !cov.PlansRemovalIn(trigger.Schema) {
+		if paired[index] || !cov.plansRelationPartRemoval(coverage.Trigger, trigger.Schema, trigger.Table, trigger.Name, semantics) {
 			continue
 		}
 		removal := difftypes.TriggerRef{TriggerName: trigger.Name, TableName: trigger.QualifiedTable()}

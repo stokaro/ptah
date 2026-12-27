@@ -73,7 +73,7 @@ func TestRebuilds_KeepsACopyThatCarriesEveryColumn(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			steps := lintkit.Rebuilds(rebuildOf("users_tmp", test.copyStatement), columnsOf(test.columns))
+			steps := lintkit.Rebuilds("", lintkit.Session{}, rebuildOf("users_tmp", test.copyStatement), columnsOf(test.columns))
 			c.Assert(steps.Drops, qt.DeepEquals, map[int]bool{2: true})
 			c.Assert(steps.Renames, qt.DeepEquals, map[int]bool{3: true})
 		})
@@ -115,7 +115,7 @@ func TestRebuilds_ReportsACopyThatLosesAColumn(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			steps := lintkit.Rebuilds(rebuildOf("users_tmp", test.copyStatement), columnsOf(test.columns))
+			steps := lintkit.Rebuilds("", lintkit.Session{}, rebuildOf("users_tmp", test.copyStatement), columnsOf(test.columns))
 			c.Assert(steps.Drops, qt.HasLen, 0)
 			c.Assert(steps.Renames, qt.HasLen, 0)
 		})
@@ -150,7 +150,7 @@ func TestRebuilds_KeepsACopyThatFillsTheCopyInItsOrder(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			steps := lintkit.Rebuilds(rebuildInto("users_tmp", test.copyColumns, test.copyStatement), columnsOf(test.columns))
+			steps := lintkit.Rebuilds("", lintkit.Session{}, rebuildInto("users_tmp", test.copyColumns, test.copyStatement), columnsOf(test.columns))
 			c.Assert(steps.Drops, qt.DeepEquals, map[int]bool{2: true})
 			c.Assert(steps.Renames, qt.DeepEquals, map[int]bool{3: true})
 		})
@@ -176,7 +176,7 @@ func TestRebuilds_ReportsACopyThatFillsTheCopyOutOfOrder(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			steps := lintkit.Rebuilds(rebuildInto("users_tmp", test.copyColumns, test.copyStatement), columnsOf(test.columns))
+			steps := lintkit.Rebuilds("", lintkit.Session{}, rebuildInto("users_tmp", test.copyColumns, test.copyStatement), columnsOf(test.columns))
 			c.Assert(steps.Drops, qt.HasLen, 0)
 			c.Assert(steps.Renames, qt.HasLen, 0)
 		})
@@ -191,7 +191,7 @@ func TestRebuildCandidates_ListsEveryDropThatEndsARebuild(t *testing.T) {
 		rebuildOf("new_users", "INSERT INTO new_users (id, name) SELECT name, id FROM users")...)
 	file = append(file, lintscan.Split("DROP TABLE users;\n", lintscan.ForDialect("sqlite"))...)
 
-	c.Assert(lintkit.RebuildCandidates(file), qt.DeepEquals, []int{2, 6})
+	c.Assert(lintkit.RebuildCandidates("", lintkit.Session{}, file), qt.DeepEquals, []int{2, 6})
 }
 
 // A SQLite rebuild of a table with AUTOINCREMENT keeps the old table's mark
@@ -220,7 +220,7 @@ func TestRebuilds_SkipsTheRowThatKeepsTheAutoincrementMark(t *testing.T) {
 				"DROP TABLE users;\n"+
 				"ALTER TABLE users_tmp RENAME TO users;\n", lintscan.ForDialect("sqlite"))
 
-			c.Assert(lintkit.Rebuilds(file, columnsOf(usersColumns)).Drops, qt.DeepEquals, test.want)
+			c.Assert(lintkit.Rebuilds("sqlite", lintkit.Session{}, file, columnsOf(usersColumns)).Drops, qt.DeepEquals, test.want)
 		})
 	}
 }
@@ -247,7 +247,7 @@ func TestRebuildChanges_NamesTheLostColumns(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			changes := lintkit.RebuildChanges(rebuildInto("new_users", test.copyColumns, test.copyStatement), columnsOf(usersColumns))
+			changes := lintkit.RebuildChanges("", lintkit.Session{}, rebuildInto("new_users", test.copyColumns, test.copyStatement), columnsOf(usersColumns))
 			c.Assert(changes, qt.DeepEquals, map[int]lintkit.RebuildChange{
 				2: {Create: 0, LostColumns: test.want, Renames: []int{3}},
 			})
@@ -259,8 +259,8 @@ func TestRebuildChanges_NamesTheLostColumns(t *testing.T) {
 func TestRebuildChanges_LeavesOutAnUnknownTable(t *testing.T) {
 	c := qt.New(t)
 	file := rebuildOf("new_users", "INSERT INTO new_users (id, name) SELECT id, NULL FROM users")
-	c.Assert(lintkit.RebuildChanges(file, nil), qt.HasLen, 0)
-	c.Assert(lintkit.RebuildChanges(file, columnsOf(nil)), qt.HasLen, 0)
+	c.Assert(lintkit.RebuildChanges("", lintkit.Session{}, file, nil), qt.HasLen, 0)
+	c.Assert(lintkit.RebuildChanges("", lintkit.Session{}, file, columnsOf(nil)), qt.HasLen, 0)
 }
 
 // Whatever a file holds, reading its copies does not panic, and a drop a
@@ -280,9 +280,9 @@ func FuzzRebuilds(f *testing.F) {
 		c := qt.New(t)
 		file := rebuildOf("users_tmp", copyStatement)
 
-		kept := slices.Sorted(maps.Keys(lintkit.Rebuilds(file, columnsOf(usersColumns)).Drops))
-		candidates := lintkit.RebuildCandidates(file)
-		lintkit.RebuildChanges(file, columnsOf(usersColumns))
+		kept := slices.Sorted(maps.Keys(lintkit.Rebuilds("", lintkit.Session{}, file, columnsOf(usersColumns)).Drops))
+		candidates := lintkit.RebuildCandidates("", lintkit.Session{}, file)
+		lintkit.RebuildChanges("", lintkit.Session{}, file, columnsOf(usersColumns))
 
 		c.Assert(slices.DeleteFunc(kept, func(drop int) bool { return slices.Contains(candidates, drop) }), qt.HasLen, 0)
 	})
