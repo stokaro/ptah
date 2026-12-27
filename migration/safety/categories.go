@@ -80,11 +80,13 @@ var countedCategories = slices.Concat(kindCategories(), []countedCategory{
 	// A changed character set or collation changes what a table created later
 	// in the database defaults to.
 	{name: "schemas_modified", severity: Warning, count: func(d *difftypes.SchemaDiff) int { return len(d.SchemasModified) }},
-	// An enum whose values change their order is created again, as one that
-	// loses a value is, and the plan drops the old type.
-	{name: "enum_values_modified", severity: Destructive, count: func(d *difftypes.SchemaDiff) int {
+	// Another order of the values of an enum loses nothing. It is a change only
+	// where somebody asked for it: a plan leaves the order as it is otherwise, and
+	// a gate that counted it would stay closed after every apply. The statements
+	// of a plan that changes it have their own verdicts.
+	{name: "enum_values_modified", severity: Warning, count: func(d *difftypes.SchemaDiff) int {
 		return sumEnums(d, func(enum difftypes.EnumDiff) int {
-			if enum.Reordered {
+			if enum.Reordered && !enum.KeepsOrder() {
 				return 1
 			}
 			return 0

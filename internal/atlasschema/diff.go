@@ -938,6 +938,9 @@ func diffResolvedStates(
 	// itself, and the guard reads the drop policy from here; see
 	// [DiffPolicy.CompareOptions]. schema apply sets the same fields.
 	compareOpts := opts.Policy.CompareOptions()
+	if err := opts.Policy.RequestReorder(compareOpts); err != nil {
+		return comparedDiff{}, err
+	}
 	compareOpts.Dialect = dialect
 	// Two whole MySQL-family servers are compared database by database too,
 	// as the pinned community binary v1.3.0 compares them: measured on MySQL
@@ -1262,7 +1265,7 @@ func plannedDiffChanges(
 	dialect string,
 	planOptions planext.Options,
 ) ([]atlasreport.SchemaChange, []int, error) {
-	if !diff.HasChanges() {
+	if !enumrebuild.Plans(diff) {
 		return nil, nil, nil
 	}
 	// diff is compared with the diff policy applied, and says whether there is

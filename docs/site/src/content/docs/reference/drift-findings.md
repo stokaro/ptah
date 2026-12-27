@@ -36,6 +36,12 @@ MySQL and MariaDB list events; see [Events](../../databases/mysql/#events).
 A provider that cannot list a kind reports the whole kind without a name,
 such as Spanner change streams.
 
+A PostgreSQL enum whose values stand in another order than the schema declares is
+no finding either, because an apply leaves the order as it is. The report names
+it under `not_planned`. With `PTAH_POSTGRES_ENUM_REORDER=1` it counts as
+`enum_values_modified`; see
+[Values in another order](../../databases/postgresql/#values-in-another-order).
+
 The categories are not disjoint: a change that has a category of its own, such
 as a removal that takes a UNIQUE constraint's enforcement with it, is counted
 under its kind as well. `migration/safety/categories_doc_test.go` fails when the
@@ -49,7 +55,7 @@ one it does not report, or when the two give a category different severities.
 | `columns` | warning | destructive | warning |
 | `constraints` | warning | destructive | |
 | `denies` | warning | warning | |
-| `enum_values` | warning | destructive | destructive |
+| `enum_values` | warning | destructive | warning |
 | `enums` | safe | destructive | |
 | `functions` | safe | destructive | warning |
 | `grants` | safe | warning | |

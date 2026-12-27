@@ -430,8 +430,8 @@ func runAtlasMigrateDiff(
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	if diffResult.Synced {
-		fmt.Fprintln(cmd.OutOrStdout(), "The migration directory is synced with the desired state, no changes to be made")
+	if message := nothingToWrite(diffResult); message != "" {
+		fmt.Fprintln(cmd.OutOrStdout(), message)
 		return nil
 	}
 	if opts.dryRun {
@@ -737,4 +737,18 @@ func prepareAtlasMigrateDiffSource(
 		return atlassource.Set{}, err
 	}
 	return toSet, nil
+}
+
+// nothingToWrite is what migrate diff says when it writes no file, and empty
+// when it writes one. A difference the run left as it is, which a warning above
+// has named, keeps the directory from being synced.
+func nothingToWrite(result atlasmigrate.DiffResult) string {
+	switch {
+	case result.Synced:
+		return "The migration directory is synced with the desired state, no changes to be made"
+	case result.NotPlanned > 0:
+		return "No migration file written, but the migration directory is not synced with the desired state: see the warnings above"
+	default:
+		return ""
+	}
 }

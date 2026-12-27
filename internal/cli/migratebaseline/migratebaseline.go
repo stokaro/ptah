@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/config"
 	"ptah.run/core/schemaext"
 	"ptah.run/dbschema"
 	"ptah.run/internal/atlasurl"
@@ -24,6 +25,7 @@ import (
 	"ptah.run/internal/cli/internal/schemaops"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devreach"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/revisiontable"
@@ -155,6 +157,9 @@ func migrateBaselineCommand(cmd *cobra.Command, _ []string, opts *options) error
 
 	if opts.dbURL == "" {
 		return fmt.Errorf("database URL is required")
+	}
+	if err := enumrebuild.CheckRequest(); err != nil {
+		return err
 	}
 	// `migrations baseline` reads no project config, so the requests reach it
 	// from the command line or the PTAH_MIGRATION_LOCK_* variables only.
@@ -351,6 +356,10 @@ func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
 	}
 	handler := verificationErrorHandler{force: opts.force}
 	if opts.shadowDB != "" {
+		compareOpts := config.DefaultCompareOptions()
+		if err := enumrebuild.RequestReorder(compareOpts); err != nil {
+			return err
+		}
 		err := shadow.VerifyBaseline(ctx, shadow.BaselineVerifyOptions{
 			Runtime:           opts.runtime,
 			ShadowDatabaseURL: opts.shadowDB,
@@ -365,6 +374,8 @@ func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
 			ConnectTimeout:    opts.connectTimeout,
 			Trust:             opts.trust,
 			MigrationsEngine:  opts.migrationsEngine,
+			CompareOptions:    compareOpts,
+			OnNotPlanned:      func(kept []string) { enumrebuild.ReportKept(opts.diagnostics, kept) },
 		})
 		handler.kind = "shadow"
 		return handler.handle(err)
@@ -388,6 +399,7 @@ func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
 		return handler.handle(noEntitiesError(opts.rootDir))
 	}
 	undecidednote.Report(ctx, opts.diagnostics, result.Undecided, "the database", "the entities")
+	enumrebuild.ReportKept(opts.diagnostics, enumrebuild.KeptOrders(result.Diff))
 	return handler.handle(entityDriftError(result))
 }
 

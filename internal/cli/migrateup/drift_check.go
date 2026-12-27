@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/reporttext"
 	"ptah.run/internal/driftgate"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/migration/migrator"
 )
@@ -67,8 +68,10 @@ func prepareDriftCheck(
 	conn *dbschema.DatabaseConnection,
 	mig *migrator.Migrator,
 ) (*driftgate.Check, func(), error) {
-	if !opts.checkDrift {
-		return nil, func() {}, nil
+	// The check owns the variable, and a malformed value fails a run without the
+	// check too, before a migration runs.
+	if err := enumrebuild.CheckRequest(); err != nil || !opts.checkDrift {
+		return nil, func() {}, err
 	}
 	ctx := cmd.Context()
 	runtime, err := engineruntime.Resolve(ctx, engineruntime.DatabaseURL(dbURL))
@@ -97,7 +100,7 @@ func prepareDriftCheck(
 	if err != nil {
 		return nil, func() {}, err
 	}
-	return driftgate.New(driftgate.Options{
+	check, err := driftgate.New(driftgate.Options{
 		ShadowURL:         shadowURL,
 		Selection:         selection,
 		ConnectTimeout:    settings.connectTimeout,
@@ -111,7 +114,8 @@ func prepareDriftCheck(
 		MigrationsEngine:  opts.migrationsEngine,
 
 		DiffPolicy: atlasschema.ProjectDiffPolicy(projectCfg),
-	}), release, nil
+	})
+	return check, release, err
 }
 
 // validateDriftFlags refuses a drift setting that would be silently ignored:
@@ -175,8 +179,13 @@ func (g planGuards) guard() migrator.MigrationPlanGuard {
 // error the run returns.
 func reportDriftCheck(cmd *cobra.Command, emit cliobs.Emitter, drift *driftgate.Check) {
 	check := drift.Found()
+	if check != nil {
+		driftgate.WriteNotPlanned(cmd.ErrOrStderr(), *check)
+	}
 	switch {
 	case check == nil:
+	case check.Outcome == migrator.DriftClean && len(check.NotPlanned) > 0:
+		emit.Printf("Drift check: the database matches the schema its %s, except for the order of enum values\n", driftgate.AppliedMigrations(*check))
 	case check.Outcome == migrator.DriftClean:
 		emit.Printf("Drift check: the database matches the schema its %s\n", driftgate.AppliedMigrations(*check))
 	case check.Outcome == migrator.DriftDrifted:

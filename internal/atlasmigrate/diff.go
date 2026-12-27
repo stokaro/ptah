@@ -263,7 +263,10 @@ type BidirectionalPart struct {
 
 type DiffResult struct {
 	Synced bool
-	SQL    string
+	// NotPlanned counts the differences the run left as they are, each named in
+	// a warning, where it had nothing else to write. Synced is false then.
+	NotPlanned int
+	SQL        string
 	// MigrationPaths lists every file written by this diff run, in apply order.
 	// A plan that mixes transactional statements with concurrent index builds is
 	// split into two files (see BuildMigrationFileContents), and a foreign layout
@@ -434,6 +437,9 @@ func generateDiff(
 	}
 	if planned.synced {
 		return DiffResult{Synced: true}, nil
+	}
+	if planned.notPlanned > 0 {
+		return DiffResult{NotPlanned: planned.notPlanned}, nil
 	}
 	contents := planned.contents
 	if err := verifyMigrationDirUnchanged(openedDir.writer, openedDir.snapshots.publication); err != nil {
@@ -961,6 +967,9 @@ func compareReplayedState(
 	}
 	compareOpts := policy.CompareOptions()
 	compareOpts.ReplayedCurrent = true
+	if err := policy.RequestReorder(compareOpts); err != nil {
+		return replayedComparison{}, err
+	}
 	diff, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(
 		ctx, replayConn, desired, replayed, compareOpts, selected,
 	)

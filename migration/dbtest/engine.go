@@ -20,6 +20,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/engine"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/htmlstyle"
 	"ptah.run/migration/internal/dataset"
 	"ptah.run/migration/internal/scratchdb"
@@ -499,6 +500,11 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 	}
 	if err := validateCasesForRun(opts.Cases, opts.SeedDir); err != nil {
 		return nil, fmt.Errorf("invalid test cases: %w", err)
+	}
+	// An apply_schema step owns the variable, and a malformed value fails a run
+	// without one too.
+	if err := enumrebuild.CheckRequest(); err != nil {
+		return nil, err
 	}
 	if !opts.AllowExternalCommands {
 		if err := refuseExternalSteps(opts.Cases); err != nil {
@@ -1028,14 +1034,18 @@ func (r *runner) runApplySchema(ctx context.Context) (passed bool, detail string
 	if r.desiredSchema == nil {
 		return false, "apply_schema requires a desired schema root directory"
 	}
-	applied, err := applyDesiredSchema(ctx, r.conn, r.desiredSchema, r.runtime)
+	applied, notPlanned, err := applyDesiredSchema(ctx, r.conn, r.desiredSchema, r.runtime)
 	if err != nil {
 		return false, fmt.Sprintf("apply_schema failed: %v", err)
 	}
+	detail = "desired schema applied"
 	if !applied {
-		return true, "desired schema already applied"
+		detail = "desired schema already applied"
 	}
-	return true, "desired schema applied"
+	for _, reason := range notPlanned {
+		detail += "; not planned: " + reason
+	}
+	return true, detail
 }
 
 func (r *runner) runMigrateTo(ctx context.Context, target string) (passed bool, detail string) {
@@ -1532,7 +1542,7 @@ func (r *runner) runEstablishSchema(
 	// Applied through the same convergence path apply_schema uses, so a plan
 	// case starts from a state built exactly the way every other test builds
 	// one.
-	if _, err := applyDesiredSchema(ctx, r.conn, desired, r.runtime); err != nil {
+	if _, _, err := applyDesiredSchema(ctx, r.conn, desired, r.runtime); err != nil {
 		return false, fmt.Sprintf("schema %s failed: %v", step.URL, err)
 	}
 	return true, ""

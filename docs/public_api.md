@@ -4567,6 +4567,16 @@ rollback keeps that selection through replay and comparison. A generator caller 
 comparison evidence supplies `OnUndecided` and reports its structured limits;
 without that callback, incomplete evidence returns `ErrIncompleteComparison`.
 
+A PostgreSQL enum whose values stand in another order stays as it is, and
+`OnNotPlanned` receives a line that says so. `config.CompareOptions` asks for the
+change with `RebuildReorderedEnums`, for a plan made with `migration/planner` too.
+Without the request `SchemaDiff.HasChanges` answers false for a difference of the
+order alone, so a caller that applies until there are no changes ends.
+`SchemaDiff.EnumsKeepingOrder` names the enums, for a caller that reports the two
+schemas as equal otherwise. `shadow.AppliedResult.NotPlanned`,
+`shadow.BaselineVerifyOptions.OnNotPlanned` and `migrator.DriftCheck.NotPlanned`
+carry the same lines for a verification that passes.
+
 `GenerateMigrationOptions.Diagnostics` receives warnings that do not stop a
 plan, one line each. With `Schemas` empty and a URL that pins no `search_path`
 on an engine that selects schemas with one, such as PostgreSQL, one line names

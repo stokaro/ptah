@@ -90,6 +90,43 @@ func TestSchemaApplyFillsAMaterializedViewWithTheOwnersRightsE2E(t *testing.T) {
 	}
 }
 
+// TestMigrationsDownOfAnEnumValueKeepsWhoReadsAViewE2E adds a value to an enum
+// and rolls the migration back. The value goes to a file of its own, whose
+// rollback creates the type again, and with it the view of {low} that reads the
+// column and the materialized view filled from that view. Both keep their owner
+// and their grants, and the row that the policy hides from {low} stays out.
+func TestMigrationsDownOfAnEnumValueKeepsWhoReadsAViewE2E(t *testing.T) {
+	schema := func(values, column string) string {
+		return heldStateSchema("10") + "CREATE TYPE mood AS ENUM (" + values + ");\nCREATE TABLE moods (id bigint PRIMARY KEY, m mood" + column + ");\n" +
+			"ALTER TABLE moods ENABLE ROW LEVEL SECURITY;\nCREATE POLICY open_moods ON moods USING (id = 1);\n" +
+			"CREATE VIEW seen AS SELECT id, m FROM moods;\nCREATE MATERIALIZED VIEW seen_copy AS SELECT id, m FROM seen;\n"
+	}
+	for _, test := range []struct{ name, column string }{
+		{name: "the value alone"},
+		{name: "beside a new column", column: ", extra int"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			target := newHeldStateTarget(c, schema("'a','b'", "")+`INSERT INTO moods VALUES (1, 'a'), (2, 'b');
+GRANT SELECT ON moods TO {low};
+GRANT USAGE, CREATE ON SCHEMA public TO {low};
+GRANT SELECT ON seen, seen_copy TO {ro};
+ALTER VIEW seen OWNER TO {low};
+ALTER MATERIALIZED VIEW seen_copy OWNER TO {low};
+REFRESH MATERIALIZED VIEW seen_copy;
+`)
+			const copied = "SELECT id::text FROM seen_copy ORDER BY id"
+			before := target.state(c)
+			c.Assert(queryStrings(c, target.db, copied), qt.DeepEquals, []string{"1"})
+
+			target.upAndDown(c, target.names.Replace(schema("'a','b','c'", test.column)))
+
+			c.Assert(queryStrings(c, target.db, copied), qt.DeepEquals, []string{"1"})
+			c.Assert(target.state(c), qt.DeepEquals, before)
+		})
+	}
+}
+
 // TestSchemaApplyActsAsAnOwnerItDoesNotInheritE2E widens a column, and rolls it
 // back, as a member of the owner that does not hold the owner's rights. A
 // privilege of the applying role itself, a rule and a default that name an

@@ -167,7 +167,7 @@ func EnumsWithSemantics(
 		diff.Matched.Enums++
 		enumDiff, matchedValues := enumValues(genEnum, dbEnum)
 		diff.Matched.EnumValues += matchedValues
-		if len(enumDiff.ValuesAdded) > 0 || enumDiff.Rebuilds() {
+		if len(enumDiff.ValuesAdded) > 0 || len(enumDiff.ValuesRemoved) > 0 || enumDiff.Reordered {
 			diff.EnumsModified = append(diff.EnumsModified, enumDiff)
 		}
 	}

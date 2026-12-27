@@ -59,16 +59,22 @@ func TestCountRenderedStatementsSkipsCommentOnlyStatements(t *testing.T) {
 }
 
 // TestReportNothingToGenerate holds the no-files sentence to what the
-// comparison could check: "synced" only when nothing was withheld, and the
-// count otherwise (stokaro/ptah#3844).
+// comparison could check: "synced" only when nothing was withheld and no
+// difference was left, and the count otherwise (stokaro/ptah#3844).
 func TestReportNothingToGenerate(t *testing.T) {
 	withheld := coverage.Refused(coverage.Role)
 	withheld.Name = "reporter"
 	tests := []struct {
-		name      string
-		undecided schemadiff.Diagnostics
-		want      string
+		name       string
+		undecided  schemadiff.Diagnostics
+		notPlanned int
+		want       string
 	}{
+		{
+			name:       "a difference left as it is",
+			notPlanned: 1,
+			want:       "No migration files generated for sqlite://app.db, but the schema is not synced: see the warnings above.\n",
+		},
 		{
 			name: "nothing withheld",
 			want: "Schema is synced with sqlite://app.db, no migration files generated.\n",
@@ -85,7 +91,7 @@ func TestReportNothingToGenerate(t *testing.T) {
 			c := qt.New(t)
 			var out bytes.Buffer
 
-			reportNothingToGenerate(&out, "sqlite://app.db", test.undecided)
+			reportNothingToGenerate(&out, "sqlite://app.db", test.undecided, test.notPlanned)
 
 			c.Assert(out.String(), qt.Equals, test.want)
 		})

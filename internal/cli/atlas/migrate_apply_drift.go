@@ -16,6 +16,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/reporttext"
 	"ptah.run/internal/driftgate"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/migration/migrator"
 )
@@ -69,8 +70,10 @@ func prepareAtlasApplyDrift(
 	migrationsEngine string,
 ) (*driftgate.Check, func(), error) {
 	drift := config.PreApplyDrift
-	if drift == nil {
-		return nil, func() {}, nil
+	// The check owns the variable, and a malformed value fails a run without the
+	// check too, before a migration runs.
+	if err := enumrebuild.CheckRequest(); err != nil || drift == nil {
+		return nil, func() {}, err
 	}
 	ctx := cmd.Context()
 	runtime, err := atlasRuntime(ctx, []string{targetURL}, devURL)
@@ -96,7 +99,7 @@ func prepareAtlasApplyDrift(
 		onDrift = driftgate.Continue
 	}
 	_, revisions := plan.RevisionTable()
-	return driftgate.New(driftgate.Options{
+	check, err := driftgate.New(driftgate.Options{
 		ShadowURL: shadowURL,
 		Selection: atlasschema.LiveSelection{
 			Include: include, IncludeSource: includeSource,
@@ -112,7 +115,8 @@ func prepareAtlasApplyDrift(
 		MigrationsEngine:   migrationsEngine,
 
 		DiffPolicy: atlasschema.ProjectDiffPolicy(config),
-	}), release, nil
+	})
+	return check, release, err
 }
 
 // reportAtlasApplyDrift tells a person what the declared drift check did, on
@@ -124,8 +128,13 @@ func reportAtlasApplyDrift(ctx context.Context, out io.Writer, drift *driftgate.
 		return
 	}
 	check := drift.Found()
+	if check != nil {
+		driftgate.WriteNotPlanned(out, *check)
+	}
 	switch {
 	case check == nil:
+	case check.Outcome == migrator.DriftClean && len(check.NotPlanned) > 0:
+		_, _ = fmt.Fprintf(out, "Drift check: the database matches the schema its %s, except for the order of enum values\n", driftgate.AppliedMigrations(*check))
 	case check.Outcome == migrator.DriftClean:
 		_, _ = fmt.Fprintf(out, "Drift check: the database matches the schema its %s\n", driftgate.AppliedMigrations(*check))
 	case check.Outcome == migrator.DriftDrifted:
