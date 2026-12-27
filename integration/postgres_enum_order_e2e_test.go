@@ -36,13 +36,12 @@ func heldOrderDatabase(c *qt.C) string {
 // and for the compatibility one.
 var orderAppliers = []struct {
 	name string
-	run  func(c *qt.C, target, schema string) (string, error)
+	run  func(target, dev, schema string) (string, error)
 }{
-	{name: "ptah", run: func(_ *qt.C, target, schema string) (string, error) {
+	{name: "ptah", run: func(target, _, schema string) (string, error) {
 		return runPtahNativeOutcome("schema", "apply", "--db-url", target, "--schema-file", schema, "--auto-approve")
 	}},
-	{name: "ptah-compat", run: func(c *qt.C, target, schema string) (string, error) {
-		dev, _ := scratchReplayDatabase(c)
+	{name: "ptah-compat", run: func(target, dev, schema string) (string, error) {
 		return runCompatVerb("schema", "apply", "--url", target, "--to", "file://"+filepath.ToSlash(schema), "--dev-url", dev, "--auto-approve")
 	}},
 }
@@ -70,10 +69,11 @@ func TestSchemaApplyLeavesTheOrderOfAnEnumE2E(t *testing.T) {
 			t.Run(applier.name+"/"+test.name, func(t *testing.T) {
 				c := qt.New(t)
 				target := heldOrderDatabase(c)
+				dev, _ := scratchReplayDatabase(c)
 				schema := writeSchemaSQL(c, test.want)
 				file := readStrings(c, target, tableFileQuery)
 
-				out, err := applier.run(c, target, schema)
+				out, err := applier.run(target, dev, schema)
 
 				c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 				c.Assert(strings.Count(out, "NOT PLANNED: enum public.st has its values in the order ('low', 'high', 'medium')"), qt.Equals, 1)
@@ -96,12 +96,13 @@ func TestSchemaApplyChangesTheOrderOfAnEnumOnRequestE2E(t *testing.T) {
 		t.Run(applier.name, func(t *testing.T) {
 			c := qt.New(t)
 			target := heldOrderDatabase(c)
+			dev, _ := scratchReplayDatabase(c)
 			schema := writeSchemaSQL(c, declaredOrder+orderedTable+");")
 			file := readStrings(c, target, tableFileQuery)
 
-			out, err := applier.run(c, target, schema)
+			out, err := applier.run(target, dev, schema)
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-			again, err := applier.run(c, target, schema)
+			again, err := applier.run(target, dev, schema)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", again))
 			c.Assert(again, qt.Contains, "Schema is synced")
@@ -125,57 +126,76 @@ func TestSchemaApplyLeavesAnOrderItCannotChangeE2E(t *testing.T) {
 	c.Assert(readStrings(c, target, enumTableQuery), qt.DeepEquals, []string{"added integer", "e d", "id integer", "s st"})
 }
 
-// TestFilesLeaveTheOrderOfAnEnumE2E writes the migration files of a schema whose
-// enum has another order than what the directory builds. A file holds the other
-// difference alone, no file is written for the order, and the shadow check of a
-// native file accepts the order it leaves.
-func TestFilesLeaveTheOrderOfAnEnumE2E(t *testing.T) {
-	writers := []struct {
-		name string
-		// up names the file that builds the held order, and down the one that
-		// takes it back, which ptah-compat does not read.
-		up, down string
-		write    func(c *qt.C, dir, target, dev, schema string) (string, error)
-	}{
-		{name: "ptah", up: "0000000001_init.up.sql", down: "0000000001_init.down.sql", write: func(_ *qt.C, dir, target, dev, schema string) (string, error) {
-			return runPtahNativeOutcome("migrations", "generate", "--db-url", target, "--migrations-dir", dir, "--schema-file", schema, "--name", "next", "--shadow-db", dev)
-		}},
-		{name: "ptah-compat", up: "1_init.sql", down: "init.txt", write: func(c *qt.C, dir, _, dev, schema string) (string, error) {
+// orderFiles are the desired schemas the file writers get. The directory builds
+// the held order.
+var orderFiles = []struct {
+	name, want string
+	// added is what the new files hold, and empty where the run writes none.
+	added string
+}{
+	{name: "the order alone", want: declaredOrder + orderedTable + ");"},
+	{name: "a new column beside it", want: declaredOrder + orderedTable + ", added int);", added: `ADD COLUMN "added"`},
+}
+
+// TestMigrationsGenerateLeavesTheOrderOfAnEnumE2E writes the migration files of a
+// schema whose enum has another order than what the directory builds. A file
+// holds the other difference alone, no file is written for the order, and the
+// shadow check accepts the order the files leave.
+func TestMigrationsGenerateLeavesTheOrderOfAnEnumE2E(t *testing.T) {
+	for _, test := range orderFiles {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := directoryOf(c, map[string]string{"0000000001_init.up.sql": heldOrder + orderedTable + ");\n", "0000000001_init.down.sql": "DROP TABLE t; DROP TYPE st;\n"})
+			dev, _ := scratchReplayDatabase(c)
+
+			out, err := runPtahNativeOutcome("migrations", "generate", "--db-url", heldOrderDatabase(c), "--migrations-dir", dir,
+				"--schema-file", writeSchemaSQL(c, test.want), "--name", "next", "--shadow-db", dev)
+
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			assertFilesLeaveTheOrder(c, out, dir, test.added)
+		})
+	}
+}
+
+// TestMigrateDiffLeavesTheOrderOfAnEnumE2E is the same of ptah-compat.
+func TestMigrateDiffLeavesTheOrderOfAnEnumE2E(t *testing.T) {
+	for _, test := range orderFiles {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dir := directoryOf(c, map[string]string{"1_init.sql": heldOrder + orderedTable + ");\n"})
+			dev, _ := scratchReplayDatabase(c)
 			_, err := runCompatVerb("migrate", "hash", "--dir", "file://"+filepath.ToSlash(dir))
 			c.Assert(err, qt.IsNil)
-			return runCompatVerb("migrate", "diff", "next", "--dir", "file://"+filepath.ToSlash(dir), "--to", "file://"+filepath.ToSlash(schema), "--dev-url", dev)
-		}},
-	}
-	tests := []struct {
-		name, want string
-		// files is what the new files hold beside the ones of the directory.
-		files string
-	}{
-		{name: "the order alone", want: declaredOrder + orderedTable + ");"},
-		{name: "a new column beside it", want: declaredOrder + orderedTable + ", added int);", files: `ADD COLUMN "added"`},
-	}
-	for _, writer := range writers {
-		for _, test := range tests {
-			t.Run(writer.name+"/"+test.name, func(t *testing.T) {
-				c := qt.New(t)
-				dir := filepath.Join(c.TempDir(), "migrations")
-				c.Assert(os.MkdirAll(dir, 0o750), qt.IsNil)
-				c.Assert(os.WriteFile(filepath.Join(dir, writer.up), []byte(heldOrder+orderedTable+");\n"), 0o600), qt.IsNil)
-				c.Assert(os.WriteFile(filepath.Join(dir, writer.down), []byte("DROP TABLE t; DROP TYPE st;\n"), 0o600), qt.IsNil)
-				dev, _ := scratchReplayDatabase(c)
 
-				out, err := writer.write(c, dir, heldOrderDatabase(c), dev, writeSchemaSQL(c, test.want))
+			out, err := runCompatVerb("migrate", "diff", "next", "--dir", "file://"+filepath.ToSlash(dir),
+				"--to", "file://"+filepath.ToSlash(writeSchemaSQL(c, test.want)), "--dev-url", dev)
 
-				c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
-				c.Assert(strings.Count(out, "warning: Not planned: enum public.st"), qt.Equals, 1, qt.Commentf("%s", out))
-				c.Assert(out, qt.Not(qt.Matches), "(?s).*(is synced with|Schema is synced).*")
-				written := laterFiles(c, dir)
-				c.Assert(written, qt.Contains, test.files)
-				c.Assert(written, qt.Not(qt.Contains), "ptah_old")
-				c.Assert(written == "", qt.Equals, test.files == "")
-			})
-		}
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			assertFilesLeaveTheOrder(c, out, dir, test.added)
+		})
 	}
+}
+
+// assertFilesLeaveTheOrder checks that a run which printed out wrote added into
+// dir and nothing about the enum, and that it named the order it left.
+func assertFilesLeaveTheOrder(c *qt.C, out, dir, added string) {
+	c.Helper()
+	c.Assert(strings.Count(out, "warning: Not planned: enum public.st"), qt.Equals, 1, qt.Commentf("%s", out))
+	c.Assert(out, qt.Not(qt.Matches), "(?s).*is synced with.*")
+	written := laterFiles(c, dir)
+	c.Assert(written, qt.Contains, added)
+	c.Assert(written, qt.Not(qt.Contains), "ptah_old")
+	c.Assert(written == "", qt.Equals, added == "")
+}
+
+// directoryOf is a new directory with files.
+func directoryOf(c *qt.C, files map[string]string) string {
+	c.Helper()
+	dir := c.TempDir()
+	for name, content := range files {
+		c.Assert(os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600), qt.IsNil)
+	}
+	return dir
 }
 
 // laterFiles is the text of every up file of dir except the first one.
