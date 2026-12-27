@@ -162,14 +162,14 @@ func TestGeneratedReplacement_TheComparisonKnowsMoreE2E(t *testing.T) {
 }
 
 // TestGeneratedReplacement_AKeyPutBackE2E changes the columns of a primary key.
-// One ALTER TABLE drops the key and adds it back, so no row is ever without a
-// key and `schema apply` does not rate the plan destructive. The comparison of
-// --check-destructive reads the columns.
+// One ALTER TABLE keeps a key throughout, so the SQL file can run. Both
+// commands with access to the comparison see that (a, b) allows duplicate
+// values of a and report the loss of the original uniqueness guarantee.
 func TestGeneratedReplacement_AKeyPutBackE2E(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(answersOn(c, generatedChange{
 		url:    mysqlGuardScratch(dbtarget.MySQLAdmin),
 		before: "CREATE TABLE t (a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (a));\n",
 		after:  "CREATE TABLE t (a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (a, b));\n",
-	}), qt.Equals, answers{generate: 2, up: 0, prompt: false})
+	}), qt.Equals, answers{generate: 2, up: 0, prompt: true})
 }

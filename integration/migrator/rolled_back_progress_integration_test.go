@@ -408,6 +408,8 @@ func runRejectsUnwitnessedExecutionBoundaries(t *testing.T, dbURL, adminURL, dia
 		c.Assert(err, qt.IsNil)
 		defer issue887CloseConnection(t, conn)
 
+		// A transaction command stops at preflight. Use an ordinary
+		// executable comment to exercise the separate witness check.
 		names := issue887Names(dialect + "_exec_comment")
 		cleanupIssue887(t, conn, names)
 		defer cleanupIssue887(t, conn, names)
@@ -415,10 +417,20 @@ func runRejectsUnwitnessedExecutionBoundaries(t *testing.T, dbURL, adminURL, dia
 			"CREATE TABLE %s (id INTEGER PRIMARY KEY, note VARCHAR(64))", names.ledgerTable,
 		))
 		c.Assert(err, qt.IsNil)
+		control := migrator.CreateMigrationFromSQL(
+			1, "transaction control",
+			fmt.Sprintf("/*! SET autocommit = 0 */; INSERT INTO %s VALUES (1, 'one')", names.ledgerTable),
+			fmt.Sprintf("DELETE FROM %s", names.ledgerTable),
+		)
+		err = issue887Migrator(conn, names, control).MigrateUp(ctx)
+		c.Assert(err, qt.ErrorMatches, `.*controls transaction state.*`)
+		c.Assert(issue887LedgerCount(t, conn, names), qt.Equals, int64(0))
+		c.Assert(issue887RevisionCount(t, conn, names), qt.Equals, int64(0))
+
 		migration := migrator.CreateMigrationFromSQL(
 			1,
 			"executable comment",
-			fmt.Sprintf("/*! SET autocommit = 0 */; INSERT INTO %s VALUES (1, 'one')", names.ledgerTable),
+			fmt.Sprintf("/*!40101 SET NAMES utf8mb4 */; INSERT INTO %s VALUES (1, 'one')", names.ledgerTable),
 			fmt.Sprintf("DELETE FROM %s", names.ledgerTable),
 		)
 
