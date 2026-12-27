@@ -621,6 +621,12 @@ that reaches CockroachDB reads `cockroachdb`. A caller that holds migrations
 written for one engine compares it with the engine it expected before it acts
 on the rest of the document.
 
+The MySQL hook passes `--single-transaction --routines --events`. InnoDB can
+accept writes during the dump. Tables without transactions can be inconsistent
+with each other. Check the backup account's privileges. A missing `EVENT`
+privilege can stop the run, but a successful dump can omit routines the
+account cannot see. On MySQL, check `SHOW_ROUTINE` and inspect the backup.
+
 In an Atlas directory whose files run under their positions in file-name order,
 because a version such as `00` or `v1` is not a decimal number above zero, the
 numbers the migrator works with are positions. A position moves when a file is

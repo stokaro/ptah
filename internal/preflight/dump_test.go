@@ -144,7 +144,7 @@ func TestMySQLDump_CarriesTheTLSOfTheAddress(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(results, qt.HasLen, 1)
-			want := []string{"--result-file", results[0].Artifact, "--protocol=TCP", "--host", "db.internal", "--port", "3307"}
+			want := []string{"--result-file", results[0].Artifact, "--single-transaction", "--routines", "--events", "--protocol=TCP", "--host", "db.internal", "--port", "3307"}
 			want = append(append(want, test.want...), "--user", "app", "shop")
 			c.Assert(program.runs, qt.DeepEquals, [][]string{want})
 		})

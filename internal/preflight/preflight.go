@@ -577,7 +577,7 @@ func (r Runner) mysqlDumpTLSArgs(ctx context.Context, opts Options, server atlas
 // mysqlDumpCommand points mysqldump at the server and the database the
 // migration connects to.
 func mysqlDumpCommand(parsed atlasurl.MySQLURL, tlsArgs []string, outputPath string) (args, env []string) {
-	args = []string{"--result-file", outputPath}
+	args = []string{"--result-file", outputPath, "--single-transaction", "--routines", "--events"}
 	if host, port, tcp := parsed.HostPort(); tcp {
 		args = append(args, "--protocol=TCP", "--host", host, "--port", port)
 	} else {

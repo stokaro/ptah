@@ -239,7 +239,7 @@ func TestMySQLDumpParsesTCPURLAndKeepsPasswordOutOfArgs(t *testing.T) {
 	c.Assert(runner.calls[0].Name, qt.Equals, "mysqldump")
 	c.Assert(runner.calls[0].Args, qt.DeepEquals, []string{
 		"--result-file",
-		results[0].Artifact,
+		results[0].Artifact, "--single-transaction", "--routines", "--events",
 		"--protocol=TCP",
 		"--host",
 		"db.internal",
@@ -277,7 +277,7 @@ func TestMySQLDumpAcceptsURLWithoutUserInfo(t *testing.T) {
 	// the server the migration connects to rather than at its own default.
 	c.Assert(runner.calls[0].Args, qt.DeepEquals, []string{
 		"--result-file",
-		results[0].Artifact,
+		results[0].Artifact, "--single-transaction", "--routines", "--events",
 		"--protocol=TCP",
 		"--host",
 		"db.internal",

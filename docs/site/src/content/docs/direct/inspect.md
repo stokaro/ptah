@@ -137,7 +137,9 @@ have is still created there.
 
 `ptah introspect` writes the live schema as annotated Go structs — Ptah's
 desired-schema representation — so the database you already have becomes the
-model you edit from now on:
+model you edit. With `--add-db-tags` or `--add-json-tags`, a column name that
+contains a backtick uses a quoted Go string for the entire struct tag. The
+tag keeps the original column name.
 
 ```bash
 ptah introspect \

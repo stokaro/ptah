@@ -1224,7 +1224,11 @@ func structTags(field schemamodel.Field, opts Options) string {
 	if len(tags) == 0 {
 		return ""
 	}
-	return " `" + strings.Join(tags, " ") + "`"
+	tag := strings.Join(tags, " ")
+	if strings.ContainsRune(tag, '`') {
+		return " " + strconv.Quote(tag)
+	}
+	return " `" + tag + "`"
 }
 
 func sqlTypeToGoType(sqlType string) string {
