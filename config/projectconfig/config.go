@@ -114,6 +114,9 @@ type Config struct {
 	// diagnostic about a selector in the list uses it to point at the file
 	// that holds it.
 	ExcludeOrigin string
+	// MigrationExclude lists the selectors from Atlas migration.exclude for
+	// versioned migration comparisons.
+	MigrationExclude []string
 	// Include lists the include selectors of the selected atlas.hcl env, the
 	// default of --include: the comparison verbs keep the objects it selects on
 	// both sides, and an --include value replaces it. Empty selects everything.
@@ -355,11 +358,12 @@ const (
 	// migration names on purpose: StringField is an exported iota enum, and
 	// inserting into the middle would renumber every constant after it.
 	StringMigrationBaseline
-	StringMigrationToVersion
 	// StringMigrationRunner is appended for the same reason.
 	StringMigrationRunner
 	// StringMigrationMigrationLockName is appended for the same reason.
 	StringMigrationMigrationLockName
+	// StringMigrationToVersion identifies the configured migration apply bound.
+	StringMigrationToVersion
 	stringFieldCount
 )
 
@@ -898,8 +902,6 @@ type MigrationConfig struct {
 	Baseline string
 	// ToVersion limits migration application to the named version.
 	ToVersion string
-	// Exclude names objects outside the scope of versioned migration comparisons.
-	Exclude []string
 	// Runner is the tool the migration directory is written for, which
 	// decides who opens the transaction each file runs in: "ptah", whose
 	// migrator wraps each file, or "golang-migrate", which opens none. Empty
@@ -1483,6 +1485,13 @@ func Merge(base, override Config) Config {
 	if override.presence.has(fieldExclude) || len(override.Exclude) > 0 {
 		result.ExcludeOrigin = override.ExcludeOrigin
 	}
+	result.MigrationExclude = mergeStringSliceValue(
+		base.MigrationExclude,
+		override.MigrationExclude,
+		fieldMigrationExclude,
+		override.presence,
+		&result.presence,
+	)
 	result.Include = mergeStringSliceValue(
 		base.Include,
 		override.Include,
@@ -1785,13 +1794,6 @@ func mergeMigration(
 		base.ToVersion,
 		override.ToVersion,
 		fieldMigrationToVersion,
-		overridePresence,
-		resultPresence,
-	)
-	result.Exclude = mergeStringSliceValue(
-		base.Exclude,
-		override.Exclude,
-		fieldMigrationExclude,
 		overridePresence,
 		resultPresence,
 	)

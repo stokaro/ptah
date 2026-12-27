@@ -644,10 +644,15 @@ a registry over plain HTTP. Both are Ptah extensions and
 
 `data "sql"` runs one query against `url` and accepts optional positional
 `args` containing strings, booleans, numbers, or nulls. Whole numbers bind as
-signed 64-bit integers, and out-of-range integers are refused. The query must return
-one column, and every non-null row must have the same HCL type. A heterogeneous
-result fails explicitly. Its object result has `count`, the first row as
-`value` (null when there are no rows), and every row as `values`:
+signed 64-bit integers, and out-of-range integers are refused. With
+`args = [42]`, SQLite `SELECT typeof(?)` returns `integer` in Ptah and `real`
+in Atlas CE v1.4.0. The integer binding preserves precision for whole numbers
+above the exact range of a floating-point value.
+
+The query must return one column, and every non-null row must have the same
+HCL type. A heterogeneous result fails explicitly. Its object result has
+`count`, the first row as `value` (null when there are no rows), and every row
+as `values`:
 
 ```hcl
 data "sql" "tenants" {

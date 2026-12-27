@@ -1744,7 +1744,7 @@ func (p atlasParser) parseMigrationAttr(
 		if err != nil {
 			return err
 		}
-		migration.Exclude = values
+		cfg.MigrationExclude = values
 		cfg.presence.mark(fieldMigrationExclude)
 	case "revisions_schema":
 		value, err := p.stringAttr(attrName, attr)

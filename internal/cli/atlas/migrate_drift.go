@@ -446,7 +446,7 @@ func resolveAtlasVerbInstances(
 		}
 		config := projectconfig.Merge(ptah, project.Config)
 		if useExcludeFlag {
-			config.Migration.Exclude = nil
+			config.MigrationExclude = nil
 		}
 		configs = append(configs, config)
 	}

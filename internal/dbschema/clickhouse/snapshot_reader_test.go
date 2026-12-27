@@ -406,7 +406,7 @@ func TestRedactedViewDefinitionBlocksSnapshotAndRollback(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(current.Views, qt.HasLen, 1)
 	c.Assert(current.UnmodeledObjects, qt.HasLen, 1)
-	c.Assert(current.UnmodeledObjects[0].DefinitionIncomplete, qt.Equals, true)
+	c.Assert(current.UnmodeledObjects[0].DefinitionIncomplete, qt.IsTrue)
 
 	runtime, err := builtin.New()
 	c.Assert(err, qt.IsNil)

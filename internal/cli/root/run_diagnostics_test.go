@@ -234,9 +234,9 @@ func statusProject(c *qt.C) {
 	c.Assert(os.WriteFile("atlas.hcl", []byte(`env "local" {
   url     = "sqlite://`+filepath.ToSlash(filepath.Join(dir, "status.db"))+`"
   project = "ignored"
-  owner   = "ignored"
   migration {
-    dir = "file://migrations"
+    dir       = "file://migrations"
+    skip_lock = true
   }
 }
 `), 0o600), qt.IsNil)

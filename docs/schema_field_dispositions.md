@@ -79,7 +79,7 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-601 fields are reachable from the desired schema, and each one carries
+605 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
@@ -87,7 +87,7 @@ exactly one disposition.
 | `ddl` | 486 | reaches rendered SQL on at least one target |
 | `comparison` | 44 | read when two schemas are compared, and written into no statement |
 | `planning` | 6 | read while a change set is assembled or ordered |
-| `derived` | 16 | computed from other fields rather than authored |
+| `derived` | 20 | computed from other fields rather than authored |
 | `source` | 25 | identifies the source text the declaration was read from |
 | `export` | 13 | what a generated document carries, or reports that it cannot |
 | `data` | 11 | reference or seed rows, which are not DDL |
@@ -155,7 +155,7 @@ migration nobody asked for.
 | `schemamodel.Table.PrimaryKeyFacets` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Table.PrimaryKeyMethod` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Table.PrimaryKeyName` | `oracle`, `yugabytedb` | both | goschematodb drops it: the catalog is the same with and without it |
-| `schemamodel.Table.PrimaryKeyName` | `cockroachdb`, `postgres`, `sqlite` | from-catalog | dbschematogo drops it: the converted-back declaration is the same with and without it |
+| `schemamodel.Table.PrimaryKeyName` | `sqlite` | from-catalog | dbschematogo drops it: the converted-back declaration is the same with and without it |
 | `schemamodel.Table.PrimaryKeyName` | `sqlite` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
 | `schemamodel.Table.PrimaryKeyParts` | `mariadb`, `mysql`, `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
 | `schemamodel.Trigger.Dialects` | `clickhouse` | both | goschematodb drops it: the catalog is the same with and without it |
@@ -790,9 +790,13 @@ migration nobody asked for.
 | `schemamodel.Schema.Comment` | `ddl` | — |
 | `schemamodel.Schema.Facets` | `ddl` | — |
 | `schemamodel.Schema.Name` | `ddl` | — |
+| `schemamodel.SelfReferencingFK.Deferrable` | `derived` | part of that derived record |
 | `schemamodel.SelfReferencingFK.FieldName` | `derived` | part of that derived record |
 | `schemamodel.SelfReferencingFK.Foreign` | `derived` | part of that derived record |
 | `schemamodel.SelfReferencingFK.ForeignKeyName` | `derived` | part of that derived record |
+| `schemamodel.SelfReferencingFK.Initially` | `derived` | part of that derived record |
+| `schemamodel.SelfReferencingFK.Match` | `derived` | part of that derived record |
+| `schemamodel.SelfReferencingFK.NotEnforced` | `derived` | part of that derived record |
 | `schemamodel.SelfReferencingFK.OnDelete` | `derived` | part of that derived record |
 | `schemamodel.SelfReferencingFK.OnUpdate` | `derived` | part of that derived record |
 | `schemamodel.Sequence.AsType` | `ddl` | — |

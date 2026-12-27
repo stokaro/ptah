@@ -143,7 +143,8 @@ type Order struct {
 	desired, err := goschema.ParseSource(runtime.Annotations(), "after.go", strings.ReplaceAll(parent, "INT", "BIGINT")+order+newField+"}\n")
 	c.Assert(err, qt.IsNil)
 	for _, prior := range []struct{ name, source string }{{"a new table", parent}, {"a new column", parent + order + "}\n"}} {
-		c.Run(prior.name, func(c *qt.C) {
+		t.Run(prior.name, func(t *testing.T) {
+			c := qt.New(t)
 			current, err := goschema.ParseSource(runtime.Annotations(), "before.go", prior.source)
 			c.Assert(err, qt.IsNil)
 			diff, err := schemadiff.CompareSchemas(c.Context(), &desired, &current, "mysql", runtime)

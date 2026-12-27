@@ -1422,8 +1422,11 @@ before you point the repo block at the bucket.
 `data "sql"` executes one query against `url`. The query must return one
 column. Optional positional `args` accept strings, booleans, numbers, and
 nulls. Whole numbers bind as signed 64-bit integers. Values outside that range
-are refused. The result object contains the row count, the first row, and all
-rows:
+are refused. With `args = [42]`, SQLite `SELECT typeof(?)` returns `integer`
+in Ptah and `real` in Atlas CE v1.4.0. The integer binding preserves precision
+for whole numbers above the exact range of a floating-point value.
+
+The result object contains the row count, the first row, and all rows:
 
 ```hcl
 data "sql" "tenants" {

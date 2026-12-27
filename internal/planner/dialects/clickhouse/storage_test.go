@@ -135,7 +135,8 @@ func TestClickHousePlansDependentsAroundColumnChanges(t *testing.T) {
 				desired, current *schemamodel.Database
 				want             []string
 			}{{"forward", &after, &before, test.forward}, {"reverse", &before, &after, test.reverse}} {
-				c.Run(direction.name, func(c *qt.C) {
+				t.Run(direction.name, func(t *testing.T) {
+					c := qt.New(t)
 					diff, err := schemadiff.CompareSchemas(c.Context(), direction.desired, direction.current, "clickhouse", runtime)
 					c.Assert(err, qt.IsNil)
 					statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), runtime, diff, "clickhouse")
