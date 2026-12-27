@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/internal/atlasmigrateimport"
 	"ptah.run/internal/migratesum"
+	"ptah.run/internal/projectedvolume"
 	"ptah.run/internal/rundiag"
 	"ptah.run/migration/migrationfile"
 )
@@ -66,7 +67,11 @@ func ReportUncoveredIn(ctx context.Context, out io.Writer, fsys fs.FS, format mi
 // Atlas file selection leaves out: anything below the top level, and any
 // top-level name whose extension is spelled other than ".sql".
 func uncoveredFiles(fsys fs.FS) ([]string, error) {
-	names, err := atlasmigrateimport.SumFileNames(fsys, atlasmigrateimport.FormatAtlas)
+	visible, err := projectedvolume.Visible(fsys)
+	if err != nil {
+		return nil, err
+	}
+	names, err := atlasmigrateimport.SumFileNames(visible, atlasmigrateimport.FormatAtlas)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +81,7 @@ func uncoveredFiles(fsys fs.FS) ([]string, error) {
 	}
 
 	var uncovered []string
-	err = fs.WalkDir(fsys, ".", func(p string, entry fs.DirEntry, walkErr error) error {
+	err = fs.WalkDir(visible, ".", func(p string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}

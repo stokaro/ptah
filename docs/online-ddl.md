@@ -19,10 +19,9 @@ Annotate a migration file with a ptah directive comment:
 ALTER TABLE users ADD COLUMN bio TEXT;
 ```
 
-Every `ALTER TABLE` statement in that migration is routed through the chosen
-tool (`ghost` or `pt-osc`); non-ALTER statements run normally on the
-migration connection. `online_ddl_tool=none` opts the migration out of
-automatic threshold routing (see below).
+The directive selects a tool (`ghost` or `pt-osc`) for `ALTER TABLE` statements
+in the migration. Other statements run on the migration connection.
+`online_ddl_tool=none` opts the migration out of automatic threshold routing.
 
 The online-DDL directive must appear **before the first executable statement**.
 Blank lines and indentation are fine; a line below the statements is not, and
@@ -55,9 +54,9 @@ online_ddl:
     - --max-load=Threads_running=25
 ```
 
-With this config, any `ALTER TABLE` whose target table has an estimated row
-count (from `information_schema.TABLES`) at or above `threshold_rows` is
-routed through the tool automatically. Smaller tables get a plain `ALTER`.
+With this config, eligible `ALTER TABLE` statements route through the tool
+when the target table's estimated row count from `information_schema.TABLES`
+reaches `threshold_rows`. Smaller tables get a plain `ALTER`.
 `args` are appended verbatim to every tool invocation — this is where
 deployment-specific switches belong.
 
@@ -110,6 +109,19 @@ Fallback behavior depends on how the tool was selected:
   behind, and rerunning a plain ALTER on top could double-apply).
 
 `--dry-run` logs the tool invocation that would run without executing it.
+
+## Primary and unique keys with gh-ost
+
+Ptah refuses to send an `ALTER TABLE` that adds a primary or unique key to
+gh-ost. This covers table constraints and inline keys on added, modified, or
+changed columns, whether a directive or the row threshold selected gh-ost.
+Its copy uses `INSERT IGNORE`, which can skip rows that violate the new key.
+Use `-- +ptah online_ddl_tool=none` to run a plain `ALTER TABLE` and let the
+database check the constraint.
+
+The same copy can coerce data when a column type narrows or a column becomes
+`NOT NULL`. Use a plain `ALTER TABLE` when you need the server to validate
+the conversion with its normal SQL mode.
 
 ## Invocation details
 

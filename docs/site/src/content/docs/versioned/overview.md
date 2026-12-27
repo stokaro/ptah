@@ -52,6 +52,9 @@ ptah migrations create add_orders --migrations-dir ./migrations
 `create` scaffolds the pair and leaves their contents to you. Nothing here reads
 a schema source, and nothing later asks for one.
 
+Ptah-format SQL files keep literal text such as `{{ .Env }}`. Only
+Atlas-format SQL migrations can render Go templates with `--atlas-env`.
+
 ### Ptah derives them from a desired schema
 
 ```bash

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"slices"
 	"strconv"
@@ -672,21 +671,8 @@ func (e *CheckpointRollbackError) Error() string {
 	)
 }
 
-func migrationFuncFromSQLFilenameWithMetadata(
-	filename string,
-	fsys fs.FS,
-	hooks statementExecutionHooks,
-	atlasTemplateData any,
-) (sqlMigrationFile, error) {
-	sql, err := readSQLMigrationFile(fsys, filename, atlasTemplateData)
-	if err != nil {
-		return sqlMigrationFile{}, err
-	}
-	return migrationFuncFromSQLContentWithMetadata(filename, sql, hooks)
-}
-
 // migrationFuncFromSQLContentWithMetadata builds one half of a migration from
-// the already-read (and template-rendered) content of a file whose name gives
+// the already-read content of a file whose name gives
 // its direction, .up.sql or .down.sql: a txtar archive contributes its
 // migration.sql section and its check files, any other content is executed
 // as-is. A down.sql section is marked in both; see [StrayDownSectionError].
@@ -730,11 +716,6 @@ func atlasSQLMigrationFileFromSQLContentWithMetadata(
 		return atlasSQLMigrationFile{}, err
 	}
 	return atlasSQLMigrationFile{up: up}, nil
-}
-
-func readSQLMigrationFile(fsys fs.FS, filename string, atlasTemplateData any) (string, error) {
-	sql, _, err := migrationfile.RenderAtlasTemplateSQL(fsys, filename, atlasTemplateData)
-	return sql, err
 }
 
 func atlasSQLMigrationFileFromSQL(filename, sql string, hooks statementExecutionHooks) (atlasSQLMigrationFile, bool, error) {

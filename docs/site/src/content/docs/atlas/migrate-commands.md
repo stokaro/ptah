@@ -866,6 +866,8 @@ Every other format is captured first and then converted in memory to Atlas
 single-file, up-only migrations, so apply executes only the source tool's
 forward (up) SQL and never its down, rollback, undo, or metadata section. This
 shares format parsers and up/down semantics with `ptah-compat migrate import`.
+Both commands preserve blank lines inside quoted SQL text, including
+double-quoted strings and strings with backslash-escaped quotes.
 Conventional Liquibase import adds a persistence adapter that splits changesets
 into numeric Atlas files; direct apply retains its numbered-file requirement and
 source-file boundary.

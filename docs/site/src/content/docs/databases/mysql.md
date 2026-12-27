@@ -3346,6 +3346,11 @@ online_ddl:
   threshold_rows: 1000000
 ```
 
+Ptah refuses an `ALTER TABLE` routed to gh-ost if it adds a primary or unique
+key, including a key declared inline on a column. gh-ost can skip rows that
+violate the new key. Use `-- +ptah online_ddl_tool=none` to let the database
+apply and validate the statement directly.
+
 A tool-routed migration runs on the tool's own connections and is not atomic:
 keep online-DDL migrations minimal, ideally one `ALTER` per file. The
 `online_ddl` keys, including `fallback` and `args`, are listed in
