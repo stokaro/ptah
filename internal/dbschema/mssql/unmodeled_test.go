@@ -210,18 +210,22 @@ func TestReader_SnapshotsBesideAnXMLIndex_HappyPath(t *testing.T) {
 	c.Assert(live.UnmodeledObjects, qt.HasLen, 1)
 }
 
+// answeringThreeTables scripts a server that holds the pair of a system-versioned
+// table and a table beside it.
+func answeringThreeTables(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	if strings.Contains(query, "COALESCE(ep.value, '')") && strings.Contains(query, "FROM sys.tables AS t") && !strings.Contains(query, "sys.columns") {
+		return dbtest.QueryResult{Columns: []string{"schema_name", "name", "comment"},
+			Rows: [][]driver.Value{{"dbo", "other", ""}, {"dbo", "price", ""}, {"dbo", "price_history", ""}}}, nil
+	}
+	return answeringMarked("t.temporal_type", temporalColumns, []driver.Value{"dbo", "price", int64(2), "dbo", "price_history"},
+		[]driver.Value{"dbo", "price_history", int64(1), "dbo", "price"})(query, args)
+}
+
 // TestReader_LeavesASystemVersionedTableOutBesideAKeptOne reads under an include
 // selector that keeps another table, which leaves the pair out.
 func TestReader_LeavesASystemVersionedTableOutBesideAKeptOne(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(t, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
-		if strings.Contains(query, "COALESCE(ep.value, '')") && strings.Contains(query, "FROM sys.tables AS t") && !strings.Contains(query, "sys.columns") {
-			return dbtest.QueryResult{Columns: []string{"schema_name", "name", "comment"},
-				Rows: [][]driver.Value{{"dbo", "other", ""}, {"dbo", "price", ""}, {"dbo", "price_history", ""}}}, nil
-		}
-		return answeringMarked("t.temporal_type", temporalColumns, []driver.Value{"dbo", "price", int64(2), "dbo", "price_history"},
-			[]driver.Value{"dbo", "price_history", int64(1), "dbo", "price"})(query, args)
-	})
+	db := dbtest.Open(t, answeringThreeTables)
 	ctx := atlasfilter.ReadScope(t.Context(), must.Must(builtin.New()).Selections(), nil, []string{"other"})
 
 	_, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchemaContext(ctx)

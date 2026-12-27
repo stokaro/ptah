@@ -50,6 +50,18 @@ func TestPlanner_RefusesADropWhoseCreateIsANote(t *testing.T) {
 	}
 }
 
+// TestPlanner_KeepsTheNoteOfARoutineThatReplacesNothing plans a routine Oracle
+// gets no CREATE for beside the removal of another one. Nothing makes room for
+// it, so the plan goes on.
+func TestPlanner_KeepsTheNoteOfARoutineThatReplacesNothing(t *testing.T) {
+	c := qt.New(t)
+	diff := handover(schemamodel.Function{Language: "plsql", Parameters: "p IN NUMBER DEFAULT 1"})
+	diff.FunctionsRemoved[0].Name = "other"
+	nodes, err := mysql.NewForDialect(platform.Oracle, capability.Oracle23()).GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+	c.Assert(err, qt.IsNil)
+	c.Assert(nodes, qt.HasLen, 2)
+}
+
 func TestPlanner_DropsARoutineForOneItCreates(t *testing.T) {
 	tests := []struct {
 		name, dialect string

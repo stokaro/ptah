@@ -239,14 +239,8 @@ func (c sqliteSchemaCatalog) views(schema, readSchema string) (views []catalog.V
 // tokens: a name in quotes or a comment before it can hold the word.
 func storedViewQuery(ddl string) string {
 	scanner := lexer.NewLexerWithOptions(ddl, dialectlexer.Options(platform.SQLite))
-	depth := 0
 	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
-		switch {
-		case token.MatchOperatorValue("("):
-			depth++
-		case token.MatchOperatorValue(")"):
-			depth--
-		case depth == 0 && token.MatchIdentifierValue("AS"):
+		if token.MatchIdentifierValue("AS") {
 			return strings.TrimSpace(ddl[token.End:])
 		}
 	}

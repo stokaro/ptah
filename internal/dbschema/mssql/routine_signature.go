@@ -160,55 +160,63 @@ var (
 
 // parameterDefaults is the default each parameter of a routine states in the
 // routine's definition, as written there, by the parameter's name in lower
-// case. The header is read as T-SQL tokens, so a comma or a word in a comment
-// or a string ends nothing. A default is a constant, NULL or a bare word.
+// case. A default is a constant, NULL or a bare word.
 func parameterDefaults(definition string) map[string]string {
-	tokens := significantTokens(definition)
 	defaults := make(map[string]string)
-	// listDepth is the depth the parameters stand at: one in parentheses, which
-	// a function needs and a procedure may write, and zero without them.
-	depth, listDepth, name, from := 0, -1, "", -1
-	for i := 0; i < len(tokens); i++ {
-		token := tokens[i]
-		if token.MatchOperatorValue("(") {
-			depth++
+	for _, parameter := range headerParameters(significantTokens(definition)) {
+		at := slices.IndexFunc(parameter, func(token lexer.Token) bool { return token.MatchOperatorValue("=") })
+		if at < 0 {
 			continue
 		}
-		if token.MatchOperatorValue(")") {
-			depth--
+		value := parameter[at+1:]
+		if end := slices.IndexFunc(value, func(token lexer.Token) bool { return matchesWord(token, headerModifiers) }); end >= 0 {
+			value = value[:end]
 		}
-		listed := listDepth >= 0 && depth <= listDepth
-		ends := matchesWord(token, headerEnds) && (listed || listDepth < 0) || listed && depth < listDepth
-		if from >= 0 && (ends || listed && (token.MatchOperatorValue(",") || matchesWord(token, headerModifiers))) {
-			defaults[name] = definition[from:tokens[i-1].End]
-			from = -1
-		}
-		switch {
-		case ends:
-			return defaults
-		case from < 0 && strings.HasPrefix(token.Value, "@") && (listDepth < 0 || depth == listDepth):
-			listDepth = depth
-			name, i = parameterName(tokens, i)
-		case from < 0 && listed && token.MatchOperatorValue("=") && i+1 < len(tokens):
-			from = tokens[i+1].Start
+		if len(value) > 0 {
+			defaults[strings.ToLower(definition[parameter[0].Start:parameter[nameTokens(parameter)-1].End])] = definition[value[0].Start:value[len(value)-1].End]
 		}
 	}
 	return defaults
 }
 
-// parameterName reads the parameter's name that starts at tokens[at], in lower
-// case, and answers the last token of it. The AS a procedure may write between
-// a name and its type belongs to the name here, so it does not end the header.
-func parameterName(tokens []lexer.Token, at int) (name string, last int) {
-	name = tokens[at].Value
-	if name == "@" && at+1 < len(tokens) {
-		at++
-		name += tokens[at].Value
+// headerParameters are the parameters of a routine's header, each as its
+// tokens. The list may stand in parentheses, which a function needs, and ends
+// before the options, the result or the AS in front of the body. The AS a
+// procedure may write between a name and its type is not that one.
+func headerParameters(tokens []lexer.Token) [][]lexer.Token {
+	start := slices.IndexFunc(tokens, func(token lexer.Token) bool {
+		return strings.HasPrefix(token.Value, "@") || matchesWord(token, headerEnds)
+	})
+	if start < 0 || matchesWord(tokens[start], headerEnds) {
+		return nil
 	}
-	if at+1 < len(tokens) && tokens[at+1].MatchIdentifierValue("AS") {
-		at++
+	var parameters [][]lexer.Token
+	depth := 0
+	for i := start; i < len(tokens); i++ {
+		token := tokens[i]
+		switch {
+		case token.MatchOperatorValue("("):
+			depth++
+		case token.MatchOperatorValue(")") && depth > 0:
+			depth--
+		case depth > 0:
+		case token.MatchOperatorValue(","):
+			parameters = append(parameters, tokens[start:i])
+			start = i + 1
+		case token.MatchIdentifierValue("AS") && i-start == nameTokens(tokens[start:]):
+		case token.MatchOperatorValue(")"), matchesWord(token, headerEnds):
+			return append(parameters, tokens[start:i])
+		}
 	}
-	return strings.ToLower(name), at
+	return append(parameters, tokens[start:])
+}
+
+// nameTokens is how many tokens spell the name parameter starts with.
+func nameTokens(parameter []lexer.Token) int {
+	if parameter[0].Value == "@" && len(parameter) > 1 {
+		return 2
+	}
+	return 1
 }
 
 func matchesWord(token lexer.Token, words []string) bool {
