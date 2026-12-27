@@ -296,6 +296,10 @@ type BaselineColumn struct {
 	// back as generated loses no value a client wrote. False where the host
 	// does not report it, which leaves such a drop reported.
 	Generated bool `json:"generated,omitempty"`
+
+	// AutoIncrement records the MySQL column attribute that MODIFY and
+	// CHANGE remove when the new definition omits it.
+	AutoIncrement bool `json:"auto_increment,omitempty"`
 	// Default is the column's DEFAULT expression as the host read it, which
 	// on the PostgreSQL family is the server's own spelling, such as
 	// `nextval('s'::regclass)`. The server writes a sequence such a constant

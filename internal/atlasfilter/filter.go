@@ -2119,7 +2119,16 @@ func (s *exclusionState) excludeGeneratedPrimaryKeys(
 			continue
 		}
 		candidates := s.primaryKeyNameCandidates(table)
-		if !s.matchesAny(constraintTypes("PRIMARY KEY"), candidates...) {
+		// Removing one part cannot turn the rest into a shorter primary key.
+		// Leave the surviving columns with the same nullability as on the server.
+		removed := s.matchesAny(constraintTypes("PRIMARY KEY"), candidates...)
+		for column := range keyColumns[table.StructName] {
+			if s.generatedColumnExcluded(table, column) {
+				removed = true
+				break
+			}
+		}
+		if !removed {
 			continue
 		}
 		removedKeys[table.StructName] = keyColumns[table.StructName]
@@ -2227,10 +2236,6 @@ func withoutPrimaryKey(table schemamodel.Table) schemamodel.Table {
 func (s *exclusionState) stripGeneratedTableColumnReferences(tables []schemamodel.Table) []schemamodel.Table {
 	out := slices.Clone(tables)
 	for i := range out {
-		out[i].PrimaryKey = s.filterGeneratedColumnNames(out[i], out[i].PrimaryKey)
-		out[i].PrimaryKeyParts = keep(out[i].PrimaryKeyParts, func(part schemamodel.PrimaryKeyPart) bool {
-			return !s.generatedColumnExcluded(out[i], part.Name)
-		})
 		out[i].PrimaryKeyInclude = s.filterGeneratedColumnNames(out[i], out[i].PrimaryKeyInclude)
 	}
 	return out

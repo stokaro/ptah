@@ -210,19 +210,9 @@ var createOptions = []string{
 // create reads a CREATE of one object. A definer, an algorithm and SQL SECURITY
 // may stand before the kind on MySQL and MariaDB.
 func (r objectReader) create() (objectCreate, bool) {
-	if !HasWordPrefix(r.w, "CREATE") {
+	at, kind, temporary := createdObject(r.w)
+	if at == 0 {
 		return objectCreate{}, false
-	}
-	at, defining, temporary := 1, false, false
-	kind, known := objectKindAt(r.w, at)
-	for ; !known; kind, known = objectKindAt(r.w, at) {
-		if at >= len(r.w) || !defining && !slices.Contains(createOptions, r.w[at]) &&
-			!slices.Contains([]string{"ALGORITHM", "DEFINER", "SQL"}, r.w[at]) {
-			return objectCreate{}, false
-		}
-		defining = defining || !slices.Contains(createOptions, r.w[at])
-		temporary = temporary || !defining && strings.HasPrefix(r.w[at], "TEMP")
-		at++
 	}
 	replaces := HasWordPrefix(r.w, "CREATE", "OR")
 	at += len(kind.words)
@@ -311,3 +301,32 @@ func NamePart(word string) bool {
 // endsName are the words that end a name in the statements read here rather
 // than being one.
 var endsName = []string{"ON", "AS", "CASCADE", "RESTRICT", "BEFORE", "AFTER", "INSTEAD", "FOR"}
+
+// CreatedObjectKind locates the name after a CREATE header, including the
+// ALGORITHM, DEFINER and SQL SECURITY clauses a view can carry.
+func CreatedObjectKind(words []string) (nameAt int, kindName string) {
+	at, kind, _ := createdObject(words)
+	if at == 0 {
+		return 0, ""
+	}
+	return at + len(kind.words), kind.name()
+}
+
+func createdObject(words []string) (int, objectKind, bool) {
+	if !HasWordPrefix(words, "CREATE") {
+		return 0, objectKind{}, false
+	}
+	at, defining, temporary := 1, false, false
+	kind, known := objectKindAt(words, at)
+	for ; !known; kind, known = objectKindAt(words, at) {
+		if at >= len(words) || !defining && !slices.Contains(createOptions, words[at]) &&
+			!slices.Contains([]string{"ALGORITHM", "DEFINER", "SQL"}, words[at]) {
+			return 0, objectKind{}, false
+		}
+		defining = defining || !slices.Contains(createOptions, words[at])
+		temporary = temporary || !defining && strings.HasPrefix(words[at], "TEMP")
+		at++
+	}
+
+	return at, kind, temporary
+}

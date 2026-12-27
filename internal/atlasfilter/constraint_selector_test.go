@@ -470,3 +470,32 @@ func TestExcludeLeavesOutTheConstraintsOfATableLeftWithoutColumns_HappyPath(t *t
 	c.Assert(current.Constraints, qt.HasLen, 0)
 	c.Assert(report.Unmatched, qt.IsNil)
 }
+
+func TestExcludeColumnOfCompositePrimaryKey(t *testing.T) {
+	tests := []struct{ name, dialect, exclude string }{
+		{name: "PostgreSQL", dialect: "postgres", exclude: "public.kinds.code"},
+		{name: "MySQL", dialect: "mysql", exclude: "kinds.code[type=column]"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := &schemamodel.Database{
+				Tables: []schemamodel.Table{{Schema: "public", Name: "kinds", StructName: "Kinds", PrimaryKeyName: "kinds_pk", PrimaryKey: []string{"id", "code"}}},
+				Fields: []schemamodel.Field{
+					{StructName: "Kinds", Name: "id", Type: "int", Primary: true, Nullable: true},
+					{StructName: "Kinds", Name: "code", Type: "int", Primary: true},
+				},
+			}
+			scope := realmScope(test.exclude)
+			scope.Dialect = test.dialect
+			declared, _, err := atlasfilter.ExcludeGeneratedScopeReport(desired, scope)
+			c.Assert(err, qt.IsNil)
+			c.Assert(declared.Tables, qt.HasLen, 1)
+			c.Assert(declared.Tables[0].PrimaryKey, qt.HasLen, 0)
+			c.Assert(declared.Tables[0].PrimaryKeyName, qt.Equals, "")
+			c.Assert(declared.Fields, qt.HasLen, 1)
+			c.Assert(declared.Fields[0].Primary, qt.IsFalse)
+			c.Assert(declared.Fields[0].Nullable, qt.IsFalse)
+		})
+	}
+}

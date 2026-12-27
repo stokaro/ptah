@@ -495,6 +495,9 @@ the constraint `room_slot` on `rooms`, and `public.rooms.room_slot` names it
 where the run covers every schema. `[type=index]` names it as well, since the
 index that enforces the constraint carries its name.
 
+Excluding a column of a composite primary key keeps the whole key out of the
+comparison. Ptah does not plan a shorter key on the remaining columns.
+
 `--exclude` names a primary key, a `UNIQUE` constraint and a `CHECK` constraint
 through their table in the same way. `--exclude
 'kinds.kinds_code_key[type=constraint]'` keeps the unique constraint

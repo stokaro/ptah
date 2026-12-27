@@ -82,11 +82,11 @@ func TestInPlaceRule_NamesWhatMySQLAppliesWithoutACopy(t *testing.T) {
 			want:    []string{"drops NOT NULL, which rebuilds the table in place with writes allowed (INPLACE, LOCK=NONE)"},
 		},
 		{
-			name:    "DEFAULT, COMMENT and position are metadata",
+			name:    "DEFAULT and COMMENT are metadata but moving a column may rebuild",
 			dialect: "mysql",
 			alter:   "ALTER TABLE orders MODIFY total INT DEFAULT 0 COMMENT 'c' AFTER id;",
 			columns: []lintext.BaselineColumn{nullableTotal()},
-			want:    []string{"changes the DEFAULT, COMMENT, position as metadata (ALGORITHM=INSTANT)"},
+			want:    []string{"position, which can rebuild the table in place with writes allowed", "changes the DEFAULT, COMMENT as metadata (ALGORITHM=INSTANT)"},
 		},
 		{
 			name:    "a parenthesized DEFAULT expression",
@@ -152,6 +152,10 @@ func TestInPlaceRule_NamesWhatMySQLAppliesWithoutACopy(t *testing.T) {
 // kind, a keyed conversion, an engine-dependent answer with no engine, and
 // no state.
 func TestInPlaceRule_StaysQuietWhereTheStatementIsNotJudged(t *testing.T) {
+	autoTotal := notNullTotal()
+	autoTotal.AutoIncrement = true
+	generatedTotal := nullableTotal()
+	generatedTotal.Generated = true
 	tests := []struct {
 		name    string
 		dialect string
@@ -176,6 +180,12 @@ func TestInPlaceRule_StaysQuietWhereTheStatementIsNotJudged(t *testing.T) {
 			dialect: "mysql",
 			alter:   "ALTER TABLE orders MODIFY total INT NOT NULL;",
 			columns: []lintext.BaselineColumn{notNullTotal()},
+		},
+		{
+			name: "drops AUTO_INCREMENT", dialect: "mysql", alter: "ALTER TABLE orders MODIFY total INT NOT NULL COMMENT 'x';", columns: []lintext.BaselineColumn{autoTotal},
+		},
+		{
+			name: "drops a generated expression", dialect: "mysql", alter: "ALTER TABLE orders CHANGE total total INT COMMENT 'x';", columns: []lintext.BaselineColumn{generatedTotal},
 		},
 		{
 			name:    "AUTO_INCREMENT is outside the measured set",

@@ -30,7 +30,8 @@ import (
 //	utf8mb3 -> utf8mb4, collation change,
 //	  no key on the column                    INPLACE, LOCK=NONE  INSTANT
 //	NOT NULL added, NOT NULL dropped          INPLACE, LOCK=NONE  INPLACE, LOCK=NONE
-//	DEFAULT, COMMENT, AFTER, INVISIBLE,
+//	FIRST or AFTER that moves a column        INPLACE, LOCK=NONE  unmeasured
+//	DEFAULT, COMMENT, INVISIBLE,
 //	  CHANGE that renames                     INSTANT             INSTANT
 //	AUTO_INCREMENT added                      copy                copy
 //
@@ -135,9 +136,10 @@ func mysqlInPlaceConversion(file *lintkit.File, index int) (string, bool) {
 // mysqlAttributes is what a MODIFY or CHANGE clause says after the type,
 // limited to the attributes the measurement covers.
 type mysqlAttributes struct {
-	notNull bool
+	notNull  bool
+	position bool
 	// instant names the attributes InnoDB changes as metadata: DEFAULT,
-	// COMMENT, the position, the visibility.
+	// COMMENT and visibility.
 	instant []string
 	unknown bool
 }
@@ -163,10 +165,10 @@ func parseMySQLAttributes(w []string, from, end int) mysqlAttributes {
 			attrs.instant = append(attrs.instant, "COMMENT")
 			k++
 		case "AFTER":
-			attrs.instant = append(attrs.instant, "position")
+			attrs.position = true
 			k++
 		case "FIRST":
-			attrs.instant = append(attrs.instant, "position")
+			attrs.position = true
 		case "INVISIBLE", "VISIBLE":
 			attrs.instant = append(attrs.instant, "visibility")
 		default:
@@ -218,10 +220,15 @@ func mysqlInPlaceClause(file *lintkit.File, change resolvedColumnChange) (string
 		return "", false
 	}
 	column, ok := file.Baseline.Column(change.site.Table.Normalized, lintkit.NormalizeIdent(change.site.OldName))
-	if !ok {
+	// MODIFY and CHANGE restate the whole column. An omitted attribute
+	// can require a copy even if the type and nullability stay the same.
+	if !ok || column.AutoIncrement || column.Generated {
 		return "", false
 	}
 	var parts []string
+	if attrs.position {
+		parts = append(parts, "sets the column position, which can rebuild the table in place with writes allowed (INPLACE, LOCK=NONE)")
+	}
 	if change.transition.outcome == typeInPlace {
 		parts = append(parts, change.transition.why+", in place with writes allowed (INPLACE with LOCK=NONE on MySQL, INSTANT on MariaDB)")
 	}
