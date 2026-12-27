@@ -132,11 +132,18 @@ undecided. The `--json` documents of `schema plan` and `schema apply` list the
 objects under
 [`undecided`](../apply/#undecided-objects).
 
+Oracle stores its own spelling of a virtual column's expression, so only the
+server can say whether a declared expression is the one it holds. The command
+asks the dev database that `--dev-url` names, or the `dev` key of the project
+file, and Oracle is the only engine that needs one. Without it the report names
+each virtual column whose expression it could not compare, under
+[Virtual columns](../../databases/oracle/#virtual-columns).
+
 The command exits `0` whether or not differences exist; add `--exit-code` to
 exit `1` on a non-empty diff when a script needs the answer as a status code.
 Every category counts toward that check, including one whose SQL the dialect
-cannot produce. An undecided object counts too: a comparison that could not
-look is not proof that nothing drifted.
+cannot produce. An undecided object and an expression that was not compared
+count too: a comparison that could not look is not proof that nothing drifted.
 
 ## Drift: the difference as a check
 

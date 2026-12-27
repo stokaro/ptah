@@ -858,6 +858,15 @@ type SchemaDiff struct {
 	// plan runs. It is a diagnostic, not a change: a report writes one line
 	// beside its result. Like UnmanagedFeatures it is not on the wire.
 	UnvalidatedTarget string `json:"-"`
+	// UndecidedExpressions names, in order, the generated columns and the
+	// indexes whose expression the comparison could not decide, such as
+	// "generated column items.total" and "index IX_TOTAL on ITEMS": the
+	// target stores its own spelling of an expression, as Oracle does, and no
+	// server said how it spells the declared one. Each may hold another
+	// expression than the declaration states. They are diagnostics, not
+	// changes: Ptah plans nothing for them, and a report names them beside
+	// its result. Like UnmanagedFeatures it is not on the wire.
+	UndecidedExpressions []string `json:"-"`
 	// IdentifierSemantics records live catalog identifier rules used to produce
 	// this diff. It is absent for dialect-only comparisons, whose planners use
 	// conservative offline defaults.

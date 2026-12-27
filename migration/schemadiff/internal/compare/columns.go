@@ -265,6 +265,10 @@ func tableColumnsWithSemantics(
 				semantics:            semantics,
 				baseTypes:            baseTypes,
 			})
+			if spellings.undecidedExpressions != nil && generatedExpressionUndecided(genCol, dbCol, dialect,
+				resolvedExpression(spellings.Generated, dialect, genTable.Schema, genTable.Name, genCol.Name)) {
+				*spellings.undecidedExpressions = append(*spellings.undecidedExpressions, "generated column "+genTable.QualifiedName()+"."+genCol.Name)
+			}
 			colDiff.DesiredNotNullFromKey = declaredNullable && !genCol.Nullable
 			// A comment-only difference has no entry in Changes, and it is
 			// still a difference: without the second condition a column whose
@@ -641,10 +645,7 @@ func columnsWithDesiredDomains(
 	if genUnique != dbUnique {
 		colDiff.Changes["unique"] = fmt.Sprintf("%t -> %t", dbUnique, genUnique)
 	}
-	var resolution *config.GeneratedExpression
-	if entry, ok := ctx.generatedExpressions[exprkey.Generated(dialect, ctx.schema, ctx.table, genCol.Name)]; ok {
-		resolution = &entry
-	}
+	resolution := resolvedExpression(ctx.generatedExpressions, dialect, ctx.schema, ctx.table, genCol.Name)
 	if diff := generatedColumnDiff(genCol, dbCol, dialect, resolution, ctx.generated); diff != "" {
 		colDiff.Changes["generated"] = diff
 		colDiff.PreviousGeneratedKind = strings.ToUpper(strings.TrimSpace(dbCol.GeneratedKind))
@@ -2550,12 +2551,12 @@ func shouldReportSizedTypeChange(dbType, genType, dialect string) bool {
 	if comparisonOf(dialect).TypeAffinity {
 		return false
 	}
-	engine := typeEngineOf(dialect)
 	// The families and the sizes of `int unsigned` and `int unsigned zerofill`
 	// are one, and the server pads the values of the second alone.
 	if typechange.HasZeroFill(dbType) != typechange.HasZeroFill(genType) {
 		return true
 	}
+	engine := typeEngineOf(dialect)
 	// The suppression Oracle needs, and it compares the FULL rendered type
 	// rather than the normalized one.
 	//
@@ -2732,6 +2733,15 @@ func generatedColumnDiff(
 		return ""
 	}
 	return fmt.Sprintf("%s %s -> %s %s", dbKind, dbExpr, genKind, genExpr)
+}
+
+// resolvedExpression is what a server answered about the expression of a
+// declared column, or nil when nobody asked one.
+func resolvedExpression(answers map[string]config.GeneratedExpression, dialect, schema, table, column string) *config.GeneratedExpression {
+	if entry, asked := answers[exprkey.Generated(dialect, schema, table, column)]; asked {
+		return &entry
+	}
+	return nil
 }
 
 // generatedKindDiff compares only whether the column is generated, and how.

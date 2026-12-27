@@ -644,6 +644,29 @@ Oracle checks a view's query when it creates the view, so Ptah creates each
 view after the views it reads and refuses views that read one another. The
 [MySQL page](../mysql/#views-that-read-other-views) says what counts as a read.
 
+## Virtual columns
+
+Oracle stores a rewrite of a virtual column's expression: `price * qty` as
+`"PRICE"*"QTY"`, and `CASE WHEN n BETWEEN 1 AND 9 THEN 1 END` with two
+comparisons in place of `BETWEEN`. Two texts that differ only in spaces,
+comments, the spelling of names and parentheses that group nothing are one
+expression. For any other pair only the server can say whether the declared
+expression is the one it holds.
+
+`ptah schema compare` asks a dev database, given with `--dev-url` or as `dev` in
+the project file: it creates a table there with the declared columns, reads the
+stored expressions and drops the table. Without a dev database the report names
+the columns it could not compare, and `--exit-code` exits 1:
+
+```text
+No differences planned, but 1 expression could not be compared:
+  generated column items.total
+```
+
+`schema apply`, `schema plan`, `schema diff`, `schema drift` and
+`migrations generate` do not ask. They plan nothing for such a column, and a
+warning on standard error names it.
+
 ## Views with a check option
 
 `WITH CHECK OPTION` at the end of a view's query, or `with_check: true` in YAML,

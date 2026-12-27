@@ -65,3 +65,44 @@ Undecided (2):
 	c.Assert(stderr.String(), qt.Contains, `warning: role "reporter" is declared by the desired schema`)
 	c.Assert(stderr.String(), qt.Contains, `warning: role "auditor" is declared by the desired schema`)
 }
+
+// An expression the comparison could not decide is named in the report and on
+// standard error, and --exit-code counts it as it counts a withheld object: the
+// database may hold another expression than the declared one.
+func TestWriteComparisonReportsAnUndecidedExpression(t *testing.T) {
+	c := qt.New(t)
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	diff := &difftypes.SchemaDiff{UndecidedExpressions: []string{"generated column items.total"}}
+
+	writeComparison(c.Context(), stdout, stderr, diff, schemadiff.Diagnostics{}, nil, nil, "oracle")
+
+	c.Assert(stdout.String(), qt.Equals, `No differences planned, but 1 expression could not be compared:
+  generated column items.total
+`)
+	c.Assert(stderr.String(), qt.Contains, "warning: expression not compared: generated column items.total;")
+	c.Assert(nonEmptyDiffExitCode(diff, schemadiff.Diagnostics{}), qt.ErrorMatches, "1 expression could not be compared")
+	c.Assert(nonEmptyDiffExitCode(&difftypes.SchemaDiff{}, schemadiff.Diagnostics{}), qt.IsNil)
+}
+
+// Beside a difference and a withheld object, each limit has its own list.
+func TestWriteComparisonReportsUndecidedExpressionsBesideTheRest(t *testing.T) {
+	c := qt.New(t)
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	withheld := schemadiff.Diagnostics{Common: []coverage.Object{undecidedRole("reporter")}}
+	diff := &difftypes.SchemaDiff{
+		TablesAdded:          difftypes.TableChanges{{Name: "users"}},
+		UndecidedExpressions: []string{"generated column items.total", "index IX on ITEMS"},
+	}
+
+	writeComparison(c.Context(), stdout, stderr, diff, withheld, nil, []string{"CREATE TABLE users (id INT);\n"}, "oracle")
+
+	c.Assert(stdout.String(), qt.Contains, `Undecided (1):
+  role "reporter"
+
+Expressions not compared (2):
+  generated column items.total
+  index IX on ITEMS
+`)
+	c.Assert(undecidedSummary(diff, withheld), qt.Equals,
+		"1 declared object could not be decided, and 2 expressions could not be compared")
+}

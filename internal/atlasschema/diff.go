@@ -1007,6 +1007,7 @@ func diffResolvedStates(
 	// statement either, and is named for the same reason.
 	ReportUnmanagedFeatures(opts.Diagnostics, compared.UnmanagedFeatures)
 	ReportUnvalidated(opts.Diagnostics, compared.UnvalidatedTarget)
+	ReportUndecidedExpressions(opts.Diagnostics, compared.UndecidedExpressions)
 	diff, err := reviewedDiff(opts, dialect, compared, to, fromSide.database, virtualPolicy, capabilities, fromState, toState)
 	if err != nil {
 		return comparedDiff{}, err
