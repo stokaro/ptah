@@ -1455,6 +1455,13 @@ Ptah rejects it on `migrate apply` too; the directory format is selected there
 by the `?format=` query on `--dir`, as
 [Apply a migration directory](#apply-a-migration-directory) describes.
 
+Selecting a report with `--format` or `PTAH_FORMAT` keeps the pre-down
+command, database dump, webhook and statement timeout. With `--env`,
+Ptah merges the matching `ptah.yaml` settings with the Atlas project.
+A failed preflight action stops the rollback before any down migration
+runs. Hook output goes to stderr so stdout contains only the report.
+A dry run skips the configured actions.
+
 The direct `migrate down --format` path uses the same snapshot for rollback
 planning, optional `--dev-url` shadow verification, target execution, and the
 rendered report. `migrate status`, `migrate lint`, and `migrate set` also capture
