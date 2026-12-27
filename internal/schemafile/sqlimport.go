@@ -131,6 +131,7 @@ func hasDriveLetter(value string) bool {
 func loadSQLWithImports(ctx context.Context,
 	path string, opts Options, document *schemamodel.Database, reads *sqlschema.Document,
 ) error {
+	opts.orderedSQL = true
 	return walkSQLImports(filepath.Dir(path), path, make(map[string]struct{}), 0, func(path string, data []byte) error {
 		own, _, err := readSQLFile(ctx, path, data, opts, reads)
 		if err != nil {
@@ -226,7 +227,6 @@ func loadSQLFileTree(ctx context.Context, resolved string, opts Options) (*schem
 	}
 	merged := &schemamodel.Database{}
 	reads := sqlschema.NewDocument(merged)
-	opts.orderedSQL = true
 	if err := loadSQLWithImports(ctx, resolved, opts, merged, reads); err != nil {
 		return nil, err
 	}

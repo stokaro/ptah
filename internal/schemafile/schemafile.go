@@ -1034,7 +1034,8 @@ func LoadSources(ctx context.Context, sources []Source, opts Options) (*schemamo
 		}
 		merged := &schemamodel.Database{}
 		document := sqlschema.NewDocument(merged)
-		opts.orderedSQL = true
+		// A single directory already checks redeclarations with its own ledger.
+		opts.orderedSQL = len(sources) > 1
 		for _, source := range sources {
 			if err := loadSourceInto(ctx, source, source.apply(opts), merged, document); err != nil {
 				return nil, err
