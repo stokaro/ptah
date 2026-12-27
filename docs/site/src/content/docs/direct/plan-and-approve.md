@@ -991,6 +991,8 @@ skips the scan. The statements are read under these rules:
 - A MySQL or MariaDB executable comment is read as the SQL it holds, whatever
   server version it names, since the plan may run on a server that runs it. A
   `/*M!` comment is read on MariaDB only, as MySQL skips it.
+- On ClickHouse, Ptah checks each operation even when parentheses surround it.
+  An operation without a leading keyword stops the plan.
 - A conversion of a column the database does not hold refuses the plan, unless an
   earlier statement creates the table or adds the column. A table or column created
   `IF NOT EXISTS` that the database already holds keeps its values, so a later

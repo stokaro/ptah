@@ -37,6 +37,9 @@ func conversions(dialect, statement string) ([]parser.ColumnTypeChange, error) {
 	}
 	var read []parser.ColumnTypeChange
 	for _, operation := range altered.operations {
+		if keyword(operation, 0) == "" {
+			return nil, fmt.Errorf("an ALTER TABLE operation must start with a keyword")
+		}
 		clause, converts := readTypeClause(dialect, operation)
 		if !converts {
 			continue
@@ -119,13 +122,13 @@ func splitOperations(tokens []lexer.Token) [][]lexer.Token {
 			depth--
 		case ",":
 			if depth == 0 {
-				operations = append(operations, tokens[start:i])
+				operations = append(operations, unwrapOperation(tokens[start:i]))
 				start = i + 1
 			}
 		}
 	}
 	if start < len(tokens) {
-		operations = append(operations, tokens[start:])
+		operations = append(operations, unwrapOperation(tokens[start:]))
 	}
 	return operations
 }
@@ -557,4 +560,28 @@ func isName(dialect string, tokens []lexer.Token, i int) bool {
 	}
 	_, ok := storedtype.TokenName(dialect, tokens[i])
 	return ok
+}
+
+// ClickHouse can enclose each operation in parentheses. Keep the token
+// offsets so the type reader still sees the exact spelling from the plan.
+func unwrapOperation(tokens []lexer.Token) []lexer.Token {
+	if !operator(tokens, 0, "(") || !operator(tokens, len(tokens)-1, ")") {
+		return tokens
+	}
+	depth := 0
+	for i := range tokens {
+		switch {
+		case operator(tokens, i, "("):
+			depth++
+		case operator(tokens, i, ")"):
+			depth--
+			if depth == 0 && i == len(tokens)-1 {
+				return tokens[1:i]
+			}
+			if depth <= 0 {
+				return tokens
+			}
+		}
+	}
+	return tokens
 }

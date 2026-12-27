@@ -287,3 +287,25 @@ func FuzzRebuilds(f *testing.F) {
 		c.Assert(slices.DeleteFunc(kept, func(drop int) bool { return slices.Contains(candidates, drop) }), qt.HasLen, 0)
 	})
 }
+
+func TestRebuilds_ConflictPolicy(t *testing.T) {
+	tests := []struct {
+		policy string
+		want   map[int]bool
+	}{
+		{policy: "IGNORE", want: make(map[int]bool)},
+		{policy: "REPLACE", want: make(map[int]bool)},
+		{policy: "FAIL", want: map[int]bool{2: true}},
+		{policy: "ROLLBACK", want: map[int]bool{2: true}},
+		{policy: "ABORT", want: map[int]bool{2: true}},
+	}
+	for _, test := range tests {
+		t.Run(test.policy, func(t *testing.T) {
+			c := qt.New(t)
+			file := lintscan.Split("CREATE TABLE users_tmp (id int, name text UNIQUE ON /* policy */ CONFLICT "+test.policy+"); "+
+				"INSERT INTO users_tmp (id, name) SELECT id, name FROM users; "+
+				"DROP TABLE users; ALTER TABLE users_tmp RENAME TO users;", lintscan.ForDialect("sqlite"))
+			c.Assert(lintkit.Rebuilds("sqlite", lintkit.Session{}, file, columnsOf(usersColumns)).Drops, qt.DeepEquals, test.want)
+		})
+	}
+}

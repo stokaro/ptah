@@ -93,6 +93,20 @@ func TestFromStatements_HappyPath(t *testing.T) {
 			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "decimal(8,3)", DeclaredType: "DECIMAL(8,1)"}},
 		},
 		{
+			name:       "ClickHouse parentheses with one operation",
+			dialect:    "clickhouse",
+			statements: []string{"ALTER TABLE prices (MODIFY COLUMN amount Decimal(8, 1))"},
+			held:       map[string]string{"prices.amount": "Decimal(8, 3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "Decimal(8, 3)", DeclaredType: "Decimal(8, 1)"}},
+		},
+		{
+			name:       "ClickHouse parentheses with an earlier addition",
+			dialect:    "clickhouse",
+			statements: []string{"ALTER TABLE prices (ADD COLUMN b Int8), (MODIFY COLUMN amount Decimal(8, 1))"},
+			held:       map[string]string{"prices.amount": "Decimal(8, 3)"},
+			want:       []roundingscan.Change{{Table: "prices", Column: "amount", HeldType: "Decimal(8, 3)", DeclaredType: "Decimal(8, 1)"}},
+		},
+		{
 			name:       "a ClickHouse type with a TTL after it",
 			dialect:    "clickhouse",
 			statements: []string{"ALTER TABLE prices MODIFY COLUMN amount Decimal(8, 1) TTL d + INTERVAL 1 DAY"},
@@ -550,6 +564,12 @@ func TestFromStatements_FailurePath(t *testing.T) {
 		statements []string
 		wantErr    string
 	}{
+		{
+			name:       "an unreadable operation",
+			dialect:    "clickhouse",
+			statements: []string{"ALTER TABLE prices (MODIFY COLUMN amount Decimal(8, 1)) EXTRA"},
+			wantErr:    `statement 1 of the plan alters a table in a form this build cannot read, .*an ALTER TABLE operation must start with a keyword`,
+		},
 		{
 			name:       "a type followed by words that can continue it",
 			dialect:    "clickhouse",

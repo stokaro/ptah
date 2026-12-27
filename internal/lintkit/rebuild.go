@@ -302,7 +302,7 @@ func permanentScratch(dialect string, stmt *lintext.Statement) TableReference {
 func (r rebuildReader) match(index int) (rebuildMatch, tableCopy, bool) {
 	create := &r.statements[index]
 	scratch := r.name(index, permanentScratch(r.dialect, create))
-	if scratch.IsZero() {
+	if scratch.IsZero() || skipsConflictingRows(create.Words) {
 		return rebuildMatch{}, tableCopy{}, false
 	}
 	steps := r.stepsAfter(index)
@@ -908,4 +908,15 @@ func tableRenameOf(stmt *lintext.Statement) (from, to TableReference, ok bool) {
 // sameTableRef matches a folded name with a possibly abbreviated qualifier.
 func sameTableRef(a, b string) bool {
 	return RefersToCreated(map[string]bool{b: true}, a)
+}
+
+// A successful INSERT SELECT can leave rows behind when the destination
+// ignores a constraint violation or replaces the row already copied.
+func skipsConflictingRows(words []string) bool {
+	for i := range words {
+		if HasWordPrefix(words[i:], "ON", "CONFLICT", "IGNORE") || HasWordPrefix(words[i:], "ON", "CONFLICT", "REPLACE") {
+			return true
+		}
+	}
+	return false
 }

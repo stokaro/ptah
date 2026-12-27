@@ -204,7 +204,9 @@ row of the old one into it, and the copy renamed over the old name, as
 with `--allow-table-rebuild`. On YDB the steps may have the copy's index settings,
 the old table's changefeeds dropped before it moves and the copy's added after,
 and their consumers between them, none of which writes a row or moves a table.
-The drop that ends it loses no row, so `destructive/drop-table`,
+On SQLite, `ON CONFLICT IGNORE` and `ON CONFLICT REPLACE` on the new table
+disqualify the copy because either can silently lose rows.
+The drop that ends a full copy loses no row, so `destructive/drop-table`,
 `rollout/rename` and `rollout/drop-table` do not report its steps on the native surface.
 
 A ClickHouse rebuild is not one of those shapes: it creates the copy, fills it,
