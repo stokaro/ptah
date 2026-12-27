@@ -1229,4 +1229,4 @@ v0.47.1 ptah.run/feature/pgtype
 # ObservedContinuousAggregate names the aggregates an aggregate reads, in a list,
 # so a value of it no longer compares with ==. Equal compares two of them. Ptah is
 # pre-v1; no compatibility is owed.
-v0.47.1 ptah.run/dialect/timescaledb/tsschema
+v0.47.2 ptah.run/dialect/timescaledb/tsschema
