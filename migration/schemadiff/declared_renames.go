@@ -46,7 +46,7 @@ func prepareDeclaredRenames(desired *schemamodel.Database, current *catalog.Data
 		}
 		columns = append(columns, change.columns...)
 	}
-	renamed := append(tables, columns...)
+	renamed := slices.Concat(tables, columns)
 	return renameprojection.Project(current, renamed, semantics), renamed, nil
 }
 
