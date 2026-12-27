@@ -5865,6 +5865,9 @@ in place of a dialect's name:
   trigger under a name the namespace holds is refused.
 - `Preparation`: how a declared schema is prepared for the engine: enum
   columns, rewritten types, and the names of unnamed constraints.
+- `ViewColumnNames`: what the server answers to a view whose query leaves a
+  column without a name or gives two columns one. A plan that creates such a
+  view is refused before its first statement.
 - `Comparison.ViewChangeDropsTriggers`: a change to a view's query requires
   recreating its triggers, including undeclared triggers the source leaves
   unmanaged.

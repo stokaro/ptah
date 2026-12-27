@@ -54,3 +54,54 @@ func TestSchemaApplyOracleViewColumnNamesE2E(t *testing.T) {
 	c.Assert(restored.ExitCode, qt.Equals, 0, qt.Commentf("schema:\n%s\nstderr:\n%s", inspected.Stdout, restored.Stderr))
 	c.Assert(oracleTexts(c, other.owner, columns), qt.DeepEquals, created)
 }
+
+// TestSchemaApplyOracleUnnamedViewColumnsE2E applies a file that states the
+// query of a view without its column list, as one written from ALL_VIEWS alone
+// does. Oracle refuses the statement for its expression, so the plan is refused
+// before the table ahead of the view is created.
+func TestSchemaApplyOracleUnnamedViewColumnsE2E(t *testing.T) {
+	const table = "CREATE TABLE t (id NUMBER, b VARCHAR2(10));\n"
+	tests := []struct {
+		name string
+		view string
+		want string
+	}{
+		{name: "an expression", view: "CREATE VIEW total AS SELECT SUM(id) FROM t;\n", want: "view total: column 1 of its query, SUM(id), has no name, and the server answers ORA-00998"},
+		{name: "one name twice", view: "CREATE MATERIALIZED VIEW twin AS SELECT id, b id FROM t;\n", want: "materialized view twin: columns 1 and 2 of its query are both named ID, and the server answers ORA-00957"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW, CREATE MATERIALIZED VIEW")
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+			applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--auto-approve",
+				"--schema-file", writeDeclaredSchema(c, table+test.view))
+
+			c.Assert(applied.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s", applied.Stdout))
+			c.Assert(applied.Stderr, qt.Contains, test.want)
+			c.Assert(applied.Stderr, qt.Contains, "state the column list of the view")
+			c.Assert(oracleTexts(c, account.owner, "SELECT table_name FROM user_tables WHERE table_name = 'T'"), qt.HasLen, 0)
+		})
+	}
+}
+
+// TestSchemaCompareOracleMaterializedViewNamesE2E applies materialized views
+// whose expressions have no alias and compares them again. Oracle names each
+// such column itself, by the text of the expression, so the name is not one the
+// file left out.
+func TestSchemaCompareOracleMaterializedViewNamesE2E(t *testing.T) {
+	c := qt.New(t)
+	account := newOracleRoutineAccountWithPrivileges(c, "CREATE MATERIALIZED VIEW")
+	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+	schema := writeDeclaredSchema(c, "CREATE TABLE t (id NUMBER, b VARCHAR2(10));\n"+
+		"CREATE MATERIALIZED VIEW m1 AS SELECT COUNT(*) FROM t;\n"+
+		"CREATE MATERIALIZED VIEW m2 AS SELECT (id), id + 1, NVL(b, 'a text that is longer than the name of a column'), b other FROM t;\n"+
+		"CREATE MATERIALIZED VIEW m3 AS SELECT NVL(b, 'q \"x\" y'), CASE WHEN id = 1 THEN 1 END FROM t;\n")
+
+	applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--schema-file", schema, "--auto-approve")
+	compared := clirun.Run(c, clirun.Ptah, options, "schema", "compare", "--db-url", account.url, "--schema-file", schema, "--exit-code")
+
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", applied.Stderr))
+	c.Assert(compared.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", compared.Stdout, compared.Stderr))
+}

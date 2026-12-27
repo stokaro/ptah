@@ -711,6 +711,12 @@ names from there and writes them into the query, as
 query is named as one with a property the read does not describe; see
 [Properties the read names and does not describe](#properties-the-read-names-and-does-not-describe).
 
+Oracle creates no view with an expression that has no name, or with two columns
+of one name. A plan that creates or replaces such a view is refused before its
+first statement: state the column list, or give each expression an alias. In a
+materialized view Oracle names such an expression itself, and Ptah leaves that
+name out of the query.
+
 ## Views with a check option
 
 `WITH CHECK OPTION` at the end of a view's query, or `with_check: true` in YAML,
