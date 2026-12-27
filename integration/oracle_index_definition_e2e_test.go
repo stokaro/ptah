@@ -52,6 +52,38 @@ func TestSchemaApplyOracleIndexDefinitionChangeE2E(t *testing.T) {
 	}
 }
 
+// TestSchemaApplyOracleTypeChangeUnderIndexE2E changes the type of a column that
+// an index has an expression over, once with the index gone from the file and
+// once with other keys. Oracle answers ORA-30556 to the MODIFY while the index
+// is there, so the plan drops it first.
+func TestSchemaApplyOracleTypeChangeUnderIndexE2E(t *testing.T) {
+	const wider = "CREATE TABLE t (id NUMBER(10) PRIMARY KEY, a NUMBER(10), b VARCHAR2(40), d DATE, tz TIMESTAMP WITH TIME ZONE, " +
+		"total NUMBER GENERATED ALWAYS AS (a * id) VIRTUAL);\n"
+	tests := []struct {
+		name  string
+		index string
+		want  []string
+	}{
+		{name: "removed"},
+		{name: "replaced", index: "CREATE INDEX ix ON t (d, LOWER(b));\n", want: []string{"NONUNIQUE D ASC", `NONUNIQUE LOWER("B") ASC`}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			account := newOracleRoutineAccountWithPrivileges(c, "CREATE VIEW")
+			runOracleStatements(c, account, []string{strings.TrimSuffix(indexedOracleTable, ";\n"), "CREATE INDEX ix ON t (UPPER(b))"})
+			options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}
+
+			applied := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--auto-approve",
+				"--schema-file", writeDeclaredSchema(c, wider+test.index))
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
+			c.Assert(oracleTexts(c, account.owner, "SELECT TO_CHAR(char_length) FROM user_tab_columns WHERE table_name = 'T' AND column_name = 'B'"), qt.DeepEquals, []string{"40"})
+			c.Assert(oracleIndexKeys(c, account.owner, "IX"), qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // TestSchemaCompareOracleUnchangedIndexE2E compares a schema with the indexes
 // Oracle holds for its own statements. The server stores each expression in
 // its own words, and it lists some keys by another name than the declaration:

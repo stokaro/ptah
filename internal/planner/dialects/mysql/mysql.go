@@ -2397,6 +2397,7 @@ func (p *Planner) addNewIndexes(
 	replacements := indexscope.NewConflictSetWithSemantics(semantics, rebuiltRemovals(diff, uniquesRebuilt, autoIncrement))
 	guardedDrops := p.capabilities().Has(capability.DropIndexIfExists)
 	constraintBacked := diff.ConstraintBackedIndexRemovalSet()
+	droppedAhead := p.indexesUnderTypeChanges(diff).IndexSet()
 	for _, info := range uniquesRebuilt.Constraints {
 		constraintBacked[difftypes.IndexRef{Name: info.Name, TableName: info.TableName}] = struct{}{}
 	}
@@ -2428,7 +2429,7 @@ func (p *Planner) addNewIndexes(
 			continue
 		}
 		for _, removal := range removals {
-			if p.droppedByViewChange(diff, removal) {
+			if _, ahead := droppedAhead[removal]; ahead || p.droppedByViewChange(diff, removal) {
 				continue
 			}
 			dropIndexNode := ast.NewDropIndex(removal.Name).SetTable(removal.TableName)
@@ -3064,6 +3065,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		With(keyrelease.UnderColumnDrops(diff, p.targetDialect())).
 		With(keyrelease.UnderColumnKeys(diff, p.targetDialect())).
 		With(p.primaryKeysUnderColumnDrops(diff)).
+		With(p.indexesUnderTypeChanges(diff)).
 		With(clusteredHandover).
 		With(keyrelease.Releases{Constraints: checks.holders})
 	uniquesRebuilt := p.uniquesRebuiltAsIndexes(diff, released)
