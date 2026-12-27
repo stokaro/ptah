@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/builtindialects"
 )
 
 // TestDependentsFirst_DropsEachDomainAfterTheDomainsReferencingIt pins the
@@ -63,12 +65,13 @@ func TestCleanupObjectQuery_ListsDomains(t *testing.T) {
 	c.Assert(domainDependencyQuery, qt.Contains, "d.referenced_type = 'DOMAIN'")
 }
 
-// TestCleanupObjectQuery_LeavesAMaterializedViewsTableToTheView pins the
-// exclusion that keeps the cleanup from dropping a table that DROP
-// MATERIALIZED VIEW already took: measured on 23.26.3.0.0, that DROP TABLE
-// answered ORA-00942 and stopped the cleanup.
-func TestCleanupObjectQuery_LeavesAMaterializedViewsTableToTheView(t *testing.T) {
+// TestCleanupObjectQuery_LeavesAKeptTableToItsObject pins the exclusion that
+// keeps the cleanup from dropping a table that went with the object it belongs
+// to: measured on 23.26, the DROP TABLE of a materialized view's container
+// after DROP MATERIALIZED VIEW answered ORA-00942 and stopped the cleanup.
+func TestCleanupObjectQuery_LeavesAKeptTableToItsObject(t *testing.T) {
 	c := qt.New(t)
 	c.Assert(cleanupObjectQuery, qt.Contains, "m.container_name = t.table_name")
 	c.Assert(cleanupObjectQuery, qt.Contains, "m.build_mode <> 'PREBUILT'")
+	c.Assert(cleanupObjectQuery, qt.Contains, "WHERE t.owner = USER AND t.table_name = o.object_name\n          AND "+builtindialects.OracleKeptTable)
 }

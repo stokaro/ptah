@@ -774,6 +774,7 @@ func runSchemaApplyOnLockedSession(
 		return "", err
 	}
 	run.evidence.Undecided = plan.Undecided()
+	run.evidence.NotPlanned = plan.NotPlanned()
 	run.evidence.Annotations = plan.Annotations()
 	if !plan.HasChanges() {
 		atlasschema.WriteUnitReports(run.human, nil, plan.Annotations())

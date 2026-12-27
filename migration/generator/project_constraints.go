@@ -134,7 +134,11 @@ func (p *constraintProjection) add(changes difftypes.ConstraintAdditions) error 
 		if err := p.checkIdentity(change.TableName, change.Name, change.Identity); err != nil {
 			return err
 		}
-		if (change.Name == "" && !p.constraintsChangeByRebuild) || (change.Type == "CHECK" && change.CheckExpression == "") {
+		if change.Name == "" && !p.constraintsChangeByRebuild {
+			return fmt.Errorf("the migration adds a %s constraint without a name to table %q, and its rollback cannot name the constraint it drops: give the constraint a name",
+				change.Type, change.TableName)
+		}
+		if change.Type == "CHECK" && change.CheckExpression == "" {
 			return fmt.Errorf("cannot project incomplete constraint %q", change.Name)
 		}
 		if change.Name != "" && p.conflicts(change.Name) {

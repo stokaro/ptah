@@ -49,7 +49,8 @@ func Text(part schemamodel.IndexPart) (text string, stated bool) {
 // dialect whose keys take no such clause, stays as it is. indexes itself is not
 // changed.
 func ReadTexts(indexes []schemamodel.Index, dialect string) []schemamodel.Index {
-	if !grammars.Get(dialect).KeyClauses {
+	grammar := grammars.Get(dialect)
+	if !grammar.KeyClauses && !grammar.KeyCalls {
 		return indexes
 	}
 	var read []schemamodel.Index
@@ -120,6 +121,14 @@ func readPartText(part schemamodel.IndexPart, dialect string) (keys []Key, ok bo
 		return nil, false
 	}
 	key := keys[0]
+	// A direction belongs to the key. Left in the expression, DESC makes
+	// the declaration differ from the same key read from the database.
+	if key.Expr != "" && key.Desc {
+		return keys, true
+	}
+	if !grammars.Get(dialect).KeyClauses {
+		return nil, false
+	}
 	column := key.Column != "" && suffixed && key.Operator == "" && !key.Desc && key.NullsOrder == ""
 	return keys, column || key.Collation != "" || key.Sharding == schemamodel.IndexShardingHash ||
 		key.Sharding == schemamodel.IndexShardingRange && !key.Desc

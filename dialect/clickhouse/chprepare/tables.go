@@ -17,6 +17,8 @@ import (
 	"ptah.run/core/schemapreparation"
 	"ptah.run/dialect/clickhouse/chresolve"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/dialect/clickhouse/internal/chsql"
+	"ptah.run/internal/chengine"
 	"ptah.run/internal/chkey"
 	"ptah.run/internal/schemaprep"
 )
@@ -52,7 +54,7 @@ func (Service) PrepareTables(ctx context.Context, request schemapreparation.Requ
 		if err := schemaprep.RefuseGroupedTupleColumns(request.Target, request.Tables[i].Desired.Table.Name, request.Tables[i].Desired.Fields); err != nil {
 			return schemapreparation.Result{}, err
 		}
-		if err := prepareTable(&request.Tables[i]); err != nil {
+		if err := prepareTable(&request.Tables[i], request.Identifiers.DefaultSchema); err != nil {
 			return schemapreparation.Result{}, err
 		}
 		if err := prepareIndexes(&request.Tables[i], request.Identifiers); err != nil {
@@ -84,7 +86,29 @@ func untypedKey(declaration schemacapture.TableDeclaration) (orderBy, primaryKey
 	return orderBy, primaryKey, settings
 }
 
-func prepareTable(table *schemapreparation.Table) error {
+// engineOnServer is a declared engine outside the MergeTree family in the words
+// of held, the storage of the table, where the two differ only in how they name
+// database: a declaration may name the database the table is in, and the read
+// writes currentDatabase() for it. held is nil for a new table and for one that
+// was not read, and the engine then stays as declared.
+func engineOnServer(engine string, held *chschema.ObservedTable, database string) string {
+	if held == nil || chresolve.IsMergeTree(engine) {
+		return engine
+	}
+	named, stated := *held, chengine.WithDatabase(engine, database)
+	named.Engine = chengine.WithDatabase(held.Engine, database)
+	switch {
+	case chsql.SameEngine(&named, stated):
+		return held.Engine
+	case chsql.EngineUndecided(&named, stated) != "":
+		// The comparison reports what it could not decide, over the words of the
+		// read.
+		return chengine.WithoutDatabase(stated, database)
+	}
+	return engine
+}
+
+func prepareTable(table *schemapreparation.Table, database string) error {
 	names := make([]string, 0, len(table.Desired.Fields))
 	for _, field := range table.Desired.Fields {
 		names = append(names, field.Name)
@@ -114,6 +138,7 @@ func prepareTable(table *schemapreparation.Table) error {
 		if err != nil {
 			return err
 		}
+		resolved.Prepared.Engine.Value = engineOnServer(resolved.Prepared.Engine.Value, observed, database)
 		facets, err := schemaext.NewFacets(&resolved.Prepared)
 		if err != nil {
 			return err

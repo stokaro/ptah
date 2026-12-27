@@ -43,7 +43,7 @@ func render(ctx renderer.ExtensionContext, value *Operation) ([]string, error) {
 	synonym := value.Synonym
 	quote := quoter(ctx.Target)
 	alias := quoteParts(quote, []string{synonym.Schema, synonym.Name})
-	parts := TargetParts(synonym.Target)
+	parts := TargetPartsFor(ctx.Target, synonym.Target)
 	first := 0
 	for first < 3 && parts[first] == "" {
 		first++
@@ -78,23 +78,14 @@ func render(ctx renderer.ExtensionContext, value *Operation) ([]string, error) {
 func compileIfInvalid(synonym Synonym, alias string) string {
 	owner := "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')"
 	if synonym.Schema != "" {
-		owner = oracleLiteral(storedName(synonym.Schema))
+		owner = oracleLiteral(sqlident.StoredName(platform.Oracle, synonym.Schema))
 	}
 	return "BEGIN\n" +
 		"  FOR invalid IN (SELECT NULL FROM all_objects WHERE owner = " + owner +
-		" AND object_name = " + oracleLiteral(storedName(synonym.Name)) + " AND object_type = 'SYNONYM' AND status = 'INVALID') LOOP\n" +
+		" AND object_name = " + oracleLiteral(sqlident.StoredName(platform.Oracle, synonym.Name)) + " AND object_type = 'SYNONYM' AND status = 'INVALID') LOOP\n" +
 		"    EXECUTE IMMEDIATE " + oracleLiteral("ALTER SYNONYM "+alias+" COMPILE") + ";\n" +
 		"  END LOOP;\n" +
 		"END;"
-}
-
-// storedName is an Oracle name as the catalog stores it: a name the renderer
-// quotes as written, and a bare one folded to upper case, as Oracle folds it.
-func storedName(name string) string {
-	if strings.HasPrefix(sqlident.Ident(platform.Oracle, name), `"`) {
-		return name
-	}
-	return strings.ToUpper(name)
 }
 
 func oracleLiteral(value string) string {
@@ -113,7 +104,7 @@ func dropGuard(ctx renderer.ExtensionContext) string {
 
 func quoter(target string) func(string) string {
 	if platform.NormalizeDialect(target) == platform.Oracle {
-		return func(name string) string { return sqlident.Ident(platform.Oracle, name) }
+		return func(name string) string { return sqlident.ModelIdent(platform.Oracle, name) }
 	}
 	return func(name string) string { return "[" + strings.ReplaceAll(name, "]", "]]") + "]" }
 }

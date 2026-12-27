@@ -48,10 +48,11 @@ import (
 // while one without it is refused system.row_policies (code 497).
 //
 // A policy on a relation the read does not hold as a table -- a view, a
-// materialized view, a dictionary, a table whose engine the read leaves out
-// such as Null or Distributed, or Ptah's own bookkeeping table -- has no table
-// in the description to be compared beside, and it is not a policy on a
-// dropped table either. It is recorded as unrepresentable, so the comparison
+// materialized view, a dictionary, or Ptah's own bookkeeping table -- has no
+// table in the description to be compared beside, and it is not a policy on a
+// dropped table either. A table a plan keeps where nothing declares it
+// ([catalog.Table.KeptUndeclared]), such as one on Null or Distributed, counts
+// as one of these. The policy is recorded as unrepresentable, so the comparison
 // keeps it and reports it rather than dropping it. Whether a relation of the
 // name exists is asked of system.tables, which lists dictionaries too, and
 // only when some policy's table is not one the read holds.
@@ -62,14 +63,17 @@ import (
 // system.row_policies reports the filter, the composition and both role lists
 // for a policy on a view as it does for one on a table, measured on
 // 24.10.4.191 and 26.10.3.7.
-func (r *Reader) readRowPolicies(ctx context.Context, dbName string, held func(string) bool) (rowPolicyRead, error) {
+//
+// held reports a table the read holds, and kept one of those a plan keeps where
+// nothing declares it.
+func (r *Reader) readRowPolicies(ctx context.Context, dbName string, held, kept func(string) bool) (rowPolicyRead, error) {
 	rows, err := r.readRowPolicyRows(ctx, dbName)
 	if err != nil {
 		return rowPolicyRead{}, err
 	}
 	var relations map[string]string
 	unheldEngine := func(table string) (string, bool, error) {
-		if held(table) {
+		if held(table) && !kept(table) {
 			return "", false, nil
 		}
 		if relations == nil {
@@ -102,7 +106,7 @@ func (r *Reader) readRowPolicies(ctx context.Context, dbName string, held func(s
 			continue
 		}
 		read.unread = append(read.unread, schemaext.SubjectCoverage{Kind: chschema.RowPolicyKind, Subject: ref,
-			Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: unreadRelationReason(row.table, engine)}})
+			Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable, Reason: unreadRelationReason(row.table, engine, kept(row.table))}})
 		read.definitions = append(read.definitions, object)
 	}
 	return read, nil
@@ -192,8 +196,11 @@ func (r *Reader) readRelationEngines(ctx context.Context, dbName string) (map[st
 }
 
 // unreadRelationReason says why a policy on a relation the read does not hold
-// as a table is not described.
-func unreadRelationReason(table, engine string) string {
+// as a table, or keeps where nothing declares it, is not described.
+func unreadRelationReason(table, engine string, kept bool) string { //revive:disable-line:flag-parameter -- a fact of the table, not a mode of the caller
+	if kept {
+		return fmt.Sprintf("the policy is on %q, and Ptah manages no policy on a table of the engine %s", table, engine)
+	}
 	if revisiontable.IsNative(table) {
 		return fmt.Sprintf("the policy is on %q, Ptah's own bookkeeping table, which the read leaves out", table)
 	}

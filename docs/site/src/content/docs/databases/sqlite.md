@@ -117,6 +117,11 @@ The SQLite renderer and planner support:
 - Views without `WITH CHECK OPTION`, and row-level triggers (SQLite has no
   statement-level triggers).
 
+Inspection writes an unnamed single-column `UNIQUE` once, on its column.
+A named key or a key over several columns stays a table constraint.
+A checkpoint preserves these keys without declaring the names SQLite gives
+their indexes.
+
 A `SERIAL` key is written as `INTEGER PRIMARY KEY`, the rowid, which numbers
 rows without `AUTOINCREMENT`; declare `auto_increment` to get the keyword.
 A single-column `INTEGER` primary key on a table with a rowid is the rowid

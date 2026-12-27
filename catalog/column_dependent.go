@@ -42,6 +42,9 @@ const (
 	// STATISTICS ... WHERE, and its columns are the ones the WHERE reads. The
 	// key columns of the same object are a [ColumnDependentStatistics].
 	ColumnDependentStatisticsFilter ColumnDependentKind = "filtered statistics"
+	// ColumnDependentIndex is an index of a kind the description leaves out, such
+	// as a SQL Server columnstore, XML or spatial index.
+	ColumnDependentIndex ColumnDependentKind = "index"
 	// ColumnDependentSchemaBoundView is a view created WITH SCHEMABINDING
 	// that reads the columns.
 	ColumnDependentSchemaBoundView ColumnDependentKind = "schema-bound view"

@@ -1,6 +1,7 @@
 package schemasecurity_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -142,6 +143,35 @@ func TestROL01_NamesOnlyTheGrantsNothingWasObservedUsing(t *testing.T) {
 			}
 			c.Assert(subjects, qt.HasLen, test.wantLen)
 			c.Assert(subjects, qt.DeepEquals, test.wantOn)
+		})
+	}
+}
+
+// A grant on every table of a prefix is used by whoever uses one of them.
+func TestROL01_AWildcardGrantIsUsedThroughItsTables(t *testing.T) {
+	for _, test := range []struct {
+		name, observed string
+		want           int
+	}{
+		{name: "a table under the prefix", observed: "app.logs_a"},
+		{name: "another table", observed: "app.orders", want: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			schema := &schemamodel.Database{
+				Roles:  []schemamodel.Role{{Name: "reporting", Login: true}},
+				Grants: []schemamodel.Grant{{Role: "reporting", Privileges: []string{"INSERT"}, OnTable: "app.logs_*"}},
+			}
+
+			report := schemasecurity.Analyze(schema, schemasecurity.Options{
+				RoleObjectUsage: []schemasecurity.RoleObjectUsage{{Role: "reporting", Kind: "table", Name: test.observed}},
+			})
+
+			var unused []string
+			for _, finding := range report.Findings {
+				unused = append(unused, finding.Code+" "+finding.Subject.Name)
+			}
+			c.Assert(slices.DeleteFunc(unused, func(finding string) bool { return finding != "ROL01 app.logs_*" }), qt.HasLen, test.want)
 		})
 	}
 }

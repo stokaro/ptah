@@ -75,7 +75,7 @@ func TestRehearsalBaselineRefusesAPlannedBaseline(t *testing.T) {
 			)
 			c.Assert(err, qt.IsNil)
 
-			c.Assert(guardRehearsalBaseline(statements, devclean.NewBaselineGuard(test.info), test.info.Dialect), qt.ErrorMatches, test.wantErr)
+			c.Assert(guardRehearsalBaseline(statements, devclean.NewBaselineGuard(test.info), test.info.Dialect, nil), qt.ErrorMatches, test.wantErr)
 		})
 	}
 }

@@ -422,6 +422,11 @@ type ApplyReport struct {
 	// was withheld when it was computed is in the report of the `schema plan`
 	// run that computed it.
 	Undecided schemadiff.Diagnostics `json:"undecided,omitzero"`
+	// NotPlanned names each index and generated column whose expression the
+	// comparison could not decide, and says why no statement is planned for it.
+	// It is independent of the outcome, and absent when there is none and for a
+	// run that read --plan.
+	NotPlanned []string `json:"not_planned,omitempty"`
 	// Refusal is present when Outcome is refused.
 	Refusal *Refusal `json:"refusal,omitempty"`
 	// Error is the run's error, present when Outcome is refused, failed or
@@ -497,6 +502,8 @@ type ApplyEvidence struct {
 	// Undecided are the declared objects the comparison withheld, from
 	// [ApplyRuntimePlan.Undecided].
 	Undecided schemadiff.Diagnostics
+	// NotPlanned is [ApplyRuntimePlan.NotPlanned].
+	NotPlanned []string
 	// Dispatched reports that a statement left for the database. It is set as
 	// the first one leaves, so a run that died sending it still reports it, and
 	// it stays set, so a failure later in the run does not read as nothing having
@@ -533,6 +540,7 @@ func NewApplyReport(evidence ApplyEvidence) ApplyReport {
 		Units:           evidence.Units,
 		Annotations:     slices.Clone(evidence.Annotations),
 		Undecided:       evidence.Undecided.Clone(),
+		NotPlanned:      slices.Clone(evidence.NotPlanned),
 		Outcome:         evidence.Completed,
 		ApplyLog:        evidence.ApplyLog,
 	}

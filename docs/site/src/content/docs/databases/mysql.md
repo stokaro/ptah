@@ -1044,11 +1044,13 @@ the table by name, so `db read`, `schema plan`, `schema apply` and
 `ptah-compat schema inspect` stop before anything is planned:
 
 ```text illustration
-unsupported feature: table "app.sv" is system-versioned (WITH SYSTEM VERSIONING), which Ptah does not model; leave the table out of the run with --exclude
+unsupported feature: table "app.sv" is system-versioned (WITH SYSTEM VERSIONING), which Ptah does not model; leave it out of the run with --exclude 'sv'
 ```
 
 A run whose `--exclude` or `--include` leaves the table out reads the rest of
-the database. The table, its rows and its history stay as they are.
+the database. The table, its rows and its history stay as they are. The refusal
+names `--exclude` only on a command that has it. The commands that write no SQL
+from the read, such as `ptah schema stats` and `ptah migrations baseline`, go on.
 
 The community binary leaves such a table out of what it reads without a word,
 so `ptah-compat` is stricter here, deliberately. The measurement is under
@@ -3220,7 +3222,7 @@ server builds for them, so `blob(100)` and `tinyblob` are one type, and `text(60
 `tinytext` are one type. `text(n)` and a `varchar(n)` under a text type are read at four
 bytes a character, which is utf8mb4. `double` declared `float` reads
 `1.23456789012` back as `1.23457`, without a word, and is rated destructive. So are a lost
-sign (`int` declared `int unsigned`), half a range lost (`int unsigned` declared `int`),
+sign (`int` declared `int unsigned`, or `decimal(10,2)` declared `decimal(10,2) unsigned`), half a range lost (`int unsigned` declared `int`),
 and a member an `enum` or a `set` stops naming.
 
 On MariaDB a `json` column is a `longtext` with `CHECK (json_valid(c))` under the column's

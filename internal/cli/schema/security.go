@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/convert/dbschematogo"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemasecurity"
 	"ptah.run/internal/unreadviews"
 )
@@ -185,7 +186,7 @@ func runSchemaSecurity(cmd *cobra.Command, opts schemaSecurityOptions) error {
 		return cmdutil.Fail(cmd, fmt.Errorf("connect to --%s: %w", securityDBURLFlag, err))
 	}
 	defer func() { _ = conn.Close() }()
-	live, err := dbschema.ReadSchemaWithSchemasContext(cmd.Context(), conn, schemas)
+	live, err := dbschema.ReadSchemaWithSchemasContext(readscope.Report(cmd.Context()), conn, schemas)
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("read schema: %w", err))
 	}
@@ -204,10 +205,12 @@ func runSchemaSecurity(cmd *cobra.Command, opts schemaSecurityOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	live = withUndescribedHolders(live)
 	database, err := dbschematogo.ConvertDBSchemaToGoSchema(cmd.Context(), live, conn.Info().Dialect, runtime)
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("convert database schema: %w", err))
 	}
+	database.Grants = withUndescribedGrants(database.Grants, live)
 	report := schemasecurity.Analyze(
 		database,
 		schemasecurity.Options{
@@ -219,7 +222,7 @@ func runSchemaSecurity(cmd *cobra.Command, opts schemaSecurityOptions) error {
 			ObjectOwners:    objectOwners(live),
 			OwnerRevokes:    ownerRevokes(live),
 			RoleObjectUsage: usage,
-			Reach:           schemasecurity.ReachFromCatalog(live, conn.Info().Schema, opts.reachWarn, opts.reachErr),
+			Reach:           schemasecurity.ReachFromCatalog(withoutWildcards(live), conn.Info().Schema, opts.reachWarn, opts.reachErr),
 			DatabasePath:    live.DatabasePath,
 			PublicIsRole:    live.PublicIsRole,
 			DefaultSchema:   defaultSchema(conn.Info().Dialect),

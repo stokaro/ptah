@@ -265,6 +265,7 @@ func tableColumnsWithSemantics(
 				semantics:            semantics,
 				baseTypes:            baseTypes,
 			})
+			spellings.recordUndecidedExpression(genTable, genCol, dbCol, dialect)
 			colDiff.DesiredNotNullFromKey = declaredNullable && !genCol.Nullable
 			// A comment-only difference has no entry in Changes, and it is
 			// still a difference: without the second condition a column whose
@@ -633,10 +634,7 @@ func columnsWithDesiredTypes(
 	if genUnique != dbUnique {
 		colDiff.Changes["unique"] = fmt.Sprintf("%t -> %t", dbUnique, genUnique)
 	}
-	var resolution *config.GeneratedExpression
-	if entry, ok := ctx.generatedExpressions[exprkey.Generated(dialect, ctx.schema, ctx.table, genCol.Name)]; ok {
-		resolution = &entry
-	}
+	resolution := resolvedExpression(ctx.generatedExpressions, dialect, ctx.schema, ctx.table, genCol.Name)
 	if diff := generatedColumnDiff(genCol, dbCol, dialect, resolution, ctx.generated); diff != "" {
 		colDiff.Changes["generated"] = diff
 		colDiff.PreviousGeneratedKind = strings.ToUpper(strings.TrimSpace(dbCol.GeneratedKind))
@@ -1779,10 +1777,7 @@ func nationalCharCollationMatches(collation, charset string) bool {
 
 // declaredColumnTypeChange compares a catalog type with a declared one, as written.
 func declaredColumnTypeChange(genCol schemamodel.Field, dbRawType, dialect string) string {
-	if typechange.NumericModifiers(dbRawType) != typechange.NumericModifiers(genCol.Type) {
-		return fmt.Sprintf("%s -> %s", dbRawType, genCol.Type)
-	}
-	if comparisonOf(dialect).MapsDeclaredTypes && oracleCharacterUnitChanged(dbRawType, oracletype.Map(genCol.Type)) {
+	if comparisonOf(dialect).MapsDeclaredTypes && oracleCharacterTypeChanged(dbRawType, oracletype.Map(genCol.Type)) {
 		return fmt.Sprintf("%s -> %s", dbRawType, genCol.Type)
 	}
 	if comparisonOf(dialect).MapsPortableTypes && sqlServerCharacterWidthChanged(dbRawType, genCol.Type) {
@@ -1813,15 +1808,24 @@ func declaredColumnTypeChange(genCol schemamodel.Field, dbRawType, dialect strin
 	return ""
 }
 
-var oracleCharacterLength = regexp.MustCompile(`(?i)^\s*(VARCHAR2|CHAR)\s*\(\s*[0-9]+\s*(CHAR|BYTE)?\s*\)\s*$`)
+var oracleCharacterLength = regexp.MustCompile(`(?i)^\s*(N?)(VARCHAR2|CHAR)\s*\(\s*[0-9]+\s*(CHAR|BYTE)?\s*\)\s*$`)
 
-// oracleCharacterUnitChanged keeps byte and character lengths distinct even
-// when their numeric width matches. Oracle records the unit in CHAR_USED.
-func oracleCharacterUnitChanged(current, rendered string) bool {
+// oracleCharacterTypeChanged keeps apart two character types that hold the
+// same number and differ in what it counts or in the character set. A length
+// in bytes and one in characters are two types, and Oracle records the unit
+// in CHAR_USED. NVARCHAR2(10) holds the national character set and
+// VARCHAR2(10) the database's, and the shared comparison reads both by their
+// length alone.
+func oracleCharacterTypeChanged(current, rendered string) bool {
 	old := oracleCharacterLength.FindStringSubmatch(current)
 	newType := oracleCharacterLength.FindStringSubmatch(rendered)
-	return old != nil && newType != nil &&
-		strings.EqualFold(old[2], "CHAR") != strings.EqualFold(newType[2], "CHAR")
+	if old == nil || newType == nil || !strings.EqualFold(old[2], newType[2]) {
+		return false
+	}
+	if !strings.EqualFold(old[1], newType[1]) {
+		return true
+	}
+	return strings.EqualFold(old[3], "CHAR") != strings.EqualFold(newType[3], "CHAR")
 }
 
 // sqlServerCharacterWidthChanged distinguishes Unicode from byte-oriented
@@ -2511,6 +2515,11 @@ func shouldReportSizedTypeChange(dbType, genType, dialect string) bool {
 	if comparisonOf(dialect).TypeAffinity {
 		return false
 	}
+	// The families and the sizes of `int unsigned` and `int unsigned zerofill`
+	// are one, and the server pads the values of the second alone.
+	if typechange.HasZeroFill(dbType) != typechange.HasZeroFill(genType) {
+		return true
+	}
 	engine := typeEngineOf(dialect)
 	// The suppression Oracle needs, and it compares the FULL rendered type
 	// rather than the normalized one.
@@ -2691,6 +2700,15 @@ func generatedColumnDiff(
 		return ""
 	}
 	return fmt.Sprintf("%s %s -> %s %s", dbKind, dbExpr, genKind, genExpr)
+}
+
+// resolvedExpression is what a server answered about the expression of a
+// declared column, or nil when nobody asked one.
+func resolvedExpression(answers map[string]config.GeneratedExpression, dialect, schema, table, column string) *config.GeneratedExpression {
+	if entry, asked := answers[exprkey.Generated(dialect, schema, table, column)]; asked {
+		return &entry
+	}
+	return nil
 }
 
 // generatedKindDiff compares only whether the column is generated, and how.

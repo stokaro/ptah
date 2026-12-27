@@ -593,6 +593,10 @@ func rebuildTargetOnDev(
 	runtime engine.SchemaRuntime,
 ) (*dbschema.DatabaseConnection, []devseed.Object, error) {
 	devConn.SchemaWriter().SetDryRun(false)
+	current, err := withoutUnusedTables(current, outside.executed)
+	if err != nil {
+		return nil, nil, &SimulationError{Stage: "baseline", Err: err}
+	}
 	if err := devclean.Reset(ctx, devConn, baseline); err != nil {
 		return nil, nil, &SimulationError{Stage: "reset", Err: err}
 	}
@@ -885,7 +889,7 @@ func seedBaseline(
 		if err := refuseWritesLeftAsFound(seeded.State, devCurrent, dev.leftAsFound, options); err != nil {
 			return seeded.Added, devseed.WithAdded(err, seeded.Added)
 		}
-		if err := guardRehearsalBaseline(seeded.Statements, dev.guard, dev.info.Dialect); err != nil {
+		if err := guardRehearsalBaseline(seeded.Statements, dev.guard, dev.info.Dialect, seeded.State); err != nil {
 			return seeded.Added, devseed.WithAdded(err, seeded.Added)
 		}
 		rewritten := rewriteRehearsedStatements(seeded.Statements, dev.guard.RewriteStatement)
@@ -1060,10 +1064,13 @@ func baselineStatements(
 // database observes outside its realm, so that an equal environment plans
 // nothing. That grants no permission to write it, and neither does deriving a
 // statement from the target.
-func guardRehearsalBaseline(statements []string, guard *devclean.BaselineGuard, dialect string) error {
+//
+// state is what the statements create, and tells which table a refused run can
+// leave out.
+func guardRehearsalBaseline(statements []string, guard *devclean.BaselineGuard, dialect string, state *catalog.Database) error {
 	for i, statement := range statements {
 		if err := guard.ValidateStatement(statement); err != nil {
-			return fmt.Errorf("baseline statement %d (%s) cannot be rehearsed: %w", i+1, statementExcerpt(statement, dialect), err)
+			return fmt.Errorf("baseline statement %d (%s) cannot be rehearsed: %w%s", i+1, statementExcerpt(statement, dialect), err, excludeHint(state, statement))
 		}
 	}
 	return nil

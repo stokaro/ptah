@@ -92,12 +92,6 @@ func snapshotRefusal(ctx context.Context, schema *catalog.Database, unmodeled []
 // snapshot ([readscope.Held]).
 func snapshotGaps(ctx context.Context, schema *catalog.Database) []unreadPart {
 	var parts []unreadPart
-	for _, object := range schema.UnmodeledObjects {
-		if object.DefinitionIncomplete {
-			name := catalog.QualifyTableName(object.Schema, object.Name)
-			parts = append(parts, unreadPart{part: "the query of " + object.Kind + " " + name, reason: object.Reason})
-		}
-	}
 	for _, record := range schema.FeatureCoverage.KindRecords() {
 		knowledge := record.Knowledge.Unscoped()
 		if knowledge.State != schemaext.Uninspected || record.Model.Kind == chschema.TableKind {

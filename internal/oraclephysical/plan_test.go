@@ -150,6 +150,21 @@ func TestPlan_HappyPath(t *testing.T) {
 	}
 }
 
+// TestPlan_ReplacedIndexIsNotRewritten plans an index whose keys and attributes
+// change at once. The plan drops it and creates it with the declared
+// attributes, in both directions, and rewrites nothing before.
+func TestPlan_ReplacedIndexIsNotRewritten(t *testing.T) {
+	c := qt.New(t)
+	read := physicalRead(c, physicalSchema(c, nil, &oraclephysical.Attributes{PctFree: 15, IniTrans: 3}, described))
+	desired := physicalSchema(c, nil, &oraclephysical.Attributes{PctFree: 12, IniTrans: 5}, described)
+	desired.Indexes[0].Fields = []string{"name", "id"}
+
+	up, down := physicalMigration(c, desired, read)
+
+	c.Assert(up, qt.DeepEquals, []string{"DROP INDEX pa_t_name", "CREATE INDEX pa_t_name ON pa_t (name, id) PCTFREE 12 INITRANS 5"})
+	c.Assert(down, qt.DeepEquals, []string{"DROP INDEX pa_t_name", "CREATE INDEX pa_t_name ON pa_t (name) PCTFREE 15 INITRANS 3"})
+}
+
 // TestPlan_CreatesWithTheAttributes writes the declared attributes on the
 // CREATE TABLE and CREATE INDEX of a table the database does not hold.
 func TestPlan_CreatesWithTheAttributes(t *testing.T) {

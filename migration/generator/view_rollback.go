@@ -25,9 +25,6 @@ func refuseUnrestorableViews(
 	dialect string,
 	runtime schemaext.TargetResolver,
 ) error {
-	if err := refuseIncompleteViewRollback(diff, current, dialect); err != nil {
-		return err
-	}
 	if len(diff.ViewsRemoved)+len(diff.MaterializedViewsRemoved) == 0 || current.FeatureCoverage.IsZero() {
 		return nil
 	}
@@ -62,7 +59,8 @@ func refuseUnrestorableViews(
 }
 
 // refuseIncompleteViewRollback checks every view a rollback would recreate
-// against the catalog's records of incomplete definitions.
+// against the catalog's records of incomplete definitions. Check the reverse
+// diff after it sets aside views that need manual restoration.
 func refuseIncompleteViewRollback(diff *difftypes.SchemaDiff, current *catalog.Database, dialect string) error {
 	if len(current.UnmodeledObjects) == 0 {
 		return nil
@@ -72,13 +70,13 @@ func refuseIncompleteViewRollback(diff *difftypes.SchemaDiff, current *catalog.D
 	record := func(kind objectidentity.Kind, name string) {
 		recreated[ids.SchemaScoped(kind, name).Key()] = true
 	}
-	for _, view := range diff.ViewsRemoved {
+	for _, view := range diff.ViewsAdded {
 		record(objectidentity.KindView, view.Name)
 	}
 	for _, view := range diff.ViewsModified {
 		record(objectidentity.KindView, view.ViewName)
 	}
-	for _, view := range diff.MaterializedViewsRemoved {
+	for _, view := range diff.MaterializedViewsAdded {
 		record(objectidentity.KindMatView, view.Name)
 	}
 	for _, view := range diff.MaterializedViewsModified {

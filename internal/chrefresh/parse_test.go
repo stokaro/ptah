@@ -321,6 +321,19 @@ func TestCanonical_NormalizesADeclarationTheWayTheServerWouldStoreIt(t *testing.
 			want:   "EVERY 1 HOUR DEPENDS ON other.mv",
 		},
 		{
+			// Measured on 24.10 and 26.12, the server prints the names of a
+			// dependency in backquotes where one is no plain word.
+			name:     "a schema that needs quotes",
+			declared: &chschema.Schedule{Mode: "EVERY", Interval: "1 HOUR", DependsOn: []string{"mv_every", "`mv.dotted`", "`my-app`.`mv_every`"}},
+			schema:   "my-app",
+			want:     "EVERY 1 HOUR DEPENDS ON `my-app`.mv_every, `my-app`.`mv.dotted`, `my-app`.mv_every",
+		},
+		{
+			name:     "no schema leaves a dependency as written",
+			declared: &chschema.Schedule{Mode: "EVERY", Interval: "1 HOUR", DependsOn: []string{"`mv_every`"}},
+			want:     "EVERY 1 HOUR DEPENDS ON `mv_every`",
+		},
+		{
 			name: "every clause at once, in the order the server prints",
 			declared: &chschema.Schedule{
 				Mode: "EVERY", Interval: "1 DAY", Offset: "2 HOUR",

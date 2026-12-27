@@ -68,7 +68,11 @@ func TestReader_RefusesASystemVersionedTable_FailurePath(t *testing.T) {
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `(?s).*unsupported feature: table "app.sv" is system-versioned \(WITH SYSTEM VERSIONING\), `+
-		`which Ptah does not model; leave the table out of the run with --exclude`)
+		`which Ptah does not model`)
+
+	err = readVersioned(c, readscope.LeaveOutWithFlag(c.Context()), plainTable, versionedTable)
+
+	c.Assert(err, qt.ErrorMatches, `(?s).*which Ptah does not model; leave it out of the run with --exclude 'sv'`)
 }
 
 // A read refuses nothing where the database holds no system-versioned table,
@@ -82,6 +86,7 @@ func TestReader_RefusesASystemVersionedTable_HappyPath(t *testing.T) {
 	}{
 		{name: "only ordinary tables", ctx: t.Context(), tables: [][]driver.Value{plainTable}},
 		{name: "a selector leaves the table out", ctx: keepingTables(t.Context(), "plain"), tables: [][]driver.Value{plainTable, versionedTable}},
+		{name: "nothing is written from the read", ctx: readscope.Report(t.Context()), tables: [][]driver.Value{plainTable, versionedTable}},
 		{name: "the run reads no tables", ctx: readscope.Without(t.Context(), readscope.Tables), tables: [][]driver.Value{plainTable, versionedTable}},
 	}
 	for _, test := range tests {

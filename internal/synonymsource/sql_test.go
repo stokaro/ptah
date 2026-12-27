@@ -23,9 +23,10 @@ func readSQL(c *qt.C, dialect, statements string) (schemamodel.Database, error) 
 // for an Oracle and a SQL Server synonym and the spellings a hand-written file
 // uses: a schema, quoted parts, OR REPLACE on Oracle, and a target of several
 // parts, a linked server's among them. Each part of the target is read as a
-// token and loses its quotes, so a comment between two parts is no part of
-// the name, and the target is written as synonym.DeclaredTarget writes the
-// parts. A SQL Server name may hold @, # and $ after its first character.
+// token, so a comment between two parts is no part of the name, and the target
+// is written as synonym.DeclaredTargetFor writes the parts. A part loses its
+// quotes, except an Oracle one that no unquoted spelling reaches. A SQL Server
+// name may hold @, # and $ after its first character.
 func TestSQL_ReadsEachDeclaration(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -38,6 +39,14 @@ func TestSQL_ReadsEachDeclaration(t *testing.T) {
 		{name: "a schema and a target in another schema", dialect: "oracle", statements: "CREATE SYNONYM app.accounts FOR crm.accounts;",
 			want: synonym.Synonym{Schema: "app", Name: "accounts", Target: "crm.accounts"}},
 		{name: "quoted parts", dialect: "oracle", statements: `CREATE OR REPLACE SYNONYM "Mixed" FOR "Crm"."Accounts";`,
+			want: synonym.Synonym{Name: `"Mixed"`, Target: `"Crm"."Accounts"`}},
+		{name: "quoted Oracle parts an unquoted spelling reaches", dialect: "oracle", statements: `CREATE SYNONYM "MIXED" FOR "CRM"."ACCOUNTS";`,
+			want: synonym.Synonym{Name: "MIXED", Target: "CRM.ACCOUNTS"}},
+		{name: "a quoted Oracle part holding a dot", dialect: "oracle", statements: `CREATE SYNONYM "s p" FOR crm."a.b";`,
+			want: synonym.Synonym{Name: "s p", Target: `crm."a.b"`}},
+		{name: "a bare Oracle name with a letter outside ASCII", dialect: "oracle", statements: "CREATE SYNONYM été FOR straße;",
+			want: synonym.Synonym{Name: "ÉTÉ", Target: "STRAßE"}},
+		{name: "quoted SQL Server parts", dialect: "sqlserver", statements: `CREATE SYNONYM [Mixed] FOR [Crm].[Accounts];`,
 			want: synonym.Synonym{Name: "Mixed", Target: "Crm.Accounts"}},
 		{name: "a target of one part with no semicolon", dialect: "oracle", statements: "CREATE SYNONYM nums FOR sys.odcinumberlist",
 			want: synonym.Synonym{Name: "nums", Target: "sys.odcinumberlist"}},

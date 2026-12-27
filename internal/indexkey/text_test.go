@@ -114,3 +114,22 @@ func TestReadTexts_LeavesAnExpression(t *testing.T) {
 		})
 	}
 }
+
+func TestReadTexts_ExpressionDirection(t *testing.T) {
+	for _, test := range []struct{ dialect, key, expr string }{
+		{"sqlite", "ifnull(x, 0) DESC", "ifnull(x, 0)"},
+		{"sqlite", "lower(x) desc /* direction */", "lower(x)"},
+		{"postgres", "lower(x) DESC", "lower(x)"},
+	} {
+		t.Run(test.dialect+"/"+test.key, func(t *testing.T) {
+			c := qt.New(t)
+			indexes := []schemamodel.Index{{Name: "i", Parts: []schemamodel.IndexPart{{Expr: test.key}}}}
+
+			read := indexkey.ReadTexts(indexes, test.dialect)
+
+			c.Assert(read[0].Parts, qt.DeepEquals, []schemamodel.IndexPart{{Expr: test.expr, Desc: true}})
+			c.Assert(read[0].Fields, qt.DeepEquals, []string{test.expr})
+			c.Assert(indexes[0].Parts[0].Expr, qt.Equals, test.key)
+		})
+	}
+}

@@ -71,7 +71,9 @@ func TestSplitSQLStatements_KeepsAnOracleAnonymousBlockWhole(t *testing.T) {
 	const declare = "DECLARE\n  n NUMBER := 3;\n  PROCEDURE p IS BEGIN NULL; END;\nBEGIN\n  p;\n  INSERT INTO anon_t VALUES (n);\nEND;"
 	const nested = "BEGIN\n  BEGIN\n    NULL;\n  EXCEPTION WHEN OTHERS THEN NULL;\n  END;\n  IF 1 = 1 THEN NULL; END IF;\nEND;"
 	const refresh = "BEGIN DBMS_MVIEW.REFRESH('MV'); END;"
-	const labeled = "<<outer_block>> <<inner_block>>\nDECLARE\n  n NUMBER := 3;\nBEGIN\n  INSERT INTO anon_t VALUES (n);\nEND inner_block;"
+	const declareLabels = "<<outer_block>> <<inner_block>>\nDECLARE\n  n NUMBER := 3;\nBEGIN\n  INSERT INTO anon_t VALUES (n);\nEND inner_block;"
+	const labeled = "<<main>>\nDECLARE\n  x NUMBER := 5;\nBEGIN\n  UPDATE t SET n = main.x;\nEND main;"
+	const labels = "<<a>> <<\"B\">>\nBEGIN\n  UPDATE t SET n = 1;\n  UPDATE t SET n = 2;\nEND \"B\";"
 	tests := []struct {
 		name string
 		sql  string
@@ -81,8 +83,10 @@ func TestSplitSQLStatements_KeepsAnOracleAnonymousBlockWhole(t *testing.T) {
 		{name: "BEGIN and a terminator line", sql: begin + "\n/\nCREATE TABLE t (id NUMBER);", want: []string{begin, "CREATE TABLE t (id NUMBER)"}},
 		{name: "DECLARE", sql: declare + "\nCREATE TABLE t (id NUMBER);", want: []string{declare, "CREATE TABLE t (id NUMBER)"}},
 		{name: "a nested block", sql: nested + "\nCREATE TABLE t (id NUMBER);", want: []string{nested, "CREATE TABLE t (id NUMBER)"}},
-		{name: "two labels before DECLARE", sql: labeled + "\n/\nCREATE TABLE t (id NUMBER);", want: []string{labeled, "CREATE TABLE t (id NUMBER)"}},
+		{name: "two labels before DECLARE", sql: declareLabels + "\n/\nCREATE TABLE t (id NUMBER);", want: []string{declareLabels, "CREATE TABLE t (id NUMBER)"}},
 		{name: "the refresh Ptah renders", sql: refresh + "\nDROP TABLE t;", want: []string{refresh, "DROP TABLE t"}},
+		{name: "a label", sql: labeled + "\n/\nCREATE TABLE z (id NUMBER);", want: []string{labeled, "CREATE TABLE z (id NUMBER)"}},
+		{name: "two labels", sql: labels + "\nCREATE TABLE z (id NUMBER);", want: []string{labels, "CREATE TABLE z (id NUMBER)"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -117,6 +121,11 @@ func TestVerifyUnitsTerminated_RefusesUnclosedOracleShapes(t *testing.T) {
 			name:    "an anonymous block without its END",
 			sql:     "BEGIN\n  INSERT INTO t VALUES (1);\n",
 			wantErr: `the script ends inside a PL/SQL unit: BEGIN; complete`,
+		},
+		{
+			name:    "a labeled block without its END",
+			sql:     "<<main>>\nDECLARE\n  x NUMBER := 5;\nBEGIN\n  UPDATE t SET n = main.x;\n",
+			wantErr: `the script ends inside a PL/SQL unit: <<main>>; complete`,
 		},
 		{
 			name:    "an anonymous block below a comment",

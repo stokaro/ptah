@@ -119,6 +119,10 @@ func (*DesiredRowPolicy) Kind() schemaext.Kind { return RowPolicyKind }
 // Kind returns the row policy model identity.
 func (*ObservedRowPolicy) Kind() schemaext.Kind { return RowPolicyKind }
 
+// FilterText returns the USING condition as the server prints it, which may hide
+// the arguments of an encryption function, and nil for a policy without one.
+func (v *ObservedRowPolicy) FilterText() *string { return v.Filter }
+
 // Clone returns an independent declaration. A nil receiver remains typed nil.
 func (v *DesiredRowPolicy) Clone() schemaext.Value { return v.Copy() }
 

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 )
@@ -89,6 +90,9 @@ func wordSet(words string) map[string]bool {
 // clauseWords are the words that end a select list at its top level.
 var clauseWords = wordSet("EXCEPT FETCH FOR FROM GROUP HAVING INTERSECT INTO LIMIT MINUS OFFSET ORDER UNION WHERE WINDOW")
 
+// quantifierWords are the words between a comparison and the subquery it reads.
+var quantifierWords = wordSet("ALL ANY SOME")
+
 // clauseNames are the clause words that a server also takes as the name of a
 // column.
 var clauseNames = wordSet("FETCH LIMIT MINUS OFFSET WINDOW")
@@ -104,11 +108,27 @@ type selectItem struct {
 	start, end int
 	tokens     []listToken
 	commented  bool
+	// transactSQL says that the item is T-SQL, where a string is an alias too.
+	transactSQL bool
 }
 
 // text is what the body holds from the first of tokens to the last.
 func (i selectItem) text(tokens []listToken) string {
 	return i.body[tokens[0].Start:tokens[len(tokens)-1].End]
+}
+
+// withoutLeadingAlias is the item without the alias T-SQL takes before the
+// expression, `total = a + b`. T-SQL has no comparison in a select list, so an
+// equals sign behind the first name is always that one. A name after AS beside it
+// would be a second alias, which the server refuses. `a = ANY (...)` can only be
+// a comparison and stays whole.
+func (i selectItem) withoutLeadingAlias() selectItem {
+	if len(i.tokens) < 3 || !i.tokens[0].names() && !i.tokens[0].literal() || i.tokens[1].Value != "=" ||
+		quantifierWords[strings.ToUpper(i.tokens[2].Value)] {
+		return i
+	}
+	i.start, i.tokens = i.tokens[1].End, i.tokens[2:]
+	return i
 }
 
 // selectList is the items of a body's first select list, and where in the body
@@ -118,19 +138,49 @@ type selectList struct {
 	items      []selectItem
 }
 
+// cutWithClause cuts body before the query its WITH clause belongs to: the
+// SELECT that follows the last common table expression. A body with no WITH
+// clause is the query whole.
+//
+// The first branch of a set operation names the columns. Where something else
+// follows the clause, such as a branch in parentheses, VALUES or TABLE, the next
+// SELECT is another branch, and names written there change nothing. Such a body
+// comes back whole too, and the reader of the list refuses it.
+func cutWithClause(body, dialect string) (clause, query string, err error) {
+	tokens, _, err := significantTokens(body, dialect)
+	if err != nil {
+		return "", "", err
+	}
+	if len(tokens) == 0 || !tokens[0].is("WITH") {
+		return "", body, nil
+	}
+	at := slices.IndexFunc(tokens, func(token listToken) bool { return token.depth == 0 && token.is("SELECT") })
+	if at == -1 || !endsWithClause(tokens[:at]) {
+		return "", body, nil
+	}
+	return body[:tokens[at].Start], body[tokens[at].Start:], nil
+}
+
+// endsWithClause reports whether tokens, which start with WITH, end with it: in
+// the parentheses of its last common table expression, or in the SEARCH or CYCLE
+// clause PostgreSQL takes behind them.
+func endsWithClause(tokens []listToken) bool {
+	last := len(tokens) - 1
+	for last >= 0 && (tokens[last].depth > 0 || tokens[last].Value != ")") {
+		last--
+	}
+	behind := tokens[last+1:]
+	return last >= 0 && (len(behind) == 0 || behind[0].is("SEARCH") || behind[0].is("CYCLE"))
+}
+
 // readSelectList reads the select list of body, which starts with SELECT.
 func readSelectList(body, dialect string) (selectList, error) {
 	tokens, comments, err := significantTokens(body, dialect)
 	if err != nil {
 		return selectList{}, err
 	}
-	if len(tokens) > 0 && tokens[0].is("WITH") {
-		if start := slices.IndexFunc(tokens, func(token listToken) bool {
-			return token.depth == 0 && token.is("SELECT")
-		}); start >= 0 {
-			tokens = tokens[start:]
-		}
-	}
+	described, _ := platform.Lookup(dialect)
+	transactSQL := described.Grammar.Routines.Body == descriptor.RoutineTransactSQL
 	if len(tokens) == 0 || !tokens[0].is("SELECT") {
 		return selectList{}, fmt.Errorf("%w: no SELECT keyword", ErrUnreadableSelectList)
 	}
@@ -141,7 +191,10 @@ func readSelectList(body, dialect string) (selectList, error) {
 		if err != nil {
 			return selectList{}, err
 		}
-		item := selectItem{body: body, start: textStart, end: len(body), tokens: tokens[start:at]}
+		item := selectItem{body: body, start: textStart, end: len(body), tokens: tokens[start:at], transactSQL: transactSQL}
+		if transactSQL {
+			item = item.withoutLeadingAlias()
+		}
 		if at < len(tokens) {
 			item.end = tokens[at].Start
 		}
@@ -275,7 +328,7 @@ func afterQuantifier(tokens []listToken) int {
 			at++
 			group()
 		}
-	case is("ALL"):
+	case is("ALL"), startsWithUnique(tokens[at:]):
 		at++
 	}
 	// TOP is a name on every other engine, and never one before a number.

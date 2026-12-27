@@ -27,6 +27,7 @@ func planFor(dialect string) (plan, bool) {
 	withKeys = withDropStoredGeneratedExpression(withKeys, normalized)
 	withKeys = withStoredNullSafeComparison(withKeys, normalized)
 	withKeys = withStoredQuotedNot(withKeys, normalized)
+	withKeys = withRefreshDependency(withKeys, normalized)
 	withKeys = withExternalRoutineLanguages(withKeys, normalized)
 	withKeys = withSQLiteRenameUpdatesForeignKeys(withKeys, normalized)
 	withTypes := withTypeKeys(withColumnConversionKeys(withSchemaChanges(withKeys, normalized), normalized), normalized)

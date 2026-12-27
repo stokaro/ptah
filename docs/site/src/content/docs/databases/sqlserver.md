@@ -194,8 +194,6 @@ names every missing column the run reads: `seed_path`, `checksum` and
 - [Column collations](#column-collations) in table creation, inspection, and
   migration plans.
 - Filtered indexes (see below).
-- Inspection reports columnstore, XML and spatial indexes as unmodeled. Index
-  comparison leaves them in place.
 - Views and triggers rendered from raw SQL definitions. A SQL schema file
   declares a trigger in T-SQL's own order (see [Triggers](#triggers)).
 - Synonyms: declared, rendered, introspected from `sys.synonyms`, and diffed,
@@ -1800,6 +1798,63 @@ before it. That clause has to name a type to change a nullability too, so under
 `--dev-url` a clause that names the type the column holds is not reported, and `data-dependent/set-not-null`
 speaks for the `NOT NULL`. Without a dev database every such clause is reported.
 
+## Sequences
+
+SQL Server spells a new start `ALTER SEQUENCE ... RESTART WITH n`. Unlike
+`START WITH` on PostgreSQL, which changes only where a later restart begins,
+that statement makes `n` the next value. `sys.sequences.start_value` follows
+every restart as well, so after an operator runs `RESTART WITH 5000`, the start
+the schema declares and the one the server reports differ.
+
+Ptah compares the declared start with the counter, `current_value`:
+
+- A start the counter has reached plans nothing. The sequence would issue values
+  a second time that rows already hold. To move a sequence back, run
+  `ALTER SEQUENCE ... RESTART WITH` by hand.
+- A start the counter has not reached is planned. The statement asks the server
+  where the counter is when it runs, and leaves a counter that has reached the
+  start in place, since a migration made on one database runs on others. The plan
+  says beside the statement that the counter moves.
+- A sequence that changes its direction starts at the declared start, wherever the
+  counter is, because the values behind the counter are the ones it issued.
+
+A sequence declared `int`, `int4` or `integer` equals one of type `int`. Another
+type is refused with the reason, because `ALTER SEQUENCE` takes no `AS` clause. A
+sequence of a `decimal` type that counts past the 64-bit range is named in a
+warning and left out.
+
+`OWNED BY` has no T-SQL form. `schema render` writes a comment and a warning for
+it, and `ptah schema validate --no-skipped` reports it, as it reports a
+`GRANT USAGE`, which T-SQL has no permission for.
+
+## Temporal tables
+
+A system-versioned table (`SYSTEM_VERSIONING = ON`) and its history table are
+refused by name, because no declaration can state versioning: SQL written from
+such a read would create the table without its history. Leave both tables out of
+the run to work with the rest of the database:
+
+```bash
+ptah schema apply --db-url "$DATABASE_URL" --schema-file schema.sql \
+  --exclude price --exclude price_history
+```
+
+The refusal names the way out of the command that refuses:
+
+| Command | How to leave an object out |
+| --- | --- |
+| `schema apply`, `diff`, `drift`, `inspect` and `plan`, `migrations generate`, `plan` and `checkpoint`, `db read`, `introspect` | `--exclude` |
+| `migrations down --plan`, `schema serve`, `ptah-compat migrate diff` | the `exclude` list of the project file |
+| `schema test --source-db-url` | test a file that `ptah schema inspect --exclude` wrote |
+| `ptah-compat migrate checkpoint` | none |
+
+The commands that write no SQL from the read go on without it:
+`ptah schema stats`, `ptah schema lineage`, `ptah schema security`,
+`ptah migrations up`, `ptah migrations lint` and
+`ptah migrations baseline`. The last one names the table in a warning. `ptah migrations down --plan` goes on too, and refuses a plan that would
+drop, create or change the table. `ptah-compat schema clean` turns versioning off
+before it drops the tables.
+
 ## Computed columns
 
 A generated column is a SQL Server computed column, and SQL Server either
@@ -1815,9 +1870,13 @@ SQL Server stores the expression rewritten: `amount + 1` is stored as
 `([amount]+(1))`. A comparison against a connected database creates the
 declared column in a temporary table, reads back how the server stores it,
 and compares the two stored forms. SQL Server derives the type and
-nullability from the expression. Ptah renders `PRIMARY KEY`, `UNIQUE` and
-`CHECK` on computed columns and writes `NOT NULL` for a non-null persisted
-primary key. A computed column's `CHECK` requires `PERSISTED`.
+nullability from the expression.
+
+SQL Server allows `UNIQUE` on both stored and virtual computed columns.
+A primary key, a `CHECK` or a foreign key on a computed column requires
+`PERSISTED`. Ptah names the column and refuses the constraint if you declare
+it on a virtual column. For a non-nullable stored primary key, Ptah writes
+`NOT NULL`.
 
 The temporary table is created inside a transaction that is rolled back, and a
 CHECK is asked the same way. T-SQL needs no semicolon between two statements,
@@ -1852,7 +1911,23 @@ list states how it runs, and `sys.sql_modules` reports each option back:
 | `RECOMPILE` | `is_recompiled` 1 | kept |
 
 Parameter declarations accept the optional `AS`: `@amount AS DECIMAL(10, 2)`
-and `@amount DECIMAL(10,2)` compare as the same parameter. Parameter names, order, and type dimensions remain significant.
+and `@amount DECIMAL(10,2)` compare as the same parameter. Another name of the
+same type compares as that type, such as `INTEGER` for `int`, `datetime2(7)` for
+`datetime2` and `OUT` for `OUTPUT`, and a type written without its schema as the
+one of that name the database holds. A statement keeps the text of the
+declaration. Parameter names, order, type dimensions, defaults, `OUTPUT` and
+`READONLY` remain significant, and so does the result of a multi-statement
+table-valued function, `RETURNS @rows TABLE (...)`.
+
+A parameter's default, such as `@days int = 7`, is read from the text of the
+routine, because `sys.parameters` does not hold it. Two defaults are the same
+when their text is, so `'x'` and `N'x'` differ.
+
+When a plan replaces a routine that holds a default, `OUTPUT`, `READONLY`, a
+type size or a result table the declaration leaves out, the command writes a
+warning with the routine and the parameter. A description written by an earlier
+version of Ptah can lack any of them. Inspect the database again before you
+apply such a file, or the plan removes them.
 
 The options Ptah keeps are read from a SQL schema file and from a connected
 database, compared, and planned. A routine whose options change is replaced
@@ -2140,6 +2215,16 @@ A resume replays the session state of the statements before the failed one. A
 block of statements that write is durable, a `DECLARE`, a `SET` of a variable
 and a `PRINT` leave nothing, and a block that sets a session option is refused.
 
+## Column names of a view
+
+`CREATE VIEW v (n, m) AS SELECT id, id + 1 FROM t` is read, from a schema file and
+from a database alike, as the query `SELECT id AS n, id + 1 AS m FROM t`. An alias
+the query gives in another T-SQL form, `total = a` or `SELECT f(a) 'total'`, is
+replaced by the name of the list. A view whose names cannot go into its query,
+such as one that selects `*`, is refused in a schema file. In a database it keeps
+its query, and the run names it in a warning, since SQL written from the read
+gives its columns other names.
+
 ## Views that read other views
 
 SQL Server checks a view's query when the view is created, so Ptah creates each view
@@ -2208,7 +2293,13 @@ run the rest on its own. Put the whole body inside one `BEGIN ... END` block.
 
 A header clause that Ptah does not model is refused by name rather than
 dropped, because a trigger read without the clause would compare equal to one
-that has it. Measured on SQL Server 2025:
+that has it. A schema file is refused, and so is a read of a database that keeps
+such a trigger; leave the trigger out of the run with `--exclude t.tr`, or its
+table with `--exclude t`, to work with the rest. A disabled trigger is refused in the same way when a database is read,
+because Ptah does not write a trigger's status on SQL Server. The commands that
+write no SQL from the read refuse neither; see [Temporal tables](#temporal-tables)
+for the list. A trigger the connection lacks `VIEW DEFINITION` on is read without
+its body, and a warning names it. Measured on SQL Server 2025:
 
 | Clause | What SQL Server records | Ptah |
 | --- | --- | --- |
@@ -2512,16 +2603,31 @@ before it plans the cascade; an offline render cannot make that check.
   inside the function body. SQL Server stores some predicate arguments
   rewritten, such as a `CAST`; a comparison against a connected database asks
   the server how it stores the declaration. A policy on a table declared
-  without a schema is compared in `dbo`, and the statement that creates it
-  binds the table SQL Server resolves the name to when the statement runs
+  without a schema is compared in the default schema of the connection, where
+  SQL Server creates it, and the statement that creates it binds the table SQL
+  Server resolves the name to when the statement runs
   (see [Connecting](#connecting)).
 - Column drift planning handles type, nullability, and default changes, and
   the `CHECK`s that read a column whose type changes (see
   [Column defaults](#column-defaults)). A change of a computed column's
   expression or kind, and unique and `CHECK` changes, need a manual
   migration; the plan refuses them by name.
-- Automatic column removal is rejected, because dependent constraints,
-  defaults, and indexes must be dropped in the correct order first.
+- A removal of a column that the schema asks for is rejected, because the
+  constraints, defaults and indexes on the column must be dropped in the
+  correct order first. The rollback of a migration that adds a column does
+  drop it. SQL Server drops no constraint with its column, so the down file
+  first drops the default, the key and the `CHECK` that the migration wrote
+  with it, and finds a name the server chose when it runs. A view or a
+  function that the same migration added over the column leaves before it, as
+  the server refuses the drop under one created `WITH SCHEMABINDING`.
+- Columnstore, XML and spatial indexes, and a table's `PERIOD FOR SYSTEM_TIME`,
+  are not modeled. A read names each one in a warning, and SQL written from the
+  read leaves it out. A drop of its table takes the index with it, and a change of
+  a column it reads is refused by the index's name, as the server refuses it
+  (`Msg 5074`). `ptah migrations checkpoint` refuses a history that creates a
+  columnstore index, because a database built from the checkpoint would lack it.
+  See [Temporal tables](#temporal-tables) for a table whose history SQL Server
+  keeps.
 - Routines have no overloads. A schema that declares two functions, or two
   procedures, of one name is refused before any statement is planned: under
   `CREATE OR ALTER` the second replaces the first without an error, measured

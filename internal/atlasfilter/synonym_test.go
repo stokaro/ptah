@@ -172,3 +172,40 @@ func TestScopeDatabase_KeepsASynonymItHidesInThePlanningContext(t *testing.T) {
 		})
 	}
 }
+
+// TestScope_MatchesAQuotedSynonymByItsStoredName selects synonyms of an Oracle
+// read and of the schema a file declares. Both spell the synonym stored as aL
+// with the quotes a statement needs, and a selector names the stored name on
+// both sides. Matched with its quotes on one side alone, an excluded synonym
+// is left out of the declaration and kept in the read, so the plan drops it.
+func TestScope_MatchesAQuotedSynonymByItsStoredName(t *testing.T) {
+	alias := func(name string) schemaext.Object {
+		return synonym.DesiredObject(synonym.DesiredSynonym{Synonym: synonym.Synonym{Name: name, Target: "T"}})
+	}
+	objects := must.Must(schemaext.NewObjects(alias(`"aL"`), alias("AL"), alias("OTHER")))
+	tests := []struct {
+		name  string
+		scope atlasfilter.Scope
+		want  []string
+	}{
+		{name: "exclude the quoted one", scope: atlasfilter.Scope{Exclude: []string{"aL[type=synonym]"}}, want: []string{".AL=", ".OTHER="}},
+		{name: "exclude its namesake", scope: atlasfilter.Scope{Exclude: []string{"AL[type=synonym]"}}, want: []string{`."aL"=`, ".OTHER="}},
+		{name: "exclude it in the account", scope: atlasfilter.Scope{Exclude: []string{"APP.aL[type=synonym]"}}, want: []string{".AL=", ".OTHER="}},
+		{name: "include the quoted one", scope: atlasfilter.Scope{Include: []string{"aL[type=synonym]"}}, want: []string{`."aL"=`}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			scope := test.scope
+			scope.Dialect, scope.DefaultSchema, scope.Selections = platform.Oracle, "APP", ownerSelections()
+
+			read, err := atlasfilter.ScopeDatabase(&catalog.Database{StoredNames: true, FeatureObjects: objects}, scope)
+			c.Assert(err, qt.IsNil)
+			declared, err := atlasfilter.ScopeGenerated(&schemamodel.Database{FeatureObjects: objects}, scope)
+			c.Assert(err, qt.IsNil)
+
+			c.Assert(synonymNames(c, read.FeatureObjects), qt.ContentEquals, test.want)
+			c.Assert(synonymNames(c, declared.FeatureObjects), qt.ContentEquals, test.want)
+		})
+	}
+}

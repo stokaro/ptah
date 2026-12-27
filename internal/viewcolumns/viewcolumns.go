@@ -102,7 +102,10 @@ func tableQueryBoundary(token listToken) bool {
 }
 
 func withAliases(body, dialect string, names []string, spell func(selectItem, int, string) string) (string, error) {
-	body = strings.TrimSpace(body)
+	clause, body, err := cutWithClause(strings.TrimSpace(body), dialect)
+	if err != nil {
+		return "", err
+	}
 	list, err := readSelectList(body, dialect)
 	if err != nil {
 		return "", err
@@ -112,6 +115,7 @@ func withAliases(body, dialect string, names []string, spell func(selectItem, in
 			ErrUnreadableSelectList, len(list.items), len(names))
 	}
 	var rewritten strings.Builder
+	rewritten.WriteString(clause)
 	rewritten.WriteString(strings.TrimSpace(body[:list.start]))
 	for i, item := range list.items {
 		name := names[i]
@@ -125,7 +129,13 @@ func withAliases(body, dialect string, names []string, spell func(selectItem, in
 		if i > 0 {
 			rewritten.WriteString(",")
 		}
-		rewritten.WriteString(spell(item, end, name))
+		text := spell(item, end, name)
+		if i == 0 && list.start > len("SELECT") && item.tokens[0].Start == list.start {
+			// DISTINCT(a) stays as it is written, so the view a server keeps
+			// by its text is not another one for a space.
+			text = strings.TrimSpace(text)
+		}
+		rewritten.WriteString(text)
 	}
 	if suffix := strings.TrimSpace(body[list.end:]); suffix != "" {
 		separate(&rewritten)
@@ -196,6 +206,9 @@ func (i selectItem) expressionEnd() (int, error) {
 	at := slices.IndexFunc(i.tokens, func(token listToken) bool { return token.depth == 0 && token.is("AS") })
 	if at >= 0 {
 		alias := i.tokens[at+1:]
+		if i.transactSQL && at > 0 && len(alias) == 1 && alias[0].literal() {
+			return i.tokens[at-1].End, nil
+		}
 		if at == 0 || len(alias) == 0 || !isAliasIdentifier(i.text(alias)) {
 			return 0, fmt.Errorf("%w: existing AS alias cannot be read", ErrUnreadableSelectList)
 		}
@@ -238,6 +251,17 @@ func (i selectItem) bareAliasStart() (int, error) {
 	reader := expressionReader{body: i.body, tokens: i.tokens}
 	known := reader.expression()
 	alias := i.tokens[last]
+	if i.transactSQL && known && last > 0 && alias.literal() && i.tokens[last-1].End < alias.Start {
+		// `f(a) 'n'` names the column n. Only a string the expression has no place
+		// for is that alias: `a AT TIME ZONE 'UTC'` ends in none.
+		if reader.at == last {
+			return i.tokens[last-1].End, nil
+		}
+		if i.namesBeforeString() {
+			return 0, fmt.Errorf("%w: cannot tell the expression from its alias in %q; write AS before the alias",
+				ErrUnreadableSelectList, i.text(i.tokens))
+		}
+	}
 	if known && reader.at == len(i.tokens) || last == 0 || !alias.names() || !i.tokens[last-1].endsOperand() || reader.unitless && alias.unit() {
 		return end, nil
 	}
@@ -248,6 +272,18 @@ func (i selectItem) bareAliasStart() (int, error) {
 	return i.tokens[last-1].End, nil
 }
 
+// namesBeforeString reports an item that is a column name and a string, as in
+// `a 'n'` and `t.a 'n'`. The expression reader takes it for a typed literal, such
+// as DATE '2020-01-01', which only the words of [typedLiteralWords] begin.
+func (i selectItem) namesBeforeString() bool {
+	last := len(i.tokens) - 1
+	name := i.tokens[last-1]
+	return name.names() && (last == 1 || i.tokens[last-2].Value == ".") && !typedLiteralWords[strings.ToUpper(name.Value)]
+}
+
+// typedLiteralWords are the words a string behind them makes one literal with.
+var typedLiteralWords = wordSet("DATE INTERVAL TIME TIMESTAMP")
+
 // belongsToExpression reports a word that is no alias wherever it stands: an
 // operator, and a word this reader has a rule for only in some places, so one
 // that is left over is a rule it lacks.
@@ -256,7 +292,9 @@ func belongsToExpression(word string) bool {
 	return infixWords[word] || openingWords[word] || expressionWords[word]
 }
 
-// isAliasIdentifier accepts one unquoted or quoted SQL identifier after AS.
+// isAliasIdentifier accepts one unquoted or quoted SQL identifier after AS. The
+// lexer keeps a # in a name only where the dialect does, as Oracle and SQL
+// Server do.
 // A suffix this reader cannot identify is refused instead of being discarded.
 func isAliasIdentifier(alias string) bool {
 	if alias == "" {
@@ -275,7 +313,7 @@ func isAliasIdentifier(alias string) bool {
 			}
 			continue
 		}
-		if r != '_' && r != '$' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+		if r != '_' && r != '$' && r != '#' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
 			return false
 		}
 	}

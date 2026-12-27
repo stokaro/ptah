@@ -19,6 +19,7 @@ import (
 	"ptah.run/feature/synonym"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/lintbaseline"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemalineage"
 )
 
@@ -58,7 +59,7 @@ func readBaselineState(ctx context.Context,
 	schemas []string,
 	runtime baselineRuntime,
 ) (baselineState, error) {
-	schema, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, schemas)
+	schema, err := dbschema.ReadSchemaWithSchemasContext(readscope.Report(ctx), conn, schemas)
 	if err != nil {
 		return baselineState{}, fmt.Errorf("read dev database schema: %w", err)
 	}

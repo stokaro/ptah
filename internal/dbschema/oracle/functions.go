@@ -28,16 +28,7 @@ import (
 // DETERMINISTIC is reported for a procedure too, not only for a function, so
 // the volatility a declaration states survives the round trip on both kinds.
 const routineQuery = `
-SELECT p.object_name, p.object_type,
-       CASE
-         WHEN p.pipelined = 'YES' THEN 'PIPELINED'
-         WHEN p.result_cache = 'YES' THEN 'RESULT_CACHE'
-         WHEN EXISTS (SELECT 1 FROM all_arguments a
-                      WHERE a.owner = p.owner AND a.object_name = p.object_name
-                        AND a.package_name IS NULL AND a.defaulted = 'Y')
-           THEN 'a parameter default'
-         ELSE p.authid
-       END, p.deterministic
+SELECT p.object_name, p.object_type, p.authid, p.deterministic
 FROM all_procedures p
 WHERE p.owner = :1
   AND p.object_type IN ('FUNCTION', 'PROCEDURE')
@@ -57,10 +48,14 @@ ORDER BY p.object_name`
 // Server reader's routineTypeName, which has to rebuild every facet. A
 // user-defined type is named by TYPE_OWNER, TYPE_NAME and TYPE_SUBNAME, where
 // DATA_TYPE holds only its kind; see [oracleroutine.TypeName].
+//
+// DEFAULTED says that a parameter has a default value and never what it is. The
+// text of the routine does; see [oracleroutine.ParameterDefaults].
 const routineArgumentQuery = `
 SELECT a.object_name, a.position, NVL(a.argument_name, ' '),
        NVL(a.data_type, ' '), NVL(a.in_out, ' '),
-       NVL(a.type_owner, ' '), NVL(a.type_name, ' '), NVL(a.type_subname, ' ')
+       NVL(a.type_owner, ' '), NVL(a.type_name, ' '), NVL(a.type_subname, ' '),
+       NVL(a.defaulted, 'N')
 FROM all_arguments a
 WHERE a.owner = :1
   AND a.package_name IS NULL
@@ -93,47 +88,44 @@ ORDER BY s.name, s.type, s.line`
 //   - ALL_PROCEDURES has the kind, the AUTHID and the determinism.
 //   - ALL_ARGUMENTS has the parameters and the return type, so no header has to
 //     be parsed for them.
-//   - ALL_SOURCE has the text, which is the only place the body lives.
+//   - ALL_SOURCE has the text, which is the only place the body and the default
+//     values of the parameters live.
 //
-// What the catalog does NOT carry is a parameter's DEFAULT: ALL_ARGUMENTS
-// reports DEFAULTED = 'Y' and never the value. A routine created with one
-// therefore reads back without it and would be replanned on every run, which is
-// why the renderer refuses that shape up front instead.
-func (r *Reader) readFunctions(ctx context.Context, schema *catalog.Database) ([]catalog.Function, error) {
-	parameters, returns, err := r.readRoutineArguments(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read routine arguments: %w", err)
-	}
+// The model has no place for a clause such as PIPELINED or RESULT_CACHE. A
+// routine the database holds with one of them is described without it, and
+// unmodeled records the clause, because a routine written from the description
+// behaves another way or does not compile. A default value the text does not
+// say, as in a wrapped routine, is recorded in the same way.
+func (r *Reader) readFunctions(ctx context.Context) (functions []catalog.Function, unmodeled []catalog.UnmodeledObject, err error) {
 	sources, err := r.readRoutineSources(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read routine sources: %w", err)
+		return nil, nil, fmt.Errorf("read routine sources: %w", err)
+	}
+	arguments, err := r.readRoutineArguments(ctx, sources)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read routine arguments: %w", err)
 	}
 
 	rows, err := r.db.QueryContext(ctx, routineQuery, r.schema)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
-	var functions []catalog.Function
 	for rows.Next() {
 		var name, objectType, authID, deterministic string
 		if err := rows.Scan(&name, &objectType, &authID, &deterministic); err != nil {
-			return nil, err
-		}
-		if authID != "CURRENT_USER" && authID != "DEFINER" {
-			noteUnsupportedOption(schema, strings.ToLower(objectType), name, authID)
-			continue
+			return nil, nil, err
 		}
 		key := routineKey{name: name, objectType: objectType}
 		functions = append(functions, catalog.Function{
 			Name:       name,
 			Kind:       routineKind(objectType),
-			Parameters: parameters[key.name],
+			Parameters: strings.Join(arguments.parameters[key.name], ", "),
 			// A procedure has no POSITION 0 row, so the map answers the empty
 			// string for one by construction rather than by a rule written
 			// here.
-			Returns: returns[key.name],
+			Returns: arguments.returns[key.name],
 			// PL/SQL is the engine's own routine language, and it is named
 			// rather than left empty so that a declaration saying the same
 			// compares equal. A comparison reads a declaration that omits the
@@ -143,11 +135,20 @@ func (r *Reader) readFunctions(ctx context.Context, schema *catalog.Database) ([
 			Volatility: oracleroutine.VolatilityFromCatalog(deterministic),
 			Body:       oracleroutine.Body(sources[key]),
 		})
+		kind := strings.ToLower(objectType)
+		clauses := oracleroutine.UnmodeledClauses(sources[key])
+		if arguments.unknownDefault[key.name] {
+			clauses = append(clauses, "the default value of a parameter, which the routine's text does not say")
+		}
+		for _, clause := range clauses {
+			unmodeled = append(unmodeled, catalog.UnmodeledObject{Kind: kind + " clause", Name: name, PropertyOf: "function", Reason: "Ptah does not model " + clause +
+				", so no comparison sees it, and SQL written from this read creates the " + kind + " without it"})
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return functions, nil
+	return functions, unmodeled, nil
 }
 
 // routineKey identifies a routine by the pair ALL_SOURCE is keyed on. A
@@ -156,40 +157,57 @@ func (r *Reader) readFunctions(ctx context.Context, schema *catalog.Database) ([
 // what keeps a future package or type body from being read as a routine's text.
 type routineKey struct{ name, objectType string }
 
+// routineArguments is what ALL_ARGUMENTS reports of the standalone routines, by
+// the routine's name. A function and a procedure share one namespace, so the name
+// alone is the key.
+type routineArguments struct {
+	parameters map[string][]string
+	returns    map[string]string
+	// unknownDefault names the routines with a parameter whose default value
+	// their text does not say.
+	unknownDefault map[string]bool
+}
+
 // readRoutineArguments builds the parameter list and the return type of every
-// standalone routine, from the catalog rather than from the statement text.
-func (r *Reader) readRoutineArguments(ctx context.Context) (parameters, returns map[string]string, err error) {
+// standalone routine, from the catalog rather than from the statement text. The
+// default value of a parameter is the one thing it takes from sources.
+func (r *Reader) readRoutineArguments(ctx context.Context, sources map[routineKey]string) (routineArguments, error) {
+	read := routineArguments{
+		parameters: make(map[string][]string), returns: make(map[string]string), unknownDefault: make(map[string]bool),
+	}
+	defaults := make(map[string]map[string]string, len(sources))
+	for key, source := range sources {
+		defaults[key.name] = oracleroutine.ParameterDefaults(source)
+	}
 	rows, err := r.db.QueryContext(ctx, routineArgumentQuery, r.schema)
 	if err != nil {
-		return nil, nil, err
+		return routineArguments{}, err
 	}
 	defer rows.Close()
 
-	arguments := make(map[string][]string)
-	returns = make(map[string]string)
 	for rows.Next() {
-		var name, argumentName, dataType, inOut, typeOwner, typeName, typeSubname string
+		var name, argumentName, dataType, inOut, typeOwner, typeName, typeSubname, defaulted string
 		var position int
-		if err := rows.Scan(&name, &position, &argumentName, &dataType, &inOut, &typeOwner, &typeName, &typeSubname); err != nil {
-			return nil, nil, err
+		if err := rows.Scan(&name, &position, &argumentName, &dataType, &inOut, &typeOwner, &typeName, &typeSubname, &defaulted); err != nil {
+			return routineArguments{}, err
 		}
 		spelled := oracleroutine.TypeName(dataType, strings.TrimSpace(typeOwner), strings.TrimSpace(typeName),
 			strings.TrimSpace(typeSubname), r.schema)
 		if position == 0 {
-			returns[name] = spelled
+			read.returns[name] = spelled
 			continue
 		}
-		arguments[name] = append(arguments[name], oracleroutine.Argument(argumentName, inOut, spelled))
+		parameter := oracleroutine.Argument(argumentName, inOut, spelled)
+		if defaulted == "Y" {
+			value, stated := defaults[name][argumentName]
+			if stated {
+				parameter += " default " + value
+			}
+			read.unknownDefault[name] = read.unknownDefault[name] || !stated
+		}
+		read.parameters[name] = append(read.parameters[name], parameter)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
-	}
-
-	parameters = make(map[string]string, len(arguments))
-	for name, list := range arguments {
-		parameters[name] = strings.Join(list, ", ")
-	}
-	return parameters, returns, nil
+	return read, rows.Err()
 }
 
 // readRoutineSources reassembles each routine's stored text from its lines.
@@ -232,10 +250,4 @@ func routineKind(objectType string) string {
 		return schemamodel.FunctionKindProcedure
 	}
 	return ""
-}
-
-func noteUnsupportedOption(schema *catalog.Database, kind, name, option string) {
-	schema.UnmodeledObjects = append(schema.UnmodeledObjects, catalog.UnmodeledObject{
-		Kind: kind, Name: name, Reason: "the Oracle object declares " + option + ", which Ptah does not model",
-	})
 }

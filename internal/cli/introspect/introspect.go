@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/invalidindex"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/pgindexstorage"
+	"ptah.run/internal/unmodelednote"
 )
 
 const (
@@ -50,6 +51,7 @@ type options struct {
 	addJSONTags     bool
 	addDBTags       bool
 	schemasRaw      string
+	exclude         []string
 	connectTimeout  string
 }
 
@@ -85,6 +87,7 @@ source-of-truth representation:
 	flags.BoolVar(&opts.addJSONTags, addJSONTagsFlag, false, "Add json struct tags using database column names")
 	flags.BoolVar(&opts.addDBTags, addDBTagsFlag, false, "Add db struct tags using database column names")
 	dbcli.RegisterSchemasFlag(flags, &opts.schemasRaw)
+	dbcli.RegisterReadExcludeFlag(cmd, &opts.exclude)
 	flags.StringVar(&opts.connectTimeout, dbcli.ConnectTimeoutFlagName, dbcli.DefaultConnectTimeout.String(), "Maximum time to wait while opening the database connection, e.g. 5s or 500ms. Use 0 to disable the timeout.")
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.NoPositionalArgs)
 	return cmd
@@ -115,10 +118,12 @@ func run(cmd *cobra.Command, opts options) error {
 	}
 	defer dbschema.CloseAndWarn(conn)
 
-	dbSchema, err := dbschema.ReadSchemaWithSchemasContext(cmd.Context(), conn, schemas)
+	dbSchema, err := dbcli.ReadSchemaExcluding(cmd, conn, schemas, opts.exclude)
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("read database schema: %w", err))
 	}
+	// An object of a kind Ptah does not model is in no file written below.
+	unmodelednote.Report(cmd.Context(), cmd.ErrOrStderr(), "the database", dbSchema)
 	// The Go files declare every skipping index and refresh schedule, so a
 	// read that could not establish them is refused before a file is written
 	// ([chstated]). The encoders see only the kinds they declare, which leave

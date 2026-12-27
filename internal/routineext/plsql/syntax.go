@@ -118,14 +118,6 @@ func leadingSpace(text string) int {
 	return len(text) - len(strings.TrimLeft(text, " \t\r\n"))
 }
 
-// headerClauses are the words that open a clause of a PL/SQL routine header
-// between the signature and IS or AS, and so also end a function's return
-// type, which may be several words, such as TIMESTAMP WITH TIME ZONE.
-var headerClauses = map[string]bool{
-	"AUTHID": true, "DETERMINISTIC": true, "PARALLEL_ENABLE": true, "RESULT_CACHE": true, "PIPELINED": true,
-	"AGGREGATE": true, "ACCESSIBLE": true, "SHARING": true, "DEFAULT": true, "SQL_MACRO": true,
-}
-
 // header reads the significant tokens of one collected routine statement.
 type header struct {
 	sql    string
@@ -171,7 +163,7 @@ func (h *header) bodyStart() bool { return h.word("IS") || h.word("AS") }
 // clauseStart reports a word that opens a header clause.
 func (h *header) clauseStart() bool {
 	token := h.current()
-	return token.Type == lexer.TokenIdentifier && headerClauses[strings.ToUpper(token.Value)]
+	return token.Type == lexer.TokenIdentifier && oracleroutine.OpensHeaderClause(strings.ToUpper(token.Value))
 }
 
 // span reads tokens up to the next header clause or IS or AS outside

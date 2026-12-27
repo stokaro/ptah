@@ -55,6 +55,9 @@ const (
 	// list them says so rather than refuses, and a run that left them out has
 	// nothing to say about them.
 	Events Kind = "events"
+	// Sequences are sequences. No read leaves the kind out whole; it names a
+	// sequence to a [Selector].
+	Sequences Kind = "sequences"
 )
 
 // Owned is the kind that stands for an owner's model, such as a row policy a
@@ -101,6 +104,24 @@ func Authored(ctx context.Context) context.Context {
 func IsAuthored(ctx context.Context) bool {
 	authored, _ := ctx.Value(authoredKey{}).(bool)
 	return authored
+}
+
+type reportKey struct{}
+
+// Report returns ctx saying that no SQL for a target is written from the read and
+// no plan is made of it: a command counts or traces what the database holds, a
+// cleanup lists what it drops by name, a check of a migration file looks up the
+// constraints the file changes, and a rehearsal builds a stand-in on the dev
+// database for what a statement needs outside the compared scope. A reader then does not refuse an object because
+// Ptah cannot describe all of it, since nothing the object states is lost.
+func Report(ctx context.Context) context.Context {
+	return context.WithValue(ctx, reportKey{}, true)
+}
+
+// IsReport reports whether ctx carries [Report].
+func IsReport(ctx context.Context) bool {
+	report, _ := ctx.Value(reportKey{}).(bool)
+	return report
 }
 
 type snapshotKey struct{}
@@ -373,6 +394,11 @@ type Read struct {
 	Current    string
 	Objects    []Object
 	FoldsNames bool
+	// DevNamesMatch reports that a dev or a shadow database of the engine names
+	// the read's objects as the target does, so the selectors are asked about a
+	// read marked [Authored] too. A MySQL database is a schema of its own name
+	// there, and a selector that counts it names another one.
+	DevNamesMatch bool
 }
 
 // Selector reports, for each object of a read, whether the run keeps it. It
@@ -398,13 +424,13 @@ func Selecting(ctx context.Context, selector Selector) context.Context {
 // and in a read ctx marks [Authored], it keeps every object. A read of what
 // the run created names that database the way the run names its own, which
 // is not always the way the selectors count, and an object there is the
-// run's own to read.
+// run's own to read. [Read.DevNamesMatch] says where it is.
 func Keeps(ctx context.Context, read Read) []bool {
 	kept := make([]bool, len(read.Objects))
 	for index := range kept {
 		kept[index] = true
 	}
-	if IsAuthored(ctx) {
+	if IsAuthored(ctx) && !read.DevNamesMatch {
 		return kept
 	}
 	selectors, _ := ctx.Value(selectorsKey{}).([]Selector)

@@ -1,6 +1,13 @@
 package oracleroutine
 
-import "strings"
+import (
+	"iter"
+	"strings"
+
+	"ptah.run/core/platform"
+	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/lexer"
+)
 
 // Body takes the body out of the text ALL_SOURCE stored.
 //
@@ -29,140 +36,53 @@ import "strings"
 // best-effort, and the comparator's answer for a miss is a body difference
 // rather than a wrong statement.
 func Body(source string) string {
-	upper := strings.ToUpper(source)
-	depth := 0
-	for i := 0; i < len(source); i++ {
-		switch source[i] {
-		case '(':
-			depth++
-			continue
-		case ')':
-			depth--
-			continue
-		case '\'':
-			i = skipQuoted(source, i, '\'')
-			continue
-		case '"':
-			i = skipQuoted(source, i, '"')
-			continue
-		case '-':
-			if strings.HasPrefix(source[i:], "--") {
-				i = skipLineComment(source, i)
-			}
-			continue
-		case '/':
-			if strings.HasPrefix(source[i:], "/*") {
-				i = skipBlockComment(source, i)
-			}
-			continue
+	for word := range words(source) {
+		if word.endsHeader() {
+			return strings.TrimSpace(source[word.end:])
 		}
-		if depth != 0 {
-			continue
-		}
-		if i+2 > len(upper) {
-			continue
-		}
-		word := upper[i : i+2]
-		if word != "IS" && word != "AS" {
-			continue
-		}
-		if !standaloneWord(source, i, i+2) {
-			continue
-		}
-		return strings.TrimSpace(source[i+2:])
 	}
 	return strings.TrimSpace(source)
 }
 
-// skipQuoted returns the index of the closing quote of the literal or quoted
-// identifier that starts at open, or the last index when it is unterminated.
-// A doubled quote is an escape and does not close it.
-func skipQuoted(source string, open int, quote byte) int {
-	for i := open + 1; i < len(source); i++ {
-		if source[i] != quote {
-			continue
-		}
-		if i+1 < len(source) && source[i+1] == quote {
-			i++
-			continue
-		}
-		return i
-	}
-	return len(source) - 1
+// word is one word of a routine's text, in upper case, with the depth of the
+// parentheses it stands in.
+type word struct {
+	text       string
+	start, end int
+	depth      int
 }
 
-// skipLineComment returns the index of the newline that ends the comment, or
-// the last index when the comment runs to the end of the text.
-func skipLineComment(source string, start int) int {
-	if end := strings.IndexByte(source[start:], '\n'); end >= 0 {
-		return start + end
-	}
-	return len(source) - 1
-}
+// endsHeader reports the IS or AS that opens the body.
+func (w word) endsHeader() bool { return w.depth == 0 && (w.text == "IS" || w.text == "AS") }
 
-// skipBlockComment returns the index of the last byte of the closing marker, or
-// the last index when the comment is unterminated.
-func skipBlockComment(source string, start int) int {
-	if end := strings.Index(source[start+2:], "*/"); end >= 0 {
-		return start + 2 + end + 1
-	}
-	return len(source) - 1
-}
-
-// standaloneWord reports whether the slice [start, end) is a whole word rather
-// than part of a longer identifier.
-func standaloneWord(source string, start, end int) bool {
-	if start > 0 && isIdentifierByte(source[start-1]) {
-		return false
-	}
-	if end < len(source) && isIdentifierByte(source[end]) {
-		return false
-	}
-	return true
-}
-
-func isIdentifierByte(b byte) bool {
-	switch {
-	case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9':
-		return true
-	case b == '_', b == '$', b == '#':
-		return true
-	default:
-		return false
-	}
-}
-
-// ParameterCarriesDefault reports whether a parameter list declares a default
-// value.
-//
-// PL/SQL spells one two ways, `p IN NUMBER DEFAULT 1` and `p IN NUMBER := 1`,
-// and the catalog reports neither: ALL_ARGUMENTS.DEFAULTED says 'Y' and the
-// value appears nowhere. A routine created with one therefore reads back
-// without it and is replanned on every run, which is why the renderer names the
-// shape and creates nothing instead.
-//
-// Quoted text is skipped so that a default that is itself a string containing
-// the word cannot be missed, and so a body is not searched -- this is given the
-// parameter list only.
-func ParameterCarriesDefault(parameters string) bool {
-	upper := strings.ToUpper(parameters)
-	for i := 0; i < len(parameters); i++ {
-		switch parameters[i] {
-		case '\'':
-			i = skipQuoted(parameters, i, '\'')
-			continue
-		case '"':
-			i = skipQuoted(parameters, i, '"')
-			continue
-		case ':':
-			if strings.HasPrefix(parameters[i:], ":=") {
-				return true
+// words yields the words of source outside its comments, literals and quoted
+// names.
+func words(source string) iter.Seq[word] {
+	return func(yield func(word) bool) {
+		depth := 0
+		for token := range tokens(source) {
+			switch {
+			case token.MatchOperatorValue("("):
+				depth++
+			case token.MatchOperatorValue(")"):
+				depth--
+			case token.Type == lexer.TokenIdentifier:
+				if !yield(word{text: strings.ToUpper(token.Value), start: token.Start, end: token.End, depth: depth}) {
+					return
+				}
 			}
-			continue
-		}
-		if i+7 <= len(upper) && upper[i:i+7] == "DEFAULT" && standaloneWord(parameters, i, i+7) {
-			return true
 		}
 	}
-	return false
+}
+
+// tokens yields the tokens of source, a text of PL/SQL.
+func tokens(source string) iter.Seq[lexer.Token] {
+	return func(yield func(lexer.Token) bool) {
+		scan := lexer.NewLexerWithOptions(source, dialectlexer.Options(platform.Oracle))
+		for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
+			if !yield(token) {
+				return
+			}
+		}
+	}
 }

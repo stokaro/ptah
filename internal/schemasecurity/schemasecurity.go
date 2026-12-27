@@ -697,7 +697,7 @@ func findGrantsOnUnusedObjects(db *schemamodel.Database, opts Options) []Finding
 		if object == "" {
 			continue
 		}
-		if used[usageKey(role, kind, object)] {
+		if used[usageKey(role, kind, object)] || usedUnder(used, usageKey(role, kind, object)) {
 			continue
 		}
 		findings = append(findings, Finding{
@@ -711,6 +711,21 @@ func findGrantsOnUnusedObjects(db *schemamodel.Database, opts Options) []Finding
 		})
 	}
 	return findings
+}
+
+// usedUnder reports a wildcard grant, app.logs_*, one of whose objects was
+// observed in use. key is the [usageKey] of the grant.
+func usedUnder(used map[string]bool, key string) bool {
+	prefix, wildcard := strings.CutSuffix(key, "*")
+	if !wildcard {
+		return false
+	}
+	for observed := range used {
+		if strings.HasPrefix(observed, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // usageKey is the identity a grant and an observation are matched on.

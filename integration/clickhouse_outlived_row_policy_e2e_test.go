@@ -201,7 +201,7 @@ func keepsPoliciesOnUnmodeledRelations(c *qt.C, url string, conn *dbschema.Datab
 
 	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
 	c.Assert(applied.Stderr, qt.Contains, "could not decide them: ")
-	c.Assert(applied.Stderr, qt.Contains, `dist.on_dist (the policy is on "dist" (engine Distributed), which the read does not describe as a table)`)
+	c.Assert(applied.Stderr, qt.Contains, `dist.on_dist (the policy is on "dist", and Ptah manages no policy on a table of the engine Distributed)`)
 	c.Assert(applied.Stderr, qt.Contains, `v.on_view (the policy is on "v" (engine View), which the read does not describe as a table)`)
 	c.Assert(applied.Stderr, qt.Contains, "*.on_all (the policy is written ON "+database+".*, for every table of the database, which Ptah does not model)")
 	c.Assert(applied.Stdout, qt.Not(qt.Contains), "ROW POLICY")

@@ -109,6 +109,23 @@ func TestSchemaValidateNoSkippedReportsATargetThatSaidNothing(t *testing.T) {
 	}
 }
 
+// TestSchemaValidateNoSkippedNamesASkippedGrant covers what SQL Server answers
+// with a comment of its own wording: a privilege T-SQL does not have, and the
+// owner of a sequence. The grant beside them is written and not reported.
+func TestSchemaValidateNoSkippedNamesASkippedGrant(t *testing.T) {
+	c := qt.New(t)
+	path := writeSchemaSQLFile(c, t.TempDir(), "schema.sql", "CREATE TABLE t (id INT NOT NULL PRIMARY KEY);\n"+
+		"CREATE ROLE app;\nGRANT USAGE ON SCHEMA dbo TO app;\nGRANT SELECT ON t TO app;\nCREATE SEQUENCE s OWNED BY t.id;\n")
+
+	stdout, _, err := runSchemaStreams("validate", "--schema-file", path, "--dialect", "sqlserver", "--no-skipped")
+
+	c.Assert(exitcode.Code(err, 2), qt.Equals, 1)
+	c.Assert(strings.Split(strings.TrimSpace(stdout), "\n"), qt.DeepEquals, []string{
+		`sqlserver: grant "USAGE ON SCHEMA::[dbo] TO [app]": would be skipped`,
+		`sqlserver: sequence "s": OWNED BY=t.id would be skipped`,
+	})
+}
+
 // TestSchemaValidateNoSkippedPassesOnTheTargetThatKeepsThem is the control.
 //
 // Every assertion above is satisfied by a check that fails any schema carrying

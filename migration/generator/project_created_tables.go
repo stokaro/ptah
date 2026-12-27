@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -126,6 +127,11 @@ func projectCreatedTableState(
 			return schemacapture.TableObservation{}, err
 		}
 		position := slices.IndexFunc(after.Constraints, func(existing catalog.Constraint) bool {
+			if existing.Name == "" && added.Name == "" {
+				// An empty name is not an identity: the definition tells two
+				// unnamed constraints of the table apart.
+				return sameUnnamedDefinition(existing, constraint)
+			}
 			return semantics.IndexIdentityKey(existing.Name) == semantics.IndexIdentityKey(added.Name)
 		})
 		if position < 0 {
@@ -143,6 +149,17 @@ func projectCreatedTableState(
 		return schemacapture.TableObservation{}, nil
 	}
 	return after, nil
+}
+
+// sameUnnamedDefinition reports whether two constraints of one table that have
+// no name are the same constraint: the same kind over the same columns, with
+// the same condition and the same referenced key.
+func sameUnnamedDefinition(left, right catalog.Constraint) bool {
+	return strings.EqualFold(left.Type, right.Type) &&
+		slices.Equal(left.ColumnNamesOrDefault(), right.ColumnNamesOrDefault()) &&
+		derefString(left.CheckClause) == derefString(right.CheckClause) &&
+		left.QualifiedForeignTableName() == right.QualifiedForeignTableName() &&
+		slices.Equal(left.ForeignColumnsOrDefault(), right.ForeignColumnsOrDefault())
 }
 
 func sameProjectedTable(semantics identifier.Semantics, left, right string) bool {

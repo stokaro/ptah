@@ -63,7 +63,7 @@ func answerRowPolicyRelations(rows [][]driver.Value, refusal error, relations []
 			return dbtest.QueryResult{}, relationsErr
 		case strings.Contains(query, "SELECT name, engine"):
 			return dbtest.QueryResult{Columns: []string{"name", "engine"}, Rows: relations}, nil
-		case strings.Contains(query, "engine LIKE '%MergeTree'"):
+		case strings.Contains(query, "engine_full, partition_key"):
 			return dbtest.QueryResult{Columns: []string{"name", "comment", "sorting_key", "primary_key", "engine_full", "partition_key", "sampling_key", "create_table_query"},
 				Rows: [][]driver.Value{{"orders", "", "id", "id", "MergeTree ORDER BY id", "", "", "CREATE TABLE default.orders (`id` UInt64) ENGINE = MergeTree ORDER BY id"}}}, nil
 		default:

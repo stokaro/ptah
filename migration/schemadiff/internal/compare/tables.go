@@ -156,6 +156,11 @@ type TableContext struct {
 	// base type the catalog reads for it, which
 	// [TablesAndColumnsWithTableContext] sets.
 	heldDomains typechange.Domains
+	// undecidedExpressions collects the generated columns whose expression
+	// the comparison left out ([generatedExpressionUndecided]), which
+	// [TablesAndColumnsWithTableContext] sets and hands to the diff. Nil
+	// collects none.
+	undecidedExpressions *[]difftypes.UndecidedExpression
 }
 
 // TablesAndColumnsWithTableContext is [TablesAndColumnsWithSemantics] told
@@ -263,6 +268,7 @@ func TablesAndColumnsWithTableContext(
 	}
 
 	// Find modified tables (compare columns)
+	spellings.undecidedExpressions = &diff.UndecidedExpressions
 	for identity, genTable := range genTables {
 		if dbTable, exists := dbTables[identity]; exists {
 			// A pair whether or not it differs, and whether or not its owner
@@ -315,6 +321,8 @@ func TablesAndColumnsWithTableContext(
 			}
 		}
 	}
+
+	sortUndecidedExpressions(diff.UndecidedExpressions)
 
 	// A table in a schema one side never read is not a table that side says is
 	// gone. Widening the schema reader without this made applying a database's

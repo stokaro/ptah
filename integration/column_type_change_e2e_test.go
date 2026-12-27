@@ -49,6 +49,11 @@ var (
 		},
 		typeOf: columnTypeMySQL.typeOf,
 	}
+	columnTypeSQLServer = columnTypeEngine{
+		dialect: platform.SQLServer,
+		target:  widthScratch,
+		typeOf:  "SELECT TYPE_NAME(user_type_id) FROM sys.columns WHERE object_id = OBJECT_ID('t') AND name = 'c'",
+	}
 )
 
 // columnTypeTable is the table a row of these tests changes.
@@ -105,6 +110,30 @@ func TestCompatMigrateDiffColumnTypeE2E_TheTypeChangesBothWays(t *testing.T) {
 			wantBefore: "int", wantAfter: "int unsigned",
 		},
 		{
+			name: "an unsigned decimal on MySQL", engine: columnTypeMySQL, before: "decimal(10,2)", after: "decimal(10,2) unsigned",
+			wantBefore: "decimal(10,2)", wantAfter: "decimal(10,2) unsigned",
+		},
+		{
+			name: "an unsigned double on MySQL", engine: columnTypeMySQL, before: "double", after: "double unsigned",
+			wantBefore: "double", wantAfter: "double unsigned",
+		},
+		{
+			name: "a zero fill on MySQL", engine: columnTypeMySQL, before: "decimal(10,2) unsigned", after: "decimal(10,2) zerofill",
+			wantBefore: "decimal(10,2) unsigned", wantAfter: "decimal(10,2) unsigned zerofill",
+		},
+		{
+			name: "an unsigned decimal on MariaDB", engine: columnTypeMariaDB, before: "decimal(10,2)", after: "decimal(10,2) unsigned",
+			wantBefore: "decimal(10,2)", wantAfter: "decimal(10,2) unsigned",
+		},
+		{
+			name: "money on PostgreSQL", engine: columnTypePostgres, before: "numeric(19,2)", after: "money",
+			wantBefore: "numeric(19,2)", wantAfter: "money",
+		},
+		{
+			name: "money on SQL Server", engine: columnTypeSQLServer, before: "decimal(19,4)", after: "money",
+			wantBefore: "decimal", wantAfter: "money",
+		},
+		{
 			name: "a longer text on MariaDB", engine: columnTypeMariaDB, before: "text", after: "longtext",
 			wantBefore: "text", wantAfter: "longtext",
 		},
@@ -149,6 +178,8 @@ func TestSchemaCompareE2E_ATypeANameOnlyResembledIsAChange(t *testing.T) {
 		{name: "a timestamp array", before: "timestamp", after: "timestamp[]", want: "t.c: type: timestamp -> timestamp[]"},
 		{name: "a decimal array", before: "numeric", after: "numeric[]", want: "t.c: type: decimal -> decimal[]"},
 		{name: "back from an array", before: "int[]", after: "int", want: "t.c: type: integer[] -> integer"},
+		{name: "an interval array", before: "interval", after: "interval[]", want: "t.c: type: interval -> interval[]"},
+		{name: "back from an interval array", before: "interval[]", after: "interval", want: "t.c: type: interval[] -> interval"},
 		{name: "an interval", before: "int", after: "interval", want: "t.c: type: integer -> interval"},
 		{name: "a point", before: "int", after: "point", want: "t.c: type: integer -> point"},
 		{name: "a range", before: "int", after: "int4range", want: "t.c: type: integer -> int4range"},
@@ -201,6 +232,7 @@ var columnTypeSameCases = []struct {
 		types: []string{
 			"text", "tinytext", "mediumtext", "longtext", "int", "int unsigned", "bigint unsigned", "tinyint", "bool",
 			"smallint", "mediumint", "decimal(10,2)", "decimal(10,2) unsigned", "timestamp NULL", "datetime", "json",
+			"decimal unsigned", "decimal(10,2) zerofill", "int zerofill", "float unsigned", "double unsigned", "real unsigned",
 		},
 	},
 	{
@@ -212,6 +244,7 @@ var columnTypeSameCases = []struct {
 		types: []string{
 			"text", "tinytext", "mediumtext", "longtext", "int", "int unsigned", "bigint unsigned", "tinyint", "bool",
 			"smallint", "mediumint", "decimal(10,2)", "decimal(10,2) unsigned", "timestamp NULL", "datetime",
+			"decimal unsigned", "decimal(10,2) zerofill", "int zerofill", "float unsigned", "double unsigned", "real unsigned",
 		},
 	},
 	{

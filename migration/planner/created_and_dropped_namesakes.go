@@ -98,6 +98,11 @@ import (
 // make the change instead. Nothing is lost there, so the offline rules apply
 // as they stand: two ASCII names that differ beyond case are two names.
 //
+// On Oracle, whose DDL commits statement by statement, a table that becomes a
+// view under its name fails with ORA-00955 after the statements before it have
+// committed. A plan there drops a routine before it creates a table, a view or
+// another routine, so those may take its name; a sequence is created earlier.
+//
 // Indexes and constraints belong to a table, and their replacements on it are
 // planned as a drop before the create; two constraints of one table are not
 // checked here. Two triggers are not checked either. A trigger the plan adds
@@ -137,7 +142,7 @@ func refuseCreatedAndDroppedNamesakes(diff *difftypes.SchemaDiff, semantics iden
 			return err
 		}
 	}
-	return refuseSharedNamespaceNamesakes(append(kinds, hostedNamesakeKinds(diff, semantics, described)...), target)
+	return refuseSharedNamespaceNamesakes(append(kinds, hostedNamesakeKinds(diff, semantics, described)...), described, target)
 }
 
 // refuseFoldableDatabaseNamesakes refuses a diff that creates a database and
@@ -228,11 +233,13 @@ func (r namesakeRules) refuseNamesakes(kind namesakeKind) error {
 // of its kind on another table where the plan drops that kind last, where the
 // target keeps both in one namespace; see [refuseCreatedAndDroppedNamesakes].
 // The kind of an object is its noun, so a function and a procedure are two
-// kinds.
-func refuseSharedNamespaceNamesakes(kinds []namesakeKind, target string) error {
+// kinds. A plan that drops a routine first frees its name for the kinds it
+// creates after it ([descriptor.ObjectNamespace.RoutinesDroppedFirst]).
+func refuseSharedNamespaceNamesakes(kinds []namesakeKind, described descriptor.Dialect, target string) error {
+	routinesFirst := described.Comparison.SharedObjectNamespace.RoutinesDroppedFirst
 	for _, creating := range kinds {
 		for _, dropping := range kinds {
-			if !creating.shared || !dropping.shared {
+			if !creating.shared || !dropping.shared || routinesFirst && dropping.routines && creating.afterRoutines {
 				continue
 			}
 			for _, created := range creating.created {
@@ -371,16 +378,18 @@ type plannedName struct {
 // ([descriptor.Comparison.SharedObjectNamespace]), routines that the kind is
 // the routines, oneObject that two of its objects spelled alike are one
 // object whatever the target, droppedLast that the plan drops an object of
-// the kind on one table after it creates one on another, and loss what a plan
+// the kind on one table after it creates one on another, afterRoutines that
+// the plan creates the kind after the routine changes, and loss what a plan
 // does to a pair of its namesakes.
 type namesakeKind struct {
-	shared      bool
-	routines    bool
-	oneObject   bool
-	droppedLast bool
-	loss        loss
-	created     []plannedName
-	dropped     []plannedName
+	shared        bool
+	routines      bool
+	oneObject     bool
+	droppedLast   bool
+	afterRoutines bool
+	loss          loss
+	created       []plannedName
+	dropped       []plannedName
 }
 
 // namesakeKinds lists, for each kind of object a schema holds by name, and
@@ -394,14 +403,18 @@ type namesakeKind struct {
 // target's descriptor where it states one.
 func namesakeKinds(diff *difftypes.SchemaDiff, rules identifier.Semantics, described descriptor.Dialect, target string) []namesakeKind {
 	conflict := indexscope.ConflictSemantics(rules)
-	routinesFold := described.Comparison.RoutineNamesFold
+	// Where the rules state how the server stores a bare name, as Oracle's do,
+	// they fold a routine's name as they fold a table's, and keep "x" and X
+	// apart.
+	routinesFold := described.Comparison.RoutineNamesFold && rules.UnquotedFold == ""
 	namespace := described.Comparison.SharedObjectNamespace
 	schemaScoped := func(noun string, shared bool, created, dropped []string) namesakeKind {
 		return namesakeKind{
-			shared:  shared,
-			loss:    lostObject,
-			created: schemaScopedNames(noun, created, conflict, rules),
-			dropped: schemaScopedNames(noun, dropped, conflict, rules),
+			shared:        shared,
+			afterRoutines: noun != "sequence",
+			loss:          lostObject,
+			created:       schemaScopedNames(noun, created, conflict, rules),
+			dropped:       schemaScopedNames(noun, dropped, conflict, rules),
 		}
 	}
 	routine := func(noun, name string) plannedName {
@@ -414,7 +427,7 @@ func namesakeKinds(diff *difftypes.SchemaDiff, rules identifier.Semantics, descr
 		}
 		return planned
 	}
-	routines := namesakeKind{shared: namespace.Routines, routines: true, loss: lostObject}
+	routines := namesakeKind{shared: namespace.Routines, routines: true, afterRoutines: true, loss: lostObject}
 	for _, added := range diff.FunctionsAdded {
 		routines.created = append(routines.created, routine(routineNoun(added), added.Name))
 	}

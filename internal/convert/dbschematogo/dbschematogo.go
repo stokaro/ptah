@@ -902,13 +902,19 @@ func keptPrimaryKeyName(constraint catalog.Constraint, dialect string) string {
 // the name its server would have made up, in which case the compact column
 // spelling reproduces it exactly and nothing is lost by using it.
 //
-// Two forms, and neither needs the dialect to recognize: PostgreSQL names such
-// a constraint `<table>_<column>_key`, and MySQL and MariaDB name it after the
-// column. Anything else is a name somebody chose, and choosing one is the only
-// reason to write a table-level constraint for a single column.
+// The reader says so itself where the catalog or the table's own DDL shows it:
+// SQLite reports `a TEXT UNIQUE` under the name of its backing index,
+// sqlite_autoindex_t_1. Two more forms need no dialect to recognize:
+// PostgreSQL names such a constraint `<table>_<column>_key`, and MySQL and
+// MariaDB name it after the column. Anything else is a name somebody chose, and
+// choosing one is the only reason to write a table-level constraint for a
+// single column.
 func generatedUniqueConstraintName(constraint catalog.Constraint, columns []string) bool {
 	if len(columns) != 1 {
 		return false
+	}
+	if constraint.GeneratedName {
+		return true
 	}
 	name := strings.TrimSpace(constraint.Name)
 	if name == "" {
@@ -1066,13 +1072,13 @@ func carriedByItsColumn(dbConstraint catalog.Constraint) bool {
 // it either, so such a key stays a constraint. Measured on PostgreSQL 18.6, `a int
 // UNIQUE NULLS NOT DISTINCT` builds `<table>_a_key`, and described as the column's
 // flag it compares equal to a plain UNIQUE (stokaro/ptah#3821). A deferrable key
-// (stokaro/ptah#3824), a comment and an INCLUDE list are exceptions for the same
-// reason: described as the flag, the database differs from itself, and applying
-// the description drops the list.
+// (stokaro/ptah#3824), a disabled key, a comment and an INCLUDE list are
+// exceptions for the same reason: described as the flag, the database differs
+// from itself, and applying the description drops the list.
 func uniqueCarriedByItsColumn(dbConstraint catalog.Constraint) bool {
 	columns := dbConstraint.ColumnNamesOrDefault()
 	return strings.EqualFold(dbConstraint.Type, "UNIQUE") && len(columns) <= 1 && generatedUniqueConstraintName(dbConstraint, columns) &&
-		!nullsNotDistinct(dbConstraint) && !dbConstraint.Deferrable && len(dbConstraint.IncludeColumns) == 0 &&
+		!nullsNotDistinct(dbConstraint) && !dbConstraint.Deferrable && !dbConstraint.Disabled && len(dbConstraint.IncludeColumns) == 0 &&
 		dbConstraint.Comment == "" && dbConstraint.Facets.IsZero()
 }
 
@@ -1283,13 +1289,15 @@ func replayedColumnSequences(tables []catalog.Table) map[string]string {
 func convertGrants(dbGrants []catalog.Grant, replayed map[string]string) []schemamodel.Grant {
 	grants := make([]schemamodel.Grant, 0, len(dbGrants))
 	for _, dbGrant := range dbGrants {
-		if dbGrant.IsPartialRevoke || dbGrant.Implicit || dbGrant.Login || dbGrant.UndescribedObject {
+		if dbGrant.IsPartialRevoke || dbGrant.Implicit || dbGrant.Login || dbGrant.UndescribedObject || dbGrant.Wildcard {
 			// An implicit row is what an object holds because it exists, which
 			// the object's own declaration already implies. A login's grant
 			// names an account no statement of the description creates, so
 			// applied elsewhere it would be refused or reach another account.
 			// A grant on an undescribed object names an object no statement
 			// of the description creates, and is refused the same way.
+			// A wildcard grant names a prefix rather than an object, and a
+			// declaration has no spelling for one.
 			continue
 		}
 		grants = append(grants, describedGrant(dbGrant, replayed))

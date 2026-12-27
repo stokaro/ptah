@@ -109,11 +109,12 @@ func partitionReaders(current *catalog.Database, table objectidentity.ID, dialec
 // tableGrants are the rows of current's grants whose object is the table
 // parent names: kind TABLE, under the same identity. A partial revoke
 // subtracts from a broader grant and is not a privilege the table holds, so
-// it is left out.
+// it is left out. So is a wildcard grant, whose name is a prefix rather than
+// the table.
 func tableGrants(current *catalog.Database, parent objectidentity.ID, dialect string, semantics identifier.Semantics) []catalog.Grant {
 	var grants []catalog.Grant
 	for _, grant := range current.Grants {
-		if !strings.EqualFold(grant.ObjectType, "TABLE") || grant.IsPartialRevoke ||
+		if !strings.EqualFold(grant.ObjectType, "TABLE") || grant.IsPartialRevoke || grant.Wildcard ||
 			tableidentity.Subject(grant.Schema, grant.ObjectName, dialect, semantics).Key() != parent.Key() {
 			continue
 		}

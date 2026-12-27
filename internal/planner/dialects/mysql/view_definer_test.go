@@ -195,8 +195,11 @@ func TestPlanner_ViewDefiner_TargetsWithoutAViewMode(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
+			change := definerChange("", "", "")
+			change.Desired.Body = "SELECT 2 AS n"
+
 			nodes, err := test.planner.GenerateMigrationAST(c.Context(), must.Must(builtin.New()),
-				&difftypes.SchemaDiff{ViewsModified: []difftypes.ViewDiff{definerChange("", "", "")}, ConnectedAccount: new("")})
+				&difftypes.SchemaDiff{ViewsModified: []difftypes.ViewDiff{change}, ConnectedAccount: new("")})
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(nodes, qt.HasLen, 1)

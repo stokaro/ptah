@@ -171,7 +171,8 @@ func readCollationSorts(read func() ([]string, error)) []string {
 }
 
 // Refine reads the database's MAX_STRING_SIZE, which decides whether a column
-// may carry a collation.
+// may carry a collation, and the Online Index Build option, which decides
+// whether an index can be rebuilt and a table moved while they are in use.
 //
 // DATABASE_PROPERTIES is readable by PUBLIC on the images measured, but that is
 // a grant and not a guarantee: a locked-down database may revoke it (`REVOKE
@@ -188,10 +189,13 @@ func (Service) Refine(
 	_ catalog.ServerInfo,
 	caps capability.Capabilities,
 ) (capability.Capabilities, error) {
-	return refineStringSize(caps, func(destination ...any) error {
+	caps = refineStringSize(caps, func(destination ...any) error {
 		return opened.DB.QueryRowContext(ctx,
 			`SELECT property_value FROM database_properties WHERE property_name = 'MAX_STRING_SIZE'`,
 		).Scan(destination...)
+	})
+	return refineOnlineRebuild(caps, func(destination ...any) error {
+		return opened.DB.QueryRowContext(ctx, `SELECT value FROM v$option WHERE parameter = 'Online Index Build'`).Scan(destination...)
 	}), nil
 }
 
@@ -211,6 +215,20 @@ func refineStringSize(caps capability.Capabilities, scan func(...any) error) cap
 		return caps
 	}
 	return caps.With(capability.StandardStringSize, strings.EqualFold(strings.TrimSpace(value), "STANDARD"))
+}
+
+// refineOnlineRebuild sets [capability.OfflineRebuildsOnly] where the option
+// scan reads is FALSE, as Oracle documents it for Standard Edition 2, whose
+// server answers ORA-00439 to ONLINE. V$OPTION names the option on 23.26.4 and
+// answers TRUE there to an account with CREATE SESSION only. An account that
+// cannot read the view leaves the capability off, for the reason
+// [refineStringSize] gives, and the server then answers the statement.
+func refineOnlineRebuild(caps capability.Capabilities, scan func(...any) error) capability.Capabilities {
+	var value string
+	if err := scan(&value); err != nil {
+		return caps
+	}
+	return caps.With(capability.OfflineRebuildsOnly, strings.EqualFold(strings.TrimSpace(value), "FALSE"))
 }
 
 // NewReader returns the Oracle reader.

@@ -98,6 +98,28 @@ func TestTableComparisonRecognizesEquivalentForms(t *testing.T) {
 	}
 }
 
+// An engine that may differ and cannot be shown to is reported, and a change of
+// another clause is planned instead: a table has a change or a limit, not both.
+func TestTableComparisonReportsAnEngineItCannotCompare(t *testing.T) {
+	before := &chschema.ObservedTable{Engine: "URL('http://h/a.csv', 'CSV')", Settings: "a = 1"}
+	for _, test := range []struct {
+		name, settings     string
+		changes, undecided int
+	}{
+		{name: "nothing else differs", settings: "a = 1", undecided: 1},
+		{name: "a setting differs", settings: "a = 2", changes: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			after := &chschema.ObservedTable{Engine: "URL(concat('http://h/', 'a.csv'), 'CSV')", Settings: test.settings}
+			result, err := comparisonRuntime().CompareFacets(t.Context(), tableRequest(before, after))
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.Changes, qt.HasLen, test.changes)
+			c.Assert(result.Undecided, qt.HasLen, test.undecided)
+		})
+	}
+}
+
 // Settings compare by name and value: a value that differs, a setting only one
 // side names, index_granularity only the declaration names, and a name
 // written twice all differ.

@@ -643,6 +643,14 @@ func resolveTestDesiredDatabase(
 	}
 	// The cases query the throwaway database, whose session finds a table of the
 	// source by the name the source's session does.
+	if !opts.sourceTakesEveryKind {
+		// The command has no flag that leaves an object out, since its other
+		// sources are files the author can edit.
+		ctx = readscope.LeaveOutWith(ctx, func(selectors []string) string {
+			return "describe the rest with `ptah schema inspect --exclude '" + strings.Join(selectors, "' --exclude '") +
+				"'` and test that file with --" + testSchemaFileFlag
+		})
+	}
 	state, err := set.Resolve(readscope.UnqualifiedCurrent(ctx), atlassource.ResolveOptions{
 		Runtime:       opts.runtime,
 		DatabaseURL:   opts.dbURL,

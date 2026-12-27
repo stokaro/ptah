@@ -78,7 +78,7 @@ func domainColumnRead(c *qt.C) *catalog.Database {
 		FeatureObjects: must.Must(schemaext.NewObjects(
 			described("D_EMAIL", &oratype.ObservedDomain{BaseType: "VARCHAR2(255)", NotNull: true}),
 			described("D_QTY", &oratype.ObservedDomain{BaseType: "NUMBER(10)", Default: "5"}),
-			described("D_TICKET", &oratype.ObservedDomain{BaseType: "NUMBER", Default: "ticket_seq.NEXTVAL"}),
+			described("D_TICKET", &oratype.ObservedDomain{BaseType: "NUMBER", Default: `"TICKET_SEQ"."NEXTVAL"`}),
 			described("D_SCORE", &oratype.ObservedDomain{BaseType: "NUMBER(5,2)", Check: "VALUE BETWEEN 0 AND 100"}),
 		)),
 	}

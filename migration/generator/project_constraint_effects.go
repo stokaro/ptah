@@ -2,6 +2,7 @@ package generator
 
 import (
 	"context"
+	"slices"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -21,6 +22,9 @@ func projectConstraintEffects(
 	dialect string, caps capability.Capabilities, runtime Runtime,
 ) (schemacapture.TableObservation, string, error) {
 	semantics := diff.EffectiveIdentifierSemantics(dialect)
+	if addsUnnamedKey(diff, before, semantics) {
+		return schemacapture.TableObservation{}, "the server chooses the name of an added constraint", nil
+	}
 	changes := constraintTransitions(diff, before, after, columns, semantics)
 	if len(changes) == 0 {
 		return after, "", nil
@@ -41,6 +45,16 @@ func projectConstraintEffects(
 	}
 	after.Table, after.Indexes, after.Constraints = reply.State.Table, reply.State.Indexes, reply.State.Constraints
 	return after, "", nil
+}
+
+// addsUnnamedKey reports whether the diff adds a key to the table without a
+// name. The server names such a key and the index behind it, so no projection
+// can say what the table holds afterward.
+func addsUnnamedKey(diff *difftypes.SchemaDiff, table schemacapture.TableObservation, semantics identifier.Semantics) bool {
+	parent := semantics.QualifiedTableIdentityKey(table.Table.QualifiedName())
+	return slices.ContainsFunc(diff.ConstraintsAdded, func(added difftypes.ConstraintAdditionInfo) bool {
+		return added.Name == "" && added.Type != "CHECK" && semantics.QualifiedTableIdentityKey(added.TableName) == parent
+	})
 }
 
 func constraintTransitions(diff *difftypes.SchemaDiff, before, after schemacapture.TableObservation, columns []catalog.Constraint, semantics identifier.Semantics) []schemaprojection.ConstraintChange {

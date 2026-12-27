@@ -325,12 +325,7 @@ func (p *Planner) addSelfReferencingForeignKeys(
 		if parsed != nil {
 			fkRef := astForeignKeyReference(parsed)
 			fkRef.Table = tablelookup.WrittenReference(declaredTables, table, fkRef.Table, scope)
-			fkRef.OnDelete = selfRefFK.OnDelete
-			fkRef.OnUpdate = selfRefFK.OnUpdate
-			fkRef.Deferrable = selfRefFK.Deferrable
-			fkRef.Initially = selfRefFK.Initially
-			fkRef.Match = selfRefFK.Match
-			fkRef.NotEnforced = selfRefFK.NotEnforced
+			modelast.WithSelfReferenceClauses(fkRef, selfRefFK)
 			result = append(result, p.createForeignKeyAlterStatement(table.QualifiedName(), selfReferencingForeignKeyName(table.Name, selfRefFK), []string{selfRefFK.FieldName}, fkRef))
 		}
 	}
@@ -441,6 +436,12 @@ func (p *Planner) addNewTableColumns(
 				targetField.Primary, targetField.Nullable = false, false
 			}
 			columnNode := modelast.FromField(*targetField, diff.DeclaredUserTypes.Enums, p.targetDialect())
+			if p.targetDialect() == platform.SQLServer {
+				// The foreign key follows as a constraint with its name. SQL
+				// Server reads a REFERENCES clause beside the column as another
+				// one, which it names itself.
+				columnNode.ForeignKey = nil
+			}
 			if columnNode.Comment != "" && !p.columnCommentRidesWithTheColumn() {
 				comments = append(comments, &ast.AlterTableNode{
 					Name:       tableDiff.TableName,
@@ -1430,11 +1431,16 @@ func (p *Planner) addKeyWithColumn(diff *difftypes.SchemaDiff, add difftypes.Con
 
 func (p *Planner) removeColumns(
 	result []ast.Node,
+	diff *difftypes.SchemaDiff,
 	tableDiff *difftypes.TableDiff,
+	semantics identifier.Semantics,
 	keys autoIncrementKeys,
 	taken *takeoverLedger,
 	keyColumns keyColumnDrops,
 ) ([]ast.Node, error) {
+	if p.targetDialect() == platform.SQLServer && tableDiff.UndoesAddedColumns {
+		return append(result, p.dropAddedColumns(diff, tableDiff, semantics)...), nil
+	}
 	if p.targetDialect() == platform.SQLServer && len(tableDiff.ColumnsRemoved) > 0 {
 		return result, &ptaherr.CapabilityError{
 			Dialect: p.targetDialect(),
@@ -1673,7 +1679,7 @@ func (p *Planner) modifyExistingTables(
 		inPlace = withTableCollation(tableDiff, inPlace)
 
 		// Remove columns (dangerous!)
-		drops, err := p.removeColumns(nil, &tableDiff, keys, taken, keyColumns)
+		drops, err := p.removeColumns(nil, diff, &tableDiff, semantics, keys, taken, keyColumns)
 		if err != nil {
 			return result, nil, err
 		}
@@ -2484,6 +2490,7 @@ func (p *Planner) addNewIndexes(
 	replacements := indexscope.NewConflictSetWithSemantics(semantics, rebuiltRemovals(diff, uniquesRebuilt, autoIncrement, separated))
 	guardedDrops := p.capabilities().Has(capability.DropIndexIfExists)
 	constraintBacked := diff.ConstraintBackedIndexRemovalSet()
+	droppedAhead := p.indexesUnderTypeChanges(diff).IndexSet()
 	for _, info := range uniquesRebuilt.Constraints {
 		constraintBacked[difftypes.IndexRef{Name: info.Name, TableName: info.TableName}] = struct{}{}
 	}
@@ -2515,7 +2522,7 @@ func (p *Planner) addNewIndexes(
 			continue
 		}
 		for _, removal := range removals {
-			if p.droppedByViewChange(diff, removal) {
+			if _, ahead := droppedAhead[removal]; ahead || p.droppedByViewChange(diff, removal) {
 				continue
 			}
 			dropIndexNode := ast.NewDropIndex(removal.Name).SetTable(removal.TableName)
@@ -2955,6 +2962,24 @@ func (p *Planner) validateMigrationDiff(diff *difftypes.SchemaDiff) (keyrelease.
 	return p.clusteredKeysReleased(diff)
 }
 
+// refuseUnplannable refuses, before a statement is planned, a change the target
+// has no statement for.
+func (p *Planner) refuseUnplannable(diff *difftypes.SchemaDiff) error {
+	if err := p.rejectUniqueIncludeConstraints(diff); err != nil {
+		return err
+	}
+	if err := refuseLostSQLSecurity(diff); err != nil {
+		return err
+	}
+	if err := refuseForeignViewDefiner(diff, p.targetDialect()); err != nil {
+		return err
+	}
+	if err := p.refuseDropWithoutCreate(diff); err != nil {
+		return err
+	}
+	return p.refuseSequenceRetyping(diff)
+}
+
 // GenerateMigrationAST generates MySQL-specific migration AST statements from schema differences.
 //
 // This method transforms the schema differences captured in the SchemaDiff into executable
@@ -3049,13 +3074,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	}
 	var result []ast.Node
 
-	if err := p.rejectUniqueIncludeConstraints(diff); err != nil {
-		return nil, err
-	}
-	if err := refuseLostSQLSecurity(diff); err != nil {
-		return nil, err
-	}
-	if err := refuseForeignViewDefiner(diff, p.targetDialect()); err != nil {
+	if err := p.refuseUnplannable(diff); err != nil {
 		return nil, err
 	}
 
@@ -3167,6 +3186,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		With(keyrelease.UnderColumnDrops(diff, p.targetDialect())).
 		With(keyrelease.UnderColumnKeys(diff, p.targetDialect())).
 		With(p.primaryKeysUnderColumnDrops(diff)).
+		With(p.indexesUnderTypeChanges(diff)).
 		With(clusteredHandover).
 		With(keyrelease.Releases{Constraints: checks.holders})
 	uniquesRebuilt := p.uniquesRebuiltAsIndexes(diff, released)
@@ -3222,6 +3242,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	separated := incompatible.IndexSet()
 	rebuiltAhead, otherIndexes := p.splitIndexAdditions(diff, uniquesRebuilt, autoIncrement, separated)
 	result = p.addNewIndexes(result, diff, rebuiltAhead, uniquesRebuilt, autoIncrement, separated)
+	columnDrops, diff = p.dropWithReaders(diff, columnDrops, &handovers)
 	result = append(result, columnDrops...)
 
 	// 5. Add new indexes

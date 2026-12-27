@@ -99,22 +99,22 @@ func answeringTriggerFacts(query string, _ []driver.NamedValue) (dbtest.QueryRes
 		}, nil
 	}
 	return dbtest.QueryResult{
-		Columns: []string{"schema_name", "trigger_name", "table_name", "definition", "timing", "event", "option"},
+		Columns: []string{"schema_name", "trigger_name", "table_name", "definition", "timing", "event"},
 		Rows: [][]driver.Value{
 			{
 				"dbo", "trg_after", "t",
 				"CREATE TRIGGER dbo.trg_after ON dbo.t AFTER UPDATE AS BEGIN INSERT INTO dbo.audit_log(msg) VALUES('u'); END",
-				"AFTER", "UPDATE", "",
+				"AFTER", "UPDATE",
 			},
 			{
 				"dbo", "trg_instead", "t",
 				"CREATE TRIGGER dbo.trg_instead ON dbo.t INSTEAD OF DELETE AS BEGIN INSERT INTO dbo.audit_log(msg) VALUES('d'); END",
-				"INSTEAD OF", "DELETE", "",
+				"INSTEAD OF", "DELETE",
 			},
 			{
 				"dbo", "trg_multi", "t",
 				"CREATE TRIGGER dbo.trg_multi ON dbo.t AFTER INSERT, UPDATE AS BEGIN INSERT INTO dbo.audit_log(msg) VALUES('m'); END",
-				"AFTER", "INSERT OR UPDATE", "",
+				"AFTER", "INSERT OR UPDATE",
 			},
 		},
 	}, nil
@@ -142,17 +142,17 @@ func TestReadTriggers_ReadsATriggerOnAView(t *testing.T) {
 // catalog answers: sys.tables holds tables, sys.views views, and sys.objects
 // both, narrowed by a type list where the query writes one.
 func answeringTriggerParents(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
-	result := dbtest.QueryResult{Columns: []string{"schema_name", "trigger_name", "table_name", "definition", "timing", "event", "option"}}
+	result := dbtest.QueryResult{Columns: []string{"schema_name", "trigger_name", "table_name", "definition", "timing", "event"}}
 	if admitsTriggerParent(query, "sys.tables", "'U'") {
 		result.Rows = append(result.Rows, []driver.Value{
-			"dbo", "trg_table", "t", "CREATE TRIGGER trg_table ON t AFTER UPDATE AS SET NOCOUNT ON;", "AFTER", "UPDATE", "",
+			"dbo", "trg_table", "t", "CREATE TRIGGER trg_table ON t AFTER UPDATE AS SET NOCOUNT ON;", "AFTER", "UPDATE",
 		})
 	}
 	if admitsTriggerParent(query, "sys.views", "'V'") {
 		result.Rows = append(result.Rows, []driver.Value{
 			"dbo", "trg_view", "v_t",
 			"CREATE TRIGGER trg_view ON v_t INSTEAD OF INSERT AS BEGIN INSERT INTO dbo.t(a) SELECT a FROM inserted; END",
-			"INSTEAD OF", "INSERT", "",
+			"INSTEAD OF", "INSERT",
 		})
 	}
 	return result, nil

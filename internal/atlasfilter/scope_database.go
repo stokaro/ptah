@@ -16,6 +16,7 @@ import (
 // introspected database schema, mirroring projectGenerated so both comparison
 // sides see one projection.
 func (s *scopeSelection) projectDatabase(db *catalog.Database) (*catalog.Database, error) {
+	s.stored = readNames(db.StoredNames)
 	out := cloneDatabase(db)
 	keptTables := make(map[tableIdentity]struct{})
 	out.Tables = keep(db.Tables, func(table catalog.Table) bool {
@@ -335,7 +336,7 @@ func (s *scopeSelection) unmodeledKept(kept map[tableIdentity]struct{}, object c
 	}
 	names := s.nameCandidates(object.Schema, object.Name)
 	return slices.ContainsFunc(s.selectors, func(selector resourcePattern) bool {
-		return selector.matches(object.Kind, names...)
+		return selector.matches(cmp.Or(object.PropertyOf, object.Kind), names...)
 	})
 }
 

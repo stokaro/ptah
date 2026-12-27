@@ -158,6 +158,21 @@ func refuseWildcard(role, value, position string) error {
 		role, position, value)
 }
 
+// DescribeLive renders the scope of a live grant row unquoted, for a diagnostic
+// a person reads, with the trailing `*` of a wildcard scope: `db.logs_*` for
+// every table whose name begins with `logs_`, and `db*.*` for every database
+// whose name begins with `db`.
+func DescribeLive(grant catalog.Grant) string {
+	scope := ScopeOfLive(grant)
+	switch {
+	case !grant.Wildcard:
+		return scope.Describe()
+	case scope.Table == "":
+		return scope.Database + "*.*"
+	}
+	return scope.Describe() + "*"
+}
+
 // ScopeOfLive reads the scope a live grant row names.
 //
 // The two object types put the database in different fields, and that is the

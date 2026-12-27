@@ -1,6 +1,7 @@
 package atlasfilter
 
 import (
+	"cmp"
 	"strings"
 
 	"ptah.run/catalog"
@@ -76,7 +77,7 @@ func (s *exclusionState) noteColumnDependents(dependents []catalog.ColumnDepende
 // report names it so that nobody reads the report as covering it. A selection
 // that leaves the object out says the run is not about it, so the report does
 // not name it either: the object leaves when a selector names it or the schema
-// it names, and a property of a table leaves with the table. A record of every
+// it names, and a property of a table or another object leaves with it. A record of every
 // object of a kind names no object, so only its schema can take it out. No
 // schema selector takes out an object that names no schema: a read of one
 // MySQL database names none, since the database is the read's, and a
@@ -90,6 +91,6 @@ func (s *exclusionState) filterUnmodeledObjects(objects []catalog.UnmodeledObjec
 		if object.Schema != "" && s.schemaExcluded(object.Schema) {
 			return false
 		}
-		return object.Name == "" || !s.matches(object.Kind, s.nameCandidates(object.Schema, object.Name)...)
+		return object.Name == "" || !s.matches(cmp.Or(object.PropertyOf, object.Kind), s.nameCandidates(object.Schema, object.Name)...)
 	})
 }

@@ -99,10 +99,9 @@ func rowPolicyFilters(c *qt.C, conn *dbschema.DatabaseConnection, name string) [
 // TestRowPolicyOfADroppedTableIsReadLive reads, on the server itself, what
 // ClickHouse keeps of a policy whose table was dropped and of policies on
 // relations the read does not describe as tables or on every table of the
-// database. The dropped table's policy and the policies on supported table
-// engines, including Null, are read as observed policies. Policies on other
-// relations are reported with the engine from system.tables, so comparison
-// can keep them.
+// database. Ptah compares the dropped table's policy and keeps a Null
+// table's policy as planning context. The latter must stay out of any
+// comparison that keeps the table because no declaration names it.
 func TestRowPolicyOfADroppedTableIsReadLive(t *testing.T) {
 	c := qt.New(t)
 	relations := []struct {
@@ -113,7 +112,8 @@ func TestRowPolicyOfADroppedTableIsReadLive(t *testing.T) {
 		{"gone", "CREATE TABLE gone (id UInt64) ENGINE = MergeTree ORDER BY id", schemaext.Knowledge{State: schemaext.Complete}},
 		{"v", "CREATE VIEW v AS SELECT id FROM base", undescribedRelation("v", "View")},
 		{"mv", "CREATE MATERIALIZED VIEW mv ENGINE = MergeTree ORDER BY id AS SELECT id FROM base", undescribedRelation("mv", "MaterializedView")},
-		{"nul", "CREATE TABLE nul (id UInt64) ENGINE = Null", schemaext.Knowledge{State: schemaext.Complete}},
+		{"nul", "CREATE TABLE nul (id UInt64) ENGINE = Null", schemaext.Knowledge{State: schemaext.Unrepresentable,
+			Reason: `the policy is on "nul", and Ptah manages no policy on a table of the engine Null`}},
 		{"dict", "CREATE DICTIONARY dict (id UInt64) PRIMARY KEY id SOURCE(NULL()) LAYOUT(FLAT()) LIFETIME(0)", undescribedRelation("dict", "Dictionary")},
 		{"ptah_schema_apply_log", "CREATE TABLE ptah_schema_apply_log (id UInt64) ENGINE = MergeTree ORDER BY id", schemaext.Knowledge{State: schemaext.Unrepresentable,
 			Reason: `the policy is on "ptah_schema_apply_log", Ptah's own bookkeeping table, which the read leaves out`}},
@@ -139,8 +139,12 @@ func TestRowPolicyOfADroppedTableIsReadLive(t *testing.T) {
 	c.Assert(read, qt.DeepEquals, []string{
 		chschema.RowPolicyRef("", "base", "p_base").String(),
 		chschema.RowPolicyRef("", "gone", "p_gone").String(),
-		chschema.RowPolicyRef("", "nul", "p_nul").String(),
 	})
+	var kept []string
+	for _, ref := range live.PlanningContextObjects.Refs() {
+		kept = append(kept, ref.String())
+	}
+	c.Assert(kept, qt.Contains, chschema.RowPolicyRef("", "nul", "p_nul").String())
 	for _, relation := range relations {
 		c.Assert(live.FeatureCoverage.Lookup(chschema.RowPolicyKind, chschema.RowPolicyRef("", relation.name, "p_"+relation.name)),
 			qt.DeepEquals, relation.want, qt.Commentf("%s", relation.name))

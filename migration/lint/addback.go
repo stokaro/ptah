@@ -615,6 +615,8 @@ func generatedHeld(scope addBackScope, lookup string, drop sqlserverexec.Generat
 		switch {
 		case drop.PrimaryKey:
 			return held.Kind == lintext.BaselinePrimaryKey
+		case drop.Unique:
+			return held.Kind == lintext.BaselineUnique && slices.Equal(normalizedIdents(held.Columns), columns)
 		case len(columns) != 0:
 			// A referenced bare name resolves on the applying session. If
 			// there are two keys on these columns, the read cannot prove

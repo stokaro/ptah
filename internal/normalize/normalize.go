@@ -136,11 +136,13 @@ var typeFamilies = map[string]string{
 	"int": "integer", "integer": "integer", "bigint": "integer", "smallint": "integer", "mediumint": "integer",
 	"int2": "integer", "int4": "integer", "int8": "integer", "int64": "integer",
 	"timestamp": "timestamp", "timestamp without time zone": "timestamp",
-	"timestamp with local time zone": "timestamp with local time zone",
 	// A timestamp with a zone holds an instant and one without holds a wall clock.
-	// Changing one to the other changes what every stored value means.
+	// Changing one to the other changes what every stored value means. Oracle's
+	// local form holds an instant too, without the zone it was written in, and each
+	// session reads it in its own.
 	"timestamptz": "timestamptz", "timestamp with time zone": "timestamptz",
-	"decimal": "decimal", "numeric": "decimal",
+	"timestamp with local time zone": "timestamp with local time zone",
+	"decimal":                        "decimal", "numeric": "decimal",
 	"interval": "interval",
 }
 

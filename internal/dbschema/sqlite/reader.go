@@ -18,12 +18,15 @@ import (
 	"ptah.run/dialect/sqlite/sqlitetable"
 	"ptah.run/internal/collatedkey"
 	"ptah.run/internal/defaultlit"
+	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/indexkey"
+	"ptah.run/internal/lexer"
 	"ptah.run/internal/parser"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlrunner"
+	"ptah.run/internal/viewcolumns"
 )
 
 // sqliteName is one name as SQLite's tokenizer reads it: in double quotes, in
@@ -134,7 +137,7 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		schema.Constraints = append(schema.Constraints, constraints...)
 	}
 
-	schema.Views, schema.UnreadViews = sqliteCatalog.views(r.schema, r.outputSchema())
+	schema.Views, schema.UnmodeledObjects = sqliteCatalog.views(r.schema, r.outputSchema())
 	schema.Triggers = slices.DeleteFunc(sqliteCatalog.triggers(r.outputSchema()), func(trigger catalog.Trigger) bool {
 		return blocked[trigger.Table]
 	})
@@ -258,22 +261,33 @@ type sqliteSchemaObject struct {
 	ddl       string
 }
 
-func (c sqliteSchemaCatalog) views(schema, readSchema string) ([]catalog.View, []catalog.UnreadView) {
-	views := make([]catalog.View, 0, len(c.viewObjects))
-	var unread []catalog.UnreadView
+// views are the views of the schema, each with the query its CREATE VIEW ends in
+// and the names of its column list written there. unnamed notes each view
+// whose list the query cannot take, such as one over a star.
+func (c sqliteSchemaCatalog) views(schema, readSchema string) (views []catalog.View, unnamed []catalog.UnmodeledObject) {
+	views = make([]catalog.View, 0, len(c.viewObjects))
 	for _, object := range c.viewObjects {
-		view, err := parser.ReadViewDefinition(object.ddl, "sqlite")
-		if err != nil {
-			unread = append(unread, catalog.UnreadView{
-				Schema: schema, ReadSchema: readSchema, Name: object.name, Reason: err.Error(),
-			})
-			continue
+		body := storedViewQuery(object.ddl)
+		if definition, err := parser.ReadViewDefinition(object.ddl, platform.SQLite); err != nil {
+			unnamed = append(unnamed, viewcolumns.Unnamed(schema, object.name, err))
+		} else {
+			body = definition.Body
 		}
-		views = append(views, catalog.View{
-			Name: object.name, Schema: readSchema, Body: view.Body, CheckOption: "NONE",
-		})
+		views = append(views, catalog.View{Name: object.name, Schema: readSchema, Body: body, CheckOption: "NONE"})
 	}
-	return views, unread
+	return views, unnamed
+}
+
+// storedViewQuery is what follows the AS of a stored CREATE VIEW, read as
+// tokens: a name in quotes or a comment before it can hold the word.
+func storedViewQuery(ddl string) string {
+	scanner := lexer.NewLexerWithOptions(ddl, dialectlexer.Options(platform.SQLite))
+	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
+		if token.MatchIdentifierValue("AS") {
+			return strings.TrimSpace(ddl[token.End:])
+		}
+	}
+	return ""
 }
 
 func (c sqliteSchemaCatalog) triggers(schema string) []catalog.Trigger {

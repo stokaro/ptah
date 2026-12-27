@@ -30,9 +30,11 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/atlasschema"
+	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/schemaops"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/ociartifact"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemadoc"
 	"ptah.run/internal/undecidednote"
@@ -201,7 +203,7 @@ func (s *server) page(w http.ResponseWriter, r *http.Request) {
 // successful schema render so a database that stops answering leaves the page
 // showing the schema and an explicit failure rather than an empty screen.
 func (s *server) observe(ctx context.Context) observation {
-	result, err := schemaops.Compare(ctx, schemaops.CompareOptions{
+	result, err := schemaops.Compare(readscope.LeaveOutWithSetting(ctx, dbcli.ProjectFile), schemaops.CompareOptions{
 		Runtime:           s.opts.Runtime,
 		RootDirs:          s.opts.RootDirs,
 		SchemaFiles:       s.opts.SchemaFiles,

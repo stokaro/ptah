@@ -215,7 +215,7 @@ func runSchemaLineageLive(cmd *cobra.Command, opts schemaLineageOptions) error {
 	// The analysis follows columns through views and routine bodies, so it does
 	// not answer for triggers or constraints.
 	live, err := dbschema.ReadSchemaWithSchemasContext(
-		readscope.Without(cmd.Context(), readscope.Triggers, readscope.Constraints, readscope.Events), conn, schemas,
+		readscope.Without(readscope.Report(cmd.Context()), readscope.Triggers, readscope.Constraints, readscope.Events), conn, schemas,
 	)
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("read database schema: %w", err))

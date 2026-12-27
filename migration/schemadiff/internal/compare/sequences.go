@@ -398,10 +398,19 @@ func sequenceChanges(target schemamodel.Sequence, current catalog.Sequence, fact
 	if target.AsType != "" && !sameSequenceType(target.AsType, current.DataType) {
 		changes["as"] = fmt.Sprintf("%s -> %s", current.DataType, target.AsType)
 	}
-	// Where the read start is where the counter stands, a counter at or past
-	// the declared start holds it; counted as a change, every comparison after
-	// the first NEXTVAL plans a START WITH nobody asked to change.
-	if !facts.SequenceStartIsNextValue || !startReached(target, current) {
+	// Where a start is where the counter stands, or changing it moves the
+	// counter, a counter at or past the declared start holds it. Counted as a
+	// change, every comparison after the first NEXTVAL plans a START WITH
+	// nobody asked for on Oracle, and on SQL Server the plan sends the counter
+	// back over values it has issued.
+	//
+	// A declaration that turns the sequence around starts it anew: the values
+	// behind the counter are the ones it issued, and it would issue them again.
+	counter, reversed := current.LastValue, reverses(target.Increment, current.Increment)
+	if facts.SequenceStartIsNextValue {
+		counter, reversed = current.Start, false
+	}
+	if reversed || !startReached(target, current, counter) {
 		compareInt64Option(changes, "start", target.Start, current.Start)
 	}
 	compareInt64Option(changes, "increment", target.Increment, current.Increment)
@@ -422,29 +431,39 @@ func sequenceChanges(target schemamodel.Sequence, current catalog.Sequence, fact
 	return changes
 }
 
-// sameSequenceType recognizes the integer synonyms a catalog can report
-// for a declared sequence, without conflating different widths.
-func sameSequenceType(declared, stored string) bool {
-	if strings.EqualFold(declared, stored) {
-		return true
-	}
-	integer := integerSequenceType(declared)
-	return integer != "" && integer == integerSequenceType(stored)
+// sameSequenceType reports whether two names are one integer type: a
+// declaration says int, int4 or integer, PostgreSQL's catalog integer and SQL
+// Server's int.
+func sameSequenceType(declared, held string) bool {
+	return strings.EqualFold(declared, held) || canonicalSequenceType(declared) == canonicalSequenceType(held)
 }
 
-// startReached reports whether the next value current issues is at or past
+// canonicalSequenceType is name in the spelling a parsed annotation carries.
+func canonicalSequenceType(name string) string {
+	sequence := schemamodel.Sequence{AsType: name}
+	sequence.Canonicalize()
+	return sequence.AsType
+}
+
+// reverses reports whether two increments count in opposite directions.
+func reverses(declared, held *int64) bool {
+	return declared != nil && held != nil && (*declared < 0) != (*held < 0)
+}
+
+// startReached reports whether counter, a value current issues, is at or past
 // target's declared start, in the direction the sequence counts: at or above
 // it for an ascending sequence, at or below it for a descending one. A side
-// that states no start or no increment reads as the other side's.
-func startReached(target schemamodel.Sequence, current catalog.Sequence) bool {
-	if target.Start == nil || current.Start == nil {
+// that states no increment reads as the other side's. A read that says nothing
+// of the counter gives none, and no start is then reached.
+func startReached(target schemamodel.Sequence, current catalog.Sequence, counter *int64) bool {
+	if target.Start == nil || counter == nil {
 		return false
 	}
 	increment := cmp.Or(current.Increment, target.Increment)
 	if increment != nil && *increment < 0 {
-		return *current.Start <= *target.Start
+		return *counter <= *target.Start
 	}
-	return *current.Start >= *target.Start
+	return *counter >= *target.Start
 }
 
 // compareInt64Option records a change when the target explicitly sets an option

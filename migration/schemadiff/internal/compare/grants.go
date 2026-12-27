@@ -547,6 +547,11 @@ func (read grantRead) maps() (additions, removals map[grantIdentity]difftypes.Gr
 			// the role can do (stokaro/ptah#1698).
 			continue
 		}
+		if grant.Wildcard {
+			// The row's name is a prefix, not an object. A REVOKE on that
+			// name leaves the wildcard grant and adds an exception to it.
+			continue
+		}
 		ref := grantRefFromDatabase(grant)
 		key := read.sequences.databaseKey(newGrantIdentity(ref, read.semantics))
 		targetKey := read.sequences.databaseKey(newGrantIdentity(ref, read.target))
@@ -1230,7 +1235,8 @@ func grantRefsFromGenerated(grant schemamodel.Grant) []difftypes.GrantRef {
 // references a plan names a grant with, sorted. One a selector left out of the
 // description on an object it keeps is among them: the selector leaves the
 // grant alone, and a plan that creates the object again gives it back. A partial
-// revoke is left out: it subtracts a privilege rather than holding one. So is
+// revoke is left out: it subtracts a privilege rather than holding one. So is a
+// wildcard grant, whose name is a prefix rather than an object, and so is
 // what an object's owner holds by default, which the object has again when a
 // plan creates it again.
 func CurrentGrants(database *catalog.Database) []difftypes.GrantRef {
@@ -1240,7 +1246,7 @@ func CurrentGrants(database *catalog.Database) []difftypes.GrantRef {
 	held := slices.Concat(database.Grants, database.OutOfScope.Grants)
 	refs := make([]difftypes.GrantRef, 0, len(held))
 	for _, grant := range held {
-		if !grant.IsPartialRevoke && !grant.OwnerDefault() {
+		if !grant.IsPartialRevoke && !grant.Wildcard && !grant.OwnerDefault() {
 			refs = append(refs, grantRefFromDatabase(grant))
 		}
 	}
@@ -1258,7 +1264,7 @@ func CurrentPartialRevokes(database *catalog.Database) []difftypes.GrantRef {
 	}
 	var refs []difftypes.GrantRef
 	for _, grant := range database.Grants {
-		if grant.IsPartialRevoke && !grant.Implicit && grant.Privilege != "" {
+		if grant.IsPartialRevoke && !grant.Wildcard && !grant.Implicit && grant.Privilege != "" {
 			ref := grantRefFromDatabase(grant)
 			ref.Denied = grant.Denied
 			refs = append(refs, ref)

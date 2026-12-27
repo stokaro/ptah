@@ -209,8 +209,10 @@ type Comparison struct {
 	SharedObjectNamespace ObjectNamespace `json:"shared_object_namespace,omitzero"`
 	// RoutineTypeAliases is the alias table a routine's parameter and return
 	// types are compared through: "mysqlroutine" (internal/mysqlroutine's
-	// synonyms) or "pg-aliases" (the type aliases PostgreSQL accepts and
-	// reports back under another name), or empty for none.
+	// synonyms), "pg-aliases" (the type aliases PostgreSQL accepts and
+	// reports back under another name) or
+	// "tsqlsignature" (internal/tsqlsignature's comparison of a T-SQL
+	// signature), or empty for none.
 	RoutineTypeAliases string `json:"routine_type_aliases,omitempty"`
 	// RoutineCommentCharacteristic reports that a routine's comment is a
 	// characteristic of the statement that creates it, as MySQL's COMMENT
@@ -237,9 +239,6 @@ type Comparison struct {
 	// OUTER. A declared and a stored body are compared with those spellings
 	// read alike.
 	ViewJoinsParenthesized bool `json:"view_joins_parenthesized,omitempty"`
-	// ViewAggregateDefaultAlias reports that an unaliased common aggregate
-	// uses its function name as the output column name, such as COUNT(*) as count.
-	ViewAggregateDefaultAlias bool `json:"view_aggregate_default_alias,omitempty"`
 	// ViewExpressionsRewritten reports that the server stores the
 	// expressions of a view in a spelling of its own: COUNT(*) as count(0), a
 	// minus before a number or a column with the operand in parentheses, a
@@ -249,6 +248,11 @@ type Comparison struct {
 	// names of their own. A declared and a stored body are compared with those
 	// spellings read alike.
 	ViewExpressionsRewritten bool `json:"view_expressions_rewritten,omitempty"`
+	// AggregateNamesColumn reports that a select-list expression that is one
+	// call of an aggregate gives its column the name of the function, so
+	// count(id) and count(id) AS count are one view. A server without it names
+	// the column after the text of the expression.
+	AggregateNamesColumn bool `json:"aggregate_names_column,omitempty"`
 	// ViewCastBinaryCollation reports that the server writes BINARY after the
 	// character set it names in a view's CAST to CHAR, where the session that
 	// creates the view has a binary collation, as MariaDB stores
@@ -516,6 +520,12 @@ type ObjectNamespace struct {
 	// Routines reports that functions and procedures are in the namespace,
 	// as two kinds: a procedure cannot take the name a function holds.
 	Routines bool `json:"routines,omitempty"`
+	// RoutinesDroppedFirst reports that a plan drops a routine before it
+	// creates a table, a view, a materialized view or another routine, so one
+	// of those may take the name of a routine the same plan drops. Where it
+	// is false, a plan drops an object after it creates one of another kind,
+	// whatever the kinds are.
+	RoutinesDroppedFirst bool `json:"routines_dropped_first,omitempty"`
 	// Sequences reports that sequences are in the namespace.
 	Sequences bool `json:"sequences,omitempty"`
 	// Constraints reports that the named constraints of a table are in the

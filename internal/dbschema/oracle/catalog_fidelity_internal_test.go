@@ -19,9 +19,9 @@ func TestOracleCatalogReturnsLongQueriesAndConditions(t *testing.T) {
 	check := "name <> '" + strings.Repeat("x", 4100) + "'"
 	db := dbtest.Open(t, longOracleDefinitions(query, check))
 	reader := NewOracleReader(db.SQL, "APP")
-	views, unread, err := reader.readViews(t.Context(), map[string][]catalog.Column{"LONG_VIEW": {{Name: "LABEL"}}})
+	views, unread, err := reader.readViews(t.Context())
 	c.Assert(err, qt.IsNil)
-	c.Assert(unread, qt.HasLen, 0)
+	c.Assert(unread, qt.DeepEquals, []catalog.UnreadView{{Schema: "APP", Name: "EMPTY_VIEW", Reason: "Oracle returned no view text"}})
 	c.Assert(views, qt.HasLen, 1)
 	c.Assert(views[0].Body, qt.Contains, strings.Repeat("x", 4100))
 	constraints, _, err := reader.readConstraints(t.Context())
@@ -42,33 +42,35 @@ func TestOracleCatalogRecordsUnsupportedTableStorage(t *testing.T) {
 	db := dbtest.Open(t, oracleStorageCatalog(c))
 	reader := NewOracleReader(db.SQL, "APP")
 
-	read, err := reader.readTables(t.Context())
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(read.tables, qt.HasLen, 1)
-	c.Assert(read.tables[0].Name, qt.Equals, "PLAIN")
-	c.Assert(read.unread, qt.HasLen, 2)
-	c.Assert(read.unread[0].Identity.Name.Source, qt.Equals, "AUDIT")
-	c.Assert(read.unread[0].Reason, qt.Contains, "a partitioned table")
-	c.Assert(read.unread[1].Reason, qt.Contains, "an invisible column")
+	schema := &catalog.Database{
+		Tables:  []catalog.Table{{Name: "PLAIN"}, {Name: "AUDIT"}, {Name: "DATA"}},
+		Indexes: []catalog.Index{{Name: "STATUS_I"}},
+	}
+	c.Assert(reader.readUnmodeledProperties(t.Context(), schema), qt.IsNil)
+	c.Assert(schema.UnmodeledObjects, qt.HasLen, 3)
+	c.Assert(schema.UnmodeledObjects[0].Name, qt.Equals, "AUDIT")
+	c.Assert(schema.UnmodeledObjects[0].Kind, qt.Equals, "table partitioning")
+	c.Assert(schema.UnmodeledObjects[1].Name, qt.Equals, "DATA.HIDDEN")
+	c.Assert(schema.UnmodeledObjects[1].Kind, qt.Equals, "invisible column")
+	c.Assert(schema.UnmodeledObjects[2].Reason, qt.Contains, "BITMAP")
+	c.Assert(snapshotRefusal(schema), qt.ErrorMatches, ".*AUDIT.*DATA.HIDDEN.*STATUS_I.*")
 }
 
 func TestOracleCatalogHoldsObjectsWithUnsupportedOptions(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.Open(t, oracleOptionsCatalog(c))
 	reader := NewOracleReader(db.SQL, "APP")
-	schema := &catalog.Database{}
+	schema := &catalog.Database{
+		Sequences: []catalog.Sequence{{Name: "SESSION_SEQ"}},
+		MatViews:  []catalog.MaterializedView{{Name: "LIVE_MV"}},
+	}
 
-	seqs, err := reader.readSequences(t.Context(), schema)
-	c.Assert(err, qt.IsNil)
-	c.Assert(seqs, qt.HasLen, 0)
-	views, err := reader.readMaterializedViews(t.Context(), schema)
-	c.Assert(err, qt.IsNil)
-	c.Assert(views, qt.HasLen, 0)
-	functions, err := reader.readFunctions(t.Context(), schema)
-	c.Assert(err, qt.IsNil)
-	c.Assert(functions, qt.HasLen, 0)
+	c.Assert(reader.readUnmodeledProperties(t.Context(), schema), qt.IsNil)
+	c.Assert(reader.readRoutines(t.Context(), schema), qt.IsNil)
 	c.Assert(schema.UnmodeledObjects, qt.HasLen, 3)
+	c.Assert(schema.UnmodeledObjects[0].Reason, qt.Contains, "SESSION")
+	c.Assert(schema.UnmodeledObjects[1].Reason, qt.Contains, "REFRESH FAST ON COMMIT")
+	c.Assert(schema.UnmodeledObjects[2].Reason, qt.Contains, "PIPELINED")
 	c.Assert(snapshotRefusal(schema), qt.ErrorMatches, ".*SESSION_SEQ.*LIVE_MV.*PIPE_FN.*")
 }
 
@@ -77,6 +79,7 @@ func longOracleDefinitions(query, check string) dbtest.QueryHandler {
 		switch {
 		case strings.Contains(sqlText, "FROM all_views"):
 			return dbtest.QueryResult{Columns: []string{"view_name", "text"}, Rows: [][]driver.Value{
+				{"EMPTY_VIEW", nil},
 				{"LONG_VIEW", selectedLong(sqlText, "v.view_name, v.text\n", query)},
 			}}, nil
 		case strings.Contains(sqlText, "c.constraint_type IN ('P', 'U', 'R', 'C')"):
@@ -93,36 +96,49 @@ func longOracleDefinitions(query, check string) dbtest.QueryHandler {
 
 func oracleStorageCatalog(c *qt.C) dbtest.QueryHandler {
 	return func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
-		if !strings.Contains(query, "FROM all_tables t") {
+		switch {
+		case strings.Contains(query, "FROM all_tables ut"):
+			c.Check(query, qt.Contains, "ut.partitioned = 'YES'")
+			return dbtest.QueryResult{Columns: []string{"name", "partitioned", "iot", "external", "cluster"}, Rows: [][]driver.Value{
+				{"AUDIT", "YES", " ", "NO", " "},
+			}}, nil
+		case strings.Contains(query, "FROM all_tab_cols uc"):
+			c.Check(query, qt.Contains, "uc.hidden_column = 'YES'")
+			c.Check(query, qt.Contains, "uc.default_on_null = 'YES'")
+			return dbtest.QueryResult{Columns: []string{"table", "name", "hidden"}, Rows: [][]driver.Value{
+				{"DATA", "HIDDEN", "YES"},
+			}}, nil
+		case strings.Contains(query, "FROM all_indexes ui"):
+			c.Check(query, qt.Contains, "ui.index_type NOT IN ('NORMAL', 'FUNCTION-BASED NORMAL')")
+			return dbtest.QueryResult{Columns: []string{"name", "table", "type", "partitioned"}, Rows: [][]driver.Value{
+				{"STATUS_I", "DATA", "BITMAP", "NO"},
+			}}, nil
+		default:
 			return dbtest.QueryResult{}, nil
 		}
-		c.Check(query, qt.Contains, "tc.hidden_column = 'YES'")
-		c.Check(query, qt.Contains, "tc.default_on_null = 'YES'")
-		c.Check(query, qt.Contains, "i.index_type IN ('BITMAP', 'FUNCTION-BASED BITMAP')")
-		c.Check(query, qt.Contains, "FROM all_mview_logs ml")
-		return dbtest.QueryResult{Columns: []string{"name", "comment", "option"}, Rows: [][]driver.Value{
-			{"PLAIN", " ", "N"}, {"AUDIT", " ", "a partitioned table"}, {"DATA", " ", "an invisible column"},
-		}}, nil
 	}
 }
 
 func oracleOptionsCatalog(c *qt.C) dbtest.QueryHandler {
 	return func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
 		switch {
-		case strings.Contains(query, "FROM all_sequences s"):
-			c.Check(query, qt.Contains, "s.session_flag")
-			return dbtest.QueryResult{Columns: []string{"name", "min", "max", "increment", "option", "cache", "last"}, Rows: [][]driver.Value{
-				{"SESSION_SEQ", "1", "99", "1", "SESSION", "20", "1"},
+		case strings.Contains(query, "FROM all_sequences us"):
+			c.Check(query, qt.Contains, "us.session_flag")
+			return dbtest.QueryResult{Columns: []string{"name", "order", "session", "scale", "keep"}, Rows: [][]driver.Value{
+				{"SESSION_SEQ", "N", "Y", "N", "N"},
 			}}, nil
-		case strings.Contains(query, "FROM all_mviews m"):
-			c.Check(query, qt.Contains, "m.refresh_mode")
-			return dbtest.QueryResult{Columns: []string{"name", "query", "option"}, Rows: [][]driver.Value{
-				{"LIVE_MV", "SELECT id FROM t", "REFRESH ON COMMIT"},
+		case strings.Contains(query, "FROM all_mviews um"):
+			c.Check(query, qt.Contains, "um.refresh_mode")
+			return dbtest.QueryResult{Columns: []string{"name", "build", "method", "mode", "rewrite", "updatable", "interval"}, Rows: [][]driver.Value{
+				{"LIVE_MV", "IMMEDIATE", "FAST", "COMMIT", "N", "N", nil},
 			}}, nil
 		case strings.Contains(query, "FROM all_procedures p"):
-			c.Check(query, qt.Contains, "a.defaulted = 'Y'")
-			return dbtest.QueryResult{Columns: []string{"name", "kind", "option", "deterministic"}, Rows: [][]driver.Value{
-				{"PIPE_FN", "FUNCTION", "PIPELINED", "NO"},
+			return dbtest.QueryResult{Columns: []string{"name", "kind", "authid", "deterministic"}, Rows: [][]driver.Value{
+				{"PIPE_FN", "FUNCTION", "DEFINER", "NO"},
+			}}, nil
+		case strings.Contains(query, "FROM all_source s"):
+			return dbtest.QueryResult{Columns: []string{"name", "type", "text"}, Rows: [][]driver.Value{
+				{"PIPE_FN", "FUNCTION", "FUNCTION pipe_fn RETURN nums PIPELINED IS BEGIN RETURN; END;"},
 			}}, nil
 		default:
 			return dbtest.QueryResult{}, nil

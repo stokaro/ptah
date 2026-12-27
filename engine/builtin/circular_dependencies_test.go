@@ -270,6 +270,11 @@ func TestGetOrderedCreateStatements_ReferentialAction_FailurePath(t *testing.T) 
 		{name: "mysql set default", dialect: "mysql", onDelete: "SET DEFAULT", wantErr: "mysql does not support ON DELETE SET DEFAULT"},
 		{name: "mariadb set default", dialect: "mariadb", onUpdate: "SET DEFAULT", wantErr: "mariadb does not support ON UPDATE SET DEFAULT"},
 		{name: "unknown postgres action", dialect: "postgres", onDelete: "ARCHIVE", wantErr: "postgres does not support ON DELETE ARCHIVE"},
+		{name: "oracle on update cascade", dialect: "oracle", onUpdate: "CASCADE", wantErr: "oracle does not support ON UPDATE CASCADE"},
+		{name: "oracle on update set null", dialect: "oracle", onUpdate: "SET NULL", wantErr: "oracle does not support ON UPDATE SET NULL"},
+		{name: "oracle on update set default", dialect: "oracle", onUpdate: "SET DEFAULT", wantErr: "oracle does not support ON UPDATE SET DEFAULT"},
+		{name: "oracle on update beside an on delete it takes", dialect: "oracle", onDelete: "CASCADE", onUpdate: "CASCADE", wantErr: "oracle does not support ON UPDATE CASCADE"},
+		{name: "oracle on delete set default", dialect: "oracle", onDelete: "SET DEFAULT", wantErr: "oracle does not support ON DELETE SET DEFAULT"},
 	}
 
 	for _, test := range tests {
@@ -280,6 +285,31 @@ func TestGetOrderedCreateStatements_ReferentialAction_FailurePath(t *testing.T) 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(statements, qt.IsNil)
+		})
+	}
+}
+
+// TestGetOrderedCreateStatements_OracleActions holds the actions Oracle takes.
+// It has no word for NO ACTION and RESTRICT, which a key without a clause does.
+func TestGetOrderedCreateStatements_OracleActions(t *testing.T) {
+	tests := []struct {
+		name     string
+		onDelete string
+		onUpdate string
+		want     string
+	}{
+		{name: "no action", onDelete: "NO ACTION", onUpdate: "NO_ACTION", want: "REFERENCES parents (id);"},
+		{name: "restrict", onDelete: "RESTRICT", onUpdate: "restrict", want: "REFERENCES parents (id);"},
+		{name: "cascade", onDelete: "CASCADE", want: "REFERENCES parents (id) ON DELETE CASCADE;"},
+		{name: "set null", onDelete: "SET_NULL", onUpdate: "NO ACTION", want: "REFERENCES parents (id) ON DELETE SET NULL;"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			statements, err := builtin.GetOrderedCreateStatements(foreignKeyActionDatabase(test.onDelete, test.onUpdate), "oracle")
+			c.Assert(err, qt.IsNil)
+			c.Assert(strings.Join(statements, "\n"), qt.Contains, test.want)
 		})
 	}
 }

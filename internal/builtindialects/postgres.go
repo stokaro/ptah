@@ -207,12 +207,12 @@ func postgres() descriptor.Dialect {
 			TypeAttributes:  descriptor.TypeAttributes{GeneratedIdentity: true, Collation: true, Nullability: true},
 			// A bare name folds to lower case and a quoted one keeps its case,
 			// section 4.1.1 of the PostgreSQL manual.
-			QuotedNamesKeepCase:       true,
-			ViewAggregateDefaultAlias: true,
+			QuotedNamesKeepCase: true,
 			// Table 4.2 of the PostgreSQL manual: pg_get_constraintdef prints
 			// n > 0 OR n IS NULL AND n <> 5 as
 			// ((n > 0) OR ((n IS NULL) AND (n <> 5))), measured on 18.
-			OperatorPrecedence: "postgres-operators",
+			OperatorPrecedence:   "postgres-operators",
+			AggregateNamesColumn: true,
 
 			DeclaredSchemas:    true,
 			TimePrecision:      descriptor.TimePrecision{Compared: true, Default: 6},

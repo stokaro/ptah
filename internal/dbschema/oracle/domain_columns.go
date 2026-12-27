@@ -7,11 +7,7 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
-	"ptah.run/core/platform"
-	"ptah.run/core/platform/identifier"
 	"ptah.run/feature/oratype"
-	"ptah.run/internal/dialectlexer"
-	"ptah.run/internal/sequenceref"
 )
 
 // domainTypedColumnQuery reads the columns a domain types, with the domain's
@@ -99,7 +95,7 @@ func (r *Reader) adoptDomainColumns(ctx context.Context, db *catalog.Database) e
 			if copies.notNull[key] {
 				column.IsNullable = "YES"
 			}
-			if column.ColumnDefault != nil && sameDomainDefault(*column.ColumnDefault, described.Default, r.schema) {
+			if column.ColumnDefault != nil && strings.TrimSpace(*column.ColumnDefault) == described.Default {
 				column.ColumnDefault = nil
 			}
 		}
@@ -108,23 +104,6 @@ func (r *Reader) adoptDomainColumns(ctx context.Context, db *catalog.Database) e
 		return copies.names[constraint.Name]
 	})
 	return nil
-}
-
-// sameDomainDefault also recognizes a sequence that Oracle spells differently
-// in the two catalogs, for example ticket_seq.NEXTVAL and "TICKET_SEQ"."NEXTVAL".
-func sameDomainDefault(column, domain, schema string) bool {
-	column, domain = strings.TrimSpace(column), strings.TrimSpace(domain)
-	if column == domain {
-		return true
-	}
-	rules := sequenceref.Rules{
-		Pseudocolumns: []string{"NEXTVAL", "CURRVAL"},
-		Fold:          identifier.ForDialect(platform.Oracle).UnquotedFold,
-		Lexing:        dialectlexer.Options(platform.Oracle),
-	}
-	columnRef, columnReads := sequenceref.Canonical(column, rules, schema)
-	domainRef, domainReads := sequenceref.Canonical(domain, rules, schema)
-	return columnReads && domainReads && columnRef == domainRef
 }
 
 // tableColumn names one column of one table.

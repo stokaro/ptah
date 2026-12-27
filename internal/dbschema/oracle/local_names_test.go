@@ -33,20 +33,8 @@ import (
 func accountCatalog(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
 	folded := strings.ToLower(query)
 	switch {
-	case strings.Contains(folded, "from all_tab_cols c") && strings.Contains(folded, "c.data_default"):
-		return dbtest.QueryResult{
-			Columns: []string{
-				"TABLE_NAME", "COLUMN_NAME", "DATA_TYPE", "VECTOR_INFO", "CHAR_LENGTH", "CHAR_USED",
-				"DATA_PRECISION", "DATA_SCALE", "NULLABLE", "COLUMN_ID", "IDENTITY_COLUMN", "VIRTUAL_COLUMN",
-				"DATA_DEFAULT", "COMMENTS", "GENERATION_TYPE", "COLLATION", "DEFAULT_COLLATION",
-			},
-			Rows: [][]driver.Value{
-				{"VV", "ID", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
-				{"VX", "ID", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
-			},
-		}, nil
 	case strings.Contains(folded, "from all_views"):
-		return dbtest.QueryResult{Columns: []string{"VIEW_NAME", "TEXT_VC"}, Rows: [][]driver.Value{
+		return dbtest.QueryResult{Columns: []string{"VIEW_NAME", "TEXT"}, Rows: [][]driver.Value{
 			{"VV", "SELECT id FROM t"},
 			{"VX", "SELECT id FROM crm.accounts"},
 		}}, nil
@@ -57,10 +45,10 @@ func accountCatalog(query string, _ []driver.NamedValue) (dbtest.QueryResult, er
 		}}, nil
 	case strings.Contains(folded, "from all_arguments"):
 		return dbtest.QueryResult{Columns: []string{
-			"OBJECT_NAME", "POSITION", "ARGUMENT_NAME", "DATA_TYPE", "IN_OUT", "TYPE_OWNER", "TYPE_NAME", "TYPE_SUBNAME",
+			"OBJECT_NAME", "POSITION", "ARGUMENT_NAME", "DATA_TYPE", "IN_OUT", "TYPE_OWNER", "TYPE_NAME", "TYPE_SUBNAME", "DEFAULTED",
 		}, Rows: [][]driver.Value{
-			{"RT", int64(0), " ", "NUMBER", "OUT", " ", " ", " "},
-			{"RT", int64(1), "X", "NUMBER", "IN", " ", " ", " "},
+			{"RT", int64(0), " ", "NUMBER", "OUT", " ", " ", " ", "N"},
+			{"RT", int64(1), "X", "NUMBER", "IN", " ", " ", " ", "N"},
 		}}, nil
 	case strings.Contains(folded, "from all_source"):
 		return dbtest.QueryResult{Columns: []string{"NAME", "TYPE", "TEXT"}, Rows: [][]driver.Value{
@@ -172,7 +160,7 @@ func accountTablesCatalog(query string, args []driver.NamedValue) (dbtest.QueryR
 	folded := strings.ToLower(query)
 	switch {
 	case strings.Contains(folded, "from all_tables t"):
-		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "COMMENTS", "TEMPORARY"}, Rows: [][]driver.Value{{"T1", " ", "N"}, {"T2", " ", "N"}}}, nil
+		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "COMMENTS", "TEMPORARY", "KEPT"}, Rows: [][]driver.Value{{"T1", " ", "N", "N"}, {"T2", " ", "N", "N"}}}, nil
 	case strings.Contains(folded, "from all_tab_cols c") && strings.Contains(folded, "c.data_default"):
 		return dbtest.QueryResult{
 			Columns: []string{
@@ -182,8 +170,6 @@ func accountTablesCatalog(query string, args []driver.NamedValue) (dbtest.QueryR
 				"COLLATION", "DEFAULT_COLLATION",
 			},
 			Rows: [][]driver.Value{
-				{"VV", "ID", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
-				{"VX", "ID", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
 				{"T1", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
 				{"T2", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
 				{"T2", "T1_ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "Y", int64(2), "NO", "NO", nil, nil, nil, nil, nil},
@@ -193,7 +179,7 @@ func accountTablesCatalog(query string, args []driver.NamedValue) (dbtest.QueryR
 	case strings.Contains(folded, "nvl(c.r_owner"):
 		return dbtest.QueryResult{
 			Columns: []string{
-				"CONSTRAINT_NAME", "CONSTRAINT_TYPE", "GENERATED", "TABLE_NAME", "SEARCH_CONDITION_VC", "R_OWNER",
+				"CONSTRAINT_NAME", "CONSTRAINT_TYPE", "GENERATED", "TABLE_NAME", "SEARCH_CONDITION", "R_OWNER",
 				"R_CONSTRAINT_NAME", "DELETE_RULE", "DEFERRABLE", "DEFERRED", "STATUS", "VALIDATED", "COLUMN_NAME", "POSITION",
 			},
 			Rows: [][]driver.Value{
@@ -223,7 +209,7 @@ func accountTablesCatalog(query string, args []driver.NamedValue) (dbtest.QueryR
 			Rows:    [][]driver.Value{{"S1", "1", "9999999999", "1", "N", "20", "5"}},
 		}, nil
 	case strings.Contains(folded, "from all_mviews m\nwhere m.owner"):
-		return dbtest.QueryResult{Columns: []string{"MVIEW_NAME", "QUERY", "UNSUPPORTED_OPTION"}, Rows: [][]driver.Value{{"MV1", "SELECT id FROM t1", " "}}}, nil
+		return dbtest.QueryResult{Columns: []string{"MVIEW_NAME", "QUERY"}, Rows: [][]driver.Value{{"MV1", "SELECT id FROM t1"}}}, nil
 	case strings.Contains(folded, "from all_synonyms s"):
 		return dbtest.QueryResult{Columns: []string{"SYNONYM_NAME", "TABLE_OWNER", "TABLE_NAME", "DB_LINK"}, Rows: [][]driver.Value{
 			{"SYN_CRM", "CRM", "ACCOUNTS", nil},
@@ -397,8 +383,6 @@ func accountExpressionsCatalog(query string, args []driver.NamedValue) (dbtest.Q
 				"COLLATION", "DEFAULT_COLLATION",
 			},
 			Rows: [][]driver.Value{
-				{"VV", "ID", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
-				{"VX", "ID", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
 				{"T1", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
 				{"T2", "ID", "NUMBER", nil, nil, nil, int64(10), int64(0), "N", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
 				{"T2", "K", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(2), "NO", "NO", `"APP"."S1"."NEXTVAL"`, nil, nil, nil, nil},
@@ -463,11 +447,12 @@ func TestReaderPreservesOrdinalViewColumnNames(t *testing.T) {
 	db := dbtest.Open(t, ordinalViewCatalog)
 	read, err := oracle.NewOracleReader(db.SQL, "APP").ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
-	c.Assert(read.Views, qt.HasLen, 1)
+	c.Assert(read.Views, qt.HasLen, 2)
 	c.Assert(read.Views[0].Body, qt.Equals, `SELECT id AS "New.Id", SUM(b) AS TOTAL FROM t GROUP BY id`)
-	c.Assert(read.UnreadViews, qt.HasLen, 1)
-	c.Assert(read.UnreadViews[0].Name, qt.Equals, "STAR")
-	c.Assert(read.UnreadViews[0].Reason, qt.Contains, "star")
+	// A star names no column, so the query stays as the server stores it. Left
+	// out of the read, the view would stop every comparison.
+	c.Assert(read.Views[1].Body, qt.Equals, "SELECT * FROM t")
+	c.Assert(read.UnreadViews, qt.HasLen, 0)
 }
 
 func ordinalViewCatalog(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
@@ -478,17 +463,10 @@ func ordinalViewCatalog(query string, args []driver.NamedValue) (dbtest.QueryRes
 			{"V", "SELECT id, SUM(b) FROM t GROUP BY id"},
 			{"STAR", "SELECT * FROM t"},
 		}}, nil
-	case strings.Contains(folded, "from all_tab_cols c") && strings.Contains(folded, "c.data_default"):
-		columns, err := accountCatalog(query, args)
-		if err != nil {
-			return dbtest.QueryResult{}, err
-		}
-		columns.Rows = [][]driver.Value{
-			{"STAR", "ID", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
-			{"V", "New.Id", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(1), "NO", "NO", nil, nil, nil, nil, nil},
-			{"V", "TOTAL", "NUMBER", nil, nil, nil, nil, nil, "Y", int64(2), "NO", "NO", nil, nil, nil, nil, nil},
-		}
-		return columns, nil
+	case strings.Contains(folded, "from all_tab_cols vc"):
+		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "COLUMN_NAME"}, Rows: [][]driver.Value{
+			{"STAR", "ID"}, {"V", "New.Id"}, {"V", "TOTAL"},
+		}}, nil
 	default:
 		return accountCatalog(query, args)
 	}

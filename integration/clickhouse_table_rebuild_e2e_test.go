@@ -412,7 +412,7 @@ func TestClickHouseTableRebuild_FailurePath(t *testing.T) {
 		applied := rebuildApply(c, url, rebuildDeclaration("        engine: \"Null\"\n"), "--allow-table-rebuild")
 
 		c.Assert(applied.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", applied.Stdout, applied.Stderr))
-		c.Assert(applied.Stderr, qt.Contains, "Ptah does not create table t again, because its engine Null does not keep the table's rows on this server.")
+		c.Assert(applied.Stderr, qt.Contains, "Ptah does not create table t again, because it does not copy the rows of its engine Null.")
 		c.Assert(rebuildDefinition(c, conn)[0], qt.Equals, "MergeTree")
 		c.Assert(rebuildRows(c, conn, "name"), qt.DeepEquals, rebuildFixtureRowsRead)
 		c.Assert(rebuildTables(c, conn), qt.DeepEquals, []string{"t"})

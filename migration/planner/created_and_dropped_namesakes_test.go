@@ -221,6 +221,45 @@ func TestGenerateSchemaDiffAST_RefusesCreatedAndDroppedNamesakes_FailurePath(t *
 				"procedure dbo.x",
 		},
 		{
+			name:    "an Oracle table that becomes a view",
+			dialect: platform.Oracle,
+			diff: difftypes.SchemaDiff{
+				ViewsAdded:    difftypes.ViewChanges{{Name: "v", Body: "SELECT id FROM base"}},
+				TablesRemoved: difftypes.TableRemovals{{Name: "V"}},
+			},
+			want: "the plan creates view v and drops table V, and oracle keeps both kinds in one namespace in a schema, where it " +
+				"may read the two names as one, so the create would fail while the table exists; make the change in two " +
+				"migrations, the first dropping the table V and the second creating the view v",
+		},
+		{
+			name:    "an Oracle view that becomes a table",
+			dialect: platform.Oracle,
+			diff: difftypes.SchemaDiff{
+				TablesAdded:  difftypes.TableChanges{{Name: `"v"`}},
+				ViewsRemoved: difftypes.ViewChanges{{Name: `"v"`, Body: "SELECT id FROM base"}},
+			},
+			want: `the plan creates table v and drops view v, and oracle keeps both kinds in one namespace in a schema, where the two are one name`,
+		},
+		{
+			// Sequences are created before the routine changes.
+			name:    "an Oracle sequence in place of a function",
+			dialect: platform.Oracle,
+			diff: difftypes.SchemaDiff{
+				SequencesAdded:   difftypes.SequenceChanges{{Name: "x"}},
+				FunctionsRemoved: difftypes.FunctionChanges{function("x", "BEGIN RETURN 1; END;")},
+			},
+			want: "the plan creates sequence x and drops function x, and oracle keeps both kinds in one namespace",
+		},
+		{
+			name:    "an Oracle function in place of a table",
+			dialect: platform.Oracle,
+			diff: difftypes.SchemaDiff{
+				FunctionsAdded: difftypes.FunctionChanges{function("x", "BEGIN RETURN 1; END;")},
+				TablesRemoved:  difftypes.TableRemovals{{Name: "x"}},
+			},
+			want: "the plan creates function x and drops table x, and oracle keeps both kinds in one namespace",
+		},
+		{
 			name:    "a table spelled as a view the plan drops, offline",
 			dialect: platform.SQLServer,
 			diff: difftypes.SchemaDiff{
@@ -491,6 +530,25 @@ func TestGenerateSchemaDiffAST_RefusesCreatedAndDroppedNamesakes_HappyPath(t *te
 				IdentifierSemantics: sqlServerCollation("Latin1_General_100_CS_AS", []string{"dbo"}, []string{"MIXEDCASE"}, []string{"MixedCase"}),
 				FunctionsAdded:      difftypes.FunctionChanges{procedure("MIXEDCASE", "BEGIN SELECT 2 END")},
 				ProceduresRemoved:   difftypes.FunctionChanges{procedure("dbo.MixedCase", "BEGIN SELECT 1 END")},
+			},
+		},
+		{
+			// An Oracle plan drops a routine before it creates these kinds.
+			name:    "an Oracle table and a view in place of routines",
+			dialect: platform.Oracle,
+			diff: difftypes.SchemaDiff{
+				TablesAdded:      difftypes.TableChanges{{Name: "x"}},
+				ViewsAdded:       difftypes.ViewChanges{{Name: "y", Body: "SELECT 1 AS a FROM dual"}},
+				FunctionsRemoved: difftypes.FunctionChanges{function("x", "BEGIN RETURN 1; END;"), procedure("y", "BEGIN NULL; END;")},
+			},
+		},
+		{
+			// "v" and V are two names there.
+			name:    "an Oracle view beside a table only its quotes name",
+			dialect: platform.Oracle,
+			diff: difftypes.SchemaDiff{
+				ViewsAdded:    difftypes.ViewChanges{{Name: "v", Body: "SELECT 1 AS a FROM dual"}},
+				TablesRemoved: difftypes.TableRemovals{{Name: `"v"`}},
 			},
 		},
 		{

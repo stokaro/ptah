@@ -1,9 +1,18 @@
 package compare
 
 import (
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
+)
+
+// simpleComparisonPattern is a comparison of two plain operands in parentheses,
+// in a body whose case is folded.
+var simpleComparisonPattern = regexp.MustCompile(
+	`^\(\s*[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*\s*` +
+		`(?:=|<>|!=|<=|>=|<|>|like|is(?:\s+not)?)\s*` +
+		`(?:[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*|[0-9]+(?:\.[0-9]+)?|'[^']*'|true|false|null)\s*\)$`,
 )
 
 func nonEmptyNames(names []string) []string {

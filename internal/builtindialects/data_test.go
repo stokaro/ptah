@@ -86,7 +86,7 @@ func TestDescriptors_DataAgreesWithTheRetiredSwitches(t *testing.T) {
 			seeds: descriptor.Seeds{
 				Transactional: true,
 				TablesQuery: "SELECT t.table_name FROM all_tables t WHERE t.owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') " +
-					"AND t.dropped = 'NO'" + builtindialects.OracleStandaloneTablePredicate,
+					"AND t.dropped = 'NO' AND NOT " + builtindialects.OracleViewContainer + " AND NOT " + builtindialects.OracleKeptTable,
 			},
 			savepoint: descriptor.Savepoint{Create: "SAVEPOINT", Rollback: "ROLLBACK TO SAVEPOINT"},
 		},

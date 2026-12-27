@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/sqlitevirtual"
+	"ptah.run/internal/unmodelednote"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/schemadiff"
@@ -67,6 +69,10 @@ type BaselineVerifyOptions struct {
 	// schemas are also dropped from the shadow database before the replay, so
 	// a migration that creates one starts from nothing.
 	Schemas []string
+	// Diagnostics receives a warning for each object of the target that the
+	// verification compares in part, or not at all, because Ptah does not model
+	// what it states, such as a system-versioned table. Nil writes none.
+	Diagnostics io.Writer
 	// ProviderOptions are passed to the migration provider (e.g. dir format).
 	ProviderOptions []migrator.FSProviderOption
 	// ConnectTimeout bounds the shadow database connection attempt; zero or
@@ -97,6 +103,8 @@ type BaselineVerifyOptions struct {
 // the claim stage, before anything resets it, and the shadow database is
 // emptied again on every return. A failure to empty it is joined to the result.
 func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr error) {
+	// The verification writes no SQL from what it reads.
+	ctx = readscope.Report(ctx)
 	if err := validateBaselineOptions(ctx, opts); err != nil {
 		return err
 	}
@@ -261,6 +269,7 @@ func validateBaselineTargetIdentifierSemantics(
 	if err != nil {
 		return nil, wrapBaselineError(err)
 	}
+	unmodelednote.Report(ctx, opts.Diagnostics, "the database", targetSchema)
 	return targetSchema, nil
 }
 

@@ -161,7 +161,7 @@ func storedViewsQuery(query string, args []driver.NamedValue) (dbtest.QueryResul
 		}
 		return storageQuery("analytics", objects...).result, nil
 	}
-	if strings.Contains(query, "engine = 'MaterializedView'") && !strings.Contains(query, "engine LIKE '%MergeTree'") {
+	if strings.Contains(query, "engine = 'MaterializedView'") && !strings.Contains(query, "engine_full, partition_key") {
 		result := dbtest.QueryResult{Columns: []string{"name", "as_select", "comment", "create_table_query"}}
 		for _, view := range storedViews {
 			_, body, _ := strings.Cut(view.statement, " AS SELECT ")
@@ -314,7 +314,7 @@ func replicatedViewQuery(path, serverPath string) dbtest.QueryHandler {
 			return dbtest.QueryResult{Columns: []string{"name", "value"}, Rows: [][]driver.Value{
 				{"default_replica_path", serverPath}, {"default_replica_name", "{replica}"},
 			}}, nil
-		case strings.Contains(query, "engine = 'MaterializedView'") && !strings.Contains(query, "engine LIKE '%MergeTree'"):
+		case strings.Contains(query, "engine = 'MaterializedView'") && !strings.Contains(query, "engine_full, partition_key"):
 			return dbtest.QueryResult{Columns: []string{"name", "as_select", "comment", "create_table_query"}, Rows: [][]driver.Value{
 				{"latest", "SELECT k FROM analytics.src", "", statement},
 			}}, nil

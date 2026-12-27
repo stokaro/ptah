@@ -147,6 +147,45 @@ func TestRead_YugabyteDB(t *testing.T) {
 	}
 }
 
+// TestRead_Oracle reads a key that is an expression without parentheses, and a
+// column in parentheses as the column. Measured on Oracle 23.26.4, the server
+// stores each of the elements as the key it is read as.
+func TestRead_Oracle(t *testing.T) {
+	for _, test := range []struct {
+		name, element string
+		want          indexkey.Key
+		suffixed      bool
+	}{
+		{name: "a column", element: `"mC" DESC`, want: indexkey.Key{Column: `"mC"`, Desc: true}, suffixed: true},
+		{name: "a column named like the direction", element: `"DESC"`, want: indexkey.Key{Column: `"DESC"`}},
+		{name: "a number", element: "1.5", want: indexkey.Key{Expr: "1.5"}},
+		{name: "a number with an exponent", element: "1e3", want: indexkey.Key{Expr: "1e3"}},
+		{name: "a number with a suffix", element: "2d DESC", want: indexkey.Key{Expr: "2d", Desc: true}, suffixed: true},
+		{name: "a number and a direction", element: "0 DESC", want: indexkey.Key{Expr: "0", Desc: true}, suffixed: true},
+		{name: "NULL", element: "null", want: indexkey.Key{Expr: "null"}},
+		{name: "a column named by a number", element: `"1" DESC`, want: indexkey.Key{Column: `"1"`, Desc: true}, suffixed: true},
+		{name: "a column in parentheses", element: "((a)) DESC", want: indexkey.Key{Column: "a", Desc: true}, suffixed: true},
+		{name: "a call", element: "UPPER(b) DESC", want: indexkey.Key{Expr: "UPPER(b)", Desc: true}, suffixed: true},
+		{name: "a call and nothing after it", element: "UPPER(b)", want: indexkey.Key{Expr: "UPPER(b)"}},
+		{name: "an operand last", element: "a || b", want: indexkey.Key{Expr: "a || b"}},
+		{name: "an operand before the direction", element: "a + c DESC", want: indexkey.Key{Expr: "a + c", Desc: true}, suffixed: true},
+		{name: "a group before an operator", element: "(a + c) * 2 ASC", want: indexkey.Key{Expr: "(a + c) * 2"}, suffixed: true},
+		{name: "a CASE", element: "CASE WHEN a = 1 THEN b END DESC", want: indexkey.Key{Expr: "CASE WHEN a = 1 THEN b END", Desc: true}, suffixed: true},
+		{name: "a collation of a column", element: "b COLLATE BINARY_CI DESC", want: indexkey.Key{Expr: "b COLLATE BINARY_CI", Desc: true}, suffixed: true},
+		{name: "a collation inside a call", element: "UPPER(b COLLATE BINARY_CI) DESC", want: indexkey.Key{Expr: "UPPER(b COLLATE BINARY_CI)", Desc: true}, suffixed: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			keys, suffixed, ok := indexkey.Read(test.element, "oracle")
+
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(keys, qt.DeepEquals, []indexkey.Key{test.want})
+			c.Assert(suffixed, qt.Equals, test.suffixed)
+		})
+	}
+}
+
 // TestRead_LeavesAnElementItDoesNotRead_FailurePath keeps the text of an
 // element whose clause another dialect owns, or no dialect has.
 func TestRead_LeavesAnElementItDoesNotRead_FailurePath(t *testing.T) {
