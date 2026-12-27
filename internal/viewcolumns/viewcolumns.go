@@ -175,7 +175,9 @@ func belongsToExpression(word string) bool {
 	return infixWords[word] || openingWords[word] || expressionWords[word]
 }
 
-// isAliasIdentifier accepts one unquoted or quoted SQL identifier after AS.
+// isAliasIdentifier accepts one unquoted or quoted SQL identifier after AS. The
+// lexer keeps a # in a name only where the dialect does, as Oracle and SQL
+// Server do.
 // A suffix this reader cannot identify is refused instead of being discarded.
 func isAliasIdentifier(alias string) bool {
 	if alias == "" {
@@ -194,7 +196,7 @@ func isAliasIdentifier(alias string) bool {
 			}
 			continue
 		}
-		if r != '_' && r != '$' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+		if r != '_' && r != '$' && r != '#' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
 			return false
 		}
 	}

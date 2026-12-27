@@ -251,6 +251,23 @@ func StoredName(dialect, name string) string {
 	return foldCase(written.fold, name)
 }
 
+// SameName reports that written, a name as a statement of dialect writes it, is
+// the object the catalog stores as stored. A name in quotes is stored as it is.
+// A bare one is stored in the case of the dialect, and compares without regard
+// to case over all of Unicode: Oracle stores höhe as HÖHE and straße as STRAßE,
+// and [StoredName] keeps the case of a name with a letter outside ASCII, since
+// a statement Ptah writes puts it in quotes. On a dialect that states no fold
+// the two names have to be equal.
+func SameName(dialect, written, stored string) bool {
+	if StoredName(dialect, written) == stored {
+		return true
+	}
+	if spellingOf(dialect).fold == "" || strings.HasPrefix(written, `"`) {
+		return false
+	}
+	return strings.EqualFold(written, stored) || strings.ToUpper(written) == strings.ToUpper(stored)
+}
+
 // ModelIdent returns the spelling a statement of dialect needs to name the
 // object name stands for, where name is a name as a schema model holds it. A
 // name [CatalogName] left quoted stays quoted, so it names that object rather

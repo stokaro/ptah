@@ -51,6 +51,15 @@ func TestReader_ViewColumnNames(t *testing.T) {
 		{name: "a star the server wrote out", query: `SELECT "ID","B" FROM t`, columns: []string{"P", "Q"}, want: `SELECT "ID" AS P, "B" AS Q FROM t`},
 		{name: "a set operation", query: "SELECT id FROM t UNION ALL SELECT 2 FROM dual", columns: []string{"N"}, want: "SELECT id AS N FROM t UNION ALL SELECT 2 FROM dual"},
 		{name: "a WITH clause", query: "WITH w AS (SELECT id FROM t) SELECT id FROM w", columns: []string{"K"}, want: "WITH w AS (SELECT id FROM t) SELECT id AS K FROM w"},
+		{name: "a number sign in a name", query: "SELECT id, x#y, t.x$y FROM t", columns: []string{"ID", "X#Y", "X$Y"}, want: "SELECT id, x#y, t.x$y FROM t"},
+		{name: "letters outside ASCII", query: `SELECT höhe, имя, id AS straße, "höhe" FROM t`, columns: []string{"HÖHE", "ИМЯ", "STRAßE", "höhe"},
+			want: `SELECT höhe, имя, id AS straße, "höhe" FROM t`},
+		{name: "an alias right behind an expression", query: `SELECT COUNT(*)n, UPPER(b)"N", 1n FROM t`, columns: []string{"N", "N", "N"}, want: `SELECT COUNT(*)n, UPPER(b)"N", 1n FROM t`},
+		{name: "UNIQUE", query: "SELECT UNIQUE a FROM t", columns: []string{"A"}, want: "SELECT UNIQUE a FROM t"},
+		{name: "a list on a UNIQUE", query: "SELECT UNIQUE a FROM t", columns: []string{"X"}, want: "SELECT UNIQUE a AS X FROM t"},
+		{name: "an expression that names the column of the list", query: "SELECT SUM(total) FROM t", columns: []string{"TOTAL"}, want: "SELECT SUM(total) AS TOTAL FROM t"},
+		{name: "a text it cannot decide", query: "SELECT CONNECT_BY_ROOT a, b FROM t", columns: []string{"A", "B"}, want: "SELECT CONNECT_BY_ROOT a, b FROM t"},
+		{name: "a name in quotes in another case", query: `SELECT "höhe" FROM t`, columns: []string{"HÖHE"}, want: `SELECT "höhe" AS "HÖHE" FROM t`},
 		{name: "a column in parentheses", query: "SELECT (id), +b FROM t", columns: []string{"ID", "B"}, want: "SELECT (id), +b FROM t"},
 		{name: "a step into a document", query: "SELECT t.js.a.b FROM t t", columns: []string{"A"}, want: "SELECT t.js.a.b FROM t t"},
 		{name: "another name for a step into a document", query: "SELECT t.js.a.b FROM t t", columns: []string{"C"}, want: "SELECT t.js.a.b AS C FROM t t"},
@@ -87,8 +96,10 @@ func TestReader_MaterializedViewColumnNames(t *testing.T) {
 		{name: "the start of a long text, and a number", query: long, columns: []string{"NVL(B,'AAAAAAAAAAAAAAAAAAAAAA", "COL$2"}, want: long},
 		{name: "white space in front of the cut", query: "SELECT NVL(b, 'a text that is longer than the name of a column') FROM t", columns: []string{"NVL(B,'ATEXTTHATISLONGER"},
 			want: "SELECT NVL(b, 'a text that is longer than the name of a column') FROM t"},
-		{name: "a shorter start of the text", query: "SELECT UPPER(b) || LOWER(b) || INITCAP(b) FROM t", columns: []string{"UPPER(B)||LOWER(B)||INIT"},
-			want: `SELECT UPPER(b) || LOWER(b) || INITCAP(b) AS "UPPER(B)||LOWER(B)||INIT" FROM t`},
+		{name: "a start cut by bytes", query: "SELECT größenordnung_der_spalte_namens + 1 FROM t", columns: []string{"GRÖßENORDNUNG_DER_SPALTE_NAM"},
+			want: "SELECT größenordnung_der_spalte_namens + 1 FROM t"},
+		{name: "a name no statement writes bare", query: "SELECT UPPER(b) || LOWER(b) || INITCAP(b) FROM t", columns: []string{"UPPER(B)||LOWER"},
+			want: "SELECT UPPER(b) || LOWER(b) || INITCAP(b) FROM t"},
 		{name: "a column list", query: "SELECT id, COUNT(*) FROM t", columns: []string{"P", "Q"}, want: "SELECT id AS P, COUNT(*) AS Q FROM t"},
 		{name: "a name the text starts with", query: "SELECT b + 1 FROM t", columns: []string{"B"}, want: "SELECT b + 1 AS B FROM t"},
 	}
@@ -110,13 +121,31 @@ func TestReader_MaterializedViewColumnNames(t *testing.T) {
 // have no place in it, and names the view.
 func TestReader_ViewColumnNamesItCannotWrite(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(c, namedViewCatalog("SELECT * FROM t", "X", "Y"))
+	const query = "SELECT a UNKNOWN b, c FROM t"
+	db := dbtest.Open(c, namedViewCatalog(query, "X", "Y"))
 
 	read, err := oracle.NewOracleReader(db.SQL, "APP").ReadSchemaContext(c.Context())
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(read.Views[0].Body, qt.Equals, "SELECT * FROM t")
+	c.Assert(read.Views[0].Body, qt.Equals, query)
 	c.Assert(read.UnmodeledObjects, qt.HasLen, 1)
 	c.Assert(read.UnmodeledObjects[0].Kind+" "+read.UnmodeledObjects[0].Name+" "+read.UnmodeledObjects[0].PropertyOf, qt.Equals, "view column list V view")
 	c.Assert(read.UnmodeledObjects[0].Reason, qt.Contains, "creates the view without them")
+}
+
+// TestReader_ViewColumnNamesItCannotKnow keeps the query of a view whose select
+// list says nothing about the names, without a word: no list may be missing.
+func TestReader_ViewColumnNamesItCannotKnow(t *testing.T) {
+	for _, query := range []string{"SELECT * FROM t", "SELECT q.*, 1 AS y FROM (SELECT a x FROM t) q", "TABLE t"} {
+		t.Run(query, func(t *testing.T) {
+			c := qt.New(t)
+			db := dbtest.Open(c, namedViewCatalog(query, "X", "Y"))
+
+			read, err := oracle.NewOracleReader(db.SQL, "APP").ReadSchemaContext(c.Context())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(read.Views[0].Body, qt.Equals, query)
+			c.Assert(read.UnmodeledObjects, qt.HasLen, 0)
+		})
+	}
 }

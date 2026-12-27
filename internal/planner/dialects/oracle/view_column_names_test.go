@@ -62,6 +62,10 @@ func TestPlanner_PlansAViewWhoseColumnsHaveNames(t *testing.T) {
 		diff *difftypes.SchemaDiff
 	}{
 		{name: "columns and aliases", diff: addedView(`SELECT a, (b), +c, a + 1 AS d, COUNT(*) OVER () "a" FROM t`)},
+		{name: "a number sign in a name", diff: addedView("SELECT id, x#y, t.x#y z FROM t")},
+		{name: "an alias right behind an expression", diff: addedView(`SELECT COUNT(*)n, COUNT(*)"M", 1o FROM t`)},
+		{name: "UNIQUE", diff: addedView("SELECT UNIQUE(a) FROM t")},
+		{name: "a text it cannot decide", diff: addedView("SELECT CONNECT_BY_ROOT a, a FROM t CONNECT BY PRIOR a = b")},
 		{name: "a second branch", diff: addedView("SELECT a FROM t UNION SELECT b + 1 FROM t")},
 		{name: "steps into a document", diff: addedView("SELECT t.js.a.x, t.js.b.x, t.js.c[0] FROM t t")},
 		{name: "a star", diff: addedView("SELECT t.*, a FROM t")},
