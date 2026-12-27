@@ -525,7 +525,7 @@ var keptFunctions = strings.Fields("ABS ACOS ADD_MONTHS ASCII ASCIISTR ASIN ATAN
 // not call them: where it converts a value to compare or join it with another
 // one, sorts by a collation, or writes a literal or a function another way.
 var addedFunctions = strings.Fields("CAST CHARTOROWID HEXTORAW NLSSORT RAWTOHEX ROWIDTOCHAR SYS_EXTRACT_UTC SYS_OP_C2C TO_BINARY_DOUBLE TO_BINARY_FLOAT " +
-	"TO_CHAR TO_DATE TO_NUMBER TO_TIMESTAMP TO_TIMESTAMP_TZ")
+	"TO_BOOLEAN TO_CHAR TO_DATE TO_DSINTERVAL TO_NUMBER TO_TIMESTAMP TO_TIMESTAMP_TZ TO_YMINTERVAL")
 
 // rewrittenFunctions are functions the server may store without a call of their
 // name, or by another one.

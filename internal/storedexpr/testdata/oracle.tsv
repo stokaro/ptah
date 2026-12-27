@@ -494,3 +494,4 @@ same	RTRIM(ch)	RTRIM("CH")
 same	ch || b	"CH"||"B"
 same	SYS_CONTEXT('USERENV', 'LANG') || b	SYS_CONTEXT('USERENV','LANG')||"B"
 same	SYS_GUID()	SYS_GUID()
+undecided	CASE WHEN bo THEN b END	CASE  WHEN TO_BOOLEAN("BO")=TRUE THEN "B" END
