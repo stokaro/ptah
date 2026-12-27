@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/rollbacklimit"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
@@ -65,6 +66,7 @@ type DownPlan struct {
 	StartedAt       time.Time
 
 	mig  *migrator.Migrator
+	conn *dbschema.DatabaseConnection
 	opts DownOptions
 }
 
@@ -158,6 +160,7 @@ func PrepareDown(ctx context.Context, conn *dbschema.DatabaseConnection, opts Do
 		DryRun:          opts.DryRun,
 		StartedAt:       startedAt,
 		mig:             mig,
+		conn:            conn,
 		opts:            opts,
 	}, nil
 }
@@ -215,8 +218,12 @@ func (p DownPlan) Execute(ctx context.Context) (DownResult, error) {
 		StartedAt:       p.StartedAt,
 	}
 	executionStarted := false
-	err := p.mig.MigrateDownToWithPreflight(ctx, p.opts.TargetVersion, func(_ context.Context, plan migrator.MigrationPlan) error {
+	refuseOwners := atlasschema.RollbackOwnerHook(p.mig, p.conn)
+	err := p.mig.MigrateDownToWithPreflight(ctx, p.opts.TargetVersion, func(ctx context.Context, plan migrator.MigrationPlan) error {
 		if err := p.refuseChangedHistory(plan.Versions); err != nil {
+			return err
+		}
+		if err := refuseOwners(ctx, plan); err != nil {
 			return err
 		}
 		executionStarted = len(plan.Versions) > 0

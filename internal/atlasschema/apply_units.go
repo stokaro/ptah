@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform/capability"
@@ -14,6 +13,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/deferral"
 	"ptah.run/internal/migratorext/builtin"
+	"ptah.run/internal/objectowner"
 	"ptah.run/internal/roundingscan"
 	"ptah.run/internal/sqliterebuild"
 	"ptah.run/migration/migrator"
@@ -64,21 +64,12 @@ func applyUnits(
 		if err := session.PreflightStoredValues(statements); err != nil {
 			return err
 		}
-		if len(rescan.Changes) == 0 && !changesRole(statements) {
+		if len(rescan.Changes) == 0 && !objectowner.ActsAsARole(statements) {
 			return settledUnitBatch(ctx, session, mode, prepared, statements, rescan)
 		}
 		return session.WithSessionOrCurrent(ctx, func(pinned *dbschema.DatabaseConnection) error {
 			return settledUnitBatch(ctx, pinned, mode, prepared, statements, rescan)
 		})
-	})
-}
-
-// changesRole reports whether one of statements makes its session act as
-// another role.
-func changesRole(statements []string) bool {
-	return slices.ContainsFunc(statements, func(statement string) bool {
-		words := strings.Fields(statement)
-		return len(words) > 2 && strings.EqualFold(words[0], "SET") && strings.EqualFold(words[1], "ROLE")
 	})
 }
 

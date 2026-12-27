@@ -1,6 +1,7 @@
 package generator_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -27,6 +28,14 @@ func rollbackStatements(c *qt.C, desired *schemamodel.Database, current *catalog
 		Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.Postgres,
 	}))
 	return sqlutil.SplitSQLStatements(must.Must(builtin.RenderSQLWithCapabilities(platform.Postgres, capability.ForDialect(platform.Postgres), plan.Reverse.Nodes...)))
+}
+
+// givenBack is statement, which gives an object back to role, with the comment
+// a rollback puts in front of it: the file does not know which role will run
+// it.
+func givenBack(object, role, statement string) string {
+	return fmt.Sprintf("-- The %s belonged to role %[2]q. The role that runs this statement needs the right to SET ROLE to %[2]q, and %[2]q needs CREATE on the schema\n%[3]s",
+		object, role, statement)
 }
 
 // statementsWith is the statements that hold any of words, in order.
@@ -106,8 +115,10 @@ func TestPlanBidirectionalSchemaDiff_GrantsBackWhatARemovedRelationHeld(t *testi
 // access default privileges give a new view. A selector left the index out of
 // the comparison, so only the read knows of it. The view goes back to its owner
 // before the rollback creates the materialized view, which could read it with
-// the rights of whoever owns it by then. The grant is a step of its own, so it
-// runs as the owner where the role that rolls back does not hold its rights.
+// the rights of whoever owns it by then. The grants are a step of their own, so
+// they run as the owner where the role that rolls back does not hold its rights,
+// and the one to that role comes before the materialized view, which the role
+// could not fill without it.
 func TestPlanBidirectionalSchemaDiff_ReturnsARemovedViewWhole(t *testing.T) {
 	c := qt.New(t)
 	tables, fields, table := matViewOrderTable()
@@ -119,7 +130,10 @@ func TestPlanBidirectionalSchemaDiff_ReturnsARemovedViewWhole(t *testing.T) {
 			{Kind: "view", Schema: "public", Name: "v", Owner: "app"},
 			{Kind: "materialized view", Schema: "public", Name: "mv", Owner: "migrator"},
 		},
-		Grants:        []catalog.Grant{{Role: "reader", Privilege: "SELECT", ObjectType: "TABLE", Schema: "public", ObjectName: "v", GrantedBy: "app"}},
+		Grants: []catalog.Grant{
+			{Role: "migrator", Privilege: "SELECT", ObjectType: "TABLE", Schema: "public", ObjectName: "v", GrantedBy: "app"},
+			{Role: "reader", Privilege: "SELECT", ObjectType: "TABLE", Schema: "public", ObjectName: "v", GrantedBy: "app"},
+		},
 		ConnectedRole: "migrator",
 		ViewParts: []catalog.ViewParts{
 			{Schema: "public", Name: "v", Columns: []catalog.ViewColumn{{Name: "id", Default: "7", Comment: "key"}}, Attached: []catalog.ViewAttachment{
@@ -141,7 +155,10 @@ func TestPlanBidirectionalSchemaDiff_ReturnsARemovedViewWhole(t *testing.T) {
 		`ALTER VIEW "public"."v" ALTER COLUMN "id" SET DEFAULT 7`,
 		"CREATE RULE keep AS ON DELETE TO public.v DO INSTEAD NOTHING",
 		`REVOKE SELECT ON TABLE "public"."v" FROM "ro"`,
-		`ALTER VIEW "public"."v" OWNER TO "app"`,
+		givenBack("view public.v", "app", `ALTER VIEW "public"."v" OWNER TO "app"`),
+		`SET ROLE "app"`,
+		`GRANT SELECT ON TABLE "public"."v" TO "migrator"`,
+		"RESET ROLE",
 		"CREATE MATERIALIZED VIEW \"public\".\"mv\" AS\nSELECT id FROM t",
 		"CREATE INDEX mv_id ON public.mv USING btree (id)",
 		`REVOKE SELECT ON TABLE "public"."mv" FROM "ro"`,
@@ -161,12 +178,12 @@ func TestPlanBidirectionalSchemaDiff_ReturnsARemovedRoutineToItsOwner(t *testing
 		return []catalog.Grant{{Role: role, Privilege: "EXECUTE", ObjectType: "FUNCTION", Schema: "public", ObjectName: "f", Arguments: "a integer", Implicit: implicit}}
 	}
 	const (
-		owner     = `ALTER FUNCTION "public"."f"(a integer) OWNER TO "low"`
 		toPublic  = `GRANT EXECUTE ON FUNCTION "public"."f"(a integer) TO PUBLIC`
 		toApp     = `GRANT EXECUTE ON FUNCTION "public"."f"(a integer) TO "app"`
 		notRO     = `REVOKE EXECUTE ON FUNCTION "public"."f"(a integer) FROM "ro"`
 		notPublic = `REVOKE EXECUTE ON FUNCTION "public"."f"(a integer) FROM PUBLIC`
 	)
+	owner := givenBack("function public.f", "low", `ALTER FUNCTION "public"."f"(a integer) OWNER TO "low"`)
 	for _, test := range []struct {
 		name            string
 		grants, leftOut []catalog.Grant

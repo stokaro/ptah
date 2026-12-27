@@ -183,3 +183,26 @@ func TestRefuseMissingRoles_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// TestRollbackOwners pins which statements of a rollback are asked about: the
+// ones ahead of a statement that may change memberships in a way the reader
+// does not read. A down file can hold a block a person wrote that grants the
+// role, and the server accepts the statement behind it.
+func TestRollbackOwners(t *testing.T) {
+	const give, grant = `ALTER VIEW "v" OWNER TO "rv_a"`, "DO $$ BEGIN GRANT rv_a TO app; END $$"
+	for _, test := range []struct {
+		name       string
+		statements []string
+		want       int
+	}{
+		{name: "a view", statements: []string{"CREATE VIEW v AS SELECT 1", give}, want: 1},
+		{name: "a view behind a block", statements: []string{grant, "CREATE VIEW v AS SELECT 1", give}},
+		{name: "one ahead of a block and one behind it", statements: []string{give, grant, give}, want: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(rollbackOwners("postgres", test.statements), qt.HasLen, test.want)
+		})
+	}
+}

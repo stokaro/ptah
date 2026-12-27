@@ -66,6 +66,9 @@ type OwnerTransferError struct {
 	// Holds reports that Role owns the object now, so the statement gives it
 	// back after the plan creates it again.
 	Holds bool
+	// Rollback reports that a rollback runs the statement, which gives the
+	// object back to the owner it had. No declaration can name another one.
+	Rollback bool
 	// Hint says what the caller can do about it, when the place the plan runs
 	// knows more than the statement does. It may be empty.
 	Hint string
@@ -82,7 +85,7 @@ func (e *OwnerTransferError) Error() string {
 	}
 	message := fmt.Sprintf("%s gives the %s to role %q, which connected role %q may not give an object to: %s",
 		strings.TrimSuffix(strings.TrimSpace(e.Statement), ";"), kind, e.Role, e.Connected, requires)
-	return message + ownerWaysOut{kind: kind, role: e.Role, holds: e.Holds, grant: grant,
+	return message + ownerWaysOut{kind: kind, role: e.Role, holds: e.Holds, rollback: e.Rollback, grant: grant,
 		other: fmt.Sprintf("one %q may give it to", e.Connected), hint: e.Hint}.String()
 }
 
@@ -105,6 +108,8 @@ type OwnerSchemaError struct {
 	// Holds reports that Role owns the object now, so the statement gives it
 	// back after the plan creates it again.
 	Holds bool
+	// Rollback is [OwnerTransferError.Rollback].
+	Rollback bool
 	// Hint says what the caller can do about it, when the place the plan runs
 	// knows more than the statement does. It may be empty.
 	Hint string
@@ -117,7 +122,7 @@ func (e *OwnerSchemaError) Error() string {
 		"the server requires it of the new owner",
 		strings.TrimSuffix(strings.TrimSpace(e.Statement), ";"), kind, e.Role, e.Schema)
 	grant := "GRANT CREATE ON SCHEMA " + quoteOwnerName(e.Schema) + " TO " + quoteOwnerName(e.Role)
-	return message + ownerWaysOut{kind: kind, role: e.Role, holds: e.Holds, grant: grant, other: "one that holds it", hint: e.Hint}.String()
+	return message + ownerWaysOut{kind: kind, role: e.Role, holds: e.Holds, rollback: e.Rollback, grant: grant, other: "one that holds it", hint: e.Hint}.String()
 }
 
 // ownerWaysOut is the tail both owner refusals share.
@@ -125,8 +130,9 @@ type ownerWaysOut struct {
 	// kind is the kind of object in lower case, and role the role the
 	// statement gives it to.
 	kind, role string
-	// holds reports that role owns the object now.
-	holds bool
+	// holds reports that role owns the object now, and rollback that the
+	// statement is a rollback's.
+	holds, rollback bool
 	// grant is the statement that lets the plan run, and other the owner a
 	// declaration may name instead.
 	grant, other string
@@ -141,11 +147,14 @@ func (w ownerWaysOut) String() string {
 	if w.holds {
 		tail = fmt.Sprintf("; %q owns the %s now, and the plan gives it back after it creates the %s again", w.role, w.kind, w.kind)
 	}
-	if isRoutineKind(strings.ToUpper(w.kind)) {
+	switch {
+	case w.rollback:
+		tail += fmt.Sprintf("; %q owned the %s before the migration, so run %s, or roll back as a role that may give the %s back", w.role, w.kind, w.grant, w.kind)
+	case isRoutineKind(strings.ToUpper(w.kind)):
 		// The schema declares no owner of a routine. The plan states one
 		// for a SECURITY DEFINER body, which runs with the owner's rights.
 		tail += fmt.Sprintf("; its body runs with the rights of that role, so run %s, or apply the plan as a role that may give the %s back", w.grant, w.kind)
-	} else {
+	default:
 		tail += fmt.Sprintf("; run %s, or declare the owner the %s should have, %s", w.grant, w.kind, w.other)
 	}
 	if w.hint != "" {
@@ -203,11 +212,16 @@ func refuseMissingOwners(ctx context.Context, conn *dbschema.DatabaseConnection,
 	if conn == nil {
 		return nil
 	}
-	dialect := conn.Info().Dialect
-	owners := plannedOwners(dialect, statements)
+	return refuseOwners(ctx, conn, plannedOwners(conn.Info().Dialect, statements))
+}
+
+// refuseOwners is [refuseMissingOwners] over the ownership statements
+// themselves.
+func refuseOwners(ctx context.Context, conn *dbschema.DatabaseConnection, owners []plannedOwner) error {
 	if len(owners) == 0 {
 		return nil
 	}
+	dialect := conn.Info().Dialect
 	writer := conn.SchemaWriter()
 	if lister, ok := writer.(serverRoleLister); ok {
 		held, err := lister.ServerRoles(ctx)
