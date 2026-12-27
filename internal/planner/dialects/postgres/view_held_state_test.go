@@ -555,10 +555,10 @@ func TestViewRebuild_TakesOffAPartThatHoldsADropBack_HappyPath(t *testing.T) {
 	asLow, asLowErr := planHeld(c, live, held, rebuildState{skuType: widenedSKU, objects: views})
 
 	c.Assert(asLowErr, qt.IsNil)
-	c.Assert(asLow[:4], qt.DeepEquals, []string{`SET ROLE "low"`, `DROP RULE "to_skus" ON "item_twins"`, `ALTER VIEW "item_twins" ALTER COLUMN "sku" DROP DEFAULT`, "RESET ROLE"})
+	c.Assert(asLow[:4], qt.DeepEquals, []string{`SET ROLE "low"`, `DROP RULE IF EXISTS "to_skus" ON "item_twins"`, `ALTER VIEW "item_twins" ALTER COLUMN "sku" DROP DEFAULT`, "RESET ROLE"})
 	c.Assert(err, qt.IsNil)
 	c.Assert(got, qt.DeepEquals, []string{
-		`DROP RULE "to_skus" ON "item_twins"`, `ALTER VIEW "item_twins" ALTER COLUMN "sku" DROP DEFAULT`,
+		`DROP RULE IF EXISTS "to_skus" ON "item_twins"`, `ALTER VIEW "item_twins" ALTER COLUMN "sku" DROP DEFAULT`,
 		`DROP VIEW IF EXISTS "item_skus"`, `DROP VIEW IF EXISTS "item_twins"`, widenSKU, createItemSkus,
 		"CREATE VIEW \"item_twins\" AS\nSELECT id, sku FROM items",
 		`ALTER VIEW "item_twins" ALTER COLUMN "sku" SET DEFAULT next_sku(NULL::item_skus)`, "CREATE RULE to_skus", "CREATE RULE to_twins",

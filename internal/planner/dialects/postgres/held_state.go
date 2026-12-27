@@ -289,7 +289,9 @@ func missingColumn(part catalog.ViewAttachment, present func(string) columnState
 // a rule on one view writes to another, whose default calls a routine that
 // takes the rows of the first. The rebuild writes the parts again; see
 // [recreatedView]. Each statement needs the rights of the view's owner, which
-// dropping the view does not: the owner of the schema may; see [asOwner].
+// dropping the view does not: the owner of the schema may; see [asOwner]. A
+// rule is dropped only where it exists: a dev database the plan is rehearsed on
+// holds what a schema describes, which a rule is no part of.
 func partsAheadOfDrops(diff *difftypes.SchemaDiff, drops []deporder.ViewLike, semantics identifier.Semantics) []ast.Node {
 	var nodes []ast.Node
 	for at, object := range drops {
@@ -302,7 +304,7 @@ func partsAheadOfDrops(diff *difftypes.SchemaDiff, drops []deporder.ViewLike, se
 			var ahead []ast.Node
 			for _, part := range held.Attached {
 				if part.Kind == catalog.ViewRule && gone(part.Reads) {
-					ahead = append(ahead, ast.NewRawSQL(fmt.Sprintf("DROP RULE %s ON %s;", quotePostgresIdentifier(part.Name), view)))
+					ahead = append(ahead, ast.NewRawSQL(fmt.Sprintf("DROP RULE IF EXISTS %s ON %s;", quotePostgresIdentifier(part.Name), view)))
 				}
 			}
 			for _, column := range held.Columns {

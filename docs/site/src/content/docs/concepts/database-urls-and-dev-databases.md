@@ -679,6 +679,27 @@ and outside a transaction PostgreSQL ignores `SET LOCAL`. Set for the session,
 it would carry into the migrations after it and into the cleanup, so it is
 refused there.
 
+`SET ROLE` is refused, because the rest of the replay would run as that role. One
+form is accepted, the one Ptah writes into a migration for a [member of an
+object's owner that does not inherit its
+rights](../../databases/postgresql/#what-a-view-rebuild-keeps):
+
+```sql
+ALTER VIEW "public"."salaries" OWNER TO "payroll";
+SET ROLE "payroll";
+GRANT SELECT ON TABLE "public"."salaries" TO "deployer";
+RESET ROLE;
+```
+
+The replay leaves out `SET ROLE` and `RESET ROLE` and runs the statements between
+them as its own role, so it never becomes another one. It checks each of those
+statements as it checks any other. An `ALTER ... OWNER TO` of the same file has to
+name the role, before the pair or after it. Everything else stays refused, on a
+server the run owns and with [SQL you trust](#sql-you-trust) too: a `SET ROLE`
+without its `RESET ROLE`, one inside another, `SET ROLE NONE`, `SET LOCAL ROLE`,
+`SET SESSION AUTHORIZATION`, and a `SET ROLE` or `RESET ROLE` with a comment in the
+statement.
+
 PostgreSQL `CREATE TEMP TABLE` and `CREATE TEMPORARY TABLE` are accepted on the
 replay's pinned physical session. Later statements and migrations can use those
 tables, including through `pg_temp`. Ptah discards that session after success,

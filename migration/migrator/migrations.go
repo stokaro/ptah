@@ -241,6 +241,23 @@ type TransactionBoundaryValidator interface {
 	TransactionBoundaries(statements []string) ([]int, error)
 }
 
+// RoleStatementValidator is a [StatementRewriter] that can also read a whole
+// migration file for the statements with which the file acts as another role
+// and takes that back, such as SET ROLE and RESET ROLE.
+//
+// It exists for the replay of a history on a disposable database. A file that
+// gives a view to its owner can need the owner's rights for a statement after
+// that, and the replay runs the whole file as one role. The statements the
+// validator names are accepted as a pair, where one of them alone is refused,
+// and [StatementRewriter.RewriteStatement] says what the run sends in their
+// place. Every other statement is validated as usual.
+type RoleStatementValidator interface {
+	StatementRewriter
+	// RoleStatements returns the indexes, in statements, of the role changes
+	// it accounts for.
+	RoleStatements(statements []string) []int
+}
+
 // StatementEvent describes one successfully executed migration statement.
 // Directives is an event-local copy; observers may modify it without affecting
 // migration execution or later events.
@@ -1693,13 +1710,16 @@ func validateMigrationStatements(
 	if validator == nil {
 		return nil
 	}
-	boundaries, err := fileTransactionBoundaries(filename, statements, validator)
+	accepted, err := fileTransactionBoundaries(filename, statements, validator)
 	if err != nil {
 		return err
 	}
+	if reader, ok := validator.(RoleStatementValidator); ok {
+		accepted = slices.Concat(accepted, reader.RoleStatements(statements))
+	}
 	for i, statement := range statements {
 		statement = strings.TrimSpace(statement)
-		if statement == "" || slices.Contains(boundaries, i) {
+		if statement == "" || slices.Contains(accepted, i) {
 			continue
 		}
 		if err := validator.ValidateStatement(statement); err != nil {
