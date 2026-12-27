@@ -1173,9 +1173,9 @@ func (r *runner) runAssert(ctx context.Context, a *Assertion) (passed bool, deta
 	case a.ResultSet != nil:
 		return r.assertResultSet(ctx, a.Query, *a.ResultSet, a.ResultLayout)
 	case a.Match != "":
-		return r.assertMatch(ctx, a.Query, a.Match, a.ResultLayout)
+		return r.assertMatch(ctx, a)
 	case a.True:
-		return r.assertTrue(ctx, a.Query, a.Message)
+		return r.assertTrue(ctx, a)
 	case a.ErrorMatches != "":
 		return r.assertErrorMatches(ctx, a.Query, a.ErrorMatches)
 	case a.ExpectAnyError:
@@ -1366,14 +1366,15 @@ func renderResultTable(columns []string, rows [][]string) string {
 }
 
 // assertMatch searches the full rendered result when a layout is selected.
-func (r *runner) assertMatch(ctx context.Context, query, pattern string, layout ResultLayout) (passed bool, detail string) {
+func (r *runner) assertMatch(ctx context.Context, a *Assertion) (passed bool, detail string) {
+	query, pattern, layout := a.Query, a.Match, a.ResultLayout
 	expression, err := regexp.Compile(pattern)
 	if err != nil {
 		return false, fmt.Sprintf("match is not a valid regular expression: %v", err)
 	}
 	var got string
 	if layout == "" {
-		got, err = r.scanFirstValue(ctx, query, false)
+		got, err = r.scanFirstValue(ctx, a)
 	} else {
 		columns, rows, queryErr := r.scanResultSet(ctx, query)
 		if queryErr != nil {
@@ -1395,8 +1396,9 @@ func (r *runner) assertMatch(ctx context.Context, query, pattern string, layout 
 // A false value is a test failure rather than an invalid case: the author asked
 // a question and the database answered no. A query that returns no row at all
 // is a different thing — nothing answered — and is reported as such.
-func (r *runner) assertTrue(ctx context.Context, query, message string) (passed bool, detail string) {
-	got, err := r.scanFirstValue(ctx, query, true)
+func (r *runner) assertTrue(ctx context.Context, a *Assertion) (passed bool, detail string) {
+	message := a.Message
+	got, err := r.scanFirstValue(ctx, a)
 	if err != nil {
 		return false, fmt.Sprintf("true query failed: %v", err)
 	}
@@ -1447,8 +1449,8 @@ func (r *runner) assertAnyError(ctx context.Context, query string) (passed bool,
 
 // scanFirstValue runs query and returns its first column of its first row,
 // formatted the way every value comparison in this package formats one.
-func (r *runner) scanFirstValue(ctx context.Context, query string, requireSingle bool) (string, error) {
-	rows, err := r.query(ctx, query)
+func (r *runner) scanFirstValue(ctx context.Context, a *Assertion) (string, error) {
+	rows, err := r.query(ctx, a.Query)
 	if err != nil {
 		return "", err
 	}
@@ -1461,7 +1463,7 @@ func (r *runner) scanFirstValue(ctx context.Context, query string, requireSingle
 	if len(columns) == 0 {
 		return "", fmt.Errorf("query returned no columns")
 	}
-	if requireSingle && len(columns) != 1 {
+	if a.True && len(columns) != 1 {
 		return "", fmt.Errorf("query returned %d columns, expected one", len(columns))
 	}
 	if !rows.Next() {
@@ -1477,7 +1479,7 @@ func (r *runner) scanFirstValue(ctx context.Context, query string, requireSingle
 	if err := rows.Scan(dests...); err != nil {
 		return "", err
 	}
-	if requireSingle && rows.Next() {
+	if a.True && rows.Next() {
 		return "", fmt.Errorf("query returned more than one row")
 	}
 	if err := rows.Err(); err != nil {
