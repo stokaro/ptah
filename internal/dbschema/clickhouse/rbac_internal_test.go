@@ -496,7 +496,7 @@ func TestReadGrantsDescribesTheConnectedDatabase(t *testing.T) {
 			c := qt.New(t)
 			reader, _ := newRBACServer(c, rbacServer{grants: test.grants}, withRoleManagement())
 
-			grants, err := reader.readGrants(t.Context(), rbacDatabase, false)
+			grants, err := reader.readGrants(t.Context(), rbacDatabase, namedGrantScope)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(grants, qt.DeepEquals, test.want)
@@ -584,7 +584,7 @@ func TestReadGrantsLeavesOutEveryRowAPlanMustNeverRevoke(t *testing.T) {
 			c := qt.New(t)
 			reader, _ := newRBACServer(c, rbacServer{grants: []grantRow{test.row}}, withRoleManagement())
 
-			grants, err := reader.readGrants(t.Context(), rbacDatabase, false)
+			grants, err := reader.readGrants(t.Context(), rbacDatabase, namedGrantScope)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(grants, qt.HasLen, 0)
@@ -641,7 +641,7 @@ func TestReadRolesPartitionsTheCatalog(t *testing.T) {
 			c := qt.New(t)
 			reader, _ := newRBACServer(c, test.server, withRoleManagement())
 
-			grants, err := reader.readGrants(t.Context(), rbacDatabase, false)
+			grants, err := reader.readGrants(t.Context(), rbacDatabase, namedGrantScope)
 			c.Assert(err, qt.IsNil)
 			described, outOfScope, err := reader.readRoles(t.Context(), grants)
 
@@ -669,7 +669,7 @@ func TestReadRolesReportsTheOnlyAttributeClickHouseHas(t *testing.T) {
 	}
 	reader, _ := newRBACServer(c, server, withRoleManagement())
 
-	grants, err := reader.readGrants(t.Context(), rbacDatabase, false)
+	grants, err := reader.readGrants(t.Context(), rbacDatabase, namedGrantScope)
 	c.Assert(err, qt.IsNil)
 	described, _, err := reader.readRoles(t.Context(), grants)
 
@@ -902,7 +902,7 @@ func TestGrantsStatementCarriesEveryRestrictionTheDescriptionDependsOn(t *testin
 			c := qt.New(t)
 			reader, sent := newRBACServer(c, mixedServer(), withRoleManagement())
 
-			_, err := reader.readGrants(t.Context(), rbacDatabase, false)
+			_, err := reader.readGrants(t.Context(), rbacDatabase, namedGrantScope)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(*sent, qt.HasLen, 1)
@@ -930,7 +930,7 @@ func TestGrantsProjectionNamesOnlyColumnsTheOldestDeclaredLineHas(t *testing.T) 
 			c := qt.New(t)
 			reader, sent := newRBACServer(c, mixedServer(), withRoleManagement())
 
-			_, err := reader.readGrants(t.Context(), rbacDatabase, false)
+			_, err := reader.readGrants(t.Context(), rbacDatabase, namedGrantScope)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(*sent, qt.HasLen, 1)

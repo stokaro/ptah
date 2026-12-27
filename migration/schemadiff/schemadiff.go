@@ -121,6 +121,15 @@ func CompareReportingUndecidedAdditionsFor(
 	return compareReportingUndecidedAdditions(ctx, desired, database, opts, caps, 0, runtime, nil)
 }
 
+// optionSemantics are the identifier rules opts names, or the ones its dialect
+// has by itself.
+func optionSemantics(opts *config.CompareOptions) identifier.Semantics {
+	if opts.IdentifierSemantics != nil {
+		return opts.IdentifierSemantics.Normalize(opts.Dialect)
+	}
+	return identifier.ForDialect(opts.Dialect)
+}
+
 // compareReportingUndecidedAdditions is [CompareReportingUndecidedAdditions]
 // with the target's capabilities, which decide what the comparison can expect
 // a read to report. Nil takes the dialect's default preset, which is all an
@@ -156,11 +165,7 @@ func compareReportingUndecidedAdditions(
 	}
 	// Before anything reads a definition: a password the server hides is not a
 	// difference.
-	names := identifier.ForDialect(opts.Dialect)
-	if opts.IdentifierSemantics != nil {
-		names = opts.IdentifierSemantics.Normalize(opts.Dialect)
-	}
-	database = chsecret.RevealIn(opts.Dialect, desired, database, names)
+	database = chsecret.RevealIn(opts.Dialect, desired, database, optionSemantics(opts))
 	if caps.Len() == 0 {
 		caps = capability.ForDialect(opts.Dialect)
 	}

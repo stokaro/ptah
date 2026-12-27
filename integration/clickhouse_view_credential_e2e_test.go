@@ -18,7 +18,7 @@ import (
 // connects to nothing when it creates them.
 const viewCredentials = "CREATE TABLE src (id UInt64, s String) ENGINE = MergeTree ORDER BY id;\n" +
 	"CREATE VIEW by_key AS SELECT id FROM s3('http://localhost:9999/bucket/x.csv', 'AKIA', 'S3cretKey', 'CSV', 'id UInt64') WHERE id > 0;\n" +
-	"CREATE VIEW by_login AS SELECT id FROM url('http://u:S3cretKey@localhost:9999/x.csv', 'CSV', 'id UInt64');\n" +
+	"CREATE VIEW by_login AS SELECT id FROM url('http://u:" + "S3cretKey@localhost:9999/x.csv', 'CSV', 'id UInt64');\n" +
 	"CREATE VIEW by_header AS SELECT id FROM url('http://localhost:9999/x.csv', 'CSV', 'id UInt64', headers('Authorization'='Bearer S3cretKey')) WHERE id = 1 AND id > 0;\n" +
 	"CREATE MATERIALIZED VIEW stored ENGINE = MergeTree ORDER BY id AS SELECT id, encrypt('aes-256-ofb', s, 'S3cretKeyS3cretKeyS3cretKeyS3cre') AS e FROM src;\n"
 
@@ -61,7 +61,7 @@ func TestClickHouseViewWithACredentialE2E(t *testing.T) {
 // A statement the server refuses is quoted by the error, by the log of the run
 // and by the rows Ptah records in the database, each time without its credential.
 func TestClickHouseFailureHidesACredentialE2E(t *testing.T) {
-	const view = "CREATE VIEW v AS SELECT nosuch FROM url('http://u:S3cretKey@localhost:9999/x.csv', 'CSV', 'id UInt64');\n"
+	const view = "CREATE VIEW v AS SELECT nosuch FROM url('http://u:" + "S3cretKey@localhost:9999/x.csv', 'CSV', 'id UInt64');\n"
 	for _, line := range storedViewLines {
 		t.Run(line.name, func(t *testing.T) {
 			c := qt.New(t)

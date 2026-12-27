@@ -114,37 +114,22 @@ func planColumnChange(request featureplan.Request, record schemaext.ChangeRecord
 	}
 	altering, retyping := commonAlters(request, record.Subject)
 	expiry := ttlOrder(request, table, change)
-	// between is what the column holds after the first step and before the
-	// second.
-	between := change.After
+	between := betweenSteps(change, expiry)
 	if retyping && change.CodecChanges() {
+		// The held codec may not fit the type to come.
 		between.Codec = ""
-	}
-	if len(expiry.after) > 0 {
-		between.TTL = change.Before.TTL
-		if expiry.clear {
-			between.TTL = ""
-		}
 	}
 	first := &chast.ModifyColumnStorage{Column: record.Subject.Name.Source, Change: chdiff.Column{Before: change.Before, After: between}}
 	last := &chast.ModifyColumnStorage{Column: first.Column, Change: chdiff.Column{Before: between, After: change.After}}
-	if first.SetsTTL() {
-		held, found := heldType(table, record.Subject.Name.Source)
-		if !found {
-			return contribution, plan, fmt.Errorf("%w: column %s has no captured type, which setting its TTL names", schemaext.ErrInvalidValue, record.Subject)
-		}
-		first.Type = held
+	if err := nameTTLType(first, table, record.Subject, heldType); err != nil {
+		return contribution, plan, err
 	}
-	if last.SetsTTL() {
-		typeOf := heldType
-		if retyping {
-			typeOf = declaredType
-		}
-		stated, found := typeOf(table, record.Subject.Name.Source)
-		if !found {
-			return contribution, plan, fmt.Errorf("%w: column %s has no captured type, which setting its TTL names", schemaext.ErrInvalidValue, record.Subject)
-		}
-		last.Type = stated
+	typeAfter := heldType
+	if retyping {
+		typeAfter = declaredType
+	}
+	if err := nameTTLType(last, table, record.Subject, typeAfter); err != nil {
+		return contribution, plan, err
 	}
 	contribution.Owner = "ptah.run/clickhouse"
 	// The step writes the column's clauses, a subject of their own: the
@@ -183,6 +168,34 @@ func planColumnChange(request featureplan.Request, record schemaext.ChangeRecord
 	}
 	plan.Strategy = "change the column's codec or TTL in place; the column keeps its values"
 	return contribution, plan, nil
+}
+
+// betweenSteps is what the column holds after the first step of its change and
+// before the second: the declared clauses, with the old TTL, or none, where the
+// new one has to wait.
+func betweenSteps(change *chdiff.Column, expiry ttlSteps) chdiff.ColumnClauses {
+	between := change.After
+	if len(expiry.after) > 0 {
+		between.TTL = change.Before.TTL
+	}
+	if len(expiry.after) > 0 && expiry.clear {
+		between.TTL = ""
+	}
+	return between
+}
+
+// nameTTLType gives operation the type typeOf returns for the column, which
+// 24.10 requires in the statement that sets a TTL.
+func nameTTLType(operation *chast.ModifyColumnStorage, table featureplan.Table, column objectidentity.ID, typeOf func(featureplan.Table, string) (string, bool)) error {
+	if !operation.SetsTTL() {
+		return nil
+	}
+	stated, found := typeOf(table, column.Name.Source)
+	if !found {
+		return fmt.Errorf("%w: column %s has no captured type, which setting its TTL names", schemaext.ErrInvalidValue, column)
+	}
+	operation.Type = stated
+	return nil
 }
 
 // ordered puts each step of before ahead of each step of after.

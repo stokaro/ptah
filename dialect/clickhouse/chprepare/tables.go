@@ -85,6 +85,16 @@ func untypedKey(declaration schemacapture.TableDeclaration) (orderBy, primaryKey
 	return orderBy, primaryKey, settings
 }
 
+// engineOnServer is a declared engine as the server stores it for a table it
+// holds: with the name of database in place of currentDatabase(). A new table
+// keeps the call, so the plan that creates it names no database.
+func engineOnServer(engine string, held schemaext.Knowledge, database string) string {
+	if held.State == schemaext.Absent {
+		return engine
+	}
+	return chsql.WithDatabase(engine, database)
+}
+
 func prepareTable(table *schemapreparation.Table, database string) error {
 	names := make([]string, 0, len(table.Desired.Fields))
 	for _, field := range table.Desired.Fields {
@@ -115,11 +125,7 @@ func prepareTable(table *schemapreparation.Table, database string) error {
 		if err != nil {
 			return err
 		}
-		// A table the server holds has the name of its database in place of the
-		// call. A new table keeps the call, so the plan names no database.
-		if table.CurrentKnowledge.State != schemaext.Absent {
-			resolved.Prepared.Engine.Value = chsql.WithDatabase(resolved.Prepared.Engine.Value, database)
-		}
+		resolved.Prepared.Engine.Value = engineOnServer(resolved.Prepared.Engine.Value, table.CurrentKnowledge, database)
 		facets, err := schemaext.NewFacets(&resolved.Prepared)
 		if err != nil {
 			return err

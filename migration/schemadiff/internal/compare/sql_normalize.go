@@ -1,7 +1,6 @@
 package compare
 
 import (
-	"regexp"
 	"strings"
 	"unicode"
 
@@ -14,38 +13,6 @@ import (
 // takes the dialect's quoting, which says where a quoted part ends: a helper
 // that reads a backslash as an escape where the dialect does not loses track
 // of the quotes, and then folds the text inside a string as if it were SQL.
-
-// replaceMatchesOutsideQuotedSQL replaces each match of pattern that starts
-// outside quoted text with what replace returns for it, and keeps a match
-// that starts inside a string or a quoted name as written.
-func replaceMatchesOutsideQuotedSQL(
-	value string,
-	pattern *regexp.Regexp,
-	quoting normalize.Quoting,
-	replace func(match string) string,
-) string {
-	matches := pattern.FindAllStringIndex(value, -1)
-	if len(matches) == 0 {
-		return value
-	}
-	var b strings.Builder
-	written, next, quoteEnd := 0, 0, -1
-	for _, match := range matches {
-		for ; next < match[0]; next++ {
-			if next > quoteEnd && (value[next] == '\'' || value[next] == '"') {
-				quoteEnd = quoting.QuotedEnd(value, next)
-			}
-		}
-		if match[0] <= quoteEnd {
-			continue
-		}
-		b.WriteString(value[written:match[0]])
-		b.WriteString(replace(value[match[0]:match[1]]))
-		written, next = match[1], match[1]
-	}
-	b.WriteString(value[written:])
-	return b.String()
-}
 
 func replaceSQLLiteralOutsideSingleQuotedSQL(value, old, replacement string, quoting normalize.Quoting) string {
 	return replaceOutsideSingleQuotedSQL(value, old, replacement, quoting, func(value string, start int) bool {

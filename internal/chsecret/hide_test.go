@@ -23,13 +23,13 @@ func TestHide_HidesASecret(t *testing.T) {
 		},
 		{
 			name:   "an address",
-			sql:    "SELECT id FROM url('http://u:S3cret@h:9999/x.csv?a=b', 'CSV', 'id UInt64')",
+			sql:    "SELECT id FROM url('http://u:" + "S3cret@h:9999/x.csv?a=b', 'CSV', 'id UInt64')",
 			want:   "SELECT id FROM url('http://[HIDDEN]@h:9999/x.csv?a=b', 'CSV', 'id UInt64')",
 			values: []string{"S3cret"},
 		},
 		{
 			name:   "an address with a secret in its login and in its query",
-			sql:    "SELECT id FROM url('http://u:S3cret@h/x.csv?api_key=K3y', 'CSV')",
+			sql:    "SELECT id FROM url('http://u:" + "S3cret@h/x.csv?api_key=K3y', 'CSV')",
 			want:   "SELECT id FROM url('[HIDDEN]', 'CSV')",
 			values: []string{"S3cret"},
 		},

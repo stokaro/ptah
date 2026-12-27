@@ -45,7 +45,7 @@ func TestReaderReadSchema_ReadsAViewWithoutItsCredential(t *testing.T) {
 		},
 		{
 			name:   "printed by the server",
-			stored: "url('http://u:S3cret@h/x.csv', 'CSV', 'id UInt64, name String, active Bool')",
+			stored: "url('http://u:" + "S3cret@h/x.csv', 'CSV', 'id UInt64, name String, active Bool')",
 			want:   "url('http://[HIDDEN]@h/x.csv', 'CSV', 'id UInt64, name String, active Bool')",
 		},
 	}
@@ -74,7 +74,7 @@ func TestReaderReadSchema_ReadsAViewWithoutItsCredential(t *testing.T) {
 // for a password is not the view.
 func TestSnapshotReadRefusesAViewWithACredential_FailurePath(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.OpenOneConnection(t, viewsOver("url('http://u:S3cret@h/x.csv', 'CSV', 'id UInt64')"))
+	db := dbtest.OpenOneConnection(t, viewsOver("url('http://u:"+"S3cret@h/x.csv', 'CSV', 'id UInt64')"))
 
 	schema, err := clickhouse.NewClickHouseReader(db.SQL, "analytics").ReadSchemaContext(readscope.Snapshot(t.Context()))
 

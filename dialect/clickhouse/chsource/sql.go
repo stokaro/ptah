@@ -214,7 +214,7 @@ func readClaim(target string, claim sqlext.Claim) (sqlext.Value, error) {
 	tokens := newSQLTokens(target, claim)
 	switch claim.Pattern {
 	case sqlSkippingIndex:
-		index, err := tokens.skippingIndex(false)
+		index, err := tokens.skippingIndex(listedIndex)
 		if err != nil {
 			return sqlext.Value{}, err
 		}
@@ -227,7 +227,7 @@ func readClaim(target string, claim sqlext.Claim) (sqlext.Value, error) {
 		return sqlext.Value{Index: &sqlext.Index{Name: index.Name, Expression: index.Expression, Facets: facets}}, nil
 	case sqlAddSkippingIndex:
 		tokens.next() // ADD
-		index, err := tokens.skippingIndex(true)
+		index, err := tokens.skippingIndex(addedIndex)
 		if err != nil {
 			return sqlext.Value{}, err
 		}
@@ -426,9 +426,20 @@ func (t *sqlTokens) projection(table string) error {
 		ptaherr.ErrUnsupportedFeature, table, name))
 }
 
+// indexClause is the clause that declares a skipping index, as a message names
+// it.
+type indexClause string
+
+const (
+	// listedIndex stands in the list of a CREATE TABLE.
+	listedIndex indexClause = "INDEX"
+	// addedIndex is an operation of an ALTER TABLE.
+	addedIndex indexClause = "ADD INDEX"
+)
+
 // skippingIndex reads `INDEX <name> <expression> TYPE <type> [GRANULARITY
-// <n>]`, the form an index has in a table's list. With adds set it reads the
-// operation of an ALTER TABLE, which also takes `IF NOT EXISTS` before the name
+// <n>]`, the form an index has in a table's list. The operation of an ALTER
+// TABLE also takes `IF NOT EXISTS` before the name
 // and `FIRST` or `AFTER <name>` at the end. Neither changes what the index is,
 // so neither reaches the result: a name the table already declares keeps its
 // first index, and Ptah compares no order of indexes.
@@ -440,13 +451,9 @@ func (t *sqlTokens) projection(table string) error {
 // so a column named type is a column: `INDEX i type TYPE minmax`. GRANULARITY is
 // optional and, when present, a positive unsigned 64-bit number; a missing one
 // is zero here, which the operation reads as ClickHouse defines it: one granule.
-func (t *sqlTokens) skippingIndex(adds bool) (*chast.AddSkippingIndex, error) {
-	clause := "INDEX"
-	if adds {
-		clause = "ADD INDEX"
-	}
+func (t *sqlTokens) skippingIndex(clause indexClause) (*chast.AddSkippingIndex, error) {
 	t.next() // INDEX
-	if err := t.ifNotExists(adds); err != nil {
+	if err := t.ifNotExists(clause); err != nil {
 		return nil, err
 	}
 	name, err := t.identifier()
@@ -486,7 +493,7 @@ func (t *sqlTokens) skippingIndex(adds bool) (*chast.AddSkippingIndex, error) {
 		}
 		operation.Granularity = parsed
 	}
-	if err := t.indexPosition(adds, name); err != nil {
+	if err := t.indexPosition(clause, name); err != nil {
 		return nil, err
 	}
 	t.skipWhitespace()
@@ -499,7 +506,7 @@ func (t *sqlTokens) skippingIndex(adds bool) (*chast.AddSkippingIndex, error) {
 // ifNotExists steps over an IF NOT EXISTS in front of an index name. The name
 // if is legal, so IF alone is a name. A table's list takes no IF NOT EXISTS: the
 // server reads IF as the name there and refuses the rest.
-func (t *sqlTokens) ifNotExists(adds bool) error {
+func (t *sqlTokens) ifNotExists(clause indexClause) error {
 	t.skipWhitespace()
 	from := t.pos
 	for _, word := range []string{"IF", "NOT", "EXISTS"} {
@@ -510,7 +517,7 @@ func (t *sqlTokens) ifNotExists(adds bool) error {
 		}
 		t.pos++
 	}
-	if !adds {
+	if clause == listedIndex {
 		return ptaherr.At(t.position(t.tokens[from]), fmt.Errorf("the column list of a table takes no IF NOT EXISTS before the name of an INDEX"))
 	}
 	return nil
@@ -519,10 +526,10 @@ func (t *sqlTokens) ifNotExists(adds bool) error {
 // indexPosition steps over the FIRST or AFTER <name> that ends an ADD INDEX. It
 // leaves the cursor where it is for an index in a table's list, which has no
 // position to state.
-func (t *sqlTokens) indexPosition(adds bool, name string) error {
+func (t *sqlTokens) indexPosition(clause indexClause, name string) error {
 	t.skipWhitespace()
 	switch {
-	case !adds:
+	case clause == listedIndex:
 	case t.keyword("FIRST"):
 		t.pos++
 	case t.keyword("AFTER"):

@@ -75,7 +75,7 @@ import (
 //
 // The second is every row in the table, users included. Distinct aliases are
 // what keep each filter naming the catalog column it means.
-func grantsQuery(marksWildcards bool) string {
+func grantsQuery(scope string) string {
 	return `
 	SELECT
 		ifNull(role_name, '') AS grantee,
@@ -84,7 +84,7 @@ func grantsQuery(marksWildcards bool) string {
 		ifNull(table, '')     AS table_name,
 		is_partial_revoke,
 		grant_option,
-		` + grantScope(marksWildcards) + ` AS scope
+		` + scope + ` AS scope
 	FROM system.grants
 	WHERE user_name IS NULL
 	  AND role_name IS NOT NULL
@@ -94,14 +94,15 @@ func grantsQuery(marksWildcards bool) string {
 `
 }
 
-// The answers of [grantScope] for what one row's table column names.
+// The answers of a grant scope for what one row's table column names.
 const (
 	scopeObject    uint8 = iota // the table, or the whole database
 	scopeWildcard               // a prefix of names
 	scopeUndecided              // either, on a server that does not say which
 )
 
-// grantScope is the expression that says what a row of system.grants names.
+// markedGrantScope and namedGrantScope are the expressions that say what a row
+// of system.grants names.
 //
 // A server that lists is_wildcard answers by itself. 24.10 takes a wildcard
 // grant and stores it, and the only surface that shows the `*` is SHOW GRANTS,
@@ -110,30 +111,29 @@ const (
 // it is a wildcard grant, or a grant on a table that does not exist, and
 // revoking it by name is wrong for the first and changes nothing anybody can
 // use for the second.
-func grantScope(marksWildcards bool) string {
-	if marksWildcards {
-		return fmt.Sprintf("if(is_wildcard, %d, %d)", scopeWildcard, scopeObject)
-	}
-	return fmt.Sprintf("if(ifNull(table, '') = '' OR (ifNull(database, ''), ifNull(table, '')) IN "+
+var (
+	markedGrantScope = fmt.Sprintf("if(is_wildcard, %d, %d)", scopeWildcard, scopeObject)
+	namedGrantScope  = fmt.Sprintf("if(ifNull(table, '') = '' OR (ifNull(database, ''), ifNull(table, '')) IN "+
 		"(SELECT database, name FROM system.tables), %d, %d)", scopeObject, scopeUndecided)
-}
+)
 
-// marksWildcardGrants reports whether system.grants tells a grant on every
-// table whose name begins with a prefix from a grant on one table. The question
+// grantScope is the expression for this server: markedGrantScope where
+// system.grants tells a grant on every table whose name begins with a prefix
+// from a grant on one table, and namedGrantScope elsewhere. The question
 // goes to system.columns rather than to the server's version for the reason
 // [Reader.declaredWorkloadRows] gives: the server lists a column there only to
 // an account that may read it.
-func (r *Reader) marksWildcardGrants(ctx context.Context) (bool, error) {
+func (r *Reader) grantScope(ctx context.Context) (string, error) {
 	var column string
 	err := r.db.QueryRowContext(ctx, `SELECT name FROM system.columns `+
 		`WHERE database = 'system' AND table = 'grants' AND name = 'is_wildcard'`).Scan(&column)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return namedGrantScope, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("clickhouse: look up how the server marks wildcard grants%s: %w", r.onServer(), err)
+		return "", fmt.Errorf("clickhouse: look up how the server marks wildcard grants%s: %w", r.onServer(), err)
 	}
-	return true, nil
+	return markedGrantScope, nil
 }
 
 // columnScopeColumn is system.grants' column-scope column, quoted because
@@ -181,11 +181,11 @@ const configuredRoleStorage = "users_xml"
 // is what keeps the two from disagreeing about scope -- there is one definition
 // of "described", and it is the grant list.
 func (r *Reader) readRBACInto(ctx context.Context, dbName string, schema *catalog.Database) error {
-	marksWildcards, err := r.marksWildcardGrants(ctx)
+	scope, err := r.grantScope(ctx)
 	if err != nil {
 		return err
 	}
-	grants, err := r.readGrants(ctx, dbName, marksWildcards)
+	grants, err := r.readGrants(ctx, dbName, scope)
 	if err != nil {
 		return err
 	}
@@ -255,8 +255,8 @@ func (r *Reader) readRoleMemberships(ctx context.Context) ([]catalog.RoleMembers
 // leaves undecided ([grantScope]) is marked with
 // catalog.Grant.UndescribedObject, so no comparison takes it away, and named in
 // a warning.
-func (r *Reader) readGrants(ctx context.Context, dbName string, marksWildcards bool) ([]catalog.Grant, error) {
-	rows, err := r.db.QueryContext(ctx, grantsQuery(marksWildcards), dbName)
+func (r *Reader) readGrants(ctx context.Context, dbName, scopeExpression string) ([]catalog.Grant, error) {
+	rows, err := r.db.QueryContext(ctx, grantsQuery(scopeExpression), dbName)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read grants%s: %w", r.onServer(), err)
 	}

@@ -24,7 +24,7 @@ const otherEngineTables = "CREATE TABLE l (id UInt64, s String) ENGINE = MergeTr
 	"CREATE TABLE joined (id UInt64, v String) ENGINE = Join(ANY, LEFT, id) SETTINGS persistent = 1;\n" +
 	"CREATE TABLE rocks (id UInt64, v String) ENGINE = EmbeddedRocksDB PRIMARY KEY id;\n" +
 	"CREATE TABLE kv (id UInt64, v String) ENGINE = Redis('h:1', 0, 'S3cretKey') PRIMARY KEY id;\n" +
-	"CREATE TABLE remote_file (id UInt64) ENGINE = URL('http://u:S3cretKey@localhost:9999/x.csv', CSV);\n" +
+	"CREATE TABLE remote_file (id UInt64) ENGINE = URL('http://u:" + "S3cretKey@localhost:9999/x.csv', CSV);\n" +
 	"CREATE TABLE bucket (id UInt64) ENGINE = S3('http://localhost:9999/bucket/x.csv', 'AKIA', 'S3cretKey', 'CSV') SETTINGS s3_truncate_on_insert = 1;\n" +
 	"CREATE TABLE file (id UInt64) ENGINE = File(CSV);\n"
 

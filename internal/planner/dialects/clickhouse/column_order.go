@@ -65,13 +65,13 @@ func (c columnChange) precedes(other columnChange) bool {
 // follow the modifications, unless a modification reads an added column.
 // Columns that read each other keep the order they have.
 func orderedColumnChanges(table *difftypes.TableDiff, enums []schemamodel.Enum) ([]ast.Node, error) {
-	additions, modifications, drops, err := columnChanges(table, enums)
+	read, err := columnChanges(table, enums)
 	if err != nil {
 		return nil, err
 	}
-	changes := slices.Concat(additions, modifications, drops)
-	if anyPrecedes(modifications, additions) && !anyPrecedes(additions, modifications) {
-		changes = slices.Concat(modifications, additions, drops)
+	changes := slices.Concat(read.additions, read.modifications, read.drops)
+	if anyPrecedes(read.modifications, read.additions) && !anyPrecedes(read.additions, read.modifications) {
+		changes = slices.Concat(read.modifications, read.additions, read.drops)
 	}
 	var nodes []ast.Node
 	for _, change := range inOrder(changes) {
@@ -105,8 +105,12 @@ func inOrder(changes []columnChange) []columnChange {
 	return ordered
 }
 
+// tableChanges are the column changes of one table, by kind.
+type tableChanges struct{ additions, modifications, drops []columnChange }
+
 // columnChanges reads the column changes of table with what each depends on.
-func columnChanges(table *difftypes.TableDiff, enums []schemamodel.Enum) (additions, modifications, drops []columnChange, err error) {
+func columnChanges(table *difftypes.TableDiff, enums []schemamodel.Enum) (tableChanges, error) {
+	var changes tableChanges
 	names := make([]string, 0, len(table.Desired.Fields)+len(table.Current.Table.Columns)+len(table.ColumnsAdded))
 	for _, fields := range [][]schemamodel.Field{table.Desired.Fields, table.ColumnsAdded} {
 		for _, field := range fields {
@@ -120,7 +124,7 @@ func columnChanges(table *difftypes.TableDiff, enums []schemamodel.Enum) (additi
 	for _, column := range table.Current.Table.Columns {
 		storage, err := chschema.Column(column.Facets)
 		if err != nil {
-			return nil, nil, nil, err
+			return tableChanges{}, err
 		}
 		expressions := []string{storage.TTL}
 		for _, value := range []*string{column.ColumnDefault, column.GeneratedExpression} {
@@ -134,32 +138,32 @@ func columnChanges(table *difftypes.TableDiff, enums []schemamodel.Enum) (additi
 		column := modelast.FromField(field, enums, platform.ClickHouse)
 		reads, err := declaredReads(column, names)
 		if err != nil {
-			return nil, nil, nil, err
+			return tableChanges{}, err
 		}
-		additions = append(additions, columnChange{name: field.Name, kind: addsColumn, reads: reads, nodes: []ast.Node{
+		changes.additions = append(changes.additions, columnChange{name: field.Name, kind: addsColumn, reads: reads, nodes: []ast.Node{
 			&ast.AlterTableNode{Name: table.TableName, Operations: []ast.AlterOperation{&ast.AddColumnOperation{Column: column}}},
 		}})
 	}
 	for _, change := range table.ColumnsModified {
 		nodes, err := modifiedColumn(table.TableName, change, enums)
 		if err != nil {
-			return nil, nil, nil, err
+			return tableChanges{}, err
 		}
 		reads, err := declaredReads(modelast.FromField(change.Desired, enums, platform.ClickHouse), names)
 		if err != nil {
-			return nil, nil, nil, err
+			return tableChanges{}, err
 		}
-		modifications = append(modifications, columnChange{
+		changes.modifications = append(changes.modifications, columnChange{
 			name: change.ColumnName, kind: modifiesColumn, retypes: len(change.Changes) > 0 && !defaultOnly(change),
 			reads: reads, held: held[change.ColumnName], nodes: nodes,
 		})
 	}
 	for _, column := range table.ColumnsRemoved {
-		drops = append(drops, columnChange{name: column.Name, kind: dropsColumn, held: held[column.Name], nodes: []ast.Node{
+		changes.drops = append(changes.drops, columnChange{name: column.Name, kind: dropsColumn, held: held[column.Name], nodes: []ast.Node{
 			&ast.AlterTableNode{Name: table.TableName, Operations: []ast.AlterOperation{&ast.DropColumnOperation{ColumnName: column.Name}}},
 		}})
 	}
-	return additions, modifications, drops, nil
+	return changes, nil
 }
 
 // declaredReads returns the columns of names that the value and the TTL of a

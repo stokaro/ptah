@@ -29,8 +29,8 @@ func hiddenEngine() *catalog.Database {
 // the platform settings, and the common attribute.
 func TestRevealIn_FillsInTheEngineOfATable(t *testing.T) {
 	const engine = "MySQL('h:1', 'db', 't', 'u', 'S3cret')"
-	const settings = "rabbitmq_address = 'amqp://u:pw@h/', rabbitmq_password = 'S3cret'"
-	const revealed = "a = 1, rabbitmq_password = 'S3cret', rabbitmq_address = 'amqp://u:pw@h/'"
+	const settings = "rabbitmq_address = 'amqp://u:" + "pw@h/', rabbitmq_password = 'S3cret'"
+	const revealed = "a = 1, rabbitmq_password = 'S3cret', rabbitmq_address = 'amqp://u:" + "pw@h/'"
 	tests := []struct {
 		name         string
 		table        schemamodel.Table

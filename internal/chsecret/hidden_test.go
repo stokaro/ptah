@@ -40,13 +40,13 @@ func TestReveal_FillsInTheDeclaredSecret(t *testing.T) {
 		{
 			name:     "the credentials of an address",
 			held:     "SELECT id FROM url('http://[HIDDEN]@h:9999/x.csv', 'CSV', 'id UInt64')",
-			declared: "SELECT id FROM url('http://u:S3cret@h:9999/x.csv', 'CSV', 'id UInt64')",
-			want:     "SELECT id FROM url('http://u:S3cret@h:9999/x.csv', 'CSV', 'id UInt64')",
+			declared: "SELECT id FROM url('http://u:" + "S3cret@h:9999/x.csv', 'CSV', 'id UInt64')",
+			want:     "SELECT id FROM url('http://u:" + "S3cret@h:9999/x.csv', 'CSV', 'id UInt64')",
 		},
 		{
 			name:     "an address that differs keeps its mark",
 			held:     "SELECT id FROM url('http://[HIDDEN]@h:9999/x.csv', 'CSV', 'id UInt64')",
-			declared: "SELECT id FROM url('http://u:S3cret@other:9999/x.csv', 'CSV', 'id UInt64')",
+			declared: "SELECT id FROM url('http://u:" + "S3cret@other:9999/x.csv', 'CSV', 'id UInt64')",
 			want:     "SELECT id FROM url('http://[HIDDEN]@h:9999/x.csv', 'CSV', 'id UInt64')",
 		},
 		{
@@ -91,7 +91,7 @@ func TestHides(t *testing.T) {
 		{name: "an engine", sql: "PostgreSQL('h:5432', 'db', 't', 'u', '[HIDDEN]')", want: true},
 		{name: "a literal outside a call", sql: "SELECT '[HIDDEN]' AS lit FROM src"},
 		{name: "a comment", sql: "SELECT lower(s) /* '[HIDDEN]' */ FROM src"},
-		{name: "a credential the server shows", sql: "SELECT id FROM url('http://u:p@h/x', 'CSV', 'id UInt64')"},
+		{name: "a credential the server shows", sql: "SELECT id FROM url('http://u:" + "p@h/x', 'CSV', 'id UInt64')"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)

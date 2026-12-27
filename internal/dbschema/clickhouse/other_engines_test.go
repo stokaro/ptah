@@ -116,7 +116,7 @@ func TestReaderReadSchema_RecordsATableItDoesNotRead(t *testing.T) {
 // A policy on a table a plan keeps undeclared is kept with it.
 func TestReaderReadSchema_KeepsThePolicyOfATableOfAnotherEngine(t *testing.T) {
 	c := qt.New(t)
-	policies := answerRowPolicyRelations([][]driver.Value{{"p", "dist", "id = 1", uint8(0), uint8(1), []string{}, []string{}}}, nil,
+	policies := answerRowPolicyRelations([][]driver.Value{{"p", "dist", "id = 1", uint8(0), uint8(1), make([]string, 0), make([]string, 0)}}, nil,
 		[][]driver.Value{{"dist", "Distributed"}}, nil)
 	tables := tablesOf(engineRow("dist", "Distributed('default', 'analytics', 'l')"))
 	db := dbtest.OpenOneConnection(t, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
