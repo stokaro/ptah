@@ -407,3 +407,59 @@ func TestCheckpointBootstrapRefusesRowCycle(t *testing.T) {
 	})
 	c.Assert(err, qt.ErrorMatches, ".*cat.*cycle.*")
 }
+
+func TestCheckpointBootstrapRefusesOmittedParent(t *testing.T) {
+	c := qt.New(t)
+	history := bootstrapHistory(c, `CREATE TABLE reg(id int PRIMARY KEY);
+ CREATE TABLE cty(id int PRIMARY KEY,r int REFERENCES reg(id));
+ INSERT INTO reg VALUES (1);
+ INSERT INTO cty VALUES (1,NULL),(2,1);
+ `)
+	_, _, err := generator.GenerateCheckpointFromShadow(t.Context(), generator.CheckpointFromShadowOptions{
+		Runtime: must.Must(builtin.New()), ShadowDatabaseURL: atlasurl.SQLiteURLFromPath(filepath.Join(t.TempDir(), "shadow.db")),
+		MigrationsDir: history, Dialect: "sqlite", DataTables: []string{"cty"},
+	})
+	c.Assert(err, qt.ErrorMatches, ".*cty.*--data-table reg.*")
+}
+
+func TestCheckpointBootstrapAllowsUnusedParent(t *testing.T) {
+	c := qt.New(t)
+	history := bootstrapHistory(c, `CREATE TABLE reg(a int, b int, PRIMARY KEY(a,b));
+ CREATE TABLE cty(id int PRIMARY KEY, a int, b int, FOREIGN KEY (a,b) REFERENCES reg(a,b));
+ CREATE TABLE empty(id int PRIMARY KEY, a int, b int, FOREIGN KEY (a,b) REFERENCES reg(a,b));
+ INSERT INTO cty VALUES (1,NULL,1),(2,1,NULL),(3,NULL,NULL);
+ `)
+	up, down := generateSQLiteCheckpoint(c, history, "cty", "empty")
+	c.Assert(up, qt.Contains, generator.BootstrapDataMarker+" empty rows=0")
+	fresh := replayBootstrap(c, up, down)
+	rows, err := dbschema.ReadTableRows(t.Context(), fresh, "", "cty", []string{"id", "a", "b"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(rows, qt.HasLen, 3)
+}
+
+func TestCheckpointBootstrapImplicitSelfReference(t *testing.T) {
+	c := qt.New(t)
+	history := bootstrapHistory(c, `CREATE TABLE cat(id int PRIMARY KEY, parent int REFERENCES cat);
+ INSERT INTO cat VALUES (3,NULL),(10,3);
+ `)
+	up, down := generateSQLiteCheckpoint(c, history, "cat")
+	c.Assert(up, qt.Contains, "VALUES (3, NULL)")
+	c.Assert(up, qt.Contains, "VALUES (10, 3)")
+	c.Assert(strings.Index(up, "VALUES (3, NULL)") < strings.Index(up, "VALUES (10, 3)"), qt.IsTrue, qt.Commentf("%s", up))
+	fresh := replayBootstrap(c, up, down)
+	rows, err := dbschema.ReadTableRows(t.Context(), fresh, "", "cat", []string{"id", "parent"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(rows, qt.HasLen, 2)
+}
+
+func TestCheckpointBootstrapImplicitCompositeSelfReference(t *testing.T) {
+	c := qt.New(t)
+	history := bootstrapHistory(c, `CREATE TABLE cat(z int, a int, pz int, pa int, PRIMARY KEY(z,a), FOREIGN KEY(pz,pa) REFERENCES cat);
+ INSERT INTO cat VALUES (7,3,NULL,NULL),(9,10,7,3);
+ `)
+	up, down := generateSQLiteCheckpoint(c, history, "cat")
+	fresh := replayBootstrap(c, up, down)
+	rows, err := dbschema.ReadTableRows(t.Context(), fresh, "", "cat", []string{"z", "a", "pz", "pa"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(rows, qt.HasLen, 2)
+}

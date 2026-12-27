@@ -658,6 +658,7 @@ func renderCheckpointShadow(
 	unread := unreadkinds.Of(shadowSchema.NotDescribed)
 	unreadkinds.Report(opts.Diagnostics, unread)
 	unreadkinds.ReportWithheldAccess(opts.Diagnostics, withheld)
+	shadowSchema = resolveCheckpointReferences(shadowSchema, shadowConn.Info().Schema)
 	// The grants name the shadow database, which is never the database the
 	// checkpoint is replayed into; without the rewrite a replay elsewhere
 	// grants on objects that do not exist there.

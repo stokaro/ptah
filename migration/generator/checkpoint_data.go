@@ -99,7 +99,7 @@ func renderBootstrapData(
 type bootstrapTable struct {
 	name, schema, table string
 	shape               bootstrapShape
-	self                []catalog.Constraint
+	self, omitted       []catalog.Constraint
 }
 
 func renderBootstrapTable(
@@ -118,6 +118,19 @@ func renderBootstrapTable(
 	columnTypes, rows, err := bootstrapColumnTypes(ctx, conn, services.Rows, tableSchema, table, rows)
 	if err != nil {
 		return "", fmt.Errorf("checkpoint generation failed: read bootstrap rows for %s: %w", name, err)
+	}
+	for _, fk := range carried.omitted {
+		needed, err := dataorder.HasReference(rows, fk)
+		if err != nil {
+			return "", fmt.Errorf("checkpoint generation failed: check bootstrap rows for %s: %w", name, err)
+		}
+		if needed {
+			parent := fk.QualifiedForeignTableName()
+			if fk.ForeignSchema == conn.Info().Schema {
+				parent = *fk.ForeignTable
+			}
+			return "", fmt.Errorf("checkpoint generation failed: bootstrap table %s needs parent rows for foreign key %s, add --data-table %s", name, fk.Name, parent)
+		}
 	}
 	sortBootstrapRows(rows, columns)
 	rows, err = dataorder.ReferencedRows(rows, carried.self)
@@ -422,6 +435,37 @@ func splitTableName(name string) (schema, table string) {
 	return "", trimmed
 }
 
+// A REFERENCES clause without a column list targets the primary key.
+// Resolve it before rendering so both the schema and the row order use
+// the declared key order. The keys in bootstrapShape are sorted by name.
+func resolveCheckpointReferences(shadow *catalog.Database, defaultSchema string) *catalog.Database {
+	type identity struct{ schema, table string }
+	primary := make(map[identity][]string)
+	for _, key := range shadow.Constraints {
+		if key.Type == "PRIMARY KEY" {
+			primary[identity{cmp.Or(key.Schema, defaultSchema), key.TableName}] = key.ColumnNamesOrDefault()
+		}
+	}
+	result := shadow
+	for i, fk := range shadow.Constraints {
+		if fk.ForeignTable == nil || len(fk.ForeignColumnsOrDefault()) != 0 {
+			continue
+		}
+		columns := primary[identity{cmp.Or(fk.ForeignSchema, defaultSchema), *fk.ForeignTable}]
+		if len(columns) == 0 || len(columns) != len(fk.ColumnNamesOrDefault()) {
+			continue
+		}
+		if result == shadow {
+			copyOfShadow := *shadow
+			copyOfShadow.Constraints = slices.Clone(shadow.Constraints)
+			result = &copyOfShadow
+		}
+		result.Constraints[i].ForeignColumns = slices.Clone(columns)
+		result.Constraints[i].ForeignColumn = &result.Constraints[i].ForeignColumns[0]
+	}
+	return result
+}
+
 // orderBootstrapTables uses the live constraints, including composite keys.
 // A dependency on the same table is a row ordering problem instead.
 func orderBootstrapTables(shadow *catalog.Database, defaultSchema string, tables []bootstrapTable) ([]bootstrapTable, error) {
@@ -445,6 +489,7 @@ func orderBootstrapTables(shadow *catalog.Database, defaultSchema string, tables
 		}
 		parent, ok := index[identity{cmp.Or(fk.ForeignSchema, defaultSchema), *fk.ForeignTable}]
 		if !ok {
+			tables[child].omitted = append(tables[child].omitted, fk)
 			continue
 		}
 		if child == parent {
