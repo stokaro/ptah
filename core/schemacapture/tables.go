@@ -105,6 +105,8 @@ type TableObservation struct {
 	// table, as catalog.Database.ColumnDependents holds them. The planner of
 	// the table's engine reads them to refuse a column change they block.
 	ColumnDependents []catalog.ColumnDependent
+	// ColumnReadersRead is catalog.Database.ColumnReadersRead.
+	ColumnReadersRead bool
 }
 
 // HasTable reports whether an observation was captured at comparison time.

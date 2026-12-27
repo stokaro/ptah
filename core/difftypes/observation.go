@@ -23,6 +23,7 @@ func TableObservationFor(current *catalog.Database, table catalog.Table, dialect
 	if current == nil {
 		return result
 	}
+	result.ColumnReadersRead = current.ColumnReadersRead
 	parent := tableidentity.Subject(table.Schema, table.Name, dialect, semantics)
 	result.Grants, result.GrantsDescribed = tableGrants(current, parent, dialect, semantics), current.NotDescribed.Describes(coverage.Grant)
 	result.OwnedObjects = current.FeatureObjects.ForParent(parent)

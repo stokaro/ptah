@@ -10,10 +10,10 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacapture"
+	"ptah.run/core/schemaext"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/internal/catalogfield"
-	"ptah.run/internal/deporder"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/triggerdef"
 )
@@ -31,11 +31,6 @@ type Target struct {
 func ComparesColumn(index catalog.Index, columns []string) bool {
 	return ReadsColumn(index.Condition, columns) ||
 		slices.ContainsFunc(index.Parts, func(part catalog.IndexPart) bool { return ReadsColumn(part.Expr, columns) })
-}
-
-// ReadsColumn reports whether expression reads one of columns.
-func ReadsColumn(expression string, columns []string) bool {
-	return expression != "" && slices.ContainsFunc(columns, func(column string) bool { return deporder.ReferencesIdentifier(expression, column) })
 }
 
 // converted are the columns of conversion diff leaves in the table.
@@ -87,12 +82,42 @@ func heldKeys(conversion difftypes.TableDiff, columns []string, target Target) [
 	return blockers
 }
 
-// readsInTrigger reports whether trigger names one of columns in its UPDATE OF
-// list or reads one in its WHEN condition. PostgreSQL records both.
-func readsInTrigger(trigger catalog.Trigger, columns []string) bool {
-	return ReadsColumn(trigger.When, columns) || slices.ContainsFunc(triggerdef.Events(trigger.Event), func(event triggerdef.Event) bool {
-		return ReadsColumn(strings.Join(event.Columns, ", "), columns)
-	})
+// recordedReaders names the policies and the triggers the server recorded as
+// readers of a converted column, on whichever table they are.
+func recordedReaders(conversion difftypes.TableDiff, columns []string, semantics identifier.Semantics) []string {
+	var readers []string
+	for _, dependent := range conversion.Current.ColumnDependents {
+		if dependent.Host == "" || !slices.ContainsFunc(dependent.Columns, func(name string) bool { return slices.Contains(columns, name) }) {
+			continue
+		}
+		host := dependent.Host
+		if own := conversion.Current.Table.QualifiedName(); semantics.QualifiedTableIdentityKey(own) == semantics.QualifiedTableIdentityKey(host) {
+			host = conversion.TableName
+		}
+		readers = append(readers, fmt.Sprintf("%s %s of table %s", dependent.Kind, tableref.Canonical("", dependent.Name), host))
+	}
+	return readers
+}
+
+// writtenReaders names the policies and the triggers whose text alone says that
+// they read a converted column, for a server that keeps no record of it, such as
+// CockroachDB, and for a schema no server described. A trigger's UPDATE OF list
+// names columns. Its WHEN condition stops the conversion on PostgreSQL and not
+// on CockroachDB, so it is left to the server.
+func writtenReaders(current schemacapture.TableObservation, objects []schemaext.Object, columns []string, on func(kind, name string) string) []string {
+	var readers []string
+	for _, object := range objects {
+		policy, ok := object.Value.(*pgpolicy.ObservedPolicy)
+		if ok && slices.ContainsFunc([]*string{policy.Using, policy.WithCheck}, func(text *string) bool { return text != nil && ReadsColumn(*text, columns) }) {
+			readers = append(readers, on("policy", object.Ref.Name.Source))
+		}
+	}
+	for _, trigger := range current.Triggers {
+		if slices.ContainsFunc(triggerdef.Events(trigger.Event), func(event triggerdef.Event) bool { return ReadsColumn(strings.Join(event.Columns, ", "), columns) }) {
+			readers = append(readers, on("trigger", trigger.Name))
+		}
+	}
+	return readers
 }
 
 // PartitionReaders names the indexes reads accepts and the CHECK constraints
@@ -117,7 +142,7 @@ func PartitionReaders(observed schemacapture.TableObservation, reads func(catalo
 // in its way: the server refuses the conversion of a column a policy, a trigger
 // or a partition key names, and builds an exclusion constraint again from a
 // text that compares the old type.
-func tableReaders(conversion difftypes.TableDiff, columns []string) ([]string, error) {
+func tableReaders(conversion difftypes.TableDiff, columns []string, semantics identifier.Semantics) ([]string, error) {
 	current := conversion.Current
 	on := func(kind, name string) string {
 		return fmt.Sprintf("%s %s of table %s", kind, tableref.Canonical("", name), conversion.TableName)
@@ -143,21 +168,14 @@ func tableReaders(conversion difftypes.TableDiff, columns []string) ([]string, e
 		return nil, err
 	}
 	for _, object := range objects {
-		switch value := object.Value.(type) {
-		case *pgpolicy.ObservedPolicy:
-			if value.Using != nil && ReadsColumn(*value.Using, columns) || value.WithCheck != nil && ReadsColumn(*value.WithCheck, columns) {
-				blockers = append(blockers, on("policy", object.Ref.Name.Source))
-			}
-		case *pgtable.ObservedExclusion:
-			if ReadsColumn(value.WhereCondition, columns) {
-				blockers = append(blockers, on("exclusion constraint", object.Ref.Name.Source))
-			}
+		if exclusion, ok := object.Value.(*pgtable.ObservedExclusion); ok && ReadsColumn(exclusion.WhereCondition, columns) {
+			blockers = append(blockers, on("exclusion constraint", object.Ref.Name.Source))
 		}
 	}
-	for _, trigger := range current.Triggers {
-		if readsInTrigger(trigger, columns) {
-			blockers = append(blockers, on("trigger", trigger.Name))
-		}
+	if current.ColumnReadersRead {
+		blockers = append(blockers, recordedReaders(conversion, columns, semantics)...)
+	} else {
+		blockers = append(blockers, writtenReaders(current, objects, columns, on)...)
 	}
 	return append(blockers, PartitionReaders(current, func(index catalog.Index) bool { return ComparesColumn(index, columns) }, columns)...), nil
 }

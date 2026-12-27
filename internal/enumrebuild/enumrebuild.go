@@ -119,7 +119,7 @@ func Blockers(diff *difftypes.SchemaDiff, enum difftypes.EnumDiff, target Target
 	blockers = slices.Concat(names.types(diff), blockers, foreignKeys(diff, enum, target.Semantics))
 	for _, conversion := range enum.Conversions {
 		if columns := converted(diff, conversion, target.Semantics); len(columns) > 0 {
-			readers, err := tableReaders(conversion, columns)
+			readers, err := tableReaders(conversion, columns, target.Semantics)
 			if err != nil {
 				return nil, err
 			}

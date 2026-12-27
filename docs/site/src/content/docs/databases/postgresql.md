@@ -1971,7 +1971,8 @@ enum, and names each object:
 
 - a domain, a composite type, a range type or a routine that names the enum, and
   a foreign key over a column of it;
-- a policy, or a trigger with `UPDATE OF` or `WHEN`, that reads a column of it;
+- a policy, also one of another table, or a trigger with `UPDATE OF` or `WHEN`,
+  that reads a column of it;
 - a partition key, an exclusion constraint with a `WHERE` clause, and a generated
   column of the enum type;
 - an index or a `CHECK` constraint of one partition alone that compares a column

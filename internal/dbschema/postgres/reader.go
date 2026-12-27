@@ -393,13 +393,17 @@ func (r *Reader) readSequencesInto(ctx context.Context, schema *catalog.Database
 
 // readPublicationsAndUnmodeled reads the publications, which belong to the
 // whole database rather than to a schema, then the objects of the kinds Ptah
-// does not model, and last what a DROP takes with a view or a routine, which
-// includes the indexes and triggers the reads before it found.
+// does not model, then what reads a column, and last what a DROP takes with a
+// view or a routine, which includes the indexes and triggers the reads before it
+// found.
 func (r *Reader) readPublicationsAndUnmodeled(ctx context.Context, schema *catalog.Database) error {
 	if err := r.readPublicationObjects(ctx, schema); err != nil {
 		return err
 	}
 	if err := r.readUnmodeledObjects(ctx, schema); err != nil {
+		return err
+	}
+	if err := r.readColumnDependents(ctx, schema); err != nil {
 		return err
 	}
 	return r.readHeldState(ctx, schema)

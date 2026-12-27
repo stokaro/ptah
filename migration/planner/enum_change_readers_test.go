@@ -43,6 +43,12 @@ func levelTrigger(event, when string) catalog.Trigger {
 	return catalog.Trigger{Name: "tr", Table: "t", Timing: "AFTER", Event: event, ForEach: "ROW", When: when, ExecuteFunction: "tf"}
 }
 
+// levelReader is an object of the table host the server recorded as a reader of
+// columns of t.
+func levelReader(kind catalog.ColumnDependentKind, host string, columns ...string) catalog.ColumnDependent {
+	return catalog.ColumnDependent{Table: "t", Kind: kind, Name: "reader", Host: host, Columns: columns}
+}
+
 // readersOf is a database whose table t has a column of the enum level, with the
 // facets, a further column and the objects given.
 type readersOf struct {
@@ -52,6 +58,10 @@ type readersOf struct {
 	triggers    []catalog.Trigger
 	indexes     []catalog.Index
 	constraints []catalog.Constraint
+	// recorded reports a server that says what reads a column, and dependents are
+	// its answer.
+	recorded   bool
+	dependents []catalog.ColumnDependent
 }
 
 // database is the database, with t1 as a partition of t where t is partitioned.
@@ -63,6 +73,7 @@ func (r readersOf) database() *catalog.Database {
 	return &catalog.Database{
 		Tables: []catalog.Table{table, partition}, Enums: []catalog.Enum{{Name: "level", Values: []string{"a", "b", "c"}}},
 		FeatureObjects: must.Must(schemaext.NewObjects(r.objects...)), Triggers: r.triggers, Indexes: r.indexes, Constraints: r.constraints,
+		ColumnDependents: r.dependents, ColumnReadersRead: r.recorded,
 	}
 }
 
@@ -80,9 +91,14 @@ func TestGenerateSchemaDiffSQL_RefusesAnEnumWhoseColumnIsRead_FailurePath(t *tes
 		declared []schemamodel.Field
 		want     string
 	}{
-		{name: "a policy", held: readersOf{objects: []schemaext.Object{levelPolicy(compares)}}, want: "policy visible of table t"},
-		{name: "a trigger on the column", held: readersOf{triggers: []catalog.Trigger{levelTrigger("INSERT OR UPDATE OF id, l", "")}}, want: "trigger tr of table t"},
-		{name: "a trigger with a condition", held: readersOf{triggers: []catalog.Trigger{levelTrigger("INSERT", "(new.l = 'a'::level)")}}, want: "trigger tr of table t"},
+		{name: "a policy the server recorded", held: readersOf{recorded: true, dependents: []catalog.ColumnDependent{levelReader(catalog.ColumnDependentPolicy, "t", "id", "l")}},
+			want: "policy reader of table t"},
+		{name: "a policy of another table", held: readersOf{recorded: true, dependents: []catalog.ColumnDependent{levelReader(catalog.ColumnDependentPolicy, "app.members", "l")}},
+			want: "policy reader of table app.members"},
+		{name: "a trigger the server recorded", held: readersOf{recorded: true, dependents: []catalog.ColumnDependent{levelReader(catalog.ColumnDependentTrigger, "t", "l")}},
+			want: "trigger reader of table t"},
+		{name: "a policy by its text alone", held: readersOf{objects: []schemaext.Object{levelPolicy(compares)}}, want: "policy visible of table t"},
+		{name: "a trigger on the column by its text alone", held: readersOf{triggers: []catalog.Trigger{levelTrigger("INSERT OR UPDATE OF id, l", "")}}, want: "trigger tr of table t"},
 		{name: "a partition key", held: readersOf{facets: []schemaext.Value{&pgtable.ObservedPartition{Type: "LIST", Parts: []pgtable.PartitionPart{{Name: "l"}}}}},
 			want: "the partition key of table t"},
 		{name: "an expression of a partition key", held: readersOf{facets: []schemaext.Value{&pgtable.ObservedPartition{Type: "RANGE", Parts: []pgtable.PartitionPart{{Expr: compares}}}}},
@@ -118,6 +134,13 @@ func TestGenerateSchemaDiffSQL_ConvertsAColumnNothingReads_HappyPath(t *testing.
 		name string
 		held readersOf
 	}{
+		{name: "a policy and a trigger that read another column", held: readersOf{recorded: true, dependents: []catalog.ColumnDependent{
+			levelReader(catalog.ColumnDependentPolicy, "t", "id"), levelReader(catalog.ColumnDependentTrigger, "t", "id"),
+		}}},
+		{name: "a policy whose text has the name and whose record has no column", held: readersOf{recorded: true, objects: []schemaext.Object{levelPolicy("(l = 'a'::level)")}}},
+		{name: "a trigger whose text has the name and whose record has no column", held: readersOf{recorded: true, triggers: []catalog.Trigger{levelTrigger("INSERT", "l(new.id)")}}},
+		{name: "a policy over a column of the name in another table", held: readersOf{objects: []schemaext.Object{levelPolicy("EXISTS (SELECT 1 FROM members m WHERE m.l = 'x')")}}},
+		{name: "a policy that calls a function of the name", held: readersOf{objects: []schemaext.Object{levelPolicy("l(id)")}}},
 		{name: "a policy", held: readersOf{objects: []schemaext.Object{levelPolicy(compares)}}},
 		{name: "a trigger", held: readersOf{triggers: []catalog.Trigger{levelTrigger("INSERT OR UPDATE OF id", "(new.id > 0)")}}},
 		{name: "a trigger on every update", held: readersOf{triggers: []catalog.Trigger{levelTrigger("UPDATE", "")}}},

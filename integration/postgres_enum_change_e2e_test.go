@@ -119,6 +119,18 @@ func TestSchemaApplyConvertsWhatUsesAnEnumThatLosesAValueE2E(t *testing.T) {
 			want:  "CREATE TABLE t (id int PRIMARY KEY, s st);",
 			query: "SELECT pg_get_userbyid(typowner) || ' ' || typacl::text FROM pg_type WHERE typname = 'st'",
 			fact:  []string{"pg_read_all_data {pg_read_all_data=U/pg_read_all_data,pg_monitor=U*/pg_read_all_data}"}},
+		{name: "a policy over a column of the name in another table, and one that calls a function of the name",
+			held: "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE TABLE m (id int, s text); CREATE FUNCTION s(int) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT true'; " +
+				"ALTER TABLE t ENABLE ROW LEVEL SECURITY; CREATE POLICY p ON t USING (EXISTS (SELECT 1 FROM m WHERE m.id = t.id AND m.s = 'x')); CREATE POLICY q ON t USING (s(id));",
+			want: "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE TABLE m (id int, s text); CREATE FUNCTION s(int) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT true'; " +
+				"ALTER TABLE t ENABLE ROW LEVEL SECURITY; CREATE POLICY p ON t USING (EXISTS (SELECT 1 FROM m WHERE m.id = t.id AND m.s = 'x')); CREATE POLICY q ON t USING (s(id));",
+			query: "SELECT polname::text FROM pg_policy ORDER BY 1", fact: []string{"p", "q"}},
+		{name: "a trigger whose condition calls a function of the name",
+			held: "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION s(int) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT true'; " +
+				"CREATE FUNCTION tf() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN new; END'; CREATE TRIGGER tr AFTER INSERT ON t FOR EACH ROW WHEN (s(new.id)) EXECUTE FUNCTION tf();",
+			want: "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION s(int) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT true'; " +
+				"CREATE FUNCTION tf() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN new; END'; CREATE TRIGGER tr AFTER INSERT ON t FOR EACH ROW WHEN (s(new.id)) EXECUTE FUNCTION tf();",
+			query: "SELECT tgname::text FROM pg_trigger WHERE NOT tgisinternal", fact: []string{"tr"}},
 		{name: "a new routine",
 			held:  "CREATE TABLE t (id int PRIMARY KEY, s st);",
 			want:  "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION f(x st) RETURNS st LANGUAGE sql AS 'SELECT x';",
@@ -160,6 +172,8 @@ func TestSchemaApplyRefusesAnEnumItCannotConvertE2E_FailurePath(t *testing.T) {
 			want: "foreign key t_s_fkey of table public.t"},
 		{name: "a policy", objects: "CREATE TABLE t (id int PRIMARY KEY, s st); ALTER TABLE t ENABLE ROW LEVEL SECURITY; CREATE POLICY seen ON t USING (s = 'a');",
 			want: "policy seen of table public.t"},
+		{name: "a policy of another table", objects: "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE TABLE m (id int); ALTER TABLE m ENABLE ROW LEVEL SECURITY; " +
+			"CREATE POLICY seen ON m USING (EXISTS (SELECT 1 FROM t WHERE t.id = m.id AND t.s = 'a'));", want: "policy seen of table public.m"},
 		{name: "a trigger on the column", objects: "CREATE TABLE t (id int PRIMARY KEY, s st); CREATE FUNCTION tf() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN new; END'; " +
 			"CREATE TRIGGER tr AFTER UPDATE OF s ON t FOR EACH ROW EXECUTE FUNCTION tf();", want: "trigger tr of table public.t"},
 		{name: "a partition key", objects: "CREATE TABLE t (id int, s st) PARTITION BY LIST (s); CREATE TABLE t1 PARTITION OF t FOR VALUES IN ('a');",
