@@ -148,9 +148,9 @@ func TestSchemaCompareOracleIndexOnASharedExpressionE2E(t *testing.T) {
 
 	compared := clirun.Run(c, clirun.Ptah, options, "schema", "compare", "--db-url", account.url, "--schema-file", writeDeclaredSchema(c, declared), "--exit-code")
 	named := clirun.Run(c, clirun.Ptah, options, "schema", "compare", "--db-url", account.url,
-		"--schema-file", writeDeclaredSchema(c, strings.Replace(declared, "(a * id)", "(total)", 1)), "--exit-code")
+		"--schema-file", writeDeclaredSchema(c, strings.Replace(declared, "i1 ON t (a * id)", "i1 ON t (total)", 1)), "--exit-code")
 	changed := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url,
-		"--schema-file", writeDeclaredSchema(c, strings.Replace(declared, "(a * id)", "(a + id)", 1)), "--dry-run")
+		"--schema-file", writeDeclaredSchema(c, strings.Replace(declared, "i1 ON t (a * id)", "i1 ON t (a + id)", 1)), "--dry-run")
 
 	c.Assert(oracleTexts(c, account.owner, "SELECT column_name FROM user_ind_columns WHERE index_name = 'I1'"), qt.DeepEquals, []string{"TOTAL"})
 	c.Assert(compared.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", compared.Stdout, compared.Stderr))
