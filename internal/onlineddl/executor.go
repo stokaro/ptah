@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -74,7 +75,7 @@ func New(cfg Config) *Executor {
 	return &Executor{
 		cfg:      cfg,
 		logger:   slog.Default(),
-		run:      runCommand,
+		run:      commandRunner(os.Stdout, os.Stderr),
 		lookPath: exec.LookPath,
 		rowCount: tableRows,
 	}
@@ -145,7 +146,7 @@ func (e *Executor) ClaimsStatement(conn *dbschema.DatabaseConnection, stmt strin
 }
 
 func (e *Executor) claimsStatement(conn Conn, stmt string, directives map[string]string) bool {
-	if _, eligible := e.eligibleTarget(conn, stmt, directives); !eligible {
+	if _, eligible, err := e.eligibleTarget(conn, stmt, directives); !eligible && err == nil {
 		return false
 	}
 	if _, configured := directives[DirectiveTool]; configured {
@@ -157,10 +158,10 @@ func (e *Executor) claimsStatement(conn Conn, stmt string, directives map[string
 // eligibleTarget answers the part of the routing decision that needs neither
 // the server nor a tool on PATH: whether this statement is one an online-DDL
 // tool could be asked to run at all.
-func (e *Executor) eligibleTarget(conn Conn, stmt string, directives map[string]string) (AlterTarget, bool) {
+func (e *Executor) eligibleTarget(conn Conn, stmt string, directives map[string]string) (AlterTarget, bool, error) {
 	directiveTool, hasDirective := directives[DirectiveTool]
 	if hasDirective && directiveTool == DirectiveNone {
-		return AlterTarget{}, false
+		return AlterTarget{}, false, nil
 	}
 
 	info := conn.Info()
@@ -169,16 +170,20 @@ func (e *Executor) eligibleTarget(conn Conn, stmt string, directives map[string]
 			e.logger.Warn("online_ddl_tool directive ignored: online-DDL tools support only the MySQL family",
 				"dialect", info.Dialect)
 		}
-		return AlterTarget{}, false
+		return AlterTarget{}, false, nil
 	}
 
-	return ParseAlterTable(stmt)
+	target, alter := alterTable(stmt)
+	if hasDirective && alter && target.Table == "" {
+		return AlterTarget{}, false, fmt.Errorf("cannot read the ALTER TABLE target and clause for %s", DirectiveTool)
+	}
+	return target, target.Table != "", nil
 }
 
 func (e *Executor) executeStatement(ctx context.Context, conn Conn, stmt string, directives map[string]string) (bool, error) {
-	target, ok := e.eligibleTarget(conn, stmt, directives)
+	target, ok, err := e.eligibleTarget(conn, stmt, directives)
 	if !ok {
-		return false, nil
+		return false, err
 	}
 
 	route, err := e.pickTool(ctx, conn, target, directives)
@@ -558,13 +563,21 @@ func mysqlOptionValue(value string) (string, error) {
 	return `"` + escaped + `"`, nil
 }
 
-// runCommand is the production CommandRunner: it streams the tool's output
-// to the migrator's stdout/stderr so progress is visible.
-func runCommand(ctx context.Context, binary string, args []string) error {
-	cmd := exec.CommandContext(ctx, binary, args...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+// WithOutput sends both tool streams to the command's human output or its
+// structured logger. A migration report owns standard output in JSON mode.
+func (e *Executor) WithOutput(out io.Writer) *Executor {
+	tmp := *e
+	tmp.run = commandRunner(out, out)
+	return &tmp
+}
+
+func commandRunner(stdout, stderr io.Writer) CommandRunner {
+	return func(ctx context.Context, binary string, args []string) error {
+		cmd := exec.CommandContext(ctx, binary, args...)
+		cmd.Stdout = stdout
+		cmd.Stderr = stderr
+		return cmd.Run()
+	}
 }
 
 // tableRows estimates a table's row count from information_schema. The

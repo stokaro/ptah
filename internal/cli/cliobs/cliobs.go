@@ -485,3 +485,12 @@ func (w *lineLogWriter) logLine(line string) {
 	}
 	w.logger.Info(w.msg, "output", line)
 }
+
+// LogWriter reserves stdout for a command's document. A command without a
+// document can stream JSON log records there instead.
+func LogWriter(stdout, stderr io.Writer, format string, document bool) io.Writer {
+	if format == logFormatJSON && !document {
+		return stdout
+	}
+	return stderr
+}

@@ -629,7 +629,8 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 	conn.SchemaWriter().SetDryRun(opts.dryRun)
 
 	mig, err := newDownMigrator(downMigratorSpec{
-		conn: conn, migrationsFS: migrationsFS, emit: emit, projectCfg: projectCfg, opts: opts, resolved: resolvedOpts,
+		toolOutput: cliobs.NewOutputWriter(humanOutput(cmd, opts), runtime, "online DDL output"),
+		conn:       conn, migrationsFS: migrationsFS, emit: emit, projectCfg: projectCfg, opts: opts, resolved: resolvedOpts,
 		settings: settings, runtime: runtime, dirFormat: dirFormat, revisionFormat: revisionFormat,
 		migrationsSchema: migrationsSchema, migrationsTable: migrationsTable,
 	})
@@ -843,6 +844,7 @@ func rollbackPrompts(opts *options) bool {
 
 // downMigratorSpec is what the rollback's migrator is built from.
 type downMigratorSpec struct {
+	toolOutput       io.Writer
 	conn             *dbschema.DatabaseConnection
 	migrationsFS     fs.FS
 	emit             cliobs.Emitter
@@ -860,7 +862,7 @@ type downMigratorSpec struct {
 // newDownMigrator builds the migrator that reads the history and rolls it
 // back, under the lock name and timeout the run resolved.
 func newDownMigrator(spec downMigratorSpec) (*migrator.Migrator, error) {
-	interceptor := downOnlineDDLInterceptor(spec.emit, spec.projectCfg, spec.opts.dryRun)
+	interceptor := downOnlineDDLInterceptor(spec.emit, spec.projectCfg, spec.opts.dryRun).WithOutput(spec.toolOutput)
 	mig, err := migrator.NewFSMigrator(
 		spec.conn,
 		spec.migrationsFS,
@@ -1455,16 +1457,12 @@ func verifyRollbackOnShadow(
 }
 
 func startObservability(cmd *cobra.Command, opts *options) (*cliobs.Runtime, error) {
-	logWriter := cmd.ErrOrStderr()
-	if opts.logFormat == "json" {
-		logWriter = cmd.OutOrStdout()
-	}
 	runtime, err := cliobs.Start(context.WithoutCancel(cmd.Context()), cliobs.Options{
 		Command:     "migrations.down",
 		LogFormat:   opts.logFormat,
 		LogLevel:    opts.logLevel,
 		MetricsAddr: opts.metricsAddr,
-		LogWriter:   logWriter,
+		LogWriter:   cliobs.LogWriter(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts.logFormat, opts.jsonOutput),
 	})
 	if err != nil {
 		return nil, err

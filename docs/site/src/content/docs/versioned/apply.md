@@ -1146,7 +1146,8 @@ and pipelines share a directory:
   session-local effect cannot be classified safely.
   A `none` body cannot contain top-level transaction-control statements such as
   `BEGIN`, `COMMIT`, `ROLLBACK`, savepoint commands, MySQL or MariaDB
-  `SET autocommit`, or SQL Server `SET IMPLICIT_TRANSACTIONS`. Ptah validates
+  `SET autocommit`, or SQL Server `SET IMPLICIT_TRANSACTIONS`. The check reads
+  executable comments and recognizes `autocommit` in backticks. Ptah validates
   the complete body and pins its physical session before changing revision
   metadata, so either failure leaves a new version absent and preserves an
   existing dirty row unchanged.

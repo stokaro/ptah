@@ -113,7 +113,7 @@ func splitSQLStatementsPreservingCommentsForDialect(sql, dialect string) []strin
 // is called again before the migration's own first statement, so it must
 // answer from the directives alone.
 //
-// ExecuteStatement receives one statement (comments stripped) together with
+// ExecuteStatement receives one statement with its inline comments, along with
 // the file-level directives of the migration it came from (see
 // migrationfile.ParseDirectives). It returns handled=true when it fully executed the
 // statement itself; on handled=false the migrator executes the statement

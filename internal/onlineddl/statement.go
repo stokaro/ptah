@@ -2,6 +2,9 @@ package onlineddl
 
 import (
 	"strings"
+
+	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/lexer"
 )
 
 // AlterTarget is the parsed target of an ALTER TABLE statement.
@@ -16,107 +19,71 @@ type AlterTarget struct {
 	Clause string
 }
 
-// ParseAlterTable splits an ALTER TABLE statement (comments already
-// stripped) into its target table and alter clause. ok is false for any
-// other statement, and for a bare ALTER TABLE with no clause. The optional
-// MariaDB IF EXISTS modifier and backtick-quoted or schema-qualified table
-// references are handled.
+// ParseAlterTable reads the target of an ALTER TABLE and keeps the original
+// text of its clause, including executable comments.
 func ParseAlterTable(stmt string) (AlterTarget, bool) {
-	rest, ok := eatKeyword(strings.TrimSpace(stmt), "ALTER")
-	if !ok {
-		return AlterTarget{}, false
-	}
-	// MariaDB accepts ALTER [ONLINE] [IGNORE] TABLE ...; skip those modifiers.
-	if after, ok := eatKeyword(rest, "ONLINE"); ok {
-		rest = after
-	}
-	if after, ok := eatKeyword(rest, "IGNORE"); ok {
-		rest = after
-	}
-	rest, ok = eatKeyword(rest, "TABLE")
-	if !ok {
-		return AlterTarget{}, false
-	}
-	if afterIf, ok := eatKeyword(rest, "IF"); ok {
-		if afterExists, ok := eatKeyword(afterIf, "EXISTS"); ok {
-			rest = afterExists
+	target, _ := alterTable(stmt)
+	return target, target.Table != ""
+}
+
+// alterTable reports whether the statement starts with ALTER TABLE even if
+// its target is unreadable. A tool directive must refuse that case.
+func alterTable(stmt string) (AlterTarget, bool) {
+	lex := lexer.NewLexerWithOptions(stmt, dialectlexer.Options("mariadb"))
+	next := func() lexer.Token {
+		for {
+			tok := lex.NextToken()
+			if tok.Type != lexer.TokenComment && tok.Type != lexer.TokenWhitespace {
+				return tok
+			}
 		}
 	}
-
-	name, rest, ok := eatIdentifier(rest)
-	if !ok {
+	word := next()
+	if !word.MatchIdentifierValue("ALTER") {
 		return AlterTarget{}, false
 	}
-	target := AlterTarget{Table: name}
-
-	rest = strings.TrimLeft(rest, " \t\r\n")
-	if strings.HasPrefix(rest, ".") {
-		second, afterSecond, ok := eatIdentifier(strings.TrimLeft(rest[1:], " \t\r\n"))
-		if !ok {
-			return AlterTarget{}, false
+	word = next()
+	for _, modifier := range []string{"ONLINE", "IGNORE"} {
+		if word.MatchIdentifierValue(modifier) {
+			word = next()
 		}
-		target.Schema, target.Table = name, second
-		rest = afterSecond
 	}
-
-	target.Clause = strings.TrimSpace(rest)
-	if target.Clause == "" {
+	if !word.MatchIdentifierValue("TABLE") {
 		return AlterTarget{}, false
 	}
+	word = next()
+	if word.MatchIdentifierValue("IF") {
+		word = next()
+		if !word.MatchIdentifierValue("EXISTS") {
+			return AlterTarget{}, true
+		}
+		word = next()
+	}
+	target := AlterTarget{Table: tableIdentifier(word)}
+	if target.Table == "" {
+		return AlterTarget{}, true
+	}
+	word = next()
+	if word.Value == "." {
+		target.Schema, target.Table = target.Table, tableIdentifier(next())
+		word = next()
+	}
+	if target.Table == "" || word.Type == lexer.TokenEOF || word.Type == lexer.TokenSemicolon || word.Value == "." {
+		return AlterTarget{}, true
+	}
+	target.Clause = strings.TrimSpace(stmt[word.Start:])
 	return target, true
 }
 
-// eatKeyword consumes a case-insensitive keyword followed by whitespace and
-// returns the remainder with leading whitespace trimmed.
-func eatKeyword(s, keyword string) (string, bool) {
-	if len(s) <= len(keyword) || !strings.EqualFold(s[:len(keyword)], keyword) {
-		return s, false
+func tableIdentifier(tok lexer.Token) string {
+	if tok.Type != lexer.TokenIdentifier || tok.Value == "" {
+		return ""
 	}
-	rest := s[len(keyword):]
-	if !isSpaceByte(rest[0]) {
-		return s, false
+	if tok.Value[0] != '`' {
+		return tok.Value
 	}
-	return strings.TrimLeft(rest, " \t\r\n"), true
-}
-
-// eatIdentifier consumes one identifier, backtick-quoted (doubled backticks
-// stay inside, quotes stripped) or bare, and returns it plus the remainder.
-func eatIdentifier(s string) (name, rest string, ok bool) {
-	if s == "" {
-		return "", s, false
+	if len(tok.Value) < 3 || !strings.HasSuffix(tok.Value, "`") {
+		return ""
 	}
-	if s[0] == '`' {
-		var b strings.Builder
-		i := 1
-		for i < len(s) {
-			if s[i] != '`' {
-				b.WriteByte(s[i])
-				i++
-				continue
-			}
-			if i+1 < len(s) && s[i+1] == '`' {
-				b.WriteByte('`')
-				i += 2
-				continue
-			}
-			if b.Len() == 0 {
-				return "", s, false // empty identifier ``
-			}
-			return b.String(), s[i+1:], true
-		}
-		return "", s, false // unterminated quote
-	}
-
-	i := 0
-	for i < len(s) && !isSpaceByte(s[i]) && s[i] != '.' && s[i] != '(' && s[i] != ',' && s[i] != ';' {
-		i++
-	}
-	if i == 0 {
-		return "", s, false
-	}
-	return s[:i], s[i:], true
-}
-
-func isSpaceByte(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
+	return strings.ReplaceAll(tok.Value[1:len(tok.Value)-1], "``", "`")
 }
