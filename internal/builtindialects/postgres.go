@@ -207,7 +207,8 @@ func postgres() descriptor.Dialect {
 			// Table 4.2 of the PostgreSQL manual: pg_get_constraintdef prints
 			// n > 0 OR n IS NULL AND n <> 5 as
 			// ((n > 0) OR ((n IS NULL) AND (n <> 5))), measured on 18.
-			OperatorPrecedence: "postgres-operators",
+			OperatorPrecedence:   "postgres-operators",
+			AggregateNamesColumn: true,
 
 			DeclaredSchemas:    true,
 			TimePrecision:      descriptor.TimePrecision{Compared: true, Default: 6},

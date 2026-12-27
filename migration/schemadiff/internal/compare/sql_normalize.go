@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 
+	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/lexer"
 	"ptah.run/internal/normalize"
 )
 
@@ -73,6 +75,51 @@ func replaceOutsideSingleQuotedSQL(
 		b.WriteByte(value[i])
 	}
 	return b.String()
+}
+
+// commentsAsLiterals is body with each comment, as dialect's lexer reads one,
+// written as a string. The folds after it copy a string as it is, so a quote in
+// a comment does not pair with one in the code, and the code on the line after
+// a comment is not read as a part of it. The text of a comment is folded here
+// to lower case and single spaces, since no server runs it.
+func commentsAsLiterals(body, dialect string) string {
+	if !strings.Contains(body, "--") && !strings.Contains(body, "/*") && !strings.Contains(body, "#") {
+		return body
+	}
+	quoting := normalize.QuotingOf(dialect)
+	var edits []bodyEdit
+	l := lexer.NewLexerWithOptions(body, dialectlexer.Options(dialect))
+	for token := l.NextToken(); token.Type != lexer.TokenEOF; token = l.NextToken() {
+		if token.Type != lexer.TokenComment {
+			continue
+		}
+		text := strings.Join(strings.Fields(strings.ToLower(body[token.Start:token.End])), " ")
+		if quoting.BackslashEscapes {
+			text = strings.ReplaceAll(text, `\`, `\\`)
+		}
+		edits = append(edits, bodyEdit{start: token.Start, end: token.End, text: " '" + strings.ReplaceAll(text, "'", "''") + "' "})
+	}
+	return applyEdits(body, edits)
+}
+
+// withoutComments is body, the query of a view, without its comments, where
+// dialect's server stores a view without them
+// ([descriptor.Comparison.ViewCommentsDropped]). A comment that holds code
+// or a hint, /*! ... */, /*M! ... */ and /*+ ... */, stays.
+func withoutComments(body, dialect string) string {
+	if !comparisonOf(dialect).ViewCommentsDropped {
+		return body
+	}
+	var edits []bodyEdit
+	l := lexer.NewLexerWithOptions(body, dialectlexer.Options(dialect))
+	for token := l.NextToken(); token.Type != lexer.TokenEOF; token = l.NextToken() {
+		text := body[token.Start:token.End]
+		if token.Type != lexer.TokenComment || strings.HasPrefix(text, "/*!") || strings.HasPrefix(text, "/*M!") || strings.HasPrefix(text, "/*+") {
+			continue
+		}
+		edits = append(edits, bodyEdit{start: token.Start, end: token.End, text: " "})
+	}
+	return applyEdits(body, edits)
 }
 
 func normalizeSQLCaseAndIdentifierQuotes(value string, quoting normalize.Quoting) string {

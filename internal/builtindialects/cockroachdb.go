@@ -211,7 +211,8 @@ func cockroachDB() descriptor.Dialect {
 			// A condition is stored in PostgreSQL's groups, with BETWEEN, IN
 			// and LIKE as written and <> as !=, measured on v25.4.21 and
 			// v26.4.2.
-			OperatorPrecedence: "postgres-operators",
+			OperatorPrecedence:   "postgres-operators",
+			AggregateNamesColumn: true,
 
 			DeclaredSchemas:    true,
 			TimePrecision:      descriptor.TimePrecision{Compared: true, Default: 6},

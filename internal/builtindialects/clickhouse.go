@@ -315,7 +315,8 @@ func clickHouse() descriptor.Dialect {
 			// ClickHouse stores a default with every operation it groups in
 			// parentheses, 1 + 2 * 3 as 1 + (2 * 3), so a default is compared
 			// as the operations internal/precedence reads.
-			OperatorPrecedence: "clickhouse-operators",
+			OperatorPrecedence:  "clickhouse-operators",
+			ViewCommentsDropped: true,
 			// A column computed from an expression is MATERIALIZED unless the
 			// declaration names ALIAS or EPHEMERAL, and the renderer writes a
 			// portable STORED as MATERIALIZED and VIRTUAL as ALIAS.
