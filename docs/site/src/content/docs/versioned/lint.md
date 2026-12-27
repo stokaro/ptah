@@ -17,13 +17,9 @@ owns:
   - cli-ptah-migrations-lint
 ---
 
-Some SQL is legal and still wrong to run against a database people depend on.
-Ptah reports those statements before they run. You define which findings block
-a release and carry that policy into the apply-time destructive gate.
-
-Prerequisites: a migration directory (see
-[Generate migrations](../generate/)). Whether that directory is the one you
-reviewed is a separate question, answered by
+[Generate a migration directory](../generate/) and define which SQL
+findings block a release. The destructive gate enforces your policy at
+apply time. To check that the files match what you reviewed, see
 [Integrity and safety](../integrity-and-safety/).
 
 `ptah migrations lint` reports dropped tables and columns, lock-heavy DDL, and
@@ -51,14 +47,10 @@ meaning, dialects, surface, and origin.
 
 ## Which server the run plans against
 
-Whether a DDL statement is safe against a live database is decided by the
-server version at least as often as by the statement. `ADD COLUMN` with a
-non-volatile default rewrites the table on PostgreSQL 10 and edits the catalog
-on 11. `DROP COLUMN` copies the table on MySQL 8.0.28 and is `INSTANT` on
-8.0.29. A rule that fires on every version is noise on the new ones; one that
-stays quiet is wrong on the old ones.
-
-`--server-version` names that server:
+The server version affects DDL costs. `ADD COLUMN` with a non-volatile
+default rewrites the table on PostgreSQL 10 and edits the catalog on 11.
+`DROP COLUMN` copies the table on MySQL 8.0.28 and is `INSTANT` on
+8.0.29. Use `--server-version` to select the applicable rules.
 
 ```bash
 ptah migrations lint --dir ./migrations --dialect postgres --server-version 17

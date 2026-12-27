@@ -50,9 +50,8 @@ oci://registry.example/team/repository:tag
 oci://registry.example/team/repository@sha256:<64-lowercase-hex-characters>
 ```
 
-An unqualified reference resolves to `:latest`. Tags are movable pointers. A
-manifest digest is immutable and is the appropriate pin for a reproducible
-deployment:
+A reference without a tag or digest resolves to `:latest`. Tags can
+move. Pin the manifest digest for reproducible deployments.
 
 ```text
 oci://ghcr.io/acme/app-migrations:stable
@@ -99,16 +98,14 @@ ptah oci login ghcr.io
 ptah oci logout ghcr.io
 ```
 
-The credential is checked against the registry before anything is written, so a
-typo fails there rather than at the next push. The password is never taken from
-the command line — it is read from the terminal, or from standard input when
-one is piped in. A platform credential helper is used where one exists;
-otherwise the credential goes to a Docker-format file under `~/.ptah`, and the
-command says which of the two happened.
+Enter the password at the prompt or pipe it through standard input.
+The command accepts no password argument. Ptah checks the credential
+against the registry before saving it. It reports whether it used a
+platform credential helper or, if none exists, a Docker-format file
+under `~/.ptah`.
 
-`ptah oci logout` removes what Ptah stored and nothing else. A credential
-`docker login` placed is left alone, because taking it away would log you out
-of something you did not ask about.
+`ptah oci logout` removes only credentials that Ptah stored. Credentials
+from `docker login` stay in place.
 
 HTTPS is the default. `--plain-http` disables transport encryption and is only
 for an explicitly trusted local registry used for development or tests. Do not
