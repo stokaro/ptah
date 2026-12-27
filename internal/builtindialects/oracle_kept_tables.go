@@ -20,7 +20,8 @@ package builtindialects
 //     ALL_MVIEW_LOGS.
 //   - a materialized view keeps its rows in its CONTAINER_NAME, and that table
 //     goes with the view. A table a view was made of with ON PREBUILT TABLE is
-//     the user's: DROP MATERIALIZED VIEW leaves it in place.
+//     the user's: DROP MATERIALIZED VIEW leaves it in place. A view created
+//     FOR UPDATE has a second table, USLOG$_<view>, its UPDATE_LOG.
 //   - a vector index keeps its data in tables named after it,
 //     VECTOR$<index>$<number>..., which no column of the catalog marks.
 const OracleKeptTable = `(NVL(t.nested, 'NO') = 'YES'
@@ -28,7 +29,7 @@ const OracleKeptTable = `(NVL(t.nested, 'NO') = 'YES'
    OR NVL(t.iot_type, 'IOT') <> 'IOT'
    OR EXISTS (
         SELECT 1 FROM all_mviews m
-        WHERE m.owner = t.owner AND m.container_name = t.table_name AND m.build_mode <> 'PREBUILT')
+        WHERE m.owner = t.owner AND (m.container_name = t.table_name AND m.build_mode <> 'PREBUILT' OR m.update_log = t.table_name))
    OR EXISTS (
         SELECT 1 FROM all_mview_logs l
         WHERE l.log_owner = t.owner AND l.log_table = t.table_name)
