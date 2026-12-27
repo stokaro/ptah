@@ -71,15 +71,15 @@ type ObservedPartition Partitioning
 func (*DesiredPartition) Kind() schemaext.Kind { return PartitionKind }
 
 // Expressions returns the partition key expression or its quoted columns.
-func (p *DesiredPartition) Expressions() []string {
-	if p == nil {
+func (v *DesiredPartition) Expressions() []string {
+	if v == nil {
 		return nil
 	}
-	if p.Expr != "" {
-		return []string{p.Expr}
+	if v.Expr != "" {
+		return []string{v.Expr}
 	}
-	expressions := make([]string, 0, len(p.Columns))
-	for _, name := range p.Columns {
+	expressions := make([]string, 0, len(v.Columns))
+	for _, name := range v.Columns {
 		expressions = append(expressions, sqlident.Quote(platform.MySQL, name))
 	}
 	return expressions

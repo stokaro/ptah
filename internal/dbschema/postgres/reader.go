@@ -262,25 +262,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	}
 	schema.Schemas = schemas
 
-	// Read tables
-	if err := r.refuseUserHiddenColumns(ctx); err != nil {
-		return nil, err
-	}
-	tables, err := r.readTables(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read tables: %w", err)
-	}
-	schema.Tables = tables
-	if err := r.readTableParents(ctx, schema); err != nil {
-		return nil, err
-	}
-	if err := r.readPartitions(ctx, schema); err != nil {
-		return nil, err
-	}
-	if err := r.persistenceCoverage(schema); err != nil {
-		return nil, err
-	}
-	if err := r.rowTTLCoverage(schema); err != nil {
+	if err := r.readTablesInto(ctx, schema); err != nil {
 		return nil, err
 	}
 
@@ -351,6 +333,29 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	r.enhanceTablesWithIndexes(schema.Tables, schema.Indexes)
 
 	return schema, nil
+}
+
+// readTablesInto checks that the table columns can be represented, then reads
+// the tables with their inheritance, partitions and property coverage.
+func (r *Reader) readTablesInto(ctx context.Context, schema *catalog.Database) error {
+	if err := r.refuseUserHiddenColumns(ctx); err != nil {
+		return err
+	}
+	tables, err := r.readTables(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to read tables: %w", err)
+	}
+	schema.Tables = tables
+	if err := r.readTableParents(ctx, schema); err != nil {
+		return err
+	}
+	if err := r.readPartitions(ctx, schema); err != nil {
+		return err
+	}
+	if err := r.persistenceCoverage(schema); err != nil {
+		return err
+	}
+	return r.rowTTLCoverage(schema)
 }
 
 // spellTypesOutsideTheRead gives a column its type with the schema where the

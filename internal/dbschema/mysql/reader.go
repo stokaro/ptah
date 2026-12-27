@@ -522,14 +522,14 @@ func (r *Reader) readDatabase(
 	}
 
 	// Read tables
-	tables, columns, storageNotes, err := r.readTables(ctx, dbName, current, account)
+	tableCatalog, err := r.readTables(ctx, dbName, current, account)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read tables: %w", err)
 	}
-	if err := refuseSystemVersionedTables(ctx, account.dialect(), dbName, current, tables); err != nil {
+	if err := refuseSystemVersionedTables(ctx, account.dialect(), dbName, current, tableCatalog.tables); err != nil {
 		return nil, err
 	}
-	schema.Tables = localColumnDefaults(tables, account.dialect(), current)
+	schema.Tables = localColumnDefaults(tableCatalog.tables, account.dialect(), current)
 
 	// Read enums (MySQL stores them as column types)
 	enums, err := r.readEnums(ctx, dbName)
@@ -560,7 +560,7 @@ func (r *Reader) readDatabase(
 	}
 	schema.Constraints = constraints
 
-	views, err := r.readViews(ctx, dbName, account.dialect(), columns)
+	views, err := r.readViews(ctx, dbName, account.dialect(), tableCatalog.columns)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read views: %w", err)
 	}
@@ -609,7 +609,7 @@ func (r *Reader) readDatabase(
 		return nil, err
 	}
 	schema.UnmodeledObjects = append(schema.UnmodeledObjects, partitioned...)
-	schema.UnmodeledObjects = append(schema.UnmodeledObjects, storageNotes...)
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, tableCatalog.storageNotes...)
 
 	// Reconcile per-column flags after all catalog metadata is loaded.
 	// information_schema.STATISTICS carries primary-key membership even when
@@ -648,16 +648,22 @@ func carryPrimaryKeyMethod(schema *catalog.Database) {
 	}
 }
 
+type tableRead struct {
+	tables       []catalog.Table
+	columns      map[string][]catalog.Column
+	storageNotes []catalog.UnmodeledObject
+}
+
 // readTables reads all tables and their columns using bulk information_schema
 // queries.
 func (r *Reader) readTables(
 	ctx context.Context,
 	dbName, current string,
 	account sessionAccount,
-) ([]catalog.Table, map[string][]catalog.Column, []catalog.UnmodeledObject, error) {
+) (tableRead, error) {
 	columnsByTable, err := r.readColumnsByTable(ctx, dbName, current, account)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("failed to read columns: %w", err)
+		return tableRead{}, fmt.Errorf("failed to read columns: %w", err)
 	}
 
 	query := `
@@ -672,31 +678,30 @@ func (r *Reader) readTables(
 
 	rows, err := r.db.QueryContext(ctx, query, mysqlname.BindList(dbName, 1)...)
 	if err != nil {
-		return nil, nil, nil, err
+		return tableRead{}, err
 	}
 	defer rows.Close()
 
-	var tables []catalog.Table
-	var notes []catalog.UnmodeledObject
+	result := tableRead{columns: columnsByTable}
 	for rows.Next() {
 		var table catalog.Table
 		var engine, options string
 		if err := rows.Scan(&table.Name, &table.Type, &table.Comment, &table.Collate, &table.RowFormat, &engine, &options); err != nil {
-			return nil, nil, nil, err
+			return tableRead{}, err
 		}
 		table.Charset = charsetOfCollation(table.Collate)
 		if table.Facets, err = mysqlschema.WithObservedStorage(table.Facets, table.Charset, engine); err != nil {
-			return nil, nil, nil, fmt.Errorf("table %s: %w", table.Name, err)
+			return tableRead{}, fmt.Errorf("table %s: %w", table.Name, err)
 		}
-		notes = append(notes, noteTableStorage(&table, options)...)
+		result.storageNotes = append(result.storageNotes, noteTableStorage(&table, options)...)
 		table.Columns = inheritTableCollation(columnsByTable[table.Name], table.Collate)
-		tables = append(tables, table)
+		result.tables = append(result.tables, table)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, nil, err
+		return tableRead{}, err
 	}
 
-	return tables, columnsByTable, notes, nil
+	return result, nil
 }
 
 // inheritTableCollation leaves a column's Collate empty where it is the

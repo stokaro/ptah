@@ -2091,8 +2091,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	return nodes, nil
 }
 
-// refuseUnplannedChanges refuses a diff holding a change this planner writes
-// no statement for, before anything is planned.
+// refuseUnplannedChanges validates the diff before any statements are planned.
 func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
 	if err := schemaprecondition.RefuseDatabaseChanges(DialectName, diff); err != nil {
 		return err
@@ -2114,7 +2113,26 @@ func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
 	if err := schemaprecondition.RefuseConstraintDisables(p.targetDialect(), p.capabilities(), diff); err != nil {
 		return err
 	}
-	return schemaprecondition.RefuseRoleMemberships(p.targetDialect(), p.capabilities(), diff)
+	if err := schemaprecondition.RefuseRoleMemberships(p.targetDialect(), p.capabilities(), diff); err != nil {
+		return err
+	}
+	// The identity check alone. Nothing is resolved: an addition carries its
+	// own declaration (stokaro/ptah#2315).
+	if err := indexscope.ValidateDiffWithSemantics(
+		p.targetDialect(),
+		diff.EffectiveIdentifierSemantics(p.targetDialect()),
+		diff,
+	); err != nil {
+		return err
+	}
+	// Row-level security belongs to its feature owner on this family, which
+	// plans it through the runtime. A shared row-security entry reaches this
+	// planner only in a diff built by hand, and planning nothing for it
+	// would report an access-control change applied.
+	if err := schemaprecondition.RefuseSharedRowSecurity(p.targetDialect(), diff); err != nil {
+		return err
+	}
+	return refuseUsedTypeRebuilds(diff)
 }
 
 func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.Runtime, diff *difftypes.SchemaDiff, windows *featurehost.Windows) ([]ast.Node, error) {
@@ -2128,26 +2146,6 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// resolvers below and the statements that accompany what they resolve cannot
 	// disagree about which table a reference belongs to.
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
-	// The identity check alone. Nothing is resolved: an addition carries its
-	// own declaration (stokaro/ptah#2315).
-	if err := indexscope.ValidateDiffWithSemantics(
-		p.targetDialect(),
-		diff.EffectiveIdentifierSemantics(p.targetDialect()),
-		diff,
-	); err != nil {
-		return nil, err
-	}
-	// Row-level security belongs to its feature owner on this family, which
-	// plans it through the runtime. A shared row-security entry reaches this
-	// planner only in a diff built by hand, and planning nothing for it
-	// would report an access-control change applied.
-	if err := schemaprecondition.RefuseSharedRowSecurity(p.targetDialect(), diff); err != nil {
-		return nil, err
-	}
-
-	if err := refuseUsedTypeRebuilds(diff); err != nil {
-		return nil, err
-	}
 
 	// The columns of an enum that is created again change their type as any
 	// other column does, so every step below sees them; see

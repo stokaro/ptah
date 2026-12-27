@@ -181,36 +181,7 @@ func NormalizeTypeReference(reference string) string {
 // cycle keep caller order and precede the nodes that depend on the cycle.
 func StableTopologicalSort(nodes []string, dependencies map[string][]string) []string {
 	index := indexNodes(nodes)
-	inDegree := make(map[string]int, len(index))
-	dependents := make(map[string][]string, len(index))
-
-	for node := range index {
-		inDegree[node] = 0
-	}
-	for node, deps := range dependencies {
-		if _, ok := index[node]; !ok {
-			continue
-		}
-		seenDeps := make(map[string]struct{}, len(deps))
-		for _, dep := range deps {
-			if dep == node {
-				continue
-			}
-			if _, ok := index[dep]; !ok {
-				continue
-			}
-			if _, seen := seenDeps[dep]; seen {
-				continue
-			}
-			seenDeps[dep] = struct{}{}
-			inDegree[node]++
-			dependents[dep] = append(dependents[dep], node)
-		}
-	}
-
-	for node := range dependents {
-		sortByIndex(dependents[node], index)
-	}
+	inDegree, dependents := topologicalEdges(index, dependencies)
 
 	queue := make([]string, 0, len(nodes))
 	for _, node := range nodes {
@@ -252,6 +223,31 @@ func StableTopologicalSort(nodes []string, dependencies map[string][]string) []s
 		result = append(result, group...)
 	}
 	return result
+}
+
+// topologicalEdges counts and reverses the dependencies between distinct
+// members of the requested node set, ignoring duplicate edges.
+func topologicalEdges(index map[string]int, dependencies map[string][]string) (map[string]int, map[string][]string) {
+	inDegree := make(map[string]int, len(index))
+	dependents := make(map[string][]string, len(index))
+	for node, deps := range dependencies {
+		if _, indexed := index[node]; !indexed {
+			continue
+		}
+		seenDeps := make(map[string]bool, len(deps))
+		for _, dep := range deps {
+			if _, indexed := index[dep]; !indexed || dep == node || seenDeps[dep] {
+				continue
+			}
+			seenDeps[dep] = true
+			inDegree[node]++
+			dependents[dep] = append(dependents[dep], node)
+		}
+	}
+	for node := range dependents {
+		sortByIndex(dependents[node], index)
+	}
+	return inDegree, dependents
 }
 
 // StableReverseDependencyGroups is [StableReverseDependencySort] for nodes that

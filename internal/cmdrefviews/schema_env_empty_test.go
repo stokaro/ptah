@@ -77,9 +77,10 @@ func TestEverySchemaVariableRefusesAnEmptyValue(t *testing.T) {
 // refuses a value that names nothing, by command path and flag name. Each
 // command writes, and its variable read as unset would select more than any
 // value does: an empty PTAH_EXCLUDE plans the DROP a value keeps out, and an
-// empty PTAH_TO_VERSION applies every pending migration. A command that only
-// reads, or one that writes a plan for review, keeps reading such a value as
-// unset. The list is compared with both trees in both directions, so a new
+// empty PTAH_TO_VERSION applies every pending migration. An empty PTAH_PLAN
+// would compute a new plan in place of applying a saved plan. A command that
+// only reads, or one that writes a plan for review, keeps reading such a value
+// as unset. The list is compared with both trees in both directions, so a new
 // refusal is a decision made here, and a refusal dropped from a listed flag
 // fails too. The table under "Variables that narrow a write" in
 // docs/site/src/content/docs/reference/configuration.mdx names the same
@@ -97,6 +98,7 @@ var writeVariableRefusals = []string{
 	"ptah schema apply --exclude",
 	"ptah schema apply --ignore-extension",
 	"ptah schema apply --include",
+	"ptah schema apply --plan",
 	"ptah schema apply --protected-table",
 	"ptah seed --protected-table",
 	"ptah-compat migrate apply --to-version",
@@ -104,6 +106,7 @@ var writeVariableRefusals = []string{
 	"ptah-compat migrate down --to-version",
 	"ptah-compat schema apply --exclude",
 	"ptah-compat schema apply --include",
+	"ptah-compat schema apply --plan",
 	"ptah-compat schema clean --exclude",
 	"ptah-compat schema clean --include",
 }

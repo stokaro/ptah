@@ -111,6 +111,13 @@ func compareTableState(request schemaext.FacetComparisonRequest, owner schemaext
 		}
 		return adoptTableState(result, owner.Subject, current)
 	}
+	appendTableStateChange(result, owner.Subject, desired, current)
+	return nil
+}
+
+// appendTableStateChange compares known operands, treating an unset value
+// as the default with both switches off.
+func appendTableStateChange(result *schemaext.FacetComparisonResult, subject objectidentity.ID, desired *pgpolicy.DesiredTableState, current *pgpolicy.ObservedTableState) {
 	if current == nil {
 		current = &pgpolicy.ObservedTableState{}
 	}
@@ -119,12 +126,11 @@ func compareTableState(request schemaext.FacetComparisonRequest, owner schemaext
 	}
 	countTableState(&result.Counts[0], desired.Enabled || desired.Forced, current.Enabled || current.Forced)
 	if desired.Enabled == current.Enabled && desired.Forced == current.Forced {
-		return nil
+		return
 	}
 	result.Changes = append(result.Changes, schemaext.FacetChange{Kind: pgpolicy.TableStateKind,
-		Change: schemaext.ChangeRecord{Subject: owner.Subject, Value: &pgpolicy.TableStateChange{
+		Change: schemaext.ChangeRecord{Subject: subject, Value: &pgpolicy.TableStateChange{
 			Before: current, After: desired, Access: pgpolicy.TableStateAccess(current, desired)}}})
-	return nil
 }
 
 // countTableState counts a compared table whose row-level security is on, by

@@ -18,9 +18,10 @@ func TestTableStorageKeepsEngineAndExplicitRowFormat(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.Open(t, mysqlStorageCatalog(c))
 
-	tables, _, notes, err := NewMySQLReader(db.SQL, "app").readTables(t.Context(), "app", "app", sessionAccount{version: "8.0.46"})
+	result, err := NewMySQLReader(db.SQL, "app").readTables(t.Context(), "app", "app", sessionAccount{version: "8.0.46"})
 
 	c.Assert(err, qt.IsNil)
+	tables := result.tables
 	c.Assert(tables, qt.HasLen, 1)
 	c.Assert(tables[0].RowFormat, qt.Equals, "Fixed")
 	c.Assert(tables[0].RowFormatExplicit, qt.IsTrue)
@@ -28,8 +29,8 @@ func TestTableStorageKeepsEngineAndExplicitRowFormat(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(found, qt.IsTrue)
 	c.Assert(observed.(*mysqlschema.ObservedTable).Desired().Engine, qt.Equals, "MyISAM")
-	c.Assert(notes, qt.HasLen, 1)
-	c.Assert(notes[0].Name, qt.Equals, "events STATS_PERSISTENT")
+	c.Assert(result.storageNotes, qt.HasLen, 1)
+	c.Assert(result.storageNotes[0].Name, qt.Equals, "events STATS_PERSISTENT")
 }
 
 func TestColumnReadRefusesProtectedAttributesOnSelectedTables(t *testing.T) {
