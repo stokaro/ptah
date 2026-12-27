@@ -304,3 +304,193 @@ undecided	TO_CHAR(b)||'x'	"B"||'x'
 undecided	NVL(TO_CHAR(b),'z')	NVL("B",'z')
 same	NVL(b,b)	NVL("B","B")
 same	LEAST(a)	LEAST("A")
+same	ABS(a)	ABS("A")
+same	ACOS(a)	ACOS("A")
+same	ASIN(a)	ASIN("A")
+same	ATAN(a)	ATAN("A")
+same	ATAN2(a, c)	ATAN2("A","C")
+same	BITMAP_BIT_POSITION(a)	BITMAP_BIT_POSITION("A")
+same	BITMAP_BUCKET_NUMBER(a)	BITMAP_BUCKET_NUMBER("A")
+undecided	BIN_TO_NUM(1, 0)	2
+same	CAST(a AS VARCHAR2(10))	CAST("A" AS VARCHAR2(10))
+same	CAST(tz AS DATE)	CAST("TZ" AS DATE)
+same	CAST(tz AS TIMESTAMP)	CAST("TZ" AS TIMESTAMP)
+same	CAST(ts AS DATE)	CAST("TS" AS DATE)
+same	CEIL(a)	CEIL("A")
+same	COALESCE(a, c)	COALESCE("A","C")
+undecided	CONCAT(b, st)	"B"||"ST"
+same	COS(a)	COS("A")
+same	COSH(a)	COSH("A")
+same	DECODE(a, 1, 2)	DECODE("A",1,2)
+same	DECOMPOSE(b)	DECOMPOSE("B")
+same	DUMP(b)	DUMP("B")
+same	EXP(a)	EXP("A")
+same	EXTRACT(YEAR FROM d)	EXTRACT(YEAR FROM "D")
+same	FLOOR(a)	FLOOR("A")
+undecided	FROM_TZ(ts, '+01:00')	SYS_EXTRACT_UTC(FROM_TZ("TS",'+01:00'))
+same	GREATEST(a, c)	GREATEST("A","C")
+same	INITCAP(b)	INITCAP("B")
+same	INSTRB(b, 'x')	INSTRB("B",'x')
+same	INSTRC(b, 'x')	INSTRC("B",'x')
+same	LEAST(a, c)	LEAST("A","C")
+same	LENGTH(b)	LENGTH("B")
+same	LENGTHB(b)	LENGTHB("B")
+same	LENGTHC(b)	LENGTHC("B")
+same	LN(a)	LN("A")
+same	LNNVL(a > 1)	LNNVL("A">1)
+same	LOG(10, a)	LOG(10,"A")
+same	LOWER(b)	LOWER("B")
+same	LPAD(b, 10)	LPAD("B",10)
+same	LPAD(b, 10, '0')	LPAD("B",10,'0')
+same	LTRIM(b, '0')	LTRIM("B",'0')
+same	MONTHS_BETWEEN(d, d)	MONTHS_BETWEEN("D","D")
+same	NANVL(bf, 0)	NANVL("BF",0F)
+same	NCHR(a)	NCHR("A")
+undecided	NEW_TIME(d, 'AST', 'PST')	NEW_TIME("D",'ast','pst')
+undecided	NEXT_DAY(d, 'FRIDAY')	NEXT_DAY("D",6)
+undecided	NLS_CHARSET_ID('AL32UTF8') + a	873+"A"
+same	NLS_INITCAP(b)	NLS_INITCAP("B")
+same	NLS_LOWER(b)	NLS_LOWER("B")
+undecided	NLSSORT(b)	NLSSORT("B",'nls_sort=''BINARY''')
+undecided	NLSSORT(b, 'NLS_SORT=BINARY_AI')	NLSSORT("B",'nls_sort=''BINARY_AI''')
+undecided	NULLIF(a, c)	CASE "A" WHEN "C" THEN NULL ELSE "A" END
+same	NUMTODSINTERVAL(a, 'DAY')	NUMTODSINTERVAL("A",'DAY')
+same	NUMTOYMINTERVAL(a, 'MONTH')	NUMTOYMINTERVAL("A",'MONTH')
+same	NVL(a, 0)	NVL("A",0)
+same	NVL2(a, 1, 0)	NVL2("A",1,0)
+same	ORA_HASH(b, 99)	ORA_HASH("B",99)
+same	RAWTONHEX(r)	RAWTONHEX("R")
+same	REGEXP_COUNT(b, 'x')	REGEXP_COUNT ("B",'x')
+same	REGEXP_INSTR(b, 'x')	REGEXP_INSTR ("B",'x')
+same	REGEXP_SUBSTR(b, 'x')	REGEXP_SUBSTR ("B",'x')
+same	REMAINDER(a, 2)	REMAINDER("A",2)
+same	REPLACE(b, 'x', 'y')	REPLACE("B",'x','y')
+same	REVERSE(b)	REVERSE("B")
+same	ROUND(a)	ROUND("A")
+same	ROUND(a, 1)	ROUND("A",1)
+same	ROUND(d, 'MM')	ROUND("D",'fmmm')
+same	RPAD(b, 10)	RPAD("B",10)
+same	RTRIM(b)	RTRIM("B")
+same	RTRIM(b, 'x')	RTRIM("B",'x')
+same	SIN(a)	SIN("A")
+same	SINH(a)	SINH("A")
+same	SQRT(a)	SQRT("A")
+same	SUBSTR(b, 1)	SUBSTR("B",1)
+same	SUBSTR(b, 1, 2)	SUBSTR("B",1,2)
+same	SUBSTRB(b, 1, 2)	SUBSTRB("B",1,2)
+same	SUBSTRC(b, 1, 2)	SUBSTRC("B",1,2)
+same	SYS_OP_C2C(b)	SYS_OP_C2C("B")
+same	TAN(a)	TAN("A")
+same	TANH(a)	TANH("A")
+same	TO_BINARY_DOUBLE(a)	TO_BINARY_DOUBLE("A")
+same	TO_BINARY_FLOAT(a)	TO_BINARY_FLOAT("A")
+undecided	TO_BINARY_DOUBLE(bd)	"BD"
+undecided	TO_BINARY_FLOAT(bf)	"BF"
+same	TO_BINARY_FLOAT(bd)	TO_BINARY_FLOAT("BD")
+same	TO_BOOLEAN(a)	TO_BOOLEAN("A")
+same	TO_BOOLEAN(bo)	TO_BOOLEAN("BO")
+same	TO_CHAR(a)	TO_CHAR("A")
+same	TO_CHAR(a, '999')	TO_CHAR("A",'999')
+undecided	TO_CHAR(ch)	"CH"
+same	TO_CHAR(d, 'YYYY-MM')	TO_CHAR("D",'YYYY-MM')
+same	TO_CHAR(ts, 'YYYY-MM')	TO_CHAR("TS",'YYYY-MM')
+undecided	TO_CHAR(TO_CHAR(b))	"B"
+undecided	TO_CHAR(UPPER(b))	UPPER("B")
+undecided	TO_CHAR(b || st)	"B"||"ST"
+same	TO_CHAR(bo)	TO_CHAR("BO")
+same	TO_DSINTERVAL(b)	TO_DSINTERVAL("B")
+same	TO_DSINTERVAL(iv)	TO_DSINTERVAL("IV")
+same	TO_MULTI_BYTE(b)	TO_MULTI_BYTE("B")
+same	TO_NCHAR(a)	TO_NCHAR("A")
+undecided	TO_NCHAR(d, 'YYYY')	TO_CHAR("D",'YYYY')
+same	TO_NUMBER(b)	TO_NUMBER("B")
+same	TO_NUMBER(bf)	TO_NUMBER("BF")
+same	TO_SINGLE_BYTE(b)	TO_SINGLE_BYTE("B")
+same	TO_TIMESTAMP(b, 'YYYY-MM-DD')	TO_TIMESTAMP("B",'YYYY-MM-DD')
+undecided	TO_TIMESTAMP_TZ(b, 'YYYY-MM-DD TZH:TZM')	SYS_EXTRACT_UTC(TO_TIMESTAMP_TZ("B",'YYYY-MM-DD TZH:TZM'))
+same	TO_YMINTERVAL(b)	TO_YMINTERVAL("B")
+same	TO_YMINTERVAL(ym)	TO_YMINTERVAL("YM")
+same	TRANSLATE(b, 'a', 'b')	TRANSLATE("B",'a','b')
+same	TRIM(b)	TRIM("B")
+same	TRIM('0' FROM b)	TRIM('0' FROM "B")
+undecided	TRIM(BOTH FROM b)	TRIM("B")
+same	TRUNC(a, 1)	TRUNC("A",1)
+same	TRUNC(d)	TRUNC("D")
+same	TRUNC(d, 'MM')	TRUNC("D",'fmmm')
+same	TRUNC(ts)	TRUNC("TS")
+same	TZ_OFFSET(b)	TZ_OFFSET("B")
+same	UNISTR(b)	UNISTR("B")
+same	UPPER(b)	UPPER("B")
+undecided	JSON_VALUE(j, '$.a')	JSON_VALUE("J" FORMAT JSON , '$.a' RETURNING VARCHAR2(4000) NULL ON ERROR TYPE(LAX) )
+undecided	UPPER(b COLLATE BINARY_CI)	NLSSORT(UPPER("B" COLLATE "BINARY_CI"),'nls_sort=''BINARY_CI''')
+same	fn(a)	"FN"("A")
+undecided	syn(a)	"FN"("A")
+undecided	eo_fn.fn(a)	"FN"("A")
+same	pk.g(a)	"PK"."G"("A")
+undecided	psyn.g(a)	"PK"."G"("A")
+same	CASE WHEN a = 1 THEN b END	CASE "A" WHEN 1 THEN "B" END
+same	CASE WHEN a = 1 THEN UPPER(b) END	CASE "A" WHEN 1 THEN UPPER("B") END
+same	CASE WHEN a = 1 THEN b ELSE UPPER(b) END	CASE "A" WHEN 1 THEN "B" ELSE UPPER("B") END
+same	DECODE(a, 1, UPPER(b))	DECODE("A",1,UPPER("B"))
+same	DECODE(a, 1, b)	DECODE("A",1,"B")
+undecided	DECODE(1, 1, UPPER(b), b)	UPPER("B")
+undecided	DECODE(1, 2, b, UPPER(b))	UPPER("B")
+same	CASE WHEN 1 = 2 THEN b ELSE UPPER(b) END	CASE 1 WHEN 2 THEN "B" ELSE UPPER("B") END
+same	CASE WHEN 1 = 1 AND a = 1 THEN b END	CASE  WHEN (1=1 AND "A"=1) THEN "B" END
+same	CASE WHEN a = 1 THEN b WHEN 1 = 2 THEN UPPER(b) END	CASE  WHEN "A"=1 THEN "B" WHEN 1=2 THEN UPPER("B") END
+same	CASE WHEN a = 1 THEN b WHEN 1 = 1 THEN UPPER(b) ELSE st END	CASE  WHEN "A"=1 THEN "B" WHEN 1=1 THEN UPPER("B") ELSE "ST" END
+undecided	CASE 1 WHEN 1 THEN b ELSE UPPER(b) END	"B"
+same	CASE WHEN NULL IS NULL THEN b ELSE UPPER(b) END	CASE  WHEN NULL IS NULL THEN "B" ELSE UPPER("B") END
+undecided	CASE WHEN UPPER('a') = 'A' THEN b ELSE LOWER(b) END	CASE 'A' WHEN 'A' THEN "B" ELSE LOWER("B") END
+same	CASE a WHEN 1 THEN b END	CASE "A" WHEN 1 THEN "B" END
+same	NVL(NULL, UPPER(b))	NVL(NULL,UPPER("B"))
+same	COALESCE(NULL, UPPER(b), b)	COALESCE(NULL,UPPER("B"),"B")
+same	NVL2(NULL, b, UPPER(b))	NVL2(NULL,"B",UPPER("B"))
+undecided	NULLIF(1, 1) || b	TO_CHAR(NULL)||"B"
+undecided	GREATEST(1, 2) + a	2+"A"
+undecided	a + LENGTH('abc')	"A"+3
+undecided	a + ABS(-1)	"A"+1
+undecided	b || UPPER('x')	"B"||'X'
+undecided	SUBSTR(b, LENGTH('ab'))	SUBSTR("B",2)
+undecided	a + TO_NUMBER('5')	"A"+5
+undecided	d + TO_NUMBER('5')	"D"+5
+undecided	d - DATE '2020-01-01'	"D"-TO_DATE(' 2020-01-01 00:00:00', 'syyyy-mm-dd hh24:mi:ss')
+undecided	ts - TIMESTAMP '2020-01-01 00:00:00'	("TS"-TIMESTAMP' 2020-01-01 00:00:00.000000000')DAY(9) TO SECOND(9)
+same	TRUNC(CAST(ts AS DATE))	TRUNC(CAST("TS" AS DATE))
+undecided	n || b	"N"||SYS_OP_C2C("B")
+undecided	b || n	SYS_OP_C2C("B")||"N"
+undecided	a || c	TO_CHAR("A")||TO_CHAR("C")
+undecided	a || b	TO_CHAR("A")||"B"
+undecided	b || a	"B"||TO_CHAR("A")
+undecided	b || d	"B"||TO_CHAR("D",'DD-MON-RR')
+undecided	a + b	"A"+TO_NUMBER("B")
+undecided	b + 1	TO_NUMBER("B")+1
+undecided	CASE WHEN b = 1 THEN 1 END	CASE TO_NUMBER("B") WHEN 1 THEN 1 END
+undecided	CASE WHEN a = '1' THEN 1 END	CASE "A" WHEN 1 THEN 1 END
+undecided	CASE WHEN n = b THEN 1 END	CASE "N" WHEN SYS_OP_C2C("B") THEN 1 END
+undecided	CASE WHEN d = DATE '2020-01-01' THEN 1 END	CASE "D" WHEN TO_DATE(' 2020-01-01 00:00:00', 'syyyy-mm-dd hh24:mi:ss') THEN 1 END
+undecided	CASE WHEN d > ts THEN 1 END	CASE  WHEN "TS"<"D" THEN 1 END
+undecided	CASE WHEN tz > ts THEN 1 END	CASE  WHEN SYS_EXTRACT_UTC("TZ")>SYS_EXTRACT_UTC("TS") THEN 1 END
+undecided	CASE WHEN ro = 'AAAA' THEN 1 END	CASE  WHEN "RO"=CHARTOROWID('AAAA') THEN 1 END
+undecided	CASE WHEN r = 'FF' THEN 1 END	CASE RAWTOHEX("R") WHEN 'FF' THEN 1 END
+same	CASE WHEN bf = 1 THEN 1 END	CASE  WHEN "BF"=1.0E+000F THEN 1 END
+undecided	CASE WHEN bf > a THEN 1 END	CASE  WHEN "BF">TO_BINARY_FLOAT("A") THEN 1 END
+undecided	NVL(b, a)	NVL("B",TO_CHAR("A"))
+undecided	NVL(a, b)	NVL("A",TO_NUMBER("B"))
+same	NVL(d, ts)	NVL("D","TS")
+undecided	GREATEST(a, b)	GREATEST("A",TO_NUMBER("B"))
+undecided	GREATEST(b, a)	GREATEST("B",TO_CHAR("A"))
+undecided	DECODE(a, b, 1)	DECODE(TO_CHAR("A"),"B",1)
+undecided	DECODE(b, a, 1)	DECODE(TO_NUMBER("B"),"A",1)
+undecided	INSTR(b, a)	INSTR("B",TO_CHAR("A"))
+undecided	LENGTH(a)	LENGTH(TO_CHAR("A"))
+undecided	UPPER(a)	UPPER(TO_CHAR("A"))
+undecided	UPPER(d)	UPPER(TO_CHAR("D",'DD-MON-RR'))
+undecided	SUBSTR(a, 1, 1)	SUBSTR(TO_CHAR("A"),1,1)
+undecided	LOWER(r)	LOWER(RAWTOHEX("R"))
+undecided	ABS(b)	ABS(TO_NUMBER("B"))
+undecided	TRIM(a)	TRIM(TO_CHAR("A"))
+same	RTRIM(ch)	RTRIM("CH")
+same	ch || b	"CH"||"B"
+same	SYS_CONTEXT('USERENV', 'LANG') || b	SYS_CONTEXT('USERENV','LANG')||"B"
+same	SYS_GUID()	SYS_GUID()
