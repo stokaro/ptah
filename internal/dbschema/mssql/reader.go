@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/catalog"
@@ -14,6 +15,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/internal/mssqlkey"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlrunner"
 	"ptah.run/internal/viewcheck"
@@ -81,7 +83,7 @@ func normalizeSchemas(schemas []string, fallback string) []string {
 }
 
 func (r *Reader) outputSchema(schemaName string) string {
-	if r.scoped || !strings.EqualFold(schemaName, "dbo") {
+	if r.scoped || !strings.EqualFold(schemaName, defaultSchema) {
 		return schemaName
 	}
 	return ""
@@ -151,12 +153,9 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		return nil, err
 	}
 
-	sequences, unread, err := r.readSequences(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("sqlserver: read sequences: %w", err)
+	if err := r.recordSequences(ctx, schema); err != nil {
+		return nil, err
 	}
-	schema.Sequences = sequences
-	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unread...)
 
 	roles, unused, err := r.readRoles(ctx)
 	if err != nil {
@@ -210,6 +209,18 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 
 	reconcileColumnFlags(schema)
 	return schema, nil
+}
+
+// recordSequences reads the sequences into schema, and names each one that counts
+// past what Ptah holds.
+func (r *Reader) recordSequences(ctx context.Context, schema *catalog.Database) error {
+	sequences, unread, err := r.readSequences(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlserver: read sequences: %w", err)
+	}
+	schema.Sequences = sequences
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unread...)
+	return r.refuseSnapshotWithout(ctx, schema, unread)
 }
 
 // recordSecurityPolicies reads the security policies into schema, with those the
@@ -601,7 +612,33 @@ func (r *Reader) recordIndexes(ctx context.Context, schema *catalog.Database) er
 		return fmt.Errorf("sqlserver: read indexes of other kinds: %w", err)
 	}
 	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unmodeled...)
-	return nil
+	return r.refuseSnapshotWithout(ctx, schema, slices.DeleteFunc(slices.Clone(unmodeled), func(object catalog.UnmodeledObject) bool {
+		return !strings.HasSuffix(object.Kind, "columnstore index")
+	}))
+}
+
+// refuseSnapshotWithout refuses a snapshot ([readscope.Snapshot]) that keeps one
+// of missing, objects the read only names. A checkpoint made of the snapshot
+// replaces the migrations that create them, and a database built from it has a
+// table without its columnstore index, or a default without its sequence. A
+// selector leaves an index out with its table.
+func (r *Reader) refuseSnapshotWithout(ctx context.Context, schema *catalog.Database, missing []catalog.UnmodeledObject) error {
+	if !readscope.IsSnapshot(ctx) {
+		return nil
+	}
+	partials := make([]readscope.Partial, 0, len(missing))
+	for _, object := range missing {
+		owner := readscope.Object{Kind: readscope.Sequences, Schema: cmp.Or(object.Schema, defaultSchema), Name: object.Name}
+		if object.Table != "" {
+			owner.Kind, owner.Name = readscope.Tables, object.Table
+		}
+		partials = append(partials, readscope.Partial{
+			Object: owner, Subject: fmt.Sprintf("%s %q", object.Kind, cmp.Or(object.Schema, defaultSchema)+"."+object.Name),
+			States: "cannot be written, and what is written from this read would lack it", Selectors: []string{owner.Schema + "." + owner.Name},
+		})
+	}
+	_, err := readscope.Settle(ctx, r.selectable(schema), partials)
+	return err
 }
 
 // modeledIndexTypes are the values of sys.indexes.type a declaration can state:
@@ -638,7 +675,7 @@ func (r *Reader) readUnmodeledIndexes(ctx context.Context) ([]catalog.UnmodeledO
 		}
 		objects = append(objects, catalog.UnmodeledObject{
 			Kind: strings.ToLower(kind) + " index", Schema: r.outputSchema(schemaName), Name: tableName + "." + name, Table: tableName,
-			Reason: "Ptah does not model an index of this kind, so no plan changes it and SQL written from this read leaves it out",
+			Reason: "Ptah does not model an index of this kind, so SQL written from this read leaves it out, and only a drop of its table removes it",
 		})
 	}
 	return objects, rows.Err()

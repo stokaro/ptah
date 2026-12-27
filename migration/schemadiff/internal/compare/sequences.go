@@ -375,11 +375,14 @@ func sequenceChanges(target schemamodel.Sequence, current catalog.Sequence, fact
 	// change, every comparison after the first NEXTVAL plans a START WITH
 	// nobody asked for on Oracle, and on SQL Server the plan sends the counter
 	// back over values it has issued.
-	counter := current.LastValue
+	//
+	// A declaration that turns the sequence around starts it anew: the values
+	// behind the counter are the ones it issued, and it would issue them again.
+	counter, reversed := current.LastValue, reverses(target.Increment, current.Increment)
 	if facts.SequenceStartIsNextValue {
-		counter = current.Start
+		counter, reversed = current.Start, false
 	}
-	if !startReached(target, current, counter) {
+	if reversed || !startReached(target, current, counter) {
 		compareInt64Option(changes, "start", target.Start, current.Start)
 	}
 	compareInt64Option(changes, "increment", target.Increment, current.Increment)
@@ -408,6 +411,11 @@ func canonicalSequenceType(name string) string {
 	sequence := schemamodel.Sequence{AsType: name}
 	sequence.Canonicalize()
 	return sequence.AsType
+}
+
+// reverses reports whether two increments count in opposite directions.
+func reverses(declared, held *int64) bool {
+	return declared != nil && held != nil && (*declared < 0) != (*held < 0)
 }
 
 // startReached reports whether counter, a value current issues, is at or past

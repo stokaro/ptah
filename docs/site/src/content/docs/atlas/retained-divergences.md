@@ -2699,7 +2699,7 @@ The file declares `plain` and `sv` as `CREATE TABLE` statements:
 
 | Command | Pinned community binary v1.4.0 | `ptah-compat` |
 | --- | --- | --- |
-| `schema inspect` | exit `0`, describes `plain` alone | exit `1`, `table "app.sv" is system-versioned (WITH SYSTEM VERSIONING), which Ptah does not model; leave the table out of the run with --exclude` |
+| `schema inspect` | exit `0`, describes `plain` alone | exit `1`, `table "app.sv" is system-versioned (WITH SYSTEM VERSIONING), which Ptah does not model; leave it out of the run with --exclude 'sv'` |
 | `schema apply --dry-run` with the file | exit `0`, plans `CREATE TABLE sv` | exit `1`, the same refusal |
 | `schema apply --auto-approve` with the file | exit `1`, `Error 1050 (42S01): Table 'sv' already exists` | exit `1`, the same refusal |
 | `schema inspect --exclude sv` | not run | exit `0`, describes `plain` |

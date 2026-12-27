@@ -39,6 +39,7 @@ type options struct {
 	dbURL          string
 	connectTimeout string
 	schemas        string
+	exclude        []string
 }
 
 func NewReadDBCommand() *cobra.Command {
@@ -64,6 +65,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL (required). Example: postgres://localhost:5432/dbname")
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	dbcli.RegisterSchemasFlag(flags, &opts.schemas)
+	dbcli.RegisterReadExcludeFlag(cmd, &opts.exclude)
 }
 
 func readDBCommand(cmd *cobra.Command, opts *options) error {
@@ -106,7 +108,7 @@ func readDBCommand(cmd *cobra.Command, opts *options) error {
 	fmt.Fprintf(stderr, "Connected to %s database successfully!\n", conn.Info().Dialect)
 
 	// Read the schema
-	schema, err := dbschema.ReadSchemaWithSchemasContext(cmd.Context(), conn, schemas)
+	schema, err := dbcli.ReadSchemaExcluding(cmd, conn, schemas, opts.exclude)
 	if err != nil {
 		return fmt.Errorf("error reading schema: %w", err)
 	}

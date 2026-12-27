@@ -18,6 +18,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
+	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/chreplayprofile"
@@ -29,6 +30,7 @@ import (
 	"ptah.run/internal/preexisting"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/sqlitevirtual"
+	"ptah.run/internal/unmodelednote"
 	"ptah.run/internal/unreadkinds"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrationfile"
@@ -431,9 +433,17 @@ type CheckpointFromShadowOptions struct {
 	// engine family. An engine whose storage reaches past the shadow database is
 	// refused as a replayed statement with that engine is.
 	MigrationsEngine string
+	// Exclude names objects of the replayed schema the checkpoint leaves out, in
+	// the selector grammar of `ptah schema diff --exclude`, counted from the
+	// shadow connection's schema. A database built from the checkpoint then lacks
+	// them, though the history creates them. A malformed selector fails the
+	// generation before the shadow database is opened, and one that names nothing
+	// is a warning on Diagnostics.
+	Exclude []string
 	// Diagnostics receives the notes about what the checkpoint leaves out of
 	// the replayed schema, such as the grants the history gives to MySQL and
-	// MariaDB logins, which no checkpoint statement creates. Nil writes none.
+	// MariaDB logins, which no checkpoint statement creates, and each object of a
+	// kind Ptah does not model. Nil writes none.
 	Diagnostics io.Writer
 }
 
@@ -460,6 +470,9 @@ type CheckpointFromShadowOptions struct {
 func GenerateCheckpointFromShadow(ctx context.Context, opts CheckpointFromShadowOptions) (upSQL, downSQL string, err error) {
 	if err := schemaext.RequireRuntime(ctx, opts.Runtime); err != nil {
 		return "", "", err
+	}
+	if _, err := atlasfilter.NewExclusion(opts.Runtime, opts.Exclude); err != nil {
+		return "", "", fmt.Errorf("checkpoint generation failed: invalid exclude: %w", err)
 	}
 	if len(opts.RetainClickHouseProfileSettings) != 0 {
 		ctx, err = chreplayprofile.With(ctx, opts.RetainClickHouseProfileSettings, opts.Diagnostics)
@@ -588,15 +601,37 @@ func readCheckpointShadow(
 	if !opts.Trust.Trusted && devclean.DevReplayRealm(conn.Info()) == devclean.ReplayRealmDatabase {
 		readCtx, withheld = readscope.AllowWithheldAccessCatalog(readCtx)
 	}
-	schema, err := dbschema.ReadSchemaWithSchemasContext(readCtx, conn, opts.Schemas)
+	exclusion, err := atlasfilter.NewExclusion(opts.Runtime, opts.Exclude)
+	if err != nil {
+		return checkpointShadowRead{}, fmt.Errorf("checkpoint generation failed: invalid exclude: %w", err)
+	}
+	schema, err := dbschema.ReadSchemaWithSchemasContext(exclusion.ReadContext(readCtx), conn, opts.Schemas)
 	if err != nil {
 		return checkpointShadowRead{}, fmt.Errorf("checkpoint generation failed: read shadow schema: %w", err)
 	}
+	schema, report, err := exclusion.Observed(schema, atlasfilter.NativeNaming(conn.Info()))
+	if err != nil {
+		return checkpointShadowRead{}, fmt.Errorf("checkpoint generation failed: apply exclude: %w", err)
+	}
+	atlasfilter.ReportUnmatched(opts.Diagnostics, nil, report)
+	reportUnmodeled(ctx, opts.Diagnostics, schema, held)
 	access := withheld.Coverage()
 	if len(opts.DataTables) > 0 && !access.Describes(coverage.Policy) {
 		return checkpointShadowRead{}, fmt.Errorf("checkpoint generation failed: cannot carry reference rows when the shadow account cannot inspect row policies")
 	}
 	return checkpointShadowRead{schema: schema, leftOut: leftOut, withheld: access}, nil
+}
+
+// reportUnmodeled names the objects of schema, the replayed schema, that no
+// checkpoint statement creates because Ptah does not model their kind. One that
+// held, the read before the replay, has too belongs to the server and not to the
+// history.
+func reportUnmodeled(ctx context.Context, diagnostics io.Writer, schema, held *catalog.Database) {
+	made := *schema
+	made.UnmodeledObjects = slices.DeleteFunc(slices.Clone(schema.UnmodeledObjects), func(object catalog.UnmodeledObject) bool {
+		return held != nil && slices.Contains(held.UnmodeledObjects, object)
+	})
+	unmodelednote.Report(ctx, diagnostics, "the replayed schema", &made)
 }
 
 func renderCheckpointShadow(

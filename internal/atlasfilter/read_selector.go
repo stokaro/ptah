@@ -109,6 +109,8 @@ func readState(read readscope.Read) *catalog.Database {
 			state.Triggers = append(state.Triggers, catalog.Trigger{Schema: object.Schema, Table: object.Table, Name: object.Name})
 		case readscope.Routines:
 			state.Functions = append(state.Functions, catalog.Function{Schema: object.Schema, Name: object.Name})
+		case readscope.Sequences:
+			state.Sequences = append(state.Sequences, catalog.Sequence{Schema: object.Schema, Name: object.Name})
 		}
 	}
 	return state
@@ -129,6 +131,9 @@ func objectsOf(state *catalog.Database) map[readscope.Object]bool {
 	}
 	for _, trigger := range state.Triggers {
 		held[readscope.Object{Kind: readscope.Triggers, Schema: trigger.Schema, Table: trigger.Table, Name: trigger.Name}] = true
+	}
+	for _, sequence := range state.Sequences {
+		held[readscope.Object{Kind: readscope.Sequences, Schema: sequence.Schema, Name: sequence.Name}] = true
 	}
 	for _, function := range state.Functions {
 		held[readscope.Object{Kind: readscope.Routines, Schema: function.Schema, Name: function.Name}] = true

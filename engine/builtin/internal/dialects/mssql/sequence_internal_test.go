@@ -172,8 +172,8 @@ func TestRenderer_AlterSequenceSpellsRestartWith(t *testing.T) {
 // counter that has reached the start keeps its place while the other options
 // change.
 func TestRenderer_AlterSequenceKeepsAReachedStart(t *testing.T) {
-	const reached = "-- SQLSERVER: RESTART WITH moves the counter of sequence [app].[s]: the next value it issues is 5. " +
-		"A counter that has reached 5 stays where it is.\n" +
+	const reached = "-- SQLSERVER: RESTART WITH moves the counter of sequence [app].[s] so that it issues 5 next, " +
+		"unless the counter has reached 5.\n" +
 		"IF NOT EXISTS (SELECT 1 FROM sys.sequences WHERE object_id = OBJECT_ID(N'[app].[s]')\n" +
 		"    AND ((increment > 0 AND current_value >= 5) OR (increment < 0 AND current_value <= 5)))\n"
 	tests := []struct {

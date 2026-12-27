@@ -138,9 +138,14 @@ type selectList struct {
 	items      []selectItem
 }
 
-// cutWithClause cuts body before the query its WITH clause belongs to: the first
-// SELECT outside parentheses, since each common table expression is inside its
-// own. A body with no WITH clause, or with no such SELECT, is the query whole.
+// cutWithClause cuts body before the query its WITH clause belongs to: the
+// SELECT that follows the last common table expression. A body with no WITH
+// clause is the query whole.
+//
+// The first branch of a set operation names the columns. Where something else
+// follows the clause, such as a branch in parentheses, VALUES or TABLE, the next
+// SELECT is another branch, and names written there change nothing. Such a body
+// comes back whole too, and the reader of the list refuses it.
 func cutWithClause(body, dialect string) (clause, query string, err error) {
 	tokens, _, err := significantTokens(body, dialect)
 	if err != nil {
@@ -150,10 +155,22 @@ func cutWithClause(body, dialect string) (clause, query string, err error) {
 		return "", body, nil
 	}
 	at := slices.IndexFunc(tokens, func(token listToken) bool { return token.depth == 0 && token.is("SELECT") })
-	if at == -1 {
+	if at == -1 || !endsWithClause(tokens[:at]) {
 		return "", body, nil
 	}
 	return body[:tokens[at].Start], body[tokens[at].Start:], nil
+}
+
+// endsWithClause reports whether tokens, which start with WITH, end with it: in
+// the parentheses of its last common table expression, or in the SEARCH or CYCLE
+// clause PostgreSQL takes behind them.
+func endsWithClause(tokens []listToken) bool {
+	last := len(tokens) - 1
+	for last >= 0 && (tokens[last].depth > 0 || tokens[last].Value != ")") {
+		last--
+	}
+	behind := tokens[last+1:]
+	return last >= 0 && (len(behind) == 0 || behind[0].is("SEARCH") || behind[0].is("CYCLE"))
 }
 
 // readSelectList reads the select list of body, which starts with SELECT.

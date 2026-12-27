@@ -102,6 +102,13 @@ func (p *Planner) removeSequences(result []ast.Node, diff *difftypes.SchemaDiff)
 	return result
 }
 
+// reversesSequence reports whether change, the transition of an increment as the
+// comparison writes it, turns the direction of the sequence around.
+func reversesSequence(change string) bool {
+	held, declared, changed := strings.Cut(change, " -> ")
+	return changed && strings.HasPrefix(held, "-") != strings.HasPrefix(declared, "-")
+}
+
 // alterSequenceFromDiff builds an ALTER SEQUENCE node carrying only the options
 // the diff reports as changed, sourced from the declaration.
 func alterSequenceFromDiff(target schemamodel.Sequence, changes map[string]string) *ast.AlterSequenceNode {
@@ -113,7 +120,9 @@ func alterSequenceFromDiff(target schemamodel.Sequence, changes map[string]strin
 		node.SetAs(target.AsType)
 	}
 	if _, ok := changes["start"]; ok && target.Start != nil {
-		node.SetStart(*target.Start).SetKeepReachedStart(true)
+		// Turned around, a sequence has reached every start behind its counter in
+		// the direction it counted, so its restart asks nothing of the counter.
+		node.SetStart(*target.Start).SetKeepReachedStart(!reversesSequence(changes["increment"]))
 	}
 	if _, ok := changes["increment"]; ok && target.Increment != nil {
 		node.SetIncrement(*target.Increment)

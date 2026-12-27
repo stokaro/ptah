@@ -179,19 +179,55 @@ func TestAddingAPrimaryKeyKeepsItsName(t *testing.T) {
 
 // TestPlanner_KeepsAReachedStart plans a changed start of a sequence. The plan
 // runs on databases whose counters differ, so the statement leaves a counter
-// that has reached the start where it is.
+// that has reached the start where it is. A sequence that turns around starts
+// anew wherever its counter is.
 func TestPlanner_KeepsAReachedStart(t *testing.T) {
+	tests := []struct {
+		name, increment string
+		want            bool
+	}{
+		{name: "the start alone", want: true},
+		{name: "a wider step", increment: "1 -> 5", want: true},
+		{name: "the other direction", increment: "1 -> -1"},
+		{name: "back to counting up", increment: "-1 -> 1"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			diff := &difftypes.SchemaDiff{SequencesModified: []difftypes.SequenceDiff{{
+				SequenceName: "app.s", Changes: map[string]string{"start": "1 -> 5000", "increment": test.increment},
+				Desired: schemamodel.Sequence{Schema: "app", Name: "s", Start: new(int64(5000))},
+			}}}
+
+			nodes, err := mssql.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(nodes, qt.HasLen, 1)
+			altered, ok := nodes[0].(*ast.AlterSequenceNode)
+			c.Assert(ok, qt.IsTrue)
+			c.Assert(*altered.Start, qt.Equals, int64(5000))
+			c.Assert(altered.KeepReachedStart, qt.Equals, test.want)
+		})
+	}
+}
+
+// TestPlanner_RefusesAChangeUnderAnIndexItOnlyNames changes a column that a
+// columnstore index reads. The table's description has no such index, and the
+// read says which columns one covers. A longer nvarchar is no such change.
+func TestPlanner_RefusesAChangeUnderAnIndexItOnlyNames(t *testing.T) {
+	plan := func(c *qt.C, change string) error {
+		_, err := mssql.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()), &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
+			TableName: "dbo.t",
+			Current: schemacapture.TableObservation{
+				Table:            catalog.Table{Name: "t", Schema: "dbo"},
+				ColumnDependents: []catalog.ColumnDependent{{Schema: "dbo", Table: "t", Kind: catalog.ColumnDependentIndex, Name: "ix_cs", Columns: []string{"id", "v"}}},
+			},
+			ColumnsModified: []difftypes.ColumnDiff{{ColumnName: "v", Changes: map[string]string{"type": change}, Desired: schemamodel.Field{Name: "v", Type: "nvarchar(20)", Nullable: true}}},
+		}}})
+		return err
+	}
 	c := qt.New(t)
-	diff := &difftypes.SchemaDiff{SequencesModified: []difftypes.SequenceDiff{
-		{SequenceName: "app.s", Changes: map[string]string{"start": "1 -> 5000"}, Desired: schemamodel.Sequence{Schema: "app", Name: "s", Start: new(int64(5000))}},
-	}}
 
-	nodes, err := mssql.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(nodes, qt.HasLen, 1)
-	altered, ok := nodes[0].(*ast.AlterSequenceNode)
-	c.Assert(ok, qt.IsTrue)
-	c.Assert(*altered.Start, qt.Equals, int64(5000))
-	c.Assert(altered.KeepReachedStart, qt.IsTrue)
+	c.Assert(plan(c, "int -> nvarchar(20)"), qt.ErrorMatches, `.*column "v" of table "dbo\.t" cannot change while index "ix_cs" depends on it: .*`)
+	c.Assert(plan(c, "nvarchar(10) -> nvarchar(20)"), qt.IsNil)
 }

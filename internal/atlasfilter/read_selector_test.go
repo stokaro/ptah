@@ -171,3 +171,17 @@ func TestReadScope(t *testing.T) {
 	c.Assert(readscope.Needs(ctx, readscope.Triggers), qt.IsTrue)
 	c.Assert(readscope.Keeps(ctx, appRead), qt.DeepEquals, []bool{true, false, false, false, true, false, true})
 }
+
+// TestObjectSelector_AnswersForASequence keeps apart a sequence a selector names
+// and one it does not. An object of a kind the projection does not hold would
+// read as left out.
+func TestObjectSelector_AnswersForASequence(t *testing.T) {
+	c := qt.New(t)
+	read := readscope.Read{Dialect: "sqlserver", Current: "dbo", Objects: []readscope.Object{
+		{Kind: readscope.Sequences, Schema: "dbo", Name: "s"}, {Kind: readscope.Sequences, Schema: "dbo", Name: "kept"},
+	}}
+
+	selector := atlasfilter.ObjectSelector(selectext.None(), []string{"dbo.s"}, nil)
+
+	c.Assert(selector(read), qt.DeepEquals, []bool{false, true})
+}

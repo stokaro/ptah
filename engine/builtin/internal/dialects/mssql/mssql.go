@@ -788,8 +788,8 @@ func (r *Renderer) renderAlterSequence(node *ast.AlterSequenceNode) error {
 // RESTART WITH 5000 would issue 2000 values a second time. A sequence that is
 // gone has no row in sys.sequences, so the ALTER runs and the server names it.
 func (r *Renderer) renderForwardRestart(name string, start int64, options, kept []string) {
-	r.w.WriteLinef("-- SQLSERVER: RESTART WITH moves the counter of sequence %s: the next value it issues is %d. "+
-		"A counter that has reached %d stays where it is.", name, start, start)
+	r.w.WriteLinef("-- SQLSERVER: RESTART WITH moves the counter of sequence %s so that it issues %d next, "+
+		"unless the counter has reached %d.", name, start, start)
 	lines := []string{
 		fmt.Sprintf("IF NOT EXISTS (SELECT 1 FROM sys.sequences WHERE object_id = OBJECT_ID(N%s)", escapeStringLiteral(name)),
 		fmt.Sprintf("    AND ((increment > 0 AND current_value >= %d) OR (increment < 0 AND current_value <= %d)))", start, start),

@@ -1815,6 +1815,8 @@ Ptah compares the declared start with the counter, `current_value`:
   where the counter is when it runs, and leaves a counter that has reached the
   start in place, since a migration made on one database runs on others. The plan
   says beside the statement that the counter moves.
+- A sequence that changes its direction starts at the declared start, wherever the
+  counter is, because the values behind the counter are the ones it issued.
 
 A sequence declared `int`, `int4` or `integer` equals one of type `int`. Another
 type is refused with the reason, because `ALTER SEQUENCE` takes no `AS` clause. A
@@ -1837,10 +1839,21 @@ ptah schema apply --db-url "$DATABASE_URL" --schema-file schema.sql \
   --exclude price --exclude price_history
 ```
 
-The commands that write no SQL from the read go on without `--exclude`:
+The refusal names the way out of the command that refuses:
+
+| Command | How to leave an object out |
+| --- | --- |
+| `schema apply`, `diff`, `drift`, `inspect` and `plan`, `migrations generate`, `plan` and `checkpoint`, `db read`, `introspect` | `--exclude` |
+| `migrations down --plan`, `schema serve`, `ptah-compat migrate diff` | the `exclude` list of the project file |
+| `schema test --source-db-url` | test a file that `ptah schema inspect --exclude` wrote |
+| `ptah-compat migrate checkpoint` | none |
+
+The commands that write no SQL from the read go on without it:
 `ptah schema stats`, `ptah schema lineage`, `ptah schema security`,
-`ptah migrations up` and `ptah migrations lint`. `ptah-compat schema clean` turns
-versioning off before it drops the tables.
+`ptah migrations up`, `ptah migrations lint` and
+`ptah migrations baseline`. The last one names the table in a warning. `ptah migrations down --plan` goes on too, and refuses a plan that would
+drop, create or change the table. `ptah-compat schema clean` turns versioning off
+before it drops the tables.
 
 ## Computed columns
 
@@ -2271,8 +2284,8 @@ run the rest on its own. Put the whole body inside one `BEGIN ... END` block.
 A header clause that Ptah does not model is refused by name rather than
 dropped, because a trigger read without the clause would compare equal to one
 that has it. A schema file is refused, and so is a read of a database that keeps
-such a trigger; leave the trigger out of the run with `--exclude` to work with
-the rest. A disabled trigger is refused in the same way when a database is read,
+such a trigger; leave the trigger out of the run with `--exclude t.tr`, or its
+table with `--exclude t`, to work with the rest. A disabled trigger is refused in the same way when a database is read,
 because Ptah does not write a trigger's status on SQL Server. The commands that
 write no SQL from the read refuse neither; see [Temporal tables](#temporal-tables)
 for the list. A trigger the connection lacks `VIEW DEFINITION` on is read without
@@ -2594,11 +2607,17 @@ before it plans the cascade; an offline render cannot make that check.
   correct order first. The rollback of a migration that adds a column does
   drop it. SQL Server drops no constraint with its column, so the down file
   first drops the default, the key and the `CHECK` that the migration wrote
-  with it, and finds a name the server chose when it runs.
+  with it, and finds a name the server chose when it runs. A view or a
+  function that the same migration added over the column leaves before it, as
+  the server refuses the drop under one created `WITH SCHEMABINDING`.
 - Columnstore, XML and spatial indexes, and a table's `PERIOD FOR SYSTEM_TIME`,
-  are not modeled. A read names each one in a warning, and no plan changes or
-  drops it. See [Temporal tables](#temporal-tables) for a table whose history
-  SQL Server keeps.
+  are not modeled. A read names each one in a warning, and SQL written from the
+  read leaves it out. A drop of its table takes the index with it, and a change of
+  a column it reads is refused by the index's name, as the server refuses it
+  (`Msg 5074`). `ptah migrations checkpoint` refuses a history that creates a
+  columnstore index, because a database built from the checkpoint would lack it.
+  See [Temporal tables](#temporal-tables) for a table whose history SQL Server
+  keeps.
 - Routines have no overloads. A schema that declares two functions, or two
   procedures, of one name is refused before any statement is planned: under
   `CREATE OR ALTER` the second replaces the first without an error, measured

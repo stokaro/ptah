@@ -55,6 +55,9 @@ const (
 	// list them says so rather than refuses, and a run that left them out has
 	// nothing to say about them.
 	Events Kind = "events"
+	// Sequences are sequences. No read leaves the kind out whole; it names a
+	// sequence to a [Selector].
+	Sequences Kind = "sequences"
 )
 
 // Owned is the kind that stands for an owner's model, such as a row policy a

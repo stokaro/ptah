@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/cli/internal/editor"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/pathguard"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/urlname"
@@ -359,7 +360,8 @@ func runAtlasMigrateDiff(
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	diffResult, err := run(cmd.Context(), conn, atlasmigrate.DiffOptions{
+	// The command has no --exclude, and reads the list of the selected env.
+	diffResult, err := run(readscope.LeaveOutWithSetting(cmd.Context(), "the env of atlas.hcl"), conn, atlasmigrate.DiffOptions{
 		Runtime:      runtime,
 		Dir:          migrationsDir,
 		ReplaySource: project.replaySource(localDir),
