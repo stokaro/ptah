@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 
@@ -28,14 +28,29 @@ function launch(command) {
   }
 
   const binary = join(dirname(packagePath), 'bin', `${command}${process.platform === 'win32' ? '.exe' : ''}`);
-  const result = spawnSync(binary, process.argv.slice(2), { stdio: 'inherit' });
-  if (result.error) {
-    throw result.error;
-  }
-  if (result.signal) {
-    process.kill(process.pid, result.signal);
-  }
-  process.exit(result.status ?? 1);
+  const child = spawn(binary, process.argv.slice(2), { stdio: 'inherit' });
+  // A terminal sends Ctrl-C to the whole foreground process group. A second
+  // interrupt would tell Ptah to abandon cleanup.
+  const wait = () => {};
+  const terminate = () => child.kill('SIGTERM');
+  const hangup = () => child.kill('SIGHUP');
+  process.on('SIGINT', wait);
+  process.on('SIGTERM', terminate);
+  process.on('SIGHUP', hangup);
+  child.once('error', (error) => {
+    console.error(`ptah: ${error.message}`);
+    process.exitCode = 1;
+  });
+  child.once('close', (code, signal) => {
+    process.off('SIGINT', wait);
+    process.off('SIGTERM', terminate);
+    process.off('SIGHUP', hangup);
+    if (signal) {
+      process.kill(process.pid, signal);
+      return;
+    }
+    process.exitCode = process.exitCode || (code ?? 1);
+  });
 }
 
 export function run(command) {
