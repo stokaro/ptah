@@ -2598,6 +2598,14 @@ type Grant struct {
 	// it. A description leaves it out, since no statement it prints creates
 	// the object.
 	UndescribedObject bool `json:"undescribed_object,omitempty"`
+
+	// Wildcard marks a ClickHouse grant on every table, or every database,
+	// whose name begins with the name in the row, as `GRANT SELECT ON
+	// app.logs_* TO r` leaves it. The row is not a grant on an object of that
+	// name, which may not exist. Ptah does not manage the shape: a description
+	// leaves the row out, a comparison plans nothing for it, and a comparison
+	// that manages the role is refused.
+	Wildcard bool `json:"wildcard,omitempty"`
 }
 
 // OwnerDefault reports whether the row is a privilege an object's owner holds

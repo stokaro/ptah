@@ -1474,10 +1474,11 @@ file, exactly as any other command reaching the same URL would.
     group names that DO read back as written stay declarable, and a name the
     server itself refuses needs no gate here.
 
-  Three live shapes are handled rather than assumed away. A managed role
+  Some live shapes are handled rather than assumed away. A managed role
   carrying a partial revoke — a `GRANT` with an exception, which Ptah's model
   cannot express — fails the comparison instead of comparing equal and reporting
-  convergence. Roles are never dropped: `RolesRemoved` is reported as a named
+  convergence. So does a managed role holding a grant on a name prefix, such as
+  `db.logs_*`, which a REVOKE by that name would not take away. Roles are never dropped: `RolesRemoved` is reported as a named
   comment, because a ClickHouse role is server-wide and may carry grants no
   declared schema describes. For the same reason a read describes only the roles
   the described grants name, and leaves roles whose `storage` is `users_xml` out

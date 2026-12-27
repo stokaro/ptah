@@ -2,8 +2,10 @@ package clickhouse
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 
@@ -17,17 +19,18 @@ import (
 // live clickhouse-server 24.10.4.191 and 26.7.3.19 rather than read off a
 // manual.
 //
-// The projection names only the eight columns 24.10 has. 26.7's system.grants
-// has ten -- user_name, role_name, access_type, access_object, database, table,
-// column, is_partial_revoke, grant_option, is_wildcard -- and 24.10 has that
-// list without access_object and is_wildcard. A `SELECT *`, or a projection
-// naming either of the two, passes everything written against 26.7 and fails
-// outright on 24.10, a line internal/capabilityprobe/cells.go declares and CI
-// starts. There is deliberately no version branch: the older line's column set
-// is a subset of the newer one's, so the statement the oldest supported server
-// accepts is accepted by every newer one, and a per-version projection would be
-// a second thing to keep correct for an answer it could never give differently.
-// [Reader.version] is carried for the diagnostic instead, see [Reader.onServer].
+// The projection names only the eight columns 24.10 has, but for is_wildcard.
+// 26.7's system.grants has ten -- user_name, role_name, access_type,
+// access_object, database, table, column, is_partial_revoke, grant_option,
+// is_wildcard -- and 24.10 has that list without access_object and is_wildcard.
+// A `SELECT *`, or a projection naming either of the two unasked, passes
+// everything written against 26.7 and fails outright on 24.10, a line
+// internal/capabilityprobe/cells.go declares and CI starts. is_wildcard is named
+// where the server lists it ([Reader.marksWildcardGrants]), because without it
+// `GRANT SELECT ON db.logs_* TO r` reads as a grant on a table named logs_:
+// both lines keep the prefix in table. What stands in its place on a server
+// without it is in [grantScope]. [Reader.version] is carried for the diagnostic,
+// see [Reader.onServer].
 //
 // A user's privileges are never read. system.grants holds users and roles in one
 // table, discriminated by which of user_name and role_name is NULL. Without
@@ -72,14 +75,16 @@ import (
 //
 // The second is every row in the table, users included. Distinct aliases are
 // what keep each filter naming the catalog column it means.
-const grantsQuery = `
+func grantsQuery(marksWildcards bool) string {
+	return `
 	SELECT
 		ifNull(role_name, '') AS grantee,
 		toString(access_type) AS privilege,
 		ifNull(database, '')  AS database_name,
 		ifNull(table, '')     AS table_name,
 		is_partial_revoke,
-		grant_option
+		grant_option,
+		` + grantScope(marksWildcards) + ` AS scope
 	FROM system.grants
 	WHERE user_name IS NULL
 	  AND role_name IS NOT NULL
@@ -87,6 +92,49 @@ const grantsQuery = `
 	  AND ifNull(` + columnScopeColumn + `, '') = ''
 	ORDER BY grantee, table_name, privilege
 `
+}
+
+// The answers of [grantScope] for what one row's table column names.
+const (
+	scopeObject    uint8 = iota // the table, or the whole database
+	scopeWildcard               // a prefix of names
+	scopeUndecided              // either, on a server that does not say which
+)
+
+// grantScope is the expression that says what a row of system.grants names.
+//
+// A server that lists is_wildcard answers by itself. 24.10 takes a wildcard
+// grant and stores it, and the only surface that shows the `*` is SHOW GRANTS,
+// which this reader does not ask. There a row on a table the server holds is
+// read as a grant on that table, and a row on a name nothing has is undecided:
+// it is a wildcard grant, or a grant on a table that does not exist, and
+// revoking it by name is wrong for the first and changes nothing anybody can
+// use for the second.
+func grantScope(marksWildcards bool) string {
+	if marksWildcards {
+		return fmt.Sprintf("if(is_wildcard, %d, %d)", scopeWildcard, scopeObject)
+	}
+	return fmt.Sprintf("if(ifNull(table, '') = '' OR (ifNull(database, ''), ifNull(table, '')) IN "+
+		"(SELECT database, name FROM system.tables), %d, %d)", scopeObject, scopeUndecided)
+}
+
+// marksWildcardGrants reports whether system.grants tells a grant on every
+// table whose name begins with a prefix from a grant on one table. The question
+// goes to system.columns rather than to the server's version for the reason
+// [Reader.declaredWorkloadRows] gives: the server lists a column there only to
+// an account that may read it.
+func (r *Reader) marksWildcardGrants(ctx context.Context) (bool, error) {
+	var column string
+	err := r.db.QueryRowContext(ctx, `SELECT name FROM system.columns `+
+		`WHERE database = 'system' AND table = 'grants' AND name = 'is_wildcard'`).Scan(&column)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("clickhouse: look up how the server marks wildcard grants%s: %w", r.onServer(), err)
+	}
+	return true, nil
+}
 
 // columnScopeColumn is system.grants' column-scope column, quoted because
 // `column` is a word an unquoted identifier position should not have to argue
@@ -133,7 +181,11 @@ const configuredRoleStorage = "users_xml"
 // is what keeps the two from disagreeing about scope -- there is one definition
 // of "described", and it is the grant list.
 func (r *Reader) readRBACInto(ctx context.Context, dbName string, schema *catalog.Database) error {
-	grants, err := r.readGrants(ctx, dbName)
+	marksWildcards, err := r.marksWildcardGrants(ctx)
+	if err != nil {
+		return err
+	}
+	grants, err := r.readGrants(ctx, dbName, marksWildcards)
 	if err != nil {
 		return err
 	}
@@ -198,27 +250,48 @@ func (r *Reader) readRoleMemberships(ctx context.Context) ([]catalog.RoleMembers
 // two rows, the second with is_partial_revoke = 1, and dropping it would
 // describe a role whose effective privileges are quietly narrower than the
 // description says. Ptah plans no such shape; see catalog.Grant.IsPartialRevoke
-// for why reporting it is still the reader's job.
-func (r *Reader) readGrants(ctx context.Context, dbName string) ([]catalog.Grant, error) {
-	rows, err := r.db.QueryContext(ctx, grantsQuery, dbName)
+// for why reporting it is still the reader's job. A wildcard grant is reported
+// for the same reason, marked with catalog.Grant.Wildcard. A row the server
+// leaves undecided ([grantScope]) is marked with
+// catalog.Grant.UndescribedObject, so no comparison takes it away, and named in
+// a warning.
+func (r *Reader) readGrants(ctx context.Context, dbName string, marksWildcards bool) ([]catalog.Grant, error) {
+	rows, err := r.db.QueryContext(ctx, grantsQuery(marksWildcards), dbName)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: read grants%s: %w", r.onServer(), err)
 	}
 	defer rows.Close()
 
 	var grants []catalog.Grant
+	var undecided []string
 	for rows.Next() {
 		var (
-			role, privilege, database, table string
-			partialRevoke, grantOption       uint8
+			role, privilege, database, table  string
+			partialRevoke, grantOption, scope uint8
 		)
-		if err := rows.Scan(&role, &privilege, &database, &table, &partialRevoke, &grantOption); err != nil {
+		if err := rows.Scan(&role, &privilege, &database, &table, &partialRevoke, &grantOption, &scope); err != nil {
 			return nil, fmt.Errorf("clickhouse: scan grant%s: %w", r.onServer(), err)
 		}
-		grants = append(grants, liveGrant(role, privilege, database, table, grantOption, partialRevoke))
+		grant := liveGrant(role, privilege, database, table, grantOption, partialRevoke)
+		switch scope {
+		case scopeWildcard:
+			grant.Wildcard = true
+		case scopeUndecided:
+			if grant.IsPartialRevoke {
+				break
+			}
+			grant.UndescribedObject = true
+			undecided = append(undecided, fmt.Sprintf("%s on %s.%s to %s", privilege, database, table, role))
+		}
+		grants = append(grants, grant)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("clickhouse: read grants%s: %w", r.onServer(), err)
+	}
+	if len(undecided) > 0 {
+		slog.Warn("clickhouse: these grants name no table of the database, and system.grants does not say whether each "+
+			"is on one table or on every table whose name begins with that name, so Ptah plans nothing for them; "+
+			"SHOW GRANTS FOR the role shows which", "database", dbName, "grants", undecided)
 	}
 	return grants, nil
 }
@@ -320,11 +393,15 @@ func liveRole(name string) catalog.Role {
 	return catalog.Role{Name: name, Inherit: true, PasswordState: catalog.RolePasswordAbsent}
 }
 
-// grantedRoleNames is the set of roles the described grants name.
+// grantedRoleNames is the set of roles the described grants name. A grant that
+// a description leaves out, a wildcard one or one on an object no table read
+// names, defines no role in it.
 func grantedRoleNames(grants []catalog.Grant) map[string]bool {
 	names := make(map[string]bool, len(grants))
 	for _, grant := range grants {
-		names[grant.Role] = true
+		if !grant.Wildcard && !grant.UndescribedObject {
+			names[grant.Role] = true
+		}
 	}
 	return names
 }
