@@ -969,6 +969,11 @@ func (o *generateOutcome) report(
 	err error,
 ) error {
 	undecidednote.Report(cmd.Context(), cmd.ErrOrStderr(), o.undecided, o.current, "the desired schema")
+	if notes, ok := errors.AsType[*generator.NotesOnlyError](err); ok {
+		fmt.Fprintln(cmd.OutOrStdout(), strings.Join(notes.Notes, "\n"))
+		fmt.Fprintln(cmd.OutOrStdout(), "No statements planned, but the plan holds the notes above, so the schema is not synced.")
+		return nil
+	}
 	if err != nil {
 		return err
 	}

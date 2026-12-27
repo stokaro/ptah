@@ -386,7 +386,8 @@ type MigrationPlan struct {
 // the desired schema (from Go entities) with the current database state. It is
 // the convenience composition of [PlanMigration] and
 // [MigrationPlan.WriteFilesContext]; when the schemas already match it returns
-// nil files with a nil error rather than publishing anything.
+// nil files with a nil error rather than publishing anything. A plan with
+// only comments returns a [NotesOnlyError] carrying those comments.
 //
 // Both files are planned in [planext.StatementStyleExact] on the planners that
 // honor it: a file assumes the database it was planned against and stops at
@@ -421,8 +422,9 @@ func selectionsOf(runtime Runtime) selectext.Set {
 // current schema even when its URL pins search_path, so a reference cannot
 // resolve to a same-named catalog object. SQL bodies remain as authored.
 //
-// A nil plan with a nil error means the comparison found no changes: there is
-// nothing to publish and nothing to release. Otherwise the returned plan holds
+// A plan with comments alone returns a [NotesOnlyError]. A nil plan with a
+// nil error leaves nothing to publish or release after applying the selected
+// comparison policy. Otherwise the returned plan holds
 // the migration directory open until it is published or closed, so a caller
 // that may abandon it should defer plan.Close next to this call --
 // [MigrationPlan.Close] is a no-op on a published plan.

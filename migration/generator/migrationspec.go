@@ -5,6 +5,7 @@ package generator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -175,6 +176,7 @@ func planGeneratedMigrationSpecs(
 
 	specs := make([]generatedMigrationSpec, 0, len(ordered))
 	allAssessments := make([]safety.StatementAssessment, 0)
+	var notes []string
 	for _, group := range ordered {
 		if !group.diff.HasChanges() {
 			continue
@@ -191,6 +193,10 @@ func planGeneratedMigrationSpecs(
 			AllowValueRounding:   policy.AllowValueRounding,
 			ValueRoundingRequest: policy.ValueRoundingRequest,
 		})
+		if note, ok := errors.AsType[*NotesOnlyError](err); ok {
+			notes = append(notes, note.Notes...)
+			continue
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -200,6 +206,13 @@ func planGeneratedMigrationSpecs(
 		specs = append(specs, spec)
 		allAssessments = append(allAssessments, assessments...)
 		version++
+	}
+	if len(notes) > 0 {
+		if len(specs) == 0 {
+			return nil, nil, &NotesOnlyError{Notes: notes}
+		}
+		// Keep the notes with the first executable group, after its directives.
+		specs[0].UpSQL += "\n" + strings.Join(notes, "\n") + "\n"
 	}
 	return withSkipComments(specs, skipped), allAssessments, nil
 }
@@ -464,7 +477,10 @@ func renderGeneratedMigrationSQL(
 		return "", "", err
 	}
 	all := slices.Concat(statements, tailStatements)
-	if len(all) == 0 || !hasActualSQLStatements(all) {
+	if !hasActualSQLStatements(all) {
+		if len(all) > 0 {
+			return "", "", &NotesOnlyError{Notes: all}
+		}
 		return "", "", nil
 	}
 	header := fmt.Sprintf("-- Migration generated from schema differences\n-- Generated on: %s\n-- Direction: %s\n\n",
@@ -572,4 +588,16 @@ func leftOut(ctx context.Context, omissions []renderer.Omission) string {
 		return ""
 	}
 	return strings.Join(comments, "\n") + "\n\n"
+}
+
+// NotesOnlyError reports changes with planner notes but no executable SQL.
+// [PlanMigration] and [GenerateMigration] return no files for such a plan.
+type NotesOnlyError struct {
+	// Notes contains the rendered comments in plan order.
+	Notes []string
+}
+
+// Error reports why the migration has no statements to write.
+func (e *NotesOnlyError) Error() string {
+	return "no executable migration statements:\n" + strings.Join(e.Notes, "\n")
 }

@@ -5191,7 +5191,11 @@ than an error. `VerifyReport.Verdict` reduces a run to one word and never
 reports an empty run as verified.
 
 `migration/generator.PlanMigration` performs loading, diff planning, safety
-checks, and optional shadow verification without publishing files. Its
+checks, and optional shadow verification without publishing files.
+If the plan contains only comments, `PlanMigration` and `GenerateMigration`
+return a `*generator.NotesOnlyError`. The `Notes` field holds the rendered
+comments in order. A matching schema returns a nil result and nil error.
+The
 `MigrationPlan.WriteFiles` method publishes the validated artifacts once. The
 plan records the migration-directory snapshot used during planning and refuses
 publication with `generator.ErrMigrationDirectoryChanged` if that history

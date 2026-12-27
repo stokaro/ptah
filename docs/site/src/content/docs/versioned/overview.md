@@ -69,7 +69,10 @@ ptah migrations generate \
 ```
 
 `plan` previews the SQL for the difference between the desired schema and the
-database; `generate` writes that difference as the same pair of files.
+database. `generate` writes that difference as a pair of files. If the
+plan contains only notes, such as a change that requires a manual
+migration, `generate` prints the notes and reports that the schema is
+not synced. It writes no files.
 
 ## The lifecycle both share
 
