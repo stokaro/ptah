@@ -637,6 +637,10 @@ the database holds now, not the ones the desired tables declare.
 
 ## Column collations
 
+Ptah checks the new type and collation before applying a column change.
+If either cannot be rendered, the plan fails before any statement runs,
+including a step that drops the existing default.
+
 A column's `COLLATE` is written right after its type, each part of the name
 quoted, so a mixed-case name and a schema keep what they name:
 

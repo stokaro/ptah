@@ -11,6 +11,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"ptah.run/core/platform"
 	"ptah.run/core/sqlutil"
@@ -79,6 +80,7 @@ func YugabyteDB() migratorext.Services {
 // existing schema answers the same about the database.
 func Family() migratorext.Services {
 	return migratorext.Services{
+		CheckScript:   checkScript,
 		Catalog:       catalog{},
 		VersionColumn: catalog{},
 		Owners:        catalog{},
@@ -204,4 +206,39 @@ func (timeouts) Statements(timeouts migrationfile.Timeouts, scope migratorext.Sc
 		setup = append(setup, "SET LOCAL statement_timeout = '"+migratorext.MillisLiteral(timeouts.StatementTimeout)+"'")
 	}
 	return setup, nil, nil
+}
+
+// checkScript prevents a protocol deadlock. PostgreSQL waits for copy data
+// and the statement executor waits for PostgreSQL to finish the command.
+func checkScript(text string) error {
+	if !strings.Contains(strings.ToLower(text), "stdin") {
+		return nil
+	}
+	for i, statement := range sqlutil.SplitStatementsForDialect(platform.Postgres, text) {
+		if copiesFromStdin(statement) {
+			return fmt.Errorf("statement %d uses COPY FROM STDIN, which requires a client data stream. Export the rows with pg_dump --inserts", i+1)
+		}
+	}
+	return nil
+}
+
+func copiesFromStdin(statement string) bool {
+	tokens := significantTokens(statement)
+	if len(tokens) < 4 || !tokens[0].MatchIdentifierValue("COPY") {
+		return false
+	}
+	depth := 0
+	for i := 1; i < len(tokens)-1; i++ {
+		switch tokens[i].Value {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		default:
+			if depth == 0 && tokens[i].MatchIdentifierValue("FROM") && tokens[i+1].MatchIdentifierValue("STDIN") {
+				return true
+			}
+		}
+	}
+	return false
 }

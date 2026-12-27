@@ -239,6 +239,9 @@ type HistorySchema interface {
 type Services struct {
 	// Dialects are the canonical names of the dialects these services serve.
 	Dialects []string
+	// CheckScript refuses scripts that need a client protocol the migration
+	// runner cannot supply. It runs before any statement of the script.
+	CheckScript func(string) error
 	// Catalog asks the engine's catalog about the migrator's tables. Nil
 	// asks information_schema for a column, by the configured schema, and
 	// refuses to ask whether a table exists.
