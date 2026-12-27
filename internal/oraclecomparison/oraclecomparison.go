@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/indexkey"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/storedexpr"
 )
@@ -63,7 +64,7 @@ func (IndexDefinitions) DefinitionChanged(desired schemamodel.Index, current cat
 func reducedTo(declared, held key) bool {
 	return declared.desc && held.desc && held.expression == "" &&
 		strings.HasPrefix(strings.ToUpper(strings.TrimSpace(declared.expression)), "CASE") &&
-		storedexpr.Compare(declared.expression, sqlident.Quote(platform.Oracle, held.column), platform.Oracle) != storedexpr.Different
+		storedexpr.Compare(declared.expression, sqlident.Quote(platform.Oracle, sqlident.UnquoteDoubleQuoted(held.column)), platform.Oracle) != storedexpr.Different
 }
 
 // key is one key of an index: a column or an expression, and its direction.
@@ -78,9 +79,26 @@ func declaredKeys(index schemamodel.Index) []key {
 	}
 	keys := make([]key, len(index.Parts))
 	for position, part := range index.Parts {
-		keys[position] = keyOver(part.Name, part.Expr, part.Desc)
+		column, expression := part.Name, part.Expr
+		if name, ok := columnOf(expression); ok {
+			column, expression = name, ""
+		}
+		keys[position] = keyOver(column, expression, part.Desc)
 	}
 	return keys
+}
+
+// columnOf names the column a declared expression is, where it is one and
+// nothing else, as in the `"A"` an HCL file may hold for a key of the column.
+func columnOf(expression string) (name string, ok bool) {
+	keys, suffixed, ok := indexkey.Read(expression, platform.Oracle)
+	if !ok || suffixed || len(keys) != 1 || keys[0].Column == "" {
+		return "", false
+	}
+	if quoted := keys[0].Column; strings.HasPrefix(quoted, `"`) {
+		return sqlident.CatalogName(platform.Oracle, sqlident.UnquoteDoubleQuoted(quoted)), true
+	}
+	return sqlident.UnquotedName(platform.Oracle, keys[0].Column), true
 }
 
 func reportedKeys(index catalog.Index) []key {

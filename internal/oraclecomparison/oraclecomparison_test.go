@@ -31,6 +31,11 @@ func TestIndexDefinitions_KeepsAnUnchangedIndex(t *testing.T) {
 			reported: catalog.Index{IsUnique: true, Parts: []catalog.IndexPart{{Name: "A", Desc: true}, {Name: "B"}}},
 		},
 		{
+			name:     "columns written as expressions",
+			declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Expr: `"A"`, Desc: true}, {Expr: `"mC"`}, {Expr: "b"}}},
+			reported: catalog.Index{Parts: []catalog.IndexPart{{Name: "A", Desc: true}, {Name: `"mC"`}, {Name: "B"}}},
+		},
+		{
 			name:     "an expression",
 			declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Expr: "UPPER(b)", Desc: true}, {Name: "id"}}},
 			reported: catalog.Index{Parts: []catalog.IndexPart{{Expr: `UPPER("B")`, Desc: true}, {Name: "ID"}}},
@@ -83,6 +88,7 @@ func TestIndexDefinitions_ReportsAnotherDefinition(t *testing.T) {
 		{name: "a key less", declared: schemamodel.Index{Fields: []string{"a"}}},
 		{name: "another column", declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Name: "c"}, {Expr: "UPPER(b)"}}}},
 		{name: "a quoted column of another name", declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Name: `"a"`}, {Expr: "UPPER(b)"}}}},
+		{name: "a column in quotes in another case", declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Expr: `"a"`}, {Expr: "UPPER(b)"}}}},
 		{name: "another order", declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Expr: "UPPER(b)"}, {Name: "a"}}}},
 		{name: "another direction", declared: schemamodel.Index{Parts: []schemamodel.IndexPart{{Name: "a", Desc: true}, {Expr: "UPPER(b)"}}}},
 		{name: "a column for an expression", declared: schemamodel.Index{Fields: []string{"a", "b"}}},
