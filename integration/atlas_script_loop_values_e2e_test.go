@@ -426,10 +426,13 @@ END $$`, claim, queue))
 
 	out, err := runCompatVerb("script", "loop", "--url", databaseURL, "--file", script)
 
-	// The third call finds the queue empty, and its NULL fails the condition,
-	// which ends the run with nothing to do.
-	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	// CALL returns a row even when the queue is empty. Its NULL key fails
+	// the third batch's condition after the first two have committed.
+	c.Assert(err, qt.ErrorMatches, `(?s).*loop "call" batch 3: condition "claimed".*condition is not satisfied`, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, `batch 3: condition "claimed"`)
+	c.Assert(out, qt.Not(qt.Contains), "Nothing to do.")
+	c.Assert(strings.Count(out, "-- tx commit"), qt.Equals, 2)
+	c.Assert(strings.Count(out, "-- tx rollback"), qt.Equals, 1)
 	var remaining int
 	c.Assert(conn.QueryRowContext(c.Context(), "SELECT count(*) FROM "+queue).Scan(&remaining), qt.IsNil)
 	c.Assert(remaining, qt.Equals, 0, qt.Commentf("%s", out))

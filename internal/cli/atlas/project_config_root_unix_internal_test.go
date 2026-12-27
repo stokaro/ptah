@@ -125,11 +125,11 @@ func TestAtlasProjectCaptureLocalPreservesProjectRoot(t *testing.T) {
   }
 }
 `), 0o600), qt.IsNil)
-	project, _, err := openAtlasProject(context.Background(), atlasProjectFlagValues{
+	project, _, err := openAtlasProjectWithPolicy(context.Background(), atlasProjectFlagValues{
 		configPath:  "file://" + filepath.ToSlash(filepath.Join(projectDir, "atlas.hcl")),
 		configNamed: true,
 		envName:     "local",
-	})
+	}, atlascompatpolicy.Full(), "")
 	c.Assert(err, qt.IsNil)
 
 	preservedDir := filepath.Join(parentDir, "preserved")
