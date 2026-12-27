@@ -97,6 +97,11 @@ ClickHouse workload entity or a role, survives the reset of the shadow
 database. The checkpoint reads the shadow database once before the replay,
 leaves out of the file what that read found, and names it on stderr.
 
+In PostgreSQL the checkpoint compares schema privileges granted to `PUBLIC`
+before and after replay. If the history leaves `USAGE` on schema `public`
+unchanged, neither file changes it. A history that revokes `USAGE` writes the
+revoke in the up file and the matching grant in the down file.
+
 A role the server held stays in the file when the history's SQL names it, in
 any letter case and inside a string or a comment too, or when something the
 replay created refers to it: a grant on a table or a view the replay created,
