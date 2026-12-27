@@ -1674,6 +1674,15 @@ type Sequence struct {
 	// engine's default scope, per node on CockroachDB. Only a read of a
 	// CockroachDB database sets it.
 	CachePerSession bool `json:"cache_per_session,omitempty"`
+
+	// LastValue is the value the sequence issued last, or the one it issues
+	// first where it has issued none since it was created or restarted, as
+	// SQL Server's sys.sequences.current_value reports it. A reader sets it
+	// where a changed Start moves the counter, so that a comparison plans no
+	// Start the counter has reached. It is nil from every other reader. It
+	// counts the rows a database holds rather than its schema, so it is a
+	// reader-only fact and never serialized.
+	LastValue *int64 `json:"-"`
 }
 
 // QualifiedName returns schema.sequence when Schema is set, or Name otherwise.

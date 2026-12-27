@@ -166,6 +166,37 @@ func TestRenderer_AlterSequenceSpellsRestartWith(t *testing.T) {
 	c.Assert(sql, qt.Not(qt.Contains), "[s] START WITH")
 }
 
+// TestRenderer_AlterSequenceKeepsAReachedStart pins the restart a plan writes.
+// RESTART WITH makes the new start the next value, so the server is asked
+// where the counter is when the statement runs, in either direction, and a
+// counter that has reached the start keeps its place while the other options
+// change.
+func TestRenderer_AlterSequenceKeepsAReachedStart(t *testing.T) {
+	const reached = "-- SQLSERVER: RESTART WITH moves the counter of sequence [app].[s]: the next value it issues is 5. " +
+		"A counter that has reached 5 stays where it is.\n" +
+		"IF NOT EXISTS (SELECT 1 FROM sys.sequences WHERE object_id = OBJECT_ID(N'[app].[s]')\n" +
+		"    AND ((increment > 0 AND current_value >= 5) OR (increment < 0 AND current_value <= 5)))\n"
+	tests := []struct {
+		name string
+		node *ast.AlterSequenceNode
+		want string
+	}{
+		{name: "the start alone", node: ast.NewAlterSequence("s"), want: "    ALTER SEQUENCE [app].[s] RESTART WITH 5;\n"},
+		{name: "another option", node: ast.NewAlterSequence("s").SetIncrement(2), want: "    ALTER SEQUENCE [app].[s] RESTART WITH 5 INCREMENT BY 2\n" +
+			"ELSE\n    ALTER SEQUENCE [app].[s] INCREMENT BY 2;\n"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			sql, err := New().Render(test.node.SetSchema("app").SetStart(5).SetKeepReachedStart(true))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(sql, qt.Equals, reached+test.want)
+		})
+	}
+}
+
 // TestRenderer_AlterSequenceReportsATypeChangeItCannotMake pins the fourth:
 // `ALTER SEQUENCE ... AS <type>` is `Argument 'AS' cannot be used in an ALTER
 // SEQUENCE statement`.

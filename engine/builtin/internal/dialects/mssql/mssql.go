@@ -749,6 +749,7 @@ func (r *Renderer) renderAlterSequence(node *ast.AlterSequenceNode) error {
 			"the association is not made.", node.Name, node.OwnedBy)
 	}
 	options := sequenceOptions("", nil, node.Increment, node.MinValue, node.MaxValue, node.Cache, node.Cycle)
+	kept := options
 	if node.Start != nil {
 		// RESTART WITH, not START WITH: the engine refuses the second spelling
 		// in an ALTER, and the first also resets the sequence's current value.
@@ -760,8 +761,36 @@ func (r *Renderer) renderAlterSequence(node *ast.AlterSequenceNode) error {
 	if node.Comment != "" {
 		r.w.WriteLinef("-- %s", node.Comment)
 	}
-	r.w.WriteLinef("ALTER SEQUENCE %s %s;", sequenceIdentifier(node.Name, node.Schema), strings.Join(options, " "))
+	name := sequenceIdentifier(node.Name, node.Schema)
+	if node.Start != nil && node.KeepReachedStart {
+		r.renderForwardRestart(name, *node.Start, options, kept)
+		return nil
+	}
+	r.w.WriteLinef("ALTER SEQUENCE %s %s;", name, strings.Join(options, " "))
 	return nil
+}
+
+// renderForwardRestart restarts the sequence name at start with options, unless
+// the counter has reached start, and then alters it with kept, the options
+// without the restart.
+//
+// The server answers where the counter is when the statement runs, because a
+// migration is written on one database and runs on others: one whose counter is
+// at 900 where the restart was planned may be at 7000 where it runs, and
+// RESTART WITH 5000 would issue 2000 values a second time. A sequence that is
+// gone has no row in sys.sequences, so the ALTER runs and the server names it.
+func (r *Renderer) renderForwardRestart(name string, start int64, options, kept []string) {
+	r.w.WriteLinef("-- SQLSERVER: RESTART WITH moves the counter of sequence %s: the next value it issues is %d. "+
+		"A counter that has reached %d stays where it is.", name, start, start)
+	lines := []string{
+		fmt.Sprintf("IF NOT EXISTS (SELECT 1 FROM sys.sequences WHERE object_id = OBJECT_ID(N%s)", escapeStringLiteral(name)),
+		fmt.Sprintf("    AND ((increment > 0 AND current_value >= %d) OR (increment < 0 AND current_value <= %d)))", start, start),
+		fmt.Sprintf("    ALTER SEQUENCE %s %s", name, strings.Join(options, " ")),
+	}
+	if len(kept) > 0 {
+		lines = append(lines, "ELSE", fmt.Sprintf("    ALTER SEQUENCE %s %s", name, strings.Join(kept, " ")))
+	}
+	r.w.WriteLinef("%s;", strings.Join(lines, "\n"))
 }
 
 // renderDropSequence renders a T-SQL DROP SEQUENCE.
