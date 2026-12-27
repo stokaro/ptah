@@ -1723,29 +1723,8 @@ func (p atlasParser) parseMigrationAttr(
 			migration.Baseline = value
 			cfg.presence.mark(fieldMigrationBaseline)
 		}
-	case "to_version":
-		if p.ignoreVersionedExtensions {
-			return p.tolerateUnknownAttr("env.migration", attrName, attr)
-		}
-		value, err := p.stringAttr(attrName, attr)
-		if err != nil {
-			return err
-		}
-		if strings.TrimSpace(value) == "" {
-			return p.invalidValue(attrName, attr, fmt.Errorf("a migration target version must not be empty"))
-		}
-		migration.ToVersion = value
-		cfg.presence.mark(fieldMigrationToVersion)
-	case "exclude":
-		if p.ignoreVersionedExtensions {
-			return p.tolerateUnknownAttr("env.migration", attrName, attr)
-		}
-		values, err := p.nullableMigrationExclude(attr)
-		if err != nil {
-			return err
-		}
-		cfg.MigrationExclude = values
-		cfg.presence.mark(fieldMigrationExclude)
+	case "to_version", "exclude":
+		return p.parseMigrationSelectionAttr(attrName, attr, migration, cfg)
 	case "revisions_schema":
 		value, err := p.stringAttr(attrName, attr)
 		if err != nil {
@@ -1777,6 +1756,33 @@ func (p atlasParser) parseMigrationAttr(
 	default:
 		return p.tolerateUnknownAttr("env.migration", attrName, attr)
 	}
+	return nil
+}
+
+// parseMigrationSelectionAttr handles the versioned extensions that narrow a
+// migration's target version or the schema objects it compares.
+func (p atlasParser) parseMigrationSelectionAttr(attrName string, attr *hclsyntax.Attribute, migration *MigrationConfig, cfg *Config) error {
+	if p.ignoreVersionedExtensions {
+		return p.tolerateUnknownAttr("env.migration", attrName, attr)
+	}
+	if attrName == "exclude" {
+		values, err := p.nullableMigrationExclude(attr)
+		if err != nil {
+			return err
+		}
+		cfg.MigrationExclude = values
+		cfg.presence.mark(fieldMigrationExclude)
+		return nil
+	}
+	value, err := p.stringAttr(attrName, attr)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(value) == "" {
+		return p.invalidValue(attrName, attr, fmt.Errorf("a migration target version must not be empty"))
+	}
+	migration.ToVersion = value
+	cfg.presence.mark(fieldMigrationToVersion)
 	return nil
 }
 

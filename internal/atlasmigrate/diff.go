@@ -450,24 +450,7 @@ func generateDiff(
 		return DiffResult{}, err
 	}
 	if opts.DryRun {
-		result := DiffResult{SQL: joinFileContentSQL(contents)}
-		if opts.PreviewFiles {
-			if opts.VerifyName != nil {
-				if err := opts.VerifyName(opts.Name); err != nil {
-					return DiffResult{}, err
-				}
-			}
-			layout := diffWriteLayout{format: opts.dirFormat()}
-			versions, err := layout.nextVersions(openedDir.snapshots.publication, len(contents))
-			if err != nil {
-				return DiffResult{}, err
-			}
-			result.PreviewFiles, err = composeMigrationArtifacts(layout.dirFormat(), opts.Name, versions, contents)
-			if err != nil {
-				return DiffResult{}, err
-			}
-		}
-		return result, nil
+		return previewDiffArtifacts(opts, openedDir.snapshots.publication, contents)
 	}
 	if opts.VerifyName != nil {
 		if err := opts.VerifyName(opts.Name); err != nil {
@@ -483,6 +466,28 @@ func generateDiff(
 		opts.PreparePublication,
 		diffWriteLayout{format: opts.dirFormat()},
 	)
+}
+
+func previewDiffArtifacts(opts DiffOptions, publication fsnapshot.Snapshot, contents []MigrationFileContent) (DiffResult, error) {
+	result := DiffResult{SQL: joinFileContentSQL(contents)}
+	if !opts.PreviewFiles {
+		return result, nil
+	}
+	if opts.VerifyName != nil {
+		if err := opts.VerifyName(opts.Name); err != nil {
+			return DiffResult{}, err
+		}
+	}
+	layout := diffWriteLayout{format: opts.dirFormat()}
+	versions, err := layout.nextVersions(publication, len(contents))
+	if err != nil {
+		return DiffResult{}, err
+	}
+	result.PreviewFiles, err = composeMigrationArtifacts(layout.dirFormat(), opts.Name, versions, contents)
+	if err != nil {
+		return DiffResult{}, err
+	}
+	return result, nil
 }
 
 func validatedDiffReplaySource(snapshot fsnapshot.Snapshot, opts DiffOptions) (fs.FS, error) {

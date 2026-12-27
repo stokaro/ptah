@@ -193,21 +193,9 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 		return AppliedResult{}, err
 	}
 
-	shadowSchemas, err := opts.readSchemas(ctx, shadowConn)
+	replayed, err := opts.readReplayedSchema(ctx, shadowConn)
 	if err != nil {
-		return AppliedResult{}, appliedError("re-introspect", "shadow_scope_error", "resolve shadow schemas", err)
-	}
-	shadowSchema, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), shadowConn, shadowSchemas)
-	if err != nil {
-		return AppliedResult{}, appliedError("re-introspect", "re_introspect_error", "read shadow schema", err)
-	}
-	// Where a schema is a database, the replay's grants name the shadow
-	// database. They are the target's own grants, so they are compared under
-	// the target's database.
-	shadowSchema = atlasschema.RebindDatabase(shadowSchema, shadowConn.Info(), opts.TargetConn.Info())
-	replayed, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, shadowSchema, opts.TargetConn.Info().Dialect, opts.Runtime)
-	if err != nil {
-		return AppliedResult{}, appliedError("schema-match", "conversion_error", "convert shadow schema", err)
+		return AppliedResult{}, err
 	}
 	targetSchema = revisiontable.WithoutOn(targetSchema, opts.MetadataTables, opts.TargetConn.Info())
 	if opts.Scope != nil {
@@ -255,6 +243,27 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 	result.NotPlanned = enumrebuild.KeptOrders(diff)
 	result.Undecided = undecidedMismatches(undecided)
 	return result, nil
+}
+
+func (o AppliedVerifyOptions) readReplayedSchema(ctx context.Context, shadowConn *dbschema.DatabaseConnection) (*schemamodel.Database, error) {
+	schemas, err := o.readSchemas(ctx, shadowConn)
+	if err != nil {
+		return nil, appliedError("re-introspect", "shadow_scope_error", "resolve shadow schemas", err)
+	}
+	predicted, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), shadowConn, schemas)
+	if err != nil {
+		return nil, appliedError("re-introspect", "re_introspect_error", "read shadow schema", err)
+	}
+	// Where a schema is a database, the replay's grants name the shadow
+	// database. They are the target's own grants, so they are compared under
+	// the target's database.
+	target := o.TargetConn.Info()
+	predicted = atlasschema.RebindDatabase(predicted, shadowConn.Info(), target)
+	replayed, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, predicted, target.Dialect, o.Runtime)
+	if err != nil {
+		return nil, appliedError("schema-match", "conversion_error", "convert shadow schema", err)
+	}
+	return replayed, nil
 }
 
 func (o AppliedVerifyOptions) readSchemas(ctx context.Context, conn *dbschema.DatabaseConnection) ([]string, error) {

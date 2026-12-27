@@ -775,19 +775,8 @@ func (p atlasParser) validateAtlasBodyStructure(scope string, body *hclsyntax.Bo
 	// both exit 0 on the pinned binary. Value rules belong on the tolerance path,
 	// which runs per selected env after the context is built. See
 	// [atlasStructAttributeRule].
-	for _, name := range sortedAttributeNames(body.Attributes) {
-		if !slices.Contains(structure.attributes, name) {
-			if !structure.allowUnknownAttributes {
-				return unsupportedAttr(name, body.Attributes[name])
-			}
-			if scope == "env" && atlasEnvSchemaVariable(name) {
-				continue
-			}
-			if err := p.recordIgnoredAttr(scope, name, body.Attributes[name]); err != nil {
-				return err
-			}
-			continue
-		}
+	if err := p.validateAtlasBodyAttributes(scope, body, structure); err != nil {
+		return err
 	}
 
 	seen := make(map[string]struct{})
@@ -834,6 +823,24 @@ func (p atlasParser) validateAtlasBodyStructure(scope string, body *hclsyntax.Bo
 			continue
 		}
 		if err := p.validateAtlasBodyStructure(scope+"."+block.Type, block.Body, blockStructure.body); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p atlasParser) validateAtlasBodyAttributes(scope string, body *hclsyntax.Body, structure atlasBodyStructure) error {
+	for _, name := range sortedAttributeNames(body.Attributes) {
+		if slices.Contains(structure.attributes, name) {
+			continue
+		}
+		if !structure.allowUnknownAttributes {
+			return unsupportedAttr(name, body.Attributes[name])
+		}
+		if scope == "env" && atlasEnvSchemaVariable(name) {
+			continue
+		}
+		if err := p.recordIgnoredAttr(scope, name, body.Attributes[name]); err != nil {
 			return err
 		}
 	}
