@@ -946,7 +946,7 @@ func (r *Reader) readIndexes(ctx context.Context, tables []catalog.Table) ([]cat
 		return nil, err
 	}
 
-	columns, err := r.readIndexColumns(ctx, collationsOf(tables))
+	columns, err := r.readIndexColumns(ctx, keyColumnsOf(tables))
 	if err != nil {
 		return nil, err
 	}
@@ -962,25 +962,30 @@ func (r *Reader) readIndexes(ctx context.Context, tables []catalog.Table) ([]cat
 	return indexes, nil
 }
 
-// collationsOf maps each table's column to the collation it compares with, the
-// lookup that tells a key over a collated column from a key a user wrote.
-func collationsOf(tables []catalog.Table) map[string]map[string]string {
-	held := make(map[string]map[string]string, len(tables))
+// keyColumn is what decides how the catalog spells an index key over a column:
+// the collation the column compares with, and whether its type has a time zone.
+type keyColumn struct {
+	collation string
+	timeZone  bool
+}
+
+// keyColumnsOf maps each table to its visible columns, the lookup that tells a
+// key over a column from a key a user wrote.
+func keyColumnsOf(tables []catalog.Table) map[string]map[string]keyColumn {
+	held := make(map[string]map[string]keyColumn, len(tables))
 	for _, table := range tables {
-		columns := make(map[string]string, len(table.Columns))
+		columns := make(map[string]keyColumn, len(table.Columns))
 		for _, column := range table.Columns {
-			columns[column.Name] = column.EffectiveCollate
+			columns[column.Name] = keyColumn{collation: column.EffectiveCollate, timeZone: strings.HasSuffix(column.DataType, "WITH TIME ZONE")}
 		}
 		held[table.Name] = columns
 	}
 	return held
 }
 
-// readIndexColumns reads the key parts of every index. collations is the
-// collation each column of each table compares with, keyed by table and then
-// column name: a key listed under a hidden column is mapped back to the column
-// only when that column holds the sort the key applies.
-func (r *Reader) readIndexColumns(ctx context.Context, collations map[string]map[string]string) (map[string][]catalog.IndexPart, error) {
+// readIndexColumns reads the key parts of every index. columns are the visible
+// columns of each table ([keyColumnsOf]).
+func (r *Reader) readIndexColumns(ctx context.Context, columns map[string]map[string]keyColumn) (map[string][]catalog.IndexPart, error) {
 	rows, err := r.db.QueryContext(ctx, indexColumnQuery, r.schema)
 	if err != nil {
 		return nil, err
@@ -995,26 +1000,40 @@ func (r *Reader) readIndexColumns(ctx context.Context, collations map[string]map
 		if err := rows.Scan(&index, &table, &column, &descend, &position, &expression); err != nil {
 			return nil, err
 		}
-		// A key over a column with a collation is listed under a hidden
-		// column; the key is the column's own when the column holds the sort
-		// the key applies (see oraclecollation.SortKeyColumn). A user's
-		// NLSSORT over a column that holds another collation is a
-		// function-based index like any other.
-		part := catalog.IndexPart{Name: column, Desc: descend == "DESC"}
-		base, sort, sorted := oraclecollation.SortKeyColumn(column, expression.String)
-		if sorted && strings.EqualFold(collations[table][base], sort) {
-			part.Name = base
-		} else if name, whole := columnOf(expression.String); whole && part.Desc {
-			part.Name = name
-		} else if hidden := strings.HasPrefix(column, "SYS_NC") && strings.TrimSpace(expression.String) != ""; hidden {
-			// A function-based key is listed under a hidden column. The
-			// expression is what the key is, and a part carries one or the
-			// other.
-			part.Name, part.Expr = "", r.localExpression(strings.TrimSpace(expression.String))
+		part := r.indexPart(column, strings.TrimSpace(expression.String), columns[table])
+		part.Desc = descend == "DESC"
+		if name, whole := columnOf(part.Expr); whole && part.Desc {
+			part.Name, part.Expr = name, ""
 		}
 		parts[index] = append(parts[index], part)
 	}
 	return parts, rows.Err()
+}
+
+// indexPart is the key the catalog lists under the column listed, with
+// expression where it keeps one.
+//
+// Oracle lists a function-based key under a column it adds to the table for it,
+// SYS_NC00004$, and the expression is what the key is. Some keys over a column
+// are such expressions too: one over a column with a collation, which sorts by
+// it (see [oraclecollation.SortKeyColumn]), and one over a TIMESTAMP WITH TIME
+// ZONE column, which is SYS_EXTRACT_UTC of it, measured on 21.3 and 23.26.4. The
+// key is then the column's own, so a declaration that names the column finds
+// it. A user's NLSSORT over a column that holds another collation is a
+// function-based index like any other.
+func (r *Reader) indexPart(listed, expression string, columns map[string]keyColumn) catalog.IndexPart {
+	if expression == "" || !strings.HasPrefix(listed, "SYS_NC") {
+		return catalog.IndexPart{Name: listed}
+	}
+	if base, sort, sorted := oraclecollation.SortKeyColumn(listed, expression); sorted && strings.EqualFold(columns[base].collation, sort) {
+		return catalog.IndexPart{Name: base}
+	}
+	if argument, ok := strings.CutPrefix(expression, "SYS_EXTRACT_UTC("); ok {
+		if base, whole := columnOf(strings.TrimSuffix(argument, ")")); whole && columns[base].timeZone {
+			return catalog.IndexPart{Name: base}
+		}
+	}
+	return catalog.IndexPart{Expr: r.localExpression(expression)}
 }
 
 // columnOf names the column an expression is, where it is one column and

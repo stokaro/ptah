@@ -15,10 +15,11 @@ import (
 	"ptah.run/internal/dbschema/dbtest"
 )
 
-// held is the collation each column of table T compares with: A holds
-// BINARY_CI, B none, U the one a character column that names none reads.
-var held = map[string]map[string]string{
-	"T": {"A": "BINARY_CI", "B": "", "U": "USING_NLS_COMP"},
+// held are the visible columns of table T. A compares with BINARY_CI, B with
+// none, U with the one a character column that names none reads, and TZ has a
+// time zone.
+var held = map[string]map[string]keyColumn{
+	"T": {"A": {collation: "BINARY_CI"}, "B": {}, "U": {collation: "USING_NLS_COMP"}, "TZ": {timeZone: true}},
 }
 
 // An index over a column with a collation is listed under a hidden column, and
@@ -67,6 +68,24 @@ func TestReadIndexColumns_NamesTheColumnOfADescendingKey(t *testing.T) {
 	})
 }
 
+// A key over a TIMESTAMP WITH TIME ZONE column is listed as SYS_EXTRACT_UTC of
+// it, and the key is the column's. The same call over another column is a
+// function-based key. Measured on Oracle 21.3 and 23.26.4.
+func TestReadIndexColumns_NamesATimeZoneColumn(t *testing.T) {
+	c := qt.New(t)
+
+	db := dbtest.Open(t, answeringIndexCatalog)
+	reader := &Reader{db: db.SQL, schema: "APP"}
+
+	parts, err := reader.readIndexColumns(t.Context(), held)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(parts["CX_TZ"], qt.DeepEquals, []catalog.IndexPart{
+		{Name: "TZ", Desc: true},
+		{Expr: `SYS_EXTRACT_UTC("B")`},
+	})
+}
+
 // A user-written NLSSORT over a column that holds another collation lists the
 // same expression as the key over a collated column. Mapping it to the column
 // would read it as a plain index and hide the function from the comparison, so
@@ -88,7 +107,7 @@ func TestReadIndexColumns_KeepsAnNLSSortOverAColumnWithAnotherCollation(t *testi
 	c.Assert(parts["NS_OTHER"][0].Expr, qt.Equals, `NLSSORT("A",'nls_sort=''BINARY_AI''')`)
 }
 
-// answeringIndexCatalog answers the key parts of seven indexes, and refuses a
+// answeringIndexCatalog answers the key parts of eight indexes, and refuses a
 // projection that does not read the expression of a key part.
 func answeringIndexCatalog(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
 	if !contains(query, "all_ind_expressions") || !contains(query, "ie.column_expression") {
@@ -108,6 +127,8 @@ func answeringIndexCatalog(query string, _ []driver.NamedValue) (dbtest.QueryRes
 			{"CX_FN", "T", "SYS_NC00006$", "ASC", int64(1), `UPPER("B")`},
 			{"NS_USER", "T", "SYS_NC00007$", "ASC", int64(1), `NLSSORT("B",'nls_sort=''binary_ci''')`},
 			{"NS_OTHER", "T", "SYS_NC00008$", "ASC", int64(1), `NLSSORT("A",'nls_sort=''BINARY_AI''')`},
+			{"CX_TZ", "T", "SYS_NC00013$", "DESC", int64(1), `SYS_EXTRACT_UTC("TZ")`},
+			{"CX_TZ", "T", "SYS_NC00014$", "ASC", int64(2), `SYS_EXTRACT_UTC("B")`},
 		},
 	}, nil
 }
