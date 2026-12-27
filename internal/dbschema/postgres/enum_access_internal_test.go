@@ -23,6 +23,8 @@ func TestEnumAccess(t *testing.T) {
 		want       *catalog.TypeAccess
 	}{
 		{name: "not asked"},
+		{name: "an owner this connection cannot give a type to", text: `{"owner": "app", "owner_withheld": true, "changed": false, "usage": null}`,
+			want: &catalog.TypeAccess{Owner: "app", OwnerWithheld: true}},
 		{name: "privileges nobody changed", text: `{"owner": "app", "changed": false, "usage": null}`, want: &catalog.TypeAccess{Owner: "app"}},
 		{name: "granted privileges", text: `{"owner": "app", "changed": true, "usage": [{"grantee": "", "grantable": false}, {"grantee": "Web", "grantable": true}]}`,
 			want: &catalog.TypeAccess{Owner: "app", Changed: true, Usage: []catalog.TypeGrant{{}, {Grantee: "Web", Grantable: true}}}},
@@ -50,14 +52,18 @@ func TestEnumAccess_FailurePath(t *testing.T) {
 	c.Assert(got, qt.IsNil)
 }
 
-// TestEnumAccessExpr asks each server for what its catalog holds.
+// TestEnumAccessExpr asks each server for what its catalog holds. To give a type
+// to another role takes the SET option of the membership where the server has
+// it, and only a PostgreSQL superuser needs no CREATE for the owner.
 func TestEnumAccessExpr(t *testing.T) {
 	tests := []struct {
-		dialect   string
-		wantUsage bool
+		dialect string
+		// wantPostgres reports a server with the ACL, the SET option and the
+		// superuser of PostgreSQL.
+		wantPostgres bool
 	}{
-		{dialect: platform.Postgres, wantUsage: true},
-		{dialect: platform.YugabyteDB, wantUsage: true},
+		{dialect: platform.Postgres, wantPostgres: true},
+		{dialect: platform.YugabyteDB, wantPostgres: true},
 		{dialect: platform.CockroachDB},
 	}
 	for _, test := range tests {
@@ -68,7 +74,10 @@ func TestEnumAccessExpr(t *testing.T) {
 			got := reader.enumAccessExpr()
 
 			c.Assert(got, qt.Contains, "pg_get_userbyid(t.typowner)")
-			c.Assert(strings.Contains(got, "aclexplode"), qt.Equals, test.wantUsage)
+			c.Assert(got, qt.Contains, "has_schema_privilege(pg_get_userbyid(t.typowner)::text, n.oid, 'CREATE')")
+			c.Assert(strings.Contains(got, "aclexplode"), qt.Equals, test.wantPostgres)
+			c.Assert(strings.Contains(got, "THEN 'SET' ELSE 'MEMBER'"), qt.Equals, test.wantPostgres)
+			c.Assert(strings.Contains(got, "rolsuper"), qt.Equals, test.wantPostgres)
 		})
 	}
 }

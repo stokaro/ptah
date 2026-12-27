@@ -19,6 +19,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/pgtypeaccess"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -221,14 +222,20 @@ func indexedLevelPlan(c *qt.C, dialect string, caps capability.Capabilities, ind
 	return planner.GenerateSchemaDiffSQLWithOptions(c.Context(), runtime, diff, dialect, planext.Options{Capabilities: caps})
 }
 
+// levelAccess is the statement that runs steps on the enum level.
+func levelAccess(steps ...pgtypeaccess.Step) string {
+	return pgtypeaccess.Block(`"level"`, steps) + ";"
+}
+
 // typeUsage is a default privilege that lets role use a new type.
 func typeUsage(role string) catalog.CreationPrivilege {
 	return catalog.CreationPrivilege{ObjectType: "TYPE", Role: role, Privilege: "USAGE"}
 }
 
 // TestGenerateSchemaDiffSQL_RestoresWhoMayUseAnEnum_HappyPath pins what a rebuilt
-// enum gets back from the old one. The change of owner is the last statement:
-// the role that runs the plan may lose its rights with it.
+// enum gets back from the old one. What names a role goes into the block that
+// asks the server for the role, with the change of owner last: the role that
+// runs the plan may lose its rights with it. What names none stays outside.
 func TestGenerateSchemaDiffSQL_RestoresWhoMayUseAnEnum_HappyPath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -239,22 +246,26 @@ func TestGenerateSchemaDiffSQL_RestoresWhoMayUseAnEnum_HappyPath(t *testing.T) {
 		{name: "a reader that did not ask", want: []string{dropLevel}},
 		{name: "the role that runs the plan", access: &catalog.TypeAccess{Owner: "deployer"}, want: []string{dropLevel}},
 		{name: "another owner and changed privileges", access: &catalog.TypeAccess{Owner: "App", Changed: true, Usage: []catalog.TypeGrant{{Grantee: "web"}, {Grantee: "ops", Grantable: true}}},
-			want: []string{dropLevel, `REVOKE USAGE ON TYPE "level" FROM PUBLIC;`, `GRANT USAGE ON TYPE "level" TO "web";`, `GRANT USAGE ON TYPE "level" TO "ops" WITH GRANT OPTION;`,
-				`ALTER TYPE "level" OWNER TO "App";`}},
+			want: []string{dropLevel, `REVOKE USAGE ON TYPE "level" FROM PUBLIC;`, levelAccess(pgtypeaccess.Step{Action: pgtypeaccess.GrantUsage, Role: "web"},
+				pgtypeaccess.Step{Action: pgtypeaccess.GrantUsageWithOption, Role: "ops"}, pgtypeaccess.Step{Action: pgtypeaccess.SetOwner, Role: "App"})}},
+		{name: "an owner the role that runs the plan may not give the type to", access: &catalog.TypeAccess{Owner: "App", OwnerWithheld: true, Changed: true, Usage: []catalog.TypeGrant{{}, {Grantee: "web"}}},
+			want: []string{dropLevel, levelAccess(pgtypeaccess.Step{Action: pgtypeaccess.GrantUsage, Role: "web"})}},
 		{name: "a grant beside the one to every role", access: &catalog.TypeAccess{Owner: "deployer", Changed: true, Usage: []catalog.TypeGrant{{}, {Grantee: "web"}}},
-			want: []string{dropLevel, `GRANT USAGE ON TYPE "level" TO "web";`}},
+			want: []string{dropLevel, levelAccess(pgtypeaccess.Step{Action: pgtypeaccess.GrantUsage, Role: "web"})}},
 		{name: "default privileges for roles the old type did not name", access: &catalog.TypeAccess{Owner: "deployer"},
 			created: []catalog.CreationPrivilege{typeUsage("ro"), typeUsage("deployer"), {ObjectType: "TABLE", Role: "web", Privilege: "SELECT"}},
-			want:    []string{dropLevel, `REVOKE USAGE ON TYPE "level" FROM "ro";`}},
+			want:    []string{dropLevel, levelAccess(pgtypeaccess.Step{Action: pgtypeaccess.RevokeUsage, Role: "ro"})}},
 		{name: "a default privilege with more than the old type gave",
 			access:  &catalog.TypeAccess{Owner: "deployer", Changed: true, Usage: []catalog.TypeGrant{{}, {Grantee: "web"}}},
 			created: []catalog.CreationPrivilege{{ObjectType: "TYPE", Role: "web", Privilege: "USAGE", WithOption: true}},
-			want:    []string{dropLevel, `REVOKE GRANT OPTION FOR USAGE ON TYPE "level" FROM "web";`, `GRANT USAGE ON TYPE "level" TO "web";`}},
+			want: []string{dropLevel, levelAccess(pgtypeaccess.Step{Action: pgtypeaccess.RevokeOption, Role: "web"},
+				pgtypeaccess.Step{Action: pgtypeaccess.GrantUsage, Role: "web"})}},
 		{name: "default privileges that withhold what the old type gave every role", access: &catalog.TypeAccess{Owner: "deployer"},
 			created: []catalog.CreationPrivilege{{ObjectType: "TYPE", Role: "PUBLIC", Privilege: "USAGE", Withheld: true}},
 			want:    []string{dropLevel, `GRANT USAGE ON TYPE "level" TO PUBLIC;`}},
 		{name: "a server that lists no roles", access: &catalog.TypeAccess{Owner: "deployer", Unlisted: true},
 			created: []catalog.CreationPrivilege{typeUsage("ro")}, want: []string{dropLevel}},
+		{name: "a server that runs no such statement in a block", access: &catalog.TypeAccess{Owner: "App", Unlisted: true}, want: []string{dropLevel, `ALTER TYPE "level" OWNER TO "App";`}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -268,6 +279,22 @@ func TestGenerateSchemaDiffSQL_RestoresWhoMayUseAnEnum_HappyPath(t *testing.T) {
 			c.Assert(got[len(got)-len(test.want):], qt.DeepEquals, test.want)
 		})
 	}
+}
+
+// TestGenerateSchemaDiffSQL_NamesAnOwnerItCannotRestore_HappyPath pins that the
+// plan says who owned an enum it cannot give back.
+func TestGenerateSchemaDiffSQL_NamesAnOwnerItCannotRestore_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	runtime := must.Must(builtin.New())
+	current := &catalog.Database{ConnectedRole: "deployer", Tables: []catalog.Table{heldLevel("t")},
+		Enums: []catalog.Enum{{Name: "level", Values: []string{"b", "a"}, Access: &catalog.TypeAccess{Owner: "App", OwnerWithheld: true}}}}
+	diff := must.Must(schemadiff.CompareWithDialect(c.Context(), declaredLevel([]string{"a", "b"}), current, platform.Postgres, runtime))
+
+	sql, err := planner.GenerateSchemaDiffSQL(c.Context(), runtime, diff, platform.Postgres)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Contains, `-- WARNING: enum level belongs to role "App", and the role that runs this plan may not give it back: `)
+	c.Assert(sql, qt.Not(qt.Contains), "OWNER TO")
 }
 
 // usedDomain is a declaration and a database with the domain d, which a column

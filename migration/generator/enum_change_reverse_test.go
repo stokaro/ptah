@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/pgtypeaccess"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/schemadiff"
 )
@@ -93,7 +94,9 @@ func TestPlanBidirectionalSchemaDiff_KeepsEnumAccessOnRollback(t *testing.T) {
 	forward, rollback := planEnumBothWays(c, desired, current)
 
 	c.Assert(forward, qt.Equals, "ALTER TYPE \"level\" ADD VALUE 'b';\n")
-	c.Assert(rollback, qt.Contains, "REVOKE USAGE ON TYPE \"level\" FROM PUBLIC;\nREVOKE USAGE ON TYPE \"level\" FROM \"ro\";\nALTER TYPE \"level\" OWNER TO \"app\";\n")
+	c.Assert(rollback, qt.Contains, "REVOKE USAGE ON TYPE \"level\" FROM PUBLIC;\n"+pgtypeaccess.Block(`"level"`, []pgtypeaccess.Step{
+		{Action: pgtypeaccess.RevokeUsage, Role: "ro"}, {Action: pgtypeaccess.SetOwner, Role: "app"},
+	})+";\n")
 }
 
 func planEnumBothWays(c *qt.C, desired *schemamodel.Database, current *catalog.Database) (forward, rollback string) {

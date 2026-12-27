@@ -1954,7 +1954,11 @@ DROP TYPE "public"."severity__ptah_old";
   of a partitioned table comes back with the index of each partition, and every
   one keeps its name.
 - The new type gets the owner and the privileges of the old one at the end of the
-  plan. On CockroachDB it gets the owner alone.
+  plan. A role that the server does not have, or an owner that the connected role
+  cannot give the type to, is left out with a warning, so the plan also runs on a
+  server without those roles. A `REVOKE` from `PUBLIC` always runs. On
+  CockroachDB the new type gets the owner alone, and a server without that role
+  refuses the statement.
 - `ALTER COLUMN ... TYPE` writes the table again and locks it.
 - A plan that removes a value starts with a query for the rows that hold it. If
   there is one, the query fails with the names of the columns, and nothing has

@@ -28,13 +28,13 @@ func enumPlan(c *qt.C, desired *schemamodel.Database, current *catalog.Database)
 	runtime := must.Must(builtin.New())
 	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, platform.Postgres, runtime)
 	c.Assert(err, qt.IsNil)
-	sql, err := planner.GenerateSchemaDiffSQL(c.Context(), runtime, diff, platform.Postgres)
-	lines := slices.DeleteFunc(strings.Split(sql, "\n"), func(line string) bool { return line == "" || strings.HasPrefix(line, "--") })
-	statements := strings.SplitAfter(strings.Join(lines, "\n"), ";")
-	for i := range statements {
-		statements[i] = strings.TrimSpace(statements[i])
+	planned, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), runtime, diff, platform.Postgres)
+	var statements []string
+	for _, statement := range planned {
+		lines := slices.DeleteFunc(strings.Split(statement, "\n"), func(line string) bool { return line == "" || strings.HasPrefix(line, "--") })
+		statements = append(statements, strings.TrimSuffix(strings.Join(lines, "\n"), ";")+";")
 	}
-	return slices.DeleteFunc(statements, func(statement string) bool { return statement == "" }), err
+	return slices.DeleteFunc(statements, func(statement string) bool { return statement == ";" }), err
 }
 
 // guardLevel is the statement ahead of a plan that takes the value c out of the
