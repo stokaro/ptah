@@ -1853,3 +1853,46 @@ type Model%d struct {
 		}
 	}
 }
+
+func TestParseFS_FailurePath_RejectsLinkedModelDirectory(t *testing.T) {
+	c := qt.New(t)
+	fsys := fstest.MapFS{
+		".models/orders.go": {Data: []byte("package models\n//ptah:schema:table name=\"orders\"\ntype Order struct{}\n")},
+		"shared":            {Mode: fs.ModeSymlink, Data: []byte(".models")},
+	}
+
+	result, err := goschema.ParseFS(rowSecurityOwners, fsys, ".")
+
+	c.Assert(err, qt.ErrorMatches, "refuse to parse symlinked Go source directory shared")
+	c.Assert(result, qt.IsNil)
+}
+
+func TestParseFS_HappyPath_IgnoresLinkedDirectoriesOutsideSourceSelection(t *testing.T) {
+	c := qt.New(t)
+	fsys := fstest.MapFS{
+		".models/orders.go": {Data: []byte("package models\n//ptah:schema:table name=\"orders\"\ntype Order struct{}\n")},
+		".hidden.go":        {Mode: fs.ModeSymlink, Data: []byte(".models")},
+		"vendor":            {Mode: fs.ModeSymlink, Data: []byte(".models")},
+		"README":            {Data: []byte("hello\n")},
+		"notes":             {Mode: fs.ModeSymlink, Data: []byte("README")},
+		"models.go":         {Data: []byte("package models\n//ptah:schema:table name=\"users\"\ntype User struct{}\n")},
+	}
+
+	result, err := goschema.ParseFS(rowSecurityOwners, fsys, ".")
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Tables, qt.HasLen, 1)
+	c.Assert(result.Tables[0].Name, qt.Equals, "users")
+}
+
+func TestParseFS_FailurePath_RejectsUnresolvedLinkInSourceTree(t *testing.T) {
+	c := qt.New(t)
+	fsys := fstest.MapFS{
+		"shared": {Mode: fs.ModeSymlink, Data: []byte("absent")},
+	}
+
+	result, err := goschema.ParseFS(rowSecurityOwners, fsys, ".")
+
+	c.Assert(err, qt.ErrorMatches, "refuse to parse unresolved Go source link shared: .*")
+	c.Assert(result, qt.IsNil)
+}

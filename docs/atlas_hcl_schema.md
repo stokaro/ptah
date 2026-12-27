@@ -313,7 +313,11 @@ same as the real names in every one of those positions, which is what makes this
 a general "drop names I do not model" policy rather than support for any
 particular name. The tolerance therefore covers every position, not a shortlist.
 
-Three limits are deliberate.
+The loader refuses `renamed_from` on a table or column in either mode.
+It also refuses the SQL directive `-- atlas:renamed_from`. Apply a migration
+with an explicit rename before updating the schema declaration.
+
+Three other limits are deliberate.
 
 Tolerance is name-level, never subtree-level. The body of a dropped construct is
 still *evaluated*, so `annotation { gql = "Thing" }` is accepted while each of
@@ -862,10 +866,14 @@ Atlas features that Ptah cannot represent without losing semantics, including:
   name the block does not define
 - view and materialized-view column types, which the server derives
 - trigger `update_of` column lists, `referencing`, `when`, constraint, and
-  deferrable metadata
+  deferrable metadata, and arguments passed to a trigger function
 - permission targets other than schema, table, and sequence
 - HCL objects outside direct schema definitions, such as realms and other
   dialect-specific object types
+
+Inspection records omitted triggers and indexes on materialized views in
+`ptah:not-described` header comments. Each record names the owning relation
+and the object so applying the document can keep the live definition.
 
 A top-level `env` block is refused. It marks the file as an `atlas.hcl` project
 file rather than a schema file, and a project file holds no schema objects, so

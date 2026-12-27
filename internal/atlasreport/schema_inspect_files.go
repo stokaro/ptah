@@ -10,12 +10,15 @@ import (
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/hashicorp/hcl/v2/hclwrite"
+	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/sqlscript"
+	"ptah.run/internal/tableref"
 )
 
 // Split modes mirror the documented Atlas schema inspect split strategies:
@@ -62,6 +65,9 @@ func (r *SchemaInspectReport) split(args ...any) (schemaInspectArchive, error) {
 		return schemaInspectArchive{}, err
 	}
 	opts.DefaultSchema = r.defaultSchemaName()
+	if r != nil {
+		opts.Dialect = r.info.Dialect
+	}
 	if opts.DefaultSchema == "" {
 		opts.DefaultSchema = splitFallbackSchema
 	}
@@ -231,6 +237,7 @@ type schemaInspectSplitOptions struct {
 	Mode          string
 	Extension     string
 	DefaultSchema string
+	Dialect       string
 }
 
 func atlasSchemaInspectSplitArgs(args ...any) (schemaInspectSplitOptions, string, error) {
@@ -363,24 +370,20 @@ func perObjectSQLFiles(statements []string, opts schemaInspectSplitOptions) []sc
 func groupSQLStatements(statements []string, opts schemaInspectSplitOptions) []schemaInspectArchiveFile {
 	grouped := newArchiveGrouper(opts.Extension)
 	for _, statement := range statements {
-		kind, name := sqlStatementKindAndName(statement)
-		key := sqlGroupKey(opts.Mode, kind, name, opts.DefaultSchema)
+		key := sqlGroupKey(statement, opts)
 		grouped.append(key, ensureTrailingSemicolon(statement))
 	}
 	return grouped.files()
 }
 
-func sqlGroupKey(mode, kind, name, defaultSchema string) string {
-	if mode == splitModeType {
-		if kind == "" {
-			return "objects"
-		}
+func sqlGroupKey(statement string, opts schemaInspectSplitOptions) string {
+	if opts.Mode == splitModeSchema {
+		return sanitizeSchemaInspectFileName(sqlStatementSchema(statement, opts))
+	}
+	if kind, _ := sqlStatementKindAndName(statement); kind != "" {
 		return kind
 	}
-	if schema, _, ok := strings.Cut(name, "."); ok {
-		return sanitizeSchemaInspectFileName(trimSQLIdentifier(schema))
-	}
-	return sanitizeSchemaInspectFileName(defaultSchema)
+	return "objects"
 }
 
 func sqlMainFile(imports []string) schemaInspectArchiveFile {
@@ -434,6 +437,8 @@ func isSQLCreateModifier(field string) bool {
 
 func sqlCreateKind(field string) string {
 	switch strings.ToUpper(field) {
+	case "SCHEMA":
+		return "schemas"
 	case "TABLE":
 		return "tables"
 	case "INDEX":
@@ -499,47 +504,139 @@ func splitSchemaInspectHCL(hclText string, opts schemaInspectSplitOptions) (sche
 		return groupHCLBlocks(blocks, opts), nil
 	}
 	files := make([]schemaInspectArchiveFile, 0, len(blocks))
-	for index, block := range blocks {
-		kind, name := hclBlockKindAndName(block)
-		filePath := fmt.Sprintf("objects/%04d%s", index+1, opts.Extension)
-		if kind != "" {
-			filePath = kind + "/" + sanitizeSchemaInspectFileName(name) + opts.Extension
-		}
+	for position, block := range blocks {
 		files = append(files, schemaInspectArchiveFile{
-			Path: filePath,
+			Path: hclGroupKey(opts, block, position) + opts.Extension,
 			Data: strings.TrimSpace(block.Text) + "\n",
 		})
 	}
 	return schemaInspectArchive{Files: files}, nil
 }
 
-// groupHCLBlocks buckets top-level blocks into one file per schema or per
-// object type, preserving block order inside every bucket and bucket order of
-// first appearance.
+// groupHCLBlocks preserves block order within each file. A declaration using
+// on must stay with its relation so that reading a member retains its schema
+// reference and any feature object that requires its parent table.
 func groupHCLBlocks(blocks []schemaInspectHCLBlock, opts schemaInspectSplitOptions) schemaInspectArchive {
 	grouped := newArchiveGrouper(opts.Extension)
+	relations := make(map[string][]schemaInspectHCLBlock)
 	for _, block := range blocks {
-		key := hclGroupKey(opts.Mode, block, opts.DefaultSchema)
-		grouped.append(key, strings.TrimSpace(block.Text)+"\n")
+		if len(block.Labels) != 0 && hclRelationType(block.Type) {
+			relations[block.Labels[0]] = append(relations[block.Labels[0]], block)
+		}
+	}
+	for _, block := range blocks {
+		key := hclGroupKey(opts, block, 0)
+		if owner, found := hclOnOwner(block.On, relations); found {
+			key = hclGroupKey(opts, owner, 0)
+		}
+		text := block.Text
+		if opts.Mode == splitModeSchema {
+			text = qualifySplitHCLForeignKeys(block, relations)
+		}
+		grouped.append(key, strings.TrimSpace(text)+"\n")
 	}
 	return schemaInspectArchive{Files: grouped.files()}
 }
 
-func hclGroupKey(mode string, block schemaInspectHCLBlock, defaultSchema string) string {
-	if mode == splitModeType {
+// A short HCL foreign-key reference gets its schema from the referenced
+// table block. Spell out that schema when the block belongs to another file.
+func qualifySplitHCLForeignKeys(block schemaInspectHCLBlock, relations map[string][]schemaInspectHCLBlock) string {
+	var result strings.Builder
+	position := 0
+	for _, ref := range block.ForeignTables {
+		targets := relations[ref.Name]
+		if len(targets) != 1 || targets[0].Type != "table" || targets[0].Schema == "" || targets[0].Schema == block.Schema {
+			continue
+		}
+		result.WriteString(block.Text[position:ref.AfterRoot])
+		schema := targets[0].Schema
+		if hclsyntax.ValidIdentifier(schema) {
+			result.WriteByte('.')
+			result.WriteString(schema)
+		} else {
+			result.WriteByte('[')
+			result.Write(hclwrite.TokensForValue(cty.StringVal(schema)).Bytes())
+			result.WriteByte(']')
+		}
+		position = ref.AfterRoot
+	}
+	result.WriteString(block.Text[position:])
+	return result.String()
+}
+
+func hclGroupKey(opts schemaInspectSplitOptions, block schemaInspectHCLBlock, position int) string {
+	switch opts.Mode {
+	case splitModeType:
 		if dir := hclBlockDir(block.Type); dir != "" {
 			return dir
 		}
 		return "objects"
+	case splitModeObject:
+		kind, name := hclBlockKindAndName(block)
+		if kind != "" {
+			return kind + "/" + sanitizeSchemaInspectFileName(name)
+		}
+		return fmt.Sprintf("objects/%04d", position+1)
 	}
 	schema := block.Schema
 	if block.Type == "schema" && len(block.Labels) > 0 {
 		schema = block.Labels[0]
 	}
 	if schema == "" {
-		schema = defaultSchema
+		schema = opts.DefaultSchema
 	}
 	return sanitizeSchemaInspectFileName(schema)
+}
+
+func hclRelationType(kind string) bool {
+	return kind == "table" || kind == "view" || kind == "materialized"
+}
+
+func hclOnOwner(on hcl.Expression, relations map[string][]schemaInspectHCLBlock) (schemaInspectHCLBlock, bool) {
+	if on == nil {
+		return schemaInspectHCLBlock{}, false
+	}
+	var kind, name, schema string
+	if value, diags := on.Value(nil); !diags.HasErrors() && value.IsKnown() && !value.IsNull() && value.Type() == cty.String {
+		ref, ok := tableref.Parse(value.AsString())
+		if !ok {
+			return schemaInspectHCLBlock{}, false
+		}
+		name, schema = ref.Name, ref.Schema
+	} else {
+		traversal, diags := hcl.AbsTraversalForExpr(on)
+		if diags.HasErrors() || len(traversal) < 2 || len(traversal) > 3 || !hclRelationType(traversal.RootName()) {
+			return schemaInspectHCLBlock{}, false
+		}
+		kind, name = traversal.RootName(), hclTraversalName(traversal[len(traversal)-1])
+		if len(traversal) == 3 {
+			schema = hclTraversalName(traversal[1])
+		}
+	}
+
+	var owner schemaInspectHCLBlock
+	for _, relation := range relations[name] {
+		if kind != "" && relation.Type != kind || schema != "" && relation.Schema != schema {
+			continue
+		}
+		if owner.Type != "" {
+			return schemaInspectHCLBlock{}, false
+		}
+		owner = relation
+	}
+	return owner, owner.Type != ""
+}
+
+func hclTraversalName(step hcl.Traverser) string {
+	switch step := step.(type) {
+	case hcl.TraverseAttr:
+		return step.Name
+	case hcl.TraverseIndex:
+		if step.Key.IsKnown() && !step.Key.IsNull() && step.Key.Type() == cty.String {
+			return step.Key.AsString()
+		}
+	}
+	return ""
 }
 
 // archiveGrouper accumulates grouped file contents deterministically: buckets
@@ -574,10 +671,44 @@ func (g *archiveGrouper) files() []schemaInspectArchiveFile {
 }
 
 type schemaInspectHCLBlock struct {
-	Type   string
-	Labels []string
-	Schema string
-	Text   string
+	Type          string
+	Labels        []string
+	Schema        string
+	Text          string
+	On            hcl.Expression
+	ForeignTables []shortHCLTableRef
+}
+
+type shortHCLTableRef struct {
+	Name      string
+	AfterRoot int
+}
+
+func shortHCLForeignTableRefs(block *hclsyntax.Block) []shortHCLTableRef {
+	if block.Type != "table" {
+		return nil
+	}
+	var refs []shortHCLTableRef
+	for _, nested := range block.Body.Blocks {
+		attr := nested.Body.Attributes["ref_columns"]
+		if nested.Type != "foreign_key" || attr == nil {
+			continue
+		}
+		tuple, ok := attr.Expr.(*hclsyntax.TupleConsExpr)
+		if !ok {
+			continue
+		}
+		for _, expr := range tuple.Exprs {
+			traversal, diags := hcl.AbsTraversalForExpr(expr)
+			if diags.HasErrors() || len(traversal) != 4 || traversal.RootName() != "table" || hclTraversalName(traversal[2]) != "column" {
+				continue
+			}
+			refs = append(refs, shortHCLTableRef{
+				Name: hclTraversalName(traversal[1]), AfterRoot: traversal[0].SourceRange().End.Byte - block.Range().Start.Byte,
+			})
+		}
+	}
+	return refs
 }
 
 func splitTopLevelHCLBlocks(hclText string) ([]schemaInspectHCLBlock, error) {
@@ -593,11 +724,17 @@ func splitTopLevelHCLBlocks(hclText string) ([]schemaInspectHCLBlock, error) {
 	blocks := make([]schemaInspectHCLBlock, 0, len(body.Blocks))
 	for _, block := range body.Blocks {
 		blockRange := block.Range()
+		var on hcl.Expression
+		if attr := block.Body.Attributes["on"]; attr != nil && (block.Type == "policy" || block.Type == "trigger") {
+			on = attr.Expr
+		}
 		blocks = append(blocks, schemaInspectHCLBlock{
-			Type:   block.Type,
-			Labels: slices.Clone(block.Labels),
-			Schema: hclBlockSchemaName(block, source),
-			Text:   string(blockRange.SliceBytes(source)),
+			Type:          block.Type,
+			Labels:        slices.Clone(block.Labels),
+			Schema:        hclBlockSchemaName(block),
+			Text:          string(blockRange.SliceBytes(source)),
+			On:            on,
+			ForeignTables: shortHCLForeignTableRefs(block),
 		})
 	}
 	return blocks, nil
@@ -614,16 +751,20 @@ func hclBlockKindAndName(block schemaInspectHCLBlock) (kind, name string) {
 	return hclBlockDir(block.Type), name
 }
 
-func hclBlockSchemaName(block *hclsyntax.Block, source []byte) string {
+func hclBlockSchemaName(block *hclsyntax.Block) string {
 	attr := block.Body.Attributes["schema"]
 	if attr == nil {
 		return ""
 	}
-	raw := string(attr.Expr.Range().SliceBytes(source))
-	raw = strings.TrimSpace(raw)
-	raw = strings.TrimPrefix(raw, "schema.")
-	raw = strings.Trim(raw, `"`)
-	return raw
+	value, diags := attr.Expr.Value(nil)
+	if !diags.HasErrors() && value.IsKnown() && !value.IsNull() && value.Type() == cty.String {
+		return value.AsString()
+	}
+	traversal, diags := hcl.AbsTraversalForExpr(attr.Expr)
+	if !diags.HasErrors() && len(traversal) == 2 && traversal.RootName() == "schema" {
+		return hclTraversalName(traversal[1])
+	}
+	return ""
 }
 
 func hclBlockTypeUsesSchemaInPath(kind string) bool {

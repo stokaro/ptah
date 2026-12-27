@@ -37,6 +37,11 @@ directory (default `./seeds`):
 - A `.sql` file in the directory that does not match the convention fails the
   run before anything is applied.
 
+For a Kubernetes ConfigMap or Secret volume, pass the mount directory as
+`--seeds-dir`. Ptah tracks each seed under its published path, so rotating
+the volume with the same files leaves applied seeds recorded under the
+same names.
+
 Starting state for the steps below:
 
 ```text

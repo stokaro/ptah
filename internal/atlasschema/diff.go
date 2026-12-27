@@ -43,6 +43,7 @@ import (
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/devlock"
 	"ptah.run/internal/devreach"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/invalidindex"
 	"ptah.run/internal/offlinenames"
 	"ptah.run/internal/omissionnote"
@@ -143,6 +144,10 @@ type DiffOptions struct {
 	// is bound to its side, so two private in-memory databases opened with one
 	// URL are read as the two databases they are.
 	FromHeld, ToHeld *dbschema.DatabaseConnection
+	// ShowRefusedChanges writes a change the planner refuses as a comment that
+	// gives the refusal, beside the statements of every other change. A caller
+	// that prints the diff sets it, and one that runs the statements does not.
+	ShowRefusedChanges bool
 	// Diagnostics receives non-fatal notices, such as unmatched --exclude
 	// selectors and undecidable additions. It never receives plan output, so
 	// the bytes on standard output stay unchanged.
@@ -933,6 +938,9 @@ func diffResolvedStates(
 	// itself, and the guard reads the drop policy from here; see
 	// [DiffPolicy.CompareOptions]. schema apply sets the same fields.
 	compareOpts := opts.Policy.CompareOptions()
+	if err := opts.Policy.RequestReorder(compareOpts); err != nil {
+		return comparedDiff{}, err
+	}
 	compareOpts.Dialect = dialect
 	// Two whole MySQL-family servers are compared database by database too,
 	// as the pinned community binary v1.3.0 compares them: measured on MySQL
@@ -1258,23 +1266,38 @@ func plannedDiffChanges(
 	dialect string,
 	planOptions planext.Options,
 ) ([]atlasreport.SchemaChange, []int, error) {
-	if !diff.HasChanges() {
+	if !enumrebuild.Plans(diff) {
 		return nil, nil, nil
 	}
 	// diff is compared with the diff policy applied, and says whether there is
 	// anything to plan. The plan is made from compared with the kinds the
 	// policy skips, as schema apply makes it: the planner removes the same
 	// changes again, and the statements open with a comment for each.
-	changes, plan, err := planChanges(ctx, opts.Runtime, compared, dialect, planOptions)
+	var changes []atlasreport.SchemaChange
+	planned := func(diff *difftypes.SchemaDiff) (plan planner.RenderedPlan, err error) {
+		changes, plan, err = planChanges(ctx, opts.Runtime, diff, dialect, planOptions)
+		return plan, err
+	}
+	var plan planner.RenderedPlan
+	var refused []*enumrebuild.RefusedError
+	var err error
+	if opts.ShowRefusedChanges {
+		plan, refused, err = enumrebuild.Shown(compared, planned)
+	} else {
+		plan, err = planned(compared)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("generate schema diff SQL: %w", err)
 	}
-	if !opts.ChangeComments {
-		return changes, nil, nil
+	var explaining []int
+	if opts.ChangeComments {
+		if explaining, err = nameDiffChanges(changes, plan, dialect); err != nil {
+			return nil, nil, fmt.Errorf("generate schema diff SQL: %w", err)
+		}
+		explaining = append(explaining, make([]int, len(refused))...)
 	}
-	explaining, err := nameDiffChanges(changes, plan, dialect)
-	if err != nil {
-		return nil, nil, fmt.Errorf("generate schema diff SQL: %w", err)
+	for _, change := range refused {
+		changes = append(changes, atlasreport.SchemaChange{Cmd: "-- NOT PLANNED: " + strings.ReplaceAll(change.Reason, "\n", " ")})
 	}
 	return changes, explaining, nil
 }

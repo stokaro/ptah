@@ -58,7 +58,7 @@ func TestDriftPage_TheTablesAreFound(t *testing.T) {
 func reportedCategories() map[string]safety.Severity {
 	diffs := []*difftypes.SchemaDiff{
 		{RLSForceChanged: difftypes.RLSForceChanges{schemamodel.RLSEnabledTable{Forced: true}}},
-		{EnumsModified: []difftypes.EnumDiff{{EnumName: "level", Reordered: true}}},
+		{EnumsModified: []difftypes.EnumDiff{{EnumName: "level", Reordered: true, RebuildForOrder: true}}},
 		{TablesModified: []difftypes.TableDiff{{ColumnsModified: []difftypes.ColumnDiff{
 			{Changes: map[string]string{"type": "vector(3) -> vector(4)"}},
 		}}}},

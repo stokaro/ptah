@@ -93,6 +93,10 @@ func TestUserTypeSpelling_NamesTheSchemaTheServerLeftOut(t *testing.T) {
 			DomainSchema: "ext", FormattedType: `"Code"`}, want: `ext."Code"`},
 		{name: "a domain of the connection's schema", column: catalog.Column{DataType: "integer", UDTName: "int4", UDTSchema: "pg_catalog", DomainName: "code",
 			DomainSchema: "public", FormattedType: "code"}, want: "code"},
+		{name: "the one-byte type", column: catalog.Column{DataType: `"char"`, UDTName: "char", UDTSchema: "pg_catalog"}, want: `"char"`},
+		{name: "a domain over the one-byte type", column: catalog.Column{DataType: `"char"`, UDTName: "char", UDTSchema: "pg_catalog", DomainName: "flag",
+			DomainSchema: "public", FormattedType: "flag"}, want: "flag"},
+		{name: "a one-character string", column: catalog.Column{DataType: "character", UDTName: "bpchar", UDTSchema: "pg_catalog"}, want: ""},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

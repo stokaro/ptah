@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/config"
+	"ptah.run/core/coverage"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
@@ -579,8 +580,8 @@ type indexComparison struct {
 	caps        capability.Capabilities
 	// rules are the target's comparison rules.
 	rules schemacomparison.Rules
-	// coverage withholds the removal of an index in a schema the desired
-	// state does not describe.
+	// coverage withholds removal of an omitted index or an index in an
+	// omitted schema.
 	coverage Coverage
 }
 
@@ -672,7 +673,9 @@ func appendIndexDifferences(
 		if partitionAttachedIndexIsNotPlannable(entry) {
 			continue
 		}
-		if _, exists := desired[identity]; !exists && comparison.coverage.PlansRemovalIn(entry.index.Schema) {
+		if _, exists := desired[identity]; !exists && comparison.coverage.plansRelationPartRemoval(
+			coverage.Index, entry.index.Schema, entry.index.TableName, entry.index.Name, comparison.semantics,
+		) {
 			removals = append(removals, entry)
 		}
 	}

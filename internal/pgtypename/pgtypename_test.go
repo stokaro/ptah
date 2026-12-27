@@ -113,26 +113,29 @@ func TestRef_String(t *testing.T) {
 	}
 }
 
-// TestFolded reads the unquoted name of a created type as the server does and
-// leaves every other text as written.
-func TestFolded(t *testing.T) {
+// TestDeclaredFromSQL pins which text of a column's type changes on its way
+// into a model that does not say SQL wrote it: the text a declaration has as its
+// name to the letter, which SQL reads in lower case.
+func TestDeclaredFromSQL(t *testing.T) {
+	declared := pgtypename.Declared{{Name: "Mood"}, {Schema: "App", Name: "Vec"}, {Name: "plain"}}
 	tests := []struct {
-		spelling, want string
+		text, want string
 	}{
-		{spelling: "Mood", want: "mood"},
-		{spelling: "App.Mood[3]", want: "app.mood[3]"},
-		{spelling: "GEOMETRY(Point,4326)", want: "geometry(Point,4326)"},
-		{spelling: `"Mood"`, want: `"Mood"`},
-		{spelling: `"App".Mood`, want: `"App".Mood`},
-		{spelling: "VARCHAR(20)", want: "VARCHAR(20)"},
-		{spelling: "TIMESTAMP WITH TIME ZONE", want: "TIMESTAMP WITH TIME ZONE"},
-		{spelling: "Order", want: "order"},
+		{text: "Mood", want: "mood"},
+		{text: "Vec[3]", want: "vec[3]"},
+		{text: `"Mood"`, want: `"Mood"`},
+		{text: "MOOD", want: "MOOD"},
+		{text: "PLAIN", want: "PLAIN"},
+		{text: "STRING(20)", want: "STRING(20)"},
+		{text: "GEOMETRY(Point,4326)", want: "GEOMETRY(Point,4326)"},
+		{text: "VARCHAR(20)", want: "VARCHAR(20)"},
+		{text: "TIMESTAMP WITH TIME ZONE", want: "TIMESTAMP WITH TIME ZONE"},
 	}
 	for _, test := range tests {
-		t.Run(test.spelling, func(t *testing.T) {
+		t.Run(test.text, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(pgtypename.Folded(test.spelling), qt.Equals, test.want)
+			c.Assert(declared.FromSQL(test.text), qt.Equals, test.want)
 		})
 	}
 }

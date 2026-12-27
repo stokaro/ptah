@@ -22,6 +22,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/definer"
 	"ptah.run/internal/devclean"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/invalidindex"
 	"ptah.run/internal/migrationstate"
@@ -223,6 +224,13 @@ type GenerateMigrationOptions struct {
 	// evidence refuses generation with schemadiff.ErrIncompleteComparison.
 	// No generated files after a callback does not establish schema agreement.
 	OnUndecided func(schemadiff.Diagnostics)
+	// OnNotPlanned receives the differences the migration leaves as they are, one
+	// line each that says how to ask for the change, at most once per planning
+	// run. Diagnostics gets a warning for each as well. No generated files after
+	// a callback does not establish schema agreement. Such a difference is an
+	// enum whose values stand in another order; see
+	// [ptah.run/config.CompareOptions].RebuildReorderedEnums.
+	OnNotPlanned func([]string)
 	// Diagnostics receives warnings that do not stop the plan, one line each.
 	// With Schemas empty, a URL that pins no search_path on an engine that
 	// selects schemas with one, such as PostgreSQL, has the read cover every
@@ -618,6 +626,11 @@ func compareForPlan(
 	invalidindex.ReportReplaced(opts.Diagnostics, diff.InvalidIndexesReplaced)
 	atlasschema.ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
 	atlasschema.ReportUndecidedExpressions(opts.Diagnostics, diff.UndecidedExpressions)
+	diff, kept := enumrebuild.KeepOrder(diff)
+	enumrebuild.ReportKept(opts.Diagnostics, kept)
+	if opts.OnNotPlanned != nil && len(kept) > 0 {
+		opts.OnNotPlanned(kept)
+	}
 	return diff, undecided, nil
 }
 

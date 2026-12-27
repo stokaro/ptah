@@ -208,6 +208,7 @@ func runSchemaDiff(cmd *cobra.Command, opts schemaDiffOptions) error {
 		return cmdutil.Fail(cmd, err)
 	}
 	report, changes, err := atlasschema.DiffReportingChanges(cmd.Context(), atlasschema.DiffOptions{
+		ShowRefusedChanges:  true,
 		Runtime:             runtime,
 		FromURLs:            opts.fromURLs,
 		ToURLs:              opts.toURLs,

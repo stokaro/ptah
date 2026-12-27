@@ -1502,9 +1502,11 @@ func pendingWork(plan migrator.MigrationPlan) migrationlintgate.Pending {
 }
 
 // startState is what the target reports about the state the first pending
-// version starts from: the generated columns and the named constraints.
+// version starts from: the SQLite columns, the PostgreSQL generated columns,
+// and the named constraints.
 type startState struct {
 	generated   []lintext.BaselineColumn
+	columns     []lintext.BaselineColumn
 	constraints []lintext.BaselineConstraint
 	// defaultSchema is the schema whose tables the read writes without a
 	// schema, and searchPath the schemas the target resolves a table written
@@ -1521,6 +1523,8 @@ type startState struct {
 // it back, as SQL Server refuses ALTER COLUMN under a CHECK.
 func startStateOf(conn *dbschema.DatabaseConnection) func(context.Context, int64) (startState, error) {
 	generatedToo := conn.Info().Dialect == platform.Postgres
+	described, _ := platform.Lookup(conn.Info().Dialect)
+	readColumns := described.Lint.TrackPendingRebuildColumns
 	return func(ctx context.Context, version int64) (startState, error) {
 		schema, err := conn.Reader().ReadSchemaContext(ctx)
 		if err != nil {
@@ -1534,10 +1538,15 @@ func startStateOf(conn *dbschema.DatabaseConnection) func(context.Context, int64
 		}
 		for _, table := range schema.Tables {
 			for _, column := range table.Columns {
-				if generatedToo && column.GeneratedExpression != nil && strings.TrimSpace(*column.GeneratedExpression) != "" {
-					state.generated = append(state.generated, lintext.BaselineColumn{
-						Version: version, Schema: table.Schema, Table: table.Name, Name: column.Name, Generated: true,
-					})
+				generated := column.GeneratedExpression != nil && strings.TrimSpace(*column.GeneratedExpression) != ""
+				baseline := lintext.BaselineColumn{
+					Version: version, Schema: table.Schema, Table: table.Name, Name: column.Name, Generated: generated,
+				}
+				if generatedToo && generated {
+					state.generated = append(state.generated, baseline)
+				}
+				if readColumns {
+					state.columns = append(state.columns, baseline)
 				}
 			}
 		}
@@ -1546,14 +1555,12 @@ func startStateOf(conn *dbschema.DatabaseConnection) func(context.Context, int64
 }
 
 // lockedDestructiveLintHook refuses a plan whose pending migrations carry a
-// blocking data-safety finding. The gate reads no starting state, so where it
-// would refuse it reads the state of the target, which the first pending
-// version starts from, and judges again: a generated column a migration drops
-// and adds back as generated loses no value a client wrote, and a constraint
-// it drops and adds back as the target holds it loses nothing either. Only
-// the target can say the column was generated or what the constraint was. The
-// read happens on the refusing path alone, so a clean plan costs no schema
-// read.
+// blocking data-safety finding. For a SQLite rebuild, it reads the target's
+// columns before judging the copy, following changes in earlier pending
+// files. A finding about a generated column or a constraint can also call for
+// the starting state. A generated column dropped and added back as generated
+// loses no value a client wrote, and a constraint dropped and added back with
+// its original definition is preserved.
 //
 // The files cannot prove that nothing between a drop and its add-back runs
 // code a user wrote, so the constraints a judgment with the state lets
@@ -1569,6 +1576,16 @@ func lockedDestructiveLintHook(
 ) migrator.PreMigrationHook {
 	return func(ctx context.Context, plan migrator.MigrationPlan) error {
 		pending := pendingWork(plan)
+		if start != nil {
+			firstVersion := int64(0)
+			if len(pending.Versions) > 0 {
+				firstVersion = pending.Versions[0]
+			}
+			pending.ReadRebuildColumnsAtStart = func(ctx context.Context) ([]lintext.BaselineColumn, error) {
+				state, err := start(ctx, firstVersion)
+				return state.columns, err
+			}
+		}
 		result, err := migrationlintgate.AnalyzePending(ctx, runtime, fsys, pending, policy, pathPrefix)
 		if native := (*migrationlintgate.NativeMigrationsError)(nil); errors.As(err, &native) {
 			return fmt.Errorf("%w; review them and rerun with --allow-destructive", err)

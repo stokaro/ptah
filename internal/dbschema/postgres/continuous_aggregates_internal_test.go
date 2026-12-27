@@ -86,7 +86,8 @@ func TestHasTimescaleExtension_DecidesWhetherTheCatalogIsAskedAtAll(t *testing.T
 
 // TestReadContinuousAggregates_CarriesTheWrittenDefinition pins what the read
 // takes from the catalog, and that it becomes a named object of the
-// description rather than a view.
+// description rather than a view. An aggregate that reads another one names it,
+// with its schema where that is another schema than the read's.
 func TestReadContinuousAggregates_CarriesTheWrittenDefinition(t *testing.T) {
 	c := qt.New(t)
 	db := dbtest.Open(t, answeringContinuousAggregates)
@@ -98,9 +99,17 @@ func TestReadContinuousAggregates_CarriesTheWrittenDefinition(t *testing.T) {
 	c.Assert(reader.attachTimescale(schema, nil, aggregates), qt.IsNil)
 
 	c.Assert(must.Must(schema.FeatureObjects.All()), qt.DeepEquals, []schemaext.Object{
+		tsschema.ObservedContinuousAggregateObject("", "conditions_daily", tsschema.ObservedContinuousAggregate{
+			HypertableSchema: "_timescaledb_internal", HypertableName: "_materialized_hypertable_2", MaterializedOnly: new(true),
+			Definition: "SELECT device_id, max(avg) FROM conditions_hourly GROUP BY 1", Reads: []tsschema.AggregateName{{Name: "conditions_hourly"}, {Schema: "plant", Name: "hourly"}},
+		}),
 		tsschema.ObservedContinuousAggregateObject("", "conditions_hourly", tsschema.ObservedContinuousAggregate{
 			HypertableSchema: "public", HypertableName: "conditions", MaterializedOnly: new(true),
 			Definition: "SELECT device_id, avg(temperature) FROM conditions GROUP BY 1",
+		}),
+		tsschema.ObservedContinuousAggregateObject("", "plant_daily", tsschema.ObservedContinuousAggregate{
+			HypertableSchema: "_timescaledb_internal", HypertableName: "_materialized_hypertable_5", MaterializedOnly: new(false),
+			Definition: "SELECT device_id, max(avg) FROM plant.hourly GROUP BY 1", Reads: []tsschema.AggregateName{{Schema: "plant", Name: "hourly"}},
 		}),
 	})
 	c.Assert(schema.FeatureCoverage.Lookup(tsschema.ContinuousAggregateKind, tsschema.ContinuousAggregateRef("", "other")).State, qt.Equals, schemaext.Complete)
@@ -255,11 +264,16 @@ func faultingContinuousAggregates(
 // scans, so a query that stopped selecting one fails here rather than being
 // handed the same rows.
 func continuousAggregateAnswer(query string, refusal error) (dbtest.QueryResult, error) {
-	if !strings.Contains(query, "continuous_aggregates") {
+	if !strings.Contains(query, "continuous_agg") {
 		return dbtest.QueryResult{}, fmt.Errorf("unexpected query: %s", query)
 	}
 	if refusal != nil {
 		return dbtest.QueryResult{}, refusal
+	}
+	if strings.Contains(query, "pg_depend") {
+		return dbtest.QueryResult{Columns: []string{"reader", "schema", "name"}, Rows: [][]driver.Value{
+			{"conditions_daily", "public", "conditions_hourly"}, {"conditions_daily", "plant", "hourly"}, {"plant_daily", "plant", "hourly"},
+		}}, nil
 	}
 	return dbtest.QueryResult{
 		Columns: []string{
@@ -267,8 +281,14 @@ func continuousAggregateAnswer(query string, refusal error) (dbtest.QueryResult,
 			"materialized_only", "view_definition",
 		},
 		Rows: [][]driver.Value{{
+			"public", "conditions_daily", "_timescaledb_internal", "_materialized_hypertable_2", true,
+			"  SELECT device_id, max(avg) FROM conditions_hourly GROUP BY 1  ",
+		}, {
 			"public", "conditions_hourly", "public", "conditions", true,
 			"  SELECT device_id, avg(temperature) FROM conditions GROUP BY 1  ",
+		}, {
+			"public", "plant_daily", "_timescaledb_internal", "_materialized_hypertable_5", false,
+			"  SELECT device_id, max(avg) FROM plant.hourly GROUP BY 1  ",
 		}},
 	}, nil
 }

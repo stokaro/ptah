@@ -227,6 +227,8 @@ func measuredLines() map[string]measuredLine {
 				capability.PrimaryKeyRequired:          schemaChangeCarried,
 				capability.PrimaryKeyAlterable:         schemaChangeCarried,
 				capability.AlterColumnType:             schemaChangeCarried,
+				capability.IndexedColumnConversion:     columnConversionCarried,
+				capability.KeyColumnConversion:         columnConversionCarried,
 				capability.AlterColumnSetNotNull:       schemaChangeCarried,
 				capability.AlterColumnDropNotNull:      schemaChangeCarried,
 				capability.AlterColumnDefault:          schemaChangeCarried,
@@ -441,6 +443,8 @@ func measuredLines() map[string]measuredLine {
 				capability.PrimaryKeyRequired:          schemaChangeCarried,
 				capability.PrimaryKeyAlterable:         schemaChangeCarried,
 				capability.AlterColumnType:             schemaChangeCarried,
+				capability.IndexedColumnConversion:     columnConversionCarried,
+				capability.KeyColumnConversion:         columnConversionCarried,
 				capability.AlterColumnSetNotNull:       schemaChangeCarried,
 				capability.AlterColumnDropNotNull:      schemaChangeCarried,
 				capability.AlterColumnDefault:          schemaChangeCarried,
@@ -656,6 +660,8 @@ func measuredLines() map[string]measuredLine {
 				capability.PrimaryKeyRequired:          schemaChangeCarried,
 				capability.PrimaryKeyAlterable:         schemaChangeCarried,
 				capability.AlterColumnType:             schemaChangeCarried,
+				capability.IndexedColumnConversion:     columnConversionCarried,
+				capability.KeyColumnConversion:         columnConversionCarried,
 				capability.AlterColumnSetNotNull:       schemaChangeCarried,
 				capability.AlterColumnDropNotNull:      schemaChangeCarried,
 				capability.AlterColumnDefault:          schemaChangeCarried,
@@ -871,6 +877,13 @@ const disabledConstraintsCarried = "this run predates the key and sent no NOCHEC
 const publicationCarried = "this run predates the key and created no publication. " +
 	"It was measured on 2026-11-17 against PostgreSQL 16 and 18, where CREATE PUBLICATION ... " +
 	"FOR TABLES IN SCHEMA is accepted and publish_generated_columns only on 18 (stokaro/ptah#5974)"
+
+// columnConversionCarried is the reason a line carries the two keys of ALTER
+// COLUMN ... TYPE ... USING: its run predates them and converted no column.
+const columnConversionCarried = "this run predates the key and converted no column. It was measured on 2026-12-26 " +
+	"against PostgreSQL 18 and YugabyteDB 2026.1, which convert an index key, a stored column and a primary key column, and against " +
+	"CockroachDB 25.4.0, 26.2.15, 26.3.8 and 26.4.3, where only the last converts a column of a secondary index " +
+	"and none a column of the primary key"
 
 // invisibleIndexesCarried is the reason a line carries the invisible-index key:
 // its run predates it.

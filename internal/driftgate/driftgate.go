@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"ptah.run/catalog"
+	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/planext"
 	"ptah.run/core/schemamodel"
@@ -34,6 +35,7 @@ import (
 	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/backslashmode"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/planstyle"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/planner"
@@ -102,14 +104,23 @@ type Options struct {
 // Check is one run's drift check. A nil *Check is a check nobody asked for: it
 // guards nothing and found nothing.
 type Check struct {
-	opts    Options
+	opts Options
+	// compare tunes the comparison of the database with its history.
+	compare *config.CompareOptions
 	result  *migrator.DriftCheck
 	skipped bool
 }
 
-// New returns the check opts describe.
-func New(opts Options) *Check {
-	return &Check{opts: opts}
+// New returns the check opts describe. It reads the variable that asks for the
+// declared order of an enum's values, so a malformed value is refused before
+// the check runs, also one set to continue; see
+// [atlasschema.DiffPolicy.RequestReorder].
+func New(opts Options) (*Check, error) {
+	compare := atlasschema.DiffPolicy{IgnoredExtensions: opts.IgnoredExtensions}.CompareOptions()
+	if err := opts.DiffPolicy.RequestReorder(compare); err != nil {
+		return nil, err
+	}
+	return &Check{opts: opts, compare: compare}, nil
 }
 
 // OnDrift is what a check that did not come back clean does to the run, or
@@ -249,7 +260,7 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 		Dialect:           info.Dialect,
 		Capabilities:      info.Capabilities,
 		MetadataTables:    c.opts.MetadataTables,
-		CompareOptions:    atlasschema.DiffPolicy{IgnoredExtensions: c.opts.IgnoredExtensions}.CompareOptions(),
+		CompareOptions:    c.compare,
 		Scope:             c.scope(&unmatched, &replayed),
 		ConnectTimeout:    c.opts.ConnectTimeout,
 		Trust:             c.opts.Trust,
@@ -266,6 +277,7 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 		}
 		return Result{Check: check}, false, &UnavailableError{Check: check, Err: err}
 	}
+	check.NotPlanned = result.NotPlanned
 	if err := c.opts.DiffPolicy.RefuseUndecidedDrops(c.opts.Runtime, result.Diff, replayed, info.Dialect); err != nil {
 		check.Outcome, check.Stage, check.Reason, check.Message = migrator.DriftUnable, "scope", "undecided_drops", err.Error()
 		return Result{Check: check}, false, &UnavailableError{Check: check, Err: err}
@@ -290,14 +302,22 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 	}
 }
 
+// WriteNotPlanned tells a person which orders of enum values the check left out
+// of what it counts, one line each.
+func WriteNotPlanned(out io.Writer, check migrator.DriftCheck) {
+	enumrebuild.ReportKept(out, check.NotPlanned)
+}
+
 // Reconcile plans the change that brings a drifted target back to the schema
 // its applied history produces: diff, the [Result.Diff] of a drifted check,
 // planned and rendered as text for the server info describes. The plan's
 // statements are written for a session nobody has opened yet, as `schema
 // compare` writes the ones it prints. Nothing runs them, and a person reviews
 // them before anything does: a drop of what no applied migration created is
-// among them, and the data it holds goes with it.
+// among them, and the data it holds goes with it. An order of enum values that
+// is no drift is in the check's NotPlanned, and not among the statements.
 func Reconcile(ctx context.Context, runtime *engine.Runtime, info catalog.ServerInfo, diff *difftypes.SchemaDiff) (planner.RenderedPlan, error) {
+	diff, _ = enumrebuild.KeepOrder(diff)
 	return planner.GenerateSchemaDiffTextPlan(ctx, runtime, diff, info.Dialect, planext.Options{
 		Capabilities: backslashmode.ForLater(info.Capabilities),
 		Statements:   planstyle.Statements,

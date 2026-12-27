@@ -701,10 +701,11 @@ var Cells = []Cell{
 	// shorter track, so "newer" is not "supported longer" here.
 	{
 		Dialect: platform.CockroachDB, Line: capabilityline.CockroachDB264,
-		Preset: capability.CockroachDB263, PresetName: "CockroachDB263",
+		Preset: capability.CockroachDB264, PresetName: "CockroachDB264",
 		Refinement: RefinedByVersion, Support: capability.Certified, Image: "cockroachdb/cockroach:v26.4.3",
 		Note: "measured live on CockroachDB CCL v26.4.3 in capability-matrix run 49950971939: " +
-			"136 decidable rows agree with CockroachDB263, with 31 rows undecidable and no disagreements",
+			"136 decidable rows agree with CockroachDB263, with 31 rows undecidable and no disagreements; " +
+			"indexed_column_conversion, the one key that tells the two presets apart, was measured on 2026-12-26",
 	},
 	{
 		Dialect: platform.CockroachDB, Line: capabilityline.CockroachDB263,

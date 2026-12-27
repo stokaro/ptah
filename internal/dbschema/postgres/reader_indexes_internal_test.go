@@ -114,6 +114,9 @@ type pgIndexCatalog struct {
 	// partitionAttached is whether pg_inherits records this index relation as
 	// attached to an index on a partitioned parent.
 	partitionAttached bool
+	// parentIndex is the schema and the name of the index it is attached to, as
+	// a JSON array.
+	parentIndex string
 	// hashesFirstKey is the server's default for the first key of an index on
 	// the table, which YugabyteDB alone has.
 	hashesFirstKey bool
@@ -406,6 +409,7 @@ func partitionAttachedCatalog() pgIndexCatalog {
 	currentCatalog.indexDef = "CREATE INDEX events_2026_tenant_idx ON public.events_2026 USING btree (tenant)"
 	currentCatalog.keyTexts = `["tenant"]`
 	currentCatalog.partitionAttached = true
+	currentCatalog.parentIndex = `["public","idx_events_tenant"]`
 	return currentCatalog
 }
 
@@ -489,8 +493,8 @@ func serveIndexQuery(currentCatalog pgIndexCatalog, query string) (dbtest.QueryR
 	if err != nil {
 		return dbtest.QueryResult{}, err
 	}
-	columns = append(columns, "predicate", "indisprimary", "indisunique", "index_invalid", "partition_attached", "index_hashes_first_key")
-	values = append(values, currentCatalog.predicate, currentCatalog.isPrimary, currentCatalog.isUnique, invalid, attached, currentCatalog.hashesFirstKey)
+	columns = append(columns, "predicate", "indisprimary", "indisunique", "index_invalid", "partition_attached", "parent_index", "index_hashes_first_key")
+	values = append(values, currentCatalog.predicate, currentCatalog.isPrimary, currentCatalog.isUnique, invalid, attached, currentCatalog.parentIndex, currentCatalog.hashesFirstKey)
 
 	return dbtest.QueryResult{Columns: columns, Rows: [][]driver.Value{values}}, nil
 }
@@ -1198,11 +1202,13 @@ func TestReadIndexesForSchema_ReportsPartitionAttachment(t *testing.T) {
 		name           string
 		currentCatalog func() pgIndexCatalog
 		want           bool
+		wantParent     string
 	}{
 		{
 			name:           "a partition's copy of a parent index is attached",
 			currentCatalog: partitionAttachedCatalog,
 			want:           true,
+			wantParent:     "idx_events_tenant",
 		},
 		{
 			name:           "an ordinary index is not",
@@ -1219,6 +1225,7 @@ func TestReadIndexesForSchema_ReportsPartitionAttachment(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(index.PartitionAttached, qt.Equals, test.want)
+			c.Assert(index.ParentIndex, qt.Equals, test.wantParent)
 		})
 	}
 }

@@ -87,6 +87,10 @@ func TestSchemaApplyKeepsTheIdentityOfACreatedTypeE2E(t *testing.T) {
 			want: `CREATE SCHEMA app; CREATE DOMAIN app.float AS text; CREATE DOMAIN app.dec AS text;
 				CREATE TABLE t (f float, d dec, n nchar varying(4), own app.float);`,
 			types: []string{"public t d pg_catalog numeric -1", "public t f pg_catalog float8 -1", "public t n pg_catalog varchar 8", "public t own app float -1"}},
+		{name: "the one-byte type stays, and takes the place of a one-character string",
+			held:  `CREATE TABLE t (a "char" NOT NULL DEFAULT 'x', b "char"[], c char, d "char");`,
+			want:  `CREATE TABLE t (a "char" NOT NULL DEFAULT 'x', b "char"[], c "char", d char);`,
+			types: []string{"public t a pg_catalog char -1", "public t b pg_catalog _char -1", "public t c pg_catalog char -1", "public t d pg_catalog bpchar 5"}},
 		{name: "an extension keeps the type a column finds in its schema",
 			held:  `CREATE SCHEMA extensions; CREATE EXTENSION citext SCHEMA extensions; CREATE TABLE t (c extensions.citext, a "extensions"."citext"[]);`,
 			want:  `CREATE SCHEMA extensions; CREATE TABLE t (c extensions.citext, a extensions.citext[]);`,
@@ -131,7 +135,7 @@ const createdTypesSource = `
 		id int PRIMARY KEY, role "Role" NOT NULL DEFAULT 'USER', lower role, o "order", os "order"[],
 		m public."money", builtin money, e "My-Schema"."My Enum", i "x); DROP TABLE canary; CREATE TABLE zz (a int",
 		ad "Addr", em "Email", ci extensions.citext, p bpchar, p1 character(1), p5 character(5),
-		n numeric(5,-2), n2 numeric(3,2)
+		n numeric(5,-2), n2 numeric(3,2), one "char", ones "char"[]
 	);`
 
 // createdTypesSchemas are the schemas createdTypesSource puts objects in.

@@ -110,11 +110,14 @@ func writeStatus(out *strings.Builder, current observation) {
 	case len(current.NotCompared) > 0:
 		fmt.Fprintf(out, `<div class="card"><div class="empty">No difference found, but %s.</div></div>`,
 			escape(unmodelednote.Summary(current.NotCompared)))
+	case len(current.NotPlanned) > 0:
+		out.WriteString(`<div class="card"><div class="empty">No difference to correct, but an enum has its values in another order.</div></div>`)
 	default:
 		out.WriteString(`<div class="card"><div class="empty">The database matches the declared schema.</div></div>`)
 	}
 	writeUndecided(out, current.Undecided)
 	writeNotCompared(out, current.NotCompared)
+	writeNotPlanned(out, current.NotPlanned)
 	writeStamp(out, current, "compared")
 }
 
@@ -152,6 +155,19 @@ func writeNotCompared(out *strings.Builder, objects []catalog.UnmodeledObject) {
 		out.WriteString(`</tr>`)
 	}
 	out.WriteString(`</tbody></table></div></div>`)
+}
+
+// writeNotPlanned lists the enums whose values stand in another order, each with
+// both orders and how to ask for the change.
+func writeNotPlanned(out *strings.Builder, kept []string) {
+	if len(kept) == 0 {
+		return
+	}
+	out.WriteString(`<div class="card"><div class="card-head"><h3>Not planned</h3></div>`)
+	for _, reason := range kept {
+		fmt.Fprintf(out, `<div class="empty">%s.</div>`, escape(reason))
+	}
+	out.WriteString(`</div>`)
 }
 
 func writeStat(out *strings.Builder, value int, label, class string) {

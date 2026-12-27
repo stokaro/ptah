@@ -3,6 +3,7 @@ package migrator_test
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -150,6 +151,58 @@ func TestMigratorWithStatementValidator_HappyPathReadsAWrappedBodyStatementBySta
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(validator.statements, qt.Contains, "CREATE TABLE a (id INTEGER PRIMARY KEY)")
+}
+
+// roleNamingValidator names the first and the last statement of a body with
+// more than one as role changes, records what it validates, and rewrites the
+// two to a statement SQLite takes.
+type roleNamingValidator struct {
+	statementValidatorRecorder
+}
+
+func (v *roleNamingValidator) RoleStatements(statements []string) []int {
+	return []int{0, len(statements) - 1}
+}
+
+func (v *roleNamingValidator) RewriteStatement(stmt string) string {
+	return strings.NewReplacer("SET ROLE payroll", "SELECT 1", "RESET ROLE", "SELECT 1").Replace(stmt)
+}
+
+// A validator that accounts for the role changes of a body is not asked about
+// them one by one, whether a run or a provider installed it, and the run sends
+// what it rewrites them to: SQLite would refuse SET ROLE.
+func TestMigratorWithStatementValidator_HappyPathForRoleChanges(t *testing.T) {
+	history := fstest.MapFS{"1_a.sql": {Data: []byte("SET ROLE payroll;\nCREATE TABLE a (id INTEGER PRIMARY KEY);\nRESET ROLE;\n")}}
+	for _, test := range []struct {
+		name     string
+		provider func(migrator.StatementValidator) []migrator.FSProviderOption
+		run      func(*migrator.Migrator, migrator.StatementValidator) *migrator.Migrator
+	}{
+		{name: "of a run", provider: func(migrator.StatementValidator) []migrator.FSProviderOption { return nil },
+			run: func(mig *migrator.Migrator, validator migrator.StatementValidator) *migrator.Migrator {
+				return mig.WithStatementValidator(validator)
+			}},
+		{name: "of a provider", run: func(mig *migrator.Migrator, _ migrator.StatementValidator) *migrator.Migrator { return mig },
+			provider: func(validator migrator.StatementValidator) []migrator.FSProviderOption {
+				return []migrator.FSProviderOption{migrator.WithStatementValidator(validator)}
+			}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			conn := sqliteConnection(c, "roles.db")
+			validator := &roleNamingValidator{}
+			mig, err := migrator.NewFSMigrator(conn, history, append(test.provider(validator), migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas))...)
+			c.Assert(err, qt.IsNil)
+
+			err = test.run(mig, validator).MigrateUp(c.Context())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(sqliteTableNames(c, conn), qt.Contains, "a")
+			c.Assert(validator.statements, qt.Contains, "CREATE TABLE a (id INTEGER PRIMARY KEY)")
+			c.Assert(validator.statements, qt.Not(qt.Contains), "SET ROLE payroll")
+			c.Assert(validator.statements, qt.Not(qt.Contains), "RESET ROLE")
+		})
+	}
 }
 
 // resumeHistory's up body runs without a transaction and fails at its second

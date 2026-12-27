@@ -104,9 +104,11 @@ func sqlite() descriptor.Dialect {
 
 		// Lint: what migration lint reads.
 		Lint: descriptor.Lint{
-			Analyzed:               true,
-			SetNotNullRebuilds:     true,
-			AtlasRebuildColumnDiff: true,
+			Analyzed:                   true,
+			SetNotNullRebuilds:         true,
+			AtlasRebuildColumnDiff:     true,
+			TrackPendingRebuildColumns: true,
+			RebuildSequenceTable:       "sqlite_sequence",
 			// The community binary v1.4.0 prints VARCHAR(255) as varchar
 			// and decimal(10,2) as decimal: SQLite keeps the declared name.
 			AtlasDeclaredTypes: true,
@@ -155,6 +157,7 @@ func sqlite() descriptor.Dialect {
 			RowidTables:                    true,
 			TypeAffinity:                   true,
 			NoTableComments:                true,
+			ViewChangeDropsTriggers:        true,
 			// A column key under a COLLATE of its own reads one way however the
 			// name and the collation are quoted, as sqlite3 3.51.0 reports one
 			// column and one collation in pragma_index_xinfo for each spelling.

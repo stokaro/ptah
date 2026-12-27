@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 
 	qt "github.com/frankban/quicktest"
 
@@ -20,54 +21,6 @@ func TestRLSPolicyEdgeCases(t *testing.T) {
 		expectedEnabledTables int
 		description           string
 	}{
-		{
-			name: "RLS annotation without corresponding table",
-			goCode: `package test
-
-//ptah:schema:rls:enable table="nonexistent" comment="Enable RLS for non-existent table"
-//ptah:schema:rls:policy name="nonexistent_policy" table="nonexistent" for="ALL" to="app_user" using="true" comment="Policy for non-existent table"
-
-//ptah:schema:table name="users"
-type User struct {
-	//ptah:schema:field name="id" type="SERIAL" primary="true"
-	ID int64 ` + "`json:\"id\" db:\"id\"`" + `
-}`,
-			expectedPolicies:      0,
-			expectedEnabledTables: 0,
-			description:           "RLS annotations for non-existent tables should be ignored",
-		},
-		{
-			name: "RLS annotation with missing table parameter",
-			goCode: `package test
-
-//ptah:schema:rls:enable comment="Enable RLS without table parameter"
-//ptah:schema:rls:policy name="invalid_policy" for="ALL" to="app_user" using="true" comment="Policy without table parameter"
-
-//ptah:schema:table name="users"
-type User struct {
-	//ptah:schema:field name="id" type="SERIAL" primary="true"
-	ID int64 ` + "`json:\"id\" db:\"id\"`" + `
-}`,
-			expectedPolicies:      0,
-			expectedEnabledTables: 0,
-			description:           "RLS annotations without table parameter should be ignored",
-		},
-		{
-			name: "RLS annotation with missing policy name",
-			goCode: `package test
-
-//ptah:schema:rls:enable table="users" comment="Enable RLS for users"
-//ptah:schema:rls:policy table="users" for="ALL" to="app_user" using="true" comment="Policy without name"
-
-//ptah:schema:table name="users"
-type User struct {
-	//ptah:schema:field name="id" type="SERIAL" primary="true"
-	ID int64 ` + "`json:\"id\" db:\"id\"`" + `
-}`,
-			expectedPolicies:      0,
-			expectedEnabledTables: 1,
-			description:           "RLS enable should work but policy without name should be ignored",
-		},
 		{
 			name: "RLS annotations in different comment blocks",
 			goCode: `package test
@@ -176,6 +129,34 @@ type Order struct {
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidAttributeValue)
 			c.Assert(err, qt.ErrorMatches, tt.wantErr)
 			c.Assert(database, qt.DeepEquals, schemamodel.Database{})
+		})
+	}
+}
+
+// A separate file must not make an otherwise valid schema lose its policies.
+func TestParseFS_DetachedRowSecurity_FailurePath(t *testing.T) {
+	tests := []struct {
+		name      string
+		directive string
+		want      string
+	}{
+		{"enablement in another file", "//ptah:schema:rls:enable table=\"users\"", `table "users" is not declared in this file`},
+		{"policy in another file", "//ptah:schema:rls:policy name=\"own\" table=\"users\"", `table "users" is not declared in this file`},
+		{"enablement without a table", "//ptah:schema:rls:enable", `missing required annotation attribute "table"`},
+		{"policy without a table", "//ptah:schema:rls:policy name=\"own\"", `missing required annotation attribute "table"`},
+		{"policy without a name", "//ptah:schema:rls:policy table=\"users\"", `missing required annotation attribute "name"`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			files := fstest.MapFS{
+				"users.go":    {Data: []byte(usersSource)},
+				"policies.go": {Data: []byte("package entities\n\n" + test.directive + "\n")},
+			}
+			_, err := goschema.ParseFS(rowSecurityOwners, files, ".")
+			c.Assert(err, qt.IsNotNil)
+			c.Assert(err.Error(), qt.Contains, test.want)
+			c.Assert(err.Error(), qt.Contains, "policies.go:3")
 		})
 	}
 }

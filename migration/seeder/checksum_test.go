@@ -1,6 +1,7 @@
 package seeder_test
 
 import (
+	"io/fs"
 	"path/filepath"
 	"testing"
 	"testing/fstest"
@@ -117,4 +118,33 @@ func TestApplyForceReAppliesAnEditedSeed(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(settled.Skipped, qt.HasLen, 1)
 	c.Assert(countCountries(c, conn), qt.Equals, 2)
+}
+
+func TestApply_HappyPathTracksProjectedSeedsByVisibleName(t *testing.T) {
+	c := qt.New(t)
+	conn := openSeedTarget(c)
+	const before = "..2026_12_24_00_00_00.123"
+	const after = "..2026_12_25_00_00_00.456"
+	mounted := fstest.MapFS{
+		"..data":                {Mode: fs.ModeSymlink, Data: []byte(before)},
+		seedPath:                {Mode: fs.ModeSymlink, Data: []byte("..data/" + seedPath)},
+		before + "/" + seedPath: {Data: []byte(firstSeed)},
+	}
+
+	first, err := seeder.Apply(c.Context(), conn, mounted, devOptions())
+	c.Assert(err, qt.IsNil)
+	c.Assert(first.Applied, qt.HasLen, 1)
+	c.Assert(first.Applied[0].Path, qt.Equals, seedPath)
+	c.Assert(countCountries(c, conn), qt.Equals, 1)
+
+	mounted[after+"/"+seedPath] = mounted[before+"/"+seedPath]
+	mounted["..data"] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte(after)}
+	delete(mounted, before+"/"+seedPath)
+
+	next, err := seeder.Apply(c.Context(), conn, mounted, devOptions())
+	c.Assert(err, qt.IsNil)
+	c.Assert(next.Applied, qt.HasLen, 0)
+	c.Assert(next.Skipped, qt.HasLen, 1)
+	c.Assert(next.Skipped[0].Path, qt.Equals, seedPath)
+	c.Assert(countCountries(c, conn), qt.Equals, 1)
 }

@@ -295,6 +295,9 @@ func Compare(ctx context.Context, opts CompareOptions) (*CompareResult, error) {
 	// what that server accepts, as `schema apply` does; see
 	// [config.CompareOptions.PlansForConnectedServer].
 	compareOpts.PlansForConnectedServer = true
+	if err := opts.DiffPolicy.RequestReorder(compareOpts); err != nil {
+		return nil, err
+	}
 	diff, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(
 		ctx,
 		conn,

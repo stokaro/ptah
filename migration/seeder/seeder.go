@@ -43,6 +43,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/internal/migratorext"
 	"ptah.run/internal/migratorext/builtin"
+	"ptah.run/internal/projectedvolume"
 	"ptah.run/internal/protectedtable"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlident"
@@ -156,8 +157,12 @@ type Result struct {
 // its fsys-relative Path, its Env lowercased, and the hex SHA-256 Checksum of
 // the file's bytes.
 func Discover(fsys fs.FS) ([]SeedFile, error) {
+	visible, err := projectedvolume.Visible(fsys)
+	if err != nil {
+		return nil, fmt.Errorf("scan seeds: %w", err)
+	}
 	var seeds []SeedFile
-	err := fs.WalkDir(fsys, ".", func(path string, entry fs.DirEntry, err error) error {
+	err = fs.WalkDir(visible, ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -168,7 +173,7 @@ func Discover(fsys fs.FS) ([]SeedFile, error) {
 			return nil
 		}
 
-		seed, ok, err := parseSeedPath(fsys, path)
+		seed, ok, err := parseSeedPath(visible, path)
 		if err != nil {
 			return err
 		}
@@ -299,7 +304,11 @@ func Apply(ctx context.Context, conn *dbschema.DatabaseConnection, fsys fs.FS, o
 		return nil, err
 	}
 
-	seeds, err := Discover(fsys)
+	visible, err := projectedvolume.Visible(fsys)
+	if err != nil {
+		return nil, fmt.Errorf("scan seeds: %w", err)
+	}
+	seeds, err := Discover(visible)
 	if err != nil {
 		return nil, err
 	}
@@ -329,7 +338,7 @@ func Apply(ctx context.Context, conn *dbschema.DatabaseConnection, fsys fs.FS, o
 				continue
 			}
 		}
-		if err := applySeed(ctx, conn, fsys, seed, opts); err != nil {
+		if err := applySeed(ctx, conn, visible, seed, opts); err != nil {
 			return result, err
 		}
 		result.Applied = append(result.Applied, seed)

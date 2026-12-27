@@ -939,7 +939,8 @@ func runRollback(cmd *cobra.Command, r rollbackRun) (downReport, error) {
 	if r.resolved.plan {
 		plan = &migrator.MigrationPlan{Direction: migrator.MigrationDirectionDown, Versions: newestFirst(r.selected)}
 	}
-	preflightHook := capturePlan(&plan, downPreflightHook(cmd, r.opts, r.runtime, r.conn, mig.KeyedByPosition(), r.dbURL, r.resolved, r.emit))
+	preflightHook := capturePlan(&plan, dbcli.CombineMigrationHooks(rollbackOwnerHook(r),
+		downPreflightHook(cmd, r.opts, r.runtime, r.conn, mig.KeyedByPosition(), r.dbURL, r.resolved, r.emit)))
 
 	// Run down migrations, once the versions the prompt showed are still the
 	// applied ones: refused here, before the migrator's own checks, a rollback
@@ -965,6 +966,18 @@ func runRollback(cmd *cobra.Command, r rollbackRun) (downReport, error) {
 	}
 	report := &rollbackReport{run: r, plan: plan, finalStatus: finalStatus, statusErr: statusErr}
 	return report.finish, runErr
+}
+
+// rollbackOwnerHook refuses a rollback that gives an object back to a role this
+// connection may not name, before a backup hook or a statement runs. A derived
+// rollback runs the statements of its plan instead of the down files.
+func rollbackOwnerHook(r rollbackRun) migrator.PreMigrationHook {
+	if !r.resolved.plan {
+		return atlasschema.RollbackOwnerHook(r.migrator, r.conn)
+	}
+	return func(ctx context.Context, _ migrator.MigrationPlan) error {
+		return atlasschema.RefuseRollbackOwners(ctx, r.conn, r.derived.Statements)
+	}
 }
 
 // rollbackReport is what a rollback leaves to report once the migration lock

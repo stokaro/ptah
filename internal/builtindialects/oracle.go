@@ -143,6 +143,8 @@ func oracle() descriptor.Dialect {
 			ByOwner:         true,
 		},
 		ManagedData: descriptor.ManagedData{
+			DateIncludesTime:      true,
+			DecimalFloat:          true,
 			IdentityRefusesInsert: descriptor.IdentityInsertGeneratedAlways,
 		},
 		// Oracle accepts CREATE TABLE IF NOT EXISTS on 23 and refuses it on 21

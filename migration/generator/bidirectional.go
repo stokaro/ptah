@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/backslashmode"
 	"ptah.run/internal/concurrentindex"
 	"ptah.run/internal/convert/dbschematogo"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/planner/featurehost"
 	"ptah.run/internal/planshape"
 	"ptah.run/internal/schemaprep"
@@ -247,7 +248,11 @@ func planBidirectionalSchemaDiffWithRefs(
 	if err := refuseUnrestorableViews(opts.Diff, opts.CurrentSchema, dialect, opts.Runtime); err != nil {
 		return nil, err
 	}
-	reversible, enumNotes := withRollbackConversions(opts.Diff, opts.Diff.EffectiveIdentifierSemantics(dialect))
+	enums, err := withRollbackConversions(opts.Diff, enumrebuild.Target{Semantics: opts.Diff.EffectiveIdentifierSemantics(dialect), Capabilities: caps})
+	if err != nil {
+		return nil, fmt.Errorf("reverse enum changes: %w", err)
+	}
+	reversible := enums.reversible
 	reverseDiff := reverseSchemaDiffWithPrior(reversible, opts.DesiredSchema, opts.CurrentSchema, prior, dialect, caps)
 	recovery, err := reverseFeatureChanges(ctx, reversible, reverseDiff, dialect, caps, opts.Runtime)
 	if err != nil {
@@ -273,7 +278,7 @@ func planBidirectionalSchemaDiffWithRefs(
 	}
 	forwardNodes, err := planner.GenerateSchemaDiffASTWithOptions(
 		ctx, opts.Runtime,
-		opts.Diff, dialect, forwardOpts,
+		enums.forward, dialect, forwardOpts,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("error planning forward migration: %w", err)
@@ -367,7 +372,7 @@ func planBidirectionalSchemaDiffWithRefs(
 		// to move is what the forward plan wrote.
 		reverseNodes = planshape.AlignRollback(dialect, forwardNodes, reverseNodes, reverseDiff)
 	}
-	reverseNodes = slices.Concat(recoveryNotes(opts.Runtime, recovery, opts.Policy.Statements), enumNotes, reverseNodes)
+	reverseNodes = slices.Concat(recoveryNotes(opts.Runtime, recovery, opts.Policy.Statements), enums.notes, reverseNodes)
 
 	return &BidirectionalSchemaPlan{
 		PriorSchema:   prior,

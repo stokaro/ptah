@@ -32,27 +32,28 @@ var expressionsByDialect = map[string][]string{
 		"interval '1 day' * a", "a AT TIME ZONE 'UTC'", "a AT TIME ZONE b", "a AT LOCAL", "time '10:00' AT TIME ZONE 'x'", `a COLLATE "C"`, `a COLLATE pg_catalog."C"`,
 		"a OPERATOR(pg_catalog.+) b", "a SIMILAR TO b", "a OVERLAPS b", "(a, b) OVERLAPS (c, d)", "a BETWEEN SYMMETRIC 1 AND b", "a[1]", "(a).b", "ARRAY[1, 2]",
 		"ARRAY(SELECT 1)", "count(*) FILTER (WHERE a > 1)", "percentile_cont(0.5) WITHIN GROUP (ORDER BY a)", `U&"x" UESCAPE '!'`, `E'x\'y'`, "$$x FROM$$",
-		"a -> 'x' ->> 'y'", "a ?| b", "a @@ b", "|/ a", "a ^ b", "GROUPING(a)", "xmlparse(document a)", "a IS NOT DISTINCT FROM b",
+		"t.* IS NOT NULL", "t.*::text", "t.* NOT IN (SELECT 1)", "t.* = u.*", "COLLATION FOR (a)", "a -> 'x' ->> 'y'", "a ?| b", "a @@ b", "|/ a", "a ^ b", "GROUPING(a)", "xmlparse(document a)", "a IS NOT DISTINCT FROM b",
 	},
 	"mysql": {
 		"a + INTERVAL 1 WEEK", "a + INTERVAL b QUARTER", "a + INTERVAL (b+1) WEEK", "a - INTERVAL 5 MICROSECOND", "a - INTERVAL -5 DAY", "a + INTERVAL b+1 MONTH",
 		"a + INTERVAL '1:2' HOUR_MINUTE", "a + INTERVAL 1 DAY_SECOND", "a + INTERVAL '1' + 1 DAY", "a + INTERVAL 1 SQL_TSI_WEEK", "INTERVAL(a, 1, 2)",
 		"a COLLATE utf8mb4_bin", "_utf8mb4 'x'", `_utf8mb4 "x"`, `'x' "y"`, "_utf8mb4'x' COLLATE utf8mb4_bin", "BINARY a", "a DIV b", "a MOD b", "a SOUNDS LIKE b",
 		"a MEMBER OF ('[1]')", "a REGEXP b", "a RLIKE b", "a XOR b", "a->'$.x'", "a <=> b", "@@version", "MATCH(a) AGAINST ('x' IN BOOLEAN MODE)",
-		"CONVERT(a USING utf8mb4)", "`a`.`b`", "b'1'", "CURRENT_TIMESTAMP", "offset", "offset + 1", "`offset`",
+		"CONVERT(a USING utf8mb4)", "`a`.`b`", "b'1'", "CURRENT_TIMESTAMP", "offset", "offset + 1", "`offset`", "minus", "MOD(a, 2)", "NOT MOD(a, 2)", "a AND MOD(offset, 2)",
+		"CASE WHEN offset > 5 THEN limit ELSE window END", "a BETWEEN offset AND limit", "NEXT VALUE FOR s",
 	},
 	"sqlite": {"a IS NOT 5", "a IS b", "a IS NOT b", "a NOT NULL", "a GLOB b", "a MATCH b", "a COLLATE NOCASE", "offset", "x'00'"},
 	"sqlserver": {
-		"a COLLATE Latin1_General_CI_AS", "[a]", "[a b].[c]", "N'x'", "a AT TIME ZONE 'UTC'", "$5", "IIF(a = 1, 1, 2)", "1.5e3",
+		"a COLLATE Latin1_General_CI_AS", "[a]", "[a b].[c]", "N'x'", "a AT TIME ZONE 'UTC'", "$5", "IIF(a = 1, 1, 2)", "NEXT VALUE FOR s", "NEXT VALUE FOR dbo.s OVER (ORDER BY a)", "1.5e3",
 	},
 	"oracle": {
 		"CONNECT_BY_ROOT a", "PRIOR a", "INTERVAL '1' DAY(3)", "INTERVAL '1' DAY(3) TO SECOND", "MAX(a) KEEP (DENSE_RANK FIRST ORDER BY b)",
 		"FIRST_VALUE(a) IGNORE NULLS OVER (ORDER BY b)", "a MULTISET UNION b", "a MULTISET EXCEPT DISTINCT b", "a IS A SET", "a IS NOT EMPTY", "a IS NAN",
-		"a IS OF TYPE (t)", "a IS JSON STRICT", "1.5f", "1.5e3d", "q'[x, FROM y]'", "SYSDATE",
+		"a IS OF TYPE (t)", "a IS JSON STRICT", "a IS JSON FORMAT JSON", "a IS JSON FORMAT JSON STRICT", "a.extract('/x').getStringVal()", "1.5f", "1.5e3d", "q'[x, FROM y]'", "SYSDATE",
 	},
 	"clickhouse": {
 		"a + INTERVAL 1 WEEK", "now() - INTERVAL 1 QUARTER", "INTERVAL 5 NANOSECOND", "a::Nullable(String)", "a::Int8 Unsigned", "a ? b : c", "x -> x + 1", "[1, 2][1]",
-		"tuple(1, 2).1", "a.1.2", "a GLOBAL IN b", "a GLOBAL NOT IN b", "0x1.8p1", "1.5e-3",
+		"tuple(1, 2).1", "quantile(0.5)(a)", "a.b.:Int64", "a.1.2", "a GLOBAL IN b", "a GLOBAL NOT IN b", "0x1.8p1", "1.5e-3",
 	},
 	"": {"a IS JSON OBJECT", "a + INTERVAL 1 WEEK", "w * 1.5e3", "CONNECT_BY_ROOT a"},
 }

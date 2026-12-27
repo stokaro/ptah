@@ -172,8 +172,8 @@ type Service interface {
 	// ResolveIdentifierSemantics answers how the connected catalog compares
 	// names, asking the server where it is the only authority.
 	ResolveIdentifierSemantics(ctx context.Context, executor Executor, info catalog.ServerInfo, names []string) (identifier.Semantics, error)
-	// HoldsBytes reports whether a column the driver describes as
-	// databaseType holds binary values.
+	// HoldsBytes reports whether a []byte scanned from databaseType already
+	// represents a binary value.
 	HoldsBytes(databaseType string) bool
 	// RowValue converts a value the driver scanned into the value a row read
 	// returns.
@@ -443,10 +443,9 @@ func (Base) ResolveIdentifierSemantics(
 // The name is what decides, because the Go type cannot. go-sql-driver/mysql
 // scans character, numeric, date and JSON columns as []byte, go-mssqldb does the
 // same for DECIMAL and MONEY, and pgx for JSON, JSONB and XML; each of them names
-// the column type. go-ora and modernc SQLite return []byte only for a binary
-// value, and go-ora names no column type at all, as SQLite does not for a column
-// declared without one, so a column with no name keeps its bytes. A length
-// suffix such as VARBINARY(16) is ignored.
+// the column type. go-ora returns []byte for a binary value and names no
+// column type, so a column with no name keeps its bytes. A length suffix such
+// as VARBINARY(16) is ignored.
 func (Base) HoldsBytes(databaseType string) bool {
 	name, _, _ := strings.Cut(strings.ToUpper(strings.TrimSpace(databaseType)), "(")
 	switch strings.TrimSpace(name) {

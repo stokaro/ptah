@@ -111,7 +111,7 @@ func extractSchemaChanges(file *File, dialect string, scope schemaScope) ([]coun
 func foldAtlasReplacements(file *File, changes []SchemaChange) []SchemaChange {
 	// spans maps every statement of a replacement to it.
 	spans := make(map[int]lintkit.AtlasReplacement)
-	for _, replacement := range lintkit.AtlasReplacements(file.contract, file.baseline) {
+	for _, replacement := range lintkit.AtlasReplacements(file.dialect, file.sessionStart, file.contract, file.baseline) {
 		for index := replacement.Create; index <= replacement.Rename; index++ {
 			spans[index] = replacement
 		}

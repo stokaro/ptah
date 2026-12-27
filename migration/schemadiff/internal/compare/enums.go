@@ -167,7 +167,7 @@ func EnumsWithSemantics(
 		diff.Matched.Enums++
 		enumDiff, matchedValues := enumValues(genEnum, dbEnum)
 		diff.Matched.EnumValues += matchedValues
-		if len(enumDiff.ValuesAdded) > 0 || enumDiff.Rebuilds() {
+		if len(enumDiff.ValuesAdded) > 0 || len(enumDiff.ValuesRemoved) > 0 || enumDiff.Reordered {
 			diff.EnumsModified = append(diff.EnumsModified, enumDiff)
 		}
 	}
@@ -256,7 +256,7 @@ func enumValues(genEnum schemamodel.Enum, dbEnum catalog.Enum) (difftypes.EnumDi
 	// enum a Go annotation can declare (stokaro/ptah#1276).
 	enumDiff := difftypes.EnumDiff{
 		EnumName: genEnum.QualifiedName(), DeclaredValues: slices.Clone(genEnum.Values), HeldValues: slices.Clone(dbEnum.Values),
-		RebuildMayChangeAccess: dbEnum.RebuildMayChangeAccess,
+		Access: dbEnum.Access,
 	}
 	enumDiff.ValuesAdded = valuesWhere(genEnum.Values, func(value string) bool { return !slices.Contains(dbEnum.Values, value) })
 	enumDiff.ValuesRemoved = valuesWhere(dbEnum.Values, func(value string) bool { return !slices.Contains(genEnum.Values, value) })

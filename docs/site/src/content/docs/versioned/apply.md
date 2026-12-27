@@ -1473,6 +1473,10 @@ error: error running migrations: pending migrations contain destructive statemen
 - 0000000003_drop_users.up.sql:1 destructive/drop-table error: DROP TABLE permanently deletes table users and every row in it; ...
 ```
 
+For SQLite table rebuilds, the gate reads the target's columns and follows
+earlier pending schema changes. It refuses a copy that loses a column or
+whose original columns it cannot determine.
+
 The integrity gate is covered in depth on
 [Integrity and safety](../integrity-and-safety/), the destructive gate on
 [Lint and gate unsafe SQL](../lint/).

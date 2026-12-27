@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"slices"
 	"strconv"
@@ -239,6 +238,23 @@ type TransactionBoundaryValidator interface {
 	// statements that are the file's own transaction boundaries. A non-nil
 	// error refuses the whole file.
 	TransactionBoundaries(statements []string) ([]int, error)
+}
+
+// RoleStatementValidator is a [StatementRewriter] that can also read a whole
+// migration file for the statements with which the file acts as another role
+// and takes that back, such as SET ROLE and RESET ROLE.
+//
+// It exists for the replay of a history on a disposable database. A file that
+// gives a view to its owner can need the owner's rights for a statement after
+// that, and the replay runs the whole file as one role. The statements the
+// validator names are accepted as a pair, where one of them alone is refused,
+// and [StatementRewriter.RewriteStatement] says what the run sends in their
+// place. Every other statement is validated as usual.
+type RoleStatementValidator interface {
+	StatementRewriter
+	// RoleStatements returns the indexes, in statements, of the role changes
+	// it accounts for.
+	RoleStatements(statements []string) []int
 }
 
 // StatementEvent describes one successfully executed migration statement.
@@ -672,21 +688,8 @@ func (e *CheckpointRollbackError) Error() string {
 	)
 }
 
-func migrationFuncFromSQLFilenameWithMetadata(
-	filename string,
-	fsys fs.FS,
-	hooks statementExecutionHooks,
-	atlasTemplateData any,
-) (sqlMigrationFile, error) {
-	sql, err := readSQLMigrationFile(fsys, filename, atlasTemplateData)
-	if err != nil {
-		return sqlMigrationFile{}, err
-	}
-	return migrationFuncFromSQLContentWithMetadata(filename, sql, hooks)
-}
-
 // migrationFuncFromSQLContentWithMetadata builds one half of a migration from
-// the already-read (and template-rendered) content of a file whose name gives
+// the already-read content of a file whose name gives
 // its direction, .up.sql or .down.sql: a txtar archive contributes its
 // migration.sql section and its check files, any other content is executed
 // as-is. A down.sql section is marked in both; see [StrayDownSectionError].
@@ -730,11 +733,6 @@ func atlasSQLMigrationFileFromSQLContentWithMetadata(
 		return atlasSQLMigrationFile{}, err
 	}
 	return atlasSQLMigrationFile{up: up}, nil
-}
-
-func readSQLMigrationFile(fsys fs.FS, filename string, atlasTemplateData any) (string, error) {
-	sql, _, err := migrationfile.RenderAtlasTemplateSQL(fsys, filename, atlasTemplateData)
-	return sql, err
 }
 
 func atlasSQLMigrationFileFromSQL(filename, sql string, hooks statementExecutionHooks) (atlasSQLMigrationFile, bool, error) {
@@ -1693,13 +1691,16 @@ func validateMigrationStatements(
 	if validator == nil {
 		return nil
 	}
-	boundaries, err := fileTransactionBoundaries(filename, statements, validator)
+	accepted, err := fileTransactionBoundaries(filename, statements, validator)
 	if err != nil {
 		return err
 	}
+	if reader, ok := validator.(RoleStatementValidator); ok {
+		accepted = slices.Concat(accepted, reader.RoleStatements(statements))
+	}
 	for i, statement := range statements {
 		statement = strings.TrimSpace(statement)
-		if statement == "" || slices.Contains(boundaries, i) {
+		if statement == "" || slices.Contains(accepted, i) {
 			continue
 		}
 		if err := validator.ValidateStatement(statement); err != nil {

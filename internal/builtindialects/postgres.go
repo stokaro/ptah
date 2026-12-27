@@ -94,6 +94,7 @@ func postgres() descriptor.Dialect {
 			TimestampOffset: true,
 		},
 		ManagedData: descriptor.ManagedData{
+			FlexibleUUID:          true,
 			IdentityRefusesInsert: descriptor.IdentityInsertGeneratedAlways,
 			SequenceSeed:          postgresFamilySequenceSeed,
 			SharedSequenceSeed:    postgresFamilySharedSequenceSeed,

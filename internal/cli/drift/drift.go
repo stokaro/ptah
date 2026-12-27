@@ -28,6 +28,7 @@ import (
 	"ptah.run/internal/cli/internal/schemaops"
 	"ptah.run/internal/datamigrate"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/featurejson"
 	"ptah.run/internal/invalidindex"
@@ -190,6 +191,13 @@ type driftReport struct {
 	// alone. It is here because a false Drift would otherwise read as a
 	// comparison that covered them. It is absent when the read found none.
 	NotCompared []catalog.UnmodeledObject `json:"not_compared,omitempty"`
+	// NotPlanned names each PostgreSQL enum whose values stand in another order
+	// than the schema declares, with both orders and how to ask for the change. A
+	// plan leaves such an order as it is, so it is no finding: Drift and Failed
+	// say nothing about it, and the exit code does not move. It is absent when
+	// there is none, and when the run asked for the change, which makes the
+	// order a finding.
+	NotPlanned []string `json:"not_planned,omitempty"`
 	// ManagedData names the declared reference tables whose live rows differ,
 	// in counts. It is absent when every declared row is in place, so the
 	// section appears only where there is something to act on, and it carries
@@ -380,6 +388,7 @@ func assessDrift(
 		Inventory:        safety.Inventory(result.Diff),
 		Undecided:        result.Undecided,
 		NotCompared:      result.NotCompared(),
+		NotPlanned:       enumrebuild.KeptOrders(result.Diff),
 		ManagedData:      driftedManagedData(result.DataDrift),
 		Diff:             result.Diff,
 		UnmatchedExclude: result.UnmatchedExclude,
@@ -527,7 +536,7 @@ func writeTextReport(w io.Writer, report driftReport) error {
 	if _, err := fmt.Fprintln(w, textHeadline(report)); err != nil {
 		return err
 	}
-	if !report.Drift && report.Undecided.Empty() && len(report.NotCompared) == 0 {
+	if !report.Drift && report.remark() == "" {
 		return nil
 	}
 	if _, err := fmt.Fprintf(w, "Failure threshold: %s. Failing: %t.\n", report.FailureThreshold, report.Failed); err != nil {
@@ -552,6 +561,9 @@ func writeTextReport(w io.Writer, report driftReport) error {
 	if err := writeNotComparedSection(w, report.NotCompared); err != nil {
 		return err
 	}
+	if err := writeNotPlannedSection(w, report.NotPlanned); err != nil {
+		return err
+	}
 	if len(report.Findings) == 0 {
 		return nil
 	}
@@ -572,7 +584,8 @@ func writeTextReport(w io.Writer, report driftReport) error {
 // only one that says no drift was detected: with an undecided object the read did
 // not look at something the desired schema declares, and with an object of a kind
 // nothing compares the check did not cover what the database holds. Either way
-// "no drift" would claim a check that did not run.
+// "no drift" would claim a check that did not run. An enum in another order is no
+// drift, and the two schemas are not equal.
 func textHeadline(report driftReport) string {
 	switch {
 	case report.Drift:
@@ -580,10 +593,26 @@ func textHeadline(report driftReport) string {
 	case !report.Undecided.Empty():
 		return fmt.Sprintf("No schema drift found, but %s (highest severity: %s).",
 			undecidednote.Summary(report.Undecided), report.HighestSeverity)
-	case len(report.NotCompared) > 0:
-		return fmt.Sprintf("No schema drift found, but %s.", unmodelednote.Summary(report.NotCompared))
+	case report.remark() != "":
+		return fmt.Sprintf("No schema drift found, but %s.", report.remark())
 	default:
 		return "No schema drift detected."
+	}
+}
+
+// remark is what a report without drift has to say all the same, as a clause: an
+// object the read could not check, one that nothing compares, or an enum in
+// another order. It is empty for a database shown to match.
+func (r driftReport) remark() string {
+	switch {
+	case !r.Undecided.Empty():
+		return undecidednote.Summary(r.Undecided)
+	case len(r.NotCompared) > 0:
+		return unmodelednote.Summary(r.NotCompared)
+	case len(r.NotPlanned) > 0:
+		return "an enum has its values in another order"
+	default:
+		return ""
 	}
 }
 
@@ -615,6 +644,23 @@ func writeNotComparedSection(w io.Writer, objects []catalog.UnmodeledObject) err
 	}
 	for _, entry := range unmodelednote.Entries(objects) {
 		if _, err := fmt.Fprintf(w, "- %s: %s\n", entry.Subject, entry.Reason); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeNotPlannedSection prints one line per enum the database holds in another
+// order. No plan changes the order, so the report is where a reader learns of it.
+func writeNotPlannedSection(w io.Writer, kept []string) error {
+	if len(kept) == 0 {
+		return nil
+	}
+	if _, err := fmt.Fprintln(w, "\nNot planned:"); err != nil {
+		return err
+	}
+	for _, reason := range kept {
+		if _, err := fmt.Fprintf(w, "- %s\n", reason); err != nil {
 			return err
 		}
 	}
@@ -657,7 +703,7 @@ func writeGitHubActionsReport(w io.Writer, report driftReport) error {
 		_, err := fmt.Fprintf(w, "::error title=Ptah drift check failed::%s\n", escapeWorkflowCommand(report.Error))
 		return err
 	}
-	if !report.Drift && report.Undecided.Empty() && len(report.NotCompared) == 0 {
+	if !report.Drift && report.remark() == "" {
 		_, err := fmt.Fprintln(w, "::notice title=Ptah drift check::No schema drift detected")
 		return err
 	}
@@ -695,6 +741,11 @@ func writeGitHubActionsReport(w io.Writer, report driftReport) error {
 			return err
 		}
 	}
+	for _, reason := range report.NotPlanned {
+		if _, err := fmt.Fprintf(w, "::notice title=Ptah enum order not planned::%s\n", escapeWorkflowCommand(reason)); err != nil {
+			return err
+		}
+	}
 	for _, finding := range report.Findings {
 		message := fmt.Sprintf("%s: %d (%s)", finding.Category, finding.Count, finding.Severity)
 		if _, err := fmt.Fprintf(w, "::%s title=Ptah drift finding::%s\n", level, escapeWorkflowCommand(message)); err != nil {
@@ -710,10 +761,7 @@ func annotationHeadline(report driftReport) string {
 	if report.Drift {
 		return "Schema drift detected"
 	}
-	if report.Undecided.Empty() {
-		return "No schema drift found, but " + unmodelednote.Summary(report.NotCompared)
-	}
-	return "No schema drift found, but " + undecidednote.Summary(report.Undecided)
+	return "No schema drift found, but " + report.remark()
 }
 
 func escapeWorkflowCommand(s string) string {

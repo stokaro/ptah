@@ -72,7 +72,8 @@ func TestAnOwnerFormatLimitIsRecordedByTheFormat(t *testing.T) {
 	want := map[string][]coverage.Object{
 		"HCL": unsupportedRecords("feed", "pulse"),
 		"DBML": unsupportedRecords(coverage.Composite, coverage.Domain, coverage.Extension, "feed",
-			coverage.Policy, coverage.Role, coverage.Sequence),
+			coverage.MaterializedView, coverage.Policy, coverage.Role, coverage.Routine,
+			coverage.Sequence, coverage.Trigger, coverage.View),
 		"YAML":          unsupportedRecords(coverage.Composite, coverage.Domain, coverage.Sequence, "tide"),
 		"YML":           unsupportedRecords(coverage.Composite, coverage.Domain, coverage.Sequence, "tide"),
 		"SQL":           unsupportedRecords("tide"),
@@ -98,7 +99,8 @@ func TestAnOwnerKindIsNotRecordedBeforeItsOwnerStatesALimit(t *testing.T) {
 	want := map[string][]coverage.Object{
 		"HCL": nil,
 		"DBML": unsupportedRecords(coverage.Composite, coverage.Domain, coverage.Extension,
-			coverage.Policy, coverage.Role, coverage.Sequence),
+			coverage.MaterializedView, coverage.Policy, coverage.Role, coverage.Routine,
+			coverage.Sequence, coverage.Trigger, coverage.View),
 		"YAML":          unsupportedRecords(coverage.Composite, coverage.Domain, coverage.Sequence),
 		"YML":           unsupportedRecords(coverage.Composite, coverage.Domain, coverage.Sequence),
 		"SQL":           nil,

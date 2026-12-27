@@ -83,6 +83,16 @@ func typeSpelling(field schemamodel.Field) pgtypename.Spelling {
 	return pgtypename.Spelling{Text: field.Type, SQL: field.TypeRawSQL}
 }
 
+// DeclaredTypeNames are the names of the types databases declare, as a column's
+// type resolves them.
+func DeclaredTypeNames(databases ...*schemamodel.Database) pgtypename.Declared {
+	var types pgtypename.Declared
+	for _, database := range databases {
+		types = append(types, postgresTypes(DeclaredUserTypes{Enums: database.Enums, Defined: schemaext.DefinedTypes(database.FeatureObjects)})...)
+	}
+	return types
+}
+
 // postgresTypes are the names of declared, as a column's type resolves them.
 func postgresTypes(declared DeclaredUserTypes) pgtypename.Declared {
 	types := make(pgtypename.Declared, 0, len(declared.Enums)+len(declared.Defined))
@@ -218,5 +228,12 @@ func EmitsStandaloneEnumDefinitions(targetPlatform string) bool {
 // exit 0; a conservative false positive leaves the spelling unchanged and
 // fails loudly if the target cannot resolve it.
 func NamesBuiltInType(dialect, typeName string) bool {
-	return describe(dialect).preparation.PostgresBuiltInTypes && pgtypename.BuiltIn(typeName)
+	return HasPostgresTypeNames(dialect) && pgtypename.BuiltIn(typeName)
+}
+
+// HasPostgresTypeNames reports whether a type name on the target is what it is
+// on PostgreSQL: a built-in name wins over a created type, and a created type is
+// found by its schema and by the letter case its quotes keep.
+func HasPostgresTypeNames(dialect string) bool {
+	return describe(dialect).preparation.PostgresBuiltInTypes
 }

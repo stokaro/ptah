@@ -89,6 +89,10 @@ root become one composite desired schema. An explicit external loader uses
 `--config ptah.yaml --allow-config-exec`; the permission is mandatory because
 Ptah executes the configured program.
 
+For a directory of SQL or HCL files mounted from a Kubernetes ConfigMap or
+Secret, pass the mount directory to `--schema-file`. Ptah reads the files
+under their published names in filename order.
+
 ## Render the SQL a source produces
 
 `ptah schema render` shows the statements a source becomes for one dialect,

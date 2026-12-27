@@ -60,6 +60,8 @@ type AddEnumValueOperation struct {
 	Before string
 	// After specifies the existing value after which to insert (optional)
 	After string
+	// IfNotExists leaves a type that holds the value already as it is.
+	IfNotExists bool
 }
 
 // NewAddEnumValueOperation creates a new add enum value operation.

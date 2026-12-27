@@ -695,9 +695,9 @@ owner of each view it holds. A dump names the roles of the server it was taken
 from: create them on the target, or write the dump with `--no-owner` to leave
 the owner of its views unmanaged. Another action on one of these kinds, such as
 `ALTER SCHEMA ... RENAME TO`, and a role missing after `OWNER TO` are refused by
-name. CockroachDB and YugabyteDB take the statement for a view and a
-materialized view only, and every other target refuses it, because its server
-has no `OWNER TO`.
+name. CockroachDB and YugabyteDB take the statement for a view, a materialized
+view, a function and a procedure only, and every other target refuses it, because
+its server has no `OWNER TO`.
 
 ### Serial and identity columns
 
@@ -1199,6 +1199,9 @@ refused too, except on ClickHouse, whose key is a list of expressions. There
 the column list takes a column or a function of one column, as in
 `PRIMARY KEY (toDate(ts), id)`. Write any other expression in the `ORDER BY`
 after the engine.
+
+On SQLite, an unnamed `UNIQUE` constraint matches the live key by its columns.
+SQLite's internal `sqlite_autoindex_...` name remains available for selection.
 
 **A name past the limit is cut where the server cuts it.** PostgreSQL and
 YugabyteDB keep the first 63 bytes of a longer name, quoted or not, ending on a

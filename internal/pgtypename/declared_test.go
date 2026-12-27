@@ -58,6 +58,7 @@ func TestDeclared_Find(t *testing.T) {
 		{label: "a folded name", spelling: "STATUS", want: pgtypename.Declaration{Schema: "app", Name: "status"}, found: true},
 		{label: "an array of a type of another schema", spelling: `b.st[]`, want: pgtypename.Declaration{Schema: "b", Name: "st"}, found: true},
 		{label: "a schema a declaration does not name", spelling: "public.mood", want: pgtypename.Declaration{Name: "mood"}, found: true},
+		{label: "a schema one of two declarations names", spelling: "b.own", want: pgtypename.Declaration{Schema: "b", Name: "own"}, found: true},
 		{label: "another schema", spelling: "c.st"},
 		{label: "two schemas", spelling: "st"},
 		{label: "a letter case no declaration has", spelling: `"MOOD"`},

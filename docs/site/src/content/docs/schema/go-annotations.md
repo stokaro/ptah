@@ -64,7 +64,9 @@ type Account struct {
 Ptah recursively reads regular `*.go` files under each `--root-dir`. It skips
 `*_test.go`, hidden directories, and directories named exactly `vendor`.
 Names that merely contain that word, such as `myvendor`, remain part of the
-source tree.
+source tree. Ptah stops if it encounters a symlink to a source directory,
+a symlinked Go source file, or a link whose target it cannot resolve. To
+include a linked directory, pass its target as another `--root-dir`.
 
 Render the desired SQL before connecting to a database:
 

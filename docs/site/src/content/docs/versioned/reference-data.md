@@ -69,7 +69,7 @@ drive letter. A backslash separates path components as a forward slash does. A
 symbolic link is followed only while it stays inside the project. A schema pulled
 from a registry carries its rows in its own layer, so its `file` is never read.
 
-The file itself is a top-level YAML list of column maps:
+The file contains one YAML document with a top-level list of column maps:
 
 ```yaml
 - code: US
@@ -77,6 +77,12 @@ The file itself is a top-level YAML list of column maps:
 - code: CZ
   name: Czechia
 ```
+
+A leading `---` is allowed. A second document is refused before Ptah plans
+any row changes. Quote values whose digits must be preserved, such as a
+postal code like `"01234"` or a decimal like `"90071992547409931.25"`. Ptah
+refuses unquoted numbers whose spelling would change in the generated SQL
+and reports the table, row, and column.
 
 Use a comma-separated `key` for composite keys (`key="tenant_id,code"`).
 
@@ -256,9 +262,9 @@ What the plan carries is decided by what the declaration owns:
   or without `parseTime` and does not depend on the connection's `loc` setting.
   A declared RFC 3339 value is written in the SQL form the column accepts,
   without its offset. In a text column both timestamp spellings stay separate
-  values. A declared number or boolean is compared the same way with the text
-  a driver returns for a numeric column, which is how the Oracle driver reads
-  `NUMBER`: `30` meets `"30"` and `true` meets `"1"`. On YDB each value is
+  values. Keys and managed columns use their column type to compare driver
+  values. For example, a decimal key of `12.5` matches `12.50`, and a boolean
+  matches the numeric value its driver returns. On YDB each value is
   compared in its column's type, so a declared `12.50` meets the `12.5` a
   `Decimal` stores, and an upper-case UUID the lower-case one.
 

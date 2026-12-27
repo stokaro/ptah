@@ -11,26 +11,10 @@
 //
 // # Value comparison
 //
-// Compute compares values by a normalized string form (see [Compute]): a
-// one-byte type tag ("N" nil, "S" a string or a []byte, "V" everything else via
-// fmt's default verb) followed by the value. The tag keeps distinct kinds from
-// colliding — notably a SQL NULL stays distinct from an empty string — while
-// still making the "V" form driver-agnostic (a desired int 1 and a live int64 1
-// compare equal). A string and a []byte holding the same bytes compare equal:
-// a declaration writes a binary column's value as text, and the driver hands it
-// back as bytes. One pair is compared as values rather than as strings: a
-// time.Time the driver returned against the text a declaration carries, which
-// otherwise can never pair and leaves a date column planning the same UPDATE
-// forever. ComputeWithOptions also compares a MySQL-family DATETIME by its wall
-// clock, whether the driver returns text or time.Time. Two texts in a text
-// column keep both spellings of one instant. A declared number or boolean pairs
-// with the text a driver returned, because Oracle scans a NUMBER column as text: a
-// declared 30 meets "30", and a declared true meets the "1" a NUMBER(1) column
-// holds. It remains only approximate across dialects for the "V" form: numeric
-// scale and decimal precision differences between PostgreSQL, MySQL, and others
-// are not modeled. Type-exact, dialect-aware value
-// comparison is a known follow-up, matching the issue's "cross-dialect value
-// rendering is substantial" caveat.
+// ComputeWithOptions uses column types to compare keys and managed values
+// across driver representations. When a type has no comparison rule,
+// strings and bytes compare by content and Go numeric types with the same
+// spelling compare equally. A SQL NULL remains distinct from an empty string.
 package datadiff
 
 import (
@@ -43,6 +27,7 @@ import (
 	"time"
 
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 )
 
 // Row is a single table row keyed by column name. It matches the shape returned
@@ -134,7 +119,9 @@ func ComputeWithOptions(schema, table string, keys []string, desired, live []Row
 		return nil, errors.New("datadiff: keys must be non-empty")
 	}
 	described, _ := platform.Lookup(options.Dialect)
-	comparison := columnComparison{types: options.ColumnTypes, dateTimeWallClock: described.ManagedData.DateTimeWallClock}
+	comparison := columnComparison{
+		types: options.ColumnTypes, storage: described.ManagedData, typeAffinity: described.Comparison.TypeAffinity,
+	}
 
 	desiredByKey, err := indexByKey(keys, desired, "desired", comparison)
 	if err != nil {
@@ -161,7 +148,7 @@ func ComputeWithOptions(schema, table string, keys []string, desired, live []Row
 		}
 		if managedColumnsDiffer(desiredRow, liveRow, comparison) {
 			diff.Updates = append(diff.Updates, RowUpdate{
-				Key:     keyValues(keys, desiredRow),
+				Key:     keyValues(keys, liveRow),
 				Desired: desiredRow,
 				Live:    liveRow,
 			})
@@ -178,12 +165,13 @@ func ComputeWithOptions(schema, table string, keys []string, desired, live []Row
 }
 
 type columnComparison struct {
-	types             map[string]string
-	dateTimeWallClock bool
+	types        map[string]string
+	storage      descriptor.ManagedData
+	typeAffinity bool
 }
 
 func (c columnComparison) wallClockDateTime(column string) bool {
-	return c.dateTimeWallClock && wallClockDateTimeType(c.types[column])
+	return c.storage.DateTimeWallClock && wallClockDateTimeType(c.types[column])
 }
 
 func wallClockDateTimeType(declaredType string) bool {
@@ -261,34 +249,25 @@ func managedColumnsDiffer(desired, live Row, comparison columnComparison) bool {
 }
 
 func (c columnComparison) equal(column string, desired, live any) bool {
-	if !c.wallClockDateTime(column) {
-		return valuesEqual(desired, live)
+	normalized, ok := c.typedValue(column, desired)
+	observed, liveOK := c.typedValue(column, live)
+	if ok || liveOK {
+		return ok && liveOK && normalized == observed
 	}
-	// A DATETIME stores a wall clock. An offset on the declared text and the
-	// location the driver assigned to a time.Time do not change those fields.
-	return c.normalize(column, desired) == c.normalize(column, live)
+	return valuesEqual(desired, live)
 }
 
 func (c columnComparison) normalize(column string, value any) string {
-	if c.wallClockDateTime(column) {
-		if wall, ok := dateTimeWallClock(value); ok {
-			return "D" + wall
-		}
+	if typed, ok := c.typedValue(column, value); ok {
+		return "T" + typed
 	}
 	return normalizeValue(value)
 }
 
 func dateTimeWallClock(value any) (string, bool) {
-	moment, ok := value.(time.Time)
+	moment, ok := momentValue(value)
 	if !ok {
-		text, isText := textValue(value)
-		if !isText {
-			return "", false
-		}
-		moment, ok = parseMoment(text)
-		if !ok {
-			return "", false
-		}
+		return "", false
 	}
 	return moment.Format("2006-01-02 15:04:05.999999999"), true
 }

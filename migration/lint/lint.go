@@ -67,6 +67,7 @@
 package lint
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path"
@@ -425,6 +426,12 @@ type Options struct {
 	// clients wrote ([lintext.BaselineColumn.Generated]). A version Baseline
 	// describes reads Baseline instead.
 	GeneratedAtStart []lintext.BaselineColumn
+
+	// ReadRebuildColumnsAtStart reads the SQLite target's columns when a
+	// pending migration rebuilds a table. The analyzer follows table and
+	// column changes in the selected migrations from that state. Where the
+	// columns cannot be established, the destructive rule reports the drop.
+	ReadRebuildColumnsAtStart func(context.Context) ([]lintext.BaselineColumn, error)
 
 	// ConstraintsAtStart carries the named constraints a live database
 	// reports for the version about to run, for a run that reads no starting

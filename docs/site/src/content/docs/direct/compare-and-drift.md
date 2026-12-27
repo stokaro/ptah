@@ -96,7 +96,7 @@ CREATE TABLE users (
 );
 ```
 
-The comparison shows the change the database is missing:
+The comparison shows the missing change:
 
 ```text
 === SCHEMA COMPARISON ===
@@ -109,13 +109,15 @@ ALTER TABLE "users" ADD COLUMN "created_at" TIMESTAMP;
 ```
 
 A category has the same name here as in machine-readable output: the field name
-of the schema diff. The list comes from the comparison result rather than from
-the SQL, so a difference your dialect has no statement for is still named. The
-SQL section then reads `Reconciling SQL: none.` and standard error names the
-categories the planner could not turn into statements.
+of the schema diff. A difference your dialect has no statement for is still
+named. The SQL section then reads `Reconciling SQL: none.` and standard error
+names those categories.
 
-Under `tables_modified` the report gives the old and new value of each changed
-column, such as `users.age: type: int8 -> int4`.
+A change that an apply would refuse stands under `Not planned`, with what stops
+it. `ptah schema diff` writes it as a `-- NOT PLANNED:` comment.
+
+`tables_modified` gives the old and new value of each changed column, such as
+`users.age: type: int8 -> int4`.
 
 A declared object the database read could not look at is named too. When the
 account may not read a catalog, the comparison cannot tell whether a declared
@@ -136,8 +138,9 @@ expression it could not compare.
 The command exits `0` whether or not differences exist; add `--exit-code` to
 exit `1` on a non-empty diff, for a script. Every category counts toward that
 check, including one whose SQL the dialect cannot produce. An undecided object
-and an expression not compared count too: a comparison that could not look is
-not proof that nothing drifted.
+and a virtual column not compared count too: a comparison that could not look
+proves nothing. Another
+[enum order](../../databases/postgresql/#values-in-another-order) does not count.
 
 ## Drift: the difference as a check
 

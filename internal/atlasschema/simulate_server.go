@@ -3,6 +3,7 @@ package atlasschema
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"ptah.run/catalog"
 	"ptah.run/dbschema"
@@ -127,7 +128,13 @@ func guardRehearsedPlan(statements []string, guard *devclean.ReplayGuard, dev ca
 	if dev.WholeServer {
 		place = "a whole dev server"
 	}
+	// The rewrite the rehearsal sends in their place changes no role; see
+	// [devclean.ReplayGuard.RoleStatements].
+	roles := guard.RoleStatements(statements)
 	for i, statement := range statements {
+		if slices.Contains(roles, i) {
+			continue
+		}
 		if err := guard.ValidateStatement(statement); err != nil {
 			return fmt.Errorf("statement %d cannot be rehearsed on %s: %w", i+1, place, err)
 		}

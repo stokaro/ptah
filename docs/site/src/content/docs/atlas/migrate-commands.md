@@ -866,6 +866,8 @@ Every other format is captured first and then converted in memory to Atlas
 single-file, up-only migrations, so apply executes only the source tool's
 forward (up) SQL and never its down, rollback, undo, or metadata section. This
 shares format parsers and up/down semantics with `ptah-compat migrate import`.
+Both commands preserve blank lines inside quoted SQL text, including
+double-quoted strings and strings with backslash-escaped quotes.
 Conventional Liquibase import adds a persistence adapter that splits changesets
 into numeric Atlas files; direct apply retains its numbered-file requirement and
 source-file boundary.
@@ -1781,7 +1783,8 @@ are other mixes that cannot be split automatically.
 golang-migrate has no file directive and runs a migration outside a transaction
 only when it holds one statement. In that layout each statement of such a group
 is written as a migration of its own, at consecutive versions, in the order the
-group listed them. The rollback stays on the last file of the run.
+group listed them. Each migration carries the rollback for the changes in that
+file.
 
 On MySQL and MariaDB, a file `migrate apply` would refuse to run inside a
 transaction is tagged the same way: one that defines a trigger, view or

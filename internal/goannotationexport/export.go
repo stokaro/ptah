@@ -156,6 +156,11 @@ func export(ctx context.Context, opts Options, hooks exportHooks) (Result, error
 		return Result{}, err
 	}
 	hooks.runAfterOutputStage()
+	// An output parent inside the Go root can become a symlink during staging.
+	// Report that destination change before scanning the source tree again.
+	if err := staged.validateParent(); err != nil {
+		return Result{}, errors.Join(err, staged.cleanup())
+	}
 	if err := plan.validatePublication(rendered.database.ManagedData); err != nil {
 		return Result{}, errors.Join(err, staged.cleanup())
 	}
@@ -640,9 +645,16 @@ func validateReadOutputFile(
 	return nil
 }
 
-func (s *stagedOutput) validateDestination() error {
+func (s *stagedOutput) validateParent() error {
 	if err := s.parent.Revalidate(); err != nil {
 		return fmt.Errorf("%w: revalidate output parent %s: %w", ErrOutputChanged, s.outputPath, err)
+	}
+	return nil
+}
+
+func (s *stagedOutput) validateDestination() error {
+	if err := s.validateParent(); err != nil {
+		return err
 	}
 	info, data, err := readOutputFile(s.parent, s.targetName, s.outputPath)
 	if !s.original.exists && errors.Is(err, os.ErrNotExist) {

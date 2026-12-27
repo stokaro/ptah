@@ -1572,7 +1572,7 @@ partition, and `ALTER INDEX parent_index ATTACH PARTITION copy` for each copy:
   the rule, and the `REPLICA IDENTITY` line the reader refuses.
 
 YugabyteDB reads a dump the same way, except the `ALTER ... OWNER TO` lines of
-objects other than a view or a materialized view, and `ADD GENERATED ... AS
+objects other than a view, a materialized view or a routine, and `ADD GENERATED ... AS
 IDENTITY`, which it refuses, and reads `ALTER INDEX ...
 RENAME TO` as PostgreSQL does. The sequence of a `serial` column stays a sequence
 the column owns, and a plan against a database that holds it does not create it
@@ -1747,9 +1747,10 @@ transition tables, or a PostgreSQL `WHEN` condition; SQLite and Oracle keep
 a `WHEN` of their own grammar in the trigger body.
 
 `schema inspect` in HCL writes each event as an attribute of the timing block,
-so `INSERT OR UPDATE` is `insert = true` and `update = true`. It leaves out a
-trigger with `UPDATE OF` columns, a condition or transition tables, and says
-so, because the HCL trigger block has no attribute for them.
+so `INSERT OR UPDATE` is `insert = true` and `update = true`. It records the
+name of each trigger it omits because HCL cannot express its `UPDATE OF`
+column list, condition, transition tables, or function arguments. Applying
+the exported document keeps the triggers named in that header.
 
 ## Changing a column type under a view
 
@@ -1863,7 +1864,9 @@ A guard runs before the drop. It reads `pg_depend` and refuses the plan,
 naming each object, when something else depends on the column: an index
 outside the selected scope, a key or exclusion constraint, a policy, a
 trigger with a column list, a foreign key from another table, a statistics
-object, a column privilege, a storage option, or a security label. The plan
+object, a column privilege, a storage option, or a security label. An index of a
+partitioned table comes back with the index of each partition, and an index or a
+CHECK constraint of one partition alone refuses the plan before it runs. The plan
 does not restate any of them, so the guard refuses a policy or a trigger even
 where the declaration keeps it unchanged. Every statement runs in the apply's transaction, so a later failure
 undoes the rebuild.
@@ -1922,8 +1925,8 @@ which covers a composite or range type too.
 ## Changing the values of an enum
 
 PostgreSQL compares an enum by the order of its values: with `info` ahead of
-`error`, `WHERE severity > 'info'` finds the errors. Ptah compares that order,
-and gives the type the order the schema file declares.
+`error`, `WHERE severity > 'info'` finds the errors. Ptah compares that order
+too.
 
 A new value is added at its place with `ALTER TYPE ... ADD VALUE`:
 
@@ -1932,9 +1935,9 @@ ALTER TYPE "public"."severity" ADD VALUE 'debug' BEFORE 'info';
 ALTER TYPE "public"."severity" ADD VALUE 'warning' AFTER 'info';
 ```
 
-PostgreSQL has no statement that removes a value or moves one. For either
-change Ptah renames the type, creates it again as declared, converts every
-column that has it, and drops the old type at the end of the plan:
+PostgreSQL has no statement that removes a value. For that change Ptah renames
+the type, creates it again as declared, converts every column that has it, and
+drops the old type at the end of the plan:
 
 ```sql
 ALTER TYPE "public"."severity" RENAME TO "severity__ptah_old";
@@ -1948,23 +1951,69 @@ DROP TYPE "public"."severity__ptah_old";
   converted.
 - What reads a converted column leaves before the conversion and comes back
   after it: a view, a materialized view, a generated column, an index with the
-  column in its predicate or in an expression, and a `CHECK` constraint.
-- `ALTER COLUMN ... TYPE` writes the table again and locks it. A row that holds
-  a removed value fails the conversion with `invalid input value for enum`, and
-  the transaction rolls back. Change those rows first.
-- Ptah refuses the plan while a domain, a composite type, a range type, a
-  routine or a foreign key uses the enum, and names each one. PostgreSQL has no
-  statement that gives them the new type. Take the enum out of each of them in a
-  migration of its own first.
-- Ptah also refuses to recreate an enum that another role owns or that has
-  explicit privileges. The same applies if its owner has set default privileges
-  for types in this schema or across the database. Creating the type again
-  could restore a revoked privilege. Use a migration that preserves the owner
-  and grants in these cases.
+  column in its predicate or in an expression, and a `CHECK` constraint. An index
+  of a partitioned table comes back with the index of each partition, and every
+  one keeps its name.
+- The new type gets the owner and the privileges of the old one at the end of the
+  plan. A role that the server does not have, or an owner that the connected role
+  cannot give the type to, is left out with a warning, so the plan also runs on a
+  server without those roles. A `REVOKE` from `PUBLIC` always runs. On
+  CockroachDB the new type gets the owner alone, and a server without that role
+  refuses the statement.
+- `ALTER COLUMN ... TYPE` writes the table again and holds an `ACCESS EXCLUSIVE`
+  lock on it. The plan rating names each table.
+- A plan that removes a value starts with a query for the rows that hold it. If
+  there is one, the query fails with the names of the columns, and nothing has
+  changed yet. Change those rows first.
+- A routine that the same plan drops is dropped after the rename, under the
+  signature with the old type.
+
+Ptah refuses the plan before it runs while something it cannot convert uses the
+enum, and names each object:
+
+- a domain, a composite type, a range type or a routine that names the enum, and
+  a foreign key over a column of it;
+- a policy, also one of another table, or a trigger with `UPDATE OF` or `WHEN`,
+  that reads a column of it;
+- a partition key, an exclusion constraint with a `WHERE` clause, and a generated
+  column of the enum type;
+- an index or a `CHECK` constraint of one partition alone that compares a column
+  of it;
+- on CockroachDB, the primary key, and before 26.4 every index that holds a column
+  of it. CockroachDB does not undo the statements of a plan together, so a
+  refused conversion would leave the type renamed.
+
+Take the enum out of each of them in a migration of its own first, or leave the
+enum as it is with `--exclude 'public.severity[type=enum]'`. `schema compare` and
+`schema diff` show such a change beside the others and say what stops it.
 
 The down file of a migration that adds a value takes the value out again the
-same way. If either restriction applies, the down file leaves the value in
-the type and says so in a comment.
+same way. Where one of the objects above uses the enum, the down file leaves the
+value in the type and says so in a comment, and the up file adds the value with
+`ADD VALUE IF NOT EXISTS`, so it can run again.
+
+### Values in another order
+
+PostgreSQL has no statement that moves a value either. A tool that adds every new
+value at the end leaves another order than the file has, so the order may differ
+with no edit of the schema. A plan leaves such a type as it is, runs every other
+change, and names the enum with both orders:
+
+```text
+-- NOT PLANNED: enum public.severity has its values in the order ('info', 'error', 'warning'), and the schema declares ('info', 'warning', 'error'). ...
+```
+
+Every command names such an enum, and none fails because of it. The exit code of
+`schema drift`, `schema compare --exit-code`, `migrations drift`,
+`migrations baseline` and `migrations up --check-drift` says whether there is
+something to do, and an apply leaves the order alone. A value the enum gains is
+still added at its place. A plan that removes a value creates the type in the
+declared order, and its rollback brings the held order back.
+
+Set `PTAH_POSTGRES_ENUM_REORDER=1` to change the order. `ptah` and `ptah-compat`
+read it. The order is then a difference as any other: the commands above count
+it, and the plan creates the type again as described above. The plan is refused
+for the same reasons.
 
 ## Changing a materialized view
 
@@ -2175,6 +2224,7 @@ to hold `CREATE` on the view's schema:
 | PostgreSQL 16 and later | the `SET` privilege | a superuser | unless the connected role is a superuser |
 | PostgreSQL before 16 | membership | a superuser | unless the connected role is a superuser |
 | CockroachDB | membership | a member of `admin` | always |
+| YugabyteDB, built on PostgreSQL 15 | membership | a superuser and a member of `yb_db_admin` | unless one of these two is connected |
 
 Ptah asks the server both questions before it sends a statement, and refuses
 a plan the server would refuse partway through, after a rebuild had already
@@ -2223,7 +2273,6 @@ The statements of the plan before an `OWNER TO` change the answer:
 The `CREATE` question is asked about a view the server holds. For a new view
 the server answers as the statement runs: PostgreSQL refuses it with SQLSTATE
 42501, the plan rolls back, and Ptah reports the code with the statement.
-YugabyteDB is not asked, and answers the same way.
 
 An `ALTER PUBLICATION ... OWNER TO` is asked only about the connected role. A
 publication belongs to the database, not to a schema, so its new owner needs
@@ -2325,11 +2374,35 @@ declaration. Right after each object it creates again, it writes:
   rights of that role, so a routine created again without the statement would run
   with the rights of the role that applies the plan.
 
-The change of owner is the last statement on the object, because the statements
-before it need the rights of the owner. The rules and the column defaults of all
-the views come after the last object the rebuild creates, since they can name
-one of them. A rule or a default that would hold a drop back leaves before the
-drops, with `DROP RULE` or `DROP DEFAULT`.
+The change of owner follows these statements, because they need the rights of the
+owner, and it comes before the next object. A materialized view is filled when it
+is created, and it reads a view with the rights of the view's owner. So it does
+not get rows that a row-level security policy hides from that owner.
+
+Some statements have to follow the change of owner:
+
+- A rule or a column default that names an object the rebuild creates later. It
+  comes after the last of these objects.
+- A privilege of the role that applies the plan. Before the change it is a part of
+  what the owner holds, and it would leave with the ownership.
+- A grant, an index or a trigger that the plan adds in a step of its own.
+
+A member of the owner role that does not inherit its rights may give the object
+away and may do nothing to it afterward. For such a role the plan runs these
+statements as the owner:
+
+```sql
+ALTER VIEW "public"."salaries" OWNER TO "payroll";
+SET ROLE "payroll";
+GRANT SELECT ON TABLE "public"."salaries" TO "deployer";
+RESET ROLE;
+```
+
+`RESET ROLE` returns to the role the session started with. The plan is written for
+the role that reads the database, so generate a migration as the role that runs it.
+
+A rule or a default that would hold a drop back leaves before the drops, with
+`DROP RULE` or `DROP DEFAULT`.
 
 PostgreSQL lets a role give a routine away only if it may `SET ROLE` to the new
 owner and the new owner has `CREATE` on the schema. Where it would refuse, an
@@ -2337,6 +2410,22 @@ apply refuses the plan of a `SECURITY DEFINER` routine before it runs a
 statement, as it does for a view. A `SECURITY INVOKER` routine runs with the
 rights of its caller, so the plan leaves the statement out, and a `-- WARNING`
 line in the plan says that the routine will belong to the role that applies it.
+
+The rollback of a removed view or routine gives it back to its owner too. The
+owner of a schema may drop a view of another role without any right on that role,
+so the migration can succeed where its rollback cannot. The role that will roll
+back is not known when the file is written, and a comment in the down file says
+what the statement needs:
+
+```sql
+-- The view public.salaries belonged to role "payroll". The role that runs this statement needs the right to SET ROLE to "payroll", and "payroll" needs CREATE on the schema
+ALTER VIEW "public"."salaries" OWNER TO "payroll";
+```
+
+`migrations down` asks the server before it runs a statement. It refuses the
+rollback with the view, the role and the `GRANT` that would let it run. Behind a
+statement of the file that may change memberships in a way Ptah does not read, such
+as a `DO` block, the server decides as the statement runs.
 
 The object then holds the privileges it held before, and no others. A new
 object also gets what `ALTER DEFAULT PRIVILEGES` gives to every object the
@@ -3671,13 +3760,18 @@ gate. Reconciliation is deliberately conservative:
   annotation takes `checks="<name>:(<expression>),<name>:(<expression>)"`.
 - A domain's `COLLATE` and the `COLLATE` of a composite type's attribute are
   read, compared and written, spelled as a [column's collation](#column-collations)
-  is. PostgreSQL has no statement that changes either, so Ptah drops the type and
-  creates it again, and PostgreSQL refuses the drop while a column uses it.
+  is. A declaration that states none does not remove the one the database holds:
+  the run says that it keeps the clause. PostgreSQL has no statement that changes
+  either, so another collation drops the type and creates it again.
 - A domain nullability change uses `ALTER DOMAIN ... SET NOT NULL` or
   `DROP NOT NULL`. A base-type change uses a non-`CASCADE` drop and recreation.
-  PostgreSQL refuses the drop while a column uses the domain. A domain's
-  `NOT NULL` belongs to the domain: a column typed by it reads as `NOT NULL`
-  only when the column states it.
+- PostgreSQL drops no type a column has. Ptah refuses a plan that would drop such
+  a type and create it again before the plan runs, and names the type, the clause
+  that changes and the columns. Give each column another type in a migration of
+  its own first. `schema compare` and `schema diff` show the change beside the
+  others.
+- A domain's `NOT NULL` belongs to the domain: a column typed by it reads as
+  `NOT NULL` only when the column states it.
 - A composite type's attributes are compared in order, by the name the
   catalog stores, so a quoted `"N"` and `n` are two attributes.
 - PostgreSQL 14 and later create a multirange type beside a range type.

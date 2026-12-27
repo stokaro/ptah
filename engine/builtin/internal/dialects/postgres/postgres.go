@@ -236,8 +236,12 @@ func (r *Renderer) renderAlterType(node *ast.AlterTypeNode) error {
 	for _, operation := range node.Operations {
 		switch op := operation.(type) {
 		case *ast.AddEnumValueOperation:
-			// ALTER TYPE name ADD VALUE 'new_value' [BEFORE 'existing_value' | AFTER 'existing_value']
-			sql := fmt.Sprintf("ALTER TYPE %s ADD VALUE %s", r.escapeQualifiedIdentifier(node.Name), r.escapeValue(op.Value))
+			// ALTER TYPE name ADD VALUE [IF NOT EXISTS] 'new_value' [BEFORE 'existing_value' | AFTER 'existing_value']
+			guard := ""
+			if op.IfNotExists {
+				guard = "IF NOT EXISTS "
+			}
+			sql := fmt.Sprintf("ALTER TYPE %s ADD VALUE %s%s", r.escapeQualifiedIdentifier(node.Name), guard, r.escapeValue(op.Value))
 
 			if op.Before != "" {
 				sql += fmt.Sprintf(" BEFORE %s", r.escapeValue(op.Before))
