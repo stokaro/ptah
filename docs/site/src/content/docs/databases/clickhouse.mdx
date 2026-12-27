@@ -2241,6 +2241,9 @@ Place the index inside the `CREATE TABLE` column list:
 INDEX idx_e_payload payload TYPE bloom_filter(0.01) GRANULARITY 64
 ```
 
+An `ALTER TABLE ... ADD INDEX` in the file declares the same index. Its
+`IF NOT EXISTS`, `FIRST`, and `AFTER <index>` are read and not compared.
+
 </TabItem>
 <TabItem label="YAML">
 

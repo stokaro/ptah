@@ -114,6 +114,69 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 			wantType:        "minmax",
 			wantGranularity: 0,
 		},
+		{
+			name:            "a column named type",
+			statement:       "ALTER TABLE t ADD INDEX idx_b type TYPE set(100) GRANULARITY 4;",
+			wantExpression:  "type",
+			wantType:        "set(100)",
+			wantGranularity: 4,
+		},
+		{
+			name:            "an expression that opens with a column named type",
+			statement:       "ALTER TABLE t ADD INDEX idx_b type || 'x' TYPE set(100);",
+			wantExpression:  "type || 'x'",
+			wantType:        "set(100)",
+			wantGranularity: 0,
+		},
+		{
+			name:            "an expression that ends with a column named type",
+			statement:       "ALTER TABLE t ADD INDEX idx_b b || type TYPE set(100);",
+			wantExpression:  "b || type",
+			wantType:        "set(100)",
+			wantGranularity: 0,
+		},
+		{
+			name:            "a column named type after a word operator",
+			statement:       "ALTER TABLE t ADD INDEX idx_b b LIKE type TYPE set(100);",
+			wantExpression:  "b LIKE type",
+			wantType:        "set(100)",
+			wantGranularity: 0,
+		},
+		{
+			name:            "IF NOT EXISTS",
+			statement:       "ALTER TABLE t ADD INDEX IF NOT EXISTS idx_b b TYPE minmax GRANULARITY 1;",
+			wantExpression:  "b",
+			wantType:        "minmax",
+			wantGranularity: 1,
+		},
+		{
+			name:            "FIRST",
+			statement:       "ALTER TABLE t ADD INDEX idx_b b TYPE minmax FIRST;",
+			wantExpression:  "b",
+			wantType:        "minmax",
+			wantGranularity: 0,
+		},
+		{
+			name:            "FIRST after a granularity",
+			statement:       "ALTER TABLE t ADD INDEX IF NOT EXISTS idx_b b TYPE minmax GRANULARITY 2 FIRST;",
+			wantExpression:  "b",
+			wantType:        "minmax",
+			wantGranularity: 2,
+		},
+		{
+			name:            "AFTER another index",
+			statement:       "ALTER TABLE t ADD INDEX idx_b b TYPE set(3) AFTER idx_a;",
+			wantExpression:  "b",
+			wantType:        "set(3)",
+			wantGranularity: 0,
+		},
+		{
+			name:            "AFTER another index after a granularity",
+			statement:       "ALTER TABLE t ADD INDEX idx_b b TYPE set(3) GRANULARITY 2 AFTER `idx a`;",
+			wantExpression:  "b",
+			wantType:        "set(3)",
+			wantGranularity: 2,
+		},
 	}
 
 	for _, tt := range tests {
@@ -126,6 +189,7 @@ func TestParserReadsAnAddedSkippingIndex(t *testing.T) {
 			operation, ok := envelope.Payload.(*chast.AddSkippingIndex)
 			c.Assert(ok, qt.IsTrue)
 
+			c.Assert(strings.HasPrefix(operation.Name, "idx_"), qt.IsTrue)
 			c.Assert(operation.Expression, qt.Equals, tt.wantExpression)
 			c.Assert(operation.IndexType, qt.Equals, tt.wantType)
 			c.Assert(operation.Granularity, qt.Equals, tt.wantGranularity)
@@ -163,6 +227,33 @@ func TestParserRefusesAMalformedSkippingIndex(t *testing.T) {
 			name:      "a granularity past the unsigned range",
 			statement: "ALTER TABLE t ADD INDEX idx_b b TYPE minmax GRANULARITY 18446744073709551616;",
 			wantErr:   `.*GRANULARITY on index idx_b must be a positive number.*`,
+		},
+		{
+			name:      "no expression in a table's list",
+			statement: "CREATE TABLE t (id UInt64, INDEX idx_b TYPE minmax) ENGINE = MergeTree ORDER BY id;",
+			wantErr:   `.*expected an indexed expression after INDEX idx_b`,
+		},
+		{
+			name:      "AFTER with no name",
+			statement: "ALTER TABLE t ADD INDEX idx_b b TYPE minmax AFTER;",
+			wantErr:   `.*expected an index name after AFTER on index idx_b.*`,
+		},
+		{
+			name:      "text after the position",
+			statement: "ALTER TABLE t ADD INDEX idx_b b TYPE minmax FIRST b;",
+			wantErr:   `.*unexpected "b" after index idx_b`,
+		},
+		{
+			// ClickHouse reads IF as the name of the index here, and refuses
+			// the rest.
+			name:      "IF NOT EXISTS in a table's list",
+			statement: "CREATE TABLE t (id UInt64, INDEX IF NOT EXISTS idx_b id TYPE minmax) ENGINE = MergeTree ORDER BY id;",
+			wantErr:   `.*the column list of a table takes no IF NOT EXISTS before the name of an INDEX`,
+		},
+		{
+			name:      "a position in a table's list",
+			statement: "CREATE TABLE t (id UInt64, INDEX idx_b id TYPE minmax FIRST) ENGINE = MergeTree ORDER BY id;",
+			wantErr:   `.*unexpected "FIRST" after index idx_b`,
 		},
 	}
 
