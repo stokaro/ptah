@@ -7,7 +7,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
-	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
@@ -76,15 +75,6 @@ func reservedNamesIndex(current *catalog.Database, target string, semantics iden
 		reserved[record.Identity.Key()] = record
 	}
 	return reserved, nil
-}
-
-func refuseComparisonChanges(ctx context.Context, runtime any, target string, semantics identifier.Semantics, caps capability.Capabilities,
-	desired schemaext.FeatureState, current *catalog.Database, diff *difftypes.SchemaDiff,
-) error {
-	if err := refuseReservedChanges(ctx, runtime, target, semantics, desired, current, diff); err != nil {
-		return err
-	}
-	return refuseDroppedBindings(ctx, runtime, target, semantics, caps, desired, diff)
 }
 
 // reservedPurposes names what each purpose of provider storage keeps, as a

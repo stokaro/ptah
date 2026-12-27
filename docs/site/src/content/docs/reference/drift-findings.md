@@ -112,13 +112,14 @@ engines that have it and fail when the two ratings differ:
 
 ## Settings and parts of an object
 
-These categories count a setting or a part of an object rather than the object:
+The report also counts changes to names, settings, and parts of objects.
 
 | Category | Severity | What it counts |
 | --- | --- | --- |
 | `column_charsets_converted` | destructive | Column modifications that change a column's character set with its collation, on MySQL and MariaDB. The server converts every value, and fails on a character the new character set cannot hold, or loses it where the session is not strict. Each is one of the `columns_modified` as well. |
 | `column_identities_removed` | destructive | Columns that lose an identity and take none. The server drops the identity's sequence, and an insert that leaves the column out fails. Each is one of the `columns_modified` as well. |
 | `column_types_narrowed` | destructive | Column modifications whose new type cannot hold every value of the old one: a shorter string, a smaller text or blob type, fewer bytes or bits, a smaller integer, decimal or float, fewer enum members, or a temporal type with a lower precision, a smaller range or fewer fields. Each is one of the `columns_modified` as well. |
+| `columns_renamed` | warning | Columns the plan renames in place. The values stay in the column, and queries using its former name may fail. |
 | `comments_changed` | safe | Comments the plan writes in place on tables, indexes, constraints and the other objects that take a comment through a statement of their own. A column's comment is counted under `columns_modified`. |
 | `constraints_validated` | warning | Constraints the database holds `NOT VALID` and the plan validates. Validation reads every row and fails on one the constraint refuses. |
 | `constraints_disabled` | warning | Constraints the declaration disables and the plan writes `NOCHECK CONSTRAINT` for (SQL Server). The table can then take rows the constraint refuses. |
@@ -130,6 +131,7 @@ These categories count a setting or a part of an object rather than the object:
 | `rls_force_added` | safe | Tables whose `FORCE ROW LEVEL SECURITY` the plan turns on. |
 | `rls_force_removed` | destructive | Tables whose `FORCE ROW LEVEL SECURITY` the plan turns off, which exempts the owner from the table's policies. |
 | `table_collations_changed` | warning | Tables whose default collation changes, on MySQL and MariaDB. The columns the table holds keep their collations; a column added or restated without one takes the new default. |
+| `tables_renamed` | warning | Tables the plan renames in place. The rows stay in the table, and queries using its former name may fail. |
 | `unique_protections_removed` | destructive | Index removals that take a UNIQUE constraint's enforcement with them. Each is one of the `indexes_removed` as well. |
 | `vector_dimension_changed` | destructive | Column modifications that change a pgvector dimension, which the server refuses while a row holds a vector. Each is one of the `columns_modified` as well. |
 

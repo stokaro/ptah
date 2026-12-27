@@ -123,6 +123,12 @@ var countedCategories = slices.Concat(kindCategories(), []countedCategory{
 	{name: "role_memberships_modified", severity: Warning, count: func(d *difftypes.SchemaDiff) int {
 		return len(d.RoleMembershipsModified)
 	}},
+	// An in-place rename keeps existing data and can break deployed readers
+	// and writers that still use the old name.
+	{name: "tables_renamed", severity: Warning, count: func(d *difftypes.SchemaDiff) int {
+		return len(d.Renames) - columnRenames(d)
+	}},
+	{name: "columns_renamed", severity: Warning, count: columnRenames},
 	// An index renamed in place keeps its rows and its definition, but a
 	// reader that names it, as a YDB query does with VIEW, stops finding it,
 	// which is how a renamed column or table reads.
@@ -229,6 +235,16 @@ func countViews(diff *difftypes.SchemaDiff, matches func(difftypes.MaterializedV
 		}
 	}
 	return total
+}
+
+func columnRenames(diff *difftypes.SchemaDiff) int {
+	var count int
+	for _, rename := range diff.Renames {
+		if rename.Table != "" {
+			count++
+		}
+	}
+	return count
 }
 
 // commentChanges counts the comment transitions a plan writes in place on

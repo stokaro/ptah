@@ -90,17 +90,8 @@ func applyDropTable(
 		return slices.ContainsFunc(targets, func(target alterTarget) bool { return target.structName == structName })
 	}
 	for _, target := range targets {
-		if target.table.RenamedFrom != "" {
-			return fmt.Errorf("%w: DROP TABLE %s discards an %s declaration",
-				ptaherr.ErrUnsupportedFeature, target.written, renameDirective)
-		}
-		for _, database := range target.databases {
-			for _, field := range database.Fields {
-				if field.StructName == target.structName && field.RenamedFrom != "" {
-					return fmt.Errorf("%w: DROP TABLE %s discards an %s declaration on column %s",
-						ptaherr.ErrUnsupportedFeature, target.written, renameDirective, field.Name)
-				}
-			}
+		if err := refuseDropOfRenameDeclaration(target); err != nil {
+			return err
 		}
 		if reference := tableReference(target, dropped); reference != "" {
 			return fmt.Errorf("DROP TABLE %s: %s still refers to the table", target.written, reference)
@@ -120,6 +111,24 @@ func applyDropTable(
 		target.keys = &document.keys
 		target.document = document
 		removeTable(target)
+	}
+	return nil
+}
+
+// refuseDropOfRenameDeclaration checks the table and its columns, including
+// declarations from earlier files, before any part of the table is removed.
+func refuseDropOfRenameDeclaration(target alterTarget) error {
+	if target.table.RenamedFrom != "" {
+		return fmt.Errorf("%w: DROP TABLE %s discards an %s declaration",
+			ptaherr.ErrUnsupportedFeature, target.written, renameDirective)
+	}
+	for _, database := range target.databases {
+		for _, field := range database.Fields {
+			if field.StructName == target.structName && field.RenamedFrom != "" {
+				return fmt.Errorf("%w: DROP TABLE %s discards an %s declaration on column %s",
+					ptaherr.ErrUnsupportedFeature, target.written, renameDirective, field.Name)
+			}
+		}
 	}
 	return nil
 }

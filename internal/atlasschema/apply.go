@@ -813,29 +813,42 @@ func computeApplyPlan(
 	}
 	computation.roundings, computation.roundingRequest = roundings, opts.Policy.ValueRoundingRequest
 	computation.roundingAllowed = opts.Policy.AllowValueRounding
-	if err := computation.planStatements(ctx, opts, info, compared, diff, desired, current); err != nil {
+	if err := computation.planExecution(ctx, conn, opts, info, compared, diff); err != nil {
 		return applyComputation{}, err
+	}
+	return computation, nil
+}
+
+// planExecution renders and checks the schema changes before planning the
+// reference rows that will be applied with them.
+func (c *applyComputation) planExecution(
+	ctx context.Context,
+	conn *dbschema.DatabaseConnection,
+	opts ApplyOptions,
+	info catalog.ServerInfo,
+	compared, diff *difftypes.SchemaDiff,
+) error {
+	if err := c.planStatements(ctx, opts, info, compared, diff, c.desired, c.current); err != nil {
+		return err
 	}
 	if opts.forLater && len(diff.Renames) > 0 {
 		// Saved plans verify the rendered conversions against the live names
 		// before applying any statement. Perform that check before saving a plan
 		// that would need to read a name the plan itself establishes.
-		if _, err := roundingscan.FromStatements(info.Dialect, computation.executedSQL(),
-			heldColumns(current, info, placed.naming.schema), heldDomains(current, info)); err != nil {
-			return applyComputation{}, fmt.Errorf("renamed_from: this plan cannot verify the rendered conversions before applying the rename; save the rename and conversion in separate plans: %w", err)
+		if _, err := roundingscan.FromStatements(info.Dialect, c.executedSQL(),
+			heldColumns(c.current, info, c.naming.schema), heldDomains(c.current, info)); err != nil {
+			return fmt.Errorf("renamed_from: this plan cannot verify the rendered conversions before applying the rename; save the rename and conversion in separate plans: %w", err)
 		}
 	}
 	if opts.roundingsOnly {
-		return computation, nil
+		return nil
 	}
 	// The data stage runs whether or not the schema changed. A release that
 	// only edits a reference row changes no DDL, and a planner that returned
 	// here would report an empty plan for a change its author made.
-	computation.dataStatements, computation.rowSets, err = plannedData(ctx, conn, opts, desired, current)
-	if err != nil {
-		return applyComputation{}, err
-	}
-	return computation, nil
+	var err error
+	c.dataStatements, c.rowSets, err = plannedData(ctx, conn, opts, c.desired, c.current)
+	return err
 }
 
 // applyCompareOptions is what the comparison of an apply is asked beside the two
