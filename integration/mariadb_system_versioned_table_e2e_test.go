@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -106,4 +107,35 @@ func TestReadingAMariaDBSystemVersionedTable_HappyPath(t *testing.T) {
 	tables, versions := scratch.versionedState(c, name)
 	c.Assert(tables, qt.Equals, "extra:BASE TABLE plain:BASE TABLE ptah_schema_apply_log:BASE TABLE sv:SYSTEM VERSIONED")
 	c.Assert(versions, qt.Equals, 2)
+}
+
+// TestCleaningAMariaDBSystemVersionedTable_FailurePath refuses a cleanup of a
+// database that holds the table. The list of what a cleanup drops has no place for
+// it, and dropped without a word, it takes its history along.
+func TestCleaningAMariaDBSystemVersionedTable_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		target clirun.Target
+		args   []string
+	}{
+		{name: "db drop-all", target: clirun.Ptah, args: []string{"db", "drop-all", "--db-url", "{url}", "--auto-approve"}},
+		{name: "compat schema clean", target: clirun.Compat, args: []string{"schema", "clean", "-u", "{url}", "--auto-approve"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, dbtarget.MariaDBAdmin)
+			name, database := scratch.builtAs(c, "sv", systemVersionedDatabase)
+			args := slices.Clone(test.args)
+			args[3] = database
+
+			got := clirun.Run(c, test.target, clirun.Options{Dir: c.TempDir()}, args...)
+
+			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, historyComment(got))
+			c.Assert(got.Stderr, qt.Contains, `.sv" is system-versioned (WITH SYSTEM VERSIONING), which Ptah does not model`)
+			c.Assert(got.Stderr, qt.Not(qt.Contains), "--exclude")
+			tables, versions := scratch.versionedState(c, name)
+			c.Assert(tables, qt.Equals, "plain:BASE TABLE sv:SYSTEM VERSIONED")
+			c.Assert(versions, qt.Equals, 2)
+		})
+	}
 }

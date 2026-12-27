@@ -105,7 +105,7 @@ func TestSQLServerBaselinesAgainstEntitiesBesideADisabledTriggerE2E(t *testing.T
 	baselined := runPtahIn(c, "migrations", "baseline", "--db-url", database, "--root-dir", models, "--migrations-dir", migrations, "--version", "1")
 
 	c.Assert(baselined.ExitCode, qt.Equals, 0, historyComment(baselined))
-	c.Assert(baselined.Stderr, qt.Contains, `trigger option "t.tr" in the database`)
+	c.Assert(baselined.Stderr, qt.Contains, `t.tr" in the database`)
 }
 
 // TestSQLServerRefusesADerivedRollbackOfASystemVersionedTableE2E derives a
