@@ -62,12 +62,12 @@ func checkSourceValues(data []byte) error {
 	return nil
 }
 
-func (entries sourceEntries) checkColumns(table string) error {
-	if err := entries.checkAlternatives("column", [2]string{"nullable", "not_null"}); err != nil {
+func (rows sourceEntries) checkColumns(table string) error {
+	if err := rows.checkAlternatives("column", [2]string{"nullable", "not_null"}); err != nil {
 		return err
 	}
-	for _, column := range sortedKeys(entries) {
-		entry := entries[column]
+	for _, column := range sortedKeys(rows) {
+		entry := rows[column]
 		if index, written := entry["index"]; written {
 			return fmt.Errorf("parse YAML schema: line %d: column %q of table %q does not accept index. Use the table's indexes section",
 				index.Line, column, table)
@@ -79,9 +79,9 @@ func (entries sourceEntries) checkColumns(table string) error {
 	return nil
 }
 
-func (entries sourceEntries) checkAlternatives(kind string, pairs ...[2]string) error {
-	for _, name := range sortedKeys(entries) {
-		entry := entries[name]
+func (rows sourceEntries) checkAlternatives(kind string, pairs ...[2]string) error {
+	for _, name := range sortedKeys(rows) {
+		entry := rows[name]
 		for _, pair := range pairs {
 			_, first := entry[pair[0]]
 			second, present := entry[pair[1]]

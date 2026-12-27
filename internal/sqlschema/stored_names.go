@@ -461,8 +461,8 @@ func (s *storedNames) claimName(space, owner, kind, written string, rule onExist
 	// Directories can report same-kind redeclarations in their own words.
 	// An ordered source list or import chain uses this check for tables,
 	// views and indexes, whose names are released here by DROP statements.
-	if previous.file != s.file && previous.kind == kind &&
-		!(s.checkCrossFile && (kind == "table" || kind == "view" || kind == indexKind)) {
+	crossFileCheck := s.checkCrossFile && (kind == "table" || kind == "view" || kind == indexKind)
+	if previous.file != s.file && previous.kind == kind && !crossFileCheck {
 		return true, nil
 	}
 	// Two CHECKs of one name are refused for every kind of source, in the

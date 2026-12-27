@@ -121,11 +121,15 @@ func sqlServerRoutineNameIndex(tokens []lexer.Token, kind ast.RoutineKind) int {
 		}
 		keywordIdx = nextSQLServerRoutineToken(tokens, alterIdx+1)
 	}
-	if keywordIdx == -1 || !(tokens[keywordIdx].MatchIdentifierValue(strings.ToUpper(string(kind))) ||
-		kind == ast.RoutineKindProcedure && tokens[keywordIdx].MatchIdentifierValue("PROC")) {
+	if keywordIdx == -1 {
 		return -1
 	}
-	return nextSQLServerRoutineToken(tokens, keywordIdx+1)
+	keyword := tokens[keywordIdx]
+	if keyword.MatchIdentifierValue(strings.ToUpper(string(kind))) ||
+		kind == ast.RoutineKindProcedure && keyword.MatchIdentifierValue("PROC") {
+		return nextSQLServerRoutineToken(tokens, keywordIdx+1)
+	}
+	return -1
 }
 
 // sqlServerRoutineOptionList splits the WITH list between start and end at its

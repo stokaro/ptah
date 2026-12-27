@@ -3,6 +3,7 @@ package sqlschema
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	schemacoverage "ptah.run/core/coverage"
@@ -12,7 +13,6 @@ import (
 	"ptah.run/core/sqlext"
 	"ptah.run/internal/schemamerge"
 	"ptah.run/internal/sqldecl"
-	"slices"
 )
 
 // Load is what [ReadLoad] reads from the documents of one load.
