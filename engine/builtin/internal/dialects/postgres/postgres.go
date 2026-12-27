@@ -1962,6 +1962,13 @@ func (r *Renderer) columnCreationType(column *ast.ColumnNode) string {
 		notnullfill.DeclaresDefault(column) || !r.capabilities().Has(capability.SerialColumns) || sequenceBackedType(column.Type) {
 		return column.Type
 	}
+	// Only infer a serial type where comparison also plans the sequence
+	// for a plain integer. YugabyteDB accepts an explicit SERIAL, but its
+	// comparison does not infer a sequence from the flag.
+	described, _ := platform.Lookup(r.dialect)
+	if !described.Comparison.SerialOwnsSequence {
+		return column.Type
+	}
 	switch pgtypename.Format(column.Type) {
 	case "smallint":
 		return "SMALLSERIAL"

@@ -234,6 +234,33 @@ func TestGetOrderedCreateStatementsReportingOmissions_NamesAGeneratedKeyPostgres
 	c.Assert(lostProperties(c, database, platform.Postgres), qt.DeepEquals, []string{"auto-increment"})
 }
 
+func TestGetOrderedCreateStatementsReportingOmissions_YugabyteRequiresExplicitSerial(t *testing.T) {
+	tests := []struct {
+		columnType string
+		want       []string
+	}{
+		{columnType: "INTEGER", want: []string{"auto-increment"}},
+		{columnType: "SERIAL", want: nil},
+	}
+	for _, test := range tests {
+		t.Run(test.columnType, func(t *testing.T) {
+			c := qt.New(t)
+			database := columnSchema(schemamodel.Field{Name: "n", Type: test.columnType, AutoInc: true})
+
+			statements, omissions, err := builtin.GetOrderedCreateStatementsReportingOmissions(
+				database, platform.YugabyteDB, capability.ForDialect(platform.YugabyteDB))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(strings.Join(statements, "\n"), qt.Contains, "\"n\" "+test.columnType)
+			var properties []string
+			for _, omission := range omissions {
+				properties = append(properties, omission.Property)
+			}
+			c.Assert(properties, qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // TestGetOrderedCreateStatementsReportingOmissions_ARemedyIsPrintedOnlyWhereItWorks
 // pins the one remedy in this group, and its absence.
 //
