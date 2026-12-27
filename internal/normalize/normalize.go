@@ -140,7 +140,7 @@ var typeFamilies = map[string]string{
 	// session reads it in its own.
 	"timestamptz": "timestamptz", "timestamp with time zone": "timestamptz",
 	"timestamp with local time zone": "timestamp with local time zone",
-	"decimal": "decimal", "numeric": "decimal",
+	"decimal":                        "decimal", "numeric": "decimal",
 	"interval": "interval",
 }
 
