@@ -46,7 +46,10 @@ func WithAliases(body, dialect string, names []string) (string, error) {
 	if len(names) == 0 {
 		return body, nil
 	}
-	body = strings.TrimSpace(body)
+	clause, body, err := cutWithClause(strings.TrimSpace(body), dialect)
+	if err != nil {
+		return "", err
+	}
 	list, err := readSelectList(body, dialect)
 	if err != nil {
 		return "", err
@@ -56,6 +59,7 @@ func WithAliases(body, dialect string, names []string) (string, error) {
 			ErrUnreadableSelectList, len(list.items), len(names))
 	}
 	var rewritten strings.Builder
+	rewritten.WriteString(clause)
 	rewritten.WriteString(strings.TrimSpace(body[:list.start]))
 	for i, item := range list.items {
 		name := strings.TrimSpace(names[i])

@@ -138,17 +138,29 @@ type selectList struct {
 	items      []selectItem
 }
 
-// readSelectList reads the select list of body, which starts with SELECT or with
-// the WITH clause of the query: the first SELECT outside parentheses is then the
-// query, since each common table expression is inside its own.
+// cutWithClause cuts body before the query its WITH clause belongs to: the first
+// SELECT outside parentheses, since each common table expression is inside its
+// own. A body with no WITH clause, or with no such SELECT, is the query whole.
+func cutWithClause(body, dialect string) (clause, query string, err error) {
+	tokens, _, err := significantTokens(body, dialect)
+	if err != nil {
+		return "", "", err
+	}
+	if len(tokens) == 0 || !tokens[0].is("WITH") {
+		return "", body, nil
+	}
+	at := slices.IndexFunc(tokens, func(token listToken) bool { return token.depth == 0 && token.is("SELECT") })
+	if at == -1 {
+		return "", body, nil
+	}
+	return body[:tokens[at].Start], body[tokens[at].Start:], nil
+}
+
+// readSelectList reads the select list of body, which starts with SELECT.
 func readSelectList(body, dialect string) (selectList, error) {
 	tokens, comments, err := significantTokens(body, dialect)
 	if err != nil {
 		return selectList{}, err
-	}
-	if len(tokens) > 0 && tokens[0].is("WITH") {
-		query := slices.IndexFunc(tokens, func(token listToken) bool { return token.depth == 0 && token.is("SELECT") })
-		tokens = tokens[max(query, 0):]
 	}
 	described, _ := platform.Lookup(dialect)
 	transactSQL := described.Grammar.Routines.Body == descriptor.RoutineTransactSQL
