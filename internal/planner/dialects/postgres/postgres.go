@@ -2249,9 +2249,6 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	result = restoreEnumReaders(result, enumReaders)
 	result = p.restoreKeptSequenceOwners(result, diff)
 
-	// 6.5. Add foreign key constraints for newly added columns (must be done after all columns exist)
-	result = p.addForeignKeyConstraintsForModifiedTables(result, earlyForeignKeys)
-
 	// 6.7. Associate added sequences with their owning table.column and apply
 	// option changes to existing sequences, now that tables exist.
 	result = p.addSequenceOwnership(result, diff)
@@ -2314,8 +2311,10 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 		return nil, err
 	}
 
-	// 10.6. Add field-level foreign keys for new tables after referenced
-	// unique indexes and constraints have been created.
+	// 10.6. Add field-level foreign keys for new tables and for columns added
+	// to existing tables after referenced primary keys, unique indexes and
+	// constraints have been created (stokaro/ptah#8464).
+	result = p.addForeignKeyConstraintsForModifiedTables(result, earlyForeignKeys)
 	result = p.addForeignKeyConstraintsForNewTables(result, earlyForeignKeys)
 
 	// 10.7. Comments on the constraints both sides already hold. A constraint
