@@ -242,6 +242,32 @@ func TestQualifiedIdent(t *testing.T) {
 	}
 }
 
+// TestModelIdent writes the names a schema model holds. On Oracle a name that
+// keeps its quotes names another object than the bare one, and stays quoted. A
+// quote is a character of a name on a dialect without a fold.
+func TestModelIdent(t *testing.T) {
+	tests := []struct {
+		name    string
+		dialect string
+		ident   string
+		want    string
+	}{
+		{name: "a bare name", dialect: "oracle", ident: "orders", want: "orders"},
+		{name: "a name no bare spelling reaches", dialect: "oracle", ident: `"orders"`, want: `"orders"`},
+		{name: "a name a bare spelling reaches", dialect: "oracle", ident: `"ORDERS"`, want: "ORDERS"},
+		{name: "a name quoted twice", dialect: "oracle", ident: `"""orders"""`, want: `"orders"`},
+		{name: "a keyword", dialect: "oracle", ident: "size", want: `"size"`},
+		{name: "a quoted keyword", dialect: "oracle", ident: `"size"`, want: `"size"`},
+		{name: "quotes in a PostgreSQL name", dialect: "postgres", ident: `"q"`, want: `"""q"""`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(sqlident.ModelIdent(test.dialect, test.ident), qt.Equals, test.want)
+		})
+	}
+}
+
 func TestSplitQualified(t *testing.T) {
 	tests := []struct {
 		name string

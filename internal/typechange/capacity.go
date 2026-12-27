@@ -300,7 +300,8 @@ func digitFloatHolds(held, declared string) bool {
 		updated.args[1] >= old.args[1] && updated.args[0]-updated.args[1] >= old.args[0]-old.args[1]
 }
 
-// isUnsigned reports MySQL's unsigned integer, which normalizeName takes off the name.
+// isUnsigned reports an unsigned number of the MySQL family, which normalizeName takes
+// off the name.
 func isUnsigned(raw string) bool {
 	lower := strings.ToLower(raw)
 	return strings.Contains(lower, "unsigned") || strings.Contains(lower, "zerofill")
@@ -413,7 +414,9 @@ func familiesNarrow(pair elementPair, engine *Engine) bool {
 	}
 	oldNumber, oldIsNumber := numericOf(pair.oldRaw, pair.old, engine)
 	if oldIsNumber && newIsNumber {
-		return numericNarrows(oldNumber, newNumber)
+		// Measured on MySQL 8.4, a DECIMAL and a DOUBLE column refuse -5 with
+		// error 1264 once it is UNSIGNED.
+		return numericNarrows(oldNumber, newNumber) || !isUnsigned(pair.oldRaw) && isUnsigned(pair.newRaw)
 	}
 	if oldIsNumber && pair.updated.kind == "string" {
 		newLen, ok := stringLength(pair.updated, engine)

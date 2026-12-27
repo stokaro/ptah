@@ -325,8 +325,7 @@ func (p *Planner) addSelfReferencingForeignKeys(
 		if parsed != nil {
 			fkRef := astForeignKeyReference(parsed)
 			fkRef.Table = tablelookup.WrittenReference(declaredTables, table, fkRef.Table, scope)
-			fkRef.OnDelete = selfRefFK.OnDelete
-			fkRef.OnUpdate = selfRefFK.OnUpdate
+			modelast.WithSelfReferenceClauses(fkRef, selfRefFK)
 			result = append(result, p.createForeignKeyAlterStatement(table.QualifiedName(), selfReferencingForeignKeyName(table.Name, selfRefFK), []string{selfRefFK.FieldName}, fkRef))
 		}
 	}
@@ -2274,12 +2273,15 @@ func declaredForeignKeys(diff *difftypes.SchemaDiff) []affectedForeignKey {
 			// constraint by writing into it, so a shared one would be renamed
 			// under every key that followed.
 			ref: &ast.ForeignKeyRef{
-				Table:    declared.ForeignTable,
-				Column:   declared.ForeignColumn,
-				Columns:  declared.ForeignColumns,
-				OnDelete: declared.OnDelete,
-				OnUpdate: declared.OnUpdate,
-				Match:    declared.Match,
+				Table:       declared.ForeignTable,
+				Column:      declared.ForeignColumn,
+				Columns:     declared.ForeignColumns,
+				OnDelete:    declared.OnDelete,
+				OnUpdate:    declared.OnUpdate,
+				Match:       declared.Match,
+				Deferrable:  declared.Deferrable,
+				Initially:   declared.Initially,
+				NotEnforced: declared.NotEnforced,
 			},
 		})
 	}
@@ -2395,6 +2397,7 @@ func (p *Planner) addNewIndexes(
 	replacements := indexscope.NewConflictSetWithSemantics(semantics, rebuiltRemovals(diff, uniquesRebuilt, autoIncrement))
 	guardedDrops := p.capabilities().Has(capability.DropIndexIfExists)
 	constraintBacked := diff.ConstraintBackedIndexRemovalSet()
+	droppedAhead := p.indexesUnderTypeChanges(diff).IndexSet()
 	for _, info := range uniquesRebuilt.Constraints {
 		constraintBacked[difftypes.IndexRef{Name: info.Name, TableName: info.TableName}] = struct{}{}
 	}
@@ -2426,7 +2429,7 @@ func (p *Planner) addNewIndexes(
 			continue
 		}
 		for _, removal := range removals {
-			if p.droppedByViewChange(diff, removal) {
+			if _, ahead := droppedAhead[removal]; ahead || p.droppedByViewChange(diff, removal) {
 				continue
 			}
 			dropIndexNode := ast.NewDropIndex(removal.Name).SetTable(removal.TableName)
@@ -3062,6 +3065,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		With(keyrelease.UnderColumnDrops(diff, p.targetDialect())).
 		With(keyrelease.UnderColumnKeys(diff, p.targetDialect())).
 		With(p.primaryKeysUnderColumnDrops(diff)).
+		With(p.indexesUnderTypeChanges(diff)).
 		With(clusteredHandover).
 		With(keyrelease.Releases{Constraints: checks.holders})
 	uniquesRebuilt := p.uniquesRebuiltAsIndexes(diff, released)

@@ -196,6 +196,7 @@ func measuredLines() map[string]measuredLine {
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,
 				capability.StandardStringSize:              sessionModeCarried,
+				capability.OfflineRebuildsOnly:             sessionModeCarried,
 				capability.UncheckedFunctionDataAccess:     sessionModeCarried,
 				capability.InstantAddColumnAnyPosition: "the experiment that asks it postdates this run. " +
 					"Measured separately on PostgreSQL 18: ALTER TABLE iap ADD COLUMN m int FIRST, " +
@@ -412,6 +413,7 @@ func measuredLines() map[string]measuredLine {
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,
 				capability.StandardStringSize:              sessionModeCarried,
+				capability.OfflineRebuildsOnly:             sessionModeCarried,
 				capability.UncheckedFunctionDataAccess:     sessionModeCarried,
 				capability.InstantAddColumnAnyPosition: "the experiment that asks it postdates this run. " +
 					"Measured separately on MySQL 26.7.0 and MariaDB 12.3.3: ALTER TABLE ... ADD COLUMN " +
@@ -628,6 +630,7 @@ func measuredLines() map[string]measuredLine {
 				capability.RoutineReplacementResetsDefiner: routineReplacementCarried,
 				capability.NoBackslashEscapes:              sessionModeCarried,
 				capability.StandardStringSize:              sessionModeCarried,
+				capability.OfflineRebuildsOnly:             sessionModeCarried,
 				capability.UncheckedFunctionDataAccess:     sessionModeCarried,
 				capability.InstantAddColumnAnyPosition: "the experiment that asks it postdates this run. " +
 					"Measured separately on MySQL 26.7.0 and MariaDB 12.3.3: ALTER TABLE ... ADD COLUMN " +

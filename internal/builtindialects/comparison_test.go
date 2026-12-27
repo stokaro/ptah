@@ -182,13 +182,17 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			// Oracle declares both: a column's key is the table's key, and the
 			// read carries the key the server named only on the column.
 			ColumnPrimaryKeyIsTheTablesKey: true,
-			GeneratedKeyIsColumnFlag:       true,
-			KeyOwnsNotNull:                 true,
-			RoutineNamesFold:               true,
-			ArgumentModeAfterName:          true,
-			MapsDeclaredTypes:              true,
-			SequenceStartIsNextValue:       true,
-			AutoIncrementIdentity:          true,
+			SharedObjectNamespace: descriptor.ObjectNamespace{
+				Tables: true, Views: true, MaterializedViews: true, Sequences: true, Routines: true, RoutinesDroppedFirst: true,
+			},
+			RestrictIsNoAction:       true,
+			GeneratedKeyIsColumnFlag: true,
+			KeyOwnsNotNull:           true,
+			RoutineNamesFold:         true,
+			ArgumentModeAfterName:    true,
+			MapsDeclaredTypes:        true,
+			SequenceStartIsNextValue: true,
+			AutoIncrementIdentity:    true,
 		},
 	}
 	described := builtindialects.Descriptors()

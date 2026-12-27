@@ -64,6 +64,7 @@ import (
 	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
+	"ptah.run/internal/unreadtables"
 	"ptah.run/internal/urlname"
 	"ptah.run/internal/valuecontext"
 	"ptah.run/migration/diffpolicy"
@@ -975,6 +976,8 @@ func reviewApplyDiff(
 	ReportUnmanagedFeatures(opts.Diagnostics, diff.UnmanagedFeatures)
 	invalidindex.ReportReplaced(opts.Diagnostics, diff.InvalidIndexesReplaced)
 	ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
+	ReportUndecidedExpressions(opts.Diagnostics, diff.UndecidedExpressions)
+	unreadtables.ReportDeclared(opts.Diagnostics, diff.KeptTablesDeclared)
 	return nil
 }
 
@@ -2102,6 +2105,23 @@ func ReportUnvalidated(diagnostics io.Writer, target string) {
 	}
 	_, _ = fmt.Fprintf(diagnostics, "warning: the %s engine offers no schema validation, so nothing checked the declaration "+
 		"as a whole before planning; the engine refuses an object it cannot hold only when the plan runs\n", target)
+}
+
+// ReportUndecidedExpressions writes one line that names the generated columns
+// and the indexes whose expression a comparison could not decide
+// ([difftypes.SchemaDiff.UndecidedExpressions]), so that a synced result does
+// not read as if the expressions agreed. Without one it writes nothing.
+func ReportUndecidedExpressions(diagnostics io.Writer, objects []difftypes.UndecidedExpression) {
+	if diagnostics == nil || len(objects) == 0 {
+		return
+	}
+	names := make([]string, 0, len(objects))
+	for _, object := range objects {
+		names = append(names, object.String())
+	}
+	_, _ = fmt.Fprintf(diagnostics, "warning: expression not compared: %s; the server stores its own spelling of an expression, so the declared one "+
+		"may differ from the one it holds; declare the expression as `ptah schema inspect` prints it, or, for a generated column, "+
+		"give `ptah schema compare` a dev database to ask\n", strings.Join(names, ", "))
 }
 
 // ReportUnmanagedRoleMemberships writes one line for each membership between

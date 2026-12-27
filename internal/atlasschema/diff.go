@@ -66,6 +66,7 @@ import (
 	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
+	"ptah.run/internal/unreadtables"
 	"ptah.run/internal/urlname"
 	"ptah.run/internal/valuecontext"
 	"ptah.run/migration/planner"
@@ -1013,6 +1014,8 @@ func diffResolvedStates(
 	ReportUnmanagedFeatures(opts.Diagnostics, compared.UnmanagedFeatures)
 	invalidindex.ReportReplaced(opts.Diagnostics, compared.InvalidIndexesReplaced)
 	ReportUnvalidated(opts.Diagnostics, compared.UnvalidatedTarget)
+	ReportUndecidedExpressions(opts.Diagnostics, compared.UndecidedExpressions)
+	unreadtables.ReportDeclared(opts.Diagnostics, compared.KeptTablesDeclared)
 	diff, err := reviewedDiff(opts, dialect, compared, to, fromSide.database, virtualPolicy, capabilities, fromState, toState)
 	if err != nil {
 		return comparedDiff{}, err

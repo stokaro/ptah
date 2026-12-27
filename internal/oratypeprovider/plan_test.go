@@ -1,6 +1,7 @@
 package oratypeprovider_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -55,6 +56,55 @@ func TestPlanTypes_OrdersBothWindows(t *testing.T) {
 		{Subject: "domain gone_d", Payload: &oratype.Drop{Target: domainTarget("gone_d")}, Phase: featureplan.PhaseType, Effect: plangraph.Drop},
 		{Subject: "composite type gone_t", Payload: &oratype.Drop{Target: objectTypeTarget("gone_t")}, Phase: featureplan.PhaseType, Effect: plangraph.Drop},
 	})
+}
+
+// TestPlanTypes_OrdersNestedTypesByWhatTheyName plans two object types, one an
+// attribute of the other, with names that sort each way. The inner type is
+// created and replaced before the outer one, and dropped after it: Oracle
+// answers ORA-02303 to a DROP TYPE and a CREATE OR REPLACE TYPE while another
+// type depends on it.
+func TestPlanTypes_OrdersNestedTypesByWhatTheyName(t *testing.T) {
+	const outer = "m_outer"
+	number := []oratype.Attribute{{Name: "n", Type: "NUMBER"}}
+	wider := []oratype.Attribute{{Name: "n", Type: "NUMBER(5)"}}
+	tests := []struct {
+		name  string
+		inner string
+	}{
+		{name: "the inner name sorts first", inner: "a_inner"},
+		{name: "the inner name sorts last", inner: "z_inner"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			nested := []oratype.Attribute{{Name: "i", Type: strings.ToUpper(test.inner)}}
+			subjects := func(changes ...schemaext.ChangeRecord) []string {
+				result, err := newRuntime(c).PlanFeatures(c.Context(), planning(changes...))
+				c.Assert(err, qt.IsNil)
+				var names []string
+				for _, step := range stepsOf(c, result.Contributions) {
+					names = append(names, step.Subject)
+				}
+				return names
+			}
+			innerFirst := []string{"composite type " + test.inner, "composite type " + outer}
+
+			created := subjects(
+				change(oratype.ObjectTypeKind, outer, &oratype.ObjectTypeChange{After: &oratype.DesiredObjectType{Attributes: nested}}),
+				change(oratype.ObjectTypeKind, test.inner, &oratype.ObjectTypeChange{After: &oratype.DesiredObjectType{Attributes: number}}))
+			replaced := subjects(
+				change(oratype.ObjectTypeKind, outer, &oratype.ObjectTypeChange{After: &oratype.DesiredObjectType{Attributes: nested}}),
+				change(oratype.ObjectTypeKind, test.inner, &oratype.ObjectTypeChange{Before: &oratype.ObservedObjectType{Attributes: number},
+					After: &oratype.DesiredObjectType{Attributes: wider}, Differs: []string{oratype.DiffAttributes}}))
+			dropped := subjects(
+				change(oratype.ObjectTypeKind, test.inner, &oratype.ObjectTypeChange{Before: &oratype.ObservedObjectType{Attributes: number}}),
+				change(oratype.ObjectTypeKind, outer, &oratype.ObjectTypeChange{Before: &oratype.ObservedObjectType{Attributes: nested}}))
+
+			c.Assert(created, qt.DeepEquals, innerFirst)
+			c.Assert(replaced, qt.DeepEquals, innerFirst)
+			c.Assert(dropped, qt.DeepEquals, []string{innerFirst[1], innerFirst[0]})
+		})
+	}
 }
 
 // windowsOf splits steps into the creation window's and the removal window's,

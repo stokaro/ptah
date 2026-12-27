@@ -106,15 +106,26 @@ func (r *Renderer) renderValidateGeneratedConstraint(table string, op *ast.Valid
 func checkMatch(expression string, timing checkTiming) generatedConstraintMatch {
 	condition := strings.TrimSpace(expression)
 	deferral, predicate := timing.describe()
+	described := deferral + " CHECK constraint with a server-generated name and the condition " + condition
+	if len(condition) > shortCondition {
+		return generatedConstraintMatch{kind: "C", predicate: predicate, longCondition: condition, described: described}
+	}
 	return generatedConstraintMatch{
 		kind: "C",
 		// SEARCH_CONDITION_VC keeps the spaces written around the condition,
 		// and the read trims them.
 		predicate: `REGEXP_REPLACE(c.search_condition_vc, '^\s+|\s+$') = ` + escapeStringLiteral(condition) +
 			"\n    AND " + predicate,
-		described: deferral + " CHECK constraint with a server-generated name and the condition " + condition,
+		described: described,
 	}
 }
+
+// shortCondition is the length in bytes up to which a CHECK's condition is
+// compared in SQL. SEARCH_CONDITION_VC holds the first 4000 bytes of a
+// condition, blanks at its start included, and a SQL literal holds no more. A
+// longer condition is compared in PL/SQL with the LONG column, which holds all
+// of it.
+const shortCondition = 3000
 
 // foreignKeyMatch finds the foreign key with a server-generated name over the
 // columns given, in order.
@@ -169,7 +180,10 @@ func (t checkTiming) describe() (words, predicate string) {
 type generatedConstraintMatch struct {
 	kind      string
 	predicate string
-	described string
+	// longCondition is a CHECK's condition the predicate leaves out because
+	// it is too long for SQL ([shortCondition]).
+	longCondition string
+	described     string
 }
 
 // generatedConstraintAction is what a lookup block does to the constraint it
@@ -221,17 +235,23 @@ func (r *Renderer) writeGeneratedConstraintStatement(
 	r.w.WriteLine("DECLARE")
 	r.w.WriteLine("  generated_name VARCHAR2(128);")
 	r.w.WriteLine("BEGIN")
-	r.w.WriteLine("  SELECT c.constraint_name INTO generated_name")
-	r.w.WriteLine("  FROM all_constraints c")
-	r.w.WriteLine("  WHERE c.owner = " + owner)
-	r.w.WriteLine("    AND c.table_name = " + escapeStringLiteral(storedIdentifier(tableLeafName(table))))
-	r.w.WriteLine("    AND c.constraint_type = '" + match.kind + "'")
-	r.w.WriteLine("    AND c.generated = 'GENERATED NAME'")
+	conditions := []string{
+		"c.owner = " + owner,
+		"c.table_name = " + escapeStringLiteral(storedIdentifier(tableLeafName(table))),
+		"c.constraint_type = '" + match.kind + "'",
+		"c.generated = 'GENERATED NAME'",
+		match.predicate,
+	}
 	if state.predicate != "" {
-		r.w.WriteLine("    AND " + match.predicate)
-		r.w.WriteLine("    AND " + state.predicate + ";")
+		conditions = append(conditions, state.predicate)
+	}
+	where := "  WHERE " + strings.Join(conditions, "\n    AND ")
+	if match.longCondition == "" {
+		r.w.WriteLine("  SELECT c.constraint_name INTO generated_name")
+		r.w.WriteLine("  FROM all_constraints c")
+		r.w.WriteLine(where + ";")
 	} else {
-		r.w.WriteLine("    AND " + match.predicate + ";")
+		r.writeLongConditionLookup(where, match.longCondition)
 	}
 	r.w.WriteLine("  EXECUTE IMMEDIATE " +
 		escapeStringLiteral("ALTER TABLE "+escapeQualifiedIdentifier(table)+" "+action.clause()+` "`) +
@@ -243,6 +263,26 @@ func (r *Renderer) writeGeneratedConstraintStatement(
 	r.w.WriteLine("    RAISE_APPLICATION_ERROR(-20001, " +
 		escapeStringLiteral(subject+"more than one "+described+"; "+action.advice()) + ");")
 	r.w.WriteLine("END;")
+}
+
+// writeLongConditionLookup writes the lookup of a CHECK whose condition is too
+// long to compare in SQL: a loop over the rows where selects, which compares
+// each whole condition and raises what SELECT INTO raises when none matches or
+// more than one does.
+func (r *Renderer) writeLongConditionLookup(where, condition string) {
+	r.w.WriteLine("  FOR held IN (SELECT c.constraint_name, c.search_condition")
+	r.w.WriteLine("  FROM all_constraints c")
+	r.w.WriteLine(where + ") LOOP")
+	r.w.WriteLine(`    IF REGEXP_REPLACE(held.search_condition, '^\s+|\s+$') = ` + escapeStringLiteral(condition) + " THEN")
+	r.w.WriteLine("      IF generated_name IS NOT NULL THEN")
+	r.w.WriteLine("        RAISE TOO_MANY_ROWS;")
+	r.w.WriteLine("      END IF;")
+	r.w.WriteLine("      generated_name := held.constraint_name;")
+	r.w.WriteLine("    END IF;")
+	r.w.WriteLine("  END LOOP;")
+	r.w.WriteLine("  IF generated_name IS NULL THEN")
+	r.w.WriteLine("    RAISE NO_DATA_FOUND;")
+	r.w.WriteLine("  END IF;")
 }
 
 // storedIdentifier is name as the catalog stores it: a quoted name as it is

@@ -638,6 +638,7 @@ func appendIndexDifferences(
 				diff.InvalidIndexesReplaced = append(diff.InvalidIndexesReplaced, databaseEntry.ref)
 			}
 			appendIndexCommentChange(diff, comparison, databaseEntry.ref, "", generatedEntry.index.Comment, databaseEntry.index.Comment)
+			continue
 		case generatedEntry.index.Invisible != databaseEntry.index.Invisible:
 			diff.Matched.Indexes++
 			diff.IndexVisibilityChanged = append(diff.IndexVisibilityChanged, difftypes.IndexVisibilityChange{
@@ -652,10 +653,15 @@ func appendIndexDifferences(
 			appendIndexCommentChange(diff, comparison, databaseEntry.ref, "", generatedEntry.index.Comment, databaseEntry.index.Comment)
 			appendKeptIndexCommentChange(diff, comparison, databaseEntry.ref, generatedEntry.index.Comment, databaseEntry.index.Comment)
 		}
+		if exists && indexExpressionUndecided(generatedEntry.index, databaseEntry.index, comparison.dialect) {
+			diff.UndecidedExpressions = append(diff.UndecidedExpressions,
+				difftypes.UndecidedExpression{Index: true, Name: databaseEntry.ref.Name + " on " + databaseEntry.ref.TableName})
+		}
 	}
 	slices.SortFunc(diff.InvalidIndexesReplaced, func(a, b difftypes.IndexRef) int {
 		return cmp.Or(strings.Compare(a.TableName, b.TableName), strings.Compare(a.Name, b.Name))
 	})
+	sortUndecidedExpressions(diff.UndecidedExpressions)
 	slices.SortFunc(diff.IndexVisibilityChanged, func(a, b difftypes.IndexVisibilityChange) int {
 		return cmp.Or(strings.Compare(a.TableName, b.TableName), strings.Compare(a.Name, b.Name))
 	})

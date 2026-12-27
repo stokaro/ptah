@@ -762,6 +762,10 @@ func analyzeFieldForeignKeys(r *Database) {
 			ForeignKeyName: field.ForeignKeyName,
 			OnDelete:       field.OnDelete,
 			OnUpdate:       field.OnUpdate,
+			Match:          field.ForeignKeyMatch,
+			Deferrable:     field.Deferrable,
+			Initially:      field.Initially,
+			NotEnforced:    field.ForeignKeyNotEnforced,
 		})
 	}
 }

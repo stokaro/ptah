@@ -223,6 +223,11 @@ type Columns struct {
 	// CheckOwnColumnOnly reports that a CHECK written on a column may name
 	// that column alone, and one naming another column is refused.
 	CheckOwnColumnOnly bool `json:"check_own_column_only,omitempty"`
+	// IndexExpressionHoldsType reports that a column keeps its type while an
+	// index has an expression over it: Oracle answers ORA-30556 to a MODIFY of
+	// the type. A plan then drops an index it removes or replaces ahead of the
+	// type change of a column of its table.
+	IndexExpressionHoldsType bool `json:"index_expression_holds_type,omitempty"`
 	// NamedDefaults reports that the target keeps a column's default as a
 	// constraint with a name of its own, so CONSTRAINT name DEFAULT ... on a
 	// column is read, kept and compared. Without it a name in front of

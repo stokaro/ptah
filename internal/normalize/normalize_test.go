@@ -124,7 +124,7 @@ func TestType(t *testing.T) {
 		{"an unsigned decimal", "decimal(10,2) unsigned", "decimal unsigned"},
 		{"timestamptz as PostgreSQL spells it", "timestamptz", "timestamptz"},
 		{"a zone behind a precision", "TIMESTAMP(6) WITH TIME ZONE", "timestamptz"},
-		{"a local zone reads as the wall clock", "TIMESTAMP WITH LOCAL TIME ZONE", "timestamp"},
+		{"a local zone is an instant of its own", "TIMESTAMP(6) WITH LOCAL TIME ZONE", "timestamp with local time zone"},
 		{"a precision", "timestamp(3)", "timestamp"},
 		{"an interval is no integer", "interval", "interval"},
 		{"an interval with a precision", "interval(3)", "interval"},

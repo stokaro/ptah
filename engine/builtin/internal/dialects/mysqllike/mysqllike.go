@@ -17,6 +17,7 @@ import (
 	"ptah.run/dialect/mysql/mysqlast"
 	"ptah.run/dialect/mysql/mysqlrender"
 	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
+	"ptah.run/engine/builtin/internal/dialects/internal/viewbody"
 	"ptah.run/engine/builtin/internal/dialects/internal/viewrefusal"
 	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/definer"
@@ -830,19 +831,7 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 	// server, which selects no database, and the server resolves the body's
 	// relations when it creates the view.
 	body := sqlqualifier.QualifiedViewBody(strings.TrimSpace(node.Body), r.dialect, databaseOf(node.Name))
-	if node.WithCheck {
-		// The check option is part of the statement the body ends, so a
-		// body that keeps a closing semicolon would leave the clause a
-		// statement of its own.
-		body = strings.TrimSpace(strings.TrimSuffix(body, ";"))
-	}
-	r.w.WriteLine(body)
-	switch {
-	case node.WithCheck && node.LocalCheck:
-		r.w.WriteLine("WITH LOCAL CHECK OPTION")
-	case node.WithCheck:
-		r.w.WriteLine("WITH CHECK OPTION")
-	}
+	r.w.WriteLine(viewbody.Text(body, node, r.dialect))
 	r.w.WriteLine(";")
 	return nil
 }

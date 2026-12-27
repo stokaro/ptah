@@ -2,6 +2,7 @@ package typechange
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/platform/descriptor"
@@ -143,23 +144,58 @@ func (e Engine) Same(left, right string) bool {
 }
 
 // resolvedSize is a type as what it holds rather than how it is spelled, so that two
-// spellings of one type read alike. An array is its element and a marker. It is false
-// for a type with no size to resolve.
+// spellings of one type read alike. An array is its element and a marker, and a numeric
+// type carries its sign and its zero fill, which normalizeName takes out of a name:
+// DECIMAL(10,2) UNSIGNED refuses the -5.00 that DECIMAL(10,2) holds. It is false for a
+// type with no size to resolve.
 func (e Engine) resolvedSize(raw string) (string, bool) {
-	clean := normalizeName(raw)
-	if interval, ok := e.resolvedInterval(clean); ok {
-		return interval, true
+	element, isArray := normalize.ArrayElement(normalizeName(raw))
+	resolved, ok := e.resolvedInterval(element)
+	if !ok {
+		resolved, ok = e.resolvedElement(parseSpec(element))
+		resolved += numericAttributes(raw)
 	}
-	element, isArray := normalize.ArrayElement(clean)
-	resolved, ok := e.resolvedElement(parseSpec(element))
 	if isArray {
 		resolved += "[]"
 	}
 	return resolved, ok
 }
 
+// numericAttributes is the sign and the zero fill a numeric type declares. A type with a
+// zero fill is unsigned: MySQL stores DECIMAL(10,2) ZEROFILL as DECIMAL(10,2) UNSIGNED
+// ZEROFILL.
+func numericAttributes(raw string) string {
+	switch {
+	case HasZeroFill(raw):
+		return " unsigned zerofill"
+	case hasAttribute(raw, "unsigned"):
+		return " unsigned"
+	default:
+		return ""
+	}
+}
+
+// HasZeroFill reports a numeric type of the MySQL family that pads a value with zeros
+// to its display width. It is a part of the type that no size says.
+func HasZeroFill(raw string) bool { return hasAttribute(raw, "zerofill") }
+
+// hasAttribute reports whether word stands in raw outside its parentheses.
+func hasAttribute(raw, word string) bool {
+	if open := strings.Index(raw, "("); open >= 0 {
+		if closing := strings.LastIndex(raw, ")"); closing > open {
+			raw = raw[:open] + " " + raw[closing+1:]
+		}
+	}
+	return slices.ContainsFunc(strings.Fields(raw), func(field string) bool { return strings.EqualFold(field, word) })
+}
+
 func (e Engine) resolvedElement(s spec) (string, bool) {
 	switch {
+	case s.name == "money" || s.name == "smallmoney":
+		// Money holds what a decimal of its size does, and it is a type of its
+		// own: PostgreSQL prints it in the server's currency format, and SQL
+		// Server divides it at four digits.
+		return s.name, true
 	case s.kind == "decimal":
 		size, ok := decimalSizeOf(s, &e)
 		if !ok || size.unlimited {
@@ -206,12 +242,13 @@ func (e Engine) resolvedBytes(s spec) (string, bool) {
 // stringFamily folds the names of one string type. PostgreSQL's catalog calls `char(1)`
 // `bpchar(1)`, and a bare bpchar differs from a bare char by the length it resolves to.
 // NVARCHAR stands with VARCHAR as the comparison already folds it, and NCHAR stands alone
-// as it does there.
+// as it does there. Oracle's NVARCHAR2 stands alone too: it holds the national character
+// set, which another column of the same length does not.
 func stringFamily(name string) string {
 	switch name {
 	case "char", "character", "bpchar":
 		return "char"
-	case "varchar", "nvarchar", "varchar2", "nvarchar2":
+	case "varchar", "nvarchar", "varchar2":
 		return "varchar"
 	default:
 		return name

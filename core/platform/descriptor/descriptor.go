@@ -289,6 +289,9 @@ type Dialect struct {
 	// the ordered column list another key of the table holds. Empty means
 	// the server takes such a key, and nothing is refused or reordered.
 	SecondKeyRefusal string `json:"second_key_refusal,omitempty"`
+	// ViewColumnNames is what the server answers to a view whose query does
+	// not name its columns. The zero value refuses nothing.
+	ViewColumnNames ViewColumnNames `json:"view_column_names,omitzero"`
 	// ConstraintNaming is how the server names a CHECK, UNIQUE or FOREIGN
 	// KEY a schema file leaves unnamed, and a NOT NULL on a release that
 	// names one. Empty keeps the name the rest of Ptah derives.
@@ -869,4 +872,21 @@ func emptyToNil(value reflect.Value) {
 		}
 	default:
 	}
+}
+
+// ViewColumnNames states the errors of a server that creates no view with a
+// column its query does not name, or names twice. A plan that creates or
+// replaces such a view is refused before its first statement, with the error.
+type ViewColumnNames struct {
+	// Unnamed is the error a CREATE VIEW answers whose query selects an
+	// expression without an alias and states no column list. A materialized
+	// view is not meant: Oracle names such a column itself there. Empty means
+	// the server names the column.
+	Unnamed string `json:"unnamed,omitempty"`
+	// Repeated is the error a view or a materialized view answers whose query
+	// gives two columns one name. Empty refuses no such view.
+	Repeated string `json:"repeated,omitempty"`
+	// Expressions are the bare words, in upper case, that are an expression
+	// and no column, such as SYSDATE.
+	Expressions []string `json:"expressions,omitempty"`
 }

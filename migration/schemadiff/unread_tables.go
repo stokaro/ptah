@@ -2,6 +2,7 @@ package schemadiff
 
 import (
 	"fmt"
+	"slices"
 
 	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
@@ -22,18 +23,11 @@ import (
 // The refusal is a capability error for the target, which reads as the table
 // and the reason alone.
 func refuseUnreadTables(desired *schemamodel.Database, current *catalog.Database, target string, semantics identifier.Semantics) error {
-	if len(current.UnreadTables) == 0 {
-		return nil
+	unread, err := unreadTablesIndex(current, semantics)
+	if err != nil || len(unread) == 0 {
+		return err
 	}
 	builder := objectidentity.NewBuilder(semantics)
-	unread := make(map[objectidentity.Key]catalog.UnreadTable, len(current.UnreadTables))
-	for _, table := range current.UnreadTables {
-		if table.Identity.Kind != objectidentity.KindTable || table.Reason == "" ||
-			table.Identity.Key() != builder.TablePartsVerbatim(table.Identity.Schema.Source, table.Identity.Name.Source).Key() {
-			return fmt.Errorf("%w: invalid unread table", ptaherr.ErrInvalidSchemaDiff)
-		}
-		unread[table.Identity.Key()] = table
-	}
 	check := func(ref objectidentity.ID) error {
 		if table, found := unread[ref.Key()]; found {
 			subject := table.Identity.String()
@@ -52,4 +46,71 @@ func refuseUnreadTables(desired *schemamodel.Database, current *catalog.Database
 		}
 	}
 	return nil
+}
+
+// unreadTablesIndex indexes the unread tables of current by identity, and
+// refuses one whose identity is not bound as semantics binds it.
+func unreadTablesIndex(current *catalog.Database, semantics identifier.Semantics) (map[objectidentity.Key]catalog.UnreadTable, error) {
+	builder := objectidentity.NewBuilder(semantics)
+	unread := make(map[objectidentity.Key]catalog.UnreadTable, len(current.UnreadTables))
+	for _, table := range current.UnreadTables {
+		if table.Identity.Kind != objectidentity.KindTable || table.Reason == "" ||
+			table.Identity.Key() != builder.TablePartsVerbatim(table.Identity.Schema.Source, table.Identity.Name.Source).Key() {
+			return nil, fmt.Errorf("%w: invalid unread table", ptaherr.ErrInvalidSchemaDiff)
+		}
+		unread[table.Identity.Key()] = table
+	}
+	return unread, nil
+}
+
+// withoutKeptTables returns desired without the tables current holds for
+// another object ([catalog.UnreadTable.Kept]) and without what belongs to each,
+// and the names of those tables in order. A file an earlier read wrote declares
+// such a table as one of the schema's own. The server creates and drops it with
+// its object, so a schema with the declaration and one without it are the same.
+// desired is not modified.
+func withoutKeptTables(desired *schemamodel.Database, current *catalog.Database, semantics identifier.Semantics) (*schemamodel.Database, []string, error) {
+	unread, err := unreadTablesIndex(current, semantics)
+	if err != nil {
+		return nil, nil, err
+	}
+	builder := objectidentity.NewBuilder(semantics)
+	kept := func(id objectidentity.ID) bool { return unread[id.Key()].Kept }
+	var names []string
+	structs := make(map[string]bool)
+	for _, table := range desired.Tables {
+		if id := builder.TableParts(table.Schema, table.Name); kept(id) {
+			names = append(names, id.Path())
+			structs[table.StructName] = true
+		}
+	}
+	if len(names) == 0 {
+		return desired, nil, nil
+	}
+	for _, table := range desired.Tables {
+		if !kept(builder.TableParts(table.Schema, table.Name)) {
+			delete(structs, table.StructName)
+		}
+	}
+	belongs := func(table, structName string) bool {
+		if table == "" {
+			return structs[structName]
+		}
+		return kept(builder.Table(table))
+	}
+	result := *desired
+	result.Tables = without(desired.Tables, func(v schemamodel.Table) bool { return kept(builder.TableParts(v.Schema, v.Name)) })
+	result.Fields = without(desired.Fields, func(v schemamodel.Field) bool { return structs[v.StructName] })
+	result.EmbeddedFields = without(desired.EmbeddedFields, func(v schemamodel.EmbeddedField) bool { return structs[v.StructName] })
+	result.Indexes = without(desired.Indexes, func(v schemamodel.Index) bool { return belongs(v.TableName, v.StructName) })
+	result.Constraints = without(desired.Constraints, func(v schemamodel.Constraint) bool { return belongs(v.Table, v.StructName) })
+	result.Triggers = without(desired.Triggers, func(v schemamodel.Trigger) bool { return belongs(v.Table, v.StructName) })
+	result.ManagedData = without(desired.ManagedData, func(v schemamodel.ManagedData) bool { return belongs(v.Table, v.StructName) })
+	result.Grants = without(desired.Grants, func(v schemamodel.Grant) bool { return v.OnTable != "" && kept(builder.Table(v.OnTable)) })
+	slices.Sort(names)
+	return &result, names, nil
+}
+
+func without[T any](values []T, left func(T) bool) []T {
+	return slices.DeleteFunc(slices.Clone(values), left)
 }

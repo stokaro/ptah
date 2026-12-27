@@ -1,6 +1,9 @@
 package oracleroutine
 
-import "strings"
+import (
+	"iter"
+	"strings"
+)
 
 // Body takes the body out of the text ALL_SOURCE stored.
 //
@@ -29,49 +32,58 @@ import "strings"
 // best-effort, and the comparator's answer for a miss is a body difference
 // rather than a wrong statement.
 func Body(source string) string {
-	upper := strings.ToUpper(source)
-	depth := 0
-	for i := 0; i < len(source); i++ {
-		switch source[i] {
-		case '(':
-			depth++
-			continue
-		case ')':
-			depth--
-			continue
-		case '\'':
-			i = skipQuoted(source, i, '\'')
-			continue
-		case '"':
-			i = skipQuoted(source, i, '"')
-			continue
-		case '-':
-			if strings.HasPrefix(source[i:], "--") {
-				i = skipLineComment(source, i)
-			}
-			continue
-		case '/':
-			if strings.HasPrefix(source[i:], "/*") {
-				i = skipBlockComment(source, i)
-			}
-			continue
+	for word := range words(source) {
+		if word.endsHeader() {
+			return strings.TrimSpace(source[word.end:])
 		}
-		if depth != 0 {
-			continue
-		}
-		if i+2 > len(upper) {
-			continue
-		}
-		word := upper[i : i+2]
-		if word != "IS" && word != "AS" {
-			continue
-		}
-		if !standaloneWord(source, i, i+2) {
-			continue
-		}
-		return strings.TrimSpace(source[i+2:])
 	}
 	return strings.TrimSpace(source)
+}
+
+// word is one word of a routine's text, in upper case, with the depth of the
+// parentheses it stands in. The assignment := is a word too.
+type word struct {
+	text       string
+	start, end int
+	depth      int
+}
+
+// endsHeader reports the IS or AS that opens the body.
+func (w word) endsHeader() bool { return w.depth == 0 && (w.text == "IS" || w.text == "AS") }
+
+// words yields the words of source outside its comments, literals and quoted
+// names.
+func words(source string) iter.Seq[word] {
+	return func(yield func(word) bool) {
+		depth := 0
+		for i := 0; i < len(source); i++ {
+			switch {
+			case source[i] == '(':
+				depth++
+			case source[i] == ')':
+				depth--
+			case source[i] == '\'' || source[i] == '"':
+				i = skipQuoted(source, i, source[i])
+			case strings.HasPrefix(source[i:], "--"):
+				i = skipLineComment(source, i)
+			case strings.HasPrefix(source[i:], "/*"):
+				i = skipBlockComment(source, i)
+			case strings.HasPrefix(source[i:], ":="):
+				if !yield(word{text: ":=", start: i, end: i + 2, depth: depth}) {
+					return
+				}
+				i++
+			case isIdentifierByte(source[i]):
+				start := i
+				for i+1 < len(source) && isIdentifierByte(source[i+1]) {
+					i++
+				}
+				if !yield(word{text: strings.ToUpper(source[start : i+1]), start: start, end: i + 1, depth: depth}) {
+					return
+				}
+			}
+		}
+	}
 }
 
 // skipQuoted returns the index of the closing quote of the literal or quoted
@@ -109,18 +121,6 @@ func skipBlockComment(source string, start int) int {
 	return len(source) - 1
 }
 
-// standaloneWord reports whether the slice [start, end) is a whole word rather
-// than part of a longer identifier.
-func standaloneWord(source string, start, end int) bool {
-	if start > 0 && isIdentifierByte(source[start-1]) {
-		return false
-	}
-	if end < len(source) && isIdentifierByte(source[end]) {
-		return false
-	}
-	return true
-}
-
 func isIdentifierByte(b byte) bool {
 	switch {
 	case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9':
@@ -145,22 +145,8 @@ func isIdentifierByte(b byte) bool {
 // the word cannot be missed, and so a body is not searched -- this is given the
 // parameter list only.
 func ParameterCarriesDefault(parameters string) bool {
-	upper := strings.ToUpper(parameters)
-	for i := 0; i < len(parameters); i++ {
-		switch parameters[i] {
-		case '\'':
-			i = skipQuoted(parameters, i, '\'')
-			continue
-		case '"':
-			i = skipQuoted(parameters, i, '"')
-			continue
-		case ':':
-			if strings.HasPrefix(parameters[i:], ":=") {
-				return true
-			}
-			continue
-		}
-		if i+7 <= len(upper) && upper[i:i+7] == "DEFAULT" && standaloneWord(parameters, i, i+7) {
+	for word := range words(parameters) {
+		if word.text == ":=" || word.text == "DEFAULT" {
 			return true
 		}
 	}

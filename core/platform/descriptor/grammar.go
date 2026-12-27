@@ -524,6 +524,10 @@ type IndexGrammar struct {
 	// that a key saying neither is not the same key as one saying ASC, as
 	// YugabyteDB builds the first key as a hash unless told otherwise.
 	KeySharding bool `json:"key_sharding,omitempty"`
+	// BareExpressions reports that a key may be any expression without
+	// parentheses around it, and that a direction is all that may stand
+	// after one, as Oracle reads `a + b DESC`.
+	BareExpressions bool `json:"bare_expressions,omitempty"`
 }
 
 const (

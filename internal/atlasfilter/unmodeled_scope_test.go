@@ -71,6 +71,43 @@ func TestScopeDatabase_ReportsOnlyTheUnmodeledObjectsTheRunSelects_HappyPath(t *
 	}
 }
 
+// TestScopeDatabase_APropertyLeavesWithItsObject pins that a record of a
+// property of an object that is no table follows the selection of the object,
+// by its name and by its kind.
+func TestScopeDatabase_APropertyLeavesWithItsObject(t *testing.T) {
+	order := catalog.UnmodeledObject{Kind: "sequence option", Name: "audit_seq", PropertyOf: "sequence", Reason: "not modeled"}
+	clause := catalog.UnmodeledObject{Kind: "procedure clause", Name: "tax", PropertyOf: "function", Reason: "not modeled"}
+	tests := []struct {
+		name    string
+		exclude []string
+		include []string
+		want    []catalog.UnmodeledObject
+	}{
+		{name: "an excluded sequence", exclude: []string{"audit_seq"}, want: []catalog.UnmodeledObject{clause}},
+		{name: "every excluded sequence", exclude: []string{"*[type=sequence]"}, want: []catalog.UnmodeledObject{clause}},
+		{name: "every excluded function", exclude: []string{"*[type=function]"}, want: []catalog.UnmodeledObject{order}},
+		{name: "another kind of the name", exclude: []string{"tax[type=table]"}, want: []catalog.UnmodeledObject{order, clause}},
+		{name: "an included sequence", include: []string{"audit_seq[type=sequence]"}, want: []catalog.UnmodeledObject{order}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := &catalog.Database{
+				Sequences:        []catalog.Sequence{{Name: "audit_seq"}},
+				Functions:        []catalog.Function{{Name: "tax", Kind: "procedure"}},
+				UnmodeledObjects: []catalog.UnmodeledObject{order, clause},
+			}
+
+			got, err := atlasfilter.ScopeDatabase(database, atlasfilter.Scope{
+				Selections: ownerSelections(), Exclude: test.exclude, Include: test.include, DefaultSchema: "public",
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got.UnmodeledObjects, qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // TestScopeDatabase_ReportsOnlyTheUnmodeledObjectsTheRunSelects_FailurePath
 // pins that keeping an object Ptah does not model is not a match: an include
 // selector that names only an event has selected nothing to compare.

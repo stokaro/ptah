@@ -24,6 +24,9 @@ type routineCreationGroup struct {
 }
 
 func (p *Planner) createViewsAndOrderRoutines(ctx context.Context, nodes []ast.Node, start int, diff *difftypes.SchemaDiff, windows *featurehost.Windows) ([]ast.Node, error) {
+	if err := p.refuseUnnamedViewColumns(diff); err != nil {
+		return nil, err
+	}
 	nodes, err := p.createViews(nodes, diff)
 	if err != nil {
 		return nil, err

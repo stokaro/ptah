@@ -8,6 +8,9 @@
 // [ptah.run/core/schemamodel.View.LocalCheck]. Both frontends and the Go
 // export read and write it here, so a document the export writes reads back
 // as the view it was written from.
+//
+// It also finds the clause itself at the end of a view's query, for the SQL
+// parser and for a reader whose catalog keeps the clause in the query.
 package viewcheck
 
 import (

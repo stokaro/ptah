@@ -50,6 +50,7 @@ import (
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
+	"ptah.run/internal/unreadtables"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -109,8 +110,9 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.schemaCmd, schemaCmdFlag, "", `External program whose stdout is the desired schema; run without a shell, split on whitespace. Example: "go run ./loader"`)
 	flags.StringVar(&opts.schemaFormat, schemaFormatFlag, "sql", "Format of the --schema-cmd output: sql, hcl, or yaml")
 	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL (required). Example: postgres://localhost:5432/dbname")
-	flags.StringVar(&opts.devURL, devURLFlag, "", "Dev database URL, used to ask the target engine how it spells a declared generated-column expression. Only Oracle needs one; every other engine stores the expression it was given")
-	flags.BoolVar(&opts.exitOnDiff, exitCodeFlag, false, "Exit with 1 when the schema diff is non-empty or a declared object could not be decided")
+	flags.StringVar(&opts.devURL, devURLFlag, "", "Dev database URL, used to ask the target engine how it spells a declared generated-column expression. "+
+		"Only Oracle needs one; every other engine stores the expression it was given. Defaults to dev in the project file")
+	flags.BoolVar(&opts.exitOnDiff, exitCodeFlag, false, "Exit with 1 when the schema diff is non-empty, or when a declared object or the expression of a generated column could not be decided")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	flags.String(dbcli.ConfigFlagName, "", "Path to a ptah.yaml config file (default: ./ptah.yaml when present)")
 	dbcli.RegisterProjectEnvFlag(flags)
@@ -289,7 +291,7 @@ func compareCommand(cmd *cobra.Command, opts *options) error {
 	if err := schemascope.RefuseOutsideTargetDatabase(info, result); err != nil {
 		return err
 	}
-	compareOpts, err := resolveGeneratedExpressions(ctx, runtime, opts, connectTimeout, info, result)
+	compareOpts, err := resolveGeneratedExpressions(ctx, runtime, effectiveDevDatabase(cmd, opts.devURL, projectCfg), connectTimeout, info, result)
 	if err != nil {
 		return err
 	}
@@ -413,9 +415,13 @@ func writeComparison(
 	reportSkipped(errOut, diff)
 	categories := diffreport.CategoriesFor(diff, dialect)
 	switch {
-	case len(categories) == 0 && !undecided.Empty():
-		fmt.Fprintf(out, "No differences planned, but %s:\n", undecidednote.Summary(undecided))
+	case len(categories) == 0 && (!undecided.Empty() || columnsUndecided(diff)):
+		fmt.Fprintf(out, "No differences planned, but %s:\n", undecidedSummary(diff, undecided))
 		writeUndecided(out, undecided)
+		writeUndecidedExpressions(out, diff.UndecidedExpressions)
+	case len(categories) == 0 && len(diff.UndecidedExpressions) > 0:
+		fmt.Fprintf(out, "No schema differences detected, but %s:\n", undecidedSummary(diff, undecided))
+		writeUndecidedExpressions(out, diff.UndecidedExpressions)
 	case len(categories) == 0 && len(unmodeled) > 0:
 		fmt.Fprintf(out, "No schema differences detected, but %s:\n", unmodelednote.Summary(unmodeled))
 		writeUnmodeled(out, unmodeled)
@@ -429,6 +435,11 @@ func writeComparison(
 			fmt.Fprintln(out)
 			fmt.Fprintf(out, "Undecided (%d):\n", undecided.Count())
 			writeUndecided(out, undecided)
+		}
+		if len(diff.UndecidedExpressions) > 0 {
+			fmt.Fprintln(out)
+			fmt.Fprintf(out, "Expressions not compared (%d):\n", len(diff.UndecidedExpressions))
+			writeUndecidedExpressions(out, diff.UndecidedExpressions)
 		}
 	}
 	if len(unmodeled) > 0 {
@@ -502,6 +513,35 @@ func writeUndecided(out io.Writer, undecided schemadiff.Diagnostics) {
 	}
 }
 
+// columnsUndecided reports a generated column whose expression the comparison
+// could not decide. An index whose expression it could not decide does not
+// count: a dev database answers for a column, and nothing answers for an index
+// that has not changed.
+func columnsUndecided(diff *difftypes.SchemaDiff) bool {
+	return slices.ContainsFunc(diff.UndecidedExpressions, func(object difftypes.UndecidedExpression) bool { return !object.Index })
+}
+
+// undecidedSummary says what the comparison could not decide: the objects it
+// withheld and the expressions it left out.
+func undecidedSummary(diff *difftypes.SchemaDiff, undecided schemadiff.Diagnostics) string {
+	var parts []string
+	if !undecided.Empty() {
+		parts = append(parts, undecidednote.Summary(undecided))
+	}
+	if count := len(diff.UndecidedExpressions); count > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s could not be compared", count, pluralize("expression", "expressions", count)))
+	}
+	return strings.Join(parts, ", and ")
+}
+
+// writeUndecidedExpressions names each generated column and index whose
+// expression the comparison could not decide.
+func writeUndecidedExpressions(out io.Writer, objects []difftypes.UndecidedExpression) {
+	for _, object := range objects {
+		fmt.Fprintf(out, "  %s\n", object)
+	}
+}
+
 func pluralize(singular, plural string, count int) string {
 	if count == 1 {
 		return singular
@@ -517,15 +557,37 @@ func pluralize(singular, plural string, count int) string {
 // cannot say it exists. Exiting 0 would tell a pipeline the database matches
 // when nothing checked that it does. It is the same expected negative result a
 // difference is -- the check ran and the database is not proven to match -- not
-// a command failure, so it takes 1 rather than 2.
+// a command failure, so it takes 1 rather than 2. The expression of a generated
+// column the comparison could not decide is the same: the database may hold
+// another one than the declared one.
 func nonEmptyDiffExitCode(diff *difftypes.SchemaDiff, undecided schemadiff.Diagnostics) error {
 	if diff.HasChanges() {
 		return exitcode.New(1, errors.New("schema diff is non-empty"))
 	}
-	if !undecided.Empty() {
-		return exitcode.New(1, errors.New(undecidednote.Summary(undecided)))
+	if !undecided.Empty() || columnsUndecided(diff) {
+		return exitcode.New(1, errors.New(undecidedSummary(diff, undecided)))
 	}
 	return nil
+}
+
+// devDatabase is the dev database URL of a run. source names it the way the
+// operator gave it, and checkUnused reports that the run opens it although no
+// probe needs it ([dbcli.ChecksUnusedDevURL]).
+type devDatabase struct {
+	url         string
+	source      urlname.Source
+	checkUnused bool
+}
+
+// effectiveDevDatabase is the dev database the flag names, or the one the
+// project file does where the flag names none.
+func effectiveDevDatabase(cmd *cobra.Command, flag string, project projectconfig.Config) devDatabase {
+	effective := dbcli.EffectiveString(cmd, devURLFlag, flag, project.StringValue(projectconfig.StringDevURL))
+	return devDatabase{
+		url:         effective,
+		source:      dbcli.URLNames(cmd, dbURLFlag, devURLFlag, effective).Dev,
+		checkUnused: dbcli.ChecksUnusedDevURL(cmd, devURLFlag),
+	}
 }
 
 // resolveGeneratedExpressions asks the dev database how the target itself
@@ -539,13 +601,16 @@ func nonEmptyDiffExitCode(diff *difftypes.SchemaDiff, undecided schemadiff.Diagn
 // already sound, so no probe is rendered (stokaro/ptah#1915). A dev URL that
 // was given is opened and closed all the same.
 //
-// Without a dev URL the expression stays uncompared rather than reported. The
-// diagnostic says so rather than leaving it silent: an exclusion the user did
-// not ask for is worth one line on stderr.
+// The dev URL is the flag's, or the project file's where the flag gives none.
+// The project's names a database for every command, so it is opened only where
+// a probe needs it.
+//
+// Without a dev URL the expression stays uncompared, and the comparison names
+// the column in [difftypes.SchemaDiff.UndecidedExpressions].
 func resolveGeneratedExpressions(
 	ctx context.Context,
 	service renderer.Service,
-	opts *options,
+	dev devDatabase,
 	connectTimeout time.Duration,
 	info catalog.ServerInfo,
 	declared *schemamodel.Database,
@@ -557,23 +622,26 @@ func resolveGeneratedExpressions(
 	if len(probes) == 0 {
 		// Nothing needs asking, and a --dev-url that was given is still
 		// opened, so one nothing answers on fails the run; see [devreach].
-		names := urlname.Names{Target: urlname.Flag("--" + dbURLFlag), Dev: urlname.Flag("--" + devURLFlag)}
-		_, err := devreach.Server(ctx, info.Dialect, names, opts.devURL, connectTimeout)
+		if !dev.checkUnused {
+			return nil, nil
+		}
+		names := urlname.Names{Target: urlname.Flag("--" + dbURLFlag), Dev: dev.source}
+		_, err := devreach.Server(ctx, info.Dialect, names, dev.url, connectTimeout)
 		return nil, err
 	}
-	if strings.TrimSpace(opts.devURL) == "" {
+	if strings.TrimSpace(dev.url) == "" {
 		return nil, nil
 	}
 
 	connectCtx, cancelConnect := dbcli.ConnectContext(ctx, connectTimeout)
 	defer cancelConnect()
-	dev, err := dbschema.ConnectToDatabase(connectCtx, opts.devURL)
+	conn, err := dbschema.ConnectToDatabase(connectCtx, dev.url)
 	if err != nil {
-		return nil, fmt.Errorf("connect to --%s: %w", devURLFlag, err)
+		return nil, fmt.Errorf("connect to %s: %w", dev.source, err)
 	}
-	defer dbschema.CloseAndWarn(dev)
+	defer dbschema.CloseAndWarn(conn)
 
-	resolved, err := dbexprprobe.ResolveGeneratedExpressions(ctx, dev, probes)
+	resolved, err := dbexprprobe.ResolveGeneratedExpressions(ctx, conn, probes)
 	if err != nil {
 		return nil, err
 	}
@@ -601,5 +669,7 @@ func reportSkipped(errOut io.Writer, diff *difftypes.SchemaDiff) {
 	atlasschema.ReportUnmanagedDenies(errOut, diff.UnmanagedDenies)
 	atlasschema.ReportUnmanagedFeatures(errOut, diff.UnmanagedFeatures)
 	atlasschema.ReportUnvalidated(errOut, diff.UnvalidatedTarget)
+	atlasschema.ReportUndecidedExpressions(errOut, diff.UndecidedExpressions)
+	unreadtables.ReportDeclared(errOut, diff.KeptTablesDeclared)
 	invalidindex.ReportReplaced(errOut, diff.InvalidIndexesReplaced)
 }

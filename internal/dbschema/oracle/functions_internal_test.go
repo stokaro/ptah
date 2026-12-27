@@ -32,7 +32,7 @@ func TestReadFunctions_JoinsTheThreeViewsIntoOneDescription(t *testing.T) {
 	db := dbtest.Open(t, answeringRoutineCatalog)
 	reader := NewOracleReader(db.SQL, "APP")
 
-	functions, err := reader.readFunctions(t.Context())
+	functions, _, err := reader.readFunctions(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(functions, qt.DeepEquals, []catalog.Function{
@@ -238,7 +238,7 @@ func TestReadFunctions_NamesAUserDefinedTypeByItsName(t *testing.T) {
 	db := dbtest.Open(t, collectionRoutineCatalog)
 	reader := NewOracleReader(db.SQL, "APP")
 
-	functions, err := reader.readFunctions(t.Context())
+	functions, _, err := reader.readFunctions(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(functions, qt.DeepEquals, []catalog.Function{{

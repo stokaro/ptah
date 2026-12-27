@@ -199,13 +199,25 @@ END;`,
 		// another UNIQUE over (a) is refused, in CREATE TABLE and in ALTER
 		// TABLE ADD, and UNIQUE (b, a) beside UNIQUE (a, b) is taken.
 		SecondKeyRefusal: "ORA-02261: The unique or primary key already exists in the table.",
+		// Measured on Oracle Free 23.26: CREATE VIEW v AS SELECT COUNT(*) FROM
+		// t answers the first, and SELECT a, b a FROM t the second. CREATE
+		// MATERIALIZED VIEW names the column of the first "COUNT(*)".
+		ViewColumnNames: descriptor.ViewColumnNames{
+			Unnamed:     "ORA-00998: must name this expression with a column alias",
+			Repeated:    "ORA-00957: duplicate column name",
+			Expressions: []string{"LEVEL", "NULL", "ROWID", "ROWNUM", "SYSDATE", "UID", "USER"},
+		},
 		// Measured on Oracle Free 23.26: an identity column reads back NOT
 		// NULL, declared so or not, and an auto-increment flag and a serial
 		// type are each written as one. Compared as declared, the plan writes
 		// MODIFY (id ... NULL), which Oracle answers with ORA-01451 on every
 		// apply.
 		Columns: descriptor.Columns{
-			AutoIncrementNotNull: true, SerialNotNull: true,
+			// Measured on Oracle Free 23.26: with an index over UPPER(b),
+			// MODIFY (b VARCHAR2(40)) answers ORA-30556: Either functional or
+			// bitmap join index is defined on the column to be modified.
+			IndexExpressionHoldsType: true,
+			AutoIncrementNotNull:     true, SerialNotNull: true,
 			// A column COLLATE is written after the type and compared with the
 			// collation the catalog reports. A column that declares none takes
 			// its table's DEFAULT COLLATION, or USING_NLS_COMP, so only a
@@ -229,7 +241,11 @@ END;`,
 			// Measured on Oracle Free 23.26: dropping a UNIQUE a foreign key
 			// references answers ORA-02273, so the foreign key leaves first
 			// and comes back once the key that replaces it is there.
-			ForeignKeyHoldsItsKey:        true,
+			ForeignKeyHoldsItsKey: true,
+			// Oracle has no word for RESTRICT (ORA-02000) and reports the rule
+			// of a key without a clause as NO ACTION, which is what a declared
+			// RESTRICT renders as.
+			RestrictIsNoAction:           true,
 			TimePrecision:                descriptor.TimePrecision{Compared: true, Default: 6},
 			BareTypes:                    descriptor.BareTypes{Stated: true, FloatBits: 126, FloatKeepsPrecision: true, IntervalLeading: 2},
 			RewritesGeneratedExpressions: true,
@@ -251,6 +267,14 @@ END;`,
 			// ALL_SEQUENCES keeps no START WITH; the reader reports
 			// LAST_NUMBER, which a used sequence has moved past it.
 			SequenceStartIsNextValue: true,
+			// Measured on Oracle 23.26.4 and 21.3: CREATE TABLE, CREATE VIEW,
+			// CREATE MATERIALIZED VIEW, CREATE SEQUENCE, CREATE FUNCTION and
+			// CREATE PROCEDURE each answer ORA-00955 beside an object of
+			// another of these kinds of the same name. Constraints and
+			// triggers keep namespaces of their own.
+			SharedObjectNamespace: descriptor.ObjectNamespace{
+				Tables: true, Views: true, MaterializedViews: true, Sequences: true, Routines: true, RoutinesDroppedFirst: true,
+			},
 			// Measured on Oracle Free 23.26: MODIFY (id GENERATED ALWAYS AS
 			// IDENTITY) changes the generation of an identity column, and
 			// the reverse too, and the counter goes on from where it was.
@@ -356,6 +380,10 @@ END;`,
 				OneForeignKeyPerReference: true,
 			},
 			Keys: descriptor.KeyGrammar{IndexKeywords: []string{"INDEX"}},
+			// Oracle Free 23.26 takes UPPER(b) DESC and a + b DESC as keys,
+			// reads (a) as the column a, and answers ORA-00907 to a word after
+			// a column and to NULLS LAST after DESC.
+			Indexes: descriptor.IndexGrammar{BareExpressions: true},
 			// ADD takes a parenthesized list of columns and constraints,
 			// mixed and in any order. Measured on Oracle Free 23.26.4:
 			// ADD (c NUMBER), ADD (d NUMBER, e VARCHAR2(10) NOT NULL) and

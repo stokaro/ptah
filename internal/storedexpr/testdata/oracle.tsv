@@ -1,0 +1,306 @@
+undecided	CASE WHEN 5 < a THEN 1 END	CASE  WHEN "A">5 THEN 1 END
+undecided	CASE WHEN 5 = a THEN 1 END	CASE "A" WHEN 5 THEN 1 END
+same	CASE WHEN a > c THEN 1 END	CASE  WHEN "A">"C" THEN 1 END
+same	CASE WHEN c < a THEN 1 END	CASE  WHEN "C"<"A" THEN 1 END
+same	TO_DATE(b, 'YYYY-MM-DD')	TO_DATE("B",'YYYY-MM-DD')
+same	TRUNC(d, 'DD')	TRUNC("D",'fmdd')
+same	ROUND(d, 'Q')	ROUND("D",'fmq')
+same	1E3 + a	1E3+"A"
+same	a + 1.0	"A"+1.0
+same	a + 01	"A"+01
+undecided	CASE WHEN n = N'abc' THEN 1 END	CASE "N" WHEN U'abc' THEN 1 END
+same	CASE WHEN b LIKE 'x\%' ESCAPE '\' THEN 1 END	CASE  WHEN "B" LIKE 'x\%' ESCAPE '\' THEN 1 END
+same	CAST(a AS INT)	CAST("A" AS INT)
+same	CAST(a AS NUMBER(10,0))	CAST("A" AS NUMBER(10,0))
+same	CAST(b AS VARCHAR2(10 CHAR))	CAST("B" AS VARCHAR2(10 CHAR))
+same	CAST(b AS VARCHAR2(10 BYTE))	CAST("B" AS VARCHAR2(10 BYTE))
+undecided	CAST(a AS CHAR(5))	CAST(TO_CHAR("A") AS CHAR(5))
+same	CAST(a AS BINARY_DOUBLE)	CAST("A" AS BINARY_DOUBLE)
+same	MOD(a, 2)	MOD("A",2)
+same	ABS(a - c)	ABS("A"-"C")
+same	TRIM(LEADING '0' FROM b)	TRIM(LEADING '0' FROM "B")
+same	TRIM(LEADING FROM b)	TRIM(LEADING  FROM "B")
+same	LTRIM(b)	LTRIM("B")
+same	REPLACE(b, 'x')	REPLACE("B",'x')
+same	TO_CHAR(a, 'FM999')	TO_CHAR("A",'FM999')
+undecided	TO_CHAR(d, 'Day', 'NLS_DATE_LANGUAGE=English')	TO_CHAR("D",'Day','nls_date_language=''ENGLISH''')
+same	UPPER(b) || LOWER(b)	UPPER("B")||LOWER("B")
+same	a + (c - 1)	"A"+("C"-1)
+same	(a + c) - 1	"A"+"C"-1
+same	a * (c * 2)	"A"*("C"*2)
+same	a / c / 2	"A"/"C"/2
+same	- (a + c)	(-("A"+"C"))
+same	CASE WHEN a = 1 OR c = 1 AND a = 2 THEN 1 END	CASE  WHEN ("A"=1 OR ("C"=1 AND "A"=2)) THEN 1 END
+same	CASE WHEN (a = 1 OR c = 1) AND a = 2 THEN 1 END	CASE  WHEN (("A"=1 OR "C"=1) AND "A"=2) THEN 1 END
+same	CASE WHEN a IS NULL AND b IS NULL THEN 1 END	CASE  WHEN ("A" IS NULL AND "B" IS NULL) THEN 1 END
+same	CASE WHEN b = '' THEN 1 END	CASE "B" WHEN '' THEN 1 END
+same	CASE a WHEN 1 THEN 'x' WHEN 2 THEN 'y' ELSE 'z' END	CASE "A" WHEN 1 THEN 'x' WHEN 2 THEN 'y' ELSE 'z' END
+same	NVL(b, 'none')	NVL("B",'none')
+same	COALESCE(b, 'none')	COALESCE("B",'none')
+same	COALESCE(a, 0)	COALESCE("A",0)
+same	COALESCE(a, c, 0)	COALESCE("A","C",0)
+same	HEXTORAW(b)	HEXTORAW("B")
+undecided	UNISTR('\0041') || b	U'A'||SYS_OP_C2C("B")
+undecided	q'[it's]' || b	'it''s'||"B"
+same	ORA_HASH(b)	ORA_HASH("B")
+same	STANDARD_HASH(b)	STANDARD_HASH("B")
+same	STANDARD_HASH(b, 'MD5')	STANDARD_HASH("B",'MD5')
+same	EXTRACT(HOUR FROM ts)	EXTRACT(HOUR FROM "TS")
+same	SYS_EXTRACT_UTC(ts)	SYS_EXTRACT_UTC("TS")
+same	ts + NUMTODSINTERVAL(a, 'DAY')	"TS"+NUMTODSINTERVAL("A",'DAY')
+same	ADD_MONTHS(d, 1)	ADD_MONTHS("D",1)
+same	d - 1	"D"-1
+same	LAST_DAY(d)	LAST_DAY("D")
+same	TRANSLATE(b, 'abc', 'xyz')	TRANSLATE("B",'abc','xyz')
+same	INSTR(b, 'x')	INSTR("B",'x')
+same	SUBSTR(b, -3)	SUBSTR("B",(-3))
+same	SIGN(a)	SIGN("A")
+same	POWER(a, 2)	POWER("A",2)
+same	GREATEST(a, 5)	GREATEST("A",5)
+same	LEAST(a, c, 5)	LEAST("A","C",5)
+same	f(a)	"F"("A")
+same	F(a) + 1	"F"("A")+1
+same	VSIZE(b)	VSIZE("B")
+same	SOUNDEX(b)	SOUNDEX("B")
+same	CHR(a)	CHR("A")
+same	ASCII(b)	ASCII("B")
+same	UPPER(TRIM(b))	UPPER(TRIM("B"))
+undecided	JSON_VALUE(j, '$.a' RETURNING VARCHAR2(100))	JSON_VALUE("J" FORMAT JSON , '$.a' RETURNING VARCHAR2(100) NULL ON ERROR TYPE(LAX) )
+undecided	JSON_VALUE(j, '$.a.b' RETURNING VARCHAR2(100) ERROR ON ERROR NULL ON EMPTY)	JSON_VALUE("J" FORMAT JSON , '$.a.b' RETURNING VARCHAR2(100) ERROR ON ERROR NULL ON EMPTY TYPE(LAX) )
+undecided	JSON_VALUE(j, '$.n.number()')	JSON_VALUE("J" FORMAT JSON , '$.n.number()' RETURNING NUMBER NULL ON ERROR TYPE(LAX) )
+undecided	JSON_EXISTS(j, '$.a')	JSON_EXISTS2("J" FORMAT JSON , '$.a' FALSE ON ERROR TYPE(LAX) )=1
+undecided	CASE WHEN JSON_EXISTS(j, '$.a') THEN 1 END	CASE JSON_EXISTS2("J" FORMAT JSON , '$.a' FALSE ON ERROR TYPE(LAX) ) WHEN 1 THEN 1 END
+same	CASE WHEN a = c THEN a ELSE c END	CASE "A" WHEN "C" THEN "A" ELSE "C" END
+undecided	CASE WHEN a <> ALL (1, 2) THEN 1 END	CASE  WHEN ("A"<>1 AND "A"<>2) THEN 1 END
+undecided	CASE WHEN a = ANY (1, 2) THEN 1 END	CASE "A" WHEN 1 THEN 1 WHEN 2 THEN 1 END
+undecided	CASE WHEN d >= TO_DATE('2020-01-01', 'YYYY-MM-DD') THEN 1 END	CASE  WHEN "D">=TO_DATE(' 2020-01-01 00:00:00', 'syyyy-mm-dd hh24:mi:ss') THEN 1 END
+undecided	CASE WHEN ts >= TIMESTAMP '2020-01-01 00:00:00' THEN 1 END	CASE  WHEN "TS">=TIMESTAMP' 2020-01-01 00:00:00.000000000' THEN 1 END
+undecided	CASE WHEN NOT (a = 1 AND c = 2) THEN 1 END	CASE  WHEN ("A"<>1 OR "C"<>2) THEN 1 END
+same	CASE WHEN a + 1 > 2 THEN 1 END	CASE  WHEN "A"+1>2 THEN 1 END
+undecided	NULLIF(b, 'x')	CASE "B" WHEN 'x' THEN NULL ELSE "B" END
+same	LNNVL(a = 1)	LNNVL("A"=1)
+same	CASE WHEN LNNVL(a = 1) THEN 1 END	CASE  WHEN LNNVL("A"=1) THEN 1 END
+same	"mC" + 1	"mC"+1
+undecided	a||b	TO_CHAR("A")||"B"
+undecided	a || '-' || c	TO_CHAR("A")||'-'||TO_CHAR("C")
+same	TO_CHAR(a) || b	TO_CHAR("A")||"B"
+same	NLS_UPPER(b)	NLS_UPPER("B")
+same	REGEXP_LIKE(b, 'x')	REGEXP_LIKE ("B",'x')
+same	CASE WHEN REGEXP_LIKE(b, '^x', 'i') THEN 1 END	CASE  WHEN  REGEXP_LIKE ("B",'^x','i') THEN 1 END
+same	CONVERT(b, 'US7ASCII')	CONVERT("B",'US7ASCII')
+same	RTRIM(b, '0')	RTRIM("B",'0')
+same	SUBSTR(b, INSTR(b, 'x') + 1, 3)	SUBSTR("B",INSTR("B",'x')+1,3)
+same	TO_NUMBER(b, '999')	TO_NUMBER("B",'999')
+undecided	CASE WHEN a BETWEEN c AND 5 THEN 1 END	CASE  WHEN ("A">="C" AND "A"<=5) THEN 1 END
+same	CASE WHEN MOD(a, 2) = 0 THEN 'even' ELSE 'odd' END	CASE MOD("A",2) WHEN 0 THEN 'even' ELSE 'odd' END
+undecided	CASE WHEN a = '5' THEN 1 END	CASE "A" WHEN 5 THEN 1 END
+undecided	CASE WHEN a > '5' THEN 1 END	CASE  WHEN "A">5 THEN 1 END
+undecided	a + '1'	"A"+1
+undecided	NVL(a, '0')	NVL("A",0)
+undecided	CASE WHEN n = 'abc' THEN 1 END	CASE "N" WHEN U'abc' THEN 1 END
+undecided	CASE WHEN n > 'abc' THEN 1 END	CASE  WHEN "N">U'abc' THEN 1 END
+undecided	CASE WHEN b > UPPER('x') THEN 1 END	CASE  WHEN "B">'X' THEN 1 END
+undecided	CASE WHEN b > CHR(65) THEN 1 END	CASE  WHEN "B">'A' THEN 1 END
+undecided	CASE WHEN a > 1 + 1 THEN 1 END	CASE  WHEN "A">2 THEN 1 END
+undecided	CASE WHEN 1 + 1 < a THEN 1 END	CASE  WHEN "A">2 THEN 1 END
+undecided	CASE WHEN a > TO_NUMBER('5') THEN 1 END	CASE  WHEN "A">5 THEN 1 END
+undecided	CASE WHEN UPPER('x') < b THEN 1 END	CASE  WHEN "B">'X' THEN 1 END
+same	CASE WHEN a > -1 THEN 1 END	CASE  WHEN "A">(-1) THEN 1 END
+undecided	CASE WHEN 5 < a + c THEN 1 END	CASE  WHEN "A"+"C">5 THEN 1 END
+same	CASE WHEN a > 1.50 THEN 1 END	CASE  WHEN "A">1.50 THEN 1 END
+same	CASE WHEN a > 01 THEN 1 END	CASE  WHEN "A">01 THEN 1 END
+same	CASE WHEN a > 1e3 THEN 1 END	CASE  WHEN "A">1e3 THEN 1 END
+same	CASE WHEN a = 1 THEN 1 END	CASE "A" WHEN 1 THEN 1 END
+same	CASE WHEN a = 1 THEN 1 ELSE c END	CASE "A" WHEN 1 THEN 1 ELSE "C" END
+same	CASE WHEN a = 1 THEN 'x' WHEN a = 2 THEN 'y' END	CASE "A" WHEN 1 THEN 'x' WHEN 2 THEN 'y' END
+same	CASE WHEN a > 1 THEN 1.0 END	CASE  WHEN "A">1 THEN 1.0 END
+undecided	DECODE(a, '1', 'x')	DECODE(TO_CHAR("A"),'1','x')
+undecided	SUBSTR(b, '1', 2)	SUBSTR("B",1,2)
+undecided	b || 5	"B"||'5'
+undecided	b || 5.0	"B"||'5'
+undecided	UPPER('x') || b	'X'||"B"
+undecided	a * (1 + 1)	"A"*2
+undecided	a * POWER(2, 3)	"A"*8
+undecided	CASE WHEN b > 5 THEN 1 END	CASE  WHEN TO_NUMBER("B")>5 THEN 1 END
+same	CASE WHEN a <= 5 AND a >= 5 THEN 1 END	CASE  WHEN ("A"<=5 AND "A">=5) THEN 1 END
+same	CASE WHEN a = 1 AND a = 1 THEN 1 END	CASE  WHEN ("A"=1 AND "A"=1) THEN 1 END
+same	CASE WHEN a > 1 OR a > 1 THEN 1 END	CASE  WHEN ("A">1 OR "A">1) THEN 1 END
+undecided	CASE WHEN d > ADD_MONTHS(DATE '2020-01-01', 1) THEN 1 END	CASE  WHEN "D">TO_DATE(' 2020-02-01 00:00:00', 'syyyy-mm-dd hh24:mi:ss') THEN 1 END
+same	CASE WHEN 1 = 1 THEN a END	CASE 1 WHEN 1 THEN "A" END
+same	CASE WHEN a > c + 1 THEN 1 END	CASE  WHEN "A">"C"+1 THEN 1 END
+undecided	CASE WHEN c + 1 < a THEN 1 END	CASE  WHEN "A">"C"+1 THEN 1 END
+same	CASE WHEN a - 1 > 0 THEN 1 END	CASE  WHEN "A"-1>0 THEN 1 END
+same	CASE WHEN c = a THEN 1 END	CASE "C" WHEN "A" THEN 1 END
+undecided	CASE WHEN f(1) < a THEN 1 END	CASE  WHEN "A">"F"(1) THEN 1 END
+same	CASE WHEN b LIKE 'abc' THEN 1 END	CASE  WHEN "B" LIKE 'abc' THEN 1 END
+same	CASE WHEN b LIKE '%' THEN 1 END	CASE  WHEN "B" LIKE '%' THEN 1 END
+same	CASE WHEN b NOT LIKE 'a%' THEN 1 END	CASE  WHEN "B" NOT LIKE 'a%' THEN 1 END
+same	CASE WHEN a IS NOT NULL THEN 1 END	CASE  WHEN "A" IS NOT NULL THEN 1 END
+undecided	CASE WHEN NOT a IS NULL THEN 1 END	CASE  WHEN "A" IS NOT NULL THEN 1 END
+undecided	CASE WHEN NOT b LIKE 'a%' THEN 1 END	CASE  WHEN "B" NOT LIKE 'a%' THEN 1 END
+same	NVL(TO_CHAR(a), 'x')	NVL(TO_CHAR("A"),'x')
+same	TO_CHAR(d, 'yyyy-mm')	TO_CHAR("D",'yyyy-mm')
+same	TO_CHAR(d, 'YYYY') || '-' || TO_CHAR(d, 'MM')	TO_CHAR("D",'YYYY')||'-'||TO_CHAR("D",'MM')
+same	TRUNC(a, 2)	TRUNC("A",2)
+same	TRUNC(a)	TRUNC("A")
+same	ROUND(a, -1)	ROUND("A",(-1))
+same	ROUND(ts)	ROUND("TS")
+same	TRUNC(ts, 'HH24')	TRUNC("TS",'fmhh24')
+same	TRUNC(d, 'yyyy')	TRUNC("D",'fmyyyy')
+same	TRUNC(d, 'IW')	TRUNC("D",'fmiw')
+same	TRUNC(d, 'Month')	TRUNC("D",'fmmonth')
+same	EXTRACT(MONTH FROM d)	EXTRACT(MONTH FROM "D")
+same	CAST(d AS TIMESTAMP)	CAST("D" AS TIMESTAMP)
+same	CAST(ts AS TIMESTAMP(3))	CAST("TS" AS TIMESTAMP(3))
+same	CAST(b AS NUMBER)	CAST("B" AS NUMBER)
+same	CAST(b AS VARCHAR2(5))	CAST("B" AS VARCHAR2(5))
+same	CAST(a AS FLOAT)	CAST("A" AS FLOAT)
+same	CAST(a AS NUMBER)	CAST("A" AS NUMBER)
+same	CAST(b AS NVARCHAR2(10))	CAST("B" AS NVARCHAR2(10))
+undecided	b COLLATE BINARY_CI	NLSSORT("B" COLLATE "BINARY_CI",'nls_sort=''BINARY_CI''')
+same	UPPER(b) || ''	UPPER("B")||''
+undecided	CASE WHEN b IN ('x', 'y') THEN b END	CASE "B" WHEN 'x' THEN "B" WHEN 'y' THEN "B" END
+undecided	CASE WHEN (a, c) = ((1, 2)) THEN 1 END	CASE  WHEN ("C"=2 AND "A"=1) THEN 1 END
+same	GREATEST(LEAST(a, 10), 0)	GREATEST(LEAST("A",10),0)
+same	NVL2(b, 'y', 'n')	NVL2("B",'y','n')
+undecided	DBMS_LOB.SUBSTR(b, 2, 1)	"SYS"."DBMS_LOB"."SUBSTR"("B",2,1)
+same	"F"(a)	"F"("A")
+undecided	x.a + 1	"A"+1
+same	ASCIISTR(b)	ASCIISTR("B")
+same	COMPOSE(b)	COMPOSE("B")
+same	BITAND(a, 1)	BITAND("A",1)
+same	WIDTH_BUCKET(a, 0, 10, 5)	WIDTH_BUCKET("A",0,10,5)
+same	FLOOR(a / 10)	FLOOR("A"/10)
+same	CEIL(a / 10)	CEIL("A"/10)
+same	SQRT(ABS(a))	SQRT(ABS("A"))
+same	CASE WHEN a > 0 THEN CASE WHEN c > 0 THEN 1 END END	CASE  WHEN "A">0 THEN CASE  WHEN "C">0 THEN 1 END  END
+same	NVL(CASE WHEN a > 0 AND c > 0 THEN 1 END, 0)	NVL(CASE WHEN ("A">0 AND "C">0) THEN 1 END ,0)
+same	CASE WHEN a > 0 AND c > 0 AND b IS NULL THEN 1 END	CASE  WHEN ("A">0 AND "C">0 AND "B" IS NULL) THEN 1 END
+same	CASE WHEN a > 0 OR (c > 0 OR b IS NULL) THEN 1 END	CASE  WHEN ("A">0 OR "C">0 OR "B" IS NULL) THEN 1 END
+same	CASE WHEN (a > 0) AND (c > 0) THEN 1 END	CASE  WHEN ("A">0 AND "C">0) THEN 1 END
+same	CASE WHEN a > 0 AND (c > 0 AND b IS NULL) THEN 1 END	CASE  WHEN ("A">0 AND "C">0 AND "B" IS NULL) THEN 1 END
+same	((a) + (c))	"A"+"C"
+same	(UPPER(b))	UPPER("B")
+same	a + (-1)	"A"+(-1)
+same	a - -1	"A"-(-1)
+undecided	JSON_VALUE(j, '$.a' RETURNING NUMBER)	JSON_VALUE("J" FORMAT JSON , '$.a' RETURNING NUMBER NULL ON ERROR TYPE(LAX) )
+undecided	JSON_VALUE(j, '$.a' RETURNING VARCHAR2(20) ERROR ON ERROR)	JSON_VALUE("J" FORMAT JSON , '$.a' RETURNING VARCHAR2(20) ERROR ON ERROR TYPE(LAX) )
+undecided	JSON_VALUE(j, '$.a' NULL ON ERROR)	JSON_VALUE("J" FORMAT JSON , '$.a' RETURNING VARCHAR2(4000) NULL ON ERROR TYPE(LAX) )
+undecided	JSON_QUERY(j, '$.a')	JSON_QUERY("J" FORMAT JSON , '$.a' RETURNING VARCHAR2(4000) WITHOUT ARRAY WRAPPER NULL ON ERROR TYPE(LAX) )
+same	NVL(NULL, a)	NVL(NULL,"A")
+same	COALESCE(NULL, a)	COALESCE(NULL,"A")
+same	COALESCE(a, a)	COALESCE("A","A")
+undecided	DECODE(1, 1, a, c)	"A"
+same	NVL2(1, a, c)	NVL2(1,"A","C")
+same	GREATEST(a)	GREATEST("A")
+same	UPPER(UPPER(b))	UPPER(UPPER("B"))
+same	ABS(ABS(a))	ABS(ABS("A"))
+same	TRUNC(TRUNC(d))	TRUNC(TRUNC("D"))
+same	b || NULL	"B"||NULL
+same	a * 1	"A"*1
+same	a + 0	"A"+0
+undecided	CASE WHEN 1 = 0 THEN a ELSE c END	"C"
+undecided	CASE WHEN 1 = 1 THEN UPPER(b) ELSE LOWER(b) END	UPPER("B")
+same	CASE WHEN a = a THEN a END	CASE "A" WHEN "A" THEN "A" END
+undecided	NULLIF(a, a)	CASE "A" WHEN "A" THEN NULL ELSE "A" END
+same	CAST(a AS NUMERIC)	CAST("A" AS NUMERIC)
+same	CAST(a AS NUMERIC(5,2))	CAST("A" AS NUMERIC(5,2))
+same	CAST(a AS REAL)	CAST("A" AS REAL)
+same	CAST(a AS DOUBLE PRECISION)	CAST("A" AS DOUBLE PRECISION)
+same	CAST(a AS SMALLINT)	CAST("A" AS SMALLINT)
+same	CAST(a AS FLOAT(10))	CAST("A" AS FLOAT(10))
+same	CAST(b AS CHARACTER(5))	CAST("B" AS CHARACTER(5))
+same	CAST(b AS CHARACTER VARYING(5))	CAST("B" AS CHARACTER VARYING(5))
+same	CAST(b AS NATIONAL CHARACTER VARYING(5))	CAST("B" AS NATIONAL CHARACTER VARYING(5))
+same	CAST(b AS NCHAR VARYING(5))	CAST("B" AS NCHAR VARYING(5))
+same	CAST(d AS TIMESTAMP(0))	CAST("D" AS TIMESTAMP(0))
+undecided	CAST(ts AS TIMESTAMP WITH TIME ZONE)	SYS_EXTRACT_UTC(CAST("TS" AS TIMESTAMP WITH TIME ZONE))
+same	CAST(ts AS TIMESTAMP WITH LOCAL TIME ZONE)	CAST("TS" AS TIMESTAMP WITH LOCAL TIME ZONE)
+same	CAST(a AS BOOLEAN)	CAST("A" AS BOOLEAN)
+undecided	FROM_TZ(ts, 'UTC')	SYS_EXTRACT_UTC(FROM_TZ("TS",'UTC'))
+same	SYS_EXTRACT_UTC(tz)	SYS_EXTRACT_UTC("TZ")
+same	TZ_OFFSET('UTC') || b	TZ_OFFSET('UTC')||"B"
+same	TO_CHAR(tz, 'YYYY')	TO_CHAR("TZ",'YYYY')
+same	TRUNC(tz)	TRUNC("TZ")
+same	EXTRACT(HOUR FROM tz)	EXTRACT(HOUR FROM "TZ")
+same	EXTRACT(DAY FROM iv)	EXTRACT(DAY FROM "IV")
+undecided	iv + INTERVAL '1' HOUR	"IV"+INTERVAL'+00 01:00:00' DAY(2) TO SECOND(0)
+undecided	d + 1/24	"D"+.0416666666666666666666666666666666666667
+undecided	ts - d	("TS"-"D")DAY(9) TO SECOND(6)
+undecided	MONTHS_BETWEEN(d, DATE '2020-01-01')	MONTHS_BETWEEN("D",TO_DATE(' 2020-01-01 00:00:00', 'syyyy-mm-dd hh24:mi:ss'))
+undecided	NEXT_DAY(d, 'MONDAY')	NEXT_DAY("D",2)
+undecided	TO_DATE('2020-01-01', 'YYYY-MM-DD') - d	TO_DATE(' 2020-01-01 00:00:00', 'syyyy-mm-dd hh24:mi:ss')-"D"
+undecided	NLS_LOWER(b, 'NLS_SORT=XGerman')	NLS_LOWER("B",'nls_sort=''XGERMAN''')
+undecided	NLSSORT(b, 'NLS_SORT=XGERMAN')	NLSSORT("B",'nls_sort=''XGERMAN''')
+undecided	NLSSORT(b, 'nls_sort=binary')	NLSSORT("B",'nls_sort=''BINARY''')
+undecided	UPPER(b COLLATE BINARY_AI)	NLSSORT(UPPER("B" COLLATE "BINARY_AI"),'nls_sort=''BINARY_AI''')
+undecided	UPPER(co)	NLSSORT(UPPER("CO"),'nls_sort=''BINARY_CI''')
+undecided	SUBSTR(co, 1, 3)	NLSSORT(SUBSTR("CO",1,3),'nls_sort=''BINARY_CI''')
+undecided	LOWER(TRIM(co))	NLSSORT(LOWER(TRIM("CO")),'nls_sort=''BINARY_CI''')
+same	CASE WHEN co = 'x' THEN 1 END	CASE "CO" WHEN 'x' THEN 1 END
+undecided	JSON_VALUE(js, '$.a')	JSON_VALUE("JS" FORMAT OSON , '$.a' RETURNING VARCHAR2(4000) NULL ON ERROR TYPE(LAX) )
+undecided	JSON_VALUE(js, '$.a' RETURNING NUMBER)	JSON_VALUE("JS" FORMAT OSON , '$.a' RETURNING NUMBER NULL ON ERROR TYPE(LAX) )
+undecided	JSON_VALUE(js, '$."a b"' RETURNING VARCHAR2(20))	JSON_VALUE("JS" FORMAT OSON , '$."a b"' RETURNING VARCHAR2(20) NULL ON ERROR TYPE(LAX) )
+undecided	t.js.a.string()	JSON_VALUE("JS" FORMAT OSON , '$.a.string()' RETURNING VARCHAR2(4000) NULL ON ERROR TYPE(LAX) )
+undecided	JSON_EXISTS(js, '$.a')	JSON_EXISTS2("JS" FORMAT OSON , '$.a' FALSE ON ERROR TYPE(LAX) )=1
+undecided	JSON_VALUE(cl, '$.a' RETURNING VARCHAR2(20) NULL ON ERROR)	JSON_VALUE("CL" FORMAT JSON , '$.a' RETURNING VARCHAR2(20) NULL ON ERROR TYPE(LAX) )
+undecided	DBMS_LOB.GETLENGTH(cl)	"SYS"."DBMS_LOB"."GETLENGTH"("CL")
+same	TO_CHAR(SUBSTR(cl, 1, 10))	TO_CHAR(SUBSTR("CL",1,10))
+undecided	XMLCAST(XMLQUERY('/a' PASSING x RETURNING CONTENT) AS VARCHAR2(10))	CAST(EXTRACTVALUE(SYS_MAKEXML(131072,"SYS_NC00021$"),'/a',null,0,0,537397248,1073872896) AS VARCHAR2(10))
+same	dom + 1	"DOM"+1
+same	UPPER(dv)	UPPER("DV")
+same	"select" + "1"	"select"+"1"
+same	"1" * 2	"1"*2
+same	a + 1.50	"A"+1.50
+same	a + 1.5	"A"+1.5
+same	0.5 * a	0.5*"A"
+same	.5 * a	.5*"A"
+same	1000 + a	1000+"A"
+same	1e3 + a	1e3+"A"
+same	1E+3 + a	1E+3+"A"
+undecided	TO_CHAR(a, 'L999', 'NLS_CURRENCY=USD')	TO_CHAR("A",'L999','nls_currency=USD')
+undecided	TO_NUMBER(b, '9G999', 'NLS_NUMERIC_CHARACTERS='',.''')	TO_NUMBER("B",'9G999','nls_numeric_characters='',.''')
+undecided	TO_DATE(b, 'DD-MON-YYYY', 'NLS_DATE_LANGUAGE=American')	TO_DATE("B",'DD-MON-YYYY','nls_date_language=''AMERICAN''')
+same	CASE bo WHEN TRUE THEN a END	CASE "BO" WHEN TRUE THEN "A" END
+undecided	CASE WHEN bo THEN a END	CASE  WHEN "BO"=TRUE THEN "A" END
+undecided	NOT bo	"BO"<>TRUE
+same	bo	"BO"
+same	a IS NULL	"A" IS NULL
+same	a > 5	"A">5
+same	RAWTOHEX(r)	RAWTOHEX("R")
+same	HEXTORAW('AB')	HEXTORAW('AB')
+same	CASE WHEN r = HEXTORAW('AB') THEN 1 END	CASE "R" WHEN HEXTORAW('AB') THEN 1 END
+same	CASE WHEN b = 'it''s' THEN 1 END	CASE "B" WHEN 'it''s' THEN 1 END
+undecided	CASE WHEN b = q'[it's]' THEN 1 END	CASE "B" WHEN 'it''s' THEN 1 END
+same	CASE WHEN a = 1 AND b = 'x' THEN d END	CASE  WHEN ("A"=1 AND "B"='x') THEN "D" END
+same	CASE WHEN a = 1 THEN b WHEN a = 2 THEN 'y' ELSE NULL END	CASE "A" WHEN 1 THEN "B" WHEN 2 THEN 'y' ELSE NULL END
+undecided	CASE WHEN a IN (1) AND c IN (2, 3) THEN 1 END	CASE  WHEN ("A"=1 AND ("C"=2 OR "C"=3)) THEN 1 END
+undecided	CASE WHEN (a, c) IN ((1, 2), (3, 4)) THEN 1 END	CASE  WHEN (("C"=2 AND "A"=1) OR ("C"=4 AND "A"=3)) THEN 1 END
+same	CASE WHEN EXTRACT(YEAR FROM d) = 2020 THEN 1 END	CASE EXTRACT(YEAR FROM "D") WHEN 2020 THEN 1 END
+same	STANDARD_HASH(b, 'SHA256')	STANDARD_HASH("B",'SHA256')
+same	CEIL(a / 5) * 5	CEIL("A"/5)*5
+same	a - c - 1	"A"-"C"-1
+same	a - (c - 1)	"A"-("C"-1)
+same	-(-a)	(-(-"A"))
+same	+a + 1	"A"+1
+undecided	VECTOR_DIMENSION_COUNT(TO_VECTOR('[1,2]')) + a	VECTOR_DIMENSION_COUNT(VECTOR('[1,2]', *, *, * /*+  USEBLOBPCW_QVCGMD */ ))+"A"
+undecided	TRANSLATE(b USING CHAR_CS)	CSCONVERT("B",'CHAR_CS')
+undecided	TRANSLATE(b USING NCHAR_CS)	CSCONVERT("B",'NCHAR_CS')
+same	UPPER(n)	UPPER("N")
+undecided	n || N'x'	"N"||U'x'
+undecided	CASE WHEN n = N'x' THEN 1 END	CASE "N" WHEN U'x' THEN 1 END
+same	ROWIDTOCHAR(ro)	ROWIDTOCHAR("RO")
+undecided	TO_CHAR(b)	"B"
+undecided	TO_CHAR(n)	SYS_OP_C2C("N")
+undecided	TO_NCHAR(n)	"N"
+undecided	TO_NCHAR(b)	SYS_OP_C2C("B")
+undecided	TO_NUMBER(a)	TO_NUMBER(TO_CHAR("A"))
+undecided	CHARTOROWID(ro)	CHARTOROWID(ROWIDTOCHAR("RO"))
+undecided	HEXTORAW(r)	HEXTORAW(RAWTOHEX("R"))
+undecided	a||''	TO_CHAR("A")||''
+undecided	TRANSLATE(n USING NCHAR_CS)	CSCONVERT("N",'NCHAR_CS')
+undecided	CONCAT(b,'')	"B"||''
+undecided	TO_CHAR(b)||'x'	"B"||'x'
+undecided	NVL(TO_CHAR(b),'z')	NVL("B",'z')
+same	NVL(b,b)	NVL("B","B")
+same	LEAST(a)	LEAST("A")

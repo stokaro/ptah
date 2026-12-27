@@ -34,7 +34,9 @@ import (
 	"ptah.run/internal/mssqlroutineprep"
 	"ptah.run/internal/mysqlcomparison"
 	mysqlrules "ptah.run/internal/mysqlroutine"
+	"ptah.run/internal/oraclecomparison"
 	"ptah.run/internal/oracledata"
+	"ptah.run/internal/oraclelowering"
 	"ptah.run/internal/oraclephysical"
 	"ptah.run/internal/oracleroutine"
 	"ptah.run/internal/pgdefaultprivilegeprovider"
@@ -127,6 +129,7 @@ func New(additional ...engine.Provider) (*engine.Runtime, error) {
 			// read reports for a declared column.
 			provider.Targets[0].Data = oracledata.Services()
 			provider.Targets[0].ReadBack = oracledata.ReadBack{}
+			provider.Targets[0].Lowering = oraclelowering.Service{}
 		}
 		if name == platform.SQLite {
 			registerSQLiteServices(&provider)
@@ -280,6 +283,8 @@ func comparisonRules(name string) schemacomparison.Rules {
 		rules = clickhousecomparison.Rules()
 	case platform.YugabyteDB:
 		rules = yugabytecomparison.Rules()
+	case platform.Oracle:
+		rules = oraclecomparison.Rules()
 	}
 	rules.Routines = routineDefaults(name)
 	return rules

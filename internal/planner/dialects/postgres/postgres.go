@@ -708,8 +708,7 @@ func (p *Planner) addSelfReferencingForeignKeys(
 		if parsed != nil {
 			fkRef := astForeignKeyReference(parsed)
 			qualifyForeignKeyRef(declaredTables, table, fkRef, scope)
-			fkRef.OnDelete = selfRefFK.OnDelete
-			fkRef.OnUpdate = selfRefFK.OnUpdate
+			modelast.WithSelfReferenceClauses(fkRef, selfRefFK)
 			result = append(result, p.createForeignKeyAlterStatement(table.QualifiedName(), selfReferencingForeignKeyName(table.Name, selfRefFK), []string{selfRefFK.FieldName}, fkRef))
 		}
 	}

@@ -251,6 +251,34 @@ func StoredName(dialect, name string) string {
 	return foldCase(written.fold, name)
 }
 
+// ModelIdent returns the spelling a statement of dialect needs to name the
+// object name stands for, where name is a name as a schema model holds it. A
+// name [CatalogName] left quoted stays quoted, so it names that object rather
+// than its bare namesake, and every other name is spelled by [Ident]. A quoted
+// name a bare spelling reaches, such as `"ORDERS"` on Oracle, is written bare.
+//
+// A quoted name may arrive quoted twice, `"""orders"""`, when a qualified name
+// was built with [tableref.Canonical], which quotes a part holding a quote so
+// that it parses back. No dialect with a fold takes a double quote inside a
+// name, so a name that is still quoted once its quotes are gone is that
+// spelling, and it is read as `"orders"`.
+//
+// On a dialect that states no fold it is Ident.
+func ModelIdent(dialect, name string) string {
+	written := spellingOf(dialect)
+	if written.fold == "" {
+		return written.ident(name)
+	}
+	bare := UnquoteDoubleQuoted(name)
+	for bare != name && UnquoteDoubleQuoted(bare) != bare {
+		name, bare = bare, UnquoteDoubleQuoted(bare)
+	}
+	if bare != name && CatalogName(dialect, bare) != bare {
+		return written.quote(bare)
+	}
+	return written.ident(bare)
+}
+
 // UnquotedName returns the name a schema model gives the object a statement
 // of dialect names with name written without quotes, so that [Ident] writes it
 // back as that object. A name Ident writes bare is kept as written: Ident

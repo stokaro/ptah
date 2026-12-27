@@ -125,6 +125,20 @@ func TestPlanner_FieldLevelForeignKeyActions(t *testing.T) {
 			mustEmit: "ALTER TABLE categories ADD CONSTRAINT fk_categories_parent FOREIGN KEY (parent_id) REFERENCES categories(id) ON DELETE SET NULL;",
 		},
 		{
+			name: "self-referencing FK carries its deferral and MATCH type",
+			desired: &schemamodel.Database{
+				Tables: []schemamodel.Table{
+					{StructName: "Category", Name: "categories"},
+				},
+				Fields: []schemamodel.Field{
+					{StructName: "Category", Name: "id", Type: "SERIAL", Primary: true},
+					{StructName: "Category", Name: "parent_id", Type: "INTEGER", Nullable: true, Foreign: "categories(id)",
+						ForeignKeyName: "fk_categories_parent", ForeignKeyMatch: "FULL", Deferrable: true, Initially: "deferred"},
+				},
+			},
+			mustEmit: "ALTER TABLE categories ADD CONSTRAINT fk_categories_parent FOREIGN KEY (parent_id) REFERENCES categories(id) MATCH FULL DEFERRABLE INITIALLY DEFERRED;",
+		},
+		{
 			name: "ALTER TABLE ADD COLUMN with FK carries ON DELETE RESTRICT",
 			diff: &difftypes.SchemaDiff{
 				TablesModified: []difftypes.TableDiff{

@@ -6,8 +6,10 @@ import (
 	"fmt"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/synonym"
+	"ptah.run/internal/sqlident"
 )
 
 // synonymQuery reads the synonyms the schema owns. A public synonym belongs to
@@ -44,8 +46,12 @@ func (r *Reader) readSynonyms(ctx context.Context, db *catalog.Database) error {
 		if err := rows.Scan(&name, &owner, &object, &link); err != nil {
 			return err
 		}
-		observed := synonym.ObservedSynonym{Synonym: synonym.Synonym{Name: name,
-			Target: synonym.DeclaredTarget([4]string{"", "", r.local(owner.String), object.String})}}
+		// The names are spelled as the names that address them, as the catalog
+		// names of every other object are before a comparison: "aL" and AL are
+		// two synonyms, and so are the objects of those names.
+		spell := func(stored string) string { return sqlident.CatalogName(platform.Oracle, stored) }
+		observed := synonym.ObservedSynonym{Synonym: synonym.Synonym{Name: spell(name), Target: synonym.DeclaredTargetFor(
+			platform.Oracle, [4]string{"", "", spell(r.local(owner.String)), spell(object.String)})}}
 		if link.Valid && link.String != "" {
 			unrepresentable = append(unrepresentable, schemaext.SubjectCoverage{Kind: synonym.Kind, Subject: observed.Ref(),
 				Knowledge: schemaext.Knowledge{State: schemaext.Unrepresentable,

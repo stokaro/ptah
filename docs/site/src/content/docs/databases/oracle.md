@@ -47,6 +47,21 @@ foreign key for a list of columns and a reference (`ORA-02275`), so a plan that
 replaces a key over the same columns drops the old key first, and the table has
 no key between the two statements.
 
+Oracle keeps tables, views, materialized views, sequences, functions and
+procedures in one namespace per schema and answers `ORA-00955` to a second
+object of a name. A file that gives two of them one name is refused before
+anything runs. So is a plan that turns a table into a view of its name, or a
+view into a table, since the plan creates the new object before it drops the
+old one: make the change in two migrations, the first of which drops the old
+object. A plan may replace a function or a procedure by a table or a view of
+its name, because it drops a routine first.
+
+Oracle has no `ON UPDATE` clause, and it takes only `CASCADE` and `SET NULL`
+after `ON DELETE`. A foreign key that declares another action, such as
+`ON UPDATE CASCADE` or `ON DELETE SET DEFAULT`, is refused before anything
+runs, and the error names the clause. `NO ACTION` and `RESTRICT` are what a key
+without a clause does, so Ptah accepts both and writes no clause for them.
+
 Oracle holds a constraint name once per schema, so two `CHECK` constraints of
 one name are refused before anything runs (`ORA-02264`). `ck` and `"CK"` are
 one name.
@@ -112,7 +127,7 @@ differ only in case are two objects. A table created as `"orders"` is stored
 as `orders`, which is not what any bare name folds to, so Ptah keeps it apart
 from `ORDERS` and writes it quoted wherever a statement names it. The rule
 covers tables, columns, indexes, constraints, views, materialized views,
-sequences, functions and procedures. A procedure created as `"MixedCase"` is
+sequences, synonyms, functions and procedures. A procedure created as `"MixedCase"` is
 inspected as `procedure "\"MixedCase\""`, and a plan replaces it with `CREATE
 OR REPLACE PROCEDURE "MixedCase"` and drops it with `DROP PROCEDURE
 "MixedCase"`. Triggers follow the rule too: a trigger created as `"t1"` is
@@ -188,6 +203,10 @@ stops there and every value stays. A change of type needs an empty column too
 stops the same way with a row in place. `BLOB` declared `RAW(50)` answers `ORA-22859`. `RAW`
 is compared by its bytes, and a lower length runs if the row fits. See
 [how a column change is rated](../../direct/plan-and-approve/#how-a-column-change-is-rated).
+
+A change between `VARCHAR2` and `NVARCHAR2`, which holds the national character
+set, or between `TIMESTAMP` and `TIMESTAMP WITH LOCAL TIME ZONE`, which holds an
+instant, is a change of type too.
 
 The column read uses `CHAR_USED` to keep `VARCHAR2(100)` and `VARCHAR2(100 CHAR)`
 distinct. A change between byte and character length semantics is reported even
@@ -312,7 +331,8 @@ an Oracle database without a `dialect` attribute, since the document is
 written for Oracle.
 
 A plan creates the domains, then the object types, each by name, with a type
-another one names first, before the tables, and drops them after the tables.
+another one names first, before the tables, and drops them after the tables,
+each before the types it names.
 A declared comment is written as a SQL comment line before the creation:
 Oracle stores no comment on a domain or an object type.
 
@@ -361,11 +381,15 @@ domain's default, and with a copy of each domain constraint on the table. Ptah
 reads `DOMAIN_NAME` from `ALL_TAB_COLS` and `ALL_CONSTRAINTS` and leaves those
 facts to the domain, so a table whose columns a domain types plans nothing once
 it is applied, and `schema inspect` writes the column with the domain as its
-type. A `NOT NULL` the column states itself stays: Oracle keeps it as a
+type.
+
+A `NOT NULL` the column states itself stays: Oracle keeps it as a
 constraint of the column. A default the column states itself cannot be told
 apart from the domain's, since Oracle refuses a different one (`ORA-11501`),
-so it reads as the domain's. A column typed by a domain of another schema, or
-by one the read cannot describe, keeps its base type.
+so it reads as the domain's. A declaration that states the domain's default on
+the column again plans nothing, and a plan writes such a column without it. A
+column typed by a domain of another schema, or by one the read cannot describe,
+keeps its base type.
 
 `ptah db drop-all` drops the account's domains after its tables and object
 types. A domain made by `CREATE FLEXIBLE DOMAIN` names the domains it chooses
@@ -377,9 +401,23 @@ column still using it.
 The cleanup plan `ptah db drop-all` reports is the cleanup's own list: every
 table, view, materialized view, sequence, synonym, trigger, type and domain
 the account owns, Ptah's revision tables included, each with the statement the
-cleanup runs, in the order it runs them. A materialized view keeps its rows
-in a table of its own name, and that table goes with the view rather than as
-a drop of its own.
+cleanup runs, in the order it runs them.
+
+Oracle keeps some objects in tables of their own and lists them beside yours:
+the table a materialized view holds its rows in, a materialized view log
+(`MLOG$_<table>`), the storage of a nested table column, the overflow segment
+and the mapping table of an index-organized table, and the tables behind a
+domain index or a vector index. Such a table comes and goes with its object. So
+no plan, inspection or cleanup holds it, and a grant on it is left as it is. A
+read lists it in the note on tables it does not describe.
+
+A schema that declares such a table, such as `CREATE TABLE MLOG$_ORDERS`, plans
+nothing for it where the database holds the table, and a warning says that the
+statement can go. Where the database does not hold it, the plan is refused before
+the first statement: create the object that has the table, for example with
+`CREATE MATERIALIZED VIEW LOG ON orders`, and remove the statement. A
+table a materialized view was made of with `ON PREBUILT TABLE` is yours: Oracle
+keeps it when the view is dropped, and `db drop-all` drops it after the view.
 
 ## Column collations
 
@@ -582,6 +620,12 @@ is `APP`. A synonym through a database link is left as it is: a declaration has
 no place for the link, so it is neither dropped nor declared again. Public
 synonyms belong to `PUBLIC` and are not read.
 
+The name and the target of a synonym follow the naming rule of tables. `CREATE
+SYNONYM "aL" FOR "mixedCase"` declares the alias stored as `aL` for the object
+stored as `mixedCase`, and `aL` without quotes is the alias `AL`. In HCL and in
+a Go annotation the quotes are part of the value: `synonym "\"aL\""` with
+`target = "\"mixedCase\""`.
+
 A SQL schema file declares a synonym with `CREATE [OR REPLACE] SYNONYM name FOR
 target`, the statement `schema inspect --format sql` writes, so an inspected
 file applies to another account and plans nothing on the one it came from. Like
@@ -615,6 +659,74 @@ target scope the annotation cannot preserve.
 Oracle checks a view's query when it creates the view, so Ptah creates each
 view after the views it reads and refuses views that read one another. The
 [MySQL page](../mysql/#views-that-read-other-views) says what counts as a read.
+
+## Virtual columns
+
+Oracle stores a rewrite of a virtual column's expression: `price * qty` as
+`"PRICE"*"QTY"`, and `CASE WHEN n BETWEEN 1 AND 9 THEN 1 END` with two
+comparisons in place of `BETWEEN`. Two texts that differ only in spaces,
+comments, the spelling of names and parentheses that group nothing are one
+expression. For any other pair only the server can say whether the declared
+expression is the one it holds.
+
+`ptah schema compare` asks a dev database, given with `--dev-url` or as `dev` in
+the project file: it creates a table there with the declared columns, reads the
+stored expressions and drops the table. Without a dev database the report names
+the columns it could not compare, and `--exit-code` exits 1:
+
+```text
+No differences planned, but 1 expression could not be compared:
+  generated column items.total
+```
+
+`schema apply`, `schema plan`, `schema diff`, `schema drift` and
+`migrations generate` do not ask. They plan nothing for such a column, and a
+warning on standard error names it. An expression declared as `ptah schema
+inspect` prints it needs no dev database.
+
+## Indexes
+
+Ptah compares an index of one name by its uniqueness and by its keys, their
+order and their direction. Oracle changes none of these in place, so a changed
+index is a `DROP INDEX` and a `CREATE INDEX`. The two statements commit apart,
+and the table has no such index until the second one ends.
+
+A key can be an expression without parentheses, such as `UPPER(name) DESC`.
+Oracle stores a rewrite of it, as it does for a [virtual column](#virtual-columns).
+Ptah plans a new index where the two texts prove another expression: another
+column, function, operator or value. Where they prove nothing, as for
+`CASE WHEN status IN (1, 2) THEN id END`, it plans nothing and names the index as
+one with an expression it could not compare. Such an index does not make
+`schema compare --exit-code` exit 1. To settle it, declare the expression as
+`ptah schema inspect` prints it.
+
+Oracle lists some keys by another name than the statement gave them. On 23 an
+index over the expression of a virtual column is listed by that column, so
+`ptah schema inspect` prints the column. Ptah reads both spellings as one key.
+
+## Column names of a view
+
+Oracle keeps the query of `CREATE VIEW v (x, y) AS SELECT id, b FROM t` and not
+the list of names, which only the columns of the view show. Ptah reads the
+names from there and writes them into the query, as
+`SELECT id AS X, b AS Y FROM t`. A view whose names cannot be written into its
+query is named as one with a property the read does not describe; see
+[Properties the read names and does not describe](#properties-the-read-names-and-does-not-describe).
+
+Oracle creates no view with an expression that has no name, or with two columns
+of one name. A plan that creates or replaces such a view is refused before its
+first statement: state the column list, or give each expression an alias. In a
+materialized view Oracle names such an expression itself, and Ptah leaves that
+name out of the query.
+
+## Views with a check option
+
+`WITH CHECK OPTION` at the end of a view's query, or `with_check: true` in YAML,
+makes Oracle refuse a row written through the view that the view does not show.
+Oracle keeps the clause in the text of the view, and Ptah reads it back as the
+view's check option, so a second plan is empty. A name given to the option,
+`WITH CHECK OPTION CONSTRAINT name`, is not in that text: Ptah reads it from
+`ALL_CONSTRAINTS` and keeps it. `WITH READ ONLY` is kept as part of the query.
 
 ## Unique keys
 
@@ -768,8 +880,8 @@ two procedures, of one name with different parameters is refused before any
 statement is planned. Ptah writes `CREATE OR REPLACE`, and on Oracle 23.26 the
 second statement replaces the first without an error: one routine is left,
 holding the second body, and a call with the first one's arguments fails with
-`PLS-00306`. A function and a procedure of one name are left to the server,
-which refuses the second with `ORA-00955` and keeps the first.
+`PLS-00306`. A function and a procedure of one name are refused too, because
+Oracle keeps both in one namespace and answers `ORA-00955` to the second.
 
 A body change to a function or procedure uses `CREATE OR REPLACE` without a
 preceding `DROP`. Both migration directions keep the routine's object grants,
@@ -850,7 +962,8 @@ with their mates, and any other delimiter closes with itself.
 
 An anonymous block, a statement that starts with `BEGIN`, or with `DECLARE`
 and a declaration section, is one statement that ends at the semicolon after
-its outermost `END`. It is sent whole, so a migration may hold one. A block
+its outermost `END`. Labels such as `<<main>>` may stand before it. It is sent
+whole, so a migration may hold one. A block
 that would end the transaction the migrator holds is refused, as a `COMMIT`
 statement is. Ptah reads a block in a transactional file this way:
 
@@ -1338,6 +1451,35 @@ otherwise take the global temporary table for that table. A grant on the table
 is kept as reading context: a declared grant it holds is not planned again, and
 the plan does not revoke it because the declaration leaves it out.
 
+## Properties the read names and does not describe
+
+Some properties of an object have no place in the schema model. The read
+describes the object without them and names each one, as it names a trigger it
+cannot hold. No comparison sees such a property, and SQL written from the read
+creates the object without it.
+
+| Object | Property |
+| --- | --- |
+| Table | `PARTITION BY`, `ORGANIZATION INDEX`, `ORGANIZATION EXTERNAL`, `CLUSTER` |
+| Column | `INVISIBLE` (the column itself is left out), `DEFAULT ON NULL` |
+| Index | a type other than a B-tree, such as `BITMAP`, `REVERSE` or a domain index, and partitions |
+| Sequence | `ORDER`, `SESSION`, `SCALE`, `KEEP` |
+| View | the column names, where they cannot be written into its query |
+| Materialized view | `BUILD`, `REFRESH`, `ENABLE QUERY REWRITE`, `FOR UPDATE`, `ON PREBUILT TABLE` |
+| Function or procedure | a default value of a parameter, `NOCOPY`, and each header clause but `AUTHID` and `DETERMINISTIC` |
+
+`schema compare` lists them on standard output, and every other command that
+reads the database prints one warning:
+
+```text
+warning: sequence option "AUDIT_SEQ" in the database is left out: Ptah does not model ORDER, so no comparison sees it, and SQL written from this read creates the sequence without it
+```
+
+A changed query of a materialized view is a `DROP MATERIALIZED VIEW` and a
+`CREATE MATERIALIZED VIEW`, and a changed body of a routine is a
+`CREATE OR REPLACE`. Both write the object without the property, so apply such a
+change by hand where the property matters.
+
 ## Physical attributes
 
 A SQL schema file may write `PCTFREE` and `INITRANS` after the column list of
@@ -1371,8 +1513,14 @@ ALTER INDEX orders_note REBUILD ONLINE PCTFREE 15 INITRANS 5;
 ```
 
 Both statements keep the table readable and writable while they run, and need
-free space for a second copy of the object. The rollback rewrites the object
-with the values it held. A file that leaves a value out declares the default,
+free space for a second copy of the object. Oracle offers them in Enterprise
+Edition and in the Free and Express editions, and not in Standard Edition 2,
+where they answer `ORA-00439`. Ptah reads the option from `V$OPTION` when it
+connects. Where `Online Index Build` is `FALSE`, a plan with such a change is
+refused before its first statement runs. The offline forms stop writes and leave
+the indexes of a moved table unusable, so change such an object by hand, or
+declare the values it holds. The rollback rewrites the object with the values it
+held. A file that leaves a value out declares the default,
 so removing `PCTFREE 20` from the file plans a move to `PCTFREE 10`.
 
 A Go, YAML or HCL source has no syntax for the attributes, and says nothing

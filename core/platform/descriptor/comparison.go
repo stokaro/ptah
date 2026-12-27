@@ -505,6 +505,12 @@ type ObjectNamespace struct {
 	// Routines reports that functions and procedures are in the namespace,
 	// as two kinds: a procedure cannot take the name a function holds.
 	Routines bool `json:"routines,omitempty"`
+	// RoutinesDroppedFirst reports that a plan drops a routine before it
+	// creates a table, a view, a materialized view or another routine, so one
+	// of those may take the name of a routine the same plan drops. Where it
+	// is false, a plan drops an object after it creates one of another kind,
+	// whatever the kinds are.
+	RoutinesDroppedFirst bool `json:"routines_dropped_first,omitempty"`
 	// Sequences reports that sequences are in the namespace.
 	Sequences bool `json:"sequences,omitempty"`
 	// Constraints reports that the named constraints of a table are in the

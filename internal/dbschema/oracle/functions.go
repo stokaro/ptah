@@ -89,28 +89,31 @@ ORDER BY s.name, s.type, s.line`
 // What the catalog does NOT carry is a parameter's DEFAULT: ALL_ARGUMENTS
 // reports DEFAULTED = 'Y' and never the value. A routine created with one
 // therefore reads back without it and would be replanned on every run, which is
-// why the renderer refuses that shape up front instead.
-func (r *Reader) readFunctions(ctx context.Context) ([]catalog.Function, error) {
+// why the renderer refuses that shape up front instead. The model has no place
+// for a clause such as PIPELINED or RESULT_CACHE either. A routine the database
+// holds with one of them is described without it, and unmodeled records the
+// clause, because a routine written from the description behaves another way or
+// does not compile.
+func (r *Reader) readFunctions(ctx context.Context) (functions []catalog.Function, unmodeled []catalog.UnmodeledObject, err error) {
 	parameters, returns, err := r.readRoutineArguments(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read routine arguments: %w", err)
+		return nil, nil, fmt.Errorf("read routine arguments: %w", err)
 	}
 	sources, err := r.readRoutineSources(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read routine sources: %w", err)
+		return nil, nil, fmt.Errorf("read routine sources: %w", err)
 	}
 
 	rows, err := r.db.QueryContext(ctx, routineQuery, r.schema)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 
-	var functions []catalog.Function
 	for rows.Next() {
 		var name, objectType, authID, deterministic string
 		if err := rows.Scan(&name, &objectType, &authID, &deterministic); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		key := routineKey{name: name, objectType: objectType}
 		functions = append(functions, catalog.Function{
@@ -130,11 +133,16 @@ func (r *Reader) readFunctions(ctx context.Context) ([]catalog.Function, error) 
 			Volatility: oracleroutine.VolatilityFromCatalog(deterministic),
 			Body:       oracleroutine.Body(sources[key]),
 		})
+		kind := strings.ToLower(objectType)
+		for _, clause := range oracleroutine.UnmodeledClauses(sources[key]) {
+			unmodeled = append(unmodeled, catalog.UnmodeledObject{Kind: kind + " clause", Name: name, PropertyOf: "function", Reason: "Ptah does not model " + clause +
+				", so no comparison sees it, and SQL written from this read creates the " + kind + " without it"})
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return functions, nil
+	return functions, unmodeled, nil
 }
 
 // routineKey identifies a routine by the pair ALL_SOURCE is keyed on. A

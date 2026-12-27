@@ -47,3 +47,25 @@ func TestReport_NilInputs(t *testing.T) {
 	unreadtables.Report(&out, nil)
 	c.Assert(out.String(), qt.Equals, "")
 }
+
+func TestReportDeclared(t *testing.T) {
+	const after = "; the server keeps such a table for another object, such as the log of a materialized view, " +
+		"and creates and drops it with that object, so remove its CREATE TABLE and its indexes from the schema\n"
+	for _, test := range []struct {
+		name   string
+		tables []string
+		want   string
+	}{
+		{"none", nil, ""},
+		{"one", []string{"APP.MLOG$_T"}, "warning: declared table left out: APP.MLOG$_T" + after},
+		{"two", []string{"APP.MLOG$_T", "APP.Z_TAGS"}, "warning: declared table left out: APP.MLOG$_T, APP.Z_TAGS" + after},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var out strings.Builder
+			unreadtables.ReportDeclared(&out, test.tables)
+			unreadtables.ReportDeclared(nil, test.tables)
+			c.Assert(out.String(), qt.Equals, test.want)
+		})
+	}
+}
