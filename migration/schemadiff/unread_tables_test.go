@@ -86,6 +86,47 @@ func TestCompareUnreadTables_FailurePath(t *testing.T) {
 	}
 }
 
+// A declared table the server keeps for another object leaves the comparison
+// with all that belongs to it, and the diff names it. No statement creates such
+// a table, and a file an earlier read wrote declares it as one of the schema's.
+func TestCompareUnreadTables_LeavesAKeptTableOut(t *testing.T) {
+	c := qt.New(t)
+	current := unreadCurrent()
+	current.UnreadTables[0].Kept = true
+	desired := srcDesired()
+	desired.Tables = append(desired.Tables, schemamodel.Table{Name: "rep", Schema: "app", StructName: "Rep", Comment: "a log"})
+	desired.Fields = append(desired.Fields, schemamodel.Field{Name: "id", StructName: "Rep", Type: "integer", Unique: true})
+	desired.Indexes = []schemamodel.Index{
+		{Name: "rep_a", StructName: "Rep", Fields: []string{"id"}},
+		{Name: "rep_b", TableName: "app.rep", Fields: []string{"id"}},
+	}
+	desired.Constraints = []schemamodel.Constraint{{Name: "rep_check", Type: "CHECK", Table: "app.rep", CheckExpression: "id > 0"}}
+	desired.Grants = []schemamodel.Grant{{Role: "reader", Privileges: []string{"SELECT"}, OnTable: "app.rep"}}
+
+	diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", must.Must(builtin.New()))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.KeptTablesDeclared, qt.DeepEquals, []string{"app.rep"})
+	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("%+v", diff))
+	c.Assert(desired.Tables, qt.HasLen, 2)
+	c.Assert(desired.Indexes, qt.HasLen, 2)
+}
+
+// A foreign key into a kept table needs the table, so it is refused as one into
+// any other unread table is.
+func TestCompareUnreadTables_RefusesAForeignKeyIntoAKeptTable(t *testing.T) {
+	c := qt.New(t)
+	current := unreadCurrent()
+	current.UnreadTables[0].Kept = true
+	desired := srcDesired()
+	desired.Fields = append(desired.Fields, schemamodel.Field{Name: "rep_id", StructName: "Src", Type: "integer", Foreign: "app.rep(id)"})
+
+	_, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "postgres", must.Must(builtin.New()))
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, `table app\.rep: `+unreadReason)
+}
+
 // An unread table is a fact about the read and stays out of every document:
 // a JSON copy of the read does not carry it.
 func TestCompareUnreadTables_NotSerialized(t *testing.T) {

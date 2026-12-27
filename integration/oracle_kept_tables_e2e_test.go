@@ -50,8 +50,9 @@ func TestDropAllOracleKeptTablesE2E(t *testing.T) {
 
 // TestSchemaApplyOracleKeptTablesE2E reads an account that holds tables Oracle
 // keeps for another object. A plan for a file that declares the tables the
-// user made names none of the others, and one for a file that declares a kept
-// table is refused before its first statement.
+// user made names none of the others. A file that declares a kept table too, as
+// one an older read wrote does, plans the same with a warning, and on a database
+// that does not hold the table it is refused before its first statement.
 func TestSchemaApplyOracleKeptTablesE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE MATERIALIZED VIEW")
@@ -72,10 +73,18 @@ func TestSchemaApplyOracleKeptTablesE2E(t *testing.T) {
 	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))
 	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "CREATE TABLE MLOG$")
 
-	refused := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--auto-approve", "--schema-file",
-		writeDeclaredSchema(c, docs+"CREATE TABLE MLOG$_DOCS (id NUMBER(10));\n"))
+	older := writeDeclaredSchema(c, docs+"CREATE TABLE MLOG$_DOCS (id NUMBER(10), XID$$ NUMBER);\nCOMMENT ON TABLE MLOG$_DOCS IS 'snapshot log';\n"+
+		"CREATE INDEX I_MLOG$_DOCS ON MLOG$_DOCS (XID$$);\n")
+	leftOut := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--auto-approve", "--schema-file", older)
+	c.Assert(leftOut.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", leftOut.Stdout, leftOut.Stderr))
+	c.Assert(leftOut.Stdout, qt.Contains, "Schema is synced, no changes to be made.")
+	c.Assert(leftOut.Stderr, qt.Contains, "MLOG$_DOCS; the server keeps such a table for another object")
+
+	empty := newOracleRoutineAccountWithPrivileges(c, "CREATE MATERIALIZED VIEW")
+	refused := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", empty.url, "--auto-approve", "--schema-file", older)
 	c.Assert(refused.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s", refused.Stdout))
-	c.Assert(refused.Stderr, qt.Contains, "a table Oracle keeps for another object")
+	c.Assert(refused.Stderr, qt.Contains, "create the log with CREATE MATERIALIZED VIEW LOG ON DOCS")
+	c.Assert(oracleTexts(c, empty.owner, "SELECT table_name FROM user_tables WHERE table_name IN ('DOCS', 'MLOG$_DOCS')"), qt.HasLen, 0)
 }
 
 // TestSchemaApplyOracleVectorIndexTablesE2E reads an account whose vector

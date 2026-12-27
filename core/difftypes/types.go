@@ -1505,6 +1505,14 @@ type SchemaDiff struct {
 	// UnmanagedOwnerPrivileges it is not on the wire.
 	InvalidIndexesReplaced []IndexRef `json:"-"`
 
+	// KeptTablesDeclared names, in order, the declared tables the comparison
+	// left out because the server keeps each for another object
+	// ([catalog.UnreadTable.Kept]). No statement creates such a table, and a
+	// file an earlier read wrote may still declare one. It is a diagnostic, so
+	// [SchemaDiff.HasChanges] does not count it. Like UnmanagedOwnerPrivileges
+	// it is not on the wire.
+	KeptTablesDeclared []string `json:"-"`
+
 	// UnmanagedDenies is every SQL Server DENY the database holds on what the
 	// target schema describes and does not declare, where the comparison
 	// leaves it in place: only a target that holds every grant takes one away

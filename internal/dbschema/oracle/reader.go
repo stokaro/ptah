@@ -169,8 +169,8 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// table of the user's.
 	schema = revisiontable.WithoutTables(schema, revisiontable.IsNative)
 	schema = revisiontable.WithoutTables(schema, isLockTable)
-	schema = withoutTables(schema, r.schema, undescribed.kept, keptTableReason)
-	schema = withoutTables(schema, r.schema, undescribed.temporary, globalTemporaryReason)
+	schema = withoutTables(schema, r.schema, undescribed.kept, catalog.UnreadTable{Reason: keptTableReason, Kept: true})
+	schema = withoutTables(schema, r.schema, undescribed.temporary, catalog.UnreadTable{Reason: globalTemporaryReason})
 	if err := r.readPhysicalAttributes(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: read physical attributes: %w", err)
 	}
@@ -395,15 +395,16 @@ const keptTableReason = "a table Oracle keeps for another object, such as a mate
 	"or an index; no statement of its own creates it, so a schema does not declare it"
 
 // withoutTables records the tables named names as tables the read found and
-// does not describe, for reason, and leaves them out of schema with their
-// indexes and constraints. A plan then leaves each alone, and a declaration at
-// its name is refused with the reason, before a statement runs.
+// does not describe, each as record with its identity, and leaves them out of
+// schema with their indexes and constraints. A plan then leaves each alone. A
+// declaration at its name is refused with the reason before a statement runs,
+// or left out with a warning where the table is kept.
 //
 // Each identity is bound to account, the schema the read describes, as the
 // connection binds a name that names no schema. A comparison checks an unread
 // table against that binding, so an identity without the account matches no
 // declaration and is refused as invalid.
-func withoutTables(schema *catalog.Database, account string, names []string, reason string) *catalog.Database {
+func withoutTables(schema *catalog.Database, account string, names []string, record catalog.UnreadTable) *catalog.Database {
 	if len(names) == 0 {
 		return schema
 	}
@@ -411,7 +412,8 @@ func withoutTables(schema *catalog.Database, account string, names []string, rea
 	semantics.DefaultSchema = account
 	builder := objectidentity.NewBuilder(semantics)
 	for _, name := range names {
-		schema.UnreadTables = append(schema.UnreadTables, catalog.UnreadTable{Identity: builder.TablePartsVerbatim("", name), Reason: reason})
+		record.Identity = builder.TablePartsVerbatim("", name)
+		schema.UnreadTables = append(schema.UnreadTables, record)
 	}
 	return revisiontable.WithoutTables(schema, func(table string) bool {
 		return slices.Contains(names, table)

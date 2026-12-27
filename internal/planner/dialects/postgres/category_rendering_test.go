@@ -51,6 +51,7 @@ var supplementalDiffCategories = map[string]string{
 	"UnmanagedOwnerPrivileges":        "a diagnostic of the comparison: owner privileges the desired state does not manage, for which Ptah plans nothing by design, so no statement renders from it (stokaro/ptah#5765)",
 	"UnmanagedRoleMemberships":        "a diagnostic of the comparison: memberships whose member states no member_of, for which Ptah plans nothing by design, so no statement renders from it",
 	"InvalidIndexesReplaced":          "a diagnostic of the comparison: the replaced indexes whose live copy is invalid, a subset of IndexesAdded and IndexesRemoved, which render the statements",
+	"KeptTablesDeclared":              "a diagnostic of the comparison: declared tables the server keeps for another object, which the comparison left out",
 	"UnmanagedDenies":                 "a diagnostic of the comparison: SQL Server DENY rows the plan keeps, for which Ptah plans nothing by design, so no statement renders from it",
 	"UnmanagedFeatures":               "a diagnostic of the comparison: owned objects of a kind the schema declares none of, which it does not manage, so no statement renders from it",
 	"UnvalidatedTarget":               "a diagnostic of the comparison: the target whose engine offers no schema validation service, which a report names beside its result; the built-in PostgreSQL target always offers one, so no statement renders from it",

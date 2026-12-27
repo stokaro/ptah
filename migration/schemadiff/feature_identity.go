@@ -14,6 +14,8 @@ type comparisonIdentity struct {
 	desired   *schemamodel.Database
 	current   *catalog.Database
 	semantics identifier.Semantics
+	// keptTables is [difftypes.SchemaDiff.KeptTablesDeclared].
+	keptTables []string
 }
 
 // Readers and source codecs can capture facet claims and table-owned feature
@@ -45,12 +47,16 @@ func comparisonTableIdentities(desired *schemamodel.Database, current *catalog.D
 	if err := refuseReservedNames(&declared, &observed, opts.Dialect, semantics); err != nil {
 		return comparisonIdentity{}, err
 	}
-	if err := refuseUnreadTables(&declared, &observed, opts.Dialect, semantics); err != nil {
+	compared, keptTables, err := withoutKeptTables(&declared, &observed, semantics)
+	if err != nil {
 		return comparisonIdentity{}, err
 	}
-	if err := refuseCaseOnlyNamesakes(&declared, &observed, opts.Dialect, semantics); err != nil {
+	if err := refuseUnreadTables(compared, &observed, opts.Dialect, semantics); err != nil {
+		return comparisonIdentity{}, err
+	}
+	if err := refuseCaseOnlyNamesakes(compared, &observed, opts.Dialect, semantics); err != nil {
 		return comparisonIdentity{}, err
 	}
 	observed = catalogspelling.Spell(observed, opts.Dialect)
-	return comparisonIdentity{desired: &declared, current: &observed, semantics: semantics}, nil
+	return comparisonIdentity{desired: compared, current: &observed, semantics: semantics, keptTables: keptTables}, nil
 }

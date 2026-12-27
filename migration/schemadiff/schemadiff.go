@@ -175,6 +175,7 @@ func compareReportingUndecidedAdditions(
 	}
 	desired, database = identity.desired, identity.current
 	identifierSemantics := identity.semantics
+	diff.KeptTablesDeclared = identity.keptTables
 	if opts.IdentifierSemantics != nil {
 		stored := identifierSemantics.Clone()
 		diff.IdentifierSemantics = &stored

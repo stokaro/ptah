@@ -64,6 +64,7 @@ import (
 	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
+	"ptah.run/internal/unreadtables"
 	"ptah.run/internal/urlname"
 	"ptah.run/internal/valuecontext"
 	"ptah.run/migration/diffpolicy"
@@ -976,6 +977,7 @@ func reviewApplyDiff(
 	invalidindex.ReportReplaced(opts.Diagnostics, diff.InvalidIndexesReplaced)
 	ReportUnvalidated(opts.Diagnostics, diff.UnvalidatedTarget)
 	ReportUndecidedExpressions(opts.Diagnostics, diff.UndecidedExpressions)
+	unreadtables.ReportDeclared(opts.Diagnostics, diff.KeptTablesDeclared)
 	return nil
 }
 

@@ -404,8 +404,13 @@ the table a materialized view holds its rows in, a materialized view log
 and the mapping table of an index-organized table, and the tables behind a
 domain index or a vector index. Such a table comes and goes with its object. So
 no plan, inspection or cleanup holds it, and a grant on it is left as it is. A
-read lists it in the note on tables it does not describe, and a schema that
-declares a table of its name is refused before the first statement. A
+read lists it in the note on tables it does not describe.
+
+A schema that declares such a table, such as `CREATE TABLE MLOG$_ORDERS`, plans
+nothing for it where the database holds the table, and a warning says that the
+statement can go. Where the database does not hold it, the plan is refused before
+the first statement: create the object that has the table, for example with
+`CREATE MATERIALIZED VIEW LOG ON orders`, and remove the statement. A
 table a materialized view was made of with `ON PREBUILT TABLE` is yours: Oracle
 keeps it when the view is dropped, and `db drop-all` drops it after the view.
 

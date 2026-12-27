@@ -50,6 +50,7 @@ import (
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
+	"ptah.run/internal/unreadtables"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -670,5 +671,6 @@ func reportSkipped(errOut io.Writer, diff *difftypes.SchemaDiff) {
 	atlasschema.ReportUnmanagedFeatures(errOut, diff.UnmanagedFeatures)
 	atlasschema.ReportUnvalidated(errOut, diff.UnvalidatedTarget)
 	atlasschema.ReportUndecidedExpressions(errOut, diff.UndecidedExpressions)
+	unreadtables.ReportDeclared(errOut, diff.KeptTablesDeclared)
 	invalidindex.ReportReplaced(errOut, diff.InvalidIndexesReplaced)
 }
