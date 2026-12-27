@@ -67,6 +67,12 @@ func TestCompareWithDatabase_PairsAPrivilegeNamedInAnotherCase(t *testing.T) {
 			exactly:  []string{"DENY SELECT DBO.Orders"},
 		},
 		{
+			name:     "a DENY on an object the read does not list",
+			held:     catalog.Grant{Role: "app", Privilege: "SELECT", ObjectType: "TABLE", Schema: "dbo", ObjectName: "Vault", Denied: true, IsPartialRevoke: true},
+			declared: schemamodel.Database{DeniedGrants: []schemamodel.Grant{{Role: "app", Privileges: []string{"SELECT"}, OnTable: "dbo.VAULT"}}},
+			exactly:  []string{"DENY SELECT dbo.VAULT"},
+		},
+		{
 			name: "a REVOKE", held: onOrders("PUBLIC", false),
 			declared:    schemamodel.Database{RevokedGrants: []schemamodel.Grant{{Role: "PUBLIC", Privileges: []string{"SELECT"}, OnTable: "dbo.ORDERS"}}},
 			insensitive: []string{"REVOKE SELECT dbo.Orders"},

@@ -91,6 +91,7 @@ func TestReader_ReadsBesideASystemVersionedTable_HappyPath(t *testing.T) {
 		mark func(context.Context) context.Context
 	}{
 		{name: "both tables left out", mark: leftOut},
+		{name: "both tables left out of a dev database", mark: func(ctx context.Context) context.Context { return readscope.Authored(leftOut(ctx)) }},
 		{name: "a report", mark: readscope.Report},
 	}
 	for _, test := range tests {
@@ -147,10 +148,15 @@ func TestWriter_TurnsVersioningOffBeforeItDropsTheTables(t *testing.T) {
 // resolves such a name in that table alone.
 var qualifiedLedgerType = regexp.MustCompile(`(?i)\b\w+\.ledger_type`)
 
+// outerLedgerType matches the constant a query gives the name, which the server
+// resolves an unqualified ledger_type to where the table has no such column.
+var outerLedgerType = regexp.MustCompile(`(?i)\bSELECT 0 AS ledger_type\b`)
+
 // answeringSQLServer2019 is a server whose sys.tables has no ledger_type: it
-// refuses a query that asks a table for the column, and holds nothing.
+// refuses a query that asks a table for the column, and one that gives the name
+// no other meaning. It holds nothing.
 func answeringSQLServer2019(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
-	if qualifiedLedgerType.MatchString(query) {
+	if qualifiedLedgerType.MatchString(query) || strings.Contains(query, "ledger_type") && !outerLedgerType.MatchString(query) {
 		return dbtest.QueryResult{}, errors.New("mssql: Invalid column name 'ledger_type'. (207)")
 	}
 	return dbtest.QueryResult{}, nil

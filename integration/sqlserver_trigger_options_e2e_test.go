@@ -5,6 +5,7 @@ package integration_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -34,8 +35,9 @@ func TestSQLServerTriggerOptionsE2E(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			database := sqlServerTableOf(c, append([]string{"CREATE USER runner WITHOUT LOGIN"}, append(sqlServerTriggerTables[:len(sqlServerTriggerTables):len(sqlServerTriggerTables)],
-				"CREATE TRIGGER dbo.odd ON dbo.t "+test.option+" AFTER INSERT "+test.tail+" AS SELECT 1", "SELECT 1; "+test.after)...)...)
+			database := sqlServerTableOf(c, slices.Concat([]string{"CREATE USER runner WITHOUT LOGIN"}, sqlServerTriggerTables, []string{
+				"CREATE TRIGGER dbo.odd ON dbo.t " + test.option + " AFTER INSERT " + test.tail + " AS SELECT 1", "SELECT 1; " + test.after,
+			})...)
 			status := sqlServerColumnTexts(c, database, sqlServerTriggerStatus)
 			apply := []string{"schema", "apply", "--db-url", database, "--schema-file", sqlServerSchemaFile(c, sqlServerTriggerFile), "--auto-approve"}
 
@@ -83,24 +85,47 @@ func TestSQLServerExcludedTriggerInARehearsalE2E(t *testing.T) {
 }
 
 // TestSQLServerReportsBesideATriggerE2E runs the commands that write no SQL from
-// what they read on a database with the trigger. None of them refuses it, and
-// `migrations up` reads the schema to judge a CHECK the file drops and adds back.
+// what they read on a database with the trigger. None of them refuses it.
+// `migrations up` reads the schema to see that the file adds back the CHECK it
+// drops. A read that refuses the trigger leaves the drop a destructive one, and
+// the command asks for --allow-destructive.
 func TestSQLServerReportsBesideATriggerE2E(t *testing.T) {
 	c := qt.New(t)
 	database := sqlServerTableOf(c, "CREATE TABLE dbo.t (id int NOT NULL PRIMARY KEY, n int CONSTRAINT ck_n CHECK (n > 0))",
 		"CREATE TRIGGER dbo.tr ON dbo.t WITH EXECUTE AS OWNER AFTER INSERT AS SELECT 1")
 	migrations := filepath.Join(c.TempDir(), "migrations")
 	c.Assert(os.MkdirAll(migrations, 0o750), qt.IsNil)
-	c.Assert(os.WriteFile(filepath.Join(migrations, "0000000001_widen.up.sql"), []byte("ALTER TABLE dbo.t DROP CONSTRAINT ck_n;\nGO\n"+
-		"ALTER TABLE dbo.t ALTER COLUMN n bigint;\nGO\nALTER TABLE dbo.t ADD CONSTRAINT ck_n CHECK (n > 0);\nGO\n"), 0o600), qt.IsNil)
-	c.Assert(os.WriteFile(filepath.Join(migrations, "0000000001_widen.down.sql"), []byte("SELECT 1;\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(migrations, "0000000001_again.up.sql"), []byte("ALTER TABLE dbo.t DROP CONSTRAINT ck_n;\nGO\n"+
+		"ALTER TABLE dbo.t ADD CONSTRAINT ck_n CHECK (([n]>(0)));\nGO\n"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(migrations, "0000000001_again.down.sql"), []byte("SELECT 1;\n"), 0o600), qt.IsNil)
 
 	for _, args := range [][]string{{"schema", "stats"}, {"schema", "security"}, {"schema", "lineage"}} {
 		reported := runPtahIn(c, append(args, "--db-url", database)...)
 		c.Assert(reported.ExitCode, qt.Equals, 0, historyComment(reported))
 	}
-	sqlServerMigrationsUp(c, database, migrations)
+	applied := runPtahIn(c, "migrations", "up", "--db-url", database, "--migrations-dir", migrations)
 
-	c.Assert(sqlServerColumnTexts(c, database, "SELECT CONCAT(TYPE_NAME(user_type_id), '') FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.t') AND name = N'n'"),
-		qt.DeepEquals, []string{"bigint"})
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+}
+
+// TestSQLServerLintReplayBesideATriggerE2E lints a migration behind one that
+// creates the trigger. The lint replays both on a dev database and reads it
+// between them, to see that the second file adds back the CHECK it drops.
+func TestSQLServerLintReplayBesideATriggerE2E(t *testing.T) {
+	c := qt.New(t)
+	migrations := filepath.Join(c.TempDir(), "migrations")
+	c.Assert(os.MkdirAll(migrations, 0o750), qt.IsNil)
+	files := map[string]string{
+		"0000000001_init.up.sql": sqlServerOwnerTrigger, "0000000001_init.down.sql": "DROP TABLE dbo.t;\n",
+		"0000000002_again.up.sql":   "ALTER TABLE dbo.t DROP CONSTRAINT ck_n;\nGO\nALTER TABLE dbo.t ADD CONSTRAINT ck_n CHECK (([n]>(0)));\nGO\n",
+		"0000000002_again.down.sql": "SELECT 1;\n",
+	}
+	for name, text := range files {
+		c.Assert(os.WriteFile(filepath.Join(migrations, name), []byte(text), 0o600), qt.IsNil)
+	}
+
+	linted := runPtahIn(c, "migrations", "lint", "--dir", migrations, "--dialect", "sqlserver", "--dev-url", sqlServerTableOf(c), "--trust-replay-sql", "--latest", "1")
+
+	c.Assert(linted.ExitCode, qt.Equals, 0, historyComment(linted))
+	c.Assert(linted.Stdout, qt.Contains, "No lint findings.")
 }

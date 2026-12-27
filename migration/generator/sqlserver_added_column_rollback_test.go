@@ -1,6 +1,7 @@
 package generator_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,15 +20,18 @@ import (
 )
 
 // sqlServerTableChange plans both directions of a change of dbo.users on SQL
-// Server from the held fields to the desired ones, beside a table dbo.p.
-func sqlServerTableChange(c *qt.C, held, desired []schemamodel.Field) (*generator.BidirectionalSchemaPlan, error) {
+// Server from the held fields to the desired ones, with constraints declared, beside a table dbo.p and a
+// table dbo.nokey that has no primary key.
+func sqlServerTableChange(c *qt.C, held, desired []schemamodel.Field, constraints ...schemamodel.Constraint) (*generator.BidirectionalSchemaPlan, error) {
 	c.Helper()
 	runtime := must.Must(builtin.New())
-	tables := []schemamodel.Table{{Name: "users", Schema: "dbo", StructName: "User"}, {Name: "p", Schema: "dbo", StructName: "P"}}
-	keys := []schemamodel.Field{{Name: "id", StructName: "User", Type: "INT", Primary: true}, {Name: "k", StructName: "P", Type: "INT", Primary: true}}
-	current, err := goschematodb.ToDBSchema(c.Context(), &schemamodel.Database{Tables: tables, Fields: append(keys[:2:2], held...)}, platform.SQLServer, runtime)
+	tables := []schemamodel.Table{{Name: "users", Schema: "dbo", StructName: "User"}, {Name: "p", Schema: "dbo", StructName: "P"},
+		{Name: "nokey", Schema: "dbo", StructName: "NoKey"}}
+	kept := []schemamodel.Field{{Name: "id", StructName: "User", Type: "INT", Primary: true}, {Name: "k", StructName: "P", Type: "INT", Primary: true},
+		{Name: "x", StructName: "NoKey", Type: "INT"}}
+	current, err := goschematodb.ToDBSchema(c.Context(), &schemamodel.Database{Tables: tables, Fields: slices.Concat(kept, held)}, platform.SQLServer, runtime)
 	c.Assert(err, qt.IsNil)
-	declared := &schemamodel.Database{Tables: tables, Fields: append(keys[:2:2], desired...)}
+	declared := &schemamodel.Database{Tables: tables, Fields: slices.Concat(kept, desired), Constraints: constraints}
 	caps := capability.SQLServer2022()
 	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), declared, current, catalog.ServerInfo{Dialect: platform.SQLServer, Capabilities: caps}, nil, runtime)
 	c.Assert(err, qt.IsNil)
@@ -70,6 +74,9 @@ func TestPlanBidirectionalSchemaDiff_SQLServerAddsAColumn_HappyPath(t *testing.T
 			up: []string{"ALTER TABLE [dbo].[users] ADD [n] INT NOT NULL DEFAULT 5;"}, down: []string{"FROM sys.default_constraints AS dc", drop + "COLUMN [n];"}},
 		{name: "UNIQUE", fields: []schemamodel.Field{{Name: "n", StructName: "User", Type: "INT", Nullable: true, Unique: true}},
 			up: []string{"ALTER TABLE [dbo].[users] ADD [n] INT UNIQUE;"}, down: []string{"AND c.type = ''UQ'' AND", drop + "COLUMN [n];"}},
+		{name: "a primary key", fields: []schemamodel.Field{{Name: "id", StructName: "NoKey", Type: "INT", Primary: true}},
+			up:   []string{"ALTER TABLE [dbo].[nokey] ADD [id] INT CONSTRAINT [nokey_pkey] PRIMARY KEY;"},
+			down: []string{"ALTER TABLE [dbo].[nokey] DROP CONSTRAINT [nokey_pkey];", "ALTER TABLE [dbo].[nokey] DROP COLUMN [id];"}},
 		{name: "a CHECK", fields: []schemamodel.Field{{Name: "n", StructName: "User", Type: "INT", Nullable: true, Check: "n > 0"}},
 			up:   []string{"ALTER TABLE [dbo].[users] ADD [n] INT CONSTRAINT [users_n_check] CHECK (n > 0);"},
 			down: []string{drop + "CONSTRAINT [users_n_check];", drop + "COLUMN [n];"}},
@@ -114,4 +121,22 @@ func TestPlanBidirectionalSchemaDiff_SQLServerDropsADeclaredColumn_FailurePath(t
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `.*SQL Server planner does not support automatic DROP COLUMN for dbo\.users; .*`)
 	c.Assert(plan, qt.IsNil)
+}
+
+// TestPlanBidirectionalSchemaDiff_SQLServerDropsANamedKeyOnce rolls back an added
+// column whose primary key is declared under a name. The plan adds the key with a
+// statement of its own, and the rollback drops that key and no other.
+func TestPlanBidirectionalSchemaDiff_SQLServerDropsANamedKeyOnce(t *testing.T) {
+	c := qt.New(t)
+
+	plan, err := sqlServerTableChange(c, nil, []schemamodel.Field{{Name: "id", StructName: "NoKey", Type: "INT", Primary: true}},
+		schemamodel.Constraint{StructName: "NoKey", Table: "dbo.nokey", Name: "pk_nokey", Type: "PRIMARY KEY", Columns: []string{"id"}})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(rendered(c, plan.Forward), qt.DeepEquals, []string{
+		"ALTER TABLE [dbo].[nokey] ADD [id] INT NOT NULL;", "ALTER TABLE [dbo].[nokey] ADD CONSTRAINT [pk_nokey] PRIMARY KEY ([id]);",
+	})
+	c.Assert(rendered(c, plan.Reverse), qt.DeepEquals, []string{
+		"ALTER TABLE [dbo].[nokey] DROP CONSTRAINT IF EXISTS [pk_nokey];", "ALTER TABLE [dbo].[nokey] DROP COLUMN [id];",
+	})
 }

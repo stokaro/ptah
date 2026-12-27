@@ -77,3 +77,33 @@ func TestCompareObjects_AChangedBarePolicyIsAlteredInItsSchema(t *testing.T) {
 	c.Assert(edit.Drops, qt.HasLen, 0)
 	c.Assert(edit.Adds, qt.HasLen, 0)
 }
+
+// TestCompareObjects_ABarePolicyTheReadCouldNotSee compares a bare policy with a
+// read that says it could not describe app.p. The claim is about the policy the
+// declaration means, so the policy is undecided rather than created again.
+func TestCompareObjects_ABarePolicyTheReadCouldNotSee(t *testing.T) {
+	c := qt.New(t)
+	ref, declared, err := mssqlpolicysource.Attributes{Name: "p", Table: "t", Using: "rls.fn(n)"}.Policy()
+	c.Assert(err, qt.IsNil)
+	semantics := identifier.ForDialect(platform.SQLServer)
+	semantics.DefaultSchema = "app"
+	complete := schemaext.Knowledge{State: schemaext.Complete}
+	unseen := []schemaext.SubjectCoverage{{
+		Kind: mssqlschema.SecurityPolicyKind, Subject: mssqlschema.SecurityPolicyRefWith(semantics, "app", "p"),
+		Knowledge: schemaext.Knowledge{State: schemaext.Uninspected, Reason: "its predicates are hidden"},
+	}}
+
+	result, err := mssqlcompare.Service{}.CompareObjects(t.Context(), schemaext.ObjectComparisonRequest{
+		Target: platform.SQLServer, Identifiers: semantics, Kinds: []schemaext.Kind{mssqlschema.SecurityPolicyKind},
+		Desired: schemaext.ObjectState{
+			Objects:  must.Must(schemaext.NewObjects(must.Must(mssqlschema.DesiredSecurityPolicyObject(ref, declared)))),
+			Coverage: must.Must(mssqlschema.Coverage(schemaext.Desired, complete, nil)),
+		},
+		Current: schemaext.ObjectState{Coverage: must.Must(mssqlschema.Coverage(schemaext.Observed, complete, unseen))},
+	})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Changes, qt.HasLen, 0)
+	c.Assert(result.Undecided, qt.HasLen, 1)
+	c.Assert(result.Undecided[0].Reason, qt.Contains, "its predicates are hidden")
+}

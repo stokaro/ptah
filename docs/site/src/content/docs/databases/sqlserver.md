@@ -1837,7 +1837,10 @@ ptah schema apply --db-url "$DATABASE_URL" --schema-file schema.sql \
   --exclude price --exclude price_history
 ```
 
-`ptah-compat schema clean` turns versioning off before it drops the tables.
+The commands that write no SQL from the read go on without `--exclude`:
+`ptah schema stats`, `ptah schema lineage`, `ptah schema security`,
+`ptah migrations up` and `ptah migrations lint`. `ptah-compat schema clean` turns
+versioning off before it drops the tables.
 
 ## Computed columns
 
@@ -2270,8 +2273,10 @@ dropped, because a trigger read without the clause would compare equal to one
 that has it. A schema file is refused, and so is a read of a database that keeps
 such a trigger; leave the trigger out of the run with `--exclude` to work with
 the rest. A disabled trigger is refused in the same way when a database is read,
-because Ptah does not write a trigger's status on SQL Server. Measured on SQL
-Server 2025:
+because Ptah does not write a trigger's status on SQL Server. The commands that
+write no SQL from the read refuse neither; see [Temporal tables](#temporal-tables)
+for the list. A trigger the connection lacks `VIEW DEFINITION` on is read without
+its body, and a warning names it. Measured on SQL Server 2025:
 
 | Clause | What SQL Server records | Ptah |
 | --- | --- | --- |

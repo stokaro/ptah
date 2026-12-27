@@ -70,7 +70,11 @@ func TestReader_ReadsBesideATriggerItCannotWriteBack_HappyPath(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		mark func(context.Context) context.Context
-	}{{name: "left out", mark: leftOut}, {name: "a report", mark: readscope.Report}} {
+	}{
+		{name: "left out", mark: leftOut},
+		{name: "left out of a dev database", mark: func(ctx context.Context) context.Context { return readscope.Authored(leftOut(ctx)) }},
+		{name: "a report", mark: readscope.Report},
+	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, answeringTrigger(false, false, int64(0), int64(0), int64(-2), nil))

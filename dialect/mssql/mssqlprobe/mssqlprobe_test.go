@@ -197,3 +197,30 @@ func TestNormalizeObjects_FailurePath(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedDialect)
 	c.Assert(result, qt.DeepEquals, schemaext.NormalizationResult{})
 }
+
+// TestNormalizeObjects_KeepsAnUnwrittenSchema probes a policy whose declaration
+// wrote no schema for its table, on a connection whose default schema is app.
+// The probe binds app.orders, and the spelling it brings back names the table as
+// the declaration does, whose schema a statement reads when it runs.
+func TestNormalizeObjects_KeepsAnUnwrittenSchema(t *testing.T) {
+	c := qt.New(t)
+	script := &server{stored: []driver.Value{"app", "orders", "([rls].[fn](CONVERT([int],[tenant])+(0)))", "FILTER", ""}}
+	db := dbtest.OpenWithExec(t, script.query, script.exec)
+	asked := request(c, session{db: db.SQL}, "CAST(tenant AS int) + 0")
+	asked.Identifiers.DefaultSchema = "app"
+	predicate := filter("CAST(tenant AS int) + 0")
+	predicate.Table.Schema = "dbo"
+	bare := must.Must(mssqlschema.DesiredSecurityPolicyObject(ref, mssqlschema.DesiredSecurityPolicy{
+		ResolveTableSchema: true, Predicates: []mssqlschema.Predicate{predicate}}))
+	bare.Targets = []string{"sqlserver"}
+	asked.Desired.Objects = must.Must(schemaext.NewObjects(bare))
+
+	result, err := mssqlprobe.Service{}.NormalizeObjects(t.Context(), asked)
+
+	c.Assert(err, qt.IsNil)
+	value := declared(c, result)
+	c.Assert(value.Normalized, qt.HasLen, 1)
+	c.Assert(value.Normalized[0].Arguments, qt.DeepEquals, []string{"CONVERT([int],[tenant])+(0)"})
+	c.Assert(value.Normalized[0].Table, qt.Equals, value.Predicates[0].Table)
+	c.Assert(script.execs[1], qt.Contains, "ON [app].[orders]")
+}

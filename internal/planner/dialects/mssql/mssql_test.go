@@ -8,6 +8,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemacapture"
@@ -174,4 +175,23 @@ func TestAddingAPrimaryKeyKeepsItsName(t *testing.T) {
 	sql, err := builtin.RenderSQL("sqlserver", nodes...)
 	c.Assert(err, qt.IsNil)
 	c.Assert(sql, qt.Contains, "ALTER TABLE [t] ADD CONSTRAINT [t_pk] PRIMARY KEY ([id], [k]);")
+}
+
+// TestPlanner_KeepsAReachedStart plans a changed start of a sequence. The plan
+// runs on databases whose counters differ, so the statement leaves a counter
+// that has reached the start where it is.
+func TestPlanner_KeepsAReachedStart(t *testing.T) {
+	c := qt.New(t)
+	diff := &difftypes.SchemaDiff{SequencesModified: []difftypes.SequenceDiff{
+		{SequenceName: "app.s", Changes: map[string]string{"start": "1 -> 5000"}, Desired: schemamodel.Sequence{Schema: "app", Name: "s", Start: new(int64(5000))}},
+	}}
+
+	nodes, err := mssql.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(nodes, qt.HasLen, 1)
+	altered, ok := nodes[0].(*ast.AlterSequenceNode)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(*altered.Start, qt.Equals, int64(5000))
+	c.Assert(altered.KeepReachedStart, qt.IsTrue)
 }

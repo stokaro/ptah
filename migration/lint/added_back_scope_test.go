@@ -461,6 +461,9 @@ var (
 	heldUnscopedKey = lintext.BaselineConstraint{
 		Version: 2, Table: "t", Name: "PK__t__3213E83F", Kind: lintext.BaselinePrimaryKey, Columns: []string{"id"}, GeneratedName: true,
 	}
+	heldUnscopedUnique = lintext.BaselineConstraint{
+		Version: 2, Table: "t", Name: "UQ__t__3BD0198E", Kind: lintext.BaselineUnique, Columns: []string{"n"}, GeneratedName: true,
+	}
 	heldServerNamedForeignKey = lintext.BaselineConstraint{
 		Version: 2, Table: "t", Name: "FK__t__u_id__4AB81AF0", Kind: lintext.BaselineForeignKey, Columns: []string{"u_id"},
 		ForeignSchema: "dbo", ForeignTable: "u", ForeignColumns: []string{"id"}, OnDelete: "NO ACTION", OnUpdate: "NO ACTION",
@@ -517,6 +520,11 @@ func TestAnalyzeFS_GeneratedDropAddedBack_HappyPath(t *testing.T) {
 			name:    "a primary key added back on the columns the state holds",
 			options: targetIn("sqlserver", "dbo", heldUnscopedKey),
 			sql:     generatedKey + "\nALTER TABLE [dbo].[t] ADD CONSTRAINT [pk_t] PRIMARY KEY CLUSTERED ([id]);",
+		},
+		{
+			name:    "a UNIQUE added back on the columns the state holds",
+			options: targetIn("sqlserver", "dbo", heldUnscopedUnique),
+			sql:     generatedUnique + "\nALTER TABLE [dbo].[t] ADD CONSTRAINT [uq_n] UNIQUE ([n]);",
 		},
 		{
 			name:    "a foreign key added back unnamed around a column change",
