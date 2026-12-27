@@ -8,6 +8,9 @@ import "fmt"
 // internal/storedbody and internal/tableidentity read it and check the
 // enumerated values when they do. The zero value is an engine with none of these properties.
 type Comparison struct {
+	// DeclaredRenames reports that comparison can project the target's
+	// observed table and column references after an explicit rename.
+	DeclaredRenames bool `json:"declared_renames,omitempty"`
 	// ForeignKeysOutside reports that a foreign key may name a table outside
 	// the schemas a description holds, and the engine accepts it; an
 	// unqualified table is then in DefaultSchema.

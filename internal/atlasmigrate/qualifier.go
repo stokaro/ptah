@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/tableref"
@@ -138,10 +139,12 @@ func (q Qualifier) ApplyToPlan(dialect string, desired *schemamodel.Database, no
 	if refusal := qualifierDialectRefusal(dialect); refusal != "" {
 		return fmt.Errorf("%s is not supported for dialect %q: %s", q.errLabel(), dialect, refusal)
 	}
+	described, _ := platform.Lookup(dialect)
 	state := &qualifyState{
-		qualifier: q,
-		enums:     enumTypeNames(dialect, desired),
-		schemas:   make(map[string]struct{}),
+		qualifier:                q,
+		qualifyRenameDestination: described.Schemas.Selection == descriptor.SchemaSelectionDatabase,
+		enums:                    enumTypeNames(dialect, desired),
+		schemas:                  make(map[string]struct{}),
 	}
 	for _, node := range nodes {
 		if err := state.rewriteNode(node); err != nil {
@@ -153,9 +156,10 @@ func (q Qualifier) ApplyToPlan(dialect string, desired *schemamodel.Database, no
 
 // qualifyState carries the qualifier application over one planned node list.
 type qualifyState struct {
-	qualifier Qualifier
-	enums     map[string]struct{}
-	schemas   map[string]struct{}
+	qualifier                Qualifier
+	enums                    map[string]struct{}
+	schemas                  map[string]struct{}
+	qualifyRenameDestination bool
 }
 
 func (s *qualifyState) rewriteNode(node ast.Node) error {
@@ -223,6 +227,11 @@ func (s *qualifyState) rewriteAlterOperation(tableName string, operation ast.Alt
 		return s.rewriteConstraint(op.Constraint)
 	case *ast.AddIndexOperation:
 		return s.rewriteStringName(&op.Index.Table)
+	case *ast.RenameTableOperation:
+		if s.qualifyRenameDestination {
+			return s.rewriteStringName(&op.NewName)
+		}
+		return nil // the destination is a bare name in its source table's schema
 	case *ast.DropColumnOperation, *ast.DropConstraintOperation,
 		*ast.RenameColumnOperation, *ast.AlterGeneratedColumnExpressionOperation:
 		return nil // column- and constraint-name only; no table references

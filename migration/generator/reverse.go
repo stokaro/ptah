@@ -151,12 +151,14 @@ func reverseSchemaDiffWithPrior(
 		// Reverse the databases of a whole MySQL-family server: a created one
 		// is dropped, a dropped one is created with the character set and
 		// collation the pre-change server held, and a changed one is set back.
-		SchemasAdded:    schemaCreationsFromRemovals(diff.SchemasRemoved, prior),
-		SchemasRemoved:  schemaNames(diff.SchemasAdded),
-		HeldSchemas:     schemasHeldAfter(diff),
-		SchemasModified: reverseSchemaChanges(diff.SchemasModified),
-		TablesRemoved:   reverseTableRemovals(diff.TablesAdded),
-		TablesModified:  reverseTableDiffs(diff.TablesModified, diff.SequencesRemoved, prior, semantics),
+		SchemasAdded:        schemaCreationsFromRemovals(diff.SchemasRemoved, prior),
+		SchemasRemoved:      schemaNames(diff.SchemasAdded),
+		HeldSchemas:         schemasHeldAfter(diff),
+		SchemasModified:     reverseSchemaChanges(diff.SchemasModified),
+		TablesRemoved:       reverseTableRemovals(diff.TablesAdded),
+		Renames:             inverseDeclaredRenames(diff.Renames),
+		RenamesAfterChanges: len(diff.Renames) > 0 && !diff.RenamesAfterChanges,
+		TablesModified:      reverseTableDiffs(diff.TablesModified, diff.SequencesRemoved, prior, semantics),
 
 		// Reverse enum operations
 		EnumsAdded:    diff.EnumsRemoved, // Enums to remove become enums to add

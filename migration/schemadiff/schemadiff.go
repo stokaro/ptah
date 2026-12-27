@@ -37,6 +37,7 @@ import (
 	"ptah.run/internal/publicgrantee"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/migration/internal/identifiervalidation"
+	"ptah.run/migration/internal/renameprojection"
 	"ptah.run/migration/schemadiff/internal/compare"
 )
 
@@ -175,6 +176,10 @@ func compareReportingUndecidedAdditions(
 	}
 	desired, database = identity.desired, identity.current
 	identifierSemantics := identity.semantics
+	database, diff.Renames, err = prepareDeclaredRenames(desired, database, opts.Dialect, identifierSemantics, caps)
+	if err != nil {
+		return nil, Diagnostics{}, err
+	}
 	if opts.IdentifierSemantics != nil {
 		stored := identifierSemantics.Clone()
 		diff.IdentifierSemantics = &stored
@@ -397,6 +402,9 @@ func compareReportingUndecidedAdditions(
 	// state keeps must not bind what any comparator above drops. It reports
 	// cancellation too.
 	if err := refuseComparisonChanges(ctx, runtime, opts.Dialect, identifierSemantics, caps, featureResult.Desired, database, diff); err != nil {
+		return nil, Diagnostics{}, err
+	}
+	if err := renameprojection.RefuseRoundedValues(diff, identifierSemantics); err != nil {
 		return nil, Diagnostics{}, err
 	}
 	features := withoutDroppedRelationObjects(featureResult.Undecided, diff, outlivingKinds(runtime, opts.Dialect), identifierSemantics)

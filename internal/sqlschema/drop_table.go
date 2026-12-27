@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/deporder"
@@ -89,6 +90,18 @@ func applyDropTable(
 		return slices.ContainsFunc(targets, func(target alterTarget) bool { return target.structName == structName })
 	}
 	for _, target := range targets {
+		if target.table.RenamedFrom != "" {
+			return fmt.Errorf("%w: DROP TABLE %s discards an %s declaration",
+				ptaherr.ErrUnsupportedFeature, target.written, renameDirective)
+		}
+		for _, database := range target.databases {
+			for _, field := range database.Fields {
+				if field.StructName == target.structName && field.RenamedFrom != "" {
+					return fmt.Errorf("%w: DROP TABLE %s discards an %s declaration on column %s",
+						ptaherr.ErrUnsupportedFeature, target.written, renameDirective, field.Name)
+				}
+			}
+		}
 		if reference := tableReference(target, dropped); reference != "" {
 			return fmt.Errorf("DROP TABLE %s: %s still refers to the table", target.written, reference)
 		}

@@ -46,6 +46,7 @@ func TestWorkloadEntities_PresetValues(t *testing.T) {
 		"YugabyteDB24":   false,
 		"YugabyteDB25":   false,
 		"SQLite324":      false,
+		"SQLite325":      false,
 		"SQLite352":      false,
 		"SQLite3":        false,
 		"SQLServer2022":  false,

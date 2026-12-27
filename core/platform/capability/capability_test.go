@@ -672,14 +672,16 @@ func TestResolveServerVersionReportsSaturation(t *testing.T) {
 		{"clickhouse on the line below the newest", "clickhouse", capabilityline.ClickHouse2611 + ".1.2942", capability.ClickHouse2611(), true, false, capabilityline.ClickHouse2612},
 		{"clickhouse on its newest measured line", "clickhouse", capabilityline.ClickHouse2612 + ".4.14", capability.ClickHouse2611(), true, false, capabilityline.ClickHouse2612},
 		{"clickhouse past the newest measured line", "clickhouse", "27.1.1.1", capability.ClickHouse2611(), false, true, capabilityline.ClickHouse2612},
-		// SQLite has a ladder of two steps, the rename at 3.25 and ALTER
-		// COLUMN ... NOT NULL at 3.53. It reports VersionSpecific because a
+		// SQLite has a ladder for column renames at 3.25, table rename
+		// reference updates at 3.26 and ALTER COLUMN ... NOT NULL at 3.53.
+		// It reports VersionSpecific because a
 		// version DID select an arm, and no newest measured line because the
 		// matrix declares one SQLite cell and it has no container to measure
 		// (stokaro/ptah#916).
 		{"sqlite at the NOT NULL step", "sqlite", "3.53.0", capability.SQLite3(), true, false, ""},
 		{"sqlite below the NOT NULL step", "sqlite", "3.52.9", capability.SQLite352(), true, false, ""},
-		{"sqlite at the rename step", "sqlite", "3.25.0", capability.SQLite352(), true, false, ""},
+		{"sqlite at the table rename step", "sqlite", "3.26.0", capability.SQLite352(), true, false, ""},
+		{"sqlite at the column rename step", "sqlite", "3.25.0", capability.SQLite325(), true, false, ""},
 		{"sqlite below the rename step", "sqlite", "3.24.0", capability.SQLite324(), true, false, ""},
 		// SQL Server has a ladder of one arm: the three declared lines answered
 		// the capability probe identically, so the version selects which line

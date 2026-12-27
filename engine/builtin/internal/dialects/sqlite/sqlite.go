@@ -236,6 +236,13 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 				escapeIdentifier(op.NewName),
 			)
 		case *ast.RenameTableOperation:
+			if op.PreserveReferences {
+				if !r.capabilities().Has(capability.SQLiteRenameUpdatesForeignKeys) {
+					return unsupportedFeaturef("declared table renames require SQLite 3.26 or later to update foreign key references when enforcement is off")
+				}
+				r.w.WriteLine("-- Requires SQLite 3.26 or later to update foreign key references when enforcement is off.")
+				r.w.WriteLine("PRAGMA legacy_alter_table = OFF;")
+			}
 			r.w.WriteLinef("ALTER TABLE %s RENAME TO %s;", escapeQualifiedIdentifier(node.Name), escapeIdentifier(op.NewName))
 		case *ast.DropColumnOperation, *ast.ModifyColumnOperation, *ast.DropConstraintOperation, *ast.AddConstraintOperation:
 			return unsupportedFeaturef("%T requires a table rebuild plan", operation)

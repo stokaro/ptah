@@ -21,10 +21,10 @@ import (
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/planner/featurehost"
-	"ptah.run/internal/planshape"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/internal/identifiervalidation"
+	"ptah.run/migration/internal/renameprojection"
 	"ptah.run/migration/planner"
 )
 
@@ -99,13 +99,13 @@ type SchemaDirectionPlan struct {
 
 // BidirectionalSchemaPlan is one validated forward and reverse schema plan.
 //
-// DesiredSchema and CurrentSchema are the exact inputs the two directions were
-// planned against. They are retained so adapters can apply the same qualifier
-// or rendering policy without reconstructing either side. CurrentSchema includes
-// removed tables restored from their captured operands. Treat both schemas and
+// DesiredSchema and CurrentSchema retain the two comparison inputs so adapters
+// can apply the same qualifier or rendering policy. CurrentSchema includes
+// removed tables restored from their captured operands. Treat the schemas and
 // direction plans as read-only.
 type BidirectionalSchemaPlan struct {
-	// PriorSchema is the captured rollback target in declaration form.
+	// PriorSchema is the captured rollback target in declaration form. Its
+	// names reflect forward renames until the inverse renames run.
 	PriorSchema   *schemamodel.Database
 	Dialect       string
 	Capabilities  capability.Capabilities
@@ -202,7 +202,9 @@ func PlanBidirectionalSchemaDiff(
 	if err != nil {
 		return nil, err
 	}
-	opts.CurrentSchema = current
+	// The ordinary delta was compared in the namespace the forward renames
+	// establish. Down DDL uses the same names until the last inverse rename.
+	opts.CurrentSchema = renameprojection.Project(current, opts.Diff.Renames, opts.Diff.EffectiveIdentifierSemantics(dialect))
 
 	createRefs, err := concurrentIndexCreateRefs(
 		opts.Diff,
@@ -224,7 +226,12 @@ func PlanBidirectionalSchemaDiff(
 		return nil, err
 	}
 
-	return planBidirectionalSchemaDiffWithRefs(ctx, opts, dialect, caps, createRefs, dropRefs)
+	plan, err := planBidirectionalSchemaDiffWithRefs(ctx, opts, dialect, caps, createRefs, dropRefs)
+	if err != nil {
+		return nil, err
+	}
+	plan.CurrentSchema = current
+	return plan, nil
 }
 
 func planBidirectionalSchemaDiffWithRefs(
@@ -370,7 +377,7 @@ func planBidirectionalSchemaDiffWithRefs(
 	if opts.Policy.Shape == planext.StatementShapeCatalog {
 		// Here rather than in the planner, because what makes a rollback's statements free
 		// to move is what the forward plan wrote.
-		reverseNodes = planshape.AlignRollback(dialect, forwardNodes, reverseNodes, reverseDiff)
+		reverseNodes = alignRollbackWithRenames(dialect, forwardNodes, reverseNodes, reverseDiff)
 	}
 	reverseNodes = slices.Concat(recoveryNotes(opts.Runtime, recovery, opts.Policy.Statements), enums.notes, reverseNodes)
 

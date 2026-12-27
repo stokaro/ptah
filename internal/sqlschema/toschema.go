@@ -656,6 +656,9 @@ func toDatabase(
 	// Process all statements and categorize them
 	for _, stmt := range statements.Statements {
 		if document.skips(stmt) {
+			if err := document.refuseSkippedRename(stmt); err != nil {
+				return schemamodel.Database{}, err
+			}
 			continue
 		}
 		if err := appendStatement(ctx, &database, document, stmt, sourcePlatform); err != nil {
@@ -961,6 +964,7 @@ func appendCreateTable(
 ) error {
 	base := document.base
 	tableSchema := ToTable(node, sourcePlatform)
+	tableSchema.RenamedFrom = document.renames[renameTarget{table: node}].name
 	declared := []*schemamodel.Database{database}
 	if base != nil {
 		declared = append(declared, base)
@@ -972,6 +976,7 @@ func appendCreateTable(
 	fieldsStart := len(database.Fields)
 	for _, column := range node.Columns {
 		fieldSchema := fieldFromColumn(column, tableSchema.StructName, sourcePlatform)
+		fieldSchema.RenamedFrom = document.renames[renameTarget{column: column}].name
 		database.Fields = append(database.Fields, fieldSchema)
 		document.declareSerialSequence(tableSchema.StructName, fieldSchema.Name, column)
 	}

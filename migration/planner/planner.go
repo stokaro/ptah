@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/planner/notnullname"
 	"ptah.run/internal/planshape"
 	"ptah.run/internal/txrequire"
+	"ptah.run/migration/internal/renameprojection"
 )
 
 // ErrInvalidPlan reports a plan a planner built in breach of the planning
@@ -187,6 +188,14 @@ func GenerateSchemaDiffASTWithOptions(
 	}
 	diff, omitted := omitSkippedChanges(diff, opts.SkipChangeKinds, dialect)
 	opts.SkipChangeKinds = nil
+	if err := renameprojection.RefuseRoundedValues(diff, semantics); err != nil {
+		return nil, wrapPlanError(dialect, err)
+	}
+	renames, err := declaredRenames(diff, dialect, opts)
+	if err != nil {
+		return nil, wrapPlanError(dialect, err)
+	}
+	diff = renames.ordinary
 	if err := refuseGrantsOnRemovedRelations(diff, semantics, dialect); err != nil {
 		return nil, wrapPlanError(dialect, err)
 	}
@@ -219,6 +228,7 @@ func GenerateSchemaDiffASTWithOptions(
 		// the plan emits carries the request, and the dialect planners build
 		// them in a dozen places. A pass over the result cannot miss one.
 		nodes = requestOnlineAlter(nodes, dialect, opts.CapabilitiesFor(dialect))
+		renames.nodes = requestOnlineAlter(renames.nodes, dialect, opts.CapabilitiesFor(dialect))
 	}
 	if opts.OmitNullBackfill {
 		// After the dialect planner for the reason the online request is:
@@ -239,6 +249,7 @@ func GenerateSchemaDiffASTWithOptions(
 		// this itself, once it has merged what it merges.
 		nodes = notnullname.Free(nodes, diff)
 	}
+	nodes = renames.placeAround(nodes)
 	if err := requireIsolatedOwnerOperations(nodes); err != nil {
 		return nil, wrapPlanError(dialect, err)
 	}

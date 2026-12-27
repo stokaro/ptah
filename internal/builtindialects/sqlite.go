@@ -35,8 +35,9 @@ func sqlite() descriptor.Dialect {
 		Placeholder: descriptor.PlaceholderQuestion,
 
 		// sqlite_version() answers a bare dotted version, so no banner names
-		// SQLite. RENAME COLUMN arrived in 3.25, and ALTER COLUMN ... SET NOT
-		// NULL in 3.53. Every version is credited to its line and none is
+		// SQLite. RENAME COLUMN arrived in 3.25, renaming tables started
+		// updating unenforced foreign-key references in 3.26, and ALTER
+		// COLUMN ... SET NOT NULL arrived in 3.53. Every version is credited to its line and none is
 		// past the top: the matrix declares one SQLite cell, with no container
 		// to measure a newest line on (stokaro/ptah#916). Ptah models no
 		// identifier limit for SQLite.
@@ -46,7 +47,8 @@ func sqlite() descriptor.Dialect {
 				Scheme: "dotted",
 				Floor:  "SQLite324",
 				Steps: []descriptor.VersionStep{
-					{Min: "3.25", Preset: "SQLite352"},
+					{Min: "3.25", Preset: "SQLite325"},
+					{Min: "3.26", Preset: "SQLite352"},
 					{Min: "3.53", Preset: "SQLite3"},
 				},
 				Attribution: "through-newest",
@@ -147,6 +149,7 @@ func sqlite() descriptor.Dialect {
 		// refer to, and stores no comment on a table or a column. A foreign
 		// key may list its parent key's columns in any order.
 		Comparison: descriptor.Comparison{
+			DeclaredRenames:                true,
 			TypeAttributes:                 descriptor.TypeAttributes{Collation: true, Nullability: true},
 			ForeignKeyMatchesKeyInAnyOrder: true,
 			VerbatimTableNames:             true,

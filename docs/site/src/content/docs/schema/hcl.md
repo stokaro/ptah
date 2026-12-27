@@ -63,6 +63,48 @@ extension "pgcrypto" {
 }
 ```
 
+## Rename a table or column
+
+Put `renamed_from` on the block with the new name. The value is the old
+unqualified name as stored in the database. A table rename stays in its schema.
+
+```hcl
+schema "public" {}
+
+table "customers" {
+  schema       = schema.public
+  renamed_from = "contacts"
+
+  column "email" {
+    type         = text
+    null         = false
+    renamed_from = "address"
+  }
+}
+```
+
+When `contacts` exists and `customers` is free, the plan renames the table
+first and then renames `address` on `customers`. Both operations keep the
+stored rows. On a fresh database the same declaration creates the table and
+column with their new names. Once the rename has run, the hints can stay in the
+declaration and the next plan has no rename to apply.
+
+Ptah plans these renames on PostgreSQL, SQLite, MySQL and MariaDB
+versions that support the required `ALTER TABLE` statements. SQLite table
+renames require SQLite 3.26 or later to update incoming foreign keys. Keep both names
+within any include or exclude selection. If both names already exist, or Ptah
+cannot safely plan the rename with existing dependencies, it reports an error.
+Apply renames before reconciling managed rows on the affected table. A rename
+can also be blocked by a view or routine that reads the old name, or by a
+constraint whose name the database changes along with the table.
+Apply the rename before any type conversion on that object that can change
+stored values. Save the rename and type conversion in separate plans if the
+plan cannot verify the conversion under the name the database currently holds.
+For a migration format with a rollback file, the rollback reverses the order
+of the renames.
+
+See [SQL schema renames](../sql/#rename-a-table-or-column) for the comment syntax.
+
 ## Render it
 
 ```bash

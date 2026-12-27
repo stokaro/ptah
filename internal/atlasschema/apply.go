@@ -815,6 +815,15 @@ func computeApplyPlan(
 	if err := computation.planStatements(ctx, opts, info, compared, diff, desired, current); err != nil {
 		return applyComputation{}, err
 	}
+	if opts.forLater && len(diff.Renames) > 0 {
+		// Saved plans verify the rendered conversions against the live names
+		// before applying any statement. Perform that check before saving a plan
+		// that would need to read a name the plan itself establishes.
+		if _, err := roundingscan.FromStatements(info.Dialect, computation.executedSQL(),
+			heldColumns(current, info, placed.naming.schema), heldDomains(current, info)); err != nil {
+			return applyComputation{}, fmt.Errorf("renamed_from: this plan cannot verify the rendered conversions before applying the rename; save the rename and conversion in separate plans: %w", err)
+		}
+	}
 	if opts.roundingsOnly {
 		return computation, nil
 	}

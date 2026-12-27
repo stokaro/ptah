@@ -307,6 +307,9 @@ func (p *parser) tolerateUnknownBlock(scope string, block *hclsyntax.Block) erro
 // tolerateUnknownAttr accepts an attribute name this parser does not model,
 // with the same name-level rule as tolerateUnknownBlock.
 func (p *parser) tolerateUnknownAttr(scope string, attr *hclsyntax.Attribute) error {
+	if attr.Name == renameAttribute {
+		return misplacedRenameAttribute(attr)
+	}
 	p.noteIgnored(IgnoredName{
 		Name:     attr.Name,
 		Kind:     "attribute",
@@ -333,7 +336,11 @@ func (p *parser) checkDroppedBody(body *hclsyntax.Body) error {
 		return nil
 	}
 	for _, name := range slices.Sorted(maps.Keys(body.Attributes)) {
-		if err := p.checkDroppedExpr(body.Attributes[name].Expr); err != nil {
+		attr := body.Attributes[name]
+		if attr.Name == renameAttribute {
+			return misplacedRenameAttribute(attr)
+		}
+		if err := p.checkDroppedExpr(attr.Expr); err != nil {
 			return err
 		}
 	}
@@ -343,6 +350,10 @@ func (p *parser) checkDroppedBody(body *hclsyntax.Body) error {
 		}
 	}
 	return nil
+}
+
+func misplacedRenameAttribute(attr *hclsyntax.Attribute) error {
+	return fmt.Errorf("%s: %s is only supported on table and column declarations", attr.NameRange.String(), attr.Name)
 }
 
 // checkDroppedExpr evaluates one expression under a dropped name and reports
