@@ -28,6 +28,7 @@ func TestStoredNullSafeComparison_PresetValues(t *testing.T) {
 		"MariaDBLegacy":  true,
 		"MariaDB102":     true,
 		"MariaDB1011":    true,
+		"Postgres12":     true,
 		"Postgres13":     true,
 		"Postgres14":     true,
 		"Postgres16":     true,

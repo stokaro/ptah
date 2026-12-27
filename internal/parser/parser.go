@@ -4209,7 +4209,7 @@ func (p *Parser) handlePrimaryKeyOrInlineTableConstraint(table *ast.CreateTableN
 		return true, nil
 	}
 
-	if err := p.parseTableColumnList(constraint); err != nil {
+	if err := p.parseTableColumnList(constraint, p.parseConstraintColumn); err != nil {
 		return false, err
 	}
 	table.AddConstraint(constraint)
@@ -6709,7 +6709,7 @@ func (p *Parser) handleTableConstraintIndex(constraint *ast.ConstraintNode) {
 	p.indexAccessMethod = p.readIndexAccessMethod()
 }
 
-func (p *Parser) parseTableColumnList(constraint *ast.ConstraintNode) error {
+func (p *Parser) parseTableColumnList(constraint *ast.ConstraintNode, readColumn func(int) (ast.ConstraintColumn, error)) error {
 	// Parse column list for PRIMARY KEY, UNIQUE, FOREIGN KEY
 	// CHECK constraints carry expressions instead of column lists.
 	if constraint.Type == ast.CheckConstraint {
@@ -6725,7 +6725,7 @@ func (p *Parser) parseTableColumnList(constraint *ast.ConstraintNode) error {
 	p.localPeriod = false
 	for {
 		period := constraint.Type == ast.ForeignKeyConstraint && p.readPeriodMarker()
-		column, err := p.parseConstraintColumn(len(constraint.Columns))
+		column, err := readColumn(len(constraint.Columns))
 		if err != nil {
 			return err
 		}
@@ -6834,19 +6834,9 @@ func (p *Parser) parseConstraintColumn(position int) (ast.ConstraintColumn, erro
 	column := ast.ConstraintColumn{Name: columnName}
 
 	p.skipWhitespace()
-	if p.current.MatchOperatorValue("(") {
-		p.advance()
-		p.skipWhitespace()
-		prefix, err := p.expectIdentifier()
-		if err != nil {
-			return ast.ConstraintColumn{}, fmt.Errorf("expected column prefix length: %w", err)
-		}
-		column.Prefix = prefix
-		p.skipWhitespace()
-		if err := p.expect(lexer.TokenOperator, ")"); err != nil {
-			return ast.ConstraintColumn{}, fmt.Errorf("expected ')' after column prefix length: %w", err)
-		}
-		p.skipWhitespace()
+	column.Prefix, err = p.readKeyColumnPrefix()
+	if err != nil {
+		return ast.ConstraintColumn{}, err
 	}
 
 	if err := p.readKeyColumnSharding(columnName, position); err != nil {
@@ -6862,6 +6852,35 @@ func (p *Parser) parseConstraintColumn(position int) (ast.ConstraintColumn, erro
 	}
 
 	return column, nil
+}
+
+// readKeyColumnPrefix consumes a prefix length after a named key part.
+func (p *Parser) readKeyColumnPrefix() (string, error) {
+	if !p.current.MatchOperatorValue("(") {
+		return "", nil
+	}
+	p.advance()
+	p.skipWhitespace()
+	if p.target.grammar.Keys.Options && !isBareNumberToken(p.current) {
+		return "", ptaherr.At(p.current.Start, fmt.Errorf("expected a positive column prefix length"))
+	}
+	prefix, err := p.expectIdentifier()
+	if err != nil {
+		return "", fmt.Errorf("expected column prefix length: %w", err)
+	}
+	if p.target.grammar.Keys.Options {
+		size, err := strconv.ParseUint(prefix, 10, 64)
+		if err != nil || size == 0 {
+			return "", fmt.Errorf("column prefix length must be a positive integer, got %q", prefix)
+		}
+		prefix = strconv.FormatUint(size, 10)
+	}
+	p.skipWhitespace()
+	if err := p.expect(lexer.TokenOperator, ")"); err != nil {
+		return "", fmt.Errorf("expected ')' after column prefix length: %w", err)
+	}
+	p.skipWhitespace()
+	return prefix, nil
 }
 
 // readKeyColumnSharding reads HASH or a direction after a key's column on a
@@ -7257,7 +7276,7 @@ func (p *Parser) parseConstraintAfterName(constraint *ast.ConstraintNode) (*ast.
 	}
 
 	// Parse column list for PRIMARY KEY, UNIQUE, FOREIGN KEY
-	err = p.parseTableColumnList(constraint)
+	err = p.parseTableColumnList(constraint, p.parseConstraintColumn)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -9185,11 +9204,9 @@ var alterColumnActionWords = map[string]bool{
 
 // parseAlterColumnAction reads the one action after ALTER COLUMN name.
 //
-// The default, the NOT NULL, the type and an added identity are read, because
-// each is part of a column's declaration. The rest -- statistics, storage,
-// compression, a change to an identity, generation, options -- are refused by
-// name: a schema file that states them here would otherwise parse and change
-// nothing.
+// Read changes to defaults, nullability and types, plus adding an identity
+// and dropping a stored expression. Refuse unmodeled actions by name so a
+// statement cannot parse without changing the column it names.
 func (p *Parser) parseAlterColumnAction(columnName string) (ast.AlterOperation, error) {
 	start := p.current.Start
 	first := strings.ToUpper(p.current.Value)
@@ -9224,15 +9241,8 @@ func (p *Parser) parseAlterColumnAction(columnName string) (ast.AlterOperation, 
 			return p.parseAlterColumnAddIdentity(columnName)
 		}
 	case "DROP":
-		switch {
-		case p.current.MatchIdentifierValue("DEFAULT"):
-			p.advance()
-			return &ast.AlterColumnOperation{ColumnName: columnName, Action: ast.AlterColumnDropDefault}, nil
-		case p.current.MatchIdentifierValue("NOT"):
-			if err := p.expectWords("NOT", "NULL"); err != nil {
-				return nil, fmt.Errorf("expected DROP NOT NULL: %w", err)
-			}
-			return &ast.AlterColumnOperation{ColumnName: columnName, Action: ast.AlterColumnDropNotNull}, nil
+		if op, err := p.parseDropColumnAction(columnName); op != nil || err != nil {
+			return op, err
 		}
 	}
 	action := first
@@ -9243,6 +9253,28 @@ func (p *Parser) parseAlterColumnAction(columnName string) (ast.AlterOperation, 
 		"unsupported ALTER COLUMN %s %s: a schema file may set a column's default, "+
 			"NOT NULL or type this way; declare anything else on the column itself",
 		columnName, action))
+}
+
+// parseDropColumnAction reads a supported DROP action. A nil operation names
+// an action the caller still needs to diagnose.
+func (p *Parser) parseDropColumnAction(columnName string) (ast.AlterOperation, error) {
+	switch {
+	case p.current.MatchIdentifierValue("EXPRESSION") && (!p.target.known || p.target.grammar.Columns.DropStoredExpression):
+		if p.target.known && !p.targetHas(capability.DropStoredGeneratedExpression) {
+			return nil, fmt.Errorf("%w: ALTER COLUMN %s: DROP EXPRESSION requires PostgreSQL 13 or later", ptaherr.ErrUnsupportedFeature, columnName)
+		}
+		p.advance()
+		return &ast.AlterColumnOperation{ColumnName: columnName, Action: ast.AlterColumnDropExpression}, nil
+	case p.current.MatchIdentifierValue("DEFAULT"):
+		p.advance()
+		return &ast.AlterColumnOperation{ColumnName: columnName, Action: ast.AlterColumnDropDefault}, nil
+	case p.current.MatchIdentifierValue("NOT"):
+		if err := p.expectWords("NOT", "NULL"); err != nil {
+			return nil, fmt.Errorf("expected DROP NOT NULL: %w", err)
+		}
+		return &ast.AlterColumnOperation{ColumnName: columnName, Action: ast.AlterColumnDropNotNull}, nil
+	}
+	return nil, nil
 }
 
 // parseAlterColumnType reads the type of ALTER COLUMN ... [SET DATA] TYPE and
@@ -9377,7 +9409,7 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 		p.skipWhitespace()
 	}
 
-	columns, err := p.parseCreateIndexColumns()
+	columns, parts, err := p.parseIndexKeys()
 	if err != nil {
 		return nil, err
 	}
@@ -9419,6 +9451,7 @@ func (p *Parser) parseCreateIndexAfterKeyword(indexType string) (*ast.IndexNode,
 		return nil, err
 	}
 	index := ast.NewIndex(indexName, tableName, columns...)
+	index.Parts = parts
 	index.Type = indexType
 	index.IncludeColumns = includeColumns
 	index.NullsDistinct = nullsDistinct
@@ -9629,6 +9662,34 @@ func (p *Parser) parseCreateIndexStorageParamValue() (string, error) {
 		return strings.ReplaceAll(value, "''", "'"), nil
 	}
 	return value, nil
+}
+
+// parseIndexKeys uses the same key-part grammar for standalone and table
+// indexes where the engine gives both forms the same index options.
+func (p *Parser) parseIndexKeys() ([]string, []ast.IndexPart, error) {
+	if p.target.grammar.Keys.Options {
+		key := &ast.ConstraintNode{}
+		if err := p.parseTableColumnList(key, p.parseStandaloneIndexColumn); err != nil {
+			return nil, nil, err
+		}
+		return key.Columns, indexPartsFromConstraintColumns(key.ColumnParts), nil
+	}
+	columns, err := p.parseCreateIndexColumns()
+	return columns, nil, err
+}
+
+// parseStandaloneIndexColumn retains standalone COLLATE key text while
+// reading supported key parts in the same list with the table grammar.
+func (p *Parser) parseStandaloneIndexColumn(position int) (ast.ConstraintColumn, error) {
+	start := p.current.Start
+	column, err := p.parseConstraintColumn(position)
+	if err != nil || !p.current.MatchIdentifierValue("COLLATE") {
+		return column, err
+	}
+	if _, _, err := p.captureTokens(p.endsBareCheck, "collated index key"); err != nil {
+		return ast.ConstraintColumn{}, err
+	}
+	return ast.ConstraintColumn{Expr: strings.TrimSpace(p.input[start:p.current.Start])}, nil
 }
 
 func (p *Parser) parseCreateIndexColumns() ([]string, error) {

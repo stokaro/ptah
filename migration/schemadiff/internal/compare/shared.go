@@ -1,20 +1,9 @@
 package compare
 
 import (
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
-)
-
-var (
-	defaultAggregateAliasPattern       = regexp.MustCompile(`\b(count|sum|avg|min|max)\(([^)]*)\)\s+as\s+([a-z_][a-z0-9_]*)\b`)
-	defaultColumnAliasPattern          = regexp.MustCompile(`\b([a-z_][a-z0-9_]*)\s+as\s+([a-z_][a-z0-9_]*)\b`)
-	simpleComparisonParenthesesPattern = regexp.MustCompile(
-		`\(([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*\s*` +
-			`(?:=|<>|!=|<=|>=|<|>|like|is(?:\s+not)?)\s*` +
-			`(?:[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)*|[0-9]+(?:\.[0-9]+)?|'[^']*'|true|false|null))\)`,
-	)
 )
 
 func nonEmptyNames(names []string) []string {

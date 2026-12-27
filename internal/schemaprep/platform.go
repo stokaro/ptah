@@ -7,6 +7,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/pgtypename"
 )
 
 // NamesOwnType reports whether typeName is one of the names under which
@@ -167,15 +168,11 @@ func platformType(field schemamodel.Field, targetPlatform string) (fieldType str
 // BIGSERIAL BIGINT and SMALLSERIAL SMALLINT, as PostgreSQL builds them over a
 // sequence.
 func serialInteger(declared string) (string, bool) {
-	switch strings.ToUpper(strings.TrimSpace(declared)) {
-	case "SERIAL":
+	switch integer := pgtypename.SerialInteger(declared); integer {
+	case "integer":
 		return "INT", true
-	case "BIGSERIAL":
-		return "BIGINT", true
-	case "SMALLSERIAL":
-		return "SMALLINT", true
 	default:
-		return "", false
+		return strings.ToUpper(integer), integer != ""
 	}
 }
 

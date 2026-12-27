@@ -456,6 +456,8 @@ An index over a column with a collation is a function-based index in the
 catalog, and its key is listed under a hidden column, `SYS_NC00004$`, with the
 expression `NLSSORT("C",'nls_sort=''BINARY_CI''')`. Ptah reads the key as the
 column it names, so a declared index over the column matches and plans nothing.
+Comparison also checks an index's uniqueness, key order, sort directions and
+expressions. It pairs function-based keys with the spelling stored by Oracle.
 
 ### A collation name has to exist
 

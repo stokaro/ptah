@@ -93,9 +93,7 @@ func DeclareTable(desired *schemamodel.Database, table schemamodel.Table, semant
 	declaration.OwnedObjects = desired.FeatureObjects.ForParent(parent)
 	declaration.FeatureCoverage = desired.FeatureCoverage.ForParent(parent)
 
-	// Expanding every struct's embedded fields for each table made declaring
-	// the tables of a schema grow with the tables times the fields.
-	owned := schemamodel.StructFields(desired.EmbeddedFields, desired.Fields, table.StructName)
+	owned := FieldsFor(desired, table)
 	for i := range owned {
 		owned[i] = owned[i].Clone()
 	}
@@ -124,6 +122,30 @@ func DeclareTable(desired *schemamodel.Database, table schemamodel.Table, semant
 	declaration.Triggers = nilWhenEmpty(triggers)
 
 	return declaration
+}
+
+// FieldsFor returns the table's materialized columns and fills any missing
+// ones from a raw embedding. A finalized composite can retain the generated
+// columns while storing their helper declarations separately.
+func FieldsFor(database *schemamodel.Database, table schemamodel.Table) []schemamodel.Field {
+	if database == nil {
+		return nil
+	}
+	fields := make([]schemamodel.Field, 0)
+	seen := make(map[string]bool)
+	for _, field := range database.Fields {
+		if field.StructName == table.StructName {
+			fields = append(fields, field)
+			seen[field.Name] = true
+		}
+	}
+	for _, field := range schemamodel.StructFields(database.EmbeddedFields, database.Fields, table.StructName) {
+		if !seen[field.Name] {
+			fields = append(fields, field)
+			seen[field.Name] = true
+		}
+	}
+	return fields
 }
 
 // bareTriggerOwner keeps the bare reference accepted on a uniquely declared

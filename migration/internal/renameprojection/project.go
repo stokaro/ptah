@@ -114,12 +114,16 @@ func (c changes) index(index catalog.Index) catalog.Index {
 		index.TableName = newTableName(change, index.TableName)
 		index.Columns = c.columnList(change, index.Columns)
 		index.IncludeColumns = c.columnList(change, index.IncludeColumns)
-		index.Parts = applyTo(index.Parts, func(part catalog.IndexPart) catalog.IndexPart {
-			part.Name = c.column(change, part.Name)
-			return part
-		})
+		index.Parts = c.indexParts(change, index.Parts)
 	}
 	return index
+}
+
+func (c changes) indexParts(change *changedTable, parts []catalog.IndexPart) []catalog.IndexPart {
+	return applyTo(parts, func(part catalog.IndexPart) catalog.IndexPart {
+		part.Name = c.column(change, part.Name)
+		return part
+	})
 }
 
 func (c changes) constraint(constraint catalog.Constraint) catalog.Constraint {
@@ -128,6 +132,7 @@ func (c changes) constraint(constraint catalog.Constraint) catalog.Constraint {
 		constraint.ColumnName = c.column(change, constraint.ColumnName)
 		constraint.ColumnNames = c.columnList(change, constraint.ColumnNames)
 		constraint.IncludeColumns = c.columnList(change, constraint.IncludeColumns)
+		constraint.PrimaryKeyParts = c.indexParts(change, constraint.PrimaryKeyParts)
 	}
 	if constraint.ForeignTable == nil {
 		return constraint

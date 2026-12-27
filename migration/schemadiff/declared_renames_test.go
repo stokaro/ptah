@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/convert/goschematodb"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -69,6 +70,33 @@ func TestCompareDeclaredRenamesKeepHeldIdentity(t *testing.T) {
 	diff.Renames = nil
 	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("unexpected structural diff: %+v", diff))
 	c.Assert(current, qt.DeepEquals, original)
+}
+
+func TestCompareDeclaredRenameKeepsOrderedPrimaryKey(t *testing.T) {
+	for _, dialect := range []string{platform.MySQL, platform.MariaDB} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			runtime := must.Must(builtin.New())
+			before := indexRoundTripSchema(c, runtime, dialect, `CREATE TABLE customers (
+  region varchar(100) NOT NULL, address_id integer NOT NULL, PRIMARY KEY (region(20), address_id DESC)
+);`)
+			desired := indexRoundTripSchema(c, runtime, dialect, `CREATE TABLE customers (
+  region varchar(100) NOT NULL,
+  -- atlas:renamed_from address_id
+  id integer NOT NULL,
+  PRIMARY KEY (region(20), id DESC)
+);`)
+			held := must.Must(goschematodb.ToDBSchema(t.Context(), &before, dialect, runtime))
+
+			diff, err := schemadiff.CompareWithDialect(t.Context(), &desired, held, dialect, runtime)
+			c.Assert(err, qt.IsNil)
+			c.Assert(diff.Renames, qt.DeepEquals, []difftypes.DeclaredRename{{Table: "customers", From: "address_id", To: "id"}})
+			diff.Renames = nil
+			c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("unexpected structural diff: %+v", diff))
+			c.Assert(held.Constraints[0].PrimaryKeyParts, qt.HasLen, 2)
+			c.Check(held.Constraints[0].PrimaryKeyParts[1].Name, qt.Equals, "address_id")
+		})
+	}
 }
 
 func TestCompareAlreadyAppliedDeclaredRenames_HappyPath(t *testing.T) {

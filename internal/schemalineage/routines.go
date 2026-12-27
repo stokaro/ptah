@@ -170,7 +170,7 @@ func deriveRoutine(
 
 	// The view path resolves exactly this shape, and asking it is what keeps
 	// one answer rather than two that drift.
-	viewResult := deriveView(routine.Name, routine.Body, false, columns, bodyReading{})
+	viewResult := deriveView(routine.Name, routine.Body, false, columns, readingFor(dialect))
 	if len(viewResult.Undecided) > 0 {
 		return RoutineResult{Undecided: []UndecidedRoutine{
 			{Routine: routine.Name, Reason: viewResult.Undecided[0].Reason, Kind: kind},
@@ -186,7 +186,13 @@ func deriveRoutine(
 			Kind:       kind,
 		})
 	}
-	return RoutineResult{Edges: edges}
+	var reads []RoutineRead
+	for _, read := range viewResult.Reads {
+		reads = append(reads, RoutineRead{
+			Table: read.Table, Column: read.Column, ByRoutine: routine.Name, Kind: kind, Statement: "select",
+		})
+	}
+	return RoutineResult{Edges: edges, Reads: reads}
 }
 
 // deriveProceduralRoutine resolves the writes a procedural body performs, and

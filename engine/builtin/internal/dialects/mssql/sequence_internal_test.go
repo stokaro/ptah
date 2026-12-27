@@ -178,10 +178,8 @@ func TestRenderer_AlterSequenceReportsATypeChangeItCannotMake(t *testing.T) {
 
 	sql, err := New().Render(node)
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(sql, qt.Contains, "cannot change its type in place")
-	c.Assert(sql, qt.Not(qt.Contains), "AS int")
-	c.Assert(sql, qt.Contains, "ALTER SEQUENCE [s] INCREMENT BY 2;")
+	c.Assert(err, qt.ErrorMatches, `.*SQL Server sequence "s" cannot change its type in place.*`)
+	c.Assert(sql, qt.Equals, "")
 }
 
 // TestRenderer_AlterSequenceWithNoOptionsRendersNothing pins that an ALTER with

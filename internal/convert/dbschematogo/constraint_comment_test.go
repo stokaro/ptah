@@ -45,3 +45,27 @@ func TestConvertDBSchemaToGoSchema_CarriesTheConstraintComment(t *testing.T) {
 	}
 	c.Assert(comments["orders_total_positive"], qt.Equals, "a total is positive")
 }
+
+func TestConvertDBSchemaToGoSchema_CommentedKeysRemainTableConstraints(t *testing.T) {
+	c := qt.New(t)
+	live := commentedCheckCatalog()
+	live.Tables[0].Columns[1].IsUnique = true
+	live.Constraints = []catalog.Constraint{
+		{TableName: "orders", Name: "orders_total_key", Type: "UNIQUE", ColumnNames: []string{"total"}, Comment: "unique comment"},
+		{TableName: "orders", Name: "orders_total_fkey", Type: "FOREIGN KEY", ColumnNames: []string{"total"},
+			ForeignTable: new("orders"), ForeignColumn: new("id"), Comment: "foreign key comment"},
+	}
+	runtime := must.Must(builtin.New())
+
+	declared := must.Must(dbschematogo.ConvertDBSchemaToGoSchema(t.Context(), live, "postgres", runtime))
+	c.Assert(declared.Constraints, qt.HasLen, 2)
+	c.Assert(declared.Fields[1].Unique, qt.IsFalse)
+	c.Assert(declared.Fields[1].Foreign, qt.Equals, "")
+	roundTrip := must.Must(goschematodb.ToDBSchema(t.Context(), declared, "postgres", runtime))
+	comments := make(map[string]string)
+	for _, constraint := range roundTrip.Constraints {
+		comments[constraint.Name] = constraint.Comment
+	}
+	c.Assert(comments["orders_total_key"], qt.Equals, "unique comment")
+	c.Assert(comments["orders_total_fkey"], qt.Equals, "foreign key comment")
+}

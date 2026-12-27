@@ -89,6 +89,19 @@ func TestDeriveAttributesEveryColumnAnExpressionNames(t *testing.T) {
 	})
 }
 
+func TestDeriveLeadingDecimalLiterals(t *testing.T) {
+	c := qt.New(t)
+	db := schemaWith(schemamodel.View{Name: "v", Body: "SELECT .5 AS constant, .5 * id AS half, id * .5 AS also_half FROM users"})
+
+	result := schemalineage.Derive(db)
+
+	c.Assert(result.Undecided, qt.HasLen, 0)
+	c.Assert(result.Edges, qt.DeepEquals, []schemalineage.Edge{
+		{FromTable: "users", FromColumn: "id", ToView: "v", ToColumn: "also_half"},
+		{FromTable: "users", FromColumn: "id", ToView: "v", ToColumn: "half"},
+	})
+}
+
 // TestDeriveResolvesAQualifiedColumnThroughAnAlias covers the table alias.
 func TestDeriveResolvesAQualifiedColumnThroughAnAlias(t *testing.T) {
 	c := qt.New(t)

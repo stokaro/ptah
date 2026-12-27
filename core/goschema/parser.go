@@ -211,7 +211,7 @@ func requireAttributes(kv map[string]string, ctx annotationErrorContext) error {
 	return nil
 }
 
-func missingAttribute(ctx annotationErrorContext, key string) error {
+func missingAttribute(ctx annotationErrorContext, key string) *ptaherr.ParseError {
 	slog.Error("missing required annotation attribute",
 		"directive", ctx.directive,
 		"attribute", key,
@@ -237,9 +237,8 @@ func (s *schemaParseState) parseFieldComment(
 		return err
 	}
 
-	// Validate the directive itself, not each named carrier. For anonymous /
-	// embedded fields field.Names is nil and the loop below would never run,
-	// so doing this inside the loop would let unknown keys slip through.
+	// Validate the directive before its carrier so mistyped attributes receive
+	// the same diagnostic on anonymous and named fields.
 	location := structName
 	if len(field.Names) > 0 {
 		location = structName + "." + field.Names[0].Name
@@ -250,6 +249,14 @@ func (s *schemaParseState) parseFieldComment(
 	); err != nil {
 		return err
 	}
+	if len(field.Names) == 0 {
+		position := s.fset.Position(comment.Slash)
+		return &ptaherr.ParseError{
+			File: position.Filename, Line: position.Line, Column: position.Column,
+			Directive: "ptah:schema:field", Err: ptaherr.ErrMisplacedDirective,
+			Message: "//ptah:schema:field requires a named field",
+		}
+	}
 
 	// The attributes owners add to the directive are read per file, since the
 	// owner answers once the file's tables are known.
@@ -257,6 +264,7 @@ func (s *schemaParseState) parseFieldComment(
 		annotation.Subject{Kind: annotation.SubjectColumn, Struct: structName, Name: kv["name"]}, location); err != nil {
 		return err
 	}
+	s.recordSourceAnnotation(comment, "ptah:schema:field", structName, kv["name"], sourceHasColumnCheck(kv))
 
 	for _, name := range field.Names {
 		enumRaw := kv["enum"]
@@ -362,8 +370,30 @@ func (s *schemaParseState) parseEmbeddedComment(comment *ast.Comment, field *ast
 	if err != nil {
 		return err
 	}
-	if err := validateAttributes(kv, s.annotationContext(comment, "//ptah:embedded", structName)); err != nil {
+	ctx := s.annotationContext(comment, "//ptah:embedded", structName)
+	if err := validateAttributes(kv, ctx); err != nil {
 		return err
+	}
+	mode, hasMode := kv["mode"]
+	if !hasMode {
+		mode = "inline"
+	}
+	switch mode {
+	case "inline", "json", "skip":
+	case "relation":
+		for _, key := range []string{"field", "ref"} {
+			if strings.TrimSpace(kv[key]) == "" {
+				err := missingAttribute(ctx, key)
+				err.Column = s.fset.Position(comment.Slash).Column
+				return err
+			}
+		}
+	default:
+		return &ptaherr.ParseError{
+			File: ctx.file, Line: ctx.line, Column: s.fset.Position(comment.Slash).Column,
+			Directive: "ptah:embedded", Attribute: "mode", Err: ptaherr.ErrInvalidAttributeValue,
+			Message: fmt.Sprintf("invalid mode %q on //ptah:embedded; use inline, json, relation, or skip", mode),
+		}
 	}
 	fieldType := field.Type
 	if pointer, ok := fieldType.(*ast.StarExpr); ok {
@@ -373,9 +403,7 @@ func (s *schemaParseState) parseEmbeddedComment(comment *ast.Comment, field *ast
 	if name, ok := fieldType.(*ast.Ident); ok {
 		fieldTypeName = name.Name
 	}
-	switch kv["mode"] {
-	case "json", "relation", "skip":
-	default:
+	if mode == "inline" {
 		position := s.fset.Position(comment.Slash)
 		if fieldTypeName == "" {
 			return inlineTypeError(position, types.ExprString(field.Type))
@@ -455,6 +483,9 @@ func (s *schemaParseState) parseIndexComment(comment *ast.Comment, structName st
 
 	// Determine target table name - use 'table' attribute if specified, otherwise leave empty for later resolution
 	tableName := kv["table"]
+	if tableName == "" {
+		s.recordSourceAnnotation(comment, "ptah:schema:index", structName, kv["name"], false)
+	}
 
 	// The attributes owners add to the directive, such as YDB's partitioning
 	// and full-text options and the MySQL block-size hint, are read by their
@@ -552,6 +583,9 @@ func (s *schemaParseState) parseConstraintComment(comment *ast.Comment, structNa
 		return ownerAttributeError(s.annotationContext(comment, "//ptah:schema:constraint", structName), err)
 	}
 	constraint := parseConstraintComment(kv, structName)
+	if constraint.Table == "" {
+		s.recordSourceAnnotation(comment, "ptah:schema:constraint", structName, constraint.Name, false)
+	}
 	if !constraintkind.Valid(constraint.Type) {
 		return ownerAttributeError(s.annotationContext(comment, "//ptah:schema:constraint", structName),
 			fmt.Errorf("%w: constraint %q has unsupported common kind %q", ptaherr.ErrUnsupportedFeature, constraint.Name, constraint.Type))
@@ -837,6 +871,14 @@ func (s *schemaParseState) parseTableComment(comment *ast.Comment, structName st
 		return err
 	}
 	primaryKey := splitCSVAttribute(kv["primary_key"])
+	checks, err := splitTableChecks(kv["checks"])
+	if err != nil {
+		return &ptaherr.ParseError{
+			File: ctx.file, Line: ctx.line, Column: s.fset.Position(comment.Slash).Column,
+			Directive: "ptah:schema:table", Attribute: "checks", Err: ptaherr.ErrInvalidAttributeValue,
+			Message: fmt.Sprintf("invalid checks on //ptah:schema:table for %s: %v", structName, err),
+		}
+	}
 	if !keyFacets.IsZero() && len(primaryKey) == 0 {
 		// A setting of the key needs the key written where it can hang:
 		// a field's `primary` renders as a column's PRIMARY KEY, which has
@@ -855,7 +897,7 @@ func (s *schemaParseState) parseTableComment(comment *ast.Comment, structName st
 		PrimaryKey:        primaryKey,
 		PrimaryKeyComment: kv["primary_key_comment"],
 		PrimaryKeyFacets:  keyFacets,
-		Checks:            splitCSVAttribute(kv["checks"]),
+		Checks:            checks,
 		DependsOn:         splitDependsOn(kv["depends_on"]),
 		CustomSQL:         kv["custom"],
 		Facets:            facets,
@@ -865,6 +907,7 @@ func (s *schemaParseState) parseTableComment(comment *ast.Comment, structName st
 	if err := temporalkeys.CheckPrimaryKey(declared); err != nil {
 		return ownerAttributeError(ctx, err)
 	}
+	s.recordSourceAnnotation(comment, "ptah:schema:table", structName, tableName, false)
 	s.tableDirectives = append(s.tableDirectives, declared)
 	return nil
 }
@@ -1434,7 +1477,7 @@ func (s *schemaParseState) processFileAST(f *ast.File) error {
 	structDecls := collectStructDeclarations(f)
 	if s.inline != nil {
 		for _, declared := range structDecls {
-			s.inline.record(declared.name, s.packageScope)
+			s.inline.record(declared.name, s.packageScope, s.fset.Position(declared.structType.Pos()))
 		}
 	}
 

@@ -3985,12 +3985,9 @@ func TableCreationFor(desired *schemamodel.Database, table schemamodel.Table, na
 	}
 	creation.OwnedObjects = desired.FeatureObjects.ForParent(parent)
 	creation.FeatureCoverage = desired.FeatureCoverage.ForParent(parent)
-	all := schemamodel.ProcessEmbeddedFields(desired.EmbeddedFields, desired.Fields)
-	owned := make([]schemamodel.Field, 0, len(all))
-	for _, field := range all {
-		if field.StructName == table.StructName {
-			owned = append(owned, field.Clone())
-		}
+	owned := schemacapture.FieldsFor(desired, table)
+	for i := range owned {
+		owned[i] = owned[i].Clone()
 	}
 	creation.Fields = owned
 	creation.Enums = schemacapture.EnumsFor(owned, desired.Enums)

@@ -1235,7 +1235,7 @@
   },
   {
     "name": "schema_lineage",
-    "description": "Trace which base columns feed each view column, which base columns each routine reads, and which tables and columns each routine writes, in a declared Ptah schema. Answers what breaks if a column is dropped, before the drop. Views and routines whose bodies cannot be resolved are reported rather than omitted.",
+    "description": "Trace which base columns feed each view column, which other columns views and routines read, and which tables and columns routines write, in a declared Ptah schema. Answers what breaks if a column is dropped, before the drop. Views and routines whose bodies cannot be resolved are reported rather than omitted.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {
@@ -1311,6 +1311,35 @@
         },
         "notice": {
           "type": "string"
+        },
+        "reads": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "by_view": {
+                "type": "string"
+              },
+              "column": {
+                "type": "string"
+              },
+              "materialized": {
+                "type": "boolean"
+              },
+              "table": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "table",
+              "column",
+              "by_view"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
         },
         "routines": {
           "additionalProperties": false,
@@ -1473,6 +1502,7 @@
       },
       "required": [
         "edges",
+        "reads",
         "undecided",
         "routines",
         "notice"

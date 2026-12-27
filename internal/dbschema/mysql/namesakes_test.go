@@ -45,6 +45,12 @@ func (s namesakeServer) answer(query string, args []driver.NamedValue) (dbtest.Q
 			result.Rows = append(result.Rows, []driver.Value{table, "BASE TABLE", "", "utf8mb4_0900_ai_ci", "Dynamic"})
 		}
 		return result, nil
+	case strings.Contains(query, "FROM information_schema.COLUMNS") && strings.Contains(query, "COLUMN_COMMENT"):
+		var views [][]driver.Value
+		for _, view := range s.views[args[0].Value.(string)] {
+			views = append(views, []driver.Value{view})
+		}
+		return fakeViewColumns(views, "a"), nil
 	case strings.Contains(query, "FROM information_schema.VIEWS"):
 		result := dbtest.QueryResult{Columns: []string{"TABLE_NAME", "VIEW_DEFINITION", "CHECK_OPTION", "SECURITY_TYPE", "DEFINER", "CURRENT_USER()"}}
 		for _, view := range s.views[args[0].Value.(string)] {

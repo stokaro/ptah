@@ -208,7 +208,7 @@ type Reference struct {
 // first and then the table constraints, each in declaration order.
 func References(database schemamodel.Database) []Reference {
 	var references []Reference
-	for _, field := range schemamodel.ProcessEmbeddedFields(database.EmbeddedFields, database.Fields) {
+	for _, field := range schemaprep.FieldsWithEmbeddedMaterializations(&database) {
 		if field.Foreign == "" {
 			continue
 		}

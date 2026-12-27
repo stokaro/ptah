@@ -252,6 +252,9 @@ func planBidirectionalSchemaDiffWithRefs(
 	if err := refuseUnrestorableRoutines(opts.Diff, opts.CurrentSchema, prior); err != nil {
 		return nil, err
 	}
+	if err := refuseUnrestorableUniqueIndexes(opts.Diff, opts.CurrentSchema, dialect); err != nil {
+		return nil, err
+	}
 	if err := refuseUnrestorableViews(opts.Diff, opts.CurrentSchema, dialect, opts.Runtime); err != nil {
 		return nil, err
 	}

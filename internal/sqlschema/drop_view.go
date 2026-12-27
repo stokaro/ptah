@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/deporder"
 )
@@ -77,7 +78,7 @@ func applyViewDrop(ctx context.Context, database *schemamodel.Database, document
 		return fmt.Errorf("%s %s: %s still reads the view", drop.statement, drop.written, reader)
 	}
 	reaches := func(other string) bool {
-		return resolveDeclaredName(sourcePlatform, unqualified(normalizeSQLTableReference(sourcePlatform, other), sourcePlatform), []string{name}) == 0
+		return resolveDeclaredName(sourcePlatform, unqualified(other, sourcePlatform), []string{name}) == 0
 	}
 	if err := detachFrom(ctx, document, databases, func(schema, table string) bool {
 		return reaches(schemamodel.QualifyTableName(schema, table))
@@ -146,18 +147,14 @@ func viewReader(databases []*schemamodel.Database, name, sourcePlatform string) 
 	if !viewsBlockDrop(sourcePlatform) {
 		return ""
 	}
-	bare := name
-	if _, table := normalizeSQLTableIdentifier(sourcePlatform, name); table != "" {
-		bare = table
-	}
 	for _, database := range databases {
 		for _, view := range database.Views {
-			if unqualified(view.Name, sourcePlatform) != name && deporder.ReferencesIdentifier(view.Body, bare) {
+			if unqualified(view.Name, sourcePlatform) != name && deporder.QueryReadsRelation(view.Body, name, sourcePlatform, identifier.ForDialect(sourcePlatform)) {
 				return fmt.Sprintf("view %s", view.Name)
 			}
 		}
 		for _, view := range database.MaterializedViews {
-			if unqualified(view.Name, sourcePlatform) != name && deporder.ReferencesIdentifier(view.Body, bare) {
+			if unqualified(view.Name, sourcePlatform) != name && deporder.QueryReadsRelation(view.Body, name, sourcePlatform, identifier.ForDialect(sourcePlatform)) {
 				return fmt.Sprintf("materialized view %s", view.Name)
 			}
 		}

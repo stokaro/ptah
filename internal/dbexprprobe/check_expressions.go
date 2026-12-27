@@ -4,11 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"slices"
 	"strings"
 
 	"ptah.run/config"
-	"ptah.run/core/platform"
 	"ptah.run/internal/probetext"
 )
 
@@ -152,10 +150,7 @@ func resolveOnePostgresCheckExpression(
 		return config.CheckExpression{}, err
 	}
 
-	relation := newProbeRelation(probe.Table, "ptah_check_probe", index)
-	if on := temporaryTablesOn(dialect); on != "" {
-		relation.setup = slices.Insert(relation.setup, 0, on)
-	}
+	relation := newProbeRelation(probe.Table, "ptah_check_probe", index, dialect)
 	statements := relation.statements(fmt.Sprintf(
 		"CREATE TEMPORARY TABLE %s (%s, CONSTRAINT ptah_check_probe_ck CHECK (%s\n))",
 		relation.name, checkProbeColumnList(probe.Columns), written))
@@ -197,24 +192,6 @@ func resolveOnePostgresCheckExpression(
 		return config.CheckExpression{}, fmt.Errorf("resolve check expressions: release probe: %w", err)
 	}
 	return config.CheckExpression{Expression: strings.TrimSpace(stored), Resolved: true}, nil
-}
-
-// temporaryTablesOn is the statement that makes temporary tables available
-// for the rest of the transaction on dialect's server, or "" where they need
-// no setting
-// ([ptah.run/core/platform/descriptor.Comparison.TemporaryTablesSetting]).
-// Without it CockroachDB v26.4.1 refuses the probe table with XCEXF, and the
-// CHECK is compared as written: it stores `code <> 'C:x'` as
-// `(code != 'C:x'::text)`, so the plan drops the CHECK and adds it again on
-// every run. set_config's third argument keeps the setting to the
-// transaction, and the probe's rollback to its savepoint turns it off again.
-func temporaryTablesOn(dialect string) string {
-	described, _ := platform.Lookup(dialect)
-	setting := described.Comparison.TemporaryTablesSetting
-	if setting == "" {
-		return ""
-	}
-	return "SELECT set_config('" + setting + "', 'on', true)"
 }
 
 // checkProbeColumnList renders the probe table's columns.

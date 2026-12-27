@@ -48,3 +48,25 @@ func TestCompareSQLiteStringDefault_Changed(t *testing.T) {
 		})
 	}
 }
+
+func TestCompareSQLiteBooleanDefaultsUseColumnAffinity(t *testing.T) {
+	tests := []struct {
+		name, column, reported string
+		modified               int
+	}{
+		{"true from the catalog", "a INTEGER DEFAULT 1", "TRUE", 0},
+		{"false from the catalog", "a REAL DEFAULT 0", "false", 0},
+		{"a true declaration", "a INTEGER DEFAULT TRUE", "1", 0},
+		{"a false declaration", "a NUMERIC DEFAULT FALSE", "0", 0},
+		{"a different boolean", "a INTEGER DEFAULT 0", "TRUE", 1},
+		{"a string on INTEGER", "a INTEGER DEFAULT 1", "'true'", 1},
+		{"a string on TEXT", "a TEXT DEFAULT '1'", "TRUE", 1},
+		{"a string on BLOB", "a BLOB DEFAULT '0'", "FALSE", 1},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(compareDeclaredDefault(c, platform.SQLite, test.column, test.reported), qt.Equals, test.modified)
+		})
+	}
+}

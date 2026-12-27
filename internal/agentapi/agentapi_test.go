@@ -216,3 +216,28 @@ func TestValidateSchemaCancellationIsNotASchemaProblem(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, context.Canceled)
 	c.Assert(response, qt.IsNil)
 }
+
+func TestSchemaLineageReportsViewReads(t *testing.T) {
+	c := qt.New(t)
+	source := writeSchema(c, `package models
+
+//ptah:schema:table name="authors"
+type Author struct {
+	//ptah:schema:field name="id" type="BIGINT" primary="true"
+	ID int64
+	//ptah:schema:field name="active" type="BOOLEAN"
+	Active bool
+}
+
+//ptah:schema:view name="active_authors" body="SELECT id FROM authors WHERE active"
+type ActiveAuthors struct{}
+`)
+
+	response, err := schemaSession(c, source).SchemaLineage(t.Context(),
+		agentapi.SchemaLineageRequest{Source: source, Dialect: "postgres"})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(response.Reads, qt.DeepEquals, []agentapi.LineageViewRead{
+		{Table: "authors", Column: "active", ByView: "active_authors"},
+	})
+}

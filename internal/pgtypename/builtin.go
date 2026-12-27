@@ -29,6 +29,12 @@ var serialNames = map[string]string{
 	"serial": "int4", "serial4": "int4", "bigserial": "int8", "serial8": "int8", "smallserial": "int2", "serial2": "int2",
 }
 
+// SerialInteger is the integer type a serial declaration stores, or empty
+// for any other declaration.
+func SerialInteger(spelling string) string {
+	return catalogSpellings[serialNames[strings.ToLower(strings.TrimSpace(spelling))]]
+}
+
 // catalogNames are the types of pg_catalog, which the server searches ahead of
 // every other schema, so a name without a schema reaches them first.
 var catalogNames = strings.Fields(`

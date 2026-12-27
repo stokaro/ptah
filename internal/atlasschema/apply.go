@@ -46,6 +46,7 @@ import (
 	"ptah.run/internal/protectedtable"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/renderdiag"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/roundingscan"
@@ -871,7 +872,17 @@ func (c *applyComputation) planStatements(
 	desired *schemamodel.Database,
 	current *catalog.Database,
 ) error {
+	diagnostics := opts.Diagnostics
+	if diagnostics == nil {
+		diagnostics = rundiag.Stream(ctx)
+	}
+	for _, index := range desired.Indexes {
+		if omitted, ok := renderdiag.OmittedIndexPredicate(info.Dialect, index.Name, index.Condition); ok {
+			c.omissions = append(c.omissions, omitted.ForTarget(info.Dialect))
+		}
+	}
 	if !enumrebuild.Plans(diff) || opts.roundingsOnly && len(c.roundings) == 0 {
+		omissionnote.Report(ctx, diagnostics, c.omissions)
 		return nil
 	}
 	// The planner is handed the comparison as it came back, with the
@@ -904,8 +915,12 @@ func (c *applyComputation) planStatements(
 	if err != nil {
 		return fmt.Errorf("generate schema apply operations: %w", err)
 	}
-	omissionnote.Report(ctx, rundiag.Stream(ctx), plan.Result.Omissions)
-	c.omissions = plan.Result.Omissions
+	for _, omission := range plan.Result.Omissions {
+		if !slices.Contains(c.omissions, omission) {
+			c.omissions = append(c.omissions, omission)
+		}
+	}
+	omissionnote.Report(ctx, diagnostics, c.omissions)
 	effects := planeffect.Target{
 		Current:       current,
 		DefaultSchema: defaultSchemaOf(info),

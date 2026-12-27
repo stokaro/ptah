@@ -734,6 +734,7 @@ var mysqlFamilyRounding = descriptor.Rounding{
 func mysqlComparison() descriptor.Comparison {
 	return descriptor.Comparison{
 		DeclaredRenames:                true,
+		OmitsIndexPredicates:           true,
 		TypeAttributes:                 descriptor.TypeAttributes{AutoIncrement: true, CharacterSet: true, Collation: true, Nullability: true, Serial: "BIGINT UNSIGNED"},
 		TimePrecision:                  descriptor.TimePrecision{Compared: true},
 		BareTypes:                      descriptor.BareTypes{Stated: true, DecimalPrecision: 10, FloatBits: 24, RealBits: 53, LobTiers: true},

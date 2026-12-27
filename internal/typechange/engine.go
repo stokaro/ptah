@@ -2,6 +2,7 @@ package typechange
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/platform/descriptor"
@@ -146,20 +147,51 @@ func (e Engine) Same(left, right string) bool {
 // spellings of one type read alike. An array is its element and a marker. It is false
 // for a type with no size to resolve.
 func (e Engine) resolvedSize(raw string) (string, bool) {
-	clean := normalizeName(raw)
-	if interval, ok := e.resolvedInterval(clean); ok {
-		return interval, true
+	element, isArray := normalize.ArrayElement(strings.ToLower(strings.TrimSpace(raw)))
+	clean := normalizeName(element)
+	resolved, ok := e.resolvedInterval(clean)
+	if !ok {
+		resolved, ok = e.resolvedElement(parseSpec(clean))
 	}
-	element, isArray := normalize.ArrayElement(clean)
-	resolved, ok := e.resolvedElement(parseSpec(element))
+	resolved += NumericModifiers(element)
 	if isArray {
 		resolved += "[]"
 	}
 	return resolved, ok
 }
 
+// NumericModifiers returns the part of a decimal or floating-point type
+// that changes its sign or display. ZEROFILL also implies UNSIGNED.
+func NumericModifiers(raw string) string {
+	raw = strings.ToLower(raw)
+	if !strings.Contains(raw, "unsigned") && !strings.Contains(raw, "zerofill") {
+		return ""
+	}
+	name := parseSpec(normalizeName(raw)).name
+	switch name {
+	case "decimal", "numeric", "dec", "fixed", "float", "real", "double":
+	default:
+		return ""
+	}
+	attributes := raw
+	if _, after, ok := strings.Cut(attributes, ")"); ok {
+		attributes = after
+	}
+	words := strings.Fields(attributes)
+	switch {
+	case slices.Contains(words, "zerofill"):
+		return " unsigned zerofill"
+	case slices.Contains(words, "unsigned"):
+		return " unsigned"
+	default:
+		return ""
+	}
+}
+
 func (e Engine) resolvedElement(s spec) (string, bool) {
 	switch {
+	case s.name == "money" || s.name == "smallmoney":
+		return s.name, true
 	case s.kind == "decimal":
 		size, ok := decimalSizeOf(s, &e)
 		if !ok || size.unlimited {
@@ -206,12 +238,12 @@ func (e Engine) resolvedBytes(s spec) (string, bool) {
 // stringFamily folds the names of one string type. PostgreSQL's catalog calls `char(1)`
 // `bpchar(1)`, and a bare bpchar differs from a bare char by the length it resolves to.
 // NVARCHAR stands with VARCHAR as the comparison already folds it, and NCHAR stands alone
-// as it does there.
+// as it does there. Oracle NVARCHAR2 uses the national character set.
 func stringFamily(name string) string {
 	switch name {
 	case "char", "character", "bpchar":
 		return "char"
-	case "varchar", "nvarchar", "varchar2", "nvarchar2":
+	case "varchar", "nvarchar", "varchar2":
 		return "varchar"
 	default:
 		return name

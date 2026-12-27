@@ -236,6 +236,8 @@ const (
 	AlterColumnSetNotNull AlterColumnAction = "SET NOT NULL"
 	// AlterColumnDropNotNull makes the column nullable.
 	AlterColumnDropNotNull AlterColumnAction = "DROP NOT NULL"
+	// AlterColumnDropExpression makes a stored generated column ordinary.
+	AlterColumnDropExpression AlterColumnAction = "DROP EXPRESSION"
 	// AlterColumnSetType changes the column's type to Type.
 	AlterColumnSetType AlterColumnAction = "SET DATA TYPE"
 	// AlterColumnAddIdentity makes the column an identity column, generated as

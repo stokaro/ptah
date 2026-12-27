@@ -5,6 +5,7 @@ package generator
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -12,10 +13,38 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/constraintscope"
+	"ptah.run/internal/indexscope"
 	"ptah.run/internal/schemaprep"
 )
+
+// refuseUnrestorableUniqueIndexes keeps a rollback from restoring only the
+// visible columns of a unique key a server could not describe completely.
+func refuseUnrestorableUniqueIndexes(diff *difftypes.SchemaDiff, database *catalog.Database, dialect string) error {
+	semantics := diff.EffectiveIdentifierSemantics(dialect)
+	incomplete := make(map[difftypes.IndexRef]bool)
+	for _, index := range database.Indexes {
+		if index.IsUnique && index.KeyPartsIncomplete {
+			ref := difftypes.IndexRef{Name: index.Name, TableName: index.QualifiedTableName()}
+			incomplete[indexscope.IdentityKeyWithSemantics(semantics, ref)] = true
+		}
+	}
+	removals := diff.IndexRemovals()
+	for _, constraint := range diff.ConstraintsRemoved {
+		if strings.EqualFold(constraint.Type, "UNIQUE") {
+			removals = append(removals, difftypes.IndexRef{Name: constraint.Name, TableName: constraint.TableName})
+		}
+	}
+	for _, ref := range removals {
+		if incomplete[indexscope.IdentityKeyWithSemantics(semantics, ref)] {
+			return fmt.Errorf("%w: cannot restore unique index %q on table %q: its catalog key parts are incomplete",
+				ptaherr.ErrInvalidSchemaDiff, ref.Name, ref.TableName)
+		}
+	}
+	return nil
+}
 
 // reverseIndexRemovals splits the up direction's index removals by what the
 // object each one names actually is, because the down direction has to put that

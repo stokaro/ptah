@@ -33,19 +33,29 @@ import (
 // carries a cast, `'{}'::jsonb`, which does not end in a quote, and a bare
 // value that merely happens to start with one.
 func IsSQLLiteral(s string) bool {
-	return isLiteral(s, 0)
+	return isLiteral(s, 0, true)
 }
 
 // IsEscapedSQLLiteral is [IsSQLLiteral] for an engine that reads a backslash inside a string
 // literal as an escape, such as ClickHouse: there `'it\'s'` is one literal, where a reader
 // that does not know the escape ends it at the quote behind the backslash.
 func IsEscapedSQLLiteral(s string) bool {
-	return isLiteral(s, '\\')
+	return isLiteral(s, '\\', true)
+}
+
+// IsQuotedString reports whether s is exactly one single-quoted string.
+func IsQuotedString(s string) bool {
+	return isLiteral(s, 0, false)
+}
+
+// IsEscapedQuotedString is IsQuotedString with backslash escaping.
+func IsEscapedQuotedString(s string) bool {
+	return isLiteral(s, '\\', false)
 }
 
 // isLiteral walks a literal. escape is the byte that escapes the one behind it, or zero for
 // an engine with none.
-func isLiteral(s string, escape byte) bool {
+func isLiteral(s string, escape byte, allowCast bool) bool {
 	if len(s) < 2 || s[0] != '\'' {
 		return false
 	}
@@ -80,7 +90,7 @@ func isLiteral(s string, escape byte) bool {
 	// producer of this shape is the SQL parser, which builds it from a literal
 	// it has already recognized.
 	rest := s[i+1:]
-	return rest == "" || (strings.HasPrefix(rest, "::") && len(rest) > 2)
+	return rest == "" || (allowCast && strings.HasPrefix(rest, "::") && len(rest) > 2)
 }
 
 // Render returns value ready to follow `DEFAULT`, quoting it with quote only
@@ -205,7 +215,7 @@ func Typed(columnType, value string, quote func(string) string) string {
 // rebuild copies in place of a null, so both write one default one way.
 func ForAffinity(affinity, value string) string {
 	trimmed := strings.TrimSpace(value)
-	if strings.HasPrefix(trimmed, "'") && strings.HasSuffix(trimmed, "'") {
+	if IsQuotedString(trimmed) {
 		return trimmed
 	}
 	if affinity != "TEXT" && affinity != "BLOB" {

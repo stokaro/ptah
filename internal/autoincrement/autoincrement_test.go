@@ -41,7 +41,9 @@ func TestSerialType(t *testing.T) {
 		{declared: "bigserial", want: true},
 		{declared: " SmallSerial ", want: true},
 		{declared: "INT", want: false},
-		{declared: "SERIAL4", want: false},
+		{declared: "SERIAL2", want: true},
+		{declared: "SERIAL4", want: true},
+		{declared: "SERIAL8", want: true},
 	}
 	for _, test := range tests {
 		t.Run(test.declared, func(t *testing.T) {

@@ -10,8 +10,7 @@ import (
 // ReadBack answers what a MySQL or MariaDB read reports for a declared index.
 // A read reports INDEX_TYPE as the index's method, and the comparison reads
 // the index's kind and method from it through internal/mysqlindex; a unique
-// index that carries a block size, a comment or a method holds options a
-// UNIQUE constraint cannot.
+// index can carry options and key parts a UNIQUE constraint cannot.
 type ReadBack struct{}
 
 var _ schemaprojection.ReadBack = ReadBack{}
@@ -28,11 +27,10 @@ func (ReadBack) IndexMethod(indexType string) (string, bool) {
 	return mysqlindex.Method(indexType), true
 }
 
-// UniqueIndexDetail reports whether a unique index holds a block size, a
-// comment or a method. The block-size observation is one only an index
-// carries: a reader gives one to an index with a hint or on a table that
-// keeps one.
+// UniqueIndexDetail reports index-only options or key parts on a UNIQUE key.
+// The reader observes block size on indices with hints and on tables that
+// retain hints.
 func (ReadBack) UniqueIndexDetail(index catalog.Index) bool {
 	_, observed, _ := mysqlschema.IndexBlockSize(index.Facets)
-	return observed || index.Comment != "" || mysqlindex.Method(index.Method) != ""
+	return observed || index.Comment != "" || mysqlindex.Method(index.Method) != "" || mysqlindex.HasKeyPartOptions(index)
 }

@@ -4,6 +4,7 @@
 package postgres
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -34,6 +35,7 @@ import (
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlscript"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/viewcheck"
 )
 
 // Renderer provides PostgreSQL-specific SQL rendering
@@ -1948,16 +1950,7 @@ func (r *Renderer) processFieldType(fieldType string, enums []string) (string, e
 // and no type of its own: `ALTER COLUMN c TYPE bigserial` answers `type "bigserial"
 // does not exist`. The column keeps the sequence it has.
 func serialStorageType(typeName string) string {
-	switch strings.ToLower(strings.TrimSpace(typeName)) {
-	case "smallserial", "serial2":
-		return "smallint"
-	case "serial", "serial4":
-		return "integer"
-	case "bigserial", "serial8":
-		return "bigint"
-	default:
-		return typeName
-	}
+	return cmp.Or(pgtypename.SerialInteger(typeName), typeName)
 }
 
 // generatesItsOwnValues reports whether this renderer wrote something that
@@ -1978,12 +1971,7 @@ func generatesItsOwnValues(column *ast.ColumnNode) bool {
 }
 
 func sequenceBackedType(fieldType string) bool {
-	switch strings.ToUpper(strings.TrimSpace(fieldType)) {
-	case "SMALLSERIAL", "SERIAL", "BIGSERIAL", "AUTO_INCREMENT", "BIGINT AUTO_INCREMENT":
-		return true
-	default:
-		return strings.Contains(strings.ToUpper(fieldType), "AUTO_INCREMENT")
-	}
+	return pgtypename.SerialInteger(fieldType) != "" || strings.Contains(strings.ToUpper(fieldType), "AUTO_INCREMENT")
 }
 
 // Helper method to check if a type is an enum
@@ -3351,19 +3339,10 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 	}
 	target := r.escapeQualifiedIdentifier(node.Name)
 	r.w.WriteLinef("%s %s%s AS", create, target, options)
-	body := strings.TrimSpace(node.Body)
-	if node.WithCheck {
-		// The check option is part of the statement the body ends, so a
-		// body that keeps its closing semicolon, as pg_get_viewdef writes
-		// it, would leave the clause a statement of its own.
-		body = strings.TrimSpace(strings.TrimSuffix(body, ";"))
-	}
+	body, check := viewcheck.SQL(strings.TrimSpace(node.Body), node)
 	r.w.WriteLine(body)
-	switch {
-	case node.WithCheck && node.LocalCheck:
-		r.w.WriteLine("WITH LOCAL CHECK OPTION")
-	case node.WithCheck:
-		r.w.WriteLine("WITH CHECK OPTION")
+	if check != "" {
+		r.w.WriteLine(check)
 	}
 	r.w.WriteLine(";")
 	r.writeCreatedObjectComment(ast.CommentedView, target, node.Name, node.Comment)

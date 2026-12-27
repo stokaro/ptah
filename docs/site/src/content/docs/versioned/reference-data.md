@@ -44,6 +44,10 @@ type Country struct {
 }
 ```
 
+The data migration reads column definitions from the existing target table.
+Include `//ptah:schema:table` when the Go struct also declares that table's
+schema.
+
 The row-data file is resolved relative to the Go source directory. Every command
 that reads it applies one boundary: `ptah schema plan`, `schema apply`, `schema
 drift`, `schema push`, `ptah migrations data`, and `ptah-compat schema apply` and

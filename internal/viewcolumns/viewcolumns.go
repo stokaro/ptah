@@ -20,6 +20,8 @@ import (
 	"unicode"
 
 	"ptah.run/internal/lexer"
+	"ptah.run/internal/sqlident"
+	"ptah.run/internal/tableref"
 )
 
 // ErrUnreadableSelectList marks a body whose SELECT list this package declines
@@ -46,6 +48,26 @@ func WithAliases(body, dialect string, names []string) (string, error) {
 	if len(names) == 0 {
 		return body, nil
 	}
+	return withAliases(body, dialect, names, selectItem.named)
+}
+
+// WithCatalogNames preserves the output names of a stored view when its query
+// and its ordinal column names are reported separately. An item that already
+// emits the catalog name is left as written. Other items receive an explicit
+// alias in the dialect's spelling.
+func WithCatalogNames(body, dialect string, names []string) (string, error) {
+	if len(names) == 0 {
+		return "", fmt.Errorf("%w: the catalog reports no output columns", ErrUnreadableSelectList)
+	}
+	return withAliases(body, dialect, names, func(item selectItem, end int, name string) string {
+		if item.emits(dialect, end, name) {
+			return item.body[item.start:item.end]
+		}
+		return item.named(end, sqlident.Ident(dialect, sqlident.CatalogName(dialect, name)))
+	})
+}
+
+func withAliases(body, dialect string, names []string, spell func(selectItem, int, string) string) (string, error) {
 	body = strings.TrimSpace(body)
 	list, err := readSelectList(body, dialect)
 	if err != nil {
@@ -58,8 +80,8 @@ func WithAliases(body, dialect string, names []string) (string, error) {
 	var rewritten strings.Builder
 	rewritten.WriteString(strings.TrimSpace(body[:list.start]))
 	for i, item := range list.items {
-		name := strings.TrimSpace(names[i])
-		if name == "" {
+		name := names[i]
+		if strings.TrimSpace(name) == "" {
 			return "", fmt.Errorf("%w: column %d has no name", ErrUnreadableSelectList, i+1)
 		}
 		end, err := item.expressionEnd()
@@ -69,13 +91,37 @@ func WithAliases(body, dialect string, names []string) (string, error) {
 		if i > 0 {
 			rewritten.WriteString(",")
 		}
-		rewritten.WriteString(item.named(body, end, name))
+		rewritten.WriteString(spell(item, end, name))
 	}
 	if suffix := strings.TrimSpace(body[list.end:]); suffix != "" {
 		separate(&rewritten)
 		rewritten.WriteString(suffix)
 	}
 	return rewritten.String(), nil
+}
+
+// emits checks the name of an explicit alias or a simple column reference.
+func (i selectItem) emits(dialect string, expressionEnd int, catalogName string) bool {
+	last := i.tokens[len(i.tokens)-1]
+	if !last.names() {
+		return false
+	}
+	if expressionEnd == last.End {
+		for index, token := range i.tokens {
+			if index%2 == 0 && !token.names() || index%2 == 1 && token.Value != "." {
+				return false
+			}
+		}
+	}
+	written := last.Value
+	if name, ok := sqlident.ReadName(dialect, written); ok {
+		return name == catalogName
+	}
+	if last.quoted() {
+		ref, ok := tableref.Parse(written)
+		return ok && !ref.Qualified && ref.Name == catalogName
+	}
+	return sqlident.StoredName(dialect, written) == catalogName
 }
 
 // separate writes a space unless what is written already ends in white space.
@@ -90,12 +136,13 @@ func separate(text *strings.Builder) {
 // and white space before it. An item with a comment keeps its text around the
 // expression: the line break that ends a line comment has to stay, or the
 // comment hides what follows it.
-func (i selectItem) named(body string, end int, name string) string {
+func (i selectItem) named(end int, name string) string {
+	name = strings.TrimSpace(name)
 	last := i.tokens[len(i.tokens)-1].End
 	if !i.commented {
-		return " " + body[i.tokens[0].Start:end] + " AS " + name
+		return " " + i.body[i.tokens[0].Start:end] + " AS " + name
 	}
-	text := body[i.start:end] + " AS " + name + body[last:i.end]
+	text := i.body[i.start:end] + " AS " + name + i.body[last:i.end]
 	if !unicode.IsSpace(rune(text[0])) {
 		text = " " + text
 	}

@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/schemaprep"
 )
 
@@ -21,14 +22,9 @@ func Declared(field schemamodel.Field) bool {
 }
 
 // SerialType reports whether a declared type is one of PostgreSQL's serial
-// types, SERIAL, BIGSERIAL or SMALLSERIAL, in any case.
+// types or their aliases, in any case.
 func SerialType(declared string) bool {
-	switch strings.ToUpper(strings.TrimSpace(declared)) {
-	case "SERIAL", "BIGSERIAL", "SMALLSERIAL":
-		return true
-	default:
-		return false
-	}
+	return pgtypename.SerialInteger(declared) != ""
 }
 
 // CounterType reports whether a declared type names a generated counter

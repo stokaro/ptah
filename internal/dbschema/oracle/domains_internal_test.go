@@ -163,7 +163,11 @@ func TestReadDomains_RecordsWhatTheModelCannotCarry(t *testing.T) {
 	objects, err := read.FeatureObjects.All()
 	c.Assert(err, qt.IsNil)
 	c.Assert(objects, qt.DeepEquals, []schemaext.Object{{Ref: oratype.Ref(oratype.DomainKind, "", "D_SINGLE"),
-		Value: &oratype.ObservedDomain{BaseType: "VARCHAR2(10)", NotNull: true}}})
+		Value: &oratype.ObservedDomain{BaseType: "VARCHAR2(10)", NotNull: true}},
+		{Ref: oratype.Ref(oratype.DomainKind, "", "D_TICKET"), Value: &oratype.ObservedDomain{
+			BaseType: "NUMBER", Default: `"TICKET_SEQ"."NEXTVAL"`,
+		}},
+	})
 	c.Assert(read.FeatureCoverage.SubjectRecords(), qt.DeepEquals, []schemaext.SubjectCoverage{
 		undescribedDomainClaim("D_ANN", "the domain has annotations, which the domain model cannot describe"),
 		undescribedDomainClaim("D_DISP", "the domain has a DISPLAY expression, which the domain model cannot describe"),
@@ -204,6 +208,7 @@ func domainShapeCatalog(query string, _ []driver.NamedValue) (dbtest.QueryResult
 				{"D_MULTI", "LON", "NUMBER", int64(22), nil, nil, int64(0), "Y", nil},
 				{"D_ORD", "D_ORD", "VARCHAR2", int64(10), nil, nil, int64(10), "Y", nil},
 				{"D_SINGLE", "D_SINGLE", "VARCHAR2", int64(10), nil, nil, int64(10), "N", nil},
+				{"D_TICKET", "D_TICKET", "NUMBER", int64(22), nil, nil, int64(0), "Y", `"APP"."TICKET_SEQ"."NEXTVAL"`},
 			},
 		}, nil
 	case strings.Contains(folded, "from all_annotations_usage"):
@@ -220,6 +225,7 @@ func domainShapeCatalog(query string, _ []driver.NamedValue) (dbtest.QueryResult
 				{"D_MULTI", int64(2), "REGULAR", nil, nil},
 				{"D_ORD", int64(1), "REGULAR", nil, "LOWER(d_ord)"},
 				{"D_SINGLE", int64(1), "REGULAR", nil, nil},
+				{"D_TICKET", int64(1), "REGULAR", nil, nil},
 			},
 		}, nil
 	}

@@ -885,7 +885,7 @@ func prepareAlterOperation(
 	case *ast.DropColumnOperation, *ast.AlterColumnOperation:
 		// One arm for both, so this switch keeps its complexity budget;
 		// validateColumnOperation re-selects between them.
-		if err := validateColumnOperation(dialect, operation); err != nil {
+		if err := validateColumnOperation(dialect, caps, operation); err != nil {
 			return nil, err
 		}
 		return operation, nil
@@ -1031,7 +1031,7 @@ func validateDeclaredIndexOptions(
 
 // validateColumnOperation refuses a DROP COLUMN guard the target cannot
 // render and an ALTER COLUMN action that cannot be rendered at all.
-func validateColumnOperation(dialect string, operation ast.AlterOperation) error {
+func validateColumnOperation(dialect string, caps capability.Capabilities, operation ast.AlterOperation) error {
 	if isNilInterface(operation) {
 		return nilNodeError(dialect, "alter-table operation")
 	}
@@ -1041,14 +1041,14 @@ func validateColumnOperation(dialect string, operation ast.AlterOperation) error
 			return columnExistenceGuardUnsupportedError(dialect, "DROP COLUMN IF EXISTS")
 		}
 	case *ast.AlterColumnOperation:
-		return validateAlterColumnOperation(dialect, typed)
+		return validateAlterColumnOperation(dialect, caps, typed)
 	}
 	return nil
 }
 
 // validateAlterColumnOperation refuses an ALTER COLUMN action that carries
 // no value to set, or one no renderer spells.
-func validateAlterColumnOperation(dialect string, operation *ast.AlterColumnOperation) error {
+func validateAlterColumnOperation(dialect string, caps capability.Capabilities, operation *ast.AlterColumnOperation) error {
 	invalid := func(message string) error {
 		return &ptaherr.RenderError{
 			Dialect: dialect,
@@ -1070,6 +1070,12 @@ func validateAlterColumnOperation(dialect string, operation *ast.AlterColumnOper
 		if generation != "ALWAYS" && generation != "BY_DEFAULT" {
 			return invalid(fmt.Sprintf("ADD GENERATED carries the generation %q, which is neither ALWAYS nor BY DEFAULT",
 				operation.IdentityGeneration))
+		}
+	case ast.AlterColumnDropExpression:
+		described, _ := platform.Lookup(dialect)
+		if !described.Grammar.Columns.DropStoredExpression || !caps.Has(capability.DropStoredGeneratedExpression) {
+			return &ptaherr.RenderError{Dialect: dialect, Err: ptaherr.ErrUnsupportedFeature,
+				Message: fmt.Sprintf("ALTER COLUMN %s: DROP EXPRESSION is unavailable", operation.ColumnName)}
 		}
 	case ast.AlterColumnDropDefault, ast.AlterColumnSetNotNull, ast.AlterColumnDropNotNull:
 	default:
@@ -1726,6 +1732,9 @@ func prepareDatabaseForRendering(
 	caps capability.Capabilities,
 	references tablelookup.Scope,
 ) (schemamodel.Database, error) {
+	if err := schemamodel.ValidateFieldHosts(database); err != nil {
+		return schemamodel.Database{}, err
+	}
 	// The declared scope is resolved before anything else looks at the schema.
 	// An object this target was not declared for is not part of the desired
 	// state here, so it must not be validated against this target's
@@ -3025,7 +3034,7 @@ func mysqlForeignKeyTableParticipants(database schemamodel.Database, defaultSche
 			participants[table.QualifiedName()] = struct{}{}
 		}
 	}
-	fields := schemamodel.ProcessEmbeddedFields(database.EmbeddedFields, database.Fields)
+	fields := schemaprep.FieldsWithEmbeddedMaterializations(&database)
 	for _, field := range fields {
 		if field.Foreign == "" {
 			continue
@@ -3166,7 +3175,7 @@ func validateSchemaForeignKeys(
 		dialect:       dialect,
 		caps:          caps,
 		references:    references,
-		fields:        schemamodel.WithParentColumns(database.Tables, schemamodel.ProcessEmbeddedFields(database.EmbeddedFields, database.Fields)),
+		fields:        schemamodel.WithParentColumns(database.Tables, schemaprep.FieldsWithEmbeddedMaterializations(&database)),
 		explicitNames: make(map[string]map[string]struct{}),
 	}
 	fieldBindings, err := validation.fieldKeys()

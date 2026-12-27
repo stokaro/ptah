@@ -46,3 +46,30 @@ func TestMigrationsLintRebuiltViewDoesNotReportOldColumnReaderE2E(t *testing.T) 
 	c.Assert(stdout, qt.Contains, "destructive/drop-column")
 	c.Assert(stdout, qt.Not(qt.Contains), "dependency/drop-column-in-use")
 }
+
+func TestMigrationsLintReportsColumnsAViewReadsInItsClausesE2E(t *testing.T) {
+	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+
+	binary := filepath.Join(t.TempDir(), "ptah")
+	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	admin, err := sql.Open("pgx", dbURL)
+	c.Assert(err, qt.IsNil)
+	defer admin.Close()
+	name := fmt.Sprintf("ptah_lint_view_filter_%d", time.Now().UnixNano())
+	createE2EDatabase(c, ctx, admin, name)
+	defer dropE2EDatabase(c, context.Background(), admin, name)
+
+	dir := c.TempDir()
+	writeLintE2EFile(c, dir, "1.sql", "CREATE TABLE t (id int PRIMARY KEY, hidden bool); CREATE VIEW live AS SELECT id FROM t WHERE NOT hidden;")
+	writeLintE2EFile(c, dir, "2.sql", "ALTER TABLE t DROP COLUMN hidden CASCADE;")
+
+	stdout, stderr, err := runLintE2EBinary(ctx, binary,
+		"migrations", "lint", "--dir", dir, "--dir-format", "atlas",
+		"--dev-url", replaceDatabaseName(c, dbURL, name), "--latest", "1", "--fail-on", "none")
+	c.Assert(exitStatusOf(c, err), qt.Equals, 0, qt.Commentf("stdout follows\n%s\nstderr follows\n%s", stdout, stderr))
+	c.Assert(stdout, qt.Contains, "dependency/drop-column-in-use")
+	c.Assert(stdout, qt.Contains, "dropping hidden breaks view live")
+}

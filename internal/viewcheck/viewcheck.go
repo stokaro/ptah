@@ -14,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"ptah.run/core/ast"
 )
 
 // ErrInvalidLevel is the error [Parse] wraps when it refuses a value.
@@ -56,4 +58,20 @@ func Spell(withCheck, local bool) string {
 	default:
 		return "false"
 	}
+}
+
+// SQL prepares a view body and its optional trailing WITH CHECK OPTION clause.
+// A body can include a statement terminator in the schema model. The clause
+// belongs to that same statement, so a renderer must write it before the
+// terminator.
+func SQL(body string, view *ast.CreateViewNode) (sqlBody, clause string) {
+	body = strings.TrimSpace(body)
+	if !view.WithCheck {
+		return body, ""
+	}
+	body = strings.TrimSpace(strings.TrimSuffix(body, ";"))
+	if view.LocalCheck {
+		return body, "WITH LOCAL CHECK OPTION"
+	}
+	return body, "WITH CHECK OPTION"
 }
