@@ -14,8 +14,8 @@ import (
 
 // oracleKeptTables creates the tables Oracle keeps for another object: the
 // storage of a nested table column, a materialized view log, the overflow
-// segment and the mapping table of an index-organized table, and the container
-// of a materialized view. PRE is a user's table a materialized view was made
+// segment and the mapping table of an index-organized table, the container of a
+// materialized view, and the update log of one created FOR UPDATE. PRE is a user's table a materialized view was made
 // of. The storage sorts after its parent, as the parent of a plan's drop does.
 var oracleKeptTables = []string{
 	"CREATE TYPE tags_t AS TABLE OF VARCHAR2(30)",
@@ -27,6 +27,7 @@ var oracleKeptTables = []string{
 	"CREATE TABLE pre (id NUMBER(10))",
 	"CREATE MATERIALIZED VIEW pre ON PREBUILT TABLE AS SELECT id FROM plain",
 	"CREATE MATERIALIZED VIEW mvd AS SELECT id FROM plain",
+	"CREATE MATERIALIZED VIEW mvu FOR UPDATE AS SELECT id FROM plain",
 	"CREATE SEQUENCE s_last",
 }
 
@@ -48,8 +49,9 @@ func TestDropAllOracleKeptTablesE2E(t *testing.T) {
 }
 
 // TestSchemaApplyOracleKeptTablesE2E reads an account that holds tables Oracle
-// keeps for another object. A plan for a file that declares the tables the
-// user made names none of the others.
+// keeps for another object, and a materialized view with the index Oracle
+// builds for its groups. A plan for a file that declares what the user made
+// names none of the others.
 func TestSchemaApplyOracleKeptTablesE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE MATERIALIZED VIEW")
@@ -57,9 +59,11 @@ func TestSchemaApplyOracleKeptTablesE2E(t *testing.T) {
 		"CREATE TABLE docs (id NUMBER(10) PRIMARY KEY, n NUMBER(10))",
 		"CREATE MATERIALIZED VIEW LOG ON docs WITH PRIMARY KEY",
 		"GRANT SELECT ON MLOG$_DOCS TO " + account.role,
+		"CREATE MATERIALIZED VIEW counts AS SELECT n, COUNT(*) AS c FROM docs GROUP BY n",
 	})
 	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
-	declared := writeDeclaredSchema(c, "CREATE TABLE docs (id NUMBER(10) PRIMARY KEY, n NUMBER(10));\n")
+	declared := writeDeclaredSchema(c, "CREATE TABLE docs (id NUMBER(10) PRIMARY KEY, n NUMBER(10));\n"+
+		"CREATE MATERIALIZED VIEW counts AS SELECT n, COUNT(*) AS c FROM docs GROUP BY n;\n")
 
 	planned := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--schema-file", declared, "--dry-run")
 	inspected := clirun.Run(c, clirun.Ptah, options, "schema", "inspect", "--db-url", account.url, "--format", "sql")
@@ -68,6 +72,7 @@ func TestSchemaApplyOracleKeptTablesE2E(t *testing.T) {
 	c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
 	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))
 	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "MLOG$")
+	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "I_SNAP$")
 }
 
 // TestSchemaApplyOracleVectorIndexTablesE2E reads an account whose vector

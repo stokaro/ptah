@@ -883,7 +883,10 @@ func (r *Reader) readReferencedKeys(ctx context.Context) (map[keyName]referenced
 // CONSTRAINT_INDEX exists on both measured lines and names exactly those: a
 // PRIMARY KEY or UNIQUE constraint gets a backing index with the constraint's
 // own name, and reading it back as a declared index would make the comparison
-// see an index the declaration never wrote beside the constraint it did.
+// see an index the declaration never wrote beside the constraint it did. Nor is
+// I_SNAP$_<view> declared, the index Oracle builds for a materialized view with
+// a GROUP BY or one refreshed by ROWID: a plan that drops it takes away what a
+// fast refresh finds its rows by.
 const indexQuery = `
 SELECT i.index_name, i.table_name, i.uniqueness, i.index_type
 FROM all_indexes i
@@ -892,6 +895,9 @@ WHERE i.owner = :1
   AND i.index_name NOT LIKE 'BIN$%'
   AND i.constraint_index = 'NO'
   AND i.index_type <> 'LOB'
+  AND NOT (INSTR(i.index_name, 'I_SNAP$_') = 1 AND EXISTS (
+        SELECT 1 FROM all_mviews m
+        WHERE m.owner = i.owner AND m.container_name = i.table_name))
 ORDER BY i.table_name, i.index_name`
 
 // indexColumnQuery reads the key parts of every index, with the expression

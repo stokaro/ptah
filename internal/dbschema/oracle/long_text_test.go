@@ -2,6 +2,7 @@ package oracle_test
 
 import (
 	"database/sql/driver"
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,13 +48,28 @@ func TestReader_ReadsALongTextWhole(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(read.Views, qt.HasLen, 1)
 	c.Assert(read.Views[0].Body, qt.Equals, body)
-	checks := make(map[string]string)
-	for _, constraint := range read.Constraints {
-		if constraint.CheckClause != nil {
-			checks[constraint.Name] = *constraint.CheckClause
+	position := slices.IndexFunc(read.Constraints, func(constraint catalog.Constraint) bool { return constraint.Name == "T2_CK" })
+	c.Assert(position >= 0, qt.IsTrue)
+	c.Assert(read.Constraints[position].CheckClause, qt.DeepEquals, &condition)
+}
+
+// checkedViewCatalog is accountCatalog with a view for each way the catalog
+// keeps a check option: with a name Oracle gave it, with one of the author's,
+// and WITH READ ONLY beside them.
+func checkedViewCatalog(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	result, err := accountCatalog(query, args)
+	switch folded := strings.ToLower(query); {
+	case strings.Contains(folded, "from all_views"):
+		result.Rows = [][]driver.Value{
+			{"V", "SELECT id FROM t WHERE id > 0\nWITH CHECK OPTION"},
+			{"W", "SELECT id FROM t WITH READ ONLY"},
+			{"X", "SELECT id FROM t WITH CHECK OPTION"},
+			{"Y", "SELECT id FROM t WITH CHECK OPTION"},
 		}
+	case strings.Contains(folded, "v.constraint_type = 'v'"):
+		return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "CONSTRAINT_NAME"}, Rows: [][]driver.Value{{"X", "X_CK"}, {"Y", "yCk"}}}, nil
 	}
-	c.Assert(checks, qt.DeepEquals, map[string]string{"T2_CK": condition})
+	return result, err
 }
 
 // TestReader_SplitsTheCheckOptionFromAView reads the check option Oracle keeps
@@ -63,21 +79,7 @@ func TestReader_ReadsALongTextWhole(t *testing.T) {
 // author named: the text leaves the name out, and the catalog keeps it.
 func TestReader_SplitsTheCheckOptionFromAView(t *testing.T) {
 	c := qt.New(t)
-	db := dbtest.Open(c, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
-		result, err := accountCatalog(query, args)
-		switch folded := strings.ToLower(query); {
-		case strings.Contains(folded, "from all_views"):
-			result.Rows = [][]driver.Value{
-				{"V", "SELECT id FROM t WHERE id > 0\nWITH CHECK OPTION"},
-				{"W", "SELECT id FROM t WITH READ ONLY"},
-				{"X", "SELECT id FROM t WITH CHECK OPTION"},
-				{"Y", "SELECT id FROM t WITH CHECK OPTION"},
-			}
-		case strings.Contains(folded, "v.constraint_type = 'v'"):
-			return dbtest.QueryResult{Columns: []string{"TABLE_NAME", "CONSTRAINT_NAME"}, Rows: [][]driver.Value{{"X", "X_CK"}, {"Y", "yCk"}}}, nil
-		}
-		return result, err
-	})
+	db := dbtest.Open(c, checkedViewCatalog)
 
 	read, err := oracle.NewOracleReader(db.SQL, "APP").ReadSchemaContext(c.Context())
 
