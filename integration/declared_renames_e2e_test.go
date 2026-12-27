@@ -260,7 +260,8 @@ func TestDeclaredRenamesKeepMySQLFamilyRowsE2E(t *testing.T) {
 			// These engines need a bounded string for the unique index.
 			live := strings.ReplaceAll(renameLiveSQL, "text NOT NULL", "varchar(255) NOT NULL")
 			desired := strings.ReplaceAll(renameDesiredSQL, "text NOT NULL", "varchar(255) NOT NULL")
-			name, url := scratch.builtAs(c, "renamed_from", live+insertRenameRows)
+			// CI grants the test account access to private ptah_rt_* databases.
+			name, url := scratch.builtAs(c, "rt_renamed_from", live+insertRenameRows)
 			db, err := sql.Open("mysql", mySQLDSNForDatabase(c, scratch.adminDSN, name))
 			c.Assert(err, qt.IsNil)
 			c.Cleanup(func() { c.Check(db.Close(), qt.IsNil) })
