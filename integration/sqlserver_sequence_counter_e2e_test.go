@@ -41,7 +41,7 @@ func TestApplySQLServerSequenceStartE2E(t *testing.T) {
 	}{
 		{name: "below the counter", declared: "START WITH 1", stdout: "Schema is synced, no changes to be made.\n", want: []string{"1000 1002 1"}},
 		{name: "at the counter", declared: "START WITH 1002", stdout: "Schema is synced, no changes to be made.\n", want: []string{"1000 1002 1"}},
-		{name: "above the counter", declared: "START WITH 5000", stdout: "the next value it issues is 5000", want: []string{"5000 5000 1"}},
+		{name: "above the counter", declared: "START WITH 5000", stdout: "so that it issues 5000 next, unless the counter has reached 5000", want: []string{"5000 5000 1"}},
 		{name: "above the counter with another option", declared: "START WITH 5000 INCREMENT BY 2", stdout: "RESTART WITH 5000 INCREMENT BY 2", want: []string{"5000 5000 2"}},
 	}
 	for _, test := range tests {
