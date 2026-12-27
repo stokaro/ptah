@@ -1276,6 +1276,13 @@ type IndexPart struct {
 	// that reports one in Name makes the renderer quote it into a column
 	// reference that does not exist.
 	Expr string `json:"expr,omitempty"`
+	// StoredExpr is the expression the catalog keeps for a key it reports by
+	// Name all the same, and empty for any other key. Oracle lists the key of
+	// an index over `price * qty` by the virtual column of that expression, and
+	// keeps a key over a TIMESTAMP WITH TIME ZONE column as an expression of its
+	// own. A comparison reads it where a declaration states an expression; a
+	// statement written from the read names the column.
+	StoredExpr string `json:"-"`
 	// Operator is the operator class this key was built with, for example
 	// text_pattern_ops, together with its parameters when it has any, for
 	// example tsvector_ops(siglen=64). Empty means the key uses its type's

@@ -34,20 +34,14 @@ func (c TableContext) recordUndecidedExpression(table schemamodel.Table, genCol 
 	*c.undecidedExpressions = append(*c.undecidedExpressions, "generated column "+table.QualifiedName()+"."+genCol.Name)
 }
 
-// indexExpressionUndecided reports an index on both sides with a key whose two
-// expressions may be one, on a target that stores a rewrite of an expression.
-// The rules of such a target take the index as unchanged, and a report has to
-// say that a key was not compared.
+// indexExpressionUndecided reports an index on both sides with a key the
+// catalog spells in a way that may be the declared one, on a target that stores
+// a rewrite of an expression. The rules of such a target take the index as
+// unchanged, and a report has to say that a key was not compared.
 func indexExpressionUndecided(desired schemamodel.Index, database catalog.Index, dialect string) bool {
-	declared, held := effectiveGeneratedIndexParts(desired), effectiveDatabaseIndexParts(database)
-	if !generatedExpressionIsRewritten(dialect) || len(declared) != len(held) {
+	if !generatedExpressionIsRewritten(dialect) {
 		return false
 	}
-	for position, part := range declared {
-		if strings.TrimSpace(part.Expr) != "" && strings.TrimSpace(held[position].Expr) != "" &&
-			storedexpr.Compare(part.Expr, held[position].Expr, dialect) == storedexpr.Undecided {
-			return true
-		}
-	}
-	return false
+	declared, held := storedexpr.DeclaredKeys(desired, dialect), storedexpr.HeldKeys(database)
+	return len(declared) == len(held) && storedexpr.CompareKeys(declared, held, dialect) == storedexpr.Undecided
 }

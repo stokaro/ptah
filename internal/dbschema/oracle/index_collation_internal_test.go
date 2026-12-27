@@ -19,7 +19,7 @@ import (
 // none, U with the one a character column that names none reads, and TZ has a
 // time zone.
 var held = map[string]map[string]keyColumn{
-	"T": {"A": {collation: "BINARY_CI"}, "B": {}, "U": {collation: "USING_NLS_COMP"}, "TZ": {timeZone: true}},
+	"T": {"A": {collation: "BINARY_CI"}, "B": {}, "U": {collation: "USING_NLS_COMP"}, "TZ": {timeZone: true}, "TOTAL": {}},
 }
 
 // An index over a column with a collation is listed under a hidden column, and
@@ -69,9 +69,11 @@ func TestReadIndexColumns_NamesTheColumnOfADescendingKey(t *testing.T) {
 }
 
 // A key over a TIMESTAMP WITH TIME ZONE column is listed as SYS_EXTRACT_UTC of
-// it, and the key is the column's. The same call over another column is a
-// function-based key. Measured on Oracle 21.3 and 23.26.4.
-func TestReadIndexColumns_NamesATimeZoneColumn(t *testing.T) {
+// it, and one over an expression by the virtual column that has it. The key is
+// the column's, and the read keeps the expression for a declaration that states
+// it. The same call over another column is a function-based key, and so is one
+// listed by the name of an extended statistic. Measured on Oracle 23.26.4.
+func TestReadIndexColumns_NamesTheColumnBehindAnExpression(t *testing.T) {
 	c := qt.New(t)
 
 	db := dbtest.Open(t, answeringIndexCatalog)
@@ -81,9 +83,15 @@ func TestReadIndexColumns_NamesATimeZoneColumn(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(parts["CX_TZ"], qt.DeepEquals, []catalog.IndexPart{
-		{Name: "TZ", Desc: true},
+		{Name: "TZ", StoredExpr: `SYS_EXTRACT_UTC("TZ")`, Desc: true},
 		{Expr: `SYS_EXTRACT_UTC("B")`},
 	})
+	c.Assert(parts["CX_VC"], qt.DeepEquals, []catalog.IndexPart{
+		{Name: "TOTAL", StoredExpr: `"PRICE"*"QTY"`},
+		{Name: "HIDDEN_VC", StoredExpr: `"A"+7`},
+		{Expr: `LOWER("B")`},
+	})
+	c.Assert(parts["CX_A"], qt.DeepEquals, []catalog.IndexPart{{Name: "A", StoredExpr: `NLSSORT("A",'nls_sort=''BINARY_CI''')`}})
 }
 
 // A user-written NLSSORT over a column that holds another collation lists the
@@ -107,7 +115,7 @@ func TestReadIndexColumns_KeepsAnNLSSortOverAColumnWithAnotherCollation(t *testi
 	c.Assert(parts["NS_OTHER"][0].Expr, qt.Equals, `NLSSORT("A",'nls_sort=''BINARY_AI''')`)
 }
 
-// answeringIndexCatalog answers the key parts of eight indexes, and refuses a
+// answeringIndexCatalog answers the key parts of nine indexes, and refuses a
 // projection that does not read the expression of a key part.
 func answeringIndexCatalog(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
 	if !contains(query, "all_ind_expressions") || !contains(query, "ie.column_expression") {
@@ -129,6 +137,9 @@ func answeringIndexCatalog(query string, _ []driver.NamedValue) (dbtest.QueryRes
 			{"NS_OTHER", "T", "SYS_NC00008$", "ASC", int64(1), `NLSSORT("A",'nls_sort=''BINARY_AI''')`},
 			{"CX_TZ", "T", "SYS_NC00013$", "DESC", int64(1), `SYS_EXTRACT_UTC("TZ")`},
 			{"CX_TZ", "T", "SYS_NC00014$", "ASC", int64(2), `SYS_EXTRACT_UTC("B")`},
+			{"CX_VC", "T", "TOTAL", "ASC", int64(1), `"PRICE"*"QTY"`},
+			{"CX_VC", "T", "HIDDEN_VC", "ASC", int64(2), `"A"+7`},
+			{"CX_VC", "T", "SYS_STUIMASO#RFVN8JIS755RGVSMA", "ASC", int64(3), `LOWER("B")`},
 		},
 	}, nil
 }

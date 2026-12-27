@@ -1014,26 +1014,33 @@ func (r *Reader) readIndexColumns(ctx context.Context, columns map[string]map[st
 // expression where it keeps one.
 //
 // Oracle lists a function-based key under a column it adds to the table for it,
-// SYS_NC00004$, and the expression is what the key is. Some keys over a column
-// are such expressions too: one over a column with a collation, which sorts by
-// it (see [oraclecollation.SortKeyColumn]), and one over a TIMESTAMP WITH TIME
-// ZONE column, which is SYS_EXTRACT_UTC of it, measured on 21.3 and 23.26.4. The
+// SYS_NC00004$, and the expression is what the key is. It lists one by the name
+// of a virtual column where the table has one of the same expression, and by
+// that of an extended statistic, SYS_STU..., where one exists, measured on
+// 23.26.4. Some keys over a column are such expressions too: one over a column
+// with a collation, which sorts by it (see [oraclecollation.SortKeyColumn]), and
+// one over a TIMESTAMP WITH TIME ZONE column, which is SYS_EXTRACT_UTC of it. The
 // key is then the column's own, so a declaration that names the column finds
-// it. A user's NLSSORT over a column that holds another collation is a
-// function-based index like any other.
+// it, and StoredExpr keeps the expression for one that states it. A user's
+// NLSSORT over a column that holds another collation is a function-based index
+// like any other.
 func (r *Reader) indexPart(listed, expression string, columns map[string]keyColumn) catalog.IndexPart {
-	if expression == "" || !strings.HasPrefix(listed, "SYS_NC") {
+	if expression == "" {
 		return catalog.IndexPart{Name: listed}
 	}
+	stored := r.localExpression(expression)
+	if _, visible := columns[listed]; visible || !strings.HasPrefix(listed, "SYS_") {
+		return catalog.IndexPart{Name: listed, StoredExpr: stored}
+	}
 	if base, sort, sorted := oraclecollation.SortKeyColumn(listed, expression); sorted && strings.EqualFold(columns[base].collation, sort) {
-		return catalog.IndexPart{Name: base}
+		return catalog.IndexPart{Name: base, StoredExpr: stored}
 	}
 	if argument, ok := strings.CutPrefix(expression, "SYS_EXTRACT_UTC("); ok {
 		if base, whole := columnOf(strings.TrimSuffix(argument, ")")); whole && columns[base].timeZone {
-			return catalog.IndexPart{Name: base}
+			return catalog.IndexPart{Name: base, StoredExpr: stored}
 		}
 	}
-	return catalog.IndexPart{Expr: r.localExpression(expression)}
+	return catalog.IndexPart{Expr: stored}
 }
 
 // columnOf names the column an expression is, where it is one column and

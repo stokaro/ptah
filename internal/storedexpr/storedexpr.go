@@ -49,6 +49,9 @@ func Compare(declared, stored, dialect string) Verdict {
 	if slices.EqualFunc(want, held, word.same) {
 		return Same
 	}
+	if len(held) == 1 && held[0].kind == quotedName && !reducesToColumn(want) {
+		return Different
+	}
 	if isDeclaration(held) || namesAnotherColumn(want, held) || callsAnotherFunction(want, held) ||
 		holdsAnotherWord(withoutParentheses(want), withoutParentheses(held)) {
 		return Different
@@ -61,6 +64,22 @@ func Compare(declared, stored, dialect string) Verdict {
 func isDeclaration(read []word) bool {
 	return slices.ContainsFunc(read, func(w word) bool { return w.kind == bareName && !w.calls }) &&
 		!slices.ContainsFunc(read, func(w word) bool { return w.kind == quotedName })
+}
+
+// reducesToColumn reports an expression the server may store as a column alone:
+// a condition over constants, as `CASE WHEN 1 = 1 THEN a END`, and a conversion
+// to the type the column has, as TO_CHAR(b) over a VARCHAR2. It stores each
+// other one whole, NVL(a, a) and a + 0 among them.
+func reducesToColumn(read []word) bool {
+	return conditional(read) || !slices.ContainsFunc(read, func(w word) bool {
+		return w.calculates() || w.compares() || w.calls && !strings.HasPrefix(w.text, "TO_")
+	})
+}
+
+// conditional reports a construct that chooses one of its operands, of which
+// the server keeps the chosen one alone where the condition is a constant.
+func conditional(read []word) bool {
+	return slices.ContainsFunc(read, func(w word) bool { return w.keyword("CASE") || w.calls && w.keyword("DECODE") })
 }
 
 type wordKind int
