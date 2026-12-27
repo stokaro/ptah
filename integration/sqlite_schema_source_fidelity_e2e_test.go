@@ -11,9 +11,9 @@ import (
 )
 
 func TestSQLiteQuotedUpdateTriggerSurvivesRebuildE2E(t *testing.T) {
-	tests := []struct{ name, column string }{
-		{"brackets", "[first or last, name]"},
-		{"backticks", "`first or last, name`"},
+	tests := []struct{ name, column, update string }{
+		{"brackets", "[first or last, name]", "UPDATE kinds SET [first or last, name] = 'new' WHERE id = 1"},
+		{"backticks", "`first or last, name`", "UPDATE kinds SET `first or last, name` = 'new' WHERE id = 1"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -29,7 +29,7 @@ func TestSQLiteQuotedUpdateTriggerSurvivesRebuildE2E(t *testing.T) {
 			result := runPtahIn(c, "schema", "apply", "--db-url", fixture.url, "--schema-file", fixture.schema, "--auto-approve")
 			c.Assert(result.ExitCode, qt.Equals, 0, historyComment(result))
 			c.Assert(result.Stdout, qt.Contains, "DROP TABLE")
-			_, err := fixture.db.ExecContext(t.Context(), "UPDATE kinds SET "+test.column+" = 'new' WHERE id = 1")
+			_, err := fixture.db.ExecContext(t.Context(), test.update)
 			c.Assert(err, qt.IsNil)
 			var count int
 			c.Assert(fixture.db.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM trigger_log").Scan(&count), qt.IsNil)
