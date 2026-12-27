@@ -397,7 +397,8 @@ type File struct {
 	// atStart is the generated columns and the named constraints a live
 	// database reports for this file's version, read where baseline is
 	// unread ([Options.GeneratedAtStart], [Options.ConstraintsAtStart]).
-	atStart lintkit.State
+	atStart        lintkit.State
+	rebuildChanges map[int]lintkit.RebuildChange
 	// dependents is what reads each column in that same starting state.
 	dependents baselineDependents
 	// sessionStart is where the session that runs the file stands when it
@@ -795,7 +796,7 @@ func AnalyzeFS(ctx context.Context, runtime Runtime, fsys fs.FS, opts Options) (
 		return Analysis{}, err
 	}
 	withOwners(files, runtime.SQL())
-	if err := attachStatements(files, split, opts, target, known, scope); err != nil {
+	if err := attachStatements(ctx, files, split, opts, target, known, scope); err != nil {
 		return Analysis{}, err
 	}
 	startSessions(files, opts)
@@ -1194,6 +1195,7 @@ func unjudgedStatements(files []File, split splitOutcome) []UnjudgedStatement {
 // directive naming a rule name or category migration lint does not know, at the
 // statement it sits above.
 func attachStatements(
+	ctx context.Context,
 	files []File,
 	split splitOutcome,
 	opts Options,
@@ -1237,7 +1239,7 @@ func attachStatements(
 		file.reviewed = scope
 		file.expanded = expandedFile(file)
 	}
-	return nil
+	return readPendingRebuilds(ctx, files, opts)
 }
 
 // modelChanges models the schema changes of each up file that holds statements.

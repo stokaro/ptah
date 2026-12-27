@@ -291,6 +291,10 @@ func compareReportingUndecidedAdditions(
 	}
 	// An index of a view whose query changes, where that change drops it.
 	compare.IndexesOfChangedViews(desired, database, diff, opts.Dialect, identifierSemantics)
+	// What a selector took out of the tables the read kept, for the same
+	// target: a part out of scope survives a rewrite only if the plan carries
+	// it.
+	diff.CurrentOutOfScope = database.OutOfScope
 	compare.TriggersWithSemanticsAndConditions(desired, database, diff, opts.Dialect, identifierSemantics, opts.TriggerConditions)
 
 	// Compare RLS policies (PostgreSQL-specific feature)
@@ -351,10 +355,6 @@ func compareReportingUndecidedAdditions(
 	// What the read of the database declined to describe, for a target that
 	// rebuilds a table and must not drop a setting nobody compared.
 	diff.CurrentNotDescribed = database.NotDescribed
-	// What a selector took out of the tables the read kept, for the same
-	// target: a part out of scope survives a rewrite only if the plan carries
-	// it.
-	diff.CurrentOutOfScope = database.OutOfScope
 	// What a DROP of a view takes beside its definition, and what the server
 	// gives the view the connected role creates in its place, for a plan that
 	// drops a view and creates it again.

@@ -649,7 +649,7 @@ func TestRenderInspectedForAtlasCLIOmitsAnExtensionOnlyAnOrphanObjectResolvesTo(
 			database:   orphanOpclassIndexDatabase,
 			block:      "extension \"btree_gin\"",
 			blockPath:  "extensions.btree_gin",
-			absentName: "mv_gin",
+			absentName: `index "mv_gin"`,
 			orphanPath: "index mv_gin",
 		},
 		{

@@ -53,6 +53,9 @@ func ReadLoad(ctx context.Context, request sqlext.GrammarRequest, opts Options) 
 		if err := refuseFeatureCoverageHeader([]byte(file.Text)); err != nil {
 			return Load{}, &sqlext.FileError{Path: file.Path, Err: err}
 		}
+		if err := refuseRenameDirectives(file.Text, dialect); err != nil {
+			return Load{}, &sqlext.FileError{Path: file.Path, Err: err}
+		}
 	}
 	result, err := grammar.ReadSQL(ctx, request)
 	if err != nil {

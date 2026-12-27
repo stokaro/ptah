@@ -558,7 +558,7 @@ func compatBidirectionalPlannerForFormat(
 		return nil
 	}
 	return func(ctx context.Context, input atlasmigrate.BidirectionalPlanInput) (atlasmigrate.BidirectionalPlan, error) {
-		return planCompatBidirectionalSchemaDiff(ctx, runtime, input)
+		return planCompatBidirectionalSchemaDiff(ctx, runtime, input, format)
 	}
 }
 
@@ -566,6 +566,7 @@ func planCompatBidirectionalSchemaDiff(
 	ctx context.Context,
 	runtime generator.Runtime,
 	input atlasmigrate.BidirectionalPlanInput,
+	format atlasmigrateimport.Format,
 ) (atlasmigrate.BidirectionalPlan, error) {
 	createMode := generator.ConcurrentIndexDisabled
 	if input.ConcurrentIndexCreate && platform.IsPostgresFamily(input.Dialect) {
@@ -598,11 +599,30 @@ func planCompatBidirectionalSchemaDiff(
 	if err != nil {
 		return atlasmigrate.BidirectionalPlan{}, err
 	}
-	return atlasmigrate.BidirectionalPlan{
-		ForwardNodes:                 plan.Forward.Nodes,
-		ReverseNodes:                 plan.Reverse.Nodes,
-		ReverseRequiresNoTransaction: plan.Reverse.RequiresNoTransaction,
-	}, nil
+	parts, err := generator.SplitMigrationPlan(ctx, runtime, plan, generator.SplitMigrationOptions{
+		SingleStatementAutocommit: format == atlasmigrateimport.FormatGolangMigrate,
+	})
+	if err != nil {
+		return atlasmigrate.BidirectionalPlan{}, err
+	}
+	renderInput := func(plan *generator.BidirectionalSchemaPlan) atlasmigrate.BidirectionalPlan {
+		return atlasmigrate.BidirectionalPlan{
+			ForwardNodes:                 plan.Forward.Nodes,
+			ReverseNodes:                 plan.Reverse.Nodes,
+			ReverseRequiresNoTransaction: plan.Reverse.RequiresNoTransaction,
+		}
+	}
+	if len(parts) == 1 && parts[0].NameSuffix == "" {
+		return renderInput(parts[0].Plan), nil
+	}
+	result := atlasmigrate.BidirectionalPlan{Parts: make([]atlasmigrate.BidirectionalPart, 0, len(parts))}
+	for _, part := range parts {
+		result.Parts = append(result.Parts, atlasmigrate.BidirectionalPart{
+			NameSuffix: part.NameSuffix,
+			Plan:       renderInput(part.Plan),
+		})
+	}
+	return result, nil
 }
 
 // resolveAtlasMigrateDiffDir parses the --dir value into the directory this run

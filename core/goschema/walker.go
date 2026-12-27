@@ -147,6 +147,7 @@ func accumulateGoFiles(result *schemamodel.Database, fsys fs.FS, rootDir string,
 		result.FeatureCoverage = known
 	}
 	var parseErrors []error
+	selection.inline = &inlineTypes{declarations: make(map[string]packageScope)}
 
 	err := fs.WalkDir(fsys, rootDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -179,7 +180,10 @@ func accumulateGoFiles(result *schemamodel.Database, fsys fs.FS, rootDir string,
 	if err != nil {
 		return err
 	}
-	return errors.Join(parseErrors...)
+	if err := errors.Join(parseErrors...); err != nil {
+		return err
+	}
+	return selection.inline.validate()
 }
 
 func parseDatabaseFile(fsys fs.FS, path string, selection parseSelection) (schemamodel.Database, error) {

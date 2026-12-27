@@ -4438,6 +4438,11 @@ state it does not model declares its own kinds, and registers the ones a
 document may name in `engine.Provider.CoverageKinds`. An executable provider
 declares them in its engine description under `schema.not-described`, and
 the host registers them there for it.
+
+Common comparison limits include `MaterializedView`, `Routine`, `Trigger`,
+and `Index`. A trigger or index omission can identify the owning relation and
+the object name using `schema.relation.name`.
+
 `Runtime.CoverageVocabulary` returns a
 `coverage.Vocabulary` of the common kinds and every selected provider's; two
 providers claiming one kind, or a provider claiming a common kind, is an
@@ -4692,6 +4697,11 @@ process-wide registry. `Options.TransactionOwner` is sent to the owners as
 tool that opens no transaction around a file sets it. The baseline types a run is handed (`BaselineColumn`,
 `BaselineIndex`, `BaselineHypertable`, `BaselineDependent`, `BaselineObject`,
 `BaselineRead`) are `core/lintext`'s, because the owners read the same values.
+
+An apply can set `Options.ReadRebuildColumnsAtStart` to read the SQLite
+target's columns when a selected migration replaces a table. The analysis
+follows preceding selected schema changes. The destructive rule reports a
+replacement whose copy loses a column or whose original columns are unknown.
 
 `lint.Target` is the server an analysis plans against, and every prepared
 `File` and `Statement` carries it, so a rule whose verdict depends on the
@@ -5251,6 +5261,10 @@ elements, predicate, timing and comment from the captured feature objects.
 The entry point takes the caller's context and propagates service failures and
 cancellation. `PriorSchema` retains the converted rollback target, so rendering
 does not select another runtime or reconstruct the target again.
+
+`migration/generator.SplitMigrationPlan` divides the plan into independently
+reversible migrations in apply order. A layout that requires each
+nontransactional index operation in its own file can request that split.
 
 A restored table keeps the capture's knowledge of each attached kind the
 runtime names through `featureplan.ParentVocabulary` as a claim of its own. A
@@ -5851,6 +5865,9 @@ in place of a dialect's name:
   trigger under a name the namespace holds is refused.
 - `Preparation`: how a declared schema is prepared for the engine: enum
   columns, rewritten types, and the names of unnamed constraints.
+- `Comparison.ViewChangeDropsTriggers`: a change to a view's query requires
+  recreating its triggers, including undeclared triggers the source leaves
+  unmanaged.
 - `Query`: how `core/query` spells what engines spell differently.
 - `Scripts`: how a script is cut into statements, including the grammar of
   the bodies that hold statements of their own (`Bodies`) and a line that
@@ -6064,6 +6081,11 @@ connection reaches. The descriptor says which engines need which
 service (`Literals.ByOwner`, `ManagedData.TypedRows`, `Seeds.ByOwner`), and each
 package refuses such an engine when it is given none, rather than write its
 rows the generic way.
+
+For built-in managed-row comparison, `ManagedData` describes how the engine
+stores a `DATE` with clock fields, a decimal `FLOAT`, and canonical `JSON`.
+It also declares which UUID inputs allow alternate punctuation. Comparison
+uses the same rules for managed columns and row keys.
 
 `migration/generator.GenerateCheckpointFromShadow` preserves the same live
 semantics when a replayed history is rendered as a checkpoint: the render goes

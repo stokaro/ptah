@@ -30,8 +30,8 @@ func (w *PostgreSQLWriter) CleanupCatalog() dbreset.CleanupCatalog {
 // postgresCleanupCatalog reads PostgreSQL's catalog for a cleanup plan.
 type postgresCleanupCatalog struct{}
 
-// Objects lists the sequences, foreign tables, procedures, aggregates,
-// window functions, operators, operator classes, operator families and
+// Objects lists the sequences, foreign tables, routines, operators,
+// operator classes, operator families and
 // collations of schema, which the writer's cleanup
 // drops and the schema reader does not describe, and the default privileges
 // the cleanup revokes. A blank schema is public, and any other keeps its
@@ -132,8 +132,10 @@ func (postgresCleanupCatalog) Objects(ctx context.Context, q dbreset.Querier, sc
 				)
 			FROM pg_proc p
 			JOIN pg_namespace n ON n.oid = p.pronamespace
+			JOIN pg_language l ON l.oid = p.prolang
 			WHERE n.nspname = $1
-			  AND p.prokind IN ('p', 'a', 'w')
+			  AND (p.prokind IN ('p', 'a', 'w') OR
+			       (p.prokind = 'f' AND NOT (TRUE `+describedRoutinePredicate+`)))
 			  AND NOT EXISTS (
 				SELECT 1
 				FROM pg_depend d

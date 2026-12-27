@@ -251,6 +251,14 @@ type BidirectionalPlan struct {
 	ForwardNodes                 []ast.Node
 	ReverseNodes                 []ast.Node
 	ReverseRequiresNoTransaction bool
+	// Parts contains the independently reversible migrations when the
+	// planner split the schema changes into multiple files.
+	Parts []BidirectionalPart
+}
+
+type BidirectionalPart struct {
+	NameSuffix string
+	Plan       BidirectionalPlan
 }
 
 type DiffResult struct {
@@ -759,31 +767,56 @@ func planDiffFileContents(
 			return nil, fmt.Errorf("generate migration plan: %w", err)
 		}
 	}
+	parts := planned.Parts
+	if len(parts) == 0 {
+		parts = []BidirectionalPart{{Plan: planned}}
+	}
+	fileFormat := FileFormat{Template: format, Foreign: !ReadsNativeAtlasDir(opts.dirFormat())}
+	var contents []MigrationFileContent
+	for _, part := range parts {
+		rendered, err := renderBidirectionalPart(ctx, part, desired, current, info, fileFormat, opts)
+		if err != nil {
+			return nil, err
+		}
+		contents = append(contents, rendered...)
+	}
+	if err := validateMigrationFileContentsTransactionModes(opts.dirFormat(), contents); err != nil {
+		return nil, err
+	}
+	return contents, nil
+}
+
+func renderBidirectionalPart(
+	ctx context.Context,
+	part BidirectionalPart,
+	desired *schemamodel.Database,
+	current *catalog.Database,
+	info catalog.ServerInfo,
+	format FileFormat,
+	opts DiffOptions,
+) ([]MigrationFileContent, error) {
+	planned := part.Plan
 	if err := opts.Qualifier.ApplyToPlan(info.Dialect, desired, planned.ForwardNodes); err != nil {
 		return nil, err
 	}
-	fileFormat := FileFormat{Template: format, Foreign: !ReadsNativeAtlasDir(opts.dirFormat())}
-	contents, err := BuildMigrationFileContents(
-		ctx, opts.Runtime,
-		info.Dialect,
-		info.Capabilities,
-		fileFormat,
-		planned.ForwardNodes,
-	)
+	contents, err := BuildMigrationFileContents(ctx, opts.Runtime, info.Dialect, info.Capabilities, format, planned.ForwardNodes)
 	if err != nil {
 		return nil, err
 	}
+	for i := range contents {
+		contents[i].NameSuffix = part.NameSuffix + contents[i].NameSuffix
+	}
 	if opts.dirFormat() == atlasmigrateimport.FormatGolangMigrate {
-		contents, err = splitNoTransactionStatements(contents, info.Dialect, fileFormat)
+		contents, err = splitNoTransactionStatements(contents, info.Dialect, format)
 		if err != nil {
 			return nil, err
 		}
 	}
 	if len(planned.ReverseNodes) == 0 {
-		if err := validateMigrationFileContentsTransactionModes(opts.dirFormat(), contents); err != nil {
-			return nil, err
-		}
 		return contents, nil
+	}
+	if len(contents) != 1 {
+		return nil, fmt.Errorf("migration directory format %q requires a separate rollback for each migration file; no migration files or atlas.sum were written", opts.dirFormat())
 	}
 	priorSchema, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, current, info.Dialect, opts.Runtime)
 	if err != nil {
@@ -796,19 +829,13 @@ func planDiffFileContents(
 	if err != nil {
 		return nil, fmt.Errorf("generate rollback SQL: %w", err)
 	}
-	contents, err = attachReversePlan(
-		contents,
-		info.Dialect,
-		reverse,
-		fileFormat,
-		planned.ReverseRequiresNoTransaction,
-	)
+	down, err := renderMigrationDiffSQL(info.Dialect, reverse, format)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateMigrationFileContentsTransactionModes(opts.dirFormat(), contents); err != nil {
-		return nil, err
-	}
+	contents[0].DownSQL = down
+	contents[0].ReverseStatements = reverse
+	contents[0].ReverseNoTransaction = planned.ReverseRequiresNoTransaction
 	return contents, nil
 }
 

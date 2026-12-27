@@ -1297,12 +1297,12 @@ type SchemaDiff struct {
 	// read: a rollback recreates a table of that database too.
 	CurrentNotDescribed coverage.Set `json:"-"`
 
-	// CurrentOutOfScope is what an exclude selector took out of the tables
-	// the read this plan runs against kept in scope -- columns, indexes,
-	// constraints and triggers, as the read reported them -- carried once for
-	// the whole diff and off the wire.
+	// CurrentOutOfScope holds the database parts the desired state leaves
+	// unmanaged, including columns, indexes, constraints and triggers taken
+	// out by an exclude selector. It also holds an undescribed trigger that
+	// SQLite will have to restore after replacing its view.
 	//
-	// A comparison never reads these parts, so no entry above names one. A
+	// The comparison plans no changes to these parts. A
 	// plan that writes a table anew to change it, as SQLite's does, writes
 	// it from the declaration, which the selector left without them, and
 	// the copy would drop each one without a word. This is how such a
