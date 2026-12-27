@@ -255,6 +255,19 @@ func ValidateOptions(opts Options) error {
 	return nil
 }
 
+func checkSeedSupport(dialect string, owned dataext.Seeds, opts Options) error {
+	described, _ := platform.Lookup(dialect)
+	if described.Seeds.ByOwner && owned == nil {
+		return fmt.Errorf("seeds on %s run through the engine's seed service, and the connection has none",
+			described.Name)
+	}
+	if opts.Idempotent && owned == nil &&
+		(!described.Seeds.Transactional || described.Savepoint.Create == "") {
+		return fmt.Errorf("--idempotent is not supported for %s seeds because transactions and savepoints are unavailable", described.Name)
+	}
+	return nil
+}
+
 // Apply applies all matching seed files and records successful runs.
 //
 // Apply validates opts (see [ValidateOptions]), refuses a target holding any
@@ -293,15 +306,9 @@ func Apply(ctx context.Context, conn *dbschema.DatabaseConnection, fsys fs.FS, o
 	if err := ValidateOptions(opts); err != nil {
 		return nil, err
 	}
-	described, _ := platform.Lookup(conn.Info().Dialect)
 	owned := conn.Seeds()
-	if described.Seeds.ByOwner && owned == nil {
-		return nil, fmt.Errorf("seeds on %s run through the engine's seed service, and the connection has none",
-			described.Name)
-	}
-	if opts.Idempotent && owned == nil &&
-		(!described.Seeds.Transactional || described.Savepoint.Create == "") {
-		return nil, fmt.Errorf("--idempotent is not supported for %s seeds because transactions and savepoints are unavailable", described.Name)
+	if err := checkSeedSupport(conn.Info().Dialect, owned, opts); err != nil {
+		return nil, err
 	}
 	if err := ensureSafeTarget(ctx, conn, opts); err != nil {
 		return nil, err
