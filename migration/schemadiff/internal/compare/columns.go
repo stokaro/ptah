@@ -1745,7 +1745,7 @@ func nationalCharCollationMatches(collation, charset string) bool {
 
 // declaredColumnTypeChange compares a catalog type with a declared one, as written.
 func declaredColumnTypeChange(genCol schemamodel.Field, dbRawType, dialect string) string {
-	if comparisonOf(dialect).MapsDeclaredTypes && oracleCharacterUnitChanged(dbRawType, oracletype.Map(genCol.Type)) {
+	if comparisonOf(dialect).MapsDeclaredTypes && oracleCharacterTypeChanged(dbRawType, oracletype.Map(genCol.Type)) {
 		return fmt.Sprintf("%s -> %s", dbRawType, genCol.Type)
 	}
 	if comparisonOf(dialect).MapsPortableTypes && sqlServerCharacterWidthChanged(dbRawType, genCol.Type) {
@@ -1776,15 +1776,24 @@ func declaredColumnTypeChange(genCol schemamodel.Field, dbRawType, dialect strin
 	return ""
 }
 
-var oracleCharacterLength = regexp.MustCompile(`(?i)^\s*(VARCHAR2|CHAR)\s*\(\s*[0-9]+\s*(CHAR|BYTE)?\s*\)\s*$`)
+var oracleCharacterLength = regexp.MustCompile(`(?i)^\s*(N?)(VARCHAR2|CHAR)\s*\(\s*[0-9]+\s*(CHAR|BYTE)?\s*\)\s*$`)
 
-// oracleCharacterUnitChanged keeps byte and character lengths distinct even
-// when their numeric width matches. Oracle records the unit in CHAR_USED.
-func oracleCharacterUnitChanged(current, rendered string) bool {
+// oracleCharacterTypeChanged keeps apart two character types that hold the
+// same number and differ in what it counts or in the character set. A length
+// in bytes and one in characters are two types, and Oracle records the unit
+// in CHAR_USED. NVARCHAR2(10) holds the national character set and
+// VARCHAR2(10) the database's, and the shared comparison reads both by their
+// length alone.
+func oracleCharacterTypeChanged(current, rendered string) bool {
 	old := oracleCharacterLength.FindStringSubmatch(current)
 	newType := oracleCharacterLength.FindStringSubmatch(rendered)
-	return old != nil && newType != nil &&
-		strings.EqualFold(old[2], "CHAR") != strings.EqualFold(newType[2], "CHAR")
+	if old == nil || newType == nil || !strings.EqualFold(old[2], newType[2]) {
+		return false
+	}
+	if !strings.EqualFold(old[1], newType[1]) {
+		return true
+	}
+	return strings.EqualFold(old[3], "CHAR") != strings.EqualFold(newType[3], "CHAR")
 }
 
 // sqlServerCharacterWidthChanged distinguishes Unicode from byte-oriented
@@ -2542,6 +2551,11 @@ func shouldReportSizedTypeChange(dbType, genType, dialect string) bool {
 		return false
 	}
 	engine := typeEngineOf(dialect)
+	// The families and the sizes of `int unsigned` and `int unsigned zerofill`
+	// are one, and the server pads the values of the second alone.
+	if typechange.HasZeroFill(dbType) != typechange.HasZeroFill(genType) {
+		return true
+	}
 	// The suppression Oracle needs, and it compares the FULL rendered type
 	// rather than the normalized one.
 	//
