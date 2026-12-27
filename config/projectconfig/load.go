@@ -2,7 +2,9 @@ package projectconfig
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"strings"
 
 	"ptah.run/internal/atlasprojectpath"
 )
@@ -11,8 +13,12 @@ import (
 type LoadOptions struct {
 	// Context governs Atlas data-source evaluation. A nil context uses
 	// context.Background.
-	Context   context.Context
-	PtahPath  string
+	Context context.Context
+	// PtahPath is a required YAML file when set. An empty path discovers the
+	// optional conventional ptah.yaml.
+	PtahPath string
+	// AtlasPath is a required HCL file when set. An empty path discovers the
+	// optional conventional atlas.hcl.
 	AtlasPath string
 	// EnvName names the env selected from both files. An empty EnvName selects
 	// none, however many envs the files declare, so the result holds their
@@ -26,9 +32,8 @@ type LoadOptions struct {
 }
 
 // Load reads Ptah and Atlas project config files and merges them with the
-// documented precedence: atlas.hcl beats ptah.yaml. An explicit PtahPath is
-// required to exist; an empty PtahPath uses the optional conventional
-// ./ptah.yaml path.
+// documented precedence: a named file wins over discovery, and Atlas wins
+// when both are named or both are discovered.
 func Load(opts LoadOptions) (Config, error) {
 	configs, err := LoadCollection(opts)
 	if err != nil {
@@ -38,7 +43,7 @@ func Load(opts LoadOptions) (Config, error) {
 }
 
 // LoadCollection reads Ptah and Atlas project config files and returns every
-// selected Atlas instance merged over the Ptah config.
+// selected Atlas instance merged with the Ptah config.
 func LoadCollection(opts LoadOptions) ([]Config, error) {
 	ptahPath := opts.PtahPath
 	if ptahPath == "" {
@@ -54,25 +59,59 @@ func LoadCollection(opts LoadOptions) ([]Config, error) {
 		ptahSource = explicitPtahConfig
 	}
 
-	ptah, err := loadPtahFile(ptahPath, opts.EnvName, ptahSource)
+	ptah, err := loadPtahFile(ptahPath, opts.EnvName, ptahSource, allowUnmatchedPtahEnv)
 	if err != nil {
 		return nil, err
 	}
-	atlas, err := LoadAtlasFileCollectionWithOptions(atlasPath, AtlasLoadOptions{
-		Context: opts.Context,
-		EnvName: opts.EnvName,
-		Vars:    opts.AtlasVars,
-		Verb:    opts.Verb,
-	})
+	atlasSource := discoveredAtlasConfig
+	if opts.AtlasPath != "" {
+		atlasSource = explicitAtlasConfig
+	}
+	atlas, err := loadAtlasFileCollection(atlasPath, AtlasLoadOptions{
+		Context:           opts.Context,
+		EnvName:           opts.EnvName,
+		Vars:              opts.AtlasVars,
+		Verb:              opts.Verb,
+		AllowUnmatchedEnv: true,
+	}, atlasSource)
 	if err != nil {
+		return nil, err
+	}
+	if err := requireProjectEnv(opts.EnvName, ptah, atlas[0]); err != nil {
 		return nil, err
 	}
 	configs := make([]Config, len(atlas))
+	ptahWins := opts.PtahPath != "" && opts.AtlasPath == ""
 	for i := range atlas {
-		configs[i] = Merge(ptah, atlas[i])
-		recordAtlasMigrationDir(opts.Context, atlas[i], filepath.Dir(atlasPath))
+		if ptahWins {
+			configs[i] = Merge(atlas[i], ptah)
+		} else {
+			configs[i] = Merge(ptah, atlas[i])
+		}
+		if !ptahWins || !ptah.presence.has(fieldMigrationDir) {
+			recordAtlasMigrationDir(opts.Context, atlas[i], filepath.Dir(atlasPath))
+		}
 	}
 	return configs, nil
+}
+
+func requireProjectEnv(envName string, configs ...Config) error {
+	if envName == "" {
+		return nil
+	}
+	var files []string
+	for _, config := range configs {
+		if config.EnvName == envName {
+			return nil
+		}
+		if config.sourceFile != "" {
+			files = append(files, config.sourceFile)
+		}
+	}
+	if len(files) == 0 {
+		return nil
+	}
+	return fmt.Errorf("project env %q not found in %s", envName, strings.Join(files, ", "))
 }
 
 // recordAtlasMigrationDir reports a local migration.dir that atlas.hcl

@@ -103,12 +103,13 @@ func build(db *schemamodel.Database, opts Options) document {
 	}
 
 	doc := document{Title: opts.Title, Source: opts.Source, Relations: dedupeRelations(relations)}
+	indexes := schemaexport.IndexesByTable(db)
 	for _, table := range selected {
 		doc.Tables = append(doc.Tables, tableDoc{
 			Name:    table.Name,
 			Comment: table.Comment,
 			Columns: columns[table.Name],
-			Indexes: indexesOf(db, table),
+			Indexes: indexDocs(indexes[table.QualifiedName()]),
 			Change:  changeOf(opts.Changes, table.Name),
 		})
 	}
@@ -171,12 +172,9 @@ func defaultOf(field schemamodel.Field) string {
 	return ""
 }
 
-func indexesOf(db *schemamodel.Database, table schemamodel.Table) []indexDoc {
-	var indexes []indexDoc
-	for _, index := range db.Indexes {
-		if index.StructName != table.StructName {
-			continue
-		}
+func indexDocs(declared []schemamodel.Index) []indexDoc {
+	indexes := make([]indexDoc, 0, len(declared))
+	for _, index := range declared {
 		indexes = append(indexes, indexDoc{
 			Name:    index.Name,
 			Columns: strings.Join(index.Fields, ", "),

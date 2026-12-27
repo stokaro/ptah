@@ -48,6 +48,7 @@ func newEvalContext(
 	body *hclsyntax.Body,
 	vars []string,
 	varValues map[string]string,
+	projectVars map[string]cty.Value,
 	printLine func(string),
 ) (*hcl.EvalContext, error) {
 	overrides, err := parseVarOverrides(vars, exactString)
@@ -60,6 +61,7 @@ func newEvalContext(
 	for name, value := range varValues {
 		overrides[name] = exactString(value)
 	}
+	maps.Copy(overrides, projectVars)
 	ctx := &hcl.EvalContext{
 		Variables: make(map[string]cty.Value),
 		Functions: documentFunctions(printLine),

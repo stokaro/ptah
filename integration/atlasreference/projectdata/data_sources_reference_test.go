@@ -118,8 +118,10 @@ func TestProjectDataSourcesMatchPinnedAtlasOutputAndExit(t *testing.T) {
 		c.Assert(ptah.code, qt.Equals, atlas.code)
 		c.Assert(ptah.stdout, qt.Equals, atlas.stdout)
 		c.Assert(ptah.stderr, qt.Equals, atlas.stderr)
+		// Atlas CE binds the whole number as a float, so SQLite reports
+		// real. Ptah binds it as an integer to preserve precision (#8472).
 		c.Assert(atlasCapture, qt.Equals, fixture.want)
-		c.Assert(ptahCapture, qt.Equals, fixture.want)
+		c.Assert(ptahCapture, qt.Equals, `{"count":1,"value":"integer","values":["integer"]}`)
 	})
 
 	t.Run("external", func(t *testing.T) {

@@ -189,6 +189,9 @@ func (p *Parser) bodyOnPath(start int, body string) (string, error) {
 	if !p.target.grammar.Statements.SearchPath || !p.searchPath {
 		return body, nil
 	}
+	if offset, unread := sqlqualifier.UnreadViewSource(body, p.dialect); unread {
+		return "", ptaherr.At(start+offset, fmt.Errorf("%w: cannot resolve a view source after SET search_path", ptaherr.ErrUnsupportedFeature))
+	}
 	body, err := p.expressionOnPath(body)
 	if err != nil {
 		return "", ptaherr.At(start, err)

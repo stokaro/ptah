@@ -168,7 +168,7 @@ func atlasEnvBodyStructure() atlasBodyStructure {
 			},
 			"lint": {
 				body: atlasBodyStructure{
-					attributes:             []string{"latest", "log"},
+					attributes:             []string{"latest", "log", "review"},
 					allowUnknownAttributes: true,
 					allowUnknownBlocks:     true,
 					blocks: map[string]atlasBlockStructure{
@@ -227,10 +227,12 @@ func atlasEnvBodyStructure() atlasBodyStructure {
 					attributes: []string{
 						"baseline",
 						"dir",
+						"exclude",
 						"exec_order",
 						"format",
 						"lock_timeout",
 						"revisions_schema",
+						"to_version",
 						"tx_mode",
 					},
 					allowUnknownAttributes: true,
@@ -773,16 +775,8 @@ func (p atlasParser) validateAtlasBodyStructure(scope string, body *hclsyntax.Bo
 	// both exit 0 on the pinned binary. Value rules belong on the tolerance path,
 	// which runs per selected env after the context is built. See
 	// [atlasStructAttributeRule].
-	for _, name := range sortedAttributeNames(body.Attributes) {
-		if !slices.Contains(structure.attributes, name) {
-			if !structure.allowUnknownAttributes {
-				return unsupportedAttr(name, body.Attributes[name])
-			}
-			if err := p.recordIgnoredAttr(scope, name, body.Attributes[name]); err != nil {
-				return err
-			}
-			continue
-		}
+	if err := p.validateAtlasBodyAttributes(scope, body, structure); err != nil {
+		return err
 	}
 
 	seen := make(map[string]struct{})
@@ -835,14 +829,39 @@ func (p atlasParser) validateAtlasBodyStructure(scope string, body *hclsyntax.Bo
 	return nil
 }
 
+func (p atlasParser) validateAtlasBodyAttributes(scope string, body *hclsyntax.Body, structure atlasBodyStructure) error {
+	for _, name := range sortedAttributeNames(body.Attributes) {
+		if slices.Contains(structure.attributes, name) {
+			continue
+		}
+		if !structure.allowUnknownAttributes {
+			return unsupportedAttr(name, body.Attributes[name])
+		}
+		if scope == "env" && atlasEnvSchemaVariable(name) {
+			continue
+		}
+		if err := p.recordIgnoredAttr(scope, name, body.Attributes[name]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // atlasDiffPolicyStructures returns the structure of the policy blocks a diff
 // block holds, labeled or not: [atlasParser.diffPolicyBlocks] reads the same
 // names in both spellings.
+var atlasGuardedSkipAttributes = [...]string{
+	"add_schema", "modify_schema", "add_table", "modify_table", "add_column", "modify_column", "add_index", "modify_index",
+	"add_foreign_key", "modify_foreign_key", "drop_foreign_key",
+}
+
+var atlasDiffSkipAttributes = slices.Concat([]string{"drop_schema", "drop_table", "drop_column", "drop_index"}, atlasGuardedSkipAttributes[:])
+
 func atlasDiffPolicyStructures() map[string]atlasBlockStructure {
 	return map[string]atlasBlockStructure{
 		"concurrent_index": {
 			body: atlasBodyStructure{
-				attributes:             []string{"create", "drop"},
+				attributes:             []string{"add", "create", "drop"},
 				allowUnknownAttributes: true,
 			},
 		},
@@ -853,9 +872,7 @@ func atlasDiffPolicyStructures() map[string]atlasBlockStructure {
 				// one must recognize the same set: with two, drop_column
 				// set inside an env reads as having no effect while the
 				// identical top-level block acts on it (stokaro/ptah#3111).
-				attributes: []string{
-					"drop_schema", "drop_table", "drop_column", "drop_index",
-				},
+				attributes:             atlasDiffSkipAttributes,
 				allowUnknownAttributes: true,
 			},
 		},

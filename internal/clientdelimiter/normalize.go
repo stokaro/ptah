@@ -66,6 +66,9 @@ type Rules struct {
 	// rules are those of a script with no dialect, where a "#" followed by an
 	// operator character is not a comment.
 	LineCommentsDeclared bool
+	// ExecutableCommentEnd reads a dump guard starting at the beginning of
+	// text, returning its end offset or zero when it is an ordinary comment.
+	ExecutableCommentEnd func(text string) int
 	// BracketIdentifiers reads [name] as one quoted name (SQL Server), so a
 	// quote inside the brackets opens no literal.
 	BracketIdentifiers bool
@@ -278,7 +281,7 @@ func rewriteStatements(input, delimiter string, allowCommentDelimiter bool, rule
 			pos = writeUntilLineEnd(&output, input, pos)
 		case strings.HasPrefix(input[pos:], "/*"):
 			pieces.comment(input, pos)
-			pos = writeUntilBlockCommentEnd(&output, input, pos)
+			pos = rules.writeBlockComment(&output, input, pos)
 		case rules.opensLineComment(input, pos) && (!rewrite || !strings.HasPrefix(input[pos:], delimiter)):
 			pos = writeUntilLineEnd(&output, input, pos)
 		case isQuotedAt(input, pos, rules):
@@ -298,6 +301,16 @@ func rewriteStatements(input, delimiter string, allowCommentDelimiter bool, rule
 	}
 	pieces.end(script, &output, outputStart)
 	return region{text: output.String(), stop: len(input)}
+}
+
+func (r Rules) writeBlockComment(output *strings.Builder, input string, pos int) int {
+	if r.ExecutableCommentEnd != nil && executableCommentAt(input, pos) {
+		if end := r.ExecutableCommentEnd(input[pos:]); end > 0 {
+			output.WriteString(input[pos : pos+end])
+			return pos + end
+		}
+	}
+	return writeUntilBlockCommentEnd(output, input, pos)
 }
 
 // pieceScan follows the statement a declared delimiter will end while

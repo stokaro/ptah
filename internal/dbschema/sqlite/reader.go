@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
@@ -103,6 +104,7 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	}
 
 	var schema catalog.Database
+	blocked := make(map[string]bool)
 	for _, tableName := range sqliteCatalog.tableNames {
 		if spec, ok := sqliteCatalog.virtualTables[tableName]; ok {
 			table, err := r.readVirtualTable(tableName, spec)
@@ -114,6 +116,11 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		}
 
 		ddl := sqliteCatalog.tableDDLByName[tableName]
+		if clause := unsupportedKeyClause(ddl); clause != "" {
+			blocked[tableName] = true
+			schema.UnreadTables = append(schema.UnreadTables, r.unreadTable(tableName, clause))
+			continue
+		}
 		table, err := r.readTable(tableName, columnsByTable[tableName], ddl)
 		if err != nil {
 			return nil, err
@@ -128,7 +135,9 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	}
 
 	schema.Views, schema.UnreadViews = sqliteCatalog.views(r.schema, r.outputSchema())
-	schema.Triggers = sqliteCatalog.triggers(r.outputSchema())
+	schema.Triggers = slices.DeleteFunc(sqliteCatalog.triggers(r.outputSchema()), func(trigger catalog.Trigger) bool {
+		return blocked[trigger.Table]
+	})
 	reconcileColumnUniqueness(&schema)
 
 	// Recorded last, on the schema rather than on any table, because it is a
@@ -161,6 +170,40 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	}
 
 	return &schema, nil
+}
+
+func (r *Reader) unreadTable(name, clause string) catalog.UnreadTable {
+	builder := objectidentity.NewBuilder(identifier.ForDialect(platform.SQLite))
+	return catalog.UnreadTable{
+		Identity: builder.TablePartsVerbatim(r.outputSchema(), name),
+		Reason:   "SQLite table declares " + clause + ", which Ptah cannot preserve when rebuilding the table",
+	}
+}
+
+// unsupportedKeyClause identifies syntax that cannot be reproduced from the
+// column and constraint models. A SQLite rebuild would silently remove it.
+func unsupportedKeyClause(ddl string) string {
+	for _, part := range splitTopLevelComma(tableBody(ddl)) {
+		if start, _ := findDDLKeywords(part, "ON", "CONFLICT"); start >= 0 {
+			return "ON CONFLICT"
+		}
+		_, body := optionalConstraintName(part)
+		if collatedConstraintKey(body) {
+			return "a COLLATE clause on a PRIMARY KEY or UNIQUE key part"
+		}
+		if start, _ := findDDLKeywords(body, "PRIMARY", "KEY", "DESC"); start >= 0 {
+			return "inline PRIMARY KEY DESC"
+		}
+	}
+	return ""
+}
+
+func collatedConstraintKey(part string) bool {
+	scanner := ddlScanner{text: part}
+	if !scanner.keyword("UNIQUE") && (!scanner.keyword("PRIMARY") || !scanner.keyword("KEY")) {
+		return false
+	}
+	return indexKeyword(balancedParenthesized(part[scanner.pos:]), "COLLATE") >= 0
 }
 
 type sqliteSchemaCatalog struct {
@@ -383,12 +426,13 @@ func (r *Reader) readVirtualTable(name string, spec virtualTableSpec) (catalog.T
 }
 
 func sqliteTableOptions(ddl string) (strict, withoutRowID bool) {
-	idx := strings.LastIndex(ddl, ")")
-	if idx < 0 {
+	_, end := ddlBodyBounds(ddl)
+	if end < 0 {
 		return false, false
 	}
-	tail := strings.ToUpper(ddl[idx+1:])
-	return strings.Contains(tail, "STRICT"), strings.Contains(tail, "WITHOUT ROWID")
+	tail := ddl[end+1:]
+	without, _ := findDDLKeywords(tail, "WITHOUT", "ROWID")
+	return indexKeyword(tail, "STRICT") >= 0, without >= 0
 }
 
 func (r *Reader) outputSchema() string {
@@ -537,7 +581,7 @@ func normalizeSQLiteType(dataType string) string {
 func autoincrementColumn(ddl string) string {
 	parts := splitTopLevelComma(tableBody(ddl))
 	for _, part := range parts {
-		if !strings.Contains(strings.ToUpper(part), "AUTOINCREMENT") {
+		if indexKeyword(part, "AUTOINCREMENT") < 0 {
 			continue
 		}
 		name, ok := leadingIdentifier(part)
@@ -839,59 +883,11 @@ func expressionIndexPart(text string) catalog.IndexPart {
 }
 
 func extractIndexCondition(definition string) string {
-	whereIdx := indexTopLevelKeyword(definition, "WHERE")
+	whereIdx := indexKeyword(definition, "WHERE")
 	if whereIdx == -1 {
 		return ""
 	}
 	return strings.TrimSpace(definition[whereIdx+len("WHERE"):])
-}
-
-func indexTopLevelKeyword(definition, keyword string) int {
-	depth := 0
-	var quote byte
-	for i := 0; i < len(definition); i++ {
-		ch := definition[i]
-		if quote != 0 {
-			if ch == quote {
-				if i+1 < len(definition) && definition[i+1] == quote {
-					i++
-					continue
-				}
-				quote = 0
-			}
-			continue
-		}
-
-		switch ch {
-		case '\'', '"', '`':
-			quote = ch
-		case '(':
-			depth++
-		case ')':
-			if depth > 0 {
-				depth--
-			}
-		default:
-			if depth == 0 && hasKeywordAt(definition, keyword, i) {
-				return i
-			}
-		}
-	}
-	return -1
-}
-
-func hasKeywordAt(input, keyword string, idx int) bool {
-	if idx > 0 && isSQLIdentByte(input[idx-1]) {
-		return false
-	}
-	if idx+len(keyword) > len(input) || !strings.EqualFold(input[idx:idx+len(keyword)], keyword) {
-		return false
-	}
-	return idx+len(keyword) == len(input) || !isSQLIdentByte(input[idx+len(keyword)])
-}
-
-func isSQLIdentByte(ch byte) bool {
-	return ch == '_' || ch == '$' || ch >= '0' && ch <= '9' || ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z'
 }
 
 type sqliteIndexEntry struct {
@@ -915,7 +911,30 @@ func (r *Reader) readTableConstraints(
 	checks := extractCheckConstraints(tableName, r.outputSchema(), ddl)
 	constraints = append(constraints, checks...)
 	constraints = append(constraints, foreignKeys...)
+	uniqueGeneratedConstraintNames(constraints)
 	return constraints
+}
+
+// uniqueGeneratedConstraintNames gives separate identities to unnamed SQLite
+// constraints while leaving names that appear in the DDL alone.
+func uniqueGeneratedConstraintNames(constraints []catalog.Constraint) {
+	used := make(map[string]bool, len(constraints))
+	fold := identifier.ComparisonASCIIInsensitive.IdentityKey
+	for _, constraint := range constraints {
+		if !constraint.GeneratedName {
+			used[fold(constraint.Name)] = true
+		}
+	}
+	for i := range constraints {
+		constraint := &constraints[i]
+		if constraint.GeneratedName {
+			base := constraint.Name
+			for n := 2; used[fold(constraint.Name)]; n++ {
+				constraint.Name = base + "_" + strconv.Itoa(n)
+			}
+			used[fold(constraint.Name)] = true
+		}
+	}
 }
 
 func primaryKeyConstraint(tableName, schema string, columns []catalog.Column, ddl string) *catalog.Constraint {
@@ -1045,7 +1064,8 @@ func (r *Reader) readForeignKeysByTable(ctx context.Context,
 			constraint := groups[id]
 			applyForeignKeyDetail(constraint, details)
 			if constraint.Name == "" {
-				constraint.Name = schemaprep.GenerateForeignKeyName(tableName, first(constraint.ColumnNames))
+				constraint.Name = schemaprep.GenerateForeignKeyName(tableName, strings.Join(constraint.ColumnNames, "_"))
+				constraint.GeneratedName = true
 			}
 			constraints = append(constraints, *constraint)
 		}
@@ -1137,29 +1157,27 @@ func reconcileColumnUniqueness(schema *catalog.Database) {
 // name, a string and a comment are skipped whole, so a parenthesis inside
 // one neither opens nor closes the body.
 func tableBody(ddl string) string {
-	start, depth := -1, 0
+	start, end := ddlBodyBounds(ddl)
+	if end < 0 {
+		return ""
+	}
+	return ddl[start+1 : end]
+}
+
+func ddlBodyBounds(ddl string) (start, end int) {
 	for i := 0; i < len(ddl); i++ {
+		if ddl[i] == '(' {
+			scanner := ddlScanner{text: ddl, pos: i}
+			if _, ok := scanner.parenthesizedGroup(); ok {
+				return i, scanner.pos
+			}
+			break
+		}
 		if next := skipQuotedOrComment(ddl, i); next != i {
 			i = next - 1
-			continue
-		}
-		switch ddl[i] {
-		case '(':
-			if start < 0 {
-				start = i
-			}
-			depth++
-		case ')':
-			if start < 0 {
-				continue
-			}
-			depth--
-			if depth == 0 {
-				return ddl[start+1 : i]
-			}
 		}
 	}
-	return ""
+	return -1, -1
 }
 
 // splitTopLevelComma splits value at each comma outside parentheses, quoted
@@ -1257,44 +1275,59 @@ func trimLeadingComments(value string) string {
 
 func extractCheckConstraints(tableName, schema, ddl string) []catalog.Constraint {
 	var constraints []catalog.Constraint
-	for idx, part := range splitTopLevelComma(tableBody(ddl)) {
-		name, rest := optionalConstraintName(part)
-		if name == "" {
-			name = inlineCheckConstraintName(part)
+	for _, part := range splitTopLevelComma(tableBody(ddl)) {
+		for part != "" {
+			start, end := findDDLKeywords(part, "CHECK")
+			if start < 0 {
+				break
+			}
+			name := constraintNameBefore(part[:start])
+			scanner := ddlScanner{text: part, pos: end}
+			if !scanner.punctuation('(') {
+				part = part[end:]
+				continue
+			}
+			scanner.pos--
+			group, ok := scanner.parenthesizedGroup()
+			if !ok {
+				break
+			}
+			expr := strings.TrimSpace(group)
+			generated := name == ""
+			if generated {
+				name = inferCheckName(tableName, expr, len(constraints)+1)
+			}
+			constraints = append(constraints, catalog.Constraint{
+				Name:          name,
+				GeneratedName: generated,
+				TableName:     tableName,
+				Schema:        schema,
+				Type:          "CHECK",
+				CheckClause:   &expr,
+			})
+			part = part[scanner.pos+1:]
 		}
-		expr, ok := checkExpression(rest)
-		if !ok {
-			continue
-		}
-		if name == "" {
-			name = inferCheckName(tableName, expr, idx+1)
-		}
-		constraints = append(constraints, catalog.Constraint{
-			Name:        name,
-			TableName:   tableName,
-			Schema:      schema,
-			Type:        "CHECK",
-			CheckClause: &expr,
-		})
 	}
 	return constraints
 }
 
-func inlineCheckConstraintName(value string) string {
-	idx := indexKeyword(value, " CONSTRAINT ")
-	if idx < 0 {
-		return ""
+// constraintNameBefore looks for CONSTRAINT followed by a name and nothing
+// else. It only associates a name with the clause it immediately qualifies.
+func constraintNameBefore(prefix string) string {
+	for prefix != "" {
+		_, end := findDDLKeywords(prefix, "CONSTRAINT")
+		if end < 0 {
+			return ""
+		}
+		scanner := ddlScanner{text: prefix, pos: end}
+		name, ok := scanner.identifier()
+		scanner.skipTrivia()
+		if ok && scanner.pos == len(prefix) {
+			return name
+		}
+		prefix = prefix[end:]
 	}
-	rest := strings.TrimSpace(value[idx+len(" CONSTRAINT "):])
-	name, ok := leadingIdentifier(rest)
-	if !ok {
-		return ""
-	}
-	afterName := strings.TrimSpace(rest[len(consumedIdentifierPrefix(rest)):])
-	if indexKeyword(afterName, "CHECK") < 0 {
-		return ""
-	}
-	return name
+	return ""
 }
 
 type uniqueDefinition struct {
@@ -1310,7 +1343,8 @@ func extractUniqueDefinitions(ddl string) []uniqueDefinition {
 			definitions = append(definitions, uniqueDefinition{name: name, columns: columns})
 			continue
 		}
-		if column, ok := columnUnique(part); ok {
+		if column, idx, ok := columnUnique(part); ok {
+			name := constraintNameBefore(part[:idx])
 			definitions = append(definitions, uniqueDefinition{name: name, columns: []string{column}})
 		}
 	}
@@ -1370,7 +1404,7 @@ func generatedExpression(value string) string {
 	if idx < 0 {
 		return ""
 	}
-	after := strings.TrimSpace(value[idx+len("AS"):])
+	after := trimLeadingComments(value[idx+len("AS"):])
 	if !strings.HasPrefix(after, "(") {
 		return ""
 	}
@@ -1388,64 +1422,45 @@ func extractPrimaryKeyDefinition(ddl string) (string, []string) {
 }
 
 func tablePrimaryKeyColumns(value string) []string {
-	idx := indexKeyword(value, "PRIMARY")
-	if idx < 0 {
+	scanner := ddlScanner{text: value}
+	if !scanner.keyword("PRIMARY") || !scanner.keyword("KEY") {
 		return nil
 	}
-	prefix := strings.TrimSpace(value[:idx])
-	if prefix != "" {
-		return nil
-	}
-	after := strings.TrimSpace(value[idx+len("PRIMARY"):])
-	if !strings.HasPrefix(strings.ToUpper(after), "KEY") {
-		return nil
-	}
-	after = strings.TrimSpace(after[len("KEY"):])
-	if !strings.HasPrefix(after, "(") {
-		return nil
-	}
-	return splitIdentifierList(balancedParenthesized(after))
+	return splitIdentifierList(balancedParenthesized(value[scanner.pos:]))
 }
 
 func tableUniqueColumns(value string) []string {
-	idx := indexKeyword(value, "UNIQUE")
-	if idx < 0 {
+	scanner := ddlScanner{text: value}
+	if !scanner.keyword("UNIQUE") {
 		return nil
 	}
-	prefix := strings.TrimSpace(value[:idx])
-	if prefix != "" {
-		return nil
-	}
-	after := strings.TrimSpace(value[idx+len("UNIQUE"):])
-	if !strings.HasPrefix(after, "(") {
-		return nil
-	}
-	return splitIdentifierList(balancedParenthesized(after))
+	return splitIdentifierList(balancedParenthesized(value[scanner.pos:]))
 }
 
-func columnUnique(value string) (string, bool) {
-	name, ok := leadingIdentifier(value)
+func columnUnique(value string) (name string, offset int, ok bool) {
+	name, ok = leadingIdentifier(value)
 	if !ok {
-		return "", false
+		return "", 0, false
 	}
-	upper := strings.ToUpper(value)
-	if !strings.Contains(upper, " UNIQUE") {
-		return "", false
-	}
-	return name, true
+	offset = indexKeyword(value, "UNIQUE")
+	return name, offset, offset > 0
 }
 
 func extractIndexColumns(definition string) []string {
-	idx := indexKeyword(definition, " ON ")
+	idx := indexKeyword(definition, "ON")
 	if idx < 0 {
 		return nil
 	}
-	after := strings.TrimSpace(definition[idx+4:])
-	open := strings.Index(after, "(")
-	if open < 0 {
+	scanner := ddlScanner{text: definition, pos: idx + len("ON")}
+	if _, ok := scanner.identifier(); !ok {
 		return nil
 	}
-	return splitIndexColumnList(balancedParenthesized(after[open:]))
+	if scanner.punctuation('.') {
+		if _, ok := scanner.identifier(); !ok {
+			return nil
+		}
+	}
+	return splitIndexColumnList(balancedParenthesized(definition[scanner.pos:]))
 }
 
 func splitIndexColumnList(value string) []string {
@@ -1524,22 +1539,6 @@ func leadingCheckColumn(expr string) string {
 	return ""
 }
 
-func checkExpression(value string) (string, bool) {
-	idx := indexKeyword(value, "CHECK")
-	if idx < 0 {
-		return "", false
-	}
-	after := strings.TrimSpace(value[idx+len("CHECK"):])
-	if !strings.HasPrefix(after, "(") {
-		return "", false
-	}
-	expr := balancedParenthesized(after)
-	if expr == "" {
-		return "", false
-	}
-	return expr, true
-}
-
 type foreignKeySignature struct {
 	columns        string
 	foreignTable   string
@@ -1612,36 +1611,19 @@ func extractForeignKeyDetails(ddl string) map[foreignKeySignature]foreignKeyDeta
 // deferral that would never happen: replaying the reported form behaves the way
 // the source does, which is what a description is for.
 func foreignKeyDeferral(value string) (deferrable bool, initially string) {
-	idx := indexKeyword(value, "DEFERRABLE")
-	if idx < 0 || precededByNot(value, idx) {
+	if not, _ := findDDLKeywords(value, "NOT", "DEFERRABLE"); not >= 0 {
 		return false, ""
 	}
-	timing := indexKeyword(value, "INITIALLY")
-	if timing < 0 {
-		return true, ""
+	if indexKeyword(value, "DEFERRABLE") < 0 {
+		return false, ""
 	}
-	after := strings.Fields(value[timing+len("INITIALLY"):])
-	if len(after) == 0 {
-		return true, ""
-	}
-	switch strings.ToUpper(after[0]) {
-	case "DEFERRED":
+	if timing, _ := findDDLKeywords(value, "INITIALLY", "DEFERRED"); timing >= 0 {
 		return true, "DEFERRED"
-	case "IMMEDIATE":
+	}
+	if timing, _ := findDDLKeywords(value, "INITIALLY", "IMMEDIATE"); timing >= 0 {
 		return true, "IMMEDIATE"
 	}
 	return true, ""
-}
-
-// precededByNot reports whether the word immediately before idx is NOT.
-//
-// `NOT DEFERRABLE` cannot be found by searching for the pair: the two words are
-// separated by whatever whitespace the author wrote, and a description that
-// matched only a single space would read `NOT  DEFERRABLE` as deferrable.
-func precededByNot(value string, idx int) bool {
-	before := strings.TrimRight(value[:idx], " \t\n\r")
-	fields := strings.Fields(before)
-	return len(fields) > 0 && strings.EqualFold(fields[len(fields)-1], "NOT")
 }
 
 // inlineForeignKey reports a column-level REFERENCES clause: its signature, and
@@ -1668,32 +1650,16 @@ func inlineForeignKey(value string) (name string, signature foreignKeySignature,
 		foreignColumns: strings.Join(foreignKeyReferencedColumns(value), ","),
 	}
 
-	constraintIdx := indexKeyword(value, " CONSTRAINT ")
 	referencesIdx := indexKeyword(value, "REFERENCES")
-	if constraintIdx < 0 || constraintIdx > referencesIdx {
-		return "", signature, true
-	}
-	afterConstraint := strings.TrimSpace(value[constraintIdx+len(" CONSTRAINT "):])
-	if named, found := leadingIdentifier(afterConstraint); found {
-		name = named
-	}
-	return name, signature, true
+	return constraintNameBefore(value[:referencesIdx]), signature, true
 }
 
 func foreignKeyColumns(value string) []string {
-	idx := indexKeyword(value, "FOREIGN")
-	if idx < 0 {
+	_, end := findDDLKeywords(value, "FOREIGN", "KEY")
+	if end < 0 {
 		return nil
 	}
-	after := strings.TrimSpace(value[idx+len("FOREIGN"):])
-	if !strings.HasPrefix(strings.ToUpper(after), "KEY") {
-		return nil
-	}
-	after = strings.TrimSpace(after[len("KEY"):])
-	if !strings.HasPrefix(after, "(") {
-		return nil
-	}
-	return splitIdentifierList(balancedParenthesized(after))
+	return splitIdentifierList(balancedParenthesized(value[end:]))
 }
 
 func foreignKeyTable(value string) string {
@@ -1701,7 +1667,7 @@ func foreignKeyTable(value string) string {
 	if idx < 0 {
 		return ""
 	}
-	after := strings.TrimSpace(value[idx+len("REFERENCES"):])
+	after := trimLeadingComments(value[idx+len("REFERENCES"):])
 	name, ok := leadingIdentifier(after)
 	if !ok {
 		return ""
@@ -1714,16 +1680,12 @@ func foreignKeyReferencedColumns(value string) []string {
 	if idx < 0 {
 		return nil
 	}
-	after := strings.TrimSpace(value[idx+len("REFERENCES"):])
+	after := trimLeadingComments(value[idx+len("REFERENCES"):])
 	tablePrefix := consumedIdentifierPrefix(after)
 	if tablePrefix == "" {
 		return nil
 	}
-	afterTable := strings.TrimSpace(after[len(tablePrefix):])
-	if !strings.HasPrefix(afterTable, "(") {
-		return nil
-	}
-	return splitIdentifierList(balancedParenthesized(afterTable))
+	return splitIdentifierList(balancedParenthesized(after[len(tablePrefix):]))
 }
 
 func splitIdentifierList(value string) []string {
@@ -1738,160 +1700,77 @@ func splitIdentifierList(value string) []string {
 }
 
 func optionalConstraintName(value string) (name, rest string) {
-	value = strings.TrimSpace(value)
-	if !strings.HasPrefix(strings.ToUpper(value), "CONSTRAINT ") {
-		return "", value
+	scanner := ddlScanner{text: value}
+	if scanner.keyword("CONSTRAINT") {
+		if name, ok := scanner.identifier(); ok {
+			return name, trimLeadingComments(value[scanner.pos:])
+		}
 	}
-	afterConstraint := strings.TrimSpace(value[len("CONSTRAINT "):])
-	name, ok := leadingIdentifier(afterConstraint)
-	if !ok {
-		return "", value
-	}
-	afterName := strings.TrimSpace(afterConstraint[len(consumedIdentifierPrefix(afterConstraint)):])
-	return name, afterName
+	return "", trimLeadingComments(value)
 }
 
 func leadingIdentifier(value string) (string, bool) {
-	value = trimLeadingComments(value)
-	switch {
-	case value == "":
-		return "", false
-	case value[0] == '"':
-		end := 1
-		var b strings.Builder
-		for end < len(value) {
-			if value[end] == '"' {
-				if end+1 < len(value) && value[end+1] == '"' {
-					b.WriteByte('"')
-					end += 2
-					continue
-				}
-				return b.String(), true
-			}
-			b.WriteByte(value[end])
-			end++
-		}
-		return "", false
-	case value[0] == '`' || value[0] == '[':
-		closeDelim := byte('`')
-		if value[0] == '[' {
-			closeDelim = ']'
-		}
-		end := strings.IndexByte(value[1:], closeDelim)
-		if end < 0 {
-			return "", false
-		}
-		return value[1 : end+1], true
-	default:
-		end := len(value)
-		for i, ch := range value {
-			if i > 0 && (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '(' || ch == ',') {
-				end = i
-				break
-			}
-		}
-		return strings.Trim(value[:end], `"`), end > 0
-	}
+	scanner := ddlScanner{text: value}
+	return scanner.identifier()
 }
 
 // consumedIdentifierPrefix is the text of value up to the end of the name
-// [leadingIdentifier] reads from it, the white space and comments before the
-// name included, so slicing value by its length leaves what follows the name.
+// [leadingIdentifier] reads from it, including leading trivia.
 func consumedIdentifierPrefix(value string) string {
-	lead := len(value) - len(trimLeadingComments(value))
-	return value[:lead] + identifierPrefix(value[lead:])
-}
-
-func identifierPrefix(value string) string {
-	value = strings.TrimSpace(value)
-	switch {
-	case value == "":
+	scanner := ddlScanner{text: value}
+	if _, ok := scanner.identifier(); !ok {
 		return ""
-	case value[0] == '"':
-		for i := 1; i < len(value); i++ {
-			if value[i] == '"' {
-				if i+1 < len(value) && value[i+1] == '"' {
-					i++
-					continue
-				}
-				return value[:i+1]
-			}
-		}
-	case value[0] == '`':
-		if end := strings.IndexByte(value[1:], '`'); end >= 0 {
-			return value[:end+2]
-		}
-	case value[0] == '[':
-		// A bracketed name runs to its closing bracket, spaces included, as
-		// leadingIdentifier reads it.
-		if end := strings.IndexByte(value[1:], ']'); end >= 0 {
-			return value[:end+2]
-		}
 	}
-	end := len(value)
-	for i, ch := range value {
-		if i > 0 && (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '(' || ch == ',') {
-			end = i
-			break
-		}
-	}
-	return value[:end]
+	return value[:scanner.pos]
 }
 
 func balancedParenthesized(value string) string {
-	if !strings.HasPrefix(value, "(") {
+	scanner := ddlScanner{text: value}
+	group, ok := scanner.parenthesizedGroup()
+	if !ok {
 		return ""
 	}
-	depth := 0
-	inString := false
-	for i := 0; i < len(value); i++ {
-		ch := value[i]
-		if ch == '\'' {
-			inString = !inString
+	return strings.TrimSpace(group)
+}
+
+func indexKeyword(value, keyword string) int {
+	start, _ := findDDLKeywords(value, keyword)
+	return start
+}
+
+// findDDLKeywords finds consecutive, unquoted words outside parentheses,
+// returning offsets in the original SQL. Comments can separate the words.
+func findDDLKeywords(value, first string, rest ...string) (start, end int) {
+	for i, depth := 0, 0; i < len(value); {
+		if next := skipQuotedOrComment(value, i); next != i {
+			i = next
 			continue
 		}
-		if inString {
-			continue
-		}
-		switch ch {
+		switch value[i] {
 		case '(':
 			depth++
 		case ')':
 			depth--
-			if depth == 0 {
-				return strings.TrimSpace(value[1:i])
+		default:
+			if isDDLIdentifierByte(value[i]) {
+				word := i
+				i++
+				for i < len(value) && isDDLIdentifierByte(value[i]) {
+					i++
+				}
+				if depth == 0 && len(value[word:i]) == len(first) && strings.EqualFold(value[word:i], first) {
+					scanner := ddlScanner{text: value, pos: i}
+					scanner.optionalKeywords(rest...)
+					if len(rest) == 0 || scanner.pos != i {
+						return word, scanner.pos
+					}
+				}
+				continue
 			}
 		}
+		i++
 	}
-	return ""
-}
-
-func indexKeyword(value, keyword string) int {
-	if strings.TrimSpace(keyword) != keyword || strings.Contains(keyword, " ") {
-		upper := strings.ToUpper(value)
-		return strings.Index(upper, strings.ToUpper(keyword))
-	}
-	upper := strings.ToUpper(value)
-	keyword = strings.ToUpper(keyword)
-	for offset := 0; offset < len(upper); {
-		idx := strings.Index(upper[offset:], keyword)
-		if idx < 0 {
-			return -1
-		}
-		idx += offset
-		beforeOK := idx == 0 || !isIdentifierByte(upper[idx-1])
-		after := idx + len(keyword)
-		afterOK := after == len(upper) || !isIdentifierByte(upper[after])
-		if beforeOK && afterOK {
-			return idx
-		}
-		offset = idx + len(keyword)
-	}
-	return -1
-}
-
-func isIdentifierByte(ch byte) bool {
-	return ch == '_' || ch >= '0' && ch <= '9' || ch >= 'A' && ch <= 'Z'
+	return -1, -1
 }
 
 func parseTriggerDDL(name, table, schema, ddl string) catalog.Trigger {

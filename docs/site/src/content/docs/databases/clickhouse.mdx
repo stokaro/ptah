@@ -384,6 +384,17 @@ of the file. The checkpoint refuses and names each one:
 error: checkpoint generation failed: read shadow schema: clickhouse: a snapshot of the database would leave out what the read could not establish: the dictionary d (Ptah does not model dictionaries)
 ```
 
+An ordinary read also names tables whose engines it does not describe, and
+comparison refuses a declaration at such a table's name. This protects live
+tables using an engine such as `Kafka` or `Distributed` from another
+`CREATE TABLE`.
+
+ClickHouse can return `'[HIDDEN]'` for a literal in a view or materialized
+view query. Ptah compares the rest of the query and reports the withheld
+value during inspection. A checkpoint or a rollback that would restore that
+query is refused. Named collections keep credentials outside the view
+definition.
+
 Workload entities belong to the server, so the shadow reset leaves them in
 place, and the replay guard refuses `CREATE WORKLOAD` and `CREATE RESOURCE`
 even with trusted replay SQL. A checkpoint writes only what the replay

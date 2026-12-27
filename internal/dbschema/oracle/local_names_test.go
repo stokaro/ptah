@@ -223,7 +223,7 @@ func accountTablesCatalog(query string, args []driver.NamedValue) (dbtest.QueryR
 			Rows:    [][]driver.Value{{"S1", "1", "9999999999", "1", "N", "20", "5"}},
 		}, nil
 	case strings.Contains(folded, "from all_mviews m\nwhere m.owner"):
-		return dbtest.QueryResult{Columns: []string{"MVIEW_NAME", "QUERY"}, Rows: [][]driver.Value{{"MV1", "SELECT id FROM t1"}}}, nil
+		return dbtest.QueryResult{Columns: []string{"MVIEW_NAME", "QUERY", "UNSUPPORTED_OPTION"}, Rows: [][]driver.Value{{"MV1", "SELECT id FROM t1", " "}}}, nil
 	case strings.Contains(folded, "from all_synonyms s"):
 		return dbtest.QueryResult{Columns: []string{"SYNONYM_NAME", "TABLE_OWNER", "TABLE_NAME", "DB_LINK"}, Rows: [][]driver.Value{
 			{"SYN_CRM", "CRM", "ACCOUNTS", nil},

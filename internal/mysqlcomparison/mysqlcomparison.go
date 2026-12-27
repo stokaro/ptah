@@ -39,9 +39,9 @@ func Rules(dialect string) schemacomparison.Rules {
 // platform.Lookup each time costs more than building them.
 var foreignKeyIndexes = descriptortable.New(func(described descriptor.Dialect) ForeignKeyIndexes {
 	return ForeignKeyIndexes{
-		numbersKeys:      described.ForeignKeyNaming == descriptor.ForeignKeyNamingTableNumbered,
-		nameRules:        described.ForeignKeyNameRules,
-		descendingCovers: described.IndexNaming.DescendingCovers,
+		numbersKeys: described.ForeignKeyNaming == descriptor.ForeignKeyNamingTableNumbered,
+		nameRules:   described.ForeignKeyNameRules,
+		indexNaming: described.IndexNaming,
 	}
 })
 
@@ -195,9 +195,9 @@ type ForeignKeyIndexes struct {
 	// nameRules is the descriptor's ForeignKeyNameRules: which other names
 	// the server gives a key written without one.
 	nameRules descriptor.ForeignKeyNameRules
-	// descendingCovers is the descriptor's IndexNaming.DescendingCovers: an
+	// indexNaming supplies the dialect's DescendingCovers property: an
 	// index whose leading parts descend can still back a key.
-	descendingCovers bool
+	indexNaming descriptor.IndexNaming
 }
 
 // BackingIndexes returns the index the server built for key, where it built
@@ -256,7 +256,7 @@ func (f ForeignKeyIndexes) BackingIndexes(
 		if !f.engineCouldNameIndex(index, key, columns[0], semantics) {
 			continue
 		}
-		if !indexBacksForeignKey(index, table, columns, semantics) {
+		if !f.indexCoversForeignKey(index, table, columns, semantics) {
 			continue
 		}
 		if f.anotherIndexCoversForeignKey(current, index, table, columns, semantics) {
@@ -362,27 +362,7 @@ func (f ForeignKeyIndexes) indexCoversForeignKey(
 	columns []string,
 	semantics identifier.Semantics,
 ) bool {
-	if !indexBacksForeignKey(index, table, columns, semantics) {
-		return false
-	}
-	if f.descendingCovers {
-		return true
-	}
-	return !leadingPartsDescend(index, len(columns))
-}
-
-// leadingPartsDescend reports whether any of an index's first count parts is
-// descending.
-func leadingPartsDescend(index catalog.Index, count int) bool {
-	for position, part := range index.Parts {
-		if position >= count {
-			return false
-		}
-		if part.Desc {
-			return true
-		}
-	}
-	return false
+	return indexBacksForeignKey(index, table, columns, semantics, f.indexNaming)
 }
 
 // indexBacksForeignKey reports whether one index could serve a foreign key on
@@ -392,14 +372,16 @@ func indexBacksForeignKey(
 	table string,
 	columns []string,
 	semantics identifier.Semantics,
+	indexNaming descriptor.IndexNaming,
 ) bool {
 	if !strings.EqualFold(strings.TrimSpace(index.QualifiedTableName()), strings.TrimSpace(table)) {
 		return false
 	}
-	if len(index.Columns) < len(columns) {
+	parts, known := mysqlindex.ForeignKeyColumns(index, indexNaming)
+	if !known || len(parts) < len(columns) {
 		return false
 	}
-	return sameColumnNames(semantics, columns, index.Columns[:len(columns)])
+	return sameColumnNames(semantics, columns, parts[:len(columns)])
 }
 
 // identifiersEqual compares two index names under the target's own rules.

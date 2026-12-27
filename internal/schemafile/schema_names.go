@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zclconf/go-cty/cty"
+
 	"ptah.run/internal/atlashcl"
 )
 
@@ -100,7 +102,8 @@ func documentOf(source Source, documents []schemaDocument, sources []Source) int
 	for i, document := range documents {
 		first := sources[document.sources[0]]
 		if !source.OwnDocument && !first.OwnDocument && source.VarsScoped == first.VarsScoped &&
-			(!source.VarsScoped || maps.Equal(source.VarValues, first.VarValues)) {
+			(!source.VarsScoped || maps.Equal(source.VarValues, first.VarValues)) &&
+			maps.EqualFunc(source.ProjectVars, first.ProjectVars, cty.Value.RawEquals) {
 			return i
 		}
 	}
@@ -116,7 +119,9 @@ func readSchemaNames(ctx context.Context, files []string, opts Options) (atlashc
 			// The load reads the file again and reports why it cannot.
 			continue
 		}
-		read, err := atlashcl.ReadSchemaNames(ctx, data, file, atlashcl.Options{Vars: opts.Vars, VarValues: opts.VarValues})
+		read, err := atlashcl.ReadSchemaNames(ctx, data, file, atlashcl.Options{
+			Vars: opts.Vars, VarValues: opts.VarValues, ProjectVars: opts.ProjectVars,
+		})
 		if err != nil {
 			// So does a file whose variables or schema blocks do not read: its
 			// own parse evaluates them first and refuses the file.

@@ -41,6 +41,13 @@ var partitionedTables = []struct {
 		content: "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) PARTITION BY RANGE (id) " +
 			"(PARTITION p0 VALUES LESS THAN (010), PARTITION p1 VALUES LESS THAN MAXVALUE);\n",
 		want: "p0:10,p1:MAXVALUE"},
+	{name: "sql range with comments beside the bounds", file: "schema.sql", flag: "--schema-file",
+		content: "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) PARTITION BY RANGE (id /* the key */) " +
+			"(PARTITION p0 VALUES LESS THAN (10), -- year's first, archived)\nPARTITION p1 VALUES LESS THAN MAXVALUE);\n",
+		want: "p0:10,p1:MAXVALUE"},
+	{name: "sql hash with operators and function aliases", file: "schema.sql", flag: "--schema-file",
+		content: "CREATE TABLE sales (d date NOT NULL) PARTITION BY HASH (YEAR(d) * 100 + MOD(DAY(d), 4)) PARTITIONS 4;\n",
+		want:    "p0:,p1:,p2:,p3:"},
 	{name: "sql list", file: "schema.sql", flag: "--schema-file",
 		content: "CREATE TABLE sales (id int NOT NULL, PRIMARY KEY (id)) PARTITION BY LIST (id) " +
 			"(PARTITION odd VALUES IN (1, 3), PARTITION even VALUES IN (2, 4));\n",
@@ -54,7 +61,7 @@ var partitionedTables = []struct {
 		want:    "p0:,p1:"},
 	{name: "sql range columns", file: "schema.sql", flag: "--schema-file",
 		content: "CREATE TABLE sales (id int NOT NULL, region varchar(10) NOT NULL, PRIMARY KEY (id, region)) " +
-			"PARTITION BY RANGE COLUMNS (region) (PARTITION a_m VALUES LESS THAN ('n'), PARTITION n_z VALUES LESS THAN (MAXVALUE));\n",
+			"PARTITION BY RANGE COLUMNS (region) (PARTITION a_m VALUES LESS THAN (\"n\"), PARTITION n_z VALUES LESS THAN (MAXVALUE));\n",
 		want: "a_m:'n',n_z:MAXVALUE"},
 	{name: "sql list columns", file: "schema.sql", flag: "--schema-file",
 		content: "CREATE TABLE sales (id int NOT NULL, region varchar(10) NOT NULL, PRIMARY KEY (id, region)) " +

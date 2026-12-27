@@ -30,6 +30,7 @@ import (
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/fileurl"
 	"ptah.run/internal/hcldiag"
+	"ptah.run/internal/lintnames"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/secretmask"
 )
@@ -47,6 +48,15 @@ type AtlasLoadOptions struct {
 	// named with --config and no --env the same way.
 	EnvName string
 	Vars    []string
+	// AllowUnmatchedEnv keeps the top-level settings when a named env is
+	// absent. Merged loads use it to let the YAML file supply that env.
+	AllowUnmatchedEnv bool
+	// RequireEnv refuses a named env when the project declares none. Standalone
+	// CLI project loads set it; a raw parser can still read top-level policy.
+	RequireEnv bool
+	// IgnoreVersionedExtensions selects the Community Edition project behavior,
+	// where migration.to_version and migration.exclude have no effect.
+	IgnoreVersionedExtensions bool
 	// RejectListMapForEach refuses dynamic env expansion over list and map
 	// values. Atlas Community Edition accepts tuple, object and set values but
 	// refuses list and map values; compatibility adapters select this option
@@ -123,6 +133,21 @@ func LoadAtlasFileCollectionWithOptions(
 	path string,
 	opts AtlasLoadOptions,
 ) ([]Config, error) {
+	return loadAtlasFileCollection(path, opts, discoveredAtlasConfig)
+}
+
+type atlasConfigSource uint8
+
+const (
+	discoveredAtlasConfig atlasConfigSource = iota
+	explicitAtlasConfig
+)
+
+func loadAtlasFileCollection(
+	path string,
+	opts AtlasLoadOptions,
+	source atlasConfigSource,
+) ([]Config, error) {
 	// A missing atlas.hcl returns an empty collection below without ever
 	// reaching ParseAtlasFSCollectionWithOptions, so the resolve that entry
 	// point makes would never run and a malformed [IgnoreEnvSchemasEnvVar] value
@@ -136,15 +161,15 @@ func LoadAtlasFileCollectionWithOptions(
 		return nil, fmt.Errorf("resolve atlas config path %s: %w", path, err)
 	}
 	root, err := os.OpenRoot(filepath.Dir(absolute))
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) && source == discoveredAtlasConfig {
 		return []Config{{}}, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("open atlas config directory %s: %w", filepath.Dir(path), err)
+		return nil, fmt.Errorf("failed to read atlas config %s: %w", path, err)
 	}
 	raw, err := fs.ReadFile(root.FS(), filepath.Base(absolute))
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, fs.ErrNotExist) && source == discoveredAtlasConfig:
 		return []Config{{}}, root.Close()
 	case err != nil:
 		return nil, errors.Join(
@@ -279,11 +304,12 @@ func ParseAtlasFSCollectionWithOptions(
 	p.ignoreDockerBlocks = opts.IgnoreDockerBlocks
 	p.ignoreDialectDiffBlocks = opts.IgnoreDialectDiffBlocks
 	p.ignoreRepoStorage = opts.IgnoreRepoStorage
+	p.ignoreVersionedExtensions = opts.IgnoreVersionedExtensions
 	p.rejectArtifactMigrationDir = opts.RejectArtifactMigrationDir
 	p.addressCandidates = addressCandidates(body)
 	p.locals = localExpressions(body)
 	p.valueSources = readValueSources(body)
-	configs, err := p.parseCollection(body, opts.EnvName)
+	configs, err := p.parseCollection(body, opts)
 	// The secrets are read once, after every instance is expanded, so reading
 	// them costs one evaluation of each slot per context it evaluates in.
 	held := p.heldSecrets()
@@ -373,7 +399,8 @@ type atlasParser struct {
 	// ignoreDockerBlocks is [AtlasLoadOptions.IgnoreDockerBlocks].
 	ignoreDockerBlocks bool
 	// ignoreRepoStorage is [AtlasLoadOptions.IgnoreRepoStorage].
-	ignoreRepoStorage bool
+	ignoreRepoStorage         bool
+	ignoreVersionedExtensions bool
 	// rejectArtifactMigrationDir is
 	// [AtlasLoadOptions.RejectArtifactMigrationDir].
 	rejectArtifactMigrationDir bool
@@ -580,16 +607,6 @@ func newAtlasParser(
 	}, nil
 }
 
-// selectEnvs returns the env blocks a parse evaluates. An empty envName selects
-// none, however many the file declares: an env's values apply only to a run
-// that names it, so a lone env is not taken for the project default.
-func selectEnvs(envs []atlasEnvBlock, envName string) ([]atlasEnvBlock, error) {
-	if envName == "" || len(envs) == 0 {
-		return nil, nil
-	}
-	return selectAtlasEnvBlocks(envs, envName)
-}
-
 // declaredAtlasEnvs lists the env blocks of an atlas.hcl in the order the file
 // declares them. An unlabeled block is listed with an empty name, because its
 // name is an expression only a selection evaluates.
@@ -604,12 +621,13 @@ func declaredAtlasEnvs(envs []atlasEnvBlock) []DeclaredEnv {
 	return declared
 }
 
-func (p atlasParser) parseCollection(body *hclsyntax.Body, envName string) ([]Config, error) {
+func (p atlasParser) parseCollection(body *hclsyntax.Body, opts AtlasLoadOptions) ([]Config, error) {
+	envName := opts.EnvName
 	p.ctx.Variables["atlas"] = cty.ObjectVal(map[string]cty.Value{
 		"env": cty.StringVal(envName),
 	})
 
-	base := Config{}
+	base := Config{sourceFile: body.SrcRange.Filename}
 	blocks, err := p.collectAtlasTopBlocks(body.Blocks)
 	if err != nil {
 		return nil, err
@@ -617,9 +635,12 @@ func (p atlasParser) parseCollection(body *hclsyntax.Body, envName string) ([]Co
 	if err := p.validateAtlasEnvStructures(blocks.envs); err != nil {
 		return nil, err
 	}
-	selected, err := selectEnvs(blocks.envs, envName)
-	if err != nil {
-		return nil, err
+	selected := selectAtlasEnvBlocks(blocks.envs, envName)
+	if envName != "" && len(selected) == 0 && !opts.AllowUnmatchedEnv && (opts.RequireEnv || len(blocks.envs) > 0) {
+		if len(blocks.envs) == 0 {
+			return nil, fmt.Errorf("atlas env %q not found in %s", envName, base.sourceFile)
+		}
+		return nil, fmt.Errorf("atlas env %q not found", envName)
 	}
 	base.DeclaredEnvs = declaredAtlasEnvs(blocks.envs)
 	if err := p.configureEvalContext(
@@ -632,42 +653,10 @@ func (p atlasParser) parseCollection(body *hclsyntax.Body, envName string) ([]Co
 		return nil, err
 	}
 
-	// CE's tolerance covers unknown ATTRIBUTES as well as blocks -- measured,
-	// and the point stokaro/ptah#1014 left open. Evaluation happens after the
-	// selected data-source dependency graph is available, so a top-level value
-	// can reference data without making every declaration eager.
-	for _, name := range sortedAttributeNames(body.Attributes) {
-		attr := body.Attributes[name]
-		value, diags := attr.Expr.Value(p.ctx)
-		if diags.HasErrors() {
-			return nil, p.evaluationFailed(name, attr, diags)
-		}
-		if err := checkAtlasToleratedValue(atlasTopLevelScope, name, attr, value); err != nil {
-			return nil, err
-		}
-		p.noteIgnored("attribute", name, ignoredConstructPath(atlasTopLevelScope, name), attr.NameRange, value)
-	}
-	// Exporters are top-level and env-independent: an exporter names an output
-	// format, and a format does not change because a different database was
-	// selected. Parsing them into base means every env instance inherits the
-	// same set through Merge (stokaro/ptah#1620).
-	for _, block := range blocks.exporters {
-		if err := p.parseAtlasExporterBlock(block, &base); err != nil {
-			return nil, err
-		}
-	}
-	if err := p.parseSingleAtlasBlock(blocks.globalDiff, &base, p.parseDiff); err != nil {
+	if err := p.parseAtlasBase(body, blocks, &base); err != nil {
 		return nil, err
 	}
-	if err := p.parseDialectDiffs(blocks.dialectDiff, &base); err != nil {
-		return nil, err
-	}
-	if err := p.parseSingleAtlasBlock(blocks.globalLint, &base, p.parseLint); err != nil {
-		return nil, err
-	}
-	// No env selected: either the file declares none, or the caller named
-	// none. selectAtlasEnvBlocks never returns an empty selection without an
-	// error, so these are the only two ways here.
+	// With no matching env, only the file's top-level settings apply.
 	if len(selected) == 0 {
 		base.migrationDirectories = cloneMigrationDirectories(p.migrationDirectories)
 		p.bindRemoteDirectories(base.migrationDirectories, atlasregistry.Storage{})
@@ -683,7 +672,7 @@ func (p atlasParser) parseCollection(body *hclsyntax.Body, envName string) ([]Co
 			return nil, err
 		}
 		for _, instance := range instances {
-			merged := Merge(base, instance)
+			merged := mergeAtlasEnv(base, instance)
 			merged.migrationDirectories = cloneMigrationDirectories(p.migrationDirectories)
 			p.bindRemoteDirectories(merged.migrationDirectories, merged.Migration.Repo.storage())
 			merged.compositeSchemas = mergeCompositeSchemas(p.compositeSchemas, nil)
@@ -701,6 +690,53 @@ func (p atlasParser) parseCollection(body *hclsyntax.Body, envName string) ([]Co
 		configs[i].IgnoredConstructs = slices.Clone(ignored)
 	}
 	return configs, nil
+}
+
+func (p atlasParser) parseAtlasBase(body *hclsyntax.Body, blocks atlasTopBlocks, base *Config) error {
+	// CE's tolerance covers unknown ATTRIBUTES as well as blocks -- measured,
+	// and the point stokaro/ptah#1014 left open. Evaluation happens after the
+	// selected data-source dependency graph is available, so a top-level value
+	// can reference data without making every declaration eager.
+	for _, name := range sortedAttributeNames(body.Attributes) {
+		attr := body.Attributes[name]
+		value, diags := attr.Expr.Value(p.ctx)
+		if diags.HasErrors() {
+			return p.evaluationFailed(name, attr, diags)
+		}
+		if err := checkAtlasToleratedValue(atlasTopLevelScope, name, attr, value); err != nil {
+			return err
+		}
+		p.noteIgnored("attribute", name, ignoredConstructPath(atlasTopLevelScope, name), attr.NameRange, value)
+	}
+	// Exporters are top-level and env-independent: an exporter names an output
+	// format, and a format does not change because a different database was
+	// selected. Parsing them into base means every env instance inherits the
+	// same set through Merge (stokaro/ptah#1620).
+	for _, block := range blocks.exporters {
+		if err := p.parseAtlasExporterBlock(block, base); err != nil {
+			return err
+		}
+	}
+	if err := p.parseSingleAtlasBlock(blocks.globalDiff, base, p.parseDiff); err != nil {
+		return err
+	}
+	if err := p.parseDialectDiffs(blocks.dialectDiff, base); err != nil {
+		return err
+	}
+	return p.parseSingleAtlasBlock(blocks.globalLint, base, p.parseLint)
+}
+
+func mergeAtlasEnv(base, instance Config) Config {
+	if instance.presence.has(fieldLintAnalyzers) {
+		base.presence = base.presence.clone()
+		base.presence.unmark(fieldLintRuleConfigs)
+		base.presence.unmark(fieldLintNaming)
+		base.presence.removePrefix(lintRuleConfigFieldPrefix)
+		base.Lint.RuleConfigs = cloneLintRuleConfigs(base.Lint.RuleConfigs)
+		maps.DeleteFunc(base.Lint.RuleConfigs, func(_ string, value LintRuleConfig) bool { return value.Match == "" })
+		base.Lint.Naming = nil
+	}
+	return Merge(base, instance)
 }
 
 type atlasTopBlocks struct {
@@ -1584,11 +1620,28 @@ func (p atlasParser) parseEnvAttr(attrName string, attr *hclsyntax.Attribute, cf
 		cfg.Schemas = values
 		cfg.presence.mark(fieldSchemas)
 	default:
-		if err := p.tolerateUnknownAttr("env", attrName, attr); err != nil {
-			return err
-		}
+		return p.parseEnvSchemaVariable(attrName, attr, cfg)
 	}
 	return nil
+}
+
+func (p atlasParser) parseEnvSchemaVariable(name string, attr *hclsyntax.Attribute, cfg *Config) error {
+	if !atlasEnvSchemaVariable(name) {
+		return p.tolerateUnknownAttr("env", name, attr)
+	}
+	value, diags := attr.Expr.Value(p.ctx)
+	if diags.HasErrors() {
+		return p.evaluationFailed(name, attr, diags)
+	}
+	if cfg.schemaVariables == nil {
+		cfg.schemaVariables = make(map[string]cty.Value)
+	}
+	cfg.schemaVariables[name] = value
+	return nil
+}
+
+func atlasEnvSchemaVariable(name string) bool {
+	return name != "project" && !slices.Contains(atlasStructAttributes["env"], name)
 }
 
 func (p atlasParser) parseMigration(block *hclsyntax.Block, cfg *Config) error {
@@ -1670,6 +1723,8 @@ func (p atlasParser) parseMigrationAttr(
 			migration.Baseline = value
 			cfg.presence.mark(fieldMigrationBaseline)
 		}
+	case "to_version", "exclude":
+		return p.parseMigrationSelectionAttr(attrName, attr, migration, cfg)
 	case "revisions_schema":
 		value, err := p.stringAttr(attrName, attr)
 		if err != nil {
@@ -1702,6 +1757,52 @@ func (p atlasParser) parseMigrationAttr(
 		return p.tolerateUnknownAttr("env.migration", attrName, attr)
 	}
 	return nil
+}
+
+// parseMigrationSelectionAttr handles the versioned extensions that narrow a
+// migration's target version or the schema objects it compares.
+func (p atlasParser) parseMigrationSelectionAttr(attrName string, attr *hclsyntax.Attribute, migration *MigrationConfig, cfg *Config) error {
+	if p.ignoreVersionedExtensions {
+		return p.tolerateUnknownAttr("env.migration", attrName, attr)
+	}
+	if attrName == "exclude" {
+		values, err := p.nullableMigrationExclude(attr)
+		if err != nil {
+			return err
+		}
+		cfg.MigrationExclude = values
+		cfg.presence.mark(fieldMigrationExclude)
+		return nil
+	}
+	value, err := p.stringAttr(attrName, attr)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(value) == "" {
+		return p.invalidValue(attrName, attr, fmt.Errorf("a migration target version must not be empty"))
+	}
+	migration.ToVersion = value
+	cfg.presence.mark(fieldMigrationToVersion)
+	return nil
+}
+
+func (p atlasParser) nullableMigrationExclude(attr *hclsyntax.Attribute) ([]string, error) {
+	value, diags := attr.Expr.Value(p.ctx)
+	if diags.HasErrors() {
+		return nil, p.evaluationFailed("exclude", attr, diags)
+	}
+	if value.IsNull() {
+		return nil, nil
+	}
+	if !atlasStringListValue(value) {
+		return nil, wrongValueType("exclude", attr, "a list of strings")
+	}
+	values := make([]string, 0, value.LengthInt())
+	for iterator := value.ElementIterator(); iterator.Next(); {
+		_, member := iterator.Element()
+		values = append(values, member.AsString())
+	}
+	return values, nil
 }
 
 // parseMigrationBlocks handles the nested blocks of env.migration. The pinned
@@ -1844,6 +1945,26 @@ func (p atlasParser) parseLintAttr(attrName string, attr *hclsyntax.Attribute, c
 		}
 		cfg.Format.Migrate.Lint = value
 		cfg.presence.mark(fieldFormatMigrateLint)
+	case "review":
+		parser := p
+		parser.ctx = p.ctx.NewChild()
+		parser.ctx.Variables = map[string]cty.Value{
+			"ERROR": cty.StringVal("ERROR"), "WARNING": cty.StringVal("WARNING"), "ALWAYS": cty.StringVal("ALWAYS"),
+		}
+		value, present, err := parser.nullableStringAttr(attrName, attr)
+		if err != nil {
+			return err
+		}
+		if !present {
+			return nil
+		}
+		switch value {
+		case "ERROR", "WARNING", "ALWAYS":
+			cfg.Lint.Review = value
+		default:
+			return p.invalidValue(attrName, attr, fmt.Errorf("expected ERROR, WARNING, or ALWAYS"))
+		}
+		cfg.presence.mark(fieldLintReview)
 	default:
 		if err := p.tolerateUnknownAttr("lint", attrName, attr); err != nil {
 			return err
@@ -1852,50 +1973,11 @@ func (p atlasParser) parseLintAttr(attrName string, attr *hclsyntax.Attribute, c
 	return nil
 }
 
-// lintAnalyzerRules maps each Atlas analyzer block that carries only an
-// `error` switch to the Ptah rules the switch sets, by name.
-//
-// condrop: Atlas's condrop analyzer owns the constraint-deletion rules, and
-// it is a distinct analyzer from data_depend despite CE's decode error naming
-// datadepend's option struct. Measured on the pinned community binary against
-// a migration that drops a foreign key:
-//
-//	no lint block          -> exit 0, "1 version with warnings"
-//	condrop     error=true -> exit 1, "1 version with errors"
-//	destructive error=true -> exit 0, "1 version with warnings"
-//
-// so condrop, not destructive, escalates the diagnostic CE reports for a
-// dropped foreign key. Ptah's integrity/drop-foreign-key, drop-check and
-// drop-primary-key are the same family. integrity/drop-untyped-constraint
-// rides with them because it is Ptah's untyped fallback for the ANSI
-// `DROP CONSTRAINT <name>` form whose type the SQL does not reveal -- and that
-// is precisely the statement CE attributed to the dropped foreign key in the
-// measurement above, so leaving it out would let `condrop { error = false }`
-// be accepted and change nothing for the most common spelling.
-var lintAnalyzerRules = map[string][]string{
-	"concurrent_index": {"locking/create-index", "transaction/concurrent-index"},
-	"condrop": {
-		"integrity/drop-foreign-key", "integrity/drop-check", "integrity/drop-primary-key",
-		"integrity/drop-untyped-constraint",
-	},
-	"data_depend": {
-		"data-dependent/add-not-null-column", "correctness/immutable-calls-volatile", "data-dependent/set-not-null",
-	},
-	"destructive": {
-		"destructive/drop-table", "destructive/drop-column", "dependency/drop-column-in-use",
-		"data-dependent/alter-column-type", "integrity/drop-not-null", "integrity/drop-untyped-constraint",
-		"destructive/remove-enum-value", "destructive/drop-object", "destructive/truncate-table",
-		"destructive/delete-rows", "destructive/clear-column", "destructive/drop-partition", "destructive/drop-system-versioning",
-		"security/disable-row-level-security", "security/no-force-row-level-security",
-	},
-	"nestedtx":     {"transaction/explicit-transaction"},
-	"incompatible": {"rollout/rename", "rollout/drop-table", "rollout/drop-column"},
-}
-
 func (p atlasParser) parseLintPolicyBlocks(block *hclsyntax.Block, cfg *Config) error {
 	seen := make(map[string]struct{})
 	for _, nested := range block.Body.Blocks {
-		if rules, ok := lintAnalyzerRules[nested.Type]; ok {
+		if rules, ok := lintnames.AtlasAnalyzerRules(nested.Type); ok {
+			cfg.presence.mark(fieldLintAnalyzers)
 			if err := p.parseSingleLintBlock(nested, seen, func() error {
 				return p.parseLintAnalyzer(nested, cfg, rules...)
 			}); err != nil {
@@ -1915,6 +1997,7 @@ func (p atlasParser) parseLintPolicyBlocks(block *hclsyntax.Block, cfg *Config) 
 				return err
 			}
 		case "naming":
+			cfg.presence.mark(fieldLintAnalyzers)
 			if err := p.parseSingleLintBlock(nested, seen, func() error {
 				return p.parseLintNaming(nested, cfg)
 			}); err != nil {
@@ -2502,26 +2585,15 @@ func (p atlasParser) parseDiffSkip(block *hclsyntax.Block, cfg *Config) error {
 	if len(block.Labels) > 0 {
 		return unsupportedBlock(block)
 	}
-	// The names acted on are the ones Ptah's own diff policy models. The
-	// community binary decodes fifteen, {add, modify, drop} x {schema, table,
-	// column, index, foreign_key}; the rest are type-checked and reported
-	// through the tolerance path, because a policy Ptah cannot apply must be
-	// visible rather than silently accepted.
-	//
-	// drop_column and drop_index were type-checked and dropped while
-	// migration/diffpolicy already modeled both and ptah.yaml already reached
-	// them, so the compatibility surface honored less of the same policy than
-	// the native spelling of it (stokaro/ptah#3111).
-	for attrName, attr := range block.Body.Attributes {
-		switch attrName {
-		case "drop_table", "drop_schema", "drop_column", "drop_index":
-		default:
+	for _, attrName := range sortedAttributeNames(block.Body.Attributes) {
+		attr := block.Body.Attributes[attrName]
+		if !slices.Contains(atlasDiffSkipAttributes, attrName) {
 			if err := p.tolerateUnknownAttr("diff.skip", attrName, attr); err != nil {
 				return err
 			}
 			continue
 		}
-		value, err := p.configBoolAttr(attrName, attr)
+		value, err := p.diffSkipValue(attrName, attr)
 		if err != nil {
 			return err
 		}
@@ -2534,6 +2606,8 @@ func (p atlasParser) parseDiffSkip(block *hclsyntax.Block, cfg *Config) error {
 			cfg.Diff.Skip.DropColumn = value
 		case "drop_index":
 			cfg.Diff.Skip.DropIndex = value
+		default:
+			cfg.Diff.Skip.guarded[slices.Index(atlasGuardedSkipAttributes[:], attrName)] = value
 		}
 	}
 	if len(block.Body.Blocks) > 0 {
@@ -2542,13 +2616,31 @@ func (p atlasParser) parseDiffSkip(block *hclsyntax.Block, cfg *Config) error {
 	return nil
 }
 
+func (p atlasParser) diffSkipValue(name string, attr *hclsyntax.Attribute) (ConfigBool, error) {
+	if !slices.Contains(atlasGuardedSkipAttributes[:], name) {
+		return p.configBoolAttr(name, attr)
+	}
+	value, diags := attr.Expr.Value(p.ctx)
+	if diags.HasErrors() {
+		return ConfigBool{}, p.evaluationFailed(name, attr, diags)
+	}
+	if value.IsNull() {
+		return ConfigBool{}, nil
+	}
+	if value.Type() != cty.Bool {
+		return ConfigBool{}, wrongValueType(name, attr, "a bool")
+	}
+	return ConfigBool{Set: true, Value: value.True()}, nil
+}
+
 func (p atlasParser) parseDiffConcurrentIndex(block *hclsyntax.Block, cfg *Config) error {
 	if len(block.Labels) > 0 {
 		return unsupportedBlock(block)
 	}
-	for attrName, attr := range block.Body.Attributes {
+	for _, attrName := range sortedAttributeNames(block.Body.Attributes) {
+		attr := block.Body.Attributes[attrName]
 		switch attrName {
-		case "create", "drop":
+		case "add", "create", "drop":
 		default:
 			if err := p.tolerateUnknownAttr("diff.concurrent_index", attrName, attr); err != nil {
 				return err
@@ -2560,7 +2652,8 @@ func (p atlasParser) parseDiffConcurrentIndex(block *hclsyntax.Block, cfg *Confi
 			return err
 		}
 		switch attrName {
-		case "create":
+		case "add", "create":
+			value.Value = value.Value || cfg.Diff.ConcurrentIndex.Create.Value
 			cfg.Diff.ConcurrentIndex.Create = value
 		case "drop":
 			cfg.Diff.ConcurrentIndex.Drop = value
@@ -3401,7 +3494,10 @@ func (p atlasParser) hclSchemaVarsAttr(attr *hclsyntax.Attribute) (map[string]st
 // selectAtlasEnvBlocks returns the blocks a non-empty envName selects: the
 // blocks labeled with it, or else the unlabeled blocks whose name reads
 // atlas.env.
-func selectAtlasEnvBlocks(envs []atlasEnvBlock, envName string) ([]atlasEnvBlock, error) {
+func selectAtlasEnvBlocks(envs []atlasEnvBlock, envName string) []atlasEnvBlock {
+	if envName == "" {
+		return nil
+	}
 	labeled := make([]atlasEnvBlock, 0, 1)
 	for _, env := range envs {
 		if env.labeled() && env.name == envName {
@@ -3409,7 +3505,7 @@ func selectAtlasEnvBlocks(envs []atlasEnvBlock, envName string) ([]atlasEnvBlock
 		}
 	}
 	if len(labeled) > 0 {
-		return labeled, nil
+		return labeled
 	}
 
 	dynamic := make([]atlasEnvBlock, 0, 1)
@@ -3418,10 +3514,7 @@ func selectAtlasEnvBlocks(envs []atlasEnvBlock, envName string) ([]atlasEnvBlock
 			dynamic = append(dynamic, env)
 		}
 	}
-	if len(dynamic) > 0 {
-		return dynamic, nil
-	}
-	return nil, fmt.Errorf("atlas env %q not found", envName)
+	return dynamic
 }
 
 func atlasEnvNameUsesSelection(env atlasEnvBlock) bool {

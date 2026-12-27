@@ -215,8 +215,20 @@ func (v *ObservedPolicy) Expressions() []string {
 	if v == nil {
 		return nil
 	}
+	return policyExpressions(v.Using, v.WithCheck)
+}
+
+// Expressions returns the declared USING and WITH CHECK expressions.
+func (v *DesiredPolicy) Expressions() []string {
+	if v == nil {
+		return nil
+	}
+	return policyExpressions(v.Using, v.WithCheck)
+}
+
+func policyExpressions(using, check *string) []string {
 	var expressions []string
-	for _, clause := range []*string{v.Using, v.WithCheck} {
+	for _, clause := range []*string{using, check} {
 		if clause != nil {
 			expressions = append(expressions, *clause)
 		}

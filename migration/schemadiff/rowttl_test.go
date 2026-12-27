@@ -17,6 +17,8 @@ import (
 	"ptah.run/dialect/cockroachdb/crdbschema"
 	"ptah.run/dialect/cockroachdb/crdbsource"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/convert/goschematodb"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/schemadiff"
 )
 
@@ -29,7 +31,7 @@ func declaredTTL(policy *crdbschema.Policy) *schemamodel.Database {
 }
 
 // undescribedTTL is the same declaration from a source that cannot declare a
-// policy, such as an HCL or SQL document: it says nothing about the TTL.
+// policy, such as an HCL document. It says nothing about the TTL.
 func undescribedTTL(policy *crdbschema.Policy) *schemamodel.Database {
 	table := schemamodel.Table{StructName: "Sessions", Name: "sessions"}
 	if policy != nil {
@@ -266,7 +268,7 @@ func TestCompare_RowTTLChangeIsIndependentOfTheSchemaItCameFrom(t *testing.T) {
 }
 
 // TestCompare_RowTTLASourceThatCannotDeclareOneLeavesItAlone pins that a source
-// format without row-level TTL does not remove a live policy. An HCL, SQL or
+// format without row-level TTL does not remove a live policy. An HCL or
 // hand-built document is silent about TTL, and silence is not a request for
 // none: before the owner modeled this, applying such a document back to its own
 // database planned `RESET (ttl)`.
@@ -277,6 +279,36 @@ func TestCompare_RowTTLASourceThatCannotDeclareOneLeavesItAlone(t *testing.T) {
 		liveTTL(&crdbschema.Policy{ExpirationExpression: "expires_at"}), platform.CockroachDB, must.Must(builtin.New())))
 
 	c.Assert(rowTTLChangeOf(diff), qt.IsNil)
+}
+
+func TestCompare_RowTTLSchemaFilesStatePolicyPresence(t *testing.T) {
+	const plain = "CREATE TABLE sessions (id BIGINT PRIMARY KEY, expires_at TIMESTAMPTZ NOT NULL)"
+	const withTTL = plain + " WITH (ttl_expiration_expression = 'expires_at')"
+	for _, test := range []struct {
+		name, before, after string
+		removed             bool
+	}{
+		{"add the policy", plain, withTTL, false},
+		{"remove the policy", withTTL, plain, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			runtime := must.Must(builtin.New())
+			options := sqlschema.Options{Owners: runtime.SQL(), Vocabulary: runtime.CoverageVocabulary()}
+			before, _, err := sqlschema.ReadWith(t.Context(), []byte(test.before), platform.CockroachDB, nil, options)
+			c.Assert(err, qt.IsNil)
+			after, _, err := sqlschema.ReadWith(t.Context(), []byte(test.after), platform.CockroachDB, nil, options)
+			c.Assert(err, qt.IsNil)
+			observed := must.Must(goschematodb.ToDBSchema(t.Context(), &before, platform.CockroachDB, runtime))
+
+			diff, err := schemadiff.CompareWithDialect(t.Context(), &after, observed, platform.CockroachDB, runtime)
+
+			c.Assert(err, qt.IsNil)
+			change := rowTTLChangeOf(diff)
+			c.Assert(change, qt.IsNotNil)
+			c.Check(change.After == nil, qt.Equals, test.removed)
+		})
+	}
 }
 
 // TestCompare_RowTTLFailurePath pins the refusals: a declared policy whose

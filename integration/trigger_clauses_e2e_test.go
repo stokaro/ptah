@@ -81,6 +81,12 @@ var triggerChanges = []struct {
 		wantDefinition: `CREATE TRIGGER t AFTER DELETE OR TRUNCATE ON public.x FOR EACH STATEMENT EXECUTE FUNCTION f()`,
 	},
 	{
+		name:           "removing the row clause selects the statement default",
+		before:         `CREATE TRIGGER t AFTER DELETE ON x FOR EACH ROW EXECUTE FUNCTION f();`,
+		after:          `CREATE TRIGGER t AFTER DELETE ON x EXECUTE FUNCTION f();`,
+		wantDefinition: `CREATE TRIGGER t AFTER DELETE ON public.x FOR EACH STATEMENT EXECUTE FUNCTION f()`,
+	},
+	{
 		name:           "a condition changes",
 		before:         `CREATE TRIGGER t BEFORE UPDATE ON x FOR EACH ROW WHEN (NEW.a IS DISTINCT FROM OLD.a) EXECUTE FUNCTION f();`,
 		after:          `CREATE TRIGGER t BEFORE UPDATE ON x FOR EACH ROW WHEN (NEW.a IN (1, 2) AND NEW.b > 0) EXECUTE FUNCTION f();`,

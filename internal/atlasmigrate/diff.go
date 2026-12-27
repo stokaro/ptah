@@ -131,6 +131,8 @@ type DiffOptions struct {
 	Policy      atlasschema.DiffPolicy
 	Qualifier   Qualifier
 	DryRun      bool
+	// PreviewFiles composes the names and contents of artifacts in a dry run.
+	PreviewFiles bool
 	// Diagnostics receives notices about desired objects whose creation cannot
 	// be planned safely. Incomplete comparison also returns an error and
 	// prevents migration publication.
@@ -267,6 +269,8 @@ type DiffResult struct {
 	// a warning, where it had nothing else to write. Synced is false then.
 	NotPlanned int
 	SQL        string
+	// PreviewFiles holds would-be artifacts for a structured dry run.
+	PreviewFiles []PublicationArtifact
 	// MigrationPaths lists every file written by this diff run, in apply order.
 	// A plan that mixes transactional statements with concurrent index builds is
 	// split into two files (see BuildMigrationFileContents), and a foreign layout
@@ -446,7 +450,7 @@ func generateDiff(
 		return DiffResult{}, err
 	}
 	if opts.DryRun {
-		return DiffResult{SQL: joinFileContentSQL(contents)}, nil
+		return previewDiffArtifacts(opts, openedDir.snapshots.publication, contents)
 	}
 	if opts.VerifyName != nil {
 		if err := opts.VerifyName(opts.Name); err != nil {
@@ -462,6 +466,28 @@ func generateDiff(
 		opts.PreparePublication,
 		diffWriteLayout{format: opts.dirFormat()},
 	)
+}
+
+func previewDiffArtifacts(opts DiffOptions, publication fsnapshot.Snapshot, contents []MigrationFileContent) (DiffResult, error) {
+	result := DiffResult{SQL: joinFileContentSQL(contents)}
+	if !opts.PreviewFiles {
+		return result, nil
+	}
+	if opts.VerifyName != nil {
+		if err := opts.VerifyName(opts.Name); err != nil {
+			return DiffResult{}, err
+		}
+	}
+	layout := diffWriteLayout{format: opts.dirFormat()}
+	versions, err := layout.nextVersions(publication, len(contents))
+	if err != nil {
+		return DiffResult{}, err
+	}
+	result.PreviewFiles, err = composeMigrationArtifacts(layout.dirFormat(), opts.Name, versions, contents)
+	if err != nil {
+		return DiffResult{}, err
+	}
+	return result, nil
 }
 
 func validatedDiffReplaySource(snapshot fsnapshot.Snapshot, opts DiffOptions) (fs.FS, error) {

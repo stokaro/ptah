@@ -366,7 +366,7 @@ var roundTripGaps = []Unreached{
 	},
 	{
 		Field:      "schemamodel.Table.PrimaryKeyName",
-		Dialects:   []string{"cockroachdb", "postgres", "sqlite"},
+		Dialects:   []string{"sqlite"},
 		Directions: []Direction{FromCatalog},
 		Reason:     gapFromCatalog,
 	},

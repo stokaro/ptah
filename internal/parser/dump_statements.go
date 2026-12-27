@@ -3,7 +3,6 @@ package parser
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -18,12 +17,39 @@ import (
 // cannot tell. Stepped over, the object would be missing from the schema.
 var ErrUnreadGatedStatement = errors.New("a statement in executable comments the reader cannot read as the server runs it")
 
-// dumpStatement is what the server runs of a statement written in executable
-// comments alone that mysqldump and mariadb-dump write for a trigger or a
-// view: CREATE TRIGGER or CREATE VIEW, with the clauses before the object word
-// these dumps write, or DROP VIEW.
-var dumpStatement = regexp.MustCompile("(?is)^\\s*(CREATE\\s+(ALGORITHM\\s*=\\s*\\w+\\s+)?(DEFINER\\s*=\\s*\\S+\\s+)?" +
-	"(SQL\\s+SECURITY\\s+\\w+\\s+)?(TRIGGER|VIEW)\\s|DROP\\s+VIEW\\s)")
+type dumpDDL struct {
+	kind, name string
+	readable   bool
+}
+
+// dumpStatement identifies DDL from the significant tokens of the joined
+// comments, so a quoted account with spaces is a single account.
+func dumpStatement(statement string, server mysqlstored.Server) dumpDDL {
+	scan := lexer.NewLexerWithOptions(statement, mysqlstored.LexerOptions(server))
+	var tokens []lexer.Token
+	for token := nextSignificantToken(scan); token.Type != lexer.TokenEOF; token = nextSignificantToken(scan) {
+		tokens = append(tokens, token)
+	}
+	if len(tokens) >= 2 && tokens[0].MatchIdentifierValue("DROP") && tokens[1].MatchIdentifierValue("VIEW") {
+		return dumpDDL{kind: "VIEW", readable: true}
+	}
+	if len(tokens) == 0 || !tokens[0].MatchIdentifierValue("CREATE") {
+		return dumpDDL{}
+	}
+	definition, found, err := mysqlstored.Read(statement, tokens)
+	if err == nil && found {
+		return dumpDDL{kind: definition.Kind, name: definition.Name,
+			readable: definition.Kind == "TRIGGER" || definition.Kind == "VIEW"}
+	}
+	if err != nil {
+		for _, token := range tokens[1:] {
+			if slices.ContainsFunc(definerObjectWords, token.MatchIdentifierValue) && !token.MatchIdentifierValue("SQL") {
+				return dumpDDL{kind: strings.ToUpper(token.Value)}
+			}
+		}
+	}
+	return dumpDDL{}
+}
 
 // unwrapDumpStatements answers input with the markers of the executable
 // comments a dump writes a trigger or a view in blanked to spaces, so the
@@ -96,14 +122,14 @@ func createsNamespace(words []string) bool {
 // server does not run it and its markers where it does, the text the server
 // runs, and whether its effect can be told.
 func gateSpans(server mysqlstored.Server, gate lexer.Token) (spans [][2]int, run string, ok bool) {
-	tokens, err := mysqlstored.Tokens(server, gate.Value)
+	start, runs, err := mysqlstored.DumpComment(server, gate.Value)
 	if err != nil {
 		return nil, "", false
 	}
-	if len(tokens) == 0 {
+	if !runs {
 		return [][2]int{{gate.Start, gate.End}}, "", true
 	}
-	start, end, _ := executableCommentBody(gate.Value)
+	end := len(gate.Value) - len("*/")
 	return [][2]int{{gate.Start, gate.Start + start}, {gate.Start + end, gate.End}}, gate.Value[start:end], true
 }
 
@@ -121,7 +147,7 @@ func unwrapLeadingGates(out []byte, input string, server mysqlstored.Server, gat
 		run.WriteString(text + " ")
 		blanks = append(blanks, spans...)
 	}
-	if !dumpStatement.MatchString(run.String()) {
+	if !dumpStatement(run.String(), server).readable {
 		return out
 	}
 	return blank(out, input, blanks)
@@ -164,12 +190,34 @@ func (p *Parser) refuseGatedDumpStatement(token lexer.Token) error {
 	if !p.readsSessionSQLMode() || !isVersionGate(token) {
 		return nil
 	}
-	start, end, _ := executableCommentBody(token.Value)
-	if !dumpStatement.MatchString(token.Value[start:end] + " ") {
+	var body strings.Builder
+	appendBody := func(gate lexer.Token) {
+		start, end, _ := executableCommentBody(gate.Value)
+		body.WriteString(gate.Value[start:end])
+		body.WriteByte(' ')
+	}
+	appendBody(token)
+	scan := *p.lexer
+	for {
+		next := scan.NextToken()
+		if next.Type == lexer.TokenWhitespace || next.Type == lexer.TokenComment {
+			continue
+		}
+		if !isVersionGate(next) {
+			break
+		}
+		appendBody(next)
+	}
+	ddl := dumpStatement(body.String(), mysqlstored.Server{Dialect: p.dialect})
+	if ddl.kind == "" {
 		return nil
 	}
-	return ptaherr.At(token.Start, fmt.Errorf("%w: the executable comment %q defines a trigger or a view, and whether the "+
-		"server runs it is not known", ErrUnreadGatedStatement, token.Value))
+	name := ddl.kind
+	if ddl.name != "" {
+		name += fmt.Sprintf(" %q", ddl.name)
+	}
+	return ptaherr.At(token.Start, fmt.Errorf("%w: the executable comments define a %s whose definition or server version "+
+		"cannot be resolved", ErrUnreadGatedStatement, name))
 }
 
 // definerObjectWords are the words after `CREATE DEFINER = account` that name

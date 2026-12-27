@@ -87,6 +87,7 @@ func prepareDriftCheck(
 		return nil, func() {}, err
 	}
 	selection := atlasschema.LiveSelection{
+		Schemas: projectCfg.Schemas,
 		Include: include, IncludeSource: includeSource,
 		Exclude: exclude, ExcludeSources: sources, Diagnostics: cmd.ErrOrStderr(),
 	}
@@ -107,7 +108,7 @@ func prepareDriftCheck(
 		Runtime:           runtime,
 		Conn:              conn,
 		History:           mig,
-		MetadataTables:    revisiontable.Configured(string(settings.revisionFormat), opts.migrationsTable),
+		MetadataTables:    revisiontable.ConfiguredIn(string(settings.revisionFormat), opts.migrationsSchema, opts.migrationsTable),
 		IgnoredExtensions: ignored,
 		OnDrift:           opts.driftOnDrift,
 		Trust:             dbcli.ShadowReplayTrust(cmd.Context()),

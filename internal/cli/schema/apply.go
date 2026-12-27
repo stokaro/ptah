@@ -279,6 +279,7 @@ cannot be combined with --edit.`,
 	dbcli.RefuseEmptyListEnv(flags, applyProtectedTableFlag, dbcli.OmittedProtectedTable)
 	dbcli.RefuseEmptyListEnv(flags, dbcli.IgnoreExtensionFlagName, dbcli.OmittedIgnoreExtension)
 	flags.StringVar(&opts.planPath, applyPlanFlag, "", "Pre-approved plan file saved by `ptah schema plan`; executed after fingerprint verification")
+	dbcli.RefuseEmptyValueEnv(flags, applyPlanFlag, "compute a new plan")
 	flags.BoolVar(&opts.requireApproval, applyRequireApprovalFlag, false,
 		"Refuse to execute a --plan that does not carry a verified approval")
 	flags.StringVar(&opts.allowedSigners, approvalAllowedSignersFlag, "",
@@ -509,6 +510,9 @@ func applySchema(
 	lockSession schemaApplyLockSession,
 	run *applyRun,
 ) (atlasschema.ApplyOutcome, error) {
+	if cmd.Flags().Changed(applyPlanFlag) && strings.TrimSpace(opts.planPath) == "" {
+		return "", fmt.Errorf("--%s must not be empty", applyPlanFlag)
+	}
 	// Resolved before the project file is read, so a malformed declaration
 	// fails every apply and not only one whose desired state is a migration
 	// directory.

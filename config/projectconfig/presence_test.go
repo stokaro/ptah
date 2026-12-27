@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"ptah.run/config/projectconfig"
 )
@@ -373,7 +374,7 @@ func TestMergeProgrammaticNonZeroValuesOverrideEverySection(t *testing.T) {
 	c.Assert(cfg.OnlineDDL, qt.DeepEquals, override.OnlineDDL)
 	c.Assert(cfg.Lint, qt.DeepEquals, override.Lint)
 	c.Assert(cfg.Format, qt.DeepEquals, override.Format)
-	c.Assert(cfg.Diff, qt.DeepEquals, override.Diff)
+	c.Assert(cfg.Diff, qt.CmpEquals(cmpopts.EquateComparable(projectconfig.DiffSkipConfig{})), override.Diff)
 	c.Assert(cfg.ExternalSchema, qt.DeepEquals, override.ExternalSchema)
 }
 

@@ -509,7 +509,6 @@ func TestConvertDBSchemaToGoSchema_SerialDetectionSurvivesTheDomainRule(t *testi
 func TestConvertDBSchemaToGoSchema_SchemaQualifiedObjectOwnersUseTableStructName(t *testing.T) {
 	c := qt.New(t)
 	checkClause := "tenant_id > 0"
-	notNullCheck := "id IS NOT NULL"
 	dbSchema := &catalog.Database{
 		Tables: []catalog.Table{
 			{
@@ -544,11 +543,10 @@ func TestConvertDBSchemaToGoSchema_SchemaQualifiedObjectOwnersUseTableStructName
 				CheckClause: &checkClause,
 			},
 			{
-				Schema:      "tenant_a",
-				TableName:   "orders",
-				Name:        "orders_id_not_null",
-				Type:        "CHECK",
-				CheckClause: &notNullCheck,
+				Schema:    "tenant_a",
+				TableName: "orders",
+				Name:      "orders_id_not_null",
+				Type:      "CHECK",
 			},
 			{
 				Schema:    "tenant_a",

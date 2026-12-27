@@ -122,3 +122,20 @@ func TestCompareObjects_PartialDeclarationDoesNotTrimObservedRights(t *testing.T
 	c.Assert(got.Undecided, qt.HasLen, 1)
 	c.Assert(got.Undecided[0].Reason, qt.Equals, "desired default privileges are not established: this source did not describe the feature kind")
 }
+
+func TestCompareObjects_AnExplicitGrantSurvivesIncompleteSourceCoverage(t *testing.T) {
+	c := qt.New(t)
+	identity := pgdefaultprivilege.Identity{Grantor: "owner", Schema: "app", ObjectType: "TABLES", Grantee: "reader"}
+	request := comparison(c, identity, []schemaext.Value{&pgdefaultprivilege.Desired{Privileges: grants("SELECT")}},
+		[]schemaext.Value{&pgdefaultprivilege.Observed{Privileges: grants("INSERT")}}, []string{"owner"})
+	coverage, err := pgdefaultprivilege.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Uninspected, Reason: "companion source did not describe default privileges"}, nil)
+	c.Assert(err, qt.IsNil)
+	request.Desired.Coverage = coverage
+	got, err := (privilegecompare.Service{}).CompareObjects(t.Context(), request)
+	c.Assert(err, qt.IsNil)
+	c.Assert(got.Undecided, qt.HasLen, 0)
+	c.Assert(got.Changes, qt.HasLen, 1)
+	c.Assert(got.Changes[0].Value, qt.DeepEquals, &pgdefaultprivilege.Change{
+		Before: &pgdefaultprivilege.Observed{Privileges: grants("INSERT")}, Granted: grants("SELECT"),
+	})
+}

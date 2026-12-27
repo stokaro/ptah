@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/platform/descriptor"
+	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlreach"
@@ -42,7 +44,7 @@ func QualifiedViewBodyWhere(body, dialect, database string, qualifies func(name 
 	const head = "CREATE VIEW v AS "
 	statement := head + body
 	tokens := sqlreach.SignificantTokens(statement, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
-	bare := bareRelations(tokens, len(head))
+	bare := bareRelations(tokens, len(head), dialect)
 	if qualifies != nil {
 		bare = slices.DeleteFunc(bare, func(position int) bool { return !qualifies(tokens[position].Value) })
 	}
@@ -57,10 +59,20 @@ func BareRelations(body, dialect string) []string {
 	statement := head + body
 	tokens := sqlreach.SignificantTokens(statement, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
 	var names []string
-	for _, position := range bareRelations(tokens, len(head)) {
+	for _, position := range bareRelations(tokens, len(head), dialect) {
 		names = append(names, Name(tokens[position]))
 	}
 	return names
+}
+
+// UnreadViewSource returns the byte offset of the first source operand the
+// scanner cannot resolve as a relation, a function or a parenthesized query.
+func UnreadViewSource(body, dialect string) (int, bool) {
+	tokens := sqlreach.SignificantTokens(body, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
+	if scan := scanTableSources(tokens, 0, true); scan.unread >= 0 {
+		return tokens[scan.unread].Start, true
+	}
+	return 0, false
 }
 
 // QualifiedRoutineBodyWhere is [QualifiedViewBodyWhere] for the body of a
@@ -74,7 +86,7 @@ func QualifiedRoutineBodyWhere(body, dialect, database string, qualifies func(na
 	const head = "CREATE VIEW v AS "
 	statement := head + body
 	tokens := sqlreach.SignificantTokens(statement, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
-	bare := routineRelations(tokens, len(head))
+	bare := routineRelations(tokens, len(head), dialect)
 	if qualifies != nil {
 		bare = slices.DeleteFunc(bare, func(position int) bool { return !qualifies(tokens[position].Value) })
 	}
@@ -89,7 +101,7 @@ func BareRoutineRelations(body, dialect string) []string {
 	statement := head + body
 	tokens := sqlreach.SignificantTokens(statement, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
 	var names []string
-	for _, position := range routineRelations(tokens, len(head)) {
+	for _, position := range routineRelations(tokens, len(head), dialect) {
 		names = append(names, Name(tokens[position]))
 	}
 	return names
@@ -101,9 +113,9 @@ func BareRoutineRelations(body, dialect string) []string {
 // or MERGE, or follows UPDATE and an optional ONLY. The UPDATE of FOR UPDATE
 // and of ON CONFLICT ... DO UPDATE names no table, nor does the INTO of a
 // SELECT ... INTO, which names a variable of a PL/pgSQL body.
-func routineRelations(tokens []lexer.Token, start int) []int {
-	bound := commonTableNames(tokens, start)
-	positions := bareRelations(tokens, start)
+func routineRelations(tokens []lexer.Token, start int, dialect string) []int {
+	bound := commonTableScopes(tokens, start, dialect)
+	positions := bareRelations(tokens, start, dialect)
 	for i, token := range tokens {
 		if token.Start < start || i == 0 {
 			continue
@@ -119,7 +131,7 @@ func routineRelations(tokens []lexer.Token, start int) []int {
 				target++
 			}
 		}
-		if target > 0 && target < len(tokens) && isSchemaNameToken(tokens[target]) && bareRelation(tokens, target, bound) {
+		if target > 0 && target < len(tokens) && isSchemaNameToken(tokens[target]) && bareRelation(tokens, target, bound, dialect) {
 			positions = append(positions, target)
 		}
 	}
@@ -129,11 +141,11 @@ func routineRelations(tokens []lexer.Token, start int) []int {
 
 // bareRelations returns the positions, in ascending order, of the relations
 // tokens read by a bare name at or after start.
-func bareRelations(tokens []lexer.Token, start int) []int {
-	bound := commonTableNames(tokens, start)
+func bareRelations(tokens []lexer.Token, start int, dialect string) []int {
+	bound := commonTableScopes(tokens, start, dialect)
 	var bare []int
 	for position := range QueryRelations(tokens) {
-		if tokens[position].Start >= start && bareRelation(tokens, position, bound) {
+		if tokens[position].Start >= start && bareRelation(tokens, position, bound, dialect) {
 			bare = append(bare, position)
 		}
 	}
@@ -303,7 +315,7 @@ func qualify(text string, tokens []lexer.Token, positions []int, prefix string) 
 // name of the database: no dot on either side of it, no call parenthesis
 // after it, not a name in bound, and not DUAL written unquoted, which names
 // no table. A quoted `dual` names a table and is qualified.
-func bareRelation(tokens []lexer.Token, position int, bound map[string]bool) bool {
+func bareRelation(tokens []lexer.Token, position int, bound map[string][]tableNameScope, dialect string) bool {
 	if position > 0 && tokens[position-1].MatchOperatorValue(".") {
 		return false
 	}
@@ -312,10 +324,96 @@ func bareRelation(tokens []lexer.Token, position int, bound map[string]bool) boo
 	}
 	token := tokens[position]
 	name := Name(token)
-	if bound[strings.ToLower(name)] {
+	if slices.ContainsFunc(bound[commonTableName(dialect, token)], func(scope tableNameScope) bool {
+		return scope.start <= position && position < scope.end
+	}) {
 		return false
 	}
 	return name != token.Value || !strings.EqualFold(name, "DUAL")
+}
+
+type tableNameScope struct{ start, end int }
+
+var quotedCTENamesKeepCase = descriptortable.New(func(described descriptor.Dialect) bool {
+	return described.Comparison.QuotedNamesKeepCase
+})
+
+func commonTableName(dialect string, token lexer.Token) string {
+	if quotedCTENamesKeepCase.Get(dialect) {
+		return sqlident.PostgresName(token.Value)
+	}
+	return strings.ToLower(Name(token))
+}
+
+// commonTableScopes records where each WITH relation is visible. An ordinary
+// CTE sees preceding siblings but not itself. RECURSIVE names are visible
+// throughout the WITH body. A nested WITH ends at its enclosing query.
+func commonTableScopes(tokens []lexer.Token, start int, dialect string) map[string][]tableNameScope {
+	var names map[string][]tableNameScope
+	for i, token := range tokens {
+		if token.Start < start || !sqlreach.IsKeyword(token, "WITH") {
+			continue
+		}
+		first := i + 1
+		recursive := keywordAt(tokens, first, "RECURSIVE")
+		if recursive {
+			first++
+		}
+		for position := first; position < len(tokens) && isSchemaNameToken(tokens[position]); {
+			end, ok := commonTableDefinition(tokens, position)
+			if !ok {
+				break
+			}
+			visible := end + 1
+			if recursive {
+				visible = first
+			}
+			name := commonTableName(dialect, tokens[position])
+			if names == nil {
+				names = make(map[string][]tableNameScope)
+			}
+			names[name] = append(names[name], tableNameScope{start: visible, end: queryEnd(tokens, end+1)})
+			if !followedBy(tokens, end, ",") {
+				break
+			}
+			position = end + 2
+		}
+	}
+	return names
+}
+
+func commonTableDefinition(tokens []lexer.Token, name int) (int, bool) {
+	next := name + 1
+	if followedBy(tokens, name, "(") {
+		next = closingParenthesis(tokens, next) + 1
+	}
+	if !keywordAt(tokens, next, "AS") {
+		return 0, false
+	}
+	next++
+	if keywordAt(tokens, next, "NOT") && keywordAt(tokens, next+1, "MATERIALIZED") {
+		next++
+	}
+	if keywordAt(tokens, next, "MATERIALIZED") {
+		next++
+	}
+	if next >= len(tokens) || !tokens[next].MatchOperatorValue("(") {
+		return 0, false
+	}
+	end := closingParenthesis(tokens, next)
+	return end, tokens[end].MatchOperatorValue(")")
+}
+
+func queryEnd(tokens []lexer.Token, start int) int {
+	for i := start; i < len(tokens); i++ {
+		if tokens[i].MatchOperatorValue(")") || tokens[i].Type == lexer.TokenSemicolon {
+			return i
+		}
+		if tokens[i].MatchOperatorValue("(") {
+			i = closingParenthesis(tokens, i)
+		}
+	}
+	return len(tokens)
 }
 
 // commonTableNames answers the names a body binds with WITH, folded to lower

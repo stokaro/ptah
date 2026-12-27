@@ -260,7 +260,7 @@ func resolveExpressions(
 	if resolved.arguments, err = resolveRoutineArguments(ctx, conn, desired, database, semantics, runtime); err != nil {
 		return resolvedExpressions{}, err
 	}
-	if resolved.views, err = resolveViewBodies(ctx, conn, desired, database, info.Dialect); err != nil {
+	if resolved.views, err = resolveViewBodies(ctx, conn, desired, database, info.Dialect, semantics); err != nil {
 		return resolvedExpressions{}, err
 	}
 	return resolved, nil
@@ -489,6 +489,7 @@ func resolveViewBodies(
 	desired *schemamodel.Database,
 	database *catalog.Database,
 	dialect string,
+	semantics identifier.Semantics,
 ) (map[string]config.ViewBody, error) {
 	if desired == nil || database == nil {
 		return nil, nil
@@ -502,13 +503,22 @@ func resolveViewBodies(
 	}
 	seen := make(map[string]bool)
 	var probes []dbexprprobe.ViewBodyProbe
+	var unchanged map[string]bool
+	unchangedStarTable := func(schema, name string) bool {
+		if unchanged == nil {
+			unchanged = viewStarTables(desired, database, semantics)
+		}
+		return unchanged[exprkey.TableParts(semantics, schema, name)]
+	}
 	ask := func(kind, name, body string) {
 		key := exprkey.ViewBody(body)
 		if seen[key] || !held[strings.ToLower(bareName(name))] {
 			return
 		}
 		seen[key] = true
-		probes = append(probes, dbexprprobe.ViewBodyProbe{Key: key, Body: body, Object: kind + " " + name})
+		probes = append(probes, dbexprprobe.ViewBodyProbe{
+			Key: key, Body: body, Object: kind + " " + name, UnchangedStarTable: unchangedStarTable,
+		})
 	}
 	for _, view := range desired.Views {
 		ask("view", view.Name, view.Body)
@@ -524,6 +534,27 @@ func resolveViewBodies(
 		return nil, fmt.Errorf("compare schemas: %w", err)
 	}
 	return bodies, nil
+}
+
+// viewStarTables identifies the physical tables whose live column order also
+// describes the requested expansion of a view star.
+func viewStarTables(desired *schemamodel.Database, database *catalog.Database, semantics identifier.Semantics) map[string]bool {
+	live := liveTableColumns(database, semantics)
+	unchanged := make(map[string]bool, len(desired.Tables))
+	for _, table := range desired.Tables {
+		key := exprkey.TableParts(semantics, table.Schema, table.Name)
+		held, exists := live[key]
+		if !exists {
+			continue
+		}
+		fields := generatedschema.FieldsForTable(desired, table)
+		if slices.EqualFunc(fields, held.columns, func(declared schemamodel.Field, current dbexprprobe.CheckProbeColumn) bool {
+			return semantics.ColumnIdentityKey(declared.Name) == semantics.ColumnIdentityKey(current.Name)
+		}) {
+			unchanged[key] = true
+		}
+	}
+	return unchanged
 }
 
 // bareName is a declared object's own name, without the schema a declaration

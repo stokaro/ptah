@@ -54,7 +54,7 @@ applied state was not verified.`,
 }
 
 func runEdit(cmd *cobra.Command, opts *migratemaint.Options, inputs *editInputs) error {
-	r, err := opts.Resolve()
+	r, err := opts.Resolve(cmd)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}

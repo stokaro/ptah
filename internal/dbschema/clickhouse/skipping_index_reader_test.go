@@ -12,6 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
+	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
@@ -66,6 +67,7 @@ func TestSkippingIndexReaderPreservesTypeParameters(t *testing.T) {
 			schema, err := reader.ReadSchemaContext(t.Context())
 			c.Assert(err, qt.IsNil)
 			c.Assert(schema.Indexes, qt.HasLen, 1)
+			c.Assert(schema.Indexes[0].Parts, qt.DeepEquals, []catalog.IndexPart{{Name: "value"}})
 			settings, found, err := schemaext.FacetAs[*chschema.ObservedIndex](schema.Indexes[0].Facets, chschema.IndexKind)
 			c.Assert(err, qt.IsNil)
 			c.Assert(found, qt.IsTrue)

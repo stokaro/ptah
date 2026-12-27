@@ -85,6 +85,41 @@ func TestPostgresExclusionOwnerRemovalConverges(t *testing.T) {
 	c.Assert(planDocumentAgainstLive(c, conn, desired, schema), qt.HasLen, 0)
 }
 
+func TestPostgresPartitionExclusionCopiesConverge(t *testing.T) {
+	c := qt.New(t)
+	conn, schema := newFormsSchema(c)
+	requirePartitionExclusions(c, conn)
+	const ddl = `
+CREATE TABLE %[1]s.booking (
+  day integer,
+  room integer,
+  CONSTRAINT booking_excl EXCLUDE USING btree (day WITH =)
+) PARTITION BY RANGE (day);
+CREATE TABLE %[1]s.booking_first PARTITION OF %[1]s.booking FOR VALUES FROM (0) TO (10);
+ALTER TABLE %[1]s.booking_first ADD CONSTRAINT local_excl EXCLUDE USING btree (room WITH =);
+`
+	_, err := conn.ExecContext(c.Context(), fmt.Sprintf(ddl, schema))
+	c.Assert(err, qt.IsNil)
+	live, err := dbschema.ReadSchemaWithSchemasContext(c.Context(), conn, []string{schema})
+	c.Assert(err, qt.IsNil)
+	var names []string
+	exclusions := live.FeatureObjects.Select(func(ref objectidentity.ID) bool { return ref.Kind == objectidentity.Kind(pgtable.ExclusionKind) })
+	for _, ref := range exclusions.Refs() {
+		names = append(names, ref.Name.Source)
+	}
+	c.Assert(names, qt.ContentEquals, []string{"booking_excl", "local_excl"})
+	c.Assert(planFormsDocument(c, conn, schema, map[string]string{"schema.sql": ddl}), qt.HasLen, 0)
+}
+
+func requirePartitionExclusions(c *qt.C, conn *dbschema.DatabaseConnection) {
+	c.Helper()
+	var supported bool
+	c.Assert(conn.QueryRowContext(c.Context(), "SELECT current_setting('server_version_num')::int >= 170000").Scan(&supported), qt.IsNil)
+	if !supported {
+		c.Skip("partitioned exclusion constraints require PostgreSQL 17")
+	}
+}
+
 func TestPostgresExclusionOwnerQuotedNamesConverge(t *testing.T) {
 	c := qt.New(t)
 	conn, parent := newFormsSchema(c)

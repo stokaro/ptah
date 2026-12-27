@@ -75,9 +75,9 @@ func TestRead_CreateSequenceOwnedBy_HappyPath(t *testing.T) {
 			want: `"q""t".t[1]`,
 		},
 		{
-			name: "no owner",
+			name: "explicitly no owner",
 			sql:  table + "CREATE SEQUENCE s OWNED BY NONE;",
-			want: "",
+			want: "NONE",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -72,6 +72,16 @@ func FieldsFor(db *schemamodel.Database, table schemamodel.Table) []schemamodel.
 	return out
 }
 
+// IndexesByTable groups indexes by their resolved table name, with explicit
+// table references taking precedence over the declaring Go struct.
+func IndexesByTable(db *schemamodel.Database) map[string][]schemamodel.Index {
+	grouped := make(map[string][]schemamodel.Index)
+	for i, owner := range db.IndexOwners() {
+		grouped[owner] = append(grouped[owner], db.Indexes[i])
+	}
+	return grouped
+}
+
 // EffectivePrimaryKey returns the primary-key column names for a table, taking
 // the table-level composite key if present and otherwise the union of fields
 // marked primary.

@@ -276,6 +276,7 @@ func cockroachDB() descriptor.Dialect {
 		// for PUBLIC and no comment, measured on v25.4 and v26.4.2 with SHOW
 		// GRANTS ON SCHEMA public.
 		Conversion: descriptor.Conversion{
+			PrimaryKeyNames:           true,
 			OwnedSequences:            true,
 			SequenceGrantsByName:      true,
 			ImplicitRoutineGrants:     true,

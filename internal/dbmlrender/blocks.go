@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/dialectlexer"
+	"ptah.run/internal/lexer"
 )
 
 // enums renders one block per enum type, sorted by (schema, name).
@@ -51,7 +53,7 @@ func (b *builder) tables() []string {
 		fmt.Fprintf(&out, "Table %s {\n", qualified(table.Schema, table.Name))
 		for _, field := range fields {
 			field.Unique = field.Unique || unique[field.Name]
-			fmt.Fprintf(&out, "  %s\n", column(field, key))
+			fmt.Fprintf(&out, "  %s\n", column(field, key, b.opts.Target))
 		}
 		if indexes := b.indexesOf(table, key); len(indexes) > 0 {
 			out.WriteString("\n  Indexes {\n")
@@ -120,9 +122,9 @@ func (b *builder) fieldsOf(table schemamodel.Table) []schemamodel.Field {
 
 // column renders one column line with its settings. key says whether the
 // table's primary key is written on its column or in Indexes.
-func column(field schemamodel.Field, key primaryKey) string {
+func column(field schemamodel.Field, key primaryKey, dialect string) string {
 	line := fmt.Sprintf("%s %s", quote(field.Name), columnType(field))
-	settings := columnSettings(field, key)
+	settings := columnSettings(field, key, dialect)
 	if len(settings) == 0 {
 		return line
 	}
@@ -142,7 +144,7 @@ func columnType(field schemamodel.Field) string {
 
 // columnSettings is the bracketed list, in a fixed order so the same column
 // always renders the same way.
-func columnSettings(field schemamodel.Field, key primaryKey) []string {
+func columnSettings(field schemamodel.Field, key primaryKey, dialect string) []string {
 	settings := make([]string, 0, 7)
 	if field.Primary && key.onColumn {
 		settings = append(settings, "pk")
@@ -156,7 +158,7 @@ func columnSettings(field schemamodel.Field, key primaryKey) []string {
 	if !field.Nullable {
 		settings = append(settings, "not null")
 	}
-	if def, ok := defaultSetting(field); ok {
+	if def, ok := defaultSetting(field, dialect); ok {
 		settings = append(settings, def)
 	}
 	if field.Check != "" && expressible(field.Check) {
@@ -174,12 +176,18 @@ func columnSettings(field schemamodel.Field, key primaryKey) []string {
 // difference is not cosmetic: `default: 'now()'` is the six-character string,
 // and `default: `now()“ is the call. A renderer that emitted one for the other
 // would change what the column does.
-func defaultSetting(field schemamodel.Field) (string, bool) {
+func defaultSetting(field schemamodel.Field, dialect string) (string, bool) {
 	if field.DefaultExpr != "" {
 		return "default: `" + field.DefaultExpr + "`", true
 	}
-	if field.DefaultSet {
-		return "default: " + quoteNote(field.Default), true
+	if field.DefaultSet || field.Default != "" {
+		value := field.Default
+		if strings.HasPrefix(value, "'") {
+			if decoded, ok := lexer.StringValue(value, dialectlexer.Options(dialect)); ok {
+				value = decoded
+			}
+		}
+		return "default: " + quoteNote(value), true
 	}
 	return "", false
 }
@@ -191,10 +199,7 @@ func defaultSetting(field schemamodel.Field) (string, bool) {
 // DBML says a rule over more than one column is unique.
 func (b *builder) indexesOf(table schemamodel.Table, key primaryKey) []string {
 	lines := make([]string, 0, 4)
-	for _, index := range b.db.Indexes {
-		if index.StructName != table.StructName {
-			continue
-		}
+	for _, index := range b.indexes[table.QualifiedName()] {
 		lines = append(lines, indexLine(index))
 	}
 	for _, constraint := range b.constraintsOf(table, constraintUnique) {

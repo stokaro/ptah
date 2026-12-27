@@ -220,6 +220,64 @@ func TestParseDynamicBlockRefusesWhatItCannotExpand(t *testing.T) {
 	}
 }
 
+func TestParseDynamicContentsResolveIteratorValues(t *testing.T) {
+	c := qt.New(t)
+	raw := dynamicTableDocument(`  dynamic "column" {
+    for_each = { retries = 10 }
+    labels = [column.key]
+    content {
+      type = int
+      default = column.value
+      comment = upper(column.key)
+    }
+  }
+  dynamic "column" {
+    for_each = { active = true }
+    labels = [column.key]
+    content {
+      type = bool
+      default = column.value
+    }
+  }
+  dynamic "column" {
+    for_each = { increment = "40 + 2" }
+    labels = [column.key]
+    content {
+      type = int
+      default = sql(column.value)
+    }
+  }
+`)
+	db, err := atlashcl.Parse(t.Context(), raw, "schema.hcl")
+
+	c.Assert(err, qt.IsNil)
+	type fieldValues struct{ Default, DefaultExpr, Comment string }
+	values := make(map[string]fieldValues, len(db.Fields))
+	for _, field := range db.Fields {
+		values[field.Name] = fieldValues{field.Default, field.DefaultExpr, field.Comment}
+	}
+	c.Check(values["retries"], qt.Equals, fieldValues{Default: "10", Comment: "RETRIES"})
+	c.Check(values["active"], qt.Equals, fieldValues{Default: "true"})
+	c.Check(values["increment"], qt.Equals, fieldValues{DefaultExpr: "40 + 2"})
+}
+
+func TestParseDynamicContentsRefuseUnknownIterator(t *testing.T) {
+	c := qt.New(t)
+	raw := dynamicTableDocument(`  dynamic "column" {
+    for_each = { retries = 10 }
+    labels = [column.key]
+    content {
+      type = int
+      default = missing.value
+    }
+  }
+`)
+
+	_, err := atlashcl.Parse(t.Context(), raw, "schema.hcl")
+
+	c.Assert(err, qt.ErrorMatches, `(?s).*no variable named "missing".*`)
+}
+
 // TestParseWithoutDynamicBlockIsUnchanged is the non-interference control. The
 // expansion is reached from the block walk, so a document that writes no
 // dynamic block must produce exactly what it did before — including a two-step

@@ -1684,6 +1684,13 @@ ptah-compat migrate diff add_users \
   --dry-run
 ```
 
+In the full compatibility profile, combine `--dry-run` with
+`--format '{{ json . }}'` to receive the planned migration files and directory.
+The report has a `Files` array whose entries contain `Name` and `Content`, plus
+a `Dir` field. Directory contents and `atlas.sum` change only on a publishing
+run. The default call to Atlas's Go client `atlasexec.MigrateDiff` reads the
+text preview as synced, so pass `Format: "{{ json . }}"` to that call.
+
 Use `--lock-timeout` to bound waiting for both the migration-directory lock and
 the exclusive dev-database lock. It defaults to `10s`, and zero or a negative
 value tries each lock once without waiting, as on Atlas. The migration-directory

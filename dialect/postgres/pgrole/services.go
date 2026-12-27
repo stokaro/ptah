@@ -182,8 +182,11 @@ func describes(coverage schemaext.Coverage, subject objectidentity.ID) bool {
 }
 
 func knowledgeLimit(request schemaext.FacetComparisonRequest, subject objectidentity.ID) string {
-	for _, coverage := range []schemaext.Coverage{request.Desired.Coverage, request.Current.Coverage} {
+	for i, coverage := range []schemaext.Coverage{request.Desired.Coverage, request.Current.Coverage} {
 		knowledge := coverage.Lookup(SettingsKind, subject)
+		if i == 0 && knowledge.State == schemaext.Uninspected {
+			continue
+		}
 		explicit := !coverage.SelectKinds([]schemaext.Kind{SettingsKind}).IsZero()
 		if explicit && (knowledge.State == schemaext.Uninspected || knowledge.State == schemaext.Unrepresentable) && knowledge.Reason != "" {
 			return knowledge.Reason

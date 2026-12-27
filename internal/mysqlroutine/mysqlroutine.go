@@ -20,10 +20,13 @@ package mysqlroutine
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
 	"ptah.run/core/platform/capability"
+	"ptah.run/internal/mysqlcharset"
+	"ptah.run/internal/mysqlenum"
 )
 
 // Language is the one routine language MySQL and MariaDB run, as their catalog
@@ -560,6 +563,10 @@ var routineTypeAliases = map[string]string{
 	"double precision":  "double",
 	"character":         "char",
 	"character varying": "varchar",
+	"char varying":      "varchar",
+	"float4":            "float",
+	"float8":            "double",
+	"long":              "mediumtext",
 	"long varchar":      "mediumtext",
 }
 
@@ -694,33 +701,40 @@ var integerRoutineTypes = map[string]struct{}{
 //
 // The width is dropped, not the rest: `int(11) unsigned` keeps its unsigned.
 func NormalizeType(dataType string) string {
+	return NormalizeTypeWithFacts(dataType, TypeFacts{})
+}
+
+// TypeFacts supplies database and character-set defaults for routine signatures.
+type TypeFacts struct {
+	Database          Collation
+	DefaultCollations map[string]string
+	CharsetAliases    map[string]string
+}
+
+// NormalizeTypeWithFacts resolves string types against the connected
+// database's charset and collation when those facts are available.
+func NormalizeTypeWithFacts(dataType string, facts TypeFacts) string {
 	trimmed := strings.TrimSpace(dataType)
 	if trimmed == "" {
 		return ""
 	}
 
 	base, rest := splitTypeBase(trimmed)
-	lowered := strings.ToLower(base)
+	lowered := strings.ToLower(strings.Join(strings.Fields(base), " "))
 	if alias, ok := routineTypeAliases[lowered]; ok {
 		lowered = alias
 	}
 
-	if rest == "" {
-		return lowered
+	var width string
+	if strings.HasPrefix(rest, "(") {
+		closing := closeParen(rest)
+		if closing < 0 {
+			return strings.TrimSpace(lowered + rest)
+		}
+		width, rest = rest[1:closing], rest[closing+1:]
 	}
-	// rest begins at the "(" when there is one.
-	if !strings.HasPrefix(rest, "(") {
-		return strings.TrimSpace(lowered + " " + normalizeTypeSuffix(rest))
-	}
-	// closeParen, not strings.Index: an argument list may contain a ")" inside a
-	// quoted member, as `enum('a)b')` does, and cutting at the first one would
-	// split the type in the middle of a literal.
-	closing := closeParen(rest)
-	if closing < 0 {
-		return strings.TrimSpace(lowered + rest)
-	}
-	width := rest[:closing+1]
-	suffix := normalizeTypeSuffix(rest[closing+1:])
+	suffix := normalizeTypeSuffix(rest)
+	charset, suffix := facts.resolveCharset(suffix)
 
 	// The display width is dropped for integers because the two engines
 	// disagree about it -- EXCEPT under ZEROFILL, where it stops being a
@@ -736,11 +750,128 @@ func NormalizeType(dataType string) string {
 	// was never applied -- a real change made invisible, the same failure as the
 	// collapsed volatility. ZEROFILL without a width is refused instead; see
 	// [validateType].
-	_, isInteger := integerRoutineTypes[lowered]
-	if isInteger && !strings.Contains(suffix, "zerofill") {
-		width = ""
+	if lowered == "serial" {
+		return "bigint unsigned"
 	}
-	return strings.TrimSpace(lowered + width + " " + suffix)
+	baseType := routineTypeWithWidth(lowered, width, suffix, charset)
+	return strings.TrimSpace(baseType + " " + suffix)
+}
+
+// routineTypeWithWidth keeps material type arguments and fills in the default
+// lengths and scale the catalog supplies.
+func routineTypeWithWidth(base, width, suffix, charset string) string {
+	if base == "enum" || base == "set" {
+		if spelling, ok := mysqlenum.Spelling(base + "(" + width + ")"); ok {
+			return spelling
+		}
+	}
+	if _, integer := integerRoutineTypes[base]; integer && !strings.Contains(suffix, "zerofill") {
+		return base
+	}
+	return routineSizedType(base, width, charset)
+}
+
+func routineSizedType(base, width, charset string) string {
+	args := splitTopLevel(width, ',')
+	for i, arg := range args {
+		args[i] = strings.TrimSpace(arg)
+	}
+	width = strings.Join(args, ",")
+	switch base {
+	case "decimal":
+		if width == "" {
+			return "decimal(10,0)"
+		}
+		if len(args) == 1 {
+			width += ",0"
+		}
+	case "binary", "bit", "char":
+		if width == "" {
+			width = "1"
+		}
+	case "datetime", "timestamp", "time":
+		if width == "0" {
+			return base
+		}
+	case "year":
+		if width == "4" {
+			return base
+		}
+	case "float":
+		if bits, err := strconv.ParseUint(width, 10, 8); err == nil && bits <= 53 {
+			if bits <= 24 {
+				return "float"
+			}
+			return "double"
+		}
+	case "text":
+		if tier := textTier(width, charset); tier != "" {
+			return tier
+		}
+	}
+	if width == "" {
+		return base
+	}
+	return base + "(" + width + ")"
+}
+
+func textTier(width, charset string) string {
+	characters, err := strconv.ParseUint(width, 10, 32)
+	maxWidth := mysqlcharset.MaxWidth(charset)
+	if err != nil || maxWidth <= 0 {
+		return ""
+	}
+	switch size := characters * uint64(maxWidth); {
+	case size <= 255:
+		return "tinytext"
+	case size <= 65535:
+		return "text"
+	case size <= 16777215:
+		return "mediumtext"
+	default:
+		return "longtext"
+	}
+}
+
+// resolveCharset returns the effective character set and the suffix needed to
+// distinguish it from the database default. Keep other attributes as written.
+func (f TypeFacts) resolveCharset(suffix string) (charset, canonicalSuffix string) {
+	var collation string
+	var kept []string
+	words := strings.Fields(suffix)
+	for i := 0; i < len(words); i++ {
+		switch word := words[i]; {
+		case word == "charset" && i+1 < len(words):
+			i++
+			charset = strings.Trim(words[i], "`'\"")
+		case word == "collate" && i+1 < len(words):
+			i++
+			collation = strings.Trim(words[i], "`'\"")
+		case word != "signed":
+			kept = append(kept, word)
+		}
+	}
+	if charset == "" {
+		if collation != "" {
+			kept = append(kept, "collate", collation)
+		}
+		return f.Database.Charset, strings.Join(kept, " ")
+	}
+	if alias := f.CharsetAliases[charset]; alias != "" {
+		charset = alias
+	} else if charset == "utf8" && f.CharsetAliases == nil {
+		charset = "utf8mb3"
+	}
+	defaultCollation := f.DefaultCollations[charset]
+	if collation == "" {
+		collation = defaultCollation
+	}
+	if charset == "binary" {
+		kept = append(kept, "charset binary")
+	} else if clause := strings.TrimSpace(CharacterSetClause(Collation{Charset: charset, Collation: collation}, f.Database, defaultCollation)); clause != "" {
+		kept = append(kept, clause)
+	}
+	return charset, strings.Join(kept, " ")
 }
 
 // normalizeTypeSuffix canonicalizes the attributes trailing a routine type.
@@ -881,6 +1012,12 @@ func splitTypeBase(dataType string) (base, rest string) {
 // backquotes one name. A procedure parameter's mode, IN, OUT or INOUT, stays
 // in front of its name.
 func NormalizeParameterList(parameters string) string {
+	return NormalizeParameterListWithFacts(parameters, TypeFacts{})
+}
+
+// NormalizeParameterListWithFacts applies [NormalizeTypeWithFacts] to each
+// parameter without changing its name or argument mode.
+func NormalizeParameterListWithFacts(parameters string, facts TypeFacts) string {
 	trimmed := strings.TrimSpace(parameters)
 	if trimmed == "" {
 		return ""
@@ -893,7 +1030,7 @@ func NormalizeParameterList(parameters string) string {
 			continue
 		}
 		if name == "" {
-			normalized = append(normalized, NormalizeType(dataType))
+			normalized = append(normalized, NormalizeTypeWithFacts(dataType, facts))
 			continue
 		}
 		mode := ""
@@ -902,7 +1039,7 @@ func NormalizeParameterList(parameters string) string {
 				mode, name, dataType = name+" ", moded, rest
 			}
 		}
-		normalized = append(normalized, mode+ParameterName(unquoteName(name))+" "+NormalizeType(dataType))
+		normalized = append(normalized, mode+ParameterName(unquoteName(name))+" "+NormalizeTypeWithFacts(dataType, facts))
 	}
 	return strings.Join(normalized, ", ")
 }

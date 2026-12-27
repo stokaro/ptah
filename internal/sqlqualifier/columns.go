@@ -101,17 +101,33 @@ func isOtherObjectKind(token lexer.Token) bool {
 // queryOnly limits relation positions to SELECT sources. DML words can name
 // columns in a query, and sequence arguments belong to the statement scanner.
 func readTables(tokens []lexer.Token, body int, queryOnly bool) (positions map[int]bool, bound map[string]bool) {
+	scan := scanTableSources(tokens, body, queryOnly)
+	return scan.positions, scan.bound
+}
+
+func scanTableSources(tokens []lexer.Token, body int, queryOnly bool) tableScan {
 	scan := tableScan{
 		tokens: tokens, body: body, queryOnly: queryOnly,
 		positions: make(map[int]bool), bound: make(map[string]bool),
 		openLists: make(map[int]bool), derived: make(map[int]bool), sources: make(map[int]bool),
+		unread: -1,
 	}
 	for i := body; i < len(tokens); i++ {
+		scan.noticeUnreadSource(i)
 		if next, consumed := scan.group(i); consumed {
 			i = next
 			continue
 		}
 		if scan.clause(i) {
+			continue
+		}
+		if scan.expectTable && (sqlreach.IsKeyword(tokens[i], "ONLY") || sqlreach.IsKeyword(tokens[i], "LATERAL")) {
+			continue
+		}
+		if scan.expectTable && sqlreach.IsKeyword(tokens[i], "ROWS") && keywordAt(tokens, i+1, "FROM") {
+			// ROWS FROM starts a list of set-returning functions.
+			i++
+			scan.expectTable = false
 			continue
 		}
 		if scan.expectTable && isSchemaNameToken(tokens[i]) {
@@ -121,7 +137,7 @@ func readTables(tokens []lexer.Token, body int, queryOnly bool) (positions map[i
 		}
 		scan.expectTable = false
 	}
-	return scan.positions, scan.bound
+	return scan
 }
 
 // tableScan holds one pass's source-list and nesting state. openLists is
@@ -139,6 +155,26 @@ type tableScan struct {
 	selectDepth int
 	depth       int
 	expectTable bool
+	unread      int
+}
+
+// noticeUnreadSource records an operand the scanner cannot interpret. Ordinary
+// qualifier users can still recognize known source positions, while a parser
+// that must reproduce search-path binding can refuse the unread operand.
+func (s *tableScan) noticeUnreadSource(i int) {
+	if !s.queryOnly || !s.expectTable || s.unread >= 0 {
+		return
+	}
+	token := s.tokens[i]
+	if sqlreach.IsKeyword(token, "ROWS") && keywordAt(s.tokens, i+1, "FROM") {
+		if i+2 >= len(s.tokens) || !s.tokens[i+2].MatchOperatorValue("(") {
+			s.unread = i
+		}
+		return
+	}
+	if !isSchemaNameToken(token) && !token.MatchOperatorValue("(") {
+		s.unread = i
+	}
 }
 
 // group consumes a query or grouping boundary and returns the last consumed
@@ -153,12 +189,16 @@ func (s *tableScan) group(i int) (int, bool) {
 		s.expectTable = false
 	case token.MatchOperatorValue("(") || token.MatchOperatorValue("[") || token.MatchOperatorValue("{"):
 		s.queryDepths = append(s.queryDepths, s.selectDepth)
-		s.derived[s.depth+1] = s.expectTable && token.MatchOperatorValue("(")
+		relationGroup := s.expectTable && token.MatchOperatorValue("(")
+		s.derived[s.depth+1] = relationGroup
 		if !s.queryOnly && token.MatchOperatorValue("(") && i > 0 && isSequenceFunction(s.tokens[i-1]) {
 			markPath(s.tokens, i+1, s.positions)
 		}
 		s.depth++
-		s.expectTable = false
+		s.expectTable = relationGroup && !queryAt(s.tokens, i+1)
+		if s.expectTable {
+			s.sources[s.depth], s.openLists[s.depth] = true, true
+		}
 	case token.MatchOperatorValue(")") || token.MatchOperatorValue("]") || token.MatchOperatorValue("}"):
 		if len(s.queryDepths) != 0 {
 			s.selectDepth = s.queryDepths[len(s.queryDepths)-1]
@@ -193,11 +233,11 @@ func (s *tableScan) clause(i int) bool {
 		// ARRAY JOIN expands a column expression, not another relation.
 		delete(s.openLists, s.depth)
 		s.expectTable = false
-	case sqlreach.IsKeyword(token, "FROM") && s.depth != s.selectDepth:
+	case sqlreach.IsKeyword(token, "FROM") && (s.depth != s.selectDepth || distinctComparison(s.tokens, i)):
 		// EXTRACT and TRIM use FROM inside an expression. Their operand
 		// remains a column path, not a source relation.
 		s.expectTable = false
-	case opensTableList(token) && (!s.queryOnly || opensQueryTableList(token, s.sources[s.depth])):
+	case opensTableList(token) && (!s.queryOnly || opensQueryTableList(token, s.sources[s.depth]) || s.tableQuery(i)):
 		s.sources[s.depth] = true
 		s.openLists[s.depth] = true
 		s.expectTable = true
@@ -205,14 +245,46 @@ func (s *tableScan) clause(i int) bool {
 		markPath(s.tokens, i+1, s.positions)
 	default:
 		if closesTableList(token) {
-			delete(s.openLists, s.depth)
 			if !sqlreach.IsKeyword(token, "ON") && !sqlreach.IsKeyword(token, "USING") {
+				delete(s.openLists, s.depth)
 				delete(s.sources, s.depth)
 			}
 		}
 		return false
 	}
 	return true
+}
+
+func queryAt(tokens []lexer.Token, position int) bool {
+	return keywordAt(tokens, position, "SELECT") || keywordAt(tokens, position, "WITH") ||
+		keywordAt(tokens, position, "TABLE") || keywordAt(tokens, position, "VALUES")
+}
+
+func keywordAt(tokens []lexer.Token, position int, name string) bool {
+	return position >= 0 && position < len(tokens) && sqlreach.IsKeyword(tokens[position], name)
+}
+
+func distinctComparison(tokens []lexer.Token, from int) bool {
+	return keywordAt(tokens, from-1, "DISTINCT") &&
+		(keywordAt(tokens, from-2, "IS") || keywordAt(tokens, from-2, "NOT") && keywordAt(tokens, from-3, "IS"))
+}
+
+func (s *tableScan) tableQuery(i int) bool {
+	if !keywordAt(s.tokens, i, "TABLE") {
+		return false
+	}
+	if i == s.body || s.tokens[i-1].MatchOperatorValue("(") || s.tokens[i-1].MatchOperatorValue(")") {
+		return true
+	}
+	if keywordAt(s.tokens, i-1, "AS") {
+		body, trigger := bodyStart(s.tokens)
+		return i == body && !trigger
+	}
+	previous := i - 1
+	if keywordAt(s.tokens, previous, "ALL") || keywordAt(s.tokens, previous, "DISTINCT") {
+		previous--
+	}
+	return keywordAt(s.tokens, previous, "UNION") || keywordAt(s.tokens, previous, "INTERSECT") || keywordAt(s.tokens, previous, "EXCEPT")
 }
 
 // markPath records every part of the dotted path starting at start as a

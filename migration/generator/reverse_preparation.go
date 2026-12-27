@@ -53,7 +53,7 @@ func reverseTablePreparation(ctx context.Context, forward, reverse *difftypes.Sc
 			return err
 		}
 		// A table the reverse plan does not alter gained no column.
-		constraints, err := projectConstraints(forward, table.Current, nil, semantics)
+		constraints, err := projectConstraints(forward, table.Current, nil, semantics, dialect)
 		if err != nil {
 			return err
 		}

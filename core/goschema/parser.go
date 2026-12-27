@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/annotationmeta"
 	"ptah.run/internal/constraintkind"
 	"ptah.run/internal/dialectscope"
+	"ptah.run/internal/grantsource"
 	"ptah.run/internal/mysqlviewsecurity"
 	"ptah.run/internal/objectowner"
 	"ptah.run/internal/routineargs"
@@ -311,6 +312,7 @@ func (s *schemaParseState) parseFieldComment(
 			APIType:             kv["api_type"],
 			APIExpose:           kv["api_expose"],
 			Type:                fieldType,
+			Collate:             kv["collate"],
 			Nullable:            kv["not_null"] != "true",
 			Primary:             kv["primary"] == "true",
 			AutoInc:             kv["auto_increment"] == "true" || identityGeneration != "",
@@ -2335,6 +2337,9 @@ func (s *schemaParseState) parseGrantComment(comment *ast.Comment, structName st
 	if err := validateAttributes(kv, ctx); err != nil {
 		return err
 	}
+	if err := refuseGrantTargetConflict(kv, ctx); err != nil {
+		return err
+	}
 	scope, err := parseDialectScope(kv, ctx)
 	if err != nil {
 		return err
@@ -2358,9 +2363,7 @@ func (s *schemaParseState) parseGrantComment(comment *ast.Comment, structName st
 	if err := setRoutineTarget(&grant, kv, ctx); err != nil {
 		return err
 	}
-	if err := setObjectTarget(&grant, kv, ctx); err != nil {
-		return err
-	}
+	setObjectTarget(&grant, kv)
 	if err := setGrantColumns(&grant, kv, ctx); err != nil {
 		return err
 	}
@@ -2379,6 +2382,9 @@ func (s *schemaParseState) parseRevokeComment(comment *ast.Comment, structName s
 	}
 	ctx := s.annotationContext(comment, "//ptah:schema:revoke", structName)
 	if err := validateAttributes(kv, ctx); err != nil {
+		return err
+	}
+	if err := refuseGrantTargetConflict(kv, ctx); err != nil {
 		return err
 	}
 	if err := requireAttributes(kv, ctx); err != nil {
@@ -2416,9 +2422,7 @@ func (s *schemaParseState) parseRevokeComment(comment *ast.Comment, structName s
 	if err := setRoutineTarget(&revoked, kv, ctx); err != nil {
 		return err
 	}
-	if err := setObjectTarget(&revoked, kv, ctx); err != nil {
-		return err
-	}
+	setObjectTarget(&revoked, kv)
 	if err := setGrantColumns(&revoked, kv, ctx); err != nil {
 		return err
 	}
@@ -2478,31 +2482,33 @@ func setRoutineTarget(grant *schemamodel.Grant, kv map[string]string, ctx annota
 	return nil
 }
 
-// setObjectTarget reads the target a grant or revoke names by one of the
-// attributes [schemamodel.GrantObjectKinds] lists, such as on_topic. Two of
-// them on one directive are refused, since the target holds one object.
-func setObjectTarget(grant *schemamodel.Grant, kv map[string]string, ctx annotationErrorContext) error {
-	var named string
-	for _, kind := range schemamodel.GrantObjectKinds() {
-		value := strings.TrimSpace(kv[kind.Attribute])
-		if value == "" {
-			continue
+func refuseGrantTargetConflict(kv map[string]string, ctx annotationErrorContext) error {
+	first, second := grantsource.ConflictingTargets(func(attribute string) bool {
+		if attribute == "on_database" {
+			return kv[attribute] == "true"
 		}
-		if named != "" {
-			return &ptaherr.ParseError{
-				File:      ctx.file,
-				Line:      ctx.line,
-				Directive: strings.TrimPrefix(ctx.directive, "//"),
-				Attribute: kind.Attribute,
-				Err:       ptaherr.ErrInvalidAttributeValue,
-				Message: fmt.Sprintf("%s and %s on %s at %s each name a target; a grant names one object",
-					named, kind.Attribute, ctx.directive, ctx.location),
-			}
-		}
-		named = kind.Attribute
-		grant.OnObject, grant.ObjectKind = value, kind.Kind
+		return strings.TrimSpace(kv[attribute]) != ""
+	})
+	if second == "" {
+		return nil
 	}
-	return nil
+	return &ptaherr.ParseError{
+		File: ctx.file, Line: ctx.line, Directive: strings.TrimPrefix(ctx.directive, "//"),
+		Attribute: second, Err: ptaherr.ErrInvalidAttributeValue,
+		Message: fmt.Sprintf("%s and %s on %s at %s each name a target; a grant names one object",
+			first, second, ctx.directive, ctx.location),
+	}
+}
+
+// setObjectTarget reads the target a grant or revoke names by one of the
+// attributes [schemamodel.GrantObjectKinds] lists, such as on_topic.
+func setObjectTarget(grant *schemamodel.Grant, kv map[string]string) {
+	for _, kind := range schemamodel.GrantObjectKinds() {
+		if value := strings.TrimSpace(kv[kind.Attribute]); value != "" {
+			grant.OnObject, grant.ObjectKind = value, kind.Kind
+			return
+		}
+	}
 }
 
 func (s *schemaParseState) parseManagedDataComment(comment *ast.Comment, structName string) error {

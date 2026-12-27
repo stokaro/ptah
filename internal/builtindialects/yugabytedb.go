@@ -214,6 +214,7 @@ func yugabyteDB() descriptor.Dialect {
 		// do, measured on 2026.1.2 in pg_namespace, for the yugabyte database
 		// and for one CREATE DATABASE made.
 		Conversion: descriptor.Conversion{
+			PrimaryKeyNames:           true,
 			OwnedSequences:            true,
 			SequenceGrantsByName:      true,
 			ImplicitRoutineGrants:     true,
@@ -292,9 +293,10 @@ func yugabyteDB() descriptor.Dialect {
 			Statements: descriptor.StatementGrammar{Extensions: true, UserTypes: true, GrantTargetLists: true, SearchPath: true},
 			Forms:      yugabyteStatementForms(),
 			Routines: descriptor.RoutineGrammar{
-				Body:                   descriptor.RoutineQuotedBody,
-				TriggerConditions:      true,
-				DefaultDoBlockLanguage: descriptor.DoBlocksPLpgSQL,
+				Body:                      descriptor.RoutineQuotedBody,
+				TriggerConditions:         true,
+				StatementTriggerByDefault: true,
+				DefaultDoBlockLanguage:    descriptor.DoBlocksPLpgSQL,
 			},
 		},
 

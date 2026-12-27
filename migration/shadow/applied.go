@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/schemascope"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrator"
@@ -62,6 +63,8 @@ type AppliedVerifyOptions struct {
 	// the connection's default scope. On PostgreSQL the named non-public
 	// schemas are also dropped from the shadow database before the replay.
 	Schemas []string
+	// ReadURLScope resolves the scope from each connection URL when Schemas is empty.
+	ReadURLScope bool
 	// MetadataTables are the target's own bookkeeping tables, which no
 	// migration creates: the revision table and its log under the names the
 	// migrator was configured with. They are left out of the target read
@@ -159,8 +162,12 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 	); err != nil {
 		return AppliedResult{}, wrapAppliedError(err)
 	}
+	targetSchemas, err := opts.readSchemas(ctx, opts.TargetConn)
+	if err != nil {
+		return AppliedResult{}, appliedError("target-introspect", "target_scope_error", "resolve target schemas", err)
+	}
 	targetSchema, verr := readTargetSchema(ctx, shadowConn, targetRead{
-		conn: opts.TargetConn, runtime: opts.Runtime, dialect: opts.Dialect, schemas: opts.Schemas,
+		conn: opts.TargetConn, runtime: opts.Runtime, dialect: opts.Dialect, schemas: targetSchemas,
 	})
 	if verr != nil {
 		return AppliedResult{}, wrapAppliedError(verr)
@@ -186,17 +193,9 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 		return AppliedResult{}, err
 	}
 
-	shadowSchema, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), shadowConn, opts.Schemas)
+	replayed, err := opts.readReplayedSchema(ctx, shadowConn)
 	if err != nil {
-		return AppliedResult{}, appliedError("re-introspect", "re_introspect_error", "read shadow schema", err)
-	}
-	// Where a schema is a database, the replay's grants name the shadow
-	// database. They are the target's own grants, so they are compared under
-	// the target's database.
-	shadowSchema = atlasschema.RebindDatabase(shadowSchema, shadowConn.Info(), opts.TargetConn.Info())
-	replayed, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, shadowSchema, opts.TargetConn.Info().Dialect, opts.Runtime)
-	if err != nil {
-		return AppliedResult{}, appliedError("schema-match", "conversion_error", "convert shadow schema", err)
+		return AppliedResult{}, err
 	}
 	targetSchema = revisiontable.WithoutOn(targetSchema, opts.MetadataTables, opts.TargetConn.Info())
 	if opts.Scope != nil {
@@ -244,6 +243,34 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 	result.NotPlanned = enumrebuild.KeptOrders(diff)
 	result.Undecided = undecidedMismatches(undecided)
 	return result, nil
+}
+
+func (o AppliedVerifyOptions) readReplayedSchema(ctx context.Context, shadowConn *dbschema.DatabaseConnection) (*schemamodel.Database, error) {
+	schemas, err := o.readSchemas(ctx, shadowConn)
+	if err != nil {
+		return nil, appliedError("re-introspect", "shadow_scope_error", "resolve shadow schemas", err)
+	}
+	predicted, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), shadowConn, schemas)
+	if err != nil {
+		return nil, appliedError("re-introspect", "re_introspect_error", "read shadow schema", err)
+	}
+	// Where a schema is a database, the replay's grants name the shadow
+	// database. They are the target's own grants, so they are compared under
+	// the target's database.
+	target := o.TargetConn.Info()
+	predicted = atlasschema.RebindDatabase(predicted, shadowConn.Info(), target)
+	replayed, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, predicted, target.Dialect, o.Runtime)
+	if err != nil {
+		return nil, appliedError("schema-match", "conversion_error", "convert shadow schema", err)
+	}
+	return replayed, nil
+}
+
+func (o AppliedVerifyOptions) readSchemas(ctx context.Context, conn *dbschema.DatabaseConnection) ([]string, error) {
+	if !o.ReadURLScope {
+		return o.Schemas, nil
+	}
+	return schemascope.ReadNames(ctx, conn.Info(), o.Schemas, conn)
 }
 
 // replayApplied runs the replay on the shadow database and drops the

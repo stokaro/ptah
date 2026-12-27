@@ -642,6 +642,12 @@ func resolveAtlasMigrateApplyProjectOptions(
 		opts.baseline,
 		projectCfg.StringValue(projectconfig.StringMigrationBaseline),
 	)
+	opts.toVersion = dbcli.EffectiveString(
+		cmd,
+		"to-version",
+		opts.toVersion,
+		projectCfg.StringValue(projectconfig.StringMigrationToVersion),
+	)
 	opts.revisionsSchema = dbcli.EffectiveString(
 		cmd,
 		"revisions-schema",

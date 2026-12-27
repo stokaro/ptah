@@ -87,6 +87,20 @@ func TestSchemaApplyAppliesSchemaFileWithAutoApprove(t *testing.T) {
 	c.Assert(listSQLiteTables(c, dbPath), qt.DeepEquals, []string{"orders", "ptah_schema_apply_log", "users"})
 }
 
+func TestSchemaApplyRefusesAnExplicitBlankPlan(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "unopened.db")
+	schemaPath := writeSchemaSQLFile(c, dir, "wanted.sql", "CREATE TABLE unreviewed (id INTEGER);\n")
+
+	out, err := runSchema("", "apply", "--db-url", "sqlite://"+dbPath,
+		"--schema-file", schemaPath, "--plan", " \t", "--auto-approve")
+
+	c.Assert(err, qt.ErrorMatches, `--plan must not be empty`, qt.Commentf("%s", out))
+	_, err = os.Stat(dbPath)
+	c.Check(os.IsNotExist(err), qt.IsTrue)
+}
+
 func TestSchemaApplyDeclinedConfirmationAppliesNothing(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()

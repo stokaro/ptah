@@ -3558,6 +3558,11 @@ type ForeignKeyDeclaration struct {
 	// Match is the MATCH type, empty for MATCH SIMPLE. A key rebuilt around
 	// a change to one of its columns keeps it (stokaro/ptah#3853).
 	Match string
+	// Deferrable, Initially and NotEnforced preserve how the rebuilt foreign
+	// key is checked by the target.
+	Deferrable  bool
+	Initially   string
+	NotEnforced bool
 }
 
 // ForeignKeyDeclarationsOf enumerates every foreign key db declares, from all
@@ -3600,20 +3605,17 @@ func appendFieldForeignKeys(
 	tableByStructName map[string]schemamodel.Table,
 ) []ForeignKeyDeclaration {
 	for _, field := range db.Fields {
-		if field.Foreign == "" {
+		table, belongsToTable := tableByStructName[field.StructName]
+		if field.Foreign == "" || !belongsToTable {
 			continue
 		}
 		reference := schemaprep.ParseForeignKeyReference(field.Foreign)
 		if reference == nil {
 			continue
 		}
-		qualified, bare := field.StructName, field.StructName
-		if table, ok := tableByStructName[field.StructName]; ok {
-			qualified, bare = table.QualifiedName(), table.Name
-		}
 		declarations = append(declarations, ForeignKeyDeclaration{
-			TableName:      qualified,
-			Name:           declaredForeignKeyName(field.ForeignKeyName, bare, field.Name),
+			TableName:      table.QualifiedName(),
+			Name:           declaredForeignKeyName(field.ForeignKeyName, table.Name, field.Name),
 			Columns:        []string{field.Name},
 			ForeignTable:   reference.Table,
 			ForeignColumn:  reference.Column,
@@ -3621,6 +3623,9 @@ func appendFieldForeignKeys(
 			OnDelete:       field.OnDelete,
 			OnUpdate:       field.OnUpdate,
 			Match:          field.ForeignKeyMatch,
+			Deferrable:     field.Deferrable,
+			Initially:      field.Initially,
+			NotEnforced:    field.ForeignKeyNotEnforced,
 		})
 	}
 	return declarations
@@ -3659,6 +3664,10 @@ func appendSelfReferencingForeignKeys(
 				ForeignColumns: append([]string(nil), reference.Columns...),
 				OnDelete:       foreignKey.OnDelete,
 				OnUpdate:       foreignKey.OnUpdate,
+				Match:          foreignKey.Match,
+				Deferrable:     foreignKey.Deferrable,
+				Initially:      foreignKey.Initially,
+				NotEnforced:    foreignKey.NotEnforced,
 			})
 		}
 	}
@@ -3680,6 +3689,9 @@ func appendTableForeignKeys(declarations []ForeignKeyDeclaration, db *schemamode
 			OnDelete:       constraint.OnDelete,
 			OnUpdate:       constraint.OnUpdate,
 			Match:          constraint.Match,
+			Deferrable:     constraint.Deferrable,
+			Initially:      constraint.Initially,
+			NotEnforced:    constraint.NotEnforced,
 		})
 	}
 	return declarations

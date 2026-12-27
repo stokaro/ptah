@@ -227,7 +227,7 @@ func TestRead_OwnedSequenceKept_HappyPath(t *testing.T) {
 		{
 			name:        "the owner taken away",
 			sql:         table + "CREATE SEQUENCE t_id_seq AS integer OWNED BY t.id;\n" + drawn + "ALTER SEQUENCE t_id_seq OWNED BY NONE;\n",
-			wantDefault: "nextval('t_id_seq'::regclass)",
+			wantOwnedBy: "NONE", wantDefault: "nextval('t_id_seq'::regclass)",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

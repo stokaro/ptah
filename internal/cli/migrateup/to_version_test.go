@@ -37,13 +37,40 @@ func writeThreeUpMigrations(c *qt.C) string {
 // installed on the root command, so a run assembled from the leaf alone reads
 // no environment variable and can say nothing about a rule over one.
 func runUpThroughRoot(args ...string) (string, error) {
+	return runMigrationThroughRoot("up", args...)
+}
+
+func runMigrationThroughRoot(verb string, args ...string) (string, error) {
 	cmd := root.NewRootCommand()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs(append([]string{"migrations", "up"}, args...))
+	cmd.SetArgs(append([]string{"migrations", verb}, args...))
 	err := cmd.Execute()
 	return out.String(), err
+}
+
+func TestMigrationMaintenanceChecksTheConfiguredRevisionTable(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Assert(os.CopyFS("history", os.DirFS(writeThreeUpMigrations(c))), qt.IsNil)
+	c.Assert(os.WriteFile("ptah.yaml", []byte(`url: sqlite://target.db
+migration:
+  dir: history
+  revisions_table: deployed_versions
+`), 0o600), qt.IsNil)
+	out, err := runUpThroughRoot("--to-version", "1")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+
+	for _, verb := range []string{"rm", "edit", "rebase"} {
+		t.Run(verb, func(t *testing.T) {
+			c := qt.New(t)
+			_, err := runMigrationThroughRoot(verb, "--version", "1")
+			c.Assert(err, qt.ErrorMatches, `.*already applied.*`)
+		})
+	}
+	_, err = os.Stat(filepath.Join("history", "0000000001_users.up.sql"))
+	c.Check(err, qt.IsNil)
 }
 
 // countRevisionTables answers whether a run created Ptah's revision table,
@@ -58,6 +85,30 @@ func countRevisionTables(c *qt.C, dbPath string) int {
 		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'`).Scan(&count)
 	c.Assert(err, qt.IsNil)
 	return count
+}
+
+func TestMigrateUpUsesTheAtlasProjectVersionBound(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Assert(os.CopyFS("migrations", os.DirFS(writeThreeUpMigrations(c))), qt.IsNil)
+	dbPath, err := filepath.Abs("target.db")
+	c.Assert(err, qt.IsNil)
+	c.Assert(os.WriteFile("atlas.hcl", []byte(`env "local" {
+  url = "sqlite://target.db"
+  migration {
+    dir = "file://migrations"
+    format = "ptah"
+    to_version = "2"
+  }
+}`), 0o600), qt.IsNil)
+
+	out, err := runUpThroughRoot("--env", "local", "--revision-format", "ptah")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Check(queryCurrentVersion(c, dbPath), qt.Equals, int64(2))
+
+	out, err = runUpThroughRoot("--env", "local", "--revision-format", "ptah", "--to-version", "3")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Check(queryCurrentVersion(c, dbPath), qt.Equals, int64(3))
 }
 
 func TestMigrateUpToVersion_HappyPath(t *testing.T) {

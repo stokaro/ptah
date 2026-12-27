@@ -105,7 +105,7 @@ func TestMySQLReaderReadTablesUsesBulkColumnQuery(t *testing.T) {
 		if i == 0 {
 			comment = "customer accounts"
 		}
-		tableRows = append(tableRows, []driver.Value{tableName, "BASE TABLE", comment, "utf8mb4_0900_ai_ci", "Dynamic"})
+		tableRows = append(tableRows, []driver.Value{tableName, "BASE TABLE", comment, "utf8mb4_0900_ai_ci", "Dynamic", "", ""})
 		columnRows = append(columnRows,
 			[]driver.Value{tableName, "id", "int", "int", "NO", nil, nil, int64(10), int64(0), int64(1), nil, nil, "auto_increment", nil, ""},
 			[]driver.Value{tableName, "email", "varchar", "varchar(255)", "NO", nil, int64(255), nil, nil, int64(2), "utf8mb4", "utf8mb4_0900_ai_ci", "", nil, "login address"},
@@ -119,7 +119,7 @@ func TestMySQLReaderReadTablesUsesBulkColumnQuery(t *testing.T) {
 			return columnQueryResult(query, columnRows)
 		case strings.Contains(query, "FROM information_schema.TABLES"):
 			return dbtest.QueryResult{
-				Columns: []string{"TABLE_NAME", "TABLE_TYPE", "TABLE_COMMENT", "TABLE_COLLATION", "ROW_FORMAT"},
+				Columns: []string{"TABLE_NAME", "TABLE_TYPE", "TABLE_COMMENT", "TABLE_COLLATION", "ROW_FORMAT", "ENGINE", "CREATE_OPTIONS"},
 				Rows:    tableRows,
 			}, nil
 		default:
@@ -128,9 +128,10 @@ func TestMySQLReaderReadTablesUsesBulkColumnQuery(t *testing.T) {
 	})
 	reader := NewMySQLReader(db.SQL, "app")
 
-	tables, _, err := reader.readTables(t.Context(), "app", literalsUnquoted, expressionsEscaped)
+	result, err := reader.readTables(t.Context(), "app", "app", sessionAccount{version: "8.0.46"})
 
 	c.Assert(err, qt.IsNil)
+	tables := result.tables
 	c.Assert(db.QueryCount(), qt.Equals, 2)
 	c.Assert(tables, qt.HasLen, 50)
 	c.Assert(tables[0].Name, qt.Equals, "table_00")
@@ -858,8 +859,16 @@ func columnQueryResult(query string, rows [][]driver.Value) (dbtest.QueryResult,
 			"COLLATION_NAME",
 			"EXTRA",
 			"GENERATION_EXPRESSION",
-			"COLUMN_COMMENT",
+			"COLUMN_COMMENT", "SRS_ID",
 		},
-		Rows: rows,
+		Rows: appendColumnValues(rows, nil),
 	}, nil
+}
+
+func appendColumnValues(rows [][]driver.Value, values ...driver.Value) [][]driver.Value {
+	out := make([][]driver.Value, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, append(append([]driver.Value(nil), row...), values...))
+	}
+	return out
 }

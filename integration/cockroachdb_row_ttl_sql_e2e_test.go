@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"database/sql"
+	"os"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -34,6 +35,13 @@ func TestSchemaApplySetsARowLevelTTLWrittenInSQLE2E(t *testing.T) {
 	settled := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--dry-run")
 	c.Assert(settled.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", settled.Stdout, settled.Stderr))
 	c.Assert(settled.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
+	c.Assert(os.WriteFile(file, []byte("CREATE TABLE events (id INT8 PRIMARY KEY, body STRING);\n"), 0o600), qt.IsNil)
+
+	removed := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", file, "--auto-approve")
+
+	c.Assert(removed.ExitCode, qt.Equals, 0, historyComment(removed))
+	c.Assert(removed.Stdout, qt.Contains, "RESET (ttl)")
+	c.Assert(rowTTLParametersHeld(c, target, "events"), qt.Equals, "")
 }
 
 // rowTTLParametersHeld is the table's ttl storage parameters, in name order,

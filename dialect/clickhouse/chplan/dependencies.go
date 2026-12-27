@@ -214,7 +214,14 @@ func addedColumn(common featureplan.CommonStep, created plangraph.Effect, use ke
 	if mapping.Notice != "" {
 		notes = append(notes, fmt.Sprintf("CLICKHOUSE: column %q %s", column.Name, mapping.Notice))
 	}
-	return chast.Column{Name: column.Name, Type: mapping.Type, Value: keyword, Expression: expression, Comment: column.Comment}, notes, nil
+	storage, err := chschema.Column(column.Facets)
+	if err != nil {
+		return chast.Column{}, nil, fmt.Errorf("column %q: %w", column.Name, err)
+	}
+	return chast.Column{
+		Name: column.Name, Type: mapping.Type, Value: keyword, Expression: expression, Comment: column.Comment,
+		Codec: storage.Codec, TTL: storage.TTL,
+	}, notes, nil
 }
 
 // withEffects appends each extra effect whose subject effects does not name

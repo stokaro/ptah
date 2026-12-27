@@ -124,6 +124,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 		"mariadb": mariaDB,
 		"sqlite": {
 			DeclaredRenames:                true,
+			ConstraintChangesRebuild:       true,
 			TypeAttributes:                 descriptor.TypeAttributes{Collation: true, Nullability: true},
 			ForeignKeyMatchesKeyInAnyOrder: true,
 			VerbatimTableNames:             true,
@@ -192,6 +193,7 @@ func TestComparison_AgreesWithTheSwitchesItReplaced(t *testing.T) {
 			GeneratedKeyIsColumnFlag:       true,
 			KeyOwnsNotNull:                 true,
 			RoutineNamesFold:               true,
+			SharedObjectNamespace:          descriptor.ObjectNamespace{Tables: true, Views: true},
 			ArgumentModeAfterName:          true,
 			MapsDeclaredTypes:              true,
 			SequenceStartIsNextValue:       true,

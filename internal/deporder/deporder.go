@@ -177,40 +177,11 @@ func NormalizeTypeReference(reference string) string {
 }
 
 // StableTopologicalSort returns nodes ordered so dependencies come first while
-// preserving caller order for otherwise independent nodes. Cycles degrade
-// deterministically by appending remaining nodes in caller order.
+// preserving caller order for otherwise independent nodes. The members of a
+// cycle keep caller order and precede the nodes that depend on the cycle.
 func StableTopologicalSort(nodes []string, dependencies map[string][]string) []string {
 	index := indexNodes(nodes)
-	inDegree := make(map[string]int, len(index))
-	dependents := make(map[string][]string, len(index))
-
-	for node := range index {
-		inDegree[node] = 0
-	}
-	for node, deps := range dependencies {
-		if _, ok := index[node]; !ok {
-			continue
-		}
-		seenDeps := make(map[string]struct{}, len(deps))
-		for _, dep := range deps {
-			if dep == node {
-				continue
-			}
-			if _, ok := index[dep]; !ok {
-				continue
-			}
-			if _, seen := seenDeps[dep]; seen {
-				continue
-			}
-			seenDeps[dep] = struct{}{}
-			inDegree[node]++
-			dependents[dep] = append(dependents[dep], node)
-		}
-	}
-
-	for node := range dependents {
-		sortByIndex(dependents[node], index)
-	}
+	inDegree, dependents := topologicalEdges(index, dependencies)
 
 	queue := make([]string, 0, len(nodes))
 	for _, node := range nodes {
@@ -241,12 +212,42 @@ func StableTopologicalSort(nodes []string, dependencies map[string][]string) []s
 	for _, node := range result {
 		seen[node] = struct{}{}
 	}
+	var remaining []string
 	for _, node := range nodes {
 		if _, ok := seen[node]; !ok {
-			result = append(result, node)
+			remaining = append(remaining, node)
 		}
 	}
+	// The inverse edges give a dependency-first order of the remaining groups.
+	for _, group := range StableReverseDependencyGroups(remaining, dependents) {
+		result = append(result, group...)
+	}
 	return result
+}
+
+// topologicalEdges counts and reverses the dependencies between distinct
+// members of the requested node set, ignoring duplicate edges.
+func topologicalEdges(index map[string]int, dependencies map[string][]string) (map[string]int, map[string][]string) {
+	inDegree := make(map[string]int, len(index))
+	dependents := make(map[string][]string, len(index))
+	for node, deps := range dependencies {
+		if _, indexed := index[node]; !indexed {
+			continue
+		}
+		seenDeps := make(map[string]bool, len(deps))
+		for _, dep := range deps {
+			if _, indexed := index[dep]; !indexed || dep == node || seenDeps[dep] {
+				continue
+			}
+			seenDeps[dep] = true
+			inDegree[node]++
+			dependents[dep] = append(dependents[dep], node)
+		}
+	}
+	for node := range dependents {
+		sortByIndex(dependents[node], index)
+	}
+	return inDegree, dependents
 }
 
 // StableReverseDependencyGroups is [StableReverseDependencySort] for nodes that
@@ -522,6 +523,8 @@ func GeneratedSelfReferencingForeignKeys(
 				FieldName: field.Name, Foreign: field.Foreign,
 				ForeignKeyName: field.ForeignKeyName,
 				OnDelete:       field.OnDelete, OnUpdate: field.OnUpdate,
+				Deferrable: field.Deferrable, Initially: field.Initially,
+				Match: field.ForeignKeyMatch, NotEnforced: field.ForeignKeyNotEnforced,
 			})
 	})
 

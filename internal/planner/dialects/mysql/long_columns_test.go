@@ -150,7 +150,7 @@ func TestAColumnBecomesLongWithTheOthers_HappyPath(t *testing.T) {
 				diff.ConstraintsAdded = difftypes.ConstraintAdditions{uniqueOver("w")}
 			}),
 			want: []string{
-				"ALTER TABLE `t` MODIFY COLUMN `w` text;", other, "ALTER TABLE `t` ADD CONSTRAINT `sq` UNIQUE (`w`);", "DROP INDEX `x1` ON `t`;",
+				"DROP INDEX `x1` ON `t`;", "ALTER TABLE `t` MODIFY COLUMN `w` text;", other, "ALTER TABLE `t` ADD CONSTRAINT `sq` UNIQUE (`w`);",
 			},
 		},
 		{
@@ -180,7 +180,7 @@ func TestAColumnBecomesLongWithTheOthers_HappyPath(t *testing.T) {
 				removesX1(diff)
 				diff.IndexesAdded = difftypes.IndexChanges{{Index: partOfW, TableName: "t"}}
 			}),
-			want: []string{"ALTER TABLE `t` MODIFY COLUMN `w` text;", other, "CREATE INDEX `x2` ON `t` (`w` (20));", "DROP INDEX `x1` ON `t`;"},
+			want: []string{"DROP INDEX `x1` ON `t`;", "ALTER TABLE `t` MODIFY COLUMN `w` text;", other, "CREATE INDEX `x2` ON `t` (`w` (20));"},
 		},
 	}
 	for _, test := range tests {

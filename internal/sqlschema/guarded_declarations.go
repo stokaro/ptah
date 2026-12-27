@@ -4,12 +4,15 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/mysqlroutine"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/triggerorder"
@@ -56,8 +59,7 @@ func appendGuardedCreateTable(database *schemamodel.Database, document *Document
 }
 
 // appendSequence records the sequence node declares, with its owner, unless
-// the server skips the statement. The parser leaves OWNED BY NONE out of the
-// node.
+// the server skips the statement. NONE explicitly detaches an existing owner.
 //
 // The owner is read only where the statement runs. Measured on PostgreSQL
 // 16.16, 17.11 and 18.6, a CREATE SEQUENCE IF NOT EXISTS of a sequence that
@@ -68,7 +70,11 @@ func appendSequence(database *schemamodel.Database, document *Document, node *as
 	if skipsCreateSequence(database, document, node, sequence, sourcePlatform) {
 		return nil
 	}
-	if node.OwnedBy != "" {
+	switch node.OwnedBy {
+	case "NONE":
+		sequence.OwnedBy = "NONE"
+	case "":
+	default:
 		owner, err := readOwner(database, document, "CREATE SEQUENCE "+schemaQualified(node.Schema, node.Name),
 			sequence.Schema, node.OwnedBy, sourcePlatform)
 		if err != nil {
@@ -97,7 +103,7 @@ func appendFunction(database *schemamodel.Database, document *Document, node *as
 // ([triggerorder.Placed]).
 func appendTrigger(database *schemamodel.Database, document *Document, node *ast.CreateTriggerNode, sourcePlatform string) {
 	trigger := toTrigger(node, sourcePlatform)
-	if node.Replace && replaceTrigger(declaredIn(database, document), trigger, sourcePlatform) {
+	if node.Replace && replaceTrigger(declaredIn(database, document), trigger, sourcePlatform, document.nameFolding) {
 		return
 	}
 	clause, other := "", ""
@@ -331,13 +337,16 @@ func inDefaultSchema(schema, sourcePlatform string) bool {
 // statement declared, for a CREATE OR REPLACE VIEW, and reports whether there
 // was one.
 func replaceView(declared []*schemamodel.Database, view schemamodel.View, sourcePlatform string) bool {
+	written := unqualified(view.Name, sourcePlatform)
 	for _, database := range declared {
-		for i := range database.Views {
-			if unqualified(database.Views[i].Name, sourcePlatform) == unqualified(view.Name, sourcePlatform) {
-				view.Comment = cmp.Or(view.Comment, database.Views[i].Comment)
-				database.Views[i] = view
-				return true
-			}
+		names := make([]string, len(database.Views))
+		for i, existing := range database.Views {
+			names[i] = unqualified(existing.Name, sourcePlatform)
+		}
+		if i := resolveDeclaredName(sourcePlatform, written, names); i >= 0 {
+			view.Comment = cmp.Or(view.Comment, database.Views[i].Comment)
+			database.Views[i] = view
+			return true
 		}
 	}
 	return false
@@ -351,21 +360,46 @@ func replaceView(declared []*schemamodel.Database, view schemamodel.View, source
 // there. The comment of the routine replaced stays where the server keeps it.
 func replaceFunction(declared []*schemamodel.Database, function schemamodel.Function, sourcePlatform string) bool {
 	overloads := routinesOverload(sourcePlatform)
+	written := replacementRoutineName(function.Name, sourcePlatform)
 	for _, database := range declared {
-		for i := range database.Functions {
-			existing := database.Functions[i]
+		var names []string
+		var indexes []int
+		for i, existing := range database.Functions {
 			if existing.IsProcedure() == function.IsProcedure() &&
-				unqualified(existing.Name, sourcePlatform) == unqualified(function.Name, sourcePlatform) &&
 				(!overloads || routineargs.InputTypes(existing.Parameters) == routineargs.InputTypes(function.Parameters)) {
-				if keepsRoutineComment(sourcePlatform) {
-					function.Comment = cmp.Or(function.Comment, existing.Comment)
-				}
-				database.Functions[i] = function
-				return true
+				names = append(names, replacementRoutineName(existing.Name, sourcePlatform))
+				indexes = append(indexes, i)
 			}
+		}
+		if i := replacementRoutineIndex(sourcePlatform, written, names); i >= 0 {
+			index := indexes[i]
+			if keepsRoutineComment(sourcePlatform) {
+				function.Comment = cmp.Or(function.Comment, database.Functions[index].Comment)
+			}
+			database.Functions[index] = function
+			return true
 		}
 	}
 	return false
+}
+
+func replacementRoutineIndex(sourcePlatform, written string, names []string) int {
+	if factsOf(sourcePlatform).routines == descriptor.RoutineCompoundStatement {
+		return slices.Index(names, written)
+	}
+	return resolveDeclaredName(sourcePlatform, written, names)
+}
+
+// MariaDB and MySQL fold routine names independently of database names.
+func replacementRoutineName(name, sourcePlatform string) string {
+	name = unqualified(name, sourcePlatform)
+	if factsOf(sourcePlatform).routines != descriptor.RoutineCompoundStatement {
+		return name
+	}
+	if ref, parsed := tableref.Parse(name); parsed {
+		return tableref.Canonical(ref.Schema, mysqlroutine.IdentityKey(ref.Name))
+	}
+	return name
 }
 
 // routinesOverload reports whether the dialect's server tells two routines of
@@ -415,12 +449,30 @@ func setTriggerStatus(database *schemamodel.Database, document *Document, node *
 
 // replaceTrigger puts trigger in the place of the trigger of its name on its
 // table, for a CREATE OR REPLACE TRIGGER, and reports whether there was one.
-func replaceTrigger(declared []*schemamodel.Database, trigger schemamodel.Trigger, sourcePlatform string) bool {
+func replaceTrigger(declared []*schemamodel.Database, trigger schemamodel.Trigger, sourcePlatform string, folding catalog.NameFolding) bool {
+	if factsOf(sourcePlatform).routines == descriptor.RoutineTransactSQL {
+		written := unqualified(trigger.Table, sourcePlatform) + "." + trigger.Name
+		for _, database := range declared {
+			names := make([]string, len(database.Triggers))
+			for i, existing := range database.Triggers {
+				names[i] = unqualified(existing.Table, sourcePlatform) + "." + existing.Name
+			}
+			if i := resolveDeclaredName(sourcePlatform, written, names); i >= 0 {
+				trigger.Comment = cmp.Or(trigger.Comment, database.Triggers[i].Comment)
+				database.Triggers[i] = trigger
+				return true
+			}
+		}
+		return false
+	}
+	key := TriggerKey(sourcePlatform, folding)
+	tableKey := NameKey(sourcePlatform, folding)
+	table := tableKey(unqualified(trigger.Table, sourcePlatform))
+	name := key(trigger.Name)
 	for _, database := range declared {
 		for i := range database.Triggers {
 			existing := database.Triggers[i]
-			if existing.Name == trigger.Name &&
-				unqualified(existing.Table, sourcePlatform) == unqualified(trigger.Table, sourcePlatform) {
+			if key(existing.Name) == name && tableKey(unqualified(existing.Table, sourcePlatform)) == table {
 				trigger.Comment = cmp.Or(trigger.Comment, existing.Comment)
 				database.Triggers[i] = trigger
 				return true

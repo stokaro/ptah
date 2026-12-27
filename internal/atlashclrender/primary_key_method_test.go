@@ -35,7 +35,7 @@ func TestRenderInspected_PrimaryKeyName(t *testing.T) {
 		want    string
 	}{
 		{dialect: "sqlserver", want: `primary_key "t_pk" {`},
-		{dialect: "postgres", want: `primary_key {`},
+		{dialect: "postgres", want: `primary_key "t_pk" {`},
 	}
 	for _, test := range tests {
 		t.Run(test.dialect, func(t *testing.T) {

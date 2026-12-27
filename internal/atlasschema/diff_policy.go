@@ -33,6 +33,8 @@ type DiffPolicy struct {
 	// filter `ptah migrations generate` applies, so both commands omit the same
 	// changes, and the plan carries one comment for each change it left out.
 	SkipChangeKinds []planext.ChangeKind
+	// GuardedSkips refuses a plan when a skip setting cannot be applied safely.
+	GuardedSkips map[string]projectconfig.ConfigBool
 
 	// IgnoredExtensions names the extensions a comparison leaves alone, neither
 	// created nor dropped, on top of Ptah's defaults: `ignore_extensions` in
@@ -180,6 +182,7 @@ func (p DiffPolicy) ForDialect(dialect string) DiffPolicy {
 		}
 	}
 	p.SkipChangeKinds = kinds
+	p.GuardedSkips = overlayGuardedSkips(p.GuardedSkips, labeled)
 	if create, set := labeled.value(ConcurrentIndexCreateSetting); set {
 		p.ConcurrentIndexCreate = create
 		p.ConcurrentIndexCreateDisabled = !create
@@ -232,6 +235,9 @@ func (p DiffPolicy) ReviewOtherDialects(
 	capabilities capability.Capabilities,
 ) error {
 	resolved := p.ForDialect(dialect)
+	if err := resolved.refuseGuardedSkips(compared, dialect); err != nil {
+		return err
+	}
 	nearest := p.Dialects[dialect].Env
 	if capabilities.Len() == 0 {
 		capabilities = capability.ForDialect(dialect)
@@ -295,6 +301,9 @@ func (p DiffPolicy) followed(setting DiffSetting) (value, set bool) {
 	case ConcurrentIndexDropSetting:
 		return p.ConcurrentIndexDrop, true
 	}
+	if value, found := p.GuardedSkips[setting.Name]; found {
+		return value.Value, true
+	}
 	return slices.Contains(p.SkipChangeKinds, planext.ChangeKind(setting.Name)), true
 }
 
@@ -313,6 +322,9 @@ func governedChange(setting DiffSetting, compared *difftypes.SchemaDiff, dialect
 			return "", false
 		}
 		return fmt.Sprintf("index %q is removed", compared.IndexesRemoved[0].Name), true
+	}
+	if change := guardedSkipChange(setting.Name, compared, dialect); change != "" {
+		return change, true
 	}
 	_, omitted := diffpolicy.ApplyForDialect(compared, diffpolicy.NewSkipSet(planext.ChangeKind(setting.Name)), dialect)
 	if len(omitted) == 0 {

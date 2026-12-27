@@ -198,7 +198,7 @@ func runSchemaDiff(cmd *cobra.Command, opts schemaDiffOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	schemas, err := dbcli.ParseSchemasForURLs(opts.schemas, slices.Concat(opts.fromURLs, opts.toURLs)...)
+	schemas, err := dbcli.EffectiveSchemas(cmd, opts.schemas, projectCfg.SchemasValue(), slices.Concat(opts.fromURLs, opts.toURLs)...)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}

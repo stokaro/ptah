@@ -196,11 +196,12 @@ func facetCanChange(request schemaext.FacetComparisonRequest, kind schemaext.Kin
 	if !request.Includes(kind, subject) {
 		return false
 	}
-	if knowledge, explicit := request.Desired.Coverage.SubjectKnowledge(kind, subject); explicit &&
-		(knowledge.State == schemaext.Uninspected || knowledge.State == schemaext.Unrepresentable) {
+	desired := request.Desired.Coverage.Lookup(kind, subject).State
+	if desired == schemaext.Unrepresentable {
 		return false
 	}
-	desired := request.Desired.Coverage.Lookup(kind, subject).State
+	// An explicit declaration supplies intent even when the source cannot
+	// establish that the absence of other values is also intentional.
 	intent := slices.Contains(facetValues(request.Desired, subject).Kinds(), kind) ||
 		desired == schemaext.Complete || desired == schemaext.Absent || desired == schemaext.Defaulted
 	if !intent {

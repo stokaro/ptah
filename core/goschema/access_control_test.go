@@ -82,6 +82,28 @@ type Access struct{}
 	c.Assert(database, qt.DeepEquals, schemamodel.Database{})
 }
 
+func TestParseSource_GrantTargetConflict_FailurePath(t *testing.T) {
+	for _, test := range []struct{ directive, targets, names string }{
+		{"grant", `on_table="t" on_schema="s"`, "on_table and on_schema"},
+		{"grant", `on_table="t" on_sequence="q"`, "on_table and on_sequence"},
+		{"grant", `on_table="t" on_function="f(int)"`, "on_table and on_function"},
+		{"grant", `on_function="f(int)" on_procedure="p(int)"`, "on_function and on_procedure"},
+		{"revoke", `on_schema="s" on_database`, "on_schema and on_database"},
+		{"revoke", `on_table="t" on_topic="app.events"`, "on_table and on_topic"},
+	} {
+		t.Run(test.names, func(t *testing.T) {
+			c := qt.New(t)
+			source := "package test\n\n//ptah:schema:" + test.directive + ` role="r" privilege="SELECT" ` + test.targets + "\ntype Access struct{}\n"
+
+			database, err := goschema.ParseSource(noOwners, "models.go", source)
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidAttributeValue)
+			c.Check(err.Error(), qt.Contains, test.names)
+			c.Check(database, qt.DeepEquals, schemamodel.Database{})
+		})
+	}
+}
+
 // TestParseSource_MemberOptions_HappyPath reads the options a membership
 // states in parentheses after its group, in the order the groups are listed.
 func TestParseSource_MemberOptions_HappyPath(t *testing.T) {

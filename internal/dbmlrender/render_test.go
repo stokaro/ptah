@@ -235,3 +235,46 @@ func renderDBML(c *qt.C, db *schemamodel.Database, opts dbmlrender.Options) (dbm
 	c.Assert(err, qt.IsNil)
 	return dbmlrender.Render(c.Context(), db, opts, runtime)
 }
+
+func TestRenderPreservesLiteralDefaultsFromASQLSource(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{Name: "items", StructName: "Item"}},
+		Fields: []schemamodel.Field{
+			{Name: "state", StructName: "Item", Type: "TEXT", Default: "'active'"},
+			{Name: "label", StructName: "Item", Type: "TEXT", Default: "''"},
+			{Name: "quoted", StructName: "Item", Type: "TEXT", Default: "'it''s open'"},
+		},
+	}
+
+	result, err := renderDBML(c, db, dbmlrender.Options{Target: "sqlite"})
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.DBML, qt.Contains, "default: 'active'")
+	c.Assert(result.DBML, qt.Contains, "default: ''")
+	roundTrip, err := dbmlparse.Parse(result.DBML, dbmlparse.Options{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(roundTrip.Fields, qt.HasLen, 3)
+	c.Assert(roundTrip.Fields[0].Default, qt.Equals, "active")
+	c.Assert(roundTrip.Fields[1].DefaultSet, qt.IsTrue)
+	c.Assert(roundTrip.Fields[2].Default, qt.Equals, "it's open")
+}
+
+func TestRenderPlacesIndexesByTheirExplicitTable(t *testing.T) {
+	c := qt.New(t)
+	db := &schemamodel.Database{
+		Tables: []schemamodel.Table{{Name: "a", StructName: "A"}, {Name: "b", StructName: "B"}},
+		Fields: []schemamodel.Field{{Name: "id", StructName: "A", Type: "INT"}, {Name: "id", StructName: "B", Type: "INT"}},
+		Indexes: []schemamodel.Index{
+			{Name: "for_b", StructName: "A", TableName: "b", Fields: []string{"id"}},
+			{Name: "for_a", TableName: "a", Fields: []string{"id"}},
+		},
+	}
+
+	result, err := renderDBML(c, db, dbmlrender.Options{})
+	c.Assert(err, qt.IsNil)
+	parsed, err := dbmlparse.Parse(result.DBML, dbmlparse.Options{})
+	c.Assert(err, qt.IsNil)
+	c.Assert(parsed.IndexOwners(), qt.DeepEquals, []string{"a", "b"})
+	c.Assert(parsed.Indexes[0].Name, qt.Equals, "for_a")
+	c.Assert(parsed.Indexes[1].Name, qt.Equals, "for_b")
+}

@@ -176,6 +176,18 @@ func TestParse_RoutineNullInputAndParallelClauses_HappyPath(t *testing.T) {
 	}
 }
 
+func TestParse_NotLeakproofAfterRoutineSetting_HappyPath(t *testing.T) {
+	c := qt.New(t)
+
+	function := functionOf(c, parsePostgres(c, `CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql
+SET search_path = pg_catalog, pg_temp NOT LEAKPROOF AS $$ SELECT a $$;`))
+	properties, _, err := pgroutine.PropertiesOf(function.Facets)
+
+	c.Assert(err, qt.IsNil)
+	c.Check(function.Settings, qt.DeepEquals, []string{"search_path=pg_catalog,pg_temp"})
+	c.Check(properties.Leakproof, qt.IsFalse)
+}
+
 // A clause written straight after the return type ends it. A keyword missing
 // from the list the type stops at was read as part of the type, so the clause
 // vanished into a return type nobody wrote.

@@ -487,6 +487,10 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 	opts.atlasEnv = effectiveString(atlasEnvFlag, opts.atlasEnv, projectconfig.StringEnvName)
 	opts.execOrder = effectiveString(execOrderFlag, opts.execOrder, projectconfig.StringMigrationExecOrder)
 	opts.txMode = effectiveString(txModeFlag, opts.txMode, projectconfig.StringMigrationTxMode)
+	opts.toVersion = effectiveString(toVersionFlag, opts.toVersion, projectconfig.StringMigrationToVersion)
+	if opts.limit != 0 && opts.toVersion != "" {
+		return opts, fmt.Errorf("--%s cannot be combined with a migration target version", limitFlag)
+	}
 	// Parsed here, before the source is resolved, so a value that names no
 	// runner is refused before an OCI reference is fetched.
 	runner, err := dbcli.ResolveRunner(cmd, opts.runner, projectCfg)

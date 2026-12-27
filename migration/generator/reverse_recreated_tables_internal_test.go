@@ -57,8 +57,9 @@ func TestGenerateDownMigration_DropTable_RollbackSaysEachConstraintOnce(t *testi
 		{
 			name:             "postgres",
 			dialect:          "postgres",
-			inlinePrimaryKey: "id integer PRIMARY KEY NOT NULL",
+			inlinePrimaryKey: "CONSTRAINT gadgets_pk PRIMARY KEY (id)",
 			wantOnce: []string{
+				"COMMENT ON CONSTRAINT gadgets_pk ON gadgets IS 'custom primary key'",
 				"ALTER TABLE gadgets ADD CONSTRAINT gadgets_widget_fk FOREIGN KEY (widget_id)",
 				"ALTER TABLE gadgets ADD CONSTRAINT gadgets_qty_ck CHECK",
 				"ALTER TABLE gadgets ADD CONSTRAINT gadgets_code_uq UNIQUE",
@@ -184,6 +185,9 @@ func droppedTableFixtures(dialect string) (*schemamodel.Database, *catalog.Datab
 				DeleteRule: new("NO ACTION"), UpdateRule: new("NO ACTION"),
 			},
 		},
+	}
+	if dialect == "postgres" {
+		prior.Constraints[0].Comment = "custom primary key"
 	}
 	return target, prior
 }

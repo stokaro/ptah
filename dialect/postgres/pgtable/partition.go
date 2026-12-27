@@ -8,6 +8,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/sqlident"
 )
 
 // PartitionKind identifies a PostgreSQL table's partition strategy and key.
@@ -61,6 +62,22 @@ type ObservedPartition Partition
 
 // Kind returns the partition facet identity.
 func (*DesiredPartition) Kind() schemaext.Kind { return PartitionKind }
+
+// Expressions returns the expressions and quoted column names of the partition key.
+func (p *DesiredPartition) Expressions() []string {
+	if p == nil {
+		return nil
+	}
+	expressions := make([]string, 0, len(p.Parts))
+	for _, part := range p.Parts {
+		if part.Name != "" {
+			expressions = append(expressions, sqlident.Quote(platform.Postgres, part.Name))
+		} else {
+			expressions = append(expressions, part.Expr)
+		}
+	}
+	return expressions
+}
 
 // Kind returns the partition facet identity.
 func (*ObservedPartition) Kind() schemaext.Kind { return PartitionKind }

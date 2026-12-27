@@ -1633,7 +1633,7 @@ func (p *Parser) collectParenthesizedBody(label string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(tokenValues(tokens)), nil
+	return lexer.SourceText(tokens), nil
 }
 
 func (p *Parser) parseFunctionClauses(function *ast.CreateFunctionNode) (bool, error) {
@@ -1755,23 +1755,23 @@ func (p *Parser) parseFunctionReturns(function *ast.CreateFunctionNode) error {
 	// keyword inside them as the end would cut RETURNS TABLE (rows int) short,
 	// and a clause keyword missing from the list was read as part of the type:
 	// RETURNS int COST 100 recorded a return type of "intCOST100".
-	var returns strings.Builder
+	var returns []lexer.Token
 	var groups openGroups
 	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon {
 		groups.see(p.current)
-		if groups.depth == 0 && returns.Len() > 0 && p.current.Type == lexer.TokenIdentifier &&
+		if groups.depth == 0 && len(returns) > 0 && p.current.Type == lexer.TokenIdentifier &&
 			p.functionClauseStart() {
-			function.SetReturns(strings.TrimSpace(returns.String()))
+			function.SetReturns(lexer.SourceText(returns))
 			return nil
 		}
-		returns.WriteString(p.current.Value)
+		returns = append(returns, p.current)
 		p.advance()
 	}
 	if err := groups.unclosed("return type"); err != nil {
 		return err
 	}
 
-	function.SetReturns(strings.TrimSpace(returns.String()))
+	function.SetReturns(lexer.SourceText(returns))
 	return nil
 }
 
@@ -1865,17 +1865,17 @@ func (p *Parser) parseFunctionReturnBody(function *ast.CreateFunctionNode) error
 	}
 	p.skipWhitespace()
 
-	var body strings.Builder
+	var body []lexer.Token
 	for !p.isAtEnd() && p.current.Type != lexer.TokenSemicolon {
 		if err := p.checkTimeout(); err != nil {
 			return err
 		}
 
-		body.WriteString(p.current.Value)
+		body = append(body, p.current)
 		p.advance()
 	}
 
-	function.SetReturnBody(strings.TrimSpace(body.String()))
+	function.SetReturnBody(lexer.SourceText(body))
 	return nil
 }
 
@@ -2034,7 +2034,7 @@ func (p *Parser) readRoutineSettingValue() string {
 		if p.current.Type == lexer.TokenIdentifier && routinebuiltin.EndsSetting(p.current.Value) {
 			break
 		}
-		if p.current.Type != lexer.TokenWhitespace {
+		if p.current.Type != lexer.TokenWhitespace && !p.current.IsLineComment() {
 			parts = append(parts, p.current.Value)
 		}
 		p.advance()
@@ -2437,6 +2437,9 @@ func (p *Parser) readsPostgresTriggerClauses() bool {
 // makes EACH optional.
 func (p *Parser) parseOptionalTriggerForEach() (string, error) {
 	if !p.current.MatchIdentifierValue("FOR") {
+		if p.target.grammar.Routines.StatementTriggerByDefault {
+			return "STATEMENT", nil
+		}
 		return "ROW", nil
 	}
 	p.advance()
@@ -4271,6 +4274,9 @@ func (p *Parser) parseColumnDefinitionAfterName(table *ast.CreateTableNode, colu
 		return nil, err
 	}
 
+	if err := p.refuseGuardedColumnAttributes(table, columnName, typeStart); err != nil {
+		return nil, err
+	}
 	return column, nil
 }
 
@@ -5111,16 +5117,15 @@ func (p *Parser) sequencesOnPath(expression string) (string, error) {
 	if !p.target.grammar.Statements.SearchPath || !p.searchPath || (p.usedDatabase == "" && p.path == nil) {
 		return expression, nil
 	}
-	if p.path == nil {
-		return sequenceArgument.ReplaceAllString(expression, "${1}"+p.usedDatabase+".${2}"), nil
-	}
 	var refusal error
 	qualified := sequenceArgument.ReplaceAllStringFunc(expression, func(call string) string {
 		parts := sequenceArgument.FindStringSubmatch(call)
-		name := strings.TrimSuffix(parts[2], "'")
-		schema, err := p.foundSchema(pathRelation, name)
-		refusal = cmp.Or(refusal, err)
-		return parts[1] + schema + "." + parts[2]
+		schema := p.usedDatabase
+		if p.path != nil {
+			resolved, err := p.foundSchema(pathRelation, strings.TrimSuffix(parts[2], "'"))
+			schema, refusal = resolved, cmp.Or(refusal, err)
+		}
+		return parts[1] + strings.ReplaceAll(schema, "'", "''") + "." + parts[2]
 	})
 	return qualified, refusal
 }
@@ -8272,6 +8277,7 @@ func (p *Parser) parseDropIndex() (*ast.DropIndexNode, error) {
 // statement names one, its owning table. An empty table is the answer for the
 // dialects whose grammar has no place to write one, not a failure to find it.
 func (p *Parser) parseDropIndexTarget() (name, table string, err error) {
+	start := p.current.Start
 	first, err := p.parseQualifiedIdentifier("index name")
 	if err != nil {
 		return "", "", err
@@ -8294,6 +8300,10 @@ func (p *Parser) parseDropIndexTarget() (name, table string, err error) {
 	if !p.current.MatchIdentifierValue("ON") {
 		if err := p.rejectSQLServerTableQualifiedIndex(first); err != nil {
 			return "", "", err
+		}
+		if p.target.grammar.Statements.SearchPath {
+			parts, err := p.foundOnPath(start, sqlident.SplitQualified(first), pathRelation)
+			return strings.Join(parts, "."), "", err
 		}
 		return first, "", nil
 	}
@@ -9751,6 +9761,9 @@ columnList:
 }
 
 func appendTokenValue(builder *strings.Builder, token lexer.Token, lastWasSpace *bool) {
+	if token.IsLineComment() {
+		return
+	}
 	if token.Type == lexer.TokenWhitespace {
 		if builder.Len() > 0 && !*lastWasSpace {
 			builder.WriteString(" ")

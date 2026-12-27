@@ -151,6 +151,9 @@ func (p *parser) collectSQLRawExprRefusals(body *hclsyntax.Body, out *[]sqlRawEx
 		p.collectAttrSQLRawExprRefusals(attr, out)
 	}
 	for _, block := range body.Blocks {
+		if block.Type == dynamicBlockType {
+			continue
+		}
 		p.collectSQLRawExprRefusals(block.Body, out)
 	}
 }

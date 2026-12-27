@@ -98,17 +98,18 @@ func prepareAtlasApplyDrift(
 	if drift.OnError == projectconfig.DriftOnErrorContinue {
 		onDrift = driftgate.Continue
 	}
-	_, revisions := plan.RevisionTable()
+	revisionsSchema, revisions := plan.RevisionTable()
 	check, err := driftgate.New(driftgate.Options{
 		ShadowURL: shadowURL,
 		Selection: atlasschema.LiveSelection{
+			Schemas: config.Schemas,
 			Include: include, IncludeSource: includeSource,
 			Exclude: exclude, ExcludeSources: sources, Diagnostics: cmd.ErrOrStderr(),
 		},
 		Runtime:            runtime,
 		Conn:               conn,
 		History:            plan,
-		MetadataTables:     revisiontable.Configured("atlas", revisions),
+		MetadataTables:     revisiontable.ConfiguredIn("atlas", revisionsSchema, revisions),
 		OnDrift:            onDrift,
 		SkipWithoutHistory: true,
 		Trust:              dbcli.ShadowReplayTrust(cmd.Context()),

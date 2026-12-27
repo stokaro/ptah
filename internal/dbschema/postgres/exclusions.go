@@ -65,6 +65,12 @@ type catalogExclusion struct {
 }
 
 func (r *Reader) readExclusionsForSchema(ctx context.Context, schema string) ([]catalogExclusion, error) {
+	local := ""
+	if r.readsPartitionCopies() {
+		// A partition's copy comes from its parent and cannot be changed
+		// independently. A locally declared exclusion on a partition can.
+		local = " AND c.conparentid = 0 AND c.conislocal"
+	}
 	query := `
 			SELECT
 				n.nspname AS schema_name,
@@ -88,7 +94,7 @@ func (r *Reader) readExclusionsForSchema(ctx context.Context, schema string) ([]
 		JOIN pg_namespace n ON cl.relnamespace = n.oid
 		LEFT JOIN pg_index ix ON ix.indexrelid = c.conindid
 		LEFT JOIN pg_class ic ON ic.oid = c.conindid
-		WHERE c.contype IN ('x')
+		WHERE c.contype IN ('x')` + local + `
 		AND n.nspname = $1
 		AND cl.relname NOT IN (` + revisiontable.NativeSQLNames + `)
 		ORDER BY cl.relname, c.conname`

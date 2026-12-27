@@ -125,22 +125,8 @@ func (f fieldLevelConstraints) has(dbConstraint catalog.Constraint) bool {
 			}
 		}
 	case "CHECK":
-		// PostgreSQL exposes NOT NULL declarations as synthetic CHECK rows in
-		// information_schema with a `<table>_<column>_not_null` naming
-		// convention (and, in PG18, as named NOT NULL constraints in
-		// pg_constraint). Ptah never emits these directly — they are owned by
-		// the column's NOT NULL clause, which the table/column lifecycle
-		// already handles:
-		//   - field exists in target with NOT NULL → covered by the CREATE
-		//     TABLE / ALTER COLUMN SET NOT NULL emitted elsewhere.
-		//   - field exists in target as nullable → an ALTER COLUMN DROP
-		//     NOT NULL handles it.
-		//   - field has been dropped → the column drop cascades.
-		//   - table has been dropped → the table drop cascades.
-		// In every case an explicit ALTER TABLE … DROP CONSTRAINT for the
-		// synthetic name would be redundant at best and illegal at worst (PG
-		// rejects with 42P16 "column X is in a primary key" when the column
-		// is part of a PK). Treat these as field-level always; skip the diff.
+		// Old catalog snapshots can carry empty CHECK rows for a column's
+		// nullability. The column comparison already handles the change.
 		if catalogfield.IsNotNullRow(dbConstraint) {
 			return true
 		}

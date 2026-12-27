@@ -58,6 +58,50 @@ func TestQualifiedViewBody_KeepsABodyWithNoDatabase(t *testing.T) {
 	c.Assert(sqlqualifier.QualifiedViewBody("SELECT id FROM t", "mysql", ""), qt.Equals, "SELECT id FROM t")
 }
 
+func TestQualifiedViewBody_PostgresRelationSyntaxAndCTEScope(t *testing.T) {
+	tests := []struct{ body, want string }{
+		{`SELECT u.id FROM (users u JOIN orders o ON o.user_id = u.id)`,
+			`SELECT u.id FROM ("app".users u JOIN "app".orders o ON o.user_id = u.id)`},
+		{`TABLE users`, `TABLE "app".users`},
+		{`SELECT id FROM ONLY users`, `SELECT id FROM ONLY "app".users`},
+		{`SELECT id FROM ONLY (users)`, `SELECT id FROM ONLY ("app".users)`},
+		{`SELECT id FROM users WHERE a IS DISTINCT FROM b`, `SELECT id FROM "app".users WHERE a IS DISTINCT FROM b`},
+		{`SELECT id FROM users WHERE a IS NOT DISTINCT FROM NULL`, `SELECT id FROM "app".users WHERE a IS NOT DISTINCT FROM NULL`},
+		{`SELECT u.id, g FROM users u CROSS JOIN LATERAL generate_series(1, u.a) AS g`,
+			`SELECT u.id, g FROM "app".users u CROSS JOIN LATERAL generate_series(1, u.a) AS g`},
+		{`SELECT x.a FROM ROWS FROM (generate_series(1,3)) AS x(a)`, `SELECT x.a FROM ROWS FROM (generate_series(1,3)) AS x(a)`},
+		{`WITH x AS MATERIALIZED (SELECT id FROM users) SELECT id FROM x`,
+			`WITH x AS MATERIALIZED (SELECT id FROM "app".users) SELECT id FROM x`},
+		{`WITH x AS NOT MATERIALIZED (TABLE users) TABLE x`, `WITH x AS NOT MATERIALIZED (TABLE "app".users) TABLE x`},
+		{`WITH users AS (SELECT * FROM users WHERE active) SELECT id FROM users`,
+			`WITH users AS (SELECT * FROM "app".users WHERE active) SELECT id FROM users`},
+		{`WITH "users" AS (SELECT id FROM USERS) SELECT id FROM users`,
+			`WITH "users" AS (SELECT id FROM "app".USERS) SELECT id FROM users`},
+		{`WITH "Users" AS (SELECT id FROM users) SELECT id FROM USERS`,
+			`WITH "Users" AS (SELECT id FROM "app".users) SELECT id FROM "app".USERS`},
+		{`WITH RECURSIVE seq AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq) SELECT * FROM seq`,
+			`WITH RECURSIVE seq AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq) SELECT * FROM seq`},
+		{`SELECT * FROM users WHERE id IN (WITH users AS (SELECT id FROM orders) SELECT id FROM users)`,
+			`SELECT * FROM "app".users WHERE id IN (WITH users AS (SELECT id FROM "app".orders) SELECT id FROM users)`},
+	}
+	for _, test := range tests {
+		t.Run(test.body, func(t *testing.T) {
+			c := qt.New(t)
+			c.Check(sqlqualifier.QualifiedViewBody(test.body, "postgres", "app"), qt.Equals, test.want)
+			_, unread := sqlqualifier.UnreadViewSource(test.body, "postgres")
+			c.Check(unread, qt.IsFalse)
+		})
+	}
+}
+
+func TestUnreadViewSourceReportsUnrecognizedOperandPosition(t *testing.T) {
+	c := qt.New(t)
+	const body = `SELECT * FROM $source$unknown$source$`
+	offset, unread := sqlqualifier.UnreadViewSource(body, "postgres")
+	c.Assert(unread, qt.IsTrue)
+	c.Check(body[offset:], qt.Equals, "$source$unknown$source$")
+}
+
 // TestQualifiedSequences_HappyPath pins the sequences a MariaDB default reads
 // by a bare name, which a session with no database selected refuses with
 // Error 1046, and the names that stay as written.

@@ -2346,11 +2346,11 @@ properties, one per storage parameter. Its definition also claims the derived
 `ttl` marker, so declaring it is refused with the server's reason, and every key
 that begins with `ttl` in any case, so a misspelled or upper-case parameter is
 refused by name.
-`crdbsource.Coverage` is the knowledge a source format with platform properties
-holds. Go annotations enroll it through `crdbsource.Annotations` and YAML
-through `crdbsource.YAML` when the parse selects the owner, so a table without
-the properties requests no TTL. HCL, SQL, hand-built schemas and a parse
-without the owner do not, and leave a live policy unmanaged.
+`crdbsource.Coverage` describes a source format that can declare a TTL. Go
+annotations, YAML and CockroachDB SQL enroll it through their `crdbsource`
+extensions. A table without a policy in one of these sources requests no TTL.
+HCL, hand-built schemas and a parse without the owner leave a live policy
+unmanaged.
 
 `crdbcompare.Service` compares the facet on tables both sides hold and reads
 `ttl_expire_after` and `ttl_row_stats_poll_interval` through the value each
@@ -6288,10 +6288,15 @@ language the list leaves out. MySQL states `javascript`.
 
 `Grammar.Routines.Trigger` states how CREATE TRIGGER is written.
 `descriptor.TriggerTransactSQL` is the T-SQL order, with the table before the
-timing; empty is the order the other engines share. `TriggerConditions`,
-`TriggerStatementBody` and `TriggerNameSchema` refine the shared order, so a
+timing. Empty is the order the other engines share. `TriggerConditions`,
+`StatementTriggerByDefault`, `TriggerStatementBody` and `TriggerNameSchema`
+refine the shared order, so a
 registry refuses each beside a trigger grammar. SQL Server states
 `transact-sql`.
+
+`Grammar.Routines.StatementTriggerByDefault` makes a trigger without a `FOR`
+clause run once per statement in the SQL reader's model. PostgreSQL and
+YugabyteDB state it.
 
 `Grammar.Routines.TriggerNameSchema` reports that a trigger's name may carry a
 schema, which is also its table's schema. The parser reads a table named

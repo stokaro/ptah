@@ -17,11 +17,7 @@ func (b *builder) featureValues() ([]schemaext.Value, error) {
 	selected.Triggers = nil
 	for _, table := range selected.Tables {
 		selected.Fields = append(selected.Fields, b.fieldsOf(table)...)
-		for _, index := range b.db.Indexes {
-			if index.StructName == table.StructName {
-				selected.Indexes = append(selected.Indexes, index)
-			}
-		}
+		selected.Indexes = append(selected.Indexes, b.indexes[table.QualifiedName()]...)
 		for _, constraint := range b.db.Constraints {
 			if ownedBy(constraint, table) {
 				selected.Constraints = append(selected.Constraints, constraint)

@@ -64,13 +64,13 @@ func TestCompareOptionsIgnoringExtensions_HappyPath(t *testing.T) {
 		c.Assert(got.IgnoredExtensions, qt.DeepEquals, []string{"plpgsql", "postgis"})
 	})
 
-	t.Run("an explicit flag wins over the project config", func(t *testing.T) {
+	t.Run("an explicit flag preserves project protections", func(t *testing.T) {
 		c := qt.New(t)
 		cmd, target := ignoreExtensionCommand(c, "--ignore-extension", "pg_trgm")
 
 		got := dbcli.CompareOptionsIgnoringExtensions(cmd, target, configIgnoring("postgis"), nil)
 
-		c.Assert(got.IgnoredExtensions, qt.DeepEquals, []string{"plpgsql", "pg_trgm"})
+		c.Assert(got.IgnoredExtensions, qt.DeepEquals, []string{"plpgsql", "postgis", "pg_trgm"})
 	})
 
 	t.Run("neither source leaves the defaults alone", func(t *testing.T) {
@@ -142,7 +142,7 @@ func TestEffectiveIgnoredExtensions_HappyPath(t *testing.T) {
 		got, err := dbcli.EffectiveIgnoredExtensions(cmd, configIgnoring("pg_trgm"))
 
 		c.Assert(err, qt.IsNil)
-		c.Assert(got, qt.DeepEquals, []string{"plpgsql", "hstore"})
+		c.Assert(got, qt.DeepEquals, []string{"plpgsql", "pg_trgm", "hstore"})
 	})
 
 	t.Run("a command with the flag not given", func(t *testing.T) {

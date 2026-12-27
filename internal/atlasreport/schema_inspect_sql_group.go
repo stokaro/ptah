@@ -9,15 +9,7 @@ import (
 )
 
 func sqlStatementSchema(statement string, opts schemaInspectSplitOptions) string {
-	scanner := lexer.NewLexerWithOptions(statement, dialectlexer.Options(opts.Dialect))
-	var tokens []lexer.Token
-	var words []string
-	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
-		if token.Type != lexer.TokenComment && token.Type != lexer.TokenWhitespace {
-			tokens = append(tokens, token)
-			words = append(words, token.Value)
-		}
-	}
+	tokens, words := splitSQLTokens(statement, opts.Dialect)
 	if len(tokens) < 2 {
 		return opts.DefaultSchema
 	}
@@ -41,6 +33,17 @@ func sqlStatementSchema(statement string, opts schemaInspectSplitOptions) string
 		}
 	}
 	return opts.DefaultSchema
+}
+
+func splitSQLTokens(statement, dialect string) (tokens []lexer.Token, words []string) {
+	scanner := lexer.NewLexerWithOptions(statement, dialectlexer.Options(dialect))
+	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
+		if token.Type != lexer.TokenComment && token.Type != lexer.TokenWhitespace {
+			tokens = append(tokens, token)
+			words = append(words, token.Value)
+		}
+	}
+	return tokens, words
 }
 
 // sqlStatementName is the first token of the owning relation or object in a

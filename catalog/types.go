@@ -357,15 +357,13 @@ type Database struct {
 	// is then not about that view.
 	UnreadViews []UnreadView `json:"-"`
 
-	// UnmodeledObjects lists the objects this read found of a kind Ptah does not
-	// model, and the kinds it could not list, for a report to name. Nothing
-	// compares them, so a difference never comes from one and no plan touches
-	// one.
+	// UnmodeledObjects lists objects and settings the reader cannot describe
+	// fully, and the kinds it could not list, for a report to name. A plan uses
+	// these records to prevent creating a declaration at an occupied name or
+	// recreating an object from an incomplete definition.
 	//
-	// It is a fact about the read, not part of the description, so it is never
-	// serialized: no document can declare such an object, and a document that
-	// recorded one would limit nothing. A filter keeps the list, since narrowing
-	// the description cannot make the database lose the object.
+	// These are facts about the read and are never serialized. A filter keeps
+	// the list since narrowing the description cannot remove a database object.
 	UnmodeledObjects []UnmodeledObject `json:"-"`
 
 	// RemovalBlockers lists the objects this read found outside the model that
@@ -777,13 +775,14 @@ type Table struct {
 	Collate string           `json:"collate,omitempty"` // MySQL/MariaDB default collation
 	// RowFormat is the MySQL-family TABLES.ROW_FORMAT, which decides whether
 	// MySQL retains an index KEY_BLOCK_SIZE hint.
-	RowFormat       string   `json:"row_format,omitempty"`
-	Columns         []Column `json:"columns"`
-	EstimatedRows   int64    `json:"estimated_rows,omitempty"`    // Best-effort planner estimate from database statistics
-	RowStatsUnknown bool     `json:"row_stats_unknown,omitempty"` // The database reports no usable row statistics; EstimatedRows is not a row count
-	Partitioned     bool     `json:"partitioned,omitempty"`       // PostgreSQL declaratively partitioned parent (pg_class.relkind = 'p')
-	Parents         []string `json:"parents,omitempty"`           // Tables this one is a partition of or inherits from; see the type's comment
-	RLSEnabled      bool     `json:"rls_enabled"`                 // Whether RLS is enabled on this table (PostgreSQL)
+	RowFormat         string   `json:"row_format,omitempty"`
+	RowFormatExplicit bool     `json:"row_format_explicit,omitempty"`
+	Columns           []Column `json:"columns"`
+	EstimatedRows     int64    `json:"estimated_rows,omitempty"`    // Best-effort planner estimate from database statistics
+	RowStatsUnknown   bool     `json:"row_stats_unknown,omitempty"` // The database reports no usable row statistics; EstimatedRows is not a row count
+	Partitioned       bool     `json:"partitioned,omitempty"`       // PostgreSQL declaratively partitioned parent (pg_class.relkind = 'p')
+	Parents           []string `json:"parents,omitempty"`           // Tables this one is a partition of or inherits from; see the type's comment
+	RLSEnabled        bool     `json:"rls_enabled"`                 // Whether RLS is enabled on this table (PostgreSQL)
 	// RLSForced reports pg_class.relforcerowsecurity: the table's policies
 	// apply to its owner as well. It is independent of RLSEnabled, which
 	// leaves the owner exempt (stokaro/ptah#3121).

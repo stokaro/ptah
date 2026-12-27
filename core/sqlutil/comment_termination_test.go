@@ -44,11 +44,6 @@ func TestVerifyCommentsTerminated_HappyPath(t *testing.T) {
 			sql:     "/* load logs/*.csv */\nCREATE TABLE a (id int);",
 		},
 		{
-			name:    "open comment where comments do not nest",
-			dialect: platform.SQLite,
-			sql:     "CREATE TABLE a (id int);\n/* note",
-		},
-		{
 			name:    "empty script",
 			dialect: platform.ClickHouse,
 			sql:     "",
@@ -63,9 +58,8 @@ func TestVerifyCommentsTerminated_HappyPath(t *testing.T) {
 	}
 }
 
-// A script that ends inside a block comment, in a dialect whose block comments
-// nest, is refused with the line and column where the open comment begins:
-// split anyway, every statement after that point is comment text.
+// A script that ends inside a block comment is refused at the comment's
+// opening, where the statements after it would become comment text.
 func TestVerifyCommentsTerminated_FailurePath(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -105,6 +99,14 @@ func TestVerifyCommentsTerminated_FailurePath(t *testing.T) {
 			sql:     "SELECT 'é'; /* a/* */",
 			wantErr: `the script ends inside a block comment that begins at line 1, column 13: .*`,
 		},
+		{name: "sqlite open comment", dialect: platform.SQLite, sql: "SELECT 1;\n/* note\nSELECT 2;",
+			wantErr: `the script ends inside a block comment that begins at line 2, column 1: .*`},
+		{name: "mysql open comment", dialect: platform.MySQL, sql: "SELECT 1;\n/* note\nSELECT 2;",
+			wantErr: `the script ends inside a block comment that begins at line 2, column 1: .*`},
+		{name: "mariadb open comment", dialect: platform.MariaDB, sql: "SELECT 1;\n/* note\nSELECT 2;",
+			wantErr: `the script ends inside a block comment that begins at line 2, column 1: .*`},
+		{name: "oracle open comment", dialect: platform.Oracle, sql: "SELECT 1 FROM dual;\n/* note\nSELECT 2 FROM dual;",
+			wantErr: `the script ends inside a block comment that begins at line 2, column 1: .*`},
 	}
 
 	for _, test := range tests {

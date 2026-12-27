@@ -48,6 +48,34 @@ func TestBuild_OnlineModeRefusesALearnedDialectItCannotProve(t *testing.T) {
 	c.Assert(err, qt.ErrorMatches, `online: online mode covers .*; it is refused on "sqlite" .*`)
 }
 
+func TestBuild_OnlineModeRefusesSelectedUnsupportedDialects(t *testing.T) {
+	tests := []struct {
+		name string
+		opts migrationlintreport.Options
+		cfg  projectconfig.Config
+	}{
+		{name: "flag", opts: migrationlintreport.Options{
+			Dialect: "sqlite", Changed: migrationlintreport.ChangedOptions{Dialect: true, Dir: true},
+		}},
+		{name: "project", opts: migrationlintreport.Options{
+			Changed: migrationlintreport.ChangedOptions{Dir: true},
+		}, cfg: projectconfig.Config{Lint: projectconfig.LintConfig{Dialect: "sqlite"}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			opts := test.opts
+			opts.Runtime = selectedRuntime(c)
+			opts.Dir = writeOnlineRequireDir(c)
+			opts.FailOn = migrationlintreport.FailOnError
+
+			_, err := migrationlintreport.Build(c.Context(), opts, test.cfg)
+
+			c.Assert(err, qt.ErrorMatches, `online: online mode covers .*; it is refused on "sqlite" .*`)
+		})
+	}
+}
+
 // The control: the same policy against an engine the mode covers runs, so the
 // refusal above is about the engine rather than about the mode being selected
 // at all.

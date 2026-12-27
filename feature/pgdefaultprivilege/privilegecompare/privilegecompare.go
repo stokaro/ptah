@@ -76,7 +76,7 @@ func (Service) CompareObjects(ctx context.Context, request schemaext.ObjectCompa
 // changed the identity without knowing whether the database holds it.
 func comparePair(p pair, roles []string, request schemaext.ObjectComparisonRequest, result *schemaext.ObjectComparisonResult, count *schemaext.ObjectCount) bool {
 	desiredKnowledge := pairKnowledge(request.Desired.Coverage, p, request)
-	if unknown(desiredKnowledge) {
+	if !canComparePrivilegeDeclaration(request.Desired.Coverage, p.desired, desiredKnowledge) {
 		if p.desired != nil {
 			result.Undecided = append(result.Undecided, schemaext.UndecidedChange{Kind: pgdefaultprivilege.DefaultPrivilegeKind, Subject: p.ref,
 				Reason: "desired default privileges are not established: " + desiredKnowledge.Reason})
@@ -108,7 +108,7 @@ func comparePair(p pair, roles []string, request schemaext.ObjectComparisonReque
 			observed = append(observed, observedRow{entry: privilegeEntry(p.identity, pgdefaultprivilege.Grant{Privilege: revoked}), Revoked: true})
 		}
 	}
-	difference := calculate(desired, observed, roles, request.Identifiers)
+	difference := calculate(desired, observed, roles, request.Identifiers, desiredKnowledge)
 	before := p.observed.Copy()
 	if before == nil {
 		before = &pgdefaultprivilege.Observed{}
@@ -128,6 +128,14 @@ func comparePair(p pair, roles []string, request schemaext.ObjectComparisonReque
 		count.Matched++
 	}
 	return true
+}
+
+// An explicit grant or revoke remains known when a companion source or
+// not-described header leaves the surrounding ACL incomplete.
+func canComparePrivilegeDeclaration(coverage schemaext.Coverage, desired *pgdefaultprivilege.Desired, knowledge schemaext.Knowledge) bool {
+	return !unknown(knowledge) || (knowledge.State == schemaext.Uninspected && desired != nil &&
+		len(desired.Privileges)+len(desired.Revoked) != 0 &&
+		!coverage.SelectKinds([]schemaext.Kind{pgdefaultprivilege.DefaultPrivilegeKind}).IsZero())
 }
 
 func privilegeEntry(identity pgdefaultprivilege.Identity, grant pgdefaultprivilege.Grant) entry {

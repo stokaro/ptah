@@ -167,14 +167,14 @@ func TestProjectInspect_NamesWhatItReadAndIgnored(t *testing.T) {
 	path := projectFile(c, `
 env "local" {
   url        = "postgres://localhost:5432/app?sslmode=disable"
-  frobnicate = "this does nothing"
+  project = "this does nothing"
 }
 `)
 
 	stdout, _, err := runInspect(c, "inspect", "--atlas-config", path, "--env", "local")
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(stdout, qt.Contains, `attribute "frobnicate"`)
+	c.Assert(stdout, qt.Contains, `attribute "project"`)
 	c.Assert(stdout, qt.Contains, "atlas.hcl:4")
 	c.Assert(stdout, qt.Contains, "Read and ignored (1)")
 }
@@ -204,7 +204,7 @@ func TestProjectInspect_JSONCarriesTheSameAnswer(t *testing.T) {
 	path := projectFile(c, `
 env "local" {
   url        = "postgres://localhost:5432/app?sslmode=disable"
-  frobnicate = "nothing"
+  project = "nothing"
 }
 `)
 
@@ -216,7 +216,7 @@ env "local" {
 	c.Assert(report.Env, qt.Equals, "local")
 	c.Assert(report.UnselectedEnvs, qt.IsNil)
 	c.Assert(report.Ignored, qt.HasLen, 1)
-	c.Assert(report.Ignored[0].Name, qt.Equals, "frobnicate")
+	c.Assert(report.Ignored[0].Name, qt.Equals, "project")
 	c.Assert(report.Ignored[0].Line, qt.Equals, 4)
 
 	carried := make(map[string]string, len(report.Carried))
@@ -239,10 +239,12 @@ func TestProjectInspect_TheIgnoredListIsInAscendingPosition(t *testing.T) {
 	path := projectFile(c, `
 env "local" {
   url   = "postgres://localhost:5432/app?sslmode=disable"
-  zulu  = "nothing"
-  alpha = "nothing"
-  mike  = "nothing"
-  bravo = "nothing"
+  migration {
+    zulu  = "nothing"
+    alpha = "nothing"
+    mike  = "nothing"
+    bravo = "nothing"
+  }
 }
 `)
 

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"ptah.run/config/projectconfig"
 )
@@ -259,6 +260,13 @@ func TestParseAtlas_DialectDiffPolicyBlocks_HappyPath(t *testing.T) {
 			wantCreate: true,
 		},
 		{
+			name:       "the add alias enables concurrency when create is false",
+			blocks:     "diff \"postgres\" {\n  concurrent_index {\n    add = true\n    create = false\n  }\n}\n",
+			dialect:    "postgres",
+			wantBlocks: []string{"concurrent_index"},
+			wantCreate: true,
+		},
+		{
 			name:           "both, in an env, under the dialect's alias",
 			env:            "  diff \"ch\" {\n    skip {\n      drop_column = true\n    }\n    concurrent_index {\n    }\n  }\n",
 			dialect:        "clickhouse",
@@ -385,7 +393,7 @@ func TestParseAtlas_DialectDiffPolicyLevels(t *testing.T) {
 			cfg, err := dialectDiffProject(c, test.blocks, test.env, projectconfig.AtlasLoadOptions{})
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(cfg.Diff.Dialects, qt.DeepEquals, map[string]projectconfig.DialectDiffConfig{"postgres": test.want})
+			c.Assert(cfg.Diff.Dialects, qt.CmpEquals(cmpopts.EquateComparable(projectconfig.DiffSkipConfig{})), map[string]projectconfig.DialectDiffConfig{"postgres": test.want})
 		})
 	}
 }

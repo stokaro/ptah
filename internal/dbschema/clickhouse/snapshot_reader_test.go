@@ -8,16 +8,22 @@ import (
 	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/engine/builtin"
 	"ptah.run/internal/chviewstorage"
 	"ptah.run/internal/dbschema/clickhouse"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/readscope"
+	"ptah.run/migration/generator"
+	"ptah.run/migration/schemadiff"
 )
 
 // accessCatalogRefused answers the reader's queries for a MergeTree table,
@@ -367,4 +373,68 @@ func TestSnapshotReadKeepsTheTablesAViewOwns_HappyPath(t *testing.T) {
 			c.Assert(schema.MatViews, qt.HasLen, 1)
 		})
 	}
+}
+
+func TestOrdinaryClickHouseReadRecordsUnsupportedLiveTables(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.OpenOneConnection(t, unmodeledObjectsQuery)
+	reader := clickhouse.NewClickHouseReader(db.SQL, "analytics")
+
+	schema, err := reader.ReadSchemaContext(t.Context())
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(schema.UnreadTables, qt.HasLen, 1)
+	c.Assert(schema.UnreadTables[0].Identity.Name.Source, qt.Equals, "k")
+	c.Assert(schema.UnreadTables[0].Reason, qt.Contains, "Kafka")
+	runtime, err := builtin.New()
+	c.Assert(err, qt.IsNil)
+	desired := &schemamodel.Database{Tables: []schemamodel.Table{{Name: "k", StructName: "Queue"}}}
+	semantics := identifier.ForDialect("clickhouse")
+	semantics.DefaultSchema = "analytics"
+	_, err = schemadiff.CompareWithDatabaseInfo(t.Context(), desired, schema,
+		catalog.ServerInfo{Schema: "analytics", Dialect: "clickhouse", Capabilities: capability.ForDialect("clickhouse"), IdentifierSemantics: semantics}, nil, runtime)
+	c.Assert(err, qt.ErrorMatches, ".*table.*k.*Kafka.*")
+}
+
+// A real read can keep the view for comparison but cannot reproduce a query
+// containing a catalog-redacted literal in a snapshot or rollback.
+func TestRedactedViewDefinitionBlocksSnapshotAndRollback(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.OpenOneConnection(t, redactedViewQuery)
+	reader := clickhouse.NewClickHouseReader(db.SQL, "analytics")
+	current, err := reader.ReadSchemaContext(t.Context())
+	c.Assert(err, qt.IsNil)
+	c.Assert(current.Views, qt.HasLen, 1)
+	c.Assert(current.UnmodeledObjects, qt.HasLen, 1)
+	c.Assert(current.UnmodeledObjects[0].DefinitionIncomplete, qt.IsTrue)
+
+	runtime, err := builtin.New()
+	c.Assert(err, qt.IsNil)
+	desired := &schemamodel.Database{}
+	diff, err := schemadiff.CompareWithDialect(t.Context(), desired, current, "clickhouse", runtime)
+	c.Assert(err, qt.IsNil)
+	c.Assert(diff.ViewsRemoved, qt.HasLen, 1)
+	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), generator.BidirectionalSchemaPlanOptions{
+		Runtime: runtime, Dialect: "clickhouse", Diff: diff, DesiredSchema: desired, CurrentSchema: current,
+	})
+	c.Assert(plan, qt.IsNil)
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, ".*cannot plan the rollback of .*redacted_view.*redacted a literal.*")
+
+	_, err = reader.ReadSchemaContext(readscope.Snapshot(t.Context()))
+	c.Assert(err, qt.ErrorMatches, ".*query of view redacted_view.*redacted a literal.*")
+}
+
+func redactedViewQuery(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+	const body = "SELECT '[HIDDEN]' AS c"
+	switch {
+	case strings.Contains(query, "AND engine = 'View'"):
+		return dbtest.QueryResult{Columns: []string{"name", "as_select", "comment", "create_table_query"},
+			Rows: [][]driver.Value{{"redacted_view", body, "", "CREATE VIEW analytics.redacted_view (`c` String) AS " + body}}}, nil
+	case strings.Contains(query, "show_table_uuid_in_table_create_query_if_not_nil"):
+		return dbtest.QueryResult{Columns: []string{"name", "uuid", "engine", "statement"}}, nil
+	case strings.Contains(query, "AND engine = 'MaterializedView'"):
+		return dbtest.QueryResult{Columns: []string{"name", "as_select", "comment", "create_table_query"}}, nil
+	}
+	return clickHouseViewReaderQuery(query, args)
 }

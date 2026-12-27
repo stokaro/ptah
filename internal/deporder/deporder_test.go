@@ -39,6 +39,14 @@ func TestStableTopologicalSort_CycleFallsBackToCallerOrder(t *testing.T) {
 	c.Assert(ordered, qt.DeepEquals, []string{"c", "a", "b"})
 }
 
+func TestStableTopologicalSort_CyclePrecedesItsDependents(t *testing.T) {
+	c := qt.New(t)
+	ordered := deporder.StableTopologicalSort([]string{"audit", "item", "order"}, map[string][]string{
+		"audit": {"order"}, "item": {"order"}, "order": {"item"},
+	})
+	c.Assert(ordered, qt.DeepEquals, []string{"item", "order", "audit"})
+}
+
 func TestStableReverseDependencySort_OrdersDependentsBeforeParents(t *testing.T) {
 	c := qt.New(t)
 

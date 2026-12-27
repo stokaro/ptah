@@ -232,7 +232,7 @@ func reverseFeatureTableState(
 	}
 	current.Indexes = indexes
 	columnConstraints := addedColumnConstraints(table, dialect)
-	constraints, err := projectConstraints(forward, table.Current, columnConstraints, semantics)
+	constraints, err := projectConstraints(forward, table.Current, columnConstraints, semantics, dialect)
 	if err != nil {
 		return schemacapture.TableObservation{}, err
 	}

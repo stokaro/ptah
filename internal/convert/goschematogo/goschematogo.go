@@ -11,7 +11,6 @@ import (
 	"go/token"
 	"io"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -107,6 +106,9 @@ func Render(requestContext context.Context, db *schemamodel.Database, opts Optio
 	if keys := schemaprep.DeferrableKeys(db); len(keys) > 0 {
 		return nil, fmt.Errorf("%s defers its check, which a Go annotation cannot represent", keys[0])
 	}
+	if err := refuseDeferrableForeignKeys(db); err != nil {
+		return nil, err
+	}
 	// Nor for a constraint the server does not check, or a foreign key's
 	// MATCH type (stokaro/ptah#3853).
 	if clauses := schemaprep.EnforcementAndMatch(db); len(clauses) > 0 {
@@ -124,7 +126,11 @@ func Render(requestContext context.Context, db *schemamodel.Database, opts Optio
 			ptaherr.ErrUnsupportedFeature, strings.Join(denied.Privileges, ", "), denied.TargetKey(), denied.Role)
 	}
 
-	ctx := newRenderContext(coveringKeysDeclared(db), opts)
+	declared, err := indexesDeclared(db)
+	if err != nil {
+		return nil, err
+	}
+	ctx := newRenderContext(explicitPrimaryKeysDeclared(declared), opts)
 	if err := ctx.captureFeatureObjects(requestContext); err != nil {
 		return nil, err
 	}
@@ -147,14 +153,12 @@ func Render(requestContext context.Context, db *schemamodel.Database, opts Optio
 	return files, nil
 }
 
-// coveringKeysDeclared returns db with each primary key that has an INCLUDE
-// list as a constraint of its table. The table annotation has no attribute for
-// the list and a field's primary flag has none either, so a key written with
-// them loses the list, and applying the source drops it from the database.
-func coveringKeysDeclared(db *schemamodel.Database) *schemamodel.Database {
+// explicitPrimaryKeysDeclared describes keys with a name or an INCLUDE list
+// as table constraints. The compact table directive has neither attribute.
+func explicitPrimaryKeysDeclared(db *schemamodel.Database) *schemamodel.Database {
 	covering := make(map[string]schemamodel.Table)
 	for _, table := range db.Tables {
-		if len(table.PrimaryKeyInclude) > 0 && len(table.PrimaryKey) > 0 {
+		if (table.PrimaryKeyName != "" || len(table.PrimaryKeyInclude) > 0) && len(table.PrimaryKey) > 0 {
 			covering[table.StructName] = table
 		}
 	}
@@ -171,8 +175,10 @@ func coveringKeysDeclared(db *schemamodel.Database) *schemamodel.Database {
 		declared.Constraints = append(declared.Constraints, schemamodel.Constraint{
 			StructName: table.StructName, Name: table.PrimaryKeyName, Type: "PRIMARY KEY", Table: table.QualifiedName(),
 			Columns: slices.Clone(table.PrimaryKey), IncludeColumns: slices.Clone(table.PrimaryKeyInclude),
+			Comment: table.PrimaryKeyComment, WithoutOverlaps: table.PrimaryKeyWithoutOverlaps,
 		})
-		table.PrimaryKey, table.PrimaryKeyInclude, table.PrimaryKeyName = nil, nil, ""
+		table.PrimaryKey, table.PrimaryKeyInclude, table.PrimaryKeyName, table.PrimaryKeyComment = nil, nil, "", ""
+		table.PrimaryKeyWithoutOverlaps = false
 		declared.Tables[position] = table
 	}
 	for position, field := range declared.Fields {
@@ -204,29 +210,6 @@ func validateIndexIncludeColumns(indexes []schemamodel.Index) error {
 					column,
 				)
 			}
-		}
-	}
-	return nil
-}
-
-// WriteDir writes generated files to outDir.
-func WriteDir(outDir string, files []File) error {
-	if strings.TrimSpace(outDir) == "" {
-		return fmt.Errorf("output directory is required")
-	}
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return fmt.Errorf("create output directory: %w", err)
-	}
-	for _, file := range files {
-		if strings.TrimSpace(file.Name) == "" {
-			return fmt.Errorf("generated file has empty name")
-		}
-		if !isSafeFileName(file.Name) {
-			return fmt.Errorf("unsafe generated file name %q", file.Name)
-		}
-		path := filepath.Join(outDir, file.Name)
-		if err := os.WriteFile(path, file.Data, 0o600); err != nil {
-			return fmt.Errorf("write %s: %w", path, err)
 		}
 	}
 	return nil
@@ -929,6 +912,7 @@ func (ctx *renderContext) fieldAttrs(field schemamodel.Field) []attr {
 	return []attr{
 		{name: "name", value: field.Name, set: true},
 		{name: "type", value: ctx.typeName(field), set: true},
+		{name: "collate", value: field.Collate, set: field.Collate != ""},
 		{name: "not_null", value: strconv.FormatBool(!field.Nullable), set: !field.Nullable},
 		{name: "primary", value: strconv.FormatBool(field.Primary), set: field.Primary},
 		{name: "auto_increment", value: strconv.FormatBool(field.AutoInc), set: field.AutoInc},

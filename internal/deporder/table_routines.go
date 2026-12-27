@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 )
 
@@ -82,6 +83,30 @@ func TablesWithRoutinesForCreate(
 	dialect string,
 	resolves BodyResolution,
 ) []TableStep {
+	return tablesWithRoutinesForCreate(tables, routines, dependencies, dialect, resolves, offlineScope(dialect))
+}
+
+// TablesWithRoutinesForCreateIn uses the connected session's namespace to
+// resolve an unqualified table or routine declaration.
+func TablesWithRoutinesForCreateIn(
+	tables []TableCreation,
+	routines []schemamodel.Function,
+	dependencies map[string][]string,
+	dialect string,
+	resolves BodyResolution,
+	semantics identifier.Semantics,
+) []TableStep {
+	return tablesWithRoutinesForCreate(tables, routines, dependencies, dialect, resolves, sessionScope(semantics))
+}
+
+func tablesWithRoutinesForCreate(
+	tables []TableCreation,
+	routines []schemamodel.Function,
+	dependencies map[string][]string,
+	dialect string,
+	resolves BodyResolution,
+	scope orderScope,
+) []TableStep {
 	byName := make(map[string][]schemamodel.Function, len(routines))
 	var routineNames []string
 	for _, routine := range routines {
@@ -91,12 +116,12 @@ func TablesWithRoutinesForCreate(
 		byName[routine.Name] = append(byName[routine.Name], routine)
 	}
 
-	called := calledRoutines(tables, routineNames, dependencies, dialect)
+	called := calledRoutines(tables, routineNames, dependencies, dialect, scope)
 	if len(called) == 0 {
 		return tablesOnly(tables)
 	}
 
-	nodes, edges := tableRoutineGraph(tables, routineNames, byName, called, dependencies, dialect, resolves)
+	nodes, edges := tableRoutineGraph(tables, routineNames, byName, called, dependencies, dialect, resolves, scope)
 
 	steps := make([]TableStep, 0, len(nodes))
 	for _, id := range StableTopologicalSort(nodes, edges) {
@@ -125,6 +150,7 @@ func tableRoutineGraph(
 	dependencies map[string][]string,
 	dialect string,
 	resolves BodyResolution,
+	scope orderScope,
 ) (nodes []string, edges map[string][]string) {
 	edges = make(map[string][]string)
 	for i := range tables {
@@ -135,7 +161,7 @@ func tableRoutineGraph(
 			continue
 		}
 		nodes = append(nodes, routineNodeID(name))
-		edges[routineNodeID(name)] = append(edges[routineNodeID(name)], namedTables(tables, byName[name], dialect, resolves)...)
+		edges[routineNodeID(name)] = append(edges[routineNodeID(name)], namedTables(tables, byName[name], dialect, resolves, scope)...)
 		for _, callee := range dependencies[name] {
 			if called[callee] {
 				edges[routineNodeID(name)] = append(edges[routineNodeID(name)], routineNodeID(callee))
@@ -144,7 +170,7 @@ func tableRoutineGraph(
 	}
 	for i, table := range tables {
 		for _, name := range routineNames {
-			if called[name] && namesObject(table.Expressions, name, dialect, offlineScope(dialect)) {
+			if called[name] && namesObject(table.Expressions, name, dialect, scope) {
 				edges[tableNodeID(i)] = append(edges[tableNodeID(i)], routineNodeID(name))
 			}
 		}
@@ -153,14 +179,14 @@ func tableRoutineGraph(
 }
 
 // namedTables are the nodes of the new tables any overload of a routine names.
-func namedTables(tables []TableCreation, overloads []schemamodel.Function, dialect string, resolves BodyResolution) []string {
+func namedTables(tables []TableCreation, overloads []schemamodel.Function, dialect string, resolves BodyResolution, scope orderScope) []string {
 	var named []string
 	for i, table := range tables {
 		if table.Existing {
 			continue
 		}
 		for _, routine := range overloads {
-			if namesObject(RoutineOrderingBody(routine, resolves), table.Name, dialect, offlineScope(dialect)) {
+			if namesObject(RoutineOrderingBody(routine, resolves), table.Name, dialect, scope) {
 				named = append(named, tableNodeID(i))
 				break
 			}
@@ -180,6 +206,7 @@ func calledRoutines(
 	routineNames []string,
 	dependencies map[string][]string,
 	dialect string,
+	scope orderScope,
 ) map[string]bool {
 	known := make(map[string]bool, len(routineNames))
 	for _, name := range routineNames {
@@ -189,7 +216,7 @@ func calledRoutines(
 	var pending []string
 	for _, table := range tables {
 		for _, name := range routineNames {
-			if !called[name] && namesObject(table.Expressions, name, dialect, offlineScope(dialect)) {
+			if !called[name] && namesObject(table.Expressions, name, dialect, scope) {
 				called[name] = true
 				pending = append(pending, name)
 			}

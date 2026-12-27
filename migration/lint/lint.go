@@ -312,12 +312,7 @@ type Options struct {
 	// visibility when the target is unknown — except the YD rules, which
 	// read YQL and say nothing about text the hybrid lexer read.
 	//
-	// The value must be a canonical dialect name. [AnalyzeFS] and [LintFS]
-	// take it as given rather than alias-folding it, so a spelling such as
-	// "postgresql" is not recognized as "postgres" and the PG rules it was
-	// meant to enable do not run. [LoadConfig] and [LoadConfigFS] canonicalize
-	// the dialect a configuration names and reject unsupported ones; resolve a
-	// user-typed spelling through them and store what they return.
+	// An alias such as "postgresql" selects the canonical dialect and its rules.
 	Dialect string
 	// Disabled lists the rules to skip, each a rule name or a category:
 	// "destructive/drop-table" disables one rule and "destructive" every rule

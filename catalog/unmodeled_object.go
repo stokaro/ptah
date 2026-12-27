@@ -1,10 +1,8 @@
 package catalog
 
-// UnmodeledObject records an object of a kind the server has and Ptah does not
-// model, such as a MySQL event, or the whole kind where a read could not list
-// it. No schema source can declare one and no comparison reads one, so a report
-// that finds every other object in place says nothing about it, and names it
-// here so that nobody reads the report as covering it.
+// UnmodeledObject records an object or setting the reader cannot describe
+// fully, such as a MySQL event, or the whole kind when a read could not list
+// its objects. A report names these gaps in what it compared.
 type UnmodeledObject struct {
 	// Kind names the kind with a singular noun, such as "event".
 	Kind string `json:"kind"`
@@ -22,4 +20,7 @@ type UnmodeledObject struct {
 	// Reason says why nothing compares the object, in the reader's words: one
 	// line, which a report prints after its name.
 	Reason string `json:"reason"`
+	// DefinitionIncomplete means the object remains in the catalog for
+	// comparison, but its captured definition cannot recreate it.
+	DefinitionIncomplete bool `json:"-"`
 }

@@ -5,7 +5,9 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/sqlident"
 )
 
 // PartitionKind identifies how a MySQL or MariaDB table is partitioned:
@@ -67,6 +69,21 @@ type ObservedPartition Partitioning
 
 // Kind returns the partitioning identity.
 func (*DesiredPartition) Kind() schemaext.Kind { return PartitionKind }
+
+// Expressions returns the partition key expression or its quoted columns.
+func (v *DesiredPartition) Expressions() []string {
+	if v == nil {
+		return nil
+	}
+	if v.Expr != "" {
+		return []string{v.Expr}
+	}
+	expressions := make([]string, 0, len(v.Columns))
+	for _, name := range v.Columns {
+		expressions = append(expressions, sqlident.Quote(platform.MySQL, name))
+	}
+	return expressions
+}
 
 // Kind returns the partitioning identity.
 func (*ObservedPartition) Kind() schemaext.Kind { return PartitionKind }

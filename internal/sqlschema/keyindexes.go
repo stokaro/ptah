@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
@@ -23,6 +24,8 @@ import (
 // and to know what `DROP FOREIGN KEY` leaves behind; see [keyIndex].
 type Document struct {
 	base *schemamodel.Database
+	// nameFolding is the connected MySQL-family server's table name policy.
+	nameFolding catalog.NameFolding
 	// checkCrossFile reports unguarded declarations of objects held by an
 	// earlier file in an ordered list or import chain.
 	checkCrossFile bool
@@ -59,6 +62,9 @@ type Document struct {
 	// column has at this point of the document; see
 	// [alterTarget.serialSequenceName].
 	serialSequences map[serialColumn]string
+	// columnUniqueKeys tracks named constraints that started as inline UNIQUE
+	// on a column. Their key names stay with the column through later edits.
+	columnUniqueKeys map[columnKeyName]bool
 	// dropped is each constraint a file dropped by name, keyed by table and
 	// name, so one a later statement adds again under the name is compared
 	// with what it replaces; see [Redeclaration].

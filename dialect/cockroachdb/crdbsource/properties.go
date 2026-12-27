@@ -12,6 +12,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/sqlext"
 	"ptah.run/core/yamlext"
 	"ptah.run/dialect/cockroachdb/crdbschema"
 )
@@ -137,4 +138,17 @@ func Annotations() annotation.Extension {
 // claim is [Coverage].
 func YAML() yamlext.Extension {
 	return yamlext.Extension{Owner: crdbschema.Owner, Kinds: []schemaext.Kind{crdbschema.RowTTLKind}, Coverage: Coverage}
+}
+
+// SQL records that CockroachDB CREATE TABLE can state a complete TTL policy
+// in its WITH parameters.
+func SQL() sqlext.Extension {
+	return sqlext.Extension{
+		Owner:   crdbschema.Owner,
+		Targets: []string{platform.CockroachDB},
+		Facets:  []schemaext.Kind{crdbschema.RowTTLKind},
+		Coverage: func(sqlext.CoverageRequest) (schemaext.Coverage, error) {
+			return Coverage()
+		},
+	}
 }

@@ -68,7 +68,7 @@ func (p unreadPart) described() readscope.UnreadPart {
 // workload entities an account with those grants writes.
 //
 // unmodeled holds the objects the database holds that the read does not
-// describe at all ([Reader.unmodeledObjects]), and a part each.
+// describe at all ([Reader.recordUnmodeledObjects]), and a part each.
 func snapshotRefusal(ctx context.Context, schema *catalog.Database, unmodeled []unreadPart) error {
 	gaps := append(snapshotGaps(ctx, schema), unmodeled...)
 	parts := make([]readscope.UnreadPart, len(gaps))
@@ -92,6 +92,12 @@ func snapshotRefusal(ctx context.Context, schema *catalog.Database, unmodeled []
 // snapshot ([readscope.Held]).
 func snapshotGaps(ctx context.Context, schema *catalog.Database) []unreadPart {
 	var parts []unreadPart
+	for _, object := range schema.UnmodeledObjects {
+		if object.DefinitionIncomplete {
+			name := catalog.QualifyTableName(object.Schema, object.Name)
+			parts = append(parts, unreadPart{part: "the query of " + object.Kind + " " + name, reason: object.Reason})
+		}
+	}
 	for _, record := range schema.FeatureCoverage.KindRecords() {
 		knowledge := record.Knowledge.Unscoped()
 		if knowledge.State != schemaext.Uninspected || record.Model.Kind == chschema.TableKind {

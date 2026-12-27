@@ -53,3 +53,26 @@ func TestMigrateLint_UniqueIndexIsADataDependentChange_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+func TestMigrateLint_DataDependentErrorPolicyFlagsAUniqueIndex(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	writeAtlasLintFile(c, "migrations", "1.sql", "CREATE TABLE t (id int, c int);\n")
+	writeAtlasLintFile(c, "migrations", "2.sql", "CREATE UNIQUE INDEX t_c ON t (c);\n")
+	writeAtlasLintFile(c, ".", "atlas.hcl", `env "local" {
+  dev = "sqlite://lint.db"
+  migration {
+    dir = "file://migrations"
+  }
+  lint {
+    data_depend {
+      error = true
+    }
+  }
+}`)
+
+	out, _, err := runAtlasMigrateLint(c, "migrate", "lint", "--env", "local", "--latest", "1")
+
+	c.Check(exitcode.Code(err, 0), qt.Equals, 1, qt.Commentf("%s", out))
+	c.Check(out, qt.Contains, "https://atlasgo.io/lint/analyzers#MF101")
+}

@@ -25,6 +25,12 @@ Checksums prove that the migration files are the files the database ran. They
 cannot see a column added by hand or an index dropped during an incident.
 `ptah migrations drift` compares the schema itself, and applies nothing.
 
+A PostgreSQL URL without a `search_path` restriction compares all user schemas
+visible to the connected database role. A URL restricted to one schema or the
+project `schemas` list narrows the check.
+The migration history table and a schema used only to hold that table are
+excluded from the comparison.
+
 The command reads the revision table under the migration lock, replays the
 migrations it records as applied on a disposable shadow database, and compares
 the database with the schema the replay produced. The baseline is the applied

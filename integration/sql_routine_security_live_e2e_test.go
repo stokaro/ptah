@@ -24,7 +24,11 @@ CREATE PROCEDURE probe_p() SQL SECURITY INVOKER BEGIN SELECT 1; END;
 
 // postgresStatedProcedure is a PostgreSQL procedure written in SQL that runs
 // with its definer's rights and pins its search_path.
-const postgresStatedProcedure = `CREATE PROCEDURE probe_p() LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$ BEGIN NULL; END; $$;
+const postgresStatedProcedure = `CREATE PROCEDURE probe_p() AS $$ BEGIN NULL; END; $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp;
+`
+
+const postgresStatedFunction = `CREATE FUNCTION probe_f(a integer) RETURNS integer LANGUAGE sql
+SET search_path = pg_catalog, pg_temp NOT LEAKPROOF AS $$ SELECT a $$;
 `
 
 // writeSQLSchema writes sql to a schema file.
@@ -106,7 +110,7 @@ WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_NAME = 'probe_p'`).Scan(&procedure
 func TestSchemaApplyKeepsAPostgresProceduresStatedSecurityLiveE2E(t *testing.T) {
 	c := qt.New(t)
 	target, _ := scratchReplayDatabase(c)
-	schema := writeSQLSchema(c, postgresStatedProcedure)
+	schema := writeSQLSchema(c, postgresStatedProcedure+postgresStatedFunction)
 
 	out, err := runPtahNativeWithError("schema", "apply", "--db-url", target, "--schema-file", schema, "--auto-approve")
 
@@ -120,6 +124,12 @@ func TestSchemaApplyKeepsAPostgresProceduresStatedSecurityLiveE2E(t *testing.T) 
 		"SELECT prosecdef, array_to_string(proconfig, ';') FROM pg_proc WHERE proname = 'probe_p'",
 	).Scan(&definer, &settings), qt.IsNil)
 	c.Assert(definer, qt.IsTrue)
+	c.Assert(settings, qt.Equals, "search_path=pg_catalog, pg_temp")
+	var leakproof bool
+	c.Assert(conn.QueryRowContext(c.Context(),
+		"SELECT proleakproof, array_to_string(proconfig, ';') FROM pg_proc WHERE proname = 'probe_f'",
+	).Scan(&leakproof, &settings), qt.IsNil)
+	c.Assert(leakproof, qt.IsFalse)
 	c.Assert(settings, qt.Equals, "search_path=pg_catalog, pg_temp")
 	second, err := runPtahNativeWithError("schema", "apply", "--db-url", target, "--schema-file", schema, "--dry-run")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", second))

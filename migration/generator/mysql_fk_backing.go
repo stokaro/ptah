@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/indexscope"
+	"ptah.run/internal/mysqlindex"
 )
 
 type mysqlIndexCandidate struct {
@@ -45,6 +46,7 @@ type mysqlForeignKeyIndexSimulation struct {
 	autoRemovalSet    map[difftypes.IndexRef]struct{}
 	createdTables     map[string]struct{}
 	addedColumns      map[string]map[string]struct{}
+	indexNaming       descriptor.IndexNaming
 }
 
 func addMySQLFamilyForeignKeyBackingIndexRemovals(
@@ -57,7 +59,8 @@ func addMySQLFamilyForeignKeyBackingIndexRemovals(
 	// An engine whose server builds a foreign key an index named after the
 	// key's first column states it in its descriptor, and the SQL reader and
 	// the comparison read the same field.
-	if described, _ := platform.Lookup(dialect); described.ForeignKeyNaming != descriptor.ForeignKeyNamingTableNumbered {
+	described, _ := platform.Lookup(dialect)
+	if described.ForeignKeyNaming != descriptor.ForeignKeyNamingTableNumbered {
 		return nil
 	}
 
@@ -65,13 +68,14 @@ func addMySQLFamilyForeignKeyBackingIndexRemovals(
 	simulation := mysqlForeignKeyIndexSimulation{
 		dialect:           platform.NormalizeDialect(dialect),
 		semantics:         semantics,
-		indexes:           mysqlCurrentKeyCandidates(current),
+		indexes:           mysqlCurrentKeyCandidates(current, semantics, described.IndexNaming),
 		foreignKeys:       mysqlCurrentForeignKeys(current),
 		reverseRemovals:   reverseDiff.IndexRemovals(),
 		reverseRemovalSet: mysqlIndexIdentitySet(reverseDiff.IndexRemovals(), semantics),
 		autoRemovalSet:    make(map[difftypes.IndexRef]struct{}),
 		createdTables:     make(map[string]struct{}),
 		addedColumns:      make(map[string]map[string]struct{}),
+		indexNaming:       described.IndexNaming,
 	}
 	for _, node := range forwardNodes {
 		if err := simulation.applyNode(node); err != nil {
@@ -87,7 +91,7 @@ func (s *mysqlForeignKeyIndexSimulation) applyNode(node ast.Node) error {
 	case *ast.CreateTableNode:
 		return s.createTable(typed)
 	case *ast.IndexNode:
-		s.addIndex(mysqlIndexCandidateFromNode(typed))
+		s.addIndex(mysqlIndexCandidateFromNode(typed, s.indexNaming))
 	case *ast.DropIndexNode:
 		s.removeIndex(difftypes.IndexRef{Name: typed.Name, TableName: typed.Table})
 		return s.validateForeignKeyCoverage()
@@ -110,7 +114,7 @@ func (s *mysqlForeignKeyIndexSimulation) createTable(node *ast.CreateTableNode) 
 		s.addColumnKeys(node.Name, column)
 	}
 	for _, index := range node.Indexes {
-		s.addIndex(mysqlIndexCandidateFromNode(index))
+		s.addIndex(mysqlIndexCandidateFromNode(index, s.indexNaming))
 	}
 	for _, constraint := range node.Constraints {
 		if constraint != nil && constraint.Type != ast.ForeignKeyConstraint {
@@ -267,7 +271,7 @@ func (s *mysqlForeignKeyIndexSimulation) applyAlterTable(node *ast.AlterTableNod
 			s.replaceIndex(table, typed)
 			removes = true
 		case *ast.AddIndexOperation:
-			s.addIndex(mysqlIndexCandidateFromNode(typed.Index))
+			s.addIndex(mysqlIndexCandidateFromNode(typed.Index, s.indexNaming))
 		}
 	}
 	return removes, nil
@@ -290,7 +294,7 @@ func (s *mysqlForeignKeyIndexSimulation) replaceIndex(table string, op *ast.Repl
 			return s.sameIndexIdentity(candidate.ref, difftypes.IndexRef{Name: name, TableName: table})
 		})
 	})
-	s.addIndex(mysqlIndexCandidateFromNode(&added))
+	s.addIndex(mysqlIndexCandidateFromNode(&added, s.indexNaming))
 }
 
 func (s *mysqlForeignKeyIndexSimulation) addConstraint(
@@ -302,9 +306,9 @@ func (s *mysqlForeignKeyIndexSimulation) addConstraint(
 	}
 	switch constraint.Type {
 	case ast.PrimaryKeyConstraint:
-		s.addIndex(mysqlConstraintIndexCandidate(table, "PRIMARY", constraint))
+		s.addIndex(mysqlConstraintIndexCandidate(table, "PRIMARY", constraint, s.indexNaming))
 	case ast.UniqueConstraint:
-		s.addIndex(mysqlConstraintIndexCandidate(table, constraint.Name, constraint))
+		s.addIndex(mysqlConstraintIndexCandidate(table, constraint.Name, constraint, s.indexNaming))
 	case ast.ForeignKeyConstraint:
 		return s.addForeignKey(table, constraint)
 	}
@@ -521,44 +525,38 @@ func (s *mysqlForeignKeyIndexSimulation) allForeignKeyColumnsWereAdded(foreignKe
 	return len(foreignKey.columns) > 0
 }
 
-func mysqlCurrentKeyCandidates(schema *catalog.Database) []mysqlIndexCandidate {
+func mysqlCurrentKeyCandidates(schema *catalog.Database, semantics identifier.Semantics, naming descriptor.IndexNaming) []mysqlIndexCandidate {
 	if schema == nil {
 		return nil
 	}
 	candidates := make([]mysqlIndexCandidate, 0, len(schema.Indexes)+len(schema.Constraints))
+	reported := make(map[difftypes.IndexRef]bool, len(schema.Indexes))
 	for _, index := range schema.Indexes {
-		columns, positionsKnown := mysqlDatabaseIndexKeyColumns(index)
+		columns, positionsKnown := mysqlindex.ForeignKeyColumns(index, naming)
+		ref := difftypes.IndexRef{Name: index.Name, TableName: index.QualifiedTableName()}
+		reported[indexscope.IdentityKeyWithSemantics(semantics, ref)] = true
 		candidates = append(candidates, mysqlIndexCandidate{
-			ref: difftypes.IndexRef{
-				Name:      index.Name,
-				TableName: index.QualifiedTableName(),
-			},
+			ref:            ref,
 			keyColumns:     columns,
 			positionsKnown: positionsKnown,
 			incomplete:     index.KeyPartsIncomplete,
 		})
 	}
 	for _, constraint := range schema.Constraints {
+		index := catalog.Index{Schema: constraint.Schema, TableName: constraint.TableName, Name: constraint.Name, Columns: constraint.ColumnNamesOrDefault()}
 		switch constraint.Type {
 		case "PRIMARY KEY":
-			candidates = append(candidates, mysqlIndexCandidate{
-				ref: difftypes.IndexRef{
-					Name:      "PRIMARY",
-					TableName: constraint.QualifiedTableName(),
-				},
-				keyColumns:     slices.Clone(constraint.ColumnNamesOrDefault()),
-				positionsKnown: true,
-			})
+			index.Name, index.Parts = "PRIMARY", constraint.PrimaryKeyParts
 		case "UNIQUE":
-			candidates = append(candidates, mysqlIndexCandidate{
-				ref: difftypes.IndexRef{
-					Name:      constraint.Name,
-					TableName: constraint.QualifiedTableName(),
-				},
-				keyColumns:     slices.Clone(constraint.ColumnNamesOrDefault()),
-				positionsKnown: true,
-			})
+		default:
+			continue
 		}
+		ref := difftypes.IndexRef{Name: index.Name, TableName: index.QualifiedTableName()}
+		if reported[indexscope.IdentityKeyWithSemantics(semantics, ref)] {
+			continue
+		}
+		columns, positionsKnown := mysqlindex.ForeignKeyColumns(index, naming)
+		candidates = append(candidates, mysqlIndexCandidate{ref: ref, keyColumns: columns, positionsKnown: positionsKnown})
 	}
 	return candidates
 }
@@ -583,28 +581,16 @@ func mysqlCurrentForeignKeys(schema *catalog.Database) []mysqlForeignKeyState {
 	return foreignKeys
 }
 
-func mysqlDatabaseIndexKeyColumns(index catalog.Index) ([]string, bool) {
-	if len(index.Parts) == 0 {
-		return slices.Clone(index.Columns), !index.KeyPartsIncomplete
-	}
-	columns := make([]string, len(index.Parts))
-	for position, part := range index.Parts {
-		if part.Expr == "" {
-			columns[position] = part.Name
-		}
-	}
-	return columns, true
-}
-
-func mysqlIndexCandidateFromNode(index *ast.IndexNode) mysqlIndexCandidate {
+func mysqlIndexCandidateFromNode(index *ast.IndexNode, naming descriptor.IndexNaming) mysqlIndexCandidate {
 	columns := slices.Clone(index.Columns)
 	if len(index.Parts) > 0 {
 		columns = make([]string, len(index.Parts))
 		for position, part := range index.Parts {
-			if part.Expr == "" && part.Prefix == "" {
-				columns[position] = part.Name
-			}
+			columns[position] = mysqlindex.ForeignKeyColumn(catalog.IndexPart{Name: part.Name, Expr: part.Expr, Prefix: part.Prefix, Desc: part.Desc}, naming)
 		}
+	}
+	if mysqlindex.KindOf(index.Type) != mysqlindex.Plain {
+		columns = nil
 	}
 	return mysqlIndexCandidate{
 		ref:            difftypes.IndexRef{Name: index.Name, TableName: index.Table},
@@ -617,14 +603,13 @@ func mysqlConstraintIndexCandidate(
 	table,
 	name string,
 	constraint *ast.ConstraintNode,
+	naming descriptor.IndexNaming,
 ) mysqlIndexCandidate {
 	columns := slices.Clone(constraint.Columns)
 	if len(constraint.ColumnParts) > 0 {
 		columns = make([]string, len(constraint.ColumnParts))
 		for position, part := range constraint.ColumnParts {
-			if part.Prefix == "" {
-				columns[position] = part.Name
-			}
+			columns[position] = mysqlindex.ForeignKeyColumn(catalog.IndexPart{Name: part.Name, Expr: part.Expr, Prefix: part.Prefix, Desc: part.Desc}, naming)
 		}
 	}
 	return mysqlIndexCandidate{

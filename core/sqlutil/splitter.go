@@ -271,22 +271,19 @@ func (e *PositionError) Unwrap() error { return e.Err }
 
 // VerifyCommentsTerminated returns a [*PositionError] wrapping
 // [ErrUnterminatedComment] when sql, read as [SplitSQLStatementsForDialect] reads it for dialect, ends
-// inside a block comment, for a dialect whose block comments nest: the
-// PostgreSQL family, ClickHouse and SQL Server. A block comment holds block
-// comments there, so a /* inside one, such as the glob in
+// inside a block comment. In the PostgreSQL family, ClickHouse and SQL Server,
+// block comments nest, so a /* inside one, such as the glob in
 // `/* load logs/*.csv */`, opens a comment that needs a */ of its own, and the
 // outer comment runs to the end of the script with every statement after it.
 // Cut anyway, those statements are comment text that nothing runs, and the
 // script reads as run, so a caller that runs a script refuses it before the
 // first statement instead. The error names the line and column, each counted
 // from 1 as internal/sourcepos counts them, where the open comment begins.
-// VerifyCommentsTerminated returns nil
-// for a script whose comments all close, and for a dialect whose block
-// comments do not nest, where a comment ends at the first */.
+// On dialects without nesting, the first */ closes the comment.
 func VerifyCommentsTerminated(sql, dialect string) error {
 	dialect = lexicalDialect(dialect)
 	options := dialectlexer.Options(dialect)
-	if !options.NestedBlockComments || options.Scanner != nil {
+	if options.Scanner != nil {
 		return nil
 	}
 	script := clientDelimitersFor(sql, dialect, capability.Capabilities{})
@@ -301,10 +298,13 @@ func VerifyCommentsTerminated(sql, dialect string) error {
 		return nil
 	}
 	line, column := sourcepos.Locate(sql, script.Origins.Of(last.Start))
+	remedy := "close it with */ before the remaining SQL"
+	if options.NestedBlockComments {
+		remedy = "each /* inside a block comment opens a comment that needs a */ of its own, " +
+			"so the statements after it are comment text; close it, or take the /* out"
+	}
 	return &PositionError{
-		Err: ErrUnterminatedComment, Line: line, Column: column,
-		remedy: "each /* inside a block comment opens a comment that needs a */ of its own, " +
-			"so the statements after it are comment text; close it, or take the /* out",
+		Err: ErrUnterminatedComment, Line: line, Column: column, remedy: remedy,
 	}
 }
 

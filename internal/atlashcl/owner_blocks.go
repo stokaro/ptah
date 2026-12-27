@@ -547,7 +547,7 @@ func (p *parser) refuseSpelledReference(block *hclsyntax.Block, attr *hclsyntax.
 // string it was written as, if it was one, and false for one that is no
 // reference to an object of refers.
 func (p *parser) referenceElement(expr hclsyntax.Expression, refers string) (hclext.Reference, string, bool) {
-	if mustEvaluate(expr) {
+	if p.mustEvaluate(expr) {
 		return stringReference(expr, p.ctx, refers)
 	}
 	traversal, diags := hcl.AbsTraversalForExpr(expr)

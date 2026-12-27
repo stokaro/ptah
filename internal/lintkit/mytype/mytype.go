@@ -23,6 +23,7 @@ import (
 	"ptah.run/core/lintext"
 	"ptah.run/internal/lintkit"
 	"ptah.run/internal/lintscan"
+	"ptah.run/internal/mysqlcharset"
 )
 
 // Type is one column type as InnoDB stores it, with the spellings that
@@ -76,21 +77,6 @@ var CharacterBases = map[string]bool{
 // width, which the server folds away (INT(11) -> INT is applied INSTANT).
 var integerBases = map[string]bool{
 	"tinyint": true, "smallint": true, "mediumint": true, "int": true, "bigint": true,
-}
-
-// charsetMaxLen is the longest encoding of one character in each
-// character set, as information_schema.CHARACTER_SETS reports MAXLEN on
-// both engines. The row format stores a VARCHAR's length in one byte up to
-// 255 bytes of longest encoding and in two beyond, which is the line a
-// widening must not cross to stay in place.
-var charsetMaxLen = map[string]int{
-	"armscii8": 1, "ascii": 1, "big5": 2, "binary": 1, "cp1250": 1, "cp1251": 1,
-	"cp1256": 1, "cp1257": 1, "cp850": 1, "cp852": 1, "cp866": 1, "cp932": 2,
-	"dec8": 1, "eucjpms": 3, "euckr": 2, "gb18030": 4, "gb2312": 2, "gbk": 2,
-	"geostd8": 1, "greek": 1, "hebrew": 1, "hp8": 1, "keybcs2": 1, "koi8r": 1,
-	"koi8u": 1, "latin1": 1, "latin2": 1, "latin5": 1, "latin7": 1, "macce": 1,
-	"macroman": 1, "sjis": 2, "swe7": 1, "tis620": 1, "ucs2": 2, "ujis": 3,
-	"utf16": 4, "utf16le": 4, "utf32": 4, "utf8mb3": 3, "utf8mb4": 4,
 }
 
 // NormalizeCharset folds the spellings of one character set: the server
@@ -350,7 +336,7 @@ func (t Type) VarcharBytes() int {
 	if len(t.Params) != 1 {
 		return 0
 	}
-	return t.Params[0] * charsetMaxLen[t.Charset]
+	return t.Params[0] * mysqlcharset.MaxWidth(t.Charset)
 }
 
 // ChangeSite is one MODIFY or CHANGE clause with its new type.

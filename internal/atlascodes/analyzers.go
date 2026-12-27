@@ -241,49 +241,11 @@ func NamesFor(code string) []string {
 	return slices.Concat(check.PtahRules, check.RelatedRules)
 }
 
-// analyzerRules are the Ptah rules each Atlas analyzer covers.
-var analyzerRules = map[string][]string{
-	AnalyzerDestructive: {"data-dependent/alter-column-type",
-		"dependency/drop-column-in-use",
-		"destructive/clear-column",
-		"destructive/delete-rows",
-		"destructive/drop-column",
-		"destructive/drop-object",
-		"destructive/drop-partition",
-		"destructive/drop-system-versioning",
-		"destructive/drop-table",
-		"destructive/remove-enum-value",
-		"destructive/truncate-table",
-		"integrity/drop-check",
-		"integrity/drop-foreign-key",
-		"integrity/drop-not-null",
-		"integrity/drop-primary-key",
-		"integrity/drop-untyped-constraint",
-		"security/disable-row-level-security",
-		"security/no-force-row-level-security"},
-	AnalyzerDataDependent: {"correctness/immutable-calls-volatile",
-		"data-dependent/add-not-null-column",
-		"data-dependent/add-unique-index",
-		"data-dependent/set-not-null",
-		// The community binary reports SET NOT NULL on PostgreSQL as MF104 and
-		// a SQLite table copy that sets NOT NULL as LT101, both under this
-		// analyzer, so its error flag and nolint selector reach them.
-		"locking/set-not-null",
-		"rewrite/set-not-null"},
-	AnalyzerConcurrentIndex: {"locking/create-index",
-		"transaction/concurrent-index"},
-	AnalyzerIncompatible: {"rollout/drop-column",
-		"rollout/drop-table",
-		"rollout/rename"},
-	AnalyzerNestedTX: {"transaction/explicit-transaction"},
-}
-
 // AnalyzerRules translates one Atlas analyzer name into the Ptah rules that
 // analyzer covers. Analyzer names mean the same thing on both command surfaces
 // because they name groups of hazards, not printed codes.
 func AnalyzerRules(selector string) ([]string, bool) {
-	rules, ok := analyzerRules[strings.ToLower(strings.TrimSpace(selector))]
-	return slices.Clone(rules), ok
+	return lintnames.AtlasAnalyzerRules(selector)
 }
 
 // SuppressedByOrName is [SuppressedBy] for the default compatibility surface,

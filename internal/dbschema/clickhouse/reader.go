@@ -1,6 +1,7 @@
 package clickhouse
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -12,15 +13,19 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chcolumn"
+	"ptah.run/internal/chindexkey"
 	"ptah.run/internal/chkey"
 	"ptah.run/internal/chrefresh"
 	"ptah.run/internal/chtype"
+	"ptah.run/internal/clickhousecomparison"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/precedence"
 	"ptah.run/internal/readscope"
@@ -28,19 +33,6 @@ import (
 	"ptah.run/internal/sqlqualifier"
 	"ptah.run/internal/sqlrunner"
 )
-
-// Engines we consider "real data tables" for table introspection. The
-// MergeTree family covers production workloads; Memory/Log/TinyLog/StripeLog
-// cover the common non-replicated developer/test workloads. View-style and
-// Distributed engines are excluded from the table read: views and materialized
-// views are read as their own object kinds below, and Distributed is not part
-// of the schema-as-data-shape Ptah's diff layer reasons about.
-//
-// We use a positive allowlist and ALSO keep `NOT LIKE '%View'` as a guard so
-// that any unanticipated view-style engine still gets filtered out even if it
-// somehow matches a MergeTree pattern. The allowlist alone is not enough for
-// materialized views, whose own storage table is a real MergeTree table; see
-// Reader.viewStorageTables.
 
 // Reader reads schema information from a ClickHouse server.
 //
@@ -108,36 +100,34 @@ func (r *Reader) ReadSchema() (*catalog.Database, error) {
 // a part of the database as not inspected; see [snapshotRefusal].
 func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, error) {
 	schema, err := r.readSchema(ctx)
-	if err != nil || !readscope.IsSnapshot(ctx) {
-		return schema, err
-	}
-	unmodeled, err := r.unmodeledObjects(ctx, schema)
 	if err != nil {
 		return nil, err
 	}
-	if err := snapshotRefusal(ctx, schema, unmodeled); err != nil {
+	unmodeled, err := r.recordUnmodeledObjects(ctx, schema)
+	if err != nil {
 		return nil, err
+	}
+	if readscope.IsSnapshot(ctx) {
+		if err := snapshotRefusal(ctx, schema, unmodeled); err != nil {
+			return nil, err
+		}
 	}
 	return schema, nil
 }
 
-// unmodeledObjects returns a part for each object the database holds that
+// recordUnmodeledObjects returns a part for each object the database holds that
 // schema, the read of it, does not describe: a dictionary, a table whose
 // engine the table read leaves out (readTableEnginesPredicate), such as Kafka
 // or Distributed, and a view-style object other than a view or a materialized
 // view, such as a window view. The storage table of a materialized view and
 // the table a refresh writes belong to the view, and Ptah's revision tables
-// are its bookkeeping, which the read leaves out too; none is a part. A read
-// that is not a snapshot answers for none of them, which is why only a
-// snapshot asks.
-func (r *Reader) unmodeledObjects(ctx context.Context, schema *catalog.Database) ([]unreadPart, error) {
+// are its bookkeeping, which the read leaves out too; none is a part.
+// Tables also receive an unread identity so comparison can check declarations
+// against names the read did not describe.
+func (r *Reader) recordUnmodeledObjects(ctx context.Context, schema *catalog.Database) ([]unreadPart, error) {
 	dbName, err := r.resolveDatabaseName(ctx)
 	if err != nil {
 		return nil, err
-	}
-	storage, err := r.viewStorageTables(ctx, dbName)
-	if err != nil {
-		return nil, fmt.Errorf("clickhouse: read the storage of materialized views: %w", err)
 	}
 	described := make(map[string]bool, len(schema.Tables)+len(schema.Views)+len(schema.MatViews))
 	for _, table := range schema.Tables {
@@ -169,14 +159,32 @@ func (r *Reader) unmodeledObjects(ctx context.Context, schema *catalog.Database)
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("clickhouse: list the objects of the database: %w", err)
 	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	storage, err := r.viewStorageTables(ctx, dbName)
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse: read the storage of materialized views: %w", err)
+	}
 	storage, err = r.withRefreshesInto(ctx, dbName, storage, names)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse: %w", err)
 	}
+	semantics := identifier.ForDialect(platform.ClickHouse)
+	semantics.DefaultSchema = dbName
+	builder := objectidentity.NewBuilder(semantics)
 	var parts []unreadPart
 	for _, name := range names {
-		if !storage.has(name) {
-			parts = append(parts, unmodeledPart(name, engines[name]))
+		if storage.has(name) {
+			continue
+		}
+		engine := engines[name]
+		part := unmodeledPart(name, engine)
+		parts = append(parts, part)
+		if engine != "Dictionary" && !strings.HasSuffix(engine, "View") {
+			schema.UnreadTables = append(schema.UnreadTables, catalog.UnreadTable{
+				Identity: builder.TablePartsVerbatim(dbName, name), Reason: part.reason,
+			})
 		}
 	}
 	return parts, nil
@@ -214,7 +222,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// read as tables no declaration has, and `migrations generate` planned a
 	// DROP for both once a migration had been applied (stokaro/ptah#4029).
 	// ClickHouse names are case-sensitive, so the names compare exactly:
-	// Schema_Migrations is a table of the user's, and [Reader.unmodeledObjects]
+	// Schema_Migrations is a table of the user's, and [Reader.recordUnmodeledObjects]
 	// subtracts the same exact names.
 	schema := revisiontable.WithoutTables(&catalog.Database{
 		Tables:      tables,
@@ -223,6 +231,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		Views:       views,
 		MatViews:    matViews,
 	}, revisiontable.IsNative)
+	noteRedactedViews(schema)
 	schema.FeatureCoverage, err = observedCoverage(schema.Tables, indexKnowledge, append(viewLimits, securityLimits...))
 	if err != nil {
 		return nil, err
@@ -563,6 +572,27 @@ func (r *Reader) readTables(ctx context.Context, dbName string, storage viewTabl
 	return tables, constraints, nil
 }
 
+const redactedViewReason = "ClickHouse redacted a literal in the view query; its value could not be inspected"
+
+func noteRedactedViews(schema *catalog.Database) {
+	for _, view := range schema.Views {
+		if clickhousecomparison.HasRedactedLiteral(view.Body) {
+			noteRedactedView(schema, "view", view.Schema, view.Name)
+		}
+	}
+	for _, view := range schema.MatViews {
+		if clickhousecomparison.HasRedactedLiteral(view.Body) {
+			noteRedactedView(schema, "materialized view", view.Schema, view.Name)
+		}
+	}
+}
+
+func noteRedactedView(schema *catalog.Database, kind, owner, name string) {
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, catalog.UnmodeledObject{
+		Kind: kind, Name: name, Schema: owner, Reason: redactedViewReason, DefinitionIncomplete: true,
+	})
+}
+
 // tableRow is one row of the read of system.tables.
 type tableRow struct {
 	name, comment, sortingKey, primaryKey              string
@@ -579,6 +609,7 @@ const readTableEnginesPredicate = `
 	OR engine = 'Log'
 	OR engine = 'TinyLog'
 	OR engine = 'StripeLog'
+	OR engine = 'Null'
 `
 
 // listTables reads the tables of dbName whose engine stores rows, leaving out
@@ -1044,17 +1075,17 @@ func (r *Reader) readSkippingIndexes(ctx context.Context, dbName string, storage
 		if err != nil {
 			return nil, schemaext.Knowledge{}, fmt.Errorf("index %s on %s: %w", name, table, err)
 		}
-		// Columns[0] holds the whole key expression, which is what the common
-		// diff layer compares and what reports print for an expression index.
-		// The one part says it is an expression: the server reports a key in
-		// its own SQL, with a name that needs quotes quoted, so a read schema
-		// written back takes the key as it is rather than as one column name.
+		parts := chindexkey.ReadParts(expr)
+		columns := make([]string, len(parts))
+		for i, part := range parts {
+			columns[i] = cmp.Or(part.Name, part.Expr)
+		}
 		indexes = append(indexes, catalog.Index{
 			Facets:     settings,
 			Name:       name,
 			TableName:  table,
-			Columns:    []string{expr},
-			Parts:      []catalog.IndexPart{{Expr: expr}},
+			Columns:    columns,
+			Parts:      parts,
 			Definition: fmt.Sprintf("INDEX %s %s TYPE %s GRANULARITY %d", name, expr, idxType, granularity),
 		})
 	}

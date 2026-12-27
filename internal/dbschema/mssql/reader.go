@@ -9,11 +9,13 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/parser"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlrunner"
 )
@@ -350,7 +352,7 @@ func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, error) {
 	}
 
 	query := `
-		SELECT s.name, t.name, COALESCE(ep.value, '')
+		SELECT s.name, t.name, COALESCE(ep.value, ''), COALESCE(t.temporal_type, 0)
 		FROM sys.tables AS t
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
 		LEFT JOIN sys.extended_properties AS ep
@@ -368,18 +370,32 @@ func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, error) {
 	defer rows.Close()
 
 	var tables []catalog.Table
+	var temporal []mssqlUnreadObject
 	for rows.Next() {
 		var table catalog.Table
-		if err := rows.Scan(&table.Schema, &table.Name, &table.Comment); err != nil {
+		var temporalType int
+		if err := rows.Scan(&table.Schema, &table.Name, &table.Comment, &temporalType); err != nil {
 			return nil, err
 		}
 		scannedSchema := table.Schema
 		table.Schema = r.outputSchema(scannedSchema)
 		table.Type = "TABLE"
+		if temporalType != 0 {
+			reason := "a system-versioned temporal table"
+			if temporalType == 1 {
+				reason = "the history table of a system-versioned temporal table"
+			}
+			temporal = append(temporal, mssqlUnreadObject{
+				object: readscope.Object{Kind: readscope.Tables, Schema: scannedSchema, Name: table.Name}, reason: reason,
+			})
+		}
 		table.Columns = columns[catalogTableKey{schema: scannedSchema, table: table.Name}]
 		tables = append(tables, table)
 	}
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := r.refuseUnreadObjects(ctx, readscope.Tables, temporal); err != nil {
 		return nil, err
 	}
 	return tables, nil
@@ -1718,22 +1734,26 @@ func (r *Reader) readTriggers(ctx context.Context) ([]catalog.Trigger, error) {
 	// declaration spells them, ordered by the catalog's own code so the string
 	// is stable rather than a function of row order.
 	//
-	// OBJECT_DEFINITION is NULL for an encrypted trigger. ISNULL keeps the read
-	// from failing on one; what it leaves is an empty body, which the
-	// comparator reports rather than a statement that would recreate the
-	// trigger empty.
-	//
+
 	// A DML trigger's parent is a table or a view, and an INSTEAD OF trigger is
 	// how a view takes writes. Joined to sys.tables alone, a view's trigger was
 	// never read: `db read` left it out and a plan never saw it. A database
 	// trigger has no parent object, so the join leaves it out.
 	query := `
 		SELECT s.name, tr.name, t.name,
-			   ISNULL(OBJECT_DEFINITION(tr.object_id), ''),
+			   OBJECT_DEFINITION(tr.object_id),
 			   CASE WHEN tr.is_instead_of_trigger = 1 THEN 'INSTEAD OF' ELSE 'AFTER' END,
 			   ISNULL((SELECT STRING_AGG(te.type_desc, ' OR ') WITHIN GROUP (ORDER BY te.type)
-					   FROM sys.trigger_events te WHERE te.object_id = tr.object_id), '')
+					   FROM sys.trigger_events te WHERE te.object_id = tr.object_id), ''),
+			   CASE
+			     WHEN OBJECT_DEFINITION(tr.object_id) IS NULL THEN 'WITH ENCRYPTION or unreadable definition'
+			     WHEN COALESCE(m.execute_as_principal_id, 0) <> 0 THEN 'WITH EXECUTE AS'
+			     WHEN tr.is_not_for_replication = 1 THEN 'NOT FOR REPLICATION'
+			     WHEN tr.is_disabled = 1 THEN 'disabled'
+			     ELSE ''
+			   END
 		FROM sys.triggers AS tr
+		LEFT JOIN sys.sql_modules AS m ON m.object_id = tr.object_id
 		JOIN sys.objects AS t ON t.object_id = tr.parent_id AND t.type IN ('U', 'V')
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
 		WHERE tr.is_ms_shipped = 0
@@ -1746,14 +1766,23 @@ func (r *Reader) readTriggers(ctx context.Context) ([]catalog.Trigger, error) {
 	defer rows.Close()
 
 	var triggers []catalog.Trigger
+	var unread []mssqlUnreadObject
 	for rows.Next() {
 		var trigger catalog.Trigger
-		var definition string
+		var definition sql.NullString
+		var option string
 		if err := rows.Scan(
 			&trigger.Schema, &trigger.Name, &trigger.Table,
-			&definition, &trigger.Timing, &trigger.Event,
+			&definition, &trigger.Timing, &trigger.Event, &option,
 		); err != nil {
 			return nil, err
+		}
+		if option != "" {
+			unread = append(unread, mssqlUnreadObject{
+				object: readscope.Object{Kind: readscope.Triggers, Schema: trigger.Schema, Table: trigger.Table, Name: trigger.Name},
+				reason: option,
+			})
+			continue
 		}
 		trigger.Schema = r.outputSchema(trigger.Schema)
 		// OBJECT_DEFINITION hands back the whole CREATE TRIGGER statement, and
@@ -1764,7 +1793,7 @@ func (r *Reader) readTriggers(ctx context.Context) ([]catalog.Trigger, error) {
 		//
 		// A trigger's header ends the same way a procedure's does: at the first
 		// standalone AS outside brackets, skipping the one in WITH EXECUTE AS.
-		trigger.Body = procedureBody(definition)
+		trigger.Body = procedureBody(definition.String)
 		// SQL Server has no row-level DML trigger -- FOR EACH ROW is not part of
 		// its grammar -- so this constant states a property of the engine rather
 		// than an unread column.
@@ -1774,7 +1803,34 @@ func (r *Reader) readTriggers(ctx context.Context) ([]catalog.Trigger, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := r.refuseUnreadObjects(ctx, readscope.Triggers, unread); err != nil {
+		return nil, err
+	}
 	return triggers, nil
+}
+
+type mssqlUnreadObject struct {
+	object readscope.Object
+	reason string
+}
+
+func (r *Reader) refuseUnreadObjects(ctx context.Context, kind readscope.Kind, unread []mssqlUnreadObject) error {
+	if len(unread) == 0 || !readscope.Needs(ctx, kind) {
+		return nil
+	}
+	scope := readscope.Read{Dialect: platform.SQLServer, Current: r.schema}
+	for _, entry := range unread {
+		scope.Objects = append(scope.Objects, entry.object)
+	}
+	for i, kept := range readscope.Keeps(ctx, scope) {
+		if kept {
+			entry := unread[i]
+			return fmt.Errorf("%w: %s %q uses %s, which Ptah does not model; leave it out of the run with --exclude",
+				ptaherr.ErrUnsupportedFeature, strings.TrimSuffix(string(kind), "s"),
+				catalog.QualifyTableName(entry.object.Schema, entry.object.Name), entry.reason)
+		}
+	}
+	return nil
 }
 
 func (r *Reader) schemaPredicate(column string) string {

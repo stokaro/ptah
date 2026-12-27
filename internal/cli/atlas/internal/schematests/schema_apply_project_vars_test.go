@@ -10,6 +10,36 @@ import (
 	"ptah.run/internal/cli/atlas/internal/atlastest"
 )
 
+func TestSchemaApplyCarriesEnvVariablesIntoUnscopedFiles(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	writeAtlasSchemaVarsProject(t)
+	c.Assert(os.WriteFile("atlas.hcl", []byte(`data "hcl_schema" "scoped" {
+  path = "s.hcl"
+  vars = { tenant = "file scope" }
+}
+env "local" {
+  url = "sqlite://target.db"
+  dev = "sqlite://dev?mode=memory"
+  src = data.hcl_schema.scoped.url
+  alternate = "file://s.hcl"
+  tenant = "env scope"
+}
+env "unused" {
+  tenant = missing.value
+}
+`), 0o600), qt.IsNil)
+
+	out, err := atlastest.RunCompatOutput("schema", "apply", "--env", "local", "--dry-run", "--var", "tenant=command")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Check(out, qt.Contains, "DEFAULT 'file scope'")
+
+	out, err = atlastest.RunCompatOutput("schema", "apply", "--env", "local", "--dry-run", "--var", "tenant=command", "--to", "env://alternate")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Check(out, qt.Contains, "DEFAULT 'env scope'")
+	c.Check(out, qt.Not(qt.Contains), "ignored for Atlas compatibility")
+}
+
 // TestSchemaApplyScopesHCLSchemaVarsToProjectSources pins which desired-state
 // URLs an atlas.hcl `data "hcl_schema" { vars }` block scopes: the ones the env
 // itself selected, and not the ones the operator typed.

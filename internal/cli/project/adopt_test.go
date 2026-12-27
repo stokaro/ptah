@@ -55,6 +55,7 @@ env "local" {
     dir = "file://migrations"
   }
 }
+
 `)
 
 	report, err := adoptionReport(c, "--atlas-config", path, "--env", "local")
@@ -68,6 +69,30 @@ env "local" {
 	})
 }
 
+func TestProjectAdopt_ReportsAtlasOnlyBaselineAndOutputFormat(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	path := projectFile(c, `env "local" {
+  migration {
+    baseline = "1"
+  }
+  format {
+    migrate {
+      status = "{{ json . }}"
+    }
+  }
+}`)
+
+	report, err := adoptionReport(c, "--atlas-config", path, "--env", "local")
+
+	c.Assert(err, qt.IsNotNil)
+	c.Check(report.NativeReady, qt.IsFalse)
+	c.Check(classesOf(report), qt.DeepEquals, map[string]string{
+		"migration.baseline": "compat-only",
+		"format":             "compat-only",
+	})
+}
+
 // TestProjectAdopt_AnIgnoredNameIsUnsupported is the class that decides the
 // verdict.
 //
@@ -78,7 +103,7 @@ func TestProjectAdopt_AnIgnoredNameIsUnsupported(t *testing.T) {
 	path := projectFile(c, `
 env "local" {
   url        = "postgres://localhost:5432/app?sslmode=disable"
-  frobnicate = "this does nothing"
+  project = "this does nothing"
 }
 `)
 
@@ -86,10 +111,10 @@ env "local" {
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(report.NativeReady, qt.IsFalse)
-	c.Assert(classesOf(report)[`attribute "frobnicate"`], qt.Equals, "unsupported")
+	c.Assert(classesOf(report)[`attribute "project"`], qt.Equals, "unsupported")
 	// The position is the useful half: a name a reader cannot find in the file
 	// is a report they cannot act on.
-	c.Assert(detailsOf(report)[`attribute "frobnicate"`], qt.Contains, "atlas.hcl:")
+	c.Assert(detailsOf(report)[`attribute "project"`], qt.Contains, "atlas.hcl:")
 }
 
 // TestProjectAdopt_ARegistryReferenceIsCompatOnly pins the middle class.
@@ -113,6 +138,39 @@ env "local" {
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(report.NativeReady, qt.IsFalse)
 	c.Assert(classesOf(report)["migration dir"], qt.Equals, "compat-only")
+}
+
+func TestProjectAdopt_ClassifiesTheEffectiveSettingsFromYAML(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	c.Assert(os.WriteFile("ptah.yaml", []byte(`url: sqlite://target.db
+ignore_extensions: [some_extension]
+migration:
+  dir: atlas://acme-migrations
+  lock_timeout: 2s
+  log: false
+schema_apply:
+  log: false
+lint:
+  latest: 1
+diff:
+  skip: [drop_table]
+`), 0o600), qt.IsNil)
+
+	report, err := adoptionReport(c, "--config", "ptah.yaml")
+
+	c.Assert(err, qt.IsNotNil)
+	c.Check(report.NativeReady, qt.IsFalse)
+	c.Check(classesOf(report), qt.DeepEquals, map[string]string{
+		"database url":               "exact",
+		"database.ignore_extensions": "exact",
+		"diff":                       "exact",
+		"lint.latest":                "exact",
+		"migration dir":              "compat-only",
+		"migration.lock_timeout":     "exact",
+		"migration.log":              "exact",
+		"schema_apply.log":           "exact",
+	})
 }
 
 // TestProjectAdopt_TheNativeReferenceIsNamedWhenItIsUnambiguous is #1215's
@@ -198,7 +256,7 @@ env "local" {
 		{name: "a project with an unsupported name", wantError: true, document: `
 env "local" {
   url        = "postgres://localhost:5432/app?sslmode=disable"
-  frobnicate = "this does nothing"
+  project = "this does nothing"
 }
 `},
 	}
@@ -225,8 +283,10 @@ func TestProjectAdopt_TheReportIsStable(t *testing.T) {
 env "local" {
   url        = "postgres://localhost:5432/app?sslmode=disable"
   dev        = "docker://postgres/17/dev"
-  frobnicate = "this does nothing"
-  widget     = "nor does this"
+  project = "this does nothing"
+  migration {
+    skip_lock = true
+  }
 }
 `)
 

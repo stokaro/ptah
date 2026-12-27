@@ -296,6 +296,25 @@ func TestApply_AKeyOfATableToItself_HappyPath(t *testing.T) {
 	c.Assert(alterCount(got), qt.Equals, 0)
 }
 
+func TestApply_ASelfReferenceWaitsForItsStandaloneUniqueIndex(t *testing.T) {
+	for _, target := range []string{platform.Postgres, platform.MySQL} {
+		t.Run(target, func(t *testing.T) {
+			c := qt.New(t)
+			table := ast.NewCreateTable("t").AddColumn(key("id")).AddColumn(nullable("code", "int")).AddColumn(nullable("parent", "int"))
+			index := ast.NewIndex("code_uq", "t", "code").SetUnique()
+			ref := foreignKey("t_parent", "parent", "t")
+			ref.Reference.Column = "code"
+			alter := addConstraint("t", ref)
+			nodes := planshape.Apply(target, []ast.Node{table, index, alter}, nil)
+			c.Assert(alterCount(nodes), qt.Equals, 1)
+			c.Assert(nodes[1], qt.Equals, index)
+			want := *alter
+			want.OneStatement = alter.Operations
+			c.Assert(nodes[2], qt.DeepEquals, &want)
+		})
+	}
+}
+
 // TestApply_AnIndexFollowsItsTable_HappyPath moves a new table's index to right
 // after the table, so a foreign key of the next table may read it.
 func TestApply_AnIndexFollowsItsTable_HappyPath(t *testing.T) {

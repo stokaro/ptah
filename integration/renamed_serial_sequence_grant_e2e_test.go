@@ -21,13 +21,11 @@ import (
 
 // A table created as items and renamed to products keeps the sequences its
 // columns own under their old names, items_id_seq and items_code_seq, while a
-// description writes the columns as BIGSERIAL and an identity clause, whose
-// replay creates products_id_seq and products_code_seq. A grant on either
-// sequence follows its column: the description names the sequence its replay
-// creates, a comparison matches the two names, and a plan names the sequence
-// the database holds. Described by the old name, the grant did not replay and
-// every `schema apply --dev-url` on such a table failed in the rehearsal
-// (stokaro/ptah#4064).
+// description keeps the renamed serial sequence and writes the identity
+// clause, whose replay creates products_code_seq. Grants follow the names the
+// replay creates. A declaration using shorthand for both columns can still
+// name the sequences PostgreSQL would create, and the plan grants on the
+// sequences the database holds (stokaro/ptah#4064, stokaro/ptah#7949).
 
 // renamedSerialFixture is a database holding the renamed table, with a role
 // granted USAGE on both sequences, a dev database and an empty one.
@@ -100,8 +98,8 @@ func (f renamedSerialFixture) sequenceGrants(c *qt.C, conn *dbschema.DatabaseCon
 }
 
 // TestSchemaInspectOfRenamedSerialTableReplaysE2E replays the description on
-// an empty database. The replay creates the sequences under the names the
-// columns give them and grants on both, and the description compares synced
+// an empty database. The replay preserves the explicit serial sequence name
+// and creates the identity sequence, and the description compares synced
 // with the database it came from.
 func TestSchemaInspectOfRenamedSerialTableReplaysE2E(t *testing.T) {
 	c := qt.New(t)
@@ -115,7 +113,7 @@ func TestSchemaInspectOfRenamedSerialTableReplaysE2E(t *testing.T) {
 		"--to", "file://"+described, "--dev-url", f.dev)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", compared))
-	c.Assert(f.sequenceGrants(c, f.empty.conn), qt.Equals, "products_code_seq=USAGE products_id_seq=USAGE")
+	c.Assert(f.sequenceGrants(c, f.empty.conn), qt.Equals, "items_id_seq=USAGE products_code_seq=USAGE")
 	c.Assert(strings.TrimSpace(compared), qt.Equals, "Schemas are synced, no changes to be made.")
 }
 

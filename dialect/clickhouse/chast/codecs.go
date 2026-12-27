@@ -24,7 +24,8 @@ func Codecs() []schemaext.Codec {
 		Prototype: &AlterStorage{}, Representation: schemaext.Operation, Version: 1,
 		Definition: json.RawMessage(fmt.Sprintf(`{"change":%s,"columns":{"type":"array","items":{"type":"object","required":["name","type"],`+
 			`"additionalProperties":false,"properties":{"name":{"type":"string","minLength":1},"type":{"type":"string","minLength":1},`+
-			`"value":{"enum":["DEFAULT","MATERIALIZED","ALIAS"]},"expression":{"type":"string"},"comment":{"type":"string"}}}}}`, change.Definition)),
+			`"value":{"enum":["DEFAULT","MATERIALIZED","ALIAS","EPHEMERAL"]},"expression":{"type":"string"},"comment":{"type":"string"},`+
+			`"codec":{"type":"string"},"ttl":{"type":"string"}}}}}`, change.Definition)),
 		Clone: func(payload schemaext.Payload) (schemaext.Payload, error) {
 			value, err := storageValue(payload)
 			if err != nil {

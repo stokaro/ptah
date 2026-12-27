@@ -133,7 +133,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		AlterTable: descriptor.AlterTableGrammar{KeyUsingIndex: true, AddNotNull: true},
 		Statements: descriptor.StatementGrammar{Extensions: true, UserTypes: true, GrantTargetLists: true},
 		Routines: descriptor.RoutineGrammar{
-			Body: descriptor.RoutineQuotedBody, TriggerConditions: true, DefaultDoBlockLanguage: "plpgsql",
+			Body: descriptor.RoutineQuotedBody, TriggerConditions: true, StatementTriggerByDefault: true, DefaultDoBlockLanguage: "plpgsql",
 		},
 	},
 	platform.MySQL: {
@@ -283,7 +283,7 @@ var oldParserSwitches = map[string]descriptor.Grammar{
 		Indexes:    descriptor.IndexGrammar{Alter: descriptor.AlterIndexRename},
 		Statements: descriptor.StatementGrammar{Extensions: true, UserTypes: true, GrantTargetLists: true},
 		Routines: descriptor.RoutineGrammar{
-			Body: descriptor.RoutineQuotedBody, TriggerConditions: true, DefaultDoBlockLanguage: "plpgsql",
+			Body: descriptor.RoutineQuotedBody, TriggerConditions: true, StatementTriggerByDefault: true, DefaultDoBlockLanguage: "plpgsql",
 		},
 	},
 	platform.Oracle: {

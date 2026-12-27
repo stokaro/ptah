@@ -92,6 +92,28 @@ func TestExpression(t *testing.T) {
 	}
 }
 
+func TestReadPartsDistinguishesColumnKeysFromExpressions(t *testing.T) {
+	tests := []struct {
+		name string
+		key  string
+		want []catalog.IndexPart
+	}{
+		{name: "bare column", key: "s", want: []catalog.IndexPart{{Name: "s"}}},
+		{name: "quoted column with punctuation", key: "`metric-name`", want: []catalog.IndexPart{{Name: "metric-name"}}},
+		{name: "list of columns", key: "a, `metric-name`", want: []catalog.IndexPart{{Name: "a"}, {Name: "metric-name"}}},
+		{name: "bare literal", key: "NULL", want: []catalog.IndexPart{{Expr: "NULL"}}},
+		{name: "quoted literal name", key: "`NULL`", want: []catalog.IndexPart{{Name: "NULL"}}},
+		{name: "literal string", key: "'s'", want: []catalog.IndexPart{{Expr: "'s'"}}},
+		{name: "expression amid column names", key: "s, lower(a)", want: []catalog.IndexPart{{Expr: "s, lower(a)"}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(chindexkey.ReadParts(test.key), qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // TestReported writes the key of a catalog index as [chindexkey.Written]
 // writes a declared one. A catalog projected from a declaration that names
 // only key columns carries Columns and no Parts, and those columns are names:

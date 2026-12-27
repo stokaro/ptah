@@ -189,9 +189,11 @@ func TestMySQLPromotedSpatialIndexStaysSyncedLive(t *testing.T) {
 	defer dropMySQLDatabase(c, context.Background(), adminDB, name)
 	dbURL := replaceMySQLDatabaseName(c, dbtarget.URL(t, dbtarget.MySQLAdmin), name)
 
+	// This test compares the server-selected index method. A POINT without
+	// an SRID still gets the promoted index and has no protected attribute.
 	_, err = adminDB.ExecContext(ctx, fmt.Sprintf(
 		"CREATE TABLE `%s`.`geo` "+
-			"(`id` BIGINT NOT NULL PRIMARY KEY, `location` POINT NOT NULL SRID 0)",
+			"(`id` BIGINT NOT NULL PRIMARY KEY, `location` POINT NOT NULL)",
 		name,
 	))
 	c.Assert(err, qt.IsNil)

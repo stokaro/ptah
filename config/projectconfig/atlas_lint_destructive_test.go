@@ -11,11 +11,9 @@ import (
 	"ptah.run/migration/lint"
 )
 
-// TestParseAtlas_DestructiveBlockGovernsEveryRuleOfTheGate reads the
-// `destructive` block of a lint policy. It sets the severity of every rule that
-// refuses a migration by default, so `error = false` leaves none of them an
-// error and `error = true` none of them a warning.
-func TestParseAtlas_DestructiveBlockGovernsEveryRuleOfTheGate(t *testing.T) {
+// TestParseAtlas_DestructiveBlockExcludesConstraintDrops reads the
+// `destructive` block of a lint policy, leaving constraint drops to `condrop`.
+func TestParseAtlas_DestructiveBlockExcludesConstraintDrops(t *testing.T) {
 	for _, test := range []struct{ value, severity string }{
 		{"false", "warning"},
 		{"true", "error"},
@@ -26,6 +24,8 @@ func TestParseAtlas_DestructiveBlockGovernsEveryRuleOfTheGate(t *testing.T) {
 			for _, rule := range lint.DefaultGateRules {
 				want[rule] = test.severity
 			}
+
+			delete(want, "integrity/drop-untyped-constraint")
 
 			cfg, err := projectconfig.ParseAtlas([]byte("lint {\n  destructive {\n    error = "+test.value+"\n  }\n}\n"), "atlas.hcl", "")
 

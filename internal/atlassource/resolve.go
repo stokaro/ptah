@@ -650,7 +650,7 @@ func (s Set) SchemaFileSources() []schemafile.Source {
 
 // schemaFile is the source as the schema file loader takes it.
 func (s Source) schemaFile() schemafile.Source {
-	return schemafile.Source{URL: s.Raw, VarValues: s.VarValues, VarsScoped: s.VarsScoped}
+	return schemafile.Source{URL: s.Raw, VarValues: s.VarValues, VarsScoped: s.VarsScoped, ProjectVars: s.projectVars}
 }
 
 func (s Set) resolveDatabase(ctx context.Context, opts ResolveOptions, finish HoldFunc) error {

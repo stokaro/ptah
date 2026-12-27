@@ -227,6 +227,15 @@ func ClientDelimiterRules(dialect string, caps capability.Capabilities) (rules c
 		BatchSeparator:       scripts.BatchSeparator,
 		TerminatorLine:       scripts.TerminatorLine,
 	}
+	if options.ExecutableComments != lexer.ExecutableCommentsNone {
+		rules.ExecutableCommentEnd = func(text string) int {
+			token := lexer.NewLexerWithOptions(text, options).NextToken()
+			if token.Type == lexer.TokenUnknown {
+				return token.End
+			}
+			return 0
+		}
+	}
 	// PL/SQL is the grammar whose body lines begin with a name, so a line of
 	// one may read like a directive after a semicolon.
 	if scripts.Bodies == descriptor.BodiesPLSQL {

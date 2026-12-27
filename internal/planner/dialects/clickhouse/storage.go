@@ -129,6 +129,7 @@ func (p *Planner) scheduleStorage(ctx context.Context, runtime featureplan.Runti
 	if err != nil {
 		return nil, err
 	}
+	indexStepsAfterColumns := orderIndexDrops(&common, steps, indexSteps, drops)
 	steps = append(steps, indexSteps...)
 	request.CommonSteps = steps
 	features, err := featurehost.Plan(ctx, runtime, request, names)
@@ -171,10 +172,10 @@ func (p *Planner) scheduleStorage(ctx context.Context, runtime featureplan.Runti
 			common.Dependencies = append(common.Dependencies, plangraph.Dependency{Before: rebuild, After: id})
 		}
 	}
-	// Index operations keep their sequence after the other objects: a
-	// replacement drops before it adds, and removals follow additions.
+	// Other index operations keep their sequence after the column and feature
+	// changes. A replacement's drop always precedes its addition.
 	previous := last
-	for _, step := range indexSteps {
+	for _, step := range indexStepsAfterColumns {
 		common.Dependencies = append(common.Dependencies, plangraph.Dependency{Before: previous, After: step.ID})
 		previous = step.ID
 	}
@@ -188,6 +189,35 @@ func (p *Planner) scheduleStorage(ctx context.Context, runtime featureplan.Runti
 		nodes = append(nodes, step.Payload...)
 	}
 	return nodes, nil
+}
+
+// orderIndexDrops advances drops on a table losing columns. The server
+// validates its remaining skipping indexes whenever it drops a column, and
+// a comparison can name a dropped index without capturing its expression.
+func orderIndexDrops(common *plangraph.Contribution[[]ast.Node], columns, indexes []featureplan.CommonStep, start plangraph.StepID) []featureplan.CommonStep {
+	columnDrops := make(map[objectidentity.Key][]plangraph.StepID)
+	for _, column := range columns {
+		if slices.ContainsFunc(column.Effects, func(effect plangraph.Effect) bool {
+			return effect.Action == plangraph.Drop && effect.Subject.Kind == objectidentity.KindColumn
+		}) {
+			columnDrops[column.Effects[0].Subject.Key()] = append(columnDrops[column.Effects[0].Subject.Key()], column.ID)
+		}
+	}
+	var later []featureplan.CommonStep
+	previous := start
+	for _, index := range indexes {
+		drops := columnDrops[index.Effects[0].Subject.Key()]
+		if index.Effects[1].Action != plangraph.Drop || len(drops) == 0 {
+			later = append(later, index)
+			continue
+		}
+		common.Dependencies = append(common.Dependencies, plangraph.Dependency{Before: previous, After: index.ID})
+		for _, drop := range drops {
+			common.Dependencies = append(common.Dependencies, plangraph.Dependency{Before: index.ID, After: drop})
+		}
+		previous = index.ID
+	}
+	return later
 }
 
 // between orders each of steps after before and ahead of after.

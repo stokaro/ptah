@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zclconf/go-cty/cty"
+
 	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/coverage"
@@ -45,6 +47,8 @@ import (
 
 // Options configures schema file loading.
 type Options struct {
+	// ProjectVars holds typed project-environment overrides for unscoped files.
+	ProjectVars map[string]cty.Value
 	// Contexts binds database interpretation before source dependency collection.
 	Contexts schemaext.ValueContextRuntime
 	// DatabaseURL supplies the target address for context binding and absolute
@@ -747,6 +751,7 @@ func parseSchemaFile(ctx context.Context, resolved string, opts Options) (*schem
 			SchemaNames:        opts.schemaNames,
 			Vars:               opts.Vars,
 			VarValues:          opts.VarValues,
+			ProjectVars:        opts.ProjectVars,
 			CoverageVocabulary: opts.CoverageVocabulary,
 			HCL:                opts.HCL,
 		})
@@ -975,6 +980,8 @@ func LoadAll(ctx context.Context, rawURLs []string, opts Options) (*schemamodel.
 // Source is one desired-state schema source URL together with the variable
 // values scoped to it.
 type Source struct {
+	// ProjectVars overrides load-wide project variables for this source.
+	ProjectVars map[string]cty.Value
 	// URL is the plain path or file:// URL to load.
 	URL string
 	// Path is the filesystem path to load, read as it is written, in place of
@@ -1107,10 +1114,14 @@ func (s Source) apply(opts Options) Options {
 		opts.schemaNames = *s.schemaNames
 	}
 	if !s.VarsScoped {
+		if s.ProjectVars != nil {
+			opts.ProjectVars = s.ProjectVars
+		}
 		return opts
 	}
 	opts.Vars = nil
 	opts.VarValues = s.VarValues
+	opts.ProjectVars = nil
 	return opts
 }
 

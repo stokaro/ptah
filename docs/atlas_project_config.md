@@ -79,6 +79,12 @@ env "local" {
 }
 ```
 
+An additional attribute in the selected `env` supplies a same-named variable
+when a schema file is loaded directly. The value retains its HCL type and takes
+precedence over a same-named `--var`. A string attribute can also be the source
+of a URL such as `env://desired`. Files reached through `data.hcl_schema` use
+that data block's `vars` scope.
+
 The supported attributes map to Ptah settings as follows:
 
 | Atlas setting | Ptah setting |
@@ -91,12 +97,15 @@ The supported attributes map to Ptah settings as follows:
 | `env.include` | `--include` default on the commands that take it; the `ptah-compat migrate diff` selection; the drift checks. See below |
 | `env.exclude` | `ptah-compat schema inspect --exclude`, `ptah-compat schema apply --exclude`, or `ptah-compat schema diff --exclude` default; the `ptah-compat migrate diff` exclusion (in full compatibility mode, `PTAH_ATLAS_MIGRATE_DIFF_EXCLUDE` replaces it); also read by `ptah-compat migrate down --plan` and the native verbs ([Excluded objects](project_config.md#excluded-objects)) |
 | `migration.baseline` | `ptah-compat migrate apply --baseline` default; the flag still wins when passed |
+| `migration.to_version` | Upper version bound for native `migrations up` and full-profile `migrate apply`; `--to-version` wins when passed |
+| `migration.exclude` | Excludes objects from migration diff and drift comparisons in full compatibility mode |
 | `migration.dir` | `--migrations-dir` or `--dir` default |
 | `migration.format` | `--dir-format` default where the command exposes that flag; safety gate for `ptah-compat migrate apply` |
 | `migration.revisions_schema` | `--migrations-schema` default |
 | `migration.lock_timeout` | `--lock-timeout` default |
 | `migration.exec_order` | `--exec-order` default |
 | `migration.tx_mode` | `migrations up --tx-mode` and `migrations validate --tx-mode` default |
+| `lint.review` | Review policy for `schema apply`. `ERROR`, `WARNING`, and `ALWAYS` require interactive review |
 | `lint.latest` | `migrations lint --latest` default |
 | `lint.git.base` | `migrations lint --git-base` default |
 | `lint.git.dir` | `migrations lint --git-dir` default |
@@ -119,7 +128,7 @@ The supported attributes map to Ptah settings as follows:
 | `diff.skip.drop_column` | Column-drop suppression for local schema diff/apply planning |
 | `diff.skip.drop_index` | Standalone index-drop suppression for local schema diff/apply planning |
 | `diff.skip.drop_schema` | Keeps every MySQL or MariaDB database a whole-server plan would drop, with everything in it |
-| `diff.concurrent_index.create` | PostgreSQL concurrent index creation where the command can execute without a surrounding transaction |
+| `diff.concurrent_index.create` or `diff.concurrent_index.add` | PostgreSQL concurrent index creation where the command can execute without a surrounding transaction |
 | `diff.concurrent_index.drop` | PostgreSQL concurrent index removal for standalone index drops, capability-gated |
 | `diff "<dialect>"` | At the top level or in an env, whose `skip` replaces the top-level ones. `allow_recreate = true` lets a ClickHouse plan create a table again, keeping its rows. Nested `skip` and `concurrent_index` apply to that dialect and refuse another dialect's plan they would change. Native `ptah` reads the block too. Strict compatibility refuses it |
 | `env.migration.repo.name` | Accepted and type-checked; no local behavior, matching the community binary |
@@ -315,9 +324,10 @@ behave the same way for column and standalone index removals, through the filter
 MySQL or MariaDB database a whole-server plan would drop, with everything in it.
 `drop_table` also keeps a database that holds a table, which is stricter than
 the community binary. Those four are the names Ptah's own diff policy models.
-The rest of the Atlas set is type-checked and reported as having no effect,
-because a policy Ptah cannot apply has to be visible rather than silently
-accepted.
+For `add_schema`, `modify_schema`, `add_table`, `modify_table`, `add_column`,
+`modify_column`, `add_index`, `modify_index`, `add_foreign_key`,
+`modify_foreign_key` and `drop_foreign_key`, a true value stops a plan that
+would include one of those changes. A plan with no matching change can proceed.
 
 A non-boolean `drop_schema` value is refused, matching the community binary,
 which reports `value of attr "drop_schema" cannot be read as bool` even on
@@ -633,10 +643,16 @@ a registry over plain HTTP. Both are Ptah extensions and
 `migrate new`, `migrate diff` and `migrate hash` refuse against it.
 
 `data "sql"` runs one query against `url` and accepts optional positional
-`args` containing strings, booleans, numbers, or nulls. The query must return
-one column, and every non-null row must have the same HCL type. A heterogeneous
-result fails explicitly. Its object result has `count`, the first row as
-`value` (null when there are no rows), and every row as `values`:
+`args` containing strings, booleans, numbers, or nulls. Whole numbers bind as
+signed 64-bit integers, and out-of-range integers are refused. With
+`args = [42]`, SQLite `SELECT typeof(?)` returns `integer` in Ptah and `real`
+in Atlas CE v1.4.0. The integer binding preserves precision for whole numbers
+above the exact range of a floating-point value.
+
+The query must return one column, and every non-null row must have the same
+HCL type. A heterogeneous result fails explicitly. Its object result has
+`count`, the first row as `value` (null when there are no rows), and every row
+as `values`:
 
 ```hcl
 data "sql" "tenants" {
@@ -666,9 +682,12 @@ default and is removed before the provider opens the URL.
 therefore invoke a definition declared in a nested shared file. Only root-level
 files whose names end in lowercase `.sql` are executed and emitted as
 migrations; nested files, uppercase `.SQL` files, and other extensions provide
-templates but are not emitted themselves. Missing template keys fail. Each
+templates but are omitted from the migration directory. Duplicate base file
+names and missing template keys fail. Each
 `vars` value must be a string, number, boolean, or homogeneous list of those
-types produced with `tolist`; numbers reach templates as `float64` values.
+types produced with `tolist`. Whole numbers reach templates as `int64` values
+and retain their decimal digits. Fractional numbers reach them as `float64`.
+Integers outside the signed 64-bit range are refused.
 
 Ptah computes `atlas.sum`, captures an immutable rendered migration directory,
 and exposes its URL as `data.template_dir.<name>.url`. `migrate new` and a
@@ -1054,53 +1073,14 @@ selected environment only, and it reads the value after `var`, `local` and `data
 are available. An unselected `env` carrying the attribute spelling does not fail
 the command, which is what Atlas CE does as well.
 
-A second value rule covers the names Atlas CE decodes into something other than
-a structure — a bool, a string, or a list of strings — that Ptah has no
-equivalent for. Ptah accepts the name and reports it as having no effect, but the
-value still has to be the kind the community binary requires, because that binary
-refuses a wrong-typed value before any command runs:
+Ptah reads a top-level `env` as a block. As an attribute it can only be
+`null`, which leaves the environment unset. Atlas CE follows the same rule.
 
-```text
-atlas.hcl "drop_column" at atlas.hcl:5 must be a bool
-```
-
-| Scope | Name | Required value |
-| --- | --- | --- |
-| `diff.skip` and `env.diff.skip` | `add_schema`, `modify_schema`, `add_table`, `modify_table`, `add_column`, `modify_column`, `drop_column`, `add_index`, `modify_index`, `drop_index`, `add_foreign_key`, `modify_foreign_key`, `drop_foreign_key` | a bool |
-| `lint` and `env.lint` | `review` | a string |
-| `env.migration` | `exclude` | a list of strings |
-| top level | `env` written as an attribute | a block; only `null` is accepted as a value |
-
-`null` is accepted for every one of them, as it is on the community binary.
-`drop_schema` and `drop_table` are absent from the table because Ptah acts on
-them, so they are supported settings rather than ignored names. The membership
-was measured name by name and is not "every change kind": `add_view`,
-`drop_func`, `modify_trigger`, `add_type`, `drop_sequence`, `add_check`,
-`drop_role`, `add_policy`, `add_extension` and `drop_domain` are among the names
-the community binary does not decode inside `skip`, so any value is accepted for
-them.
-
-A list-valued name takes a tuple, a list or a set of strings, so
-`exclude = toset(["a", "b"])` under `migration` is accepted. A null *element*
-inside one is not, which is the one place `null` stops being accepted here — the community binary
-answers `null value is not allowed` for `["public.t1", null]`, and it makes no
-difference whether the list was written literally or came from a
-`variable "tables" { type = list(string) }`. One bare string is not a
-one-element list here, and an object is refused even when it is empty —
-`migration { exclude = {} }` is an error where `repo = {}` is not, which is the shape that
-separates a list-valued name from a struct-valued one.
-
-The top-level `env` row is the same distinction taken one step further. Atlas CE
-fills that field from `env` blocks and decodes no value spelling for it at all,
-so `env = {}` is refused where an empty object satisfies every name in the block
-rule above. The `env` block spelling is untouched.
-
-`env.migration.baseline` is no longer one of them. It is a supported name now:
-`migrate apply` reads it as the config spelling of `--baseline`, and the flag
-still wins when it is passed. `env.migration.exclude` is still type-checked and
-not acted on — it has no Ptah setting behind it, and `env.exclude` is the
-separate, supported name. `env.include` is supported, and its value is checked
-as a list or set of strings.
+`env.migration.exclude` takes a list, tuple, or set of strings, such as
+`exclude = toset(["a", "b"])`. Invalid values such as a single string, an
+object, or a list containing `null` produce a configuration error. The full
+profile uses these filters when comparing migrations and checking drift.
+An explicit `migrate drift --exclude` overrides them for that run.
 
 The scope matters throughout. A `baseline` written at `env` level, inside `lint`,
 or in a top-level `migration` block is not decoded by the community binary, and

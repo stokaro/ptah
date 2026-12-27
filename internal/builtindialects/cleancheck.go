@@ -29,8 +29,7 @@ const (
 	// reader leaves out: a table in the recycle bin, and the container table of
 	// a materialized view.
 	oracleSeedTables = "SELECT t.table_name FROM all_tables t" +
-		" WHERE t.owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND t.dropped = 'NO'" +
-		" AND NOT EXISTS (SELECT 1 FROM all_mviews m WHERE m.owner = t.owner AND m.container_name = t.table_name)"
+		" WHERE t.owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND t.dropped = 'NO'" + OracleStandaloneTablePredicate
 	// sqlServerCleanTables reads sys.tables. A replay and a rehearsal each empty
 	// every user schema of a SQL Server dev database, so the probe reads them
 	// all and returns the first table in byte order. is_ms_shipped leaves the
@@ -65,6 +64,8 @@ const (
 		"\n\t\t\tWHERE o.object_type = 'TABLE'" +
 		"\n\t\t\t  AND o.object_name NOT LIKE 'BIN$%'" +
 		"\n\t\t\t  AND o.generated = 'N'" +
+		"\n\t\t\t  AND EXISTS (SELECT 1 FROM all_tables t WHERE t.owner = USER AND t.table_name = o.object_name AND t.dropped = 'NO'" +
+		OracleStandaloneTablePredicate + ")" +
 		"\n\t\t\tORDER BY o.object_name"
 )
 

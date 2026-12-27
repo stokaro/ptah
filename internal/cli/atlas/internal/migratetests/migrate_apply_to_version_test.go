@@ -117,6 +117,25 @@ func TestCompatCommand_MigrateApplyToVersionDryRunPreviewsTheSamePrefix(t *testi
 	c.Assert(atlastest.CompatTableNames(c, dbPath), qt.Not(qt.Contains), "tv_one")
 }
 
+func TestCompatMigrateApplyTakesTheProjectToVersion(t *testing.T) {
+	c := qt.New(t)
+	t.Chdir(t.TempDir())
+	atlastest.WriteAtlasApplyProjectMigration(c, "migrations", "1_first.sql", "CREATE TABLE tv_first (id INTEGER);\n")
+	atlastest.WriteAtlasApplyProjectMigration(c, "migrations", "2_second.sql", "CREATE TABLE tv_second (id INTEGER);\n")
+	atlastest.WriteAtlasApplyProjectSum(c, "migrations")
+	dbPath, err := filepath.Abs("apply.db")
+	c.Assert(err, qt.IsNil)
+	writeAtlasApplyBaselineProjectConfig(c, dbPath, "    to_version = \"1\"\n")
+
+	out, err := atlastest.RunCompatOutput("migrate", "apply", "--env", "local")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Check(atlastest.SqliteAtlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"1"})
+
+	out, err = atlastest.RunCompatOutput("migrate", "apply", "--env", "local", "--to-version", "2")
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+	c.Check(atlastest.SqliteAtlasRevisionVersions(c, dbPath), qt.DeepEquals, []string{"1", "2"})
+}
+
 // TestCompatCommand_MigrateApplyToVersionRefusals covers the three ways the
 // bound can be wrong. Each row states what the invocation asks for and the
 // diagnostic it must get; none of them may apply anything.

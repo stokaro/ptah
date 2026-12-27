@@ -250,14 +250,7 @@ func columnStorage(caps capability.Capabilities, col *ast.ColumnNode) (string, e
 	if err := chkey.RefuseNullSafeComparison(caps, fmt.Sprintf("the TTL of column %q", col.Name), storage.TTL); err != nil {
 		return "", err
 	}
-	var clauses strings.Builder
-	if storage.Codec != "" {
-		clauses.WriteString(" CODEC(" + storage.Codec + ")")
-	}
-	if storage.TTL != "" {
-		clauses.WriteString(" TTL " + storage.TTL)
-	}
-	return clauses.String(), nil
+	return chcolumn.StorageClauses(storage.Codec, storage.TTL), nil
 }
 
 // unknownKind refuses a generated kind ClickHouse has no clause for, such as

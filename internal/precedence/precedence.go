@@ -214,6 +214,8 @@ type table struct {
 	calledPrefix map[string]bool
 	// spelling maps an operator synonym to the spelling the key prints.
 	spelling map[string]string
+	// binaryCalls maps a function form to the binary operator it spells.
+	binaryCalls map[string]string
 	// symbols lists the operators written with symbols, longest first, so
 	// that adjacent symbol characters read as the longest operator they
 	// spell.
@@ -452,6 +454,7 @@ var schemes = map[string]*table{
 		// operands at one level.
 		associative: wordSet("AND", "OR", "XOR"),
 		spelling:    map[string]string{"MOD": "%", "!=": "<>"},
+		binaryCalls: map[string]string{"mod": "%"},
 		symbols: []string{
 			"<=>",
 			"<=", ">=", "<>", "!=", "<<", ">>",
@@ -483,6 +486,7 @@ var schemes = map[string]*table{
 		synonyms: map[string]string{
 			"current_timestamp": "now", "localtime": "now", "localtimestamp": "now",
 			"current_date": "curdate", "current_time": "curtime",
+			"day": "dayofmonth",
 		},
 		units: wordSet(
 			"MICROSECOND", "SECOND", "MINUTE", "HOUR", "DAY", "WEEK", "MONTH",
@@ -2292,6 +2296,8 @@ func (r *reader) word(word string) (operation, bool) {
 		return r.caseCall()
 	case r.table.niladic[upper] != "" && !opens:
 		return atomOperation(r.table.niladic[upper] + "()"), true
+	case opens && r.table.binaryCalls[strings.ToLower(word)] != "":
+		return r.call(strings.ToLower(word))
 	case r.table.keywords[upper] || r.table.literals[upper]:
 		return operation{}, false
 	case !opens && r.table.foldsNames:
@@ -2316,6 +2322,12 @@ func (r *reader) call(name string) (operation, bool) {
 		return *cast, true
 	}
 	if operator, shifts := r.table.shifts[name]; shifts && len(arguments) == 2 && isInterval(arguments[1]) {
+		return r.binaryOperation(operator, r.table.binary[operator], arguments[0], arguments[1]), true
+	}
+	if operator, found := r.table.binaryCalls[name]; found {
+		if len(arguments) != 2 {
+			return operation{}, false
+		}
 		return r.binaryOperation(operator, r.table.binary[operator], arguments[0], arguments[1]), true
 	}
 	if synonym, found := r.table.synonyms[name]; found {

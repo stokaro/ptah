@@ -45,7 +45,7 @@ func applyAlterSequence(database *schemamodel.Database, document *Document, node
 			ErrUnmodeledStatement, written))
 	}
 	if node.OwnedBy == "NONE" {
-		sequence.OwnedBy = ""
+		sequence.OwnedBy = "NONE"
 		return nil
 	}
 	owner, err := readOwner(database, document, "ALTER SEQUENCE "+written, sequence.Schema, node.OwnedBy, sourcePlatform)

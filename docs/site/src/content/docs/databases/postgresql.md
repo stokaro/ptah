@@ -1377,10 +1377,11 @@ back. Where the migration also dropped the sequence, the rollback creates it aga
 moves it past the values of every column that draws from it. A sequence the migration
 kept stays at its value, because other tables may use it.
 
-Where the desired schema is another database, a `SERIAL` column asks for a sequence of
-its own type, whatever type the sequence of that database was left with. A sequence
-that `--exclude` names, as in `--exclude 'public.t_id_seq[type=sequence]'`, keeps its
-type while the column changes. It also stays where the column becomes a plain `integer`
+Where the desired schema is another database, a new table reproduces the type and
+settings of a sequence that Ptah describes separately. A shorthand `SERIAL`
+declaration creates a sequence of the column's type on a new table. A sequence that
+`--exclude` names, as in `--exclude 'public.t_id_seq[type=sequence]'`, keeps its type
+while the column changes. It also stays where the column becomes a plain `integer`
 or `bigint`. The column then only loses its default.
 
 A `numeric` column that declares no precision holds any number. So `numeric` declared
@@ -3706,14 +3707,14 @@ starts clean.
 ## Standalone sequences
 
 PostgreSQL creates an implicit sequence for every `SERIAL` column and identity
-column; you do not declare those, and Ptah's introspection deliberately
-excludes them, so a plain `SERIAL` column never produces a spurious diff. A
-column the database holds as `SERIAL` and the declaration writes as a plain type
-is a difference: the plan drops its default and its sequence. A grant on one is
-still read and compared; see [Roles and grants](#roles-and-grants). A
-*standalone* sequence — declared with `//ptah:schema:sequence`, typically
-to share one number generator across tables — is a first-class object with the
-full lifecycle.
+column. Ptah describes an owned serial sequence separately when its name, type,
+or options differ from what `SERIAL` would create. This preserves the sequence
+settings and its column's `nextval` default on replay. A column the database
+holds as `SERIAL` and the declaration writes as a plain type loses its default
+and its sequence unless the declaration keeps the sequence separately. Grants
+are read and compared in either form. See [Roles and grants](#roles-and-grants).
+A standalone sequence declared with `//ptah:schema:sequence` can also be shared
+across tables and managed independently.
 
 A plain column the declaration writes as `SERIAL` is a difference too. The column
 takes a sequence, the default and the owner, then a `setval` that moves the

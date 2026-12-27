@@ -133,7 +133,9 @@ func TestCompatRunReportsIgnoredAtlasConstructsTogether(t *testing.T) {
 	c.Assert(os.WriteFile("atlas.hcl", []byte(`env "local" {
   url     = "sqlite://`+filepath.ToSlash(filepath.Join(dir, "inspect.db"))+`"
   project = "ignored"
-  owner   = "ignored"
+  migration {
+    owner = "ignored"
+  }
 }
 `), 0o600), qt.IsNil)
 	cmd := atlas.NewCompatCommand("atlas")

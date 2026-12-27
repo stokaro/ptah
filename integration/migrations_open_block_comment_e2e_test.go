@@ -134,3 +134,32 @@ func TestMigrationsUpAppliesAGlobInATypographicQuoteE2E(t *testing.T) {
 		"SELECT toString(count()) FROM schema_migrations",
 	}), qt.DeepEquals, [][]string{{"1"}, {"1"}})
 }
+
+func TestSQLiteOpenBlockCommentRefusesSchemaAndMigrationE2E(t *testing.T) {
+	c := qt.New(t)
+	target := "sqlite://" + filepath.Join(c.TempDir(), "target.db")
+	original := writeSQLSchema(c, "CREATE TABLE a (id int); CREATE TABLE b (id int);")
+	applied := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", original, "--auto-approve")
+	c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+
+	const broken = "CREATE TABLE a (id int);\n/* missing close\nCREATE TABLE b (id int);\n"
+	schema := writeSQLSchema(c, broken)
+	refused := runPtahIn(c, "schema", "apply", "--db-url", target, "--schema-file", schema, "--auto-approve")
+	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0, historyComment(refused))
+	c.Assert(refused.Stderr, qt.Contains, "the script ends inside a block comment that begins at line 2, column 1")
+	c.Assert(catalogReadBack(c, target, []string{"SELECT CAST(COUNT(*) AS TEXT) FROM sqlite_schema WHERE name = 'b'"}),
+		qt.DeepEquals, [][]string{{"1"}})
+
+	dir := c.TempDir()
+	migration := "CREATE TABLE c (id int);\n/* missing close\nCREATE TABLE d (id int);\n"
+	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_step.up.sql"), []byte(migration), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_step.down.sql"), []byte("DROP TABLE c;\n"), 0o600), qt.IsNil)
+	up := runPtahIn(c, "migrations", "up", "--db-url", target, "--migrations-dir", dir)
+	c.Assert(up.ExitCode, qt.Not(qt.Equals), 0, historyComment(up))
+	c.Assert(up.Stderr, qt.Contains, "the script ends inside a block comment that begins at line 2, column 1")
+	c.Assert(catalogReadBack(c, target, []string{"SELECT CAST(COUNT(*) AS TEXT) FROM sqlite_schema WHERE name IN ('c', 'd')",
+		"SELECT CAST(COUNT(*) AS TEXT) FROM schema_migrations"}), qt.DeepEquals, [][]string{{"0"}, {"0"}})
+	linted := runPtahIn(c, "migrations", "lint", "--dialect", "sqlite", "--dir", dir)
+	c.Assert(linted.ExitCode, qt.Equals, 1, historyComment(linted))
+	c.Assert(linted.Stdout, qt.Contains, "0000000001_step.up.sql:2 [error] correctness/syntax-error")
+}

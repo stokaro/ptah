@@ -197,6 +197,7 @@ func compareReportingUndecidedAdditions(
 	// out is compared as the key the server holds, not added again.
 	database = compare.WithDeclaredKeysOutOfScope(desired, database, opts.Dialect, identifierSemantics)
 	database = compare.WithIndexOwnedUniqueKeys(database, identifierSemantics, rules.Indexes)
+	database = compare.WithOwnedSerialDefaults(desired, database, opts.Dialect, identifierSemantics)
 	// The feature comparison runs before the index comparison, and reads a
 	// renamed index under the name the plan gives it. The renames read the
 	// index kinds the tables' preparation states, as the index comparison does.
@@ -351,6 +352,7 @@ func compareReportingUndecidedAdditions(
 	compare.ForeignKeyBackingIndexesLeaving(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyBackingIndexesTakenOver(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyIndexesStaying(database, diff, opts.Dialect, identifierSemantics)
+	compare.ForeignKeysTakingOverIndexes(database, diff, opts.Dialect, identifierSemantics)
 	compare.ConstraintComments(desired, database, diff, opts, caps, identifierSemantics, rules.Constraints)
 
 	// The declaration of every table those constraints name, for a target that

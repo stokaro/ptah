@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
@@ -44,6 +45,8 @@ type autoIncrementKeys struct {
 	// plan gives the table, the statement that makes it so, behind its comment. The statement
 	// that replaces the key takes it over; see [autoIncrementKeys.startsWithPrimaryKey].
 	starts map[string][]ast.Node
+	// stopsWithPrimary records a counter that stops in its primary-key replacement.
+	stopsWithPrimary map[string]bool
 	// behindKeys is, for each table, the column changes that wait for the plan to drop the keys
 	// over the columns; see [Planner.behindTheirKeys].
 	behindKeys map[string][]ast.Node
@@ -84,13 +87,14 @@ type currentKey struct {
 // the other dialects of this planner. [Planner.holdAutoIncrementKeys] adds the ones it drops.
 func (p *Planner) autoIncrementKeysOf(diff *difftypes.SchemaDiff) autoIncrementKeys {
 	keys := autoIncrementKeys{
-		semantics:  diff.EffectiveIdentifierSemantics(p.targetDialect()),
-		gained:     make(map[string]gainedKey),
-		lost:       make(map[string][]currentKey),
-		added:      make(map[difftypes.IndexRef]struct{}),
-		dropped:    make(map[difftypes.IndexRef]struct{}),
-		starts:     make(map[string][]ast.Node),
-		behindKeys: make(map[string][]ast.Node),
+		semantics:        diff.EffectiveIdentifierSemantics(p.targetDialect()),
+		gained:           make(map[string]gainedKey),
+		lost:             make(map[string][]currentKey),
+		added:            make(map[difftypes.IndexRef]struct{}),
+		dropped:          make(map[difftypes.IndexRef]struct{}),
+		starts:           make(map[string][]ast.Node),
+		stopsWithPrimary: make(map[string]bool),
+		behindKeys:       make(map[string][]ast.Node),
 	}
 	if !p.isMySQLFamily() {
 		return keys
@@ -107,6 +111,7 @@ func (p *Planner) autoIncrementKeysOf(diff *difftypes.SchemaDiff) autoIncrementK
 		for _, field := range table.ColumnsAdded {
 			if field.AutoInc && !field.Primary && !field.Unique {
 				p.gainAutoIncrementKey(keys, diff, table.TableName, field.Name)
+				p.gainAddedCounterPrimaryKey(keys, diff, table.TableName, field.Name)
 			}
 		}
 		for _, column := range table.ColumnsModified {
@@ -117,6 +122,30 @@ func (p *Planner) autoIncrementKeysOf(diff *difftypes.SchemaDiff) autoIncrementK
 		}
 	}
 	return keys
+}
+
+func (k autoIncrementKeys) primaryKeysDroppedByStopping(diff *difftypes.SchemaDiff, dialect string) map[constraintHostKey]struct{} {
+	released := keyrelease.PrimaryKeysBehindAutoIncrement(diff, dialect)
+	released.Constraints = slices.DeleteFunc(released.Constraints, func(drop difftypes.ConstraintRemovalInfo) bool {
+		return k.stopsWithPrimary[k.tableKey(drop.TableName)]
+	})
+	return released.ConstraintSet()
+}
+
+// gainAddedCounterPrimaryKey joins an added counter to its composite key.
+// A MODIFY COLUMN can wait for the primary-key phase, but the added column
+// has to exist for subsequent indexes and therefore needs the key with it.
+func (p *Planner) gainAddedCounterPrimaryKey(keys autoIncrementKeys, diff *difftypes.SchemaDiff, table, column string) {
+	if _, gained := keys.gained[keys.key(table, column)]; gained || removesPrimaryKeyOf(diff, table, keys.semantics) {
+		return
+	}
+	for _, add := range diff.ConstraintsAdded {
+		if add.Type == "PRIMARY KEY" && keys.tableKey(add.TableName) == keys.tableKey(table) && keys.startsWith(add.Columns, column) {
+			keys.gained[keys.key(table, column)] = gainedKey{constraint: p.primaryKeyAdditionNode(diff, add), columns: add.Columns, replaces: add.Replaces}
+			keys.added[keys.identity(difftypes.IndexRef{Name: add.Name, TableName: table})] = struct{}{}
+			return
+		}
+	}
 }
 
 func startsCounting(column difftypes.ColumnDiff) bool {
@@ -227,6 +256,34 @@ func (k autoIncrementKeys) keysOf(diff *difftypes.SchemaDiff, table *difftypes.T
 		}
 	}
 	return keys
+}
+
+// replacesCounterKey reports a UNIQUE addition under which an existing
+// AUTO_INCREMENT column remains keyed after its old key leaves.
+func (k autoIncrementKeys) replacesCounterKey(diff *difftypes.SchemaDiff, addition difftypes.ConstraintAdditionInfo) bool {
+	if len(addition.Columns) == 0 {
+		return false
+	}
+	column := addition.Columns[0]
+	for _, table := range diff.TablesModified {
+		if k.tableKey(table.TableName) != k.tableKey(addition.TableName) {
+			continue
+		}
+		return k.holdsCounter(&table, column) && !k.keepsAKey(diff, &table, column)
+	}
+	for _, observed := range diff.ObservedConstraintHosts {
+		if k.tableKey(observed.Table.QualifiedName()) == k.tableKey(addition.TableName) {
+			table := difftypes.TableDiff{TableName: addition.TableName, Current: observed}
+			return k.holdsCounter(&table, column) && !k.keepsAKey(diff, &table, column)
+		}
+	}
+	return false
+}
+
+func (k autoIncrementKeys) holdsCounter(table *difftypes.TableDiff, column string) bool {
+	return slices.ContainsFunc(table.Current.Table.Columns, func(held catalog.Column) bool {
+		return held.IsAutoIncrement && k.sameColumn(held.Name, column)
+	})
 }
 
 // keepsAKey reports a column that starts a key of table the plan does not remove. MODIFY

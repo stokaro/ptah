@@ -73,6 +73,7 @@ func (n namedIndex) rename(database *schemamodel.Database, to string) error {
 	case n.index != nil:
 		n.index.Name = to
 	case n.constraint != nil:
+		n.target.renamePromotedColumnKey(n.constraint.Name, to)
 		n.constraint.Name = to
 	case n.primaryKey:
 		n.target.table.PrimaryKeyName = to

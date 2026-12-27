@@ -98,10 +98,6 @@ var atlasDriftProjectRefusals = []struct {
 		refusal: "Ptah does not implement its behavior: " + atlasDriftSkipLockReason,
 	},
 	{
-		path: "migration.exclude", flag: "exclude",
-		refusal: "Ptah does not read it yet; pass the patterns with --exclude, which takes precedence",
-	},
-	{
 		path: "migration.lock_name", flag: atlasLockNameFlag,
 		refusal: "Ptah does not read it yet; pass the name with --lock-name, which takes precedence",
 	},
@@ -406,6 +402,7 @@ func resolveAtlasVerbInstances(
 	if !flags.readsProject() {
 		return resolved, nil
 	}
+	flags.mergePtahEnv = true
 	set, loaded, err := openAtlasProjectsWithPolicy(resolved.context, flags, policy)
 	if err != nil || !loaded {
 		return resolved, err
@@ -437,16 +434,21 @@ func resolveAtlasVerbInstances(
 	// a single env.
 	var ptah projectconfig.Config
 	if flags.envName != "" {
-		if ptah, err = projectconfig.LoadPtahFile(projectconfig.PtahFileName, flags.envName); err != nil {
+		if ptah, err = projectconfig.LoadPtahForAtlas(projectconfig.PtahFileName, flags.envName, set.projects[0].Config); err != nil {
 			return atlasVerbArgs{}, err
 		}
 	}
 	configs := make([]projectconfig.Config, 0, len(set.projects))
+	useExcludeFlag := atlasFlagValueSet(verb.flags, resolved.args, "exclude")
 	for _, project := range set.projects {
 		if err := policy.ValidateProjectConfig(project.Config); err != nil {
 			return atlasVerbArgs{}, err
 		}
-		configs = append(configs, projectconfig.Merge(ptah, project.Config))
+		config := projectconfig.Merge(ptah, project.Config)
+		if useExcludeFlag {
+			config.MigrationExclude = nil
+		}
+		configs = append(configs, config)
 	}
 	dirs := set.projects[:1]
 	if ownDirs {

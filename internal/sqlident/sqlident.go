@@ -14,6 +14,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/sqlutil"
 	"ptah.run/internal/barename"
 	"ptah.run/internal/tableref"
@@ -415,6 +416,14 @@ func UnquoteDoubleQuoted(part string) string {
 		return strings.ReplaceAll(part[1:len(part)-1], `""`, `"`)
 	}
 	return part
+}
+
+// PostgresName reads one PostgreSQL name part as the server binds it.
+func PostgresName(written string) string {
+	if unquoted := UnquoteDoubleQuoted(written); unquoted != written {
+		return unquoted
+	}
+	return identifier.FoldLower.Apply(written)
 }
 
 // QuotePostgresQualified quotes every part of a dotted PostgreSQL-family name,

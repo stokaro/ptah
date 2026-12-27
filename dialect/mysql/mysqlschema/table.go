@@ -16,7 +16,7 @@ const Owner = "ptah.run/mysql"
 // `CREATE TABLE ... ENGINE=... AUTO_INCREMENT=... CHARSET=...`. They apply when
 // the table is created. A read reports the character set; the engine and the
 // next auto-increment value are not read, so no plan changes the options of
-// a table that exists.
+// a table that exists. A non-default engine is retained for creating a copy.
 const TableKind schemaext.Kind = "ptah.run/mysql/table"
 
 // DesiredTable is the options a declaration states for one table. An empty
@@ -38,6 +38,7 @@ type DesiredTable struct {
 // records it with [WithObservedTable], and a declaration projects to it with
 // [DesiredTable.Observed].
 type ObservedTable struct {
+	Engine  string `json:"engine,omitempty"`
 	Charset string `json:"charset,omitempty"`
 }
 
@@ -47,10 +48,16 @@ type ObservedTable struct {
 // that already holds the kind is refused, and so is a charset that is not a
 // name.
 func WithObservedTable(facets schemaext.Facets, charset string) (schemaext.Facets, error) {
-	if charset == "" {
+	return WithObservedStorage(facets, charset, "")
+}
+
+// WithObservedStorage records the table character set and non-default engine
+// that inspecting a table must specify to recreate it.
+func WithObservedStorage(facets schemaext.Facets, charset, engine string) (schemaext.Facets, error) {
+	if charset == "" && engine == "" {
 		return facets, nil
 	}
-	observed := &ObservedTable{Charset: charset}
+	observed := &ObservedTable{Charset: charset, Engine: engine}
 	if err := ValidateObservedTable(observed); err != nil {
 		return schemaext.Facets{}, err
 	}
@@ -103,7 +110,7 @@ func (v *ObservedTable) Desired() *DesiredTable {
 	if v == nil {
 		return nil
 	}
-	return &DesiredTable{Charset: v.Charset}
+	return &DesiredTable{Charset: v.Charset, Engine: v.Engine}
 }
 
 // Observed projects a declaration as the options a read of a table created
@@ -143,7 +150,10 @@ func ValidateObservedTable(v *ObservedTable) error {
 	if v == nil {
 		return tableValidation(schemaext.Observed, fmt.Errorf("%w: nil MySQL table options observation", schemaext.ErrInvalidValue))
 	}
-	return tableValidation(schemaext.Observed, validName("charset", v.Charset))
+	if err := validName("charset", v.Charset); err != nil {
+		return tableValidation(schemaext.Observed, err)
+	}
+	return tableValidation(schemaext.Observed, validName("engine", v.Engine))
 }
 
 // validName accepts empty, and otherwise a name of ASCII letters, digits and

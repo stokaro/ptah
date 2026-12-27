@@ -27,24 +27,47 @@ func (ViewQueries) EquivalentViewQueries(_ context.Context, request schemacompar
 	answers := make([]schemacomparison.ViewQueryAnswer, len(request.Pairs))
 	for i, pair := range request.Pairs {
 		answers[i] = schemacomparison.ViewQueryUndecided
-		if request.Identifiers.DefaultSchema == "" {
-			continue
-		}
-		declared, err := sqlqualifier.LocalViewBody(pair.Declared, platform.ClickHouse, request.Identifiers.DefaultSchema, chcolumn.UnquoteIdentifier)
-		if err != nil {
-			continue
-		}
-		held, err := sqlqualifier.LocalViewBody(pair.Held, platform.ClickHouse, request.Identifiers.DefaultSchema, chcolumn.UnquoteIdentifier)
-		if err != nil {
-			continue
-		}
-		left, leftOK := viewQueryTokens(declared)
-		right, rightOK := viewQueryTokens(held)
-		if leftOK && rightOK && slices.Equal(left, right) {
+		left, leftOK := localViewQueryTokens(pair.Declared, request.Identifiers.DefaultSchema)
+		right, rightOK := localViewQueryTokens(pair.Held, request.Identifiers.DefaultSchema)
+		if leftOK && rightOK && sameViewTokens(left, right) {
 			answers[i] = schemacomparison.ViewQueryEquivalent
 		}
 	}
 	return answers, nil
+}
+
+func localViewQueryTokens(body, database string) ([]lexer.Token, bool) {
+	if database != "" {
+		local, err := sqlqualifier.LocalViewBody(body, platform.ClickHouse, database, chcolumn.UnquoteIdentifier)
+		if err != nil {
+			return nil, false
+		}
+		body = local
+	}
+	return viewQueryTokens(body)
+}
+
+func sameViewTokens(declared, held []lexer.Token) bool {
+	if len(declared) != len(held) {
+		return false
+	}
+	for i, actual := range held {
+		wanted := declared[i]
+		if wanted != actual && (wanted.Type != lexer.TokenString || !redactedLiteral(actual)) {
+			return false
+		}
+	}
+	return true
+}
+
+// HasRedactedLiteral recognizes the placeholder ClickHouse returns for a
+// literal it withholds from SHOW and SELECT over system tables.
+func HasRedactedLiteral(body string) bool {
+	return slices.ContainsFunc(sqlreach.SignificantTokens(body, true, platform.ClickHouse), redactedLiteral)
+}
+
+func redactedLiteral(token lexer.Token) bool {
+	return token.Type == lexer.TokenString && token.Value == "'[HIDDEN]'"
 }
 
 // viewQueryTokens ignores formatting and source-relation quoting while

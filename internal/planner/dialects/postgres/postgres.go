@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -710,6 +711,10 @@ func (p *Planner) addSelfReferencingForeignKeys(
 			qualifyForeignKeyRef(declaredTables, table, fkRef, scope)
 			fkRef.OnDelete = selfRefFK.OnDelete
 			fkRef.OnUpdate = selfRefFK.OnUpdate
+			fkRef.Deferrable = selfRefFK.Deferrable
+			fkRef.Initially = selfRefFK.Initially
+			fkRef.Match = selfRefFK.Match
+			fkRef.NotEnforced = selfRefFK.NotEnforced
 			result = append(result, p.createForeignKeyAlterStatement(table.QualifiedName(), selfReferencingForeignKeyName(table.Name, selfRefFK), []string{selfRefFK.FieldName}, fkRef))
 		}
 	}
@@ -793,7 +798,7 @@ func (p *Planner) addNewTableColumns(
 	// The column itself is not looked up. Finding it by the table's Go STRUCT
 	// name and a scan of every field in the schema is a parser artifact
 	// reaching into the planner (stokaro/ptah#2315).
-	for _, column := range tableDiff.ColumnsAdded {
+	for _, column := range deporder.ColumnsForAdd(tableDiff.ColumnsAdded, p.targetDialect(), semantics) {
 		columnNode := modelast.FromFieldWithoutForeignKeys(column, vocabulary.Enums, "postgres")
 		if column.Primary {
 			columnNode.SetNotNullConstraintName(modelast.KeyColumnNotNullName(table.Name, column))
@@ -2068,9 +2073,16 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		return nil, err
 	}
 	nodes = p.dropRemovedSchemas(nodes, diff)
+	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	nodes = releasePartitionBounds(nodes, diff, semantics)
+	requirePartitionForeignKeyValidation(nodes, diff, semantics)
+	nodes, err = releaseNamespaceNames(nodes, diff, p.targetDialect(), semantics)
+	if err != nil {
+		return nil, err
+	}
 	// Over the scheduled plan: another statement earlier would shift the
 	// places the owners' operations join it at.
-	nodes = laterStepsAsOwner(diff, nodes, diff.EffectiveIdentifierSemantics(p.targetDialect()))
+	nodes = laterStepsAsOwner(diff, nodes, semantics)
 	if p.exact() {
 		// Over the scheduled plan, owner operations included, because what a
 		// guard is for depends on every statement before it.
@@ -2079,8 +2091,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	return nodes, nil
 }
 
-// refuseUnplannedChanges refuses a diff holding a change this planner writes
-// no statement for, before anything is planned.
+// refuseUnplannedChanges validates the diff before any statements are planned.
 func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
 	if err := schemaprecondition.RefuseDatabaseChanges(DialectName, diff); err != nil {
 		return err
@@ -2102,7 +2113,26 @@ func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
 	if err := schemaprecondition.RefuseConstraintDisables(p.targetDialect(), p.capabilities(), diff); err != nil {
 		return err
 	}
-	return schemaprecondition.RefuseRoleMemberships(p.targetDialect(), p.capabilities(), diff)
+	if err := schemaprecondition.RefuseRoleMemberships(p.targetDialect(), p.capabilities(), diff); err != nil {
+		return err
+	}
+	// The identity check alone. Nothing is resolved: an addition carries its
+	// own declaration (stokaro/ptah#2315).
+	if err := indexscope.ValidateDiffWithSemantics(
+		p.targetDialect(),
+		diff.EffectiveIdentifierSemantics(p.targetDialect()),
+		diff,
+	); err != nil {
+		return err
+	}
+	// Row-level security belongs to its feature owner on this family, which
+	// plans it through the runtime. A shared row-security entry reaches this
+	// planner only in a diff built by hand, and planning nothing for it
+	// would report an access-control change applied.
+	if err := schemaprecondition.RefuseSharedRowSecurity(p.targetDialect(), diff); err != nil {
+		return err
+	}
+	return refuseUsedTypeRebuilds(diff)
 }
 
 func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.Runtime, diff *difftypes.SchemaDiff, windows *featurehost.Windows) ([]ast.Node, error) {
@@ -2116,26 +2146,6 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// resolvers below and the statements that accompany what they resolve cannot
 	// disagree about which table a reference belongs to.
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
-	// The identity check alone. Nothing is resolved: an addition carries its
-	// own declaration (stokaro/ptah#2315).
-	if err := indexscope.ValidateDiffWithSemantics(
-		p.targetDialect(),
-		diff.EffectiveIdentifierSemantics(p.targetDialect()),
-		diff,
-	); err != nil {
-		return nil, err
-	}
-	// Row-level security belongs to its feature owner on this family, which
-	// plans it through the runtime. A shared row-security entry reaches this
-	// planner only in a diff built by hand, and planning nothing for it
-	// would report an access-control change applied.
-	if err := schemaprecondition.RefuseSharedRowSecurity(p.targetDialect(), diff); err != nil {
-		return nil, err
-	}
-
-	if err := refuseUsedTypeRebuilds(diff); err != nil {
-		return nil, err
-	}
 
 	// The columns of an enum that is created again change their type as any
 	// other column does, so every step below sees them; see
@@ -2298,6 +2308,11 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// 5e. A generated column that reads a column whose type changes leaves
 	// its table, behind a guard that refuses what the rebuild cannot restate.
 	result = dropRebuiltGeneratedColumns(result, generatedRebuilds)
+	triggerColumns, err := p.planTriggerColumnChanges(diff, semantics)
+	if err != nil {
+		return nil, err
+	}
+	result = append(result, triggerColumns.drops...)
 
 	// 6. Add and modify table columns (must be done before creating RLS policies that depend on columns)
 	result = p.addAndModifyTableColumns(result, diff)
@@ -2307,9 +2322,6 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	result = restoreRebuiltGeneratedColumns(result, generatedRebuilds, diff.DeclaredUserTypes)
 	result = restoreEnumReaders(result, enumReaders)
 	result = p.restoreKeptSequenceOwners(result, diff)
-
-	// 6.5. Add foreign key constraints for newly added columns (must be done after all columns exist)
-	result = p.addForeignKeyConstraintsForModifiedTables(result, earlyForeignKeys)
 
 	// 6.7. Associate added sequences with their owning table.column and apply
 	// option changes to existing sequences, now that tables exist.
@@ -2328,6 +2340,7 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// creates are ordered with the views, since either may read the other.
 	result = p.addNewViewLikeObjects(result, diff, relationPlaced, rebuild)
 	result = p.modifyExistingViews(result, diff, rebuild)
+	result = append(result, triggerColumns.restores...)
 	lateViewRebuild := rebuildReadsRemovedColumn(diff, rebuild)
 	schedule := viewRebuildSchedule{late: lateViewRebuild}
 	lateIndex := p.lateViewIndexFilter(diff, rebuild, lateViewRebuild)
@@ -2373,8 +2386,9 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 		return nil, err
 	}
 
-	// 10.6. Add field-level foreign keys for new tables after referenced
+	// 10.6. Add field-level foreign keys after referenced
 	// unique indexes and constraints have been created.
+	result = p.addForeignKeyConstraintsForModifiedTables(result, earlyForeignKeys)
 	result = p.addForeignKeyConstraintsForNewTables(result, earlyForeignKeys)
 
 	// 10.7. Comments on the constraints both sides already hold. A constraint
@@ -2423,7 +2437,11 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// constraints and the tables they depend on. A trigger may fire on UPDATE
 	// OF a column, and a view reads columns and, through GROUP BY, a primary
 	// key; dropped first, neither leaves a column drop relying on CASCADE.
-	result = p.removeTriggers(result, diff)
+	remainingTriggers := *diff
+	remainingTriggers.TriggersRemoved = slices.DeleteFunc(slices.Clone(diff.TriggersRemoved), func(trigger difftypes.TriggerRef) bool {
+		return triggerColumns.removed[triggerHostOf(trigger.TableName, trigger.TriggerName, semantics)]
+	})
+	result = p.removeTriggers(result, &remainingTriggers)
 	result = p.removeEarlyGeneratedColumns(result, diff, earlyColumns, ahead)
 	result = p.removeViewLikes(result, diff, rebuild, ahead, droppedPolicies)
 
@@ -2997,8 +3015,8 @@ func alterSequenceFromDiff(target schemamodel.Sequence, changes map[string]strin
 	if _, ok := changes["cycle"]; ok {
 		node.SetCycle(target.Cycle)
 	}
-	if _, ok := changes["owned_by"]; ok && target.OwnedBy != "" {
-		node.SetOwnedBy(target.OwnedBy)
+	if _, ok := changes["owned_by"]; ok {
+		node.SetOwnedBy(cmp.Or(target.OwnedBy, "NONE"))
 	}
 	return node
 }

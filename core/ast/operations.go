@@ -334,6 +334,9 @@ type AddConstraintOperation struct {
 	// [capability.DisabledConstraints] never sees it: its planner refuses a
 	// diff that disables a constraint before any statement is built.
 	Disabled bool
+	// ValidateOnAdd prevents an online planner from separating the addition
+	// from validation when the target cannot defer it for this table.
+	ValidateOnAdd bool
 }
 
 // Accept hands the visitor this operation.

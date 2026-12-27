@@ -25,15 +25,12 @@ const IgnoreExtensionFlagName = "ignore-extension"
 // cascades into everything built on it (stokaro/ptah#3373).
 func RegisterIgnoreExtensionFlag(flags *pflag.FlagSet, target *[]string) {
 	flags.StringArrayVar(target, IgnoreExtensionFlagName, nil,
-		"Database extension the comparison must leave alone, neither created nor dropped (repeatable; adds to the defaults)")
+		"Database extension the comparison must leave alone, neither created nor dropped (repeatable; adds to the project and default lists)")
 }
 
 // CompareOptionsIgnoringExtensions builds comparison options whose ignored
-// extensions are the defaults plus whatever this invocation asked for.
-//
-// The value comes from the flag when the flag was given, and otherwise from the
-// project config, which is the precedence [EffectiveString] applies to every
-// other setting a command reads from both.
+// extensions include the defaults, the project protections and additional
+// names requested through the flag.
 //
 // base carries the options a caller has already built -- the server-resolved
 // expression maps, say -- and is not modified; nil asks for the defaults. The
@@ -53,17 +50,17 @@ func CompareOptionsIgnoringExtensions(
 			opts.IgnoredExtensions = config.DefaultCompareOptions().IgnoredExtensions
 		}
 	}
-	opts.IgnoredExtensions = appendIgnoredExtensions(
-		opts.IgnoredExtensions,
-		effectiveIgnoredExtensions(cmd, flagValue, cfg.IgnoredExtensionsValue()),
-	)
+	configured := cfg.IgnoredExtensionsValue()
+	opts.IgnoredExtensions = appendIgnoredExtensions(opts.IgnoredExtensions, configured.Value)
+	if flagChanged(cmd, IgnoreExtensionFlagName) || !configured.Present {
+		opts.IgnoredExtensions = appendIgnoredExtensions(opts.IgnoredExtensions, flagValue)
+	}
 	return opts
 }
 
 // EffectiveIgnoredExtensions returns every extension a command's comparison
-// leaves alone: the defaults plus the --ignore-extension values, where the
-// command registers that flag and it was given, and otherwise the project
-// config's list.
+// leaves alone: the defaults, the project config's list and the explicit
+// --ignore-extension values.
 func EffectiveIgnoredExtensions(cmd *cobra.Command, cfg projectconfig.Config) ([]string, error) {
 	var flagValue []string
 	if cmd.Flags().Lookup(IgnoreExtensionFlagName) != nil {
@@ -73,20 +70,6 @@ func EffectiveIgnoredExtensions(cmd *cobra.Command, cfg projectconfig.Config) ([
 		}
 	}
 	return CompareOptionsIgnoringExtensions(cmd, flagValue, cfg, nil).IgnoredExtensions, nil
-}
-
-// effectiveIgnoredExtensions resolves the requested list the way every other
-// setting with both a flag and a config key is resolved: an explicit flag
-// first, then a present config value, then nothing.
-func effectiveIgnoredExtensions(
-	cmd *cobra.Command,
-	flagValue []string,
-	configValue projectconfig.Value[[]string],
-) []string {
-	if flagChanged(cmd, IgnoreExtensionFlagName) || !configValue.Present {
-		return flagValue
-	}
-	return configValue.Value
 }
 
 // appendIgnoredExtensions adds the requested names to the list already in

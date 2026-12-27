@@ -226,6 +226,18 @@ func Definition(name, typ, keyword, expression, comment string) string {
 	return strings.Join(parts, " ")
 }
 
+// StorageClauses spells the optional clauses after the column definition.
+func StorageClauses(codec, ttl string) string {
+	var clauses strings.Builder
+	if codec != "" {
+		clauses.WriteString(" CODEC(" + codec + ")")
+	}
+	if ttl != "" {
+		clauses.WriteString(" TTL " + ttl)
+	}
+	return clauses.String()
+}
+
 // StringLiteral quotes s as a ClickHouse string literal, doubling every single
 // quote it holds. A backslash doubles too, since ClickHouse reads one as an escape.
 func StringLiteral(s string) string {

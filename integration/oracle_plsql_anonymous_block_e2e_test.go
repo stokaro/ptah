@@ -40,11 +40,12 @@ BEGIN
   INSERT INTO plu_anon VALUES (2);
 END;
 /
+<<payload>>
 DECLARE
   n NUMBER := 3;
 BEGIN
-  INSERT INTO plu_anon VALUES (n);
-END;
+  INSERT INTO plu_anon VALUES (payload.n);
+END payload;
 CREATE TABLE after_anon (id NUMBER);
 `)
 	writeRoutineMigration(c, dir, "1700000000_blocks.down.sql", "DROP TABLE after_anon;\nDROP TABLE plu_anon;\n")
@@ -75,10 +76,11 @@ func TestMigrationsOracleRefusesABlockThatCommitsE2E(t *testing.T) {
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE PROCEDURE")
 	dir := c.TempDir()
 	writeRoutineMigration(c, dir, "1700000000_commit.up.sql", `CREATE TABLE before_commit (id NUMBER);
+<<committing_block>>
 BEGIN
   INSERT INTO before_commit VALUES (1);
   COMMIT;
-END;
+END committing_block;
 `)
 	writeRoutineMigration(c, dir, "1700000000_commit.down.sql", "DROP TABLE before_commit;\n")
 	options := clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute, Env: environmentWithoutPtahVariables()}

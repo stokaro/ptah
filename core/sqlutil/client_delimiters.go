@@ -25,10 +25,9 @@ import (
 // expanded, so `-- atlas:delimiter \n\n` selects a blank line as the
 // terminator. `DELIMITER ;` restores normal splitting.
 //
-// The two spellings differ in one respect a script can see: a delimiter
-// announced by the Atlas form is honored even when the delimiter itself reads
-// as a comment (`-- end` alone on a line, say), while the MySQL form never
-// matches its delimiter inside comment text. String literals, quoted
+// The MySQL form uses the first argument and the Atlas form uses the rest of
+// the line. The Atlas form also recognizes a delimiter that reads as a comment,
+// such as `-- end` alone on a line. String literals, quoted
 // identifiers, comments and dollar-quoted bodies are otherwise passed through
 // unchanged, so a delimiter spelled inside one of them is not rewritten.
 func NormalizeClientDelimiters(input string) string {

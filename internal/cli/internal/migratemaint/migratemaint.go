@@ -13,8 +13,10 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"ptah.run/config/projectconfig"
 	"ptah.run/dbschema"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
@@ -32,6 +34,8 @@ type Options struct {
 	DirFormat     string
 	Force         bool
 	AtlasEnv      string
+	ConfigPath    string
+	EnvName       string
 
 	ConnectTimeout      string
 	MigrationsSchema    string
@@ -45,10 +49,12 @@ func RegisterFlags(flags *pflag.FlagSet, opts *Options) {
 	flags.StringVar(&opts.MigrationsDir, "migrations-dir", "./migrations", "Directory containing migration files")
 	flags.StringVar(&opts.Version, "version", "", "Migration version to operate on (required)")
 	flags.StringVar(&opts.DirFormat, "dir-format", string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
-	flags.StringVar(&opts.DBURL, "db-url", "", "Database URL used to verify applied state; when omitted, applied state is not checked")
+	flags.StringVar(&opts.DBURL, "db-url", "", "Database URL used to verify applied state (default: project database URL)")
 	flags.BoolVar(&opts.Force, "force", false, "Proceed even when the migration is already applied")
 	flags.StringVar(&opts.AtlasEnv, "atlas-env", "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.ConnectTimeout)
+	dbcli.RegisterConfigFlag(flags, &opts.ConfigPath)
+	dbcli.RegisterEnvFlag(flags, &opts.EnvName)
 	dbcli.RegisterMigrationsSchemaFlag(flags, &opts.MigrationsSchema)
 	dbcli.RegisterMigrationsTableFlag(flags, &opts.MigrationsTable)
 	dbcli.RegisterMigrationsEngineFlag(flags, &opts.MigrationsEngine)
@@ -64,7 +70,14 @@ type Resolved struct {
 
 // Resolve validates the directory, parses the version, and parses the directory
 // format.
-func (o *Options) Resolve() (Resolved, error) {
+func (o *Options) Resolve(cmd *cobra.Command) (Resolved, error) {
+	cfg, err := dbcli.LoadProjectConfig(cmd, o.ConfigPath)
+	if err != nil {
+		return Resolved{}, err
+	}
+	if err := o.applyProjectConfig(cmd, cfg); err != nil {
+		return Resolved{}, err
+	}
 	if o.MigrationsDir == "" {
 		return Resolved{}, fmt.Errorf("--migrations-dir is required")
 	}
@@ -83,6 +96,25 @@ func (o *Options) Resolve() (Resolved, error) {
 		return Resolved{}, err
 	}
 	return Resolved{Dir: o.MigrationsDir, Version: version, Format: format}, nil
+}
+
+func (o *Options) applyProjectConfig(cmd *cobra.Command, cfg projectconfig.Config) error {
+	dir, err := dbcli.EffectiveMigrationDir(cmd, "migrations-dir", o.MigrationsDir, cfg)
+	if err != nil {
+		return err
+	}
+	o.MigrationsDir = dir
+	effective := func(flag, value string, field projectconfig.StringField) string {
+		return dbcli.EffectiveString(cmd, flag, value, cfg.StringValue(field))
+	}
+	o.DBURL = effective("db-url", o.DBURL, projectconfig.StringDatabaseURL)
+	o.DirFormat = effective("dir-format", o.DirFormat, projectconfig.StringMigrationFormat)
+	o.AtlasEnv = effective("atlas-env", o.AtlasEnv, projectconfig.StringEnvName)
+	o.ConnectTimeout = effective(dbcli.ConnectTimeoutFlagName, o.ConnectTimeout, projectconfig.StringMigrationConnectTimeout)
+	o.MigrationsSchema = effective(dbcli.MigrationsSchemaFlagName, o.MigrationsSchema, projectconfig.StringMigrationRevisionsSchema)
+	o.MigrationsTable = effective(dbcli.MigrationsTableFlagName, o.MigrationsTable, projectconfig.StringMigrationRevisionsTable)
+	o.RevisionTableFormat = effective(dbcli.RevisionTableFormatFlagName, o.RevisionTableFormat, projectconfig.StringMigrationRevisionFormat)
+	return nil
 }
 
 // Guard refuses to modify an already-applied version. With --db-url it queries

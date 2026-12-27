@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/config"
@@ -11,6 +12,8 @@ import (
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/probetext"
+	"ptah.run/internal/sqlident"
+	"ptah.run/internal/sqlreach"
 	"ptah.run/internal/storedbody"
 )
 
@@ -25,6 +28,10 @@ type ViewBodyProbe struct {
 	// Object names the view in a warning, such as `view active_items`. It is
 	// never sent to the server.
 	Object string
+	// UnchangedStarTable reports whether a physical table's declared and
+	// current column names and order match. It is called for the explicit
+	// source of a simple SELECT * FROM schema.table, including inside a CTE.
+	UnchangedStarTable func(schema, name string) bool
 }
 
 // ResolveViewBodies asks the connected server to spell each declared view body
@@ -54,10 +61,10 @@ type ViewBodyProbe struct {
 // transaction's rollback and the session, so without it every comparison
 // would leave one view behind.
 //
-// A body that selects `*`, see [SelectsStar], is returned unresolved without
-// asking. The server expands the star against the columns the database holds
-// now, while the declaration asks for the columns the desired tables declare,
-// and an answer from the current columns would hide a column the plan adds.
+// For `SELECT * FROM schema.table`, the probe can use the live expansion
+// when the caller confirms that the table has its declared column list.
+// Other stars are returned unresolved: an answer from the current columns
+// could hide a column the plan adds.
 // A body the server refuses -- one that reads a column or a table the plan has
 // not created yet, for one -- is returned unresolved too. Other dialects, and a
 // connection pinned to a session with a transaction open, return nil, for the
@@ -112,7 +119,7 @@ func resolveOneViewBody(
 	place probeViewPlacement,
 ) (config.ViewBody, error) {
 	body := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(probe.Body), ";"))
-	if body == "" || SelectsStar(body) {
+	if body == "" || unresolvedViewStar(body, dialect, probe.UnchangedStarTable) {
 		return config.ViewBody{}, nil
 	}
 	// The body follows AS at the top level of the statement, where nothing
@@ -144,6 +151,45 @@ func resolveOneViewBody(
 	}
 	answer.Resolved = true
 	return answer, nil
+}
+
+func unresolvedViewStar(body, dialect string, unchanged func(schema, name string) bool) bool {
+	if !SelectsStar(body) {
+		return false
+	}
+	if unchanged == nil {
+		return true
+	}
+	tokens := sqlreach.SignificantTokens(body, sqlreach.DialectUsesBackslashEscapes(dialect), dialect)
+	found := false
+	for i := 1; i < len(tokens); i++ {
+		if !tokens[i].MatchOperatorValue("*") || !startsSelectItem(tokens[i-1]) {
+			continue
+		}
+		found = true
+		if !simpleViewStarSource(tokens, i) || !unchanged(sqlident.PostgresName(tokens[i+2].Value),
+			sqlident.PostgresName(tokens[i+4].Value)) {
+			return true
+		}
+	}
+	return !found
+}
+
+func simpleViewStarSource(tokens []lexer.Token, star int) bool {
+	if star+4 >= len(tokens) || !tokens[star-1].MatchIdentifierValue("SELECT") ||
+		!tokens[star+1].MatchIdentifierValue("FROM") || !probeRelationName(tokens[star+2]) ||
+		!tokens[star+3].MatchOperatorValue(".") || !probeRelationName(tokens[star+4]) {
+		return false
+	}
+	if star+5 == len(tokens) || tokens[star+5].MatchOperatorValue(")") {
+		return true
+	}
+	clauses := []string{"WHERE", "GROUP", "HAVING", "WINDOW", "ORDER", "LIMIT", "OFFSET", "FETCH", "UNION", "INTERSECT", "EXCEPT"}
+	return slices.ContainsFunc(clauses, tokens[star+5].MatchIdentifierValue)
+}
+
+func probeRelationName(token lexer.Token) bool {
+	return token.Type == lexer.TokenIdentifier || (token.Type == lexer.TokenString && strings.HasPrefix(token.Value, `"`))
 }
 
 // SelectsStar reports whether a view body selects `*` or `name.*` anywhere,

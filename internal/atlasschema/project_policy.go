@@ -17,6 +17,7 @@ import (
 func ProjectDiffPolicy(cfg projectconfig.Config) DiffPolicy {
 	policy := DiffPolicy{
 		SkipChangeKinds:               cfg.Diff.SkipChangeKinds(),
+		GuardedSkips:                  cfg.Diff.Skip.GuardedSkips(),
 		ConcurrentIndexCreate:         cfg.Diff.ConcurrentIndexCreate(),
 		ConcurrentIndexDrop:           cfg.Diff.ConcurrentIndexDrop(),
 		ConcurrentIndexCreateDisabled: cfg.Diff.ConcurrentIndexCreateDisabled(),
@@ -53,6 +54,9 @@ func diffSettings(values projectconfig.DialectDiffValues) DiffSettings {
 		if value.Set {
 			settings[setting] = value.Value
 		}
+	}
+	for name, value := range values.Skip.GuardedSkips() {
+		settings[SkipSetting(planext.ChangeKind(name))] = value.Value
 	}
 	return settings
 }

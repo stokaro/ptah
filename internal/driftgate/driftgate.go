@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"ptah.run/catalog"
@@ -37,6 +38,8 @@ import (
 	"ptah.run/internal/backslashmode"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/planstyle"
+	"ptah.run/internal/revisiontable"
+	"ptah.run/internal/schemaselection"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/shadow"
@@ -77,7 +80,7 @@ type Options struct {
 	History HistoryReader
 	// MetadataTables are the target's bookkeeping tables under the names the
 	// run configured, which no migration creates.
-	MetadataTables []string
+	MetadataTables revisiontable.Tables
 	// IgnoredExtensions names extensions the target may hold that no applied
 	// migration creates, as `ignore_extensions` in ptah.yaml does.
 	IgnoredExtensions []string
@@ -246,6 +249,17 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 	}
 
 	info := c.opts.Conn.Info()
+	if c.opts.Selection.Diagnostics != nil {
+		schemas := c.opts.Selection.Schemas
+		if len(schemas) == 0 {
+			if scope := schemaselection.FromURL(info.URL).Scope; scope != "" {
+				schemas = []string{scope}
+			}
+		}
+		if len(schemas) > 0 {
+			fmt.Fprintf(c.opts.Selection.Diagnostics, "Drift comparison covers schemas %s.\n", strings.Join(schemas, ", "))
+		}
+	}
 	// The selectors that matched nothing join the check whatever it finds, so
 	// a drifted or an undecided check says which exclusion left nothing out.
 	var unmatched []string
@@ -259,7 +273,8 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 		Repeatables:       history.Repeatables,
 		Dialect:           info.Dialect,
 		Capabilities:      info.Capabilities,
-		MetadataTables:    c.opts.MetadataTables,
+		Schemas:           c.opts.Selection.Schemas,
+		ReadURLScope:      true,
 		CompareOptions:    c.compare,
 		Scope:             c.scope(&unmatched, &replayed),
 		ConnectTimeout:    c.opts.ConnectTimeout,
@@ -334,12 +349,10 @@ func Reconcile(ctx context.Context, runtime *engine.Runtime, info catalog.Server
 func (c *Check) scope(unmatched *[]string, replayed **schemamodel.Database) func(
 	context.Context, *catalog.Database, *schemamodel.Database,
 ) (*catalog.Database, *schemamodel.Database, error) {
-	if len(c.opts.Selection.Include) == 0 && len(c.opts.Selection.Exclude) == 0 && len(c.opts.DiffPolicy.UndecidedSchemaObjects) == 0 {
-		return nil
-	}
 	info := c.opts.Conn.Info()
 	selection := c.opts.Selection
 	selection.Names = c.opts.Conn
+	selection.HistoryTables = c.opts.MetadataTables
 	forward := selection.Unmatched
 	selection.Unmatched = func(report atlasfilter.ExcludeReport) {
 		*unmatched = selection.ExcludeSources.Ordered(report.Unmatched)

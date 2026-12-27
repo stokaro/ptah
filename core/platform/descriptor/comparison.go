@@ -52,6 +52,10 @@ type Comparison struct {
 	// a constraint. A diff that takes such a key away names no constraint, and
 	// the plan drops the table's key with a statement that names none.
 	GeneratedKeyIsColumnFlag bool `json:"generated_key_is_column_flag,omitempty"`
+	// ConstraintChangesRebuild reports that the planner changes table constraints
+	// by rebuilding the table from its declaration. The constraint definition
+	// can identify the change without a name to use in DROP CONSTRAINT.
+	ConstraintChangesRebuild bool `json:"constraint_changes_rebuild,omitempty"`
 	// InternalIndexPrefix begins the name of an index the engine builds for
 	// itself and no statement can name, such as SQLite's autoindexes.
 	InternalIndexPrefix string `json:"internal_index_prefix,omitempty"`

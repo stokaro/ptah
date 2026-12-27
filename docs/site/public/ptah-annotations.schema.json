@@ -1083,6 +1083,10 @@
               "description": "Explicit CHECK constraint name.",
               "type": "string"
             },
+            "collate": {
+              "description": "Column collation.",
+              "type": "string"
+            },
             "comment": {
               "description": "Column comment.",
               "type": "string"

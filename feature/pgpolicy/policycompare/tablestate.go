@@ -80,11 +80,11 @@ func compareTableState(request schemaext.FacetComparisonRequest, owner schemaext
 	if !owner.Desired || !owner.Current {
 		return nil
 	}
-	if stateLimited(request.Desired.Coverage, owner.Subject) {
+	desiredKnowledge := request.Desired.Coverage.Lookup(pgpolicy.TableStateKind, owner.Subject)
+	if stateLimited(request.Desired.Coverage, owner.Subject) && (desired == nil || desiredKnowledge.State == schemaext.Unrepresentable) {
 		undecidedState(result, owner.Subject, "the desired source could not describe this table's row-security switches")
 		return nil
 	}
-	desiredKnowledge := request.Desired.Coverage.Lookup(pgpolicy.TableStateKind, owner.Subject)
 	currentKnowledge := request.Current.Coverage.Lookup(pgpolicy.TableStateKind, owner.Subject)
 	// A declaration that names the table's policies and not its switches
 	// requests the owner's default, which keeps the switches the table has
@@ -111,6 +111,13 @@ func compareTableState(request schemaext.FacetComparisonRequest, owner schemaext
 		}
 		return adoptTableState(result, owner.Subject, current)
 	}
+	appendTableStateChange(result, owner.Subject, desired, current)
+	return nil
+}
+
+// appendTableStateChange compares known operands, treating an unset value
+// as the default with both switches off.
+func appendTableStateChange(result *schemaext.FacetComparisonResult, subject objectidentity.ID, desired *pgpolicy.DesiredTableState, current *pgpolicy.ObservedTableState) {
 	if current == nil {
 		current = &pgpolicy.ObservedTableState{}
 	}
@@ -119,12 +126,11 @@ func compareTableState(request schemaext.FacetComparisonRequest, owner schemaext
 	}
 	countTableState(&result.Counts[0], desired.Enabled || desired.Forced, current.Enabled || current.Forced)
 	if desired.Enabled == current.Enabled && desired.Forced == current.Forced {
-		return nil
+		return
 	}
 	result.Changes = append(result.Changes, schemaext.FacetChange{Kind: pgpolicy.TableStateKind,
-		Change: schemaext.ChangeRecord{Subject: owner.Subject, Value: &pgpolicy.TableStateChange{
+		Change: schemaext.ChangeRecord{Subject: subject, Value: &pgpolicy.TableStateChange{
 			Before: current, After: desired, Access: pgpolicy.TableStateAccess(current, desired)}}})
-	return nil
 }
 
 // countTableState counts a compared table whose row-level security is on, by

@@ -225,7 +225,10 @@ func TestIntrospectWritesTheSkippingIndexOfAnAccountThatReadsItE2E(t *testing.T)
 				"introspect", "--db-url", connectedAs(c, database, names.Replace("{user}")), "--out", out, "--single-file")
 
 			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
-			c.Assert(filesIn(c, out), qt.Contains, "s_bf")
+			generated := filesIn(c, out)
+			c.Assert(generated, qt.Contains, `name="s_bf" fields="s"`)
+			c.Assert(generated, qt.Contains, `platform.clickhouse.type="bloom_filter(0.01)"`)
+			c.Assert(generated, qt.Contains, `platform.clickhouse.granularity="2"`)
 		})
 	}
 }

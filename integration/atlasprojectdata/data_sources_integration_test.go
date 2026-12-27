@@ -291,15 +291,15 @@ env "local" {
 	c.Assert(err, qt.ErrorMatches, `data\.sql\.selected: query rows have inconsistent types: number then string`)
 }
 
-func TestAtlasDataSQLUsesPinnedNumericArgumentType(t *testing.T) {
+func TestAtlasDataSQLBindsNumbersWithoutRoundingIntegers(t *testing.T) {
 	c := qt.New(t)
 	dir := t.TempDir()
 	databaseURL := "sqlite://" + filepath.ToSlash(filepath.Join(dir, "query.db"))
 	raw := fmt.Appendf(nil, `
 data "sql" "selected" {
   url   = %s
-  query = "SELECT typeof(?)"
-  args  = [42]
+  query = "SELECT typeof(?) || ':' || CAST(? AS TEXT) || ':' || typeof(?)"
+  args  = [42, 9007199254740993, 0.5]
 }
 env "local" {
   url = jsonencode(data.sql.selected)
@@ -312,7 +312,7 @@ env "local" {
 	})
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(cfg.DatabaseURL, qt.Equals, `{"count":1,"value":"real","values":["real"]}`)
+	c.Assert(cfg.DatabaseURL, qt.Equals, `{"count":1,"value":"integer:9007199254740993:real","values":["integer:9007199254740993:real"]}`)
 }
 
 func TestAtlasDataSQLRefusesUnsupportedRowShapes(t *testing.T) {
@@ -721,7 +721,7 @@ env "local" {
 	c.Assert(sum.Entries[0].Name, qt.Equals, "1_init.sql")
 }
 
-func TestAtlasDataTemplateDirectoryMatchesPinnedVariableTypes(t *testing.T) {
+func TestAtlasDataTemplateDirectoryPreservesVariableValues(t *testing.T) {
 	tests := []struct {
 		name      string
 		template  string
@@ -729,10 +729,16 @@ func TestAtlasDataTemplateDirectoryMatchesPinnedVariableTypes(t *testing.T) {
 		want      string
 	}{
 		{
-			name:      "number is float64",
+			name:      "whole number is an exact integer",
 			template:  `{{ printf "%T:%v" .value .value }}`,
-			variables: `{ value = 42 }`,
-			want:      "float64:42",
+			variables: `{ value = 9007199254740993 }`,
+			want:      "int64:9007199254740993",
+		},
+		{
+			name:      "fractional number is float64",
+			template:  `{{ printf "%T:%v" .value .value }}`,
+			variables: `{ value = 0.25 }`,
+			want:      "float64:0.25",
 		},
 		{
 			name:      "string list keeps its element type",
@@ -741,10 +747,10 @@ func TestAtlasDataTemplateDirectoryMatchesPinnedVariableTypes(t *testing.T) {
 			want:      "[]string:[a b]",
 		},
 		{
-			name:      "number list keeps its element type",
-			template:  `{{ printf "%T:%v" .value .value }}`,
-			variables: `{ value = tolist([1, 2]) }`,
-			want:      "[]float64:[1 2]",
+			name:      "mixed number list keeps whole values in decimal form",
+			template:  `{{ range .value }}{{ . }};{{ end }}`,
+			variables: `{ value = tolist([10000000, 0.5, 9007199254740993]) }`,
+			want:      "10000000;0.5;9007199254740993;",
 		},
 		{
 			name:      "boolean list keeps its element type",
@@ -788,6 +794,11 @@ func TestAtlasDataTemplateDirectoryRefusesUnsupportedVariableTypes(t *testing.T)
 			variables: `{ value = null }`,
 			wantError: `atlas\.hcl "vars" at .*:4: attribute "vars" must be a map of strings, numbers or booleans, got: dynamic`,
 		},
+		{
+			name:      "integer exceeds driver range",
+			variables: `{ value = 9223372036854775808 }`,
+			wantError: `atlas\.hcl "vars" at .*:4: integer is outside the signed 64-bit range`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -796,6 +807,27 @@ func TestAtlasDataTemplateDirectoryRefusesUnsupportedVariableTypes(t *testing.T)
 			c.Assert(err, qt.ErrorMatches, test.wantError)
 		})
 	}
+}
+
+func TestAtlasDataTemplateDirectoryRefusesDuplicateBasenames(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	templateDir := filepath.Join(dir, "templates")
+	c.Assert(os.MkdirAll(filepath.Join(templateDir, "shared"), 0o700), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(templateDir, "1.sql"), []byte("SELECT 1;"), 0o600), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(templateDir, "shared", "1.sql"), []byte("SELECT 2;"), 0o600), qt.IsNil)
+	raw := []byte(`data "template_dir" "selected" {
+  path = "templates"
+}
+env "local" {
+  migration {
+    dir = data.template_dir.selected.url
+  }
+}`)
+
+	_, err := projectconfig.ParseAtlas(raw, filepath.Join(dir, "atlas.hcl"), "local")
+
+	c.Assert(err, qt.ErrorMatches, `.*duplicate template name "1\.sql" in 1\.sql and shared/1\.sql.*`)
 }
 
 func parseTemplateDirectoryVariables(c *qt.C, source, variables string) (projectconfig.Config, error) {

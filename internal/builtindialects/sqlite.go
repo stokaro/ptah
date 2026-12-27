@@ -150,6 +150,7 @@ func sqlite() descriptor.Dialect {
 		// key may list its parent key's columns in any order.
 		Comparison: descriptor.Comparison{
 			DeclaredRenames:                true,
+			ConstraintChangesRebuild:       true,
 			TypeAttributes:                 descriptor.TypeAttributes{Collation: true, Nullability: true},
 			ForeignKeyMatchesKeyInAnyOrder: true,
 			VerbatimTableNames:             true,

@@ -16,6 +16,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/generator"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -82,6 +83,74 @@ func TestTTLColumnReplacementPlansBothDirections(t *testing.T) {
 	c.Assert(current.Tables[0].Facets, qt.DeepEquals, must.Must(schemaext.NewFacets(before)))
 }
 
+func TestClickHousePlansDependentsAroundColumnChanges(t *testing.T) {
+	const engine = " ENGINE = MergeTree ORDER BY id;"
+	for _, test := range []struct {
+		name, before, after string
+		forward, reverse    []string
+	}{
+		{
+			name:    "an index goes with its column",
+			before:  "CREATE TABLE t (id Int32, x String, y String, INDEX idx lower(x) TYPE bloom_filter GRANULARITY 1)" + engine,
+			after:   "CREATE TABLE t (id Int32, y String)" + engine,
+			forward: []string{"DROP INDEX", "DROP COLUMN"}, reverse: []string{"ADD COLUMN", "ADD INDEX"},
+		},
+		{
+			name:    "an index is replaced while its old column goes away",
+			before:  "CREATE TABLE t (id Int32, x String, y String, INDEX idx x TYPE bloom_filter GRANULARITY 1)" + engine,
+			after:   "CREATE TABLE t (id Int32, y String, INDEX idx y TYPE bloom_filter GRANULARITY 1)" + engine,
+			forward: []string{"DROP INDEX", "DROP COLUMN", "ADD INDEX"}, reverse: []string{"ADD COLUMN", "DROP INDEX", "ADD INDEX"},
+		},
+		{
+			name:    "a TTL is added with its date column",
+			before:  "CREATE TABLE t (id Int32, note String)" + engine,
+			after:   "CREATE TABLE t (id Int32, note String TTL expires + INTERVAL 1 DAY, expires DateTime)" + engine,
+			forward: []string{"ADD COLUMN", "MODIFY COLUMN `note` String TTL"}, reverse: []string{"REMOVE TTL", "DROP COLUMN"},
+		},
+		{
+			name:    "a TTL moves to a replacement date column",
+			before:  "CREATE TABLE t (id Int32, note String TTL old_ts + INTERVAL 1 DAY, old_ts DateTime)" + engine,
+			after:   "CREATE TABLE t (id Int32, note String TTL new_ts + INTERVAL 1 DAY, new_ts DateTime)" + engine,
+			forward: []string{"ADD COLUMN `new_ts`", "String TTL new_ts", "DROP COLUMN `old_ts`"},
+			reverse: []string{"ADD COLUMN `old_ts`", "String TTL old_ts", "DROP COLUMN `new_ts`"},
+		},
+		{
+			name:    "a TTL date column changes to DateTime",
+			before:  "CREATE TABLE t (id Int32, note String, expires String)" + engine,
+			after:   "CREATE TABLE t (id Int32, note String TTL expires + INTERVAL 1 DAY, expires DateTime)" + engine,
+			forward: []string{"MODIFY COLUMN `expires` DateTime", "String TTL expires"},
+			reverse: []string{"REMOVE TTL", "MODIFY COLUMN `expires` String"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			runtime := must.Must(builtin.New())
+			options := sqlschema.Options{Owners: runtime.SQL()}
+			before, _, err := sqlschema.ReadWith(t.Context(), []byte(test.before), "clickhouse", nil, options)
+			c.Assert(err, qt.IsNil)
+			after, _, err := sqlschema.ReadWith(t.Context(), []byte(test.after), "clickhouse", nil, options)
+			c.Assert(err, qt.IsNil)
+			for _, direction := range []struct {
+				name             string
+				desired, current *schemamodel.Database
+				want             []string
+			}{{"forward", &after, &before, test.forward}, {"reverse", &before, &after, test.reverse}} {
+				t.Run(direction.name, func(t *testing.T) {
+					c := qt.New(t)
+					diff, err := schemadiff.CompareSchemas(c.Context(), direction.desired, direction.current, "clickhouse", runtime)
+					c.Assert(err, qt.IsNil)
+					statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), runtime, diff, "clickhouse")
+					c.Assert(err, qt.IsNil)
+					c.Assert(statements, qt.HasLen, len(direction.want))
+					for i, statement := range statements {
+						c.Assert(statement, qt.Contains, direction.want[i])
+					}
+				})
+			}
+		})
+	}
+}
+
 // sortingKeyFixture is a live table sorted by a, with columns a and u, and a
 // declaration that keeps every other storage clause.
 func sortingKeyFixture(orderBy string, fields ...schemamodel.Field) (*schemamodel.Database, *catalog.Database) {
@@ -107,15 +176,19 @@ func TestSortingKeyColumnPlansBothDirections(t *testing.T) {
 	runtime := must.Must(builtin.New())
 	source, current := sortingKeyFixture("a, u, k",
 		schemamodel.Field{Name: "u", StructName: "Event", Type: "UInt64"},
-		schemamodel.Field{Name: "k", StructName: "Event", Type: "Int32"},
-		schemamodel.Field{Name: "note", StructName: "Event", Type: "String", Nullable: true, Default: "n"},
+		schemamodel.Field{Name: "k", StructName: "Event", Type: "Int32", Facets: storageFacets(c, &chschema.DesiredColumn{Codec: "Delta, ZSTD(3)"})},
+		schemamodel.Field{Name: "note", StructName: "Event", Type: "String", Nullable: true, Default: "n",
+			Facets: storageFacets(c, &chschema.DesiredColumn{Codec: "ZSTD(9)", TTL: "toDateTime(u) + INTERVAL 1 DAY"})},
+		schemamodel.Field{Name: "raw", StructName: "Event", Type: "String", GeneratedKind: "EPHEMERAL"},
+		schemamodel.Field{Name: "tag", StructName: "Event", Type: "String", GeneratedKind: "EPHEMERAL", GeneratedExpression: "'new'"},
 	)
 	diff, err := schemadiff.CompareWithDialect(t.Context(), source, current, "clickhouse", runtime)
 	c.Assert(err, qt.IsNil)
 	statements, err := planner.GenerateSchemaDiffSQLStatements(t.Context(), runtime, diff, "clickhouse")
 	c.Assert(err, qt.IsNil)
 	c.Assert(statements, qt.DeepEquals, []string{
-		"ALTER TABLE `events` ADD COLUMN `k` Int32, ADD COLUMN `note` Nullable(String) DEFAULT 'n', MODIFY ORDER BY (a, u, k)",
+		"ALTER TABLE `events` ADD COLUMN `k` Int32 CODEC(Delta, ZSTD(3)), ADD COLUMN `note` Nullable(String) DEFAULT 'n' CODEC(ZSTD(9)) TTL toDateTime(u) + INTERVAL 1 DAY, " +
+			"ADD COLUMN `raw` String EPHEMERAL defaultValueOfTypeName('String'), ADD COLUMN `tag` String EPHEMERAL 'new', MODIFY ORDER BY (a, u, k)",
 	})
 	plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), generator.BidirectionalSchemaPlanOptions{
 		Runtime: runtime, Diff: diff, DesiredSchema: source, CurrentSchema: current, Dialect: "clickhouse",

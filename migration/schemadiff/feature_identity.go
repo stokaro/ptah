@@ -48,6 +48,9 @@ func comparisonTableIdentities(desired *schemamodel.Database, current *catalog.D
 	if err := refuseUnreadTables(&declared, &observed, opts.Dialect, semantics); err != nil {
 		return comparisonIdentity{}, err
 	}
+	if err := refuseUnmodeledObjects(&declared, &observed, opts.Dialect, semantics); err != nil {
+		return comparisonIdentity{}, err
+	}
 	if err := refuseCaseOnlyNamesakes(&declared, &observed, opts.Dialect, semantics); err != nil {
 		return comparisonIdentity{}, err
 	}

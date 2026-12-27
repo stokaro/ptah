@@ -5,6 +5,7 @@ import (
 	"testing/fstest"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/zclconf/go-cty/cty"
 
 	"ptah.run/config/projectconfig"
 )
@@ -357,7 +358,7 @@ env {
 	c.Assert(configs[1].Diff.Skip.DropTable, qt.DeepEquals, projectconfig.ConfigBool{Value: true, Set: true})
 }
 
-func TestParseAtlasCollectionSharesIgnoredConstructsAcrossInstances(t *testing.T) {
+func TestParseAtlasCollectionKeepsSchemaVariablesForEachInstance(t *testing.T) {
 	c := qt.New(t)
 	raw := []byte(`env {
   for_each = ["first", "second"]
@@ -373,11 +374,10 @@ func TestParseAtlasCollectionSharesIgnoredConstructsAcrossInstances(t *testing.T
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(configs, qt.HasLen, 2)
-	want := []projectconfig.IgnoredAtlasConstruct{
-		{Name: "custom", Kind: "attribute", Path: "custom", InSelectedEnv: true, Disagrees: true, Filename: "atlas.hcl", Line: 5},
-	}
-	c.Assert(configs[0].IgnoredConstructs, qt.DeepEquals, want)
-	c.Assert(configs[1].IgnoredConstructs, qt.DeepEquals, want)
+	c.Check(configs[0].SchemaVariables()["custom"].RawEquals(cty.NumberIntVal(0)), qt.IsTrue)
+	c.Check(configs[1].SchemaVariables()["custom"].RawEquals(cty.NumberIntVal(1)), qt.IsTrue)
+	c.Check(configs[0].IgnoredConstructs, qt.HasLen, 0)
+	c.Check(configs[1].IgnoredConstructs, qt.HasLen, 0)
 }
 
 // An ignored attribute carries its value where it is a boolean or a number,
@@ -414,11 +414,6 @@ env "other" {
 	c.Assert(err, qt.IsNil)
 	c.Assert(configs, qt.HasLen, 2)
 	want := []projectconfig.IgnoredAtlasConstruct{
-		{Name: "agreed", Kind: "attribute", Path: "agreed", InSelectedEnv: true, Value: "false", Filename: "atlas.hcl", Line: 5},
-		{Name: "count", Kind: "attribute", Path: "count", InSelectedEnv: true, Value: "2.5", Filename: "atlas.hcl", Line: 6},
-		{Name: "differs", Kind: "attribute", Path: "differs", InSelectedEnv: true, Disagrees: true, Filename: "atlas.hcl", Line: 7},
-		{Name: "text", Kind: "attribute", Path: "text", InSelectedEnv: true, Filename: "atlas.hcl", Line: 8},
-		{Name: "values", Kind: "attribute", Path: "values", InSelectedEnv: true, Filename: "atlas.hcl", Line: 9},
 		{Name: "skip_lock", Kind: "attribute", Path: "migration.skip_lock", InSelectedEnv: true, Value: "true", Filename: "atlas.hcl", Line: 11},
 		{Name: "skip_lock", Kind: "attribute", Path: "migration.skip_lock", Filename: "atlas.hcl", Line: 16},
 	}

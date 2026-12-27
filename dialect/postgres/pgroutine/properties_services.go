@@ -129,7 +129,7 @@ func compareProperties(request schemaext.FacetComparisonRequest, owner schemaext
 	if !owner.Desired || !owner.Current || !request.Includes(PropertiesKind, owner.Subject) {
 		return nil, "", nil
 	}
-	if reason := propertiesKnowledgeLimit(request, owner.Subject); reason != "" {
+	if reason := propertiesKnowledgeLimit(request, owner.Subject, desired); reason != "" {
 		return nil, reason, nil
 	}
 	if desired == nil && !describesProperties(request.Desired.Coverage, owner.Subject) {
@@ -191,9 +191,12 @@ func (PropertiesService) ReverseChanges(ctx context.Context, request schemaext.R
 	return completedProperties(ctx, result)
 }
 
-func propertiesKnowledgeLimit(request schemaext.FacetComparisonRequest, subject objectidentity.ID) string {
-	for _, coverage := range []schemaext.Coverage{request.Desired.Coverage, request.Current.Coverage} {
+func propertiesKnowledgeLimit(request schemaext.FacetComparisonRequest, subject objectidentity.ID, desired *DesiredProperties) string {
+	for i, coverage := range []schemaext.Coverage{request.Desired.Coverage, request.Current.Coverage} {
 		knowledge := coverage.Lookup(PropertiesKind, subject)
+		if i == 0 && desired != nil && knowledge.State == schemaext.Uninspected {
+			continue
+		}
 		explicit := !coverage.SelectKinds([]schemaext.Kind{PropertiesKind}).IsZero()
 		if explicit && (knowledge.State == schemaext.Uninspected || knowledge.State == schemaext.Unrepresentable) {
 			if knowledge.Reason != "" {

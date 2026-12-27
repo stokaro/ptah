@@ -104,6 +104,11 @@ func sequencesWithSemantics(
 			continue
 		}
 		diff.Matched.Sequences++
+		if generatedSequence.OwnedBy == "" && sequenceOwnerLeaving(databaseSequence, diff, semantics) {
+			// The sequence survives even when the owner it did not manage
+			// is removed. PostgreSQL would otherwise drop the sequence too.
+			generatedSequence.OwnedBy = "NONE"
+		}
 		if changes := sequenceChanges(generatedSequence, databaseSequence, facts); len(changes) > 0 {
 			// A declaration cannot name the cache's scope, so the change keeps
 			// the scope the database holds. On CockroachDB a cache set with
@@ -150,6 +155,29 @@ func sequencesWithSemantics(
 	sort.Slice(diff.SequencesModified, func(i, j int) bool {
 		return diff.SequencesModified[i].SequenceName < diff.SequencesModified[j].SequenceName
 	})
+}
+
+// sequenceOwnerLeaving reports an owner the same plan drops, without relying
+// on the sequence owner's catalog spelling matching the diff's spelling.
+func sequenceOwnerLeaving(sequence catalog.Sequence, diff *difftypes.SchemaDiff, semantics identifier.Semantics) bool {
+	owner, ok := tableref.ParseColumn(sequence.OwnedBy)
+	if !ok {
+		return false
+	}
+	ownerTable := newTableIdentity(cmp.Or(owner.Schema, sequence.Schema), owner.Table, semantics)
+	for _, table := range diff.TablesRemoved {
+		if newQualifiedTableIdentity(table.Name, semantics) == ownerTable {
+			return true
+		}
+	}
+	for _, table := range diff.TablesModified {
+		if newQualifiedTableIdentity(table.TableName, semantics) == ownerTable {
+			return slices.ContainsFunc(table.ColumnsRemoved, func(column schemamodel.Field) bool {
+				return semantics.ColumnIdentityKey(column.Name) == semantics.ColumnIdentityKey(owner.Column)
+			})
+		}
+	}
+	return false
 }
 
 // nextvalDefault is a column default that draws from one sequence, as a catalog
@@ -383,7 +411,11 @@ func sequenceChanges(target schemamodel.Sequence, current catalog.Sequence, fact
 	if target.Cycle != current.Cycle {
 		changes["cycle"] = fmt.Sprintf("%t -> %t", current.Cycle, target.Cycle)
 	}
-	if target.OwnedBy != "" && !strings.EqualFold(target.OwnedBy, current.OwnedBy) {
+	owner := target.OwnedBy
+	if strings.EqualFold(owner, "NONE") && current.OwnedBy == "" {
+		owner = ""
+	}
+	if owner != "" && !strings.EqualFold(owner, current.OwnedBy) {
 		changes["owned_by"] = fmt.Sprintf("%s -> %s", current.OwnedBy, target.OwnedBy)
 	}
 

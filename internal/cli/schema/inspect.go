@@ -205,7 +205,7 @@ func runSchemaInspect(cmd *cobra.Command, opts schemaInspectOptions) error {
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	schemas, err := dbcli.ParseSchemasForURLs(opts.schemas, sourceURLs...)
+	schemas, err := dbcli.EffectiveSchemas(cmd, opts.schemas, projectCfg.SchemasValue(), sourceURLs...)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}

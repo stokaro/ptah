@@ -13,6 +13,7 @@ import (
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/indexscope"
+	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/mysqlname"
 )
 
@@ -42,6 +43,7 @@ func ForeignKeyBackingIndexesLeaving(
 	if foreignKeys == nil || database == nil || len(diff.ForeignKeysRemovedWithTables) == 0 {
 		return
 	}
+	described, _ := platform.Lookup(dialect)
 	removed := make(map[difftypes.ConstraintIdentity]bool, len(diff.ForeignKeysRemovedWithTables))
 	for _, info := range diff.ForeignKeysRemovedWithTables {
 		removed[info.Identity] = true
@@ -55,7 +57,7 @@ func ForeignKeyBackingIndexesLeaving(
 			ref := difftypes.IndexRef{Name: backing.Name, TableName: backing.QualifiedTableName()}
 			identity := indexscope.IdentityKeyWithSemantics(semantics, ref)
 			_, isDeclared := declared[identity]
-			if isDeclared || tableLeaves(diff, ref.TableName, semantics) || addedForeignKeyUses(diff, backing, semantics) ||
+			if isDeclared || tableLeaves(diff, ref.TableName, semantics) || addedForeignKeyUses(diff, backing, semantics, described.IndexNaming) ||
 				columnsLeave(diff, backing, semantics) ||
 				slices.ContainsFunc(diff.IndexesRemoved, func(other difftypes.IndexRef) bool {
 					return indexscope.IdentityKeyWithSemantics(semantics, other) == identity
@@ -121,7 +123,7 @@ func ForeignKeyBackingIndexesTakenOver(
 			ref := difftypes.IndexRef{Name: backing.Name, TableName: backing.QualifiedTableName()}
 			identity := indexscope.IdentityKeyWithSemantics(semantics, ref)
 			_, isDeclared := declared[identity]
-			if isDeclared || takenOver[identity] || (keyLeaves && !removedIndexes[identity]) || addedForeignKeyShares(diff, backing, semantics) {
+			if isDeclared || takenOver[identity] || (keyLeaves && !removedIndexes[identity]) || addedForeignKeyShares(diff, backing, semantics, described.IndexNaming) {
 				continue
 			}
 			if !removedIndexes[identity] {
@@ -201,7 +203,7 @@ func gainsOwnUnique(column difftypes.ColumnDiff) bool {
 // leading parts are those columns, whole and ascending, or descending where the
 // dialect's server takes that too; see [descriptor.IndexNaming.DescendingCovers].
 func indexServes(index schemamodel.Index, columns []string, described descriptor.Dialect) bool {
-	if len(columns) == 0 {
+	if len(columns) == 0 || mysqlindex.KindOf(index.Type) != mysqlindex.Plain {
 		return false
 	}
 	if len(index.Parts) == 0 {
@@ -212,7 +214,7 @@ func indexServes(index schemamodel.Index, columns []string, described descriptor
 	}
 	for position, column := range columns {
 		part := index.Parts[position]
-		if part.Name != column || part.Expr != "" || part.Prefix != "" || (part.Desc && !described.IndexNaming.DescendingCovers) {
+		if mysqlindex.ForeignKeyColumn(catalog.IndexPart{Name: part.Name, Expr: part.Expr, Prefix: part.Prefix, Desc: part.Desc}, described.IndexNaming) != column {
 			return false
 		}
 	}
@@ -222,14 +224,18 @@ func indexServes(index schemamodel.Index, columns []string, described descriptor
 // addedForeignKeyShares reports whether a foreign key the plan adds is over the leading
 // columns of index, or over columns index leads. The server stands the first on index,
 // and builds the second an index of its own that takes the place of one it built.
-func addedForeignKeyShares(diff *difftypes.SchemaDiff, index catalog.Index, semantics identifier.Semantics) bool {
+func addedForeignKeyShares(diff *difftypes.SchemaDiff, index catalog.Index, semantics identifier.Semantics, naming descriptor.IndexNaming) bool {
+	parts, known := mysqlindex.ForeignKeyColumns(index, naming)
+	if !known {
+		return false
+	}
 	return slices.ContainsFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
 		if !strings.EqualFold(add.Type, "FOREIGN KEY") ||
 			semantics.QualifiedTableIdentityKey(add.TableName) != semantics.QualifiedTableIdentityKey(index.QualifiedTableName()) {
 			return false
 		}
-		shorter := min(len(add.Columns), len(index.Columns))
-		return shorter > 0 && slices.Equal(add.Columns[:shorter], index.Columns[:shorter])
+		shorter := min(len(add.Columns), len(parts))
+		return shorter > 0 && slices.Equal(add.Columns[:shorter], parts[:shorter])
 	})
 }
 
@@ -290,7 +296,7 @@ func ForeignKeyIndexesStaying(database *catalog.Database, diff *difftypes.Schema
 			tableLeaves(diff, key.QualifiedTableName(), semantics) {
 			continue
 		}
-		under := indexesUnder(database, key, semantics)
+		under := indexesUnder(database, key, semantics, described.IndexNaming)
 		if len(under) == 0 || !allOf(under, leaves) || planAddsIndexUnder(diff, key, described, semantics) {
 			continue
 		}
@@ -367,11 +373,11 @@ func liveIndexes(database *catalog.Database) []catalog.Index {
 }
 
 // indexesUnder returns the indexes of key's table that begin with key's columns.
-func indexesUnder(database *catalog.Database, key catalog.Constraint, semantics identifier.Semantics) []catalog.Index {
+func indexesUnder(database *catalog.Database, key catalog.Constraint, semantics identifier.Semantics, naming descriptor.IndexNaming) []catalog.Index {
 	table := semantics.QualifiedTableIdentityKey(key.QualifiedTableName())
 	var indexes []catalog.Index
 	for _, index := range liveIndexes(database) {
-		if semantics.QualifiedTableIdentityKey(index.QualifiedTableName()) == table && startsWith(index, key.ColumnNamesOrDefault()) {
+		if semantics.QualifiedTableIdentityKey(index.QualifiedTableName()) == table && startsWith(index, key.ColumnNamesOrDefault(), naming) {
 			indexes = append(indexes, index)
 		}
 	}
@@ -426,8 +432,67 @@ func keptKeyIndexName(database *catalog.Database, key catalog.Constraint, descri
 
 // startsWith reports whether columns lead index, so a foreign key over them can
 // stand on it.
-func startsWith(index catalog.Index, columns []string) bool {
-	return len(columns) > 0 && len(columns) <= len(index.Columns) && slices.Equal(index.Columns[:len(columns)], columns)
+func startsWith(index catalog.Index, columns []string, naming descriptor.IndexNaming) bool {
+	parts, known := mysqlindex.ForeignKeyColumns(index, naming)
+	return known && len(columns) > 0 && len(columns) <= len(parts) && slices.Equal(parts[:len(columns)], columns)
+}
+
+// ForeignKeysTakingOverIndexes associates a removed covering index with the
+// foreign key that would otherwise bind to it. Drop the index in the same
+// ALTER TABLE that adds the key so InnoDB can build a new covering index.
+func ForeignKeysTakingOverIndexes(database *catalog.Database, diff *difftypes.SchemaDiff, dialect string, semantics identifier.Semantics) {
+	described, _ := platform.Lookup(dialect)
+	if described.ForeignKeyNaming != descriptor.ForeignKeyNamingTableNumbered || len(diff.IndexesRemoved)+len(diff.ConstraintsRemoved) == 0 {
+		return
+	}
+	removed := indexscope.NewConflictSetWithSemantics(semantics, diff.IndexRemovals())
+	removedUniques := make(map[difftypes.ConstraintIdentity]bool)
+	for _, key := range diff.ConstraintsRemoved {
+		if strings.EqualFold(key.Type, "UNIQUE") {
+			removedUniques[key.Identity] = true
+		}
+	}
+	indexes := indexesAndRemovedUniques(database, removedUniques, semantics)
+	replaced := indexscope.NewConflictSetWithSemantics(semantics, diff.IndexAdditions())
+	taken := diff.IndexesTakenOver()
+	for i := range diff.ConstraintsAdded {
+		key := &diff.ConstraintsAdded[i]
+		if !strings.EqualFold(key.Type, "FOREIGN KEY") {
+			continue
+		}
+		for _, index := range indexes {
+			ref := difftypes.IndexRef{Name: index.Name, TableName: index.QualifiedTableName()}
+			unique := removedUniques[constraintIdentity(ref.TableName, ref.Name, semantics)]
+			if _, handled := taken[ref]; handled || replaced.Contains(ref) || (!unique && !removed.Contains(ref)) ||
+				semantics.QualifiedTableIdentityKey(key.TableName) != semantics.QualifiedTableIdentityKey(ref.TableName) ||
+				!startsWith(index, key.Columns, described.IndexNaming) {
+				continue
+			}
+			key.Replaces = append(key.Replaces, ref)
+			taken[ref] = struct{}{}
+		}
+	}
+}
+
+// Some offline catalogs represent UNIQUE constraints without a separate
+// index row. Prefer an index's actual parts when the catalog supplied them.
+func indexesAndRemovedUniques(database *catalog.Database, removed map[difftypes.ConstraintIdentity]bool, semantics identifier.Semantics) []catalog.Index {
+	if len(removed) == 0 {
+		return database.Indexes
+	}
+	indexes := slices.Clone(database.Indexes)
+	indexed := make(map[difftypes.ConstraintIdentity]bool, len(indexes))
+	for _, index := range indexes {
+		indexed[constraintIdentity(index.QualifiedTableName(), index.Name, semantics)] = true
+	}
+	for _, key := range database.Constraints {
+		identity := constraintIdentity(key.QualifiedTableName(), key.Name, semantics)
+		if !indexed[identity] && removed[identity] && strings.EqualFold(key.Type, "UNIQUE") {
+			indexes = append(indexes, catalog.Index{Name: key.Name, TableName: key.TableName, Schema: key.Schema,
+				Columns: key.ColumnNamesOrDefault(), Parts: key.PrimaryKeyParts})
+		}
+	}
+	return indexes
 }
 
 // tableLeaves reports whether the plan removes table.
@@ -440,11 +505,11 @@ func tableLeaves(diff *difftypes.SchemaDiff, table string, semantics identifier.
 // addedForeignKeyUses reports whether a foreign key the plan adds starts with the
 // columns of index. The server builds it on that index rather than a new one, so the
 // index's drop would answer that a foreign key needs it.
-func addedForeignKeyUses(diff *difftypes.SchemaDiff, index catalog.Index, semantics identifier.Semantics) bool {
+func addedForeignKeyUses(diff *difftypes.SchemaDiff, index catalog.Index, semantics identifier.Semantics, naming descriptor.IndexNaming) bool {
 	return slices.ContainsFunc(diff.ConstraintsAdded, func(add difftypes.ConstraintAdditionInfo) bool {
 		return strings.EqualFold(add.Type, "FOREIGN KEY") &&
 			semantics.QualifiedTableIdentityKey(add.TableName) == semantics.QualifiedTableIdentityKey(index.QualifiedTableName()) &&
-			startsWith(index, add.Columns)
+			startsWith(index, add.Columns, naming)
 	})
 }
 
