@@ -57,7 +57,8 @@ func (t heldStateTarget) ptah(c *qt.C, args ...string) string {
 	return got.Stdout
 }
 
-// upAndDown generates the migration to schema, applies it and rolls it back.
+// upAndDown generates the migration to schema, applies it and rolls it back. It
+// returns the text of every down file.
 func (t heldStateTarget) upAndDown(c *qt.C, schema string, extra ...string) (down string) {
 	c.Helper()
 	migrations := filepath.Join(t.dir, "migrations")
@@ -66,10 +67,14 @@ func (t heldStateTarget) upAndDown(c *qt.C, schema string, extra ...string) (dow
 	t.ptah(c, "migrations", "down", "--db-url", t.url, "--migrations-dir", migrations, "--target", "0", "--confirm")
 	files, err := filepath.Glob(filepath.Join(migrations, "*.down.sql"))
 	c.Assert(err, qt.IsNil)
-	c.Assert(files, qt.HasLen, 1)
-	written, err := os.ReadFile(files[0])
-	c.Assert(err, qt.IsNil)
-	return string(written)
+	c.Assert(files, qt.Not(qt.HasLen), 0)
+	var written strings.Builder
+	for _, file := range files {
+		text, err := os.ReadFile(file)
+		c.Assert(err, qt.IsNil)
+		written.Write(text)
+	}
+	return written.String()
 }
 
 // state reads back what the public schema holds beside definitions: owners

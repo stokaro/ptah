@@ -15,15 +15,35 @@ import (
 // with every declared value, and a value of a type created in the same
 // transaction is usable at once.
 //
-// An enum moves with everything its change carries. The rollback of an added
-// value creates the type again, and converts the columns the change names.
+// An enum moves with everything its change carries, and with what the read of
+// the database reported. The rollback of an added value creates the type again
+// and converts the columns the change names, and with them every view that reads
+// one. Without the owners and the privileges of those views the rollback would
+// leave them to the role that runs it: their grants would be gone, and a
+// materialized view would be filled past row-level security.
 func splitEnumValueAdditionDiff(diff *difftypes.SchemaDiff) splitSchemaDiffs {
 	txDiff := cloneSchemaDiff(diff)
+	read := cloneSchemaDiff(diff)
 	noTxDiff := &difftypes.SchemaDiff{
-		IdentifierSemantics: cloneIdentifierSemantics(diff.IdentifierSemantics),
-		TablePreparation:    cloneTablePreparation(diff.TablePreparation),
-		RoutinesKept:        slices.Clone(diff.RoutinesKept),
-		Features:            diff.Features,
+		IdentifierSemantics: read.IdentifierSemantics,
+		TablePreparation:    read.TablePreparation,
+		RoutinesKept:        read.RoutinesKept,
+		Features:            read.Features,
+
+		ConnectedRole:             read.ConnectedRole,
+		ConnectedRoleSuperuser:    read.ConnectedRoleSuperuser,
+		ConnectedAccount:          read.ConnectedAccount,
+		RolesNotInherited:         read.RolesNotInherited,
+		CurrentOwners:             read.CurrentOwners,
+		CurrentGrants:             read.CurrentGrants,
+		CurrentViewParts:          read.CurrentViewParts,
+		CurrentCreationPrivileges: read.CurrentCreationPrivileges,
+		CurrentPartialRevokes:     read.CurrentPartialRevokes,
+		CurrentRoutinePrivileges:  read.CurrentRoutinePrivileges,
+		CurrentRemovalBlockers:    read.CurrentRemovalBlockers,
+		CurrentOutOfScope:         read.CurrentOutOfScope,
+		CurrentNotDescribed:       read.CurrentNotDescribed,
+		CurrentDatabasePath:       read.CurrentDatabasePath,
 	}
 	txDiff.EnumsModified = slices.DeleteFunc(slices.Clone(diff.EnumsModified), func(enum difftypes.EnumDiff) bool { return !enum.Rebuilds() })
 	noTxDiff.EnumsModified = slices.DeleteFunc(slices.Clone(diff.EnumsModified), difftypes.EnumDiff.Rebuilds)

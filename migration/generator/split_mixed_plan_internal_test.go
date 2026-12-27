@@ -5,6 +5,8 @@ package generator
 // visible in the published migrations until a rollback fails on a server.
 
 import (
+	"reflect"
+	"regexp"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -38,6 +40,32 @@ func TestSplitEnumValueAdditionDiff_MovesOnlyTheAdditions(t *testing.T) {
 	c.Assert(groups.transactional.EnumsModified, qt.DeepEquals, []difftypes.EnumDiff{mixed, reordered})
 	c.Assert(groups.transactional.TablesAdded.Names(), qt.DeepEquals, []string{"users"})
 	c.Assert(diff.EnumsModified, qt.HasLen, 3, qt.Commentf("the input is left as it was"))
+}
+
+// TestSplitEnumValueAdditionDiff_KeepsWhatTheReadReported holds that the leading
+// file knows the database as well as the diff it came from. Its rollback creates
+// views again, and a fact it does not have is access that a view loses or gains.
+func TestSplitEnumValueAdditionDiff_KeepsWhatTheReadReported(t *testing.T) {
+	diff := reverseCoverageDiff()
+	leading := reflect.ValueOf(splitEnumValueAdditionDiff(diff).noTransaction).Elem()
+	reported := regexp.MustCompile(`^(Connected|Current|RolesNotInherited)`)
+	held := 0
+	for i := range leading.NumField() {
+		field := leading.Type().Field(i)
+		if !reported.MatchString(field.Name) {
+			continue
+		}
+		held++
+		t.Run(field.Name, func(t *testing.T) {
+			c := qt.New(t)
+			want := reflect.ValueOf(diff).Elem().Field(i)
+
+			c.Assert(want.IsZero(), qt.IsFalse, qt.Commentf("the fixture leaves the field empty"))
+			c.Assert(reflect.DeepEqual(leading.Field(i).Interface(), want.Interface()), qt.IsTrue)
+		})
+	}
+	c := qt.New(t)
+	c.Assert(held > 10, qt.IsTrue)
 }
 
 // TestSplitConstraintValidationDiff_MovesOnlyTheValidations is the control for
