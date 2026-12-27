@@ -916,7 +916,7 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 	// A view named with its database is created in a session over a whole
 	// server, which selects no database, and the server resolves the body's
 	// relations when it creates the view.
-	body, check := viewcheck.SQL(sqlqualifier.QualifiedViewBody(strings.TrimSpace(node.Body), r.dialect, databaseOf(node.Name)), node.WithCheck, node.LocalCheck)
+	body, check := viewcheck.SQL(sqlqualifier.QualifiedViewBody(strings.TrimSpace(node.Body), r.dialect, databaseOf(node.Name)), node)
 	r.w.WriteLine(body)
 	if check != "" {
 		r.w.WriteLine(check)
@@ -1195,26 +1195,38 @@ func (r *Renderer) appendColumnComment(parts []string, column *ast.ColumnNode) [
 }
 
 func (r *Renderer) appendColumnMainClauses(parts []string, column *ast.ColumnNode) []string {
+	nullability := r.columnNullabilityClause(column)
 	if column.GeneratedExpression != "" {
 		parts = append(parts, renderGeneratedColumn(column))
-		implicit := r.dialect == platform.MariaDB
-		if implicit && !column.Nullable {
-			r.sink.Record(renderdiag.Omission{
-				Reason: renderdiag.ReasonUnsupported, Kind: "column", Name: column.Name,
-				Property: "nullability", Detail: "NOT NULL",
-			})
-		}
-		return appendMySQLColumnConstraints(parts, column, implicit)
+		return appendMySQLColumnConstraints(parts, column, nullability)
 	}
-
-	parts = appendMySQLColumnConstraints(parts, column, false)
+	parts = appendMySQLColumnConstraints(parts, column, nullability)
 	if column.AutoInc {
 		parts = append(parts, r.renderAutoIncrement())
 	}
 	return parts
 }
 
-func appendMySQLColumnConstraints(parts []string, column *ast.ColumnNode, implicitNullability bool) []string {
+func (r *Renderer) columnNullabilityClause(column *ast.ColumnNode) string {
+	switch {
+	case r.dialect == platform.MariaDB && column.GeneratedExpression != "":
+		if !column.Nullable {
+			r.sink.Record(renderdiag.Omission{
+				Reason: renderdiag.ReasonUnsupported, Kind: "column", Name: column.Name,
+				Property: "nullability", Detail: "NOT NULL",
+			})
+		}
+		return ""
+	case !column.Nullable:
+		return "NOT NULL"
+	case column.ExplicitNull:
+		return "NULL"
+	default:
+		return ""
+	}
+}
+
+func appendMySQLColumnConstraints(parts []string, column *ast.ColumnNode, nullability string) []string {
 	if column.Primary {
 		parts = append(parts, "PRIMARY KEY")
 		// And UNIQUE beside it when the column carries both. An `else` here
@@ -1238,11 +1250,8 @@ func appendMySQLColumnConstraints(parts []string, column *ast.ColumnNode, implic
 		}
 		return parts
 	}
-	if !implicitNullability && !column.Nullable {
-		parts = append(parts, "NOT NULL")
-	}
-	if !implicitNullability && column.Nullable && column.ExplicitNull {
-		parts = append(parts, "NULL")
+	if nullability != "" {
+		parts = append(parts, nullability)
 	}
 	if column.Unique {
 		parts = append(parts, "UNIQUE")

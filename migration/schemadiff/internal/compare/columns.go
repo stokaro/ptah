@@ -1289,27 +1289,10 @@ func isCalledName(token lexer.Token) bool {
 // `nextval('s'::regclass)`, which the comparison after this one settles.
 func comparableExpressionDefaults(genCol schemamodel.Field, declared, reported, typeName, dialect string) (comparedDeclared, comparedReported string) {
 	if comparisonOf(dialect).DoubleQuotedStrings {
-		declared, reported = quotesDoubled(declared), quotesDoubled(reported)
-		// A catalog can wrap a literal in the parentheses MySQL requires
-		// for defaults of TEXT, BLOB, JSON and spatial columns.
-		reported = mysqlStoredDefaultLiteral(reported)
-		if storesBytes(typeName) {
-			if declaresLiteral(genCol) && strings.HasSuffix(strings.ToLower(typeName), "blob") {
-				declared = defaultlit.AsReadEscaped("text", declared)
-			}
-			return binaryDefault(declared, dialect), binaryDefault(reported, dialect)
-		}
-		if declaresLiteral(genCol) && strings.EqualFold(typeName, "json") {
-			return literalsAsRead(declared, reported, "text", dialect)
-		}
-		declared, reported = numericLiteralDefault(declared, typeName), numericLiteralDefault(reported, typeName)
-		if defaultlit.StoresText(typeName) {
-			// A literal a model declares is the characters, not the bytes they
-			// spell: the string 0x61 renders quoted and stores four characters.
-			if !declaresLiteral(genCol) {
-				declared = textDefault(declared)
-			}
-			reported = textDefault(reported)
+		var complete bool
+		declared, reported, complete = mysqlDefaultForms(genCol, declared, reported, typeName, dialect)
+		if complete {
+			return declared, reported
 		}
 	}
 	temporalLiteral := comparisonOf(dialect).DoubleQuotedStrings && declaresLiteral(genCol) &&
@@ -1337,6 +1320,35 @@ func comparableExpressionDefaults(genCol schemamodel.Field, declared, reported, 
 		}
 	}
 	return normalize.Expression(declared), normalize.Expression(reported)
+}
+
+// mysqlDefaultForms resolves literals that MySQL stores using the column's
+// conversion rules. complete reports when both sides already hold final keys.
+func mysqlDefaultForms(genCol schemamodel.Field, declared, reported, typeName, dialect string) (left, right string, complete bool) {
+	declared, reported = quotesDoubled(declared), quotesDoubled(reported)
+	// A catalog can wrap a literal in the parentheses MySQL requires
+	// for defaults of TEXT, BLOB, JSON and spatial columns.
+	reported = mysqlStoredDefaultLiteral(reported)
+	if storesBytes(typeName) {
+		if declaresLiteral(genCol) && strings.HasSuffix(strings.ToLower(typeName), "blob") {
+			declared = defaultlit.AsReadEscaped("text", declared)
+		}
+		return binaryDefault(declared, dialect), binaryDefault(reported, dialect), true
+	}
+	if declaresLiteral(genCol) && strings.EqualFold(typeName, "json") {
+		declared, reported = literalsAsRead(declared, reported, "text", dialect)
+		return declared, reported, true
+	}
+	declared, reported = numericLiteralDefault(declared, typeName), numericLiteralDefault(reported, typeName)
+	if defaultlit.StoresText(typeName) {
+		// A literal a model declares is the characters, not the bytes they
+		// spell: the string 0x61 renders quoted and stores four characters.
+		if !declaresLiteral(genCol) {
+			declared = textDefault(declared)
+		}
+		reported = textDefault(reported)
+	}
+	return declared, reported, false
 }
 
 // storedNiladicDefault answers declared in the server's spelling where it is a

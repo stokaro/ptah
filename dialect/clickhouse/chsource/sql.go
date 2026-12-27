@@ -213,7 +213,7 @@ func readClaim(target string, claim sqlext.Claim) (sqlext.Value, error) {
 	tokens := newSQLTokens(target, claim)
 	switch claim.Pattern {
 	case sqlSkippingIndex:
-		index, err := tokens.skippingIndex(false)
+		index, err := tokens.skippingIndex(sqlext.TableElement)
 		if err != nil {
 			return sqlext.Value{}, err
 		}
@@ -226,7 +226,7 @@ func readClaim(target string, claim sqlext.Claim) (sqlext.Value, error) {
 		return sqlext.Value{Index: &sqlext.Index{Name: index.Name, Expression: index.Expression, Facets: facets}}, nil
 	case sqlAddSkippingIndex:
 		tokens.next() // ADD
-		index, err := tokens.skippingIndex(true)
+		index, err := tokens.skippingIndex(sqlext.AlterOperation)
 		if err != nil {
 			return sqlext.Value{}, err
 		}
@@ -432,21 +432,14 @@ func (t *sqlTokens) projection(table string) error {
 // rebuilt from tokens. GRANULARITY is optional and, when present, a positive
 // unsigned 64-bit number; a missing one is zero here, which the operation
 // reads as ClickHouse defines it: one granule.
-func (t *sqlTokens) skippingIndex(alter bool) (*chast.AddSkippingIndex, error) {
+func (t *sqlTokens) skippingIndex(site sqlext.Site) (*chast.AddSkippingIndex, error) {
 	t.next() // INDEX
+	alter := site == sqlext.AlterOperation
 	clause := "INDEX"
 	if alter {
 		clause = "ADD INDEX"
-		t.skipWhitespace()
-		if t.keyword("IF") {
-			for _, word := range []string{"NOT", "EXISTS"} {
-				t.next()
-				t.skipWhitespace()
-				if !t.keyword(word) {
-					return nil, ptaherr.At(t.position(t.current()), fmt.Errorf("expected %s in IF NOT EXISTS after ADD INDEX", word))
-				}
-			}
-			t.next()
+		if err := t.skipIndexCreationGuard(); err != nil {
+			return nil, err
 		}
 	}
 	name, err := t.identifier()
@@ -472,20 +465,9 @@ func (t *sqlTokens) skippingIndex(alter bool) (*chast.AddSkippingIndex, error) {
 	if indexType == "" {
 		return nil, ptaherr.At(typeStart, fmt.Errorf("expected an index type after TYPE"))
 	}
-	operation := &chast.AddSkippingIndex{Name: name, Expression: expression, IndexType: indexType}
-	t.skipWhitespace()
-	if t.keyword("GRANULARITY") {
-		t.next()
-		granularity, err := t.identifier()
-		if err != nil {
-			return nil, fmt.Errorf("expected a value after GRANULARITY on index %s: %w", name, err)
-		}
-		parsed, err := strconv.ParseUint(granularity, 10, 64)
-		if err != nil || parsed == 0 {
-			return nil, fmt.Errorf("GRANULARITY on index %s must be a positive number, got %q", name, granularity)
-		}
-		operation.Granularity = parsed
-		t.skipWhitespace()
+	granularity, err := t.indexGranularity(name)
+	if err != nil {
+		return nil, err
 	}
 	if alter && t.keyword("FIRST") {
 		t.next()
@@ -499,7 +481,44 @@ func (t *sqlTokens) skippingIndex(alter bool) (*chast.AddSkippingIndex, error) {
 	if token := t.current(); token.Type != lexer.TokenEOF {
 		return nil, ptaherr.At(t.position(token), fmt.Errorf("unexpected %q after index %s", token.Value, name))
 	}
-	return operation, nil
+	return &chast.AddSkippingIndex{Name: name, Expression: expression, IndexType: indexType, Granularity: granularity}, nil
+}
+
+// indexGranularity reads the optional positive size of a skipping-index
+// granule. A zero value means the clause was absent.
+func (t *sqlTokens) indexGranularity(name string) (uint64, error) {
+	t.skipWhitespace()
+	if !t.keyword("GRANULARITY") {
+		return 0, nil
+	}
+	t.next()
+	granularity, err := t.identifier()
+	if err != nil {
+		return 0, fmt.Errorf("expected a value after GRANULARITY on index %s: %w", name, err)
+	}
+	parsed, err := strconv.ParseUint(granularity, 10, 64)
+	if err != nil || parsed == 0 {
+		return 0, fmt.Errorf("GRANULARITY on index %s must be a positive number, got %q", name, granularity)
+	}
+	t.skipWhitespace()
+	return parsed, nil
+}
+
+// skipIndexCreationGuard consumes the optional IF NOT EXISTS after ADD INDEX.
+func (t *sqlTokens) skipIndexCreationGuard() error {
+	t.skipWhitespace()
+	if !t.keyword("IF") {
+		return nil
+	}
+	for _, word := range []string{"NOT", "EXISTS"} {
+		t.next()
+		t.skipWhitespace()
+		if !t.keyword(word) {
+			return ptaherr.At(t.position(t.current()), fmt.Errorf("expected %s in IF NOT EXISTS after ADD INDEX", word))
+		}
+	}
+	t.next()
+	return nil
 }
 
 // viewStorage reads the storage clause of a materialized view, `ENGINE [=]

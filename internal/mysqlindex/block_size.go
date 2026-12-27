@@ -128,8 +128,8 @@ func indexOptions(tokens []lexer.Token) (string, []lexer.Token) {
 		name = tokens[1].Value
 		if strings.HasPrefix(name, `"`) {
 			name = sqlident.UnquoteDoubleQuoted(name)
-		} else if strings.HasPrefix(name, "`") {
-			name = strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(name, "`"), "`"), "``", "`")
+		} else if body, ok := strings.CutPrefix(name, "`"); ok {
+			name = strings.ReplaceAll(strings.TrimSuffix(body, "`"), "``", "`")
 		}
 	default:
 		return "", nil

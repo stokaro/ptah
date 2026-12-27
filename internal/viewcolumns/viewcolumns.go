@@ -48,7 +48,7 @@ func WithAliases(body, dialect string, names []string) (string, error) {
 	if len(names) == 0 {
 		return body, nil
 	}
-	return withAliases(body, dialect, names, false)
+	return withAliases(body, dialect, names, selectItem.named)
 }
 
 // WithCatalogNames preserves the output names of a stored view when its query
@@ -59,10 +59,15 @@ func WithCatalogNames(body, dialect string, names []string) (string, error) {
 	if len(names) == 0 {
 		return "", fmt.Errorf("%w: the catalog reports no output columns", ErrUnreadableSelectList)
 	}
-	return withAliases(body, dialect, names, true)
+	return withAliases(body, dialect, names, func(item selectItem, end int, name string) string {
+		if item.emits(dialect, end, name) {
+			return item.body[item.start:item.end]
+		}
+		return item.named(end, sqlident.Ident(dialect, sqlident.CatalogName(dialect, name)))
+	})
 }
 
-func withAliases(body, dialect string, names []string, catalogNames bool) (string, error) {
+func withAliases(body, dialect string, names []string, spell func(selectItem, int, string) string) (string, error) {
 	body = strings.TrimSpace(body)
 	list, err := readSelectList(body, dialect)
 	if err != nil {
@@ -86,14 +91,7 @@ func withAliases(body, dialect string, names []string, catalogNames bool) (strin
 		if i > 0 {
 			rewritten.WriteString(",")
 		}
-		if catalogNames {
-			if item.emits(dialect, end, name) {
-				rewritten.WriteString(body[item.start:item.end])
-				continue
-			}
-			name = sqlident.Ident(dialect, sqlident.CatalogName(dialect, name))
-		}
-		rewritten.WriteString(item.named(body, end, strings.TrimSpace(name)))
+		rewritten.WriteString(spell(item, end, name))
 	}
 	if suffix := strings.TrimSpace(body[list.end:]); suffix != "" {
 		separate(&rewritten)
@@ -138,12 +136,13 @@ func separate(text *strings.Builder) {
 // and white space before it. An item with a comment keeps its text around the
 // expression: the line break that ends a line comment has to stay, or the
 // comment hides what follows it.
-func (i selectItem) named(body string, end int, name string) string {
+func (i selectItem) named(end int, name string) string {
+	name = strings.TrimSpace(name)
 	last := i.tokens[len(i.tokens)-1].End
 	if !i.commented {
-		return " " + body[i.tokens[0].Start:end] + " AS " + name
+		return " " + i.body[i.tokens[0].Start:end] + " AS " + name
 	}
-	text := body[i.start:end] + " AS " + name + body[last:i.end]
+	text := i.body[i.start:end] + " AS " + name + i.body[last:i.end]
 	if !unicode.IsSpace(rune(text[0])) {
 		text = " " + text
 	}

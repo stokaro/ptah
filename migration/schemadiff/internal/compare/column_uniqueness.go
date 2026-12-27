@@ -88,7 +88,7 @@ func readColumnUniqueness(
 	semantics identifier.Semantics,
 ) columnUniqueness {
 	byIndex := make(map[columnIdentity]struct{})
-	collectGeneratedUniqueIndexColumns(byIndex, desired, comparisonOf(dialect).OmitsIndexPredicates, semantics)
+	collectGeneratedUniqueIndexColumns(byIndex, desired, dialect, semantics)
 	byConstraint := make(map[columnIdentity]struct{})
 	collectGeneratedUniqueConstraintColumns(byConstraint, desired, semantics)
 	uniqueness := columnUniqueness{
@@ -144,10 +144,11 @@ func (u columnUniqueness) compared(
 func collectGeneratedUniqueIndexColumns(
 	columns map[columnIdentity]struct{},
 	desired *schemamodel.Database,
-	omitsIndexPredicates bool,
+	dialect string,
 	semantics identifier.Semantics,
 ) {
 	owners := schemamodel.ResolveIndexTableNames(desired.Indexes, desired.Tables)
+	omitsIndexPredicates := comparisonOf(dialect).OmitsIndexPredicates
 	for position, index := range desired.Indexes {
 		if omitsIndexPredicates {
 			index.Condition = ""

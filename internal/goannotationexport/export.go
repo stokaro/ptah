@@ -242,7 +242,7 @@ func prepareExport(opts Options) (exportPlan, error) {
 func renderExport(ctx context.Context, plan exportPlan) (renderedExport, error) {
 	db, err := goschema.ParseFS(plan.options.Annotations, plan.snapshot.FS(), ".")
 	if err != nil {
-		return renderedExport{}, fmt.Errorf("parse Go annotations: %w", err)
+		return renderedExport{}, plan.parseError(err)
 	}
 	if !schemaload.DeclaresObjects(db) {
 		return renderedExport{}, ErrNoAnnotations
@@ -288,6 +288,25 @@ func renderExport(ctx context.Context, plan exportPlan) (renderedExport, error) 
 		hcl:         canonicalHCL,
 		diagnostics: diagnostics,
 	}, nil
+}
+
+func (p exportPlan) parseError(err error) error {
+	detail := fmt.Errorf("parse Go annotations: %w", err)
+	if !errors.Is(err, goschema.ErrUnhostedField) {
+		return detail
+	}
+	// An orphan field now fails during parsing, before the checks for an
+	// empty export or an unsafe cleanup. Keep those classifications for the
+	// same source shapes alongside the parser's location and column name.
+	if !slices.ContainsFunc(p.cleanup.Annotations(), func(a goannotationcleanup.Annotation) bool {
+		return a.Directive != "ptah:schema:field"
+	}) {
+		return fmt.Errorf("%w: %w", ErrNoExportableSchema, detail)
+	}
+	if p.options.Cleanup {
+		return fmt.Errorf("%w: %w", goannotationcleanup.ErrUnexportedAnnotation, detail)
+	}
+	return detail
 }
 
 func bindSnapshotManagedDataSourceRoot(values []schemamodel.ManagedData, root string) {

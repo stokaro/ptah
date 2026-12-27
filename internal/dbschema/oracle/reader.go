@@ -136,11 +136,11 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		StoredNames: true,
 	}
 
-	tables, temporary, columns, err := r.readTables(ctx)
+	reportedTables, err := r.readTables(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: read tables: %w", err)
 	}
-	schema.Tables = tables
+	schema.Tables = reportedTables.tables
 
 	constraints, generatedKeys, err := r.readConstraints(ctx)
 	if err != nil {
@@ -167,7 +167,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// table of the user's.
 	schema = revisiontable.WithoutTables(schema, revisiontable.IsNative)
 	schema = revisiontable.WithoutTables(schema, isLockTable)
-	schema = withoutGlobalTemporaryTables(schema, r.schema, temporary)
+	schema = withoutGlobalTemporaryTables(schema, r.schema, reportedTables.temporary)
 	if err := r.readPhysicalAttributes(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: read physical attributes: %w", err)
 	}
@@ -178,7 +178,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	}
 	schema.Sequences = sequences
 
-	views, unreadViews, err := r.readViews(ctx, columns)
+	views, unreadViews, err := r.readViews(ctx, reportedTables.columns)
 	if err != nil {
 		return nil, fmt.Errorf("oracle: read views: %w", err)
 	}
@@ -202,7 +202,7 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	if err := r.readRolesInto(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: %w", err)
 	}
-	markGlobalTemporaryGrants(schema, temporary)
+	markGlobalTemporaryGrants(schema, reportedTables.temporary)
 
 	if r.caps.Has(capability.DomainTypes) {
 		if err := r.readDomains(ctx, schema); err != nil {
@@ -302,13 +302,21 @@ WHERE t.owner = :1
   AND t.dropped = 'NO'
 ORDER BY t.table_name`
 
+// tableRead also holds the catalog columns of views, which share the tables'
+// column query and are attached when their definitions are read.
+type tableRead struct {
+	tables    []catalog.Table
+	temporary []string
+	columns   map[string][]catalog.Column
+}
+
 // readTables reads the schema's tables with their columns, and names the
 // global temporary tables among them, which ALL_TABLES lists with TEMPORARY
 // 'Y'; see [withoutGlobalTemporaryTables].
-func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, []string, map[string][]catalog.Column, error) {
+func (r *Reader) readTables(ctx context.Context) (tableRead, error) {
 	rows, err := r.db.QueryContext(ctx, tableQuery, r.schema)
 	if err != nil {
-		return nil, nil, nil, err
+		return tableRead{}, err
 	}
 	defer rows.Close()
 
@@ -318,7 +326,7 @@ func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, []string, map
 		var table catalog.Table
 		var comment, isTemporary string
 		if err := rows.Scan(&table.Name, &comment, &isTemporary); err != nil {
-			return nil, nil, nil, err
+			return tableRead{}, err
 		}
 		table.Type = "TABLE"
 		table.Comment = strings.TrimSpace(comment)
@@ -328,17 +336,17 @@ func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, []string, map
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, nil, err
+		return tableRead{}, err
 	}
 
 	columns, err := r.readColumns(ctx)
 	if err != nil {
-		return nil, nil, nil, err
+		return tableRead{}, err
 	}
 	for i := range tables {
 		tables[i].Columns = columns[tables[i].Name]
 	}
-	return tables, temporary, columns, nil
+	return tableRead{tables: tables, temporary: temporary, columns: columns}, nil
 }
 
 // globalTemporaryReason is what a report prints after the name of a global

@@ -1825,7 +1825,7 @@ so a plan that would change it stops with an error that names the column and
 both kinds, and writes nothing:
 
 ```text
-generated column public.t.m is VIRTUAL and the schema declares it STORED; the postgres planner cannot change a generated column's kind in place, so drop the column and add it back in an explicit migration
+generated column public.t.m is VIRTUAL and the schema declares it STORED; the postgres planner cannot change a generated column's kind in place, so drop the column and add it back, or declare it VIRTUAL
 ```
 
 The error names every such column. Under `--json`, `schema plan` and

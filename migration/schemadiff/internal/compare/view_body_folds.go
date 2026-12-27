@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"ptah.run/core/platform/descriptor"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 )
@@ -26,13 +27,13 @@ func stripSQLBodyComments(body, dialect string) string {
 // when it repeats the name the server gives that item.
 func stripDefaultSelectAliases(body, dialect string) string {
 	tokens := viewTokens(body, dialect)
-	aggregateNames := comparisonOf(dialect).ViewAggregateDefaultAlias
+	comparison := comparisonOf(dialect)
 	var edits []bodyEdit
 	for start, item := range selectItemStarts(tokens) {
 		if !item || !isName(tokens, start) {
 			continue
 		}
-		end := defaultSelectAlias(tokens, start, aggregateNames)
+		end := defaultSelectAlias(tokens, start, comparison)
 		if end < 0 || !isWord(tokens, end+1, "as") || !isName(tokens, end+2) || !endsAlias(tokens, end+3) {
 			continue
 		}
@@ -47,9 +48,9 @@ func stripDefaultSelectAliases(body, dialect string) string {
 	return applyEdits(body, edits)
 }
 
-func defaultSelectAlias(tokens []lexer.Token, start int, aggregateNames bool) int {
+func defaultSelectAlias(tokens []lexer.Token, start int, comparison descriptor.Comparison) int {
 	if isOperator(tokens, start+1, "(") {
-		if aggregateNames && isWord(tokens, start, "count", "sum", "avg", "min", "max") {
+		if comparison.ViewAggregateDefaultAlias && isWord(tokens, start, "count", "sum", "avg", "min", "max") {
 			return matchingParenthesis(tokens, start+1)
 		}
 		return -1
@@ -97,13 +98,13 @@ func stripSimpleComparisonParentheses(body, dialect string) string {
 
 // startsBooleanOperand recognizes the first conjunct or disjunct just inside
 // an enclosing group, as in ((a > 1) OR b > 1).
-func startsBooleanOperand(tokens []lexer.Token, open, close int) bool {
-	return isOperator(tokens, open-1, "(") &&
-		(isWord(tokens, close+1, "or") || isWord(tokens, close+1, "and") && logicalAnd(tokens, close+1))
+func startsBooleanOperand(tokens []lexer.Token, opening, closing int) bool {
+	return isOperator(tokens, opening-1, "(") &&
+		(isWord(tokens, closing+1, "or") || isWord(tokens, closing+1, "and") && logicalAnd(tokens, closing+1))
 }
 
-func wholeOrderItem(tokens []lexer.Token, contexts []aliasContext, open, close int) bool {
-	before := open - 1
+func wholeOrderItem(tokens []lexer.Token, contexts []aliasContext, opening, closing int) bool {
+	before := opening - 1
 	return before >= 0 && (contexts[before] == aliasOrder || contexts[before] == aliasWindowOrder) &&
-		(isWord(tokens, before, "by") || isOperator(tokens, before, ",")) && orderItemEnd(tokens, open) == close+1
+		(isWord(tokens, before, "by") || isOperator(tokens, before, ",")) && orderItemEnd(tokens, opening) == closing+1
 }

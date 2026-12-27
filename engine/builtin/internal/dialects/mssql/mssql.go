@@ -938,7 +938,7 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 		create = "CREATE OR ALTER VIEW"
 	}
 	r.w.WriteLinef("%s %s%s AS", create, escapeQualifiedIdentifier(node.Name), viewAttributeClause(node.Attributes))
-	body, check := viewcheck.SQL(node.Body, node.WithCheck, node.LocalCheck)
+	body, check := viewcheck.SQL(node.Body, node)
 	r.w.WriteLine(body)
 	if check != "" {
 		r.w.WriteLine(check)

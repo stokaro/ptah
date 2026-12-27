@@ -28,12 +28,12 @@ func WithIndexOwnedUniqueKeys(database *catalog.Database, semantics identifier.S
 	if len(owned) == 0 {
 		return database
 	}
-	copy := *database
-	copy.Constraints = slices.DeleteFunc(slices.Clone(database.Constraints), func(key catalog.Constraint) bool {
+	filtered := *database
+	filtered.Constraints = slices.DeleteFunc(slices.Clone(database.Constraints), func(key catalog.Constraint) bool {
 		return strings.EqualFold(key.Type, "UNIQUE") &&
 			owned[newTableMemberKey(key.QualifiedTableName(), key.Name, semantics)]
 	})
-	return &copy
+	return &filtered
 }
 
 // generatedIndexIdentities is the identity of every index the desired state

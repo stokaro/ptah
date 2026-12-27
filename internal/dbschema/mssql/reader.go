@@ -133,17 +133,9 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 	}
 	schema.Tables = tables
 
-	indexes, err := r.readIndexes(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("sqlserver: read indexes: %w", err)
+	if err := r.recordIndexes(ctx, schema); err != nil {
+		return nil, err
 	}
-	schema.Indexes = indexes
-
-	unmodeledIndexes, err := r.readUnmodeledIndexes(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("sqlserver: read unmodeled indexes: %w", err)
-	}
-	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unmodeledIndexes...)
 
 	constraints, err := r.readConstraints(ctx)
 	if err != nil {
@@ -576,6 +568,21 @@ func recordColumnCollation(column *catalog.Column, effective, database string) {
 	if !column.CollationReadOnly && !strings.EqualFold(effective, database) {
 		column.Collate = effective
 	}
+}
+
+func (r *Reader) recordIndexes(ctx context.Context, schema *catalog.Database) error {
+	indexes, err := r.readIndexes(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlserver: read indexes: %w", err)
+	}
+	schema.Indexes = indexes
+
+	unmodeledIndexes, err := r.readUnmodeledIndexes(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlserver: read unmodeled indexes: %w", err)
+	}
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unmodeledIndexes...)
+	return nil
 }
 
 func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {

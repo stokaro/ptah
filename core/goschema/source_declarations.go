@@ -11,6 +11,10 @@ import (
 	"ptah.run/core/schemamodel"
 )
 
+// ErrUnhostedField marks a column annotation whose struct has no table or
+// embedding. The parse error also satisfies [ptaherr.ErrMisplacedDirective].
+var ErrUnhostedField = fmt.Errorf("%w: Go field has no table or embedding", ptaherr.ErrMisplacedDirective)
+
 // sourceAnnotation keeps the location of declarations that need the whole Go
 // root to determine their host or the identity of an expanded column.
 type sourceAnnotation struct {
@@ -85,7 +89,7 @@ func (in *inlineTypes) validateDeclarations(db *schemamodel.Database) error {
 			}
 		case "ptah:schema:field":
 			if !hosts[a.structName] && !embeddedTypes[a.structName] {
-				return a.refusal("", ptaherr.ErrMisplacedDirective, fmt.Sprintf(
+				return a.refusal("", ErrUnhostedField, fmt.Sprintf(
 					"//%s for column %q on struct %s has no table or embedding", a.directive, a.name, a.structName))
 			}
 			if a.check && prefixed[a.structName] {

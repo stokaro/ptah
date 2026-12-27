@@ -10,7 +10,6 @@ import (
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
-	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
@@ -360,12 +359,7 @@ func recordDefiners(
 		}
 		return nil
 	}
-	// A comparison given no capability set assumes the dialect's preset, as
-	// the comparison itself does.
-	caps := info.Capabilities
-	if caps.Len() == 0 {
-		caps = capability.ForDialect(info.Dialect)
-	}
+	caps := comparisonCapabilities(info.Dialect, info.Capabilities)
 	rules, err := runtime.ComparisonRules(info.Dialect)
 	if err != nil {
 		return err

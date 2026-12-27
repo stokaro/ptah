@@ -911,14 +911,7 @@ func (p *Planner) modifyExistingTableColumns(
 	createdAgain []string,
 ) (_, comments []ast.Node) {
 	columns := len(result)
-	// Release the expressions before changing any column they depend on.
-	for _, column := range tableDiff.ColumnsModified {
-		if dropsGeneratedExpression(column) {
-			result = append(result, &ast.AlterTableNode{Name: tableDiff.TableName, Operations: []ast.AlterOperation{
-				&ast.AlterColumnOperation{ColumnName: column.ColumnName, Action: ast.AlterColumnDropExpression},
-			}})
-		}
-	}
+	result = appendDroppedGeneratedExpressions(result, tableDiff)
 	var narrowed, widened []ast.Node
 	for _, colDiff := range tableDiff.ColumnsModified {
 		// A comment is not part of ALTER TABLE on PostgreSQL, so it is a
@@ -932,18 +925,12 @@ func (p *Planner) modifyExistingTableColumns(
 		// expression's statement does not carry.
 		comments = appendColumnComment(comments, tableDiff.TableName, colDiff)
 		if isGeneratedColumnChange(colDiff) {
-			node, ok := columnNodeFor(colDiff, vocabulary)
-			if !ok {
-				result = append(result, missingColumnDefinition(tableDiff.TableName, colDiff))
+			var planned bool
+			result, planned = p.planColumnGeneration(result, tableDiff.TableName, colDiff, vocabulary)
+			if !planned {
 				continue
 			}
-			if !dropsGeneratedExpression(colDiff) {
-				result = p.modifyGeneratedColumnExpression(result, tableDiff.TableName, colDiff, node)
-			}
-			// The expression is one change of the column. The others, such as
-			// NOT NULL and its name, take the path every column's changes
-			// take: the expression's statement carries none of them, and
-			// without them the next comparison plans them on their own.
+			// The expression's statement carries none of the other changes.
 			colDiff = withoutGeneratedChange(colDiff)
 		}
 
@@ -1364,6 +1351,19 @@ func appendColumnComment(result []ast.Node, table string, colDiff difftypes.Colu
 	})
 }
 
+func (p *Planner) planColumnGeneration(
+	result []ast.Node, table string, column difftypes.ColumnDiff, vocabulary difftypes.UserTypeVocabulary,
+) ([]ast.Node, bool) {
+	if dropsGeneratedExpression(column) {
+		return result, true
+	}
+	node, ok := columnNodeFor(column, vocabulary)
+	if !ok {
+		return append(result, missingColumnDefinition(table, column)), false
+	}
+	return p.modifyGeneratedColumnExpression(result, table, column, node), true
+}
+
 func (p *Planner) modifyGeneratedColumnExpression(
 	result []ast.Node,
 	tableName string,
@@ -1412,6 +1412,19 @@ func (p *Planner) modifyGeneratedColumnExpression(
 		)),
 		alterNode,
 	)
+}
+
+// appendDroppedGeneratedExpressions releases expressions before changing
+// any of the columns they depend on.
+func appendDroppedGeneratedExpressions(result []ast.Node, tableDiff difftypes.TableDiff) []ast.Node {
+	for _, column := range tableDiff.ColumnsModified {
+		if dropsGeneratedExpression(column) {
+			result = append(result, &ast.AlterTableNode{Name: tableDiff.TableName, Operations: []ast.AlterOperation{
+				&ast.AlterColumnOperation{ColumnName: column.ColumnName, Action: ast.AlterColumnDropExpression},
+			}})
+		}
+	}
+	return result
 }
 
 func dropsGeneratedExpression(column difftypes.ColumnDiff) bool {

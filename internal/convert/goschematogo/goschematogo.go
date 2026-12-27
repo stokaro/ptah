@@ -137,17 +137,7 @@ func Render(requestContext context.Context, db *schemamodel.Database, opts Optio
 	if ctx.unplacedRelationError != nil {
 		return nil, ctx.unplacedRelationError
 	}
-	if opts.SingleFile {
-		file, err := ctx.renderSingleFile()
-		if err != nil {
-			return nil, err
-		}
-		if err := requestContext.Err(); err != nil {
-			return nil, err
-		}
-		return []File{file}, nil
-	}
-	files, err := ctx.renderPerTableFiles()
+	files, err := ctx.renderFiles()
 	if err != nil {
 		return nil, err
 	}
@@ -470,6 +460,17 @@ func (ctx *renderContext) typeName(field schemamodel.Field) string {
 		}
 	}
 	return firstNonEmpty(ctx.typeNames[field.Type], field.Type)
+}
+
+func (ctx *renderContext) renderFiles() ([]File, error) {
+	if !ctx.opts.SingleFile {
+		return ctx.renderPerTableFiles()
+	}
+	file, err := ctx.renderSingleFile()
+	if err != nil {
+		return nil, err
+	}
+	return []File{file}, nil
 }
 
 func (ctx *renderContext) renderSingleFile() (File, error) {

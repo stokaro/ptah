@@ -46,8 +46,8 @@ func RefuseGeneratedKindChanges(dialect string, caps capability.Capabilities, di
 			})
 			clauses = append(clauses, fmt.Sprintf("generated column %s.%s is %s and the schema declares it %s; "+
 				"the %s planner cannot change a generated column's kind in place, "+
-				"so drop the column and add it back in an explicit migration",
-				table.TableName, column.ColumnName, held, declared, dialect))
+				"so %s",
+				table.TableName, column.ColumnName, held, declared, dialect, generatedKindRemedy(held, declared)))
 		}
 	}
 	if len(columns) == 0 {
@@ -57,6 +57,13 @@ func RefuseGeneratedKindChanges(dialect string, caps capability.Capabilities, di
 		Columns: columns,
 		Err:     fmt.Errorf("%w: %s", ptaherr.ErrUnsupportedFeature, strings.Join(clauses, "; ")),
 	}
+}
+
+func generatedKindRemedy(held, declared string) string {
+	if held == "plain" || declared == "plain" {
+		return "drop the column and add it back in an explicit migration"
+	}
+	return "drop the column and add it back, or declare it " + held
 }
 
 // unsupportedGeneratedKind reports the in-place transitions the owning

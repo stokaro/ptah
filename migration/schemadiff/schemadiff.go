@@ -153,9 +153,7 @@ func compareReportingUndecidedAdditions(
 	if err := refuseUnreadViews(database, opts.Dialect); err != nil {
 		return nil, Diagnostics{}, err
 	}
-	if caps.Len() == 0 {
-		caps = capability.ForDialect(opts.Dialect)
-	}
+	caps = comparisonCapabilities(opts.Dialect, caps)
 	// The rules the target gives the shared comparison; a comparison without
 	// a target has none.
 	var rules schemacomparison.Rules
@@ -615,10 +613,7 @@ func validateDeclaredBeforeComparison(
 	// table: the plan would find nothing under the table's name to take, or
 	// fail on a table it creates. The memberships that pass a grant on are the
 	// ones the plan keeps or grants, as the comparison plans them.
-	caps := info.Capabilities
-	if caps.Len() == 0 {
-		caps = capability.ForDialect(info.Dialect)
-	}
+	caps := comparisonCapabilities(info.Dialect, info.Capabilities)
 	semantics := info.IdentifierSemantics.Normalize(info.Dialect)
 	if err := grantcover.Validate(info.Dialect, desired, database, grantcover.Target{
 		AllPrivileges: targetAllPrivileges(info.Dialect), Semantics: semantics, Memberships: membershipplan.Read(desired, semantics, caps),
@@ -770,10 +765,7 @@ func ValidateDesiredSchema(ctx context.Context, service schemavalidation.Runtime
 	); err != nil {
 		return &RefusalError{cause: err}
 	}
-	caps := info.Capabilities
-	if caps.Len() == 0 {
-		caps = capability.ForDialect(info.Dialect)
-	}
+	caps := comparisonCapabilities(info.Dialect, info.Capabilities)
 	// A column does not carry the schema of the user type it names, only the
 	// declaration does (stokaro/ptah#1138).
 	target := selected.Name()
@@ -1130,6 +1122,13 @@ func loweringSemantics(opts *config.CompareOptions) identifier.Semantics {
 		return identifier.ForDialect(opts.Dialect)
 	}
 	return opts.IdentifierSemantics.Normalize(opts.Dialect)
+}
+
+func comparisonCapabilities(dialect string, caps capability.Capabilities) capability.Capabilities {
+	if caps.Len() == 0 {
+		return capability.ForDialect(dialect)
+	}
+	return caps
 }
 
 // routineCapabilities is caps for the routine comparison. A plan written for

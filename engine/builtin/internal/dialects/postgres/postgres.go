@@ -3339,7 +3339,7 @@ func (r *Renderer) renderCreateView(node *ast.CreateViewNode) error {
 	}
 	target := r.escapeQualifiedIdentifier(node.Name)
 	r.w.WriteLinef("%s %s%s AS", create, target, options)
-	body, check := viewcheck.SQL(strings.TrimSpace(node.Body), node.WithCheck, node.LocalCheck)
+	body, check := viewcheck.SQL(strings.TrimSpace(node.Body), node)
 	r.w.WriteLine(body)
 	if check != "" {
 		r.w.WriteLine(check)
