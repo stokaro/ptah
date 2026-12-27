@@ -9,9 +9,12 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/ptaherr"
+	"ptah.run/engine/builtin"
+	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/dbschema/mssql"
@@ -205,4 +208,23 @@ func TestReader_SnapshotsBesideAnXMLIndex_HappyPath(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(live.UnmodeledObjects, qt.HasLen, 1)
+}
+
+// TestReader_LeavesASystemVersionedTableOutBesideAKeptOne reads under an include
+// selector that keeps another table, which leaves the pair out.
+func TestReader_LeavesASystemVersionedTableOutBesideAKeptOne(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, func(query string, args []driver.NamedValue) (dbtest.QueryResult, error) {
+		if strings.Contains(query, "COALESCE(ep.value, '')") && strings.Contains(query, "FROM sys.tables AS t") && !strings.Contains(query, "sys.columns") {
+			return dbtest.QueryResult{Columns: []string{"schema_name", "name", "comment"},
+				Rows: [][]driver.Value{{"dbo", "other", ""}, {"dbo", "price", ""}, {"dbo", "price_history", ""}}}, nil
+		}
+		return answeringMarked("t.temporal_type", temporalColumns, []driver.Value{"dbo", "price", int64(2), "dbo", "price_history"},
+			[]driver.Value{"dbo", "price_history", int64(1), "dbo", "price"})(query, args)
+	})
+	ctx := atlasfilter.ReadScope(t.Context(), must.Must(builtin.New()).Selections(), nil, []string{"other"})
+
+	_, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchemaContext(ctx)
+
+	c.Assert(err, qt.IsNil)
 }

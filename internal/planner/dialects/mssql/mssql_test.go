@@ -210,3 +210,24 @@ func TestPlanner_KeepsAReachedStart(t *testing.T) {
 		})
 	}
 }
+
+// TestPlanner_RefusesAChangeUnderAnIndexItOnlyNames changes a column that a
+// columnstore index reads. The table's description has no such index, and the
+// read says which columns one covers. A longer nvarchar is no such change.
+func TestPlanner_RefusesAChangeUnderAnIndexItOnlyNames(t *testing.T) {
+	plan := func(c *qt.C, change string) error {
+		_, err := mssql.New().GenerateMigrationAST(c.Context(), must.Must(builtin.New()), &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
+			TableName: "dbo.t",
+			Current: schemacapture.TableObservation{
+				Table:            catalog.Table{Name: "t", Schema: "dbo"},
+				ColumnDependents: []catalog.ColumnDependent{{Schema: "dbo", Table: "t", Kind: catalog.ColumnDependentIndex, Name: "ix_cs", Columns: []string{"id", "v"}}},
+			},
+			ColumnsModified: []difftypes.ColumnDiff{{ColumnName: "v", Changes: map[string]string{"type": change}, Desired: schemamodel.Field{Name: "v", Type: "nvarchar(20)", Nullable: true}}},
+		}}})
+		return err
+	}
+	c := qt.New(t)
+
+	c.Assert(plan(c, "int -> nvarchar(20)"), qt.ErrorMatches, `.*column "v" of table "dbo\.t" cannot change while index "ix_cs" depends on it: .*`)
+	c.Assert(plan(c, "nvarchar(10) -> nvarchar(20)"), qt.IsNil)
+}
