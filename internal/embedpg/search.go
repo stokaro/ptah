@@ -115,23 +115,25 @@ func (s *Searcher) nearest(
 	if depth <= 0 {
 		return nil, fmt.Errorf("a search depth of %d asks for nothing", depth)
 	}
-	// One connection for the whole search, because the settings that force an
-	// exhaustive scan are per-session and a pooled query would get a different
-	// backend -- and silently use the index it was asked not to.
-	conn, err := s.db.Conn(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("open a connection for the search: %w", err)
-	}
-	defer func() { _ = conn.Close() }()
-
-	if err := applyScanMode(ctx, conn, mode); err != nil {
-		return nil, err
+	search := s.db.QueryContext
+	if mode != useIndex {
+		// Closing a pooled connection returns the session to the next case.
+		// SET LOCAL restores its planner settings even on a failed search.
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, fmt.Errorf("start an exhaustive search: %w", err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if err := forceExhaustive(ctx, tx); err != nil {
+			return nil, err
+		}
+		search = tx.QueryContext
 	}
 	query, err := s.nearestQuery()
 	if err != nil {
 		return nil, err
 	}
-	rows, err := conn.QueryContext(ctx, query, vectorLiteral(vector), depth, generation)
+	rows, err := search(ctx, query, vectorLiteral(vector), depth, generation)
 	if err != nil {
 		return nil, fmt.Errorf("search %s: %w", s.spec.Target.Table, err)
 	}
@@ -140,40 +142,17 @@ func (s *Searcher) nearest(
 	return scanKeys(rows, len(s.spec.Source.KeyFields))
 }
 
-// applyScanMode switches the index off where the caller asked for an exhaustive
-// scan.
-//
-// Three settings and not one. `enable_indexscan` alone leaves the planner a
-// bitmap scan, and the answer comes back through the index anyway.
-//
-// The fourth is the one that made this measurable at all: these settings
-// DISCOURAGE a plan rather than forbid it, so with `enable_seqscan` off there
-// is nothing left to prefer and the planner takes the index it was told not to.
-// Measured on pgvector with an over-partitioned ivfflat index -- the two
-// searches returned identical rows, and the comparison had been measuring
-// itself against itself. `enable_seqscan` is a setting an operator tuning a
-// vector workload plausibly sets, and a database-level one at that, so the
-// exhaustive path turns it back on rather than hoping.
-func applyScanMode(ctx context.Context, conn *sql.Conn, mode scanMode) error {
-	if mode == useIndex {
-		return nil
-	}
-	// SET rather than SET LOCAL. SET LOCAL applies to the enclosing
-	// transaction, and outside one it does nothing at all -- silently, with a
-	// warning nobody sees through a driver. Every setting here was a no-op
-	// until this was measured: both searches ran with the database's own
-	// defaults, both used the index, and the comparison agreed with itself
-	// perfectly every time.
-	//
-	// Session scope is safe because the connection is pinned and closed at the
-	// end of this search; that is what pinning it is for.
+// forceExhaustive discourages all index scans, including bitmap scans.
+// PostgreSQL can still prefer an index if the operator disabled sequential
+// scans, so allow them for this comparison.
+func forceExhaustive(ctx context.Context, tx *sql.Tx) error {
 	for _, statement := range []string{
-		"SET enable_indexscan = off",
-		"SET enable_bitmapscan = off",
-		"SET enable_indexonlyscan = off",
-		"SET enable_seqscan = on",
+		"SET LOCAL enable_indexscan = off",
+		"SET LOCAL enable_bitmapscan = off",
+		"SET LOCAL enable_indexonlyscan = off",
+		"SET LOCAL enable_seqscan = on",
 	} {
-		if _, err := conn.ExecContext(ctx, statement); err != nil {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("force an exhaustive scan: %w", err)
 		}
 	}

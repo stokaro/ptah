@@ -2,6 +2,7 @@ package inference
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -58,11 +59,9 @@ missed by a session setting Ptah does not own, so the floors are yours to set --
 and the report records the query parameters every number was measured under,
 because two taken under different ones are not two numbers about the same thing.
 
-Two things refuse without one. A required key the corpus declared and the
-search did not return is a condition the corpus author stated, and no score
-expresses it. And unless --require-every-case=false, a case that produced no
-result at all refuses, because an evaluation that could not ask every question
-has not answered the one it was run for.`,
+A missing required key fails the evaluation even without a score threshold.
+Provider and search failures on either generation exit 2, even with
+--require-every-case=false. The report lists any cases that failed.`,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runEvaluate(cmd.Context(), cmd.OutOrStdout(), options)
@@ -115,20 +114,16 @@ func runEvaluate(ctx context.Context, out io.Writer, options evaluateOptions) er
 	}
 	defer opened.close()
 
-	report, err := evaluateCorpus(ctx, opened, corpus, options, baseline)
-	if err != nil {
-		return err
+	report, measureErr := evaluateCorpus(ctx, opened, corpus, options, baseline)
+	if report.Generation != "" {
+		if err := printEvaluation(out, corpus, report); err != nil {
+			return err
+		}
 	}
-	if err := printEvaluation(out, corpus, report); err != nil {
-		return err
+	if measureErr != nil {
+		return measureErr
 	}
 	if !report.Passed() {
-		// Exit 1 rather than 2: a tolerance exceeded or a required case
-		// unanswered is the verb ANSWERING, and the exit-code reference says
-		// so. Two means the verb could not run -- a usage error, an unreadable
-		// corpus, a provider failure -- and a pipeline that gates on this
-		// cannot tell a regression from a broken invocation when both are 2
-		// (stokaro/ptah#2639).
 		return exitcode.New(1, fmt.Errorf(
 			"retrieval evaluation found %d blocking findings", len(report.Blockers)))
 	}
@@ -160,21 +155,20 @@ func evaluateCorpus(
 		// different measurement, and the file is where that is written down.
 		policy.DefaultK = corpus.DefaultK
 	}
-	results := make([]embedeval.Result, 0, len(corpus.Cases))
-	for _, testCase := range corpus.Cases {
-		results = append(results, askOneCase(ctx, provider, searcher, testCase, policy.DefaultK))
-	}
-
-	baseline, err := baselineScores(ctx, opened, corpus, previous, options.timeout, policy)
-	if err != nil {
-		return embedeval.Report{}, err
+	results, err := askCorpus(ctx, provider, searcher, corpus, policy.DefaultK)
+	var baseline embedeval.Scores
+	if err == nil {
+		baseline, err = baselineScores(ctx, opened, corpus, previous, options.timeout, policy)
+		if err != nil {
+			err = fmt.Errorf("measure baseline: %w", err)
+		}
 	}
 
 	return embedeval.Evaluate(
 		embedeval.Subject{
 			Generation: opened.loaded.Spec.Identity().Digest, QueryParameters: parameters,
 		},
-		policy, corpus.Cases, results, baseline), nil
+		policy, corpus.Cases, results, baseline), err
 }
 
 // baselineScores measures the generation being replaced over the same cases.
@@ -208,9 +202,9 @@ func baselineScores(
 		return embedeval.Scores{}, err
 	}
 
-	results := make([]embedeval.Result, 0, len(corpus.Cases))
-	for _, testCase := range corpus.Cases {
-		results = append(results, askOneCase(ctx, provider, searcher, testCase, policy.DefaultK))
+	results, err := askCorpus(ctx, provider, searcher, corpus, policy.DefaultK)
+	if err != nil {
+		return embedeval.Scores{}, err
 	}
 	// Scored through Evaluate rather than through a second scorer, so the two
 	// sides of a comparison cannot be computed differently.
@@ -255,6 +249,24 @@ func (o evaluateOptions) resolveBaseline() (*embedspec.Loaded, error) {
 			embeddigest.Short(o.baseline), o.baselineSpec, embeddigest.Short(identity))
 	}
 	return &loaded, nil
+}
+
+// askCorpus keeps the report for the cases that did run. A provider or
+// search failure prevents comparison of means over different sets of cases.
+func askCorpus(
+	ctx context.Context, provider embedprovider.Provider, searcher embedbackend.Searcher,
+	corpus embedcorpus.Corpus, defaultK int,
+) ([]embedeval.Result, error) {
+	results := make([]embedeval.Result, 0, len(corpus.Cases))
+	var failures []error
+	for _, testCase := range corpus.Cases {
+		result := askOneCase(ctx, provider, searcher, testCase, defaultK)
+		results = append(results, result)
+		if result.Err != "" {
+			failures = append(failures, fmt.Errorf("case %s failed: %s", testCase.ID, result.Err))
+		}
+	}
+	return results, errors.Join(failures...)
 }
 
 // askOneCase embeds one query and searches with it.

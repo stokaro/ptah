@@ -325,6 +325,13 @@ and expected answers that you write.
 
 The numbers carry the query parameters they were taken under, because recall at
 one `ivfflat.probes` setting is not comparable to recall at another.
+On PostgreSQL each case uses the session's planner settings for its indexed
+search. Only the exhaustive search changes them, within its own transaction.
+
+A missing required key or a failed score threshold exits 1. A provider or
+search failure on either generation exits 2, even with
+`--require-every-case=false`. The command prints the candidate report, names
+the failed cases and skips comparison of incomplete results.
 
 ## `pause`
 
