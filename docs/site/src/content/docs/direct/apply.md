@@ -259,6 +259,12 @@ ALTER TABLE "users" ADD COLUMN "created_at" TIMESTAMP;
 Apply these schema changes? Type 'YES' to confirm: Schema apply canceled.
 ```
 
+After `YES`, `ptah schema apply` checks the database schema and any managed
+rows again before executing the first statement. If the starting state changed
+while the prompt waited, the command exits 2 and reports a stale plan. This
+check applies to both a saved plan and one computed in the same run. Other
+sessions can still make changes after the check.
+
 A plan with a statement rated above safe shows the rating beside the prompt,
 by the rule [`schema plan`](../plan-and-approve/#how-a-column-change-is-rated)
 records. A safe plan shows the prompt above:
