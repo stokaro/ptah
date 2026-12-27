@@ -16,7 +16,8 @@ const (
 		`"body":{"type":"string","minLength":1},"materialized_only":{"type":"boolean"},"comment":{"type":"string"},"struct_name":{"type":"string"},` +
 		`"normalized":{"type":"object","required":["body"],"additionalProperties":false,"properties":{"body":{"type":"string"}}}}}`
 	observedAggregateDefinition = `{"type":"object","required":["definition"],"additionalProperties":false,"properties":{` +
-		`"definition":{"type":"string","minLength":1},"materialized_only":{"type":"boolean"},"hypertable_schema":{"type":"string"},"hypertable_name":{"type":"string"}}}`
+		`"definition":{"type":"string","minLength":1},"materialized_only":{"type":"boolean"},"hypertable_schema":{"type":"string"},"hypertable_name":{"type":"string"},` +
+		`"reads":{"type":"array","items":{"type":"object","required":["name"],"additionalProperties":false,"properties":{"schema":{"type":"string"},"name":{"type":"string","minLength":1}}}}}}`
 )
 
 // Codecs returns the version-one desired and observed codecs of both models.
@@ -150,8 +151,20 @@ func decodeDesiredAggregate(data json.RawMessage) (schemaext.Payload, error) {
 }
 
 func decodeObservedAggregate(data json.RawMessage) (schemaext.Payload, error) {
-	if _, err := wireObject(data, "continuous aggregate", []string{"definition", "materialized_only", "hypertable_schema", "hypertable_name"}, []string{"definition"}); err != nil {
+	fields, err := wireObject(data, "continuous aggregate", []string{"definition", "materialized_only", "hypertable_schema", "hypertable_name", "reads"}, []string{"definition"})
+	if err != nil {
 		return nil, err
+	}
+	if data, found := fields["reads"]; found {
+		reads, err := schemaext.DecodeJSON[[]json.RawMessage](data)
+		if err != nil {
+			return nil, err
+		}
+		for _, read := range reads {
+			if _, err := wireObject(read, "aggregate name", []string{"schema", "name"}, []string{"name"}); err != nil {
+				return nil, err
+			}
+		}
 	}
 	value, err := schemaext.DecodeJSON[*ObservedContinuousAggregate](data)
 	if err != nil {

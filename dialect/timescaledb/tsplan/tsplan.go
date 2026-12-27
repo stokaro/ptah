@@ -306,7 +306,7 @@ func planAggregate(index int, subject objectidentity.ID, change *tsdiff.Continuo
 // reader the batch leaves in place.
 func aggregateOrder(semantics identifier.Semantics, steps []planned) ([]plangraph.Dependency, *featureplan.Diagnostic) {
 	ids := make(map[string]plangraph.StepID, len(steps))
-	var created, dropped []aggregateQuery
+	var created, dropped []aggregateReader
 	for _, step := range steps {
 		aggregate, ok := step.step.Payload.Payload.(*tsast.ContinuousAggregate)
 		if !ok || aggregate.Change.SetsOption() {
@@ -322,34 +322,41 @@ func aggregateOrder(semantics identifier.Semantics, steps []planned) ([]plangrap
 				tsschema.QualifiedName(step.plan.Subject), recreation(change), reader, reader)
 		}
 		if change.After == nil {
-			dropped = append(dropped, aggregateQuery{name: name, query: change.Before.Definition})
+			dropped = append(dropped, aggregateReader{name: name, reads: func(relation string) bool {
+				return aggregatereads.ObservedReads(change.Before, relation, semantics)
+			}})
 			continue
 		}
-		created = append(created, aggregateQuery{name: name, query: change.After.Body})
+		created = append(created, aggregateReader{name: name, reads: func(relation string) bool {
+			return aggregatereads.Reads(change.After.Body, relation, semantics)
+		}})
 	}
 	var edges []plangraph.Dependency
-	for _, read := range readPairs(created, semantics) {
+	for _, read := range readPairs(created) {
 		edges = append(edges, plangraph.Dependency{Before: ids[read.name], After: ids[read.reader]})
 	}
-	for _, read := range readPairs(dropped, semantics) {
+	for _, read := range readPairs(dropped) {
 		edges = append(edges, plangraph.Dependency{Before: ids[read.reader], After: ids[read.name]})
 	}
 	return edges, nil
 }
 
-// aggregateQuery is an aggregate by name, and the query it stands on.
-type aggregateQuery struct{ name, query string }
+// aggregateReader is an aggregate by name, and whether it reads a relation.
+type aggregateReader struct {
+	name  string
+	reads func(relation string) bool
+}
 
 // readPair is an aggregate and one that reads it.
 type readPair struct{ name, reader string }
 
 // readPairs is each pair of aggregates of which one reads the other. Two that
 // read each other are in none: no order suits them, and the server says so.
-func readPairs(aggregates []aggregateQuery, semantics identifier.Semantics) []readPair {
+func readPairs(aggregates []aggregateReader) []readPair {
 	var pairs []readPair
 	for _, read := range aggregates {
 		for _, reader := range aggregates {
-			if read != reader && aggregatereads.Reads(reader.query, read.name, semantics) && !aggregatereads.Reads(read.query, reader.name, semantics) {
+			if read.name != reader.name && reader.reads(read.name) && !read.reads(reader.name) {
 				pairs = append(pairs, readPair{name: read.name, reader: reader.name})
 			}
 		}

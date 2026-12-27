@@ -129,6 +129,7 @@ var unconvertedFamilies = map[string]string{
 	"ColumnDependents":          "objects outside the model that block a column change, which only a plan reads",
 	"ViewParts":                 "what exists on a view, which a plan that creates the view again reads; the indexes and triggers among it are families of their own",
 	"CreationPrivileges":        "what default privileges give a new object, which only a plan reads; the default privileges themselves are feature objects",
+	"RolesNotInherited":         "the roles the connection belongs to without their rights, which only a plan reads",
 	"NamesOutOfScope":           "the names of objects a selector took out of the read, which only a comparison reads",
 	"TablesOutOfScope":          "the names of tables a selector took out of the read, which only a comparison reads",
 }

@@ -14,6 +14,9 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/catalogfield"
+	"ptah.run/internal/declaredenum"
+	"ptah.run/internal/pgtypename"
+	"ptah.run/internal/schemaprep"
 )
 
 // EnumConversions records, for each modified enum of diff, the columns database
@@ -38,7 +41,9 @@ func EnumConversions(desired *schemamodel.Database, database *catalog.Database, 
 		if held, ok := heldEnum(database, schema, name, semantics); ok {
 			schema, name = enumParts(held.Schema, held.Name)
 		}
-		identity := objectidentity.ID{Schema: objectidentity.Part{Source: cmp.Or(schema, semantics.DefaultSchema)}, Name: objectidentity.Part{Source: name}}
+		enum.Schema = cmp.Or(schema, semantics.DefaultSchema)
+		enum.Namesakes = namesakeSchemas(desired, database, pgtypename.Declaration{Schema: enum.Schema, Name: name}, semantics)
+		identity := objectidentity.ID{Schema: objectidentity.Part{Source: enum.Schema}, Name: objectidentity.Part{Source: name}}
 		for _, table := range database.Tables {
 			if _, _, partition := schemaext.ParentTableOf(table.Facets); partition {
 				// The server converts a partition's columns with its parent's
@@ -72,6 +77,27 @@ func EnumConversions(desired *schemamodel.Database, database *catalog.Database, 
 }
 
 // heldEnum is the enum of database called name, in schema where that is known.
+// namesakeSchemas are the schemas of the types of either side that have the name
+// of enum and are not it.
+func namesakeSchemas(desired *schemamodel.Database, database *catalog.Database, enum pgtypename.Declaration, semantics identifier.Semantics) []string {
+	var types pgtypename.Declared
+	for _, held := range database.Enums {
+		types = append(types, declaredenum.Declaration(held.Schema, held.Name))
+	}
+	for _, defined := range schemaext.DefinedTypes(database.FeatureObjects) {
+		types = append(types, pgtypename.Declaration{Schema: defined.ID.Schema.Authored(), Name: defined.ID.Name.Source})
+	}
+	var schemas []string
+	for _, other := range append(types, schemaprep.DeclaredTypeNames(desired)...) {
+		schema := cmp.Or(other.Schema, semantics.DefaultSchema)
+		if other.Name == enum.Name && schema != enum.Schema && !slices.Contains(schemas, schema) {
+			schemas = append(schemas, schema)
+		}
+	}
+	slices.Sort(schemas)
+	return schemas
+}
+
 func heldEnum(database *catalog.Database, schema, name string, semantics identifier.Semantics) (catalog.Enum, bool) {
 	index := slices.IndexFunc(database.Enums, func(enum catalog.Enum) bool {
 		heldSchema, heldName := enumParts(enum.Schema, enum.Name)

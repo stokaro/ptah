@@ -1021,7 +1021,8 @@ func (p *Planner) createRebuiltViewLikes(
 	}
 
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
-	for _, object := range deporder.ViewLikesForCreateIn(pending, p.targetDialect(), semantics) {
+	ordered := deporder.ViewLikesForCreateIn(pending, p.targetDialect(), semantics)
+	for at, object := range ordered {
 		switch {
 		case object.Routine && rebuild.ownsRoutine(object.Name):
 			result = append(result, p.recreatedRoutine(diff, rebuild.routines[bareName(object.Name)], semantics)...)
@@ -1036,9 +1037,9 @@ func (p *Planner) createRebuiltViewLikes(
 			}
 			var created recreation
 			if recreated.has(object) {
-				created = recreatedView(diff, object, node, revokedAhead, semantics)
+				created = recreatedView(diff, object, node, ordered[at+1:], revokedAhead, semantics)
 			} else {
-				created = returnedView(diff, object, node, semantics)
+				created = returnedView(diff, object, node, ordered[at+1:], semantics)
 			}
 			result, last = append(result, created.now...), append(last, created.last...)
 		}
@@ -1056,7 +1057,7 @@ func (p *Planner) recreatedRoutine(diff *difftypes.SchemaDiff, routine rebuiltRo
 			routine.heldArguments(overload, diff, semantics), semantics)
 		nodes, restored = append(nodes, created...), append(restored, owner...)
 	}
-	return ownerLast(append(nodes, routine.privilegeNodes(diff, semantics)...), restored, diff.ConnectedRole)
+	return ownerLast(diff, append(nodes, routine.privilegeNodes(diff, semantics)...), restored, semantics)
 }
 
 // appendNode appends node to result unless it is nil.

@@ -40,10 +40,11 @@ func (s *exclusionState) noteRemovalBlockers(blockers []catalog.RemovalBlocker) 
 
 // noteHeldState asks the patterns about what the database holds beside the
 // description and a filter keeps whole: the objects that exist on a view, by the
-// names their kinds go by, and the roles default privileges reach. A pattern
+// names their kinds go by, the roles default privileges reach, and the roles
+// the connection does not inherit. A pattern
 // that names a rule of a view or extended statistics matches something, though
 // no other list holds it.
-func (s *exclusionState) noteHeldState(views []catalog.ViewParts, privileges []catalog.CreationPrivilege) {
+func (s *exclusionState) noteHeldState(views []catalog.ViewParts, privileges []catalog.CreationPrivilege, notInherited []string) {
 	for _, view := range views {
 		for _, part := range view.Attached {
 			s.matches(strings.ToLower(string(part.Kind)), s.childNameCandidates(view.Schema, view.Name, part.Name)...)
@@ -52,14 +53,21 @@ func (s *exclusionState) noteHeldState(views []catalog.ViewParts, privileges []c
 	for _, privilege := range privileges {
 		s.matches("role", privilege.Role)
 	}
+	for _, role := range notInherited {
+		s.matches("role", role)
+	}
 }
 
 // An object that reads a table's columns and blocks a change of them is
 // outside the description for the same reason, and kept the same way.
 // Statistics are named under their table's schema; a schema-bound view's name
-// carries its own.
+// carries its own. A policy and a trigger are part of the description, which
+// answers for them.
 func (s *exclusionState) noteColumnDependents(dependents []catalog.ColumnDependent) {
 	for _, dependent := range dependents {
+		if dependent.Host != "" {
+			continue
+		}
 		s.matches(string(dependent.Kind), s.nameCandidates(dependent.Schema, dependent.Name)...)
 	}
 }

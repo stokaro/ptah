@@ -27,7 +27,7 @@ func planFor(dialect string) (plan, bool) {
 	withKeys = withStoredNullSafeComparison(withKeys, normalized)
 	withKeys = withStoredQuotedNot(withKeys, normalized)
 	withKeys = withExternalRoutineLanguages(withKeys, normalized)
-	withTypes := withTypeKeys(withSchemaChanges(withKeys, normalized), normalized)
+	withTypes := withTypeKeys(withColumnConversionKeys(withSchemaChanges(withKeys, normalized), normalized), normalized)
 	withFamilies := withViewOptionKeys(withViewKeys(withSerialKeys(withIndexKeys(withQueryKeys(withTypes, normalized), normalized)), normalized), normalized)
 	withColumnFamilies := withPublicationKeys(withColumnFamilyKeys(withFamilies, normalized))
 	withChangefeeds := withTopicKeys(withAccessKeys(withChangefeedKeys(withColumnFamilies, normalized)), normalized)

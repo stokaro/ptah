@@ -49,6 +49,40 @@ const continuousAggregateQuery = `
 	WHERE c.view_schema = $1
 	ORDER BY c.view_name`
 
+// aggregateReadsQuery reads which aggregates the aggregates of one schema read,
+// from the dependencies the server records.
+//
+// The view an aggregate is queried through depends on the hypertable that holds
+// its rows. The direct view, which TimescaleDB keeps beside it, holds the query
+// as it was written, so its dependencies are what the aggregate reads: in FROM,
+// in a join, and in a LATERAL subquery. The server lets an aggregate join an
+// ordinary view that reads another aggregate, and refuses to drop that one all
+// the same, so the walk goes on through ordinary views. It stops at an
+// aggregate, whose own reads are its own.
+const aggregateReadsQuery = `
+	WITH RECURSIVE aggregates AS (
+		SELECT a.user_view_schema AS schema, a.user_view_name AS name, shown.oid AS shown, direct.oid AS direct
+		FROM _timescaledb_catalog.continuous_agg a
+		JOIN pg_catalog.pg_namespace shown_in ON shown_in.nspname = a.user_view_schema
+		JOIN pg_catalog.pg_class shown ON shown.relnamespace = shown_in.oid AND shown.relname = a.user_view_name
+		JOIN pg_catalog.pg_namespace direct_in ON direct_in.nspname = a.direct_view_schema
+		JOIN pg_catalog.pg_class direct ON direct.relnamespace = direct_in.oid AND direct.relname = a.direct_view_name
+	), reads(reader, relation) AS (
+		SELECT shown, direct FROM aggregates WHERE schema = $1
+		UNION
+		SELECT reads.reader, d.refobjid
+		FROM reads
+		JOIN pg_catalog.pg_rewrite rule ON rule.ev_class = reads.relation
+		JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_rewrite'::pg_catalog.regclass AND d.objid = rule.oid
+			AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.refobjid <> rule.ev_class
+		WHERE NOT EXISTS (SELECT 1 FROM aggregates a WHERE a.shown = reads.relation)
+	)
+	SELECT reader.name, read.schema, read.name
+	FROM reads
+	JOIN aggregates reader ON reader.shown = reads.reader
+	JOIN aggregates read ON read.shown = reads.relation
+	ORDER BY 1, 2, 3`
+
 // hasTimescaleExtension reports whether the extension is installed, from the
 // extension list this read already took.
 //
@@ -114,7 +148,32 @@ func (r *Reader) readContinuousAggregatesForSchema(ctx context.Context,
 		aggregate.observed.Definition = strings.TrimSpace(aggregate.observed.Definition)
 		aggregates = append(aggregates, aggregate)
 	}
-	return aggregates, rows.Err()
+	if err := rows.Err(); err != nil || len(aggregates) == 0 {
+		return nil, err
+	}
+	return aggregates, r.readAggregateReads(ctx, schemaName, aggregates)
+}
+
+// readAggregateReads records on each of aggregates, all of the schema
+// schemaName, the other aggregates it reads.
+func (r *Reader) readAggregateReads(ctx context.Context, schemaName string, aggregates []readAggregate) error {
+	rows, err := r.db.QueryContext(ctx, aggregateReadsQuery, schemaName)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var reader string
+		var read tsschema.AggregateName
+		if err := rows.Scan(&reader, &read.Schema, &read.Name); err != nil {
+			return err
+		}
+		read.Schema = r.referencedSchema(read.Schema)
+		if at := slices.IndexFunc(aggregates, func(aggregate readAggregate) bool { return aggregate.name == reader }); at >= 0 {
+			aggregates[at].observed.Reads = append(aggregates[at].observed.Reads, read)
+		}
+	}
+	return rows.Err()
 }
 
 // withoutContinuousAggregates removes the views that are continuous
