@@ -105,3 +105,32 @@ func TestViewDefinitions_TheCheckOptionIsCompared(t *testing.T) {
 		})
 	}
 }
+
+// TestViewDefinitions_ACheckOptionInTheQuery compares a declaration that states
+// the clause at the end of its query, as an HCL document may, with a view whose
+// option the catalog reports apart from the query.
+func TestViewDefinitions_ACheckOptionInTheQuery(t *testing.T) {
+	const query = "SELECT id FROM t WHERE id > 0"
+	tests := []struct {
+		name, body, reported string
+		want                 map[string]string
+	}{
+		{name: "the held level", body: query + " WITH CHECK OPTION", reported: "CASCADED", want: map[string]string{}},
+		{name: "another level", body: query + " WITH LOCAL CHECK OPTION", reported: "CASCADED", want: map[string]string{"with_check": "CASCADED -> LOCAL"}},
+		{name: "words in a string", body: "SELECT 'with check option' AS s FROM t", reported: "CASCADED",
+			want: map[string]string{"body": query + " -> SELECT 'with check option' AS s FROM t", "with_check": "CASCADED -> NONE"}},
+	}
+	for _, test := range tests {
+		for _, dialect := range []string{"oracle", "postgres", "mysql", "sqlserver"} {
+			t.Run(test.name+" on "+dialect, func(t *testing.T) {
+				c := qt.New(t)
+				declared := schemamodel.View{Name: "v", Body: test.body}
+
+				diff := compare.ViewDefinitionsWithDialect(declared, catalog.View{Name: "v", Body: query, CheckOption: test.reported}, dialect)
+
+				c.Assert(diff.Changes, qt.DeepEquals, test.want)
+				c.Assert(diff.Desired, qt.DeepEquals, declared)
+			})
+		}
+	}
+}
