@@ -70,7 +70,9 @@ func affinityValue(declared string, value any) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	text = strings.TrimSpace(text)
+	// Numeric affinity recognizes ASCII whitespace. Other whitespace is
+	// stored with the original text.
+	text = strings.Trim(text, " \t\r\n\v\f")
 	if affinity != "REAL" {
 		// An integer literal can use all 64 bits. Converting it to a float
 		// first would merge adjacent stored integers above 2^53.

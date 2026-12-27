@@ -62,6 +62,7 @@ func TestComputeWithOptionsKeepsSQLiteTextDistinct(t *testing.T) {
 		desired                any
 	}{
 		{name: "stored boolean text", columnType: "BOOLEAN", desired: true, live: "true"},
+		{name: "numeric text with Unicode whitespace", columnType: "DECIMAL", desired: 1, live: "\u00a01"},
 		{name: "different stored date text", columnType: "DATE", desired: "2026-01-02", live: "2026-01-02T18:00:00Z"},
 		{name: "UUID text case", columnType: "UUID", desired: "AAAAAAAA-2222-3333-4444-555555555555", live: "aaaaaaaa-2222-3333-4444-555555555555"},
 	}
