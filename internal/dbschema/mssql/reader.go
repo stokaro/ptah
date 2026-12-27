@@ -131,12 +131,13 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		return nil, fmt.Errorf("sqlserver: read tables: %w", err)
 	}
 	schema.Tables = tables
-
-	indexes, err := r.readIndexes(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("sqlserver: read indexes: %w", err)
+	if err := r.recordTemporalTables(ctx, schema); err != nil {
+		return nil, err
 	}
-	schema.Indexes = indexes
+
+	if err := r.recordIndexes(ctx, schema); err != nil {
+		return nil, err
+	}
 
 	constraints, err := r.readConstraints(ctx)
 	if err != nil {
@@ -572,6 +573,63 @@ func recordColumnCollation(column *catalog.Column, effective, database string) {
 	}
 }
 
+// recordIndexes records the indexes a declaration can state, and names every
+// other one: a columnstore, XML or spatial index has no key columns, so read as
+// an ordinary index it can neither be written nor compared, and a plan drops it.
+func (r *Reader) recordIndexes(ctx context.Context, schema *catalog.Database) error {
+	indexes, err := r.readIndexes(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlserver: read indexes: %w", err)
+	}
+	schema.Indexes = indexes
+	unmodeled, err := r.readUnmodeledIndexes(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlserver: read indexes of other kinds: %w", err)
+	}
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unmodeled...)
+	return nil
+}
+
+// modeledIndexTypes are the values of sys.indexes.type a declaration can state:
+// clustered, nonclustered, and the hash index of a memory-optimized table, which
+// has key columns as the two others have.
+const modeledIndexTypes = "1, 2, 7"
+
+// readUnmodeledIndexes names each index of another type, with the type as the
+// server words it. A heap, type 0, is no index.
+func (r *Reader) readUnmodeledIndexes(ctx context.Context) ([]catalog.UnmodeledObject, error) {
+	query := `
+		SELECT s.name, t.name, i.name, i.type_desc
+		FROM sys.indexes AS i
+		JOIN sys.objects AS t ON t.object_id = i.object_id AND t.type IN ('U', 'V')
+		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
+		WHERE t.is_ms_shipped = 0
+		  AND i.is_hypothetical = 0
+		  AND i.type NOT IN (0, ` + modeledIndexTypes + `)
+		  AND i.name IS NOT NULL
+		  AND t.name NOT IN (` + revisiontable.DefaultSQLNames + `)
+		  AND (` + schemaPredicatePlaceholder + `)
+		ORDER BY s.name, t.name, i.name`
+	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(query), r.schemaArgs()...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var objects []catalog.UnmodeledObject
+	for rows.Next() {
+		var schemaName, tableName, name, kind string
+		if err := rows.Scan(&schemaName, &tableName, &name, &kind); err != nil {
+			return nil, err
+		}
+		objects = append(objects, catalog.UnmodeledObject{
+			Kind: strings.ToLower(kind) + " index", Schema: r.outputSchema(schemaName), Name: tableName + "." + name, Table: tableName,
+			Reason: "Ptah does not model an index of this kind, so no plan changes it and SQL written from this read leaves it out",
+		})
+	}
+	return objects, rows.Err()
+}
+
 func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {
 	query := `
 		SELECT s.name, t.name, i.name, i.is_unique, i.is_primary_key, c.name, ic.is_included_column, ic.is_descending_key, COALESCE(i.filter_definition, ''),
@@ -590,6 +648,7 @@ func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {
 		  AND i.name IS NOT NULL
 		  AND i.is_primary_key = 0
 		  AND i.is_unique_constraint = 0
+		  AND i.type IN (` + modeledIndexTypes + `)
 		  AND (ic.key_ordinal > 0 OR ic.is_included_column = 1)
 		  AND t.name NOT IN (` + revisiontable.DefaultSQLNames + `)
 		  AND (` + schemaPredicatePlaceholder + `)

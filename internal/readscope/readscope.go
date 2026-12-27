@@ -103,6 +103,22 @@ func IsAuthored(ctx context.Context) bool {
 	return authored
 }
 
+type cleanupKey struct{}
+
+// Cleanup returns ctx saying that the read lists what a cleanup removes, as
+// `schema clean` reads a database before it empties it. Nothing is written or
+// compared from such a read, so a reader does not refuse an object because Ptah
+// cannot describe all of it: the cleanup drops it by name.
+func Cleanup(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cleanupKey{}, true)
+}
+
+// IsCleanup reports whether ctx carries [Cleanup].
+func IsCleanup(ctx context.Context) bool {
+	cleanup, _ := ctx.Value(cleanupKey{}).(bool)
+	return cleanup
+}
+
 type snapshotKey struct{}
 
 // Snapshot returns ctx saying that the read is written out as a snapshot of

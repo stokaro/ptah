@@ -1,0 +1,169 @@
+package mssql_test
+
+import (
+	"context"
+	"database/sql/driver"
+	"errors"
+	"regexp"
+	"strings"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/catalog"
+	"ptah.run/core/ptaherr"
+	"ptah.run/internal/dbreset"
+	"ptah.run/internal/dbschema/dbtest"
+	"ptah.run/internal/dbschema/mssql"
+	"ptah.run/internal/readscope"
+)
+
+// answeringMarked scripts the catalog read whose query holds mark, and answers
+// every other one with no rows.
+func answeringMarked(mark string, columns []string, rows ...[]driver.Value) dbtest.QueryHandler {
+	return func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
+		if !strings.Contains(query, mark) {
+			return dbtest.QueryResult{}, nil
+		}
+		return dbtest.QueryResult{Columns: columns, Rows: rows}, nil
+	}
+}
+
+// TestReader_NamesAnIndexOfAnotherKind reads the indexes no declaration can
+// state. Each is named with its kind and leaves with its table. Among the
+// indexes, a columnstore index has no key column, and a plan drops it.
+func TestReader_NamesAnIndexOfAnotherKind(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, answeringMarked("i.type NOT IN", []string{"schema_name", "table_name", "name", "type_desc"},
+		[]driver.Value{"dbo", "t", "ix_cs", "NONCLUSTERED COLUMNSTORE"},
+		[]driver.Value{"sales", "t", "ix_g", "SPATIAL"}))
+	const reason = "Ptah does not model an index of this kind, so no plan changes it and SQL written from this read leaves it out"
+
+	live, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchema()
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(live.Indexes, qt.HasLen, 0)
+	c.Assert(live.UnmodeledObjects, qt.DeepEquals, []catalog.UnmodeledObject{
+		{Kind: "nonclustered columnstore index", Name: "t.ix_cs", Table: "t", Reason: reason},
+		{Kind: "spatial index", Schema: "sales", Name: "t.ix_g", Table: "t", Reason: reason},
+	})
+}
+
+var temporalColumns = []string{"schema_name", "table_name", "temporal_type", "owner_schema", "owner_name"}
+
+// TestReader_RefusesASystemVersionedTable_FailurePath refuses the table and its
+// history table, each by name, so an exclusion of the first alone does not leave
+// the second to a plan that drops it.
+func TestReader_RefusesASystemVersionedTable_FailurePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		row     []driver.Value
+		wantErr string
+	}{
+		{name: "the table", row: []driver.Value{"dbo", "price", int64(2), nil, nil},
+			wantErr: `.*table "dbo\.price" is system-versioned \(SYSTEM_VERSIONING = ON\), which Ptah does not model; .*--exclude`},
+		{name: "its history", row: []driver.Value{"hist", "price_log", int64(1), "dbo", "price"},
+			wantErr: `.*table "hist\.price_log" holds the history of the system-versioned table "dbo\.price", which Ptah does not model; .*--exclude`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := dbtest.Open(t, answeringMarked("t.temporal_type", temporalColumns, test.row))
+
+			live, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchema()
+
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
+			c.Assert(live, qt.IsNil)
+		})
+	}
+}
+
+// TestReader_ReadsBesideASystemVersionedTable_HappyPath reads a database whose
+// selection leaves both tables out, and one a cleanup is about to empty, which
+// drops the tables by name.
+func TestReader_ReadsBesideASystemVersionedTable_HappyPath(t *testing.T) {
+	leftOut := func(ctx context.Context) context.Context {
+		return readscope.Selecting(ctx, func(read readscope.Read) []bool { return make([]bool, len(read.Objects)) })
+	}
+	tests := []struct {
+		name string
+		mark func(context.Context) context.Context
+	}{
+		{name: "both tables left out", mark: leftOut},
+		{name: "a cleanup", mark: readscope.Cleanup},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			db := dbtest.Open(t, answeringMarked("t.temporal_type", temporalColumns,
+				[]driver.Value{"dbo", "price", int64(2), nil, nil}, []driver.Value{"dbo", "price_history", int64(1), "dbo", "price"}))
+
+			_, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchemaContext(test.mark(t.Context()))
+
+			c.Assert(err, qt.IsNil)
+		})
+	}
+}
+
+// TestReader_NamesATableWithAPeriod names a table that has a period and no
+// versioning, whose columns a description creates as ordinary ones.
+func TestReader_NamesATableWithAPeriod(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, answeringMarked("t.temporal_type", temporalColumns, []driver.Value{"dbo", "per", int64(0), nil, nil}))
+
+	live, err := mssql.NewSQLServerReader(db.SQL, "").ReadSchema()
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(live.UnmodeledObjects, qt.HasLen, 1)
+	c.Assert(live.UnmodeledObjects[0].Kind, qt.Equals, "system-time period")
+	c.Assert(live.UnmodeledObjects[0].Table, qt.Equals, "per")
+}
+
+// TestWriter_TurnsVersioningOffBeforeItDropsTheTables empties a schema that holds
+// a system-versioned table. The history table sorts first here, and SQL Server
+// refuses to drop either while versioning is on.
+func TestWriter_TurnsVersioningOffBeforeItDropsTheTables(t *testing.T) {
+	c := qt.New(t)
+	var ran []string
+	db := dbtest.OpenWithExec(t, answeringMarked("FROM sys.tables AS t", []string{"schema_name", "table_name", "type"},
+		[]driver.Value{"dbo", "a_history", "TABLE"}, []driver.Value{"dbo", "price", "SYSTEM VERSIONED"}),
+		func(query string, _ []driver.NamedValue) (driver.Result, error) {
+			ran = append(ran, query)
+			return driver.RowsAffected(0), nil
+		})
+
+	err := mssql.NewSQLServerWriter(db.SQL, "dbo").DropAllTables(t.Context())
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(ran, qt.DeepEquals, []string{
+		"ALTER TABLE [dbo].[price] SET (SYSTEM_VERSIONING = OFF)",
+		"DROP TABLE IF EXISTS [dbo].[a_history]",
+		"DROP TABLE IF EXISTS [dbo].[price]",
+	})
+}
+
+// qualifiedLedgerType matches a ledger_type that names its table. SQL Server
+// resolves such a name in that table alone.
+var qualifiedLedgerType = regexp.MustCompile(`(?i)\b\w+\.ledger_type`)
+
+// answeringSQLServer2019 is a server whose sys.tables has no ledger_type: it
+// refuses a query that asks a table for the column, and holds nothing.
+func answeringSQLServer2019(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
+	if qualifiedLedgerType.MatchString(query) {
+		return dbtest.QueryResult{}, errors.New("mssql: Invalid column name 'ledger_type'. (207)")
+	}
+	return dbtest.QueryResult{}, nil
+}
+
+// TestWriter_ListsObjectsWhereTablesHaveNoLedgerType lists what a reset of a dev
+// database drops, which the check that the database is clean does first.
+func TestWriter_ListsObjectsWhereTablesHaveNoLedgerType(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(t, answeringSQLServer2019)
+
+	objects, err := mssql.NewSQLServerWriter(db.SQL, "dbo").ResetObjects(t.Context(), dbreset.Scope{})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(objects, qt.HasLen, 0)
+}
