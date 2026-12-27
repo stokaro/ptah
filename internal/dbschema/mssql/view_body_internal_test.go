@@ -140,13 +140,13 @@ func TestReadViews_CarriesTheBodyRatherThanTheStatement(t *testing.T) {
 	db := dbtest.Open(t, answeringOneView)
 	reader := NewSQLServerReader(db.SQL, "shop")
 
-	views, unread, err := reader.readViews(t.Context())
+	read, err := reader.readViews(t.Context())
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(unread, qt.HasLen, 0)
-	c.Assert(views, qt.HasLen, 1)
-	c.Assert(views[0].Name, qt.Equals, "paid_orders")
-	c.Assert(views[0].Body, qt.Equals, "SELECT id, total FROM shop.orders WHERE total > 0")
+	c.Assert(read.unread, qt.HasLen, 0)
+	c.Assert(read.views, qt.HasLen, 1)
+	c.Assert(read.views[0].Name, qt.Equals, "paid_orders")
+	c.Assert(read.views[0].Body, qt.Equals, "SELECT id, total FROM shop.orders WHERE total > 0")
 }
 
 // TestReadViews_RecordsAViewItHoldsNoDefinitionOf reads a server that answers
@@ -159,12 +159,12 @@ func TestReadViews_RecordsAViewItHoldsNoDefinitionOf(t *testing.T) {
 	db := dbtest.Open(t, answeringUnreadableViews)
 	reader := NewSQLServerReader(db.SQL, "shop")
 
-	views, unread, err := reader.readViews(t.Context())
+	read, err := reader.readViews(t.Context())
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(views, qt.HasLen, 1)
-	c.Assert(views[0].Name, qt.Equals, "paid_orders")
-	c.Assert(unread, qt.DeepEquals, []catalog.UnreadView{
+	c.Assert(read.views, qt.HasLen, 1)
+	c.Assert(read.views[0].Name, qt.Equals, "paid_orders")
+	c.Assert(read.unread, qt.DeepEquals, []catalog.UnreadView{
 		{Schema: "shop", ReadSchema: "shop", Name: "hidden", Reason: "the connection lacks VIEW DEFINITION on it, so the server answers no definition of it; " +
 			"grant VIEW DEFINITION on it to read it"},
 		{Schema: "shop", ReadSchema: "shop", Name: "locked", Reason: "it is created WITH ENCRYPTION, and the server answers no definition of it"},

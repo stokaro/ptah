@@ -367,13 +367,19 @@ func defaultLeaves(change difftypes.ColumnDiff) bool {
 func sequenceChanges(target schemamodel.Sequence, current catalog.Sequence, facts descriptor.Comparison) map[string]string {
 	changes := make(map[string]string)
 
-	if target.AsType != "" && !strings.EqualFold(target.AsType, current.DataType) {
+	if target.AsType != "" && !sameSequenceType(target.AsType, current.DataType) {
 		changes["as"] = fmt.Sprintf("%s -> %s", current.DataType, target.AsType)
 	}
-	// Where the read start is where the counter stands, a counter at or past
-	// the declared start holds it; counted as a change, every comparison after
-	// the first NEXTVAL plans a START WITH nobody asked to change.
-	if !facts.SequenceStartIsNextValue || !startReached(target, current) {
+	// Where a start is where the counter stands, or changing it moves the
+	// counter, a counter at or past the declared start holds it. Counted as a
+	// change, every comparison after the first NEXTVAL plans a START WITH
+	// nobody asked for on Oracle, and on SQL Server the plan sends the counter
+	// back over values it has issued.
+	counter := current.LastValue
+	if facts.SequenceStartIsNextValue {
+		counter = current.Start
+	}
+	if !startReached(target, current, counter) {
 		compareInt64Option(changes, "start", target.Start, current.Start)
 	}
 	compareInt64Option(changes, "increment", target.Increment, current.Increment)
@@ -390,19 +396,34 @@ func sequenceChanges(target schemamodel.Sequence, current catalog.Sequence, fact
 	return changes
 }
 
-// startReached reports whether the next value current issues is at or past
+// sameSequenceType reports whether two names are one integer type: a
+// declaration says int, int4 or integer, PostgreSQL's catalog integer and SQL
+// Server's int.
+func sameSequenceType(declared, held string) bool {
+	return strings.EqualFold(declared, held) || canonicalSequenceType(declared) == canonicalSequenceType(held)
+}
+
+// canonicalSequenceType is name in the spelling a parsed annotation carries.
+func canonicalSequenceType(name string) string {
+	sequence := schemamodel.Sequence{AsType: name}
+	sequence.Canonicalize()
+	return sequence.AsType
+}
+
+// startReached reports whether counter, a value current issues, is at or past
 // target's declared start, in the direction the sequence counts: at or above
 // it for an ascending sequence, at or below it for a descending one. A side
-// that states no start or no increment reads as the other side's.
-func startReached(target schemamodel.Sequence, current catalog.Sequence) bool {
-	if target.Start == nil || current.Start == nil {
+// that states no increment reads as the other side's. A read that says nothing
+// of the counter gives none, and no start is then reached.
+func startReached(target schemamodel.Sequence, current catalog.Sequence, counter *int64) bool {
+	if target.Start == nil || counter == nil {
 		return false
 	}
 	increment := cmp.Or(current.Increment, target.Increment)
 	if increment != nil && *increment < 0 {
-		return *current.Start <= *target.Start
+		return *counter <= *target.Start
 	}
-	return *current.Start >= *target.Start
+	return *counter >= *target.Start
 }
 
 // compareInt64Option records a change when the target explicitly sets an option

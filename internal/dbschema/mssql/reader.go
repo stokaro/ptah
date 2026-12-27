@@ -131,12 +131,13 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		return nil, fmt.Errorf("sqlserver: read tables: %w", err)
 	}
 	schema.Tables = tables
-
-	indexes, err := r.readIndexes(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("sqlserver: read indexes: %w", err)
+	if err := r.recordTemporalTables(ctx, schema); err != nil {
+		return nil, err
 	}
-	schema.Indexes = indexes
+
+	if err := r.recordIndexes(ctx, schema); err != nil {
+		return nil, err
+	}
 
 	constraints, err := r.readConstraints(ctx)
 	if err != nil {
@@ -148,11 +149,12 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		return nil, err
 	}
 
-	sequences, err := r.readSequences(ctx)
+	sequences, unread, err := r.readSequences(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("sqlserver: read sequences: %w", err)
 	}
 	schema.Sequences = sequences
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unread...)
 
 	roles, unused, err := r.readRoles(ctx)
 	if err != nil {
@@ -192,29 +194,41 @@ func (r *Reader) ReadSchemaContext(ctx context.Context) (*catalog.Database, erro
 		return nil, fmt.Errorf("sqlserver: read triggers: %w", err)
 	}
 	schema.Triggers = triggers
+	if err := r.refuseTriggerOptions(ctx, schema); err != nil {
+		return nil, err
+	}
 
 	if err := r.recordFunctions(ctx, schema); err != nil {
 		return nil, err
 	}
 
-	policies, err := r.readSecurityPolicies(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("sqlserver: read security policies: %w", err)
-	}
-	// The extended properties are already recorded, so the policies join them
-	// rather than replace them.
-	if schema.FeatureObjects, err = schema.FeatureObjects.Merge(policies.described); err != nil {
-		return nil, fmt.Errorf("sqlserver: record security policies: %w", err)
-	}
-	if schema.PlanningContextObjects, err = schema.PlanningContextObjects.Merge(policies.undescribed); err != nil {
-		return nil, fmt.Errorf("sqlserver: record security policies: %w", err)
-	}
-	if schema.FeatureCoverage, err = schema.FeatureCoverage.Combine(policies.coverage); err != nil {
-		return nil, fmt.Errorf("sqlserver: record security policies: %w", err)
+	if err := r.recordSecurityPolicies(ctx, schema); err != nil {
+		return nil, err
 	}
 
 	reconcileColumnFlags(schema)
 	return schema, nil
+}
+
+// recordSecurityPolicies reads the security policies into schema, with those the
+// read cannot describe and what it says about its coverage of them.
+func (r *Reader) recordSecurityPolicies(ctx context.Context, schema *catalog.Database) error {
+	policies, err := r.readSecurityPolicies(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlserver: read security policies: %w", err)
+	}
+	// The extended properties are already recorded, so the policies join them
+	// rather than replace them.
+	if schema.FeatureObjects, err = schema.FeatureObjects.Merge(policies.described); err != nil {
+		return fmt.Errorf("sqlserver: record security policies: %w", err)
+	}
+	if schema.PlanningContextObjects, err = schema.PlanningContextObjects.Merge(policies.undescribed); err != nil {
+		return fmt.Errorf("sqlserver: record security policies: %w", err)
+	}
+	if schema.FeatureCoverage, err = schema.FeatureCoverage.Combine(policies.coverage); err != nil {
+		return fmt.Errorf("sqlserver: record security policies: %w", err)
+	}
+	return nil
 }
 
 // recordPropertiesAndStorage reads the extended properties and the storage
@@ -571,6 +585,63 @@ func recordColumnCollation(column *catalog.Column, effective, database string) {
 	}
 }
 
+// recordIndexes records the indexes a declaration can state, and names every
+// other one: a columnstore, XML or spatial index has no key columns, so read as
+// an ordinary index it can neither be written nor compared, and a plan drops it.
+func (r *Reader) recordIndexes(ctx context.Context, schema *catalog.Database) error {
+	indexes, err := r.readIndexes(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlserver: read indexes: %w", err)
+	}
+	schema.Indexes = indexes
+	unmodeled, err := r.readUnmodeledIndexes(ctx)
+	if err != nil {
+		return fmt.Errorf("sqlserver: read indexes of other kinds: %w", err)
+	}
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, unmodeled...)
+	return nil
+}
+
+// modeledIndexTypes are the values of sys.indexes.type a declaration can state:
+// clustered, nonclustered, and the hash index of a memory-optimized table, which
+// has key columns as the two others have.
+const modeledIndexTypes = "1, 2, 7"
+
+// readUnmodeledIndexes names each index of another type, with the type as the
+// server words it. A heap, type 0, is no index.
+func (r *Reader) readUnmodeledIndexes(ctx context.Context) ([]catalog.UnmodeledObject, error) {
+	query := `
+		SELECT s.name, t.name, i.name, i.type_desc
+		FROM sys.indexes AS i
+		JOIN sys.objects AS t ON t.object_id = i.object_id AND t.type IN ('U', 'V')
+		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
+		WHERE t.is_ms_shipped = 0
+		  AND i.is_hypothetical = 0
+		  AND i.type NOT IN (0, ` + modeledIndexTypes + `)
+		  AND i.name IS NOT NULL
+		  AND t.name NOT IN (` + revisiontable.DefaultSQLNames + `)
+		  AND (` + schemaPredicatePlaceholder + `)
+		ORDER BY s.name, t.name, i.name`
+	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(query), r.schemaArgs()...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var objects []catalog.UnmodeledObject
+	for rows.Next() {
+		var schemaName, tableName, name, kind string
+		if err := rows.Scan(&schemaName, &tableName, &name, &kind); err != nil {
+			return nil, err
+		}
+		objects = append(objects, catalog.UnmodeledObject{
+			Kind: strings.ToLower(kind) + " index", Schema: r.outputSchema(schemaName), Name: tableName + "." + name, Table: tableName,
+			Reason: "Ptah does not model an index of this kind, so no plan changes it and SQL written from this read leaves it out",
+		})
+	}
+	return objects, rows.Err()
+}
+
 func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {
 	query := `
 		SELECT s.name, t.name, i.name, i.is_unique, i.is_primary_key, c.name, ic.is_included_column, ic.is_descending_key, COALESCE(i.filter_definition, ''),
@@ -589,6 +660,7 @@ func (r *Reader) readIndexes(ctx context.Context) ([]catalog.Index, error) {
 		  AND i.name IS NOT NULL
 		  AND i.is_primary_key = 0
 		  AND i.is_unique_constraint = 0
+		  AND i.type IN (` + modeledIndexTypes + `)
 		  AND (ic.key_ordinal > 0 OR ic.is_included_column = 1)
 		  AND t.name NOT IN (` + revisiontable.DefaultSQLNames + `)
 		  AND (` + schemaPredicatePlaceholder + `)
@@ -884,6 +956,14 @@ func (r *Reader) readChecks(ctx context.Context) ([]catalog.Constraint, error) {
 	return constraints, nil
 }
 
+// viewRead is what a read of the views holds: the views, those it holds no
+// definition of, and a note for each view whose column names it cannot write.
+type viewRead struct {
+	views   []catalog.View
+	unread  []catalog.UnreadView
+	unnamed []catalog.UnmodeledObject
+}
+
 // readViews reads the views the connected database declares, and those it
 // holds no definition of.
 //
@@ -895,7 +975,12 @@ func (r *Reader) readChecks(ctx context.Context) ([]catalog.Constraint, error) {
 // empty one, and a plan would drop it or replace it with a definition nobody
 // can recover. A comparison refuses a read that still holds one after the run's
 // selection; a read that only reports, or a cleanup, goes on.
-func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.UnreadView, error) {
+//
+// A view created with a column list whose names cannot be written into its query,
+// such as one that selects a star, keeps the query as the server stores it, and
+// is named among the objects Ptah does not model: SQL written from the read
+// gives its columns other names.
+func (r *Reader) readViews(ctx context.Context) (viewRead, error) {
 	query := `
 		SELECT s.name, v.name, OBJECT_DEFINITION(v.object_id), ISNULL(OBJECTPROPERTY(v.object_id, 'IsEncrypted'), 0)
 		FROM sys.views AS v
@@ -905,18 +990,17 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.Unrea
 		ORDER BY s.name, v.name`
 	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(query), r.schemaArgs()...)
 	if err != nil {
-		return nil, nil, err
+		return viewRead{}, err
 	}
 	defer rows.Close()
 
-	var views []catalog.View
-	var unread []catalog.UnreadView
+	var read viewRead
 	for rows.Next() {
 		var view catalog.View
 		var definition sql.NullString
 		var encrypted int
 		if err := rows.Scan(&view.Schema, &view.Name, &definition, &encrypted); err != nil {
-			return nil, nil, err
+			return viewRead{}, err
 		}
 		if !definition.Valid {
 			reason := hiddenViewReason
@@ -926,7 +1010,7 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.Unrea
 			// The schema as the server names it, never elided: the record is
 			// printed in notes and refusals, where a bare name reads as a view
 			// of no schema.
-			unread = append(unread, catalog.UnreadView{
+			read.unread = append(read.unread, catalog.UnreadView{
 				Schema: view.Schema, ReadSchema: r.outputSchema(view.Schema), Name: view.Name, Reason: reason,
 			})
 			continue
@@ -937,21 +1021,31 @@ func (r *Reader) readViews(ctx context.Context) ([]catalog.View, []catalog.Unrea
 		// Attributes -- read before Body is overwritten, because both come from
 		// the same text. See [viewBody] and [viewAttributes].
 		view.Attributes = viewAttributes(view.Body)
-		view.Body = viewBody(view.Body)
 		view.Schema = r.outputSchema(view.Schema)
 		view.CheckOption = "NONE"
-		views = append(views, view)
+		body, checked := splitCheckOption(viewBody(view.Body))
+		if checked {
+			view.CheckOption = "CASCADED"
+		}
+		if view.Body, err = namedViewBody(view.Body, body); err != nil {
+			read.unnamed = append(read.unnamed, catalog.UnmodeledObject{
+				Kind: "view column list", Schema: view.Schema, Name: view.Name,
+				Reason: fmt.Sprintf(unnamedViewReason, err),
+			})
+		}
+		read.views = append(read.views, view)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, nil, err
+		return viewRead{}, err
 	}
-	return views, unread, nil
+	return read, nil
 }
 
-// The reasons the read holds no definition of a view: it is created WITH
-// ENCRYPTION, which no connection reads, or the connection lacks VIEW
-// DEFINITION on it.
+// The reasons the read holds no names of a view's columns, and those it holds no
+// definition of a view: it is created WITH ENCRYPTION, which no connection
+// reads, or the connection lacks VIEW DEFINITION on it.
 const (
+	unnamedViewReason   = "Ptah cannot write the names of its column list into its query (%v), so SQL written from this read gives its columns other names"
 	encryptedViewReason = "it is created WITH ENCRYPTION, and the server answers no definition of it"
 	hiddenViewReason    = "the connection lacks VIEW DEFINITION on it, so the server answers no definition of it; grant VIEW DEFINITION on it to read it"
 )
@@ -964,106 +1058,6 @@ func (r *Reader) recordViewsAndForeignKeysFromOutside(ctx context.Context, schem
 		return err
 	}
 	return r.recordForeignKeysFromOutside(ctx, schema)
-}
-
-// readSequences reads the standalone sequences the connected database declares.
-//
-// The whole difficulty is that sys.sequences reports every option filled in,
-// including the ones the author never wrote. `CREATE SEQUENCE s` with no
-// clauses at all comes back with start_value and minimum_value both
-// -9223372036854775808 and maximum_value 9223372036854775807 -- the bigint
-// bounds -- because the engine resolved the defaults at creation time and there
-// is no column recording which of them the statement actually named. Measured
-// on SQL Server 2025 (RTM-CU8), 17.0.4075.5.
-//
-// That is safe here for one reason, and it is worth stating because it is the
-// property that keeps an apply loop from re-planning the same sequence forever:
-// the comparator only compares options the DECLARATION sets, and treats a nil
-// one as unmanaged. So a fully populated read against a declaration that named
-// nothing produces no change. A declaration that names an option is asking to
-// manage it, and then the concrete catalog value is exactly what it has to be
-// compared against.
-//
-// is_cached and cache_size are two facts, not one. is_cached = 1 with a NULL
-// cache_size is the server choosing the size, which no declaration can ask for
-// by number, so it reads as unset. is_cached = 0 is NO CACHE, which
-// schemamodel.Sequence has no way to spell either; it also reads as unset, and the
-// renderer's own NO CACHE stays reachable through a declared cache of zero.
-func (r *Reader) readSequences(ctx context.Context) ([]catalog.Sequence, error) {
-	query := `
-		SELECT s.name, sq.name, t.name,
-			   CAST(sq.start_value AS bigint), CAST(sq.increment AS bigint),
-			   CAST(sq.minimum_value AS bigint), CAST(sq.maximum_value AS bigint),
-			   sq.is_cycling, sq.is_cached, sq.cache_size
-		FROM sys.sequences AS sq
-		JOIN sys.schemas AS s ON s.schema_id = sq.schema_id
-		JOIN sys.types AS t ON t.user_type_id = sq.user_type_id
-		WHERE sq.is_ms_shipped = 0
-			  AND (` + schemaPredicatePlaceholder + `)
-		ORDER BY s.name, sq.name`
-	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(query), r.schemaArgs()...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var sequences []catalog.Sequence
-	for rows.Next() {
-		sequence, scanErr := scanSequence(rows)
-		if scanErr != nil {
-			return nil, scanErr
-		}
-		sequence.Schema = r.outputSchema(sequence.Schema)
-		sequences = append(sequences, sequence)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return sequences, nil
-}
-
-// scanSequence reads one sys.sequences row into the shared shape.
-func scanSequence(rows *sql.Rows) (catalog.Sequence, error) {
-	var (
-		sequence                         catalog.Sequence
-		start, increment, minVal, maxVal int64
-		isCycling, isCached              bool
-		cacheSize                        sql.NullInt64
-	)
-	if err := rows.Scan(&sequence.Schema, &sequence.Name, &sequence.DataType,
-		&start, &increment, &minVal, &maxVal, &isCycling, &isCached, &cacheSize); err != nil {
-		return catalog.Sequence{}, err
-	}
-	sequence.Start = &start
-	sequence.Increment = &increment
-	sequence.MinValue = &minVal
-	sequence.MaxValue = &maxVal
-	sequence.Cycle = isCycling
-	sequence.Cache = sequenceCacheFacts{cached: isCached, size: cacheSize}.managedOption()
-	return sequence, nil
-}
-
-// sequenceCacheFacts is what sys.sequences reports about a sequence's cache,
-// which is two facts rather than one.
-type sequenceCacheFacts struct {
-	cached bool
-	size   sql.NullInt64
-}
-
-// managedOption decides which of the two facts becomes a managed option.
-//
-// A cached sequence with a size is the only combination a declaration can
-// express, so it is the only one that reads as set. A cached sequence with a
-// NULL size is the server choosing, and an uncached one is NO CACHE; neither
-// has a spelling in schemamodel.Sequence, and reporting a number for either would
-// make every such sequence compare unequal against a declaration that named
-// one.
-func (f sequenceCacheFacts) managedOption() *int64 {
-	if !f.cached || !f.size.Valid {
-		return nil
-	}
-	size := f.size.Int64
-	return &size
 }
 
 // readRoles reads the database roles this database declares.
@@ -1664,9 +1658,8 @@ func (r *Reader) readTriggers(ctx context.Context) ([]catalog.Trigger, error) {
 	// is stable rather than a function of row order.
 	//
 	// OBJECT_DEFINITION is NULL for an encrypted trigger. ISNULL keeps the read
-	// from failing on one; what it leaves is an empty body, which the
-	// comparator reports rather than a statement that would recreate the
-	// trigger empty.
+	// from failing on one, which [Reader.refuseTriggerOptions] refuses by name
+	// where the run keeps it.
 	//
 	// A DML trigger's parent is a table or a view, and an INSTEAD OF trigger is
 	// how a view takes writes. Joined to sys.tables alone, a view's trigger was

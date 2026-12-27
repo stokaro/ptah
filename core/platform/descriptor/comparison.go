@@ -199,8 +199,10 @@ type Comparison struct {
 	SharedObjectNamespace ObjectNamespace `json:"shared_object_namespace,omitzero"`
 	// RoutineTypeAliases is the alias table a routine's parameter and return
 	// types are compared through: "mysqlroutine" (internal/mysqlroutine's
-	// synonyms) or "pg-aliases" (the type aliases PostgreSQL accepts and
-	// reports back under another name), or empty for none.
+	// synonyms), "pg-aliases" (the type aliases PostgreSQL accepts and
+	// reports back under another name) or
+	// "tsqlsignature" (internal/tsqlsignature's comparison of a T-SQL
+	// signature), or empty for none.
 	RoutineTypeAliases string `json:"routine_type_aliases,omitempty"`
 	// RoutineCommentCharacteristic reports that a routine's comment is a
 	// characteristic of the statement that creates it, as MySQL's COMMENT

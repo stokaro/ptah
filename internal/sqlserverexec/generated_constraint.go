@@ -31,6 +31,9 @@ type GeneratedDrop struct {
 	Name string
 	// PrimaryKey selects the table's primary key, which a table holds one of.
 	PrimaryKey bool
+	// Unique selects the UNIQUE constraint of Table on exactly Columns, in key
+	// order.
+	Unique bool
 	// Definition is the CHECK's definition as sys.check_constraints holds
 	// it, such as ([n]>(0)). The server stores one condition one way, so the
 	// definition read from one database finds the CHECK in another. It is
@@ -100,6 +103,12 @@ func (d GeneratedDrop) batch() string {
 	}
 	catalog, predicate, noun := "sys.key_constraints", "c.type = 'PK'", "primary key"
 	switch {
+	case d.Unique:
+		declared += "@columns nvarchar(max) = " + UnicodeLiteral(quotedList(d.Columns)) + ", "
+		noun = "UNIQUE constraint"
+		predicate = "c.type = 'UQ' AND (SELECT STRING_AGG(QUOTENAME(COL_NAME(k.object_id, k.column_id)), N',')" +
+			" WITHIN GROUP (ORDER BY k.key_ordinal) FROM sys.index_columns AS k" +
+			" WHERE k.object_id = c.parent_object_id AND k.index_id = c.unique_index_id) = @columns"
 	case d.foreignKey():
 		declared += "@columns nvarchar(max) = " + UnicodeLiteral(quotedList(d.Columns)) +
 			", @referenced nvarchar(max) = " + UnicodeLiteral(QuoteQualifiedName(d.Referenced)) + ", "
@@ -127,6 +136,8 @@ func (d GeneratedDrop) batch() string {
 	}
 	message := UnicodeLiteral(described+", and finds ") + ", @found, " + UnicodeLiteral("; it drops none")
 	switch {
+	case d.Unique:
+		message += ", " + UnicodeLiteral(". It looks for the columns ") + ", @columns"
 	case d.foreignKey():
 		message = UnicodeLiteral(described+", and finds ") + ", @found, " +
 			UnicodeLiteral("; it drops none. It looks for a foreign key that references ") + ", @referenced, " +
@@ -148,7 +159,7 @@ func (d GeneratedDrop) batch() string {
 
 // foreignKey reports that d finds a foreign key.
 func (d GeneratedDrop) foreignKey() bool {
-	return !d.PrimaryKey && len(d.Columns) > 0
+	return !d.PrimaryKey && !d.Unique && len(d.Columns) > 0
 }
 
 // expected is the count of constraints the lookup of d is to find: one, or
@@ -189,30 +200,27 @@ func ReadGeneratedDrop(stmt string) (GeneratedDrop, bool) {
 		return GeneratedDrop{}, false
 	}
 	foreignKey := strings.Contains(batch, " FROM sys.foreign_keys AS c ")
-	drop := GeneratedDrop{Table: parts, PrimaryKey: !foreignKey && !strings.Contains(batch, " FROM sys.check_constraints AS c ")}
+	unique := strings.Contains(batch, " AND c.type = 'UQ' AND ")
+	drop := GeneratedDrop{Table: parts, Unique: unique,
+		PrimaryKey: !foreignKey && !unique && !strings.Contains(batch, " FROM sys.check_constraints AS c ")}
 	drop.Name, _ = declaredLiteral(inner, "recorded")
 	kept, most, ok := expectedCounts(inner)
 	if !ok {
 		return GeneratedDrop{}, false
 	}
 	drop.TwinsKept, drop.Twins = kept, most-1
-	if foreignKey {
-		if drop.Columns, drop.Referenced, ok = readForeignKeyLookup(inner); !ok {
-			return GeneratedDrop{}, false
-		}
+	switch {
+	case foreignKey:
+		drop.Columns, drop.Referenced, ok = readForeignKeyLookup(inner)
+		drop.State = readConstraintState(inner)
+	case unique:
+		drop.Columns, ok = readColumnLookup(inner)
+	case !drop.PrimaryKey:
+		drop.Definition, ok = declaredLiteral(inner, "definition")
+		drop.State = readConstraintState(inner)
 	}
-	if !drop.PrimaryKey {
-		if !foreignKey {
-			drop.Definition, ok = declaredLiteral(inner, "definition")
-			if !ok {
-				return GeneratedDrop{}, false
-			}
-		}
-		disabled, hasDisabled := bitAfter(inner, "is_disabled")
-		untrusted, hasUntrusted := bitAfter(inner, "is_not_trusted")
-		if hasDisabled && hasUntrusted {
-			drop.State = &ConstraintState{Disabled: disabled, Untrusted: untrusted}
-		}
+	if !ok {
+		return GeneratedDrop{}, false
 	}
 	if !sameStatement(stmt, drop.Statement()) {
 		return GeneratedDrop{}, false
@@ -224,8 +232,7 @@ func ReadGeneratedDrop(stmt string) (GeneratedDrop, bool) {
 // tokens are inner looks a key up by: the columns @columns lists and the
 // table @referenced names.
 func readForeignKeyLookup(inner []lexer.Token) (columns, referenced []string, ok bool) {
-	listed, found := declaredLiteral(inner, "columns")
-	if columns, ok = parseQuotedList(listed); !found || !ok {
+	if columns, ok = readColumnLookup(inner); !ok {
 		return nil, nil, false
 	}
 	named, found := declaredLiteral(inner, "referenced")
@@ -233,6 +240,25 @@ func readForeignKeyLookup(inner []lexer.Token) (columns, referenced []string, ok
 		return nil, nil, false
 	}
 	return columns, referenced, true
+}
+
+// readColumnLookup reads the columns @columns lists in the batch whose tokens are
+// inner.
+func readColumnLookup(inner []lexer.Token) ([]string, bool) {
+	listed, found := declaredLiteral(inner, "columns")
+	columns, ok := parseQuotedList(listed)
+	return columns, found && ok
+}
+
+// readConstraintState reads the state the batch whose tokens are inner looks a
+// constraint up by, or nil where it names none.
+func readConstraintState(inner []lexer.Token) *ConstraintState {
+	disabled, hasDisabled := bitAfter(inner, "is_disabled")
+	untrusted, hasUntrusted := bitAfter(inner, "is_not_trusted")
+	if !hasDisabled || !hasUntrusted {
+		return nil
+	}
+	return &ConstraintState{Disabled: disabled, Untrusted: untrusted}
 }
 
 // declaredLiteral reads the N'...' literal the first DECLARE of @variable in

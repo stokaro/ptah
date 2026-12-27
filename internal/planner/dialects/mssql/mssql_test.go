@@ -8,8 +8,11 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemacapture"
+	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/planner/dialects/mssql"
 )
@@ -55,6 +58,23 @@ func TestNewWithCapabilitiesRejectsSQLServerColumnRemoval(t *testing.T) {
 	)
 
 	c.Assert(err, qt.ErrorMatches, `.*SQL Server planner does not support automatic DROP COLUMN for users; write an explicit migration that drops dependent constraints and indexes first.*`)
+}
+
+// ALTER SEQUENCE takes no AS clause, so a sequence that changes its type is
+// refused with the reason. A plan that answered with a comment would apply
+// without an error and leave the sequence at its old limit.
+func TestPlanner_RefusesASequenceTypeChange_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	diff := &difftypes.SchemaDiff{SequencesModified: []difftypes.SequenceDiff{
+		{SequenceName: "app.a", Changes: map[string]string{"increment": "1 -> 2"}, Desired: schemamodel.Sequence{Schema: "app", Name: "a", Increment: new(int64(2))}},
+		{SequenceName: "app.s", Changes: map[string]string{"as": "int -> bigint"}, Desired: schemamodel.Sequence{Schema: "app", Name: "s", AsType: "bigint"}},
+	}}
+
+	nodes, err := mssql.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, `sequence app\.s cannot change its type \(int -> bigint\): ALTER SEQUENCE takes no AS clause; .*`)
+	c.Assert(nodes, qt.HasLen, 0)
 }
 
 // TestAUniqueOverOneColumnIsAConstraintChange is a column that reads as losing or gaining
@@ -155,4 +175,23 @@ func TestAddingAPrimaryKeyKeepsItsName(t *testing.T) {
 	sql, err := builtin.RenderSQL("sqlserver", nodes...)
 	c.Assert(err, qt.IsNil)
 	c.Assert(sql, qt.Contains, "ALTER TABLE [t] ADD CONSTRAINT [t_pk] PRIMARY KEY ([id], [k]);")
+}
+
+// TestPlanner_KeepsAReachedStart plans a changed start of a sequence. The plan
+// runs on databases whose counters differ, so the statement leaves a counter
+// that has reached the start where it is.
+func TestPlanner_KeepsAReachedStart(t *testing.T) {
+	c := qt.New(t)
+	diff := &difftypes.SchemaDiff{SequencesModified: []difftypes.SequenceDiff{
+		{SequenceName: "app.s", Changes: map[string]string{"start": "1 -> 5000"}, Desired: schemamodel.Sequence{Schema: "app", Name: "s", Start: new(int64(5000))}},
+	}}
+
+	nodes, err := mssql.New().GenerateMigrationAST(t.Context(), must.Must(builtin.New()), diff)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(nodes, qt.HasLen, 1)
+	altered, ok := nodes[0].(*ast.AlterSequenceNode)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(*altered.Start, qt.Equals, int64(5000))
+	c.Assert(altered.KeepReachedStart, qt.IsTrue)
 }

@@ -49,6 +49,9 @@ func (Service) DescribeRelations(ctx context.Context, request schemaext.Relation
 		switch typed := value.Value.(type) {
 		case *mssqlschema.DesiredSecurityPolicy:
 			predicates = typed.Predicates
+			if typed.ResolveTableSchema {
+				predicates = onUnwrittenSchema(predicates)
+			}
 		case *mssqlschema.ObservedSecurityPolicy:
 			predicates = typed.Predicates
 		default:
@@ -59,6 +62,20 @@ func (Service) DescribeRelations(ctx context.Context, request schemaext.Relation
 	return result, ctx.Err()
 }
 
+// onUnwrittenSchema returns predicates with no schema on their tables, as a
+// declaration that writes none has them. The identity of the table then says so
+// and takes the default schema of the request. Named in dbo, a selection of app
+// would leave the policy out of the declaration and keep the held one, and the
+// plan drops the filter.
+func onUnwrittenSchema(predicates []mssqlschema.Predicate) []mssqlschema.Predicate {
+	written := slices.Clone(predicates)
+	for index := range written {
+		written[index].Table.Schema = ""
+	}
+	return written
+}
+
+// describe lists what predicates bind.
 func describe(builder objectidentity.Builder, subject schemaext.RelationSubject, predicates []mssqlschema.Predicate) schemaext.ValueRelations {
 	record := schemaext.ValueRelations{Subject: subject, Complete: true}
 	var tables, columns, functions []objectidentity.ID
@@ -70,7 +87,8 @@ func describe(builder objectidentity.Builder, subject schemaext.RelationSubject,
 		}
 	}
 	for _, predicate := range mssqlschema.SortedPredicates(predicates) {
-		add(&tables, builder.TableParts(predicate.Table.Schema, predicate.Table.Name))
+		table := builder.TableParts(predicate.Table.Schema, predicate.Table.Name)
+		add(&tables, table)
 		function := builder.TableParts(predicate.Function.Schema, predicate.Function.Name)
 		function.Kind = objectidentity.KindFunction
 		add(&functions, function)
@@ -81,7 +99,8 @@ func describe(builder objectidentity.Builder, subject schemaext.RelationSubject,
 			if record.Complete && !mssqlschema.SimpleArgument(argument) {
 				record.Complete = false
 				record.Reason = fmt.Sprintf("the argument %s of the predicate on %s is an expression, "+
-					"and the functions an expression calls are not parsed out of it", argument, predicate.Table)
+					"and the functions an expression calls are not parsed out of it", argument,
+					mssqlschema.ObjectName{Schema: table.Schema.Source, Name: predicate.Table.Name})
 			}
 		}
 	}

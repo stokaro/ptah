@@ -43,6 +43,7 @@ import (
 	"ptah.run/internal/migrationlintgate"
 	"ptah.run/internal/onlineddl"
 	"ptah.run/internal/preflight"
+	"ptah.run/internal/readscope"
 	"ptah.run/migration/lint"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
@@ -1526,7 +1527,7 @@ func startStateOf(conn *dbschema.DatabaseConnection) func(context.Context, int64
 	described, _ := platform.Lookup(conn.Info().Dialect)
 	readColumns := described.Lint.TrackPendingRebuildColumns
 	return func(ctx context.Context, version int64) (startState, error) {
-		schema, err := conn.Reader().ReadSchemaContext(ctx)
+		schema, err := conn.Reader().ReadSchemaContext(readscope.Report(ctx))
 		if err != nil {
 			return startState{}, err
 		}

@@ -2251,6 +2251,14 @@ type TableDiff struct {
 	// ... already exists` (stokaro/ptah#2404).
 	ColumnsRemoved ColumnChanges `json:"columns_removed"`
 
+	// UndoesAddedColumns reports that ColumnsRemoved are the columns the change
+	// being rolled back adds. What they carry is then known from that change: the
+	// default, the keys and the CHECK it wrote with them. SQL Server drops no
+	// constraint with its column, so a planner for it removes those first, and
+	// refuses to drop any other column, whose constraints it has not read. It
+	// stays off the wire, as the rest of a reverse plan's operands do.
+	UndoesAddedColumns bool `json:"-"`
+
 	// Desired is everything the declaration says about this table.
 	//
 	// Most changes to a table are expressible as ALTER TABLE and need only

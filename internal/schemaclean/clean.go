@@ -17,6 +17,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dbschema"
 	"ptah.run/internal/dbreset"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/sqlident"
 )
@@ -218,7 +219,7 @@ func InspectWithOptions(ctx context.Context, conn *dbschema.DatabaseConnection, 
 	if servedByProvider(conn) {
 		return inspectProviderPlan(ctx, conn, opts)
 	}
-	schema, err := conn.Reader().ReadSchemaContext(ctx)
+	schema, err := conn.Reader().ReadSchemaContext(readscope.Report(ctx))
 	if err != nil {
 		return Plan{}, fmt.Errorf("inspect schema before cleanup: %w", err)
 	}

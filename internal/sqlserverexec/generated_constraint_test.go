@@ -138,6 +138,7 @@ func TestReadGeneratedDrop_HappyPath(t *testing.T) {
 		{name: "a quote in the definition", drop: sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Definition: "([s]<>'a''b')"}},
 		{name: "a definition naming the collation", drop: sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Definition: "([s]=N'Latin1_General_BIN2')"}},
 		{name: "a primary key", drop: sqlserverexec.GeneratedDrop{Table: []string{"s2", "t]x"}, PrimaryKey: true}},
+		{name: "a UNIQUE", drop: sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Unique: true, Columns: []string{"a]b", "c'd"}}},
 		{
 			name: "a foreign key",
 			drop: sqlserverexec.GeneratedDrop{Table: []string{"dbo", "t"}, Name: "FK__t__u_id__4D94879B", Columns: []string{"u_id"}, Referenced: []string{"u"}},

@@ -131,7 +131,7 @@ func comparePair(request schemaext.ObjectComparisonRequest, candidate pair, resu
 		undecided(result, subject, "the desired source cannot describe the complete security policy: "+knowledge.Reason)
 		return outcome{remains: candidate.desired}, nil
 	}
-	currentKnowledge := request.Current.Coverage.Lookup(mssqlschema.SecurityPolicyKind, subject)
+	currentKnowledge := request.Current.Coverage.Lookup(mssqlschema.SecurityPolicyKind, rekey(request.Identifiers, subject))
 	if candidate.current != nil && limited(request.Current.Coverage, candidate.currentRef) || candidate.current == nil && unknown(currentKnowledge) {
 		if candidate.desired != nil {
 			undecided(result, subject, "the current security policy or its absence was not established: "+currentKnowledge.Reason)
@@ -237,6 +237,7 @@ func pairPolicies(ctx context.Context, request schemaext.ObjectComparisonRequest
 			if err := capture(found, object, source.direction); err != nil {
 				return nil, err
 			}
+			found.desired = found.desired.ResolvedIn(request.Identifiers.DefaultSchema)
 		}
 	}
 	result := make([]pair, 0, len(pairs))

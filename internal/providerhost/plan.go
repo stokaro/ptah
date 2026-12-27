@@ -265,7 +265,9 @@ func (p commonPlanner) commonObjectSteps(diff *difftypes.SchemaDiff) (commonObje
 }
 
 func (p commonPlanner) alterations(table difftypes.TableDiff) (nodes, removals []ast.Node, err error) {
-	fields := []string{"TableName", "ColumnsAdded", "ColumnsRemoved", "Desired", "Current", "ColumnKeyNames", "ServerNamedChecks", "FeatureChanges"}
+	// UndoesAddedColumns says how a removal came about, and a provider plans the
+	// removal the same either way.
+	fields := []string{"TableName", "ColumnsAdded", "ColumnsRemoved", "UndoesAddedColumns", "Desired", "Current", "ColumnKeyNames", "ServerNamedChecks", "FeatureChanges"}
 	ownedColumns := p.ownsColumns()
 	if ownedColumns {
 		// The owner receives complete captured columns and must account for

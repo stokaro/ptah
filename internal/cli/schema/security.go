@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/convert/dbschematogo"
+	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemasecurity"
 	"ptah.run/internal/unreadviews"
 )
@@ -185,7 +186,7 @@ func runSchemaSecurity(cmd *cobra.Command, opts schemaSecurityOptions) error {
 		return cmdutil.Fail(cmd, fmt.Errorf("connect to --%s: %w", securityDBURLFlag, err))
 	}
 	defer func() { _ = conn.Close() }()
-	live, err := dbschema.ReadSchemaWithSchemasContext(cmd.Context(), conn, schemas)
+	live, err := dbschema.ReadSchemaWithSchemasContext(readscope.Report(cmd.Context()), conn, schemas)
 	if err != nil {
 		return cmdutil.Fail(cmd, fmt.Errorf("read schema: %w", err))
 	}

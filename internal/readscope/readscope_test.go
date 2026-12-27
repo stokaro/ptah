@@ -253,3 +253,27 @@ func TestKeeps_PassesTheRead(t *testing.T) {
 
 	c.Assert(seen, qt.DeepEquals, readOfThree)
 }
+
+// TestKeeps_AsksTheSelectorsWhereADevDatabaseNamesObjectsAlike leaves an object
+// out of a read of what the run created, on an engine whose dev database names
+// its objects as the target does.
+func TestKeeps_AsksTheSelectorsWhereADevDatabaseNamesObjectsAlike(t *testing.T) {
+	c := qt.New(t)
+	read := readOfThree
+	read.DevNamesMatch = true
+	ctx := readscope.Authored(readscope.Selecting(t.Context(), leaves("drop")))
+
+	c.Assert(readscope.Keeps(ctx, read), qt.DeepEquals, []bool{true, false, true})
+}
+
+// TestReport marks a read nothing is written from, beside what the context
+// already says.
+func TestReport(t *testing.T) {
+	c := qt.New(t)
+
+	ctx := readscope.Report(readscope.Without(t.Context(), readscope.Views))
+
+	c.Assert(readscope.IsReport(t.Context()), qt.IsFalse)
+	c.Assert(readscope.IsReport(ctx), qt.IsTrue)
+	c.Assert(readscope.Needs(ctx, readscope.Views), qt.IsFalse)
+}

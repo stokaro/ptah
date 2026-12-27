@@ -375,6 +375,8 @@ func TestWithAliases_RefusesABody_FailurePath(t *testing.T) {
 		{dialect: "clickhouse", body: "SELECT * EXCEPT (b) FROM t", want: "an item is a star"},
 		{dialect: "clickhouse", body: "SELECT a.* APPLY(sum) FROM t", want: "an item is a star"},
 		{dialect: "mysql", body: "SELECT whatever some b offset > 5 FROM t", want: `cannot tell whether offset in "whatever some b offset" is a name or starts a clause`},
+		{dialect: "sqlserver", body: "SELECT a 'total' FROM t", want: `cannot tell the expression from its alias in "a 'total'"; write AS before the alias`},
+		{dialect: "sqlserver", body: "SELECT t.a 'total' FROM t", want: `cannot tell the expression from its alias in "t.a 'total'"`},
 		{dialect: "oracle", body: "SELECT whatever some b MINUS SELECT 1 FROM dual", want: `cannot tell whether MINUS in "whatever some b MINUS" is a name or starts a clause`},
 	} {
 		t.Run(row.dialect+" "+row.body, func(t *testing.T) {
@@ -385,6 +387,55 @@ func TestWithAliases_RefusesABody_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorIs, viewcolumns.ErrUnreadableSelectList)
 			c.Assert(err.Error(), qt.Contains, row.want)
 			c.Assert(got, qt.Equals, "")
+		})
+	}
+}
+
+// TestWithAliases_ReplacesATransactSQLAlias_HappyPath names an item that T-SQL
+// lets name itself before the expression or with a string. Another alias behind
+// either is a syntax error. On another engine `a = b` is a comparison, whose
+// value the view returns.
+func TestWithAliases_ReplacesATransactSQLAlias_HappyPath(t *testing.T) {
+	for _, row := range []struct{ dialect, body, want string }{
+		{dialect: "sqlserver", body: "SELECT total = a + b FROM t", want: "SELECT a + b AS n FROM t"},
+		{dialect: "sqlserver", body: "SELECT [my total]=t.a FROM t", want: "SELECT t.a AS n FROM t"},
+		{dialect: "sqlserver", body: "SELECT 'total' = a FROM t", want: "SELECT a AS n FROM t"},
+		{dialect: "sqlserver", body: "SELECT total = /* why */ a FROM t", want: "SELECT /* why */ a AS n FROM t"},
+		{dialect: "sqlserver", body: "SELECT f(a) 'total' FROM t", want: "SELECT f(a) AS n FROM t"},
+		{dialect: "sqlserver", body: "SELECT a AS 'total' FROM t", want: "SELECT a AS n FROM t"},
+		{dialect: "sqlserver", body: "SELECT N'x' FROM t", want: "SELECT N'x' AS n FROM t"},
+		{dialect: "sqlserver", body: "SELECT a AT TIME ZONE 'UTC' FROM t", want: "SELECT a AT TIME ZONE 'UTC' AS n FROM t"},
+		{dialect: "sqlserver", body: "SELECT CASE WHEN a = 1 THEN 'x' END FROM t", want: "SELECT CASE WHEN a = 1 THEN 'x' END AS n FROM t"},
+		{dialect: "postgres", body: "SELECT total = a FROM t", want: "SELECT total = a AS n FROM t"},
+		{dialect: "mysql", body: "SELECT total = a FROM t", want: "SELECT total = a AS n FROM t"},
+	} {
+		t.Run(row.dialect+" "+row.body, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := viewcolumns.WithAliases(row.body, row.dialect, []string{"n"})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.Equals, row.want)
+		})
+	}
+}
+
+// TestWithAliases_NamesTheQueryBehindAWithClause_HappyPath names the items of
+// the query a WITH clause belongs to. The SELECT of a common table expression is
+// inside parentheses and keeps its names.
+func TestWithAliases_NamesTheQueryBehindAWithClause_HappyPath(t *testing.T) {
+	for _, row := range []struct{ dialect, body, want string }{
+		{dialect: "sqlserver", body: "WITH c AS (SELECT a FROM t) SELECT a FROM c", want: "WITH c AS (SELECT a FROM t) SELECT a AS n FROM c"},
+		{dialect: "postgres", body: "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c), d AS (SELECT 2) SELECT x FROM c",
+			want: "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c), d AS (SELECT 2) SELECT x AS n FROM c"},
+	} {
+		t.Run(row.dialect, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := viewcolumns.WithAliases(row.body, row.dialect, []string{"n"})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.Equals, row.want)
 		})
 	}
 }

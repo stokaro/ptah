@@ -76,7 +76,7 @@ func (r *Reader) readFunctions(ctx context.Context) ([]catalog.Function, error) 
 			// A procedure returns nothing, and sys.parameters reports no
 			// return row for one, so asking functionReturns would produce the
 			// empty string by accident rather than by decision.
-			Returns:      procedureAwareReturns(objectType, returns[key]),
+			Returns:      routineReturns(objectType, returns[key], definition),
 			ReturnsTable: isTableValuedObjectType(objectType),
 			// The language is the engine's own. T-SQL has no LANGUAGE clause --
 			// `LANGUAGE SQL` is `Incorrect syntax near 'LANGUAGE'` -- so there
@@ -103,81 +103,6 @@ func (r *Reader) readFunctions(ctx context.Context) ([]catalog.Function, error) 
 // routineKey identifies a routine by the pair the catalog reports, because a
 // name alone is not unique across schemas.
 type routineKey struct{ schema, name string }
-
-// readRoutineSignatures builds the parameter list and the return type of every
-// function, from the catalog rather than from the statement text.
-func (r *Reader) readRoutineSignatures(ctx context.Context) (parameters, returns map[routineKey]string, err error) {
-	query := `
-		SELECT s.name, o.name, p.parameter_id, ISNULL(p.name, ''), t.name,
-			   p.max_length, p.precision, p.scale
-		FROM sys.objects AS o
-		JOIN sys.schemas AS s ON s.schema_id = o.schema_id
-		JOIN sys.parameters AS p ON p.object_id = o.object_id
-		JOIN sys.types AS t ON t.user_type_id = p.user_type_id
-		WHERE o.type IN ('FN', 'IF', 'TF', 'P') AND o.is_ms_shipped = 0
-			  AND (` + schemaPredicatePlaceholder + `)
-		ORDER BY s.name, o.name, p.parameter_id`
-	rows, err := r.db.QueryContext(ctx, r.queryWithSchemaPredicate(query), r.schemaArgs()...)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
-
-	arguments := make(map[routineKey][]string)
-	returns = make(map[routineKey]string)
-	for rows.Next() {
-		var schema, name, parameterName, typeName string
-		var parameterID int
-		var maxLength, precision, scale int
-		if err := rows.Scan(&schema, &name, &parameterID, &parameterName, &typeName,
-			&maxLength, &precision, &scale); err != nil {
-			return nil, nil, err
-		}
-		key := routineKey{schema: schema, name: name}
-		rendered := routineTypeName(typeName, maxLength, precision, scale)
-		// Ordinal zero is the return value, and it carries no name.
-		if parameterID == 0 {
-			returns[key] = rendered
-			continue
-		}
-		arguments[key] = append(arguments[key], parameterName+" "+rendered)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
-	}
-
-	parameters = make(map[routineKey]string, len(arguments))
-	for key, list := range arguments {
-		parameters[key] = strings.Join(list, ", ")
-	}
-	return parameters, returns, nil
-}
-
-// routineTypeName spells a parameter's type the way a declaration writes it.
-//
-// The catalog reports the base type name beside its facets, so the length and
-// the precision have to be put back. max_length is in BYTES, which is why an
-// nvarchar's length is halved: `nvarchar(50)` is stored as max_length 100, and
-// rendering it as nvarchar(100) would compare unequal to the declaration that
-// created it. A max_length of -1 is the MAX form.
-func routineTypeName(typeName string, maxLength, precision, scale int) string {
-	switch strings.ToLower(typeName) {
-	case "varchar", "char", "varbinary", "binary":
-		if maxLength < 0 {
-			return typeName + "(max)"
-		}
-		return fmt.Sprintf("%s(%d)", typeName, maxLength)
-	case "nvarchar", "nchar":
-		if maxLength < 0 {
-			return typeName + "(max)"
-		}
-		return fmt.Sprintf("%s(%d)", typeName, maxLength/2)
-	case "decimal", "numeric":
-		return fmt.Sprintf("%s(%d,%d)", typeName, precision, scale)
-	default:
-		return typeName
-	}
-}
 
 // functionBody takes the body out of the statement text the catalog stored.
 //
@@ -292,103 +217,6 @@ func commentEnd(definition string, i int) int {
 		return len(definition) - 1
 	}
 	return -1
-}
-
-// viewBody extracts a view's SELECT from the statement text sys.sql_modules
-// keeps.
-//
-// SQL Server stores the object's whole creation text, unlike PostgreSQL, whose
-// pg_get_viewdef returns the body alone. Storing the statement where the body
-// belongs made the renderer write it inside another `CREATE VIEW ... AS`, and
-// the server refused the pair with `'CREATE VIEW' must be the first statement
-// in a query batch` -- so a document describing any SQL Server view could not
-// be applied (stokaro/ptah#2115).
-//
-// The body begins after the FIRST `AS` outside brackets and quotes, which is
-// the opposite of the rule [functionBody] needs: a view's own body is full of
-// column aliases spelled `AS`, and the last one would cut the statement in
-// half. Everything before it -- the name, an optional column list, and a
-// `WITH SCHEMABINDING` or `WITH VIEW_METADATA` clause -- is the header.
-func viewBody(definition string) string {
-	start := viewHeaderAS(definition)
-	if start < 0 {
-		// A definition with no header-level AS is not one this reader can
-		// split, so it is carried whole rather than cut at a guess.
-		return strings.TrimSpace(definition)
-	}
-	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(definition[start+2:]), ";"))
-}
-
-// viewHeaderAS reports where the header's AS keyword begins, or -1 when the
-// definition has none.
-//
-// One scan rather than two. [viewBody] takes what follows it and
-// [viewAttributes] takes what precedes it, and a header split at two different
-// places by two different walks is a defect neither of them can be tested for
-// on its own.
-func viewHeaderAS(definition string) int {
-	upper := strings.ToUpper(definition)
-	depth := 0
-	for i := 0; i < len(definition); i++ {
-		if end := commentEnd(definition, i); end >= 0 {
-			i = end
-			continue
-		}
-		switch definition[i] {
-		case '(', '[':
-			depth++
-		case ')', ']':
-			depth--
-		case '\'':
-			if next := strings.IndexByte(definition[i+1:], '\''); next >= 0 {
-				i += next + 1
-			}
-			continue
-		}
-		if depth != 0 {
-			continue
-		}
-		if i+2 > len(upper) || upper[i:i+2] != "AS" || !standaloneWord(definition, i, i+2) {
-			continue
-		}
-		return i
-	}
-	return -1
-}
-
-// viewAttributes reads the WITH clause a view's header carries.
-//
-// SQL Server writes `CREATE VIEW name [(columns)] [WITH attribute [,...]] AS`,
-// and the attributes are part of what the view IS: SCHEMABINDING binds it to
-// the tables it names, so they cannot be altered under it, and an indexed view
-// requires it. [viewBody] cuts the header off and nothing kept it, so a
-// replayed view was not bound. Measured on SQL Server 2025, source against the
-// replay of Ptah's own description:
-//
-//	v_bound   IsSchemaBound=1   ->   v_bound   IsSchemaBound=0
-//
-// with `schema apply --dry-run` reporting `Schema is synced` and the replay
-// reporting success, so nothing anywhere said the guarantee had been dropped
-// (stokaro/ptah#2125).
-//
-// A view created WITH ENCRYPTION cannot reach this: OBJECT_DEFINITION answers
-// NULL for one, so the reader never sees a definition to take a header from.
-func viewAttributes(definition string) []string {
-	end := viewHeaderAS(definition)
-	if end < 0 {
-		return nil
-	}
-	start := headerWith(definition[:end])
-	if start < 0 {
-		return nil
-	}
-	var attributes []string
-	for _, attribute := range splitTopLevel(definition[start:end]) {
-		if trimmed := strings.ToUpper(strings.TrimSpace(attribute)); trimmed != "" {
-			attributes = append(attributes, trimmed)
-		}
-	}
-	return attributes
 }
 
 // headerWith reports where the attribute list begins -- just past the header's
@@ -542,13 +370,24 @@ func functionSecurity(executeAs string) string {
 	return "DEFINER"
 }
 
+// routineReturns spells what a routine gives back. The result of a
+// multi-statement table-valued function is a variable with columns of its own,
+// `@r TABLE (x int)`, which the body fills, and only the definition states it:
+// read as `table`, the function has no variable to insert into.
+func routineReturns(objectType, scalarType, definition string) string {
+	if strings.EqualFold(strings.TrimSpace(objectType), "TF") {
+		return resultTable(definition)
+	}
+	return procedureAwareReturns(objectType, scalarType)
+}
+
 // functionReturns spells what a function gives back.
 //
 // A scalar function has a row in sys.parameters at ordinal zero carrying its
 // return type. A table-valued one has no such row at all -- the catalog
 // describes its result as a table shape elsewhere -- so the type comes from
 // sys.objects.type instead: IF is an inline table-valued function and TF a
-// multi-statement one.
+// multi-statement one, whose result [routineReturns] reads whole.
 //
 // The word is lower case because that is the spelling the declaration
 // canonicalizes to, and the comparison is exact. A reader returning TABLE where

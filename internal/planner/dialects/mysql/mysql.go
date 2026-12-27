@@ -436,6 +436,12 @@ func (p *Planner) addNewTableColumns(
 				targetField.Primary, targetField.Nullable = false, false
 			}
 			columnNode := modelast.FromField(*targetField, diff.DeclaredUserTypes.Enums, p.targetDialect())
+			if p.targetDialect() == platform.SQLServer {
+				// The foreign key follows as a constraint with its name. SQL
+				// Server reads a REFERENCES clause beside the column as another
+				// one, which it names itself.
+				columnNode.ForeignKey = nil
+			}
 			if columnNode.Comment != "" && !p.columnCommentRidesWithTheColumn() {
 				comments = append(comments, &ast.AlterTableNode{
 					Name:       tableDiff.TableName,
@@ -1396,11 +1402,16 @@ func (p *Planner) writesKeyWithAddedColumn(diff *difftypes.SchemaDiff, add difft
 
 func (p *Planner) removeColumns(
 	result []ast.Node,
+	diff *difftypes.SchemaDiff,
 	tableDiff *difftypes.TableDiff,
+	semantics identifier.Semantics,
 	keys autoIncrementKeys,
 	taken *takeoverLedger,
 	keyColumns keyColumnDrops,
 ) ([]ast.Node, error) {
+	if p.targetDialect() == platform.SQLServer && tableDiff.UndoesAddedColumns {
+		return append(result, p.dropAddedColumns(diff, tableDiff, semantics)...), nil
+	}
 	if p.targetDialect() == platform.SQLServer && len(tableDiff.ColumnsRemoved) > 0 {
 		return result, &ptaherr.CapabilityError{
 			Dialect: p.targetDialect(),
@@ -1639,7 +1650,7 @@ func (p *Planner) modifyExistingTables(
 		inPlace = withTableCollation(tableDiff, inPlace)
 
 		// Remove columns (dangerous!)
-		drops, err := p.removeColumns(nil, &tableDiff, keys, taken, keyColumns)
+		drops, err := p.removeColumns(nil, diff, &tableDiff, semantics, keys, taken, keyColumns)
 		if err != nil {
 			return result, nil, err
 		}
@@ -2853,6 +2864,21 @@ func (p *Planner) validateMigrationDiff(diff *difftypes.SchemaDiff) (keyrelease.
 	return p.clusteredKeysReleased(diff)
 }
 
+// refuseUnplannable refuses, before a statement is planned, a change the target
+// has no statement for.
+func (p *Planner) refuseUnplannable(diff *difftypes.SchemaDiff) error {
+	if err := p.rejectUniqueIncludeConstraints(diff); err != nil {
+		return err
+	}
+	if err := refuseLostSQLSecurity(diff); err != nil {
+		return err
+	}
+	if err := refuseForeignViewDefiner(diff, p.targetDialect()); err != nil {
+		return err
+	}
+	return p.refuseSequenceRetyping(diff)
+}
+
 // GenerateMigrationAST generates MySQL-specific migration AST statements from schema differences.
 //
 // This method transforms the schema differences captured in the SchemaDiff into executable
@@ -2947,13 +2973,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	}
 	var result []ast.Node
 
-	if err := p.rejectUniqueIncludeConstraints(diff); err != nil {
-		return nil, err
-	}
-	if err := refuseLostSQLSecurity(diff); err != nil {
-		return nil, err
-	}
-	if err := refuseForeignViewDefiner(diff, p.targetDialect()); err != nil {
+	if err := p.refuseUnplannable(diff); err != nil {
 		return nil, err
 	}
 

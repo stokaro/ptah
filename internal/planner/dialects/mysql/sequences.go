@@ -8,7 +8,9 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/tableref"
@@ -53,6 +55,31 @@ func (p *Planner) planSequences(result []ast.Node, diff *difftypes.SchemaDiff) [
 	return result
 }
 
+// refuseSequenceRetyping refuses a plan that changes the type of a sequence on
+// SQL Server, before any statement runs. The server answers `Argument 'AS'
+// cannot be used in an ALTER SEQUENCE statement`, and a replacement would start
+// the counter again and fail on every default that draws from the sequence.
+func (p *Planner) refuseSequenceRetyping(diff *difftypes.SchemaDiff) error {
+	if diff == nil || p.targetDialect() != platform.SQLServer {
+		return nil
+	}
+	for _, sequence := range diff.SequencesModified {
+		change, retyped := sequence.Changes["as"]
+		if !retyped {
+			continue
+		}
+		return &ptaherr.CapabilityError{
+			Dialect: p.targetDialect(),
+			Feature: "sequence type change",
+			Err:     ptaherr.ErrUnsupportedFeature,
+			Message: fmt.Sprintf("sequence %s cannot change its type (%s): ALTER SEQUENCE takes no AS clause; "+
+				"declare the type the database holds, or write a migration that drops the defaults that draw from the sequence, "+
+				"creates it again after the last value it issued, and adds the defaults back", sequence.SequenceName, change),
+		}
+	}
+	return nil
+}
+
 // removeSequences emits DROP SEQUENCE for sequences the desired schema no
 // longer carries. It runs after table removal so a table whose column default
 // draws from the sequence is gone first.
@@ -86,7 +113,7 @@ func alterSequenceFromDiff(target schemamodel.Sequence, changes map[string]strin
 		node.SetAs(target.AsType)
 	}
 	if _, ok := changes["start"]; ok && target.Start != nil {
-		node.SetStart(*target.Start)
+		node.SetStart(*target.Start).SetKeepReachedStart(true)
 	}
 	if _, ok := changes["increment"]; ok && target.Increment != nil {
 		node.SetIncrement(*target.Increment)

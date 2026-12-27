@@ -153,7 +153,7 @@ func undecidedProbes(request schemaext.NormalizationRequest) ([]probe, error) {
 		if !found {
 			continue
 		}
-		if agreement, _ := mssqlschema.ComparePolicy(request.Identifiers, value, observed); agreement == mssqlschema.Undecided {
+		if agreement, _ := mssqlschema.ComparePolicy(request.Identifiers, value.ResolvedIn(request.Identifiers.DefaultSchema), observed); agreement == mssqlschema.Undecided {
 			probes = append(probes, probe{object: object, value: value})
 		}
 	}
@@ -162,7 +162,7 @@ func undecidedProbes(request schemaext.NormalizationRequest) ([]probe, error) {
 
 // identity is ref under the request's identifier rules.
 func identity(request schemaext.NormalizationRequest, ref objectidentity.ID) objectidentity.ID {
-	return mssqlschema.SecurityPolicyRefWith(request.Identifiers, ref.Schema.Source, ref.Name.Source)
+	return mssqlschema.SecurityPolicyRefWith(request.Identifiers, ref.Schema.Authored(), ref.Name.Source)
 }
 
 // spell creates the declaration turned off under a probe name, reads its
@@ -187,9 +187,9 @@ func spell(ctx context.Context, tx *sql.Tx, request schemaext.NormalizationReque
 	if _, err := rand.Read(suffix); err != nil {
 		return nil, false, err
 	}
-	name := mssqlschema.ObjectName{Schema: probe.object.Ref.Schema.Source, Name: "ptah_probe_" + hex.EncodeToString(suffix)}
+	name := mssqlschema.ObjectName{Schema: identity(request, probe.object.Ref).Schema.Source, Name: "ptah_probe_" + hex.EncodeToString(suffix)}
 	off := false
-	declared := probe.value.Copy()
+	declared := probe.value.ResolvedIn(request.Identifiers.DefaultSchema).Copy()
 	declared.Enabled, declared.Normalized = &off, nil
 	// An argument the check accepts may end in a line comment, which a line
 	// break ends before the call's parenthesis. SQL Server stores the
@@ -205,6 +205,10 @@ func spell(ctx context.Context, tx *sql.Tx, request schemaext.NormalizationReque
 	answer, ok := create(ctx, tx, request, name, declared)
 	if _, err := tx.ExecContext(ctx, "ROLLBACK TRANSACTION "+savepoint); err != nil {
 		return nil, false, fmt.Errorf("security policy probe: return to the savepoint: %w", err)
+	}
+	// The answer joins the declaration, which names the table its own way.
+	for i := range answer {
+		answer[i].Table = probe.value.Predicates[i].Table
 	}
 	return answer, ok, nil
 }
