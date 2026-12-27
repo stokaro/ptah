@@ -60,38 +60,27 @@ func ParseAtlasTxtar(filename, sql string) (AtlasTxtar, bool, error) {
 
 	sections := make(map[string]*strings.Builder)
 	var checkSectionNames []string
-	var currentSection string
+	var current *strings.Builder
 	var migrationLineOffset int
-	sawSection := false
 	for lineNumber, line := range strings.SplitAfter(sql, "\n") {
 		section, isMarker := parseAtlasTxtarSectionMarker(line)
 		if !isMarker {
-			if !sawSection {
-				trimmed := strings.TrimSpace(line)
-				if txtarHeaderDirective(trimmed) {
-					return AtlasTxtar{}, true, fmt.Errorf("invalid Atlas txtar migration %s: directive on line %d before the first section, move it into migration.sql or down.sql", filename, lineNumber+1)
-				}
-				if trimmed == "" || strings.HasPrefix(trimmed, "--") {
-					continue
-				}
-				return AtlasTxtar{}, true, fmt.Errorf("invalid Atlas txtar migration %s: SQL appears before the first txtar section", filename)
-			}
-
-			if builder := sections[currentSection]; builder != nil {
-				builder.WriteString(line)
+			if current != nil {
+				current.WriteString(line)
+			} else if err := validateAtlasTxtarHeaderLine(filename, line, lineNumber+1); err != nil {
+				return AtlasTxtar{}, true, err
 			}
 			continue
 		}
 
-		sawSection = true
 		if !isAtlasTxtarSQLSection(section) && !isAtlasTxtarCheckSection(section) {
 			return AtlasTxtar{}, true, fmt.Errorf("invalid Atlas txtar migration %s: unknown section %q, expected migration.sql, down.sql, checks.sql or checks/*.sql", filename, section)
 		}
 		if _, exists := sections[section]; exists {
 			return AtlasTxtar{}, true, fmt.Errorf("invalid Atlas txtar migration %s: duplicate %s section", filename, section)
 		}
-		sections[section] = &strings.Builder{}
-		currentSection = section
+		current = &strings.Builder{}
+		sections[section] = current
 		if section == AtlasTxtarMigrationSection {
 			migrationLineOffset = lineNumber + 1
 		}
@@ -183,6 +172,17 @@ func looksAtlasTxtarFileSection(section string) bool {
 		return false
 	}
 	return strings.ContainsAny(section, `./\`)
+}
+
+func validateAtlasTxtarHeaderLine(filename, line string, lineNumber int) error {
+	trimmed := strings.TrimSpace(line)
+	if txtarHeaderDirective(trimmed) {
+		return fmt.Errorf("invalid Atlas txtar migration %s: directive on line %d before the first section, move it into migration.sql or down.sql", filename, lineNumber)
+	}
+	if trimmed == "" || strings.HasPrefix(trimmed, "--") {
+		return nil
+	}
+	return fmt.Errorf("invalid Atlas txtar migration %s: SQL appears before the first txtar section", filename)
 }
 
 func txtarHeaderDirective(line string) bool {
