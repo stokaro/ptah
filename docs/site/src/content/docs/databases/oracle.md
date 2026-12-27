@@ -381,7 +381,9 @@ domain's default, and with a copy of each domain constraint on the table. Ptah
 reads `DOMAIN_NAME` from `ALL_TAB_COLS` and `ALL_CONSTRAINTS` and leaves those
 facts to the domain, so a table whose columns a domain types plans nothing once
 it is applied, and `schema inspect` writes the column with the domain as its
-type. A `NOT NULL` the column states itself stays: Oracle keeps it as a
+type.
+
+A `NOT NULL` the column states itself stays: Oracle keeps it as a
 constraint of the column. A default the column states itself cannot be told
 apart from the domain's, since Oracle refuses a different one (`ORA-11501`),
 so it reads as the domain's. A declaration that states the domain's default on
