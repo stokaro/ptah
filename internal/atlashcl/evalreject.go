@@ -206,6 +206,23 @@ func mustEvaluate(expr hclsyntax.Expression) bool {
 	return ok && call.Name != sqlFuncName
 }
 
+// compoundValue reports expressions whose syntax cannot stand for a literal
+// or an object reference in a text attribute. Check them at the text reader:
+// column references and ignored blocks evaluate in their own scopes.
+func compoundValue(expr hclsyntax.Expression) bool {
+	switch expr := expr.(type) {
+	case *hclsyntax.ParenthesesExpr:
+		return compoundValue(expr.Expression)
+	case *hclsyntax.TemplateExpr:
+		return !expr.IsStringLiteral()
+	case *hclsyntax.TemplateWrapExpr, *hclsyntax.TemplateJoinExpr,
+		*hclsyntax.ConditionalExpr, *hclsyntax.BinaryOpExpr, *hclsyntax.UnaryOpExpr:
+		return true
+	default:
+		return false
+	}
+}
+
 // usesEvalNamespace reports whether expr reads var. or local. anywhere.
 func usesEvalNamespace(expr hclsyntax.Expression) bool {
 	for _, traversal := range hclsyntax.Variables(expr) {

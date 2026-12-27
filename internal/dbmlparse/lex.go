@@ -75,7 +75,9 @@ func newLexer(src string) *lexer {
 
 // next reads the next token, skipping whitespace and comments.
 func (l *lexer) next() (token, error) {
-	l.skipTrivia()
+	if err := l.skipTrivia(); err != nil {
+		return token{}, err
+	}
 	if l.pos >= len(l.src) {
 		return token{kind: tokenEOF, line: l.line, col: l.col}, nil
 	}
@@ -100,7 +102,7 @@ func (l *lexer) next() (token, error) {
 }
 
 // skipTrivia consumes whitespace, // line comments and /* block comments.
-func (l *lexer) skipTrivia() {
+func (l *lexer) skipTrivia() error {
 	for l.pos < len(l.src) {
 		r, width := utf8.DecodeRuneInString(l.src[l.pos:])
 		switch {
@@ -111,21 +113,16 @@ func (l *lexer) skipTrivia() {
 				l.advance(1)
 			}
 		case strings.HasPrefix(l.src[l.pos:], "/*"):
-			l.advance(2)
-			for l.pos < len(l.src) && !strings.HasPrefix(l.src[l.pos:], "*/") {
-				_, w := utf8.DecodeRuneInString(l.src[l.pos:])
-				l.advance(w)
+			end := strings.Index(l.src[l.pos+2:], "*/")
+			if end < 0 {
+				return fmt.Errorf("%d:%d: unterminated block comment", l.line, l.col)
 			}
-			// An unterminated block comment consumes the rest of the file
-			// rather than failing: the parser then reports the construct that
-			// is missing, which is the thing a reader has to fix.
-			if l.pos < len(l.src) {
-				l.advance(2)
-			}
+			l.advance(end + 4)
 		default:
-			return
+			return nil
 		}
 	}
+	return nil
 }
 
 // word reads a bare identifier or keyword.

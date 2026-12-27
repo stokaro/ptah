@@ -99,6 +99,7 @@ func StoredNameRecord(source string, name StoredName) rundiag.Record {
 // two constraints of one CREATE TABLE, and the rest it would merge into one
 // object, where the server refuses the second statement (stokaro/ptah#4914).
 type storedNames struct {
+	checkCrossFile bool
 	sourcePlatform string
 	defaultSchema  string
 	spaces         map[string]map[string]storedEntry
@@ -457,10 +458,11 @@ func (s *storedNames) claimName(space, owner, kind, written string, rule onExist
 	if !rule.refuses(previous.kind, kind) {
 		return true, nil
 	}
-	// A schema directory refuses an object of one kind that a later file
-	// declares again, in words of its own; a name taken across kinds, or within
-	// one file, is this check's.
-	if previous.file != s.file && previous.kind == kind {
+	// Directories can report same-kind redeclarations in their own words.
+	// An ordered source list or import chain uses this check for tables,
+	// views and indexes, whose names are released here by DROP statements.
+	crossFileCheck := s.checkCrossFile && (kind == "table" || kind == "view" || kind == indexKind)
+	if previous.file != s.file && previous.kind == kind && !crossFileCheck {
 		return true, nil
 	}
 	// Two CHECKs of one name are refused for every kind of source, in the
@@ -1479,6 +1481,7 @@ func (d *Document) followStoredNames(
 		}
 	}
 	d.names.duplicate = nil
+	d.names.checkCrossFile = d.checkCrossFile
 	d.names.file++
 	reported := len(d.names.cut)
 	for _, statement := range statements.Statements {

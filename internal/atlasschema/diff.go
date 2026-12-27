@@ -795,25 +795,21 @@ func scopedDiffSides(
 			return atlassource.State{}, atlassource.State{}, fmt.Errorf("compare schemas: %w", err)
 		}
 	}
-	if err := refuseDocumentIndexProblems(resolver, dialect, fromState, toState); err != nil {
+	if err := refuseDocumentColumnReferenceProblems(resolver, dialect, fromState, toState); err != nil {
 		return atlassource.State{}, atlassource.State{}, err
 	}
 	return fromState, toState, nil
 }
 
-// refuseDocumentIndexProblems refuses a side read from a document, --from or
-// --to, with an index its server would refuse, as `schema apply` refuses its
-// desired schema: on the placed names and ahead of the selection; see
-// [schemavalidate.CollectTargetIndexProblems]. A --to document would plan a
-// CREATE INDEX the server refuses, and a --from document describes a state no
-// server holds. A side read from a database or replayed from a migration
-// directory holds only indexes its server accepted, and is not checked.
-func refuseDocumentIndexProblems(resolver schemaext.TargetResolver, dialect string, sides ...atlassource.State) error {
+// refuseDocumentColumnReferenceProblems checks declared indexes and keys on
+// each file side, before selection. Database and replay sources have already
+// been checked by the server.
+func refuseDocumentColumnReferenceProblems(resolver schemaext.TargetResolver, dialect string, sides ...atlassource.State) error {
 	for _, side := range sides {
 		if side.DB != nil {
 			continue
 		}
-		problems, err := schemavalidate.CollectTargetIndexProblems(resolver, side.Schema, dialect)
+		problems, err := schemavalidate.CollectTargetColumnReferenceProblems(resolver, side.Schema, dialect)
 		if err != nil {
 			return err
 		}
@@ -1541,7 +1537,7 @@ func validateDiffDeclarations(
 // database, and measured with v1.3.0 on PostgreSQL, a --from or a --to that
 // references a column no unique key covers exits 1 with the server's 42830,
 // whatever --exclude selects. So the check reads the placed document whole,
-// as [refuseDocumentIndexProblems] does, not the tables a run selects: a key
+// as [refuseDocumentColumnReferenceProblems] does, not the tables a run selects: a key
 // whose referenced table is excluded is still checked. A --from refusal
 // names the side, `load --from schema: ...`, as a --from that does not load
 // is named; a --to refusal is the line the --to declaration's validation

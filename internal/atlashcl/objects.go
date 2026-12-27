@@ -173,7 +173,7 @@ func (p *parser) routineReturns(block *hclsyntax.Block, kind string) (string, er
 		return "", err
 	}
 	scalar := p.typeAttrString(block.Body.Attributes["return"])
-	set, err := p.boolAttr(block, "return_set", routineBlockFunction, false)
+	set, err := p.optionalBool(block, "return_set", routineBlockFunction, false)
 	if err != nil {
 		return "", err
 	}
@@ -808,14 +808,11 @@ func (p *parser) parseRoleMembership(block *hclsyntax.Block) (string, schemamode
 		name  string
 		field **bool
 	}{{"admin", &options.Admin}, {"inherit", &options.Inherit}, {"set", &options.Set}} {
-		if block.Body.Attributes[option.name] == nil {
-			continue
-		}
-		value, err := p.boolAttr(block, option.name, roleMembershipBlock, false)
+		value, err := p.optionalBoolPtr(block, option.name, roleMembershipBlock)
 		if err != nil {
 			return "", schemamodel.RoleMembershipOptions{}, err
 		}
-		*option.field = &value
+		*option.field = value
 	}
 	return group, options, nil
 }
@@ -832,31 +829,31 @@ type roleBoolAttrs struct {
 }
 
 func (p *parser) parseRoleBoolAttrs(block *hclsyntax.Block) (roleBoolAttrs, error) {
-	login, err := p.boolAttr(block, "login", "role", false)
+	login, err := p.optionalBool(block, "login", "role", false)
 	if err != nil {
 		return roleBoolAttrs{}, err
 	}
-	superuser, err := p.boolAttr(block, "superuser", "role", false)
+	superuser, err := p.optionalBool(block, "superuser", "role", false)
 	if err != nil {
 		return roleBoolAttrs{}, err
 	}
-	createDB, err := p.boolAttr(block, "create_db", "role", false)
+	createDB, err := p.optionalBool(block, "create_db", "role", false)
 	if err != nil {
 		return roleBoolAttrs{}, err
 	}
-	createRole, err := p.boolAttr(block, "create_role", "role", false)
+	createRole, err := p.optionalBool(block, "create_role", "role", false)
 	if err != nil {
 		return roleBoolAttrs{}, err
 	}
-	inherit, err := p.boolAttr(block, "inherit", "role", true)
+	inherit, err := p.optionalBool(block, "inherit", "role", true)
 	if err != nil {
 		return roleBoolAttrs{}, err
 	}
-	replication, err := p.boolAttr(block, "replication", "role", false)
+	replication, err := p.optionalBool(block, "replication", "role", false)
 	if err != nil {
 		return roleBoolAttrs{}, err
 	}
-	group, err := p.boolAttr(block, "group", "role", false)
+	group, err := p.optionalBool(block, "group", "role", false)
 	if err != nil {
 		return roleBoolAttrs{}, err
 	}
@@ -891,7 +888,7 @@ func (p *parser) parsePermission(block *hclsyntax.Block) error {
 		Privileges: privileges,
 		Comment:    p.optionalString(block.Body.Attributes["comment"]),
 	}
-	grantable, err := p.boolAttr(block, "grantable", "permission", false)
+	grantable, err := p.optionalBool(block, "grantable", "permission", false)
 	if err != nil {
 		return err
 	}
@@ -1316,7 +1313,7 @@ func triggerTimingFromBlock(value string) string {
 func (p *parser) triggerEventFromAttrs(block *hclsyntax.Block) (string, error) {
 	var events []string
 	for _, keyword := range triggerdef.Keywords() {
-		set, err := p.boolAttr(block, strings.ToLower(keyword), "trigger event", false)
+		set, err := p.optionalBool(block, strings.ToLower(keyword), "trigger event", false)
 		if err != nil {
 			return "", err
 		}
@@ -1325,18 +1322,6 @@ func (p *parser) triggerEventFromAttrs(block *hclsyntax.Block) (string, error) {
 		}
 	}
 	return strings.Join(events, " OR "), nil
-}
-
-func (p *parser) boolAttr(block *hclsyntax.Block, name, label string, fallback bool) (bool, error) {
-	attr := block.Body.Attributes[name]
-	if attr == nil {
-		return fallback, nil
-	}
-	value, diags := attr.Expr.Value(p.ctx)
-	if diags.HasErrors() || value.Type() != cty.Bool {
-		return false, p.blockError(block, "%s attribute %q must be a bool", label, name)
-	}
-	return value.True(), nil
 }
 
 // relationRefName reads the object name out of a reference written from a
@@ -1510,11 +1495,11 @@ func (p *parser) parseSequence(block *hclsyntax.Block) error {
 	if err != nil {
 		return err
 	}
-	cycle, err := p.boolAttr(block, "cycle", "sequence", false)
+	cycle, err := p.optionalBool(block, "cycle", "sequence", false)
 	if err != nil {
 		return err
 	}
-	ifNotExists, err := p.boolAttr(block, "if_not_exists", "sequence", false)
+	ifNotExists, err := p.optionalBool(block, "if_not_exists", "sequence", false)
 	if err != nil {
 		return err
 	}

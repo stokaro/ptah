@@ -33,6 +33,11 @@ func TestEvents(t *testing.T) {
 			want: []triggerdef.Event{{Keyword: "UPDATE", Columns: []string{`"a, b or c"`, `"x""y"`}}, {Keyword: "TRUNCATE"}},
 		},
 		{
+			name: "SQLite bracket and backtick column names hold separators",
+			list: "UPDATE OF [a, b or c], `d or e, f` OR DELETE",
+			want: []triggerdef.Event{{Keyword: "UPDATE", Columns: []string{"[a, b or c]", "`d or e, f`"}}, {Keyword: "DELETE"}},
+		},
+		{
 			name: "a comma list another engine writes stays one member",
 			list: "INSERT, UPDATE",
 			want: []triggerdef.Event{{Keyword: "INSERT, UPDATE"}},

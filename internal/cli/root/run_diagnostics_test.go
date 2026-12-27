@@ -148,8 +148,8 @@ func TestRunContext_ReportsDroppedDBMLConstructsTogether(t *testing.T) {
 }
 
 // A cut name is an object: the kind, the place it is unique in, and the name
-// written. The same name on two tables is two objects, and the same object read
-// from two files is one, whichever file it was read from.
+// written. The same name on two tables is two objects. The same object
+// dropped and recreated in a later file still has one name.
 func TestRunContext_CountsCutNamesByObject(t *testing.T) {
 	long := strings.Repeat("f", 70)
 	twoTables := "CREATE TABLE p (id int PRIMARY KEY);\n" +
@@ -163,7 +163,7 @@ func TestRunContext_CountsCutNamesByObject(t *testing.T) {
 		files []string
 	}{
 		{name: "one foreign key name on two tables", files: []string{twoTables}},
-		{name: "one file read twice", files: []string{oneTable, oneTable}},
+		{name: "objects recreated in a later file", files: []string{oneTable, "DROP TABLE c1; DROP TABLE p;\n" + oneTable}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

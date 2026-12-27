@@ -342,7 +342,6 @@ name as one quoted identifier, `'"app.orders"'`.
 | `identity_options` | Raw PostgreSQL identity option clause. |
 | `unique` | Adds a unique constraint. |
 | `unique_expr` | Uniqueness over an expression. Not implemented; rendering refuses it rather than enforcing uniqueness on the column instead. |
-| `index` | Requests an index for the column. |
 | `generated` | Generated-column SQL expression. |
 | `generated_kind` | Generated-column kind: `STORED` or `VIRTUAL`, and on ClickHouse `MATERIALIZED`, `ALIAS` or `EPHEMERAL`. Only ClickHouse's `EPHEMERAL` stands without `generated`; any other kind without an expression is refused. |
 | `stored` | Convenience boolean for `generated_kind: STORED`. Ignored unless `generated` is set. |
@@ -357,6 +356,11 @@ name as one quoted identifier, `'"app.orders"'`.
 | `comment` | Column comment. |
 | `platform` / `overrides` | Dialect-specific overrides. |
 
+Use one key from each pair on an entry. Columns accept `nullable` or
+`not_null`. Indexes accept `fields` or `columns` and `where` or
+`condition`. Functions accept `parameters` or `params`. Grants and
+revokes accept `privilege` or `privileges`.
+
 An explicit `default: ""` declares an empty string literal. Omitting `default`
 or setting it to YAML `null` declares no literal default. On a text column a
 literal default is a string: `default: now()` stores the five characters, and a
@@ -370,8 +374,9 @@ so an item of a sequence keeps its bytes: `[happy, ' sad']` declares the value
 ` sad`, which PostgreSQL holds apart from `sad`. The one-line form
 `'happy, sad'` is split at each comma, and the space around each part is
 removed, so a single value that begins with a space needs the sequence form:
-`[' sad']` declares ` sad`, and `enum: ' sad'` declares `sad`. An empty value
-declares nothing and is left out.
+`[' sad']` declares ` sad`, and `enum: ' sad'` declares `sad`. A quoted
+empty string in a sequence declares the empty value. The comma-separated form
+skips empty parts. Quote `null` to use it as a string value.
 
 Each value is declared once. Ptah refuses a value written twice when it
 validates or plans the schema, and the message names the column or the enum
@@ -443,6 +448,8 @@ A target whose capability set does not carry `temporal_keys` refuses
 [Temporal keys](../../databases/postgresql/#temporal-keys).
 
 ## Indexes
+
+To index a column, declare the index under `tables.<table>.indexes`.
 
 An index sits under `tables.<table>.indexes`, or under the top-level `indexes`
 map with a `table` key.

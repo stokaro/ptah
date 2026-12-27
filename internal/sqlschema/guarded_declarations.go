@@ -45,6 +45,10 @@ func appendGuardedCreateTable(database *schemamodel.Database, document *Document
 	if skipsCreateTable(database, document, node, sourcePlatform) {
 		return nil
 	}
+	if document.checkCrossFile && !sharesTableNames(sourcePlatform) && !cutsNames(sourcePlatform) &&
+		resolveTable([]*schemamodel.Database{document.base}, ToTable(node, sourcePlatform).QualifiedName(), sourcePlatform) != nil {
+		return fmt.Errorf("%w: table %q already exists", ErrNameInUse, node.Name)
+	}
 	if node.SelectBody != "" {
 		return queryTableRefusal("CREATE TABLE "+node.Name, node.Name)
 	}
@@ -120,6 +124,12 @@ func appendCreateView(ctx context.Context, database *schemamodel.Database, docum
 	}
 	if skips, err := skipsCreateView(database, document, node, view, sourcePlatform); skips || err != nil {
 		return err
+	}
+	if document.checkCrossFile && !node.Replace && !factsOf(sourcePlatform).tableNamespace.Views && !cutsNames(sourcePlatform) {
+		earlier := declaredViews([]*schemamodel.Database{document.base}, sourcePlatform)
+		if resolveDeclaredName(sourcePlatform, unqualified(view.Name, sourcePlatform), earlier.names) >= 0 {
+			return fmt.Errorf("%w: view %q already exists", ErrNameInUse, view.Name)
+		}
 	}
 	if node.Replace && factsOf(sourcePlatform).tableNamespace.ReplaceTakesOtherKinds {
 		if err := removeReplacedRelation(ctx, database, document, node.Name, sourcePlatform); err != nil {
