@@ -134,9 +134,10 @@ func (c Coverage) PlansRemovalIn(schema string) bool {
 // A name as short as the part's own name can be supplied manually. Exporters
 // include the owner so a similarly named object remains managed.
 func (c Coverage) plansRelationPartRemoval(kind coverage.Kind, schema, table, name string, semantics identifier.Semantics) bool {
-	if !c.PlansRemovalIn(schema) {
-		return false
-	}
+	return c.PlansRemovalIn(schema) && c.describesRelationPart(kind, schema, table, name, semantics)
+}
+
+func (c Coverage) describesRelationPart(kind coverage.Kind, schema, table, name string, semantics identifier.Semantics) bool {
 	nameKey := semantics.TableIdentityKey
 	if kind == coverage.Index {
 		nameKey = semantics.IndexIdentityKey

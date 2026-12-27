@@ -1245,21 +1245,29 @@ func (p *Planner) modifyViews(
 // are absent from the declaration.
 func restoreViewTriggers(view string, diff *difftypes.SchemaDiff, changed map[string]bool, semantics identifier.Semantics) ([]ast.Node, error) {
 	key := semantics.QualifiedTableIdentityKey(view)
-	var declared []schemamodel.Trigger
-	for _, trigger := range diff.DeclaredTriggers {
-		if semantics.QualifiedTableIdentityKey(trigger.Table) == key && !changed[triggerNameKey(trigger.Name, trigger.Table, semantics)] {
-			declared = append(declared, trigger)
-		}
-	}
-	nodes, err := recreateTriggers("view", view, declared)
-	if err != nil {
-		return nil, err
-	}
 	var held []catalog.Trigger
 	for _, trigger := range diff.CurrentOutOfScope.Triggers {
 		if semantics.QualifiedTableIdentityKey(trigger.QualifiedTable()) == key {
 			held = append(held, trigger)
 		}
+	}
+	var declared []schemamodel.Trigger
+	for _, trigger := range diff.DeclaredTriggers {
+		if semantics.QualifiedTableIdentityKey(trigger.Table) != key || changed[triggerNameKey(trigger.Name, trigger.Table, semantics)] {
+			continue
+		}
+		// In a rollback a captured trigger can also appear in the prior
+		// schema. Prefer the catalog statement, which retains its clauses.
+		if slices.ContainsFunc(held, func(candidate catalog.Trigger) bool {
+			return semantics.TableIdentityKey(candidate.Name) == semantics.TableIdentityKey(trigger.Name)
+		}) {
+			continue
+		}
+		declared = append(declared, trigger)
+	}
+	nodes, err := recreateTriggers("view", view, declared)
+	if err != nil {
+		return nil, err
 	}
 	carried, err := carryTriggers("view", view, view, held, nil, semantics)
 	if err != nil {

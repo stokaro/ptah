@@ -151,6 +151,39 @@ func TestDeclaredRowsMatchNumericKeyLive(t *testing.T) {
 	c.Assert(note, qt.Equals, "keep this")
 }
 
+func TestDeclaredRowsMatchSQLiteNumericAffinityKeyE2E(t *testing.T) {
+	c := qt.New(t)
+	ctx := c.Context()
+	fixture := newSQLiteCarryFixture(c, "CREATE TABLE tiers (threshold DECIMAL NOT NULL, note TEXT);"+
+		"INSERT INTO tiers VALUES ('18446744073709551615', 'keep this');", "")
+	conn, err := dbschema.ConnectToDatabase(ctx, fixture.url)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { conn.Close() })
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{StructName: "Tier", Name: "tiers"}},
+		Fields: []schemamodel.Field{
+			{StructName: "Tier", Name: "threshold", Type: "DECIMAL"},
+			{StructName: "Tier", Name: "note", Type: "TEXT", Nullable: true},
+		},
+		ManagedData: []schemamodel.ManagedData{{
+			StructName: "Tier",
+			Table:      "tiers",
+			Keys:       []string{"threshold"},
+			File:       "tiers.yaml",
+			Rows:       []schemamodel.ManagedRow{{"threshold": {Tag: "str", Text: "18446744073709551615"}}},
+		}},
+	}
+	schemamodel.Finalize(desired)
+	plan, err := atlasschema.PreparePlanFile(ctx, conn, atlasschema.PlanFileOptions{Desired: desired, Runtime: must.Must(builtin.New())})
+	c.Assert(err, qt.IsNil)
+	c.Assert(declaredPlanSQL(plan), qt.HasLen, 0)
+	applyDeclaredRows(c, ctx, conn, desired)
+
+	var note string
+	c.Assert(fixture.db.QueryRowContext(ctx, "SELECT note FROM tiers").Scan(&note), qt.IsNil)
+	c.Assert(note, qt.Equals, "keep this")
+}
+
 // TestDeclaredRowsUpdateOneRowLive is the control for the test above: with one
 // declared value changed, the plan carries exactly the UPDATE that reaches it
 // and the engine applies it.
@@ -320,7 +353,7 @@ func declaredTypedSchema() *schemamodel.Database {
 				"enabled": {Tag: "bool", Text: "true"},
 				"amount":  {Tag: "float", Text: "12.5"},
 				"meta":    {Tag: "str", Text: `{"a":1}`},
-				"ref":     {Tag: "str", Text: "AAAAAAAA-2222-3333-4444-555555555555"},
+				"ref":     {Tag: "str", Text: "{AAAAAAAA222233334444555555555555}"},
 			}},
 		}},
 	}

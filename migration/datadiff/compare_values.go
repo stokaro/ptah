@@ -1,6 +1,7 @@
 package datadiff
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"math"
 	"math/big"
@@ -8,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ptah.run/internal/normalize"
 )
 
 func (c columnComparison) typedValue(column string, value any) (string, bool) {
@@ -15,6 +18,9 @@ func (c columnComparison) typedValue(column string, value any) (string, bool) {
 		return dateTimeWallClock(value)
 	}
 	declared := strings.ToUpper(strings.TrimSpace(c.types[column]))
+	if c.dialect == "sqlite" {
+		return sqliteTypedValue(declared, value)
+	}
 	base, _, _ := strings.Cut(declared, "(")
 	base = strings.TrimSpace(base)
 	switch base {
@@ -29,27 +35,91 @@ func (c columnComparison) typedValue(column string, value any) (string, bool) {
 	case "REAL", "DOUBLE PRECISION", "DOUBLE", "FLOAT4", "FLOAT8", "FLOAT":
 		return floatComparison(value, c.floatBits(declared, base))
 	case "CHAR", "CHARACTER", "NCHAR":
-		if c.dialect != "sqlite" {
-			text, ok := textValue(value)
-			return strings.TrimRight(text, " "), ok
-		}
+		text, ok := textValue(value)
+		return strings.TrimRight(text, " "), ok
 	case "JSONB", "JSON":
-		if c.dialect != "sqlite" && (base == "JSONB" || c.dialect == "mysql") {
+		if base == "JSONB" || c.dialect == "mysql" {
 			return jsonComparison(value)
 		}
 	case "UUID":
-		if c.dialect != "sqlite" {
-			text, ok := textValue(value)
-			return strings.ToLower(text), ok
-		}
+		return c.uuidValue(value)
 	}
 	return "", false
 }
 
-func (c columnComparison) temporalValue(declared, base string, value any) (string, bool) {
-	if c.dialect == "sqlite" {
+func sqliteTypedValue(declared string, value any) (string, bool) {
+	// SQLite's STRICT tables leave ANY values as given. The column type
+	// alone cannot establish that an ANY value is coerced on write.
+	if declared == "ANY" {
 		return "", false
 	}
+	affinity := normalize.SQLiteAffinity(declared)
+	switch affinity {
+	case "INTEGER", "NUMERIC", "REAL":
+	default:
+		return "", false
+	}
+	text, ok := value.(string)
+	if !ok {
+		// SQLite stores binary literals as BLOB, even under numeric affinity.
+		text, ok = numericText(value)
+	}
+	if !ok {
+		return "", false
+	}
+	text = strings.TrimSpace(text)
+	if affinity != "REAL" {
+		// An integer literal can use all 64 bits. Converting it to a float
+		// first would merge adjacent stored integers above 2^53.
+		if integer, err := strconv.ParseInt(text, 10, 64); err == nil {
+			return strconv.FormatInt(integer, 10), true
+		}
+	}
+	if !decimalSpelling.MatchString(text) {
+		return "", false
+	}
+	number, err := strconv.ParseFloat(text, 64)
+	if err != nil {
+		return "", false
+	}
+	if number >= math.MinInt64 && number < -float64(math.MinInt64) && number == float64(int64(number)) {
+		return strconv.FormatInt(int64(number), 10), true
+	}
+	return strconv.FormatFloat(number, 'g', -1, 64), true
+}
+
+func (c columnComparison) uuidValue(value any) (string, bool) {
+	text, ok := textValue(value)
+	if !ok {
+		return "", false
+	}
+	if c.dialect != "postgres" {
+		return strings.ToLower(text), true
+	}
+	// PostgreSQL accepts braces and permits hyphens after any group of four
+	// digits. The driver returns one canonical form regardless of the input.
+	if unwrapped, found := strings.CutPrefix(text, "{"); found {
+		text, ok = strings.CutSuffix(unwrapped, "}")
+		if !ok {
+			return "", false
+		}
+	}
+	var digits strings.Builder
+	for group := range strings.SplitSeq(text, "-") {
+		if len(group) == 0 || len(group)%4 != 0 {
+			return "", false
+		}
+		digits.WriteString(group)
+	}
+	var uuid [16]byte
+	if digits.Len() != hex.EncodedLen(len(uuid)) {
+		return "", false
+	}
+	_, err := hex.Decode(uuid[:], []byte(digits.String()))
+	return strings.ToLower(digits.String()), err == nil
+}
+
+func (c columnComparison) temporalValue(declared, base string, value any) (string, bool) {
 	moment, ok := momentValue(value)
 	if !ok {
 		return "", false
@@ -81,7 +151,7 @@ func (c columnComparison) booleanValue(value any) (string, bool) {
 	if !ok {
 		text, _ = numericText(value)
 	}
-	acceptsBooleanText := c.dialect != "sqlite" && !c.dateTimeWallClock
+	acceptsBooleanText := !c.dateTimeWallClock
 	switch strings.ToLower(strings.TrimSpace(text)) {
 	case "1":
 		return "1", true
@@ -105,7 +175,7 @@ func decimalComparison(value any, declared, dialect string) (string, bool) {
 		return "", false
 	}
 	decimal, ok := decimalDigits(strings.TrimSpace(text))
-	if !ok || decimal == "0" || dialect == "sqlite" || dialect == "" {
+	if !ok || decimal == "0" || dialect == "" {
 		return decimal, ok
 	}
 	if scale, fixed := decimalScale(declared); fixed {
@@ -190,10 +260,10 @@ func decimalDigits(text string) (string, bool) {
 }
 
 func (c columnComparison) floatBits(declared, base string) int {
-	if base == "FLOAT4" || (base == "REAL" && !c.dateTimeWallClock && c.dialect != "sqlite") {
+	if base == "FLOAT4" || (base == "REAL" && !c.dateTimeWallClock) {
 		return 32
 	}
-	if base == "FLOAT" && c.dialect != "sqlite" && c.dialect != "oracle" {
+	if base == "FLOAT" && c.dialect != "oracle" {
 		parameters, hasParameters := strings.CutPrefix(declared, "FLOAT(")
 		precision, err := strconv.Atoi(strings.TrimSuffix(parameters, ")"))
 		if (!hasParameters && c.dateTimeWallClock) || (hasParameters && err == nil && precision > 0 && precision <= 24) {

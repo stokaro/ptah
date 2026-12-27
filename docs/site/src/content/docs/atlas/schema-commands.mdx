@@ -822,6 +822,10 @@ remain under the document's control.
 // ptah:not-described trigger reason=unsupported provenance=derived-from-fact "public.items.audit_update"
 ```
 
+When SQLite replaces a view, the plan restores its omitted triggers from the
+statements the database stored. A rollback of that view change restores the
+same triggers.
+
 One limit needs no line. A `materialized` block has no attribute for a
 PostgreSQL materialized view's storage parameters, so the reader records each
 one it reads as `materialized_view_options` with `reason=unsupported`, and the
