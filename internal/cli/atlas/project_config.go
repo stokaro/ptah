@@ -375,13 +375,6 @@ func registerAtlasProjectFlags(flags *pflag.FlagSet, target *atlasProjectFlagVal
 	}
 }
 
-func openAtlasProject(
-	ctx context.Context,
-	flags atlasProjectFlagValues,
-) (atlasProject, bool, error) {
-	return openAtlasProjectWithPolicy(ctx, flags, atlascompatpolicy.Full(), "")
-}
-
 func openAtlasProjectWithPolicy(
 	ctx context.Context,
 	flags atlasProjectFlagValues,
