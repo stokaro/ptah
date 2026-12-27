@@ -54,12 +54,15 @@ written into a command line somebody wrote:
 | flag | on |
 | --- | --- |
 | `--auto-approve` | `ptah schema apply`, `ptah db drop-all`, `ptah mcp`, `ptah assist`, `ptah assist explain`, `ptah assist context` |
+| `--confirm` | `ptah migrations down` |
 | `--allow-database-inspect` | `ptah mcp`, `ptah assist`, `ptah assist explain`, `ptah assist context` |
 | `--db-url` | `ptah schema test`, `ptah migrations test` |
 | `--json` | `ptah schema plan`, `ptah schema apply` |
 
-The approval flags are the first two. `--db-url` on the two test verbs is the
-third, for a neighboring reason: those verbs mutate the database they are given
+Approval applies to one invocation. For example, `PTAH_CONFIRM=1` cannot
+approve a rollback. Pass `--confirm` on the command line to skip the prompt.
+
+The test commands require `--db-url` because they mutate the database you give them
 and treat it as disposable. Bound to the environment, an operator with
 `PTAH_DB_URL` exported for ordinary work runs the suite against that database by
 omitting a flag. Requiring the flag costs nothing, because a throwaway target is

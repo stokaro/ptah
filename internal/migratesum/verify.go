@@ -86,7 +86,7 @@ func Verify(fsys fs.FS) (*Result, error) {
 
 // VerifyHashed verifies fsys against its integrity file when one exists.
 // hashed=false (with a nil Result and nil error) means the directory carries
-// no integrity file for the requested format, so callers can enforce
+// neither integrity file, so callers can enforce
 // apply-time verification on hashed directories while leaving unhashed
 // directories ungated. When a sum file exists, the result and error are
 // exactly those of [VerifyWithFormat].
@@ -101,7 +101,7 @@ func VerifyHashed(fsys fs.FS, format migrationfile.DirFormat) (result *Result, h
 		return nil, false, fmt.Errorf("read migration directory: %w", err)
 	}
 
-	hashed, err = hasSumFile(fsys, normalized)
+	hashed, err = HasSumFile(fsys)
 	if err != nil {
 		return nil, false, err
 	}
@@ -164,15 +164,9 @@ func VerifyAtlasFilesHashed(fsys fs.FS, names []string) (result *Result, hashed 
 	return result, true, err
 }
 
-func hasSumFile(fsys fs.FS, format migrationfile.DirFormat) (bool, error) {
+// HasSumFile reports whether the directory makes an integrity claim in either layout.
+func HasSumFile(fsys fs.FS) (bool, error) {
 	names := []string{FileName, AtlasFileName}
-	if format != migrationfile.DirFormatAuto {
-		name, err := FileNameForFormat(format)
-		if err != nil {
-			return false, err
-		}
-		names = []string{name}
-	}
 	for _, name := range names {
 		present, err := hasFile(fsys, name)
 		if err != nil || present {
@@ -195,6 +189,17 @@ func VerifyWithFormat(fsys fs.FS, format migrationfile.DirFormat) (*Result, erro
 	}
 	recordedRaw, err := fs.ReadFile(fsys, name)
 	if errors.Is(err, fs.ErrNotExist) {
+		other, matching := FileName, migrationfile.DirFormatPtah
+		if name == FileName {
+			other, matching = AtlasFileName, migrationfile.DirFormatAtlas
+		}
+		present, statErr := hasFile(fsys, other)
+		if statErr != nil {
+			return nil, statErr
+		}
+		if present {
+			return nil, fmt.Errorf("%s not found but %s exists, use --dir-format %s", name, other, matching)
+		}
 		return nil, missingSumFileError(name, format)
 	}
 	if err != nil {

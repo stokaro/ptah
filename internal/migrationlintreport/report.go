@@ -1441,7 +1441,7 @@ func gitChangedMigrationSelection(
 	if err != nil {
 		return lintVersionSelection{}, fmt.Errorf("resolve migrations directory: %w", err)
 	}
-	repoRootPath, err := pathguard.ResolveWithinRoot(repoRoot, "")
+	repoRootPath, err := pathguard.ResolveWithinRoot(strings.TrimRight(repoRoot, "\r\n"), "")
 	if err != nil {
 		return lintVersionSelection{}, fmt.Errorf("resolve git repository root: %w", err)
 	}
@@ -1455,6 +1455,7 @@ func gitChangedMigrationSelection(
 	changed, err := gitOutput(ctx, repoRootPath,
 		"diff",
 		"--name-only",
+		"-z",
 		"--diff-filter=ACMR",
 		"--end-of-options",
 		gitBase+"...HEAD",
@@ -1500,8 +1501,11 @@ func (e *GitCommandError) Unwrap() error { return e.Err }
 func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	output, err := cmd.CombinedOutput()
+	output, err := cmd.Output()
 	if err != nil {
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+			output = append(output, exit.Stderr...)
+		}
 		subcommand := ""
 		if len(args) > 0 {
 			subcommand = args[0]
@@ -1513,7 +1517,7 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 			Err:        err,
 		}
 	}
-	return strings.TrimSpace(string(output)), nil
+	return string(output), nil
 }
 
 // migrationSelectionFromChangedPaths selects the migrations of the changed
@@ -1527,8 +1531,7 @@ func migrationSelectionFromChangedPaths(
 ) (lintVersionSelection, error) {
 	selection := newLintVersionSelection()
 	var unversioned []string
-	for name := range strings.Lines(changed) {
-		name = strings.TrimSpace(name)
+	for name := range strings.SplitSeq(changed, "\x00") {
 		if !strings.EqualFold(path.Ext(name), ".sql") {
 			continue
 		}

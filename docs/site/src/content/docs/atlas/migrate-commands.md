@@ -2943,6 +2943,10 @@ header never reopens the apply-time destructive gate.
 
 ## A migration directory held in a registry
 
+Omit the selector to read `latest`. If you supply `tag` or `version`, give it
+once and provide a nonempty value. Ptah refuses malformed queries before
+it contacts the registry.
+
 `--dir atlas://<repository>` reads the directory from an OCI registry instead of
 from disk. The reference carries no registry host, so it resolves against the
 namespace `PTAH_ATLAS_REGISTRY` names — the same resolution an `atlas.hcl`

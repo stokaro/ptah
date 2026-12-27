@@ -250,10 +250,15 @@ ptah migrations up \
 error: migration sum verification failed: ptah.sum not found; run `ptah migrations hash` to create it
 ```
 
-That flag is the only thing on the native surface that rejects a never-hashed
-directory; a hashed one is always verified with or without it.
+A hashed directory must match its integrity file. Choosing
+`--dir-format atlas` when the directory carries only `ptah.sum` fails.
+The same applies to `--dir-format ptah` with only `atlas.sum`.
 
-It is registered on `migrations up`, `down`, `status` and `push`. The
+`migrations ls --verify-sum` and `migrations show --verify-sum` check a
+present sum even if every migration file is missing. Listing a new directory
+with neither a sum nor migration files returns an empty list.
+
+`--verify-sum` also applies to `migrations up`, `down`, `status` and `push`. The
 requirement is the same on each — carry a sum, and match it — but the subject
 is not. On `up`, `down` and `status` it is the directory the run pulled, so
 those three also print the resolved digest and the `@sha256:` reference that

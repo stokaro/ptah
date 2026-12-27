@@ -276,3 +276,16 @@ func TestLs_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+func TestLs_VerifySumRefusesAllFilesRemoved(t *testing.T) {
+	c := qt.New(t)
+	dir := ptahDir(c)
+	files, err := filepath.Glob(filepath.Join(dir, "*.sql"))
+	c.Assert(err, qt.IsNil)
+	for _, file := range files {
+		c.Assert(os.Remove(file), qt.IsNil)
+	}
+	out, _, err := execute("--migrations-dir", dir, "--verify-sum")
+	c.Assert(err, qt.ErrorMatches, "(?s).*removed.*0000000001_init.down.sql.*0000000002_name.up.sql.*")
+	c.Assert(out, qt.Equals, "")
+}

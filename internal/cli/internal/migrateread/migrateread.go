@@ -21,6 +21,7 @@ import (
 
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/migrationsource"
+	"ptah.run/internal/migratesum"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/migration/migrationfile"
 )
@@ -101,17 +102,8 @@ func (o *Options) Resolve(ctx context.Context, notice io.Writer) (Directory, err
 	if err != nil {
 		return Directory{}, err
 	}
-	// The gate runs when it was asked for AND the directory holds something to
-	// assert about.
-	//
-	// A directory holding no migration files at all carries no integrity file
-	// either, and demanding one there would refuse the first thing anyone does
-	// with a migration directory: list it before anything has been written into
-	// it. There is no claim to make about an empty directory and none is made —
-	// the gate asserts that the files about to be printed are the ones a
-	// recorded sum covers, and zero files are covered by every sum equally.
-	if o.VerifySum && len(files) > 0 {
-		if err := verify(ctx, notice, source, source.DirFormat); err != nil {
+	if o.VerifySum {
+		if err := verify(ctx, notice, source, source.DirFormat, len(files)); err != nil {
 			return Directory{}, err
 		}
 	}
@@ -135,7 +127,16 @@ func verify(
 	notice io.Writer,
 	source migrationsource.Source,
 	format migrationfile.DirFormat,
+	fileCount int,
 ) error {
+	// A new directory may have no sum. A sum without SQL files can be
+	// evidence that every file it covers has been removed.
+	if fileCount == 0 {
+		present, err := migratesum.HasSumFile(source.FileSystem)
+		if err != nil || !present {
+			return err
+		}
+	}
 	policy, err := migrationintegrity.Resolve()
 	if err != nil {
 		return err

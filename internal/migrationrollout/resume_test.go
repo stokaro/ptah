@@ -352,3 +352,30 @@ func TestResume_DirtyRepeatableOutcomes(t *testing.T) {
 		})
 	}
 }
+
+func TestResume_UnreadableTableKeepsTheRecordedFailure(t *testing.T) {
+	for _, outcome := range []migrationrollout.TargetStatus{migrationrollout.TargetFailed, migrationrollout.TargetPartial} {
+		t.Run(string(outcome), func(t *testing.T) {
+			c := qt.New(t)
+			plan, state := interruptedRun(c)
+			state.Stages[1].Targets[0].Status = outcome
+			unreadable := &fakeExecutor{inspections: map[string]inspection{
+				"canary": cleanAt("2"), "t1": {err: errors.New("connection refused")}, "t2": cleanAt("2"), "t3": cleanAt("2"), "t4": cleanAt("2"),
+			}}
+			runner := &migrationrollout.Runner{Executor: unreadable}
+			for range 2 {
+				c.Assert(runner.Resume(t.Context(), plan, state, migrationrollout.ResumeOptions{}), qt.IsNil)
+				c.Assert(state.Stages[1].Targets[0].Note, qt.Contains, "connection refused")
+			}
+			readable := &fakeExecutor{inspections: map[string]inspection{
+				"canary": cleanAt("2"), "t1": cleanPending(), "t2": cleanAt("2"), "t3": cleanAt("2"), "t4": cleanAt("2"),
+			}}
+			runner = &migrationrollout.Runner{Executor: readable}
+			c.Assert(runner.Resume(t.Context(), plan, state, migrationrollout.ResumeOptions{}), qt.IsNil)
+			c.Assert(readable.appliedTargets(), qt.HasLen, 0)
+			c.Assert(state.Stages[1].Targets[0].Status, qt.Equals, outcome)
+			c.Assert(runner.Resume(t.Context(), plan, state, migrationrollout.ResumeOptions{RetryFailed: true}), qt.IsNil)
+			c.Assert(readable.appliedTargets(), qt.DeepEquals, []string{"t1"})
+		})
+	}
+}

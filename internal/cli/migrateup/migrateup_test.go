@@ -415,3 +415,17 @@ func setMigrateUpFlagForTest(c *qt.C, cmd interface{ Flag(string) *pflag.Flag },
 	c.Assert(flag.Value.Set(value), qt.IsNil)
 	flag.Changed = false
 }
+
+func TestMigrateUp_RefusesConflictingSumBeforeConnecting(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	writeMigrateUpFile(c, dir, "0000000001_init.up.sql", "CREATE TABLE t(id int);")
+	_, err := migratesum.Write(dir)
+	c.Assert(err, qt.IsNil)
+	writeMigrateUpFile(c, dir, "0000000001_init.up.sql", "CREATE TABLE extra(id int);")
+	cmd := NewMigrateUpCommand()
+	resetMigrateUpCommandForTest(c, cmd)
+	t.Cleanup(func() { resetMigrateUpCommandForTest(c, cmd) })
+	cmd.SetArgs([]string{"--db-url", "sqlite://:memory:", "--migrations-dir", dir, "--dir-format", "atlas"})
+	c.Assert(cmd.Execute(), qt.ErrorMatches, "(?s).*atlas.sum.*ptah.sum.*--dir-format ptah.*")
+}

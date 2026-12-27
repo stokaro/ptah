@@ -221,8 +221,11 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	// --json decides what standard output is, so it belongs to the invocation:
 	// an environment that exported PTAH_JSON for another verb's document would
 	// otherwise turn every rollback there into a JSON run.
-	if err := cmdflags.DisableEnvBinding(flags, jsonFlag); err != nil {
-		panic(err)
+	// A shell profile cannot grant permission to roll back a database.
+	for _, name := range []string{confirmFlag, jsonFlag} {
+		if err := cmdflags.DisableEnvBinding(flags, name); err != nil {
+			panic(err)
+		}
 	}
 	migraterun.RegisterServerDetailsFlag(flags, &opts.serverDetails)
 	flags.StringVar(&opts.execOrder, execOrderFlag, string(migrator.ExecOrderLinear), "Execution order policy for pending migrations below the current version: linear, linear-skip, or non-linear")

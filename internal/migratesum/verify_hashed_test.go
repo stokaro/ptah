@@ -108,17 +108,24 @@ func TestVerifyHashed_TamperedDirectoryReportsDrift(t *testing.T) {
 	c.Assert(result.Changed, qt.DeepEquals, []string{"0000000001_users.up.sql"})
 }
 
-func TestVerifyHashed_ExplicitFormatIgnoresOtherSumFile(t *testing.T) {
+func TestVerifyHashed_ExplicitFormatRefusesOtherSumFile(t *testing.T) {
 	c := qt.New(t)
-	// The directory carries only ptah.sum; asked explicitly about the Atlas
-	// integrity file, it counts as unhashed.
-	dir := writeHashedPtahDir(c)
-
-	result, hashed, err := migratesum.VerifyHashed(os.DirFS(dir), migrationfile.DirFormatAtlas)
-
-	c.Assert(err, qt.IsNil)
-	c.Assert(hashed, qt.IsFalse)
-	c.Assert(result, qt.IsNil)
+	for _, tc := range []struct {
+		dir    string
+		format migrationfile.DirFormat
+		want   string
+	}{
+		{writeHashedPtahDir(c), migrationfile.DirFormatAtlas, "atlas.sum.*ptah.sum.*--dir-format ptah"},
+		{writeHashedAtlasDir(c), migrationfile.DirFormatPtah, "ptah.sum.*atlas.sum.*--dir-format atlas"},
+	} {
+		t.Run(string(tc.format), func(t *testing.T) {
+			c := qt.New(t)
+			result, hashed, err := migratesum.VerifyHashed(os.DirFS(tc.dir), tc.format)
+			c.Assert(err, qt.ErrorMatches, tc.want)
+			c.Assert(hashed, qt.IsTrue)
+			c.Assert(result, qt.IsNil)
+		})
+	}
 }
 
 func TestVerifyHashed_FailurePath(t *testing.T) {
