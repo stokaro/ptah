@@ -99,3 +99,36 @@ func TestGeneratedRoleChangeReplaysE2E(t *testing.T) {
 	}
 	c.Assert(target.copiedTitles(c), qt.DeepEquals, []string{"open"})
 }
+
+// TestMigrationsDownRefusesAnOwnerItMayNotGiveBackE2E removes a view of another
+// role, which the owner of the schema may do, and rolls back as a role that may
+// not give the view back. The rollback is refused before its first statement,
+// with the view, the role and the way out, so the version stays and nothing
+// failed is recorded. With the membership it names, the same rollback runs.
+func TestMigrationsDownRefusesAnOwnerItMayNotGiveBackE2E(t *testing.T) {
+	c := qt.New(t)
+	applier := newViewOwnerApplier(c, viewOwnerEngines[0])
+	target := newHeldStateTarget(c, applier.expand("ALTER SCHEMA public OWNER TO {applier};\n"+heldStateSchema("10")+
+		"ALTER TABLE notes OWNER TO {applier};\nALTER TABLE erased OWNER TO {applier};\nGRANT USAGE, CREATE ON SCHEMA public TO {low};\n"+
+		"CREATE VIEW titles AS SELECT id, title FROM notes;\nALTER VIEW titles OWNER TO {low};\n"))
+	address := applier.url(c, viewOwnerTarget{url: target.url})
+	before := target.state(c)
+	migrations := filepath.Join(target.dir, "migrations")
+	target.ptah(c, "migrations", "generate", "--db-url", address, "--migrations-dir", migrations, "--schema-file", target.schemaFile(c, heldStateSchema("10")), "--name", "remove")
+	target.ptah(c, "migrations", "up", "--db-url", address, "--migrations-dir", migrations, "--allow-destructive")
+	down := []string{"migrations", "down", "--db-url", address, "--migrations-dir", migrations, "--target", "0", "--confirm"}
+	removed := target.state(c)
+
+	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: target.dir}, down...)
+
+	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(refused.Stderr, qt.Contains, applier.expand(target.names.Replace(`ALTER VIEW "public"."titles" OWNER TO "{low}" gives the view to role "{low}", `+
+		`which connected role "{applier}" may not give an object to: `+refusalSET+`; "{low}" owned the view before the migration, so run GRANT "{low}" TO "{applier}" WITH SET TRUE`)))
+	c.Assert(refused.Stderr, qt.Not(qt.Contains), "42501")
+	c.Assert(target.state(c), qt.DeepEquals, removed)
+	c.Assert(target.ptah(c, "migrations", "status", "--db-url", address, "--migrations-dir", migrations), qt.Not(qt.Contains), "dirty")
+	_, err := target.db.ExecContext(c.Context(), applier.expand(target.names.Replace("GRANT {low} TO {applier} WITH SET TRUE")))
+	c.Assert(err, qt.IsNil)
+	target.ptah(c, down...)
+	c.Assert(target.state(c), qt.DeepEquals, before)
+}

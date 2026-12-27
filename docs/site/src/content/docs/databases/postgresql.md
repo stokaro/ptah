@@ -2381,6 +2381,22 @@ statement, as it does for a view. A `SECURITY INVOKER` routine runs with the
 rights of its caller, so the plan leaves the statement out, and a `-- WARNING`
 line in the plan says that the routine will belong to the role that applies it.
 
+The rollback of a removed view or routine gives it back to its owner too. The
+owner of a schema may drop a view of another role without any right on that role,
+so the migration can succeed where its rollback cannot. The role that will roll
+back is not known when the file is written, and a comment in the down file says
+what the statement needs:
+
+```sql
+-- The view public.salaries belonged to role "payroll". The role that runs this statement needs the right to SET ROLE to "payroll", and "payroll" needs CREATE on the schema
+ALTER VIEW "public"."salaries" OWNER TO "payroll";
+```
+
+`migrations down` asks the server before it runs a statement. It refuses the
+rollback with the view, the role and the `GRANT` that would let it run. Behind a
+statement of the file that may change memberships in a way Ptah does not read, such
+as a `DO` block, the server decides as the statement runs.
+
 The object then holds the privileges it held before, and no others. A new
 object also gets what `ALTER DEFAULT PRIVILEGES` gives to every object the
 connected role creates, so the plan revokes what the old object did not hold.

@@ -87,7 +87,27 @@ func returnedView(diff *difftypes.SchemaDiff, object deporder.ViewLike, node ast
 	if heldOwner(diff, viewKind(object), object.Name, semantics) == "" {
 		return recreation{now: []ast.Node{node}}
 	}
-	return recreatedView(diff, object, node, later, nil, semantics)
+	created := recreatedView(diff, object, node, later, nil, semantics)
+	created.now = noteOwnersGivenBack(created.now)
+	return created
+}
+
+// noteOwnersGivenBack is nodes, the statements that create an object again in a
+// rollback, with a comment on each statement that gives the object back to its
+// owner. The migration that removed the object needed no right on the owner,
+// and the role that will run the rollback is not known when its file is
+// written, so the file says what that role needs.
+func noteOwnersGivenBack(nodes []ast.Node) []ast.Node {
+	var noted []ast.Node
+	for _, node := range nodes {
+		if owner, ok := node.(*ast.AlterOwnerNode); ok && owner.Restored {
+			kind := strings.ToLower(owner.Kind)
+			noted = append(noted, ast.NewComment(fmt.Sprintf("The %s %s belonged to role %q. The role that runs this statement needs the right to SET ROLE to %q, "+
+				"and %q needs CREATE on the schema", kind, owner.Name, owner.Owner, owner.Owner, owner.Owner)))
+		}
+		noted = append(noted, node)
+	}
+	return noted
 }
 
 func viewKind(object deporder.ViewLike) objectowner.Kind {
@@ -748,7 +768,7 @@ func (p *Planner) addedRoutine(diff *difftypes.SchemaDiff, fn schemamodel.Functi
 		nodes = append(nodes, ast.NewGrantPrivilege("PUBLIC", routineObjectType(fn.Kind), fn.Name, []string{"EXECUTE"}).SetArguments(arguments))
 	}
 	nodes = append(nodes, surplusRoutinePrivileges(diff, fn, arguments, owner, onRoutine, semantics)...)
-	return ownerLast(diff, nodes, restored, semantics)
+	return noteOwnersGivenBack(ownerLast(diff, nodes, restored, semantics))
 }
 
 // heldRoutineOwner is the owner the read reported for the overload of the
