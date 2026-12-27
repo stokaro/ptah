@@ -37,7 +37,8 @@ func keptTablesCatalog(query string, args []driver.NamedValue) (dbtest.QueryResu
 }
 
 // TestReader_LeavesOutATableOracleKeeps reads an account that holds a table
-// the server keeps for another object. The read names it nowhere, and marks a
+// the server keeps for another object. The read names it as one it does not
+// describe, so a declaration of it is refused, and nowhere else, and marks a
 // grant on it as one the read cannot place, so a plan for the unchanged schema
 // neither drops the table and its index nor revokes the grant.
 func TestReader_LeavesOutATableOracleKeeps(t *testing.T) {
@@ -48,7 +49,9 @@ func TestReader_LeavesOutATableOracleKeeps(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(strings.Join(accountObjectNames(c, read), "\n"), qt.Not(qt.Contains), "MLOG")
-	c.Assert(read.UnreadTables, qt.HasLen, 0)
+	c.Assert(read.UnreadTables, qt.HasLen, 1)
+	c.Assert(read.UnreadTables[0].Identity.Path(), qt.Equals, "APP.MLOG$_T1")
+	c.Assert(read.UnreadTables[0].Reason, qt.Contains, "a table Oracle keeps for another object")
 	undescribed := make(map[string]bool)
 	for _, grant := range read.Grants {
 		undescribed[grant.ObjectName] = grant.UndescribedObject

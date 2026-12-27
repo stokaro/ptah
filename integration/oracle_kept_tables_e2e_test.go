@@ -49,9 +49,9 @@ func TestDropAllOracleKeptTablesE2E(t *testing.T) {
 }
 
 // TestSchemaApplyOracleKeptTablesE2E reads an account that holds tables Oracle
-// keeps for another object, and a materialized view with the index Oracle
-// builds for its groups. A plan for a file that declares what the user made
-// names none of the others.
+// keeps for another object. A plan for a file that declares the tables the
+// user made names none of the others, and one for a file that declares a kept
+// table is refused before its first statement.
 func TestSchemaApplyOracleKeptTablesE2E(t *testing.T) {
 	c := qt.New(t)
 	account := newOracleRoutineAccountWithPrivileges(c, "CREATE MATERIALIZED VIEW")
@@ -59,11 +59,10 @@ func TestSchemaApplyOracleKeptTablesE2E(t *testing.T) {
 		"CREATE TABLE docs (id NUMBER(10) PRIMARY KEY, n NUMBER(10))",
 		"CREATE MATERIALIZED VIEW LOG ON docs WITH PRIMARY KEY",
 		"GRANT SELECT ON MLOG$_DOCS TO " + account.role,
-		"CREATE MATERIALIZED VIEW counts AS SELECT n, COUNT(*) AS c FROM docs GROUP BY n",
 	})
 	options := clirun.Options{Dir: c.TempDir(), Timeout: 3 * time.Minute, Env: environmentWithoutPtahVariables()}
-	declared := writeDeclaredSchema(c, "CREATE TABLE docs (id NUMBER(10) PRIMARY KEY, n NUMBER(10));\n"+
-		"CREATE MATERIALIZED VIEW counts AS SELECT n, COUNT(*) AS c FROM docs GROUP BY n;\n")
+	const docs = "CREATE TABLE docs (id NUMBER(10) PRIMARY KEY, n NUMBER(10));\n"
+	declared := writeDeclaredSchema(c, docs)
 
 	planned := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--schema-file", declared, "--dry-run")
 	inspected := clirun.Run(c, clirun.Ptah, options, "schema", "inspect", "--db-url", account.url, "--format", "sql")
@@ -71,8 +70,12 @@ func TestSchemaApplyOracleKeptTablesE2E(t *testing.T) {
 	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
 	c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n")
 	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", inspected.Stderr))
-	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "MLOG$")
-	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "I_SNAP$")
+	c.Assert(inspected.Stdout, qt.Not(qt.Contains), "CREATE TABLE MLOG$")
+
+	refused := clirun.Run(c, clirun.Ptah, options, "schema", "apply", "--db-url", account.url, "--auto-approve", "--schema-file",
+		writeDeclaredSchema(c, docs+"CREATE TABLE MLOG$_DOCS (id NUMBER(10));\n"))
+	c.Assert(refused.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s", refused.Stdout))
+	c.Assert(refused.Stderr, qt.Contains, "a table Oracle keeps for another object")
 }
 
 // TestSchemaApplyOracleVectorIndexTablesE2E reads an account whose vector

@@ -401,7 +401,9 @@ the table a materialized view holds its rows in, a materialized view log
 (`MLOG$_<table>`), the storage of a nested table column, the overflow segment
 and the mapping table of an index-organized table, and the tables behind a
 domain index or a vector index. Such a table comes and goes with its object. So
-no plan, inspection or cleanup names it, and a grant on it is left as it is. A
+no plan, inspection or cleanup holds it, and a grant on it is left as it is. A
+read lists it in the note on tables it does not describe, and a schema that
+declares a table of its name is refused before the first statement. A
 table a materialized view was made of with `ON PREBUILT TABLE` is yours: Oracle
 keeps it when the view is dropped, and `db drop-all` drops it after the view.
 

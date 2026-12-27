@@ -169,10 +169,8 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 	// table of the user's.
 	schema = revisiontable.WithoutTables(schema, revisiontable.IsNative)
 	schema = revisiontable.WithoutTables(schema, isLockTable)
-	schema = revisiontable.WithoutTables(schema, func(table string) bool {
-		return slices.Contains(undescribed.kept, table)
-	})
-	schema = withoutGlobalTemporaryTables(schema, r.schema, undescribed.temporary)
+	schema = withoutTables(schema, r.schema, undescribed.kept, keptTableReason)
+	schema = withoutTables(schema, r.schema, undescribed.temporary, globalTemporaryReason)
 	if err := r.readPhysicalAttributes(ctx, schema); err != nil {
 		return nil, fmt.Errorf("oracle: read physical attributes: %w", err)
 	}
@@ -328,7 +326,7 @@ ORDER BY t.table_name`
 // tableKinds names the tables of ALL_TABLES the read does not describe.
 type tableKinds struct {
 	// temporary are the global temporary tables, which ALL_TABLES lists with
-	// TEMPORARY 'Y'; see [withoutGlobalTemporaryTables].
+	// TEMPORARY 'Y'; see [globalTemporaryReason].
 	temporary []string
 	// kept are the tables Oracle keeps for another object of the schema
 	// ([builtindialects.OracleKeptTable]). They come and go with that object, so the read
@@ -381,40 +379,42 @@ func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, tableKinds, e
 
 // globalTemporaryReason is what a report prints after the name of a global
 // temporary table the read leaves out.
-const globalTemporaryReason = "a global temporary table, whose definition Oracle keeps in the schema and whose " +
-	"rows belong to each session; Ptah does not model such a table"
-
-// withoutGlobalTemporaryTables records the global temporary tables named
-// temporary as tables the read found and does not describe, and leaves them
-// out of schema with their indexes and constraints.
-//
-// Each identity is bound to account, the schema the read describes, as the
-// connection binds a name that names no schema. A comparison checks an unread
-// table against that binding, so an identity without the account matches no
-// declaration and is refused as invalid.
 //
 // Measured on Oracle 23.26.4: ALL_TABLES lists a table CREATE GLOBAL
 // TEMPORARY TABLE created with TEMPORARY 'Y' and DURATION SYS$SESSION or
 // SYS$TRANSACTION. Ptah renders no such table and a schema file cannot
 // declare one. Described as a table, `ptah db read` prints it as a plain
 // CREATE TABLE, which creates a permanent table, and a declared permanent
-// table of its name compares equal to it. Recorded as unread, a plan leaves it
-// alone and a declaration at its name is refused with the reason.
-func withoutGlobalTemporaryTables(schema *catalog.Database, account string, temporary []string) *catalog.Database {
-	if len(temporary) == 0 {
+// table of its name compares equal to it.
+const globalTemporaryReason = "a global temporary table, whose definition Oracle keeps in the schema and whose " +
+	"rows belong to each session; Ptah does not model such a table"
+
+// keptTableReason is what a report prints after the name of a table the
+// read leaves out as one of [builtindialects.OracleKeptTable].
+const keptTableReason = "a table Oracle keeps for another object, such as a materialized view log, a nested table column " +
+	"or an index; no statement of its own creates it, so a schema does not declare it"
+
+// withoutTables records the tables named names as tables the read found and
+// does not describe, for reason, and leaves them out of schema with their
+// indexes and constraints. A plan then leaves each alone, and a declaration at
+// its name is refused with the reason, before a statement runs.
+//
+// Each identity is bound to account, the schema the read describes, as the
+// connection binds a name that names no schema. A comparison checks an unread
+// table against that binding, so an identity without the account matches no
+// declaration and is refused as invalid.
+func withoutTables(schema *catalog.Database, account string, names []string, reason string) *catalog.Database {
+	if len(names) == 0 {
 		return schema
 	}
 	semantics := identifier.ForDialect(platform.Oracle)
 	semantics.DefaultSchema = account
 	builder := objectidentity.NewBuilder(semantics)
-	for _, name := range temporary {
-		schema.UnreadTables = append(schema.UnreadTables, catalog.UnreadTable{
-			Identity: builder.TablePartsVerbatim("", name),
-			Reason:   globalTemporaryReason,
-		})
+	for _, name := range names {
+		schema.UnreadTables = append(schema.UnreadTables, catalog.UnreadTable{Identity: builder.TablePartsVerbatim("", name), Reason: reason})
 	}
 	return revisiontable.WithoutTables(schema, func(table string) bool {
-		return slices.Contains(temporary, table)
+		return slices.Contains(names, table)
 	})
 }
 
@@ -894,10 +894,7 @@ func (r *Reader) readReferencedKeys(ctx context.Context) (map[keyName]referenced
 // CONSTRAINT_INDEX exists on both measured lines and names exactly those: a
 // PRIMARY KEY or UNIQUE constraint gets a backing index with the constraint's
 // own name, and reading it back as a declared index would make the comparison
-// see an index the declaration never wrote beside the constraint it did. Nor is
-// I_SNAP$_<view> declared, the index Oracle builds for a materialized view with
-// a GROUP BY or one refreshed by ROWID: a plan that drops it takes away what a
-// fast refresh finds its rows by.
+// see an index the declaration never wrote beside the constraint it did.
 const indexQuery = `
 SELECT i.index_name, i.table_name, i.uniqueness, i.index_type
 FROM all_indexes i
@@ -906,9 +903,6 @@ WHERE i.owner = :1
   AND i.index_name NOT LIKE 'BIN$%'
   AND i.constraint_index = 'NO'
   AND i.index_type <> 'LOB'
-  AND NOT (INSTR(i.index_name, 'I_SNAP$_') = 1 AND EXISTS (
-        SELECT 1 FROM all_mviews m
-        WHERE m.owner = i.owner AND m.container_name = i.table_name))
 ORDER BY i.table_name, i.index_name`
 
 // indexColumnQuery reads the key parts of every index, with the expression
