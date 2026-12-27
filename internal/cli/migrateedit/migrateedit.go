@@ -59,7 +59,7 @@ func runEdit(cmd *cobra.Command, opts *migratemaint.Options, inputs *editInputs)
 		return cmdutil.Fail(cmd, err)
 	}
 	dir, version, format := r.Dir, r.Version, r.Format
-	if err := opts.Guard(cmd.Context(), cmd.OutOrStdout(), version, format, true); err != nil {
+	if err := opts.Guard(cmd.Context(), cmd.OutOrStdout(), version, format, migratemaint.Edit); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 	upPath, downPath, err := migrateops.LocatePair(dir, version, format)

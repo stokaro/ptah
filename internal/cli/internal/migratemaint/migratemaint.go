@@ -111,9 +111,19 @@ func (o *Options) applyProjectConfig(cmd *cobra.Command, cfg projectconfig.Confi
 	return nil
 }
 
+// Change specifies whether a failed migration will keep its version.
+type Change uint8
+
+const (
+	// RemoveOrRename leaves the dirty revision without a file for repair.
+	RemoveOrRename Change = iota
+	// Edit keeps the file available for repair.
+	Edit
+)
+
 // Guard preserves applied history. A dirty migration still needs its files
 // for repair, but editing the SQL can be part of that repair.
-func (o *Options) Guard(ctx context.Context, w io.Writer, version string, format migrationfile.DirFormat, edit bool) error {
+func (o *Options) Guard(ctx context.Context, w io.Writer, version string, format migrationfile.DirFormat, change Change) error {
 	if o.DBURL == "" {
 		fmt.Fprintln(w, "warning: --db-url not provided; applied migration state was not verified")
 		return nil
@@ -170,10 +180,10 @@ func (o *Options) Guard(ctx context.Context, w io.Writer, version string, format
 	if err != nil {
 		return fmt.Errorf("error reading migrations: %w", err)
 	}
-	return checkHistory(files, revisions, version, edit)
+	return checkHistory(files, revisions, version, change)
 }
 
-func checkHistory(files []migrationfile.File, revisions []migrator.MigrationRevision, version string, edit bool) error {
+func checkHistory(files []migrationfile.File, revisions []migrator.MigrationRevision, version string, change Change) error {
 	version, err := migrateops.ResolveVersion(files, version)
 	if err != nil {
 		return err
@@ -192,7 +202,7 @@ func checkHistory(files []migrationfile.File, revisions []migrator.MigrationRevi
 			continue
 		}
 		if rev.Dirty || rev.State != "applied" {
-			if !edit {
+			if change != Edit {
 				return fmt.Errorf("migration version %s is dirty (state=%s applied=%d/%d), inspect the database and run ptah migrations repair --version %s before changing history", version, rev.State, rev.Applied, rev.Total, version)
 			}
 			continue

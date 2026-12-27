@@ -11,10 +11,9 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
-
 	"github.com/spf13/cobra"
-	"ptah.run/internal/atlasurl"
 
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/migratecheckpoint"
 	"ptah.run/internal/migratesum"

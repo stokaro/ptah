@@ -64,7 +64,7 @@ func renderAtlasTemplateSQL(fsys fs.FS, filename, source string, data any) (stri
 	if err != nil {
 		return "", fmt.Errorf("failed to parse SQL template %s: %w", filename, err)
 	}
-	shared := map[string][]*template.Template{}
+	shared := make(map[string][]*template.Template)
 	err = fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr

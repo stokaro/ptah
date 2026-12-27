@@ -161,8 +161,7 @@ func read(
 // version written without a reverse are different mistakes.
 func selectFile(
 	dir migrateread.Directory,
-	version string,
-	direction string,
+	version, direction string,
 ) (migrationfile.File, error) {
 	var matched, selected migrationfile.File
 	found, chosen := false, false

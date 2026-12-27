@@ -14,12 +14,16 @@ import (
 	"ptah.run/internal/cli/root"
 )
 
-func historyCommand(dir string, verb string, args ...string) (string, error) {
+func historyCommand(dir, verb string, args ...string) (string, error) {
+	return historyRoot(append([]string{"migrations", verb, "--migrations-dir", dir}, args...)...)
+}
+
+func historyRoot(args ...string) (string, error) {
 	var out bytes.Buffer
 	cmd := root.NewRootCommand()
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs(append([]string{"migrations", verb, "--migrations-dir", dir}, args...))
+	cmd.SetArgs(args)
 	err := cmd.Execute()
 	return out.String(), err
 }
@@ -146,4 +150,53 @@ func TestRebaseWarnsWhenCrossingCheckpoint(t *testing.T) {
 	out, err := historyCommand(dir, "rebase", "--dir-format", "atlas", "--version", "1")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, "moved past checkpoint 2_snap.sql")
+}
+
+func TestHistoryTablesStayOutOfSchemaComparison(t *testing.T) {
+	for _, test := range []struct {
+		name, config, history string
+		flags                 []string
+	}{
+		{"custom", "revisions_table: custom_revs", "custom_revs", []string{"--migrations-table", "custom_revs"}},
+		{"atlas", "revision_format: atlas", "atlas_schema_revisions", []string{"--revision-format", "atlas"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dbPath := filepath.Join(t.TempDir(), "target.db")
+			dbURL := atlasurl.SQLiteURLFromPath(dbPath)
+			project := filepath.Join(t.TempDir(), "ptah.yaml")
+			c.Assert(os.WriteFile(project, []byte("url: "+dbURL+"\nmigration:\n  "+test.config+"\n"), 0o600), qt.IsNil)
+			entities := historyFiles(c, map[string]string{"users.go": `package entities
+
+//ptah:schema:table name="users"
+type User struct {
+ //ptah:schema:field name="id" type="INTEGER" primary="true"
+ ID int
+}
+`})
+			dir := historyFiles(c, map[string]string{"0000000001_users.up.sql": "CREATE TABLE users (id INTEGER PRIMARY KEY);", "0000000001_users.down.sql": "DROP TABLE users;"})
+			opts := append([]string{"--db-url", dbURL}, test.flags...)
+			out, err := historyCommand(dir, "up", opts...)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			for _, verb := range []string{"drift", "compare"} {
+				out, err = historyRoot("schema", verb, "--config", project, "--root-dir", entities)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+				c.Assert(out, qt.Not(qt.Contains), test.history)
+				c.Assert(out, qt.Not(qt.Contains), "tables_removed")
+			}
+			out, err = historyCommand(dir, "set", append(opts, "--version", "0")...)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			out, err = historyCommand(dir, "baseline", append(opts, "--root-dir", entities)...)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			db, err := sql.Open("sqlite", dbPath)
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(func() { c.Check(db.Close(), qt.IsNil) })
+			_, err = db.Exec("CREATE TABLE unrelated_history(id int primary key)")
+			c.Assert(err, qt.IsNil)
+			out, err = historyRoot("schema", "compare", "--config", project, "--root-dir", entities)
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			c.Assert(out, qt.Contains, "unrelated_history")
+			c.Assert(out, qt.Not(qt.Contains), test.history)
+		})
+	}
 }
